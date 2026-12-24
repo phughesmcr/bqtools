@@ -28,7 +28,7 @@ Id's `qcc` is in the source that id released with its QuakeC. It reads the `prog
 
 ## How it measures
 
-- It counts the processor time that a program spends in its own code, as the system reports it. Time in the system itself, such as reading files, isn't in it.
+- It counts the processor time that a program takes, as the system reports it: in its own code, and in the system itself, such as for memory and files.
 - Each time is the fastest of 25 runs. The rivals take turns, so a busy moment slows them all.
 - It also times a program that does nothing, and subtracts that. What's left is the work, without the start.
 - bqcvm runs in a process of its own like the others, but it's `rivals` again, with bqcvm's code in it. The `bqcvm` program may be a little faster or slower.
