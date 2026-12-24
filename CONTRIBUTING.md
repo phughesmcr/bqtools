@@ -1,0 +1,37 @@
+# Contributing
+
+Bug reports and changes are welcome. This is also a project to learn Blood from, so a clearer way to write something is as good a reason for a change as a bug.
+
+## Before you send a change
+
+From the project's folder, all of these should pass. They cover every package, and GitHub runs them too:
+
+```bash
+blood pkg fetch
+blood check
+blood lint
+blood build bqcc.main
+blood build bqcvm.main
+blood build bqserver.main
+blood build b2qc.main
+blood build qc2b.main
+blood build rivals.main
+blood test
+```
+
+GitHub also runs the programs in `examples/` and checks what they print.
+
+- **Add a test** beside the code, in its `_tests.blood` file. No test needs game files: tests write their own small programs and levels, or use the ones in `examples/`.
+- **Don't add game data**, or anything made from it.
+- **Match the engines.** Where the code does something odd, a comment says whether the engines do it too. When in doubt, Ironwail is right.
+- **Name what you follow.** If a new file follows one of Quake's or Ironwail's, start it with the two lines that the others have.
+
+## Checking behaviour on real levels
+
+The tests use levels that they build themselves. If you change physics, collision or movement, also compare what a level does before and after. With a game's `.pak`, and a script of what a player does (see [bqserver](apps/bqserver/README.md)):
+
+```bash
+./bqserver play pak0.pak pak0.pak:maps/e1m1.bsp script.txt
+```
+
+Runs repeat exactly, so the two outputs should be the same unless you meant to change something. If you change `apps/bqcvm/machine/loop.blood`, time it with [`rivals vm`](apps/rivals/README.md) before and after.
