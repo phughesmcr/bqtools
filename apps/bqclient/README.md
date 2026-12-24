@@ -1,0 +1,78 @@
+# bqclient
+
+Plays Quake's levels in the terminal, as a map from above. The game itself is a library, [qcserver](../../pkg/qcserver/README.md), and [engine](../../pkg/engine) finds the files. This is the screen and the keyboard.
+
+```text
+
+                              ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
+                            ▄▟          ▘         ▙▄
+        ▄▄▄▄▄▄▄▄▄▄▄▄▄▄    ▄▟.   . ~~~~~~▘~~~~~  .   ▙▄    ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
+       ▐              ▌  ▐      ~~~~~~▀▀▘~~~~~~~      ▌  ▐                  ▌
+       ▐.   .   .   . ▌  ▐  .   ~~~~~~~~▖~~~~~~~.   . ▌  ▐  .   .   .   .   ▌
+       ▐              ▙▄▄▟O     ~~~~~~~~~~~~~~~~      ▙▄▄▟                  ▌
+       ▐.  +.   .   .   .   .   . ~~~~~~▘~~~~~  .   .   .   .   .   .   .   ▌
+       ▐   +                            ▖                                   ▌
+       ▐.   .   .   . ▛▀▀▜  .   .   .  ▟█▖  .   .   . ▛▀▀▜  .   .   .   .   ▌
+       ▐              ▌  ▐            ▗██▙            ▌G ▐                  ▌
+        ▀▀▀▜. ▛▀▀▀▀▀▀▀   ▐  .   .   .   .   .   .   . ▌   ▀▀▀▀▀▀▀▀▀▜. ▛▀▀▀▀▀
+           ▐  ▌           ▀▀▀▜                    ▛▀██▄▄▄▄▄▄▄▄▄▄▄▄▄▟  ▙▄▄▄▄▄▄▄▄▄
+        ▄▄▄▟. ▙▄▄▄▄▄▄▄        ▀▀▀▀▀▀▀▜  . ▛▀▀▀▀▀▀▀ ▐
+       ▐              ▌              ▐    ▌        ▐
+       ▐.   .   .   . ▌              ▐  . ▌        ▐
+       ▐              ▙▄▄▄▄▄▄▄▄▄▄▄▄▄▄▟    ▙▄▄▄▄▄▗▖▄▟        ~~~~~~~~~~~~
+       ▐.   .   .   .   .   .   .   .   .   .   ▐▌          ~~~~~~~~~~~~
+       ▐                                        ▝▘          ~~~~~~~~~~~~
+       ▐.   .   .   . ▛▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▜
+        ▀▀▀▀▀▀▀▀▀▀▀▀▀▀                              ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+ Health ████████ 100  25 shells  Shotgun
+ 1 2               Monsters 3/21  Secrets 1/4  rooms 1:15
+```
+
+That is a made-up level from the tests, as a terminal without colours shows it. The player is about to walk into a pool with a rocket ahead, between an ogre (`O`) and a grunt (`G`). With colours the map has light too: torches, rockets and shots brighten the walls around them.
+
+```bash
+blood build bqclient.main
+./bqclient id1/pak0.pak:maps/e1m1.bsp
+```
+
+`MAP` is a `.bsp` or `PAK:maps/NAME.bsp`. The program is the `progs.dat` that comes with the level, or else the one of `id1`. `--program FILE` plays another, such as one that you have just compiled, and `FILE` is a `progs.dat` or a PAK that holds one.
+
+The exit status is 0 after quitting, 1 if the game couldn't start or go on, and 2 without a terminal or with a wrong command line.
+
+## Keys
+
+| Key | What it does |
+|---|---|
+| `W` `S` `A` `D`, Up and Down | Walk, whichever way the map lies: `W` goes where the arrow points |
+| Left and Right | Turn |
+| Space | Jump, or swim up |
+| `Z` | Swim down |
+| `F` or Ctrl | Fire |
+| `1` to `8` | Choose a weapon |
+| `R` | Switch between running, which the player does at first, and walking |
+| Shift | The other of the two while it is down |
+| `+` and `-` | Zoom |
+| Tab or `?` | Show the keys, and what the letters on the map stand for |
+| `Q` or Escape | Quit, after a question |
+| Ctrl-C | Quit at once |
+
+Letters count by their place on the keyboard where the terminal tells it. The game waits while a question or the list of keys is open.
+
+Games want to know when a key is let go. Terminals with the [Kitty keyboard protocol](https://sw.kovidgoyal.net/kitty/keyboard-protocol/), such as Ghostty, kitty and WezTerm, say so. In others a key counts as held until it stops repeating, so walking goes on for a moment after a tap. Ctrl and Shift alone only work with the protocol, so `F` and `R` do the same.
+
+## The map
+
+North is up, and the view follows the player. The map is a slice through the level at the height of the player's middle: walls are bright, a darker floor lies lower, and water, slime and lava have their colours. Doors and lifts lie on top. What stands on another floor is grey.
+
+The server hands out only what might be in sight, like a server that a player connects to. So a monster in a room that can't be seen from here isn't on the map either.
+
+The size of the terminal and what it can draw decide how fine the map is. 80 x 24 is enough. `NO_COLOR` works, and a terminal with 256 colours gets the closest ones.
+
+## What it doesn't do
+
+- There is no sound.
+- The player always looks straight ahead. Id's game aims up and down by itself, but a mod may not.
+- It can't save a game, and it plays alone.
+- It doesn't know what a mod's own models are, unless their names have a word like `ogre` in them. The rest are plain marks.
+- It guesses who is dead: a monster that has stopped moving through its frames after a while counts as a corpse.
+- It has no console. If a game asks for a command there, a line on the map says that it was ignored, unless the command changes the level.

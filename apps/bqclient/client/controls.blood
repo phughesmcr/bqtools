@@ -1,0 +1,157 @@
+/// The keys that steer the player.
+///
+/// A game wants to know which keys are down. Terminals with the Kitty protocol say when a key is let go.
+/// Others only send its letter again and again, as if somebody typed it, so there a key counts as down
+/// until its letters stop. Such a terminal also repeats only the key that was pressed last.
+namespace bqclient
+
+/// What a key does for as long as it's down.
+@derive(Copy, Eq, Show)
+pub enum Control { Forward, Back, Left, Right, TurnLeft, TurnRight, Up, Down, Fire, Run }
+
+/// The Kitty protocol's numbers for keys that type nothing.
+priv const KEY_LEFT_SHIFT: u32 = 57441
+priv const KEY_LEFT_CTRL: u32 = 57442
+priv const KEY_RIGHT_SHIFT: u32 = 57447
+priv const KEY_RIGHT_CTRL: u32 = 57448
+
+/// Letters count by their place on a US keyboard, so that W, A, S and D are together on every other.
+priv const LETTERS: [(u32, Control); 7] = [
+    ('w', .Forward), ('s', .Back), ('a', .Left), ('d', .Right), (' ', .Up), ('z', .Down), ('f', .Fire),
+]
+
+priv const KEYS: [(u32, Control); 8] = [
+    (terminal.KEY_UP, .Forward), (terminal.KEY_DOWN, .Back), (terminal.KEY_LEFT, .TurnLeft), (terminal.KEY_RIGHT, .TurnRight),
+    (KEY_LEFT_CTRL, .Fire), (KEY_RIGHT_CTRL, .Fire), (KEY_LEFT_SHIFT, .Run), (KEY_RIGHT_SHIFT, .Run),
+]
+
+/// What the key of an event does, if it steers.
+pub fn control_of(event: terminal.Event) -> Option<Control> {
+    let .Key { code, .. } = event else { return .None }
+    for (letter, control) in LETTERS {
+        if event.at_us_key(letter) { return .Some(control) }
+    }
+    for (key, control) in KEYS {
+        if code == key { return .Some(control) }
+    }
+    .None
+}
+
+/// The control that it makes no sense to use at the same time.
+priv fn Control.opposite(c: Control) -> Option<Control> {
+    match c {
+        .Forward => .Some(.Back)
+        .Back => .Some(.Forward)
+        .Left => .Some(.Right)
+        .Right => .Some(.Left)
+        .TurnLeft => .Some(.TurnRight)
+        .TurnRight => .Some(.TurnLeft)
+        .Up => .Some(.Down)
+        .Down => .Some(.Up)
+        .Fire | .Run => .None
+    }
+}
+
+/// How long a key takes to repeat for the first time. Systems wait from 0.2 to 0.7 seconds.
+priv const FIRST_REPEAT: f64 = 0.7
+
+/// How long a key takes to repeat after that, with time to spare for a slow line. Most take 0.03 seconds.
+priv const NEXT_REPEAT: f64 = 0.2
+
+/// How long a press turns the view if no repeat follows. If it were `FIRST_REPEAT`, every tap would turn it
+/// by a quarter. So a key that stays down turns a little, waits, and goes on.
+priv const TURN_TAP: f64 = 0.1
+
+priv fn Control.first_wait(c: Control) -> f64 {
+    match c {
+        .TurnLeft | .TurnRight => TURN_TAP
+        .Forward | .Back | .Left | .Right | .Up | .Down | .Fire | .Run => FIRST_REPEAT
+    }
+}
+
+/// Whether the terminal says when a key is let go.
+@derive(Copy, Eq, Show)
+pub enum Releases { Told, Guessed }
+
+/// What the Kitty protocol's flags say: the second bit stands for reports of keys that are let go.
+pub fn Releases.from_kitty_flags(flags: u32) -> Releases { if (flags & 2) != 0 { .Told } else { .Guessed } }
+
+/// A key that is down.
+@derive(Copy)
+priv struct Hold {
+    control: Control
+    until: f64
+    /// No frame has seen it yet. A tap between two frames counts for one.
+    is_new: bool
+}
+
+/// Speeds in units per second, as in id's client.
+priv const WALK: f32 = 200.0
+priv const RUN: f32 = 400.0
+
+/// Degrees per second, as in its `cl_yawspeed`.
+priv const TURN: f32 = 140.0
+
+/// The keys that are down, and which way the player looks.
+pub struct Controls {
+    priv holds: Vec<Hold> = []
+    /// Up is 90, as on the map.
+    pub yaw: f32 = 0.0
+    /// Whether the player runs without a key for it. With that key it's the other way round.
+    pub runs: bool = true
+    /// The number for the game's next frame, such as that of a weapon, or 0.
+    pub impulse: u8 = 0
+}
+
+/// Takes note of a key that went down, or that is still down and repeats.
+pub fn Controls.press(mut c: Controls, control: Control, releases: Releases, now: f64) {
+    let old = c.holds.find_index { hold => hold.control == control }
+    if releases == .Told {
+        if old is .None { c.holds.push(Hold { control, until: std.f64.INFINITY, is_new: true }) }
+        return
+    }
+    let is_repeat = old is .Some(i) && c.holds[i].until > now
+    c.holds.retain { hold => hold.control != control && Option.Some(hold.control) != control.opposite() }
+    // The terminal repeats this key from now on and no other, so nobody can tell whether those are down.
+    // They last as long as this one.
+    let others = now + if is_repeat { NEXT_REPEAT } else { FIRST_REPEAT }
+    for hold in mut c.holds { hold.until = std.num.max(hold.until, others) }
+    c.holds.push(Hold { control, until: now + if is_repeat { NEXT_REPEAT } else { control.first_wait() }, is_new: true })
+}
+
+/// Takes note of a key that was let go.
+pub fn Controls.release(mut c: Controls, control: Control, now: f64) {
+    for hold in mut c.holds {
+        if hold.control == control { hold.until = now }
+    }
+}
+
+/// Lets go of everything, for when the keys go to someone else.
+pub fn Controls.release_all(mut c: Controls) { c.holds.clear() }
+
+priv fn Controls.is_down(c: Controls, control: Control) -> bool { c.holds.any { hold => hold.control == control } }
+
+/// 1 for the first control, -1 for the second, and 0 for both or neither.
+priv fn Controls.axis(c: Controls, plus: Control, minus: Control) -> f32 {
+    (if c.is_down(plus) { 1.0 } else { 0.0 }) - (if c.is_down(minus) { 1.0 } else { 0.0 })
+}
+
+/// What the player does in the next frame, which takes `dt` seconds. The view stays level, as a map has no
+/// up and down: id's game aims at whoever is above or below by itself.
+pub fn Controls.input(mut c: Controls, now: f64, dt: f64) -> qcserver.Input {
+    c.holds.retain { hold => hold.is_new || hold.until > now }
+    c.yaw = qcvm.wrap_angle(c.yaw + c.axis(.TurnLeft, .TurnRight) * TURN * dt.to_f32())
+    let speed = if c.runs != c.is_down(.Run) { RUN } else { WALK }
+    let input = qcserver.Input {
+        angles: qcvm.vec3(0.0, c.yaw, 0.0),
+        forward: speed * c.axis(.Forward, .Back),
+        side: speed * c.axis(.Right, .Left),
+        up: speed * c.axis(.Up, .Down),
+        fire: c.is_down(.Fire),
+        jump: c.is_down(.Up),
+        impulse: c.impulse,
+    }
+    c.impulse = 0
+    for hold in mut c.holds { hold.is_new = false }
+    input
+}
