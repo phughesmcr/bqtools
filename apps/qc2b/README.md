@@ -96,7 +96,7 @@ pub fn func_pump(mut w: World, me: qc.Entity) {
 | `SOLID_*`, `MOVETYPE_*`, `DAMAGE_*`, `CHAN_*`, `ATTN_*`, `MSG_*` | `.Trigger`, a variant of the enum in `qc` |
 | `void() run1 = [$run1, run2] { .. };` | `w.animate(me, RUN, run2)`, with a constant for the first frame of each animation |
 | `void() wait = [$stand1, wait] { .. };` | `w.hold(me, STAND)`, if `wait` only ever runs as a `think`, so that it's still there. Otherwise as the next line has it |
-| `self.think = f` in `f` itself | `.Some(f_again)`, a function that calls `f`: Blood 0.0.21 can't have a function store itself |
+| `self.think = f` in `f` itself | `.Some(f_again)`, a function that calls `f`: Blood 0.0.21 checks a function that stores itself, but can't build it |
 | `self.think = SUB_Remove; self.touch = SUB_Remove;` | `.Some(sub_remove)` and `.Some(sub_remove_touch)`, which passes it on |
 | `self.use = SUB_Null` | `.None`, or the function if something asks whether the field is set |
 | `if (self.th_run) self.th_run ();` | `if w.ents[me.i].th_run is .Some(th_run) { th_run(mut w, me) }` |
@@ -140,10 +140,10 @@ A program that has no entities, such as [hello](../../examples/hello/hello.blood
 - **Zero below zero.** `0 * -1` is `-0`, which an `if` in QuakeC takes for true and Blood takes for false. `0 - x` is plain 0 in QuakeC if `x` is 0, and `-x` is `-0`, which `vtos` shows.
 - **Comparisons with what isn't a number.** `!(a > b)` becomes `a <= b`, and those differ if a sum such as `0 / 0` went into either.
 - **Functions held in variables, compared.** A field and a function's name can be compared. Two fields can't, nor can a field that's set from another one that could hold the function. That's refused.
-- **Functions held in variables, given a vector or a text that may change**, as in `self.push (self.origin)`. Blood 0.0.21 has it that such a function may keep what it's given. Refused.
+- **Functions held in variables, given a vector or a text that may change**, as in `self.push (self.origin)`. Blood won't lend them to a function that it doesn't know, which could keep them. The function's type would have to say `move`, and `qc2b` doesn't write that yet. Refused.
 - **The engine's enums as plain numbers**: compared with `<` or `>`, as in `self.solid > SOLID_TRIGGER`, or one that `qc` has no name for, as in `sound (self, CHAN_VOICE, "boss.wav", 1, 0.5)`. Refused.
 - **Mission Pack 1.** Its sounds have ranges such as 0.5, some take their channel and range from the map, and it copies functions from one entity to another that it goes on to compare. All of that is refused, as above.
-- **Characters outside ASCII** in a text. Refused.
+- **Characters that aren't plain ASCII** in a text, control characters among them. Refused.
 - **Fields held in variables**, as in `void(.string field) seek`. Only `find` takes a field, by its name. Refused.
 - **`break ()`**, the engine's function 6, and those that later engines added. Refused.
 - **The extensions of later compilers**, which [quakec](../../pkg/quakec/README.md) doesn't read. So the QuakeC of the 2021 re-release isn't covered.

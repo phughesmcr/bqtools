@@ -9,7 +9,7 @@ program.show_statement(names, 1)                    // "      1  MUL_F      $30=
 
 let file = progs.Writer.new()
 file.push_statement(..)
-file.bytes()                                        // a progs.dat
+file.finish()                                       // a progs.dat
 ```
 
 | File | |

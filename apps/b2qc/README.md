@@ -204,6 +204,7 @@ A game with a `worldspawn` is one for a Quake engine. Its program declares all o
 - **A builtin that puts text together stops at 1023 bytes**, as in Quake. That goes for joined strings, and for one `dprint`. Natively there's no such limit.
 - **The VM's limits apply.** Calls go 1024 deep at most, the locals and temporaries of the calls in progress share 16,384 words, and a call from the host is stopped as a runaway after 16,777,216 statements.
 - Expressions nest 1000 deep at most, counting each term of a long chain.
+- Numbers are written in decimal, without a suffix: not `0x10` or `5u32`.
 - **A `u32` can go below zero in QuakeC.** Natively, `to_u32()` makes 0 of a negative number, and taking 3 from 2 stops the program.
 - Joining strings uses `strcat`, an extension that modern engines have.
 

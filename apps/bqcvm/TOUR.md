@@ -37,8 +37,8 @@ The stops below go from the outside in. Each names the files, what they do, and 
 
 [progs/op.blood](../../pkg/progs/op.blood), [progs/program.blood](../../pkg/progs/program.blood), [progs/load.blood](../../pkg/progs/load.blood)
 
-- **Tables, not code.** `OPS` has a row for each instruction: its name, and what its operands mean. The loader checks files with it, the lister prints with it, and the tests write programs with it.
-- **Check once, at the edge.** `Program.from_bytes` either returns a program whose every operand is in range or fails with a `LoadError` that says which statement is wrong. The interpreter never has to ask again, because the fields are `priv`: other packages can read them, but only `progs` can change them.
+- **Tables, not code.** `OPS` has a row for each instruction: its name, and what its operands mean. The loader checks files with it, and the lister prints with it.
+- **Check once, at the edge.** `Program.from_bytes` either returns a program whose every operand is in range or fails with a `progs.Error` that says which statement is wrong. The interpreter never has to ask again, because the fields are `priv`: other packages can read them, but only `progs` can change them.
 - **Say it in the type.** In the file a function with a negative address is a builtin. In `Function` it is `.Code(first)` or `.Builtin(number)`, and nobody has to remember the trick.
 
 ## 3. The machine
@@ -53,7 +53,7 @@ The interpreter is a loop around a `match`. There are two: `loop.blood` does the
 - **Borrowing is the default.** `Memory.float(m, ..)` only looks. `mut m` may change it, and `move` gives it away. The signature says which.
 - **Safe can be fast.** An operand has 16 bits, and there are always enough globals for the largest one. The compiler works out that no operand can miss, so `loop.blood` has the checks that make it safe and doesn't pay for them. Which field of which entity to load is up to the program, so `Rows` checks that every time.
 - **`defer` for what must happen on every way out.** The loop keeps its place in a local, which is quicker, and one `defer` writes it back whether the loop returns or fails.
-- **A bad program can't hurt the host.** Everything that can go wrong is a variant of `FaultKind`. There are limits on how deep calls go, how many statements a call can run, how many entities there are, and how much memory their fields and a program's own text take. Time has none: a `find` is one statement, and it walks every entity.
+- **A bad program can't hurt the host.** Everything that can go wrong is a variant of `Fault.Kind`. There are limits on how deep calls go, how many statements a call can run, how many entities there are, and how much memory their fields and a program's own text take. Time has none: a `find` is one statement, and it walks every entity.
 - **A service of its own.** [machine/console.blood](machine/console.blood) is the smallest useful effect: a `service` with one function, a `layer` that prints and one that doesn't. Most tests use the quiet one.
 
 ## 4. Naming what the engine knows

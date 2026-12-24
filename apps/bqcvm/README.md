@@ -23,7 +23,7 @@ $ ./bqcvm run ../../examples/hello/progs.dat main
 vlen('  6.0   8.0   0.0') = 10
 returned 0.0 or '  0.0   0.0   0.0'
 $ ./bqcvm dis ../../examples/hello/progs.dat fact
-fact: ./hello.qc, 1 parameters, 1 local words
+fact: ./hello.qc, 1 parameter, 1 local word
       1  LE         n, $40=1.0, $55
       2  IFNOT      $55, -> 4
       3  RETURN     $40=1.0
