@@ -1,0 +1,146 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Follows pr_edict.c in Quake and Ironwail. Copyright id Software and others: see COPYRIGHT.
+
+/// Entities: the players, monsters, doors and rockets of a level.
+///
+/// The program declares which fields an entity has. To the engine each entity is a row of words, all of
+/// the same width, in one long array.
+namespace bqcvm
+
+/// Ironwail's limit. The original engine's was 600.
+pub const MAX_ENTITIES: u64 = 32000
+
+/// How many words all their fields can take: 256 MB. That leaves a program at the limit above some
+/// 2000 words for each entity, and keeps one that declares far more from using up the memory.
+priv const MAX_FIELD_WORDS: u64 = 67108864
+
+/// The number of an entity. A type of its own, so that it can't be mixed up with a field or a string.
+@derive(Copy, Eq, Show)
+pub struct Entity {
+    pub index: u32
+}
+
+/// Entity 0 is the level itself. It also stands for "nobody".
+pub const WORLD: Entity = Entity { index: 0 }
+
+pub fn Entity.at(index: u64) -> Entity { Entity { index: index.to_u32() } }
+
+pub fn Entity.slot(e: Entity) -> u64 { e.index.to_u64() }
+
+/// What the engine keeps about an entity besides its fields.
+@derive(Copy)
+priv struct Edict {
+    /// When it was removed, if it was. The place is then free.
+    removed_at: Option<f32> = .None
+}
+
+pub struct Entities {
+    /// Every entity's fields, one entity after another.
+    pub fields: Memory
+    pub width: u64
+    priv edicts: Vec<Edict>
+    /// How many places at the start belong to the world and the players, and never to a new entity.
+    pub reserved: u64
+}
+
+/// The world and `players` empty places, all zeros.
+pub fn Entities.new(width: u64, players: u64) -> Entities {
+    let entities = Entities { fields: Memory { words: [] }, width, edicts: [], reserved: players + 1 }
+    for _ in 0..entities.reserved {
+        let _ = entities.push()
+    }
+    entities
+}
+
+pub fn Entities.len(s: Entities) -> u64 { s.edicts.len() }
+
+pub fn Entities.is_in_use(s: Entities, e: Entity) -> bool {
+    e.slot() < s.edicts.len() && s.edicts[e.slot()].removed_at is .None
+}
+
+/// Adds an entity at the end.
+pub fn Entities.push(mut s: Entities) -> Entity {
+    s.edicts.push(Edict {})
+    s.fields.words.append_move(Vec.filled(s.width, 0))
+    Entity.at(s.edicts.len() - 1)
+}
+
+/// Sets all of an entity's fields to zero.
+pub fn Entities.zero(mut s: Entities, e: Entity) {
+    let from = e.slot() * s.width
+    std.slice.fill(mut s.fields.words.slice_mut(from, from + s.width), 0)
+}
+
+/// Takes a free place, or adds one. A place rests for half a second, so that clients don't take the
+/// new entity for the old one, except in the busy first two seconds.
+pub fn Entities.spawn(mut s: Entities, now: f64) -> Entity fails { FaultKind } {
+    for i in s.reserved..s.edicts.len() {
+        let .Some(removed_at) = s.edicts[i].removed_at else { continue }
+        if removed_at < 2.0 || now - removed_at.to_f64() > 0.5 {
+            s.revive(Entity.at(i))
+            s.zero(Entity.at(i))
+            return Entity.at(i)
+        }
+    }
+    if s.edicts.len() >= MAX_ENTITIES || s.fields.words.len() + s.width > MAX_FIELD_WORDS { fail .TooManyEntities }
+    s.push()
+}
+
+/// Marks a place as taken.
+pub fn Entities.revive(mut s: Entities, e: Entity) { s.edicts[e.slot()] = Edict {} }
+
+/// Marks a place as free.
+pub fn Entities.free(mut s: Entities, e: Entity, now: f32) { s.edicts[e.slot()] = Edict { removed_at: .Some(now) } }
+
+/// The first entity after `e` that is in use, or the world.
+pub fn Entities.next(s: Entities, e: Entity) -> Entity {
+    for i in e.slot() + 1..s.edicts.len() {
+        if s.edicts[i].removed_at is .None { return Entity.at(i) }
+    }
+    WORLD
+}
+
+/// Fails unless `e` exists. A removed entity does: programs still read its fields.
+pub fn Entities.check(s: Entities, e: Entity) fails { FaultKind } {
+    if e.slot() >= s.edicts.len() { fail .BadEntity(e.index.to_i32()) }
+}
+
+/// Where in `fields` the field at `field` is, once the entity and all of the field are in range.
+pub fn Entities.place(s: Entities, e: Entity, field: u64, width: u64) -> u64 fails { FaultKind } {
+    s.rows().place(e.index, field.to_u32(), width)?
+}
+
+/// How `fields` is laid out: a row for each entity.
+@derive(Copy)
+pub struct Rows {
+    priv count: u32
+    priv width: u32
+}
+
+pub fn Entities.rows(s: Entities) -> Rows { Rows { count: s.edicts.len().to_u32(), width: s.width.to_u32() } }
+
+/// Where the field at `field` is in the row of entity `e`, if all of it is.
+@inline(always)
+pub fn Rows.place(r: Rows, e: u32, field: u32, width: u64) -> u64 fails { FaultKind } {
+    if e >= r.count { fail .BadEntity(e.to_i32()) }
+    if field.to_u64() + width > r.width.to_u64() { fail .BadField(field.to_i32()) }
+    e.to_u64() * r.width.to_u64() + field.to_u64()
+}
+
+/// Checks a pointer that a program made.
+@inline(always)
+pub fn Rows.pointer(r: Rows, pointer: u32) -> u64 fails { FaultKind } {
+    let at = pointer.to_u64()
+    if at >= r.count.to_u64() * r.width.to_u64() { fail .BadPointer(pointer.to_i32()) }
+    at
+}
+
+/// The same for a vector, which may not run on into the next entity.
+@inline(always)
+pub fn Rows.vector_pointer(r: Rows, pointer: u32) -> u64 fails { FaultKind } {
+    let at = r.pointer(pointer)?
+    // Some entity holds that word, so a row isn't empty.
+    let row = r.width.to_u64()
+    if at % row + 3 > row { fail .BadPointer(pointer.to_i32()) }
+    at
+}

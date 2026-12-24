@@ -1,0 +1,137 @@
+/// The whole command line, with files in memory and output that the test can read. These are the same
+/// commands that `main` runs. Only the layers under them are different.
+namespace bqcvm
+
+/// Does what `line` says, as if someone had typed it after `bqcvm`.
+priv fn enter(line: str) needs { std.sys.Fs, std.sys.Stdio, Console } fails { std.sys.IoError, CliError } {
+    let command = cli.parse_versioned<Command>("bqcvm", VERSION, line.split(" ")) catch { cli.Usage { message, .. } => fail CliError { why: message } }
+    command.run()?
+}
+
+/// What a command that can't go on says.
+priv fn complaint(line: str) -> str needs { std.sys.Fs, std.sys.Stdio, Console } fails { std.sys.IoError } {
+    try {
+        enter(line)?
+        "it worked"
+    } catch {
+        CliError { why } => why
+        e => fail e
+    }
+}
+
+test "info counts what is in a program" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, Console.Stdout } {
+        std.sys.Fs.write("/fact.dat", progs.factorial_program().bytes())?
+        enter("info /fact.dat")?
+        assert std.sys.Stdio.Capture.stdout_text()?.contains("functions   2 (0 builtins)")
+    }
+}
+
+test "run calls a function with numbers from the command line" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, Console.Stdout } {
+        std.sys.Fs.write("/fact.dat", progs.factorial_program().bytes())?
+        enter("run /fact.dat fact 5")?
+        assert std.sys.Stdio.Capture.stdout_text()?.starts_with("returned 120.0")
+    }
+}
+
+/// A console that can't print, as when whoever read the output has gone.
+priv layer Console.Closed: Console {
+    fn print(text: [u8]) fails { std.sys.IoError } { fail std.sys.IoError { kind: .BrokenPipe, path: "stdout" } }
+}
+
+/// A program for `run` to go wrong with, or to return something other than a number from.
+priv fn odd_program() -> progs.Assembler {
+    let a = progs.Assembler.new()
+    let error = a.builtin("error", 10)
+    let _ = a.builtin("traceline", 16)
+    let _ = a.builtin("ftos", 26)
+    let _ = a.builtin("dprint", 25)
+    let _ = a.builtin("ftoi", 0)
+    let message = a.string("no \"spawn\" point")
+    let fail = a.function("fail", progs.Locals {})
+    a.emit("STORE_S", [message, progs.parm(0)])
+    a.emit("CALL1", [error])
+    let _ = a.function("main", progs.Locals {})
+    a.emit("CALL0", [fail])
+    a.emit("DONE", [])
+    let _ = a.function("text", progs.Locals {})
+    a.emit("RETURN", [message])
+    let forever = a.function("forever", progs.Locals {})
+    a.emit("CALL0", [forever])
+    a
+}
+
+test "dis lists one function, or all of them" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, Console.Stdout } {
+        std.sys.Fs.write("/odd.dat", odd_program().bytes())?
+        enter("dis /odd.dat main")?
+        let main = """
+            main: , 0 parameters, 0 local words
+                  3  CALL0      fail
+                  4  DONE       $$0
+
+            """
+        assert std.sys.Stdio.Capture.stdout_text()? == main
+        enter("dis /odd.dat")?
+        let all = std.sys.Stdio.Capture.stdout_text()?
+        assert all.contains("error: builtin #10\n\ntraceline: builtin #16\n")
+        assert all.contains("STORE_S    $$33=\"no \\\"spawn\\\" point\", parm0\n")
+        assert all.contains("$main\ntext: , ")
+        assert complaint("dis /odd.dat mian")? == "no function called mian"
+    }
+}
+
+test "run says what went wrong, and in which functions" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, Console.Stdout } {
+        std.sys.Fs.write("/odd.dat", odd_program().bytes())?
+        assert complaint("run /odd.dat main")? == """
+            program error: no "spawn" point
+              at statement 2
+              in fail ()
+              in main ()
+            """
+        let deep = complaint("run /odd.dat forever")?
+        assert deep.starts_with("call stack overflow\n") && deep.contains("in forever ()\n  and ") && deep.lines().len() == 19
+        assert complaint("run /odd.dat traceline")?.starts_with("the builtin traceline needs a server\n")
+        assert complaint("run /odd.dat main 1 2 3 4 5 6 7 8 9")? == "at most 8 arguments"
+    }
+}
+
+test "run shows what a function returned as numbers or as text" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, Console.Stdout } {
+        std.sys.Fs.write("/odd.dat", odd_program().bytes())?
+        for line in ["text", "ftos 1.5", "ftoi 9999"] {
+            enter("run /odd.dat $line")?
+        }
+        assert std.sys.Stdio.Capture.stdout_text()? == """
+            returned "no \\"spawn\\" point" or 34
+            returned "  1.5"
+            returned 9999
+
+            """
+    }
+}
+
+test "run stops quietly when nobody reads what the program prints" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, Console.Closed } {
+        std.sys.Fs.write("/odd.dat", odd_program().bytes())?
+        let kind = try {
+            enter("run /odd.dat dprint hello")?
+            Option<std.sys.IoKind>.None
+        } catch {
+            std.sys.IoError { kind, .. } => .Some(kind)
+            e => fail e
+        }
+        assert kind is .Some(.BrokenPipe)
+    }
+}
+
+test "a command that can't go on says why" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, Console.Stdout } {
+        std.sys.write_text("/notes.txt", "not a program")?
+        assert complaint("info /nothing.dat")?.starts_with("/nothing.dat: ")
+        assert complaint("info /notes.txt")?.starts_with("/notes.txt: ")
+        assert complaint("fly /notes.txt")?.contains("fly")
+    }
+}

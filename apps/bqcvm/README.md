@@ -1,0 +1,107 @@
+# bqcvm
+
+`bqcvm`, short for Blood QCVM, is a virtual machine for Quake's game code, written in [Blood](https://github.com/anomalyco/blood). It loads a `progs.dat` and runs its functions. Whatever a program asks of the engine that needs a level or players is up to a host, such as [bqserver](../bqserver/README.md).
+
+It's also meant as a program to learn Blood from: real work, in small files that say why they are the way they are. **[Take the tour](TOUR.md).**
+
+## Try it
+
+You need [Blood](https://github.com/anomalyco/blood) 0.0.21 and Clang 16 or later, but not Quake. Blood runs on macOS 15 or later on Apple silicon, and on Linux. It changes quickly before version 1.0, so another version may not build this.
+
+From this folder:
+
+```bash
+blood build && blood test
+```
+
+[`examples/hello`](../../examples/hello/) is a small QuakeC program with its compiled `progs.dat`:
+
+```text
+$ ./bqcvm run ../examples/hello/progs.dat main
+6 * 7 = 42
+10! = 3628800
+vlen('  6.0   8.0   0.0') = 10
+returned 0.0 or '  0.0   0.0   0.0'
+$ ./bqcvm dis ../examples/hello/progs.dat fact
+fact: ./hello.qc, 1 parameters, 1 local words
+      1  LE         n, $40=1.0, $55
+      2  IFNOT      $55, -> 4
+      3  RETURN     $40=1.0
+      4  SUB_F      n, $40=1.0, parm0
+      5  CALL1      fact
+      6  MUL_F      n, return, $55
+      7  RETURN     $55
+      8  DONE       $0
+```
+
+| Command | What it does |
+|---|---|
+| `bqcvm info FILE` | Sizes and checksum |
+| `bqcvm dis FILE [FUNCTION]` | Lists the code |
+| `bqcvm run FILE FUNCTION [ARG...]` | Calls one function, and shows what it returned in each way that makes sense: a program doesn't record the type |
+
+`FILE` is a `progs.dat` or a game's `.pak`. To run whole levels, use [bqserver](../bqserver/README.md).
+
+## The Blood in it
+
+| Feature | A good place to see it |
+|---|---|
+| Effects: `needs` lists everything a function can touch | [cli/commands.blood](cli/commands.blood) |
+| Services and layers: `main` provides the real system, tests an imaginary one | [machine/console.blood](machine/console.blood), [cli/commands_tests.blood](cli/commands_tests.blood) |
+| Parallel work: every level at once, with the results in order | [bqserver/cli/check.blood](../bqserver/cli/check.blood) |
+| Typed errors: `fails`, `?` and `catch` | [cli/open.blood](cli/open.blood) |
+| Enums and exhaustive `match` | [bqserver/physics/turn.blood](../bqserver/physics/turn.blood), [bqserver/game/outbox.blood](../bqserver/game/outbox.blood) |
+| Recursive enums and your own `Show` | [machine/expressions_tests.blood](machine/expressions_tests.blood) |
+| Generics, traits, and enums that derive their own names | [machine/definitions.blood](machine/definitions.blood) |
+| Value types and borrowing | [math/vec3.blood](math/vec3.blood), [machine/memory.blood](machine/memory.blood) |
+| Constant tables | [progs/op.blood](../../pkg/progs/op.blood) |
+| Contracts: `requires` and `ensures` | [machine/calls.blood](machine/calls.blood), [builtins/random.blood](builtins/random.blood) |
+| Safe code that is fast: sizes that let the compiler drop bounds checks, and `defer` | [machine/loop.blood](machine/loop.blood) |
+| Budgets: a test that fails if the interpreter allocates | [machine/run_tests.blood](machine/run_tests.blood) |
+| Fuzzing: damaged files never crash it | [progs/load_tests.blood](../../pkg/progs/load_tests.blood), [bqserver/world/level_tests.blood](../bqserver/world/level_tests.blood) |
+| Property tests: random programs against Blood's own answers | [machine/expressions_tests.blood](machine/expressions_tests.blood) |
+
+## As a library
+
+A call runs until the function returns. A builtin that needs more than the VM stops it instead, and the host answers:
+
+```text
+let vm = Vm.new(progs.Program.from_bytes(bytes)?)
+let run = vm.start(function)?
+while vm.resume(mut run)? is .Some(builtin) {
+    match builtin {
+        .SetOrigin => { .. }        // the host's own
+        _ => vm.builtin(builtin)?   // maths, text, entities
+    }
+}
+```
+
+`vm.call(function)` is that loop for a program that needs no host. The caller provides a `Console` for what programs print.
+
+## What it covers
+
+- All opcodes of the original format (version 6).
+- Every builtin that [Ironwail](https://github.com/andrei-drexler/ironwail) offers to server code, its extensions included: these, and in [bqserver](../bqserver/README.md) the ones that need a level.
+
+## Speed
+
+Five small QuakeC programs, on this VM and on the one that comes with [gmqcc](https://github.com/graphitemaster/gmqcc), which is C++ built with `-O3`:
+
+| | bqcvm | gmqcc | bqcvm / gmqcc |
+|---|---|---|---|
+| Arithmetic | 3.6 ms | 5.4 ms | 0.66 |
+| Calls | 6.6 ms | 9.3 ms | 0.72 |
+| Vectors | 6.2 ms | 6.5 ms | 0.95 |
+| Entities | 4.0 ms | 4.5 ms | 0.90 |
+| Monsters | 5.3 ms | 7.6 ms | 0.69 |
+| Mean | | | **0.77** |
+
+These are from an Apple M4 Pro that had other work to do, without the time to start up. [`rivals vm`](../rivals/README.md) measures them again, and says how. Expect them to move, as the speed also depends on where a build happens to place the code in memory. gmqcc's VM is there to test its compiler, not to win races. [machine/loop.blood](machine/loop.blood) says where this one gets its speed.
+
+In a real level the interpreter is a small part of the work, and most of the time goes to collision. `bqserver check` plays a minute of all 29 levels in Quake's second PAK in a fifth of a second.
+
+## How it's checked
+
+`blood test` needs nothing else, except that the first run fetches `verify`, Blood's own package for property tests. The tests write their own programs and levels, so they are also the shortest examples of how each part is used. (`blood lint` reads `verify` too, and has advice about it. The one piece about this repository is answered where it points.)
+
+[`rivals fuzz`](../rivals/README.md) runs random programs here and on gmqcc's VM, from two compilers, and looks for differences.
