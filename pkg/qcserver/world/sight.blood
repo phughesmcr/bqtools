@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// Follows pr_cmds.c in Quake, Ironwail and FTEQW. Copyright id Software and others: see COPYRIGHT.
+// Follows pr_cmds.c, sv_ents.c and q1bsp.c in Quake, Ironwail and FTEQW. Copyright id Software and others: see COPYRIGHT.
 
 /// What can be seen from where.
 ///
@@ -20,6 +20,12 @@ pub struct Sight {
 /// How far away a monster can notice a player. id's engine has no such limit.
 priv const MAX_SIGHT: f32 = 2048.0
 
+/// How far around an eye every open leaf counts, so that nothing vanishes from the edge of the view.
+priv const EYE_ROOM: f32 = 8.0
+
+/// How many leaves an entity can be in before it counts as in sight from everywhere.
+priv const MANY_LEAVES: u64 = 32
+
 /// The player that monsters may notice at the moment. Checking them all for each monster would be
 /// slow, so they take turns.
 pub struct Lookout {
@@ -32,7 +38,7 @@ pub struct Lookout {
 }
 
 /// The leaves that can be seen from `leaf`, as bits. Without data everything can.
-priv fn Sight.row(s: Sight, leaf: u64) -> Vec<u8> {
+pub fn Sight.row(s: Sight, leaf: u64) -> Vec<u8> {
     let size = (s.leaf_count + 7) / 8
     let start: i32 = if leaf > 0 && leaf < s.rows.len() && s.data.len() > 0 { s.rows[leaf] } else { -1 }
     if start < 0 { return Vec.filled(size, 255) }
@@ -74,11 +80,14 @@ priv fn Tree.leaf_at(tree: Tree, head: Branch, p: qcvm.Vec3) -> u64 fails { qcvm
 
 priv fn Server.eyes(sv: Server, e: qcvm.Entity) -> qcvm.Vec3 fails { qcvm.Fault.Kind } { sv.vm.vector(e, .Origin)?.add(sv.vm.vector(e, .ViewOfs)?) }
 
-/// The leaf of the world that `p` is in.
-priv fn Server.leaf_of(sv: Server, p: qcvm.Vec3) -> u64 fails { qcvm.Fault.Kind } {
+/// Where the world's tree for points starts.
+priv fn Server.world_head(sv: Server) -> Branch fails { qcvm.Fault.Kind } {
     let .Some(world) = sv.models[1].brush else { fail .BadTree }
-    sv.trees[0].points.leaf_at(world.heads[0], p)?
+    world.heads[0]
 }
+
+/// The leaf of the world that `p` is in.
+priv fn Server.leaf_of(sv: Server, p: qcvm.Vec3) -> u64 fails { qcvm.Fault.Kind } { sv.trees[0].points.leaf_at(sv.world_head()?, p)? }
 
 priv fn Server.is_alive(sv: Server, player: qcvm.Entity) -> bool fails { qcvm.Fault.Kind } {
     sv.vm.entities.is_in_use(player) && !(sv.vm.float(player, .Health)? <= 0.0)
@@ -110,4 +119,70 @@ pub fn Server.check_client(mut sv: Server) -> qcvm.Entity fails { qcvm.Fault.Kin
     let way = eyes.sub(sv.lookout.eyes)
     if way.dot(way) > MAX_SIGHT * MAX_SIGHT { return qcvm.WORLD }
     if is_visible(sv.lookout.visible, sv.leaf_of(eyes)?) { player } else { qcvm.WORLD }
+}
+
+/// The leaves that can be seen from `eye`, or from anywhere else near it, as bits. `is_in_sight` takes them.
+pub fn Server.visible_from(sv: Server, eye: qcvm.Vec3) -> Vec<u8> fails { qcvm.Fault.Kind } {
+    let visible: Vec<u8> = Vec.filled((sv.sight.leaf_count + 7) / 8, 0)
+    let near = sv.trees[0].points.open_leaves(sv.world_head()?) { plane => plane.sides_of_eye(eye) }?
+    for leaf in near {
+        let row = sv.sight.row(leaf)
+        for i in 0..visible.len() {
+            visible[i] = visible[i] | row[i]
+        }
+    }
+    visible
+}
+
+/// Whether any part of the box `reach` may be seen, if the leaves `visible` can be.
+///
+/// FTEQW notes an entity's leaves each time it links it. Entities move far more often than anybody asks for
+/// a view, so here that waits until somebody does.
+pub fn Server.is_in_sight(sv: Server, reach: qcvm.Bounds, visible: [u8]) -> bool fails { qcvm.Fault.Kind } {
+    let leaves = sv.trees[0].points.open_leaves(sv.world_head()?) { plane => plane.sides_of_box(reach) }?
+    leaves.len() > MANY_LEAVES || leaves.any { leaf => is_visible(visible, leaf) }
+}
+
+/// The numbers of the leaves under `head` that aren't solid, and that something reaches into. `sides` says
+/// whether it reaches in front of a plane, and whether behind it.
+pub fn Tree.open_leaves(tree: Tree, head: Branch, sides: (Plane) -> (bool, bool)) -> Vec<u64> fails { qcvm.Fault.Kind } {
+    let found: Vec<u64> = []
+    let waiting: Vec<Branch> = [head]
+    let visits: u64 = 0
+    while waiting.try_pop() is .Some(at) {
+        match at {
+            .Leaf(leaf) => if leaf.contents != SOLID { found.push(leaf.number.to_u64()) }
+            .Node(i) => {
+                visits += 1
+                // More visits than nodes go round in a circle.
+                if visits > tree.nodes.len() || i.to_u64() >= tree.nodes.len() { fail .BadTree }
+                let node = tree.nodes[i.to_u64()]
+                let (is_in_front, is_behind) = sides(node.plane)
+                if is_in_front { waiting.push(node.front) }
+                if is_behind { waiting.push(node.back) }
+            }
+        }
+    }
+    found
+}
+
+/// Whether an eye at `p`, with room around it, reaches in front of the plane, and whether behind it.
+priv fn Plane.sides_of_eye(plane: Plane, p: qcvm.Vec3) -> (bool, bool) {
+    let distance = p.dot(plane.normal) - plane.dist
+    (distance >= -EYE_ROOM, distance <= EYE_ROOM)
+}
+
+/// The same for a box. As in FTEQW, one that only touches a plane is on one side of it, if the plane is
+/// square to an axis.
+pub fn Plane.sides_of_box(plane: Plane, b: qcvm.Bounds) -> (bool, bool) {
+    if plane.axis < 3 { return (b.high.axis(plane.axis) > plane.dist, b.low.axis(plane.axis) < plane.dist) }
+    // The corners that are furthest along the normal, and furthest back.
+    let far = b.high
+    let near = b.low
+    for axis in 0..3 {
+        if plane.normal.axis(axis) >= 0.0 { continue }
+        far = far.with_axis(axis, b.low.axis(axis))
+        near = near.with_axis(axis, b.high.axis(axis))
+    }
+    (far.dot(plane.normal) >= plane.dist, near.dot(plane.normal) < plane.dist)
 }
