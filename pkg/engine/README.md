@@ -37,7 +37,9 @@ pub fn main() fails { engine.Error, qcvm.Fault.Kind } {
 
 ## Where it looks
 
-A level is looked for in the game folder of the first level, then in that of the program, then in `id1` beside the first level's folder. In each, loose files come before PAKs, and `pak1.pak` before `pak0.pak`. The words are looked for in the same places, as `localization/loc_english.txt`. The first level itself can be anywhere.
+A level is looked for in the game folder of the first level, then in that of the program, then in `id1` beside the first level's folder. In each, loose files come before PAKs, and `pak1.pak` before `pak0.pak`. The first level itself can be anywhere.
+
+Two more files are looked for in the same places. `maps/NAME.ent` replaces the entities of the level `NAME`, which is how the rerelease's `ctf` puts its flags into id's levels. `localization/loc_english.txt` has the words.
 
 `find_program` is for a level that comes without the name of a program. It takes the `progs.dat` of the level's own game, or else that of `id1`.
 
