@@ -1,48 +1,56 @@
 # Roadmap
 
-bqtools should become a complete set of tools for making Quake mods and games, and an engine to play them in. All of it is to be built from small Blood packages that are worth reading by themselves.
+bqtools should become everything you need to make a Quake mod, or a whole game, and an engine to play it in. It will be built from small Blood packages that are each worth reading by themselves.
 
-It's for people who make mods, and for those who want to write one, or a whole game, in Blood.
+The 2021 re-release of Quake is what we aim to be compatible with. Every game in it should compile, load and play here, and so should the mods made for it.
 
-There are two tracks, and neither has to wait for the other. Each is in order, but nothing here has a date.
+Nothing here has a date.
 
-## The engine
+## Three experiments
 
-Today [bqclient](apps/bqclient/README.md) shows a level as a map in a terminal, on top of [engine](pkg/engine/README.md) and [qcserver](pkg/qcserver/README.md).
-
-1. **A console, and saved games.** *Next.* A `console` package has commands, settings, key bindings, history and completion, and draws nothing itself. Most of what comes later is switched on or off there. A saved game is a level's entities written as text, which the next step needs too.
-2. **Live QuakeC.** Save a file, and the game that's running goes on with the new code: see [below](#live-quakec).
-3. **Walls.** A `render` package draws the level in software, with its textures, light and models. It draws into plain memory, so tests can compare pictures. It starts in the terminal.
-4. **A window, and sound**, both in the client. Blood's `ui` package can open the window.
-5. **Playing together.** Co-op and deathmatch over a network, and recorded games. This comes last, as it asks the most of everything before it.
-
-## The tools
-
-Today [bqcc](apps/bqcc/README.md) compiles the QuakeC of 1996, and maps need other people's tools.
-
-1. **Today's QuakeC.** *Next.* What mods use now: a preprocessor, `+=`, `switch`, locals without `local`, and builtins known by name. The goal is to compile the game code of the 2021 re-release.
-2. **`bsp`**, a package that reads and writes all of a level's file. The server reads its own part of one now. The renderer needs this as well.
-3. **`bqbsp`** turns a `.map` from an editor into a level.
-4. **`bqvis`** works out what can be seen from where.
-5. **`bqlight`** lights a level, with a `.lit` file for coloured light.
-
-Then a mod can go from its source to a level that you walk around in without leaving this repository. The three map tools follow [id's own](https://github.com/id-Software/Quake-Tools/tree/master/qutils), as `bqcc` follows `qcc`.
-
-## Experiments
-
-These two are at the centre of the project, but nobody knows yet how far they go.
+The first two are at the centre of the project. Nobody knows yet how far any of them goes.
 
 ### Live QuakeC
 
-At 60 frames a second, a frame lasts 16.7 ms. `bqcc` compiles all of Quake's own QuakeC, 16,100 lines, in [6.1 ms](README.md#speed) of processor time on an M4 Pro. So a change could be in the game by the next frame or two.
+Save a file, and the game that's running goes on with the new code.
 
-Compiling is the easy half. The game that's running then has to move into the new program, where a field may be gone, or the function that a monster was about to call. FTEQW has two commands for this, `compile` and `applycompile`. The second writes out every entity as text and reads them into the new program, and that's where we'll start.
+`bqcc` compiles all of Quake's own QuakeC, 16,100 lines, in [6.1 ms](README.md#speed) of processor time on an M4 Pro. A frame lasts 16.7 ms at 60 a second, so compiling fits inside one. The goal is that the rest does too.
+
+Compiling is the easy half. The game then has to move into the new program while monsters are in the middle of things. FTEQW has a command for that, `applycompile`: it writes every global and entity out as text, with functions by name, and reads it all into the new program. We'll start there. Then comes the interesting question: what does a monster do when the function it was about to call is gone?
 
 ### Games in Blood
 
-[b2qc](apps/b2qc/README.md) turns a game in Blood into QuakeC, and [horde](examples/horde/README.md) is a complete mod made that way. A whole game goes the same way: it always becomes QuakeC, which other Quake engines can run too. `b2qc` takes only part of Blood so far, and more of the language comes as games need it. Live code should work for these games too.
+[b2qc](apps/b2qc/README.md) turns a game in Blood into QuakeC, so other Quake engines can run it too. [horde](examples/horde/README.md) is a complete mod made that way. `b2qc` takes only part of Blood so far, and more of the language comes as games need it. Live code should work for these games as well.
+
+### In a browser
+
+A link that opens a level, with nothing to install. Blood builds for WebAssembly, and the server's code already compiles for it. What's missing is a way to get at files there, and then the renderer. The levels would come from [LibreQuake](https://github.com/lavenderdotpet/LibreQuake), which is free to share.
+
+## The engine
+
+Today [bqclient](apps/bqclient/README.md) shows a level as a map in a terminal, on top of [engine](pkg/engine/README.md) and [qcserver](pkg/qcserver/README.md). In order:
+
+1. **A console, and saved games.** *Next.* You can type commands, change settings, bind keys, and carry on where you stopped. The `console` package draws nothing itself. A saved game is the state of a level as text: its entities, the program's globals, the light styles and the clock.
+2. **Live QuakeC**, which needs most of that state too.
+3. **Walls.** You see the level from the inside, with its textures, light and monsters, in the terminal at first. The `render` package draws in software, into plain memory, so tests can compare pictures. It has `caps: []`, so it can't touch a file or a screen, and a test holds it to no allocations per frame. The colours come from your own copy of Quake, or a free one.
+4. **A window, and sound**, both in the client. Blood's `ui` can open the window. Capturing the mouse and reaching the speakers may take a little C.
+5. **Playing together.** Co-op and deathmatch over a network, and recorded games, which are made of the same messages.
+
+## The tools
+
+Today [bqcc](apps/bqcc/README.md) compiles the QuakeC of 1996, and maps need other people's tools. In order:
+
+1. **Today's QuakeC.** *Next.* What mods use now, such as a preprocessor, `+=`, `switch` and enums. The goal is to compile all [six codebases of the re-release](https://github.com/id-Software/quake-rerelease-qc), and then to play them in `qcserver`, which has to learn how they translate their messages.
+2. **`bsp`**, a package that reads and writes a whole level. The server reads only its own part of one now. The engine's walls need this first: it's the one place where the two lists meet.
+3. **`bqbsp`** turns the `.map` from an editor into a level, with textures from a WAD, and shows you where it leaks.
+4. **`bqvis`** works out what can be seen from where, on every core. A slow, obvious version stays beside the fast one, and random levels check that they agree.
+5. **`bqlight`** lights a level, with a `.lit` file for coloured light. Every face is a task of its own, with SIMD for the rays, and the file is the same however many cores made it.
+
+Then an editor and this repository are enough to make a level, compile it and walk around in it.
+
+The map tools start from [id's own](https://github.com/id-Software/Quake-Tools/tree/master/qutils) and add what mappers use now: Valve 220 texture axes, BSP2 for big levels, and coloured light. `bqcc` writes the same bytes as `qcc` for Quake's own code, but these won't try to match id's.
 
 ## Not planned
 
 - **Quake's own files**, or anything made from them. You bring your own.
-- **Drawing on a graphics card**, for now.
+- **A renderer that uses the graphics card.** Software first.
