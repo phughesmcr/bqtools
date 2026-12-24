@@ -4,7 +4,7 @@
 
 **Tools for Quake's game code, written in Blood.**
 
-[Speed](#speed) · [Get started](#get-started) · [QuakeC to Blood](#from-quakec-to-blood) · [The Blood in it](#the-blood-in-it) · [Code tour](apps/bqcvm/TOUR.md)
+[Speed](#speed) · [Get started](#get-started) · [QuakeC to Blood](#from-quakec-to-blood) · [Blood to QuakeC](#from-blood-to-quakec) · [The Blood in it](#the-blood-in-it) · [Code tour](apps/bqcvm/TOUR.md)
 
 [![Tests](https://github.com/phughesmcr/bqtools/actions/workflows/test.yml/badge.svg)](https://github.com/phughesmcr/bqtools/actions/workflows/test.yml)
 
@@ -164,6 +164,42 @@ To translate it yourself:
 ```sh
 blood run qc2b.main -- examples/lamps/progs.src -o /tmp/lamps
 ```
+
+## From Blood to QuakeC
+
+`b2qc` goes the other way. Give it the Blood above, and it writes this:
+
+```c
+void() switch_use =
+{
+	local entity lamp;
+	lamp = find(world, targetname, self.target);
+	while (lamp != world)
+	{
+		if (!lamp.state)
+		{
+			lamp.state = 1;
+			lamp.think = lamp_flicker;
+			lamp.nextthink = time + 1 + random();
+		}
+		lamp = find(lamp, targetname, self.target);
+	}
+	sound(self, CHAN_VOICE, "switches/on.wav", 1, ATTN_NORMAL);
+};
+```
+
+The world and the entity are globals again, and `state` is a `float`. Comments don't come along.
+
+Now the round trip: give that QuakeC to `qc2b`, and the switch and its lamps come out as the same Blood they started as, less the comments. `state` is even a `bool` again, as the translator works that out from the QuakeC.
+
+To try it, there and back:
+
+```sh
+blood run b2qc.main -- examples/lamps/*.blood -o /tmp/lamps.qc
+blood run qc2b.main -- /tmp/lamps.qc -o /tmp/lamps-again
+```
+
+You can also write a game in Blood to begin with. `bqcc` takes it as it is, and goes through `b2qc` on the way to bytecode. `b2qc` is experimental: it takes [part of the language](apps/b2qc/README.md#what-a-game-can-use), and refuses the rest with a message that says where.
 
 ## The Blood in it
 
