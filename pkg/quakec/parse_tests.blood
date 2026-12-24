@@ -61,6 +61,42 @@ test "parentheses are written only where they change the meaning" {
     assert text.contains("m = n && o;")
 }
 
+test "what's printed doesn't run into what comes next" {
+    let text = printed("""
+        $$frame run1 run2
+        void() f = [$$run1, f]
+        {
+            print($$run2 );
+            print($$run1 , $$run2 );
+            a = $$run1 .x + ($$run2 );
+            $$run1 (a);
+            a = 5 .x + (-1.5).x + 5 .(x);
+            a = self.5 .x;
+        };
+        """)?
+    assert text.contains("void() f = [$$run1, f]\n")
+    assert text.contains("print($$run2 );") && text.contains("print($$run1, $$run2 );")
+    assert text.contains("a = 5 .x + -1.5 .x + 5 .x;")
+}
+
+test "a name that starts a statement isn't taken for a keyword" {
+    let text = printed("""
+        void() f =
+        {
+            (return) = 1;
+            (if) (a);
+            (do);
+            (local) + 1;
+            (while).x = 2;
+            if (a) (while);
+            (else) = 3;
+            a = return + if(do);
+            return return;
+        };
+        """)?
+    assert text.contains("(return) = 1;") && text.contains("(if)(a);") && text.contains("a = return + if(do);")
+}
+
 test "an else stays with its if in a tree that code built" {
     let name = Expr { id: 0, kind: .Name("a") }
     let inner: Statement = .If(name.clone(), .Evaluate(name.clone()), .None)
@@ -71,6 +107,31 @@ test "an else stays with its if in a tree that code built" {
     let file = File { name: "a.qc", definitions: [.Declare(Declaration { ty, declarators: [f] })], places: [] }
     let text = std.text.from_utf8(file.to_source())?
     assert text.contains("if (a)\n\t{\n\t\tif (a)\n\t\t\ta;\n\t}\n\telse\n\t\ta;")
+}
+
+/// A random expression, with parentheses round every part.
+priv fn random_expression(mut random: std.Tape, depth: u64) -> str {
+    let leaves = ["a", "return", "else", "float", "$$run1", "5", "-0.5", "99999999999999999999999999999999999999999", "'1 -2 0.5'", "\")\""]
+    if depth == 0 || random.pick(4) == 0 { return "(${leaves[random.pick(leaves.len())]} )" }
+    let x = random_expression(mut random, depth - 1)
+    let y = random_expression(mut random, depth - 1)
+    match random.pick(9) {
+        0 => "($x.$y)"
+        1 => "($x($y, $x))"
+        2 => "(!$x)"
+        3 => "($x = $y)"
+        4 => "($x & $y)"
+        5 => "($x - $y)"
+        6 => "($x < $y)"
+        7 => "($x && $y)"
+        _ => x
+    }
+}
+
+test "what's printed parses to the same tree, whatever is next to what" (seed: u64, mut random: std.Tape) {
+    let _ = seed
+    let statements = ["if ${random_expression(mut random, 1)} ${random_expression(mut random, 4)};" for _ in 0..20]
+    let _ = printed("$$frame run1\nvoid() f = { ${std.text.join(statements, "\n")} };")?
 }
 
 /// Why `source` doesn't parse, or nothing if it does.
@@ -114,7 +175,10 @@ test "a character that QuakeC doesn't have is named" {
 
 test "numbers are read as C reads them, and written without exponents" {
     assert number_value(std.bytes.of_str("-12.5")) == -12.5 && number_value(std.bytes.of_str("1.2.3")) == 1.2
-    assert number_value(std.bytes.of_str("5.")) == 5.0
+    assert number_value(std.bytes.of_str("5.")) == 5.0 && number_value(std.bytes.of_str(" \t-5")) == -5.0
+    for none in ["", "-", "-.", "x1"] {
+        assert number_value(std.bytes.of_str(none)).to_bits() == 0
+    }
     let numbers: [f32; 6] = [0.0, 0.1, -16.5, 16777216.0, 0.000001, 340000000000000000000000000000000000000.0]
     for x in numbers {
         assert number_value(std.bytes.of_str(number_text(x))) == x
@@ -128,7 +192,20 @@ test "a number too small for 18 decimals is written out too" {
     for x in numbers {
         assert number_value(std.bytes.of_str(number_text(x))) == x
     }
-    assert number_value(std.bytes.of_str(number_text(std.f32.INFINITY))) == std.f32.INFINITY
+}
+
+test "a number too big for a float is infinity, and is written as one" {
+    let big = std.text.repeat("9", 50)
+    let text = printed("float a = $big, b = -$big;")?
+    let written = "1${std.text.repeat("0", 39)}"
+    assert text == "float a = $written, b = -$written;\n"
+    assert number_value(std.bytes.of_str(written)) == std.f32.INFINITY
+}
+
+test "a vector's numbers can have white space before them, and a sign with no digits is zero" {
+    let file = parse("a.qc", std.bytes.of_str("vector a = ' 1 2 3', b = '\t.5 2 3', c = '- 1 2';"))?
+    let vectors = std.text.from_utf8(file.to_source())?
+    assert vectors == "vector a = '1 2 3', b = '0.5 2 3', c = '0 1 2';\n"
 }
 
 test "a zero byte doesn't pass for the end of the file" {
@@ -151,7 +228,13 @@ test "a builtin's number is one that a program can hold" {
     for number in ["0", "1.5", "2147483648", "99999999999999"] {
         assert refusal("void() f = #$number;") == "a.qc:1:13: expected a builtin's number, which is a whole one from 1 to 2147483647, found a number"
     }
+    assert refusal("void() f = #-1;") == "a.qc:1:13: expected a builtin's number, found `-`"
     assert refusal("void() f = #1;") == ""
+}
+
+test "a `$$frame` line stands between declarations" {
+    assert refusal("float x,\n$$frame a\ny;") == "a.qc:2:1: expected a name, found a `$$frame` line"
+    assert refusal("void() f = {\n$$frame a\n};") == "a.qc:2:1: expected a value, found a `$$frame` line"
 }
 
 test "what nests too deep is refused, not a crash" {
