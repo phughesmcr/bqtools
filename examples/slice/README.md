@@ -8,7 +8,7 @@ The commands here are for the repository's root. To test it:
 blood test examples/slice
 ```
 
-It goes back to QuakeC too. What only matters when it runs as Blood, such as [world.blood](world.blood) and the tests, is left out:
+It goes back to QuakeC too. What only matters when it runs as Blood, such as the tests, is left out:
 
 ```bash
 blood build b2qc.main

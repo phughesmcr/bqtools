@@ -35,7 +35,7 @@ A monster that can't find anybody for a while comes in again somewhere closer, s
 | [player.blood](player.blood), [weapons.blood](weapons.blood), [items.blood](items.blood) | What players do, shoot and pick up |
 | [combat.blood](combat.blood) | Damage |
 | [level.blood](level.blood), [left_out.blood](left_out.blood) | What it does with the rest of a level |
-| [defs.blood](defs.blood), [world.blood](world.blood) | The fields and globals, and `qc` standing in for the engine |
+| [defs.blood](defs.blood) | The fields and globals |
 
 To change the game, start with `budget_for` and `reward_for` in [waves.blood](waves.blood), or `cost_of` and `first_wave` in [kinds.blood](kinds.blood).
 

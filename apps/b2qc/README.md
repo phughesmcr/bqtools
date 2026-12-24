@@ -128,7 +128,7 @@ pub struct World {
 
 The world is the struct with a `qc.Engine` in it, and its entities are what its `ents` is an `Arena` of. The names of both are the game's to choose.
 
-To run as Blood too, each field needs a default, and the game needs `World.new`, `World.animate` and an `impl qc.Game for World`. The slice has them in [world.blood](../../examples/slice/world.blood), which another game can copy. `@derive(qc.HasBody)` on `Edict` lets `qc` at the fields that the engine works on, and names any that are missing. `b2qc` leaves all of that out.
+To run as Blood too, each field needs a default, and the world needs `@derive(qc.Game)`, as [the slice's](../../examples/slice/defs.blood) has. That lets `qc` at the fields that the engine works on, names any that are missing, and writes `World.new` and `World.animate`. `b2qc` leaves it out.
 
 - **A field with an engine field's name is the engine's.** `classname` is, and `speed` becomes `.float speed;`. QuakeC's `use` is `use_it`, as `use` is a word of Blood's. A field of the engine's with another type is refused.
 - **A game's globals are fields of the world**, `w.kills`. The engine's are its own, `w.engine.time`, and a world that has a `time` as well is refused.
@@ -179,7 +179,7 @@ Functions can have up to 8 parameters besides the world, and can recurse. One th
 All the files in a game's folder can be given, as `examples/slice/*.blood`, although some of what's in them is only for running as Blood. `b2qc` leaves that out:
 
 - files named `package.blood` or `*_tests.blood`, and `test` blocks
-- every `impl`, such as `impl qc.Game for World`
+- every `impl` and `@derive`, such as `@derive(qc.Game)`
 - functions of a type, such as `World.new`
 - functions with a `needs`, such as `main`
 

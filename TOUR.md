@@ -77,6 +77,7 @@ The interpreter is a loop around a `match`. There are two: `loop.blood` does the
 Each game puts its variables somewhere else, so the engine finds them by name.
 
 - **Enums that name themselves.** `std.Enum` derives `trace_endpos` from `.TraceEndpos`. A misspelled field is a compile error, not a crash in the middle of a level.
+- **A derive of our own.** A game in Blood puts `@derive(qc.Game)` on its world. [qc/derive.blood](pkg/qc/derive.blood) looks through the arena to the struct on each entity, copies the fields that the engine shares, and names any that are missing.
 - **Generics that earn their place.** `Definitions<Known>` serves both globals and fields. Its functions ask only for the traits that they use.
 - **A number with a meaning.** An `Entity` is one `u32`, but no one can pass a frame number for it.
 

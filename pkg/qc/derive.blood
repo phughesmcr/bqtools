@@ -1,0 +1,168 @@
+/// `@derive(qc.Game)`, for the struct that a game keeps its globals and its entities in.
+namespace qc
+
+/// Joins a world to the engine, through its `qc.Engine` and its arena of entities. An entity needs each field of
+/// `Body`, a `think` and a `touch`, and one that's missing or has another type is refused by name. Every
+/// field of the world needs a default.
+///
+/// It also writes `World.new`, for a world that holds only the world entity, and `World.animate`, for a QuakeC
+/// `[$frame, next]` line: that shows a frame, and picks what happens next.
+@budget(max_steps: 500000)
+pub fn derive_game(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.Refused } {
+    let parts = Parts.of(s)?
+    let (engine, ents, edict) = (parts.engine.clone(), parts.ents.clone(), parts.edict)
+    let body = std.meta.declared_use(s, "qc.Body")?
+    let b = std.meta.builder(s)
+    // What each method takes, after the world itself: an entity as a rule, and then whatever else there is.
+    let w = std.meta.param(mut b, 0)
+    let e = std.meta.param(mut b, 1)
+    let given = std.meta.param(mut b, 2)
+    let change = std.meta.param(mut b, 1)
+    let reads: Vec<std.meta.FieldInit> = []
+    let writes: Vec<std.meta.Expr> = []
+    for name in parts.shared {
+        reads.push(std.meta.FieldInit { name: name.clone(), value: quote { $w.$(ents)[$e].$(name).clone() } })
+        writes.push(quote { $w.$(ents)[$e].$(name) = $given.$(name).clone() })
+    }
+    let fns: Vec<std.meta.ImplFn> = [
+        method("engine", quote { $w.$(engine) })
+        method("with_engine", quote { lend(mut $w.$(engine), $change) })
+        method("edict_count", quote { std.arena.Arena.len($w.$(ents)) })
+        method("spawn", quote { std.arena.Arena.alloc(mut $w.$(ents), $edict {}) })
+        method("is_free", quote { $w.$(ents)[$e].is_free })
+        method("body", quote { $body { ..$reads } })
+        method("set_body", std.meta.block_stmts(mut b, writes))
+        method("think", quote { call_think(mut $w, $w.$(ents)[$e].think.clone(), $e) })
+        method("touch", quote { call_touch(mut $w, $w.$(ents)[$e].touch.clone(), $e, $given) })
+    ]
+    let world = std.meta.push_ty(mut b, .Named { def: s.target, args: [] })
+    let new = parts.new_world(s, mut b, world)
+    let animate = parts.animate(s, mut b, world)
+    std.meta.items(b, [.Impl { trait_def: s.trait_def, self_type: world, fns }, new, animate])
+}
+
+/// What there is to know of a world and its entities.
+priv struct Parts {
+    /// The field that holds the engine, and the one that holds the entities.
+    engine: str
+    ents: str
+    entity: std.meta.Ty
+    /// The struct that the game keeps on each entity.
+    edict: std.meta.Def
+    /// The fields that it shares with `Body`.
+    shared: Vec<str>
+    /// The `Option` that its `think` is, and the function in it.
+    option: std.meta.Def
+    think: std.meta.Ty
+}
+
+priv fn Parts.of(s: std.meta.Schema) -> Parts fails { std.meta.Refused } {
+    let own = s.fields()
+    let .Some(engine_at) = own.find_index { f => path_of(s, f.ty) == "qc.Engine" } else {
+        fail std.meta.Refused { field: "", reason: "a game's world needs a `qc.Engine`" }
+    }
+    let .Some(ents_at) = own.find_index { f => path_of(s, f.ty) == "std.arena.Arena" } else {
+        fail std.meta.Refused { field: "", reason: "a game's world needs a `std.arena.Arena` of its entities" }
+    }
+    let ents = own[ents_at].name.clone()
+    let (_, args) = generic(s, own[ents_at])?
+    if args.len() != 2 || path_of(s, args[0]) != "qc.Entity" {
+        fail std.meta.Refused { field: ents, reason: "this has to be a `std.arena.Arena<qc.Entity, ..>`" }
+    }
+    let .Named { def: edict, .. } = s.types[args[1].id] else {
+        fail std.meta.Refused { field: ents, reason: "an entity has to be a struct" }
+    }
+    let info = std.meta.def_info(s, edict)
+    let kept = fields_of(s, edict)?
+    let shared: Vec<str> = []
+    for f in fields_of(s, std.meta.declared_use(s, "qc.Body")?)? {
+        if field_named(kept, f.name, ents, info.path)?.ty.id != f.ty.id {
+            fail std.meta.Refused { field: ents, reason: "`${info.path}` has a `${f.name}` of another type than `qc.Body` has" }
+        }
+        shared.push(f.name.clone())
+    }
+    let _ = field_named(kept, "touch", ents, info.path)?
+    let (option, held) = generic(s, field_named(kept, "think", ents, info.path)?)?
+    Parts { engine: own[engine_at].name.clone(), ents, entity: args[0], edict, shared, option, think: held[0] }
+}
+
+/// `World.new`.
+priv fn Parts.new_world(p: Parts, s: std.meta.Schema, mut b: std.meta.Builder, world: std.meta.Ty) -> std.meta.Item {
+    let (this, edict) = (s.target, p.edict)
+    let fields: Vec<std.meta.FieldInit> = [std.meta.FieldInit { name: p.ents.clone(), value: quote { std.arena.Arena.from_vec([$edict {}]) } }]
+    function("${std.meta.def_info(s, this).name}.new", [], world, quote { $this { ..$fields } })
+}
+
+/// `World.animate`.
+priv fn Parts.animate(p: Parts, s: std.meta.Schema, mut b: std.meta.Builder, world: std.meta.Ty) -> std.meta.Item {
+    let (game, ents) = (s.trait_def, p.ents.clone())
+    let w = std.meta.param(mut b, 0)
+    let e = std.meta.param(mut b, 1)
+    let frame = std.meta.param(mut b, 2)
+    let next = std.meta.param(mut b, 3)
+    let some = std.meta.push_expr(mut b, .EnumInit {
+        ty: p.option,
+        type_args: [p.think],
+        variant: "Some",
+        fields: [std.meta.FieldInit { name: "value", value: next }],
+    })
+    let body = std.meta.block_stmts(mut b, [quote { $(game).hold(mut $w, $e, $frame) }, quote { $w.$(ents)[$e].think = $some }])
+    let float = std.meta.push_ty(mut b, .Scalar { kind: .F32 })
+    let params: Vec<std.meta.ParamSig> = [
+        parameter("w", world, .Inout)
+        parameter("me", p.entity, .Read)
+        parameter("frame", float, .Read)
+        parameter("next", p.think, .Read)
+    ]
+    function("${std.meta.def_info(s, s.target).name}.animate", params, std.meta.push_ty(mut b, .Unit), body)
+}
+
+priv fn method(name: str, body: std.meta.Expr) -> std.meta.ImplFn { std.meta.ImplFn { name: name.clone(), overflow: .Default, body } }
+
+priv fn parameter(name: str, ty: std.meta.Ty, convention: std.meta.Convention) -> std.meta.ParamSig {
+    std.meta.ParamSig { name: name.clone(), ty, convention, attrs: [], refined: .None }
+}
+
+priv fn function(move name: str, move params: Vec<std.meta.ParamSig>, return_type: std.meta.Ty, body: std.meta.Expr) -> std.meta.Item {
+    .Fn { name, params, return_type, r#needs: [], overflow: .Default, body }
+}
+
+priv fn fields_of(s: std.meta.Schema, def: std.meta.Def) -> Vec<std.meta.Field> fails { std.meta.Refused } {
+    let info = std.meta.def_info(s, def)
+    let .Struct { fields, .. } = info.shape else { fail std.meta.Refused { field: "", reason: "`${info.path}` isn't a struct" } }
+    fields.clone()
+}
+
+/// The field of an entity's with that name. `ents` is where the world has the entities, and `edict` what they are.
+priv fn field_named(kept: [std.meta.Field], name: str, ents: str, edict: str) -> std.meta.Field fails { std.meta.Refused } {
+    let .Some(at) = kept.find_index { f => f.name == name } else {
+        fail std.meta.Refused { field: ents.clone(), reason: "`$edict` needs a field `$name`" }
+    }
+    kept[at].clone()
+}
+
+/// The generic type that a field has, and what it's given.
+priv fn generic(s: std.meta.Schema, f: std.meta.Field) -> (std.meta.Def, Vec<std.meta.Ty>) fails { std.meta.Refused } {
+    if s.types[f.ty.id] is .Named { def, args } && !args.is_empty() { return (def, args.clone()) }
+    fail std.meta.Refused { field: f.name.clone(), reason: "this has to be an `Option` of a function" }
+}
+
+/// The full name of a type, or nothing if it has none.
+priv fn path_of(s: std.meta.Schema, ty: std.meta.Ty) -> str {
+    if s.types[ty.id] is .Named { def, .. } { std.meta.def_info(s, def).path.clone() } else { "" }
+}
+
+// What the derived code calls, for what can't be quoted yet: a call of a closure, and `if .. is`.
+
+/// Lets `change` at the engine.
+pub fn lend(mut engine: Engine, change: (mut Engine) -> ()) { change(mut engine) }
+
+/// Calls a `think`, if there is one.
+pub fn call_think<W>(mut w: W, think: Option<fn(mut W, Entity)>, e: Entity) {
+    if think is .Some(call) { call(mut w, e) }
+}
+
+/// Calls a `touch`, if there is one.
+pub fn call_touch<W>(mut w: W, touch: Option<fn(mut W, Entity, Entity)>, e: Entity, other: Entity) {
+    if touch is .Some(call) { call(mut w, e, other) }
+}
