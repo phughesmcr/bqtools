@@ -11,6 +11,7 @@ blood test examples/slice
 It goes back to QuakeC too. What only matters when it runs as Blood, such as [world.blood](world.blood) and the tests, is left out:
 
 ```bash
+blood build b2qc.main
 ./b2qc examples/slice/*.blood -o slice.qc
 ```
 
@@ -19,6 +20,7 @@ It goes back to QuakeC too. What only matters when it runs as Blood, such as [wo
 [level.blood](level.blood) adds a `worldspawn` and a player, which is enough to walk about id's levels:
 
 ```bash
+blood build bqcc.main
 ./bqcc examples/slice/*.blood -o progs.dat
 ```
 
