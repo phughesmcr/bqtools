@@ -134,7 +134,7 @@ A program that has no entities, such as [hello](../../examples/hello/hello.blood
 
 ## What it doesn't cover
 
-- **Going back to QuakeC**, for some of what comes out. [b2qc](../b2qc/README.md) and `bqcc` don't take a global that starts at something other than zero and changes, bits of a number that may go below zero, or a field whose function returns something. Quake has none of those.
+- **Going back to QuakeC**, for some of what comes out. [b2qc](../b2qc/README.md) and `bqcc` don't take a global that starts at something other than zero and changes, bits of a number that may go below zero, a field whose function returns something, or a function with 8 parameters that uses `self`, which makes 9. Quake has none of those.
 - **A flag that's taken away when it isn't there.** `self.flags = self.flags - FL_ONGROUND` without the flag gives QuakeC a nonsense number, and stops Blood, where a `u32` can't go below zero.
 - **The clock in a `touch` that does nothing.** An engine sets `time` back to the frame's before it calls any `touch`, `SUB_Null` too, and has nothing to call for `.None`. What's running then goes on with a `time` that's a hair later.
 - **Zero below zero.** `0 * -1` is `-0`, which an `if` in QuakeC takes for true and Blood takes for false. `0 - x` is plain 0 in QuakeC if `x` is 0, and `-x` is `-0`, which `vtos` shows.

@@ -174,7 +174,7 @@ void() stand1 = [0, stand2]
 
 The engine is all of [`qc`](../../pkg/qc/engine.blood): what its `Engine` and [`Game`](../../pkg/qc/game.blood) do, its functions, constants and enums, and the engine's globals. An entity can have any of the engine's fields.
 
-Functions can have up to 8 parameters, counting neither the world nor what's in `self` and `other`, and can recurse. A game can be any number of files, in one namespace, and they can use each other in any order.
+Functions can have up to 8 parameters besides the world, and can recurse. One that can go in a field has its entities in `self` and `other`, so they don't count. A game can be any number of files, in one namespace, and they can use each other in any order.
 
 All the files in a game's folder can be given, as `examples/slice/*.blood`, although some of what's in them is only for running as Blood. `b2qc` leaves that out:
 
