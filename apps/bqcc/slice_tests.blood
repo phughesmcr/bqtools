@@ -115,18 +115,124 @@ priv fn natively(steps: [Step]) -> Vec<str> {
     seen
 }
 
-/// The engine around the compiled game, doing what `qc` does.
+/// The engine around the compiled game. It's `qc` again, with the VM's entities for a world, so that both
+/// sides move alike and only the game's own code can differ.
 priv struct Host {
     vm: bqcvm.Vm
-    events: Vec<str>
-    console: str = ""
+    engine: qc.Engine = qc.Engine {}
+    /// What first went wrong while `qc` was at work, which has no way to say so.
+    fault: Option<bqcvm.FaultKind> = .None
+}
+
+/// Every `Solid`, `Movetype` and `Takedamage` at its number.
+priv const SOLIDS: [qc.Solid; 5] = [.Not, .Trigger, .Bbox, .Slidebox, .Bsp]
+priv const MOVETYPES: [qc.Movetype; 12] = [
+    .None, .AngleNoClip, .AngleClip, .Walk, .Step, .Fly, .Toss, .Push, .NoClip, .FlyMissile, .Bounce, .BounceMissile,
+]
+priv const TAKEDAMAGES: [qc.Takedamage; 3] = [.No, .Yes, .Aim]
+
+impl qc.Game for Host {
+    fn engine(h: Host) -> view qc.Engine { h.engine }
+
+    fn with_engine(mut h: Host, change: (mut qc.Engine) -> ()) { change(mut h.engine) }
+
+    fn edict_count(h: Host) -> u64 { h.vm.entities.len() }
+
+    fn add_edict(mut h: Host) {
+        try { let _ = h.vm.entities.spawn(h.engine.time.to_f64())? } catch { fault => h.stop(move fault) }
+    }
+
+    fn remove(mut h: Host, e: qc.Entity) {
+        try { h.vm.remove(back_to(e))? } catch { fault => h.stop(move fault) }
+    }
+
+    fn is_free(h: Host, e: qc.Entity) -> bool { !h.vm.entities.is_in_use(back_to(e)) }
+
+    fn body(h: Host, e: qc.Entity) -> qc.Body {
+        let body: Option<qc.Body> = try h.read_body(back_to(e))
+        body ?? qc.Body {}
+    }
+
+    fn with_body(mut h: Host, e: qc.Entity, change: (mut qc.Body) -> ()) {
+        try {
+            let body = h.read_body(back_to(e))?
+            change(mut body)
+            h.write_body(back_to(e), body)?
+        } catch {
+            fault => h.stop(move fault)
+        }
+    }
+
+    fn think(mut h: Host, e: qc.Entity) { h.run_field(e, .Think, qc.WORLD) }
+
+    fn touch(mut h: Host, e: qc.Entity, other: qc.Entity) { h.run_field(e, .Touch, other) }
 }
 
 priv fn there(v: bqcvm.Vec3) -> qc.Vec3 { qc.vec3(v.x, v.y, v.z) }
 
 priv fn back(v: qc.Vec3) -> bqcvm.Vec3 { bqcvm.vec3(v.x, v.y, v.z) }
 
-priv fn Host.start(mut h: Host, name: str, me: bqcvm.Entity, other: bqcvm.Entity)
+priv fn there_at(e: bqcvm.Entity) -> qc.Entity { qc.Entity { i: e.slot() } }
+
+priv fn back_to(e: qc.Entity) -> bqcvm.Entity { bqcvm.Entity.at(e.i) }
+
+priv fn Host.stop(mut h: Host, move fault: bqcvm.FaultKind) {
+    if h.fault is .None { h.fault = .Some(move fault) }
+}
+
+priv fn Host.read_body(h: Host, e: bqcvm.Entity) -> qc.Body fails { bqcvm.FaultKind } {
+    qc.Body {
+        is_free: !h.vm.entities.is_in_use(e),
+        model: std.text.from_utf8_lossy(h.vm.text(h.vm.word(e, .Model)?)?),
+        origin: there(h.vm.vector(e, .Origin)?),
+        angles: there(h.vm.vector(e, .Angles)?),
+        velocity: there(h.vm.vector(e, .Velocity)?),
+        avelocity: there(h.vm.vector(e, .Avelocity)?),
+        mins: there(h.vm.vector(e, .Mins)?),
+        maxs: there(h.vm.vector(e, .Maxs)?),
+        size: there(h.vm.vector(e, .Size)?),
+        solid: SOLIDS[h.vm.float(e, .Solid)?.to_u64()],
+        movetype: MOVETYPES[h.vm.float(e, .Movetype)?.to_u64()],
+        takedamage: TAKEDAMAGES[h.vm.float(e, .Takedamage)?.to_u64()],
+        flags: h.vm.float(e, .Flags)?.to_u32(),
+        frame: h.vm.float(e, .Frame)?,
+        ideal_yaw: h.vm.float(e, .IdealYaw)?,
+        yaw_speed: h.vm.float(e, .YawSpeed)?,
+        ltime: h.vm.float(e, .Ltime)?,
+        nextthink: h.vm.float(e, .Nextthink)?,
+        goalentity: there_at(h.vm.entity(e, .Goalentity)?),
+        chain: there_at(h.vm.entity(e, .Chain)?),
+    }
+}
+
+/// Keeps what `qc` changes. The rest of a body is only ever the game's to change, or `remove`'s.
+priv fn Host.write_body(mut h: Host, e: bqcvm.Entity, body: qc.Body) fails { bqcvm.FaultKind } {
+    h.vm.set_vector(e, .Origin, back(body.origin))?
+    h.vm.set_vector(e, .Angles, back(body.angles))?
+    h.vm.set_vector(e, .Velocity, back(body.velocity))?
+    h.vm.set_vector(e, .Avelocity, back(body.avelocity))?
+    h.vm.set_vector(e, .Mins, back(body.mins))?
+    h.vm.set_vector(e, .Maxs, back(body.maxs))?
+    h.vm.set_vector(e, .Size, back(body.size))?
+    h.vm.set_float(e, .Flags, body.flags.to_f32())?
+    h.vm.set_float(e, .IdealYaw, body.ideal_yaw)?
+    h.vm.set_float(e, .Ltime, body.ltime)?
+    h.vm.set_float(e, .Nextthink, body.nextthink)?
+}
+
+/// Runs the function that one of an entity's fields holds, if it holds any.
+priv fn Host.run_field(mut h: Host, e: qc.Entity, field: bqcvm.Field, other: qc.Entity) {
+    provide { bqcvm.Console.Drop } {
+        try {
+            let f = h.vm.word(back_to(e), field)?
+            if f != 0 { h.call(f, e, other)? }
+        } catch {
+            fault => h.stop(move fault)
+        }
+    }
+}
+
+priv fn Host.start(mut h: Host, name: str, me: qc.Entity)
     needs { bqcvm.Console, std.test.Asserts }
     fails { bqcvm.FaultKind }
 {
@@ -134,13 +240,13 @@ priv fn Host.start(mut h: Host, name: str, me: bqcvm.Entity, other: bqcvm.Entity
         std.test.fail_msg("no function $name")
         return
     }
-    h.call(f, me, other)?
+    h.call(f, me, qc.WORLD)?
 }
 
-priv fn Host.call(mut h: Host, f: u32, me: bqcvm.Entity, other: bqcvm.Entity) needs { bqcvm.Console } fails { bqcvm.FaultKind } {
-    h.vm.set_me(me)?
-    h.vm.set_other(other)?
-    h.vm.set_clock(h.vm.time.to_f32())?
+priv fn Host.call(mut h: Host, f: u32, me: qc.Entity, other: qc.Entity) needs { bqcvm.Console } fails { bqcvm.FaultKind } {
+    h.vm.set_me(back_to(me))?
+    h.vm.set_other(back_to(other))?
+    h.vm.set_clock(h.engine.time)?
     h.vm.start(f)?
     while h.vm.resume()? is .Some(builtin) {
         h.builtin(builtin)?
@@ -149,81 +255,43 @@ priv fn Host.call(mut h: Host, f: u32, me: bqcvm.Entity, other: bqcvm.Entity) ne
 
 /// The text of a builtin's arguments, from `first` on, run together.
 priv fn Host.words(h: Host, first: u64) -> str fails { bqcvm.FaultKind } {
-    let text = ""
-    for i in first..h.vm.arg_count() {
-        text.push(h.vm.arg_text(i)?)
-    }
-    text
+    std.text.join([h.vm.arg_text(i)? for i in first..h.vm.arg_count()], "")
 }
 
-/// A movement of the VM's entity `e`, made by `qc`'s own code so that both sides move alike.
-@derive(Copy)
-priv enum Movement { Walk(f32, f32), Turn, Chase(f32) }
-
-priv fn Host.movement(mut h: Host, e: bqcvm.Entity, movement: Movement) fails { bqcvm.FaultKind } {
-    let w = slice.World.new()
-    let mover = w.spawn()
-    let goal = w.spawn()
-    w.ents[mover.i].origin = there(h.vm.vector(e, .Origin)?)
-    w.ents[mover.i].angles = there(h.vm.vector(e, .Angles)?)
-    w.ents[mover.i].ideal_yaw = h.vm.float(e, .IdealYaw)?
-    w.ents[mover.i].yaw_speed = h.vm.float(e, .YawSpeed)?
-    w.ents[mover.i].goalentity = goal
-    w.ents[goal.i].origin = there(h.vm.vector(h.vm.entity(e, .Goalentity)?, .Origin)?)
-    match movement {
-        .Walk(yaw, dist) => h.vm.return_bool(w.walkmove(mover, yaw, dist))
-        .Turn => w.changeyaw(mover)
-        .Chase(dist) => w.movetogoal(mover, dist)
-    }
-    h.vm.set_vector(e, .Origin, back(w.ents[mover.i].origin))?
-    h.vm.set_vector(e, .Angles, back(w.ents[mover.i].angles))?
-    h.vm.set_float(e, .IdealYaw, w.ents[mover.i].ideal_yaw)?
-}
-
+/// Has `qc` do what the program asks of its engine, or the VM where that needs nothing of a level.
 priv fn Host.builtin(mut h: Host, builtin: bqcvm.Builtin) needs { bqcvm.Console } fails { bqcvm.FaultKind } {
-    let e = h.vm.arg_entity(0)
+    let e = there_at(h.vm.arg_entity(0))
+    let me = there_at(h.vm.me()?)
     match builtin {
-        .SetModel => h.vm.set_word(e, .Model, h.vm.arg_word(1))?
-        // There's nothing to load.
+        // Nothing here looks at a model, and there's nothing to load.
+        .SetModel => h.vm.set_word(back_to(e), .Model, h.vm.arg_word(1))?
         .PrecacheModel | .PrecacheSound => {}
-        // Nothing is ever in the way, and the floor is where it should be.
-        .DropToFloor => h.vm.return_bool(true)
+        .SetOrigin => h.setorigin(e, there(h.vm.arg_vector(1)))
+        .SetSize => h.setsize(e, there(h.vm.arg_vector(1)), there(h.vm.arg_vector(2)))
+        .DropToFloor => h.vm.return_bool(h.droptofloor(me))
+        .CheckBottom => h.vm.return_bool(h.checkbottom(e))
+        .WalkMove => h.vm.return_bool(h.walkmove(me, h.vm.arg_float(0), h.vm.arg_float(1)))
+        .ChangeYaw => h.changeyaw(me)
+        .MoveToGoal => h.movetogoal(me, h.vm.arg_float(0))
         .TraceLine => {
-            h.set_global("trace_fraction", 1.0)?
-            h.set_global("trace_inopen", 1.0)?
-            h.set_global("trace_inwater", 0.0)?
+            h.engine.traceline(there(h.vm.arg_vector(0)), there(h.vm.arg_vector(1)), h.vm.arg_float(2) != 0.0, there_at(h.vm.arg_entity(3)))
+            h.set_global("trace_fraction", h.engine.trace_fraction)?
+            h.set_global("trace_inopen", if h.engine.trace_inopen { 1.0 } else { 0.0 })?
+            h.set_global("trace_inwater", if h.engine.trace_inwater { 1.0 } else { 0.0 })?
         }
-        .SetOrigin => h.vm.set_vector(e, .Origin, h.vm.arg_vector(1))?
-        .SetSize => h.set_size(e, h.vm.arg_vector(1), h.vm.arg_vector(2))?
-        .Sound => h.events.push("sound ${e.index} ${h.vm.arg_text(2)?}")
-        .CenterPrint => h.events.push("centerprint ${e.index} ${h.words(1)?}")
-        .Dprint => h.console.push(h.words(0)?)
-        .ObjError => {
-            let me = h.vm.me()?
-            h.events.push("objerror ${me.index} ${h.words(0)?}")
-            h.vm.remove(me)?
-        }
-        // The only one that's asked for is `skill`.
-        .Cvar => h.vm.return_float(1.0)
-        .Random => h.vm.return_float(0.5)
-        .VecToYaw => h.vm.return_float(qc.vectoyaw(there(h.vm.arg_vector(0))))
         .MakeVectors => {
-            let engine = qc.Engine {}
-            engine.makevectors(there(h.vm.arg_vector(0)))
-            h.vm.globals.set_vector(h.vm.at(.VForward)?, back(engine.v_forward))
+            h.engine.makevectors(there(h.vm.arg_vector(0)))
+            h.vm.globals.set_vector(h.vm.at(.VForward)?, back(h.engine.v_forward))
         }
-        .CheckBottom => h.vm.return_bool(true)
-        .WalkMove => h.movement(h.vm.me()?, .Walk(h.vm.arg_float(0), h.vm.arg_float(1)))?
-        .ChangeYaw => h.movement(h.vm.me()?, .Turn)?
-        .MoveToGoal => h.movement(h.vm.me()?, .Chase(h.vm.arg_float(0)))?
+        .VecToYaw => h.vm.return_float(qc.vectoyaw(there(h.vm.arg_vector(0))))
+        .Random => h.vm.return_float(h.engine.random())
+        .Cvar => h.vm.return_float(h.engine.cvar(h.vm.arg_text(0)?))
+        .Sound => h.engine.sound(e, h.vm.arg_text(2)?)
+        .CenterPrint => h.engine.centerprint(e, h.words(1)?)
+        .Dprint => h.engine.dprint(h.words(0)?)
+        .ObjError => h.objerror(me, h.words(0)?)
         _ => h.vm.builtin(builtin)?
     }
-}
-
-priv fn Host.set_size(mut h: Host, e: bqcvm.Entity, mins: bqcvm.Vec3, maxs: bqcvm.Vec3) fails { bqcvm.FaultKind } {
-    h.vm.set_vector(e, .Mins, mins)?
-    h.vm.set_vector(e, .Maxs, maxs)?
-    h.vm.set_vector(e, .Size, maxs.sub(mins))?
 }
 
 priv fn Host.set_global(mut h: Host, name: str, x: f32) fails { bqcvm.FaultKind } {
@@ -231,73 +299,17 @@ priv fn Host.set_global(mut h: Host, name: str, x: f32) fails { bqcvm.FaultKind 
     h.vm.globals.set_float(def.at, x)
 }
 
-priv fn Host.think(mut h: Host, e: bqcvm.Entity) needs { bqcvm.Console } fails { bqcvm.FaultKind } {
-    h.vm.set_float(e, .Nextthink, 0.0)?
-    let f = h.vm.word(e, .Think)?
-    if f != 0 { h.call(f, e, bqcvm.WORLD)? }
-}
-
-/// `qc.Game.frame`, over the VM's entities.
-priv fn Host.frame(mut h: Host, dt: f32) needs { bqcvm.Console } fails { bqcvm.FaultKind } {
-    let start = h.vm.time.to_f32()
-    for i in 1..h.vm.entities.len() {
-        let e = bqcvm.Entity.at(i)
-        if !h.vm.entities.is_in_use(e) { continue }
-        let due = h.vm.float(e, .Nextthink)?
-        let movetype = h.vm.float(e, .Movetype)?
-        if movetype == 7.0 {
-            let before = h.vm.float(e, .Ltime)?
-            let step = if due > 0.0 && due < before + dt { std.num.max(due - before, 0.0) } else { dt }
-            let moved = there(h.vm.vector(e, .Origin)?).add(there(h.vm.vector(e, .Velocity)?).scale(step))
-            h.vm.set_vector(e, .Origin, back(moved))?
-            h.vm.set_float(e, .Ltime, before + step)?
-            if due > before && due <= before + step { h.think(e)? }
-        } else {
-            if due > 0.0 && due <= start + dt {
-                h.vm.time = std.num.max(due, start).to_f64()
-                h.think(e)?
-                h.vm.time = start.to_f64()
-            }
-            if movetype == 4.0 && !h.vm.vector(e, .Velocity)?.is_zero() { h.fall(e, dt)? }
-        }
-    }
-    h.vm.time = (start + dt).to_f64()
-}
-
-priv fn Host.fall(mut h: Host, e: bqcvm.Entity, dt: f32) needs { bqcvm.Console } fails { bqcvm.FaultKind } {
-    let velocity = there(h.vm.vector(e, .Velocity)?)
-    let origin = there(h.vm.vector(e, .Origin)?).add(velocity.scale(dt))
-    velocity.z -= 800.0 * dt
-    let landed = velocity.z < 0.0 && origin.z <= 24.0
-    if landed {
-        origin.z = 24.0
-        velocity = qc.vec3(0.0, 0.0, 0.0)
-    }
-    h.vm.set_vector(e, .Origin, back(origin))?
-    h.vm.set_vector(e, .Velocity, back(velocity))?
-    if landed {
-        h.vm.add_flag(e, qc.FL_ONGROUND.to_i32())?
-        h.touch(e, bqcvm.WORLD)?
-    }
-}
-
-priv fn Host.touch(mut h: Host, e: bqcvm.Entity, by: bqcvm.Entity) needs { bqcvm.Console } fails { bqcvm.FaultKind } {
-    let f = h.vm.word(e, .Touch)?
-    if f != 0 { h.call(f, e, by)? }
-}
-
-priv fn Host.spawn(mut h: Host) -> bqcvm.Entity fails { bqcvm.FaultKind } { h.vm.entities.spawn(h.vm.time)? }
-
 priv fn Host.take(mut h: Host, step: Step) needs { bqcvm.Console, std.test.Asserts } fails { bqcvm.FaultKind } {
     match step {
         .Door(x, width, spawnflags) => {
-            let e = h.spawn()?
-            h.set_size(e, bqcvm.vec3(x, 0.0, 0.0), bqcvm.vec3(x + width, 16.0, 128.0))?
-            h.vm.set_float(e, .Spawnflags, spawnflags.to_f32())?
-            h.start("func_door", e, bqcvm.WORLD)?
+            let e = h.spawn()
+            h.setsize(e, qc.vec3(x, 0.0, 0.0), qc.vec3(x + width, 16.0, 128.0))
+            h.vm.set_float(back_to(e), .Spawnflags, spawnflags.to_f32())?
+            h.start("func_door", e)?
         }
         .Player(at) => {
-            let p = h.spawn()?
+            let e = h.spawn()
+            let p = back_to(e)
             let classname = h.vm.strings.keep(std.bytes.of_str("player"))
             h.vm.set_word(p, .Classname, classname)?
             h.vm.set_vector(p, .Origin, back(at))?
@@ -305,7 +317,7 @@ priv fn Host.take(mut h: Host, step: Step) needs { bqcvm.Console, std.test.Asser
             h.vm.set_float(p, .Health, 100.0)?
             h.vm.set_float(p, .Takedamage, 2.0)?
             h.vm.set_float(p, .Flags, qc.FL_CLIENT.to_f32())?
-            h.set_size(p, bqcvm.vec3(-16.0, -16.0, -24.0), bqcvm.vec3(16.0, 16.0, 32.0))?
+            h.setsize(e, qc.vec3(-16.0, -16.0, -24.0), qc.vec3(16.0, 16.0, 32.0))
             let .Some(player) = h.vm.program.find_global("player") else {
                 std.test.fail_msg("no global `player`")
                 return
@@ -313,25 +325,26 @@ priv fn Host.take(mut h: Host, step: Step) needs { bqcvm.Console, std.test.Asser
             h.vm.globals.set_entity(player.at, p)
         }
         .Dog(at) => {
-            let e = h.spawn()?
-            h.vm.set_vector(e, .Origin, back(at))?
-            h.start("monster_dog", e, bqcvm.WORLD)?
+            let e = h.spawn()
+            h.setorigin(e, at)
+            h.start("monster_dog", e)?
         }
         .Run(seconds) => {
             for _ in 0..(seconds / DT).round().to_u64() {
-                h.frame(DT)?
+                h.frame(DT)
             }
         }
-        .Touch(e, by) => h.touch(bqcvm.Entity.at(e), bqcvm.Entity.at(by))?
+        .Touch(e, by) => h.touch(qc.Entity { i: e }, qc.Entity { i: by })
         .Give(e, items) => h.vm.set_float(bqcvm.Entity.at(e), .Items, items.to_f32())?
         .Hurt(e, by, damage) => {
             h.vm.globals.set_entity(progs.parm(0), bqcvm.Entity.at(e))
             h.vm.globals.set_entity(progs.parm(1), bqcvm.Entity.at(by))
             h.vm.globals.set_entity(progs.parm(2), bqcvm.Entity.at(by))
             h.vm.globals.set_float(progs.parm(3), damage)
-            h.start("t_damage", bqcvm.Entity.at(e), bqcvm.WORLD)?
+            h.start("t_damage", qc.Entity { i: e })?
         }
     }
+    if h.fault is .Some(fault) { fail fault.clone() }
 }
 
 priv fn Host.count(h: Host, name: str) -> u64 fails { bqcvm.FaultKind } {
@@ -347,15 +360,15 @@ priv fn compiled(steps: [Step]) -> Vec<str>
     let vm = bqcvm.Vm.new(progs.Program.from_bytes(compile([translate(game_in("examples/slice")?)?])?)?)
     // As in a running game, where writing to the world is a fault.
     vm.is_loading = false
-    let h = Host { vm, events: [] }
+    let h = Host { vm }
     let seen: Vec<str> = []
     let heard: u64 = 0
     for step in steps {
         h.take(step)?
-        for i in heard..h.events.len() {
-            seen.push(h.events[i].clone())
+        for i in heard..h.engine.events.len() {
+            seen.push(h.engine.events[i].clone())
         }
-        heard = h.events.len()
+        heard = h.engine.events.len()
         for i in 1..h.vm.entities.len() {
             let e = bqcvm.Entity.at(i)
             if !h.vm.entities.is_in_use(e) { continue }
@@ -376,7 +389,7 @@ priv fn compiled(steps: [Step]) -> Vec<str>
         }
         seen.push("monsters ${h.count("killed_monsters")?} of ${h.count("total_monsters")?}")
     }
-    seen.push("console ${h.console}")
+    seen.push("console ${std.text.from_utf8_lossy(h.engine.console.view_of())}")
     seen
 }
 
@@ -422,7 +435,7 @@ test "a dog sees, runs and bites, compiled as natively" {
 test "a hurt dog flinches and dies, compiled as natively" {
     provide { std.sys.SystemFs, std.sys.Stdio.Capture, bqcvm.Console.Stdout } {
         compare([
-            .Player(qc.vec3(400.0, 0.0, 24.0)), .Dog(qc.vec3(0.0, 0.0, 0.0)), .Run(1.0),
+            .Player(qc.vec3(400.0, 0.0, 24.0)), .Dog(qc.vec3(0.0, 0.0, 24.0)), .Run(1.0),
             .Hurt(2, 1, 10.0), .Run(0.3), .Hurt(2, 1, 20.0), .Run(1.0),
         ])?
     }
