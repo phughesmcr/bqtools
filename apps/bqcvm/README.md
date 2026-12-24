@@ -67,8 +67,8 @@ A call runs until the function returns. A builtin that needs more than the VM st
 
 ```text
 let vm = Vm.new(progs.Program.from_bytes(bytes)?)
-let run = vm.start(function)?
-while vm.resume(mut run)? is .Some(builtin) {
+vm.start(function)?
+while vm.resume()? is .Some(builtin) {
     match builtin {
         .SetOrigin => { .. }        // the host's own
         _ => vm.builtin(builtin)?   // maths, text, entities
