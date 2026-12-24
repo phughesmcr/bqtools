@@ -58,7 +58,7 @@ The exit status is 0 after quitting, 1 if the game couldn't start or go on, and 
 
 Letters count by their place on the keyboard where the terminal tells it. The game waits while a question or the list of keys is open.
 
-Games want to know when a key is let go. Terminals with the [Kitty keyboard protocol](https://sw.kovidgoyal.net/kitty/keyboard-protocol/), such as Ghostty, kitty and WezTerm, say so. In others a key counts as held until it stops repeating, so walking goes on for a moment after a tap. Ctrl and Shift alone only work with the protocol, so `F` and `R` do the same.
+Games want to know when a key is let go. Terminals with the [Kitty keyboard protocol](https://sw.kovidgoyal.net/kitty/keyboard-protocol/), such as Ghostty, kitty and WezTerm, say so. In others a tap is a short step, and a key that stays down takes one step, waits until the terminal repeats the key, and goes on. Ctrl and Shift alone only work with the protocol, so `F` and `R` do the same.
 
 ## The map
 
