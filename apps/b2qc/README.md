@@ -1,6 +1,6 @@
 # b2qc
 
-Write a game for a QuakeC VM in [Blood](https://github.com/anomalyco/blood). `b2qc` writes it as QuakeC, which [bqcc](../bqcc/README.md) compiles to a `progs.dat` and [the VM](../bqcvm/README.md) runs.
+Write a game for a QuakeC VM in [Blood](https://github.com/anomalyco/blood). `b2qc` writes it as QuakeC, which [bqcc](../bqcc/README.md) compiles to a `progs.dat` and [the VM](../../pkg/qcvm/README.md) runs.
 
 The same files also build and run as ordinary Blood, so a game can be tested without compiling it.
 
@@ -213,7 +213,7 @@ A game with a `worldspawn` is one for a Quake engine. Its program declares all o
 | File | |
 |---|---|
 | [main.blood](main.blood), [transpile.blood](transpile.blood) | The command, and all the steps |
-| [parser/](parser/NOTICE.md) | Blood's own parser, copied from the compiler |
+| [blood_syntax](../../vendor/blood_syntax/NOTICE.md) | Blood's own parser, copied from the compiler |
 | [game.blood](game.blood) | Reads the files and collects what they declare |
 | [world.blood](world.blood) | The world, and what's on an entity |
 | [types.blood](types.blood) | The types |

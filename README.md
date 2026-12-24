@@ -4,7 +4,7 @@
 
 **Tools for Quake's game code, written in Blood.**
 
-[Speed](#speed) · [Get started](#get-started) · [QuakeC to Blood](#from-quakec-to-blood) · [Blood to QuakeC](#from-blood-to-quakec) · [The Blood in it](#the-blood-in-it) · [Code tour](apps/bqcvm/TOUR.md)
+[Speed](#speed) · [Get started](#get-started) · [QuakeC to Blood](#from-quakec-to-blood) · [Blood to QuakeC](#from-blood-to-quakec) · [The Blood in it](#the-blood-in-it) · [Code tour](TOUR.md)
 
 [![Tests](https://github.com/phughesmcr/bqtools/actions/workflows/test.yml/badge.svg)](https://github.com/phughesmcr/bqtools/actions/workflows/test.yml)
 
@@ -223,11 +223,11 @@ fsub  s0, s0, s1
 str   s0, [x19, x9, lsl #2]
 ```
 
-[The whole loop](apps/bqcvm/machine/loop.blood) is about 90 lines. Nothing in it, or anywhere else in this project, calls C or uses a raw pointer.
+[The whole loop](pkg/qcvm/machine/loop.blood) is about 90 lines. Nothing in it, or anywhere else in this project, calls C or uses a raw pointer.
 
 ### A test that fails if anything allocates
 
-`@budget` stops a function at its first heap allocation. [This test](apps/bqcvm/machine/run_tests.blood) works out 10! on the VM with a budget of zero:
+`@budget` stops a function at its first heap allocation. [This test](pkg/qcvm/machine/run_tests.blood) works out 10! on the VM with a budget of zero:
 
 ```rust
 @budget(max_heap_allocs: 0)
@@ -255,7 +255,7 @@ A Blood function lists what it uses after `needs`, and a test can provide someth
 
 ```rust
 test "run calls a function with numbers from the command line" {
-    provide { std.sys.MemFs, std.sys.Stdio.Capture, Console.Stdout } {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, qcvm.Console.Stdout } {
         std.sys.Fs.write("/fact.dat", progs.factorial_program().finish())?
         enter("run /fact.dat fact 5")?
         assert std.sys.Stdio.Capture.stdout_text()?.starts_with("returned 120.0")
@@ -269,14 +269,14 @@ Levels don't depend on each other, so [`bqserver check`](apps/bqserver/cli/check
 
 ```rust
 // What the programs print would come out all mixed up.
-let results = provide { bqcvm.Console.Null } {
+let results = provide { qcvm.Console.Null } {
     std.tasks.par_map_dynamic(maps, 1) { map => check_level(program, file, map, seconds) }
 }
 ```
 
 ### Bugs that shrink
 
-[This test](apps/bqcvm/machine/expressions_tests.blood) makes up a random calculation, runs it on the VM, and works it out again in plain Blood. The answers have to match:
+[This test](pkg/qcvm/machine/expressions_tests.blood) makes up a random calculation, runs it on the VM, and works it out again in plain Blood. The answers have to match:
 
 ```rust
 test "expressions come out as they do in Blood" (seed: u64) {
@@ -297,11 +297,11 @@ To see it catch something, swap `a` and `b` in the subtraction above. The test f
 ### And more
 
 - [One enum](apps/bqcvm/cli/commands.blood) is the whole command line: `@derive(cli.Command)` writes the parser and the help.
-- [`random`](apps/bqcvm/builtins/random.blood) promises a number between 0 and 1 with `ensures`, and Blood checks it.
+- [`random`](pkg/qcvm/builtins/random.blood) promises a number between 0 and 1 with `ensures`, and Blood checks it.
 - [Damaged files](pkg/progs/load_tests.blood) never crash the loader. A fuzz test makes them up.
-- [`progs`](pkg/progs/package.blood), which reads the bytecode, has `caps: []`. It can't open a file, use the network or print unless its caller hands it the means, and then `needs` has to say so in the function's signature.
+- [`progs`](pkg/progs/package.blood) and [`quakec`](pkg/quakec/package.blood), which read bytecode and QuakeC, have `caps: []`. They can't open a file, use the network or print unless their caller hands them the means, and then `needs` has to say so in the function's signature.
 
-[The tour](apps/bqcvm/TOUR.md) goes through the VM and the server from the outside in, and says what to look for in each file.
+[The tour](TOUR.md) goes through the VM and the server from the outside in, and says what to look for in each file.
 
 ## Does the translation play the same?
 
@@ -323,7 +323,7 @@ blood build bqserver.main
 | Tool | What it does |
 |---|---|
 | [bqcc](apps/bqcc/README.md) | The compiler. It takes QuakeC, or a game in Blood |
-| [bqcvm](apps/bqcvm/README.md) | The virtual machine. It also lists the instructions in a program |
+| [bqcvm](apps/bqcvm/README.md) | Runs a program's functions on the VM, and lists their instructions |
 | [bqserver](apps/bqserver/README.md) | Plays Quake's levels without a screen |
 | [qc2b](apps/qc2b/README.md) | Translates QuakeC to Blood |
 | [b2qc](apps/b2qc/README.md) | Translates some of Blood to QuakeC. Experimental |
@@ -331,9 +331,12 @@ blood build bqserver.main
 
 | Library | What it does |
 |---|---|
+| [qcvm](pkg/qcvm/README.md) | The virtual machine |
 | [progs](pkg/progs/README.md) | Reads, checks and writes bytecode files, which Quake calls `progs.dat` |
 | [quakec](pkg/quakec/README.md) | Parses, checks and writes QuakeC |
 | [qc](pkg/qc/README.md) | Stands in for the engine, so that a game in Blood can run without one |
+| [disk](pkg/disk/) | Reads files, in a PAK or not, and saves them |
+| [blood_syntax](vendor/blood_syntax/NOTICE.md) | Blood's own parser, copied from its compiler for b2qc |
 
 | Example | What it is |
 |---|---|
@@ -350,7 +353,7 @@ For anyone writing something similar:
 - **A function that stores itself in a field passes `blood check` but doesn't build.** The build stops with `bad_callback`. QuakeC does this often: a function called `pump_think` sets `self.think = pump_think` to run again. `qc2b` writes a second function that calls the first, and stores that.
 - **Functions can't be compared.** Quake asks whether `self.touch == Demon_JumpTouch`. The translation keeps a `bool` beside the field.
 - **Tail calls aren't guaranteed**, so the interpreter is a loop around a `match`.
-- **Where a jump reads its target matters.** When the loop read it before the test, the compiler picked the next instruction without a branch, and the processor couldn't guess ahead. [Now it reads it after](apps/bqcvm/machine/loop.blood).
+- **Where a jump reads its target matters.** When the loop read it before the test, the compiler picked the next instruction without a branch, and the processor couldn't guess ahead. [Now it reads it after](pkg/qcvm/machine/loop.blood).
 
 ## How it was made
 

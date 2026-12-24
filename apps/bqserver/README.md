@@ -1,6 +1,6 @@
 # bqserver
 
-Enough of a Quake server, around [bqcvm](../bqcvm/README.md), to run id Software's levels: monsters, physics, doors, weapons and a player. It draws nothing and plays no sound. What a player would see or hear comes out as events.
+Enough of a Quake server, around [qcvm](../../pkg/qcvm/README.md), to run id Software's levels: monsters, physics, doors, weapons and a player. It draws nothing and plays no sound. What a player would see or hear comes out as events.
 
 It's here as a test of the tools: a game that was compiled or translated should play the same as the original. It isn't a server to play on, and it has no saved games, cheats, translations or network.
 

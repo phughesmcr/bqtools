@@ -21,7 +21,7 @@ For versions 1.01 and 1.06 of Quake's own QuakeC, it writes the same file as `qc
 
 What both take, but `bqcc` compiles differently:
 
-- A call copies each argument as three words, even a float, and `qcc` can end the globals before the third. `bqcc` adds the missing words, because [bqcvm](../bqcvm/README.md) refuses a program that reads past the end.
+- A call copies each argument as three words, even a float, and `qcc` can end the globals before the third. `bqcc` adds the missing words, because [the VM](../../pkg/qcvm/README.md) refuses a program that reads past the end.
 - After a field that's only read, as in `self.h; a = b;` or `self.h && a = b;`, `qcc` can lose the assignment. `bqcc` doesn't.
 - With a call on each side of an operator, `qcc` takes both to have the second one's type. So in `if (f() * v())`, with a float and a vector, it multiplies two vectors. `bqcc` goes by the type that each has.
 - A string with a value outside a function, such as `string s = "one";`, works. `qcc` gives it an address where there's no text.

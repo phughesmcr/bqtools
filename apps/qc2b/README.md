@@ -13,7 +13,7 @@ blood build qc2b.main
 
 The folder gets a `.blood` file for each `.qc` file, a `package.blood`, and one that joins the game to [qc](../../pkg/qc/game.blood), so that it runs without a VM. That's `world.blood`, or `engine.blood` if the game has a `world.qc`, as Quake does. A file whose name means something else to Blood, such as `package.qc` or `my_tests.qc`, gets another. Files of those names that are already there are overwritten.
 
-To check the game, make the folder a member of a workspace that has `qc` and what that uses: `bqcvm`, `progs` and `quakec`. This repository is one, and takes in whatever is in `examples/`, so `-o examples/mygame` is enough.
+To check the game, make the folder a member of a workspace that has `qc` and what that uses: `qcvm` and `progs`. This repository is one, and takes in whatever is in `examples/`, so `-o examples/mygame` is enough.
 
 What a person should look at is printed with its place in the QuakeC. If there's something that `qc2b` can't translate, it says where and writes nothing.
 

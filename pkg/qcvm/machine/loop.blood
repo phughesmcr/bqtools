@@ -1,0 +1,161 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Follows pr_exec.c in Quake, Ironwail and FTEQW. Copyright id Software and others: see COPYRIGHT.
+
+/// The fast part of the interpreter.
+///
+/// Nearly every statement only moves numbers between the globals and the entities' fields. This loop
+/// does those, and leaves the rest to `Vm.resume`. That makes it quick for three reasons:
+///
+///   - It opens the memory once, instead of at every access.
+///   - An operand has 16 bits and there are `GLOBAL_WORDS` globals, so no operand can miss. The
+///     compiler sees that, and leaves out the checks.
+///   - It does the commonest pairs of statements in one go. The slow part of an interpreter is to
+///     find out what to do next, because the processor has to guess where that leads.
+namespace qcvm
+
+/// Runs statements from `calls.statement` on, at most `steps` of them, and returns how many steps
+/// are left. If there are any, it has stopped at a statement that takes more than memory, or at the
+/// return to whoever started the program at depth `base`.
+priv fn run_plain(mut vm: Vm, base: u64, steps: u64) -> u64 fails { Fault.Kind } {
+    let code: [progs.Statement] = vm.program.statements()
+    let functions: [progs.Function] = vm.program.functions()
+    let callees: [Callee] = vm.callees
+    let is_loading = vm.is_loading
+    let rows = vm.entities.rows()
+    let field_words = vm.entities.fields.words.len()
+    let fields = vm.entities.fields.open(field_words)
+    let globals = vm.globals.open(progs.GLOBAL_WORDS)
+
+    let left = steps
+    let pc = vm.calls.statement
+    let here = pc
+    // However this ends, the VM knows where. Until then a local is quicker.
+    defer vm.calls.statement = here
+
+    loop {
+        here = pc
+        if left == 0 { return 0 }
+        if pc >= code.len() { fail .NoStatement }
+        let s = code[pc]
+        let a = s.a.to_u64()
+        let b = s.b.to_u64()
+        let c = s.c.to_u64()
+        left -= 1
+        pc += 1
+        match s.op {
+            .AddF => globals.set_float(c, globals.float(a) + globals.float(b))
+            .SubF => globals.set_float(c, globals.float(a) - globals.float(b))
+            .MulF => globals.set_float(c, globals.float(a) * globals.float(b))
+            .DivF => globals.set_float(c, globals.float(a) / globals.float(b))
+            .MulV => globals.set_float(c, globals.vector(a).dot(globals.vector(b)))
+            // One part at a time. If the result overlaps an operand, the engines read what they just wrote.
+            .AddV => for i in 0..3 { globals.set_float(c + i, globals.float(a + i) + globals.float(b + i)) }
+            .SubV => for i in 0..3 { globals.set_float(c + i, globals.float(a + i) - globals.float(b + i)) }
+            // But they read the number to scale by only once.
+            .MulFV => {
+                let k = globals.float(a)
+                for i in 0..3 { globals.set_float(c + i, k * globals.float(b + i)) }
+            }
+            .MulVF => {
+                let k = globals.float(b)
+                for i in 0..3 { globals.set_float(c + i, k * globals.float(a + i)) }
+            }
+            // All numbers are floats, so the bits of flags go through integers and back.
+            .BitAnd => globals.set_float(c, (globals.float(a).to_i32() & globals.float(b).to_i32()).to_f32())
+            .BitOr => globals.set_float(c, (globals.float(a).to_i32() | globals.float(b).to_i32()).to_f32())
+
+            .And | .Or | .NotF | .NotV | .NotWord
+            | .Le | .Ge | .Lt | .Gt
+            | .EqF | .NeF | .EqV | .NeV | .EqWord | .NeWord => {
+                let is_true = holds(globals, s.op, a, b)
+                globals.set_float(c, if is_true { 1.0 } else { 0.0 })
+                // An `IFNOT` almost always asks for the result next.
+                if left > 0 && pc < code.len() && code[pc].op == .IfNot && code[pc].a == s.c {
+                    left -= 1
+                    if is_true { pc += 1 } else { pc = code[pc].to.to_u64() }
+                }
+            }
+
+            .Store => globals[b] = globals[a]
+            .StoreV => for i in 0..3 { globals[b + i] = globals[a + i] }
+
+            // `entity.field`. To write one, a program takes its address first. `resume` sees to those that
+            // aren't there.
+            .Load => {
+                let .Ok(from) = try rows.place(globals[a], globals[b], 1) else { return left + 1 }
+                globals[c] = fields[from]
+            }
+            .LoadV => {
+                let .Ok(from) = try rows.place(globals[a], globals[b], 3) else { return left + 1 }
+                for i in 0..3 { globals[c + i] = fields[from + i] }
+            }
+            .Address => {
+                if globals[a] == WORLD.index && !is_loading { return left + 1 }
+                let .Ok(place) = try rows.place(globals[a], globals[b], 1) else { return left + 1 }
+                globals[c] = place.to_u32()
+                // A `STOREP` almost always writes there next.
+                if left > 0 && pc < code.len() && code[pc].op == .StoreP && code[pc].b == s.c {
+                    left -= 1
+                    fields[place] = globals[code[pc].a.to_u64()]
+                    pc += 1
+                }
+            }
+            .StoreP => {
+                let .Ok(to) = try rows.pointer(globals[b]) else { return left + 1 }
+                fields[to] = globals[a]
+            }
+            .StorePV => {
+                let .Ok(to) = try rows.vector_pointer(globals[b]) else { return left + 1 }
+                for i in 0..3 { fields[to + i] = globals[a + i] }
+            }
+
+            // Jumps look their target up only once they are sure to jump. With it in hand already, the
+            // compiler picks the next `pc` without a branch, and then the processor can't guess ahead.
+            // The tests are of the raw word, so negative zero counts as true, as in the engines.
+            .If => if globals[a] != 0 { pc = code[here].to.to_u64() }
+            .IfNot => if globals[a] == 0 { pc = code[here].to.to_u64() }
+            .Goto => pc = code[here].to.to_u64()
+
+            .Call => {
+                let index = globals[a].to_u64()
+                if index == 0 || index >= callees.len() { return left + 1 }
+                let .Code(first) = callees[index] else { return left + 1 }
+                vm.calls.statement = here
+                vm.calls.enter(index, functions[index], mut globals)?
+                pc = first
+            }
+            .Return | .Done => {
+                if vm.calls.depth() == base + 1 { return left + 1 }
+                pc = vm.calls.leave(functions[vm.calls.function], a, mut globals) + 1
+            }
+
+            // Strings and the clock belong to the engine.
+            .NotS | .EqS | .NeS | .State => return left + 1
+        }
+    }
+}
+
+/// What a statement that asks a question about `a` and `b` answers. The others ask nothing.
+@inline(always)
+priv fn holds(w: [u32], op: progs.Op, a: u64, b: u64) -> bool {
+    match op {
+        .And => w.float(a) != 0.0 && w.float(b) != 0.0
+        .Or => w.float(a) != 0.0 || w.float(b) != 0.0
+        .NotF => w.float(a) == 0.0
+        .NotV => w.vector(a).is_zero()
+        .NotWord => w[a] == 0
+        .Le => w.float(a) <= w.float(b)
+        .Ge => w.float(a) >= w.float(b)
+        .Lt => w.float(a) < w.float(b)
+        .Gt => w.float(a) > w.float(b)
+        .EqF => w.float(a) == w.float(b)
+        .NeF => w.float(a) != w.float(b)
+        .EqV => w.vector(a) == w.vector(b)
+        .NeV => w.vector(a) != w.vector(b)
+        .EqWord => w[a] == w[b]
+        .NeWord => w[a] != w[b]
+        .Done | .MulF | .MulV | .MulFV | .MulVF | .DivF | .AddF | .AddV | .SubF | .SubV
+        | .EqS | .NeS | .Load | .LoadV | .Address | .Store | .StoreV | .StoreP | .StorePV
+        | .Return | .NotS | .If | .IfNot | .Call | .State | .Goto | .BitAnd | .BitOr => false
+    }
+}

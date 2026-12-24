@@ -1,0 +1,156 @@
+/// The interpreter against Blood's own arithmetic.
+///
+/// A test case is a random expression, as a tree. `compile` turns it into QuakeC instructions for the
+/// interpreter to run, and `value` works it out directly. If the answers differ, `verify.compare` looks
+/// for a smaller expression that still goes wrong, and shows that one.
+namespace qcvm
+
+/// The instructions that make one number out of two, and how to write them.
+@derive(Copy, std.Enum)
+priv enum Operator {
+    @std.Name(text: "+")
+    Add
+    @std.Name(text: "-")
+    Subtract
+    @std.Name(text: "*")
+    Multiply
+    @std.Name(text: "/")
+    Divide
+    @std.Name(text: "&")
+    BitAnd
+    @std.Name(text: "||")
+    Or
+    @std.Name(text: "<=")
+    AtMost
+    @std.Name(text: ">")
+    MoreThan
+}
+
+priv enum Expression {
+    Number(f32)
+    Binary { operator: Operator, left: Expression, right: Expression }
+    /// `left` if `condition` isn't zero, and otherwise `right`.
+    Choice { condition: Expression, left: Expression, right: Expression }
+}
+
+/// Prints an expression as QuakeC, for when a test fails.
+impl std.Show for Expression {
+    fn show(e: Expression, mut out: str) {
+        match e {
+            .Number(x) => out.push("$x")
+            .Binary { operator, left, right } => out.push("($left ${operator.name()} $right)")
+            .Choice { condition, left, right } => out.push("($condition ? $left : $right)")
+        }
+    }
+}
+
+/// Makes up an expression of at most `depth` levels. The first pick is the simplest kind, because
+/// `verify` makes a failing case smaller by trying lower picks.
+priv fn draw_expression(mut t: std.Tape, depth: u64) -> Expression {
+    if depth == 0 { return .Number(draw_number(mut t)) }
+    match t.pick(4) {
+        0 => .Number(draw_number(mut t))
+        1 => {
+            let condition = draw_expression(mut t, depth - 1)
+            let left = draw_expression(mut t, depth - 1)
+            .Choice { condition, left, right: draw_expression(mut t, depth - 1) }
+        }
+        _ => {
+            let operator = Operator.values()[t.pick(Operator.values().len())]
+            let left = draw_expression(mut t, depth - 1)
+            .Binary { operator, left, right: draw_expression(mut t, depth - 1) }
+        }
+    }
+}
+
+priv fn draw_number(mut t: std.Tape) -> f32 { t.int_span(-100, 100).to_f32() / 4.0 }
+
+/// Works an expression out directly.
+pub fn Expression.value(e: Expression) -> f32 {
+    match e {
+        .Number(x) => x
+        .Binary { operator, left, right } => operator.apply(left.value(), right.value())
+        // A branch looks at the bits, so -0.0 counts as true.
+        .Choice { condition, left, right } => if condition.value().to_bits() != 0 { left.value() } else { right.value() }
+    }
+}
+
+pub fn Operator.apply(operator: Operator, x: f32, y: f32) -> f32 {
+    match operator {
+        .Add => x + y
+        .Subtract => x - y
+        .Multiply => x * y
+        .Divide => x / y
+        .BitAnd => (x.to_i32() & y.to_i32()).to_f32()
+        .Or => one_if(x != 0.0 || y != 0.0)
+        .AtMost => one_if(x <= y)
+        .MoreThan => one_if(x > y)
+    }
+}
+
+priv fn one_if(is_true: bool) -> f32 { if is_true { 1.0 } else { 0.0 } }
+
+pub fn Operator.opcode(operator: Operator) -> progs.Opcode {
+    match operator {
+        .Add => .AddF
+        .Subtract => .SubF
+        .Multiply => .MulF
+        .Divide => .DivF
+        .BitAnd => .BitAnd
+        .Or => .Or
+        .AtMost => .Le
+        .MoreThan => .Gt
+    }
+}
+
+/// Adds the instructions that work out `e`, and returns the global that they leave it in.
+priv fn compile(mut a: progs.Assembler, e: Expression) -> u64 {
+    match e {
+        .Number(x) => a.float(x)
+        .Binary { operator, left, right } => {
+            let x = compile(mut a, left)
+            let y = compile(mut a, right)
+            let result = a.float(0.0)
+            a.emit(operator.opcode(), [x, y, result])
+            result
+        }
+        .Choice { condition, left, right } => {
+            let tested = compile(mut a, condition)
+            let x = compile(mut a, left)
+            let y = compile(mut a, right)
+            let result = a.float(0.0)
+            a.emit(.IfNot, [tested, 3])
+            a.emit(.StoreF, [x, result])
+            a.emit(.Goto, [2])
+            a.emit(.StoreF, [y, result])
+            result
+        }
+    }
+}
+
+/// What the interpreter makes of an expression, or what went wrong.
+priv fn interpret(e: Expression) -> str needs { Console } {
+    try {
+        let a = progs.Assembler.new()
+        let _ = a.function("main", progs.Locals {})
+        a.emit(.Return, [compile(mut a, e)])
+        let vm = vm_with(a)?
+        vm.call(vm.function("main"))?
+        "${vm.globals.float(progs.RETURN)}"
+    } catch {
+        Fault { kind, .. } => kind.message()
+        error => error.message()
+    }
+}
+
+test "expressions come out as they do in Blood" (seed: u64) {
+    provide { Console.Null } {
+        verify.compare(
+            verify.TrialOptions { seed, trials: 200 },
+            { mut t => draw_expression(mut t, 4) },
+            // Compared as text, because NaN isn't equal to itself.
+            { e => interpret(e) },
+            { e => "${e.value()}" },
+        )
+    }
+}
