@@ -44,10 +44,10 @@ Compiling version 1.06 of Quake's QuakeC, in processor time, without what each c
 
 | | |
 |---|---|
-| bqcc | 7.3 ms |
-| [fteqcc](https://github.com/fte-team/fteqw) | 22.2 ms |
-| [gmqcc](https://github.com/graphitemaster/gmqcc) | 24.9 ms |
-| `qcc` | 59.8 ms |
+| bqcc | 6.4 ms |
+| [fteqcc](https://github.com/fte-team/fteqw) | 19.0 ms |
+| [gmqcc](https://github.com/graphitemaster/gmqcc) | 22.0 ms |
+| `qcc` | 54.0 ms |
 
 These are from an Apple M4 Pro, with the other three built with `-O3`. They don't do the same work: fteqcc and gmqcc optimize a little, and their programs are smaller. [`rivals compilers`](../rivals/README.md) measures them again.
 

@@ -132,7 +132,7 @@ These print the first three lines. The fourth is the VM's own.
 
 ## What was Blood like to use?
 
-This was written with Blood 0.0.19, and moving it to 0.0.21 took no change to its code. Both are from before Blood's first stable version.
+Most of this was written with Blood 0.0.19, and moving it to 0.0.21 took no change to its code. Both are from before Blood's first stable version.
 
 What went well:
 

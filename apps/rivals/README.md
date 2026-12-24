@@ -43,7 +43,7 @@ It reads the `progs.src` in the current folder, so `rivals` gives each compiler 
 ## How it measures
 
 - It counts the processor time that a program takes, as the system reports it: in its own code, and in the system itself, such as for memory and files.
-- Each time is the fastest of 25 runs. The rivals take turns, so a busy moment slows them all.
+- Each time is the fastest of 25 runs. The rivals take turns, so a busy moment slows them all. Run it in the foreground, as a Mac may put work in the background on its slower cores, where the results differ.
 - It also times a program that does nothing, and subtracts that. What's left is the work, without the start.
 - bqcvm runs in a process of its own like the others, but it's `rivals` again, with bqcvm's code in it. The `bqcvm` program may be a little faster or slower.
 - gmqcc and fteqcc run with `-std=qcc`, for the language that a game for `qcc` is written in, and otherwise as they are. gmqcc then leaves most of its optimizations off. fteqcc has the ones on that it calls safe for debuggers. `-O0` would turn those off, but it's several times slower then, as temporary values no longer share space.

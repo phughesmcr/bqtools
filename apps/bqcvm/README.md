@@ -85,23 +85,25 @@ while vm.resume()? is .Some(builtin) {
 
 ## Speed
 
-Five small QuakeC programs, on this VM and on the one that comes with [gmqcc](https://github.com/graphitemaster/gmqcc), which is C++ built with `-O3`:
+Five small QuakeC programs made up for this, on this VM and on the one that comes with [gmqcc](https://github.com/graphitemaster/gmqcc), which is C++ built with `-O3`:
 
 | | bqcvm | gmqcc | bqcvm / gmqcc |
 |---|---|---|---|
-| Arithmetic | 3.6 ms | 5.4 ms | 0.66 |
-| Calls | 6.6 ms | 9.3 ms | 0.72 |
-| Vectors | 6.2 ms | 6.5 ms | 0.95 |
-| Entities | 4.0 ms | 4.5 ms | 0.90 |
-| Monsters | 5.3 ms | 7.6 ms | 0.69 |
-| Mean | | | **0.77** |
+| Arithmetic | 3.6 ms | 5.4 ms | 0.67 |
+| Calls | 6.8 ms | 9.3 ms | 0.73 |
+| Vectors | 6.4 ms | 6.8 ms | 0.94 |
+| Entities | 4.2 ms | 4.7 ms | 0.90 |
+| Monsters | 5.5 ms | 7.8 ms | 0.70 |
+| Geometric mean | | | **0.78** |
 
-These are from an Apple M4 Pro that had other work to do, without the time to start up. [`rivals vm`](../rivals/README.md) measures them again, and says how. Expect them to move, as the speed also depends on where a build happens to place the code in memory. gmqcc's VM is there to test its compiler, not to win races. [machine/loop.blood](machine/loop.blood) says where this one gets its speed.
+Real game code gains less. The AI of 36 of Quake's own monsters, with the engine's part done in QuakeC, took **0.85** of gmqcc's time. That was measured by hand, and isn't part of `rivals`.
 
-In a real level the interpreter is a small part of the work, and most of the time goes to collision. `bqserver check` plays a minute of all 29 levels in Quake's second PAK in a fifth of a second.
+These are processor times from the performance cores of an Apple M4 Pro, without the time to start up. On its efficiency cores the two are closer. [`rivals vm`](../rivals/README.md) measures the five again, and says how. Expect them to move, as the speed also depends on where a build happens to place the code in memory. gmqcc's VM is there to test its compiler, not to win races. [machine/loop.blood](machine/loop.blood) says where this one gets its speed.
+
+In a real level the interpreter is a small part of the work, and most of the time goes to collision. `bqserver check` plays a minute of all 29 levels in Quake's second PAK in a fifth of a second on that machine's 12 cores, which is 1.6 seconds of processor time.
 
 ## How it's checked
 
 `blood test` needs nothing else, except that the first run fetches `verify`, Blood's own package for property tests. The tests write their own programs and levels, so they are also the shortest examples of how each part is used. (`blood lint` reads `verify` too, and all its advice is about that.)
 
-[`rivals fuzz`](../rivals/README.md) runs random programs here and on gmqcc's VM, from two compilers, and looks for differences.
+[`rivals fuzz`](../rivals/README.md) runs random programs here and on gmqcc's VM, from two or three compilers, and looks for differences.
