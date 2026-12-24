@@ -10,9 +10,9 @@ bqtools is a set of tools for Quake's game code, written in [Blood](https://gith
 
 QuakeC is the small language in which Quake (1996) keeps its monsters, doors and weapons, apart from the engine. That's why the game has had so many mods.
 
-- **[You make mods](#for-modders):** a compiler, and tests on every level.
-- **[You play](#for-players):** ten waves of monsters, and a map to play on in a terminal.
-- **[You write Blood](#for-blood-developers):** a compiler, a virtual machine and a game server to read.
+- **[For modders](#for-modders):** a compiler, and tests on every level.
+- **[For players](#for-players):** ten waves of monsters, and a map to play on in a terminal.
+- **[For Blood coders](#for-blood-coders):** a compiler, a virtual machine and a game server to read.
 
 ## Speed
 
@@ -91,7 +91,7 @@ blood build bqclient.main
 ./bqclient pak0.pak:maps/e1m1.bsp
 ```
 
-## For Blood developers
+## For Blood coders
 
 You don't need to know Quake. [The tour](TOUR.md) goes through the code, and has [notes on Blood 0.0.22](TOUR.md#notes-on-blood-0022).
 
