@@ -58,6 +58,7 @@ It compares what an engine can see:
 The programs may differ in everything else, such as the order of their definitions, their own globals and fields, and functions that only one of them has. A few differences don't show:
 
 - Code that doesn't run isn't compared. In id's game the roaming player reaches about 9 functions in 10, over all levels.
+- The order of the lines that a program prints on the console in one frame isn't compared, as `eprint` lists fields in the order that the program defines them.
 - A field of the game's own only counts once it changes something else.
 - When a function has a name that the other program doesn't know, it's enough that both have set one.
 

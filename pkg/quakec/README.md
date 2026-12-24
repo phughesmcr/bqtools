@@ -17,6 +17,7 @@ let text = file.to_source()                     // parses to the same tree again
 | [scope.blood](scope.blood) | Which declaration a name means, for the checker and the compiler |
 | [print.blood](print.blood) | Writes a tree back as QuakeC |
 | [project.blood](project.blood) | Reads `progs.src`, which lists a program's files |
+| [entry.blood](entry.blood) | The functions that an engine calls |
 | [files.blood](files.blood) | Reads source files, and writes what's made from them |
 | [number.blood](number.blood) | Reads and writes numbers |
 | [diagnostic.blood](diagnostic.blood) | What's wrong, and where |

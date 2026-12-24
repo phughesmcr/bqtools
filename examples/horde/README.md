@@ -9,6 +9,7 @@ The commands here are for the repository's root.
 It takes the registered version of Quake, since the original engine turns mods away without it. Compile the game:
 
 ```bash
+blood build bqcc.main
 ./bqcc examples/horde/*.blood -o progs.dat
 ```
 
@@ -55,5 +56,6 @@ blood test examples/horde
 These play all ten waves, on a flat floor without an engine. To see it on a real level, still without a screen, give [bqserver](../../apps/bqserver/README.md) a script of what the player does:
 
 ```bash
+blood build bqserver.main
 ./bqserver play progs.dat id1/PAK1.PAK:maps/dm4.bsp script.txt
 ```

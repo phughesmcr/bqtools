@@ -9,7 +9,7 @@ let w = World.new()
 let dog = w.spawn()
 monster_dog(mut w, dog)
 for _ in 0..100 { w.frame(0.05) }
-assert w.ents[dog.i].enemy == qc.WORLD      // nobody to bite
+assert w.ents[dog].enemy == qc.WORLD      // nobody to bite
 ```
 
 | File | |

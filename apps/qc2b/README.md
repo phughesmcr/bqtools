@@ -57,13 +57,13 @@ void() func_pump =
 ```blood
 /// Starts every pump in a chain of them.
 priv fn pump_use(mut w: World, me: qc.Entity, _other: qc.Entity) {
-    if w.ents[me.i].state { return }
-    w.ents[me.i].state = true
-    let current = w.ents[me.i].enemy
+    if w.ents[me].state { return }
+    w.ents[me].state = true
+    let current = w.ents[me].enemy
     while current != qc.WORLD {
-        w.ents[current.i].think = .Some(pump_think)
-        w.ents[current.i].nextthink = w.engine.time + 0.1 + w.engine.random()
-        current = w.ents[current.i].enemy
+        w.ents[current].think = .Some(pump_think)
+        w.ents[current].nextthink = w.engine.time + 0.1 + w.engine.random()
+        current = w.ents[current].enemy
     }
     w.engine.sound(me, "pump/start.wav")
 }
@@ -71,10 +71,10 @@ priv fn pump_use(mut w: World, me: qc.Entity, _other: qc.Entity) {
 /// QUAKED func_pump (0 .5 .8) ? START_LOW
 /// Moves when it's used, along with the pumps after it.
 pub fn func_pump(mut w: World, me: qc.Entity) {
-    if w.ents[me.i].dmg == 0.0 { w.ents[me.i].dmg = 2.0 }
-    if w.ents[me.i].spawnflags & START_LOW != 0 { w.ents[me.i].origin.z -= 16.0 }
-    w.ents[me.i].use_it = .Some(pump_use)
-    w.ents[me.i].blocked = .Some(pump_blocked)
+    if w.ents[me].dmg == 0.0 { w.ents[me].dmg = 2.0 }
+    if w.ents[me].spawnflags & START_LOW != 0 { w.ents[me].origin.z -= 16.0 }
+    w.ents[me].use_it = .Some(pump_use)
+    w.ents[me].blocked = .Some(pump_blocked)
 }
 ```
 
@@ -87,21 +87,21 @@ pub fn func_pump(mut w: World, me: qc.Entity) {
 | `self`, `other` | `me` and `other`, parameters of the functions that need them, themselves or for what they call |
 | `oself = self; self = e; f(); self = oself;` | `f(mut w, e)` |
 | `self = self.enemy;` in a loop | A local, `current` |
-| `e.health`, `self.enemy.health` | `w.ents[e.i].health`, with the enemy in a `let` first |
+| `e.health`, `self.enemy.health` | `w.ents[e].health`, with the enemy in a `let` first |
 | `time`, `v_forward`; the game's own globals | `w.engine.time`, `w.engine.v_forward`; `w.activator` |
 | A global that's only ever a scratch variable | A local in each function that uses it |
 | A global that nothing assigns to | A `const` |
 | `float` | `f32`; `bool` or `u32` if every use in the whole program agrees; `qc.Solid` and the like for the engine's own |
 | `FL_*`, `EF_*`, `CONTENT_*` | `qc.FL_ONGROUND` |
-| `SOLID_*`, `MOVETYPE_*`, `DAMAGE_*`, `CHAN_*`, `ATTN_*`, `MSG_*` | `.Trigger`, a variant of the enum in `qc` |
+| id's `SOLID_*`, `MOVETYPE_*`, `DAMAGE_*`, `CHAN_*`, `ATTN_*` and `MSG_*` | `.Trigger`, a variant of the enum in `qc`. A game's own, such as `DAMAGE_AXE`, stays a number |
 | `void() run1 = [$run1, run2] { .. };` | `w.animate(me, RUN, run2)`, with a constant for the first frame of each animation |
 | `void() wait = [$stand1, wait] { .. };` | `w.hold(me, STAND)`, if `wait` only ever runs as a `think`, so that it's still there. Otherwise as the next line has it |
-| `self.think = f` in `f` itself | `.Some(f_again)`, a function that calls `f`: Blood 0.0.21 checks a function that stores itself, but can't build it |
+| `self.think = f` in `f` itself | `.Some(f_again)`, a function that calls `f`: Blood 0.0.22 checks a function that stores itself, but can't build it |
 | `self.think = SUB_Remove; self.touch = SUB_Remove;` | `.Some(sub_remove)` and `.Some(sub_remove_touch)`, which passes it on |
 | `self.use = SUB_Null` | `.None`, or the function if something asks whether the field is set |
-| `if (self.th_run) self.th_run ();` | `if w.ents[me.i].th_run is .Some(th_run) { th_run(mut w, me) }` |
+| `if (self.th_run) self.th_run ();` | `if w.ents[me].th_run is .Some(th_run) { th_run(mut w, me) }` |
 | `if (self.touch == Demon_JumpTouch)` | A field, `touch_is_demon_jump_touch`, which is set along with `touch`: Blood can't compare functions |
-| `find (world, targetname, s)` | `w.find(qc.WORLD) { e => w.ents[e.i].targetname == s }` |
+| `find (world, targetname, s)` | `w.find(qc.WORLD) { e => w.ents[e].targetname == s }` |
 | `a && random () < 0.5` | `let by_chance = w.engine.random() < 0.5`, then `a && by_chance`: QuakeC works out both sides |
 | `a = b && c;` | `a = b`, which is what it means to id's compiler |
 | `v * w`, `v * 2`, `v_x` | `v.dot(w)`, `v.scale(2.0)`, `v.x` |
@@ -134,7 +134,7 @@ A program that has no entities, such as [hello](../../examples/hello/hello.blood
 
 ## What it doesn't cover
 
-- **Going back to QuakeC**, for some of what comes out. [b2qc](../b2qc/README.md) and `bqcc` don't take a global that starts at something other than zero and changes, bits of a number that may go below zero, or a field whose function returns something. Quake has none of those.
+- **Going back to QuakeC**, for some of what comes out. [b2qc](../b2qc/README.md) and `bqcc` don't take a global that starts at something other than zero and changes, bits of a number that may go below zero, a field whose function returns something, or a function with 8 parameters that uses `self`, which makes 9. Quake has none of those.
 - **A flag that's taken away when it isn't there.** `self.flags = self.flags - FL_ONGROUND` without the flag gives QuakeC a nonsense number, and stops Blood, where a `u32` can't go below zero.
 - **The clock in a `touch` that does nothing.** An engine sets `time` back to the frame's before it calls any `touch`, `SUB_Null` too, and has nothing to call for `.None`. What's running then goes on with a `time` that's a hair later.
 - **Zero below zero.** `0 * -1` is `-0`, which an `if` in QuakeC takes for true and Blood takes for false. `0 - x` is plain 0 in QuakeC if `x` is 0, and `-x` is `-0`, which `vtos` shows.
