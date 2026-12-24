@@ -8,17 +8,21 @@ pub const VERSION: str = "qc2b 0.1.0"
 /// Translates QuakeC to a game in Blood.
 @derive(cli.Command)
 priv struct Options {
-    @cli.Command(positional: true, value_name: "FILE", help: "a progs.src, or QuakeC files in the order to read them") files: Vec<str>,
-    @cli.Command(short: "o", value_name: "DIR", help: "where to write the package, whose name is the folder's") output: str,
+    @cli.Command(positional: true, value_name: "FILE", help: "a progs.src, or QuakeC files in the order to read them") files: Vec<cli.RawOperand>,
+    @cli.Command(short: "o", value_name: "DIR", help: "where to write the package, whose name is the folder's") output: std.path.OsPath,
 }
 
-/// Reads the files that `paths` name, and those that a `progs.src` among them lists.
-priv fn read_sources(paths: [str]) -> Vec<Source> needs { std.sys.Fs } fails { std.sys.IoError, quakec.NotText, quakec.Diagnostic } {
+/// The program that was given isn't QuakeC.
+priv struct Unsound { problems: Vec<quakec.Diagnostic> }
+
+/// Reads the files that were given, and those that a `progs.src` among them lists.
+priv fn read_sources(files: [cli.RawOperand]) -> Vec<Source> needs { std.sys.Fs } fails { std.sys.IoError, quakec.Diagnostic } {
     let sources: Vec<Source> = []
-    for path in paths {
-        let project = if quakec.is_project(path) { quakec.Project.open(path)? } else { quakec.Project.from_files([path.clone()], "") }
+    for file in files {
+        // Only the files matter here, not where the program would go.
+        let project = if quakec.is_project(file.path) { quakec.Project.open(file.path)? } else { quakec.Project.from_files([file.path.clone()], std.path.OsPath.new()) }
         for input in project.inputs {
-            let text = std.sys.Fs.read(input.path)?
+            let text = std.sys.Fs.read_os(input.path)?
             sources.push(Source { file: quakec.parse(input.name, text)?, text })
         }
     }
@@ -33,39 +37,36 @@ priv fn package_name(folder: str) -> str {
     if std.text.is_ascii_digit(name.byte(0)) || name == "qc" || name == "std" { "game_$name" } else { name }
 }
 
-/// Prints what's wrong, and returns the exit code that says so.
-priv fn refuse(problems: Vec<str>) -> u8 needs { std.sys.Stdio } {
-    for problem in problems {
-        std.sys.Stdio.eprintln(problem)
-    }
-    1
-}
-
-pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
-    try {
-        let options = cli.parse_versioned<Options>("qc2b", VERSION, std.os.args())?
+/// Does what the command line says, whose words may not be UTF-8, as file names needn't be.
+priv fn exec_raw(args: [std.bytes.Bytes]) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    let why = try {
+        let options = cli.parse_versioned_bytes<Options>("qc2b", VERSION, args)?
         if options.files.is_empty() {
-            std.sys.Stdio.eprintln("qc2b: no QuakeC to translate: give it a progs.src or some .qc files")
+            std.sys.Stdio.eprintln("qc2b: no files given. Try `qc2b --help`.")
             return 2
         }
         let sources = read_sources(options.files)?
         let files = [source.file.clone() for source in sources]
         let problems = quakec.check(files)
-        if !problems.is_empty() { return refuse([problem.render() for problem in problems]) }
-        let game = translate(sources, package_name(options.output))?
-        std.sys.Fs.make_dir_all(options.output)?
+        if !problems.is_empty() { fail Unsound { problems } }
+        let game = translate(sources, package_name(options.output.display_safe()))?
+        quakec.create_folder(options.output)?
         for text in game.files {
-            std.sys.Fs.write_atomic(std.path.join(options.output, text.path), std.bytes.of_str(text.text))?
+            std.sys.Fs.write_atomic_os(options.output.join_str(text.path), std.bytes.of_str(text.text))?
         }
         for note in game.notes {
             std.sys.Stdio.eprintln(note.render())
         }
-        0
+        return 0
     } catch {
-        quakec.Diagnostic { file, place, problem } => refuse([quakec.Diagnostic { file, place, problem }.render()])
-        Refused { notes } => refuse([note.render() for note in notes])
-        quakec.NotText { path } => refuse(["qc2b: $path isn't UTF-8"])
-        std.sys.IoError { kind, path } => refuse(["qc2b: $path: $kind"])
-        usage => cli.report(move usage)
+        quakec.Diagnostic { file, place, problem } => quakec.Diagnostic { file, place, problem }.render()
+        Unsound { problems } => std.text.join([problem.render() for problem in problems], "\n")
+        Refused { notes } => std.text.join([note.render() for note in notes], "\n")
+        std.sys.IoError { kind, path } => "qc2b: $path: $kind"
+        usage => return cli.report(move usage)
     }
+    std.sys.Stdio.eprintln(why)
+    1
 }
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } { exec_raw(std.os.args_bytes()) }
