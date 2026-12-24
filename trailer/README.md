@@ -33,6 +33,15 @@ To look at a few moments instead, name a folder, a height and some seconds, whic
 ./film stills trailer/out 1080 0 13.4 49 55
 ```
 
+The picture that a link to the repository shows is on the same wall:
+
+```bash
+./film poster trailer/out/social.ppm
+ffmpeg -i trailer/out/social.ppm -vf scale=1280:640:flags=lanczos,format=yuvj444p -q:v 2 assets/social.jpg
+```
+
+GitHub doesn't take it from here. It's uploaded in the repository's settings, under Social preview.
+
 `./film info` says what the mod did, and how wide each line of text is.
 
 ## Where its numbers come from
