@@ -141,7 +141,8 @@ A program that has no entities, such as [hello](../../examples/hello/hello.blood
 - **Comparisons with what isn't a number.** `!(a > b)` becomes `a <= b`, and those differ if a sum such as `0 / 0` went into either.
 - **Functions held in variables, compared.** A field and a function's name can be compared. Two fields can't, nor can a field that's set from another one that could hold the function. That's refused.
 - **Functions held in variables, given a vector or a text that may change**, as in `self.push (self.origin)`. Blood 0.0.21 has it that such a function may keep what it's given. Refused.
-- **The engine's enums, compared with `<` or `>`**, as in `self.solid > SOLID_TRIGGER`. Refused.
+- **The engine's enums as plain numbers**: compared with `<` or `>`, as in `self.solid > SOLID_TRIGGER`, or one that `qc` has no name for, as in `sound (self, CHAN_VOICE, "boss.wav", 1, 0.5)`. Refused.
+- **Mission Pack 1.** Its sounds have ranges such as 0.5, some take their channel and range from the map, and it copies functions from one entity to another that it goes on to compare. All of that is refused, as above.
 - **Characters outside ASCII** in a text. Refused.
 - **Fields held in variables**, as in `void(.string field) seek`. Only `find` takes a field, by its name. Refused.
 - **`break ()`**, the engine's function 6, and those that later engines added. Refused.
