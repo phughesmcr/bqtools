@@ -1,0 +1,458 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Follows pr_comp.c and qcc.c in id's qcc. Copyright id Software and others: see COPYRIGHT.
+
+/// Turns a checked syntax tree into `progs.dat`, the way id's compiler does, so that it gives the same
+/// file for the same source. That fixes the order in which everything is given its place: globals,
+/// constants, temporaries and text all come in the order that the source mentions them.
+namespace bqcc
+
+/// The program has something wrong with it.
+pub struct Refused {
+    pub diagnostics: Vec<quakec.Diagnostic>
+}
+
+/// The program is more than the format holds. `what` says which part.
+pub struct TooBig {
+    pub what: str
+}
+
+/// A global with a name: a variable, a constant, a field or a function.
+priv struct Def {
+    name: str
+    ty: quakec.Type
+    /// Its place among the globals.
+    at: u64
+    is_local: bool
+    /// Whether the source gives it a value, which makes it a constant.
+    is_initialized: bool = false
+}
+
+/// A value that a constant holds. Constants that hold the same value share one global.
+@derive(Eq, Hash)
+priv enum Constant {
+    Float(u32)
+    Vector((u32, u32, u32))
+    Text(Vec<u8>)
+}
+
+/// Where an expression's value is, and its type.
+priv struct Value {
+    at: u64
+    ty: quakec.Type
+}
+
+@derive(Copy)
+priv struct Instruction {
+    code: progs.Opcode
+    a: u64 = 0
+    b: u64 = 0
+    c: u64 = 0
+}
+
+priv struct Compiler {
+    /// The file being built. Its globals are the program's memory as it starts.
+    out: progs.Writer
+    /// Statement 0 is here already.
+    code: Vec<Instruction>
+    /// In the order they were made, which is the order they're written in.
+    defs: Vec<Def>
+    /// Where each name is in `defs`.
+    globals: Map<str, u64>
+    locals: Map<str, u64>
+    in_function: bool = false
+    /// The first global of each constant's value.
+    constants: Map<Constant, u64>
+    /// The frames that the file's `$frame` lines have named so far.
+    frames: Vec<str>
+    /// Where the file's name is in the text.
+    file: u32 = 0
+    field_words: u64 = 0
+    /// Where the locals of the function being compiled end, for now.
+    locals_end: u64 = 0
+    /// Whether a function has more statements than a jump can cross.
+    has_long_function: bool = false
+}
+
+/// Compiles the files of a program, given in order, to the bytes of a `progs.dat`.
+pub fn compile(files: [quakec.File]) -> Vec<u8> fails { Refused, TooBig } {
+    let diagnostics = quakec.check(files)
+    if !diagnostics.is_empty() { fail Refused { diagnostics } }
+    let c = Compiler {
+        out: progs.Writer.new(),
+        code: [Instruction { code: .Done }],
+        defs: [],
+        globals: Map.new(),
+        locals: Map.new(),
+        constants: Map.new(),
+        frames: [],
+    }
+    for file in files {
+        c.file = c.out.text.append(std.bytes.of_str(file.name))
+        c.frames.clear()
+        for definition in file.definitions {
+            match definition {
+                .Frames(names) => {
+                    c.frames.append_cloned(names)
+                }
+                .Declare(declaration) => c.declaration(declaration)
+            }
+        }
+    }
+    finish(move c)?
+}
+
+/// Where a name is in `defs`, adding it, and a vector's parts, if it's new.
+priv fn Compiler.define(mut c: Compiler, name: str, ty: quakec.Type) -> u64 {
+    if c.find(name) is .Some(i) { return i }
+    let at = c.out.globals.len()
+    let i = c.defs.len()
+    c.defs.push(Def { name: name.clone(), ty: ty.clone(), at, is_local: c.in_function })
+    if c.in_function {
+        c.locals.insert(name.clone(), i)
+    } else {
+        c.globals.insert(name.clone(), i)
+    }
+    match ty {
+        // A vector's parts are its words.
+        .Vector => c.define_parts(name, .Float)
+        .Field(of) => {
+            c.out.globals.push(c.field_words.to_u32())
+            // A vector field's parts are fields of their own, which take its words.
+            if of is .Vector {
+                c.define_parts(name, .Field(.Float))
+            } else {
+                c.field_words += 1
+            }
+        }
+        _ => c.out.globals.push(0)
+    }
+    i
+}
+
+priv fn Compiler.define_parts(mut c: Compiler, name: str, ty: quakec.Type) {
+    for axis in ["x", "y", "z"] {
+        let _ = c.define("${name}_$axis", ty)
+    }
+}
+
+priv fn Compiler.find(c: Compiler, name: str) -> Option<u64> {
+    if c.locals.lookup_str(name) is .Some(i) { return .Some(i) }
+    c.globals.lookup_str(name)
+}
+
+priv fn Compiler.value_of_name(c: Compiler, name: str) -> Value {
+    // `quakec.check` has made sure that it's there.
+    let i = c.find(name) ?? 0
+    Value { at: c.defs[i].at, ty: c.defs[i].ty.clone() }
+}
+
+/// Words for a result that has no name.
+priv fn Compiler.temporary(mut c: Compiler, ty: quakec.Type) -> Value {
+    let at = c.out.globals.len()
+    for _ in 0..width(ty) {
+        c.out.globals.push(0)
+    }
+    Value { at, ty: ty.clone() }
+}
+
+priv fn width(ty: quakec.Type) -> u64 { if ty is .Vector { 3 } else { 1 } }
+
+/// The words that a literal holds. Text is added to the program's.
+priv fn Compiler.literal(mut c: Compiler, literal: quakec.Literal) -> (Constant, Vec<u32>) {
+    match literal {
+        .Vector(v) => {
+            let words: Vec<u32> = [v[0].to_bits(), v[1].to_bits(), v[2].to_bits()]
+            (.Vector((key(v[0]), key(v[1]), key(v[2]))), words)
+        }
+        .Text(text) => (.Text(text.clone()), [0])
+        .Number(x) => (.Float(key(x)), [x.to_bits()])
+        .Frame(name) => {
+            let x = c.frame(name)
+            (.Float(key(x)), [x.to_bits()])
+        }
+    }
+}
+
+/// The bits that a number is compared by, which are the same for both zeros.
+priv fn key(x: f32) -> u32 { if x == 0.0 { 0 } else { x.to_bits() } }
+
+priv fn Compiler.frame(c: Compiler, name: str) -> f32 {
+    for i in 0..c.frames.len() {
+        if c.frames[i] == name { return i.to_f32() }
+    }
+    0.0
+}
+
+/// The global that holds a literal, which it shares with any constant of the same value.
+priv fn Compiler.constant(mut c: Compiler, literal: quakec.Literal) -> Value {
+    let ty = literal.type_of()
+    let (value, words) = c.literal(literal)
+    if c.constants.lookup(value) is .Some(at) { return Value { at, ty } }
+    let at = c.out.globals.len()
+    c.defs.push(Def { name: "IMMEDIATE", ty: ty.clone(), at, is_local: false, is_initialized: true })
+    c.out.globals.append_copy(words)
+    if value is .Text(text) { c.out.globals[at] = c.out.text.append(text) }
+    c.constants.insert(move value, at)
+    Value { at, ty }
+}
+
+priv fn Compiler.declaration(mut c: Compiler, d: quakec.Declaration) {
+    for declarator in d.declarators {
+        let i = c.define(declarator.name, d.ty)
+        if declarator.value is .Some(value) {
+            match value {
+                .Constant(constant) => c.initialize(i, constant.literal)
+                .Builtin(number) => c.builtin(i, number)
+                // A body names its parameters as its own definition does, which need not be as
+                // an earlier declaration did.
+                .Body(body) => c.function(i, d.ty, body)
+            }
+        }
+    }
+}
+
+/// Gives a named global its value, which makes it the global that later literals of that value use,
+/// unless an earlier one has it.
+priv fn Compiler.initialize(mut c: Compiler, i: u64, literal: quakec.Literal) {
+    let (value, words) = c.literal(literal)
+    let at = c.defs[i].at
+    for j in 0..words.len() {
+        c.out.globals[at + j] = words[j]
+    }
+    if value is .Text(text) { c.out.globals[at] = c.out.text.append(text) }
+    c.defs[i].is_initialized = true
+    if c.constants.lookup(value) is .Some(earlier) && earlier < at { return }
+    c.constants.insert(move value, at)
+}
+
+/// Makes global `i` the function that's about to be added.
+priv fn Compiler.name_function(mut c: Compiler, i: u64) {
+    let at = c.defs[i].at
+    c.out.globals[at] = c.out.function_count().to_u32()
+    c.defs[i].is_initialized = true
+}
+
+/// The number of parameters and their sizes. A function that takes any arguments has -1 parameters.
+priv fn parameters(ty: quakec.Type) -> (u64, [u8; 8]) {
+    let sizes: [u8; 8] = [0, 0, 0, 0, 0, 0, 0, 0]
+    let .Function(_, params) = ty else { return (0, sizes) }
+    if params.varargs { return (std.u32.MAX.to_u64(), sizes) }
+    for i in 0..params.list.len() {
+        sizes[i] = width(params.list[i].ty).to_u8()
+    }
+    (params.list.len(), sizes)
+}
+
+priv fn Compiler.builtin(mut c: Compiler, i: u64, number: u32) {
+    c.name_function(i)
+    let (parms, parm_words) = parameters(c.defs[i].ty)
+    let name = c.out.text.append(std.bytes.of_str(c.defs[i].name))
+    c.out.push_function(progs.Function { body: .Builtin(number.to_i64()), first_local: c.out.globals.len(), locals: 0, name, file: c.file, parms, parm_words })
+}
+
+priv fn Compiler.function(mut c: Compiler, i: u64, ty: quakec.Type, body: quakec.Body) {
+    let first_local = c.out.globals.len()
+    // As in `qcc`, this moves only at a `local` statement. A function without one has no locals to
+    // keep safe from recursion, not even its parameters.
+    c.locals_end = first_local
+    c.in_function = true
+    if ty is .Function(_, params) {
+        for param in params.list {
+            let _ = c.define(param.name, param.ty)
+        }
+    }
+    let first = c.code.len()
+    if body.state is .Some(state) { c.state(state) }
+    for statement in body.statements {
+        c.statement(statement)
+    }
+    c.emit(Instruction { code: .Done })
+    if c.code.len() - first > 0x7fff { c.has_long_function = true }
+    c.in_function = false
+    c.locals.clear()
+
+    c.name_function(i)
+    let (parms, parm_words) = parameters(ty)
+    let name = c.out.text.append(std.bytes.of_str(c.defs[i].name))
+    c.out.push_function(progs.Function { body: .Code(first), first_local, locals: c.locals_end - first_local, name, file: c.file, parms, parm_words })
+}
+
+/// `[frame, next]`
+priv fn Compiler.state(mut c: Compiler, state: quakec.State) {
+    let frame = c.constant(state.frame.literal)
+    let in_function = c.in_function
+    c.in_function = false
+    let locals: Map<str, u64> = std.mem.take(mut c.locals)
+    let next = c.define(state.next, .Function(.Void, quakec.Params { list: [] }))
+    c.locals = move locals
+    c.in_function = in_function
+    c.emit(Instruction { code: .State, a: frame.at, b: c.defs[next].at })
+}
+
+priv fn Compiler.emit(mut c: Compiler, move instruction: Instruction) { c.code.push(move instruction) }
+
+/// Emits an operation whose result is a new temporary.
+priv fn Compiler.operation(mut c: Compiler, code: progs.Opcode, a: u64, b: u64, ty: quakec.Type) -> Value {
+    let result = c.temporary(ty)
+    c.emit(Instruction { code, a, b, c: result.at })
+    result
+}
+
+/// The operand of the jump at `from` that goes to `to`. It's a signed number of statements.
+priv fn jump(from: u64, to: u64) -> u64 { ((to.to_i64() - from.to_i64() + 0x10000) % 0x10000).to_u64() }
+
+priv fn Compiler.statement(mut c: Compiler, s: quakec.Statement) {
+    match s {
+        .Block(statements) => {
+            for statement in statements {
+                c.statement(statement)
+            }
+        }
+        .Local(declaration) => {
+            c.declaration(declaration)
+            c.locals_end = c.out.globals.len()
+        }
+        .Return(value) => {
+            let a: u64 = if value is .Some(e) { c.expr(e).at } else { 0 }
+            c.emit(Instruction { code: .Return, a })
+        }
+        .While(condition, body) => {
+            let start = c.code.len()
+            let exit = c.branch(condition)
+            c.statement(body)
+            c.emit(Instruction { code: .Goto, a: jump(c.code.len(), start) })
+            c.code[exit].b = jump(exit, c.code.len())
+        }
+        .DoWhile(body, condition) => {
+            let start = c.code.len()
+            c.statement(body)
+            let value = c.expr(condition)
+            c.emit(Instruction { code: .If, a: value.at, b: jump(c.code.len(), start) })
+        }
+        .If(condition, then, otherwise) => {
+            let exit = c.branch(condition)
+            c.statement(then)
+            if otherwise is .Some(other) {
+                let skip = c.code.len()
+                c.emit(Instruction { code: .Goto })
+                c.code[exit].b = jump(exit, c.code.len())
+                c.statement(other)
+                c.code[skip].a = jump(skip, c.code.len())
+            } else {
+                c.code[exit].b = jump(exit, c.code.len())
+            }
+        }
+        .Evaluate(value) => {
+            let _ = c.expr(value)
+        }
+    }
+}
+
+/// Evaluates a condition and emits the jump taken when it's false, whose distance is still to be
+/// filled in. It returns the jump's place.
+priv fn Compiler.branch(mut c: Compiler, condition: quakec.Expr) -> u64 {
+    let value = c.expr(condition)
+    let exit = c.code.len()
+    c.emit(Instruction { code: .IfNot, a: value.at })
+    exit
+}
+
+priv fn Compiler.expr(mut c: Compiler, e: quakec.Expr) -> Value {
+    match e.kind {
+        .Literal(literal) => c.constant(literal)
+        .Name(name) => c.value_of_name(name)
+        .Member(object, field) => {
+            let entity = c.expr(object)
+            let offset = c.expr(field)
+            let ty: quakec.Type = if offset.ty is .Field(of) { of.clone() } else { .Float }
+            c.operation(load(ty), entity.at, offset.at, ty)
+        }
+        .Call(callee, arguments) => c.call(callee, arguments)
+        .Not(operand) => {
+            let value = c.expr(operand)
+            c.operation(not(value.ty), value.at, 0, .Float)
+        }
+        .Binary(op, left, right) => c.binary(op, left, right)
+        .Assign(target, value) => c.assign(target, value)
+    }
+}
+
+priv fn Compiler.call(mut c: Compiler, callee: quakec.Expr, arguments: [quakec.Expr]) -> Value {
+    let function = c.expr(callee)
+    for i in 0..arguments.len() {
+        let value = c.expr(arguments[i])
+        // Every argument is copied as three words, whatever its type.
+        c.emit(Instruction { code: .StoreV, a: value.at, b: progs.parm(i) })
+    }
+    c.emit(Instruction { code: CALLS[arguments.len()], a: function.at })
+    let ty: quakec.Type = if function.ty is .Function(result, _) { result.clone() } else { .Void }
+    Value { at: progs.RETURN, ty }
+}
+
+priv fn Compiler.assign(mut c: Compiler, left: quakec.Expr, right: quakec.Expr) -> Value {
+    let target = c.expr(left)
+    // A field is stored through its address, so the load that was just emitted takes the address
+    // instead.
+    let through_pointer = left.kind is .Member(_, _)
+    if through_pointer { c.code[c.code.len() - 1].code = .Address }
+    let value = c.expr(right)
+    let code = if through_pointer { store_field(value.ty) } else { store(value.ty) }
+    c.emit(Instruction { code, a: value.at, b: target.at })
+    value
+}
+
+priv fn Compiler.binary(mut c: Compiler, op: quakec.Op, left: quakec.Expr, right: quakec.Expr) -> Value {
+    let a = c.expr(left)
+    let b = c.expr(right)
+    let (code, ty) = binary(op, a.ty, b.ty)
+    c.operation(code, a.at, b.at, ty)
+}
+
+/// Writes out what's been compiled: the statements, a definition for every named global, and the
+/// checksum.
+priv fn finish(move c: Compiler) -> Vec<u8> fails { TooBig } {
+    if c.has_long_function { fail TooBig { what: "a function has more than 32767 statements" } }
+    // Every argument is copied as three words, so the globals must reach that far even from a float
+    // that came last. `qcc` stops short there, which bqcvm refuses.
+    for s in c.code {
+        if s.code == .StoreV {
+            for _ in c.out.globals.len()..s.a + 3 {
+                c.out.globals.push(0)
+            }
+        }
+    }
+    if c.out.globals.len() > 0x10000 { fail TooBig { what: "there are more than 65536 globals" } }
+    for i in 1..c.code.len() {
+        let s = c.code[i]
+        c.out.push_statement(s.code.index().to_u16(), [s.a.to_u16(), s.b.to_u16(), s.c.to_u16()])
+    }
+    // The first definition of each kind stands for none.
+    let none = progs.Def { kind: .Void, is_saved: false, at: 0, name: 0 }
+    c.out.push_global_def(none)
+    c.out.push_field_def(none)
+    for def in c.defs {
+        if def.ty is .Field(of) {
+            let name = c.out.text.append(std.bytes.of_str(def.name))
+            c.out.push_field_def(progs.Def { kind: value_kind(of), is_saved: false, at: c.out.globals[def.at].to_u64(), name })
+        }
+        // Saved games keep the globals that the program can change.
+        let is_saved = !def.is_initialized && !def.is_local && !(def.ty is .Field(_) | .Function(_, _))
+        let name = c.out.text.append(std.bytes.of_str(def.name))
+        c.out.push_global_def(progs.Def { kind: value_kind(def.ty), is_saved, at: def.at, name })
+    }
+    c.out.entity_width = c.field_words
+    c.out.crc = crc16(std.bytes.of_str(progdefs(c.defs)))
+    progs.Writer.bytes(move c.out)
+}
+
+priv fn value_kind(ty: quakec.Type) -> progs.ValueKind {
+    match ty {
+        .Void => .Void
+        .Float => .Float
+        .Vector => .Vector
+        .Str => .Text
+        .Entity => .Entity
+        .Field(_) => .Field
+        .Function(_, _) => .Function
+    }
+}
