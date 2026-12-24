@@ -6,7 +6,7 @@
 
 </div>
 
-bqtools is a set of tools for Quake's game code, written in [Blood](https://github.com/anomalyco/blood): a compiler, a virtual machine, a server that plays the levels, and translators between QuakeC and Blood.
+bqtools is a set of tools for Quake's game code, written in [Blood](https://github.com/anomalyco/blood): a compiler, a virtual machine, a server that plays the levels, a client that shows them in a terminal, and translators between QuakeC and Blood.
 
 QuakeC is the small language in which Quake (1996) keeps its monsters, doors and weapons, apart from the engine. That's why the game has had so many mods.
 
@@ -45,7 +45,7 @@ priv fn lamp_flicker(mut w: World, me: qc.Entity) {
 
 ## Get started
 
-[Install Blood](https://github.com/anomalyco/blood#get-started), then:
+You need [Blood](https://github.com/anomalyco/blood#get-started) 0.0.22, Clang 16 or later, and macOS 15 on Apple silicon, or Linux. Then:
 
 ```sh
 git clone https://github.com/phughesmcr/bqtools && cd bqtools
@@ -63,12 +63,13 @@ blood build b2qc.main
 | Compile QuakeC | `./bqcc examples/hello/progs.src -o hello.dat` |
 | Run a function | `./bqcvm run hello.dat main` |
 | Compile a mod in Blood | `./bqcc examples/horde/*.blood -o horde.dat` |
-| Test it on every level | `./bqserver check horde.dat pak1.pak` |
+| Play it by a script | `./bqserver play horde.dat pak1.pak:maps/dm4.bsp script.txt` |
+| Look for faults on every level | `./bqserver check mod.dat pak1.pak` |
 | Find where two builds differ in play | `./bqserver compare old.dat new.dat pak1.pak` |
 | Translate QuakeC to Blood | `./qc2b examples/lamps/progs.src -o /tmp/lamps` |
 | And back | `./b2qc examples/lamps/*.blood -o lamps.qc` |
 
-The levels come with Quake. Playing all 38 for ten minutes each takes an M4 Pro about two seconds.
+The levels come with Quake. `check` runs them without a player, and `compare` also with one. Running all 38 of both PAKs for ten minutes each takes an M4 Pro about two seconds.
 
 Quake's own game code, translated by `qc2b`, [plays the same](apps/qc2b/README.md#how-its-checked) on every level, if a few lines that id's compiler gets wrong are fixed first. `bqcc` [doesn't take the extensions](apps/bqcc/README.md#what-it-doesnt-take-yet) of later compilers. The experimental `b2qc` takes [part of Blood](apps/b2qc/README.md#what-a-game-can-use).
 

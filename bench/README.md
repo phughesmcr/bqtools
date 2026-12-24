@@ -16,7 +16,7 @@ blood build bqbench.main
 
 `vm` and `compilers` print their tables in Markdown.
 
-To see what a change does to the speed, `blood bench` needs none of the other programs. It times the five programs on the VM, compiles them with bqcc, and asks a server what a player sees, all in one process:
+To see what a change does to the speed, `blood bench` needs none of the other programs. It times the five programs on the VM, compiles them with bqcc, asks a server what a player sees, and draws the terminal client's map, all in one process:
 
 ```bash
 blood bench --save before

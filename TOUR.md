@@ -154,7 +154,7 @@ Good ones to start with:
 1. In `pkg/qcvm/machine/loop.blood`, swap the `a` and `b` of `.SubF` and run `blood test -k "expressions come"`. The test finds a big expression that goes wrong, and shows you a small one.
 2. In `pkg/qcserver/game/cvars.blood`, set `sv_gravity` to 100 and run `blood test`. Which tests notice?
 3. Add a command to `pkg/qcserver/game/player_commands.blood` that heals the player, and a test beside the others in `pkg/qcserver/game/commands_tests.blood`.
-4. Add a variant to `Event`. The compiler stops at `Event.text_len`, `describe_event` and `print_texts`, whose `match`es name every one. Give the one in `apps/bqserver/cli/play.blood` a `_` at its end, and it stops at two. What would you no longer hear about?
+4. Add a variant to `Event`. The compiler stops at `Event.text_len`, `describe_event`, `print_texts`, the client's `hear` and a helper of the tests, whose `match`es name every one. Give the one in `apps/bqserver/cli/play.blood` a `_` at its end, and it stops at four. What would you no longer hear about?
 
 ## Notes on Blood 0.0.22
 

@@ -1,6 +1,6 @@
 /// What the player sees and does: everything about the client but the terminal.
 ///
-/// The loop in `play.blood` gives it keys, and what the game shows after each frame. `paint` draws it. Times are
+/// The loop in `screen.blood` gives it keys, and what the game shows after each frame. `paint` draws it. Times are
 /// in seconds by the clock on the wall, unless they say otherwise.
 namespace bqclient
 
@@ -54,7 +54,11 @@ pub struct Client {
     priv zoom: u64 = 3
     pub centred: Option<Centred> = .None
     pub finish: Option<Finish> = .None
-    pub flash: Option<Flash> = .None
+    /// For the last hits, and for what was picked up last.
+    pub hurt: Flash = Flash {}
+    pub bonus: Flash = Flash {}
+    /// The start of a console command that the game hasn't finished.
+    priv command_text: str = ""
     pub effects: Vec<Effect> = []
     pub bolts: Vec<Bolt> = []
     pub fixtures: Vec<Fixture> = []
@@ -90,7 +94,7 @@ pub fn Client.see(mut c: Client, move view: qcserver.View, events: [qcserver.Eve
 priv fn Client.hear(mut c: Client, event: qcserver.Event, now: f64) {
     match event {
         .Print { client, text } => if client is .None || client == .Some(c.player) { c.messages.print(text, now) }
-        .CenterPrint { client, text } => if client == c.player { c.centred = .Some(Centred { text: plain_text(text), until: now + CENTRED_LASTS }) }
+        .CenterPrint { client, text } => if client == c.player { c.centred = .Some(Centred { text: plain_text(text), until: if c.finish is .Some(_) { std.f64.INFINITY } else { now + CENTRED_LASTS } }) }
         .HostCommand { text } => c.messages.say("ignored: ${plain_text(text).trim()}", now)
         .Particles { origin, direction: _, colour, count } => c.effects.push(Effect.from_particles(origin, colour, count, now))
         .Burst { to, kind, origin } => if c.is_for_us(to) { c.effects.push(Effect.from_burst(kind, origin, now)) }
@@ -100,17 +104,26 @@ priv fn Client.hear(mut c: Client, event: qcserver.Event, now: f64) {
         .Intermission { to } => if c.is_for_us(to) { c.end_level(.Scores, now) }
         .Finale { to, text } | .Cutscene { to, text } => if c.is_for_us(to) { c.end_level(.Story(plain_text(text)), now) }
         .SellScreen { to } => if c.is_for_us(to) { c.messages.say("The shareware game asks you to buy the whole one here.", now) }
-        .BonusFlash { to } => if c.is_for_us(to) { c.flash = .Some(Flash.bonus(now)) }
-        // id's game flashes the screen for whatever the player picks up with this command, and has no other that shows.
-        .Command { client, text } => if client == c.player && plain_text(text).trim() == "bf" { c.flash = .Some(Flash.bonus(now)) }
-        .Damage { client, taken, saved, from } => if client == c.player { c.flash = .Some(Flash.from_damage(taken, saved, c.way_to(from), now)) }
+        .BonusFlash { to } => if c.is_for_us(to) { c.bonus = Flash.bonus(now) }
+        .Command { client, text } => if client == c.player { c.obey(plain_text(text), now) }
+        .Damage { client, taken, saved, from } => if client == c.player { c.hurt = c.hurt.hit(taken, saved, c.way_to(from), now) }
         .Turn { client, angles } => if client == c.player { c.controls.yaw = angles.y }
         .Sound { .. } | .LocalSound { .. } | .Ambient { .. } | .Music { .. } | .LightStyle { .. } => {}
         .MonsterKilled { .. } | .SecretFound { .. } | .Stat { .. } | .Camera { .. } | .Message { .. } => {}
     }
 }
 
-/// Seconds that a text stays in the middle, as in FTEQW's `scr_centertime`.
+/// Runs the console commands that `text` finishes. The only one with anything to show is `bf`, with which id's game
+/// flashes the screen for whatever the player picks up.
+priv fn Client.obey(mut c: Client, text: str, now: f64) {
+    c.command_text.push(text)
+    let lines = c.command_text.split("\n")
+    c.command_text = lines.pop() ?? ""
+    let is_flash = lines.any { line => line.split(";").any { command => command.trim() == "bf" } }
+    if is_flash { c.bonus = Flash.bonus(now) }
+}
+
+/// Seconds that a text stays in the middle, as in FTEQW's `scr_centertime`. After the end of a level it stays for good.
 priv const CENTRED_LASTS: f64 = 2.0
 
 priv const NO_BOX: qcvm.Bounds = qcvm.Bounds { low: qcvm.ZERO, high: qcvm.ZERO }
@@ -155,13 +168,10 @@ pub fn Client.learn(mut c: Client, id: qcserver.ModelId, name: str, bounds: qcvm
 
 /// How a thing shows, if it does. A creature that nobody bumps into is dead, or down for now, as zombies are.
 pub fn Client.look(c: Client, thing: qcserver.Thing) -> Option<Look> {
-    if thing.effects & EF_NODRAW != 0 { return .None }
+    if thing.effects & qcserver.EF_NODRAW != 0 { return .None }
     let look = c.looks.get_cloned(thing.model?.index)?
     .Some(if look is .Creature(_) && !thing.is_solid { .Remains } else { look })
 }
-
-/// The bit of `effects` that hides a thing, though it may still glow.
-priv const EF_NODRAW: i32 = 16
 
 // The floor plan.
 
@@ -192,7 +202,7 @@ pub fn Client.key(mut c: Client, event: terminal.Event, releases: Releases, now:
     if event is .Focus { gained } && !gained { c.controls.release_all() }
     let .Key { code, mods, kind, .. } = event else { return .Stay }
     let is_press = kind == terminal.KEY_PRESS
-    if is_press && code == 'c' && mods & terminal.MOD_CTRL != 0 { return .Quit }
+    if is_press && is_letter(event, 'c') && mods & terminal.MOD_CTRL != 0 { return .Quit }
     match c.cover {
         .None => {
             if control_of(event) is .Some(control) {
@@ -203,20 +213,23 @@ pub fn Client.key(mut c: Client, event: terminal.Event, releases: Releases, now:
         }
         .Help => if is_press && (code == terminal.KEY_TAB || code == terminal.KEY_ESCAPE || event.types('?')) { c.cover = .None }
         .Question => if is_press {
-            if event.types('y') || code == terminal.KEY_ENTER { return .Quit }
-            if event.types('n') || code == terminal.KEY_ESCAPE { c.cover = .None }
+            if is_letter(event, 'y') || code == terminal.KEY_ENTER { return .Quit }
+            if is_letter(event, 'n') || code == terminal.KEY_ESCAPE { c.cover = .None }
         }
     }
     .Stay
 }
 
+/// Whether a key types this, or has its place on a US keyboard. Caps Lock and other alphabets need the second.
+priv fn is_letter(event: terminal.Event, letter: u32) -> bool { event.types(letter) || event.at_us_key(letter) }
+
 /// The keys that do something once.
 priv fn Client.command(mut c: Client, event: terminal.Event, code: u32, now: f64) {
     for weapon in 1..=8 {
         let digit = '0' + weapon.to_u32()
-        if event.types(digit) || event.at_us_key(digit) { return c.controls.impulse = weapon.to_u8() }
+        if is_letter(event, digit) { return c.controls.impulse = weapon.to_u8() }
     }
-    if event.types('q') || code == terminal.KEY_ESCAPE {
+    if is_letter(event, 'q') || code == terminal.KEY_ESCAPE {
         c.put_cover(.Question)
     } else if code == terminal.KEY_TAB || event.types('?') {
         c.put_cover(.Help)
@@ -224,7 +237,7 @@ priv fn Client.command(mut c: Client, event: terminal.Event, code: u32, now: f64
         c.zoom = std.num.min(c.zoom + 1, ZOOMS.len() - 1)
     } else if event.types('-') {
         c.zoom = std.u64.saturating_sub(c.zoom, 1)
-    } else if event.types('r') {
+    } else if is_letter(event, 'r') {
         c.controls.runs = !c.controls.runs
         c.messages.say(if c.controls.runs { "You run now." } else { "You walk now." }, now)
     }
