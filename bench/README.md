@@ -16,7 +16,7 @@ blood build bqbench.main
 
 `vm` and `compilers` print their tables in Markdown.
 
-To see what a change does to the speed, `blood bench` needs none of the other programs. It times the five programs on the VM, compiles them with bqcc, asks a server what a player sees, and draws the terminal client's map, all in one process:
+To see what a change does to the speed, `blood bench` needs none of the other programs. It times the five programs on the VM, compiles them with bqcc, asks a server what a player sees, reads and writes a big level, and draws the terminal client's map, all in one process:
 
 ```bash
 blood bench --save before
@@ -99,5 +99,6 @@ So a run without differences says nothing about these.
 | [timing.blood](timing.blood) | Runs other programs and measures them |
 | [benches.blood](benches.blood) | What `blood bench` times |
 | [views.blood](views.blood) | Makes the level on which `blood bench` times `Server.view` |
+| [levels.blood](levels.blood) | Makes the level that `blood bench` reads and writes |
 | [play.blood](play.blood) | Makes one program run on every VM, though they number their builtins differently |
 | [rust-qcvm](rust-qcvm/src/main.rs) | Runs a program on the Rust crate `qcvm`. It's in Rust, and `blood` leaves it alone |
