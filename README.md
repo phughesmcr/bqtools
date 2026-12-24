@@ -69,7 +69,7 @@ blood build b2qc.main
 | Translate QuakeC to Blood | `./qc2b examples/lamps/progs.src -o /tmp/lamps` |
 | And back | `./b2qc examples/lamps/*.blood -o lamps.qc` |
 
-The levels come with Quake. `check` runs them without a player, and `compare` also with one. Running all 38 of both PAKs for ten minutes each takes an M4 Pro about two seconds.
+The levels come with Quake. `check` runs them without a player, and `compare` also with one. Running all 38 of both PAKs for ten minutes each takes an M4 Pro 1.4 seconds.
 
 Quake's own game code, translated by `qc2b`, [plays the same](apps/qc2b/README.md#how-its-checked) on every level, if a few lines that id's compiler gets wrong are fixed first. `bqcc` [doesn't take the extensions](apps/bqcc/README.md#what-it-doesnt-take-yet) of later compilers. The experimental `b2qc` takes [part of Blood](apps/b2qc/README.md#what-a-game-can-use).
 

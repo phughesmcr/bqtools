@@ -56,7 +56,7 @@ Real game code gains less over gmqcc's VM. The AI of 36 of Quake's own monsters,
 
 These are processor times from the performance cores of an Apple M4 Pro, without the time to start up. On its efficiency cores bqcvm and gmqcc's VM are closer. [`bqbench vm`](../../bench/README.md) measures the five again, and says how. Expect them to move, as the speed also depends on where a build happens to place the code in memory. gmqcc's VM is there to test its compiler, not to win races. [machine/loop.blood](machine/loop.blood) says where this one gets its speed.
 
-In a real level the interpreter is a small part of the work, and most of the time goes to collision. `bqserver check` plays a minute of all 29 levels in Quake's second PAK in a fifth of a second on that machine's 12 cores, which is 1.6 seconds of processor time.
+In a real level the interpreter is a small part of the work, and most of the time goes to collision. `bqserver check` plays a minute of all 29 levels in Quake's second PAK in 0.15 seconds on that machine's 12 cores, which is 1.3 seconds of processor time.
 
 ## How it's checked
 
