@@ -7,7 +7,8 @@
 /// that global.
 namespace quakec
 
-priv struct Global {
+/// Anything with a name: a variable, a constant, a field, a function or a parameter.
+priv struct Declared {
     ty: Type
     is_initialized: bool = false
     /// Where it was declared first.
@@ -16,10 +17,9 @@ priv struct Global {
 }
 
 priv struct Checker {
-    globals: Map<str, Global>
-    /// The parameters and locals of the function being checked. None has a global's name.
-    locals: Map<str, Type>
-    in_function: bool = false
+    declared: Vec<Declared>
+    /// Where each name is in `declared`.
+    scope: Scope
     /// The file being checked, and where its nodes are.
     file: str
     places: [Place]
@@ -29,7 +29,7 @@ priv struct Checker {
 /// Everything wrong with a program whose files are given in the order they're compiled, which for
 /// Quake is the order of `progs.src`. A name has to be declared before it's used.
 pub fn check(files: [File]) -> Vec<Diagnostic> {
-    let c = Checker { globals: Map.new(), locals: Map.new(), file: "", places: [], problems: [] }
+    let c = Checker { declared: [], scope: Scope.new(), file: "", places: [], problems: [] }
     for file in files {
         c.file = file.name.clone()
         c.places = file.places
@@ -85,37 +85,33 @@ priv fn parts(name: str, ty: Type) -> Vec<(str, Type)> {
     [("${name}_x", part.clone()), ("${name}_y", part.clone()), ("${name}_z", part.clone())]
 }
 
-priv fn Checker.lookup(c: Checker, name: str) -> Option<Type> {
-    if c.locals.lookup_str(name) is .Some(ty) { return .Some(ty) }
-    if c.globals.get_view_str(name) is .Some(global) { return .Some(global.ty.clone()) }
-    .None
-}
-
-/// Adds a name where there is none, or finds that it's already there with this type.
-priv fn Checker.declare(mut c: Checker, id: u64, name: str, ty: Type) {
-    if c.lookup(name) is .Some(was) {
+/// Adds a name where there is none, or finds that it's already there with this type. It returns the
+/// name's place in `declared`.
+priv fn Checker.declare(mut c: Checker, id: u64, name: str, ty: Type) -> u64 {
+    if c.scope.find(name) is .Some(i) {
+        let was = c.declared[i].ty.clone()
         if !same(was, ty) { c.report(id, .Redeclared { name: name.clone(), was }) }
-        return
+        return i
     }
-    c.add(id, name, ty)
+    let i = c.add(id, name, ty)
     for part in parts(name, ty) {
-        if c.lookup(part.0) is .None { c.add(id, part.0, part.1) }
+        if c.scope.find(part.0) is .None { let _ = c.add(id, part.0, part.1) }
     }
+    i
 }
 
-priv fn Checker.add(mut c: Checker, id: u64, name: str, ty: Type) {
-    if c.in_function {
-        c.locals.insert(name.clone(), ty.clone())
-    } else {
-        let global = Global { ty: ty.clone(), file: c.file.clone(), place: c.places[id] }
-        c.globals.insert(name.clone(), move global)
-    }
+priv fn Checker.add(mut c: Checker, id: u64, name: str, ty: Type) -> u64 {
+    c.declared.push(Declared { ty: ty.clone(), file: c.file.clone(), place: c.places[id] })
+    let i = c.declared.len() - 1
+    c.scope.add(name, i)
+    i
 }
 
 /// A function has to be given a body by the end of the last file.
 priv fn Checker.undefined_functions(mut c: Checker) {
     let undefined: Vec<Diagnostic> = []
-    c.globals.for_each { name, global =>
+    c.scope.globals.for_each { name, i =>
+        let global = c.declared[i]
         if global.ty is .Function(_, _) && !global.is_initialized {
             undefined.push(Diagnostic { file: global.file.clone(), place: global.place, problem: .Undefined { name: name.clone() } })
         }
@@ -125,59 +121,59 @@ priv fn Checker.undefined_functions(mut c: Checker) {
 
 priv fn Checker.declaration(mut c: Checker, d: Declaration) {
     for declarator in d.declarators {
-        if c.in_function && (d.ty is .Field(_) | .Function(_, _)) {
+        if c.scope.locals is .Some(_) && (d.ty is .Field(_) | .Function(_, _)) {
             c.report(declarator.id, .LocalOfType { got: d.ty.clone() })
             continue
         }
-        c.declare(declarator.id, declarator.name, d.ty)
-        if declarator.value is .Some(value) { c.value(declarator.id, declarator.name, d.ty, value) }
+        let i = c.declare(declarator.id, declarator.name, d.ty)
+        if declarator.value is .Some(value) { c.value(i, declarator, d.ty, value) }
     }
 }
 
-priv fn Checker.value(mut c: Checker, id: u64, name: str, ty: Type, value: Value) {
-    if c.globals.get_view_str(name) is .Some(global) && global.is_initialized {
-        c.report(id, .InitializedTwice { name: name.clone() })
+/// Checks the value of `declared[i]`.
+priv fn Checker.value(mut c: Checker, i: u64, declarator: Declarator, ty: Type, value: Value) {
+    if c.declared[i].is_initialized {
+        c.report(declarator.id, .InitializedTwice { name: declarator.name.clone() })
         return
     }
     match value {
         .Constant(constant) => {
             let got = constant.literal.type_of()
-            if !same(got, ty) { c.report(constant.id, .Mismatch { what: "the value of `$name`", want: ty.clone(), got }) }
+            if !same(got, ty) { c.report(constant.id, .Mismatch { what: "the value of `${declarator.name}`", want: ty.clone(), got }) }
         }
         .Builtin(_) => {}
-        .Body(body) => c.body(id, ty, body)
+        .Body(body) => c.body(declarator.id, ty, body)
     }
-    let _ = c.globals.modify(name) { mut global => global.is_initialized = true }
+    c.declared[i].is_initialized = true
 }
 
 priv fn Checker.body(mut c: Checker, id: u64, ty: Type, body: Body) {
     let .Function(_, params) = ty else { return }
-    c.in_function = true
+    c.scope.enter_function()
     for param in params.list {
-        if c.globals.contains_str(param.name) { c.report(id, .HidesGlobal { name: param.name.clone() }) }
-        c.locals.insert(param.name.clone(), param.ty.clone())
+        if c.scope.globals.contains_str(param.name) { c.report(id, .HidesGlobal { name: param.name.clone() }) }
+        let _ = c.add(id, param.name, param.ty)
         for part in parts(param.name, param.ty) {
-            c.locals.insert(part.0.clone(), part.1.clone())
+            let _ = c.add(id, part.0, part.1)
         }
     }
     if body.state is .Some(state) { c.state(state) }
     for statement in body.statements {
         c.statement(statement)
     }
-    c.in_function = false
-    c.locals.clear()
+    let _ = c.scope.leave_function()
 }
 
 priv fn Checker.state(mut c: Checker, state: State) {
     if !(state.frame.literal is .Number(_) | .Frame(_)) {
         c.report(state.frame.id, .Expected { what: "a number", found: "another constant" })
     }
-    // The next function may be declared here for the first time.
+    // The next function may be declared here for the first time. It's a global, even where a parameter
+    // has its name.
     let think: Type = .Function(.Void, Params { list: [] })
-    let in_function = c.in_function
-    c.in_function = false
-    c.declare(state.id, state.next, think)
-    c.in_function = in_function
+    let locals = c.scope.leave_function()
+    let _ = c.declare(state.id, state.next, think)
+    c.scope.locals = move locals
 }
 
 priv fn Checker.statement(mut c: Checker, s: Statement) {
@@ -223,8 +219,8 @@ priv fn Checker.expr(mut c: Checker, e: Expr) -> Type fails { Diagnostic } {
     match e.kind {
         .Literal(literal) => literal.type_of()
         .Name(name) => {
-            let .Some(ty) = c.lookup(name) else { fail c.problem(e.id, .Unknown { what: "name", name: name.clone() }) }
-            ty
+            let .Some(i) = c.scope.find(name) else { fail c.problem(e.id, .Unknown { what: "name", name: name.clone() }) }
+            c.declared[i].ty.clone()
         }
         .Member(object, field) => {
             let left = c.expr(object)?

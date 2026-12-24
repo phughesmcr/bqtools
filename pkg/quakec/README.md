@@ -14,6 +14,7 @@ let text = file.to_source()                     // parses to the same tree again
 | [lex.blood](lex.blood) | Splits source into tokens, `$frame` lines among them |
 | [parse.blood](parse.blood) | Builds the tree |
 | [check.blood](check.blood) | Checks names and types |
+| [scope.blood](scope.blood) | Which declaration a name means, for the checker and the compiler |
 | [print.blood](print.blood) | Writes a tree back as QuakeC |
 | [project.blood](project.blood) | Reads `progs.src`, which lists a program's files |
 | [files.blood](files.blood) | Reads source files, and writes what's made from them |
