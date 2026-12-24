@@ -8,14 +8,7 @@ pub fn Compiler.expr(mut c: Compiler, e: quakec.Expr) -> Value {
     match e.kind {
         .Literal(literal) => c.constant(literal)
         .Name(name) => c.value_of_name(name)
-        .Member(object, field) => {
-            let entity = c.hold(c.expr(object), field)
-            if entity.ty is .Vector { return entity.part(e.axis() ?? 0) }
-            let offset = c.expr(field)
-            let ty: quakec.Type = if offset.ty is .Field(of) { of.clone() } else { .Float }
-            c.operation(load(ty), entity.at, offset.at, ty)
-        }
-        .Index(whole, _) => c.expr(whole).part(e.axis() ?? 0)
+        .Member(_, _) | .Index(_, _) => c.load(c.target(e))
         .Call(callee, arguments) => c.call(callee, arguments)
         .Not(operand) => {
             let value = c.expr(operand)
@@ -36,6 +29,12 @@ pub fn Compiler.expr(mut c: Compiler, e: quakec.Expr) -> Value {
         .Prefix(op, target) => c.compound(op, target, one())
         .Postfix(op, target) => c.postfix(op, target)
         .Ternary(condition, yes, no) => c.ternary(condition, yes, no)
+        .Cast(ty, value) => {
+            let to = c.scope.resolve(ty)
+            // A zero is the same in every type, but a vector takes three.
+            let from = if to is .Vector && value.kind is .Literal(.Number(_)) { c.expr(nothing()) } else { c.expr(value) }
+            Value { at: from.at, ty: to }
+        }
     }
 }
 
@@ -50,44 +49,81 @@ pub fn Compiler.operation(mut c: Compiler, code: progs.Opcode, a: u64, b: u64, t
 priv fn Compiler.call(mut c: Compiler, callee: quakec.Expr, arguments: [quakec.Expr]) -> Value {
     let function = c.expr(callee)
     let values: Vec<Value> = []
-    for i in 0..arguments.len() {
-        for earlier in 0..i {
-            values[earlier] = c.hold(values[earlier], arguments[i])
+    for argument in arguments {
+        c.argument(argument, mut values)
+    }
+    let left_out = defaults(function.ty, arguments.len())
+    if !left_out.is_empty() {
+        // Their names are those of globals, whatever the caller's locals are called.
+        let blocks = c.scope.step_out()
+        for argument in left_out {
+            c.argument(argument, mut values)
         }
-        values.push(c.expr(arguments[i]))
-        // `qcc` puts each in its place at once, where a call in the next one puts its own.
-        if !c.dialect.keeps_values() { c.pass(values[i], i) }
+        c.scope.blocks = move blocks
     }
     if c.dialect.keeps_values() {
         for i in 0..values.len() {
             c.pass(values[i], i)
         }
     }
-    if function.ty is .Function(_, params) && !arguments.is_empty() {
-        for i in arguments.len()..params.list.len() {
-            c.pass(c.constant(.Vector([0.0, 0.0, 0.0])), i)
-        }
-    }
-    c.emit(Instruction { code: CALLS[arguments.len()], a: function.at })
+    c.emit(Instruction { code: CALLS[values.len()], a: function.at })
     let ty: quakec.Type = if function.ty is .Function(result, _) { result.clone() } else { .Void }
     Value { at: progs.RETURN, ty }
 }
 
-/// Puts a value where a function finds its argument `i`. It's copied as three words, whatever its type.
-priv fn Compiler.pass(mut c: Compiler, value: Value, i: u64) { c.emit(Instruction { code: .StoreV, a: value.at, b: progs.parm(i) }) }
+/// Evaluates an argument, and adds it to those before it.
+priv fn Compiler.argument(mut c: Compiler, e: quakec.Expr, mut values: Vec<Value>) {
+    for earlier in mut values {
+        earlier = c.hold(earlier, e)
+    }
+    let value = c.expr(e)
+    // `qcc` puts each in its place at once, where a call in the next one puts its own.
+    if !c.dialect.keeps_values() { c.pass(value, values.len()) }
+    values.push(value)
+}
 
-/// A value that's about to wait while `next` is evaluated. The result of a call, or a part of one, is copied
-/// if `next` has a call, which would put its own result in the same place.
+/// What a call to something of type `callee` passes for the arguments after the first `given`: what the
+/// parameter is by default, or else zero. A call with none at all passes none, unless the first has a default.
+priv fn defaults(callee: quakec.Type, given: u64) -> Vec<quakec.Expr> {
+    let .Function(_, quakec.Params { list, .. }) = callee else { return [] }
+    if given >= list.len() || given == 0 && list[0].default is .None { return [] }
+    [param.default.clone() ?? nothing() for param in list[given..]]
+}
+
+/// Three words of zero, which will do for a value of any type.
+priv fn nothing() -> quakec.Expr { expr(.Literal(.Vector([0.0, 0.0, 0.0]))) }
+
+/// Puts a value where a function finds its argument `i`. It's copied as three words, whatever its type.
+pub fn Compiler.pass(mut c: Compiler, value: Value, i: u64) { c.emit(Instruction { code: .StoreV, a: value.at, b: progs.parm(i) }) }
+
+/// A value that's about to wait while `next` is evaluated, whose calls would put their own results in the same
+/// place as this one's.
 pub fn Compiler.hold(mut c: Compiler, value: Value, next: quakec.Expr) -> Value {
+    if c.dialect.keeps_values() && next.has_call() { c.keep(value) } else { value.clone() }
+}
+
+/// A value that the next call won't change: the result of a call, or a part of one, is copied.
+pub fn Compiler.keep(mut c: Compiler, value: Value) -> Value {
     let is_result = value.at >= progs.RETURN && value.at < progs.parm(0)
-    if is_result && c.dialect.keeps_values() && next.has_call() { c.duplicate(value) } else { value.clone() }
+    if is_result { c.duplicate(value) } else { value.clone() }
 }
 
 /// Copies a value to a new temporary.
 pub fn Compiler.duplicate(mut c: Compiler, value: Value) -> Value {
     let copy = c.temporary(value.ty)
-    c.emit(Instruction { code: store(value.ty), a: value.at, b: copy.at })
+    c.copy_value(value, copy)
     copy
+}
+
+/// Copies a value to the words of another. No opcode copies a whole `struct`.
+pub fn Compiler.copy_value(mut c: Compiler, from: Value, to: Value) {
+    if from.ty is .Struct(_, members) {
+        for i in 0..members.len() {
+            c.copy_value(from.part(i), to.part(i))
+        }
+        return
+    }
+    c.emit(Instruction { code: store(from.ty), a: from.at, b: to.at })
 }
 
 priv fn Compiler.binary(mut c: Compiler, op: quakec.Op, left: quakec.Expr, right: quakec.Expr) -> Value {
@@ -122,7 +158,7 @@ priv fn Compiler.ternary(mut c: Compiler, condition: quakec.Expr, yes: quakec.Ex
     let end = c.leap(.Goto, 0)
     c.land(otherwise)
     let value = c.expr(no)
-    c.emit(Instruction { code: store(value.ty), a: value.at, b: result.at })
+    c.copy_value(value, result)
     c.land(end)
     result
 }

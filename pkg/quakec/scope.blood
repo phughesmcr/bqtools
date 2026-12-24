@@ -6,19 +6,58 @@
 /// rules, so that the compiler can't take a name for something else than what was checked.
 namespace quakec
 
+/// The longest that an array can be, as a program has no more words than that.
+priv const MAX_LENGTH: f32 = 65535.0
+
 /// The names declared so far, each with its place in the list.
 pub struct Scope {
     pub globals: Map<str, u64>
     /// The parameters and locals of the function that this is in, a list for each block that has names of
     /// its own, from the outermost in. Outside functions there are none, and what's declared is global.
     pub blocks: Vec<Map<str, u64>> = []
-    /// The names of `enum`s.
-    priv enums: Set<str> = Set.new()
-    /// What the globals start with that have been given a first value.
+    /// What the names of the program's own types stand for.
+    priv types: Map<str, Type> = Map.new()
+    /// What the globals start with that have been given a first value, and the length of each array.
     priv values: Map<str, Literal> = Map.new()
+    /// The type of every global in the program, declared so far or not.
+    priv ahead: Map<str, Type> = Map.new()
 }
 
-pub fn Scope.new() -> Scope { Scope { globals: Map.new() } }
+pub fn Scope.new(files: [File]) -> Scope {
+    let s = Scope { globals: Map.new() }
+    for file in files {
+        s.look_ahead(file)
+    }
+    s
+}
+
+/// Notes the types of the globals in a file, for `find_ahead`.
+priv fn Scope.look_ahead(mut s: Scope, file: File) {
+    for definition in file.definitions {
+        match definition {
+            .Declare(declaration) => s.expect(declaration)
+            .Enum(e) => s.expect(e.constants())
+            .Include(_, other) => s.look_ahead(other)
+            .Struct(_) | .Frames(_) | .Flags(_, _, _) => {}
+        }
+    }
+}
+
+priv fn Scope.expect(mut s: Scope, d: Declaration) {
+    for declarator in d.declarators {
+        // The first declaration is the one that counts, and an array has to come before what uses it.
+        if declarator.extent is .One && !s.ahead.contains(declarator.name) { s.ahead.insert(declarator.name.clone(), d.ty.clone()) }
+    }
+}
+
+/// The name and the type of a global that's declared further on, and gives `name` its meaning: `origin_x` comes
+/// with `origin`.
+pub fn Scope.find_ahead(s: Scope, name: str) -> Option<(str, Type)> {
+    let is_part = !s.ahead.contains_str(name) && name.len() > 2 && name.byte(name.len() - 2) == '_'
+    let whole = if is_part { name[0..name.len() - 2] } else { name }
+    let ty = s.resolve(s.ahead.get_cloned_str(whole)?)
+    if ty.problem() is .None { .Some((whole.clone(), ty)) } else { .None }
+}
 
 pub fn Scope.is_in_function(s: Scope) -> bool { !s.blocks.is_empty() }
 
@@ -60,19 +99,37 @@ pub fn Scope.leave(mut s: Scope) { s.blocks.truncate(s.blocks.len() - 1) }
 /// Goes from a function to where names are global. To return to it, put what this gives in `blocks`.
 pub fn Scope.step_out(mut s: Scope) -> Vec<Map<str, u64>> { std.mem.take(mut s.blocks) }
 
-pub fn Scope.name_enum(mut s: Scope, name: str) { let _ = s.enums.insert(name.clone()) }
+/// Gives a type a name. That of an `enum` stands for `float`.
+pub fn Scope.name_type(mut s: Scope, name: str, ty: Type) { s.types.insert(name.clone(), ty.clone()) }
 
-/// The type with each `enum` in it as the `float` that it stands for.
+pub fn Scope.name_struct(mut s: Scope, structure: Struct) { s.name_type(structure.name, .Struct(structure.name.clone(), s.resolve_all(structure.members))) }
+
+/// The type with each name in it as what it stands for, if that's known.
 pub fn Scope.resolve(s: Scope, ty: Type) -> Type {
     match ty {
-        .Named(name) if s.enums.contains_str(name) => .Float
+        .Named(name) => s.types.get_cloned_str(name) ?? ty.clone()
         .Field(of) => .Field(s.resolve(of))
-        .Function(result, params) => {
-            let list = [Param { ty: s.resolve(param.ty), name: param.name.clone() } for param in params.list]
-            .Function(s.resolve(result), Params { list, varargs: params.varargs })
-        }
-        .Named(_) | .Void | .Float | .Vector | .Str | .Entity => ty.clone()
+        .Function(result, params) => .Function(s.resolve(result), Params { list: s.resolve_all(params.list), varargs: params.varargs })
+        .Void | .Float | .Vector | .Str | .Entity | .Struct(_, _) | .Array(_, _) => ty.clone()
     }
+}
+
+priv fn Scope.resolve_all(s: Scope, params: [Param]) -> Vec<Param> {
+    [Param { ty: s.resolve(param.ty), name: param.name.clone(), default: param.default.clone() } for param in params]
+}
+
+/// The type of one name in a declaration, which can be an array of what the others are. There is none if its
+/// length isn't known, or isn't one that an array can have.
+pub fn Scope.type_of(mut s: Scope, d: Declaration, declarator: Declarator) -> Option<Type> {
+    let ty = s.resolve(d.ty)
+    let count = match declarator.extent {
+        .One => return .Some(ty)
+        .Listed => if declarator.value is .Some(.List(_, items)) { items.len() } else { 0 }
+        .Given(e) => if s.known(e) is .Some(.Number(x)) && x == x.trunc() && x > 0.0 && x <= MAX_LENGTH { x.to_u64() } else { 0 }
+    }
+    if count == 0 { return .None }
+    s.values.insert("${declarator.name}.length", .Number(count.to_f32()))
+    .Some(.Array(ty, count))
 }
 
 /// Works out a global's first value and keeps it, for those that are worked out from it. There is none if
@@ -83,6 +140,9 @@ pub fn Scope.set_value(mut s: Scope, name: str, value: Expr) -> Option<Literal> 
     .Some(literal)
 }
 
+/// Whether `e` is known, and is the first value that a global already has.
+pub fn Scope.has_value(s: Scope, name: str, e: Expr) -> bool { s.known(e) is .Some(value) && s.values.get_cloned_str(name) == .Some(value) }
+
 priv fn Scope.known(s: Scope, e: Expr) -> Option<Literal> {
     match e.kind {
         .Literal(literal) => .Some(literal.clone())
@@ -90,6 +150,8 @@ priv fn Scope.known(s: Scope, e: Expr) -> Option<Literal> {
         .Binary(op, left, right) => {
             if s.known(left) is .Some(.Number(a)) && s.known(right) is .Some(.Number(b)) && op.apply(a, b) is .Some(x) { .Some(.Number(x)) } else { .None }
         }
+        .Member(Expr { kind: .Name(array), .. }, Expr { kind: .Name("length"), .. }) => s.values.get_cloned_str("$array.length")
+        .Cast(_, value) => s.known(value)
         .Negate(operand) => if s.known(operand) is .Some(.Number(x)) { .Some(.Number(0.0 - x)) } else { .None }
         .Complement(operand) => if s.known(operand) is .Some(.Number(x)) { .Some(.Number(-1.0 - x)) } else { .None }
         _ => .None

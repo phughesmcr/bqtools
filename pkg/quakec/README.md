@@ -32,5 +32,5 @@ let text = file.to_source()                     // parses to the same tree again
 
 It takes the language of id's compiler, `qcc`, with its quirks: `&` binds like `*`, `a = b && c` is
 `(a = b) && c`, and a call with no arguments isn't counted. It also takes
-[much of what `fteqcc` added](../../apps/bqcc/README.md#what-it-takes-of-later-quakec).
+[most of what `fteqcc` added](../../apps/bqcc/README.md#what-it-takes-of-later-quakec).
 The package never reads a file itself: whoever adds one to a `Project` says how.

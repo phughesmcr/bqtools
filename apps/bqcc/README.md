@@ -33,7 +33,7 @@ blood build bqcc.main
 | A local with a global's name | Is a variable of its own | Is the global |
 | `float count = 3;`, then `count = 10;` | Changes `count` | Makes a 10 of each later `3` too |
 | `&&` and `\|\|` | Take numbers, vectors, strings, entities and functions | Take numbers |
-| `f(1)`, where `f` takes more | The others are zero | Is refused |
+| `f(1)`, where `f` takes more, without defaults | The others are zero | Is refused |
 
 A program compiled as `fteqcc` does is smaller too, as each function uses the same few words again for its temporaries. A game in Blood does the same in both.
 
@@ -47,10 +47,13 @@ The first five of these flags change what counts as true. `--std=qcc` starts wit
 | `iffloat` | off | `if (x)` is false for -0 |
 | `lo` | off | `&&` and `\|\|` leave out their right side when the left one settles the answer |
 | `subscope` | off | A local belongs to the block that it's declared in. Otherwise it's there from then on |
+| `autoproto` | on | A global can be used before it's declared, unless it's an array. In `fteqcc` this is off at first |
 
 `#pragma flag enable NAME` and `#pragma flag disable NAME` do the same from that line on. Any other flag is refused by name.
 
 To check that it means the same as `fteqcc`, both compiled version 1.06 of Quake's own QuakeC and Mission Pack 1, and [`bqserver compare`](../bqserver/README.md) played each level for two minutes with both programs. All 38 levels of Quake and 18 of the pack go the same. In `qcc`'s program, some shots hurt less or more, as `random() + random()` there is twice the second number.
+
+The QuakeC of the 2021 re-release compiles with no options: Quake's own, both mission packs, *Capture the Flag*, *Dimension of the Machine* (`mg1`) and `mg3`. All their levels go the same for a minute with `fteqcc`'s program and with `bqcc`'s, alone, with a player who wanders and shoots, and with one who follows a script. For that, the `fteqcc` that we built needed the names that `mg3` has as defaults to be written out. It passes nothing for a parameter whose default is a name such as `FALSE`, so `impulse 9` gives no keys. In the `mg3` that comes with the game it does.
 
 ## Macros and files
 
@@ -86,10 +89,17 @@ Both kinds take this too, as `fteqcc` does:
 | `a ? b : c` | It binds like `=`, so `a && b ? c : d` is `a && (b ? c : d)` |
 | `v[0]`, `v.x` | The same as `v_x`, for any vector. The index has to be written as a number |
 | `self->health` | The same as `self.health` |
+| `float list[4]`, `list[i]` | Only a global can be an array. The first element is `list[0]`, and an index past either end gives the element there. With `--std=qcc`, an index has to be written as a number |
+| `string names[] = {"a", "b"};` | As long as its list. `names.length` is 2 |
+| `typedef struct { string model; float frame; } pose;` | A type for variables and for arrays of them, but not for fields, parameters or results. `p = poses[i]` copies all of it |
+| `void(entity e, float loud = 1) f` | `f(self)` is `f(self, 1)` |
+| `(entity)0`, `(float)x` | A zero can be made anything. Otherwise a cast only goes between types that could be assigned to each other |
+| `void() f = g;` in a function | A local can hold a function |
 | `for (float i = 0; i < 9; i++)` | `i` ends with the loop, and so does what's declared in its body |
 | `switch`, `break`, `continue` | A `case` can have any value, and is compared in turn. `default` can come anywhere |
 | A declaration without its `;`, at the end of a line | |
 | `const` | Nothing can assign to it, where `fteqcc` only warns |
+| `float A = 1;`, twice | The second one changes nothing, if the value is the same |
 | `nosave` | Saved games leave it out |
 | `var` | Changes nothing |
 
@@ -138,7 +148,7 @@ Compiling version 1.06 of Quake's QuakeC, in processor time, without what each c
 
 | | |
 |---|---|
-| bqcc | 6.1 ms |
+| bqcc | 8.5 ms |
 | [fteqcc](https://github.com/fte-team/fteqw) | 18.8 ms |
 | [gmqcc](https://github.com/graphitemaster/gmqcc) | 22.2 ms |
 | `qcc` | 56.6 ms |
@@ -148,7 +158,7 @@ These are from an Apple M4 Pro, with the other three built with `-O3`. They don'
 ## What it doesn't take yet
 
 - Blood and QuakeC in one program. A game in Blood declares the builtins that it calls, which other files would too.
-- The rest of what later compilers added, such as `+=`, `switch`, `#if` and macros with arguments. The QuakeC of the 2021 re-release needs all but the last two.
+- The rest of what later compilers added: `#if`, macros with arguments, pointers, unions, classes, `int` variables, and arrays that are local, or that are part of a field or a `struct`. The QuakeC of the 2021 re-release has none of these.
 
 ## The files
 
@@ -157,6 +167,8 @@ These are from an Apple M4 Pro, with the other three built with `-O3`. They don'
 | [blood.blood](blood.blood) | Gets a game in Blood from [b2qc](../b2qc/README.md) |
 | [compile.blood](compile.blood) | Turns the syntax tree from [quakec](../../pkg/quakec/README.md) into a program |
 | [compile/statement.blood](compile/statement.blood), [compile/expression.blood](compile/expression.blood) | Do that for statements and expressions |
+| [compile/target.blood](compile/target.blood), [compile/assign.blood](compile/assign.blood) | Do that for what has a place in memory, and for what changes it |
+| [compile/array.blood](compile/array.blood) | Adds the functions that find an array's elements |
 | [locals.blood](locals.blood) | Where a function keeps its own values |
 | [opcode.blood](opcode.blood) | Which opcode does what, for each type |
 | [crc.blood](crc.blood) | The checksum that tells an engine which globals and fields a program has |

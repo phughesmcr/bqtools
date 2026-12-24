@@ -35,7 +35,7 @@ pub struct Checker {
 /// Everything wrong with a program whose files are given in the order they're compiled, which for
 /// Quake is the order of `progs.src`. A name has to be declared before it's used.
 pub fn check(files: [File], dialect: Dialect = FTEQCC) -> Vec<Diagnostic> {
-    let c = Checker { dialect, declared: [], scope: Scope.new(), frames: Set.new(), file: "", places: [], problems: [] }
+    let c = Checker { dialect, declared: [], scope: Scope.new(files), frames: Set.new(), file: "", places: [], problems: [] }
     for file in files {
         c.source_file(file)
     }
@@ -51,9 +51,10 @@ priv fn Checker.source_file(mut c: Checker, file: File) {
         match definition {
             .Declare(declaration) => c.declaration(declaration)
             .Enum(e) => {
-                if e.name is .Some(name) { c.scope.name_enum(name) }
+                if e.name is .Some(name) { c.scope.name_type(name, .Float) }
                 c.declaration(e.constants())
             }
+            .Struct(structure) => c.structure(structure)
             .Frames(names) => {
                 for name in names {
                     let _ = c.frames.insert(name.clone())
@@ -98,7 +99,8 @@ priv fn same(a: Type, b: Type) -> bool {
             }
             true
         }
-        .Void | .Float | .Vector | .Str | .Entity | .Named(_) => a == b
+        .Struct(name, _) => b is .Struct(other, _) && name == other
+        .Void | .Float | .Vector | .Str | .Entity | .Named(_) | .Array(_, _) => a == b
     }
 }
 
@@ -107,7 +109,7 @@ priv fn same_kind(a: Type, b: Type) -> bool {
     match a {
         .Field(_) => b is .Field(_)
         .Function(_, _) => b is .Function(_, _)
-        .Void | .Float | .Vector | .Str | .Entity | .Named(_) => a == b
+        _ => same(a, b)
     }
 }
 
@@ -124,12 +126,21 @@ pub fn Checker.declare(mut c: Checker, id: u64, name: str, ty: Type) -> u64 {
     i
 }
 
-/// Adds the names of a vector's parts, which nothing may have yet: `qcc` would leave that where it is,
-/// and give the vector too few words.
+/// Declares a global, even in a function.
+pub fn Checker.declare_global(mut c: Checker, id: u64, name: str, ty: Type) -> u64 {
+    let blocks = c.scope.step_out()
+    let i = c.declare(id, name, ty)
+    c.scope.blocks = move blocks
+    i
+}
+
+/// Adds the names of what something is made of, which nothing may have yet: with `qcc`, the vector `v` has
+/// too few words if there's a `v_x` already.
 priv fn Checker.add_parts(mut c: Checker, id: u64, name: str, ty: Type) {
     for (part, of) in ty.parts(name) {
         if c.scope.find_declared(part, c.dialect) is .Some(i) { c.report(id, .Redeclared { name: part.clone(), was: c.declared[i].ty.clone() }) }
         let _ = c.add(id, part, of)
+        c.add_parts(id, part, of)
     }
 }
 
@@ -152,20 +163,46 @@ priv fn Checker.undefined_functions(mut c: Checker) {
     c.problems.append_move(move undefined)
 }
 
+/// Gives a `struct` its name, if it holds only what one can.
+priv fn Checker.structure(mut c: Checker, structure: Struct) {
+    for member in structure.members {
+        let ty = c.scope.resolve(member.ty)
+        if ty.problem() is .Some(problem) {
+            c.report(structure.id, problem)
+        } else if !ty.is_plain() {
+            c.report(structure.id, .WrongPlace { what: "`${member.name}`", got: ty })
+        }
+    }
+    c.scope.name_struct(structure)
+}
+
 pub fn Checker.declaration(mut c: Checker, d: Declaration) {
-    let ty = c.scope.resolve(d.ty)
     for declarator in d.declarators {
-        if ty.unknown() is .Some(name) {
-            c.report(declarator.id, .Unknown { what: "type", name })
+        let .Some(ty) = c.scope.type_of(d, declarator) else {
+            c.report(declarator.id, .NoLength { name: declarator.name.clone() })
             continue
         }
-        if c.scope.is_in_function() && (ty is .Field(_) | .Function(_, _)) {
-            c.report(declarator.id, .LocalOfType { got: ty.clone() })
+        if ty.problem() is .Some(problem) {
+            c.report(declarator.id, problem)
             continue
         }
+        if c.scope.is_in_function() && (ty is .Field(_) | .Array(_, _)) {
+            c.report(declarator.id, .WrongPlace { what: "a local", got: ty })
+            continue
+        }
+        if ty is .Function(_, params) { c.defaults(params) }
         let i = c.declare(declarator.id, declarator.name, ty)
         if d.is_const { c.forbid_changes(i, declarator.name, ty) }
         if declarator.value is .Some(value) { c.value(i, declarator, ty, value) }
+    }
+}
+
+/// Checks what the parameters are in a call that leaves them out.
+priv fn Checker.defaults(mut c: Checker, params: Params) {
+    for param in params.list {
+        if param.default is .Some(e) && c.value_of(e) is .Some(got) && !same(got, param.ty) {
+            c.report(e.id, .Mismatch { what: "`${param.name}`", want: param.ty.clone(), got })
+        }
     }
 }
 
@@ -180,8 +217,14 @@ priv fn Checker.forbid_changes(mut c: Checker, i: u64, name: str, ty: Type) {
 /// Checks the value of `declared[i]`.
 priv fn Checker.value(mut c: Checker, i: u64, declarator: Declarator, ty: Type, value: Value) {
     let is_assigned = c.scope.is_in_function() && c.dialect.keeps_values()
-    if c.declared[i].is_initialized && !is_assigned {
+    // A value can be given again, if it's the same one.
+    let is_again = value is .Expr(e) && c.scope.has_value(declarator.name, e)
+    if c.declared[i].is_initialized && !is_assigned && !is_again {
         c.report(declarator.id, .InitializedTwice { name: declarator.name.clone() })
+        return
+    }
+    if c.scope.is_in_function() && !(value is .Expr(_) | .List(_, _)) {
+        c.report(declarator.id, .Misplaced { what: declarator.name.clone(), home: "a declaration outside of any function" })
         return
     }
     match value {
@@ -205,11 +248,12 @@ priv fn Checker.first_value(mut c: Checker, name: str, ty: Type, value: Value) {
         }
         .List(id, items) => {
             let parts = ty.parts(name)
-            if parts.len() != items.len() {
+            // Whatever an array's list leaves out is zero.
+            if items.len() > parts.len() || items.len() < parts.len() && !(ty is .Array(_, _)) {
                 c.report(id, .Parts { of: ty.clone(), want: parts.len(), got: items.len() })
                 return
             }
-            for i in 0..parts.len() {
+            for i in 0..items.len() {
                 c.first_value(parts[i].0, parts[i].1, items[i])
             }
         }

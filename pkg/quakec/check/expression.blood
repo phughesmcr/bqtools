@@ -23,12 +23,15 @@ priv fn Checker.expr(mut c: Checker, e: Expr) -> Type fails { Diagnostic } {
             literal.type_of()
         }
         .Name(name) => {
-            let .Some(i) = c.scope.find(name) else { fail c.problem(e.id, .Unknown { what: "name", name: name.clone() }) }
+            let .Some(i) = c.find(e.id, name) else { fail c.problem(e.id, .Unknown { what: "name", name: name.clone() }) }
             c.declared[i].ty.clone()
         }
         .Member(object, field) => {
             let left = c.expr(object)?
-            if left is .Vector && e.axis() is .Some(_) { return .Float }
+            if field.kind is .Name(name) {
+                if left is .Array(_, _) && name == "length" { return .Float }
+                if left.member(name) is .Some(i) { return left.parts("")[i].1.clone() }
+            }
             let right = c.expr(field)?
             if left is .Entity && right is .Field(of) { return of.held() }
             fail c.problem(e.id, .Operands { op: ".", left, right })
@@ -36,9 +39,16 @@ priv fn Checker.expr(mut c: Checker, e: Expr) -> Type fails { Diagnostic } {
         .Index(whole, index) => {
             let left = c.expr(whole)?
             let right = c.expr(index)?
-            if !(left is .Vector) { fail c.problem(e.id, .Operands { op: "[]", left, right }) }
-            if e.axis() is .None { fail c.problem(index.id, .Axis) }
-            .Float
+            let (of, count): (Type, u64) = match left {
+                .Vector => (.Float, 3)
+                .Array(of, count) => (of.clone(), count)
+                _ => fail c.problem(e.id, .Operands { op: "[]", left, right })
+            }
+            if !(right is .Float) { fail c.problem(e.id, .Operands { op: "[]", left, right }) }
+            // Any other index takes a call to look up, and `qcc` can't keep other values safe from one.
+            let fits = if index.kind is .Literal(.Number(x)) { x >= 0.0 && x < count.to_f32() && x == x.trunc() } else { left is .Array(_, _) && c.dialect.keeps_values() }
+            if !fits { fail c.problem(index.id, .Index { of: left, count }) }
+            of
         }
         .Call(callee, arguments) => c.call(e.id, callee, arguments)?
         .Not(operand) => {
@@ -66,7 +76,7 @@ priv fn Checker.expr(mut c: Checker, e: Expr) -> Type fails { Diagnostic } {
             let left = c.expr(target)?
             let right = c.expr(value)?
             c.assignable(target)?
-            if left is .Void || !same_kind(left, right) { fail c.problem(e.id, .Operands { op: "=", left, right }) }
+            if left is .Void | .Array(_, _) || !same_kind(left, right) { fail c.problem(e.id, .Operands { op: "=", left, right }) }
             right
         }
         .Compound(op, target, value) => {
@@ -87,17 +97,39 @@ priv fn Checker.expr(mut c: Checker, e: Expr) -> Type fails { Diagnostic } {
             let _ = c.expr(condition)?
             let left = c.expr(yes)?
             let right = c.expr(no)?
-            if left is .Void || !same_kind(left, right) { fail c.problem(e.id, .Operands { op: "?:", left, right }) }
+            if left is .Void | .Array(_, _) || !same_kind(left, right) { fail c.problem(e.id, .Operands { op: "?:", left, right }) }
             left
+        }
+        .Cast(ty, value) => {
+            let from = c.expr(value)?
+            let to = c.scope.resolve(ty)
+            if to.problem() is .Some(problem) { fail c.problem(e.id, problem) }
+            // Zero means none, whatever it's none of.
+            let is_none = value.kind is .Literal(.Number(x)) && x == 0.0
+            if !is_none && !(to is .Void) && !same_kind(from, to) { fail c.problem(e.id, .BadCast { from, to }) }
+            to
         }
     }
 }
 
+/// Where a name is in `declared`. With `autoproto`, that can be one that's declared further on.
+priv fn Checker.find(mut c: Checker, id: u64, name: str) -> Option<u64> {
+    if c.scope.find(name) is .Some(i) { return .Some(i) }
+    if !c.dialect.autoproto { return .None }
+    if c.scope.find_ahead(name) is .Some((whole, ty)) { let _ = c.declare_global(id, whole, ty) }
+    c.scope.find(name)
+}
+
 /// Refuses to change what isn't a variable or a field, or a part of one.
-priv fn Checker.assignable(c: Checker, target: Expr) fails { Diagnostic } {
+priv fn Checker.assignable(mut c: Checker, target: Expr) fails { Diagnostic } {
     match target.kind {
         .Name(name) => if c.scope.find(name) is .Some(i) && c.declared[i].is_const { fail c.problem(target.id, .Constant { name: name.clone() }) }
-        .Member(_, _) => {}
+        .Member(whole, _) => match c.expr(whole)? {
+            .Entity => {}
+            // It only has a length.
+            .Array(_, _) => fail c.problem(target.id, .Unassignable)
+            _ => c.assignable(whole)?
+        }
         .Index(whole, _) => c.assignable(whole)?
         _ => fail c.problem(target.id, .Unassignable)
     }
@@ -113,7 +145,7 @@ priv fn Checker.call(mut c: Checker, id: u64, callee: Expr, arguments: [Expr]) -
     let .Function(result, params) = got else { fail c.problem(id, .NotCallable { got }) }
     if arguments.len() > MAX_ARGUMENTS { fail c.problem(id, .TooManyArguments { got: arguments.len() }) }
     // id's compiler doesn't count the arguments of a call with none, and Quake's code has such calls.
-    let is_enough = arguments.len() >= params.list.len() || arguments.is_empty() || c.dialect.fills_in_arguments()
+    let is_enough = arguments.len() >= params.list.len() || arguments.is_empty() || c.dialect.fills_in_arguments() || params.list[arguments.len()..].all { param => param.default is .Some(_) }
     if !is_enough || arguments.len() > params.list.len() && !params.varargs { fail c.problem(id, .Arity { want: params.list.len(), got: arguments.len() }) }
     for i in 0..arguments.len() {
         let got = c.expr(arguments[i])?
@@ -125,7 +157,7 @@ priv fn Checker.call(mut c: Checker, id: u64, callee: Expr, arguments: [Expr]) -
 }
 
 /// Whether `!` takes a value of this type.
-priv fn has_truth(ty: Type) -> bool { !(ty is .Void | .Field(_)) }
+priv fn has_truth(ty: Type) -> bool { !(ty is .Void | .Field(_) | .Struct(_, _) | .Array(_, _)) }
 
 /// The type that an operator gives for values of two types, if it takes them.
 priv fn Checker.binary_result(c: Checker, op: Op, a: Type, b: Type) -> Option<Type> {
@@ -138,7 +170,7 @@ priv fn Checker.binary_result(c: Checker, op: Op, a: Type, b: Type) -> Option<Ty
         .Div if a is .Vector && b is .Float => .Some(.Vector)
         .Add | .Sub | .Div | .BitAnd | .BitOr | .Mod | .BitXor | .BitClear | .Le | .Ge | .Lt | .Gt | .And | .Or if floats => .Some(.Float)
         .And | .Or if c.dialect.joins_any_values() && has_truth(a) && has_truth(b) => .Some(.Float)
-        .Eq | .Ne if same_kind(a, b) && !(a is .Void | .Field(_)) => .Some(.Float)
+        .Eq | .Ne if same_kind(a, b) && has_truth(a) => .Some(.Float)
         _ => .None
     }
 }
