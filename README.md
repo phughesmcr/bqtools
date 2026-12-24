@@ -115,14 +115,14 @@ void() switch_use =
 ```rust
 /// Lights every lamp that this switch is wired to.
 priv fn switch_use(mut w: World, me: qc.Entity, _other: qc.Entity) {
-    let lamp = w.find(qc.WORLD) { e => w.ents[e.i].targetname == w.ents[me.i].target }
+    let lamp = w.find(qc.WORLD) { e => w.ents[e].targetname == w.ents[me].target }
     while lamp != qc.WORLD {
-        if !w.ents[lamp.i].state {
-            w.ents[lamp.i].state = true
-            w.ents[lamp.i].think = .Some(lamp_flicker)
-            w.ents[lamp.i].nextthink = w.engine.time + 1.0 + w.engine.random()
+        if !w.ents[lamp].state {
+            w.ents[lamp].state = true
+            w.ents[lamp].think = .Some(lamp_flicker)
+            w.ents[lamp].nextthink = w.engine.time + 1.0 + w.engine.random()
         }
-        lamp = w.find(lamp) { e => w.ents[e.i].targetname == w.ents[me.i].target }
+        lamp = w.find(lamp) { e => w.ents[e].targetname == w.ents[me].target }
     }
     w.engine.sound(me, "switches/on.wav")
 }
@@ -138,7 +138,7 @@ What comes out is an ordinary Blood package. It can run without Quake, so it can
 ```rust
 priv fn add_lamp(mut w: World, name: str) -> qc.Entity {
     let lamp = w.spawn()
-    w.ents[lamp.i].targetname = name.clone()
+    w.ents[lamp].targetname = name.clone()
     lamp
 }
 
@@ -148,13 +148,16 @@ test "a switch lights the lamps it's wired to, and no others" {
     let far = add_lamp(mut w, "hall")
     let cellar = add_lamp(mut w, "cellar")
     let switch = w.spawn()
-    w.ents[switch.i].target = "hall"
+    w.ents[switch].target = "hall"
 
     switch_use(mut w, switch, qc.WORLD)
     for _ in 0..32 { w.frame(0.05) }
 
-    assert w.ents[near.i].state && w.ents[far.i].state && !w.ents[cellar.i].state
-    assert w.ents[near.i].frame == 1.0 && w.ents[cellar.i].frame == 0.0
+    assert w.ents[near].state
+    assert w.ents[far].state
+    assert !w.ents[cellar].state
+    assert w.ents[near].frame == 1.0
+    assert w.ents[cellar].frame == 0.0
     assert w.engine.events == ["sound ${switch.i} switches/on.wav"]
 }
 ```
