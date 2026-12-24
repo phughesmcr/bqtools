@@ -1,74 +1,93 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// Follows pr_cmds.c in Quake and Ironwail. Copyright id Software and others: see COPYRIGHT.
+// Follows pr_cmds.c and sv_send.c in Quake, Ironwail and FTEQW. Copyright id Software and others: see COPYRIGHT.
 
 /// What players see and hear. The server only notes it, for a host with sound and graphics.
 namespace bqserver
 
+/// FTEQW's limit. Other engines have 64 styles, or 256.
+priv const LIGHT_STYLES: u64 = 65536
+
+/// The longest pattern that every player's machine can take.
+priv const LONGEST_PATTERN: u64 = 63
+
+/// How loud a sound is, from 0 to 255. Programs count to 1.
+priv fn loudness(volume: f32) -> i32 { std.num.clamp((volume * 255.0).to_i32(), 0, 255) }
+
 /// `sound`.
 pub fn Server.start_sound(mut sv: Server) needs { bqcvm.Console } fails { bqcvm.Fault.Kind } {
-    let volume = (sv.vm.arg_float(3) * 255.0).to_i32()
-    sv.play_sound(sv.vm.arg_entity(0), sv.vm.arg_int(1), sv.vm.arg_text(2)?, volume, sv.vm.arg_float(4))?
+    let volume = sv.vm.arg_float(3)
+    if (volume * 255.0).to_i32() < 0 { return }
+    sv.play_sound(sv.vm.arg_entity(0), sv.vm.arg_int(1), sv.vm.arg_text(2)?, loudness(volume), sv.vm.arg_float(4))?
 }
 
-/// Plays a sound where `e` is. The engines refuse odd numbers outright.
+/// Plays a sound where `e` is. One that nobody precached is late, but plays.
 pub fn Server.play_sound(mut sv: Server, e: bqcvm.Entity, channel: i32, name: str, volume: i32 = 255, attenuation: f32 = 1.0)
     needs { bqcvm.Console }
     fails { bqcvm.Fault.Kind }
 {
-    if volume < 0 || volume > 255 { fail .Refused("SV_StartSound: volume = $volume") }
-    if attenuation < 0.0 || attenuation > 4.0 { fail .Refused("SV_StartSound: attenuation = $attenuation") }
-    if channel < 0 || channel > 7 { fail .Refused("SV_StartSound: channel = $channel") }
-    if !sv.sounds.contains(name) { return bqcvm.say("SV_StartSound: $name not precached\n")? }
+    if channel < 0 || channel > 255 { return bqcvm.say("SV_StartSound: channel = $channel\n")? }
+    if !sv.can_hear(name)? { return }
     sv.outbox.send(.Sound { entity: e, channel, name: name.clone(), volume, attenuation, origin: sv.vm.middle(e)? })
+}
+
+/// Whether there is a sound `name` to play, which this precaches if the program didn't.
+priv fn Server.can_hear(mut sv: Server, name: str) -> bool needs { bqcvm.Console } fails { bqcvm.Fault.Kind } {
+    if name.is_empty() { return false }
+    if sv.sounds.contains(name) { return true }
+    bqcvm.say("WARNING: SV_StartSound: sound $name not precached\n")?
+    // Without room for another, the engine carries on in silence.
+    (try sv.load_sound(name)).is_ok()
 }
 
 /// `ambientsound`.
 pub fn Server.ambient_sound(mut sv: Server) needs { bqcvm.Console } fails { bqcvm.Fault.Kind } {
     let name = sv.vm.arg_text(1)?
     if !sv.sounds.contains(name) { return bqcvm.say("no precache: $name\n")? }
-    let volume = (sv.vm.arg_float(2) * 255.0).to_i32()
-    sv.outbox.send(.Ambient { origin: sv.vm.arg_vector(0), name, volume, attenuation: sv.vm.arg_float(3) })
+    // Messages carry the attenuation as a byte of 64ths.
+    let attenuation = std.num.clamp((sv.vm.arg_float(3) * 64.0).to_i32(), 0, 255).to_f32() / 64.0
+    sv.outbox.send(.Ambient { origin: sv.vm.arg_vector(0), name, volume: loudness(sv.vm.arg_float(2)), attenuation })
 }
 
-/// `localsound`.
+/// `localsound`: something that only one player hears. FTEQW means to play it at full volume but asks
+/// for 1 of 255, so the event leaves the volume to the host.
 pub fn Server.local_sound(mut sv: Server) needs { bqcvm.Console } fails { bqcvm.Fault.Kind } {
     let client = sv.vm.arg_entity(0)
     let name = sv.vm.arg_text(1)?
     if !sv.is_client(client) { return bqcvm.say("tried to localsound to a non-client\n")? }
-    if !sv.sounds.contains(name) { return bqcvm.say("SV_LocalSound: $name not precached\n")? }
+    if sv.find_client(client) is .None || !sv.can_hear(name)? { return }
     sv.outbox.send(.LocalSound { client, name })
 }
 
 /// `lightstyle`.
-pub fn Server.light_style(mut sv: Server) fails { bqcvm.Fault.Kind } {
+pub fn Server.light_style(mut sv: Server) needs { bqcvm.Console } fails { bqcvm.Fault.Kind } {
     let style = sv.vm.arg_int(0)
-    if style < 0 || style.to_u64() >= LIGHT_STYLES { return }
-    sv.outbox.send(.LightStyle { style: style.to_u64(), pattern: sv.vm.arg_bytes(1)?.to_vec() })
+    let pattern = sv.vm.arg_bytes(1)?.to_vec()
+    if style < 0 || style.to_u64() >= LIGHT_STYLES { return bqcvm.say("WARNING: Bad lightstyle $style.\n")? }
+    if pattern.len() > LONGEST_PATTERN {
+        bqcvm.say("WARNING: Style string is longer than standard ($LONGEST_PATTERN). Some clients could crash.\n")?
+    }
+    sv.outbox.send(.LightStyle { style: style.to_u64(), pattern })
 }
 
-/// `particle`.
+/// `particle`. Messages carry the colour and the count as bytes.
 pub fn Server.particle(mut sv: Server) {
     sv.outbox.send(.Particles {
         origin: sv.vm.arg_vector(0),
         direction: sv.vm.arg_vector(1),
-        colour: sv.vm.arg_int(2),
-        count: sv.vm.arg_int(3),
+        colour: sv.vm.arg_int(2) & 255,
+        count: std.num.clamp(sv.vm.arg_int(3), 0, 255),
     })
 }
 
 /// `makestatic`: turns an entity that never changes into part of the scenery.
 pub fn Server.make_static(mut sv: Server, e: bqcvm.Entity) fails { bqcvm.Fault.Kind } {
-    // Modern engines take an alpha below zero for invisible, and zero for not set.
-    let is_hidden = sv.vm.has_field(.Alpha) && sv.vm.float(e, .Alpha)? < 0.0
-    if !is_hidden {
-        sv.outbox.send(.Static {
-            model: std.text.from_utf8_lossy(sv.vm.text(sv.vm.word(e, .Model)?)?),
-            frame: sv.vm.float(e, .Frame)?.to_i32(),
-            colormap: sv.vm.float(e, .Colormap)?.to_i32(),
-            skin: sv.vm.float(e, .Skin)?.to_i32(),
-            origin: sv.vm.vector(e, .Origin)?,
-            angles: sv.vm.vector(e, .Angles)?,
-        })
-    }
+    sv.outbox.send(.Static {
+        model: std.text.from_utf8_lossy(sv.vm.text(sv.vm.word(e, .Model)?)?),
+        frame: sv.vm.float(e, .Frame)?.to_i32(),
+        colormap: sv.vm.float(e, .Colormap)?.to_i32(),
+        skin: sv.vm.float(e, .Skin)?.to_i32(),
+        origin: sv.vm.vector(e, .Origin)?,
+        angles: sv.vm.vector(e, .Angles)?,
+    })
     sv.remove(e)?
 }

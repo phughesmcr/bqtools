@@ -59,8 +59,8 @@ That runs a small QuakeC program, already compiled, on the virtual machine:
 ```text
 6 * 7 = 42
 10! = 3628800
-vlen('  6.0   8.0   0.0') = 10
-returned 0.0 or '  0.0   0.0   0.0'
+vlen('6.000000 8.000000 0.000000') = 10
+returned 0.0 or '0.000000 0.000000 0.000000'
 ```
 
 The last line is the VM saying what the function returned. Bytecode doesn't record the type, so it shows a number and a vector.
@@ -187,13 +187,13 @@ void() switch_use =
 		}
 		lamp = find(lamp, targetname, self.target);
 	}
-	sound(self, CHAN_VOICE, "switches/on.wav", 1, ATTN_NORMAL);
+	sound(self, CHAN_VOICE, "switches/on.wav", 1, ATTN_NORM);
 };
 ```
 
 The world and the entity are globals again, and `state` is a `float`. Comments don't come along.
 
-Now the round trip: give that QuakeC to `qc2b`, and the switch and its lamps come out as the same Blood they started as, less the comments. `state` is even a `bool` again, as the translator works that out from the QuakeC.
+Now the round trip: give that QuakeC to `qc2b`, and the functions for the switch and its lamps come out as the same Blood they started as, less the comments, which [a test](apps/qc2b/round_trip_tests.blood) checks. `state` is even a `bool` again, as the translator works that out from the QuakeC. `Edict` and `World` come back too, in one file with the functions, but with the fields of `Edict` in another order.
 
 To try it, there and back:
 
@@ -299,7 +299,7 @@ To see it catch something, swap `a` and `b` in the subtraction above. The test f
 - [One enum](apps/bqcvm/cli/commands.blood) is the whole command line: `@derive(cli.Command)` writes the parser and the help.
 - [`random`](apps/bqcvm/builtins/random.blood) promises a number between 0 and 1 with `ensures`, and Blood checks it.
 - [Damaged files](pkg/progs/load_tests.blood) never crash the loader. A fuzz test makes them up.
-- [`progs`](pkg/progs/package.blood), which reads the bytecode, has `caps: []`. It can't open a file, use the network or print.
+- [`progs`](pkg/progs/package.blood), which reads the bytecode, has `caps: []`. It can't open a file, use the network or print unless its caller hands it the means, and then `needs` has to say so in the function's signature.
 
 [The tour](apps/bqcvm/TOUR.md) goes through the VM and the server from the outside in, and says what to look for in each file.
 
@@ -365,8 +365,9 @@ GPL, version 2 or later: see [LICENSE](LICENSE). [COPYRIGHT](COPYRIGHT) lists wh
 Thanks to:
 
 - **id Software**, who wrote Quake and released [its source](https://github.com/id-Software/Quake) and [its tools](https://github.com/id-Software/Quake-Tools) under the GPL.
-- **[Ironwail](https://github.com/andrei-drexler/ironwail)**, whose physics, collision and builtins this follows, and the engines it grew from: [QuakeSpasm](https://github.com/sezero/quakespasm) and FitzQuake.
-- **[gmqcc](https://github.com/graphitemaster/gmqcc)** and **[fteqcc](https://github.com/fte-team/fteqw)**, the QuakeC compilers behind the examples, comparisons and benchmarks.
+- **[FTEQW](https://github.com/fte-team/fteqw)**, the engine whose physics, collision and builtins this follows.
+- **[Ironwail](https://github.com/andrei-drexler/ironwail)**, which it followed first, and the engines that one grew from: [QuakeSpasm](https://github.com/sezero/quakespasm) and FitzQuake.
+- **[gmqcc](https://github.com/graphitemaster/gmqcc)** and FTEQW's **fteqcc**, the QuakeC compilers behind the examples, comparisons and benchmarks.
 - **[QuakeC-releases](https://github.com/maddes-b/QuakeC-releases)**, maddes-b's careful archive of the games' QuakeC.
 - **[Blood](https://github.com/anomalyco/blood)**, and the people who make it.
 

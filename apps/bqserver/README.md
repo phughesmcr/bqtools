@@ -29,6 +29,8 @@ skill 2
 
 Lines without a time come first, as they run before the first level. A control with the wrong numbers stops the command, which says which line it is. Any other word is a command for the console, and one that nobody knows is printed, as a `play` or `compare` in which nothing moves may only have a misspelled script.
 
+`map`, `play` and `check` exit with status 1 if the program had faults.
+
 There is room for one player, or up to 16 after `maxplayers`, which has to come before the first level.
 
 ## Do two programs play the same?
@@ -37,12 +39,12 @@ There is room for one player, or up to 16 after `maxplayers`, which has to come 
 
 ```text
 $ bqserver compare a.dat b.dat pak0.pak:maps/e1m1.bsp
-e1m1                the same alone (185 events); the same with a player (2498 events)
+e1m1                the same alone (185 events); the same with a player (2366 events)
 $ bqserver compare a.dat b.dat pak0.pak:maps/e1m2.bsp
-e1m2                the same alone (841 events); different with a player after 13.70 seconds, at time 5.80 on e1m2
-  an event
-    A  damage 27, saved 0, to entity 1 from '1728.2168 1439.9375 183.4332'
-    B  damage 28, saved 0, to entity 1 from '1728.2168 1439.9375 183.4332'
+e1m2                the same alone (820 events); different with a player after 5.15 seconds, at time 6.35 on e1m2
+  entity 216 (monster_army), health
+    A  5.0
+    B  4.0
 bqserver: 0 of 1 levels play the same
 ```
 
@@ -78,10 +80,14 @@ loop {
 
 [cli/session.blood](cli/session.blood) and [cli/play.blood](cli/play.blood) are a small host: about 150 lines, besides the code that finds files and reads scripts.
 
-## Differences from Ironwail that can matter
+## Differences from FTEQW that can matter
+
+The game plays as in [FTEQW](https://github.com/fte-team/fteqw), in single player and with its default settings. To check that, I patched FTEQW's dedicated server to print 50 fields of every entity after each frame, and ran id's 32 single-player levels in both: for 100 seconds without a player, and with one who follows a script until it or the level ends, which is 9 to 99 seconds. All the numbers agreed to within 0.01, and the rest was the same.
+
+These are the differences:
 
 - `random()` has a fixed seed, so runs repeat exactly.
-- A fault in one entity's code is recorded and the level goes on. Ironwail ends the game.
-- Unknown console variables are created when set.
-- Client code (`csprogs.dat`) doesn't run, and builtins that only FTE or DarkPlaces have are faults, except `globalstat` and `particleeffectnum`, which do nothing.
+- A fault in one entity's code is recorded and the level goes on. FTEQW ends the game.
+- Client code (`csprogs.dat`) doesn't run, and many builtins that only FTEQW or DarkPlaces have are faults. `checkextension` only admits to what works.
+- There is room for 16 players at most, and exactly as many as `maxplayers` says.
 - The `pause` command goes to the host.

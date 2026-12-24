@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// Follows pr_cmds.c in Quake and Ironwail. Copyright id Software and others: see COPYRIGHT.
+// Follows pr_cmds.c in Quake, Ironwail and FTEQW. Copyright id Software and others: see COPYRIGHT.
 
 /// The server: a level, its players and physics, around a virtual machine.
 ///
@@ -10,6 +10,7 @@ namespace bqserver
 /// A program, and the level it plays.
 pub struct Server {
     pub vm: bqcvm.Vm
+    priv is_rerelease: bool
     /// How many `think` functions have run.
     pub thinks: u64 = 0
 
@@ -32,6 +33,8 @@ pub struct Server {
     pub request: Option<Request> = .None
     /// Whether the program has called `changelevel` on this level.
     priv is_changing: bool = false
+    /// Whether the level has run the two frames in which things settle.
+    priv is_settled: bool = false
     /// Console commands that run at the end of the frame.
     priv commands: Vec<u8>
     priv cvars: Cvars
@@ -42,8 +45,9 @@ pub struct Server {
 /// A server for a program, without a level yet and with room for one player.
 pub fn Server.new(move program: progs.Program) -> Server {
     let sv = Server {
+        is_rerelease: is_from_rerelease(program),
         vm: bqcvm.Vm.new(move program),
-        models: [Model { name: "", bounds: bqcvm.POINT }],
+        models: [Model { name: "", bounds: MODEL_BOUNDS }],
         sounds: Set.new(),
         model_files: [],
         trees: [Trees { points: Tree { nodes: [] }, boxes: Tree { nodes: [] } }],
@@ -56,6 +60,16 @@ pub fn Server.new(move program: progs.Program) -> Server {
     }
     sv.find_auto_cvars()
     sv
+}
+
+/// Whether the program is the one from Quake's rerelease of 2021, or made from it. Some things move
+/// differently there.
+pub fn Server.is_rerelease(sv: Server) -> bool { sv.is_rerelease }
+
+/// The rerelease has a message function of its own, and that is how FTEQW tells.
+priv fn is_from_rerelease(p: progs.Program) -> bool {
+    if p.find_function("centerprint") is .None { return p.find_function("ex_centerprint") is .Some(_) }
+    p.functions().any { f => f.body == .Builtin(90) && p.is_named(f.name, "centerprint") }
 }
 
 /// Runs function `f` until it returns, doing what it asks of the engine on the way. That may be from
@@ -86,12 +100,9 @@ pub fn Server.builtin(mut sv: Server, builtin: bqcvm.Builtin) needs { bqcvm.Cons
     let x = sv.vm.arg_float(0)
     let e = sv.vm.arg_entity(0)
     match builtin {
-        .SetOrigin => {
-            sv.vm.set_vector(e, .Origin, sv.vm.arg_vector(1))?
-            sv.link(e)?
-        }
+        .SetOrigin => sv.set_origin(e, sv.vm.arg_vector(1))?
         .SetModel => sv.set_model()?
-        .SetSize => sv.set_size(e, bqcvm.Bounds { low: sv.vm.arg_vector(1), high: sv.vm.arg_vector(2) })?
+        .SetSize => sv.resize(e, bqcvm.Bounds { low: sv.vm.arg_vector(1), high: sv.vm.arg_vector(2) })?
         .MakeStatic => sv.make_static(e)?
         .SetSpawnParms => sv.give_parms(e)?
 
@@ -124,20 +135,22 @@ pub fn Server.builtin(mut sv: Server, builtin: bqcvm.Builtin) needs { bqcvm.Cons
         .WriteLong => sv.write(long(sv.vm.arg_int(1)))?
         .WriteCoord => sv.write(short(bqcvm.round(sv.vm.arg_float(1) * 8.0).to_i32()))?
         .WriteAngle => sv.write(byte(bqcvm.round((sv.vm.arg_float(1).to_f64() * 256.0 / 360.0).to_f32()).to_i32()))?
-        .WriteString => sv.write(terminated(sv.vm.arg_bytes(1)?.to_vec()))?
+        .WriteString => sv.write(terminated(sv.vm.joined_text(1)?))?
         .WriteEntity => sv.write(short(sv.vm.arg_word(1).to_i32()))?
 
-        .Cvar => sv.vm.return_float(sv.cvars.get(sv.vm.arg_text(0)?))
+        .Cvar => sv.vm.return_float(sv.cvars.read(sv.vm.arg_text(0)?))
         .CvarSet => sv.set_cvar(sv.vm.arg_text(0)?, bqcvm.atof(sv.vm.arg_bytes(1)?))
         .LocalCmd => sv.add_command(sv.vm.arg_bytes(0)?)
         .ClientCommand => sv.command_for_client()?
         .CheckCommand => sv.vm.return_float(sv.command_kind(sv.vm.arg_text(0)?))
-        // As in Ironwail, which lets programs use the others without saying so.
-        .CheckExtension => sv.vm.return_bool(sv.vm.arg_text(0)? == "FTE_QC_CHECKCOMMAND")
-        .Remove => sv.remove(e)?
+        .CheckExtension => sv.vm.return_bool(has_extension(sv.vm.arg_text(0)?))
+        .Remove => {
+            sv.unlink(e)
+            sv.vm.builtin(builtin)?
+        }
+        // This removes `self`.
         .ObjError => {
-            // The VM frees `self`, which the level's lists mustn't keep.
-            sv.areas.remove(sv.vm.me()?)
+            sv.unlink(sv.vm.me()?)
             sv.vm.builtin(builtin)?
         }
 
@@ -145,20 +158,40 @@ pub fn Server.builtin(mut sv: Server, builtin: bqcvm.Builtin) needs { bqcvm.Cons
     }
 }
 
-/// `setsize`.
+/// Whether `e` is the world of a running level, which programs can't change any more.
+pub fn Server.is_fixed(sv: Server, e: bqcvm.Entity) -> bool { e == bqcvm.WORLD && !sv.vm.is_loading }
+
+/// `setorigin`.
+priv fn Server.set_origin(mut sv: Server, e: bqcvm.Entity, origin: bqcvm.Vec3) needs { bqcvm.Console } fails { bqcvm.Fault.Kind } {
+    if sv.is_fixed(e) { return bqcvm.say("setorigin on entity ${e.index}\n")? }
+    sv.vm.set_vector(e, .Origin, origin)?
+    sv.link(e)?
+}
+
+/// `setsize`. id's engine stops at a box whose low corner is above the high one, and FTEQW doesn't.
+priv fn Server.resize(mut sv: Server, e: bqcvm.Entity, size: bqcvm.Bounds) needs { bqcvm.Console } fails { bqcvm.Fault.Kind } {
+    sv.vm.entities.check(e)?
+    if !sv.vm.entities.is_in_use(e) { return bqcvm.say("setsize edict ${e.index} was free\n")? }
+    if sv.is_fixed(e) { return bqcvm.say("setsize on readonly entity ${e.index}\n")? }
+    sv.set_size(e, size)?
+}
+
+/// Gives `e` a box around its origin, and links it.
 pub fn Server.set_size(mut sv: Server, e: bqcvm.Entity, size: bqcvm.Bounds) fails { bqcvm.Fault.Kind } {
-    if size.low.x > size.high.x || size.low.y > size.high.y || size.low.z > size.high.z {
-        fail .Program("backwards mins/maxs")
-    }
     sv.vm.set_vector(e, .Mins, size.low)?
     sv.vm.set_vector(e, .Maxs, size.high)?
     sv.vm.set_vector(e, .Size, size.high.sub(size.low))?
     sv.link(e)?
 }
 
-/// `remove`.
+/// Removes `e`, unless it is the world or a player.
 pub fn Server.remove(mut sv: Server, e: bqcvm.Entity) fails { bqcvm.Fault.Kind } {
-    sv.vm.entities.check(e)?
-    sv.areas.remove(e)
+    sv.unlink(e)
     sv.vm.remove(e)?
+}
+
+/// Takes `e` off the level's lists before the VM removes it. The VM keeps the world and the players, so
+/// they stay.
+priv fn Server.unlink(mut sv: Server, e: bqcvm.Entity) {
+    if !sv.vm.entities.is_reserved(e) { sv.areas.remove(e) }
 }

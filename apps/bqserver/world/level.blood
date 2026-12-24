@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// Follows gl_model.c in Quake and Ironwail. Copyright id Software and others: see COPYRIGHT.
+// Follows gl_model.c in Quake, Ironwail and FTEQW. Copyright id Software and others: see COPYRIGHT.
 
 /// Reads a level: a BSP file, short for "binary space partition".
 ///
@@ -12,7 +12,7 @@ namespace bqserver
 pub enum Level.Error {
     /// It's another kind of file.
     Format
-    /// A table runs outside the file, or points outside another one.
+    /// A table runs outside the file, ends in the middle of an entry, or points outside another one.
     Damaged
 }
 
@@ -79,33 +79,33 @@ priv fn Format.from_header(d: [u8]) -> Format fails { Level.Error } {
     fail .Format
 }
 
-/// The bytes of a table.
-priv fn table_bytes(d: [u8], index: u64) -> [u8] fails { Level.Error } {
+/// The bytes of a table, whose entries have `entry` bytes each.
+priv fn table_bytes(d: [u8], index: u64, entry: u64) -> [u8] fails { Level.Error } {
     let start = bqcvm.size_at(d, 4 + index * 8)
     let size = bqcvm.size_at(d, 8 + index * 8)
-    if start > d.len() || size > d.len() - start { fail .Damaged }
+    if start > d.len() || size > d.len() - start || size % entry != 0 { fail .Damaged }
     d[start..start + size]
 }
 
 /// Reads the original format, version 29, and both kinds of BSP2.
 pub fn Level.from_bytes(d: [u8]) -> Level fails { Level.Error } {
     let format = Format.from_header(d)?
-    let text = table_bytes(d, ENTITIES)?
-    let models = table_bytes(d, MODELS)?
-    if models.len() < MODEL_BYTES { fail .Damaged }
-    let leaves = table_bytes(d, LEAVES)?
+    let text = table_bytes(d, ENTITIES, 1)?
+    let models = table_bytes(d, MODELS, MODEL_BYTES)?
+    if models.is_empty() { fail .Damaged }
+    let leaves = table_bytes(d, LEAVES, format.leaf_bytes)?
     let leaf_count = leaves.len() / format.leaf_bytes
-    let planes = read_planes(table_bytes(d, PLANES)?)
+    let planes = read_planes(table_bytes(d, PLANES, PLANE_BYTES)?)
     Level {
         entities: text[..std.bytes.find_byte(text, 0, text.len(), 0)].to_vec(),
         models: Vec.from_fn(models.len() / MODEL_BYTES) { i => read_model(models, i * MODEL_BYTES) },
         trees: Trees {
-            points: read_nodes(table_bytes(d, NODES)?, format, planes, leaves)?,
-            boxes: read_clip_nodes(table_bytes(d, CLIP_NODES)?, format, planes)?,
+            points: read_nodes(table_bytes(d, NODES, format.node_bytes)?, format, planes, leaves)?,
+            boxes: read_clip_nodes(table_bytes(d, CLIP_NODES, format.clip_node_bytes)?, format, planes)?,
         },
         sight: Sight {
             rows: Vec.from_fn(leaf_count) { i => bqcvm.i32_at(leaves, i * format.leaf_bytes + 4) },
-            data: table_bytes(d, VISIBILITY)?.to_vec(),
+            data: table_bytes(d, VISIBILITY, 1)?.to_vec(),
             // The world says how many of its leaves count.
             leaf_count: std.num.min(bqcvm.size_at(models, 52), leaf_count),
         },
@@ -152,9 +152,8 @@ priv fn node_branch(d: [u8], at: u64, format: Format, count: u64, leaves: [u8]) 
     let to = if format.is_wide { bqcvm.size_at(d, at) } else { bqcvm.u16_at(d, at).to_u64() }
     if to < count { return .Node(to.to_u32()) }
     let number = (if format.is_wide { std.u32.MAX.to_u64() } else { std.u16.MAX.to_u64() }) - to
-    // The engines use leaf 0, which is solid, for one that doesn't exist.
-    if (number + 1) * format.leaf_bytes > leaves.len() { number = 0 }
-    let contents = if leaves.len() < format.leaf_bytes { SOLID } else { bqcvm.i32_at(leaves, number * format.leaf_bytes) }
+    if number >= leaves.len() / format.leaf_bytes { fail .Damaged }
+    let contents = bqcvm.i32_at(leaves, number * format.leaf_bytes)
     if contents >= 0 { fail .Damaged }
     .Leaf(Leaf { contents, number: number.to_u32() })
 }
@@ -162,6 +161,7 @@ priv fn node_branch(d: [u8], at: u64, format: Format, count: u64, leaves: [u8]) 
 /// Reads the tree for boxes. Its nodes say what fills the space instead of naming a leaf.
 priv fn read_clip_nodes(d: [u8], format: Format, planes: [Plane]) -> Tree fails { Level.Error } {
     let count = d.len() / format.clip_node_bytes
+    if !format.is_wide && count > 65536 { fail .Damaged }
     let nodes = Vec.from_fn(count) { i =>
         let at = i * format.clip_node_bytes
         let (front, back) = if format.is_wide {
@@ -169,6 +169,8 @@ priv fn read_clip_nodes(d: [u8], format: Format, planes: [Plane]) -> Tree fails 
         } else {
             (narrow_child(bqcvm.u16_at(d, at + 4), count), narrow_child(bqcvm.u16_at(d, at + 6), count))
         }
+        // Only a wide number can miss, since a narrow one past the last node means contents.
+        if front >= count.to_i32() || back >= count.to_i32() { fail .Damaged }
         Node { plane: plane_at(planes, bqcvm.size_at(d, at))?, front: clip_branch(front), back: clip_branch(back) }
     }
     Tree { nodes }

@@ -35,10 +35,10 @@ That writes `bench/rust-qcvm/target/release/rust-qcvm`. It uses version 0.7.0. V
 [fteqcc](https://github.com/fte-team/fteqw) needs zlib. From `engine/qclib` in its source:
 
 ```bash
-make qcc CC=cc CFLAGS="-Wall -O3"
+make qcc CC=cc CFLAGS="-Wall -O3 -ffp-contract=off"
 ```
 
-That writes `fteqcc.bin`. Without `CFLAGS` its makefile compiles with no optimization, and the compiler takes half as long again.
+That writes `fteqcc.bin`. Without `-O3` its makefile compiles with no optimization, and the compiler takes half as long again. `-ffp-contract=off` is there for the same reason as with gmqcc.
 
 Id's `qcc` is in [the source](https://github.com/id-Software/Quake-Tools) of its tools. From `qcc` there:
 
@@ -68,7 +68,6 @@ They have arithmetic, vectors, entities, text, fields that hold functions, `if`,
 - **`remove`.** After it, gmqcc's VM gives the same entity to every `spawn`.
 - **Division by most constants.** gmqcc multiplies by the inverse instead, so only powers of two come out the same.
 - **`v * '1 1 1'`**, which gmqcc takes to be `v`, a vector.
-- **A vector multiplied by a part of itself**, as in `u = v * u_x`. fteqcc has the product written straight to `u`, and Quake's VM, and so bqcvm, reads `u_x` again after it has changed.
 - **Division by zero.** Quake's VM gives infinity, and gmqcc's gives zero.
 - **`if` with a vector.** Id's compiler, and so bqcc, only looks at its `x`. gmqcc looks at all three parts.
 - **Negative zero.** Quake's jumps count it as true, and gmqcc's VM counts it as false.

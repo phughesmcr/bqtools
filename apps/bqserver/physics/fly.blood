@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// Follows sv_phys.c in Quake and Ironwail. Copyright id Software and others: see COPYRIGHT.
+// Follows sv_phys.c in Quake, Ironwail and FTEQW. Copyright id Software and others: see COPYRIGHT.
 
 /// Things that fly until they land: rockets, grenades, gibs, and ammo from dead soldiers.
 namespace bqserver
@@ -7,26 +7,59 @@ namespace bqserver
 /// Floors are planes at least this level. Anything steeper is a wall to slide down.
 pub const FLOOR: f64 = 0.7
 
+/// Whatever rises at least this fast is off the ground.
+priv const LIFT_OFF: f32 = 0.03125
+
+/// How much of the speed into a plane `clip_velocity` takes away. Something that slides loses all of it, and
+/// something that bounces gets some back: half, or for a missile everything.
+priv const SLIDE: f32 = 1.0
+priv const BOUNCE: f32 = 1.5
+priv const REBOUND: f32 = 2.0
+
 /// The engine's `SV_Physics_Toss`.
 pub fn Server.flying_turn(mut sv: Server, e: bqcvm.Entity, dt: f64) needs { bqcvm.Console } fails { bqcvm.Fault.Kind } {
-    if !sv.think_if_due(e, dt)? || sv.vm.has_flag(e, bqcvm.FL_ONGROUND)? { return }
     sv.limit_velocity(e)?
+    if !sv.think_if_due(e, dt)? || !sv.is_off_ground(e)? { return }
     let kind = sv.vm.move_type(e)?
-    if kind != .Fly && kind != .FlyMissile { sv.add_gravity(e, dt)? }
-    sv.vm.advance(e, .Angles, .Avelocity, dt)?
-    let t = sv.move_by(e, sv.vm.vector(e, .Velocity)?.scale(dt.to_f32()))?
+    if kind != .Fly && kind != .FlyMissile && sv.bounce_of(e)? != REBOUND { sv.add_gravity(e, dt)? }
+    sv.vm.set_vector(e, .Angles, drifted(sv.vm.vector(e, .Angles)?, sv.vm.vector(e, .Avelocity)?, dt))?
+    let by = drifted(bqcvm.ZERO, sv.vm.vector(e, .Velocity)?, dt)
+    if by.is_zero() {
+        // Some programs move a thing by `setorigin` each time it thinks. It has to touch what it gets to.
+        if sv.vm.solid(e)? != .Nothing && sv.vm.float(e, .Nextthink)? != 0.0 { sv.link_and_touch(e)? }
+        return
+    }
+    let t = sv.move_by(e, by)?
     if t.fraction == 1.0 || !sv.vm.entities.is_in_use(e) { return }
 
     // A touch can change how it moves, so ask again.
-    let bounces = sv.vm.move_type(e)? == .Bounce
-    let v = clip_velocity(sv.vm.vector(e, .Velocity)?, t.normal, if bounces { 1.5 } else { 1.0 })
+    let bounce = sv.bounce_of(e)?
+    let v = clip_velocity(sv.vm.vector(e, .Velocity)?, t.normal, bounce)
     sv.vm.set_vector(e, .Velocity, v)?
-    if t.normal.z.to_f64() > FLOOR && (v.z < 60.0 || !bounces) {
+    if t.normal.z.to_f64() > FLOOR && bounce != REBOUND && (v.z < 60.0 || bounce == SLIDE) {
         sv.stand_on(e, t.hit ?? bqcvm.WORLD)?
         sv.vm.set_vector(e, .Velocity, bqcvm.ZERO)?
         sv.vm.set_vector(e, .Avelocity, bqcvm.ZERO)?
     }
     sv.check_water(e)?
+}
+
+/// Whether nothing holds `e`. What lies on the ground comes off it if something gave it speed upwards.
+pub fn Server.is_off_ground(mut sv: Server, e: bqcvm.Entity) -> bool fails { bqcvm.Fault.Kind } {
+    if !sv.vm.has_flag(e, bqcvm.FL_ONGROUND)? { return true }
+    if sv.vm.vector(e, .Velocity)?.z < LIFT_OFF { return false }
+    sv.vm.remove_flag(e, bqcvm.FL_ONGROUND)?
+    true
+}
+
+/// What `e` does when it hits something. The number that the rerelease uses for gibs, which bounce like
+/// grenades, is elsewhere a missile that flies straight and never comes to rest.
+priv fn Server.bounce_of(sv: Server, e: bqcvm.Entity) -> f32 fails { bqcvm.Fault.Kind } {
+    match sv.vm.move_type(e)? {
+        .Bounce => BOUNCE
+        .BounceMissile => if sv.is_rerelease() { BOUNCE } else { REBOUND }
+        _ => SLIDE
+    }
 }
 
 /// Moves `e` until it hits something, and runs both sides' `touch` functions. This is the engine's
@@ -88,16 +121,17 @@ pub fn Server.add_gravity(mut sv: Server, e: bqcvm.Entity, dt: f64) fails { bqcv
     sv.vm.set_vector(e, .Velocity, bqcvm.Vec3 { z: (v.z.to_f64() - pull.to_f64() * dt).to_f32(), ..v })?
 }
 
-/// Notes what `e` is in, with a splash on the way into or out of a liquid. The engines leave that in
-/// `waterlevel` too when it isn't one.
+/// Notes what `e` is in, with a splash on the way into or out of a liquid. Everything that isn't one counts
+/// as air, the sky too.
 pub fn Server.check_water(mut sv: Server, e: bqcvm.Entity) needs { bqcvm.Console } fails { bqcvm.Fault.Kind } {
     let contents = sv.contents_at(sv.vm.vector(e, .Origin)?)?
+    let is_wet = contents <= WATER && contents >= LAVA
     let before = sv.vm.float(e, .Watertype)?
     // A new entity isn't in anything yet, and makes no splash.
     let is_new = before == 0.0
-    let is_wet = is_new || contents <= WATER
     let was_wet = before != EMPTY.to_f32()
     if !is_new && is_wet != was_wet { sv.play_sound(e, 0, "misc/h2ohit1.wav")? }
     sv.vm.set_float(e, .Watertype, (if is_wet { contents } else { EMPTY }).to_f32())?
-    sv.vm.set_float(e, .Waterlevel, (if is_wet { 1 } else { contents }).to_f32())?
+    // The engines say 1 for a new entity in the air, and -1 for any other.
+    sv.vm.set_float(e, .Waterlevel, if is_wet || is_new { 1.0 } else { EMPTY.to_f32() })?
 }

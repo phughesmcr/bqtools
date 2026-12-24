@@ -1,34 +1,37 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// Follows sv_phys.c in Quake and Ironwail. Copyright id Software and others: see COPYRIGHT.
+// Follows sv_phys.c in Quake, Ironwail and FTEQW. Copyright id Software and others: see COPYRIGHT.
 
 /// How players move. Their physics is finer than a monster's: they accelerate, slide and climb steps.
 namespace bqserver
 
 /// Runs a player's part of the frame, with the program's own code before and after the move.
 pub fn Server.move_player(mut sv: Server, e: bqcvm.Entity, dt: f64) needs { bqcvm.Console } fails { bqcvm.Fault.Kind } {
-    sv.run_for(e, .PlayerPreThink)?
-    sv.limit_velocity(e)?
-    let number = sv.vm.float(e, .Movetype)?.trunc()
-    let kind = bqcvm.MoveType.from_float(number)
-    match kind {
-        .Toss | .Bounce | .Gib => sv.flying_turn(e, dt)?
-        .Still | .Walk | .Fly | .Noclip => {
-            if !sv.think_if_due(e, dt)? { return }
-            if kind == .Walk { sv.walk(e, dt)? }
-            if kind == .Fly {
-                let _ = sv.slide(e, dt.to_f32())?
-            }
-            if kind == .Noclip { sv.vm.advance(e, .Origin, .Velocity, dt)? }
-        }
-        .Step | .Push | .FlyMissile | .Unknown => fail .Refused("SV_Physics_client: bad movetype $number")
-    }
+    sv.use_controls(e, dt)?
+    sv.run_if_any(e, .PlayerPreThink)?
+    sv.move_entity(e, dt)?
+    if !sv.vm.entities.is_in_use(e) { return }
     sv.link_and_touch(e)?
-    sv.run_for(e, .PlayerPostThink)?
+    sv.run_if_any(e, .PlayerPostThink)?
 }
 
-/// Moves a player who walks, falls or swims.
-priv fn Server.walk(mut sv: Server, e: bqcvm.Entity, dt: f64) needs { bqcvm.Console } fails { bqcvm.Fault.Kind } {
+/// Runs the program's function in `global` for `e`, if it has one.
+priv fn Server.run_if_any(mut sv: Server, e: bqcvm.Entity, global: bqcvm.Global) needs { bqcvm.Console } fails { bqcvm.Fault.Kind } {
+    if sv.vm.find_global(global) is .Some(at) && sv.vm.globals.word(at) != 0 { sv.run_for(e, global)? }
+}
+
+/// Moves someone who walks, falls or swims. A program can have others than players do that.
+pub fn Server.walking_turn(mut sv: Server, e: bqcvm.Entity, dt: f64) needs { bqcvm.Console } fails { bqcvm.Fault.Kind } {
+    if !sv.think_if_due(e, dt)? { return }
     if !sv.is_swimming(e)? && !sv.vm.has_flag(e, bqcvm.FL_WATERJUMP)? { sv.add_gravity(e, dt)? }
+    sv.free_stuck(e)?
+    sv.slide_or_climb(e, dt)?
+    // A player touches things after the move whatever the kind.
+    if !sv.is_client(e) { sv.link_and_touch(e)? }
+}
+
+/// Moves a player who flies. They bump along like someone who walks, and step up anywhere.
+pub fn Server.hovering_turn(mut sv: Server, e: bqcvm.Entity, dt: f64) needs { bqcvm.Console } fails { bqcvm.Fault.Kind } {
+    if !sv.think_if_due(e, dt)? { return }
     sv.free_stuck(e)?
     sv.slide_or_climb(e, dt)?
 }
@@ -46,9 +49,9 @@ priv fn Server.is_swimming(mut sv: Server, e: bqcvm.Entity) -> bool fails { bqcv
     let depth: f32 = 0.0
     let liquid = EMPTY
     for z in heights {
-        let contents = sv.contents_at(bqcvm.Vec3 { z, ..origin })?
-        if contents > WATER { break }
-        if depth == 0.0 { liquid = contents }
+        let around = sv.liquid_at(bqcvm.Vec3 { z, ..origin })?
+        if around == EMPTY { break }
+        if depth == 0.0 { liquid = around }
         depth += 1.0
     }
     sv.vm.set_float(e, .Watertype, liquid.to_f32())?
@@ -82,51 +85,94 @@ priv fn Server.try_place(mut sv: Server, e: bqcvm.Entity, to: bqcvm.Vec3) -> boo
     true
 }
 
+/// Where a player was, and how they moved and stood.
+@derive(Copy)
+priv struct Stance {
+    origin: bqcvm.Vec3
+    velocity: bqcvm.Vec3
+    flags: f32
+    ground: bqcvm.Entity
+}
+
+priv fn Server.stance(sv: Server, e: bqcvm.Entity) -> Stance fails { bqcvm.Fault.Kind } {
+    Stance {
+        origin: sv.vm.vector(e, .Origin)?,
+        velocity: sv.vm.vector(e, .Velocity)?,
+        flags: sv.vm.float(e, .Flags)?,
+        ground: sv.vm.entity(e, .Groundentity)?,
+    }
+}
+
+priv fn Server.go_back(mut sv: Server, e: bqcvm.Entity, to: Stance) fails { bqcvm.Fault.Kind } {
+    sv.vm.set_vector(e, .Origin, to.origin)?
+    sv.vm.set_vector(e, .Velocity, to.velocity)?
+    sv.vm.set_float(e, .Flags, to.flags)?
+    sv.vm.set_entity(e, .Groundentity, to.ground)?
+}
+
+/// Less than this is no movement at all.
+priv const TINY: f32 = 0.03125
+
+/// Whether `a` and `b` are the same place on a map, however high.
+priv fn is_same_spot(a: bqcvm.Vec3, b: bqcvm.Vec3) -> bool { (a.x - b.x).abs() < TINY && (a.y - b.y).abs() < TINY }
+
 /// Moves a player along, up steps too. This is the engine's `SV_WalkMove`.
 priv fn Server.slide_or_climb(mut sv: Server, e: bqcvm.Entity, dt: f64) needs { bqcvm.Console } fails { bqcvm.Fault.Kind } {
+    sv.limit_velocity(e)?
     let was_grounded = sv.vm.has_flag(e, bqcvm.FL_ONGROUND)?
     sv.vm.remove_flag(e, bqcvm.FL_ONGROUND)?
     let from = sv.vm.vector(e, .Origin)?
     let v = sv.vm.vector(e, .Velocity)?
     let contact = sv.slide(e, dt.to_f32())?
-    if !contact.wall || !sv.can_climb(e, was_grounded)? { return }
+    sv.limit_velocity(e)?
+    if !contact.wall || is_same_spot(v, bqcvm.ZERO) || !sv.can_climb(e, was_grounded)? { return }
 
     // Perhaps the wall is only a step. Go back, then up, along and down again.
-    let low_end = sv.vm.vector(e, .Origin)?
-    let low_velocity = sv.vm.vector(e, .Velocity)?
+    let low = sv.stance(e)?
     sv.vm.set_vector(e, .Origin, from)?
+    sv.vm.set_vector(e, .Velocity, v)?
     let _ = sv.move_by(e, bqcvm.vec3(0.0, 0.0, STEP))?
-    sv.climb(e, v, from, contact, dt)?
-    let down = sv.move_by(e, bqcvm.vec3(0.0, 0.0, (-STEP.to_f64() + v.z.to_f64() * dt).to_f32()))?
-    if down.normal.z.to_f64() <= FLOOR {
-        // The far side was too steep, so the move along the ground stands.
-        sv.vm.set_vector(e, .Origin, low_end)?
-        sv.vm.set_vector(e, .Velocity, low_velocity)?
-    } else if sv.vm.solid(e)? == .Brush {
-        sv.stand_on(e, down.hit ?? bqcvm.WORLD)?
-    }
+    let is_further = sv.climb(e, v, low.origin, dt)? && sv.step_down(e, v, dt)?
+    // Up there was no better, so the move along the ground stands.
+    if !is_further { sv.go_back(e, low)? }
+    sv.limit_velocity(e)?
 }
 
 /// Whether a player who ran into a wall may try to step up.
 priv fn Server.can_climb(sv: Server, e: bqcvm.Entity, was_grounded: bool) -> bool fails { bqcvm.Fault.Kind } {
+    if sv.vm.has_flag(e, bqcvm.FL_WATERJUMP)? { return false }
     // Not in a jump, nor if a trigger changed how the player moves.
-    (was_grounded || sv.vm.float(e, .Waterlevel)? != 0.0) && sv.vm.move_type(e)? == .Walk && !sv.vm.has_flag(e, bqcvm.FL_WATERJUMP)?
-        && sv.cvars.get("sv_nostep") == 0.0
+    match sv.vm.move_type(e)? {
+        .Fly => true
+        .Walk => was_grounded || sv.vm.float(e, .Waterlevel)? != 0.0
+        _ => false
+    }
 }
 
-/// Moves a player along at the height of a step. `v` is the velocity from before, `from` the place, and
-/// `contact` what the move along the ground ran into.
-priv fn Server.climb(mut sv: Server, e: bqcvm.Entity, v: bqcvm.Vec3, from: bqcvm.Vec3, contact: Contact, dt: f64) needs { bqcvm.Console } fails { bqcvm.Fault.Kind } {
-    sv.vm.set_vector(e, .Velocity, bqcvm.Vec3 { z: 0.0, ..v })?
+/// Moves a player along at the height of a step, and returns whether they got further than `low_end`, where
+/// the move along the ground ended. `v` is the velocity from before. Quake and Ironwail nudge a player who
+/// got no further, in case rounding pinned them there.
+priv fn Server.climb(mut sv: Server, e: bqcvm.Entity, v: bqcvm.Vec3, low_end: bqcvm.Vec3, dt: f64) -> bool needs { bqcvm.Console } fails { bqcvm.Fault.Kind } {
+    sv.vm.set_vector(e, .Velocity, bqcvm.Vec3 { z: 0.0, ..sv.vm.vector(e, .Velocity)? })?
     let high = sv.slide(e, dt.to_f32())?
-    let at_wall = high.wall
-    if high.floor || high.wall {
-        let to = sv.vm.vector(e, .Origin)?
-        if (from.y - to.y).abs() < 0.03125 && (from.x - to.x).abs() < 0.03125 { at_wall = sv.unstick(e, v)? }
-    }
-    if !at_wall { return }
-    let normal = if high.wall_normal is .Some(_) { high.wall_normal } else { contact.wall_normal }
-    if normal is .Some(wall) { sv.scrape(e, wall)? }
+    let now = sv.vm.vector(e, .Velocity)?
+    sv.vm.set_vector(e, .Velocity, bqcvm.Vec3 { z: now.z + v.z, ..now })?
+    if (high.floor || high.wall) && is_same_spot(low_end, sv.vm.vector(e, .Origin)?) { return false }
+    if high.wall_normal is .Some(wall) { sv.scrape(e, wall)? }
+    true
+}
+
+/// Puts a player down after a step up, and returns whether there is a floor to stand on.
+priv fn Server.step_down(mut sv: Server, e: bqcvm.Entity, v: bqcvm.Vec3, dt: f64) -> bool needs { bqcvm.Console } fails { bqcvm.Fault.Kind } {
+    // FTEQW has the sign of the vertical speed the other way round from Quake, so someone who falls looks for
+    // the floor less far down, not further.
+    let depth = STEP.to_f64() + 0.03125 + v.z.to_f64() * dt
+    let down = sv.move_by(e, bqcvm.vec3(0.0, 0.0, (-depth).to_f32()))?
+    if down.normal.z.to_f64() <= FLOOR { return false }
+    // Someone on the way up isn't standing. Quake and Ironwail never note a floor here: they ask whether the
+    // player is a brush, not the floor.
+    if down.normal.dot(sv.vm.vector(e, .Velocity)?) <= 0.0 { sv.stand_on(e, down.hit ?? bqcvm.WORLD)? }
+    true
 }
 
 /// Slows a player who runs along a wall while looking at it.
@@ -136,21 +182,4 @@ priv fn Server.scrape(mut sv: Server, e: bqcvm.Entity, normal: bqcvm.Vec3) fails
     let v = sv.vm.vector(e, .Velocity)?
     let along = v.sub(normal.scale(normal.dot(v)))
     sv.vm.set_vector(e, .Velocity, bqcvm.vec3(along.x * (1.0 + d), along.y * (1.0 + d), v.z))?
-}
-
-/// Rounding can pin a player to a step. Tries a nudge in each direction, and returns whether the move
-/// then ran into a wall.
-priv fn Server.unstick(mut sv: Server, e: bqcvm.Entity, v: bqcvm.Vec3) -> bool needs { bqcvm.Console } fails { bqcvm.Fault.Kind } {
-    let from = sv.vm.vector(e, .Origin)?
-    let nudges: [(f32, f32); 8] = [(2.0, 0.0), (0.0, 2.0), (-2.0, 0.0), (0.0, -2.0), (2.0, 2.0), (-2.0, 2.0), (2.0, -2.0), (-2.0, -2.0)]
-    for (x, y) in nudges {
-        let _ = sv.move_by(e, bqcvm.vec3(x, y, 0.0))?
-        sv.vm.set_vector(e, .Velocity, bqcvm.Vec3 { z: 0.0, ..v })?
-        let contact = sv.slide(e, 0.1)?
-        let to = sv.vm.vector(e, .Origin)?
-        if (from.y - to.y).abs() > 4.0 || (from.x - to.x).abs() > 4.0 { return contact.wall }
-        sv.vm.set_vector(e, .Origin, from)?
-    }
-    sv.vm.set_vector(e, .Velocity, bqcvm.ZERO)?
-    true
 }

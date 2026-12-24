@@ -37,8 +37,8 @@ blood build bqcvm.main
 ```text
 6 * 7 = 42
 10! = 3628800
-vlen('  6.0   8.0   0.0') = 10
-returned 0.0 or '  0.0   0.0   0.0'
+vlen('6.000000 8.000000 0.000000') = 10
+returned 0.0 or '0.000000 0.000000 0.000000'
 ```
 
 And natively, with no VM at all:
@@ -241,7 +241,7 @@ A game with a `worldspawn` is one for a Quake engine. Its program declares all o
 blood test b2qc bqcc
 ```
 
-- Both example games run natively, and transpiled and compiled, and have to print the same.
+- `hello` and `tour` run natively, and transpiled and compiled, and have to print the same.
 - The slice of Quake does the same under a small engine, and every entity has to end each step the same.
 - [A game about the order that things happen in](../bqcc/order_tests.blood) does it too: arguments, patterns, vectors and loops whose parts change what the others read.
 - 500 random programs have to return the same number compiled as when worked out directly.

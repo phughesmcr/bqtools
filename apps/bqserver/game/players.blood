@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// Follows host_cmd.c and sv_main.c in Quake and Ironwail. Copyright id Software and others: see COPYRIGHT.
+// Follows host_cmd.c and sv_main.c in Quake and Ironwail, and sv_init.c, sv_user.c and sv_main.c in FTEQW. Copyright id Software and others: see COPYRIGHT.
 
 /// Players: how they join, what they carry along, and what their controls do.
 namespace bqserver
 
-/// The engines' limit.
+/// id's limit. FTEQW has room for 255, and for at least 32 as soon as the game is a deathmatch or
+/// cooperative. Here there are as many places as `maxplayers` says, since programs can count them.
 pub const MAX_PLAYERS: u64 = 16
 
-/// How many numbers a player carries from level to level.
+/// How many numbers a player carries from level to level. FTEQW also takes `parm17` and up, to 64.
 pub const CARRIED: u64 = 16
 
 /// What a player is doing with the controls. Speeds are in units per second, and the game limits
@@ -34,6 +35,12 @@ pub struct Client {
     pub parms: Option<[f32; 16]> = .None
 }
 
+/// The colour that says which team the player is in.
+pub fn Client.trousers(client: Client) -> i32 { client.colours & 15 }
+
+/// The longest name, in bytes.
+priv const LONGEST_NAME: u64 = 40
+
 /// Makes room for `count` players, from 1 to 16. A level keeps an entity for each place, so this has to
 /// come before the first one, and before anybody joins. It returns false if it's too late.
 pub fn Server.set_max_players(mut sv: Server, count: u64) -> bool {
@@ -50,18 +57,47 @@ pub fn Server.join(mut sv: Server, name: str, colours: i32) -> bqcvm.Entity need
     }
     let _ = sv.parms_place()?
     let .Some(i) = sv.clients.find_index { client => client is .None } else { fail .Refused("the server is full") }
-    sv.clients[i] = .Some(Client { name: name.clone(), colours })
-    errdefer sv.clients[i] = .None
     let e = bqcvm.Entity.at(i + 1)
+    sv.clients[i] = .Some(Client { name: sv.free_name(e, name), colours })
+    errdefer sv.empty_place(e)
     if !sv.vm.is_loading { sv.put_client(e)? }
     e
+}
+
+/// The name for player `e` that is most like `name`. It can't upset a program that takes it for part of a
+/// command, pass for the console, or be someone else's.
+pub fn Server.free_name(sv: Server, e: bqcvm.Entity, name: str) -> str {
+    let kept = std.text.trim_bytes(name, { b => b <= ' ' })
+    for bad in [":", "\\", "$", "\r", "\n", "\""] { kept = kept.replace(bad, "") }
+    let plain = kept[..kept.floor_char_boundary(std.num.min(kept.len(), LONGEST_NAME))].trim()
+    if plain.is_empty() || std.text.ascii_lower_str(plain).contains("console") { plain = "unnamed" }
+    let free = plain.clone()
+    let count: u64 = 0
+    while sv.is_name_taken(e, free) {
+        count += 1
+        free = "($count)$plain"
+    }
+    free
+}
+
+/// Whether somebody other than `e` has the name, whatever the capitals.
+priv fn Server.is_name_taken(sv: Server, e: bqcvm.Entity, name: str) -> bool {
+    let lower = std.text.ascii_lower_str(name)
+    sv.joined_players().any { other => other != e && sv.find_client(other) is .Some(client) && std.text.ascii_lower_str(client.name) == lower }
 }
 
 /// Takes the player `e` out of the game.
 pub fn Server.leave_game(mut sv: Server, e: bqcvm.Entity) needs { bqcvm.Console } fails { bqcvm.Fault.Kind } {
     let _ = sv.client(e)?
     if sv.is_playing(e) { sv.run_for(e, .ClientDisconnect)? }
+    sv.empty_place(e)
+}
+
+/// Clears what is left of whoever had the place `e`.
+priv fn Server.empty_place(mut sv: Server, e: bqcvm.Entity) {
     sv.clients[e.slot() - 1] = .None
+    sv.areas.remove(e)
+    if e.slot() < sv.vm.entities.len() { sv.vm.entities.zero(e) }
 }
 
 /// Who has the place that `e` belongs to, if anybody.
@@ -111,15 +147,18 @@ pub fn Server.put_client(mut sv: Server, e: bqcvm.Entity) needs { bqcvm.Console 
         client.parms = .Some(sv.read_parms()?)
         sv.set_client(e, client.clone())
     }
-    sv.vm.entities.zero(e)
     sv.vm.set_float(e, .Colormap, e.index.to_f32())?
-    sv.vm.set_float(e, .Team, ((client.colours & 15) + 1).to_f32())?
+    // FTEQW's teams start at 0 here, and at 1 once a player changes colour.
+    sv.vm.set_float(e, .Team, client.trousers().to_f32())?
+    if sv.vm.has_field(.Gravity) { sv.vm.set_float(e, .Gravity, 1.0)? }
     sv.vm.set_word(e, .Netname, sv.vm.strings.keep(std.bytes.of_str(client.name)))?
     sv.give_parms(e)?
     sv.run_for(e, .ClientConnect)?
     sv.run_for(e, .PutClientInServer)?
+    sv.vm.set_vector(e, .Oldorigin, sv.vm.vector(e, .Origin)?)?
     // A tilt here would stay.
     sv.turn_view(e, bqcvm.Vec3 { z: 0.0, ..sv.vm.vector(e, .Angles)? })?
+    sv.vm.set_float(e, .Fixangle, 0.0)?
 }
 
 /// Where the globals `parm1` to `parm16` start.
@@ -164,6 +203,8 @@ pub fn Server.save_parms(mut sv: Server) -> Vec<Failure> needs { bqcvm.Console }
 }
 
 priv fn Server.save_parms_of(mut sv: Server, e: bqcvm.Entity) needs { bqcvm.Console } fails { bqcvm.Fault.Kind } {
+    // What the function leaves alone stays as the player brought it.
+    sv.give_parms(e)?
     sv.run_for(e, .SetChangeParms)?
     sv.set_client(e, Client { parms: .Some(sv.read_parms()?), ..sv.client(e)?.to_owned() })
 }

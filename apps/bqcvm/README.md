@@ -8,21 +8,21 @@ It's also meant as a program to learn Blood from: real work, in small files that
 
 You need [Blood](https://github.com/anomalyco/blood) 0.0.22 and Clang 16 or later, but not Quake. Blood runs on macOS 15 or later on Apple silicon, and on Linux. It changes quickly before version 1.0, so another version may not build this.
 
-From this folder:
+From the root of the repository:
 
 ```bash
-blood build && blood test
+blood build bqcvm.main && blood test bqcvm
 ```
 
 [`examples/hello`](../../examples/hello/) is a small QuakeC program with its compiled `progs.dat`:
 
 ```text
-$ ./bqcvm run ../../examples/hello/progs.dat main
+$ ./bqcvm run examples/hello/progs.dat main
 6 * 7 = 42
 10! = 3628800
-vlen('  6.0   8.0   0.0') = 10
-returned 0.0 or '  0.0   0.0   0.0'
-$ ./bqcvm dis ../../examples/hello/progs.dat fact
+vlen('6.000000 8.000000 0.000000') = 10
+returned 0.0 or '0.000000 0.000000 0.000000'
+$ ./bqcvm dis examples/hello/progs.dat fact
 fact: hello.qc, 1 parameter, 2 local words
       1  LE         n, $42=1.0, $43
       2  IFNOT      $43, -> 4
@@ -83,7 +83,7 @@ while vm.resume()? is .Some(builtin) {
 ## What it covers
 
 - All opcodes of the original format (version 6).
-- Every builtin that [Ironwail](https://github.com/andrei-drexler/ironwail) offers to server code, its extensions included: these, and in [bqserver](../bqserver/README.md) the ones that need a level.
+- Every builtin that Quake offers to server code, and the commonest that later engines added, such as `strcat` and `sprintf`. They work as in [FTEQW](https://github.com/fte-team/fteqw), and [one table](builtins/table.blood) lists them all. The ones that need a level are in [bqserver](../bqserver/README.md).
 
 ## Speed
 

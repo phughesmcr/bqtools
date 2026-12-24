@@ -8,12 +8,51 @@ test "setsize sets the box, and links the entity" {
         sv.ask(.SetSize, [.Entity(THING), .Vector(low), .Vector(high)])?
         assert sv.vm.vector(THING, .Size)? == bqcvm.vec3(4.0, 4.0, 4.0)
         assert sv.vm.vector(THING, .Absmin)? == bqcvm.vec3(98.0, -2.0, -2.0)
-        // Items reach further sideways but not up.
+        // Items reach much further, but only sideways.
         sv.vm.add_flag(THING, bqcvm.FL_ITEM)?
         sv.ask(.SetSize, [.Entity(THING), .Vector(low), .Vector(high)])?
-        assert sv.vm.vector(THING, .Absmax)? == bqcvm.vec3(118.0, 18.0, 3.0)
-        let backwards = try sv.ask(.SetSize, [.Entity(THING), .Vector(high), .Vector(low)])
-        assert backwards.err() == .Some(.Program("backwards mins/maxs"))
+        assert sv.vm.vector(THING, .Absmax)? == bqcvm.vec3(118.0, 18.0, 4.0)
+        // Inside out will do.
+        sv.ask(.SetSize, [.Entity(THING), .Vector(high), .Vector(low)])?
+        assert sv.vm.vector(THING, .Size)? == bqcvm.vec3(-4.0, -4.0, -4.0)
+    }
+}
+
+test "the world and what is gone keep their size, model and place" {
+    provide { std.sys.Stdio.Capture, bqcvm.Console.Stdout } {
+        let sv = room_with("")?
+        let size = sv.vm.size(bqcvm.WORLD)?
+        sv.remove(THING)?
+        for e in [bqcvm.WORLD, THING] {
+            sv.ask(.SetSize, [.Entity(e), .Vector(bqcvm.ZERO), .Vector(bqcvm.ZERO)])?
+            sv.ask(.SetModel, [.Entity(e), .Text("*1")])?
+        }
+        sv.ask(.SetOrigin, [.Entity(bqcvm.WORLD), .Vector(bqcvm.vec3(1.0, 2.0, 3.0))])?
+        assert sv.vm.size(bqcvm.WORLD)? == size && sv.vm.size(THING)? == MAN
+        assert sv.vm.float(bqcvm.WORLD, .Modelindex)? == 1.0
+        assert sv.vm.vector(bqcvm.WORLD, .Origin)? == bqcvm.ZERO
+        assert std.sys.Stdio.Capture.stdout_text()? == """
+            setsize on readonly entity 0
+            setmodel edict 0 is read-only
+            setsize edict 2 was free
+            setmodel edict 2 was free
+            setorigin on entity 0
+
+            """
+    }
+}
+
+test "the world, players and what is gone already can't be removed" {
+    provide { std.sys.Stdio.Capture, bqcvm.Console.Stdout } {
+        let sv = room_with_player(bqcvm.vec3(0.0, 0.0, 24.03125))?
+        let gone = sv.vm.spawn()?
+        sv.ask(.Remove, [.Entity(gone)])?
+        sv.vm.time += 1.0
+        for e in [bqcvm.WORLD, PLAYER, gone] { sv.ask(.Remove, [.Entity(e)])? }
+        assert sv.vm.entities.is_in_use(bqcvm.WORLD) && sv.vm.entities.is_in_use(PLAYER)
+        assert std.sys.Stdio.Capture.stdout_text()? == "cannot free player entities\n"
+        // Its place has rested for a second, and the second `remove` didn't start that again.
+        assert sv.vm.spawn()? == gone
     }
 }
 
@@ -24,8 +63,41 @@ test "setmodel takes the box from the model" {
         assert sv.vm.float(THING, .Modelindex)? == 2.0
         // One unit more than the cube on each side.
         assert sv.vm.vector(THING, .Maxs)? == bqcvm.vec3(8.0, 8.0, 8.0)
-        let missing = try sv.ask(.SetModel, [.Entity(THING), .Text("progs/ogre.mdl")])
-        assert missing.err() == .Some(.NotPrecached("progs/ogre.mdl"))
+        // The level has no such part, so the size stays.
+        sv.ask(.SetModel, [.Entity(THING), .Text("*9")])?
+        assert sv.vm.vector(THING, .Maxs)? == bqcvm.vec3(8.0, 8.0, 8.0)
+        // No model at all is as big as a model file.
+        sv.ask(.SetModel, [.Entity(THING), .Text("")])?
+        assert sv.vm.float(THING, .Modelindex)? == 0.0
+        assert sv.vm.size(THING)? == MODEL_BOUNDS
+    }
+}
+
+test "a model or sound can come late" {
+    provide { std.sys.Stdio.Capture, bqcvm.Console.Stdout } {
+        let sv = room_with("")?
+        sv.ask(.PrecacheModel, [.Text("progs/ogre.mdl")])?
+        sv.ask(.PrecacheSound, [.Text("ogre/sight.wav")])?
+        sv.ask(.SetModel, [.Entity(THING), .Text("progs/ogre.mdl")])?
+        assert sv.vm.size(THING)? == MODEL_BOUNDS
+        assert std.sys.Stdio.Capture.stdout_text()? == ""
+        // It can even come too late.
+        for _ in 0..2 {
+            sv.ask(.SetModel, [.Entity(THING), .Text("progs/dog.mdl")])?
+            assert sv.vm.text(sv.vm.word(THING, .Model)?)?.eq("progs/dog.mdl")
+        }
+        assert std.sys.Stdio.Capture.stdout_text()? == "WARNING: SV_ModelIndex: model progs/dog.mdl not precached\n"
+    }
+}
+
+test "names to precache can be empty, but not start with a space or go on for ever" {
+    provide { bqcvm.Console.Null } {
+        let sv = room_with("")?
+        for builtin in [bqcvm.Builtin.PrecacheModel, .PrecacheSound] { sv.ask(builtin, [.Text("")])? }
+        assert (try sv.ask(.PrecacheSound, [.Text(" a.wav")])).err() == .Some(.Refused("PF_precache_sound: Bad string"))
+        let long = "0123456789".repeat(13)
+        assert (try sv.ask(.PrecacheModel, [.Text(long.clone())])).err() == .Some(.Refused("Precache name too long"))
+        sv.ask(.PrecacheSound, [.Text(long)])?
     }
 }
 
@@ -39,13 +111,13 @@ test "a box of ammunition is a level of its own" {
         sv.vm.is_loading = true
         sv.ask(.PrecacheModel, [.Text("maps/b_box.bsp")])?
 
-        let e = sv.vm.entities.spawn(sv.vm.time)?
+        let e = sv.vm.spawn()?
         sv.vm.set_float(e, .Movetype, bqcvm.MOVE_PUSH)?
         sv.vm.set_float(e, .Solid, bqcvm.SOLID_BRUSH)?
         sv.vm.set_vector(e, .Origin, bqcvm.vec3(0.0, 0.0, 50.0))?
         sv.ask(.SetModel, [.Entity(e), .Text("maps/b_box.bsp")])?
         assert sv.vm.vector(e, .Maxs)? == bqcvm.vec3(8.0, 8.0, 8.0)
-        let shooter = sv.vm.entities.spawn(sv.vm.time)?
+        let shooter = sv.vm.spawn()?
         let t = sv.trace(bqcvm.vec3(0.0, 0.0, 90.0), bqcvm.vec3(0.0, 0.0, 10.0), bqcvm.POINT, .Everything, shooter)?
         assert t.hit == .Some(e)
         assert t.end.z == 57.03125

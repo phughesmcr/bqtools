@@ -1,115 +1,129 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// Follows world.c in Quake and Ironwail. Copyright id Software and others: see COPYRIGHT.
+// Follows world.c in Quake, Ironwail and FTEQW. Copyright id Software and others: see COPYRIGHT.
 
 /// Where the entities are, roughly.
 ///
-/// Testing each trace against every entity would be slow. So the level is cut in half four times over,
-/// and an entity goes on the list of the smallest part that it fits in. A trace only looks at the parts
-/// that it passes through.
+/// Testing each trace against every entity would be slow. So a grid lies over the level, seen from
+/// above, and each of its squares lists the entities that reach into it. A trace only looks at the
+/// squares that it passes over.
+///
+/// When things happen in the same place, the order of these lists decides which comes first. So this
+/// keeps FTEQW's order: first the entities on no square, then square by square, the oldest first.
 namespace bqserver
 
-priv const DEPTH: u64 = 4
+/// How many squares the grid has each way.
+priv const SIDE: u64 = 128
+/// The least width of a square.
+priv const MIN_WIDTH: f32 = 128.0
+/// How many squares an entity may cover. Bigger ones go on a list that every trace looks at.
+priv const MAX_SQUARES: u64 = 16
 
-/// How a part is cut in two.
+/// A block of squares, without those at `end_x` and `end_y`.
 @derive(Copy)
-priv struct Split {
-    axis: u64
-    at: f32
-    above: u64
-    below: u64
+priv struct Block {
+    x: u64
+    y: u64
+    end_x: u64
+    end_y: u64
 }
 
-/// The lists that a part of the level has. Other entities are on none.
+/// Which lists hold an entity.
 @derive(Copy)
-pub enum Listed { Solid, Trigger }
+priv enum Place { Big, Squares(Block) }
 
-/// The entities that fit in a part of the level, but in neither half of it.
-priv struct Area {
-    split: Option<Split> = .None
-    solids: Vec<bqcvm.Entity>
-    triggers: Vec<bqcvm.Entity>
-}
-
-/// Which list holds an entity.
-@derive(Copy)
-priv struct Link {
-    area: u64
-    listed: Listed
-}
-
-/// The parts of the level, and what is in each.
+/// The grid, and what is on each of its squares.
 pub struct Areas {
-    priv parts: Vec<Area>
+    /// The corner of the grid, on the x and y axes.
+    priv corner: [f32; 2]
+    /// The width of a square along each.
+    priv width: [f32; 2]
+    priv squares: Vec<Vec<bqcvm.Entity>>
+    priv big: Vec<bqcvm.Entity>
     /// Where each entity is listed, by its number.
-    priv links: Vec<Option<Link>>
+    priv places: Vec<Option<Place>>
 }
 
-/// Divides `world`, with nothing in it yet.
+/// Lays a grid over `world`, with nothing on it yet.
 pub fn Areas.new(world: bqcvm.Bounds) -> Areas {
-    let areas = Areas { parts: [], links: [] }
-    let _ = areas.divide(world, 0)
-    areas
-}
-
-/// Adds a part and the parts of its halves, and returns its number.
-priv fn Areas.divide(mut a: Areas, b: bqcvm.Bounds, depth: u64) -> u64 {
-    let n = a.parts.len()
-    a.parts.push(Area { solids: [], triggers: [] })
-    if depth == DEPTH { return n }
-    let axis: u64 = if b.high.x - b.low.x > b.high.y - b.low.y { 0 } else { 1 }
-    let at = 0.5 * (b.high.axis(axis) + b.low.axis(axis))
-    let above = a.divide(bqcvm.Bounds { low: b.low.with_axis(axis, at), ..b }, depth + 1)
-    let below = a.divide(bqcvm.Bounds { high: b.high.with_axis(axis, at), ..b }, depth + 1)
-    a.parts[n].split = .Some(Split { axis, at, above, below })
-    n
-}
-
-/// Puts `e` on the list of the smallest part that holds all of `b`.
-pub fn Areas.insert(mut a: Areas, e: bqcvm.Entity, b: bqcvm.Bounds, listed: Listed) {
-    a.remove(e)
-    let n: u64 = 0
-    while a.parts[n].split is .Some(split) {
-        if b.low.axis(split.axis) > split.at {
-            n = split.above
-        } else if b.high.axis(split.axis) < split.at {
-            n = split.below
-        } else {
-            break
+    let corner: [f32; 2] = [0.0, 0.0]
+    let width: [f32; 2] = [0.0, 0.0]
+    for axis in 0..2 {
+        corner[axis] = world.low.axis(axis)
+        width[axis] = (world.high.axis(axis) - corner[axis]) / SIDE.to_f32()
+        if width[axis] < MIN_WIDTH {
+            corner[axis] -= (MIN_WIDTH - width[axis]) / 2.0 * SIDE.to_f32()
+            width[axis] = MIN_WIDTH
         }
     }
-    match listed {
-        .Solid => a.parts[n].solids.push(e)
-        .Trigger => a.parts[n].triggers.push(e)
-    }
-    while a.links.len() <= e.slot() {
-        a.links.push(.None)
-    }
-    a.links[e.slot()] = .Some(Link { area: n, listed })
+    Areas { corner, width, squares: Vec.from_fn(SIDE * SIDE) { _ => [] }, big: [], places: [] }
 }
 
-/// Takes `e` off its list, if it is on one.
+/// The row or column of the grid where `x` is. The outer ones go on for ever.
+priv fn Areas.square(a: Areas, axis: u64, x: f32) -> u64 {
+    std.num.clamp(((x - a.corner[axis]) / a.width[axis]).floor().to_i32(), 0, SIDE.to_i32() - 1).to_u64()
+}
+
+/// The squares that `b` reaches into.
+priv fn Areas.block(a: Areas, b: bqcvm.Bounds) -> Block {
+    let x = a.square(0, b.low.x)
+    let y = a.square(1, b.low.y)
+    // A box that is inside out still covers a square.
+    Block {
+        x, y,
+        end_x: std.num.max(x, a.square(0, b.high.x)) + 1,
+        end_y: std.num.max(y, a.square(1, b.high.y)) + 1,
+    }
+}
+
+/// Lists `e`, which reaches over `b`.
+pub fn Areas.insert(mut a: Areas, e: bqcvm.Entity, b: bqcvm.Bounds) {
+    a.remove(e)
+    let block = a.block(b)
+    let is_big = (block.end_x - block.x) * (block.end_y - block.y) > MAX_SQUARES || block.end_x == SIDE || block.end_y == SIDE
+    if is_big {
+        a.big.push(e)
+    } else {
+        for x in block.x..block.end_x {
+            for y in block.y..block.end_y {
+                a.squares[x * SIDE + y].push(e)
+            }
+        }
+    }
+    while a.places.len() <= e.slot() {
+        a.places.push(.None)
+    }
+    a.places[e.slot()] = .Some(if is_big { .Big } else { .Squares(block) })
+}
+
+/// Takes `e` off its lists, if it is on any.
 pub fn Areas.remove(mut a: Areas, e: bqcvm.Entity) {
-    let .Some(.Some(link)) = a.links.get_cloned(e.slot()) else { return }
-    a.links[e.slot()] = .None
-    match link.listed {
-        .Solid => a.parts[link.area].solids.retain { x => x != e }
-        .Trigger => a.parts[link.area].triggers.retain { x => x != e }
+    let .Some(.Some(place)) = a.places.get_cloned(e.slot()) else { return }
+    a.places[e.slot()] = .None
+    match place {
+        .Big => a.big.retain { x => x != e }
+        .Squares(block) => {
+            for x in block.x..block.end_x {
+                for y in block.y..block.end_y {
+                    a.squares[x * SIDE + y].retain { other => other != e }
+                }
+            }
+        }
     }
 }
 
-/// The entities of one kind that may be near `b`.
-pub fn Areas.near(a: Areas, b: bqcvm.Bounds, listed: Listed) -> Vec<bqcvm.Entity> {
-    let found: Vec<bqcvm.Entity> = []
-    a.collect(0, b, listed, mut found)
+/// The entities that may be near `b`, each of them once.
+pub fn Areas.near(a: Areas, b: bqcvm.Bounds) -> Vec<bqcvm.Entity> {
+    let found = a.big.clone()
+    let wanted = a.block(b)
+    for x in wanted.x..wanted.end_x {
+        for y in wanted.y..wanted.end_y {
+            for e in a.squares[x * SIDE + y] {
+                // An entity on several of these squares counts on the first of them.
+                if a.places[e.slot()] is .Some(.Squares(block)) && x == std.num.max(block.x, wanted.x) && y == std.num.max(block.y, wanted.y) {
+                    found.push(e)
+                }
+            }
+        }
+    }
     found
-}
-
-priv fn Areas.collect(a: Areas, n: u64, b: bqcvm.Bounds, listed: Listed, mut found: Vec<bqcvm.Entity>) {
-    match listed {
-        .Solid => found.append_copy(a.parts[n].solids)
-        .Trigger => found.append_copy(a.parts[n].triggers)
-    }
-    let .Some(split) = a.parts[n].split else { return }
-    if b.high.axis(split.axis) > split.at { a.collect(split.above, b, listed, mut found) }
-    if b.low.axis(split.axis) < split.at { a.collect(split.below, b, listed, mut found) }
 }

@@ -1,0 +1,123 @@
+namespace bqserver
+
+/// The test game with `meddler`, a kind of world that sets a console variable, and `spawnfunc_lamp`.
+priv fn game_that_sets(name: str, value: str) -> progs.Assembler {
+    let a = game_program(false)
+    let cvar_set = a.builtin("cvar_set", 72)
+    let name_text = a.string(name)
+    let value_text = a.string(value)
+    let _ = a.function("meddler", progs.Locals {})
+    a.emit(.StoreS, [name_text, progs.parm(0)])
+    a.emit(.StoreS, [value_text, progs.parm(1)])
+    a.emit(.Call2, [cvar_set])
+    a.emit(.Done, [])
+    let _ = a.function("spawnfunc_lamp", progs.Locals {})
+    a.emit(.Done, [])
+    a
+}
+
+test "the skill at the start says which entities appear, whatever the world makes of it" {
+    provide { bqcvm.Console.Null } {
+        // Flags 256, 512 and 1024 leave an entity out of easy, normal and hard.
+        let things = "{ \"classname\" \"ticker\" \"spawnflags\" \"256\" } { \"classname\" \"ticker\" \"spawnflags\" \"1024\" }"
+        for skill in ["-1", "0", "2", "99", "nonsense"] {
+            let sv = server_with(game_that_sets("skill", skill))?
+            let loaded = sv.start_level("test", room("{ \"classname\" \"meddler\" } $things")?)?
+            assert loaded.spawned == 3 && loaded.skipped == 0
+            assert sv.cvars.get("skill") == bqcvm.atof(skill)
+        }
+    }
+}
+
+test "every skill has its entities, and so has deathmatch" {
+    provide { bqcvm.Console.Null } {
+        for (command, flag) in [("skill -3", 256u64), ("skill 0.4", 256), ("skill 1", 512), ("skill 1.5", 512), ("skill 2", 1024), ("skill 3", 1024), ("deathmatch 1", 2048)] {
+            let sv = server_with(game_program(false))?
+            sv.command(std.bytes.of_str("set $command"))?
+            for other in [256u64, 512, 1024, 2048] {
+                let loaded = sv.start_level("test", room("$WORLDSPAWN { \"classname\" \"ticker\" \"spawnflags\" \"$other\" }")?)?
+                assert loaded.skipped == if other == flag { 1 } else { 0 }
+            }
+        }
+    }
+}
+test "a spawn function can have a prefix, which comes first" {
+    provide { bqcvm.Console.Null } {
+        let sv = server_with(game_that_sets("lit", "1"))?
+        let loaded = sv.start_level("test", room("$WORLDSPAWN { \"classname\" \"lamp\" } { \"classname\" \"candle\" }")?)?
+        assert loaded.spawned == 2
+        assert loaded.unknown == ["candle"]
+
+        // Only the one with the prefix leaves the variable alone.
+        let a = game_that_sets("lit", "1")
+        let _ = a.function("spawnfunc_meddler", progs.Locals {})
+        a.emit(.Done, [])
+        let both = server_with(a)?
+        let _ = both.start_level("test", room("{ \"classname\" \"meddler\" }")?)?
+        assert !both.cvars.contains("lit")
+    }
+}
+
+/// The test game with functions that each add a digit to `calls`.
+priv fn game_that_counts(functions: [(str, f32)]) -> progs.Assembler {
+    let a = game_program(false)
+    let calls = a.global("calls", .Float)
+    let ten = a.float(10.0)
+    for (name, digit) in functions {
+        let digit_at = a.float(digit)
+        let _ = a.function(name, progs.Locals {})
+        a.emit(.MulF, [calls, ten, calls])
+        a.emit(.AddF, [calls, digit_at, calls])
+        a.emit(.Done, [])
+    }
+    a
+}
+
+/// The digits so far.
+priv fn Server.calls(sv: Server) -> f32 {
+    let .Some(def) = sv.vm.program().find_global("calls") else { return -1.0 }
+    sv.vm.globals.float(def.at)
+}
+
+test "a program can watch its entities being made" {
+    provide { bqcvm.Console.Null } {
+        let functions = [("SV_OnEntityPreSpawnFunction", 1.0f32), ("SV_OnEntityNoSpawnFunction", 2.0), ("SV_OnEntityPostSpawnFunction", 3.0)]
+        let sv = server_with(game_that_counts(functions))?
+        let loaded = sv.start_level("test", room("$WORLDSPAWN { \"classname\" \"mystery\" }")?)?
+        assert sv.calls() == 13123.0
+        assert loaded.spawned == 2 && loaded.unknown.is_empty()
+    }
+}
+
+test "CheckSpawn decides about every entity, the unwanted too" {
+    provide { bqcvm.Console.Null } {
+        let sv = server_with(game_that_counts([("CheckSpawn", 4.0f32)]))?
+        let loaded = sv.start_level("test", room("$WORLDSPAWN { \"classname\" \"mystery\" } { \"classname\" \"ticker\" \"spawnflags\" \"512\" }")?)?
+        assert sv.calls() == 444.0
+        assert loaded.skipped == 0 && loaded.unknown.is_empty()
+        assert sv.vm.globals.word(progs.PARMS) == sv.function("ticker")
+    }
+}
+
+test "scenery needs no function" {
+    provide { bqcvm.Console.Null } {
+        let a = game_program(false)
+        for name in ["colormap", "skin"] { a.field(name, .Float) }
+        let sv = server_with(a)?
+        let loaded = sv.start_level("test", room("$WORLDSPAWN { \"classname\" \"func_group\" \"model\" \"*1\" } { \"classname\" \"misc_model\" \"model\" \"progs/lamp.mdl\" \"angle\" \"-1\" }")?)?
+        assert loaded.spawned == 3
+        assert sv.vm.solid(THING)? == .Brush && sv.vm.size(THING)? == sv.models[2].bounds
+        // The lamp is no entity any more.
+        assert !sv.vm.entities.is_in_use(bqcvm.Entity.at(3))
+        assert sv.take_events()[0] is .Static { model, angles, .. } && model == "progs/lamp.mdl" && angles.y >= 0.0
+    }
+}
+
+test "each class that nothing makes is news once" {
+    provide { std.sys.Stdio.Capture, bqcvm.Console.Stdout } {
+        let sv = server_with(game_program(false))?
+        let loaded = sv.start_level("test", room("$WORLDSPAWN { \"classname\" \"mystery\" } { \"classname\" \"mystery\" } { \"spawnflags\" \"1\" }")?)?
+        assert loaded.unknown == ["mystery", "mystery", ""]
+        assert std.sys.Stdio.Capture.stdout_text()? == "Couldn't find spawn function for mystery\nNo classname\n"
+    }
+}

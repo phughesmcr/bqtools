@@ -80,7 +80,7 @@ Together they make engine code read like the game: `vm.set_vector(e, .Velocity, 
 
 ## 6. Things that move
 
-[bqserver/physics/turn.blood](../bqserver/physics/turn.blood), then whichever you like: [fly](../bqserver/physics/fly.blood), [slide](../bqserver/physics/slide.blood), [push](../bqserver/physics/push.blood), [monsters](../bqserver/physics/monsters.blood), [chase](../bqserver/physics/chase.blood), [players](../bqserver/physics/players.blood)
+[bqserver/physics/turn.blood](../bqserver/physics/turn.blood), then whichever you like: [fly](../bqserver/physics/fly.blood), [slide](../bqserver/physics/slide.blood), [push](../bqserver/physics/push.blood), [swing](../bqserver/physics/swing.blood), [monsters](../bqserver/physics/monsters.blood), [chase](../bqserver/physics/chase.blood), [players](../bqserver/physics/players.blood)
 
 - **`match` as a table of contents.** `move_entity` is one line for each kind of movement. The compiler knows if you forget one.
 - **One idea to a file.** Each opens with what it is about in plain words.
@@ -126,6 +126,6 @@ Good ones to start with:
 ## Change something
 
 1. In `machine/loop.blood`, swap the `a` and `b` of `.SubF` and run `blood test -k "expressions come"`. The test finds a big expression that goes wrong, and shows you a small one.
-2. In `../bqserver/game/cvars.blood`, set `sv_gravity` to 100 and run `blood test`. Which test notices?
+2. In `../bqserver/game/cvars.blood`, set `sv_gravity` to 100 and run `blood test`. Which tests notice?
 3. Add a command to `../bqserver/game/player_commands.blood` that heals the player, and a test beside the others in `../bqserver/game/commands_tests.blood`.
 4. Add a variant to `Event`. The compiler stops at `Event.text_len`, `Event.describe` and `Server.print_texts`, whose `match`es name every one. Give the one in `../bqserver/cli/play.blood` a `_` at its end, and it stops at two. What would you no longer hear about?

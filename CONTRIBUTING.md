@@ -23,8 +23,8 @@ GitHub also runs the programs in `examples/` and checks what they print.
 
 - **Add a test** beside the code, in its `_tests.blood` file. No test needs game files: tests write their own small programs and levels, or use the ones in `examples/`.
 - **Don't add game data**, or anything made from it.
-- **Match the engines.** Where the code does something odd, a comment says whether the engines do it too. When in doubt, Ironwail is right.
-- **Name what you follow.** If a new file follows one of Quake's or Ironwail's, start it with the two lines that the others have.
+- **Match the engines.** Where the code does something odd, a comment says whether the engines do it too. When in doubt, [FTEQW](https://github.com/fte-team/fteqw/tree/f09ac7cccd2d713ddf881d3f1324703082c2cfe4) is right: that commit, playing Quake in single player with its default settings.
+- **Name what you follow.** If a new file follows a file in Quake or in another engine, start it with the two lines that the others have.
 
 ## Checking behaviour on real levels
 

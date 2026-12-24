@@ -23,9 +23,9 @@ test "recursion keeps each call's locals" {
 test "calls nest up to the limit" {
     provide { Console.Null } {
         let vm = vm_with(progs.factorial_program())?
-        vm.globals.set_float(progs.parm(0), 1023.0)
-        assert vm.fault_in("fact") is .None
         vm.globals.set_float(progs.parm(0), 1024.0)
+        assert vm.fault_in("fact") is .None
+        vm.globals.set_float(progs.parm(0), 1025.0)
         assert vm.fault_in("fact") == .Some(.TooManyCalls)
         // A fault leaves the VM ready for the next call.
         vm.globals.set_float(progs.parm(0), 3.0)
@@ -107,11 +107,13 @@ test "vector operands that overlap see earlier writes" {
     }
 }
 
-test "scaling a vector by its own component rereads the component" {
+test "scaling a vector by its own component reads the component once" {
     provide { Console.Null } {
-        // fteqcc compiles `v = v * v_x` like this. The new x scales the other two.
-        let vm = run_one(.MulVF, [FIRST, FIRST, FIRST], [2.0, 3.0, 4.0])?
-        assert vm.globals.vector(FIRST) == vec3(4.0, 12.0, 16.0)
+        // fteqcc compiles `v = v * v_x` like this. In Quake, the new x scaled the other two.
+        for op in [progs.Opcode.MulVF, progs.Opcode.MulFV] {
+            let vm = run_one(op, [FIRST, FIRST, FIRST], [2.0, 3.0, 4.0])?
+            assert vm.globals.vector(FIRST) == vec3(4.0, 6.0, 8.0)
+        }
     }
 }
 
@@ -151,10 +153,9 @@ test "float division follows IEEE" {
 
 test "programs that go wrong fault" {
     provide { Console.Null } {
-        // The bits of 1.0 are far beyond any entity or string.
+        // The bits of 1.0 are far beyond any string.
         let bits = (1.0f32).to_bits().to_i32()
         assert fault_of(.Call0, [0], [])? == .Some(.NoFunction)
-        assert fault_of(.LoadF, [FIRST, FIRST, FIRST], [1.0])? == .Some(.BadEntity(bits))
         assert fault_of(.NotS, [FIRST, 0, progs.RETURN], [1.0])? == .Some(.BadString(bits))
 
         let vm = vm_with(progs.answer_program())?
@@ -164,9 +165,9 @@ test "programs that go wrong fault" {
 
 test "locals pile up to a limit" {
     provide { Console.Null } {
-        // Each call sets more than half of what there's room for aside.
+        // Each call sets so much aside that there's no room for the 33rd.
         let a = progs.Assembler.new()
-        let main = a.function("main", progs.Locals { first: progs.RESERVED, words: progs.MAX_SAVED_WORDS / 2 + 1 })
+        let main = a.function("main", progs.Locals { first: progs.RESERVED, words: progs.MAX_SAVED_WORDS / 32 })
         a.emit(.Call0, [main])
         a.emit(.Done, [])
         let vm = vm_with(a)?
@@ -275,17 +276,25 @@ priv fn instruction_program(op: progs.Opcode, x: u32, y: u32, entity_width: u64)
     vm_with(a)?
 }
 
-test "fields load, if the entity and the field are there" {
-    provide { Console.Null } {
+test "fields load, and those that aren't there are zero, with a warning" {
+    provide { std.sys.Stdio.Capture, Console.Stdout } {
         let vm = entity_program(.LoadF, 0, 3)?
         vm.entities.fields.words[3] = 9
-        assert vm.fault_in("main") is .None
+        vm.call(vm.function("main"))?
         assert vm.globals.words[FIRST + 2] == 9
+        assert std.sys.Stdio.Capture.stdout_text()? == ""
 
-        let too_wide = entity_program(.LoadV, 0, 2)?
-        assert too_wide.fault_in("main") == .Some(.BadField(2))
-        let nobody = entity_program(.LoadF, 7, 0)?
-        assert nobody.fault_in("main") == .Some(.BadEntity(7))
+        for (op, entity, field) in [(progs.Opcode.LoadV, 0u32, 2u32), (.LoadF, 7, 0)] {
+            let vm = entity_program(op, entity, field)?
+            vm.globals.words[FIRST + 2] = 9
+            vm.call(vm.function("main"))?
+            assert vm.globals.words[FIRST + 2] == 0
+        }
+        assert std.sys.Stdio.Capture.stdout_text()? == """
+            Warning: no field at offset 2 in main
+            Warning: no entity 7 in main
+
+            """
     }
 }
 
@@ -312,12 +321,58 @@ test "a program without fields has nowhere to point" {
     }
 }
 
+/// A program that stores 1 in field 1 of an entity.
+priv fn store_program(entity: u32, op: progs.Opcode) -> Vm fails { progs.Error } {
+    let a = progs.Assembler.new()
+    a.file.entity_width = 4
+    let e = a.word(entity)
+    let field = a.word(1)
+    let pointer = a.word(0)
+    let one = a.float(1.0)
+    let _ = a.float(1.0)
+    let _ = a.float(1.0)
+    let _ = a.function("main", progs.Locals {})
+    a.emit(.Address, [e, field, pointer])
+    a.emit(op, [one, pointer])
+    a.emit(.Done, [])
+    vm_with(a)?
+}
+
 test "the world's fields are fixed once the level runs" {
-    provide { Console.Null } {
-        let vm = entity_program(.Address, 0, 1)?
-        assert vm.fault_in("main") is .None
-        vm.is_loading = false
-        assert vm.fault_in("main") == .Some(.WorldWrite)
+    provide { std.sys.Stdio.Capture, Console.Stdout } {
+        for op in [progs.Opcode.StorePF, progs.Opcode.StorePV] {
+            let vm = store_program(0, op)?
+            vm.call(vm.function("main"))?
+            assert vm.entities.fields.float(1) == 1.0
+            vm.entities.zero(WORLD)
+            vm.is_loading = false
+            // The program goes on, but the store is lost.
+            vm.call(vm.function("main"))?
+            assert vm.entities.fields.float(1) == 0.0
+        }
+        assert std.sys.Stdio.Capture.stdout_text()? == "Warning: assignment to world entity in main\nWarning: assignment to world entity in main\n"
+    }
+}
+
+test "what's stored in an entity that isn't there is lost" {
+    provide { std.sys.Stdio.Capture, Console.Stdout } {
+        let vm = store_program(7, .StorePF)?
+        vm.call(vm.function("main"))?
+        assert !vm.entities.fields.is_set(0, 4)
+        assert std.sys.Stdio.Capture.stdout_text()? == "Warning: no entity 7 in main\n"
+    }
+}
+
+test "a warning makes the function's name safe to show" {
+    provide { std.sys.Stdio.Capture, Console.Stdout } {
+        let a = progs.Assembler.new()
+        let nobody = a.word(7)
+        let _ = a.function("\u{1b}[2J", progs.Locals {})
+        a.emit(.LoadF, [nobody, nobody, nobody])
+        a.emit(.Done, [])
+        let vm = vm_with(a)?
+        vm.call(vm.function("\u{1b}[2J"))?
+        assert std.sys.Stdio.Capture.stdout_text()? == "Warning: no entity 7 in \\x1b[2J\n"
     }
 }
 

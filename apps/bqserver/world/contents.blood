@@ -1,0 +1,140 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Follows world.c, q1bsp.c and pr_cmds.c in Quake, Ironwail and FTEQW. Copyright id Software and others: see COPYRIGHT.
+
+/// What fills each part of space, and what that stops.
+///
+/// A level's compiler gives every piece a number: open, solid, or one of the liquids. A program can
+/// also give one to a whole brush model, as a negative `skin`. That makes a pool or a ladder of it.
+namespace bqserver
+
+/// Nothing fills this part of space.
+pub const EMPTY: i32 = -1
+/// A wall, a floor or the inside of a thing.
+pub const SOLID: i32 = -2
+/// Water. Lower numbers are slime, lava, sky and rarer things.
+pub const WATER: i32 = -3
+priv const SLIME: i32 = -4
+priv const LAVA: i32 = -5
+priv const SKY: i32 = -6
+/// Compilers use this for a moving model's axis, and leave it out of the file.
+priv const ORIGIN: i32 = -7
+/// Closed to players and open to everything else.
+priv const CLIP: i32 = -8
+/// The currents that push players. They count as water otherwise.
+priv const FIRST_CURRENT: i32 = -9
+priv const LAST_CURRENT: i32 = -14
+/// Solid, but clear.
+priv const WINDOW: i32 = -15
+priv const LADDER: i32 = -16
+
+/// Only `skin` has these: closed to monsters, closed to players, and closed to shots alone.
+priv const MONSTER_CLIP: i32 = -17
+priv const PLAYER_CLIP: i32 = -18
+priv const CORPSE: i32 = -19
+
+/// `solid` for a dead body that only shots hit. It came after id's engine.
+priv const SOLID_CORPSE: f32 = 5.0
+
+/// What a trace can't pass through.
+@derive(Copy, Eq)
+pub enum Stops {
+    Walls
+    /// Walls, and the space that mappers closed to players alone.
+    WallsAndClip
+    /// Everything but empty space, for a model whose `skin` says what it's made of.
+    AllButEmpty
+}
+
+/// Whether a trace stops at space with these contents.
+pub fn Stops.has(stops: Stops, contents: i32) -> bool {
+    match contents {
+        EMPTY => false
+        _ if stops == .AllButEmpty => true
+        CLIP => stops == .WallsAndClip
+        SOLID | ORIGIN | WINDOW => true
+        // The engine's table of contents ends here, and it reads whatever comes after. A wall is safer.
+        _ => contents < LADDER
+    }
+}
+
+/// Whether something can swim in space with these contents. Sky counts, as in id's engine.
+pub fn is_liquid(contents: i32) -> bool { contents <= WATER && contents >= SKY || contents <= FIRST_CURRENT && contents >= LAST_CURRENT }
+
+/// What moves, as far as that decides what stops it.
+@derive(Copy, Eq)
+pub enum MoverKind {
+    Player
+    Monster
+    /// A corpse, a trigger or a player's line of sight. Corpses don't stop them.
+    PastCorpses
+    /// A missile, say.
+    Other
+}
+
+/// The kind of `e` when it moves a box of `size`.
+pub fn Server.mover_kind(sv: Server, e: bqcvm.Entity, size: bqcvm.Bounds) -> MoverKind fails { bqcvm.Fault.Kind } {
+    match sv.vm.solid(e)? {
+        .SlideBox => if sv.vm.has_flag(e, bqcvm.FL_MONSTER)? {
+            .Monster
+        } else if size.high.x - size.low.x > 0.0 {
+            .Player
+        } else {
+            .PastCorpses
+        }
+        .Trigger => .PastCorpses
+        _ => if sv.vm.float(e, .Solid)? == SOLID_CORPSE { .PastCorpses } else { .Other }
+    }
+}
+
+/// Whether `contents`, given to a whole entity, stop the mover. Liquids don't. Here `CLIP` is closed to
+/// monsters too.
+pub fn MoverKind.stops_at(mover: MoverKind, contents: i32) -> bool {
+    match contents {
+        SOLID => true
+        CLIP => mover == .Player || mover == .Monster
+        MONSTER_CLIP => mover == .Monster
+        PLAYER_CLIP => mover == .Player
+        CORPSE => mover == .Other
+        _ => false
+    }
+}
+
+/// What the whole of `e` is made of, if it says so.
+pub fn Server.forced_contents(sv: Server, e: bqcvm.Entity) -> Option<i32> fails { bqcvm.Fault.Kind } {
+    if sv.vm.float(e, .Solid)? == SOLID_CORPSE { return .Some(CORPSE) }
+    if !sv.vm.has_field(.Skin) { return .None }
+    let skin = sv.vm.float(e, .Skin)?
+    if skin < 0.0 { .Some(skin.to_i32()) } else { .None }
+}
+
+/// What fills the world at `p`, for `pointcontents`. Doors and other entities don't count.
+pub fn Server.contents_at(sv: Server, p: bqcvm.Vec3) -> i32 fails { bqcvm.Fault.Kind } { simple_contents(sv.trees[0].points.contents(.Node(0), p)?) }
+
+/// The contents that id's programs know, and ladders.
+priv fn simple_contents(contents: i32) -> i32 {
+    match contents {
+        WATER | SLIME | LAVA | SKY | LADDER => contents
+        _ if contents <= FIRST_CURRENT && contents >= LAST_CURRENT => WATER
+        EMPTY | CLIP | WINDOW | MONSTER_CLIP | PLAYER_CLIP | CORPSE => EMPTY
+        _ => SOLID
+    }
+}
+
+/// The liquid at `p`, or `EMPTY`. A brush model counts as well as the world, since `skin` can make a
+/// pool of it. Where some overlap, the deadliest wins. Sky is a liquid too, as in id's engine.
+pub fn Server.liquid_at(sv: Server, p: bqcvm.Vec3) -> i32 fails { bqcvm.Fault.Kind } {
+    let found: Vec<i32> = [sv.contents_at(p)?]
+    let around = bqcvm.Bounds { low: p, high: p }
+    for e in sv.areas.near(around) {
+        let .Some((brush, _)) = sv.brush_shape(e)? else { continue }
+        if !around.touches(sv.vm.reach(e)?) { continue }
+        let at = p.sub(sv.vm.vector(e, .Origin)?)
+        if sv.turned_axes(e)? is .Some(axes) { at = turned(at, axes) }
+        let contents = sv.trees[brush.trees].points.contents(brush.heads[0], at)?
+        if contents != EMPTY { found.push(simple_contents(sv.forced_contents(e)? ?? contents)) }
+    }
+    for liquid in [LAVA, SLIME, WATER, SKY] {
+        if found.contains(liquid) { return liquid }
+    }
+    EMPTY
+}
