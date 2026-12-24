@@ -1,6 +1,6 @@
 # bqserver
 
-Runs id Software's levels without a screen: monsters, physics, doors, weapons and a player. The game itself is a library, [qcserver](../../pkg/qcserver/README.md), which says how it differs from FTEQW. This is the command around it, which finds the files, follows a script and prints what came of it.
+Runs id Software's levels without a screen: monsters, physics, doors, weapons and a player. The game itself is a library, [qcserver](../../pkg/qcserver/README.md), which says how it differs from FTEQW. Another, [engine](../../pkg/engine/README.md), finds its files and takes it from level to level. This is the command around them, which follows a script and prints what came of it.
 
 It's here as a test of the tools: a game that was compiled or translated should play the same as the original. It isn't a server to play on.
 
