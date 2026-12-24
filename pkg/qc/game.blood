@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// Follows pr_cmds.c and sv_phys.c in Quake and Ironwail. Copyright id Software and others: see COPYRIGHT.
+// Follows pr_cmds.c, pr_edict.c and sv_move.c in Quake and Ironwail. Copyright id Software and others: see COPYRIGHT.
 
 /// A game's world, which every function of the game takes. The game declares it, along with whatever
 /// it keeps on entities and globally:
@@ -18,11 +18,13 @@ pub struct Body {
     pub origin: Vec3 = Vec3 {}
     pub angles: Vec3 = Vec3 {}
     pub velocity: Vec3 = Vec3 {}
+    pub avelocity: Vec3 = Vec3 {}
     pub mins: Vec3 = Vec3 {}
     pub maxs: Vec3 = Vec3 {}
     pub size: Vec3 = Vec3 {}
     pub solid: Solid = .Not
     pub movetype: Movetype = .None
+    pub takedamage: Takedamage = .No
     pub flags: u32 = 0
     pub frame: f32 = 0.0
     pub ideal_yaw: f32 = 0.0
@@ -38,6 +40,15 @@ priv fn Body.is_within(body: Body, at: Vec3, radius: f32) -> bool {
     let middle = body.origin.add(body.mins.add(body.maxs).scale(0.5))
     body.solid != .Not && vlen(at.sub(middle)) <= radius
 }
+
+/// Whether something holds the entity up. What's falling can't walk.
+pub fn Body.is_supported(body: Body) -> bool { body.flags & (FL_ONGROUND | FL_FLY | FL_SWIM) != 0 }
+
+/// How far its feet are above a floor.
+pub fn Body.height_above(body: Body, floor: f32) -> f32 { body.origin.z + body.mins.z - floor }
+
+/// How far down `droptofloor` looks.
+priv const DROP: f32 = 256.0
 
 pub trait Game {
     fn engine(w: Self) -> view Engine
@@ -60,11 +71,17 @@ pub trait Game {
         Entity { i: w.edict_count() - 1 }
     }
 
+    /// Takes an entity out of the game. Whatever still points at it finds no more in it than Quake leaves.
     fn remove(mut w: Self, e: Entity) {
         w.with_body(e) { body =>
             body.is_free = true
+            body.model = ""
+            body.takedamage = .No
+            body.frame = 0.0
+            body.origin = Vec3 {}
+            body.angles = Vec3 {}
+            body.nextthink = -1.0
             body.solid = .Not
-            body.nextthink = 0.0
         }
     }
 
@@ -124,32 +141,47 @@ pub trait Game {
         w.with_body(e) { body => body.model = model.clone() }
     }
 
-    /// Puts `e` down on the floor below it, and says whether there was any. It's already there.
-    fn droptofloor(_w: Self, _e: Entity) -> bool { true }
+    /// Puts `e` down on the floor, and says whether there was any close below it.
+    fn droptofloor(mut w: Self, e: Entity) -> bool {
+        let height = w.body(e).height_above(w.engine().floor)
+        if height < 0.0 || height >= DROP { return false }
+        w.with_body(e) { body =>
+            body.origin.z -= height
+            body.flags |= FL_ONGROUND
+        }
+        true
+    }
 
     /// Whether there is floor under `e`. There always is.
     fn checkbottom(_w: Self, _e: Entity) -> bool { true }
 
-    /// Turns towards `ideal_yaw`, by `yaw_speed` at most.
+    /// Turns towards `ideal_yaw` the short way round, by `yaw_speed` at most.
     fn changeyaw(mut w: Self, e: Entity) {
         w.with_body(e) { body =>
-            let turn = body.ideal_yaw - body.angles.y
-            if turn > 180.0 { turn -= 360.0 }
-            if turn < -180.0 { turn += 360.0 }
-            body.angles.y += std.num.clamp(turn, -body.yaw_speed, body.yaw_speed)
+            let now = bqcvm.wrap_angle(body.angles.y)
+            let turn = body.ideal_yaw - now
+            if turn >= 180.0 { turn -= 360.0 } else if turn <= -180.0 { turn += 360.0 }
+            // At a negative speed it turns away, as in the engine.
+            if turn > 0.0 {
+                body.angles.y = bqcvm.wrap_angle(now + std.num.min(turn, body.yaw_speed))
+            } else if turn < 0.0 {
+                body.angles.y = bqcvm.wrap_angle(now + std.num.max(turn, -body.yaw_speed))
+            }
         }
     }
 
-    /// Takes a step, and says whether anything was in the way of it. Nothing is.
+    /// Takes a step, and says whether it could. Nothing is in the way, but what's falling can't.
     fn walkmove(mut w: Self, e: Entity, yaw: f32, dist: f32) -> bool {
-        let r = yaw * std.f32.PI / 180.0
-        let step = vec3(std.f32.cos(r) * dist, std.f32.sin(r) * dist, 0.0)
+        if !w.body(e).is_supported() { return false }
+        let (sin, cos) = bqcvm.yaw_sin_cos(yaw)
+        let step = vec3((cos * dist.to_f64()).to_f32(), (sin * dist.to_f64()).to_f32(), 0.0)
         w.with_body(e) { body => body.origin = body.origin.add(step) }
         true
     }
 
-    /// Heads for `goalentity`, and stops short of it.
+    /// Heads straight for `goalentity`, and stops short of it.
     fn movetogoal(mut w: Self, e: Entity, dist: f32) {
+        if !w.body(e).is_supported() { return }
         let away = w.body(w.body(e).goalentity).origin.sub(w.body(e).origin)
         w.with_body(e) { body => body.ideal_yaw = vectoyaw(away) }
         w.changeyaw(e)
@@ -169,58 +201,18 @@ pub trait Game {
         }
     }
 
-    /// Runs one frame for every entity.
+    /// Runs a frame of `dt` seconds, in which each entity moves, and thinks if it's time. What's spawned on
+    /// the way gets its turn too.
     fn frame(mut w: Self, dt: f32) {
-        let end = w.engine().time + dt
-        for i in 1..w.edict_count() {
-            if w.is_free(Entity { i }) { continue }
-            w.advance(Entity { i }, dt)
+        w.with_engine { engine => engine.frametime = dt }
+        loop (e: Entity = w.nextent(WORLD)) {
+            if e == WORLD { break }
+            take_turn(mut w, e, dt)
+            continue(w.nextent(e))
         }
-        w.with_engine { engine => engine.time = end }
-    }
-
-    /// Runs one frame for one entity: a pusher moves on its own clock, and whatever is due thinks.
-    fn advance(mut w: Self, e: Entity, dt: f32) {
-        let body = w.body(e)
-        let due = body.nextthink
-        if body.movetype == .Push {
-            let before = body.ltime
-            let step = if due > 0.0 && due < before + dt { std.num.max(due - before, 0.0) } else { dt }
-            w.with_body(e) { body =>
-                body.origin = body.origin.add(body.velocity.scale(step))
-                body.ltime = before + step
-            }
-            if due > before && due <= before + step { w.wake(e) }
-            return
+        w.with_engine { engine =>
+            if engine.force_retouch != 0.0 { engine.force_retouch -= 1.0 }
+            engine.time += dt
         }
-        let start = w.engine().time
-        if due > 0.0 && due <= start + dt {
-            w.with_engine { engine => engine.time = std.num.max(due, start) }
-            w.wake(e)
-            w.with_engine { engine => engine.time = start }
-        }
-        if w.body(e).movetype == .Step && w.body(e).velocity != vec3(0.0, 0.0, 0.0) { w.fall(e, dt) }
-    }
-
-    /// Has an entity think, now that it's due.
-    fn wake(mut w: Self, e: Entity) {
-        w.with_body(e) { body => body.nextthink = 0.0 }
-        w.think(e)
-    }
-
-    /// Flies a jumper under gravity until it lands.
-    fn fall(mut w: Self, e: Entity, dt: f32) {
-        let floor = w.engine().floor
-        w.with_body(e) { body =>
-            body.origin = body.origin.add(body.velocity.scale(dt))
-            body.velocity.z -= 800.0 * dt
-        }
-        if w.body(e).velocity.z >= 0.0 || w.body(e).origin.z > floor { return }
-        w.with_body(e) { body =>
-            body.origin.z = floor
-            body.velocity = Vec3 {}
-            body.flags |= FL_ONGROUND
-        }
-        w.touch(e, WORLD)
     }
 }

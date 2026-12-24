@@ -16,6 +16,7 @@ assert w.ents[dog.i].enemy == qc.WORLD      // nobody to bite
 |---|---|
 | [engine.blood](engine.blood) | `Engine`: its globals, its constants, and the builtins that need nothing of the game's |
 | [game.blood](game.blood) | `Game`, the trait that a game's world has, and the builtins that work on its entities |
+| [physics.blood](physics.blood) | How things move in a frame |
 | [body.blood](body.blood) | `HasBody`, which a game's entities derive |
 | [number.blood](number.blood) | Builtins that only work something out |
 | [vector.blood](vector.blood) | `Vec3`, QuakeC's `vector` |
@@ -24,7 +25,9 @@ assert w.ents[dog.i].enemy == qc.WORLD      // nobody to bite
 
 It does as much of the engine's part as the games here need:
 
-- The level is a flat floor. Nothing blocks movement or sight.
+- The level is a flat floor. Things fall to it, bounce on it and walk about on it as they do in Quake. [A test](../../apps/bqserver/testing/stand_in_tests.blood) lets random things go here and on a server, and compares them.
+- There's nothing else to bump into. Monsters walk straight to their goal, everyone sees everyone, and a rocket goes through whoever it's fired at. When two things should touch, a test calls `touch`.
+- Nobody plays, so a player only moves when a test moves it.
 - `random` gives the numbers that a test puts in `randoms`, over and over.
 - What a player would see and hear is written down in `events`, and what's printed in `console`.
 
@@ -32,7 +35,7 @@ To run a game on Quake's own levels, compile it and use [bqserver](../../apps/bq
 
 ## A game of your own
 
-[hello](../../examples/hello/hello.blood) has no entities and only takes the `Engine`. For a game that has them, copy [the slice's world.blood](../../examples/slice/world.blood), which implements `Game`, and put `@derive(qc.HasBody)` on what it keeps for each entity: that gives `qc` the fields that the engine works on, and names any that are missing. `qc2b` writes all of this itself. The package needs this one:
+[hello](../../examples/hello/hello.blood) has no entities and only takes the `Engine`. For a game that has them, copy [the slice's world.blood](../../examples/slice/world.blood), which implements `Game`, and put `@derive(qc.HasBody)` on what it keeps for each entity: that gives `qc` the fields that the engine works on, and tells you if one is missing. `qc2b` writes all of this itself. The package needs this one:
 
 ```blood
 deps: [Dep { name: "qc", caps: [.Stdio] }]

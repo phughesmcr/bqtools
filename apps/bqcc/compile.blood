@@ -60,8 +60,9 @@ priv struct Compiler {
     scope: quakec.Scope
     /// The first global of each constant's value.
     constants: Map<Constant, u64>
-    /// The frames that the file's `$frame` lines have named so far.
-    frames: Vec<str>
+    /// The number of each frame that the file's `$frame` lines have named so far, and of the next one.
+    frames: Map<str, u64>
+    next_frame: u64 = 0
     /// Where the file's name is in the text.
     file: u32 = 0
     field_words: u64 = 0
@@ -81,16 +82,15 @@ pub fn compile(files: [quakec.File]) -> Vec<u8> fails { Refused, TooBig } {
         defs: [],
         scope: quakec.Scope.new(),
         constants: Map.new(),
-        frames: [],
+        frames: Map.new(),
     }
     for file in files {
-        c.file = c.out.text.append(std.bytes.of_str(file.name))
+        c.file = c.out.text.append(file.name)
         c.frames.clear()
+        c.next_frame = 0
         for definition in file.definitions {
             match definition {
-                .Frames(names) => {
-                    c.frames.append_cloned(names)
-                }
+                .Frames(names) => c.name_frames(names)
                 .Declare(declaration) => c.declaration(declaration)
             }
         }
@@ -155,7 +155,8 @@ priv fn Compiler.literal(mut c: Compiler, literal: quakec.Literal) -> (Constant,
         .Text(text) => (.Text(text.clone()), [0])
         .Number(x) => (.Float(key(x)), [x.to_bits()])
         .Frame(name) => {
-            let x = c.frame(name)
+            // The parser has made sure that a line names it.
+            let x = (c.frames.get_cloned_str(name) ?? 0).to_f32()
             (.Float(key(x)), [x.to_bits()])
         }
     }
@@ -164,18 +165,19 @@ priv fn Compiler.literal(mut c: Compiler, literal: quakec.Literal) -> (Constant,
 /// The bits that a number is compared by, which are the same for both zeros.
 priv fn key(x: f32) -> u32 { if x == 0.0 { 0 } else { x.to_bits() } }
 
-priv fn Compiler.frame(c: Compiler, name: str) -> f32 {
-    for i in 0..c.frames.len() {
-        if c.frames[i] == name { return i.to_f32() }
+/// Numbers the frames of a `$frame` line. A name that comes again takes a number, and keeps its first.
+priv fn Compiler.name_frames(mut c: Compiler, names: [str]) {
+    for name in names {
+        let _ = c.frames.ensure_str(name, c.next_frame)
+        c.next_frame += 1
     }
-    0.0
 }
 
 /// The global that holds a literal, which it shares with any constant of the same value.
 priv fn Compiler.constant(mut c: Compiler, literal: quakec.Literal) -> Value {
     let ty = literal.type_of()
     let (value, words) = c.literal(literal)
-    if c.constants.lookup(value) is .Some(at) { return Value { at, ty } }
+    if c.constants.get_cloned(value) is .Some(at) { return Value { at, ty } }
     let at = c.out.globals.len()
     c.defs.push(Def { name: "IMMEDIATE", ty: ty.clone(), at, is_local: false, is_initialized: true })
     c.out.globals.append_copy(words)
@@ -209,7 +211,7 @@ priv fn Compiler.initialize(mut c: Compiler, i: u64, literal: quakec.Literal) {
     }
     if value is .Text(text) { c.out.globals[at] = c.out.text.append(text) }
     c.defs[i].is_initialized = true
-    if c.constants.lookup(value) is .Some(earlier) && earlier < at { return }
+    if c.constants.get_cloned(value) is .Some(earlier) && earlier < at { return }
     c.constants.insert(move value, at)
 }
 
@@ -224,7 +226,7 @@ priv fn Compiler.name_function(mut c: Compiler, i: u64) {
 priv fn parameters(ty: quakec.Type) -> (u64, [u8; 8]) {
     let sizes: [u8; 8] = [0, 0, 0, 0, 0, 0, 0, 0]
     let .Function(_, params) = ty else { return (0, sizes) }
-    if params.varargs { return (std.u32.MAX.to_u64(), sizes) }
+    if params.varargs { return (progs.ANY_PARMS, sizes) }
     for i in 0..params.list.len() {
         sizes[i] = width(params.list[i].ty).to_u8()
     }
@@ -234,7 +236,7 @@ priv fn parameters(ty: quakec.Type) -> (u64, [u8; 8]) {
 priv fn Compiler.builtin(mut c: Compiler, i: u64, number: u32) {
     c.name_function(i)
     let (parms, parm_words) = parameters(c.defs[i].ty)
-    let name = c.out.text.append(std.bytes.of_str(c.defs[i].name))
+    let name = c.out.text.append(c.defs[i].name)
     c.out.push_function(progs.Function { body: .Builtin(number.to_i64()), first_local: c.out.globals.len(), locals: 0, name, file: c.file, parms, parm_words })
 }
 
@@ -260,7 +262,7 @@ priv fn Compiler.function(mut c: Compiler, i: u64, ty: quakec.Type, body: quakec
 
     c.name_function(i)
     let (parms, parm_words) = parameters(ty)
-    let name = c.out.text.append(std.bytes.of_str(c.defs[i].name))
+    let name = c.out.text.append(c.defs[i].name)
     c.out.push_function(progs.Function { body: .Code(first), first_local, locals: c.locals_end - first_local, name, file: c.file, parms, parm_words })
 }
 
@@ -407,9 +409,8 @@ priv fn finish(move c: Compiler) -> Vec<u8> fails { TooBig } {
         }
     }
     if c.out.globals.len() > 0x10000 { fail TooBig { what: "there are more than 65536 globals" } }
-    for i in 1..c.code.len() {
-        let s = c.code[i]
-        c.out.push_statement(s.code.index().to_u16(), [s.a.to_u16(), s.b.to_u16(), s.c.to_u16()])
+    for s in c.code[1..] {
+        c.out.push_statement(s.code, [s.a.to_u16(), s.b.to_u16(), s.c.to_u16()])
     }
     // The first definition of each kind stands for none.
     let none = progs.Def { kind: .Void, is_saved: false, at: 0, name: 0 }
@@ -417,17 +418,17 @@ priv fn finish(move c: Compiler) -> Vec<u8> fails { TooBig } {
     c.out.push_field_def(none)
     for def in c.defs {
         if def.ty is .Field(of) {
-            let name = c.out.text.append(std.bytes.of_str(def.name))
+            let name = c.out.text.append(def.name)
             c.out.push_field_def(progs.Def { kind: value_kind(of), is_saved: false, at: c.out.globals[def.at].to_u64(), name })
         }
         // Saved games keep the globals that the program can change.
         let is_saved = !def.is_initialized && !def.is_local && !(def.ty is .Field(_) | .Function(_, _))
-        let name = c.out.text.append(std.bytes.of_str(def.name))
+        let name = c.out.text.append(def.name)
         c.out.push_global_def(progs.Def { kind: value_kind(def.ty), is_saved, at: def.at, name })
     }
     c.out.entity_width = c.field_words
-    c.out.crc = crc16(std.bytes.of_str(progdefs(c.defs)))
-    progs.Writer.bytes(move c.out)
+    c.out.crc = crc16(progdefs(c.defs))
+    progs.Writer.finish(move c.out)
 }
 
 priv fn value_kind(ty: quakec.Type) -> progs.ValueKind {

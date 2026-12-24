@@ -4,12 +4,25 @@
 /// Writes a syntax tree as QuakeC. Parsing what it writes gives the same tree again.
 namespace quakec
 
-/// Nothing follows, for `Printer.expr`.
-priv const NOTHING: u64 = 99
+/// What was written last, where that changes how to write what comes next.
+@derive(Copy)
+priv enum Last {
+    /// Nothing of a statement yet.
+    Start
+    /// A number, which would take a point into it.
+    Number
+    /// A frame's name, which would take almost anything into it.
+    Frame
+    Other
+}
+
+/// The words that mean something of their own where a statement starts, or after an `if`.
+priv const STATEMENT_WORDS: [str; 6] = ["return", "while", "do", "local", "if", "else"]
 
 priv struct Printer {
     out: std.bytes.Bytes
     depth: u64 = 0
+    last: Last = .Other
 }
 
 /// The file as QuakeC. A tree that no source gives, with an `else` that would change hands, is written
@@ -31,10 +44,20 @@ pub fn File.to_source(f: File) -> Vec<u8> {
             }
         }
     }
-    std.bytes.Bytes.into_vec(move p.out)
+    p.out.into_vec()
 }
 
-priv fn Printer.text(mut p: Printer, text: str) { p.out.push_str(text) }
+/// Writes `text`, with a space before it if what's there would take it in.
+priv fn Printer.text(mut p: Printer, text: str) {
+    let would_join = match p.last {
+        .Number => text.starts_with(".")
+        .Frame => !ends_word(text.byte(0))
+        .Start | .Other => false
+    }
+    if would_join { p.out.push_byte(' ') }
+    p.out.push_str(text)
+    p.last = .Other
+}
 
 priv fn Printer.line(mut p: Printer) {
     p.text("\n")
@@ -102,7 +125,7 @@ priv fn Printer.body(mut p: Printer, body: Statement) {
 
 priv fn Printer.condition(mut p: Printer, keyword: str, condition: Expr) {
     p.text("$keyword (")
-    p.expr(condition, LOOSEST, NOTHING)
+    p.expr(condition, LOOSEST, .None)
     p.text(")")
 }
 
@@ -117,7 +140,7 @@ priv fn Printer.statement(mut p: Printer, s: Statement) {
             p.text("return")
             if value is .Some(v) {
                 p.text(" ")
-                p.expr(v, LOOSEST, NOTHING)
+                p.expr(v, LOOSEST, .None)
             }
             p.text(";")
         }
@@ -153,7 +176,8 @@ priv fn Printer.statement(mut p: Printer, s: Statement) {
             }
         }
         .Evaluate(value) => {
-            p.expr(value, LOOSEST, NOTHING)
+            p.last = .Start
+            p.expr(value, LOOSEST, .None)
             p.text(";")
         }
     }
@@ -170,34 +194,37 @@ priv fn takes_else(s: Statement) -> bool {
 
 /// Writes `e` where operators up to `level` belong to it, and where an operator of level `follower`
 /// comes next. It puts parentheses round whatever would be read otherwise.
-priv fn Printer.expr(mut p: Printer, e: Expr, level: u64, follower: u64) {
+priv fn Printer.expr(mut p: Printer, e: Expr, level: u64, follower: Option<u64>) {
     let needs_parentheses = match e.kind {
         .Binary(op, _, _) => op.level() > level
         .Assign(_, _) => ASSIGN_LEVEL > level
         // `!` would take what follows into its operand.
-        .Not(_) => follower <= NOT_REACH
+        .Not(_) => follower is .Some(next) && next <= NOT_REACH
         _ => false
     }
     if needs_parentheses {
         p.text("(")
-        p.expr(e, LOOSEST, NOTHING)
+        p.expr(e, LOOSEST, .None)
         p.text(")")
         return
     }
     match e.kind {
         .Literal(literal) => p.literal(literal)
-        .Name(name) => p.text(name)
+        .Name(name) => {
+            let is_taken = p.last is .Start && STATEMENT_WORDS.any { word => word == name }
+            p.text(if is_taken { "($name)" } else { name.clone() })
+        }
         .Member(object, field) => {
-            p.expr(object, 1, 0)
+            p.expr(object, 1, .Some(0))
             p.text(".")
             p.primary(field)
         }
         .Call(callee, arguments) => {
-            p.expr(callee, 1, 0)
+            p.expr(callee, 1, .Some(0))
             p.text("(")
             for i in 0..arguments.len() {
                 if i > 0 { p.text(", ") }
-                p.expr(arguments[i], LOOSEST, NOTHING)
+                p.expr(arguments[i], LOOSEST, .None)
             }
             p.text(")")
         }
@@ -207,12 +234,12 @@ priv fn Printer.expr(mut p: Printer, e: Expr, level: u64, follower: u64) {
         }
         .Binary(op, left, right) => {
             // Operators group to the left, and assignment to the right.
-            p.expr(left, op.level(), op.level())
+            p.expr(left, op.level(), .Some(op.level()))
             p.text(" ${op.symbol()} ")
             p.expr(right, op.level() - 1, follower)
         }
         .Assign(target, value) => {
-            p.expr(target, ASSIGN_LEVEL - 1, ASSIGN_LEVEL)
+            p.expr(target, ASSIGN_LEVEL - 1, .Some(ASSIGN_LEVEL))
             p.text(" = ")
             p.expr(value, ASSIGN_LEVEL, follower)
         }
@@ -222,10 +249,10 @@ priv fn Printer.expr(mut p: Printer, e: Expr, level: u64, follower: u64) {
 /// Writes what follows a `.`, which is a single value.
 priv fn Printer.primary(mut p: Printer, e: Expr) {
     match e.kind {
-        .Literal(_) | .Name(_) => p.expr(e, 1, 0)
+        .Literal(_) | .Name(_) => p.expr(e, 1, .Some(0))
         .Member(_, _) | .Call(_, _) | .Not(_) | .Binary(_, _, _) | .Assign(_, _) => {
             p.text("(")
-            p.expr(e, LOOSEST, NOTHING)
+            p.expr(e, LOOSEST, .None)
             p.text(")")
         }
     }
@@ -233,10 +260,16 @@ priv fn Printer.primary(mut p: Printer, e: Expr) {
 
 priv fn Printer.literal(mut p: Printer, literal: Literal) {
     match literal {
-        .Number(x) => p.text(number_text(x))
+        .Number(x) => {
+            p.text(number_text(x))
+            p.last = .Number
+        }
         .Vector(v) => p.text("'${number_text(v[0])} ${number_text(v[1])} ${number_text(v[2])}'")
         .Text(text) => p.quoted(text)
-        .Frame(name) => p.text("$$$name")
+        .Frame(name) => {
+            p.text("$$$name")
+            p.last = .Frame
+        }
     }
 }
 
