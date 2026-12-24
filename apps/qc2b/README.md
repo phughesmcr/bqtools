@@ -100,6 +100,7 @@ pub fn func_pump(mut w: World, me: qc.Entity) {
 | `self.think = SUB_Remove; self.touch = SUB_Remove;` | `.Some(sub_remove)` and `.Some(sub_remove_touch)`, which passes it on |
 | `self.use = SUB_Null` | `.None`, or the function if something asks whether the field is set |
 | `self.think = world.no_function`, which is how `b2qc` writes `.None` | `.None`, if nothing sets the field |
+| `held = self.th_run`, where `held` is declared as a function | A variable: a local if every function sets it before using it |
 | `if (self.th_run) self.th_run ();` | `if w.ents[me].th_run is .Some(th_run) { th_run(mut w, me) }` |
 | `if (self.touch == Demon_JumpTouch)` | A field, `touch_is_demon_jump_touch`, which is set along with `touch`: Blood can't compare functions |
 | `find (world, targetname, s)` | `w.find(qc.WORLD) { e => w.ents[e].targetname == s }` |
@@ -141,6 +142,7 @@ A program that has no entities, such as [hello](../../examples/hello/hello.blood
 - **Zero below zero.** `0 * -1` is `-0`, which an `if` in QuakeC takes for true and Blood takes for false. `0 - x` is plain 0 in QuakeC if `x` is 0, and `-x` is `-0`, which `vtos` shows.
 - **Comparisons with what isn't a number.** `!(a > b)` becomes `a <= b`, and those differ if a sum such as `0 / 0` went into either.
 - **Functions held in variables, compared.** A field and a function's name can be compared. Two fields can't, nor can a field that's set from another one that could hold the function. That's refused.
+- **A variable for functions that has one in it from the start**, as in `void() held = { dprint ("on"); };` with `held = self.think` below it, if something may call the first one. Blood can't have a field of `World` start with a function that takes a `World`. Refused, as are setting one of the engine's functions to another, and an animation whose next function is assigned to.
 - **Functions held in variables, given a vector or a text that may change**, as in `self.push (self.origin)`. Blood won't lend them to a function that it doesn't know, which could keep them. The function's type would have to say `move`, and `qc2b` doesn't write that yet. Refused.
 - **The engine's enums as plain numbers**: compared with `<` or `>`, as in `self.solid > SOLID_TRIGGER`, or one that `qc` has no name for, as in `sound (self, CHAN_VOICE, "boss.wav", 1, 0.5)`. Refused.
 - **Mission Pack 1.** Its sounds have ranges such as 0.5, some take their channel and range from the map, and it copies functions from one entity to another that it goes on to compare. All of that is refused, as above.

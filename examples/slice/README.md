@@ -26,7 +26,7 @@ blood build bqcc.main
 
 Put `progs.dat` in a new folder, `slice`, beside Quake's `id1`, and start the engine with `-game slice +map e1m1`. Doors open and dogs bite. Nothing else is there: no weapons, items or soldiers, and a dead player stays dead until the level is loaded again.
 
-[qc](../../pkg/qc/game.blood) stands in for the engine. It isn't Quake: the level is a flat floor, with no walls. The tests check what the QuakeC says should happen. [Another test](../../apps/bqcc/slice_tests.blood) compiles the slice and checks that it does the same on the VM. Nothing here has been compared with the original running.
+[qc](../../pkg/qc/game.blood) stands in for the engine. It isn't Quake: the level is a flat floor, with no walls. The tests check what the QuakeC says should happen. [Another test](../../apps/bqcc/slice_tests.blood) compiles the slice and checks that it does the same on the VM, also once `qc2b` has brought it back from QuakeC. Nothing here has been compared with the original running.
 
 | QuakeC | Blood |
 |---|---|
