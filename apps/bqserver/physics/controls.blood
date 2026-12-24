@@ -1,0 +1,167 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Follows sv_user.c and view.c in Quake and Ironwail. Copyright id Software and others: see COPYRIGHT.
+
+/// From what a player does with the controls to a velocity.
+namespace bqserver
+
+/// Copies the controls into the player's fields, then changes its velocity to suit.
+pub fn Server.use_controls(mut sv: Server, e: bqcvm.Entity, dt: f64) fails { bqcvm.FaultKind } {
+    let input = sv.input(e)?
+    sv.set_input(e, Input { impulse: 0, ..input })?
+    sv.vm.set_vector(e, .VAngle, bqcvm.vec3(sent_angle(input.angles.x), sent_angle(input.angles.y), sent_angle(input.angles.z)))?
+    sv.vm.set_float(e, .Button0, if input.fire { 1.0 } else { 0.0 })?
+    sv.vm.set_float(e, .Button2, if input.jump { 1.0 } else { 0.0 })?
+    if input.impulse != 0 { sv.vm.set_float(e, .Impulse, input.impulse.to_f32())? }
+
+    let kind = sv.vm.move_type(e)?
+    if kind == .Still { return }
+    sv.fade_kick(e, dt)?
+    if sv.vm.float(e, .Health)? <= 0.0 { return }
+    sv.turn_body(e)?
+
+    // Speeds travel as whole numbers.
+    let wish = bqcvm.vec3(input.forward.to_i32().to_f32(), input.side.to_i32().to_f32(), input.up.to_i32().to_f32())
+    if sv.vm.has_flag(e, bqcvm.FL_WATERJUMP)? { return sv.jump_ashore(e)? }
+    if kind == .Noclip && sv.cvars.get("sv_altnoclip") != 0.0 { return sv.steer_noclip(e, wish)? }
+    if kind != .Noclip && sv.vm.float(e, .Waterlevel)? >= 2.0 { return sv.steer_swim(e, wish, dt)? }
+    sv.steer_walk(e, wish, dt)?
+}
+
+/// An angle as the server gets it, in 65536ths of a turn.
+priv fn sent_angle(degrees: f32) -> f32 {
+    let steps = degrees.to_f64() * 65536.0 / 360.0
+    let n = (if steps > 0.0 { steps + 0.5 } else { steps - 0.5 }).to_i32() & 65535
+    ((if n >= 32768 { n - 65536 } else { n }).to_f64() * (360.0 / 65536.0)).to_f32()
+}
+
+/// The kick of a shot wears off, by ten degrees each second.
+priv fn Server.fade_kick(mut sv: Server, e: bqcvm.Entity, dt: f64) fails { bqcvm.FaultKind } {
+    let (way, size) = sv.vm.vector(e, .Punchangle)?.split()
+    let left = (size.to_f64() - 10.0 * dt).to_f32()
+    sv.vm.set_vector(e, .Punchangle, way.scale(if left < 0.0 { 0.0 } else { left }))?
+}
+
+/// Turns what others see of the player: it leans into turns, and looks a third of the way up or down.
+priv fn Server.turn_body(mut sv: Server, e: bqcvm.Entity) fails { bqcvm.FaultKind } {
+    let angles = sv.vm.vector(e, .Angles)?
+    angles.z = sv.lean(angles, sv.vm.vector(e, .Velocity)?) * 4.0
+    if sv.vm.float(e, .Fixangle)? == 0.0 {
+        let view = sv.vm.vector(e, .VAngle)?
+        let punch = sv.vm.vector(e, .Punchangle)?
+        angles.x = -(view.x + punch.x) / 3.0
+        angles.y = view.y + punch.y
+    }
+    sv.vm.set_vector(e, .Angles, angles)?
+}
+
+/// How far a player leans into a sideways move. This is the engine's `V_CalcRoll`.
+priv fn Server.lean(sv: Server, angles: bqcvm.Vec3, velocity: bqcvm.Vec3) -> f32 {
+    let side = velocity.dot(bqcvm.Axes.from_angles(angles).right)
+    let most = sv.cvars.get("cl_rollangle")
+    let speed = sv.cvars.get("cl_rollspeed")
+    let lean = if side.abs() < speed { side.abs() * most / speed } else { most }
+    if side < 0.0 { -lean } else { lean }
+}
+
+/// Climbs out of water onto a ledge, for as long as `teleport_time` says.
+priv fn Server.jump_ashore(mut sv: Server, e: bqcvm.Entity) fails { bqcvm.FaultKind } {
+    if sv.vm.time > sv.vm.float(e, .TeleportTime)?.to_f64() || sv.vm.float(e, .Waterlevel)? == 0.0 {
+        sv.vm.remove_flag(e, bqcvm.FL_WATERJUMP)?
+        sv.vm.set_float(e, .TeleportTime, 0.0)?
+    }
+    let way = sv.vm.vector(e, .Movedir)?
+    sv.vm.set_vector(e, .Velocity, bqcvm.vec3(way.x, way.y, sv.vm.vector(e, .Velocity)?.z))?
+}
+
+// The rest take `wish`: how fast the player wants to go forward, sideways and up.
+
+priv fn Server.steer_noclip(mut sv: Server, e: bqcvm.Entity, wish: bqcvm.Vec3) fails { bqcvm.FaultKind } {
+    let view = bqcvm.Axes.from_angles(sv.vm.vector(e, .VAngle)?)
+    let v = view.forward.scale(wish.x).add(view.right.scale(wish.y))
+    v.z += wish.z * 2.0
+    let most = sv.cvars.get("sv_maxspeed")
+    let (way, speed) = v.split()
+    sv.vm.set_vector(e, .Velocity, if speed > most { way.scale(most) } else { v })?
+}
+
+priv fn Server.steer_swim(mut sv: Server, e: bqcvm.Entity, wish: bqcvm.Vec3, dt: f64) fails { bqcvm.FaultKind } {
+    let view = bqcvm.Axes.from_angles(sv.vm.vector(e, .VAngle)?)
+    let to = view.forward.scale(wish.x).add(view.right.scale(wish.y))
+    // Without a stroke the player sinks.
+    if wish.is_zero() { to.z -= 60.0 } else { to.z += wish.z }
+    let (capped, asked) = sv.capped(to, to.length_f32())
+    let speed = (asked.to_f64() * 0.7).to_f32()
+
+    let v = sv.vm.vector(e, .Velocity)?
+    let now = v.length_f32()
+    let slowed: f32 = 0.0
+    if now != 0.0 {
+        slowed = or_still((now.to_f64() - dt * now.to_f64() * sv.cvars.get("sv_friction").to_f64()).to_f32())
+        v = v.scale(slowed / now)
+    }
+    let room = speed - slowed
+    if speed != 0.0 && room > 0.0 {
+        let gain = ((sv.cvars.get("sv_accelerate") * speed).to_f64() * dt).to_f32()
+        v = v.add(capped.split().0.scale(smaller(gain, room)))
+    }
+    sv.vm.set_vector(e, .Velocity, v)?
+}
+
+/// Walking, and the little that can be done in the air.
+priv fn Server.steer_walk(mut sv: Server, e: bqcvm.Entity, wish: bqcvm.Vec3, dt: f64) fails { bqcvm.FaultKind } {
+    let body = bqcvm.Axes.from_angles(sv.vm.vector(e, .Angles)?)
+    // Someone who has just come out of a teleporter can't back into it.
+    let is_dazed = sv.vm.time < sv.vm.float(e, .TeleportTime)?.to_f64()
+    let ahead = if is_dazed && wish.x < 0.0 { 0.0 } else { wish.x }
+    let to = body.forward.scale(ahead).add(body.right.scale(wish.y))
+    let kind = sv.vm.move_type(e)?
+    to.z = if kind == .Walk { 0.0 } else { wish.z }
+    let (way, asked) = to.split()
+    let (capped, speed) = sv.capped(to, asked)
+    if kind == .Noclip { return sv.vm.set_vector(e, .Velocity, capped)? }
+
+    let v = sv.vm.vector(e, .Velocity)?
+    if sv.vm.has_flag(e, bqcvm.FL_ONGROUND)? {
+        v = sv.with_friction(e, v, dt)?
+        let gain = (sv.cvars.get("sv_accelerate").to_f64() * dt * speed.to_f64()).to_f32()
+        v = accelerated(v, way, speed, gain)
+    } else {
+        let (push, wanted) = capped.split()
+        let gain = ((sv.cvars.get("sv_accelerate") * speed).to_f64() * dt).to_f32()
+        v = accelerated(v, push, smaller(wanted, 30.0), gain)
+    }
+    sv.vm.set_vector(e, .Velocity, v)?
+}
+
+/// Limits a move of `speed` to `sv_maxspeed`.
+priv fn Server.capped(sv: Server, to: bqcvm.Vec3, speed: f32) -> (bqcvm.Vec3, f32) {
+    let most = sv.cvars.get("sv_maxspeed")
+    if speed > most { (to.scale(most / speed), most) } else { (to, speed) }
+}
+
+/// Speeds `v` up along `way` by at most `gain`, until it goes that way at `speed`. It looks only at
+/// the part along `way`, and that is how players gain speed by turning in the air.
+priv fn accelerated(v: bqcvm.Vec3, way: bqcvm.Vec3, speed: f32, gain: f32) -> bqcvm.Vec3 {
+    let room = speed - v.dot(way)
+    if room > 0.0 { v.add(way.scale(smaller(gain, room))) } else { v }
+}
+
+/// Slows `v` as the ground does, which is stronger at an edge.
+priv fn Server.with_friction(sv: Server, e: bqcvm.Entity, v: bqcvm.Vec3, dt: f64) -> bqcvm.Vec3 fails { bqcvm.FaultKind } {
+    let speed = (v.x * v.x + v.y * v.y).to_f64().sqrt().to_f32()
+    if speed == 0.0 { return v }
+    // Is there floor a little way ahead?
+    let origin = sv.vm.vector(e, .Origin)?
+    let ahead = bqcvm.vec3(origin.x + v.x / speed * 16.0, origin.y + v.y / speed * 16.0, origin.z + sv.vm.vector(e, .Mins)?.z)
+    let t = sv.trace(ahead, bqcvm.Vec3 { z: ahead.z - 34.0, ..ahead }, bqcvm.POINT, .Brushes, e)?
+    let edge = if t.fraction == 1.0 { sv.cvars.get("edgefriction") } else { 1.0 }
+    let friction = sv.cvars.get("sv_friction") * edge
+    let slow = sv.cvars.get("sv_stopspeed")
+    let control = if speed < slow { slow } else { speed }
+    let left = or_still((speed.to_f64() - dt * control.to_f64() * friction.to_f64()).to_f32())
+    v.scale(left / speed)
+}
+
+priv fn smaller(a: f32, b: f32) -> f32 { if a > b { b } else { a } }
+
+priv fn or_still(speed: f32) -> f32 { if speed < 0.0 { 0.0 } else { speed } }

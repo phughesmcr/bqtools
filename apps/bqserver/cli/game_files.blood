@@ -1,0 +1,121 @@
+/// Finds the files that a game needs: its levels and models.
+///
+/// Like the engines it looks in the level's own game first, then in the program's, then in `id1` beside
+/// them, and in loose files before PAKs.
+namespace bqserver
+
+/// Where a game's files are.
+pub struct GameFiles {
+    priv folders: Vec<str>
+    /// The map that the command line names, which can be anywhere.
+    priv first: str
+    priv first_path: str
+}
+
+/// The files that a program can use on the level at `map_path`.
+pub fn GameFiles.new(program_path: str, map_path: str) -> GameFiles {
+    let folder = game_folder(map_path)
+    GameFiles {
+        folders: [folder.clone(), game_folder(program_path), std.path.join(folder, "../id1")],
+        first: level_name(map_path),
+        first_path: map_path.clone(),
+    }
+}
+
+/// `maps/e1m1.bsp` is `e1m1`.
+pub fn level_name(path: str) -> str {
+    let file = if bqcvm.split_pak_path(path) is .Some((_, member)) { member } else { path.clone() }
+    let name = std.path.file_name(file) ?? file
+    std.text.strip_suffix(name, ".bsp") ?? name
+}
+
+/// The folder of the game that a path belongs to: `id1` for `id1/pak0.pak:maps/e1m1.bsp`, and also for
+/// `id1/maps/e1m1.bsp`.
+priv fn game_folder(path: str) -> str {
+    let file = if bqcvm.split_pak_path(path) is .Some((pak, _)) { pak } else { path.clone() }
+    let folder = std.path.parent(file) ?? ""
+    let game = if (std.path.file_name(folder) ?? "") == "maps" { std.path.parent(folder) ?? "" } else { folder }
+    if game.is_empty() { "." } else { game }
+}
+
+/// Where each of the `wanted` files is, for those that exist.
+priv fn GameFiles.find(files: GameFiles, wanted: Vec<str>) -> Map<str, str> needs { std.sys.Fs } {
+    let found: Map<str, str> = Map.new()
+    for folder in files.folders {
+        for name in wanted {
+            let path = std.path.join(folder, name)
+            if !found.contains(name) && ((try std.sys.Fs.exists(path)).ok() ?? false) { found.insert(name.clone(), move path) }
+        }
+        for pak in paks_in(folder) {
+            for member in (try bqcvm.pak_members(pak)).ok() ?? [] {
+                if wanted.contains(member) && !found.contains(member) { found.insert(member.clone(), "$pak:$member") }
+            }
+        }
+    }
+    found
+}
+
+/// The PAKs in a folder, the last first: `pak1.pak` has newer files than `pak0.pak`. Those without a
+/// number come after the others.
+priv fn paks_in(folder: str) -> Vec<str> needs { std.sys.Fs } {
+    let entries = (try std.sys.Fs.list(folder)).ok() ?? []
+    let names = [entry.name.clone() for entry in entries if bqcvm.is_pak(entry.name)]
+    names.sort_by_key { name => std.Reverse { value: (pak_number(name), name.clone()) } }
+    [std.path.join(folder, name) for name in names]
+}
+
+/// The 10 of `pak10.pak`.
+priv fn pak_number(name: str) -> Option<u64> {
+    let lower = std.text.ascii_lower_str(name)
+    try {
+        let number = std.text.strip_suffix(std.text.strip_prefix(lower, "pak")?, ".pak")?
+        .Some(std.num.parse_u64(number)?)
+    } catch {
+        NotFound {} | std.Malformed { .. } | std.Overflow { .. } => .None
+    }
+}
+
+/// Reads the level called `name`, wherever it is.
+pub fn GameFiles.open_map(files: GameFiles, name: str) -> Level needs { std.sys.Fs } fails { bqcvm.CliError } {
+    if name == files.first { return open_level(files.first_path)? }
+    let file = "maps/$name.bsp"
+    let .Some(path) = files.find([file.clone()]).lookup(file) else { fail bqcvm.CliError { why: "no map called $name" } }
+    open_level(path)?
+}
+
+/// Loads the models that the program or the level names, so that the program can precache them.
+pub fn Server.add_files(mut sv: Server, files: GameFiles, level: Level) needs { std.sys.Fs } fails { bqcvm.CliError } {
+    let wanted = model_names(sv.vm.program.text)
+    wanted.append_move(model_names(level.entities))
+    wanted.sort()
+    let found = files.find(wanted)
+    for name in wanted {
+        if sv.has_model_file(name) { continue }
+        let .Some(path) = found.lookup(name) else { continue }
+        sv.add_file(name, bqcvm.open_file(path)?)
+    }
+}
+
+/// Adds one file. A program can name some in formats that this doesn't read, and does without those.
+priv fn Server.add_file(mut sv: Server, name: str, d: [u8]) {
+    if name.ends_with(".bsp") {
+        if (try Level.from_bytes(d)).ok() is .Some(level) { sv.add_brush_file(name.clone(), move level) }
+    } else if (try Model.read_bounds(d)).ok() is .Some(bounds) {
+        sv.add_model_file(name.clone(), bounds)
+    }
+}
+
+/// Every name of a model or sprite among the strings of a program, or in a level's entities.
+priv fn model_names(text: [u8]) -> Vec<str> {
+    let names: Vec<str> = []
+    let from: u64 = 0
+    for i in 0..text.len() {
+        if text[i] != 0 && text[i] != '"' { continue }
+        let name = text[from..i]
+        if name.len() > 4 && is_model(name[name.len() - 4..]) { names.push(std.text.from_utf8_lossy(name)) }
+        from = i + 1
+    }
+    names
+}
+
+priv fn is_model(end: [u8]) -> bool { std.bytes.eq(end, ".bsp") || std.bytes.eq(end, ".mdl") || std.bytes.eq(end, ".spr") }

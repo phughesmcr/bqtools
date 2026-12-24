@@ -1,0 +1,139 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Follows world.c in Quake and Ironwail. Copyright id Software and others: see COPYRIGHT.
+
+/// Traces through the level and everything in it, and what fills a point.
+namespace bqserver
+
+/// The numbers of the currents that push players. They count as water otherwise.
+priv const FIRST_CURRENT: i32 = -9
+priv const LAST_CURRENT: i32 = -14
+
+/// Which entities a trace can hit.
+@derive(Copy, Eq, Show)
+pub enum Against {
+    Everything
+    /// Only the level and its doors, lifts and the like.
+    Brushes
+    /// Everything, and monsters are bigger than they look. Missiles use this.
+    WideMonsters
+}
+
+/// Reads `traceline`'s third argument.
+pub fn Against.from_float(x: f32) -> Against {
+    match x.to_i32() {
+        1 => .Brushes
+        2 => .WideMonsters
+        _ => .Everything
+    }
+}
+
+priv const WIDE: bqcvm.Bounds = bqcvm.Bounds { low: bqcvm.Vec3 { x: -15.0, y: -15.0, z: -15.0 }, high: bqcvm.Vec3 { x: 15.0, y: 15.0, z: 15.0 } }
+
+/// The low corners of the boxes that a level's trees were made for: a point, a player and an ogre.
+priv const HULL_LOW: [bqcvm.Vec3; 3] = [bqcvm.ZERO, bqcvm.Vec3 { x: -16.0, y: -16.0, z: -24.0 }, bqcvm.Vec3 { x: -32.0, y: -32.0, z: -24.0 }]
+
+/// What fills the world at `p`. Doors and other entities don't count.
+pub fn Server.contents_at(sv: Server, p: bqcvm.Vec3) -> i32 fails { bqcvm.FaultKind } {
+    let contents = sv.trees[0].points.contents(.Node(0), p)?
+    if contents <= FIRST_CURRENT && contents >= LAST_CURRENT { WATER } else { contents }
+}
+
+/// Moves a box of `size` from `start` to `end`, and returns what it hits first. It passes through
+/// `skip`, whatever `skip` owns, and `skip`'s owner. This is the engine's `SV_Move`.
+pub fn Server.trace(sv: Server, start: bqcvm.Vec3, end: bqcvm.Vec3, size: bqcvm.Bounds, against: Against, skip: bqcvm.Entity) -> Trace fails { bqcvm.FaultKind } {
+    let wide = if against == .WideMonsters { WIDE } else { size }
+    let around = whole_way(start, end, wide)
+    let found = sv.trace_one(bqcvm.WORLD, start, end, size)?
+    for e in sv.areas.solids_near(around) {
+        if !sv.can_hit(e, around, against, skip)? { continue }
+        if found.all_solid { break }
+        if sv.is_owner(e, skip)? { continue }
+        let t = sv.trace_one(e, start, end, if sv.vm.has_flag(e, bqcvm.FL_MONSTER)? { wide } else { size })?
+        if t.all_solid || t.start_solid || t.fraction < found.fraction {
+            t.hit = .Some(e)
+            if found.start_solid { t.start_solid = true }
+            found = t
+        }
+    }
+    found
+}
+
+/// Moves the box of `e` itself.
+pub fn Server.trace_from(sv: Server, e: bqcvm.Entity, start: bqcvm.Vec3, end: bqcvm.Vec3, against: Against) -> Trace fails { bqcvm.FaultKind } {
+    sv.trace(start, end, sv.vm.size(e)?, against, e)?
+}
+
+/// The box around everywhere that a box passes, with a little to spare.
+priv fn whole_way(start: bqcvm.Vec3, end: bqcvm.Vec3, size: bqcvm.Bounds) -> bqcvm.Bounds {
+    let out = bqcvm.POINT
+    for i in 0..3 {
+        let a = start.axis(i)
+        let b = end.axis(i)
+        out.low = out.low.with_axis(i, (if b > a { a } else { b }) + size.low.axis(i) - 1.0)
+        out.high = out.high.with_axis(i, (if b > a { b } else { a }) + size.high.axis(i) + 1.0)
+    }
+    out
+}
+
+priv fn Server.can_hit(sv: Server, e: bqcvm.Entity, around: bqcvm.Bounds, against: Against, skip: bqcvm.Entity) -> bool fails { bqcvm.FaultKind } {
+    let solid = sv.vm.solid(e)?
+    // An engine stops if a trigger is in this list, which takes a program that forgot to relink it.
+    if !solid.is_obstacle() || e == skip { return false }
+    if against == .Brushes && solid != .Brush { return false }
+    if !around.touches(sv.vm.reach(e)?) { return false }
+    // Points never meet.
+    sv.vm.vector(skip, .Size)?.x == 0.0 || sv.vm.vector(e, .Size)?.x != 0.0
+}
+
+/// Whether one of the two owns the other, as a player owns a rocket. When `skip` is the world, this is
+/// true of every entity without an owner, as in the engines.
+priv fn Server.is_owner(sv: Server, e: bqcvm.Entity, skip: bqcvm.Entity) -> bool fails { bqcvm.FaultKind } {
+    sv.vm.entity(e, .Owner)? == skip || sv.vm.entity(skip, .Owner)? == e
+}
+
+/// Traces a box against one entity.
+priv fn Server.trace_one(sv: Server, e: bqcvm.Entity, start: bqcvm.Vec3, end: bqcvm.Vec3, size: bqcvm.Bounds) -> Trace fails { bqcvm.FaultKind } {
+    let origin = sv.vm.vector(e, .Origin)?
+    if sv.vm.solid(e)? != .Brush {
+        // The box becomes a point if the entity grows by as much.
+        let grown = bqcvm.Bounds { low: sv.vm.vector(e, .Mins)?.sub(size.high), high: sv.vm.vector(e, .Maxs)?.sub(size.low) }
+        let t = Tree.from_box(grown).trace(.Node(0), start.sub(origin), end.sub(origin))?
+        return t.moved(origin, end, e)
+    }
+    let brush = sv.brush(e)?
+    let width = size.high.x - size.low.x
+    let hull: u64 = if width < 3.0 { 0 } else if width <= 32.0 { 1 } else { 2 }
+    // The box's corner, not its origin, has to line up with the tree's.
+    let offset = HULL_LOW[hull].sub(size.low).add(origin)
+    let t = if hull == 0 {
+        sv.trees[brush.trees].points.trace(brush.heads[0], start.sub(offset), end.sub(offset))?
+    } else {
+        sv.trees[brush.trees].boxes.trace(brush.heads[hull], start.sub(offset), end.sub(offset))?
+    }
+    t.moved(offset, end, e)
+}
+
+/// The trace in the level's coordinates, where `e` is at `offset`.
+priv fn Trace.moved(t: Trace, offset: bqcvm.Vec3, end: bqcvm.Vec3, e: bqcvm.Entity) -> Trace {
+    Trace {
+        end: if t.fraction != 1.0 { t.end.add(offset) } else { end },
+        hit: if t.fraction < 1.0 || t.start_solid { .Some(e) } else { .None },
+        ..t
+    }
+}
+
+/// The shape of an entity that is `SOLID_BSP`.
+priv fn Server.brush(sv: Server, e: bqcvm.Entity) -> Brush fails { bqcvm.FaultKind } {
+    if sv.vm.move_type(e)? != .Push { fail .Program("SOLID_BSP without MOVETYPE_PUSH (${sv.whereabouts(e)?})") }
+    let i = sv.vm.float(e, .Modelindex)?.to_i32()
+    if i >= 0 && i.to_u64() < sv.models.len() {
+        if sv.models[i.to_u64()].brush is .Some(brush) { return brush }
+    }
+    fail .Program("SOLID_BSP with a non bsp model (${sv.whereabouts(e)?})")
+}
+
+/// An entity's class and place, for messages.
+priv fn Server.whereabouts(sv: Server, e: bqcvm.Entity) -> str fails { bqcvm.FaultKind } {
+    let class = if sv.vm.has_field(.Classname) { sv.vm.find_text(sv.vm.word(e, .Classname)?) ?? b"" } else { b"" }
+    "${std.text.from_utf8_lossy(class)} at ${bqcvm.vector_text(sv.vm.vector(e, .Origin)?)}, model ${sv.vm.float(e, .Modelindex)?}"
+}

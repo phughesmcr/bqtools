@@ -1,0 +1,108 @@
+/// The fields that a program shares with the engine, as two programs have them.
+///
+/// Every program puts its fields in an order of its own, so they go by name. What else a game keeps on
+/// its entities is its own business.
+namespace bqserver
+
+/// Fields that Quake's engine knows, besides those in `bqcvm.Field`.
+priv const OTHER_ENGINE_FIELDS: [str; 20] = [
+    "effects", "use", "frags", "weaponmodel", "weaponframe", "ammo_shells", "ammo_nails", "ammo_rockets", "ammo_cells"
+    "deadflag", "button1", "max_health", "aiment", "target", "targetname", "sounds", "noise", "noise1", "noise2", "noise3"
+]
+
+/// A field that at least one of the programs has. In the other it counts as zero.
+pub struct SharedField {
+    priv name: str
+    priv kind: progs.ValueKind
+    /// Where it is among an entity's fields.
+    priv a: Option<u64>
+    priv b: Option<u64>
+}
+
+/// The engine's fields in programs A and B, which have to agree on their types.
+pub fn shared_fields(a: bqcvm.Vm, b: bqcvm.Vm) -> Vec<SharedField> fails { Difference } {
+    let names = [field.name() for field in bqcvm.Field.values()]
+    names.append_move([name.clone() for name in OTHER_ENGINE_FIELDS])
+    let fields: Vec<SharedField> = []
+    for name in names {
+        let in_a = field_named(a, name)
+        let in_b = field_named(b, name)
+        let .Some(def) = (if in_a is .Some(_) { in_a } else { in_b }) else { continue }
+        let other = in_b ?? def
+        check_same("the type of the field $name", "${def.kind}", "${other.kind}")?
+        fields.push(SharedField { name: name.clone(), kind: def.kind, a: in_a.map { move def => def.at }, b: in_b.map { move def => def.at } })
+    }
+    fields
+}
+
+/// The field, if the program has it and an entity has room for it.
+priv fn field_named(vm: bqcvm.Vm, name: str) -> Option<progs.Def> {
+    let def = vm.field_defs.find(name)?
+    if def.at + def.kind.width() <= vm.entities.width { .Some(def) } else { .None }
+}
+
+/// Word `i` of the field at `field`, which is zero without one.
+priv fn field_word(vm: bqcvm.Vm, e: bqcvm.Entity, field: Option<u64>, i: u64) -> u32 {
+    let .Some(at) = field else { return 0 }
+    vm.entities.fields.words[e.slot() * vm.entities.width + at + i]
+}
+
+priv fn field_float(vm: bqcvm.Vm, e: bqcvm.Entity, field: Option<u64>, i: u64) -> f32 { std.f32.from_bits(field_word(vm, e, field, i)) }
+
+/// Two numbers that are equal, or are both no number at all.
+priv fn is_same_number(x: f32, y: f32) -> bool { x == y || x.is_nan() && y.is_nan() }
+
+/// Checks that `e` has the same in this field in both programs. `functions` are the names of the
+/// functions that both have.
+pub fn SharedField.check(f: SharedField, a: bqcvm.Vm, b: bqcvm.Vm, e: bqcvm.Entity, functions: Set<str>) fails { Difference } {
+    let x = field_word(a, e, f.a, 0)
+    let y = field_word(b, e, f.b, 0)
+    let is_same = match f.kind {
+        .Float => is_same_number(std.f32.from_bits(x), std.f32.from_bits(y))
+        .Vector => (for i in 0..3 {
+            if !is_same_number(field_float(a, e, f.a, i), field_float(b, e, f.b, i)) { break false }
+        } else { true })
+        .Text => std.bytes.eq(a.find_text(x) ?? b"", b.find_text(y) ?? b"")
+        .Function => is_same_function(a.program, x, b.program, y, functions)
+        .Entity | .Void | .Field | .Other => x == y
+    }
+    if is_same { return }
+    fail Difference { what: "${entity_name(a, e)}, ${f.name}", a: f.show(a, e, f.a), b: f.show(b, e, f.b) }
+}
+
+/// Whether a function field has nothing to run: no function, or one like id's `SUB_Null`. Only the game
+/// itself could tell those apart, but for a `think` that isn't there. That's a fault, which shows when
+/// it's due. A number that's no function's is one too.
+priv fn is_idle(p: progs.Program, f: u32) -> bool {
+    if f == 0 { return true }
+    let function = p.functions.get_cloned(f.to_u64())
+    function is .Some(found) && found.body is .Code(first) && p.statements[first].op == .Done
+}
+
+/// Whether two functions go by the same name. A name that only one program has says nothing: a
+/// translator may have made it up.
+priv fn is_same_function(a: progs.Program, x: u32, b: progs.Program, y: u32, functions: Set<str>) -> bool {
+    if is_idle(a, x) || is_idle(b, y) { return is_idle(a, x) && is_idle(b, y) }
+    let name_in_a = a.function_name(x) ?? ""
+    let name_in_b = b.function_name(y) ?? ""
+    name_in_a == name_in_b || !functions.contains(name_in_a) || !functions.contains(name_in_b)
+}
+
+priv fn SharedField.show(f: SharedField, vm: bqcvm.Vm, e: bqcvm.Entity, field: Option<u64>) -> str {
+    let word = field_word(vm, e, field, 0)
+    match f.kind {
+        .Float => exact(std.f32.from_bits(word))
+        .Vector => exact_vector(bqcvm.vec3(field_float(vm, e, field, 0), field_float(vm, e, field, 1), field_float(vm, e, field, 2)))
+        .Text => quoted(vm.find_text(word) ?? b"")
+        .Function => if word == 0 { "no function" } else { vm.program.function_name(word) ?? "?" }
+        .Entity => "entity $word"
+        .Void | .Field | .Other => "$word"
+    }
+}
+
+/// What to call an entity in a report.
+pub fn entity_name(vm: bqcvm.Vm, e: bqcvm.Entity) -> str {
+    let field = field_named(vm, "classname").map { move def => def.at }
+    let class = vm.find_text(field_word(vm, e, field, 0)) ?? b""
+    if class.is_empty() { "entity ${e.index}" } else { "entity ${e.index} (${std.text.from_utf8_lossy(class)})" }
+}

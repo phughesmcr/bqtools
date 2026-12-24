@@ -1,0 +1,166 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Follows pr_cmds.c in Quake and Ironwail. Copyright id Software and others: see COPYRIGHT.
+
+/// The server: a level, its players and physics, around a virtual machine.
+///
+/// The VM runs the program until it asks for something, and `Server.builtin` does it. Much of that can
+/// run more of the program, such as the `touch` of a trigger that `setorigin` puts an entity in.
+namespace bqserver
+
+/// A program, and the level it plays.
+pub struct Server {
+    pub vm: bqcvm.Vm
+    /// How many `think` functions have run.
+    pub thinks: u64 = 0
+
+    /// What programs have precached, by `modelindex`. The first one is no model at all.
+    priv models: Vec<Model>
+    priv sounds: Set<str>
+    /// Model files that programs can precache.
+    priv model_files: Vec<Model>
+    /// The collision trees of the level, then of each model file that has some.
+    priv trees: Vec<Trees>
+    priv areas: Areas
+    priv sight: Sight
+    priv lookout: Lookout = Lookout {}
+    priv light_styles: Vec<Vec<u8>>
+
+    /// The places for players. Entity 1 belongs to the first, entity 2 to the second, and so on.
+    priv clients: Vec<Option<Client>>
+    /// `serverflags` for the next level: the runes that players found.
+    priv server_flags: f32 = 0.0
+    /// The level that the program or a player asked for.
+    pub request: Option<Request> = .None
+    /// Whether the program has called `changelevel` on this level.
+    priv is_changing: bool = false
+    /// Console commands that run at the end of the frame.
+    priv commands: Vec<u8>
+    priv cvars: Cvars
+
+    priv outbox: Outbox
+}
+
+/// A server for a program, without a level yet and with room for one player.
+pub fn Server.new(move program: progs.Program) -> Server {
+    let sv = Server {
+        vm: bqcvm.Vm.new(move program),
+        models: [Model { name: "", bounds: bqcvm.POINT }],
+        sounds: Set.new(),
+        model_files: [],
+        trees: [Trees { points: Tree { nodes: [] }, boxes: Tree { nodes: [] } }],
+        areas: Areas.new(bqcvm.POINT),
+        sight: Sight { rows: [], data: [], leaf_count: 0 },
+        light_styles: Vec.filled(LIGHT_STYLES, []),
+        clients: [.None],
+        commands: [],
+        cvars: Cvars.new(),
+        outbox: Outbox { events: [], message: [] },
+    }
+    sv.find_auto_cvars()
+    sv
+}
+
+/// Runs function `f` until it returns, doing what it asks of the engine on the way. That may be from
+/// inside a builtin. After a failure, call `stop` on the VM before running anything else.
+pub fn Server.nest(mut sv: Server, f: u32) needs { bqcvm.Console } fails { bqcvm.FaultKind } {
+    let run = sv.vm.start(f)?
+    while sv.vm.resume(mut run)? is .Some(builtin) {
+        sv.builtin(builtin)?
+    }
+}
+
+/// The same from outside the game, where a failure says what was running.
+pub fn Server.call(mut sv: Server, f: u32) needs { bqcvm.Console } fails { bqcvm.Fault } {
+    try { sv.nest(f)? } catch {
+        kind => fail sv.vm.stop(move kind)
+    }
+}
+
+/// Runs the program's function in `global` for `e`.
+pub fn Server.run_for(mut sv: Server, e: bqcvm.Entity, global: bqcvm.Global) needs { bqcvm.Console } fails { bqcvm.FaultKind } {
+    sv.vm.set_clock(sv.vm.time.to_f32())?
+    sv.vm.set_me(e)?
+    sv.nest(sv.vm.globals.words[sv.vm.at(global)?])?
+}
+
+/// Does what a builtin asks of the engine. Those that only take the VM go to `Vm.builtin`.
+pub fn Server.builtin(mut sv: Server, builtin: bqcvm.Builtin) needs { bqcvm.Console } fails { bqcvm.FaultKind } {
+    let x = sv.vm.arg_float(0)
+    let e = sv.vm.arg_entity(0)
+    match builtin {
+        .SetOrigin => {
+            sv.vm.set_vector(e, .Origin, sv.vm.arg_vector(1))?
+            sv.link(e)?
+        }
+        .SetModel => sv.set_model()?
+        .SetSize => sv.set_size(e, bqcvm.Bounds { low: sv.vm.arg_vector(1), high: sv.vm.arg_vector(2) })?
+        .MakeStatic => sv.make_static(e)?
+        .SetSpawnParms => sv.give_parms(e)?
+
+        .TraceLine => sv.trace_line()?
+        .CheckClient => sv.vm.return_entity(sv.check_client()?)
+        .CheckBottom => sv.vm.return_bool(sv.has_floor(e)?)
+        .PointContents => sv.vm.return_float(sv.contents_at(sv.vm.arg_vector(0))?.to_f32())
+        .Aim => sv.vm.return_vector(sv.aim(e)?)
+        .PrecacheSound => sv.precache_sound()?
+        .PrecacheModel => sv.precache_model()?
+        .PrecacheFile => sv.vm.return_word(sv.vm.arg_word(0))
+        .ChangeLevel => sv.change_level()?
+
+        .WalkMove => sv.vm.return_bool(sv.walk_move(x, sv.vm.arg_float(1))?)
+        .DropToFloor => sv.vm.return_bool(sv.drop_to_floor()?)
+        .ChangeYaw => sv.change_yaw()?
+        .MoveToGoal => sv.move_to_goal(x)?
+
+        .Sound => sv.start_sound()?
+        .AmbientSound => sv.ambient_sound()?
+        .LocalSound => sv.local_sound()?
+        .LightStyle => sv.light_style()?
+        .Particle => sv.particle()
+        .Bprint => sv.print_all()?
+        .Sprint => sv.print_one(false)?
+        .CenterPrint => sv.print_one(true)?
+        .StuffCmd => sv.stuff_command()?
+        .WriteByte => sv.write(byte(sv.vm.arg_int(1)))?
+        .WriteShort => sv.write(short(sv.vm.arg_int(1)))?
+        .WriteLong => sv.write(long(sv.vm.arg_int(1)))?
+        .WriteCoord => sv.write(short(bqcvm.round(sv.vm.arg_float(1) * 8.0).to_i32()))?
+        .WriteAngle => sv.write(byte(bqcvm.round((sv.vm.arg_float(1).to_f64() * 256.0 / 360.0).to_f32()).to_i32()))?
+        .WriteString => sv.write(terminated(sv.vm.arg_bytes(1)?.to_vec()))?
+        .WriteEntity => sv.write(short(sv.vm.arg_word(1).to_i32()))?
+
+        .Cvar => sv.vm.return_float(sv.cvars.get(sv.vm.arg_text(0)?))
+        .CvarSet => sv.set_cvar(sv.vm.arg_text(0)?, bqcvm.atof(sv.vm.arg_bytes(1)?))
+        .LocalCmd => sv.add_command(sv.vm.arg_bytes(0)?)
+        .ClientCommand => sv.command_for_client()?
+        .CheckCommand => sv.vm.return_float(sv.command_kind(sv.vm.arg_text(0)?))
+        // As in Ironwail, which lets programs use the others without saying so.
+        .CheckExtension => sv.vm.return_bool(sv.vm.arg_text(0)? == "FTE_QC_CHECKCOMMAND")
+        .Remove => sv.remove(e)?
+        .ObjError => {
+            // The VM frees `self`, which the level's lists mustn't keep.
+            sv.areas.remove(sv.vm.me()?)
+            sv.vm.builtin(builtin)?
+        }
+
+        _ => sv.vm.builtin(builtin)?
+    }
+}
+
+/// `setsize`.
+pub fn Server.set_size(mut sv: Server, e: bqcvm.Entity, size: bqcvm.Bounds) fails { bqcvm.FaultKind } {
+    if size.low.x > size.high.x || size.low.y > size.high.y || size.low.z > size.high.z {
+        fail .Program("backwards mins/maxs")
+    }
+    sv.vm.set_vector(e, .Mins, size.low)?
+    sv.vm.set_vector(e, .Maxs, size.high)?
+    sv.vm.set_vector(e, .Size, size.high.sub(size.low))?
+    sv.link(e)?
+}
+
+/// `remove`.
+pub fn Server.remove(mut sv: Server, e: bqcvm.Entity) fails { bqcvm.FaultKind } {
+    sv.vm.entities.check(e)?
+    sv.areas.remove(e)
+    sv.vm.remove(e)?
+}

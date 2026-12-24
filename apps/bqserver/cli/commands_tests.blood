@@ -1,0 +1,172 @@
+/// The whole command line, with files in memory and output that the test can read. These are the same
+/// commands that `main` runs. Only the layers under them are different.
+namespace bqserver
+
+/// Does what `line` says, as if someone had typed it after `bqserver`.
+priv fn enter(line: str) needs { std.sys.Fs, std.sys.Stdio, std.tasks.Tasks, bqcvm.Console } fails { std.sys.IoError, bqcvm.CliError } {
+    let command = cli.parse_versioned<Command>("bqserver", VERSION, line.split(" ")) catch {
+        cli.Usage { message, .. } => fail bqcvm.CliError { why: message }
+    }
+    command.run()?
+}
+
+/// What a command that can't go on says.
+priv fn complaint(line: str) -> str needs { std.sys.Fs, std.sys.Stdio, std.tasks.Tasks, bqcvm.Console } fails { std.sys.IoError } {
+    try {
+        enter(line)?
+        "it worked"
+    } catch {
+        bqcvm.CliError { why } => why
+        e => fail e
+    }
+}
+
+/// A directory entry is a name, padded with zeros, then where the file is and how long.
+priv const ENTRY_BYTES: u64 = 64
+priv const NAME_BYTES: u64 = 56
+
+priv fn pak_with(name: str, data: [u8]) -> Vec<u8> {
+    let pak = std.bytes.Bytes.new()
+    pak.push_str("PACK")
+    pak.push_u32_le((12 + data.len()).to_u32())
+    pak.push_u32_le(ENTRY_BYTES.to_u32())
+    pak.push_bytes(data)
+    pak.push_str(name)
+    pak.resize(12 + data.len() + NAME_BYTES, 0)
+    pak.push_u32_le(12)
+    pak.push_u32_le(data.len().to_u32())
+    pak.into_vec()
+}
+
+test "play follows its script" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.tasks.PoolTasks, bqcvm.Console.Stdout } {
+        std.sys.Fs.write("/progs.dat", game_program(true).bytes())?
+        std.sys.Fs.write("/room.bsp", room_bytes(std.bytes.of_str(WORLDSPAWN)))?
+        std.sys.write_text("/script", "0.5 forward 400\n1 forward 0\n3 quit")?
+        enter("play /progs.dat /room.bsp /script")?
+        assert std.sys.Stdio.Capture.stdout_text()?.contains("room after 4.3 seconds")
+    }
+}
+
+test "play says which commands nobody knows, and stops at quit" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.tasks.PoolTasks, bqcvm.Console.Stdout } {
+        std.sys.Fs.write("/progs.dat", game_program(true).bytes())?
+        std.sys.Fs.write("/room.bsp", room_bytes(std.bytes.of_str(WORLDSPAWN)))?
+        std.sys.write_text("/script", "sikll 2\n0.5 foward 400\n1 quit\n5 echo never")?
+        enter("play /progs.dat /room.bsp /script")?
+        assert std.sys.Stdio.Capture.stderr_text()? == "bqserver: unknown command: sikll 2\nbqserver: unknown command: foward 400\n"
+        let out = std.sys.Stdio.Capture.stdout_text()?
+        assert out.contains("room after 2.2 seconds")
+        assert !out.contains("never")
+    }
+}
+
+test "map, check and compare need a time that ends" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.tasks.PoolTasks, bqcvm.Console.Stdout } {
+        for line in ["map /p.dat /room.bsp inf", "check /p.dat /levels.pak nan", "compare /p.dat /p.dat /room.bsp inf"] {
+            assert complaint(line)?.starts_with("SECONDS has to be a number")
+        }
+    }
+}
+
+/// The test game with a `caller`, which gives the console a command when it spawns.
+priv fn game_that_calls(command: str) -> Vec<u8> {
+    let a = game_program(false)
+    let localcmd = a.builtin("localcmd", 46)
+    let text = a.string(command)
+    let _ = a.function("caller", progs.Locals {})
+    a.emit("STORE_S", [text, progs.parm(0)])
+    a.emit("CALL1", [localcmd])
+    a.emit("DONE", [])
+    a.bytes()
+}
+
+test "map names the level that comes next, also when it's the same one" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.tasks.PoolTasks, bqcvm.Console.Stdout } {
+        std.sys.Fs.write("/room.bsp", room_bytes(std.bytes.of_str("$WORLDSPAWN { \"classname\" \"caller\" }")))?
+        for (command, next) in [("restart\n", "room"), ("changelevel E1M2\n", "e1m2")] {
+            std.sys.Fs.write("/progs.dat", game_that_calls(command))?
+            enter("map /progs.dat /room.bsp 1")?
+            assert std.sys.Stdio.Capture.stdout_text()?.ends_with("next level  $next\n")
+            std.sys.Stdio.Capture.clear_stdout()
+        }
+    }
+}
+
+test "check runs every level, and tells the good from the bad" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.tasks.PoolTasks, bqcvm.Console.Stdout } {
+        std.sys.Fs.write("/progs.dat", game_program(true).bytes())?
+        let room = room_bytes(std.bytes.of_str(WORLDSPAWN))
+        std.sys.Fs.write("/good.pak", pak_with("maps/room.bsp", room))?
+        enter("check /progs.dat /good.pak 1")?
+        assert std.sys.Stdio.Capture.stdout_text()?.starts_with("room                0 thinks, 0 faults")
+
+        std.sys.Fs.write("/bad.pak", pak_with("maps/junk.bsp", b"not a level"))?
+        assert complaint("check /progs.dat /bad.pak 1")? == "1 of 1 levels had faults"
+    }
+}
+
+test "compare plays every level twice, and says where the programs differ" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.tasks.PoolTasks, bqcvm.Console.Stdout } {
+        std.sys.Fs.write("/a.dat", game_program(true).bytes())?
+        std.sys.Fs.write("/b.dat", game_program(false).bytes())?
+        std.sys.Fs.write("/levels.pak", pak_with("maps/room.bsp", room_bytes(std.bytes.of_str(WORLDSPAWN))))?
+        enter("compare /a.dat /a.dat /levels.pak 6")?
+        assert std.sys.Stdio.Capture.stdout_text()?.starts_with("room                the same alone (0 events); the same with a player (")
+
+        std.sys.Stdio.Capture.clear_stdout()
+        assert complaint("compare /a.dat /b.dat /levels.pak 6")? == "0 of 1 levels play the same"
+        assert std.sys.Stdio.Capture.stdout_text()?.contains("; different with a player after 0.00 seconds")
+    }
+}
+
+test "compare says which commands of its script nobody knows, once" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.tasks.PoolTasks, bqcvm.Console.Stdout } {
+        std.sys.Fs.write("/progs.dat", game_program(true).bytes())?
+        std.sys.Fs.write("/room.bsp", room_bytes(std.bytes.of_str(WORLDSPAWN)))?
+        std.sys.write_text("/script", "sikll 2\nskill 2\n0.5 foward 400\n0.6 foward 400\n1 say hi\n2 quit")?
+        enter("compare /progs.dat /progs.dat /room.bsp 1 /script")?
+        assert std.sys.Stdio.Capture.stderr_text()? == "bqserver: unknown command: sikll 2\nbqserver: unknown command: foward 400\n"
+    }
+}
+
+test "play says it of a script without a time in it too" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.tasks.PoolTasks, bqcvm.Console.Stdout } {
+        std.sys.Fs.write("/progs.dat", game_program(true).bytes())?
+        std.sys.Fs.write("/room.bsp", room_bytes(std.bytes.of_str(WORLDSPAWN)))?
+        std.sys.write_text("/script", "bogus")?
+        enter("play /progs.dat /room.bsp /script")?
+        assert std.sys.Stdio.Capture.stderr_text()? == "bqserver: unknown command: bogus\n"
+    }
+}
+
+test "programs that don't even start aren't the same" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.tasks.PoolTasks, bqcvm.Console.Stdout } {
+        std.sys.Fs.write("/progs.dat", game_program(false).bytes())?
+        assert complaint("compare /progs.dat /progs.dat /none.bsp")? == "0 of 1 levels play the same"
+        assert std.sys.Stdio.Capture.stdout_text()?.contains("can't start alone: ")
+    }
+}
+
+test "a command that can't go on says why" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.tasks.PoolTasks, bqcvm.Console.Stdout } {
+        std.sys.write_text("/notes.txt", "not a program")?
+        assert complaint("check /notes.txt /none.pak")?.starts_with("/notes.txt: ")
+        assert complaint("fly /notes.txt")?.contains("fly")
+    }
+}
+
+test "play leaves a broken pipe to main, which knows that it's no failure" {
+    provide { std.sys.MemFs, std.sys.Stdio.BrokenPipe, std.tasks.PoolTasks, bqcvm.Console.Drop } {
+        std.sys.Fs.write("/progs.dat", game_program(true).bytes())?
+        std.sys.Fs.write("/room.bsp", room_bytes(std.bytes.of_str(WORLDSPAWN)))?
+        let is_left = try {
+            enter("play /progs.dat /room.bsp")?
+            false
+        } catch {
+            std.sys.IoError { kind, .. } => kind is .BrokenPipe
+            e => fail e
+        }
+        assert is_left
+    }
+}

@@ -1,0 +1,110 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Follows sv_phys.c in Quake and Ironwail. Copyright id Software and others: see COPYRIGHT.
+
+/// Doors, lifts and trains. They go where the program sends them, and push whatever is in the way.
+namespace bqserver
+
+/// Runs a pusher's turn. Its clock `ltime` only moves when it does, and stops at `nextthink`, so that
+/// it arrives exactly when it thinks.
+pub fn Server.push_turn(mut sv: Server, e: bqcvm.Entity, dt: f64) needs { bqcvm.Console } fails { bqcvm.FaultKind } {
+    let before = sv.vm.float(e, .Ltime)?
+    let due = sv.vm.float(e, .Nextthink)?
+    let is_arriving = due.to_f64() < before.to_f64() + dt
+    let step = if is_arriving { std.f32.max(due - before, 0.0) } else { dt.to_f32() }
+    if step != 0.0 { sv.push(e, step)? }
+    if due > before && due <= sv.vm.float(e, .Ltime)? { sv.think(e, sv.vm.time.to_f32())? }
+}
+
+/// Where an entity was before a pusher moved it.
+@derive(Copy)
+priv struct Moved {
+    entity: bqcvm.Entity
+    from: bqcvm.Vec3
+}
+
+/// Moves the pusher `e`, with whatever rides on it or is in its way. If something can't get out of the
+/// way then nothing moves, and the pusher's `blocked` function runs.
+priv fn Server.push(mut sv: Server, e: bqcvm.Entity, dt: f32) needs { bqcvm.Console } fails { bqcvm.FaultKind } {
+    sv.vm.set_float(e, .Ltime, sv.vm.float(e, .Ltime)? + dt)?
+    let velocity = sv.vm.vector(e, .Velocity)?
+    if velocity.is_zero() { return }
+    let by = velocity.scale(dt)
+    let reach = sv.vm.reach(e)?.moved(by)
+    let from = sv.vm.vector(e, .Origin)?
+    sv.vm.set_vector(e, .Origin, from.add(by))?
+    sv.link(e)?
+
+    let moved: Vec<Moved> = []
+    // Entities that a touch makes on the way don't count.
+    for i in 1..sv.vm.entities.len() {
+        let x = bqcvm.Entity.at(i)
+        let is_rider = sv.vm.has_flag(x, bqcvm.FL_ONGROUND)? && sv.vm.entity(x, .Groundentity)? == e
+        if !sv.can_be_pushed(x)? || !is_rider && !sv.is_in_way(x, reach)? { continue }
+        if sv.vm.move_type(x)? != .Walk { sv.vm.remove_flag(x, bqcvm.FL_ONGROUND)? }
+        let start = sv.vm.vector(x, .Origin)?
+        moved.push(Moved { entity: x, from: start })
+        sv.push_aside(e, x, by)?
+        if sv.has_room(x, e, is_rider)? { continue }
+
+        sv.vm.set_vector(x, .Origin, start)?
+        sv.link_and_touch(x)?
+        sv.vm.set_vector(e, .Origin, from)?
+        sv.link(e)?
+        sv.vm.set_float(e, .Ltime, sv.vm.float(e, .Ltime)? - dt)?
+        sv.run_blocked(e, x)?
+        for m in moved {
+            sv.vm.set_vector(m.entity, .Origin, m.from)?
+            sv.link(m.entity)?
+        }
+        return
+    }
+}
+
+priv fn Server.can_be_pushed(sv: Server, x: bqcvm.Entity) -> bool fails { bqcvm.FaultKind } {
+    let kind = sv.vm.move_type(x)?
+    sv.vm.entities.is_in_use(x) && kind != .Push && kind != .Still && kind != .Noclip
+}
+
+/// Whether `x` is stuck, now that the pusher fills `reach`.
+priv fn Server.is_in_way(sv: Server, x: bqcvm.Entity, reach: bqcvm.Bounds) -> bool fails { bqcvm.FaultKind } {
+    sv.vm.reach(x)?.overlaps(reach) && sv.stuck_in(x)? is .Some(_)
+}
+
+/// Moves `x` by the same amount as the pusher `e`, which it passes through.
+priv fn Server.push_aside(mut sv: Server, e: bqcvm.Entity, x: bqcvm.Entity, by: bqcvm.Vec3) needs { bqcvm.Console } fails { bqcvm.FaultKind } {
+    if !sv.vm.solid(e)?.is_obstacle() { return }
+    let solid = sv.vm.float(e, .Solid)?
+    sv.vm.set_float(e, .Solid, bqcvm.SOLID_NOTHING)?
+    let outcome = try sv.move_by(x, by)
+    sv.vm.set_float(e, .Solid, solid)?
+    let _ = outcome?
+}
+
+/// Whether `x` is all right where the pusher `e` moved it.
+priv fn Server.has_room(mut sv: Server, x: bqcvm.Entity, e: bqcvm.Entity, is_rider: bool) -> bool fails { bqcvm.FaultKind } {
+    let .Some(block) = sv.stuck_in(x)? else { return true }
+    let size = sv.vm.size(x)?
+    // Something without a width can't be crushed.
+    if size.low.x == size.high.x { return true }
+    if !sv.vm.solid(x)?.is_obstacle() {
+        // A corpse is squashed flat.
+        let flat = bqcvm.vec3(0.0, 0.0, size.low.z)
+        sv.vm.set_vector(x, .Mins, flat)?
+        sv.vm.set_vector(x, .Maxs, flat)?
+        return true
+    }
+    if !is_rider || block != e { return false }
+    // Rounding can sink a rider into a lift. Ironwail lifts it back out.
+    let at = sv.vm.vector(x, .Origin)?
+    sv.vm.set_vector(x, .Origin, bqcvm.Vec3 { z: (at.z.to_f64() + GAP).to_f32(), ..at })?
+    sv.stuck_in(x)? is .None
+}
+
+/// Tells the pusher `e` what blocked it. A door may hurt it, or go back.
+priv fn Server.run_blocked(mut sv: Server, e: bqcvm.Entity, by: bqcvm.Entity) needs { bqcvm.Console } fails { bqcvm.FaultKind } {
+    let blocked = sv.vm.word(e, .Blocked)?
+    if blocked == 0 { return }
+    sv.vm.set_me(e)?
+    sv.vm.set_other(by)?
+    sv.nest(blocked)?
+}

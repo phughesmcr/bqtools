@@ -1,0 +1,132 @@
+/// Two programs that play the same game side by side.
+///
+/// Both do everything at the same time, and after each step they have to look the same from outside: what
+/// they said, and the engine's fields of every entity. The rest is theirs to do as they like, so a
+/// program compares equal to itself translated and compiled again.
+namespace bqserver
+
+/// Numbers that the engine takes from a program for the players' score.
+priv const COUNTS: [bqcvm.Global; 5] = [.Serverflags, .TotalMonsters, .KilledMonsters, .TotalSecrets, .FoundSecrets]
+
+/// Two games, and what to compare of them.
+pub struct Comparison {
+    priv a: Session
+    priv b: Session
+    priv fields: Vec<SharedField> = []
+    /// The names of the functions that both programs have.
+    priv functions: Set<str>
+    /// How many events both have sent.
+    pub events: u64 = 0
+}
+
+/// How two programs got on with a game.
+pub enum Ending {
+    /// They played it to the end.
+    Same
+    /// They were the same until neither could go on.
+    Stopped(str)
+    /// Neither could start, which proves nothing.
+    Refused(str)
+    Different(Difference)
+}
+
+/// A step that both games take.
+priv enum Act {
+    Begin { with_player: bool }
+    Advance
+    Enter(str)
+}
+
+/// Puts two games side by side. Neither has begun.
+pub fn Comparison.new(move a: Session, move b: Session) -> Comparison {
+    let names_in_a: Set<str> = Set.new()
+    for f in a.sv.vm.program.functions {
+        let _ = names_in_a.insert(a.sv.vm.program.name(f.name))
+    }
+    let functions: Set<str> = Set.new()
+    for f in b.sv.vm.program.functions {
+        let name = b.sv.vm.program.name(f.name)
+        if names_in_a.contains(name) { let _ = functions.insert(name) }
+    }
+    Comparison { a, b, functions }
+}
+
+/// Plays both games until their script ends or something differs.
+pub fn Comparison.play(mut c: Comparison, with_player: bool) -> Ending needs { std.sys.Fs } {
+    try {
+        c.fields = shared_fields(c.a.sv.vm, c.b.sv.vm)?
+        if c.take(.Begin { with_player })? is .Some(why) { return .Refused(why) }
+        while !c.a.is_over() {
+            if c.take(.Advance)? is .Some(why) { return .Stopped(why) }
+            let .Some(map) = c.a.wanted_level() else { continue }
+            if c.take(.Enter(map))? is .Some(why) { return .Stopped(why) }
+        }
+        .Same
+    } catch {
+        difference => .Different(difference)
+    }
+}
+
+/// How far the games got, for a report. The second time is the one that programs know.
+pub fn Comparison.place(c: Comparison) -> str {
+    "after ${seconds_text(c.a.clock)} seconds, at time ${seconds_text(c.a.sv.vm.time)} on ${c.a.map}"
+}
+
+/// The commands of the script that neither game knew.
+pub fn Comparison.unknown(c: Comparison) -> Vec<str> { c.a.unknown.clone() }
+
+priv fn seconds_text(seconds: f64) -> str { std.text.fmt_f64_fixed_ties_even(seconds, 2) }
+
+/// Lets both games do the same, and checks that it came to the same. Returns why neither can go on, if
+/// that's so.
+priv fn Comparison.take(mut c: Comparison, act: Act) -> Option<str> needs { std.sys.Fs } fails { Difference } {
+    let a = c.a.perform(act)
+    let b = c.b.perform(act)
+    check_all_same("a fault", a.faults, b.faults)?
+    check_all_same("an event", a.events, b.events)?
+    check_all_same("the console", a.console, b.console)?
+    check_same("why it stopped", a.refusal ?? "it goes on", b.refusal ?? "it goes on")?
+    check_same("the next level", c.a.wanted_level() ?? "none", c.b.wanted_level() ?? "none")?
+    c.check_counts()?
+    c.check_entities()?
+    c.events += a.events.len()
+    a.refusal
+}
+
+/// Does `act`, and returns what came of it. What the program prints is part of that.
+priv fn Session.perform(mut s: Session, act: Act) -> Shown needs { std.sys.Fs } {
+    provide { Hearing.Console } {
+        let refusal = try {
+            match act {
+                .Begin { with_player } => s.begin(with_player)?
+                .Advance => s.advance()?
+                .Enter(map) => s.enter(map.clone())?
+            }
+            Option<str>.None
+        } catch {
+            bqcvm.CliError { why } => .Some(why)
+            kind => .Some(kind.message())
+        }
+        s.take_shown(Hearing.heard(), move refusal)
+    }
+}
+
+priv fn Comparison.check_counts(c: Comparison) fails { Difference } {
+    for count in COUNTS {
+        check_same(count.name(), exact(c.a.sv.vm.optional(count)), exact(c.b.sv.vm.optional(count)))?
+    }
+}
+
+priv fn Comparison.check_entities(c: Comparison) fails { Difference } {
+    let a = c.a.sv.vm
+    let b = c.b.sv.vm
+    for i in 0..std.num.max(a.entities.len(), b.entities.len()) {
+        let e = bqcvm.Entity.at(i)
+        if !a.entities.is_in_use(e) && !b.entities.is_in_use(e) { continue }
+        if !a.entities.is_in_use(e) { fail Difference { what: entity_name(b, e), a: "not there", b: "there" } }
+        if !b.entities.is_in_use(e) { fail Difference { what: entity_name(a, e), a: "there", b: "not there" } }
+        for field in c.fields {
+            field.check(a, b, e, c.functions)?
+        }
+    }
+}

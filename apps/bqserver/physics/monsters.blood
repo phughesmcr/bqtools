@@ -1,0 +1,137 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Follows sv_move.c and sv_phys.c in Quake and Ironwail. Copyright id Software and others: see COPYRIGHT.
+
+/// How monsters walk.
+///
+/// A monster doesn't have a speed. Its animation says how far each frame of it goes, and the engine
+/// moves it there in one step, if there is floor to stand on.
+namespace bqserver
+
+/// The highest step that players and monsters climb.
+pub const STEP: f32 = 18.0
+
+/// Runs a monster's turn. It falls if it's off the ground, and otherwise moves only when it thinks.
+pub fn Server.monster_turn(mut sv: Server, e: bqcvm.Entity, dt: f64) needs { bqcvm.Console } fails { bqcvm.FaultKind } {
+    if !sv.vm.has_flag(e, bqcvm.FL_SUPPORTED)? {
+        sv.add_gravity(e, dt)?
+        sv.limit_velocity(e)?
+        let _ = sv.slide(e, dt.to_f32())?
+        sv.link_and_touch(e)?
+    }
+    let _ = sv.think_if_due(e, dt)?
+    if sv.vm.entities.is_in_use(e) { sv.check_water(e)? }
+}
+
+/// `droptofloor`: puts `self` on the floor within 256 units below it.
+pub fn Server.drop_to_floor(mut sv: Server) -> bool fails { bqcvm.FaultKind } {
+    let e = sv.vm.me()?
+    let start = sv.vm.vector(e, .Origin)?
+    let t = sv.trace_from(e, start, start.sub(bqcvm.vec3(0.0, 0.0, 256.0)), .Everything)?
+    if t.fraction == 1.0 || t.all_solid { return false }
+    sv.vm.set_vector(e, .Origin, t.end)?
+    sv.link(e)?
+    sv.stand_on(e, t.hit ?? bqcvm.WORLD)?
+    true
+}
+
+/// `checkbottom`: whether there is floor under all four corners of `e`, without a big step.
+pub fn Server.has_floor(sv: Server, e: bqcvm.Entity) -> bool fails { bqcvm.FaultKind } {
+    let b = sv.vm.size(e)?.moved(sv.vm.vector(e, .Origin)?)
+    let z = b.low.z
+    let corners: [bqcvm.Vec3; 4] = [bqcvm.vec3(b.low.x, b.low.y, z), bqcvm.vec3(b.low.x, b.high.y, z), bqcvm.vec3(b.high.x, b.low.y, z), bqcvm.vec3(b.high.x, b.high.y, z)]
+    // Usually it's all solid just below, which is quicker to find out.
+    let is_solid = true
+    for c in corners {
+        if is_solid && sv.contents_at(bqcvm.Vec3 { z: z - 1.0, ..c })? != SOLID { is_solid = false }
+    }
+    if is_solid { return true }
+
+    let .Some(middle) = sv.floor_below(e, bqcvm.vec3((b.low.x + b.high.x) * 0.5, (b.low.y + b.high.y) * 0.5, z))? else { return false }
+    for c in corners {
+        let .Some(floor) = sv.floor_below(e, c)? else { return false }
+        if middle - floor > STEP { return false }
+    }
+    true
+}
+
+/// How high the floor is within two steps below `p`.
+priv fn Server.floor_below(sv: Server, e: bqcvm.Entity, p: bqcvm.Vec3) -> Option<f32> fails { bqcvm.FaultKind } {
+    let t = sv.trace(p, bqcvm.Vec3 { z: p.z - 2.0 * STEP, ..p }, bqcvm.POINT, .Brushes, e)?
+    if t.fraction == 1.0 { .None } else { .Some(t.end.z) }
+}
+
+/// What came of a monster's step.
+@derive(Copy, Eq)
+priv enum Stepped {
+    Moved
+    /// It moved, but there's no floor there.
+    Falling
+    Blocked
+}
+
+/// Moves a monster by `by` if it can go there, and returns whether it could. This is the engine's
+/// `SV_movestep`. With `relink`, it also touches what is there.
+pub fn Server.step(mut sv: Server, e: bqcvm.Entity, by: bqcvm.Vec3, relink: bool) -> bool needs { bqcvm.Console } fails { bqcvm.FaultKind } {
+    let stepped = if sv.vm.has_flag(e, bqcvm.FL_SWIM | bqcvm.FL_FLY)? { sv.fly_step(e, by)? } else { sv.walk_step(e, by)? }
+    if stepped == .Blocked { return false }
+    if relink { sv.link_and_touch(e)? }
+    if stepped == .Falling { sv.vm.remove_flag(e, bqcvm.FL_ONGROUND)? }
+    true
+}
+
+/// Moves a flyer or a swimmer, which also rises or sinks towards its enemy if there's room.
+priv fn Server.fly_step(mut sv: Server, e: bqcvm.Entity, by: bqcvm.Vec3) -> Stepped fails { bqcvm.FaultKind } {
+    let from = sv.vm.vector(e, .Origin)?
+    let to = from.add(by)
+    let enemy = sv.vm.entity(e, .Enemy)?
+    if enemy != bqcvm.WORLD {
+        let above = from.z - sv.vm.vector(enemy, .Origin)?.z
+        let near = to
+        if above > 40.0 { near.z -= 8.0 }
+        if above < 30.0 { near.z += 8.0 }
+        if sv.fly_to(e, near)? is .Some(stepped) { return stepped }
+    }
+    sv.fly_to(e, to)? ?? .Blocked
+}
+
+/// Goes to `to`, or returns nothing if something is in the way.
+priv fn Server.fly_to(mut sv: Server, e: bqcvm.Entity, to: bqcvm.Vec3) -> Option<Stepped> fails { bqcvm.FaultKind } {
+    let t = sv.trace_from(e, sv.vm.vector(e, .Origin)?, to, .Everything)?
+    if t.fraction != 1.0 { return .None }
+    // Fish stay in the water.
+    if sv.vm.has_flag(e, bqcvm.FL_SWIM)? && sv.contents_at(t.end)? == EMPTY { return .Some(.Blocked) }
+    sv.vm.set_vector(e, .Origin, t.end)?
+    .Some(.Moved)
+}
+
+/// Moves a walker, up or down a step but not off a ledge.
+priv fn Server.walk_step(mut sv: Server, e: bqcvm.Entity, by: bqcvm.Vec3) -> Stepped fails { bqcvm.FaultKind } {
+    let from = sv.vm.vector(e, .Origin)?
+    let to = from.add(by)
+    // Come down from a step above to a step below.
+    let above = bqcvm.Vec3 { z: to.z + STEP, ..to }
+    let below = bqcvm.Vec3 { z: above.z - STEP * 2.0, ..to }
+    let t = sv.trace_from(e, above, below, .Everything)?
+    if t.all_solid { return .Blocked }
+    if t.start_solid {
+        // The ceiling is low here. Try without the step up.
+        t = sv.trace_from(e, bqcvm.Vec3 { z: above.z - STEP, ..to }, below, .Everything)?
+        if t.all_solid || t.start_solid { return .Blocked }
+    }
+    // Only a monster whose floor has gone walks on without one.
+    let is_loose = sv.vm.has_flag(e, bqcvm.FL_PARTIALGROUND)?
+    if t.fraction == 1.0 {
+        if !is_loose { return .Blocked }
+        sv.vm.set_vector(e, .Origin, to)?
+        return .Falling
+    }
+    sv.vm.set_vector(e, .Origin, t.end)?
+    if sv.has_floor(e)? {
+        if is_loose { sv.vm.remove_flag(e, bqcvm.FL_PARTIALGROUND)? }
+        sv.vm.set_entity(e, .Groundentity, t.hit ?? bqcvm.WORLD)?
+        return .Moved
+    }
+    if is_loose { return .Moved }
+    sv.vm.set_vector(e, .Origin, from)?
+    .Blocked
+}

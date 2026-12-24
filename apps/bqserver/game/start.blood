@@ -1,0 +1,163 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Follows sv_main.c and pr_edict.c in Quake and Ironwail. Copyright id Software and others: see COPYRIGHT.
+
+/// Starting a level.
+///
+/// The level's file lists its entities as text. The program has a function for each kind, named after
+/// its `classname`, and running those is what fills the level with monsters and doors.
+namespace bqserver
+
+/// The fields that every level needs.
+pub const LEVEL_FIELDS: [bqcvm.Field; 26] = [
+    .Absmin, .Absmax, .Origin, .Angles, .Velocity, .Avelocity, .Mins, .Maxs, .Size, .Movetype, .Solid, .Flags, .Owner
+    .Modelindex, .Touch, .Blocked, .Think, .Nextthink, .Ltime, .Enemy, .Goalentity, .Groundentity, .IdealYaw
+    .YawSpeed, .Watertype, .Waterlevel
+]
+
+/// The fields that players need besides.
+pub const PLAYER_FIELDS: [bqcvm.Field; 18] = [
+    .Health, .ViewOfs, .VAngle, .Punchangle, .Oldorigin, .Fixangle, .Idealpitch, .TeleportTime, .Movedir, .Button0
+    .Button2, .Impulse, .DmgTake, .DmgSave, .DmgInflictor, .Colormap, .Team, .Netname
+]
+
+/// Bits of an entity's `spawnflags` that keep it out of some games.
+priv const NOT_EASY: i32 = 256
+priv const NOT_DEATHMATCH: i32 = 2048
+
+/// What came of a level's entities.
+pub struct Loaded {
+    pub spawned: u64 = 0
+    /// Left out by the skill or deathmatch flags.
+    pub skipped: u64 = 0
+    /// Classnames without a spawn function.
+    pub unknown: Vec<str>
+    pub failures: Vec<Failure>
+}
+
+/// Starts `level` as `maps/NAME.bsp` the way `sv.request` says, or as a new game without one. Runs its
+/// spawn functions, lets things settle for two frames, and brings in the players that joined.
+pub fn Server.enter_level(mut sv: Server, name: str, level: Level) -> Loaded needs { bqcvm.Console } fails { bqcvm.FaultKind } {
+    let lost: Vec<Failure> = []
+    match sv.request.clone() ?? .Map(name.clone()) {
+        .Change(_) => {
+            try { sv.save_parms()? } catch {
+                kind => lost.push(sv.failure(bqcvm.Entity.at(1), move kind))
+            }
+        }
+        .Map(_) => sv.forget_progress()
+        .Restart => {}
+    }
+    let loaded = sv.settle(name, level)?
+    for player in sv.joined_players() {
+        try { sv.put_client(player)? } catch {
+            kind => loaded.failures.push(sv.failure(player, move kind))
+        }
+    }
+    loaded.failures.append_move(move lost)
+    loaded
+}
+
+/// Starts a level and runs its first two frames, without players.
+pub fn Server.settle(mut sv: Server, name: str, level: Level) -> Loaded needs { bqcvm.Console } fails { bqcvm.FaultKind } {
+    let loaded = sv.start_level(name, level)?
+    for _ in 0..2 {
+        sv.run_entities(0.1, false, mut loaded.failures)?
+    }
+    loaded
+}
+
+/// Starts `level` with empty places for the players, and runs its spawn functions. `enter_level` does
+/// more, and is the one for playing.
+pub fn Server.start_level(mut sv: Server, name: str, level: Level) -> Loaded needs { bqcvm.Console } fails { bqcvm.FaultKind } {
+    for field in LEVEL_FIELDS {
+        let _ = sv.vm.field_defs.require(field)?
+    }
+    sv.forget_level()
+    sv.add_level_models(name, level)
+    sv.areas = Areas.new(level.models[0].bounds)
+    sv.trees[0] = level.trees.clone()
+    sv.sight = level.sight.clone()
+
+    sv.vm.set_word(bqcvm.WORLD, .Model, sv.models[1].handle)?
+    sv.vm.set_float(bqcvm.WORLD, .Modelindex, 1.0)?
+    sv.vm.set_float(bqcvm.WORLD, .Solid, bqcvm.SOLID_BRUSH)?
+    sv.vm.set_float(bqcvm.WORLD, .Movetype, bqcvm.MOVE_PUSH)?
+    sv.vm.globals.words[sv.vm.at(.Mapname)?] = sv.vm.strings.keep(std.bytes.of_str(name))
+    sv.vm.globals.set_float(sv.vm.at(.Deathmatch)?, sv.cvars.get("deathmatch"))
+    sv.vm.globals.set_float(sv.vm.at(.Coop)?, sv.cvars.get("coop"))
+    sv.vm.set_optional(.Serverflags, sv.server_flags)
+    sv.set_cvar("skill", std.num.clamp((sv.cvars.get("skill") + 0.5).to_i32(), 0, 3).to_f32())
+    let loaded = sv.spawn_all(level.entities)?
+    sv.vm.is_loading = false
+    loaded
+}
+
+/// Forgets the last level, but not the players, console variables and model files.
+priv fn Server.forget_level(mut sv: Server) {
+    sv.vm.globals.words = sv.vm.program.globals.clone()
+    sv.find_auto_cvars()
+    sv.vm.strings = bqcvm.Strings.new()
+    sv.vm.entities = bqcvm.Entities.new(sv.vm.program.entity_width, sv.clients.len())
+    sv.models.truncate(1)
+    sv.sounds = Set.new()
+    sv.light_styles = Vec.filled(LIGHT_STYLES, [])
+    sv.lookout = Lookout {}
+    sv.vm.tokens.clear()
+    sv.commands.clear()
+    sv.request = .None
+    sv.is_changing = false
+    sv.vm.is_loading = true
+    sv.thinks = 0
+    sv.vm.time = 1.0
+}
+
+/// Precaches the level itself, and the doors and such that are part of it.
+priv fn Server.add_level_models(mut sv: Server, name: str, level: Level) {
+    for i in 0..level.models.len() {
+        let model: str = if i == 0 { "maps/$name.bsp" } else { "*$i" }
+        let handle = sv.vm.strings.keep(std.bytes.of_str(model))
+        let brush = Brush { trees: 0, heads: level.models[i].heads }
+        sv.models.push(Model { name: model, handle, bounds: level.models[i].bounds, brush: .Some(brush) })
+    }
+}
+
+/// Reads the entities, and runs the spawn function of each.
+priv fn Server.spawn_all(mut sv: Server, text: [u8]) -> Loaded needs { bqcvm.Console } fails { bqcvm.FaultKind } {
+    let loaded = Loaded { unknown: [], failures: [] }
+    let at: u64 = 0
+    let is_first = true
+    while bqcvm.next_word(text, mut at) is .Some(open) {
+        if !std.bytes.eq(open, "{") { fail .Level("expected {") }
+        // The first block is the world.
+        let e = if is_first { bqcvm.WORLD } else { sv.vm.entities.spawn(sv.vm.time)? }
+        is_first = false
+        let _ = sv.read_entity(text, mut at, e)?
+        if sv.is_left_out(e)? {
+            loaded.skipped += 1
+            sv.remove(e)?
+            continue
+        }
+        let class = std.text.from_utf8_lossy(sv.vm.find_text(sv.vm.word(e, .Classname)?) ?? b"")
+        let .Some(f) = sv.vm.program.find_function(class) else {
+            loaded.unknown.push(class)
+            sv.remove(e)?
+            continue
+        }
+        loaded.spawned += 1
+        sv.vm.set_me(e)?
+        sv.vm.set_clock(sv.vm.time.to_f32())?
+        try { sv.call(f)? } catch {
+            fault => loaded.failures.push(Failure { entity: e, fault })
+        }
+    }
+    loaded
+}
+
+/// Whether the entity's flags keep it out of this skill, or out of deathmatch.
+priv fn Server.is_left_out(sv: Server, e: bqcvm.Entity) -> bool fails { bqcvm.FaultKind } {
+    let flags = sv.vm.float(e, .Spawnflags)?.to_i32()
+    if sv.cvars.get("deathmatch") != 0.0 { return flags & NOT_DEATHMATCH != 0 }
+    // Easy, normal and hard have a bit each, and nightmare goes by hard's.
+    let skill = std.num.min(sv.cvars.get("skill").to_i32(), 2)
+    flags & (NOT_EASY << skill) != 0
+}

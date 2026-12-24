@@ -1,0 +1,103 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Follows pr_cmds.c in Quake and Ironwail. Copyright id Software and others: see COPYRIGHT.
+
+/// What can be seen from where.
+///
+/// Working that out takes a level's compiler hours, so the level carries the answer. The open space is
+/// divided into leaves, and each has a row of bits: which other leaves can be seen from it.
+namespace bqserver
+
+/// The level's own table of what can be seen.
+pub struct Sight {
+    /// Where each leaf's row starts in `data`, or a negative number without one.
+    pub rows: Vec<i32>
+    /// The rows. A zero byte stands for several, and the byte after it says how many.
+    pub data: Vec<u8>
+    /// How many leaves the rows cover.
+    pub leaf_count: u64
+}
+
+/// The player that monsters may notice at the moment. Checking them all for each monster would be
+/// slow, so they take turns.
+pub struct Lookout {
+    priv player: bqcvm.Entity = bqcvm.Entity { index: 1 }
+    priv checked_at: f64 = 0.0
+    /// The row of the leaf where the player stands.
+    priv visible: Vec<u8> = []
+}
+
+/// The leaves that can be seen from `leaf`, as bits. Without data everything can.
+priv fn Sight.row(s: Sight, leaf: u64) -> Vec<u8> {
+    let size = (s.leaf_count + 7) / 8
+    let start: i32 = if leaf > 0 && leaf < s.rows.len() && s.data.len() > 0 { s.rows[leaf] } else { -1 }
+    if start < 0 { return Vec.filled(size, 255) }
+    let row: Vec<u8> = Vec.with_capacity(size)
+    let at = start.to_u64()
+    while row.len() < size && at < s.data.len() {
+        if s.data[at] != 0 {
+            row.push(s.data[at])
+            at += 1
+        } else {
+            for _ in 0..std.num.min(bqcvm.byte_at(s.data, at + 1).to_u64(), size - row.len()) {
+                row.push(0)
+            }
+            at += 2
+        }
+    }
+    row.resize_u8(size, 0)
+    row
+}
+
+/// Whether the bit for `leaf` is set. Leaf 0 is all of the solid space, which nothing sees.
+priv fn is_visible(row: [u8], leaf: u64) -> bool { leaf > 0 && bqcvm.byte_at(row, (leaf - 1) / 8) >> ((leaf - 1) % 8).to_u8() & 1 != 0 }
+
+/// The number of the leaf around `p`.
+priv fn Tree.leaf_at(tree: Tree, head: Branch, p: bqcvm.Vec3) -> u64 fails { bqcvm.FaultKind } {
+    let at = head
+    for _ in 0..=tree.nodes.len() {
+        match at {
+            .Leaf(leaf) => return leaf.number.to_u64()
+            .Node(i) => {
+                if i.to_u64() >= tree.nodes.len() { break }
+                let node = tree.nodes[i.to_u64()]
+                at = if p.dot(node.plane.normal) - node.plane.dist > 0.0 { node.front } else { node.back }
+            }
+        }
+    }
+    fail .BadTree
+}
+
+/// The leaf that the eyes of `e` are in.
+priv fn Server.eye_leaf(sv: Server, e: bqcvm.Entity) -> u64 fails { bqcvm.FaultKind } {
+    let eyes = sv.vm.vector(e, .Origin)?.add(sv.vm.vector(e, .ViewOfs)?)
+    let .Some(world) = sv.models[1].brush else { fail .BadTree }
+    sv.trees[0].points.leaf_at(world.heads[0], eyes)?
+}
+
+priv fn Server.is_alive(sv: Server, player: bqcvm.Entity) -> bool fails { bqcvm.FaultKind } {
+    sv.vm.entities.is_in_use(player) && !(sv.vm.float(player, .Health)? <= 0.0)
+}
+
+/// Turns to the next living player, or stays, and notes what can be seen from there.
+priv fn Server.next_lookout(mut sv: Server) fails { bqcvm.FaultKind } {
+    let slots = sv.vm.entities.reserved - 1
+    let last = std.num.clamp(sv.lookout.player.slot(), 1, slots)
+    let i = last
+    loop {
+        i = i % slots + 1
+        if i == last || sv.is_alive(bqcvm.Entity.at(i))? && !sv.vm.has_flag(bqcvm.Entity.at(i), bqcvm.FL_NOTARGET)? { break }
+    }
+    let player = bqcvm.Entity.at(i)
+    sv.lookout = Lookout { player, checked_at: sv.vm.time, visible: sv.sight.row(sv.eye_leaf(player)?) }
+}
+
+/// `checkclient`: the player that monsters may notice in this tenth of a second, if `self` could see
+/// them, or the world.
+pub fn Server.check_client(mut sv: Server) -> bqcvm.Entity fails { bqcvm.FaultKind } {
+    // Some programs without players have no such fields.
+    if sv.vm.entities.reserved < 2 || !sv.vm.has_field(.Health) || !sv.vm.has_field(.ViewOfs) { return bqcvm.WORLD }
+    if sv.vm.time - sv.lookout.checked_at >= 0.1 { sv.next_lookout()? }
+    let player = sv.lookout.player
+    if !sv.is_alive(player)? { return bqcvm.WORLD }
+    if is_visible(sv.lookout.visible, sv.eye_leaf(sv.vm.me()?)?) { player } else { bqcvm.WORLD }
+}

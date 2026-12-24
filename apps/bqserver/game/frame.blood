@@ -1,0 +1,79 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Follows sv_phys.c in Quake and Ironwail. Copyright id Software and others: see COPYRIGHT.
+
+/// The heartbeat of a game. A server does this some twenty times a second.
+namespace bqserver
+
+/// Runs one frame of `dt` seconds: what the players do, then `StartFrame`, then each entity's turn, and
+/// last the console commands that the program gave. See `sv.request` and `take_events` afterwards.
+pub fn Server.frame(mut sv: Server, dt: f64) -> Vec<Failure> needs { bqcvm.Console } fails { bqcvm.FaultKind } {
+    let failures: Vec<Failure> = []
+    sv.vm.set_optional(.Frametime, dt.to_f32())
+    for player in sv.players() {
+        try { sv.use_controls(player, dt)? } catch {
+            kind => failures.push(sv.failure(player, move kind))
+        }
+    }
+    sv.run_entities(dt, true, mut failures)?
+    for player in sv.players() {
+        try { sv.send_view(player)? } catch {
+            kind => failures.push(sv.failure(player, move kind))
+        }
+    }
+    sv.run_commands(mut failures)
+    failures
+}
+
+/// Gives the entities their turns, and moves the clock on.
+pub fn Server.run_entities(mut sv: Server, dt: f64, with_players: bool, mut failures: Vec<Failure>) needs { bqcvm.Console } fails { bqcvm.FaultKind } {
+    sv.vm.set_me(bqcvm.WORLD)?
+    sv.vm.set_other(bqcvm.WORLD)?
+    sv.vm.set_clock(sv.vm.time.to_f32())?
+    if sv.vm.global_defs.place(.StartFrame) is .Some(at) {
+        let f = sv.vm.globals.words[at]
+        if f != 0 {
+            try { sv.call(f)? } catch {
+                fault => failures.push(Failure { entity: bqcvm.WORLD, fault })
+            }
+        }
+    }
+    // The number of entities can grow on the way. Those get their turn too.
+    let i: u64 = 0
+    while i < sv.vm.entities.len() {
+        let e = bqcvm.Entity.at(i)
+        i += 1
+        if !sv.vm.entities.is_in_use(e) || sv.is_client(e) && !(with_players && sv.is_playing(e)) { continue }
+        try { sv.take_turn(e, dt)? } catch {
+            kind => failures.push(sv.failure(e, move kind))
+        }
+    }
+    let left = sv.vm.optional(.ForceRetouch)
+    if left != 0.0 { sv.vm.set_optional(.ForceRetouch, left - 1.0) }
+    sv.vm.time += dt
+}
+
+/// Moves `e` for one frame, and lets it think if it's time.
+priv fn Server.take_turn(mut sv: Server, e: bqcvm.Entity, dt: f64) needs { bqcvm.Console } fails { bqcvm.FaultKind } {
+    // A program that just made a trigger can ask what is already in it.
+    if sv.vm.optional(.ForceRetouch) != 0.0 { sv.link_and_touch(e)? }
+    if sv.is_client(e) { sv.move_player(e, dt)? } else { sv.move_entity(e, dt)? }
+}
+
+/// Runs `e`'s `think` function if it's time. Returns whether `e` is still there afterwards.
+pub fn Server.think_if_due(mut sv: Server, e: bqcvm.Entity, dt: f64) -> bool needs { bqcvm.Console } fails { bqcvm.FaultKind } {
+    let due = sv.vm.float(e, .Nextthink)?
+    if due <= 0.0 || due.to_f64() > sv.vm.time + dt { return true }
+    // An overdue entity thinks now, not in the past.
+    sv.think(e, if due.to_f64() < sv.vm.time { sv.vm.time.to_f32() } else { due })?
+    sv.vm.entities.is_in_use(e)
+}
+
+/// Runs `e`'s `think` function with the program's clock at `time`.
+pub fn Server.think(mut sv: Server, e: bqcvm.Entity, time: f32) needs { bqcvm.Console } fails { bqcvm.FaultKind } {
+    sv.vm.set_float(e, .Nextthink, 0.0)?
+    sv.vm.set_clock(time)?
+    sv.vm.set_me(e)?
+    sv.vm.set_other(bqcvm.WORLD)?
+    sv.thinks += 1
+    sv.nest(sv.vm.word(e, .Think)?)?
+}
