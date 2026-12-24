@@ -17,7 +17,7 @@ priv enum Item {
 }
 
 /// One file of QuakeC, and what's to come of it.
-priv struct Sheet {
+pub struct Sheet {
     remarks: Remarks
     /// The lines that its definitions are on, in order.
     lines: Vec<u64>
@@ -29,6 +29,16 @@ priv struct Sheet {
     uses: Set<str> = Set.new()
 }
 
+pub fn Sheet.new(source: Source) -> Sheet {
+    let lines: Vec<u64> = []
+    for definition in source.file.definitions {
+        if definition is .Declare(declaration) {
+            lines.append_move([source.file.places[declarator.id].line for declarator in declaration.declarators])
+        }
+    }
+    Sheet { remarks: read_remarks(source.text), lines }
+}
+
 /// A function in Blood, but for whether it's `pub`.
 priv struct Written {
     head: str
@@ -37,27 +47,27 @@ priv struct Written {
 
 priv struct Emitter {
     package: str
-    sheets: Vec<Sheet>
+    sheets: std.arena.Arena<FileId, Sheet>
     written: Map<FunctionId, Written> = Map.new()
     notes: Set<(Spot, Concern)> = Set.new()
 }
 
-/// The files of a game, and what a person should know about the translation. `remarks` has each file's
-/// comments, and `lines` the lines of its definitions.
-pub fn Game.emit(g: Game, package: str, remarks: [Remarks], lines: [Vec<u64>]) -> (Vec<Text>, Vec<(Spot, Concern)>) {
-    let e = Emitter { package: package.clone(), sheets: [Sheet { remarks: remarks[i].clone(), lines: lines[i].clone() } for i in 0..remarks.len()] }
+/// The files of a game, and what a person should know about the translation. There's a sheet for each of
+/// the program's files, in the same order.
+pub fn Game.emit(g: Game, package: str, move sheets: Vec<Sheet>) -> (Vec<Text>, Vec<(Spot, Concern)>) {
+    let e = Emitter { package: package.clone(), sheets: std.arena.Arena.from_vec(sheets) }
     for i in g.program.functions.ids() {
         if g.program.functions[i].builtin is .None { e.function(g, i) }
     }
     e.collect(g)
-    let home: Option<u64> = if g.has_world { .Some(g.home_of_fields()) } else { .None }
+    let home: Option<FileId> = if g.has_world { .Some(g.home_of_fields()) } else { .None }
     let files: Vec<Text> = []
     // Blood keeps these for what a package and a workspace are made of.
     let taken = Taken.of(["package", "workspace"])
-    for file in 0..e.sheets.len() {
+    for file in e.sheets.ids() {
         let text = e.file(g, file, home == .Some(file))
         if text is .Some(written) {
-            files.push(Text { path: "${taken.reserve(file_for(g.program.files[file]))}.blood", text: written })
+            files.push(Text { path: "${taken.reserve(file_for(g.program.files[file].name))}.blood", text: written })
         }
     }
     for name in ["world", "engine", "game", "native"] {
@@ -89,11 +99,11 @@ priv fn package_text(package: str) -> str {
 }
 
 /// The file that has the engine's fields, which gets `Edict` and `World`.
-priv fn Game.home_of_fields(g: Game) -> u64 {
-    for i in g.program.slots.ids() {
-        if g.program.slots[i].home == .Field { return g.program.slots[i].at.file }
+priv fn Game.home_of_fields(g: Game) -> FileId {
+    for slot in g.program.slots.values_view() {
+        if slot.home == .Field { return slot.at.file }
     }
-    0
+    FileId {}
 }
 
 /// Whether a function can be one that spawns an entity from a map, or that the engine calls.
@@ -118,9 +128,7 @@ priv fn Emitter.function(mut e: Emitter, g: Game, index: FunctionId) {
         }
     }
     body.append_move(x.body(g))
-    for name in x.uses.items_view() {
-        let _ = e.sheets[file].uses.insert(name.clone())
-    }
+    e.sheets.update_at(file) { sheet => sheet.uses.append(x.uses.clone()) }
     for note in x.notes.items_view() {
         let _ = e.notes.insert(note.clone())
     }
@@ -290,41 +298,48 @@ priv fn Game.callback_type(g: Game, slot: SlotId) -> str {
 priv fn Emitter.collect(mut e: Emitter, g: Game) {
     for i in g.program.slots.ids() {
         if g.program.slots[i].home != .Global || !g.program.is_constant(i) || !e.is_used(g.names.slots.get_cloned(i) ?? "") { continue }
-        if g.program.slots[i].value is .Some(value) && value.kind is .Read(other) {
-            let _ = e.sheets[g.program.slots[i].at.file].uses.insert(g.names.slots.get_cloned(other) ?? "")
+        let at = g.program.slots[i].at
+        e.sheets.update_at(at.file) { sheet =>
+            if g.program.slots[i].value is .Some(value) && value.kind is .Read(other) {
+                let _ = sheet.uses.insert(g.names.slots.get_cloned(other) ?? "")
+            }
+            sheet.items.push((at, .Constant(i)))
         }
-        e.sheets[g.program.slots[i].at.file].items.push((g.program.slots[i].at, .Constant(i)))
     }
     for i in g.program.functions.ids() {
         if g.program.functions[i].builtin is .Some(_) { continue }
         // One that does nothing is `.None` wherever it's a value.
         if g.is_empty_function(i) && g.selves.functions[i].is_value && !e.is_used(g.names.functions[i]) { continue }
-        let file = g.program.functions[i].at.file
-        e.sheets[file].items.push((g.program.functions[i].at, .Function(i)))
-        let _ = e.sheets[file].functions.insert(g.program.functions[i].name.clone())
+        let at = g.program.functions[i].at
+        e.sheets.update_at(at.file) { sheet =>
+            sheet.items.push((at, .Function(i)))
+            let _ = sheet.functions.insert(g.program.functions[i].name.clone())
+        }
     }
-    for sheet in mut e.sheets {
-        sheet.items.sort_by { a, b => a.0.line.cmp(b.0.line).then(a.0.column.cmp(b.0.column)) }
+    for file in e.sheets.ids() {
+        e.sheets.update_at(file) { sheet =>
+            sheet.items.sort_by { a, b => a.0.line.cmp(b.0.line).then(a.0.column.cmp(b.0.column)) }
+        }
     }
 }
 
 priv fn Emitter.is_used(e: Emitter, name: str) -> bool {
-    for sheet in e.sheets {
+    for sheet in e.sheets.values_view() {
         if sheet.uses.contains(name) { return true }
     }
     false
 }
 
 /// `pub ` for what another file uses.
-priv fn Emitter.reach(e: Emitter, name: str, file: u64) -> str {
-    for i in 0..e.sheets.len() {
+priv fn Emitter.reach(e: Emitter, name: str, file: FileId) -> str {
+    for i in e.sheets.ids() {
         if i != file && e.sheets[i].uses.contains(name) { return "pub " }
     }
     "priv "
 }
 
 /// A file of Blood, or nothing if nothing is left in it.
-priv fn Emitter.file(mut e: Emitter, g: Game, file: u64, has_structs: bool) -> Option<str> {
+priv fn Emitter.file(mut e: Emitter, g: Game, file: FileId, has_structs: bool) -> Option<str> {
     let out = ""
     for remark in e.sheets[file].remarks.list {
         if remark.is_licence {
@@ -335,7 +350,7 @@ priv fn Emitter.file(mut e: Emitter, g: Game, file: u64, has_structs: bool) -> O
             break
         }
     }
-    out.push("// Translated from ${g.program.files[file]} by qc2b.\n\nnamespace ${e.package}\n")
+    out.push("// Translated from ${g.program.files[file].name} by qc2b.\n\nnamespace ${e.package}\n")
     let frames = g.frame_constants(file)
     if !frames.is_empty() { out.push("\n$frames") }
     let items = e.sheets[file].items.clone()
@@ -506,10 +521,10 @@ priv fn Game.constant_value(g: Game, value: Term, slot: SlotId) -> str {
 }
 
 /// The constants for a file's animations.
-priv fn Game.frame_constants(g: Game, file: u64) -> str {
+priv fn Game.frame_constants(g: Game, file: FileId) -> str {
     let out = ""
     let seen: Set<str> = Set.new()
-    for name in g.program.frames[file] {
+    for name in g.program.files[file].frames {
         let frame = g.program.find_frame(file, name)
         if !seen.insert(frame.run.clone()) { continue }
         if g.names.runs.get_view((file, frame.run.clone())) is .Some(run) {
