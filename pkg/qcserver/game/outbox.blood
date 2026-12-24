@@ -85,7 +85,8 @@ pub enum Event {
     Camera { to: To, entity: qcvm.Entity }
     /// The screen flashes, as it does for something picked up.
     BonusFlash { to: To }
-    /// Network message bytes that aren't one of the above.
+    /// The bytes of a message that isn't one of the above, that the program didn't finish, or that is for one
+    /// player at a time and reaches none.
     Message { to: To, bytes: Vec<u8> }
     /// Health and armour that a player just lost, and where the attack came from.
     Damage { client: qcvm.Entity, taken: i32, saved: i32, from: qcvm.Vec3 }
@@ -109,41 +110,70 @@ priv fn Event.text_len(event: Event) -> u64 {
 /// What waits for the host to take it.
 pub struct Outbox {
     pub events: Vec<Event>
-    /// Roughly how many bytes the events take.
+    /// Roughly how many bytes the events and the drafts take.
     priv waiting: u64 = 0
-    /// The message being written. It ends when another event comes, or bytes for someone else.
-    pub message: Vec<u8>
-    priv to: To = To.Broadcast
+    /// The messages being written, at most one for each destination.
+    pub message: Vec<Draft>
 }
 
 /// Adds an event, unless too much is waiting already.
 pub fn Outbox.send(mut o: Outbox, move event: Event) {
-    o.end_message()
     let cost = event.text_len() + EVENT_COST
     if o.waiting + cost > MAX_WAITING { return }
     o.waiting += cost
     o.events.push(event)
 }
 
-/// Adds bytes to the message that is being written, or starts one.
-pub fn Outbox.write(mut o: Outbox, to: To, bytes: [u8]) {
-    if o.to != to { o.end_message() }
-    o.to = to
-    if o.waiting + bytes.len() + EVENT_COST > MAX_WAITING { return }
-    o.waiting += bytes.len() + if o.message.is_empty() { EVENT_COST } else { 0 }
-    o.message.push_bytes(bytes)
+/// Adds bytes to the message for `to`, and returns the events that they finish, for the caller to send. `players`
+/// are those in the level.
+///
+/// A message goes on where it was, whatever else happened since. FTEQW cuts it off when the program writes to
+/// somebody else, and here that only ends one that nobody can read.
+pub fn Outbox.write(mut o: Outbox, to: To, bytes: [u8], players: [qcvm.Entity]) -> Vec<Event> {
+    o.end_drafts { draft => draft.is_unknown && draft.to != to }
+    let finished: Vec<Event> = []
+    if o.waiting + bytes.len() + EVENT_COST > MAX_WAITING { return finished }
+    let i = o.draft_for(to)
+    let before = o.message[i].bytes.len()
+    for byte in bytes {
+        finished.append_move(o.message[i].add(byte, players))
+    }
+    // What is finished counts again once it's sent.
+    o.waiting = o.waiting + o.message[i].bytes.len() - before
+    finished
 }
 
-priv fn Outbox.end_message(mut o: Outbox) {
-    if !o.message.is_empty() { o.events.push(.Message { to: o.to, bytes: std.mem.take(mut o.message) }) }
+/// The place of the draft for `to`, which this starts if there is none.
+priv fn Outbox.draft_for(mut o: Outbox, to: To) -> u64 {
+    let place = o.message.find_index { draft => draft.to == to }
+    if place is .Some(i) { return i }
+    o.message.push(Draft { to, bytes: [] })
+    o.message.len() - 1
 }
 
-/// What `take_events` would return, but for a message that isn't finished.
+/// Sends what there is of the drafts that `is_over` picks, as plain bytes.
+priv fn Outbox.end_drafts(mut o: Outbox, is_over: Draft -> bool) {
+    for draft in move std.mem.take(mut o.message) {
+        if !is_over(draft) {
+            o.message.push(draft)
+        } else if !draft.bytes.is_empty() {
+            o.waiting -= draft.bytes.len()
+            o.send(.Message { to: draft.to, bytes: draft.bytes })
+        }
+    }
+}
+
+/// Ends every message, finished or not. FTEQW does this after each frame, so that a slip in one doesn't spoil those
+/// of the next.
+pub fn Outbox.end_messages(mut o: Outbox) { o.end_drafts { _ => true } }
+
+/// What `take_events` would return, but for messages that aren't finished.
 pub fn Server.events(sv: Server) -> [Event] { sv.outbox.events }
 
-/// Everything the game has sent since the last call, oldest first.
+/// Everything the game has sent since the last call, oldest first. What there is of an unfinished message comes
+/// last, as `Event.Message`.
 pub fn Server.take_events(mut sv: Server) -> Vec<Event> {
-    sv.outbox.end_message()
+    sv.outbox.end_messages()
     sv.outbox.waiting = 0
     std.mem.take(mut sv.outbox.events)
 }

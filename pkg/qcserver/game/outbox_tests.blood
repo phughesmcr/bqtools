@@ -1,0 +1,206 @@
+namespace qcserver
+
+priv fn empty_outbox() -> Outbox { Outbox { events: [], message: [] } }
+
+/// Writes to `to` without players in the level, and sends what comes of it.
+priv fn Outbox.put(mut o: Outbox, to: To, bytes: [u8]) {
+    for event in move o.write(to, bytes, []) {
+        o.send(event)
+    }
+}
+
+/// Ends what is unfinished, and returns all events.
+priv fn Outbox.finish(mut o: Outbox) -> Vec<Event> {
+    o.end_messages()
+    std.mem.take(mut o.events)
+}
+
+test "messages to two destinations don't mix" {
+    let o = empty_outbox()
+    // Alkaline counts a kill in the middle of a splash.
+    o.put(.Broadcast, [23, 10])
+    o.put(.All, [27])
+    o.put(.Broadcast, [8, 0, 16, 0, 24])
+    o.put(.One(PLAYER), [5, 1])
+    o.put(.Broadcast, [0])
+    o.put(.One(PLAYER), [0])
+    assert o.finish() == [
+        .MonsterKilled { to: .All }
+        .Burst { to: .Broadcast, kind: .LavaSplash, origin: qcvm.vec3(1.0, 2.0, 3.0) }
+        .Camera { to: .One(PLAYER), entity: PLAYER }
+    ]
+    // The bytes of a message make way for its event.
+    assert o.waiting == 3 * EVENT_COST
+}
+
+test "one write can hold several messages" {
+    let o = empty_outbox()
+    o.put(.Init, [27, 28, 32, 2])
+    o.put(.Init, [3, 30, 31])
+    assert o.finish() == [
+        .MonsterKilled { to: .Init }
+        .SecretFound { to: .Init }
+        .Music { to: .Init, track: 2, next: 3 }
+        .Intermission { to: .Init }
+        .Message { to: .Init, bytes: [31] }
+    ]
+}
+
+test "an unknown message goes on until the program writes to somebody else" {
+    let o = empty_outbox()
+    o.put(.All, [27, 99, 27])
+    o.send(.HostCommand { text: [] })
+    o.put(.All, [28])
+    o.put(.Broadcast, [23, 77])
+    o.put(.All, [28])
+    assert o.finish() == [
+        .MonsterKilled { to: .All }
+        .HostCommand { text: [] }
+        .Message { to: .All, bytes: [99, 27, 28] }
+        .Message { to: .Broadcast, bytes: [23, 77] }
+        .SecretFound { to: .All }
+    ]
+}
+
+test "an unfinished message doesn't spoil the next frame's" {
+    let o = empty_outbox()
+    o.put(.All, [31, 'h', 'i'])
+    o.put(.Broadcast, [23, 3, 8])
+    assert o.finish() == [.Message { to: .All, bytes: [31, 'h', 'i'] }, .Message { to: .Broadcast, bytes: [23, 3, 8] }]
+    o.put(.All, [30])
+    assert o.finish() == [.Intermission { to: .All }]
+}
+
+test "what is too much is dropped" {
+    let o = empty_outbox()
+    let long = Vec.filled(MAX_WAITING / 2, 27u8)
+    long[0] = 99
+    o.put(.All, long)
+    o.put(.All, long)
+    assert o.message[0].bytes.len() == long.len()
+    // A kill is one byte, but its event takes more.
+    long[0] = 27
+    o.put(.Broadcast, long)
+    assert o.events.len() <= MAX_WAITING / EVENT_COST
+}
+
+/// The destination of an event that came from a message, and the bytes that a program writes for it.
+priv fn as_written(event: Event) -> (To, Vec<u8>) {
+    match event {
+        .Stat { to, stat, value } => {
+            let bytes: Vec<u8> = [3, stat]
+            bytes.push_u32_le(value.to_u32())
+            (to, bytes)
+        }
+        .Camera { to, entity } => (to, numbered([5], entity))
+        .Command { client, text } => (.One(client), lettered([9], text))
+        .Turn { client, angles } => {
+            let bytes: Vec<u8> = [10]
+            for axis in 0..3 {
+                bytes.push((angles.axis(axis) * 256.0 / 360.0).to_i32().to_u8())
+            }
+            (.One(client), bytes)
+        }
+        .CenterPrint { client, text } => (.One(client), lettered([26], text))
+        .Burst { to, kind, origin } => {
+            let code: u8 = match kind {
+                .Spike => 0
+                .SuperSpike => 1
+                .Gunshot => 2
+                .Explosion => 3
+                .TarExplosion => 4
+                .WizardSpike => 7
+                .KnightSpike => 8
+                .LavaSplash => 10
+                .Teleport => 11
+            }
+            (to, placed([23, code], origin))
+        }
+        .ColouredBurst { to, origin, first, count } => {
+            let bytes = placed([23, 12], origin)
+            bytes.push(first)
+            bytes.push(count)
+            (to, bytes)
+        }
+        .Beam { to, kind, entity, start, end } => {
+            let code: u8 = match kind {
+                .Lightning1 => 5
+                .Lightning2 => 6
+                .Lightning3 => 9
+                .Rope => 13
+            }
+            (to, placed(placed(numbered([23, code], entity), start), end))
+        }
+        .MonsterKilled { to } => (to, [27])
+        .SecretFound { to } => (to, [28])
+        .Intermission { to } => (to, [30])
+        .Finale { to, text } => (to, lettered([31], text))
+        .Music { to, track, next } => (to, [32, track, next])
+        .SellScreen { to } => (to, [33])
+        .Cutscene { to, text } => (to, lettered([34], text))
+        .BonusFlash { to } => (to, [40])
+        .Message { to, bytes } => (to, bytes.clone())
+        // Nothing writes these as bytes.
+        .Sound { .. } | .LocalSound { .. } | .Ambient { .. } | .Particles { .. } | .LightStyle { .. } | .Static { .. } => (.Init, [])
+        .Print { .. } | .HostCommand { .. } | .Damage { .. } => (.Init, [])
+    }
+}
+
+priv fn numbered(move bytes: Vec<u8>, entity: qcvm.Entity) -> Vec<u8> {
+    bytes.push_u16_le(entity.index.to_u16())
+    bytes
+}
+
+priv fn lettered(move bytes: Vec<u8>, text: [u8]) -> Vec<u8> {
+    bytes.push_bytes(text)
+    bytes.push(0)
+    bytes
+}
+
+priv fn placed(move bytes: Vec<u8>, place: qcvm.Vec3) -> Vec<u8> {
+    for axis in 0..3 {
+        bytes.push_u16_le((place.axis(axis) * 8.0).to_i32().to_u16())
+    }
+    bytes
+}
+
+priv const EVERYWHERE: [To; 5] = [.Broadcast, .All, .Init, .One(qcvm.Entity { index: 1 }), .One(qcvm.Entity { index: 2 })]
+
+/// Bytes that often start a message, and those that end a text.
+priv const LIKELY: [u8; 24] = [0, 0, 3, 5, 9, 10, 13, 14, 17, 23, 23, 26, 27, 28, 29, 30, 31, 32, 33, 34, 40, 52, 143, 99]
+
+priv fn draw_bytes(mut t: std.Tape) -> Vec<u8> {
+    let bytes: Vec<u8> = []
+    for _ in 0..t.uint_span(0, 12) {
+        bytes.push(match t.pick(3) {
+            0 => LIKELY[t.pick(LIKELY.len())]
+            1 => t.pick(16).to_u8()
+            _ => t.pick(256).to_u8()
+        })
+    }
+    bytes
+}
+
+test "whatever a program writes, the events have all of it" (seed: u64) {
+    verify.property(seed: seed, trials: 300) { mut t =>
+        let o = empty_outbox()
+        let written: Vec<Vec<u8>> = Vec.filled(EVERYWHERE.len(), [])
+        for _ in 0..t.uint_span(1, 30) {
+            let i = t.pick(EVERYWHERE.len())
+            let bytes = draw_bytes(mut t)
+            written[i].push_bytes(bytes)
+            o.put(EVERYWHERE[i], bytes)
+        }
+        let events = o.finish()
+        t.show("events", events)
+        for i in 0..EVERYWHERE.len() {
+            let told: Vec<u8> = []
+            for event in events {
+                let (to, bytes) = as_written(event)
+                if to == EVERYWHERE[i] { told.push_bytes(bytes) }
+            }
+            if told != written[i] { return false }
+        }
+        true
+    }
+}

@@ -1,0 +1,185 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Follows net_preparse.c, cl_parse.c and cl_tent.c in FTEQW, and cl_parse.c in Quake and Ironwail. Copyright id Software and others: see COPYRIGHT.
+
+/// Reading the messages that programs write to their players' machines.
+///
+/// A message starts with a code, which says what follows. Nothing marks its end, so `Draft` tries to read it
+/// again after each byte until it's whole.
+namespace qcserver
+
+// Codes with an event of their own.
+priv const STAT: u8 = 3
+priv const CAMERA: u8 = 5
+priv const STUFF_TEXT: u8 = 9
+priv const SET_ANGLE: u8 = 10
+priv const TEMPORARY_ENTITY: u8 = 23
+priv const CENTER_PRINT: u8 = 26
+priv const MONSTER_KILLED: u8 = 27
+priv const SECRET_FOUND: u8 = 28
+priv const INTERMISSION: u8 = 30
+priv const FINALE: u8 = 31
+priv const MUSIC: u8 = 32
+priv const SELL_SCREEN: u8 = 33
+priv const CUTSCENE: u8 = 34
+priv const BONUS_FLASH: u8 = 40
+
+// Codes that stay bytes. Programs write these too, so it matters where they end.
+priv const PLAYER_NAME: u8 = 13
+priv const PLAYER_SCORE: u8 = 14
+priv const PLAYER_COLOURS: u8 = 17
+priv const STATIC_SOUND: u8 = 29
+priv const ACHIEVEMENT: u8 = 52
+/// Codes from here on are bits that say which fields of an entity follow.
+priv const ENTITY_UPDATE: u8 = 128
+
+/// Why some bytes aren't a message.
+@derive(Copy, Eq, Show)
+pub enum Incomplete {
+    /// There is more to come.
+    Unfinished
+    /// Only the program knows what it is, and where it ends.
+    Unknown
+}
+
+/// The events that a message to `to` stands for. A command, a turn and centred text are each for one player, so
+/// for everyone there is one for each of the `players`. If there are none, or if it waits for those who join
+/// later, the message stays as it is.
+pub fn read_message(to: To, bytes: [u8], players: [qcvm.Entity]) -> Vec<Event> fails { Incomplete } {
+    let r = std.bytes.Reader.new(bytes)
+    let events: Vec<Event> = match next_byte(mut r)? {
+        STUFF_TEXT => {
+            let text = next_text(mut r)?
+            [.Command { client, text: text.clone() } for client in to.clients(players)]
+        }
+        CENTER_PRINT => {
+            let text = next_text(mut r)?
+            [.CenterPrint { client, text: text.clone() } for client in to.clients(players)]
+        }
+        SET_ANGLE => {
+            let angles = qcvm.vec3(next_angle(mut r)?, next_angle(mut r)?, next_angle(mut r)?)
+            [.Turn { client, angles } for client in to.clients(players)]
+        }
+        STAT => [.Stat { to, stat: next_byte(mut r)?, value: next_long(mut r)? }]
+        CAMERA => [.Camera { to, entity: next_entity(mut r)? }]
+        TEMPORARY_ENTITY => [read_effect(to, mut r)?]
+        MONSTER_KILLED => [.MonsterKilled { to }]
+        SECRET_FOUND => [.SecretFound { to }]
+        INTERMISSION => [.Intermission { to }]
+        FINALE => [.Finale { to, text: next_text(mut r)? }]
+        MUSIC => [.Music { to, track: next_byte(mut r)?, next: next_byte(mut r)? }]
+        SELL_SCREEN => [.SellScreen { to }]
+        CUTSCENE => [.Cutscene { to, text: next_text(mut r)? }]
+        BONUS_FLASH => [.BonusFlash { to }]
+        code => {
+            skip_message(code, mut r)?
+            []
+        }
+    }
+    if events.is_empty() { [.Message { to, bytes: bytes.to_vec() }] } else { events }
+}
+
+/// The players that a message reaches now, if `players` are in the level.
+priv fn To.clients(to: To, players: [qcvm.Entity]) -> Vec<qcvm.Entity> {
+    match to {
+        .One(client) => [client]
+        .Broadcast | .All => players.to_vec()
+        .Init => []
+    }
+}
+
+/// Reads a temporary entity after its code.
+priv fn read_effect(to: To, mut r: std.bytes.Reader) -> Event fails { Incomplete } {
+    match next_byte(mut r)? {
+        0 => .Burst { to, kind: .Spike, origin: next_place(mut r)? }
+        1 => .Burst { to, kind: .SuperSpike, origin: next_place(mut r)? }
+        2 => .Burst { to, kind: .Gunshot, origin: next_place(mut r)? }
+        3 => .Burst { to, kind: .Explosion, origin: next_place(mut r)? }
+        4 => .Burst { to, kind: .TarExplosion, origin: next_place(mut r)? }
+        5 => read_beam(to, .Lightning1, mut r)?
+        6 => read_beam(to, .Lightning2, mut r)?
+        7 => .Burst { to, kind: .WizardSpike, origin: next_place(mut r)? }
+        8 => .Burst { to, kind: .KnightSpike, origin: next_place(mut r)? }
+        9 => read_beam(to, .Lightning3, mut r)?
+        10 => .Burst { to, kind: .LavaSplash, origin: next_place(mut r)? }
+        11 => .Burst { to, kind: .Teleport, origin: next_place(mut r)? }
+        12 => .ColouredBurst { to, origin: next_place(mut r)?, first: next_byte(mut r)?, count: next_byte(mut r)? }
+        13 => read_beam(to, .Rope, mut r)?
+        _ => fail .Unknown
+    }
+}
+
+priv fn read_beam(to: To, kind: Beam, mut r: std.bytes.Reader) -> Event fails { Incomplete } {
+    .Beam { to, kind, entity: next_entity(mut r)?, start: next_place(mut r)?, end: next_place(mut r)? }
+}
+
+/// Reads to the end of a message that has no event.
+priv fn skip_message(code: u8, mut r: std.bytes.Reader) fails { Incomplete } {
+    match code {
+        // Bots that are written in QuakeC send these three about themselves.
+        PLAYER_NAME => {
+            skip(mut r, 1)?
+            let _ = next_text(mut r)?
+        }
+        PLAYER_SCORE => skip(mut r, 3)?
+        PLAYER_COLOURS => skip(mut r, 2)?
+        // Quoth adds sounds to a level that is running. FTEQW doesn't know the code.
+        STATIC_SOUND => skip(mut r, 9)?
+        // The rerelease writes these. FTEQW drops them.
+        ACHIEVEMENT => {
+            let _ = next_text(mut r)?
+        }
+        _ if code >= ENTITY_UPDATE => skip_update(code, mut r)?
+        _ => fail .Unknown
+    }
+}
+
+/// Bits of an entity update that bring a byte each: angles, frame, model, colormap, skin and effects.
+priv const BYTE_FIELDS: u32 = 0x3f50
+
+/// Those that bring two: the parts of the origin.
+priv const SHORT_FIELDS: u32 = 0x000e
+
+/// Reads to the end of an entity update. hipnotic's cameras send their own place in one.
+priv fn skip_update(code: u8, mut r: std.bytes.Reader) fails { Incomplete } {
+    let bits = code.to_u32()
+    if bits & 1 != 0 { bits |= next_byte(mut r)?.to_u32() << 8 }
+    // DarkPlaces has more bits after this one.
+    if bits & 0x8000 != 0 { fail .Unknown }
+    let entity: u64 = if bits & 0x4000 != 0 { 2 } else { 1 }
+    skip(mut r, entity + (bits & BYTE_FIELDS).popcount().to_u64() + (bits & SHORT_FIELDS).popcount().to_u64() * 2)?
+}
+
+priv fn skip(mut r: std.bytes.Reader, count: u64) fails { Incomplete } { r.skip(count) ?? fail .Unfinished }
+
+priv fn next_byte(mut r: std.bytes.Reader) -> u8 fails { Incomplete } { r.u8() ?? fail .Unfinished }
+
+priv fn next_long(mut r: std.bytes.Reader) -> i32 fails { Incomplete } { r.i32_le() ?? fail .Unfinished }
+
+priv fn next_entity(mut r: std.bytes.Reader) -> qcvm.Entity fails { Incomplete } {
+    let index = r.u16_le() ?? fail .Unfinished
+    qcvm.Entity { index: index.to_u32() }
+}
+
+/// A coordinate is a whole number of eighths.
+priv fn next_coord(mut r: std.bytes.Reader) -> f32 fails { Incomplete } {
+    let eighths = r.i16_le() ?? fail .Unfinished
+    eighths.to_f32() / 8.0
+}
+
+priv fn next_place(mut r: std.bytes.Reader) -> qcvm.Vec3 fails { Incomplete } {
+    qcvm.vec3(next_coord(mut r)?, next_coord(mut r)?, next_coord(mut r)?)
+}
+
+/// An angle, from -180 up to 180. A circle has 256 steps.
+priv fn next_angle(mut r: std.bytes.Reader) -> f32 fails { Incomplete } {
+    let steps = r.i8() ?? fail .Unfinished
+    steps.to_f32() * 360.0 / 256.0
+}
+
+/// Text up to the zero that ends it, which can only be the last byte so far.
+priv fn next_text(mut r: std.bytes.Reader) -> Vec<u8> fails { Incomplete } {
+    let count = r.remaining()
+    let rest = r.take(count) ?? fail .Unfinished
+    if count == 0 || rest[count - 1] != 0 { fail .Unfinished }
+    rest[..count - 1].to_vec()
+}
