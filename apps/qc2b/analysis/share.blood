@@ -34,7 +34,7 @@ pub fn Program.share_entities(mut p: Program, flow: Flow, effects: Effects) {
     for i in p.functions.ids() {
         let s = Sharer { function: i }
         let _ = s.look_ahead(p, flow, effects, p.functions[i].steps)
-        let steps = s.steps(mut p, flow, effects, p.functions[i].steps, Held {})
+        let steps = s.steps(mut p, flow, effects, p.functions[i].steps.clone(), Held {})
         p.functions[i].steps = steps
     }
 }
@@ -103,16 +103,7 @@ priv fn Sharer.steps(mut s: Sharer, mut p: Program, flow: Flow, effects: Effects
             out.push(p.new_step(step.line, .Do(assign_entity(variable, place))))
             held.variables.insert(place, variable)
         }
-        let kind: StepKind = match step.kind {
-            .If(condition, then, otherwise) => {
-                let then = s.steps(mut p, flow, effects, then, held)
-                .If(condition.clone(), then, s.steps(mut p, flow, effects, otherwise, held))
-            }
-            .While(condition, body) => .While(condition.clone(), s.steps(mut p, flow, effects, body, held))
-            .DoWhile(body, condition) => .DoWhile(s.steps(mut p, flow, effects, body, held), condition.clone())
-            .Do(_) | .Return(_) => step.kind.clone()
-        }
-        out.push(Step { kind, ..step })
+        out.push(step.with_blocks { block => s.steps(mut p, flow, effects, block, held) })
         if s.effects.get_view(step.key) is .Some(effect) { held.drop_changed(effect) }
         // `local entity e; e = self.enemy;` is a variable for it already.
         if step.kind is .Do(term) && term.kind is .Assign(target, value) && target.kind is .Read(own) && !p.is_shared(own) {
@@ -246,36 +237,27 @@ priv fn looks_into(p: Program, step: Step, place: EntityPlace) -> bool {
 
 /// A statement with the variables in place of what they hold, but for the statements inside it.
 priv fn Step.with_held(step: Step, held: Held) -> Step {
-    let kind: StepKind = match step.kind {
-        .Do(term) => .Do(term.with_held(held))
-        .Return(value) => .Return(if value is .Some(v) { .Some(v.with_held(held)) } else { .None })
-        .If(condition, then, otherwise) => {
-            let is_chain = otherwise.len() == 1 && otherwise[0].kind is .If(_, _, _)
-            .If(condition.with_held(held), then.clone(), if is_chain { [otherwise[0].with_held(held)] } else { otherwise.clone() })
-        }
-        .While(condition, body) => .While(condition.with_held(held), body.clone())
-        .DoWhile(body, condition) => .DoWhile(body.clone(), condition.clone())
+    // The condition of a `do` comes after its body, which can change what the variables stand for.
+    if step.kind is .DoWhile(_, _) { return step.clone() }
+    let changed = step.with_terms { term => term.with_held(held) }
+    if changed.kind is .If(condition, then, otherwise) && otherwise.len() == 1 && otherwise[0].kind is .If(_, _, _) {
+        // An `else if`.
+        changed.kind = .If(condition.clone(), then.clone(), [otherwise[0].with_held(held)])
     }
-    Step { kind, ..step }
+    changed
 }
 
 /// What's assigned to stays, but the entity that it's a field of can be a variable.
 priv fn Term.target_with_held(target: Term, held: Held) -> Term {
-    match target.kind {
-        .Member(_, _) => target.with_parts { object => object.with_held(held) }
-        .Part(_, _) => target.with_parts { whole => whole.target_with_held(held) }
-        _ => target.clone()
-    }
+    if target.kind is .Part(_, _) { return target.with_parts { whole => whole.target_with_held(held) } }
+    if target.kind is .Member(_, _) { target.with_parts { object => object.with_held(held) } } else { target.clone() }
 }
 
 priv fn Term.with_held(term: Term, held: Held) -> Term {
-    match term.kind {
-        .Read(slot) => if held.variables.get_cloned(EntityPlace { base: slot }) is .Some(variable) { return term.with_kind(.Read(variable)) }
-        .Member(object, slot) => if object.kind is .Read(base) && held.variables.get_cloned(EntityPlace { base, field: .Some(slot) }) is .Some(variable) {
-            return term.with_kind(.Read(variable))
-        }
-        .Assign(target, value) => return term.with_kind(.Assign(target.target_with_held(held), value.with_held(held)))
-        _ => {}
+    if term.kind is .Read(slot) && held.variables.get_cloned(EntityPlace { base: slot }) is .Some(variable) { return term.with_kind(.Read(variable)) }
+    if term.kind is .Member(object, slot) && object.kind is .Read(base) {
+        if held.variables.get_cloned(EntityPlace { base, field: .Some(slot) }) is .Some(variable) { return term.with_kind(.Read(variable)) }
     }
+    if term.kind is .Assign(target, value) { return term.with_kind(.Assign(target.target_with_held(held), value.with_held(held))) }
     term.with_parts { part => part.with_held(held) }
 }

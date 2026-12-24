@@ -14,6 +14,20 @@ blood build bqbench.main
 
 `--runs N` says how often to time each, `--count N` how many programs to try and `--seed N` which to start from. When a program goes wrong, `fuzz` saves it as `seed-N.qc` in the current folder, says which line differs and stops with status 1.
 
+`vm` and `compilers` print their tables in Markdown.
+
+To see what a change does to the speed, `blood bench` needs none of the other programs. It times the five programs on the VM and compiles them with bqcc, all in one process:
+
+```bash
+blood bench --save before
+```
+
+Then make the change, and compare:
+
+```bash
+blood bench --compare before
+```
+
 ## What it measures against
 
 None of them comes with this repository, though it has the few lines of Rust that run `qcvm`. `vm` and `compilers` need macOS or Linux, which report the time that a program spent. [gmqcc](https://github.com/graphitemaster/gmqcc) builds both its compiler and its VM:
@@ -83,5 +97,6 @@ So a run without differences says nothing about these.
 | [fuzz.blood](fuzz.blood), [random_program.blood](random_program.blood) | `bqbench fuzz`, and what writes its programs |
 | [compilers.blood](compilers.blood) | `bqbench compilers` |
 | [timing.blood](timing.blood) | Runs other programs and measures them |
+| [benches.blood](benches.blood) | What `blood bench` times |
 | [play.blood](play.blood) | Makes one program run on every VM, though they number their builtins differently |
 | [rust-qcvm](rust-qcvm/src/main.rs) | Runs a program on the Rust crate `qcvm`. It's in Rust, and `blood` leaves it alone |

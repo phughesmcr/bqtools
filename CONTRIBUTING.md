@@ -35,4 +35,4 @@ The tests use levels that they build themselves. If you change physics, collisio
 ./bqserver play pak0.pak pak0.pak:maps/e1m1.bsp script.txt
 ```
 
-Runs repeat exactly, so the two outputs should be the same unless you meant to change something. If you change `pkg/qcvm/machine/loop.blood`, time it with [`bqbench vm`](bench/README.md) before and after.
+Runs repeat exactly, so the two outputs should be the same unless you meant to change something. If you change `pkg/qcvm/machine/loop.blood`, time it with [`blood bench`](bench/README.md) before and after.
