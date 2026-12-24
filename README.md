@@ -6,7 +6,9 @@
 
 </div>
 
-Quake (1996) keeps its monsters, doors and weapons in a program of their own, written in a small language called QuakeC. bqtools compiles QuakeC, runs it, tests it, and translates it to [Blood](https://github.com/anomalyco/blood) and back. It's written in Blood.
+bqtools is a set of tools for Quake's game code, written in [Blood](https://github.com/anomalyco/blood): a compiler, a virtual machine, a server that plays the levels, and translators between QuakeC and Blood.
+
+QuakeC is the small language in which Quake (1996) keeps its monsters, doors and weapons, apart from the engine. That's why the game has had so many mods.
 
 - **[You make mods](#for-modders):** a compiler, and tests on every level.
 - **[You play](#for-players):** ten waves of monsters, and a map to play on in a terminal.
@@ -147,6 +149,7 @@ Swap `a` and `b` in the subtraction above, and the test shrinks the failure to `
 ![Running five QuakeC programs: bqcvm takes 3.6 to 6.8 ms, and gmqcc's VM 4.7 to 9.3](assets/run.svg)
 
 Processor time on an Apple M4 Pro. `bqcc` writes [the same bytes as id's compiler](apps/bqcc/README.md#how-close-it-is-to-qcc). The other two also optimize a little, and gmqcc's VM isn't meant to be fast.
+
 ## What's here
 
 | Folder | |
