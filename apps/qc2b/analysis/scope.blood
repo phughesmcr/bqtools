@@ -60,13 +60,11 @@ priv struct Survey {
     carried: Set<(u64, SlotId)> = Set.new()
     /// The last statement by which each variable is sure to have been set.
     set_at: Track<SlotId, u64> = Track {}
-    /// Whether the function has returned by now.
-    is_over: bool = false
     /// The last number seen.
     last: u64 = 0
 }
 
-/// Numbers the statements of every function in order. The condition at the end of a loop gets one too.
+/// Numbers the statements of every function in order.
 pub fn Program.number_steps(mut p: Program) {
     let last = p.keys
     for i in p.functions.ids() {
@@ -81,26 +79,21 @@ priv fn numbered(steps: [Step], mut last: u64) -> Vec<Step> {
         last += 1
         let key = last
         let kind: StepKind = match step.kind {
-            .Do(_) | .Return(_) => step.kind.clone()
+            .Do(_) | .Return(_) | .Break | .Continue => step.kind.clone()
             .If(condition, then, otherwise) => {
                 let then = numbered(then, mut last)
                 .If(condition.clone(), then, numbered(otherwise, mut last))
             }
             .While(condition, body) => .While(condition.clone(), numbered(body, mut last))
-            .DoWhile(body, condition) => {
-                let body = numbered(body, mut last)
-                last += 1
-                .DoWhile(body, condition.clone())
-            }
         }
-        out.push(Step { key, line: step.line, kind })
+        out.push(Step { key, kind, ..step })
     }
     out
 }
 
 pub fn Scopes.new(p: Program, function: FunctionId) -> Scopes {
     let s = Survey {}
-    s.block(p, p.functions[function].steps, .None, .None)
+    s.block(p, p.functions[function].steps, .None)
     let scopes = Scopes {}
     for (slot, uses) in s.uses.entries() {
         scopes.uses.insert(slot, [use.at for use in uses])
@@ -131,9 +124,9 @@ pub fn Scopes.any_start(s: Scopes, steps: [Step]) -> bool {
     for step in steps {
         if s.starts.contains(step.key) { return true }
         let is_inside = match step.kind {
-            .Do(_) | .Return(_) => false
+            .Do(_) | .Return(_) | .Break | .Continue => false
             .If(_, then, otherwise) => s.any_start(then) || s.any_start(otherwise)
-            .While(_, body) | .DoWhile(body, _) => s.any_start(body)
+            .While(_, body) => s.any_start(body)
         }
         if is_inside { return true }
     }
@@ -179,17 +172,12 @@ priv fn Span.has_any(span: Span, numbers: [u64]) -> bool {
     next < numbers.len() && numbers[next] < span.end
 }
 
-/// Goes over a block, and the condition at its end if it's a loop's.
-priv fn Survey.block(mut s: Survey, p: Program, steps: [Step], outer: Option<u64>, condition: Option<Term>) {
+/// Goes over a block, which is inside the statement `outer` if there's one.
+priv fn Survey.block(mut s: Survey, p: Program, steps: [Step], outer: Option<u64>) {
     let ends: Vec<(u64, u64)> = []
     for step in steps {
         s.step(p, step)
         ends.push((step.key, s.last + 1))
-    }
-    if condition is .Some(term) {
-        s.last += 1
-        s.look(p, term)
-        ends.push((s.last, s.last + 1))
     }
     for (at, end) in ends {
         s.sites.insert(at, Site { outer, end, block_end: s.last + 1 })
@@ -202,43 +190,40 @@ priv fn Survey.step(mut s: Survey, p: Program, step: Step) {
         .Do(term) => s.look(p, term)
         .Return(value) => {
             if value is .Some(v) { s.look(p, v) }
-            s.is_over = true
+            s.set_at.is_over = true
         }
         .If(condition, then, otherwise) => {
             s.look(p, condition)
             let start = s.set_at.mark()
-            let was_over = s.is_over
-            s.block(p, then, .Some(step.key), .None)
-            let after_then = s.set_at.go_back(start)
-            let is_then_over = std.mem.replace(mut s.is_over, was_over)
-            s.block(p, otherwise, .Some(step.key), .None)
-            let after_other = s.set_at.go_back(start)
-            for (slot, a, b) in s.set_at.both(after_then, after_other) {
-                let first = if is_then_over { b } else if s.is_over { a } else { earliest(a, b) }
-                if first is .Some(at) { s.set_at.set(slot, at) }
+            let ways: Vec<Map<SlotId, u64>> = []
+            for branch in [then[..], otherwise[..]] {
+                s.block(p, branch, .Some(step.key))
+                if s.set_at.go_back(start) is .Some(after) { ways.push(after) }
             }
-            s.is_over = s.is_over && is_then_over
+            s.meet(ways)
         }
         .While(condition, body) => {
             let _ = s.all_loops.insert(step.key)
             s.look(p, condition)
-            let start = s.set_at.mark()
-            let was_over = s.is_over
             s.loops.push(step.key)
-            s.block(p, body, .Some(step.key), .None)
+            s.set_at.enter_loop()
+            s.block(p, body, .Some(step.key))
             let _ = s.loops.try_pop()
-            // There may not be a single turn.
-            let _ = s.set_at.go_back(start)
-            s.is_over = was_over
+            s.meet(s.set_at.leave_loop(condition.is_always()))
         }
-        .DoWhile(body, condition) => {
-            let _ = s.all_loops.insert(step.key)
-            let was_over = s.is_over
-            s.loops.push(step.key)
-            s.block(p, body, .Some(step.key), .Some(condition.clone()))
-            let _ = s.loops.try_pop()
-            s.is_over = was_over
+        .Break => s.set_at.break_off()
+        .Continue => s.set_at.is_over = true
+    }
+}
+
+/// Goes on where some ways through the function meet. A variable is only sure to be set if all of them do it.
+priv fn Survey.meet(mut s: Survey, ways: [Map<SlotId, u64>]) {
+    for (slot, each) in s.set_at.meet(ways) {
+        let first = each[0]
+        for at in each[1..] {
+            first = earliest(first, at)
         }
+        if first is .Some(at) { s.set_at.set(slot, at) }
     }
 }
 
@@ -298,8 +283,8 @@ priv fn Survey.set(mut s: Survey, slot: SlotId) {
 /// Notes a use of a variable's value, which may come before it has one.
 priv fn Survey.read(mut s: Survey, slot: SlotId) {
     let set_at = s.set_at.get(slot)
-    s.uses.push_entry(slot, Use { at: s.last, is_unset: !s.is_over && set_at is .None })
-    if s.is_over { return }
+    s.uses.push_entry(slot, Use { at: s.last, is_unset: !s.set_at.is_over && set_at is .None })
+    if s.set_at.is_over { return }
     let depth = s.loops.len()
     while depth > 0 && (set_at ?? 0) < s.loops[depth - 1] {
         depth -= 1

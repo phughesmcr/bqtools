@@ -124,6 +124,9 @@ priv struct Followed {
     carriers: Both<Option<SlotId>> = Both { me: .None, other: .None }
     /// What a call changed `self` or `other` from, by the call's place, and the function called.
     changes: Map<(u64, Role), (FunctionId, Who)> = Map.new()
+    /// What's known wherever a `break` or a `continue` leaves the loop that this is in, or goes on with it.
+    exits: Vec<Known> = []
+    turns: Vec<Known> = []
     /// Whether something came to light that means starting over.
     again: bool = false
 }
@@ -367,6 +370,7 @@ priv fn Selves.term(mut s: Selves, mut p: Program, flow: Flow, term: Term) -> Te
         .Member(object, slot) => .Member(s.term(mut p, flow, object), slot)
         .Part(whole, axis) => .Part(s.term(mut p, flow, whole), axis)
         .Not(operand) => .Not(s.term(mut p, flow, operand))
+        .Complement(operand) => .Complement(s.term(mut p, flow, operand))
         .Binary(op, a, b) => {
             let left = s.term(mut p, flow, a)
             .Binary(op, left, s.term(mut p, flow, b))
@@ -434,6 +438,7 @@ priv fn Selves.assign(mut s: Selves, mut p: Program, flow: Flow, at: u64, target
     }
     let to = s.term(mut p, flow, target)
     let given = s.term(mut p, flow, value)
+    if p.finds_target_last(target) { to = s.term(mut p, flow, target) }
     .Some(Term { at, ty: given.ty.clone(), kind: .Assign(to, given) })
 }
 
@@ -446,7 +451,7 @@ priv fn name_for_entity(p: Program, value: Term) -> str {
     match value.kind {
         .Read(slot) | .Member(_, slot) => p.slots[slot].name.clone()
         .Call(call) => if p.engine_function(call) is .Some(engine) && engine.name == "spawn" { "spawned" } else { "found" }
-        .Number(_) | .Vector(_) | .Axes(_) | .Text(_) | .Frame(_) | .World | .Made(_) | .Name(_) | .Function(_) | .Part(_, _) | .Not(_) | .Binary(_, _, _) | .Assign(_, _) => "target"
+        .Number(_) | .Vector(_) | .Axes(_) | .Text(_) | .Frame(_) | .World | .Made(_) | .Name(_) | .Function(_) | .Part(_, _) | .Not(_) | .Complement(_) | .Binary(_, _, _) | .Assign(_, _) => "target"
     }
 }
 
@@ -466,6 +471,12 @@ priv fn Selves.changed(mut s: Selves, slot: SlotId) {
 
 priv fn Selves.call(mut s: Selves, mut p: Program, flow: Flow, term: Term, call: Call) -> Term {
     let arguments = [s.term(mut p, flow, argument) for argument in call.arguments]
+    if p.dialect.keeps_values() {
+        // A variable is only looked at once every argument has been worked out.
+        for i in 0..arguments.len() {
+            if call.arguments[i].is_variable() { arguments[i] = s.term(mut p, flow, call.arguments[i]) }
+        }
+    }
     let callee = s.term(mut p, flow, call.callee)
     let callees = flow.callees(call)
     let me: Option<Term> = .None
@@ -514,7 +525,7 @@ priv fn Selves.spare(mut s: Selves, p: Program, at: u64, role: Role) -> Term {
 priv fn Selves.steps(mut s: Selves, mut p: Program, flow: Flow, steps: [Step]) -> Vec<Step> {
     let out: Vec<Step> = []
     for step in steps {
-        // Nothing runs after a `return`.
+        // Nothing runs after a `return`, or after leaving a loop.
         if s.here.known.is_over { break }
         let carriers = s.here.carriers
         s.start_carrying(mut p, step, mut out)
@@ -543,7 +554,16 @@ priv fn Selves.steps(mut s: Selves, mut p: Program, flow: Flow, steps: [Step]) -
                 out.push(Step { kind: .If(condition, then, otherwise), ..step })
             }
             .While(condition, body) => out.push(s.while_loop(mut p, flow, step, condition, body))
-            .DoWhile(body, condition) => out.push(s.do_while(mut p, flow, step, body, condition))
+            .Break => {
+                s.here.exits.push(s.here.known.clone())
+                s.here.known.is_over = true
+                out.push(step.clone())
+            }
+            .Continue => {
+                s.here.turns.push(s.here.known.clone())
+                s.here.known.is_over = true
+                out.push(step.clone())
+            }
         }
         s.here.carriers = carriers
     }
@@ -564,40 +584,33 @@ priv fn Selves.start_carrying(mut s: Selves, mut p: Program, step: Step, mut out
 }
 
 priv fn Selves.while_loop(mut s: Selves, mut p: Program, flow: Flow, step: Step, condition: Term, body: [Step]) -> Step {
+    let (exits, turns) = (std.mem.take(mut s.here.exits), std.mem.take(mut s.here.turns))
     loop {
         let head = s.here.known.clone()
         let checked = s.term(mut p, flow, condition)
-        let after = s.here.known.clone()
+        let after = Known { is_over: condition.is_always(), ..s.here.known.clone() }
         let turn = s.steps(mut p, flow, body)
-        let next = s.either(head, s.here.known, step.key)
+        let again = std.mem.take(mut s.here.turns)
+        let out = std.mem.take(mut s.here.exits)
+        let next = s.any_of(s.either(head, s.here.known, step.key), again, step.key)
+        let left = s.any_of(after, out, step.key)
         if s.here.again || next.is_same(head) {
-            s.here.known = after
-            if is_always(p, condition) { s.here.known.is_over = true }
+            s.here.known = left
+            s.here.exits = exits
+            s.here.turns = turns
             return Step { kind: .While(checked, turn), ..step }
         }
         s.here.known = next
     }
 }
 
-priv fn Selves.do_while(mut s: Selves, mut p: Program, flow: Flow, step: Step, body: [Step], condition: Term) -> Step {
-    loop {
-        let head = s.here.known.clone()
-        let turn = s.steps(mut p, flow, body)
-        let is_over = s.here.known.is_over
-        let checked = s.term(mut p, flow, condition)
-        let next = s.either(head, s.here.known, step.key)
-        if s.here.again || next.is_same(head) {
-            if is_over || is_always(p, condition) { s.here.known.is_over = true }
-            return Step { kind: .DoWhile(turn, checked), ..step }
-        }
-        s.here.known = next
+/// What's known after going one way or any of the others.
+priv fn Selves.any_of(s: Selves, first: Known, others: [Known], key: u64) -> Known {
+    let any = first.clone()
+    for other in others {
+        any = s.either(any, other, key)
     }
-}
-
-/// Whether a condition is a number that's never 0, as in `while (1)`.
-pub fn is_always(p: Program, condition: Term) -> bool {
-    if condition.kind is .Number(x) { return x != 0.0 }
-    condition.kind is .Read(slot) && (p.plain_constant(slot) ?? 0.0) != 0.0
+    any
 }
 
 /// What's known after going one way or the other.

@@ -159,7 +159,8 @@ void() stand1 = [0, stand2]
 | Blood | QuakeC |
 |---|---|
 | `f32`, `bool`, `str`, `qc.Vec3`, `qc.Entity` | `float`, `float`, `string`, `vector`, `entity` |
-| `u32`, with `+ - * & \|` and comparisons | `float`, for flags and counts |
+| `u32`, with `+ - * & \| ^`, `& ~` and comparisons | `float`, for flags and counts |
+| `x % y` | `x - y * (x / y \| 0)` |
 | `std.num.min(a, b)` and `max` | An `if` |
 | `x.to_u32()`, `n.to_f32()` | `x \| 0`, or just `x` beside a `&` or `\|`, and `n` |
 | Enums without values, the game's and `qc`'s | `float` constants |
@@ -171,6 +172,7 @@ void() stand1 = [0, stand2]
 | `w.find(from) { e => w.ents[e].targetname == name }` | `find(from, targetname, name)` |
 | `const`, `let`, assignment, `+=` and friends | |
 | `if`, `match`, `while`, `loop`, `break`, `continue`, `return` | |
+| `for i in 0..n`, `for i in 1..=n` | A `while` that counts |
 
 The engine is all of [`qc`](../../pkg/qc/engine.blood): what its `Engine` and [`Game`](../../pkg/qc/game.blood) do, its functions, constants and enums, and the engine's globals. An entity can have any of the engine's fields.
 
@@ -205,6 +207,8 @@ A game with a `worldspawn` is one for a Quake engine. Its program declares all o
 - **The VM's limits apply.** Calls go 1024 deep at most, the locals and temporaries of the calls in progress share 16,384 words, and a call from the host is stopped as a runaway after 16,777,216 statements.
 - Expressions nest 1000 deep at most, counting each term of a long chain.
 - Numbers are written in decimal, without a suffix: not `0x10` or `5u32`.
+- **`for` goes through a range**, and nothing else. `~` only goes after `&`.
+- **`%` is worked out from a rounded division**, so it can be off by a hair when the numbers aren't whole.
 - **A `u32` can go below zero in QuakeC.** Natively, `to_u32()` makes 0 of a negative number, and taking 3 from 2 stops the program.
 - Joining strings uses `strcat`, an extension that modern engines have.
 

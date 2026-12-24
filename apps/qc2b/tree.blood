@@ -98,6 +98,8 @@ pub enum TermKind {
     Part(Term, Axis)
     Call(Call)
     Not(Term)
+    /// `~`, which is `-1 - x`.
+    Complement(Term)
     /// Any operator but `=`.
     Binary(quakec.Op, Term, Term)
     Assign(Term, Term)
@@ -118,7 +120,23 @@ pub struct Step {
     pub key: u64
     /// The line that it starts on. Nothing says where a bare `return` is.
     pub line: Option<u64>
+    /// What it was in the QuakeC, for the Blood to say so too.
+    pub was: Was = .Itself
     pub kind: StepKind
+}
+
+/// A statement that has no kind of its own here, as the others can say it.
+@derive(Copy, Eq)
+pub enum Was {
+    Itself
+    /// The first `if` of the chain that a `switch` becomes.
+    Switch
+    /// Any other of that chain.
+    Case
+    /// The `while` that a `for` becomes, with its last part at the end of each turn.
+    For
+    /// The `if` that `?:` becomes, where each side only gives a value.
+    Choice
 }
 
 @derive(Eq)
@@ -127,8 +145,9 @@ pub enum StepKind {
     Return(Option<Term>)
     If(Term, Vec<Step>, Vec<Step>)
     While(Term, Vec<Step>)
-    /// The condition is looked at after each turn.
-    DoWhile(Vec<Step>, Term)
+    /// `break` and `continue`, for the innermost loop.
+    Break
+    Continue
 }
 
 /// `[$frame, next]`
@@ -173,6 +192,7 @@ pub struct File {
 }
 
 pub struct Program {
+    pub dialect: quakec.Dialect
     pub files: std.arena.Arena<FileId, File>
     pub slots: std.arena.Arena<SlotId, Slot>
     pub functions: std.arena.Arena<FunctionId, Function>
@@ -193,12 +213,18 @@ pub fn Program.new_step(mut p: Program, line: Option<u64>, move kind: StepKind) 
     Step { key: p.keys, line, kind }
 }
 
+/// Whether a condition is a number that's never 0, as in `while (1)`.
+pub fn Term.is_always(condition: Term) -> bool { condition.kind is .Number(x) && x != 0.0 }
+
+/// Whether a term is a variable, or a part of one.
+pub fn Term.is_variable(term: Term) -> bool { term.kind is .Read(_) || term.kind is .Part(whole, _) && whole.is_variable() }
+
 /// The variable or field that assigning to a term changes.
 pub fn Term.root(term: Term) -> Option<SlotId> {
     match term.kind {
         .Read(slot) | .Member(_, slot) => .Some(slot)
         .Part(whole, _) => whole.root()
-        .Number(_) | .Vector(_) | .Axes(_) | .Text(_) | .Frame(_) | .World | .Made(_) | .Name(_) | .Function(_) | .Call(_) | .Not(_) | .Binary(_, _, _) | .Assign(_, _) => .None
+        .Number(_) | .Vector(_) | .Axes(_) | .Text(_) | .Frame(_) | .World | .Made(_) | .Name(_) | .Function(_) | .Call(_) | .Not(_) | .Complement(_) | .Binary(_, _, _) | .Assign(_, _) => .None
     }
 }
 
@@ -215,7 +241,7 @@ pub fn Term.any(term: Term, holds: (Term) -> bool) -> bool {
         .Number(_) | .Vector(_) | .Text(_) | .Frame(_) | .World | .Made(_) | .Read(_) | .Name(_) | .Function(_) => false
         .Member(object, _) => object.any(holds)
         .Part(whole, _) => whole.any(holds)
-        .Not(operand) => operand.any(holds)
+        .Not(operand) | .Complement(operand) => operand.any(holds)
         .Binary(_, a, b) | .Assign(a, b) => a.any(holds) || b.any(holds)
         .Axes(parts) => parts.any { part => part.any(holds) }
         .Call(call) => {
@@ -234,7 +260,7 @@ pub fn Step.any(step: Step, holds: (Term) -> bool) -> bool {
         .Return(value) => value is .Some(v) && v.any(holds)
         .If(condition, then, otherwise) => condition.any(holds) || any_term(then, holds) || any_term(otherwise, holds)
         .While(condition, body) => condition.any(holds) || any_term(body, holds)
-        .DoWhile(body, condition) => any_term(body, holds) || condition.any(holds)
+        .Break | .Continue => false
     }
 }
 
@@ -270,6 +296,7 @@ pub fn Term.with_parts(term: Term, change: (Term) -> Term) -> Term {
         .Member(object, slot) => .Member(change(object), slot)
         .Part(whole, axis) => .Part(change(whole), axis)
         .Not(operand) => .Not(change(operand))
+        .Complement(operand) => .Complement(change(operand))
         .Binary(op, a, b) => .Binary(op, change(a), change(b))
         .Assign(target, value) => .Assign(change(target), change(value))
         .Axes(parts) => .Axes([change(part) for part in parts])
@@ -289,7 +316,7 @@ pub fn Step.with_terms(step: Step, change: (Term) -> Term) -> Step {
         .Return(value) => .Return(if value is .Some(v) { .Some(change(v)) } else { .None })
         .If(condition, then, otherwise) => .If(change(condition), then.clone(), otherwise.clone())
         .While(condition, body) => .While(change(condition), body.clone())
-        .DoWhile(body, condition) => .DoWhile(body.clone(), change(condition))
+        .Break | .Continue => step.kind.clone()
     }
     Step { kind, ..step }
 }
@@ -297,13 +324,12 @@ pub fn Step.with_terms(step: Step, change: (Term) -> Term) -> Step {
 /// The same statement with something else for each block in it.
 pub fn Step.with_blocks(step: Step, change: ([Step]) -> Vec<Step>) -> Step {
     let kind: StepKind = match step.kind {
-        .Do(_) | .Return(_) => step.kind.clone()
+        .Do(_) | .Return(_) | .Break | .Continue => step.kind.clone()
         .If(condition, then, otherwise) => {
             let then = change(then)
             .If(condition.clone(), then, change(otherwise))
         }
         .While(condition, body) => .While(condition.clone(), change(body))
-        .DoWhile(body, condition) => .DoWhile(change(body), condition.clone())
     }
     Step { kind, ..step }
 }
@@ -317,6 +343,7 @@ pub fn Term.is_same(a: Term, b: Term) -> bool {
         .Member(object, slot) => b.kind is .Member(other, field) && slot == field && object.is_same(other)
         .Part(whole, axis) => b.kind is .Part(other, along) && axis == along && whole.is_same(other)
         .Not(operand) => b.kind is .Not(other) && operand.is_same(other)
+        .Complement(operand) => b.kind is .Complement(other) && operand.is_same(other)
         .Binary(op, x, y) => b.kind is .Binary(other, z, u) && op == other && x.is_same(z) && y.is_same(u)
         .Assign(_, _) | .Call(_) | .Axes(_) => false
         .Number(_) | .Vector(_) | .Text(_) | .Frame(_) | .World | .Made(_) | .Read(_) | .Name(_) | .Function(_) => a.kind == b.kind

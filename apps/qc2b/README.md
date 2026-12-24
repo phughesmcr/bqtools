@@ -10,6 +10,10 @@ blood build qc2b.main
 |---|---|
 | `qc2b progs.src -o DIR` | Translates what it lists, to a package named after the folder |
 | `qc2b a.qc b.qc -o DIR` | Translates these files, in order |
+| `qc2b --std qcc progs.src -o DIR` | Reads it as id's own compiler does, for the QuakeC of 1996 |
+| `qc2b -F lo -F no-ifvector -D DEBUG …` | Turns `fteqcc`'s flags on or off, and defines macros |
+
+It reads QuakeC as [`fteqcc`](https://www.fteqcc.org) does, unless told otherwise. The two compilers don't agree on what `a = b && c` means, or on what's kept from one call to the next, so say `--std qcc` for a game that was built with id's.
 
 The folder gets a `.blood` file for each `.qc` file, and a `package.blood`. `@derive(qc.Game)` joins the game to [qc](../../pkg/qc/game.blood), so that it runs without a VM. A file whose name means something else to Blood, such as `package.qc` or `my_tests.qc`, gets another. Files of those names that are already there are overwritten.
 
@@ -104,9 +108,15 @@ pub fn func_pump(mut w: World, me: qc.Entity) {
 | `if (self.th_run) self.th_run ();` | `if w.ents[me].th_run is .Some(th_run) { th_run(mut w, me) }` |
 | `if (self.touch == Demon_JumpTouch)` | A field, `touch_is_demon_jump_touch`, which is set along with `touch`: Blood can't compare functions |
 | `find (world, targetname, s)` | `w.find(qc.WORLD) { e => w.ents[e].targetname == s }` |
-| `a && random () < 0.5` | `let by_chance = w.engine.random() < 0.5`, then `a && by_chance`: QuakeC works out both sides |
-| `a = b && c;` | `a = b`, which is what it means to id's compiler |
-| `v * w`, `v * 2`, `v_x` | `v.dot(w)`, `v.scale(2.0)`, `v.x` |
+| `a && random () < 0.5` | `let by_chance = w.engine.random() < 0.5`, then `a && by_chance`: QuakeC works out both sides. With `-F lo` it doesn't, and it's Blood's own `&&` |
+| `a = b && c;` | With `--std qcc`, `a = b`, which is what it means to id's compiler |
+| `for (i = 0; i < 4; i++)` | `for i in 0..4`, if it counts to a known number, nothing else changes `i`, and nothing reads it afterwards. Otherwise a `while`, with the step before each `continue` too |
+| `switch` on flags, text or one of the engine's enums | `match`, if each label is known and there once. A `case` that runs on has the next one's statements too |
+| `switch` on any other `float` | `if` and `else if`: Blood doesn't match an `f32` |
+| `a ? b : c` | `if a { b } else { c }`, which works out only the side it takes |
+| `x += 2`, `x++` | `x += 2.0`, `x += 1.0`. Where a statement goes on to use what `x++` gives, a `let` before it keeps the old value |
+| `x & ~2`, `x &~= 2`, `x ^ 2`, `x % 2` | `x & ~2`, `x &= ~2`, `x ^ 2`, `x % 2.0` |
+| `v * w`, `v * 2`, `v / 2`, `v_x`, `v[0]` | `v.dot(w)`, `v.scale(2.0)`, `v.scale(1.0 / 2.0)`, `v.x`, `v.x` |
 | `dprint ("a", s, "\n")` | `w.engine.dprint("a${s}\n")` |
 | `local float i;` | `let` where `i` gets its value, and another for each separate use |
 | `a = b = random ();` | `b = w.engine.random()`, then `a = b` |
@@ -124,15 +134,19 @@ A program that has no entities, such as [hello](../../examples/hello/hello.blood
 
 - **`self` or `other` left changed.** Where a function doesn't put `self` back and its caller goes on to use it, the translation goes on with the one from before. If only the engine calls it nobody can tell, and nothing is said.
 - **`other` that nobody set**, as in `PlayerPostThink`, or in a function in a field such as `th_die` whose callers have no `other` of their own. The translation has the world.
-- **What id's compiler loses.** It keeps one result at a time, so `random () + random ()` is twice the second, and `f (a, g (b))` passes `b` for `a`. The translation does what was meant.
-- **Parameters that recursion changes.** Id's compiler saves a function's parameters only if it has a `local`. In any other, a call that leads back to the same function changes them. The translation keeps them.
+- **A `case` that runs on into the next one**, which may have been meant to have a `break`.
 - **A local that may be read before it's set.** QuakeC has there what was left by whatever ran before. The translation starts it at nothing.
-- **What's half worked out when a function ends up calling itself.** Id's compiler never saves that, `local` or not: in `self.health = f ()`, if `f` leads back to the same line, both results go to the entity that the last one was for. The translation gives each its own.
-- **A global that its literals change with.** Id's compiler has one place for `float count = 3;` and each `3` below it, so `count = 10` makes those 10 as well. In the translation a 3 is a 3.
 - **An argument that's left out**, which gets nothing.
 - **Text that may be set to `""`**, where an `if` asks for it. That counts as set in QuakeC. The translation asks whether there's any text.
 - **Sound channels 5 to 7**, which `qc` has no names for. They become `.Auto`.
 - **A name that a level may ask for, and that had to change.** That's a function that starts with a capital and that nothing calls, or a field with capitals in it.
+
+With `--std qcc` it also tells you what id's compiler loses:
+
+- **An earlier result.** It keeps one at a time, so `random () + random ()` is twice the second, and `f (a, g (b))` passes `b` for `a`. The translation does what was meant.
+- **Parameters that recursion changes.** Id's compiler saves a function's parameters only if it has a `local`. In any other, a call that leads back to the same function changes them. The translation keeps them.
+- **What's half worked out when a function ends up calling itself.** Id's compiler never saves that, `local` or not: in `self.health = f ()`, if `f` leads back to the same line, both results go to the entity that the last one was for. The translation gives each its own.
+- **A global that its literals change with.** Id's compiler has one place for `float count = 3;` and each `3` below it, so `count = 10` makes those 10 as well. In the translation a 3 is a 3.
 
 ## What it doesn't cover
 
@@ -140,6 +154,7 @@ A program that has no entities, such as [hello](../../examples/hello/hello.blood
 - **A flag that's taken away when it isn't there.** `self.flags = self.flags - FL_ONGROUND` without the flag gives QuakeC a nonsense number, and stops Blood, where a `u32` can't go below zero.
 - **The clock in a `touch` that does nothing.** An engine sets `time` back to the frame's before it calls any `touch`, `SUB_Null` too, and has nothing to call for `.None`. What's running then goes on with a `time` that's a hair later.
 - **Zero below zero.** `0 * -1` is `-0`, which an `if` in QuakeC takes for true and Blood takes for false. `0 - x` is plain 0 in QuakeC if `x` is 0, and `-x` is `-0`, which `vtos` shows.
+- **What's left over from a division, to the last bit.** Blood's `%` is exact. `fteqcc` works it out from a rounded division, which can be off by a hair when the numbers aren't whole.
 - **Comparisons with what isn't a number.** `!(a > b)` becomes `a <= b`, and those differ if a sum such as `0 / 0` went into either.
 - **Functions held in variables, compared.** A field and a function's name can be compared. Two fields can't, nor can a field that's set from another one that could hold the function. That's refused.
 - **A variable for functions that has one in it from the start**, as in `void() held = { dprint ("on"); };` with `held = self.think` below it, if something may call the first one. Blood can't have a field of `World` start with a function that takes a `World`. Refused, as are setting one of the engine's functions to another, and an animation whose next function is assigned to.
@@ -149,7 +164,7 @@ A program that has no entities, such as [hello](../../examples/hello/hello.blood
 - **Characters that aren't plain ASCII** in a text, control characters among them. Refused.
 - **Fields held in variables**, as in `void(.string field) seek`. Only `find` takes a field, by its name. Refused.
 - **`break ()`**, the engine's function 6, and those that later engines added. Refused.
-- **The extensions of later compilers.** Macros and `#ifdef` are followed, and the Blood has what comes out of them. So are locals without `local`, `const`, and functions written as in C. `#include` in a `.qc` file, `#pragma flag`, `#0:name`, `void(string s, ...)`, `enum`, `struct`, `nosave`, arrays, casts, defaults for parameters, locals that hold functions, first values that have to be worked out, `for`, `switch`, `break`, `continue`, `?:`, `+=`, `++` and the other new operators are refused, each by its name. So the QuakeC of the 2021 re-release isn't covered.
+- **The extensions of later compilers.** Macros and `#ifdef` are followed, and the Blood has what comes out of them. So are locals without `local`, `const`, functions written as in C, and every statement and operator. `#include` in a `.qc` file, `#pragma flag`, `#0:name`, `void(string s, ...)`, `enum`, `struct`, `nosave`, arrays, casts, defaults for parameters, locals that hold functions, and globals whose first values have to be worked out are refused, each by its name. So the QuakeC of the 2021 re-release isn't covered.
 - **A comment after a file's last definition** is dropped.
 - **Enums for the game's own constants**, such as `STATE_TOP`. They stay numbers, since QuakeC doesn't say which belong together.
 
@@ -159,6 +174,7 @@ A program that has no entities, such as [hello](../../examples/hello/hello.blood
 |---|---|
 | [tree.blood](tree.blood) | The program as one tree: slots for variables and fields, and functions that refer to them |
 | [resolve.blood](resolve.blood) | Builds that from [quakec](../../pkg/quakec/README.md)'s syntax trees |
+| [resolve/statement.blood](resolve/statement.blood), [resolve/switch.blood](resolve/switch.blood), [resolve/value.blood](resolve/value.blood) | Statements, `switch` and expressions, as fewer kinds of each |
 | [engine.blood](engine.blood) | The functions, globals, fields and constants that `qc` has |
 | [analysis/flow.blood](analysis/flow.blood) | What each `float` is for, and which functions each field can hold |
 | [analysis/effect.blood](analysis/effect.blood) | What each piece of the program reads and changes |
@@ -174,6 +190,7 @@ A program that has no entities, such as [hello](../../examples/hello/hello.blood
 | [rewrite/tidy.blood](rewrite/tidy.blood) | Drops what's left over |
 | [write/name.blood](write/name.blood) | Picks names |
 | [write/value.blood](write/value.blood), [write/call.blood](write/call.blood), [write/body.blood](write/body.blood) | Write expressions, calls and statements |
+| [write/loop.blood](write/loop.blood), [write/switch.blood](write/switch.blood) | Find what can be a `for` over a range, or a `match` |
 | [write/layout.blood](write/layout.blood), [write/remark.blood](write/remark.blood) | Lines and comments |
 | [write/emit.blood](write/emit.blood) | Writes the files |
 | [translate.blood](translate.blood), [note.blood](note.blood), [main.blood](main.blood) | All the steps, what's said about them, and the command |
@@ -184,9 +201,9 @@ A program that has no entities, such as [hello](../../examples/hello/hello.blood
 blood test qc2b
 ```
 
-The tests compare small programs with the whole of what they become. [Two more](engine_tests.blood) check that `qc2b` and [b2qc](../b2qc/README.md) agree on what the engine has.
+The tests compare small programs with the whole of what they become. [Two more](engine_tests.blood) check that `qc2b` and [b2qc](../b2qc/README.md) agree on what the engine has. [bqcc's](../bqcc/translated_tests.blood) compile a program full of loops, `switch`es and operators, and then its translation, and both have to print the same.
 
-Id's QuakeC isn't in this repository, but all of versions 1.01 and 1.06 has been translated. That takes about a tenth of a second. `blood check` accepts both games, and `blood lint` has nothing to say about them. The tests of [the slice](../../examples/slice/README.md), which was translated by hand, pass on both, once they use the translation's names and show its monsters the player, as `qc` doesn't. Every monster, item, door and trigger was also spawned, used, touched and shot beside a player.
+Id's QuakeC isn't in this repository, but all of versions 1.01 and 1.06 has been translated, with `--std qcc`. That takes about a tenth of a second. `blood check` accepts both games, and `blood lint` has nothing to say about them. The tests of [the slice](../../examples/slice/README.md), which was translated by hand, pass on both, once they use the translation's names and show its monsters the player, as `qc` doesn't. Every monster, item, door and trigger was also spawned, used, touched and shot beside a player.
 
 Both were compiled back to a program, too, and [`bqserver compare`](../bqserver/README.md#do-two-programs-play-the-same) played each beside the original, on all 38 levels, for five minutes without a player and five with one. They were the same after every frame.
 

@@ -16,9 +16,9 @@ priv fn Program.unnested(mut p: Program, function: FunctionId, steps: [Step]) ->
         let first: Vec<Term> = []
         let settled = match step.kind {
             .Do(term) if term.kind is .Assign(_, _) => Step { kind: .Do(p.settled_assignment(function, term, mut first)), ..step }
-            .Do(_) | .Return(_) | .If(_, _, _) => step.with_terms { term => p.settled_value(function, term, mut first) }
+            .Do(_) | .Return(_) | .If(_, _, _) | .Break | .Continue => step.with_terms { term => p.settled_value(function, term, mut first) }
             // A condition's assignments happen on every turn, so they stay.
-            .While(_, _) | .DoWhile(_, _) => step.clone()
+            .While(_, _) => step.clone()
         }
         let whole = settled.with_blocks { block => p.unnested(function, block) }
         for term in first {
@@ -40,17 +40,31 @@ priv fn Program.settled_assignment(mut p: Program, function: FunctionId, term: T
 /// gets a name of its own if the value changes it.
 priv fn Program.settled_target(mut p: Program, function: FunctionId, target: Term, value: Term, mut first: Vec<Term>) -> Term {
     if target.kind is .Part(whole, axis) { return target.with_kind(.Part(p.settled_target(function, whole, value, mut first), axis)) }
-    if target.kind is .Member(object, slot) && !p.can_wait(object, value) { return target.with_kind(.Member(p.held(function, object, mut first), slot)) }
+    if target.kind is .Member(object, slot) && !p.finds_target_last(target) && !p.can_wait(object, value.changes()) { return target.with_kind(.Member(p.held(function, object, mut first), slot)) }
     target.clone()
 }
 
+/// Whether an assignment looks at the variable that says whose field its target is after it has worked out
+/// the value. `qcc` does so before.
+pub fn Program.finds_target_last(p: Program, target: Term) -> bool {
+    if target.kind is .Part(whole, _) { return p.finds_target_last(whole) }
+    p.dialect.keeps_values() && target.kind is .Member(object, _) && object.is_variable()
+}
+
+/// Whether an argument is looked at once all of them have been worked out. `qcc` puts each where it goes.
+pub fn Program.passes_last(p: Program, argument: Term) -> bool { p.dialect.keeps_values() && argument.is_variable() }
+
 /// A variable that has a value from before what comes next in `first`.
 priv fn Program.held(mut p: Program, function: FunctionId, value: Term, mut first: Vec<Term>) -> Term {
-    let name = if value.root() is .Some(from) { p.slots[from].name.clone() } else { "value" }
-    let slot = p.add_slot(Slot { name, ty: value.ty.clone(), home: .Local, at: p.functions[function].at, is_written: true })
-    let held = value.with_kind(.Read(slot))
+    let held = value.with_kind(.Read(p.new_local(function, value)))
     first.push(value.with_kind(.Assign(held.clone(), value.clone())))
     held
+}
+
+/// A new local for a value, named after where that comes from.
+pub fn Program.new_local(mut p: Program, function: FunctionId, value: Term) -> SlotId {
+    let name = if value.root() is .Some(from) { p.slots[from].name.clone() } else { "value" }
+    p.add_slot(Slot { name, ty: value.ty.clone(), home: .Local, at: p.functions[function].at, is_written: true })
 }
 
 /// A value without the assignments in it, which go to `first`.
@@ -62,19 +76,20 @@ priv fn Program.settled_value(mut p: Program, function: FunctionId, term: Term, 
             return own.outcome()
         }
         .Not(operand) => .Not(p.settled_value(function, operand, mut first))
+        .Complement(operand) => .Complement(p.settled_value(function, operand, mut first))
         .Part(whole, axis) => .Part(p.settled_value(function, whole, mut first), axis)
         .Member(object, slot) => .Member(p.settled_value(function, object, mut first), slot)
         .Binary(op, a, b) => {
             let left = p.settled_value(function, a, mut first)
             // QuakeC only looks at a variable once it has both sides.
-            if !(left.kind is .Read(_) || p.can_wait(left, b)) { left = p.held(function, left, mut first) }
+            if !(left.is_variable() || p.can_wait(left, b.changes())) { left = p.held(function, left, mut first) }
             .Binary(op, left, p.settled_value(function, b, mut first))
         }
         .Call(call) => {
             let arguments: Vec<Term> = []
             for argument in call.arguments {
                 for i in 0..arguments.len() {
-                    if !p.can_wait(arguments[i], argument) { arguments[i] = p.held(function, arguments[i], mut first) }
+                    if !(p.passes_last(arguments[i]) || p.can_wait(arguments[i], argument.changes())) { arguments[i] = p.held(function, arguments[i], mut first) }
                 }
                 arguments.push(p.settled_value(function, argument, mut first))
             }
@@ -92,19 +107,38 @@ priv fn Term.outcome(term: Term) -> Term {
     if is_plain { value.clone() } else { target.clone() }
 }
 
-/// Whether `term` comes to the same after the assignments in `next` as before them.
-priv fn Program.can_wait(p: Program, term: Term, next: Term) -> bool {
-    let changed: Set<SlotId> = Set.new()
-    let calls = false
-    next.visit { inner =>
-        if inner.kind is .Assign(target, _) && target.root() is .Some(slot) { let _ = changed.insert(slot) }
-        if inner.kind is .Call(_) { calls = true }
+/// What something assigns to, and whether it calls anything.
+pub struct Changes {
+    slots: Set<SlotId> = Set.new()
+    calls: bool = false
+}
+
+priv fn Changes.see(mut changes: Changes, term: Term) {
+    if term.kind is .Assign(target, _) && target.root() is .Some(slot) { let _ = changes.slots.insert(slot) }
+    if term.kind is .Call(_) { changes.calls = true }
+}
+
+pub fn Term.changes(term: Term) -> Changes {
+    let changes = Changes {}
+    term.visit { inner => changes.see(inner) }
+    changes
+}
+
+pub fn changes_of(steps: [Step]) -> Changes {
+    let changes = Changes {}
+    visit(steps) { inner => changes.see(inner) }
+    changes
+}
+
+/// Whether working out a term may do more than give its value.
+pub fn Term.may_act(term: Term) -> bool {
+    term.any { inner => inner.kind is .Assign(_, _) | .Call(_) }
+}
+
+/// Whether `term` comes to the same after some assignments as before them.
+pub fn Program.can_wait(p: Program, term: Term, changes: Changes) -> bool {
+    if changes.slots.is_empty() { return true }
+    !term.any { inner =>
+        inner.kind is .Assign(_, _) | .Call(_) || inner.root() is .Some(slot) && (changes.slots.contains(slot) || (changes.calls && p.is_shared(slot)))
     }
-    if changed.is_empty() { return true }
-    let can_wait = true
-    term.visit { inner =>
-        if inner.kind is .Call(_) { can_wait = false }
-        if inner.root() is .Some(slot) && (changed.contains(slot) || (calls && p.is_shared(slot))) { can_wait = false }
-    }
-    can_wait
 }

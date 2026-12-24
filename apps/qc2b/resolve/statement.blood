@@ -1,0 +1,198 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Follows pr_comp.c in id's qcc. Copyright id Software and others: see COPYRIGHT.
+
+/// Looks up the names in statements. A `switch` becomes a chain of `if`s, and `for` and `do` become `while`.
+namespace qc2b
+
+/// What a loop does at the end of a turn, which `continue` can't skip.
+pub enum Turn {
+    Nothing
+    /// The last part of a `for`.
+    Step(quakec.Expr)
+    /// The condition of a `do`.
+    Check(quakec.Expr)
+}
+
+pub fn Resolver.steps(mut r: Resolver, statements: [quakec.Statement]) -> Vec<Step> {
+    let steps: Vec<Step> = []
+    for statement in statements {
+        r.statement(statement, mut steps)
+    }
+    steps
+}
+
+/// The statements of one branch of an `if`.
+pub fn Resolver.branch(mut r: Resolver, s: quakec.Statement) -> Vec<Step> {
+    let steps: Vec<Step> = []
+    r.statement(s, mut steps)
+    steps
+}
+
+/// The statements of a loop.
+pub fn Resolver.turn(mut r: Resolver, body: quakec.Statement, move end: Turn) -> Vec<Step> {
+    r.turns.push(end)
+    let steps = r.branch(body)
+    let _ = r.turns.try_pop()
+    steps
+}
+
+/// Adds a statement to a list, after what has to be done ahead of it.
+pub fn Resolver.add(mut r: Resolver, mut steps: Vec<Step>, line: Option<u64>, move kind: StepKind) {
+    r.add_before(mut steps, line)
+    steps.push(r.program.new_step(line, kind))
+}
+
+/// Adds only what has to be done ahead of a statement on some line.
+pub fn Resolver.add_before(mut r: Resolver, mut steps: Vec<Step>, line: Option<u64>) {
+    let before = std.mem.take(mut r.before)
+    if !before.is_empty() { before[0].line = line }
+    steps.append_move(before)
+}
+
+/// Adds a statement to a list. Braces with no `if` or `while` mean nothing in QuakeC.
+pub fn Resolver.statement(mut r: Resolver, s: quakec.Statement, mut steps: Vec<Step>) {
+    match s {
+        .Block(statements) => steps.append_move(r.steps(statements))
+        .Local(declaration) => {
+            r.program.functions[r.function].has_locals = true
+            r.local(declaration, mut steps)
+        }
+        .Return(value) => if value is .Some(v) {
+            r.choose(v, .Some(r.line_of(v)), mut steps) { chosen => .Return(.Some(chosen.clone())) }
+        } else {
+            r.add(mut steps, .None, .Return(.None))
+        }
+        .While(condition, body) => {
+            let line = r.line_of(condition)
+            let check = r.condition(condition)
+            let before = std.mem.take(mut r.before)
+            let turn = r.turn(body, .Nothing)
+            steps.push(r.looped(.Some(line), before, check, turn))
+        }
+        .DoWhile(body, condition) => {
+            let turn = r.turn(body, .Check(condition.clone()))
+            let line: Option<u64> = if turn.is_empty() { .Some(r.line_of(condition)) } else { turn[0].line }
+            r.check(condition, mut turn)
+            steps.push(r.program.new_step(line, .While(always(condition.id), turn)))
+        }
+        .For { id, start, condition, step, body } => {
+            let outer = r.locals.clone()
+            if start is .Some(first) { r.statement(first, mut steps) }
+            let check = if condition is .Some(e) { r.condition(e) } else { always(id) }
+            let before = std.mem.take(mut r.before)
+            let turn = r.turn(body, if step is .Some(e) { .Step(e.clone()) } else { .Nothing })
+            if step is .Some(e) { r.run(e, .None, mut turn) }
+            steps.push(Step { was: .For, ..r.looped(.Some(r.spot(id).line), before, check, turn) })
+            // What's declared in one ends with it.
+            r.locals = outer
+        }
+        .If(condition, then, otherwise) => {
+            let line = r.line_of(condition)
+            let check = r.condition(condition)
+            r.add_before(mut steps, .Some(line))
+            let then = r.branch(then)
+            let otherwise = if otherwise is .Some(other) { r.branch(other) } else { [] }
+            steps.push(r.program.new_step(.Some(line), .If(check, then, otherwise)))
+        }
+        .Switch(subject, cases) => r.switch(subject, cases, mut steps)
+        .Break(id) => steps.push(r.program.new_step(.Some(r.spot(id).line), .Break))
+        .Continue(id) => {
+            match r.turns[r.turns.len() - 1].clone() {
+                .Nothing => {}
+                .Step(e) => r.run(e, .None, mut steps)
+                .Check(e) => r.check(e, mut steps)
+            }
+            steps.push(r.program.new_step(.Some(r.spot(id).line), .Continue))
+        }
+        .Evaluate(value) => r.run(value, .Some(r.line_of(value)), mut steps)
+    }
+}
+
+/// A loop. One that has something to do ahead of its condition on every turn has that in its body, and a
+/// `break` after it.
+pub fn Resolver.looped(mut r: Resolver, line: Option<u64>, move before: Vec<Step>, move condition: Term, move turn: Vec<Step>) -> Step {
+    if before.is_empty() { return r.program.new_step(line, .While(condition, turn)) }
+    let at = condition.at
+    before.push(r.leave_unless(.None, condition))
+    before.append_move(turn)
+    r.program.new_step(line, .While(always(at), before))
+}
+
+/// The condition at the end of a loop.
+pub fn Resolver.check(mut r: Resolver, e: quakec.Expr, mut steps: Vec<Step>) {
+    let condition = r.condition(e)
+    let line: Option<u64> = .Some(r.line_of(e))
+    r.add_before(mut steps, line)
+    steps.push(r.leave_unless(line, condition))
+}
+
+pub fn Resolver.leave_unless(mut r: Resolver, line: Option<u64>, move condition: Term) -> Step {
+    let leave = r.program.new_step(.None, .Break)
+    r.program.new_step(line, .If(condition, [], [leave]))
+}
+
+priv fn always(at: u64) -> Term { Term { at, ty: .Float, kind: .Number(1.0) } }
+
+/// Does something for what it does, when nothing needs its value.
+pub fn Resolver.run(mut r: Resolver, e: quakec.Expr, line: Option<u64>, mut steps: Vec<Step>) {
+    match e.kind {
+        // Nobody asks what was there before.
+        .Postfix(op, target) => r.add(mut steps, line, .Do(r.changed_by_one(e.id, op, target)))
+        .Assign(target, value) if value.kind is .Ternary(_, _, _) => {
+            let place = r.place(target)
+            r.choose(value, line, mut steps) { chosen => .Do(assignment(e.id, place, chosen)) }
+        }
+        .Ternary(condition, yes, no) => {
+            let check = r.condition(condition)
+            r.add_before(mut steps, line)
+            let (then, otherwise): (Vec<Step>, Vec<Step>) = ([], [])
+            r.run(yes, line, mut then)
+            r.run(no, line, mut otherwise)
+            steps.push(r.program.new_step(line, .If(check, then, otherwise)))
+        }
+        _ => r.add(mut steps, line, .Do(r.term(e)))
+    }
+}
+
+/// Adds a statement that does something with a value. For `?:` that's an `if`, with one for each of the two.
+pub fn Resolver.choose(mut r: Resolver, e: quakec.Expr, line: Option<u64>, mut steps: Vec<Step>, done: (Term) -> StepKind) {
+    let .Ternary(condition, yes, no) = e.kind else {
+        r.add(mut steps, line, done(r.term(e)))
+        return
+    }
+    let check = r.condition(condition)
+    r.add_before(mut steps, line)
+    let (then, otherwise): (Vec<Step>, Vec<Step>) = ([], [])
+    r.choose(yes, line, mut then, done)
+    r.choose(no, line, mut otherwise, done)
+    steps.push(Step { was: .Choice, ..r.program.new_step(line, .If(check, then, otherwise)) })
+}
+
+pub fn Resolver.local(mut r: Resolver, d: quakec.Declaration, mut steps: Vec<Step>) {
+    for declarator in d.declarators {
+        if d.ty is .Function(_, _) { r.refuse(declarator.id, "a local that holds a function") }
+        let hides_globals = r.program.dialect.hides_globals()
+        // One with the name of another local is that one, and so for `qcc` is one with that of a global.
+        if !r.locals.contains(declarator.name) && (hides_globals || !r.program.names.contains(declarator.name)) {
+            r.bind(declarator.name, r.program.add_slot(Slot { name: declarator.name.clone(), ty: d.ty.clone(), home: .Local, at: r.spot(declarator.id) }))
+        }
+        match declarator.value {
+            .Some(.Expr(e)) if r.program.dialect.keeps_values() => {
+                let target = r.name(declarator.id, declarator.name)
+                r.choose(e, .Some(r.line_of(e)), mut steps) { chosen => .Do(assignment(declarator.id, target, chosen)) }
+            }
+            .Some(_) => r.refuse(declarator.id, "a local with a first value")
+            .None => {}
+        }
+    }
+}
+
+/// The first line that any part of an expression is on.
+pub fn Resolver.line_of(r: Resolver, e: quakec.Expr) -> u64 {
+    let line = r.spot(e.id).line
+    let _ = e.any { inner =>
+        line = std.num.min(line, r.spot(inner.id).line)
+        false
+    }
+    line
+}

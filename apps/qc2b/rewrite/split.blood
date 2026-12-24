@@ -28,8 +28,8 @@ priv struct Uses {
     /// Where each variable has its value from by now, if anything has been put there.
     now: Track<VariableId, UseId> = Track {}
     meetings: Map<UseId, Meeting> = Map.new()
-    /// Whether the function has returned by now.
-    is_over: bool = false
+    /// Where the variables that each loop changes meet themselves at its top, the innermost loop last.
+    tops: Vec<Map<VariableId, UseId>> = []
 }
 
 /// What a variable has where ways through the function meet.
@@ -162,10 +162,11 @@ priv fn Uses.enter_loop(mut uses: Uses, loop_step: Step) -> Map<VariableId, UseI
     tops
 }
 
-/// Another way to where some variables meet: around the loop again.
-priv fn Uses.go_round(mut uses: Uses, tops: Map<VariableId, UseId>, after: Map<VariableId, UseId>) {
-    for (variable, top) in tops.entries() {
-        let origin = after.get_cloned(variable) ?? uses.origin(variable)
+/// Another way to the top of the innermost loop: around it again.
+priv fn Uses.go_round(mut uses: Uses) {
+    if uses.now.is_over || uses.tops.is_empty() { return }
+    for (variable, top) in uses.tops[uses.tops.len() - 1].entries() {
+        let origin = uses.origin(variable)
         let is_seen = false
         let _ = uses.meetings.modify(top) { meeting =>
             is_seen = meeting.is_seen
@@ -181,51 +182,45 @@ priv fn Uses.steps(mut uses: Uses, steps: [Step]) {
             .Do(term) => uses.term(term)
             .Return(value) => {
                 if value is .Some(v) { uses.term(v) }
-                uses.is_over = true
+                uses.now.is_over = true
             }
             .If(condition, then, otherwise) => {
                 uses.term(condition)
-                uses.either(then, otherwise)
+                let start = uses.now.mark()
+                let ways: Vec<Map<VariableId, UseId>> = []
+                for branch in [then[..], otherwise[..]] {
+                    uses.steps(branch)
+                    if uses.now.go_back(start) is .Some(after) { ways.push(after) }
+                }
+                uses.meet(ways)
             }
             .While(condition, body) => {
-                let tops = uses.enter_loop(step)
+                uses.tops.push(uses.enter_loop(step))
                 uses.term(condition)
-                let start = uses.now.mark()
-                let was_over = uses.is_over
+                uses.now.enter_loop()
                 uses.steps(body)
-                let is_over = std.mem.replace(mut uses.is_over, was_over)
-                let after = uses.now.go_back(start)
-                if !is_over { uses.go_round(tops, after) }
+                uses.go_round()
+                let _ = uses.tops.try_pop()
+                uses.meet(uses.now.leave_loop(condition.is_always()))
             }
-            .DoWhile(body, condition) => {
-                let tops = uses.enter_loop(step)
-                uses.steps(body)
-                uses.term(condition)
-                if !uses.is_over { uses.go_round(tops, Map.new()) }
+            .Break => uses.now.break_off()
+            .Continue => {
+                uses.go_round()
+                uses.now.is_over = true
             }
         }
     }
 }
 
-/// Goes both ways at an `if`. What either changes meets after it, unless only one gets there.
-priv fn Uses.either(mut uses: Uses, then: [Step], otherwise: [Step]) {
-    let start = uses.now.mark()
-    let was_over = std.mem.replace(mut uses.is_over, false)
-    uses.steps(then)
-    let after_then = uses.now.go_back(start)
-    let is_then_over = std.mem.replace(mut uses.is_over, false)
-    uses.steps(otherwise)
-    let after_other = uses.now.go_back(start)
-    let is_other_over = std.mem.replace(mut uses.is_over, was_over)
-    if is_then_over && is_other_over { uses.is_over = true }
-    for (variable, then_has, other_has) in uses.now.both(after_then, after_other) {
-        let a = then_has ?? variable.unset()
-        let b = other_has ?? variable.unset()
-        if is_then_over || is_other_over {
-            uses.now.set(variable, if is_then_over { b } else { a })
+/// Goes on where some ways through the function meet, and so do the variables that any of them changes.
+priv fn Uses.meet(mut uses: Uses, ways: [Map<VariableId, UseId>]) {
+    for (variable, each) in uses.now.meet(ways) {
+        let origins = [origin ?? variable.unset() for origin in each]
+        if origins.len() == 1 {
+            uses.now.set(variable, origins[0])
         } else {
             let meeting = uses.add(variable)
-            uses.meetings.insert(meeting, Meeting { origins: [a, b] })
+            uses.meetings.insert(meeting, Meeting { origins })
             uses.now.set(variable, meeting)
         }
     }
@@ -237,7 +232,7 @@ priv fn Uses.term(mut uses: Uses, term: Term) {
         .Read(slot) => if uses.use_of(slot) is .Some(use) { uses.look(use) }
         .Member(object, _) => uses.term(object)
         .Part(whole, _) => uses.term(whole)
-        .Not(operand) => uses.term(operand)
+        .Not(operand) | .Complement(operand) => uses.term(operand)
         .Axes(parts) => {
             let start = uses.now.mark()
             for part in parts {
@@ -280,9 +275,9 @@ priv fn Uses.has_variable(uses: Uses, term: Term, variable: VariableId) -> bool 
 
 /// Settles which value a term's parts see, which are worked out together. If one of them assigns to a
 /// variable, which some have since the mark `start`, that isn't clear, so all of its uses go together.
-priv fn Uses.settle(mut uses: Uses, term: Term, start: u64) {
-    if uses.now.mark() == start { return }
+priv fn Uses.settle(mut uses: Uses, term: Term, start: Point) {
     let assigned = uses.now.changed(start)
+    if assigned.is_empty() { return }
     let firsts: Map<VariableId, UseId> = Map.new()
     term.visit { inner =>
         let .Read(slot) = inner.kind else { return }

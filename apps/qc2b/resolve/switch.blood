@@ -1,0 +1,140 @@
+/// Turns a `switch` into a chain of `if`s: one for each body, in the order that the labels are looked at. A
+/// body that runs on into the next has that one's statements at its end.
+namespace qc2b
+
+/// A body, with the labels that lead to it.
+priv struct Entry {
+    labels: Vec<Term> = []
+    is_default: bool = false
+    /// Its statements, and those that come after it in the `switch`.
+    statements: Vec<quakec.Statement>
+}
+
+pub fn Resolver.switch(mut r: Resolver, subject: quakec.Expr, cases: [quakec.Case], mut steps: Vec<Step>) {
+    let line: Option<u64> = .Some(r.line_of(subject))
+    let value = r.term(subject)
+    // It's compared many times, and worked out once.
+    if value.root() is .None || value.may_act() { value = r.hold(value) }
+    r.add_before(mut steps, line)
+    let entries = r.entries(subject, cases)
+    let is_plain = are_distinct(entries)
+    let last: Vec<quakec.Statement> = []
+    let chain: Vec<Entry> = []
+    for entry in move entries {
+        if entry.is_default { last = entry.statements.clone() }
+        // A label beside `default` only matters if another could be the same.
+        if !entry.labels.is_empty() && !(entry.is_default && is_plain) { chain.push(entry) }
+    }
+    let rest = r.until_break(last)
+    while chain.try_pop() is .Some(entry) {
+        let body = r.until_break(entry.statements)
+        let step = r.program.new_step(line, .If(entry.test(value), body, rest))
+        rest = [Step { was: if chain.is_empty() { .Switch } else { .Case }, ..step }]
+    }
+    steps.append_move(rest)
+}
+
+/// The bodies of a `switch`. A label with nothing after it goes with the next.
+pub fn Resolver.entries(mut r: Resolver, subject: quakec.Expr, cases: [quakec.Case]) -> Vec<Entry> {
+    let entries: Vec<Entry> = []
+    let next = Entry { statements: [] }
+    for i in 0..cases.len() {
+        if cases[i].value is .Some(e) {
+            let label = r.term(e)
+            if !r.before.is_empty() || label.may_act() { r.refuse(e.id, "a `case` that does something") }
+            next.labels.push(label)
+        } else {
+            next.is_default = true
+        }
+        let is_last = i + 1 == cases.len()
+        if cases[i].statements.is_empty() && !is_last { continue }
+        if !is_last && !are_final(cases[i].statements) {
+            let at = r.spot(if cases[i].value is .Some(e) { e.id } else { subject.id })
+            let _ = r.program.notes.insert((at, .RunsOn))
+        }
+        for case in cases[i..] {
+            next.statements.append_cloned(case.statements)
+        }
+        entries.push(std.mem.replace(mut next, Entry { statements: [] }))
+    }
+    entries
+}
+
+/// Whether the labels are all numbers written out, and no two the same.
+priv fn are_distinct(entries: [Entry]) -> bool {
+    let seen: Vec<TermKind> = []
+    for entry in entries {
+        for label in entry.labels {
+            if !(label.kind is .Number(_)) || seen.contains(label.kind) { return false }
+            seen.push(label.kind.clone())
+        }
+    }
+    true
+}
+
+/// Whether a value is one of the labels.
+priv fn Entry.test(entry: Entry, value: Term) -> Term {
+    let tests = [Term { at: label.at, ty: .Float, kind: .Binary(.Eq, value.clone(), label.clone()) } for label in entry.labels]
+    let any = tests[0].clone()
+    for other in tests[1..] {
+        any = Term { at: any.at, ty: .Float, kind: .Binary(.Or, any, other.clone()) }
+    }
+    any
+}
+
+/// Statements up to the `break` that leaves the `switch` they're in. After an `if` that may leave it, each
+/// branch goes on with the rest.
+pub fn Resolver.until_break(mut r: Resolver, statements: [quakec.Statement]) -> Vec<Step> {
+    let steps: Vec<Step> = []
+    for i in 0..statements.len() {
+        let rest = statements[i + 1..]
+        match statements[i] {
+            .Break(_) => return steps
+            .Block(inner) if has_break(statements[i]) => {
+                steps.append_move(r.until_break(followed(inner.clone(), rest)))
+                return steps
+            }
+            .If(condition, then, otherwise) if has_break(statements[i]) => {
+                let line = r.line_of(condition)
+                let check = r.condition(condition)
+                r.add_before(mut steps, .Some(line))
+                let then = r.until_break(followed([then.clone()], rest))
+                let otherwise = r.until_break(if otherwise is .Some(other) { followed([other.clone()], rest) } else { rest.to_vec() })
+                steps.push(r.program.new_step(.Some(line), .If(check, then, otherwise)))
+                return steps
+            }
+            _ => r.statement(statements[i], mut steps)
+        }
+        if is_final(statements[i]) { return steps }
+    }
+    steps
+}
+
+priv fn followed(move statements: Vec<quakec.Statement>, rest: [quakec.Statement]) -> Vec<quakec.Statement> {
+    statements.append_move(rest.to_vec())
+    statements
+}
+
+/// Whether a statement may leave the `switch` that it's in.
+priv fn has_break(s: quakec.Statement) -> bool {
+    match s {
+        .Break(_) => true
+        .Block(statements) => statements.any(has_break)
+        .If(_, then, otherwise) => has_break(then) || (otherwise is .Some(other) && has_break(other))
+        // Theirs is their own.
+        .While(_, _) | .DoWhile(_, _) | .For { .. } | .Switch(_, _) => false
+        .Local(_) | .Return(_) | .Continue(_) | .Evaluate(_) => false
+    }
+}
+
+/// Whether nothing after some statements ever runs.
+priv fn are_final(statements: [quakec.Statement]) -> bool { !statements.is_empty() && is_final(statements[statements.len() - 1]) }
+
+priv fn is_final(s: quakec.Statement) -> bool {
+    match s {
+        .Break(_) | .Continue(_) | .Return(_) => true
+        .Block(inner) => are_final(inner)
+        .If(_, then, .Some(otherwise)) => is_final(then) && is_final(otherwise)
+        _ => false
+    }
+}

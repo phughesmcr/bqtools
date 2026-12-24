@@ -1,0 +1,263 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Follows pr_comp.c in id's qcc. Copyright id Software and others: see COPYRIGHT.
+
+/// Looks up the names in expressions. What has to be a statement in Blood, such as the `x = x + 1` of `x++`,
+/// goes ahead of the one that it's in.
+namespace qc2b
+
+pub fn Resolver.term(mut r: Resolver, e: quakec.Expr) -> Term {
+    match e.kind {
+        .Literal(value) => literal(e.id, value)
+        .Name(name) => r.name(e.id, name)
+        .Member(object, field) => {
+            let object = r.term(object)
+            r.member(e.id, object, r.term(field))
+        }
+        .Index(whole, quakec.Expr { kind: .Literal(.Number(n)), .. }) => {
+            let vector = r.term(whole)
+            if vector.ty is .Vector { Term { at: e.id, ty: .Float, kind: .Part(vector, AXES[n.to_u64()]) } } else { r.untranslated(e.id, "`[]`") }
+        }
+        .Index(_, _) => r.untranslated(e.id, "`[]`")
+        .Call(callee, arguments) => r.call(e.id, callee, arguments)
+        .Not(operand) => Term { at: e.id, ty: .Float, kind: .Not(r.term(operand)) }
+        .Negate(operand) => {
+            let value = r.term(operand)
+            let zero: quakec.Literal = if value.ty is .Vector { .Vector([0.0, 0.0, 0.0]) } else { .Number(0.0) }
+            operation(e.id, .Sub, literal(e.id, zero), value)
+        }
+        .Complement(operand) => Term { at: e.id, ty: .Float, kind: .Complement(r.term(operand)) }
+        .Binary(op, left, right) if op is .And | .Or => r.logic(e.id, op, left, right)
+        .Binary(op, left, right) => {
+            let (a, b) = r.sides(left, right)
+            operation(e.id, op, a, b)
+        }
+        .Assign(target, value) => {
+            let (target, value) = r.sides(target, value)
+            assignment(e.id, target, value)
+        }
+        .Compound(op, target, value) => r.compound(e.id, op, target, value)
+        .Prefix(op, target) => r.changed_by_one(e.id, op, target)
+        .Postfix(op, target) => {
+            let place = r.place(target)
+            let old = r.hold(place)
+            r.first(assignment(e.id, place, operation(e.id, op, place, one(e.id))))
+            old
+        }
+        .Ternary(_, _, _) => r.picked(e)
+        .Cast(_, _) => r.untranslated(e.id, "a cast")
+    }
+}
+
+/// Something with an operator, with those that Blood has another way to say said that way.
+priv fn operation(at: u64, op: quakec.Op, a: Term, b: Term) -> Term {
+    if op == .Div && a.ty is .Vector { return operation(at, .Mul, a, operation(at, .Div, one(at), b)) }
+    Term { at, ty: result_type(op, a.ty, b.ty), kind: .Binary(op, a.clone(), b.clone()) }
+}
+
+priv fn result_type(op: quakec.Op, a: quakec.Type, b: quakec.Type) -> quakec.Type {
+    match op {
+        .Add | .Sub => a.clone()
+        .Mul if (a is .Vector) != (b is .Vector) => .Vector
+        _ => .Float
+    }
+}
+
+pub fn assignment(at: u64, target: Term, value: Term) -> Term { Term { at, ty: value.ty.clone(), kind: .Assign(target.clone(), value.clone()) } }
+
+/// What `++` and `--` add or take away.
+priv fn one(at: u64) -> Term { literal(at, .Number(1.0)) }
+
+/// Two values that are worked out one after the other.
+pub fn Resolver.sides(mut r: Resolver, left: quakec.Expr, right: quakec.Expr) -> (Term, Term) {
+    let a = r.term(left)
+    let start = r.before.len()
+    let b = r.term(right)
+    // QuakeC only looks at a variable once it has both sides.
+    if !a.is_variable() { a = r.kept(a, start) }
+    (a, b)
+}
+
+pub fn Resolver.call(mut r: Resolver, at: u64, callee: quakec.Expr, arguments: [quakec.Expr]) -> Term {
+    let of = r.term(callee)
+    let values: Vec<Term> = []
+    for argument in arguments {
+        let start = r.before.len()
+        let value = r.term(argument)
+        for i in 0..values.len() {
+            if !r.program.passes_last(values[i]) { values[i] = r.kept(values[i], start) }
+        }
+        values.push(value)
+    }
+    let (ty, params): (quakec.Type, Vec<quakec.Param>) = if of.ty is .Function(result, params) { (result.clone(), params.list.clone()) } else { (.Void, []) }
+    if r.program.dialect.fills_in_arguments() && !values.is_empty() && values.len() < params.len() {
+        for param in params[values.len()..] {
+            values.push(Term { at, ty: param.ty.clone(), kind: empty_kind(param.ty) })
+        }
+    }
+    Term { at, ty, kind: .Call(Call { callee: of, arguments: values }) }
+}
+
+/// `&&` or `||`, which look at both sides unless the dialect says to skip.
+pub fn Resolver.logic(mut r: Resolver, at: u64, op: quakec.Op, left: quakec.Expr, right: quakec.Expr) -> Term {
+    let whole = r.program.dialect.vectorlogic
+    if !r.program.dialect.lo || !right.any(takes_steps) {
+        let (a, b) = r.sides(left, right)
+        return Term { at, ty: .Float, kind: .Binary(op, r.truth(a, whole), r.truth(b, whole)) }
+    }
+    let first = r.truth(r.term(left), whole)
+    let answer = r.hold(literal(at, .Number(0.0)))
+    let steps = std.mem.take(mut r.before)
+    let last = r.truth(r.term(right), whole)
+    let yes = r.program.new_step(.None, .Do(assignment(at, answer, literal(at, .Number(1.0)))))
+    let rest: Vec<Step> = []
+    r.add(mut rest, .None, .If(last, [yes.clone()], []))
+    let (then, otherwise): (Vec<Step>, Vec<Step>) = if op == .And { (rest, []) } else { ([yes], rest) }
+    steps.push(r.program.new_step(.None, .If(first, then, otherwise)))
+    r.before = steps
+    answer
+}
+
+/// Whether an expression by itself takes statements to work out, which a skipped side of `&&` mustn't leave behind.
+priv fn takes_steps(e: quakec.Expr) -> bool { e.kind is .Assign(_, _) | .Compound(_, _, _) | .Prefix(_, _) | .Postfix(_, _) | .Ternary(_, _, _) }
+
+/// A value that's asked whether it's true.
+pub fn Resolver.condition(mut r: Resolver, e: quakec.Expr) -> Term { r.truth(r.term(e), r.program.dialect.ifvector) }
+
+/// A value as the VM tests it, which only looks at a vector's first part, and doesn't look into text, unless the
+/// dialect has them compared first.
+pub fn Resolver.truth(r: Resolver, value: Term, takes_whole_vector: bool) -> Term {
+    let at = value.at
+    match value.ty {
+        .Vector if takes_whole_vector => operation(at, .Ne, value, literal(at, .Vector([0.0, 0.0, 0.0])))
+        .Vector => Term { at, ty: .Float, kind: .Part(value.clone(), .X) }
+        .Str if r.program.dialect.ifstring => operation(at, .Ne, value, literal(at, .Text([])))
+        _ => value.clone()
+    }
+}
+
+/// `target += value` and the like. The operator gets what's there once `value` has been worked out.
+pub fn Resolver.compound(mut r: Resolver, at: u64, op: quakec.Op, target: quakec.Expr, value: quakec.Expr) -> Term {
+    let place = r.place(target)
+    let by = r.term(value)
+    if !place.is_variable() && by.may_act() { by = r.hold(by) }
+    assignment(at, place, operation(at, op, place, by))
+}
+
+/// `++` or `--`, for the new value.
+pub fn Resolver.changed_by_one(mut r: Resolver, at: u64, op: quakec.Op, target: quakec.Expr) -> Term {
+    let place = r.place(target)
+    assignment(at, place, operation(at, op, place, one(at)))
+}
+
+/// Something that's about to be changed and may be looked at first, so whose field it is has to be worked out
+/// once.
+pub fn Resolver.place(mut r: Resolver, target: quakec.Expr) -> Term { r.settled(r.term(target)) }
+
+pub fn Resolver.settled(mut r: Resolver, target: Term) -> Term {
+    match target.kind {
+        .Part(whole, axis) => target.with_kind(.Part(r.settled(whole), axis))
+        .Member(object, slot) if !(object.is_variable() || object.kind is .World) => target.with_kind(.Member(r.hold(object), slot))
+        _ => target.clone()
+    }
+}
+
+/// The value of `?:`, in a variable.
+pub fn Resolver.picked(mut r: Resolver, e: quakec.Expr) -> Term {
+    let steps = std.mem.take(mut r.before)
+    // Any of the values says what type they all are.
+    let first = e.clone()
+    while first.kind is .Ternary(_, yes, _) {
+        first = yes.clone()
+    }
+    let target = r.variable_for(r.term(first))
+    r.before.clear()
+    r.choose(e, .None, mut steps) { chosen => .Do(assignment(chosen.at, target, chosen)) }
+    r.before = steps
+    target
+}
+
+/// Has an assignment done ahead of the statement that's being read.
+pub fn Resolver.first(mut r: Resolver, move assigns: Term) { r.before.push(r.program.new_step(.None, .Do(assigns))) }
+
+/// A value that was there before the steps from `start` on, in a variable if they could change it.
+pub fn Resolver.kept(mut r: Resolver, value: Term, start: u64) -> Term {
+    if r.before.len() == start || r.program.can_wait(value, changes_of(r.before[start..])) { return value.clone() }
+    let variable = r.variable_for(value)
+    r.before.insert(start, r.program.new_step(.None, .Do(assignment(value.at, variable, value)))) ?? ()
+    variable
+}
+
+/// Puts a value in a variable, to look at it more than once.
+pub fn Resolver.hold(mut r: Resolver, value: Term) -> Term {
+    let variable = r.variable_for(value)
+    r.first(assignment(value.at, variable, value))
+    variable
+}
+
+/// A new variable for a value.
+pub fn Resolver.variable_for(mut r: Resolver, value: Term) -> Term { value.with_kind(.Read(r.program.new_local(r.function, value))) }
+
+/// Refuses an expression, and gives something to stand for it.
+pub fn Resolver.untranslated(mut r: Resolver, id: u64, what: str) -> Term {
+    r.refuse(id, what)
+    literal(id, .Number(0.0))
+}
+
+pub fn literal(at: u64, value: quakec.Literal) -> Term {
+    let kind: TermKind = match value {
+        .Number(x) => .Number(x)
+        .Vector(v) => .Vector(v)
+        .Text(text) => .Text(text.clone())
+        .Frame(name) => .Frame(name.clone())
+    }
+    Term { at, ty: value.type_of(), kind }
+}
+
+/// `object.field`, where `origin_x` as a field is a part of `origin`.
+pub fn Resolver.member(mut r: Resolver, at: u64, move object: Term, move field: Term) -> Term {
+    if field.kind is .Name(slot) {
+        let ty: quakec.Type = if field.ty is .Field(of) { of.clone() } else { .Void }
+        return Term { at, ty, kind: .Member(object, slot) }
+    }
+    if field.kind is .Part(whole, axis) && whole.kind is .Name(slot) {
+        return Term { at, ty: .Float, kind: .Part(Term { at, ty: .Vector, kind: .Member(object, slot) }, axis) }
+    }
+    r.refuse(at, "a field that's looked up in a variable")
+    object
+}
+
+/// What a name stands for. A local comes before a global, but `v_x` can be a part of the local `v` and a global by
+/// itself, and to `qcc` it's the global.
+pub fn Resolver.name(r: Resolver, at: u64, name: str) -> Term {
+    if r.locals.get_cloned(name) is .Some(slot) { return r.read(at, slot) }
+    if r.program.dialect.hides_globals() && r.part_of_local(at, name) is .Some(part) { return part }
+    if r.program.names.get_cloned(name) is .Some(meaning) {
+        return match meaning {
+            .Slot(slot) => r.read(at, slot)
+            .Function(index) => Term { at, ty: r.program.function_type(index), kind: .Function(index) }
+            .Part(slot, axis) => Term { at, ty: .Float, kind: .Part(r.read(at, slot), axis) }
+        }
+    }
+    r.part_of_local(at, name) ?? Term { at, ty: .Void, kind: .World }
+}
+
+pub fn Resolver.part_of_local(r: Resolver, at: u64, name: str) -> Option<Term> {
+    for axis in AXES {
+        if name.ends_with(part_name("", axis)) && r.locals.get_cloned(name[0..name.len() - 2]) is .Some(slot) {
+            return .Some(Term { at, ty: .Float, kind: .Part(r.read(at, slot), axis) })
+        }
+    }
+    .None
+}
+
+pub fn Resolver.read(r: Resolver, at: u64, slot: SlotId) -> Term {
+    let ty = r.program.slots[slot].ty.clone()
+    if r.program.slots[slot].home == .Field { return Term { at, ty: .Field(ty), kind: .Name(slot) } }
+    Term { at, ty, kind: .Read(slot) }
+}
+
+pub fn Program.function_type(p: Program, index: FunctionId) -> quakec.Type {
+    let result: quakec.Type = if p.functions[index].result is .Some(slot) { p.slots[slot].ty.clone() } else { .Void }
+    let list = [quakec.Param { ty: p.slots[slot].ty.clone(), name: p.slots[slot].name.clone() } for slot in p.functions[index].params]
+    .Function(result, quakec.Params { list })
+}

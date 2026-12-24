@@ -37,7 +37,8 @@ pub fn Writer.block(mut x: Writer, g: Game, steps: [Step], after: After) -> Vec<
 }
 
 priv fn Writer.steps(mut x: Writer, g: Game, steps: [Step], after: After) {
-    for i in 0..steps.len() {
+    let i: u64 = 0
+    while i < steps.len() {
         let beside: Option<str> = if steps[i].line is .Some(line) { x.margin_above(line) } else { .None }
         let at = x.lines.len()
         if after == .End && x.verdict(g, steps, i) is .Some(answer) {
@@ -45,8 +46,13 @@ priv fn Writer.steps(mut x: Writer, g: Game, steps: [Step], after: After) {
             if beside is .Some(comment) { x.note_beside(at, comment) }
             return
         }
-        if !x.declare(g, steps[i]) { x.step(g, steps[i], if i + 1 == steps.len() { after } else { .More }) }
+        let count = x.count_up(g, steps[i..])
+        if count == 0 {
+            if !x.declare(g, steps[i]) { x.step(g, steps[i], if i + 1 == steps.len() { after } else { .More }) }
+            count = 1
+        }
         if beside is .Some(comment) { x.note_beside(at, comment) }
+        i += count
     }
 }
 
@@ -112,14 +118,14 @@ priv fn Writer.margin_above(mut x: Writer, line: u64) -> Option<str> {
 
 /// Declares the variables whose scopes start at a statement, unless it does so itself by assigning to
 /// one. Says whether that took care of the whole statement.
-priv fn Writer.declare(mut x: Writer, g: Game, step: Step) -> bool {
+pub fn Writer.declare(mut x: Writer, g: Game, step: Step) -> bool {
     let picked: Option<SlotId> = .None
     x.starting = .None
     for start in x.scopes.starting(step) {
         let slot = start.slot
         if sets(step, slot) {
             x.starting = .Some(slot)
-        } else if chosen(step, slot) is .Some(_) && x.is_plain_choice(g, step) {
+        } else if chosen(step) is .Some(place) && is_new(step, place, slot) && x.is_one_value(g, step) {
             picked = .Some(slot)
         } else {
             if start.is_unset { let _ = x.notes.insert((g.program.functions[x.function].at, .Unset { name: g.program.slots[slot].name.clone() })) }
@@ -129,7 +135,7 @@ priv fn Writer.declare(mut x: Writer, g: Game, step: Step) -> bool {
     }
     let .Some(slot) = picked else { return false }
     let choice = x.choice(g, step, slot)
-    x.lines.push(choice.declaring("${x.declaration(g, slot, choice.is_bare)} = "))
+    x.lines.push(choice.after("${x.declaration(g, slot, choice.is_bare)} = "))
     true
 }
 
@@ -149,23 +155,32 @@ priv fn sets(step: Step, slot: SlotId) -> bool {
     target.kind == .Read(slot) && !value.mentions(slot)
 }
 
-/// The two values of an `if` that only picks one for a variable.
-priv fn chosen(step: Step, slot: SlotId) -> Option<(Term, Term)> {
-    let .If(condition, then, otherwise) = step.kind else { return .None }
-    if condition.mentions(slot) || then.len() != 1 || otherwise.len() != 1 { return .None }
-    if !sets(then[0], slot) || !(sets(otherwise[0], slot) || chosen(otherwise[0], slot) is .Some(_)) { return .None }
-    let .Do(first) = then[0].kind else { return .None }
-    let .Assign(_, a) = first.kind else { return .None }
-    if otherwise[0].kind is .Do(second) && second.kind is .Assign(_, b) { .Some((a.clone(), b.clone())) } else { .Some((a.clone(), a.clone())) }
+/// What each way through an `if` gives a value to, if that's all that any of them does.
+priv fn chosen(step: Step) -> Option<Term> {
+    if step.kind is .Do(term) { return if term.kind is .Assign(target, _) { .Some(target.clone()) } else { .None } }
+    let .If(_, then, otherwise) = step.kind else { return .None }
+    // Two that are written inside each other stay so, but for `a ? b ? 1 : 2 : 3`.
+    if then.len() != 1 || otherwise.len() != 1 || (step.was != .Choice && !(then[0].kind is .Do(_))) { return .None }
+    let place = chosen(then[0])?
+    if place.is_same(chosen(otherwise[0])?) { .Some(place) } else { .None }
 }
 
-/// Whether nothing past an `if`'s first condition needs a line of its own: something that's done, or a
-/// variable that's declared.
-priv fn Writer.is_plain_choice(x: Writer, g: Game, step: Step) -> bool {
+/// Whether `place` is a variable that `step` gives a value without looking at the old one.
+priv fn is_new(step: Step, place: Term, slot: SlotId) -> bool { place.kind == .Read(slot) && !is_read(step, slot) }
+
+priv fn is_read(step: Step, slot: SlotId) -> bool {
+    match step.kind {
+        .If(condition, then, otherwise) => condition.mentions(slot) || is_read(then[0], slot) || is_read(otherwise[0], slot)
+        _ => !sets(step, slot)
+    }
+}
+
+/// Whether an `if` that gives a variable its value reads well as that value. One that does something else on the way was
+/// written as statements, unless it's a `?:`.
+priv fn Writer.is_one_value(x: Writer, g: Game, step: Step) -> bool {
     let .If(_, then, otherwise) = step.kind else { return false }
-    let first = g.effects.in_steps(g.program, g.flow, then)
-    let rest = g.effects.in_steps(g.program, g.flow, otherwise)
-    !first.is_felt(g.program) && !rest.is_felt(g.program) && !x.scopes.any_start(then) && !x.scopes.any_start(otherwise)
+    if x.scopes.any_start(then) || x.scopes.any_start(otherwise) { return false }
+    step.was == .Choice || !g.effects.in_steps(g.program, g.flow, then).is_felt(g.program) && !g.effects.in_steps(g.program, g.flow, otherwise).is_felt(g.program)
 }
 
 /// An `if` that picks a value for a variable.
@@ -174,28 +189,41 @@ priv struct Choice {
     is_bare: bool
 }
 
-/// The choice as what a variable is declared with.
-priv fn Choice.declaring(choice: Choice, before: str) -> Line {
+/// The choice as what comes after some other Blood.
+priv fn Choice.after(choice: Choice, before: str) -> Line {
     match choice.line {
         .Branch(_, condition, then, otherwise) => .Branch(before.clone(), condition.clone(), then.clone(), otherwise.clone())
         .Text(text) => .Text("$before$text")
-        .Noted(_, _) | .Comment(_) | .Gap | .Loop(_, _) => choice.line.clone()
+        .Noted(_, _) | .Comment(_) | .Gap | .Loop(_, _) | .Match(_, _) => choice.line.clone()
     }
 }
 
+/// The value that a statement picks for a slot, or gives back in it.
 priv fn Writer.choice(mut x: Writer, g: Game, step: Step, slot: SlotId) -> Choice {
-    let .If(condition, _, otherwise) = step.kind else { return Choice { line: .Gap, is_bare: false } }
-    let .Some((a, b)) = chosen(step, slot) else { return Choice { line: .Gap, is_bare: false } }
-    let check = x.condition(g, condition)
-    let first = x.stored(g, a, slot)
-    if otherwise[0].kind is .If(_, _, _) {
-        let rest = x.choice(g, otherwise[0], slot)
-        return Choice { line: .Branch("", check.text, [.Text(first.text)], [rest.line]), is_bare: first.typed.is_some() || rest.is_bare }
+    match step.kind {
+        .If(condition, then, otherwise) => {
+            let check = x.condition(g, condition)
+            let (first, first_is_bare) = x.branch_of(g, then[0], slot)
+            let (second, second_is_bare) = x.branch_of(g, otherwise[0], slot)
+            // `if a { true } else { false }` is only `a`.
+            if first == [.Text("true")] && second == [.Text("false")] { return Choice { line: .Text(check.text), is_bare: false } }
+            Choice { line: .Branch("", check.text, first, second), is_bare: first_is_bare || second_is_bare }
+        }
+        .Do(Term { kind: .Assign(_, value), .. }) | .Return(.Some(value)) => {
+            let piece = x.stored(g, value, slot)
+            Choice { line: .Text(piece.text), is_bare: piece.typed.is_some() }
+        }
+        _ => Choice { line: .Gap, is_bare: false }
     }
-    let second = x.stored(g, b, slot)
-    // `if a { true } else { false }` is only `a`.
-    if first.text == "true" && second.text == "false" { return Choice { line: .Text(check.text), is_bare: false } }
-    Choice { line: .Branch("", check.text, [.Text(first.text)], [.Text(second.text)]), is_bare: first.typed.is_some() || second.typed.is_some() }
+}
+
+/// The lines of one side of a choice, with what it needs first ahead of its value.
+priv fn Writer.branch_of(mut x: Writer, g: Game, step: Step, slot: SlotId) -> (Vec<Line>, bool) {
+    let outer = std.mem.replace(mut x.lines, [])
+    let choice = x.choice(g, step, slot)
+    let lines = std.mem.replace(mut x.lines, outer)
+    lines.push(choice.line)
+    (lines, choice.is_bare)
 }
 
 /// A value as a slot keeps it.
@@ -213,48 +241,53 @@ priv fn Writer.step(mut x: Writer, g: Game, step: Step, after: After) {
     match step.kind {
         .Do(term) => x.action(g, term)
         .Return(value) => x.give_back(g, value, after)
-        .If(condition, then, otherwise) => x.branch(g, condition, then, otherwise, after)
-        .While(condition, body) => x.while_loop(g, condition, body)
-        .DoWhile(body, condition) => {
-            let lines = x.block(g, body, .More)
-            if !is_always(g.program, condition) {
-                // The condition can see what the body declares.
-                let outer = std.mem.replace(mut x.lines, move lines)
-                let is_done = x.opposite(g, condition)
-                x.lines.push(.Branch("", is_done.text, [.Text("break")], []))
-                lines = std.mem.replace(mut x.lines, outer)
+        .If(condition, then, otherwise) => {
+            let is_written = match step.was {
+                .Choice => x.pick(g, step, after)
+                .Switch => x.match_cases(g, step, after)
+                .Itself | .For | .Case => false
             }
-            x.lines.push(.Loop("loop", lines))
+            if !is_written { x.branch(g, condition, then, otherwise, after) }
         }
+        .While(condition, body) => x.while_loop(g, condition, body)
+        .Break => x.lines.push(.Text("break"))
+        .Continue => x.lines.push(.Text("continue"))
     }
 }
 
-priv fn Writer.while_loop(mut x: Writer, g: Game, condition: Term, body: [Step]) {
-    if is_always(g.program, condition) {
-        let lines = x.block(g, body, .More)
-        x.lines.push(.Loop("loop", lines))
-        return
+/// What comes after the branches of a statement that `after` comes after. A value has to come out of all of them, or out of none.
+pub fn Writer.inside(x: Writer, g: Game, after: After, all_return: bool) -> After {
+    if g.program.functions[x.function].result is .None || all_return { after } else { .More }
+}
+
+/// Writes `a ? b : c` as one value, if that can be. Says whether it was.
+priv fn Writer.pick(mut x: Writer, g: Game, step: Step, after: After) -> bool {
+    let .If(_, then, otherwise) = step.kind else { return false }
+    if x.scopes.any_start(then) || x.scopes.any_start(otherwise) { return false }
+    if chosen(step) is .Some(target) && target.root() is .Some(slot) && !(target.kind is .Part(_, _)) {
+        if g.changes_owner(target, g.effects.in_step(g.program, g.flow, step)) { return false }
+        let place = x.value(g, target)
+        x.lines.push(x.choice(g, step, slot).after("${place.text} = "))
+        return true
     }
-    let outer = std.mem.replace(mut x.lines, [])
-    let is_done = x.opposite(g, condition)
-    let before = std.mem.replace(mut x.lines, outer)
-    if before.is_empty() {
-        let check = x.condition(g, condition)
-        let lines = x.block(g, body, .More)
-        x.lines.push(.Loop("while ${check.text}", lines))
-        return
+    if after == .More && gives_back(step) && g.program.functions[x.function].result is .Some(result) {
+        x.lines.push(x.choice(g, step, result).after("return "))
+        return true
     }
-    let lines = x.block(g, body, .More)
-    // What the condition needs has to be worked out again on every turn.
-    before.push(.Branch("", is_done.text, [.Text("break")], []))
-    before.append_move(lines)
-    x.lines.push(.Loop("loop", before))
+    false
+}
+
+/// Whether every way through a `?:` gives back a value.
+priv fn gives_back(step: Step) -> bool {
+    match step.kind {
+        .Return(value) => value is .Some(_)
+        .If(_, then, otherwise) => then.len() == 1 && otherwise.len() == 1 && gives_back(then[0]) && gives_back(otherwise[0])
+        _ => false
+    }
 }
 
 priv fn Writer.branch(mut x: Writer, g: Game, asked: Term, then: [Step], otherwise: [Step], after: After) {
-    let result = g.program.functions[x.function].result
-    // A value has to come out of both sides, or out of neither.
-    let inner: After = if result is .None || always_returns(g.program, then) && always_returns(g.program, otherwise) { after } else { .More }
+    let inner = x.inside(g, after, always_returns(then) && always_returns(otherwise))
     // `if (self.think != SUB_Null)` is `if (self.think)`, whose function can have a name.
     let condition = if asked.kind is .Binary(.Ne, place, function) && g.asks_if_set(place, function) { place } else { asked }
     if condition.ty is .Function(_, _) && condition.root() is .Some(_) && g.is_called_first(condition, then) {
@@ -337,10 +370,13 @@ pub fn Writer.action(mut x: Writer, g: Game, term: Term) {
 /// An assignment as a statement.
 pub fn Writer.assign(mut x: Writer, g: Game, term: Term) {
     let .Assign(target, given) = term.kind else { return }
-    let value = x.chained(g, given)
+    let chained = x.chained(g, given)
+    let value = g.without_clear(chained) ?? chained
     let .Some(slot) = target.root() else { return }
     let later = g.effect(value)
-    let target = x.steady(g, target, later)
+    let is_moved = g.changes_owner(target, later)
+    let is_late = is_moved && g.program.finds_target_last(target)
+    let target = if is_moved && !is_late { x.steady(g, target) } else { target.clone() }
     if target.kind is .Read(own) && x.starting == .Some(own) {
         let piece = x.stored(g, value, own)
         x.lines.push(.Text("${x.declaration(g, own, piece.typed.is_some())} = ${piece.text}"))
@@ -349,8 +385,8 @@ pub fn Writer.assign(mut x: Writer, g: Game, term: Term) {
     let place = x.value(g, target)
     if target.ty is .Float && value.kind is .Binary(op, a, b) && a.is_same(target) && !g.effect(b).changes(g.effect(a)) {
         let kind: Kind = if target.kind is .Part(_, _) { .Number } else { g.kind(slot) }
-        let is_bits = op is .BitAnd | .BitOr
-        if op is .Add | .Sub | .Mul | .Div | .BitAnd | .BitOr && (is_bits && kind == .Flags && g.is_flags(b) || !is_bits && kind == .Number || op is .Add | .Sub && kind == .Flags) {
+        let is_bits = op is .BitAnd | .BitOr | .BitXor
+        if op is .Add | .Sub | .Mul | .Div | .Mod | .BitAnd | .BitOr | .BitXor && (is_bits && kind == .Flags && g.is_mask(b) || !is_bits && kind == .Number || op is .Add | .Sub && kind == .Flags) {
             let by = x.as_kind(g, b, kind)
             x.lines.push(.Text("${place.text} ${op.symbol()}= ${by.text}"))
             return
@@ -361,6 +397,7 @@ pub fn Writer.assign(mut x: Writer, g: Game, term: Term) {
         return
     }
     let piece = if target.kind is .Part(_, _) { x.as_kind(g, value, .Number) } else { x.stored(g, value, slot) }
+    if is_late { piece = x.keep(g.name_for(value), piece) }
     x.lines.push(.Text("${place.text} = ${piece.text}"))
 }
 
@@ -384,24 +421,41 @@ priv fn Writer.chained(mut x: Writer, g: Game, value: Term) -> Term {
     if is_simple { source } else { target.clone() }
 }
 
-/// A target whose entity is settled before the value is worked out, as QuakeC has it.
-priv fn Writer.steady(mut x: Writer, g: Game, target: Term, later: Effect) -> Term {
-    if target.kind is .Part(whole_vector, axis) { return target.with_kind(.Part(x.steady(g, whole_vector, later), axis)) }
+/// Whether something changes what says whose field a target is.
+priv fn Game.changes_owner(g: Game, target: Term, later: Effect) -> bool {
+    match target.kind {
+        .Part(whole, _) => g.changes_owner(whole, later)
+        .Member(object, _) => !(object.kind is .World) && later.changes(g.effect(object))
+        _ => false
+    }
+}
+
+/// A target whose entity is settled before the value is worked out.
+priv fn Writer.steady(mut x: Writer, g: Game, target: Term) -> Term {
+    if target.kind is .Part(whole_vector, axis) { return target.with_kind(.Part(x.steady(g, whole_vector), axis)) }
     let .Member(object, slot) = target.kind else { return target.clone() }
-    if object.kind is .World || !later.changes(g.effect(object)) { return target.clone() }
     let piece = x.value(g, object)
     let kept = x.keep(g.name_for(object), piece)
     target.with_kind(.Member(object.with_kind(.Made(kept.text.clone())), slot))
 }
 
 /// Whether every way through some statements ends in a `return`, or never ends.
-priv fn always_returns(p: Program, steps: [Step]) -> bool {
+pub fn always_returns(steps: [Step]) -> bool {
     if steps.is_empty() { return false }
     match steps[steps.len() - 1].kind {
         .Return(_) => true
-        .If(_, then, otherwise) => always_returns(p, then) && always_returns(p, otherwise)
-        .While(condition, _) | .DoWhile(_, condition) => is_always(p, condition)
-        .Do(_) => false
+        .If(_, then, otherwise) => always_returns(then) && always_returns(otherwise)
+        .While(condition, body) => condition.is_always() && !body.any(is_exit)
+        .Do(_) | .Break | .Continue => false
+    }
+}
+
+/// Whether a statement may leave the loop that it's in.
+priv fn is_exit(step: Step) -> bool {
+    match step.kind {
+        .Break => true
+        .If(_, then, otherwise) => then.any(is_exit) || otherwise.any(is_exit)
+        .Do(_) | .Return(_) | .While(_, _) | .Continue => false
     }
 }
 
@@ -421,7 +475,7 @@ pub fn Writer.body(mut x: Writer, g: Game) -> Vec<Line> {
     let steps = g.program.functions[x.function].steps.view_of()
     if g.program.functions[x.function].state is .Some(state) { x.state(g, state) }
     let result = g.program.functions[x.function].result
-    let after: After = if result is .None || always_returns(g.program, steps) { .End } else { .More }
+    let after: After = if result is .None || always_returns(steps) { .End } else { .More }
     x.steps(g, steps, after)
     for remark in x.margin.remarks[x.margin.next..].to_vec() {
         for text in remark.text {
