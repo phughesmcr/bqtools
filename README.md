@@ -198,7 +198,7 @@ This is one Blood workspace. The apps are commands to build and run, and the pac
 
 [bqbench](bench/README.md) times the compiler and the VM beside others, and tries random programs on all of them.
 
-[CONTRIBUTING.md](CONTRIBUTING.md) says how to help.
+[ROADMAP.md](ROADMAP.md) says what comes next, and [CONTRIBUTING.md](CONTRIBUTING.md) how to help.
 
 ## Licence and thanks
 
