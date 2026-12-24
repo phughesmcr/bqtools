@@ -96,7 +96,7 @@ pub fn func_pump(mut w: World, me: qc.Entity) {
 | id's `SOLID_*`, `MOVETYPE_*`, `DAMAGE_*`, `CHAN_*`, `ATTN_*` and `MSG_*` | `.Trigger`, a variant of the enum in `qc`. A game's own, such as `DAMAGE_AXE`, stays a number |
 | `void() run1 = [$run1, run2] { .. };` | `w.animate(me, RUN, run2)`, with a constant for the first frame of each animation |
 | `void() wait = [$stand1, wait] { .. };` | `w.hold(me, STAND)`, if `wait` only ever runs as a `think`, so that it's still there. Otherwise as the next line has it |
-| `self.think = f` in `f` itself | `.Some(f_again)`, a function that calls `f`: Blood 0.0.21 checks a function that stores itself, but can't build it |
+| `self.think = f` in `f` itself | `.Some(f_again)`, a function that calls `f`: Blood 0.0.22 checks a function that stores itself, but can't build it |
 | `self.think = SUB_Remove; self.touch = SUB_Remove;` | `.Some(sub_remove)` and `.Some(sub_remove_touch)`, which passes it on |
 | `self.use = SUB_Null` | `.None`, or the function if something asks whether the field is set |
 | `if (self.th_run) self.th_run ();` | `if w.ents[me].th_run is .Some(th_run) { th_run(mut w, me) }` |

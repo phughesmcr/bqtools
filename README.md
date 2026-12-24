@@ -81,7 +81,7 @@ blood build hello.main --target wasm32-wasip1 -o hello.wasm
 node --no-warnings examples/wasi.mjs hello.wasm
 ```
 
-WebAssembly needs `wasm-ld`. The project pins Blood 0.0.21, and `blood` downloads that version if you have another. CI runs on macOS and Linux. Windows is untried.
+WebAssembly needs `wasm-ld`. The project pins Blood 0.0.22, and `blood` downloads that version if you have another. CI runs on macOS and Linux. Windows is untried.
 
 ## From QuakeC to Blood
 
@@ -217,10 +217,10 @@ This is how the VM subtracts two numbers. `a`, `b` and `c` come from the bytecod
 Blood checks all three accesses. But they are 16-bit numbers, and `globals` always has room for any of those, so the compiler can tell that none of them can miss. It drops the checks, and this is all that's left of the line on arm64:
 
 ```asm
-ldr   s0, [x25, x10, lsl #2]
-ldr   s1, [x25, x11, lsl #2]
+ldr   s0, [x19, x10, lsl #2]
+ldr   s1, [x19, x11, lsl #2]
 fsub  s0, s0, s1
-str   s0, [x25, x9, lsl #2]
+str   s0, [x19, x9, lsl #2]
 ```
 
 [The whole loop](apps/bqcvm/machine/loop.blood) is about 90 lines. Nothing in it, or anywhere else in this project, calls C or uses a raw pointer.
@@ -342,7 +342,7 @@ blood build bqserver.main
 | [tour](examples/tour/tour.blood) | The parts of Blood that can run on Quake's VM |
 | [slice](examples/slice/README.md) | A door and a dog from Quake, translated by hand |
 
-## Notes on Blood 0.0.21
+## Notes on Blood 0.0.22
 
 For anyone writing something similar:
 
