@@ -27,7 +27,7 @@ skill 2
 12 quit
 ```
 
-Lines without a time come first, as they run before the first level. A control with the wrong numbers stops the command, which says which line it is. Any other word is a command for the console, and one that nobody knows is printed, as a `play` or `compare` in which nothing moves may only have a misspelled script.
+Lines without a time come first, as they run before the first level. That is the place for rules, such as `horde 1` for the horde mode of the rerelease's programs. A control with the wrong numbers stops the command, which says which line it is. Any other word is a command for the console, and one that nobody knows is printed, as a `play` or `compare` in which nothing moves may only have a misspelled script.
 
 `play` prints what the game tells the player, with the words of the rerelease's English file if the game has that. `compare` leaves them out, as it's about what the programs send.
 

@@ -35,7 +35,7 @@ blood build bqclient.main
 ./bqclient id1/pak0.pak:maps/e1m1.bsp
 ```
 
-`MAP` is a `.bsp` or `PAK:maps/NAME.bsp`. The program is the `progs.dat` that comes with the level, or else the one of `id1`. `--program FILE` plays another, such as one that you have just compiled, and `FILE` is a `progs.dat` or a PAK that holds one.
+`MAP` is a `.bsp` or `PAK:maps/NAME.bsp`. The program is the `progs.dat` that comes with the level, or else the one of `id1`. `--program FILE` plays another, such as one that you have just compiled, and `FILE` is a `progs.dat` or a PAK that holds one. `--command` sets a game's rules before it starts, and can be given more than once: `--command 'skill 2'` makes it hard, and `--command 'horde 1'` turns on the horde mode of the rerelease's programs.
 
 The exit status is 0 after quitting or when the game ends itself, 1 if the game couldn't start or go on, and 2 without a terminal or with a wrong command line.
 
