@@ -10,7 +10,7 @@ blood build rivals.main
 |---|---|
 | `rivals vm QCVM` | Times bqcvm and gmqcc's VM on five small programs |
 | `rivals fuzz GMQCC QCVM` | Writes random programs, compiles each with bqcc and with gmqcc, and runs both results on both VMs. All four have to print the same |
-| `rivals compilers [--qcc PATH] [--gmqcc PATH] PROGS_SRC` | Times compilers on a game. `qcc`, id's compiler, has to write the same file as bqcc |
+| `rivals compilers --bqcc PATH [--qcc PATH] [--gmqcc PATH] PROGS_SRC` | Times compilers on a game. `qcc`, id's compiler, has to write the same file as bqcc |
 
 `--runs N` says how often to time each, `--count N` how many programs to try and `--seed N` which to start from. When a program goes wrong, `fuzz` saves it as `seed-N.qc` in the current folder, says which line differs and stops with status 1.
 
@@ -31,7 +31,7 @@ Id's `qcc` is in the source that id released with its QuakeC. It reads the `prog
 - It counts the processor time that a program spends in its own code, as the system reports it. Time in the system itself, such as reading files, isn't in it.
 - Each time is the fastest of 25 runs. The rivals take turns, so a busy moment slows them all.
 - It also times a program that does nothing, and subtracts that. What's left is the work, without the start.
-- bqcc and bqcvm run in a process of their own like the others, but it's `rivals` again, with their code in it. The `bqcc` and `bqcvm` programs may be a little faster or slower.
+- bqcvm runs in a process of its own like the others, but it's `rivals` again, with bqcvm's code in it. The `bqcvm` program may be a little faster or slower.
 - gmqcc runs with its default options, which leave most of its optimizations off.
 
 Before it times a program on two VMs, it checks that both give the same answer.
