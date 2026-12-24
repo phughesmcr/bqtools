@@ -14,6 +14,16 @@ QuakeC is the small language in which Quake (1996) keeps its monsters, doors and
 - **[You play](#for-players):** ten waves of monsters, and a map to play on in a terminal.
 - **[You write Blood](#for-blood-developers):** a compiler, a virtual machine and a game server to read.
 
+## Speed
+
+![Compiling Quake's 17,700 lines of QuakeC: bqcc 6.4 ms, fteqcc 19.0, gmqcc 22.0, id's compiler 54.0](assets/compile.svg)
+
+![Running five QuakeC programs: bqcvm takes 3.6 to 6.8 ms, and gmqcc's VM 4.7 to 9.3](assets/run.svg)
+
+Processor time on an Apple M4 Pro. `bqcc` writes [the same bytes as id's compiler](apps/bqcc/README.md#how-close-it-is-to-qcc). The other two also optimize a little, and gmqcc's VM isn't meant to be fast.
+
+## QuakeC, and the same in Blood
+
 This makes a lamp flicker, in QuakeC:
 
 ```c
@@ -142,40 +152,50 @@ verify.compare(
 
 Swap `a` and `b` in the subtraction above, and the test shrinks the failure to `(0.25 - 0.0)`.
 
-## Speed
-
-![Compiling Quake's 17,700 lines of QuakeC: bqcc 6.4 ms, fteqcc 19.0, gmqcc 22.0, id's compiler 54.0](assets/compile.svg)
-
-![Running five QuakeC programs: bqcvm takes 3.6 to 6.8 ms, and gmqcc's VM 4.7 to 9.3](assets/run.svg)
-
-Processor time on an Apple M4 Pro. `bqcc` writes [the same bytes as id's compiler](apps/bqcc/README.md#how-close-it-is-to-qcc). The other two also optimize a little, and gmqcc's VM isn't meant to be fast.
-
 ## What's here
 
-| Folder | |
+This is one Blood workspace. The apps are commands to build and run, and the packages are what they share.
+
+### Apps
+
+| | |
 |---|---|
-| [apps/bqcc](apps/bqcc/README.md) | Compiles QuakeC, or a game in Blood |
-| [apps/bqcvm](apps/bqcvm/README.md) | Runs bytecode, and lists it |
-| [apps/bqserver](apps/bqserver/README.md) | Plays levels without a screen |
-| [apps/bqclient](apps/bqclient/) | Plays a level in a terminal |
-| [apps/qc2b](apps/qc2b/README.md) | Translates QuakeC to Blood |
-| [apps/b2qc](apps/b2qc/README.md) | Translates some of Blood to QuakeC |
-| [pkg/qcvm](pkg/qcvm/README.md) | The virtual machine |
-| [pkg/qcserver](pkg/qcserver/README.md) | Levels, physics and players |
-| [pkg/engine](pkg/engine/README.md) | Runs a game from level to level |
-| [pkg/progs](pkg/progs/README.md) | Reads, checks and writes bytecode |
-| [pkg/quakec](pkg/quakec/README.md) | Parses, checks and writes QuakeC |
-| [pkg/qc](pkg/qc/README.md) | Stands in for Quake's engine in tests |
-| [pkg/disk](pkg/disk/) | Reads files, in a PAK or not |
-| [examples](examples/) | Small games, and Horde |
-| [bench](bench/README.md) | Benchmarks and fuzzing |
-| [vendor/blood_syntax](vendor/blood_syntax/NOTICE.md) | Blood's own parser, for b2qc |
+| [bqcc](apps/bqcc/README.md) | Compiles QuakeC, or a game in Blood |
+| [bqcvm](apps/bqcvm/README.md) | Runs bytecode, and lists it |
+| [bqserver](apps/bqserver/README.md) | Plays levels without a screen, to test and compare games |
+| [bqclient](apps/bqclient/) | Plays a level in a terminal |
+| [qc2b](apps/qc2b/README.md) | Translates QuakeC to Blood |
+| [b2qc](apps/b2qc/README.md) | Translates some of Blood to QuakeC |
 
-Only bqclient reaches C, through Blood's `terminal` package. No code here uses a raw pointer.
+### Packages
 
-## How it was made
+| | |
+|---|---|
+| [qcvm](pkg/qcvm/README.md) | The virtual machine |
+| [qcserver](pkg/qcserver/README.md) | Levels, physics and players |
+| [engine](pkg/engine/README.md) | Runs a game from level to level |
+| [progs](pkg/progs/README.md) | Reads, checks and writes bytecode |
+| [quakec](pkg/quakec/README.md) | Parses, checks and writes QuakeC |
+| [qc](pkg/qc/README.md) | Stands in for Quake's engine in tests |
+| [disk](pkg/disk/) | Reads files, in a PAK or not |
 
-Claude wrote the code, in Claude Code. I decided what to build and how it should read. [CONTRIBUTING.md](CONTRIBUTING.md) says how to help.
+[vendor/blood_syntax](vendor/blood_syntax/NOTICE.md) is a copy of Blood's own parser, for b2qc. Only bqclient reaches C, through Blood's `terminal` package. No code here uses a raw pointer.
+
+### Examples
+
+| | |
+|---|---|
+| [hello](examples/hello/hello.blood) | The smallest program, in QuakeC and in Blood |
+| [lamps](examples/lamps/README.md) | A light switch, translated there and back |
+| [tour](examples/tour/tour.blood) | The parts of Blood that run on Quake's VM |
+| [slice](examples/slice/README.md) | A door and a dog from Quake, translated by hand |
+| [horde](examples/horde/README.md) | A complete mod: ten waves of monsters |
+
+### Bench
+
+[bqbench](bench/README.md) times the compiler and the VM beside others, and tries random programs on all of them.
+
+[CONTRIBUTING.md](CONTRIBUTING.md) says how to help.
 
 ## Licence and thanks
 
