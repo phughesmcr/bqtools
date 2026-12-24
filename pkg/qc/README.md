@@ -1,0 +1,38 @@
+# qc
+
+The engine, as a game in Blood sees it. A game takes this where QuakeC has `self`, `time` and the builtins, and so it runs and is tested as ordinary Blood, without a VM. [bqcc](../../apps/bqcc/README.md) compiles the same game for one, and there the real engine does all of this.
+
+A test can play a game for as long as it likes, and then look at everything:
+
+```text
+let w = World.new()
+let dog = w.spawn()
+monster_dog(mut w, dog)
+for _ in 0..100 { w.frame(0.05) }
+assert w.ents[dog.i].enemy == qc.WORLD      // nobody to bite
+```
+
+| File | |
+|---|---|
+| [engine.blood](engine.blood) | `Engine`: its globals, its constants, and the builtins that need nothing of the game's |
+| [game.blood](game.blood) | `Game`, the trait that a game's world has, and the builtins that work on its entities |
+| [number.blood](number.blood) | Builtins that only work something out |
+| [vector.blood](vector.blood) | `Vec3`, QuakeC's `vector` |
+
+## It isn't Quake
+
+It does as much of the engine's part as the games here need:
+
+- The level is a flat floor. Nothing blocks movement or sight.
+- `random` gives the numbers that a test puts in `randoms`, over and over.
+- What a player would see and hear is written down in `events`, and what's printed in `console`.
+
+To run a game on Quake's own levels, compile it and use [bqserver](../../apps/bqserver/README.md) or an engine.
+
+## A game of your own
+
+[hello](../../examples/hello/hello.blood) has no entities and only takes the `Engine`. For a game that has them, copy [the slice's world.blood](../../examples/slice/world.blood), which implements `Game`, along with the fields that it names. `qc2b` writes that file itself. The package needs this one:
+
+```blood
+deps: [Dep { name: "qc", caps: [.Stdio] }]
+```
