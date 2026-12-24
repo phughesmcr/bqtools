@@ -144,6 +144,7 @@ These are from an Apple M4 Pro, with the other three built with `-O3`. They don'
 |---|---|
 | [blood.blood](blood.blood) | Gets a game in Blood from [b2qc](../b2qc/README.md) |
 | [compile.blood](compile.blood) | Turns the syntax tree from [quakec](../../pkg/quakec/README.md) into a program |
+| [compile/statement.blood](compile/statement.blood), [compile/expression.blood](compile/expression.blood) | Do that for statements and expressions |
 | [locals.blood](locals.blood) | Where a function keeps its own values |
 | [opcode.blood](opcode.blood) | Which opcode does what, for each type |
 | [crc.blood](crc.blood) | The checksum that tells an engine which globals and fields a program has |

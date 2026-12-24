@@ -1,0 +1,120 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Follows pr_comp.c in id's qcc. Copyright id Software and others: see COPYRIGHT.
+
+/// Compiles expressions.
+namespace bqcc
+
+pub fn Compiler.expr(mut c: Compiler, e: quakec.Expr) -> Value {
+    match e.kind {
+        .Literal(literal) => c.constant(literal)
+        .Name(name) => c.value_of_name(name)
+        .Member(object, field) => {
+            let entity = c.hold(c.expr(object), field)
+            let offset = c.expr(field)
+            let ty: quakec.Type = if offset.ty is .Field(of) { of.clone() } else { .Float }
+            c.operation(load(ty), entity.at, offset.at, ty)
+        }
+        .Call(callee, arguments) => c.call(callee, arguments)
+        .Not(operand) => {
+            let value = c.expr(operand)
+            c.operation(not(value.ty), value.at, 0, .Float)
+        }
+        .Binary(op, left, right) => c.binary(op, left, right)
+        .Assign(target, value) => c.assign(target, value)
+    }
+}
+
+/// Emits an operation whose result is a new temporary.
+pub fn Compiler.operation(mut c: Compiler, code: progs.Opcode, a: u64, b: u64, ty: quakec.Type) -> Value {
+    let result = c.temporary(ty)
+    c.emit(Instruction { code, a, b, c: result.at })
+    result
+}
+
+/// Calls a function. The result is where the next call will put its own: see `hold`.
+priv fn Compiler.call(mut c: Compiler, callee: quakec.Expr, arguments: [quakec.Expr]) -> Value {
+    let function = c.expr(callee)
+    let values: Vec<Value> = []
+    for i in 0..arguments.len() {
+        for earlier in 0..i {
+            values[earlier] = c.hold(values[earlier], arguments[i])
+        }
+        values.push(c.expr(arguments[i]))
+        // `qcc` puts each in its place at once, where a call in the next one puts its own.
+        if !c.dialect.keeps_values() { c.pass(values[i], i) }
+    }
+    if c.dialect.keeps_values() {
+        for i in 0..values.len() {
+            c.pass(values[i], i)
+        }
+    }
+    c.emit(Instruction { code: CALLS[arguments.len()], a: function.at })
+    let ty: quakec.Type = if function.ty is .Function(result, _) { result.clone() } else { .Void }
+    Value { at: progs.RETURN, ty }
+}
+
+/// Puts a value where a function finds its argument `i`. It's copied as three words, whatever its type.
+priv fn Compiler.pass(mut c: Compiler, value: Value, i: u64) { c.emit(Instruction { code: .StoreV, a: value.at, b: progs.parm(i) }) }
+
+/// A value that's about to wait while `next` is evaluated. The result of a call is copied if
+/// `next` has a call, which would put its own result in the same place.
+priv fn Compiler.hold(mut c: Compiler, value: Value, next: quakec.Expr) -> Value {
+    if value.at != progs.RETURN || !c.dialect.keeps_values() || !next.has_call() { return value.clone() }
+    let copy = c.temporary(value.ty)
+    c.emit(Instruction { code: store(value.ty), a: value.at, b: copy.at })
+    copy
+}
+
+priv fn Compiler.assign(mut c: Compiler, left: quakec.Expr, right: quakec.Expr) -> Value {
+    if left.kind is .Member(object, field) && c.dialect.keeps_values() { return c.assign_field(object, field, right) }
+    if left.kind is .Name(name) && c.scope.find(name) is .Some(i) { c.defs[i].is_assigned = true }
+    let target = c.expr(left)
+    // A field is stored through its address, so the load that was just emitted takes the address
+    // instead.
+    let through_pointer = left.kind is .Member(_, _)
+    if through_pointer { c.code[c.code.len() - 1].code = .Address }
+    let value = c.expr(right)
+    let code = if through_pointer { store_field(value.ty) } else { store(value.ty) }
+    c.emit(Instruction { code, a: value.at, b: target.at })
+    value
+}
+
+/// Assigns to a field whose address is taken last, as `fteqcc` does: in `self.enemy = find_enemy()`,
+/// the function can change what `self` is.
+priv fn Compiler.assign_field(mut c: Compiler, object: quakec.Expr, field: quakec.Expr, right: quakec.Expr) -> Value {
+    let entity = c.hold(c.hold(c.expr(object), field), right)
+    let offset = c.hold(c.expr(field), right)
+    let value = c.expr(right)
+    let address = c.operation(.Address, entity.at, offset.at, .Float)
+    c.emit(Instruction { code: store_field(value.ty), a: value.at, b: address.at })
+    value
+}
+
+priv fn Compiler.binary(mut c: Compiler, op: quakec.Op, left: quakec.Expr, right: quakec.Expr) -> Value {
+    if op is .And | .Or { return c.logic(op, left, right) }
+    let a = c.hold(c.expr(left), right)
+    let b = c.expr(right)
+    let (code, ty) = binary(op, a.ty, b.ty)
+    c.operation(code, a.at, b.at, ty)
+}
+
+/// `&&` or `||`. Both sides are evaluated, unless the dialect says to skip.
+priv fn Compiler.logic(mut c: Compiler, op: quakec.Op, left: quakec.Expr, right: quakec.Expr) -> Value {
+    let (code, _) = binary(op, .Float, .Float)
+    let a = c.truth(c.expr(left), c.dialect.vectorlogic)
+    if c.dialect.lo { return c.skipping(op, code, a, right) }
+    a = c.hold(a, right)
+    let b = c.truth(c.expr(right), c.dialect.vectorlogic)
+    c.operation(code, a.at, b.at, .Float)
+}
+
+/// `&&` or `||` that's settled by its left side, `a`, if that can be.
+priv fn Compiler.skipping(mut c: Compiler, op: quakec.Op, code: progs.Opcode, a: Value, right: quakec.Expr) -> Value {
+    let result = c.operation(code, a.at, a.at, .Float)
+    let skip = c.code.len()
+    c.emit(Instruction { code: if op is .And { .IfNot } else { .If }, a: result.at })
+    let b = c.truth(c.expr(right), c.dialect.vectorlogic)
+    c.emit(Instruction { code, a: b.at, b: b.at, c: result.at })
+    c.code[skip].b = jump(skip, c.code.len())
+    result
+}
