@@ -1,0 +1,260 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Follows gl_model.c in Quake, Ironwail and FTEQW. Copyright id Software and others: see COPYRIGHT.
+
+/// Reads the tables that are lists of entries.
+///
+/// Each entry is checked as it's read, so whoever uses it needn't check again that what it names is there.
+/// The formats have the same fields in the same order, and only differ in how wide some of them are.
+namespace bsp
+
+/// A table whose entries are about to be read.
+@derive(Copy)
+priv struct Entries {
+    bytes: [u8]
+    format: Format
+    entry_bytes: u64
+    count: u64
+}
+
+priv fn entries(f: File, table: Table) -> Entries {
+    Entries { bytes: f.table(table), format: f.format(), entry_bytes: entry_bytes(table, f.format()), count: f.count(table) }
+}
+
+/// The fields of an entry, one after another.
+@derive(Copy)
+priv struct Fields {
+    bytes: [u8]
+    format: Format
+    at: u64
+}
+
+/// The fields of entry `i`.
+priv fn Entries.fields(t: Entries, i: u64) -> Fields { Fields { bytes: t.bytes, format: t.format, at: i * t.entry_bytes } }
+
+priv fn Fields.u32(mut r: Fields) -> u32 {
+    let x = std.bytes.load_u32_le(r.bytes, r.at)
+    r.at += 4
+    x
+}
+
+priv fn Fields.i32(mut r: Fields) -> i32 { r.u32().to_i32() }
+
+priv fn Fields.f32(mut r: Fields) -> f32 { std.f32.from_bits(r.u32()) }
+
+/// A number of an entry, or a count, which has 16 bits in version 29.
+priv fn Fields.index(mut r: Fields) -> u32 {
+    if r.format != .Version29 { return r.u32() }
+    let x = std.bytes.load_u16_le(r.bytes, r.at)
+    r.at += 2
+    x.to_u32()
+}
+
+priv fn Fields.vec3(mut r: Fields) -> Vec3 { Vec3 { x: r.f32(), y: r.f32(), z: r.f32() } }
+
+/// A corner of a node's or a leaf's bounds. Only BSP2 has fractions there.
+priv fn Fields.corner(mut r: Fields) -> Vec3 {
+    if r.format == .Bsp2 { return r.vec3() }
+    Vec3 { x: r.i16().to_f32(), y: r.i16().to_f32(), z: r.i16().to_f32() }
+}
+
+priv fn Fields.i16(mut r: Fields) -> i16 {
+    let x = std.bytes.load_i16_le(r.bytes, r.at)
+    r.at += 2
+    x
+}
+
+priv fn Fields.four(mut r: Fields) -> [u8; 4] {
+    let at = r.at
+    r.at += 4
+    [r.bytes[at], r.bytes[at + 1], r.bytes[at + 2], r.bytes[at + 3]]
+}
+
+/// The largest number that `Fields.index` can give.
+priv fn top_index(format: Format) -> u32 { if format == .Version29 { 0xffff } else { std.u32.MAX } }
+
+/// What a number means on a node's side, if there is such a node, from `lowest` on, or such a leaf. Below the
+/// count of nodes it's a node. The others are leaves, counted down from the top.
+priv fn child(raw: u32, top: u32, lowest: u64, nodes: u64, leaves: u64) -> Option<Child> {
+    if raw.to_u64() < nodes { return if raw.to_u64() >= lowest { .Some(.Node(raw)) } else { .None } }
+    if (top - raw).to_u64() < leaves { .Some(.Leaf(top - raw)) } else { .None }
+}
+
+/// The same for a clip node, where the others are negative numbers. Big levels use the numbers past 32767 for
+/// nodes, so only those past the last node are negative.
+priv fn clip_child(raw: u32, top: u32, lowest: u64, nodes: u64) -> Option<ClipChild> {
+    if raw.to_u64() < nodes { return if raw.to_u64() >= lowest { .Some(.Node(raw)) } else { .None } }
+    let contents = raw.to_i64() - top.to_i64() - 1
+    if contents >= std.i32.MIN.to_i64() { .Some(.Contents(contents.to_i32())) } else { .None }
+}
+
+/// Whether the entries `first` up to `first + count` exist.
+priv fn has_run(first: u32, count: u32, entries: u64) -> bool { first.to_u64() + count.to_u64() <= entries }
+
+pub fn File.planes(f: File) -> Vec<Plane> {
+    let table = entries(f, .Planes)
+    Vec.from_fn(table.count) { i =>
+        let r = table.fields(i)
+        Plane { normal: r.vec3(), dist: r.f32(), axis: r.u32() }
+    }
+}
+
+pub fn File.vertices(f: File) -> Vec<Vec3> {
+    let table = entries(f, .Vertices)
+    Vec.from_fn(table.count) { i =>
+        let r = table.fields(i)
+        r.vec3()
+    }
+}
+
+pub fn File.tex_infos(f: File) -> Vec<TexInfo> {
+    let table = entries(f, .TexInfos)
+    Vec.from_fn(table.count) { i =>
+        let r = table.fields(i)
+        TexInfo { s: r.vec3(), s_offset: r.f32(), t: r.vec3(), t_offset: r.f32(), texture: r.u32(), flags: r.u32() }
+    }
+}
+
+/// Reads the nodes. A node's children come after it, or the level counts as damaged. FTEQW doesn't check that,
+/// but it's what rules out trees that go round in circles, and compilers number the parents first.
+pub fn File.nodes(f: File) -> Vec<Node> fails { Error } {
+    let table = entries(f, .Nodes)
+    let top = top_index(f.format())
+    let planes = f.count(.Planes)
+    let leaves = f.count(.Leaves)
+    let faces = f.count(.Faces)
+    Vec.from_fn(table.count) { i =>
+        let r = table.fields(i)
+        let plane = r.u32()
+        let .Some(front) = child(r.index(), top, i + 1, table.count, leaves) else { fail .Damaged(.Nodes) }
+        let .Some(back) = child(r.index(), top, i + 1, table.count, leaves) else { fail .Damaged(.Nodes) }
+        let node = Node { plane, front, back, low: r.corner(), high: r.corner(), first_face: r.index(), face_count: r.index() }
+        if plane.to_u64() >= planes || !has_run(node.first_face, node.face_count, faces) { fail .Damaged(.Nodes) }
+        node
+    }
+}
+
+/// Reads the clip nodes. Children come after their parents here too.
+pub fn File.clip_nodes(f: File) -> Vec<ClipNode> fails { Error } {
+    let table = entries(f, .ClipNodes)
+    let top = top_index(f.format())
+    let planes = f.count(.Planes)
+    Vec.from_fn(table.count) { i =>
+        let r = table.fields(i)
+        let plane = r.u32()
+        if plane.to_u64() >= planes { fail .Damaged(.ClipNodes) }
+        let .Some(front) = clip_child(r.index(), top, i + 1, table.count) else { fail .Damaged(.ClipNodes) }
+        let .Some(back) = clip_child(r.index(), top, i + 1, table.count) else { fail .Damaged(.ClipNodes) }
+        ClipNode { plane, front, back }
+    }
+}
+
+pub fn File.leaves(f: File) -> Vec<Leaf> fails { Error } {
+    let table = entries(f, .Leaves)
+    let marks = f.count(.Marks)
+    Vec.from_fn(table.count) { i =>
+        let r = table.fields(i)
+        let leaf = Leaf {
+            contents: r.i32(),
+            row: r.i32(),
+            low: r.corner(),
+            high: r.corner(),
+            first_mark: r.index(),
+            mark_count: r.index(),
+            ambient: r.four(),
+        }
+        if !has_run(leaf.first_mark, leaf.mark_count, marks) { fail .Damaged(.Leaves) }
+        leaf
+    }
+}
+
+pub fn File.faces(f: File) -> Vec<Face> fails { Error } {
+    let table = entries(f, .Faces)
+    let planes = f.count(.Planes)
+    let tex_infos = f.count(.TexInfos)
+    let surf_edges = f.count(.SurfEdges)
+    Vec.from_fn(table.count) { i =>
+        let r = table.fields(i)
+        let face = Face {
+            plane: r.index(),
+            is_back: r.index() != 0,
+            first_edge: r.u32(),
+            edge_count: r.index(),
+            tex_info: r.index(),
+            styles: r.four(),
+            light: r.i32(),
+        }
+        if face.plane.to_u64() >= planes || face.tex_info.to_u64() >= tex_infos { fail .Damaged(.Faces) }
+        if !has_run(face.first_edge, face.edge_count, surf_edges) { fail .Damaged(.Faces) }
+        face
+    }
+}
+
+/// The faces of the leaves, by number.
+pub fn File.marks(f: File) -> Vec<u32> fails { Error } {
+    let table = entries(f, .Marks)
+    let faces = f.count(.Faces)
+    Vec.from_fn(table.count) { i =>
+        let r = table.fields(i)
+        let face = r.index()
+        if face.to_u64() >= faces { fail .Damaged(.Marks) }
+        face
+    }
+}
+
+pub fn File.edges(f: File) -> Vec<Edge> fails { Error } {
+    let table = entries(f, .Edges)
+    let vertices = f.count(.Vertices)
+    Vec.from_fn(table.count) { i =>
+        let r = table.fields(i)
+        let edge = Edge { from: r.index(), to: r.index() }
+        if std.num.max(edge.from, edge.to).to_u64() >= vertices { fail .Damaged(.Edges) }
+        edge
+    }
+}
+
+/// The edges that go round the faces, by number. A negative one runs from its `to` back to its `from`.
+pub fn File.surf_edges(f: File) -> Vec<i32> fails { Error } {
+    let table = entries(f, .SurfEdges)
+    let edges = f.count(.Edges)
+    Vec.from_fn(table.count) { i =>
+        let r = table.fields(i)
+        let edge = r.i32()
+        if edge.to_i64().abs() >= edges.to_i64() { fail .Damaged(.SurfEdges) }
+        edge
+    }
+}
+
+pub fn File.models(f: File) -> Vec<Model> fails { Error } {
+    let table = entries(f, .Models)
+    Vec.from_fn(table.count) { i =>
+        let r = table.fields(i)
+        let model = Model {
+            low: r.vec3(),
+            high: r.vec3(),
+            origin: r.vec3(),
+            root: read_root(mut r, f)?,
+            clips: [read_clip_root(mut r, f)?, read_clip_root(mut r, f)?, read_clip_root(mut r, f)?],
+            visible_leaves: r.u32(),
+            first_face: r.u32(),
+            face_count: r.u32(),
+        }
+        if model.visible_leaves.to_u64() > f.count(.Leaves) || !has_run(model.first_face, model.face_count, f.count(.Faces)) {
+            fail .Damaged(.Models)
+        }
+        model
+    }
+}
+
+/// Where a model's tree starts, which has 32 bits in every format.
+priv fn read_root(mut r: Fields, f: File) -> Child fails { Error } {
+    let .Some(root) = child(r.u32(), std.u32.MAX, 0, f.count(.Nodes), f.count(.Leaves)) else { fail .Damaged(.Models) }
+    root
+}
+
+priv fn read_clip_root(mut r: Fields, f: File) -> ClipChild fails { Error } {
+    let raw = r.u32()
+    // A compiler can leave out all the clip nodes, and still write 0 here.
+    if raw == 0 { return .Node(0) }
+    let .Some(root) = clip_child(raw, std.u32.MAX, 0, f.count(.ClipNodes)) else { fail .Damaged(.Models) }
+    root
+}
