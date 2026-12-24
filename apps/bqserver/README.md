@@ -39,7 +39,7 @@ There is room for one player, or up to 16 after `maxplayers`, which has to come 
 
 ```text
 $ bqserver compare a.dat b.dat pak0.pak:maps/e1m1.bsp
-e1m1                the same alone (185 events); the same with a player (2366 events)
+e1m1                the same alone (185 events); the same with a player (3540 events)
 $ bqserver compare a.dat b.dat pak0.pak:maps/e1m2.bsp
 e1m2                the same alone (820 events); different with a player after 5.15 seconds, at time 6.35 on e1m2
   entity 216 (monster_army), health

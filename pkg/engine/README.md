@@ -2,7 +2,7 @@
 
 A game that runs from level to level, as a library. [qcserver](../qcserver/README.md) has the rules but opens no file. This finds the program, the levels and the models that they need, loose or in PAKs, and keeps the game going.
 
-[bqserver](../../apps/bqserver/README.md) is a command around it, which plays by a script.
+[bqclient](../../apps/bqclient/README.md) puts a screen and a keyboard around it, and [bqserver](../../apps/bqserver/README.md) plays by a script.
 
 ## Using it
 

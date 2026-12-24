@@ -84,7 +84,7 @@ Nothing here replaces a Quake engine, and Quake's own files aren't included.
 
 Put `progs.dat` in a folder, `horde`, beside `id1`, and start the engine with `-game horde +map dm4`.
 
-**[bqclient](apps/bqclient/)** plays a level in a terminal, as a silent map from above. It needs the levels of Quake, or of a free game such as [LibreQuake](https://github.com/lavenderdotpet/LibreQuake):
+**[bqclient](apps/bqclient/README.md)** plays a level in a terminal, as a silent map from above. It needs the levels of Quake, or of a free game such as [LibreQuake](https://github.com/lavenderdotpet/LibreQuake):
 
 ```sh
 blood build bqclient.main
@@ -163,7 +163,7 @@ This is one Blood workspace. The apps are commands to build and run, and the pac
 | [bqcc](apps/bqcc/README.md) | Compiles QuakeC, or a game in Blood |
 | [bqcvm](apps/bqcvm/README.md) | Runs bytecode, and lists it |
 | [bqserver](apps/bqserver/README.md) | Plays levels without a screen, to test and compare games |
-| [bqclient](apps/bqclient/) | Plays a level in a terminal |
+| [bqclient](apps/bqclient/README.md) | Plays a level in a terminal |
 | [qc2b](apps/qc2b/README.md) | Translates QuakeC to Blood |
 | [b2qc](apps/b2qc/README.md) | Translates some of Blood to QuakeC |
 

@@ -1,8 +1,8 @@
 # qcserver
 
-The rules of Quake around [qcvm](../qcvm/README.md), as a library: levels, monsters, physics, doors, weapons and players. It draws nothing, plays no sound and opens no file. Its host gives it levels and what players do, and gets back what they would see and hear, as events.
+The rules of Quake around [qcvm](../qcvm/README.md), as a library: levels, monsters, physics, doors, weapons and players. It draws nothing, plays no sound and opens no file. Its host gives it levels and what players do, and gets back what they see, as values, and what happens, as events.
 
-[bqserver](../../apps/bqserver/README.md) is a command around it, which runs id Software's levels without a screen. It isn't a server to play on: it has no saved games, cheats, translations or network.
+[bqclient](../../apps/bqclient/README.md) plays it in a terminal, and [bqserver](../../apps/bqserver/README.md) runs id Software's levels without a screen. It has no saved games, cheats, translations or network.
 
 ## Using it
 
@@ -13,14 +13,16 @@ let _ = server.enter_level("e1m1", qcserver.Level.from_bytes(bsp)?)?
 loop {
     server.set_input(player, qcserver.Input { forward: 400.0 })?
     let failures = server.frame(qcserver.FRAME)?
-    for event in server.take_events() { .. }    // sounds, text, particles, messages
+    for event in server.take_events() { .. }    // sounds, text, explosions, damage
+    let view = server.view(player)?             // where everything is, health, ammunition
+    server.end_flashes()
     if server.request is .Some(request) { .. }  // load that level, and call `enter_level` again
 }
 ```
 
 Boxes of ammunition and health are levels of their own, in files like `maps/b_shell0.bsp`. Before `enter_level`, `server.missing_models(level)` says which of those it could use, and `add_brush_file` gives it one.
 
-The caller provides a `qcvm.Console` for what programs print. [bqserver/cli/session.blood](../../apps/bqserver/cli/session.blood) and [bqserver/cli/play.blood](../../apps/bqserver/cli/play.blood) are a small host: about 150 lines, besides the code that finds files and reads scripts.
+The caller provides a `qcvm.Console` for what programs print. [engine](../engine/README.md) finds the files and keeps such a loop going from level to level. [bqclient/play/session.blood](../../apps/bqclient/play/session.blood) is a small host around that.
 
 There is room for one player, or up to 16 after `server.command("maxplayers 16")`, which has to come before the first level.
 
@@ -44,5 +46,7 @@ These are the differences:
 | `world/` | The level: its shape, the entities it starts with, and who is where in it |
 | `physics/` | How things move |
 | `game/` | Starting levels, running frames, players |
+| `view/` | What a player sees |
+| `messages/` | The bytes that programs write to players, turned into events |
 | `builtins/` | What programs ask of a level |
 | `testing/` | What the tests share |

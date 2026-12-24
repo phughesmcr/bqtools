@@ -2,7 +2,7 @@
 
 Quake (1996) keeps its rules out of the engine. What an ogre does, how a door opens and how much a rocket hurts are written in a small language, QuakeC, and compiled to a file called `progs.dat`. `qcvm` runs that file, and `qcserver` is the part of the engine that the file talks to.
 
-The stops below go from the outside in. Each names the files, what they do, and the Blood to look out for. You need no Quake knowledge, and can stop after the third with a good idea of how it all works. The machine is a package, `qcvm`, and the game around it another, `qcserver`. The file format is a third, `progs`, because the compilers need it too. `bqcvm` and `bqserver` are the commands around the first two. A name from another package starts with that package's, such as `progs.Program`. Within a package no file imports another; the folders are only there for readers.
+The stops below go from the outside in. Each names the files, what they do, and the Blood to look out for. You need no Quake knowledge, and can stop after the third with a good idea of how it all works. The machine is a package, `qcvm`, and the game around it another, `qcserver`. The file format is a third, `progs`, because the compilers need it too. `bqcvm`, `bqserver` and `bqclient` are the commands around the first two. A name from another package starts with that package's, such as `progs.Program`. Within a package no file imports another; the folders are only there for readers.
 
 | Folder in `qcvm` | What's in it |
 |---|---|
@@ -17,6 +17,8 @@ The stops below go from the outside in. Each names the files, what they do, and 
 | `world/` | The level: its shape, the entities it starts with, and who is where in it |
 | `physics/` | How things move |
 | `game/` | Starting levels, running frames, players |
+| `view/` | What a player sees |
+| `messages/` | The bytes that programs write to players, turned into events |
 | `builtins/` | What programs ask of a level |
 | `testing/` | What the tests share |
 
@@ -24,6 +26,14 @@ The stops below go from the outside in. Each names the files, what they do, and 
 |---|---|
 | `cli/` | The command line, and a small host for the server |
 | `compare/` | How it tells whether two programs play the same |
+
+| Folder in `bqclient` | What's in it |
+|---|---|
+| `play/` | The terminal, and when frames are due |
+| `client/` | What the player sees and does |
+| `map/` | The floor plan |
+| `paint/` | Drawing all of it on a grid of characters |
+| `text/` | The game's text, made fit for a terminal |
 
 ## 1. The front door
 
@@ -105,13 +115,25 @@ Together they make engine code read like the game: `vm.set_vector(e, .Velocity, 
 - **Events instead of callbacks.** The game doesn't play a sound, it adds `.Sound { .. }` to a list. That keeps graphics and audio out of it, and lets a test compare what happened with `==`.
 - **Failures are data.** When a monster's code breaks, `frame` returns it in a list and the others go on.
 
-[bqserver/cli/session.blood](apps/bqserver/cli/session.blood) and [bqserver/cli/play.blood](apps/bqserver/cli/play.blood) use all of this the way a real client would.
+[qcserver/messages/read.blood](pkg/qcserver/messages/read.blood), [qcserver/view/view.blood](pkg/qcserver/view/view.blood), [engine/engine.blood](pkg/engine/engine.blood)
+
+- **Bytes become values at once.** A program sends an explosion as raw network bytes, one builtin call at a time. They come out as `.Burst { kind: .Explosion, .. }`, and nobody further on sees a byte.
+- **Looking changes nothing.** `Server.view` borrows the server and returns a value. Ask twice and you get the same, which makes it easy to test.
+- **Try it on a copy.** `Game.enter` starts a level in a clone of the server. If anything fails, the old one was never touched.
 
 [bqserver/cli/check.blood](apps/bqserver/cli/check.blood) runs every level in a PAK at once, on all the processor's cores.
 
 - **Threads that can't trip over each other.** `par_map_dynamic` gives each level to whichever thread is free, and hands back the results in order. Each level gets a server of its own. Blood refuses to compile a task that uses a service that isn't marked `shareable`, so a `Console` with state that two threads could spoil could not slip in.
 
-## 9. The tests
+## 9. A client
+
+[bqclient/play/screen.blood](apps/bqclient/play/screen.blood), [bqclient/client/client.blood](apps/bqclient/client/client.blood), [bqclient/map/plan.blood](apps/bqclient/map/plan.blood), [bqclient/paint/paint.blood](apps/bqclient/paint/paint.blood)
+
+- **One file touches the terminal.** `screen.blood` reads keys and shows the grid. The rest takes a key and a time and returns values, so its tests press keys and read the screen without a terminal.
+- **Ask for a function, not a server.** The floor plan takes `contents: qcvm.Vec3 -> i32 fails E`. The game passes the level, and the tests a drawing made of text. `E` lets either fail in its own way, or not at all.
+- **A layer can offer two services.** `Printed.Console` in [bqclient/text/console.blood](apps/bqclient/text/console.blood) is the `qcvm.Console` that programs print to, and also the `Printed` that the client takes the text from.
+
+## 10. The tests
 
 Each file's tests are beside it, in `*_tests.blood`. Three helpers make them short:
 
