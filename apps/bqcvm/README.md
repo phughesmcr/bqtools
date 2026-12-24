@@ -98,9 +98,22 @@ Five small QuakeC programs made up for this, on this VM and on the one that come
 | Monsters | 5.5 ms | 7.8 ms | 0.70 |
 | Geometric mean | | | **0.78** |
 
-Real game code gains less. The AI of 36 of Quake's own monsters, with the engine's part done in QuakeC, took **0.85** of gmqcc's time. That was measured by hand, and isn't part of `bqbench`.
+The same programs, in a later run, on [qcvm](https://crates.io/crates/qcvm) 0.7.0, a VM in Rust. It can interpret a program, as the others do, or compile it to machine code with its JIT:
 
-These are processor times from the performance cores of an Apple M4 Pro, without the time to start up. On its efficiency cores the two are closer. [`bqbench vm`](../../bench/README.md) measures the five again, and says how. Expect them to move, as the speed also depends on where a build happens to place the code in memory. gmqcc's VM is there to test its compiler, not to win races. [machine/loop.blood](machine/loop.blood) says where this one gets its speed.
+| | qcvm | bqcvm / qcvm | its JIT | bqcvm / JIT |
+|---|---|---|---|---|
+| Arithmetic | 63.0 ms | 0.08 | 6.5 ms | 0.73 |
+| Calls | 84.7 ms | 0.08 | 19.5 ms | 0.35 |
+| Vectors | 122.7 ms | 0.05 | 9.4 ms | 0.69 |
+| Entities | 70.2 ms | 0.07 | 22.0 ms | 0.21 |
+| Monsters | 106.4 ms | 0.05 | 40.6 ms | 0.14 |
+| Geometric mean | | **0.07** | | **0.35** |
+
+qcvm is made to be easy to build into an engine, and its README says that it isn't made to be fast. It checks the type of each value as it runs, and asks the engine for each field of an entity. The JIT's times include compiling the program, which takes 1 to 6 ms.
+
+Real game code gains less over gmqcc's VM. The AI of 36 of Quake's own monsters, with the engine's part done in QuakeC, took **0.85** of gmqcc's time. That was measured by hand, and isn't part of `bqbench`.
+
+These are processor times from the performance cores of an Apple M4 Pro, without the time to start up. On its efficiency cores bqcvm and gmqcc's VM are closer. [`bqbench vm`](../../bench/README.md) measures the five again, and says how. Expect them to move, as the speed also depends on where a build happens to place the code in memory. gmqcc's VM is there to test its compiler, not to win races. [machine/loop.blood](machine/loop.blood) says where this one gets its speed.
 
 In a real level the interpreter is a small part of the work, and most of the time goes to collision. `bqserver check` plays a minute of all 29 levels in Quake's second PAK in a fifth of a second on that machine's 12 cores, which is 1.6 seconds of processor time.
 
