@@ -1,0 +1,170 @@
+/// Letters as outlines, read from the text files in `trailer/fonts`.
+namespace film
+
+@derive(Copy)
+pub struct Segment {
+    pub x0: f32
+    pub y0: f32
+    pub x1: f32
+    pub y1: f32
+}
+
+/// Lengths are in thousandths of the font's size, and y goes up.
+pub struct Glyph {
+    pub advance: f32
+    pub segments: Vec<Segment>
+}
+
+pub struct Font {
+    pub glyphs: Map<u32, Glyph>
+    kerns: Map<u32, f32>
+    space: f32
+}
+
+/// A letter and where it goes.
+@derive(Copy)
+pub struct Placed {
+    pub char: u32
+    pub x: f32
+}
+
+pub struct Layout {
+    pub letters: Vec<Placed>
+    pub width: f32
+}
+
+priv struct Pen {
+    x: f32 = 0.0
+    y: f32 = 0.0
+    start_x: f32 = 0.0
+    start_y: f32 = 0.0
+    segments: Vec<Segment> = []
+}
+
+priv fn Pen.line(mut p: Pen, x: f32, y: f32) {
+    if x != p.x || y != p.y { p.segments.push(Segment { x0: p.x, y0: p.y, x1: x, y1: y }) }
+    p.x = x
+    p.y = y
+}
+
+/// How many straight lines stand in for a curve.
+priv const STEPS: u64 = 10
+
+priv fn Pen.curve(mut p: Pen, ax: f32, ay: f32, bx: f32, by: f32, x: f32, y: f32) {
+    let (fromx, fromy) = (p.x, p.y)
+    for i in 1..=STEPS {
+        let t = i.to_f32() / STEPS.to_f32()
+        let u = 1.0 - t
+        let (a, b, c, d) = (u * u * u, 3.0 * u * u * t, 3.0 * u * t * t, t * t * t)
+        p.line(a * fromx + b * ax + c * bx + d * x, a * fromy + b * ay + c * by + d * y)
+    }
+}
+
+priv fn read_path(words: [str]) -> Vec<Segment> {
+    let p = Pen {}
+    let command: u8 = 'M'
+    let at: u64 = 0
+    while at < words.len() {
+        let first = words[at].byte(0)
+        if first >= 'A' && first <= 'Z' {
+            command = first
+            at += 1
+            if command == 'Z' {
+                p.line(p.start_x, p.start_y)
+                continue
+            }
+        }
+        let n: [f32; 6] = [0.0; 6]
+        let count: u64 = match command {
+            'H' | 'V' => 1
+            'Q' => 4
+            'C' => 6
+            _ => 2
+        }
+        for i in 0..count { n[i] = (std.num.parse_f64(words[at + i]) ?? 0.0).to_f32() }
+        at += count
+        match command {
+            'M' => {
+                p.x = n[0]
+                p.y = n[1]
+                p.start_x = n[0]
+                p.start_y = n[1]
+                // Points that follow the first one are lines.
+                command = 'L'
+            }
+            'H' => p.line(n[0], p.y)
+            'V' => p.line(p.x, n[0])
+            'Q' => {
+                let (fromx, fromy) = (p.x, p.y)
+                p.curve(
+                    fromx + (n[0] - fromx) * 2.0 / 3.0,
+                    fromy + (n[1] - fromy) * 2.0 / 3.0,
+                    n[2] + (n[0] - n[2]) * 2.0 / 3.0,
+                    n[3] + (n[1] - n[3]) * 2.0 / 3.0,
+                    n[2],
+                    n[3],
+                )
+            }
+            'C' => p.curve(n[0], n[1], n[2], n[3], n[4], n[5])
+            _ => p.line(n[0], n[1])
+        }
+    }
+    p.segments
+}
+
+pub fn Font.parse(text: str) -> Font {
+    let font = Font { glyphs: Map.new(), kerns: Map.new(), space: 0.0 }
+    for line in text.lines() {
+        let words = line.split(" ")
+        if words.len() < 2 { continue }
+        let n = (std.num.parse_f64(words[1]) ?? 0.0).to_f32()
+        match words[0].byte(0) {
+            's' => font.space = n
+            'g' => {
+                let advance = (std.num.parse_f64(words[2]) ?? 0.0).to_f32()
+                font.glyphs.insert(n.to_u32(), Glyph { advance: advance, segments: read_path(words.view_of()[3..]) })
+            }
+            _ => {
+                let to = std.num.parse_u64(words[2]) ?? 0
+                font.kerns.insert(n.to_u32() * 65_536 + to.to_u32(), (std.num.parse_f64(words[3]) ?? 0.0).to_f32())
+            }
+        }
+    }
+    font
+}
+
+/// Sets a line of text in a size, with `tracking` thousandths more between letters.
+pub fn Font.lay_out(font: Font, text: str, em: f32, tracking: f32) -> Layout {
+    let letters: Vec<Placed> = []
+    let x: f32 = 0.0
+    let last: u32 = 0
+    for letter in text.chars() {
+        x += (font.kerns.lookup(last * 65_536 + letter) ?? 0.0) * em / 1000.0
+        if font.glyphs.get_view(letter) is .Some(glyph) {
+            letters.push(Placed { char: letter, x: x })
+            x += (glyph.advance + tracking) * em / 1000.0
+        } else {
+            x += (font.space + tracking) * em / 1000.0
+        }
+        last = letter + 0
+    }
+    Layout { letters: move letters, width: x - tracking * em / 1000.0 }
+}
+
+/// How far a point is inside of an outline, or 0 outside of it. A point is inside if the outline goes around it.
+pub fn depth_in(segments: [Segment], x: f32, y: f32) -> f32 {
+    let nearest: f32 = 1.0e12
+    let turns: i32 = 0
+    for s in segments {
+        let (dx, dy) = (s.x1 - s.x0, s.y1 - s.y0)
+        let (px, py) = (x - s.x0, y - s.y0)
+        let t = std.f32.clamp((px * dx + py * dy) / (dx * dx + dy * dy), 0.0, 1.0)
+        let (ex, ey) = (px - dx * t, py - dy * t)
+        nearest = std.f32.min(nearest, ex * ex + ey * ey)
+        if (s.y0 <= y) != (s.y1 <= y) {
+            let crossing = s.x0 + (y - s.y0) / dy * dx
+            if crossing > x { turns += if dy > 0.0 { 1 } else { -1 } }
+        }
+    }
+    if turns == 0 { 0.0 } else { nearest.sqrt() }
+}

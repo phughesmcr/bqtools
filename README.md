@@ -6,6 +6,8 @@
 
 </div>
 
+https://github.com/user-attachments/assets/2c3d50bf-235f-4b53-b1b1-4cbece574320
+
 bqtools is a set of tools for Quake's game code, written in [Blood](https://github.com/anomalyco/blood): a compiler, a virtual machine, a server that plays the levels, a client that shows them in a terminal, and translators between QuakeC and Blood.
 
 QuakeC is the small language in which Quake (1996) keeps its monsters, doors and weapons, apart from the engine. That's why the game has had so many mods.

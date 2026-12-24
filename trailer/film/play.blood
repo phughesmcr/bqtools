@@ -1,0 +1,253 @@
+/// Compiles the trailer's mod and runs it, and keeps what every entity was like on every frame.
+namespace film
+
+pub const RATE: u64 = 60
+
+@derive(Copy, Eq)
+pub enum Class {
+    Other
+    Lamp
+    Stone
+    Code
+    Logo
+    Groove
+    Token
+    Camera
+    Console
+    Clock
+}
+
+/// What the wall needs to know of an entity, which stays the same all the time.
+pub struct Thing {
+    pub entity: u32
+    pub class: Class
+    /// Its `classname`.
+    pub kind: str
+    pub name: str
+    pub message: str
+    pub height: f32
+    pub length: f32
+    /// Where it is when the show starts.
+    pub x: f32
+    pub z: f32
+}
+
+/// An entity on one frame.
+@derive(Copy)
+pub struct State {
+    pub x: f32 = 0.0
+    pub y: f32 = 0.0
+    pub z: f32 = 0.0
+    pub height: f32 = 0.0
+    pub light: f32 = 0.0
+    pub hue: f32 = 0.0
+    pub sweep: f32 = 0.0
+    /// How bright a lamp's wire is. It takes a moment to heat up, and longer to cool down.
+    pub glow: f32 = 0.0
+    pub is_on: bool = false
+    /// The function that it waits to run, or 0.
+    pub think: u32 = 0
+    pub speed: f32 = 0.0
+    /// The seconds on a clock.
+    pub count: f32 = 0.0
+}
+
+pub struct Noise {
+    pub time: f32
+    pub name: str
+    pub x: f32
+    pub z: f32
+}
+
+/// The whole show.
+pub struct Take {
+    pub things: Vec<Thing>
+    /// The states of all things, for each frame.
+    pub frames: Vec<Vec<State>>
+    pub noises: Vec<Noise>
+    pub functions: Vec<str>
+    /// How many entities there were on each frame, and how many thinks had run.
+    pub counts: Vec<(u64, u64)>
+    pub thinks: u64
+    pub entities: u64
+    pub program_bytes: u64
+    pub faults: u64
+}
+
+pub struct Failed { pub why: str }
+
+/// Where the game's fields are, which the engine doesn't know.
+priv struct Fields {
+    name: u64
+    message: u64
+    light: u64
+    height: u64
+    hue: u64
+    sweep: u64
+    length: u64
+    state: u64
+    speed: u64
+    count: u64
+}
+
+pub const SOURCES: [str; 6] = ["defs", "world", "lamps", "code", "race", "show"]
+
+/// The mod as `progs.dat`: Blood to QuakeC, and QuakeC to a program.
+pub fn compile_mod(folder: str, files: [str]) -> Vec<u8> needs { std.sys.Fs } fails { Failed } {
+    try {
+        let sources = [b2qc.Source { path: "$file.blood", text: std.sys.Fs.read_text("$folder/$file.blood")? } for file in files]
+        bqcc.compile([bqcc.translate(sources)?])?
+    } catch {
+        b2qc.Refused { diagnostics } => fail Failed { why: b2qc.render_all(diagnostics) }
+        std.sys.IoError { path, kind } => fail Failed { why: "$path: $kind" }
+        _ => fail Failed { why: "the mod doesn't compile" }
+    }
+}
+
+/// A program from QuakeC.
+pub fn compile_quakec(folder: str, files: [str]) -> Vec<u8> needs { std.sys.Fs } fails { Failed } {
+    try {
+        bqcc.compile([quakec.parse("$file.qc", std.sys.Fs.read_text("$folder/$file.qc")?)? for file in files])?
+    } catch {
+        std.sys.IoError { path, kind } => fail Failed { why: "$path: $kind" }
+        _ => fail Failed { why: "$folder doesn't compile" }
+    }
+}
+
+priv fn offset(p: progs.Program, name: str) -> u64 fails { Failed } {
+    let .Some(def) = p.find_field(name) else { fail Failed { why: "no field $name" } }
+    def.at
+}
+
+priv fn class_of(name: str) -> Class {
+    match name {
+        "lamp" => .Lamp
+        "stone" => .Stone
+        "code" => .Code
+        "logo" => .Logo
+        "groove" => .Groove
+        "token" => .Token
+        "camera" => .Camera
+        "console" => .Console
+        "clock" => .Clock
+        _ => .Other
+    }
+}
+
+priv fn text_of(sv: qcserver.Server, handle: u32) -> str {
+    let .Some(bytes) = sv.vm.find_text(handle) else { return "" }
+    std.bytes.to_str(bytes) ?? ""
+}
+
+/// Plays the show from its start to the end that it picks itself.
+pub fn play(program: Vec<u8>) -> Take fails { Failed } {
+    provide { qcvm.Console.Null } {
+        try { run(program)? } catch {
+            Failed { why } => fail Failed { why }
+            kind => fail Failed { why: kind.message() }
+        }
+    }
+}
+
+priv fn run(program: Vec<u8>) -> Take needs { qcvm.Console } fails { Failed, qcvm.Fault.Kind } {
+    let p = try { progs.Program.from_bytes(program)? } catch { _ => fail Failed { why: "the program doesn't load" } }
+    let level = try { qcserver.Level.from_bytes(empty_level())? } catch { _ => fail Failed { why: "the level doesn't load" } }
+    let sv = qcserver.Server.new(move p)
+    let fields = {
+        let p = sv.vm.program()
+        Fields {
+            name: offset(p, "targetname")?,
+            message: offset(p, "message")?,
+            light: offset(p, "light")?,
+            height: offset(p, "height")?,
+            hue: offset(p, "hue")?,
+            sweep: offset(p, "sweep")?,
+            length: offset(p, "length")?,
+            state: offset(p, "state")?,
+            speed: offset(p, "speed")?,
+            count: offset(p, "count")?,
+        }
+    }
+    let functions = {
+        let p = sv.vm.program()
+        [p.function_name(i.to_u32()) ?? "" for i in 0..p.functions().len()]
+    }
+    let loaded = sv.enter_level("trailer", move level)?
+    let _ = sv.take_events()
+    let take = Take {
+        things: [],
+        frames: [],
+        noises: [],
+        counts: [],
+        functions: move functions,
+        thinks: 0,
+        entities: 0,
+        program_bytes: program.len(),
+        faults: loaded.failures.len(),
+    }
+    let is_over = false
+    let last: Vec<State> = []
+    while !is_over && take.frames.len() < RATE * 90 {
+        let states: Vec<State> = []
+        for i in 1..sv.vm.entities.len() {
+            let e = qcvm.Entity.at(i)
+            if !sv.vm.entities.is_in_use(e) { continue }
+            let words = sv.vm.entities.fields()
+            let base = i * sv.vm.entities.width()
+            let at = words.vector(sv.vm.entities.place(e, sv.vm.require_field(.Origin)?, 3)?)
+            let name = text_of(sv, sv.vm.word(e, .Classname)?)
+            if name == "" { continue }
+            if name == "director" && words.float(base + fields.state) != 0.0 { is_over = true }
+            let n = states.len()
+            if n == take.things.len() {
+                take.things.push(Thing {
+                    entity: i.to_u32(),
+                    class: class_of(name),
+                    kind: name.clone(),
+                    name: text_of(sv, words.word(base + fields.name)),
+                    message: text_of(sv, words.word(base + fields.message)),
+                    height: words.float(base + fields.height),
+                    length: words.float(base + fields.length),
+                    x: at.x,
+                    z: at.z,
+                })
+            }
+            let is_on = match take.things[n].class {
+                .Lamp => sv.vm.float(e, .Frame)? != 0.0
+                .Clock => words.float(base + fields.count) > 0.0
+                _ => words.float(base + fields.state) != 0.0
+            }
+            let before = if last.get_view(n) is .Some(s) { s.glow } else { 0.0 }
+            let glow = warmed(before, is_on)
+            let waits = sv.vm.float(e, .Nextthink)? > 0.0
+            states.push(State {
+                x: at.x,
+                y: at.y,
+                z: at.z,
+                height: words.float(base + fields.height),
+                light: words.float(base + fields.light),
+                hue: words.float(base + fields.hue),
+                sweep: words.float(base + fields.sweep),
+                glow: glow,
+                is_on: is_on,
+                think: if waits { sv.vm.word(e, .Think)? } else { 0 },
+                speed: words.float(base + fields.speed),
+                count: words.float(base + fields.count),
+            })
+        }
+        last = states.clone()
+        take.frames.push(move states)
+        let time = (take.frames.len() - 1).to_f32() / RATE.to_f32()
+        take.faults += sv.frame(1.0 / RATE.to_f64())?.len()
+        for event in sv.take_events() {
+            if event is .Sound { name, origin, .. } {
+                take.noises.push(Noise { time: time, name: name.clone(), x: origin.x, z: origin.z })
+            }
+        }
+        let used = [i for i in 0..sv.vm.entities.len() if sv.vm.entities.is_in_use(qcvm.Entity.at(i))].len()
+        take.counts.push((used, sv.thinks))
+        take.entities = std.num.max(take.entities, used)
+    }
+    take.thinks = sv.thinks
+    take
+}

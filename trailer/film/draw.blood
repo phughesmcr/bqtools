@@ -1,0 +1,276 @@
+/// Draws the wall in the light of the lamps.
+namespace film
+
+/// A tile's side in pixels. Each tile only counts the lights that reach it.
+priv const TILE: u64 = 40
+
+/// A camera with its turns worked out.
+@derive(Copy)
+pub struct Eye {
+    x: f32
+    z: f32
+    distance: f32
+    sin_yaw: f32
+    cos_yaw: f32
+    sin_pitch: f32
+    cos_pitch: f32
+    focus: f32
+    half_width: f32
+    half_height: f32
+}
+
+pub fn Camera.eye(c: Camera, width: u64, height: u64) -> Eye {
+    let (sin_yaw, cos_yaw) = std.f32.sin_cos(c.yaw)
+    let (sin_pitch, cos_pitch) = std.f32.sin_cos(c.pitch)
+    Eye {
+        // It turns around what it looks at.
+        x: c.x - c.distance * sin_yaw / cos_yaw,
+        z: c.z - c.distance * sin_pitch / cos_pitch / cos_yaw,
+        distance: c.distance,
+        sin_yaw: sin_yaw,
+        cos_yaw: cos_yaw,
+        sin_pitch: sin_pitch,
+        cos_pitch: cos_pitch,
+        focus: FOCUS * height.to_f32() / 1080.0,
+        half_width: width.to_f32() * 0.5,
+        half_height: height.to_f32() * 0.5,
+    }
+}
+
+/// Where on the wall a pixel is.
+@inline
+pub fn Eye.look(e: Eye, px: f32, py: f32) -> (f32, f32) {
+    let right = (px - e.half_width) / e.focus
+    let up = (e.half_height - py) / e.focus
+    let ahead = e.cos_pitch - up * e.sin_pitch
+    let z = e.sin_pitch + up * e.cos_pitch
+    let x = right * e.cos_yaw + ahead * e.sin_yaw
+    let y = ahead * e.cos_yaw - right * e.sin_yaw
+    let far = e.distance / y
+    (e.x + x * far, e.z + z * far)
+}
+
+/// Where on the picture a place in front of the wall is, and how big a unit is there.
+pub fn Eye.project(e: Eye, x: f32, y: f32, z: f32) -> (f32, f32, f32) {
+    let (dx, dy, dz) = (x - e.x, y + e.distance, z - e.z)
+    let ahead = dx * e.sin_yaw + dy * e.cos_yaw
+    let right = dx * e.cos_yaw - dy * e.sin_yaw
+    let far = std.f32.max(ahead * e.cos_pitch + dz * e.sin_pitch, 1.0)
+    let up = dz * e.cos_pitch - ahead * e.sin_pitch
+    let size = e.focus / far
+    (e.half_width + right * size, e.half_height - up * size, size)
+}
+
+pub fn draw_wall(wall: Wall, shot: Shot, eye: Eye, width: u64, height: u64) -> Picture needs { std.tasks.Tasks } {
+    let picture = Picture.new(width, height)
+    // Which size of the texture has texels about as big as a pixel.
+    let level = std.f32.clamp(std.f32.log2(eye.distance / eye.focus) + 0.15, 0.0, (MIPS - 1).to_f32())
+    let finer = std.num.min(level.to_u64(), MIPS - 2)
+    let blend = level - finer.to_f32()
+    std.tasks.par_for_chunks_mut(mut picture.light, width * 3 * TILE) { band, mut out =>
+        let top = band * TILE
+        let rows = out.len() / (width * 3)
+        let near: Vec<Light> = []
+        for column in 0..(width + TILE - 1) / TILE {
+            let first = column * TILE
+            let last = std.num.min(first + TILE, width)
+            near.clear()
+            let (ax, az) = eye.look(first.to_f32() + TILE.to_f32() * 0.5, top.to_f32() + TILE.to_f32() * 0.5)
+            let wide = TILE.to_f32() * 0.75 * eye.distance / eye.focus * 1.15
+            for light in shot.lights {
+                let (dx, dz) = (light.x - ax, light.z - az)
+                let reach = light.reach + wide
+                if dx * dx + dz * dz < reach * reach && (light.r > 0.0004 || light.bulb > 0.0) { near.push(light) }
+            }
+            for y in 0..rows {
+                for x in first..last {
+                    let (wx, wz) = eye.look(x.to_f32() + 0.5, (top + y).to_f32() + 0.5)
+                    let (r, g, b) = shade(wall, shot, near, wx, wz, finer, blend)
+                    let at = (y * width + x) * 3
+                    out[at] = r
+                    out[at + 1] = g
+                    out[at + 2] = b
+                }
+            }
+        }
+    }
+    picture
+}
+
+@inline
+priv fn shade(wall: Wall, shot: Shot, lights: [Light], x: f32, z: f32, finer: u64, blend: f32) -> (f32, f32, f32) {
+    let (tx, ty) = (x + WALL_WIDTH.to_f32() * 0.5, WALL_HEIGHT.to_f32() * 0.5 - z)
+    if tx < 0.0 || ty < 0.0 || tx >= WALL_WIDTH.to_f32() || ty >= WALL_HEIGHT.to_f32() { return (0.0, 0.0, 0.0) }
+    let scale = 1.0 / (1u64 << finer).to_f32()
+    let a = wall.mips[finer].sample(tx * scale, ty * scale)
+    let s = a
+    if blend > 0.01 {
+        let c = wall.mips[finer + 1].sample(tx * scale * 0.5, ty * scale * 0.5)
+        s = Texel {
+            nx: mix(a.nx, c.nx, blend),
+            nz: mix(a.nz, c.nz, blend),
+            cx: mix(a.cx, c.cx, blend),
+            cz: mix(a.cz, c.cz, blend),
+            depth: mix(a.depth, c.depth, blend),
+            albedo: mix(a.albedo, c.albedo, blend),
+            stuff: mix(a.stuff, c.stuff, blend),
+            words: a.words,
+        }
+    }
+
+    // The words here, as far as they've burnt in.
+    let (nx, nz) = (s.nx, s.nz)
+    let albedo = s.albedo
+    let (er, eg, eb): (f32, f32, f32) = (0.0, 0.0, 0.0)
+    let open: f32 = 1.0
+    let wet: f32 = 0.0
+    if s.words != 0 && s.depth > 0.0 {
+        let heat = shot.heats[s.words.to_u64()]
+        if heat.is_there {
+            let seen: f32 = 1.0
+            let edge: f32 = 0.0
+            let along = (x - heat.left) / heat.width
+            match heat.kind {
+                .Groove => {
+                    // Blood runs along the groove, round at its front.
+                    let front = 14.0 + heat.edge * (heat.width - 28.0)
+                    let middle = heat.bottom + heat.height * 0.5
+                    let bulge = (z - middle) * (z - middle) / (heat.height * 1.1)
+                    let ripple = 3.0 * std.f32.sin((x - z) * 0.05 + shot.frame.to_f32() * 0.35)
+                    let full = if heat.edge > 0.0 { step(-3.0, 3.0, front - bulge + ripple - (x - heat.left)) } else { 0.0 }
+                    wet = full
+                }
+                .Logo => {
+                    // It fills from below.
+                    let level = heat.edge * 1.2 - 0.1
+                    let up = (z - heat.bottom) / heat.height + 0.012 * std.f32.sin(x * 0.02 + shot.frame.to_f32() * 0.12)
+                    let full = if heat.is_whole { 1.0 } else { step(-0.02, 0.02, level - up) }
+                    wet = full
+                    seen = std.f32.max(full, 0.75)
+                }
+                _ => if !heat.is_whole {
+                    let front = heat.edge * 1.10 - 0.02
+                    seen = 1.0 - step(front - 0.02, front, along)
+                    let off = (along - front + 0.02) * heat.width / 34.0
+                    edge = std.f32.exp(-off * off) * 2.6
+                }
+            }
+            // A cut goes through to clean stone, which is smoother and paler than the face.
+            let clean = step(0.02, 0.22, s.depth) * seen
+            nx = nx * (1.0 - 0.72 * clean) + s.cx * seen
+            nz = nz * (1.0 - 0.72 * clean) + s.cz * seen
+            albedo = mix(albedo, 0.72, clean * 0.85)
+            open = 1.0 - 0.30 * s.depth * seen
+            let core = step(0.04, 0.55, s.depth) * seen
+            wet *= step(0.01, 0.10, s.depth)
+            let flow = if wet > 0.0 { wet } else { if heat.kind is .Groove | .Logo { 0.0 } else { core } }
+            let grain = 0.72 + 0.56 * smooth_noise(x / 9.0, z / 9.0 - shot.frame.to_f32() * 0.004, 101)
+            if wet > 0.0 {
+                // Blood stands a little proud of the stone: it slopes up from its edges, and its skin moves.
+                let slow = shot.frame.to_f32() * 0.012
+                let (rx, rz) = (smooth_noise(x / 46.0 + slow, z / 46.0, 111) - 0.5, smooth_noise(x / 46.0, z / 46.0 - slow, 112) - 0.5)
+                nx = mix(nx, 0.72 * rx - s.cx * 0.75, wet)
+                nz = mix(nz, 0.72 * rz - s.cz * 0.75, wet)
+                grain = 0.34 + 0.22 * (1.0 - s.depth)
+            }
+            er = heat.r * flow * grain + edge * core * 1.0
+            eg = heat.g * flow * grain + edge * core * 0.42
+            eb = heat.b * flow * grain + edge * core * 0.10
+        }
+    }
+
+    let ny = std.f32.max(1.0 - nx * nx - nz * nz, 0.03).sqrt()
+    let iron = step(0.42, 0.52, s.stuff)
+    let glass = step(0.80, 0.94, s.stuff)
+    let shine = mix(mix(0.05 + 0.55 * s.stuff, 0.9, iron), 2.6, wet)
+    // Stone is a little brown, and iron isn't.
+    let (sr, sg, sb) = (albedo * mix(1.0, 0.95, iron), albedo * mix(0.90, 0.93, iron), albedo * mix(0.80, 0.92, iron))
+    let (r, g, b): (f32, f32, f32) = (shot.ambient * 0.55 * open, shot.ambient * 0.62 * open, shot.ambient * 0.80 * open)
+    let (gr, gg, gb): (f32, f32, f32) = (0.0, 0.0, 0.0)
+    let (hr, hg, hb): (f32, f32, f32) = (0.0, 0.0, 0.0)
+    for l in lights {
+        let (dx, dz) = (l.x - x, l.z - z)
+        let flat = dx * dx + dz * dz
+        let far = 1.0 - flat / (l.reach * l.reach)
+        if far <= 0.0 { continue }
+        let d2 = flat + l.depth * l.depth
+        let inverse = 1.0 / d2.sqrt()
+        let facing = (nx * dx + nz * dz + ny * l.depth) * inverse
+        let fade = far * far * 62_000.0 / (d2 + 9_000.0)
+        if facing > 0.0 {
+            let amount = facing * fade * open
+            r += l.r * amount
+            g += l.g * amount
+            b += l.b * amount
+            // The half vector between the light and the eye, which is straight ahead.
+            let hy = l.depth * inverse + 1.0
+            let hx = dx * inverse
+            let hzz = dz * inverse
+            let h = (nx * hx + nz * hzz + ny * hy) / (hx * hx + hzz * hzz + hy * hy).sqrt()
+            if h > 0.0 {
+                let h4 = h * h * h * h
+                let h16 = h4 * h4 * h4 * h4
+                let glint = h16 * h16 * h4 * fade * shine
+                gr += l.r * glint
+                gg += l.g * glint
+                gb += l.b * glint
+            }
+        }
+        // Dust in the air around the lamp.
+        let haze = 0.010 * far * far * far * 30_000.0 / (flat + 14_000.0)
+        hr += l.r * haze
+        hg += l.g * haze
+        hb += l.b * haze
+        if l.bulb > 0.0 && glass > 0.0 && flat < l.bulb * l.bulb * 1.2 {
+            let hot = 1.0 - 0.55 * flat / (l.bulb * l.bulb)
+            let wire = std.f32.exp(-flat / (l.bulb * l.bulb * 0.10))
+            er += glass * l.glow * (5.0 * hot + 16.0 * wire)
+            eg += glass * l.glow * (2.7 * hot + 12.0 * wire)
+            eb += glass * l.glow * (0.9 * hot + 6.0 * wire)
+        }
+    }
+    let wash = 1.0 - 0.86 * wet
+    (
+        r * sr * wash + gr * 0.55 + er + hr,
+        g * sg * wash + gg * 0.55 + eg + hg,
+        b * sb * wash + gb * 0.55 + eb + hb,
+    )
+}
+
+/// What every frame is drawn with.
+pub struct Studio {
+    pub take: Take
+    pub wall: Wall
+    pub fonts: Fonts
+    pub pixels: Pixels
+    pub backdrop: Backdrop
+}
+
+/// A frame of the film, as bytes.
+pub fn Studio.draw(studio: Studio, frame: u64, width: u64, height: u64) -> Vec<u8> needs { std.tasks.Tasks } {
+    draw(studio, studio.wall, studio.take, frame, width, height)
+}
+
+priv fn draw(studio: Studio, wall: Wall, take: Take, frame: u64, width: u64, height: u64) -> Vec<u8> needs { std.tasks.Tasks } {
+    let shot = take.shot(wall, frame)
+    let eye = shot.camera.eye(width, height)
+    let picture = draw_wall(wall, shot, eye, width, height)
+    let old = shot.before.eye(width, height)
+    // What the middle of the picture shows was somewhere else a frame ago. The shutter is open for half of that.
+    let (mx, mz) = eye.look(eye.half_width, eye.half_height)
+    let (ox, oy, _) = old.project(mx, 0.0, mz)
+    let motion = Motion {
+        x: (eye.half_width - ox) * 0.5,
+        y: (eye.half_height - oy) * 0.5,
+        grow: (old.distance / eye.distance - 1.0) * 0.5,
+    }
+    if motion.x.abs() + motion.y.abs() > 0.6 || motion.grow.abs() * eye.half_width > 0.6 { picture = picture.smeared(motion) }
+    draw_dust(mut picture, shot, eye)
+    draw_sparks(mut picture, take, wall, shot.frame, eye)
+    draw_letters(mut picture, take, studio.fonts, shot.frame, eye)
+    picture.bloom(0.075)
+    let screen = Screen { width: width, height: height, bytes: picture.develop(1.0, frame) }
+    draw_labels(mut screen, take, wall, studio.pixels, shot.frame, eye, take.labels(shot.frame))
+    draw_console(mut screen, take, studio.pixels, studio.backdrop, shot.frame)
+    screen.bytes
+}

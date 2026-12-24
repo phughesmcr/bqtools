@@ -1,0 +1,146 @@
+/// Pictures of light: three numbers for each pixel, with no upper limit.
+namespace film
+
+pub struct Picture {
+    pub width: u64
+    pub height: u64
+    /// Red, green and blue of each pixel, row by row from the top.
+    pub light: Vec<f32>
+}
+
+pub fn Picture.new(width: u64, height: u64) -> Picture {
+    Picture { width: width, height: height, light: Vec.from_fn(width * height * 3) { _ => 0.0 } }
+}
+
+/// Half the size, with each pixel from the four that it covers and some around them.
+priv fn halved(from: Picture) -> Picture needs { std.tasks.Tasks } {
+    let (w, h) = ((from.width + 1) / 2, (from.height + 1) / 2)
+    let to = Picture.new(w, h)
+    std.tasks.par_for_chunks_mut(mut to.light, w * 3) { y, mut out =>
+        for x in 0..w {
+            for c in 0..3 {
+                let sum: f32 = 0.0
+                for j in 0..4 {
+                    let row = std.num.min(std.num.max(y * 2 + j, 1) - 1, from.height - 1)
+                    for i in 0..4 {
+                        let column = std.num.min(std.num.max(x * 2 + i, 1) - 1, from.width - 1)
+                        let weight = KERNEL[i] * KERNEL[j]
+                        sum += from.light[(row * from.width + column) * 3 + c] * weight
+                    }
+                }
+                out[x * 3 + c] = sum
+            }
+        }
+    }
+    to
+}
+
+priv const KERNEL: [f32; 4] = [0.125, 0.375, 0.375, 0.125]
+
+/// Adds a small picture to a bigger one, stretched and smooth.
+priv fn Picture.add_stretched(mut to: Picture, from: Picture, amount: f32) needs { std.tasks.Tasks } {
+    let (w, sx, sy) = (to.width, from.width.to_f32() / to.width.to_f32(), from.height.to_f32() / to.height.to_f32())
+    std.tasks.par_for_chunks_mut(mut to.light, w * 3) { y, mut out =>
+        let fy = std.f32.clamp((y.to_f32() + 0.5) * sy - 0.5, 0.0, (from.height - 1).to_f32())
+        let y0 = fy.to_u64()
+        let y1 = std.num.min(y0 + 1, from.height - 1)
+        let ty = fy - y0.to_f32()
+        for x in 0..w {
+            let fx = std.f32.clamp((x.to_f32() + 0.5) * sx - 0.5, 0.0, (from.width - 1).to_f32())
+            let x0 = fx.to_u64()
+            let x1 = std.num.min(x0 + 1, from.width - 1)
+            let tx = fx - x0.to_f32()
+            for c in 0..3 {
+                let top = mix(from.light[(y0 * from.width + x0) * 3 + c], from.light[(y0 * from.width + x1) * 3 + c], tx)
+                let bottom = mix(from.light[(y1 * from.width + x0) * 3 + c], from.light[(y1 * from.width + x1) * 3 + c], tx)
+                out[x * 3 + c] += mix(top, bottom, ty) * amount
+            }
+        }
+    }
+}
+
+/// Light spills from bright places over what's around them, as in a lens.
+pub fn Picture.bloom(mut p: Picture, amount: f32) needs { std.tasks.Tasks } {
+    let levels: Vec<Picture> = [halved(p)]
+    while levels.len() < 7 {
+        let next = halved(levels[levels.len() - 1])
+        levels.push(move next)
+    }
+    let sum = levels.pop() ?? Picture.new(1, 1)
+    while (try levels.pop()).ok() is .Some(level) {
+        level.add_stretched(sum, 0.92)
+        sum = level
+    }
+    p.add_stretched(sum, amount)
+}
+
+/// How the camera moved during a frame, for a pixel at `dx, dy` from the middle: the first two everywhere, and the
+/// last by the distance to the middle.
+@derive(Copy)
+pub struct Motion {
+    pub x: f32
+    pub y: f32
+    pub grow: f32
+}
+
+/// Smears everything along the way it moved.
+pub fn Picture.smeared(p: Picture, motion: Motion) -> Picture needs { std.tasks.Tasks } {
+    let to = Picture.new(p.width, p.height)
+    let (w, h) = (p.width.to_f32(), p.height.to_f32())
+    std.tasks.par_for_chunks_mut(mut to.light, p.width * 3) { y, mut out =>
+        for x in 0..p.width {
+            let (px, py) = (x.to_f32(), y.to_f32())
+            let mx = motion.x + (px - w * 0.5) * motion.grow
+            let my = motion.y + (py - h * 0.5) * motion.grow
+            let taps = std.num.clamp(((mx * mx + my * my).sqrt() * 0.7).to_u64() + 1, 1, 40)
+            let jitter = random_at(x.to_i32(), y.to_i32(), 5) - 0.5
+            let (r, g, b): (f32, f32, f32) = (0.0, 0.0, 0.0)
+            for i in 0..taps {
+                let t = (i.to_f32() + 0.5 + jitter) / taps.to_f32() - 0.5
+                let sx = std.f32.clamp(px + mx * t + 0.5, 0.0, w - 1.0).to_u64()
+                let sy = std.f32.clamp(py + my * t + 0.5, 0.0, h - 1.0).to_u64()
+                let at = (sy * p.width + sx) * 3
+                r += p.light[at]
+                g += p.light[at + 1]
+                b += p.light[at + 2]
+            }
+            let part = 1.0 / taps.to_f32()
+            out[x * 3] = r * part
+            out[x * 3 + 1] = g * part
+            out[x * 3 + 2] = b * part
+        }
+    }
+    to
+}
+
+/// Film's response: dark tones as they are, and bright ones ever closer to white.
+@inline
+priv fn respond(x: f32) -> f32 {
+    let y = (x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14)
+    std.f32.clamp(y, 0.0, 1.0)
+}
+
+/// Pixels for a screen: a byte each for red, green and blue.
+pub fn Picture.develop(p: Picture, exposure: f32, frame: u64) -> Vec<u8> needs { std.tasks.Tasks } {
+    let bytes: Vec<u8> = Vec.from_fn(p.width * p.height * 3) { _ => 0 }
+    let (w, h) = (p.width.to_f32(), p.height.to_f32())
+    std.tasks.par_for_chunks_mut(mut bytes, p.width * 3) { y, mut out =>
+        let dy = (y.to_f32() - h * 0.5) / h
+        for x in 0..p.width {
+            let dx = (x.to_f32() - w * 0.5) / h
+            let corner = 1.0 - 0.42 * step(0.35, 1.15, (dx * dx + dy * dy).sqrt())
+            let at = (y * p.width + x) * 3
+            // Very bright colours lose some of their colour, as they would on film.
+            let (r, g, b) = (p.light[at] * exposure * corner, p.light[at + 1] * exposure * corner, p.light[at + 2] * exposure * corner)
+            let most = std.f32.max(r, std.f32.max(g, b))
+            let wash = 0.05 * most / (most + 3.0) * most
+            let dither = random_at(x.to_i32() + frame.to_i32() * 131, y.to_i32(), 9) + random_at(x.to_i32(), y.to_i32() + frame.to_i32() * 57, 10) - 1.0
+            let tones: [f32; 3] = [r + wash, g + wash, b + wash]
+            for c in 0..3 {
+                let tone = std.f32.pow(respond(tones[c] * 0.6), 1.0 / 2.2)
+                out[x * 3 + c] = std.f32.clamp(tone * 255.0 + 0.5 + dither * 0.75, 0.0, 255.0).to_u8()
+            }
+        }
+    }
+    bytes
+}
