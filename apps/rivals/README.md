@@ -10,7 +10,7 @@ blood build rivals.main
 |---|---|
 | `rivals vm QCVM` | Times bqcvm and gmqcc's VM on five small programs |
 | `rivals fuzz GMQCC QCVM` | Writes random programs, compiles each with bqcc and with gmqcc, and runs both results on both VMs. All four have to print the same |
-| `rivals compilers --bqcc PATH [--qcc PATH] [--gmqcc PATH] PROGS_SRC` | Times compilers on a game. `qcc`, id's compiler, has to write the same file as bqcc |
+| `rivals compilers --bqcc PATH [--qcc PATH] [--gmqcc PATH] [--fteqcc PATH] PROGS_SRC` | Times compilers on a game. `qcc`, id's compiler, has to write the same file as bqcc |
 
 `--runs N` says how often to time each, `--count N` how many programs to try and `--seed N` which to start from. When a program goes wrong, `fuzz` saves it as `seed-N.qc` in the current folder, says which line differs and stops with status 1.
 
@@ -24,6 +24,14 @@ make CXXFLAGS="-O3 -std=c++14 -ffp-contract=off" gmqcc qcvm
 
 `-ffp-contract=off` matters on Apple silicon. Without it Clang joins a multiplication and an addition into one step that rounds once, and gmqcc then works out some constants differently from any VM. On a Mac, add `LDFLAGS=`, as its linker doesn't know the options in gmqcc's makefile.
 
+[fteqcc](https://github.com/fte-team/fteqw) needs zlib. From `engine/qclib` in its source:
+
+```bash
+make qcc CC=cc CFLAGS="-Wall -O3"
+```
+
+That writes `fteqcc.bin`. Without `CFLAGS` its makefile compiles with no optimization, and the compiler takes half as long again.
+
 Id's `qcc` is in the source that id released with its QuakeC. It reads the `progs.src` in the current folder, so `rivals` gives each compiler its own copy of the game. The game's folder is only read.
 
 ## How it measures
@@ -32,7 +40,7 @@ Id's `qcc` is in the source that id released with its QuakeC. It reads the `prog
 - Each time is the fastest of 25 runs. The rivals take turns, so a busy moment slows them all.
 - It also times a program that does nothing, and subtracts that. What's left is the work, without the start.
 - bqcvm runs in a process of its own like the others, but it's `rivals` again, with bqcvm's code in it. The `bqcvm` program may be a little faster or slower.
-- gmqcc runs with its default options, which leave most of its optimizations off.
+- gmqcc and fteqcc run with `-std=qcc`, for the language that a game for `qcc` is written in, and otherwise as they are. gmqcc then leaves most of its optimizations off. fteqcc has the ones on that it calls safe for debuggers. `-O0` would turn those off, but it's several times slower then, as temporary values no longer share space.
 
 Before it times a program on two VMs, it checks that both give the same answer.
 

@@ -40,15 +40,16 @@ It keeps `qcc`'s quirks too. For one, a function keeps its parameters safe from 
 
 ## Speed
 
-Compiling version 1.06 of Quake's QuakeC, with each compiler's own work timed and nothing else:
+Compiling version 1.06 of Quake's QuakeC, in processor time, without what each compiler takes to start:
 
 | | |
 |---|---|
-| bqcc | 7.0 ms |
-| [gmqcc](https://github.com/graphitemaster/gmqcc) | 21.0 ms |
-| `qcc` | 54.4 ms |
+| bqcc | 7.3 ms |
+| [fteqcc](https://github.com/fte-team/fteqw) | 22.2 ms |
+| [gmqcc](https://github.com/graphitemaster/gmqcc) | 24.9 ms |
+| `qcc` | 59.8 ms |
 
-These are from an Apple M4 Pro, with the other two built with `-O3`. They don't do the same work: gmqcc optimizes a little, and its program is smaller. [`rivals compilers`](../rivals/README.md) measures them again.
+These are from an Apple M4 Pro, with the other three built with `-O3`. They don't do the same work: fteqcc and gmqcc optimize a little, and their programs are smaller. [`rivals compilers`](../rivals/README.md) measures them again.
 
 ## What it doesn't take yet
 
