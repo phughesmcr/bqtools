@@ -1,0 +1,284 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Follows pr_comp.c in id's qcc. Copyright id Software and others: see COPYRIGHT.
+
+/// Checks names and types as id's compiler does, which is loosely in places: assignment and comparison
+/// care whether two values are functions, or fields, but not of what; a condition and a `return` can
+/// be anything; a call with no arguments isn't counted; and a local with a global's name and type is
+/// that global.
+namespace quakec
+
+priv struct Global {
+    ty: Type
+    is_initialized: bool = false
+    /// Where it was declared first.
+    file: str
+    place: Place
+}
+
+priv struct Checker {
+    globals: Map<str, Global>
+    /// The parameters and locals of the function being checked. None has a global's name.
+    locals: Map<str, Type>
+    in_function: bool = false
+    /// The file being checked, and where its nodes are.
+    file: str
+    places: Vec<Place>
+    problems: Vec<Diagnostic>
+}
+
+/// Everything wrong with a program whose files are given in the order they're compiled, which for
+/// Quake is the order of `progs.src`. A name has to be declared before it's used.
+pub fn check(files: [File]) -> Vec<Diagnostic> {
+    let c = Checker { globals: Map.new(), locals: Map.new(), file: "", places: [], problems: [] }
+    for file in files {
+        c.file = file.name.clone()
+        c.places = file.places.clone()
+        for definition in file.definitions {
+            if definition is .Declare(declaration) { c.declaration(declaration) }
+        }
+    }
+    c.undefined_functions()
+    std.mem.take(mut c.problems)
+}
+
+priv fn Checker.problem(c: Checker, id: u64, move problem: Problem) -> Diagnostic { Diagnostic { file: c.file.clone(), place: c.places[id], problem } }
+
+/// Keeps what's wrong, and lets checking go on.
+priv fn Checker.report(mut c: Checker, id: u64, move problem: Problem) {
+    let diagnostic = c.problem(id, move problem)
+    c.problems.push(move diagnostic)
+}
+
+/// Types are the same whatever their parameters are called.
+priv fn same(a: Type, b: Type) -> bool {
+    match a {
+        .Field(x) => if b is .Field(y) { same(x, y) } else { false }
+        .Function(result, params) => {
+            let .Function(other_result, other) = b else { return false }
+            if !same(result, other_result) || params.varargs != other.varargs || params.list.len() != other.list.len() { return false }
+            for i in 0..params.list.len() {
+                if !same(params.list[i].ty, other.list[i].ty) { return false }
+            }
+            true
+        }
+        _ => a == b
+    }
+}
+
+/// Whether two types differ only as two fields, or two functions, can.
+priv fn same_kind(a: Type, b: Type) -> bool {
+    match a {
+        .Field(_) => b is .Field(_)
+        .Function(_, _) => b is .Function(_, _)
+        _ => a == b
+    }
+}
+
+/// The names that a vector's parts go by, and their type: `origin_x` is a `float`, or a `.float` if
+/// `origin` is a field.
+priv fn parts(name: str, ty: Type) -> Vec<(str, Type)> {
+    let part: Type = match ty {
+        .Vector => .Float
+        .Field(of) if of is .Vector => .Field(.Float)
+        _ => return []
+    }
+    [("${name}_x", part.clone()), ("${name}_y", part.clone()), ("${name}_z", part.clone())]
+}
+
+priv fn Checker.lookup(c: Checker, name: str) -> Option<Type> {
+    if c.locals.lookup_str(name) is .Some(ty) { return .Some(ty) }
+    if c.globals.get_view_str(name) is .Some(global) { return .Some(global.ty.clone()) }
+    .None
+}
+
+/// Adds a name where there is none, or finds that it's already there with this type.
+priv fn Checker.declare(mut c: Checker, id: u64, name: str, ty: Type) {
+    if c.lookup(name) is .Some(was) {
+        if !same(was, ty) { c.report(id, .Redeclared { name: name.clone(), was }) }
+        return
+    }
+    c.add(id, name, ty)
+    for part in parts(name, ty) {
+        if c.lookup(part.0) is .None { c.add(id, part.0, part.1) }
+    }
+}
+
+priv fn Checker.add(mut c: Checker, id: u64, name: str, ty: Type) {
+    if c.in_function {
+        c.locals.insert(name.clone(), ty.clone())
+    } else {
+        let global = Global { ty: ty.clone(), file: c.file.clone(), place: c.places[id] }
+        c.globals.insert(name.clone(), move global)
+    }
+}
+
+/// A function has to be given a body by the end of the last file.
+priv fn Checker.undefined_functions(mut c: Checker) {
+    let undefined: Vec<Diagnostic> = []
+    c.globals.for_each { name, global =>
+        if global.ty is .Function(_, _) && !global.is_initialized {
+            undefined.push(Diagnostic { file: global.file.clone(), place: global.place, problem: .Undefined { name: name.clone() } })
+        }
+    }
+    c.problems.append_move(move undefined)
+}
+
+priv fn Checker.declaration(mut c: Checker, d: Declaration) {
+    for declarator in d.declarators {
+        if c.in_function && (d.ty is .Field(_) | .Function(_, _)) {
+            c.report(declarator.id, .LocalOfType { got: d.ty.clone() })
+            continue
+        }
+        c.declare(declarator.id, declarator.name, d.ty)
+        if declarator.value is .Some(value) { c.value(declarator.id, declarator.name, d.ty, value) }
+    }
+}
+
+priv fn Checker.value(mut c: Checker, id: u64, name: str, ty: Type, value: Value) {
+    if c.globals.get_view_str(name) is .Some(global) && global.is_initialized {
+        c.report(id, .InitializedTwice { name: name.clone() })
+        return
+    }
+    match value {
+        .Constant(constant) => {
+            let got = constant.literal.type_of()
+            if !same(got, ty) { c.report(constant.id, .Mismatch { what: "the value of `$name`", want: ty.clone(), got }) }
+        }
+        .Builtin(_) => {}
+        .Body(body) => c.body(id, ty, body)
+    }
+    let _ = c.globals.modify(name) { mut global => global.is_initialized = true }
+}
+
+priv fn Checker.body(mut c: Checker, id: u64, ty: Type, body: Body) {
+    let .Function(_, params) = ty else { return }
+    c.in_function = true
+    for param in params.list {
+        if c.globals.contains_str(param.name) { c.report(id, .HidesGlobal { name: param.name.clone() }) }
+        c.locals.insert(param.name.clone(), param.ty.clone())
+        for part in parts(param.name, param.ty) {
+            c.locals.insert(part.0.clone(), part.1.clone())
+        }
+    }
+    if body.state is .Some(state) { c.state(state) }
+    for statement in body.statements {
+        c.statement(statement)
+    }
+    c.in_function = false
+    c.locals.clear()
+}
+
+priv fn Checker.state(mut c: Checker, state: State) {
+    if !(state.frame.literal is .Number(_) | .Frame(_)) {
+        c.report(state.frame.id, .Expected { what: "a number", found: "another constant" })
+    }
+    // The next function may be declared here for the first time.
+    let think: Type = .Function(.Void, Params { list: [] })
+    let in_function = c.in_function
+    c.in_function = false
+    c.declare(state.id, state.next, think)
+    c.in_function = in_function
+}
+
+priv fn Checker.statement(mut c: Checker, s: Statement) {
+    match s {
+        .Block(statements) => {
+            for statement in statements {
+                c.statement(statement)
+            }
+        }
+        .Local(declaration) => c.declaration(declaration)
+        .Return(value) => {
+            if value is .Some(v) { c.value_of(v) }
+        }
+        .While(condition, body) => {
+            c.value_of(condition)
+            c.statement(body)
+        }
+        .DoWhile(body, condition) => {
+            c.statement(body)
+            c.value_of(condition)
+        }
+        .If(condition, then, otherwise) => {
+            c.value_of(condition)
+            c.statement(then)
+            if otherwise is .Some(other) { c.statement(other) }
+        }
+        .Evaluate(value) => c.value_of(value)
+    }
+}
+
+/// Checks an expression that any type will do for.
+priv fn Checker.value_of(mut c: Checker, e: Expr) {
+    let _ = c.expr(e) catch {
+        d => {
+            c.problems.push(move d)
+            return
+        }
+    }
+}
+
+/// The type of an expression.
+priv fn Checker.expr(mut c: Checker, e: Expr) -> Type fails { Diagnostic } {
+    match e.kind {
+        .Literal(literal) => literal.type_of()
+        .Name(name) => {
+            let .Some(ty) = c.lookup(name) else { fail c.problem(e.id, .Unknown { what: "name", name: name.clone() }) }
+            ty
+        }
+        .Member(object, field) => {
+            let left = c.expr(object)?
+            let right = c.expr(field)?
+            if left is .Entity && right is .Field(of) { return of.clone() }
+            fail c.problem(e.id, .Operands { op: ".", left, right })
+        }
+        .Call(callee, arguments) => c.call(e.id, callee, arguments)?
+        .Not(operand) => {
+            let got = c.expr(operand)?
+            if got is .Void | .Field(_) { fail c.problem(e.id, .Operand { op: "!", got }) }
+            .Float
+        }
+        .Binary(op, left, right) => {
+            let a = c.expr(left)?
+            let b = c.expr(right)?
+            let .Some(result) = binary_result(op, a, b) else { fail c.problem(e.id, .Operands { op: op.symbol(), left: a, right: b }) }
+            result
+        }
+        .Assign(target, value) => {
+            let left = c.expr(target)?
+            let right = c.expr(value)?
+            if !(target.kind is .Name(_) | .Member(_, _)) { fail c.problem(target.id, .Unassignable) }
+            if left is .Void || !same_kind(left, right) { fail c.problem(e.id, .Operands { op: "=", left, right }) }
+            right
+        }
+    }
+}
+
+priv fn Checker.call(mut c: Checker, id: u64, callee: Expr, arguments: [Expr]) -> Type fails { Diagnostic } {
+    let got = c.expr(callee)?
+    let .Function(result, params) = got else { fail c.problem(id, .NotCallable { got }) }
+    if arguments.len() > MAX_ARGUMENTS { fail c.problem(id, .TooManyArguments { got: arguments.len() }) }
+    // id's compiler doesn't count the arguments of a call with none, and Quake's code has such calls.
+    if !params.varargs && !arguments.is_empty() && arguments.len() != params.list.len() { fail c.problem(id, .Arity { want: params.list.len(), got: arguments.len() }) }
+    for i in 0..arguments.len() {
+        let got = c.expr(arguments[i])?
+        if !params.varargs && !same(got, params.list[i].ty) {
+            fail c.problem(arguments[i].id, .Mismatch { what: "argument ${i + 1}", want: params.list[i].ty.clone(), got })
+        }
+    }
+    result.clone()
+}
+
+/// The type that an operator gives for values of two types, if it takes them.
+priv fn binary_result(op: Op, a: Type, b: Type) -> Option<Type> {
+    let floats = a is .Float && b is .Float
+    let vectors = a is .Vector && b is .Vector
+    match op {
+        .Mul if (a is .Float && b is .Vector) || (a is .Vector && b is .Float) => .Some(.Vector)
+        .Mul if floats || vectors => .Some(.Float)
+        .Add | .Sub if vectors => .Some(.Vector)
+        .Add | .Sub | .Div | .BitAnd | .BitOr | .Le | .Ge | .Lt | .Gt | .And | .Or if floats => .Some(.Float)
+        .Eq | .Ne if same_kind(a, b) && !(a is .Void | .Field(_)) => .Some(.Float)
+        _ => .None
+    }
+}

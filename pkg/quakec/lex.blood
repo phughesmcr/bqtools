@@ -1,0 +1,231 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Follows pr_lex.c in id's qcc. Copyright id Software and others: see COPYRIGHT.
+
+/// Splits QuakeC into tokens.
+namespace quakec
+
+/// What a token is.
+pub enum Lexeme {
+    /// A name or a keyword: QuakeC reserves no words.
+    Name(str)
+    /// A number. A minus sign before it is a token of its own.
+    Number(f32)
+    /// A quoted vector, such as `'1 0 -1'`.
+    Vector([f32; 3])
+    /// A quoted string, with its escapes replaced.
+    Text(Vec<u8>)
+    /// `$name`, the number of an animation frame.
+    Grab(str)
+    /// A `$frame` line, which names frames.
+    Frames(Vec<str>)
+    Punct(str)
+    End
+}
+
+pub struct Token {
+    pub lexeme: Lexeme
+    pub place: Place
+    /// Whether nothing separates it from the token before.
+    pub touches: bool
+}
+
+/// Longer ones come before those that they start with.
+priv const PUNCTUATION: [str; 27] = ["&&", "||", "<=", ">=", "==", "!=", ";", ",", "!", "*", "/", "(", ")", "-", "+", "=", "[", "]", "{", "}", "...", ".", "<", ">", "#", "&", "|"]
+
+/// The `$` lines that only tools for models read.
+priv const MODEL_LINES: [str; 6] = ["cd", "origin", "base", "flags", "scale", "skin"]
+
+priv struct Lexer {
+    file: str
+    source: Vec<u8>
+    at: u64 = 0
+    line: u64 = 1
+    line_start: u64 = 0
+}
+
+/// The tokens of one file. The last is `End`.
+pub fn lex(file: str, source: [u8]) -> Vec<Token> fails { Diagnostic } {
+    let is_marked = source.len() >= MARK.len() && source[0..MARK.len()] == std.bytes.of_str(MARK)
+    let start = if is_marked { MARK.len() } else { 0 }
+    let l = Lexer { file: file.clone(), source: source.to_vec(), at: start, line_start: start }
+    let tokens: Vec<Token> = []
+    loop {
+        let before = l.at
+        l.skip_space()
+        let touches = l.at == before && !tokens.is_empty()
+        let place = l.place()
+        let .Some(lexeme) = l.lexeme()? else { continue }
+        let is_end = lexeme is .End
+        tokens.push(Token { lexeme, place, touches })
+        if is_end { break }
+    }
+    tokens
+}
+
+priv fn Lexer.place(l: Lexer) -> Place { Place { line: l.line, column: l.at - l.line_start + 1 } }
+
+priv fn Lexer.problem(l: Lexer, why: str) -> Diagnostic { Diagnostic { file: l.file.clone(), place: l.place(), problem: .BadToken { why: why.clone() } } }
+
+priv fn Lexer.is_at_end(l: Lexer) -> bool { l.at >= l.source.len() }
+
+/// The byte at `at + ahead`, or a zero past the end. A file can hold zeros too: `is_at_end` says
+/// which it is.
+priv fn Lexer.peek(l: Lexer, ahead: u64) -> u8 { if l.at + ahead < l.source.len() { l.source[l.at + ahead] } else { 0 } }
+
+priv fn Lexer.advance(mut l: Lexer) {
+    if l.peek(0) == '\n' {
+        l.line += 1
+        l.line_start = l.at + 1
+    }
+    l.at += 1
+}
+
+/// Skips white space and comments.
+priv fn Lexer.skip_space(mut l: Lexer) {
+    loop {
+        while l.peek(0) != 0 && l.peek(0) <= ' ' {
+            l.advance()
+        }
+        if l.peek(0) == '/' && l.peek(1) == '/' {
+            l.skip_line()
+        } else if l.peek(0) == '/' && l.peek(1) == '*' {
+            l.advance()
+            l.advance()
+            while !l.is_at_end() && !(l.peek(0) == '*' && l.peek(1) == '/') {
+                l.advance()
+            }
+            if !l.is_at_end() {
+                l.advance()
+                l.advance()
+            }
+        } else {
+            return
+        }
+    }
+}
+
+/// Moves to the end of the line.
+priv fn Lexer.skip_line(mut l: Lexer) {
+    while !l.is_at_end() && l.peek(0) != '\n' {
+        l.advance()
+    }
+}
+
+/// Reads one token, or nothing for a line that means nothing to a compiler.
+priv fn Lexer.lexeme(mut l: Lexer) -> Option<Lexeme> fails { Diagnostic } {
+    if l.is_at_end() { return .Some(.End) }
+    let c = l.peek(0)
+    if c == 0 { fail l.problem("a zero byte: this isn't QuakeC") }
+    if c == '"' { return .Some(.Text(l.text()?)) }
+    if c == '\'' { return .Some(.Vector(l.vector()?)) }
+    if is_digit(c) { return .Some(.Number(l.number())) }
+    if is_letter(c) { return .Some(.Name(l.name())) }
+    if c == '$' { return l.grab()? }
+    for p in PUNCTUATION {
+        if l.comes_next(p) {
+            for _ in 0..p.len() {
+                l.advance()
+            }
+            return .Some(.Punct(p.clone()))
+        }
+    }
+    fail l.problem("unknown punctuation")
+}
+
+priv fn Lexer.comes_next(l: Lexer, punct: str) -> bool {
+    for i in 0..punct.len() {
+        if l.peek(i) != punct.byte(i) { return false }
+    }
+    true
+}
+
+priv fn is_digit(c: u8) -> bool { c >= '0' && c <= '9' }
+
+priv fn is_letter(c: u8) -> bool { (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_' }
+
+priv fn Lexer.name(mut l: Lexer) -> str {
+    let from = l.at
+    while is_letter(l.peek(0)) || is_digit(l.peek(0)) {
+        l.advance()
+    }
+    std.text.from_utf8_lossy(l.source[from..l.at])
+}
+
+/// Takes one byte, whatever it is, and then digits and points.
+priv fn Lexer.number(mut l: Lexer) -> f32 {
+    let from = l.at
+    l.advance()
+    while is_digit(l.peek(0)) || l.peek(0) == '.' {
+        l.advance()
+    }
+    number_value(l.source[from..l.at])
+}
+
+priv fn Lexer.text(mut l: Lexer) -> Vec<u8> fails { Diagnostic } {
+    let text: Vec<u8> = []
+    l.advance()
+    loop {
+        let c = l.peek(0)
+        if l.is_at_end() || c == '\n' { fail l.problem("a string has to end on its line") }
+        if c == 0 { fail l.problem("a zero byte in a string, which would end it") }
+        l.advance()
+        if c == '"' { break text }
+        if c != '\\' {
+            text.push(c)
+            continue
+        }
+        let escaped = l.peek(0)
+        if escaped == 'n' {
+            text.push('\n')
+        } else if escaped == '"' {
+            text.push('"')
+        } else {
+            fail l.problem("unknown escape")
+        }
+        l.advance()
+    }
+}
+
+priv fn Lexer.vector(mut l: Lexer) -> [f32; 3] fails { Diagnostic } {
+    l.advance()
+    let v: [f32; 3] = [0.0, 0.0, 0.0]
+    for i in 0..3 {
+        if l.peek(0) == 0 { fail l.problem("a vector has to end") }
+        v[i] = l.number()
+        l.skip_space()
+    }
+    if l.peek(0) != '\'' { fail l.problem("a vector is three numbers between quotes") }
+    l.advance()
+    v
+}
+
+/// The next word on this line. Commas and semicolons end one.
+priv fn Lexer.word(mut l: Lexer) -> Option<str> {
+    while l.peek(0) != 0 && l.peek(0) != '\n' && l.peek(0) <= ' ' {
+        l.advance()
+    }
+    let from = l.at
+    while l.peek(0) > ' ' && l.peek(0) != ',' && l.peek(0) != ';' {
+        l.advance()
+    }
+    if l.at == from { return .None }
+    .Some(std.text.from_utf8_lossy(l.source[from..l.at]))
+}
+
+priv fn Lexer.grab(mut l: Lexer) -> Option<Lexeme> fails { Diagnostic } {
+    l.advance()
+    let .Some(first) = l.word() else { fail l.problem("a `$` with no name") }
+    if first == "frame" {
+        let names: Vec<str> = []
+        while l.word() is .Some(name) {
+            names.push(move name)
+        }
+        if l.peek(0) == ',' || l.peek(0) == ';' { fail l.problem("a frame's name can't have a comma or a semicolon") }
+        return .Some(.Frames(names))
+    }
+    if (MODEL_LINES.any { line => line == first }) {
+        l.skip_line()
+        return .None
+    }
+    .Some(.Grab(first))
+}

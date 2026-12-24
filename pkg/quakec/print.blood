@@ -1,0 +1,255 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Follows pr_comp.c in id's qcc. Copyright id Software and others: see COPYRIGHT.
+
+/// Writes a syntax tree as QuakeC. Parsing what it writes gives the same tree again.
+namespace quakec
+
+/// Nothing follows, for `Printer.expr`.
+priv const NOTHING: u64 = 99
+
+priv struct Printer {
+    out: std.bytes.Bytes
+    depth: u64 = 0
+}
+
+/// The file as QuakeC. A tree that no source gives, with an `else` that would change hands, is written
+/// with the braces it needs. It's bytes, since strings in Quake's code needn't be UTF-8.
+pub fn File.to_source(f: File) -> Vec<u8> {
+    let p = Printer { out: std.bytes.Bytes.new() }
+    for definition in f.definitions {
+        match definition {
+            .Frames(names) => {
+                p.text("$$frame")
+                for name in names {
+                    p.text(" $name")
+                }
+                p.text("\n")
+            }
+            .Declare(declaration) => {
+                p.declaration(declaration)
+                p.text("\n")
+            }
+        }
+    }
+    std.bytes.Bytes.into_vec(move p.out)
+}
+
+priv fn Printer.text(mut p: Printer, text: str) { p.out.push_str(text) }
+
+priv fn Printer.line(mut p: Printer) {
+    p.text("\n")
+    for _ in 0..p.depth {
+        p.text("\t")
+    }
+}
+
+priv fn Printer.declaration(mut p: Printer, d: Declaration) {
+    p.text(d.ty.name())
+    for i in 0..d.declarators.len() {
+        p.text(if i == 0 { " " } else { ", " })
+        p.declarator(d.declarators[i])
+    }
+    p.text(";")
+}
+
+priv fn Printer.declarator(mut p: Printer, d: Declarator) {
+    p.text(d.name)
+    if d.value is .Some(value) {
+        p.text(" =")
+        match value {
+            .Constant(constant) => {
+                p.text(" ")
+                p.literal(constant.literal)
+            }
+            .Builtin(number) => p.text(" #$number")
+            .Body(body) => {
+                if body.state is .Some(state) {
+                    p.text(" [")
+                    p.literal(state.frame.literal)
+                    p.text(", ${state.next}]")
+                }
+                p.line()
+                p.block(body.statements)
+            }
+        }
+    }
+}
+
+priv fn Printer.block(mut p: Printer, statements: [Statement]) {
+    p.text("{")
+    p.depth += 1
+    for statement in statements {
+        p.line()
+        p.statement(statement)
+    }
+    p.depth -= 1
+    p.line()
+    p.text("}")
+}
+
+/// The body of an `if` or a loop: a block on lines of its own, or one statement indented.
+priv fn Printer.body(mut p: Printer, body: Statement) {
+    if body is .Block(statements) {
+        p.line()
+        p.block(statements)
+        return
+    }
+    p.depth += 1
+    p.line()
+    p.statement(body)
+    p.depth -= 1
+}
+
+priv fn Printer.condition(mut p: Printer, keyword: str, condition: Expr) {
+    p.text("$keyword (")
+    p.expr(condition, LOOSEST, NOTHING)
+    p.text(")")
+}
+
+priv fn Printer.statement(mut p: Printer, s: Statement) {
+    match s {
+        .Block(statements) => p.block(statements)
+        .Local(declaration) => {
+            p.text("local ")
+            p.declaration(declaration)
+        }
+        .Return(value) => {
+            p.text("return")
+            if value is .Some(v) {
+                p.text(" ")
+                p.expr(v, LOOSEST, NOTHING)
+            }
+            p.text(";")
+        }
+        .While(condition, body) => {
+            p.condition("while", condition)
+            p.body(body)
+        }
+        .DoWhile(body, condition) => {
+            p.text("do")
+            p.body(body)
+            p.line()
+            p.condition("while", condition)
+            p.text(";")
+        }
+        .If(condition, then, otherwise) => {
+            p.condition("if", condition)
+            // An `else` goes to the nearest `if`, which mustn't be one inside this one's body.
+            if otherwise is .Some(_) && takes_else(then) {
+                p.line()
+                p.block([then.clone()])
+            } else {
+                p.body(then)
+            }
+            if otherwise is .Some(other) {
+                p.line()
+                p.text("else")
+                if other is .If(_, _, _) {
+                    p.text(" ")
+                    p.statement(other)
+                } else {
+                    p.body(other)
+                }
+            }
+        }
+        .Evaluate(value) => {
+            p.expr(value, LOOSEST, NOTHING)
+            p.text(";")
+        }
+    }
+}
+
+/// Whether an `else` written after the statement would belong to it.
+priv fn takes_else(s: Statement) -> bool {
+    match s {
+        .If(_, _, otherwise) => if otherwise is .Some(other) { takes_else(other) } else { true }
+        .While(_, body) => takes_else(body)
+        _ => false
+    }
+}
+
+/// Writes `e` where operators up to `level` belong to it, and where an operator of level `follower`
+/// comes next. It puts parentheses round whatever would be read otherwise.
+priv fn Printer.expr(mut p: Printer, e: Expr, level: u64, follower: u64) {
+    let needs_parentheses = match e.kind {
+        .Binary(op, _, _) => op.level() > level
+        .Assign(_, _) => ASSIGN_LEVEL > level
+        // `!` would take what follows into its operand.
+        .Not(_) => follower <= NOT_REACH
+        _ => false
+    }
+    if needs_parentheses {
+        p.text("(")
+        p.expr(e, LOOSEST, NOTHING)
+        p.text(")")
+        return
+    }
+    match e.kind {
+        .Literal(literal) => p.literal(literal)
+        .Name(name) => p.text(name)
+        .Member(object, field) => {
+            p.expr(object, 1, 0)
+            p.text(".")
+            p.primary(field)
+        }
+        .Call(callee, arguments) => {
+            p.expr(callee, 1, 0)
+            p.text("(")
+            for i in 0..arguments.len() {
+                if i > 0 { p.text(", ") }
+                p.expr(arguments[i], LOOSEST, NOTHING)
+            }
+            p.text(")")
+        }
+        .Not(operand) => {
+            p.text("!")
+            p.expr(operand, NOT_REACH, follower)
+        }
+        .Binary(op, left, right) => {
+            // Operators group to the left, and assignment to the right.
+            p.expr(left, op.level(), op.level())
+            p.text(" ${op.symbol()} ")
+            p.expr(right, op.level() - 1, follower)
+        }
+        .Assign(target, value) => {
+            p.expr(target, ASSIGN_LEVEL - 1, ASSIGN_LEVEL)
+            p.text(" = ")
+            p.expr(value, ASSIGN_LEVEL, follower)
+        }
+    }
+}
+
+/// Writes what follows a `.`, which is a single value.
+priv fn Printer.primary(mut p: Printer, e: Expr) {
+    match e.kind {
+        .Literal(_) | .Name(_) => p.expr(e, 1, 0)
+        .Member(_, _) | .Call(_, _) | .Not(_) | .Binary(_, _, _) | .Assign(_, _) => {
+            p.text("(")
+            p.expr(e, LOOSEST, NOTHING)
+            p.text(")")
+        }
+    }
+}
+
+priv fn Printer.literal(mut p: Printer, literal: Literal) {
+    match literal {
+        .Number(x) => p.text(number_text(x))
+        .Vector(v) => p.text("'${number_text(v[0])} ${number_text(v[1])} ${number_text(v[2])}'")
+        .Text(text) => p.quoted(text)
+        .Frame(name) => p.text("$$$name")
+    }
+}
+
+priv fn Printer.quoted(mut p: Printer, text: [u8]) {
+    p.text("\"")
+    for c in text {
+        if c == '\n' {
+            p.text("\\n")
+        } else if c == '"' {
+            p.text("\\\"")
+        } else {
+            p.out.push_byte(c)
+        }
+    }
+    p.text("\"")
+}
