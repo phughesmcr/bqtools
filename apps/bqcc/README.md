@@ -17,13 +17,24 @@ blood build bqcc.main
 
 ## How close it is to qcc
 
-For versions 1.01 and 1.06 of Quake's own QuakeC, it writes the same file as `qcc`, byte for byte.
+For versions 1.01 and 1.06 of Quake's own QuakeC, it writes the same file as `qcc`, byte for byte. It does for Mission Pack 1 too, which needs a `qcc` with larger tables. These are the differences we know of, and none of those games runs into them.
 
-It differs from `qcc` on purpose in three ways, which those don't run into:
+What both take, but `bqcc` compiles differently:
 
 - A call copies each argument as three words, even a float, and `qcc` can end the globals before the third. `bqcc` adds the missing words, because [bqcvm](../bqcvm/README.md) refuses a program that reads past the end.
-- It refuses a parameter with a global's name, which `qcc` quietly reads as the global. It also refuses a ninth parameter, which a program has no place for, and the builtin `#0`, which `qcc` makes a function that does nothing.
-- It takes a few things that `qcc` refuses: an empty block, a field or a call right after a call, and `a -1`.
+- After a statement that only reads a field, such as `self.h;`, `qcc` can lose an assignment. `bqcc` doesn't.
+- A string with a value outside a function, such as `string s = "one";`, works. `qcc` gives it an address where there's no text.
+
+What `qcc` takes and `bqcc` refuses:
+
+- A parameter with a global's name, which `qcc` reads as the global, or two parameters with one name.
+- A variable with the name of a vector's part, as in `float org_x; vector org;`. `qcc` gives such a vector too few words.
+- An assignment to something that isn't a variable or a field, such as `a + b = 2;` or `1 = 2;`.
+- A variable as another's first value, as in `float x = y;`. `qcc` uses the last constant it read.
+- The builtin `#0`, which `qcc` makes a function that does nothing.
+- A `$frame` line inside a function.
+
+What `bqcc` takes and `qcc` refuses: an empty block, a field or a call right after a call, `a -1`, and `dprint(")")`, where `qcc` takes the string for the bracket itself.
 
 It keeps `qcc`'s quirks too. For one, a function keeps its parameters safe from recursion only if it has a `local` statement.
 
