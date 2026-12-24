@@ -4,38 +4,48 @@
 /// can then have a type of its own.
 namespace qc2b
 
+/// One of a function's variables, by its place in `Uses.locals`.
+@derive(Copy, Eq, Hash, std.arena.Ordinal)
+priv struct VariableId { priv raw: u32 }
+
+/// Something that a variable may have its value from, by its place in `Uses.list`: a statement that uses
+/// it, or a point where two ways through the function meet with a value of their own. The first ones are
+/// for each variable while nothing has been put there yet.
+@derive(Copy, Eq, Ord, Hash, std.arena.Ordinal)
+priv struct UseId { priv raw: u32 }
+
+@derive(Copy)
+priv struct VariableUse {
+    variable: VariableId
+    /// Another use that goes with this one, or itself.
+    parent: UseId
+}
+
 /// Which uses of a function's variables go together, since they can see the same value.
-///
-/// Each use is numbered, after a number for each variable while nothing has been put there yet. So is each
-/// point where two ways through the function meet with a value of their own.
 priv struct Uses {
-    /// The variables, by their numbers.
-    locals: Vec<u64>
-    /// The slot that number 0 has while they're told apart: the next after the program's own.
-    first: u64
-    /// The number of the variable that each number is about.
-    variables: Vec<u64> = []
-    /// Another number that goes with each, or itself.
-    parent: Vec<u64> = []
-    /// The number behind what each variable has by now, if anything has been put there.
-    now: Track = Track {}
-    meetings: Map<u64, Meeting> = Map.new()
+    locals: std.arena.Arena<VariableId, SlotId>
+    list: std.arena.Arena<UseId, VariableUse> = std.arena.Arena.new()
+    /// How many slots the program has. While the uses are told apart, theirs come after those.
+    slots: u64
+    /// Where each variable has its value from by now, if anything has been put there.
+    now: Track<VariableId, UseId> = Track {}
+    meetings: Map<UseId, Meeting> = Map.new()
     /// Whether the function has returned by now.
     is_over: bool = false
 }
 
 /// What a variable has where ways through the function meet.
 priv struct Meeting {
-    /// The numbers of what it had on each way, until something looks and they all go together.
-    origins: Vec<u64>
+    /// Where it had its value from on each way, until something looks and they all go together.
+    origins: Vec<UseId>
     is_seen: bool = false
 }
 
 /// Splits up the locals of every function.
 pub fn Program.split_locals(mut p: Program) {
     for i in p.functions.ids() {
-        let uses = Uses { locals: p.locals_in(p.functions[i].steps), first: p.slots.len() }
-        for variable in 0..uses.locals.len() {
+        let uses = Uses { locals: std.arena.Arena.from_vec(p.locals_in(p.functions[i].steps)), slots: p.slots.len() }
+        for variable in uses.locals.ids() {
             let _ = uses.add(variable)
         }
         let steps = uses.told_apart(p.functions[i].steps)
@@ -45,8 +55,8 @@ pub fn Program.split_locals(mut p: Program) {
 }
 
 /// The locals that some statements use.
-priv fn Program.locals_in(p: Program, steps: [Step]) -> Vec<u64> {
-    let found: Set<u64> = Set.new()
+priv fn Program.locals_in(p: Program, steps: [Step]) -> Vec<SlotId> {
+    let found: Set<SlotId> = Set.new()
     visit(steps) { term =>
         if term.kind is .Read(slot) && p.slots[slot].home == .Local { let _ = found.insert(slot) }
     }
@@ -55,31 +65,30 @@ priv fn Program.locals_in(p: Program, steps: [Step]) -> Vec<u64> {
 
 /// Some statements in which each use of a local has a slot of its own.
 priv fn Uses.told_apart(mut uses: Uses, steps: [Step]) -> Vec<Step> {
-    let numbers: Map<u64, u64> = Map.new()
-    for i in 0..uses.locals.len() {
-        numbers.insert(uses.locals[i], i)
+    let variables: Map<SlotId, VariableId> = Map.new()
+    for variable in uses.locals.ids() {
+        variables.insert(uses.locals[variable], variable)
     }
-    moved(steps) { slot => if numbers.lookup(slot) is .Some(variable) { uses.first + uses.add(variable) } else { slot } }
+    moved(steps) { slot => if variables.lookup(slot) is .Some(variable) { SlotId.of(uses.slots + uses.add(variable).index()) } else { slot } }
 }
 
 /// The statements again, with a slot for each group of uses. The one that may look before anything is
 /// there keeps the variable's own, or else the first does.
 priv fn Uses.put_together(mut uses: Uses, mut p: Program, steps: [Step]) -> Vec<Step> {
-    let slots: Map<u64, u64> = Map.new()
-    let count = uses.locals.len()
-    for number in count..uses.variables.len() {
-        let part = uses.part(number)
-        if part < count { slots.insert(part, uses.locals[part]) }
-    }
-    let kept: Set<u64> = Set.new()
-    for part in slots.keys() {
-        let _ = kept.insert(part)
+    let slots: Map<UseId, SlotId> = Map.new()
+    let kept: Set<VariableId> = Set.new()
+    for use in uses.list.ids() {
+        let part = uses.part(use)
+        let variable = uses.list[part].variable
+        if part == use || part != variable.unset() { continue }
+        slots.insert(part, uses.locals[variable])
+        let _ = kept.insert(variable)
     }
     moved(steps) { slot =>
-        let .Some(number) = uses.number(slot) else { return slot }
-        let part = uses.part(number)
+        let .Some(use) = uses.use_of(slot) else { return slot }
+        let part = uses.part(use)
         if slots.lookup(part) is .Some(known) { return known }
-        let variable = uses.variables[part]
+        let variable = uses.list[part].variable
         let own = uses.locals[variable]
         if !kept.insert(variable) { own = p.add_slot(p.slots[own].another(own)) }
         slots.insert(part, own)
@@ -88,42 +97,43 @@ priv fn Uses.put_together(mut uses: Uses, mut p: Program, steps: [Step]) -> Vec<
 }
 
 /// Another variable of the same name and type.
-priv fn Slot.another(slot: Slot, first: u64) -> Slot {
+priv fn Slot.another(slot: Slot, first: SlotId) -> Slot {
     Slot { name: slot.name.clone(), ty: slot.ty.clone(), home: slot.home, at: slot.at, is_written: true, split_from: .Some(slot.split_from ?? first) }
 }
 
-priv fn Uses.add(mut uses: Uses, variable: u64) -> u64 {
-    uses.variables.push(variable)
-    uses.parent.push(uses.parent.len())
-    uses.parent.len() - 1
-}
+/// What stands for a variable's value while nothing has been put there yet.
+priv fn VariableId.unset(variable: VariableId) -> UseId { UseId.of(variable.index()) }
 
-/// The number that stands for all that go with one: the lowest.
-priv fn Uses.part(mut uses: Uses, number: u64) -> u64 {
-    let at = number
-    while uses.parent[at] != at {
-        uses.parent[at] = uses.parent[uses.parent[at]]
-        at = uses.parent[at]
+priv fn Uses.add(mut uses: Uses, variable: VariableId) -> UseId { uses.list.alloc(VariableUse { variable, parent: uses.list.next_id() }) }
+
+/// The use that stands for all that go with one: the first.
+priv fn Uses.part(mut uses: Uses, use: UseId) -> UseId {
+    let at = use
+    while uses.list[at].parent != at {
+        uses.list[at].parent = uses.list[uses.list[at].parent].parent
+        at = uses.list[at].parent
     }
     at
 }
 
-priv fn Uses.join(mut uses: Uses, a: u64, b: u64) {
+priv fn Uses.join(mut uses: Uses, a: UseId, b: UseId) {
     let from = uses.part(a)
     let to = uses.part(b)
-    uses.parent[std.num.max(from, to)] = std.num.min(from, to)
+    uses.list[std.num.max(from, to)].parent = std.num.min(from, to)
 }
 
-/// The number of a use, if a slot stands for one.
-priv fn Uses.number(uses: Uses, slot: u64) -> Option<u64> { if slot >= uses.first { .Some(slot - uses.first) } else { .None } }
+/// The use that a slot stands for, if it's not one of the program's own.
+priv fn Uses.use_of(uses: Uses, slot: SlotId) -> Option<UseId> {
+    if slot.index() >= uses.slots { .Some(UseId.of(slot.index() - uses.slots)) } else { .None }
+}
 
 /// Has a use look at what its variable has.
-priv fn Uses.look(mut uses: Uses, use: u64) {
-    uses.see(use, uses.origin(uses.variables[use]))
+priv fn Uses.look(mut uses: Uses, use: UseId) {
+    uses.see(use, uses.origin(uses.list[use].variable))
 }
 
-priv fn Uses.see(mut uses: Uses, use: u64, origin: u64) {
-    let waiting: Vec<u64> = [origin]
+priv fn Uses.see(mut uses: Uses, use: UseId, origin: UseId) {
+    let waiting: Vec<UseId> = [origin]
     while waiting.try_pop() is .Some(next) {
         uses.join(next, use)
         let _ = uses.meetings.modify(next) { meeting =>
@@ -133,17 +143,17 @@ priv fn Uses.see(mut uses: Uses, use: u64, origin: u64) {
     }
 }
 
-/// The number behind what a variable has by now.
-priv fn Uses.origin(uses: Uses, variable: u64) -> u64 { uses.now.get(variable) ?? variable }
+/// Where a variable has its value from by now.
+priv fn Uses.origin(uses: Uses, variable: VariableId) -> UseId { uses.now.get(variable) ?? variable.unset() }
 
 /// Has every variable that a loop changes meet itself at the top.
-priv fn Uses.enter_loop(mut uses: Uses, loop_step: Step) -> Map<u64, u64> {
-    let tops: Map<u64, u64> = Map.new()
+priv fn Uses.enter_loop(mut uses: Uses, loop_step: Step) -> Map<VariableId, UseId> {
+    let tops: Map<VariableId, UseId> = Map.new()
     loop_step.visit { term =>
         let .Assign(target, _) = term.kind else { return }
         let .Read(slot) = target.kind else { return }
-        let .Some(use) = uses.number(slot) else { return }
-        let variable = uses.variables[use]
+        let .Some(use) = uses.use_of(slot) else { return }
+        let variable = uses.list[use].variable
         if tops.contains(variable) { return }
         let before = uses.origin(variable)
         let top = uses.add(variable)
@@ -155,7 +165,7 @@ priv fn Uses.enter_loop(mut uses: Uses, loop_step: Step) -> Map<u64, u64> {
 }
 
 /// Another way to where some variables meet: around the loop again.
-priv fn Uses.go_round(mut uses: Uses, tops: Map<u64, u64>, after: Map<u64, u64>) {
+priv fn Uses.go_round(mut uses: Uses, tops: Map<VariableId, UseId>, after: Map<VariableId, UseId>) {
     for (variable, top) in tops.entries() {
         let origin = after.lookup(variable) ?? uses.origin(variable)
         let is_seen = false
@@ -211,8 +221,8 @@ priv fn Uses.either(mut uses: Uses, then: [Step], otherwise: [Step]) {
     let is_other_over = std.mem.replace(mut uses.is_over, was_over)
     if is_then_over && is_other_over { uses.is_over = true }
     for (variable, then_has, other_has) in uses.now.both(after_then, after_other) {
-        let a = then_has ?? variable
-        let b = other_has ?? variable
+        let a = then_has ?? variable.unset()
+        let b = other_has ?? variable.unset()
         if is_then_over || is_other_over {
             uses.now.set(variable, if is_then_over { b } else { a })
         } else {
@@ -226,7 +236,7 @@ priv fn Uses.either(mut uses: Uses, then: [Step], otherwise: [Step]) {
 priv fn Uses.term(mut uses: Uses, term: Term) {
     match term.kind {
         .Number(_) | .Vector(_) | .Text(_) | .Frame(_) | .World | .Made(_) | .Name(_) | .Function(_) => {}
-        .Read(slot) => if uses.number(slot) is .Some(use) { uses.look(use) }
+        .Read(slot) => if uses.use_of(slot) is .Some(use) { uses.look(use) }
         .Member(object, _) => uses.term(object)
         .Part(whole, _) => uses.term(whole)
         .Not(operand) => uses.term(operand)
@@ -245,10 +255,10 @@ priv fn Uses.term(mut uses: Uses, term: Term) {
         }
         .Assign(target, value) => {
             uses.term(value)
-            if target.kind is .Read(slot) && uses.number(slot) is .Some(use) {
+            if target.kind is .Read(slot) && uses.use_of(slot) is .Some(use) {
                 // `x = x + 1` goes on with the same thing.
-                if uses.has_variable(value, uses.variables[use]) { uses.look(use) }
-                uses.now.set(uses.variables[use], use)
+                if uses.has_variable(value, uses.list[use].variable) { uses.look(use) }
+                uses.now.set(uses.list[use].variable, use)
             } else {
                 uses.term(target)
             }
@@ -266,8 +276,8 @@ priv fn Uses.term(mut uses: Uses, term: Term) {
     }
 }
 
-priv fn Uses.has_variable(uses: Uses, term: Term, variable: u64) -> bool {
-    term.any { inner => inner.kind is .Read(slot) && uses.number(slot) is .Some(use) && uses.variables[use] == variable }
+priv fn Uses.has_variable(uses: Uses, term: Term, variable: VariableId) -> bool {
+    term.any { inner => inner.kind is .Read(slot) && uses.use_of(slot) is .Some(use) && uses.list[use].variable == variable }
 }
 
 /// Settles which value a term's parts see, which are worked out together. If one of them assigns to a
@@ -275,11 +285,11 @@ priv fn Uses.has_variable(uses: Uses, term: Term, variable: u64) -> bool {
 priv fn Uses.settle(mut uses: Uses, term: Term, start: u64) {
     if uses.now.mark() == start { return }
     let assigned = uses.now.changed(start)
-    let firsts: Map<u64, u64> = Map.new()
+    let firsts: Map<VariableId, UseId> = Map.new()
     term.visit { inner =>
         let .Read(slot) = inner.kind else { return }
-        let .Some(use) = uses.number(slot) else { return }
-        let variable = uses.variables[use]
+        let .Some(use) = uses.use_of(slot) else { return }
+        let variable = uses.list[use].variable
         if !assigned.contains(variable) { return }
         if firsts.lookup(variable) is .Some(first) { uses.join(first, use) } else { firsts.insert(variable, use) }
     }
