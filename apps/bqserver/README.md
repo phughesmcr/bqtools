@@ -29,6 +29,8 @@ skill 2
 
 Lines without a time come first, as they run before the first level. A control with the wrong numbers stops the command, which says which line it is. Any other word is a command for the console, and one that nobody knows is printed, as a `play` or `compare` in which nothing moves may only have a misspelled script.
 
+`play` prints what the game tells the player, with the words of the rerelease's English file if the game has that. `compare` leaves them out, as it's about what the programs send.
+
 `map`, `play` and `check` exit with status 1 if the program had faults.
 
 There is room for one player, or up to 16 after `maxplayers`, which has to come before the first level.

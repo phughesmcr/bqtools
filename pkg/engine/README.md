@@ -33,9 +33,11 @@ pub fn main() fails { engine.Error, qcvm.Fault.Kind } {
 - **A bad level doesn't end a game.** `enter` starts the new level in a copy of the server, and only a level that works takes the place of the old one. If a file is missing or damaged, `enter` fails, and the game can run on where it was.
 - **Errors are values.** `message()` says in words what an `engine.Error` is about.
 
+- **Words come last.** The rerelease's programs and levels send keys, such as `$qc_entered`, and what to fill in. `game.read_translation()` finds the words, and a `Translation` turns what the events carry into text to show. Without the rerelease's files the keys show.
+
 ## Where it looks
 
-A level is looked for in the game folder of the first level, then in that of the program, then in `id1` beside the first level's folder. In each, loose files come before PAKs, and `pak1.pak` before `pak0.pak`. The first level itself can be anywhere.
+A level is looked for in the game folder of the first level, then in that of the program, then in `id1` beside the first level's folder. In each, loose files come before PAKs, and `pak1.pak` before `pak0.pak`. The words are looked for in the same places, as `localization/loc_english.txt`. The first level itself can be anywhere.
 
 `find_program` is for a level that comes without the name of a program. It takes the `progs.dat` of the level's own game, or else that of `id1`.
 
@@ -45,4 +47,5 @@ A level is looked for in the game folder of the first level, then in that of the
 |---|---|
 | [engine.blood](engine.blood) | `Game`: entering levels and running frames |
 | [files.blood](files.blood) | `GameFiles`: finding and reading what a game needs |
+| [translation.blood](translation.blood) | `Translation`: the words for the rerelease's texts, in English |
 | [error.blood](error.blood) | Why a game can't go on |
