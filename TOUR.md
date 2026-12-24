@@ -42,6 +42,7 @@ The stops below go from the outside in. Each names the files, what they do, and 
 
 - **Tables, not code.** `OPS` has a row for each instruction: its name, and what its operands mean. The loader checks files with it, and the lister prints with it.
 - **Check once, at the edge.** `Program.from_bytes` either returns a program whose every operand is in range or fails with a `progs.Error` that says which statement is wrong. The interpreter never has to ask again, because the fields are `priv`: other packages can read them through methods, but only `progs` can change them.
+- **Permission from outside.** `progs` and `quakec`, which reads QuakeC, have `caps: []` in their packages. They can't open a file, use the network or print, unless their caller hands them the means, and then `needs` has to say so in the signature.
 - **Say it in the type.** In the file a function with a negative address is a builtin. In `Function` it is `.Code(first)` or `.Builtin(number)`, and nobody has to remember the trick.
 
 ## 3. The machine
@@ -132,3 +133,12 @@ Good ones to start with:
 2. In `pkg/qcserver/game/cvars.blood`, set `sv_gravity` to 100 and run `blood test`. Which tests notice?
 3. Add a command to `pkg/qcserver/game/player_commands.blood` that heals the player, and a test beside the others in `pkg/qcserver/game/commands_tests.blood`.
 4. Add a variant to `Event`. The compiler stops at `Event.text_len`, `describe_event` and `print_texts`, whose `match`es name every one. Give the one in `apps/bqserver/cli/play.blood` a `_` at its end, and it stops at two. What would you no longer hear about?
+
+## Notes on Blood 0.0.22
+
+For anyone writing something similar. We tried each of these on that version:
+
+- **A function that stores itself in a field passes `blood check` but doesn't build.** The build stops with `bad_callback`. QuakeC does this often: a function called `pump_think` sets `self.think = pump_think` to run again. `qc2b` writes a second function that calls the first, and stores that.
+- **Functions can't be compared.** `==` on a field that holds one is refused with `trait_impl`. Quake asks whether `self.touch == Demon_JumpTouch`, so the translation keeps a `bool` beside the field.
+- **Tail calls aren't guaranteed**, so the interpreter is a loop around a `match`.
+- **Where a jump reads its target matters.** If the loop reads it before the test, the compiler picks the next instruction without a branch, and the processor can't guess ahead. The benchmark with monsters then takes about a tenth longer. [loop.blood](pkg/qcvm/machine/loop.blood) reads it after.

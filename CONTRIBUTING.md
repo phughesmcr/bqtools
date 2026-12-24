@@ -13,6 +13,7 @@ blood lint
 blood build bqcc.main
 blood build bqcvm.main
 blood build bqserver.main
+blood build bqclient.main
 blood build b2qc.main
 blood build qc2b.main
 blood build bqbench.main
