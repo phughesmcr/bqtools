@@ -26,8 +26,11 @@ priv struct Def {
     /// Its place among the globals.
     at: u64
     is_local: bool
-    /// Whether the source gives it a value, which makes it a constant.
+    /// Whether the source gives it a first value, which makes it a constant unless something assigns to it.
     is_initialized: bool = false
+    is_assigned: bool = false
+    /// Whether the source says to leave it out of saved games.
+    is_nosave: bool = false
 }
 
 /// A value that a constant holds. Constants that hold the same value share one global.
@@ -108,6 +111,10 @@ priv fn Compiler.source_file(mut c: Compiler, file: quakec.File) {
         match definition {
             .Frames(names) => c.name_frames(names)
             .Declare(declaration) => c.declaration(declaration)
+            .Enum(e) => {
+                if e.name is .Some(name) { c.scope.name_enum(name) }
+                c.declaration(e.constants())
+            }
             .Include(_, other) => c.source_file(other)
             .Flags(_, names, is_on) => {
                 for name in names {
@@ -122,15 +129,15 @@ priv fn Compiler.source_file(mut c: Compiler, file: quakec.File) {
 /// Gives a name to the words at `at`, and gives its place in `defs`.
 priv fn Compiler.add_def(mut c: Compiler, name: str, ty: quakec.Type, at: u64) -> u64 {
     let i = c.defs.len()
-    c.defs.push(Def { name: name.clone(), ty: ty.clone(), at, is_local: c.scope.locals is .Some(_) })
+    c.defs.push(Def { name: name.clone(), ty: ty.clone(), at, is_local: c.scope.is_in_function() })
     c.scope.add(name, i)
     i
 }
 
 /// Where a name is in `defs`, adding it, and a vector's parts, if it's new.
 priv fn Compiler.define(mut c: Compiler, name: str, ty: quakec.Type) -> u64 {
-    if c.scope.find(name) is .Some(i) { return i }
-    if c.scope.locals is .Some(_) && c.dialect.keeps_values() { return c.define_local(name, ty) }
+    if c.scope.find_declared(name, c.dialect) is .Some(i) { return i }
+    if c.scope.is_in_function() && c.dialect.keeps_values() { return c.define_local(name, ty) }
     let i = c.add_def(name, ty, c.out.globals.len())
     match ty {
         // A vector's parts are its words.
@@ -144,7 +151,7 @@ priv fn Compiler.define(mut c: Compiler, name: str, ty: quakec.Type) -> u64 {
                 c.field_words += 1
             }
         }
-        .Void | .Float | .Str | .Entity | .Function(_, _) => c.out.globals.push(0)
+        .Void | .Float | .Str | .Entity | .Function(_, _) | .Named(_) => c.out.globals.push(0)
     }
     i
 }
@@ -246,16 +253,21 @@ priv fn Compiler.constant(mut c: Compiler, literal: quakec.Literal) -> Value {
 }
 
 priv fn Compiler.declaration(mut c: Compiler, d: quakec.Declaration) {
+    let ty = c.scope.resolve(d.ty)
     for declarator in d.declarators {
-        let i = c.define(declarator.name, d.ty)
+        let first = c.defs.len()
+        let i = c.define(declarator.name, ty)
+        for new in first..c.defs.len() {
+            c.defs[new].is_nosave = d.is_nosave
+        }
         if declarator.value is .Some(value) {
             match value {
-                .Constant(constant) => c.initialize(i, constant.literal)
+                .Expr(e) => c.first_value(i, e, d.is_const)
                 .Builtin(number) => c.builtin(i, number, declarator.name)
                 .Named(number, name) => c.builtin(i, number, name)
                 // A body names its parameters as its own definition does, which need not be as
                 // an earlier declaration did.
-                .Body(body) => c.function(i, d.ty, body)
+                .Body(body) => c.function(i, ty, body)
             }
         }
     }
@@ -264,18 +276,22 @@ priv fn Compiler.declaration(mut c: Compiler, d: quakec.Declaration) {
 /// Whether something has its place among its function's own words.
 priv fn Compiler.keeps(c: Compiler, def: Def) -> bool { def.is_local && c.dialect.keeps_values() }
 
-/// Gives a named global its value, which makes it the global that later literals of that value use,
-/// unless an earlier one has it. A local of the function's own is set each time that it's declared.
-priv fn Compiler.initialize(mut c: Compiler, i: u64, literal: quakec.Literal) {
-    if c.keeps(c.defs[i]) {
-        let first = c.constant(literal)
-        c.emit(Instruction { code: store(first.ty), a: first.at, b: c.defs[i].at })
+/// Gives `defs[i]` its first value. A local is set each time that it's declared, unless this is `qcc` and
+/// it's a literal. Anything else has it from the start, and later literals of that value may use its place,
+/// unless an earlier one has it.
+priv fn Compiler.first_value(mut c: Compiler, i: u64, e: quakec.Expr, is_const: bool) {
+    let at = c.defs[i].at
+    if c.keeps(c.defs[i]) || c.defs[i].is_local && !(e.kind is .Literal(_)) {
+        let value = c.expr(e)
+        c.emit(Instruction { code: store(value.ty), a: value.at, b: at })
         return
     }
+    // `quakec.check` has made sure that it's known.
+    let .Some(literal) = c.scope.set_value(c.defs[i].name, e) else { return }
     let (value, words) = c.literal(literal)
-    let at = c.defs[i].at
     c.put(at, value, words)
     c.defs[i].is_initialized = true
+    if !is_const && !c.dialect.shares_first_values() { return }
     if c.constants.get_cloned(value) is .Some(earlier) && earlier < at { return }
     c.constants.insert(move value, at)
 }
@@ -313,7 +329,7 @@ priv fn Compiler.function(mut c: Compiler, i: u64, ty: quakec.Type, body: quakec
     // As in `qcc`, this moves only at a `local` statement. A function without one has no locals to
     // keep safe from recursion, not even its parameters.
     c.locals_end = first_local
-    c.scope.enter_function()
+    c.scope.enter()
     if ty is .Function(_, params) {
         for param in params.list {
             let _ = c.define(param.name, param.ty)
@@ -326,7 +342,7 @@ priv fn Compiler.function(mut c: Compiler, i: u64, ty: quakec.Type, body: quakec
     }
     c.emit(Instruction { code: .Done })
     if c.code.len() - first > 0x7fff { c.has_long_function = true }
-    let _ = c.scope.leave_function()
+    c.scope.leave()
     if c.dialect.keeps_values() {
         first_local = c.out.globals.len()
         c.place_locals(first, first_def)
@@ -359,9 +375,9 @@ priv fn Compiler.place_locals(mut c: Compiler, first: u64, first_def: u64) {
 priv fn Compiler.state(mut c: Compiler, state: quakec.State) {
     let frame = c.constant(state.frame.literal)
     // It's a global, as the checker takes it to be.
-    let locals = c.scope.leave_function()
+    let blocks = c.scope.step_out()
     let next = c.define(state.next, .Function(.Void, quakec.Params { list: [] }))
-    c.scope.locals = move locals
+    c.scope.blocks = move blocks
     c.emit(Instruction { code: .State, a: frame.at, b: c.defs[next].at })
 }
 
@@ -381,9 +397,11 @@ priv fn Compiler.statement(mut c: Compiler, s: quakec.Statement) {
     c.locals.temporaries = 0
     match s {
         .Block(statements) => {
+            if c.dialect.subscope { c.scope.enter() }
             for statement in statements {
                 c.statement(statement)
             }
+            if c.dialect.subscope { c.scope.leave() }
         }
         .Local(declaration) => {
             c.declaration(declaration)
@@ -446,7 +464,7 @@ priv fn Compiler.truth(mut c: Compiler, value: Value, takes_whole_vector: bool) 
         .Vector if takes_whole_vector => .Vector([0.0, 0.0, 0.0])
         .Str if c.dialect.ifstring => .Text([])
         .Float if c.dialect.iffloat => .Number(0.0)
-        .Void | .Float | .Vector | .Str | .Entity | .Field(_) | .Function(_, _) => return value.clone()
+        .Void | .Float | .Vector | .Str | .Entity | .Field(_) | .Function(_, _) | .Named(_) => return value.clone()
     }
     let zero = c.constant(zero)
     c.operation(unequal(value.ty), value.at, zero.at, .Float)
@@ -508,6 +526,7 @@ priv fn Compiler.hold(mut c: Compiler, value: Value, next: quakec.Expr) -> Value
 
 priv fn Compiler.assign(mut c: Compiler, left: quakec.Expr, right: quakec.Expr) -> Value {
     if left.kind is .Member(object, field) && c.dialect.keeps_values() { return c.assign_field(object, field, right) }
+    if left.kind is .Name(name) && c.scope.find(name) is .Some(i) { c.defs[i].is_assigned = true }
     let target = c.expr(left)
     // A field is stored through its address, so the load that was just emitted takes the address
     // instead.
@@ -586,8 +605,9 @@ priv fn finish(move c: Compiler) -> Vec<u8> fails { TooBig } {
             let name = c.out.text.append(def.name)
             c.out.push_field_def(progs.Def { kind: value_kind(of), is_saved: false, at: c.out.globals[def.at].to_u64(), name })
         }
-        // Saved games keep the globals that the program can change.
-        let is_saved = !def.is_initialized && !def.is_local && !(def.ty is .Field(_) | .Function(_, _))
+        // Saved games keep the globals that the program can change. `qcc` leaves out any with a first value.
+        let is_constant = def.is_initialized && (c.dialect.is_qcc || !def.is_assigned)
+        let is_saved = !is_constant && !def.is_local && !def.is_nosave && !(def.ty is .Field(_) | .Function(_, _))
         let name = c.out.text.append(def.name)
         c.out.push_global_def(progs.Def { kind: value_kind(def.ty), is_saved, at: def.at, name })
     }
@@ -598,7 +618,7 @@ priv fn finish(move c: Compiler) -> Vec<u8> fails { TooBig } {
 
 priv fn value_kind(ty: quakec.Type) -> progs.ValueKind {
     match ty {
-        .Void => .Void
+        .Void | .Named(_) => .Void
         .Float => .Float
         .Vector => .Vector
         .Str => .Text

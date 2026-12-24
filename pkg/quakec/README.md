@@ -17,12 +17,13 @@ let text = file.to_source()                     // parses to the same tree again
 | File | |
 |---|---|
 | [syntax.blood](syntax.blood) | The syntax tree |
+| [types.blood](types.blood) | The types in it |
 | [lex.blood](lex.blood) | Splits source into tokens, `$frame` lines among them |
 | [preprocess.blood](preprocess.blood) | The lines that start with `#`, such as `#define` |
 | [parse.blood](parse.blood) | Builds the tree |
 | [check.blood](check.blood) | Checks names and types |
 | [dialect.blood](dialect.blood) | How the QuakeC of `fteqcc` differs from that of `qcc` |
-| [scope.blood](scope.blood) | Which declaration a name means, for the checker and the compiler |
+| [scope.blood](scope.blood) | What a name means, for the checker and the compiler |
 | [print.blood](print.blood) | Writes a tree back as QuakeC |
 | [project.blood](project.blood) | Reads a program's files, from its `progs.src` on |
 | [entry.blood](entry.blood) | The functions that an engine calls |
@@ -30,6 +31,6 @@ let text = file.to_source()                     // parses to the same tree again
 | [diagnostic.blood](diagnostic.blood) | What's wrong, and where |
 
 It takes the language of id's compiler, `qcc`, with its quirks: `&` binds like `*`, `a = b && c` is
-`(a = b) && c`, and a call with no arguments isn't counted. Of what `fteqcc` added, it takes
-macros without arguments, `#ifdef`, `#include` and [a few small things](../../apps/bqcc/README.md#how-close-it-is-to-qcc).
+`(a = b) && c`, and a call with no arguments isn't counted. It also takes
+[much of what `fteqcc` added](../../apps/bqcc/README.md#what-it-takes-of-later-quakec).
 The package never reads a file itself: whoever adds one to a `Project` says how.

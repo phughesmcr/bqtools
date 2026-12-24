@@ -149,7 +149,7 @@ A program that has no entities, such as [hello](../../examples/hello/hello.blood
 - **Characters that aren't plain ASCII** in a text, control characters among them. Refused.
 - **Fields held in variables**, as in `void(.string field) seek`. Only `find` takes a field, by its name. Refused.
 - **`break ()`**, the engine's function 6, and those that later engines added. Refused.
-- **The extensions of later compilers.** Macros and `#ifdef` are followed, and the Blood has what comes out of them. `#include` in a `.qc` file, `#pragma flag`, `#0:name` and `void(string s, ...)` are refused, and [quakec](../../pkg/quakec/README.md) doesn't read the rest. So the QuakeC of the 2021 re-release isn't covered.
+- **The extensions of later compilers.** Macros and `#ifdef` are followed, and the Blood has what comes out of them. So are locals without `local`, `const`, and functions written as in C. `#include` in a `.qc` file, `#pragma flag`, `#0:name`, `void(string s, ...)`, `enum`, `nosave` and first values that have to be worked out are refused, each by its name. So the QuakeC of the 2021 re-release isn't covered.
 - **A comment after a file's last definition** is dropped.
 - **Enums for the game's own constants**, such as `STATE_TOP`. They stay numbers, since QuakeC doesn't say which belong together.
 

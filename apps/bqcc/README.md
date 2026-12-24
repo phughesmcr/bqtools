@@ -30,11 +30,13 @@ blood build bqcc.main
 | `self.enemy = f()` | Sets the field of what `self` is after the call | Of what it was before |
 | `local float x = 1;` | Sets `x` each time | Makes a constant |
 | `$frame` names | Are known in later files too | Are known in their own file |
+| A local with a global's name | Is a variable of its own | Is the global |
+| `float count = 3;`, then `count = 10;` | Changes `count` | Makes a 10 of each later `3` too |
 | `&&` and `\|\|` | Take numbers, vectors, strings, entities and functions | Take numbers |
 
 A program compiled as `fteqcc` does is smaller too, as each function uses the same few words again for its temporaries. A game in Blood does the same in both.
 
-These flags change what counts as true. `--std=qcc` starts with all of them off:
+The first five of these flags change what counts as true. `--std=qcc` starts with all of them off:
 
 | Flag | At first | What it does |
 |---|---|---|
@@ -43,6 +45,7 @@ These flags change what counts as true. `--std=qcc` starts with all of them off:
 | `ifstring` | off | `if (s)` is false for text that's empty, and not only for a string that was never set |
 | `iffloat` | off | `if (x)` is false for -0 |
 | `lo` | off | `&&` and `\|\|` leave out their right side when the left one settles the answer |
+| `subscope` | off | A local belongs to the block that it's declared in. Otherwise it's there from then on |
 
 `#pragma flag enable NAME` and `#pragma flag disable NAME` do the same from that line on. Any other flag is refused by name.
 
@@ -64,6 +67,23 @@ Both kinds take the directives that the re-release is written with:
 
 Any other directive is refused. A `progs.src` that starts with one is source itself, and any other is a list, as `qcc` has it. Something wrong in what a macro stands for is reported where the macro is used.
 
+## What it takes of later QuakeC
+
+Both kinds take this too, as `fteqcc` does:
+
+| | |
+|---|---|
+| `float x = f();` in a function | A local needs no `local`, and starts with any value |
+| `float ALL = AXE \| SHOTGUN;` | Outside one, a first value can be worked out from numbers that are known |
+| `void f(float x) { … }` | The same as `void(float x) f = { … };` |
+| `enum Colour { RED, GREEN = 4 };` | Constants. `Colour` is another name for `float`, whatever type the `enum` says that it's made of |
+| `enum class Shape { ROUND };` | The same, but the name is `Shape::ROUND` |
+| `const` | Nothing can assign to it, where `fteqcc` only warns |
+| `nosave` | Saved games leave it out |
+| `var` | Changes nothing |
+
+None of these words is reserved: each is a name wherever it couldn't mean anything else.
+
 ## How close it is to qcc
 
 With `--std=qcc`, it writes the same file for versions 1.01 and 1.06 of Quake's own QuakeC as `qcc` does, byte for byte. It does for Mission Pack 1 too, which needs a `qcc` with larger tables. Version 1.06 even comes out as the `progs.dat` that id shipped, once a typo is back that [this copy of the source](https://github.com/maddes-b/QuakeC-releases) corrects: Quake says "chagnelevel trigger doesn't have map".
@@ -82,7 +102,6 @@ What `qcc` takes and `bqcc` refuses:
 - A parameter with a global's name, which `qcc` reads as the global, or two parameters with one name.
 - A variable with the name of a vector's part, as in `float org_x; vector org;`. `qcc` gives such a vector too few words.
 - An assignment to something that isn't a variable or a field, such as `a + b = 2;` or `1 = 2;`.
-- A variable as another's first value, as in `float x = y;`. `qcc` uses the last constant it read.
 - The builtin `#0`, which `qcc` makes a function that does nothing, and `#-1`, which it makes one that starts at the program's first statement.
 - A `$frame` line inside a function or a declaration.
 - A string compared with a number, where both come from calls, as in `s() == f()`.
@@ -91,7 +110,7 @@ What `qcc` takes and `bqcc` refuses:
 - A frame's name with a bracket, a `&` or a `|` in it, as in `f($run1)`, where `qcc` looks for a frame called `run1)`. `bqcc` ends the name there.
 - The name `IMMEDIATE`, which `qcc` gives its own constants.
 
-What `bqcc` takes and `qcc` refuses:
+What `bqcc` takes and `qcc` refuses, besides [what came later](#what-it-takes-of-later-quakec):
 
 - An empty block, a field or a call right after a call, and `a -1`.
 - Some of what `fteqcc` added: directives, `.5`, `1.0f`, `\t` and `\\` in a string, a `;` too many, `void(string s, ...) f`, and `#0:name` for a builtin that's known by its name.
@@ -117,7 +136,7 @@ These are from an Apple M4 Pro, with the other three built with `-O3`. They don'
 ## What it doesn't take yet
 
 - Blood and QuakeC in one program. A game in Blood declares the builtins that it calls, which other files would too.
-- The rest of what later compilers added, such as `+=`, locals without `local`, `switch`, enums, `#if` and macros with arguments. The QuakeC of the 2021 re-release needs all but the last two.
+- The rest of what later compilers added, such as `+=`, `switch`, `#if` and macros with arguments. The QuakeC of the 2021 re-release needs all but the last two.
 
 ## The files
 

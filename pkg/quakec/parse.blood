@@ -109,6 +109,7 @@ priv fn Parser.definition(mut p: Parser) -> Definition fails { Diagnostic } {
     let definition: Definition = match p.tokens[p.at].lexeme {
         .Frames(names) => .Frames(names.clone())
         .Flags(names, is_on) => .Flags(p.node(p.place()), names.clone(), is_on)
+        .Name(word) if word == "enum" => return .Enum(p.enumeration()?)
         _ => return .Declare(p.declaration()?)
     }
     p.advance()
@@ -121,17 +122,19 @@ priv fn Parser.deepen(mut p: Parser) fails { Diagnostic } {
     if p.depth > MAX_DEPTH { fail Diagnostic { file: p.file.clone(), place: p.place(), problem: .TooDeep { limit: MAX_DEPTH } } }
 }
 
-/// The type that the word here names, if it names one.
-priv fn Parser.simple_type(p: Parser) -> Option<Type> {
-    let .Name(word) = p.tokens[p.at].lexeme else { return .None }
-    match word {
-        "void" => .Some(.Void)
-        "float" => .Some(.Float)
-        "vector" => .Some(.Vector)
-        "string" => .Some(.Str)
-        "entity" => .Some(.Entity)
-        _ => .None
+/// A type that's one word.
+priv fn Parser.simple_type(mut p: Parser) -> Type fails { Diagnostic } {
+    let .Name(word) = p.tokens[p.at].lexeme else { fail p.expected("a type") }
+    let ty: Type = match word {
+        "void" => .Void
+        "float" => .Float
+        "vector" => .Vector
+        "string" => .Str
+        "entity" => .Entity
+        _ => .Named(word.clone())
     }
+    p.advance()
+    ty
 }
 
 priv fn Parser.type_name(mut p: Parser) -> Type fails { Diagnostic } {
@@ -140,46 +143,86 @@ priv fn Parser.type_name(mut p: Parser) -> Type fails { Diagnostic } {
     p.deepen()?
     let place = p.place()
     if p.eat(".") { return .Field(p.type_name()?) }
-    let .Some(base) = p.simple_type() else { fail p.expected("a type") }
-    p.advance()
-    if !p.eat("(") { return base }
+    let base = p.simple_type()?
+    if p.eat("(") { .Function(base, p.params(place)?) } else { base }
+}
+
+/// The parameters of a function whose type is at `place`, from after the `(` on.
+priv fn Parser.params(mut p: Parser, place: Place) -> Params fails { Diagnostic } {
     let params = Params { list: [] }
-    if !p.eat(")") {
-        loop {
-            if p.eat("...") {
-                params.varargs = true
-                break
-            }
-            let ty = p.type_name()?
-            params.list.push(Param { ty, name: p.name()? })
-            if !p.eat(",") { break }
+    // `f(void)` is C's way to write `f()`.
+    if p.is_word("void") && p.tokens[p.at + 1].lexeme is .Punct(next) && next == ")" { p.advance() }
+    if p.eat(")") { return params }
+    loop {
+        if p.eat("...") {
+            params.varargs = true
+            break
         }
-        p.expect(")")?
+        let ty = p.type_name()?
+        params.list.push(Param { ty, name: p.name()? })
+        if !p.eat(",") { break }
     }
+    p.expect(")")?
     let got = params.list.len()
     if got > MAX_ARGUMENTS { fail Diagnostic { file: p.file.clone(), place, problem: .TooManyParameters { got } } }
-    .Function(base, params)
+    params
 }
 
 priv fn Parser.declaration(mut p: Parser) -> Declaration fails { Diagnostic } {
-    let ty = p.type_name()?
-    let declarators: Vec<Declarator> = []
+    let d = Declaration { ty: .Void, declarators: [] }
+    loop {
+        if p.eat_word("const") {
+            d.is_const = true
+        } else if p.eat_word("nosave") {
+            d.is_nosave = true
+        } else if !p.eat_word("var") {
+            // `var` says that it's a variable, as it would be anyway.
+            break
+        }
+    }
+    let at = p.place()
+    d.ty = p.type_name()?
+    let has_body = false
     loop {
         let place = p.place()
         let name = p.name()?
         let id = p.node(place)
-        let value: Option<Value> = if !p.eat("=") {
-            .None
-        } else if ty is .Function(_, _) {
-            .Some(p.function_value()?)
-        } else {
-            .Some(.Constant(p.constant()?))
-        }
-        declarators.push(Declarator { id, name, value })
-        if !p.eat(",") { break }
+        // `void f(float x)` is C's way to write `void(float x) f`. Nothing else can be declared with it.
+        let is_alone = d.declarators.is_empty() && p.eat("(")
+        if is_alone { d.ty = .Function(d.ty.clone(), p.params(at)?) }
+        let value = p.first_value(d.ty)?
+        has_body = value is .Some(.Body(_))
+        d.declarators.push(Declarator { id, name, value })
+        if is_alone || !p.eat(",") { break }
     }
-    p.expect(";")?
-    Declaration { ty, declarators }
+    if !p.eat(";") && !has_body { fail p.expected("`;`") }
+    d
+}
+
+/// What a name that's declared with this type starts with. The `=` before a body can be left out.
+priv fn Parser.first_value(mut p: Parser, ty: Type) -> Option<Value> fails { Diagnostic } {
+    let is_function = ty is .Function(_, _)
+    let has_value = p.eat("=") || is_function && (p.is_punct("{") || p.is_punct("["))
+    if !has_value { return .None }
+    .Some(if is_function { p.function_value()? } else { .Expr(p.expr(LOOSEST)?) })
+}
+
+/// `enum Colour : int { RED, GREEN = 4 }`. Every number is a `float`, whatever type comes after the `:`.
+priv fn Parser.enumeration(mut p: Parser) -> Enum fails { Diagnostic } {
+    let place = p.place()
+    p.advance()
+    let e = Enum { id: p.node(place), name: .None, is_class: p.eat_word("class"), members: [] }
+    if p.tokens[p.at].lexeme is .Name(_) { e.name = .Some(p.name()?) }
+    if p.eat(":") && !p.eat_word("int") && !p.eat_word("float") { fail p.expected("`int` or `float`") }
+    p.expect("{")?
+    while !p.eat("}") {
+        let place = p.place()
+        let name = p.name()?
+        let id = p.node(place)
+        e.members.push(Declarator { id, name, value: p.first_value(.Float)? })
+        if !p.eat(",") && !p.is_punct("}") { fail p.expected("`}`") }
+    }
+    e
 }
 
 /// A builtin's number, or a body.
@@ -206,7 +249,7 @@ priv fn Parser.function_value(mut p: Parser) -> Value fails { Diagnostic } {
     .Body(Body { state, statements: p.statements_to_brace()? })
 }
 
-/// A literal, which is all that can give a global its value.
+/// A literal, for an animation's frame.
 priv fn Parser.constant(mut p: Parser) -> Constant fails { Diagnostic } {
     let place = p.place()
     let .Some(literal) = p.literal() else { fail p.expected("a constant") }
@@ -274,7 +317,6 @@ priv fn Parser.statement(mut p: Parser) -> Statement fails { Diagnostic } {
         p.expect(";")?
         return .DoWhile(body, condition)
     }
-    if p.eat_word("local") { return .Local(p.declaration()?) }
     if p.eat_word("if") {
         let condition = p.condition()?
         let then = p.statement()?
@@ -282,8 +324,8 @@ priv fn Parser.statement(mut p: Parser) -> Statement fails { Diagnostic } {
         return .If(condition, then, otherwise)
     }
     // A type can be a variable's name too, but no value has a name after it.
-    let has_type = p.simple_type() is .Some(_) && p.tokens[p.at + 1].lexeme is .Name(_)
-    if has_type { fail Diagnostic { file: p.file.clone(), place: p.place(), problem: .MissingLocal } }
+    let has_type = p.tokens[p.at].lexeme is .Name(_) && p.tokens[p.at + 1].lexeme is .Name(_)
+    if p.eat_word("local") || has_type { return .Local(p.declaration()?) }
     let value = p.expr(LOOSEST)?
     p.expect(";")?
     .Evaluate(value)
@@ -359,5 +401,7 @@ priv fn Parser.primary(mut p: Parser) -> Expr fails { Diagnostic } {
     let .Name(found) = p.tokens[p.at].lexeme else { fail p.expected("a value") }
     let name = found.clone()
     p.advance()
+    // One of an `enum class`.
+    if p.eat("::") { name = "${name}::${p.name()?}" }
     Expr { id: p.node(place), kind: .Name(name) }
 }

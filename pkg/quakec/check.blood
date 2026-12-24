@@ -3,14 +3,14 @@
 
 /// Checks names and types as id's compiler does, which is loosely in places: assignment and comparison
 /// care whether two values are functions, or fields, but not of what; a condition and a `return` can
-/// be anything; a call with no arguments isn't counted; and a local with a global's name and type is
-/// that global.
+/// be anything; and a call with no arguments isn't counted.
 namespace quakec
 
 /// Anything with a name: a variable, a constant, a field, a function or a parameter.
 priv struct Declared {
     ty: Type
     is_initialized: bool = false
+    is_const: bool = false
     /// Where it was declared first.
     file: str
     place: Place
@@ -47,6 +47,10 @@ priv fn Checker.source_file(mut c: Checker, file: File) {
     for definition in file.definitions {
         match definition {
             .Declare(declaration) => c.declaration(declaration)
+            .Enum(e) => {
+                if e.name is .Some(name) { c.scope.name_enum(name) }
+                c.declaration(e.constants())
+            }
             .Frames(names) => {
                 for name in names {
                     let _ = c.frames.insert(name.clone())
@@ -91,7 +95,7 @@ priv fn same(a: Type, b: Type) -> bool {
             }
             true
         }
-        .Void | .Float | .Vector | .Str | .Entity => a == b
+        .Void | .Float | .Vector | .Str | .Entity | .Named(_) => a == b
     }
 }
 
@@ -100,7 +104,7 @@ priv fn same_kind(a: Type, b: Type) -> bool {
     match a {
         .Field(_) => b is .Field(_)
         .Function(_, _) => b is .Function(_, _)
-        .Void | .Float | .Vector | .Str | .Entity => a == b
+        .Void | .Float | .Vector | .Str | .Entity | .Named(_) => a == b
     }
 }
 
@@ -114,7 +118,7 @@ priv fn parts(name: str, ty: Type) -> Vec<(str, Type)> {
 /// Adds a name where there is none, or finds that it's already there with this type. It returns the
 /// name's place in `declared`.
 priv fn Checker.declare(mut c: Checker, id: u64, name: str, ty: Type) -> u64 {
-    if c.scope.find(name) is .Some(i) {
+    if c.scope.find_declared(name, c.dialect) is .Some(i) {
         let was = c.declared[i].ty.clone()
         if !same(was, ty) { c.report(id, .Redeclared { name: name.clone(), was }) }
         return i
@@ -128,7 +132,7 @@ priv fn Checker.declare(mut c: Checker, id: u64, name: str, ty: Type) -> u64 {
 /// and give the vector too few words.
 priv fn Checker.add_parts(mut c: Checker, id: u64, name: str, ty: Type) {
     for (part, of) in parts(name, ty) {
-        if c.scope.find(part) is .Some(i) { c.report(id, .Redeclared { name: part.clone(), was: c.declared[i].ty.clone() }) }
+        if c.scope.find_declared(part, c.dialect) is .Some(i) { c.report(id, .Redeclared { name: part.clone(), was: c.declared[i].ty.clone() }) }
         let _ = c.add(id, part, of)
     }
 }
@@ -153,41 +157,54 @@ priv fn Checker.undefined_functions(mut c: Checker) {
 }
 
 priv fn Checker.declaration(mut c: Checker, d: Declaration) {
+    let ty = c.scope.resolve(d.ty)
     for declarator in d.declarators {
-        if c.scope.locals is .Some(_) && (d.ty is .Field(_) | .Function(_, _)) {
-            c.report(declarator.id, .LocalOfType { got: d.ty.clone() })
+        if ty.unknown() is .Some(name) {
+            c.report(declarator.id, .Unknown { what: "type", name })
             continue
         }
-        let i = c.declare(declarator.id, declarator.name, d.ty)
-        if declarator.value is .Some(value) { c.value(i, declarator, d.ty, value) }
+        if c.scope.is_in_function() && (ty is .Field(_) | .Function(_, _)) {
+            c.report(declarator.id, .LocalOfType { got: ty.clone() })
+            continue
+        }
+        let i = c.declare(declarator.id, declarator.name, ty)
+        if d.is_const { c.declared[i].is_const = true }
+        if declarator.value is .Some(value) { c.value(i, declarator, ty, value) }
     }
 }
 
 /// Checks the value of `declared[i]`.
 priv fn Checker.value(mut c: Checker, i: u64, declarator: Declarator, ty: Type, value: Value) {
-    if c.declared[i].is_initialized {
+    let is_assigned = c.scope.is_in_function() && c.dialect.keeps_values()
+    if c.declared[i].is_initialized && !is_assigned {
         c.report(declarator.id, .InitializedTwice { name: declarator.name.clone() })
         return
     }
     match value {
-        .Constant(constant) => {
-            c.literal(constant.id, constant.literal)
-            let got = constant.literal.type_of()
-            if !same(got, ty) { c.report(constant.id, .Mismatch { what: "the value of `${declarator.name}`", want: ty.clone(), got }) }
-        }
+        .Expr(e) => c.first_value(declarator.name, ty, e)
         .Builtin(_) | .Named(_, _) => {}
         .Body(body) => c.body(declarator.id, ty, body)
     }
     c.declared[i].is_initialized = true
 }
 
+/// Checks what a variable starts with, which for a global has to be known.
+priv fn Checker.first_value(mut c: Checker, name: str, ty: Type, e: Expr) {
+    let .Some(got) = c.value_of(e) else { return }
+    if !same(got, ty) {
+        c.report(e.id, .Mismatch { what: "the value of `$name`", want: ty.clone(), got })
+    } else if !c.scope.is_in_function() && c.scope.set_value(name, e) is .None {
+        c.report(e.id, .NotKnown { name: name.clone() })
+    }
+}
+
 priv fn Checker.body(mut c: Checker, id: u64, ty: Type, body: Body) {
     let .Function(_, params) = ty else { return }
-    c.scope.enter_function()
+    c.scope.enter()
     for param in params.list {
-        if c.scope.globals.contains_str(param.name) {
+        if !c.dialect.hides_globals() && c.scope.globals.contains_str(param.name) {
             c.report(id, .HidesGlobal { name: param.name.clone() })
-        } else if c.scope.find(param.name) is .Some(i) {
+        } else if c.scope.find_declared(param.name, c.dialect) is .Some(i) {
             c.report(id, .Redeclared { name: param.name.clone(), was: c.declared[i].ty.clone() })
         }
         let _ = c.add(id, param.name, param.ty)
@@ -197,7 +214,7 @@ priv fn Checker.body(mut c: Checker, id: u64, ty: Type, body: Body) {
     for statement in body.statements {
         c.statement(statement)
     }
-    let _ = c.scope.leave_function()
+    c.scope.leave()
 }
 
 /// A frame needs a `$frame` line that names it.
@@ -213,47 +230,52 @@ priv fn Checker.state(mut c: Checker, state: State) {
     // The next function may be declared here for the first time. It's a global, even where a parameter
     // has its name.
     let think: Type = .Function(.Void, Params { list: [] })
-    let locals = c.scope.leave_function()
+    let blocks = c.scope.step_out()
     let _ = c.declare(state.id, state.next, think)
-    c.scope.locals = move locals
+    c.scope.blocks = move blocks
 }
 
 priv fn Checker.statement(mut c: Checker, s: Statement) {
     match s {
         .Block(statements) => {
+            if c.dialect.subscope { c.scope.enter() }
             for statement in statements {
                 c.statement(statement)
             }
+            if c.dialect.subscope { c.scope.leave() }
         }
         .Local(declaration) => c.declaration(declaration)
         .Return(value) => {
-            if value is .Some(v) { c.value_of(v) }
+            if value is .Some(v) { let _ = c.value_of(v) }
         }
         .While(condition, body) => {
-            c.value_of(condition)
+            let _ = c.value_of(condition)
             c.statement(body)
         }
         .DoWhile(body, condition) => {
             c.statement(body)
-            c.value_of(condition)
+            let _ = c.value_of(condition)
         }
         .If(condition, then, otherwise) => {
-            c.value_of(condition)
+            let _ = c.value_of(condition)
             c.statement(then)
             if otherwise is .Some(other) { c.statement(other) }
         }
-        .Evaluate(value) => c.value_of(value)
+        .Evaluate(value) => {
+            let _ = c.value_of(value)
+        }
     }
 }
 
-/// Checks an expression that any type will do for.
-priv fn Checker.value_of(mut c: Checker, e: Expr) {
-    let _ = c.expr(e) catch {
+/// Checks an expression that any type will do for, and gives its type unless something is wrong with it.
+priv fn Checker.value_of(mut c: Checker, e: Expr) -> Option<Type> {
+    let ty = c.expr(e) catch {
         d => {
             c.problems.push(move d)
-            return
+            return .None
         }
     }
+    .Some(ty)
 }
 
 /// The type of an expression.
@@ -289,6 +311,7 @@ priv fn Checker.expr(mut c: Checker, e: Expr) -> Type fails { Diagnostic } {
             let left = c.expr(target)?
             let right = c.expr(value)?
             if !(target.kind is .Name(_) | .Member(_, _)) { fail c.problem(target.id, .Unassignable) }
+            if target.kind is .Name(name) && c.scope.find(name) is .Some(i) && c.declared[i].is_const { fail c.problem(target.id, .Constant { name: name.clone() }) }
             if left is .Void || !same_kind(left, right) { fail c.problem(e.id, .Operands { op: "=", left, right }) }
             right
         }
