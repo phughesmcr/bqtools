@@ -1,0 +1,113 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Follows pr_cmds.c in Quake, Ironwail and FTEQW. Copyright id Software and others: see COPYRIGHT.
+
+/// What can be seen from where.
+///
+/// Working that out takes a level's compiler hours, so the level carries the answer. The open space is
+/// divided into leaves, and each has a row of bits: which other leaves can be seen from it.
+namespace qcserver
+
+/// The level's own table of what can be seen.
+pub struct Sight {
+    /// Where each leaf's row starts in `data`, or a negative number without one.
+    pub rows: Vec<i32>
+    /// The rows. A zero byte stands for several, and the byte after it says how many.
+    pub data: Vec<u8>
+    /// How many leaves the rows cover.
+    pub leaf_count: u64
+}
+
+/// How far away a monster can notice a player. id's engine has no such limit.
+priv const MAX_SIGHT: f32 = 2048.0
+
+/// The player that monsters may notice at the moment. Checking them all for each monster would be
+/// slow, so they take turns.
+pub struct Lookout {
+    priv player: qcvm.Entity = qcvm.Entity { index: 1 }
+    priv checked_at: f64 = 0.0
+    /// Where the player's eyes were at that time.
+    priv eyes: qcvm.Vec3 = qcvm.ZERO
+    /// The row of the leaf where the player stands.
+    priv visible: Vec<u8> = []
+}
+
+/// The leaves that can be seen from `leaf`, as bits. Without data everything can.
+priv fn Sight.row(s: Sight, leaf: u64) -> Vec<u8> {
+    let size = (s.leaf_count + 7) / 8
+    let start: i32 = if leaf > 0 && leaf < s.rows.len() && s.data.len() > 0 { s.rows[leaf] } else { -1 }
+    if start < 0 { return Vec.filled(size, 255) }
+    let row: Vec<u8> = Vec.with_capacity(size)
+    let at = start.to_u64()
+    while row.len() < size && at < s.data.len() {
+        if s.data[at] != 0 {
+            row.push(s.data[at])
+            at += 1
+        } else {
+            let zeros = qcvm.byte_at(s.data, at + 1).to_u64()
+            row.resize_u8(std.num.min(row.len() + zeros, size), 0)
+            at += 2
+        }
+    }
+    row.resize_u8(size, 0)
+    row
+}
+
+/// Whether the bit for `leaf` is set. Leaf 0 is all of the solid space, which nothing sees.
+priv fn is_visible(row: [u8], leaf: u64) -> bool { leaf > 0 && qcvm.byte_at(row, (leaf - 1) / 8) >> ((leaf - 1) % 8).to_u8() & 1 != 0 }
+
+/// The number of the leaf around `p`.
+priv fn Tree.leaf_at(tree: Tree, head: Branch, p: qcvm.Vec3) -> u64 fails { qcvm.Fault.Kind } {
+    let at = head
+    // A path longer than this goes round in a circle.
+    for _ in 0..=tree.nodes.len() {
+        match at {
+            .Leaf(leaf) => return leaf.number.to_u64()
+            .Node(i) => {
+                if i.to_u64() >= tree.nodes.len() { break }
+                let node = tree.nodes[i.to_u64()]
+                at = if p.dot(node.plane.normal) - node.plane.dist > 0.0 { node.front } else { node.back }
+            }
+        }
+    }
+    fail .BadTree
+}
+
+priv fn Server.eyes(sv: Server, e: qcvm.Entity) -> qcvm.Vec3 fails { qcvm.Fault.Kind } { sv.vm.vector(e, .Origin)?.add(sv.vm.vector(e, .ViewOfs)?) }
+
+/// The leaf of the world that `p` is in.
+priv fn Server.leaf_of(sv: Server, p: qcvm.Vec3) -> u64 fails { qcvm.Fault.Kind } {
+    let .Some(world) = sv.models[1].brush else { fail .BadTree }
+    sv.trees[0].points.leaf_at(world.heads[0], p)?
+}
+
+priv fn Server.is_alive(sv: Server, player: qcvm.Entity) -> bool fails { qcvm.Fault.Kind } {
+    sv.vm.entities.is_in_use(player) && !(sv.vm.float(player, .Health)? <= 0.0)
+}
+
+/// Turns to the next living player, or stays, and notes what can be seen from there.
+priv fn Server.next_lookout(mut sv: Server) fails { qcvm.Fault.Kind } {
+    let slots = sv.vm.entities.players()
+    let last = std.num.clamp(sv.lookout.player.slot(), 1, slots)
+    let i = last
+    loop {
+        i = i % slots + 1
+        if i == last || sv.is_alive(qcvm.Entity.at(i))? && !sv.vm.has_flag(qcvm.Entity.at(i), qcvm.FL_NOTARGET)? { break }
+    }
+    let player = qcvm.Entity.at(i)
+    let eyes = sv.eyes(player)?
+    sv.lookout = Lookout { player, checked_at: sv.vm.time, eyes, visible: sv.sight.row(sv.leaf_of(eyes)?) }
+}
+
+/// `checkclient`: the player that monsters may notice in this tenth of a second, if `self` could see
+/// them, or the world.
+pub fn Server.check_client(mut sv: Server) -> qcvm.Entity fails { qcvm.Fault.Kind } {
+    // Some programs without players have no such fields.
+    if sv.vm.entities.players() == 0 || !sv.vm.has_field(.Health) || !sv.vm.has_field(.ViewOfs) { return qcvm.WORLD }
+    if sv.vm.time - sv.lookout.checked_at >= 0.1 { sv.next_lookout()? }
+    let player = sv.lookout.player
+    if !sv.is_alive(player)? { return qcvm.WORLD }
+    let eyes = sv.eyes(sv.vm.me()?)?
+    let way = eyes.sub(sv.lookout.eyes)
+    if way.dot(way) > MAX_SIGHT * MAX_SIGHT { return qcvm.WORLD }
+    if is_visible(sv.lookout.visible, sv.leaf_of(eyes)?) { player } else { qcvm.WORLD }
+}

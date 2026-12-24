@@ -1,8 +1,8 @@
 # bqserver
 
-Enough of a Quake server, around [qcvm](../../pkg/qcvm/README.md), to run id Software's levels: monsters, physics, doors, weapons and a player. It draws nothing and plays no sound. What a player would see or hear comes out as events.
+Runs id Software's levels without a screen: monsters, physics, doors, weapons and a player. The game itself is a library, [qcserver](../../pkg/qcserver/README.md), which says how it differs from FTEQW. This is the command around it, which finds the files, follows a script and prints what came of it.
 
-It's here as a test of the tools: a game that was compiled or translated should play the same as the original. It isn't a server to play on, and it has no saved games, cheats, translations or network.
+It's here as a test of the tools: a game that was compiled or translated should play the same as the original. It isn't a server to play on.
 
 ```bash
 blood build bqserver.main
@@ -63,31 +63,3 @@ The programs may differ in everything else, such as the order of their definitio
 - The order of the lines that a program prints on the console in one frame isn't compared, as `eprint` lists fields in the order that the program defines them.
 - A field of the game's own only counts once it changes something else.
 - When a function has a name that the other program doesn't know, it's enough that both have set one.
-
-## As a library
-
-```text
-let server = Server.new(progs.Program.from_bytes(program)?)
-let player = server.join("ranger", 0)?
-let _ = server.enter_level("e1m1", Level.from_bytes(bsp)?)?
-loop {
-    server.set_input(player, Input { forward: 400.0 })?
-    let failures = server.frame(0.05)?          // one server frame
-    for event in server.take_events() { .. }    // sounds, text, particles, messages
-    if server.request is .Some(request) { .. }  // load that level, and call `enter_level` again
-}
-```
-
-[cli/session.blood](cli/session.blood) and [cli/play.blood](cli/play.blood) are a small host: about 150 lines, besides the code that finds files and reads scripts.
-
-## Differences from FTEQW that can matter
-
-The game plays as in [FTEQW](https://github.com/fte-team/fteqw), in single player and with its default settings. To check that, I patched FTEQW's dedicated server to print 50 fields of every entity after each frame, and ran id's 32 single-player levels in both: for 100 seconds without a player, and with one who follows a script until it or the level ends, which is 9 to 99 seconds. All the numbers agreed to within 0.01, and the rest was the same.
-
-These are the differences:
-
-- `random()` has a fixed seed, so runs repeat exactly.
-- A fault in one entity's code is recorded and the level goes on. FTEQW ends the game.
-- Client code (`csprogs.dat`) doesn't run, and many builtins that only FTEQW or DarkPlaces have are faults. `checkextension` only admits to what works.
-- There is room for 16 players at most, and exactly as many as `maxplayers` says.
-- The `pause` command goes to the host.

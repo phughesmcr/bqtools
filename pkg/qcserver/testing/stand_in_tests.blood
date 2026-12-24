@@ -1,0 +1,255 @@
+/// `qc` stands in for the engine when a game runs as ordinary Blood. It has only a floor, but what it does
+/// over one should be what a server does. So random things are let go in both, and watched side by side.
+namespace qcserver
+
+/// How far a server keeps things off the floor.
+priv const CLEARANCE: f32 = 0.03125
+
+/// A thing that's on the move, as big as a player.
+@derive(Show)
+priv struct Mover {
+    movetype: u64
+    solid: u64
+    flags: u32
+    height: i64
+    velocity: [i64; 3]
+    spin: i64
+    /// The frame that it thinks in. At 0 it never does.
+    thinks_in: u64
+}
+
+/// Halfway through the frame, which no rounding takes to another.
+priv fn Mover.nextthink(m: Mover) -> f32 {
+    if m.thinks_in == 0 { 0.0 } else { (m.thinks_in.to_f32() - 0.5) * FRAME.to_f32() }
+}
+
+/// Every way to move that a server has for something that isn't a player, with its number.
+priv const WAYS: [(qc.Movetype, u64); 10] = [
+    (.None, 0), (.AngleNoClip, 1), (.Step, 4), (.Fly, 5), (.Toss, 6), (.Push, 7), (.NoClip, 8), (.FlyMissile, 9), (.Bounce, 10),
+    (.BounceMissile, 11),
+]
+
+priv const SOLIDS: [qc.Solid; 4] = [.Not, .Trigger, .Bbox, .Slidebox]
+
+priv fn draw_mover(mut t: std.Tape) -> Mover {
+    Mover {
+        movetype: t.pick(WAYS.len()),
+        solid: t.pick(SOLIDS.len()),
+        flags: [0u32, qc.FL_FLY, qc.FL_SWIM, qc.FL_ONGROUND][t.pick(4)],
+        height: t.int_span(0, 100),
+        velocity: [t.int_span(-300, 300), t.int_span(-300, 300), t.int_span(-300, 300)],
+        spin: t.int_span(-300, 300),
+        thinks_in: t.uint_span(0, 30),
+    }
+}
+
+/// How it's doing.
+@derive(Copy, Show)
+priv struct Snapshot {
+    origin: qc.Vec3
+    velocity: qc.Vec3
+    yaw: f32
+    ltime: f32
+    flags: u32
+    thinks: u64
+    touches: u64
+}
+
+priv fn Snapshot.is_like(a: Snapshot, b: Snapshot) -> bool {
+    qc.vlen(a.origin.sub(b.origin)) < 0.05
+        && qc.vlen(a.velocity.sub(b.velocity)) < 0.05
+        && is_close(a.yaw, b.yaw)
+        && is_close(a.ltime, b.ltime)
+        && a.flags == b.flags
+        && a.thinks == b.thinks
+        && a.touches == b.touches
+}
+
+/// The smallest world for `qc`: one thing, and counts of what happened to it.
+priv struct Yard {
+    engine: qc.Engine
+    bodies: std.arena.Arena<qc.Entity, qc.Body>
+    thinks: u64 = 0
+    touches: u64 = 0
+}
+
+impl qc.Game for Yard {
+    fn engine(w: Yard) -> view qc.Engine { w.engine }
+    fn with_engine(mut w: Yard, change: (mut qc.Engine) -> ()) { change(mut w.engine) }
+    fn edict_count(w: Yard) -> u64 { w.bodies.len() }
+    fn spawn(mut w: Yard) -> qc.Entity { w.bodies.alloc(qc.Body {}) }
+    fn is_free(w: Yard, e: qc.Entity) -> bool { w.bodies[e].is_free }
+    fn body(w: Yard, e: qc.Entity) -> qc.Body { w.bodies[e].clone() }
+    fn set_body(mut w: Yard, e: qc.Entity, body: qc.Body) { w.bodies.set_at(e, body.clone()) }
+    fn think(mut w: Yard, _e: qc.Entity) { w.thinks += 1 }
+    fn touch(mut w: Yard, _e: qc.Entity, _other: qc.Entity) { w.touches += 1 }
+}
+
+/// A yard with nothing in it but the world.
+priv fn yard() -> Yard {
+    Yard { engine: qc.Engine { floor: CLEARANCE }, bodies: std.arena.Arena.from_vec([qc.Body {}]) }
+}
+
+priv const MAN_LOW: qc.Vec3 = qc.Vec3 { x: -16.0, y: -16.0, z: -24.0 }
+
+priv fn there(v: qcvm.Vec3) -> qc.Vec3 { qc.vec3(v.x, v.y, v.z) }
+
+/// What `qc` makes of a thing, frame by frame.
+priv fn in_yard(mover: Mover, frames: u64) -> Vec<Snapshot> {
+    let w = yard()
+    let e = w.spawn()
+    w.with_body(e) { body =>
+        body.mins = MAN_LOW
+        body.movetype = WAYS[mover.movetype].0
+        body.solid = SOLIDS[mover.solid]
+        body.flags = mover.flags
+        body.origin.z = mover.height.to_f32() - MAN_LOW.z + CLEARANCE
+        body.velocity = qc.vec3(mover.velocity[0].to_f32(), mover.velocity[1].to_f32(), mover.velocity[2].to_f32())
+        body.avelocity.y = mover.spin.to_f32()
+        body.nextthink = mover.nextthink()
+    }
+    let seen: Vec<Snapshot> = []
+    for _ in 0..frames {
+        w.frame(FRAME.to_f32())
+        let body = w.body(e)
+        seen.push(Snapshot {
+            origin: body.origin,
+            velocity: body.velocity,
+            yaw: body.angles.y,
+            ltime: body.ltime,
+            flags: body.flags,
+            thinks: w.thinks,
+            touches: w.touches,
+        })
+    }
+    seen
+}
+
+/// What a server makes of it.
+priv fn in_room(mover: Mover, frames: u64) -> Vec<Snapshot>
+    needs { qcvm.Console }
+    fails { progs.Error, Level.Error, qcvm.Fault.Kind }
+{
+    let sv = room_with("")?
+    sv.vm.set_float(THING, .Movetype, WAYS[mover.movetype].1.to_f32())?
+    sv.vm.set_float(THING, .Solid, mover.solid.to_f32())?
+    sv.vm.set_float(THING, .Flags, mover.flags.to_f32())?
+    // `qc` has no water, and takes a swimmer to be in some.
+    sv.vm.set_float(THING, .Waterlevel, 1.0)?
+    sv.vm.set_vector(THING, .Origin, qcvm.vec3(0.0, 0.0, mover.height.to_f32() - MAN.low.z + CLEARANCE))?
+    sv.vm.set_vector(THING, .Velocity, qcvm.vec3(mover.velocity[0].to_f32(), mover.velocity[1].to_f32(), mover.velocity[2].to_f32()))?
+    sv.vm.set_vector(THING, .Avelocity, qcvm.vec3(0.0, mover.spin.to_f32(), 0.0))?
+    sv.vm.set_float(THING, .Nextthink, mover.nextthink())?
+    // A function that does nothing. The server counts the thinks by itself.
+    sv.vm.set_word(THING, .Think, sv.function("worldspawn"))?
+    sv.vm.set_word(THING, .Touch, sv.function("count"))?
+    sv.vm.time = 0.0
+    let thinks = sv.thinks
+    let touches = sv.touches()?
+    let seen: Vec<Snapshot> = []
+    for _ in 0..frames {
+        assert sv.run_frames(1)? == 0
+        seen.push(Snapshot {
+            origin: there(sv.vm.vector(THING, .Origin)?),
+            velocity: there(sv.vm.vector(THING, .Velocity)?),
+            yaw: sv.vm.vector(THING, .Angles)?.y,
+            ltime: sv.vm.float(THING, .Ltime)?,
+            flags: sv.vm.float(THING, .Flags)?.to_u32(),
+            thinks: sv.thinks - thinks,
+            touches: (sv.touches()? - touches).to_u64(),
+        })
+    }
+    seen
+}
+
+test "things move over qc's floor as they do on a server's" (seed: u64) {
+    verify.property(seed: seed, trials: 200) { mut t =>
+        let mover = draw_mover(mut t)
+        t.show("mover", mover)
+        let ours = in_yard(mover, 40)
+        provide { qcvm.Console.Null } {
+            let played: Option<Vec<Snapshot>> = try in_room(mover, 40)
+            let .Some(theirs) = played else { return false }
+            for i in 0..ours.len() {
+                if !ours[i].is_like(theirs[i]) {
+                    t.show("frame", i)
+                    t.show("qc", ours[i])
+                    t.show("server", theirs[i])
+                    return false
+                }
+            }
+            true
+        }
+    }
+}
+
+/// A monster in the air, which drops to the floor if that's near enough, turns, and takes a step.
+@derive(Copy, Show)
+priv struct Errand {
+    height: i64
+    yaw: i64
+    ideal_yaw: i64
+    yaw_speed: i64
+    way: i64
+    dist: i64
+}
+
+priv fn draw_errand(mut t: std.Tape) -> Errand {
+    Errand {
+        height: t.int_span(0, 300),
+        yaw: t.int_span(-720, 720),
+        ideal_yaw: t.int_span(0, 359),
+        yaw_speed: t.int_span(-90, 90),
+        way: t.int_span(-360, 360),
+        dist: t.int_span(0, 30),
+    }
+}
+
+/// Whether it found the floor, whether it could walk, where it is then and which way it faces.
+priv fn run_in_yard(errand: Errand) -> (bool, bool, qc.Vec3, f32) {
+    let w = yard()
+    let e = w.spawn()
+    w.with_body(e) { body =>
+        body.mins = MAN_LOW
+        body.origin.z = errand.height.to_f32() - MAN_LOW.z + CLEARANCE
+        body.angles.y = errand.yaw.to_f32()
+        body.ideal_yaw = errand.ideal_yaw.to_f32()
+        body.yaw_speed = errand.yaw_speed.to_f32()
+    }
+    let has_dropped = w.droptofloor(e)
+    w.changeyaw(e)
+    let has_walked = w.walkmove(e, errand.way.to_f32(), errand.dist.to_f32())
+    (has_dropped, has_walked, w.body(e).origin, w.body(e).angles.y)
+}
+
+priv fn run_in_room(errand: Errand) -> (bool, bool, qc.Vec3, f32)
+    needs { qcvm.Console }
+    fails { progs.Error, Level.Error, qcvm.Fault.Kind }
+{
+    let sv = room_with("\"movetype\" \"4\" \"solid\" \"3\"")?
+    sv.vm.set_vector(THING, .Origin, qcvm.vec3(0.0, 0.0, errand.height.to_f32() - MAN.low.z + CLEARANCE))?
+    sv.vm.set_vector(THING, .Angles, qcvm.vec3(0.0, errand.yaw.to_f32(), 0.0))?
+    sv.vm.set_float(THING, .IdealYaw, errand.ideal_yaw.to_f32())?
+    sv.vm.set_float(THING, .YawSpeed, errand.yaw_speed.to_f32())?
+    sv.vm.set_float(THING, .Flags, 0.0)?
+    sv.vm.set_me(THING)?
+    let has_dropped = sv.drop_to_floor()?
+    sv.change_yaw()?
+    let has_walked = sv.walk_move(errand.way.to_f32(), errand.dist.to_f32())?
+    (has_dropped, has_walked, there(sv.vm.vector(THING, .Origin)?), sv.vm.vector(THING, .Angles)?.y)
+}
+
+test "monsters drop, turn and walk in qc as they do on a server" (seed: u64) {
+    verify.property(seed: seed, trials: 200) { mut t =>
+        let errand = draw_errand(mut t)
+        t.show("errand", errand)
+        let ours = run_in_yard(errand)
+        provide { qcvm.Console.Null } {
+            let played: Option<(bool, bool, qc.Vec3, f32)> = try run_in_room(errand)
+            let .Some(theirs) = played else { return false }
+            t.show("qc", ours)
+            t.show("server", theirs)
+            ours.0 == theirs.0 && ours.1 == theirs.1 && qc.vlen(ours.2.sub(theirs.2)) < 0.05 && ours.3 == theirs.3
+        }
+    }
+}

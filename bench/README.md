@@ -30,7 +30,7 @@ blood bench --compare before
 
 ## What it measures against
 
-None of them comes with this repository, though it has the few lines of Rust that run `qcvm`. `vm` and `compilers` need macOS or Linux, which report the time that a program spent. [gmqcc](https://github.com/graphitemaster/gmqcc) builds both its compiler and its VM:
+None of them comes with this repository, though it has the few lines of Rust that run the crate `qcvm`. `vm` and `compilers` need macOS or Linux, which report the time that a program spent. [gmqcc](https://github.com/graphitemaster/gmqcc) builds both its compiler and its VM:
 
 ```bash
 make CXXFLAGS="-O3 -std=c++14 -ffp-contract=off" gmqcc qcvm
@@ -38,7 +38,7 @@ make CXXFLAGS="-O3 -std=c++14 -ffp-contract=off" gmqcc qcvm
 
 `-ffp-contract=off` matters on Apple silicon. Without it Clang joins a multiplication and an addition into one step that rounds once, and gmqcc then works out some constants differently from any VM. On a Mac, add `LDFLAGS=`, as its linker doesn't know the options in gmqcc's makefile.
 
-[qcvm](https://crates.io/crates/qcvm) is a library in Rust, and no relation of gmqcc's VM, which has the same name. [rust-qcvm](rust-qcvm/src/main.rs) is a small program around it, with the builtins and entities that it leaves to its user:
+The Rust crate [qcvm](https://crates.io/crates/qcvm) is no relation of gmqcc's VM or of [this repository's](../pkg/qcvm/README.md), though all three have the same name. [rust-qcvm](rust-qcvm/src/main.rs) is a small program around it, with the builtins and entities that it leaves to its user:
 
 ```bash
 cargo build --release --manifest-path bench/rust-qcvm/Cargo.toml
@@ -68,7 +68,7 @@ It reads the `progs.src` in the current folder, so `bqbench` gives each compiler
 - Each time is the fastest of 25 runs. They take turns, so a busy moment slows them all. Run it in the foreground, as a Mac may put work in the background on its slower cores, where the results differ.
 - It also times a program that does nothing, and subtracts that. What's left is the work, without the start.
 - bqcvm runs in a process of its own like the others, but it's `bqbench` again, with bqcvm's code in it. The `bqcvm` program may be a little faster or slower.
-- `qcvm` is timed twice: as an interpreter, which is what it does by default, and with its JIT, which compiles the program to machine code first. The JIT's times include that, which is 1 to 6 ms here. `rust-qcvm` lets it look each builtin up only once, and leaves its cache for entities off, as that makes these programs slower.
+- The Rust crate is timed twice: as an interpreter, which is what it does by default, and with its JIT, which compiles the program to machine code first. The JIT's times include that, which is 1 to 6 ms here. `rust-qcvm` lets it look each builtin up only once, and leaves its cache for entities off, as that makes these programs slower.
 - gmqcc and fteqcc run with `-std=qcc`, for the language that a game for `qcc` is written in, and otherwise as they are. gmqcc then leaves most of its optimizations off. fteqcc has the ones on that it calls safe for debuggers. `-O0` would turn those off, but it's several times slower then, as temporary values no longer share space.
 
 Before it times a program, it checks that every VM gives the same answer.

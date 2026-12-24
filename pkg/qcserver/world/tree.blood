@@ -1,0 +1,216 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Follows world.c and q1bsp.c in Quake, Ironwail and FTEQW. Copyright id Software and others: see COPYRIGHT.
+
+/// How a level answers "can a box move from here to there?"
+///
+/// The level's compiler splits space in two with a plane, then splits each half again, until every
+/// piece is all solid or all open. A `Tree` holds those planes. The one for boxes is made of walls that
+/// the compiler already moved outwards by half a player's size, so a moving box becomes a moving point.
+namespace qcserver
+
+/// How close to a surface a trace stops.
+priv const GAP: f64 = 0.03125
+
+/// Limits for damaged trees, which could loop.
+priv const MAX_DEPTH: u64 = 1024
+priv const MAX_VISITS: u64 = 1000000
+
+/// Splits space at `dist` along `normal`.
+@derive(Copy, Eq)
+pub struct Plane {
+    pub normal: qcvm.Vec3
+    pub dist: f32
+    /// The axis that the plane is square to, or more than 2.
+    pub axis: u64
+}
+
+/// A piece of space that isn't split any more.
+@derive(Copy, Eq)
+pub struct Leaf {
+    pub contents: i32
+    /// Its place in the level's list, in the tree for points. `Sight` goes by it.
+    pub number: u32 = 0
+}
+
+/// Where a side of a plane leads.
+@derive(Copy, Eq)
+pub enum Branch { Node(u32), Leaf(Leaf) }
+
+/// A plane, and what is on either side of it.
+@derive(Copy, Eq)
+pub struct Node {
+    pub plane: Plane
+    pub front: Branch
+    pub back: Branch
+}
+
+/// The planes that divide a level or a model. Branches name them by their place in the list.
+pub struct Tree {
+    pub nodes: Vec<Node>
+}
+
+/// What a box or point ran into on its way.
+@derive(Copy)
+pub struct Trace {
+    /// No open space was found on the way.
+    pub all_solid: bool = true
+    pub start_solid: bool = false
+    pub in_open: bool = false
+    pub in_water: bool = false
+    /// How much of the way was clear.
+    pub fraction: f32 = 1.0
+    pub end: qcvm.Vec3
+    /// The surface that stopped it.
+    pub normal: qcvm.Vec3 = qcvm.ZERO
+    pub dist: f32 = 0.0
+    pub hit: Option<qcvm.Entity> = .None
+}
+
+/// How far `p` is in front of the plane.
+priv fn Plane.distance(plane: Plane, p: qcvm.Vec3) -> f32 {
+    (if plane.axis < 3 { p.axis(plane.axis) } else { plane.normal.dot(p) }) - plane.dist
+}
+
+priv fn Tree.node(tree: Tree, i: u32) -> Node fails { qcvm.Fault.Kind } {
+    if i.to_u64() >= tree.nodes.len() { fail .BadTree }
+    tree.nodes[i.to_u64()]
+}
+
+/// Whether `branch` leads anywhere.
+pub fn Tree.has(tree: Tree, branch: Branch) -> bool {
+    match branch {
+        .Node(i) => i.to_u64() < tree.nodes.len()
+        .Leaf(_) => true
+    }
+}
+
+/// What fills the tree under `from` at `p`.
+pub fn Tree.contents(tree: Tree, from: Branch, p: qcvm.Vec3) -> i32 fails { qcvm.Fault.Kind } {
+    let at = from
+    for _ in 0..=tree.nodes.len() {
+        match at {
+            .Leaf(leaf) => return leaf.contents
+            .Node(i) => {
+                let node = tree.node(i)?
+                at = if node.plane.distance(p) < 0.0 { node.back } else { node.front }
+            }
+        }
+    }
+    fail .BadTree
+}
+
+/// Traces from `start` to `end` through the tree under `head`, in its own coordinates.
+pub fn Tree.trace(tree: Tree, head: Branch, start: qcvm.Vec3, end: qcvm.Vec3, stops: Stops) -> Trace fails { qcvm.Fault.Kind } {
+    let search = Search { start, end, stops, found: Trace { end } }
+    let _ = search.follow(tree, head, Part { from: start, to: end }, 0)?
+    search.found
+}
+
+/// A part of the line that is being traced, and which fractions of the whole line it covers.
+@derive(Copy)
+priv struct Part {
+    from: qcvm.Vec3
+    to: qcvm.Vec3
+    low: f32 = 0.0
+    high: f32 = 1.0
+}
+
+/// What a part of the line met.
+@derive(Copy, Eq)
+priv enum Met {
+    Open
+    Solid
+    /// A surface, which `Search.found` describes.
+    Surface
+}
+
+priv struct Search {
+    start: qcvm.Vec3
+    end: qcvm.Vec3
+    stops: Stops
+    found: Trace
+    visits: u64 = 0
+}
+
+/// Follows a part of the line down the tree under `from`, noting what it finds.
+///
+/// This is the heart of Quake's collision, FTEQW's `Q1BSP_RecursiveHullTrace`. A line that crosses a
+/// plane is cut in two there. The near part goes first, so the first solid thing it meets is the
+/// closest.
+priv fn Search.follow(mut s: Search, tree: Tree, from: Branch, part: Part, depth: u64) -> Met fails { qcvm.Fault.Kind } {
+    if depth > MAX_DEPTH { fail .BadTree }
+    let at = from
+    loop {
+        let node = match at {
+            .Leaf(leaf) => return s.enter(leaf.contents)
+            .Node(i) => tree.node(i)?
+        }
+        s.visits += 1
+        if s.visits > MAX_VISITS { fail .BadTree }
+        let d1 = node.plane.distance(part.from)
+        let d2 = node.plane.distance(part.to)
+        if d1 >= 0.0 && d2 >= 0.0 {
+            at = node.front
+            continue
+        }
+        if d1 < 0.0 && d2 < 0.0 {
+            at = node.back
+            continue
+        }
+
+        // Going by the whole line keeps errors from adding up as the parts get shorter.
+        let start = node.plane.distance(s.start)
+        let end = node.plane.distance(s.end)
+        let k = start / (start - end)
+        if k < part.low { k = part.low }
+        if k > part.high { k = part.high }
+        let middle = s.start.towards(s.end, k)
+        let (near, far) = if start < 0.0 { (node.back, node.front) } else { (node.front, node.back) }
+        let met = s.follow(tree, near, Part { to: middle, high: k, ..part }, depth + 1)?
+        if met != .Open && !s.found.all_solid { return met }
+        met = s.follow(tree, far, Part { from: middle, low: k, ..part }, depth + 1)?
+        if met != .Solid { return met }
+        s.stop_at(node.plane, start < 0.0)
+        return .Surface
+    }
+}
+
+/// Notes what fills a part of the line.
+priv fn Search.enter(mut s: Search, contents: i32) -> Met {
+    if s.stops.has(contents) {
+        // Nothing open came before this, so it's where the line starts.
+        if s.found.all_solid { s.found.start_solid = true }
+        return .Solid
+    }
+    s.found.all_solid = false
+    if is_liquid(contents) { s.found.in_water = true } else { s.found.in_open = true }
+    .Open
+}
+
+/// Ends the trace just before a plane with solid space on its far side.
+///
+/// As in FTEQW, that also happens to a line that starts in solid space, wherever a plane cuts it before
+/// more of the same. Such a trace has a `fraction` and a surface, but `start_solid` tells the truth.
+priv fn Search.stop_at(mut s: Search, plane: Plane, is_behind: bool) {
+    s.found.normal = if is_behind { qcvm.ZERO.sub(plane.normal) } else { plane.normal }
+    s.found.dist = if is_behind { -plane.dist } else { plane.dist }
+    let start = s.found.normal.dot(s.start) - s.found.dist
+    let end = s.found.normal.dot(s.end) - s.found.dist
+    let k = ((start.to_f64() - GAP) / (start - end).to_f64()).to_f32()
+    s.found.fraction = if !(k >= 0.0) { 0.0 } else { std.num.min(k, 1.0) }
+    s.found.end = s.start.towards(s.end, s.found.fraction)
+}
+
+/// A tree for a box, which is solid inside. With this one kind of trace does for everything.
+pub fn Tree.from_box(b: qcvm.Bounds) -> Tree {
+    let outside = Branch.Leaf(Leaf { contents: EMPTY })
+    let nodes: Vec<Node> = Vec.with_capacity(6)
+    for axis in 0..3 {
+        let normal = qcvm.ZERO.with_axis(axis, 1.0)
+        let below_top = Branch.Node((axis * 2 + 1).to_u32())
+        let above_bottom = if axis == 2 { Branch.Leaf(Leaf { contents: SOLID }) } else { Branch.Node((axis * 2 + 2).to_u32()) }
+        nodes.push(Node { plane: Plane { normal, dist: b.high.axis(axis), axis }, front: outside, back: below_top })
+        nodes.push(Node { plane: Plane { normal, dist: b.low.axis(axis), axis }, front: above_bottom, back: outside })
+    }
+    Tree { nodes }
+}

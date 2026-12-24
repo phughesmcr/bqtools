@@ -1,0 +1,173 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Follows world.c and q1bsp.c in Quake, Ironwail and FTEQW. Copyright id Software and others: see COPYRIGHT.
+
+/// Traces through the level and everything in it.
+namespace qcserver
+
+/// Which entities a trace can hit.
+@derive(Copy, Eq, Show)
+pub enum Against {
+    Everything
+    /// Only the level and its doors, lifts and the like.
+    Brushes
+    /// Everything, and monsters are bigger than they look. Missiles use this.
+    WideMonsters
+    /// The level alone.
+    World
+}
+
+/// Reads `traceline`'s third argument. FTEQW's higher bits are for programs that ask for them by name.
+pub fn Against.from_float(x: f32) -> Against {
+    match x.to_i32() & 3 {
+        1 => .Brushes
+        2 => .WideMonsters
+        3 => .World
+        _ => .Everything
+    }
+}
+
+priv const WIDE: qcvm.Bounds = qcvm.Bounds { low: qcvm.Vec3 { x: -15.0, y: -15.0, z: -15.0 }, high: qcvm.Vec3 { x: 15.0, y: 15.0, z: 15.0 } }
+
+/// The low corners of the boxes that a level's trees were made for: a point, a player and an ogre.
+priv const HULL_LOW: [qcvm.Vec3; 3] = [qcvm.ZERO, qcvm.Vec3 { x: -16.0, y: -16.0, z: -24.0 }, qcvm.Vec3 { x: -32.0, y: -32.0, z: -24.0 }]
+
+/// Moves a box of `size` from `start` to `end`, and returns what it hits first. It passes through
+/// `skip`, whatever `skip` owns, and `skip`'s owner. This is the engine's `World_Move`.
+pub fn Server.trace(sv: Server, start: qcvm.Vec3, end: qcvm.Vec3, size: qcvm.Bounds, against: Against, skip: qcvm.Entity) -> Trace fails { qcvm.Fault.Kind } {
+    let mover = sv.mover_kind(skip, size)?
+    let found = sv.trace_one(qcvm.WORLD, start, end, size, mover)?
+    if against == .World { return found }
+    let wide = if against == .WideMonsters { WIDE } else { size }
+    let around = whole_way(start, end, wide)
+    for e in sv.areas.near(around) {
+        if !sv.can_hit(e, around, against, skip)? { continue }
+        let its_size = if sv.vm.has_flag(e, qcvm.FL_MONSTER)? { wide } else { size }
+        found.add(sv.trace_one(e, start, end, its_size, mover)?)
+    }
+    found
+}
+
+/// Moves the box of `e` itself.
+pub fn Server.trace_from(sv: Server, e: qcvm.Entity, start: qcvm.Vec3, end: qcvm.Vec3, against: Against) -> Trace fails { qcvm.Fault.Kind } {
+    sv.trace(start, end, sv.vm.size(e)?, against, e)?
+}
+
+/// The box around everywhere that a box passes, with a little to spare.
+priv fn whole_way(start: qcvm.Vec3, end: qcvm.Vec3, size: qcvm.Bounds) -> qcvm.Bounds {
+    let out = qcvm.POINT
+    for i in 0..3 {
+        let a = start.axis(i)
+        let b = end.axis(i)
+        out.low = out.low.with_axis(i, (if b > a { a } else { b }) + size.low.axis(i) - 1.0)
+        out.high = out.high.with_axis(i, (if b > a { b } else { a }) + size.high.axis(i) + 1.0)
+    }
+    out
+}
+
+priv fn Server.can_hit(sv: Server, e: qcvm.Entity, around: qcvm.Bounds, against: Against, skip: qcvm.Entity) -> bool fails { qcvm.Fault.Kind } {
+    let solid = sv.vm.solid(e)?
+    if !solid.is_obstacle() || e == skip { return false }
+    if against == .Brushes && solid != .Brush { return false }
+    if !around.touches(sv.vm.reach(e)?) { return false }
+    // The world owns nothing, though an entity without an owner names it as one.
+    if skip == qcvm.WORLD { return true }
+    // Points never meet.
+    if sv.vm.vector(skip, .Size)?.x != 0.0 && sv.vm.vector(e, .Size)?.x == 0.0 { return false }
+    sv.vm.entity(e, .Owner)? != skip && sv.vm.entity(skip, .Owner)? != e
+}
+
+/// Takes another entity's trace into account. The nearest hit counts, but a start inside of anything
+/// is a start inside.
+priv fn Trace.add(mut found: Trace, t: Trace) {
+    let start_solid = found.start_solid || t.start_solid
+    let all_solid = found.all_solid || t.all_solid
+    if t.fraction < found.fraction {
+        found = t
+    } else if (t.start_solid || t.all_solid) && (found.hit is .None || t.fraction == found.fraction) {
+        found.hit = t.hit
+    }
+    found.start_solid = start_solid
+    found.all_solid = all_solid
+}
+
+/// Traces a box against one entity.
+priv fn Server.trace_one(sv: Server, e: qcvm.Entity, start: qcvm.Vec3, end: qcvm.Vec3, size: qcvm.Bounds, mover: MoverKind) -> Trace fails { qcvm.Fault.Kind } {
+    let stops: Stops = if mover == .Player { .WallsAndClip } else { .Walls }
+    if sv.forced_contents(e)? is .Some(contents) {
+        if !mover.stops_at(contents) { return Trace { end, all_solid: false, in_open: true } }
+        stops = .AllButEmpty
+    }
+    let t = if end.has_nan() {
+        // It goes nowhere, and counts as stuck.
+        Trace { end, in_open: true }
+    } else if sv.brush_shape(e)? is .Some((brush, _)) {
+        sv.trace_brush(e, brush, start, end, size, stops)?
+    } else {
+        sv.trace_box(e, start, end, size)?
+    }
+    if t.fraction == 1.0 { t.end = end }
+    if t.fraction < 1.0 || t.start_solid || t.all_solid { t.hit = .Some(e) }
+    t
+}
+
+/// The shape of `e` and its size. Only `SOLID_BSP` with a brush model has one, and anything else is a
+/// box.
+///
+/// id's engine stops the game when the model isn't made of brushes, or without `MOVETYPE_PUSH`. FTEQW
+/// doesn't mind.
+pub fn Server.brush_shape(sv: Server, e: qcvm.Entity) -> Option<(Brush, qcvm.Bounds)> fails { qcvm.Fault.Kind } {
+    let i = sv.vm.float(e, .Modelindex)?.to_i32()
+    if sv.vm.solid(e)? != .Brush || i < 0 || i.to_u64() >= sv.models.len() { return .None }
+    let model = sv.models[i.to_u64()]
+    if model.brush is .Some(brush) { .Some((brush, model.bounds)) } else { .None }
+}
+
+priv fn Server.trace_box(sv: Server, e: qcvm.Entity, start: qcvm.Vec3, end: qcvm.Vec3, size: qcvm.Bounds) -> Trace fails { qcvm.Fault.Kind } {
+    let origin = sv.vm.vector(e, .Origin)?
+    // The box becomes a point if the entity grows by as much.
+    let grown = qcvm.Bounds { low: sv.vm.vector(e, .Mins)?.sub(size.high), high: sv.vm.vector(e, .Maxs)?.sub(size.low) }
+    let t = Tree.from_box(grown).trace(.Node(0), start.sub(origin), end.sub(origin), .Walls)?
+    // FTEQW always says that some of the way was open, even from inside the box.
+    Trace { end: t.end.add(origin), in_open: true, ..t }
+}
+
+priv fn Server.trace_brush(sv: Server, e: qcvm.Entity, brush: Brush, start: qcvm.Vec3, end: qcvm.Vec3, size: qcvm.Bounds, stops: Stops) -> Trace fails { qcvm.Fault.Kind } {
+    let hull = sv.hull_for(brush, size.high.x - size.low.x)
+    let origin = sv.vm.vector(e, .Origin)?
+    let from = start.sub(origin)
+    let to = end.sub(origin)
+    // The box's corner, not its origin, has to line up with the tree's.
+    let offset = HULL_LOW[hull].sub(size.low)
+    let .Some(axes) = sv.turned_axes(e)? else {
+        let t = sv.trace_hull(brush, hull, from.sub(offset), to.sub(offset), stops)?
+        return Trace { end: t.end.add(offset).add(origin), ..t }
+    }
+    let t = sv.trace_hull(brush, hull, turned(from.sub(offset), axes), turned(to.sub(offset), axes), stops)?
+    // The engine also makes up for axes that aren't quite one unit long, which is lost in rounding.
+    let normal = axes[0].scale(t.normal.x).add(axes[1].scale(t.normal.y)).add(axes[2].scale(t.normal.z))
+    Trace { end: from.towards(to, t.fraction).add(origin), normal, ..t }
+}
+
+priv fn Server.trace_hull(sv: Server, brush: Brush, hull: u64, from: qcvm.Vec3, to: qcvm.Vec3, stops: Stops) -> Trace fails { qcvm.Fault.Kind } {
+    if hull == 0 { return sv.trees[brush.trees].points.trace(brush.heads[0], from, to, stops)? }
+    sv.trees[brush.trees].boxes.trace(brush.heads[hull], from, to, stops)?
+}
+
+/// Which tree is for a box this wide: 0 for points, 1 for men or 2 for ogres. A file may lack the last
+/// two, and the next smaller one has to do.
+priv fn Server.hull_for(sv: Server, brush: Brush, width: f32) -> u64 {
+    if width < 3.0 || !sv.trees[brush.trees].boxes.has(brush.heads[1]) { return 0 }
+    if width.to_f64() <= 32.1 || !sv.trees[brush.trees].boxes.has(brush.heads[2]) { 1 } else { 2 }
+}
+
+/// The directions of a turned entity's own x, y and z.
+pub fn Server.turned_axes(sv: Server, e: qcvm.Entity) -> Option<[qcvm.Vec3; 3]> fails { qcvm.Fault.Kind } {
+    let angles = sv.vm.vector(e, .Angles)?
+    if angles.is_zero() { return .None }
+    let axes = qcvm.Axes.from_angles(angles)
+    // Its y points to the left.
+    .Some([axes.forward, qcvm.ZERO.sub(axes.right), axes.up])
+}
+
+/// `v` as something with these axes sees it.
+priv fn turned(v: qcvm.Vec3, axes: [qcvm.Vec3; 3]) -> qcvm.Vec3 { qcvm.vec3(v.dot(axes[0]), v.dot(axes[1]), v.dot(axes[2])) }

@@ -1,0 +1,123 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Follows sv_init.c and sv_main.c in Quake, Ironwail and FTEQW. Copyright id Software and others: see COPYRIGHT.
+
+/// Starting a level.
+///
+/// The level's file lists its entities as text. The program has a function for each kind, named after
+/// its `classname`, and running those is what fills the level with monsters and doors.
+namespace qcserver
+
+/// The fields that every level needs.
+priv const LEVEL_FIELDS: [qcvm.Field; 26] = [
+    .Absmin, .Absmax, .Origin, .Angles, .Velocity, .Avelocity, .Mins, .Maxs, .Size, .Movetype, .Solid, .Flags, .Owner
+    .Modelindex, .Touch, .Blocked, .Think, .Nextthink, .Ltime, .Enemy, .Goalentity, .Groundentity, .IdealYaw
+    .YawSpeed, .Watertype, .Waterlevel
+]
+
+/// The fields that players need besides.
+priv const PLAYER_FIELDS: [qcvm.Field; 17] = [
+    .Health, .ViewOfs, .VAngle, .Punchangle, .Oldorigin, .Fixangle, .TeleportTime, .Movedir, .Button0, .Button2
+    .Impulse, .DmgTake, .DmgSave, .DmgInflictor, .Colormap, .Team, .Netname
+]
+
+/// What came of a level's entities.
+pub struct Loaded {
+    pub spawned: u64 = 0
+    /// Left out by the skill or deathmatch flags.
+    pub skipped: u64 = 0
+    /// Classnames without a spawn function.
+    pub unknown: Vec<str>
+    pub failures: Vec<Failure>
+}
+
+/// Starts `level` as `maps/NAME.bsp` the way `sv.request` says, or as a new game without one. Runs its
+/// spawn functions, lets things settle for two frames, and brings in the players that joined.
+pub fn Server.enter_level(mut sv: Server, name: str, move level: Level) -> Loaded needs { qcvm.Console } fails { qcvm.Fault.Kind } {
+    let lost: Vec<Failure> = match sv.request.clone() ?? .Map(name.clone()) {
+        .Change(_) => sv.save_parms()
+        .Map(_) => {
+            sv.forget_progress()
+            []
+        }
+        .Restart => []
+    }
+    let loaded = sv.settle(name, move level)?
+    for player in sv.joined_players() {
+        try { sv.put_client(player)? } catch {
+            kind => loaded.failures.push(sv.failure(player, move kind))
+        }
+    }
+    loaded.failures.append_move(move lost)
+    loaded
+}
+
+/// Starts a level and runs its first two frames, without players.
+pub fn Server.settle(mut sv: Server, name: str, move level: Level) -> Loaded needs { qcvm.Console } fails { qcvm.Fault.Kind } {
+    let loaded = sv.start_level(name, move level)?
+    for _ in 0..2 {
+        sv.run_entities(0.1, .AllButPlayers, mut loaded.failures)?
+    }
+    sv.is_settled = true
+    loaded
+}
+
+/// Starts `level` with empty places for the players, and runs its spawn functions. `enter_level` does
+/// more, and is the one for playing.
+pub fn Server.start_level(mut sv: Server, name: str, move level: Level) -> Loaded needs { qcvm.Console } fails { qcvm.Fault.Kind } {
+    for field in LEVEL_FIELDS {
+        let _ = sv.vm.require_field(field)?
+    }
+    sv.forget_level()
+    sv.add_level_models(name, level)
+    sv.areas = Areas.new(level.models[0].bounds)
+    sv.trees[0] = level.trees
+    sv.sight = level.sight
+
+    sv.vm.set_word(qcvm.WORLD, .Model, sv.models[1].handle)?
+    sv.vm.set_float(qcvm.WORLD, .Modelindex, 1.0)?
+    sv.vm.set_float(qcvm.WORLD, .Solid, qcvm.SOLID_BRUSH)?
+    sv.vm.set_float(qcvm.WORLD, .Movetype, qcvm.MOVE_PUSH)?
+    let bounds = level.models[0].bounds
+    for (field, corner) in [(qcvm.Field.Mins, bounds.low), (.Absmin, bounds.low), (.Maxs, bounds.high), (.Absmax, bounds.high)] {
+        sv.vm.set_vector(qcvm.WORLD, field, corner)?
+    }
+    sv.vm.globals.set_word(sv.vm.at(.Mapname)?, sv.vm.strings.keep(std.bytes.of_str(name)))
+    // A game is one or the other, and with both set it's cooperative.
+    let coop = sv.cvars.get("coop")
+    if coop != 0.0 {
+        sv.vm.globals.set_float(sv.vm.at(.Coop)?, coop)
+    } else {
+        sv.vm.globals.set_float(sv.vm.at(.Deathmatch)?, sv.cvars.get("deathmatch"))
+    }
+    sv.vm.set_optional(.Serverflags, sv.server_flags)
+    let loaded = sv.spawn_all(level.entities)?
+    // Mappers turn the world to say which way the sun shines.
+    sv.vm.set_vector(qcvm.WORLD, .Angles, qcvm.ZERO)?
+    sv.vm.is_loading = false
+    loaded
+}
+
+/// Forgets the last level, but not the players, console variables and model files.
+priv fn Server.forget_level(mut sv: Server) {
+    sv.vm.restart(sv.clients.len())
+    sv.vm.time = 1.0
+    sv.find_auto_cvars()
+    sv.models.truncate(1)
+    sv.sounds = Set.new()
+    sv.lookout = Lookout {}
+    sv.commands.clear()
+    sv.request = .None
+    sv.is_changing = false
+    sv.is_settled = false
+    sv.thinks = 0
+}
+
+/// Precaches the level itself, and the doors and such that are part of it.
+priv fn Server.add_level_models(mut sv: Server, name: str, level: Level) {
+    for i in 0..level.models.len() {
+        let model: str = if i == 0 { "maps/$name.bsp" } else { "*$i" }
+        let handle = sv.vm.strings.keep(std.bytes.of_str(model))
+        let brush = Brush { trees: 0, heads: level.models[i].heads }
+        sv.models.push(Model { name: model, handle, bounds: level.models[i].bounds, brush: .Some(brush) })
+    }
+}

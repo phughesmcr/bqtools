@@ -1,8 +1,8 @@
 # A tour of the code
 
-Quake (1996) keeps its rules out of the engine. What an ogre does, how a door opens and how much a rocket hurts are written in a small language, QuakeC, and compiled to a file called `progs.dat`. `bqcvm` runs that file, and `bqserver` is the part of the engine that the file talks to.
+Quake (1996) keeps its rules out of the engine. What an ogre does, how a door opens and how much a rocket hurts are written in a small language, QuakeC, and compiled to a file called `progs.dat`. `qcvm` runs that file, and `qcserver` is the part of the engine that the file talks to.
 
-The stops below go from the outside in. Each names the files, what they do, and the Blood to look out for. You need no Quake knowledge, and can stop after the third with a good idea of how it all works. The machine is a package, `qcvm`, and the game around it another, `bqserver`. The file format is a third, `progs`, because the compilers need it too. A name from another package starts with that package's, such as `progs.Program`. Within a package no file imports another; the folders are only there for readers.
+The stops below go from the outside in. Each names the files, what they do, and the Blood to look out for. You need no Quake knowledge, and can stop after the third with a good idea of how it all works. The machine is a package, `qcvm`, and the game around it another, `qcserver`. The file format is a third, `progs`, because the compilers need it too. `bqcvm` and `bqserver` are the commands around the first two. A name from another package starts with that package's, such as `progs.Program`. Within a package no file imports another; the folders are only there for readers.
 
 | Folder in `qcvm` | What's in it |
 |---|---|
@@ -12,14 +12,18 @@ The stops below go from the outside in. Each names the files, what they do, and 
 | `math/`, `text/` | Vectors and angles, numbers and words |
 | `testing/` | What the tests share |
 
-| Folder in `bqserver` | What's in it |
+| Folder in `qcserver` | What's in it |
 |---|---|
 | `world/` | The level: its shape, the entities it starts with, and who is where in it |
 | `physics/` | How things move |
 | `game/` | Starting levels, running frames, players |
 | `builtins/` | What programs ask of a level |
-| `cli/`, `compare/` | The command line, and how it tells whether two programs play the same |
 | `testing/` | What the tests share |
+
+| Folder in `bqserver` | What's in it |
+|---|---|
+| `cli/` | The command line, and a small host for the server |
+| `compare/` | How it tells whether two programs play the same |
 
 ## 1. The front door
 
@@ -69,7 +73,7 @@ Together they make engine code read like the game: `vm.set_vector(e, .Velocity, 
 
 ## 5. The shape of a level
 
-[qcvm/math/vec3.blood](pkg/qcvm/math/vec3.blood), [bqserver/world/tree.blood](apps/bqserver/world/tree.blood), [bqserver/world/trace.blood](apps/bqserver/world/trace.blood)
+[qcvm/math/vec3.blood](pkg/qcvm/math/vec3.blood), [qcserver/world/tree.blood](pkg/qcserver/world/tree.blood), [qcserver/world/trace.blood](pkg/qcserver/world/trace.blood)
 
 "What does this box hit first on its way from here to there?" Bullets, footsteps and falling all come down to that.
 
@@ -79,7 +83,7 @@ Together they make engine code read like the game: `vm.set_vector(e, .Velocity, 
 
 ## 6. Things that move
 
-[bqserver/physics/turn.blood](apps/bqserver/physics/turn.blood), then whichever you like: [fly](apps/bqserver/physics/fly.blood), [slide](apps/bqserver/physics/slide.blood), [push](apps/bqserver/physics/push.blood), [swing](apps/bqserver/physics/swing.blood), [monsters](apps/bqserver/physics/monsters.blood), [chase](apps/bqserver/physics/chase.blood), [players](apps/bqserver/physics/players.blood)
+[qcserver/physics/turn.blood](pkg/qcserver/physics/turn.blood), then whichever you like: [fly](pkg/qcserver/physics/fly.blood), [slide](pkg/qcserver/physics/slide.blood), [push](pkg/qcserver/physics/push.blood), [swing](pkg/qcserver/physics/swing.blood), [monsters](pkg/qcserver/physics/monsters.blood), [chase](pkg/qcserver/physics/chase.blood), [players](pkg/qcserver/physics/players.blood)
 
 - **`match` as a table of contents.** `move_entity` is one line for each kind of movement. The compiler knows if you forget one.
 - **One idea to a file.** Each opens with what it is about in plain words.
@@ -87,7 +91,7 @@ Together they make engine code read like the game: `vm.set_vector(e, .Velocity, 
 
 ## 7. What programs ask for
 
-[qcvm/builtins/table.blood](pkg/qcvm/builtins/table.blood), [qcvm/builtins/run.blood](pkg/qcvm/builtins/run.blood), [bqserver/server.blood](apps/bqserver/server.blood), and [qcvm/builtins/sprintf.blood](pkg/qcvm/builtins/sprintf.blood) for a small parser
+[qcvm/builtins/table.blood](pkg/qcvm/builtins/table.blood), [qcvm/builtins/run.blood](pkg/qcvm/builtins/run.blood), [qcserver/server.blood](pkg/qcserver/server.blood), and [qcvm/builtins/sprintf.blood](pkg/qcvm/builtins/sprintf.blood) for a small parser
 
 - **Turn numbers into names early.** Programs ask for builtin 14, or for `spawn`. Both become `.Spawn` before anything runs, and the rest of the code only knows that.
 - **One `match` hands on to another.** `Server.builtin` does what needs a level, and gives the rest to `Vm.builtin`.
@@ -95,7 +99,7 @@ Together they make engine code read like the game: `vm.set_vector(e, .Velocity, 
 
 ## 8. A whole game
 
-[bqserver/game/start.blood](apps/bqserver/game/start.blood), [bqserver/game/frame.blood](apps/bqserver/game/frame.blood), [bqserver/game/outbox.blood](apps/bqserver/game/outbox.blood)
+[qcserver/game/start.blood](pkg/qcserver/game/start.blood), [qcserver/game/frame.blood](pkg/qcserver/game/frame.blood), [qcserver/game/outbox.blood](pkg/qcserver/game/outbox.blood)
 
 - **Events instead of callbacks.** The game doesn't play a sound, it adds `.Sound { .. }` to a list. That keeps graphics and audio out of it, and lets a test compare what happened with `==`.
 - **Failures are data.** When a monster's code breaks, `frame` returns it in a list and the others go on.
@@ -111,8 +115,8 @@ Together they make engine code read like the game: `vm.set_vector(e, .Velocity, 
 Each file's tests are beside it, in `*_tests.blood`. Three helpers make them short:
 
 - [progs/testing/assembler_tests.blood](pkg/progs/testing/assembler_tests.blood) writes programs, one instruction at a time.
-- [bqserver/testing/programs_tests.blood](apps/bqserver/testing/programs_tests.blood) has the little game that several tests share, with the QuakeC they stand for.
-- [bqserver/testing/room_tests.blood](apps/bqserver/testing/room_tests.blood) builds a level with a floor and a cube.
+- [qcserver/testing/programs_tests.blood](pkg/qcserver/testing/programs_tests.blood) has the little game that several tests share, with the QuakeC they stand for.
+- [qcserver/testing/room_tests.blood](pkg/qcserver/testing/room_tests.blood) builds a level with a floor and a cube.
 
 Good ones to start with:
 
@@ -120,11 +124,11 @@ Good ones to start with:
 - [disk/pak_tests.blood](pkg/disk/pak_tests.blood) reads and writes files that only exist in memory, with `MemFs`.
 - [bqserver/cli/commands_tests.blood](apps/bqserver/cli/commands_tests.blood) plays a whole game that way. The commands can't tell, because they only ever asked for `std.sys.Fs`.
 - [qcvm/machine/expressions_tests.blood](pkg/qcvm/machine/expressions_tests.blood) makes up expressions, runs them on the VM, and checks the answers against Blood's own arithmetic.
-- [bqserver/world/level_tests.blood](apps/bqserver/world/level_tests.blood) has a fuzz test. It takes a `std.Tape` of random choices, and Blood runs it many times. Try more with `blood test -k "damaged levels" --seeds 1000`.
+- [qcserver/world/level_tests.blood](pkg/qcserver/world/level_tests.blood) has a fuzz test. It takes a `std.Tape` of random choices, and Blood runs it many times. Try more with `blood test -k "damaged levels" --seeds 1000`.
 
 ## Change something
 
 1. In `pkg/qcvm/machine/loop.blood`, swap the `a` and `b` of `.SubF` and run `blood test -k "expressions come"`. The test finds a big expression that goes wrong, and shows you a small one.
-2. In `apps/bqserver/game/cvars.blood`, set `sv_gravity` to 100 and run `blood test`. Which tests notice?
-3. Add a command to `apps/bqserver/game/player_commands.blood` that heals the player, and a test beside the others in `apps/bqserver/game/commands_tests.blood`.
-4. Add a variant to `Event`. The compiler stops at `Event.text_len`, `Event.describe` and `Server.print_texts`, whose `match`es name every one. Give the one in `apps/bqserver/cli/play.blood` a `_` at its end, and it stops at two. What would you no longer hear about?
+2. In `pkg/qcserver/game/cvars.blood`, set `sv_gravity` to 100 and run `blood test`. Which tests notice?
+3. Add a command to `pkg/qcserver/game/player_commands.blood` that heals the player, and a test beside the others in `pkg/qcserver/game/commands_tests.blood`.
+4. Add a variant to `Event`. The compiler stops at `Event.text_len`, `describe_event` and `print_texts`, whose `match`es name every one. Give the one in `apps/bqserver/cli/play.blood` a `_` at its end, and it stops at two. What would you no longer hear about?

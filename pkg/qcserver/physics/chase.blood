@@ -1,0 +1,115 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Follows sv_move.c in Quake, Ironwail and FTEQW. Copyright id Software and others: see COPYRIGHT.
+
+/// How monsters find their way. They don't plan: they step towards their goal, and when something is in
+/// the way they try other directions until one works.
+namespace qcserver
+
+/// `dist` units in the direction `yaw`.
+priv fn along(yaw: f32, dist: f32) -> qcvm.Vec3 {
+    let (sin, cos) = qcvm.yaw_sin_cos(yaw)
+    qcvm.vec3((cos * dist.to_f64()).to_f32(), (sin * dist.to_f64()).to_f32(), 0.0)
+}
+
+/// `walkmove`: moves `self` if it isn't falling and can go there.
+pub fn Server.walk_move(mut sv: Server, yaw: f32, dist: f32) -> bool needs { qcvm.Console } fails { qcvm.Fault.Kind } {
+    let me = sv.vm.me()?
+    if !sv.vm.has_flag(me, qcvm.FL_SUPPORTED)? { return false }
+    let has_moved = sv.step(me, along(yaw, dist), .Now)?
+    sv.vm.set_me(me)?
+    has_moved
+}
+
+/// `ChangeYaw`: turns `self` towards `ideal_yaw` by at most `yaw_speed`.
+pub fn Server.change_yaw(mut sv: Server) fails { qcvm.Fault.Kind } {
+    let me = sv.vm.me()?
+    let angles = sv.vm.vector(me, .Angles)?
+    let now = qcvm.wrap_angle(angles.y)
+    let turn = sv.vm.float(me, .IdealYaw)? - now
+    let speed = sv.vm.float(me, .YawSpeed)?
+    if turn == 0.0 { return }
+    // The short way round.
+    if turn >= 180.0 { turn -= 360.0 } else if turn <= -180.0 { turn += 360.0 }
+    if turn > 0.0 {
+        if turn > speed { turn = speed }
+    } else if turn < -speed {
+        turn = -speed
+    }
+    sv.vm.set_vector(me, .Angles, qcvm.Vec3 { y: qcvm.wrap_angle(now + turn), ..angles })?
+}
+
+/// `movetogoal`: takes `self` a step of `dist` towards its `goalentity`.
+pub fn Server.move_to_goal(mut sv: Server, dist: f32) needs { qcvm.Console } fails { qcvm.Fault.Kind } {
+    let me = sv.vm.me()?
+    let goal = sv.vm.entity(me, .Goalentity)?
+    if !sv.vm.has_flag(me, qcvm.FL_SUPPORTED)? {
+        sv.vm.return_float(0.0)
+        return
+    }
+    if sv.vm.entity(me, .Enemy)? != qcvm.WORLD && sv.is_near(me, goal, dist)? { return }
+    // Now and then a monster picks a new way for no reason, which makes a crowd spread out.
+    if sv.vm.random.next() & 3 == 1 || !sv.step_towards(me, sv.vm.float(me, .IdealYaw)?, dist)? { sv.new_direction(me, goal, dist)? }
+}
+
+/// Whether `e` is within `dist` of `goal` on every axis.
+priv fn Server.is_near(sv: Server, e: qcvm.Entity, goal: qcvm.Entity, dist: f32) -> bool fails { qcvm.Fault.Kind } {
+    let near = sv.vm.reach(e)?.grown(qcvm.vec3(dist, dist, dist))
+    sv.vm.reach(goal)?.touches(near)
+}
+
+/// Turns `self` towards `yaw` and steps that way. It stays put if it hasn't turned far enough.
+priv fn Server.step_towards(mut sv: Server, e: qcvm.Entity, yaw: f32, dist: f32) -> bool needs { qcvm.Console } fails { qcvm.Fault.Kind } {
+    sv.vm.set_float(e, .IdealYaw, yaw)?
+    sv.change_yaw()?
+    let start = sv.vm.vector(e, .Origin)?
+    let has_moved = sv.step(e, along(yaw, dist), .Later)?
+    let off = qcvm.wrap_angle(yaw - sv.vm.vector(e, .Angles)?.y)
+    if has_moved && off > 45.0 && off < 315.0 { sv.vm.set_vector(e, .Origin, start)? }
+    sv.link_and_touch(e)?
+    has_moved
+}
+
+/// Picks a new direction towards `goal`: straight there, along either axis, onwards, any way that
+/// works, and last of all back. This is the engine's `SV_NewChaseDir`.
+priv fn Server.new_direction(mut sv: Server, e: qcvm.Entity, goal: qcvm.Entity, dist: f32) needs { qcvm.Console } fails { qcvm.Fault.Kind } {
+    let old = qcvm.wrap_angle((sv.vm.float(e, .IdealYaw)? / 45.0).trunc() * 45.0)
+    let back = qcvm.wrap_angle(old - 180.0)
+    let to = sv.vm.vector(goal, .Origin)?.sub(sv.vm.vector(e, .Origin)?)
+    let x = one_of(to.x, 0.0, 180.0)
+    let y = one_of(to.y, 90.0, 270.0)
+    if sv.try_way(e, diagonal(x, y), back, dist)? { return }
+
+    let is_swapped = sv.vm.random.next() & 1 != 0 || to.y.abs() > to.x.abs()
+    if sv.try_way(e, if is_swapped { y } else { x }, back, dist)? { return }
+    if sv.try_way(e, if is_swapped { x } else { y }, back, dist)? { return }
+    if sv.step_towards(e, old, dist)? { return }
+
+    let is_rising = sv.vm.random.next() & 1 != 0
+    for i in 0..8 {
+        let way = (if is_rising { i * 45 } else { 315 - i * 45 }).to_f32()
+        if sv.try_way(e, .Some(way), back, dist)? { return }
+    }
+    if sv.step_towards(e, back, dist)? { return }
+    sv.vm.set_float(e, .IdealYaw, old)?
+    // It's stuck, perhaps because its floor went away.
+    if !sv.has_floor(e)? { sv.vm.add_flag(e, qcvm.FL_PARTIALGROUND)? }
+}
+
+/// Steps in the direction `way`, unless that is nowhere or back.
+priv fn Server.try_way(mut sv: Server, e: qcvm.Entity, way: Option<f32>, back: f32, dist: f32) -> bool needs { qcvm.Console } fails { qcvm.Fault.Kind } {
+    let .Some(yaw) = way else { return false }
+    yaw != back && sv.step_towards(e, yaw, dist)?
+}
+
+/// The direction to go along one axis, or neither if it's close enough.
+priv fn one_of(distance: f32, ahead: f32, behind: f32) -> Option<f32> {
+    if distance > 10.0 { .Some(ahead) } else if distance < -10.0 { .Some(behind) } else { .None }
+}
+
+/// The direction between those along the two axes.
+priv fn diagonal(x: Option<f32>, y: Option<f32>) -> Option<f32> {
+    let east = x?
+    let north = y?
+    // 215 is id's slip for 225. Monsters have walked a little askew since 1996.
+    .Some(if east == 0.0 { if north == 90.0 { 45.0 } else { 315.0 } } else if north == 90.0 { 135.0 } else { 215.0 })
+}

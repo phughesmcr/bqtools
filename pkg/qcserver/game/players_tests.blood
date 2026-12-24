@@ -1,0 +1,180 @@
+namespace qcserver
+
+test "players join, leave and fill the server" {
+    provide { qcvm.Console.Null } {
+        let sv = server_with(game_program(.WithPlayers))?
+        assert sv.set_max_players(2)
+        let first = sv.join("a", 0)?
+        assert first == qcvm.Entity.at(1)
+        let _ = sv.enter_level("test", room(WORLDSPAWN)?)?
+        assert sv.touches()? == 9.0
+        let second = sv.join("b", 4)?
+        assert sv.is_playing(second)
+        assert sv.vm.float(second, .Team)? == 4.0
+        assert (try sv.join("c", 0)).is_err()
+        sv.leave_game(first)?
+        assert !sv.is_playing(first)
+        assert sv.join("c", 0)? == first
+    }
+}
+
+test "a program without the players' fields has no players" {
+    provide { qcvm.Console.Null } {
+        let sv = server_with(game_program(.Basic))?
+        assert (try sv.join("a", 0)).is_err()
+    }
+}
+
+test "controls reach the program, and impulses count once" {
+    provide { qcvm.Console.Null } {
+        let sv = room_with_player(qcvm.vec3(0.0, 0.0, 24.03125))?
+        sv.set_input(PLAYER, Input { angles: qcvm.vec3(10.0, 45.0, 0.0), fire: true, impulse: 7 })?
+        let _ = sv.frame(FRAME)?
+        assert sv.vm.float(PLAYER, .Button0)? == 1.0
+        assert sv.vm.float(PLAYER, .Impulse)? == 7.0
+        assert is_close(sv.vm.vector(PLAYER, .VAngle)?.y, 45.0)
+        // The body tilts a third as far as the view, the other way.
+        assert is_close(sv.vm.vector(PLAYER, .Angles)?.x, -10.0 / 3.0)
+        sv.vm.set_float(PLAYER, .Impulse, 0.0)?
+        let _ = sv.frame(FRAME)?
+        assert sv.vm.float(PLAYER, .Impulse)? == 0.0
+        // Nobody has the second place.
+        assert (try sv.set_input(qcvm.Entity.at(2), Input {})).is_err()
+    }
+}
+
+test "the game can turn a player's view" {
+    provide { qcvm.Console.Null } {
+        let sv = room_with_player(qcvm.vec3(0.0, 0.0, 24.03125))?
+        sv.vm.set_float(PLAYER, .Fixangle, 1.0)?
+        sv.vm.set_vector(PLAYER, .Angles, qcvm.vec3(0.0, 180.0, 0.0))?
+        sv.vm.set_float(PLAYER, .Health, 0.0)?
+        let _ = sv.frame(FRAME)?
+        assert sv.input(PLAYER)?.angles == qcvm.vec3(0.0, 180.0, 0.0)
+    }
+}
+
+test "what players carry lasts through a level change but not a new game" {
+    provide { qcvm.Console.Null } {
+        let sv = room_with_player(qcvm.vec3(0.0, 0.0, 24.03125))?
+        let parm1 = sv.vm.at(.Parm1)?
+        assert sv.vm.globals.float(parm1) == 0.0
+        // `SetChangeParms` writes 5. A restart brings back what was carried in.
+        for request in [Request.Change("test"), Request.Restart] {
+            sv.request = .Some(request.clone())
+            let _ = sv.enter_level("test", room(WORLDSPAWN)?)?
+            assert sv.vm.globals.float(parm1) == 5.0
+            assert sv.request is .None
+        }
+        sv.vm.globals.set_float(parm1, 0.0)
+        sv.request = .Some(.Map("test"))
+        let _ = sv.enter_level("test", room(WORLDSPAWN)?)?
+        assert sv.client(PLAYER)?.parms == .Some([0.0f32; 16])
+    }
+}
+
+test "a player whom the game fails to bring in leaves the place free" {
+    provide { qcvm.Console.Null } {
+        let sv = server_with(game_program(.WithPlayers))?
+        let _ = sv.enter_level("test", room(WORLDSPAWN)?)?
+        let place = sv.vm.at(.PutClientInServer)?
+        let put_client = sv.vm.globals.word(place)
+        sv.vm.globals.set_word(place, 0)
+        assert (try sv.join("a", 0)).is_err()
+        assert sv.joined_players().is_empty()
+        sv.vm.globals.set_word(place, put_client)
+        assert sv.join("b", 0)? == PLAYER
+    }
+}
+
+test "one player's fault doesn't keep the others from carrying anything along" {
+    let a = game_program(.WithPlayers)
+    // Every build of the game puts these in the same places.
+    let vm = qcvm.Vm.new(progs.Program.from_bytes(game_program(.WithPlayers).finish())?)
+    // `void() think_first = { self.think (); };`, which fails for whoever has no `think`.
+    let think = a.word(vm.require_field(.Think)?.to_u32())
+    let found = a.word(0)
+    let _ = a.function("think_first", progs.Locals {})
+    a.emit(.LoadFnc, [vm.at(.Me)?, think, found])
+    a.emit(.Call0, [found])
+    a.emit(.Done, [])
+    provide { qcvm.Console.Null } {
+        let sv = server_with(a)?
+        assert sv.set_max_players(2)
+        let first = sv.join("a", 0)?
+        let second = sv.join("b", 0)?
+        let _ = sv.enter_level("test", room(WORLDSPAWN)?)?
+        sv.vm.set_word(second, .Think, sv.function("SetChangeParms"))?
+        sv.vm.globals.set_word(sv.vm.at(.SetChangeParms)?, sv.function("think_first"))
+        sv.request = .Some(.Change("test"))
+        let loaded = sv.enter_level("test", room(WORLDSPAWN)?)?
+        assert [failure.entity for failure in loaded.failures] == [first]
+        assert sv.client(first)?.parms is .Some(parms) && parms[0] == 0.0
+        assert sv.client(second)?.parms is .Some(parms) && parms[0] == 5.0
+    }
+}
+
+test "SetChangeParms starts from what the player brought" {
+    provide { qcvm.Console.Null } {
+        let sv = room_with_player(qcvm.vec3(0.0, 0.0, 24.03125))?
+        let brought = [0.0f32; 16]
+        brought[1] = 7.0
+        sv.set_client(PLAYER, Client { parms: .Some(brought), ..sv.client(PLAYER)?.to_owned() })
+        // The program may have used the globals for something else since.
+        sv.vm.globals.set_float(sv.vm.at(.Parm1)? + 1, 99.0)
+        assert sv.save_parms().is_empty()
+        assert sv.client(PLAYER)?.parms is .Some(parms) && parms[0] == 5.0 && parms[1] == 7.0
+    }
+}
+
+test "a player leaves nothing behind for the next one" {
+    provide { qcvm.Console.Null } {
+        let sv = room_with_player(qcvm.vec3(0.0, 0.0, 24.03125))?
+        sv.leave_game(PLAYER)?
+        assert sv.vm.float(PLAYER, .Health)? == 0.0 && sv.vm.float(PLAYER, .Solid)? == 0.0
+        assert !sv.areas.near(qcvm.Bounds { low: MAN.low.scale(9.0), high: MAN.high.scale(9.0) }).contains(PLAYER)
+    }
+}
+
+test "a player's body and view start out settled" {
+    let a = game_program(.WithPlayers)
+    // Every build of the game puts these in the same places.
+    let vm = qcvm.Vm.new(progs.Program.from_bytes(game_program(.WithPlayers).finish())?)
+    let fixangle = a.word(vm.require_field(.Fixangle)?.to_u32())
+    let origin = a.word(vm.require_field(.Origin)?.to_u32())
+    let spot = a.word(0)
+    let one = a.float(1.0)
+    let _ = a.function("appear", progs.Locals {})
+    a.emit(.Address, [vm.at(.Me)?, fixangle, spot])
+    a.emit(.StorePF, [one, spot])
+    a.emit(.Address, [vm.at(.Me)?, origin, spot])
+    a.emit(.StorePF, [one, spot])
+    a.emit(.Done, [])
+    provide { qcvm.Console.Null } {
+        let sv = server_with(a)?
+        let _ = sv.enter_level("test", room(WORLDSPAWN)?)?
+        sv.vm.globals.set_word(sv.vm.at(.PutClientInServer)?, sv.function("appear"))
+        let e = sv.join("a", 0)?
+        assert sv.vm.vector(e, .Oldorigin)? == qcvm.vec3(1.0, 0.0, 0.0)
+        assert sv.vm.float(e, .Fixangle)? == 0.0
+    }
+}
+
+test "names are fit for others to see, and everyone has their own" {
+    provide { qcvm.Console.Null } {
+        let sv = server_with(game_program(.WithPlayers))?
+        assert sv.set_max_players(8)
+        let long = "0123456789".repeat(5)
+        for (name, seen) in [
+            ("ranger", "ranger")
+            ("Ranger", "(1)Ranger")
+            ("RANGER", "(2)RANGER")
+            ("\u{1} a: \"b\"; $$c\n ", "a b; c")
+            ("Console", "unnamed")
+            (" ", "(1)unnamed")
+            (long, "0123456789".repeat(4))
+        ] {
+            assert sv.client(sv.join(name, 0)?)?.name == seen
+        }
+    }
+}

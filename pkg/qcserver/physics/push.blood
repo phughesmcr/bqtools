@@ -1,0 +1,142 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Follows sv_phys.c in Quake, Ironwail and FTEQW. Copyright id Software and others: see COPYRIGHT.
+
+/// Doors, lifts and trains. They go where the program sends them, and push whatever is in the way.
+/// swing.blood has those that turn.
+namespace qcserver
+
+/// Runs a pusher's turn. Its clock `ltime` only moves when it does, and stops at `nextthink`, so that
+/// it arrives exactly when it thinks.
+pub fn Server.push_turn(mut sv: Server, e: qcvm.Entity, dt: f64) needs { qcvm.Console } fails { qcvm.Fault.Kind } {
+    let before = sv.vm.float(e, .Ltime)?
+    let due = sv.vm.float(e, .Nextthink)?
+    let is_arriving = due.to_f64() < before.to_f64() + dt
+    let step = if is_arriving { std.f32.max(due - before, 0.0) } else { dt.to_f32() }
+    if step != 0.0 { sv.push_for(e, step)? }
+    if due <= before || due > sv.vm.float(e, .Ltime)? { return }
+
+    let from = sv.vm.vector(e, .Origin)?
+    let facing = sv.vm.vector(e, .Angles)?
+    sv.think(e, sv.vm.time.to_f32())?
+    if !sv.vm.entities.is_in_use(e) { return }
+    // If the program put it somewhere else then what's on it should come along. So it goes back, and is
+    // pushed there. Quake and Ironwail leave its riders behind.
+    let by = sv.vm.vector(e, .Origin)?.sub(from)
+    let turn = sv.vm.vector(e, .Angles)?.sub(facing)
+    if by.length_f32() + turn.length_f32() <= 0.015625 { return }
+    sv.vm.set_vector(e, .Origin, from)?
+    sv.vm.set_vector(e, .Angles, facing)?
+    let _ = sv.push(e, by, turn)?
+}
+
+/// Moves the pusher `e` for `dt` seconds. Its clock stands still if something is in the way.
+priv fn Server.push_for(mut sv: Server, e: qcvm.Entity, dt: f32) needs { qcvm.Console } fails { qcvm.Fault.Kind } {
+    let by = sv.vm.vector(e, .Velocity)?.scale(dt)
+    let turn = sv.vm.vector(e, .Avelocity)?.scale(dt)
+    if by.is_zero() && turn.is_zero() || sv.push(e, by, turn)? { sv.vm.set_float(e, .Ltime, sv.vm.float(e, .Ltime)? + dt)? }
+}
+
+/// Where an entity was before a pusher moved it.
+@derive(Copy)
+priv struct Moved {
+    entity: qcvm.Entity
+    from: qcvm.Vec3
+}
+
+/// How near a pusher has to come to something to push it.
+priv const MARGIN: qcvm.Vec3 = qcvm.Vec3 { x: 0.03125, y: 0.03125, z: 0.03125 }
+
+/// Moves the pusher `e` by `by`, with whatever rides on it or is in its way, and returns whether it could.
+/// If something can't get out of the way then nothing moves, and the pusher's `blocked` function runs.
+priv fn Server.push(mut sv: Server, e: qcvm.Entity, by: qcvm.Vec3, turn: qcvm.Vec3) -> bool needs { qcvm.Console } fails { qcvm.Fault.Kind } {
+    // The rerelease's programs turn things that nobody should turn with.
+    if !turn.is_zero() && !sv.is_rerelease() { return sv.swing(e, by, turn)? }
+    let reach = sv.vm.reach(e)?.moved(by).grown(MARGIN)
+    let from = sv.vm.vector(e, .Origin)?
+    sv.vm.set_vector(e, .Origin, from.add(by))?
+    sv.link(e)?
+
+    let moved: Vec<Moved> = []
+    for i in 1..sv.vm.entities.len() {
+        let x = qcvm.Entity.at(i)
+        // Whatever is stuck in something else can stay there.
+        if !sv.has_to_move(x, e, reach)? || sv.is_stuck_without(x, e)? { continue }
+        if sv.vm.entity(x, .Groundentity)? != e { sv.vm.remove_flag(x, qcvm.FL_ONGROUND)? }
+        let start = sv.vm.vector(x, .Origin)?
+        if sv.shift(x, by)? {
+            moved.push(Moved { entity: x, from: start })
+            continue
+        }
+        sv.vm.set_vector(x, .Origin, start)?
+        if sv.stuck_in(x)? is .None {
+            // It's all right where it was. Let it fall if the pusher went down from under it.
+            if sv.vm.move_type(x)? != .Walk { sv.vm.remove_flag(x, qcvm.FL_ONGROUND)? }
+            continue
+        }
+        if sv.gives_way(x)? { continue }
+
+        sv.vm.set_vector(e, .Origin, from)?
+        sv.link(e)?
+        sv.run_blocked(e, x)?
+        for m in moved {
+            sv.vm.set_vector(m.entity, .Origin, m.from)?
+            sv.link(m.entity)?
+        }
+        return false
+    }
+    true
+}
+
+/// Whether the pusher `e` has to move `x`, because it rides on it or is stuck now that the pusher fills
+/// `reach`.
+pub fn Server.has_to_move(sv: Server, x: qcvm.Entity, e: qcvm.Entity, reach: qcvm.Bounds) -> bool fails { qcvm.Fault.Kind } {
+    let kind = sv.vm.move_type(x)?
+    if !sv.vm.entities.is_in_use(x) || kind == .Push || kind == .Still || kind == .Noclip { return false }
+    let is_rider = sv.vm.has_flag(x, qcvm.FL_ONGROUND)? && sv.vm.entity(x, .Groundentity)? == e
+    is_rider || sv.vm.reach(x)?.overlaps(reach) && sv.stuck_in(x)? is .Some(_)
+}
+
+/// Whether `x` would be stuck even if the pusher `e` weren't there.
+priv fn Server.is_stuck_without(mut sv: Server, x: qcvm.Entity, e: qcvm.Entity) -> bool fails { qcvm.Fault.Kind } {
+    let solid = sv.vm.float(e, .Solid)?
+    sv.vm.set_float(e, .Solid, qcvm.SOLID_NOTHING)?
+    let found = try sv.stuck_in(x)
+    sv.vm.set_float(e, .Solid, solid)?
+    found? is .Some(_)
+}
+
+/// Moves `x` by `by`, and returns whether there was room. Rounding can leave it just inside the pusher, so
+/// if there's none it goes an eighth of a unit further.
+priv fn Server.shift(mut sv: Server, x: qcvm.Entity, by: qcvm.Vec3) -> bool fails { qcvm.Fault.Kind } {
+    for further in [by, by.split().0.scale(0.125)] {
+        sv.vm.set_vector(x, .Origin, sv.vm.vector(x, .Origin)?.add(further))?
+        if sv.stuck_in(x)? is .None {
+            sv.link(x)?
+            return true
+        }
+    }
+    false
+}
+
+/// Whether `x` lets a pusher through. Something without a width can't be crushed, and a corpse is squashed
+/// flat.
+pub fn Server.gives_way(mut sv: Server, x: qcvm.Entity) -> bool fails { qcvm.Fault.Kind } {
+    let size = sv.vm.size(x)?
+    if size.low.x != size.high.x {
+        if sv.vm.solid(x)?.is_obstacle() { return false }
+        let flat = qcvm.vec3(0.0, 0.0, size.low.z)
+        sv.vm.set_vector(x, .Mins, flat)?
+        sv.vm.set_vector(x, .Maxs, flat)?
+    }
+    sv.link(x)?
+    true
+}
+
+/// Tells the pusher `e` what blocked it. A door may hurt it, or go back.
+pub fn Server.run_blocked(mut sv: Server, e: qcvm.Entity, by: qcvm.Entity) needs { qcvm.Console } fails { qcvm.Fault.Kind } {
+    let blocked = sv.vm.word(e, .Blocked)?
+    if blocked == 0 { return }
+    sv.vm.set_me(e)?
+    sv.vm.set_other(by)?
+    sv.nest(blocked)?
+}

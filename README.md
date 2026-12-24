@@ -324,7 +324,7 @@ blood build bqserver.main
 |---|---|
 | [bqcc](apps/bqcc/README.md) | The compiler. It takes QuakeC, or a game in Blood |
 | [bqcvm](apps/bqcvm/README.md) | Runs a program's functions on the VM, and lists their instructions |
-| [bqserver](apps/bqserver/README.md) | Plays Quake's levels without a screen |
+| [bqserver](apps/bqserver/README.md) | Plays Quake's levels without a screen, and compares two builds of a game |
 | [qc2b](apps/qc2b/README.md) | Translates QuakeC to Blood |
 | [b2qc](apps/b2qc/README.md) | Translates some of Blood to QuakeC. Experimental |
 | [bqbench](bench/README.md) | Times the compiler and the VM beside others, and tries random programs on them all |
@@ -332,6 +332,7 @@ blood build bqserver.main
 | Library | What it does |
 |---|---|
 | [qcvm](pkg/qcvm/README.md) | The virtual machine |
+| [qcserver](pkg/qcserver/README.md) | Quake's levels, physics and players around it |
 | [progs](pkg/progs/README.md) | Reads, checks and writes bytecode files, which Quake calls `progs.dat` |
 | [quakec](pkg/quakec/README.md) | Parses, checks and writes QuakeC |
 | [qc](pkg/qc/README.md) | Stands in for the engine, so that a game in Blood can run without one |
