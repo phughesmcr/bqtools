@@ -11,6 +11,7 @@ blood test examples/slice
 It goes back to QuakeC too. What only matters when it runs as Blood, such as [world.blood](world.blood) and the tests, is left out:
 
 ```bash
+blood build b2qc.main
 ./b2qc examples/slice/*.blood -o slice.qc
 ```
 
@@ -19,6 +20,7 @@ It goes back to QuakeC too. What only matters when it runs as Blood, such as [wo
 [level.blood](level.blood) adds a `worldspawn` and a player, which is enough to walk about id's levels:
 
 ```bash
+blood build bqcc.main
 ./bqcc examples/slice/*.blood -o progs.dat
 ```
 
@@ -29,12 +31,12 @@ Put `progs.dat` in a new folder, `slice`, beside Quake's `id1`, and start the en
 | QuakeC | Blood |
 |---|---|
 | `self`, `other` | Parameters |
-| `.float lip;` | A field of `Edict`, which the game declares: `w.ents[me.i].lip` |
+| `.float lip;` | A field of `Edict`, which the game declares: `w.ents[me].lip` |
 | `activator` and other globals | Fields of `World`, which the game declares too: `w.activator` |
 | `time`, `sound(..)`: the engine's globals and builtins | `w.engine.time`, `w.engine.sound(..)` |
 | `spawn()`, `setorigin(..)`: builtins that work on entities | `w.spawn()`, `w.setorigin(..)`, from the trait `qc.Game` |
-| `self.think = door_go_down;` | `w.ents[me.i].think = .Some(door_go_down)` |
-| `find(t, targetname, name)` | `w.find(t) { e => w.ents[e.i].targetname == name }` |
+| `self.think = door_go_down;` | `w.ents[me].think = .Some(door_go_down)` |
+| `find(t, targetname, name)` | `w.find(t) { e => w.ents[e].targetname == name }` |
 | `SUB_Null` | `.None` |
 | `[$stand1, dog_stand2] {..}` | `w.animate(me, STAND, dog_stand2)`, then the body |
 | `world` | `qc.WORLD` |

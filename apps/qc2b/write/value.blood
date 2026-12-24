@@ -9,10 +9,24 @@ namespace qc2b
 @derive(Copy, Eq, Ord)
 pub enum Grip { Whole, Sign, Product, Sum, BitAnd, BitOr, Compare, And, Or, Loose }
 
+/// What some Blood looks into, if it's a look at something in place and not a value of its own. Blood
+/// refuses to change that until the look is over.
+@derive(Copy, Eq)
+pub enum Lender {
+    Nobody
+    /// A global of the engine's.
+    Engine
+    /// A global of the game's.
+    World
+    /// A field of an entity. `is_deep` says whether the world was needed to find the entity too.
+    Entity { is_deep: bool }
+}
+
 /// Some Blood that gives a value.
 pub struct Piece {
     pub text: str
     pub grip: Grip = .Whole
+    pub lender: Lender = .Nobody
     /// The same with its type said, if `text` is only numbers and leaves that to whatever is around it.
     pub typed: Option<str> = .None
 }
@@ -210,13 +224,12 @@ pub fn Writer.value(mut x: Writer, g: Game, term: Term) -> Piece {
         .Vector(v) => whole("qc.vec3(${number(v[0])}, ${number(v[1])}, ${number(v[2])})")
         .Axes(parts) => {
             let values = [Argument { value: parts[i].clone(), name: AXES[i].name() } for i in 0..parts.len()]
-            let texts = x.each_first(g, values)
-            whole("qc.vec3(${std.text.join(texts, ", ")})")
+            whole("qc.vec3(${std.text.join(texts_of(x.each_first(g, values)), ", ")})")
         }
         .Text(text) => whole("\"${x.escaped(g, term.at, text)}\"")
         .Frame(name) => x.frame(g, name)
         .World => whole("qc.WORLD")
-        .Read(slot) => whole(x.read(g, slot))
+        .Read(slot) => Piece { text: x.read(g, slot), lender: x.lender_of(g, slot) }
         .Name(slot) => {
             x.note(g, term.at, .Unsupported { what: "the field `${g.program.slots[slot].name}` as a value" })
             whole("")
@@ -225,7 +238,8 @@ pub fn Writer.value(mut x: Writer, g: Game, term: Term) -> Piece {
         .Made(name) => whole(name)
         .Member(object, slot) => {
             let entity = x.value(g, object)
-            whole("w.ents[${entity.within(.Whole)}.i].${g.names.slots.get_cloned(slot) ?? ""}")
+            let is_deep = entity.lender != .Nobody || object.has_call()
+            Piece { text: "w.ents[${entity.within(.Whole)}].${g.names.slots.get_cloned(slot) ?? ""}", lender: .Entity { is_deep } }
         }
         .Part(whole_vector, axis) => {
             let vector = x.value(g, whole_vector)
@@ -267,6 +281,11 @@ pub fn Writer.read(mut x: Writer, g: Game, slot: SlotId) -> str {
     } else {
         "w.$name"
     }
+}
+
+/// What reading a variable looks into.
+pub fn Writer.lender_of(x: Writer, g: Game, slot: SlotId) -> Lender {
+    if x.names.contains(slot) || g.program.is_constant(slot) { .Nobody } else if is_engine_slot(g.program, slot) { .Engine } else { .World }
 }
 
 /// A number as Blood writes an `f32`.
@@ -385,7 +404,7 @@ pub fn Writer.as_kind(mut x: Writer, g: Game, term: Term, want: Kind) -> Piece {
     let piece = x.value(g, term)
     if want == .Number && have == .Flags { return whole("${piece.typed_within(.Whole)}.to_f32()") }
     if want == .Flags && have == .Number { return whole("${piece.typed_within(.Whole)}.to_u32()") }
-    x.note(g, term.at, .Unsupported { what: "a `${have.type_name()}` as a `${want.type_name()}`" })
+    x.note(g, term.at, .Unsupported { what: "`${have.type_name()}` to `${want.type_name()}`" })
     piece
 }
 
@@ -451,20 +470,24 @@ pub fn nothing(kind: Kind) -> str {
     }
 }
 
+/// The comparison that holds when this one doesn't.
+priv fn opposite_of(op: quakec.Op) -> Option<quakec.Op> {
+    match op {
+        .Eq => .Some(.Ne)
+        .Ne => .Some(.Eq)
+        .Le => .Some(.Gt)
+        .Gt => .Some(.Le)
+        .Ge => .Some(.Lt)
+        .Lt => .Some(.Ge)
+        .Mul | .Div | .BitAnd | .BitOr | .Add | .Sub | .And | .Or => .None
+    }
+}
+
 /// Whether a value is false.
 pub fn Writer.denial(mut x: Writer, g: Game, term: Term) -> Piece {
     match term.kind {
         .Not(operand) => return x.condition(g, operand)
-        .Binary(op, a, b) if op is .Eq | .Ne => return x.compare(g, term, if op == .Eq { .Ne } else { .Eq }, a, b)
-        .Binary(op, a, b) if op is .Le | .Ge | .Lt | .Gt => {
-            let opposite: quakec.Op = match op {
-                .Le => .Gt
-                .Ge => .Lt
-                .Lt => .Ge
-                _ => .Le
-            }
-            return x.compare(g, term, opposite, a, b)
-        }
+        .Binary(op, a, b) => if opposite_of(op) is .Some(opposite) { return x.compare(g, term, opposite, a, b) }
         _ => {}
     }
     match term.ty {
@@ -537,9 +560,12 @@ priv fn Writer.compare(mut x: Writer, g: Game, term: Term, op: quakec.Op, a: Ter
     Piece { text: "${first.within(.BitOr)} ${op.symbol()} ${second.within(.BitOr)}", grip: .Compare }
 }
 
+/// Whether comparing a place with a function only asks if there's one there, as `self.use != SUB_Null` does.
+pub fn Game.asks_if_set(g: Game, place: Term, function: Term) -> bool { g.is_nothing(function) && place.root() is .Some(slot) && !g.flow.is_asked(slot) }
+
 /// Functions can't be compared in Blood, apart from asking whether there's one at all.
 priv fn Writer.compare_functions(mut x: Writer, g: Game, term: Term, op: quakec.Op, a: Term, b: Term) -> Piece {
-    if g.is_nothing(b) && a.root() is .Some(slot) && !g.flow.is_asked(slot) {
+    if g.asks_if_set(a, b) {
         return if op == .Eq { x.denial(g, a) } else { x.condition(g, a) }
     }
     x.note(g, term.at, .Unsupported { what: "a comparison of two functions" })
@@ -614,18 +640,13 @@ priv fn Writer.number_first(mut x: Writer, g: Game, a: Term, b: Term) -> Piece {
 priv fn Writer.settled(mut x: Writer, g: Game, a: Term, piece: Piece, b: Term, at: u64) -> Piece {
     let is_first = g.is_left_first(a, b)
     // What's behind an index, and any text, stays lent until the right side is done.
-    let is_stuck = piece.is_lent(a) && g.effect(b).needs_mut && (is_first || a.ty is .Str || piece.text.contains("["))
+    let is_stuck = piece.is_lent(a) && g.effect(b).needs_mut && (is_first || a.ty is .Str || piece.lender is .Entity { .. })
     let must = is_stuck || (is_first && x.lines.len() > at)
     if must { x.keep_value_at(at, g, a, piece) } else { piece.clone() }
 }
 
-/// Whether some Blood starts from the world, or from the engine alone.
-pub fn is_of_world(text: str) -> bool { text.starts_with("w.") || is_of_engine(text) }
-
-pub fn is_of_engine(text: str) -> bool { text.starts_with("w.engine.") || text.starts_with("engine.") }
-
-/// Whether some Blood is only a look at what the world has.
-pub fn Piece.is_lent(piece: Piece, term: Term) -> bool { !(term.ty is .Float) && is_of_world(piece.text) && !piece.text.ends_with(")") }
+/// Whether some Blood is only a look at what the world has. A number is copied straight away.
+pub fn Piece.is_lent(piece: Piece, term: Term) -> bool { !(term.ty is .Float) && piece.lender != .Nobody }
 
 pub fn Term.has_call(term: Term) -> bool {
     term.any { inner => inner.kind is .Call(_) }
@@ -651,7 +672,7 @@ priv fn Writer.operation(mut x: Writer, g: Game, op: quakec.Op, a: Term, b: Term
         .Mul | .Div => (.Product, .Sign)
         .BitAnd => (.BitAnd, .Whole)
         .BitOr => (.BitOr, .Whole)
-        _ => (.Sum, .Product)
+        .Add | .Sub | .Eq | .Ne | .Le | .Ge | .Lt | .Gt | .And | .Or => (.Sum, .Product)
     }
     // Few people know how tightly `&` and `|` hold, so anything but more of the same gets brackets.
     let before: Grip = if (op is .BitAnd | .BitOr) && first.grip != grip { .Whole } else { grip }

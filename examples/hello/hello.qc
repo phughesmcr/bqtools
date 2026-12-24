@@ -8,7 +8,13 @@ string(float f) ftos = #26;
 string(vector v) vtos = #27;
 float(vector v) vlen = #12;
 
-float(float n) fact = { if (n <= 1) return 1; return n * fact(n - 1); };
+float(float n) fact =
+{
+	local float rest;
+	if (n <= 1) return 1;
+	rest = fact(n - 1);
+	return n * rest;
+};
 
 void() main =
 {

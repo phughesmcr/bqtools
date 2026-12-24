@@ -38,7 +38,7 @@ The stops below go from the outside in. Each names the files, what they do, and 
 [progs/op.blood](../../pkg/progs/op.blood), [progs/program.blood](../../pkg/progs/program.blood), [progs/load.blood](../../pkg/progs/load.blood)
 
 - **Tables, not code.** `OPS` has a row for each instruction: its name, and what its operands mean. The loader checks files with it, and the lister prints with it.
-- **Check once, at the edge.** `Program.from_bytes` either returns a program whose every operand is in range or fails with a `progs.Error` that says which statement is wrong. The interpreter never has to ask again, because the fields are `priv`: other packages can read them, but only `progs` can change them.
+- **Check once, at the edge.** `Program.from_bytes` either returns a program whose every operand is in range or fails with a `progs.Error` that says which statement is wrong. The interpreter never has to ask again, because the fields are `priv`: other packages can read them through methods, but only `progs` can change them.
 - **Say it in the type.** In the file a function with a negative address is a builtin. In `Function` it is `.Code(first)` or `.Builtin(number)`, and nobody has to remember the trick.
 
 ## 3. The machine

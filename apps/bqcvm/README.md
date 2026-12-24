@@ -6,7 +6,7 @@ It's also meant as a program to learn Blood from: real work, in small files that
 
 ## Try it
 
-You need [Blood](https://github.com/anomalyco/blood) 0.0.21 and Clang 16 or later, but not Quake. Blood runs on macOS 15 or later on Apple silicon, and on Linux. It changes quickly before version 1.0, so another version may not build this.
+You need [Blood](https://github.com/anomalyco/blood) 0.0.22 and Clang 16 or later, but not Quake. Blood runs on macOS 15 or later on Apple silicon, and on Linux. It changes quickly before version 1.0, so another version may not build this.
 
 From this folder:
 
@@ -23,15 +23,17 @@ $ ./bqcvm run ../../examples/hello/progs.dat main
 vlen('  6.0   8.0   0.0') = 10
 returned 0.0 or '  0.0   0.0   0.0'
 $ ./bqcvm dis ../../examples/hello/progs.dat fact
-fact: ./hello.qc, 1 parameter, 1 local word
-      1  LE         n, $40=1.0, $55
-      2  IFNOT      $55, -> 4
-      3  RETURN     $40=1.0
-      4  SUB_F      n, $40=1.0, parm0
-      5  CALL1      fact
-      6  MUL_F      n, return, $55
-      7  RETURN     $55
-      8  DONE       $0
+fact: hello.qc, 1 parameter, 2 local words
+      1  LE         n, $42=1.0, $43
+      2  IFNOT      $43, -> 4
+      3  RETURN     $42=1.0
+      4  SUB_F      n, $42=1.0, $44
+      5  STORE_V    $44, parm0
+      6  CALL1      fact
+      7  STORE_F    return, rest
+      8  MUL_F      n, rest, $45
+      9  RETURN     $45
+     10  DONE       $0
 ```
 
 | Command | What it does |

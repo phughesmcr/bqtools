@@ -121,12 +121,12 @@ pub struct Edict {
 
 pub struct World {
     engine: qc.Engine
-    ents: Vec<Edict>
+    ents: std.arena.Arena<qc.Entity, Edict>
     kills: f32
 }
 ```
 
-The world is the struct with a `qc.Engine` in it, and its entities are what its `ents` is a `Vec` of. The names of both are the game's to choose.
+The world is the struct with a `qc.Engine` in it, and its entities are what its `ents` is an `Arena` of. The names of both are the game's to choose.
 
 To run as Blood too, each field needs a default, and the game needs `World.new`, `World.animate` and an `impl qc.Game for World`. The slice has them in [world.blood](../../examples/slice/world.blood), which another game can copy. `@derive(qc.HasBody)` on `Edict` lets `qc` at the fields that the engine works on, and names any that are missing. `b2qc` leaves all of that out.
 
@@ -163,18 +163,18 @@ void() stand1 = [0, stand2]
 | `std.num.min(a, b)` and `max` | An `if` |
 | `x.to_u32()`, `n.to_f32()` | `x \| 0`, or just `x` beside a `&` or `\|`, and `n` |
 | Enums without values, the game's and `qc`'s | `float` constants |
-| `w.ents[e.i].health` | `e.health` |
+| `w.ents[e].health` | `e.health` |
 | `w.kills`, `w.engine.time` | `kills`, `time` |
 | `Option<fn(mut World, qc.Entity)>`, and with a second `qc.Entity` | A `void()` function, or none |
 | `Option<fn(mut World, qc.Entity, f32)>`, or with other parameters | A `void(float)` function, or none |
 | `.None`, `.Some(f)`, `if x is .Some(f)` | An empty function, the function, `if (x)` |
-| `w.find(from) { e => w.ents[e.i].targetname == name }` | `find(from, targetname, name)` |
+| `w.find(from) { e => w.ents[e].targetname == name }` | `find(from, targetname, name)` |
 | `const`, `let`, assignment, `+=` and friends | |
 | `if`, `match`, `while`, `loop`, `break`, `continue`, `return` | |
 
 The engine is all of [`qc`](../../pkg/qc/engine.blood): what its `Engine` and [`Game`](../../pkg/qc/game.blood) do, its functions, constants and enums, and the engine's globals. An entity can have any of the engine's fields.
 
-Functions can have up to 8 parameters, counting neither the world nor what's in `self` and `other`, and can recurse. A game can be any number of files, in one namespace, and they can use each other in any order.
+Functions can have up to 8 parameters besides the world, and can recurse. One that can go in a field has its entities in `self` and `other`, so they don't count. A game can be any number of files, in one namespace, and they can use each other in any order.
 
 All the files in a game's folder can be given, as `examples/slice/*.blood`, although some of what's in them is only for running as Blood. `b2qc` leaves that out:
 
