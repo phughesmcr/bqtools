@@ -32,7 +32,13 @@ make qcc CC=cc CFLAGS="-Wall -O3"
 
 That writes `fteqcc.bin`. Without `CFLAGS` its makefile compiles with no optimization, and the compiler takes half as long again.
 
-Id's `qcc` is in the source that id released with its QuakeC. It reads the `progs.src` in the current folder, so `rivals` gives each compiler its own copy of the game. The game's folder is only read.
+Id's `qcc` is in [the source](https://github.com/id-Software/Quake-Tools) of its tools. From `qcc` there:
+
+```bash
+cc -O3 -w -std=gnu89 -o qcc qcc.c pr_lex.c pr_comp.c cmdlib.c
+```
+
+It reads the `progs.src` in the current folder, so `rivals` gives each compiler its own copy of the game. The game's folder is only read.
 
 ## How it measures
 
@@ -46,7 +52,7 @@ Before it times a program on two VMs, it checks that both give the same answer.
 
 ## What the random programs leave out
 
-They have arithmetic, vectors, entities, text, `if`, `while`, calls and recursion. They stay away from what is known to differ:
+They have arithmetic, vectors, entities, text, fields that hold functions, `if`, `while`, `do`, calls and recursion. They stay away from what is known to differ:
 
 - **Calls inside expressions.** Id's compiler, and so bqcc, lets one call overwrite another's result. gmqcc doesn't.
 - **Builtins that round.** gmqcc's VM works out `vlen` and `normalize` with less precision than bqcvm.
@@ -54,6 +60,8 @@ They have arithmetic, vectors, entities, text, `if`, `while`, calls and recursio
 - **Division by most constants.** gmqcc multiplies by the inverse instead, so only powers of two come out the same.
 - **`v * '1 1 1'`**, which gmqcc takes to be `v`, a vector.
 - **A vector multiplied by a part of itself**, as in `u = v * u_x`. fteqcc has the product written straight to `u`, and Quake's VM, and so bqcvm, reads `u_x` again after it has changed.
+- **Division by zero.** Quake's VM gives infinity, and gmqcc's gives zero.
+- **`if` with a vector.** Id's compiler, and so bqcc, only looks at its `x`. gmqcc looks at all three parts.
 - **Negative zero.** Quake's jumps count it as true, and gmqcc's VM counts it as false.
 
 So a run without differences says nothing about these.
