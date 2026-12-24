@@ -16,6 +16,7 @@ assert w.ents[dog.i].enemy == qc.WORLD      // nobody to bite
 |---|---|
 | [engine.blood](engine.blood) | `Engine`: its globals, its constants, and the builtins that need nothing of the game's |
 | [game.blood](game.blood) | `Game`, the trait that a game's world has, and the builtins that work on its entities |
+| [body.blood](body.blood) | `HasBody`, which a game's entities derive |
 | [number.blood](number.blood) | Builtins that only work something out |
 | [vector.blood](vector.blood) | `Vec3`, QuakeC's `vector` |
 
@@ -31,7 +32,7 @@ To run a game on Quake's own levels, compile it and use [bqserver](../../apps/bq
 
 ## A game of your own
 
-[hello](../../examples/hello/hello.blood) has no entities and only takes the `Engine`. For a game that has them, copy [the slice's world.blood](../../examples/slice/world.blood), which implements `Game`, along with the fields that it names. `qc2b` writes that file itself. The package needs this one:
+[hello](../../examples/hello/hello.blood) has no entities and only takes the `Engine`. For a game that has them, copy [the slice's world.blood](../../examples/slice/world.blood), which implements `Game`, and put `@derive(qc.HasBody)` on what it keeps for each entity: that gives `qc` the fields that the engine works on, and names any that are missing. `qc2b` writes all of this itself. The package needs this one:
 
 ```blood
 deps: [Dep { name: "qc", caps: [.Stdio] }]

@@ -128,7 +128,7 @@ pub struct World {
 
 The world is the struct with a `qc.Engine` in it, and its entities are what its `ents` is a `Vec` of. The names of both are the game's to choose.
 
-To run as Blood too, each field needs a default, and the game needs `World.new`, `World.animate` and an `impl qc.Game for World`. The slice has them in [world.blood](../../examples/slice/world.blood), which another game can copy, along with the fields that it names. `b2qc` leaves all of that out.
+To run as Blood too, each field needs a default, and the game needs `World.new`, `World.animate` and an `impl qc.Game for World`. The slice has them in [world.blood](../../examples/slice/world.blood), which another game can copy. `@derive(qc.HasBody)` on `Edict` lets `qc` at the fields that the engine works on, and names any that are missing. `b2qc` leaves all of that out.
 
 - **A field with an engine field's name is the engine's.** `classname` is, and `speed` becomes `.float speed;`. QuakeC's `use` is `use_it`, as `use` is a word of Blood's. A field of the engine's with another type is refused.
 - **A game's globals are fields of the world**, `w.kills`. The engine's are its own, `w.engine.time`, and a world that has a `time` as well is refused.
