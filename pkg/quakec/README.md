@@ -4,6 +4,11 @@ QuakeC: reads it, checks it and writes it. The compiler and the translators shar
 
 ```text
 let file = quakec.parse("defs.qc", source)?     // one file's syntax tree
+
+let project = quakec.Project.new()              // or a whole program, whose files share macros
+project.add<E>(progs_src) { path => read(path)? }?
+let files = project.files
+
 let problems = quakec.check(files)              // names and types, in progs.src order
 let problems = quakec.check(files, quakec.QCC)  // the same, as strictly as id's compiler
 let text = file.to_source()                     // parses to the same tree again
@@ -13,16 +18,18 @@ let text = file.to_source()                     // parses to the same tree again
 |---|---|
 | [syntax.blood](syntax.blood) | The syntax tree |
 | [lex.blood](lex.blood) | Splits source into tokens, `$frame` lines among them |
+| [preprocess.blood](preprocess.blood) | The lines that start with `#`, such as `#define` |
 | [parse.blood](parse.blood) | Builds the tree |
 | [check.blood](check.blood) | Checks names and types |
 | [dialect.blood](dialect.blood) | How the QuakeC of `fteqcc` differs from that of `qcc` |
 | [scope.blood](scope.blood) | Which declaration a name means, for the checker and the compiler |
 | [print.blood](print.blood) | Writes a tree back as QuakeC |
-| [project.blood](project.blood) | Parses `progs.src`, which lists a program's files |
+| [project.blood](project.blood) | Reads a program's files, from its `progs.src` on |
 | [entry.blood](entry.blood) | The functions that an engine calls |
 | [number.blood](number.blood) | Reads and writes numbers |
 | [diagnostic.blood](diagnostic.blood) | What's wrong, and where |
 
 It takes the language of id's compiler, `qcc`, with its quirks: `&` binds like `*`, `a = b && c` is
-`(a = b) && c`, and a call with no arguments isn't counted. The extensions of later compilers, such
-as `fteqcc`, aren't taken yet.
+`(a = b) && c`, and a call with no arguments isn't counted. Of what `fteqcc` added, it takes
+macros without arguments, `#ifdef`, `#include` and [a few small things](../../apps/bqcc/README.md#how-close-it-is-to-qcc).
+The package never reads a file itself: whoever adds one to a `Project` says how.

@@ -1,18 +1,28 @@
-/// `progs.src`, the file that lists what makes up a program.
+/// The files that a program is made from.
 namespace quakec
 
-/// Where a program goes, and the files to compile, in order.
+/// How deep files can include each other. One that includes itself would never end.
+priv const MAX_INCLUDES: u64 = 100
+
+/// A program's source, read a file at a time. What one file defines, those after it can use.
 pub struct Project {
-    /// The `progs.src` that says all this, if there is one.
-    pub list: Option<std.path.OsPath> = .None
-    pub output: std.path.OsPath
-    pub inputs: Vec<Input>
+    /// Its files, in the order that they're compiled.
+    pub files: Vec<File> = []
+    /// Where all that it's made from is, which the program can't be written over.
+    pub sources: Vec<std.path.OsPath> = []
+    /// Where the program goes, if the source says so.
+    pub output: Option<std.path.OsPath> = .None
+    priv preprocessor: Preprocessor = Preprocessor {}
+    /// How many files this is inside.
+    priv depth: u64 = 0
 }
 
-/// A file to compile: what the program calls it, and where it is.
-pub struct Input {
-    pub name: str
-    pub path: std.path.OsPath
+pub fn Project.new() -> Project { Project {} }
+
+/// A file to read: what the program calls it, and where it is.
+priv struct Input {
+    name: std.path.OsPath
+    path: std.path.OsPath
 }
 
 /// Whether a path is that of a project, as the case of `PROGS.SRC` doesn't matter to DOS.
@@ -21,74 +31,56 @@ pub fn is_project(path: std.path.OsPath) -> bool {
     bytes.len() >= 4 && std.bytes.eq_ignore_ascii_case(bytes, bytes.len() - 4, bytes.len(), ".src")
 }
 
-/// Takes the `source` of the `progs.src` at `path` apart. Every path in it is relative to its own folder.
-pub fn Project.parse(path: std.path.OsPath, source: [u8]) -> Project fails { Diagnostic } {
-    let words = split_words(path.display_safe(), source)?
-    if words.is_empty() {
-        fail Diagnostic { file: path.display_safe(), place: Place { line: 1, column: 1 }, problem: .Expected { what: "the program's name", found: "nothing" } }
+/// Defines a macro as `-D` does, which is given as `NAME` or `NAME=VALUE`.
+pub fn Project.define(mut p: Project, macro: str) fails { Diagnostic } {
+    // Only the first `=` ends the name.
+    let at = macro.find("=") ?? macro.len()
+    let source = "#define ${macro[..at]} ${macro[std.num.min(at + 1, macro.len())..]}"
+    let l = lexer("-D$macro", source)
+    let _ = next_tokens(mut l, mut p.preprocessor)?
+}
+
+/// Adds a file of QuakeC, or what a `progs.src` is made of. `read` brings the bytes of each file.
+pub fn Project.add<E>(mut p: Project, path: std.path.OsPath, read: (std.path.OsPath) -> Vec<u8> fails E) fails { E, Diagnostic } {
+    let file = p.read_file<E>(Input { name: path.clone(), path: path.clone() }, read)?
+    if p.preprocessor.output.take() is .Some(output) { p.output = .Some(folder(path).join_path(output)) }
+    // A `progs.src` that only lists files isn't one of them.
+    let is_list = is_project(path) && file.definitions.all { definition => definition is .Include(_, _) }
+    if !is_list {
+        p.files.push(file)
+        return
     }
-    let folder = std.path.OsPath.from_bytes(path.parent() ?? [])
-    Project {
-        list: .Some(path.clone()),
-        output: folder.join_path(words[0]),
-        inputs: [Input { name: name.display_safe(), path: folder.join_path(name) } for name in words[1..]],
+    for definition in move file.definitions {
+        if definition is .Include(_, listed) { p.files.push(listed) }
     }
 }
 
-/// Every file that the program is made from, which it can't be written over.
-pub fn Project.sources(p: Project) -> Vec<std.path.OsPath> {
-    let sources = [input.path.clone() for input in p.inputs]
-    if p.list is .Some(list) { sources.push(list.clone()) }
-    sources
-}
-
-/// The names in a `progs.src`. White space ends one, a name with spaces goes in quotes, and a comment
-/// starts where a name could, so `ai//dog.qc` is a path. All that is as in `qcc`, which also ends a
-/// name at a bracket, a brace, a colon or a single quote. Those can be part of a path.
-priv fn split_words(file: str, source: [u8]) -> Vec<std.path.OsPath> fails { Diagnostic } {
-    let words: Vec<std.path.OsPath> = []
-    let at: u64 = if source.starts_with(MARK) { MARK.len() } else { 0 }
-    let line_start = at
-    let line: u64 = 1
-    while at < source.len() {
-        let start = at
-        let place = Place { line, column: at - line_start + 1 }
-        if source[at] <= ' ' {
-            at += 1
-            if source[start] == '\n' {
-                line += 1
-                line_start = at
-            }
-        } else if source[at..].starts_with("//") {
-            while at < source.len() && source[at] != '\n' {
-                at += 1
-            }
-        } else if source[at] == '"' {
-            at += 1
-            while at < source.len() && source[at] != '"' && source[at] != '\n' {
-                at += 1
-            }
-            if at == source.len() || source[at] == '\n' {
-                fail Diagnostic { file: file.clone(), place, problem: .BadToken { why: "a name in quotes has to end on its line" } }
-            }
-            words.push(std.path.OsPath.from_bytes(source[start + 1..at]))
-            at += 1
-        } else {
-            while at < source.len() && source[at] > ' ' {
-                at += 1
-            }
-            let word = std.path.OsPath.from_bytes(source[start..at])
-            // Later compilers have a preprocessor, whose lines would pass for names of files.
-            if source[start] == '#' {
-                fail Diagnostic { file: file.clone(), place, problem: .Expected { what: "a file name", found: word.display_safe() } }
-            }
-            words.push(move word)
-        }
+/// Reads a file, and those that it includes.
+priv fn Project.read_file<E>(mut p: Project, input: Input, read: (std.path.OsPath) -> Vec<u8> fails E) -> File fails { E, Diagnostic } {
+    p.depth += 1
+    defer p.depth -= 1
+    let text = read(input.path)?
+    p.sources.push(input.path.clone())
+    let file = File { name: input.name.display_safe(), definitions: [], places: [] }
+    let l = lexer(file.name, text)
+    if is_project(input.path) { start_project(mut l, mut p.preprocessor)? }
+    loop {
+        let last = parse_part(mut file, next_tokens(mut l, mut p.preprocessor)?)?
+        let .Include(path) = last.lexeme else { break }
+        if p.depth == MAX_INCLUDES { fail Diagnostic { file: file.name.clone(), place: last.place, problem: .TooDeep { limit: MAX_INCLUDES } } }
+        file.places.push(last.place)
+        file.definitions.push(.Include(file.places.len() - 1, p.read_file<E>(input.beside(path), read)?))
     }
-    words
+    File { text, ..file }
 }
 
-/// These files, wherever they are.
-pub fn Project.from_files(paths: [std.path.OsPath], output: std.path.OsPath) -> Project {
-    Project { output: output.clone(), inputs: [Input { name: path.display_safe(), path: path.clone() } for path in paths] }
+/// A file that this one names, which is where this one is. The program's names start from the folder of its
+/// `progs.src`.
+priv fn Input.beside(input: Input, path: std.path.OsPath) -> Input {
+    Input {
+        name: if is_project(input.path) { path.clone() } else { folder(input.name).join_path(path) },
+        path: folder(input.path).join_path(path),
+    }
 }
+
+priv fn folder(path: std.path.OsPath) -> std.path.OsPath { std.path.OsPath.from_bytes(path.parent() ?? []) }

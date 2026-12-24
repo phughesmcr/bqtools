@@ -21,7 +21,11 @@ pub enum Lexeme {
     Grab(str)
     /// A `$frame` line, which names frames.
     Frames(Vec<str>)
+    /// `#pragma flag`: flags to turn on, or off.
+    Flags(Vec<str>, bool)
     Punct(str)
+    /// Another file, whose text comes next.
+    Include(std.path.OsPath)
     End
 }
 
@@ -33,7 +37,7 @@ pub struct Token {
 }
 
 /// Longer ones come before those that they start with.
-priv const PUNCTUATION: [str; 27] = ["&&", "||", "<=", ">=", "==", "!=", ";", ",", "!", "*", "/", "(", ")", "-", "+", "=", "[", "]", "{", "}", "...", ".", "<", ">", "#", "&", "|"]
+priv const PUNCTUATION: [str; 28] = ["&&", "||", "<=", ">=", "==", "!=", ";", ",", "!", "*", "/", "(", ")", "-", "+", "=", "[", "]", "{", "}", "...", ".", "<", ">", "#", "&", "|", ":"]
 
 /// The `$` lines that only tools for models read.
 priv const MODEL_LINES: [str; 6] = ["cd", "origin", "base", "flags", "scale", "skin"]
@@ -44,24 +48,50 @@ priv struct Lexer {
     at: u64 = 0
     line: u64 = 1
     line_start: u64 = 0
+    /// Whether this is a list of files, and not QuakeC.
+    is_list: bool = false
+    /// The `#includelist` that began the list, which an `#endlist` has to end.
+    list_start: Option<Place> = .None
+    /// Each `#ifdef` whose `#endif` is still to come.
+    branches: Vec<Place> = []
 }
 
-/// The tokens of one file. The last is `End`.
-priv fn lex(file: str, source: [u8]) -> Vec<Token> fails { Diagnostic } {
+priv fn lexer(file: str, source: [u8]) -> Lexer {
     let start = if source.starts_with(MARK) { MARK.len() } else { 0 }
-    let l = Lexer { file: file.clone(), source, at: start, line_start: start }
+    Lexer { file: file.clone(), source, at: start, line_start: start }
+}
+
+/// Starts on a `progs.src`. An old one is the program's path, and then a list. A new one is source, and
+/// starts with a directive.
+priv fn start_project(mut l: Lexer, mut p: Preprocessor) fails { Diagnostic } {
+    l.skip_space()?
+    if l.peek(0) == '#' { return }
+    if l.is_at_end() { fail Diagnostic { problem: .Expected { what: "the program's name", found: "nothing" }, ..l.problem("") } }
+    p.output = .Some(l.file_name()?)
+    l.is_list = true
+}
+
+/// The tokens from here to where another file comes in, or to the end, with what macros stand for in
+/// their place. The last one is `Include` or `End`.
+priv fn next_tokens(mut l: Lexer, mut p: Preprocessor) -> Vec<Token> fails { Diagnostic } {
     let tokens: Vec<Token> = []
+    let inside: Vec<str> = []
+    loop {
+        let token = l.token(mut p)?
+        let is_last = token.lexeme is .Include(_) | .End
+        expand(mut tokens, p.macros, move token, mut inside)
+        if is_last { return tokens }
+    }
+}
+
+priv fn Lexer.token(mut l: Lexer, mut p: Preprocessor) -> Token fails { Diagnostic } {
     loop {
         let before = l.at
         l.skip_space()?
-        let touches = l.at == before && !tokens.is_empty()
+        let touches = l.at == before
         let place = l.place()
-        let .Some(lexeme) = l.lexeme()? else { continue }
-        let is_end = lexeme is .End
-        tokens.push(Token { lexeme, place, touches })
-        if is_end { break }
+        if l.lexeme(mut p)? is .Some(lexeme) { return Token { lexeme, place, touches } }
     }
-    tokens
 }
 
 priv fn Lexer.place(l: Lexer) -> Place { Place { line: l.line, column: l.at - l.line_start + 1 } }
@@ -118,20 +148,22 @@ priv fn Lexer.skip_line(mut l: Lexer) {
     }
 }
 
-/// Reads one token, or nothing for a line that means nothing to a compiler.
-priv fn Lexer.lexeme(mut l: Lexer) -> Option<Lexeme> fails { Diagnostic } {
-    if l.is_at_end() { return .Some(.End) }
+/// Reads one token, or nothing for a line that leaves nothing for the parser.
+priv fn Lexer.lexeme(mut l: Lexer, mut p: Preprocessor) -> Option<Lexeme> fails { Diagnostic } {
+    if l.is_at_end() { return .Some(l.end()?) }
     let c = l.peek(0)
     if c == 0 { fail l.problem("a zero byte: this isn't QuakeC") }
+    if l.is_at_directive() { return l.follow(mut p)? }
+    if l.is_list { return .Some(.Include(l.file_name()?)) }
     if c == '"' { return .Some(.Text(l.text()?)) }
     if c == '\'' { return .Some(.Vector(l.vector()?)) }
-    if std.text.is_ascii_digit(c) { return .Some(.Number(l.number())) }
+    if std.text.is_ascii_digit(c) || (c == '.' && std.text.is_ascii_digit(l.peek(1))) { return .Some(.Number(l.literal_number())) }
     if is_letter(c) { return .Some(.Name(l.name())) }
     if c == '$' { return l.grab()? }
-    for p in PUNCTUATION {
-        if p.byte(0) == c && std.bytes.starts_with(l.source[l.at..], p) {
-            l.at += p.len()
-            return .Some(.Punct(p.clone()))
+    for punct in PUNCTUATION {
+        if punct.byte(0) == c && std.bytes.starts_with(l.source[l.at..], punct) {
+            l.at += punct.len()
+            return .Some(.Punct(punct.clone()))
         }
     }
     fail l.unknown_character()
@@ -161,6 +193,13 @@ priv fn Lexer.name(mut l: Lexer) -> str {
     std.text.from_utf8_lossy(l.source[from..l.at])
 }
 
+/// A number in the code, which can end in an `f` as in C.
+priv fn Lexer.literal_number(mut l: Lexer) -> f32 {
+    let x = l.number()
+    if l.peek(0) == 'f' && !is_letter(l.peek(1)) && !std.text.is_ascii_digit(l.peek(1)) { l.advance() }
+    x
+}
+
 /// Takes one byte, whatever it is, and then digits and points.
 priv fn Lexer.number(mut l: Lexer) -> f32 {
     let from = l.at
@@ -184,13 +223,12 @@ priv fn Lexer.text(mut l: Lexer) -> Vec<u8> fails { Diagnostic } {
             text.push(c)
             continue
         }
-        let escaped = l.peek(0)
-        if escaped == 'n' {
-            text.push('\n')
-        } else if escaped == '"' {
-            text.push('"')
-        } else {
-            fail l.problem("unknown escape")
+        match l.peek(0) {
+            'n' => text.push('\n')
+            't' => text.push('\t')
+            '"' => text.push('"')
+            '\\' => text.push('\\')
+            _ => fail l.problem("unknown escape")
         }
         l.advance()
     }
@@ -209,8 +247,9 @@ priv fn Lexer.vector(mut l: Lexer) -> [f32; 3] fails { Diagnostic } {
     v
 }
 
-/// Whether this ends a frame's name, which can have any other character in it.
-priv fn ends_word(c: u8) -> bool { c <= ' ' || c == ',' || c == ';' }
+/// Whether this ends a frame's name, which can have any other character in it. In `qcc` it can have a bracket,
+/// a `&` or a `|` too, but then `($$run1)` isn't what it looks like.
+priv fn ends_word(c: u8) -> bool { c <= ' ' || std.bytes.find_byte_opt(",;&|()]", c) is .Some(_) }
 
 /// The next word on this line.
 priv fn Lexer.word(mut l: Lexer) -> Option<str> {
@@ -233,7 +272,7 @@ priv fn Lexer.grab(mut l: Lexer) -> Option<Lexeme> fails { Diagnostic } {
         while l.word() is .Some(name) {
             names.push(move name)
         }
-        if l.peek(0) == ',' || l.peek(0) == ';' { fail l.problem("a frame's name can't have a comma or a semicolon") }
+        if l.peek(0) > ' ' { fail l.problem("a frame's name can't have a `${std.text.from_utf8_lossy([l.peek(0)])}`") }
         return .Some(.Frames(names))
     }
     if (MODEL_LINES.any { line => line == first }) {
@@ -241,4 +280,118 @@ priv fn Lexer.grab(mut l: Lexer) -> Option<Lexeme> fails { Diagnostic } {
         return .None
     }
     .Some(.Grab(first))
+}
+
+/// The name of a file in a list. White space ends it, unless it's in quotes. That's as in `qcc`, which also
+/// ends one at a bracket, a brace, a colon or a single quote. Those can be part of a path.
+priv fn Lexer.file_name(mut l: Lexer) -> std.path.OsPath fails { Diagnostic } {
+    let start = l.place()
+    let is_quoted = l.peek(0) == '"'
+    if is_quoted { l.advance() }
+    let from = l.at
+    while if is_quoted { l.peek(0) != '"' && l.at < l.line_end() } else { l.peek(0) > ' ' } {
+        l.advance()
+    }
+    let name = std.path.OsPath.from_bytes(l.source[from..l.at])
+    if is_quoted {
+        if l.peek(0) != '"' { fail Diagnostic { place: start, ..l.problem("a name in quotes has to end on its line") } }
+        l.advance()
+    }
+    name
+}
+
+/// Where the line that this is on ends.
+priv fn Lexer.line_end(l: Lexer) -> u64 { std.bytes.find_byte(l.source, l.at, l.source.len(), '\n') }
+
+/// Whether a directive starts here, which is only where a line does. A `#` before a number is a builtin's.
+priv fn Lexer.is_at_directive(l: Lexer) -> bool {
+    l.peek(0) == '#' && std.bytes.trim_ascii(l.source[l.line_start..l.at]).is_empty() && !next_name(l.source, l.at + 1).0.is_empty()
+}
+
+/// Does what the directive here says, and gives what it leaves for the parser.
+priv fn Lexer.follow(mut l: Lexer, mut p: Preprocessor) -> Option<Lexeme> fails { Diagnostic } {
+    let place = l.place()
+    let line = l.source[l.at..l.line_end()]
+    let directive = directive(line) catch { problem => fail Diagnostic { file: l.file.clone(), place, problem } }
+    match directive {
+        .Define(name, from) => {
+            let meaning = l.meaning(l.at + from, mut p)?
+            p.macros.insert(name, meaning)
+        }
+        .Undef(name) => { let _ = p.macros.remove(name) }
+        .If(name, wanted) => {
+            l.branches.push(place)
+            if p.macros.contains(name) != wanted { return l.skip_branch(true)? }
+        }
+        .Else => {
+            if l.branches.is_empty() { fail l.problem("`#else` without an `#ifdef`") }
+            return l.skip_branch(false)?
+        }
+        .EndIf => { let _ = l.branches.pop() catch { std.NotFound { .. } => fail l.problem("`#endif` without an `#ifdef`") } }
+        .StartList => {
+            l.is_list = true
+            l.list_start = .Some(place)
+        }
+        .EndList => {
+            if l.list_start.take() is .None { fail l.problem("`#endlist` without an `#includelist`") }
+            l.is_list = false
+        }
+        .Output(path) => p.output = .Some(path)
+        .Include(path) => {
+            l.skip_line()
+            return .Some(.Include(path))
+        }
+        .Flags(names, is_on) => {
+            l.skip_line()
+            return .Some(.Flags(names, is_on))
+        }
+        .Remark => {}
+    }
+    l.skip_line()
+    .None
+}
+
+/// What a macro stands for: the tokens from `from` to the end of the line.
+priv fn Lexer.meaning(l: Lexer, from: u64, mut p: Preprocessor) -> Vec<Token> fails { Diagnostic } {
+    let rest = Lexer { file: l.file.clone(), source: l.source[..l.line_end()], at: from, line: l.line, line_start: l.line_start }
+    let tokens: Vec<Token> = []
+    loop {
+        let token = rest.token(mut p)?
+        if token.lexeme is .End { return tokens }
+        tokens.push(token)
+    }
+}
+
+/// Skips the rest of this line, and those after it that an `#ifdef` leaves out: to its `#endif`, or to its
+/// `#else` if there can be one. What's on them needn't be QuakeC.
+priv fn Lexer.skip_branch(mut l: Lexer, can_have_else: bool) -> Option<Lexeme> fails { Diagnostic } {
+    let nested: u64 = 0
+    loop {
+        l.skip_line()
+        if l.is_at_end() { return .None }
+        l.advance()
+        let line = std.bytes.trim_ascii_start(l.source[l.at..l.line_end()])
+        if !line.starts_with("#") { continue }
+        let (name, _) = next_name(line, 1)
+        match name {
+            "if" | "ifdef" | "ifndef" => nested += 1
+            "endif" if nested > 0 => nested -= 1
+            "endif" => {
+                l.branches.truncate(l.branches.len() - 1)
+                break
+            }
+            "else" if nested == 0 && can_have_else => break
+            "elif" | "elifdef" | "elifndef" if nested == 0 && can_have_else => fail l.problem("unknown directive `#$name`")
+            _ => {}
+        }
+    }
+    l.skip_line()
+    .None
+}
+
+/// The end of the file, by which every list and branch has to end.
+priv fn Lexer.end(l: Lexer) -> Lexeme fails { Diagnostic } {
+    if l.list_start is .Some(place) { fail Diagnostic { place, ..l.problem("`#includelist` without an `#endlist`") } }
+    if !l.branches.is_empty() { fail Diagnostic { place: l.branches[l.branches.len() - 1], ..l.problem("`#ifdef` without an `#endif`") } }
+    .End
 }

@@ -18,6 +18,7 @@ blood build bqcc.main
 | `-o FILE` | Puts the program somewhere else |
 | `--std=qcc` | Compiles as `qcc` does. Without it, it's `--std=fteqcc` |
 | `-F FLAG`, `-F no-FLAG` | Turns one of `fteqcc`'s flags on or off |
+| `-D NAME`, `-D NAME=VALUE` | Defines a macro |
 
 ## Two kinds of QuakeC
 
@@ -28,6 +29,7 @@ blood build bqcc.main
 | A function that calls itself | Keeps its parameters, locals and temporaries | Keeps its parameters and locals if it has a `local` statement |
 | `self.enemy = f()` | Sets the field of what `self` is after the call | Of what it was before |
 | `local float x = 1;` | Sets `x` each time | Makes a constant |
+| `$frame` names | Are known in later files too | Are known in their own file |
 | `&&` and `\|\|` | Take numbers, vectors, strings, entities and functions | Take numbers |
 
 A program compiled as `fteqcc` does is smaller too, as each function uses the same few words again for its temporaries. A game in Blood does the same in both.
@@ -42,9 +44,24 @@ These flags change what counts as true. `--std=qcc` starts with all of them off:
 | `iffloat` | off | `if (x)` is false for -0 |
 | `lo` | off | `&&` and `\|\|` leave out their right side when the left one settles the answer |
 
-Any other flag is refused by name.
+`#pragma flag enable NAME` and `#pragma flag disable NAME` do the same from that line on. Any other flag is refused by name.
 
 To check that it means the same as `fteqcc`, both compiled version 1.06 of Quake's own QuakeC and Mission Pack 1, and [`bqserver compare`](../bqserver/README.md) played each level for two minutes with both programs. All 38 levels of Quake and 18 of the pack go the same. In `qcc`'s program, some shots hurt less or more, as `random() + random()` there is twice the second number.
+
+## Macros and files
+
+Both kinds take the directives that the re-release is written with:
+
+| | |
+|---|---|
+| `#define NAME`, `#define NAME VALUE`, `#undef NAME` | What's defined in one file counts in those after it. A macro can't have arguments |
+| `#ifdef`, `#ifndef`, `#else`, `#endif` | |
+| `#include "other.qc"` | Between definitions. The path starts from the folder of the file that it's in |
+| `#includelist` … `#endlist` | The same, for a list of files |
+| `#output "progs.dat"` | Where the program goes, from the folder of `progs.src` |
+| `#copyright`, and any `#pragma` but `flag` | Change nothing |
+
+Any other directive is refused. A `progs.src` that starts with one is source itself, and any other is a list, as `qcc` has it. Something wrong in what a macro stands for is reported where the macro is used.
 
 ## How close it is to qcc
 
@@ -70,11 +87,13 @@ What `qcc` takes and `bqcc` refuses:
 - A string compared with a number, where both come from calls, as in `s() == f()`.
 - A thousand operators in a row, or anything else that nests that deep.
 - A byte above 127 outside a string or a comment, which `qcc` skips like a space.
+- A frame's name with a bracket, a `&` or a `|` in it, as in `f($run1)`, where `qcc` looks for a frame called `run1)`. `bqcc` ends the name there.
 - The name `IMMEDIATE`, which `qcc` gives its own constants.
 
 What `bqcc` takes and `qcc` refuses:
 
 - An empty block, a field or a call right after a call, and `a -1`.
+- Some of what `fteqcc` added: directives, `.5`, `1.0f`, `\t` and `\\` in a string, a `;` too many, `void(string s, ...) f`, and `#0:name` for a builtin that's known by its name.
 - `dprint(")")`, where `qcc` takes the string for the bracket itself.
 - The part of a vector field, such as `origin_x`, as an argument that has to be a `.float`, or declared again as one.
 - A product of a float and a vector that both come from calls, assigned to a vector, as in `a = f() * v();`.
@@ -97,7 +116,7 @@ These are from an Apple M4 Pro, with the other three built with `-O3`. They don'
 ## What it doesn't take yet
 
 - Blood and QuakeC in one program. A game in Blood declares the builtins that it calls, which other files would too.
-- The extensions of later compilers, such as `fteqcc`: a preprocessor, `+=`, locals without `local`, `switch`, and builtins known by name (`#0:name`). The QuakeC of the 2021 re-release needs them.
+- The rest of what later compilers added, such as `+=`, locals without `local`, `switch`, enums, `#if` and macros with arguments. The QuakeC of the 2021 re-release needs all but the last two.
 
 ## The files
 

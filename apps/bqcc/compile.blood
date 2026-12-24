@@ -64,8 +64,9 @@ priv struct Compiler {
     scope: quakec.Scope
     /// The first global of each constant's value.
     constants: Map<Constant, u64>
-    /// The number of each frame that the file's `$frame` lines have named so far, and of the next one.
-    frames: Map<str, u64>
+    /// The number of each frame that a `$frame` line has named so far, with the file that it's in.
+    frames: Map<str, (u64, u32)>
+    /// The number of the next one.
     next_frame: u64 = 0
     /// Where the file's name is in the text.
     file: u32 = 0
@@ -92,17 +93,30 @@ pub fn compile(files: [quakec.File], dialect: quakec.Dialect = quakec.FTEQCC) ->
         frames: Map.new(),
     }
     for file in files {
-        c.file = c.out.text.append(file.name)
-        c.frames.clear()
-        c.next_frame = 0
-        for definition in file.definitions {
-            match definition {
-                .Frames(names) => c.name_frames(names)
-                .Declare(declaration) => c.declaration(declaration)
+        c.source_file(file)
+    }
+    finish(move c)?
+}
+
+/// Compiles a file, whose frames count from zero.
+priv fn Compiler.source_file(mut c: Compiler, file: quakec.File) {
+    let outer = c.file
+    c.file = c.out.text.append(file.name)
+    c.next_frame = 0
+    if !c.dialect.knows_earlier_frames() { c.frames.clear() }
+    for definition in file.definitions {
+        match definition {
+            .Frames(names) => c.name_frames(names)
+            .Declare(declaration) => c.declaration(declaration)
+            .Include(_, other) => c.source_file(other)
+            .Flags(_, names, is_on) => {
+                for name in names {
+                    c.dialect = c.dialect.with_flag(name, is_on) ?? c.dialect
+                }
             }
         }
     }
-    finish(move c)?
+    c.file = outer
 }
 
 /// Gives a name to the words at `at`, and gives its place in `defs`.
@@ -190,8 +204,9 @@ priv fn Compiler.literal(c: Compiler, literal: quakec.Literal) -> (Constant, Vec
         .Text(text) => (.Text(text.clone()), [0])
         .Number(x) => (.Float(key(x)), [x.to_bits()])
         .Frame(name) => {
-            // The parser has made sure that a line names it.
-            let x = (c.frames.get_cloned_str(name) ?? 0).to_f32()
+            // `quakec.check` has made sure that a line names it.
+            let (number, _) = c.frames.get_cloned_str(name) ?? (0, 0)
+            let x = number.to_f32()
             (.Float(key(x)), [x.to_bits()])
         }
     }
@@ -208,10 +223,12 @@ priv fn Compiler.put(mut c: Compiler, at: u64, value: Constant, words: [u32]) {
 /// The bits that a number is compared by, which are the same for both zeros.
 priv fn key(x: f32) -> u32 { if x == 0.0 { 0 } else { x.to_bits() } }
 
-/// Numbers the frames of a `$frame` line. A name that comes again takes a number, and keeps its first.
+/// Numbers the frames of a `$frame` line. A name that comes again in its file takes a number, and keeps its
+/// first. One from another file goes over to this one.
 priv fn Compiler.name_frames(mut c: Compiler, names: [str]) {
     for name in names {
-        let _ = c.frames.ensure_str(name, c.next_frame)
+        let is_here = c.frames.get_cloned_str(name) is .Some((_, file)) && file == c.file
+        if !is_here { c.frames.insert(name.clone(), (c.next_frame, c.file)) }
         c.next_frame += 1
     }
 }
@@ -234,7 +251,8 @@ priv fn Compiler.declaration(mut c: Compiler, d: quakec.Declaration) {
         if declarator.value is .Some(value) {
             match value {
                 .Constant(constant) => c.initialize(i, constant.literal)
-                .Builtin(number) => c.builtin(i, number)
+                .Builtin(number) => c.builtin(i, number, declarator.name)
+                .Named(number, name) => c.builtin(i, number, name)
                 // A body names its parameters as its own definition does, which need not be as
                 // an earlier declaration did.
                 .Body(body) => c.function(i, d.ty, body)
@@ -269,22 +287,23 @@ priv fn Compiler.name_function(mut c: Compiler, i: u64) {
     c.defs[i].is_initialized = true
 }
 
-/// The number of parameters and their sizes. A function that takes any arguments has -1 parameters.
+/// The number of parameters and their sizes. A function that takes any arguments at all has -1 parameters,
+/// and one that takes some and then any has those.
 priv fn parameters(ty: quakec.Type) -> (u64, [u8; 8]) {
     let sizes: [u8; 8] = [0, 0, 0, 0, 0, 0, 0, 0]
     let .Function(_, params) = ty else { return (0, sizes) }
-    if params.varargs { return (progs.ANY_PARMS, sizes) }
+    if params.varargs && params.list.is_empty() { return (progs.ANY_PARMS, sizes) }
     for i in 0..params.list.len() {
         sizes[i] = width(params.list[i].ty).to_u8()
     }
     (params.list.len(), sizes)
 }
 
-priv fn Compiler.builtin(mut c: Compiler, i: u64, number: u32) {
+/// Adds a function of the engine's, which it finds by its number or, if that's 0, by its name.
+priv fn Compiler.builtin(mut c: Compiler, i: u64, number: u32, name: str) {
     c.name_function(i)
     let (parms, parm_words) = parameters(c.defs[i].ty)
-    let name = c.out.text.append(c.defs[i].name)
-    c.out.push_function(progs.Function { body: .Builtin(number.to_i64()), first_local: c.out.globals.len(), locals: 0, name, file: c.file, parms, parm_words })
+    c.out.push_function(progs.Function { body: .Builtin(number.to_i64()), first_local: c.out.globals.len(), locals: 0, name: c.out.text.append(name), file: c.file, parms, parm_words })
 }
 
 priv fn Compiler.function(mut c: Compiler, i: u64, ty: quakec.Type, body: quakec.Body) {

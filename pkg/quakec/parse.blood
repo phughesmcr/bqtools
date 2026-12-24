@@ -4,7 +4,7 @@
 /// Builds the syntax tree of one file, stopping at the first thing that's wrong.
 ///
 /// It accepts a little more than id's compiler does: an empty block, a field or a call after a call,
-/// and `a -1`, which id's compiler reads as two values.
+/// `a -1`, which id's compiler reads as two values, and some of what `fteqcc` added.
 namespace quakec
 
 /// How deep types, statements and expressions can nest. Real code stays far below it, and a tree this
@@ -21,20 +21,32 @@ priv struct Parser {
     /// How many types, statements and expressions this is inside.
     depth: u64 = 0
     places: Vec<Place>
-    /// The names given by `$frame` lines so far.
-    frames: Set<str>
 }
 
+/// Parses a file that's complete in itself. One that includes others is for `Project` to read.
 pub fn parse(name: str, source: [u8]) -> File fails { Diagnostic } {
-    let p = Parser { file: name.clone(), tokens: lex(name, source)?, places: [], frames: Set.new() }
-    let definitions: Vec<Definition> = []
-    while !p.is_at_end() {
-        definitions.push(p.definition()?)
-    }
-    File { name: name.clone(), definitions, places: p.places }
+    let l = lexer(name, source)
+    let macros = Preprocessor {}
+    let file = File { name: name.clone(), definitions: [], places: [], text: source.to_vec() }
+    let last = parse_part(mut file, next_tokens(mut l, mut macros)?)?
+    if last.lexeme is .Include(_) { fail Diagnostic { file: name.clone(), place: last.place, problem: .BadToken { why: "there's no other file to include here" } } }
+    file
 }
 
-priv fn Parser.is_at_end(p: Parser) -> bool { p.tokens[p.at].lexeme is .End }
+/// Adds the definitions that these tokens spell to a file, and gives the last token, which says why
+/// they end there.
+priv fn parse_part(mut file: File, move tokens: Vec<Token>) -> Token fails { Diagnostic } {
+    let p = Parser { file: file.name.clone(), tokens, places: std.mem.take(mut file.places) }
+    while !p.is_at_end() {
+        // A macro with a semicolon of its own leaves one that ends nothing.
+        if p.eat(";") { continue }
+        file.definitions.push(p.definition()?)
+    }
+    file.places = p.places
+    p.tokens[p.at].clone()
+}
+
+priv fn Parser.is_at_end(p: Parser) -> bool { p.tokens[p.at].lexeme is .Include(_) | .End }
 
 /// Gives a node an id, and remembers where it is.
 priv fn Parser.node(mut p: Parser, place: Place) -> u64 {
@@ -74,6 +86,8 @@ priv fn Parser.expected(p: Parser, what: str) -> Diagnostic {
         .Text(_) => "a string"
         .Grab(name) => "`$$$name`"
         .Frames(_) => "a `$$frame` line"
+        .Flags(_, _) => "a `#pragma`"
+        .Include(_) => "another file"
         .Punct(punct) => "`$punct`"
         .End => "the end of the file"
     }
@@ -92,15 +106,13 @@ priv fn Parser.name(mut p: Parser) -> str fails { Diagnostic } {
 }
 
 priv fn Parser.definition(mut p: Parser) -> Definition fails { Diagnostic } {
-    if p.tokens[p.at].lexeme is .Frames(names) {
-        let names = names.clone()
-        for name in names {
-            let _ = p.frames.insert(name.clone())
-        }
-        p.advance()
-        return .Frames(names)
+    let definition: Definition = match p.tokens[p.at].lexeme {
+        .Frames(names) => .Frames(names.clone())
+        .Flags(names, is_on) => .Flags(p.node(p.place()), names.clone(), is_on)
+        _ => return .Declare(p.declaration()?)
     }
-    .Declare(p.declaration()?)
+    p.advance()
+    definition
 }
 
 /// Goes one level deeper. Whoever calls this puts `depth` back.
@@ -132,11 +144,12 @@ priv fn Parser.type_name(mut p: Parser) -> Type fails { Diagnostic } {
     p.advance()
     if !p.eat("(") { return base }
     let params = Params { list: [] }
-    if p.eat("...") {
-        params.varargs = true
-        p.expect(")")?
-    } else if !p.eat(")") {
+    if !p.eat(")") {
         loop {
+            if p.eat("...") {
+                params.varargs = true
+                break
+            }
             let ty = p.type_name()?
             params.list.push(Param { ty, name: p.name()? })
             if !p.eat(",") { break }
@@ -173,9 +186,10 @@ priv fn Parser.declaration(mut p: Parser) -> Declaration fails { Diagnostic } {
 priv fn Parser.function_value(mut p: Parser) -> Value fails { Diagnostic } {
     if p.eat("#") {
         let .Number(x) = p.tokens[p.at].lexeme else { fail p.expected("a builtin's number") }
-        if x != x.trunc() || x < 1.0 || x >= BUILTIN_LIMIT { fail p.expected("a builtin's number, which is a whole one from 1 to 2147483647") }
+        let is_named = p.tokens[p.at + 1].lexeme is .Punct(next) && next == ":"
+        if x != x.trunc() || x < (if is_named { 0.0 } else { 1.0 }) || x >= BUILTIN_LIMIT { fail p.expected("a builtin's number, which is a whole one from 1 to 2147483647") }
         p.advance()
-        return .Builtin(x.to_u32())
+        return if p.eat(":") { .Named(x.to_u32(), p.name()?) } else { .Builtin(x.to_u32()) }
     }
     let state: Option<State> = if p.eat("[") {
         let frame = p.constant()?
@@ -195,12 +209,12 @@ priv fn Parser.function_value(mut p: Parser) -> Value fails { Diagnostic } {
 /// A literal, which is all that can give a global its value.
 priv fn Parser.constant(mut p: Parser) -> Constant fails { Diagnostic } {
     let place = p.place()
-    let .Some(literal) = p.literal()? else { fail p.expected("a constant") }
+    let .Some(literal) = p.literal() else { fail p.expected("a constant") }
     Constant { id: p.node(place), literal }
 }
 
 /// The literal here, if there is one.
-priv fn Parser.literal(mut p: Parser) -> Option<Literal> fails { Diagnostic } {
+priv fn Parser.literal(mut p: Parser) -> Option<Literal> {
     // A minus sign right before a number is part of it.
     if p.is_punct("-") && p.tokens[p.at + 1].touches {
         if p.tokens[p.at + 1].lexeme is .Number(x) {
@@ -213,10 +227,7 @@ priv fn Parser.literal(mut p: Parser) -> Option<Literal> fails { Diagnostic } {
         .Number(x) => .Number(x)
         .Vector(v) => .Vector(v)
         .Text(text) => .Text(text.clone())
-        .Grab(name) => {
-            if !p.frames.contains_str(name) { fail p.expected("a frame that a `$$frame` line names") }
-            .Frame(name.clone())
-        }
+        .Grab(name) => .Frame(name.clone())
         _ => return .None
     }
     p.advance()
@@ -245,6 +256,7 @@ priv fn Parser.statement(mut p: Parser) -> Statement fails { Diagnostic } {
     defer p.depth = outer
     p.deepen()?
     if p.eat("{") { return .Block(p.statements_to_brace()?) }
+    if p.eat(";") { return .Block([]) }
     if p.eat_word("return") {
         if p.eat(";") { return .Return(.None) }
         let value = p.expr(LOOSEST)?
@@ -343,7 +355,7 @@ priv fn Parser.primary(mut p: Parser) -> Expr fails { Diagnostic } {
         p.expect(")")?
         return inner
     }
-    if p.literal()? is .Some(literal) { return Expr { id: p.node(place), kind: .Literal(literal) } }
+    if p.literal() is .Some(literal) { return Expr { id: p.node(place), kind: .Literal(literal) } }
     let .Name(found) = p.tokens[p.at].lexeme else { fail p.expected("a value") }
     let name = found.clone()
     p.advance()

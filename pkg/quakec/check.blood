@@ -21,25 +21,54 @@ priv struct Checker {
     declared: Vec<Declared>
     /// Where each name is in `declared`.
     scope: Scope
+    /// The names that `$frame` lines have given so far.
+    frames: Set<str>
     /// The file being checked, and where its nodes are.
     file: str
-    places: [Place]
+    places: Vec<Place>
     problems: Vec<Diagnostic>
 }
 
 /// Everything wrong with a program whose files are given in the order they're compiled, which for
 /// Quake is the order of `progs.src`. A name has to be declared before it's used.
 pub fn check(files: [File], dialect: Dialect = FTEQCC) -> Vec<Diagnostic> {
-    let c = Checker { dialect, declared: [], scope: Scope.new(), file: "", places: [], problems: [] }
+    let c = Checker { dialect, declared: [], scope: Scope.new(), frames: Set.new(), file: "", places: [], problems: [] }
     for file in files {
-        c.file = file.name.clone()
-        c.places = file.places
-        for definition in file.definitions {
-            if definition is .Declare(declaration) { c.declaration(declaration) }
-        }
+        c.source_file(file)
     }
     c.undefined_functions()
     c.problems
+}
+
+priv fn Checker.source_file(mut c: Checker, file: File) {
+    let outer = std.mem.replace(mut c.file, file.name.clone())
+    let outer_places = std.mem.replace(mut c.places, file.places.clone())
+    if !c.dialect.knows_earlier_frames() { c.frames.clear() }
+    for definition in file.definitions {
+        match definition {
+            .Declare(declaration) => c.declaration(declaration)
+            .Frames(names) => {
+                for name in names {
+                    let _ = c.frames.insert(name.clone())
+                }
+            }
+            .Flags(id, names, is_on) => c.flags(id, names, is_on)
+            .Include(_, other) => c.source_file(other)
+        }
+    }
+    c.file = outer
+    c.places = outer_places
+}
+
+/// Changes the dialect for what follows.
+priv fn Checker.flags(mut c: Checker, id: u64, names: [str], is_on: bool) {
+    for name in names {
+        if c.dialect.with_flag(name, is_on) is .Some(changed) {
+            c.dialect = changed
+        } else {
+            c.report(id, .Unknown { what: "flag", name: name.clone() })
+        }
+    }
 }
 
 priv fn Checker.problem(c: Checker, id: u64, move problem: Problem) -> Diagnostic { Diagnostic { file: c.file.clone(), place: c.places[id], problem } }
@@ -142,10 +171,11 @@ priv fn Checker.value(mut c: Checker, i: u64, declarator: Declarator, ty: Type, 
     }
     match value {
         .Constant(constant) => {
+            c.literal(constant.id, constant.literal)
             let got = constant.literal.type_of()
             if !same(got, ty) { c.report(constant.id, .Mismatch { what: "the value of `${declarator.name}`", want: ty.clone(), got }) }
         }
-        .Builtin(_) => {}
+        .Builtin(_) | .Named(_, _) => {}
         .Body(body) => c.body(declarator.id, ty, body)
     }
     c.declared[i].is_initialized = true
@@ -170,7 +200,13 @@ priv fn Checker.body(mut c: Checker, id: u64, ty: Type, body: Body) {
     let _ = c.scope.leave_function()
 }
 
+/// A frame needs a `$frame` line that names it.
+priv fn Checker.literal(mut c: Checker, id: u64, literal: Literal) {
+    if literal is .Frame(name) && !c.frames.contains_str(name) { c.report(id, .Unknown { what: "frame", name: "$$$name" }) }
+}
+
 priv fn Checker.state(mut c: Checker, state: State) {
+    c.literal(state.frame.id, state.frame.literal)
     if !(state.frame.literal is .Number(_) | .Frame(_)) {
         c.report(state.frame.id, .Expected { what: "a number", found: "another constant" })
     }
@@ -223,7 +259,10 @@ priv fn Checker.value_of(mut c: Checker, e: Expr) {
 /// The type of an expression.
 priv fn Checker.expr(mut c: Checker, e: Expr) -> Type fails { Diagnostic } {
     match e.kind {
-        .Literal(literal) => literal.type_of()
+        .Literal(literal) => {
+            c.literal(e.id, literal)
+            literal.type_of()
+        }
         .Name(name) => {
             let .Some(i) = c.scope.find(name) else { fail c.problem(e.id, .Unknown { what: "name", name: name.clone() }) }
             c.declared[i].ty.clone()
@@ -261,10 +300,11 @@ priv fn Checker.call(mut c: Checker, id: u64, callee: Expr, arguments: [Expr]) -
     let .Function(result, params) = got else { fail c.problem(id, .NotCallable { got }) }
     if arguments.len() > MAX_ARGUMENTS { fail c.problem(id, .TooManyArguments { got: arguments.len() }) }
     // id's compiler doesn't count the arguments of a call with none, and Quake's code has such calls.
-    if !params.varargs && !arguments.is_empty() && arguments.len() != params.list.len() { fail c.problem(id, .Arity { want: params.list.len(), got: arguments.len() }) }
+    let fits = if params.varargs { arguments.len() >= params.list.len() } else { arguments.len() == params.list.len() }
+    if !arguments.is_empty() && !fits { fail c.problem(id, .Arity { want: params.list.len(), got: arguments.len() }) }
     for i in 0..arguments.len() {
         let got = c.expr(arguments[i])?
-        if !params.varargs && !same(got, params.list[i].ty) {
+        if i < params.list.len() && !same(got, params.list[i].ty) {
             fail c.problem(arguments[i].id, .Mismatch { what: "argument ${i + 1}", want: params.list[i].ty.clone(), got })
         }
     }

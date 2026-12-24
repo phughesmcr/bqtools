@@ -10,6 +10,7 @@ priv struct Options {
     @cli.Command(short: "o", value_name: "OUT", help: "where to write the program, instead of where progs.src says or progs.dat") output: Option<std.path.OsPath>,
     @cli.Command(help: "whose QuakeC it is: fteqcc's, or that of id's own compiler, to the byte") std: Standard = .Fteqcc,
     @cli.Command(short: "F", value_name: "FLAG", help: "turn one of fteqcc's flags on, or off with no-FLAG") flag: Vec<str>,
+    @cli.Command(short: "D", value_name: "NAME[=VALUE]", help: "define a macro, as #define does") define: Vec<str>,
 }
 
 @derive(cli.Value, Copy)
@@ -42,33 +43,36 @@ priv enum Mixed {
     Projects
 }
 
-/// What the `files` given ask to compile. With none it's `progs.src`, as for `qcc`.
-priv fn project_of(files: [std.path.OsPath]) -> quakec.Project needs { std.sys.Fs } fails { std.sys.IoError, quakec.Diagnostic, Mixed } {
-    if files.is_empty() { return open_project(std.path.OsPath.from_str("progs.src"))? }
-    if files.len() == 1 && quakec.is_project(files[0]) { return open_project(files[0])? }
-    if (files.any { file => quakec.is_project(file) }) { fail .Projects }
-    quakec.Project.from_files(files, std.path.OsPath.from_str("progs.dat"))
+/// A program, and what's known of where it goes.
+priv struct Built {
+    program: Vec<u8>
+    /// Where the source says to write it, if it does.
+    output: Option<std.path.OsPath> = .None
+    /// The files that it's made from, which it can't be written over.
+    sources: Vec<std.path.OsPath>
 }
 
-priv fn open_project(path: std.path.OsPath) -> quakec.Project needs { std.sys.Fs } fails { std.sys.IoError, quakec.Diagnostic } {
-    quakec.Project.parse(path, std.sys.Fs.read_os(path)?)?
-}
-
-/// Reads and compiles the files of a project.
-priv fn build(project: quakec.Project, dialect: quakec.Dialect) -> Vec<u8> needs { std.sys.Fs } fails { std.sys.IoError, disk.NotText, quakec.Diagnostic, b2qc.Refused, Refused, TooBig, Mixed } {
-    let sources: Vec<quakec.File> = []
-    let game: Vec<b2qc.Source> = []
-    for input in project.inputs {
-        if input.path.ends_with_bytes(".blood") {
-            game.push(b2qc.Source { path: input.path.display_safe(), text: disk.read_text(input.path)? })
-        } else {
-            sources.push(quakec.parse(input.name, std.sys.Fs.read_os(input.path)?)?)
-        }
+/// Reads and compiles the `files` given. With none it's `progs.src`, as for `qcc`.
+priv fn build(files: [std.path.OsPath], dialect: quakec.Dialect, macros: [str]) -> Built needs { std.sys.Fs } fails { std.sys.IoError, disk.NotText, quakec.Diagnostic, b2qc.Refused, Refused, TooBig, Mixed } {
+    if (files.any { file => file.ends_with_bytes(".blood") }) { return build_game(files, dialect)? }
+    if files.len() > 1 && (files.any { file => quakec.is_project(file) }) { fail .Projects }
+    let project = quakec.Project.new()
+    for macro in macros {
+        project.define(macro)?
     }
-    if game.is_empty() { return compile(sources, dialect)? }
+    let default = std.path.OsPath.from_str("progs.src")
+    for file in if files.is_empty() { [default][..] } else { files } {
+        project.add<std.sys.IoError>(file) { path => std.sys.Fs.read_os(path)? }?
+    }
+    Built { program: compile(project.files, dialect)?, output: project.output, sources: project.sources }
+}
+
+/// Reads and compiles a game written in Blood.
+priv fn build_game(files: [std.path.OsPath], dialect: quakec.Dialect) -> Built needs { std.sys.Fs } fails { std.sys.IoError, disk.NotText, quakec.Diagnostic, b2qc.Refused, Refused, TooBig, Mixed } {
     // A game declares the builtins that it calls, so other QuakeC would clash with it.
-    if !sources.is_empty() { fail .Languages }
-    compile([translate(game)?], dialect)?
+    if !(files.all { file => file.ends_with_bytes(".blood") }) { fail .Languages }
+    let game = [b2qc.Source { path: file.display_safe(), text: disk.read_text(file)? } for file in files]
+    Built { program: compile([translate(game)?], dialect)?, sources: files.to_vec() }
 }
 
 /// Does what the command line says, whose words may not be UTF-8, as file names needn't be.
@@ -76,9 +80,8 @@ priv fn run_command(args: [std.bytes.Bytes]) -> u8 needs { std.sys.Fs, std.sys.S
     let why = try {
         let options = cli.parse_versioned_bytes<Options>("bqcc", VERSION, args)?
         let dialect = options.dialect()?
-        let files = [file.path.clone() for file in options.files]
-        let project = project_of(files)?
-        disk.save(options.output ?? project.output, build(project, dialect)?, project.sources())?
+        let built = build([file.path.clone() for file in options.files], dialect, options.define)?
+        disk.save(options.output ?? built.output ?? std.path.OsPath.from_str("progs.dat"), built.program, built.sources)?
         return 0
     } catch {
         quakec.Diagnostic { file, place, problem } => quakec.Diagnostic { file, place, problem }.render()
