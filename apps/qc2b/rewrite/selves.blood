@@ -98,15 +98,15 @@ pub struct SelfUse {
 /// How each function gets at `self` and `other`.
 pub struct Selves {
     /// One for each of `Program.functions`.
-    pub functions: Vec<SelfUse>
+    pub functions: std.arena.Arena<FunctionId, SelfUse>
     pub notes: Set<(Spot, Concern)> = Set.new()
     /// The classes of the game's own slots whose functions are called with an `other` that means
     /// something.
     priv told: Set<u64> = Set.new()
     /// The variables made up so far, by their function and what they're for.
-    priv made: Map<(u64, Purpose), u64> = Map.new()
+    priv made: Map<(FunctionId, Purpose), u64> = Map.new()
     // The rest is about the function being followed.
-    priv function: u64 = 0
+    priv function: FunctionId = FunctionId {}
     /// Whether `other` is only what happened to be left there.
     priv is_stray: bool = false
     priv known: Known = Known { now: Both { me: .Me, other: .Other } }
@@ -121,30 +121,29 @@ pub struct Selves {
     /// The variables that the statements around this one have for that.
     priv carriers: Both<Option<u64>> = Both { me: .None, other: .None }
     /// What a call changed `self` or `other` from, by the call's place, and the function called.
-    priv changes: Map<(u64, Role), (u64, Who)> = Map.new()
+    priv changes: Map<(u64, Role), (FunctionId, Who)> = Map.new()
     /// Whether something came to light that means starting over.
     priv again: bool = false
 }
 
 /// Rewrites every function so that it says which entity it means.
 pub fn Program.name_selves(mut p: Program, flow: Flow) -> Selves {
-    let count = p.functions.len()
-    let s = Selves { functions: [SelfUse {} for _ in p.functions] }
+    let s = Selves { functions: std.arena.Arena.filled(p.functions.len(), SelfUse {}) }
     s.find_uses(p, flow)
-    let bodies: Vec<Vec<Step>> = [[] for _ in 0..count]
+    let bodies: std.arena.Arena<FunctionId, Vec<Step>> = std.arena.Arena.filled(p.functions.len(), [])
     loop {
         let changed = false
         s.notes.clear()
         s.decide_forms(p, flow)
-        for i in 0..count {
+        for i in p.functions.ids() {
             let before = s.functions[i].clone()
             bodies[i] = s.follow(mut p, flow, i)
             if before != s.functions[i] { changed = true }
         }
         if !changed { break }
     }
-    for i in 0..count {
-        p.functions[i].steps = std.mem.replace(mut bodies[i], [])
+    for i in p.functions.ids() {
+        bodies.update_at(i) { body => p.functions[i].steps = std.mem.take(mut body) }
     }
     s
 }
@@ -153,11 +152,11 @@ priv fn Selves.find_uses(mut s: Selves, p: Program, flow: Flow) {
     for slot in 0..p.slots.len() {
         if flow.class(slot) != slot { continue }
         for f in flow.functions(slot).items_view() {
-            s.functions[f].holders.push(slot)
+            s.functions.update_at(f) { use => use.holders.push(slot) }
             s.functions[f].is_value = true
         }
     }
-    for i in 0..p.functions.len() {
+    for i in p.functions.ids() {
         let has_own = s.has_own_other(p, flow, i)
         visit(p.functions[i].steps) { term =>
             if term.kind is .Call(call) {
@@ -173,7 +172,7 @@ priv fn Selves.find_uses(mut s: Selves, p: Program, flow: Flow) {
 
 /// Whether `other` means something to a function by itself: the engine sets it for the function, or the
 /// function mentions it. Elsewhere it's only what happened to be left there.
-priv fn Selves.has_own_other(s: Selves, p: Program, flow: Flow, index: u64) -> bool {
+priv fn Selves.has_own_other(s: Selves, p: Program, flow: Flow, index: FunctionId) -> bool {
     let is_told = s.functions[index].holders.any { slot => is_told_by_engine(p, flow, slot) }
     is_told || (p.other is .Some(other) && mentioned(p.functions[index].steps, other))
 }
@@ -210,21 +209,23 @@ pub fn Selves.shape_of(s: Selves, p: Program, flow: Flow, slot: u64) -> Shape {
 
 /// Gives the functions that are only ever in one kind of field every parameter that its calls have.
 pub fn Program.widen(mut p: Program, flow: Flow, selves: Selves) {
-    for i in 0..p.functions.len() {
+    for i in p.functions.ids() {
         if selves.functions[i].is_called || selves.functions[i].holders.is_empty() { continue }
         let signature = flow.signature(selves.functions[i].holders[0])
         let is_alike = selves.functions[i].holders.all { slot => flow.signature(slot).len() == signature.len() }
         if !is_alike || signature.is_empty() { continue }
-        while p.functions[i].params.len() + 1 < signature.len() {
-            let like = p.slots[signature[p.functions[i].params.len()]].clone()
-            p.functions[i].params.push(p.add_slot(Slot { name: like.name.clone(), ty: like.ty.clone(), home: .Param, at: p.functions[i].at }))
+        let params = p.functions[i].params.clone()
+        for place in params.len()..signature.len() - 1 {
+            let like = p.slots[signature[place]].clone()
+            params.push(p.add_slot(Slot { name: like.name.clone(), ty: like.ty.clone(), home: .Param, at: p.functions[i].at }))
         }
+        p.functions[i].params = params
     }
 }
 
 /// Settles what each function takes, from what it needs and how it's used.
 priv fn Selves.decide_forms(mut s: Selves, p: Program, flow: Flow) {
-    for i in 0..p.functions.len() {
+    for i in p.functions.ids() {
         s.functions[i].takes.me = s.functions[i].needs.me || s.functions[i].is_value || p.is_root(s, i)
         s.functions[i].takes.other = s.functions[i].needs.other
         if s.functions[i].holders.is_empty() { continue }
@@ -238,12 +239,12 @@ priv fn Selves.decide_forms(mut s: Selves, p: Program, flow: Flow) {
 priv fn is_think(p: Program, flow: Flow, slot: u64) -> bool { class_of(p, flow, "think") == .Some(flow.class(slot)) }
 
 /// Whether `other` can be something when a function is called through what holds it.
-priv fn Selves.can_have_other(s: Selves, p: Program, flow: Flow, index: u64) -> bool {
+priv fn Selves.can_have_other(s: Selves, p: Program, flow: Flow, index: FunctionId) -> bool {
     s.functions[index].holders.any { slot => is_told_by_engine(p, flow, slot) || (s.told.contains(flow.class(slot)) && !is_think(p, flow, slot)) }
 }
 
 /// Whether `other` is only what happened to be left there when a function starts.
-priv fn Selves.has_stray_other(s: Selves, p: Program, flow: Flow, index: u64) -> bool {
+priv fn Selves.has_stray_other(s: Selves, p: Program, flow: Flow, index: FunctionId) -> bool {
     if s.functions[index].is_called || s.can_have_other(p, flow, index) { return false }
     for slot in s.functions[index].holders {
         if !is_think(p, flow, slot) || s.told.contains(flow.class(slot)) { return true }
@@ -254,7 +255,7 @@ priv fn Selves.has_stray_other(s: Selves, p: Program, flow: Flow, index: u64) ->
 /// The functions that the engine calls for the game as a whole, with no entity.
 pub fn is_for_everyone(name: str) -> bool { name == "StartFrame" || name == "SetNewParms" }
 
-priv fn Selves.follow(mut s: Selves, mut p: Program, flow: Flow, index: u64) -> Vec<Step> {
+priv fn Selves.follow(mut s: Selves, mut p: Program, flow: Flow, index: FunctionId) -> Vec<Step> {
     s.function = index
     // A frame line shows it on `self`.
     if p.functions[index].state is .Some(_) { s.functions[index].needs.me = true }
@@ -501,7 +502,7 @@ priv fn Selves.call(mut s: Selves, mut p: Program, flow: Flow, term: Term, call:
 }
 
 /// What a function that's called by name gets for `self` or `other`, if it takes that.
-priv fn Selves.passed(mut s: Selves, p: Program, at: u64, function: u64, role: Role) -> Option<Term> {
+priv fn Selves.passed(mut s: Selves, p: Program, at: u64, function: FunctionId, role: Role) -> Option<Term> {
     if s.functions[function].needs.of(role) { return .Some(s.look(p, at, role)) }
     if s.functions[function].takes.of(role) { .Some(s.spare(p, at, role)) } else { .None }
 }
