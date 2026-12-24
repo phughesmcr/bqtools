@@ -2,7 +2,7 @@
 
 bqtools should become everything you need to make a Quake mod, or a whole game, and an engine to play it in. It will be built from small Blood packages that are each worth reading by themselves.
 
-The 2021 re-release of Quake is what we aim to be compatible with. Every game in it should compile, load and play here, and so should the mods made for it.
+The 2021 re-release of Quake is what we aim to be compatible with. Every game in it already compiles here, and runs without a screen. The mods made for it should too, and there should be more to see than a map.
 
 Nothing here has a date.
 
@@ -14,7 +14,7 @@ The first two are at the centre of the project. Nobody knows yet how far any of 
 
 Save a file, and the game that's running goes on with the new code.
 
-`bqcc` compiles all of Quake's own QuakeC, 16,100 lines, in [6.1 ms](README.md#speed) of processor time on an M4 Pro. A frame lasts 16.7 ms at 60 a second, so compiling fits inside one. The goal is that the rest does too.
+`bqcc` compiles all of Quake's own QuakeC, 16,100 lines, in [8.0 ms](README.md#speed) of processor time on an M4 Pro. A frame lasts 16.7 ms at 60 a second, so compiling fits inside one. The goal is that the rest does too.
 
 Compiling is the easy half. The game then has to move into the new program while monsters are in the middle of things. FTEQW has a command for that, `applycompile`: it writes every global and entity out as text, with functions by name, and reads it all into the new program. We'll start there. Then comes the interesting question: what does a monster do when the function it was about to call is gone?
 
@@ -38,17 +38,16 @@ Today [bqclient](apps/bqclient/README.md) shows a level as a map in a terminal, 
 
 ## The tools
 
-Today [bqcc](apps/bqcc/README.md) compiles the QuakeC of 1996, and maps need other people's tools. In order:
+Today [bqcc](apps/bqcc/README.md) compiles the QuakeC that mods are written in now, along with all [six codebases of the re-release](https://github.com/id-Software/quake-rerelease-qc). It leaves out what those don't use, such as `#if` and macros with arguments, until a mod needs it. Maps still take other people's tools. In order:
 
-1. **Today's QuakeC.** *Next.* What mods use now, such as a preprocessor, `+=`, `switch` and enums. The goal is to compile all [six codebases of the re-release](https://github.com/id-Software/quake-rerelease-qc), and then to play them in `qcserver`, which has to learn how they translate their messages.
-2. **`bsp`**, a package that reads and writes a whole level. The server reads only its own part of one now. The engine's walls need this first: it's the one place where the two lists meet.
-3. **`bqbsp`** turns the `.map` from an editor into a level, with textures from a WAD, and shows you where it leaks.
-4. **`bqvis`** works out what can be seen from where, on every core. A slow, obvious version stays beside the fast one, and random levels check that they agree.
-5. **`bqlight`** lights a level, with a `.lit` file for coloured light. Every face is a task of its own, with SIMD for the rays, and the file is the same however many cores made it.
+1. **`bsp`.** *Next.* A package that reads and writes a whole level. The server reads only its own part of one now. The engine's walls need this first: it's the one place where the two lists meet.
+2. **`bqbsp`** turns the `.map` from an editor into a level, with textures from a WAD, and shows you where it leaks.
+3. **`bqvis`** works out what can be seen from where, on every core. A slow, obvious version stays beside the fast one, and random levels check that they agree.
+4. **`bqlight`** lights a level, with a `.lit` file for coloured light. Every face is a task of its own, with SIMD for the rays, and the file is the same however many cores made it.
 
 Then an editor and this repository are enough to make a level, compile it and walk around in it.
 
-The map tools start from [id's own](https://github.com/id-Software/Quake-Tools/tree/master/qutils) and add what mappers use now: Valve 220 texture axes, BSP2 for big levels, and coloured light. `bqcc` writes the same bytes as `qcc` for Quake's own code, but these won't try to match id's.
+The map tools start from [id's own](https://github.com/id-Software/Quake-Tools/tree/master/qutils) and add what mappers use now: Valve 220 texture axes, BSP2 for big levels, and coloured light. `bqcc --std=qcc` writes the same bytes as `qcc` for Quake's own code, but these won't try to match id's.
 
 ## Not planned
 

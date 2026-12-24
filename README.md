@@ -18,11 +18,11 @@ QuakeC is the small language in which Quake (1996) keeps its monsters, doors and
 
 ## Speed
 
-![Compiling Quake's 16,100 lines of QuakeC: bqcc 6.1 ms, fteqcc 18.8, gmqcc 22.2, id's compiler 56.6](assets/compile.svg)
+![Compiling Quake's 16,100 lines of QuakeC: bqcc 8.0 ms, fteqcc 18.8, gmqcc 22.2, id's compiler 56.6](assets/compile.svg)
 
 ![Running five QuakeC programs: bqcvm takes 3.6 to 6.6 ms, and gmqcc's VM 4.6 to 9.4](assets/run.svg)
 
-Processor time on an Apple M4 Pro. `bqcc` writes [the same bytes as id's compiler](apps/bqcc/README.md#how-close-it-is-to-qcc). The other two also optimize a little, and gmqcc's VM isn't meant to be fast.
+Processor time on an Apple M4 Pro. `bqcc` ran with `--std=qcc`, which gives [the same bytes as id's compiler](apps/bqcc/README.md#how-close-it-is-to-qcc). The other two also optimize a little, and gmqcc's VM isn't meant to be fast.
 
 ## QuakeC, and the same in Blood
 
@@ -73,7 +73,7 @@ blood build b2qc.main
 
 The levels come with Quake. `check` runs them without a player, and `compare` also with one. Running all 38 of both PAKs for ten minutes each takes an M4 Pro 1.4 seconds.
 
-Quake's own game code, translated by `qc2b`, [plays the same](apps/qc2b/README.md#how-its-checked) on every level, if a few lines that id's compiler gets wrong are fixed first. `bqcc` [doesn't take the extensions](apps/bqcc/README.md#what-it-doesnt-take-yet) of later compilers. The experimental `b2qc` takes [part of Blood](apps/b2qc/README.md#what-a-game-can-use).
+Quake's own game code, translated by `qc2b`, [plays the same](apps/qc2b/README.md#how-its-checked) on every level, if a few lines that id's compiler gets wrong are fixed first. `bqcc` compiles as `fteqcc` does, with [most of what that adds](apps/bqcc/README.md#what-it-takes-of-later-quakec) to QuakeC. [The games of the 2021 re-release](https://github.com/id-Software/quake-rerelease-qc) need no options. They play the same as when `fteqcc` compiles them, but for [one thing that it gets wrong](apps/bqcc/README.md#two-kinds-of-quakec). The experimental `b2qc` takes [part of Blood](apps/b2qc/README.md#what-a-game-can-use).
 
 ## For players
 
@@ -163,7 +163,7 @@ This is one Blood workspace. The apps are commands to build and run, and the pac
 
 | | |
 |---|---|
-| [bqcc](apps/bqcc/README.md) | Compiles QuakeC, or a game in Blood |
+| [bqcc](apps/bqcc/README.md) | Compiles QuakeC, as `fteqcc` or `qcc` does, or a game in Blood |
 | [bqcvm](apps/bqcvm/README.md) | Runs bytecode, and lists it |
 | [bqserver](apps/bqserver/README.md) | Plays levels without a screen, to test and compare games |
 | [bqclient](apps/bqclient/README.md) | Plays a level in a terminal |

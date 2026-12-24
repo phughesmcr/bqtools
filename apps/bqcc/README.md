@@ -148,7 +148,7 @@ Compiling version 1.06 of Quake's QuakeC, in processor time, without what each c
 
 | | |
 |---|---|
-| bqcc | 8.5 ms |
+| bqcc | 8.0 ms |
 | [fteqcc](https://github.com/fte-team/fteqw) | 18.8 ms |
 | [gmqcc](https://github.com/graphitemaster/gmqcc) | 22.2 ms |
 | `qcc` | 56.6 ms |
