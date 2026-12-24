@@ -9,7 +9,7 @@ blood build rivals.main
 | Command | What it does |
 |---|---|
 | `rivals vm QCVM` | Times bqcvm and gmqcc's VM on five small programs |
-| `rivals fuzz GMQCC QCVM` | Writes random programs, compiles each with bqcc and with gmqcc, and runs both results on both VMs. All four have to print the same |
+| `rivals fuzz GMQCC QCVM [--fteqcc PATH]` | Writes random programs, compiles each with bqcc, gmqcc and fteqcc if it's given, and runs the results on both VMs. All of them have to print the same |
 | `rivals compilers --bqcc PATH [--qcc PATH] [--gmqcc PATH] [--fteqcc PATH] PROGS_SRC` | Times compilers on a game. `qcc`, id's compiler, has to write the same file as bqcc |
 
 `--runs N` says how often to time each, `--count N` how many programs to try and `--seed N` which to start from. When a program goes wrong, `fuzz` saves it as `seed-N.qc` in the current folder, says which line differs and stops with status 1.
@@ -53,6 +53,7 @@ They have arithmetic, vectors, entities, text, `if`, `while`, calls and recursio
 - **`remove`.** After it, gmqcc's VM gives the same entity to every `spawn`.
 - **Division by most constants.** gmqcc multiplies by the inverse instead, so only powers of two come out the same.
 - **`v * '1 1 1'`**, which gmqcc takes to be `v`, a vector.
+- **A vector multiplied by a part of itself**, as in `u = v * u_x`. fteqcc has the product written straight to `u`, and Quake's VM, and so bqcvm, reads `u_x` again after it has changed.
 - **Negative zero.** Quake's jumps count it as true, and gmqcc's VM counts it as false.
 
 So a run without differences says nothing about these.
