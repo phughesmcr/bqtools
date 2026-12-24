@@ -1,20 +1,20 @@
-# rivals
+# bqbench
 
-Measures [bqcc](../bqcc/README.md) and [bqcvm](../bqcvm/README.md) against other people's compilers and VMs for QuakeC. You only need it if you change one of them.
+Measures [bqcc](../apps/bqcc/README.md) and [bqcvm](../apps/bqcvm/README.md) against other people's compilers and VMs for QuakeC. You only need it if you change one of them.
 
 ```bash
-blood build rivals.main
+blood build bqbench.main
 ```
 
 | Command | What it does |
 |---|---|
-| `rivals vm QCVM` | Times bqcvm and gmqcc's VM on five small programs |
-| `rivals fuzz GMQCC QCVM [--fteqcc PATH]` | Writes random programs, compiles each with bqcc, gmqcc and fteqcc if it's given, and runs the results on both VMs. All of them have to print the same |
-| `rivals compilers --bqcc PATH [--qcc PATH] [--gmqcc PATH] [--fteqcc PATH] PROGS_SRC` | Times compilers on a game. `qcc`, id's compiler, has to write the same file as bqcc |
+| `bqbench vm QCVM` | Times bqcvm and gmqcc's VM on five small programs |
+| `bqbench fuzz GMQCC QCVM [--fteqcc PATH]` | Writes random programs, compiles each with bqcc, gmqcc and fteqcc if it's given, and runs the results on both VMs. All of them have to print the same |
+| `bqbench compilers --bqcc PATH [--qcc PATH] [--gmqcc PATH] [--fteqcc PATH] PROGS_SRC` | Times compilers on a game. `qcc`, id's compiler, has to write the same file as bqcc |
 
 `--runs N` says how often to time each, `--count N` how many programs to try and `--seed N` which to start from. When a program goes wrong, `fuzz` saves it as `seed-N.qc` in the current folder, says which line differs and stops with status 1.
 
-## The rivals
+## What it measures against
 
 None of them comes with this repository. `vm` and `compilers` need macOS or Linux, which report the time that a program spent. [gmqcc](https://github.com/graphitemaster/gmqcc) builds both its compiler and its VM:
 
@@ -38,14 +38,14 @@ Id's `qcc` is in [the source](https://github.com/id-Software/Quake-Tools) of its
 cc -O3 -w -std=gnu89 -o qcc qcc.c pr_lex.c pr_comp.c cmdlib.c
 ```
 
-It reads the `progs.src` in the current folder, so `rivals` gives each compiler its own copy of the game. The game's folder is only read.
+It reads the `progs.src` in the current folder, so `bqbench` gives each compiler its own copy of the game. The game's folder is only read.
 
 ## How it measures
 
 - It counts the processor time that a program takes, as the system reports it: in its own code, and in the system itself, such as for memory and files.
-- Each time is the fastest of 25 runs. The rivals take turns, so a busy moment slows them all. Run it in the foreground, as a Mac may put work in the background on its slower cores, where the results differ.
+- Each time is the fastest of 25 runs. They take turns, so a busy moment slows them all. Run it in the foreground, as a Mac may put work in the background on its slower cores, where the results differ.
 - It also times a program that does nothing, and subtracts that. What's left is the work, without the start.
-- bqcvm runs in a process of its own like the others, but it's `rivals` again, with bqcvm's code in it. The `bqcvm` program may be a little faster or slower.
+- bqcvm runs in a process of its own like the others, but it's `bqbench` again, with bqcvm's code in it. The `bqcvm` program may be a little faster or slower.
 - gmqcc and fteqcc run with `-std=qcc`, for the language that a game for `qcc` is written in, and otherwise as they are. gmqcc then leaves most of its optimizations off. fteqcc has the ones on that it calls safe for debuggers. `-O0` would turn those off, but it's several times slower then, as temporary values no longer share space.
 
 Before it times a program on two VMs, it checks that both give the same answer.
@@ -71,8 +71,8 @@ So a run without differences says nothing about these.
 | File | |
 |---|---|
 | [main.blood](main.blood), [commands.blood](commands.blood) | The command line |
-| [vm.blood](vm.blood), [programs.blood](programs.blood) | `rivals vm`, and what it runs |
-| [fuzz.blood](fuzz.blood), [random_program.blood](random_program.blood) | `rivals fuzz`, and what writes its programs |
-| [compilers.blood](compilers.blood) | `rivals compilers` |
+| [vm.blood](vm.blood), [programs.blood](programs.blood) | `bqbench vm`, and what it runs |
+| [fuzz.blood](fuzz.blood), [random_program.blood](random_program.blood) | `bqbench fuzz`, and what writes its programs |
+| [compilers.blood](compilers.blood) | `bqbench compilers` |
 | [timing.blood](timing.blood) | Runs other programs and measures them |
 | [play.blood](play.blood) | Makes one program run on both VMs, which number their builtins differently |

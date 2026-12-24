@@ -64,7 +64,6 @@ The tools are in `apps/`:
 | [qc2b](apps/qc2b/README.md) | Turns QuakeC into Blood: a whole game, such as Quake, as a package that runs on `qc` |
 | [b2qc](apps/b2qc/README.md) | **Experimental.** Writes games written in a subset of Blood as QuakeC. The example slice of Quake runs in QuakeSpasm |
 | [bqserver](apps/bqserver/README.md) | Enough of a Quake server around the VM to run id Software's levels, without a screen, as a test of the tools |
-| [rivals](apps/rivals/README.md) | Times the compiler and the VM against others, and looks for programs on which they differ |
 
 What they share is in `pkg/`:
 
@@ -73,6 +72,8 @@ What they share is in `pkg/`:
 | [progs](pkg/progs/README.md) | The `progs.dat` format: reads, checks, lists and writes it |
 | [quakec](pkg/quakec/README.md) | Reads, checks and writes QuakeC, for the compiler and the translators |
 | [qc](pkg/qc/README.md) | The engine as a Blood game sees it, done in Blood so that games run without a VM |
+
+[bqbench](bench/README.md), in `bench/`, times the compiler and the VM next to others, and looks for programs on which they differ.
 
 And three games are in `examples/`: [hello](examples/hello/hello.blood), [tour](examples/tour/tour.blood), and [slice](examples/slice/README.md), a door and a dog translated from Quake's QuakeC by hand, to settle what `qc2b` should write.
 

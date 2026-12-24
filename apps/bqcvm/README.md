@@ -96,9 +96,9 @@ Five small QuakeC programs made up for this, on this VM and on the one that come
 | Monsters | 5.5 ms | 7.8 ms | 0.70 |
 | Geometric mean | | | **0.78** |
 
-Real game code gains less. The AI of 36 of Quake's own monsters, with the engine's part done in QuakeC, took **0.85** of gmqcc's time. That was measured by hand, and isn't part of `rivals`.
+Real game code gains less. The AI of 36 of Quake's own monsters, with the engine's part done in QuakeC, took **0.85** of gmqcc's time. That was measured by hand, and isn't part of `bqbench`.
 
-These are processor times from the performance cores of an Apple M4 Pro, without the time to start up. On its efficiency cores the two are closer. [`rivals vm`](../rivals/README.md) measures the five again, and says how. Expect them to move, as the speed also depends on where a build happens to place the code in memory. gmqcc's VM is there to test its compiler, not to win races. [machine/loop.blood](machine/loop.blood) says where this one gets its speed.
+These are processor times from the performance cores of an Apple M4 Pro, without the time to start up. On its efficiency cores the two are closer. [`bqbench vm`](../../bench/README.md) measures the five again, and says how. Expect them to move, as the speed also depends on where a build happens to place the code in memory. gmqcc's VM is there to test its compiler, not to win races. [machine/loop.blood](machine/loop.blood) says where this one gets its speed.
 
 In a real level the interpreter is a small part of the work, and most of the time goes to collision. `bqserver check` plays a minute of all 29 levels in Quake's second PAK in a fifth of a second on that machine's 12 cores, which is 1.6 seconds of processor time.
 
@@ -106,4 +106,4 @@ In a real level the interpreter is a small part of the work, and most of the tim
 
 `blood test` needs nothing else, except that the first run fetches `verify`, Blood's own package for property tests. The tests write their own programs and levels, so they are also the shortest examples of how each part is used. (`blood lint` reads `verify` too, and all its advice is about that.)
 
-[`rivals fuzz`](../rivals/README.md) runs random programs here and on gmqcc's VM, from two or three compilers, and looks for differences.
+[`bqbench fuzz`](../../bench/README.md) runs random programs here and on gmqcc's VM, from two or three compilers, and looks for differences.

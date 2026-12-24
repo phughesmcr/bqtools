@@ -49,7 +49,7 @@ Compiling version 1.06 of Quake's QuakeC, in processor time, without what each c
 | [gmqcc](https://github.com/graphitemaster/gmqcc) | 22.0 ms |
 | `qcc` | 54.0 ms |
 
-These are from an Apple M4 Pro, with the other three built with `-O3`. They don't do the same work: fteqcc and gmqcc optimize a little, and their programs are smaller. [`rivals compilers`](../rivals/README.md) measures them again.
+These are from an Apple M4 Pro, with the other three built with `-O3`. They don't do the same work: fteqcc and gmqcc optimize a little, and their programs are smaller. [`bqbench compilers`](../../bench/README.md) measures them again.
 
 ## What it doesn't take yet
 

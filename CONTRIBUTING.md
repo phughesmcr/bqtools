@@ -15,7 +15,7 @@ blood build bqcvm.main
 blood build bqserver.main
 blood build b2qc.main
 blood build qc2b.main
-blood build rivals.main
+blood build bqbench.main
 blood test
 ```
 
@@ -34,4 +34,4 @@ The tests use levels that they build themselves. If you change physics, collisio
 ./bqserver play pak0.pak pak0.pak:maps/e1m1.bsp script.txt
 ```
 
-Runs repeat exactly, so the two outputs should be the same unless you meant to change something. If you change `apps/bqcvm/machine/loop.blood`, time it with [`rivals vm`](apps/rivals/README.md) before and after.
+Runs repeat exactly, so the two outputs should be the same unless you meant to change something. If you change `apps/bqcvm/machine/loop.blood`, time it with [`bqbench vm`](bench/README.md) before and after.
