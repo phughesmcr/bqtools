@@ -1,0 +1,196 @@
+/// Puts what was written into a QuakeC file.
+namespace b2qc
+
+/// A variable of a function.
+pub struct Local {
+    pub name: str
+    pub ty: Ty
+}
+
+/// A function, written out.
+pub struct Routine {
+    pub name: str
+    pub ty: quakec.Type
+    /// The frame that it shows, and what thinks next.
+    pub state: Option<quakec.State>
+    pub locals: Vec<Local>
+    pub body: Vec<quakec.Statement>
+    /// The game's functions that it calls, by their indices.
+    pub calls: Set<u64>
+    /// The functions that it uses as values, and that it has to come after.
+    pub refers: Set<u64>
+    /// Whether it can run code of the game's that isn't in `calls`.
+    pub unknown: bool
+    /// A name for a `local`, if it needs one that it has no use for.
+    pub spare: str
+}
+
+/// A `const` that QuakeC can write as it is.
+pub struct Constant {
+    pub name: str
+    pub ty: Ty
+    pub value: quakec.Literal
+}
+
+/// The text of the program: what it declares, then its functions, each after those that it calls
+/// where it can be.
+pub fn write_program(game: Game, builder: Builder, routines: [Routine]) -> Vec<u8> {
+    let out = std.bytes.Bytes.new()
+    out.push_str("// Written by b2qc. Change the Blood, not this.\n")
+    // What the engine checks comes first, as anything declared before it would count as part of it.
+    if game.for_engine {
+        out.push_byte('\n')
+        out.push_str(SYSTEM_DEFS)
+    }
+    append(mut out, builtin_declarations(game, builder.used))
+    if !game.for_engine { append(mut out, system_declarations(game, builder.used)) }
+    append(mut out, game_declarations(game, builder.used))
+    append(mut out, registers(game, builder.registers))
+    append(mut out, constant_declarations(game, builder))
+
+    // Each function comes after those that it needs. Only one that needs something which needs it in
+    // turn has that declared ahead.
+    let needs: Vec<Vec<u64>> = [needs(r) for r in routines]
+    let order = callees_first(needs)
+    let ahead: Set<u64> = Set.new()
+    let written: Set<u64> = Set.new()
+    for i in order {
+        let _ = written.insert(i)
+        for needed in needs[i] {
+            if !written.contains(needed) { let _ = ahead.insert(needed) }
+        }
+    }
+    append(mut out, [define(routines[i].ty.clone(), routines[i].name, .None) for i in ahead.items_view()])
+
+    let called: Vec<Vec<u64>> = [[i for i in r.calls.items_view()] for r in routines]
+    let recursive = on_a_cycle(called)
+    for i in order {
+        append(mut out, [function(game, routines[i], recursive[i])])
+    }
+    if game.for_engine { append(mut out, missing_functions(game)) }
+    std.bytes.Bytes.into_vec(move out)
+}
+
+priv fn builtin_declarations(game: Game, used: Set<str>) -> Vec<quakec.Definition> {
+    let declarations: Vec<quakec.Definition> = []
+    game.builtins.for_each { name, builtin =>
+        if used.contains(name) { declarations.push(define(builtin.ty.clone(), name, .Some(.Builtin(builtin.number)))) }
+    }
+    declarations
+}
+
+/// The globals and fields that the engine shares, as far as the game, or a builtin that it calls,
+/// uses them.
+priv fn system_declarations(game: Game, used: Set<str>) -> Vec<quakec.Definition> {
+    let declarations: Vec<quakec.Definition> = []
+    game.system.for_each { name, ty =>
+        if used.contains(name) || is_touched(name, used) { declarations.push(define(ty.clone(), name, .None)) }
+    }
+    declarations
+}
+
+/// The game's own fields and globals.
+priv fn game_declarations(game: Game, used: Set<str>) -> Vec<quakec.Definition> {
+    let declarations: Vec<quakec.Definition> = []
+    for field in game.fields {
+        if !field.is_system { declarations.push(define(.Field(game.types.declared(field.ty)), field.qc, .None)) }
+    }
+    let nulls: Set<str> = Set.new()
+    for i in 0..game.types.nulls.len() {
+        let name = game.types.nulls[i].clone()
+        if used.contains(name) && nulls.insert(name.clone()) {
+            declarations.push(define(.Field(game.types.declared(.Func(i))), name, .None))
+        }
+    }
+    for global in game.globals {
+        declarations.push(define(game.types.declared(global.ty), global.qc, .None))
+    }
+    declarations
+}
+
+/// The functions that the engine asks for and the game doesn't have, which do nothing.
+priv fn missing_functions(game: Game) -> Vec<quakec.Definition> {
+    let written: Set<str> = Set.new()
+    for f in game.functions {
+        let _ = written.insert(f.qc.clone())
+    }
+    let definitions: Vec<quakec.Definition> = []
+    for name in REQUIRED_FUNCTIONS {
+        if written.contains(name.clone()) { continue }
+        let ty: quakec.Type = .Function(.Void, quakec.Params { list: [], varargs: false })
+        definitions.push(define(ty, name, .Some(.Body(quakec.Body { state: .None, statements: [] }))))
+    }
+    definitions
+}
+
+/// The globals that hold function values while a function has them. Each is defined with a body that
+/// does nothing, as that's how QuakeC declares a function that can be assigned to.
+priv fn registers(game: Game, shapes: Map<str, u64>) -> Vec<quakec.Definition> {
+    let definitions: Vec<quakec.Definition> = []
+    for (name, shape) in shapes.entries() {
+        definitions.push(define(game.types.declared(.Func(shape)), name, .Some(.Body(quakec.Body { state: .None, statements: [] }))))
+    }
+    definitions
+}
+
+/// The constants that the game uses: the variants of enums, then its `const`s.
+priv fn constant_declarations(game: Game, builder: Builder) -> Vec<quakec.Definition> {
+    let declarations: Vec<quakec.Definition> = []
+    for e in game.types.enums {
+        for i in 0..e.constants.len() {
+            if builder.used.contains(e.constants[i]) { declarations.push(define(.Float, e.constants[i], .Some(.Constant(constant_of(.Number(i.to_f32())))))) }
+        }
+    }
+    builder.constants.for_each { _, constant =>
+        if builder.used.contains(constant.name) {
+            declarations.push(define(game.types.declared(constant.ty), constant.name, .Some(.Constant(constant_of(constant.value.clone())))))
+        }
+    }
+    declarations
+}
+
+/// Adds definitions to the text, with a blank line before them.
+priv fn append(mut out: std.bytes.Bytes, move definitions: Vec<quakec.Definition>) {
+    if definitions.is_empty() { return }
+    out.push_byte('\n')
+    let file = quakec.File { name: "", definitions, places: [] }
+    out.push_bytes(file.to_source())
+}
+
+priv fn define(move ty: quakec.Type, name: str, move value: Option<quakec.Value>) -> quakec.Definition {
+    .Declare(quakec.Declaration { ty, declarators: [quakec.Declarator { id: 0, name: name.clone(), value }] })
+}
+
+priv fn function(game: Game, r: Routine, recursive: bool) -> quakec.Definition {
+    let statements: Vec<quakec.Statement> = []
+    // One `local` for each type, in the order that the types are first wanted.
+    let types: Vec<quakec.Type> = []
+    for local in r.locals {
+        let ty = game.types.declared(local.ty)
+        if !types.contains(ty.clone()) { types.push(ty) }
+    }
+    for ty in types {
+        let declarators: Vec<quakec.Declarator> = []
+        for local in r.locals {
+            if game.types.declared(local.ty) == ty { declarators.push(quakec.Declarator { id: 0, name: local.name.clone(), value: .None }) }
+        }
+        statements.push(.Local(quakec.Declaration { ty: ty.clone(), declarators }))
+    }
+    // `qcc` saves a function's parameters while it calls itself only if it declares a local.
+    let has_params = if r.ty is .Function(_, params) { !params.list.is_empty() } else { false }
+    if (recursive || r.unknown) && has_params && r.locals.is_empty() {
+        let spare = quakec.Declarator { id: 0, name: r.spare.clone(), value: .None }
+        statements.push(.Local(quakec.Declaration { ty: .Float, declarators: [spare] }))
+    }
+    statements.append_cloned(r.body)
+    define(r.ty.clone(), r.name, .Some(.Body(quakec.Body { state: r.state.clone(), statements })))
+}
+
+/// The functions that one has to come after. What only thinks next needn't be there yet.
+priv fn needs(r: Routine) -> Vec<u64> {
+    let out: Vec<u64> = [i for i in r.calls.items_view()]
+    for i in r.refers.items_view() {
+        if !r.calls.contains(i) { out.push(i) }
+    }
+    out
+}

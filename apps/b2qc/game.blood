@@ -1,0 +1,351 @@
+/// The game as a whole: its files, and what they declare.
+namespace b2qc
+
+/// A file of game source.
+pub struct Source {
+    pub path: str
+    pub text: str
+}
+
+/// The line that holds the byte at `offset`, and where in it that is.
+pub fn Source.locate(s: Source, offset: u32) -> Location {
+    let bytes: [u8] = s.text
+    let at = std.num.min(offset.to_u64(), bytes.len())
+    let line: u64 = 1
+    let start: u64 = 0
+    for i in 0..at {
+        if bytes[i] == '\n' {
+            line += 1
+            start = i + 1
+        }
+    }
+    let end = std.bytes.find_byte(bytes, start, bytes.len(), '\n')
+    Location { path: s.path.clone(), line, column: at - start + 1, text: s.text[start..end].clone() }
+}
+
+/// A parsed file.
+pub struct Unit {
+    pub source: Source
+    pub tree: Surface
+}
+
+/// The tree of the file with this number.
+pub fn Game.tree(game: Game, unit: u64) -> view Surface { game.units[unit].tree }
+
+/// An item of one of the files.
+@derive(Copy)
+pub struct Place {
+    pub unit: u64
+    pub item: u64
+}
+
+pub fn Game.item(game: Game, at: Place) -> view SurfaceItem {
+    let tree = game.tree(at.unit)
+    tree.items[at.item]
+}
+
+/// What an expression is.
+pub fn Surface.kind(tree: Surface, e: SurfaceExprId) -> view SurfaceExprKind { tree.exprs[e.index()].kind }
+
+/// What a pattern is.
+pub fn Surface.pattern(tree: Surface, pat: SurfacePatId) -> view SurfacePatKind { tree.pats[pat.index()].kind }
+
+/// A function the game declares.
+pub struct Signature {
+    pub name: str
+    pub at: Place
+    pub params: Vec<Parameter>
+    pub ret: Ty
+    /// The number of its shape, if it can be a function value. Then it takes its entity in `self`,
+    /// as the engine calls a think function, whoever calls it.
+    pub shape: Option<u64>
+    /// What QuakeC calls it, once `name_all` has said.
+    pub qc: str = ""
+}
+
+/// A `const` that the game or `qc` declares.
+pub struct Declared {
+    pub at: Place
+    /// What QuakeC calls it, once `name_all` has said.
+    pub qc: str = ""
+}
+
+/// Something the game keeps on each entity, or once.
+pub struct Member {
+    pub name: str
+    pub ty: Ty
+    /// What QuakeC calls it, once `name_all` has said.
+    pub qc: str = ""
+    /// Whether it's a field that the engine has.
+    pub is_system: bool = false
+}
+
+/// Everything the files declare. Functions are numbered from 0, in the order they're found.
+pub struct Game {
+    /// The namespace that every file is in.
+    pub space: Option<str> = .None
+    /// The files. The first is `QC`, which stands in for `qc`.
+    pub units: Vec<Unit> = []
+    pub types: TypeTable = TypeTable {}
+    pub fields: Vec<Member> = []
+    pub globals: Vec<Member> = []
+    pub engine_globals: Vec<Member> = []
+    pub functions: Vec<Signature> = []
+    pub function_ids: Map<str, u64> = Map.new()
+    /// The game's constants, and those of `qc` with `qc.` in front.
+    pub consts: Map<str, Declared> = Map.new()
+    /// The operations of `qc`: `qc.vlen`, `qc.Engine.dprint`, `qc.Game.spawn` and so on.
+    pub operations: Map<str, Operation> = Map.new()
+    pub builtins: Map<str, Builtin> = Map.new()
+    /// The globals, fields and functions that the engine shares with a program.
+    pub system: Map<str, quakec.Type> = Map.new()
+    /// Whether it's a game for a real engine, which is one with a `worldspawn`.
+    pub for_engine: bool = false
+    /// The functions that only the game's native side has.
+    pub left_out: Set<str> = Set.new()
+    /// The names that the program has in QuakeC.
+    pub taken: Set<str> = Set.new()
+    /// Names that are never assigned in QuakeC.
+    pub fixed: Set<str> = Set.new()
+}
+
+/// Parses the files and collects their declarations, so that any of them can use any other.
+pub fn Game.declare(sources: [Source], mut problems: Vec<Diagnostic>) -> Game {
+    let game = Game { system: system_names(), builtins: builtins() }
+    // The shapes of the engine's own function fields: `think`, then `touch`.
+    let _ = game.types.shape(Shape { params: [.Entity] })
+    let _ = game.types.shape(Shape { params: [.Entity, .Entity] })
+    game.parse_all([Source { path: "qc", text: QC }], mut problems)
+    try { game.declare_engine()? } catch { problem => problems.push(Diagnostic { location: .None, problem }) }
+    game.parse_all(sources, mut problems)
+    if !problems.is_empty() { return game }
+
+    game.find_world(mut problems)
+    // Enums come first, as anything can name them, and the shapes of functions next.
+    let structs: Map<str, Place> = Map.new()
+    let rest: Vec<Place> = []
+    for unit in 1..game.units.len() {
+        for item in 0..game.tree(unit).items.len() {
+            let at = Place { unit, item }
+            try { game.sort_item(at, mut structs, mut rest)? } catch {
+                problem => problems.push(game.at_item(at, move problem))
+            }
+        }
+    }
+    if !problems.is_empty() { return game }
+    for unit in 1..game.units.len() {
+        game.note_shapes(unit)
+    }
+
+    game.for_engine = rest.any { at => game.item(at).name == "worldspawn" }
+    for at in rest {
+        try { game.declare_item(at)? } catch {
+            problem => problems.push(game.at_item(at, move problem))
+        }
+    }
+    try {
+        if game.types.world.clone() is .Some(world) {
+            if structs.lookup(world.name) is .Some(at) { game.add_globals(at, world.engine)? }
+            if world.edict is .Some(edict) {
+                let .Some(at) = structs.lookup(edict) else {
+                    fail Diagnostic { location: .None, problem: .Unknown { what: "struct", name: edict.clone() } }
+                }
+                game.add_fields(at)?
+            }
+        }
+    } catch {
+        diagnostic => problems.push(diagnostic)
+    }
+    game.name_all()
+    game
+}
+
+/// Parses the files that a game is made of. Its tests and its package aren't part of it.
+priv fn Game.parse_all(mut game: Game, sources: [Source], mut problems: Vec<Diagnostic>) {
+    for source in sources {
+        if source.path.ends_with("_tests.blood") || source.path.ends_with("package.blood") { continue }
+        try {
+            let tree = parse(source.text)?
+            game.units.push(Unit { source: Source { path: source.path.clone(), text: source.text.clone() }, tree })
+        } catch {
+            Rejected { diags } => {
+                for d in diags {
+                    let location = source.locate(parse_offset(d))
+                    problems.push(Diagnostic { location: .Some(location), problem: .Syntax { message: said(d) } })
+                }
+            }
+        }
+    }
+}
+
+/// The parser's own words about what's wrong.
+priv fn said(d: Diag) -> str {
+    let words: Vec<str> = []
+    for arg in d.args {
+        if arg is .Word { text } { words.push(text.clone()) }
+    }
+    std.text.join(words, "; ")
+}
+
+/// A problem at a place in one of the files.
+pub fn Game.at(game: Game, unit: u64, offset: u32, move problem: Problem) -> Diagnostic {
+    Diagnostic { location: .Some(game.units[unit].source.locate(offset)), problem }
+}
+
+pub fn Game.at_item(game: Game, at: Place, move problem: Problem) -> Diagnostic {
+    game.at(at.unit, game.item(at).span.lo, move problem)
+}
+
+/// Collects what `QC` declares.
+priv fn Game.declare_engine(mut game: Game) fails { Problem } {
+    for (name, prefix) in ENUM_PREFIXES {
+        for item in game.units[0].tree.items {
+            if item.name != name { continue }
+            let .Enum { variants } = item.kind else { continue }
+            let names: Vec<str> = [v.name.clone() for v in variants]
+            let constants: Vec<str> = ["${prefix}_${std.text.ascii_upper_str(v)}" for v in names]
+            game.types.add_enum(Enumeration { name: "qc.$name", variants: names, constants })
+        }
+    }
+    for at in 0..game.units[0].tree.items.len() {
+        let name = game.units[0].tree.items[at].name.clone()
+        match game.units[0].tree.items[at].kind {
+            .Const { .. } => game.consts.insert("qc.$name", Declared { at: Place { unit: 0, item: at } })
+            .Struct { fields } => {
+                for field in fields {
+                    let ty = resolve_type(game.types, game.units[0].tree, field.ty)?
+                    game.engine_globals.push(Member { name: field.name.clone(), ty, qc: field.name.clone() })
+                }
+            }
+            .Fn { params, ret, .. } => {
+                let found = operation(game.types, game.units[0].tree, last_part(name), params, ret, name.contains("."))?
+                game.operations.insert("qc.$name", move found)
+            }
+            .Trait { members, .. } => {
+                for id in members {
+                    let member = game.units[0].tree.members[id.index()].name.clone()
+                    let .Sig { params, ret, .. } = game.units[0].tree.members[id.index()].kind else { continue }
+                    let found = operation(game.types, game.units[0].tree, member, params, ret, true)?
+                    game.operations.insert("qc.$name.$member", move found)
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Adds an enum, notes where the world's and an entity's structs are, and puts off the rest, leaving
+/// out what isn't for QuakeC. All have to be in one namespace.
+priv fn Game.sort_item(mut game: Game, at: Place, mut structs: Map<str, Place>, mut rest: Vec<Place>) fails { Problem } {
+    let name = game.item(at).name.clone()
+    if game.is_native(at) {
+        let _ = game.left_out.insert(name)
+        return
+    }
+    let space = game.item(at).ns.clone()
+    if game.space is .None { game.space = .Some(space.clone()) }
+    if game.space != .Some(space) { fail .Unsupported { what: "a second namespace: put the whole game in one" } }
+    match game.item(at).kind {
+        .Struct { .. } => {
+            if structs.contains(name) { fail .Duplicate { name: name.clone() } }
+            if !game.types.has_struct(name) {
+                fail .Unsupported { what: "this `struct`: a game has a world, with a field that's a `qc.Engine`, and what the world's `$ENTS` is a `Vec` of" }
+            }
+            structs.insert(name, at)
+        }
+        .Enum { variants } => {
+            if game.types.enum_ids.contains(name) { fail .Duplicate { name: name.clone() } }
+            let names: Vec<str> = []
+            for v in variants {
+                if !v.fields.is_empty() { fail .Unsupported { what: "enum variants that carry values" } }
+                names.push(v.name.clone())
+            }
+            let constants: Vec<str> = ["${shouted(name)}_${shouted(v)}" for v in names]
+            game.types.add_enum(Enumeration { name, variants: names, constants })
+        }
+        _ => rest.push(at)
+    }
+}
+
+/// Whether an item is there only so that the game runs as Blood: a test, an `impl`, what's declared on
+/// a type, such as `World.new`, and a function that needs something of the system, such as `main`.
+priv fn Game.is_native(game: Game, at: Place) -> bool {
+    match game.item(at).kind {
+        .Test { .. } | .Impl { .. } | .DerivedImpl { .. } => true
+        .Fn { needs_row, .. } => needs_row is .Some(_) || game.item(at).name.contains(".")
+        _ => false
+    }
+}
+
+/// Registers the shapes of the function types that a file writes.
+priv fn Game.note_shapes(mut game: Game, unit: u64) {
+    for i in 0..game.tree(unit).types.len() {
+        let .Fn { params, ret } = game.tree(unit).types[i].kind else { continue }
+        let types: Vec<Ty> = []
+        let gives_nothing = try {
+            for p in params {
+                types.push(resolve_type(game.types, game.tree(unit), p.ty)?)
+            }
+            if ret is .Some(r) { resolve_type(game.types, game.tree(unit), r)? == .Unit } else { true }
+        }
+        // What's wrong with it is reported where it's used.
+        if gives_nothing is .Ok(true) && shape_of(types) is .Some(shape) { let _ = game.types.shape(move shape) }
+    }
+}
+
+priv fn Game.declare_item(mut game: Game, at: Place) fails { Problem } {
+    let name = game.item(at).name.clone()
+    if game.function_ids.contains(name) || game.consts.contains(name) { fail .Duplicate { name: name.clone() } }
+    match game.item(at).kind {
+        .Fn { generics, fails_row, .. } => {
+            if !generics.is_empty() { fail .Unsupported { what: "generic functions" } }
+            if !(fails_row is .None) { fail .Unsupported { what: "`fails`: a QuakeC function can't fail" } }
+            if !game.item(at).contracts.is_empty() {
+                fail .Unsupported { what: "`requires` and `ensures`" }
+            }
+            let signature = game.signature(at, name)?
+            if game.for_engine { check_entry(signature)? }
+            game.function_ids.insert(name, game.functions.len())
+            game.functions.push(move signature)
+        }
+        .Const { .. } => game.consts.insert(name, Declared { at })
+        _ => fail .Unsupported { what: "this kind of declaration" }
+    }
+}
+
+priv fn Game.signature(game: Game, at: Place, name: str) -> Signature fails { Problem } {
+    let taken: Vec<Parameter> = []
+    let result: Ty = .Unit
+    if game.item(at).kind is .Fn { params, ret, .. } {
+        for p in params {
+            if p.default is .Some(_) { fail .Unsupported { what: "default arguments" } }
+            let ty = resolve_type(game.types, game.tree(at.unit), p.ty)?
+            // The world, or its engine, is the one thing a game changes through a parameter.
+            if ty.has_value() && p.binder != .View { fail .Unsupported { what: "`mut` and `move` parameters" } }
+            taken.push(Parameter { name: p.name.clone(), ty })
+        }
+        if ret is .Some(id) { result = resolve_type(game.types, game.tree(at.unit), id)? }
+    }
+    if result is .World | .Engine { fail .Unsupported { what: "returning the world" } }
+    if result is .Func(_) { fail .Unsupported { what: "returning a function" } }
+    let types: Vec<Ty> = [p.ty for p in taken]
+    let shape: Option<u64> = if result == .Unit && shape_of(types) is .Some(found) { game.types.find_shape(found) } else { .None }
+    let passed: u64 = 0
+    for ty in types {
+        if ty.has_value() { passed += 1 }
+    }
+    if shape is .Some(s) { passed = game.types.shapes[s].passed().len() }
+    if passed > progs.MAX_PARMS { fail .Unsupported { what: "more than 8 parameters" } }
+    Signature { name: name.clone(), at, params: taken, ret: result, shape }
+}
+
+/// Checks that a function with the name of one that the engine calls can be called that way.
+priv fn check_entry(signature: Signature) fails { Problem } {
+    let name = signature.name.clone()
+    let .Some(entry) = entry_point(name) else { return }
+    let takes: Vec<Ty> = if entry.has_entity { [.World, .Entity] } else { [.World] }
+    if [p.ty for p in signature.params] != takes || signature.ret != .Unit {
+        let with = if entry.has_entity { "the world and an entity" } else { "the world alone" }
+        fail .Unsupported { what: "this `$name`: the engine calls it with $with, and takes nothing back" }
+    }
+}

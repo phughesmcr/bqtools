@@ -1,0 +1,113 @@
+/// The game's two structs: its world, which is the one with the engine in it, and what it keeps on
+/// each entity, which is what the world has a `Vec` of. QuakeC has neither. A field of the world is a
+/// global, and one of an entity is a field.
+namespace b2qc
+
+/// The field of the world that holds the entities.
+pub const ENTS: str = "ents"
+
+/// Finds the world, and through it the struct of an entity. A game without entities needs neither.
+pub fn Game.find_world(mut game: Game, mut problems: Vec<Diagnostic>) {
+    for unit in 1..game.units.len() {
+        for item in 0..game.tree(unit).items.len() {
+            let .Struct { fields, .. } = game.tree(unit).items[item].kind else { continue }
+            let engine: Option<str> = .None
+            let edict: Option<str> = .None
+            for field in fields {
+                match game.tree(unit).types[field.ty.index()].kind {
+                    .Path { name: "qc.Engine", .. } => engine = .Some(field.name.clone())
+                    .Path { name: "Vec", args } if args.len() == 1 && field.name == ENTS =>
+                        if game.tree(unit).types[args[0].index()].kind is .Path { name: of, .. } { edict = .Some(of.clone()) }
+                    _ => {}
+                }
+            }
+            let .Some(engine) = engine else { continue }
+            if game.types.world is .Some(_) {
+                problems.push(game.at_item(Place { unit, item }, .Unsupported { what: "a second world: only one struct can have a `qc.Engine`" }))
+                continue
+            }
+            game.types.world = .Some(World { name: game.tree(unit).items[item].name.clone(), engine, edict })
+        }
+    }
+}
+
+/// Notes the globals that the world's fields are, all but its entities and `engine`.
+pub fn Game.add_globals(mut game: Game, at: Place, engine: str) fails { Diagnostic } {
+    let .Struct { fields } = game.item(at).kind else { return }
+    let globals: Vec<Member> = []
+    for field in fields {
+        if field.name == engine || field.name == ENTS { continue }
+        if (game.engine_globals.any { g => g.name == field.name }) {
+            let there = "${engine}.${field.name}"
+            fail game.at(at.unit, field.span.lo, .Unsupported { what: "a `${field.name}` of the world's own: use the engine's, `w.$there`" })
+        }
+        let global = game.member(at.unit, field)?
+        // To QuakeC a global of that type is a function, which has to have a body.
+        if global.ty is .Func(_) {
+            fail game.at(at.unit, field.span.lo, .Unsupported { what: "a function kept in the world: keep it on an entity" })
+        }
+        globals.push(move global)
+    }
+    game.globals = globals
+}
+
+/// Notes the fields that an entity has. One with the name of one of the engine's is that one.
+pub fn Game.add_fields(mut game: Game, at: Place) fails { Diagnostic } {
+    let .Struct { fields: written } = game.item(at).kind else { return }
+    let fields: Vec<Member> = []
+    for field in written {
+        // The engine knows this for itself, and a program has no way to ask.
+        if field.name == "is_free" { continue }
+        let member = game.member(at.unit, field)?
+        // `use` is a word of Blood's.
+        let qc = if member.name == "use_it" { "use" } else { member.name.clone() }
+        if game.system.lookup(qc) is .Some(.Field(holds)) {
+            if game.types.declared(member.ty) != holds {
+                fail game.at(at.unit, field.span.lo, .EngineField { name: member.name.clone(), want: blood_for(holds) })
+            }
+            member.qc = qc
+            member.is_system = true
+        }
+        fields.push(member)
+    }
+    game.fields = fields
+}
+
+/// What a field of the engine's can be in Blood.
+priv fn blood_for(ty: quakec.Type) -> str {
+    match ty {
+        .Float => "an `f32`, a `u32`, a `bool` or an enum"
+        .Vector => "a `qc.Vec3`"
+        .Str => "a `str`"
+        .Entity => "a `qc.Entity`"
+        .Function(_, _) => "an `Option` of a function that takes the world and an entity"
+        .Void | .Field(_) => "nothing that Blood has"
+    }
+}
+
+priv fn Game.member(game: Game, unit: u64, field: SurfaceField) -> Member fails { Diagnostic } {
+    let ty = try { resolve_type(game.types, game.tree(unit), field.ty)? } catch {
+        problem => fail game.at(unit, field.span.lo, problem)
+    }
+    if !ty.has_value() { fail game.at(unit, field.span.lo, .Unsupported { what: "a field of this type" }) }
+    if field.default is .Some(value) && !game.is_zero(unit, value, ty) {
+        fail game.at(unit, field.span.lo, .Unsupported { what: "a default that isn't zero: QuakeC starts everything at zero" })
+    }
+    Member { name: field.name.clone(), ty }
+}
+
+/// Whether the expression is one of the ways of writing a zero of that type.
+priv fn Game.is_zero(game: Game, unit: u64, e: SurfaceExprId, ty: Ty) -> bool {
+    match game.tree(unit).kind(e) {
+        .Lit { spelling } => spelling == "0" || spelling == "0.0" || spelling == "false" || spelling == "\"\""
+        .ImplicitVariant { name } => match ty {
+            .Enum(i) => game.types.enums[i].variants.find_index { v => v == name } == .Some(0)
+            .Func(_) => name == "None"
+            _ => false
+        }
+        .Field { base, name: "WORLD" } => game.tree(unit).kind(base) is .Path { name: "qc" }
+        .Construct { head, fields, .. } =>
+            is_qc(game.tree(unit), head, "Vec3") && (fields.all { f => game.is_zero(unit, f.value, .Float) })
+        _ => false
+    }
+}

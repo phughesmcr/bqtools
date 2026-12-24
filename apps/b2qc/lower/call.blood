@@ -1,0 +1,295 @@
+/// Calls: the game's own functions, the methods of numbers, strings and `qc.Vec3`, and interpolation.
+namespace b2qc
+
+/// `name(..)`, and `.Some(..)`.
+pub fn Builder.call(mut b: Builder, game: Game, e: SurfaceExprId, callee: SurfaceExprId, args: [SurfaceArg]) -> Term fails { Diagnostic } {
+    match b.kind(game, callee) {
+        .ImplicitVariant { name: "Some" } => b.some(game, e, args)?
+        .Path { name } =>
+            if b.find(name) is .Some(found) && found.ty is .Func(shape) {
+                b.indirect(game, e, found, shape, args)?
+            } else {
+                b.call_function(game, e, name.clone(), args)?
+            }
+        _ => fail b.error(game, e, .Unsupported { what: "calling anything but a function by its name" })
+    }
+}
+
+/// `a.name(..)`, which Blood reads by what `a` is.
+pub fn Builder.dot_call(mut b: Builder, game: Game, e: SurfaceExprId, recv: SurfaceExprId, member: str, args: [SurfaceArg]) -> Term fails { Diagnostic } {
+    if b.host(game, recv) is .Some(host) { return b.operate(game, e, host, member, args)? }
+    // `qc.Vec3.add(a, b)` is `a.add(b)`.
+    if is_qc(b.tree(game), recv, "Vec3") && !args.is_empty() {
+        return b.method(game, e, args[0].value, member, args[1..args.len()])?
+    }
+    match path_of(b.tree(game), recv) {
+        .Some("std.num") if member == "min" || member == "max" => b.extreme(game, e, member, args)?
+        .Some("qc") if member == "vec3" => {
+            let parts = b.arguments(game, e, "qc.vec3", args, unnamed([.Float, .Float, .Float]))?
+            b.make_vector(b.passed(mut parts))
+        }
+        .Some("qc") => b.perform(game, e, "qc.$member", args)?
+        _ => if b.is_namespace(game, recv) { b.call_function(game, e, member, args)? } else { b.method(game, e, recv, member, args)? }
+    }
+}
+
+/// A method of a number, a string or a `qc.Vec3`, or `clone`.
+priv fn Builder.method(mut b: Builder, game: Game, e: SurfaceExprId, recv: SurfaceExprId, member: str, args: [SurfaceArg]) -> Term fails { Diagnostic } {
+    b.no_jumps(game, recv)?
+    if member == "clone" && args.is_empty() { return b.value(game, recv)? }
+    let operands: Vec<Operand> = []
+    let of = b.operand(game, mut operands, recv, true)?
+    if args.is_empty() {
+        let builtin: str = match (of, member) {
+            (.Float, "abs") => "fabs"
+            (.Float, "ceil") => "ceil"
+            (.Float, "floor") => "floor"
+            (.Float, "to_u32") => return Term { ty: .Uint, expr: .Some(truncated(operands[0].term.read())) }
+            (.Uint, "to_f32") => return Term { ty: .Float, expr: .Some(operands[0].term.read()) }
+            (.Text, "is_empty") => {
+                return Term { ty: .Bool, expr: .Some(binary(.Eq, operands[0].term.read(), literal(.Text([])))) }
+            }
+            _ => fail b.no_such(game, e, "method", member)
+        }
+        let passed = b.passed(mut operands)
+        return b.call_builtin(builtin, .Float, move passed)
+    }
+    let (op, param, ty): (quakec.Op, Ty, Ty) = match (of, member) {
+        (.Vector, "add") => (.Add, .Vector, .Vector)
+        (.Vector, "sub") => (.Sub, .Vector, .Vector)
+        (.Vector, "scale") => (.Mul, .Float, .Vector)
+        (.Vector, "dot") => (.Mul, .Vector, .Float)
+        _ => fail b.no_such(game, e, "method", member)
+    }
+    if args.len() != 1 { fail b.error(game, e, .Arity { name: member.clone(), want: 1, got: args.len() }) }
+    b.argument(game, args[0], param, mut operands)?
+    Term { ty, expr: .Some(binary(op, operands[0].term.read(), operands[1].term.read())) }
+}
+
+/// A whole number, from one that may not be. QuakeC has nothing for this but its bit operations, which
+/// drop the fraction of what they're given.
+priv fn truncated(e: quakec.Expr) -> quakec.Expr {
+    if e.kind is .Literal(.Number(x)) { number(x.trunc()) } else { binary(.BitOr, e.clone(), number(0.0)) }
+}
+
+/// `std.num.min` and `max`, which QuakeC has no builtin for.
+priv fn Builder.extreme(mut b: Builder, game: Game, e: SurfaceExprId, name: str, args: [SurfaceArg]) -> Term fails { Diagnostic } {
+    let operands = b.arguments(game, e, name, args, unnamed([.Float, .Float]))?
+    let passed = b.passed(mut operands)
+    let t = b.temp(.Float)
+    b.push(assign(t, passed[0].clone()))
+    let op: quakec.Op = if name == "min" { .Lt } else { .Gt }
+    b.push(.If(binary(op, passed[1].clone(), name_of(t)), assign(t, passed[1].clone()), .None))
+    Term { ty: .Float, expr: .Some(name_of(t)) }
+}
+
+/// `qc.Vec3 { x, y, z }`, where a part that's left out is zero.
+pub fn Builder.vector(mut b: Builder, game: Game, e: SurfaceExprId, fields: [SurfaceExprField]) -> Term fails { Diagnostic } {
+    let operands: Vec<Operand> = []
+    let at: Vec<Option<u64>> = [.None, .None, .None]
+    let is_in_order = true
+    for field in fields {
+        let .Some(i) = component(field.name) else {
+            fail b.error(game, e, .Unknown { what: "field", name: field.name.clone() })
+        }
+        is_in_order = is_in_order && (at[i..].all { later => later is .None })
+        at[i] = .Some(operands.len())
+        let got = b.operand(game, mut operands, field.value, false)?
+        b.expect(game, field.value, Term { ty: got }, .Float)?
+    }
+    // They're stored as x, y and z, so a call that was written before one of those goes ahead of it.
+    if !is_in_order {
+        for i in 0..operands.len() {
+            if has_call(operands[i].term.read()) { b.spill(mut operands, i) }
+        }
+    }
+    let parts: Vec<quakec.Expr> = []
+    for part in at {
+        parts.push(if part is .Some(i) { operands[i].term.read() } else { number(0.0) })
+    }
+    b.make_vector(move parts)
+}
+
+/// A vector of three numbers: written as QuakeC writes one if they're all known, and otherwise put
+/// together in a temporary.
+priv fn Builder.make_vector(mut b: Builder, move parts: Vec<quakec.Expr>) -> Term {
+    if parts[0].kind is .Literal(.Number(x)) && parts[1].kind is .Literal(.Number(y)) && parts[2].kind is .Literal(.Number(z)) {
+        return Term { ty: .Vector, expr: .Some(literal(.Vector([x, y, z]))) }
+    }
+    let t = b.temp(.Vector)
+    for (i, axis) in [(0u64, "x"), (1, "y"), (2, "z")] {
+        b.push(assign("${t}_$axis", parts[i].clone()))
+    }
+    Term { ty: .Vector, expr: .Some(name_of(t)) }
+}
+
+priv fn Builder.call_function(mut b: Builder, game: Game, e: SurfaceExprId, name: str, args: [SurfaceArg]) -> Term fails { Diagnostic } {
+    let .Some(index) = game.function_ids.lookup(name) else { fail b.no_such(game, e, "function", name) }
+    let operands = b.arguments(game, e, name, args, game.functions[index].params)?
+    let passed = if game.functions[index].shape is .Some(shape) {
+        b.handed(mut operands, game.types.shapes[shape].takes_other())
+    } else {
+        b.passed(mut operands)
+    }
+    let _ = b.calls.insert(index)
+    b.ran += 1
+    Term { ty: game.functions[index].ret, expr: .Some(call_of(game.functions[index].qc, move passed)) }
+}
+
+/// The problem with a name that nothing the game can call has.
+pub fn Builder.no_such(b: Builder, game: Game, e: SurfaceExprId, what: str, name: str) -> Diagnostic {
+    if (game.left_out.items_view().any { n => n == name || n.ends_with(".$name") }) {
+        return b.error(game, e, .Unsupported {
+            what: "`$name`, which is for running the game as Blood: a plain function without `needs` is for both"
+        })
+    }
+    b.error(game, e, .Unknown { what: what.clone(), name: name.clone() })
+}
+
+/// Parameters of these types, which no argument can name.
+pub fn unnamed(types: [Ty]) -> Vec<Parameter> { [Parameter { name: "", ty } for ty in types] }
+
+/// Writes a call's arguments, checks them against the parameters, and puts them in the parameters'
+/// order. The world and its engine aren't among them in QuakeC.
+pub fn Builder.arguments(mut b: Builder, game: Game, e: SurfaceExprId, name: str, args: [SurfaceArg], params: [Parameter])
+    -> Vec<Operand> fails { Diagnostic }
+{
+    // They run in the order that they're written, whatever order the parameters are in.
+    let written: Vec<Operand> = []
+    let at: Vec<Option<u64>> = [.None for _ in params]
+    for arg in args {
+        if b.kind(game, arg.value) is .Construct { head, fields, .. }
+            && b.kind(game, head) is .ImplicitVariant { name: "" }
+        {
+            // The parser gathers the arguments that are named into the last one.
+            for field in fields {
+                let .Some(i) = params.find_index { p => p.name == field.name } else {
+                    fail b.error(game, field.value, .Unknown { what: "parameter", name: field.name.clone() })
+                }
+                at[i] = .Some(written.len())
+                b.argument(game, SurfaceArg { binder: .View, value: field.value }, params[i].ty, mut written)?
+            }
+            continue
+        }
+        if written.len() == params.len() { fail b.error(game, e, .Arity { name: name.clone(), want: params.len(), got: args.len() }) }
+        at[written.len()] = .Some(written.len())
+        b.argument(game, arg, params[written.len()].ty, mut written)?
+    }
+    let operands: Vec<Operand> = []
+    for i in 0..params.len() {
+        if at[i] is .Some(n) {
+            if params[i].ty.has_value() { operands.push(written[n].clone()) }
+        } else if params[i].default is .Some(value) {
+            operands.push(Operand { term: b.default(game, value, params[i].ty)? })
+        } else {
+            fail b.error(game, e, .Arity { name: name.clone(), want: params.len(), got: written.len() })
+        }
+    }
+    operands
+}
+
+/// Adds an argument to `operands`, for a parameter of type `want`.
+pub fn Builder.argument(mut b: Builder, game: Game, arg: SurfaceArg, want: Ty, mut operands: Vec<Operand>) fails { Diagnostic } {
+    if want.has_value() && arg.binder != .View {
+        fail b.error(game, arg.value, .Unsupported { what: "`mut` and `move` arguments" })
+    }
+    let outer = std.mem.replace(mut b.hint, .Some(want))
+    let got = b.operand(game, mut operands, arg.value, true)?
+    b.hint = outer
+    b.expect(game, arg.value, Term { ty: got }, want)?
+}
+
+/// What an argument to the engine is when it's left out, which `QC` says.
+priv fn Builder.default(mut b: Builder, game: Game, value: SurfaceExprId, ty: Ty) -> Term fails { Diagnostic } {
+    let unit = std.mem.replace(mut b.unit, 0)
+    let v = b.hinted(game, value, .Some(ty), .Value)?
+    b.unit = unit
+    v
+}
+
+/// Readies the arguments of a function that takes its entity in `self`, as the engine calls one, and
+/// maybe a second in `other`. The rest are its arguments in QuakeC.
+pub fn Builder.handed(mut b: Builder, mut operands: Vec<Operand>, takes_other: bool) -> Vec<quakec.Expr> {
+    // What a call returns has to be out of the way before `self` is set.
+    for i in 0..operands.len() {
+        if has_call(operands[i].term.read()) { b.spill(mut operands, i) }
+    }
+    let first: u64 = if takes_other { 2 } else { 1 }
+    for (i, global) in [(0u64, "self"), (1, "other")] {
+        if i == first { break }
+        let value = operands[i].term.read()
+        let _ = b.used.insert(global.clone())
+        if value.kind is .Name(name) && name == global { continue }
+        // So does anything that's read from what the global was.
+        for j in i + 1..operands.len() {
+            if reads(operands[j].term.read(), [global.clone()]) { b.spill(mut operands, j) }
+        }
+        b.push(assign(global, move value))
+    }
+    [operands[i].term.read() for i in first..operands.len()]
+}
+
+/// A call of the builtin of that name.
+pub fn Builder.call_builtin(mut b: Builder, name: str, ret: Ty, move passed: Vec<quakec.Expr>) -> Term {
+    let _ = b.used.insert(name.clone())
+    Term { ty: ret, expr: .Some(call_of(name, move passed)) }
+}
+
+/// An interpolated string, joined while the game runs.
+pub fn Builder.interpolate(mut b: Builder, game: Game, e: SurfaceExprId, parts: [SurfaceStringPart]) -> Term fails { Diagnostic } {
+    let pieces: Vec<Operand> = []
+    b.pieces(game, e, parts, mut pieces)?
+    let passed = b.passed(mut pieces)
+    b.concat(move passed)
+}
+
+/// Adds the strings that an interpolated one is made of, in order.
+pub fn Builder.pieces(mut b: Builder, game: Game, e: SurfaceExprId, parts: [SurfaceStringPart], mut operands: Vec<Operand>) fails { Diagnostic } {
+    for part in parts {
+        match part {
+            .Text { decoded } => if !decoded.is_empty() {
+                operands.push(Operand { term: b.text(game, e, decoded)? })
+            }
+            .Hole { expr } => {
+                let got = b.operand(game, mut operands, expr, false)?
+                if got != .Text { fail b.error(game, expr, .NotText { got: game.types.name_of(got) }) }
+            }
+        }
+    }
+}
+
+/// Joins strings with `strcat`, which takes up to 8 at a time.
+pub fn Builder.concat(mut b: Builder, move pieces: Vec<quakec.Expr>) -> Term {
+    if pieces.is_empty() { return Term { ty: .Text, expr: .Some(literal(.Text([]))) } }
+    loop (whole: Term = Term { ty: .Text, expr: .Some(pieces[0].clone()) }, next: u64 = 1) {
+        if next >= pieces.len() { break whole }
+        let end = std.num.min(next + progs.MAX_PARMS - 1, pieces.len())
+        let batch: Vec<quakec.Expr> = [whole.read()]
+        for i in next..end {
+            batch.push(pieces[i].clone())
+        }
+        let joined = b.call_builtin("strcat", .Text, move batch)
+        continue(joined, end)
+    }
+}
+
+/// A string that's written in the source.
+pub fn Builder.text(b: Builder, game: Game, e: SurfaceExprId, s: str) -> Term fails { Diagnostic } {
+    if s.contains("\0") { fail b.error(game, e, .Unsupported { what: "a zero byte in a string, which would end it early" }) }
+    // QuakeC has `\n` and `\"`, and nothing that means a backslash.
+    if s.contains("\\") { fail b.error(game, e, .Unsupported { what: "a backslash in a string, which QuakeC can't write" }) }
+    Term { ty: .Text, expr: .Some(literal(.Text(std.bytes.of_str(s)))) }
+}
+
+/// The text that a string literal without holes stands for, read with Blood's own string scanner.
+priv fn decode_string(spelling: str) -> str fails { Rejected } {
+    let text = ""
+    for piece in string_frame(spelling, 0)?.pieces {
+        match piece {
+            .Raw { lo, hi } => text.push(spelling[lo..hi])
+            .Scalar { value } => text.push(std.text.from_scalar(value))
+            .Name { .. } | .Expr { .. } => {}
+        }
+    }
+    text
+}

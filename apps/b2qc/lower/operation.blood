@@ -1,0 +1,167 @@
+/// What the world and its engine do, which QuakeC has builtins for. Many of those work on `self`.
+namespace b2qc
+
+/// `w.name(..)`, or `w.engine.name(..)`.
+pub fn Builder.operate(mut b: Builder, game: Game, e: SurfaceExprId, host: Ty, name: str, args: [SurfaceArg]) -> Term fails { Diagnostic } {
+    if host == .Engine { return b.perform(game, e, "qc.Engine.$name", args)? }
+    match name {
+        "animate" => b.animate(game, e, args)?
+        "hold" => b.show(game, e, name, args, [.Entity, .Float])?
+        "find" => b.search(game, e, args)?
+        _ => b.perform(game, e, "qc.Game.$name", args)?
+    }
+}
+
+/// A call of what `qc` has under that name.
+pub fn Builder.perform(mut b: Builder, game: Game, e: SurfaceExprId, path: str, args: [SurfaceArg]) -> Term fails { Diagnostic } {
+    let name = last_part(path)
+    let .Some(operation) = game.operations.lookup(path) else { fail b.no_such(game, e, "engine operation", name) }
+    let prints = if game.builtins.lookup(operation.builtin) is .Some(builtin) { builtin.prints() } else { false }
+    let operands = if prints {
+        b.printed(game, e, name, args, operation.params)?
+    } else {
+        b.arguments(game, e, name, args, operation.params)?
+    }
+    let passed = if operation.is_on_self() { b.handed(mut operands, false) } else { b.passed(mut operands) }
+    if operation.is_on_self() && game.changes_things(operation.builtin) {
+        // Something that it moves into may run code of the game's.
+        b.unknown = true
+        b.ran += 1
+    }
+    if passed.len() > progs.MAX_PARMS {
+        let ahead = operation.params.len() - (if operation.is_on_self() { 2 } else { 1 })
+        passed = b.joined(move passed, ahead)
+    }
+    b.call_builtin(operation.builtin, operation.ret, operation.arranged(move passed))
+}
+
+/// The arguments of a builtin that takes any number of strings, so that an interpolated one, which
+/// comes last, needs no joining.
+priv fn Builder.printed(mut b: Builder, game: Game, e: SurfaceExprId, name: str, args: [SurfaceArg], params: [Parameter])
+    -> Vec<Operand> fails { Diagnostic }
+{
+    let last = params.len() - 1
+    if args.len() == params.len() && b.kind(game, args[last].value) is .Format { parts, .. } {
+        let operands = b.arguments(game, e, name, args[0..last], params[0..last])?
+        b.pieces(game, args[last].value, parts, mut operands)?
+        return operands
+    }
+    b.arguments(game, e, name, args, params)?
+}
+
+/// Joins the strings after the first `ahead` arguments, when there are too many to pass.
+priv fn Builder.joined(mut b: Builder, move passed: Vec<quakec.Expr>, ahead: u64) -> Vec<quakec.Expr> {
+    let whole = b.concat([passed[i].clone() for i in ahead..passed.len()])
+    if ahead == 0 { return [whole.read()] }
+    let t = b.temp(.Text)
+    b.push(assign(t, whole.read()))
+    passed.truncate(ahead)
+    passed.push(name_of(t))
+    passed
+}
+
+/// `w.animate(me, frame, next)`, which shows a frame and has `next` think in a tenth of a second. As
+/// the first thing that a function does for its own entity it's QuakeC's `[frame, next]`.
+priv fn Builder.animate(mut b: Builder, game: Game, e: SurfaceExprId, args: [SurfaceArg]) -> Term fails { Diagnostic } {
+    if b.opening == .Some(e) && b.state_line(game, args) is .Some(state) {
+        for name in ["self", "frame", "nextthink", "think", "time"] {
+            let _ = b.used.insert(name.clone())
+        }
+        b.state = .Some(state)
+        return Term { ty: .Unit }
+    }
+    b.show(game, e, "animate", args, [.Entity, .Float, .Func(0)])?
+}
+
+/// The state line that these arguments of `animate` make, if QuakeC can write one.
+priv fn Builder.state_line(b: Builder, game: Game, args: [SurfaceArg]) -> Option<quakec.State> {
+    if args.len() != 3 { return .None }
+    let .Path { name: whose } = b.kind(game, args[0].value) else { return .None }
+    let .Some(found) = b.find(whose) else { return .None }
+    let .Some(me) = found.variable() else { return .None }
+    if b.me != .Some(me) { return .None }
+    let .Some(frame) = b.known(game, args[1].value) else { return .None }
+    let .Path { name: next } = b.kind(game, args[2].value) else { return .None }
+    let .Some(index) = game.function_ids.lookup(next) else { return .None }
+    // What takes no more than its entity can think.
+    if b.find(next) is .Some(_) || game.functions[index].shape != .Some(0) { return .None }
+    .Some(quakec.State { frame: constant_of(.Number(frame)), id: 0, next: game.functions[index].qc.clone() })
+}
+
+/// What an `f32` made of nothing but numbers and constants is.
+priv fn Builder.known(b: Builder, game: Game, e: SurfaceExprId) -> Option<f32> {
+    match b.kind(game, e) {
+        .Lit { spelling } => parse_number(spelling)
+        .Path { name } => {
+            if b.find(name) is .Some(_) { return .None }
+            if b.constants.get_view(name) is .Some(Constant { ty: .Float, value: .Number(x), .. }) { .Some(x) } else { .None }
+        }
+        .Binary { op, lhs, rhs } => {
+            let .Some(x) = b.known(game, lhs) else { return .None }
+            let .Some(y) = b.known(game, rhs) else { return .None }
+            match op {
+                .Add => .Some(x + y)
+                .Sub => .Some(x - y)
+                .Mul => .Some(x * y)
+                _ => .None
+            }
+        }
+        _ => .None
+    }
+}
+
+/// Shows a frame for a tenth of a second. With a third argument it also says what happens next.
+priv fn Builder.show(mut b: Builder, game: Game, e: SurfaceExprId, name: str, args: [SurfaceArg], params: [Ty]) -> Term fails { Diagnostic } {
+    let operands = b.arguments(game, e, name, args, unnamed(params))?
+    // The entity is written to more than once, so it has to stay put.
+    if has_call(operands[0].term.read()) { b.spill(mut operands, 0) }
+    for field in ["frame", "nextthink", "time"] {
+        let _ = b.used.insert(field.clone())
+    }
+    b.store(game, mut operands, 1, "frame")
+    b.push(assign_to(member_of(operands[0].term.read(), "nextthink"), binary(.Add, name_of("time"), number(0.1))))
+    if operands.len() == 3 {
+        let _ = b.used.insert("think")
+        b.store(game, mut operands, 2, "think")
+    }
+    Term { ty: .Unit }
+}
+
+/// `find(after) { e => w.ents[e.i].field == value }`, which is the engine's `find` of that field.
+priv fn Builder.search(mut b: Builder, game: Game, e: SurfaceExprId, args: [SurfaceArg]) -> Term fails { Diagnostic } {
+    if args.len() != 2 { fail b.error(game, e, .Arity { name: "find", want: 2, got: args.len() }) }
+    let .Some((field, value)) = b.wanted(game, args[1].value) else {
+        fail b.error(game, e, .Unsupported {
+            what: "`find` with anything but `{ e => w.ents[e.i].field == value }`, for a field that holds a `str`"
+        })
+    }
+    if field.is_system { let _ = b.used.insert(field.qc.clone()) }
+    let operands: Vec<Operand> = []
+    b.argument(game, args[0], .Entity, mut operands)?
+    b.argument(game, SurfaceArg { binder: .View, value }, .Text, mut operands)?
+    let passed = b.passed(mut operands)
+    b.call_builtin("find", .Entity, [passed[0].clone(), name_of(field.qc), passed[1].clone()])
+}
+
+/// The field that `find`'s closure looks at, and what it has to be.
+priv fn Builder.wanted(b: Builder, game: Game, closure: SurfaceExprId) -> Option<(Member, SurfaceExprId)> {
+    let .Closure { params, body, .. } = b.kind(game, closure) else { return .None }
+    if params.len() != 1 { return .None }
+    let only = if b.kind(game, body) is .Block { stmts, tail } && stmts.is_empty() && tail is .Some(t) { t } else { body }
+    let .Binary { op: .Eq, lhs, rhs } = b.kind(game, only) else { return .None }
+    for (side, value) in [(lhs, rhs), (rhs, lhs)] {
+        if b.field_of(game, side, params[0].name) is .Some(name) && game.field(name) is .Some(field) {
+            // The value has to be the same for every entity.
+            if field.ty != .Text || uses(b.tree(game), value, params[0].name) > 0 { return .None }
+            return .Some((field, value))
+        }
+    }
+    .None
+}
+
+/// The field, if `e` is `w.ents[of.i].field`.
+priv fn Builder.field_of(b: Builder, game: Game, e: SurfaceExprId, of: str) -> Option<str> {
+    let .Field { base, name } = b.kind(game, e) else { return .None }
+    let .Index { index, .. } = b.kind(game, base) else { return .None }
+    if path_of(b.tree(game), index) == .Some("$of.i") { .Some(name.clone()) } else { .None }
+}

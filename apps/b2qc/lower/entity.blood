@@ -1,0 +1,198 @@
+/// What a name with a dot in it reads, and where an assignment puts its value. `w.ents[e.i].f` is `e.f`
+/// in QuakeC, and `w.g` and `w.engine.g` are both the global `g`.
+namespace b2qc
+
+/// `base.name`, whatever `base` is.
+pub fn Builder.member(mut b: Builder, game: Game, e: SurfaceExprId, base: SurfaceExprId, name: str) -> Term fails { Diagnostic } {
+    if b.is_namespace(game, base) && game.consts.lookup(name) is .Some(found) { return b.constant(game, e, name, found)? }
+    if path_of(b.tree(game), base) is .Some(path) && b.find(path) is .None {
+        if path == "qc" {
+            if name == "WORLD" {
+                let _ = b.used.insert("world")
+                return Term { ty: .Entity, expr: .Some(name_of("world")) }
+            }
+            if game.consts.lookup("qc.$name") is .Some(found) { return b.constant(game, e, "qc.$name", found)? }
+        }
+        if game.types.enum_ids.lookup(path) is .Some(i) { return b.enumerator(game, e, i, name)? }
+    }
+    if b.host(game, base) == .Some(.World) && game.types.is_engine(name) { return Term { ty: .Engine } }
+    if b.global(game, e, base, name)? is .Some(global) {
+        return Term { ty: global.ty, expr: .Some(name_of(global.qc)) }
+    }
+    if b.entity_field(game, e, base, name)? is .Some((of, field)) {
+        return Term { ty: field.ty, expr: .Some(member_of(of.clone(), field.qc)) }
+    }
+    b.part(game, e, base, name)?
+}
+
+/// `a.b.c` as one name, if that's all `e` is.
+pub fn path_of(tree: Surface, e: SurfaceExprId) -> Option<str> {
+    match tree.kind(e) {
+        .Path { name } => .Some(name.clone())
+        .Field { base, name } => if path_of(tree, base) is .Some(of) { .Some("${of}.$name") } else { .None }
+        _ => .None
+    }
+}
+
+/// Whether `e` is the world or its engine, and which.
+pub fn Builder.host(b: Builder, game: Game, e: SurfaceExprId) -> Option<Ty> {
+    match b.kind(game, e) {
+        .Path { name } => if b.find(name) is .Some(found) && (found.ty is .World | .Engine) { .Some(found.ty) } else { .None }
+        .Field { base, name } => if game.types.is_engine(name) && b.host(game, base) == .Some(.World) { .Some(.Engine) } else { .None }
+        _ => .None
+    }
+}
+
+/// The global that `base.name` is, if `base` is the world or its engine.
+pub fn Builder.global(mut b: Builder, game: Game, e: SurfaceExprId, base: SurfaceExprId, name: str) -> Option<Member> fails { Diagnostic } {
+    let .Some(host) = b.host(game, base) else { return .None }
+    let globals: [Member] = if host == .Engine { game.engine_globals } else { game.globals }
+    for global in globals {
+        if global.name == name {
+            let _ = b.used.insert(global.qc.clone())
+            return .Some(global.clone())
+        }
+    }
+    let what = if host == .Engine { "global of the engine's" } else { "global" }
+    fail b.error(game, e, .Unknown { what, name: name.clone() })
+}
+
+/// The entity and field that `base.name` is, if it's `w.ents[x.i].name`.
+pub fn Builder.entity_field(mut b: Builder, game: Game, e: SurfaceExprId, base: SurfaceExprId, name: str)
+    -> Option<(quakec.Expr, Member)> fails { Diagnostic }
+{
+    let .Index { base: ents, index } = b.kind(game, base) else { return .None }
+    let .Field { base: world, name: "ents" } = b.kind(game, ents) else { return .None }
+    if b.host(game, world) != .Some(.World) { return .None }
+    if game.field(name) is .Some(field) {
+        if field.is_system { let _ = b.used.insert(field.qc.clone()) }
+        return .Some((b.object(game, index)?, field))
+    }
+    if name == "is_free" { fail b.error(game, e, .Unsupported { what: "`is_free`: only the engine knows which entities are free" }) }
+    fail b.error(game, e, .Unknown { what: "field", name: name.clone() })
+}
+
+/// The field of an entity that has that name.
+pub fn Game.field(game: Game, name: str) -> Option<Member> {
+    for field in game.fields {
+        if field.name == name { return .Some(field.clone()) }
+    }
+    .None
+}
+
+/// The entity that an index into the world's `ents` finds, in a variable or a field.
+priv fn Builder.object(mut b: Builder, game: Game, index: SurfaceExprId) -> quakec.Expr fails { Diagnostic } {
+    b.no_jumps(game, index)?
+    let v = b.hinted(game, index, .None, .Value)?
+    if v.ty != .Index {
+        fail b.error(game, index, .Unsupported { what: "an index into `$ENTS` that isn't an entity's `i`" })
+    }
+    let of = v.read()
+    if of.kind is .Name(_) | .Member(_, _) { return of }
+    let t = b.temp(.Entity)
+    b.push(assign(t, move of))
+    name_of(t)
+}
+
+/// A part of a `qc.Vec3`, or an entity's `i`.
+pub fn Builder.part(mut b: Builder, game: Game, e: SurfaceExprId, base: SurfaceExprId, name: str) -> Term fails { Diagnostic } {
+    b.no_jumps(game, base)?
+    let v = b.value(game, base)?
+    if v.ty == .Entity && name == "i" { return Term { ty: .Index, expr: .Some(v.read()) } }
+    let found: Option<u64> = if v.ty == .Vector { component(name) } else { .None }
+    let .Some(axis) = found else { fail b.error(game, e, .Unknown { what: "field", name: name.clone() }) }
+    let whole = v.read()
+    // QuakeC names a vector's parts after it, so it has to be in a variable or a field.
+    let part = match whole.kind {
+        .Literal(.Vector(parts)) => number(parts[axis])
+        .Name(n) => name_of("${n}_$name")
+        .Member(of, quakec.Expr { kind: .Name(field), .. }) => member_of(of.clone(), "${field}_$name")
+        _ => {
+            let t = b.temp(.Vector)
+            b.push(assign(t, whole.clone()))
+            name_of("${t}_$name")
+        }
+    }
+    Term { ty: .Float, expr: .Some(part) }
+}
+
+/// Which part of a vector a field is.
+pub fn component(name: str) -> Option<u64> {
+    match name {
+        "x" => .Some(0)
+        "y" => .Some(1)
+        "z" => .Some(2)
+        _ => .None
+    }
+}
+
+/// Whether `e` is the game's namespace, as in `game.name`.
+pub fn Builder.is_namespace(b: Builder, game: Game, e: SurfaceExprId) -> bool {
+    match b.kind(game, e) {
+        .Path { name } => game.space == .Some(name.clone()) && b.find(name) is .None
+        _ => false
+    }
+}
+
+/// Whether `e` is written `qc.<name>`.
+pub fn is_qc(tree: Surface, e: SurfaceExprId, name: str) -> bool {
+    match tree.kind(e) {
+        .Field { base, name: member } => member == name && tree.kind(base) is .Path { name: "qc" }
+        _ => false
+    }
+}
+
+/// Where an assignment puts its value.
+pub enum Target {
+    Variable { name: str }
+    /// A field of an entity.
+    Field { of: quakec.Expr, name: str }
+}
+
+pub fn Builder.assignment(mut b: Builder, game: Game, place: SurfaceExprId, value: SurfaceExprId) -> Term fails { Diagnostic } {
+    let (to, ty) = b.target(game, place)?
+    match to {
+        .Variable { name } => {
+            let v = b.hinted(game, value, .Some(ty), .Store(name.clone()))?
+            b.expect(game, value, v, ty)?
+        }
+        .Field { of, name } => {
+            let operands: Vec<Operand> = [Operand { term: Term { ty: .Entity, expr: .Some(of.clone()) } }]
+            let outer = std.mem.replace(mut b.hint, .Some(ty))
+            let got = b.operand(game, mut operands, value, false)?
+            b.hint = outer
+            b.expect(game, value, Term { ty: got }, ty)?
+            b.store(game, mut operands, 1, name)
+        }
+    }
+    Term { ty: .Unit }
+}
+
+priv fn Builder.target(mut b: Builder, game: Game, place: SurfaceExprId) -> (Target, Ty) fails { Diagnostic } {
+    match b.kind(game, place) {
+        .Path { name } =>
+            if b.find(name) is .Some(found) && found.variable() is .Some(variable) {
+                return (.Variable { name: variable.clone() }, found.ty)
+            }
+        .Field { base, name } => {
+            if b.global(game, place, base, name)? is .Some(global) {
+                return (.Variable { name: global.qc.clone() }, global.ty)
+            }
+            if b.entity_field(game, place, base, name)? is .Some((of, field)) {
+                return (.Field { of, name: field.qc.clone() }, field.ty)
+            }
+            if component(name) is .Some(_) {
+                let (whole, ty) = b.target(game, base)?
+                if ty == .Vector {
+                    let part: Target = match whole {
+                        .Variable { name: of } => .Variable { name: "${of}_$name" }
+                        .Field { of, name: field } => .Field { of: of.clone(), name: "${field}_$name" }
+                    }
+                    return (move part, .Float)
+                }
+            }
+        }
+        _ => {}
+    }
+    fail b.error(game, place, .Unassignable)
+}

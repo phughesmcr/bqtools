@@ -1,0 +1,339 @@
+/// Writing QuakeC: its expressions and statements, names for what a function keeps, and where each
+/// value goes.
+namespace b2qc
+
+/// A value: its type, and the expression that has it. There's none for `()`.
+pub struct Term {
+    pub ty: Ty
+    pub expr: Option<quakec.Expr> = .None
+}
+
+/// Where the value of an expression is wanted. Blood's blocks, `if`s and loops have values, and
+/// QuakeC's don't, so each branch is told where to put its own.
+pub enum Dest {
+    /// As an expression, for what comes next to use.
+    Value
+    /// Nowhere: only what it does matters.
+    Drop
+    Return
+    Store(str)
+    /// Out of the loop with this number, which it ends.
+    Leave(u64)
+}
+
+/// Where each branch of an `if`, a `match` or a loop puts its value.
+pub struct Landing {
+    pub dest: Dest
+    /// The temporary that `dest` stores in, if the value is wanted as an expression.
+    pub temp: Option<str>
+}
+
+pub fn Builder.landing(mut b: Builder, dest: Dest) -> Landing {
+    if !(dest is .Value) { return Landing { dest: dest.clone(), temp: .None } }
+    let temp = b.fresh()
+    Landing { dest: .Store(temp.clone()), temp: .Some(temp) }
+}
+
+/// What the branches came to, once they're all written.
+pub fn Builder.landed(mut b: Builder, landing: Landing, ty: Ty) -> Term {
+    let .Some(temp) = landing.temp else { return Term { ty } }
+    if !ty.has_value() { return Term { ty } }
+    b.declare(temp, ty)
+    Term { ty, expr: .Some(name_of(temp)) }
+}
+
+/// A value that's waiting for others to be worked out.
+pub struct Operand {
+    pub term: Term
+    /// A variable that Blood passes by view: whoever takes it sees what the variable holds after all
+    /// the others have run.
+    pub is_view: bool = false
+}
+
+/// The expression, or for what never gets a value, one that will do in code that never runs.
+pub fn Term.read(t: Term) -> quakec.Expr { if t.expr is .Some(e) { e.clone() } else { number(0.0) } }
+
+pub fn literal(move value: quakec.Literal) -> quakec.Expr { quakec.Expr { id: 0, kind: .Literal(value) } }
+
+/// A literal where QuakeC takes nothing else.
+pub fn constant_of(move literal: quakec.Literal) -> quakec.Constant { quakec.Constant { id: 0, literal } }
+
+pub fn number(x: f32) -> quakec.Expr { literal(.Number(x)) }
+
+pub fn name_of(name: str) -> quakec.Expr { quakec.Expr { id: 0, kind: .Name(name.clone()) } }
+
+/// `of.name`, a field of an entity.
+pub fn member_of(move of: quakec.Expr, name: str) -> quakec.Expr { quakec.Expr { id: 0, kind: .Member(of, name_of(name)) } }
+
+pub fn binary(op: quakec.Op, move left: quakec.Expr, move right: quakec.Expr) -> quakec.Expr {
+    quakec.Expr { id: 0, kind: .Binary(op, left, right) }
+}
+
+pub fn call_of(function: str, move arguments: Vec<quakec.Expr>) -> quakec.Expr {
+    quakec.Expr { id: 0, kind: .Call(name_of(function), arguments) }
+}
+
+pub fn not(move operand: quakec.Expr) -> quakec.Expr { quakec.Expr { id: 0, kind: .Not(operand) } }
+
+/// The opposite test. QuakeC's `!` binds more loosely than `==`, so a comparison turns around
+/// instead, which reads better.
+pub fn negate(e: quakec.Expr) -> quakec.Expr {
+    match e.kind {
+        .Binary(op, left, right) if op == .Eq => binary(.Ne, left.clone(), right.clone())
+        .Binary(op, left, right) if op == .Ne => binary(.Eq, left.clone(), right.clone())
+        .Not(operand) => operand.clone()
+        _ => not(e.clone())
+    }
+}
+
+/// What an `if` or a loop tests, which can do without a `!!` in front.
+pub fn tested(move e: quakec.Expr) -> quakec.Expr {
+    if e.kind is .Not(once) && once.kind is .Not(operand) { operand.clone() } else { e }
+}
+
+/// `name = value;`
+pub fn assign(name: str, move value: quakec.Expr) -> quakec.Statement { assign_to(name_of(name), move value) }
+
+/// `target = value;`
+pub fn assign_to(move target: quakec.Expr, move value: quakec.Expr) -> quakec.Statement {
+    .Evaluate(quakec.Expr { id: 0, kind: .Assign(target, value) })
+}
+
+/// The statements as the body of an `if` or a loop.
+pub fn block_of(move statements: Vec<quakec.Statement>) -> quakec.Statement {
+    if statements.len() == 1 { statements[0].clone() } else { .Block(statements) }
+}
+
+pub fn has_call(e: quakec.Expr) -> bool {
+    match e.kind {
+        .Call(_, _) => true
+        .Binary(_, left, right) | .Assign(left, right) => has_call(left) || has_call(right)
+        .Member(object, field) => has_call(object) || has_call(field)
+        .Not(operand) => has_call(operand)
+        .Literal(_) | .Name(_) => false
+    }
+}
+
+/// The statement with `to` wherever it has the variable `name`.
+pub fn renamed(s: quakec.Statement, name: str, to: quakec.Expr) -> quakec.Statement {
+    match s {
+        .Block(statements) => .Block([renamed(x, name, to) for x in statements])
+        .If(cond, then, otherwise) => {
+            let other: Option<quakec.Statement> = if otherwise is .Some(x) { .Some(renamed(x, name, to)) } else { .None }
+            .If(renamed_in(cond, name, to), renamed(then, name, to), other)
+        }
+        .While(cond, body) => .While(renamed_in(cond, name, to), renamed(body, name, to))
+        .DoWhile(body, cond) => .DoWhile(renamed(body, name, to), renamed_in(cond, name, to))
+        .Return(value) => .Return(if value is .Some(e) { .Some(renamed_in(e, name, to)) } else { .None })
+        .Evaluate(e) => .Evaluate(renamed_in(e, name, to))
+        .Local(_) => s.clone()
+    }
+}
+
+priv fn renamed_in(e: quakec.Expr, name: str, to: quakec.Expr) -> quakec.Expr {
+    match e.kind {
+        .Name(found) => if found == name { to.clone() } else { e.clone() }
+        .Binary(op, left, right) => binary(op, renamed_in(left, name, to), renamed_in(right, name, to))
+        .Assign(target, value) => quakec.Expr { id: 0, kind: .Assign(renamed_in(target, name, to), renamed_in(value, name, to)) }
+        // A field's name is no variable.
+        .Member(object, field) => quakec.Expr { id: 0, kind: .Member(renamed_in(object, name, to), field.clone()) }
+        .Call(callee, arguments) =>
+            quakec.Expr { id: 0, kind: .Call(renamed_in(callee, name, to), [renamed_in(a, name, to) for a in arguments]) }
+        .Not(operand) => not(renamed_in(operand, name, to))
+        .Literal(_) => e.clone()
+    }
+}
+
+/// Whether working `e` out can change what the code around it has read.
+pub fn Game.changes(game: Game, e: quakec.Expr) -> bool {
+    match e.kind {
+        .Call(callee, arguments) =>
+            (if callee.kind is .Name(name) { game.changes_things(name) } else { true }) || (arguments.any { a => game.changes(a) })
+        .Binary(_, left, right) | .Assign(left, right) => game.changes(left) || game.changes(right)
+        .Member(object, field) => game.changes(object) || game.changes(field)
+        .Not(operand) => game.changes(operand)
+        .Literal(_) | .Name(_) => false
+    }
+}
+
+/// Whether `e` reads any of these variables, or a part of one.
+pub fn reads(e: quakec.Expr, names: [str]) -> bool {
+    match e.kind {
+        .Name(name) => (names.any { n => whole(n) == whole(name) })
+        .Binary(_, left, right) | .Assign(left, right) => reads(left, names) || reads(right, names)
+        .Member(object, field) => reads(object, names) || reads(field, names)
+        .Call(_, arguments) => (arguments.any { a => reads(a, names) })
+        .Not(operand) => reads(operand, names)
+        .Literal(_) => false
+    }
+}
+
+/// A vector's name, for the name of one of its parts. Other names that end like a part's only make
+/// the transpiler more careful than it has to be.
+priv fn whole(name: str) -> str {
+    if name.ends_with("_x") || name.ends_with("_y") || name.ends_with("_z") {
+        return name[0..name.len() - 2].clone()
+    }
+    name.clone()
+}
+
+priv fn assigns(s: quakec.Statement, name: str) -> bool {
+    match s {
+        .Block(statements) => (statements.any { x => assigns(x, name) })
+        .If(_, then, otherwise) => assigns(then, name) || (if otherwise is .Some(other) { assigns(other, name) } else { false })
+        .While(_, body) => assigns(body, name)
+        .DoWhile(body, _) => assigns(body, name)
+        .Evaluate(e) => if e.kind is .Assign(to, _) && to.kind is .Name(target) { whole(target) == whole(name) } else { false }
+        .Local(_) | .Return(_) => false
+    }
+}
+
+/// Whether the value stands for the same thing once `then` has run and `next` has been worked out
+/// as it does before them.
+priv fn Builder.is_settled(b: Builder, game: Game, t: Term, then: [quakec.Statement], next: Option<quakec.Expr>) -> bool {
+    let .Some(e) = t.expr else { return true }
+    match e.kind {
+        .Literal(_) => true
+        // A call can't change a caller's variables: recursion puts them back.
+        .Name(name) if b.own.contains(name) || b.own.contains(whole(name)) => !(then.any { s => assigns(s, name) })
+        .Name(name) if game.fixed.contains(name) => true
+        _ => {
+            // A call returns in a global that the next call overwrites. Anything else is at risk only
+            // from what changes things.
+            let overwritten = if next is .Some(n) { if has_call(e) { has_call(n) } else { game.changes(n) } } else { false }
+            then.is_empty() && !overwritten
+        }
+    }
+}
+
+/// A name like `base` that the function being written can have for something of its own.
+pub fn Builder.named(mut b: Builder, base: str) -> str {
+    let name = reserve(mut b.taken, base)
+    b.names.push(name.clone())
+    name
+}
+
+/// Adds a `local` to the function being written.
+pub fn Builder.declare(mut b: Builder, name: str, ty: Ty) {
+    let _ = b.own.insert(name.clone())
+    b.locals.push(Local { name: name.clone(), ty })
+}
+
+/// A name for a new temporary.
+pub fn Builder.fresh(mut b: Builder) -> str {
+    loop {
+        b.temps += 1
+        let name = "t${b.temps}"
+        if claim(mut b.taken, name) {
+            b.names.push(name.clone())
+            break name
+        }
+    }
+}
+
+/// A new temporary.
+pub fn Builder.temp(mut b: Builder, ty: Ty) -> str {
+    let name = b.fresh()
+    b.declare(name, ty)
+    name
+}
+
+/// A new `float` that steers a loop.
+pub fn Builder.flag(mut b: Builder, base: str) -> str {
+    let name = b.named(base)
+    b.declare(name, .Float)
+    name
+}
+
+pub fn Builder.push(mut b: Builder, move s: quakec.Statement) { b.out.push(move s) }
+
+/// Puts a value where it's wanted.
+pub fn Builder.deliver(mut b: Builder, game: Game, e: SurfaceExprId, move v: Term, dest: Dest) -> Term fails { Diagnostic } {
+    if v.ty == .Never { return v }
+    let ty = v.ty
+    match dest {
+        .Value => return v
+        .Drop => b.effect(v)
+        .Return =>
+            if ty.has_value() {
+                b.push(.Return(.Some(v.read())))
+            } else {
+                b.effect(v)
+                b.push(.Return(.None))
+            }
+        .Store(to) =>
+            if ty.has_value() { b.push(assign(to, v.read())) } else { b.effect(v) }
+        .Leave(loop_number) => {
+            let so_far = b.loops[loop_number].ty
+            if !b.loops[loop_number].gives_value { b.expect(game, e, v, .Unit)? }
+            let .Some(joined) = so_far.join(ty) else { fail b.mismatch(game, e, so_far, ty) }
+            b.loops[loop_number].ty = joined
+            let to = b.loops[loop_number].dest.clone()
+            let _ = b.deliver(game, e, move v, to)?
+            // A `return` has left already.
+            if !(to is .Return) && b.loops[loop_number].more is .Some(more) { b.push(assign(more, number(0.0))) }
+        }
+    }
+    Term { ty }
+}
+
+/// Keeps what a value does, if it does anything.
+priv fn Builder.effect(mut b: Builder, v: Term) {
+    if v.expr is .Some(e) && has_call(e) { b.push(.Evaluate(e.clone())) }
+}
+
+/// Lowers an expression into a list of statements of its own.
+pub fn Builder.aside(mut b: Builder, game: Game, e: SurfaceExprId, dest: Dest) -> (Term, Vec<quakec.Statement>) fails { Diagnostic } {
+    let outer = std.mem.take(mut b.out)
+    let v = b.lower(game, e, dest)?
+    (v, std.mem.replace(mut b.out, outer))
+}
+
+/// Adds the next of some values that Blood works out in order, such as a call's arguments, keeping
+/// those before it as they were when Blood would have read them.
+pub fn Builder.operand(mut b: Builder, game: Game, mut operands: Vec<Operand>, e: SurfaceExprId, as_view: bool) -> Ty fails { Diagnostic } {
+    b.no_jumps(game, e)?
+    let outer = std.mem.take(mut b.out)
+    let next = if as_view { b.view(game, e)? } else { Operand { term: b.lower(game, e, .Value)? } }
+    let does = std.mem.replace(mut b.out, outer)
+    let ty = next.term.ty
+    // A call overwrites the global that the last one returned in, so what has to be worked out
+    // before this one is stored in a variable first.
+    if !does.is_empty() || (next.term.expr is .Some(value) && has_call(value)) {
+        for i in 0..operands.len() {
+            if !operands[i].is_view && !b.is_settled(game, operands[i].term, does, next.term.expr) {
+                b.spill(mut operands, i)
+            }
+        }
+    }
+    b.out.append_move(move does)
+    operands.push(move next)
+    ty
+}
+
+/// Stores one of the values in a temporary, here. A call that Blood makes before it goes first, as it
+/// may change what this one reads.
+pub fn Builder.spill(mut b: Builder, mut operands: Vec<Operand>, i: u64) {
+    for j in 0..=i {
+        if j < i && !has_call(operands[j].term.read()) { continue }
+        let to = b.temp(operands[j].term.ty)
+        b.push(assign(to, operands[j].term.read()))
+        operands[j].term.expr = .Some(name_of(to))
+    }
+}
+
+/// Puts value number `i` in a field of the first of them, an entity.
+pub fn Builder.store(mut b: Builder, game: Game, mut operands: Vec<Operand>, i: u64, field: str) {
+    // QuakeC keeps where the field is in a temporary, which the game's own code can overwrite.
+    if game.changes(operands[i].term.read()) { b.spill(mut operands, i) }
+    b.push(assign_to(member_of(operands[0].term.read(), field), operands[i].term.read()))
+}
+
+/// Readies the values to be a call's arguments. QuakeC stores each as soon as it has it, in globals
+/// that a later argument's call would overwrite, so only the first can be a call.
+pub fn Builder.passed(mut b: Builder, mut operands: Vec<Operand>) -> Vec<quakec.Expr> {
+    for i in 1..operands.len() {
+        if operands[i].term.expr is .Some(e) && has_call(e) { b.spill(mut operands, i) }
+    }
+    [operand.term.read() for operand in operands]
+}

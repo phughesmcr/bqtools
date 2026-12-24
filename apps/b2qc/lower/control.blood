@@ -1,0 +1,359 @@
+/// Branches and loops. QuakeC has `if` and `while`, and neither `break` nor `continue`, so loops that
+/// use those are steered by flags.
+namespace b2qc
+
+/// A loop that's being written.
+pub struct Loop {
+    /// Where a `break` takes its value.
+    pub dest: Dest
+    /// The flag that keeps the loop going, if anything but its condition can end it.
+    pub more: Option<str>
+    /// The flag that a jump raises to pass over the rest of a turn, if any turn has a rest.
+    pub skip: Option<str>
+    /// The variables that `continue(..)` passes on, by their QuakeC names.
+    pub state: Vec<(str, Ty)> = []
+    /// The type of the loop's value. It stays `Never` while nothing leaves the loop.
+    pub ty: Ty = .Never
+    /// A `loop` can have a value. A `while` can't.
+    pub gives_value: bool
+}
+
+/// `if`, with or without `else`.
+pub fn Builder.conditional(
+    mut b: Builder,
+    game: Game,
+    cond: SurfaceExprId,
+    then_branch: SurfaceExprId,
+    else_branch: Option<SurfaceExprId>,
+    dest: Dest,
+) -> Term fails { Diagnostic } {
+    let (truth, binding) = b.test(game, cond, then_branch)?
+    let landing = b.landing(dest)
+    let mark = b.scope.len()
+    if binding is .Some(bound) { b.scope.push(bound.clone()) }
+    let (first, yes) = b.aside(game, then_branch, landing.dest)?
+    b.scope.truncate(mark)
+    let outer = std.mem.take(mut b.out)
+    let second = if else_branch is .Some(other) {
+        b.lower(game, other, landing.dest)?
+    } else {
+        b.expect(game, then_branch, first, .Unit)?
+        b.nothing(game, .Some(then_branch), landing.dest)?
+    }
+    let no = std.mem.replace(mut b.out, outer)
+    let ty = b.either(game, then_branch, first.ty, else_branch ?? then_branch, second.ty)?
+    let otherwise: Option<quakec.Statement> = if no.is_empty() { .None } else { .Some(block_of(move no)) }
+    b.push(.If(tested(truth.read()), block_of(move yes), otherwise))
+    b.landed(landing, ty)
+}
+
+/// `&&` and `||`. QuakeC works out both sides, so a right side that does anything gets an `if`.
+pub fn Builder.logical(mut b: Builder, game: Game, op: quakec.Op, lhs: SurfaceExprId, rhs: SurfaceExprId) -> Term fails { Diagnostic } {
+    let left = b.condition(game, lhs)?
+    let outer = std.mem.take(mut b.out)
+    let right = b.condition(game, rhs)?
+    let does = std.mem.replace(mut b.out, outer)
+    if does.is_empty() && !has_call(right.read()) {
+        return Term { ty: .Bool, expr: .Some(binary(op, left.read(), right.read())) }
+    }
+    let t = b.temp(.Bool)
+    b.push(assign(t, left.read()))
+    does.push(assign(t, right.read()))
+    let settled = if op == .And { name_of(t) } else { not(name_of(t)) }
+    b.push(.If(move settled, block_of(move does), .None))
+    Term { ty: .Bool, expr: .Some(name_of(t)) }
+}
+
+pub fn Builder.while_loop(mut b: Builder, game: Game, cond: SurfaceExprId, body: SurfaceExprId) -> Term fails { Diagnostic } {
+    let outer = std.mem.take(mut b.out)
+    let truth = b.condition(game, cond)?.read()
+    let prelude = std.mem.replace(mut b.out, outer)
+    let is_plain = prelude.is_empty() && !breaks(b.tree(game), body)
+    let more: Option<str> = if is_plain { .None } else { .Some(b.raised("more")) }
+    let skip = b.skip_flag(game, body)
+    b.loops.push(Loop { dest: .Drop, more: more.clone(), skip, gives_value: false })
+    let (_, turn) = b.turn(game, body, .Drop)?
+    let _ = b.loops.try_pop()
+    let .Some(flag) = more else {
+        b.push(.While(tested(move truth), block_of(move turn)))
+        return Term { ty: .Unit }
+    }
+    if prelude.is_empty() && !has_call(truth) {
+        let both = if is_true(truth) { name_of(flag) } else { binary(.And, name_of(flag), move truth) }
+        b.push(.While(move both, block_of(move turn)))
+    } else {
+        // The condition can't be tried once the loop is over, and may take statements to work out.
+        prelude.push(.If(tested(move truth), block_of(move turn), .Some(assign(flag, number(0.0)))))
+        b.push(.While(name_of(flag), block_of(move prelude)))
+    }
+    Term { ty: .Unit }
+}
+
+/// Whether it's written as `true` is.
+priv fn is_true(e: quakec.Expr) -> bool { e.kind is .Literal(.Number(x)) && x != 0.0 }
+
+/// A new flag, set.
+priv fn Builder.raised(mut b: Builder, base: str) -> str {
+    let flag = b.flag(base)
+    b.push(assign(flag, number(1.0)))
+    flag
+}
+
+priv fn Builder.skip_flag(mut b: Builder, game: Game, body: SurfaceExprId) -> Option<str> {
+    if needs_skip(b.tree(game), body) { .Some(b.flag("skip")) } else { .None }
+}
+
+/// One turn of the innermost loop, as statements of its own.
+priv fn Builder.turn(mut b: Builder, game: Game, body: SurfaceExprId, dest: Dest) -> (Term, Vec<quakec.Statement>) fails { Diagnostic } {
+    let outer = std.mem.take(mut b.out)
+    if b.loops[b.loops.len() - 1].skip is .Some(skip) { b.push(assign(skip, number(0.0))) }
+    let v = b.lower(game, body, dest)?
+    (v, std.mem.replace(mut b.out, outer))
+}
+
+/// `loop`. With state, its body's value ends it, and `continue(..)` takes another turn. Without,
+/// only `break` ends it.
+pub fn Builder.tail_loop(mut b: Builder, game: Game, init: [SurfaceInit], body: SurfaceExprId, dest: Dest) -> Term fails { Diagnostic } {
+    // Every first value is worked out before any of the names exist.
+    let state: Vec<(str, Ty)> = []
+    for i in init {
+        let qc = b.named(i.name)
+        let v = b.initial(game, i.ty, i.value, .Store(qc.clone()))?
+        b.declare(qc, v.ty)
+        state.push((qc, v.ty))
+    }
+    let mark = b.scope.len()
+    for i in 0..init.len() {
+        b.scope.push(Binding { name: init[i].name.clone(), ty: state[i].1, expr: .Some(name_of(state[i].0)) })
+    }
+    let landing = b.landing(dest)
+    let can_end = !init.is_empty() || breaks(b.tree(game), body)
+    // A value that's returned leaves the loop by itself.
+    let more: Option<str> = if can_end && !(landing.dest is .Return) { .Some(b.raised("more")) } else { .None }
+    let skip = b.skip_flag(game, body)
+    let number_of_loop = b.loops.len()
+    b.loops.push(Loop { dest: landing.dest.clone(), more: more.clone(), skip, state, gives_value: true })
+    let body_dest: Dest = if init.is_empty() { .Drop } else { .Leave(number_of_loop) }
+    let (last, turn) = b.turn(game, body, body_dest)?
+    if init.is_empty() { b.expect(game, body, last, .Unit)? }
+    let ty = b.loops[number_of_loop].ty
+    b.loops.truncate(number_of_loop)
+    b.scope.truncate(mark)
+    let forever = if more is .Some(flag) { name_of(flag) } else { number(1.0) }
+    b.push(.While(move forever, .Block(turn)))
+    b.landed(landing, ty)
+}
+
+/// `break`, with or without a value.
+pub fn Builder.leave(mut b: Builder, game: Game, e: SurfaceExprId, value: Option<SurfaceExprId>) -> Term fails { Diagnostic } {
+    if b.loops.is_empty() { fail b.error(game, e, .Unsupported { what: "`break` outside a loop" }) }
+    let i = b.loops.len() - 1
+    if value is .Some(x) {
+        let _ = b.lower(game, x, .Leave(i))?
+    } else {
+        let _ = b.deliver(game, e, Term { ty: .Unit }, .Leave(i))?
+    }
+    b.pass_over()
+    Term { ty: .Never }
+}
+
+/// `continue`, with the next turn's state if the loop has any.
+pub fn Builder.next_turn(mut b: Builder, game: Game, e: SurfaceExprId, args: [SurfaceExprId]) -> Term fails { Diagnostic } {
+    if b.loops.is_empty() { fail b.error(game, e, .Unsupported { what: "`continue` outside a loop" }) }
+    let i = b.loops.len() - 1
+    let want = b.loops[i].state.len()
+    if args.len() != want { fail b.error(game, e, .Arity { name: "continue", want, got: args.len() }) }
+    let next: Vec<Operand> = []
+    for j in 0..args.len() {
+        let got = b.operand(game, mut next, args[j], false)?
+        b.expect(game, args[j], Term { ty: got }, b.loops[i].state[j].1)?
+    }
+    // The new values come from the old ones, so one that reads a variable which is stored before it
+    // gets worked out first.
+    let names: Vec<str> = [s.0.clone() for s in b.loops[i].state]
+    for j in 1..next.len() {
+        if reads(next[j].term.read(), names[0..j]) { b.spill(mut next, j) }
+    }
+    for j in 0..next.len() {
+        let value = next[j].term.read()
+        if !(value.kind is .Name(n) && n == names[j]) { b.push(assign(names[j], move value)) }
+    }
+    b.pass_over()
+    Term { ty: .Never }
+}
+
+/// Raises the innermost loop's flag for passing over the rest of the turn.
+priv fn Builder.pass_over(mut b: Builder) {
+    if b.loops[b.loops.len() - 1].skip is .Some(skip) { b.push(assign(skip, number(1.0))) }
+}
+
+/// Puts what was written since `outer` behind the flag that a `break` or `continue` raises.
+pub fn Builder.guard(mut b: Builder, move outer: Vec<quakec.Statement>) {
+    let rest = std.mem.replace(mut b.out, move outer)
+    if rest.is_empty() { return }
+    let .Some(skip) = b.loops[b.loops.len() - 1].skip else { return }
+    b.push(.If(not(name_of(skip)), block_of(move rest), .None))
+}
+
+/// Makes what was written since `outer` the `else` of the `if` that `outer` ends with.
+pub fn Builder.attach_else(mut b: Builder, move outer: Vec<quakec.Statement>) {
+    let rest = std.mem.replace(mut b.out, move outer)
+    let last = b.out.len() - 1
+    if !rest.is_empty() && b.out[last] is .If(cond, then, .None) {
+        // A branch that's a bare `continue` may be empty, and then only the rest needs the test.
+        let whole = if then is .Block(inside) && inside.is_empty() {
+            quakec.Statement.If(negate(cond), block_of(move rest), .None)
+        } else {
+            quakec.Statement.If(cond.clone(), then.clone(), .Some(block_of(move rest)))
+        }
+        b.out[last] = whole
+    }
+}
+
+/// Refuses a `break` or `continue` where the rest of an expression would still run after it.
+pub fn Builder.no_jumps(b: Builder, game: Game, e: SurfaceExprId) fails { Diagnostic } {
+    if jumps(b.tree(game), e) {
+        fail b.error(game, e, .Unsupported { what: "`break` or `continue` inside an expression: make it a statement" })
+    }
+}
+
+/// Whether `e` has a `break` or `continue` for the loop it's in. Those in a loop inside it are that
+/// loop's.
+pub fn jumps(tree: Surface, e: SurfaceExprId) -> bool {
+    match tree.kind(e) {
+        .Break { .. } | .Recur { .. } => true
+        .While { .. } | .TailLoop { .. } => false
+        kind => (children(kind).any { c => jumps(tree, c) })
+    }
+}
+
+/// Whether `e` is an `if` with no `else` whose branch never gets to its end, so that what follows it
+/// can be the `else`, and needs no flag to be passed over.
+pub fn is_exit(tree: Surface, e: SurfaceExprId) -> bool {
+    match tree.kind(e) {
+        .If { then_branch, else_branch, .. } => else_branch is .None && leaves(tree, then_branch)
+        _ => false
+    }
+}
+
+/// Whether running `e` always ends in `break`, `continue` or `return`.
+priv fn leaves(tree: Surface, e: SurfaceExprId) -> bool {
+    match tree.kind(e) {
+        .Break { .. } | .Recur { .. } | .Return { .. } => true
+        .Block { stmts, tail } => (stmts.any { s => leaves(tree, s) }) || (if tail is .Some(t) { leaves(tree, t) } else { false })
+        .Let { body, .. } => leaves(tree, body)
+        .If { then_branch, else_branch, .. } =>
+            if else_branch is .Some(other) { leaves(tree, then_branch) && leaves(tree, other) } else { false }
+        .Match { arms, .. } => !arms.is_empty() && (arms.all { a => leaves(tree, a.body) })
+        _ => false
+    }
+}
+
+priv fn breaks(tree: Surface, e: SurfaceExprId) -> bool {
+    match tree.kind(e) {
+        .Break { .. } => true
+        .While { .. } | .TailLoop { .. } => false
+        kind => (children(kind).any { c => breaks(tree, c) })
+    }
+}
+
+/// Whether a `break` or `continue` in a loop's body has something after it to pass over.
+priv fn needs_skip(tree: Surface, e: SurfaceExprId) -> bool {
+    match tree.kind(e) {
+        .While { .. } | .TailLoop { .. } => false
+        .Block { stmts, tail } => {
+            for i in 0..stmts.len() {
+                if (i + 1 < stmts.len() || tail is .Some(_)) && jumps(tree, stmts[i]) && !is_exit(tree, stmts[i]) { return true }
+                if needs_skip(tree, stmts[i]) { return true }
+            }
+            if tail is .Some(t) { needs_skip(tree, t) } else { false }
+        }
+        .Let { value, body, .. } => jumps(tree, value) || needs_skip(tree, value) || needs_skip(tree, body)
+        .LetPat { value, body, .. } => jumps(tree, value) || needs_skip(tree, value) || needs_skip(tree, body)
+        kind => (children(kind).any { c => needs_skip(tree, c) })
+    }
+}
+
+/// The expressions right inside one, of those a game can write.
+pub fn children(kind: SurfaceExprKind) -> Vec<SurfaceExprId> {
+    let out: Vec<SurfaceExprId> = []
+    match kind {
+        .Format { parts, .. } => {
+            for part in parts {
+                if part is .Hole { expr } { out.push(expr) }
+            }
+        }
+        .Unary { operand, .. } => out.push(operand)
+        .Binary { lhs, rhs, .. } => {
+            out.push(lhs)
+            out.push(rhs)
+        }
+        .Block { stmts, tail } => {
+            out.append_copy(stmts)
+            if tail is .Some(t) { out.push(t) }
+        }
+        .Let { value, body, .. } => {
+            out.push(value)
+            out.push(body)
+        }
+        .LetPat { value, body, .. } => {
+            out.push(value)
+            out.push(body)
+        }
+        .Assign { place, value } => {
+            out.push(place)
+            out.push(value)
+        }
+        .Return { value } => if value is .Some(v) { out.push(v) }
+        .Break { value } => if value is .Some(v) { out.push(v) }
+        .Recur { args } => {
+            out.append_copy(args)
+        }
+        .While { cond, body } => {
+            out.push(cond)
+            out.push(body)
+        }
+        .TailLoop { init, body } => {
+            for i in init {
+                out.push(i.value)
+            }
+            out.push(body)
+        }
+        .Closure { body, .. } => out.push(body)
+        .If { cond, then_branch, else_branch } => {
+            out.push(cond)
+            out.push(then_branch)
+            if else_branch is .Some(other) { out.push(other) }
+        }
+        .Call { args, .. } => {
+            for a in args {
+                out.push(a.value)
+            }
+        }
+        .DotCall { recv, args, .. } => {
+            out.push(recv)
+            for a in args {
+                out.push(a.value)
+            }
+        }
+        .Field { base, .. } => out.push(base)
+        .Index { base, index } => {
+            out.push(base)
+            out.push(index)
+        }
+        .Is { value, .. } => out.push(value)
+        .Match { scrutinee, arms } => {
+            out.push(scrutinee)
+            for a in arms {
+                out.push(a.body)
+            }
+        }
+        .Construct { fields, .. } => {
+            for f in fields {
+                out.push(f.value)
+            }
+        }
+        _ => {}
+    }
+    out
+}

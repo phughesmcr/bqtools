@@ -1,0 +1,245 @@
+/// b2qc's account of the engine, against `qc`, which plays the engine when a game runs as Blood, and
+/// against itself: `QC` is what a game sees, and `SYSTEM_DEFS` and `BUILTIN_DEFS` are what's behind it.
+namespace b2qc
+
+/// What `QC` leaves to code of its own. A name stands for all that's declared on it too.
+priv const BY_HAND: [str; 6] = ["WORLD", "Entity", "Vec3", "vec3", "Game.find", "Game.hold"]
+
+/// What `qc` has for the native side of a game, which QuakeC has an engine for.
+priv const NATIVE: [str; 21] = [
+    "run", "Body", "Engine.floor", "Engine.randoms", "Engine.random_at", "Engine.cvars", "Engine.console",
+    "Engine.events", "Game.engine", "Game.with_engine", "Game.edict_count", "Game.add_edict", "Game.is_free",
+    "Game.body", "Game.with_body", "Game.think", "Game.touch", "Game.frame", "Game.advance", "Game.wake", "Game.fall",
+]
+
+test "everything that qc gives a game, b2qc has just as it is" {
+    provide { std.sys.SystemFs } {
+        let known = declarations(QC)?
+        let given: Map<str, str> = Map.new()
+        for file in ["engine", "game", "number", "vector"] {
+            declarations(std.sys.Fs.read_text(from_root("pkg/qc/$file.blood")?)?)?.for_each { name, declared =>
+                given.insert(name.clone(), declared.clone())
+            }
+        }
+        given.for_each { name, declared =>
+            if !has(BY_HAND, name) && !has(NATIVE, name) { assert known.lookup(name) == .Some(declared.clone()) }
+        }
+        for name in known.keys_view() {
+            assert given.contains(name)
+        }
+    }
+}
+
+test "what b2qc leaves out of its account of qc is in qc" {
+    provide { std.sys.SystemFs } {
+        let given = ""
+        for file in ["engine", "game", "number", "vector"] {
+            given.push(std.sys.Fs.read_text(from_root("pkg/qc/$file.blood")?)?)
+        }
+        for names in [BY_HAND[0..BY_HAND.len()], NATIVE[0..NATIVE.len()]] {
+            for name in names {
+                assert given.contains(last_part(name))
+            }
+        }
+    }
+}
+
+test "the engine's globals are those of defs.qc" {
+    let game = declared("")
+    for global in game.engine_globals {
+        assert game.system.lookup(global.name) == .Some(game.types.declared(global.ty))
+    }
+    game.system.for_each { name, ty =>
+        // Blood passes these three as arguments, or has `qc.WORLD`.
+        let is_argument = name == "self" || name == "other" || name == "world"
+        if !is_argument && (ty is .Float | .Vector | .Str | .Entity) { assert (game.engine_globals.any { g => g.name == name }) }
+    }
+}
+
+test "every operation has the parameters and result of its builtin" {
+    let game = declared("")
+    assert game.operations.len() > 60
+    for path in game.operations.keys_view() {
+        let .Some(operation) = game.operations.lookup(path) else { continue }
+        let .Some(builtin) = game.builtins.lookup(operation.builtin) else {
+            std.test.fail_msg("$path has no builtin")
+            continue
+        }
+        let .Function(ret, params) = builtin.ty else { continue }
+        assert operation.ret == .Unit || game.types.declared(operation.ret) == ret
+        let first: u64 = if operation.is_on_self() { 1 } else { 0 }
+        let given = [game.types.declared(operation.params[i].ty) for i in first..operation.params.len()]
+        if builtin.prints() {
+            assert given[given.len() - 1] == .Str
+        } else {
+            assert operation.arranged(move given) == [p.ty.clone() for p in params.list]
+        }
+    }
+}
+
+test "every builtin but strcat is behind something that qc has" {
+    let game = declared("")
+    for name in game.builtins.keys_view() {
+        if name == "strcat" || name == "find" { continue }
+        assert (game.operations.values_view().any { o => o.builtin == name })
+    }
+}
+
+test "every operation transpiles to a call of its builtin" {
+    let game = declared("")
+    assert game.operations.len() > 60
+    for path in game.operations.keys_view() {
+        let .Some(operation) = game.operations.lookup(path) else { continue }
+        let args: Vec<str> = [an_argument(game.types, p.ty) for p in operation.params]
+        let call = path.replace("qc.Engine.", "w.engine.").replace("qc.Game.", "w.")
+        let body = "$call(${std.text.join(args, ", ")})"
+        let written = if operation.ret == .Unit { body } else { "let _ = $body" }
+        let program = std.text.from_utf8(transpile([a_game("fn f(mut w: World, me: qc.Entity) { $written }")])?)?
+        assert program.contains(" ${operation.builtin} = #")
+        assert program.contains("\t${operation.builtin}(")
+    }
+}
+
+test "every enum, constant and global of qc transpiles" {
+    let game = declared("")
+    let body = ""
+    for e in game.types.enums {
+        for variant in e.variants {
+            body.push("    let e_$variant = ${e.name}.$variant\n")
+        }
+    }
+    for name in game.consts.keys_view() {
+        body.push("    let c_${last_part(name)} = $name\n")
+    }
+    for global in game.engine_globals {
+        body.push("    let g_${global.name} = w.engine.${global.name}\n    w.engine.${global.name} = g_${global.name}\n")
+    }
+    let program = std.text.from_utf8(transpile([a_game("fn f(mut w: World) {\n$body}")])?)?
+    for (name, number) in [("SOLID_SLIDEBOX", 3u64), ("MOVETYPE_ANGLENOCLIP", 1), ("MOVETYPE_BOUNCEMISSILE", 11), ("DAMAGE_AIM", 2), ("CHAN_BODY", 4), ("ATTN_STATIC", 3), ("MSG_INIT", 3), ("FL_JUMPRELEASED", 4096)] {
+        assert program.contains("float $name = $number;")
+    }
+    assert program.contains("CONTENT_SKY = -6;")
+}
+
+test "an entity can have every field of the engine's" {
+    let game = declared("")
+    let fields = ""
+    let body = ""
+    for name in game.system.keys_view() {
+        let .Some(.Field(holds)) = game.system.lookup(name) else { continue }
+        let (blood, zero): (str, str) = match holds {
+            .Float => ("f32", "0.0")
+            .Vector => ("qc.Vec3", "qc.Vec3 {}")
+            .Str => ("str", "\"\"")
+            .Entity => ("qc.Entity", "qc.WORLD")
+            _ => ("Option<fn(mut World, qc.Entity)>", ".None")
+        }
+        let field = if name == "use" { "use_it" } else { name.clone() }
+        fields.push("    $field: $blood = $zero\n")
+        body.push("    w.ents[a.i].$field = w.ents[b.i].$field\n")
+    }
+    let text = """
+        struct World { engine: qc.Engine = qc.Engine {}, ents: Vec<Edict> = [] }
+        struct Edict {
+        $fields}
+        fn f(mut w: World, a: qc.Entity, b: qc.Entity) -> bool {
+        $body    true
+        }
+        """
+    let program = std.text.from_utf8(transpile([Source { path: "game.blood", text }])?)?
+    game.system.for_each { name, ty =>
+        if ty is .Field(_) { assert program.contains("a.$name = b.$name;") }
+    }
+}
+
+/// What a game made of this text declares.
+priv fn declared(text: str) -> Game {
+    let problems: Vec<Diagnostic> = []
+    Game.declare([Source { path: "game.blood", text: text.clone() }], mut problems)
+}
+
+/// A game with a world, and entities that have what the operations look at.
+priv fn a_game(text: str) -> Source {
+    Source {
+        path: "game.blood",
+        text: "struct World { engine: qc.Engine, ents: Vec<Edict> }\nstruct Edict { targetname: str }\n$text",
+    }
+}
+
+priv fn an_argument(types: TypeTable, ty: Ty) -> str {
+    match ty {
+        .Float => "1.0"
+        .Bool => "true"
+        .Text => "\"text\""
+        .Vector => "qc.vec3(1.0, 2.0, 3.0)"
+        .Entity => "me"
+        .Enum(i) => ".${types.enums[i].variants[0]}"
+        .Unit | .Uint | .Index | .Func(_) | .World | .Engine | .Never => "()"
+    }
+}
+
+/// Everything public that a file declares, by name, each written out the same however its source is.
+priv fn declarations(source: str) -> Map<str, str> fails { Rejected } {
+    let tree = parse(source)?
+    let found: Map<str, str> = Map.new()
+    for item in tree.items {
+        if item.private_item { continue }
+        match item.kind {
+            .Struct { fields } => {
+                for field in fields {
+                    found.insert("${item.name}.${field.name}", type_text(tree, source, field.ty))
+                }
+            }
+            .Enum { variants } => found.insert(item.name.clone(), std.text.join([v.name.clone() for v in variants], ", "))
+            .Const { ty, value } => found.insert(item.name.clone(), "${type_text(tree, source, ty)} = ${expression_text(tree, source, value)}")
+            .Fn { params, ret, .. } => found.insert(item.name.clone(), signature_text(tree, source, params, ret))
+            .Trait { members, .. } => {
+                for id in members {
+                    let member = tree.members[id.index()].name.clone()
+                    let written = match tree.members[id.index()].kind {
+                        .Fn { params, ret, .. } => signature_text(tree, source, params, ret)
+                        .Sig { params, ret, .. } => signature_text(tree, source, params, ret)
+                        _ => continue
+                    }
+                    found.insert("${item.name}.$member", written)
+                }
+            }
+            _ => {}
+        }
+    }
+    found
+}
+
+priv fn signature_text(tree: Surface, source: str, params: [SurfaceParam], ret: Option<SurfaceTyId>) -> str {
+    let parts: Vec<str> = []
+    for p in params {
+        // `qc` marks what it has no use for with a `_`.
+        let name = if p.name.starts_with("_") { p.name[1..p.name.len()] } else { p.name }
+        let part = "$name: ${type_text(tree, source, p.ty)}"
+        if p.default is .Some(value) { part.push(" = ${expression_text(tree, source, value)}") }
+        parts.push(part)
+    }
+    "(${std.text.join(parts, ", ")}) -> ${if ret is .Some(id) { type_text(tree, source, id) } else { "()" }}"
+}
+
+/// Inside `qc`, its own types go by their short names.
+priv fn type_text(tree: Surface, source: str, id: SurfaceTyId) -> str {
+    let span = tree.types[id.index()].span
+    source[span.lo.to_u64()..span.hi.to_u64()].clone().replace("qc.", "")
+}
+
+priv fn expression_text(tree: Surface, source: str, id: SurfaceExprId) -> str {
+    let span = tree.exprs[id.index()].span
+    source[span.lo.to_u64()..span.hi.to_u64()].clone()
+}
+
+/// Whether the list has the name, or what it's declared on.
+priv fn has(names: [str], name: str) -> bool { names.any { n => n == name || name.starts_with("$n.") } }
+
+/// `path` from the workspace's root, wherever in the workspace the tests run from.
+pub fn from_root(path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    loop (up: str = "", depth: u64 = 0) {
+        if depth == 4 || std.sys.Fs.exists("${up}workspace.blood")? { break "$up$path" }
+        continue("../$up", depth + 1)
+    }
+}

@@ -1,0 +1,298 @@
+/// Enums, function values and `Option`s of them, and the tests and `match`es that take them apart.
+/// QuakeC has none of these: an enum is a number, and a function value is a function, or zero.
+namespace b2qc
+
+/// `.Name`, which takes its type from where it is.
+pub fn Builder.variant(mut b: Builder, game: Game, e: SurfaceExprId, name: str) -> Term fails { Diagnostic } {
+    match b.hint {
+        .Some(.Enum(i)) => return b.enumerator(game, e, i, name)?
+        .Some(.Func(shape)) if name == "None" => {
+            let _ = b.used.insert(game.types.nulls[shape].clone())
+            let _ = b.used.insert("world")
+            // A field of the world that's never set is zero, which QuakeC has no other way to write.
+            return Term { ty: .Func(shape), expr: .Some(member_of(name_of("world"), game.types.nulls[shape])) }
+        }
+        _ => fail b.error(game, e, .Unsupported { what: "`.$name` here, where its type isn't known: name the enum" })
+    }
+}
+
+/// The constant for a variant of the enum with number `i`.
+pub fn Builder.enumerator(mut b: Builder, game: Game, e: SurfaceExprId, i: u64, name: str) -> Term fails { Diagnostic } {
+    for v in 0..game.types.enums[i].variants.len() {
+        if game.types.enums[i].variants[v] == name {
+            let constant = game.types.enums[i].constants[v].clone()
+            let _ = b.used.insert(constant.clone())
+            return Term { ty: .Enum(i), expr: .Some(name_of(constant)) }
+        }
+    }
+    fail b.error(game, e, .Unknown { what: "variant", name: name.clone() })
+}
+
+/// A function, used as a value.
+pub fn Builder.function_value(mut b: Builder, game: Game, e: SurfaceExprId, index: u64) -> Term fails { Diagnostic } {
+    let .Some(shape) = game.functions[index].shape else {
+        let name = game.functions[index].name.clone()
+        fail b.error(game, e, .Unsupported {
+            what: "`$name` as a value: a function value takes a world, then an entity, and returns nothing"
+        })
+    }
+    let _ = b.refers.insert(index)
+    Term { ty: .Func(shape), expr: .Some(name_of(game.functions[index].qc)) }
+}
+
+/// `.Some(f)`
+pub fn Builder.some(mut b: Builder, game: Game, e: SurfaceExprId, args: [SurfaceArg]) -> Term fails { Diagnostic } {
+    if args.len() != 1 { fail b.error(game, e, .Arity { name: ".Some", want: 1, got: args.len() }) }
+    let hint: Option<Ty> = if b.hint is .Some(.Func(shape)) { .Some(.Func(shape)) } else { .None }
+    let v = b.hinted(game, args[0].value, hint, .Value)?
+    if hint is .Some(want) {
+        b.expect(game, args[0].value, v, want)?
+    } else if !(v.ty is .Func(_)) {
+        fail b.error(game, e, .Unsupported { what: "an `Option` of anything but a function" })
+    }
+    v
+}
+
+/// A call of a function value: the entity goes in `self`, and for a `touch` the other in `other`.
+pub fn Builder.indirect(mut b: Builder, game: Game, e: SurfaceExprId, found: Binding, shape: u64, args: [SurfaceArg])
+    -> Term fails { Diagnostic }
+{
+    let params = unnamed([.World])
+    for ty in game.types.shapes[shape].params {
+        params.push(Parameter { name: "", ty })
+    }
+    let operands = b.arguments(game, e, found.name, args, params)?
+    // Checked here, after the arguments, as a call in one of them would come before this one.
+    b.still_held(game, e, found)?
+    let passed = b.handed(mut operands, game.types.shapes[shape].takes_other())
+    b.unknown = true
+    b.ran += 1
+    Term { ty: .Unit, expr: .Some(quakec.Expr { id: 0, kind: .Call(found.term().read(), passed) }) }
+}
+
+/// What a pattern asks of a value: an expression that says whether it matches, or nothing if
+/// anything does.
+priv fn Builder.pattern_test(mut b: Builder, game: Game, e: SurfaceExprId, of: Term, pat: SurfacePatId)
+    -> Option<quakec.Expr> fails { Diagnostic }
+{
+    match b.tree(game).pattern(pat) {
+        .Wildcard => .None
+        .Lit { spelling } => {
+            let want = b.pattern_value(game, e, of.ty, spelling)?
+            .Some(binary(.Eq, of.read(), move want))
+        }
+        .Variant { path, fields, .. } => {
+            if of.ty is .Func(_) {
+                if path == ".None" { return .Some(negate(of.read())) }
+                if path == ".Some" && fields.len() == 1 && b.tree(game).pattern(fields[0].pat) is .Wildcard {
+                    // Only a test takes a function for a truth value. Everything else wants the number.
+                    return .Some(not(not(of.read())))
+                }
+            } else if fields.is_empty() {
+                if of.ty is .Enum(i) { return .Some(binary(.Eq, of.read(), b.pattern_variant(game, e, i, path)?)) }
+            }
+            fail b.error(game, e, .Unsupported { what: "the pattern `$path`" })
+        }
+        .Name { path } if path.contains(".") => {
+            let .Enum(i) = of.ty else { fail b.error(game, e, .Unsupported { what: "the pattern `$path`" }) }
+            .Some(binary(.Eq, of.read(), b.pattern_variant(game, e, i, path)?))
+        }
+        .Or { alts } => {
+            let any: Option<quakec.Expr> = .None
+            for alt in alts {
+                let .Some(one) = b.pattern_test(game, e, Term { ty: of.ty, expr: .Some(of.read()) }, alt)? else { return .None }
+                any = if any is .Some(so_far) { .Some(binary(.Or, so_far.clone(), move one)) } else { .Some(move one) }
+            }
+            any
+        }
+        _ => fail b.error(game, e, .Unsupported { what: "this pattern: match numbers, strings and enum variants" })
+    }
+}
+
+/// The constant for a variant that a pattern names, with or without its enum.
+priv fn Builder.pattern_variant(mut b: Builder, game: Game, e: SurfaceExprId, i: u64, path: str) -> quakec.Expr fails { Diagnostic } {
+    b.enumerator(game, e, i, last_part(path))?.read()
+}
+
+/// The value of a literal in a pattern.
+priv fn Builder.pattern_value(mut b: Builder, game: Game, e: SurfaceExprId, ty: Ty, spelling: str) -> quakec.Expr fails { Diagnostic } {
+    let outer = std.mem.replace(mut b.hint, .Some(ty))
+    let v = b.literal(game, e, spelling)?
+    b.hint = outer
+    b.expect(game, e, v, ty)?
+    v.read()
+}
+
+/// The value as something that can be read any number of times, and works nothing out again.
+priv fn Builder.once(mut b: Builder, move v: Term) -> Term {
+    if !has_call(v.read()) { return v }
+    let t = b.temp(v.ty)
+    b.push(assign(t, v.read()))
+    Term { ty: v.ty, expr: .Some(name_of(t)) }
+}
+
+/// `value is pattern`, as a `bool`.
+pub fn Builder.is_pattern(mut b: Builder, game: Game, value: SurfaceExprId, pat: SurfacePatId) -> Term fails { Diagnostic } {
+    b.no_jumps(game, value)?
+    let v = b.once(b.hinted(game, value, .None, .Value)?)
+    let holds = b.pattern_test(game, value, v, pat)?
+    Term { ty: .Bool, expr: .Some(holds ?? number(1.0)) }
+}
+
+/// What `if` tests. `if f is .Some(name)` also binds a name, for its first branch.
+pub fn Builder.test(mut b: Builder, game: Game, cond: SurfaceExprId, then_branch: SurfaceExprId)
+    -> (Term, Option<Binding>) fails { Diagnostic }
+{
+    if b.kind(game, cond) is .Is { value, pat }
+        && b.tree(game).pattern(pat) is .Variant { path: ".Some", fields, .. } && fields.len() == 1
+        && b.tree(game).pattern(fields[0].pat) is .Name { path: name }
+    {
+        b.no_jumps(game, value)?
+        let v = b.hinted(game, value, .None, .Value)?
+        if !(v.ty is .Func(_)) { fail b.error(game, value, .Unsupported { what: "an `Option` of anything but a function" }) }
+        let bound = b.bind(game, name.clone(), v, calls_first(b.tree(game), then_branch, name))
+        return (Term { ty: .Bool, expr: bound.expr.clone() }, .Some(move bound))
+    }
+    (b.condition(game, cond)?, .None)
+}
+
+/// The variable that `if v is .Some(name)` gives its branch. `called_first` says that the branch
+/// calls it before anything else can happen.
+priv fn Builder.bind(mut b: Builder, game: Game, name: str, v: Term, called_first: bool) -> Binding {
+    let held = v.read()
+    // A variable that's already here will do.
+    if held.kind is .Name(n) && b.own.contains(n) {
+        for i in 0..b.scope.len() {
+            if b.scope[i].variable() == .Some(n.clone()) {
+                return Binding { name: name.clone(), ty: v.ty, expr: .Some(held.clone()), held: b.scope[i].held }
+            }
+        }
+    }
+    // A field that's called straight away can be called where it is, as QuakeC does. One that hides a
+    // function of the game's can't, as `keeps_until_last` takes it for that function.
+    if called_first && !game.function_ids.contains(name) && held.kind is .Member(object, _) && object.kind is .Name(_) {
+        return Binding { name: name.clone(), ty: v.ty, expr: .Some(held.clone()) }
+    }
+    // Otherwise it could change before the branch is done with it, so it's copied.
+    let fresh = b.named(name)
+    b.declare(fresh, v.ty)
+    b.push(assign(fresh, move held))
+    Binding { name: name.clone(), ty: v.ty, expr: .Some(name_of(fresh)), held: .Some(b.now()) }
+}
+
+/// Whether the first thing that `branch` does is to call `name`, with arguments that only read, and
+/// it has no other use for it.
+priv fn calls_first(tree: Surface, branch: SurfaceExprId, name: str) -> bool {
+    let first = if tree.kind(branch) is .Block { stmts, tail } {
+        if !stmts.is_empty() { stmts[0] } else { tail ?? branch }
+    } else {
+        branch
+    }
+    let .Call { callee, args, .. } = tree.kind(first) else { return false }
+    let reads_only = (args.all { a => tree.kind(a.value) is .Path { .. } })
+    reads_only && tree.kind(callee) is .Path { name: called } && called == name && uses(tree, branch, name) == 1
+}
+
+/// How many times `e` names `name`.
+pub fn uses(tree: Surface, e: SurfaceExprId, name: str) -> u64 {
+    match tree.kind(e) {
+        .Path { name: found } => if found == name { 1 } else { 0 }
+        .Call { callee, args, .. } => {
+            let n = uses(tree, callee, name)
+            for a in args {
+                n += uses(tree, a.value, name)
+            }
+            n
+        }
+        kind => {
+            let n: u64 = 0
+            for c in children(kind) {
+                n += uses(tree, c, name)
+            }
+            n
+        }
+    }
+}
+
+/// Refuses a function value that's used once the game's own code may have replaced it: QuakeC has
+/// no local that can hold one.
+pub fn Builder.still_held(b: Builder, game: Game, e: SurfaceExprId, found: Binding) fails { Diagnostic } {
+    let .Some(kept) = found.held else { return }
+    if kept != b.now() {
+        fail b.error(game, e, .Unsupported {
+            what: "a function value used after other calls, or inside a loop: QuakeC has no local to keep it in"
+        })
+    }
+}
+
+/// Moves the function values that the function keeps into globals, as QuakeC has no local for them.
+pub fn Builder.hold_functions(mut b: Builder) {
+    let kept: Vec<Local> = []
+    for local in std.mem.take(mut b.locals) {
+        let .Func(shape) = local.ty else {
+            kept.push(Local { name: local.name.clone(), ty: local.ty })
+            continue
+        }
+        // Functions can share a global, as none of them keeps anything in it across a call.
+        let global: str = loop {
+            let name = b.named("${local.name}_held")
+            if (b.registers.lookup(name) ?? shape) == shape { break name }
+        }
+        b.registers.insert(global.clone(), shape)
+        let to = name_of(global)
+        b.out = [renamed(s, local.name, to) for s in b.out]
+    }
+    b.locals = kept
+}
+
+/// One arm of a `match`, written out.
+priv struct Arm {
+    priv when: Option<quakec.Expr>
+    priv body: Vec<quakec.Statement>
+}
+
+/// `match`, as a chain of `if`s. Blood has checked that its arms cover every value, so the last one
+/// needs no test.
+pub fn Builder.match_arms(
+    mut b: Builder,
+    game: Game,
+    e: SurfaceExprId,
+    scrutinee: SurfaceExprId,
+    arms: [SurfaceArm],
+    dest: Dest,
+) -> Term fails { Diagnostic } {
+    b.no_jumps(game, scrutinee)?
+    let v = b.once(b.hinted(game, scrutinee, .None, .Value)?)
+    if !(v.ty is .Float | .Uint | .Bool | .Text | .Enum(_)) {
+        fail b.error(game, scrutinee, .Unsupported { what: "`match` on `${game.types.name_of(v.ty)}`" })
+    }
+    let landing = b.landing(dest)
+    let ty: Ty = .Never
+    let last = scrutinee
+    let written: Vec<Arm> = []
+    for arm in arms {
+        if arm.guard is .Some(_) { fail b.error(game, e, .Unsupported { what: "`match` guards: use `if`" }) }
+        let when = b.pattern_test(game, scrutinee, Term { ty: v.ty, expr: .Some(v.read()) }, arm.pat)?
+        let (value, body) = b.aside(game, arm.body, landing.dest)?
+        ty = b.either(game, last, ty, arm.body, value.ty)?
+        last = arm.body
+        let catches_all = when is .None
+        written.push(Arm { when, body })
+        if catches_all { break }
+    }
+    b.chain(move written)
+    b.landed(landing, ty)
+}
+
+priv fn Builder.chain(mut b: Builder, move arms: Vec<Arm>) {
+    if arms.is_empty() { return }
+    let last = arms.len() - 1
+    let chain: Vec<quakec.Statement> = [s.clone() for s in arms[last].body]
+    for n in 0..last {
+        let i = last - 1 - n
+        let when = arms[i].when.clone() ?? number(1.0)
+        let otherwise: Option<quakec.Statement> = if chain.is_empty() { .None } else { .Some(block_of(move chain)) }
+        chain = [.If(move when, block_of([s.clone() for s in arms[i].body]), move otherwise)]
+    }
+    b.out.append_move(move chain)
+}

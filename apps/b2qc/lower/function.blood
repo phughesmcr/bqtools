@@ -1,0 +1,246 @@
+/// One function at a time: what's known while it's being written, the entities it's given, and what's
+/// written in the end.
+namespace b2qc
+
+/// A name that's in scope.
+pub struct Binding {
+    pub name: str
+    pub ty: Ty
+    /// What QuakeC reads for it: a variable, or a field that it only stands for. There's nothing for
+    /// the world and its engine.
+    pub expr: Option<quakec.Expr> = .None
+    /// For a function value kept in a variable: when it was kept.
+    pub held: Option<Moment> = .None
+}
+
+/// Two are the same if nothing between them can have changed what a global holds.
+@derive(Copy, Eq)
+pub struct Moment {
+    /// How much of the game has run.
+    pub ran: u64
+    /// How many loops are open.
+    pub loops: u64
+}
+
+pub fn Binding.term(b: Binding) -> Term { Term { ty: b.ty, expr: b.expr.clone() } }
+
+/// The variable that it is in QuakeC, if it's one.
+pub fn Binding.variable(b: Binding) -> Option<str> {
+    if b.expr is .Some(quakec.Expr { kind: .Name(name), .. }) { .Some(name.clone()) } else { .None }
+}
+
+/// Writes functions one at a time.
+pub struct Builder {
+    /// What the program has to declare besides the game's own functions, fields and globals, by its
+    /// name in QuakeC: builtins, constants, what the engine shares, and the fields of the world that
+    /// stand for `.None`.
+    pub used: Set<str> = Set.new()
+    /// The globals that hold function values, and each one's shape.
+    pub registers: Map<str, u64> = Map.new()
+    /// The constants that are globals, by their names in Blood.
+    pub constants: Map<str, Constant> = Map.new()
+    /// Names that a new local can't have: the program's, and those in `names`.
+    pub taken: Set<str> = Set.new()
+    // Everything below is about the function being written.
+    pub unit: u64 = 0
+    pub ret: Ty = .Unit
+    /// The names that it has taken so far.
+    pub names: Vec<str> = []
+    /// The number of its last temporary.
+    pub temps: u64 = 0
+    /// What it calls its own entity.
+    pub me: Option<str> = .None
+    /// The first thing that it does, if it's an expression.
+    pub opening: Option<SurfaceExprId> = .None
+    /// The frame that it starts by showing.
+    pub state: Option<quakec.State> = .None
+    /// The statements of the block being written.
+    pub out: Vec<quakec.Statement> = []
+    /// What it declares as `local`.
+    pub locals: Vec<Local> = []
+    /// Its parameters and `local`s, which nothing else can change.
+    pub own: Set<str> = Set.new()
+    /// The game's functions that it calls, by their indices.
+    pub calls: Set<u64> = Set.new()
+    /// The functions that it uses as values, and that it has to come after.
+    pub refers: Set<u64> = Set.new()
+    /// Whether it can run code of the game's that isn't named here.
+    pub unknown: bool = false
+    /// How many calls into the game it has written so far.
+    pub ran: u64 = 0
+    /// The type that what's being written is wanted as, for what can't say its own.
+    pub hint: Option<Ty> = .None
+    pub depth: u64 = 0
+    pub scope: Vec<Binding> = []
+    pub loops: Vec<Loop> = []
+    pub open_consts: Vec<str> = []
+}
+
+pub fn Builder.now(b: Builder) -> Moment { Moment { ran: b.ran, loops: b.loops.len() } }
+
+/// The tree of the file that the function is in.
+pub fn Builder.tree(b: Builder, game: Game) -> view Surface from { game } { game.tree(b.unit) }
+
+/// What the expression `e` of the function's is.
+pub fn Builder.kind(b: Builder, game: Game, e: SurfaceExprId) -> view SurfaceExprKind from { game } { game.tree(b.unit).kind(e) }
+
+/// Writes the game's function number `index`, counting from 0.
+pub fn Builder.function(mut b: Builder, game: Game, index: u64) -> Routine fails { Diagnostic } {
+    let at = game.functions[index].at
+    let ret = game.functions[index].ret
+    b.reset(at.unit, ret)
+    let params: Vec<quakec.Param> = []
+    if game.item(at).kind is .Fn { body, .. } {
+        b.not_too_deep(game, body)?
+        params = b.parameters(game, index, body)
+        b.opening = opening(b.tree(game), body)
+        let dest: Dest = if ret == .Unit { .Drop } else { .Return }
+        let v = b.hinted(game, body, .Some(ret), dest)?
+        if v.ty != .Never { b.expect(game, last_expression(b.tree(game), body), v, ret)? }
+    }
+    b.hold_functions()
+    let spare = b.named("saved")
+    Routine {
+        name: game.functions[index].qc.clone(),
+        ty: .Function(game.types.declared(b.ret), quakec.Params { list: params }),
+        state: std.mem.take(mut b.state),
+        locals: std.mem.take(mut b.locals),
+        body: std.mem.take(mut b.out),
+        calls: std.mem.take(mut b.calls),
+        refers: std.mem.take(mut b.refers),
+        unknown: b.unknown,
+        spare,
+    }
+}
+
+/// Brings a function's parameters into scope, and gives those that it declares in QuakeC. One that can
+/// be a function value has its entity in `self`, and may have a second in `other`.
+priv fn Builder.parameters(mut b: Builder, game: Game, index: u64, body: SurfaceExprId) -> Vec<quakec.Param> {
+    let shape = game.functions[index].shape
+    let takes_other = if shape is .Some(s) { game.types.shapes[s].takes_other() } else { false }
+    let names: Vec<str> = [p.name.clone() for p in game.functions[index].params]
+    let handed: u64 = if shape is .None { 0 } else if takes_other { 2 } else { 1 }
+    let stays = shape is .Some(_) && b.keeps_until_last(game, body, names[1..handed + 1])
+    let declared: Vec<quakec.Param> = []
+    for i in 0..names.len() {
+        let ty = game.functions[index].params[i].ty
+        let binding = Binding { name: names[i].clone(), ty }
+        if ty.has_value() {
+            if i == 0 || i > handed {
+                let qc = b.named(names[i])
+                let _ = b.own.insert(qc.clone())
+                binding.expr = .Some(name_of(qc))
+                declared.push(quakec.Param { ty: game.types.declared(ty), name: qc })
+            } else if uses(b.tree(game), body, names[i]) > 0 {
+                let global: str = if i == 1 { "self" } else { "other" }
+                let _ = b.used.insert(global.clone())
+                let qc = if stays { global.clone() } else { b.named(names[i]) }
+                if stays {
+                    let _ = b.own.insert(qc.clone())
+                } else {
+                    b.declare(qc, ty)
+                    b.push(assign(qc, name_of(global)))
+                }
+                binding.expr = .Some(name_of(qc))
+                if i == 1 { b.me = .Some(qc) }
+            }
+        }
+        b.scope.push(move binding)
+    }
+    declared
+}
+
+/// Whether `self` and `other` stay the same until the last thing that `e` does, so that a function can
+/// use them as they are for the entities it was given, whose names these are.
+priv fn Builder.keeps_until_last(b: Builder, game: Game, e: SurfaceExprId, names: [str]) -> bool {
+    let tree = b.tree(game)
+    match tree.kind(e) {
+        .Block { stmts, tail } => {
+            let last = tail ?? (if stmts.is_empty() { return true } else { stmts[stmts.len() - 1] })
+            (stmts.all { s => s == last || b.keeps_self(game, s, names) }) && b.keeps_until_last(game, last, names)
+        }
+        .Let { name, value, body, .. } =>
+            !(names.any { n => n == name }) && b.keeps_self(game, value, names) && b.keeps_until_last(game, body, names)
+        .If { cond, then_branch, else_branch } =>
+            b.keeps_self(game, cond, names) && b.keeps_until_last(game, then_branch, names)
+                && (if else_branch is .Some(other) { b.keeps_until_last(game, other, names) } else { true })
+        .Call { callee, args, .. } => {
+            let .Path { name } = tree.kind(callee) else { return b.keeps_self(game, e, names) }
+            // A function value may be read from one of the entities, so those have to stay in place.
+            let is_function = game.function_ids.contains(name)
+            for i in 0..args.len() {
+                if !b.keeps_self(game, args[i].value, names) { return false }
+                let is_entity = i > 0 && i <= names.len()
+                if !is_function && is_entity && path_of(tree, args[i].value) != .Some(names[i - 1].clone()) { return false }
+            }
+            true
+        }
+        _ => b.keeps_self(game, e, names)
+    }
+}
+
+/// Whether `self` and `other` are the same all through `e`. Any function of the game's can leave them
+/// different.
+priv fn Builder.keeps_self(b: Builder, game: Game, e: SurfaceExprId, names: [str]) -> bool {
+    let kept = match b.kind(game, e) {
+        .Call { callee, .. } => b.kind(game, callee) is .ImplicitVariant { .. }
+        .DotCall { recv, member, args, .. } =>
+            path_of(b.tree(game), recv) != game.space
+                && (!game.is_on_self(member) || (!args.is_empty() && path_of(b.tree(game), args[0].value) == .Some(names[0].clone())))
+        .Let { name, .. } => !(names.any { n => n == name })
+        .TailLoop { init, .. } => !(init.any { i => names.any { n => n == i.name } })
+        .Assign { place, .. } => !(names.any { n => path_of(b.tree(game), place) == .Some(n.clone()) })
+        _ => true
+    }
+    kept && (children(b.kind(game, e)).all { c => b.keeps_self(game, c, names) })
+}
+
+/// The first thing that a body does.
+priv fn opening(tree: Surface, body: SurfaceExprId) -> Option<SurfaceExprId> {
+    let .Block { stmts, tail } = tree.kind(body) else { return .None }
+    if stmts.is_empty() { tail } else { .Some(stmts[0]) }
+}
+
+/// The expression that gives a body its value, which is where to point when the type is wrong.
+priv fn last_expression(tree: Surface, e: SurfaceExprId) -> SurfaceExprId {
+    match tree.kind(e) {
+        .Block { tail, .. } => if tail is .Some(t) { last_expression(tree, t) } else { e }
+        .Let { body, .. } => last_expression(tree, body)
+        _ => e
+    }
+}
+
+/// Works out a `const`'s value, so that one nothing uses is checked too.
+pub fn Builder.check_const(mut b: Builder, game: Game, name: str, declared: Declared) fails { Diagnostic } {
+    if b.constants.contains(name) { return }
+    let .Const { value, .. } = game.item(declared.at).kind else { return }
+    b.reset(declared.at.unit, .Unit)
+    let _ = b.constant(game, value, name, declared)?
+}
+
+/// Forgets the last function.
+priv fn Builder.reset(mut b: Builder, unit: u64, ret: Ty) {
+    b.unit = unit
+    b.ret = ret
+    for name in std.mem.take(mut b.names) {
+        for n in with_parts(name) {
+            let _ = b.taken.remove(n)
+        }
+    }
+    b.temps = 0
+    b.me = .None
+    b.opening = .None
+    b.state = .None
+    b.out.clear()
+    b.locals.clear()
+    b.own = Set.new()
+    b.calls = Set.new()
+    b.refers = Set.new()
+    b.unknown = false
+    b.ran = 0
+    b.hint = .None
+    b.depth = 0
+    b.scope.clear()
+    b.loops.clear()
+    b.open_consts.clear()
+}

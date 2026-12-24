@@ -1,0 +1,348 @@
+/// Turns expressions into QuakeC, checking types on the way. Each kind that needs more than a few lines
+/// has them in another file.
+namespace b2qc
+
+/// How deep expressions can nest. A long chain of `+`, `else if` or `let` nests too.
+pub const MAX_DEPTH: u64 = 1000
+
+/// Refuses what nests deeper than that before anything goes down it, which takes a stack as deep.
+pub fn Builder.not_too_deep(b: Builder, game: Game, e: SurfaceExprId) fails { Diagnostic } {
+    let waiting: Vec<(SurfaceExprId, u64)> = [(e, 1)]
+    while waiting.try_pop() is .Some((next, depth)) {
+        if depth > MAX_DEPTH { fail b.too_deep(game, next) }
+        for child in children(b.kind(game, next)) {
+            waiting.push((child, depth + 1))
+        }
+    }
+}
+
+priv fn Builder.too_deep(b: Builder, game: Game, e: SurfaceExprId) -> Diagnostic {
+    b.error(game, e, .TooBig { what: "an expression nests more than $MAX_DEPTH deep" })
+}
+
+/// `lower`, for an expression that's wanted as `hint`.
+pub fn Builder.hinted(mut b: Builder, game: Game, e: SurfaceExprId, hint: Option<Ty>, dest: Dest) -> Term fails { Diagnostic } {
+    let outer = std.mem.replace(mut b.hint, hint)
+    let v = b.lower(game, e, dest)?
+    b.hint = outer
+    v
+}
+
+/// Writes what one expression does, and puts its value where `dest` says.
+pub fn Builder.lower(mut b: Builder, game: Game, e: SurfaceExprId, dest: Dest) -> Term fails { Diagnostic } {
+    if b.depth == MAX_DEPTH { fail b.too_deep(game, e) }
+    b.depth += 1
+    let v = match b.kind(game, e) {
+        // These pass `dest` on to their branches.
+        .Block { stmts, tail } => b.block(game, stmts, 0, tail, dest)?
+        .Let { name, ty, value, body } => b.let_in(game, name.clone(), ty, value, body, dest)?
+        .LetPat { pat, ty, value, otherwise, body } => {
+            if !(b.tree(game).pattern(pat) is .Wildcard) || otherwise is .Some(_) {
+                fail b.error(game, e, .Unsupported { what: "patterns: `let` takes a name or `_`" })
+            }
+            b.discard(game, ty, value, body, dest)?
+        }
+        .If { cond, then_branch, else_branch } => b.conditional(game, cond, then_branch, else_branch, dest)?
+        .TailLoop { init, body } => b.tail_loop(game, init, body, dest)?
+        .Match { scrutinee, arms } => b.match_arms(game, e, scrutinee, arms, dest)?
+        .Return { value } => b.returns(game, e, value)?
+        .Break { value } => b.leave(game, e, value)?
+        .Recur { args } => b.next_turn(game, e, args)?
+        _ => {
+            let v = b.node(game, e)?
+            b.deliver(game, e, move v, dest)?
+        }
+    }
+    b.depth -= 1
+    v
+}
+
+/// An expression whose value is wanted as it is.
+pub fn Builder.value(mut b: Builder, game: Game, e: SurfaceExprId) -> Term fails { Diagnostic } { b.lower(game, e, .Value)? }
+
+/// The value of an argument or receiver. What Blood passes by view, written as a variable or a global,
+/// or as braces around nothing but one, is read after the others have run. A block that does something
+/// first gives a copy.
+pub fn Builder.view(mut b: Builder, game: Game, e: SurfaceExprId) -> Operand fails { Diagnostic } {
+    match b.kind(game, e) {
+        .Path { name } =>
+            if b.find(name) is .Some(found) && found.ty.is_viewed() {
+                return Operand { term: found.term(), is_view: true }
+            }
+        .Field { .. } => {
+            let term = b.value(game, e)?
+            let is_view = term.ty.is_viewed() && term.read().kind is .Name(_)
+            return Operand { term, is_view }
+        }
+        .Block { stmts, tail } => if stmts.is_empty() && tail is .Some(t) { return b.view(game, t)? }
+        _ => {}
+    }
+    Operand { term: b.value(game, e)? }
+}
+
+/// A block's statements from number `from` on, then its value.
+priv fn Builder.block(mut b: Builder, game: Game, stmts: [SurfaceExprId], from: u64, tail: Option<SurfaceExprId>, dest: Dest)
+    -> Term fails { Diagnostic }
+{
+    // Where the block stops running. What follows is checked, then left out.
+    let end: Option<u64> = .None
+    for i in from..stmts.len() {
+        let v = b.lower(game, stmts[i], .Drop)?
+        if v.ty == .Never && end is .None { end = .Some(b.out.len()) }
+        if (i + 1 < stmts.len() || tail is .Some(_)) && jumps(b.tree(game), stmts[i]) {
+            let is_exit = is_exit(b.tree(game), stmts[i])
+            let outer = std.mem.take(mut b.out)
+            // The rest goes inside an `if` or `else`.
+            if b.depth == MAX_DEPTH { fail b.too_deep(game, stmts[i]) }
+            b.depth += 1
+            let rest = b.block(game, stmts, i + 1, tail, dest)?
+            b.depth -= 1
+            if is_exit { b.attach_else(outer) } else { b.guard(outer) }
+            return b.ended(rest, end)
+        }
+    }
+    let v = if tail is .Some(t) {
+        b.lower(game, t, dest)?
+    } else {
+        let at: Option<SurfaceExprId> = if stmts.is_empty() { .None } else { .Some(stmts[stmts.len() - 1]) }
+        b.nothing(game, at, dest)?
+    }
+    b.ended(v, end)
+}
+
+/// The `()` that a block without a tail, or an `if` without an `else`, has.
+pub fn Builder.nothing(mut b: Builder, game: Game, at: Option<SurfaceExprId>, dest: Dest) -> Term fails { Diagnostic } {
+    let .Some(e) = at else { return Term { ty: .Unit } }
+    b.deliver(game, e, Term { ty: .Unit }, dest)?
+}
+
+priv fn Builder.ended(mut b: Builder, move v: Term, end: Option<u64>) -> Term {
+    let .Some(at) = end else { return v }
+    b.out.truncate(at)
+    Term { ty: .Never }
+}
+
+priv fn Builder.let_in(
+    mut b: Builder,
+    game: Game,
+    name: str,
+    ty: Option<SurfaceTyId>,
+    value: SurfaceExprId,
+    body: SurfaceExprId,
+    dest: Dest,
+) -> Term fails { Diagnostic } {
+    // The value may use an outer variable of the same name, so the new one gets its own.
+    let qc = b.named(name)
+    let v = b.initial(game, ty, value, .Store(qc.clone()))?
+    b.declare(qc, v.ty)
+    let mark = b.scope.len()
+    let held: Option<Moment> = if v.ty is .Func(_) { .Some(b.now()) } else { .None }
+    b.scope.push(Binding { name: name.clone(), ty: v.ty, expr: .Some(name_of(qc)), held })
+    let result = b.after(game, value, body, dest)?
+    b.scope.truncate(mark)
+    result
+}
+
+/// `let _ = ..`
+priv fn Builder.discard(mut b: Builder, game: Game, ty: Option<SurfaceTyId>, value: SurfaceExprId, body: SurfaceExprId, dest: Dest)
+    -> Term fails { Diagnostic }
+{
+    let want: Option<Ty> = if ty is .Some(id) { .Some(b.written(game, value, id)?) } else { .None }
+    let v = b.hinted(game, value, want, .Drop)?
+    if want is .Some(t) { b.expect(game, value, v, t)? }
+    b.after(game, value, body, dest)?
+}
+
+/// What follows a `let`, which a `break` or `continue` in its value passes over.
+priv fn Builder.after(mut b: Builder, game: Game, value: SurfaceExprId, body: SurfaceExprId, dest: Dest) -> Term fails { Diagnostic } {
+    if !jumps(b.tree(game), value) { return b.lower(game, body, dest)? }
+    let outer = std.mem.take(mut b.out)
+    let v = b.lower(game, body, dest)?
+    b.guard(outer)
+    v
+}
+
+/// The value of a new variable: from a `let`, or the first turn of a `loop`.
+pub fn Builder.initial(mut b: Builder, game: Game, ty: Option<SurfaceTyId>, value: SurfaceExprId, dest: Dest) -> Term fails { Diagnostic } {
+    let want: Option<Ty> = if ty is .Some(id) { .Some(b.written(game, value, id)?) } else { .None }
+    let v = b.hinted(game, value, want, dest)?
+    if want is .Some(t) {
+        b.expect(game, value, v, t)?
+    } else if is_untyped(b.tree(game), value) {
+        fail b.error(game, value, .Untyped)
+    }
+    if !v.ty.has_value() { fail b.error(game, value, .Unsupported { what: "a variable without a value" }) }
+    v
+}
+
+/// The type that's written for a value.
+priv fn Builder.written(b: Builder, game: Game, value: SurfaceExprId, ty: SurfaceTyId) -> Ty fails { Diagnostic } {
+    try { resolve_type(game.types, b.tree(game), ty)? } catch {
+        problem => fail b.error(game, value, problem)
+    }
+}
+
+priv fn Builder.returns(mut b: Builder, game: Game, e: SurfaceExprId, value: Option<SurfaceExprId>) -> Term fails { Diagnostic } {
+    let ret = b.ret
+    let v = if value is .Some(x) { b.hinted(game, x, .Some(ret), .Return)? } else { b.deliver(game, e, Term { ty: .Unit }, .Return)? }
+    b.expect(game, value ?? e, v, b.ret)?
+    Term { ty: .Never }
+}
+
+/// An expression that does the same wherever it's put.
+priv fn Builder.node(mut b: Builder, game: Game, e: SurfaceExprId) -> Term fails { Diagnostic } {
+    match b.kind(game, e) {
+        .Lit { spelling } => b.literal(game, e, spelling)?
+        .Format { parts, .. } => b.interpolate(game, e, parts)?
+        .Path { name } => b.read(game, e, name.clone())?
+        .Unary { op, operand } => b.unary(game, e, op, operand)?
+        .Binary { op, lhs, rhs } => b.operation(game, e, op, lhs, rhs)?
+        .Assign { place, value } => b.assignment(game, place, value)?
+        .ImplicitVariant { name } => b.variant(game, e, name)?
+        .Is { value, pat } => b.is_pattern(game, value, pat)?
+        .While { cond, body } => b.while_loop(game, cond, body)?
+        .Call { callee, args, .. } => b.call(game, e, callee, args)?
+        .DotCall { recv, member, args, .. } => b.dot_call(game, e, recv, member.clone(), args)?
+        .Field { base, name } => b.member(game, e, base, name.clone())?
+        .Construct { head, fields, update } => {
+            if !is_qc(b.tree(game), head, "Vec3") || update is .Some(_) {
+                fail b.error(game, e, .Unsupported { what: "this: the one struct a game can write is `qc.Vec3 { x, y, z }`" })
+            }
+            b.vector(game, e, fields)?
+        }
+        other => fail b.error(game, e, .Unsupported { what: construct_name(other) })
+    }
+}
+
+/// What to call a construct that the transpiler doesn't have.
+priv fn construct_name(kind: SurfaceExprKind) -> str {
+    match kind {
+        .For { .. } => "`for`: a game's numbers are `f32`, so use `while` or `loop`"
+        .Try { .. } | .Fail { .. } | .Propagate { .. } | .Default { .. } => "failures: a QuakeC function can't fail"
+        .List { .. } | .Repeat { .. } | .Comprehension { .. } | .Index { .. } => "lists and arrays"
+        .Tuple { .. } => "tuples"
+        .Closure { .. } => "closures, apart from the one that `find` takes"
+        _ => "this expression"
+    }
+}
+
+/// Reads a variable or a `const`.
+priv fn Builder.read(mut b: Builder, game: Game, e: SurfaceExprId, name: str) -> Term fails { Diagnostic } {
+    if b.find(name) is .Some(found) {
+        b.still_held(game, e, found)?
+        return found.term()
+    }
+    if game.consts.lookup(name) is .Some(found) { return b.constant(game, e, name, found)? }
+    if game.function_ids.lookup(name) is .Some(index) { return b.function_value(game, e, index)? }
+    fail b.error(game, e, .Unknown { what: "name", name: name.clone() })
+}
+
+/// Reads a `const`: by its name if it's a global, and otherwise by working it out again here. Another
+/// `const` has the value itself, so that a sum of them comes to a number.
+pub fn Builder.constant(mut b: Builder, game: Game, e: SurfaceExprId, name: str, declared: Declared) -> Term fails { Diagnostic } {
+    if b.constants.get_view(name) is .Some(Constant { ty, value, .. }) {
+        if !b.open_consts.is_empty() { return Term { ty, expr: .Some(literal(value.clone())) } }
+        let _ = b.used.insert(declared.qc.clone())
+        return Term { ty, expr: .Some(name_of(declared.qc)) }
+    }
+    if b.open_consts.contains(name) { fail b.error(game, e, .Cycle { name: name.clone() }) }
+    let .Const { ty, value } = game.item(declared.at).kind else {
+        fail b.error(game, e, .Unknown { what: "name", name: name.clone() })
+    }
+    // It sees the file it's declared in, and none of the locals here.
+    let unit = std.mem.replace(mut b.unit, declared.at.unit)
+    let scope = std.mem.take(mut b.scope)
+    b.open_consts.push(name.clone())
+    b.not_too_deep(game, value)?
+    let before = b.out.len()
+    let v = b.initial(game, .Some(ty), value, .Value)?
+    let _ = b.open_consts.try_pop()
+    b.scope = scope
+    b.unit = unit
+    let expr: Option<quakec.Expr> = if v.expr is .Some(worked) { .Some(folded(worked)) } else { .None }
+    // QuakeC can declare it if it's a literal, and takes no statements.
+    if b.out.len() == before && expr is .Some(quakec.Expr { kind: .Literal(value), .. }) {
+        b.constants.insert(name.clone(), Constant { name: declared.qc.clone(), ty: v.ty, value: value.clone() })
+    }
+    Term { ty: v.ty, expr }
+}
+
+/// `e` with its sums on numbers and vectors, and its tests of numbers, done. One that comes to a
+/// number that QuakeC can't write stays.
+priv fn folded(e: quakec.Expr) -> quakec.Expr {
+    if e.kind is .Not(operand) {
+        let of = folded(operand)
+        return if of.kind is .Literal(.Number(n)) { number(truth(n == 0.0)) } else { not(of) }
+    }
+    let .Binary(op, left, right) = e.kind else { return e.clone() }
+    let x = folded(left)
+    let y = folded(right)
+    if x.kind is .Literal(.Number(m)) && y.kind is .Literal(.Number(n)) && arithmetic(op, m, n) is .Some(z) { return number(z) }
+    if x.kind is .Literal(.Vector(m)) {
+        let n = match (op, y.kind) {
+            (.Add, .Literal(.Vector(n))) => n
+            (.Sub, .Literal(.Vector(n))) => n
+            (.Mul, .Literal(.Number(by))) => [by, by, by]
+            _ => return binary(op, x, y)
+        }
+        if arithmetic(op, m[0], n[0]) is .Some(i) && arithmetic(op, m[1], n[1]) is .Some(j) && arithmetic(op, m[2], n[2]) is .Some(k) {
+            return literal(.Vector([i, j, k]))
+        }
+    }
+    binary(op, x, y)
+}
+
+priv fn truth(is_so: bool) -> f32 { if is_so { 1.0 } else { 0.0 } }
+
+/// `m op n`, if it comes to a number that QuakeC can write. That leaves out -0, whose place id's compiler
+/// shares with 0.
+priv fn arithmetic(op: quakec.Op, m: f32, n: f32) -> Option<f32> {
+    let z = match op {
+        .Add => m + n
+        .Sub => m - n
+        .Mul => m * n
+        .Div => m / n
+        .Eq => truth(m == n)
+        .Ne => truth(m != n)
+        .Le => truth(m <= n)
+        .Ge => truth(m >= n)
+        .Lt => truth(m < n)
+        .Gt => truth(m > n)
+        .And => truth(m != 0.0 && n != 0.0)
+        .Or => truth(m != 0.0 || n != 0.0)
+        .BitAnd => (m.to_u32() & n.to_u32()).to_f32()
+        .BitOr => (m.to_u32() | n.to_u32()).to_f32()
+    }
+    if z.is_finite() && z.to_bits() != std.f32.SIGN { .Some(z) } else { .None }
+}
+
+/// A `bool`: an operand of `&&`, `||` or `!`, or what an `if` or `while` tests.
+pub fn Builder.condition(mut b: Builder, game: Game, e: SurfaceExprId) -> Term fails { Diagnostic } {
+    b.no_jumps(game, e)?
+    let v = b.hinted(game, e, .None, .Value)?
+    b.expect(game, e, v, .Bool)?
+    v
+}
+
+/// Fails unless `v` has the wanted type.
+pub fn Builder.expect(b: Builder, game: Game, e: SurfaceExprId, v: Term, want: Ty) fails { Diagnostic } {
+    if !(v.ty == want || v.ty == .Never) { fail b.mismatch(game, e, want, v.ty) }
+}
+
+pub fn Builder.mismatch(b: Builder, game: Game, e: SurfaceExprId, want: Ty, got: Ty) -> Diagnostic {
+    b.error(game, e, .Mismatch { want: game.types.name_of(want), got: game.types.name_of(got) })
+}
+
+/// A problem at `e`.
+pub fn Builder.error(b: Builder, game: Game, e: SurfaceExprId, move problem: Problem) -> Diagnostic {
+    game.at(b.unit, b.tree(game).exprs[e.index()].span.lo, move problem)
+}
+
+/// The innermost variable of that name.
+pub fn Builder.find(b: Builder, name: str) -> Option<Binding> {
+    for i in 0..b.scope.len() {
+        let at = b.scope.len() - 1 - i
+        if b.scope[at].name == name { return .Some(b.scope[at].clone()) }
+    }
+    .None
+}
