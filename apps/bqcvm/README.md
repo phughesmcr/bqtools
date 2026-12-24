@@ -17,12 +17,12 @@ blood build && blood test
 [`examples/hello`](../../examples/hello/) is a small QuakeC program with its compiled `progs.dat`:
 
 ```text
-$ ./bqcvm run ../examples/hello/progs.dat main
+$ ./bqcvm run ../../examples/hello/progs.dat main
 6 * 7 = 42
 10! = 3628800
 vlen('  6.0   8.0   0.0') = 10
 returned 0.0 or '  0.0   0.0   0.0'
-$ ./bqcvm dis ../examples/hello/progs.dat fact
+$ ./bqcvm dis ../../examples/hello/progs.dat fact
 fact: ./hello.qc, 1 parameters, 1 local words
       1  LE         n, $40=1.0, $55
       2  IFNOT      $55, -> 4
@@ -102,6 +102,6 @@ In a real level the interpreter is a small part of the work, and most of the tim
 
 ## How it's checked
 
-`blood test` needs nothing else, except that the first run fetches `verify`, Blood's own package for property tests. The tests write their own programs and levels, so they are also the shortest examples of how each part is used. (`blood lint` reads `verify` too, and has advice about it. The one piece about this repository is answered where it points.)
+`blood test` needs nothing else, except that the first run fetches `verify`, Blood's own package for property tests. The tests write their own programs and levels, so they are also the shortest examples of how each part is used. (`blood lint` reads `verify` too, and all its advice is about that.)
 
 [`rivals fuzz`](../rivals/README.md) runs random programs here and on gmqcc's VM, from two compilers, and looks for differences.

@@ -5,7 +5,7 @@ The `progs.dat` format, which holds a compiled QuakeC program. The other package
 ```text
 let program = progs.Program.from_bytes(bytes)?      // every number in it is checked
 let names = progs.Names.new(program)
-program.show_statement(names, 1)                    // "      1  MUL_F      $$30=6.0, $$31=7.0, parm0"
+program.show_statement(names, 1)                    // "      1  MUL_F      $30=6.0, $31=7.0, parm0"
 
 let file = progs.Writer.new()
 file.push_statement(..)
