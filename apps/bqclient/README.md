@@ -1,6 +1,6 @@
 # bqclient
 
-Plays Quake's levels in the terminal, as a map from above. The game itself is a library, [qcserver](../../pkg/qcserver/README.md), and [engine](../../pkg/engine) finds the files. This is the screen and the keyboard.
+Plays Quake's levels in the terminal, as a map from above. The game itself is a library, [qcserver](../../pkg/qcserver/README.md), and [engine](../../pkg/engine/README.md) finds the files. This is the screen and the keyboard.
 
 ```text
 
@@ -25,7 +25,7 @@ Plays Quake's levels in the terminal, as a map from above. The game itself is a 
        ▐.   .   .   . ▛▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▜
         ▀▀▀▀▀▀▀▀▀▀▀▀▀▀                              ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
  Health ████████ 100  25 shells  Shotgun
- 1 2               Monsters 3/21  Secrets 1/4  rooms 1:15
+ 1 2               Monsters 3/21  Secrets 1/4  1:15  The Rooms
 ```
 
 That is a made-up level from the tests, as a terminal without colours shows it. The player is about to walk into a pool with a rocket ahead, between an ogre (`O`) and a grunt (`G`). With colours the map has light too: torches, rockets and shots brighten the walls around them.
@@ -74,5 +74,4 @@ The size of the terminal and what it can draw decide how fine the map is. 80 x 2
 - The player always looks straight ahead. Id's game aims up and down by itself, but a mod may not.
 - It can't save a game, and it plays alone.
 - It doesn't know what a mod's own models are, unless their names have a word like `ogre` in them. The rest are plain marks.
-- It guesses who is dead: a monster that has stopped moving through its frames after a while counts as a corpse.
 - It has no console. If a game asks for a command there, a line on the map says that it was ignored, unless the command changes the level.
