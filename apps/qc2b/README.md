@@ -181,7 +181,7 @@ A program that has no entities, such as [hello](../../examples/hello/hello.blood
 blood test qc2b
 ```
 
-The tests compare small programs with the whole of what they become.
+The tests compare small programs with the whole of what they become. [Two more](engine_tests.blood) check that `qc2b` and [b2qc](../b2qc/README.md) agree on what the engine has.
 
 Id's QuakeC isn't in this repository, but all of versions 1.01 and 1.06 has been translated. That takes about a tenth of a second. `blood check` accepts both games, and `blood lint` has nothing to say about them. The tests of [the slice](../../examples/slice/README.md), which was translated by hand, pass on both, once they use the translation's names and show its monsters the player, as `qc` doesn't. Every monster, item, door and trigger was also spawned, used, touched and shot beside a player.
 
