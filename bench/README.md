@@ -69,7 +69,7 @@ It reads the `progs.src` in the current folder, so `bqbench` gives each compiler
 - It also times a program that does nothing, and subtracts that. What's left is the work, without the start.
 - bqcvm runs in a process of its own like the others, but it's `bqbench` again, with bqcvm's code in it. The `bqcvm` program may be a little faster or slower.
 - The Rust crate is timed twice: as an interpreter, which is what it does by default, and with its JIT, which compiles the program to machine code first. The JIT's times include that, which is 1 to 6 ms here. `rust-qcvm` lets it look each builtin up only once, and leaves its cache for entities off, as that makes these programs slower.
-- gmqcc and fteqcc run with `-std=qcc`, for the language that a game for `qcc` is written in, and otherwise as they are. gmqcc then leaves most of its optimizations off. fteqcc has the ones on that it calls safe for debuggers. `-O0` would turn those off, but it's several times slower then, as temporary values no longer share space.
+- All three run with `--std=qcc`, or `-std=qcc`, for the language that a game for `qcc` is written in, and otherwise as they are. gmqcc then leaves most of its optimizations off. fteqcc has the ones on that it calls safe for debuggers. `-O0` would turn those off, but it's several times slower then, as temporary values no longer share space.
 
 Before it times a program, it checks that every VM gives the same answer.
 
@@ -77,13 +77,13 @@ Before it times a program, it checks that every VM gives the same answer.
 
 They have arithmetic, vectors, entities, text, fields that hold functions, `if`, `while`, `do`, calls and recursion. They stay away from what is known to differ:
 
-- **Calls inside expressions.** Id's compiler, and so bqcc, lets one call overwrite another's result. gmqcc doesn't.
+- **Calls inside expressions.** Id's compiler lets one call overwrite another's result, and the rest don't.
 - **Builtins that round.** gmqcc's VM works out `vlen` and `normalize` with less precision than bqcvm.
 - **`remove`.** After it, gmqcc's VM gives the same entity to every `spawn`.
 - **Division by most constants.** gmqcc multiplies by the inverse instead, so only powers of two come out the same.
 - **`v * '1 1 1'`**, which gmqcc takes to be `v`, a vector.
 - **Division by zero.** Quake's VM gives infinity, and gmqcc's gives zero.
-- **`if` with a vector.** Id's compiler, and so bqcc, only looks at its `x`. gmqcc looks at all three parts.
+- **`if` with a vector.** Id's compiler only looks at its `x`, and so does fteqcc with `-std=qcc`. gmqcc and bqcc look at all three parts.
 - **Negative zero.** Quake's jumps count it as true, and gmqcc's VM counts it as false.
 
 So a run without differences says nothing about these.

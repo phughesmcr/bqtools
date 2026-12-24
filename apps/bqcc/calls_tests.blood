@@ -1,0 +1,218 @@
+/// Calls inside other expressions. Every function returns its value in the same place, and finds its
+/// arguments in the same places, so a compiler that isn't careful loses the first of two calls.
+namespace bqcc
+
+priv const CALLED: str = """
+    entity self;
+    .float health;
+    .float(float a, float b) act;
+    entity() make = #14;
+    float count;
+    float() next = { count = count + 1; return count; };
+    float(float a, float b) sub = { return a - b; };
+    vector(float a) up = { return '1 2 3' * a; };
+    entity() turn = { self = make(); self.act = sub; self.health = 100; return self; };
+    """
+
+/// What an expression of numbers comes to, with these functions there.
+priv fn value_of(expression: str, dialect: quakec.Dialect = quakec.FTEQCC) -> f32 fails { quakec.Diagnostic, Refused, TooBig, progs.Error, qcvm.Fault } {
+    run("$CALLED float() main = { return $expression; };", dialect)?
+}
+
+test "a call's value is still there after the next call" {
+    let cases: Vec<(str, f32)> = [
+        ("next() - next()", -1.0),
+        ("next() * 100 + next() * 10 + next()", 123.0),
+        ("(up(1) + up(2)) * '0 0 1'", 9.0),
+        ("up(1) * up(2)", 28.0),
+        ("(count = next()) * 10 + next()", 12.0),
+        ("(next() == 1) + (next() == 2)", 2.0),
+    ]
+    for (expression, want) in cases {
+        assert value_of(expression)? == want
+    }
+}
+
+test "an argument is still there after a call in another one" {
+    let cases: Vec<(str, f32)> = [
+        ("sub(next(), next())", -1.0),
+        ("sub(sub(9, 1), sub(4, 2))", 6.0),
+        ("sub(7, sub(5, sub(3, 1)))", 4.0),
+        ("sub(sub(sub(20, 1), 2), next())", 16.0),
+    ]
+    for (expression, want) in cases {
+        assert value_of(expression)? == want
+    }
+}
+
+test "a field's entity can come from a call, and so can its function" {
+    let cases: Vec<(str, f32)> = [
+        ("turn().health - (turn().health = next())", 99.0),
+        ("turn().act(next(), next())", -1.0),
+        ("turn().act(turn().health, next())", 99.0),
+    ]
+    for (expression, want) in cases {
+        assert value_of(expression)? == want
+    }
+}
+
+test "in qcc's dialect, two calls give the second one's value twice" {
+    assert value_of("next() - next()", quakec.QCC)? == 0.0
+    assert value_of("sub(sub(9, 1), sub(4, 2))", quakec.QCC)? == 2.0
+}
+
+test "a function keeps its values when it's entered again" {
+    let source = """
+        float(float n) fibonacci = {
+            if (n < 2) return n;
+            return fibonacci(n - 1) + fibonacci(n - 2);
+        };
+        float() main = { return fibonacci(10); };
+        """
+    assert run(source)? == 55.0
+    assert run(source, quakec.QCC)? != 55.0
+}
+
+test "a call that changes `self` changes whose field is set, though not in qcc's dialect" {
+    let source = """
+        $CALLED
+        entity() turned = { turn(); return self; };
+        float() change = { turn(); return 5; };
+        float() main = {
+            local entity first;
+            turn();
+            first = self;
+            self.health = change();
+            return first.health * 10 + self.health;
+        };
+        """
+    assert run(source)? == 1005.0
+    assert run(source, quakec.QCC)? == 150.0
+}
+
+test "a local with a value gets it each time that it's declared" {
+    let source = """
+        float(float n) sum = {
+            local float total = 10;
+            total = total + n;
+            if (n > 0) return total + sum(n - 1);
+            return total;
+        };
+        float() main = { return sum(2); };
+        """
+    assert run(source)? == 33.0
+}
+
+test "a result is copied only when there's another call before it's used" {
+    let p = program("""
+        $CALLED
+        float() once = { return next() + 1 + count; };
+        float() twice = { return next() + next(); };
+        """)?
+    assert ops_of(p, "once") == [.Call, .AddF, .AddF, .Return, .Done]
+    assert ops_of(p, "twice") == [.Call, .Store, .Call, .AddF, .Return, .Done]
+}
+
+/// What the statements of the function `name` do.
+priv fn ops_of(p: progs.Program, name: str) -> Vec<progs.Op> {
+    let .Code(first) = p.functions()[(p.find_function(name) ?? 0).to_u64()].body else { return [] }
+    let ops: Vec<progs.Op> = []
+    for statement in p.statements()[first..] {
+        ops.push(statement.op)
+        if statement.op == .Done { break }
+    }
+    ops
+}
+
+/// An expression made of calls. What each gives depends on those before it.
+priv enum Tree {
+    Number(f32)
+    Next
+    /// The function that all of it is in, for one level less.
+    Again
+    Sub(Tree, Tree)
+    Add(Tree, Tree)
+    Or(Tree, Tree)
+    /// The product of two vectors that calls return.
+    Dot(Tree, Tree)
+    /// Sets the field of an entity that a call returns.
+    Store(Tree)
+}
+
+/// Prints a tree as QuakeC.
+impl std.Show for Tree {
+    fn show(e: Tree, mut out: str) {
+        match e {
+            .Number(x) => out.push("$x")
+            .Next => out.push("next()")
+            .Again => out.push("again(level - 1)")
+            .Sub(a, b) => out.push("sub($a, $b)")
+            .Add(a, b) => out.push("($a + $b)")
+            .Or(a, b) => out.push("($a || $b)")
+            .Dot(a, b) => out.push("(up($a) * up($b))")
+            .Store(a) => out.push("(turn().health = $a)")
+        }
+    }
+}
+
+/// Makes up a tree of at most `depth` levels, with the simplest kinds as the lowest picks.
+priv fn draw_tree(mut t: std.Tape, depth: u64) -> Tree {
+    match t.pick(if depth == 0 { 3 } else { 8 }) {
+        0 => .Number(t.int_span(-20, 20).to_f32() / 4.0)
+        1 => .Next
+        2 => .Again
+        3 => .Store(draw_tree(mut t, depth - 1))
+        kind => {
+            let left = draw_tree(mut t, depth - 1)
+            let right = draw_tree(mut t, depth - 1)
+            match kind {
+                4 => .Sub(left, right)
+                5 => .Add(left, right)
+                6 => .Or(left, right)
+                _ => .Dot(left, right)
+            }
+        }
+    }
+}
+
+/// Works out `e`, a part of `whole`, from left to right. `count` is what `next` returned last.
+priv fn Tree.value(e: Tree, whole: Tree, level: u64, mut count: f32) -> f32 {
+    match e {
+        .Number(x) => x
+        .Next => {
+            count += 1.0
+            count
+        }
+        .Again => if level == 0 { 1.0 } else { whole.value(whole, level - 1, mut count) }
+        .Store(a) => a.value(whole, level, mut count)
+        .Sub(a, b) => a.value(whole, level, mut count) - b.value(whole, level, mut count)
+        .Add(a, b) => a.value(whole, level, mut count) + b.value(whole, level, mut count)
+        .Or(a, b) => {
+            let x = a.value(whole, level, mut count)
+            let y = b.value(whole, level, mut count)
+            if x != 0.0 || y != 0.0 { 1.0 } else { 0.0 }
+        }
+        .Dot(a, b) => {
+            let x = a.value(whole, level, mut count)
+            let y = b.value(whole, level, mut count)
+            // As the VM does it, a part at a time.
+            x * (y * 1.0) + x * 2.0 * (y * 2.0) + x * 3.0 * (y * 3.0)
+        }
+    }
+}
+
+test "random expressions of calls get the same number compiled" {
+    verify.property(seed: 11, trials: 300) { mut t =>
+        let tree = draw_tree(mut t, 3)
+        let count: f32 = 0.0
+        let want = tree.value(tree, 2, mut count)
+        let source = """
+            $CALLED
+            float(float level) again = { if (level < 0) return 1; return $tree; };
+            float() main = { return again(2); };
+            """
+        t.show("QuakeC", source)
+        let got: Option<f32> = try run(source)
+        got is .Some(x) && (x == want || x != x && want != want)
+    }
+}

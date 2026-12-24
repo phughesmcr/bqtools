@@ -1,6 +1,6 @@
 # bqcc
 
-A QuakeC compiler. It takes id's language and writes `progs.dat` the way id's compiler, `qcc`, does. It also takes a game written in Blood, which [b2qc](../b2qc/README.md) writes as QuakeC first.
+A QuakeC compiler. It compiles as [`fteqcc`](https://www.fteqcc.org) does, which the 2021 re-release and many mods are written for, or byte for byte as id's own compiler, `qcc`. It also takes a game written in Blood, which [b2qc](../b2qc/README.md) writes as QuakeC first.
 
 ```bash
 blood build bqcc.main
@@ -13,11 +13,42 @@ blood build bqcc.main
 | `bqcc a.qc b.qc` | Compiles these files, in order, to `progs.dat` |
 | `bqcc a.blood b.blood` | Compiles the game that these files make up, to `progs.dat` |
 
-`-o FILE` puts the program somewhere else.
+| Option | |
+|---|---|
+| `-o FILE` | Puts the program somewhere else |
+| `--std=qcc` | Compiles as `qcc` does. Without it, it's `--std=fteqcc` |
+| `-F FLAG`, `-F no-FLAG` | Turns one of `fteqcc`'s flags on or off |
+
+## Two kinds of QuakeC
+
+| | `--std=fteqcc` | `--std=qcc` |
+|---|---|---|
+| `f() - g()` | Is what it says | Is always zero: the second call overwrites the first one's result |
+| `f(1, g(2))` | Is what it says | Passes 2 twice, for the same reason |
+| A function that calls itself | Keeps its parameters, locals and temporaries | Keeps its parameters and locals if it has a `local` statement |
+| `self.enemy = f()` | Sets the field of what `self` is after the call | Of what it was before |
+| `local float x = 1;` | Sets `x` each time | Makes a constant |
+| `&&` and `\|\|` | Take numbers, vectors, strings, entities and functions | Take numbers |
+
+A program compiled as `fteqcc` does is smaller too, as each function uses the same few words again for its temporaries. A game in Blood does the same in both.
+
+These flags change what counts as true. `--std=qcc` starts with all of them off:
+
+| Flag | At first | What it does |
+|---|---|---|
+| `ifvector` | on | `if (v)` is true for a vector when any part of it isn't zero, and not only its `x` |
+| `vectorlogic` | on | `&&` and `\|\|` take a vector the same way |
+| `ifstring` | off | `if (s)` is false for text that's empty, and not only for a string that was never set |
+| `iffloat` | off | `if (x)` is false for -0 |
+| `lo` | off | `&&` and `\|\|` leave out their right side when the left one settles the answer |
+
+Any other flag is refused by name.
+
+To check that it means the same as `fteqcc`, both compiled version 1.06 of Quake's own QuakeC and Mission Pack 1, and [`bqserver compare`](../bqserver/README.md) played each level for two minutes with both programs. All 38 levels of Quake and 18 of the pack go the same. In `qcc`'s program, some shots hurt less or more, as `random() + random()` there is twice the second number.
 
 ## How close it is to qcc
 
-For versions 1.01 and 1.06 of Quake's own QuakeC, it writes the same file as `qcc`, byte for byte. It does for Mission Pack 1 too, which needs a `qcc` with larger tables. Version 1.06 even comes out as the `progs.dat` that id shipped, once a typo is back that [this copy of the source](https://github.com/maddes-b/QuakeC-releases) corrects: Quake says "chagnelevel trigger doesn't have map".
+With `--std=qcc`, it writes the same file for versions 1.01 and 1.06 of Quake's own QuakeC as `qcc` does, byte for byte. It does for Mission Pack 1 too, which needs a `qcc` with larger tables. Version 1.06 even comes out as the `progs.dat` that id shipped, once a typo is back that [this copy of the source](https://github.com/maddes-b/QuakeC-releases) corrects: Quake says "chagnelevel trigger doesn't have map".
 
 These are the differences we know of, and none of those games runs into them.
 
@@ -50,8 +81,6 @@ What `bqcc` takes and `qcc` refuses:
 - `void(float x, void(float a) then) f`, where `qcc` calls the first parameter `a`, and doesn't know `x`.
 - A path in `progs.src` with a bracket, a brace, a colon or a single quote, where `qcc` ends it.
 
-It keeps `qcc`'s quirks too. For one, a function keeps its parameters safe from recursion only if it has a `local` statement.
-
 ## Speed
 
 Compiling version 1.06 of Quake's QuakeC, in processor time, without what each compiler takes to start:
@@ -76,6 +105,7 @@ These are from an Apple M4 Pro, with the other three built with `-O3`. They don'
 |---|---|
 | [blood.blood](blood.blood) | Gets a game in Blood from [b2qc](../b2qc/README.md) |
 | [compile.blood](compile.blood) | Turns the syntax tree from [quakec](../../pkg/quakec/README.md) into a program |
+| [locals.blood](locals.blood) | Where a function keeps its own values |
 | [opcode.blood](opcode.blood) | Which opcode does what, for each type |
 | [crc.blood](crc.blood) | The checksum that tells an engine which globals and fields a program has |
 | [main.blood](main.blood) | The command |

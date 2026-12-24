@@ -5,6 +5,7 @@ QuakeC: reads it, checks it and writes it. The compiler and the translators shar
 ```text
 let file = quakec.parse("defs.qc", source)?     // one file's syntax tree
 let problems = quakec.check(files)              // names and types, in progs.src order
+let problems = quakec.check(files, quakec.QCC)  // the same, as strictly as id's compiler
 let text = file.to_source()                     // parses to the same tree again
 ```
 
@@ -14,6 +15,7 @@ let text = file.to_source()                     // parses to the same tree again
 | [lex.blood](lex.blood) | Splits source into tokens, `$frame` lines among them |
 | [parse.blood](parse.blood) | Builds the tree |
 | [check.blood](check.blood) | Checks names and types |
+| [dialect.blood](dialect.blood) | How the QuakeC of `fteqcc` differs from that of `qcc` |
 | [scope.blood](scope.blood) | Which declaration a name means, for the checker and the compiler |
 | [print.blood](print.blood) | Writes a tree back as QuakeC |
 | [project.blood](project.blood) | Parses `progs.src`, which lists a program's files |
