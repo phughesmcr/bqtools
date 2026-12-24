@@ -160,6 +160,7 @@ void() stand1 = [0, stand2]
 |---|---|
 | `f32`, `bool`, `str`, `qc.Vec3`, `qc.Entity` | `float`, `float`, `string`, `vector`, `entity` |
 | `u32`, with `+ - * & \|` and comparisons | `float`, for flags and counts |
+| `std.num.min(a, b)` and `max` | An `if` |
 | `x.to_u32()`, `n.to_f32()` | `x \| 0`, or just `x` beside a `&` or `\|`, and `n` |
 | Enums without values, the game's and `qc`'s | `float` constants |
 | `w.ents[e.i].health` | `e.health` |
@@ -203,7 +204,7 @@ A game with a `worldspawn` is one for a Quake engine. Its program declares all o
 - **A builtin that puts text together stops at 1023 bytes**, as in Quake. That goes for joined strings, and for one `dprint`. Natively there's no such limit.
 - **The VM's limits apply.** Calls go 1024 deep at most, the locals and temporaries of the calls in progress share 16,384 words, and a call from the host is stopped as a runaway after 16,777,216 statements.
 - Expressions nest 1000 deep at most, counting each term of a long chain.
-- **A negative number has no `u32`.** `to_u32()` makes 0 of one natively, and drops the fraction in QuakeC.
+- **A `u32` can go below zero in QuakeC.** Natively, `to_u32()` makes 0 of a negative number, and taking 3 from 2 stops the program.
 - **Arguments can have labels**, `volume: 0.5`, but Blood 0.0.21 itself refuses those. Give them in order, for a game that runs natively too.
 - Joining strings uses `strcat`, an extension that modern engines have.
 
