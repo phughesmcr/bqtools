@@ -6,7 +6,7 @@
   <a href="../../actions/workflows/test.yml"><img src="../../actions/workflows/test.yml/badge.svg" alt="Tests"></a>
 </p>
 
-bqtools is a set of Quake tools written in [Blood](https://github.com/anomalyco/blood). They do real work, and they are also programs to learn Blood from.
+bqtools is a set of Quake tools written in [Blood](https://github.com/anomalyco/blood). They turn all of Quake's own game code into Blood, compile that for the Quake VM again, and it [plays the same](#quake-there-and-back) on all 38 levels. They are also programs to learn Blood from.
 
 ## What it looks like
 
@@ -143,9 +143,8 @@ What went well:
 
 What was harder:
 
-- A slice can't have methods of its own, so `Words` is a struct around one.
 - There are no guaranteed tail calls, which the fastest interpreters are built on.
-- Some costs don't show in the code. Indexing a constant array in a loop copies the array, and to see why one kind of jump was slow took a disassembler.
+- Some costs don't show in the code. To see why one kind of jump was slow took a disassembler.
 
 ## How it was made
 
