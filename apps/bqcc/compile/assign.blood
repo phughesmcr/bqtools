@@ -1,0 +1,120 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Follows pr_comp.c in id's qcc. Copyright id Software and others: see COPYRIGHT.
+
+/// Compiles what changes a variable or a field.
+namespace bqcc
+
+/// Something that can be assigned to, whose own parts have been worked out already.
+priv enum Target {
+    /// Words among the globals, or among the function's own.
+    Words(Value)
+    /// An entity's field, or one word of it if there's an `axis`.
+    Field { entity: Value, offset: Value, ty: quakec.Type, axis: Option<u64> }
+}
+
+/// One word of a vector.
+priv fn Target.part(move t: Target, axis: u64) -> Target {
+    match t {
+        .Words(words) => .Words(words.part(axis))
+        .Field { entity, offset, ty, .. } => .Field { entity, offset, ty, axis: .Some(axis) }
+    }
+}
+
+priv fn Target.is_vector(t: Target) -> bool {
+    match t {
+        .Words(words) => words.ty is .Vector
+        .Field { ty, axis, .. } => ty is .Vector && axis is .None
+    }
+}
+
+/// Works out what an expression names, to be changed once `next` has been evaluated.
+priv fn Compiler.target(mut c: Compiler, e: quakec.Expr, next: quakec.Expr) -> Target {
+    match e.kind {
+        .Member(object, field) => {
+            // `v.x` is a part of `v`, unless that's an entity with a field `x`.
+            let entity = if e.axis() is .Some(axis) {
+                let whole = c.target(object, next)
+                if whole.is_vector() { return whole.part(axis) }
+                c.load(whole)
+            } else {
+                c.hold(c.expr(object), field)
+            }
+            let offset = c.expr(field)
+            let ty: quakec.Type = if offset.ty is .Field(of) { of.clone() } else { .Float }
+            .Field { entity: c.hold(entity, next), offset: c.hold(offset, next), ty, axis: .None }
+        }
+        .Index(whole, _) => c.target(whole, next).part(e.axis() ?? 0)
+        _ => {
+            if e.kind is .Name(name) && c.scope.find(name) is .Some(i) { c.defs[i].is_assigned = true }
+            .Words(c.expr(e))
+        }
+    }
+}
+
+/// What a target has now.
+priv fn Compiler.load(mut c: Compiler, target: Target) -> Value {
+    match target {
+        .Words(words) => words.clone()
+        .Field { entity, offset, ty, axis } => {
+            let whole = c.operation(load(ty), entity.at, offset.at, ty)
+            if axis is .Some(i) { whole.part(i) } else { whole }
+        }
+    }
+}
+
+priv fn Compiler.store(mut c: Compiler, target: Target, value: Value) {
+    match target {
+        .Words(words) => c.emit(Instruction { code: store(value.ty), a: value.at, b: words.at })
+        .Field { entity, offset, ty, axis } => {
+            let changed = value.clone()
+            // A field is stored whole, so one word of it goes into a copy of the rest.
+            if axis is .Some(i) {
+                changed = c.operation(load(ty), entity.at, offset.at, ty)
+                c.emit(Instruction { code: store(value.ty), a: value.at, b: changed.part(i).at })
+            }
+            let address = c.operation(.Address, entity.at, offset.at, .Float)
+            c.emit(Instruction { code: store_field(changed.ty), a: changed.at, b: address.at })
+        }
+    }
+}
+
+/// `left = right`. The address of a field is taken last, as in `fteqcc`: in `self.enemy = find_enemy()`, the
+/// function can change what `self` is. `qcc` takes it first.
+pub fn Compiler.assign(mut c: Compiler, left: quakec.Expr, right: quakec.Expr) -> Value {
+    let target = c.target(left, right)
+    if target is .Field { entity, offset, ty, axis: .None } && !c.dialect.keeps_values() {
+        let address = c.operation(.Address, entity.at, offset.at, ty)
+        let value = c.expr(right)
+        c.emit(Instruction { code: store_field(value.ty), a: value.at, b: address.at })
+        return value
+    }
+    let value = c.expr(right)
+    c.store(target, value)
+    value
+}
+
+/// `left += right` and the like. The operator gets what's there once `right` has been evaluated.
+pub fn Compiler.compound(mut c: Compiler, op: quakec.Op, left: quakec.Expr, right: quakec.Expr) -> Value {
+    let target = c.target(left, right)
+    let value = c.expr(right)
+    let changed = c.apply(op, c.load(target), value)
+    c.store(target, changed)
+    changed
+}
+
+/// `left++` or `left--`, which keeps what was there.
+pub fn Compiler.postfix(mut c: Compiler, op: quakec.Op, left: quakec.Expr) -> Value {
+    let target = c.target(left, one())
+    let old = c.duplicate(c.load(target))
+    let changed = c.apply(op, old, c.constant(.Number(1.0)))
+    c.store(target, changed)
+    old
+}
+
+/// Evaluates something for what it does, when nothing needs its value.
+pub fn Compiler.run(mut c: Compiler, e: quakec.Expr) {
+    let _ = if e.kind is .Postfix(op, target) { c.compound(op, target, one()) } else { c.expr(e) }
+}
+
+/// What `++` and `--` add or take away.
+priv fn one() -> quakec.Expr { quakec.Expr { id: 0, kind: .Literal(.Number(1.0)) } }

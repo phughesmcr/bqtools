@@ -15,11 +15,16 @@ priv enum Last {
     Point
     /// A frame's name, which would take most things into it.
     Frame
+    /// A minus sign, which would go into a number, or be half of a `--`.
+    Minus
     Other
 }
 
 /// The words that mean something of their own where a statement starts, or after an `if`.
-priv const STATEMENT_WORDS: [str; 6] = ["return", "while", "do", "local", "if", "else"]
+priv const STATEMENT_WORDS: [str; 9] = ["return", "while", "do", "local", "if", "else", "for", "switch", "case"]
+
+/// Those that do only when they're the whole statement.
+priv const WHOLE_STATEMENTS: [str; 2] = ["break", "continue"]
 
 priv struct Printer {
     out: std.bytes.Bytes
@@ -66,6 +71,7 @@ priv fn Printer.text(mut p: Printer, text: str) {
         .Number => text.starts_with(".")
         .Point => std.text.is_ascii_digit(text.byte(0))
         .Frame => !ends_word(text.byte(0))
+        .Minus => std.text.is_ascii_digit(text.byte(0)) || text.starts_with("-")
         .Start | .Other => false
     }
     if would_join { p.out.push_byte(' ') }
@@ -111,9 +117,9 @@ priv fn Printer.declarator(mut p: Printer, d: Declarator) {
     if d.value is .Some(value) {
         p.text(" =")
         match value {
-            .Expr(e) => {
+            .Expr(_) | .List(_, _) => {
                 p.text(" ")
-                p.expr(e, LOOSEST, .None)
+                p.first_value(value)
             }
             .Builtin(number) => p.text(" #$number")
             .Named(number, name) => p.text(" #$number:$name")
@@ -130,16 +136,38 @@ priv fn Printer.declarator(mut p: Printer, d: Declarator) {
     }
 }
 
+/// The first value of a variable, or of a part of one.
+priv fn Printer.first_value(mut p: Printer, value: Value) {
+    match value {
+        .Expr(e) => p.expr(e, LOOSEST, .None)
+        .List(_, items) => {
+            p.text("{")
+            for i in 0..items.len() {
+                if i > 0 { p.text(", ") }
+                p.first_value(items[i])
+            }
+            p.text("}")
+        }
+        // Only a function has these, and it's never a part of anything.
+        .Builtin(_) | .Named(_, _) | .Body(_) => {}
+    }
+}
+
 priv fn Printer.block(mut p: Printer, statements: [Statement]) {
     p.text("{")
+    p.indented(statements)
+    p.line()
+    p.text("}")
+}
+
+/// Statements on lines of their own, one level deeper.
+priv fn Printer.indented(mut p: Printer, statements: [Statement]) {
     p.depth += 1
     for statement in statements {
         p.line()
         p.statement(statement)
     }
     p.depth -= 1
-    p.line()
-    p.text("}")
 }
 
 /// The body of an `if` or a loop: a block on lines of its own, or one statement indented.
@@ -153,6 +181,14 @@ priv fn Printer.body(mut p: Printer, body: Statement) {
     p.line()
     p.statement(body)
     p.depth -= 1
+}
+
+/// An expression that can be left out, along with what's before it.
+priv fn Printer.optional(mut p: Printer, before: str, e: Option<Expr>) {
+    if e is .Some(value) {
+        p.text(before)
+        p.expr(value, LOOSEST, .None)
+    }
 }
 
 priv fn Printer.condition(mut p: Printer, keyword: str, condition: Expr) {
@@ -170,10 +206,7 @@ priv fn Printer.statement(mut p: Printer, s: Statement) {
         }
         .Return(value) => {
             p.text("return")
-            if value is .Some(v) {
-                p.text(" ")
-                p.expr(v, LOOSEST, .None)
-            }
+            p.optional(" ", value)
             p.text(";")
         }
         .While(condition, body) => {
@@ -207,6 +240,31 @@ priv fn Printer.statement(mut p: Printer, s: Statement) {
                 }
             }
         }
+        .For { start, condition, step, body, .. } => {
+            p.text("for (")
+            if start is .Some(first) { p.statement(first) } else { p.text(";") }
+            p.optional(" ", condition)
+            p.text(";")
+            p.optional(" ", step)
+            p.text(")")
+            p.body(body)
+        }
+        .Switch(subject, cases) => {
+            p.condition("switch", subject)
+            p.line()
+            p.text("{")
+            for case in cases {
+                p.line()
+                p.text(if case.value is .None { "default" } else { "case" })
+                p.optional(" ", case.value)
+                p.text(":")
+                p.indented(case.statements)
+            }
+            p.line()
+            p.text("}")
+        }
+        .Break(_) => p.text("break;")
+        .Continue(_) => p.text("continue;")
         .Evaluate(value) => {
             p.last = .Start
             p.expr(value, LOOSEST, .None)
@@ -220,7 +278,8 @@ priv fn takes_else(s: Statement) -> bool {
     match s {
         .If(_, _, otherwise) => if otherwise is .Some(other) { takes_else(other) } else { true }
         .While(_, body) => takes_else(body)
-        .Block(_) | .Local(_) | .Return(_) | .DoWhile(_, _) | .Evaluate(_) => false
+        .For { body, .. } => takes_else(body)
+        .Block(_) | .Local(_) | .Return(_) | .DoWhile(_, _) | .Switch(_, _) | .Break(_) | .Continue(_) | .Evaluate(_) => false
     }
 }
 
@@ -229,10 +288,13 @@ priv fn takes_else(s: Statement) -> bool {
 priv fn Printer.expr(mut p: Printer, e: Expr, level: u64, follower: Option<u64>) {
     let needs_parentheses = match e.kind {
         .Binary(op, _, _) => op.level() > level
-        .Assign(_, _) => ASSIGN_LEVEL > level
-        // `!` would take what follows into its operand.
-        .Not(_) => follower is .Some(next) && next <= NOT_REACH
-        .Literal(_) | .Name(_) | .Member(_, _) | .Call(_, _) => false
+        .Assign(_, _) | .Compound(_, _, _) => ASSIGN_LEVEL > level
+        // The last part of `?:` would take in whatever follows.
+        .Ternary(_, _, _) => ASSIGN_LEVEL > level || follower is .Some(_)
+        // So would the operand of `!`, within its reach, and that of `-` if it's a field, a call or the like.
+        .Not(_) | .Complement(_) => follower is .Some(next) && next <= NOT_REACH
+        .Negate(_) | .Prefix(_, _) => follower is .Some(0)
+        .Literal(_) | .Name(_) | .Member(_, _) | .Index(_, _) | .Call(_, _) | .Postfix(_, _) => false
     }
     if needs_parentheses {
         p.text("(")
@@ -243,7 +305,8 @@ priv fn Printer.expr(mut p: Printer, e: Expr, level: u64, follower: Option<u64>)
     match e.kind {
         .Literal(literal) => p.literal(literal)
         .Name(name) => {
-            let is_taken = p.last is .Start && STATEMENT_WORDS.any { word => word == name }
+            let is_whole = follower is .None && WHOLE_STATEMENTS.any { word => word == name }
+            let is_taken = p.last is .Start && (is_whole || STATEMENT_WORDS.any { word => word == name })
             p.text(if is_taken { "($name)" } else { name.clone() })
         }
         .Member(object, field) => {
@@ -261,9 +324,32 @@ priv fn Printer.expr(mut p: Printer, e: Expr, level: u64, follower: Option<u64>)
             }
             p.text(")")
         }
+        .Index(whole, index) => {
+            p.expr(whole, 1, .Some(0))
+            p.text("[")
+            p.expr(index, LOOSEST, .None)
+            p.text("]")
+        }
         .Not(operand) => {
             p.text("!")
             p.expr(operand, NOT_REACH, follower)
+        }
+        .Complement(operand) => {
+            p.text("~")
+            p.expr(operand, NOT_REACH, follower)
+        }
+        .Negate(operand) => {
+            p.text("-")
+            p.last = .Minus
+            p.expr(operand, 1, follower)
+        }
+        .Prefix(op, target) => {
+            p.text("${op.symbol()}${op.symbol()}")
+            p.expr(target, 1, follower)
+        }
+        .Postfix(op, target) => {
+            p.expr(target, 1, .Some(0))
+            p.text("${op.symbol()}${op.symbol()}")
         }
         .Binary(op, left, right) => {
             // Operators group to the left, and assignment to the right.
@@ -271,19 +357,29 @@ priv fn Printer.expr(mut p: Printer, e: Expr, level: u64, follower: Option<u64>)
             p.text(" ${op.symbol()} ")
             p.expr(right, op.level() - 1, follower)
         }
-        .Assign(target, value) => {
-            p.expr(target, ASSIGN_LEVEL - 1, .Some(ASSIGN_LEVEL))
-            p.text(" = ")
-            p.expr(value, ASSIGN_LEVEL, follower)
+        .Assign(target, value) => p.assignment(target, "=", value, follower)
+        .Compound(op, target, value) => p.assignment(target, "${op.symbol()}=", value, follower)
+        .Ternary(condition, yes, no) => {
+            p.expr(condition, ASSIGN_LEVEL - 1, .Some(ASSIGN_LEVEL))
+            p.text(" ? ")
+            p.expr(yes, LOOSEST, .None)
+            p.text(" : ")
+            p.expr(no, LOOSEST, .None)
         }
     }
+}
+
+priv fn Printer.assignment(mut p: Printer, target: Expr, symbol: str, value: Expr, follower: Option<u64>) {
+    p.expr(target, ASSIGN_LEVEL - 1, .Some(ASSIGN_LEVEL))
+    p.text(" $symbol ")
+    p.expr(value, ASSIGN_LEVEL, follower)
 }
 
 /// Writes what follows a `.`, which is a single value.
 priv fn Printer.primary(mut p: Printer, e: Expr) {
     match e.kind {
         .Literal(_) | .Name(_) => p.expr(e, 1, .Some(0))
-        .Member(_, _) | .Call(_, _) | .Not(_) | .Binary(_, _, _) | .Assign(_, _) => {
+        _ => {
             p.text("(")
             p.expr(e, LOOSEST, .None)
             p.text(")")

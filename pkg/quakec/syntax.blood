@@ -12,6 +12,10 @@ pub enum Op {
     Div,
     BitAnd,
     BitOr,
+    Mod,
+    BitXor,
+    /// The left side without the bits of the right one. It's only in `&~=`.
+    BitClear,
     Add,
     Sub,
     Eq,
@@ -30,6 +34,8 @@ pub fn Op.from_symbol(symbol: str) -> Option<Op> {
         "/" => .Some(.Div)
         "&" => .Some(.BitAnd)
         "|" => .Some(.BitOr)
+        "%" => .Some(.Mod)
+        "^" => .Some(.BitXor)
         "+" => .Some(.Add)
         "-" => .Some(.Sub)
         "==" => .Some(.Eq)
@@ -44,12 +50,30 @@ pub fn Op.from_symbol(symbol: str) -> Option<Op> {
     }
 }
 
+/// The operator in `+=` and the like. `(+)` and `(-)` are what `fteqcc` calls `|=` and `&~=`.
+pub fn Op.from_assignment(symbol: str) -> Option<Op> {
+    match symbol {
+        "+=" => .Some(.Add)
+        "-=" => .Some(.Sub)
+        "*=" => .Some(.Mul)
+        "/=" => .Some(.Div)
+        "&=" => .Some(.BitAnd)
+        "|=" | "(+)" => .Some(.BitOr)
+        "^=" => .Some(.BitXor)
+        "&~=" | "(-)" => .Some(.BitClear)
+        _ => .None
+    }
+}
+
 pub fn Op.symbol(op: Op) -> str {
     match op {
         .Mul => "*"
         .Div => "/"
         .BitAnd => "&"
         .BitOr => "|"
+        .Mod => "%"
+        .BitXor => "^"
+        .BitClear => "&~"
         .Add => "+"
         .Sub => "-"
         .Eq => "=="
@@ -66,20 +90,20 @@ pub fn Op.symbol(op: Op) -> str {
 /// How tightly an operator binds: the lower, the tighter. These are id's, so `&` binds like `*`.
 pub fn Op.level(op: Op) -> u64 {
     match op {
-        .Mul | .Div | .BitAnd | .BitOr => 2
+        .Mul | .Div | .BitAnd | .BitOr | .Mod | .BitXor | .BitClear => 2
         .Add | .Sub => 3
         .Eq | .Ne | .Le | .Ge | .Lt | .Gt => 4
         .And | .Or => 6
     }
 }
 
-/// The level of `=`. It binds more tightly than `&&`, so `a = b && c` is `(a = b) && c`.
+/// The level of `=`, and of `?:`. They bind more tightly than `&&`, so `a = b && c` is `(a = b) && c`.
 priv const ASSIGN_LEVEL: u64 = 5
 
 /// The level of a whole expression.
 priv const LOOSEST: u64 = 6
 
-/// How far `!` reaches: `!a & b` is `!(a & b)`.
+/// How far `!` and `~` reach: `!a & b` is `!(a & b)`.
 priv const NOT_REACH: u64 = 4
 
 /// A value written out.
@@ -112,20 +136,49 @@ pub enum Expr.Kind {
     Name(str)
     /// `entity.field`
     Member(Expr, Expr)
+    /// `v[0]`, which can also be written as `v.x`: see `Expr.axis`.
+    Index(Expr, Expr)
     Call(Expr, Vec<Expr>)
     Not(Expr)
+    /// `-x`, where `x` isn't a number: that's a `Literal`.
+    Negate(Expr)
+    /// `~x`
+    Complement(Expr)
     Binary(Op, Expr, Expr)
     /// `target = value`, which is itself the value.
     Assign(Expr, Expr)
+    /// `target += value`, which is what the target becomes.
+    Compound(Op, Expr, Expr)
+    /// `++target` or `--target`, which is what the target becomes.
+    Prefix(Op, Expr)
+    /// `target++` or `target--`, which is what the target was.
+    Postfix(Op, Expr)
+    /// `condition ? yes : no`
+    Ternary(Expr, Expr, Expr)
 }
 
 /// Whether evaluating it calls anything.
 pub fn Expr.has_call(e: Expr) -> bool {
     match e.kind {
         .Call(_, _) => true
-        .Binary(_, a, b) | .Member(a, b) | .Assign(a, b) => a.has_call() || b.has_call()
-        .Not(operand) => operand.has_call()
+        .Binary(_, a, b) | .Member(a, b) | .Index(a, b) | .Assign(a, b) | .Compound(_, a, b) => a.has_call() || b.has_call()
+        .Not(operand) | .Negate(operand) | .Complement(operand) | .Prefix(_, operand) | .Postfix(_, operand) => operand.has_call()
+        .Ternary(condition, yes, no) => condition.has_call() || yes.has_call() || no.has_call()
         .Literal(_) | .Name(_) => false
+    }
+}
+
+/// Which part of a vector `v[0]` or `v.x` means, where `v` is one.
+pub fn Expr.axis(e: Expr) -> Option<u64> {
+    match e.kind {
+        .Index(_, Expr { kind: .Literal(.Number(x)), .. }) => if x == 0.0 || x == 1.0 || x == 2.0 { .Some(x.to_u64()) } else { .None }
+        .Member(_, Expr { kind: .Name(name), .. }) => match name {
+            "x" => .Some(0)
+            "y" => .Some(1)
+            "z" => .Some(2)
+            _ => .None
+        }
+        _ => .None
     }
 }
 
@@ -137,8 +190,21 @@ pub enum Statement {
     Return(Option<Expr>)
     While(Expr, Statement)
     DoWhile(Statement, Expr)
+    /// Any part of `for (start; condition; step)` can be left out.
+    For { id: u64, start: Option<Statement>, condition: Option<Expr>, step: Option<Expr>, body: Statement }
     If(Expr, Statement, Option<Statement>)
+    Switch(Expr, Vec<Case>)
+    Break(u64)
+    Continue(u64)
     Evaluate(Expr)
+}
+
+/// What a `switch` does from one of its labels on, until a `break`: this, then what the next ones do.
+@derive(Eq)
+pub struct Case {
+    /// The value that it's for, or none for `default`.
+    pub value: Option<Expr>
+    pub statements: Vec<Statement>
 }
 
 /// A literal where nothing else will do.
@@ -168,6 +234,8 @@ pub struct Body {
 pub enum Value {
     /// The first value of a variable. A global's has to be known when the program is compiled.
     Expr(Expr)
+    /// `{1, 2, 3}`: the first values of what it's made of.
+    List(u64, Vec<Value>)
     /// `#12`: a function that the engine provides.
     Builtin(u32)
     /// `#0:ex_bprint`: one that the engine finds by its name, or by its number if that isn't 0.

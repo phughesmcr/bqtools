@@ -33,6 +33,7 @@ blood build bqcc.main
 | A local with a global's name | Is a variable of its own | Is the global |
 | `float count = 3;`, then `count = 10;` | Changes `count` | Makes a 10 of each later `3` too |
 | `&&` and `\|\|` | Take numbers, vectors, strings, entities and functions | Take numbers |
+| `f(1)`, where `f` takes more | The others are zero | Is refused |
 
 A program compiled as `fteqcc` does is smaller too, as each function uses the same few words again for its temporaries. A game in Blood does the same in both.
 
@@ -78,11 +79,21 @@ Both kinds take this too, as `fteqcc` does:
 | `void f(float x) { … }` | The same as `void(float x) f = { … };` |
 | `enum Colour { RED, GREEN = 4 };` | Constants. `Colour` is another name for `float`, whatever type the `enum` says that it's made of |
 | `enum class Shape { ROUND };` | The same, but the name is `Shape::ROUND` |
+| `vector v = {1, 2, 3};` | A list of what its parts start with |
+| `+=`, `-=`, `*=`, `/=`, `&=`, `\|=`, `^=`, `&~=` | `f().x += 1` calls `f` once. `(+)` is another way to write `\|=`, and `(-)` to write `&~=` |
+| `++` and `--`, on either side | |
+| `%`, `^`, `~`, `-x`, `v / 2` | `~` reaches as far as `!` does: `~a & b` is `~(a & b)` |
+| `a ? b : c` | It binds like `=`, so `a && b ? c : d` is `a && (b ? c : d)` |
+| `v[0]`, `v.x` | The same as `v_x`, for any vector. The index has to be written as a number |
+| `self->health` | The same as `self.health` |
+| `for (float i = 0; i < 9; i++)` | `i` ends with the loop, and so does what's declared in its body |
+| `switch`, `break`, `continue` | A `case` can have any value, and is compared in turn. `default` can come anywhere |
+| A declaration without its `;`, at the end of a line | |
 | `const` | Nothing can assign to it, where `fteqcc` only warns |
 | `nosave` | Saved games leave it out |
 | `var` | Changes nothing |
 
-None of these words is reserved: each is a name wherever it couldn't mean anything else.
+None of these words is reserved: each is a name wherever it couldn't mean anything else, and Quake's own `break ()` is still a call.
 
 ## How close it is to qcc
 
@@ -107,7 +118,8 @@ What `qcc` takes and `bqcc` refuses:
 - A string compared with a number, where both come from calls, as in `s() == f()`.
 - A thousand operators in a row, or anything else that nests that deep.
 - A byte above 127 outside a string or a comment, which `qcc` skips like a space.
-- A frame's name with a bracket, a `&` or a `|` in it, as in `f($run1)`, where `qcc` looks for a frame called `run1)`. `bqcc` ends the name there.
+- `a--1`, which it reads as `a - -1`.
+- A frame's name with a bracket or a sign such as `&` in it, as in `f($run1)`, where `qcc` looks for a frame called `run1)`. `bqcc` ends the name there.
 - The name `IMMEDIATE`, which `qcc` gives its own constants.
 
 What `bqcc` takes and `qcc` refuses, besides [what came later](#what-it-takes-of-later-quakec):

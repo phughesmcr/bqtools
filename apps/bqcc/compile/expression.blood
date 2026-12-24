@@ -10,17 +10,32 @@ pub fn Compiler.expr(mut c: Compiler, e: quakec.Expr) -> Value {
         .Name(name) => c.value_of_name(name)
         .Member(object, field) => {
             let entity = c.hold(c.expr(object), field)
+            if entity.ty is .Vector { return entity.part(e.axis() ?? 0) }
             let offset = c.expr(field)
             let ty: quakec.Type = if offset.ty is .Field(of) { of.clone() } else { .Float }
             c.operation(load(ty), entity.at, offset.at, ty)
         }
+        .Index(whole, _) => c.expr(whole).part(e.axis() ?? 0)
         .Call(callee, arguments) => c.call(callee, arguments)
         .Not(operand) => {
             let value = c.expr(operand)
             c.operation(not(value.ty), value.at, 0, .Float)
         }
+        .Negate(operand) => {
+            let value = c.expr(operand)
+            let zero = c.constant(if value.ty is .Vector { .Vector([0.0, 0.0, 0.0]) } else { .Number(0.0) })
+            c.apply(.Sub, zero, value)
+        }
+        .Complement(operand) => {
+            let value = c.expr(operand)
+            c.apply(.Sub, c.constant(.Number(-1.0)), value)
+        }
         .Binary(op, left, right) => c.binary(op, left, right)
         .Assign(target, value) => c.assign(target, value)
+        .Compound(op, target, value) => c.compound(op, target, value)
+        .Prefix(op, target) => c.compound(op, target, one())
+        .Postfix(op, target) => c.postfix(op, target)
+        .Ternary(condition, yes, no) => c.ternary(condition, yes, no)
     }
 }
 
@@ -48,6 +63,11 @@ priv fn Compiler.call(mut c: Compiler, callee: quakec.Expr, arguments: [quakec.E
             c.pass(values[i], i)
         }
     }
+    if function.ty is .Function(_, params) && !arguments.is_empty() {
+        for i in arguments.len()..params.list.len() {
+            c.pass(c.constant(.Vector([0.0, 0.0, 0.0])), i)
+        }
+    }
     c.emit(Instruction { code: CALLS[arguments.len()], a: function.at })
     let ty: quakec.Type = if function.ty is .Function(result, _) { result.clone() } else { .Void }
     Value { at: progs.RETURN, ty }
@@ -56,46 +76,55 @@ priv fn Compiler.call(mut c: Compiler, callee: quakec.Expr, arguments: [quakec.E
 /// Puts a value where a function finds its argument `i`. It's copied as three words, whatever its type.
 priv fn Compiler.pass(mut c: Compiler, value: Value, i: u64) { c.emit(Instruction { code: .StoreV, a: value.at, b: progs.parm(i) }) }
 
-/// A value that's about to wait while `next` is evaluated. The result of a call is copied if
-/// `next` has a call, which would put its own result in the same place.
-priv fn Compiler.hold(mut c: Compiler, value: Value, next: quakec.Expr) -> Value {
-    if value.at != progs.RETURN || !c.dialect.keeps_values() || !next.has_call() { return value.clone() }
+/// A value that's about to wait while `next` is evaluated. The result of a call, or a part of one, is copied
+/// if `next` has a call, which would put its own result in the same place.
+pub fn Compiler.hold(mut c: Compiler, value: Value, next: quakec.Expr) -> Value {
+    let is_result = value.at >= progs.RETURN && value.at < progs.parm(0)
+    if is_result && c.dialect.keeps_values() && next.has_call() { c.duplicate(value) } else { value.clone() }
+}
+
+/// Copies a value to a new temporary.
+pub fn Compiler.duplicate(mut c: Compiler, value: Value) -> Value {
     let copy = c.temporary(value.ty)
     c.emit(Instruction { code: store(value.ty), a: value.at, b: copy.at })
     copy
 }
 
-priv fn Compiler.assign(mut c: Compiler, left: quakec.Expr, right: quakec.Expr) -> Value {
-    if left.kind is .Member(object, field) && c.dialect.keeps_values() { return c.assign_field(object, field, right) }
-    if left.kind is .Name(name) && c.scope.find(name) is .Some(i) { c.defs[i].is_assigned = true }
-    let target = c.expr(left)
-    // A field is stored through its address, so the load that was just emitted takes the address
-    // instead.
-    let through_pointer = left.kind is .Member(_, _)
-    if through_pointer { c.code[c.code.len() - 1].code = .Address }
-    let value = c.expr(right)
-    let code = if through_pointer { store_field(value.ty) } else { store(value.ty) }
-    c.emit(Instruction { code, a: value.at, b: target.at })
-    value
-}
-
-/// Assigns to a field whose address is taken last, as `fteqcc` does: in `self.enemy = find_enemy()`,
-/// the function can change what `self` is.
-priv fn Compiler.assign_field(mut c: Compiler, object: quakec.Expr, field: quakec.Expr, right: quakec.Expr) -> Value {
-    let entity = c.hold(c.hold(c.expr(object), field), right)
-    let offset = c.hold(c.expr(field), right)
-    let value = c.expr(right)
-    let address = c.operation(.Address, entity.at, offset.at, .Float)
-    c.emit(Instruction { code: store_field(value.ty), a: value.at, b: address.at })
-    value
-}
-
 priv fn Compiler.binary(mut c: Compiler, op: quakec.Op, left: quakec.Expr, right: quakec.Expr) -> Value {
     if op is .And | .Or { return c.logic(op, left, right) }
     let a = c.hold(c.expr(left), right)
-    let b = c.expr(right)
-    let (code, ty) = binary(op, a.ty, b.ty)
-    c.operation(code, a.at, b.at, ty)
+    c.apply(op, a, c.expr(right))
+}
+
+/// An operator between two values.
+pub fn Compiler.apply(mut c: Compiler, op: quakec.Op, a: Value, b: Value) -> Value {
+    // The VM has no opcode for some, but each is one value less another.
+    let (first, second) = match op {
+        .Div if a.ty is .Vector => return c.apply(.Mul, a, c.apply(.Div, c.constant(.Number(1.0)), b))
+        .Mod => {
+            let ratio = c.apply(.Div, a, b)
+            // `|` leaves out what's after the point.
+            let times = c.apply(.BitOr, ratio, ratio)
+            (a.clone(), c.apply(.Mul, b, times))
+        }
+        .BitXor => (c.apply(.BitOr, a, b), c.apply(.BitAnd, a, b))
+        .BitClear => (a.clone(), c.apply(.BitAnd, a, b))
+        _ => (a.clone(), b.clone())
+    }
+    let (code, ty) = binary(op, first.ty, second.ty)
+    c.operation(code, first.at, second.at, ty)
+}
+
+/// `condition ? yes : no`, where each side puts its value in the same place.
+priv fn Compiler.ternary(mut c: Compiler, condition: quakec.Expr, yes: quakec.Expr, no: quakec.Expr) -> Value {
+    let otherwise = c.branch(condition)
+    let result = c.duplicate(c.expr(yes))
+    let end = c.leap(.Goto, 0)
+    c.land(otherwise)
+    let value = c.expr(no)
+    c.emit(Instruction { code: store(value.ty), a: value.at, b: result.at })
+    c.land(end)
+    result
 }
 
 /// `&&` or `||`. Both sides are evaluated, unless the dialect says to skip.
@@ -111,10 +140,9 @@ priv fn Compiler.logic(mut c: Compiler, op: quakec.Op, left: quakec.Expr, right:
 /// `&&` or `||` that's settled by its left side, `a`, if that can be.
 priv fn Compiler.skipping(mut c: Compiler, op: quakec.Op, code: progs.Opcode, a: Value, right: quakec.Expr) -> Value {
     let result = c.operation(code, a.at, a.at, .Float)
-    let skip = c.code.len()
-    c.emit(Instruction { code: if op is .And { .IfNot } else { .If }, a: result.at })
+    let skip = c.leap(if op is .And { .IfNot } else { .If }, result.at)
     let b = c.truth(c.expr(right), c.dialect.vectorlogic)
     c.emit(Instruction { code, a: b.at, b: b.at, c: result.at })
-    c.code[skip].b = jump(skip, c.code.len())
+    c.land(skip)
     result
 }
