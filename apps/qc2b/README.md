@@ -123,7 +123,7 @@ A program that has no entities, such as [hello](../../examples/hello/hello.blood
 - **`self` or `other` left changed.** Where a function doesn't put `self` back and its caller goes on to use it, the translation goes on with the one from before. If only the engine calls it nobody can tell, and nothing is said.
 - **`other` that nobody set**, as in `PlayerPostThink`, or in a function in a field such as `th_die` whose callers have no `other` of their own. The translation has the world.
 - **What id's compiler loses.** It keeps one result at a time, so `random () + random ()` is twice the second, and `f (a, g (b))` passes `b` for `a`. The translation does what was meant.
-- **Parameters that recursion changes.** Id's compiler saves a function's parameters only if it has a `local`. In id1 v1.06 that's `ai_run`, whose `dist` changes when a Scrag's attack starts another run. The translation keeps them.
+- **Parameters that recursion changes.** Id's compiler saves a function's parameters only if it has a `local`. In any other, a call that leads back to the same function changes them. The translation keeps them.
 - **A local that may be read before it's set.** QuakeC has there what was left by whatever ran before. The translation starts it at nothing.
 - **What's half worked out when a function ends up calling itself.** Id's compiler never saves that, `local` or not: in `self.health = f ()`, if `f` leads back to the same line, both results go to the entity that the last one was for. The translation gives each its own.
 - **A global that its literals change with.** Id's compiler has one place for `float count = 3;` and each `3` below it, so `count = 10` makes those 10 as well. In the translation a 3 is a 3.
@@ -191,4 +191,3 @@ That takes an original without what id's compiler loses, as the translation keep
 
 - Seven lines that add two or three `random ()`s keep each in a variable.
 - `ai_charge ()` in `ogre.qc`, which leaves out its argument, passes 0.
-- In version 1.06, `ai_run` has a `local`, so that recursion leaves its `dist` alone.

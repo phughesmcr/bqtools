@@ -25,7 +25,7 @@ You don't need Quake, or to know anything about it, to build this and read the c
 
 ## Speed
 
-Compiling all of Quake's game code takes `bqcc` 6.4 ms. Id's own compiler takes 54 ms to write exactly the same bytes:
+Compiling all of Quake's game code takes `bqcc` 6.4 ms. Id's own compiler takes 54 ms to write exactly the same bytes, [the ones that Quake shipped with](apps/bqcc/README.md#how-close-it-is-to-qcc):
 
 <p align="center"><img src="assets/compile.svg" alt="Time to compile Quake's 17,700 lines of QuakeC: bqcc 6.4 ms, fteqcc 19.0 ms, gmqcc 22.0 ms, id's own compiler 54.0 ms" width="840"></p>
 
@@ -42,7 +42,7 @@ The rest has nothing to compare with:
 | `blood check` on this repository, in a new clone | **1.6 s** |
 | `blood check` again, when nothing changed | **0.01 s** |
 
-All of this is on an Apple M4 Pro with 12 cores. The times in the charts are processor time, without starting up. [fteqcc](https://github.com/fte-team/fteqw) and [gmqcc](https://github.com/graphitemaster/gmqcc) also optimize a little, and gmqcc's VM is there to test its compiler, not to be fast. The levels run with no player in them, on all the cores. [bqcc](apps/bqcc/README.md#speed) and [bqcvm](apps/bqcvm/README.md#speed) have the details, and [bqbench](bench/README.md) runs the comparisons again if you have the other tools.
+All of this is on an Apple M4 Pro with 12 cores. The times in the charts are processor time, without starting up. [fteqcc](https://github.com/fte-team/fteqw) and [gmqcc](https://github.com/graphitemaster/gmqcc) also optimize a little, and gmqcc's VM is there to test its compiler, not to be fast. The levels run with no player in them, on all the cores. [bqcc](apps/bqcc/README.md#speed) and [qcvm](pkg/qcvm/README.md#speed) have the details, and [bqbench](bench/README.md) runs the comparisons again if you have the other tools.
 
 ## Get started
 

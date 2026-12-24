@@ -17,7 +17,9 @@ blood build bqcc.main
 
 ## How close it is to qcc
 
-For versions 1.01 and 1.06 of Quake's own QuakeC, it writes the same file as `qcc`, byte for byte. It does for Mission Pack 1 too, which needs a `qcc` with larger tables. These are the differences we know of, and none of those games runs into them.
+For versions 1.01 and 1.06 of Quake's own QuakeC, it writes the same file as `qcc`, byte for byte. It does for Mission Pack 1 too, which needs a `qcc` with larger tables. Version 1.06 even comes out as the `progs.dat` that id shipped, once a typo is back that [this copy of the source](https://github.com/maddes-b/QuakeC-releases) corrects: Quake says "chagnelevel trigger doesn't have map".
+
+These are the differences we know of, and none of those games runs into them.
 
 What both take, but `bqcc` compiles differently:
 
