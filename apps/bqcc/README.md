@@ -59,7 +59,8 @@ Both kinds take the directives that the re-release is written with:
 | `#include "other.qc"` | Between definitions. The path starts from the folder of the file that it's in |
 | `#includelist` … `#endlist` | The same, for a list of files |
 | `#output "progs.dat"` | Where the program goes, from the folder of `progs.src` |
-| `#copyright`, and any `#pragma` but `flag` | Change nothing |
+| `#pragma once` | The file counts only the first time that it's read |
+| `#copyright`, and any other `#pragma` but `flag` | Change nothing |
 
 Any other directive is refused. A `progs.src` that starts with one is source itself, and any other is a list, as `qcc` has it. Something wrong in what a macro stands for is reported where the macro is used.
 
