@@ -1,0 +1,1432 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+/// Small programs, and the Blood that comes of each.
+namespace qc2b
+
+/// What every program here starts with: the engine's side, shorter than id's.
+priv const DEFS: str = """
+        entity self, other, world;
+        float time, serverflags;
+        vector v_forward, v_up, v_right;
+        float trace_fraction;
+        entity trace_ent;
+        void end_sys_globals;
+        .vector origin, velocity, angles;
+        .float solid, movetype, flags, frame, nextthink, health, takedamage;
+        .void() touch, use, think, blocked;
+        .string classname, model, message, target, targetname;
+        .entity enemy, owner;
+        void end_sys_fields;
+        float FALSE = 0;
+        float TRUE = 1;
+        float FL_ONGROUND = 512;
+        float SOLID_NOT = 0;
+        float SOLID_TRIGGER = 1;
+        float CHAN_WEAPON = 1;
+        float CHAN_VOICE = 2;
+        float ATTN_NORM = 1;
+        float ATTN_IDLE = 2;
+        void(vector ang) makevectors = #1;
+        void(entity e, vector o) setorigin = #2;
+        float() random = #7;
+        void(entity e, float chan, string samp, float vol, float atten) sound = #8;
+        void(string e) objerror = #11;
+        float(vector v) vlen = #12;
+        entity() spawn = #14;
+        void(entity e) remove = #15;
+        void(vector v1, vector v2, float nomonsters, entity forent) traceline = #16;
+        entity(entity start, .string fld, string match) find = #18;
+        void(string s) dprint = #25;
+        string(float f) ftos = #26;
+        float(float yaw, float dist) walkmove = #32;
+        """
+
+priv fn source(name: str, text: str) -> Source fails { quakec.Diagnostic } {
+    Source { file: quakec.parse(name, std.bytes.of_str(text))?, text: std.bytes.of_str(text).clone() }
+}
+
+priv fn translated(text: str) -> Translation fails { quakec.Diagnostic, Refused } {
+    let sources = [source("defs.qc", DEFS)?, source("game.qc", text)?]
+    assert quakec.check([sources[0].file.clone(), sources[1].file.clone()]).is_empty()
+    translate(sources, "game")?
+}
+
+priv fn Translation.text(t: Translation, path: str) -> str {
+    for file in t.files {
+        if file.path == path { return file.text.clone() }
+    }
+    ""
+}
+
+/// What `game.qc` becomes, after the lines that every file starts with.
+priv fn blood(text: str) -> str fails { quakec.Diagnostic, Refused } {
+    let whole = translated(text)?.text("game.blood")
+    let head = "// Translated from game.qc by qc2b.\n\nnamespace game\n\n"
+    assert whole.starts_with(head)
+    whole[head.len()..].clone()
+}
+
+/// What a person is told about a program, or why there's no translation.
+priv fn notes(text: str) -> Vec<str> fails { quakec.Diagnostic } {
+    let notes = try { translated(text)?.notes } catch { Refused { notes } => notes, _ => ? }
+    [note.render() for note in notes]
+}
+
+test "a frame line is `animate`, and `hold` in a function that goes on with itself" {
+    assert blood("""
+        $$frame stand1 stand2 run1 run2
+
+        void() run1;
+        void() stand1 = [$$stand1, stand2] {};
+        void() stand2 = [$$stand2, stand1] { if (self.enemy) run1 (); };
+        void() run1 = [$$run1, run2] { self.nextthink = time + 0.05; };
+        void() run2 = [$$run2, run2] { walkmove (self.angles_y, 8); };
+        void() monster_dog = { self.think = stand1; };
+        """)? == """
+        // Each animation's first frame, in the order that the model numbers them.
+        priv const STAND: f32 = 0.0
+        priv const RUN: f32 = 2.0
+
+        priv fn stand1(mut w: World, me: qc.Entity) { w.animate(me, STAND, stand2) }
+
+        priv fn stand2(mut w: World, me: qc.Entity) {
+            w.animate(me, STAND + 1.0, stand1)
+            if w.ents[me.i].enemy != qc.WORLD { run1(mut w, me) }
+        }
+
+        priv fn run1(mut w: World, me: qc.Entity) {
+            w.animate(me, RUN, run2)
+            w.ents[me.i].nextthink = w.engine.time + 0.05
+        }
+
+        priv fn run2(mut w: World, me: qc.Entity) {
+            w.hold(me, RUN + 1.0)
+            let _ = w.walkmove(me, w.ents[me.i].angles.y, 8.0)
+        }
+
+        pub fn monster_dog(mut w: World, me: qc.Entity) { w.ents[me.i].think = .Some(stand1) }
+
+        """
+}
+
+test "`self` and `other` are parameters, and nothing is left of borrowing them" {
+    assert blood("""
+        .entity chain;
+        void() hurt = { self.health = self.health - 10; if (other.classname == "player") dprint ("ow"); };
+        void() hurt_all =
+        {
+            local entity oself;
+            oself = self;
+            self = self.enemy;
+            while (self != world)
+            {
+                hurt ();
+                self = self.chain;
+            }
+            self = oself;
+            self.health = 1;
+        };
+        void() trap_touch = { if (other == self.owner) return; hurt_all (); };
+        void() trap = { self.touch = trap_touch; };
+        """)? == """
+        priv fn hurt(mut w: World, me: qc.Entity, other: qc.Entity) {
+            w.ents[me.i].health -= 10.0
+            if w.ents[other.i].classname == "player" { w.engine.dprint("ow") }
+        }
+
+        priv fn hurt_all(mut w: World, me: qc.Entity, other: qc.Entity) {
+            let current = w.ents[me.i].enemy
+            while current != qc.WORLD {
+                hurt(mut w, current, other)
+                current = w.ents[current.i].chain
+            }
+            w.ents[me.i].health = 1.0
+        }
+
+        priv fn trap_touch(mut w: World, me: qc.Entity, other: qc.Entity) {
+            if other == w.ents[me.i].owner { return }
+            hurt_all(mut w, me, other)
+        }
+
+        pub fn trap(mut w: World, me: qc.Entity) { w.ents[me.i].touch = .Some(trap_touch) }
+
+        """
+}
+
+test "a function used at two shapes gets a second one" {
+    assert blood("""
+        void() vanish = { remove (self); };
+        void() shout = { dprint (other.classname); };
+        void() bubble = { self.think = vanish; self.touch = vanish; self.use = shout; self.blocked = shout; };
+        void() echo = { self.use = shout; self.think = shout; };
+        """)? == """
+        priv fn vanish(mut w: World, me: qc.Entity) { w.remove(me) }
+
+        /// Runs `vanish` for a field that has functions of another type.
+        priv fn vanish_touch(mut w: World, me: qc.Entity, _other: qc.Entity) { vanish(mut w, me) }
+
+        priv fn shout(mut w: World, _me: qc.Entity, other: qc.Entity) { w.engine.dprint(w.ents[other.i].classname) }
+
+        /// Runs `shout` for a field that has functions of another type.
+        priv fn shout_think(mut w: World, me: qc.Entity) { shout(mut w, me, qc.WORLD) }
+
+        pub fn bubble(mut w: World, me: qc.Entity) {
+            w.ents[me.i].think = .Some(vanish)
+            w.ents[me.i].touch = .Some(vanish_touch)
+            w.ents[me.i].use_it = .Some(shout)
+            w.ents[me.i].blocked = .Some(shout)
+        }
+
+        pub fn echo(mut w: World, me: qc.Entity) {
+            w.ents[me.i].use_it = .Some(shout)
+            w.ents[me.i].think = .Some(shout_think)
+        }
+
+        """
+}
+
+test "a second one of a function takes and gives what the first does" {
+    assert blood("""
+        .float(float amount) hurt, heal;
+        float(float amount) bite = { self.hurt = bite; return other.health - amount; };
+        float(float amount) lick = { return amount; };
+        void() dog = { self.hurt = lick; self.heal = lick; other = self.enemy; self.health = self.hurt (2); self.health = self.heal (3); };
+        """)? == """
+        priv fn bite(mut w: World, me: qc.Entity, other: qc.Entity, amount: f32) -> f32 {
+            w.ents[me.i].hurt = .Some(bite_again)
+            w.ents[other.i].health - amount
+        }
+
+        /// Runs `bite` again: a function can't put itself in a field.
+        priv fn bite_again(mut w: World, me: qc.Entity, other: qc.Entity, amount: f32) -> f32 { bite(mut w, me, other, amount) }
+
+        priv fn lick(mut _w: World, _me: qc.Entity, amount: f32) -> f32 { amount }
+
+        /// Runs `lick` for a field that has functions of another type.
+        priv fn lick_hurt(mut w: World, me: qc.Entity, _other: qc.Entity, amount: f32) -> f32 { lick(mut w, me, amount) }
+
+        pub fn dog(mut w: World, me: qc.Entity) {
+            w.ents[me.i].hurt = .Some(lick_hurt)
+            w.ents[me.i].heal = .Some(lick)
+            let enemy = w.ents[me.i].enemy
+            let answer = if w.ents[me.i].hurt is .Some(hurt) { hurt(mut w, me, enemy, 2.0) } else { 0.0 }
+            w.ents[me.i].health = answer
+            let answer2 = if w.ents[me.i].heal is .Some(heal) { heal(mut w, me, 3.0) } else { 0.0 }
+            w.ents[me.i].health = answer2
+        }
+
+        """
+}
+
+test "an empty function is `.None`, unless something asks whether the field is set" {
+    assert blood("""
+        void() SUB_Null = {};
+        void() switch_use = { self.use = SUB_Null; self.touch = SUB_Null; };
+        void() button = { self.use = switch_use; if (self.touch) dprint ("busy"); if (self.enemy.use) self.enemy.use (); };
+        """)? == """
+        priv fn sub_null(mut _w: World, _me: qc.Entity, _other: qc.Entity) {}
+
+        priv fn switch_use(mut w: World, me: qc.Entity, _other: qc.Entity) {
+            w.ents[me.i].use_it = .None
+            w.ents[me.i].touch = .Some(sub_null)
+        }
+
+        pub fn button(mut w: World, me: qc.Entity) {
+            w.ents[me.i].use_it = .Some(switch_use)
+            if w.ents[me.i].touch is .Some(_) { w.engine.dprint("busy") }
+            let enemy = w.ents[me.i].enemy
+            if w.ents[enemy.i].use_it is .Some(use_it) { use_it(mut w, me, qc.WORLD) }
+        }
+
+        """
+}
+
+test "a field remembers whether another holds the function that something asks for" {
+    assert blood("""
+        void() SUB_Null = {};
+        void() leap_touch = { self.touch = SUB_Null; };
+        void() bat_think = { if (self.touch == leap_touch) dprint ("leaping"); self.touch = leap_touch; };
+        void() bat = { self.think = bat_think; };
+        """)? == """
+        priv fn leap_touch(mut w: World, me: qc.Entity, _other: qc.Entity) {
+            w.ents[me.i].touch = .None
+            w.ents[me.i].touch_is_leap_touch = false
+        }
+
+        priv fn bat_think(mut w: World, me: qc.Entity) {
+            if w.ents[me.i].touch_is_leap_touch { w.engine.dprint("leaping") }
+            w.ents[me.i].touch = .Some(leap_touch)
+            w.ents[me.i].touch_is_leap_touch = true
+        }
+
+        pub fn bat(mut w: World, me: qc.Entity) { w.ents[me.i].think = .Some(bat_think) }
+
+        """
+}
+
+test "a new entity's field is told that it holds another function, if it may have held the one asked for" {
+    assert blood("""
+        .void() act;
+        void() Flash = { dprint ("flash"); };
+        void() Glow = { dprint ("glow"); };
+        void(float bright) lamp_new =
+        {
+            local entity e;
+            e = spawn ();
+            e.act = Flash;
+            if (bright) e.act = Glow;
+            if (e.act == Flash) dprint ("dim");
+        };
+        void() lamp_find =
+        {
+            local entity e;
+            e = find (world, classname, "lamp");
+            if (!e) e = spawn ();
+            e.act = Glow;
+        };
+        """)? == """
+        priv fn flash(mut w: World, _me: qc.Entity) { w.engine.dprint("flash") }
+
+        priv fn glow(mut w: World, _me: qc.Entity) { w.engine.dprint("glow") }
+
+        priv fn lamp_new(mut w: World, bright: f32) {
+            let e = w.spawn()
+            w.ents[e.i].act = .Some(flash)
+            w.ents[e.i].act_is_flash = true
+            if bright != 0.0 {
+                w.ents[e.i].act = .Some(glow)
+                w.ents[e.i].act_is_flash = false
+            }
+            if w.ents[e.i].act_is_flash { w.engine.dprint("dim") }
+        }
+
+        pub fn lamp_find(mut w: World, _me: qc.Entity) {
+            let e = w.find(qc.WORLD) { e => w.ents[e.i].classname == "lamp" }
+            if e == qc.WORLD { e = w.spawn() }
+            w.ents[e.i].act = .Some(glow)
+            w.ents[e.i].act_is_flash = false
+        }
+
+        """
+}
+
+test "a function that's run for an entity that was found says what it puts in a field" {
+    assert blood("""
+        .void() act;
+        void() Flash = { dprint ("flash"); };
+        void() Glow = { dprint ("glow"); };
+        void() dim = { self.act = Glow; };
+        void() dim_all =
+        {
+            local entity old;
+            old = self;
+            self = find (world, classname, "lamp");
+            dim ();
+            self = old;
+        };
+        void() lamp = { if (self.act == Flash) dprint ("on"); self.act = Flash; };
+        """)? == """
+        priv fn flash(mut w: World, _me: qc.Entity) { w.engine.dprint("flash") }
+
+        priv fn glow(mut w: World, _me: qc.Entity) { w.engine.dprint("glow") }
+
+        priv fn dim(mut w: World, me: qc.Entity) {
+            w.ents[me.i].act = .Some(glow)
+            w.ents[me.i].act_is_flash = false
+        }
+
+        pub fn dim_all(mut w: World, _me: qc.Entity) {
+            let found = w.find(qc.WORLD) { e => w.ents[e.i].classname == "lamp" }
+            dim(mut w, found)
+        }
+
+        pub fn lamp(mut w: World, me: qc.Entity) {
+            if w.ents[me.i].act_is_flash { w.engine.dprint("on") }
+            w.ents[me.i].act = .Some(flash)
+            w.ents[me.i].act_is_flash = true
+        }
+
+        """
+}
+
+test "a frame line puts a function in `think` too" {
+    assert blood("""
+        $$frame a1 a2
+        void() bat_fly1 = [$$a1, bat_fly2] {};
+        void() bat_fly2 = [$$a2, bat_fly1] {};
+        void() bat = { bat_fly1 (); if (self.think == bat_fly2) dprint ("up"); };
+        """)? == """
+        // Each animation's first frame, in the order that the model numbers them.
+        priv const A: f32 = 0.0
+
+        priv fn bat_fly1(mut w: World, me: qc.Entity) {
+            w.animate(me, A, bat_fly2)
+            w.ents[me.i].think_is_bat_fly2 = true
+        }
+
+        priv fn bat_fly2(mut w: World, me: qc.Entity) {
+            w.animate(me, A + 1.0, bat_fly1)
+            w.ents[me.i].think_is_bat_fly2 = false
+        }
+
+        pub fn bat(mut w: World, me: qc.Entity) {
+            bat_fly1(mut w, me)
+            if w.ents[me.i].think_is_bat_fly2 { w.engine.dprint("up") }
+        }
+
+        """
+}
+
+test "a comparison of functions that can't be kept track of is refused" {
+    assert notes("""
+        .void() act;
+        void() Flash = { dprint ("flash"); };
+        void() lamp = { while (self.act = self.use) dprint ("on"); if (self.act == Flash) self.act = self.use; self.use = Flash; };
+        """)? == [
+        "game.qc:3:33: qc2b doesn't translate a comparison of functions, when a loop's condition assigns one",
+        "game.qc:3:92: qc2b doesn't translate a comparison of functions, when the one that's assigned here could be either",
+    ]
+}
+
+test "an assignment inside another statement is done before it" {
+    assert blood("""
+        .entity chain;
+        float() lit = { self.frame = self.frame + 1; return 2; };
+        void(float a, float b) show = {};
+        void() lamp =
+        {
+            local float a, b;
+            local entity e;
+            self.health = a = 7;
+            if ((b = lit ()) > 1) dprint ("bright");
+            show (b, b = 5);
+            self.frame = self.frame + (self.frame = 3);
+            self.owner = self = spawn ();
+            while (e = e.chain) e.health = b;
+        };
+        """)? == """
+        priv fn lit(mut w: World, me: qc.Entity) -> f32 {
+            w.ents[me.i].frame += 1.0
+            2.0
+        }
+
+        priv fn show(_a: f32, _b: f32) {}
+
+        pub fn lamp(mut w: World, me: qc.Entity) {
+            w.ents[me.i].health = 7.0
+            let b = lit(mut w, me)
+            if b > 1.0 { w.engine.dprint("bright") }
+            let b: f32 = 5.0
+            let frame = w.ents[me.i].frame
+            w.ents[me.i].frame = 3.0
+            w.ents[me.i].frame = frame + 3.0
+            let spawned = w.spawn()
+            w.ents[me.i].owner = spawned
+            let e = qc.WORLD
+            loop {
+                e = w.ents[e.i].chain
+                if e == qc.WORLD { break }
+                w.ents[e.i].health = b
+            }
+        }
+
+        """
+}
+
+test "a float is a `bool` or flags if everything that uses it agrees" {
+    assert blood("""
+        float LIT = 4;
+        .float spawnflags, ready, count;
+        float(entity e) is_ready = { if (e.count > 3) return TRUE; return FALSE; };
+        void() lamp =
+        {
+            self.solid = SOLID_TRIGGER;
+            if (self.spawnflags & LIT) self.ready = TRUE;
+            self.count = 1 - (self.spawnflags & LIT);
+            self.spawnflags = self.spawnflags | LIT;
+            if (!(self.flags & FL_ONGROUND) && is_ready (self)) self.ready = FALSE;
+        };
+        """)? == """
+        priv const LIT: u32 = 4
+
+        priv fn is_ready(w: World, e: qc.Entity) -> bool { w.ents[e.i].count > 3.0 }
+
+        pub fn lamp(mut w: World, me: qc.Entity) {
+            w.ents[me.i].solid = .Trigger
+            if w.ents[me.i].spawnflags & LIT != 0 { w.ents[me.i].ready = true }
+            w.ents[me.i].count = 1.0 - (w.ents[me.i].spawnflags & LIT).to_f32()
+            w.ents[me.i].spawnflags |= LIT
+            if w.ents[me.i].flags & qc.FL_ONGROUND == 0 && is_ready(w, me) { w.ents[me.i].ready = false }
+        }
+
+        """
+}
+
+test "conditions stay conditions, and a missing `return` gives zero" {
+    assert blood("""
+        float(entity e) is_free = { if (e.health > 0) return FALSE; return TRUE; };
+        float(entity e) visible =
+        {
+            if (!e.model) return FALSE;
+            traceline (self.origin, e.origin, TRUE, self);
+            if (trace_fraction == 1) return TRUE;
+            return FALSE;
+        };
+        float(entity e, float n) rank =
+        {
+            if (e.health > n) return 2;
+            if (e.health < 0) return 0 - 1;
+        };
+        void() use_all =
+        {
+            if (is_free (self)) remove (self);
+            else if (visible (self.enemy)) dprint ("seen");
+            else if (rank (self, 3) == 2) { if (self.enemy) dprint ("two"); }
+            else dprint ("one");
+        };
+        """)? == """
+        priv fn is_free(w: World, e: qc.Entity) -> bool { w.ents[e.i].health <= 0.0 }
+
+        priv fn visible(mut w: World, me: qc.Entity, e: qc.Entity) -> bool {
+            if w.ents[e.i].model.is_empty() { return false }
+            w.engine.traceline(w.ents[me.i].origin, w.ents[e.i].origin, true, me)
+            w.engine.trace_fraction == 1.0
+        }
+
+        priv fn rank(w: World, e: qc.Entity, n: f32) -> f32 {
+            if w.ents[e.i].health > n { return 2.0 }
+            if w.ents[e.i].health < 0.0 { return -1.0 }
+            0.0
+        }
+
+        pub fn use_all(mut w: World, me: qc.Entity) {
+            if is_free(w, me) {
+                w.remove(me)
+            } else if visible(mut w, me, w.ents[me.i].enemy) {
+                w.engine.dprint("seen")
+            } else if rank(w, me, 3.0) == 2.0 {
+                if w.ents[me.i].enemy != qc.WORLD { w.engine.dprint("two") }
+            } else {
+                w.engine.dprint("one")
+            }
+        }
+
+        """
+}
+test "what QuakeC works out regardless comes first, and in the same order" {
+    assert blood("""
+        .float count;
+        float() next = { self.count = self.count + 1; return self.count; };
+        void() dice =
+        {
+            local float a, b;
+            if (self.health > 5 && random () < 0.5) self.health = 1;
+            if (self.count == 1 || next () > 3) dprint ("three");
+            a = self.count + next ();
+            b = a;
+            a = b == 2 && self.health;
+            self.health = a + b;
+        };
+        """)? == """
+        priv fn next(mut w: World, me: qc.Entity) -> f32 {
+            w.ents[me.i].count += 1.0
+            w.ents[me.i].count
+        }
+
+        pub fn dice(mut w: World, me: qc.Entity) {
+            let by_chance = w.engine.random() < 0.5
+            if w.ents[me.i].health > 5.0 && by_chance { w.ents[me.i].health = 1.0 }
+            let is_so = w.ents[me.i].count == 1.0
+            let is_so2 = next(mut w, me) > 3.0
+            if is_so || is_so2 { w.engine.dprint("three") }
+            let b = w.ents[me.i].count + next(mut w, me)
+            let a: f32 = if b == 2.0 { 1.0 } else { 0.0 }
+            w.ents[me.i].health = a + b
+        }
+
+        """
+}
+
+test "locals are declared where they get their value, and once for each use" {
+    assert blood("""
+        void(float n) say = { dprint (ftos (n)); };
+        void() table =
+        {
+            local float i, size;
+            local vector v;
+            local string s;
+            if (random () < 0.5) s = "low"; else s = "high";
+            i = 0;
+            while (i < 3) { say (i); i = i + 1; }
+            i = self.health;
+            if (i > 1) { size = i * 2; say (size); }
+            v_x = 1; v_y = i; v_z = 0 - i;
+            do { v = v * 0.5; } while (vlen (v) > 1);
+            dprint (s);
+        };
+        """)? == """
+        priv fn say(mut w: World, n: f32) { w.engine.dprint(qc.ftos(n)) }
+
+        pub fn table(mut w: World, me: qc.Entity) {
+            let s = if w.engine.random() < 0.5 { "low" } else { "high" }
+            let i: f32 = 0.0
+            while i < 3.0 {
+                say(mut w, i)
+                i += 1.0
+            }
+            let i = w.ents[me.i].health
+            if i > 1.0 {
+                let size = i * 2.0
+                say(mut w, size)
+            }
+            let v = qc.vec3(1.0, i, -i)
+            loop {
+                v = v.scale(0.5)
+                if qc.vlen(v) <= 1.0 { break }
+            }
+            w.engine.dprint(s)
+        }
+
+        """
+}
+
+test "a local's name goes to the next thing that it's used for, unless both are needed at once" {
+    assert blood("""
+        void() f = {
+            local float i, left;
+            i = random ();
+            self.health = i * 2;
+            i = random ();
+            while (i > 1) {
+                left = i;
+                i = random ();
+                self.health = i + left;
+            }
+            if (self.health) {
+                left = random ();
+                self.health = left * 3;
+            }
+        };
+        void() g = {
+            local float i, j;
+            i = random () * 5;
+            self.health = i;
+            j = i;
+            i = random () * 7;
+            self.health = i * j * j;
+        };
+        void() h = {
+            local float x, y, z;
+            if (self.health > 5)
+                x = y;
+            else
+                x = z;
+            self.health = x * 2 * x;
+        };
+        """)? == """
+        pub fn f(mut w: World, me: qc.Entity) {
+            let i = w.engine.random()
+            w.ents[me.i].health = i * 2.0
+            let i = w.engine.random()
+            while i > 1.0 {
+                let left = i
+                i = w.engine.random()
+                w.ents[me.i].health = i + left
+            }
+            if w.ents[me.i].health != 0.0 {
+                let left = w.engine.random()
+                w.ents[me.i].health = left * 3.0
+            }
+        }
+
+        pub fn g(mut w: World, me: qc.Entity) {
+            let i = w.engine.random() * 5.0
+            w.ents[me.i].health = i
+            let i2 = w.engine.random() * 7.0
+            w.ents[me.i].health = i2 * i * i
+        }
+
+        pub fn h(mut w: World, me: qc.Entity) {
+            let x: f32 = 0.0
+            if w.ents[me.i].health > 5.0 {
+                let y: f32 = 0.0
+                x = y
+            } else {
+                let z: f32 = 0.0
+                x = z
+            }
+            w.ents[me.i].health = x * 2.0 * x
+        }
+
+        """
+}
+
+test "a function with thousands of statements takes no time to speak of" {
+    let reused = "void() f = {\nlocal float i;\n"
+    let distinct = "void() g = {\n"
+    for i in 0..4000 {
+        reused.push("i = random (); if (i > $i) self.health = i;\n")
+        distinct.push("local float v$i; v$i = random () + $i; self.health = v$i * v$i;\n")
+    }
+    let text = blood("$reused};\n$distinct};\n")?
+    assert text.contains("    let i = w.engine.random()\n    if i > 3999.0 {")
+    assert text.contains("    let v3999 = w.engine.random() + 3999.0")
+}
+
+test "fields, text and entities follow Blood's rules for borrowing" {
+    assert blood("""
+        void() open =
+        {
+            local entity t;
+            t = find (world, targetname, self.target);
+            while (t)
+            {
+                t.origin = t.origin + '0 0 8';
+                t.message = self.message;
+                setorigin (t, t.origin);
+                t = find (t, targetname, self.target);
+            }
+            if (self.message) sound (self, CHAN_VOICE, "misc/talk.wav", 1, ATTN_NORM);
+            sound (self.owner, CHAN_WEAPON, self.message, 0.5, ATTN_IDLE);
+        };
+        void() door = { self.use = open; self.enemy.health = self.enemy.health * 2; self.enemy.enemy = self; };
+        """)? == """
+        priv fn open(mut w: World, me: qc.Entity, _other: qc.Entity) {
+            let t = w.find(qc.WORLD) { e => w.ents[e.i].targetname == w.ents[me.i].target }
+            while t != qc.WORLD {
+                w.ents[t.i].origin = w.ents[t.i].origin.add(qc.vec3(0.0, 0.0, 8.0))
+                w.ents[t.i].message = w.ents[me.i].message.clone()
+                w.setorigin(t, w.ents[t.i].origin)
+                t = w.find(t) { e => w.ents[e.i].targetname == w.ents[me.i].target }
+            }
+            if !w.ents[me.i].message.is_empty() { w.engine.sound(me, "misc/talk.wav") }
+            w.engine.sound(w.ents[me.i].owner, w.ents[me.i].message, .Weapon, 0.5, .Idle)
+        }
+
+        pub fn door(mut w: World, me: qc.Entity) {
+            w.ents[me.i].use_it = .Some(open)
+            let enemy = w.ents[me.i].enemy
+            w.ents[enemy.i].health *= 2.0
+            w.ents[enemy.i].enemy = me
+        }
+
+        """
+}
+
+test "a function in a field gets a variable before it's passed on" {
+    assert blood("""
+        .void() act;
+        void(void() what, string why) run = { if (what) what (); dprint (why); };
+        void() flash = { run (self.act, self.message); };
+        void() lamp = { self.act = flash; run (flash, "on"); };
+        """)? == """
+        priv fn run(mut w: World, me: qc.Entity, what: Option<fn(mut World, qc.Entity)>, why: str) {
+            if what is .Some(callback) { callback(mut w, me) }
+            w.engine.dprint(why)
+        }
+
+        priv fn flash(mut w: World, me: qc.Entity) {
+            let act = w.ents[me.i].act
+            run(mut w, me, act, w.ents[me.i].message.clone())
+        }
+
+        pub fn lamp(mut w: World, me: qc.Entity) {
+            w.ents[me.i].act = .Some(flash)
+            run(mut w, me, .Some(flash), "on")
+        }
+
+        """
+}
+
+test "what the world lends gets a variable before a call that needs the world" {
+    assert blood("""
+        entity last;
+        string mood;
+        float(entity e, string s) call = { last = e; mood = s; return time; };
+        void(entity e, float n) heal = { e.health = n; };
+        vector() push = { self.health = 9; return v_up; };
+        void() lamp =
+        {
+            self.velocity = self.enemy.velocity * call (self.owner, mood);
+            self.angles = self.health * push ();
+            if (mood == self.message) heal (self.enemy, self.health);
+            if (mood != ftos (call (last.enemy, "x"))) call (last, mood);
+        };
+        """)? == """
+        priv fn call(mut w: World, e: qc.Entity, s: str) -> f32 {
+            w.last = e
+            w.mood = s.clone()
+            w.engine.time
+        }
+
+        priv fn heal(mut w: World, e: qc.Entity, n: f32) { w.ents[e.i].health = n }
+
+        priv fn push(mut w: World, me: qc.Entity) -> qc.Vec3 {
+            w.ents[me.i].health = 9.0
+            w.engine.v_up
+        }
+
+        pub fn lamp(mut w: World, me: qc.Entity) {
+            let enemy = w.ents[me.i].enemy
+            let velocity = w.ents[enemy.i].velocity
+            let owner = w.ents[me.i].owner
+            w.ents[me.i].velocity = velocity.scale(call(mut w, owner, w.mood.clone()))
+            let health = w.ents[me.i].health
+            w.ents[me.i].angles = push(mut w, me).scale(health)
+            if w.mood == w.ents[me.i].message { heal(mut w, enemy, w.ents[me.i].health) }
+            let enemy2 = w.ents[w.last.i].enemy
+            let result = qc.ftos(call(mut w, enemy2, "x"))
+            if w.mood != result {
+                let last = w.last
+                let _ = call(mut w, last, w.mood.clone())
+            }
+        }
+
+        """
+}
+
+test "one of the engine's functions isn't lent what it may change" {
+    assert blood("""
+        entity last;
+        vector spot;
+        void() keep = { last = self; spot = self.origin; };
+        void() lamp =
+        {
+            makevectors (v_right);
+            makevectors (spot);
+            traceline (v_up, spot, FALSE, last);
+            setorigin (self, v_up);
+            setorigin (self, spot);
+            setorigin (self, self.enemy.origin);
+            remove (last);
+        };
+        """)? == """
+        pub fn keep(mut w: World, me: qc.Entity) {
+            w.last = me
+            w.spot = w.ents[me.i].origin
+        }
+
+        pub fn lamp(mut w: World, me: qc.Entity) {
+            let v_right = w.engine.v_right
+            w.engine.makevectors(v_right)
+            w.engine.makevectors(w.spot)
+            w.engine.traceline(w.engine.v_up, w.spot, false, w.last)
+            let v_up = w.engine.v_up
+            w.setorigin(me, v_up)
+            let spot = w.spot
+            w.setorigin(me, spot)
+            let enemy = w.ents[me.i].enemy
+            w.setorigin(me, w.ents[enemy.i].origin)
+            let last = w.last
+            w.remove(last)
+        }
+
+        """
+}
+
+test "what a `find` looks for is declared where its closure can see it, under another name than its own" {
+    assert blood("""
+        entity last;
+        void() lamp = { if (self.health) last = find (world, model, self.enemy.model); dprint ("lamp"); };
+        void() fan =
+        {
+            local entity e;
+            while (last)
+            {
+                e = self.enemy;
+                last = find (last, model, e.model);
+            }
+        };
+        """)? == """
+        pub fn lamp(mut w: World, me: qc.Entity) {
+            let enemy = qc.WORLD
+            if w.ents[me.i].health != 0.0 {
+                enemy = w.ents[me.i].enemy
+                w.last = w.find(qc.WORLD) { e => w.ents[e.i].model == w.ents[enemy.i].model }
+            }
+            w.engine.dprint("lamp")
+        }
+
+        pub fn fan(mut w: World, me: qc.Entity) {
+            while w.last != qc.WORLD {
+                let e = w.ents[me.i].enemy
+                let last = w.last
+                w.last = w.find(last) { e2 => w.ents[e2.i].model == w.ents[e.i].model }
+            }
+        }
+
+        """
+}
+
+test "each parameter has a name of its own, whatever QuakeC calls it" {
+    assert blood("""
+        .void(entity me, float w, string heal) act;
+        void() heal = { self.health = 5; };
+        void(entity me, float initial_n, float n) hurt = { n = n + initial_n; self.health = n; };
+        void() rest = { self.act (self, 1, "x"); hurt (self, 1, 2); };
+        void() lamp = { self.act = heal; self.think = rest; };
+        """)? == """
+        priv fn heal(mut w: World, me: qc.Entity, _me2: qc.Entity, _w: bool, _heal: str) { w.ents[me.i].health = 5.0 }
+
+        priv fn hurt(mut w: World, me: qc.Entity, _me2: qc.Entity, initial_n: f32, initial_n2: f32) {
+            let n = initial_n2
+            n += initial_n
+            w.ents[me.i].health = n
+        }
+
+        priv fn rest(mut w: World, me: qc.Entity) {
+            if w.ents[me.i].act is .Some(act) { act(mut w, me, me, true, "x") }
+            hurt(mut w, me, me, 1.0, 2.0)
+        }
+
+        pub fn lamp(mut w: World, me: qc.Entity) {
+            w.ents[me.i].act = .Some(heal)
+            w.ents[me.i].think = .Some(rest)
+        }
+
+        """
+}
+
+test "what a function in a field gives back is kept under a name that hides nothing" {
+    assert blood("""
+        .string(entity e) describe;
+        .float(float n) sfn;
+        string(entity e) named = { return e.model; };
+        float(float n) plus = { return n + 1; };
+        void() load = {
+            local float ask, answer;
+            ask = random ();
+            answer = random ();
+            self.describe = named;
+            self.sfn = plus;
+            self.message = self.describe (self);
+            self.health = self.sfn (ask) * ask + answer;
+        };
+        """)? == """
+        priv fn named(mut w: World, _me: qc.Entity, e: qc.Entity) -> str { w.ents[e.i].model.clone() }
+
+        priv fn plus(mut _w: World, _me: qc.Entity, n: f32) -> f32 { n + 1.0 }
+
+        pub fn load(mut w: World, me: qc.Entity) {
+            let ask = w.engine.random()
+            let answer = w.engine.random()
+            w.ents[me.i].describe = .Some(named)
+            w.ents[me.i].sfn = .Some(plus)
+            let answer2 = if w.ents[me.i].describe is .Some(describe) { describe(mut w, me, me).clone() } else { "" }
+            w.ents[me.i].message = answer2
+            let answer3 = if w.ents[me.i].sfn is .Some(sfn) { sfn(mut w, me, ask) } else { 0.0 }
+            w.ents[me.i].health = answer3 * ask + answer
+        }
+
+        """
+}
+
+test "a function in a field that would be lent a vector or a text is refused" {
+    assert notes("""
+        .void(vector v) push;
+        .void(string s) say;
+        void(vector v) shove = { self.velocity = v; };
+        void(string s) shout = { self.message = s; };
+        void() load = {
+            self.push = shove;
+            self.say = shout;
+            self.say ("now");
+            self.say (self.model);
+            self.push (self.origin);
+        };
+        """)? == [
+        "game.qc:9:9: qc2b doesn't translate a call of a function in a field or a variable with a vector or a changing text",
+        "game.qc:10:9: qc2b doesn't translate a call of a function in a field or a variable with a vector or a changing text",
+    ]
+}
+
+test "a precache gives back the name that it's given" {
+    assert blood("""
+        string(string s) precache_model = #20;
+        void(entity e, string m) setmodel = #3;
+        void() load = {
+            precache_model ("progs/a.mdl");
+            self.model = precache_model ("progs/b.mdl");
+        };
+        """)? == """
+        pub fn load(mut w: World, me: qc.Entity) {
+            w.engine.precache_model("progs/a.mdl")
+            w.engine.precache_model("progs/b.mdl")
+            w.ents[me.i].model = "progs/b.mdl"
+        }
+
+        """
+}
+
+test "text says what it said, with nothing in it for Blood to fill in" {
+    assert blood("""
+        void() sign = { dprint ("$$name owes $${x} {y}, 5$$\\n"); };
+        """)? == """
+        pub fn sign(mut engine: qc.Engine) { engine.dprint("$$$$name owes $$$${x} {y}, 5$$$$\\n") }
+
+        """
+}
+
+test "a number keeps its sign in `&` and `|`, though flags have none" {
+    assert blood("""
+        .float spawnflags, state;
+        void() lamp =
+        {
+            local float n, m;
+            n = 0 - 5;
+            m = n & 6;
+            if (n & 4) m = m + 1;
+            self.state = m | n;
+            self.flags = self.flags & -5;
+            self.spawnflags = self.spawnflags & 3 | 8;
+        };
+        """)? == """
+        pub fn lamp(mut w: World, me: qc.Entity) {
+            let n: f32 = -5.0
+            let m = (n.to_i32() & 6).to_f32()
+            if n.to_i32() & 4 != 0 { m += 1.0 }
+            w.ents[me.i].state = (m.to_i32() | n.to_i32()).to_f32()
+            w.ents[me.i].flags = (w.ents[me.i].flags.to_i32() & (-5)).to_u32()
+            w.ents[me.i].spawnflags = (w.ents[me.i].spawnflags & 3) | 8
+        }
+
+        """
+}
+
+test "the engine's own numbers stay numbers where flags go too" {
+    assert blood("""
+        void(float n) say = { dprint (ftos (n)); };
+        void() lamp = { say (self.flags); say (self.frame); say (self.flags & FL_ONGROUND); };
+        """)? == """
+        priv fn say(mut w: World, n: f32) { w.engine.dprint(qc.ftos(n)) }
+
+        pub fn lamp(mut w: World, me: qc.Entity) {
+            say(mut w, w.ents[me.i].flags.to_f32())
+            say(mut w, w.ents[me.i].frame)
+            say(mut w, (w.ents[me.i].flags & qc.FL_ONGROUND).to_f32())
+        }
+
+        """
+}
+
+test "a count that a number is taken from can go below 0, though its bits are looked at" {
+    assert blood("""
+        .float count, mask;
+        void() tick = {
+            self.count = self.count - 1;
+            if (self.count & 1)
+                self.frame = (self.mask & 3) - 1;
+        };
+        """)? == """
+        pub fn tick(mut w: World, me: qc.Entity) {
+            w.ents[me.i].count -= 1.0
+            if w.ents[me.i].count.to_i32() & 1 != 0 { w.ents[me.i].frame = (w.ents[me.i].mask & 3).to_f32() - 1.0 }
+        }
+
+        """
+}
+
+test "numbers say which type they are where nothing else does" {
+    assert blood("""
+        void() lamp =
+        {
+            local float n;
+            n = 1 / 0;
+            if (5 > 3) n = n & 1;
+            self.health = n + ((-1) & 1);
+            if ((3 & 1) == 1) self.solid = SOLID_NOT;
+            if ((n > 1) + 1 > 1) dprint ("on");
+            if ((n > 1) < self.health) dprint ("off");
+        };
+        """)? == """
+        pub fn lamp(mut w: World, me: qc.Entity) {
+            let n: f32 = 1.0 / 0.0
+            if 5.0f32 > 3.0 { n = (n.to_i32() & 1).to_f32() }
+            w.ents[me.i].health = n + ((-1i32) & 1).to_f32()
+            if 3u32 & 1 == 1 { w.ents[me.i].solid = .Not }
+            if (if n > 1.0 { 1.0f32 } else { 0.0 }) + 1.0 > 1.0 { w.engine.dprint("on") }
+            if (if n > 1.0 { 1.0f32 } else { 0.0 }) < w.ents[me.i].health { w.engine.dprint("off") }
+        }
+
+        """
+}
+
+test "what one of the engine's enums has no answer for is refused" {
+    assert notes("""
+        void() lamp = { if (self.solid > SOLID_NOT) self.flags = 0.5; if (self.solid == 2.5) dprint ("half"); };
+        """)? == [
+        "game.qc:1:32: qc2b doesn't translate `>` between `qc.Solid`s",
+        "game.qc:1:58: qc2b doesn't translate 0.5 as flags",
+        "game.qc:1:81: qc2b doesn't translate 2.5 as a `qc.Solid`",
+    ]
+}
+
+test "comments go where they were, and headings don't" {
+    assert translated("""
+        /* Copyright (C) 1996 Somebody
+
+           Free as in bats. */
+
+        // The bats of the attic.
+
+        /*QUAKED bat (1 0 0) (-8 -8 -8) (8 8 8)
+        A bat.
+        */
+        //============================
+
+        float BAT_HEALTH = 5;    // not much
+
+        /*
+        ================
+        bat_die
+
+        Falls down.
+        ================
+        */
+        void() bat_die =
+        {
+        //    self.health = 0;
+            self.solid = SOLID_NOT;    // nothing to bump into
+
+            // and it stays there
+            self.nextthink = 0 - 1;
+        };
+
+        void() bat = { self.health = BAT_HEALTH; self.think = bat_die; };
+        """)?.text("game.blood") == """
+        // Copyright (C) 1996 Somebody
+        //
+        // Free as in bats.
+        //
+        // Translated from game.qc by qc2b.
+
+        namespace game
+
+        // The bats of the attic.
+
+        /// not much
+        priv const BAT_HEALTH: f32 = 5.0
+
+        /// Falls down.
+        priv fn bat_die(mut w: World, me: qc.Entity) {
+            w.ents[me.i].solid = .Not // nothing to bump into
+
+            // and it stays there
+            w.ents[me.i].nextthink = -1.0
+        }
+
+        /// QUAKED bat (1 0 0) (-8 -8 -8) (8 8 8)
+        /// A bat.
+        pub fn bat(mut w: World, me: qc.Entity) {
+            w.ents[me.i].health = BAT_HEALTH
+            w.ents[me.i].think = .Some(bat_die)
+        }
+
+        """
+}
+
+test "a spawn function keeps its name if Blood can have it" {
+    assert blood("""
+        void() item_armorInv = {};
+        void() DropAll = {};
+        void() StartFrame = {};
+        """)? == """
+        pub fn item_armorInv(mut _w: World, _me: qc.Entity) {}
+
+        pub fn drop_all(mut _w: World, _me: qc.Entity) {}
+
+        pub fn start_frame(mut _w: World) {}
+
+        """
+}
+
+test "what is left in `self` for a caller is reported" {
+    assert notes("""
+        void() leave = { self = self.enemy; };
+        void() monster_eel = { leave (); self.health = 1; };
+        """)? == [
+        "game.qc:2:30: `leave` leaves another entity in `self`, which is used after it: the translation goes on with the one from before",
+    ]
+}
+
+test "an `other` that may or may not have been changed is followed as it was, and reported" {
+    let source = """
+        .void() act;
+        void() swap = { other = self; };
+        void() ping = { if (other) dprint ("other"); };
+        void() lamp =
+        {
+            other = self.owner;
+            while (self.enemy) { if (self.act) self.act (); ping (); self = self.enemy; }
+        };
+        void() fan = { self.act = swap; };
+        """
+    assert blood(source)? == """
+        priv fn ping(mut w: World, other: qc.Entity) {
+            if other != qc.WORLD { w.engine.dprint("other") }
+        }
+
+        pub fn lamp(mut w: World, me: qc.Entity) {
+            let owner = w.ents[me.i].owner
+            let current = me
+            while w.ents[current.i].enemy != qc.WORLD {
+                if w.ents[current.i].act is .Some(act) { act(mut w, current) }
+                ping(mut w, owner)
+                current = w.ents[current.i].enemy
+            }
+        }
+
+        pub fn fan(mut w: World, me: qc.Entity) { w.ents[me.i].act = .None }
+
+        """
+    assert notes(source)? == [
+        "game.qc:7:49: `swap` leaves another entity in `other`, which is used after it: the translation goes on with the one from before",
+    ]
+}
+
+test "an `other` that nobody set is reported" {
+    assert notes("""
+        void() StartFrame = {};
+        void() PlayerPreThink = { self.enemy = other; };
+        """)? == [
+        "game.qc:2:8: `PlayerPreThink` uses `other`, which is only what was left there when it's called: the translation has the world",
+    ]
+}
+
+test "what id's compiler loses is reported" {
+    assert notes("""
+        float(float n) same = { return n; };
+        void() lamp = { self.health = random () + random (); };
+        void() fan = { sound (self, CHAN_VOICE, ftos (2), 1, same (1)); };
+        float() one = { return vlen ('1 0 0'); };
+        void() heater = { walkmove (1, one ()); };
+        """)? == [
+        "game.qc:2:38: id's compiler loses the first call's result here: the translation keeps both",
+        "game.qc:3:46: id's compiler loses an earlier argument to this call: the translation keeps it",
+        "game.qc:3:59: id's compiler loses an earlier argument to this call: the translation keeps it",
+        "game.qc:5:36: id's compiler loses an earlier argument to this call: the translation keeps it",
+    ]
+}
+
+test "an argument that a call leaves out is nothing of its own type, and is reported once" {
+    let source = """
+        void(void() what, entity who, string why) run = { if (what) what (); if (who) dprint (why); };
+        void() flash = { run (); };
+        """
+    assert blood(source)? == """
+        priv fn run(mut w: World, me: qc.Entity, what: Option<fn(mut World, qc.Entity)>, who: qc.Entity, why: str) {
+            if what is .Some(callback) { callback(mut w, me) }
+            if who != qc.WORLD { w.engine.dprint(why) }
+        }
+
+        pub fn flash(mut w: World, me: qc.Entity) { run(mut w, me, .None, qc.WORLD, "") }
+
+        """
+    assert notes(source)? == [
+        "game.qc:2:22: `run` is called without all of its arguments, and gets whatever the last call had there: the translation passes nothing",
+    ]
+}
+
+test "a parameter that recursion changes is reported, unless a `local` keeps it" {
+    assert notes("""
+        float(float n) fact = { if (n < 2) return 1; return n * fact (n - 1); };
+        float(float n) kept = { local float m; if (n < 2) return 1; return n * kept (n - 1); };
+        float(float n) down = { if (n < 2) return 1; return down (n - 1); };
+        void() lamp = { self.health = fact (3); self.health = kept (3); self.health = down (3); };
+        """)? == [
+        "game.qc:1:53: id's compiler loses `n` when `fact` ends up calling itself before this: the translation keeps it",
+    ]
+}
+
+test "what's half worked out when a function ends up calling itself is reported, `local` or not" {
+    assert notes("""
+        void() ring;
+        float() share = { if (self.enemy) ring (); return self.health; };
+        void() ring = { local float n; self.health = share (); n = self.health / share (); self.frame = n - 1; };
+        float() once = { return self.health + random (); };
+        """)? == [
+        "game.qc:3:44: id's compiler loses what comes before this when the call after it leads back to `ring`: the translation keeps it",
+        "game.qc:3:72: id's compiler loses what comes before this when the call after it leads back to `ring`: the translation keeps it",
+    ]
+}
+
+test "a global that changes along with every literal like it is reported" {
+    assert notes("""
+        float before = 7;
+        float turns = 7;
+        float count = 3;
+        string next = "e1m1";
+        float score = 5;
+        void() lamp = { turns = 1; count = count + 3; next = "e1m2"; score = 1; self.health = 7; };
+        void() fan = { self.message = "e1m1"; };
+        """)? == [
+        "game.qc:3:7: `count` starts as a value that's written out again below, and id's compiler has one place for them: what changes `count` changes those, and in the translation it doesn't",
+        "game.qc:4:8: `next` starts as a value that's written out again below, and id's compiler has one place for them: what changes `next` changes those, and in the translation it doesn't",
+    ]
+}
+
+test "a sound channel without a name is reported" {
+    assert notes("""
+        void() fan = { sound (self, 6, "fan.wav", 1, ATTN_NORM); };
+        """)? == [
+        "game.qc:1:29: sound channel 6 has no name: the translation uses `.Auto`",
+    ]
+}
+
+test "a local that may have nothing in it is reported" {
+    assert notes("""
+        void() lamp = { local float bright; if (self.enemy) bright = 2; self.health = bright; };
+        """)? == [
+        "game.qc:1:8: `bright` may be read before it's set: the translation starts it at nothing",
+    ]
+}
+
+test "text that may be set, but to nothing, is reported where an `if` asks for it" {
+    assert notes("""
+        string() name = { if (self.enemy) return self.model; return ""; };
+        void() sign =
+        {
+            if (self.message) dprint (self.message);
+            if (!self.target) self.target = "";
+            if (self.target != "") dprint (self.target);
+            if (self.target) dprint ("target");
+            if (name ()) dprint ("name");
+            if ("") dprint ("always");
+        };
+        """)? == [
+        "game.qc:7:13: `target` may be \"\" here, which QuakeC takes for something that's set: the translation takes it for nothing",
+        "game.qc:8:14: `name` may be \"\" here, which QuakeC takes for something that's set: the translation takes it for nothing",
+    ]
+}
+
+test "a name that a level may ask for is reported if it changes" {
+    assert notes("""
+        void() item_armorInv = {};
+        void() DropAll = {};
+        void() StartFrame = {};
+        .float maxSpeed;
+        """)? == [
+        "game.qc:4:8: the field `maxSpeed` is now `max_speed`, so the engine and maps can't find it",
+        "game.qc:2:8: the function `DropAll` is now `drop_all`, so the engine and maps can't find it",
+    ]
+}
+
+test "names that only differ as QuakeC sees them still differ" {
+    assert blood("""
+        .float AmmoLeft, ammo_left, is_free;
+        float LampCount, lamp_count, engine;
+        void() Fail = { LampCount = LampCount + 1; self.AmmoLeft = self.ammo_left; };
+        void() fn = { lamp_count = LampCount + engine; };
+        void() Lamp = { Fail (); fn (); engine = lamp_count; };
+        void() lamp = { local float mut, _; mut = random (); _ = mut * 2; self.is_free = _ + mut; Lamp (); };
+        """)? == """
+        priv fn fail2(mut w: World, me: qc.Entity) {
+            w.lamp_count2 += 1.0
+            w.ents[me.i].ammo_left2 = w.ents[me.i].ammo_left
+        }
+
+        priv fn fn_it(mut w: World) { w.lamp_count = w.lamp_count2 + w.engine2 }
+
+        priv fn lamp2(mut w: World, me: qc.Entity) {
+            fail2(mut w, me)
+            fn_it(mut w)
+            w.engine2 = w.lamp_count
+        }
+
+        pub fn lamp(mut w: World, me: qc.Entity) {
+            let mut_it = w.engine.random()
+            let __it = mut_it * 2.0
+            w.ents[me.i].is_free2 = __it + mut_it
+            lamp2(mut w, me)
+        }
+
+        """
+}
+
+test "a file or a folder whose name means something else to Blood gets another" {
+    let names = ["package.qc", "code/combat_tests.qc", "My Ammo.qc", "World.qc"]
+    let functions = ["one", "two", "three", "four"]
+    let sources: Vec<Source> = [source("defs.qc", DEFS)?]
+    for i in 0..names.len() {
+        sources.push(source(names[i], "void() ${functions[i]} = { self.health = $i; };")?)
+    }
+    let paths = [file.path.clone() for file in translate(sources, "game")?.files]
+    assert paths == ["defs.blood", "package2.blood", "combat_tests_code.blood", "my_ammo.blood", "world.blood", "engine.blood", "package.blood"]
+    assert [package_name(folder) for folder in ["out/dm4", "My Game-2", "3d", "qc", "."]] == ["dm4", "my_game_2", "game_3d", "game_qc", "game"]
+}
+
+test "a field that's only known as the game runs is refused" {
+    assert notes("""
+        void(.string field) seek = { self.enemy = find (world, field, "x"); };
+        void() eye = { seek (target); };
+        """)? == [
+        "game.qc:1:48: qc2b doesn't translate `find` with a field that's in a variable",
+        "game.qc:2:22: qc2b doesn't translate the field `target` as a value",
+    ]
+}
+
+test "`Edict` and `World` go where the engine's fields are declared, with the engine's first" {
+    let game = translated("""
+        // What a lamp needs.
+        .float bright;
+        entity last_lamp;
+        void() lamp = { self.bright = 2; last_lamp = self; self.owner = last_lamp; };
+        void() lamp_use = { last_lamp.bright = 3; };
+        """)?
+    assert [file.path.clone() for file in game.files] == ["defs.blood", "game.blood", "world.blood", "package.blood"]
+    assert game.text("defs.blood").ends_with("""
+            pub owner: qc.Entity = qc.WORLD
+            pub mins: qc.Vec3 = qc.Vec3 {}
+            pub maxs: qc.Vec3 = qc.Vec3 {}
+            pub size: qc.Vec3 = qc.Vec3 {}
+            pub ideal_yaw: f32 = 0.0
+            pub yaw_speed: f32 = 0.0
+            pub ltime: f32 = 0.0
+            pub goalentity: qc.Entity = qc.WORLD
+            pub chain: qc.Entity = qc.WORLD
+
+            // The game's own.
+            /// What a lamp needs.
+            pub bright: f32 = 0.0
+        }
+
+        pub struct World {
+            pub engine: qc.Engine = qc.Engine {}
+            pub ents: Vec<Edict> = []
+            pub last_lamp: qc.Entity = qc.WORLD
+        }
+
+        """)
+}
+
+test "a program without entities only takes the engine" {
+    let program = source("sum.qc", """
+        void(string s) dprint = #25;
+        string(float f) ftos = #26;
+        float total;
+        float(float n) triangle = { if (n < 1) return 0; return n + triangle (n - 1); };
+        void() play = { local float i; while (i < 3) { i = i + 1; dprint (ftos (triangle (i))); } dprint ("\\n"); };
+        """)?
+    let game = translate([program], "sum")?
+    assert [file.path.clone() for file in game.files] == ["sum.blood", "package.blood"]
+    assert game.text("sum.blood") == """
+        // Translated from sum.qc by qc2b.
+
+        namespace sum
+
+        priv fn triangle(n: f32) -> f32 {
+            if n < 1.0 { return 0.0 }
+            n + triangle(n - 1.0)
+        }
+
+        pub fn play(mut engine: qc.Engine) {
+            let i: f32 = 0.0
+            while i < 3.0 {
+                i += 1.0
+                engine.dprint(qc.ftos(triangle(i)))
+            }
+            engine.dprint("\\n")
+        }
+
+        """
+}

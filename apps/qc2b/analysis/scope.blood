@@ -1,0 +1,367 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+/// Finds where each of a function's variables is declared: at the first statement that uses it, in the
+/// innermost block that has every use of it. It goes by the numbers of the statements, which count up
+/// through the function.
+namespace qc2b
+
+/// Where a variable is there to be used: from the statement that declares it to the end of its block.
+@derive(Copy)
+priv struct Span {
+    start: u64
+    end: u64
+}
+
+/// A variable to declare at some statement.
+@derive(Copy)
+pub struct Start {
+    pub slot: u64
+    /// Whether something may look at it before anything's put there.
+    pub is_unset: bool
+}
+
+/// The scopes of a function's variables.
+pub struct Scopes {
+    /// The numbers of the statements that use each variable, and of those that set it.
+    priv uses: Map<u64, Vec<u64>> = Map.new()
+    priv sets: Map<u64, Vec<u64>> = Map.new()
+    /// Where each is declared. That's twice if both branches of an `if` have a use for it alone.
+    priv spans: Map<u64, Vec<Span>> = Map.new()
+    /// What's to be declared at each statement.
+    priv starts: Map<u64, Vec<Start>> = Map.new()
+}
+
+/// A statement's place among the others.
+@derive(Copy)
+priv struct Site {
+    /// The statement that it's inside of.
+    outer: Option<u64>
+    /// The first number after it, and after the block that it's in.
+    end: u64
+    block_end: u64
+}
+
+@derive(Copy)
+priv struct Use {
+    at: u64
+    is_unset: bool
+}
+
+/// Goes over a function to see what it does with its variables, and where.
+priv struct Survey {
+    sites: Map<u64, Site> = Map.new()
+    uses: Map<u64, Vec<Use>> = Map.new()
+    sets: Map<u64, Vec<u64>> = Map.new()
+    /// The variables that a `find` compares with, and the statements that call something, in order.
+    captured: Set<u64> = Set.new()
+    calls: Vec<u64> = []
+    /// Every loop, then those that this is inside of, the innermost last.
+    all_loops: Set<u64> = Set.new()
+    loops: Vec<u64> = []
+    /// Each loop with a variable that a turn may look at before it sets it.
+    carried: Set<(u64, u64)> = Set.new()
+    /// The last statement by which each variable is sure to have been set.
+    set_at: Track = Track {}
+    /// Whether the function has returned by now.
+    is_over: bool = false
+    /// The last number seen.
+    last: u64 = 0
+}
+
+/// Numbers the statements of every function in order. The condition at the end of a loop gets one too.
+pub fn Program.number_steps(mut p: Program) {
+    let last = p.keys
+    for f in mut p.functions {
+        f.steps = numbered(f.steps, mut last)
+    }
+    p.keys = last
+}
+
+priv fn numbered(steps: [Step], mut last: u64) -> Vec<Step> {
+    let out: Vec<Step> = []
+    for step in steps {
+        last += 1
+        let key = last
+        let kind: StepKind = match step.kind {
+            .Do(_) | .Return(_) => step.kind.clone()
+            .If(condition, then, otherwise) => {
+                let then = numbered(then, mut last)
+                .If(condition.clone(), then, numbered(otherwise, mut last))
+            }
+            .While(condition, body) => .While(condition.clone(), numbered(body, mut last))
+            .DoWhile(body, condition) => {
+                let body = numbered(body, mut last)
+                last += 1
+                .DoWhile(body, condition.clone())
+            }
+        }
+        out.push(Step { key, line: step.line, kind })
+    }
+    out
+}
+
+pub fn Scopes.new(p: Program, function: u64) -> Scopes {
+    let s = Survey {}
+    s.block(p, p.functions[function].steps, .None, .None)
+    let scopes = Scopes {}
+    for (slot, uses) in s.uses.entries() {
+        scopes.uses.insert(slot, [use.at for use in uses])
+        if p.functions[function].takes(slot) {
+            scopes.spans.insert(slot, [Span { start: 0, end: s.last + 1 }])
+        } else {
+            let found = s.declared(slot, uses, .None)
+            let is_loose = s.captured.contains(slot) && std.slice.any(found) { place => s.is_left_behind(place.0) }
+            if is_loose { found = [(s.outermost(found[0].0), std.slice.any(found) { place => place.1 })] }
+            for (span, is_unset) in found {
+                scopes.spans.push_entry(slot, span)
+                scopes.starts.push_entry(span.start, Start { slot, is_unset })
+            }
+        }
+    }
+    scopes.sets = std.mem.take(mut s.sets)
+    scopes
+}
+
+/// Whether a variable is there as the function starts.
+priv fn Function.takes(f: Function, slot: u64) -> bool { f.params.contains(slot) || slot == f.me || slot == f.other }
+
+/// What to declare at a statement.
+pub fn Scopes.starting(s: Scopes, step: Step) -> Vec<Start> { s.starts.get_cloned(step.key) ?? [] }
+
+/// Whether there's anything to declare at some statements, or inside them.
+pub fn Scopes.any_start(s: Scopes, steps: [Step]) -> bool {
+    for step in steps {
+        if s.starts.contains(step.key) { return true }
+        let is_inside = match step.kind {
+            .Do(_) | .Return(_) => false
+            .If(_, then, otherwise) => s.any_start(then) || s.any_start(otherwise)
+            .While(_, body) | .DoWhile(body, _) => s.any_start(body)
+        }
+        if is_inside { return true }
+    }
+    false
+}
+
+/// Every variable that's to be declared, with the statement that's the first to do it, in order.
+pub fn Scopes.in_order(s: Scopes) -> Vec<(u64, u64)> {
+    let firsts: Vec<(u64, u64)> = []
+    for (slot, spans) in s.spans.entries() {
+        if spans[0].start > 0 { firsts.push((spans[0].start, slot)) }
+    }
+    firsts.sort()
+    firsts
+}
+
+/// Whether a statement or anything after it uses a variable.
+pub fn Scopes.is_needed_from(s: Scopes, slot: u64, at: u64) -> bool { s.uses.get_view(slot) is .Some(uses) && uses[uses.len() - 1] >= at }
+
+/// Whether a statement is the first to use a variable.
+pub fn Scopes.is_first_use(s: Scopes, slot: u64, at: u64) -> bool { s.uses.get_view(slot) is .Some(uses) && uses[0] == at }
+
+/// Whether anything sets a variable from one statement up to another.
+pub fn Scopes.is_set_between(s: Scopes, slot: u64, start: u64, end: u64) -> bool {
+    s.sets.get_view(slot) is .Some(sets) && Span { start, end }.has_any(sets.view_of())
+}
+
+/// Whether one of two variables would hide the other from where it's used, if they had one name.
+pub fn Scopes.clash(s: Scopes, a: u64, b: u64) -> bool {
+    let .Some(spans) = s.spans.get_view(a) else { return false }
+    let .Some(others) = s.spans.get_view(b) else { return false }
+    for x in spans.view_of() {
+        for y in others.view_of() {
+            let first = if x.start <= y.start { a } else { b }
+            if s.is_used_in(first, Span { start: std.num.max(x.start, y.start), end: std.num.min(x.end, y.end) }) { return true }
+        }
+    }
+    false
+}
+
+priv fn Scopes.is_used_in(s: Scopes, slot: u64, span: Span) -> bool { s.uses.get_view(slot) is .Some(uses) && span.has_any(uses.view_of()) }
+
+/// Whether any of some numbers, which count up, is in here.
+priv fn Span.has_any(span: Span, numbers: [u64]) -> bool {
+    let next = std.slice.partition_point(numbers) { number => number < span.start }
+    next < numbers.len() && numbers[next] < span.end
+}
+
+/// Goes over a block, and the condition at its end if it's a loop's.
+priv fn Survey.block(mut s: Survey, p: Program, steps: [Step], outer: Option<u64>, condition: Option<Term>) {
+    let ends: Vec<(u64, u64)> = []
+    for step in steps {
+        s.step(p, step)
+        ends.push((step.key, s.last + 1))
+    }
+    if condition is .Some(term) {
+        s.last += 1
+        s.look(p, term)
+        ends.push((s.last, s.last + 1))
+    }
+    for (at, end) in ends {
+        s.sites.insert(at, Site { outer, end, block_end: s.last + 1 })
+    }
+}
+
+priv fn Survey.step(mut s: Survey, p: Program, step: Step) {
+    s.last = step.key
+    match step.kind {
+        .Do(term) => s.look(p, term)
+        .Return(value) => {
+            if value is .Some(v) { s.look(p, v) }
+            s.is_over = true
+        }
+        .If(condition, then, otherwise) => {
+            s.look(p, condition)
+            let start = s.set_at.mark()
+            let was_over = s.is_over
+            s.block(p, then, .Some(step.key), .None)
+            let after_then = s.set_at.go_back(start)
+            let is_then_over = std.mem.replace(mut s.is_over, was_over)
+            s.block(p, otherwise, .Some(step.key), .None)
+            let after_other = s.set_at.go_back(start)
+            for (slot, a, b) in s.set_at.both(after_then, after_other) {
+                let first = if is_then_over { b } else if s.is_over { a } else { earliest(a, b) }
+                if first is .Some(at) { s.set_at.set(slot, at) }
+            }
+            s.is_over = s.is_over && is_then_over
+        }
+        .While(condition, body) => {
+            let _ = s.all_loops.insert(step.key)
+            s.look(p, condition)
+            let start = s.set_at.mark()
+            let was_over = s.is_over
+            s.loops.push(step.key)
+            s.block(p, body, .Some(step.key), .None)
+            let _ = s.loops.try_pop()
+            // There may not be a single turn.
+            let _ = s.set_at.go_back(start)
+            s.is_over = was_over
+        }
+        .DoWhile(body, condition) => {
+            let _ = s.all_loops.insert(step.key)
+            let was_over = s.is_over
+            s.loops.push(step.key)
+            s.block(p, body, .Some(step.key), .Some(condition.clone()))
+            let _ = s.loops.try_pop()
+            s.is_over = was_over
+        }
+    }
+}
+
+/// The earlier of two statements, if there are two.
+priv fn earliest(a: Option<u64>, b: Option<u64>) -> Option<u64> {
+    if a is .Some(x) && b is .Some(y) { .Some(std.num.min(x, y)) } else { .None }
+}
+
+/// Notes the variables in a term, and which of them it sets.
+priv fn Survey.look(mut s: Survey, p: Program, term: Term) {
+    if term.kind is .Assign(target, value) {
+        s.look(p, value)
+        if target.whole() is .Some(slot) && !p.is_shared(slot) {
+            s.set(slot)
+        } else {
+            s.look(p, target)
+        }
+        return
+    }
+    let found: Set<u64> = Set.new()
+    let set: Set<u64> = Set.new()
+    term.visit { inner =>
+        if inner.kind is .Call(call) { s.look_at_call(p, call) }
+        if inner.kind is .Read(slot) && !p.is_shared(slot) { let _ = found.insert(slot) }
+        if inner.kind is .Assign(target, _) && target.whole() is .Some(slot) { let _ = set.insert(slot) }
+    }
+    for slot in found.items_view() {
+        // Which comes first in here isn't clear, but it's the value that it's after.
+        if set.contains(slot) {
+            s.set(slot)
+        } else {
+            s.use(slot, true)
+        }
+    }
+}
+
+/// Notes a call, and what it compares with if it's a `find`, which takes that as a closure.
+priv fn Survey.look_at_call(mut s: Survey, p: Program, call: Call) {
+    s.calls.push(s.last)
+    if p.is_find(call) && call.arguments.len() == 3 {
+        call.arguments[2].visit { inner =>
+            if inner.kind is .Read(slot) { let _ = s.captured.insert(slot) }
+        }
+    }
+}
+
+pub fn Program.is_find(p: Program, call: Call) -> bool {
+    p.engine_function(call) is .Some(engine) && engine.name == "find"
+}
+
+priv fn Survey.set(mut s: Survey, slot: u64) {
+    s.use(slot, false)
+    s.sets.push_entry(slot, s.last)
+    s.set_at.set(slot, s.last)
+}
+
+/// Notes a use of a variable. One that `needs_value` may come too early.
+priv fn Survey.use(mut s: Survey, slot: u64, needs_value: bool) {
+    let set_at = s.set_at.get(slot)
+    let is_early = needs_value && !s.is_over
+    s.uses.push_entry(slot, Use { at: s.last, is_unset: is_early && set_at is .None })
+    if !is_early { return }
+    let depth = s.loops.len()
+    while depth > 0 && (set_at ?? 0) < s.loops[depth - 1] {
+        depth -= 1
+        let _ = s.carried.insert((s.loops[depth], slot))
+    }
+}
+
+/// Whether something can be called once a variable's block is over, be it on a loop's next turn. Blood
+/// 0.0.21 then refuses a closure that looks at the variable, with `UseUninit`.
+priv fn Survey.is_left_behind(s: Survey, span: Span) -> bool {
+    let at = span.start
+    while s.sites.lookup(at) is .Some(site) && site.outer is .Some(outer) && s.sites.lookup(outer) is .Some(around) {
+        let is_again = s.all_loops.contains(outer) && (s.calls_in(outer, span.start + 1) || s.calls_in(span.end, around.end))
+        if is_again || s.calls_in(around.end, around.block_end) { return true }
+        at = outer
+    }
+    false
+}
+
+priv fn Survey.calls_in(s: Survey, start: u64, end: u64) -> bool { Span { start, end }.has_any(s.calls) }
+
+/// From the statement of the function's own block that a span is in, to the end.
+priv fn Survey.outermost(s: Survey, span: Span) -> Span {
+    let at = span.start
+    while s.sites.lookup(at) is .Some(site) && site.outer is .Some(outer) {
+        at = outer
+    }
+    Span { start: at, end: s.last + 1 }
+}
+
+/// Where to declare a variable for some of its uses, which are all inside the statement `within`, if
+/// there's one. Each comes with whether something may look at it too early.
+priv fn Survey.declared(s: Survey, slot: u64, uses: [Use], within: Option<u64>) -> Vec<(Span, bool)> {
+    let first = uses[0].at
+    let last = uses[uses.len() - 1].at
+    // The innermost block with all of them.
+    let at = first
+    let branch_end = first
+    let .Some(site) = s.sites.lookup(at) else { return [] }
+    while site.block_end <= last && site.outer is .Some(outer) && s.sites.lookup(outer) is .Some(next) {
+        branch_end = site.block_end
+        at = outer
+        site = next
+    }
+    // What one turn of a loop leaves for the next has to be there before the loop.
+    let span = Span { start: at, end: site.block_end }
+    let around = site.outer
+    while around is .Some(outer) && around != within && s.sites.lookup(outer) is .Some(next) {
+        if s.carried.contains((outer, slot)) { span = Span { start: outer, end: next.block_end } }
+        around = next.outer
+    }
+    if span.start == at && at < first && last < site.end {
+        let count = std.slice.partition_point(uses) { use => use.at < branch_end }
+        let each = s.declared(slot, uses[..count], .Some(at))
+        each.append_move(s.declared(slot, uses[count..], .Some(at)))
+        return each
+    }
+    [(span, std.slice.any(uses) { use => use.is_unset })]
+}

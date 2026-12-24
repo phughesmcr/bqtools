@@ -1,0 +1,663 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+/// Turns `self` and `other` from globals into parameters.
+///
+/// Each function is followed from its start, keeping track of which entity `self` and `other` stand
+/// for at each point. QuakeC code saves `self`, borrows it and puts it back; here the calls in between
+/// just get another entity, and nothing is left to save.
+namespace qc2b
+
+@derive(Copy, Eq, Hash)
+priv enum Role { Me, Other }
+
+/// The entity that `self`, `other` or a variable stands for at some point in a function.
+@derive(Copy, Eq)
+priv enum Who {
+    /// What `self` and `other` were as the function started.
+    Me
+    Other
+    World
+    /// What a variable holds.
+    Slot(u64)
+    /// What a variable held before it was assigned to again.
+    Stale(u64)
+    /// It depends on which way the statement with this key went.
+    Either(u64)
+    /// Something else, since the call at this place in the file changed `self` or `other`.
+    Changed(u64, Role)
+}
+
+/// What a variable is made up for.
+@derive(Copy, Eq, Hash)
+priv enum Purpose {
+    /// The entity that's assigned at this place in the file.
+    Assigned(u64)
+    /// What `self` or `other` is through the statement with this key.
+    Carried(u64, Role)
+}
+
+/// What's known at one point in a function.
+priv struct Known {
+    me: Who
+    other: Who
+    /// The variables that only stand for an entity that already has a name.
+    saved: Map<u64, Who> = Map.new()
+    is_over: bool = false
+}
+
+/// How each function gets at `self` and `other`.
+pub struct Selves {
+    pub takes_me: Vec<bool>
+    pub takes_other: Vec<bool>
+    /// Whether the function is used as a value, and whether it's called by name.
+    pub is_value: Vec<bool>
+    pub is_called: Vec<bool>
+    /// The slots that can hold the function, one of each class.
+    pub holders: Vec<Vec<u64>>
+    pub notes: Set<(Spot, Concern)> = Set.new()
+    /// The classes of the game's own slots whose functions are called with an `other` that means
+    /// something.
+    priv told: Set<u64> = Set.new()
+    priv needs_me: Vec<bool>
+    priv needs_other: Vec<bool>
+    /// Whether the function can leave another entity behind.
+    priv leaks_me: Vec<bool>
+    priv leaks_other: Vec<bool>
+    /// The variables made up so far, by their function and what they're for.
+    priv made: Map<(u64, Purpose), u64> = Map.new()
+    // The rest is about the function being followed.
+    priv function: u64 = 0
+    /// Whether `other` is only what happened to be left there.
+    priv is_stray: bool = false
+    priv known: Known = Known { me: .Me, other: .Other }
+    /// Variables that something reads as they are, so they stay.
+    priv kept: Set<u64> = Set.new()
+    /// The variables that have only stood for an entity so far.
+    priv dropped: Set<u64> = Set.new()
+    /// Variables that change while `self` or `other` still means what they held.
+    priv volatile: Set<u64> = Set.new()
+    /// The statements that need a variable for `self`, or `other`, to assign to.
+    priv carried: Set<u64> = Set.new()
+    priv carried_other: Set<u64> = Set.new()
+    priv carrier: Option<u64> = .None
+    priv carrier_other: Option<u64> = .None
+    /// What a call changed `self` or `other` from, by the call's place, and the function called.
+    priv changes: Map<(u64, Role), (u64, Who)> = Map.new()
+    /// Whether something came to light that means starting over.
+    priv again: bool = false
+}
+
+/// Rewrites every function so that it says which entity it means.
+pub fn Program.name_selves(mut p: Program, flow: Flow) -> Selves {
+    let count = p.functions.len()
+    let s = Selves {
+        takes_me: [false for _ in 0..count],
+        takes_other: [false for _ in 0..count],
+        is_value: [false for _ in 0..count],
+        is_called: [false for _ in 0..count],
+        needs_me: [false for _ in 0..count],
+        needs_other: [false for _ in 0..count],
+        leaks_me: [false for _ in 0..count],
+        leaks_other: [false for _ in 0..count],
+        holders: [[] for _ in 0..count],
+    }
+    s.find_uses(p, flow)
+    let bodies: Vec<Vec<Step>> = [[] for _ in 0..count]
+    loop {
+        let changed = false
+        s.notes.clear()
+        s.decide_forms(p, flow)
+        for i in 0..count {
+            let before = (s.needs_me[i], s.needs_other[i], s.leaks_me[i], s.leaks_other[i])
+            bodies[i] = s.follow(mut p, flow, i)
+            if before != (s.needs_me[i], s.needs_other[i], s.leaks_me[i], s.leaks_other[i]) { changed = true }
+        }
+        if !changed { break }
+    }
+    for i in 0..count {
+        p.functions[i].steps = std.mem.replace(mut bodies[i], [])
+    }
+    s
+}
+
+priv fn Selves.find_uses(mut s: Selves, p: Program, flow: Flow) {
+    for slot in 0..p.slots.len() {
+        if flow.class(slot) != slot { continue }
+        for f in flow.functions(slot).items_view() {
+            s.holders[f].push(slot)
+            s.is_value[f] = true
+        }
+    }
+    for i in 0..p.functions.len() {
+        let has_own = s.has_own_other(p, flow, i)
+        visit(p.functions[i].steps) { term =>
+            if term.kind is .Call(call) {
+                if call.callee.kind is .Function(callee) {
+                    s.is_called[callee] = true
+                } else if has_own && call.callee.root() is .Some(slot) {
+                    let _ = s.told.insert(flow.class(slot))
+                }
+            }
+        }
+    }
+}
+
+/// Whether `other` means something to a function by itself: the engine sets it for the function, or the
+/// function mentions it. Elsewhere it's only what happened to be left there.
+priv fn Selves.has_own_other(s: Selves, p: Program, flow: Flow, index: u64) -> bool {
+    for slot in s.holders[index] {
+        if is_told_by_engine(p, flow, slot) { return true }
+    }
+    p.other is .Some(other) && mentioned(p.functions[index].steps, other)
+}
+
+/// Whether the engine sets `other` for what a slot holds.
+priv fn is_told_by_engine(p: Program, flow: Flow, slot: u64) -> bool {
+    let class: Option<u64> = .Some(flow.class(slot))
+    class == class_of(p, flow, "touch") || class == class_of(p, flow, "use") || class == class_of(p, flow, "blocked")
+}
+
+/// The class of one of the engine's fields that hold functions.
+priv fn class_of(p: Program, flow: Flow, field: str) -> Option<u64> {
+    if p.names.lookup(field) is .Some(.Slot(slot)) { .Some(flow.class(slot)) } else { .None }
+}
+
+/// Whether what a slot holds is called with `other`. The engine settles that for its own fields.
+pub fn Selves.passes_other(s: Selves, p: Program, flow: Flow, slot: u64) -> bool {
+    if is_told_by_engine(p, flow, slot) { return true }
+    if !s.told.contains(flow.class(slot)) || is_think(p, flow, slot) { return false }
+    for f in flow.functions(slot).items_view() {
+        if s.needs_other[f] { return true }
+    }
+    false
+}
+
+/// What a slot's functions are called with, beyond the world and `self`.
+@derive(Copy, Eq, Hash)
+pub struct Shape {
+    pub takes_other: bool
+    pub params: u64
+}
+
+pub fn Selves.shape_of(s: Selves, p: Program, flow: Flow, slot: u64) -> Shape {
+    let signature = flow.signature(slot)
+    Shape { takes_other: s.passes_other(p, flow, slot), params: if signature.is_empty() { 0 } else { signature.len() - 1 } }
+}
+
+/// Gives the functions that are only ever in one kind of field every parameter that its calls have.
+pub fn Program.widen(mut p: Program, flow: Flow, selves: Selves) {
+    for i in 0..p.functions.len() {
+        if selves.is_called[i] || selves.holders[i].is_empty() { continue }
+        let signature = flow.signature(selves.holders[i][0])
+        let is_alike = true
+        for slot in selves.holders[i] {
+            if flow.signature(slot).len() != signature.len() { is_alike = false }
+        }
+        if !is_alike || signature.is_empty() { continue }
+        while p.functions[i].params.len() + 1 < signature.len() {
+            let like = p.slots[signature[p.functions[i].params.len()]].clone()
+            p.functions[i].params.push(p.add_slot(Slot { name: like.name.clone(), ty: like.ty.clone(), home: .Param, at: p.functions[i].at }))
+        }
+    }
+}
+
+/// Settles what each function takes, from what it needs and how it's used.
+priv fn Selves.decide_forms(mut s: Selves, p: Program, flow: Flow) {
+    for i in 0..p.functions.len() {
+        s.takes_me[i] = s.needs_me[i] || s.is_value[i] || p.is_root(s, i)
+        s.takes_other[i] = s.needs_other[i]
+        if s.holders[i].is_empty() { continue }
+        let every = true
+        let none = true
+        for slot in s.holders[i] {
+            if s.passes_other(p, flow, slot) { none = false } else { every = false }
+        }
+        if every { s.takes_other[i] = true }
+        if none && !s.is_called[i] { s.takes_other[i] = false }
+    }
+}
+
+/// Whether a slot is, or goes with, the engine's `think`. That has the world in `other`.
+priv fn is_think(p: Program, flow: Flow, slot: u64) -> bool { class_of(p, flow, "think") == .Some(flow.class(slot)) }
+
+/// Whether `other` can be something when a function is called through what holds it.
+priv fn Selves.can_have_other(s: Selves, p: Program, flow: Flow, index: u64) -> bool {
+    for slot in s.holders[index] {
+        if is_told_by_engine(p, flow, slot) || (s.told.contains(flow.class(slot)) && !is_think(p, flow, slot)) { return true }
+    }
+    false
+}
+
+/// Whether `other` is only what happened to be left there when a function starts.
+priv fn Selves.has_stray_other(s: Selves, p: Program, flow: Flow, index: u64) -> bool {
+    if s.is_called[index] || s.can_have_other(p, flow, index) { return false }
+    for slot in s.holders[index] {
+        if !is_think(p, flow, slot) || s.told.contains(flow.class(slot)) { return true }
+    }
+    s.holders[index].is_empty()
+}
+
+/// The functions that the engine calls for the game as a whole, with no entity.
+pub fn is_for_everyone(name: str) -> bool { name == "StartFrame" || name == "SetNewParms" }
+
+priv fn Selves.follow(mut s: Selves, mut p: Program, flow: Flow, index: u64) -> Vec<Step> {
+    s.function = index
+    // A frame line shows it on `self`.
+    if p.functions[index].state is .Some(_) { s.needs_me[index] = true }
+    s.kept = Set.new()
+    s.dropped = Set.new()
+    s.volatile = Set.new()
+    s.carried = Set.new()
+    s.carried_other = Set.new()
+    s.changes = Map.new()
+    let is_whole = is_for_everyone(p.functions[index].name)
+    s.is_stray = s.has_stray_other(p, flow, index)
+    let has_other = s.is_called[index] || s.can_have_other(p, flow, index)
+    let source = p.functions[index].steps.clone()
+    loop {
+        s.known = Known { me: if is_whole { .World } else { .Me }, other: if has_other { .Other } else { .World } }
+        s.carrier = .None
+        s.carrier_other = .None
+        s.again = false
+        let steps = s.steps(mut p, flow, source)
+        if !s.known.is_over { s.leave() }
+        if !s.again { return steps }
+    }
+}
+
+/// The function ends here, for whoever called it.
+priv fn Selves.leave(mut s: Selves) {
+    let i = s.function
+    if !(s.known.me is .Me | .World) { s.leaks_me[i] = true }
+    if s.known.me == .World && s.known.other != .World && s.needs_me[i] { s.leaks_me[i] = true }
+    if !(s.known.other is .Other | .World) { s.leaks_other[i] = true }
+}
+
+/// A variable for an entity that has none of the game's own.
+priv fn Selves.make(mut s: Selves, mut p: Program, purpose: Purpose, name: str) -> u64 {
+    let key = (s.function, purpose)
+    if s.made.get_cloned(key) is .Some(slot) { return slot }
+    let at = p.functions[s.function].at
+    let slot = p.add_slot(Slot { name: name.clone(), ty: .Entity, home: .Local, at, is_written: true })
+    s.made.insert(key, slot)
+    slot
+}
+
+/// The term for an entity that's known.
+priv fn Selves.entity(mut s: Selves, p: Program, at: u64, who: Who) -> Term {
+    let kind: TermKind = match who {
+        .Me => {
+            s.needs_me[s.function] = true
+            .Read(p.functions[s.function].me)
+        }
+        .Other => {
+            s.needs_other[s.function] = true
+            .Read(p.functions[s.function].other)
+        }
+        .World => .World
+        .Slot(slot) | .Stale(slot) => .Read(slot)
+        // Following starts over, now that this place is known to need a variable.
+        .Either(_) => .World
+        .Changed(_, _) => return s.entity(p, at, s.before(who))
+    }
+    Term { at, ty: .Entity, kind }
+}
+
+/// What something stood for before a call changed it.
+priv fn Selves.before(s: Selves, who: Who) -> Who {
+    if who is .Changed(call, role) && s.changes.get_cloned((call, role)) is .Some((_, before)) { before } else { who }
+}
+
+/// What `self` stands for here, for something that uses it.
+priv fn Selves.read_me(mut s: Selves, p: Program, at: u64) -> Term {
+    let who = s.known.me
+    s.note_change(p, who)
+    match s.before(who) {
+        .Stale(slot) => s.learn_volatile(slot)
+        .Either(key) => {
+            let _ = s.carried.insert(key)
+            s.again = true
+        }
+        .Me | .Other | .World | .Slot(_) | .Changed(_, _) => {}
+    }
+    s.entity(p, at, who)
+}
+
+priv fn Selves.read_other(mut s: Selves, p: Program, at: u64) -> Term {
+    let who = s.known.other
+    s.note_change(p, who)
+    match s.before(who) {
+        .Stale(slot) => s.learn_volatile(slot)
+        .Either(key) => {
+            let _ = s.carried_other.insert(key)
+            s.again = true
+        }
+        .World => if s.is_stray { let _ = s.notes.insert((p.functions[s.function].at, .StrayOther { name: p.functions[s.function].name.clone() })) }
+        .Me | .Other | .Slot(_) | .Changed(_, _) => {}
+    }
+    s.entity(p, at, who)
+}
+
+priv fn Selves.learn_volatile(mut s: Selves, slot: u64) {
+    let _ = s.volatile.insert(slot)
+    s.again = true
+}
+
+/// Says that a call left another entity behind, if that's what something reads.
+priv fn Selves.note_change(mut s: Selves, p: Program, who: Who) {
+    if who is .Changed(call, role) && s.changes.get_cloned((call, role)) is .Some((f, _)) {
+        let what = match role {
+            .Me => "self"
+            .Other => "other"
+        }
+        let _ = s.notes.insert((p.spot(p.functions[s.function].at.file, call), .Leaks { name: p.functions[f].name.clone(), what }))
+    }
+}
+
+/// The entity that a term stands for, if it only gives another name to one.
+priv fn Selves.who(s: Selves, p: Program, term: Term) -> Option<Who> {
+    match term.kind {
+        .World => .Some(.World)
+        .Read(slot) => {
+            if p.me == .Some(slot) { return .Some(s.known.me) }
+            if p.other == .Some(slot) { return .Some(s.known.other) }
+            if p.world == .Some(slot) { return .Some(.World) }
+            if s.known.saved.get_cloned(slot) is .Some(who) { return .Some(who) }
+            if p.is_shared(slot) || s.volatile.contains(slot) { .None } else { .Some(.Slot(slot)) }
+        }
+        _ => .None
+    }
+}
+
+priv fn Selves.term(mut s: Selves, mut p: Program, flow: Flow, term: Term) -> Term {
+    let kind: TermKind = match term.kind {
+        .Read(slot) => return s.read(p, term.at, slot, term.ty)
+        .Member(object, slot) => .Member(s.term(mut p, flow, object), slot)
+        .Part(whole, axis) => .Part(s.term(mut p, flow, whole), axis)
+        .Not(operand) => .Not(s.term(mut p, flow, operand))
+        .Binary(op, a, b) => {
+            let left = s.term(mut p, flow, a)
+            .Binary(op, left, s.term(mut p, flow, b))
+        }
+        .Assign(target, value) => {
+            if s.assign(mut p, flow, term.at, target, value) is .Some(done) { return done }
+            // Nothing was left to do, but something still wants the value.
+            return s.term(mut p, flow, value)
+        }
+        .Call(call) => return s.call(mut p, flow, term, call)
+        .Number(_) | .Vector(_) | .Axes(_) | .Text(_) | .Frame(_) | .World | .Made(_) | .Name(_) | .Function(_) => term.kind.clone()
+    }
+    Term { at: term.at, ty: term.ty.clone(), kind }
+}
+
+priv fn Selves.read(mut s: Selves, p: Program, at: u64, slot: u64, ty: quakec.Type) -> Term {
+    if p.me == .Some(slot) { return s.read_me(p, at) }
+    if p.other == .Some(slot) { return s.read_other(p, at) }
+    if p.world == .Some(slot) { return Term { at, ty: .Entity, kind: .World } }
+    if s.known.saved.get_cloned(slot) is .Some(who) {
+        s.note_change(p, who)
+        if s.before(who) is .Stale(_) | .Either(_) { s.keep(slot) }
+        return s.entity(p, at, who)
+    }
+    if s.dropped.contains(slot) && !s.kept.contains(slot) { s.keep(slot) }
+    Term { at, ty: ty.clone(), kind: .Read(slot) }
+}
+
+/// Has a variable stay after all.
+priv fn Selves.keep(mut s: Selves, slot: u64) {
+    if s.kept.insert(slot) { s.again = true }
+}
+
+/// An assignment, or nothing if it only gives an entity another name.
+priv fn Selves.assign(mut s: Selves, mut p: Program, flow: Flow, at: u64, target: Term, value: Term) -> Option<Term> {
+    if target.kind is .Read(slot) && target.ty is .Entity {
+        let who = s.who(p, value)
+        if p.me == .Some(slot) || p.other == .Some(slot) {
+            let is_me = p.me == .Some(slot)
+            let carrier = if is_me { s.carrier } else { s.carrier_other }
+            if carrier is .None && who is .Some(known) {
+                if is_me { s.known.me = known } else { s.known.other = known }
+                return .None
+            }
+            if carrier is .Some(variable) && who == .Some(.Slot(variable)) {
+                if is_me { s.known.me = .Slot(variable) } else { s.known.other = .Slot(variable) }
+                return .None
+            }
+            let entity = s.term(mut p, flow, value)
+            let variable = carrier ?? s.make(mut p, .Assigned(at), name_for_entity(p, entity))
+            s.changed(variable)
+            if is_me { s.known.me = .Slot(variable) } else { s.known.other = .Slot(variable) }
+            return .Some(store(at, variable, entity))
+        }
+        if !p.is_shared(slot) && !s.kept.contains(slot) && who is .Some(known) && !(known is .Slot(_)) {
+            s.changed(slot)
+            s.known.saved.insert(slot, known)
+            let _ = s.dropped.insert(slot)
+            return .None
+        }
+        if !p.is_shared(slot) {
+            let entity = s.term(mut p, flow, value)
+            s.changed(slot)
+            let _ = s.known.saved.remove(slot)
+            return .Some(Term { at, ty: .Entity, kind: .Assign(target.clone(), entity) })
+        }
+    }
+    let to = s.term(mut p, flow, target)
+    let given = s.term(mut p, flow, value)
+    .Some(Term { at, ty: given.ty.clone(), kind: .Assign(to, given) })
+}
+
+priv fn store(at: u64, slot: u64, move value: Term) -> Term {
+    Term { at, ty: .Entity, kind: .Assign(Term { at, ty: .Entity, kind: .Read(slot) }, value) }
+}
+
+/// What to call the variable for an entity.
+priv fn name_for_entity(p: Program, value: Term) -> str {
+    match value.kind {
+        .Member(_, slot) => p.slots[slot].name.clone()
+        .Call(call) => if p.engine_function(call) is .Some(engine) && engine.name == "spawn" { "spawned" } else { "found" }
+        .Read(slot) => p.slots[slot].name.clone()
+        _ => "target"
+    }
+}
+
+/// A variable gets a new value, so whatever stood for its old one no longer does.
+priv fn Selves.changed(mut s: Selves, slot: u64) {
+    if s.before(s.known.me) == .Slot(slot) { s.known.me = .Stale(slot) }
+    if s.before(s.known.other) == .Slot(slot) { s.known.other = .Stale(slot) }
+    let holding: Vec<u64> = []
+    s.known.saved.for_each { variable, who =>
+        if s.before(who) == .Slot(slot) { holding.push(variable) }
+    }
+    for variable in holding {
+        s.known.saved.insert(variable, .Stale(slot))
+    }
+}
+
+priv fn Selves.call(mut s: Selves, mut p: Program, flow: Flow, term: Term, call: Call) -> Term {
+    let arguments = [s.term(mut p, flow, argument) for argument in call.arguments]
+    let callee = s.term(mut p, flow, call.callee)
+    let me: Option<Term> = .None
+    let other: Option<Term> = .None
+    let changer: Option<u64> = .None
+    let changer_other: Option<u64> = .None
+    if callee.kind is .Function(f) {
+        if p.functions[f].builtin is .Some(number) {
+            let takes_me = if builtin(number) is .Some(engine) { engine.takes_me } else { false }
+            if takes_me { me = .Some(s.read_me(p, term.at)) }
+        } else {
+            if s.needs_me[f] { me = .Some(s.read_me(p, term.at)) } else if s.takes_me[f] { me = .Some(s.spare(p, term.at, true)) }
+            if s.needs_other[f] {
+                other = .Some(s.read_other(p, term.at))
+            } else if s.takes_other[f] {
+                other = .Some(s.spare(p, term.at, false))
+            }
+        }
+        if s.leaks_me[f] { changer = .Some(f) }
+        if s.leaks_other[f] { changer_other = .Some(f) }
+    } else {
+        me = .Some(s.read_me(p, term.at))
+        let is_read = false
+        for f in flow.callees(call) {
+            if s.needs_other[f] { is_read = true }
+            if s.leaks_me[f] { changer = .Some(f) }
+            if s.leaks_other[f] { changer_other = .Some(f) }
+        }
+        if callee.root() is .Some(slot) && s.passes_other(p, flow, slot) {
+            other = .Some(if is_read { s.read_other(p, term.at) } else { s.spare(p, term.at, false) })
+        }
+    }
+    if changer is .Some(f) && !(s.known.me is .Changed(_, _)) {
+        s.changes.insert((term.at, .Me), (f, s.known.me))
+        s.known.me = .Changed(term.at, .Me)
+    }
+    if changer_other is .Some(f) && !(s.known.other is .Changed(_, _)) {
+        s.changes.insert((term.at, .Other), (f, s.known.other))
+        s.known.other = .Changed(term.at, .Other)
+    }
+    Term { at: term.at, ty: term.ty.clone(), kind: .Call(Call { callee, me, other, arguments }) }
+}
+
+/// An entity for a function that takes one and doesn't look at it: what QuakeC would have passed, if
+/// that's at hand.
+priv fn Selves.spare(mut s: Selves, p: Program, at: u64, is_me: bool) -> Term {
+    let who = if is_me { s.known.me } else { s.known.other }
+    let at_hand = match who {
+        .Me => s.takes_me[s.function]
+        .Other => s.takes_other[s.function]
+        .World | .Slot(_) => true
+        .Stale(_) | .Either(_) | .Changed(_, _) => false
+    }
+    s.entity(p, at, if at_hand { who } else { .World })
+}
+
+priv fn Selves.steps(mut s: Selves, mut p: Program, flow: Flow, steps: [Step]) -> Vec<Step> {
+    let out: Vec<Step> = []
+    for step in steps {
+        // Nothing runs after a `return`.
+        if s.known.is_over { break }
+        let (carrier, carrier_other) = (s.carrier, s.carrier_other)
+        s.start_carrying(mut p, step, mut out)
+        match step.kind {
+            .Do(term) => {
+                let done: Option<Term> = if term.kind is .Assign(target, value) {
+                    s.assign(mut p, flow, term.at, target, value)
+                } else {
+                    .Some(s.term(mut p, flow, term))
+                }
+                if done is .Some(does) { out.push(Step { key: step.key, line: step.line, kind: .Do(does) }) }
+            }
+            .Return(value) => {
+                let value: Option<Term> = if value is .Some(v) { .Some(s.term(mut p, flow, v)) } else { .None }
+                out.push(Step { key: step.key, line: step.line, kind: .Return(value) })
+                s.leave()
+                s.known.is_over = true
+            }
+            .If(condition, then, otherwise) => {
+                let condition = s.term(mut p, flow, condition)
+                let before = s.known.clone()
+                let then = s.steps(mut p, flow, then)
+                let after_then = std.mem.replace(mut s.known, before)
+                let otherwise = s.steps(mut p, flow, otherwise)
+                s.known = s.either(after_then, s.known, step.key)
+                out.push(Step { key: step.key, line: step.line, kind: .If(condition, then, otherwise) })
+            }
+            .While(condition, body) => out.push(s.while_loop(mut p, flow, step, condition, body))
+            .DoWhile(body, condition) => out.push(s.do_while(mut p, flow, step, body, condition))
+        }
+        s.carrier = carrier
+        s.carrier_other = carrier_other
+    }
+    out
+}
+
+/// Puts `self` or `other` in a variable before a statement that changes it only sometimes.
+priv fn Selves.start_carrying(mut s: Selves, mut p: Program, step: Step, mut out: Vec<Step>) {
+    if s.carried.contains(step.key) && s.carrier is .None {
+        let now = s.read_me(p, 0)
+        let variable = s.make(mut p, .Carried(step.key, .Me), "current")
+        s.changed(variable)
+        out.push(p.new_step(step.line, .Do(store(0, variable, now))))
+        s.known.me = .Slot(variable)
+        s.carrier = .Some(variable)
+    }
+    if s.carried_other.contains(step.key) && s.carrier_other is .None {
+        let now = s.read_other(p, 0)
+        let variable = s.make(mut p, .Carried(step.key, .Other), "current")
+        s.changed(variable)
+        out.push(p.new_step(step.line, .Do(store(0, variable, now))))
+        s.known.other = .Slot(variable)
+        s.carrier_other = .Some(variable)
+    }
+}
+
+priv fn Selves.while_loop(mut s: Selves, mut p: Program, flow: Flow, step: Step, condition: Term, body: [Step]) -> Step {
+    loop {
+        let head = s.known.clone()
+        let checked = s.term(mut p, flow, condition)
+        let after = s.known.clone()
+        let turn = s.steps(mut p, flow, body)
+        let next = s.either(head, s.known, step.key)
+        if s.again || next.is_same(head) {
+            s.known = after
+            if is_always(p, condition) { s.known.is_over = true }
+            return Step { key: step.key, line: step.line, kind: .While(checked, turn) }
+        }
+        s.known = next
+    }
+}
+
+priv fn Selves.do_while(mut s: Selves, mut p: Program, flow: Flow, step: Step, body: [Step], condition: Term) -> Step {
+    loop {
+        let head = s.known.clone()
+        let turn = s.steps(mut p, flow, body)
+        let is_over = s.known.is_over
+        let checked = s.term(mut p, flow, condition)
+        let next = s.either(head, s.known, step.key)
+        if s.again || next.is_same(head) {
+            if is_over || is_always(p, condition) { s.known.is_over = true }
+            return Step { key: step.key, line: step.line, kind: .DoWhile(turn, checked) }
+        }
+        s.known = next
+    }
+}
+
+/// Whether a condition is a number that's never 0, as in `while (1)`.
+pub fn is_always(p: Program, condition: Term) -> bool {
+    match condition.kind {
+        .Number(x) => x != 0.0
+        .Read(slot) => (p.plain_constant(slot) ?? 0.0) != 0.0
+        _ => false
+    }
+}
+
+/// What's known after going one way or the other.
+priv fn Selves.either(s: Selves, a: Known, b: Known, key: u64) -> Known {
+    if a.is_over { return b.clone() }
+    if b.is_over { return a.clone() }
+    let both = Known {
+        me: s.whichever(a.me, b.me, key),
+        other: s.whichever(a.other, b.other, key),
+    }
+    a.saved.for_each { slot, who =>
+        both.saved.insert(slot, if b.saved.get_cloned(slot) is .Some(as_well) { s.whichever(who, as_well, key) } else { .Either(key) })
+    }
+    b.saved.for_each { slot, _ =>
+        if !a.saved.contains(slot) { both.saved.insert(slot, .Either(key)) }
+    }
+    both
+}
+
+/// What two ways agree on. If a call on one of them changed it, that's still worth saying.
+priv fn Selves.whichever(s: Selves, a: Who, b: Who, key: u64) -> Who {
+    if s.before(a) != s.before(b) { return .Either(key) }
+    if a is .Changed(_, _) { a } else { b }
+}
+
+priv fn Known.is_same(a: Known, b: Known) -> bool {
+    let same = a.me == b.me && a.other == b.other && a.is_over == b.is_over && a.saved.len() == b.saved.len()
+    a.saved.for_each { slot, who =>
+        if b.saved.get_cloned(slot) != .Some(who) { same = false }
+    }
+    same
+}

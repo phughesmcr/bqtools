@@ -1,0 +1,340 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+/// Blood can't tell two functions apart, and QuakeC asks: `if (self.touch == Demon_JumpTouch)`. For
+/// each such question there's a field that keeps the answer, set wherever the function's field is.
+namespace qc2b
+
+/// A field that says whether another one holds a certain function.
+priv struct Mark {
+    field: u64
+    function: u64
+    slot: u64
+    /// The slots that ever have the function in them.
+    holders: Set<u64>
+    /// The functions that can run for an entity that ever has the function there.
+    near: Set<u64>
+}
+
+/// A function that another one leads to.
+@derive(Copy, Eq)
+priv struct Link {
+    to: u64
+    /// The field that it's put in, to run later. A call has none.
+    by: Option<u64> = .None
+}
+
+/// Where a function has an entity that it spawned itself.
+priv struct Spawned {
+    /// The places that a function's variables have one from.
+    own: Map<(u64, u64), u64>
+    /// The variables that can hold another one.
+    others: Set<u64>
+}
+
+/// Which functions lead to which others.
+priv struct Links {
+    spawned: Spawned
+    /// What each function mentions, but for what it has run for an entity that it found.
+    mentions: Vec<Vec<Link>>
+    /// What each function calls.
+    calls: Vec<Vec<Link>>
+    /// What any function has run for an entity that it found.
+    lent: Vec<Link> = []
+}
+
+/// Replaces comparisons of a field and a function. The entities have to have names by now.
+pub fn Program.mark_functions(mut p: Program, flow: Flow, selves: Selves) {
+    let asked: Vec<(u64, u64)> = []
+    for f in p.functions {
+        visit(f.steps) { term =>
+            if term.compares_function() is .Some(pair) && !p.is_empty(pair.1) && !asked.contains(pair) { asked.push(pair) }
+        }
+    }
+    let links = p.links(flow)
+    for (field, function) in asked {
+        let name = "${snake_case(p.slots[field].name)}_is_${snake_case(p.functions[function].name)}"
+        let slot = p.add_slot(Slot { name, ty: .Float, home: .Field, at: p.slots[field].at, value: .Some(truth(0, false)), is_written: true })
+        let holders = p.holders_of(flow, function)
+        let near = p.near(selves, links, field, function, holders)
+        let mark = Mark { field, function, slot, holders, near }
+        for i in 0..p.functions.len() {
+            let steps = p.mark_state(mark, i)
+            steps.append_move(p.marked(links, mark, i, p.functions[i].steps))
+            p.functions[i].steps = steps
+        }
+    }
+}
+
+pub fn Program.is_empty(p: Program, index: u64) -> bool {
+    p.functions[index].builtin is .None && p.functions[index].state is .None && p.functions[index].steps.is_empty()
+}
+
+/// The field and the function that a term compares.
+priv fn Term.compares_function(term: Term) -> Option<(u64, u64)> {
+    let .Binary(op, a, b) = term.kind else { return .None }
+    if !(op is .Eq | .Ne) { return .None }
+    if a.kind is .Member(_, field) && b.kind is .Function(f) { return .Some((field, f)) }
+    if b.kind is .Member(_, field) && a.kind is .Function(f) { return .Some((field, f)) }
+    .None
+}
+
+/// What can run for the entities whose `field` gets a function: all that can follow from the
+/// functions that spawn them, or that set the field for another entity. An entity that was found may
+/// be one of those too, until something is put in the field.
+priv fn Program.near(p: Program, selves: Selves, links: Links, field: u64, function: u64, holders: Set<u64>) -> Set<u64> {
+    let near: Set<u64> = Set.new()
+    let settled: Set<u64> = Set.new()
+    for i in 0..p.functions.len() {
+        if p.functions[i].builtin is .Some(_) { continue }
+        let reached = follow_on(links.mentions, [Link { to: i }], .None)
+        let has_it = false
+        if p.is_root(selves, i) {
+            for f in reached.items_view() {
+                let _ = settled.insert(f)
+                if p.gives(f, field, function, holders) { has_it = true }
+            }
+        } else {
+            has_it = p.gives(i, field, function, holders) && !p.is_own_field(i, field)
+        }
+        if !has_it { continue }
+        for f in reached.items_view() {
+            let _ = near.insert(f)
+        }
+    }
+    let astray = [link for link in links.lent if !settled.contains(link.to)]
+    for f in follow_on(links.mentions, astray, .Some(field)).items_view() {
+        let _ = near.insert(f)
+    }
+    near
+}
+
+/// Whether a function can put another in a field.
+priv fn Program.gives(p: Program, index: u64, field: u64, function: u64, holders: Set<u64>) -> bool {
+    let found = p.state_gives(index, field) == .Some(function)
+    visit(p.functions[index].steps) { term =>
+        if term.kind is .Assign(target, value) && target.root() == .Some(field) && value.can_be(function, holders) { found = true }
+    }
+    found
+}
+
+/// What a line like `[$run1, dog_run2]` puts in a field, which is `think` if it's any.
+priv fn Program.state_gives(p: Program, index: u64, field: u64) -> Option<u64> {
+    if p.functions[index].state is .Some(state) && p.names.lookup("think") == .Some(.Slot(field)) { .Some(state.next) } else { .None }
+}
+
+/// Whether a value is a function, or comes from something that can hold it.
+priv fn Term.can_be(term: Term, function: u64, holders: Set<u64>) -> bool {
+    term.kind == .Function(function) || (term.root() is .Some(from) && holders.contains(from))
+}
+
+/// The slots that a function gets into, straight away or by way of others.
+priv fn Program.holders_of(p: Program, flow: Flow, function: u64) -> Set<u64> {
+    let moves = p.moves(flow)
+    let holders: Set<u64> = Set.new()
+    loop {
+        let before = holders.len()
+        for (value, to) in moves {
+            if value.can_be(function, holders) { let _ = holders.insert(to) }
+        }
+        if holders.len() == before { return holders }
+    }
+}
+
+/// Every function value that goes somewhere, with the slot that it goes to.
+priv fn Program.moves(p: Program, flow: Flow) -> Vec<(Term, u64)> {
+    let moves: Vec<(Term, u64)> = []
+    for f in p.functions {
+        visit(f.steps) { term =>
+            match term.kind {
+                .Assign(target, value) => if value.ty is .Function(_, _) && target.root() is .Some(to) { moves.push((value.clone(), to)) }
+                .Call(call) => {
+                    for callee in flow.callees(call) {
+                        for i in 0..std.num.min(call.arguments.len(), p.functions[callee].params.len()) {
+                            if call.arguments[i].ty is .Function(_, _) { moves.push((call.arguments[i].clone(), p.functions[callee].params[i])) }
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    moves
+}
+
+/// Whether a function only sets a field of the entity that it runs for.
+priv fn Program.is_own_field(p: Program, index: u64, field: u64) -> bool {
+    let is_own = true
+    visit(p.functions[index].steps) { term =>
+        if term.kind is .Assign(target, _) && target.kind is .Member(object, own) && own == field && object.kind != .Read(p.functions[index].me) { is_own = false }
+    }
+    is_own
+}
+
+priv fn Program.links(p: Program, flow: Flow) -> Links {
+    let links = Links { spawned: p.spawned(), mentions: [], calls: [] }
+    let think: Option<u64> = if p.names.lookup("think") is .Some(.Slot(slot)) { .Some(slot) } else { .None }
+    for i in 0..p.functions.len() {
+        let mentioned: Vec<Link> = []
+        let called: Vec<Link> = []
+        // Where the functions are that have been seen to already.
+        let seen: Set<u64> = Set.new()
+        if p.functions[i].state is .Some(state) { mentioned.push(Link { to: state.next, by: think }) }
+        visit(p.functions[i].steps) { term =>
+            match term.kind {
+                .Call(call) => {
+                    for callee in flow.callees(call) {
+                        called.push(Link { to: callee })
+                    }
+                    if call.callee.kind is .Function(callee) && call.me is .Some(me) && p.is_found(links.spawned, i, me) {
+                        links.lent.push(Link { to: callee })
+                        let _ = seen.insert(call.callee.at)
+                    }
+                }
+                .Assign(target, value) => if target.kind is .Member(object, field) && value.ty is .Function(_, _) {
+                    if value.kind is .Function(f) {
+                        let link = Link { to: f, by: .Some(field) }
+                        if p.is_found(links.spawned, i, object) { links.lent.push(link) } else { mentioned.push(link) }
+                        let _ = seen.insert(value.at)
+                    }
+                }
+                _ => {}
+            }
+        }
+        visit(p.functions[i].steps) { term =>
+            if term.kind is .Function(other) && !seen.contains(term.at) { mentioned.push(Link { to: other }) }
+        }
+        links.mentions.push(mentioned)
+        links.calls.push(called)
+    }
+    links
+}
+
+/// Whether an entity is neither the one that a function runs for nor one that it spawned.
+priv fn Program.is_found(p: Program, spawned: Spawned, function: u64, entity: Term) -> bool {
+    entity.kind != .Read(p.functions[function].me) && !spawned.has(function, entity)
+}
+
+/// The variables that only ever hold what `spawn` gives, and that a function puts it in. A local has
+/// it wherever it has anything, and a global from the statement that every run comes to.
+priv fn Program.spawned(p: Program) -> Spawned {
+    let others: Set<u64> = Set.new()
+    let own: Map<(u64, u64), u64> = Map.new()
+    for i in 0..p.functions.len() {
+        visit(p.functions[i].steps) { term =>
+            let .Assign(target, value) = term.kind else { return }
+            let .Read(variable) = target.kind else { return }
+            if !p.is_spawn(value) {
+                let _ = others.insert(variable)
+            } else if p.slots[variable].home == .Local {
+                own.insert((i, variable), 0)
+            }
+        }
+        for step in p.functions[i].steps {
+            if step.kind is .Do(term) && term.kind is .Assign(target, value) && target.kind is .Read(variable) && p.slots[variable].home == .Global && p.is_spawn(value) {
+                if !own.contains((i, variable)) { own.insert((i, variable), term.at) }
+            }
+        }
+    }
+    Spawned { own, others }
+}
+
+priv fn Program.is_spawn(p: Program, value: Term) -> bool {
+    value.kind is .Call(call) && p.engine_function(call) is .Some(engine) && engine.name == "spawn"
+}
+
+priv fn Spawned.has(spawned: Spawned, function: u64, entity: Term) -> bool {
+    entity.kind is .Read(variable) && !spawned.others.contains(variable) && spawned.own.lookup((function, variable)) is .Some(from) && entity.at >= from
+}
+
+/// Some functions, the ones that they lead to, the ones that those do, and so on. What only gets
+/// anywhere by a field that's skipped is left out.
+priv fn follow_on(links: [Vec<Link>], start: [Link], skipped: Option<u64>) -> Set<u64> {
+    let found: Set<u64> = Set.new()
+    let waiting = start.to_vec()
+    while waiting.try_pop() is .Some(link) {
+        if link.by is .Some(field) && skipped == .Some(field) { continue }
+        if found.insert(link.to) { waiting.append_copy(links[link.to]) }
+    }
+    found
+}
+
+/// The step for what a function's own line puts in the field, if it does.
+priv fn Program.mark_state(mut p: Program, mark: Mark, function: u64) -> Vec<Step> {
+    let .Some(next) = p.state_gives(function, mark.field) else { return [] }
+    let is_it = next == mark.function
+    if !is_it && !mark.near.contains(function) { return [] }
+    let me = Term { at: 0, ty: .Entity, kind: .Read(p.functions[function].me) }
+    [p.answer(mark, p.functions[function].at.line, me, is_it)]
+}
+
+/// The step that notes whether an entity's field has the function that's asked for.
+priv fn Program.answer(mut p: Program, mark: Mark, line: u64, object: Term, is_it: bool) -> Step {
+    let place = Term { at: object.at, ty: .Float, kind: .Member(object.clone(), mark.slot) }
+    p.new_step(line, .Do(Term { at: object.at, ty: .Float, kind: .Assign(place, truth(object.at, is_it)) }))
+}
+
+priv fn truth(at: u64, is_true: bool) -> Term { Term { at, ty: .Float, kind: .Number(if is_true { 1.0 } else { 0.0 }) } }
+
+priv fn Program.marked(mut p: Program, links: Links, mark: Mark, function: u64, steps: [Step]) -> Vec<Step> {
+    let out: Vec<Step> = []
+    for step in steps {
+        let kind: StepKind = match step.kind {
+            .Do(term) => .Do(term.asking(mark))
+            .Return(value) => .Return(if value is .Some(v) { .Some(v.asking(mark)) } else { .None })
+            .If(condition, then, otherwise) => {
+                let then = p.marked(links, mark, function, then)
+                .If(condition.asking(mark), then, p.marked(links, mark, function, otherwise))
+            }
+            .While(condition, body) => {
+                if mark.is_set_in(condition) { p.refuse(function, condition.at, "a comparison of functions, when a loop's condition assigns one") }
+                .While(condition.asking(mark), p.marked(links, mark, function, body))
+            }
+            .DoWhile(body, condition) => {
+                if mark.is_set_in(condition) { p.refuse(function, condition.at, "a comparison of functions, when a loop's condition assigns one") }
+                .DoWhile(p.marked(links, mark, function, body), condition.asking(mark))
+            }
+        }
+        out.push(Step { key: step.key, line: step.line, kind })
+        let .Do(term) = step.kind else { continue }
+        let .Assign(target, value) = term.kind else { continue }
+        let .Member(object, field) = target.kind else { continue }
+        if field != mark.field { continue }
+        let is_it = value.kind == .Function(mark.function)
+        if !is_it && value.can_be(mark.function, mark.holders) {
+            p.refuse(function, term.at, "a comparison of functions, when the one that's assigned here could be either")
+        }
+        if is_it || p.can_have(links, mark, function, object) { out.push(p.answer(mark, step.line, object, is_it)) }
+    }
+    out
+}
+
+/// Whether a loop's condition assigns to the field, which leaves nowhere to note what it put there.
+priv fn Mark.is_set_in(mark: Mark, condition: Term) -> bool {
+    condition.any { term => term.kind is .Assign(target, _) && target.root() == .Some(mark.field) }
+}
+
+/// Notes something that there's no Blood for.
+priv fn Program.refuse(mut p: Program, function: u64, at: u64, move what: str) {
+    let _ = p.notes.insert((p.spot(p.functions[function].at.file, at), .Unsupported { what }))
+}
+
+/// Whether the entity that a function sets a field of may be one that has the mark.
+priv fn Program.can_have(p: Program, links: Links, mark: Mark, function: u64, object: Term) -> bool {
+    if object.kind == .Read(p.functions[function].me) { return mark.near.contains(function) }
+    if !links.spawned.has(function, object) { return true }
+    // A new entity only has what's been set since.
+    for f in follow_on(links.calls, [Link { to: function }], .None).items_view() {
+        if p.gives(f, mark.field, mark.function, mark.holders) { return true }
+    }
+    false
+}
+
+/// A term that asks the mark, and not the function.
+priv fn Term.asking(term: Term, mark: Mark) -> Term {
+    if term.kind is .Binary(op, a, b) && term.compares_function() == .Some((mark.field, mark.function)) {
+        let object = if a.kind is .Member(entity, _) { entity.clone() } else if b.kind is .Member(entity, _) { entity.clone() } else { a.clone() }
+        let answer = Term { at: term.at, ty: .Float, kind: .Member(object, mark.slot) }
+        return if op == .Eq { answer } else { Term { at: term.at, ty: .Float, kind: .Not(answer) } }
+    }
+    term.with_parts { part => part.asking(mark) }
+}

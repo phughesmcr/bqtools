@@ -1,0 +1,279 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+/// A QuakeC program with its names looked up. Everything after resolve.blood works on this tree, and
+/// changes it a step at a time until it says what Blood has to say.
+namespace qc2b
+
+/// What kind of thing a `Slot` is.
+@derive(Copy, Eq)
+pub enum Home {
+    Global
+    Field
+    Param
+    Local
+    /// What a function gives back.
+    Result
+    /// What's passed to, or given back by, whatever function a variable holds.
+    Passed
+}
+
+/// Something that holds a value. Slots are known by their index in `Program.slots`.
+pub struct Slot {
+    pub name: str
+    pub ty: quakec.Type
+    pub home: Home
+    pub at: Spot = Spot {}
+    /// The value of a global that never changes, or the one that it starts with.
+    pub value: Option<Term> = .None
+    /// Whether anything assigns to it.
+    pub is_written: bool = false
+    /// The local that it's a part of, if that one is used for several things.
+    pub split_from: Option<u64> = .None
+    /// For a function: what's passed to it, then what it gives back.
+    pub signature: Vec<u64> = []
+}
+
+/// A line of one of the program's files.
+@derive(Copy, Eq, Hash)
+pub struct Spot {
+    pub file: u64 = 0
+    pub line: u64 = 0
+    pub column: u64 = 0
+}
+
+/// A value, or something that's done for one.
+@derive(Eq)
+pub struct Term {
+    pub at: u64
+    pub ty: quakec.Type
+    pub kind: TermKind
+}
+
+@derive(Eq)
+pub enum TermKind {
+    Number(f32)
+    Vector([f32; 3])
+    /// A vector made of three numbers that are worked out.
+    Axes(Vec<Term>)
+    Text(Vec<u8>)
+    /// `$name`
+    Frame(str)
+    /// The world as an entity.
+    World
+    /// A variable that only the Blood has.
+    Made(str)
+    /// A global, parameter or local.
+    Read(u64)
+    /// The name of a field, by itself.
+    Name(u64)
+    /// A function, by its index in `Program.functions`.
+    Function(u64)
+    /// A field of an entity.
+    Member(Term, u64)
+    /// `x`, `y` or `z` of a vector, as 0, 1 or 2.
+    Part(Term, u64)
+    Call(Call)
+    Not(Term)
+    /// Any operator but `=`.
+    Binary(quakec.Op, Term, Term)
+    Assign(Term, Term)
+}
+
+@derive(Eq)
+pub struct Call {
+    pub callee: Term
+    /// The entities that QuakeC passes as `self` and `other`, once selves.blood has worked them out.
+    pub me: Option<Term> = .None
+    pub other: Option<Term> = .None
+    pub arguments: Vec<Term>
+}
+
+/// A statement. `key` tells it from every other one in the program.
+@derive(Eq)
+pub struct Step {
+    pub key: u64
+    /// The line that it starts on, or 0 if nothing in it says.
+    pub line: u64
+    pub kind: StepKind
+}
+
+@derive(Eq)
+pub enum StepKind {
+    Do(Term)
+    Return(Option<Term>)
+    If(Term, Vec<Step>, Vec<Step>)
+    While(Term, Vec<Step>)
+    /// The condition is looked at after each turn.
+    DoWhile(Vec<Step>, Term)
+}
+
+/// `[$frame, next]`
+@derive(Eq)
+pub struct State {
+    pub frame: Term
+    pub next: u64
+}
+
+pub struct Function {
+    pub name: str
+    pub at: Spot
+    pub params: Vec<u64>
+    pub result: Option<u64>
+    /// Which of the engine's functions it is, if it's one of them.
+    pub builtin: Option<u32> = .None
+    pub state: Option<State> = .None
+    pub steps: Vec<Step> = []
+    /// Whether it has a `local` statement, even one that declares nothing new.
+    pub has_locals: bool = false
+    /// The slot that holds what QuakeC has in `self` as the function starts, and in `other`.
+    pub me: u64
+    pub other: u64
+}
+
+/// What a name at the top level stands for.
+@derive(Copy, Eq)
+pub enum Meaning {
+    Slot(u64)
+    Function(u64)
+    /// `origin_x`, for `origin`.
+    Part(u64, u64)
+}
+
+pub struct Program {
+    pub files: Vec<str>
+    /// Where the terms of each file are, by their `at`.
+    pub places: Vec<Vec<quakec.Place>>
+    /// What each name of each file's `$frame` lines counts to.
+    pub frames: Vec<Vec<str>>
+    pub slots: Vec<Slot>
+    pub functions: Vec<Function>
+    pub names: Map<str, Meaning>
+    /// The slots that `self`, `other` and `world` are.
+    pub me: Option<u64> = .None
+    pub other: Option<u64> = .None
+    pub world: Option<u64> = .None
+    /// The last key that a statement was given.
+    pub keys: u64 = 0
+    /// What a person should know about the translation.
+    pub notes: Set<(Spot, Concern)> = Set.new()
+}
+
+/// A statement with a key of its own.
+pub fn Program.new_step(mut p: Program, line: u64, move kind: StepKind) -> Step {
+    p.keys += 1
+    Step { key: p.keys, line, kind }
+}
+
+/// The variable or field that assigning to a term changes.
+pub fn Term.root(term: Term) -> Option<u64> {
+    match term.kind {
+        .Read(slot) | .Member(_, slot) => .Some(slot)
+        .Part(whole, _) => whole.root()
+        _ => .None
+    }
+}
+
+/// Where a term of a file is.
+pub fn Program.spot(p: Program, file: u64, at: u64) -> Spot {
+    if at >= p.places[file].len() { return Spot { file } }
+    Spot { file, line: p.places[file][at].line, column: p.places[file][at].column }
+}
+
+/// Whether a term, or anything in it, passes a test. The outside comes first.
+pub fn Term.any(term: Term, holds: (Term) -> bool) -> bool {
+    if holds(term) { return true }
+    match term.kind {
+        .Number(_) | .Vector(_) | .Text(_) | .Frame(_) | .World | .Made(_) | .Read(_) | .Name(_) | .Function(_) => false
+        .Member(object, _) => object.any(holds)
+        .Part(whole, _) => whole.any(holds)
+        .Not(operand) => operand.any(holds)
+        .Binary(_, a, b) | .Assign(a, b) => a.any(holds) || b.any(holds)
+        .Axes(parts) => parts.any { part => part.any(holds) }
+        .Call(call) => {
+            if call.callee.any(holds) { return true }
+            if call.me is .Some(me) && me.any(holds) { return true }
+            if call.other is .Some(other) && other.any(holds) { return true }
+            call.arguments.any { argument => argument.any(holds) }
+        }
+    }
+}
+
+/// Whether any term in a statement, or in those inside it, passes a test.
+pub fn Step.any(step: Step, holds: (Term) -> bool) -> bool {
+    match step.kind {
+        .Do(term) => term.any(holds)
+        .Return(value) => value is .Some(v) && v.any(holds)
+        .If(condition, then, otherwise) => condition.any(holds) || any_term(then, holds) || any_term(otherwise, holds)
+        .While(condition, body) => condition.any(holds) || any_term(body, holds)
+        .DoWhile(body, condition) => any_term(body, holds) || condition.any(holds)
+    }
+}
+
+pub fn any_term(steps: [Step], holds: (Term) -> bool) -> bool { steps.any { step => step.any(holds) } }
+
+/// Shows `see` a term and everything in it, the outside first.
+pub fn Term.visit(term: Term, see: (Term) -> ()) {
+    let _ = term.any { inner =>
+        see(inner)
+        false
+    }
+}
+
+/// Shows `see` every term in a statement and in those inside it.
+pub fn Step.visit(step: Step, see: (Term) -> ()) {
+    let _ = step.any { term =>
+        see(term)
+        false
+    }
+}
+
+/// Shows `see` every term in some statements.
+pub fn visit(steps: [Step], see: (Term) -> ()) {
+    for step in steps {
+        step.visit(see)
+    }
+}
+
+/// The same term with something else for each term directly in it.
+pub fn Term.with_parts(term: Term, change: (Term) -> Term) -> Term {
+    term.with_kind(match term.kind {
+        .Number(_) | .Vector(_) | .Text(_) | .Frame(_) | .World | .Made(_) | .Read(_) | .Name(_) | .Function(_) => term.kind.clone()
+        .Member(object, slot) => .Member(change(object), slot)
+        .Part(whole, axis) => .Part(change(whole), axis)
+        .Not(operand) => .Not(change(operand))
+        .Binary(op, a, b) => .Binary(op, change(a), change(b))
+        .Assign(target, value) => .Assign(change(target), change(value))
+        .Axes(parts) => .Axes([change(part) for part in parts])
+        .Call(call) => .Call(Call {
+            callee: change(call.callee),
+            me: if call.me is .Some(me) { .Some(change(me)) } else { .None },
+            other: if call.other is .Some(other) { .Some(change(other)) } else { .None },
+            arguments: [change(argument) for argument in call.arguments],
+        })
+    })
+}
+
+/// Another kind of term in the same place, with the same type.
+pub fn Term.with_kind(term: Term, move kind: TermKind) -> Term { Term { at: term.at, ty: term.ty.clone(), kind } }
+
+/// Whether two terms say the same thing, wherever they are.
+pub fn Term.is_same(a: Term, b: Term) -> bool {
+    match a.kind {
+        .Member(object, slot) => b.kind is .Member(other, field) && slot == field && object.is_same(other)
+        .Part(whole, axis) => b.kind is .Part(other, along) && axis == along && whole.is_same(other)
+        .Not(operand) => b.kind is .Not(other) && operand.is_same(other)
+        .Binary(op, x, y) => b.kind is .Binary(other, z, u) && op == other && x.is_same(z) && y.is_same(u)
+        .Assign(_, _) | .Call(_) | .Axes(_) => false
+        _ => a.kind == b.kind
+    }
+}
+
+/// Whether a term has a variable or field anywhere in it.
+pub fn Term.mentions(term: Term, slot: u64) -> bool {
+    term.any { inner => inner.root() == .Some(slot) }
+}
+
+/// Whether some statements have a variable or field anywhere in them.
+pub fn mentioned(steps: [Step], slot: u64) -> bool {
+    any_term(steps) { inner => inner.root() == .Some(slot) }
+}

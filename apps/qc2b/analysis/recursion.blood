@@ -1,0 +1,180 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+/// QuakeC's parameters are globals, and id's compiler saves a function's own only if it has a `local`
+/// statement. Without one, a function that ends up calling itself finds other values in them afterwards.
+/// What's worked out along the way is in globals that it never saves: in `self.enemy.health = f ()`, that's
+/// where the result goes. Blood keeps all of it, so this looks for what the program goes on to use.
+namespace qc2b
+
+/// Follows a function from start to end, with an eye on one of its parameters.
+priv struct Watch {
+    slot: u64
+    /// The functions that can lead back to this one.
+    back: Set<u64>
+    /// Whether another call may have changed the parameter by now.
+    is_lost: bool = false
+    /// The first place that reads it then.
+    found: Option<u64> = .None
+}
+
+pub fn Program.note_recursion(mut p: Program, flow: Flow) {
+    let callees = [p.callees(flow, f.steps) for f in p.functions]
+    let callers = callers_of(callees)
+    for i in 0..p.functions.len() {
+        let back = leading_to(i, callers)
+        if !back.contains(i) { continue }
+        for at in p.lost_values(flow, p.functions[i].steps, back) {
+            let _ = p.notes.insert((p.spot(p.functions[i].at.file, at), .LostValue { function: p.functions[i].name.clone() }))
+        }
+        if p.functions[i].has_locals { continue }
+        for slot in p.functions[i].params {
+            let watch = Watch { slot, back: back.clone() }
+            watch.steps(p, flow, p.functions[i].steps)
+            if watch.found is .Some(at) {
+                let concern: Concern = .LostParameter { name: p.slots[slot].name.clone(), function: p.functions[i].name.clone() }
+                let _ = p.notes.insert((p.spot(p.functions[i].at.file, at), concern))
+            }
+        }
+    }
+}
+
+/// Where a call that may come back to the same place is made with something worked out and still to be used.
+priv fn Program.lost_values(p: Program, flow: Flow, steps: [Step], back: Set<u64>) -> Vec<u64> {
+    let found: Vec<u64> = []
+    visit(steps) { term =>
+        let is_lost = match term.kind {
+            .Binary(_, a, b) | .Assign(a, b) => a.is_worked_out() && comes_back(flow, b, back)
+            _ => false
+        }
+        if is_lost { found.push(term.at) }
+    }
+    found
+}
+
+/// Whether id's compiler needs a global of its own for a value, or for where an assignment puts one.
+priv fn Term.is_worked_out(term: Term) -> bool {
+    match term.kind {
+        .Member(_, _) | .Not(_) | .Binary(_, _, _) => true
+        .Part(whole, _) => whole.is_worked_out()
+        _ => false
+    }
+}
+
+/// Whether a term calls any of `back`.
+priv fn comes_back(flow: Flow, term: Term, back: Set<u64>) -> bool {
+    term.any { inner =>
+        let .Call(call) = inner.kind else { return false }
+        for f in flow.callees(call) {
+            if back.contains(f) { return true }
+        }
+        false
+    }
+}
+
+/// The functions that some statements can call themselves.
+pub fn Program.callees(p: Program, flow: Flow, steps: [Step]) -> Set<u64> {
+    let callees: Set<u64> = Set.new()
+    visit(steps) { term =>
+        if term.kind is .Call(call) {
+            for f in flow.callees(call) {
+                let _ = callees.insert(f)
+            }
+        }
+    }
+    callees
+}
+
+/// The functions that a call can reach.
+pub fn Flow.callees(flow: Flow, call: Call) -> Vec<u64> {
+    if call.callee.kind is .Function(f) { return [f] }
+    if call.callee.root() is .Some(slot) { flow.functions(slot).items_view().to_vec() } else { [] }
+}
+
+/// The functions that call each function, from those that each one calls.
+pub fn callers_of(callees: [Set<u64>]) -> Vec<Vec<u64>> {
+    let callers: Vec<Vec<u64>> = [[] for _ in callees]
+    for i in 0..callees.len() {
+        for callee in callees[i].items_view() {
+            callers[callee].push(i)
+        }
+    }
+    callers
+}
+
+/// The functions that call `function`, straight away or by way of others.
+priv fn leading_to(function: u64, callers: [Vec<u64>]) -> Set<u64> {
+    let found: Set<u64> = Set.new()
+    let waiting: Vec<u64> = [function]
+    while waiting.try_pop() is .Some(callee) {
+        for i in callers[callee] {
+            if found.insert(i) { waiting.push(i) }
+        }
+    }
+    found
+}
+
+priv fn Watch.steps(mut w: Watch, p: Program, flow: Flow, steps: [Step]) {
+    for step in steps {
+        match step.kind {
+            .Do(term) => w.term(p, flow, term)
+            .Return(value) => {
+                if value is .Some(v) { w.term(p, flow, v) }
+                // Nothing here comes after it.
+                w.is_lost = false
+                return
+            }
+            .If(condition, then, otherwise) => {
+                w.term(p, flow, condition)
+                let before = w.is_lost
+                w.steps(p, flow, then)
+                let after = std.mem.replace(mut w.is_lost, before)
+                w.steps(p, flow, otherwise)
+                w.is_lost = w.is_lost || after
+            }
+            // The second turn sees what the first one lost.
+            .While(condition, body) => {
+                for _ in 0..2 {
+                    w.term(p, flow, condition)
+                    w.steps(p, flow, body)
+                }
+            }
+            .DoWhile(body, condition) => {
+                for _ in 0..2 {
+                    w.steps(p, flow, body)
+                    w.term(p, flow, condition)
+                }
+            }
+        }
+    }
+}
+
+priv fn Watch.term(mut w: Watch, p: Program, flow: Flow, term: Term) {
+    match term.kind {
+        .Number(_) | .Vector(_) | .Text(_) | .Frame(_) | .World | .Made(_) | .Name(_) | .Function(_) => {}
+        .Read(slot) => if slot == w.slot && w.is_lost && w.found is .None { w.found = .Some(term.at) }
+        .Member(object, _) => w.term(p, flow, object)
+        .Part(whole, _) => w.term(p, flow, whole)
+        .Not(operand) => w.term(p, flow, operand)
+        .Axes(parts) => for part in parts {
+            w.term(p, flow, part)
+        }
+        .Binary(_, a, b) => {
+            w.term(p, flow, a)
+            w.term(p, flow, b)
+            // An operator reads a variable once both sides are done, so `n * fact (n - 1)` has the wrong `n`.
+            if a.kind is .Read(_) { w.term(p, flow, a) }
+        }
+        .Assign(target, value) => {
+            w.term(p, flow, value)
+            if target.kind == .Read(w.slot) { w.is_lost = false } else { w.term(p, flow, target) }
+        }
+        .Call(call) => {
+            for argument in call.arguments {
+                w.term(p, flow, argument)
+            }
+            for f in flow.callees(call) {
+                if w.back.contains(f) { w.is_lost = true }
+            }
+        }
+    }
+}

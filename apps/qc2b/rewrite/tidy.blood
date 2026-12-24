@@ -1,0 +1,328 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+/// Clears out what a function has no use for: variables that nothing reads, and statements that do
+/// nothing. A vector that's set a part at a time is set all at once.
+namespace qc2b
+
+priv struct Tidier {
+    /// The variables that something reads.
+    read: Set<u64>
+    removed: bool = false
+}
+
+pub fn Program.tidy(mut p: Program, flow: Flow, effects: Effects) {
+    for i in 0..p.functions.len() {
+        loop {
+            let t = Tidier { read: read_variables(p.functions[i].steps) }
+            let steps = t.steps(p, flow, effects, p.functions[i].steps)
+            p.functions[i].steps = steps
+            if !t.removed { break }
+        }
+    }
+}
+
+/// Every variable that's looked at, not only assigned to.
+priv fn read_variables(steps: [Step]) -> Set<u64> {
+    let seen: Map<u64, i64> = Map.new()
+    visit(steps) { term =>
+        match term.kind {
+            .Read(slot) => seen.insert(slot, (seen.lookup(slot) ?? 0) + 1)
+            .Assign(target, _) => if target.whole() is .Some(slot) { seen.insert(slot, (seen.lookup(slot) ?? 0) - 1) }
+            _ => {}
+        }
+    }
+    let read: Set<u64> = Set.new()
+    seen.for_each { slot, times =>
+        if times > 0 { let _ = read.insert(slot) }
+    }
+    read
+}
+
+/// The variable that a target is, or is a part of.
+pub fn Term.whole(target: Term) -> Option<u64> {
+    match target.kind {
+        .Read(slot) => .Some(slot)
+        .Part(inner, _) => inner.whole()
+        _ => .None
+    }
+}
+
+priv fn Tidier.is_unread(t: Tidier, p: Program, target: Term) -> bool {
+    if target.whole() is .Some(slot) { !p.is_shared(slot) && !t.read.contains(slot) } else { false }
+}
+
+priv fn Tidier.steps(mut t: Tidier, p: Program, flow: Flow, effects: Effects, steps: [Step]) -> Vec<Step> {
+    let out: Vec<Step> = []
+    let i: u64 = 0
+    while i < steps.len() {
+        if whole_vector(p, steps[i..]) is .Some(step) {
+            out.push(step)
+            i += 3
+            continue
+        }
+        for part in parts_of(steps[i]) {
+            if t.step(p, flow, effects, part) is .Some(step) { out.push(step) }
+        }
+        // The engine never comes back from an error.
+        if steps[i].kind is .Do(term) && term.kind is .Call(call) && p.is_error(call) {
+            out.push(Step { key: steps[i].key, line: steps[i].line, kind: .Return(.None) })
+            break
+        }
+        i += 1
+    }
+    out
+}
+
+/// The statements that `a = b && c;` comes to, which assigns `a` and does nothing with `c`.
+priv fn parts_of(step: Step) -> Vec<Step> {
+    let .Do(term) = step.kind else { return [step.clone()] }
+    let .Binary(_, a, b) = term.kind else { return [step.clone()] }
+    let parts = parts_of(Step { key: step.key, line: step.line, kind: .Do(a.clone()) })
+    parts.append_move(parts_of(Step { key: step.key, line: step.line, kind: .Do(b.clone()) }))
+    parts
+}
+
+/// Whether a call is of `error` or `objerror`.
+priv fn Program.is_error(p: Program, call: Call) -> bool {
+    p.engine_function(call) is .Some(engine) && (engine.name == "error" || engine.name == "objerror")
+}
+
+/// A statement as it should be, or nothing if it does nothing.
+priv fn Tidier.step(mut t: Tidier, p: Program, flow: Flow, effects: Effects, step: Step) -> Option<Step> {
+    let kind: StepKind = match step.kind {
+        .Do(term) => {
+            let value = if term.kind is .Assign(target, value) && t.is_unread(p, target) {
+                t.removed = true
+                value.clone()
+            } else {
+                term.clone()
+            }
+            if !effects.of(p, flow, value).does_something() { return .None }
+            .Do(value)
+        }
+        .Return(_) => step.kind.clone()
+        .If(condition, then, otherwise) => {
+            let then = t.steps(p, flow, effects, then)
+            let otherwise = t.steps(p, flow, effects, otherwise)
+            if then.is_empty() && otherwise.is_empty() {
+                t.removed = true
+                if !effects.of(p, flow, condition).does_something() { return .None }
+                .Do(condition.clone())
+            } else {
+                .If(condition.clone(), then, otherwise)
+            }
+        }
+        .While(condition, body) => .While(condition.clone(), t.steps(p, flow, effects, body))
+        .DoWhile(body, condition) => .DoWhile(t.steps(p, flow, effects, body), condition.clone())
+    }
+    .Some(Step { key: step.key, line: step.line, kind })
+}
+
+/// The variable, the axis and the value of a statement such as `v_x = a;`.
+priv fn part_set(step: Step) -> Option<(u64, u64, Term)> {
+    let .Do(term) = step.kind else { return .None }
+    let .Assign(target, value) = term.kind else { return .None }
+    let .Part(whole, axis) = target.kind else { return .None }
+    let .Read(variable) = whole.kind else { return .None }
+    .Some((variable, axis, value.clone()))
+}
+
+/// `v_x = a; v_y = b; v_z = c;` as one assignment, where none of the three looks at `v`.
+priv fn whole_vector(p: Program, steps: [Step]) -> Option<Step> {
+    if steps.len() < 3 { return .None }
+    let .Some((slot, _, _)) = part_set(steps[0]) else { return .None }
+    let parts: Vec<Term> = []
+    for axis in 0..3 {
+        let .Some((variable, along, value)) = part_set(steps[axis]) else { return .None }
+        if along != axis || p.is_shared(variable) || variable != slot || value.mentions(variable) { return .None }
+        parts.push(value)
+    }
+    let at = parts[0].at
+    let value = Term { at, ty: .Vector, kind: .Axes(parts) }
+    let target = Term { at, ty: .Vector, kind: .Read(slot) }
+    .Some(Step { key: steps[0].key, line: steps[0].line, kind: .Do(Term { at, ty: .Vector, kind: .Assign(target, value) }) })
+}
+
+/// The variables of a function that are only another name for something, as in `let a = b` where neither
+/// changes from there on.
+priv struct Copies {
+    scopes: Scopes
+    /// What each stands for.
+    originals: Map<u64, u64> = Map.new()
+}
+
+/// Leaves out the variables that are only another name for something.
+pub fn Program.drop_copies(mut p: Program) {
+    for i in 0..p.functions.len() {
+        let c = Copies { scopes: Scopes.new(p, i) }
+        let steps = c.steps(p, p.functions[i].steps, p.keys + 1)
+        p.functions[i].steps = steps
+    }
+}
+
+/// Goes over a block, with the first number after it.
+priv fn Copies.steps(mut c: Copies, p: Program, steps: [Step], end: u64) -> Vec<Step> {
+    let out: Vec<Step> = []
+    let i: u64 = 0
+    while i < steps.len() {
+        let next = i + 1
+        let after = if next < steps.len() { steps[next].key } else { end }
+        let step = c.step(p, steps[i], after)
+        i = next
+        if step.kind is .Do(term) && term.kind is .Assign(target, value) {
+            if c.is_copy(p, step.key, target, value, end) { continue }
+            // `let a = find(..)`, only for `let b = a` to come next.
+            if i < steps.len() && c.passed_on(p, step.key, target, steps[i]) is .Some(goal) {
+                step.kind = .Do(Term { at: term.at, ty: term.ty.clone(), kind: .Assign(goal, value.clone()) })
+                i += 1
+            }
+        }
+        out.push(step)
+    }
+    out
+}
+
+/// A statement, up to the number `end`, with what's copied in place of the copies.
+priv fn Copies.step(mut c: Copies, p: Program, step: Step, end: u64) -> Step {
+    let kind: StepKind = match step.kind {
+        .Do(term) => .Do(c.term(term))
+        .Return(value) => .Return(if value is .Some(v) { .Some(c.term(v)) } else { .None })
+        .If(condition, then, otherwise) => {
+            let condition = c.term(condition)
+            let then = c.steps(p, then, if otherwise.is_empty() { end } else { otherwise[0].key })
+            .If(condition, then, c.steps(p, otherwise, end))
+        }
+        .While(condition, body) => {
+            let condition = c.term(condition)
+            .While(condition, c.steps(p, body, end))
+        }
+        .DoWhile(body, condition) => {
+            let body = c.steps(p, body, end)
+            .DoWhile(body, c.term(condition))
+        }
+    }
+    Step { key: step.key, line: step.line, kind }
+}
+
+priv fn Copies.term(c: Copies, term: Term) -> Term { term.with_slots { slot => c.originals.lookup(slot) ?? slot } }
+
+/// Whether an assignment only gives a variable another name, for the rest of a block. Notes it if so.
+priv fn Copies.is_copy(mut c: Copies, p: Program, at: u64, target: Term, value: Term, end: u64) -> bool {
+    let .Read(copy) = target.kind else { return false }
+    let .Read(original) = value.kind else { return false }
+    if p.is_shared(copy) || p.is_shared(original) || copy == original { return false }
+    if !c.scopes.is_first_use(copy, at) || c.scopes.is_needed_from(copy, end) { return false }
+    if c.scopes.is_set_between(copy, at + 1, end) || c.scopes.is_set_between(original, at + 1, end) { return false }
+    c.originals.insert(copy, original)
+    true
+}
+
+/// The variable that a statement passes another on to, if that's all that either of the two is for.
+priv fn Copies.passed_on(c: Copies, p: Program, at: u64, target: Term, next: Step) -> Option<Term> {
+    let .Read(first) = target.kind else { return .None }
+    let .Do(term) = next.kind else { return .None }
+    let .Assign(goal, given) = term.kind else { return .None }
+    let .Read(second) = goal.kind else { return .None }
+    if given.kind != .Read(first) || p.is_shared(first) || p.is_shared(second) { return .None }
+    if c.scopes.is_first_use(first, at) && !c.scopes.is_needed_from(first, next.key + 1) { .Some(goal.clone()) } else { .None }
+}
+
+/// Leaves out a test that the one inside it covers, as in `if (self.use != SUB_Null) { if (self.use) .. }`,
+/// and settles those of text that's written out.
+pub fn Program.fold_tests(mut p: Program) {
+    for i in 0..p.functions.len() {
+        let steps = p.folded(p.functions[i].steps)
+        p.functions[i].steps = steps
+    }
+}
+
+priv fn Program.folded(p: Program, steps: [Step]) -> Vec<Step> {
+    [Step { key: step.key, line: step.line, kind: p.folded_kind(step.kind) } for step in steps]
+}
+
+priv fn Program.folded_kind(p: Program, kind: StepKind) -> StepKind {
+    match kind {
+        .If(condition, then, otherwise) => {
+            if otherwise.is_empty() && then.len() == 1 && condition.kind is .Binary(op, a, b) && op == .Ne && is_nothing_there(p, b) {
+                if then[0].kind is .If(inner, _, rest) && inner.is_same(a) && rest.is_empty() { return p.folded_kind(then[0].kind) }
+            }
+            .If(settled_test(condition), p.folded(then), p.folded(otherwise))
+        }
+        .While(condition, body) => .While(settled_test(condition), p.folded(body))
+        .DoWhile(body, condition) => .DoWhile(p.folded(body), settled_test(condition))
+        .Do(_) | .Return(_) => kind.clone()
+    }
+}
+
+/// A condition, or 1 if it's only some text: even `if ("")` counts as true.
+priv fn settled_test(condition: Term) -> Term {
+    if condition.kind is .Text(_) { Term { at: condition.at, ty: .Float, kind: .Number(1.0) } } else { condition.clone() }
+}
+
+priv fn is_nothing_there(p: Program, term: Term) -> bool { term.kind is .Function(f) && p.is_empty(f) }
+
+/// Fills in the arguments that calls leave out. QuakeC passes whatever the last call had there, which
+/// is only certain if that was the statement before and one of the engine's functions.
+pub fn Program.fill_arguments(mut p: Program) {
+    for i in 0..p.functions.len() {
+        let steps = p.filled(i, p.functions[i].steps)
+        p.functions[i].steps = steps
+    }
+}
+
+priv fn Program.filled(mut p: Program, function: u64, steps: [Step]) -> Vec<Step> {
+    let out: Vec<Step> = []
+    for step in steps {
+        let kind: StepKind = match step.kind {
+            .Do(term) => .Do(p.filled_call(function, term, out))
+            .Return(_) => step.kind.clone()
+            .If(condition, then, otherwise) => {
+                let then = p.filled(function, then)
+                .If(condition.clone(), then, p.filled(function, otherwise))
+            }
+            .While(condition, body) => .While(condition.clone(), p.filled(function, body))
+            .DoWhile(body, condition) => .DoWhile(p.filled(function, body), condition.clone())
+        }
+        out.push(Step { key: step.key, line: step.line, kind })
+    }
+    out
+}
+
+priv fn Program.filled_call(mut p: Program, function: u64, term: Term, before: [Step]) -> Term {
+    let .Call(call) = term.kind else { return term.clone() }
+    let .Function(f) = call.callee.kind else { return term.clone() }
+    let count = call.arguments.len()
+    if count >= p.functions[f].params.len() { return term.clone() }
+    if p.engine_function(call) is .Some(engine) && engine.name == "droptofloor" { return term.clone() }
+    let last: Vec<Term> = []
+    if !before.is_empty() && before[before.len() - 1].kind is .Do(done) && done.kind is .Call(earlier) && earlier.callee.kind is .Function(g) {
+        if p.functions[g].builtin is .Some(_) { last = earlier.arguments.clone() }
+    }
+    let arguments = call.arguments.clone()
+    let is_missing = false
+    for i in count..p.functions[f].params.len() {
+        let ty = p.slots[p.functions[f].params[i]].ty.clone()
+        if i < last.len() && last[i].ty == ty {
+            arguments.push(last[i].clone())
+            continue
+        }
+        is_missing = true
+        arguments.push(Term { at: term.at, ty: ty.clone(), kind: empty_kind(ty) })
+    }
+    if is_missing {
+        let at = p.spot(p.functions[function].at.file, term.at)
+        let _ = p.notes.insert((at, .Missing { name: p.functions[f].name.clone() }))
+    }
+    Term { at: term.at, ty: term.ty.clone(), kind: .Call(Call { callee: call.callee.clone(), arguments }) }
+}
+
+/// Nothing, for each type.
+priv fn empty_kind(ty: quakec.Type) -> TermKind {
+    match ty {
+        .Vector => .Vector([0.0, 0.0, 0.0])
+        .Str => .Text([])
+        .Entity => .World
+        .Function(_, _) => .Made(".None")
+        .Float | .Void | .Field(_) => .Number(0.0)
+    }
+}

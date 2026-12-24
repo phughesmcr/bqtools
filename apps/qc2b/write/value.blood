@@ -1,0 +1,683 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+/// Writes values as Blood.
+///
+/// QuakeC works out both sides of everything, in order, and Blood stops at the first `&&` that settles
+/// it. So whatever does something as well as giving a value goes into a `let` first, if it could be
+/// skipped or could change what stands before it.
+namespace qc2b
+
+/// How tightly some Blood holds together, the tightest first.
+@derive(Copy, Eq, Ord)
+pub enum Grip { Whole, Sign, Product, Sum, BitAnd, BitOr, Compare, And, Or, Loose }
+
+/// Some Blood that gives a value.
+pub struct Piece {
+    pub text: str
+    pub grip: Grip = .Whole
+    /// The same with its type said, if `text` is only numbers and leaves that to whatever is around it.
+    pub typed: Option<str> = .None
+}
+
+priv fn whole(text: str) -> Piece { Piece { text: text.clone() } }
+
+/// A number as it's written for a type: `-1.5`, or `-1.5f32` where nothing else says so.
+priv fn bare(text: str, ty: str) -> Piece { Piece { text: text.clone(), grip: if text.starts_with("-") { .Sign } else { .Whole }, typed: .Some("$text$ty") } }
+
+/// The text, in brackets if it's looser than what it goes into.
+pub fn Piece.within(piece: Piece, grip: Grip) -> str { if piece.grip > grip { "(${piece.text})" } else { piece.text.clone() } }
+
+/// The text for where nothing else says its type, as before a method.
+priv fn Piece.typed_within(piece: Piece, grip: Grip) -> str {
+    if piece.typed is .Some(text) { Piece { text: text.clone(), grip: piece.grip }.within(grip) } else { piece.within(grip) }
+}
+
+/// The text for the left of an operator. Blood can't tell what's in an `if` there from what's on the right.
+priv fn Piece.before(piece: Piece, grip: Grip) -> str { if piece.grip == .Loose { piece.typed_within(grip) } else { piece.within(grip) } }
+
+/// The same where the right may be only numbers too, and nothing else says their type.
+priv fn Piece.beside(piece: Piece, right: Piece, grip: Grip) -> str { if right.typed is .Some(_) { piece.typed_within(grip) } else { piece.before(grip) } }
+
+/// The whole program, and everything that's been found out about it.
+pub struct Game {
+    pub program: Program
+    pub flow: Flow
+    pub selves: Selves
+    pub effects: Effects
+    pub names: Names
+    /// The parameters that always hold a function, and so aren't an `Option`.
+    pub certain: Set<u64>
+    /// The classes whose functions the program calls itself.
+    pub called: Set<u64>
+    /// Whether there's a `World`. A program without entities only has an engine.
+    pub has_world: bool
+}
+
+/// What a function calls the engine, and what it hands on to the functions it calls.
+pub fn Game.engine(g: Game) -> str { if g.has_world { "w.engine" } else { "engine" } }
+
+pub fn Game.world(g: Game) -> str { if g.has_world { "w" } else { "engine" } }
+
+pub fn Game.kind(g: Game, slot: u64) -> Kind { g.flow.kind(g.program, slot) }
+
+/// Whether a function does nothing, as `SUB_Null` does.
+pub fn Game.is_empty_function(g: Game, index: u64) -> bool {
+    g.program.is_empty(index) && g.program.functions[index].result is .None
+}
+
+/// Whether a function takes the world at all, and whether as `mut`.
+pub fn Game.takes_world(g: Game, index: u64) -> bool { g.effects.functions[index].needs_world }
+
+pub fn Game.takes_mut(g: Game, index: u64) -> bool { g.effects.functions[index].needs_mut }
+
+pub fn Game.effect(g: Game, term: Term) -> Effect { g.effects.of(g.program, g.flow, term) }
+
+/// What the function in a field was called when the program last looked at it.
+pub struct Bound {
+    pub place: Term
+    pub name: str
+}
+
+/// Writes one function.
+pub struct Writer {
+    pub function: u64
+    /// What the function calls its variables.
+    pub names: Map<u64, str> = Map.new()
+    pub taken: Taken = Taken {}
+    /// The block that's being written.
+    pub lines: Vec<Line> = []
+    /// The names that it has made up in this block and the ones around it, after what they're like.
+    pub made: Vec<(str, str)> = []
+    /// Where its variables are declared.
+    pub scopes: Scopes
+    /// The variable that this statement declares by assigning to it.
+    pub starting: Option<u64> = .None
+    /// The fields that are known to hold a function here.
+    pub bound: Vec<Bound> = []
+    /// The names that it gives to what fields hold, while it calls them.
+    pub callbacks: Set<str> = Set.new()
+    pub margin: Margin
+    /// The names of the game's functions and constants that it uses.
+    pub uses: Set<str> = Set.new()
+    pub notes: Set<(Spot, Concern)> = Set.new()
+}
+
+pub fn Writer.note(mut x: Writer, g: Game, at: u64, move concern: Concern) {
+    // Something may be written more than once, to see which way it's best put.
+    let _ = x.notes.insert((g.program.spot(g.program.functions[x.function].at.file, at), concern))
+}
+
+/// Makes up a name like this one, for as long as the block goes on.
+pub fn Writer.make_name(mut x: Writer, name: str) -> str {
+    let own = x.taken.reserve(name)
+    x.made.push((name.clone(), own.clone()))
+    own
+}
+
+/// Puts a value in a new variable, just before the statement that's being written.
+pub fn Writer.keep(mut x: Writer, name: str, piece: Piece) -> Piece { x.keep_at(x.lines.len(), name, piece) }
+
+/// Puts a value in a new variable, before what's now the line at an index. What's in one already stays.
+pub fn Writer.keep_at(mut x: Writer, at: u64, name: str, piece: Piece) -> Piece {
+    if (std.slice.any(x.made) { made => made.1 == piece.text }) { return piece.clone() }
+    let kept = x.make_name(name)
+    let after = x.lines[at..].to_vec()
+    x.lines.truncate(at)
+    x.lines.push(.Text("let $kept = ${piece.typed_within(.Loose)}"))
+    x.lines.append_cloned(after)
+    whole(kept)
+}
+
+/// Puts what a term gives in a variable of its own, named after it.
+pub fn Writer.keep_value(mut x: Writer, g: Game, term: Term, piece: Piece) -> Piece { x.keep_value_at(x.lines.len(), g, term, piece) }
+
+/// The same, before what's now the line at an index.
+pub fn Writer.keep_value_at(mut x: Writer, at: u64, g: Game, term: Term, piece: Piece) -> Piece {
+    x.keep_at(at, g.name_for(term), if g.is_lent_text(term) { Piece { text: "${piece.text}.clone()" } } else { piece.clone() })
+}
+
+/// Whether a term is text that a variable holds, which has to be copied to be kept.
+pub fn Game.is_lent_text(g: Game, term: Term) -> bool {
+    if !(term.ty is .Str) { return false }
+    match term.kind {
+        .Read(slot) => !g.program.is_constant(slot)
+        .Member(_, _) | .Assign(_, _) => true
+        _ => false
+    }
+}
+
+/// A name for what a term gives.
+pub fn Game.name_for(g: Game, term: Term) -> str {
+    match term.kind {
+        .Member(_, slot) => g.names.slots.get_cloned(slot) ?? "value"
+        .Read(slot) => snake_case(g.program.slots[slot].name)
+        .Call(call) => if call.callee.kind is .Function(f) { g.name_for_result(term, f) } else { "answer" }
+        .Binary(op, a, _) => match op {
+            .Eq | .Ne | .Le | .Ge | .Lt | .Gt => if a.has_call() { g.name_for_test(a) } else { "is_so" }
+            .And | .Or => "is_so"
+            .Mul | .Div | .BitAnd | .BitOr | .Add | .Sub => "value"
+        }
+        .Not(_) => "is_so"
+        _ => "value"
+    }
+}
+
+/// A name for how something that a call gives compares.
+priv fn Game.name_for_test(g: Game, term: Term) -> str {
+    let name = g.name_for(term)
+    match name {
+        "chance" => "by_chance"
+        "result" | "value" | "answer" => "is_so"
+        _ => if name.starts_with("is_") || name.starts_with("has_") { name } else { "is_$name" }
+    }
+}
+
+/// A name for what a function gives.
+priv fn Game.name_for_result(g: Game, term: Term, f: u64) -> str {
+    if g.program.functions[f].builtin is .Some(number) {
+        let .Some(engine) = builtin(number) else { return "result" }
+        return match engine.name {
+            "random" => "chance"
+            "walkmove" | "movetogoal" => "has_moved"
+            "droptofloor" => "has_landed"
+            "find" => "found"
+            "spawn" => "spawned"
+            _ => "result"
+        }
+    }
+    let name = g.names.functions[f].clone()
+    if !(g.kind_of(term) == .Some(.Truth)) { return "result" }
+    for start in ["is_", "has_", "can_"] {
+        if name.starts_with(start) { return "result" }
+    }
+    "is_$name"
+}
+
+/// Whether `a` has to be worked out in full before `b` is.
+pub fn Game.must_go_first(g: Game, a: Term, b: Term) -> bool {
+    let later = g.effect(b)
+    later.does_something() && g.effect(a).clashes(later)
+}
+
+/// The same for the two sides of an operator. QuakeC looks at a field straight away, but at a variable
+/// only once it has both sides.
+priv fn Game.is_left_first(g: Game, a: Term, b: Term) -> bool { !(a.kind is .Read(_)) && g.must_go_first(a, b) }
+
+/// A value as it is.
+pub fn Writer.value(mut x: Writer, g: Game, term: Term) -> Piece {
+    match term.kind {
+        .Number(n) => bare(number(n), "f32")
+        .Vector(v) => whole("qc.vec3(${number(v[0])}, ${number(v[1])}, ${number(v[2])})")
+        .Axes(parts) => {
+            let values: Vec<(Term, Option<u64>)> = []
+            for part in parts {
+                values.push((part.clone(), .None))
+            }
+            let texts = x.each_first(g, values)
+            whole("qc.vec3(${std.text.join(texts, ", ")})")
+        }
+        .Text(text) => whole("\"${x.escaped(g, term.at, text)}\"")
+        .Frame(name) => x.frame(g, name)
+        .World => whole("qc.WORLD")
+        .Read(slot) => whole(x.read(g, slot))
+        .Name(slot) => {
+            x.note(g, term.at, .Unsupported { what: "the field `${g.program.slots[slot].name}` as a value" })
+            whole("")
+        }
+        .Function(index) => whole(g.names.functions[index])
+        .Made(name) => whole(name)
+        .Member(object, slot) => {
+            let entity = x.value(g, object)
+            whole("w.ents[${entity.within(.Whole)}.i].${g.names.slots.get_cloned(slot) ?? ""}")
+        }
+        .Part(whole_vector, axis) => {
+            let vector = x.value(g, whole_vector)
+            whole("${vector.within(.Whole)}.${["x", "y", "z"][axis]}")
+        }
+        .Not(_) => x.condition(g, term)
+        .Binary(op, a, b) => x.binary(g, term, op, a, b)
+        .Assign(target, _) => {
+            x.assign(g, term)
+            x.value(g, target)
+        }
+        .Call(call) => x.result(g, term, call)
+    }
+}
+
+/// A call for what it gives back.
+priv fn Writer.result(mut x: Writer, g: Game, term: Term, call: Call) -> Piece {
+    if g.program.engine_function(call) is .Some(engine) {
+        if engine.name.starts_with("precache_") && call.arguments.len() == 1 {
+            // QuakeC gets the name that it passed.
+            x.action(g, term)
+            return x.value(g, call.arguments[0])
+        }
+        if engine.returns != term.ty { x.note(g, term.at, .Unsupported { what: "what `${engine.name}` gives back here" }) }
+    }
+    x.call(g, term, call)
+}
+
+/// The name of a variable, wherever it is.
+pub fn Writer.read(mut x: Writer, g: Game, slot: u64) -> str {
+    if x.names.get_cloned(slot) is .Some(name) { return name }
+    let name = g.names.slots.get_cloned(slot) ?? g.program.slots[slot].name.clone()
+    if g.program.is_constant(slot) {
+        if engine_constant(g.program.slots[slot].name) is .Some(_) { return "qc.${g.program.slots[slot].name}" }
+        let _ = x.uses.insert(name.clone())
+        name
+    } else if is_engine_slot(g.program, slot) {
+        "${g.engine()}.$name"
+    } else {
+        "w.$name"
+    }
+}
+
+/// A number as Blood writes an `f32`.
+pub fn number(x: f32) -> str {
+    let text = quakec.number_text(x)
+    if text.contains(".") { text } else { "$text.0" }
+}
+
+/// Text as it's written between quotes.
+pub fn Writer.escaped(mut x: Writer, g: Game, at: u64, text: [u8]) -> str {
+    let out = std.bytes.Bytes.new()
+    for i in 0..text.len() {
+        match text[i] {
+            '\n' => out.push_str("\\n")
+            '\t' => out.push_str("\\t")
+            '\r' => out.push_str("\\r")
+            '"' => out.push_str("\\\"")
+            '\\' => out.push_str("\\\\")
+            // Blood reads two as one.
+            '$' => out.push_str("$$$$")
+            _ => {
+                if text[i] >= 127 || text[i] < ' ' { x.note(g, at, .Unsupported { what: "a character outside ASCII" }) }
+                out.push_byte(text[i])
+            }
+        }
+    }
+    std.text.from_utf8_lossy(out)
+}
+
+/// A frame of a model, counted from the first of its run.
+priv fn Writer.frame(mut x: Writer, g: Game, name: str) -> Piece {
+    let file = g.program.functions[x.function].at.file
+    let frame = g.program.find_frame(file, name)
+    let run = g.names.runs.get_cloned((file, frame.run.clone())) ?? frame.run
+    let _ = x.uses.insert(run.clone())
+    if frame.along == 0 { return whole(run) }
+    Piece { text: "$run + ${number(frame.along.to_f32())}", grip: .Sum }
+}
+
+/// The number that a term is, whatever it's for.
+pub fn Game.literal(g: Game, term: Term) -> Option<f32> {
+    match term.kind {
+        .Number(n) => .Some(n)
+        .Read(slot) => {
+            if g.program.plain_constant(slot) is .Some(n) { return .Some(n) }
+            if !g.program.is_constant(slot) || enum_constant(g.program.slots[slot].name) is .None { return .None }
+            if g.program.slots[slot].value is .Some(value) && value.kind is .Number(n) { .Some(n) } else { .None }
+        }
+        _ => .None
+    }
+}
+
+/// What a `float` is written as. A plain number is whatever it's wanted as, so it says nothing.
+pub fn Game.kind_of(g: Game, term: Term) -> Option<Kind> {
+    match term.kind {
+        .Number(_) => .None
+        .Read(slot) => {
+            if g.program.plain_constant(slot) is .Some(_) { return .None }
+            if g.program.is_constant(slot) {
+                let name = g.program.slots[slot].name.clone()
+                if enum_constant(name) is .Some(kind) { return .Some(kind) }
+                if engine_constant(name) is .Some(kind) { return .Some(kind) }
+            }
+            .Some(g.kind(slot))
+        }
+        .Member(_, slot) => .Some(g.kind(slot))
+        .Not(_) => .Some(.Truth)
+        .Assign(target, _) => g.kind_of(target)
+        .Call(call) => g.result_kind(call)
+        .Binary(op, a, b) => match op {
+            .Eq | .Ne | .Le | .Ge | .Lt | .Gt | .And | .Or => .Some(.Truth)
+            // Only numbers can go below 0, and then their bits are a signed number's.
+            .BitAnd | .BitOr => if g.is_flags(a) && g.is_flags(b) { .Some(.Flags) } else { .Some(.Number) }
+            // `1 - (flags & LEFT)` and `(flags & 3) - 1` can go below 0, where flags can't.
+            .Sub if g.kind_of(a) is .None || g.kind_of(b) is .None => .Some(.Number)
+            .Add | .Sub => if g.is_flags(a) && g.is_flags(b) && !(g.kind_of(a) is .None && g.kind_of(b) is .None) { .Some(.Flags) } else { .Some(.Number) }
+            .Mul | .Div => .Some(.Number)
+        }
+        _ => .Some(.Number)
+    }
+}
+
+/// Whether a term can be written as a `u32`.
+pub fn Game.is_flags(g: Game, term: Term) -> bool {
+    if g.kind_of(term) is .Some(kind) { return kind == .Flags }
+    g.literal(term) is .Some(n) && is_flag(n)
+}
+
+/// Whether a number is some flags: whole, and not negative.
+priv fn is_flag(n: f32) -> bool { n >= 0.0 && n.to_u32().to_f32() == n }
+
+priv fn Game.result_kind(g: Game, call: Call) -> Option<Kind> {
+    if call.callee.kind is .Function(f) {
+        if g.program.functions[f].builtin is .Some(number) { return if builtin(number) is .Some(engine) { .Some(engine.gives) } else { .None } }
+        return if g.program.functions[f].result is .Some(result) { .Some(g.kind(result)) } else { .None }
+    }
+    let signature = g.flow.signature_of(call)
+    if signature.is_empty() { .None } else { .Some(g.kind(signature[signature.len() - 1])) }
+}
+
+/// A `float` as what it's wanted for.
+pub fn Writer.as_kind(mut x: Writer, g: Game, term: Term, want: Kind) -> Piece {
+    if g.literal(term) is .Some(n) && (g.kind_of(term) is .None || g.kind_of(term) != .Some(want) || !want.variants().is_empty()) {
+        return x.literal(g, term.at, n, want)
+    }
+    if want == .Truth { return x.condition(g, term) }
+    let have = g.kind_of(term) ?? .Number
+    if have == want { return x.value(g, term) }
+    if want == .Flags && g.is_signed(term) { return whole("${x.signed(g, term).typed_within(.Whole)}.to_u32()") }
+    if have == .Truth {
+        let holds = x.condition(g, term)
+        let (yes, no) = if want == .Flags { ("1", "0") } else { ("1.0", "0.0") }
+        let typed = "if ${holds.text} { $yes${want.type_name()} } else { $no }"
+        return Piece { text: "if ${holds.text} { $yes } else { $no }", grip: .Loose, typed: .Some(typed) }
+    }
+    let piece = x.value(g, term)
+    if want == .Number && have == .Flags { return whole("${piece.typed_within(.Whole)}.to_f32()") }
+    if want == .Flags && have == .Number { return whole("${piece.typed_within(.Whole)}.to_u32()") }
+    x.note(g, term.at, .Unsupported { what: "a `${have.type_name()}` as a `${want.type_name()}`" })
+    piece
+}
+
+/// A variant of one of the engine's enums.
+priv fn variant_of(kind: Kind, variant: str) -> Piece { Piece { text: ".$variant", typed: .Some("${kind.type_name()}.$variant") } }
+
+priv fn Writer.literal(mut x: Writer, g: Game, at: u64, n: f32, want: Kind) -> Piece {
+    match want {
+        .Number => bare(number(n), "f32")
+        .Flags => {
+            if !is_flag(n) { x.note(g, at, .Unsupported { what: "${quakec.number_text(n)} as flags" }) }
+            bare("${n.to_u32()}", "u32")
+        }
+        .Truth => whole(if n != 0.0 { "true" } else { "false" })
+        .Solid | .Movetype | .Takedamage | .Channel | .Attenuation | .Recipient => {
+            if want.variant(n) is .Some(variant) { return variant_of(want, variant) }
+            if want == .Channel {
+                x.note(g, at, .Channel { number: quakec.number_text(n) })
+                return variant_of(want, "Auto")
+            }
+            x.note(g, at, .Unsupported { what: "${quakec.number_text(n)} as a `${want.type_name()}`" })
+            whole("")
+        }
+    }
+}
+
+/// Whether a value is true, as QuakeC sees it: neither 0, nor empty, nor the world.
+pub fn Writer.condition(mut x: Writer, g: Game, term: Term) -> Piece {
+    match term.kind {
+        .Not(operand) => return x.denial(g, operand)
+        .Binary(op, a, b) if op is .And | .Or => return x.both(g, op, a, b)
+        .Binary(op, a, b) if op is .Eq | .Ne | .Le | .Ge | .Lt | .Gt => return x.compare(g, term, op, a, b)
+        _ => {}
+    }
+    match term.ty {
+        .Str => Piece { text: "!${x.value(g, term).within(.Whole)}.is_empty()", grip: .Sign }
+        .Entity => compared(x.value(g, term), "!=", "qc.WORLD")
+        .Vector => compared(whole("${x.value(g, term).within(.Whole)}.x"), "!=", "0.0")
+        .Function(_, _) if term.kind is .Function(_) => whole("true")
+        .Function(_, _) => Piece { text: "${x.value(g, term).within(.Whole)} is .Some(_)", grip: .Compare }
+        .Float => {
+            if g.literal(term) is .Some(n) { return whole(if n != 0.0 { "true" } else { "false" }) }
+            if g.is_signed(term) { return compared(x.signed(g, term), "!=", "0") }
+            let kind = g.kind_of(term) ?? .Number
+            let piece = x.value(g, term)
+            if kind == .Truth { piece } else { compared(piece, "!=", nothing(kind)) }
+        }
+        .Void | .Field(_) => x.value(g, term)
+    }
+}
+
+priv fn compared(piece: Piece, symbol: str, other: str) -> Piece {
+    Piece { text: "${piece.typed_within(.BitOr)} $symbol $other", grip: .Compare }
+}
+
+/// What 0 is for a kind of value.
+pub fn nothing(kind: Kind) -> str {
+    match kind {
+        .Number => "0.0"
+        .Flags => "0"
+        .Truth => "false"
+        .Solid | .Movetype | .Takedamage | .Channel | .Attenuation | .Recipient => ".${kind.variant(0.0) ?? ""}"
+    }
+}
+
+/// Whether a value is false.
+pub fn Writer.denial(mut x: Writer, g: Game, term: Term) -> Piece {
+    match term.kind {
+        .Not(operand) => return x.condition(g, operand)
+        .Binary(op, a, b) if op is .Eq | .Ne => return x.compare(g, term, if op == .Eq { .Ne } else { .Eq }, a, b)
+        .Binary(op, a, b) if op is .Le | .Ge | .Lt | .Gt => {
+            let opposite: quakec.Op = match op {
+                .Le => .Gt
+                .Ge => .Lt
+                .Lt => .Ge
+                _ => .Le
+            }
+            return x.compare(g, term, opposite, a, b)
+        }
+        _ => {}
+    }
+    match term.ty {
+        .Str => whole("${x.value(g, term).within(.Whole)}.is_empty()")
+        .Entity => compared(x.value(g, term), "==", "qc.WORLD")
+        .Vector => compared(x.value(g, term), "==", "qc.vec3(0.0, 0.0, 0.0)")
+        .Function(_, _) if term.kind is .Function(_) => whole("false")
+        .Function(_, _) => Piece { text: "${x.value(g, term).within(.Whole)} is .None", grip: .Compare }
+        _ => {
+            if g.literal(term) is .Some(n) { return whole(if n == 0.0 { "true" } else { "false" }) }
+            if g.is_signed(term) { return compared(x.signed(g, term), "==", "0") }
+            let kind = g.kind_of(term) ?? .Number
+            if kind == .Truth { return Piece { text: "!${x.condition(g, term).within(.Sign)}", grip: .Sign } }
+            compared(x.value(g, term), "==", nothing(kind))
+        }
+    }
+}
+
+/// The opposite of a condition, with any `!` as far in as it goes.
+pub fn Writer.opposite(mut x: Writer, g: Game, term: Term) -> Piece {
+    if term.kind is .Binary(op, a, b) && (op is .And | .Or) && !g.effect(b).does_something() {
+        let flipped: quakec.Op = if op == .And { .Or } else { .And }
+        let left = x.opposite(g, a)
+        return joined(flipped, left, x.opposite(g, b))
+    }
+    x.denial(g, term)
+}
+
+priv fn joined(op: quakec.Op, a: Piece, b: Piece) -> Piece {
+    let grip: Grip = if op == .And { .And } else { .Or }
+    Piece { text: "${a.within(grip)} ${op.symbol()} ${b.within(grip)}", grip }
+}
+
+/// `&&` and `||`. Blood would skip a right side that QuakeC doesn't.
+priv fn Writer.both(mut x: Writer, g: Game, op: quakec.Op, a: Term, b: Term) -> Piece {
+    if a.kind is .Call(_) && b.has_call() { x.note(g, b.at, .LostResult) }
+    let left = x.condition(g, a)
+    if !g.effect(b).does_something() { return joined(op, left, x.condition(g, b)) }
+    let at = x.lines.len()
+    // `!` can stay behind.
+    let inner = if b.kind is .Not(operand) { operand.clone() } else { b.clone() }
+    let kept = x.condition(g, inner)
+    let first = if g.is_left_first(a, b) { x.keep_value_at(at, g, a, left) } else { left }
+    let right = x.keep_value(g, inner, kept)
+    joined(op, first, if b.kind is .Not(_) { Piece { text: "!${right.text}", grip: .Sign } } else { right })
+}
+
+/// Whether a term is one of the game's functions that do nothing.
+pub fn Game.is_nothing(g: Game, term: Term) -> bool { term.kind is .Function(index) && g.is_empty_function(index) }
+
+priv fn Writer.compare(mut x: Writer, g: Game, term: Term, op: quakec.Op, a: Term, b: Term) -> Piece {
+    match a.ty {
+        .Function(_, _) => return x.compare_functions(g, term, op, a, b)
+        .Str => {
+            if b.kind is .Text(text) && text.is_empty() { return if op == .Eq { x.denial(g, a) } else { x.condition(g, a) } }
+        }
+        .Float => {
+            // `if (x == TRUE)`
+            if g.kind_of(a) == .Some(.Truth) && g.literal(b) is .Some(n) && (n == 0.0 || n == 1.0) && (op is .Eq | .Ne) {
+                return if (n != 0.0) == (op == .Eq) { x.condition(g, a) } else { x.denial(g, a) }
+            }
+            let kind = g.kind_to_compare(op, a, b)
+            if !kind.variants().is_empty() && !(op is .Eq | .Ne) { x.note(g, term.at, .Unsupported { what: "`${op.symbol()}` between `${kind.type_name()}`s" }) }
+            let (first, second) = x.pair(g, a, b, .As(kind))
+            return Piece { text: "${first.beside(second, .BitOr)} ${op.symbol()} ${second.within(.BitOr)}", grip: .Compare }
+        }
+        _ => {}
+    }
+    let (first, second) = x.pair(g, a, b, .Own)
+    Piece { text: "${first.within(.BitOr)} ${op.symbol()} ${second.within(.BitOr)}", grip: .Compare }
+}
+
+/// Functions can't be compared in Blood, apart from asking whether there's one at all.
+priv fn Writer.compare_functions(mut x: Writer, g: Game, term: Term, op: quakec.Op, a: Term, b: Term) -> Piece {
+    if g.is_nothing(b) && a.root() is .Some(slot) && !g.flow.is_asked(slot) {
+        return if op == .Eq { x.denial(g, a) } else { x.condition(g, a) }
+    }
+    x.note(g, term.at, .Unsupported { what: "a comparison of two functions" })
+    whole("false")
+}
+
+/// What two `float`s are compared as. A plain number is whatever the other is, if it can be.
+priv fn Game.kind_to_compare(g: Game, op: quakec.Op, a: Term, b: Term) -> Kind {
+    let kind: Kind = match (g.kind_of(a), g.kind_of(b)) {
+        (.Some(left), .Some(right)) => if left == right { left } else { .Number }
+        (.Some(known), .None) | (.None, .Some(known)) => known
+        (.None, .None) => .Number
+    }
+    match kind {
+        .Flags => if g.is_flags(a) && g.is_flags(b) { .Flags } else { .Number }
+        // `true` isn't more than `false`, or the same as 2.
+        .Truth => if (op is .Eq | .Ne) && g.literal(a) is .None && g.literal(b) is .None { .Truth } else { .Number }
+        .Number | .Solid | .Movetype | .Takedamage | .Channel | .Attenuation | .Recipient => kind
+    }
+}
+
+/// How both sides of an operator are written.
+@derive(Copy)
+priv enum Sides {
+    Own
+    As(Kind)
+    /// As `i32`s, for their bits.
+    Signed
+}
+
+priv fn Writer.side(mut x: Writer, g: Game, term: Term, sides: Sides) -> Piece {
+    match sides {
+        .Own => x.value(g, term)
+        .As(kind) => if term.ty is .Float { x.as_kind(g, term, kind) } else { x.value(g, term) }
+        .Signed => x.signed(g, term)
+    }
+}
+
+/// Whether a term is the bits of numbers that can be negative, which only an `i32` has.
+priv fn Game.is_signed(g: Game, term: Term) -> bool { term.kind is .Binary(op, _, _) && (op is .BitAnd | .BitOr) && g.kind_of(term) == .Some(.Number) }
+
+/// A `float` less its fraction, as QuakeC has it for `&` and `|`.
+priv fn Writer.signed(mut x: Writer, g: Game, term: Term) -> Piece {
+    if g.literal(term) is .Some(n) { return bare("${n.to_i32()}", "i32") }
+    if g.is_signed(term) && term.kind is .Binary(op, a, b) { return x.operation(g, op, a, b, .Signed) }
+    let piece = if g.is_flags(term) { x.value(g, term) } else { x.as_kind(g, term, .Number) }
+    whole("${piece.typed_within(.Whole)}.to_i32()")
+}
+
+/// Both sides of an operator.
+priv fn Writer.pair(mut x: Writer, g: Game, a: Term, b: Term, sides: Sides) -> (Piece, Piece) {
+    let left = x.side(g, a, sides)
+    let at = x.lines.len()
+    let right = x.side(g, b, sides)
+    if a.kind is .Call(_) && b.has_call() { x.note(g, a.at, .LostResult) }
+    // QuakeC looks at a variable last, so the other side has to be done by then.
+    if a.kind is .Read(_) && g.effect(b).changes(g.effect(a)) { return (left, x.keep_value(g, b, right)) }
+    (x.settled(g, a, left, b, at), right)
+}
+
+/// The left side of `number * vector`, in a variable if it has to be done before the vector is looked at.
+priv fn Writer.number_first(mut x: Writer, g: Game, a: Term, b: Term) -> Piece {
+    if a.kind is .Call(_) && b.has_call() { x.note(g, a.at, .LostResult) }
+    let number = x.as_kind(g, a, .Number)
+    let own = g.effect(a)
+    let must = g.is_left_first(a, b) || own.changes(g.effect(b)) || (own.needs_mut && b.kind is .Member(_, _))
+    if must { x.keep_value(g, a, number) } else { number }
+}
+
+/// The left side of an operator, in a variable if the right side needed lines of its own that change it, or
+/// takes the world while the left still has a hold of it. `at` is where those lines start.
+priv fn Writer.settled(mut x: Writer, g: Game, a: Term, piece: Piece, b: Term, at: u64) -> Piece {
+    let is_first = g.is_left_first(a, b)
+    // What's behind an index, and any text, stays lent until the right side is done.
+    let is_stuck = piece.is_lent(a) && g.effect(b).needs_mut && (is_first || a.ty is .Str || piece.text.contains("["))
+    let must = is_stuck || (is_first && x.lines.len() > at)
+    if must { x.keep_value_at(at, g, a, piece) } else { piece.clone() }
+}
+
+/// Whether some Blood starts from the world, or from the engine alone.
+pub fn is_of_world(text: str) -> bool { text.starts_with("w.") || is_of_engine(text) }
+
+pub fn is_of_engine(text: str) -> bool { text.starts_with("w.engine.") || text.starts_with("engine.") }
+
+/// Whether some Blood is only a look at what the world has.
+pub fn Piece.is_lent(piece: Piece, term: Term) -> bool { !(term.ty is .Float) && is_of_world(piece.text) && !piece.text.ends_with(")") }
+
+pub fn Term.has_call(term: Term) -> bool {
+    term.any { inner => inner.kind is .Call(_) }
+}
+
+priv fn Writer.binary(mut x: Writer, g: Game, term: Term, op: quakec.Op, a: Term, b: Term) -> Piece {
+    if op is .And | .Or | .Eq | .Ne | .Le | .Ge | .Lt | .Gt { return x.condition(g, term) }
+    if a.ty is .Vector || b.ty is .Vector { return x.vectors(g, op, a, b) }
+    let kind: Kind = if g.kind_of(term) == .Some(.Flags) { .Flags } else { .Number }
+    // QuakeC has no unary minus.
+    if op == .Sub && a.kind == .Number(0.0) && kind == .Number {
+        let operand = x.as_kind(g, b, .Number)
+        let typed: Option<str> = if operand.typed is .Some(_) { .Some("-${operand.typed_within(.Whole)}") } else { .None }
+        return Piece { text: "-${operand.within(.Whole)}", grip: .Sign, typed }
+    }
+    if g.is_signed(term) { whole("${x.signed(g, term).typed_within(.Whole)}.to_f32()") } else { x.operation(g, op, a, b, .As(kind)) }
+}
+
+/// Two values with one of Blood's own operators between them.
+priv fn Writer.operation(mut x: Writer, g: Game, op: quakec.Op, a: Term, b: Term, sides: Sides) -> Piece {
+    let (first, second) = x.pair(g, a, b, sides)
+    let (grip, after): (Grip, Grip) = match op {
+        .Mul | .Div => (.Product, .Sign)
+        .BitAnd => (.BitAnd, .Whole)
+        .BitOr => (.BitOr, .Whole)
+        _ => (.Sum, .Product)
+    }
+    // Few people know how tightly `&` and `|` hold, so anything but more of the same gets brackets.
+    let before: Grip = if (op is .BitAnd | .BitOr) && first.grip != grip { .Whole } else { grip }
+    let rest = "${op.symbol()} ${second.within(after)}"
+    let is_bare = first.typed is .Some(_) && second.typed is .Some(_)
+    let typed: Option<str> = if is_bare { .Some("${first.typed_within(before)} $rest") } else { .None }
+    Piece { text: "${first.before(before)} $rest", grip, typed }
+}
+
+/// Arithmetic on vectors, which Blood does with methods.
+priv fn Writer.vectors(mut x: Writer, g: Game, op: quakec.Op, a: Term, b: Term) -> Piece {
+    let both = a.ty is .Vector && b.ty is .Vector
+    // Blood has the vector first.
+    let (vector, other) = if a.ty is .Vector {
+        x.pair(g, a, b, .As(.Number))
+    } else {
+        let number = x.number_first(g, a, b)
+        (x.value(g, b), number)
+    }
+    let method = match op {
+        .Add => "add"
+        .Sub => "sub"
+        _ => if both { "dot" } else { "scale" }
+    }
+    whole("${vector.within(.Whole)}.$method(${other.text})")
+}

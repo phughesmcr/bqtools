@@ -1,0 +1,120 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+/// In QuakeC an assignment is a value too: `a = b = 3;` or `if (e = find (..))`. Here it's a statement,
+/// so each gets one of its own, before the one that it was in.
+namespace qc2b
+
+/// Moves assignments out of the statements around them, where that leaves the order of things alone.
+pub fn Program.unnest(mut p: Program) {
+    for i in 0..p.functions.len() {
+        let steps = p.unnested(i, p.functions[i].steps)
+        p.functions[i].steps = steps
+    }
+}
+
+priv fn Program.unnested(mut p: Program, function: u64, steps: [Step]) -> Vec<Step> {
+    let out: Vec<Step> = []
+    for step in steps {
+        let first: Vec<Term> = []
+        let kind: StepKind = match step.kind {
+            .Do(term) => .Do(if term.kind is .Assign(_, _) { p.settled_assignment(function, term, mut first) } else { p.settled_value(function, term, mut first) })
+            .Return(value) => .Return(if value is .Some(v) { .Some(p.settled_value(function, v, mut first)) } else { .None })
+            .If(condition, then, otherwise) => {
+                let check = p.settled_value(function, condition, mut first)
+                let then = p.unnested(function, then)
+                .If(check, then, p.unnested(function, otherwise))
+            }
+            // A condition's assignments happen on every turn, so they stay.
+            .While(condition, body) => .While(condition.clone(), p.unnested(function, body))
+            .DoWhile(body, condition) => .DoWhile(p.unnested(function, body), condition.clone())
+        }
+        for term in first {
+            out.push(p.new_step(step.line, .Do(term.clone())))
+        }
+        out.push(Step { key: step.key, line: step.line, kind })
+    }
+    out
+}
+
+/// An assignment whose value has no other in it. Those go to `first`.
+priv fn Program.settled_assignment(mut p: Program, function: u64, term: Term, mut first: Vec<Term>) -> Term {
+    let .Assign(target, value) = term.kind else { return term.clone() }
+    let target = p.settled_target(function, target, value, mut first)
+    Term { at: term.at, ty: term.ty.clone(), kind: .Assign(target, p.settled_value(function, value, mut first)) }
+}
+
+/// What's assigned to. QuakeC settles whose field that is before it works out the value, so the entity
+/// gets a name of its own if the value changes it.
+priv fn Program.settled_target(mut p: Program, function: u64, target: Term, value: Term, mut first: Vec<Term>) -> Term {
+    let kind: TermKind = match target.kind {
+        .Part(whole, axis) => .Part(p.settled_target(function, whole, value, mut first), axis)
+        .Member(object, slot) if !p.can_wait(object, value) => .Member(p.held(function, object, mut first), slot)
+        _ => target.kind.clone()
+    }
+    Term { at: target.at, ty: target.ty.clone(), kind }
+}
+
+/// A variable that has a value from before what comes next in `first`.
+priv fn Program.held(mut p: Program, function: u64, value: Term, mut first: Vec<Term>) -> Term {
+    let name = if value.root() is .Some(from) { p.slots[from].name.clone() } else { "value" }
+    let slot = p.add_slot(Slot { name, ty: value.ty.clone(), home: .Local, at: p.functions[function].at, is_written: true })
+    let held = Term { at: value.at, ty: value.ty.clone(), kind: .Read(slot) }
+    first.push(Term { at: value.at, ty: value.ty.clone(), kind: .Assign(held.clone(), value.clone()) })
+    held
+}
+
+/// A value without the assignments in it, which go to `first`.
+priv fn Program.settled_value(mut p: Program, function: u64, term: Term, mut first: Vec<Term>) -> Term {
+    let kind: TermKind = match term.kind {
+        .Assign(_, _) => {
+            let own = p.settled_assignment(function, term, mut first)
+            first.push(own.clone())
+            return own.outcome()
+        }
+        .Not(operand) => .Not(p.settled_value(function, operand, mut first))
+        .Part(whole, axis) => .Part(p.settled_value(function, whole, mut first), axis)
+        .Member(object, slot) => .Member(p.settled_value(function, object, mut first), slot)
+        .Binary(op, a, b) => {
+            let left = p.settled_value(function, a, mut first)
+            // QuakeC only looks at a variable once it has both sides.
+            if !(left.kind is .Read(_) || p.can_wait(left, b)) { left = p.held(function, left, mut first) }
+            .Binary(op, left, p.settled_value(function, b, mut first))
+        }
+        .Call(call) => {
+            let arguments: Vec<Term> = []
+            for argument in call.arguments {
+                for i in 0..arguments.len() {
+                    if !p.can_wait(arguments[i], argument) { arguments[i] = p.held(function, arguments[i], mut first) }
+                }
+                arguments.push(p.settled_value(function, argument, mut first))
+            }
+            .Call(Call { callee: call.callee.clone(), me: call.me.clone(), other: call.other.clone(), arguments })
+        }
+        .Number(_) | .Vector(_) | .Text(_) | .Frame(_) | .World | .Made(_) | .Read(_) | .Name(_) | .Function(_) | .Axes(_) => term.kind.clone()
+    }
+    Term { at: term.at, ty: term.ty.clone(), kind }
+}
+
+/// What an assignment's value is, once it's been done.
+priv fn Term.outcome(term: Term) -> Term {
+    let .Assign(target, value) = term.kind else { return term.clone() }
+    let is_plain = value.kind is .Number(_) | .Vector(_) | .Text(_) | .World | .Function(_) | .Read(_)
+    if is_plain { value.clone() } else { target.clone() }
+}
+
+/// Whether `term` comes to the same after the assignments in `next` as before them.
+priv fn Program.can_wait(p: Program, term: Term, next: Term) -> bool {
+    let changed: Set<u64> = Set.new()
+    let calls = false
+    next.visit { inner =>
+        if inner.kind is .Assign(target, _) && target.root() is .Some(slot) { let _ = changed.insert(slot) }
+        if inner.kind is .Call(_) { calls = true }
+    }
+    if changed.is_empty() { return true }
+    let can_wait = true
+    term.visit { inner =>
+        if inner.kind is .Call(_) { can_wait = false }
+        if inner.root() is .Some(slot) && (changed.contains(slot) || (calls && p.is_shared(slot))) { can_wait = false }
+    }
+    can_wait
+}

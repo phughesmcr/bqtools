@@ -1,0 +1,590 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+/// Writes a game's files: its constants, the two structs that hold everything, and its functions.
+namespace qc2b
+
+/// A file of the game: its name, less any folder, and its text.
+pub struct Text {
+    pub path: str
+    pub text: str
+}
+
+/// Something that a file defines at the top level.
+@derive(Copy, Eq)
+priv enum Item {
+    Constant(u64)
+    Function(u64)
+}
+
+/// One file of QuakeC, and what's to come of it.
+priv struct Sheet {
+    remarks: Remarks
+    /// The lines that its definitions are on, in order.
+    lines: Vec<u64>
+    /// The definitions to write, with their places.
+    items: Vec<(Spot, Item)> = []
+    /// The functions that it has, as QuakeC names them.
+    functions: Set<str> = Set.new()
+    /// The names of the game's that the file uses.
+    uses: Set<str> = Set.new()
+}
+
+/// A function in Blood, but for whether it's `pub`.
+priv struct Written {
+    head: str
+    body: Vec<Line>
+}
+
+priv struct Emitter {
+    package: str
+    sheets: Vec<Sheet>
+    written: Map<u64, Written> = Map.new()
+    notes: Set<(Spot, Concern)> = Set.new()
+}
+
+/// The files of a game, and what a person should know about the translation. `remarks` has each file's
+/// comments, and `lines` the lines of its definitions.
+pub fn Game.emit(g: Game, package: str, remarks: [Remarks], lines: [Vec<u64>]) -> (Vec<Text>, Vec<(Spot, Concern)>) {
+    let e = Emitter { package: package.clone(), sheets: [Sheet { remarks: remarks[i].clone(), lines: lines[i].clone() } for i in 0..remarks.len()] }
+    for i in 0..g.program.functions.len() {
+        if g.program.functions[i].builtin is .None { e.function(g, i) }
+    }
+    e.collect(g)
+    let home: Option<u64> = if g.has_world { .Some(g.home_of_fields()) } else { .None }
+    let files: Vec<Text> = []
+    // Blood keeps these for what a package and a workspace are made of.
+    let taken = Taken.of(["package", "workspace"])
+    for file in 0..e.sheets.len() {
+        let text = e.file(g, file, home == .Some(file))
+        if text is .Some(written) {
+            files.push(Text { path: "${taken.reserve(file_for(g.program.files[file]))}.blood", text: written })
+        }
+    }
+    for name in ["world", "engine", "game", "native"] {
+        if !g.has_world { break }
+        if !taken.add(name) { continue }
+        files.push(Text { path: "$name.blood", text: world_text(package) })
+        break
+    }
+    files.push(Text { path: "package.blood", text: package_text(package) })
+    (files, e.notes.items())
+}
+
+/// What a QuakeC file is called in Blood, less its ending. A file whose name ends in `_tests` only has
+/// tests there.
+priv fn file_for(path: str) -> str {
+    let name = std.text.ascii_lower_str(word_for(path))
+    if name.is_empty() { "game" } else if name.ends_with("_tests") { "${name}_code" } else { name }
+}
+
+priv fn package_text(package: str) -> str {
+    """
+    Package {
+        name: "$package"
+        version: "0.1.0"
+        deps: [Dep { name: "qc", caps: [.Stdio] }]
+    }
+
+    """
+}
+
+/// The file that has the engine's fields, which gets `Edict` and `World`.
+priv fn Game.home_of_fields(g: Game) -> u64 {
+    for i in 0..g.program.slots.len() {
+        if g.program.slots[i].home == .Field { return g.program.slots[i].at.file }
+    }
+    0
+}
+
+/// Whether a function can be one that spawns an entity from a map, or that the engine calls.
+pub fn Program.is_root(p: Program, selves: Selves, index: u64) -> bool {
+    let f = p.functions[index].name.clone()
+    p.functions[index].builtin is .None && p.functions[index].result is .None && p.functions[index].params.is_empty() && !selves.is_called[index]
+        && !selves.is_value[index] && !is_for_everyone(f)
+}
+
+/// Writes a function, and keeps it until it's known who uses what.
+priv fn Emitter.function(mut e: Emitter, g: Game, index: u64) {
+    let file = g.program.functions[index].at.file
+    let x = Writer { function: index, margin: e.margin(g, index), scopes: Scopes.new(g.program, index) }
+    x.name_variables(g)
+    let given = x.name_parameters(g)
+    let head = x.head(g, given)
+    let body: Vec<Line> = []
+    for (slot, start) in given {
+        if x.names.get_view(slot) is .Some(name) && name != start {
+            let copy = if g.program.slots[slot].ty is .Str { ".clone()" } else { "" }
+            body.push(.Text("let $name = $start$copy"))
+        }
+    }
+    body.append_move(x.body(g))
+    for name in x.uses.items_view() {
+        let _ = e.sheets[file].uses.insert(name.clone())
+    }
+    for note in x.notes.items_view() {
+        let _ = e.notes.insert(note.clone())
+    }
+    e.written.insert(index, Written { head, body })
+}
+
+/// The comments inside a function.
+priv fn Emitter.margin(e: Emitter, g: Game, index: u64) -> Margin {
+    let at = g.program.functions[index].at
+    let end = e.sheets[at.file].next_definition(at.line)
+    let inside: Vec<Remark> = []
+    for remark in e.sheets[at.file].remarks.list {
+        if remark.is_inside && remark.first >= at.line && remark.first < end { inside.push(remark.clone()) }
+    }
+    let margin = Margin { remarks: inside, blank: e.sheets[at.file].remarks.blank.clone(), line: at.line }
+    note_starts(g.program.functions[index].steps, mut margin.starts)
+    margin
+}
+
+priv fn note_starts(steps: [Step], mut starts: Set<u64>) {
+    for step in steps {
+        let _ = starts.insert(step.line)
+        match step.kind {
+            .Do(_) | .Return(_) => {}
+            .If(_, then, otherwise) => {
+                note_starts(then, mut starts)
+                note_starts(otherwise, mut starts)
+            }
+            .While(_, body) | .DoWhile(body, _) => note_starts(body, mut starts)
+        }
+    }
+}
+
+/// The line of the first definition after a line.
+priv fn Sheet.next_definition(s: Sheet, line: u64) -> u64 {
+    for other in s.lines {
+        if other > line { return other }
+    }
+    s.remarks.blank.len() + 1
+}
+
+priv fn Sheet.last_definition(s: Sheet, line: u64) -> u64 {
+    let last: u64 = 0
+    for other in s.lines {
+        if other < line { last = other }
+    }
+    last
+}
+
+/// Names what a function takes, and its variables.
+priv fn Writer.name_variables(mut x: Writer, g: Game) {
+    let steps = g.program.functions[x.function].steps.view_of()
+    x.taken = Taken.of(OURS)
+    visit(steps) { term =>
+        match term.kind {
+            .Function(f) => {
+                let _ = x.taken.add(g.names.functions[f])
+            }
+            .Read(slot) if g.program.is_constant(slot) => {
+                let _ = x.taken.add(g.names.slots.get_cloned(slot) ?? "")
+            }
+            _ => {}
+        }
+    }
+    x.names.insert(g.program.functions[x.function].me, "me")
+    x.names.insert(g.program.functions[x.function].other, "other")
+    let parts: Map<u64, Vec<Part>> = Map.new()
+    for slot in g.program.functions[x.function].params {
+        if x.scopes.is_needed_from(slot, 0) { x.name_variable(g, mut parts, slot, 0) }
+    }
+    for (start, slot) in x.scopes.in_order() {
+        x.name_variable(g, mut parts, slot, start)
+    }
+}
+
+/// Some parts of one QuakeC variable that go by the same name.
+priv struct Part {
+    name: str
+    /// The ones that something still uses.
+    slots: Vec<u64>
+}
+
+/// Names a variable that's declared at `start` as another part of the same one is, if they can both have
+/// the name.
+priv fn Writer.name_variable(mut x: Writer, g: Game, mut parts: Map<u64, Vec<Part>>, slot: u64, start: u64) {
+    let whole = g.program.slots[slot].split_from ?? slot
+    let known = parts.take_or_default(whole)
+    let found: Option<str> = .None
+    for part in mut known {
+        part.slots = [other for other in part.slots if x.scopes.is_needed_from(other, start)]
+        if found is .None && !(std.slice.any(part.slots) { other => x.scopes.clash(slot, other) }) {
+            part.slots.push(slot)
+            found = .Some(part.name.clone())
+        }
+    }
+    let name = if found is .Some(shared) {
+        shared.clone()
+    } else {
+        let own = x.taken.reserve(snake_case(g.program.slots[slot].name))
+        known.push(Part { name: own.clone(), slots: [slot] })
+        own
+    }
+    parts.insert(whole, known)
+    x.names.insert(slot, name)
+}
+
+/// Names what a function is given: `_x` if it never looks at `x`, and `initial_x` if it goes on to change it.
+priv fn Writer.name_parameters(mut x: Writer, g: Game) -> Vec<(u64, str)> {
+    let _ = x.taken.add("_me")
+    let _ = x.taken.add("_other")
+    let given: Vec<(u64, str)> = []
+    for slot in g.program.functions[x.function].params {
+        let name = if x.names.get_cloned(slot) is .Some(own) {
+            if g.program.slots[slot].is_written { x.taken.reserve("initial_$own") } else { own }
+        } else {
+            x.taken.reserve("_${snake_case(g.program.slots[slot].name)}")
+        }
+        given.push((slot, name))
+    }
+    given
+}
+
+/// A function's first line, up to its brace. `given` has the names of its parameters.
+priv fn Writer.head(x: Writer, g: Game, given: [(u64, str)]) -> str {
+    let f = g.program.functions[x.function].steps.view_of()
+    let texts: Vec<str> = []
+    let has_state = g.program.functions[x.function].state is .Some(_)
+    let uses_me = has_state || mentioned(f, g.program.functions[x.function].me)
+    if g.takes_world(x.function) {
+        let is_used = has_state || g.effects.of_steps(g.program, g.flow, f).needs_world
+        let mode = if g.takes_mut(x.function) { "mut " } else { "" }
+        let blank = if is_used { "" } else { "_" }
+        texts.push(if g.has_world { "$mode${blank}w: World" } else { "$mode${blank}engine: qc.Engine" })
+    }
+    if g.selves.takes_me[x.function] { texts.push(if uses_me { "me: qc.Entity" } else { "_me: qc.Entity" }) }
+    if g.selves.takes_other[x.function] {
+        texts.push(if mentioned(f, g.program.functions[x.function].other) { "other: qc.Entity" } else { "_other: qc.Entity" })
+    }
+    for (slot, name) in given {
+        texts.push("$name: ${g.type_of(slot)}")
+    }
+    let gives = if g.program.functions[x.function].result is .Some(result) { " -> ${g.type_of(result)}" } else { "" }
+    "fn ${g.names.functions[x.function]}(${std.text.join(texts, ", ")})$gives"
+}
+
+/// The Blood type of a slot.
+pub fn Game.type_of(g: Game, slot: u64) -> str {
+    match g.program.slots[slot].ty {
+        .Float => g.kind(slot).type_name()
+        .Vector => "qc.Vec3"
+        .Str => "str"
+        .Entity => "qc.Entity"
+        .Function(_, _) => if g.certain.contains(slot) { g.callback_type(slot) } else { "Option<${g.callback_type(slot)}>" }
+        .Void | .Field(_) => "()"
+    }
+}
+
+priv fn Game.callback_type(g: Game, slot: u64) -> str {
+    let takes: Vec<str> = ["mut World", "qc.Entity"]
+    if g.selves.passes_other(g.program, g.flow, slot) { takes.push("qc.Entity") }
+    let signature = g.flow.signature(slot)
+    let count = signature.len()
+    for i in 0..count {
+        if i + 1 < count { takes.push(g.type_of(signature[i])) }
+    }
+    let gives = if count > 0 && !(g.program.slots[signature[count - 1]].ty is .Void) { " -> ${g.type_of(signature[count - 1])}" } else { "" }
+    "fn(${std.text.join(takes, ", ")})$gives"
+}
+
+/// Finds what each file defines, now that it's known what's used.
+priv fn Emitter.collect(mut e: Emitter, g: Game) {
+    for i in 0..g.program.slots.len() {
+        if g.program.slots[i].home != .Global || !g.program.is_constant(i) || !e.is_used(g.names.slots.get_cloned(i) ?? "") { continue }
+        if g.program.slots[i].value is .Some(value) && value.kind is .Read(other) {
+            let _ = e.sheets[g.program.slots[i].at.file].uses.insert(g.names.slots.get_cloned(other) ?? "")
+        }
+        e.sheets[g.program.slots[i].at.file].items.push((g.program.slots[i].at, .Constant(i)))
+    }
+    for i in 0..g.program.functions.len() {
+        if g.program.functions[i].builtin is .Some(_) { continue }
+        // One that does nothing is `.None` wherever it's a value.
+        if g.is_empty_function(i) && g.selves.is_value[i] && !e.is_used(g.names.functions[i]) { continue }
+        let file = g.program.functions[i].at.file
+        e.sheets[file].items.push((g.program.functions[i].at, .Function(i)))
+        let _ = e.sheets[file].functions.insert(g.program.functions[i].name.clone())
+    }
+    for sheet in mut e.sheets {
+        sheet.items.sort_by { a, b => a.0.line.cmp(b.0.line).then(a.0.column.cmp(b.0.column)) }
+    }
+}
+
+priv fn Emitter.is_used(e: Emitter, name: str) -> bool {
+    for sheet in e.sheets {
+        if sheet.uses.contains(name) { return true }
+    }
+    false
+}
+
+/// `pub ` for what another file uses.
+priv fn Emitter.reach(e: Emitter, name: str, file: u64) -> str {
+    for i in 0..e.sheets.len() {
+        if i != file && e.sheets[i].uses.contains(name) { return "pub " }
+    }
+    "priv "
+}
+
+/// A file of Blood, or nothing if nothing is left in it.
+priv fn Emitter.file(mut e: Emitter, g: Game, file: u64, has_structs: bool) -> Option<str> {
+    let out = ""
+    for remark in e.sheets[file].remarks.list {
+        if remark.is_licence {
+            for line in remark.text {
+                out.push(comment_line("//", line))
+            }
+            out.push("//\n")
+            break
+        }
+    }
+    out.push("// Translated from ${g.program.files[file]} by qc2b.\n\nnamespace ${e.package}\n")
+    let frames = g.frame_constants(file)
+    if !frames.is_empty() { out.push("\n$frames") }
+    let items = e.sheets[file].items.clone()
+    if items.is_empty() && !has_structs { return .None }
+    let was_constant = false
+    let has_written = !has_structs
+    for (at, item) in items {
+        match item {
+            .Constant(slot) => {
+                let (loose, doc) = e.sheets[file].comments_for(at.line, "")
+                let is_apart = !was_constant || e.sheets[file].remarks.is_blank(at.line - 1 - doc.len()) || !loose.is_empty()
+                if is_apart { out.push("\n") }
+                write_comments(mut out, loose, doc, "")
+                out.push(g.constant(slot, e.reach(g.names.slots.get_cloned(slot) ?? "", file)))
+                was_constant = true
+            }
+            .Function(index) => {
+                if !has_written {
+                    out.push("\n${e.structs(g)}")
+                    has_written = true
+                }
+                out.push("\n")
+                let name = g.program.functions[index].name.clone()
+                let (loose, doc) = e.sheets[file].comments_for(at.line, name)
+                let doc = without_name(doc, name)
+                write_comments(mut out, loose, doc, "")
+                e.write_function(mut out, g, index, doc)
+                was_constant = false
+            }
+        }
+    }
+    if !has_written { out.push("\n${e.structs(g)}") }
+    .Some(out)
+}
+
+/// A comment without the name of what it's about, which many of id's start with.
+priv fn without_name(doc: [str], name: str) -> Vec<str> {
+    if doc.is_empty() { return [] }
+    let first = std.text.ascii_lower_str(doc[0])
+    let own = std.text.ascii_lower_str(name)
+    let is_name = first == own || first == "$own()" || first == "$own ()"
+    let start: u64 = if is_name { 1 } else { 0 }
+    while start < doc.len() && doc[start].is_empty() {
+        start += 1
+    }
+    doc[start..].to_vec()
+}
+
+/// The comments that belong to the definition on a line, `name` if it's a function: the ones that stand
+/// apart from it, and the one that's about it.
+priv fn Sheet.comments_for(s: Sheet, line: u64, name: str) -> (Vec<Vec<str>>, Vec<str>) {
+    let after = s.last_definition(line)
+    let loose: Vec<Vec<str>> = []
+    let doc: Vec<str> = []
+    for remark in s.remarks.list {
+        if remark.is_licence || remark.is_inside || remark.text.is_empty() { continue }
+        // What's for the editor goes to the function that it names, wherever that is.
+        if remark.subject() is .Some(subject) && s.functions.contains(subject) {
+            if subject == name { add_lines(mut doc, remark.text) }
+            continue
+        }
+        if remark.first > line { continue }
+        if remark.first < after || (remark.first == after && !remark.is_alone) { continue }
+        if remark.first == line {
+            if !remark.is_alone { add_lines(mut doc, remark.text) }
+        } else if remark.last + 2 >= line && !is_heading(remark.text) {
+            add_lines(mut doc, remark.text)
+        } else {
+            loose.push(remark.text.clone())
+        }
+    }
+    (loose, doc)
+}
+
+/// Whether a comment is a heading for all that comes after it: `ACTIVATION FUNCTIONS`.
+priv fn is_heading(text: [str]) -> bool { text.len() == 1 && !text[0].starts_with("QUAKED") && std.text.ascii_upper_str(text[0]) == text[0] }
+
+priv fn add_lines(mut lines: Vec<str>, more: [str]) {
+    for line in more {
+        lines.push(line.clone())
+    }
+}
+
+priv fn write_comments(mut out: str, loose: [Vec<str>], doc: [str], indent: str) {
+    for texts in loose {
+        for text in texts {
+            out.push("$indent${comment_line("//", text)}")
+        }
+        out.push("\n")
+    }
+    for text in doc {
+        out.push("$indent${comment_line("///", text)}")
+    }
+}
+
+priv fn Emitter.write_function(mut e: Emitter, mut out: str, g: Game, index: u64, doc: [str]) {
+    let file = g.program.functions[index].at.file
+    let name = g.program.functions[index].name.clone()
+    let own = g.names.functions[index].clone()
+    let is_spawner = g.program.is_root(g.selves, index) || (!doc.is_empty() && doc[0].starts_with("QUAKED"))
+    if is_spawner && own != name && !is_entry_point(name) {
+        let _ = e.notes.insert((g.program.functions[index].at, .Renamed { what: "function", name: name.clone(), now: own.clone() }))
+    }
+    let reach = if is_spawner || is_entry_point(name) { "pub " } else { e.reach(own, file) }
+    let .Some(written) = e.written.lookup(index) else { return }
+    write_function(mut out, "$reach${written.head}", written.body)
+    e.write_stand_ins(mut out, g, index)
+}
+
+/// Writes the functions that stand in for one where it can't be used as it is.
+priv fn Emitter.write_stand_ins(e: Emitter, mut out: str, g: Game, index: u64) {
+    let file = g.program.functions[index].at.file
+    let own = g.names.functions[index].clone()
+    let gives = if g.program.functions[index].result is .Some(result) { " -> ${g.type_of(result)}" } else { "" }
+    if g.names.repeats.get_view(index) is .Some(again) && e.is_used(again) {
+        let takes = if g.selves.takes_other[index] { ", other: qc.Entity" } else { "" }
+        let passes = if g.selves.takes_other[index] { ", other" } else { "" }
+        let taken = Taken.of(OURS)
+        let _ = taken.add(own)
+        for slot in g.program.functions[index].params {
+            let name = taken.reserve(snake_case(g.program.slots[slot].name))
+            takes.push(", $name: ${g.type_of(slot)}")
+            passes.push(", $name")
+        }
+        out.push("\n/// Runs `$own` again: a function can't put itself in a field.\n")
+        out.push("${e.reach(again, file)}fn $again(mut w: World, me: qc.Entity$takes)$gives { $own(mut w, me$passes) }\n")
+    }
+    for ((of, shape), adapter) in g.names.adapters.entries() {
+        if of != index || !e.is_used(adapter.name) { continue }
+        let takes = ""
+        let passes = ""
+        if shape.takes_other { takes.push(if g.selves.takes_other[index] { ", other: qc.Entity" } else { ", _other: qc.Entity" }) }
+        if g.selves.takes_other[index] { passes.push(if shape.takes_other { ", other" } else { ", qc.WORLD" }) }
+        let signature = g.flow.signature(adapter.slot)
+        let taken = Taken.of(OURS)
+        let _ = taken.add(own)
+        for i in 0..shape.params {
+            let is_passed = i < g.program.functions[index].params.len()
+            let name = snake_case(g.program.slots[signature[i]].name)
+            let name = taken.reserve(if name.is_empty() { "extra${i + 1}" } else { name })
+            takes.push(if is_passed { ", $name: ${g.type_of(signature[i])}" } else { ", _$name: ${g.type_of(signature[i])}" })
+            if is_passed { passes.push(", $name") }
+        }
+        out.push("\n/// Runs `$own` for a field that has functions of another type.\n")
+        out.push("${e.reach(adapter.name, file)}fn ${adapter.name}(mut w: World, me: qc.Entity$takes)$gives { $own(mut w, me$passes) }\n")
+    }
+}
+
+/// The functions that the engine calls by name, which `b2qc` gives those names.
+priv const ENTRY_POINTS: [str; 10] = [
+    "main", "StartFrame", "PlayerPreThink", "PlayerPostThink", "ClientKill", "ClientConnect", "PutClientInServer", "ClientDisconnect",
+    "SetNewParms", "SetChangeParms",
+]
+
+pub fn is_entry_point(name: str) -> bool { has(ENTRY_POINTS, name) }
+
+priv fn Game.constant(g: Game, slot: u64, reach: str) -> str {
+    let name = g.names.slots.get_cloned(slot) ?? ""
+    let value = if g.program.slots[slot].value is .Some(given) { g.constant_value(given, slot) } else { g.empty_value(slot) }
+    "${reach}const $name: ${g.type_of(slot)} = $value\n"
+}
+
+/// The value of a constant, or the one that a global starts with.
+priv fn Game.constant_value(g: Game, value: Term, slot: u64) -> str {
+    if value.kind is .Vector(v) { return "qc.Vec3 { x: ${number(v[0])}, y: ${number(v[1])}, z: ${number(v[2])} }" }
+    let x = Writer { function: 0, margin: Margin { remarks: [], blank: [] }, scopes: Scopes {} }
+    x.stored(g, value, slot).text
+}
+
+/// The constants for a file's animations.
+priv fn Game.frame_constants(g: Game, file: u64) -> str {
+    let out = ""
+    let seen: Set<str> = Set.new()
+    for name in g.program.frames[file] {
+        let frame = g.program.find_frame(file, name)
+        if !seen.insert(frame.run.clone()) { continue }
+        if g.names.runs.get_view((file, frame.run.clone())) is .Some(run) {
+            out.push("priv const $run: f32 = ${number(frame.first.to_f32())}\n")
+        }
+    }
+    if out.is_empty() { "" } else { "// Each animation's first frame, in the order that the model numbers them.\n$out" }
+}
+
+/// `Edict` and `World`.
+priv fn Emitter.structs(mut e: Emitter, g: Game) -> str {
+    let used: Set<u64> = Set.new()
+    for f in g.program.functions {
+        visit(f.steps) { term =>
+            if term.root() is .Some(slot) { let _ = used.insert(slot) }
+            if term.kind is .Name(slot) { let _ = used.insert(slot) }
+        }
+    }
+    let out = "pub struct Edict {\n    // The engine's fields, as far as the game uses them.\n    pub is_free: bool = false\n"
+    let own = ""
+    for i in 0..g.program.slots.len() {
+        if g.program.slots[i].home != .Field { continue }
+        let name = g.program.slots[i].name.clone()
+        let is_engine = is_engine_slot(g.program, i)
+        let now = g.names.slots.get_cloned(i) ?? ""
+        // `b2qc` knows that `use_it` is the engine's `use`.
+        if now != name && !is_engine { let _ = e.notes.insert((g.program.slots[i].at, .Renamed { what: "field", name: name.clone(), now: now.clone() })) }
+        if is_engine && !used.contains(i) && !is_always_there(name) { continue }
+        let field = "    pub $now: ${g.type_of(i)} = ${g.default_value(i)}\n"
+        if is_engine {
+            e.write_field(mut out, g, i, field)
+        } else {
+            e.write_field(mut own, g, i, field)
+        }
+    }
+    if !own.is_empty() { out.push("\n    // The game's own.\n$own") }
+    out.push("}\n\npub struct World {\n    pub engine: qc.Engine = qc.Engine {}\n    pub ents: Vec<Edict> = []\n")
+    for i in 0..g.program.slots.len() {
+        if g.program.slots[i].home != .Global || is_engine_slot(g.program, i) || g.program.is_constant(i) || !used.contains(i) { continue }
+        if g.program.me == .Some(i) || g.program.other == .Some(i) || g.program.world == .Some(i) { continue }
+        let value = if g.program.slots[i].value is .Some(given) { g.constant_value(given, i) } else { g.default_value(i) }
+        e.write_field(mut out, g, i, "    pub ${g.names.slots.get_cloned(i) ?? ""}: ${g.type_of(i)} = $value\n")
+    }
+    out.push("}\n")
+    out
+}
+
+/// What a field starts with.
+priv fn Game.default_value(g: Game, slot: u64) -> str {
+    if g.program.slots[slot].ty is .Vector { "qc.Vec3 {}" } else { g.empty_value(slot) }
+}
+
+/// Whether `world.blood` needs a field.
+priv fn is_always_there(name: str) -> bool {
+    name == "think" || name == "touch" || BODY_FIELDS.any { field => field.0 == name }
+}
+
+/// A field, with what the QuakeC says about it if it's the first on its line.
+priv fn Emitter.write_field(e: Emitter, mut out: str, g: Game, slot: u64, field: str) {
+    let at = g.program.slots[slot].at
+    let is_first = !g.program.slots[..slot].any { before =>
+        before.at.line == at.line && before.at.file == at.file && before.home is .Global | .Field
+    }
+    if is_first {
+        let (loose, doc) = e.sheets[at.file].comments_for(at.line, "")
+        for texts in loose {
+            for text in texts {
+                out.push("    ${comment_line("//", text)}")
+            }
+        }
+        write_comments(mut out, [], doc, "    ")
+    }
+    out.push(field)
+}

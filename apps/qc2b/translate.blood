@@ -1,0 +1,212 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+/// Translates QuakeC to a game in Blood, a step at a time. The README says how each thing goes.
+namespace qc2b
+
+/// A file of QuakeC: its syntax, and the text itself for the comments.
+pub struct Source {
+    pub file: quakec.File
+    pub text: Vec<u8>
+}
+
+pub struct Translation {
+    pub files: Vec<Text>
+    /// What a person should look at.
+    pub notes: Vec<Note>
+}
+
+/// Why there's no translation.
+pub struct Refused { pub notes: Vec<Note> }
+
+/// Translates a program that `quakec.check` has nothing against.
+pub fn translate(sources: [Source], package: str) -> Translation fails { Refused } {
+    let files = [source.file.clone() for source in sources]
+    let g = Game.new(files)
+    let remarks = [read_remarks(source.text) for source in sources]
+    let lines = [definition_lines(source.file) for source in sources]
+    let (files, found) = g.emit(package, remarks, lines)
+    let notes: Vec<Note> = []
+    for (at, concern) in g.program.notes.items_view() {
+        notes.push(g.program.note(at, concern))
+    }
+    for (at, concern) in g.selves.notes.items_view() {
+        notes.push(g.program.note(at, concern))
+    }
+    for (at, concern) in found {
+        notes.push(g.program.note(at, concern))
+    }
+    let refused: Vec<Note> = []
+    for note in notes {
+        if note.concern.stops() { refused.push(note.clone()) }
+    }
+    if !refused.is_empty() { fail Refused { notes: refused } }
+    Translation { files, notes }
+}
+
+priv fn Program.note(p: Program, at: Spot, concern: Concern) -> Note {
+    Note { file: p.files[at.file].clone(), line: at.line, column: at.column, concern: concern.clone() }
+}
+
+priv fn definition_lines(file: quakec.File) -> Vec<u64> {
+    let lines: Vec<u64> = []
+    for definition in file.definitions {
+        if definition is .Declare(declaration) {
+            for declarator in declaration.declarators {
+                lines.push(file.places[declarator.id].line)
+            }
+        }
+    }
+    lines
+}
+
+/// Finds out all there is to know about a program, and puts it as Blood would.
+priv fn Game.new(files: [quakec.File]) -> Game {
+    let program = resolve(files)
+    program.note_shared_literals()
+    program.fold_tests()
+    program.fill_arguments()
+    program.unnest()
+    program.split_locals()
+    let flow = Flow.new(program)
+    program.note_recursion(flow)
+    program.note_blank_text(flow)
+    let nobody: Set<u64> = Set.new()
+    let effects = Effects.new(program, flow, nobody)
+    program.give_locals(flow, effects)
+    program.split_locals()
+    let flow = Flow.new(program)
+    let has_world = program.has_world()
+    let selves = program.name_selves(flow)
+    if !has_world { selves.takes_me = [false for _ in program.functions] }
+    program.mark_functions(flow, selves)
+    program.widen(flow, selves)
+    let flow = Flow.new(program)
+    let effects = Effects.new(program, flow, nobody)
+    program.tidy(flow, effects)
+    program.number_steps()
+    program.share_entities(flow, effects)
+    program.number_steps()
+    program.drop_copies()
+    let mutable: Set<u64> = Set.new()
+    for i in 0..program.functions.len() {
+        if selves.is_value[i] || program.is_root(selves, i) || is_for_everyone(program.functions[i].name) { let _ = mutable.insert(i) }
+    }
+    let effects = Effects.new(program, flow, mutable)
+    let names = Names.new(program, flow, selves)
+    let certain = program.certain_functions(flow, selves)
+    let called = program.called_classes(flow)
+    Game { program, flow, selves, effects, names, certain, called, has_world }
+}
+
+/// Whether a program has entities, variables that outlast a call or functions that the engine calls. One
+/// without only needs the engine.
+priv fn Program.has_world(p: Program) -> bool {
+    p.functions.any { f =>
+        if f.state is .Some(_) || (f.builtin is .None && f.name != "main" && is_entry_point(f.name)) { return true }
+        any_term(f.steps) { term =>
+            match term.kind {
+                .World | .Member(_, _) | .Name(_) => true
+                .Read(slot) => p.slots[slot].ty is .Entity || (p.is_shared(slot) && !p.is_constant(slot) && !is_engine_slot(p, slot))
+                .Call(call) =>
+                    if call.callee.kind is .Function(_) { p.engine_function(call) is .Some(engine) && engine.place == .World } else { true }
+                .Number(_) | .Vector(_) | .Axes(_) | .Text(_) | .Frame(_) | .Made(_) | .Function(_) | .Part(_, _) | .Not(_) | .Binary(_, _, _) | .Assign(_, _) => false
+            }
+        }
+    }
+}
+
+/// The classes whose functions the program calls itself, and not only the engine.
+priv fn Program.called_classes(p: Program, flow: Flow) -> Set<u64> {
+    let called: Set<u64> = Set.new()
+    for f in p.functions {
+        visit(f.steps) { term =>
+            if term.kind is .Call(call) && call.callee.root() is .Some(slot) { let _ = called.insert(flow.class(slot)) }
+        }
+    }
+    called
+}
+
+/// The parameters that every call gives a function by name.
+priv fn Program.certain_functions(p: Program, flow: Flow, selves: Selves) -> Set<u64> {
+    let certain: Set<u64> = Set.new()
+    for i in 0..p.functions.len() {
+        if selves.is_value[i] || !selves.is_called[i] { continue }
+        for slot in p.functions[i].params {
+            if p.slots[slot].ty is .Function(_, _) && !p.slots[slot].is_written && !p.is_asked_in(i, slot) { let _ = certain.insert(slot) }
+        }
+    }
+    loop {
+        let before = certain.len()
+        for f in p.functions {
+            visit(f.steps) { term =>
+                if term.kind is .Call(call) && call.callee.kind is .Function(callee) && p.functions[callee].builtin is .None {
+                    for i in 0..std.num.min(call.arguments.len(), p.functions[callee].params.len()) {
+                        let is_known = match call.arguments[i].kind {
+                            .Function(_) => true
+                            .Read(slot) => certain.contains(slot)
+                            _ => false
+                        }
+                        if !is_known { let _ = certain.remove(p.functions[callee].params[i]) }
+                    }
+                }
+            }
+        }
+        if certain.len() == before { return certain }
+    }
+}
+
+/// Whether a function does anything with a parameter but call it or hand it on.
+priv fn Program.is_asked_in(p: Program, index: u64, slot: u64) -> bool {
+    let found = false
+    visit(p.functions[index].steps) { term =>
+        match term.kind {
+            .Not(operand) => if operand.kind == .Read(slot) { found = true }
+            .Binary(_, a, b) => if a.kind == .Read(slot) || b.kind == .Read(slot) { found = true }
+            _ => {}
+        }
+    }
+    show_conditions(p.functions[index].steps) { condition =>
+        if condition.kind == .Read(slot) { found = true }
+    }
+    found
+}
+
+/// Notes where an `if` asks for text that may be there and empty. `!text` is no trouble: it's true for both.
+priv fn Program.note_blank_text(mut p: Program, flow: Flow) {
+    let found: Vec<(Spot, Concern)> = []
+    for f in p.functions {
+        show_conditions(f.steps) { condition =>
+            if condition.ty is .Str && p.source_of(condition) is .Some((slot, name)) && flow.is_blank(slot) {
+                found.push((p.spot(f.at.file, condition.at), .BlankText { name }))
+            }
+        }
+    }
+    for note in found {
+        let _ = p.notes.insert(note.clone())
+    }
+}
+
+/// The slot that a value comes straight from, and what the QuakeC calls it.
+priv fn Program.source_of(p: Program, term: Term) -> Option<(u64, str)> {
+    if term.kind is .Call(call) && call.callee.kind is .Function(f) && p.functions[f].result is .Some(result) {
+        return .Some((result, p.functions[f].name.clone()))
+    }
+    if term.root() is .Some(slot) { .Some((slot, p.slots[slot].name.clone())) } else { .None }
+}
+
+priv fn show_conditions(steps: [Step], see: (Term) -> ()) {
+    for step in steps {
+        match step.kind {
+            .Do(_) | .Return(_) => {}
+            .If(condition, then, otherwise) => {
+                see(condition)
+                show_conditions(then, see)
+                show_conditions(otherwise, see)
+            }
+            .While(condition, body) | .DoWhile(body, condition) => {
+                see(condition)
+                show_conditions(body, see)
+            }
+        }
+    }
+}

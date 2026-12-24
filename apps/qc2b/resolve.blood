@@ -1,0 +1,340 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+/// Looks up the names in a program that `quakec.check` has nothing against. QuakeC's rules are odd in
+/// places: a `local` with a global's name is that global, and `origin_x` is part of `origin`.
+namespace qc2b
+
+priv struct Resolver {
+    program: Program
+    /// The file being read.
+    file: u64 = 0
+    /// The function being read, and its parameters and locals.
+    function: u64 = 0
+    locals: Map<str, u64> = Map.new()
+}
+
+pub fn resolve(files: [quakec.File]) -> Program {
+    let program = Program {
+        files: [file.name.clone() for file in files],
+        places: [file.places.clone() for file in files],
+        frames: [[] for _ in files],
+        slots: [],
+        functions: [],
+        names: Map.new(),
+    }
+    let r = Resolver { program }
+    for i in 0..files.len() {
+        r.file = i
+        for definition in files[i].definitions {
+            match definition {
+                .Declare(declaration) => r.declaration(declaration)
+                .Frames(names) => {
+                    for name in names {
+                        r.program.frames[i].push(name.clone())
+                    }
+                }
+            }
+        }
+    }
+    r.add_engine_fields()
+    r.program.me = r.engine_entity("self")
+    r.program.other = r.engine_entity("other")
+    r.program.world = r.engine_entity("world")
+    r.program.find_writes()
+    r.program
+}
+
+/// Declares the fields that the engine can't do without, if the program leaves them out.
+priv fn Resolver.add_engine_fields(mut r: Resolver) {
+    let function: quakec.Type = .Function(.Void, quakec.Params { list: [] })
+    let fields = [(name.clone(), ty.clone()) for (name, ty) in BODY_FIELDS]
+    fields.push(("think", function.clone()))
+    fields.push(("touch", function))
+    for (name, ty) in fields {
+        if r.program.names.lookup(name) is .Some(_) { continue }
+        let slot = r.program.add_slot(Slot { name: name.clone(), ty: ty.clone(), home: .Field })
+        r.program.names.insert(name.clone(), .Slot(slot))
+    }
+}
+
+priv fn Resolver.engine_entity(r: Resolver, name: str) -> Option<u64> {
+    if r.program.names.lookup(name) is .Some(.Slot(slot)) && r.program.slots[slot].ty is .Entity { .Some(slot) } else { .None }
+}
+
+/// Marks every slot that something assigns to.
+priv fn Program.find_writes(mut p: Program) {
+    let written: Set<u64> = Set.new()
+    for f in p.functions {
+        visit(f.steps) { term =>
+            if term.kind is .Assign(target, _) && target.root() is .Some(slot) { let _ = written.insert(slot) }
+        }
+    }
+    for i in 0..p.slots.len() {
+        p.slots[i].is_written = written.contains(i)
+    }
+}
+
+priv fn Resolver.spot(r: Resolver, id: u64) -> Spot { r.program.spot(r.file, id) }
+
+/// Adds a slot, and for one that holds functions the slots that those take.
+pub fn Program.add_slot(mut p: Program, move slot: Slot) -> u64 {
+    let function: Option<quakec.Type> = match slot.ty {
+        .Function(_, _) => .Some(slot.ty.clone())
+        .Field(of) if of is .Function(_, _) => .Some(of.clone())
+        _ => .None
+    }
+    if function is .Some(.Function(result, params)) {
+        for param in params.list {
+            slot.signature.push(p.add_slot(Slot { name: param.name.clone(), ty: param.ty.clone(), home: .Passed, at: slot.at }))
+        }
+        slot.signature.push(p.add_slot(Slot { name: "result", ty: result.clone(), home: .Passed, at: slot.at }))
+    }
+    p.slots.push(move slot)
+    p.slots.len() - 1
+}
+
+priv fn Resolver.declaration(mut r: Resolver, d: quakec.Declaration) {
+    for declarator in d.declarators {
+        match d.ty {
+            // A marker, such as `end_sys_globals`.
+            .Void => {}
+            .Function(result, params) => r.function(declarator, result, params)
+            _ => r.global(declarator, d.ty)
+        }
+    }
+}
+
+priv fn Resolver.global(mut r: Resolver, declarator: quakec.Declarator, ty: quakec.Type) {
+    let slot = if r.program.names.lookup(declarator.name) is .Some(.Slot(known)) {
+        known
+    } else {
+        let home: Home = if ty is .Field(_) { .Field } else { .Global }
+        let of: quakec.Type = if ty is .Field(inner) { inner.clone() } else { ty.clone() }
+        let slot = r.program.add_slot(Slot { name: declarator.name.clone(), ty: of, home, at: r.spot(declarator.id) })
+        r.program.names.insert(declarator.name.clone(), .Slot(slot))
+        if r.program.slots[slot].ty is .Vector {
+            for axis in 0..3 {
+                r.program.names.insert(part_name(declarator.name, axis), .Part(slot, axis))
+            }
+        }
+        slot
+    }
+    if declarator.value is .Some(.Constant(constant)) { r.program.slots[slot].value = .Some(literal(constant.id, constant.literal)) }
+}
+
+pub fn part_name(name: str, axis: u64) -> str { "${name}_${["x", "y", "z"][axis]}" }
+
+/// Declares a function, or fills in the body of one that was declared before.
+priv fn Resolver.function(mut r: Resolver, declarator: quakec.Declarator, result: quakec.Type, params: quakec.Params) {
+    let index = r.declare(declarator.name, r.spot(declarator.id), result, params)
+    match declarator.value {
+        .Some(.Builtin(number)) => r.program.functions[index].builtin = .Some(number)
+        .Some(.Body(body)) => {
+            // The names of the parameters are the ones that come with the body.
+            r.program.functions[index].at = r.spot(declarator.id)
+            r.body(index, params, body)
+        }
+        _ => {}
+    }
+}
+
+priv fn Resolver.declare(mut r: Resolver, name: str, at: Spot, result: quakec.Type, params: quakec.Params) -> u64 {
+    if r.program.names.lookup(name) is .Some(.Function(known)) { return known }
+    let function = Function {
+        name: name.clone(),
+        at,
+        params: [r.program.add_slot(Slot { name: param.name.clone(), ty: param.ty.clone(), home: .Param, at }) for param in params.list],
+        result: if result is .Void { .None } else { .Some(r.program.add_slot(Slot { name: "result", ty: result.clone(), home: .Result, at })) },
+        me: r.program.add_slot(Slot { name: "me", ty: .Entity, home: .Param, at }),
+        other: r.program.add_slot(Slot { name: "other", ty: .Entity, home: .Param, at }),
+    }
+    r.program.functions.push(move function)
+    let index = r.program.functions.len() - 1
+    r.program.names.insert(name.clone(), .Function(index))
+    index
+}
+
+priv fn Resolver.body(mut r: Resolver, index: u64, params: quakec.Params, body: quakec.Body) {
+    r.function = index
+    r.locals = Map.new()
+    for i in 0..params.list.len() {
+        let slot = r.program.functions[index].params[i]
+        r.program.slots[slot].name = params.list[i].name.clone()
+        r.bind(params.list[i].name, slot)
+    }
+    if body.state is .Some(state) {
+        let frame = literal(state.frame.id, state.frame.literal)
+        let next = r.declare(state.next, r.spot(state.id), .Void, quakec.Params { list: [] })
+        r.program.functions[index].state = .Some(State { frame, next })
+    }
+    let steps = r.steps(body.statements)
+    r.program.functions[index].steps = steps
+}
+
+priv fn Resolver.bind(mut r: Resolver, name: str, slot: u64) { r.locals.insert(name.clone(), slot) }
+
+priv fn Resolver.local(mut r: Resolver, d: quakec.Declaration) {
+    for declarator in d.declarators {
+        // One with the name of a global, or of another local, is that one.
+        if r.locals.contains(declarator.name.clone()) || r.program.names.contains(declarator.name.clone()) { continue }
+        let slot = r.program.add_slot(Slot { name: declarator.name.clone(), ty: d.ty.clone(), home: .Local, at: r.spot(declarator.id) })
+        r.bind(declarator.name, slot)
+    }
+}
+
+priv fn Resolver.steps(mut r: Resolver, statements: [quakec.Statement]) -> Vec<Step> {
+    let steps: Vec<Step> = []
+    for statement in statements {
+        r.statement(statement, mut steps)
+    }
+    steps
+}
+
+/// The statements of one branch of an `if`, or of a loop.
+priv fn Resolver.branch(mut r: Resolver, s: quakec.Statement) -> Vec<Step> {
+    let steps: Vec<Step> = []
+    r.statement(s, mut steps)
+    steps
+}
+
+/// Adds a statement to a list. Braces with no `if` or `while` mean nothing in QuakeC.
+priv fn Resolver.statement(mut r: Resolver, s: quakec.Statement, mut steps: Vec<Step>) {
+    match s {
+        .Block(statements) => {
+            for statement in statements {
+                r.statement(statement, mut steps)
+            }
+        }
+        .Local(declaration) => {
+            r.program.functions[r.function].has_locals = true
+            r.local(declaration)
+        }
+        .Return(value) => {
+            let value: Option<Term> = if value is .Some(v) { .Some(r.term(v)) } else { .None }
+            let line = if value is .Some(v) { r.first_line(v) } else { 0 }
+            steps.push(r.program.new_step(line, .Return(value)))
+        }
+        .While(condition, body) => {
+            let condition = r.term(condition)
+            let line = r.first_line(condition)
+            let body = r.branch(body)
+            steps.push(r.program.new_step(line, .While(condition, body)))
+        }
+        .DoWhile(body, condition) => {
+            let body = r.branch(body)
+            let condition = r.term(condition)
+            let line = if body.is_empty() { r.first_line(condition) } else { body[0].line }
+            steps.push(r.program.new_step(line, .DoWhile(body, condition)))
+        }
+        .If(condition, then, otherwise) => {
+            let condition = r.term(condition)
+            let line = r.first_line(condition)
+            let then = r.branch(then)
+            let otherwise = if otherwise is .Some(other) { r.branch(other) } else { [] }
+            steps.push(r.program.new_step(line, .If(condition, then, otherwise)))
+        }
+        .Evaluate(value) => {
+            let value = r.term(value)
+            let line = r.first_line(value)
+            steps.push(r.program.new_step(line, .Do(value)))
+        }
+    }
+}
+
+/// The first line that any part of a term is on.
+priv fn Resolver.first_line(r: Resolver, term: Term) -> u64 {
+    let line = r.spot(term.at).line
+    term.visit { inner =>
+        let at = r.spot(inner.at).line
+        if at < line { line = at }
+    }
+    line
+}
+
+priv fn Resolver.term(mut r: Resolver, e: quakec.Expr) -> Term {
+    match e.kind {
+        .Literal(value) => literal(e.id, value)
+        .Name(name) => r.name(e.id, name)
+        .Member(object, field) => {
+            let object = r.term(object)
+            r.member(e.id, object, r.term(field))
+        }
+        .Call(callee, arguments) => {
+            let callee = r.term(callee)
+            let ty: quakec.Type = if callee.ty is .Function(result, _) { result.clone() } else { .Void }
+            Term { at: e.id, ty, kind: .Call(Call { callee, arguments: [r.term(argument) for argument in arguments] }) }
+        }
+        .Not(operand) => Term { at: e.id, ty: .Float, kind: .Not(r.term(operand)) }
+        .Binary(op, left, right) => {
+            let a = r.term(left)
+            let b = r.term(right)
+            Term { at: e.id, ty: result_type(op, a.ty, b.ty), kind: .Binary(op, a, b) }
+        }
+        .Assign(target, value) => {
+            let target = r.term(target)
+            let value = r.term(value)
+            Term { at: e.id, ty: value.ty.clone(), kind: .Assign(target, value) }
+        }
+    }
+}
+
+priv fn literal(at: u64, value: quakec.Literal) -> Term {
+    let kind: TermKind = match value {
+        .Number(x) => .Number(x)
+        .Vector(v) => .Vector(v)
+        .Text(text) => .Text(text.clone())
+        .Frame(name) => .Frame(name.clone())
+    }
+    Term { at, ty: value.type_of(), kind }
+}
+
+priv fn result_type(op: quakec.Op, a: quakec.Type, b: quakec.Type) -> quakec.Type {
+    match op {
+        .Add | .Sub => a.clone()
+        .Mul if (a is .Vector) != (b is .Vector) => .Vector
+        _ => .Float
+    }
+}
+
+/// `object.field`, where `origin_x` as a field is a part of `origin`.
+priv fn Resolver.member(mut r: Resolver, at: u64, move object: Term, move field: Term) -> Term {
+    if field.kind is .Name(slot) {
+        let ty: quakec.Type = if field.ty is .Field(of) { of.clone() } else { .Void }
+        return Term { at, ty, kind: .Member(object, slot) }
+    }
+    if field.kind is .Part(whole, axis) && whole.kind is .Name(slot) {
+        return Term { at, ty: .Float, kind: .Part(Term { at, ty: .Vector, kind: .Member(object, slot) }, axis) }
+    }
+    let _ = r.program.notes.insert((r.spot(at), .Unsupported { what: "a field that's looked up in a variable" }))
+    object
+}
+
+priv fn Resolver.name(r: Resolver, at: u64, name: str) -> Term {
+    if r.locals.lookup(name) is .Some(slot) { return r.read(at, slot) }
+    if r.program.names.lookup(name) is .Some(meaning) {
+        return match meaning {
+            .Slot(slot) => r.read(at, slot)
+            .Function(index) => Term { at, ty: r.program.function_type(index), kind: .Function(index) }
+            .Part(slot, axis) => Term { at, ty: .Float, kind: .Part(r.read(at, slot), axis) }
+        }
+    }
+    for axis in 0..3 {
+        if !name.ends_with(part_name("", axis)) { continue }
+        if r.locals.lookup(name[0..name.len() - 2]) is .Some(slot) {
+            return Term { at, ty: .Float, kind: .Part(r.read(at, slot), axis) }
+        }
+    }
+    Term { at, ty: .Void, kind: .World }
+}
+
+priv fn Resolver.read(r: Resolver, at: u64, slot: u64) -> Term {
+    let ty = r.program.slots[slot].ty.clone()
+    if r.program.slots[slot].home == .Field { return Term { at, ty: .Field(ty), kind: .Name(slot) } }
+    Term { at, ty, kind: .Read(slot) }
+}
+
+pub fn Program.function_type(p: Program, index: u64) -> quakec.Type {
+    let result: quakec.Type = if p.functions[index].result is .Some(slot) { p.slots[slot].ty.clone() } else { .Void }
+    let list = [quakec.Param { ty: p.slots[slot].ty.clone(), name: p.slots[slot].name.clone() } for slot in p.functions[index].params]
+    .Function(result, quakec.Params { list })
+}

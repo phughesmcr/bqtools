@@ -1,0 +1,206 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+/// What running a piece of the program reads and changes, for telling when two pieces can trade places.
+namespace qc2b
+
+@derive(Eq)
+pub struct Effect {
+    /// The variables and fields that it looks at, and that it assigns to.
+    pub reads: Set<u64> = Set.new()
+    pub writes: Set<u64> = Set.new()
+    /// Whether it may look at any field, as the engine does, and whether it assigns to one.
+    pub reads_fields: bool = false
+    pub writes_field: bool = false
+    /// Whether it can run something that writes to anything.
+    pub writes_all: bool = false
+    /// Whether it does something that no slot shows, such as printing.
+    pub acts: bool = false
+    /// Whether it passes something to a function, or runs one that does. That goes where every call's arguments do.
+    pub passes: bool = false
+    /// Whether it needs the world, and whether it needs to change it.
+    pub needs_world: bool = false
+    pub needs_mut: bool = false
+}
+
+/// What each function of a program does, along with all that it calls. Builtins are functions too.
+pub struct Effects { pub functions: Vec<Effect> }
+
+pub fn Effect.add(mut e: Effect, other: Effect) {
+    for slot in other.reads.items_view() {
+        let _ = e.reads.insert(slot)
+    }
+    for slot in other.writes.items_view() {
+        let _ = e.writes.insert(slot)
+    }
+    e.reads_fields = e.reads_fields || other.reads_fields
+    e.writes_field = e.writes_field || other.writes_field
+    e.writes_all = e.writes_all || other.writes_all
+    e.acts = e.acts || other.acts
+    e.passes = e.passes || other.passes
+    e.needs_world = e.needs_world || other.needs_world
+    e.needs_mut = e.needs_mut || other.needs_mut
+}
+
+/// Whether it does anything but give a value.
+pub fn Effect.does_something(e: Effect) -> bool { e.acts || e.writes_all || !e.writes.is_empty() }
+
+/// Whether other functions can tell that it ran.
+pub fn Effect.is_felt(e: Effect, p: Program) -> bool {
+    for slot in e.writes.items_view() {
+        if p.is_shared(slot) { return true }
+    }
+    e.acts || e.writes_all
+}
+
+/// Whether running `later` can change what this gives, or the other way round.
+pub fn Effect.clashes(e: Effect, later: Effect) -> bool {
+    if e.does_something() && later.does_something() { return true }
+    later.changes(e) || e.changes(later)
+}
+
+/// Whether this changes something that `other` reads.
+pub fn Effect.changes(e: Effect, other: Effect) -> bool {
+    if e.writes_all && (other.reads_fields || !other.reads.is_empty()) { return true }
+    (e.writes_field && other.reads_fields) || !e.writes.is_disjoint(other.reads)
+}
+
+/// Works out every function's effect. `mutable` holds the functions that take the world as `mut`
+/// whether they need to or not.
+pub fn Effects.new(p: Program, flow: Flow, mutable: Set<u64>) -> Effects {
+    let effects = Effects { functions: [if f.builtin is .Some(number) { engine_effect(p, number) } else { Effect {} } for f in p.functions] }
+    let callees = [p.callees(flow, f.steps) for f in p.functions]
+    let callers = callers_of(callees)
+    // Whatever calls a function has to be looked at again when that function's effect grows.
+    let is_waiting = [f.builtin is .None for f in p.functions]
+    while is_waiting.contains(true) {
+        for i in 0..p.functions.len() {
+            if !is_waiting[i] { continue }
+            is_waiting[i] = false
+            let effect = effects.body(p, flow, i)
+            if mutable.contains(i) {
+                effect.needs_world = true
+                effect.needs_mut = true
+            }
+            if effect == effects.functions[i] { continue }
+            effects.functions[i] = move effect
+            for caller in callers[i] {
+                is_waiting[caller] = true
+            }
+        }
+    }
+    effects
+}
+
+/// What a function's own statements do. Nobody else sees its variables.
+priv fn Effects.body(effects: Effects, p: Program, flow: Flow, index: u64) -> Effect {
+    let whole = Effect {}
+    if p.functions[index].state is .Some(state) {
+        // Setting the frame and what comes next.
+        whole.add(Effect { writes_field: true, acts: true, needs_world: true, needs_mut: true })
+        for name in ["frame", "nextthink", "think"] {
+            if p.names.lookup(name) is .Some(.Slot(slot)) { let _ = whole.writes.insert(slot) }
+        }
+    }
+    visit(p.functions[index].steps) { term =>
+        effects.add_node(mut whole, p, flow, term)
+    }
+    let seen = Effect {
+        reads_fields: whole.reads_fields,
+        writes_field: whole.writes_field,
+        writes_all: whole.writes_all,
+        acts: whole.acts,
+        passes: whole.passes,
+        needs_world: whole.needs_world,
+        needs_mut: whole.needs_mut,
+    }
+    for slot in whole.reads.items_view() {
+        if p.is_shared(slot) { let _ = seen.reads.insert(slot) }
+    }
+    for slot in whole.writes.items_view() {
+        if p.is_shared(slot) { let _ = seen.writes.insert(slot) }
+    }
+    seen
+}
+
+/// Whether other functions can see a slot too.
+pub fn Program.is_shared(p: Program, slot: u64) -> bool { p.slots[slot].home is .Global | .Field }
+
+/// What working out a term does.
+pub fn Effects.of(effects: Effects, p: Program, flow: Flow, term: Term) -> Effect {
+    let whole = Effect {}
+    term.visit { inner =>
+        effects.add_node(mut whole, p, flow, inner)
+    }
+    whole
+}
+
+/// What a statement does, with those inside it.
+pub fn Effects.of_step(effects: Effects, p: Program, flow: Flow, step: Step) -> Effect {
+    let whole = Effect {}
+    step.visit { inner =>
+        effects.add_node(mut whole, p, flow, inner)
+    }
+    whole
+}
+
+/// What some statements do.
+pub fn Effects.of_steps(effects: Effects, p: Program, flow: Flow, steps: [Step]) -> Effect {
+    let whole = Effect {}
+    visit(steps) { inner =>
+        effects.add_node(mut whole, p, flow, inner)
+    }
+    whole
+}
+
+/// Adds what a term does, apart from the terms in it.
+priv fn Effects.add_node(effects: Effects, mut e: Effect, p: Program, flow: Flow, term: Term) {
+    match term.kind {
+        .Read(slot) => {
+            let _ = e.reads.insert(slot)
+            if p.slots[slot].home == .Global && !p.is_constant(slot) { e.needs_world = true }
+        }
+        .Member(_, slot) => {
+            let _ = e.reads.insert(slot)
+            e.needs_world = true
+        }
+        .Assign(target, _) => if target.root() is .Some(slot) {
+            let _ = e.writes.insert(slot)
+            if p.slots[slot].home == .Field { e.writes_field = true }
+            if p.is_shared(slot) {
+                e.needs_world = true
+                e.needs_mut = true
+            }
+        }
+        .Call(call) => {
+            if !(call.callee.kind is .Function(_)) { e.add(Effect { acts: true, needs_world: true, needs_mut: true }) }
+            for f in flow.callees(call) {
+                e.add(effects.functions[f])
+            }
+            if !call.arguments.is_empty() { e.passes = true }
+        }
+        _ => {}
+    }
+}
+
+priv fn engine_effect(p: Program, number: u32) -> Effect {
+    let .Some(engine) = builtin(number) else { return Effect { acts: true } }
+    let e = Effect { needs_world: engine.place != .Free }
+    match engine.reach {
+        .Nothing => {}
+        .Hidden => e.acts = true
+        .Slots => for name in engine.writes {
+            if p.names.lookup(name) is .Some(.Slot(slot)) {
+                let _ = e.writes.insert(slot)
+                if p.slots[slot].home == .Field { e.writes_field = true }
+            }
+        }
+        .Anything => {
+            e.acts = true
+            e.writes_all = true
+        }
+    }
+    // The engine reads what it needs of an entity, which is anything as far as anyone knows.
+    e.reads_fields = engine.place == .World
+    e.needs_mut = engine.reach != .Nothing
+    e
+}

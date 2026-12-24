@@ -1,0 +1,315 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+/// Writes calls: of the game's functions, of whatever a field holds, and of the engine's.
+namespace qc2b
+
+/// Whether a term calls anything that needs the whole world to itself.
+priv fn Game.calls_out(g: Game, term: Term) -> bool {
+    let found = term.any { inner =>
+        let .Call(call) = inner.kind else { return false }
+        let .Some(engine) = g.program.engine_function(call) else { return true }
+        engine.place == .World && !engine.is_pure()
+    }
+    found && g.effect(term).needs_mut
+}
+
+/// Writes values that are passed together, each for the slot it goes to.
+pub fn Writer.each_first(mut x: Writer, g: Game, values: [(Term, Option<u64>)]) -> Vec<str> {
+    let pieces: Vec<Piece> = []
+    let ends: Vec<u64> = []
+    for i in 0..values.len() {
+        let (value, slot) = values[i].clone()
+        let piece = x.passed(g, value, slot)
+        pieces.push(if g.calls_out(value) { x.keep_value(g, value, piece) } else { piece })
+        ends.push(x.lines.len())
+    }
+    let terms = [value.clone() for (value, _) in values]
+    x.settle_all(g, terms, mut pieces, ends)
+    [piece.text.clone() for piece in pieces]
+}
+
+/// Puts the values that a later one changes in variables, unless Blood sees to them in time anyway.
+/// `ends` says where the lines that each needed stop.
+priv fn Writer.settle_all(mut x: Writer, g: Game, terms: [Term], mut pieces: Vec<Piece>, ends: [u64]) {
+    for back in 0..terms.len() {
+        let i = terms.len() - 1 - back
+        let must = false
+        for j in (i + 1)..terms.len() {
+            let is_apart = ends[j] > ends[i] || (pieces[i].is_lent(terms[i]) && g.effect(terms[j]).needs_mut)
+            if is_apart && g.must_go_first(terms[i], terms[j]) { must = true }
+        }
+        if must { pieces[i] = x.keep_value_at(ends[i], g, terms[i], pieces[i]) }
+    }
+}
+
+/// A value as something that takes it wants it.
+priv fn Writer.passed(mut x: Writer, g: Game, value: Term, slot: Option<u64>) -> Piece {
+    match value.ty {
+        .Float => x.as_kind(g, value, if slot is .Some(s) { g.kind(s) } else { .Number })
+        .Function(_, _) => if slot is .Some(s) { x.function_value(g, value, s) } else { x.value(g, value) }
+        _ => x.value(g, value)
+    }
+}
+
+/// Text that the world lends can't be passed along with the world itself.
+priv fn unlent(value: Term, text: str) -> str {
+    if value.ty is .Str && is_of_world(text) && !text.ends_with(")") { "$text.clone()" } else { text.clone() }
+}
+
+/// Text that's to be kept, and not only looked at.
+pub fn Writer.owned(mut x: Writer, g: Game, value: Term) -> Piece {
+    let piece = x.value(g, value)
+    if g.is_lent_text(value) { Piece { text: "${piece.text}.clone()" } } else { piece }
+}
+
+/// A function as a value for a slot.
+pub fn Writer.function_value(mut x: Writer, g: Game, value: Term, slot: u64) -> Piece {
+    let is_certain = g.certain.contains(slot)
+    match value.kind {
+        .Function(index) => {
+            if !is_certain && g.is_empty_function(index) && !g.flow.is_asked(slot) { return Piece { text: ".None" } }
+            let name = x.function_name(g, index, slot)
+            Piece { text: if is_certain { name } else { ".Some($name)" } }
+        }
+        .Read(from) if g.certain.contains(from) && !is_certain => Piece { text: ".Some(${x.value(g, value).text})" }
+        _ => x.value(g, value)
+    }
+}
+
+/// The name of a function, or of what stands in for it, as something for a slot.
+pub fn Writer.function_name(mut x: Writer, g: Game, index: u64, slot: u64) -> str {
+    let shape = g.selves.shape_of(g.program, g.flow, slot)
+    let name = if g.names.adapters.get_cloned((index, shape)) is .Some(adapter) {
+        adapter.name
+    } else if index == x.function {
+        g.names.repeats.get_cloned(index) ?? ""
+    } else {
+        g.names.functions[index].clone()
+    }
+    let _ = x.uses.insert(name.clone())
+    name
+}
+
+/// Notes an argument that isn't there any more once a later one has been worked out.
+priv fn Writer.note_lost(mut x: Writer, g: Game, arguments: [Term]) {
+    for i in 1..std.num.max(arguments.len(), 1) {
+        if g.effect(arguments[i]).passes { x.note(g, arguments[i].at, .LostArgument) }
+    }
+}
+
+/// Writes a call as a value.
+pub fn Writer.call(mut x: Writer, g: Game, term: Term, call: Call) -> Piece {
+    x.note_lost(g, call.arguments)
+    if call.callee.kind is .Function(f) {
+        if g.program.functions[f].builtin is .Some(number) {
+            let .Some(engine) = builtin(number) else {
+                x.note(g, term.at, .Unsupported { what: "the engine's function #$number, `${g.program.functions[f].name}`" })
+                return Piece { text: "" }
+            }
+            return x.engine_call(g, term, engine, call)
+        }
+        let _ = x.uses.insert(g.names.functions[f].clone())
+        let texts: Vec<str> = []
+        if g.takes_world(f) { texts.push(if g.takes_mut(f) { "mut ${g.world()}" } else { g.world() }) }
+        x.pass_entities(g, call, mut texts)
+        if call.arguments.len() < g.program.functions[f].params.len() {
+            x.note(g, term.at, .Unsupported { what: "a call that leaves out arguments" })
+        }
+        let values = [(call.arguments[i].clone(), g.program.functions[f].params.get_cloned(i)) for i in 0..call.arguments.len()]
+        x.pass_values(g, values, g.takes_mut(f), mut texts)
+        return Piece { text: "${g.names.functions[f]}(${std.text.join(texts, ", ")})" }
+    }
+    let texts = x.passed_to_value(g, call)
+    // Blood takes text from a function that it doesn't know for something the world lends.
+    let end = if term.ty is .Str { ").clone()" } else { ")" }
+    if x.known_function(g, call.callee) is .Some(name) { return Piece { text: "$name(${std.text.join(texts, ", ")}$end" } }
+    // Whatever the field holds is called now, and its result kept.
+    let signature = g.flow.signature_of(call)
+    let zero = if term.ty is .Float && !signature.is_empty() { nothing(g.kind(signature[signature.len() - 1])) } else { zero_of(term.ty) }
+    let place = x.value(g, call.callee)
+    let callback = x.name_callback(g, call.callee)
+    let name = x.make_name("answer")
+    x.lines.push(.Text("let $name = if ${place.text} is .Some($callback) { $callback(${std.text.join(texts, ", ")}$end } else { $zero }"))
+    Piece { text: name }
+}
+
+/// What nothing is for each type but `float`.
+pub fn zero_of(ty: quakec.Type) -> str {
+    match ty {
+        .Float => "0.0"
+        .Vector => "qc.vec3(0.0, 0.0, 0.0)"
+        .Str => "\"\""
+        .Entity => "qc.WORLD"
+        .Function(_, _) => ".None"
+        .Void | .Field(_) => "()"
+    }
+}
+
+priv fn Writer.pass_entities(mut x: Writer, g: Game, call: Call, mut texts: Vec<str>) {
+    if call.me is .Some(me) { texts.push(x.value(g, me).text.clone()) }
+    if call.other is .Some(other) { texts.push(x.value(g, other).text.clone()) }
+}
+
+priv fn Writer.pass_values(mut x: Writer, g: Game, values: [(Term, Option<u64>)], with_mut: bool, mut texts: Vec<str>) {
+    let written = x.each_first(g, values)
+    for i in 0..written.len() {
+        let text = written[i].clone()
+        if with_mut && is_of_world(text) && is_whole_lent(values[i].0, text, written[(i + 1)..]) {
+            texts.push(x.keep_value(g, values[i].0, Piece { text }).text.clone())
+        } else {
+            texts.push(if with_mut { unlent(values[i].0, text) } else { text })
+        }
+    }
+}
+
+/// Whether what the world lends needs a variable of its own to be passed along with the world, before `rest`.
+priv fn is_whole_lent(value: Term, text: str, rest: [str]) -> bool {
+    match value.ty {
+        .Vector => !text.ends_with(")")
+        // An entity's field can go as it is, if the world isn't looked at again.
+        .Entity => !text.starts_with("w.ents[") || text.starts_with("w.ents[w.") || std.slice.any(rest) { later => later.contains("w.") }
+        .Function(_, _) => true
+        .Float | .Str | .Void | .Field(_) => false
+    }
+}
+
+/// Whether an argument is lent to the function that's called. Blood 0.0.21 takes it that a function which it doesn't
+/// know keeps what it's lent in the world, and refuses the call.
+priv fn is_lent(argument: Term) -> bool { argument.ty is .Vector || (argument.ty is .Str && !(argument.kind is .Text(_))) }
+
+/// What a function that a field or a parameter holds is called with.
+pub fn Writer.passed_to_value(mut x: Writer, g: Game, call: Call) -> Vec<str> {
+    if std.slice.any(call.arguments, is_lent) {
+        x.note(g, call.callee.at, .Unsupported { what: "a call of a function in a field or a variable with a vector or a changing text" })
+    }
+    let texts: Vec<str> = ["mut w"]
+    x.pass_entities(g, call, mut texts)
+    let signature = g.flow.signature_of(call)
+    let values = [(call.arguments[i].clone(), signature.get_cloned(i)) for i in 0..call.arguments.len()]
+    x.pass_values(g, values, true, mut texts)
+    texts
+}
+
+/// The name of the function that a place is known to hold here.
+pub fn Writer.known_function(mut x: Writer, g: Game, place: Term) -> Option<str> {
+    if place.kind is .Read(slot) && g.certain.contains(slot) { return .Some(x.read(g, slot)) }
+    for bound in x.bound {
+        if bound.place.is_same(place) { return .Some(bound.name.clone()) }
+    }
+    .None
+}
+
+priv fn Writer.engine_call(mut x: Writer, g: Game, term: Term, engine: Builtin, call: Call) -> Piece {
+    // A closure can't stand in an `if`.
+    if engine.name == "find" { return x.keep("found", x.search(g, term, call)) }
+    let texts: Vec<str> = []
+    if call.me is .Some(me) { texts.push(x.value(g, me).text.clone()) }
+    if engine.joins_from is .Some(from) {
+        if from > 0 && !call.arguments.is_empty() { texts.push(x.each_first(g, [(call.arguments[0].clone(), .None)])[0].clone()) }
+        texts.push(x.joined_text(g, term.at, call.arguments[std.num.min(from, call.arguments.len())..], engine.place))
+    } else if engine.name == "sound" {
+        x.sound(g, call.arguments, mut texts)
+    } else if engine.name != "droptofloor" {
+        // QuakeC passes `droptofloor` a yaw and a distance, which the engine never looks at.
+        texts.append_move(x.engine_arguments(g, engine, call.arguments))
+    }
+    let at = match engine.place {
+        .Engine => "${g.engine()}."
+        .World => "w."
+        .Free => "qc."
+    }
+    Piece { text: "$at${engine.name}(${std.text.join(texts, ", ")})" }
+}
+
+priv fn Writer.engine_arguments(mut x: Writer, g: Game, engine: Builtin, arguments: [Term]) -> Vec<str> {
+    let pieces: Vec<Piece> = []
+    let ends: Vec<u64> = []
+    for i in 0..arguments.len() {
+        let value = arguments[i].clone()
+        let piece = if value.ty is .Float { x.as_kind(g, value, engine.takes.get_cloned(i) ?? .Number) } else { x.value(g, value) }
+        pieces.push(if is_lent_twice(engine, value, piece.text, arguments.len()) || (engine.place != .Free && g.calls_out(value)) { x.keep_value(g, value, piece) } else { piece })
+        ends.push(x.lines.len())
+    }
+    x.settle_all(g, arguments, mut pieces, ends)
+    let texts: Vec<str> = []
+    for i in 0..arguments.len() {
+        let text = pieces[i].text.clone()
+        texts.push(if engine.place == .World || is_of_engine(text) { unlent(arguments[i], text) } else { text })
+    }
+    texts
+}
+
+/// Whether an argument is looked at where one of the engine's functions may change it, which Blood refuses.
+priv fn is_lent_twice(engine: Builtin, value: Term, text: str, count: u64) -> bool {
+    if !(value.ty is .Vector | .Entity) || !is_of_world(text) || text.ends_with(")") { return false }
+    match engine.place {
+        // What's in `w.ents` is copied out of there.
+        .World => !text.starts_with("w.ents[") || (value.ty is .Entity && count > 1)
+        .Engine => (engine.name == "makevectors" && text.contains("engine.v_")) || (engine.name == "traceline" && text.contains("engine.trace_"))
+        .Free => false
+    }
+}
+
+/// `sound`, with what's as usual left out.
+priv fn Writer.sound(mut x: Writer, g: Game, arguments: [Term], mut texts: Vec<str>) {
+    if arguments.len() < 5 { return }
+    let written = x.engine_arguments(g, Builtin { name: "sound", place: .Engine, takes: [.Number, .Channel, .Number, .Number, .Attenuation] }, arguments)
+    texts.push(written[0].clone())
+    texts.push(written[2].clone())
+    let rest = written[1..2].to_vec()
+    rest.push(written[3].clone())
+    rest.push(written[4].clone())
+    let usual = [".Voice", "1.0", ".Normal"]
+    let count = rest.len()
+    while count > 0 && rest[count - 1] == usual[count - 1] {
+        count -= 1
+    }
+    for text in rest[0..count] {
+        texts.push(text.clone())
+    }
+}
+
+/// Text in pieces, as one.
+priv fn Writer.joined_text(mut x: Writer, g: Game, at: u64, arguments: [Term], place: Place) -> str {
+    if arguments.is_empty() { return "\"\"" }
+    if arguments.len() == 1 {
+        let text = x.each_first(g, [(arguments[0].clone(), .None)])[0].clone()
+        return if place == .World || is_of_engine(text) { unlent(arguments[0], text) } else { text }
+    }
+    let pieces: Vec<Piece> = []
+    let ends: Vec<u64> = []
+    for argument in arguments {
+        let piece = x.value(g, argument)
+        let must = !(argument.kind is .Text(_)) && (g.calls_out(argument) || piece.text.contains("\""))
+        pieces.push(if must { x.keep_value(g, argument, piece) } else { piece })
+        ends.push(x.lines.len())
+    }
+    x.settle_all(g, arguments, mut pieces, ends)
+    let out = "\""
+    for i in 0..arguments.len() {
+        out.push(if arguments[i].kind is .Text(text) { x.escaped(g, at, text) } else { "$${${pieces[i].text}}" })
+    }
+    out.push("\"")
+    out
+}
+
+/// Whether a term looks at a variable that has some name.
+priv fn Writer.is_named(x: Writer, term: Term, name: str) -> bool {
+    term.any { inner => inner.kind is .Read(slot) && x.names.get_view(slot) is .Some(used) && used == name }
+}
+
+/// `find`, which takes what it's looking for as a closure.
+pub fn Writer.search(mut x: Writer, g: Game, term: Term, call: Call) -> Piece {
+    if call.arguments.len() != 3 { return Piece { text: "" } }
+    let .Name(field) = call.arguments[1].kind else {
+        x.note(g, term.at, .Unsupported { what: "`find` with a field that's in a variable" })
+        return Piece { text: "" }
+    }
+    let start = x.value(g, call.arguments[0])
+    let start = if g.calls_out(call.arguments[0]) { x.keep("start", start) } else { start }
+    let wanted = x.value(g, call.arguments[2])
+    if g.effect(call.arguments[2]).does_something() { wanted = x.keep("wanted", wanted) }
+    let name = g.names.slots.get_cloned(field) ?? ""
+    let entity = if x.is_named(call.arguments[2], "e") { x.make_name("e") } else { "e" }
+    Piece { text: "w.find(${start.text}) { $entity => w.ents[$entity.i].$name == ${wanted.text} }" }
+}

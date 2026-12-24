@@ -1,0 +1,146 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+/// A global that no function reads before setting it is only scratch paper. Quake has a few, such as
+/// `stemp`, and each function that uses one gets a variable of its own.
+namespace qc2b
+
+priv struct Scan {
+    /// The globals that hold what this function put there.
+    fresh: Set<u64>
+    /// The ones that have to stay global.
+    shared: Set<u64>
+    /// Whether the function has returned by now.
+    is_over: bool = false
+}
+
+/// Turns the globals that are only scratch paper into locals.
+pub fn Program.give_locals(mut p: Program, flow: Flow, effects: Effects) {
+    let scan = Scan { fresh: Set.new(), shared: Set.new() }
+    for f in p.functions {
+        scan.fresh = Set.new()
+        scan.is_over = false
+        scan.steps(p, flow, effects, f.steps)
+    }
+    for i in 0..p.functions.len() {
+        let own: Map<u64, u64> = Map.new()
+        let used: Set<u64> = Set.new()
+        visit(p.functions[i].steps) { term =>
+            if term.kind is .Read(slot) { let _ = used.insert(slot) }
+        }
+        for slot in used.items_view() {
+            if scan.shared.contains(slot) || !p.can_be_local(slot) { continue }
+            let local = p.add_slot(Slot { name: p.slots[slot].name.clone(), ty: p.slots[slot].ty.clone(), home: .Local, at: p.functions[i].at, is_written: true })
+            own.insert(slot, local)
+        }
+        if own.len() > 0 { p.functions[i].steps = moved(p.functions[i].steps) { slot => own.lookup(slot) ?? slot } }
+    }
+}
+
+priv fn Program.can_be_local(p: Program, slot: u64) -> bool {
+    p.slots[slot].home == .Global && p.slots[slot].is_written && !is_engine_slot(p, slot)
+        && p.slots[slot].value is .None && p.me != .Some(slot) && p.other != .Some(slot)
+}
+
+priv fn Scan.steps(mut s: Scan, p: Program, flow: Flow, effects: Effects, steps: [Step]) {
+    for step in steps {
+        if s.is_over { return }
+        match step.kind {
+            .Do(term) => s.term(p, flow, effects, term)
+            .Return(value) => {
+                if value is .Some(v) { s.term(p, flow, effects, v) }
+                s.is_over = true
+            }
+            .If(condition, then, otherwise) => {
+                s.term(p, flow, effects, condition)
+                let before = s.fresh.clone()
+                s.steps(p, flow, effects, then)
+                let after_then = std.mem.replace(mut s.fresh, before)
+                let then_is_over = std.mem.replace(mut s.is_over, false)
+                s.steps(p, flow, effects, otherwise)
+                if s.is_over { s.fresh = after_then } else if !then_is_over { s.keep(after_then) }
+                s.is_over = s.is_over && then_is_over
+            }
+            // A turn may start with what the last one left, so what a turn loses is lost from the start.
+            .While(condition, body) => {
+                s.drop_changed(p, flow, effects, step)
+                s.term(p, flow, effects, condition)
+                let after = s.fresh.clone()
+                s.steps(p, flow, effects, body)
+                s.fresh = after
+                s.is_over = false
+            }
+            .DoWhile(body, condition) => {
+                s.drop_changed(p, flow, effects, step)
+                s.steps(p, flow, effects, body)
+                s.is_over = false
+                s.term(p, flow, effects, condition)
+            }
+        }
+    }
+}
+
+/// Drops whatever a statement can change by calling other functions.
+priv fn Scan.drop_changed(mut s: Scan, p: Program, flow: Flow, effects: Effects, step: Step) {
+    step.visit { term =>
+        if term.kind is .Call(_) { s.lose(effects.of(p, flow, term)) }
+    }
+}
+
+priv fn Scan.keep(mut s: Scan, others: Set<u64>) {
+    for slot in s.fresh.items() {
+        if !others.contains(slot) { let _ = s.fresh.remove(slot) }
+    }
+}
+
+priv fn Scan.lose(mut s: Scan, e: Effect) {
+    for slot in s.fresh.items() {
+        if e.writes_all || e.writes.contains(slot) { let _ = s.fresh.remove(slot) }
+    }
+}
+
+priv fn Scan.term(mut s: Scan, p: Program, flow: Flow, effects: Effects, term: Term) {
+    match term.kind {
+        .Number(_) | .Vector(_) | .Axes(_) | .Text(_) | .Frame(_) | .World | .Made(_) | .Name(_) | .Function(_) => {}
+        .Read(slot) => if !s.fresh.contains(slot) { let _ = s.shared.insert(slot) }
+        .Member(object, _) => s.term(p, flow, effects, object)
+        .Part(whole, _) => s.term(p, flow, effects, whole)
+        .Not(operand) => s.term(p, flow, effects, operand)
+        .Binary(_, a, b) => {
+            s.term(p, flow, effects, a)
+            s.term(p, flow, effects, b)
+        }
+        .Assign(target, value) => {
+            if !(target.kind is .Read(_)) { s.term(p, flow, effects, target) }
+            s.term(p, flow, effects, value)
+            if target.kind is .Read(slot) { let _ = s.fresh.insert(slot) }
+        }
+        .Call(call) => {
+            s.term(p, flow, effects, call.callee)
+            for argument in call.arguments {
+                s.term(p, flow, effects, argument)
+            }
+            s.lose(effects.of(p, flow, Term { at: term.at, ty: .Void, kind: .Call(Call { callee: call.callee.clone(), arguments: [] }) }))
+        }
+    }
+}
+
+/// Some statements with their variables exchanged for others.
+pub fn moved(steps: [Step], change: (u64) -> u64) -> Vec<Step> {
+    [Step { key: step.key, line: step.line, kind: moved_kind(step.kind, change) } for step in steps]
+}
+
+priv fn moved_kind(kind: StepKind, change: (u64) -> u64) -> StepKind {
+    match kind {
+        .Do(term) => .Do(term.with_slots(change))
+        .Return(value) => .Return(if value is .Some(v) { .Some(v.with_slots(change)) } else { .None })
+        .If(condition, then, otherwise) => .If(condition.with_slots(change), moved(then, change), moved(otherwise, change))
+        .While(condition, body) => .While(condition.with_slots(change), moved(body, change))
+        .DoWhile(body, condition) => .DoWhile(moved(body, change), condition.with_slots(change))
+    }
+}
+
+/// A term with its variables exchanged for others.
+pub fn Term.with_slots(term: Term, change: (u64) -> u64) -> Term {
+    if term.kind is .Read(slot) { return term.with_kind(.Read(change(slot))) }
+    term.with_parts { part => part.with_slots(change) }
+}

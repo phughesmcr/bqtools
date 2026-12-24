@@ -1,0 +1,297 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+/// `self.enemy.health` reads badly as `w.ents[w.ents[me.i].enemy.i].health`. An entity that's in a field
+/// gets a variable, named after the field, for as long as nothing can change it.
+namespace qc2b
+
+/// An entity that a field or a global has.
+@derive(Copy, Eq, Hash)
+priv struct EntityPlace {
+    /// The variable whose field it is, or the global.
+    base: u64
+    field: Option<u64> = .None
+}
+
+/// The variables that hold what a place has.
+priv struct Held { variables: Map<EntityPlace, u64> = Map.new() }
+
+priv struct Sharer {
+    function: u64
+    /// What each statement does, by its key, along with those inside it.
+    effects: Map<u64, Effect> = Map.new()
+    /// The statements with the places that a later one of the block looks into, before they can change.
+    wanted: Set<(u64, EntityPlace)> = Set.new()
+    /// The variables made for this function.
+    made: Map<EntityPlace, u64> = Map.new()
+}
+
+/// What some statements do.
+priv struct Digest {
+    effect: Effect = Effect {}
+    /// The places that they look into.
+    looks: Set<EntityPlace> = Set.new()
+}
+
+pub fn Program.share_entities(mut p: Program, flow: Flow, effects: Effects) {
+    for i in 0..p.functions.len() {
+        let s = Sharer { function: i }
+        let _ = s.look_ahead(p, flow, effects, p.functions[i].steps)
+        let steps = s.steps(mut p, flow, effects, p.functions[i].steps, Held {})
+        p.functions[i].steps = steps
+    }
+}
+
+/// Goes over a block from its end, to see what each statement does and what's wanted after it.
+priv fn Sharer.look_ahead(mut s: Sharer, p: Program, flow: Flow, effects: Effects, steps: [Step]) -> Digest {
+    let whole = Digest {}
+    let wanted: Set<EntityPlace> = Set.new()
+    for i in 0..steps.len() {
+        let step = steps[steps.len() - 1 - i].clone()
+        let own = s.digest(p, flow, effects, step)
+        for place in wanted.items() {
+            if own.effect.changes_place(place) { let _ = wanted.remove(place) }
+        }
+        show_own(step) { term =>
+            if term.place(p) is .Some(place) && wanted.contains(place) { let _ = s.wanted.insert((step.key, place)) }
+        }
+        for place in own.looks.items_view() {
+            let _ = wanted.insert(place)
+        }
+        whole.add(own)
+        s.effects.insert(step.key, own.effect)
+    }
+    whole
+}
+
+priv fn Sharer.digest(mut s: Sharer, p: Program, flow: Flow, effects: Effects, step: Step) -> Digest {
+    let (own, inside): (Option<Term>, Digest) = match step.kind {
+        .Do(term) => (.Some(term.clone()), Digest {})
+        .Return(value) => (value.clone(), Digest {})
+        .If(condition, then, otherwise) => {
+            let both = s.look_ahead(p, flow, effects, then)
+            both.add(s.look_ahead(p, flow, effects, otherwise))
+            (.Some(condition.clone()), both)
+        }
+        .While(condition, body) | .DoWhile(body, condition) => (.Some(condition.clone()), s.look_ahead(p, flow, effects, body))
+    }
+    if own is .Some(term) {
+        inside.effect.add(effects.of(p, flow, term))
+        term.visit { inner =>
+            for place in p.looked_into(inner) {
+                let _ = inside.looks.insert(place)
+            }
+        }
+    }
+    inside
+}
+
+priv fn Digest.add(mut d: Digest, other: Digest) {
+    d.effect.add(other.effect)
+    for place in other.looks.items_view() {
+        let _ = d.looks.insert(place)
+    }
+}
+
+priv fn Sharer.steps(mut s: Sharer, mut p: Program, flow: Flow, effects: Effects, steps: [Step], before: Held) -> Vec<Step> {
+    let out: Vec<Step> = []
+    let held = before.clone()
+    for i in 0..steps.len() {
+        let step = steps[i].clone()
+        // A loop starts over with whatever it has done.
+        if step.kind is .While(_, _) | .DoWhile(_, _) && s.effects.get_view(step.key) is .Some(effect) { held.drop_changed(effect) }
+        loop {
+            step = step.with_held(held)
+            let .Some(place) = s.next_place(p, flow, effects, step, held) else { break }
+            let variable = s.variable(mut p, place)
+            held.drop_variable(variable)
+            out.push(p.new_step(step.line, .Do(assign_entity(variable, place))))
+            held.variables.insert(place, variable)
+        }
+        let kind: StepKind = match step.kind {
+            .If(condition, then, otherwise) => {
+                let then = s.steps(mut p, flow, effects, then, held)
+                .If(condition.clone(), then, s.steps(mut p, flow, effects, otherwise, held))
+            }
+            .While(condition, body) => .While(condition.clone(), s.steps(mut p, flow, effects, body, held))
+            .DoWhile(body, condition) => .DoWhile(s.steps(mut p, flow, effects, body, held), condition.clone())
+            .Do(_) | .Return(_) => step.kind.clone()
+        }
+        out.push(Step { key: step.key, line: step.line, kind })
+        if s.effects.get_view(step.key) is .Some(effect) { held.drop_changed(effect) }
+        // `local entity e; e = self.enemy;` is a variable for it already.
+        if step.kind is .Do(term) && term.kind is .Assign(target, value) && target.kind is .Read(own) && !p.is_shared(own) {
+            if value.place(p) is .Some(place) && place.base != own { held.variables.insert(place, own) }
+        }
+    }
+    out
+}
+
+/// Forgets what an effect can change.
+priv fn Held.drop_changed(mut held: Held, effect: Effect) {
+    held.variables.retain { place, variable => !effect.writes.contains(variable) && !effect.changes_place(place) }
+}
+
+/// Forgets what depends on a variable that's about to change.
+priv fn Held.drop_variable(mut held: Held, slot: u64) {
+    let effect = Effect {}
+    let _ = effect.writes.insert(slot)
+    held.drop_changed(effect)
+}
+
+/// Whether a term is a global that the program can change.
+priv fn Term.is_changing_global(term: Term, p: Program) -> bool {
+    term.ty is .Entity && term.kind is .Read(slot) && p.slots[slot].home == .Global && !p.is_constant(slot)
+}
+
+/// The place that a term is, if that's an entity in a global or in a field of a variable's.
+priv fn Term.place(term: Term, p: Program) -> Option<EntityPlace> {
+    if term.is_changing_global(p) && term.kind is .Read(slot) { return .Some(EntityPlace { base: slot }) }
+    let .Member(object, field) = term.kind else { return .None }
+    let .Read(base) = object.kind else { return .None }
+    if !(term.ty is .Entity) || p.is_shared(base) { .None } else { .Some(EntityPlace { base, field: .Some(field) }) }
+}
+
+/// Whether a place may have another entity after this.
+priv fn Effect.changes_place(e: Effect, place: EntityPlace) -> bool {
+    e.writes_all || e.writes.contains(place.base) || (place.field is .Some(field) && e.writes.contains(field))
+}
+
+priv fn assign_entity(variable: u64, place: EntityPlace) -> Term {
+    let entity = Term { at: 0, ty: .Entity, kind: .Read(place.base) }
+    let value = if place.field is .Some(field) { Term { at: 0, ty: .Entity, kind: .Member(entity, field) } } else { entity }
+    Term { at: 0, ty: .Entity, kind: .Assign(Term { at: 0, ty: .Entity, kind: .Read(variable) }, value) }
+}
+
+priv fn Sharer.variable(mut s: Sharer, mut p: Program, place: EntityPlace) -> u64 {
+    if s.made.get_cloned(place) is .Some(known) { return known }
+    let at = p.functions[s.function].at
+    let slot = p.add_slot(Slot { name: p.slots[place.field ?? place.base].name.clone(), ty: .Entity, home: .Local, at, is_written: true })
+    s.made.insert(place, slot)
+    slot
+}
+
+/// The next entity in a field that a statement should have a variable for.
+priv fn Sharer.next_place(s: Sharer, p: Program, flow: Flow, effects: Effects, step: Step, held: Held) -> Option<EntityPlace> {
+    let found: Option<EntityPlace> = .None
+    show_own(step) { term =>
+        if found is .None && term.place(p) is .Some(place) && !held.variables.contains(place) && is_before_changes(p, flow, effects, step, place) {
+            if s.wanted.contains((step.key, place)) || looks_into(p, step, place) { found = .Some(place) }
+        }
+    }
+    found
+}
+
+/// Shows `see` the terms that a statement works out before any statement inside it.
+priv fn show_own(step: Step, see: (Term) -> ()) {
+    match step.kind {
+        .Do(term) => term.visit(see)
+        .Return(value) => if value is .Some(v) { v.visit(see) }
+        .If(condition, _, otherwise) => {
+            condition.visit(see)
+            // `else if` stays one, so what it needs has to come before the first `if`.
+            if otherwise.len() == 1 && otherwise[0].kind is .If(_, _, _) { show_own(otherwise[0], see) }
+        }
+        .While(_, _) | .DoWhile(_, _) => {}
+    }
+}
+
+/// Whether a statement only changes a field after it has looked at it.
+priv fn is_before_changes(p: Program, flow: Flow, effects: Effects, step: Step, place: EntityPlace) -> bool {
+    let is_safe = true
+    let checked: Vec<Term> = []
+    match step.kind {
+        .Do(term) => {
+            let value = if term.kind is .Assign(target, given) {
+                checked.push(target.clone())
+                given.clone()
+            } else {
+                term.clone()
+            }
+            // The outermost call runs once everything it's given is there.
+            if value.kind is .Call(call) { add_arguments(mut checked, call) } else { checked.push(value) }
+        }
+        .Return(value) => if value is .Some(v) {
+            if v.kind is .Call(call) { add_arguments(mut checked, call) } else { checked.push(v.clone()) }
+        }
+        .If(_, _, _) => show_conditions_in_turn(step, mut checked)
+        .While(_, _) | .DoWhile(_, _) => {}
+    }
+    for term in checked {
+        if effects.of(p, flow, term).changes_place(place) { is_safe = false }
+    }
+    is_safe
+}
+
+priv fn add_arguments(mut terms: Vec<Term>, call: Call) {
+    terms.append_cloned(call.arguments)
+}
+
+/// The conditions of an `if` and of each `else if`.
+priv fn show_conditions_in_turn(step: Step, mut terms: Vec<Term>) {
+    if step.kind is .If(condition, _, otherwise) {
+        terms.push(condition.clone())
+        if otherwise.len() == 1 { show_conditions_in_turn(otherwise[0], mut terms) }
+    }
+}
+
+/// Whether a call takes the world, and not only the engine.
+priv fn Program.takes_world_whole(p: Program, call: Call) -> bool {
+    let .Function(f) = call.callee.kind else { return true }
+    let .Some(number) = p.functions[f].builtin else { return true }
+    builtin(number) is .Some(engine) && engine.place == .World && call.arguments.len() > 1
+}
+
+/// The places that a term by itself looks into: it uses a field of the entity there, or passes on the one
+/// in a global.
+priv fn Program.looked_into(p: Program, term: Term) -> Vec<EntityPlace> {
+    if term.kind is .Member(object, _) && object.place(p) is .Some(place) && place.field is .Some(_) { return [place] }
+    let .Call(call) = term.kind else { return [] }
+    // The world can't be lent whole along with a part of it.
+    if !p.takes_world_whole(call) { return [] }
+    let places: Vec<EntityPlace> = []
+    for argument in call.arguments {
+        if argument.place(p) is .Some(place) && place.field is .None { places.push(place) }
+    }
+    places
+}
+
+/// Whether anything in a statement looks into a place.
+priv fn looks_into(p: Program, step: Step, place: EntityPlace) -> bool {
+    step.any { term => p.looked_into(term).contains(place) }
+}
+
+/// A statement with the variables in place of what they hold, but for the statements inside it.
+priv fn Step.with_held(step: Step, held: Held) -> Step {
+    let kind: StepKind = match step.kind {
+        .Do(term) => .Do(term.with_held(held))
+        .Return(value) => .Return(if value is .Some(v) { .Some(v.with_held(held)) } else { .None })
+        .If(condition, then, otherwise) => {
+            let is_chain = otherwise.len() == 1 && otherwise[0].kind is .If(_, _, _)
+            .If(condition.with_held(held), then.clone(), if is_chain { [otherwise[0].with_held(held)] } else { otherwise.clone() })
+        }
+        .While(condition, body) => .While(condition.with_held(held), body.clone())
+        .DoWhile(body, condition) => .DoWhile(body.clone(), condition.clone())
+    }
+    Step { key: step.key, line: step.line, kind }
+}
+
+/// What's assigned to stays, but the entity that it's a field of can be a variable.
+priv fn Term.target_with_held(target: Term, held: Held) -> Term {
+    match target.kind {
+        .Member(_, _) => target.with_parts { object => object.with_held(held) }
+        .Part(_, _) => target.with_parts { whole => whole.target_with_held(held) }
+        _ => target.clone()
+    }
+}
+
+priv fn Term.with_held(term: Term, held: Held) -> Term {
+    match term.kind {
+        .Read(slot) => if held.variables.get_cloned(EntityPlace { base: slot }) is .Some(variable) { return term.with_kind(.Read(variable)) }
+        .Member(object, slot) => if object.kind is .Read(base) && held.variables.get_cloned(EntityPlace { base, field: .Some(slot) }) is .Some(variable) {
+            return term.with_kind(.Read(variable))
+        }
+        .Assign(target, value) => return term.with_kind(.Assign(target.target_with_held(held), value.with_held(held)))
+        _ => {}
+    }
+    term.with_parts { part => part.with_held(held) }
+}

@@ -1,0 +1,422 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+/// Works out what QuakeC doesn't say: which `float`s are flags or truth values, and which functions a
+/// variable can hold. Slots whose values meet, by assignment, comparison or a call, are one class.
+namespace qc2b
+
+/// What the whole program does with the slots of a class.
+@derive(Copy)
+priv struct Evidence {
+    /// It takes part in arithmetic, or holds a fraction or something negative.
+    is_number: bool = false
+    /// It's used as more than true or false.
+    is_counted: bool = false
+    /// `&` or `|` is used on it.
+    has_bits: bool = false
+    /// What it's given is true or false.
+    is_truth: bool = false
+    /// The engine's enum that it holds.
+    of: Option<Kind> = .None
+    /// It's given text with nothing in it.
+    is_blank: bool = false
+}
+
+/// The slots of a program, in classes.
+pub struct Flow {
+    priv parent: Vec<u64>
+    priv evidence: Vec<Evidence>
+    /// The functions that each class can hold.
+    priv members: Vec<Set<u64>>
+    priv signatures: Vec<Vec<u64>>
+    /// The classes that the program tests for holding a function at all.
+    priv asked: Set<u64> = Set.new()
+    /// The function being read.
+    priv function: u64 = 0
+}
+
+/// Where a value comes from.
+@derive(Copy, Eq)
+priv enum Origin {
+    Slot(u64)
+    Function(u64)
+    Literal(f32)
+    /// Text with nothing in it.
+    Blank
+    /// A `float` that's settled.
+    Of(Kind)
+    Other
+}
+
+pub fn Flow.new(p: Program) -> Flow {
+    let count = p.slots.len()
+    let flow = Flow {
+        parent: [i for i in 0..count],
+        evidence: [Evidence {} for _ in 0..count],
+        members: [Set.new() for _ in 0..count],
+        signatures: [slot.signature.clone() for slot in p.slots],
+    }
+    for i in 0..count {
+        // The engine writes to its own, so what the game does with one isn't the whole story.
+        if is_engine_slot(p, i) { flow.evidence[i].is_counted = true }
+        if p.slots[i].value is .Some(value) {
+            let source = flow.value(p, value)
+            flow.give(p, i, source)
+        }
+    }
+    for i in 0..p.functions.len() {
+        flow.function = i
+        if p.functions[i].state is .Some(state) {
+            let _ = flow.value(p, state.frame)
+            if p.names.lookup("think") is .Some(.Slot(think)) { flow.give(p, think, .Function(state.next)) }
+        }
+        flow.steps(p, p.functions[i].steps)
+    }
+    // Nothing joins any more, so each can point straight at its class.
+    flow.parent = [flow.class(i) for i in 0..count]
+    flow
+}
+
+/// The slot that stands for a slot's class.
+pub fn Flow.class(flow: Flow, slot: u64) -> u64 {
+    let at = slot
+    while flow.parent[at] != at {
+        at = flow.parent[at]
+    }
+    at
+}
+
+/// What's passed to whatever a slot holds, then what comes back.
+pub fn Flow.signature(flow: Flow, slot: u64) -> Vec<u64> { flow.signatures[flow.class(slot)].clone() }
+
+/// The same for the slot that a call finds its function in.
+pub fn Flow.signature_of(flow: Flow, call: Call) -> Vec<u64> {
+    if call.callee.root() is .Some(slot) { flow.signature(slot) } else { [] }
+}
+
+/// The functions that a slot can hold.
+pub fn Flow.functions(flow: Flow, slot: u64) -> view Set<u64> { flow.members[flow.class(slot)] }
+
+/// Whether the program looks at whether a slot holds a function.
+pub fn Flow.is_asked(flow: Flow, slot: u64) -> bool { flow.asked.contains(flow.class(slot)) }
+
+/// Whether a slot may be given `""`, which isn't the same to QuakeC as nothing at all.
+pub fn Flow.is_blank(flow: Flow, slot: u64) -> bool { flow.evidence[flow.class(slot)].is_blank }
+
+/// What a `float` slot is for. It's a number unless every use of it says otherwise.
+pub fn Flow.kind(flow: Flow, p: Program, slot: u64) -> Kind {
+    if settled(p, slot) is .Some(kind) { return kind }
+    let e = flow.evidence[flow.class(slot)]
+    if e.of is .Some(kind) { return if e.is_number || e.has_bits { .Number } else { kind } }
+    if e.has_bits { return if e.is_number { .Number } else { .Flags } }
+    if e.is_truth && !e.is_counted && !e.is_number { .Truth } else { .Number }
+}
+
+pub fn is_engine_slot(p: Program, slot: u64) -> bool {
+    match p.slots[slot].home {
+        .Global => is_engine_global(p.slots[slot].name, p.slots[slot].ty)
+        .Field => is_engine_field(p.slots[slot].name, p.slots[slot].ty)
+        .Param | .Local | .Result | .Passed => false
+    }
+}
+
+/// What a slot of the engine's is for, whatever the program does with it.
+pub fn settled(p: Program, slot: u64) -> Option<Kind> {
+    if !(p.slots[slot].ty is .Float) || !is_engine_slot(p, slot) { return .None }
+    match p.slots[slot].home {
+        .Global => .Some(engine_global_kind(p.slots[slot].name))
+        .Field => engine_field_kind(p.slots[slot].name)
+        .Param | .Local | .Result | .Passed => .None
+    }
+}
+
+/// Whether a global is a constant: it has its value from the start.
+pub fn Program.is_constant(p: Program, slot: u64) -> bool {
+    p.slots[slot].home == .Global && !p.slots[slot].is_written && !is_engine_slot(p, slot)
+}
+
+/// The number that a constant stands for, for the few whose names say nothing about what they're for.
+pub fn Program.plain_constant(p: Program, slot: u64) -> Option<f32> {
+    if !p.is_constant(slot) || !(p.slots[slot].name == "TRUE" || p.slots[slot].name == "FALSE") { return .None }
+    if p.slots[slot].value is .Some(value) && value.kind is .Number(x) { .Some(x) } else { .None }
+}
+
+priv fn Flow.join(mut flow: Flow, a: u64, b: u64) {
+    let x = flow.class(a)
+    let y = flow.class(b)
+    // Shorter ways there for the next time.
+    flow.parent[a] = x
+    flow.parent[b] = x
+    if x == y { return }
+    flow.parent[y] = x
+    let from = std.mem.replace(mut flow.evidence[y], Evidence {})
+    if from.is_number { flow.evidence[x].is_number = true }
+    if from.is_counted { flow.evidence[x].is_counted = true }
+    if from.has_bits { flow.evidence[x].has_bits = true }
+    if from.is_truth { flow.evidence[x].is_truth = true }
+    if from.is_blank { flow.evidence[x].is_blank = true }
+    if from.of is .Some(kind) { flow.settle(x, kind) }
+    let members = std.mem.replace(mut flow.members[y], Set.new())
+    for f in members.items_view() {
+        let _ = flow.members[x].insert(f)
+    }
+    if flow.asked.contains(y) { let _ = flow.asked.insert(x) }
+    let others = flow.signatures[y].clone()
+    if flow.signatures[x].is_empty() {
+        flow.signatures[x] = others
+        return
+    }
+    let own = flow.signatures[x].clone()
+    for i in 0..std.num.min(own.len(), others.len()) {
+        flow.join(own[i], others[i])
+    }
+}
+
+/// Notes that a class holds one of the engine's enums.
+priv fn Flow.settle(mut flow: Flow, class: u64, kind: Kind) {
+    if flow.evidence[class].of is .Some(other) && other != kind { flow.evidence[class].is_number = true }
+    flow.evidence[class].of = .Some(kind)
+}
+
+/// Notes what a literal says about a slot that it meets.
+priv fn Flow.meet_literal(mut flow: Flow, class: u64, x: f32) {
+    if x != 0.0 && x != 1.0 { flow.evidence[class].is_counted = true }
+    if x < 0.0 || x.to_u32().to_f32() != x { flow.evidence[class].is_number = true }
+}
+
+/// Has a value reach a slot, as when it's assigned.
+priv fn Flow.give(mut flow: Flow, p: Program, slot: u64, source: Origin) {
+    let class = flow.class(slot)
+    match source {
+        .Slot(from) => {
+            if settled(p, from) is .Some(kind) {
+                flow.give(p, slot, .Of(kind))
+            } else if settled(p, slot) is .Some(kind) {
+                flow.ask_for(from, kind)
+            } else {
+                flow.join(slot, from)
+            }
+        }
+        .Function(f) => {
+            let _ = flow.members[class].insert(f)
+            let signature = p.functions[f].params.clone()
+            if p.functions[f].result is .Some(result) { signature.push(result) }
+            let own = flow.signatures[class].clone()
+            for i in 0..std.num.min(own.len(), signature.len()) {
+                flow.join(own[i], signature[i])
+            }
+        }
+        .Literal(x) => {
+            flow.meet_literal(class, x)
+            if x == 0.0 || x == 1.0 { flow.evidence[class].is_truth = true }
+        }
+        .Blank => flow.evidence[class].is_blank = true
+        .Of(kind) => match kind {
+            .Number => {
+                flow.evidence[class].is_number = true
+                flow.evidence[class].is_counted = true
+            }
+            .Flags => flow.evidence[class].has_bits = true
+            .Truth => flow.evidence[class].is_truth = true
+            .Solid | .Movetype | .Takedamage | .Channel | .Attenuation | .Recipient => flow.settle(class, kind)
+        }
+        .Other => {}
+    }
+}
+
+/// Notes what a slot's value is wanted as. Flags can still be given to something that takes a number.
+priv fn Flow.ask_for(mut flow: Flow, slot: u64, kind: Kind) {
+    let class = flow.class(slot)
+    match kind {
+        .Number => flow.evidence[class].is_counted = true
+        .Flags => flow.evidence[class].has_bits = true
+        .Truth => {}
+        .Solid | .Movetype | .Takedamage | .Channel | .Attenuation | .Recipient => flow.settle(class, kind)
+    }
+}
+
+priv fn Flow.steps(mut flow: Flow, p: Program, steps: [Step]) {
+    for step in steps {
+        match step.kind {
+            .Do(term) => {
+                let _ = flow.value(p, term)
+            }
+            .Return(value) => {
+                let source: Origin = if value is .Some(v) { flow.value(p, v) } else { .Literal(0.0) }
+                if p.functions[flow.function].result is .Some(result) { flow.give(p, result, source) }
+            }
+            .If(condition, then, otherwise) => {
+                // `if (f) f();` does as much for a function that does nothing as for none.
+                if otherwise.is_empty() && is_only_call(then, condition) {
+                    let _ = flow.value(p, condition)
+                } else {
+                    flow.test(p, condition)
+                }
+                flow.steps(p, then)
+                flow.steps(p, otherwise)
+            }
+            .While(condition, body) => {
+                flow.test(p, condition)
+                flow.steps(p, body)
+            }
+            .DoWhile(body, condition) => {
+                flow.steps(p, body)
+                flow.test(p, condition)
+            }
+        }
+    }
+}
+
+/// Whether some statements only call what a place holds.
+priv fn is_only_call(steps: [Step], place: Term) -> bool {
+    steps.len() == 1 && steps[0].kind is .Do(term) && term.kind is .Call(call) && call.callee.is_same(place)
+}
+
+/// A value that's only asked whether it's true.
+priv fn Flow.test(mut flow: Flow, p: Program, term: Term) {
+    let source = flow.value(p, term)
+    if source is .Slot(slot) && p.slots[slot].ty is .Function(_, _) { let _ = flow.asked.insert(flow.class(slot)) }
+}
+
+priv fn Flow.value(mut flow: Flow, p: Program, term: Term) -> Origin {
+    match term.kind {
+        .Number(x) => .Literal(x)
+        .Frame(_) => .Of(.Number)
+        .Text(text) if text.is_empty() => .Blank
+        .Vector(_) | .Axes(_) | .Text(_) | .World | .Made(_) | .Name(_) => .Other
+        .Read(slot) => {
+            if p.plain_constant(slot) is .Some(x) { return .Literal(x) }
+            // What one level hands on to the next is whatever it was when it was put there.
+            if p.slots[slot].home == .Global && has(PARMS, p.slots[slot].name) { return .Other }
+            if !p.is_constant(slot) { return .Slot(slot) }
+            if enum_constant(p.slots[slot].name) is .Some(kind) { return .Of(kind) }
+            if engine_constant(p.slots[slot].name) is .Some(kind) { return .Of(kind) }
+            .Slot(slot)
+        }
+        .Function(index) => .Function(index)
+        .Member(object, slot) => {
+            let _ = flow.value(p, object)
+            .Slot(slot)
+        }
+        .Part(whole, _) => {
+            let _ = flow.value(p, whole)
+            .Of(.Number)
+        }
+        .Not(operand) => {
+            flow.test(p, operand)
+            .Of(.Truth)
+        }
+        .Binary(op, a, b) => flow.binary(p, op, a, b)
+        .Assign(target, value) => {
+            let to = flow.value(p, target)
+            let source = flow.value(p, value)
+            if to is .Slot(slot) { flow.give(p, slot, source) }
+            if source is .Slot(_) && to is .Slot(slot) { .Slot(slot) } else { source }
+        }
+        .Call(call) => flow.call(p, call)
+    }
+}
+
+priv fn Flow.binary(mut flow: Flow, p: Program, op: quakec.Op, a: Term, b: Term) -> Origin {
+    if op == .And || op == .Or {
+        flow.test(p, a)
+        flow.test(p, b)
+        return .Of(.Truth)
+    }
+    let x = flow.value(p, a)
+    let y = flow.value(p, b)
+    // Vectors and the like say nothing about a `float`, but their comparison is one.
+    if !(a.ty is .Float) || !(b.ty is .Float) { return if op is .Eq | .Ne { .Of(.Truth) } else { .Of(.Number) } }
+    match op {
+        .Eq | .Ne => {
+            flow.compare(p, x, y)
+            .Of(.Truth)
+        }
+        .Le | .Ge | .Lt | .Gt => {
+            flow.count(x)
+            flow.count(y)
+            flow.compare(p, x, y)
+            .Of(.Truth)
+        }
+        .Add | .Sub => {
+            flow.count(x)
+            flow.count(y)
+            flow.compare(p, x, y)
+            // What a number written out is taken away from is a count, which can go below 0.
+            if op == .Sub && y is .Literal(_) {
+                if !(a.kind is .Binary(_, _, _)) { flow.calculate(x) }
+                return .Of(.Number)
+            }
+            // Flags are added to flags, and never taken away from a plain number.
+            if x is .Slot(_) || x is .Of(.Flags) { x } else if y is .Slot(_) && op == .Add { y } else { .Of(.Number) }
+        }
+        .Mul | .Div => {
+            flow.calculate(x)
+            flow.calculate(y)
+            .Of(.Number)
+        }
+        .BitAnd | .BitOr => {
+            for source in [x, y] {
+                if source is .Slot(slot) { flow.evidence[flow.class(slot)].has_bits = true }
+                flow.count(source)
+            }
+            // What's put together has whatever either side has, but `&` only leaves some of it.
+            if op == .BitOr { flow.compare(p, x, y) }
+            if x is .Slot(_) { x } else if y is .Slot(_) { y } else { .Of(.Flags) }
+        }
+        .And | .Or => .Other
+    }
+}
+
+/// Notes that a value is used as more than true or false.
+priv fn Flow.count(mut flow: Flow, source: Origin) {
+    if source is .Slot(slot) { flow.evidence[flow.class(slot)].is_counted = true }
+}
+
+priv fn Flow.calculate(mut flow: Flow, source: Origin) {
+    if source is .Slot(slot) { flow.evidence[flow.class(slot)].is_number = true }
+}
+
+/// Has two values meet, as on the two sides of `==`.
+priv fn Flow.compare(mut flow: Flow, p: Program, x: Origin, y: Origin) {
+    if x is .Slot(slot) {
+        flow.meet(p, slot, y)
+    } else if y is .Slot(slot) {
+        flow.meet(p, slot, x)
+    }
+}
+
+priv fn Flow.meet(mut flow: Flow, p: Program, slot: u64, source: Origin) {
+    if source is .Literal(x) { flow.meet_literal(flow.class(slot), x) } else { flow.give(p, slot, source) }
+}
+
+priv fn Flow.call(mut flow: Flow, p: Program, call: Call) -> Origin {
+    let callee = flow.value(p, call.callee)
+    let sources = [flow.value(p, argument) for argument in call.arguments]
+    match callee {
+        .Function(f) => {
+            if p.functions[f].builtin is .Some(number) { return flow.call_engine(number, sources) }
+            for i in 0..std.num.min(sources.len(), p.functions[f].params.len()) {
+                flow.give(p, p.functions[f].params[i], sources[i])
+            }
+            if p.functions[f].result is .Some(result) { .Slot(result) } else { .Other }
+        }
+        .Slot(slot) => {
+            let signature = flow.signatures[flow.class(slot)].clone()
+            if signature.is_empty() { return .Other }
+            let last = signature.len() - 1
+            for i in 0..std.num.min(sources.len(), last) {
+                flow.give(p, signature[i], sources[i])
+            }
+            .Slot(signature[last])
+        }
+        .Literal(_) | .Blank | .Of(_) | .Other => .Other
+    }
+}
+
+priv fn Flow.call_engine(mut flow: Flow, number: u32, sources: [Origin]) -> Origin {
+    let .Some(engine) = builtin(number) else { return .Other }
+    for i in 0..sources.len() {
+        if sources[i] is .Slot(slot) { flow.ask_for(slot, engine.takes.get_cloned(i) ?? .Number) }
+    }
+    .Of(engine.gives)
+}

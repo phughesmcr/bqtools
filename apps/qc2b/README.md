@@ -1,0 +1,193 @@
+# qc2b
+
+Turns a game written in QuakeC into one written in [Blood](https://github.com/anomalyco/blood). The aim is Blood that a person would be glad to have written, and that does what the QuakeC did.
+
+```bash
+blood build qc2b.main
+```
+
+| Command | What it does |
+|---|---|
+| `qc2b progs.src -o DIR` | Translates what it lists, to a package named after the folder |
+| `qc2b a.qc b.qc -o DIR` | Translates these files, in order |
+
+The folder gets a `.blood` file for each `.qc` file, a `package.blood`, and one that joins the game to [qc](../../pkg/qc/game.blood), so that it runs without a VM. That's `world.blood`, or `engine.blood` if the game has a `world.qc`, as Quake does. A file whose name means something else to Blood, such as `package.qc` or `my_tests.qc`, gets another. Files of those names that are already there are overwritten.
+
+To check the game, make the folder a member of a workspace that has `qc` and what that uses: `bqcvm`, `progs` and `quakec`. This repository is one, and takes in whatever is in `examples/`, so `-o examples/mygame` is enough.
+
+What a person should look at is printed with its place in the QuakeC. If there's something that `qc2b` can't translate, it says where and writes nothing.
+
+## An example
+
+```c
+// Starts every pump in a chain of them.
+void() pump_use =
+{
+	local entity oself;
+
+	if (self.state)
+		return;
+	self.state = TRUE;
+	oself = self;
+	self = self.enemy;
+	while (self)
+	{
+		self.think = pump_think;
+		self.nextthink = time + 0.1 + random ();
+		self = self.enemy;
+	}
+	self = oself;
+	sound (self, CHAN_VOICE, "pump/start.wav", 1, ATTN_NORM);
+};
+
+/*QUAKED func_pump (0 .5 .8) ? START_LOW
+Moves when it's used, along with the pumps after it.
+*/
+void() func_pump =
+{
+	if (!self.dmg)
+		self.dmg = 2;
+	if (self.spawnflags & START_LOW)
+		self.origin_z = self.origin_z - 16;
+	self.use = pump_use;
+	self.blocked = pump_blocked;
+};
+```
+
+```blood
+/// Starts every pump in a chain of them.
+priv fn pump_use(mut w: World, me: qc.Entity, _other: qc.Entity) {
+    if w.ents[me.i].state { return }
+    w.ents[me.i].state = true
+    let current = w.ents[me.i].enemy
+    while current != qc.WORLD {
+        w.ents[current.i].think = .Some(pump_think)
+        w.ents[current.i].nextthink = w.engine.time + 0.1 + w.engine.random()
+        current = w.ents[current.i].enemy
+    }
+    w.engine.sound(me, "pump/start.wav")
+}
+
+/// QUAKED func_pump (0 .5 .8) ? START_LOW
+/// Moves when it's used, along with the pumps after it.
+pub fn func_pump(mut w: World, me: qc.Entity) {
+    if w.ents[me.i].dmg == 0.0 { w.ents[me.i].dmg = 2.0 }
+    if w.ents[me.i].spawnflags & START_LOW != 0 { w.ents[me.i].origin.z -= 16.0 }
+    w.ents[me.i].use_it = .Some(pump_use)
+    w.ents[me.i].blocked = .Some(pump_blocked)
+}
+```
+
+`self` is a parameter, so there's nothing to save and put back. `state` is only ever true or false, so it's a `bool`, and `spawnflags` are flags, so they're a `u32`. The sound's channel, volume and range are what `qc` uses if they're left out.
+
+## How QuakeC maps to Blood
+
+| QuakeC | Blood |
+|---|---|
+| `self`, `other` | `me` and `other`, parameters of the functions that need them, themselves or for what they call |
+| `oself = self; self = e; f(); self = oself;` | `f(mut w, e)` |
+| `self = self.enemy;` in a loop | A local, `current` |
+| `e.health`, `self.enemy.health` | `w.ents[e.i].health`, with the enemy in a `let` first |
+| `time`, `v_forward`; the game's own globals | `w.engine.time`, `w.engine.v_forward`; `w.activator` |
+| A global that's only ever a scratch variable | A local in each function that uses it |
+| A global that nothing assigns to | A `const` |
+| `float` | `f32`; `bool` or `u32` if every use in the whole program agrees; `qc.Solid` and the like for the engine's own |
+| `FL_*`, `EF_*`, `CONTENT_*` | `qc.FL_ONGROUND` |
+| `SOLID_*`, `MOVETYPE_*`, `DAMAGE_*`, `CHAN_*`, `ATTN_*`, `MSG_*` | `.Trigger`, a variant of the enum in `qc` |
+| `void() run1 = [$run1, run2] { .. };` | `w.animate(me, RUN, run2)`, with a constant for the first frame of each animation |
+| `void() wait = [$stand1, wait] { .. };` | `w.hold(me, STAND)`, if `wait` only ever runs as a `think`, so that it's still there. Otherwise as the next line has it |
+| `self.think = f` in `f` itself | `.Some(f_again)`, a function that calls `f`: Blood 0.0.21 can't have a function store itself |
+| `self.think = SUB_Remove; self.touch = SUB_Remove;` | `.Some(sub_remove)` and `.Some(sub_remove_touch)`, which passes it on |
+| `self.use = SUB_Null` | `.None`, or the function if something asks whether the field is set |
+| `if (self.th_run) self.th_run ();` | `if w.ents[me.i].th_run is .Some(th_run) { th_run(mut w, me) }` |
+| `if (self.touch == Demon_JumpTouch)` | A field, `touch_is_demon_jump_touch`, which is set along with `touch`: Blood can't compare functions |
+| `find (world, targetname, s)` | `w.find(qc.WORLD) { e => w.ents[e.i].targetname == s }` |
+| `a && random () < 0.5` | `let by_chance = w.engine.random() < 0.5`, then `a && by_chance`: QuakeC works out both sides |
+| `a = b && c;` | `a = b`, which is what it means to id's compiler |
+| `v * w`, `v * 2`, `v_x` | `v.dot(w)`, `v.scale(2.0)`, `v.x` |
+| `dprint ("a", s, "\n")` | `w.engine.dprint("a${s}\n")` |
+| `local float i;` | `let` where `i` gets its value, and another for each separate use |
+| `a = b = random ();` | `b = w.engine.random()`, then `a = b` |
+| `x & 3`, where `x` may go below zero | `x.to_i32() & 3`: QuakeC's bits are a signed number's |
+| `0 - x` | `-x` |
+| `T_Damage`, `PutClientInServer` | `t_damage`, `put_client_in_server` |
+| `match`, `loop`, `use`: names that mean something to Blood | `match_it`, `loop_it`, `use_it` |
+| `monster_dog`, `item_armorInv` | The same: a level finds its spawn functions by name |
+
+A function is `pub` if another file uses it, or if a level or the engine may. Comments keep their places, less the boxes around them, and the first one of a file stays at its top if it's a licence. Code that's been commented out is dropped.
+
+A program that has no entities, such as [hello](../../examples/hello/hello.blood), only takes `mut engine: qc.Engine`.
+
+## What it tells you
+
+- **`self` or `other` left changed.** Where a function doesn't put `self` back and its caller goes on to use it, the translation goes on with the one from before. If only the engine calls it nobody can tell, and nothing is said.
+- **`other` that nobody set**, as in `PlayerPostThink`, or in a function in a field such as `th_die` whose callers have no `other` of their own. The translation has the world.
+- **What id's compiler loses.** It keeps one result at a time, so `random () + random ()` is twice the second, and `f (a, g (b))` passes `b` for `a`. The translation does what was meant.
+- **Parameters that recursion changes.** Id's compiler saves a function's parameters only if it has a `local`. In id1 v1.06 that's `ai_run`, whose `dist` changes when a Scrag's attack starts another run. The translation keeps them.
+- **A local that may be read before it's set.** QuakeC has there what was left by whatever ran before. The translation starts it at nothing.
+- **What's half worked out when a function ends up calling itself.** Id's compiler never saves that, `local` or not: in `self.health = f ()`, if `f` leads back to the same line, both results go to the entity that the last one was for. The translation gives each its own.
+- **A global that its literals change with.** Id's compiler has one place for `float count = 3;` and each `3` below it, so `count = 10` makes those 10 as well. In the translation a 3 is a 3.
+- **An argument that's left out**, which gets nothing.
+- **Text that may be set to `""`**, where an `if` asks for it. That counts as set in QuakeC. The translation asks whether there's any text.
+- **Sound channels 5 to 7**, which `qc` has no names for. They become `.Auto`.
+- **A name that a level may ask for, and that had to change.** That's a function that starts with a capital and that nothing calls, or a field with capitals in it.
+
+## What it doesn't cover
+
+- **Going back to QuakeC**, for some of what comes out. [b2qc](../b2qc/README.md) and `bqcc` don't take a global that starts at something other than zero and changes, bits of a number that may go below zero, or a field whose function returns something. Quake has none of those.
+- **A flag that's taken away when it isn't there.** `self.flags = self.flags - FL_ONGROUND` without the flag gives QuakeC a nonsense number, and stops Blood, where a `u32` can't go below zero.
+- **The clock in a `touch` that does nothing.** An engine sets `time` back to the frame's before it calls any `touch`, `SUB_Null` too, and has nothing to call for `.None`. What's running then goes on with a `time` that's a hair later.
+- **Zero below zero.** `0 * -1` is `-0`, which an `if` in QuakeC takes for true and Blood takes for false. `0 - x` is plain 0 in QuakeC if `x` is 0, and `-x` is `-0`, which `vtos` shows.
+- **Comparisons with what isn't a number.** `!(a > b)` becomes `a <= b`, and those differ if a sum such as `0 / 0` went into either.
+- **Functions held in variables, compared.** A field and a function's name can be compared. Two fields can't, nor can a field that's set from another one that could hold the function. That's refused.
+- **Functions held in variables, given a vector or a text that may change**, as in `self.push (self.origin)`. Blood 0.0.21 has it that such a function may keep what it's given. Refused.
+- **The engine's enums, compared with `<` or `>`**, as in `self.solid > SOLID_TRIGGER`. Refused.
+- **Characters outside ASCII** in a text. Refused.
+- **Fields held in variables**, as in `void(.string field) seek`. Only `find` takes a field, by its name. Refused.
+- **`break ()`**, the engine's function 6, and those that later engines added. Refused.
+- **The extensions of later compilers**, which [quakec](../../pkg/quakec/README.md) doesn't read. So the QuakeC of the 2021 re-release isn't covered.
+- **A comment after a file's last definition** is dropped.
+- **Enums for the game's own constants**, such as `STATE_TOP`. They stay numbers, since QuakeC doesn't say which belong together.
+
+## The files
+
+| File | |
+|---|---|
+| [tree.blood](tree.blood) | The program as one tree: slots for variables and fields, and functions that refer to them |
+| [resolve.blood](resolve.blood) | Builds that from [quakec](../../pkg/quakec/README.md)'s syntax trees |
+| [engine.blood](engine.blood) | The functions, globals, fields and constants that `qc` has |
+| [analysis/flow.blood](analysis/flow.blood) | What each `float` is for, and which functions each field can hold |
+| [analysis/effect.blood](analysis/effect.blood) | What each piece of the program reads and changes |
+| [rewrite/selves.blood](rewrite/selves.blood) | Makes parameters of `self` and `other` |
+| [rewrite/nested.blood](rewrite/nested.blood) | Gives assignments inside a statement one of their own before it |
+| [rewrite/temps.blood](rewrite/temps.blood), [rewrite/split.blood](rewrite/split.blood) | Make locals of scratch globals, and a local for each use |
+| [track.blood](track.blood) | What each variable stands for along the way, through both branches of an `if` |
+| [analysis/scope.blood](analysis/scope.blood) | Finds where each variable is declared, and which can share a name |
+| [analysis/share.blood](analysis/share.blood) | Finds entities that need a variable, as in `self.enemy.health` |
+| [analysis/recursion.blood](analysis/recursion.blood) | Finds what a function loses by calling itself |
+| [analysis/literal.blood](analysis/literal.blood) | Finds globals that share a place with a literal |
+| [rewrite/mark.blood](rewrite/mark.blood) | Gives comparisons of functions a field |
+| [rewrite/tidy.blood](rewrite/tidy.blood) | Drops what's left over |
+| [write/name.blood](write/name.blood) | Picks names |
+| [write/value.blood](write/value.blood), [write/call.blood](write/call.blood), [write/body.blood](write/body.blood) | Write expressions, calls and statements |
+| [write/layout.blood](write/layout.blood), [write/remark.blood](write/remark.blood) | Lines and comments |
+| [write/emit.blood](write/emit.blood), [write/world.blood](write/world.blood) | Write the files |
+| [translate.blood](translate.blood), [note.blood](note.blood), [main.blood](main.blood) | All the steps, what's said about them, and the command |
+
+## How it's checked
+
+```bash
+blood test qc2b
+```
+
+The tests compare small programs with the whole of what they become.
+
+Id's QuakeC isn't in this repository, but all of versions 1.01 and 1.06 has been translated. That takes about a tenth of a second. `blood check` accepts both games, and `blood lint` has nothing to say about them. The tests of [the slice](../../examples/slice/README.md), which was translated by hand, pass on both, once they use the translation's names and show its monsters the player, as `qc` doesn't. Every monster, item, door and trigger was also spawned, used, touched and shot beside a player.
+
+Both were compiled back to a program, too, and [`bqserver compare`](../bqserver/README.md#do-two-programs-play-the-same) played each beside the original, on all 38 levels, for five minutes without a player and five with one. They were the same after every frame.
+
+That takes an original without what id's compiler loses, as the translation keeps it. These were changed in a copy first:
+
+- Seven lines that add two or three `random ()`s keep each in a variable.
+- `ai_charge ()` in `ogre.qc`, which leaves out its argument, passes 0.
+- In version 1.06, `ai_run` has a `local`, so that recursion leaves its `dist` alone.

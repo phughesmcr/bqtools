@@ -1,0 +1,264 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+/// What things are called in Blood. A game is one namespace, so its functions and constants need names
+/// that differ, and `$frame` lines use the same names in every file.
+namespace qc2b
+
+pub struct Names {
+    /// The functions and constants, by their index.
+    pub functions: Vec<str>
+    pub slots: Map<u64, str>
+    /// The functions that stand in for another that takes too much or too little, by that one and what
+    /// they take themselves.
+    pub adapters: Map<(u64, Shape), Adapter>
+    /// The functions that a function uses in place of itself.
+    pub repeats: Map<u64, str>
+    /// The constant that each run of frames has, by the file and the run's name.
+    pub runs: Map<(u64, str), str>
+    priv taken: Taken
+}
+
+/// A function that stands in for another in a slot.
+pub struct Adapter {
+    pub name: str
+    pub slot: u64
+}
+
+/// Words that Blood keeps for itself.
+priv const KEYWORDS: [str; 32] = [
+    "test", "self", "region", "recur", "provide", "try", "move", "mut", "for", "is", "enum", "struct", "const", "namespace",
+    "pub", "priv", "requires", "ensures", "match", "loop", "while", "break", "continue", "return", "if", "else", "let", "true",
+    "false", "fn", "defer", "errdefer",
+]
+
+/// Names that mean something in every function of a game.
+priv const OURS: [str; 6] = ["w", "engine", "me", "other", "qc", "std"]
+
+/// Functions that a game's can't stand in for: calling `main` is an error, and the others are Blood's.
+priv const BLOODS: [str; 3] = ["main", "assert", "fail"]
+
+/// A name as Blood writes one for a function or a variable: `ClientObituary` is `client_obituary`.
+pub fn snake_case(name: str) -> str {
+    let word = std.bytes.Bytes.new()
+    let bytes = std.bytes.of_str(name)
+    for i in 0..bytes.len() {
+        let c = bytes[i]
+        if std.text.is_ascii_upper(c) && i > 0 && bytes[i - 1] != '_' {
+            let next: u8 = if i + 1 < bytes.len() { bytes[i + 1] } else { '_' }
+            let is_last = !std.text.is_ascii_upper(next) && !std.text.is_ascii_digit(next) && next != '_'
+            if !std.text.is_ascii_upper(bytes[i - 1]) || is_last { word.push_byte('_') }
+        }
+        word.push_byte(std.text.ascii_lower(c))
+    }
+    let out = std.text.from_utf8_lossy(word)
+    // The world's `use` is a word that says more, as `b2qc` has it too. `_` alone is no name in Blood.
+    if out == "use" || out == "_" || has(KEYWORDS, out) { "${out}_it" } else { out }
+}
+
+/// A name as Blood writes one for a constant. One without small letters is a constant's name already.
+pub fn upper_case(name: str) -> str {
+    let upper = std.text.ascii_upper_str(name)
+    if upper == name { upper } else { std.text.ascii_upper_str(snake_case(name)) }
+}
+
+/// The name of a file or a folder as a word that Blood takes for one.
+pub fn word_for(path: str) -> str {
+    let word = std.bytes.Bytes.new()
+    for c in std.bytes.of_str(file_stem(path)) {
+        word.push_byte(if std.text.is_ascii_alnum(c) { c } else { '_' })
+    }
+    std.text.from_utf8_lossy(word)
+}
+
+pub fn set_of(names: [str]) -> Set<str> {
+    let set: Set<str> = Set.new()
+    for name in names {
+        let _ = set.insert(name.clone())
+    }
+    set
+}
+
+/// The names that something has already.
+pub struct Taken {
+    priv names: Set<str> = Set.new()
+    /// The number to try next for each name that has had some.
+    priv next: Map<str, u64> = Map.new()
+}
+
+pub fn Taken.of(names: [str]) -> Taken { Taken { names: set_of(names) } }
+
+/// Takes a name, if nothing has it yet.
+pub fn Taken.add(mut t: Taken, name: str) -> bool { t.names.insert(name.clone()) }
+
+/// Takes a name like this one that nothing has yet, with a number after it if need be.
+pub fn Taken.reserve(mut t: Taken, name: str) -> str {
+    if t.add(name) { return name.clone() }
+    let number = t.next.lookup(name) ?? 2
+    while !t.names.insert("$name$number") {
+        number += 1
+    }
+    t.next.insert(name.clone(), number + 1)
+    "$name$number"
+}
+
+/// Gives back a name that was reserved as one like `name`.
+pub fn Taken.release(mut t: Taken, name: str, own: str) {
+    let _ = t.names.remove(own)
+    let _ = t.next.remove(name)
+}
+
+pub fn Names.new(p: Program, flow: Flow, selves: Selves) -> Names {
+    let names = Names { functions: [], slots: Map.new(), adapters: Map.new(), repeats: Map.new(), runs: Map.new(), taken: Taken.of(OURS) }
+    for word in BLOODS {
+        let _ = names.taken.add(word)
+    }
+    // A level knows a spawn function by its name, so `item_armorInv` can't become another.
+    let is_known = [p.is_root(selves, i) && !std.text.is_ascii_upper(p.functions[i].name.byte(0)) && !has(KEYWORDS, p.functions[i].name) for i in 0..p.functions.len()]
+    for i in 0..p.functions.len() {
+        if is_known[i] { let _ = names.taken.add(p.functions[i].name) }
+    }
+    for i in 0..p.functions.len() {
+        let given = p.functions[i].name.clone()
+        let is_kept = is_known[i] || p.functions[i].builtin is .Some(_)
+        names.functions.push(if is_kept { given } else { names.taken.reserve(snake_case(given)) })
+    }
+    names.name_slots(p)
+    names.name_adapters(p, flow, selves)
+    names.name_runs(p)
+    names
+}
+
+/// Names the constants, and the fields of `Edict` and `World`. The engine's come first, along with those
+/// that are right as they are, since a level may ask for them.
+priv fn Names.name_slots(mut names: Names, p: Program) {
+    let fields = Taken.of(["is_free"])
+    let globals = Taken.of(["engine", "ents"])
+    for is_kept in [true, false] {
+        for i in 0..p.slots.len() {
+            let is_right = is_engine_slot(p, i) || snake_case(p.slots[i].name) == p.slots[i].name
+            if !p.is_shared(i) || is_right != is_kept { continue }
+            let name = if p.is_constant(i) {
+                names.taken.reserve(upper_case(p.slots[i].name))
+            } else if p.slots[i].home == .Field {
+                fields.reserve(snake_case(p.slots[i].name))
+            } else {
+                globals.reserve(snake_case(p.slots[i].name))
+            }
+            names.slots.insert(i, name)
+        }
+    }
+}
+
+priv fn Names.name_adapters(mut names: Names, p: Program, flow: Flow, selves: Selves) {
+    for i in 0..p.functions.len() {
+        for slot in selves.holders[i] {
+            let shape = selves.shape_of(p, flow, slot)
+            let own = Shape { takes_other: selves.takes_other[i], params: p.functions[i].params.len() }
+            if shape == own || names.adapters.contains((i, shape)) { continue }
+            let base = names.functions[i].clone()
+            let name = names.taken.reserve("${base}_${flow.purpose(p, slot)}")
+            names.adapters.insert((i, shape), Adapter { name, slot })
+        }
+        if p.uses_itself(i) {
+            let base = names.functions[i].clone()
+            let name = names.taken.reserve("${base}_again")
+            names.repeats.insert(i, name)
+        }
+    }
+}
+
+/// Whether a function puts itself somewhere to be called later.
+priv fn Program.uses_itself(p: Program, index: u64) -> bool {
+    let found = p.functions[index].state is .Some(state) && state.next == index
+    visit(p.functions[index].steps) { term =>
+        match term.kind {
+            .Assign(_, value) => if value.kind == .Function(index) { found = true }
+            .Call(call) => for argument in call.arguments {
+                if argument.kind == .Function(index) { found = true }
+            }
+            _ => {}
+        }
+    }
+    found
+}
+
+/// A word for what a slot's functions are for, from the field that they go into.
+priv fn Flow.purpose(flow: Flow, p: Program, slot: u64) -> str {
+    for name in ["touch", "use", "blocked", "think"] {
+        if p.names.lookup(name) is .Some(.Slot(field)) && flow.class(field) == flow.class(slot) { return name.clone() }
+    }
+    for i in 0..p.slots.len() {
+        if p.slots[i].home != .Field || !(p.slots[i].ty is .Function(_, _)) || flow.class(i) != flow.class(slot) { continue }
+        let name = snake_case(p.slots[i].name)
+        return if name.starts_with("th_") { name[3..].clone() } else { name }
+    }
+    "callback"
+}
+
+/// A frame as a run of frames and how far along it is: `walk3` is 2 along `walk`.
+pub struct Frame {
+    pub run: str
+    pub first: u64
+    pub along: u64
+}
+
+/// Finds a frame of a file. Frames whose names count up one at a time are a run.
+pub fn Program.find_frame(p: Program, file: u64, name: str) -> Frame {
+    let frames = p.frames[file].view_of()
+    for i in 0..frames.len() {
+        if frames[i] != name { continue }
+        let first = i
+        while first > 0 && follows(frames[first - 1], frames[first]) {
+            first -= 1
+        }
+        let is_alone = first == i && !(i + 1 < frames.len() && follows(name, frames[i + 1]))
+        let run = if is_alone { name.clone() } else { stem(name).0 }
+        return Frame { run, first, along: i - first }
+    }
+    Frame { run: name.clone(), first: 0, along: 0 }
+}
+
+/// A name without the number it ends in, and that number.
+priv fn stem(name: str) -> (str, u64) {
+    let end = std.text.rskip_bytes(name, name.len()) { c => std.text.is_ascii_digit(c) }
+    (name[0..end].clone(), std.num.parse_u64(name[end..]) ?? 0)
+}
+
+priv fn follows(before: str, after: str) -> bool {
+    let (a, i) = stem(before)
+    let (b, j) = stem(after)
+    a == b && !a.is_empty() && a != before && b != after && j == i + 1
+}
+
+/// Names the runs of frames that the program uses, after their files if two files have the same.
+priv fn Names.name_runs(mut names: Names, p: Program) {
+    let used: Vec<(u64, str)> = []
+    let homes: Map<str, u64> = Map.new()
+    let clash = false
+    for f in p.functions {
+        let see: Vec<str> = []
+        if f.state is .Some(state) && state.frame.kind is .Frame(name) { see.push(name.clone()) }
+        visit(f.steps) { term =>
+            if term.kind is .Frame(name) { see.push(name.clone()) }
+        }
+        for name in see {
+            let run = p.find_frame(f.at.file, name).run
+            if used.contains((f.at.file, run.clone())) { continue }
+            used.push((f.at.file, run.clone()))
+            if homes.contains(run.clone()) { clash = true }
+            homes.insert(run.clone(), f.at.file)
+        }
+    }
+    for (file, run) in used {
+        let name = if clash { "${file_stem(p.files[file])}_$run" } else { run.clone() }
+        names.runs.insert((file, run.clone()), names.taken.reserve(upper_case(name)))
+    }
+}
+
+/// A file's name without its folder or its ending.
+pub fn file_stem(path: str) -> str {
+    let start = std.text.rskip_bytes(path, path.len()) { c => c != '/' && c != '\\' }
+    let name = path[start..]
+    let end = std.text.rfind(name, ".") ?? name.len()
+    name[0..end].clone()
+}
