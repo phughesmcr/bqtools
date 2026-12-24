@@ -32,23 +32,23 @@ Five small QuakeC programs made up for this, on this VM (as `bqcvm`) and on the 
 
 | | bqcvm | gmqcc | bqcvm / gmqcc |
 |---|---|---|---|
-| Arithmetic | 3.6 ms | 5.4 ms | 0.67 |
-| Calls | 6.8 ms | 9.3 ms | 0.73 |
-| Vectors | 6.4 ms | 6.8 ms | 0.94 |
-| Entities | 4.2 ms | 4.7 ms | 0.90 |
-| Monsters | 5.5 ms | 7.8 ms | 0.70 |
-| Geometric mean | | | **0.78** |
+| Arithmetic | 3.6 ms | 5.4 ms | 0.66 |
+| Calls | 6.6 ms | 9.4 ms | 0.70 |
+| Vectors | 6.4 ms | 6.6 ms | 0.97 |
+| Entities | 4.3 ms | 4.6 ms | 0.94 |
+| Monsters | 5.5 ms | 7.7 ms | 0.71 |
+| Geometric mean | | | **0.79** |
 
-The same programs, in a later run, on a VM in Rust, the crate [qcvm](https://crates.io/crates/qcvm) 0.7.0. It has the same name as this package, but is no relation, and the table calls it `rust-qcvm`. It can interpret a program, as the others do, or compile it to machine code with its JIT:
+The same programs on a VM in Rust, the crate [qcvm](https://crates.io/crates/qcvm) 0.7.0. It has the same name as this package, but is no relation, and the table calls it `rust-qcvm`. It can interpret a program, as the others do, or compile it to machine code with its JIT:
 
 | | rust-qcvm | bqcvm / rust-qcvm | its JIT | bqcvm / its JIT |
 |---|---|---|---|---|
-| Arithmetic | 63.0 ms | 0.08 | 6.5 ms | 0.73 |
-| Calls | 84.7 ms | 0.08 | 19.5 ms | 0.35 |
-| Vectors | 122.7 ms | 0.05 | 9.4 ms | 0.69 |
-| Entities | 70.2 ms | 0.07 | 22.0 ms | 0.21 |
-| Monsters | 106.4 ms | 0.05 | 40.6 ms | 0.14 |
-| Geometric mean | | **0.07** | | **0.35** |
+| Arithmetic | 61.9 ms | 0.06 | 5.9 ms | 0.61 |
+| Calls | 84.5 ms | 0.08 | 19.2 ms | 0.34 |
+| Vectors | 122.5 ms | 0.05 | 9.5 ms | 0.67 |
+| Entities | 69.8 ms | 0.06 | 21.6 ms | 0.20 |
+| Monsters | 105.1 ms | 0.05 | 39.7 ms | 0.14 |
+| Geometric mean | | **0.06** | | **0.33** |
 
 The crate is made to be easy to build into an engine, and its README says that it isn't made to be fast. It checks the type of each value as it runs, and asks the engine for each field of an entity. The JIT's times include compiling the program, which takes 1 to 6 ms.
 

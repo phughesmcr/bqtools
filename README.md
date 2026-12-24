@@ -16,9 +16,9 @@ QuakeC is the small language in which Quake (1996) keeps its monsters, doors and
 
 ## Speed
 
-![Compiling Quake's 17,700 lines of QuakeC: bqcc 6.4 ms, fteqcc 19.0, gmqcc 22.0, id's compiler 54.0](assets/compile.svg)
+![Compiling Quake's 16,100 lines of QuakeC: bqcc 6.1 ms, fteqcc 18.8, gmqcc 22.2, id's compiler 56.6](assets/compile.svg)
 
-![Running five QuakeC programs: bqcvm takes 3.6 to 6.8 ms, and gmqcc's VM 4.7 to 9.3](assets/run.svg)
+![Running five QuakeC programs: bqcvm takes 3.6 to 6.6 ms, and gmqcc's VM 4.6 to 9.4](assets/run.svg)
 
 Processor time on an Apple M4 Pro. `bqcc` writes [the same bytes as id's compiler](apps/bqcc/README.md#how-close-it-is-to-qcc). The other two also optimize a little, and gmqcc's VM isn't meant to be fast.
 
