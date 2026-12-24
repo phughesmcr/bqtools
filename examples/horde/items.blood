@@ -1,0 +1,268 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Follows items.qc in Quake's QuakeC, version 1.06. Copyright id Software and others: see
+// COPYRIGHT.
+
+/// Things to pick up. They're all one function, `item_touch`, and come back after every wave.
+namespace horde
+
+@derive(Copy, Eq)
+pub enum Loot { Health, MegaHealth, Shells, Nails, Rockets, Cells, Armor, Gun, Quad, Protection }
+
+/// Sets out an item as the level starts. A box of health or ammo is a small level of its own, which has its
+/// origin in a corner.
+priv fn place(mut w: World, me: qc.Entity, loot: Loot, amount: f32, model: str, is_box: bool) {
+    w.engine.precache_model(model)
+    w.ents[me].role = ITEM
+    w.ents[me].loot = loot
+    w.ents[me].amount = amount
+    w.ents[me].look = model.clone()
+    w.ents[me].solid = .Trigger
+    w.ents[me].movetype = .Toss
+    w.ents[me].flags = qc.FL_ITEM
+    w.ents[me].touch = .Some(item_touch)
+    w.setmodel(me, model)
+    if is_box {
+        w.setsize(me, qc.vec3(0.0, 0.0, 0.0), qc.vec3(32.0, 32.0, 56.0))
+    } else {
+        w.setsize(me, qc.vec3(-16.0, -16.0, -24.0), qc.vec3(16.0, 16.0, 32.0))
+    }
+    // The floor under it may be a lift that hasn't spawned yet.
+    w.ents[me].think = .Some(settle)
+    w.ents[me].nextthink = w.engine.time + 0.2
+}
+
+priv fn settle(mut w: World, me: qc.Entity) {
+    w.ents[me].velocity = qc.vec3(0.0, 0.0, 0.0)
+    w.ents[me].origin.z += 6.0
+    let _ = w.droptofloor(me)
+}
+
+/// Gives players what they've touched, unless they've no use for it.
+priv fn item_touch(mut w: World, me: qc.Entity, other: qc.Entity) {
+    if !is_player(w, other) || w.ents[other].health <= 0.0 { return }
+    let amount = w.ents[me].amount
+    let took = match w.ents[me].loot {
+        .Health => heal(mut w, other, amount, 100.0)
+        .MegaHealth => heal(mut w, other, amount, 250.0)
+        .Shells => take_ammo(mut w, other, .Shells, amount)
+        .Nails => take_ammo(mut w, other, .Nails, amount)
+        .Rockets => take_ammo(mut w, other, .Rockets, amount)
+        .Cells => take_ammo(mut w, other, .Cells, amount)
+        .Armor => take_armor(mut w, other, amount)
+        .Gun => take_gun(mut w, other, w.ents[me].gun, amount)
+        .Quad => take_quad(mut w, other)
+        .Protection => take_protection(mut w, other)
+    }
+    if !took { return }
+    w.engine.stuffcmd(other, "bf\n")
+    if w.ents[me].look.is_empty() {
+        // A dead monster's pack doesn't come back.
+        w.remove(me)
+        return
+    }
+    w.ents[me].solid = .Not
+    w.ents[me].model = ""
+}
+
+/// Has everything that was taken come back.
+pub fn restock(mut w: World) {
+    let e = w.find(qc.WORLD) { e => w.ents[e].role == ITEM }
+    while e != qc.WORLD {
+        if w.ents[e].solid == .Not {
+            w.ents[e].model = w.ents[e].look.clone()
+            w.ents[e].solid = .Trigger
+            w.setorigin(e, w.ents[e].origin)
+        }
+        e = w.find(e) { e => w.ents[e].role == ITEM }
+    }
+}
+
+priv fn heal(mut w: World, me: qc.Entity, amount: f32, most: f32) -> bool {
+    if w.ents[me].health >= most { return false }
+    w.ents[me].health = std.num.min(qc.ceil(w.ents[me].health + amount), most)
+    w.engine.sound(me, if most > 100.0 { "items/r_item2.wav" } else { "items/health1.wav" }, channel: .Item)
+    w.engine.sprint(me, "You receive ${qc.ftos(amount)} health\n")
+    true
+}
+
+priv fn take_ammo(mut w: World, me: qc.Entity, ammo: Ammo, amount: f32) -> bool {
+    if ammo_left(w, me, ammo) >= most_ammo(ammo) { return false }
+    add_ammo(mut w, me, ammo, amount)
+    w.engine.sound(me, "weapons/lock4.wav", channel: .Item)
+    w.engine.sprint(me, "You got ${qc.ftos(amount)} ")
+    w.engine.sprint(me, match ammo {
+        .None => "nothing\n"
+        .Shells => "shells\n"
+        .Nails => "nails\n"
+        .Rockets => "rockets\n"
+        .Cells => "cells\n"
+    })
+    true
+}
+
+/// Armour takes the place of what's left of the last, if it's worth more.
+priv fn take_armor(mut w: World, me: qc.Entity, amount: f32) -> bool {
+    let part: f32 = if amount >= 200.0 { 0.8 } else if amount >= 150.0 { 0.6 } else { 0.3 }
+    if w.ents[me].armortype * w.ents[me].armorvalue >= part * amount { return false }
+    let shown = if amount >= 200.0 { IT_ARMOR3 } else if amount >= 150.0 { IT_ARMOR2 } else { IT_ARMOR1 }
+    w.ents[me].armortype = part
+    w.ents[me].armorvalue = amount
+    w.ents[me].items = without(w.ents[me].items, IT_ARMOR1 | IT_ARMOR2 | IT_ARMOR3) | shown
+    w.engine.sound(me, "items/armor1.wav", channel: .Item)
+    w.engine.sprint(me, "You got armor\n")
+    true
+}
+
+/// A gun and some ammo for it. A new one that's better than the one in hand is taken up.
+pub fn take_gun(mut w: World, me: qc.Entity, gun: Gun, ammo: f32) -> bool {
+    let is_new = !has_gun(w, me, gun)
+    if !is_new && ammo_left(w, me, ammo_of(gun)) >= most_ammo(ammo_of(gun)) { return false }
+    w.ents[me].items = w.ents[me].items | gun_bit(gun)
+    add_ammo(mut w, me, ammo_of(gun), ammo)
+    w.engine.sound(me, "weapons/pkup.wav", channel: .Item)
+    w.engine.sprint(me, "You got the ")
+    w.engine.sprint(me, gun_name(gun))
+    w.engine.sprint(me, "\n")
+    if is_new && key_of(gun) > key_of(w.ents[me].gun) { take_up(mut w, me, gun) }
+    true
+}
+
+priv fn take_quad(mut w: World, me: qc.Entity) -> bool {
+    w.ents[me].items = w.ents[me].items | IT_QUAD
+    w.ents[me].quad_until = w.engine.time + 30.0
+    w.engine.sound(me, "items/damage.wav")
+    w.engine.sprint(me, "You got the Quad Damage\n")
+    true
+}
+
+priv fn take_protection(mut w: World, me: qc.Entity) -> bool {
+    w.ents[me].items = w.ents[me].items | IT_INVULNERABILITY
+    w.ents[me].invulnerable_until = w.engine.time + 30.0
+    w.engine.sound(me, "items/protect.wav")
+    w.engine.sprint(me, "You got the Pentagram of Protection\n")
+    true
+}
+
+/// What some monsters leave: a little of some ammo, until somebody takes it.
+pub fn drop_pack(mut w: World, at: qc.Vec3) {
+    let pack = w.spawn()
+    let lot = w.engine.random()
+    if lot < 0.4 {
+        w.ents[pack].loot = .Shells
+        w.ents[pack].amount = 10.0
+    } else if lot < 0.7 {
+        w.ents[pack].loot = .Nails
+        w.ents[pack].amount = 20.0
+    } else if lot < 0.9 {
+        w.ents[pack].loot = .Rockets
+        w.ents[pack].amount = 3.0
+    } else {
+        w.ents[pack].loot = .Health
+        w.ents[pack].amount = 15.0
+    }
+    w.ents[pack].solid = .Trigger
+    w.ents[pack].movetype = .Toss
+    w.ents[pack].touch = .Some(item_touch)
+    w.ents[pack].velocity = qc.vec3(0.0, 0.0, 200.0)
+    w.setmodel(pack, "progs/backpack.mdl")
+    w.setsize(pack, qc.vec3(-16.0, -16.0, 0.0), qc.vec3(16.0, 16.0, 56.0))
+    w.setorigin(pack, at)
+    vanish_in(mut w, pack, 30.0)
+}
+
+// What levels call these things.
+
+pub fn item_health(mut w: World, me: qc.Entity) {
+    if w.ents[me].spawnflags & 1 != 0 {
+        place(mut w, me, .Health, 15.0, "maps/b_bh10.bsp", true)
+    } else if w.ents[me].spawnflags & 2 != 0 {
+        place(mut w, me, .MegaHealth, 100.0, "maps/b_bh100.bsp", true)
+    } else {
+        place(mut w, me, .Health, 25.0, "maps/b_bh25.bsp", true)
+    }
+}
+
+/// Whether the level wants the bigger box.
+priv fn is_large(w: World, me: qc.Entity) -> bool { w.ents[me].spawnflags & 1 != 0 }
+
+pub fn item_shells(mut w: World, me: qc.Entity) {
+    if is_large(w, me) {
+        place(mut w, me, .Shells, 40.0, "maps/b_shell1.bsp", true)
+    } else {
+        place(mut w, me, .Shells, 20.0, "maps/b_shell0.bsp", true)
+    }
+}
+
+pub fn item_spikes(mut w: World, me: qc.Entity) {
+    if is_large(w, me) {
+        place(mut w, me, .Nails, 50.0, "maps/b_nail1.bsp", true)
+    } else {
+        place(mut w, me, .Nails, 25.0, "maps/b_nail0.bsp", true)
+    }
+}
+
+pub fn item_rockets(mut w: World, me: qc.Entity) {
+    if is_large(w, me) {
+        place(mut w, me, .Rockets, 10.0, "maps/b_rock1.bsp", true)
+    } else {
+        place(mut w, me, .Rockets, 5.0, "maps/b_rock0.bsp", true)
+    }
+}
+
+pub fn item_cells(mut w: World, me: qc.Entity) {
+    if is_large(w, me) {
+        place(mut w, me, .Cells, 12.0, "maps/b_batt1.bsp", true)
+    } else {
+        place(mut w, me, .Cells, 6.0, "maps/b_batt0.bsp", true)
+    }
+}
+
+/// An older way to ask for ammo, which some levels still have.
+pub fn item_weapon(mut w: World, me: qc.Entity) {
+    let wanted = w.ents[me].spawnflags
+    w.ents[me].spawnflags = if wanted & 8 != 0 { 1 } else { 0 }
+    if wanted & 1 != 0 {
+        item_shells(mut w, me)
+    } else if wanted & 2 != 0 {
+        item_rockets(mut w, me)
+    } else {
+        item_spikes(mut w, me)
+    }
+}
+
+priv fn place_armor(mut w: World, me: qc.Entity, amount: f32, skin: f32) {
+    place(mut w, me, .Armor, amount, "progs/armor.mdl", false)
+    w.ents[me].skin = skin
+    w.setsize(me, qc.vec3(-16.0, -16.0, 0.0), qc.vec3(16.0, 16.0, 56.0))
+}
+
+pub fn item_armor1(mut w: World, me: qc.Entity) { place_armor(mut w, me, 100.0, 0.0) }
+
+pub fn item_armor2(mut w: World, me: qc.Entity) { place_armor(mut w, me, 150.0, 1.0) }
+
+/// Levels write this one as `item_armorInv`.
+pub fn item_armorInv(mut w: World, me: qc.Entity) { place_armor(mut w, me, 200.0, 2.0) }
+
+priv fn place_gun(mut w: World, me: qc.Entity, gun: Gun, ammo: f32, model: str) {
+    place(mut w, me, .Gun, ammo, model, false)
+    w.ents[me].gun = gun
+    w.setsize(me, qc.vec3(-16.0, -16.0, 0.0), qc.vec3(16.0, 16.0, 56.0))
+}
+
+pub fn weapon_supershotgun(mut w: World, me: qc.Entity) { place_gun(mut w, me, .SuperShotgun, 10.0, "progs/g_shot.mdl") }
+
+pub fn weapon_nailgun(mut w: World, me: qc.Entity) { place_gun(mut w, me, .Nailgun, 30.0, "progs/g_nail.mdl") }
+
+pub fn weapon_supernailgun(mut w: World, me: qc.Entity) { place_gun(mut w, me, .SuperNailgun, 30.0, "progs/g_nail2.mdl") }
+
+pub fn weapon_grenadelauncher(mut w: World, me: qc.Entity) { place_gun(mut w, me, .GrenadeLauncher, 5.0, "progs/g_rock.mdl") }
+
+pub fn weapon_rocketlauncher(mut w: World, me: qc.Entity) { place_gun(mut w, me, .RocketLauncher, 5.0, "progs/g_rock2.mdl") }
+
+pub fn weapon_lightning(mut w: World, me: qc.Entity) { place_gun(mut w, me, .LightningGun, 15.0, "progs/g_light.mdl") }
+
+pub fn item_artifact_super_damage(mut w: World, me: qc.Entity) { place(mut w, me, .Quad, 0.0, "progs/quaddama.mdl", false) }
+
+pub fn item_artifact_invulnerability(mut w: World, me: qc.Entity) {
+    place(mut w, me, .Protection, 0.0, "progs/invulner.mdl", false)
+}

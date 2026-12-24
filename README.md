@@ -341,6 +341,7 @@ blood build bqserver.main
 | [lamps](examples/lamps/lamps.blood) | The switch above |
 | [tour](examples/tour/tour.blood) | The parts of Blood that can run on Quake's VM |
 | [slice](examples/slice/README.md) | A door and a dog from Quake, translated by hand |
+| [horde](examples/horde/README.md) | A complete mod to play in Quake: ten waves of monsters |
 
 ## Notes on Blood 0.0.22
 

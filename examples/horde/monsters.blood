@@ -1,0 +1,272 @@
+/// How monsters fight. They're all one function, `monster_think`, and [kinds.blood](kinds.blood) has what's
+/// different about each.
+namespace horde
+
+/// How long a monster looks for a player before it comes back somewhere closer.
+priv const PATIENCE: f32 = 8.0
+
+/// Beyond this, seeing a player is no use.
+priv const FAR: f32 = 1000.0
+
+/// Turns `me`, which is new, into a monster that's after the nearest player.
+pub fn become_monster(mut w: World, me: qc.Entity, kind: Kind) {
+    w.ents[me].classname = "monster"
+    w.ents[me].role = MONSTER
+    w.ents[me].kind = kind
+    w.ents[me].solid = .Slidebox
+    w.ents[me].movetype = .Step
+    w.ents[me].takedamage = .Aim
+    w.ents[me].health = full_health(kind)
+    w.ents[me].flags = qc.FL_MONSTER
+    if kind == .Scrag { w.ents[me].flags = qc.FL_MONSTER | qc.FL_FLY }
+    w.ents[me].yaw_speed = 25.0
+    w.ents[me].view_ofs = qc.vec3(0.0, 0.0, 25.0)
+    w.setmodel(me, body_of(kind))
+    if is_big(kind) {
+        let top: f32 = if kind == .Dog { 40.0 } else { 64.0 }
+        w.setsize(me, qc.vec3(-32.0, -32.0, -24.0), qc.vec3(32.0, 32.0, top))
+    } else {
+        w.setsize(me, qc.vec3(-16.0, -16.0, -24.0), qc.vec3(16.0, 16.0, 40.0))
+    }
+    w.ents[me].think = .Some(monster_think)
+    start_act(mut w, me, .Run)
+    w.ents[me].nextthink = w.engine.time + 0.1 + 0.2 * w.engine.random()
+    w.ents[me].attack_finished = w.engine.time + 1.0
+    w.ents[me].lost_at = w.engine.time + PATIENCE
+}
+
+priv fn start_act(mut w: World, me: qc.Entity, act: Act) {
+    w.ents[me].act = act
+    w.ents[me].step = 0.0
+}
+
+/// Shows the next frame of what `me` is doing, and does that frame's part of it.
+priv fn monster_think(mut w: World, me: qc.Entity) {
+    let kind = w.ents[me].kind
+    let act = w.ents[me].act
+    let step = w.ents[me].step
+    w.hold(me, first_frame(kind, act) + step)
+    w.ents[me].step = step + 1.0
+    match act {
+        .Stand => look_around(mut w, me)
+        .Run => chase(mut w, me, kind)
+        .Melee => swing(mut w, me, kind, step)
+        .Missile => shoot(mut w, me, kind, step)
+        .Pain | .Death => {}
+    }
+    // It may have thought of something else to do.
+    if w.ents[me].act != act || w.ents[me].step < frame_count(kind, act) { return }
+    match act {
+        .Stand | .Run => start_act(mut w, me, act)
+        .Melee | .Missile | .Pain => start_act(mut w, me, .Run)
+        .Death => vanish_in(mut w, me, 6.0)
+    }
+}
+
+/// The living player nearest to `me`, or the world.
+pub fn nearest_player(w: World, me: qc.Entity) -> qc.Entity {
+    let nearest = qc.WORLD
+    let p = w.find(qc.WORLD) { e => w.ents[e].role == PLAYER }
+    while p != qc.WORLD {
+        if w.ents[p].health > 0.0 {
+            if nearest == qc.WORLD || distance(w, me, p) < distance(w, me, nearest) { nearest = p }
+        }
+        p = w.find(p) { e => w.ents[e].role == PLAYER }
+    }
+    nearest
+}
+
+priv fn look_around(mut w: World, me: qc.Entity) {
+    let found = nearest_player(w, me)
+    if found == qc.WORLD { return }
+    w.ents[me].enemy = found
+    w.ents[me].lost_at = w.engine.time + PATIENCE
+    w.engine.sound(me, sight_sound(w.ents[me].kind))
+    start_act(mut w, me, .Run)
+}
+
+/// Runs after the enemy, and attacks if it can.
+priv fn chase(mut w: World, me: qc.Entity, kind: Kind) {
+    let enemy = w.ents[me].enemy
+    if enemy == qc.WORLD || w.ents[enemy].health <= 0.0 {
+        // The dead leave their entity behind, for something else to use.
+        w.ents[me].enemy = qc.WORLD
+        w.ents[me].goalentity = qc.WORLD
+        start_act(mut w, me, .Stand)
+        return
+    }
+    if w.engine.pointcontents(w.ents[me].origin) <= qc.CONTENT_SLIME {
+        // Slime and lava are the end of it, or a wave could last for as long as something sat in there.
+        hurt(mut w, me, qc.WORLD, qc.WORLD, 40.0)
+        return
+    }
+    w.ents[me].goalentity = enemy
+    if distance(w, me, enemy) < FAR && can_see(mut w, me, enemy) {
+        w.ents[me].lost_at = w.engine.time + PATIENCE
+        if w.engine.time >= w.ents[me].attack_finished && attacks(mut w, me, kind, enemy) { return }
+    } else if w.engine.time > w.ents[me].lost_at {
+        w.ents[me].enemy = nearest_player(w, me)
+        w.ents[me].lost_at = w.engine.time + PATIENCE
+        bring_closer(mut w, me)
+        return
+    }
+    w.movetogoal(me, stride_of(kind))
+}
+
+/// Starts an attack on the enemy, if it's one that `me` would make from here.
+priv fn attacks(mut w: World, me: qc.Entity, kind: Kind, enemy: qc.Entity) -> bool {
+    let away = distance(w, me, enemy)
+    let act: Act = if away < reach_of(kind) { .Melee } else { .Missile }
+    if act == .Missile {
+        if away > range_of(kind) { return false }
+        // What jumps does so from the ground, and as soon as it can.
+        let is_jumper = kind == .Dog || kind == .Fiend
+        if is_jumper && w.ents[me].flags & qc.FL_ONGROUND == 0 { return false }
+        if !is_jumper && w.engine.random() > 0.15 { return false }
+    }
+    face(mut w, me)
+    w.engine.sound(me, attack_sound(kind, act), channel: .Weapon)
+    // Nightmare gives nobody a rest.
+    let rest = if w.skill >= 3.0 { 0.5 } else { 1.5 + w.engine.random() }
+    w.ents[me].attack_finished = w.engine.time + rest
+    start_act(mut w, me, act)
+    true
+}
+
+priv fn face(mut w: World, me: qc.Entity) {
+    let enemy = w.ents[me].enemy
+    w.ents[me].ideal_yaw = qc.vectoyaw(w.ents[enemy].origin.sub(w.ents[me].origin))
+    w.changeyaw(me)
+}
+
+/// One frame of hitting, which a player can still step back from.
+priv fn swing(mut w: World, me: qc.Entity, kind: Kind, step: f32) {
+    face(mut w, me)
+    w.movetogoal(me, 10.0)
+    match kind {
+        .Dog => if step == 3.0 { strike(mut w, me, 24.0) }
+        .Knight => if step >= 5.0 && step <= 7.0 { strike(mut w, me, 9.0) }
+        .Ogre => if step >= 4.0 && step <= 9.0 { strike(mut w, me, 12.0) }
+        .Fiend => if step == 4.0 || step == 10.0 { strike(mut w, me, 30.0) }
+        .Shambler => if step == 9.0 {
+            w.engine.sound(me, "shambler/smack.wav")
+            strike(mut w, me, 100.0)
+        }
+        .Grunt | .Scrag => {}
+    }
+}
+
+/// Hits the enemy for up to `most`, if it's still there.
+priv fn strike(mut w: World, me: qc.Entity, most: f32) {
+    let enemy = w.ents[me].enemy
+    if enemy == qc.WORLD || distance(w, me, enemy) > 100.0 || !can_see(mut w, me, enemy) { return }
+    let damage = most * (0.4 + 0.6 * w.engine.random())
+    bleed(mut w, w.ents[enemy].origin, damage)
+    hurt(mut w, enemy, me, me, damage)
+}
+
+/// One frame of shooting, or of a jump.
+priv fn shoot(mut w: World, me: qc.Entity, kind: Kind, step: f32) {
+    let enemy = w.ents[me].enemy
+    if enemy == qc.WORLD { return }
+    if kind != .Dog && kind != .Fiend { face(mut w, me) }
+    match kind {
+        .Dog => if step == 1.0 { leap(mut w, me, 300.0, 200.0) }
+        .Fiend => if step == 3.0 { leap(mut w, me, 600.0, 250.0) }
+        .Grunt => if step == 4.0 {
+            // It fires a little behind whoever's running, as Quake's grunts do.
+            let behind = w.ents[enemy].origin.sub(w.ents[enemy].velocity.scale(0.2))
+            w.ents[me].effects = w.ents[me].effects | qc.EF_MUZZLEFLASH
+            fire_pellets(mut w, me, qc.normalize(behind.sub(w.ents[me].origin)), 4.0, 0.1, 0.1)
+        }
+        .Scrag => if step == 3.0 || step == 7.0 { spit(mut w, me, enemy) }
+        .Ogre => if step == 2.0 { lob(mut w, me, enemy) }
+        .Shambler => {
+            if step == 5.0 { w.engine.sound(me, "shambler/sboom.wav", channel: .Weapon) }
+            if step >= 5.0 && step <= 7.0 {
+                let hand = w.ents[me].origin.add(qc.vec3(0.0, 0.0, 40.0))
+                let aim = qc.normalize(w.ents[enemy].origin.add(qc.vec3(0.0, 0.0, 16.0)).sub(hand))
+                fire_bolt(mut w, me, TE_LIGHTNING1, hand, aim, 10.0)
+            }
+        }
+        .Knight => {}
+    }
+}
+
+/// Jumps at the enemy.
+priv fn leap(mut w: World, me: qc.Entity, forward: f32, up: f32) {
+    w.engine.makevectors(w.ents[me].angles)
+    w.ents[me].touch = .Some(leap_touch)
+    w.ents[me].origin.z += 1.0
+    w.ents[me].velocity = w.engine.v_forward.scale(forward).add(qc.vec3(0.0, 0.0, up))
+    w.ents[me].flags = without(w.ents[me].flags, qc.FL_ONGROUND)
+}
+
+priv fn leap_touch(mut w: World, me: qc.Entity, other: qc.Entity) {
+    w.ents[me].touch = .None
+    if w.ents[me].health <= 0.0 || w.ents[other].takedamage == .No { return }
+    if qc.vlen(w.ents[me].velocity) < 300.0 { return }
+    let damage: f32 = if w.ents[me].kind == .Fiend { 40.0 } else { 10.0 }
+    hurt(mut w, other, me, me, damage + 10.0 * w.engine.random())
+}
+
+/// A drop of a scrag's acid, aimed at about where the enemy will be.
+priv fn spit(mut w: World, me: qc.Entity, enemy: qc.Entity) {
+    let mouth = w.ents[me].origin.add(qc.vec3(0.0, 0.0, 30.0))
+    let time = distance(w, me, enemy) / 600.0
+    let ahead = w.ents[enemy].origin.add(w.ents[enemy].velocity.scale(time * 0.5))
+    let way = qc.normalize(ahead.sub(mouth))
+    let drop = launch(mut w, me, "progs/w_spike.mdl", mouth, way.scale(600.0), acid_touch)
+    vanish_in(mut w, drop, 5.0)
+}
+
+priv fn acid_touch(mut w: World, me: qc.Entity, other: qc.Entity) {
+    if other == w.ents[me].owner || w.ents[other].solid == .Trigger { return }
+    if w.ents[other].takedamage != .No {
+        let scrag = w.ents[me].owner
+        bleed(mut w, w.ents[me].origin, 9.0)
+        hurt(mut w, other, me, scrag, 9.0)
+    } else {
+        show_effect(mut w, TE_WIZSPIKE, w.ents[me].origin)
+    }
+    w.remove(me)
+}
+
+priv fn lob(mut w: World, me: qc.Entity, enemy: qc.Entity) {
+    let way = qc.normalize(w.ents[enemy].origin.sub(w.ents[me].origin))
+    w.ents[me].effects = w.ents[me].effects | qc.EF_MUZZLEFLASH
+    throw_grenade(mut w, me, w.ents[me].origin, way.scale(600.0).add(qc.vec3(0.0, 0.0, 200.0)), 40.0)
+}
+
+pub fn monster_flinches(mut w: World, me: qc.Entity, attacker: qc.Entity, taken: f32) {
+    // It turns on whoever hurt it, unless that's one of its own kind.
+    let is_rival = is_monster(w, attacker) && w.ents[attacker].kind != w.ents[me].kind
+    if is_player(w, attacker) || is_rival { w.ents[me].enemy = attacker }
+    if w.ents[me].pain_finished > w.engine.time { return }
+    // The bigger it is, the more it takes to stop it.
+    if w.engine.random() * full_health(w.ents[me].kind) > taken * 4.0 { return }
+    w.engine.sound(me, pain_sound(w.ents[me].kind))
+    w.ents[me].pain_finished = w.engine.time + if w.skill >= 3.0 { 5.0 } else { 1.5 }
+    start_act(mut w, me, .Pain)
+    w.ents[me].nextthink = w.engine.time + 0.01
+}
+
+pub fn monster_dies(mut w: World, me: qc.Entity, attacker: qc.Entity) {
+    let kind = w.ents[me].kind
+    w.ents[me].role = ""
+    w.ents[me].takedamage = .No
+    w.ents[me].touch = .None
+    w.ents[me].flags = without(w.ents[me].flags, qc.FL_MONSTER | qc.FL_FLY)
+    if is_player(w, attacker) { w.ents[attacker].frags += 1.0 }
+    count_kill(mut w)
+    if w.engine.random() < 0.3 { drop_pack(mut w, w.ents[me].origin) }
+    if is_gibbed(w, me) {
+        gib(mut w, me, head_of(kind))
+        vanish_in(mut w, me, 8.0)
+        return
+    }
+    w.ents[me].solid = .Not
+    w.engine.sound(me, death_sound(kind))
+    start_act(mut w, me, .Death)
+    w.ents[me].nextthink = w.engine.time + 0.01
+}
