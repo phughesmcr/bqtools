@@ -139,7 +139,7 @@ A function takes the world, then QuakeC's `self`, then its `other`:
 ```blood
 fn stand1(mut w: World, me: qc.Entity) {
     w.animate(me, 0.0, stand2)
-    if w.engine.random() < 0.2 { w.engine.sound(me, "dog/idle.wav", .Voice, 1.0, .Idle) }
+    if w.engine.random() < 0.2 { w.engine.sound(me, "dog/idle.wav", attenuation: .Idle) }
 }
 ```
 
@@ -205,7 +205,6 @@ A game with a `worldspawn` is one for a Quake engine. Its program declares all o
 - **The VM's limits apply.** Calls go 1024 deep at most, the locals and temporaries of the calls in progress share 16,384 words, and a call from the host is stopped as a runaway after 16,777,216 statements.
 - Expressions nest 1000 deep at most, counting each term of a long chain.
 - **A `u32` can go below zero in QuakeC.** Natively, `to_u32()` makes 0 of a negative number, and taking 3 from 2 stops the program.
-- **Arguments can have labels**, `volume: 0.5`, but Blood 0.0.21 itself refuses those. Give them in order, for a game that runs natively too.
 - Joining strings uses `strcat`, an extension that modern engines have.
 
 ## How it works
