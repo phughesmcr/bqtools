@@ -16,6 +16,7 @@ assert w.ents[dog].enemy == qc.WORLD      // nobody to bite
 |---|---|
 | [engine.blood](engine.blood) | `Engine`: its globals, its constants, and the builtins that need nothing of the game's |
 | [game.blood](game.blood) | `Game`, the trait that a game's world has, and the builtins that work on its entities |
+| [rerelease.blood](rerelease.blood) | What the re-release of 2021 added for a game |
 | [physics.blood](physics.blood) | How things move in a frame |
 | [derive.blood](derive.blood) | `@derive(qc.Game)`, which writes all of that for a game's own world |
 | [number.blood](number.blood) | Builtins that only work something out |

@@ -7,6 +7,12 @@ namespace qc2b
 
 pub struct Resolver {
     pub program: Program
+    /// The dialect, with the flags that have been turned on or off so far.
+    pub dialect: quakec.Dialect
+    /// What the program's own types are, and what its globals start with.
+    pub scope: quakec.Scope
+    /// The file whose `$frame` line had each name last.
+    pub frames: Map<str, FileId> = Map.new()
     /// The file being read.
     pub file: FileId = FileId {}
     /// The function being read, and its parameters and locals.
@@ -20,25 +26,15 @@ pub struct Resolver {
 
 pub fn resolve(files: [quakec.File], dialect: quakec.Dialect) -> Program {
     let program = Program {
-        files: std.arena.Arena.from_vec([File { name: file.name.clone(), places: file.places.clone() } for file in files]),
+        files: std.arena.Arena.new(),
         slots: std.arena.Arena.new(),
         functions: std.arena.Arena.new(),
         names: Map.new(),
         dialect,
     }
-    let r = Resolver { program }
-    for i in r.program.files.ids() {
-        r.file = i
-        for definition in files[i.index()].definitions {
-            match definition {
-                .Declare(declaration) => r.declaration(declaration)
-                .Enum(e) => r.refuse(e.id, "an `enum`")
-                .Struct(structure) => r.refuse(structure.id, "a `struct`")
-                .Frames(names) => r.program.files.update_at(i) { file => file.frames.append_cloned(names) }
-                .Flags(id, _, _) => r.refuse(id, "`#pragma flag`")
-                .Include(id, _) => r.refuse(id, "`#include`")
-            }
-        }
+    let r = Resolver { program, dialect, scope: quakec.Scope.new(files) }
+    for file in files {
+        r.source_file(file)
     }
     r.add_engine_fields()
     r.program.me = r.engine_entity("self")
@@ -47,6 +43,36 @@ pub fn resolve(files: [quakec.File], dialect: quakec.Dialect) -> Program {
     r.program.hold_functions()
     r.program.find_writes()
     r.program
+}
+
+/// Reads a file, and where it includes another, that one. Each is a file of the program's.
+priv fn Resolver.source_file(mut r: Resolver, file: quakec.File) {
+    let own = r.program.files.alloc(File { name: file.name.clone(), places: file.places.clone() })
+    let outer = r.file
+    r.file = own
+    for definition in file.definitions {
+        match definition {
+            .Declare(declaration) => r.declaration(declaration)
+            .Enum(e) => {
+                if e.name is .Some(name) { r.scope.name_type(name, .Float) }
+                r.declaration(e.constants())
+            }
+            .Struct(structure) => r.refuse(structure.id, "a `struct`")
+            .Frames(names) => {
+                for name in names {
+                    r.frames.insert(name.clone(), own)
+                }
+                r.program.files.update_at(own) { file => file.frames.append_cloned(names) }
+            }
+            .Flags(_, names, is_on) => {
+                for name in names {
+                    r.dialect = r.dialect.with_flag(name, is_on) ?? r.dialect
+                }
+            }
+            .Include(_, other) => r.source_file(other)
+        }
+    }
+    r.file = outer
 }
 
 /// Declares the fields that the engine can't do without, if the program leaves them out.
@@ -67,9 +93,12 @@ priv fn Resolver.engine_entity(r: Resolver, name: str) -> Option<SlotId> {
 }
 
 /// Puts a variable in the place of each function that something assigns to. QuakeC has no other way to declare one that
-/// holds functions, and it starts with the function that it's declared with.
+/// holds functions, and it starts with the function that it's declared with, if there is one.
 priv fn Program.hold_functions(mut p: Program) {
     let assigned: Set<FunctionId> = Set.new()
+    for i in p.functions.ids() {
+        if p.functions[i].is_blank { let _ = assigned.insert(i) }
+    }
     for f in p.functions.values_view() {
         visit(f.steps) { term =>
             if term.kind is .Assign(target, _) && target.kind is .Function(i) { let _ = assigned.insert(i) }
@@ -83,8 +112,8 @@ priv fn Program.hold_functions(mut p: Program) {
             continue
         }
         let ty = p.function_type(i)
-        let value = Term { at: 0, ty: ty.clone(), kind: .Function(i) }
-        holders.slots.insert(i, p.add_slot(Slot { name: p.functions[i].name.clone(), ty, home: .Global, at: p.functions[i].at, value: .Some(value) }))
+        let value: Option<Term> = if p.functions[i].is_blank { .None } else { .Some(Term { at: 0, ty: ty.clone(), kind: .Function(i) }) }
+        holders.slots.insert(i, p.add_slot(Slot { name: p.functions[i].name.clone(), ty, home: .Global, at: p.functions[i].at, value }))
     }
     for i in p.functions.ids() {
         if p.functions[i].state is .Some(state) && holders.slots.contains(state.next) {
@@ -106,7 +135,8 @@ priv fn Holders.term(holders: Holders, term: Term) -> Term {
     term.with_parts { part => holders.term(part) }
 }
 
-/// Marks every slot that something assigns to.
+/// Marks every slot that something assigns to, and forgets how any was worked out if Blood can't say it. One for
+/// functions counts too, as Blood has no constant that holds one.
 priv fn Program.find_writes(mut p: Program) {
     let written: Set<SlotId> = Set.new()
     for f in p.functions.values_view() {
@@ -115,9 +145,16 @@ priv fn Program.find_writes(mut p: Program) {
         }
     }
     for i in p.slots.ids() {
-        p.slots[i].is_written = written.contains(i)
+        p.slots[i].is_written = written.contains(i) || (p.slots[i].home == .Global && p.slots[i].ty is .Function(_, _))
+    }
+    for i in p.slots.ids() {
+        let is_settled = p.is_constant(i) && p.slots[i].formula is .Some(formula) && !formula.any { term => term.kind is .Read(other) && !p.is_number(other) }
+        if !is_settled { p.slots[i].formula = .None }
     }
 }
+
+/// Whether a constant can be part of a sum in Blood. The engine's `SOLID_*` and the like are enums there.
+priv fn Program.is_number(p: Program, slot: SlotId) -> bool { p.is_constant(slot) && enum_constant(p.slots[slot].name) is .None }
 
 pub fn Resolver.spot(r: Resolver, id: u64) -> Spot { r.program.spot(r.file, id) }
 
@@ -140,37 +177,68 @@ pub fn Program.add_slot(mut p: Program, move slot: Slot) -> SlotId {
 
 priv fn Resolver.declaration(mut r: Resolver, d: quakec.Declaration) {
     for declarator in d.declarators {
-        if d.is_nosave { r.refuse(declarator.id, "`nosave`") }
-        if !(declarator.extent is .One) { r.refuse(declarator.id, "an array") }
-        match d.ty {
+        // `quakec.check` has made sure that it has one.
+        let ty = r.scope.type_of(d, declarator) ?? .Void
+        match ty {
             // A marker, such as `end_sys_globals`.
             .Void => {}
             .Function(result, params) => r.function(declarator, result, params)
-            _ => r.global(declarator, d.ty)
+            .Array(_, _) => r.refuse(declarator.id, "an array")
+            _ => r.global(declarator, ty)
         }
     }
 }
 
 priv fn Resolver.global(mut r: Resolver, declarator: quakec.Declarator, ty: quakec.Type) {
-    let slot = if r.program.names.get_cloned(declarator.name) is .Some(.Slot(known)) {
-        known
-    } else {
-        let home: Home = if ty is .Field(_) { .Field } else { .Global }
-        let of: quakec.Type = if ty is .Field(inner) { inner.held() } else { ty.clone() }
-        let slot = r.program.add_slot(Slot { name: declarator.name.clone(), ty: of, home, at: r.spot(declarator.id) })
-        r.program.names.insert(declarator.name.clone(), .Slot(slot))
-        if r.program.slots[slot].ty is .Vector {
-            for axis in AXES {
-                r.program.names.insert(part_name(declarator.name, axis), .Part(slot, axis))
-            }
-        }
-        slot
-    }
+    let slot = r.global_slot(declarator.name, ty)
+    // One that was used before this has no place yet.
+    if r.program.slots[slot].at.line == 0 { r.program.slots[slot].at = r.spot(declarator.id) }
     match declarator.value {
-        .Some(.Expr(quakec.Expr { id, kind: .Literal(value) })) => r.program.slots[slot].value = .Some(literal(id, value))
-        .Some(.Expr(e)) => r.refuse(e.id, "a first value that has to be worked out")
-        .Some(.List(id, _)) => r.refuse(id, "a list of first values")
-        _ => {}
+        .Some(.Expr(e)) => {
+            r.program.slots[slot].value = r.known(declarator.name, e)
+            // An enum's constant that only counts on from the last one says no more than its number.
+            if ty is .Float && !(e.kind is .Literal(_)) && e.id != declarator.id { r.program.slots[slot].formula = .Some(r.term(e)) }
+        }
+        .Some(.List(id, items)) => {
+            let v: [f32; 3] = [0.0, 0.0, 0.0]
+            for i in 0..items.len() {
+                if items[i] is .Expr(e) && r.known(part_name(declarator.name, AXES[i]), e) is .Some(Term { kind: .Number(x), .. }) { v[i] = x }
+            }
+            r.program.slots[slot].value = .Some(Term { at: id, ty: .Vector, kind: .Vector(v) })
+        }
+        .Some(.Builtin(_) | .Named(_, _) | .Body(_)) | .None => {}
+    }
+}
+
+/// The slot of a global or a field, which is new if nothing has asked for it before.
+priv fn Resolver.global_slot(mut r: Resolver, name: str, ty: quakec.Type) -> SlotId {
+    if r.program.names.get_cloned(name) is .Some(.Slot(known)) { return known }
+    let home: Home = if ty is .Field(_) { .Field } else { .Global }
+    let of: quakec.Type = if ty is .Field(inner) { inner.held() } else { ty.clone() }
+    let slot = r.program.add_slot(Slot { name: name.clone(), ty: of, home })
+    r.program.names.insert(name.clone(), .Slot(slot))
+    if r.program.slots[slot].ty is .Vector {
+        for axis in AXES {
+            r.program.names.insert(part_name(name, axis), .Part(slot, axis))
+        }
+    }
+    slot
+}
+
+/// What a global starts with, worked out.
+priv fn Resolver.known(mut r: Resolver, name: str, e: quakec.Expr) -> Option<Term> {
+    let value = r.scope.set_value(name, e)?
+    .Some(r.literal(e.id, value))
+}
+
+/// Gives a name its meaning before its declaration, as `autoproto` allows.
+pub fn Resolver.declare_ahead(mut r: Resolver, name: str) {
+    if r.scope.find_ahead(name) is .Some((whole, ty)) {
+        if ty is .Function(result, params) {
+            let _ = r.declare(whole, Spot {}, result, params)
+        } else {
+            let _ = r.global_slot(whole, ty)
+        }
     }
 }
 
@@ -179,18 +247,20 @@ pub fn part_name(name: str, axis: Axis) -> str { "${name}_${axis.name()}" }
 /// Declares a function, or fills in the body of one that was declared before.
 priv fn Resolver.function(mut r: Resolver, declarator: quakec.Declarator, result: quakec.Type, params: quakec.Params) {
     let index = r.declare(declarator.name, r.spot(declarator.id), result, params)
-    if params.varargs && !params.list.is_empty() { r.refuse(declarator.id, "parameters before a `...`") }
     if (params.list.any { param => param.default is .Some(_) }) { r.refuse(declarator.id, "a parameter with a default") }
-    match declarator.value {
-        .Some(.Builtin(number)) => r.program.functions[index].builtin = .Some(number)
-        .Some(.Named(_, _)) => r.refuse(declarator.id, "a builtin with a name of its own")
-        .Some(.Body(body)) => {
+    let .Some(value) = declarator.value else { return }
+    // The engine's own don't get a file, and the others are in the one that says what they do.
+    r.program.functions[index].at = r.spot(declarator.id)
+    match value {
+        .Builtin(_) | .Named(_, _) => r.program.functions[index].builtin = Key.of(value)
+        .Body(body) => {
+            if params.varargs { r.refuse(declarator.id, "a `...` among the parameters of a function with a body") }
+            r.program.functions[index].skips = r.dialect.lo
             // The names of the parameters are the ones that come with the body.
-            r.program.functions[index].at = r.spot(declarator.id)
             r.body(index, params, body)
         }
-        .Some(.Expr(_) | .List(_, _)) => r.refuse(declarator.id, "a function that starts as another")
-        .None => {}
+        // Only zero is known when a program is compiled.
+        .Expr(_) | .List(_, _) => r.program.functions[index].is_blank = true
     }
 }
 
@@ -218,7 +288,7 @@ priv fn Resolver.body(mut r: Resolver, index: FunctionId, params: quakec.Params,
         r.bind(params.list[i].name, slot)
     }
     if body.state is .Some(state) {
-        let frame = literal(state.frame.id, state.frame.literal)
+        let frame = r.literal(state.frame.id, state.frame.literal)
         let next = r.declare(state.next, r.spot(state.id), .Void, quakec.Params { list: [] })
         r.program.functions[index].state = .Some(State { frame, next })
     }

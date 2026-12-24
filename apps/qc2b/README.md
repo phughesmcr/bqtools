@@ -118,6 +118,13 @@ pub fn func_pump(mut w: World, me: qc.Entity) {
 | `x & ~2`, `x &~= 2`, `x ^ 2`, `x % 2` | `x & ~2`, `x &= ~2`, `x ^ 2`, `x % 2.0` |
 | `v * w`, `v * 2`, `v / 2`, `v_x`, `v[0]` | `v.dot(w)`, `v.scale(2.0)`, `v.scale(1.0 / 2.0)`, `v.x`, `v.x` |
 | `dprint ("a", s, "\n")` | `w.engine.dprint("a${s}\n")` |
+| `bprint ("$qc_entered", self.netname)`, which is `#0:ex_bprint` | `w.engine.bprint_localized("$$qc_entered", [w.ents[me].netname.clone()])` |
+| `enum { RED, GREEN };`, `enum class Door { SHUT };` | `const`s: `RED`, `GREEN`, `DOOR_SHUT`. QuakeC lets any number go where one of these does |
+| `float KEYS = GOLD \| SILVER;` | `const KEYS: u32 = GOLD \| SILVER`, or what it comes to if those aren't all for the same thing |
+| `vector v = {1, f (), 0};` | `let v = qc.vec3(1.0, f(), 0.0)` |
+| `void() f = (void())0;`, `local void() f;` | An `Option` in the world, and a `let` |
+| `(entity)0`, `(float)x` | `qc.WORLD`, `x` |
+| `#include "b.qc"` | A file of its own, `b.blood` |
 | `local float i;` | `let` where `i` gets its value, and another for each separate use |
 | `a = b = random ();` | `b = w.engine.random()`, then `a = b` |
 | `x & 3`, where `x` may go below zero | `x.to_i32() & 3`: QuakeC's bits are a signed number's |
@@ -163,8 +170,10 @@ With `--std qcc` it also tells you what id's compiler loses:
 - **Mission Pack 1.** Its sounds have ranges such as 0.5, some take their channel and range from the map, and it copies functions from one entity to another that it goes on to compare. All of that is refused, as above.
 - **Characters that aren't plain ASCII** in a text, control characters among them. Refused.
 - **Fields held in variables**, as in `void(.string field) seek`. Only `find` takes a field, by its name. Refused.
-- **`break ()`**, the engine's function 6, and those that later engines added. Refused.
-- **The extensions of later compilers.** Macros and `#ifdef` are followed, and the Blood has what comes out of them. So are locals without `local`, `const`, functions written as in C, and every statement and operator. `#include` in a `.qc` file, `#pragma flag`, `#0:name`, `void(string s, ...)`, `enum`, `struct`, `nosave`, arrays, casts, defaults for parameters, locals that hold functions, and globals whose first values have to be worked out are refused, each by its name. So the QuakeC of the 2021 re-release isn't covered.
+- **What later engines added**, but for the re-release's functions that its games call, and `checkextension`. Refused where a game calls one.
+- **Structs, arrays and defaults for parameters.** Refused, each by its name, and so are a function of the game's own that takes `...`, and a list for a vector that looks at that vector.
+- **`nosave`.** A saved game would have the variable.
+- **Macros** themselves. The Blood has what comes out of them.
 - **A comment after a file's last definition** is dropped.
 - **Enums for the game's own constants**, such as `STATE_TOP`. They stay numbers, since QuakeC doesn't say which belong together.
 
@@ -206,6 +215,8 @@ The tests compare small programs with the whole of what they become. [Two more](
 Id's QuakeC isn't in this repository, but all of versions 1.01 and 1.06 has been translated, with `--std qcc`. That takes about a tenth of a second. `blood check` accepts both games, and `blood lint` has nothing to say about them. The tests of [the slice](../../examples/slice/README.md), which was translated by hand, pass on both, once they use the translation's names and show its monsters the player, as `qc` doesn't. Every monster, item, door and trigger was also spawned, used, touched and shot beside a player.
 
 Both were compiled back to a program, too, and [`bqserver compare`](../bqserver/README.md#do-two-programs-play-the-same) played each beside the original, on all 38 levels, for five minutes without a player and five with one. They were the same after every frame.
+
+The game of the 2021 re-release has been through all of that as well, but for the slice's tests: translated as `fteqcc` reads it, checked, compiled back, and compared on all 42 levels, for a minute without a player and one with, with `bqserver`'s own tour and with a script.
 
 That takes an original without what id's compiler loses, as the translation keeps it. These were changed in a copy first:
 

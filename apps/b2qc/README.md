@@ -170,6 +170,7 @@ void() stand1 = [0, stand2]
 | `Option<fn(mut World, qc.Entity, f32)>`, or with other parameters | A `void(float)` function, or none |
 | `.None`, `.Some(f)`, `if x is .Some(f)` | An empty function, the function, `if (x)` |
 | `w.find(from) { e => w.ents[e].targetname == name }` | `find(from, targetname, name)` |
+| `w.engine.bprint_localized(s, [a, b])` | `ex_bprint(s, a, b)`, if the list is written out |
 | `const`, `let`, assignment, `+=` and friends | |
 | `if`, `match`, `while`, `loop`, `break`, `continue`, `return` | |
 | `for i in 0..n`, `for i in 1..=n` | A `while` that counts |

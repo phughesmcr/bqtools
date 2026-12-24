@@ -27,12 +27,31 @@ pub struct Sheet {
     priv uses: Set<str> = Set.new()
 }
 
-pub fn Sheet.new(file: quakec.File) -> Sheet {
+/// A sheet for each file, and after it those for what it includes: the order that `resolve` has them in.
+pub fn sheets_for(files: [quakec.File]) -> Vec<Sheet> {
+    let sheets: Vec<Sheet> = []
+    for file in files {
+        add_sheets(file, mut sheets)
+    }
+    sheets
+}
+
+priv fn add_sheets(file: quakec.File, mut sheets: Vec<Sheet>) {
+    sheets.push(Sheet.new(file))
+    for definition in file.definitions {
+        if definition is .Include(_, other) { add_sheets(other, mut sheets) }
+    }
+}
+
+priv fn Sheet.new(file: quakec.File) -> Sheet {
     let lines: Vec<u64> = []
     for definition in file.definitions {
-        if definition is .Declare(declaration) {
-            lines.append_move([file.places[declarator.id].line for declarator in declaration.declarators])
+        let declared = match definition {
+            .Declare(declaration) => declaration.declarators.clone()
+            .Enum(e) => e.constants().declarators
+            .Struct(_) | .Frames(_) | .Flags(_, _, _) | .Include(_, _) => []
         }
+        lines.append_move([file.places[declarator.id].line for declarator in declared])
     }
     Sheet { remarks: read_remarks(file.text), lines }
 }
@@ -279,18 +298,12 @@ priv fn Game.callback_type(g: Game, slot: SlotId) -> str {
 
 /// Finds what each file defines, now that it's known what's used.
 priv fn Emitter.collect(mut e: Emitter, g: Game) {
+    let constants: Set<SlotId> = Set.new()
     for i in g.program.slots.ids() {
-        if g.program.slots[i].home != .Global || !g.program.is_constant(i) || !e.is_used(g.names.slots.get_cloned(i) ?? "") { continue }
-        let at = g.program.slots[i].at
-        e.sheets.update_at(at.file) { sheet =>
-            if g.program.slots[i].value is .Some(value) && value.kind is .Read(other) {
-                let _ = sheet.uses.insert(g.names.slots.get_cloned(other) ?? "")
-            }
-            sheet.items.push((at, .Constant(i)))
-        }
+        if g.program.is_constant(i) && e.is_used(g.names.slots.get_cloned(i) ?? "") { e.collect_constant(g, i, mut constants) }
     }
     for i in g.program.functions.ids() {
-        if g.program.functions[i].builtin is .Some(_) { continue }
+        if g.program.functions[i].builtin is .Some(_) || g.program.functions[i].is_blank { continue }
         // One that does nothing is `.None` wherever it's a value.
         if g.is_empty_function(i) && g.selves.functions[i].is_value && !e.is_used(g.names.functions[i]) { continue }
         let at = g.program.functions[i].at
@@ -302,6 +315,21 @@ priv fn Emitter.collect(mut e: Emitter, g: Game) {
     for file in e.sheets.ids() {
         e.sheets.update_at(file) { sheet =>
             sheet.items.sort_by { a, b => a.0.line.cmp(b.0.line).then(a.0.column.cmp(b.0.column)) }
+        }
+    }
+}
+
+/// Has a constant written, along with those that it's worked out from.
+priv fn Emitter.collect_constant(mut e: Emitter, g: Game, slot: SlotId, mut seen: Set<SlotId>) {
+    if engine_constant(g.program.slots[slot].name) is .Some(_) || !seen.insert(slot) { return }
+    let at = g.program.slots[slot].at
+    e.sheets.update_at(at.file) { sheet => sheet.items.push((at, .Constant(slot))) }
+    if g.formula(slot) is .Some(formula) {
+        formula.visit { term =>
+            if term.kind is .Read(other) {
+                e.sheets.update_at(at.file) { sheet => let _ = sheet.uses.insert(g.names.slots.get_cloned(other) ?? "") }
+                e.collect_constant(g, other, mut seen)
+            }
         }
     }
 }
@@ -334,20 +362,25 @@ priv fn Emitter.file(mut e: Emitter, g: Game, file: FileId, has_structs: bool) -
         }
     }
     out.push("// Translated from ${g.program.files[file].name} by qc2b.\n\nnamespace ${e.package}\n")
-    let frames = g.frame_constants(file)
+    let frames = e.frame_constants(g, file)
     if !frames.is_empty() { out.push("\n$frames") }
     let items = e.sheets[file].items.clone()
     if items.is_empty() && !has_structs { return .None }
     let was_constant = false
+    let last_line: u64 = 0
     let has_written = !has_structs
     for (at, item) in items {
         match item {
             .Constant(slot) => {
-                let comments = e.sheets[file].comments_for(at.line, "", g.program.starts_run(slot))
-                let above = at.line - 1 - comments.heading.len() - comments.doc.len()
-                let is_apart = !was_constant || e.sheets[file].remarks.is_blank(above) || !comments.loose.is_empty() || !comments.heading.is_empty()
-                if is_apart { out.push("\n") }
-                comments.write(mut out, "")
+                // The first one on a line has what's around it.
+                if !was_constant || at.line != last_line {
+                    let comments = e.sheets[file].comments_for(at.line, "", g.program.starts_run(slot))
+                    let above = at.line - 1 - comments.heading.len() - comments.doc.len()
+                    let is_apart = !was_constant || e.sheets[file].remarks.is_blank(above) || !comments.loose.is_empty() || !comments.heading.is_empty()
+                    if is_apart { out.push("\n") }
+                    comments.write(mut out, "")
+                }
+                last_line = at.line
                 out.push(g.constant(slot, e.reach(g.names.slots.get_cloned(slot) ?? "", file)))
                 was_constant = true
             }
@@ -493,8 +526,22 @@ priv fn Emitter.write_stand_ins(e: Emitter, mut out: str, g: Game, index: Functi
 
 priv fn Game.constant(g: Game, slot: SlotId, reach: str) -> str {
     let name = g.names.slots.get_cloned(slot) ?? ""
-    let value = if g.program.slots[slot].value is .Some(given) { g.constant_value(given, slot) } else { g.empty_value(slot) }
+    let value = if g.formula(slot) is .Some(formula) {
+        g.constant_value(formula, slot)
+    } else if g.program.slots[slot].value is .Some(given) {
+        g.constant_value(given, slot)
+    } else {
+        g.empty_value(slot)
+    }
     "${reach}const $name: ${g.type_of(slot)} = $value\n"
+}
+
+/// How a constant is worked out, if Blood can say it with operators alone: all of it is for the same thing.
+pub fn Game.formula(g: Game, slot: SlotId) -> Option<Term> {
+    let formula = g.program.slots[slot].formula.clone()?
+    let kind = g.kind(slot)
+    let is_mixed = formula.any { term => !(term.kind is .Number(_)) && (g.kind_of(term) != .Some(kind) || g.is_signed(term)) }
+    if is_mixed { .None } else { .Some(formula) }
 }
 
 /// The value of a constant, or the one that a global starts with.
@@ -505,14 +552,14 @@ priv fn Game.constant_value(g: Game, value: Term, slot: SlotId) -> str {
 }
 
 /// The constants for a file's animations.
-priv fn Game.frame_constants(g: Game, file: FileId) -> str {
+priv fn Emitter.frame_constants(e: Emitter, g: Game, file: FileId) -> str {
     let out = ""
     let seen: Set<str> = Set.new()
     for name in g.program.files[file].frames {
         let frame = g.program.find_frame(file, name)
         if !seen.insert(frame.run.clone()) { continue }
         if g.names.runs.get_view((file, frame.run.clone())) is .Some(run) {
-            out.push("priv const $run: f32 = ${number(frame.first.to_f32())}\n")
+            out.push("${e.reach(run, file)}const $run: f32 = ${number(frame.first.to_f32())}\n")
         }
     }
     if out.is_empty() { "" } else { "// Each animation's first frame, in the order that the model numbers them.\n$out" }

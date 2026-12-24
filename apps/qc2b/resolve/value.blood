@@ -7,7 +7,7 @@ namespace qc2b
 
 pub fn Resolver.term(mut r: Resolver, e: quakec.Expr) -> Term {
     match e.kind {
-        .Literal(value) => literal(e.id, value)
+        .Literal(value) => r.literal(e.id, value)
         .Name(name) => r.name(e.id, name)
         .Member(object, field) => {
             let object = r.term(object)
@@ -22,8 +22,7 @@ pub fn Resolver.term(mut r: Resolver, e: quakec.Expr) -> Term {
         .Not(operand) => Term { at: e.id, ty: .Float, kind: .Not(r.term(operand)) }
         .Negate(operand) => {
             let value = r.term(operand)
-            let zero: quakec.Literal = if value.ty is .Vector { .Vector([0.0, 0.0, 0.0]) } else { .Number(0.0) }
-            operation(e.id, .Sub, literal(e.id, zero), value)
+            operation(e.id, .Sub, nothing_of(e.id, value.ty), value)
         }
         .Complement(operand) => Term { at: e.id, ty: .Float, kind: .Complement(r.term(operand)) }
         .Binary(op, left, right) if op is .And | .Or => r.logic(e.id, op, left, right)
@@ -44,7 +43,11 @@ pub fn Resolver.term(mut r: Resolver, e: quakec.Expr) -> Term {
             old
         }
         .Ternary(_, _, _) => r.picked(e)
-        .Cast(_, _) => r.untranslated(e.id, "a cast")
+        // Zero is no function, no entity or whatever it's made to be, and anything else stays as it is.
+        .Cast(ty, value) => {
+            let to = r.scope.resolve(ty)
+            if value.kind is .Literal(.Number(_)) { nothing_of(e.id, to) } else { Term { ty: to, ..r.term(value) } }
+        }
     }
 }
 
@@ -65,7 +68,10 @@ priv fn result_type(op: quakec.Op, a: quakec.Type, b: quakec.Type) -> quakec.Typ
 pub fn assignment(at: u64, target: Term, value: Term) -> Term { Term { at, ty: value.ty.clone(), kind: .Assign(target.clone(), value.clone()) } }
 
 /// What `++` and `--` add or take away.
-priv fn one(at: u64) -> Term { literal(at, .Number(1.0)) }
+priv fn one(at: u64) -> Term { Term { at, ty: .Float, kind: .Number(1.0) } }
+
+/// What a variable of some type holds before anything is put in it.
+priv fn nothing_of(at: u64, ty: quakec.Type) -> Term { Term { at, ty: ty.clone(), kind: empty_kind(ty) } }
 
 /// Two values that are worked out one after the other.
 pub fn Resolver.sides(mut r: Resolver, left: quakec.Expr, right: quakec.Expr) -> (Term, Term) {
@@ -79,36 +85,42 @@ pub fn Resolver.sides(mut r: Resolver, left: quakec.Expr, right: quakec.Expr) ->
 
 pub fn Resolver.call(mut r: Resolver, at: u64, callee: quakec.Expr, arguments: [quakec.Expr]) -> Term {
     let of = r.term(callee)
-    let values: Vec<Term> = []
-    for argument in arguments {
-        let start = r.before.len()
-        let value = r.term(argument)
-        for i in 0..values.len() {
-            if !r.program.passes_last(values[i]) { values[i] = r.kept(values[i], start) }
-        }
-        values.push(value)
-    }
+    let values = r.terms(arguments, true)
     let (ty, params): (quakec.Type, Vec<quakec.Param>) = if of.ty is .Function(result, params) { (result.clone(), params.list.clone()) } else { (.Void, []) }
-    if r.program.dialect.fills_in_arguments() && !values.is_empty() && values.len() < params.len() {
+    if r.dialect.fills_in_arguments() && !values.is_empty() && values.len() < params.len() {
         for param in params[values.len()..] {
-            values.push(Term { at, ty: param.ty.clone(), kind: empty_kind(param.ty) })
+            values.push(nothing_of(at, param.ty))
         }
     }
     Term { at, ty, kind: .Call(Call { callee: of, arguments: values }) }
 }
 
+/// Values that are worked out one after the other and then used together: `are_passed` if it's by a call.
+pub fn Resolver.terms(mut r: Resolver, list: [quakec.Expr], are_passed: bool) -> Vec<Term> {
+    let values: Vec<Term> = []
+    for e in list {
+        let start = r.before.len()
+        let value = r.term(e)
+        for i in 0..values.len() {
+            if !(are_passed && r.program.passes_last(values[i])) { values[i] = r.kept(values[i], start) }
+        }
+        values.push(value)
+    }
+    values
+}
+
 /// `&&` or `||`, which look at both sides unless the dialect says to skip.
 pub fn Resolver.logic(mut r: Resolver, at: u64, op: quakec.Op, left: quakec.Expr, right: quakec.Expr) -> Term {
-    let whole = r.program.dialect.vectorlogic
-    if !r.program.dialect.lo || !right.any(takes_steps) {
+    let whole = r.dialect.vectorlogic
+    if !r.dialect.lo || !right.any(takes_steps) {
         let (a, b) = r.sides(left, right)
         return Term { at, ty: .Float, kind: .Binary(op, r.truth(a, whole), r.truth(b, whole)) }
     }
     let first = r.truth(r.term(left), whole)
-    let answer = r.hold(literal(at, .Number(0.0)))
+    let answer = r.hold(nothing_of(at, .Float))
     let steps = std.mem.take(mut r.before)
     let last = r.truth(r.term(right), whole)
-    let yes = r.program.new_step(.None, .Do(assignment(at, answer, literal(at, .Number(1.0)))))
+    let yes = r.program.new_step(.None, .Do(assignment(at, answer, one(at))))
     let rest: Vec<Step> = []
     r.add(mut rest, .None, .If(last, [yes.clone()], []))
     let (then, otherwise): (Vec<Step>, Vec<Step>) = if op == .And { (rest, []) } else { ([yes], rest) }
@@ -121,16 +133,16 @@ pub fn Resolver.logic(mut r: Resolver, at: u64, op: quakec.Op, left: quakec.Expr
 priv fn takes_steps(e: quakec.Expr) -> bool { e.kind is .Assign(_, _) | .Compound(_, _, _) | .Prefix(_, _) | .Postfix(_, _) | .Ternary(_, _, _) }
 
 /// A value that's asked whether it's true.
-pub fn Resolver.condition(mut r: Resolver, e: quakec.Expr) -> Term { r.truth(r.term(e), r.program.dialect.ifvector) }
+pub fn Resolver.condition(mut r: Resolver, e: quakec.Expr) -> Term { r.truth(r.term(e), r.dialect.ifvector) }
 
 /// A value as the VM tests it, which only looks at a vector's first part, and doesn't look into text, unless the
 /// dialect has them compared first.
 pub fn Resolver.truth(r: Resolver, value: Term, takes_whole_vector: bool) -> Term {
     let at = value.at
     match value.ty {
-        .Vector if takes_whole_vector => operation(at, .Ne, value, literal(at, .Vector([0.0, 0.0, 0.0])))
+        .Vector if takes_whole_vector => operation(at, .Ne, value, nothing_of(at, .Vector))
         .Vector => Term { at, ty: .Float, kind: .Part(value.clone(), .X) }
-        .Str if r.program.dialect.ifstring => operation(at, .Ne, value, literal(at, .Text([])))
+        .Str if r.dialect.ifstring => operation(at, .Ne, value, nothing_of(at, .Str))
         _ => value.clone()
     }
 }
@@ -200,15 +212,15 @@ pub fn Resolver.variable_for(mut r: Resolver, value: Term) -> Term { value.with_
 /// Refuses an expression, and gives something to stand for it.
 pub fn Resolver.untranslated(mut r: Resolver, id: u64, what: str) -> Term {
     r.refuse(id, what)
-    literal(id, .Number(0.0))
+    nothing_of(id, .Float)
 }
 
-pub fn literal(at: u64, value: quakec.Literal) -> Term {
+pub fn Resolver.literal(r: Resolver, at: u64, value: quakec.Literal) -> Term {
     let kind: TermKind = match value {
         .Number(x) => .Number(x)
         .Vector(v) => .Vector(v)
         .Text(text) => .Text(text.clone())
-        .Frame(name) => .Frame(name.clone())
+        .Frame(name) => .Frame(r.frames.get_cloned(name) ?? r.file, name.clone())
     }
     Term { at, ty: value.type_of(), kind }
 }
@@ -228,9 +240,10 @@ pub fn Resolver.member(mut r: Resolver, at: u64, move object: Term, move field: 
 
 /// What a name stands for. A local comes before a global, but `v_x` can be a part of the local `v` and a global by
 /// itself, and to `qcc` it's the global.
-pub fn Resolver.name(r: Resolver, at: u64, name: str) -> Term {
+pub fn Resolver.name(mut r: Resolver, at: u64, name: str) -> Term {
     if r.locals.get_cloned(name) is .Some(slot) { return r.read(at, slot) }
-    if r.program.dialect.hides_globals() && r.part_of_local(at, name) is .Some(part) { return part }
+    if r.dialect.hides_globals() && r.part_of_local(at, name) is .Some(part) { return part }
+    if !r.program.names.contains(name) { r.declare_ahead(name) }
     if r.program.names.get_cloned(name) is .Some(meaning) {
         return match meaning {
             .Slot(slot) => r.read(at, slot)
