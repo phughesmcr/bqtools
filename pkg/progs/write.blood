@@ -1,0 +1,145 @@
+/// Writes `progs.dat`. `load.blood` is the other side.
+namespace progs
+
+/// A program under construction: one buffer for each table of the file.
+pub struct Writer {
+    /// The checksum of the globals and fields that the program shares with its engine.
+    pub crc: u32 = 0
+    /// How many words of fields an entity has.
+    pub entity_width: u64 = 0
+    /// Starting values. A global's number is its place here.
+    pub globals: Vec<u32>
+    pub text: TextTable
+    priv statements: std.bytes.Bytes
+    priv functions: std.bytes.Bytes
+    priv global_defs: std.bytes.Bytes
+    priv field_defs: std.bytes.Bytes
+}
+
+/// What every program has: the fixed globals, and a statement and a function that stand for none.
+pub fn Writer.new() -> Writer {
+    let w = Writer {
+        globals: Vec.filled(RESERVED, 0),
+        text: TextTable.new(),
+        statements: std.bytes.Bytes.new(),
+        functions: std.bytes.Bytes.new(),
+        global_defs: std.bytes.Bytes.new(),
+        field_defs: std.bytes.Bytes.new(),
+    }
+    w.push_statement(0, [0, 0, 0])
+    w.push_function(Function { body: .Code(0), first_local: 0, locals: 0, name: 0, file: 0, parms: 0, parm_words: [0; 8] })
+    w
+}
+
+/// How many statements there are, which is the number of the next one.
+pub fn Writer.statement_count(w: Writer) -> u64 { w.statements.len() / STATEMENT_BYTES }
+
+/// How many functions there are, which is the number of the next one.
+pub fn Writer.function_count(w: Writer) -> u64 { w.functions.len() / FUNCTION_BYTES }
+
+/// Adds a statement. `code` is an index into `OPS`. A jump's operand says how many statements to go
+/// forward, or back if it's negative as an `i16`.
+pub fn Writer.push_statement(mut w: Writer, code: u16, operands: [u16; 3]) {
+    w.statements.push_u16_le(code)
+    for operand in operands {
+        w.statements.push_u16_le(operand)
+    }
+}
+
+pub fn Writer.push_function(mut w: Writer, f: Function) {
+    // A builtin has its number here, negated.
+    let entry = match f.body {
+        .Code(first) => first.to_u32()
+        .Builtin(number) => (-number).to_i32().to_u32()
+    }
+    for x in [entry, f.first_local.to_u32(), f.locals.to_u32(), 0, f.name, f.file, f.parms.to_u32()] {
+        w.functions.push_u32_le(x)
+    }
+    w.functions.push_bytes(f.parm_words)
+}
+
+/// Says what a global is. Several definitions can share a place.
+pub fn Writer.push_global_def(mut w: Writer, def: Def) { push_def(mut w.global_defs, def) }
+
+/// Names a global that the program never assigns, or that saved games needn't keep.
+pub fn Writer.name_global(mut w: Writer, name: str, kind: ValueKind, at: u64) {
+    w.push_global_def(Def { kind, is_saved: false, at, name: w.text.place(name) })
+}
+
+/// Says what a field is. `entity_width` has to leave room for it.
+pub fn Writer.push_field_def(mut w: Writer, def: Def) { push_def(mut w.field_defs, def) }
+
+priv fn push_def(mut out: std.bytes.Bytes, def: Def) {
+    out.push_u16_le(def.kind.index().to_u16() | if def.is_saved { SAVED_BIT } else { 0 })
+    out.push_u16_le(def.at.to_u16())
+    out.push_u32_le(def.name)
+}
+
+/// The finished file: a header that says where each table is, then the tables, in the order that
+/// Quake's compiler writes them.
+pub fn Writer.bytes(move w: Writer) -> Vec<u8> {
+    // The text is padded to a whole number of words.
+    while w.text.bytes.len() % 4 != 0 {
+        w.text.bytes.push_byte(0)
+    }
+    let globals = std.bytes.Bytes.new()
+    for word in w.globals {
+        globals.push_u32_le(word)
+    }
+    let header = std.bytes.Bytes.new()
+    let tables = std.bytes.Bytes.new()
+    let places: Vec<(u32, u32)> = []
+    header.push_u32_le(VERSION.to_u32())
+    header.push_u32_le(w.crc)
+    for (table, entry_bytes) in [
+        (w.text.bytes.view_of(), 1u64),
+        (w.statements.view_of(), STATEMENT_BYTES),
+        (w.functions.view_of(), FUNCTION_BYTES),
+        (w.global_defs.view_of(), DEF_BYTES),
+        (w.field_defs.view_of(), DEF_BYTES),
+        (globals.view_of(), 4),
+    ] {
+        places.push(((HEADER_BYTES + tables.len()).to_u32(), (table.len() / entry_bytes).to_u32()))
+        tables.push_bytes(table)
+    }
+    // The header names the tables in another order.
+    for i in [1u64, 3, 4, 2, 0, 5] {
+        header.push_u32_le(places[i].0)
+        header.push_u32_le(places[i].1)
+    }
+    header.push_u32_le(w.entity_width.to_u32())
+    header.push_bytes(tables)
+    header.into_vec()
+}
+
+/// A program's text: strings one after another, each with a zero at its end. The empty string is at 0.
+pub struct TextTable {
+    priv bytes: std.bytes.Bytes
+    /// Where each string is.
+    priv places: Map<str, u32>
+}
+
+pub fn TextTable.new() -> TextTable {
+    let t = TextTable { bytes: std.bytes.Bytes.new(), places: Map.new() }
+    let _ = t.place("")
+    t
+}
+
+/// Where the string is, adding it if it's new.
+pub fn TextTable.place(mut t: TextTable, s: str) -> u32 {
+    if t.places.lookup(s) is .Some(at) { return at }
+    let at = t.bytes.len().to_u32()
+    t.bytes.push_str(s)
+    t.bytes.push_byte(0)
+    t.places.insert(s.clone(), at)
+    at
+}
+
+/// Adds the string at the end even if it's there already, as Quake's compiler does for names. It
+/// takes bytes, since text in Quake needn't be UTF-8.
+pub fn TextTable.append(mut t: TextTable, s: [u8]) -> u32 {
+    let at = t.bytes.len().to_u32()
+    t.bytes.push_bytes(s)
+    t.bytes.push_byte(0)
+    at
+}

@@ -1,0 +1,264 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Follows pr_edict.c in Quake and Ironwail. Copyright id Software and others: see COPYRIGHT.
+
+/// Reads `progs.dat`, the file that a QuakeC compiler writes. `write.blood` is the other side.
+///
+/// The file starts with a header: the version, a checksum, then where each table is and how many
+/// entries it has. Checking all of it here keeps the interpreter short and safe.
+namespace progs
+
+/// The only version that Quake's own compiler writes.
+pub const VERSION: i32 = 6
+
+/// Where things are in the header.
+priv const HEADER_BYTES: u64 = 60
+priv const CRC: u64 = 4
+priv const ENTITY_WIDTH: u64 = 56
+
+/// Where the header says where the first table is, and how many entries it has. The others follow.
+priv const TABLES: u64 = 8
+priv const TABLE_BYTES: u64 = 8
+
+/// How long an entry is in each table.
+priv const STATEMENT_BYTES: u64 = 8
+priv const DEF_BYTES: u64 = 8
+priv const FUNCTION_BYTES: u64 = 36
+
+/// Definitions hold 16-bit places, so wider entities would have fields without a name.
+priv const MAX_ENTITY_WIDTH: u64 = 65538
+
+/// The bit in a definition's type that marks it as saved.
+priv const SAVED_BIT: u16 = 32768
+
+/// The tables of the file, in the header's order. Each is named after one of its entries.
+@derive(Copy, Eq, Show, std.Enum)
+pub enum Section {
+    @std.Name(text: "statement")
+    Statements
+    @std.Name(text: "global definition")
+    GlobalDefs
+    @std.Name(text: "field definition")
+    FieldDefs
+    @std.Name(text: "function")
+    Functions
+    @std.Name(text: "string")
+    Text
+    @std.Name(text: "global")
+    Globals
+}
+
+/// How long an entry is.
+priv fn Section.entry_bytes(s: Section) -> u64 {
+    match s {
+        .Statements => STATEMENT_BYTES
+        .GlobalDefs | .FieldDefs => DEF_BYTES
+        .Functions => FUNCTION_BYTES
+        .Text => 1
+        .Globals => 4
+    }
+}
+
+/// The parts of a function's entry that can be wrong.
+@derive(Copy, Eq, Show, std.Enum)
+pub enum FunctionPart {
+    @std.Name(text: "parameter count")
+    ParmCount
+    @std.Name(text: "parameter size")
+    ParmSize
+    Name
+    /// Where its code starts.
+    Entry
+    @std.Name(text: "local range")
+    Locals
+}
+
+@derive(Copy, Eq, Show)
+pub enum LoadError {
+    TooShort
+    Version(i32)
+    /// The table runs outside the file.
+    Table(Section)
+    /// The text table is empty, or its last string has no end.
+    Text
+    TooFewGlobals
+    TooManyGlobals
+    TooManyFields
+    Opcode { statement: u64, code: u16 }
+    Operand { statement: u64 }
+    Function { index: u64, part: FunctionPart }
+    /// A global's or a field's name is outside the text.
+    DefName { section: Section, index: u64 }
+}
+
+pub fn LoadError.message(e: LoadError) -> str {
+    match e {
+        .TooShort => "too short to be a progs.dat"
+        .Version(v) => "progs version $v is not supported (only 6 is)"
+        .Table(section) => "the ${section.name()} table runs past the end of the file"
+        .Text => "the string table has no terminator"
+        .TooFewGlobals => "too few globals for the reserved slots"
+        .TooManyGlobals => "more globals than an operand can reach"
+        .TooManyFields => "entities are too large"
+        .Opcode { statement, code } => "statement $statement has unknown opcode $code"
+        .Operand { statement } => "statement $statement has an operand out of range"
+        .Function { index, part } => "function $index has a bad ${part.name()}"
+        .DefName { section, index } => "${section.name()} $index has a name out of range"
+    }
+}
+
+priv fn u32_at(d: [u8], at: u64) -> u32 { std.bytes.load_u32_le(d, at) }
+
+/// A size, count or offset.
+priv fn size_at(d: [u8], at: u64) -> u64 { u32_at(d, at).to_u64() }
+
+/// Where a table is in the file, once it is known to fit.
+@derive(Copy)
+priv struct Table {
+    section: Section
+    start: u64
+    count: u64
+}
+
+/// Reads the table's place from the header.
+priv fn table(d: [u8], section: Section) -> Table fails { LoadError } {
+    let header_at = TABLES + section.index() * TABLE_BYTES
+    let start = size_at(d, header_at)
+    let count = size_at(d, header_at + 4)
+    if start > d.len() || count * section.entry_bytes() > d.len() - start { fail .Table(section) }
+    Table { section, start, count }
+}
+
+/// Where entry `i` starts.
+priv fn Table.entry(t: Table, i: u64) -> u64 { t.start + i * t.section.entry_bytes() }
+
+/// How big the tables are that other tables point into.
+@derive(Copy)
+priv struct Limits {
+    statements: u64
+    globals: u64
+    text: u64
+}
+
+/// Parses and checks a `progs.dat`.
+pub fn Program.from_bytes(d: [u8]) -> Program fails { LoadError } {
+    if d.len() < HEADER_BYTES { fail .TooShort }
+    let version = u32_at(d, 0).to_i32()
+    if version != VERSION { fail .Version(version) }
+
+    let statements = table(d, .Statements)?
+    let global_defs = table(d, .GlobalDefs)?
+    let field_defs = table(d, .FieldDefs)?
+    let functions = table(d, .Functions)?
+    let text = table(d, .Text)?
+    let globals = table(d, .Globals)?
+    if text.count == 0 || d[text.start + text.count - 1] != 0 { fail .Text }
+    if globals.count < RESERVED { fail .TooFewGlobals }
+    if globals.count > GLOBAL_WORDS { fail .TooManyGlobals }
+    if size_at(d, ENTITY_WIDTH) > MAX_ENTITY_WIDTH { fail .TooManyFields }
+
+    let limits = Limits { statements: statements.count, globals: globals.count, text: text.count }
+    let code = Vec.from_fn(statements.count) { i => read_statement(d, statements.entry(i), i, limits)? }
+    let called = Vec.from_fn(functions.count) { i => read_function(d, functions.entry(i), i, limits)? }
+
+    Program {
+        crc: u32_at(d, CRC),
+        entity_width: size_at(d, ENTITY_WIDTH),
+        text: d[text.start..text.start + text.count].to_vec(),
+        statements: code,
+        functions: called,
+        global_defs: read_defs(d, global_defs, limits)?,
+        field_defs: read_defs(d, field_defs, limits)?,
+        globals: Vec.from_fn(GLOBAL_WORDS) { i => if i < globals.count { u32_at(d, globals.entry(i)) } else { 0 } },
+        global_count: globals.count,
+    }
+}
+
+priv fn read_statement(d: [u8], at: u64, index: u64, limits: Limits) -> Statement fails { LoadError } {
+    let code = std.bytes.load_u16_le(d, at)
+    if code >= OPS.len() { fail .Opcode { statement: index, code } }
+    let info = OPS[code.to_u64()]
+    let slots = [info.a, info.b, info.c]
+    let operands = [std.bytes.load_u16_le(d, at + 2), std.bytes.load_u16_le(d, at + 4), std.bytes.load_u16_le(d, at + 6)]
+    let to: u64 = 0
+    for i in 0..3 {
+        match slots[i] {
+            .Unused => operands[i] = 0
+            .Jump => {
+                // The file says how far to jump. Knowing where to is handier.
+                let target = index.to_i64() + operands[i].to_i16().to_i64()
+                if target < 0 || target >= limits.statements.to_i64() { fail .Operand { statement: index } }
+                to = target.to_u64()
+            }
+            slot => if operands[i].to_u64() + slot.width() > limits.globals { fail .Operand { statement: index } }
+        }
+    }
+    Statement {
+        op: info.op,
+        code: code.to_u8(),
+        a: operands[0],
+        b: operands[1],
+        c: operands[2],
+        to: to.to_u32(),
+    }
+}
+
+priv fn read_function(d: [u8], at: u64, index: u64, limits: Limits) -> Function fails { LoadError } {
+    // A builtin has its number here, negated.
+    let entry = u32_at(d, at).to_i32().to_i64()
+    let is_builtin = entry < 0
+    let parms = size_at(d, at + 24)
+    // Some compilers write -1 for builtins that take any number of arguments.
+    if parms > MAX_PARMS && !is_builtin { fail .Function { index, part: .ParmCount } }
+    let parm_words: [u8; 8] = [0, 0, 0, 0, 0, 0, 0, 0]
+    for i in 0..8 {
+        parm_words[i] = d[at + 28 + i]
+    }
+    let f = Function {
+        body: if is_builtin { .Builtin(-entry) } else { .Code(entry.to_u64()) },
+        first_local: size_at(d, at + 4),
+        locals: size_at(d, at + 8),
+        name: u32_at(d, at + 16),
+        file: u32_at(d, at + 20),
+        parms: if parms > MAX_PARMS { 0 } else { parms },
+        parm_words,
+    }
+    f.check(index, limits)?
+    f
+}
+
+priv fn Function.check(f: Function, index: u64, limits: Limits) fails { LoadError } {
+    if f.name.to_u64() >= limits.text || f.file.to_u64() >= limits.text { fail .Function { index, part: .Name } }
+    let .Code(first) = f.body else { return }
+    if first >= limits.statements { fail .Function { index, part: .Entry } }
+    for i in 0..f.parms {
+        if f.parm_words[i] > 3 { fail .Function { index, part: .ParmSize } }
+    }
+    // fteqcc sometimes counts a few locals too many, and the engines let them lie past the last global.
+    if f.first_local > limits.globals || f.locals > MAX_SAVED_WORDS || f.locals_end() > GLOBAL_WORDS {
+        fail .Function { index, part: .Locals }
+    }
+}
+
+/// Where the function's locals and parameters end among the globals.
+priv fn Function.locals_end(f: Function) -> u64 {
+    let words: u64 = 0
+    for i in 0..f.parms {
+        words += f.parm_words[i].to_u64()
+    }
+    f.first_local + std.num.max(f.locals, words)
+}
+
+priv fn read_defs(d: [u8], t: Table, limits: Limits) -> Vec<Def> fails { LoadError } {
+    Vec.from_fn(t.count) { i =>
+        let at = t.entry(i)
+        let name = u32_at(d, at + 4)
+        if name.to_u64() >= limits.text { fail .DefName { section: t.section, index: i } }
+        let kind = std.bytes.load_u16_le(d, at)
+        Def { kind: ValueKind.from_raw(kind), is_saved: kind & SAVED_BIT != 0, at: std.bytes.load_u16_le(d, at + 2).to_u64(), name }
+    }
+}
+
+priv fn ValueKind.from_raw(raw: u16) -> ValueKind {
+    let number = (raw & ~SAVED_BIT).to_u64()
+    if number < ValueKind.Other.index() { ValueKind.of(number) } else { .Other }
+}
