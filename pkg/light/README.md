@@ -14,11 +14,13 @@ That puts light into the level's faces, on all cores. A tool that wants to share
 let entities = bsp.read_entities(level.entity_text()).list
 light.number_styles(mut entities)                         // a style for each group of lamps that a game can switch
 let scene = light.Scene.new(level, entities, options)     // the lamps, and what stops their light
+scene.skip_unseen(level)                                  // optional: leaves out lamps by the level's visibility
+scene.bounce_light(level)                                 // what the walls throw back, if the world asks for it
 let face = scene.light_face(level, i)                     // red, green and blue for every sample, before they are bytes
 let colours = light.put_light(mut level, faces, options.standard)?
 ```
 
-A face's light depends on no other face, so it's the same whichever task lights it, and the level is the same however many cores made it. The arithmetic is plain floats without a maths library, so it should be the same on every computer too. A test holds the checksum of a small level against that, on macOS and on Linux.
+Once the scene is ready, a face's light depends on no other face, so it's the same whichever task lights it, and the level is the same however many cores made it. The arithmetic is plain floats without a maths library, so it should be the same on every computer too. A test holds the checksum of a small level against that, on macOS and on Linux.
 
 | File | |
 |---|---|
@@ -37,6 +39,8 @@ A face's light depends on no other face, so it's the same whichever task lights 
 | [lamps.blood](lamps.blood) | The entities that give light, and how they fade with distance |
 | [suns.blood](suns.blood) | Suns and the glow of the sky, as the ways that their light comes from |
 | [panels.blood](panels.blood) | Faces that give light, such as lava |
+| [walls.blood](walls.blood) | Faces that throw light back, cut into parts |
+| [bounce.blood](bounce.blood) | How much light each part throws back, and what a face gets of it |
 | [polygon.blood](polygon.blood) | Outlines of faces, and how to cut them into parts |
 | [models.blood](models.blood) | What the world, doors and other models ask for |
 | [casters.blood](casters.blood) | Models that throw shadows |
@@ -172,6 +176,34 @@ A door that's closed has sides in the wall, where it's black, and they come out 
 
 The light that a switched shadow takes goes into a layer of its own, and a game shows that as long as the shadow is off. Only the light of lamps without a style does so. The others shine through, since four styles are all that a face can have.
 
+## Bounces
+
+Walls, floors and ceilings throw light back, which lights the corners that no lamp shines into. id's `light` knows nothing of that, and with `.Bqlight` the world has to ask for it with ericw-tools' keys:
+
+| Key | |
+|---|---|
+| `_bounce` | How many times light is thrown back, up to 100 |
+| `_bouncescale` | How bright it is then, 1 if there's none. For one lamp's light, it's a key of the lamp |
+| `_bouncecolorscale` | How much of a wall's own colour the light takes on, from 0 to 1. That needs `Options.palette` |
+| `_bouncelightsubdivision` | How long the parts of a wall are at most, instead of 32 units. Shorter ones are slower and more exact |
+| `_bouncestyled` | With 1, light that flickers or can be switched is thrown back too |
+
+A door throws light back if it throws a shadow on everything, and with `_bounce` -1 it never does. Liquids, the sky and textures with holes don't.
+
+Every wall is cut in half until its parts are short enough, and the halves are kept with the whole. First the lamps light the middle of every part, then the walls light each other as often as `_bounce` says, and what a part throws back all those times is added up. So at the end each sample asks every part once, and 16 bounces take less than twice as long as 2. A part that could give a face more than 1 of 255 is asked half by half, and one that gives it less than 0.01 not at all. What's in the way throws a shadow, as it does for lamps.
+
+A part gives a place in front of it as much as a round lamp of its size would, so close by it's never more than the wall itself throws back. Of all the light that a grey wall gets, half comes back. The light is made 1.2 times as bright as that, since mappers have set their lamps by ericw-tools: with that, the 16 levels that were compared get as much of it as there, on average.
+
+The parts are an approximation. Compared with parts of 16 units that are asked in ever smaller pieces, which takes 3 to 7 times as long, this is how close five levels come:
+
+| Level | At most 1 of 255 apart | At most 4 |
+|---|---|---|
+| hip1m1 | 80.7% | 96.2% |
+| e5m1 | 89.1% | 98.1% |
+| lq_e0m1 | 72.6% | 91.4% |
+| lq_e0m5 | 75.8% | 93.5% |
+| lq_e1m1 | 87.2% | 96.4% |
+
 ## Light
 
 What a lamp gives a place is what's left of its brightness at that distance, less if the face turns away from it. That is added up for all lamps, and then halved, as in id's `light`. The world's `_range` is another number to multiply with than 0.5.
@@ -197,6 +229,10 @@ Blocks at the end of a level's file that hold light from before, such as `RGBLIG
 | Bytes | The next lower number | The nearest number | id's are darker by half a step |
 
 Suns are as in ericw-tools, but for the soft ones. There, the places that they shine from are drawn by chance from a square of longitude and latitude, which gets narrower the higher the sun is. The shadows of one that's right above are soft on two sides, and sharp on the other two. Here they are spread evenly over a disc.
+
+Bounced light is worked out in another way than in ericw-tools, as [Bounces](#bounces) says. There, a face is a single lamp in its middle, however large it is, and closer than 128 units it gets no brighter. Its light is the mean of all its samples, also of those that lie beyond its edge. So a wall with one bright spot shines from its middle, and the floor right beside a bright wall is too dark. ericw-tools' code never looks at a lamp's `_bouncescale`, although its manual has it. Here it counts. `_bouncestyled` is off unless it's asked for, as in its code, though the manual says that it's on.
+
+Water that has light of its own gets it from above and from below, as in ericw-tools.
 
 Two more things differ from ericw-tools. There, a door that throws a shadow has black sides, because its middle is in its own shadow. And if the game moves a model by its `origin`, its middle is looked for where it would be without that. Here both count as they are in the game.
 
@@ -230,6 +266,19 @@ Compared with ericw-tools 2.0.0-alpha11 and its `-extra`, 85 to 89% of the sampl
 | All | ad_necrokeep | 84.5% | 94.3% | 98.6% |
 | All | alk_undead | 83.8% | 92.7% | 97.9% |
 
+With bounced light the two are further apart, since it's worked out so differently. These levels ask for it, and dirt was taken out:
+
+| Level | At most 4 apart without bounces | At most 4 with them | At most 16 | Brighter here by |
+|---|---|---|---|---|
+| ctf3 of the re-release | 90.9% | 57.5% | 94.7% | 0.1 |
+| e1m1 of the re-release | 91.8% | 66.1% | 94.6% | 0.6 |
+| hip1m1 of the re-release | 90.0% | 57.2% | 92.3% | 2.9 |
+| e5m1 of the re-release | 87.8% | 60.2% | 87.5% | -5.0 |
+| lq_e0m5 of LibreQuake | 98.1% | 21.4% | 70.6% | -13.0 |
+| lq_e1m1 of LibreQuake | 91.3% | 69.1% | 91.9% | 1.1 |
+
+With `_bouncecolorscale` 1 and a palette, it's 83.2% and 96.2% in hip1m1, since walls that aren't grey throw less light back there.
+
 In the faces of alk_geo that were looked into, the gaps are in samples beyond the edges of slanted faces, which aren't seen. ericw-tools moves those to the face, and here they stay where they are. What is so far off in lqdm13 is the outside of one large model, whose bottom and sides lie right on the sky around the level. Light is measured one unit in front of them, which is in the sky. Here such a place is lit from below like any other. In ericw-tools it counts as in a wall, and gets the light in the middle of the model instead: with `_autominlight` -1, those faces are black there. In lqdm2 the floor under some torches is darker in ericw-tools, because their holders throw a shadow. They are brushes that let everything through, and those only should if they ask for it. `qbsp` says which they are in a file of its own, and that wasn't there.
 
 ## Is it right?
@@ -257,5 +306,5 @@ The furthest off is dm2, with 98.9%. To check it, you need your own copy of the 
 - Surfaces that give light from all over them, as in Quake 2 (`_surface_radiosity`), and groups of them (`_surflight_group`)
 - The colour of glass in the light behind it, and shadows of fences and glass that are part of the world
 - Keys such as `_shadow` on brushes that a level's compiler makes a part of the world. `qbsp` of ericw-tools writes those into a file of its own
-- Light that bounces off walls, and dirt in corners. Levels that are made with bounced light come out darker without it
+- Dirt in corners. Levels that ask for it come out brighter without it
 - Smooth light over curved walls, called phong

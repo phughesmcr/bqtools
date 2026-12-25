@@ -18,6 +18,7 @@ blood build bqlight.main
 | Option | |
 |---|---|
 | `--extra` | Measures the light at four places for each sample, which softens the edges of shadows |
+| `--palette FILE` | The game's 256 colours, for levels whose walls colour the light that they throw back (`_bouncecolorscale`). `FILE` can be `pak0.pak:gfx/palette.lmp` |
 | `--std=light` | Does it as id's `light` did, with [its flaws](../../pkg/light/README.md#differences). Without it, it's `--std=bqlight` |
 
 If a lamp has a colour, the colours go into a `.lit` file beside the level, which most engines read. If there's a `.lit` file from before and no colour any more, it's written again without any.

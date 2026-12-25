@@ -1,0 +1,167 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Follows bounce.cc in ericw-tools. Copyright id Software and others: see COPYRIGHT.
+
+/// Faces that throw light back, cut into parts.
+///
+/// Each part is cut in two again and again, and the halves are kept with the whole. So from far away or in the dark, a
+/// large part counts as one, and close by its small ones count each for itself.
+namespace light
+
+/// A face has about as many parts as this at most. Those of a larger one are longer.
+priv const MOST_PARTS: u64 = 1024
+
+/// A smaller face than this throws nothing back.
+priv const LEAST_AREA: f32 = 1.0
+
+/// A face that throws light back.
+pub struct Wall {
+    pub model: u64
+    pub normal: bsp.Vec3
+    /// Its places `p`, a little in front of it, are where `p` along `normal` is `dist`.
+    pub dist: f32
+    /// How much of red, green and blue it throws back.
+    pub shade: bsp.Vec3
+    pub around: Box
+    /// The leaves around it, if there's any use for them.
+    pub leaves: Vec<u32>
+    /// The first is all of it. Halves come after the part that they are of.
+    pub parts: Vec<Part>
+}
+
+@derive(Copy)
+pub struct Part {
+    pub middle: bsp.Vec3
+    pub area: f32
+    /// The number of the first half, right before that of the other. 0 if it isn't cut.
+    pub halves: u32
+}
+
+/// What the world asks for.
+@derive(Copy, Eq, Show)
+pub struct Bounce {
+    /// How often light is thrown back at most.
+    pub times: u64 = 0
+    /// How bright it is then.
+    pub scale: f32 = 1.0
+    /// How much of a texture's own colour it takes on: 0 for none, and then every wall is grey.
+    pub colour_scale: f32 = 0.0
+    /// The length of a part at most.
+    pub longest: f32 = 32.0
+    /// Whether light that flickers or can be switched is thrown back too.
+    pub has_styles: bool = false
+}
+
+/// `entities` are the level's own. id's light has none of this.
+pub fn read_bounce(entities: [bsp.Entity], standard: Standard = .Bqlight) -> Bounce {
+    if entities.is_empty() || standard == .Light { return Bounce {} }
+    let world = entities[0]
+    Bounce {
+        times: std.num.clamp(number(world, "_bounce"), 0.0, 100.0).to_u64(),
+        scale: scale_of(world, "_bouncescale"),
+        colour_scale: number(world, "_bouncecolorscale").max(0.0),
+        longest: number_or(world, "_bouncelightsubdivision", 32.0).max(16.0),
+        has_styles: number(world, "_bouncestyled") > 0.0,
+    }
+}
+
+/// A number to multiply with. Unlike elsewhere, zero is as good as any other.
+priv fn scale_of(e: bsp.Entity, key: str) -> f32 { if value_of(e, key).is_some() { number(e, key).max(0.0) } else { 1.0 } }
+
+/// The parts of a face with these corners, or none if it's too small.
+pub fn cut_up(corners: [bsp.Vec3], longest: f32) -> Vec<Part> {
+    let .Some((middle, area)) = middle_of(corners) else { return [] }
+    if area < LEAST_AREA { return [] }
+    let parts: Vec<Part> = [Part { middle, area, halves: 0 }]
+    let outlines = [corners.to_vec()].to_vec()
+    let i: u64 = 0
+    while i < parts.len() && parts.len() < MOST_PARTS {
+        if cut_in_half(outlines[i], longest) is .Some(cut) {
+            parts[i].halves = parts.len().to_u32()
+            parts.append_copy([cut.0.0, cut.1.0])
+            outlines.push(cut.0.1)
+            outlines.push(cut.1.1)
+        }
+        i += 1
+    }
+    parts
+}
+
+/// The two halves with their corners, or `None` if it's short enough.
+priv fn cut_in_half(corners: [bsp.Vec3], longest: f32) -> Option<((Part, Vec<bsp.Vec3>), (Part, Vec<bsp.Vec3>))> {
+    let most = longest
+    let cut: Option<(u32, f32)> = .None
+    for axis in 0u32..3 {
+        let (low, high) = span(corners, axis)
+        if high - low > most {
+            most = high - low
+            cut = .Some((axis, (low + high) * 0.5))
+        }
+    }
+    let (axis, at) = cut?
+    .Some((half(corners, axis, at, 1.0)?, half(corners, axis, at, -1.0)?))
+}
+
+priv fn half(corners: [bsp.Vec3], axis: u32, at: f32, sign: f32) -> Option<(Part, Vec<bsp.Vec3>)> {
+    let side = side_of(corners, axis, at, sign)
+    let (middle, area) = middle_of(side)?
+    .Some((Part { middle, area, halves: 0 }, side))
+}
+
+/// Finds the faces that throw light back: those that are solid and have light of their own.
+pub fn Scene.find_walls(s: Scene, l: bsp.Level) -> Vec<Wall> needs { std.tasks.Tasks } {
+    let is_solid = Vec.from_fn(s.models.len()) { i => s.models[i].throws_back && (i == 0 || s.casters.any { c => c.is_solid(i) }) }
+    let faces = [i for i in 0..l.faces.len() if is_solid[s.owners[i].to_u64()] && is_wall(l, i)]
+    let walls = std.tasks.par_map_dynamic(faces.view_of(), FACES_AT_ONCE) { face => s.read_wall(l, face) }
+    walls.retain { w => !w.parts.is_empty() }
+    walls
+}
+
+priv fn is_wall(l: bsp.Level, face: u64) -> bool {
+    let name = lower(texture_name(l, face))
+    let is_clear = std.bytes.starts_with(name, "{") || std.bytes.starts_with(name, "*")
+    !is_clear && !std.bytes.eq(name, "skip") && !is_trigger(l, face) && l.tex_infos[l.faces[face].tex_info.to_u64()].flags & 1 == 0
+}
+
+priv fn Scene.read_wall(s: Scene, l: bsp.Level, face: u64) -> Wall {
+    let f = l.faces[face]
+    let texture = l.tex_infos[f.tex_info.to_u64()].texture.to_u64()
+    let model = s.owners[face].to_u64()
+    let normal = l.planes[f.plane.to_u64()].normal.scale(if f.is_back { -1.0 } else { 1.0 })
+    let corners = [c.add(s.models[model].offset).add(normal.scale(HEIGHT)) for c in face_corners(l, f)]
+    let around = Box.around(if corners.is_empty() { ZERO } else { corners[0] }, corners)
+    Wall {
+        model,
+        normal,
+        dist: l.planes[f.plane.to_u64()].dist * (if f.is_back { -1.0 } else { 1.0 }) + normal.dot(s.models[model].offset) + HEIGHT,
+        shade: if texture < s.shades.len() { s.shades[texture] } else { GREY },
+        around,
+        leaves: if s.passages.is_none() { [] } else { s.tree.leaves_in(around.widened(AROUND), STEPS_FOR_FACE) ?? [] },
+        parts: cut_up(corners, s.bounce.longest),
+    }
+}
+
+/// A wall without a colour of its own throws this much back.
+priv const GREY: bsp.Vec3 = bsp.Vec3 { x: 0.49803922, y: 0.49803922, z: 0.49803922 }
+
+/// How much light each of the level's textures throws back. Without a palette, all of them are grey.
+pub fn read_shades(l: bsp.Level, colour_scale: f32, palette: [u8]) -> Vec<bsp.Vec3> {
+    Vec.from_fn(l.textures.len()) { i =>
+        if colour_scale == 0.0 { return GREY }
+        let .Some(own) = average_colour(l, i, palette) else { return GREY }
+        let mixed = GREY.add(own.sub(GREY).scale(colour_scale))
+        bsp.vec3(mixed.x.max(0.0), mixed.y.max(0.0), mixed.z.max(0.0))
+    }
+}
+
+/// Red, green and blue of 256 colours.
+pub const PALETTE_SIZE: u64 = 768
+
+/// The average of a texture's texels, from 0 to 1.
+priv fn average_colour(l: bsp.Level, number: u64, palette: [u8]) -> Option<bsp.Vec3> {
+    let mips = l.textures.get(number)?.mips?
+    if palette.len() < PALETTE_SIZE || mips[0].is_empty() { return .None }
+    let sums = [0u64; 3]
+    for texel in mips[0] { for i in 0..3u64 { sums[i] += palette[texel.to_u64() * 3 + i].to_u64() } }
+    let all = mips[0].len().to_f32() * 255.0
+    .Some(bsp.vec3(sums[0].to_f32() / all, sums[1].to_f32() / all, sums[2].to_f32() / all))
+}
