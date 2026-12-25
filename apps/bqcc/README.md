@@ -155,6 +155,8 @@ Compiling version 1.06 of Quake's QuakeC, in processor time, without what each c
 
 These are from an Apple M4 Pro, with the other three built with `-O3`. They don't do the same work: fteqcc and gmqcc optimize a little, and their programs are smaller. [`bqbench compilers`](../../bench/README.md) measures them again.
 
+It uses one core, as more would hardly help. About half of the time goes on splitting the files into words, which has to be in order, as macros go from one to the next, and on writing the code, where every global has its place by what came before it. Only parsing and checking could be done beside those. If they took no time at all, it would be 1.7 times as fast. Tried with `std.tasks`, it was 1.1 to 1.2 times.
+
 ## What it doesn't take yet
 
 - Blood and QuakeC in one program. A game in Blood declares the builtins that it calls, which other files would too.
