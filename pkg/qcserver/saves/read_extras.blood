@@ -1,0 +1,146 @@
+/// Reads the comment after the entities: see `extras.blood`.
+namespace qcserver
+
+/// The greatest number that a light style can have.
+priv const LAST_STYLE: u64 = 65535
+
+/// Reads the comment after the last entity, if there is one.
+pub fn State.read_extras(mut state: State, mut lines: Lines) fails { SaveError } {
+    while lines.next() is .Some(line) {
+        if !std.bytes.starts_with(line, "/*") || ends_comment(line) { continue }
+        while lines.next() is .Some(inside) {
+            if ends_comment(inside) { return }
+            let w = Words { text: inside, line: lines.number }
+            if w.has_more() { state.read_extra(mut w)? }
+        }
+        fail lines.error("the comment after the entities has no end")
+    }
+}
+
+priv fn ends_comment(line: [u8]) -> bool { std.bytes.find(line, 0, line.len(), "*/") < line.len() }
+
+/// Reads one line. Other engines have lines that mean nothing here.
+priv fn State.read_extra(mut state: State, mut w: Words) fails { SaveError } {
+    let name = w.name()?
+    if (try std.text.strip_prefix(name, "bq.")) is .Ok(own) { return state.read_own(own, mut w)? }
+    match std.text.strip_prefix(name, "sv.") ?? name {
+        "lightstyle" | "lightstyles" => state.set_style(w.count()?, w.next()?, w)?
+        "model" | "model_precache" => state.models.push(w.precached(state.models.len())?)
+        "sound" | "sound_precache" => state.sounds.push(w.precached(state.sounds.len())?)
+        "serverflags" => state.server_flags = w.float()?
+        _ => {}
+    }
+}
+
+priv fn State.set_style(mut state: State, style: u64, move pattern: Vec<u8>, w: Words) fails { SaveError } {
+    if style > LAST_STYLE { fail w.error("there is no light style $style") }
+    state.light_styles.retain { entry => entry.0 != style }
+    state.light_styles.push((style, pattern))
+}
+
+/// The name of what was precached after `count` others.
+priv fn Words.precached(mut w: Words, count: u64) -> str fails { SaveError } {
+    if w.count()? != count + 1 { fail w.error("number ${count + 1} is missing") }
+    std.text.from_utf8_lossy(w.rest()?)
+}
+
+/// Reads a line that only we write.
+priv fn State.read_own(mut state: State, name: str, mut w: Words) fails { SaveError } {
+    if state.links is .None && name != "save" { fail w.error("bq.save should come first") }
+    match name {
+        "save" => state.expect_extras(mut w)?
+        "program" => state.vm.program = w.bits()?
+        "time" => state.vm.time = w.time()?
+        "random" => state.vm.random = qcvm.Random.from_state(w.count()?)
+        "tokens" => while w.has_more() { state.vm.tokens.push(w.next()?) }
+        "players" => {
+            let places = w.count()?
+            if places == 0 || places > MAX_PLAYERS { fail w.error("there can't be $places players") }
+            state.vm.players = places
+            state.clients = Vec.filled(places, .None)
+        }
+        "client" => {
+            let place = w.count()?
+            if place == 0 || place > state.clients.len() { fail w.error("there is no place for player $place") }
+            state.clients[place - 1] = .Some(w.client()?)
+        }
+        "set" => state.settings.push((w.name()?, w.name()?))
+        "alias" => state.aliases.push(console.Alias { name: w.name()?, text: w.name()?, source: .Game })
+        "commands" => state.commands = w.next()?
+        "watch" => state.watch = Watch { player: w.entity()?, checked_at: w.time()?, eyes: w.vector()? }
+        "static" | "ambient" | "message" => {
+            let scenery = state.scenery.take() ?? []
+            scenery.append_move(w.events(name)?)
+            state.scenery = .Some(scenery)
+        }
+        "links" => {
+            let links = state.links.take() ?? []
+            while w.has_more() { links.push(w.entity()?) }
+            state.links = .Some(links)
+        }
+        "global" => state.vm.globals.push(w.variable()?)
+        "field" => {
+            let i = state.entity_in(mut w)?
+            state.vm.entities[i].fields.push(w.variable()?)
+        }
+        "removed" => {
+            let i = state.entity_in(mut w)?
+            state.vm.entities[i].removed_at = .Some(w.float()?)
+        }
+        "present" => {
+            let i = state.entity_in(mut w)?
+            state.vm.entities[i].removed_at = .None
+        }
+        _ => fail w.error("nothing is called bq.${progs.printable(name)}")
+    }
+}
+
+/// Forgets what Quake's part says about things that the lines from here on say in full.
+priv fn State.expect_extras(mut state: State, mut w: Words) fails { SaveError } {
+    let version = w.count()?
+    if version != EXTRAS_VERSION { fail w.error("a later version wrote this, and it can't be read") }
+    state.settings.clear()
+    state.light_styles.clear()
+    state.scenery = .Some([])
+    state.links = .Some([])
+}
+
+/// The next word as the number of an entity that the save has.
+priv fn State.entity_in(state: State, mut w: Words) -> u64 fails { SaveError } {
+    let e = w.entity()?
+    if e.slot() >= state.vm.entities.len() { fail w.error("there is no entity ${e.index}") }
+    e.slot()
+}
+
+/// Reads what `Client.push_to` wrote.
+priv fn Words.client(mut w: Words) -> Client fails { SaveError } {
+    let client = Client { name: w.name()?, colours: w.integer()? }
+    let angles = w.vector()?
+    let speeds = w.vector()?
+    let input = Input { angles, forward: speeds.x, side: speeds.y, up: speeds.z, fire: w.flag()?, jump: w.flag()?, impulse: w.integer()?.to_u8() }
+    let camera = w.entity()?
+    client.input = input
+    if camera != qcvm.WORLD { client.camera = .Some(camera) }
+    if w.has_more() {
+        let parms = [0.0f32; 16]
+        for parm in mut parms { parm = w.float()? }
+        client.parms = .Some(parms)
+    }
+    client
+}
+
+/// Reads what `Event.push_to` wrote.
+priv fn Words.events(mut w: Words, kind: str) -> Vec<Event> fails { SaveError } {
+    match kind {
+        "static" => [.Static { model: w.name()?, frame: w.integer()?, colormap: w.integer()?, skin: w.integer()?, origin: w.vector()?, angles: w.vector()? }]
+        "ambient" => {
+            let (name, volume, attenuation) = (w.name()?, w.integer()?, w.float()?)
+            [.Ambient { origin: w.vector()?, name, volume, attenuation }]
+        }
+        _ => {
+            let bytes = std.text.from_hex(w.name()?) catch { _ => fail w.error("the message isn't made of pairs of digits") }
+            let events = try read_message(.Init, bytes, [])
+            events.ok() ?? [.Message { to: .Init, bytes }]
+        }
+    }
+}

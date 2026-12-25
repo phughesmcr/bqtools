@@ -1,0 +1,165 @@
+namespace qcserver
+
+priv fn game() -> progs.Program fails { progs.Error } { progs.Program.from_bytes(game_program(.WithPlayers).finish())? }
+
+/// The busy room, with things in it that are hard to write as text.
+priv fn odd_room() -> Server needs { qcvm.Console } fails { progs.Error, Level.Error, qcvm.Fault.Kind } {
+    let sv = busy_room()?
+    let _ = sv.run_frames(4)?
+    let e = qcvm.Entity.at(4)
+    sv.vm.set_vector(e, .Avelocity, qcvm.vec3(-0.0, 0.1, std.f32.from_bits(0x7fc00001)))?
+    sv.vm.set_word(e, .Message, sv.vm.strings.keep(std.bytes.of_str("}*/ \"a\\\" \\n\r\n\u{1}é")))?
+    sv.vm.set_word(e, .Netname, sv.vm.strings.keep([]))?
+    sv.outbox.send(.Static { model: "progs/ball.mdl", frame: -1, colormap: 0, skin: 2, origin: qcvm.vec3(0.1, 0.2, 0.3), angles: qcvm.ZERO })
+    sv.outbox.send(.Music { to: .Init, track: 4, next: 5 })
+    sv.outbox.send(.Message { to: .Init, bytes: [200, 1] })
+    sv.change_setting("motd", "two\nlines and a \"quote\"")
+    sv
+}
+
+/// Goes on from a save, and says what was lost.
+priv fn reloaded(save: [u8]) -> (Server, Vec<qcvm.Loss>) needs { qcvm.Console } fails { SaveError, progs.Error, Level.Error, qcvm.Fault.Kind } {
+    let sv = fresh_server()?
+    let losses = sv.restore(room(WORLDSPAWN)?, State.from_save(save, game()?)?)?
+    (sv, losses)
+}
+
+test "a level goes on from a save as it would have" {
+    provide { qcvm.Console.Null } {
+        let sv = odd_room()?
+        for _ in 0..4 {
+            let state = sv.state()
+            let (other, losses) = reloaded(state.to_save(game()?, "the Busy Room"))?
+            assert losses.is_empty()
+            assert other.state() == state
+            let _ = sv.run_frames(3)?
+        }
+    }
+}
+
+test "the player gets the speed that FTEQW looks for" {
+    provide { qcvm.Console.Null } {
+        let sv = odd_room()?
+        sv.change_setting("sv_maxspeed", "400")
+        let saved = bsp.read_entities(entities_of(sv.state().to_save(game()?, ""))).list
+        assert saved[2].get("maxspeed") == .Some(std.bytes.of_str("400")) && saved[2].get("gravity") == .Some(std.bytes.of_str("1"))
+        assert saved[1].get("maxspeed") is .None
+    }
+}
+
+/// The part of a save that starts with the globals.
+priv fn entities_of(save: Vec<u8>) -> Vec<u8> { save[std.bytes.find(save, 0, save.len(), "\n{\n") + 1..].to_vec() }
+
+/// A save as id's engine writes it, for the test's game.
+priv fn plain_save(version: str, after: str) -> str {
+    let parms = "7\n".repeat(16)
+    let styles = "a\n".repeat(64)
+    """
+    $version
+    The_Test_Room_________kills:__0/__3____
+    ${parms}2.000000
+    test
+    12.500000
+    ${styles}{
+    "touches" "4.000000"
+    "note" "hello\\nthere"
+    "stranger" "1"
+    }
+    {
+    "classname" "worldspawn"
+    "model" "maps/test.bsp"
+    }
+    {
+    "classname" "player"
+    "netname" "ranger"
+    "origin" "1.5 -20 24.03125"
+    "v_angle" "10 90 0"
+    "owner" "2"
+    "think" "tick"
+    "touch" "nothing"
+    "drawflags" "96"
+    }
+    {
+    }
+    $after
+    """
+}
+
+test "an old engine's save goes on too" {
+    provide { qcvm.Console.Null } {
+        let foreign = "/*\n// FTE extended savegame\nsv.lightstyles 2 \"xyz\" 1 1 1\nsv.model_precache 1 maps/test.bsp\nsv.serverflags 3\nsv.buffer 1\n*/"
+        for (version, after) in [("5", ""), ("6\nid1", ""), ("5", foreign)] {
+            let save = std.bytes.of_str(plain_save(version, after))
+            let (sv, losses) = reloaded(save)?
+            assert losses == [.Variable("stranger"), .Function("nothing")]
+            assert sv.touches()? == 4.0 && sv.vm.time == 12.5 && sv.settings.number("skill") == 2.0
+            assert std.bytes.eq(sv.vm.text(sv.vm.word(PLAYER, .Netname)?)?, "ranger")
+            assert sv.vm.vector(PLAYER, .Origin)? == qcvm.vec3(1.5, -20.0, 24.03125)
+            assert sv.vm.entity(PLAYER, .Owner)? == qcvm.Entity { index: 2 } && !sv.vm.entities.is_in_use(qcvm.Entity { index: 2 })
+            assert sv.clients.len() == 1 && sv.clients[0] is .Some(client) && client.input.angles == qcvm.vec3(10.0, 90.0, 0.0)
+            let bright = if after.is_empty() { "a" } else { "xyz" }
+            assert sv.lasting_events().contains(.LightStyle { style: 2, pattern: std.bytes.of_str(bright) })
+            assert sv.run_frames(2)? == 0
+        }
+    }
+}
+
+test "what is wrong with a save has a line" {
+    let whole = plain_save("5", "")
+    for (save, line, why) in [
+        ("", 1u64, "the version is missing"),
+        ("7\n", 1, "version 7 isn't one of Quake's saved games"),
+        ("5\nname\nseven\n", 3, "what the player brought along has to be a number"),
+        (whole.replace("12.500000", "soon"), 21, "soon isn't a time"),
+        (whole.replace("\"owner\" \"2\"", "\"owner\" }"), 95, "in an entity from here on: closing brace without data"),
+        (plain_save("5", "/*\nsv.sound_precache 2 \"a.wav\"\n*/"), 108, "number 1 is missing"),
+        (plain_save("5", "/*\nbq.save 2\n*/"), 108, "a later version wrote this, and it can't be read"),
+        (plain_save("5", "/*\nbq.time 1\n*/"), 108, "bq.save should come first"),
+        (plain_save("5", "/*\nbq.save 1\nbq.field 3 0 float 1\n*/"), 109, "there is no entity 3"),
+        (plain_save("5", "/*\nbq.save 1\n"), 108, "the comment after the entities has no end"),
+    ] {
+        let found = (try State.from_save(std.bytes.of_str(save), game()?)).err().get()?
+        assert found.line == line && found.why == why
+    }
+}
+
+test "a save that was cut short is an error, or one without its comment" {
+    provide { qcvm.Console.Null } {
+        let program = game()?
+        let save = odd_room()?.state().to_save(program, "the Busy Room")
+        let after = std.bytes.find(save, 0, save.len(), "\n/*\n") + 1
+        for end in 0..save.len() - 1 {
+            let is_whole = (try State.from_save(save[..end], program)).is_ok()
+            // From here on, there is a world.
+            if end > after + 1 { assert !is_whole }
+        }
+    }
+}
+
+test "damaged saves never trap" (seed: u64) {
+    provide { qcvm.Console.Null } {
+        let program = game()?
+        let save = odd_room()?.state().to_save(program, "the Busy Room")
+        verify.property(seed: seed, trials: 300) { mut t =>
+            let damaged = save.clone()
+            for _ in 0..1 + t.pick(4) {
+                let at = t.pick(damaged.len())
+                match t.pick(3) {
+                    0 => damaged[at] = t.draw<u8>()
+                    1 => damaged[at] = '0' + t.pick(10).to_u8()
+                    // A part of the text, somewhere else.
+                    _ => {
+                        let from = t.pick(damaged.len())
+                        let part = damaged[from..std.num.min(from + t.pick(40), damaged.len())].to_vec()
+                        part.push_bytes(damaged[at..])
+                        damaged.truncate(at)
+                        damaged.append_move(part)
+                    }
+                }
+            }
+            let found: Option<(Server, Vec<qcvm.Loss>)> = try reloaded(damaged)
+            if found is .Some((sv, _)) { let _ = try sv.run_frames(3) }
+            true
+        }
+    }
+}

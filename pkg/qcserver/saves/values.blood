@@ -1,0 +1,105 @@
+/// The program's variables as text, in both of the ways that a saved game has them.
+namespace qcserver
+
+/// The variables as every engine writes them, but for those that it can't.
+pub fn plain_entity(variables: [qcvm.Variable], kinds: Map<str, progs.ValueKind>) -> bsp.Entity {
+    let entity = bsp.Entity {}
+    for variable in variables {
+        let .Name(name) = variable.key else { continue }
+        let .Some(text) = plain_text(variable.value, kinds.lookup(name)) else { continue }
+        // To them, a key or value that starts with a closing brace ends the entity, even in quotes.
+        if name.starts_with("}") || std.bytes.starts_with(text, "}") { continue }
+        entity.pairs.push(bsp.Pair { key: std.bytes.of_str(name), value: text })
+    }
+    entity
+}
+
+priv fn plain_text(value: qcvm.Value, kind: Option<progs.ValueKind>) -> Option<Vec<u8>> {
+    match value {
+        // Other engines take a zero byte for the end of the file.
+        .Text(text) => if text.contains(0) { .None } else { .Some(text.clone()) }
+        .Float(x) => .Some(std.bytes.of_str(number_text(x)))
+        .Vector(v) => .Some(std.bytes.of_str("${number_text(v.x)} ${number_text(v.y)} ${number_text(v.z)}"))
+        .Entity(e) => .Some(std.bytes.of_str("${e.index}"))
+        .Function(name) | .Field(name) => .Some(std.bytes.of_str(name))
+        .Word(0) if kind == .Some(.Text) => .Some([])
+        // id's engine stops at a function without a name.
+        .Word(_) => .None
+    }
+}
+
+/// Fields that FTEQW keeps for itself, and saves whether the program has them or not.
+priv const ENGINE_FIELDS: [str; 11] = [
+    "gravity", "maxspeed", "movement", "clientcolors", "drawflags", "uniquespawnid", "Version", "dimension_solid"
+    "dimension_hit", "dimension_see", "dimension_seen"
+]
+
+/// Reads what an engine wrote. A variable that the program doesn't have is a text, which `Vm.restore` has no place for.
+pub fn read_plain(entity: bsp.Entity, kinds: Map<str, progs.ValueKind>) -> Vec<qcvm.Variable> {
+    let found: Vec<qcvm.Variable> = []
+    for pair in entity.pairs {
+        let name = std.text.from_utf8_lossy(pair.key)
+        if !kinds.contains(name) && (ENGINE_FIELDS.any { field => field == name }) { continue }
+        found.push(qcvm.Variable { value: plain_value(pair.value, kinds.lookup(name)), key: .Name(name) })
+    }
+    found
+}
+
+priv fn plain_value(text: [u8], known: Option<progs.ValueKind>) -> qcvm.Value {
+    let .Some(kind) = known else { return .Text(text.to_vec()) }
+    match kind {
+        .Float => .Float(words.atof(text))
+        .Vector => {
+            let found = vector_words(text)
+            .Vector(qcvm.vec3(std.f32.from_bits(found[0]), std.f32.from_bits(found[1]), std.f32.from_bits(found[2])))
+        }
+        .Entity => .Entity(qcvm.Entity { index: words.atof(text).to_i32().to_u32() })
+        _ if text.is_empty() => .Word(0)
+        // FTEQW also writes one letter and a colon for no function at all.
+        .Function if text.len() == 2 && text[1] == ':' => .Word(0)
+        .Function => .Function(std.text.from_utf8_lossy(text))
+        .Field => .Field(std.text.from_utf8_lossy(text))
+        .Text | .Void | .Other => .Text(text.to_vec())
+    }
+}
+
+/// Writes a variable and the end of its line, so that it reads back the same to the last bit.
+pub fn push_exact(mut out: std.bytes.Bytes, variable: qcvm.Variable) {
+    match variable.key {
+        .Name(name) => push_quoted(mut out, name)
+        .Place(at) => out.push_str("$at")
+    }
+    match variable.value {
+        .Word(word) => out.push_str(" word ${bits_text(word)}")
+        .Float(x) => out.push_str(" float ${exact_text(x)}")
+        .Vector(v) => out.push_str(" vector ${exact_vector(v)}")
+        .Entity(e) => out.push_str(" entity ${e.index}")
+        .Text(text) => push_named(mut out, " text ", text)
+        .Function(name) => push_named(mut out, " function ", name)
+        .Field(name) => push_named(mut out, " field ", name)
+    }
+    out.push_byte('\n')
+}
+
+priv fn push_named(mut out: std.bytes.Bytes, word: str, text: [u8]) {
+    out.push_str(word)
+    push_quoted(mut out, text)
+}
+
+/// Reads what `push_exact` wrote.
+pub fn Words.variable(mut w: Words) -> qcvm.Variable fails { SaveError } {
+    let is_named = w.has_more() && w.text[w.at] == '"'
+    let key: qcvm.Key = if is_named { .Name(w.name()?) } else { .Place(w.count()?) }
+    let kind = w.name()?
+    let value: qcvm.Value = match kind {
+        "word" => .Word(w.bits()?)
+        "float" => .Float(w.float()?)
+        "vector" => .Vector(w.vector()?)
+        "entity" => .Entity(w.entity()?)
+        "text" => .Text(w.next()?)
+        "function" => .Function(w.name()?)
+        "field" => .Field(w.name()?)
+        _ => fail w.error("nothing is a ${progs.printable(kind)}")
+    }
+    qcvm.Variable { key, value }
+}

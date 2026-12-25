@@ -2,7 +2,7 @@
 
 The rules of Quake around [qcvm](../qcvm/README.md), as a library: levels, monsters, physics, doors, weapons and players. It draws nothing, plays no sound and opens no file. Its host gives it levels and what players do, and gets back what they see, as values, and what happens, as events.
 
-[bqclient](../../apps/bqclient/README.md) plays it in a terminal, and [bqserver](../../apps/bqserver/README.md) runs id Software's levels without a screen. It has no saved games, cheats or network. The rerelease's texts leave it as the program sends them, for the host to put into words.
+[bqclient](../../apps/bqclient/README.md) plays it in a terminal, and [bqserver](../../apps/bqserver/README.md) runs id Software's levels without a screen. It has no cheats or network. The rerelease's texts leave it as the program sends them, for the host to put into words.
 
 ## Using it
 
@@ -22,7 +22,7 @@ loop {
 
 `server.lasting_events()` has the light styles, torches and ambient sounds that the level has sent, for a host that comes later.
 
-`server.state()` is all of a running level as plain data, and `restore` goes on from it, also with a program that was changed since. In the same one, the game goes on exactly as it would have.
+`server.state()` is all of a running level as plain data, and `restore` goes on from it, also with a program that was changed since. In the same one, the game goes on exactly as it would have. `state.to_save(program, "the Slipgate Complex")` turns it into a saved game, and `State.from_save(text, program)` turns that back: see [below](#saved-games).
 
 Boxes of ammunition and health are levels of their own, in files like `maps/b_shell0.bsp`. Before `enter_level`, `server.missing_models(level)` says which of those it could use, and `add_brush_file` gives it one.
 
@@ -46,6 +46,24 @@ These are the differences:
 - An alias that a program made runs as the program's own command, whoever types it. In FTEQW that depends on how it was made.
 - In messages that a program writes itself, places reach 4096 units from the middle, as in Quake. FTEQW goes further on a level that is larger.
 
+## Saved games
+
+A save is version 5 of Quake's own format, the `.sav` that other engines write too. It has the skill, the level, the light styles, the program's globals and the entities. That isn't enough to go on exactly, so the rest follows after the last entity, in a `/* */` comment like the one that FTEQW writes. [saves/extras.blood](saves/extras.blood) lists what's in it.
+
+To check that, I ran the levels of id's game, its two mission packs, the rerelease's games and LibreQuake for 8 to 30 seconds, alone and with a player, and `bqserver compare --reload 0.5` saved and loaded one of the two games every half second. No level played differently.
+
+| Engine | Our saves in it | |
+|---|---|---|
+| FTEQW | Loads them, plays on and saves them again | Tried, with two saves on the rerelease's e1m1 |
+| QuakeSpasm, Ironwail | Should load them, and pass over the comment | From their sources |
+| Quakespasm-Spiked | Should load them, with FTEQW's lines from the comment | From its source |
+| id's original | Should stop with an error at the comment, as it would at that of FTEQW's saves | From its source |
+
+The other way round, two saves that FTEQW made load here and play on. A save from another engine doesn't have everything, so the game goes on nearly as it was. Version 6, which the rerelease writes, is read as Ironwail's source has it: version 5 with the game's name on the second line. I had no such file to try.
+
+- A save isn't trusted. A damaged one is a `SaveError` with the number of a line, and what the program has no place for comes back from `restore` as a list.
+- FTEQW saves a game with several players as a folder of files, which isn't read here.
+
 ## The files
 
 | Folder | What's in it |
@@ -55,7 +73,7 @@ These are the differences:
 | `physics/` | How things move |
 | `game/` | Starting levels, running frames, players |
 | `view/` | What a player sees |
-| `messages/` | The bytes that programs write to players, turned into events |
-| `saves/` | The state of a level, to go on from later |
+| `messages/` | The bytes that programs write to players, turned into events and back |
+| `saves/` | The state of a level, to go on from later, and saved games |
 | `builtins/` | What programs ask of a level |
 | `testing/` | What the tests share |
