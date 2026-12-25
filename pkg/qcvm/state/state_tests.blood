@@ -1,0 +1,162 @@
+namespace qcvm
+
+priv const KINDS: [(str, progs.ValueKind); 6] = [
+    ("count", .Float), ("place", .Vector), ("words", .Text), ("friend", .Entity), ("next", .Function), ("which", .Field)
+]
+
+/// A program with a global and a field of each kind, in the order of `KINDS` or backwards. It also has a word
+/// without a name, at the end of its globals.
+priv fn varied_program(is_backwards: bool) -> progs.Assembler {
+    let a = bare_program()
+    a.field("", .Void)
+    let kinds = KINDS.to_vec()
+    if is_backwards { kinds.reverse() }
+    for (name, kind) in kinds {
+        let _ = a.global(name, kind)
+        a.field(name, kind)
+    }
+    for name in if is_backwards { ["walk", "stand"] } else { ["stand", "walk"] } {
+        let _ = a.function(name, progs.Locals {})
+        a.emit(.Done, [])
+    }
+    let _ = a.word(0)
+    a
+}
+
+/// Something for each of those variables to hold.
+priv fn some_variables() -> Vec<Variable> {
+    let values: Vec<Value> = [
+        .Float(-0.0), .Vector(vec3(0.1, std.f32.from_bits(0x7fc0_1234), -3.5)), .Text(std.bytes.of_str("one\ntwo"))
+        .Entity(Entity { index: 2 }), .Function("walk"), .Field("words")
+    ]
+    [Variable { key: .Name(KINDS[i].0.clone()), value: values[i].clone() } for i in 0..KINDS.len()]
+}
+
+/// The state of a level with a player, a monster and one that is gone.
+priv fn some_state(program: progs.Program) -> State {
+    State {
+        program: program.checksum(),
+        globals: some_variables(),
+        entities: [EntityState {}, EntityState {}, EntityState { fields: some_variables() }, EntityState { removed_at: .Some(7.5), fields: some_variables() }],
+        players: 1,
+        time: 12.345678901,
+        random: Random.from_state(77),
+        tokens: [std.bytes.of_str("give"), std.bytes.of_str("")],
+    }
+}
+
+/// Whether every one of `wanted` is among `variables`.
+priv fn has_all(variables: [Variable], wanted: [Variable]) -> bool { wanted.all { variable => variables.any { other => other == variable } } }
+
+test "a state comes back as it was, to the last bit" {
+    let vm = vm_with(varied_program(false))?
+    let state = some_state(vm.program)
+    assert vm.restore(state)?.is_empty()
+    let again = vm.state()
+    assert has_all(again.globals, state.globals)
+    assert again == State { globals: again.globals.clone(), ..state }
+    assert !vm.is_loading
+}
+
+test "a changed program gets what it has by the same name" {
+    let vm = vm_with(varied_program(true))?
+    let state = some_state(progs.Program.from_bytes(varied_program(false).finish())?)
+    assert vm.restore(state)?.is_empty()
+    let again = vm.state()
+    assert has_all(again.globals, state.globals)
+    assert has_all(again.entities[2].fields, state.entities[2].fields)
+}
+
+test "words without a name come back too, but only in the same program" {
+    let vm = vm_with(varied_program(false))?
+    let last = vm.program.global_count() - 1
+    vm.globals.set_word(last, 0x1234_5678)
+    vm.globals.set_word(progs.PARMS, vm.strings.add(std.bytes.of_str("not lost")))
+    let state = vm.state()
+    vm.restart(0)
+    assert vm.restore(state)?.is_empty()
+    assert vm.globals.word(last) == 0x1234_5678
+    assert vm.text(vm.globals.word(progs.PARMS))? == b"not lost"
+
+    let other = vm_with(varied_program(true))?
+    assert other.restore(state)?.is_empty()
+    assert other.globals.word(last) == 0
+}
+
+test "no text is something else than an empty one" {
+    let vm = vm_with(varied_program(false))?
+    let at = vm.program.find_global("words").get()?.at
+    let empty = Variable { key: .Name("words"), value: .Text([]) }
+    assert !vm.state().globals.contains(empty)
+    vm.globals.set_word(at, vm.strings.add([]))
+    let state = vm.state()
+    assert state.globals.contains(empty)
+    let _ = vm.restore(state)?
+    assert vm.globals.word(at) != 0
+}
+
+test "the next entity gets the place that it would have got" {
+    let vm = vm_with(bare_program())?
+    vm.time = 10.0
+    let gone = vm.spawn()?
+    let _ = vm.spawn()?
+    vm.remove(gone)?
+    let state = vm.state()
+    vm.time = 11.0
+    assert vm.spawn()? == gone
+    let _ = vm.restore(state)?
+    vm.time = 10.4
+    assert vm.spawn()? != gone
+    vm.time = 11.0
+    assert vm.spawn()? == gone
+}
+
+test "what a program has no place for is left out, and named" {
+    let vm = vm_with(varied_program(false))?
+    let state = some_state(vm.program)
+    state.globals = [
+        Variable { key: .Name("gone"), value: .Float(1.0) }
+        Variable { key: .Name("count"), value: .Text(std.bytes.of_str("1")) }
+        Variable { key: .Name("next"), value: .Function("run") }
+        Variable { key: .Name("which"), value: .Field("run") }
+        Variable { key: .Name("friend"), value: .Entity(Entity { index: 4 }) }
+        Variable { key: .Name("count"), value: .Float(2.0) }
+        // These are out of range, and nobody misses them.
+        Variable { key: .Place(vm.globals.len() - 2), value: .Vector(ZERO) }
+        Variable { key: .Place(std.u64.MAX), value: .Word(1) }
+    ]
+    let losses = vm.restore(state)?
+    assert losses == [.Variable("gone"), .Variable("count"), .Function("run"), .Variable("run"), .Entity(4)]
+    assert losses[0].message() == "no variable gone of that type"
+    assert vm.globals.float(vm.program.find_global("count").get()?.at) == 2.0
+}
+
+test "a state can't ask for more entities than there may be" {
+    let vm = vm_with(bare_program())?
+    let state = vm.state()
+    for players in [MAX_ENTITIES, std.u64.MAX] {
+        assert (try vm.restore(State { players, ..state.clone() })).is_err()
+    }
+}
+
+/// A word that is often one of the engine's texts.
+priv fn any_word(mut t: std.Tape, mut vm: Vm) -> u32 {
+    if t.pick(4) == 0 { vm.strings.add([t.draw<u8>() for _ in 0..t.pick(5)]) } else { t.draw<u32>() }
+}
+
+test "whatever the program's memory holds, its state comes back" (seed: u64) {
+    verify.property(seed: seed, trials: 200) { mut t =>
+        let vm = vm_with(varied_program(false))?
+        let e = vm.spawn()?
+        for def in vm.program.global_defs() {
+            // The engine's own functions never leave a number here that isn't an entity's.
+            if def.is_saved && def.kind != .Entity { vm.globals.set_word(def.at, any_word(mut t, mut vm)) }
+        }
+        for def in vm.program.field_defs() {
+            if def.kind != .Void && def.kind != .Entity { vm.entities.set_word(vm.entities.place(e, def.at, 1)?, any_word(mut t, mut vm)) }
+        }
+        let state = vm.state()
+        let other = vm_with(varied_program(false))?
+        other.restore(state)?.is_empty() && other.state() == state
+    }
+}
