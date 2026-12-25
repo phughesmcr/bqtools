@@ -47,7 +47,7 @@ Some tools put more after a texture's pictures, such as a palette of its own or 
 
 ## Light
 
-A face has a grid of samples over its texture, and its size isn't in the file: every engine works it out from the face's edges, and has to get the same answer as the compiler. `light_map` does it as FTEQW does. In 699 levels, from Quake's own to large new ones, that fits the room that the compiler left for all but 1 face in 4000. Most of those are in Hipnotic's and Rogue's levels, and FTEQW works out the same size for them.
+A face has a grid of samples over its texture, and its size isn't in the file: every engine works it out from the face's edges, and has to get the same answer as the compiler. `light_map` does it as FTEQW does. In 699 levels, from Quake's own to large new ones, that fits the room that the compiler left for all but 1 face in 4000. Most of those are in Hipnotic's and Rogue's levels, and FTEQW's formula gives the same size for them.
 
 The samples are 16 texels apart, unless the block `LMSHIFT` says otherwise. The later block `DECOUPLED_LM` gives each face a grid of its own instead. This package doesn't read that one, so the light of such a level comes out wrong. It doesn't read the blocks `LMOFFSET` and `LMSTYLE` either, nor the setting `lightmap_scale` of the world, which FTEQW knows. None of the levels used them.
 

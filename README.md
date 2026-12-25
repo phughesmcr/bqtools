@@ -180,7 +180,9 @@ This is one Blood workspace. The apps are commands to build and run, and the pac
 | [progs](pkg/progs/README.md) | Reads, checks and writes bytecode |
 | [quakec](pkg/quakec/README.md) | Parses, checks and writes QuakeC |
 | [qc](pkg/qc/README.md) | Stands in for Quake's engine in tests |
+| [bsp](pkg/bsp/README.md) | Reads and writes whole levels |
 | [disk](pkg/disk/) | Reads files, in a PAK or not |
+| [words](pkg/words/README.md) | Splits text into words and numbers, as the engines do |
 
 [vendor/blood_syntax](vendor/blood_syntax/NOTICE.md) is a copy of Blood's own parser, for b2qc. Only bqclient reaches C, through Blood's `terminal` package. No code here uses a raw pointer.
 
@@ -204,6 +206,6 @@ This is one Blood workspace. The apps are commands to build and run, and the pac
 
 [GPL](LICENSE), version 2 or later. [COPYRIGHT](COPYRIGHT) lists whose work this follows.
 
-Thanks to id Software for releasing [Quake](https://github.com/id-Software/Quake) and [its tools](https://github.com/id-Software/Quake-Tools), and to those behind [FTEQW](https://github.com/fte-team/fteqw), [Ironwail](https://github.com/andrei-drexler/ironwail), [QuakeSpasm](https://github.com/sezero/quakespasm), FitzQuake, [gmqcc](https://github.com/graphitemaster/gmqcc), [QuakeC-releases](https://github.com/maddes-b/QuakeC-releases) and [Blood](https://github.com/anomalyco/blood).
+Thanks to id Software for releasing [Quake](https://github.com/id-Software/Quake) and [its tools](https://github.com/id-Software/Quake-Tools), and to those behind [FTEQW](https://github.com/fte-team/fteqw), [Ironwail](https://github.com/andrei-drexler/ironwail), [QuakeSpasm](https://github.com/sezero/quakespasm), FitzQuake, [gmqcc](https://github.com/graphitemaster/gmqcc), [QuakeC-releases](https://github.com/maddes-b/QuakeC-releases), [blood-qbsp](https://github.com/gsimone/blood-qbsp) and [Blood](https://github.com/anomalyco/blood).
 
 Quake is a trademark of its owner. This project isn't connected with or endorsed by id Software, Bethesda or ZeniMax.

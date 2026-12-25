@@ -38,16 +38,15 @@ Today [bqclient](apps/bqclient/README.md) shows a level as a map in a terminal, 
 
 ## The tools
 
-Today [bqcc](apps/bqcc/README.md) compiles the QuakeC that mods are written in now, along with all [six codebases of the re-release](https://github.com/id-Software/quake-rerelease-qc). It leaves out what those don't use, such as `#if` and macros with arguments, until a mod needs it. Maps still take other people's tools. In order:
+Today [bqcc](apps/bqcc/README.md) compiles the QuakeC that mods are written in now, along with all [six codebases of the re-release](https://github.com/id-Software/quake-rerelease-qc). It leaves out what those don't use, such as `#if` and macros with arguments, until a mod needs it. [bsp](pkg/bsp/README.md) reads and writes whole levels, with their textures, light and visibility. Making one still takes other people's tools. In order:
 
-1. **`bsp`.** *Next.* A package that reads and writes a whole level. The server reads only its own part of one now. The engine's walls need this first: it's the one place where the two lists meet.
-2. **`bqbsp`** turns the `.map` from an editor into a level, with textures from a WAD, and shows you where it leaks.
-3. **`bqvis`** works out what can be seen from where, on every core. A slow, obvious version stays beside the fast one, and random levels check that they agree.
-4. **`bqlight`** lights a level, with a `.lit` file for coloured light. Every face is a task of its own, with SIMD for the rays, and the file is the same however many cores made it.
+1. **`bqbsp`** turns the `.map` from an editor into a level, with textures from a WAD, and shows you where it leaks.
+2. **`bqvis`** works out what can be seen from where, on every core. A slow, obvious version stays beside the fast one, and random levels check that they agree.
+3. **`bqlight`** lights a level, with a `.lit` file for coloured light. Every face is a task of its own, with SIMD for the rays, and the file is the same however many cores made it.
 
 Then an editor and this repository are enough to make a level, compile it and walk around in it.
 
-The map tools start from [id's own](https://github.com/id-Software/Quake-Tools/tree/master/qutils) and add what mappers use now: Valve 220 texture axes, BSP2 for big levels, and coloured light. `bqcc --std=qcc` writes the same bytes as `qcc` for Quake's own code, but these won't try to match id's.
+These three start from [blood-qbsp](https://github.com/gsimone/blood-qbsp) by Gianmarco, which does much of this in Blood already, and is used with permission. [id's own tools](https://github.com/id-Software/Quake-Tools/tree/master/qutils) are what we check them against. Ours will take what mappers use now: Valve 220 texture axes, BSP2 for big levels, and coloured light. `bqcc --std=qcc` writes the same bytes as `qcc` for Quake's own code, but these won't try to match id's.
 
 ## Not planned
 
