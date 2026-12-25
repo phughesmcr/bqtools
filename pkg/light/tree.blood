@@ -1,0 +1,193 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Follows trace.c in id's light and rays.blood in blood-qbsp. Copyright id Software and others: see COPYRIGHT.
+
+/// What stops light: a level's tree, with no more left of it than shadows need. It finds the places that a light can't
+/// reach, four of them at a time.
+namespace light
+
+/// What is on one side of a cut, where it isn't another cut's number.
+priv const OPEN: i32 = -1
+priv const SOLID: i32 = -2
+
+/// The planes that divide a level, down to where it's solid and where it isn't. Water and sky let light through.
+pub struct Tree {
+    priv cuts: Vec<Cut>
+    /// The first cut, or what fills a level without any.
+    priv root: i32
+}
+
+@derive(Copy)
+priv struct Cut {
+    normal: bsp.Vec3
+    dist: f32
+    /// 0, 1 or 2 if the normal is an axis.
+    axis: u32
+    front: i32
+    back: i32
+}
+
+/// The world's tree. As in id's light, doors and other models throw no shadows.
+pub fn Tree.from_level(l: bsp.Level) -> Tree {
+    let cuts = l.nodes.map { n =>
+        let plane = l.planes[n.plane.to_u64()]
+        Cut { normal: plane.normal, dist: plane.dist, axis: plane.axis, front: child(l, n.front), back: child(l, n.back) }
+    }
+    Tree { cuts, root: if l.models.is_empty() { OPEN } else { child(l, l.models[0].root) } }
+}
+
+priv fn child(l: bsp.Level, c: bsp.Child) -> i32 {
+    match c {
+        .Node(i) => i.to_i32()
+        .Leaf(i) => if l.leaves[i.to_u64()].contents == -2 { SOLID } else { OPEN }
+    }
+}
+
+/// The ways from one point to four others.
+@derive(Copy)
+priv struct Ways {
+    x: simd<f32, 4>
+    y: simd<f32, 4>
+    z: simd<f32, 4>
+}
+
+/// A part of the tree that some of four lines still have to go through.
+@derive(Copy)
+priv struct Stretch {
+    part: i32
+    /// A bit for each line that goes there.
+    lines: u32
+    /// Where they enter it and leave it: 0 is their start and 1 their end.
+    enter: simd<f32, 4>
+    leave: simd<f32, 4>
+}
+
+/// Says of each place whether something solid is between it and `from`. `hidden` is emptied first.
+pub fn Tree.find_shadows(t: Tree, from: bsp.Vec3, places: [bsp.Vec3], mut hidden: Vec<bool>) {
+    hidden.clear()
+    let start = t.part_around(Box.around(from, places))
+    let waiting: Vec<Stretch> = []
+    for i in 0..(places.len() + 3) / 4 {
+        let four = places[i * 4..std.num.min(i * 4 + 4, places.len())]
+        let blocked = t.blocked(start, from, Ways.between(from, four), mut waiting)
+        for k in 0u32..four.len().to_u32() { hidden.push((blocked >> k) & 1 != 0) }
+    }
+}
+
+/// The ways to up to four places. If there are fewer, the first one takes the empty seats too.
+priv fn Ways.between(from: bsp.Vec3, places: [bsp.Vec3]) -> Ways {
+    let x = [places[0].x - from.x; 4]
+    let y = [places[0].y - from.y; 4]
+    let z = [places[0].z - from.z; 4]
+    for i in 1..places.len() {
+        x[i] = places[i].x - from.x
+        y[i] = places[i].y - from.y
+        z[i] = places[i].z - from.z
+    }
+    Ways { x: std.simd.f32x4.from_array(x), y: std.simd.f32x4.from_array(y), z: std.simd.f32x4.from_array(z) }
+}
+
+/// How far each way climbs in front of a cut.
+@inline
+priv fn Ways.climb(w: Ways, c: Cut) -> simd<f32, 4> {
+    match c.axis {
+        0 => w.x
+        1 => w.y
+        2 => w.z
+        _ => w.x * std.simd.f32x4.splat(c.normal.x) + w.y * std.simd.f32x4.splat(c.normal.y) + w.z * std.simd.f32x4.splat(c.normal.z)
+    }
+}
+
+/// A bit for each of the lines that meets something solid.
+///
+/// Heights are always those of the whole line, never of a piece of it, so nothing gets less exact on the way down.
+/// `waiting` is only here so that its room is used again.
+priv fn Tree.blocked(t: Tree, start: i32, from: bsp.Vec3, ways: Ways, mut waiting: Vec<Stretch>) -> u32 {
+    let zero = std.simd.f32x4.splat(0.0)
+    let blocked = 0u32
+    waiting.clear()
+    let now = Stretch { part: start, lines: 15, enter: zero, leave: std.simd.f32x4.splat(1.0) }
+    loop {
+        while now.part >= 0 && now.lines != 0 {
+            let c = t.cuts[now.part.to_u64()]
+            let height = c.height(from)
+            let climb = ways.climb(c)
+            let enters_front = std.simd.f32x4.splat(height) + now.enter * climb >= zero
+            let leaves_front = std.simd.f32x4.splat(height) + now.leave * climb >= zero
+            let in_front = (enters_front | leaves_front).bitmask() & now.lines
+            let behind = ~(enters_front & leaves_front).bitmask() & now.lines
+            if behind == 0 { now.part = c.front; continue }
+            if in_front == 0 { now.part = c.back; continue }
+            let cross = std.simd.f32x4.splat(-height) / climb
+            let goes_back = enters_front & (enters_front ^ leaves_front)
+            let comes_front = leaves_front & (enters_front ^ leaves_front)
+            let front = Stretch {
+                part: c.front,
+                lines: in_front,
+                enter: std.simd.f32x4.select(comes_front, cross, now.enter),
+                leave: std.simd.f32x4.select(goes_back, cross, now.leave),
+            }
+            let back = Stretch {
+                part: c.back,
+                lines: behind,
+                enter: std.simd.f32x4.select(goes_back, cross, now.enter),
+                leave: std.simd.f32x4.select(comes_front, cross, now.leave),
+            }
+            // The side that they start on comes first, since what's near them is what most often hides a place.
+            let (near, far) = if height >= 0.0 { (front, back) } else { (back, front) }
+            if far.part != OPEN { waiting.push(far) }
+            now = near
+        }
+        if now.part == SOLID { blocked = blocked | now.lines }
+        let .Some(next) = waiting.try_pop() else { return blocked }
+        now = Stretch { lines: next.lines & ~blocked, ..next }
+    }
+}
+
+/// How far a point is in front of the cut.
+@inline
+priv fn Cut.height(c: Cut, p: bsp.Vec3) -> f32 {
+    match c.axis {
+        0 => p.x - c.dist
+        1 => p.y - c.dist
+        2 => p.z - c.dist
+        _ => p.dot(c.normal) - c.dist
+    }
+}
+
+/// The smallest part of the tree that holds a whole box. Lines inside of the box can start there.
+priv fn Tree.part_around(t: Tree, box: Box) -> i32 {
+    let at = t.root
+    while at >= 0 {
+        let c = t.cuts[at.to_u64()]
+        let (lowest, highest) = box.heights(c)
+        if lowest >= 0.0 { at = c.front } else if highest < 0.0 { at = c.back } else { break }
+    }
+    at
+}
+
+/// The space between two corners.
+@derive(Copy)
+priv struct Box {
+    low: bsp.Vec3
+    high: bsp.Vec3
+}
+
+/// The smallest box around some points.
+priv fn Box.around(first: bsp.Vec3, others: [bsp.Vec3]) -> Box {
+    let low = first
+    let high = first
+    for p in others {
+        low = bsp.vec3(low.x.min(p.x), low.y.min(p.y), low.z.min(p.z))
+        high = bsp.vec3(high.x.max(p.x), high.y.max(p.y), high.z.max(p.z))
+    }
+    Box { low, high }
+}
+
+/// How far its lowest and its highest corner are in front of a cut.
+priv fn Box.heights(b: Box, c: Cut) -> (f32, f32) {
+    let n = c.normal
+    let (x0, x1) = if n.x >= 0.0 { (b.low.x, b.high.x) } else { (b.high.x, b.low.x) }
+    let (y0, y1) = if n.y >= 0.0 { (b.low.y, b.high.y) } else { (b.high.y, b.low.y) }
+    let (z0, z1) = if n.z >= 0.0 { (b.low.z, b.high.z) } else { (b.high.z, b.low.z) }
+    (c.height(bsp.vec3(x0, y0, z0)), c.height(bsp.vec3(x1, y1, z1)))
+}
