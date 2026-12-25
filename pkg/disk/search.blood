@@ -16,24 +16,77 @@ pub fn game_folder(path: std.path.OsPath) -> std.path.OsPath {
 priv fn parent(path: std.path.OsPath) -> std.path.OsPath { std.path.OsPath.from_bytes(path.parent() ?? []) }
 
 /// Where each of the `wanted` files is, for those that exist. In each folder, loose files come before PAKs.
-/// `read` opens what this finds. In a PAK, capitals and small letters are the same.
+/// `read` opens what this finds. In a PAK, capitals and small letters are the same. A program can ask for a file by any name, so
+/// one that leads out of the folders finds nothing.
 pub fn SearchPath.find(path: SearchPath, wanted: Set<str>) -> Map<str, std.path.OsPath> needs { std.sys.Fs } {
     let found: Map<str, std.path.OsPath> = Map.new()
+    let names = [name.clone() for name in wanted.items_view() if !leads_out(name)]
     for folder in path.folders {
-        for name in wanted.items_view() {
+        for name in names {
             let loose = folder.join_str(name)
             if !found.contains(name) && (std.sys.Fs.exists_os(loose) ?? false) { found.insert(name.clone(), move loose) }
         }
         for pak in paks_in(folder) {
             let members: Map<Vec<u8>, std.path.OsPath> = Map.new()
-            for member in pak_members(pak) ?? [] { members.insert(lower(member), member.clone()) }
-            for name in wanted.items_view() {
+            for member in pak_members(pak) ?? [] { members.insert(words.lower(member.view_of()), member.clone()) }
+            for name in names {
                 if found.contains(name) { continue }
-                if members.get_view(lower(std.path.OsPath.from_str(name))) is .Some(member) { found.insert(name.clone(), join_pak_path(pak, member)) }
+                if members.get_view(words.lower(std.bytes.of_str(name))) is .Some(member) { found.insert(name.clone(), join_pak_path(pak, member)) }
             }
         }
     }
     found
+}
+
+priv fn leads_out(name: str) -> bool { name.starts_with("/") || (name.split("/").any { part => part == ".." }) }
+
+/// Files by the names that somebody asked for.
+@derive(Default)
+pub struct Files {
+    pub bytes: Map<str, Vec<u8>>
+    /// Why those can't be read that are there but damaged.
+    pub damaged: Map<str, str>
+}
+
+/// Files in one PAK: the names that somebody asked for, and what the PAK calls them.
+priv struct Packed { pak: std.path.OsPath, names: Vec<str>, members: Vec<std.path.OsPath> }
+
+/// Reads those of the `wanted` files that exist. It opens each PAK only once, as a level can need hundreds of files from one.
+pub fn SearchPath.read(path: SearchPath, wanted: Set<str>) -> Files needs { std.sys.Fs } {
+    let files = Files.default()
+    // `find` goes through one PAK after another, so the files of each come together.
+    let packed: Vec<Packed> = []
+    for (name, place) in path.find(wanted).into_entries() {
+        match split_pak_path(place) {
+            .Some((pak, member)) => {
+                if packed.is_empty() || packed[packed.len() - 1].pak != pak { packed.push(Packed { pak, names: [], members: [] }) }
+                let last = packed.len() - 1
+                packed[last].names.push(name.clone())
+                packed[last].members.push(member.clone())
+            }
+            .None => files.take(name, try { .Ok(std.sys.Fs.read_os(place)?) } catch { std.sys.IoError { kind, .. } => .Err(kind.message()) })
+        }
+    }
+    for one in packed {
+        try {
+            let read = read_members(one.pak, one.members)?
+            for i in 0..one.names.len() { files.take(one.names[i], read[i].clone()) }
+        } catch {
+            std.sys.IoError { kind, .. } => files.spoil(one, kind.message())
+            error => files.spoil(one, error.message())
+        }
+    }
+    files
+}
+
+/// Says that a whole PAK can't be read.
+priv fn Files.spoil(mut files: Files, pak: Packed, why: str) { for name in pak.names { files.damaged.insert(name.clone(), why.clone()) } }
+
+priv fn Files.take(mut files: Files, name: str, move read: Result<Vec<u8>, str>) {
+    match read {
+        .Ok(bytes) => files.bytes.insert(name.clone(), move bytes)
+        .Err(why) => files.damaged.insert(name.clone(), move why)
+    }
 }
 
 /// The PAKs in a folder, the last first: `pak1.pak` has newer files than `pak0.pak`. Those without a

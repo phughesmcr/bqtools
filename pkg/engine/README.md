@@ -64,6 +64,6 @@ Two more files are looked for in the same places. `maps/NAME.ent` replaces the e
 | [files.blood](files.blood) | `GameFiles`: finding and reading what a game needs |
 | [saves.blood](saves.blood) | Saving a game, and going on from a save |
 | [configs.blood](configs.blood) | Finding files with commands for the console |
-| [save_folder.blood](save_folder.blood) | `SaveFolder`: the only code that writes files |
+| [save_folder.blood](save_folder.blood) | `SaveFolder`: the only code here that writes files |
 | [translation.blood](translation.blood) | `Translation`: the words for the rerelease's texts, in English |
 | [error.blood](error.blood) | Why a game can't go on |

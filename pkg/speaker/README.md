@@ -3,13 +3,14 @@
 Plays sound that a program makes as it goes. [bqwindow](../../apps/bqwindow/README.md) plays what [sound](../sound/README.md) mixes with it.
 
 ```text
-provide { speaker.System } {
+provide { speaker.System, std.tasks.PoolTasks } {
     if !speaker.System.open() { return }    // there are no speakers
     defer speaker.System.close()
     loop {
         // Keep a twentieth of a second waiting.
         let missing = std.u64.saturating_sub(2400, speaker.System.waiting().to_u64())
         let _ = speaker.System.add(next_frames(missing))
+        std.tasks.sleep(std.time.millis(5))?
     }
 }
 ```
