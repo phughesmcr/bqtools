@@ -1,0 +1,56 @@
+# play
+
+A game with somebody who plays it: the keys, the console, saved games, and the view, but no screen. [bqwindow](../../apps/bqwindow/README.md) puts it in a window and [bqclient](../../apps/bqclient/README.md) in a terminal. [engine](../engine/README.md) runs the game below it, and [render](../render/README.md) draws.
+
+```text
+let wish = play.Wish { map: std.path.OsPath.from_str("id1/pak0.pak:maps/e1m1.bsp") }
+let s = play.Session.open(wish, .OnlyView, "seta fov 100\n", now)?
+let picture = render.Picture.new(1280, 720)
+
+provide { play.Printed.Console, std.tasks.PoolTasks } {
+    loop {
+        // Wait for a key, until `s.next_change()` at most.
+        s.key(.Down(play.Key { name: .Some("w"), code: 'w', text: "w" }), now)
+        let _ = s.advance(now)?                                 // the game's frames that are due by now
+        if s.client.is_over { return }
+        if s.draw(1.0, now, mut picture) is .Some(tone) { .. }  // show it with `picture.rgba_into(tone, mut bytes)`
+    }
+}
+```
+
+A time is any clock in seconds that only goes forward, and nothing here reads one. So a test plays a minute in no time, and always the same one.
+
+- **Keys** come as strokes: down, again, up, or all up when the window loses them. A screen that can't tell when a key goes up says so with `s.keyboard.releases = .Guessed`.
+- **What to show** around the view comes as values. `play.gauges(status)`, `play.weapon(status)` and the like say what there is and in which colour, and `s.client` has the messages, the console's text and how a level ended. The app decides how that looks.
+- **The view goes on between the game's frames**, of which there are 20 a second. `s.draw` takes any time, and `s.is_moving(now)` says whether another picture would differ from the last.
+- **An app's own settings and keys** go in with the commands that `Session.open` takes.
+
+| Folder | |
+|---|---|
+| [session/](session/session.blood) | A game that goes on, and what each key does to it |
+| [keys/](keys/keyboard.blood) | Which keys are down, and [what they do at first](keys/defaults.blood) |
+| [commands/](commands/commands.blood) | What the console runs, saves and configs |
+| [client/](client/client.blood) | What the player sees and does |
+| [view/](view/stage.blood) | The level from the inside, and how it moves between two frames |
+| [map/](map/plan.blood) | The floor plan |
+| [show/](show/status.blood) | What there is to show around the view |
+| [text/](text/messages.blood) | The game's text, made fit to show |
+| [testing/](testing/games_tests.blood) | Small games for the tests, here and in the apps |
+
+## Differences
+
+Being under water, a hit, something picked up and each power tint the view as in FTEQW, but for these:
+
+- `gamma` and `contrast` don't change the tints. FTEQW brightens them along with the rest, and at 0.7 and 1.3 quad damage would paint every shadow blue.
+- With your head inside a wall, as with `noclip`, there's no tint. FTEQW has that of slime there.
+- `gl_polyblend 0` also turns off the colours that a game lays over the view by itself, with `v_cshift`. In FTEQW those stay.
+
+A shot kicks the view, as in Quake. In FTEQW it only does with `v_gunkick 1`.
+
+The console follows FTEQW's, but for these:
+
+- Enter runs what is typed. FTEQW may finish the name first, and run something else.
+- `` ` `` closes the console also when a line has begun, instead of typing itself. To type one, paste it.
+- A game's own `default.cfg`, `config.cfg` and `autoexec.cfg` don't run by themselves, because they would take away most of [the keys](keys/defaults.blood) here. `exec default` runs one.
+- A setting that you keep with `seta` stays as you have it when you load a save, but for `skill` and the other rules of a game.
+- When a game asks for a command that isn't here, only the console says so.

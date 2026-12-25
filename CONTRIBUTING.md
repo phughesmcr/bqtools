@@ -14,6 +14,7 @@ blood build bqcc.main
 blood build bqcvm.main
 blood build bqserver.main
 blood build bqclient.main
+blood build bqwindow.main
 blood build bqbsp.main
 blood build bqvis.main
 blood build bqlight.main

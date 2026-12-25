@@ -1,6 +1,6 @@
 # bqclient
 
-Plays Quake's levels in the terminal, seen from the inside or as a map from above. The game itself is a library, [qcserver](../../pkg/qcserver/README.md), and [engine](../../pkg/engine/README.md) finds the files. [render](../../pkg/render/README.md) draws the view. This is the screen and the keyboard.
+Plays Quake's levels in the terminal, seen from the inside or as a map from above. The game itself is a library, [play](../../pkg/play/README.md), and this is the screen and the keyboard. [bqwindow](../bqwindow/README.md) plays the same in a window.
 
 A terminal with 256 colours or more starts with the view, and `M` changes to the map and back. This is the map:
 
@@ -65,7 +65,7 @@ The exit status is 0 after quitting or when the game ends itself, 1 if the game 
 
 Letters and digits count by their place on the keyboard where the terminal tells it. The game waits while a question, the list of keys or the console is open.
 
-Each key runs a console command, and `bind g "impulse 9"` in the console gives it another. The names of commands and keys are the engines', so a line for one of them works here too, if the client has the command: `+forward`, `+back`, `+moveleft`, `+moveright`, `+left`, `+right`, `+moveup`, `+movedown`, `+lookup`, `+lookdown`, `+jump`, `+attack` and `+speed` go on for as long as the key is down. `centerview` looks ahead, `togglemap` changes between the view and the map, and `sizeup` and `sizedown` zoom. [defaults.blood](keys/defaults.blood) has what the keys do at first.
+Each key runs a console command, and `bind g "impulse 9"` in the console gives it another. The names of commands and keys are the engines', so a line for one of them works here too, if the client has the command: `+forward`, `+back`, `+moveleft`, `+moveright`, `+left`, `+right`, `+moveup`, `+movedown`, `+lookup`, `+lookdown`, `+jump`, `+attack` and `+speed` go on for as long as the key is down. `centerview` looks ahead, `togglemap` changes between the view and the map, and `sizeup` and `sizedown` zoom. [defaults.blood](../../pkg/play/keys/defaults.blood) has what the keys do at first.
 
 Games want to know when a key is let go. Terminals with the [Kitty keyboard protocol](https://sw.kovidgoyal.net/kitty/keyboard-protocol/), such as Ghostty, kitty and WezTerm, say so. In others a tap is a short step, and a key that stays down takes one step, waits until the terminal repeats the key, and goes on. Ctrl and Shift alone only work with the protocol, so `F` and `R` do the same.
 
@@ -105,7 +105,7 @@ The game runs in 20 frames a second. The view goes on between them: whatever mov
 | Setting | At first | |
 |---|---|---|
 | `view_cols`, `view_rows` | 120, 38 | How large the view is at most, in cells. 0 is as large as the terminal |
-| `cl_maxfps` | 60 | How many pictures a second at most |
+| `view_maxfps` | 60 | How many pictures a second at most |
 | `fov` | 90 | How many degrees a picture of 4 by 3 shows from left to right |
 | `r_drawviewmodel` | 1 | Whether the weapon in your hand shows |
 | `r_dynamic` | 1 | Whether explosions, shots, rockets and powers light up what's around them |
@@ -121,7 +121,7 @@ If a level can't be drawn, because the game has no palette for example, you get 
 
 ### Terminals that are slower than the game
 
-Each time that you turn, nearly every cell changes. This is what that comes to on an M4 Pro, turning all the time in `e1m1`, with a small program in place of the terminal that only reads and counts. The rate is the best of three with `cl_maxfps` out of the way, while the machine was busy with other work too:
+Each time that you turn, nearly every cell changes. This is what that comes to on an M4 Pro, turning all the time in `e1m1`, with a small program in place of the terminal that only reads and counts. The rate is the best of three with `view_maxfps` out of the way, while the machine was busy with other work too:
 
 | Terminal | View | Bytes a picture | Most pictures a second |
 |---|---|---|---|
@@ -135,7 +135,7 @@ Each time that you turn, nearly every cell changes. This is what that comes to o
 
 So the client has all that it needs for 60 pictures a second, and a real terminal, which has to draw all this, is what sets the pace. When you stand still, only what flickers is sent, some 4 kB at a time.
 
-Pictures never pile up on that way, because then you'd see the game as it was a while ago. [flow.blood](play/flow.blood) sees to that:
+Pictures never pile up on that way, because then you'd see the game as it was a while ago. [flow.blood](flow.blood) sees to that:
 
 - The next picture is only drawn once all of the last one is written, from how things are by then. The game first runs the frames that came due meanwhile. If those are more than four, it goes on from here instead.
 - After each picture goes a question that every terminal answers, `ESC [ c`. While two pictures have no answer yet, nothing is drawn. So this also works through `ssh`, where writing is done long before the terminal has it all. An answer that takes more than a second doesn't count any more, and a terminal that has never answered isn't asked.
@@ -158,21 +158,7 @@ A keyboard turns the player and nothing else does, so `+lookup` and `+lookdown` 
 
 The view starts brighter than in FTEQW, where `gamma` and `contrast` are 1. Quake's levels are dark, and made for a screen that they fill. In a terminal the same picture is a small patch between bright windows, and with 1 and 1 most of `e1m3` looks black there. The two settings do the same as in FTEQW, but only to the view, as the terminal has its own for the text.
 
-Being under water, a hit, something picked up and each power tint the view as in FTEQW, but for these:
-
-- `gamma` and `contrast` don't change the tints. FTEQW brightens them along with the rest, and at 0.7 and 1.3 quad damage would paint every shadow blue.
-- With your head inside a wall, as with `noclip`, there's no tint. FTEQW has that of slime there.
-- `gl_polyblend 0` also turns off the colours that a game lays over the view by itself, with `v_cshift`. In FTEQW those stay.
-
-A shot kicks the view, as in Quake. In FTEQW it only does with `v_gunkick 1`.
-
-The console follows FTEQW's, but for these:
-
-- Enter runs what is typed. FTEQW may finish the name first, and run something else.
-- `` ` `` closes the console also when a line has begun, instead of typing itself. To type one, paste it.
-- A game's own `default.cfg`, `config.cfg` and `autoexec.cfg` don't run by themselves, because they would take away most of the keys above. `exec default` runs one.
-- A setting that you keep with `seta` stays as you have it when you load a save, but for `skill` and the other rules of a game.
-- When a game asks for a command that isn't here, only the console says so.
+The rest is in [play](../../pkg/play/README.md#differences): the tints of the view, and the console.
 
 ## What it doesn't do
 

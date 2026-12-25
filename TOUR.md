@@ -2,7 +2,7 @@
 
 Quake (1996) keeps its rules out of the engine. What an ogre does, how a door opens and how much a rocket hurts are written in a small language, QuakeC, and compiled to a file called `progs.dat`. `qcvm` runs that file, and `qcserver` is the part of the engine that the file talks to.
 
-The stops below go from the outside in. Each names the files, what they do, and the Blood to look out for. You need no Quake knowledge, and can stop after the third with a good idea of how it all works. The machine is a package, `qcvm`, and the game around it another, `qcserver`. The file format is a third, `progs`, because the compilers need it too. `bqcvm`, `bqserver` and `bqclient` are the commands around the first two. A name from another package starts with that package's, such as `progs.Program`. Within a package no file imports another; the folders are only there for readers.
+The stops below go from the outside in. Each names the files, what they do, and the Blood to look out for. You need no Quake knowledge, and can stop after the third with a good idea of how it all works. The machine is a package, `qcvm`, and the game around it another, `qcserver`. The file format is a third, `progs`, because the compilers need it too. `bqcvm` and `bqserver` are commands around the first two, and `play` adds a player, for the clients `bqwindow` and `bqclient`. A name from another package starts with that package's, such as `progs.Program`. Within a package no file imports another; the folders are only there for readers.
 
 | Folder in `qcvm` | What's in it |
 |---|---|
@@ -27,16 +27,17 @@ The stops below go from the outside in. Each names the files, what they do, and 
 | `cli/` | The command line, and a small host for the server |
 | `compare/` | How it tells whether two programs play the same |
 
-| Folder in `bqclient` | What's in it |
+| Folder in `play` | What's in it |
 |---|---|
-| `play/` | The terminal, and when frames are due |
-| `keys/` | The keyboard, and what its keys are called |
+| `session/` | A game that goes on, from its start to its end, and what each key does to it |
+| `keys/` | Which keys are down, and what they do at first |
 | `commands/` | What the console runs, saves and configs |
 | `client/` | What the player sees and does |
 | `view/` | The level from the inside, and how it moves between two frames |
 | `map/` | The floor plan |
-| `paint/` | Drawing all of it on a grid of characters |
-| `text/` | The game's text, made fit for a terminal |
+| `show/` | What there is to show around the view, for any screen |
+| `text/` | The game's text, made fit to show |
+| `testing/` | What the tests share |
 
 ## 1. The front door
 
@@ -131,12 +132,12 @@ Together they make engine code read like the game: `vm.set_vector(e, .Velocity, 
 
 ## 9. A client
 
-[bqclient/play/screen.blood](apps/bqclient/play/screen.blood), [bqclient/client/client.blood](apps/bqclient/client/client.blood), [bqclient/view/stage.blood](apps/bqclient/view/stage.blood), [bqclient/map/plan.blood](apps/bqclient/map/plan.blood), [bqclient/paint/paint.blood](apps/bqclient/paint/paint.blood)
+[play/session/session.blood](pkg/play/session/session.blood), [play/view/stage.blood](pkg/play/view/stage.blood), [play/map/plan.blood](pkg/play/map/plan.blood), then a window, [bqwindow/window.blood](apps/bqwindow/window.blood) and [bqwindow/hud/hud.blood](apps/bqwindow/hud/hud.blood), or a terminal, [bqclient/screen.blood](apps/bqclient/screen.blood) and [bqclient/paint/paint.blood](apps/bqclient/paint/paint.blood)
 
-- **One file touches the terminal.** `screen.blood` reads keys and shows the grid. The rest takes a key and a time and returns values, so its tests press keys and read the screen without a terminal.
-- **Time is a value too.** The game has 20 frames a second and the screen more. [bqclient/view/motion.blood](apps/bqclient/view/motion.blood) is a move from one pose to another, and any time in it can be asked for, so nothing has to count pictures.
+- **One file touches the screen.** `window.blood` has the window, and `screen.blood` the terminal. The rest takes a key and a time and returns values, so its tests press keys and read what shows without either. That's also why two clients can share most of it.
+- **Time is a value too.** The game has 20 frames a second and the screen more. [play/view/motion.blood](pkg/play/view/motion.blood) is a move from one pose to another, and any time in it can be asked for, so nothing has to count pictures.
 - **Ask for a function, not a server.** The floor plan takes `contents: qcvm.Vec3 -> i32 fails E`. The game passes the level, and the tests a drawing made of text. `E` lets either fail in its own way, or not at all.
-- **A layer can offer two services.** `Printed.Console` in [bqclient/text/console.blood](apps/bqclient/text/console.blood) is the `qcvm.Console` that programs print to, and also the `Printed` that the client takes the text from.
+- **A layer can offer two services.** `Printed.Console` in [play/text/console.blood](pkg/play/text/console.blood) is the `qcvm.Console` that programs print to, and also the `Printed` that the client takes the text from.
 
 ## 10. The tests
 

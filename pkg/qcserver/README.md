@@ -2,7 +2,7 @@
 
 The rules of Quake around [qcvm](../qcvm/README.md), as a library: levels, monsters, physics, doors, weapons and players. It draws nothing, plays no sound and opens no file. Its host gives it levels and what players do, and gets back what they see, as values, and what happens, as events.
 
-[bqclient](../../apps/bqclient/README.md) plays it in a terminal, and [bqserver](../../apps/bqserver/README.md) runs id Software's levels without a screen. It has no cheats or network. The rerelease's texts leave it as the program sends them, for the host to put into words.
+[bqwindow](../../apps/bqwindow/README.md) plays it in a window, [bqclient](../../apps/bqclient/README.md) in a terminal, and [bqserver](../../apps/bqserver/README.md) runs id Software's levels without a screen. It has no cheats or network. The rerelease's texts leave it as the program sends them, for the host to put into words.
 
 ## Using it
 
@@ -26,7 +26,7 @@ loop {
 
 Boxes of ammunition and health are levels of their own, in files like `maps/b_shell0.bsp`. Before `enter_level`, `server.missing_models(level)` says which of those it could use, and `add_brush_file` gives it one.
 
-The caller provides a `qcvm.Console` for what programs print. [engine](../engine/README.md) finds the files and keeps such a loop going from level to level. [bqclient/play/session.blood](../../apps/bqclient/play/session.blood) is a small host around that.
+The caller provides a `qcvm.Console` for what programs print. [engine](../engine/README.md) finds the files and keeps such a loop going from level to level. [play/session/session.blood](../play/session/session.blood) is a small host around that.
 
 `server.command("sv_gravity 100; map e1m2")` runs commands of [console](../console/README.md), as a player types them. It knows settings, aliases and the commands for levels and chat, and the rest come back as events, for the host. A program gives commands with `localcmd`, which run at the end of the frame.
 

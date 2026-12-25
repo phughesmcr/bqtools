@@ -7,7 +7,9 @@ A mod or a level that works with other tools and engines has to work here. Elsew
 | [bqcc](apps/bqcc/README.md#how-close-it-is-to-qcc) | `qcc` | It keeps an assignment that `qcc` can lose |
 | [bqcc](apps/bqcc/README.md#two-kinds-of-quakec) | `fteqcc` | A parameter's default can be a name, such as `FALSE`. `fteqcc` passes nothing for it |
 | [qcserver](pkg/qcserver/README.md#differences-from-fteqw-that-can-matter) | FTEQW | A fault in one monster's code doesn't end the game |
-| [bqclient](apps/bqclient/README.md#differences) | FTEQW | Enter in the console runs what's typed, and nothing else |
+| [play](pkg/play/README.md#differences) | FTEQW | Enter in the console runs what's typed, and nothing else |
+| [bqclient](apps/bqclient/README.md#differences) | FTEQW | The view goes through the terminal, two pixels to a character |
+| [bqwindow](apps/bqwindow/README.md#differences) | FTEQW | Letters are keys by what they type |
 | [render](pkg/render/README.md#differences) | FTEQW | Each pixel chooses the size of its texture, and lamps fade smoothly |
 | [particles](pkg/particles/README.md#differences) | FTEQW | A spark flies the same way at any number of frames a second |
 | [mapc](pkg/mapc/README.md#differences) | ericw-tools | Nothing is drawn inside of solid |

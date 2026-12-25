@@ -8,12 +8,12 @@
 
 https://github.com/user-attachments/assets/2c3d50bf-235f-4b53-b1b1-4cbece574320
 
-bqtools is a set of tools for Quake, written in [Blood](https://github.com/anomalyco/blood): compilers for its game code and its levels, a virtual machine, a server that plays the levels, a client that shows them in a terminal, and translators between QuakeC and Blood.
+bqtools is a set of tools for Quake, written in [Blood](https://github.com/anomalyco/blood): compilers for its game code and its levels, a virtual machine, a server that plays the levels, a client that shows them in a window and one for a terminal, and translators between QuakeC and Blood.
 
 QuakeC is the small language in which Quake (1996) keeps its monsters, doors and weapons, apart from the engine. That's why the game has had so many mods.
 
 - **[For modders](#for-modders):** compilers for QuakeC and for maps, and tests on every level.
-- **[For players](#for-players):** ten waves of monsters, and a map to play on in a terminal.
+- **[For players](#for-players):** ten waves of monsters, and levels to play in a window or a terminal.
 - **[For Blood coders](#for-blood-coders):** a compiler, a virtual machine and a game server to read.
 
 ## Speed
@@ -91,12 +91,14 @@ Nothing here replaces a Quake engine, and Quake's own files aren't included.
 
 Put `progs.dat` in a folder, `horde`, beside `id1`, and start the engine with `-game horde +map dm4`.
 
-**[bqclient](apps/bqclient/README.md)** plays a level in a terminal, seen from the inside or as a map from above, with a console and saved games. There's no sound yet. It needs the levels of Quake, or of a free game such as [LibreQuake](https://github.com/lavenderdotpet/LibreQuake):
+**[bqwindow](apps/bqwindow/README.md)** plays a level in a window, from the keyboard, with a console and saved games. There's no sound yet, and you can't look around with the mouse. It needs the levels of Quake, or of a free game such as [LibreQuake](https://github.com/lavenderdotpet/LibreQuake):
 
 ```sh
-blood build bqclient.main
-./bqclient pak0.pak:maps/e1m1.bsp
+blood build bqwindow.main
+./bqwindow pak0.pak:maps/e1m1.bsp
 ```
+
+**[bqclient](apps/bqclient/README.md)** does the same in a terminal, and has a map from above.
 
 ## For Blood coders
 
@@ -170,6 +172,7 @@ This is one Blood workspace. The apps are commands to build and run, and the pac
 | [bqcc](apps/bqcc/README.md) | Compiles QuakeC, as `fteqcc` or `qcc` does, or a game in Blood |
 | [bqcvm](apps/bqcvm/README.md) | Runs bytecode, and lists it |
 | [bqserver](apps/bqserver/README.md) | Plays levels without a screen, to test and compare games |
+| [bqwindow](apps/bqwindow/README.md) | Plays a level in a window |
 | [bqclient](apps/bqclient/README.md) | Plays a level in a terminal |
 | [bqbsp](apps/bqbsp/README.md) | Makes a level of a `.map` from an editor, again each time you save if you like, and shows where it has a hole |
 | [bqvis](apps/bqvis/README.md) | Works out what can be seen from where in a level, or checks what it says already |
@@ -183,6 +186,7 @@ This is one Blood workspace. The apps are commands to build and run, and the pac
 |---|---|
 | [qcvm](pkg/qcvm/README.md) | The virtual machine |
 | [qcserver](pkg/qcserver/README.md) | Levels, physics and players |
+| [play](pkg/play/README.md) | A game with somebody who plays it, for any screen |
 | [engine](pkg/engine/README.md) | Runs a game from level to level, and saves it |
 | [progs](pkg/progs/README.md) | Reads, checks and writes bytecode |
 | [quakec](pkg/quakec/README.md) | Parses, checks and writes QuakeC |
@@ -200,7 +204,7 @@ This is one Blood workspace. The apps are commands to build and run, and the pac
 | [disk](pkg/disk/) | Reads files, in a PAK or not |
 | [words](pkg/words/README.md) | Splits text into words and numbers, as the engines do |
 
-[vendor/blood_syntax](vendor/blood_syntax/NOTICE.md) is a copy of Blood's own parser, for b2qc. Only bqclient reaches C, through Blood's `terminal` package. No code here uses a raw pointer.
+[vendor/blood_syntax](vendor/blood_syntax/NOTICE.md) is a copy of Blood's own parser, for b2qc. Only the two clients reach C, through Blood's `ui` and `terminal` packages. No code here uses a raw pointer.
 
 ### Examples
 
