@@ -130,16 +130,11 @@ These are LibreQuake's `.map` files with the `.prt` files that blood-qbsp wrote 
 | lqdm1 | 696 of 2,215 | 76 s | 78 s | 1,291 s |
 | lqdm6 | 1,026 of 3,901 | 213 s | 200 s | not tried |
 
-These are seconds of one core, added up over all of them, because the machine was busy with other work and the time on the clock said more about that. For blood-qbsp they include making the level, which is a few seconds at most. What a clock said goes up and down with that other work, a load of 50 to 130:
+These are seconds of one core, added up over all of them, because the machine was busy with other work. For blood-qbsp they include making the level, which is a few seconds at most.
 
-| Level | | 1 core | 4 cores | 12 cores |
-|---|---|---|---|---|
-| lqdm12 | here | 1.5 s | 0.4 s | 0.4 s |
-| | ericw-tools | 10.8 s | 2.9 s | 1.0 s |
-| lqdm2 | here | 86 s | 11.8 s | 5.5 s |
-| | ericw-tools | not tried | 518 s | 253 s, and 36 to 39 s in a quieter hour |
+The work is the same with any number of cores: 19 seconds for lqdm2 with one, with three, with four and with twelve, and the same bytes in the end. What's lost with many cores is the wait for the last ways of a round. On all twelve, lqdm2 took 5.5 seconds by the clock.
 
-The work itself is the same with any number of cores: 19 seconds for lqdm2 with one, with three, with four and with twelve, and the same bytes in the end. What's lost with many cores is the wait for the last ways of a round.
+Very large levels still take long. After ten minutes on twelve busy cores, 58,880 of the 159,742 ways through ad_swampy's openings were done, the easy ones first.
 
 ## Water and wind
 

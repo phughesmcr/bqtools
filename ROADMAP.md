@@ -28,25 +28,23 @@ A link that opens a level, with nothing to install. Blood builds for WebAssembly
 
 ## The engine
 
-Today [bqclient](apps/bqclient/README.md) shows a level as a map in a terminal, on top of [engine](pkg/engine/README.md) and [qcserver](pkg/qcserver/README.md). In order:
+Today [bqclient](apps/bqclient/README.md) shows a level as a map in a terminal, with a console and saved games, on top of [engine](pkg/engine/README.md) and [qcserver](pkg/qcserver/README.md). In order:
 
-1. **A console, and saved games.** *Next.* You can type commands, change settings, bind keys, and carry on where you stopped. The `console` package draws nothing itself. A saved game is the state of a level as text: its entities, the program's globals, the light styles and the clock. FTEQW loads ours, and its own load here. *Both work in [bqserver](apps/bqserver/README.md)'s scripts*, and bqclient gets them now.
-2. **Live QuakeC**, which needs most of that state too.
-3. **Walls.** You see the level from the inside, with its textures, light and monsters, in the terminal at first. The `render` package draws in software, into plain memory, so tests can compare pictures. It has `caps: []`, so it can't touch a file or a screen, and a test holds it to no allocations per frame. The colours come from your own copy of Quake, or a free one.
-4. **A window, and sound**, both in the client. Blood's `ui` can open the window. Capturing the mouse and reaching the speakers may take a little C.
-5. **Playing together.** Co-op and deathmatch over a network, and recorded games, which are made of the same messages.
+1. **Live QuakeC**, as above. *Next.* A saved game already holds most of the state that it needs.
+2. **Walls.** You see the level from the inside, with its textures, light and monsters, in the terminal at first. The `render` package draws in software, into plain memory, so tests can compare pictures. It has `caps: []`, so it can't touch a file or a screen, and a test holds it to no allocations per frame. The colours come from your own copy of Quake, or a free one.
+3. **A window, and sound**, both in the client. Blood's `ui` can open the window. Capturing the mouse and reaching the speakers may take a little C.
+4. **Playing together.** Co-op and deathmatch over a network, and recorded games, which are made of the same messages.
 
 ## The tools
 
-Today [bqcc](apps/bqcc/README.md) compiles the QuakeC that mods are written in now, along with all [six codebases of the re-release](https://github.com/id-Software/quake-rerelease-qc). It leaves out what those don't use, such as `#if` and macros with arguments, until a mod needs it. [bsp](pkg/bsp/README.md) reads and writes whole levels, with their textures, light and visibility. Making one still takes other people's tools. In order:
+Today [bqcc](apps/bqcc/README.md) compiles the QuakeC that mods are written in now, along with all [six codebases of the re-release](https://github.com/id-Software/quake-rerelease-qc). It leaves out what those don't use, such as `#if` and macros with arguments, until a mod needs it. [bsp](pkg/bsp/README.md) reads and writes whole levels, with their textures, light and visibility. Making one still takes other people's tools. [bqvis](apps/bqvis/README.md) works out what can be seen from where, on every core. Left to do:
 
 1. **`bqbsp`** turns the `.map` from an editor into a level, with textures from a WAD, and shows you where it leaks.
-2. **`bqvis`** works out what can be seen from where, on every core. Random levels check that the fast way never misses anything, and never sees more than a slow and obvious one.
-3. **`bqlight`** lights a level, with a `.lit` file for coloured light. Every face is a task of its own, with SIMD for the rays, and the file is the same however many cores made it. *Lamps work.* Sunlight, glowing surfaces and light that bounces come next.
+2. **`bqlight`** lights a level, with a `.lit` file for coloured light. Every face is a task of its own, with SIMD for the rays, and the file is the same however many cores made it. *Lamps work.* Sunlight, glowing surfaces and light that bounces come next.
 
 Then an editor and this repository are enough to make a level, compile it and walk around in it.
 
-These three start from [blood-qbsp](https://github.com/gsimone/blood-qbsp) by Gianmarco, which does much of this in Blood already, and is used with permission. [id's own tools](https://github.com/id-Software/Quake-Tools/tree/master/qutils) are what we check them against. Ours will take what mappers use now: Valve 220 texture axes, BSP2 for big levels, and coloured light. `bqcc --std=qcc` writes the same bytes as `qcc` for Quake's own code, and `bqlight` gives over 98% of the samples in each of its levels the same light as id's `light` did. The other two won't try to match.
+All three of these tools start from [blood-qbsp](https://github.com/gsimone/blood-qbsp) by Gianmarco, which does much of this in Blood already, and is used with permission. [id's own tools](https://github.com/id-Software/Quake-Tools/tree/master/qutils) are what we check them against. Ours will take what mappers use now: Valve 220 texture axes, BSP2 for big levels, and coloured light. `bqcc --std=qcc` writes the same bytes as `qcc` for Quake's own code, and `bqlight` gives over 98% of the samples in each of its levels the same light as id's `light` did. `bqbsp` and `bqvis` don't try to match.
 
 ## Not planned
 

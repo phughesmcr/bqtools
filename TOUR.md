@@ -30,6 +30,8 @@ The stops below go from the outside in. Each names the files, what they do, and 
 | Folder in `bqclient` | What's in it |
 |---|---|
 | `play/` | The terminal, and when frames are due |
+| `keys/` | The keyboard, and what its keys are called |
+| `commands/` | What the console runs, saves and configs |
 | `client/` | What the player sees and does |
 | `map/` | The floor plan |
 | `paint/` | Drawing all of it on a grid of characters |
