@@ -1,0 +1,20 @@
+# What's different on purpose
+
+A mod or a level that works with other tools and engines has to work here. Elsewhere some things are done in another way, because that's faster, looks better or always gives the same result. Each part says what and why:
+
+| Part | Compared with | One of the differences |
+|---|---|---|
+| [bqcc](apps/bqcc/README.md#how-close-it-is-to-qcc) | `qcc` | It keeps an assignment that `qcc` can lose |
+| [bqcc](apps/bqcc/README.md#two-kinds-of-quakec) | `fteqcc` | A parameter's default can be a name, such as `FALSE`. `fteqcc` passes nothing for it |
+| [qcserver](pkg/qcserver/README.md#differences-from-fteqw-that-can-matter) | FTEQW | A fault in one monster's code doesn't end the game |
+| [bqclient](apps/bqclient/README.md#differences) | FTEQW | Enter in the console runs what's typed, and nothing else |
+| [render](pkg/render/README.md#differences) | FTEQW | Each pixel chooses the size of its texture, and lamps fade smoothly |
+| [particles](pkg/particles/README.md#differences) | FTEQW | A spark flies the same way at any number of frames a second |
+| [mapc](pkg/mapc/README.md#differences) | ericw-tools | Nothing is drawn inside of solid |
+| [vis](pkg/vis/README.md#differences) | id's `vis` | If you see me, I see you |
+| [light](pkg/light/README.md#differences) | id's `light`, ericw-tools | Light that a wall throws back comes from where the wall is bright |
+
+Some differences go through all of it:
+
+- **Work that takes long runs on every core**, and what comes out is the same on any number of them.
+- **Files aren't trusted.** A damaged program, level, texture or save is refused, or read as far as it makes sense.

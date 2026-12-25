@@ -8,11 +8,11 @@
 
 https://github.com/user-attachments/assets/2c3d50bf-235f-4b53-b1b1-4cbece574320
 
-bqtools is a set of tools for Quake's game code, written in [Blood](https://github.com/anomalyco/blood): a compiler, a virtual machine, a server that plays the levels, a client that shows them in a terminal, and translators between QuakeC and Blood.
+bqtools is a set of tools for Quake, written in [Blood](https://github.com/anomalyco/blood): compilers for its game code and its levels, a virtual machine, a server that plays the levels, a client that shows them in a terminal, and translators between QuakeC and Blood.
 
 QuakeC is the small language in which Quake (1996) keeps its monsters, doors and weapons, apart from the engine. That's why the game has had so many mods.
 
-- **[For modders](#for-modders):** a compiler, and tests on every level.
+- **[For modders](#for-modders):** compilers for QuakeC and for maps, and tests on every level.
 - **[For players](#for-players):** ten waves of monsters, and a map to play on in a terminal.
 - **[For Blood coders](#for-blood-coders):** a compiler, a virtual machine and a game server to read.
 
@@ -56,6 +56,9 @@ blood build bqcvm.main
 blood build bqserver.main
 blood build qc2b.main
 blood build b2qc.main
+blood build bqbsp.main
+blood build bqvis.main
+blood build bqlight.main
 ```
 
 ## For modders
@@ -68,6 +71,7 @@ blood build b2qc.main
 | Play it by a script | `./bqserver play horde.dat pak1.pak:maps/dm4.bsp script.txt` |
 | Look for faults on every level | `./bqserver check mod.dat pak1.pak` |
 | Find where two builds differ in play | `./bqserver compare old.dat new.dat pak1.pak` |
+| Make a level of a map | `./bqbsp room.map && ./bqvis room.bsp && ./bqlight room.bsp` |
 | Translate QuakeC to Blood | `./qc2b examples/lamps/progs.src -o /tmp/lamps` |
 | And back | `./b2qc examples/lamps/*.blood -o lamps.qc` |
 
@@ -212,7 +216,7 @@ This is one Blood workspace. The apps are commands to build and run, and the pac
 
 [bqbench](bench/README.md) times the compiler and the VM beside others, and tries random programs on all of them.
 
-[ROADMAP.md](ROADMAP.md) says what comes next, and [CONTRIBUTING.md](CONTRIBUTING.md) how to help.
+[ROADMAP.md](ROADMAP.md) says what comes next, [DIFFERENCES.md](DIFFERENCES.md) what other tools do in another way, and [CONTRIBUTING.md](CONTRIBUTING.md) how to help.
 
 ## Licence and thanks
 

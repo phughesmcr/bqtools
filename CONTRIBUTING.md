@@ -28,7 +28,7 @@ GitHub also runs the programs in `examples/` and checks what they print.
 - **Add a test** beside the code, in its `_tests.blood` file. No test needs game files: tests write their own small programs and levels, or use the ones in `examples/`.
 - **Don't add game data**, or anything made from it.
 - **Match the engines where a mod could tell.** A mod or a level that works elsewhere has to work here. When in doubt, [FTEQW](https://github.com/fte-team/fteqw/tree/f09ac7cccd2d713ddf881d3f1324703082c2cfe4) is right: that commit, playing Quake in single player with its default settings. Where the code does something odd, a comment says whether the engines do it too.
-- **Do better where it couldn't.** How a level is made, lit and drawn can be better than theirs. Say what is different and why under "Differences" in the package's README, and leave a way to compare.
+- **Do better where it couldn't.** How a level is made, lit and drawn can be better than theirs. Say what is different and why under "Differences" in the package's README, which [DIFFERENCES.md](DIFFERENCES.md) links to, and leave a way to compare.
 - **Use every core for work that takes long**, with `std.tasks`. What comes out has to be the same however many there are, and a test has to say so.
 - **Mind the folders.** Something in `pkg/` can't depend on an app. Leave `vendor/` as it is: `NOTICE.md` there says how to update it.
 - **Name what you follow.** If a new file follows a file in Quake or in another engine, start it with the two lines that the others have.
