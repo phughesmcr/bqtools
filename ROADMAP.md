@@ -37,10 +37,9 @@ Today [bqclient](apps/bqclient/README.md) plays a level in a terminal, seen from
 
 ## The tools
 
-Today [bqcc](apps/bqcc/README.md) compiles the QuakeC that mods are written in now, along with all [six codebases of the re-release](https://github.com/id-Software/quake-rerelease-qc). It leaves out what those don't use, such as `#if` and macros with arguments, until a mod needs it. [bsp](pkg/bsp/README.md) reads and writes whole levels, with their textures, light and visibility. [bqbsp](apps/bqbsp/README.md) makes one of the `.map` from an editor, with textures from a WAD, and shows where it has a hole. [bqvis](apps/bqvis/README.md) works out what can be seen from where, on every core. Left to do:
+Today [bqcc](apps/bqcc/README.md) compiles the QuakeC that mods are written in now, along with all [six codebases of the re-release](https://github.com/id-Software/quake-rerelease-qc). It leaves out what those don't use, such as `#if` and macros with arguments, until a mod needs it. [bsp](pkg/bsp/README.md) reads and writes whole levels, with their textures, light and visibility. [bqbsp](apps/bqbsp/README.md) makes one of the `.map` from an editor, with textures from a WAD, and shows where it has a hole. It takes what mappers use now, such as models that turn around an `origin` brush and brushes from other maps, and can make the level again each time you save. [bqvis](apps/bqvis/README.md) works out what can be seen from where, on every core. What's left:
 
-1. **`bqbsp`** takes what mappers use now, such as models that turn around an `origin` brush and brushes that throw no shadow. Next, it'll take in brushes from other maps, and compile again each time you save.
-2. **`bqlight`** lights a level, with a `.lit` file for coloured light. Every face is a task of its own, with SIMD for the rays, and the file is the same however many cores made it. *Lamps, suns, the glow of the sky and surfaces such as lava work, and so do shadows of doors.* So do light that walls throw back, and dirt in corners. Smooth light over curved walls comes next.
+1. **`bqlight`** lights a level, with a `.lit` file for coloured light. Every face is a task of its own, with SIMD for the rays, and the file is the same however many cores made it. *Lamps, suns, the glow of the sky and surfaces such as lava work, and so do shadows of doors.* So do light that walls throw back, and dirt in corners. Smooth light over curved walls comes next.
 
 An editor and this repository are now enough to make a level, compile it and walk around in it.
 
