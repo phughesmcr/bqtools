@@ -15,6 +15,8 @@ provide { std.tasks.PoolTasks } {
 picture.rgba()                                      // four bytes a pixel, as windows and PNG files take them
 ```
 
+`picture.rgba_into(tone, mut bytes)` writes them for each frame into the same bytes, on every core, and sets how bright it all is on the way.
+
 It draws the level with its textures, its light, its water and its sky, and what is in it: doors, lifts and buttons, monsters, items and torches, explosions, blood and smoke.
 
 | File | |
