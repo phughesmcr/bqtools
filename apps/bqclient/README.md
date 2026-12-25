@@ -35,7 +35,7 @@ blood build bqclient.main
 ./bqclient id1/pak0.pak:maps/e1m1.bsp
 ```
 
-`MAP` is a `.bsp` or `PAK:maps/NAME.bsp`. The program is the `progs.dat` that comes with the level, or else the one of `id1`. `--program FILE` plays another, such as one that you have just compiled, and `FILE` is a `progs.dat` or a PAK that holds one. `--command` sets a game's rules before it starts, and can be given more than once: `--command 'skill 2'` makes it hard, and `--command 'horde 1'` turns on the horde mode of the rerelease's programs.
+`MAP` is a `.bsp` or `PAK:maps/NAME.bsp`. The program is the `progs.dat` that comes with the level, or else the one of `id1`. `--program FILE` plays another, such as one that you have just compiled, and `FILE` is a `progs.dat` or a PAK that holds one. `--command` runs a console command before the game starts, such as one that sets its rules, and can be given more than once: `--command 'skill 2'` makes it hard, and `--command 'horde 1'` turns on the horde mode of the rerelease's programs.
 
 The exit status is 0 after quitting or when the game ends itself, 1 if the game couldn't start or go on, and 2 without a terminal or with a wrong command line.
 
@@ -56,7 +56,9 @@ The exit status is 0 after quitting or when the game ends itself, 1 if the game 
 | `Q` or Escape | Quit, after a question |
 | Ctrl-C | Quit at once |
 
-Letters count by their place on the keyboard where the terminal tells it. The game waits while a question or the list of keys is open.
+Letters and digits count by their place on the keyboard where the terminal tells it. The game waits while a question or the list of keys is open.
+
+Each key runs a console command, and `--command 'bind g "impulse 9"'` gives it another. The names of commands and keys are the engines', so a line for one of them works here too, if the client has the command: `+forward`, `+back`, `+moveleft`, `+moveright`, `+left`, `+right`, `+moveup`, `+movedown`, `+jump`, `+attack` and `+speed` go on for as long as the key is down, and `sizeup` and `sizedown` zoom. [defaults.blood](keys/defaults.blood) has what the keys do at first.
 
 Games want to know when a key is let go. Terminals with the [Kitty keyboard protocol](https://sw.kovidgoyal.net/kitty/keyboard-protocol/), such as Ghostty, kitty and WezTerm, say so. In others a tap is a short step, and a key that stays down takes one step, waits until the terminal repeats the key, and goes on. Ctrl and Shift alone only work with the protocol, so `F` and `R` do the same.
 
@@ -74,4 +76,3 @@ The size of the terminal and what it can draw decide how fine the map is. 80 x 2
 - The player always looks straight ahead. Id's game aims up and down by itself, but a mod may not.
 - It can't save a game, and it plays alone.
 - It doesn't know what a mod's own models are, unless their names have a word like `ogre` in them. The rest are plain marks.
-- It has no console. If a game asks for a command there, a line on the map says that it was ignored, unless the command changes the level or ends the game.
