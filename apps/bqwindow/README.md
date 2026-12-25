@@ -13,18 +13,21 @@ The exit status is 0 after quitting or closing the window, 1 if the game couldn'
 
 It's made on a Mac. `ui` also has windows for Linux, with [more to install](https://github.com/anomalyco/blood/tree/main/pkg/ui#readme), but nobody has tried this there yet.
 
-## Keys
+## Mouse and keys
+
+The mouse turns your head. The game takes it when it starts, and lets it go for the console, for the question whether to quit and for the list of keys, or when you go to another window. Move the pointer over the game to give it back. So to resize the window, open the console first.
 
 | Key | What it does |
 |---|---|
 | `W` `S` `A` `D`, Up and Down | Walk |
 | Left and Right | Turn |
-| Page Up and Page Down | Look up and down. Walking a few steps levels your head again |
+| Page Up and Page Down | Look up and down. Walking a few steps levels your head again, unless the mouse moved it last |
 | End | Look straight ahead |
-| Space | Jump, or swim up |
+| Space, or the right button | Jump, or swim up |
 | `Z` | Swim down |
 | `F`, Ctrl or a click | Fire |
 | `1` to `8` | Choose a weapon |
+| Wheel | The next weapon, or the one before |
 | `R` | Switch between running, which the player does at first, and walking |
 | Shift | The other of the two while it is down |
 | F6 and F9 | Save the game, and go back to that |
@@ -32,7 +35,13 @@ It's made on a Mac. `ui` also has windows for Linux, with [more to install](http
 | `` ` `` or Shift+Escape | Open [the console](../bqclient/README.md#the-console) |
 | `Q` or Escape | Quit, after a question |
 
-The game waits while a question, the list of keys or the console is open. `bind MOUSE1 +jump` in the console has a click do something else, and the other keys change in the same way. Command and V, or Ctrl and V on Linux, paste into the console.
+The game waits while a question, the list of keys or the console is open. `bind MOUSE1 +jump` in the console has a click do something else, and the other keys change in the same way. The buttons are `MOUSE1` to `MOUSE5`, and the wheel is `MWHEELUP` and `MWHEELDOWN`. Command and V, or Ctrl and V on Linux, paste into the console.
+
+| Setting | At first | |
+|---|---|---|
+| `sensitivity` | 3 | How far your head turns for a motion of the mouse |
+| `m_yaw`, `m_pitch` | 0.022 | The same to the side, and up and down. With `m_pitch -0.022`, up is down |
+| `in_windowed_mouse` | 1 | At 0, the game leaves the mouse alone |
 
 ## The view
 
@@ -53,13 +62,15 @@ If a level can't be drawn, because the game has no palette for example, the wind
 
 - **Letters and signs are keys by what they type**, not by their place. The window tells no more. So on a French keyboard, `W` is where that keyboard has it, and `bind` can change that. With Shift, a key counts as the one of a US keyboard: Shift and `2` still chooses the shotgun there, but on other keyboards it may not.
 - **The status has names and bars** instead of the pictures of the game, and also shows how many monsters and secrets are left to find.
+- **`sensitivity` is 3 at first**, as in Quake. FTEQW has 10.
 - **`cl_maxfps` goes by the display at first.** FTEQW stops at 250 pictures a second.
 
 Those of the console and the tints are in [play](../../pkg/play/README.md#differences).
 
 ## What it doesn't do
 
-- You can't look around with the mouse, and there's no sound. [Both are planned](../../ROADMAP.md#the-engine).
+- There's no sound. [That's planned](../../ROADMAP.md#the-engine).
+- On Linux, the mouse only clicks and scrolls. Looking around takes the keys there.
 - There are no menus, and no map from above.
 - The view doesn't swing under water, and a hit doesn't make you flinch.
 - It plays alone.
@@ -70,7 +81,8 @@ Those of the console and the tints are in [play](../../pkg/play/README.md#differ
 |---|---|
 | [main.blood](main.blood) | The command line |
 | [window.blood](window.blood) | The window, and the only code that touches it |
-| [keys.blood](keys.blood) | What the window says about its keys, for the game |
+| [keys.blood](keys.blood) | What the window says about its keys, buttons and wheel, for the game |
+| [aim.blood](aim.blood) | How the mouse turns the player's head |
 | [flow.blood](flow.blood) | When the next picture may go to the window |
 | [sight.blood](sight.blood) | The view, as bytes for the window |
 | [hud/](hud/hud.blood) | What shows over it: messages, [the status](hud/status.blood) and [the console](hud/console.blood) |

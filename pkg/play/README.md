@@ -21,6 +21,7 @@ provide { play.Printed.Console, std.tasks.PoolTasks } {
 A time is any clock in seconds that only goes forward, and nothing here reads one. So a test plays a minute in no time, and always the same one.
 
 - **Keys** come as strokes: down, again, up, or all up when the window loses them. A screen that can't tell when a key goes up says so with `s.keyboard.releases = .Guessed`.
+- **A mouse** turns the player's head with `s.turn_by(right, down)`, in degrees.
 - **What to show** around the view comes as values. `play.gauges(status)`, `play.weapon(status)` and the like say what there is and in which colour, and `s.client` has the messages, the console's text and how a level ended. The app decides how that looks.
 - **The view goes on between the game's frames**, of which there are 20 a second. `s.draw` takes any time, and `s.is_moving(now)` says whether another picture would differ from the last.
 - **An app's own settings and keys** go in with the commands that `Session.open` takes.
