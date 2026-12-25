@@ -73,7 +73,15 @@ The way to look is down the level's own tree. All ways to a face start at the sa
 
 ## Big levels
 
-Every face is lit by itself, so they are shared out among all cores, and the level comes out the same on any number of them. Reading and writing the file is all that's left for one.
+Every face is lit by itself, so they are shared out among all cores, and the level comes out the same on any number of them. Reading and writing the file is nearly all that's left for one.
+
+| Level | | 1 core | 4 cores | All 12 |
+|---|---|---|---|---|
+| e1m1 | `--extra` | 0.21 s | 0.05 s | 0.02 s |
+| shib1, a file of 59 MB | `--extra` | 7.33 s | 2.14 s | 0.99 s |
+| `alk_dismal`, the hardest one found | | 305 s | 85 s | 30 s |
+
+That's the best of several runs of [bqlight](../../apps/bqlight/README.md) on an M4 Pro, reading and writing too, but of only one for `alk_dismal` on 1 core. Other work kept the computer busy meanwhile, and 4 of its 12 cores are slower ones.
 
 For each face, a lamp is skipped if the face looks away from it or is out of its reach. A lamp with `delay` 1, 2 or 5 never fades to nothing, so its reach ends where it gives less than `Options.gate`, which is 0.1 of 255. A lower gate changes next to nothing but takes longer. A higher one is faster, and you'd see it in a level with thousands of such lamps. These are for every 64th face of `alk_dismal`, from the Alkaline mod, with 3784 lamps:
 
@@ -201,7 +209,25 @@ The seams can be counted. Where two faces in one plane meet, both have a sample 
 | dm4 | 5452 | 0.66 | 0.84 | 0.00 | 0.81% | 1.14% | 0.00% |
 | dm2 | 10161 | 2.20 | 1.75 | 0.21 | 2.82% | 2.83% | 0.27% |
 
-Compared with ericw-tools 2.0.0-alpha11 and its `-extra`, 85 to 89% of the samples of these levels are at most 1 of 255 apart, and 92 to 95% at most 4.
+Compared with ericw-tools 2.0.0-alpha11 and its `-extra`, 85 to 89% of the samples of these levels are at most 1 of 255 apart, and 92 to 95% at most 4. For what id's `light` doesn't have, each kind of light was compared by itself, with the others taken out of the level, and then all of a level's lamps, suns and least light together. Bounced light and dirt were taken out of those too:
+
+| Light | Level | At most 1 apart | At most 4 | At most 16 |
+|---|---|---|---|---|
+| `_sunlight` | lqdm2 | 97.4% | 97.5% | 99.4% |
+| `_sunlight`, with a penumbra | lqdm9 | 85.9% | 93.7% | 98.6% |
+| `_sunlight2` | lqdm2 | 99.7% | 100.0% | 100.0% |
+| `_minlight` 60 | e1m1 | 88.1% | 94.9% | 98.3% |
+| `_shadow` on all 31 models, on the world | e1m1 | 85.1% | 93.4% | 97.7% |
+| The same, on the models | e1m1 | 73.9% | 86.3% | 91.5% |
+| `_surface` | lqdm4 | 91.0% | 96.1% | 98.7% |
+| `_surface` | ad_e1m1 | 89.3% | 97.2% | 99.1% |
+| `_surface` | alk_geo | 82.7% | 87.1% | 93.0% |
+| All | lqdm4 | 94.6% | 97.9% | 99.4% |
+| All | ad_e1m1 | 85.2% | 94.9% | 99.0% |
+| All | ad_necrokeep | 84.5% | 94.3% | 98.6% |
+| All | alk_undead | 83.8% | 92.7% | 97.9% |
+
+In the faces of alk_geo that were looked into, the gaps are in samples beyond the edges of slanted faces, which aren't seen. ericw-tools moves those to the face, and here they stay where they are.
 
 ## Is it right?
 
