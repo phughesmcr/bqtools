@@ -41,7 +41,7 @@ Today [bqclient](apps/bqclient/README.md) shows a level as a map in a terminal, 
 Today [bqcc](apps/bqcc/README.md) compiles the QuakeC that mods are written in now, along with all [six codebases of the re-release](https://github.com/id-Software/quake-rerelease-qc). It leaves out what those don't use, such as `#if` and macros with arguments, until a mod needs it. [bsp](pkg/bsp/README.md) reads and writes whole levels, with their textures, light and visibility. Making one still takes other people's tools. In order:
 
 1. **`bqbsp`** turns the `.map` from an editor into a level, with textures from a WAD, and shows you where it leaks.
-2. **`bqvis`** works out what can be seen from where, on every core. A slow, obvious version stays beside the fast one, and random levels check that they agree.
+2. **`bqvis`** works out what can be seen from where, on every core. Random levels check that the fast way never misses anything, and never sees more than a slow and obvious one.
 3. **`bqlight`** lights a level, with a `.lit` file for coloured light. Every face is a task of its own, with SIMD for the rays, and the file is the same however many cores made it.
 
 Then an editor and this repository are enough to make a level, compile it and walk around in it.
