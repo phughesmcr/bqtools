@@ -58,3 +58,4 @@ The console follows FTEQW's, but for these:
 - A game's own `default.cfg`, `config.cfg` and `autoexec.cfg` don't run by themselves, because they would take away most of [the keys](keys/defaults.blood) here. `exec default` runs one.
 - A setting that you keep with `seta` stays as you have it when you load a save, but for `skill` and the other rules of a game.
 - When a game asks for a command that isn't here, only the console says so.
+- Malice sends `v_cshift 0 0 0 40` without ending the line, so its next command is glued to the 40. As in FTEQW, that one runs too, but with its quotes, and before whatever the game sent after it.
