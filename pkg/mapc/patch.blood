@@ -1,0 +1,168 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Follows surfaces.blood in blood-qbsp, by Gianmarco (github.com/gsimone).
+
+/// Finds which openings are on the sides of brushes.
+namespace mapc
+
+/// A piece of a wall with one leaf before it and one behind it.
+priv struct Patch {
+    /// The number of the wall in its volume.
+    wall: u32
+    /// The number of its opening.
+    opening: u32
+    shape: Vec<bsp.Point>
+}
+
+/// For each volume, the pieces of its walls that something can come to and where it matters: with different things on
+/// their two sides, or where a hint or an illusion stands in the open.
+priv fn patches_of(volumes: [Volume], t: Tree, openings: Openings) -> Vec<Vec<Patch>> needs { std.tasks.Tasks } {
+    let found = patches_on_planes(volumes, t, openings)
+    let strays = strays_of(t, openings, found)
+    if strays.is_empty() { return found }
+    let more = std.tasks.par_map_dynamic(volumes, 256) { volume => stray_patches(volume, t, openings, strays) }
+    for i in 0..volumes.len() { for patch in more[i] { found[i].push(patch.clone()) } }
+    found
+}
+
+/// The pieces that are on the plane of their wall.
+priv fn patches_on_planes(volumes: [Volume], t: Tree, openings: Openings) -> Vec<Vec<Patch>> needs { std.tasks.Tasks } {
+    let on_planes = OnPlanes.new(t, openings)
+    std.tasks.par_map_dynamic(volumes, 64) { volume =>
+        let patches: Vec<Patch> = []
+        for wall in volume.walls {
+            let plane = wall.facing.plane.to_u64()
+            for i in on_planes.first[plane]..on_planes.first[plane + 1] {
+                let at = on_planes.list[i]
+                let opening = openings.list[at.opening.to_u64()]
+                if !volume.stands_in_the_open() && !t.differs(opening) || !volume.box.touches(at.box) { continue }
+                let shape = part_on_wall(volume, wall, openings.shape(opening), t)
+                if shape.len() >= 3 { patches.push(Patch { wall: wall.index, opening: at.opening, shape }) }
+            }
+        }
+        patches
+    }
+}
+
+/// The part of a polygon on the plane of a wall that is on the wall itself. It has no points if there's no such part.
+priv fn part_on_wall(volume: Volume, wall: Wall, polygon: [bsp.Point], t: Tree) -> Vec<bsp.Point> {
+    let shape = polygon.to_vec()
+    let spare: Vec<bsp.Point> = []
+    for other in volume.walls {
+        if other.facing.plane == wall.facing.plane { continue }
+        cut_off(mut shape, t.looking_out(other), mut spare)
+        if shape.len() < 3 { return [] }
+    }
+    shape
+}
+
+/// Whether its walls matter although the same is on both sides of them.
+pub fn Volume.stands_in_the_open(volume: Volume) -> bool { volume.kind is .Hint | .Illusion }
+
+/// The plane of a wall, with its volume behind it.
+pub fn Tree.looking_out(t: Tree, wall: Wall) -> bsp.Cut {
+    let p = t.planes[wall.facing.plane.to_u64()]
+    if wall.facing.is_back { p.flipped() } else { p }
+}
+
+/// Whether there are different things on the two sides of an opening.
+pub fn Tree.differs(t: Tree, opening: Opening) -> bool {
+    t.leaves[opening.front.to_u64()].contents != t.leaves[opening.back.to_u64()].contents
+}
+
+/// Walls this near to each other can end up as one.
+priv const NEARLY: f64 = 0.05
+
+/// A piece of an opening, with a box around it.
+priv struct Stray {
+    opening: u32
+    shape: Vec<bsp.Point>
+    box: Box
+}
+
+/// The openings between different things that no wall has a claim to. When two walls are almost on the same plane, but
+/// not quite, a cut along one of them leaves nothing for the other.
+priv fn strays_of(t: Tree, openings: Openings, found: [Vec<Patch>]) -> Vec<Stray> {
+    // Nearly always one wall has all of an opening.
+    let is_done = [!t.differs(opening) for opening in openings.list]
+    for patches in found {
+        for patch in patches {
+            let i = patch.opening.to_u64()
+            if !is_done[i] && area_of(patch.shape) > 0.999 * area_of(openings.shape(openings.list[i])) { is_done[i] = true }
+        }
+    }
+    let left: Map<u32, Vec<Vec<bsp.Point>>> = Map.new()
+    for i in 0..is_done.len() { if !is_done[i] { left.insert(i.to_u32(), [openings.shape(openings.list[i]).to_vec()]) } }
+    for patches in found {
+        for patch in patches {
+            let .Some(shapes) = left.lookup(patch.opening) else { continue }
+            let p = t.planes[t.nodes[openings.list[patch.opening.to_u64()].node.to_u64()].plane.to_u64()]
+            let rest: Vec<Vec<bsp.Point>> = []
+            for shape in shapes { for piece in without(shape, patch.shape, p.normal) { rest.push(piece.clone()) } }
+            left.insert(patch.opening, rest)
+        }
+    }
+    let strays: Vec<Stray> = []
+    for i in 0..is_done.len() {
+        if left.lookup(i.to_u32()) is .Some(shapes) {
+            for shape in shapes {
+                if !is_crack(shape) { strays.push(Stray { opening: i.to_u32(), shape: shape.clone(), box: box_around(shape) }) }
+            }
+        }
+    }
+    strays
+}
+
+/// The strays that would be on a wall of this volume, if that was exactly on their plane.
+priv fn stray_patches(volume: Volume, t: Tree, openings: Openings, strays: [Stray]) -> Vec<Patch> {
+    let patches: Vec<Patch> = []
+    if volume.stands_in_the_open() { return patches }
+    for stray in strays {
+        if !volume.box.touches(stray.box) { continue }
+        let opening = openings.list[stray.opening.to_u64()]
+        let normal = t.planes[t.nodes[opening.node.to_u64()].plane.to_u64()].normal
+        for wall in volume.walls {
+            let p = t.looking_out(wall)
+            let behind = if p.normal.dot(normal) > 0.0 { opening.back } else { opening.front }
+            if t.leaves[behind.to_u64()].contents != volume.kind.contents() { continue }
+            if stray.shape.any({ a => p.height(a).abs() > NEARLY }) { continue }
+            let shape = part_on_wall(volume, wall, stray.shape, t)
+            if shape.len() >= 3 { patches.push(Patch { wall: wall.index, opening: stray.opening, shape }) }
+        }
+    }
+    patches
+}
+
+/// The number of an opening, with a box around it.
+@derive(Copy)
+priv struct Boxed {
+    opening: u32
+    box: Box
+}
+
+/// The openings that something can come to, sorted by the plane that they are on.
+priv struct OnPlanes {
+    /// Where those of each plane start in the list, and at last where the list ends.
+    first: Vec<u64>
+    list: Vec<Boxed>
+}
+
+pub fn OnPlanes.new(t: Tree, openings: Openings) -> OnPlanes {
+    let first = Vec.filled(t.planes.len() + 1, 0u64)
+    let reached = [i.to_u32() for i in 0..openings.list.len() if t.is_reached(openings.list[i])]
+    let planes = [t.nodes[openings.list[i.to_u64()].node.to_u64()].plane.to_u64() for i in reached]
+    for plane in planes { first[plane + 1] += 1 }
+    for i in 0..t.planes.len() { first[i + 1] += first[i] }
+    let at = first.clone()
+    let list = [Boxed { opening: i, box: box_around(openings.shape(openings.list[i.to_u64()])) } for i in reached]
+    let sorted = list.clone()
+    for i in 0..reached.len() {
+        sorted[at[planes[i]]] = list[i]
+        at[planes[i]] += 1
+    }
+    OnPlanes { first, list: sorted }
+}
+
+/// Whether something can be on one of its sides. What's outside is solid by now.
+priv fn Tree.is_reached(t: Tree, opening: Opening) -> bool {
+    t.leaves[opening.front.to_u64()].contents != bsp.SOLID || t.leaves[opening.back.to_u64()].contents != bsp.SOLID
+}

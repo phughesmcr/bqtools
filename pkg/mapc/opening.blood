@@ -1,0 +1,171 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Follows portals.blood in blood-qbsp, by Gianmarco (github.com/gsimone).
+
+/// Finds where the leaves of a tree touch.
+namespace mapc
+
+/// A flat piece where two leaves touch, on the plane of a node.
+@derive(Copy, Eq)
+pub struct Opening {
+    /// The node, whose front `front` is on.
+    node: u32
+    front: u32
+    back: u32
+    /// Its corners among all of them, clockwise as seen from the front.
+    first: u32
+    count: u32
+}
+
+/// Everywhere that the leaves of a tree touch, but for places with `SOLID_LEAF` on both sides.
+@derive(Eq)
+pub struct Openings {
+    list: Vec<Opening> = []
+    corners: Vec<bsp.Point> = []
+}
+
+pub fn Openings.shape(o: Openings, opening: Opening) -> [bsp.Point] {
+    o.corners[opening.first.to_u64()..(opening.first + opening.count).to_u64()]
+}
+
+/// So many nodes are one piece of work.
+priv const NODES_AT_ONCE: u64 = 256
+
+/// Finds all openings of a tree, in the order of its nodes.
+///
+/// Around each node there is a piece of its plane that the nodes above it leave over. The nodes below it, on both sides,
+/// divide that piece further, until each bit has one leaf before it and one behind it.
+priv fn openings_of(t: Tree) -> Openings needs { std.tasks.Tasks } {
+    let above = nodes_above(t)
+    let starts = [i * NODES_AT_ONCE for i in 0..(t.nodes.len() + NODES_AT_ONCE - 1) / NODES_AT_ONCE]
+    let found = std.tasks.par_map_dynamic(starts, 1) { start =>
+        let some = Openings {}
+        for i in start..std.num.min(start + NODES_AT_ONCE, t.nodes.len()) { open_node(mut some, t, above, i.to_u32()) }
+        some
+    }
+    let all = Openings {}
+    for some in found {
+        let before = all.corners.len().to_u32()
+        for opening in some.list { all.list.push(Opening { first: opening.first + before, ..opening }) }
+        for a in some.corners { all.corners.push(a) }
+    }
+    all
+}
+
+/// The node above each node, and whether it's on the back of that. The one at the top has none.
+priv fn nodes_above(t: Tree) -> Vec<Option<Facing>> {
+    let above: Vec<Option<Facing>> = Vec.filled(t.nodes.len(), .None)
+    for i in 0..t.nodes.len() {
+        let node = t.nodes[i]
+        for (child, is_back) in [(node.front, false), (node.back, true)] {
+            if child is .Node(to) { above[to.to_u64()] = .Some(Facing { plane: i.to_u32(), is_back }) }
+        }
+    }
+    above
+}
+
+/// A bit of a node's plane, and what is still on its two sides.
+priv struct Bit {
+    front: bsp.Child
+    back: bsp.Child
+    shape: Vec<bsp.Point>
+}
+
+/// Adds the openings on the plane of one node.
+priv fn open_node(mut o: Openings, t: Tree, above: [Option<Facing>], node: u32) {
+    let spare: Vec<bsp.Point> = []
+    let n = t.nodes[node.to_u64()]
+    let plane = t.planes[n.plane.to_u64()]
+    let bits: Vec<Bit> = [Bit { front: n.front, back: n.back, shape: piece_of_plane(t, above, node) }]
+    while bits.try_pop() is .Some(bit) {
+        if bit.shape.len() < 3 { continue }
+        match (bit.front, bit.back) {
+            (.Leaf(front), .Leaf(back)) => if front != SOLID_LEAF || back != SOLID_LEAF {
+                let first = o.corners.len().to_u32()
+                for a in bit.shape { o.corners.push(a) }
+                o.list.push(Opening { node, front, back, first, count: bit.shape.len().to_u32() })
+            }
+            (.Node(to), back) => {
+                let (before, behind) = divide_shape(bit.shape, t, to, plane, mut spare)
+                bits.push(Bit { front: t.nodes[to.to_u64()].front, back, shape: before })
+                bits.push(Bit { front: t.nodes[to.to_u64()].back, back, shape: behind })
+            }
+            (front, .Node(to)) => {
+                let (before, behind) = divide_shape(bit.shape, t, to, plane.flipped(), mut spare)
+                bits.push(Bit { front, back: t.nodes[to.to_u64()].front, shape: before })
+                bits.push(Bit { front, back: t.nodes[to.to_u64()].back, shape: behind })
+            }
+        }
+    }
+}
+
+/// What the nodes above a node leave over of its plane. This cuts in the same order as whoever made the tree, so that
+/// it comes out the same.
+priv fn piece_of_plane(t: Tree, above: [Option<Facing>], node: u32) -> Vec<bsp.Point> {
+    let path: Vec<Facing> = []
+    let at = above[node.to_u64()]
+    while at is .Some(up) {
+        path.push(up)
+        at = above[up.plane.to_u64()]
+    }
+    let shape = whole_plane(t.planes[t.nodes[node.to_u64()].plane.to_u64()])
+    let spare: Vec<bsp.Point> = []
+    for side in planes_around(t.reach) { cut_off(mut shape, side, mut spare) }
+    path.reverse()
+    for up in path {
+        if shape.is_empty() { break }
+        let p = t.planes[t.nodes[up.plane.to_u64()].plane.to_u64()]
+        cut_off(mut shape, if up.is_back { p } else { p.flipped() }, mut spare)
+    }
+    shape
+}
+
+/// The parts of a shape in front of a node and behind it. The shape lies on a plane that looks towards the node.
+priv fn divide_shape(shape: [bsp.Point], t: Tree, node: u32, from: bsp.Cut, mut spare: Vec<bsp.Point>) -> (Vec<bsp.Point>, Vec<bsp.Point>) {
+    let p = t.planes[t.nodes[node.to_u64()].plane.to_u64()]
+    let is_in_front = shape.any({ a => p.height(a) > ON_PLANE })
+    let is_behind = shape.any({ a => p.height(a) < -ON_PLANE })
+    if !is_in_front && !is_behind {
+        // The node's plane is so near that only the side away from here is left of it.
+        return if p.normal.dot(from.normal) > 0.0 { ([], shape.to_vec()) } else { (shape.to_vec(), []) }
+    }
+    let front: Vec<bsp.Point> = []
+    let back: Vec<bsp.Point> = []
+    if is_in_front {
+        front = shape.to_vec()
+        cut_off(mut front, p.flipped(), mut spare)
+    }
+    if is_behind {
+        back = shape.to_vec()
+        cut_off(mut back, p, mut spare)
+    }
+    (front, back)
+}
+
+/// A hole has to be wider than this.
+priv const NARROW: f64 = 0.2
+
+/// Edges shorter than this may point anywhere.
+priv const SHORT: f64 = 0.01
+
+/// Whether a hole is too narrow to be one that somebody left open: a crack between brushes that don't quite meet. id's
+/// compiler for Quake 2 and ericw-tools have the same limit, but count the edges that are longer. So for them a crack
+/// is a hole if it has one corner too many.
+priv fn is_crack(shape: [bsp.Point]) -> bool {
+    // A shape is narrowest across one of its edges.
+    let narrowest: Option<f64> = .None
+    for i in 0..shape.len() {
+        let edge = shape[(i + 1) % shape.len()].sub(shape[i])
+        let length = edge.dot(edge).sqrt()
+        if length < SHORT { continue }
+        let width = 0.0f64
+        for a in shape { width = std.num.max(width, height_over(a.sub(shape[i]), edge.scale(1.0 / length))) }
+        narrowest = .Some(std.num.min(narrowest ?? width, width))
+    }
+    (narrowest ?? 0.0) < NARROW
+}
+
+/// How far a point is from the line that goes that way through the middle.
+priv fn height_over(a: bsp.Point, way: bsp.Point) -> f64 {
+    let across = a.cross(way)
+    across.dot(across).sqrt()
+}

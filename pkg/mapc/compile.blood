@@ -1,10 +1,15 @@
 /// Takes a map through all the steps.
 namespace mapc
 
+/// The warning for a level without a light, a player or anything else in it.
+pub const NOBODY: str = "nothing is in the level, so its outside can't be told from its inside"
+
 pub struct Compiled {
     /// The world, and then each thing that is made of brushes.
     pub parts: Vec<PartTrees>
     pub warnings: Vec<Warning>
+    /// The shortest way out of the level, if there is one.
+    pub leak: Option<Leak> = .None
 }
 
 pub struct PartTrees {
@@ -23,25 +28,74 @@ pub fn compile(map: mapfile.Map) -> Compiled needs { std.tasks.Tasks } {
     let warnings: Vec<Warning> = []
     let parts = parts_of(map, mut warnings)
     let reach = reach_of(parts)
+    let occupants = occupants_of(map)
     // The world's three come first. They take longest.
     let jobs = [job for job in 0..parts.len() * USES.len()]
-    let trees = std.tasks.par_map_dynamic(jobs, 1) { job =>
-        tree_of(parts[job / USES.len()].solids, USES[job % USES.len()], reach)
+    let finished = std.tasks.par_map_dynamic(jobs, 1) { job =>
+        let solids = parts[job / USES.len()].solids
+        let use = USES[job % USES.len()]
+        // Only the world has an outside. A door is seen and touched from there.
+        if job < USES.len() { world_tree(solids, use, reach, occupants) } else { Finished { tree: thing_tree(solids, use, reach) } }
     }
-    Compiled { parts: [trees_from(parts[i].entity, trees[i * USES.len()..]) for i in 0..parts.len()], warnings }
+    let leak: Option<Leak> = .None
+    match finished[0].seal {
+        .Tight => {}
+        .Leaks(found) => {
+            let entity = map.entities[found.entity]
+            let class = std.text.from_utf8_lossy(entity.keys.get("classname") ?? std.bytes.of_str("entity"))
+            warnings.push(Warning { line: entity.line, text: "the level has a hole: there's a way from this `$class` to the outside" })
+            leak = .Some(found.clone())
+        }
+        .Nobody => if !parts[0].solids.is_empty() {
+            warnings.push(Warning { line: map.entities[0].line, text: NOBODY })
+        }
+    }
+    Compiled { parts: [trees_from(parts[i].entity, finished[i * USES.len()..]) for i in 0..parts.len()], warnings, leak }
+}
+
+/// A tree without what doesn't matter.
+priv struct Finished {
+    tree: Tree
+    seal: Seal = .Tight
 }
 
 /// The first three trees, which are in the order of `USES`.
-priv fn trees_from(entity: u64, trees: [Tree]) -> PartTrees {
-    PartTrees { entity, seen: trees[0].clone(), player: trees[1].clone(), big_monster: trees[2].clone() }
+priv fn trees_from(entity: u64, trees: [Finished]) -> PartTrees {
+    PartTrees { entity, seen: trees[0].tree.clone(), player: trees[1].tree.clone(), big_monster: trees[2].tree.clone() }
 }
 
-priv fn tree_of(solids: [Solid], use: Use, reach: f64) -> Tree needs { std.tasks.Tasks } {
+/// Makes a tree of the world. If the world has no hole, all that's outside of it counts as solid.
+priv fn world_tree(solids: [Solid], use: Use, reach: f64, occupants: [Occupant]) -> Finished needs { std.tasks.Tasks } {
+    let plan = plan_of(solids, use, reach)
+    let tree = grow_tree(plan)
+    let openings = openings_of(tree)
+    let ways_from = ways_from_leaves(tree, openings)
+    let outside = go_around(tree, openings, ways_from)
+    let seal = seal_of(tree, openings, outside, occupants)
+    if seal is .Tight { fill_outside(mut tree, openings, ways_from, outside) }
+    Finished { tree: second_tree(move plan, move tree, openings, use), seal }
+}
+
+priv fn thing_tree(solids: [Solid], use: Use, reach: f64) -> Tree needs { std.tasks.Tasks } {
+    let plan = plan_of(solids, use, reach)
+    let tree = grow_tree(plan)
+    let openings = openings_of(tree)
+    second_tree(move plan, move tree, openings, use)
+}
+
+priv fn plan_of(solids: [Solid], use: Use, reach: f64) -> Plan {
     let planes = Planes {}
     let volumes = volumes_of(solids, use, mut planes)
-    let tree = grow_tree(Plan { volumes, planes: planes.list, reach })
+    Plan { volumes, planes: planes.list, reach }
+}
+
+/// Makes a tree that says the same as the first one, but is only divided along walls that something can come to.
+priv fn second_tree(move plan: Plan, move first: Tree, openings: Openings, use: Use) -> Tree needs { std.tasks.Tasks } {
+    keep_reached_walls(mut plan.volumes, first, openings)
+    plan.known = .Some(move first)
+    let tree = grow_tree(plan)
     // Nobody asks in which leaf a box is, and engines allow few of these nodes.
-    if use is .Seeing { tree } else { tree.shared() }
+    if use is .Seeing { pruned(tree, plan.volumes) } else { tree.shared() }
 }
 
 /// How far from the middle the trees have to be right. A thing that moves is asked about from wherever it can go to,

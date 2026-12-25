@@ -9,6 +9,9 @@ priv struct Plan {
     volumes: Vec<Volume>
     planes: Vec<bsp.Cut>
     reach: f64
+    /// A tree that already knows what is where. Then this one takes its word for it, and is only divided along the walls
+    /// that say so.
+    known: Option<Tree> = .None
 }
 
 /// Cells with fewer pieces than this are divided by one task from there on. How many cores there are doesn't matter,
@@ -22,14 +25,9 @@ priv fn grow_tree(plan: Plan) -> Tree needs { std.tasks.Tasks } {
     for i in 0..plan.volumes.len() {
         let first = walls.len()
         for wall in plan.volumes[i].walls { walls.push(wall) }
-        pieces.push(Piece { volume: i, first, end: walls.len() })
+        pieces.push(Piece { volume: i, first, end: walls.len(), divides: true })
     }
-    let path: Vec<bsp.Cut> = []
-    for i in 0..3 {
-        path.push(bsp.Cut { normal: axis(i), dist: plan.reach })
-        path.push(bsp.Cut { normal: axis(i).scale(-1.0), dist: plan.reach })
-    }
-    plan.grow(pieces, walls, path, Spot { cell: whole_cell(plan.reach) }).tree(plan.planes)
+    plan.grow(pieces, walls, planes_around(plan.reach), Spot { cell: whole_cell(plan.reach) }).tree(plan.reach, plan.planes)
 }
 
 /// A cell, and what is known about it.
@@ -52,12 +50,12 @@ priv fn Plan.grow(plan: Plan, pieces: [Piece], walls: [Wall], path: [bsp.Cut], s
     let filling = b.keep_pieces(0, spot)
     let kept = b.pieces[pieces.len()..].to_vec()
     if b.is_done(pieces.len(), filling) {
-        let root = b.branch.leaf(filling.leaf())
+        let root = b.branch.leaf(plan.leaf(filling, spot.cell))
         return Branch { root, ..move b.branch }
     }
     match b.halves(pieces.len(), spot.cell, filling) {
         .Whole(same) => plan.grow(kept, b.walls, path, same)
-        .Two { plane, front, back } => {
+        .Two { plane, is_detail, front, back } => {
             let p = plan.planes[plane.to_u64()]
             let front_path = path.to_vec()
             front_path.push(p.flipped())
@@ -66,10 +64,20 @@ priv fn Plan.grow(plan: Plan, pieces: [Piece], walls: [Wall], path: [bsp.Cut], s
             scope {
                 let other = fork { plan.grow(kept, b.walls, front_path, front) }
                 let second = plan.grow(kept, b.walls, back_path, back)
-                join_branches(plane, std.tasks.Task.join_ok(move other), second)
+                join_branches(plane, is_detail, std.tasks.Task.join_ok(move other), second)
             }
         }
     }
+}
+
+/// The leaf for a cell that nothing divides.
+priv fn Plan.leaf(plan: Plan, filling: Filling, cell: Cell) -> Leaf {
+    if plan.known is .Some(known) && filling.structure != .Some(Kind.Solid) {
+        let leaf = known.find(middle_of(cell.corners))
+        // What is solid here can be of both kinds.
+        return if leaf.contents == bsp.SOLID { Leaf { contents: bsp.SOLID } } else { leaf }
+    }
+    filling.leaf()
 }
 
 /// A volume that takes up a part of a cell, with those of its walls that go through the cell.
@@ -79,12 +87,13 @@ priv struct Piece {
     /// Its walls in the builder's list.
     first: u64
     end: u64
+    /// Whether space can be divided along one of them.
+    divides: bool
 }
 
 /// What one task works with.
-priv struct Builder {
-    volumes: [Volume]
-    planes: [bsp.Cut]
+pub struct Builder {
+    plan: view Plan
     branch: Branch
     /// The pieces in the cells on the way down to this one, with the latest cell last.
     pieces: Vec<Piece> = []
@@ -99,8 +108,7 @@ priv struct Builder {
 /// Starts in a cell with these pieces, and takes over only those of the walls that belong to one.
 priv fn Builder.new(plan: Plan, pieces: [Piece], walls: [Wall], path: [bsp.Cut]) -> Builder from { plan } {
     let b = Builder {
-        volumes: plan.volumes
-        planes: plan.planes
+        plan
         branch: Branch {}
         path: path.to_vec()
         seen: [0 for _ in plan.planes]
@@ -121,7 +129,11 @@ priv fn Builder.divide(mut b: Builder, first: u64, spot: Spot) -> bsp.Child {
     let start = b.pieces.len()
     let start_wall = b.walls.len()
     let filling = b.keep_pieces(first, spot)
-    let child = if b.is_done(start, filling) { b.branch.leaf(filling.leaf()) } else { b.split(start, spot.cell, filling) }
+    let child = if b.is_done(start, filling) {
+        b.branch.leaf(b.plan.leaf(filling, spot.cell))
+    } else {
+        b.split(start, spot.cell, filling)
+    }
     b.pieces.truncate(start)
     b.walls.truncate(start_wall)
     child
@@ -129,21 +141,26 @@ priv fn Builder.divide(mut b: Builder, first: u64, spot: Spot) -> bsp.Child {
 
 /// Whether nothing divides the cell any more, whose pieces start at `first`.
 priv fn Builder.is_done(b: Builder, first: u64, filling: Filling) -> bool {
-    b.pieces.len() == first || filling.structure == .Some(Kind.Solid)
+    filling.structure == .Some(Kind.Solid) || !b.pieces[first..].any({ piece => piece.divides })
+}
+
+/// Whether all that still divides the cell is detail.
+pub fn Builder.has_only_detail(b: Builder, first: u64) -> bool {
+    !b.pieces[first..].any({ piece => piece.divides && !b.plan.volumes[piece.volume].is_detail })
 }
 
 /// Divides a cell along one of the walls in it.
 priv fn Builder.split(mut b: Builder, first: u64, cell: Cell, filling: Filling) -> bsp.Child {
     match b.halves(first, cell, filling) {
         .Whole(same) => b.divide(first, same)
-        .Two { plane, front, back } => {
-            let p = b.planes[plane.to_u64()]
+        .Two { plane, is_detail, front, back } => {
+            let p = b.plan.planes[plane.to_u64()]
             b.path.push(p.flipped())
             let front_child = b.divide(first, front)
             b.path[b.path.len() - 1] = p
             let back_child = b.divide(first, back)
             b.path.truncate(b.path.len() - 1)
-            b.branch.node(Node { plane, front: front_child, back: back_child })
+            b.branch.node(Node { plane, front: front_child, back: back_child, is_detail })
         }
     }
 }
@@ -152,12 +169,13 @@ priv fn Builder.split(mut b: Builder, first: u64, cell: Cell, filling: Filling) 
 priv enum Halves {
     /// The plane only touches the cell, which is all on one side.
     Whole(Spot)
-    Two { plane: u32, front: Spot, back: Spot }
+    Two { plane: u32, is_detail: bool, front: Spot, back: Spot }
 }
 
 priv fn Builder.halves(mut b: Builder, first: u64, cell: Cell, filling: Filling) -> Halves {
+    let is_detail = b.has_only_detail(first)
     let plane = choose_plane(mut b, first, cell)
-    let p = b.planes[plane.to_u64()]
+    let p = b.plan.planes[plane.to_u64()]
     let polygon = whole_plane(p)
     let spare: Vec<bsp.Point> = []
     for side in b.path {
@@ -175,7 +193,7 @@ priv fn Builder.halves(mut b: Builder, first: u64, cell: Cell, filling: Filling)
         if height < -ON_PLANE { corners.push(a) }
     }
     let front = Spot { cell: cell_of(move polygon), filling, cut: .Some(Facing { plane, is_back: false }) }
-    .Two { plane, front, back: Spot { cell: cell_of(move corners), filling, cut: .Some(Facing { plane, is_back: true }) } }
+    .Two { plane, is_detail, front, back: Spot { cell: cell_of(move corners), filling, cut: .Some(Facing { plane, is_back: true }) } }
 }
 
 /// Finds the pieces that take up a part of the cell, among those from `first` on, and puts them at the end of the
@@ -185,21 +203,25 @@ priv fn Builder.keep_pieces(mut b: Builder, first: u64, spot: Spot) -> Filling {
     let start = b.pieces.len()
     for i in first..start {
         let piece = b.pieces[i]
-        if filling.hides(b.volumes[piece.volume]) || b.volumes[piece.volume].box.overlap(spot.cell.box) is .None { continue }
+        if filling.hides(b.plan.volumes[piece.volume]) || b.plan.volumes[piece.volume].box.overlap(spot.cell.box) is .None { continue }
         let kept = b.walls.len()
         if !b.keep_walls(piece, spot.cell, spot.cut) { b.walls.truncate(kept); continue }
         let end = b.walls.len()
         if end == kept {
-            filling.add(b.volumes[piece.volume])
-        } else if !(b.volumes[piece.volume].kind is .Hint) || b.walls[kept..end].any({ wall => wall.divides }) {
-            b.pieces.push(Piece { volume: piece.volume, first: kept, end })
+            filling.add(b.plan.volumes[piece.volume])
+        } else {
+            let divides = b.walls[kept..end].any({ wall => wall.divides })
+            // One that divides nothing can still fill a cell further down, but only a wall makes a difference then.
+            if divides || b.plan.volumes[piece.volume].is_wall() {
+                b.pieces.push(Piece { volume: piece.volume, first: kept, end, divides })
+            }
         }
     }
     // What came first may be hidden by what fills the cell.
     let count = start
     for i in start..b.pieces.len() {
         let piece = b.pieces[i]
-        if filling.hides(b.volumes[piece.volume]) { continue }
+        if filling.hides(b.plan.volumes[piece.volume]) { continue }
         b.pieces[count] = piece
         count += 1
     }
@@ -216,11 +238,14 @@ priv fn Builder.keep_walls(mut b: Builder, piece: Piece, cell: Cell, cut: Option
             if wall.facing.is_back == side.is_back { return false }
             continue
         }
-        let p = b.planes[wall.facing.plane.to_u64()]
+        let p = b.plan.planes[wall.facing.plane.to_u64()]
         let (above, below) = cell.reach(p)
         let (in_front, behind) = if wall.facing.is_back { (below, above) } else { (above, below) }
         if !behind { return false }
-        if in_front { b.walls.push(wall) }
+        if !in_front { continue }
+        let reached = b.plan.volumes[piece.volume].reached
+        let divides = wall.divides && (reached.is_empty() || cell.box.goes_through(reached[wall.index.to_u64()]))
+        b.walls.push(Wall { divides, ..wall })
     }
     true
 }

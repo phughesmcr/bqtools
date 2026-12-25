@@ -1,0 +1,132 @@
+namespace mapc
+
+/// A thing at a place, in line 7.
+priv fn thing_at(place: str) -> mapfile.Entity {
+    let light = entity_of("light", [])
+    light.keys.set("origin", std.bytes.of_str(place))
+    light.line = 7
+    light
+}
+
+/// The room with a light in its middle, and some more brushes. Its first wall is left out.
+priv fn open_room(more: Vec<mapfile.Brush>) -> Vec<mapfile.Entity> {
+    let brushes = more.clone()
+    for wall in room()[1..] { brushes.push(wall.clone()) }
+    [entity_of("worldspawn", brushes), thing_at("0 0 1")]
+}
+
+priv fn compiled(entities: Vec<mapfile.Entity>) -> Compiled needs { std.tasks.Tasks } { compile(mapfile.Map { entities: entities.clone() }) }
+
+/// What the room lacks.
+priv fn missing_wall(texture: str) -> mapfile.Brush { block([-144.0, -144.0, -144.0], [-128.0, 144.0, 144.0], texture) }
+
+test "outside of a room without a hole all is solid" {
+    provide { std.tasks.PoolTasks } {
+        let level = compiled(open_room([missing_wall("wall")]))
+        assert level.warnings.is_empty() && level.leak is .None
+        let trees = level.parts[0]
+        assert trees.seen.contents_at(0.0, 0.0, 0.0) == bsp.EMPTY && trees.seen.contents_at(150.0, 0.0, 0.0) == bsp.SOLID
+        assert trees.player.contents_at(0.0, 0.0, 0.0) == bsp.EMPTY && trees.player.contents_at(500.0, 0.0, 0.0) == bsp.SOLID
+        // The six sides that face the room are all that's left.
+        assert trees.seen.nodes.len() == 6 && trees.seen.leaves.len() == 2
+        assert trees.player.nodes.len() == 6 && trees.big_monster.nodes.len() == 6
+    }
+}
+
+test "a hole gives a warning, and a way from the nearest thing to the outside" {
+    provide { std.tasks.PoolTasks } {
+        let level = compiled(open_room([]))
+        assert [warning.line for warning in level.warnings] == [7]
+        let .Some(leak) = level.leak else { assert false; return }
+        assert leak.entity == 1 && leak.way[0] == bsp.point(0.0, 0.0, 1.0)
+        // It goes through the hole.
+        assert leak.way.any({ a => a.x <= -128.0 && a.y.abs() < 128.0 && a.z.abs() < 128.0 })
+        // The outside stays.
+        assert level.parts[0].seen.contents_at(500.0, 0.0, 0.0) == bsp.EMPTY
+    }
+}
+
+test "sky closes a hole, and detail and water don't" {
+    provide { std.tasks.PoolTasks } {
+        assert compiled(open_room([missing_wall("sky1")])).leak is .None
+        assert compiled(open_room([missing_wall("*water")])).leak is .Some(_)
+        let entities = open_room([])
+        entities.push(entity_of("func_detail", [missing_wall("wall")]))
+        assert compiled(entities).leak is .Some(_)
+    }
+}
+
+test "detail over the sky changes nothing about that" {
+    provide { std.tasks.PoolTasks } {
+        let entities = open_room([missing_wall("sky1")])
+        entities.push(entity_of("func_detail", [missing_wall("wall")]))
+        assert compiled(entities).leak is .None
+    }
+}
+
+test "sky keeps its contents where it can be seen, and only there" {
+    provide { std.tasks.PoolTasks } {
+        let hidden = block([200.0, 0.0, 0.0], [216.0, 16.0, 16.0], "sky1")
+        let seen = compiled(open_room([missing_wall("sky1"), hidden])).parts[0].seen
+        assert seen.contents_at(-136.0, 0.0, 0.0) == bsp.SKY && seen.contents_at(208.0, 8.0, 8.0) == bsp.SOLID
+    }
+}
+
+test "a crack isn't a hole" {
+    provide { std.tasks.PoolTasks } {
+        assert compiled(open_room([wall_too_low_by(0.1)])).leak is .None
+        assert compiled(open_room([wall_too_low_by(1.0)])).leak is .Some(_)
+    }
+}
+
+/// What the room lacks, but for a gap below the ceiling.
+priv fn wall_too_low_by(gap: f64) -> mapfile.Brush { block([-144.0, -144.0, -144.0], [-128.0, 144.0, 128.0 - gap], "wall") }
+
+test "a thing outside is a hole too, and one in a wall or without a place says nothing" {
+    provide { std.tasks.PoolTasks } {
+        let entities = open_room([missing_wall("wall")])
+        for place in ["136 0 0", "0 0 0", "somewhere", "1 2"] { entities.push(thing_at(place)) }
+        assert compiled(entities).leak is .None
+        entities.push(thing_at("400 0 0"))
+        let .Some(leak) = compiled(entities).leak else { assert false; return }
+        assert leak.entity == 6
+    }
+}
+
+/// A closed box around some brushes, with a light in a corner.
+priv fn random_level(mut t: std.Tape) -> mapfile.Map {
+    let map = random_map(mut t)
+    let (low, high) = (bsp.point(-500.0, -500.0, -500.0), bsp.point(500.0, 500.0, 500.0))
+    for side in 0..6 {
+        let (from, to) = (low.sub(bsp.point(8.0, 8.0, 8.0)), high.add(bsp.point(8.0, 8.0, 8.0)))
+        let along_side = axis(side / 2)
+        let thick = along_side.scale(1008.0)
+        let wall = if side % 2 == 0 { box_brush(from, to.sub(thick), "wall") } else { box_brush(from.add(thick), to, "wall") }
+        map.entities[0].brushes.push(wall)
+    }
+    map.entities.push(thing_at("450 450 450"))
+    map
+}
+
+test "in a closed level the trees say the same as before on the inside, and solid outside" (seed: u64) {
+    provide { std.tasks.PoolTasks } {
+        verify.property(seed: seed, trials: 10) { mut t =>
+            let map = random_level(mut t)
+            let level = compile(map)
+            let slow = slow_part(map, 0)
+            let is_right = [random_point(mut t, 540).scale(1.003) for _ in 0..200].all({ place => is_as_wanted(level.parts[0], slow, place) })
+            level.leak is .None && is_right
+        }
+    }
+}
+
+priv fn is_as_wanted(trees: PartTrees, slow: [SlowBrush], place: bsp.Point) -> bool {
+    let is_outside = place.x.abs() > 501.0 || place.y.abs() > 501.0 || place.z.abs() > 501.0
+    let contents = trees.seen.find(place).contents
+    if is_outside { return contents == bsp.SOLID && trees.player.find(place).contents == bsp.SOLID }
+    let .Some(right) = slow_contents(slow, place) else { return true }
+    // Sky that nobody can see is solid.
+    if contents != right && !(right == bsp.SKY && contents == bsp.SOLID) { return false }
+    let .Some(is_blocked) = slow_blocked(slow, place, PLAYER) else { return true }
+    is_blocked == (trees.player.find(place).contents == bsp.SOLID)
+}

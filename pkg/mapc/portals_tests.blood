@@ -1,0 +1,144 @@
+namespace mapc
+
+/// Two rooms with a wall between them that has a door in its middle, 64 wide and high.
+priv fn two_rooms(more: Vec<mapfile.Entity>) -> Tree needs { std.tasks.Tasks } {
+    let brushes = room()
+    brushes.push(block([-8.0, -128.0, -128.0], [8.0, -32.0, 128.0], "wall"))
+    brushes.push(block([-8.0, 32.0, -128.0], [8.0, 128.0, 128.0], "wall"))
+    brushes.push(block([-8.0, -32.0, -64.0], [8.0, 32.0, 128.0], "wall"))
+    let entities: Vec<mapfile.Entity> = [entity_of("worldspawn", brushes), thing_at("64 0 1")]
+    for entity in more { entities.push(entity.clone()) }
+    let level = compiled(entities)
+    assert level.leak is .None
+    level.parts[0].seen.clone()
+}
+
+/// The cluster where a point is.
+priv fn cluster_at(t: Tree, portals: bsp.Portals, x: f64, y: f64, z: f64) -> u32 {
+    portals.clusters[t.leaf_at(bsp.point(x, y, z)).to_u64() - 1]
+}
+
+test "one sees from room to room through both sides of the door" {
+    provide { std.tasks.PoolTasks } {
+        let t = two_rooms([])
+        let portals = t.portals(.Clear)
+        let (left, door, right) = (cluster_at(t, portals, -64.0, 0.0, 0.0), cluster_at(t, portals, 0.0, 0.0, -96.0), cluster_at(t, portals, 64.0, 0.0, 0.0))
+        assert left != door && door != right && left != right
+        for (x, room) in [(-8.0f64, left), (8.0, right)] {
+            let found = [portal.corners.clone() for portal in portals.list if portal.front == room && portal.back == door || portal.front == door && portal.back == room]
+            assert found.len() == 1
+            let box = box_around(found[0])
+            assert box == Box { low: bsp.point(x, -32.0, -128.0), high: bsp.point(x, 32.0, -64.0) }
+        }
+    }
+}
+
+test "detail divides leaves, but no clusters" {
+    provide { std.tasks.PoolTasks } {
+        let without = two_rooms([])
+        let lamp = entity_of("func_detail", [block([60.0, -8.0, 40.0], [68.0, 8.0, 48.0], "lamp")])
+        let with_lamp = two_rooms([lamp])
+        assert with_lamp.leaves.len() > without.leaves.len()
+        let (before, after) = (without.portals(.Clear), with_lamp.portals(.Clear))
+        assert after.cluster_count == before.cluster_count && after.list.len() == before.list.len()
+        assert after.clusters.len() == with_lamp.leaves.len() - 1
+        assert cluster_at(with_lamp, after, 64.0, 0.0, 100.0) == cluster_at(with_lamp, after, 64.0, 0.0, -100.0)
+    }
+}
+
+test "nobody sees into the sky, and into water only if it's clear" {
+    provide { std.tasks.PoolTasks } {
+        let brushes: Vec<mapfile.Brush> = [block([-128.0, -128.0, -128.0], [128.0, 128.0, 0.0], "*water"), missing_wall("sky1")]
+        let t = compiled(open_room(brushes)).parts[0].seen
+        assert t.portals(.Clear).list.len() == 1 && t.portals(.Opaque).list.is_empty()
+        // The air, the water and the sky.
+        assert t.portals(.Clear).cluster_count == 3
+    }
+}
+
+/// A part of a line, and the cluster that it's in. `None` where one can't be.
+@derive(Copy)
+priv struct Stretch {
+    from: bsp.Point
+    length: f64
+    cluster: Option<u32>
+}
+
+/// What a line goes through from one end to the other.
+priv fn stretches(t: Tree, portals: bsp.Portals, from: bsp.Point, to: bsp.Point) -> Vec<Stretch> {
+    let list: Vec<Stretch> = []
+    let todo: Vec<(bsp.Child, bsp.Point, bsp.Point)> = [(t.root, from, to)]
+    while todo.try_pop() is .Some((child, a, b)) {
+        match child {
+            .Leaf(i) => {
+                let is_there = is_open(t.leaves[i.to_u64()].contents)
+                let way = b.sub(a)
+                let cluster: Option<u32> = if is_there { .Some(portals.clusters[i.to_u64() - 1]) } else { .None }
+                list.push(Stretch { from: a, length: way.dot(way).sqrt(), cluster })
+            }
+            .Node(i) => {
+                let n = t.nodes[i.to_u64()]
+                let p = t.planes[n.plane.to_u64()]
+                let (before, after) = (p.height(a), p.height(b))
+                if before >= 0.0 && after >= 0.0 { todo.push((n.front, a, b)); continue }
+                if before < 0.0 && after < 0.0 { todo.push((n.back, a, b)); continue }
+                let middle = a.towards(b, before / (before - after))
+                let (near, far) = if before >= 0.0 { (n.front, n.back) } else { (n.back, n.front) }
+                todo.push((far, middle, b))
+                todo.push((near, a, middle))
+            }
+        }
+    }
+    list
+}
+
+/// Whether there's a portal between two clusters at a point.
+priv fn has_portal_at(portals: bsp.Portals, a: u32, b: u32, place: bsp.Point) -> bool {
+    portals.list.any({ portal =>
+        (portal.front == a && portal.back == b || portal.front == b && portal.back == a) &&
+            portal.plane.height(place).abs() < 1e-3 && is_on(portal, place)
+    })
+}
+
+priv fn is_on(portal: bsp.Portal, place: bsp.Point) -> bool {
+    let corners = portal.corners
+    for i in 0..corners.len() {
+        let edge = corners[(i + 1) % corners.len()].sub(corners[i])
+        let .Some(out) = unit(portal.plane.normal.cross(edge)) else { continue }
+        if out.dot(place.sub(corners[i])) > 1e-3 { return false }
+    }
+    true
+}
+
+test "a line goes from cluster to cluster only through a portal, and never comes back to one" (seed: u64) {
+    provide { std.tasks.PoolTasks } {
+        verify.property(seed: seed, trials: 10) { mut t =>
+            let tree = compile(random_level(mut t)).parts[0].seen
+            let portals = tree.portals(.Clear)
+            for _ in 0..60 {
+                let list = stretches(tree, portals, random_point(mut t, 500).scale(1.003), random_point(mut t, 500).scale(1.007))
+                // Rounding decides where a line goes that only touches an edge.
+                if list.any({ s => s.length < 0.01 }) { continue }
+                for i in 1..list.len() {
+                    let (.Some(a), .Some(b)) = (list[i - 1].cluster, list[i].cluster) else { continue }
+                    if a != b && !has_portal_at(portals, a, b, list[i].from) { return false }
+                }
+                // Solid detail can be in the middle of a cluster.
+                let clusters = [cluster for s in list if s.cluster is .Some(cluster)]
+                for i in 1..clusters.len() {
+                    if clusters[i] != clusters[i - 1] && clusters[..i].any({ c => c == clusters[i] }) { return false }
+                }
+            }
+            true
+        }
+    }
+}
+
+test "the portals are the same however many cores there are" (seed: u64) {
+    verify.property(seed: seed, trials: 4) { mut t =>
+        let map = random_level(mut t)
+        let one = provide { std.tasks.Tasks.Deterministic } { compile(map).parts[0].seen.portals(.Clear) }
+        let many = provide { std.tasks.PoolTasks } { compile(map).parts[0].seen.portals(.Clear) }
+        one == many
+    }
+}

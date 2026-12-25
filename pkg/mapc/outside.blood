@@ -1,0 +1,182 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Follows portals.blood in blood-qbsp, by Gianmarco (github.com/gsimone), and outside.cc in ericw-tools. Copyright id
+// Software and others: see COPYRIGHT.
+
+/// Finds what is outside of a level, and the way there if it has a hole.
+namespace mapc
+
+/// A thing in the level that has to be inside.
+@derive(Copy)
+priv struct Occupant {
+    /// The number of its entity in the map.
+    entity: u64
+    place: bsp.Point
+}
+
+/// The things that have a place, but no brushes. One in the middle of the map is left out, since an entity without a
+/// place would be there too.
+priv fn occupants_of(map: mapfile.Map) -> Vec<Occupant> {
+    let occupants: Vec<Occupant> = []
+    for i in 1..map.entities.len() {
+        if !map.entities[i].brushes.is_empty() { continue }
+        let .Some(place) = read_place(map.entities[i].keys.get("origin") ?? []) else { continue }
+        if place != bsp.point(0.0, 0.0, 0.0) { occupants.push(Occupant { entity: i, place }) }
+    }
+    occupants
+}
+
+/// Reads `"176 -832 56"`.
+priv fn read_place(text: [u8]) -> Option<bsp.Point> {
+    let numbers: Vec<f64> = []
+    for word in std.text.from_utf8_lossy(text).split_whitespace() {
+        let .Ok(x) = try std.num.parse_f64(word) else { return .None }
+        numbers.push(x)
+    }
+    if numbers.len() != 3 { return .None }
+    let place = bsp.point(numbers[0], numbers[1], numbers[2])
+    if place.is_finite() { .Some(place) } else { .None }
+}
+
+/// A way from a thing in the level to the outside.
+@derive(Eq)
+pub struct Leak {
+    /// The number of the thing's entity in the map.
+    pub entity: u64
+    /// Places to go through one after the other, from the thing itself to the outside.
+    pub way: Vec<bsp.Point>
+}
+
+/// Which openings each leaf has.
+pub struct WaysFrom {
+    /// Where those of each leaf start in the list, and at last where the list ends.
+    first: Vec<u64>
+    list: Vec<u32>
+}
+
+priv fn ways_from_leaves(t: Tree, openings: Openings) -> WaysFrom {
+    let first = Vec.filled(t.leaves.len() + 1, 0u64)
+    for opening in openings.list {
+        first[opening.front.to_u64() + 1] += 1
+        first[opening.back.to_u64() + 1] += 1
+    }
+    for i in 0..t.leaves.len() { first[i + 1] += first[i] }
+    let at = first.clone()
+    let list = Vec.filled(first[t.leaves.len()], 0u32)
+    for i in 0..openings.list.len() {
+        for leaf in [openings.list[i].front, openings.list[i].back] {
+            list[at[leaf.to_u64()]] = i.to_u32()
+            at[leaf.to_u64()] += 1
+        }
+    }
+    WaysFrom { first, list }
+}
+
+pub fn WaysFrom.leaf(ways: WaysFrom, leaf: u64) -> [u32] { ways.list[ways.first[leaf]..ways.first[leaf + 1]] }
+
+/// How far each leaf is from the outside, in openings.
+priv struct Outside {
+    /// For each leaf that can be reached, the opening that leads one step nearer to the outside. The first leaf has none.
+    ways: Vec<Option<u32>>
+    /// How many steps it is, or `FAR`.
+    steps: Vec<u32>
+}
+
+/// Stands for a leaf that nothing leads to from the outside.
+priv const FAR: u32 = std.u32.MAX
+
+/// Goes from the corner of space through everything that's open. Detail doesn't stop this: a level whose hole is only
+/// closed by a lamp has a hole.
+priv fn go_around(t: Tree, openings: Openings, ways_from: WaysFrom) -> Outside {
+    let outside = Outside { ways: Vec.filled(t.leaves.len(), .None), steps: Vec.filled(t.leaves.len(), FAR) }
+    let corner = t.leaf_at(bsp.point(t.reach, t.reach, t.reach))
+    outside.steps[corner.to_u64()] = 0
+    let queue: Vec<u32> = [corner]
+    let next: u64 = 0
+    while next < queue.len() {
+        let leaf = queue[next].to_u64()
+        next += 1
+        for i in ways_from.leaf(leaf) {
+            let opening = openings.list[i.to_u64()]
+            let other = if opening.front.to_u64() == leaf { opening.back } else { opening.front }
+            if outside.steps[other.to_u64()] != FAR || !leads_on(t, openings, opening) { continue }
+            outside.steps[other.to_u64()] = outside.steps[leaf] + 1
+            outside.ways[other.to_u64()] = .Some(i)
+            queue.push(other)
+        }
+    }
+    outside
+}
+
+/// Whether something could get from one side of an opening to the other, if there were no detail.
+priv fn leads_on(t: Tree, openings: Openings, opening: Opening) -> bool {
+    !t.leaves[opening.front.to_u64()].is_wall() && !t.leaves[opening.back.to_u64()].is_wall() &&
+        !is_crack(openings.shape(opening))
+}
+
+/// Whether the leaf keeps the outside out.
+pub fn Leaf.is_wall(leaf: Leaf) -> bool { leaf.contents == bsp.SOLID && !leaf.is_detail || leaf.contents == bsp.SKY }
+
+/// What is known about the outside of a level.
+priv enum Seal {
+    /// Nothing gets out, so what's outside can go.
+    Tight
+    /// The thing that is nearest to the outside, with its way.
+    Leaks(Leak)
+    /// Nothing is anywhere in it, so nobody can say which side is the inside.
+    Nobody
+}
+
+priv fn seal_of(t: Tree, openings: Openings, outside: Outside, occupants: [Occupant]) -> Seal {
+    let is_anywhere = false
+    let nearest: Option<Occupant> = .None
+    let least = FAR
+    for occupant in occupants {
+        let leaf = t.leaf_at(occupant.place)
+        if t.leaves[leaf.to_u64()].contents == bsp.SOLID || t.leaves[leaf.to_u64()].contents == bsp.SKY { continue }
+        is_anywhere = true
+        if outside.steps[leaf.to_u64()] < least {
+            least = outside.steps[leaf.to_u64()]
+            nearest = .Some(occupant)
+        }
+    }
+    let .Some(occupant) = nearest else { return if is_anywhere { .Tight } else { .Nobody } }
+    let way: Vec<bsp.Point> = [occupant.place]
+    let leaf = t.leaf_at(occupant.place)
+    while outside.ways[leaf.to_u64()] is .Some(i) {
+        let opening = openings.list[i.to_u64()]
+        way.push(middle_of(openings.shape(opening)))
+        leaf = if opening.front == leaf { opening.back } else { opening.front }
+    }
+    .Leaks(Leak { entity: occupant.entity, way })
+}
+
+priv fn middle_of(points: [bsp.Point]) -> bsp.Point {
+    let sum = bsp.point(0.0, 0.0, 0.0)
+    for a in points { sum = sum.add(a) }
+    sum.scale(1.0 / points.len().to_f64())
+}
+
+/// Makes everything solid that is outside, and each piece of sky that nothing of is seen from the inside.
+priv fn fill_outside(mut t: Tree, openings: Openings, ways_from: WaysFrom, outside: Outside) {
+    for i in 0..t.leaves.len() {
+        if outside.steps[i] != FAR { t.leaves[i] = Leaf { contents: bsp.SOLID } }
+    }
+    let queue: Vec<u64> = []
+    for i in 0..t.leaves.len() { if is_open(t.leaves[i].contents) { queue.push(i) } }
+    let is_seen = Vec.filled(t.leaves.len(), false)
+    while queue.try_pop() is .Some(leaf) {
+        for i in ways_from.leaf(leaf) {
+            let opening = openings.list[i.to_u64()]
+            let other = (if opening.front.to_u64() == leaf { opening.back } else { opening.front }).to_u64()
+            if t.leaves[other].contents != bsp.SKY || is_seen[other] { continue }
+            is_seen[other] = true
+            queue.push(other)
+        }
+    }
+    for i in 0..t.leaves.len() {
+        if t.leaves[i].contents == bsp.SKY && !is_seen[i] { t.leaves[i] = Leaf { contents: bsp.SOLID } }
+    }
+}
+
+/// Whether something can be there.
+priv fn is_open(contents: i32) -> bool { contents != bsp.SOLID && contents != bsp.SKY }
