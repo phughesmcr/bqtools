@@ -30,6 +30,7 @@ made.entities                                          // for each face, which e
 | [volume.blood](volume.blood) | The brushes for each tree, grown for the boxes that collide with them |
 | [tree.blood](tree.blood) | A tree, and how to ask it |
 | [build.blood](build.blood) | Makes a tree |
+| [piece.blood](piece.blood) | The brushes in a cell, and what is left of their sides there |
 | [cell.blood](cell.blood) | The pieces that space is divided into |
 | [filling.blood](filling.blood) | What fills a piece, where brushes overlap |
 | [choice.blood](choice.blood) | Chooses the plane to divide space along |
@@ -37,6 +38,7 @@ made.entities                                          // for each face, which e
 | [share.blood](share.blood) | Finds parts of a tree that are the same |
 | [opening.blood](opening.blood) | Where the leaves of a tree touch |
 | [outside.blood](outside.blood) | What is outside of the level, and the way there |
+| [crack.blood](crack.blood) | Tells cracks from holes |
 | [patch.blood](patch.blood) | Which of those places are on the sides of brushes |
 | [reached.blood](reached.blood) | Which sides something can come to |
 | [prune.blood](prune.blood) | Takes nodes out that nobody needs |
@@ -94,7 +96,7 @@ It starts with all of space, chooses one of the planes in it, and does the same 
 - **It always comes to an end.** Once space is divided along a plane, nobody asks again where that plane is: whatever lies on it is settled by its number, and not by comparing distances that are rounded. Each step uses up a plane, so no map is too hard for it, however thin its brushes are.
 - **Detail comes last.** Space is divided along the walls of the level first, and along lamps and trims only when nothing else is left. All that detail divides is then under one node, and can count as one place for whoever works out what can be seen from where.
 - **Many cores work on one tree.** The two sides of a plane have nothing to do with each other, so two tasks can make them at the same time, and share out their halves again. Only a cell with fewer than 256 brushes is done by one. That number doesn't depend on the computer, and the halves are put together in a fixed order, so the tree is always the same.
-- **Any choice of planes is right, but some give a much smaller tree.** Cutting through a brush means having it twice. So the plane that wins is the one that cuts few brushes and has about as many on one side as on the other.
+- **Any choice of planes is right, but some give a much smaller tree.** Cutting through a wall means having it twice. So the plane that wins is the one that cuts few walls and has about as many on one side as on the other. For that, each cell knows the shape of what is left of every wall in it. A plane is only used where there is some of its wall. With more than 150 planes, those are looked at that are nearest to a few places spread over the cell.
 
 ## What is outside
 
@@ -118,7 +120,7 @@ From the outermost leaf it goes through every opening to the next one, and stops
 
 - **Detail doesn't keep the outside out**, as in ericw-tools: a hole that's only closed by a lamp is a hole. Water doesn't either.
 - **Sky does, wherever it's written**: also in a `func_detail`, and also if detail sticks into it.
-- **A gap has to be wider than 0.2 units** to be a hole. Brushes that are turned don't always meet, since editors round their corners. No player could tell, but water would find every crack. id's compiler for Quake 2 and ericw-tools have the same limit. LibreQuake's `lqdm3` has a crack of 0.19.
+- **A gap has to be wider than 0.2 units** to be a hole. Brushes that are turned don't always meet, since editors round their corners. No player could tell, but water would find every crack. id's compiler for Quake 2 and ericw-tools have the same limit. LibreQuake's `lqdm3` has a crack of 0.19. The space in a crack can go on where the two brushes end, and is as wide as the room there. So whoever comes into a space that thin may only go straight across it.
 - **A thing at `0 0 0` says nothing**, because one without a place would be there too. If nothing at all is in the level, nobody can say which side is the inside, and there's a warning.
 
 ## The second tree
@@ -139,16 +141,16 @@ Now it's known which sides of brushes matter: those with solid on one side and a
    +----+-----------+----+
 ```
 
-It doesn't find out again what fills a piece. It asks the first tree, which has the outside filled. So both say the same. With 60,000 points in each tree of 63 maps, they differed at two, one of them in a crack 0.1 units wide.
+It doesn't find out again what fills a piece. It asks the first tree, which has the outside filled. So both say the same. With 60,000 points in each tree of 63 maps, they differed at one, less than 0.05 units from a wall.
 
 These are the nodes of the world in LibreQuake's 54 maps, all added up:
 
 | | First tree | Second tree |
 |---|---|---|
-| What's seen | 507,855 | 261,161 |
-| Both to collide with | 2,085,340 | 418,202, and 314,754 [once they're shared](#trees-to-collide-with) |
+| What's seen | 348,904 | 185,463 |
+| Both to collide with | 1,118,526 | 272,039, and 235,362 [once they're shared](#trees-to-collide-with) |
 
-- **Only the part of a side that's reached counts.** A wall can be a hundred times as long as the room that it's seen from. The plane isn't used where the wall goes on behind other brushes.
+- **Only the part of a side that's reached counts.** A wall can be a hundred times as long as the room that it's seen from. The plane isn't used where the wall goes on behind other brushes. That part is a polygon, since the box around a slanted wall holds much that is nowhere near it.
 - **Two walls can be on nearly the same plane.** A tree that's cut along one has nothing left of the other. So the openings on it go to every wall that is within 0.05 units.
 - **Some nodes of detail go at the end**: those that have the same on both sides, and no wall on them. All leaves around a lamp can be seen from the same places, so it does no harm to have fewer.
 
@@ -201,20 +203,20 @@ These are all 54 maps of LibreQuake added up, next to ericw-tools 2.0.0-alpha11:
 
 | | `mapc` | ericw-tools |
 |---|---|---|
-| Surfaces | 465,977 | 532,969 |
-| Corners | 572,101 | 570,744 |
-| Edges | 1,070,480 | 1,171,168 |
-| Planes | 170,967 | 178,714 |
-| Nodes | 296,779 | 294,491 |
-| Leaves | 185,167 | 182,723 |
-| Clip nodes | 378,015 | 745,274 |
+| Surfaces | 428,866 | 532,969 |
+| Corners | 530,279 | 570,744 |
+| Edges | 990,689 | 1,171,168 |
+| Planes | 170,951 | 178,714 |
+| Nodes | 218,828 | 294,491 |
+| Leaves | 137,252 | 182,723 |
+| Clip nodes | 297,986 | 745,274 |
 | Ways that a texture lies | 98,349 | 91,393 |
 | Time for all of them | 7.8 s | 276 s |
 | The slowest, `lq_e2m5` | 1.1 s | 33.5 s |
 
-Both ran in turn on the same computer with 12 cores, which had other work too. The largest map tried, shib5 with 32,725 brushes, took 6 to 7 s by itself, and has 281,734 surfaces.
+Both ran in turn on the same computer with 12 cores, which had other work too. The largest map tried, shib5 with 32,725 brushes, took 4 to 8 s there, and has 209,110 surfaces.
 
-A large world without any detail comes out worse: `shib4` has 206,135 nodes here and 118,881 with ericw-tools, though 281,081 clip nodes instead of 9,831,229. The way that planes are chosen has room to get better there.
+A large world without any detail is hardest, since nothing says which walls matter most. `shib4` is one. It has 90,480 nodes here and 118,881 with ericw-tools, and 185,025 clip nodes instead of 9,831,229.
 
 ## Trees to collide with
 
@@ -234,7 +236,7 @@ For a box along the axes that's easy. A ramp also needs planes that it doesn't h
 
 Liquids aren't in these trees, as in Quake's own levels.
 
-Engines allow few of these nodes, and many parts of such a tree are the same. So once it's done, a look at all of its nodes finds those that ask the same question and lead to the same places, and keeps one of each. In LibreQuake's maps a quarter of them go. It took 0.03 s for a tree with 1.2 million nodes.
+Engines allow few of these nodes, and many parts of such a tree are the same. So once it's done, a look at all of its nodes finds those that ask the same question and lead to the same places, and keeps one of each. In LibreQuake's maps an eighth of them go. It took 0.03 s for a tree with 1.2 million nodes.
 
 ## Differences
 
