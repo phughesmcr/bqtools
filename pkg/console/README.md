@@ -4,7 +4,7 @@ The console of Quake's engines: commands, settings, aliases, key bindings and th
 
 ```text
 script.add("skill 2; map e1m1\n")       // from the console, a file or a program
-let line = Line.from_text(script.next()?)
+let line = Line.from_text(script.next()?)?
 line.verb                               // skill
 settings.set("skill", line.value(1))
 settings.number("skill")                // 2.0

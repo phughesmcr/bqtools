@@ -19,7 +19,7 @@ The mouse turns your head. The game takes it when it starts, and lets it go for 
 
 | Key | What it does |
 |---|---|
-| `W` `S` `A` `D`, Up and Down | Walk |
+| `W` `S` `A` `D`, Up and Down | Walk. The middle button goes forward too |
 | Left and Right | Turn |
 | Page Up and Page Down | Look up and down. Walking a few steps levels your head again, unless the mouse moved it last |
 | End | Look straight ahead |
@@ -85,7 +85,7 @@ Those of the console and the tints are in [play](../../pkg/play/README.md#differ
 ## What it doesn't do
 
 - There's no music. Games have it as Ogg or MP3 files, which nothing in Blood reads yet.
-- The sound stops while you drag the edge of the window.
+- While you drag the edge of the window, the view keeps its size and the sound stops.
 - On Linux, the mouse only clicks and scrolls. Looking around takes the keys there.
 - There are no menus, and no map from above.
 - The view doesn't swing under water, and a hit doesn't make you flinch.

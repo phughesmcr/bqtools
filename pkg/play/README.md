@@ -3,11 +3,10 @@
 A game with somebody who plays it: the keys, the console, saved games, and the view and the sound, but no screen or speakers. [bqwindow](../../apps/bqwindow/README.md) puts it in a window and [bqclient](../../apps/bqclient/README.md) in a terminal. [engine](../engine/README.md) runs the game below it, and [render](../render/README.md) draws.
 
 ```text
-let wish = play.Wish { map: std.path.OsPath.from_str("id1/pak0.pak:maps/e1m1.bsp") }
-let s = play.Session.open(wish, .OnlyView, "seta fov 100\n", now)?
-let picture = render.Picture.new(1280, 720)
-
-provide { play.Printed.Console, std.tasks.PoolTasks } {
+provide { std.sys.Host, std.tasks.PoolTasks, play.Printed.Console } {
+    let wish = play.Wish { map: std.path.OsPath.from_str("id1/pak0.pak:maps/e1m1.bsp") }
+    let s = play.Session.open(wish, .OnlyView, "seta fov 100\n", now)?
+    let picture = render.Picture.new(1280, 720)
     loop {
         // Wait for a key, until `s.next_change()` at most.
         s.key(.Down(play.Key { name: .Some("w"), code: 'w', text: "w" }), now)
