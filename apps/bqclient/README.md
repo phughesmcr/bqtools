@@ -107,6 +107,7 @@ The game runs in 20 frames a second. The view goes on between them: whatever mov
 | `view_cols`, `view_rows` | 120, 38 | How large the view is at most, in cells. 0 is as large as the terminal |
 | `cl_maxfps` | 60 | How many pictures a second at most |
 | `fov` | 90 | How many degrees a picture of 4 by 3 shows from left to right |
+| `r_drawviewmodel` | 1 | Whether the weapon in your hand shows |
 | `gamma` | 0.7 | How bright the dark parts are: below 1 brighter, above 1 darker |
 | `contrast` | 1.3 | How many times as bright all of it is, after that |
 | `cl_yawspeed`, `cl_pitchspeed` | 140, 150 | How fast you turn, and look up and down, in degrees per second |
@@ -154,6 +155,8 @@ A keyboard turns the player and nothing else does, so `+lookup` and `+lookdown` 
 
 The view starts brighter than in FTEQW, where `gamma` and `contrast` are 1. Quake's levels are dark, and made for a screen that they fill. In a terminal the same picture is a small patch between bright windows, and with 1 and 1 most of `e1m3` looks black there. The two settings do the same as in FTEQW, but only to the view, as the terminal has its own for the text.
 
+A shot kicks the view, as in Quake. In FTEQW it only does with `v_gunkick 1`.
+
 The console follows FTEQW's, but for these:
 
 - Enter runs what is typed. FTEQW may finish the name first, and run something else.
@@ -165,7 +168,7 @@ The console follows FTEQW's, but for these:
 ## What it doesn't do
 
 - There is no sound.
-- The view doesn't show the weapon in your hand yet, nor the light of explosions and rockets, nor the tints for damage and water. The status line has the first, and the map the second.
+- The view doesn't show the light of explosions and rockets yet, nor the tints for damage and water. The map has the first.
 - There's no mouse.
 - It plays alone.
 - The map doesn't know what a mod's own models are, unless their names have a word like `ogre` in them. The rest are plain marks.

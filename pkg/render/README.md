@@ -104,6 +104,8 @@ A game moves its monsters ten times a second. So that they move smoothly all the
 
 A model gets the light of the floor under it. The sides that face up and east get more of it than the others. `glows` is for flames, which give their own.
 
+`is_held` is for the weapon in the player's hand. No wall hides it, however near, and it's never all dark. Its place is the eye's, as weapons are made for that.
+
 An explosion or a bubble is a sprite: a flat picture that hangs in the air. `World.add_sprite` takes it, and it's a thing like the others. Its file says whether it turns to you, and whether it stays upright. A frame of several pictures shows them in turn, by `age`. A sprite looks as it was painted, whatever the light.
 
 Sparks, blood and smoke are specks. Each has a place, a colour of the palette and a strength, and you see through the weak ones:
@@ -134,6 +136,7 @@ Everything has the shape, the place and the light that it has in FTEQW. In pictu
 - **A door never flickers where it's flush with a wall.** FTEQW sees to that in Quake's own levels only.
 - **Nothing has a shine.** FTEQW puts a faint one around the middle of what you look at (`gl_specular`), which adds up to 2 of 255 on walls and more on monsters.
 - **The light under a monster is a blend of the four samples around it**, as it is on the floor itself. FTEQW takes one of the four, and a monster gets brighter and darker in steps as it walks.
+- **A weapon in hand has some light on all of its sides**, even in the dark. In FTEQW those that face away from the light can be black.
 - **Only a floor gives light to a monster.** FTEQW takes the first face on the way down, from whichever side, so a monster under a low ceiling can get the light of the room above.
 - **A frame's light and shade go smoothly to the next**, as its shape does.
 - **A speck in view always has a pixel.** In a small picture, FTEQW's can be smaller than that, and then many of them don't show.
