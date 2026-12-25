@@ -87,7 +87,7 @@ Nothing here replaces a Quake engine, and Quake's own files aren't included.
 
 Put `progs.dat` in a folder, `horde`, beside `id1`, and start the engine with `-game horde +map dm4`.
 
-**[bqclient](apps/bqclient/README.md)** plays a level in a terminal, as a silent map from above, with a console and saved games. It needs the levels of Quake, or of a free game such as [LibreQuake](https://github.com/lavenderdotpet/LibreQuake):
+**[bqclient](apps/bqclient/README.md)** plays a level in a terminal, seen from the inside or as a map from above, with a console and saved games. There's no sound yet. It needs the levels of Quake, or of a free game such as [LibreQuake](https://github.com/lavenderdotpet/LibreQuake):
 
 ```sh
 blood build bqclient.main
