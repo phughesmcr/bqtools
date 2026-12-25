@@ -49,6 +49,37 @@ Some brushes ask something of the light, with keys such as `_phong`, `_minlight`
 
 Neither the map nor the level can have a name that ends in `.prt`, `.pts` or `.texinfo.json`, since those files are written and removed beside the level.
 
+## Brushes from other maps
+
+What's in many levels, or many times in one, can have a map of its own. A `misc_external_map` brings in its brushes, and becomes something else that's made of brushes:
+
+```text
+"classname" "misc_external_map"
+"_external_map" "parts/lamp.map"
+"_external_map_classname" "func_detail"
+"origin" "256 0 64"
+"_external_map_angle" "90"
+```
+
+| Key | |
+|---|---|
+| `_external_map` | The other map, from this map's folder. If it isn't there, a file of that name beside this map will do |
+| `_external_map_classname` | What the entity becomes |
+| `origin` | Where the other map's `0 0 0` goes |
+| `_external_map_angle` | Turns it to the left, in degrees |
+| `_external_map_angles` | Three angles instead: how far down, to the left, and over to its right |
+| `_external_map_scale` | How much larger it gets: one number, or one for each axis. Below zero it's as in a mirror |
+
+All brushes of the other map come in, whatever they belong to there, and nothing else of it. An `origin` brush among them is the point that a door turns around. The entity keeps its other keys, so `speed` or `_shadow` work as on any other.
+
+If the map isn't there, can't be read, has no brushes or is the level's own, the entity is left out, with a warning:
+
+```text
+room.map:56: this `misc_external_map` is left out: parts/lamp.map:12: expected a number, found `x`
+```
+
+Only the level's own map can bring in others. A `misc_external_map` in one of those gives a warning, so there's never a circle of them. All of them together can add a million sides. Warnings about a brush name the map that it's from.
+
 ## Textures
 
 An editor writes only the names of the textures into a map. The pictures are in WAD files, and the key `wad` of the world names those:

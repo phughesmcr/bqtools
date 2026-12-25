@@ -45,6 +45,7 @@ made.wishes                                            // what is asked of the l
 | [prune.blood](prune.blood) | Takes nodes out that nobody needs |
 | [portals.blood](portals.blood) | The openings that one can see through |
 | [look.blood](look.blood) | How a texture lies on a side |
+| [placement.blood](placement.blood) | Puts brushes of another map into this one |
 | [surface.blood](surface.blood) | What is seen of the sides of brushes |
 | [merge.blood](merge.blood) | Puts surfaces together that the tree has cut apart |
 | [divide.blood](divide.blood) | Cuts those that are too large for an engine |
@@ -84,6 +85,8 @@ Where brushes overlap, solid comes first, then sky, lava, slime and water. Brush
 Whatever else has brushes is a part of its own, in which liquids and sky are solid. If one of its brushes is an `origin`, its model is written as seen from there, and the entity gets the key `origin`, so a mod can turn it around that point.
 
 Liquids of the world and the brushes of a `func_illusionary_visblocker` are seen from the inside too. The key `_mirrorinside` changes that: `1` for fences, for what nothing collides with and for all that moves, and `0` for none.
+
+A `misc_external_map` stands for the brushes of another map. Since `mapc` never touches a file, whoever reads that map puts them in first: `placement_of` tells from the entity's keys where they go, and `put` gives each brush as it is there, with its textures.
 
 No brush stops a map from being compiled. One without an inside, or that never ends, is left out, and so is a side whose three points are on one line. A brush whose sides disagree counts as what the first says, as in ericw-tools. Each of these gives a warning with its line.
 
@@ -265,6 +268,7 @@ What a mod or a player can notice is as in other compilers. These are different:
 - **Nothing is drawn inside of solid.** Up to 8% of the area that ericw-tools draws is behind walls, where nobody gets to.
 - **Walls behind a fence are drawn**, also if the fence is part of the world. ericw-tools leaves those out.
 - **An `origin` brush in a `func_detail`** or another class that joins the world gives a warning, and is left out. ericw-tools moves the detail to the middle of the level.
+- **A `misc_external_map` never ends the work.** One that can't have its brushes is left out with a warning, where ericw-tools stops. A scale below zero makes a mirror image, whose brushes ericw-tools 2.0.0-alpha11 loses. With an `origin` brush in the other map, the key `origin` says where that is in the level. ericw-tools puts such a door at `0 0 0`. And it says nothing about a `misc_external_map` in the other map, which counts in neither.
 
 ## How it's tested
 
