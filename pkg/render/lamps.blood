@@ -1,0 +1,120 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Follows r_surf.c, q1bsp.c and gl_alias.c in FTEQW. Copyright id Software and others: see COPYRIGHT.
+
+/// Lights that come and go: explosions, rockets and shots light up the walls and the monsters around them.
+namespace render
+
+/// A light that isn't part of the level.
+@derive(Copy)
+pub struct Lamp {
+    pub place: bsp.Vec3
+    /// How far it reaches. It gets weaker evenly on the way there.
+    pub radius: f32
+    /// Red, green and blue. With 1, a wall right beside a lamp of 255 units looks as it was painted.
+    pub colour: [f32; 3]
+}
+
+/// How much brighter a wall gets for each unit that's left of a lamp's reach.
+priv const ON_WALLS: f32 = 1.0 / 255.0
+
+/// The same for a monster.
+priv const ON_FIGURES: f32 = 1.0 / 100.0
+
+/// The most light on a monster, as the sum of its red, green and blue. Its brightest sides are twice as bright.
+priv const MOST_ON_FIGURES: f32 = 2.88
+
+/// The lamps as they are for something that has moved to `place` and turned by `angles`, as if it stayed where it was made.
+/// One that makes no sense, with a NaN for example, gives no light.
+pub fn Light.set_lamps(mut l: Light, lamps: [Lamp], place: bsp.Vec3, angles: bsp.Vec3) {
+    let turned = Turn.by(angles)
+    l.lamps.clear()
+    for lamp in lamps {
+        if !lamp.is_sound() { continue }
+        l.lamps.push(Lamp { place: turned.back(bsp.Point.from_vec3(lamp.place.sub(place))).to_vec3(), ..lamp })
+    }
+}
+
+priv fn Lamp.is_sound(lamp: Lamp) -> bool {
+    lamp.radius.is_finite() && lamp.colour.all { part => part >= 0.0 && part.is_finite() } && bsp.Point.from_vec3(lamp.place).is_finite()
+}
+
+/// Where a lamp shines on a face.
+@derive(Copy)
+priv struct Gleam {
+    /// The place of the face that is nearest to the lamp, in samples. It can lie beside the face.
+    column: f32
+    row: f32
+    /// How much is left there of the lamp's reach.
+    left: f32
+}
+
+/// The gleam of a lamp on a face, if it's in front of it and near enough.
+priv fn Lamp.gleam_on(lamp: Lamp, face: Face) -> Option<Gleam> {
+    let place = bsp.Point.from_vec3(lamp.place)
+    let above = face.normal.dot(place) - face.dist
+    let left = lamp.radius.to_f64() - above
+    if !(above > 0.0 && left > 0.0) { return .None }
+    let foot = place.sub(face.normal.scale(above))
+    let column = face.s.texel_at(foot) * face.grid.scale.to_f64() + face.grid.offset_s.to_f64()
+    let row = face.t.texel_at(foot) * face.grid.scale.to_f64() + face.grid.offset_t.to_f64()
+    // This far on the face is so many samples at most.
+    let most_columns = left * face.s.way.dot(face.s.way).sqrt() * face.grid.scale.to_f64()
+    let most_rows = left * face.t.way.dot(face.t.way).sqrt() * face.grid.scale.to_f64()
+    let is_beside = column < -most_columns || column > most_columns + face.grid.width.to_f64()
+        || row < -most_rows || row > most_rows + face.grid.height.to_f64()
+    if is_beside { .None } else { .Some(Gleam { column: column.to_f32(), row: row.to_f32(), left: left.to_f32() }) }
+}
+
+/// How far it is on a face from one sample to the next in its row, and to the next in its column.
+priv fn Face.steps(face: Face) -> (bsp.Point, bsp.Point) {
+    let (s, t) = (face.s.way, face.t.way)
+    let size = 1.0 / (s.cross(t).dot(face.normal) * face.grid.scale.to_f64())
+    (t.cross(face.normal).scale(size), face.normal.cross(s).scale(size))
+}
+
+/// The samples of a face with the light of the lamps on it. If there's any, they are the face's own samples with that added,
+/// and last for this frame.
+pub fn Light.with_lamps(mut l: Light, face: Face) -> Grid {
+    let grid = face.grid
+    let is_lit = l.lamps.any { lamp => lamp.gleam_on(face) is .Some(_) }
+    if !grid.is_own() || !is_lit { return grid }
+    let start = l.samples.len()
+    for i in 0..grid.count() { l.samples.push(l.samples[grid.start + i]) }
+    let (right, down) = face.steps()
+    for i in 0..l.lamps.len() {
+        let lamp = l.lamps[i]
+        if lamp.gleam_on(face) is .Some(gleam) { l.add_gleam(gleam, lamp.colour, start, grid, right.to_vec3(), down.to_vec3()) }
+    }
+    for i in start..l.samples.len() { l.samples[i] = bounded(l.samples[i]) }
+    // `at` looks at a sample to the right and one below, even where there are none.
+    for _ in 0..=grid.width { l.samples.push(std.simd.f32x4.splat(0.0)) }
+    Grid { start, ..grid }
+}
+
+/// Adds a gleam of that colour to the samples from `start` on.
+priv fn Light.add_gleam(mut l: Light, gleam: Gleam, colour: [f32; 3], start: u64, grid: Grid, right: bsp.Vec3, down: bsp.Vec3) {
+    let full = std.simd.f32x4.from_array([colour[0], colour[1], colour[2], 0.0])
+    let at = start
+    for row in 0..grid.height {
+        let below = down.scale(row.to_f32() - gleam.row)
+        for column in 0..grid.width {
+            let way = below.add(right.scale(column.to_f32() - gleam.column))
+            let left = gleam.left - way.dot(way).sqrt()
+            if left > 0.0 { l.samples[at] = l.samples[at] + full * std.simd.f32x4.splat(left * ON_WALLS) }
+            at += 1
+        }
+    }
+}
+
+/// The light on a monster at that place: that from the floor, and what the lamps add to it.
+priv fn lit_by(lamps: [Lamp], place: bsp.Vec3, from_floor: simd<f32, 4>) -> simd<f32, 4> {
+    let light = from_floor
+    for lamp in lamps {
+        let way = lamp.place.sub(place)
+        let left = lamp.radius - way.dot(way).sqrt()
+        if !(left > 0.0) || !lamp.is_sound() { continue }
+        light = light + std.simd.f32x4.from_array([lamp.colour[0], lamp.colour[1], lamp.colour[2], 0.0]) * std.simd.f32x4.splat(left * ON_FIGURES)
+    }
+    let sum = std.simd.f32x4.reduce_add(light)
+    if sum > MOST_ON_FIGURES { light * std.simd.f32x4.splat(MOST_ON_FIGURES / sum) } else { light }
+}

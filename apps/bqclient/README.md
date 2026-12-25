@@ -108,6 +108,7 @@ The game runs in 20 frames a second. The view goes on between them: whatever mov
 | `cl_maxfps` | 60 | How many pictures a second at most |
 | `fov` | 90 | How many degrees a picture of 4 by 3 shows from left to right |
 | `r_drawviewmodel` | 1 | Whether the weapon in your hand shows |
+| `r_dynamic` | 1 | Whether explosions, shots, rockets and powers light up what's around them |
 | `gamma` | 0.7 | How bright the dark parts are: below 1 brighter, above 1 darker |
 | `contrast` | 1.3 | How many times as bright all of it is, after that |
 | `cl_yawspeed`, `cl_pitchspeed` | 140, 150 | How fast you turn, and look up and down, in degrees per second |
@@ -168,7 +169,7 @@ The console follows FTEQW's, but for these:
 ## What it doesn't do
 
 - There is no sound.
-- The view doesn't show the light of explosions and rockets yet, nor the tints for damage and water. The map has the first.
+- The view doesn't show the tints for damage and water yet.
 - There's no mouse.
 - It plays alone.
 - The map doesn't know what a mod's own models are, unless their names have a word like `ogre` in them. The rest are plain marks.

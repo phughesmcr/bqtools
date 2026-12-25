@@ -27,6 +27,7 @@ It draws the level with its textures, its light, its water and its sky, and what
 | [blend.blood](blend.blood) | Blends texels into one, for the smaller sizes |
 | [frames.blood](frames.blood) | Pictures that take turns, for lamps that blink and screens that run |
 | [light.blood](light.blood) | The light on those walls |
+| [lamps.blood](lamps.blood) | Light that comes and goes, of explosions and rockets |
 | [renderer.blood](renderer.blood) | Goes through the level from near to far, and makes a plan of what is in the picture |
 | [plan.blood](plan.blood) | That plan: polygons, and how each lies in the picture |
 | [bands.blood](bands.blood) | Colours the picture by the plan, on every core |
@@ -125,6 +126,15 @@ Light makes a texture up to twice as bright as it was painted. If it would be mo
 
 Quake's own renderer had only white light, in 64 steps of brightness, and every step took its colours from the palette. This one has all colours of light and no steps, so a dark corner has no bands in it. Coloured light comes from a `.lit` file, or from the block `RGBLIGHTING` in the level.
 
+An explosion, a rocket or a shot lights up what's around it for as long as it's there. The scene says where such lamps are in this frame, how far each one reaches, and its colour, which can be more than 1:
+
+```text
+let blast = render.Lamp { place, radius: 350.0, colour: [4.0, 2.0, 0.5] }
+renderer.draw(world, render.Scene { camera, time, lamps: [blast] }, mut picture)
+```
+
+They add to the samples of the walls and doors that they reach, and to the light of the models. As in Quake, a wall doesn't stop them, so a rocket can light up a bit of the next room.
+
 ## Differences
 
 Everything has the shape, the place and the light that it has in FTEQW. In pictures of the same place from both, with the settings `gl_texturemode nn` and `gl_specular 0` there, most pixels are the same or 1 of 255 apart. These things are different on purpose:
@@ -137,6 +147,9 @@ Everything has the shape, the place and the light that it has in FTEQW. In pictu
 - **Nothing has a shine.** FTEQW puts a faint one around the middle of what you look at (`gl_specular`), which adds up to 2 of 255 on walls and more on monsters.
 - **The light under a monster is a blend of the four samples around it**, as it is on the floor itself. FTEQW takes one of the four, and a monster gets brighter and darker in steps as it walks.
 - **A weapon in hand has some light on all of its sides**, even in the dark. In FTEQW those that face away from the light can be black.
+- **The light of an explosion has no shadows.** FTEQW gives it some, and takes away its reach through walls, unless `r_shadow_realtime_dlight` is 0. Compare with that.
+- **That light is round, and gets weaker all the way to its end.** FTEQW's has eight corners, like Quake's, and some of its lights stop at an edge. On a slope, or where a texture is stretched, it's round here too.
+- **It only falls on the side of a wall that faces it.** In Quake and FTEQW the back gets as much.
 - **Only a floor gives light to a monster.** FTEQW takes the first face on the way down, from whichever side, so a monster under a low ceiling can get the light of the room above.
 - **A frame's light and shade go smoothly to the next**, as its shape does.
 - **A speck in view always has a pixel.** In a small picture, FTEQW's can be smaller than that, and then many of them don't show.
