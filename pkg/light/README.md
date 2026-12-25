@@ -15,7 +15,7 @@ let entities = bsp.read_entities(level.entity_text()).list
 light.number_styles(mut entities)                         // a style for each group of lamps that a game can switch
 let scene = light.Scene.new(level, entities, options)     // the lamps, and what stops their light
 let face = scene.light_face(level, i)                     // red, green and blue for every sample, before they are bytes
-let colours = light.put_light(mut level, faces)?
+let colours = light.put_light(mut level, faces, options.standard)?
 ```
 
 A face's light depends on no other face, so it's the same whichever task lights it, and the level is the same however many cores made it. The arithmetic is plain floats without a maths library, so it should be the same on every computer too. A test holds the checksum of a small level against that, on macOS and on Linux.
@@ -23,12 +23,14 @@ A face's light depends on no other face, so it's the same whichever task lights 
 | File | |
 |---|---|
 | [level.blood](level.blood) | Lights a whole level |
+| [standard.blood](standard.blood) | Whose way it's done: this package's own, or that of id's `light` |
 | [scene.blood](scene.blood) | What it takes to light any face: the options, the lamps and the tree |
 | [face.blood](face.blood) | Lights one face, with a layer for each style |
 | [rays.blood](rays.blood) | What one lamp gives to each place on a face |
 | [put.blood](put.blood) | Puts light into a level, as bytes |
 | [surface.blood](surface.blood) | A face's plane, and where the texels of its texture are in the level |
 | [grid.blood](grid.blood) | The places on a face where its light is measured |
+| [outline.blood](outline.blood) | A face's outline, and the way back into it for places that are in a wall |
 | [tree.blood](tree.blood) | What stops light, and which places a lamp can't reach |
 | [lamps.blood](lamps.blood) | The entities that give light, and how they fade with distance |
 | [values.blood](values.blood) | Numbers, colours and angles, as mappers write them |
@@ -39,9 +41,23 @@ A face's light depends on no other face, so it's the same whichever task lights 
 
 ## Places
 
-A face has a sample of light every 16 texels, or as many as the level's block `LMSHIFT` says. This measures the light one unit in front of the face, as id's `light` does, and at the same places. `.One` measures it at the sample. `.Four` measures it at four places and takes their average, which softens the edges of shadows. That is `light -extra`, which Quake's own levels were made with.
+A face has a sample of light every 16 texels, or as many as the level's block `LMSHIFT` says. This measures the light one unit in front of the face. `.One` measures it at the sample. `.Four` measures it at four places around it and takes their average, which softens the edges of shadows.
 
-Samples cover a little more than their face, so some of the places are in a wall. `leave_walls` moves those towards the middle of the face, in up to six steps, as id's `light` does. Many places are right on the edge between a floor and a wall. Those are not in the wall, and neither is what's up to a tenth of a unit past it.
+Samples cover a little more than their face, so some of the places lie beyond its edge:
+
+```text
+        wall
+  ###################
+  ###o####o####o####o     Beyond the edge between the faces, the light of face one goes on
+  +--------+--------+     as it does on face two, so those places stay where they are.
+  |  o    o|   o    o
+  |        |        |     Those in the wall would be dark. If others of the same sample aren't,
+  |  one   |  two   |     only the others count. If all of them are, each goes to the nearest
+  |  o    o|   o    o     place on the face.
+  +--------+--------+
+```
+
+A place is in a wall if there's something solid between it and the nearest place on the face. Many places are right on the edge between a floor and a wall. Those are not in the wall, and neither is what's up to a tenth of a unit past it.
 
 ## Shadows
 
@@ -72,15 +88,39 @@ In the world, `_dist` makes all lamps fade sooner. id's `light` knows `light`, `
 
 What a lamp gives a place is what's left of its brightness at that distance, less if the face turns away from it. That is added up for all lamps, and then halved, as in id's `light`. The world's `_range` is another number to multiply with than 0.5.
 
-A face has a layer of samples for each style that shines on it, and at most four. As in id's `light`, a style gets its layer from the first lamp that gives some place more than 1 of 255 before that's halved. If more styles than four shine on a face, those of the first lamps in the level stay, and `Crowded` says how many faces that is.
+A face has a layer of samples for each style that shines on it, and at most four. If there are more, those that give the most light stay, and `Crowded` says how many faces that is.
 
 Levels hold one byte for a sample, so that's the most of its red, green and blue. An engine that reads `.lit` files uses the colours instead. A sample that's too bright for a byte gets darker in all three, so that it keeps its colour.
 
 Blocks at the end of a level's file that hold light from before, such as `RGBLIGHTING` and `LMSTYLE`, are taken out.
 
-## How close it is to id's light
+## Differences
 
-Quake's levels were lit in 1996 with id's `light -extra`. All 38 of them, lit again here with `.Four`, come out nearly as they were:
+`Options.standard` chooses between two ways, and `bqlight --std=light` does too. `.Light` is what id's `light -extra` did, and `.Bqlight`, the normal way, does better where that shows. How bright a lamp is, how it fades and how it lights a slanted face are the same in both, since mappers have set their lamps by it.
+
+| | `.Light` | `.Bqlight` | What you see |
+|---|---|---|---|
+| The four places of a sample | On the sample and before it | Around it | id's light and shadows are 4 texels off, along both axes of the texture |
+| Places in a wall | Move towards the middle of the face in steps of 8 texels, up to six times | Don't count, or go to the nearest place on the face | id's have seams at walls, where one face ends and the next goes on |
+| Styles, if there are more than four on a face | The first four in the level's list of entities | The four that give the most light | A bright lamp can be missing in id's |
+| Styles with little light | One lamp has to give more than 1 of 255 somewhere | All of its lamps together have to come to 1 | Several faint lamps are lost in id's |
+| Bytes | The next lower number | The nearest number | id's are darker by half a step |
+
+The seams can be counted. Where two faces in one plane meet, both have a sample at the same place, and those should be equal. These are all such places in five levels:
+
+| Level | Places | Average gap: id's | ericw-tools | This | Gaps over 24: id's | ericw-tools | This |
+|---|---|---|---|---|---|---|---|
+| start | 8470 | 0.58 | 0.62 | 0.01 | 0.65% | 0.34% | 0.00% |
+| e1m1 | 9997 | 0.68 | 0.61 | 0.11 | 0.74% | 0.37% | 0.07% |
+| e4m7 | 12379 | 0.41 | 0.42 | 0.01 | 0.55% | 0.58% | 0.00% |
+| dm4 | 5452 | 0.66 | 0.84 | 0.00 | 0.81% | 1.14% | 0.00% |
+| dm2 | 10161 | 2.20 | 1.75 | 0.21 | 2.82% | 2.83% | 0.27% |
+
+Compared with ericw-tools 2.0.0-alpha11 and its `-extra`, 85 to 89% of the samples of these levels are at most 1 of 255 apart, and 92 to 95% at most 4.
+
+## Is it right?
+
+Quake's levels were lit in 1996 with id's `light -extra`. All 38 of them, lit again here with `.Light` and `.Four`, come out nearly as they were:
 
 | Level | Samples | Equal | Faces with the same styles |
 |---|---|---|---|
@@ -89,16 +129,14 @@ Quake's levels were lit in 1996 with id's `light -extra`. All 38 of them, lit ag
 | e1m3 | 166428 | 99.9% | 100.0% |
 | e2m2 | 187080 | 99.9% | 100.0% |
 | e4m7 | 238231 | 99.8% | 100.0% |
-| dm4 | 41754 | 99.7% | 100.0% |
+| dm4 | 41754 | 99.8% | 100.0% |
 
 The furthest off is dm2, with 98.9%. To check it, you need your own copy of the game. [bqlight](../../apps/bqlight/README.md) compares:
 
 ```bash
-./bqlight id1/pak0.pak:maps/e1m1.bsp --extra -o /tmp/e1m1.bsp
+./bqlight id1/pak0.pak:maps/e1m1.bsp --std=light --extra -o /tmp/e1m1.bsp
 ./bqlight compare id1/pak0.pak:maps/e1m1.bsp /tmp/e1m1.bsp
 ```
-
-Where the tools of id and of ericw differ, this follows id's. In the picture, the one that counts is where the four places of `-extra` are. id's are the sample's own and three before it, and ericw-tools puts them around the sample. So light and shadows lie 4 texels further along here than there. On walls with gentle light that's a step or two of 255, and at the edges of shadows it's more. ericw-tools 2.0.0-alpha11, on the six levels above, gives 21 to 30% of the samples the same byte as id's tool, and 86 to 90% are at most 4 apart. Most of that is because of the places: with them around the sample here too, 69 to 75% were the same as from ericw-tools on the four levels tried. With one place for each sample, 87% of e1m1's samples get the same byte in both.
 
 ## What isn't there yet
 

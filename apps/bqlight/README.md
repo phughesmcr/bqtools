@@ -18,6 +18,7 @@ blood build bqlight.main
 | Option | |
 |---|---|
 | `--extra` | Measures the light at four places for each sample, which softens the edges of shadows |
+| `--std=light` | Does it as id's `light` did, with [its flaws](../../pkg/light/README.md#differences). Without it, it's `--std=bqlight` |
 
 If a lamp has a colour, the colours go into a `.lit` file beside the level, which most engines read. If there's a `.lit` file from before and no colour any more, it's written again without any.
 
@@ -30,6 +31,7 @@ bqlight: ignored `_dirt`, which 1 entity has
 `compare` goes through the samples of all faces, without their colours:
 
 ```text
+$ ./bqlight id1/pak0.pak:maps/e1m1.bsp --std=light --extra -o e1m1.bsp
 $ ./bqlight compare id1/pak0.pak:maps/e1m1.bsp e1m1.bsp
 faces with light: 4563, 100.0% with the same styles
 samples: 163096
