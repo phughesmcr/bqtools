@@ -55,6 +55,8 @@ To check that it means the same as `fteqcc`, both compiled version 1.06 of Quake
 
 The QuakeC of the 2021 re-release compiles with no options: Quake's own, both mission packs, *Capture the Flag*, *Dimension of the Machine* (`mg1`) and `mg3`. All their levels go the same for a minute with `fteqcc`'s program and with `bqcc`'s, alone, with a player who wanders and shoots, and with one who follows a script. For that, the `fteqcc` that we built needed the names that `mg3` has as defaults to be written out. It passes nothing for a parameter whose default is a name such as `FALSE`, so `impulse 9` gives no keys. In the `mg3` that comes with the game it does.
 
+[Copper](http://www.lunaran.com/copper/) 1.30 compiles with no options too, but for the part that runs in the player's client, `csprogs.src`. All 38 levels of Quake go the same for a minute with `bqcc`'s program, with `fteqcc`'s and with the one that Copper comes with, alone and with a player.
+
 ## Macros and files
 
 Both kinds take the directives that the re-release is written with:
@@ -101,9 +103,25 @@ Both kinds take this too, as `fteqcc` does:
 | `const` | Nothing can assign to it, where `fteqcc` only warns |
 | `float A = 1;`, twice | The second one changes nothing, if the value is the same |
 | `nosave` | Saved games leave it out |
+| `.float t_length = length;` | Another name for the field `length`, which a level can use as well. It has to come before anything that uses it |
+| `.__variant field` | A parameter that takes any field, and `__variant x` one that takes any value but a `struct`. A function can only pass it on |
+| `"\bGold\b key"` | `\b` or `\s` starts bronze letters, and ends them. A string can also have [these characters](#characters-in-a-string) |
+| `$flush` | The frames that later `$frame` lines name count from zero again |
 | `var` | A function declared with it is a variable, which holds none until something is assigned to it. Otherwise it changes nothing |
 
 None of these words is reserved: each is a name wherever it couldn't mean anything else, and Quake's own `break ()` is still a call.
+
+### Characters in a string
+
+| | |
+|---|---|
+| `\n` `\r` `\t` `\a` `\v` `\f` `\"` `\'` `\\` `\?` `\#` | As in C, and a `#` |
+| `\0` to `\9` | The golden digits |
+| `\[` `\]` | Golden brackets |
+| `\.` | A dot in the middle of the line, which can be bronze |
+| `\<` `\-` `\>` | The left end of a line, its middle and its right end |
+| `\(` `\=` `\)` `\+` | The same for a slider, and its knob |
+| `\x1c` `\{28}` `\{x1c}` | A character by its number, from 1 to 255 |
 
 ## How close it is to qcc
 
@@ -135,7 +153,7 @@ What `qcc` takes and `bqcc` refuses:
 What `bqcc` takes and `qcc` refuses, besides [what came later](#what-it-takes-of-later-quakec):
 
 - An empty block, a field or a call right after a call, and `a -1`.
-- Some of what `fteqcc` added: directives, `.5`, `1.0f`, `\t` and `\\` in a string, a `;` too many, `void(string s, ...) f`, and `#0:name` for a builtin that's known by its name.
+- Some of what `fteqcc` added: directives, `.5`, `1.0f`, all escapes in a string but `\n` and `\"`, a `;` too many, `void(string s, ...) f`, and `#0:name` for a builtin that's known by its name.
 - `dprint(")")`, where `qcc` takes the string for the bracket itself.
 - The part of a vector field, such as `origin_x`, as an argument that has to be a `.float`, or declared again as one.
 - A product of a float and a vector that both come from calls, assigned to a vector, as in `a = f() * v();`.
