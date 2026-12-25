@@ -7,9 +7,16 @@ namespace light
 /// Room for one lamp's light, which the next lamp uses again.
 pub struct Rays {
     /// What the lamp gives each place.
+    amounts: Vec<f32> = []
+    /// What comes back if a game switches a shadow off, for each style of such shadows.
+    switched: Vec<Switched> = []
+    /// Which places something is in front of, or the sky.
+    found: Vec<bool> = []
+}
+
+pub struct Switched {
+    style: u8
     amounts: Vec<f32>
-    hidden: Vec<bool>
-    is_seen: Vec<bool> = []
 }
 
 /// A face that's about to be lit.
@@ -20,14 +27,19 @@ pub struct Patch {
     leaves: Vec<u32>
     /// The mean of its places.
     middle: bsp.Vec3
+    /// The number of its model, and those whose shadows can fall on that.
+    model: u64
+    casters: Vec<u64>
+    /// Whether the face is of glass. Then light from behind counts too.
+    is_clear: bool
 }
 
-pub fn Scene.patch(s: Scene, move grid: Grid) -> Patch {
+pub fn Scene.patch(s: Scene, move grid: Grid, model: u64 = 0) -> Patch {
     let around = Box.around(grid.places[0], grid.places)
     let leaves = if s.views.is_empty() && s.sky_view.is_none() { Vec.new<u32>() } else { s.tree.leaves_in(around.widened(AROUND), STEPS_FOR_FACE) ?? [] }
     let sum = grid.places.fold(bsp.vec3(0.0, 0.0, 0.0)) { sum, place => sum.add(place) }
     let middle = sum.scale(1.0 / grid.places.len().to_f32())
-    Patch { grid, around, leaves, middle }
+    Patch { grid, around, leaves, middle, model, casters: [i for i in 0..s.casters.len() if s.casters[i].falls_on(model)], is_clear: s.models[model].clear > 0.0 }
 }
 
 /// Whether no light of the lamp gets to the leaves of a face.
@@ -40,12 +52,50 @@ priv fn Scene.is_unseen(s: Scene, source: Source, p: Patch) -> bool {
 pub fn Scene.trace_lamp(s: Scene, source: Source, p: Patch, mut r: Rays) -> bool {
     let from = source.lamp.place
     let height = p.grid.surface.height(from)
-    if height <= 0.0 || height > source.reach.to_f64() || p.around.distance(from) > source.reach + AROUND { return false }
-    if s.is_unseen(source, p) || !r.shine(source, p.grid) { return false }
-    s.tree.find_shadows(from, p.grid.places, mut r.hidden)
+    if height <= 0.0 && !p.is_clear || height.abs() > source.reach.to_f64() || p.around.distance(from) > source.reach + AROUND { return false }
+    if s.is_unseen(source, p) || !r.shine(source, p.grid, p.grid.surface.normal.scale(if height < 0.0 { -1.0 } else { 1.0 })) { return false }
+    s.tree.find_shadows(from, p.grid.places, mut r.found)
     let is_lit = false
-    for i in 0..r.amounts.len() { if r.hidden[i] { r.amounts[i] = 0.0 } else if r.amounts[i] != 0.0 { is_lit = true } }
-    is_lit
+    for i in 0..r.amounts.len() { if r.found[i] { r.amounts[i] = 0.0 } else if r.amounts[i] != 0.0 { is_lit = true } }
+    if !is_lit { return false }
+    r.switched.clear()
+    for i in p.casters {
+        let c = s.casters[i]
+        if !p.is_near(c, from.sub(p.middle)) { continue }
+        c.find_shadows(from, p.grid.places, mut r.found)
+        r.darken(c, s.models[p.model].shadow_style, source.lamp.style)
+    }
+    true
+}
+
+/// Whether a model can be between a face and what's `ray` away from its middle.
+priv fn Patch.is_near(p: Patch, c: Caster, ray: bsp.Vec3) -> bool {
+    let half = p.around.high.sub(p.around.low).scale(0.5)
+    let room = Box { low: c.around.low.sub(half), high: c.around.high.add(half) }.widened(AROUND)
+    room.is_crossed(p.around.low.add(half), ray.add(p.middle.sub(p.around.low.add(half))))
+}
+
+/// Takes the light from the places that `found` has, since `c` is in front of them.
+///
+/// Light of style 0 comes back in the style of a shadow that can be switched. That of other styles goes through it, as
+/// a face has no room for a style for both. A model is always in the shadows of those that are switched with it.
+priv fn Rays.darken(mut r: Rays, c: Caster, own_style: u8, light_style: u8) {
+    let can_switch = c.style != 0 && c.style != own_style
+    if can_switch && light_style != 0 { return }
+    let at = if can_switch { r.switched_by(c.style) } else { 0 }
+    for i in 0..r.amounts.len() {
+        if !r.found[i] || r.amounts[i] == 0.0 { continue }
+        let taken = r.amounts[i] * (1.0 - c.clear)
+        r.amounts[i] -= taken
+        if can_switch { r.switched[at].amounts[i] += taken }
+    }
+}
+
+/// The number of what comes back with a style.
+priv fn Rays.switched_by(mut r: Rays, style: u8) -> u64 {
+    if r.switched.find_index({ x => x.style == style }) is .Some(at) { return at }
+    r.switched.push(Switched { style, amounts: Vec.filled(r.amounts.len(), 0.0) })
+    r.switched.len() - 1
 }
 
 /// A face that turns away from a sun a little less than this still gets the light that has no angle. The suns of many
@@ -54,32 +104,39 @@ priv const TURNED_AWAY: f32 = -0.01
 
 /// The same for a sun: what comes along all of its ways that lead to the sky.
 pub fn Scene.trace_sun(s: Scene, sun: Sun, p: Patch, mut r: Rays) -> bool {
-    r.amounts.clear()
-    for _ in p.grid.places { r.amounts.push(0.0) }
     if s.sky_view is .Some(view) && !p.leaves.is_empty() && !p.leaves.any({ leaf => view.has(leaf) }) { return false }
+    let sum: Vec<f32> = Vec.filled(p.grid.places.len(), 0.0)
+    r.switched.clear()
     let is_lit = false
     for way in sun.ways {
-        let facing = way.dot(p.grid.surface.normal)
+        let height = way.dot(p.grid.surface.normal)
+        let facing = if p.is_clear { height.abs() } else { height }
         if facing < TURNED_AWAY { continue }
         let amount = sun.brightness / sun.ways.len().to_f32() * (1.0 - sun.angle_scale + sun.angle_scale * facing.max(0.0))
-        s.tree.find_sky(p.grid.places, p.middle, way, s.far, mut r.is_seen)
-        for i in 0..r.amounts.len() {
-            if !r.is_seen[i] { continue }
-            r.amounts[i] += amount
-            is_lit = true
+        s.tree.find_sky(p.grid.places, p.middle, way, s.far, mut r.found)
+        if !r.found.any({ is_lit => is_lit }) { continue }
+        is_lit = true
+        r.amounts = [if is_lit { amount } else { 0.0 } for is_lit in r.found]
+        for i in p.casters {
+            let c = s.casters[i]
+            if !p.is_near(c, way.scale(s.far)) { continue }
+            c.find_shadows_along(way, s.far, p.grid.places, p.middle, mut r.found)
+            r.darken(c, s.models[p.model].shadow_style, sun.style)
         }
+        for i in 0..sum.len() { sum[i] += r.amounts[i] }
     }
+    r.amounts = sum
     is_lit
 }
 
-/// The same as if nothing were in the way.
-priv fn Rays.shine(mut r: Rays, source: Source, grid: Grid) -> bool {
+/// The same as if nothing were in the way. `normal` is that of the side of the face that the lamp is on.
+priv fn Rays.shine(mut r: Rays, source: Source, grid: Grid, normal: bsp.Vec3) -> bool {
     r.amounts.clear()
     let is_lit = false
     for place in grid.places {
         let ray = source.lamp.place.sub(place)
         let distance = ray.dot(ray).sqrt()
-        let amount = if distance > source.reach { 0.0 } else { source.lamp.amount(ray.scale(1.0 / distance.max(NEAREST)), distance, grid.surface.normal) }
+        let amount = if distance > source.reach { 0.0 } else { source.lamp.amount(ray.scale(1.0 / distance.max(NEAREST)), distance, normal) }
         if amount != 0.0 { is_lit = true }
         r.amounts.push(amount)
     }

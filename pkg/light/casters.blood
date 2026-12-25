@@ -1,0 +1,142 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Follows trace_embree.cc in ericw-tools. Copyright id Software and others: see COPYRIGHT.
+
+/// Doors and other models that throw shadows, because a mapper asked for them.
+namespace light
+
+/// A texel of this colour is a hole, if the name of the texture starts with `{`.
+priv const HOLE: u8 = 255
+
+pub struct Caster {
+    /// The model's number.
+    priv model: u64
+    priv shadow: Shadow
+    priv style: u8
+    priv clear: f32
+    priv around: Box
+    /// The model as solid parts, where the game puts it.
+    priv tree: Tree
+    /// Its faces, if some of them are fences. Then they stop the light, and not the tree.
+    priv panes: Vec<Pane>
+}
+
+/// A face that light has to get through.
+priv struct Pane {
+    normal: bsp.Vec3
+    dist: f32
+    /// Ways out of the face, one for each edge, and how far along them the edge is.
+    edges: Vec<(bsp.Vec3, f32)>
+    info: bsp.TexInfo
+    /// The picture of a fence.
+    fence: Option<Fence>
+}
+
+priv struct Fence {
+    width: u64
+    height: u64
+    texels: Vec<u8>
+}
+
+/// The models that throw shadows. Those that a game can switch come last.
+pub fn read_casters(l: bsp.Level, models: [Model]) -> Vec<Caster> {
+    let casters: Vec<Caster> = []
+    for i in 1..models.len() {
+        let .Some(shadow) = models[i].shadow else { continue }
+        let m = models[i]
+        let around = Box { low: l.models[i].low.add(m.offset), high: l.models[i].high.add(m.offset) }
+        casters.push(Caster { model: i, shadow, style: m.shadow_style, clear: m.clear, around, tree: Tree.from_model(l, i, m.offset), panes: read_panes(l, l.models[i], m.offset) })
+    }
+    casters.sort_by_key({ c => if c.style == 0 { 0u8 } else { 1 } })
+    casters
+}
+
+/// Whether a model's faces are in this shadow.
+pub fn Caster.falls_on(c: Caster, model: u64) -> bool {
+    match c.shadow {
+        .Everything => true
+        .Itself => model == c.model
+        .World => model == 0
+    }
+}
+
+/// Whether places in the model count as in a wall. In one whose shadow can be switched off, or that is a fence or of
+/// glass, they are seen.
+pub fn Caster.hides_places(c: Caster) -> bool { c.shadow == .Everything && c.style == 0 && c.clear == 0.0 && c.panes.is_empty() }
+
+pub fn Caster.has(c: Caster, place: bsp.Vec3) -> bool { c.around.distance(place) == 0.0 && !c.tree.is_free(place, place) }
+
+/// Says of each place whether the model is between it and `from`. `hidden` is emptied first.
+pub fn Caster.find_shadows(c: Caster, from: bsp.Vec3, places: [bsp.Vec3], mut hidden: Vec<bool>) {
+    if c.panes.is_empty() { return c.tree.find_shadows(from, places, mut hidden) }
+    hidden.clear()
+    for place in places { hidden.push(c.panes.any({ pane => pane.stops(from, place) })) }
+}
+
+/// The same for light that comes along `way`, from as far as `far`.
+pub fn Caster.find_shadows_along(c: Caster, way: bsp.Vec3, far: f32, places: [bsp.Vec3], middle: bsp.Vec3, mut hidden: Vec<bool>) {
+    if c.panes.is_empty() { return c.tree.find_dark(places, middle, way, far, mut hidden) }
+    hidden.clear()
+    let ray = way.scale(far)
+    for place in places { hidden.push(c.panes.any({ pane => pane.stops(place.add(ray), place) })) }
+}
+
+/// The faces of a model with a fence, or nothing if it has none.
+priv fn read_panes(l: bsp.Level, m: bsp.Model, offset: bsp.Vec3) -> Vec<Pane> {
+    let panes: Vec<Pane> = []
+    let has_fence = false
+    for i in m.first_face.to_u64()..std.num.min(m.first_face.to_u64() + m.face_count.to_u64(), l.faces.len()) {
+        if l.faces[i].edge_count < 3 { continue }
+        let fence = read_fence(l, i)
+        has_fence = has_fence || fence.is_some()
+        panes.push(read_pane(l, l.faces[i], offset, move fence))
+    }
+    if has_fence { panes } else { [] }
+}
+
+priv fn read_pane(l: bsp.Level, f: bsp.Face, offset: bsp.Vec3, move fence: Option<Fence>) -> Pane {
+    let plane = l.planes[f.plane.to_u64()]
+    let info = l.tex_infos[f.tex_info.to_u64()]
+    // The corners go round clockwise for those who look at the face.
+    let normal = plane.normal.scale(if f.is_back { -1.0 } else { 1.0 })
+    let corners = Vec.from_fn(f.edge_count.to_u64()) { i => face_corner(l, f, i.to_u32()).add(offset) }
+    let edges = Vec.from_fn(corners.len()) { i =>
+        let out = normal.cross(corners[(i + 1) % corners.len()].sub(corners[i]))
+        let length = out.dot(out).sqrt()
+        let way = if length == 0.0 { bsp.vec3(0.0, 0.0, 0.0) } else { out.scale(1.0 / length) }
+        (way, way.dot(corners[i]))
+    }
+    Pane {
+        normal: plane.normal,
+        dist: plane.dist + plane.normal.dot(offset),
+        edges,
+        info: bsp.TexInfo { s_offset: info.s_offset - info.s.dot(offset), t_offset: info.t_offset - info.t.dot(offset), ..info },
+        fence,
+    }
+}
+
+/// `None` if the face is no fence, or if its picture isn't in the level.
+priv fn read_fence(l: bsp.Level, face: u64) -> Option<Fence> {
+    let texture = l.textures.get(l.tex_infos[l.faces[face].tex_info.to_u64()].texture.to_u64())?
+    let mips = texture.mips?
+    if !std.bytes.starts_with(texture.name, "{") || mips[0].is_empty() { return .None }
+    .Some(Fence { width: texture.width.to_u64(), height: texture.height.to_u64(), texels: mips[0].to_vec() })
+}
+
+/// Whether a line meets the face, and not in a hole.
+priv fn Pane.stops(p: Pane, from: bsp.Vec3, to: bsp.Vec3) -> bool {
+    let start = from.dot(p.normal) - p.dist
+    let end = to.dot(p.normal) - p.dist
+    if (start >= 0.0) == (end >= 0.0) { return false }
+    let at = from.add(to.sub(from).scale(start / (start - end)))
+    for (out, dist) in p.edges { if at.dot(out) > dist { return false } }
+    let .Some(fence) = p.fence else { return true }
+    let s = wrapped(at.dot(p.info.s) + p.info.s_offset, fence.width)
+    let t = wrapped(at.dot(p.info.t) + p.info.t_offset, fence.height)
+    fence.texels[t * fence.width + s] != HOLE
+}
+
+/// The texel at `x` in a row of `size` that goes on for ever.
+priv fn wrapped(x: f32, size: u64) -> u64 {
+    let rest = x - (x / size.to_f32()).floor() * size.to_f32()
+    std.num.min(std.num.clamp(rest, 0.0, size.to_f32()).to_u64(), size - 1)
+}

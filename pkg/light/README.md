@@ -36,8 +36,10 @@ A face's light depends on no other face, so it's the same whichever task lights 
 | [tree.blood](tree.blood) | What stops light, and which places a lamp can't reach |
 | [lamps.blood](lamps.blood) | The entities that give light, and how they fade with distance |
 | [suns.blood](suns.blood) | Suns and the glow of the sky, as the ways that their light comes from |
+| [models.blood](models.blood) | What the world, doors and other models ask for |
+| [casters.blood](casters.blood) | Models that throw shadows |
 | [values.blood](values.blood) | Numbers, colours and angles, as mappers write them |
-| [styles.blood](styles.blood) | A light style for each group of lamps that a game can switch |
+| [styles.blood](styles.blood) | A light style for each group of lamps or shadows that a game can switch |
 | [warnings.blood](warnings.blood) | What a mapper asked for and doesn't get |
 | [compare.blood](compare.blood) | How much the light of two levels differs |
 | [testing/](testing/room_tests.blood) | Small rooms for the tests, and shadows worked out the long way to compare with |
@@ -64,7 +66,7 @@ A place is in a wall if there's something solid between it and the nearest place
 
 ## Shadows
 
-A place is dark if there's something solid on the way to the lamp. Water, slime and lava let light through. The sky doesn't, and ericw-tools agrees. Only the world throws shadows, not doors or other models.
+A place is dark if there's something solid on the way to the lamp. Water, slime and lava let light through. The sky doesn't, and ericw-tools agrees. Doors and other models throw shadows only if they [ask for it](#models).
 
 The way to look is down the level's own tree. All ways to a face start at the same lamp, so four of them go down together, and they start at the smallest part of the tree that holds the lamp and the face. The tests compare that with a slow way, on trees made up at random: cut the line at every plane of the level, and look up what is in each piece.
 
@@ -88,7 +90,7 @@ In 55 real levels, with 16.2 million samples, 10 samples and one more face aren'
 
 ## Lamps
 
-Every entity whose class starts with `light` is a lamp. As in id's `light`, so is any other that has a `light` of its own, such as the teleporter's destination in dm1. The world and models aren't: `light` there asks for a least light, which isn't there yet. These keys count:
+Every entity whose class starts with `light` is a lamp. As in id's `light`, so is any other that has a `light` of its own, such as the teleporter's destination in dm1. The world and models aren't: `light` in the world asks for a least light. These keys count:
 
 | Key | |
 |---|---|
@@ -102,6 +104,9 @@ Every entity whose class starts with `light` is a lamp. As in id's `light`, so i
 | `mangle` | Makes it a spotlight, by yaw and pitch |
 | `angle`, `_softangle` | How wide a spotlight is, and the part in its middle that has the full light |
 | `_anglescale` | How much darker a face gets as it turns away. If there's none it's the world's, and 0.5 without that |
+| `_falloff` | How far away a lamp with `delay` 0 has faded to nothing, instead of `wait` |
+| `_nostaticlight` | Makes it give no light at all |
+| `_switchableshadow_target` | The name of a model whose shadow goes on and off with the lamp's style. The lamp gives no light itself |
 
 In the world, `_dist` makes all lamps fade sooner. id's `light` knows `light`, `style`, `targetname`, `target` and `angle`. The other keys are those of ericw-tools, as its manual describes them. A key that starts with a line also counts without it, as it does there. Keys of its that do nothing here yet are what `find_warnings` reports.
 
@@ -122,6 +127,29 @@ A sun shines the same way everywhere, on each place from which the first thing i
 A lamp with `_sun` is a sun too, with the lamp's `light`, `_color`, `style` and `_anglescale`. It shines at its `target`, or by its `mangle`, or at the middle of the map, and `_deviance` makes it soft. With `_sunlight2` or `_sunlight3` it's the glow of the sky.
 
 A soft sun shines from 64 places on its disc, and the sky from 65 on its dome.
+
+## Models
+
+The first model is the world. Doors, lifts and so on are the others, and with `.Bqlight` their entities can ask for more. These keys are ericw-tools' too:
+
+| Key | |
+|---|---|
+| `_minlight`, `_minlight_color` | The least light that each place has. A model without one, or with a lower one, has the world's. In the world, `light` is the same |
+| `_minlight_exclude`, and the same with `2` or `3` | A texture that doesn't get it |
+| `_maxlight` | No sample is brighter than this |
+| `_lightignore` | The model gets no light from lamps and suns, only the least light |
+| `_shadow` | It throws a shadow on everything |
+| `_shadowself`, `_shadowworldonly` | It throws one only on itself, or only on the world |
+| `_switchableshadow` | It throws one that a game can switch off. `number_styles` puts the style for that into `switchshadstyle` |
+| `alpha` | Glass: light comes from both sides, and this share of it is stopped if the model throws a shadow |
+| `_autominlight`, `_autominlight_target` | See below |
+| `origin` | Where the game puts it. That's where it's lit, and where its shadow falls from |
+
+In a texture whose name starts with `{`, colour 255 is a hole, and light gets through those of a model.
+
+A door that's closed has sides in the wall, where it's black, and they come out once it opens. So places in a wall get the light that there is in the door's middle, as the mean of six ways to look from there. `_autominlight` 1 gives that to all places that have less, and 0 or -1 to none. `_autominlight_target` names an entity that is a better place to measure it.
+
+The light that a switched shadow takes goes into a layer of its own, and a game shows that as long as the shadow is off. Only the light of lamps without a style does so. The others shine through, since four styles are all that a face can have.
 
 ## Light
 
@@ -148,6 +176,8 @@ Blocks at the end of a level's file that hold light from before, such as `RGBLIG
 | Bytes | The next lower number | The nearest number | id's are darker by half a step |
 
 Suns are as in ericw-tools, but for the soft ones. There, the places that they shine from are drawn by chance from a square of longitude and latitude, which gets narrower the higher the sun is. The shadows of one that's right above are soft on two sides, and sharp on the other two. Here they are spread evenly over a disc.
+
+Two more things differ from ericw-tools. There, a door that throws a shadow has black sides, because its middle is in its own shadow. And if the game moves a model by its `origin`, its middle is looked for where it would be without that. Here both count as they are in the game.
 
 The seams can be counted. Where two faces in one plane meet, both have a sample at the same place, and those should be equal. These are all such places in five levels:
 
@@ -184,6 +214,7 @@ The furthest off is dm2, with 98.9%. To check it, you need your own copy of the 
 ## What isn't there yet
 
 - Light from surfaces such as lava
-- The least light of the world and of models, and shadows of doors and other models
+- The colour of glass in the light behind it, and shadows of fences and glass that are part of the world
+- Keys such as `_shadow` on brushes that a level's compiler makes a part of the world. `qbsp` of ericw-tools writes those into a file of its own
 - Light that bounces off walls, and dirt in corners. Levels that are made with bounced light come out darker without it
 - Smooth light over curved walls, called phong

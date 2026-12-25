@@ -38,11 +38,43 @@ priv struct Cut {
 ///
 /// In id's light, lamps shine through the sky. In ericw-tools they don't, and neither do they in this package's own way.
 pub fn Tree.from_level(l: bsp.Level, standard: Standard = .Bqlight) -> Tree {
-    let cuts = l.nodes.map { n =>
-        let plane = l.planes[n.plane.to_u64()]
-        Cut { normal: plane.normal, dist: plane.dist, axis: plane.axis, front: child(l, n.front), back: child(l, n.back) }
-    }
+    let cuts = l.nodes.map { n => cut(l, n, child(l, n.front), child(l, n.back)) }
     Tree { last_dark: if standard == .Light { SOLID } else { SKY }, cuts, root: if l.models.is_empty() { FIRST_LEAF } else { child(l, l.models[0].root) } }
+}
+
+/// The tree of a door or another model, where the game puts it. Its water stops light like the rest of it, since whoever
+/// asks for the shadow of a model wants all of it.
+pub fn Tree.from_model(l: bsp.Level, model: u64, offset: bsp.Vec3) -> Tree {
+    let t = Tree { last_dark: SKY, cuts: [], root: FIRST_LEAF }
+    // Only its own nodes. Each is put in once its place is known, with the number of the node that leads to it.
+    let waiting: Vec<(bsp.Child, Option<(u64, bool)>)> = [(l.models[model].root, .None)]
+    while waiting.try_pop() is .Some((part, parent)) {
+        let here = match part {
+            .Leaf(i) => if l.leaves[i.to_u64()].contents == bsp.EMPTY { FIRST_LEAF } else { SOLID }
+            .Node(i) => {
+                // In a damaged level, nodes that share their children could go on for ever.
+                if t.cuts.len() >= l.nodes.len() { return t }
+                let n = l.nodes[i.to_u64()]
+                let number = t.cuts.len()
+                let c = cut(l, n, FIRST_LEAF, FIRST_LEAF)
+                t.cuts.push(Cut { dist: c.dist + c.normal.dot(offset), ..c })
+                waiting.push((n.front, .Some((number, true))))
+                waiting.push((n.back, .Some((number, false))))
+                number.to_i32()
+            }
+        }
+        match parent {
+            .Some((number, true)) => { t.cuts[number].front = here }
+            .Some((number, false)) => { t.cuts[number].back = here }
+            .None => { t.root = here }
+        }
+    }
+    t
+}
+
+priv fn cut(l: bsp.Level, n: bsp.Node, front: i32, back: i32) -> Cut {
+    let plane = l.planes[n.plane.to_u64()]
+    Cut { normal: plane.normal, dist: plane.dist, axis: plane.axis, front, back }
 }
 
 priv fn child(l: bsp.Level, c: bsp.Child) -> i32 {
@@ -185,22 +217,37 @@ priv fn Stretch.cut_in_two(s: Stretch, c: Cut, first: simd<f32, 4>, last: simd<f
 /// Under a sun that's right above, a look from the edge of a floor goes up along the wall. It counts as on that side of
 /// the wall where `middle` is, which is among the places.
 pub fn Tree.find_sky(t: Tree, places: [bsp.Vec3], middle: bsp.Vec3, way: bsp.Vec3, far: f32, mut is_seen: Vec<bool>) {
-    is_seen.clear()
-    let ray = way.scale(far)
+    t.look(places, middle, way.scale(far), mut is_seen, { met => met.sky })
+}
+
+/// Finds the places from which anything that stops light is met along `way`.
+pub fn Tree.find_dark(t: Tree, places: [bsp.Vec3], middle: bsp.Vec3, way: bsp.Vec3, far: f32, mut is_met: Vec<bool>) {
+    t.look(places, middle, way.scale(far), mut is_met, { met => met.anything })
+}
+
+priv fn Tree.look(t: Tree, places: [bsp.Vec3], middle: bsp.Vec3, ray: bsp.Vec3, mut found: Vec<bool>, which: fn(Met) -> u32) {
+    found.clear()
     let waiting: Vec<Stretch> = []
     for i in 0..(places.len() + 3) / 4 {
         let four = places[i * 4..std.num.min(i * 4 + 4, places.len())]
-        let seen = t.sees_sky(Ways.between(bsp.vec3(0.0, 0.0, 0.0), four), middle, ray, mut waiting)
-        for k in 0u32..four.len().to_u32() { is_seen.push((seen >> k) & 1 != 0) }
+        let lines = which(t.first_met(Ways.between(bsp.vec3(0.0, 0.0, 0.0), four), middle, ray, mut waiting))
+        for k in 0u32..four.len().to_u32() { found.push((lines >> k) & 1 != 0) }
     }
 }
 
-/// A bit for each of the lines from `starts` along `ray` that meets the sky before anything solid.
+/// What lines meet first, with a bit for each of them.
+@derive(Copy)
+priv struct Met {
+    sky: u32
+    anything: u32
+}
+
+/// Looks from `starts` along `ray` for the first thing that stops light.
 ///
 /// They all go the same way, so what's on the near side of a cut is the same for all of them.
-priv fn Tree.sees_sky(t: Tree, starts: Ways, middle: bsp.Vec3, ray: bsp.Vec3, mut waiting: Vec<Stretch>) -> u32 {
+priv fn Tree.first_met(t: Tree, starts: Ways, middle: bsp.Vec3, ray: bsp.Vec3, mut waiting: Vec<Stretch>) -> Met {
     let touch = std.simd.f32x4.splat(TOUCH)
-    let seen = 0u32
+    let sky = 0u32
     let open = 15u32
     waiting.clear()
     let now = Stretch { part: t.root, lines: open, enter: std.simd.f32x4.splat(0.0), leave: std.simd.f32x4.splat(1.0) }
@@ -227,9 +274,9 @@ priv fn Tree.sees_sky(t: Tree, starts: Ways, middle: bsp.Vec3, ray: bsp.Vec3, mu
             waiting.push(far)
             now = near
         }
-        if now.part == SKY { seen |= now.lines }
+        if now.part == SKY { sky |= now.lines }
         if now.part == SOLID || now.part == SKY { open &= ~now.lines }
-        let .Some(next) = waiting.try_pop() else { return seen }
+        let .Some(next) = waiting.try_pop() else { return Met { sky, anything: ~open } }
         now = Stretch { lines: next.lines & open, ..next }
     }
 }
