@@ -22,6 +22,8 @@ loop {
 
 `server.lasting_events()` has the light styles, torches and ambient sounds that the level has sent, for a host that comes later.
 
+`server.state()` is all of a running level as plain data, and `restore` goes on from it, also with a program that was changed since. In the same one, the game goes on exactly as it would have.
+
 Boxes of ammunition and health are levels of their own, in files like `maps/b_shell0.bsp`. Before `enter_level`, `server.missing_models(level)` says which of those it could use, and `add_brush_file` gives it one.
 
 The caller provides a `qcvm.Console` for what programs print. [engine](../engine/README.md) finds the files and keeps such a loop going from level to level. [bqclient/play/session.blood](../../apps/bqclient/play/session.blood) is a small host around that.
@@ -54,5 +56,6 @@ These are the differences:
 | `game/` | Starting levels, running frames, players |
 | `view/` | What a player sees |
 | `messages/` | The bytes that programs write to players, turned into events |
+| `saves/` | The state of a level, to go on from later |
 | `builtins/` | What programs ask of a level |
 | `testing/` | What the tests share |
