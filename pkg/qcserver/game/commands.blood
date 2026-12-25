@@ -4,12 +4,6 @@
 /// The console, which programs and players both use to ask for things such as a new level.
 namespace qcserver
 
-/// How much text can wait, in bytes. More is dropped.
-priv const MAX_COMMANDS: u64 = 262_144
-
-/// Commands that one frame may run, in case two of them call each other for ever.
-priv const MAX_COMMAND_RUNS: u64 = 10_000
-
 /// The commands that are for the server and not for a player.
 @derive(Copy, std.FromName)
 priv enum ServerCommand {
@@ -20,9 +14,12 @@ priv enum ServerCommand {
     @std.Name(text: "maxplayers")
     MaxPlayers
     Set
-    /// `set`, for a variable that an engine would write to its config.
+    /// `set`, for a setting that an engine would write to its config.
     Seta
+    Toggle
+    Alias
     Echo
+    Wait
 }
 
 /// A command that leaves the level. The host loads the map and calls `enter_level`.
@@ -46,100 +43,132 @@ pub fn Request.next_level(r: Request, current: str) -> str {
     }
 }
 
-/// A line for the console, split up.
-pub struct ConsoleLine {
-    pub text: Vec<u8>
-    /// The first word, in lower case.
-    pub verb: str
-    /// Every word, the verb too.
-    pub words: Vec<Vec<u8>>
-    /// What follows the first word, as it was written.
-    pub rest: Vec<u8>
+/// What is left to do after a line has run.
+@derive(Eq, Show)
+pub enum After {
+    Nothing
+    /// Nobody here knows the command. The host may.
+    Unknown
+    /// The rest of the script waits for the next frame.
+    Wait
+    /// These commands come before the rest of the script.
+    Insert(str)
 }
 
-/// Splits a line, unless there is nothing in it.
-pub fn ConsoleLine.from_text(text: [u8]) -> Option<ConsoleLine> {
-    let at: u64 = 0
-    let first = words.next(text, mut at)?
-    let verb = std.text.ascii_lower_str(std.text.from_utf8_lossy(first))
-    .Some(ConsoleLine { text: text.to_vec(), verb, words: words.split(text), rest: text[at..].to_vec() })
-}
-
-/// How many words follow the verb.
-pub fn ConsoleLine.arg_count(c: ConsoleLine) -> u64 { c.words.len() - 1 }
-
-/// Word `i`, or an empty one.
-pub fn ConsoleLine.word(c: ConsoleLine, i: u64) -> str { if i < c.words.len() { std.text.from_utf8_lossy(c.words[i]) } else { "" } }
-
-/// Word `i` as a number, or zero.
-pub fn ConsoleLine.number(c: ConsoleLine, i: u64) -> f32 { if i < c.words.len() { words.atof(c.words[i]) } else { 0.0 } }
-
-/// Runs a console command: a new level, a console variable's new value, or something for the player.
-/// The rest go to the host as events, and so do the server's own without the words that they need.
+/// Runs console commands for a player, now. The host gets those that the server doesn't know as events.
+/// There's no next frame to `wait` for.
 pub fn Server.command(mut sv: Server, text: [u8]) needs { qcvm.Console } fails { qcvm.Fault.Kind } {
-    let .Some(c) = ConsoleLine.from_text(text) else { return }
-    let count = c.arg_count()
-    match ServerCommand.from_name(c.verb) {
-        .Some(.ChangeLevel) if count > 0 => sv.request = .Some(.Change(c.word(1)))
-        .Some(.Map) if count > 0 => sv.request = .Some(.Map(c.word(1)))
-        .Some(.Restart) => sv.request = .Some(.Restart)
-        .Some(.MaxPlayers) if count > 0 => if !sv.set_max_players(c.number(1).to_u64()) {
-            qcvm.say("maxplayers can not be changed while a server is running.\n")?
+    let script = console.Script.default()
+    script.add(text)
+    while script.next() is .Some(line) {
+        match sv.run_line(line, .Player)? {
+            .Insert(more) => script.insert(more)
+            .Unknown => sv.outbox.send(.HostCommand { text: line })
+            .Nothing | .Wait => {}
         }
-        .Some(.Set | .Seta) if count > 1 => sv.set_cvar(c.word(1), c.number(2))
-        .Some(.Echo) => for i in 1..=count {
-            qcvm.say(c.words[i])?
-            qcvm.say(if i < count { " " } else { "\n" })?
-        }
-        .Some(.ChangeLevel | .Map | .MaxPlayers | .Set | .Seta) | .None => sv.other_command(c)?
     }
 }
 
-/// Runs a command that isn't one of the server's own.
-priv fn Server.other_command(mut sv: Server, c: ConsoleLine) needs { qcvm.Console } fails { qcvm.Fault.Kind } {
-    let player = qcvm.Entity.at(1)
-    if sv.cvars.contains(c.verb) && c.arg_count() > 0 {
-        sv.set_cvar(c.verb, c.number(1))
-    } else if PlayerCommand.from_name(c.verb) is .Some(_) && sv.is_playing(player) {
-        sv.player_command(player, c.text)?
-    } else {
-        sv.outbox.send(.HostCommand { text: c.text.clone() })
-    }
-}
-
-/// Splits off the next command: up to a new line, or a semicolon outside quotes.
-priv fn next_command(text: [u8], mut at: u64) -> Vec<u8> {
-    let from = at
-    let is_quoted = false
-    while at < text.len() && text[at] != '\n' && (is_quoted || text[at] != ';') {
-        if text[at] == '"' { is_quoted = !is_quoted }
-        at += 1
-    }
-    let command: Vec<u8> = text[from..at].to_vec()
-    at = std.num.min(at + 1, text.len())
-    command
-}
-
-/// Runs the commands that wait, and those they lead to.
+/// Runs the commands that the program has given, and those they lead to.
 pub fn Server.run_commands(mut sv: Server, mut failures: Vec<Failure>) needs { qcvm.Console } {
-    let runs: u64 = 0
-    while !sv.commands.is_empty() {
-        let text = std.mem.take(mut sv.commands)
-        let at: u64 = 0
-        while at < text.len() {
-            runs += 1
-            if runs > MAX_COMMAND_RUNS { return }
-            try { sv.command(next_command(text, mut at))? } catch {
-                kind => failures.push(sv.failure(qcvm.Entity.at(1), move kind))
+    sv.script.start_frame()
+    while sv.script.next() is .Some(line) {
+        let after: After = sv.run_line(line, .Game) catch {
+            kind => {
+                failures.push(sv.failure(qcvm.Entity.at(1), move kind))
+                .Nothing
             }
         }
+        match after {
+            .Insert(more) => sv.script.insert(more)
+            .Wait => sv.script.wait()
+            .Unknown => sv.outbox.send(.HostCommand { text: line })
+            .Nothing => {}
+        }
     }
+}
+
+/// Runs a line of the console's: a new level, a setting's new text, or something for the player. A command
+/// without the words that it needs is unknown.
+pub fn Server.run_line(mut sv: Server, text: [u8], source: console.Source) -> After needs { qcvm.Console } fails { qcvm.Fault.Kind } {
+    let .Some(line) = console.Line.from_text(text) else { return .Nothing }
+    let count = line.arg_count()
+    match ServerCommand.from_name(line.verb) {
+        .Some(.ChangeLevel) if count > 0 => sv.request = .Some(.Change(line.word(1)))
+        .Some(.Map) if count > 0 => sv.request = .Some(.Map(line.word(1)))
+        .Some(.Restart) => sv.request = .Some(.Restart)
+        .Some(.MaxPlayers) if count > 0 => if !sv.set_max_players(line.number(1).to_u64()) {
+            qcvm.say("maxplayers can not be changed while a server is running.\n")?
+        }
+        .Some(.Set | .Seta) => sv.set(line)?
+        .Some(.Toggle) => sv.toggle(line)?
+        .Some(.Alias) => sv.alias(line, source)?
+        .Some(.Echo) => for i in 1..=count {
+            qcvm.say(line.words[i])?
+            qcvm.say(if i < count { " " } else { "\n" })?
+        }
+        .Some(.Wait) => return .Wait
+        .Some(.ChangeLevel | .Map | .MaxPlayers) => return .Unknown
+        .None => return sv.run_other(line)?
+    }
+    .Nothing
+}
+
+/// Runs a line that isn't one of the server's own commands.
+priv fn Server.run_other(mut sv: Server, line: console.Line) -> After needs { qcvm.Console } fails { qcvm.Fault.Kind } {
+    let player = qcvm.Entity.at(1)
+    if PlayerCommand.from_name(line.verb) is .Some(_) {
+        if !sv.is_playing(player) { return .Unknown }
+        sv.player_command(player, line.text)?
+    } else if sv.aliases.find(line.verb) is .Some(alias) {
+        let text = "${alias.text}${sv.alias_words(alias.text, line)}"
+        if alias.source == .Player { return .Insert(text) }
+        // What a game wrote runs as the game, whoever types it.
+        sv.script.insert(text)
+    } else if sv.settings.find(line.verb) is .Some(setting) {
+        if line.arg_count() == 0 { qcvm.say(setting.describe())? } else { sv.change_setting(line.verb, line.value(1)) }
+    } else {
+        return .Unknown
+    }
+    .Nothing
+}
+
+/// `set NAME VALUE`.
+priv fn Server.set(mut sv: Server, line: console.Line) needs { qcvm.Console } fails { qcvm.Fault.Kind } {
+    if line.arg_count() > 1 { return sv.change_setting(line.word(1), line.value(2)) }
+    let name = line.word(1)
+    qcvm.say("${line.word(0)} ${if name.is_empty() { "<var>" } else { name }} <value>\n")?
+}
+
+/// `toggle NAME [A [B]]`.
+priv fn Server.toggle(mut sv: Server, line: console.Line) needs { qcvm.Console } fails { qcvm.Fault.Kind } {
+    if line.arg_count() == 0 { return qcvm.say("missing cvar name\n")? }
+    let name = line.word(1)
+    if !sv.settings.contains(name) { sv.settings.declare(name, "0") }
+    if sv.settings.find(name) is .Some(setting) { sv.change_setting(name, setting.toggled(line)) }
+}
+
+/// `alias NAME TEXT`. Without a text, it forgets the alias, and without a name it lists them all.
+priv fn Server.alias(mut sv: Server, line: console.Line, source: console.Source) needs { qcvm.Console } fails { qcvm.Fault.Kind } {
+    if line.arg_count() == 0 {
+        qcvm.say("Current alias commands:\n")?
+        for alias in sv.aliases.sorted() { qcvm.say("${alias.name} : ${alias.text}\n")? }
+        return
+    }
+    let name = line.word(1)
+    if sv.command_kind(name) == 1.0 { return qcvm.say("Can't register alias, $name is a command\n")? }
+    sv.aliases.set(name, line.joined(2), source)
+}
+
+/// What to add to an alias from the line that calls it. Only an alias for a single command takes words, and one
+/// for a key, such as `+attack`, doesn't.
+priv fn Server.alias_words(sv: Server, text: str, line: console.Line) -> str {
+    let is_plain = !text.contains(" ") && !text.starts_with("+") && !text.starts_with("-")
+    if is_plain && line.arg_count() > 0 && sv.aliases.find(text) is .None { " ${line.rest(1)}" } else { "" }
 }
 
 /// `localcmd`: adds to the commands that run when the frame ends.
-pub fn Server.add_command(mut sv: Server, text: [u8]) {
-    if sv.commands.len() + text.len() <= MAX_COMMANDS { sv.commands.push_bytes(text) }
-}
+pub fn Server.add_command(mut sv: Server, text: [u8]) { sv.script.add(text) }
 
 /// `changelevel`. Two triggers can go off in one frame, and the first one counts.
 pub fn Server.change_level(mut sv: Server) fails { qcvm.Fault.Kind } {
@@ -155,9 +184,10 @@ pub fn Server.refuse_request(mut sv: Server) {
     sv.is_changing = false
 }
 
-/// `checkcommand`: 1 for a command and 3 for a console variable.
+/// `checkcommand`: 1 for a command, 2 for an alias and 3 for a setting.
 pub fn Server.command_kind(sv: Server, name: str) -> f32 {
     let verb = std.text.ascii_lower_str(name)
     if ServerCommand.from_name(verb) is .Some(_) || PlayerCommand.from_name(verb) is .Some(_) { return 1.0 }
-    if sv.cvars.contains(name) { 3.0 } else { 0.0 }
+    if sv.aliases.find(verb) is .Some(_) { return 2.0 }
+    if sv.settings.contains(verb) { 3.0 } else { 0.0 }
 }

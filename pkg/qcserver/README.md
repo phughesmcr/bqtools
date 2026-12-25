@@ -24,6 +24,8 @@ Boxes of ammunition and health are levels of their own, in files like `maps/b_sh
 
 The caller provides a `qcvm.Console` for what programs print. [engine](../engine/README.md) finds the files and keeps such a loop going from level to level. [bqclient/play/session.blood](../../apps/bqclient/play/session.blood) is a small host around that.
 
+`server.command("sv_gravity 100; map e1m2")` runs commands of [console](../console/README.md), as a player types them. It knows settings, aliases and the commands for levels and chat, and the rest come back as events, for the host. A program gives commands with `localcmd`, which run at the end of the frame.
+
 There is room for one player, or up to 16 after `server.command("maxplayers 16")`, which has to come before the first level.
 
 ## Differences from FTEQW that can matter
@@ -37,6 +39,7 @@ These are the differences:
 - Client code (`csprogs.dat`) doesn't run, and many builtins that only FTEQW or DarkPlaces have are faults. `checkextension` only admits to what works.
 - There is room for 16 players at most, and exactly as many as `maxplayers` says.
 - The `pause` command goes to the host.
+- An alias that a program made runs as the program's own command, whoever types it. In FTEQW that depends on how it was made.
 - In messages that a program writes itself, places reach 4096 units from the middle, as in Quake. FTEQW goes further on a level that is larger.
 
 ## The files
