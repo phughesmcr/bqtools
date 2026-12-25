@@ -32,6 +32,25 @@ It uses every core. LibreQuake's largest level takes about a second.
 
 A level can be too large for Quake's own format, which has 16 bits for most numbers. Then it's written as BSP2, with a warning. FTEQW, QuakeSpasm, Ironwail and the re-release read that, but the first engines don't. With `--only-version-29` such a level isn't written, and the exit status is 1.
 
+## Each time the map is saved
+
+With `--watch`, `bqbsp` goes on after the level is made, and makes it again whenever the map has changed, or a WAD or another map that it needs. A file that was missing counts too, once it's there. A map with a mistake in it doesn't end this: you see the message, and the next time you save it may be right. Ctrl-C ends it, with exit status 0.
+
+It looks at those few files five times a second, and waits until two looks in a row see the same. So an editor can take its time to write, or put a new file in place of the old one.
+
+The other two tools can run each time as well. Here `bqbsp` writes into a folder of its own, so that a level that's just being lit isn't replaced:
+
+```bash
+mkdir -p new
+./bqbsp --watch room.map -o new/room.bsp | while read -r line; do
+    echo "$line"
+    case $line in level:*)
+        rm -f room.prt room.pts room.texinfo.json
+        cp new/room.* . && ./bqvis room.bsp && ./bqlight room.bsp ;;
+    esac
+done
+```
+
 ## Beside the level
 
 A closed level gets a `.prt` file: the openings between its rooms, for [bqvis](../bqvis/README.md). `--opaque-liquids` leaves out those between water and air.
