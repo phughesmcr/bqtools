@@ -43,7 +43,7 @@ $ ./bqbsp room.map
 room.map:212: the level has a hole: there's a way from this `light` to the outside
 ```
 
-Editors draw that file as a line, and Quake shows it with `pointfile`. A level with a hole can still be played, so the exit status is 0, or 1 with `--leaktest`. Of the two files only the one that fits stays, so an old one doesn't lead you astray.
+Editors draw that file as a line, and Quake shows it with `pointfile`. A level with a hole can still be played, so the exit status is 0, or 1 with `--leaktest`. Of the two files only the one that fits stays, so an old one doesn't lead you astray. That's why neither the map nor the level can be a `.prt` or `.pts` file.
 
 ## Textures
 
