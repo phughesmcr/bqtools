@@ -42,11 +42,11 @@ Today [bqcc](apps/bqcc/README.md) compiles the QuakeC that mods are written in n
 
 1. **`bqbsp`** turns the `.map` from an editor into a level, with textures from a WAD, and shows you where it leaks.
 2. **`bqvis`** works out what can be seen from where, on every core. Random levels check that the fast way never misses anything, and never sees more than a slow and obvious one.
-3. **`bqlight`** lights a level, with a `.lit` file for coloured light. Every face is a task of its own, with SIMD for the rays, and the file is the same however many cores made it.
+3. **`bqlight`** lights a level, with a `.lit` file for coloured light. Every face is a task of its own, with SIMD for the rays, and the file is the same however many cores made it. *Lamps work.* Sunlight, glowing surfaces and light that bounces come next.
 
 Then an editor and this repository are enough to make a level, compile it and walk around in it.
 
-These three start from [blood-qbsp](https://github.com/gsimone/blood-qbsp) by Gianmarco, which does much of this in Blood already, and is used with permission. [id's own tools](https://github.com/id-Software/Quake-Tools/tree/master/qutils) are what we check them against. Ours will take what mappers use now: Valve 220 texture axes, BSP2 for big levels, and coloured light. `bqcc --std=qcc` writes the same bytes as `qcc` for Quake's own code, but these won't try to match id's.
+These three start from [blood-qbsp](https://github.com/gsimone/blood-qbsp) by Gianmarco, which does much of this in Blood already, and is used with permission. [id's own tools](https://github.com/id-Software/Quake-Tools/tree/master/qutils) are what we check them against. Ours will take what mappers use now: Valve 220 texture axes, BSP2 for big levels, and coloured light. `bqcc --std=qcc` writes the same bytes as `qcc` for Quake's own code, and `bqlight` gives over 98% of the samples in each of its levels the same light as id's `light` did. The other two won't try to match.
 
 ## Not planned
 
