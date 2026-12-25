@@ -43,6 +43,7 @@ These are the differences:
 - Client code (`csprogs.dat`) doesn't run, and many builtins that only FTEQW or DarkPlaces have are faults. `checkextension` only admits to what works.
 - There is room for 16 players at most, and exactly as many as `maxplayers` says.
 - The `pause` command goes to the host.
+- A level is refused if a node of its trees comes before its parent, since such a tree could go round in circles. Compilers number the parents first.
 - A game can't be saved once its level is over, as in id's engine. FTEQW saves it, though a note in its source says that it probably shouldn't.
 - An alias that a program made runs as the program's own command, whoever types it. In FTEQW that depends on how it was made.
 - In messages that a program writes itself, places reach 4096 units from the middle, as in Quake. FTEQW goes further on a level that is larger.
