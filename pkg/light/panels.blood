@@ -12,8 +12,15 @@ priv const SMALLEST_PART: f32 = 8.0
 /// How far in front of the face a copy is, without a `_surface_offset` or with one of 0.
 priv const DEFAULT_OFFSET: f32 = 2.0
 
-/// No level is this large, so a face that claims to go on for longer is damaged.
-priv const FURTHEST: f32 = 65536.0
+/// The hardest level that was found has 3784 lamps. A damaged one could ask for millions, and take days.
+priv const MOST_COPIES: u64 = 65536
+
+/// The light of faces.
+pub struct Panels {
+    pub lamps: Vec<Lamp> = []
+    /// How many faces give none, because there would be too many lamps.
+    pub left_out: u64 = 0
+}
 
 /// A lamp with a `_surface`.
 priv struct Pattern {
@@ -25,10 +32,10 @@ priv struct Pattern {
 }
 
 /// The copies of all lamps that have a `_surface`. `owners` has the number of the model for each face.
-pub fn read_panels(l: bsp.Level, entities: [bsp.Entity], models: [Model], owners: [u32]) -> Vec<Lamp> {
-    let lamps: Vec<Lamp> = []
+pub fn read_panels(l: bsp.Level, entities: [bsp.Entity], models: [Model], owners: [u32]) -> Panels {
+    let panels = Panels {}
     let patterns = read_patterns(entities)
-    if patterns.is_empty() { return lamps }
+    if patterns.is_empty() { return panels }
     let in_air = find_faces_in_air(l)
     for face in 0..l.faces.len() {
         let name = lower(texture_name(l, face))
@@ -37,11 +44,14 @@ pub fn read_panels(l: bsp.Level, entities: [bsp.Entity], models: [Model], owners
         if std.bytes.starts_with(name, "*") && !in_air[face] { continue }
         let f = l.faces[face]
         let normal = l.planes[f.plane.to_u64()].normal.scale(if f.is_back { -1.0 } else { 1.0 })
-        for middle in part_middles(l, f, models[owners[face].to_u64()].offset) {
-            for p in patterns { if p.texture == name { lamps.push(p.copy_to(middle, normal)) } }
+        let corners = face_corners(l, f)
+        if most_parts(corners) * patterns.len().to_f32() > (MOST_COPIES - panels.lamps.len()).to_f32() { panels.left_out += 1; continue }
+        for middle in part_middles(corners) {
+            let place = middle.add(models[owners[face].to_u64()].offset)
+            for p in patterns { if p.texture == name { panels.lamps.push(p.copy_to(place, normal)) } }
         }
     }
-    lamps
+    panels
 }
 
 priv fn read_patterns(entities: [bsp.Entity]) -> Vec<Pattern> {
@@ -64,60 +74,37 @@ priv fn Pattern.copy_to(p: Pattern, middle: bsp.Vec3, normal: bsp.Vec3) -> Lamp 
 }
 
 /// The middle of each part of a face.
-priv fn part_middles(l: bsp.Level, f: bsp.Face, offset: bsp.Vec3) -> Vec<bsp.Vec3> {
-    let whole = Vec.from_fn(f.edge_count.to_u64()) { i => face_corner(l, f, i.to_u32()) }
-    if !whole.all({ c => c.x.abs() < FURTHEST && c.y.abs() < FURTHEST && c.z.abs() < FURTHEST }) { return [] }
+priv fn part_middles(corners: [bsp.Vec3]) -> Vec<bsp.Vec3> {
     let middles: Vec<bsp.Vec3> = []
-    let waiting = [move whole].to_vec()
+    let waiting = [corners.to_vec()].to_vec()
     while waiting.try_pop() is .Some(part) {
         if find_cut(part) is .Some((axis, at)) {
             waiting.push(side_of(part, axis, at, 1.0))
             waiting.push(side_of(part, axis, at, -1.0))
-        } else if middle_of(part) is .Some(middle) {
-            middles.push(middle.add(offset))
+        } else if middle_of(part) is .Some((middle, _)) {
+            middles.push(middle)
         }
     }
     middles
 }
 
+/// A face has no more parts than this. A flat thing has only two axes, and those that make the most are enough.
+priv fn most_parts(corners: [bsp.Vec3]) -> f32 {
+    if corners.is_empty() { return 0.0 }
+    let counts = [parts_along(span(corners, axis)) for axis in 0u32..3]
+    counts[0] * counts[1] * counts[2] / counts[0].min(counts[1]).min(counts[2])
+}
+
+priv fn parts_along(ends: (f32, f32)) -> f32 { (ends.1 - ends.0) / PART + 2.0 }
+
 /// The first axis on which a part is too long, and where to cut it.
 priv fn find_cut(part: [bsp.Vec3]) -> Option<(u32, f32)> {
     for axis in 0u32..3 {
-        let (low, high) = (std.f32.INFINITY, -std.f32.INFINITY)
-        for c in part {
-            low = low.min(c.dot(axis_way(axis)))
-            high = high.max(c.dot(axis_way(axis)))
-        }
+        let (low, high) = span(part, axis)
         let at = PART * ((low + high) * 0.5 / PART + 0.5).floor()
         if high - at >= SMALLEST_PART && at - low >= SMALLEST_PART { return .Some((axis, at)) }
     }
     .None
-}
-
-/// What is above the cut, or below it with a `sign` of -1.
-priv fn side_of(part: [bsp.Vec3], axis: u32, at: f32, sign: f32) -> Vec<bsp.Vec3> {
-    let side: Vec<bsp.Vec3> = []
-    for i in 0..part.len() {
-        let (c, next) = (part[i], part[(i + 1) % part.len()])
-        let height = (c.dot(axis_way(axis)) - at) * sign
-        let then = (next.dot(axis_way(axis)) - at) * sign
-        if height >= 0.0 { side.push(c) }
-        if height > 0.0 && then < 0.0 || height < 0.0 && then > 0.0 { side.push(c.add(next.sub(c).scale(height / (height - then)))) }
-    }
-    side
-}
-
-/// The middle of its area, or `None` if it has none.
-priv fn middle_of(part: [bsp.Vec3]) -> Option<bsp.Vec3> {
-    let sum = bsp.vec3(0.0, 0.0, 0.0)
-    let area: f32 = 0.0
-    for i in 2..part.len() {
-        let across = part[i - 1].sub(part[0]).cross(part[i].sub(part[0]))
-        let size = across.dot(across).sqrt()
-        sum = sum.add(part[0].add(part[i - 1]).add(part[i]).scale(size / 3.0))
-        area += size
-    }
-    if area > 0.0 { .Some(sum.scale(1.0 / area)) } else { .None }
 }
 
 /// Says of each face whether a leaf with air has it. This goes for doors and other models too, which have leaves of their

@@ -37,6 +37,7 @@ A face's light depends on no other face, so it's the same whichever task lights 
 | [lamps.blood](lamps.blood) | The entities that give light, and how they fade with distance |
 | [suns.blood](suns.blood) | Suns and the glow of the sky, as the ways that their light comes from |
 | [panels.blood](panels.blood) | Faces that give light, such as lava |
+| [polygon.blood](polygon.blood) | Outlines of faces, and how to cut them into parts |
 | [models.blood](models.blood) | What the world, doors and other models ask for |
 | [casters.blood](casters.blood) | Models that throw shadows |
 | [values.blood](values.blood) | Numbers, colours and angles, as mappers write them |
@@ -128,7 +129,7 @@ In the world, `_dist` makes all lamps fade sooner. id's `light` knows `light`, `
 
 Lava, slime, a sky or a panel in the ceiling can give light. A lamp with a `_surface` says how: it gives no light where it is, but there's a copy of it over each face with that texture, or over each part of a large one. Faces are cut at every 128 units along the axes of the level, as ericw-tools and GLQuake cut them, and a copy is in the middle of each part. Its other keys count for all copies, such as `light`, `delay`, `_color` and `style`.
 
-Water, slime and lava only give light on the side of the air. If a door has the texture, the light comes from where the game puts the door. `NoSurface` says how many lamps name a texture that no face has.
+Water, slime and lava only give light on the side of the air. If a door has the texture, the light comes from where the game puts the door. `NoSurface` says how many lamps name a texture that no face has. A level gets no more than 65536 copies, since a damaged one could ask for millions, and `TooManyLamps` says how many faces are left without. The most that a real level was found to have is 3784 lamps of all kinds.
 
 ## Suns
 
@@ -216,6 +217,8 @@ Compared with ericw-tools 2.0.0-alpha11 and its `-extra`, 85 to 89% of the sampl
 | `_sunlight` | lqdm2 | 97.4% | 97.5% | 99.4% |
 | `_sunlight`, with a penumbra | lqdm9 | 85.9% | 93.7% | 98.6% |
 | `_sunlight2` | lqdm2 | 99.7% | 100.0% | 100.0% |
+| `_sunlight3` | lqdm13 | 47.2% | 48.9% | 64.0% |
+| The same, on the world alone | lqdm13 | 95.2% | 98.8% | 100.0% |
 | `_minlight` 60 | e1m1 | 88.1% | 94.9% | 98.3% |
 | `_shadow` on all 31 models, on the world | e1m1 | 85.1% | 93.4% | 97.7% |
 | The same, on the models | e1m1 | 73.9% | 86.3% | 91.5% |
@@ -227,7 +230,7 @@ Compared with ericw-tools 2.0.0-alpha11 and its `-extra`, 85 to 89% of the sampl
 | All | ad_necrokeep | 84.5% | 94.3% | 98.6% |
 | All | alk_undead | 83.8% | 92.7% | 97.9% |
 
-In the faces of alk_geo that were looked into, the gaps are in samples beyond the edges of slanted faces, which aren't seen. ericw-tools moves those to the face, and here they stay where they are. In lqdm2 the floor under some torches is darker in ericw-tools, because their holders throw a shadow. They are brushes that let everything through, and those only should if they ask for it. `qbsp` says which they are in a file of its own, and that wasn't there.
+In the faces of alk_geo that were looked into, the gaps are in samples beyond the edges of slanted faces, which aren't seen. ericw-tools moves those to the face, and here they stay where they are. What is so far off in lqdm13 is the outside of one large model, whose bottom and sides lie right on the sky around the level. Light is measured one unit in front of them, which is in the sky. Here such a place is lit from below like any other. In ericw-tools it counts as in a wall, and gets the light in the middle of the model instead: with `_autominlight` -1, those faces are black there. In lqdm2 the floor under some torches is darker in ericw-tools, because their holders throw a shadow. They are brushes that let everything through, and those only should if they ask for it. `qbsp` says which they are in a file of its own, and that wasn't there.
 
 ## Is it right?
 
