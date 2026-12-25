@@ -1,5 +1,5 @@
-/// A level made ready to draw. Whatever takes a look at the whole level is worked out here, once, and drawing only looks
-/// it up.
+/// A level made ready to draw, with the things that can be in it. Whatever takes a look at a whole level is worked out
+/// here, once, and drawing only looks it up.
 namespace render
 
 pub struct World {
@@ -7,14 +7,17 @@ pub struct World {
     /// The node above each node, and above each leaf. The first one has none.
     priv above_nodes: Vec<Option<u32>>
     priv above_leaves: Vec<Option<u32>>
+    /// The faces of the level, by the numbers that it has for them, and then those of the levels that were added.
     priv faces: Vec<Face>
-    /// The faces' corners, by the numbers of their vertices.
-    priv corners: Vec<u32>
+    priv corners: Vec<bsp.Vec3>
+    priv parts: Vec<Part>
     priv textures: Textures
     /// The palette's colours.
     priv colours: Vec<Colour>
-    /// Red, green and blue for each sample of the level's light, if it has colours.
+    /// Red, green and blue for each sample of the levels' light.
     priv light: Vec<u8>
+    /// How many samples all faces have together.
+    priv samples: u64 = FIRST_SAMPLE
 }
 
 /// What a texel gives back of the light on it, and what it adds by shining. Both have red, green and blue up to 255.
@@ -24,27 +27,13 @@ pub struct Colour {
     pub shine: simd<f32, 4>
 }
 
-/// A flat polygon that can be seen from one side.
-pub struct Face {
-    pub first_corner: u32
-    pub corner_count: u32
-    /// It can be seen from the places `p` with `p` along `normal` past `dist`.
-    pub normal: bsp.Point
-    pub dist: f64
-    pub texture: u32
-    pub s: Axis
-    pub t: Axis
-    /// How many texels there are to a square unit of the face.
-    pub density: f64
-    pub grid: Grid
-}
-
-/// One axis of a face's texture. A place `p` on the face has the texel `p` along `way` plus `offset`, which is never less
-/// than 0 but on a liquid.
+/// Some faces that stay together: a level, or a door or a lift in it. All of them are in a box from `low` to `high`.
 @derive(Copy)
-pub struct Axis {
-    pub way: bsp.Point
-    pub offset: f64
+pub struct Part {
+    pub first_face: u32 = 0
+    pub face_count: u32 = 0
+    pub low: bsp.Vec3
+    pub high: bsp.Vec3
 }
 
 /// Takes a level that was read, the colours of the game, and those of the level's light if it has a `.lit` file: see
@@ -63,14 +52,31 @@ pub fn World.new(move level: bsp.Level, palette: models.Palette, lit: Option<[u8
             }
         }
     }
-    let textures = Textures.from_level(level)
-    let corners: Vec<u32> = []
-    let samples = FIRST_SAMPLE
-    let faces = [ready_face(level, i, textures, mut corners, mut samples) for i in 0..level.faces.len()]
-    let colours = [Colour.from_palette(palette, i.to_u8()) for i in 0..models.COLOURS]
-    let measured = lit ?? level.block("RGBLIGHTING") ?? []
-    let light = if measured.len() == level.light.len() * 3 { measured.to_vec() } else { [] }
-    World { level, above_nodes, above_leaves, faces, corners, textures, colours, light }
+    let w = World {
+        level: bsp.Level {}, above_nodes, above_leaves, faces: [], corners: [], parts: [], textures: Textures.new(),
+        colours: [Colour.from_palette(palette, i.to_u8()) for i in 0..models.COLOURS], light: [],
+    }
+    w.add_parts(level, lit)
+    w.level = level
+    w
+}
+
+/// Adds something that has a level file of its own, such as a box of shells. Do that before `Renderer.new`.
+pub fn World.add_level(mut w: World, move level: bsp.Level, lit: Option<[u8]>) -> Shape {
+    tidy(mut level)
+    let shape = Shape.Brushes(w.parts.len().to_u32())
+    w.add_parts(level, lit)
+    shape
+}
+
+/// Adds the faces of a level, and its parts. There's always at least one.
+priv fn World.add_parts(mut w: World, level: bsp.Level, lit: Option<[u8]>) {
+    let first_face = w.faces.len().to_u32()
+    add_faces(mut w, level, lit)
+    for m in level.models {
+        w.parts.push(Part { first_face: first_face + m.first_face, face_count: m.face_count, low: m.low, high: m.high })
+    }
+    if level.models.is_empty() { w.parts.push(Part { low: bsp.vec3(0.0, 0.0, 0.0), high: bsp.vec3(0.0, 0.0, 0.0) }) }
 }
 
 priv fn Colour.from_palette(palette: models.Palette, i: u8) -> Colour {
@@ -85,8 +91,8 @@ pub fn World.level(w: World) -> view bsp.Level { w.level }
 /// Makes sure that nothing in the level is in two places. In real levels nothing is. In a damaged one a few nodes, faces
 /// or edges can stand for more of them than anybody has time or room for.
 ///
-/// Where a second node leads to the same node, it now leads to solid rock. Where a second node, leaf or face lists an
-/// entry again, its list ends before that.
+/// Where a second node leads to the same node, it now leads to solid rock. Where a second node, leaf, face or model lists
+/// an entry again, its list ends before that.
 priv fn tidy(mut level: bsp.Level) {
     let taken = Vec.filled(level.nodes.len(), false)
     for node in mut level.nodes {
@@ -99,6 +105,8 @@ priv fn tidy(mut level: bsp.Level) {
     for leaf in mut level.leaves { leaf.mark_count = take(mut taken, leaf.first_mark, leaf.mark_count) }
     taken = Vec.filled(level.surf_edges.len(), false)
     for face in mut level.faces { face.edge_count = take(mut taken, face.first_edge, face.edge_count) }
+    taken = Vec.filled(level.faces.len(), false)
+    for model in mut level.models { model.face_count = take(mut taken, model.first_face, model.face_count) }
 }
 
 priv fn take_child(child: bsp.Child, mut taken: [bool]) -> bsp.Child {
@@ -114,54 +122,4 @@ priv fn take(mut taken: [bool], first: u32, count: u32) -> u32 {
         taken[at] = true
     }
     count
-}
-
-/// The flag of a texture that compilers measure no light for.
-priv const NO_LIGHT: u32 = 1
-
-priv fn ready_face(level: bsp.Level, i: u64, textures: Textures, mut corners: Vec<u32>, mut samples: u64) -> Face {
-    let face = level.faces[i]
-    let first_corner = corners.len().to_u32()
-    for edge in 0..face.edge_count { corners.push(corner(level, level.surf_edges[(face.first_edge + edge).to_u64()])) }
-    let plane = level.planes[face.plane.to_u64()]
-    let side = if face.is_back { -1.0 } else { 1.0 }
-    let normal = bsp.Point.from_vec3(plane.normal).scale(side)
-    let info = level.tex_infos[face.tex_info.to_u64()]
-    // As in FTEQW, a number that is too high stands for another texture. The last texture isn't the level's.
-    let texture = info.texture % std.num.max(level.textures.len().to_u32(), 1)
-    let picture = textures.list[texture.to_u64()]
-    let own = corners.view_of()[first_corner.to_u64()..]
-    let s = Axis { way: bsp.Point.from_vec3(info.s), offset: info.s_offset.to_f64() }
-    let t = Axis { way: bsp.Point.from_vec3(info.t), offset: info.t_offset.to_f64() }
-    // Where a liquid swings to depends on the texel, so its texture has to stay in its place.
-    if picture.kind != .Liquid {
-        s = s.moved(level.vertices, own, picture.width)
-        t = t.moved(level.vertices, own, picture.height)
-    }
-    let grid = if picture.kind == .Liquid && info.flags & NO_LIGHT != 0 { PAINTED } else { Grid.from_face(level, i, s, t, samples) }
-    if grid.is_own() { samples += grid.count() }
-    Face {
-        first_corner,
-        corner_count: face.edge_count,
-        normal,
-        dist: plane.dist.to_f64() * side,
-        texture,
-        s,
-        t,
-        density: bsp.Point.from_vec3(info.s).cross(bsp.Point.from_vec3(info.t)).dot(normal).abs(),
-        grid,
-    }
-}
-
-/// Moves the texture by whole ones of that `size`, so that no corner has a texel below 0 and most have a low one.
-priv fn Axis.moved(a: Axis, vertices: [bsp.Vec3], corners: [u32], size: u32) -> Axis {
-    let lowest = std.f64.INFINITY
-    for corner in corners { lowest = std.f64.min(lowest, bsp.Point.from_vec3(vertices[corner.to_u64()]).dot(a.way) + a.offset) }
-    Axis { offset: a.offset - (lowest / size.to_f64()).floor() * size.to_f64(), ..a }
-}
-
-/// The vertex where a surface edge starts.
-priv fn corner(level: bsp.Level, surf_edge: i32) -> u32 {
-    let edge = level.edges[surf_edge.to_i64().abs().to_u64()]
-    if surf_edge < 0 { edge.to } else { edge.from }
 }

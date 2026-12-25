@@ -13,13 +13,14 @@ renderer.draw(world, render.Scene { camera, time, light_styles }, mut picture)
 picture.rgba()                                      // four bytes a pixel, as windows and PNG files take them
 ```
 
-So far it draws the level itself, with its textures, its light, its water and its sky. Doors, monsters and all else that can move come next.
+So far it draws the level itself, with its textures, its light, its water and its sky, and the doors, lifts and buttons in it. Monsters and items come next.
 
 | File | |
 |---|---|
-| [scene.blood](scene.blood) | What to draw in a frame: where the eye is, which way it looks, and how the lights flicker |
+| [scene.blood](scene.blood) | What to draw in a frame: where the eye is, which way it looks, how the lights flicker, and what is in the level |
 | [picture.blood](picture.blood) | The pixels, and how near each one is |
-| [world.blood](world.blood) | A level made ready to draw |
+| [world.blood](world.blood) | A level made ready to draw, with the things that can be in it |
+| [faces.blood](faces.blood) | Its faces, and how their textures and their light lie on them |
 | [textures.blood](textures.blood) | The pictures on its walls, and what each is for |
 | [frames.blood](frames.blood) | Pictures that take turns, for lamps that blink and screens that run |
 | [light.blood](light.blood) | The light on those walls |
@@ -60,7 +61,22 @@ The start of a texture's name can make it more than a picture. All of these are 
 | `{fence` | A wall with holes where it has colour 255. You see what's behind them. |
 | `+0lamp`, `+1lamp` … `+9lamp` | They take turns, five a second. If a number is missing they stand still. `+alamp` to `+jlamp` are a second set. |
 
-It has no fog, no pictures of a sky in files of their own, and no water that you can look through.
+Doors, lifts and buttons have the first set while their `frame` is 0, and the second set otherwise. So a button changes when it's pressed.
+
+There's no fog, no pictures of a sky in files of their own, and no water that you can look through.
+
+## Things
+
+A door, a lift or a button is a part of the level that can move. The level has a number for it, and the scene says where it is by now, how it's turned, and its `frame`:
+
+```text
+let door = render.Thing { shape: .Brushes(3), place, angles, frame }
+renderer.draw(world, render.Scene { camera, time, things: [door] }, mut picture)
+```
+
+A few things have a level file of their own, such as a box of shells. `World.add_level` takes that and gives you its shape. Add all of them before you make the renderer.
+
+The light on a door stays as it was measured where the door was made, wherever it goes. It lies a tiny bit further away than it is, so that it doesn't flicker where it's flush with a wall. FTEQW does so in Quake's own levels, and here all levels get it.
 
 ## Light
 
@@ -68,10 +84,12 @@ A level comes with samples of its light, one every 16 texels or so. A pixel gets
 
 Light makes a texture up to twice as bright as it was painted. If it would be more, all of it is turned down, so that it keeps its hue. The last 32 colours of the palette but one shine by themselves, on top of the light on them. All of that is as in FTEQW, and a level without light looks as it was painted.
 
-Quake's own renderer had only white light, in 64 steps of brightness, and every step took its colours from the palette. This one has all colours of light and no steps, so a dark corner has no bands in it. Coloured light comes from a `.lit` file, or from the block `RGBLIGHTING` in the level.
+Quake's own renderer had only white light, in 64 steps of brightness, and every step took its colours from the palette. This one has all colours of light and no steps, so a dark corner has no bands in it. FTEQW also puts a faint shine on walls, around the middle of what you look at. Up to 2 of 255 is all that it adds (`gl_specular`), and it's left out here. Coloured light comes from a `.lit` file, or from the block `RGBLIGHTING` in the level.
 
 ## What it can take
 
 A frame allocates nothing, unless the picture is higher than any before. A test sees to that.
+
+The room that a renderer needs grows with the level's light: 16 bytes for each sample. That makes 100 MB for the largest level at hand, `shib3`, and a few for one of Quake's own.
 
 Any level that `bsp` reads can be drawn, whatever is damaged in it, and so can any camera. `World.new` takes out what would make a damaged level take for ever: a node, a face or an edge that is in two places at once. None of 56 real levels had one. `World.level` gives you the level back to look at.

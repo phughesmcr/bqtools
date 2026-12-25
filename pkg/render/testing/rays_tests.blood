@@ -11,12 +11,43 @@ pub struct Hit {
     /// Where on the face's texture it is, in texels.
     pub s: f64
     pub t: f64
+    /// Whether the face is on a thing that is pressed.
+    pub is_pressed: bool = false
+    /// The way that the ray goes, for somebody who has moved and turned with the thing.
+    pub way: bsp.Point
 }
 
 /// All that a ray from the eye goes through, the nearest first. The ray is as long as it takes to get 1 ahead.
-priv fn hits(level: bsp.Level, eye: bsp.Point, way: bsp.Point) -> Vec<Hit> {
+priv fn hits(level: bsp.Level, scene: Scene, way: bsp.Point) -> Vec<Hit> {
+    let eye = bsp.Point.from_vec3(scene.camera.eye)
+    let hits = hits_on(level, 0, eye, way)
+    for thing in scene.things {
+        let .Brushes(model) = thing.shape
+        // The thing stays where it was made, and the ray moves instead.
+        let moved = turned_back(eye.sub(bsp.Point.from_vec3(thing.place)), thing.angles)
+        for hit in hits_on(level, model, moved, turned_back(way, thing.angles)) {
+            hits.push(Hit { is_pressed: thing.frame != 0, ..hit })
+        }
+    }
+    hits.sort_by_key { hit => hit.ahead }
+    hits
+}
+
+/// Undoes three turns, one after another: to the left, then the nose down, then the left side up.
+priv fn turned_back(way: bsp.Point, angles: bsp.Vec3) -> bsp.Point {
+    let (sin_yaw, cos_yaw) = sin_cos(angles.y.to_f64())
+    let a = bsp.point(way.x * cos_yaw + way.y * sin_yaw, way.y * cos_yaw - way.x * sin_yaw, way.z)
+    let (sin_pitch, cos_pitch) = sin_cos(angles.x.to_f64())
+    let b = bsp.point(a.x * cos_pitch - a.z * sin_pitch, a.y, a.z * cos_pitch + a.x * sin_pitch)
+    let (sin_roll, cos_roll) = sin_cos(angles.z.to_f64())
+    bsp.point(b.x, b.y * cos_roll + b.z * sin_roll, b.z * cos_roll - b.y * sin_roll)
+}
+
+/// Where a ray goes through the faces of one model.
+priv fn hits_on(level: bsp.Level, model: u32, eye: bsp.Point, way: bsp.Point) -> Vec<Hit> {
     let hits: Vec<Hit> = []
-    for i in 0..level.models[0].face_count.to_u64() {
+    let m = level.models[model.to_u64()]
+    for i in m.first_face.to_u64()..(m.first_face + m.face_count).to_u64() {
         let face = level.faces[i]
         let plane = level.planes[face.plane.to_u64()]
         let normal = bsp.Point.from_vec3(plane.normal)
@@ -31,9 +62,8 @@ priv fn hits(level: bsp.Level, eye: bsp.Point, way: bsp.Point) -> Vec<Hit> {
         let info = level.tex_infos[face.tex_info.to_u64()]
         let s = bsp.Point.from_vec3(info.s).dot(place) + info.s_offset.to_f64()
         let t = bsp.Point.from_vec3(info.t).dot(place) + info.t_offset.to_f64()
-        hits.push(Hit { face: i, ahead, s, t })
+        hits.push(Hit { face: i, ahead, s, t, way })
     }
-    hits.sort_by_key { hit => hit.ahead }
     hits
 }
 
@@ -71,29 +101,27 @@ priv fn edge_ends(level: bsp.Level, surf_edge: i32) -> (bsp.Point, bsp.Point) {
 priv const HAIR: f64 = 0.002
 
 /// What a pixel shows.
-@derive(Copy)
 pub struct Shown {
     pub hit: Hit
     /// The number of its colour in the palette.
     pub colour: u8
 }
 
-/// What a pixel shows, or `None` if the edge of a face or of a texel is within a hair of its middle. There, rounding
-/// decides, and both ways to draw are right.
+/// What a pixel shows, or `None` if the edge of a face or of a texel is within a hair of its middle, or if two things are
+/// as far away. There, rounding decides, and both ways to draw are right.
 pub fn sure_hit(level: bsp.Level, scene: Scene, width: u64, height: u64, x: u64, y: u64) -> Option<Option<Shown>> {
-    let ways: Vec<bsp.Point> = []
     let rays: Vec<Vec<Hit>> = []
     for (dx, dy) in [(0.0f64, 0.0f64), (-HAIR, -HAIR), (HAIR, -HAIR), (-HAIR, HAIR), (HAIR, HAIR)] {
-        ways.push(way_through(scene.camera, width, height, x.to_f64() + 0.5 + dx, y.to_f64() + 0.5 + dy))
-        rays.push(hits(level, bsp.Point.from_vec3(scene.camera.eye), ways[ways.len() - 1]))
+        rays.push(hits(level, scene, way_through(scene.camera, width, height, x.to_f64() + 0.5 + dx, y.to_f64() + 0.5 + dy)))
     }
     for ray in rays { if ray.len() != rays[0].len() { return .None } }
     for i in 0..rays[0].len() {
         let around = [ray[i] for ray in rays]
         for hit in around { if hit.face != around[0].face { return .None } }
+        if i + 1 < rays[0].len() && rays[0][i + 1].ahead < around[0].ahead * 1.0001 { return .None }
         let info = level.tex_infos[level.faces[around[0].face].tex_info.to_u64()]
-        let .Some(texture) = level.textures.get(shown_at(level, info.texture.to_u64(), scene.time)) else { return .None }
-        let .Some(colour) = sure_colour(texture, around, ways, scene.time) else { return .None }
+        let .Some(texture) = level.textures.get(shown_at(level, info.texture.to_u64(), scene.time, around[0].is_pressed)) else { return .None }
+        let .Some(colour) = sure_colour(texture, around, scene.time) else { return .None }
         // The ray goes on through a hole.
         if texture.name.starts_with("{") && colour == 255 { continue }
         return .Some(.Some(Shown { hit: around[0], colour }))
@@ -102,11 +130,11 @@ pub fn sure_hit(level: bsp.Level, scene: Scene, width: u64, height: u64, x: u64,
 }
 
 /// The colour that rays a hair apart find on a texture, if it's the same texel for all of them.
-priv fn sure_colour(texture: bsp.Texture, around: [Hit], ways: [bsp.Point], time: f64) -> Option<u8> {
+priv fn sure_colour(texture: bsp.Texture, around: [Hit], time: f64) -> Option<u8> {
     let .Some(mips) = texture.mips else { return .None }
     if texture.name.starts_with("sky") {
-        let texel = sky_texel(texture, mips[0], ways[0], time)
-        for way in ways { if sky_texel(texture, mips[0], way, time) != texel { return .None } }
+        let texel = sky_texel(texture, mips[0], around[0].way, time)
+        for hit in around { if sky_texel(texture, mips[0], hit.way, time) != texel { return .None } }
         return .Some(mips[0][texel])
     }
     // The rays tell how many texels are in a whole pixel.
@@ -153,11 +181,13 @@ priv fn sky_texel(texture: bsp.Texture, texels: [u8], way: bsp.Point, time: f64)
     wrapped(t + time / 32.0, texture.height) * wide + half.to_u64() + wrapped(s + time / 32.0, half)
 }
 
-/// The texture to show for that one: the next of `+0lamp`, `+1lamp` and so on for every fifth of a second.
-priv fn shown_at(level: bsp.Level, texture: u64, time: f64) -> u64 {
+/// The texture to show for that one: the next of `+0lamp`, `+1lamp` and so on for every fifth of a second. On something
+/// that's pressed it's one of `+alamp`, `+blamp` and so on, and the other way round.
+priv fn shown_at(level: bsp.Level, texture: u64, time: f64, is_pressed: bool) -> u64 {
     let .Some(own) = level.textures.get(texture) else { return texture }
     if !own.name.starts_with("+") { return texture }
-    let first = if own.name[1] >= 'a' { 'a' } else { '0' }
+    let (first, other): (u8, u8) = if own.name[1] >= 'a' { ('a', '0') } else { ('0', 'a') }
+    if is_pressed && numbered_as(level, own.name, other) is .Some(_) { first = other }
     let count: u8 = 0
     while numbered_as(level, own.name, first + count) is .Some(_) { count += 1 }
     numbered_as(level, own.name, first + ((time * 5.0).to_u64() % count.to_u64()).to_u8()) ?? texture
