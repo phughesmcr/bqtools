@@ -4,7 +4,10 @@ The format of Quake's levels. The server, the client and tools that make levels 
 
 ```text
 let level = bsp.Level.from_bytes(bytes)?    // every table, as lists to read or change
-level.set_entity_text(text)
+for entity in bsp.read_entities(level.entity_text()).list {
+    entity.get("_color")                    // the value of a key, or `None`
+}
+level.set_entity_text(bsp.entities_text(list))
 level.textures.get(3)                       // a texture's name, size and pictures, or `None`
 let map = level.light_map(i)                // where a face's light samples lie: once per face, then keep it
 level.samples(level.faces[i], map, 0)       // the samples for its first light style, or `None`
@@ -29,6 +32,7 @@ file.block("RGBLIGHTING")                   // what a later tool added, if it's 
 | [light.blood](light.blood) | Where a face's light samples lie, and `.lit` files |
 | [visibility.blood](visibility.blood) | Unpacks and packs the rows that say which leaves can be seen from a leaf |
 | [level.blood](level.blood) | A whole level: every table, to draw, to change or to build from nothing |
+| [entities.blood](entities.blood) | Reads and writes the entities' text: the things in the level, with their keys and values |
 | [write.blood](write.blood) | Writes a level in any of the formats |
 | [testing/](testing/sample_tests.blood) | A small level for the tests |
 
@@ -37,6 +41,12 @@ It reads and writes version 29, which is what Quake's own tools write, and both 
 A damaged file is refused, whatever is in it. FTEQW is less strict in one way: here a node's children have to come after it, and there nobody checks. That rules out trees that go round in circles, so nobody has to look out for them later. Compilers number the parents first, so real levels pass.
 
 Two parents can still share a child, as they can in FTEQW. In a damaged file, 60 nodes are enough for more ways down than anybody has time for. Going down to one point is always quick, but count your steps if you go down both sides of every node in a level that you don't trust.
+
+## Entities
+
+`read_entities` reads as FTEQW does, and passes over the blocks that later editors put inside of entities. A text that breaks off isn't an error, since engines play on: `problem` says what was wrong where the reading stopped, and the entities before it are there. None of 737 level files had one.
+
+What `entities_text` writes reads back the same, but not always as the same bytes, since spaces and comments aren't kept. No engine can read a value that begins with `}`, so don't set one.
 
 ## Textures
 
