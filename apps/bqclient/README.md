@@ -1,6 +1,8 @@
 # bqclient
 
-Plays Quake's levels in the terminal, as a map from above. The game itself is a library, [qcserver](../../pkg/qcserver/README.md), and [engine](../../pkg/engine/README.md) finds the files. This is the screen and the keyboard.
+Plays Quake's levels in the terminal, seen from the inside or as a map from above. The game itself is a library, [qcserver](../../pkg/qcserver/README.md), and [engine](../../pkg/engine/README.md) finds the files. [render](../../pkg/render/README.md) draws the view. This is the screen and the keyboard.
+
+A terminal with 256 colours or more starts with the view, and `M` changes to the map and back. This is the map:
 
 ```text
 
@@ -45,13 +47,16 @@ The exit status is 0 after quitting or when the game ends itself, 1 if the game 
 |---|---|
 | `W` `S` `A` `D`, Up and Down | Walk, whichever way the map lies: `W` goes where the arrow points |
 | Left and Right | Turn |
+| Page Up and Page Down | Look up and down. Walking a few steps levels your head again |
+| End | Look straight ahead |
 | Space | Jump, or swim up |
 | `Z` | Swim down |
 | `F` or Ctrl | Fire |
 | `1` to `8` | Choose a weapon |
 | `R` | Switch between running, which the player does at first, and walking |
 | Shift | The other of the two while it is down |
-| `+` and `-` | Zoom |
+| `M` | Change between the view and the map |
+| `+` and `-` | Zoom the map |
 | F6 and F9 | Save the game, and go back to that |
 | Tab or `?` | Show the keys, and what the letters on the map stand for |
 | `` ` `` or Shift+Escape | Open the console |
@@ -60,13 +65,13 @@ The exit status is 0 after quitting or when the game ends itself, 1 if the game 
 
 Letters and digits count by their place on the keyboard where the terminal tells it. The game waits while a question, the list of keys or the console is open.
 
-Each key runs a console command, and `bind g "impulse 9"` in the console gives it another. The names of commands and keys are the engines', so a line for one of them works here too, if the client has the command: `+forward`, `+back`, `+moveleft`, `+moveright`, `+left`, `+right`, `+moveup`, `+movedown`, `+jump`, `+attack` and `+speed` go on for as long as the key is down, and `sizeup` and `sizedown` zoom. [defaults.blood](keys/defaults.blood) has what the keys do at first.
+Each key runs a console command, and `bind g "impulse 9"` in the console gives it another. The names of commands and keys are the engines', so a line for one of them works here too, if the client has the command: `+forward`, `+back`, `+moveleft`, `+moveright`, `+left`, `+right`, `+moveup`, `+movedown`, `+lookup`, `+lookdown`, `+jump`, `+attack` and `+speed` go on for as long as the key is down. `centerview` looks ahead, `togglemap` changes between the view and the map, and `sizeup` and `sizedown` zoom. [defaults.blood](keys/defaults.blood) has what the keys do at first.
 
 Games want to know when a key is let go. Terminals with the [Kitty keyboard protocol](https://sw.kovidgoyal.net/kitty/keyboard-protocol/), such as Ghostty, kitty and WezTerm, say so. In others a tap is a short step, and a key that stays down takes one step, waits until the terminal repeats the key, and goes on. Ctrl and Shift alone only work with the protocol, so `F` and `R` do the same.
 
 ## The console
 
-It opens over the top half of the map, whatever the map shows. It has all that the game has said, and runs the lines that you type: commands, settings with a new value or none, and aliases. `cmdlist` and `cvarlist` list what there is, all of it or what starts with a word.
+It opens over the top half of the screen, whatever that shows. It has all that the game has said, and runs the lines that you type: commands, settings with a new value or none, and aliases. `cmdlist` and `cvarlist` list what there is, all of it or what starts with a word.
 
 | Key | What it does |
 |---|---|
@@ -91,6 +96,46 @@ All that is written goes to one folder: `~/.local/share/bqtools/GAME`, where `GA
 
 A game has commands of its own, and some mods save by themselves. They can use `save`, `load`, `bind` and `exec`, but no name leads out of the folder, `exec` only gives them the game's files, and `saveconfig` is yours alone. What they bind goes into no config.
 
+## The view
+
+A cell of the terminal shows two pixels, one above the other: the character `▀` in one colour on a ground of another. Each pixel is the average of 4 x 4 samples, added up as light and not as numbers in a file, so edges and far walls stay calm as you move. Where the terminal has 256 colours, each pixel gets the closest of those.
+
+The game runs in 20 frames a second. The view goes on between them: whatever moves gets from where it was in the last frame but one to where it was in the last, and you turn at once. So all but your own turning shows a twentieth of a second late, as in Quake.
+
+| Setting | At first | |
+|---|---|---|
+| `view_cols`, `view_rows` | 120, 38 | How large the view is at most, in cells. 0 is as large as the terminal |
+| `cl_maxfps` | 60 | How many pictures a second at most |
+| `fov` | 90 | How many degrees a picture of 4 by 3 shows from left to right |
+| `cl_yawspeed`, `cl_pitchspeed` | 140, 150 | How fast you turn, and look up and down, in degrees per second |
+
+`view_cols 0` in the console changes one, and `seta view_cols 0` with `saveconfig` keeps it.
+
+If a level can't be drawn, because the game has no palette for example, you get the map and a message. The same goes for a damaged model, and `M` then shows the view without it. The game itself goes on either way.
+
+### Terminals that are slower than the game
+
+Each time that you turn, nearly every cell changes. This is what that comes to on an M4 Pro, turning all the time in `e1m1`, with a small program in place of the terminal that only reads and counts. The rate is the best of three with `cl_maxfps` out of the way, while the machine was busy with other work too:
+
+| Terminal | View | Bytes a picture | Most pictures a second |
+|---|---|---|---|
+| 80 x 24, all colours | 80 x 22 | 56 kB | 900 |
+| 80 x 24, 256 colours | 80 x 22 | 40 kB | 770 |
+| 120 x 40, all colours | 120 x 38 | 144 kB | 450 |
+| 120 x 40, 256 colours | 120 x 38 | 102 kB | 240 |
+| 200 x 60, all colours, `view_cols 0` and `view_rows 0` | 200 x 58 | 353 kB | 170 |
+| 120 x 40, all colours, a terminal that takes 1 MB a second | 120 x 38 | 144 kB | 7 |
+| 120 x 40, all colours, answers after 50 ms | 120 x 38 | 144 kB | 32 |
+
+So the client has all that it needs for 60 pictures a second, and a real terminal, which has to draw all this, is what sets the pace. When you stand still, only what flickers is sent, some 4 kB at a time.
+
+Pictures never pile up on that way, because then you'd see the game as it was a while ago. [flow.blood](play/flow.blood) sees to that:
+
+- The next picture is only drawn once all of the last one is written, from how things are by then. The game first runs the frames that came due meanwhile. If those are more than four, it goes on from here instead.
+- After each picture goes a question that every terminal answers, `ESC [ c`. While two pictures have no answer yet, nothing is drawn. So this also works through `ssh`, where writing is done long before the terminal has it all. An answer that takes more than a second doesn't count any more, and a terminal that has never answered isn't asked.
+
+If it's slow for you, a smaller `view_cols` and `view_rows` help most.
+
 ## The map
 
 North is up, and the view follows the player. The map is a slice through the level at the height of the player's middle: walls are bright, a darker floor lies lower, and water, slime and lava have their colours. Doors and lifts lie on top. What stands on another floor is grey.
@@ -101,7 +146,11 @@ The size of the terminal and what it can draw decide how fine the map is. 80 x 2
 
 ## Differences
 
-FTEQW's console is the model, but for these:
+The game and the drawing take turns, though a level could be drawn on some cores while the game works on another. There's nothing to gain: on an M4 Pro a frame of the game takes 0.06 ms on average in `e1m1` and 1.4 ms at worst, and drawing takes 2 ms on all cores, for 120 x 38 cells. Like this no picture ever shows half a frame. All cores work on the picture itself, and it's the same on any number of them.
+
+A keyboard turns the player and nothing else does, so `+lookup` and `+lookdown` are on Page Up and Page Down, and on the map you always look straight ahead, because you couldn't tell.
+
+The console follows FTEQW's, but for these:
 
 - Enter runs what is typed. FTEQW may finish the name first, and run something else.
 - `` ` `` closes the console also when a line has begun, instead of typing itself. To type one, paste it.
@@ -112,6 +161,7 @@ FTEQW's console is the model, but for these:
 ## What it doesn't do
 
 - There is no sound.
-- The player always looks straight ahead. Id's game aims up and down by itself, but a mod may not.
+- The view doesn't show the weapon in your hand yet, nor the light of explosions and rockets, nor the tints for damage and water. The status line has the first, and the map the second.
+- There's no mouse.
 - It plays alone.
-- It doesn't know what a mod's own models are, unless their names have a word like `ogre` in them. The rest are plain marks.
+- The map doesn't know what a mod's own models are, unless their names have a word like `ogre` in them. The rest are plain marks.

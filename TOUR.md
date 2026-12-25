@@ -33,6 +33,7 @@ The stops below go from the outside in. Each names the files, what they do, and 
 | `keys/` | The keyboard, and what its keys are called |
 | `commands/` | What the console runs, saves and configs |
 | `client/` | What the player sees and does |
+| `view/` | The level from the inside, and how it moves between two frames |
 | `map/` | The floor plan |
 | `paint/` | Drawing all of it on a grid of characters |
 | `text/` | The game's text, made fit for a terminal |
@@ -130,9 +131,10 @@ Together they make engine code read like the game: `vm.set_vector(e, .Velocity, 
 
 ## 9. A client
 
-[bqclient/play/screen.blood](apps/bqclient/play/screen.blood), [bqclient/client/client.blood](apps/bqclient/client/client.blood), [bqclient/map/plan.blood](apps/bqclient/map/plan.blood), [bqclient/paint/paint.blood](apps/bqclient/paint/paint.blood)
+[bqclient/play/screen.blood](apps/bqclient/play/screen.blood), [bqclient/client/client.blood](apps/bqclient/client/client.blood), [bqclient/view/stage.blood](apps/bqclient/view/stage.blood), [bqclient/map/plan.blood](apps/bqclient/map/plan.blood), [bqclient/paint/paint.blood](apps/bqclient/paint/paint.blood)
 
 - **One file touches the terminal.** `screen.blood` reads keys and shows the grid. The rest takes a key and a time and returns values, so its tests press keys and read the screen without a terminal.
+- **Time is a value too.** The game has 20 frames a second and the screen more. [bqclient/view/motion.blood](apps/bqclient/view/motion.blood) is a move from one pose to another, and any time in it can be asked for, so nothing has to count pictures.
 - **Ask for a function, not a server.** The floor plan takes `contents: qcvm.Vec3 -> i32 fails E`. The game passes the level, and the tests a drawing made of text. `E` lets either fail in its own way, or not at all.
 - **A layer can offer two services.** `Printed.Console` in [bqclient/text/console.blood](apps/bqclient/text/console.blood) is the `qcvm.Console` that programs print to, and also the `Printed` that the client takes the text from.
 

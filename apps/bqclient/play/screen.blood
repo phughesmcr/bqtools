@@ -7,46 +7,86 @@ pub struct NoTerminal {}
 
 /// Plays a game in the terminal until the player quits or the terminal goes away. The terminal is as it was
 /// before, whichever way this ends.
-pub fn play(mut s: Session) needs { std.sys.Env, std.sys.Fs, qcvm.Console, Printed, terminal.HostSys, std.os.Libc, std.os.ExitCleanup } fails { engine.Error, NoTerminal } {
+pub fn play(mut s: Session) needs { std.sys.Env, std.sys.Fs, std.tasks.Tasks, qcvm.Console, Printed, terminal.HostSys, std.os.Libc, std.os.ExitCleanup } fails { engine.Error, NoTerminal } {
     let host = terminal.Host.open_options(terminal.HostOptions { mouse: false, ..terminal.HostOptions {} })
     let is_tty = host.is_tty()
-    let played = try run(mut host, mut s)
+    let size = host.size()
+    let screen = terminal.Screen.from_caps(terminal.caps_from_env(), .Dark, size.ws_col, size.ws_row)
+    let flow = Flow {}
+    let played = try run(mut host, mut screen, mut flow, mut s)
+    take_answers(mut host, mut screen, mut flow)
     let _ = terminal.Host.close(move host)
     if !is_tty { fail NoTerminal {} }
     if played is .Err(error) { fail error }
 }
 
 /// Runs frames, draws, and waits for keys until the next frame, over and over.
-priv fn run(mut host: terminal.Host, mut s: Session) needs { std.sys.Env, std.sys.Fs, qcvm.Console, Printed, terminal.HostSys, std.os.Libc, std.os.ExitCleanup } fails { engine.Error } {
-    let size = host.size()
-    let screen = terminal.Screen.from_caps(terminal.caps_from_env(), .Dark, size.ws_col, size.ws_row)
+///
+/// The game and the drawing take turns here, though a level could be drawn while the game works on its next frame. On an
+/// M4 Pro a frame of the game takes 0.06 ms on average in `e1m1`, where drawing takes 2 ms on all cores. So there's nothing
+/// to gain, and like this no picture shows half a frame.
+priv fn run(mut host: terminal.Host, mut screen: terminal.Screen, mut flow: Flow, mut s: Session) needs { std.sys.Fs, std.tasks.Tasks, qcvm.Console, Printed, terminal.HostSys, std.os.Libc, std.os.ExitCleanup } fails { engine.Error } {
     let bytes = [0u8; 256]
+    let is_stale = true
     let drawn: u64 = 0
     while host.is_tty() {
         let now = seconds(host.now())
+        s.palette = Palette.of(screen.look.depth)
         // While the game waits, a key or a new size brings the loop here.
-        if s.advance(now)? || s.client.is_paused() {
-            s.survey(screen.grid.cols, map_rows(screen.grid.cols, screen.grid.rows), now)
-            paint(s.client, mut screen.grid, Palette.of(screen.look.depth), now)
-            if s.client.cover == .Console { paint_console(s.client.messages.log, s.prompt, mut screen.grid, Palette.of(screen.look.depth)) }
+        if s.advance(now)? || s.client.is_paused() { is_stale = true }
+        if (is_stale || s.is_moving(now)) && now >= flow.opens() {
+            flow.begin(s.picture_rate(), now)
+            s.show(room_on(screen, host.size()), now)
+            paint(s.client, mut screen.grid, s.palette, now)
+            if s.client.cover == .Console { paint_console(s.client.messages.log, s.prompt, mut screen.grid, s.palette) }
+            is_stale = false
             drawn += 1
         }
         let count = screen.present(drawn)
         if !host.show(mut screen, count) || s.client.is_over { return }
+        if count > 0 && flow.ask(now) && !host.write(std.bytes.of_str(QUESTION)) { return }
 
-        let next = if s.is_running() { nanoseconds(s.pace.next) } else { 0 }
+        let next = s.next_change()
+        if is_stale || s.is_moving(now) { next = std.f64.min(next, flow.opens()) }
         host.sync_input_deadline(screen.esc_due)
-        let got = host.read(screen.wait_deadline(next), mut bytes)
+        let got = host.read(screen.wait_deadline(if next < std.f64.INFINITY { nanoseconds(next) } else { 0 }), mut bytes)
         if got < 0 { return }
         screen.keys_from_host(host)
         loop {
             let event = screen.read_event(bytes[..got.to_u64()])
             if event is .None { break }
+            if event is .DeviceAttrs { flow.hear() }
             if event is .Paste { span } { s.type_text(std.text.from_utf8_lossy(screen.rx.view_of()[span.off..span.off + span.len])) }
             s.key(event, seconds(host.now()))
             if s.client.is_over { return }
         }
     }
+}
+
+/// Waits for the answers that are still to come. After the game they would turn up on the shell's line.
+priv fn take_answers(mut host: terminal.Host, mut screen: terminal.Screen, mut flow: Flow) needs { terminal.HostSys, std.os.Libc, std.os.ExitCleanup } {
+    let bytes = [0u8; 256]
+    while host.is_tty() && flow.is_waiting(seconds(host.now())) {
+        let got = host.read(nanoseconds(flow.gives_up()), mut bytes)
+        if got < 0 { return }
+        screen.keys_from_host(host)
+        loop {
+            let event = screen.read_event(bytes[..got.to_u64()])
+            if event is .None { break }
+            if event is .DeviceAttrs { flow.hear() }
+        }
+    }
+}
+
+/// When something happens next that no key brings about, if ever: a frame of the game, or a key that counts as let go.
+priv fn Session.next_change(s: Session) -> f64 { if s.is_running() { std.f64.min(s.pace.next, s.keyboard.next_release()) } else { std.f64.INFINITY } }
+
+/// How much room there is above the lines at the bottom. Not every terminal tells how large its cells are, and most are
+/// about twice as high as wide.
+priv fn room_on(screen: terminal.Screen, size: terminal.Winsize) -> Room {
+    let (cols, rows) = (screen.grid.cols, screen.grid.rows)
+    let (width, height) = (size.ws_xpixel.to_f32() / size.ws_col.to_f32(), size.ws_ypixel.to_f32() / size.ws_row.to_f32())
+    Room { cols, rows: map_rows(cols, rows), pixel_aspect: if width > 0.0 && height > 0.0 { width * 2.0 / height } else { 1.0 } }
 }
 
 priv fn seconds(nanoseconds: u64) -> f64 { nanoseconds.to_f64() / 1_000_000_000.0 }
