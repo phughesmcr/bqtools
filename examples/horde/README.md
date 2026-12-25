@@ -64,4 +64,4 @@ blood build bqserver.main
 ./bqserver play progs.dat arena.bsp examples/horde/arena.txt
 ```
 
-The player gets a few of the rottweilers before they get the player. The level's walls are plain unless its `wad` names a WAD with Quake's textures.
+The player gets a few of the rottweilers before they get the player. The level's walls are chequered unless its `wad` names a WAD with Quake's textures.
