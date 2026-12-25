@@ -18,7 +18,7 @@ let face = scene.light_face(level, i)                     // red, green and blue
 let colours = light.put_light(mut level, faces)?
 ```
 
-A face's light depends on no other face, so it's the same whichever task lights it, and the level is the same however many cores made it. The arithmetic is plain 32-bit floats without a maths library, so it should be the same on every computer too. A test holds the checksum of a small level against that, on macOS and on Linux.
+A face's light depends on no other face, so it's the same whichever task lights it, and the level is the same however many cores made it. The arithmetic is plain floats without a maths library, so it should be the same on every computer too. A test holds the checksum of a small level against that, on macOS and on Linux.
 
 | File | |
 |---|---|
@@ -50,7 +50,7 @@ The way to look is down the level's own tree. All ways to a face start at the sa
 
 ## Lamps
 
-Every entity whose class starts with `light` is a lamp. These keys count:
+Every entity whose class starts with `light` is a lamp. As in id's `light`, so is any other that has a `light` of its own, such as the teleporter's destination in dm1. The world and models aren't: `light` there asks for a least light, which isn't there yet. These keys count:
 
 | Key | |
 |---|---|
