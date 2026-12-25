@@ -1,0 +1,162 @@
+# How the light compares
+
+These are the measurements behind [light](README.md): with id's own levels, with ericw-tools, and with slower ways that are nearly exact. "Apart" is always in steps of a sample's byte, from 0 to 255. The levels aren't in this repository, so to measure again you need your own copies.
+
+## With id's levels
+
+Quake's levels were lit in 1996 with id's `light -extra`. All 38 of them, lit again here with `.Light` and `.Four`, come out nearly as they were:
+
+| Level | Samples | Equal | Faces with the same styles |
+|---|---|---|---|
+| start | 179946 | 99.9% | 100.0% |
+| e1m1 | 163096 | 99.9% | 100.0% |
+| e1m3 | 166428 | 99.9% | 100.0% |
+| e2m2 | 187080 | 99.9% | 100.0% |
+| e4m7 | 238231 | 99.8% | 100.0% |
+| dm4 | 41754 | 99.8% | 100.0% |
+
+The furthest off is dm2, with 98.9%. [bqlight](../../apps/bqlight/README.md) compares, as [the README](README.md#is-it-right) shows.
+
+## With ericw-tools
+
+This is compared with ericw-tools 2.0.0-alpha11 and its `-extra`. Of start, e1m1, e4m7, dm4 and dm2, 85 to 89% of the samples are at most 1 of 255 apart, and 92 to 95% at most 4. For what id's `light` doesn't have, each kind of light was compared by itself, with the others taken out of the level, and then all of a level's lamps, suns and least light together. Bounced light and dirt were taken out of those too:
+
+| Light | Level | At most 1 apart | At most 4 | At most 16 |
+|---|---|---|---|---|
+| `_sunlight` | lqdm2 | 97.4% | 97.5% | 99.4% |
+| `_sunlight`, with a penumbra | lqdm9 | 85.9% | 93.7% | 98.6% |
+| `_sunlight2` | lqdm2 | 99.7% | 100.0% | 100.0% |
+| `_sunlight3` | lqdm13 | 47.2% | 48.9% | 64.0% |
+| The same, on the world alone | lqdm13 | 95.2% | 98.8% | 100.0% |
+| `_minlight` 60 | e1m1 | 88.1% | 94.9% | 98.3% |
+| `_shadow` on all 31 models, on the world | e1m1 | 85.1% | 93.4% | 97.7% |
+| The same, on the models | e1m1 | 73.9% | 86.3% | 91.5% |
+| `_surface` | lqdm4 | 91.0% | 96.1% | 98.7% |
+| `_surface` | ad_e1m1 | 89.3% | 97.2% | 99.1% |
+| `_surface` | alk_geo | 82.7% | 87.1% | 93.0% |
+| All | lqdm4 | 94.6% | 97.9% | 99.4% |
+| All | ad_e1m1 | 85.2% | 94.9% | 99.0% |
+| All | ad_necrokeep | 84.5% | 94.3% | 98.6% |
+| All | alk_undead | 83.8% | 92.7% | 97.9% |
+
+With bounced light the two are further apart, since it's worked out so differently. Dirt makes less of a difference. These levels ask for both, but for e5m1, which has no dirt. This is how many samples are at most 4 apart:
+
+| Level | Neither | Only dirt | Only bounces | Both | Both, at most 16 | Brighter here by |
+|---|---|---|---|---|---|---|
+| ctf3 of the re-release | 90.9% | 89.3% | 54.5% | 77.3% | 96.8% | 0.6 |
+| e1m1 of the re-release | 91.8% | 87.6% | 64.4% | 78.0% | 97.0% | 1.1 |
+| hip1m1 of the re-release | 90.0% | 89.1% | 50.8% | 78.8% | 96.6% | 2.0 |
+| e5m1 of the re-release | 87.8% | | 55.5% | | 84.3% | -4.1 |
+| lq_e0m5 of LibreQuake | 98.1% | 97.7% | 21.0% | 33.2% | 84.4% | -10.1 |
+| lq_e1m1 of LibreQuake | 91.3% | 91.1% | 65.2% | 74.5% | 95.0% | 1.1 |
+
+With `_bouncecolorscale` 1, a palette and no dirt, 79.2% are at most 4 apart in hip1m1 and 95.9% at most 16, since walls that aren't grey throw less light back there.
+
+### What was found in single levels
+
+- In the faces of alk_geo that were looked into, the gaps are in samples beyond the edges of slanted faces, which aren't seen. ericw-tools moves those to the face, and here they stay where they are.
+- What is so far off in lqdm13 is the outside of one large model, whose bottom and sides lie right on the sky around the level. Light is measured one unit in front of them, which is in the sky. Here such a place is lit from below like any other. In ericw-tools it counts as in a wall, and gets the light in the middle of the model instead: with `_autominlight` -1, those faces are black there.
+- In lqdm2 the floor under some torches is darker in ericw-tools, because their holders throw a shadow. They are brushes that let everything through, and those only should if they ask for it. `qbsp` says which they are in a file of its own, and that wasn't there.
+
+## Seams
+
+Where two faces in one plane meet, both have a sample at the same place, and those should be equal. These are all such places in five levels:
+
+| Level | Places | Average gap: id's | ericw-tools | This | Gaps over 24: id's | ericw-tools | This |
+|---|---|---|---|---|---|---|---|
+| start | 8470 | 0.58 | 0.62 | 0.01 | 0.65% | 0.34% | 0.00% |
+| e1m1 | 9997 | 0.68 | 0.61 | 0.11 | 0.74% | 0.37% | 0.07% |
+| e4m7 | 12379 | 0.41 | 0.42 | 0.01 | 0.55% | 0.58% | 0.00% |
+| dm4 | 5452 | 0.66 | 0.84 | 0.00 | 0.81% | 1.14% | 0.00% |
+| dm2 | 10161 | 2.20 | 1.75 | 0.21 | 2.82% | 2.83% | 0.27% |
+
+## Bounces
+
+Each sample looks along 128 ways, and each part of a wall along 64. This is how close that comes to 4096 ways, 1024 for walls and parts of 16 units:
+
+| Level | At most 1 of 255 apart | At most 4 |
+|---|---|---|
+| hip1m1 | 92.1% | 98.9% |
+| e5m1 | 97.5% | 99.7% |
+| lq_e0m1 | 79.8% | 98.5% |
+| lq_e0m5 | 93.6% | 99.4% |
+| lq_e1m1 | 90.3% | 97.6% |
+| e1m1 | 95.4% | 99.4% |
+| ctf3 | 96.6% | 99.4% |
+
+An earlier version took each part of a wall for a small lamp, and every sample asked all of them. That was slower and lost light in corners, since from close by one lamp is a bad stand-in for its whole part. A room whose walls are all equally bright shows it, as every sample has to come to the same:
+
+| | Middle of a wall | At an edge | In a corner |
+|---|---|---|---|
+| What's right | 159.8 | 159.8 | 159.8 |
+| Parts as lamps | 160.3 | 130.0 | 115.0 |
+| Looking around | 159.8 | 159.8 | 159.8 |
+
+Parts of 16 units instead of 32 didn't help: that gave 130.2 at an edge and 115.1 in a corner.
+
+How much light comes back in all was compared with ericw-tools on 16 levels. It's 1.04 times as much on average, from 0.66 times in alk_bdown to 1.31 times in alk_head.
+
+## Dirt
+
+How close the 64 ways come was measured with nothing but a least light of 200 in three levels, against 4096 ways. This is how many samples are at most 1 of 255 apart:
+
+| Level | These 64 ways | The 48 of ericw-tools, looked along by this package | ericw-tools itself |
+|---|---|---|---|
+| ctf3 of the re-release | 92.9% | 69.5% | 60.4% |
+| hip1m1 of the re-release | 94.4% | 72.7% | 56.6% |
+| lq_e1m1 of LibreQuake | 96.0% | 78.0% | 58.3% |
+
+With the 64 ways, no more than one sample in 2000 is more than 4 apart. ericw-tools' own light also differs for other reasons, such as where a sample is measured.
+
+## Time
+
+| Level | | 1 core | 4 cores | All 12 |
+|---|---|---|---|---|
+| e1m1 | `--extra` | 0.21 s | 0.05 s | 0.02 s |
+| shib1, a file of 59 MB | `--extra` | 7.33 s | 2.14 s | 0.99 s |
+| `alk_dismal`, the hardest one found | | 305 s | 85 s | 30 s |
+
+Light that walls throw back takes more than all the rest, and dirt little. These are levels that ask for both, with `--extra`:
+
+| Level | | 1 core | 4 cores | All 12 |
+|---|---|---|---|---|
+| e1m1 of the re-release | Neither | 0.20 s | 0.06 s | 0.03 s |
+| | Dirt | 0.57 s | 0.15 s | 0.06 s |
+| | Bounces | 3.38 s | 0.87 s | 0.39 s |
+| | Both | 3.79 s | 0.97 s | 0.44 s |
+| lq_e1m1 of LibreQuake | Neither | 5.45 s | 1.39 s | 0.60 s |
+| | Dirt | 6.64 s | 1.69 s | 0.72 s |
+| | Bounces | 13.25 s | 3.35 s | 1.47 s |
+| | Both | 14.82 s | 3.75 s | 1.60 s |
+
+That's the best of several runs of [bqlight](../../apps/bqlight/README.md) on an M4 Pro, reading and writing too, but of only one for `alk_dismal` on 1 core. Other work kept the computer busy meanwhile, and 4 of its 12 cores are slower ones.
+
+With bounces and no dirt, ericw-tools 2.0.0-alpha11 took this long for the same levels on all 12 cores, one run after the other in turn. Its program for macOS is made for Intel processors, so the computer has to translate it first, and one made for this computer would be faster:
+
+| Level | ericw-tools | This |
+|---|---|---|
+| hip1m1 | 3.3 s | 0.4 s |
+| e5m1 | 2.3 s | 0.3 s |
+| lq_e0m1 | 4.7 s | 0.3 s |
+| lq_e0m5 | 13.1 s | 0.4 s |
+| lq_e1m1 | 11.8 s | 1.5 s |
+| e1m1 | 6.1 s | 0.4 s |
+| ctf3 | 4.9 s | 0.5 s |
+
+### Lamps that are far away
+
+A lamp whose light never fades to nothing is left out where it gives less than `Options.gate`. These are for every 64th face of `alk_dismal`, from the Alkaline mod, with 3784 lamps:
+
+| Gate | Time on all cores together | Samples as with 0.001 | At most 1 of 255 apart |
+|---|---|---|---|
+| 0.001 | 16.9 s | | |
+| 0.01 | 16.5 s | 100.0% | 100.0% |
+| 0.1 | 13.7 s | 99.0% | 99.9% |
+| 0.5 | 7.2 s | 81.0% | 93.7% |
+| 1 | 4.7 s | 60.5% | 78.0% |
+
+### With and without the visibility table
+
+In `alk_dismal` the table takes the time from 568 to 285 seconds of all cores together.
+
+In 53 real levels, with 10.2 million samples, 12 samples and three more faces aren't the same. In the one that was looked into, the light goes exactly through an edge where two rooms touch without an opening. The table is right about that one, and it's the look at the shadows that lets a hair's breadth through. Looks at walls don't ask the table. With bounced light, five of seven levels had the same bytes with and without it. In one a single sample was 4 apart, and in one a face had one style less.
