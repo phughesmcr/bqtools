@@ -107,6 +107,8 @@ The game runs in 20 frames a second. The view goes on between them: whatever mov
 | `view_cols`, `view_rows` | 120, 38 | How large the view is at most, in cells. 0 is as large as the terminal |
 | `cl_maxfps` | 60 | How many pictures a second at most |
 | `fov` | 90 | How many degrees a picture of 4 by 3 shows from left to right |
+| `gamma` | 0.7 | How bright the dark parts are: below 1 brighter, above 1 darker |
+| `contrast` | 1.3 | How many times as bright all of it is, after that |
 | `cl_yawspeed`, `cl_pitchspeed` | 140, 150 | How fast you turn, and look up and down, in degrees per second |
 
 `view_cols 0` in the console changes one, and `seta view_cols 0` with `saveconfig` keeps it.
@@ -149,6 +151,8 @@ The size of the terminal and what it can draw decide how fine the map is. 80 x 2
 The game and the drawing take turns, though a level could be drawn on some cores while the game works on another. There's nothing to gain: on an M4 Pro a frame of the game takes 0.06 ms on average in `e1m1` and 1.4 ms at worst, and drawing takes 2 ms on all cores, for 120 x 38 cells. Like this no picture ever shows half a frame. All cores work on the picture itself, and it's the same on any number of them.
 
 A keyboard turns the player and nothing else does, so `+lookup` and `+lookdown` are on Page Up and Page Down, and on the map you always look straight ahead, because you couldn't tell.
+
+The view starts brighter than in FTEQW, where `gamma` and `contrast` are 1. Quake's levels are dark, and made for a screen that they fill. In a terminal the same picture is a small patch between bright windows, and with 1 and 1 most of `e1m3` looks black there. The two settings do the same as in FTEQW, but only to the view, as the terminal has its own for the text.
 
 The console follows FTEQW's, but for these:
 
