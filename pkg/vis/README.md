@@ -17,10 +17,10 @@ visible.store(mut level)?                          // puts it into the level
 vis.set_ambient(mut level)                         // and with it, where water and wind are heard
 
 vis.find_roughly(openings)                         // a much quicker answer that has too much in it
-vis.find_refused(level, .Clear, 200000, 1)         // looks for mistakes in the table of any level
+vis.find_refused(level, .Clear, 200000, 1)?        // looks for mistakes in the table of any level
 ```
 
-All of this uses every core, so it needs `std.tasks.Tasks`. The answer is the same however many there are. You can stop after any step: what isn't worked out by then keeps its rough answer, which never leaves anything out.
+Whatever takes long uses every core, so it needs `std.tasks.Tasks`. The answer is the same however many there are. You can stop after any step: what isn't worked out by then keeps its rough answer, which never leaves anything out.
 
 | File | |
 |---|---|
@@ -59,6 +59,8 @@ A `.prt` file has only the corners of its openings, and they are rounded. The pl
 ## How thick sight is
 
 Computers round numbers, so somebody has to say how small a gap still counts. Here a line of sight is as thick as a hair: 0.001 units from its middle to its edge. If you could pull that hair from one place to another without touching anything, the two see each other. A gap of less than 0.002 units is as good as closed. A player is 32 units wide.
+
+That's about gaps, not about leaves. Compilers leave some that are thinner than a hair, and you see through them as through any other.
 
 Rounding in here is off by about a thousandth of that, so it can't close a gap that a hair fits through. The numbers in a `.prt` file are less exact: in the one above, corners were up to 0.007 units off the level's planes. What is seen through its openings is as right as the file is.
 
@@ -153,18 +155,18 @@ So this sees a little less than id's `vis` did when Quake's levels were made. Wa
 
 | Level | id | Here | Pairs that only id has | of these one way |
 |---|---|---|---|---|
-| e1m1 | 117.5 | 116.8 | 864 | 846 |
+| e1m1 | 117.5 | 116.8 | 862 | 846 |
 | e1m3 | 87.8 | 87.5 | 352 | 344 |
 | e2m2 | 88.8 | 88.4 | 573 | 573 |
-| e4m7 | 92.5 | 91.7 | 1,144 | 1,116 |
+| e4m7 | 92.5 | 91.7 | 1,143 | 1,115 |
 
-In all 38 levels, id's tables have 17,828 such pairs. 16,954 count one way only. 466 are two leaves of sky, which nobody can be in. The last 408 are most likely what comes of its tolerance of 0.1 units, or gaps thinner than a hair.
+In all 38 levels, id's tables have 17,825 such pairs. 16,953 count one way only. 466 are two leaves of sky, which nobody can be in. The last 406 are most likely what comes of its tolerance of 0.1 units, or gaps thinner than a hair.
 
-To make sure, four million random lines were tried for each of those 408, from one leaf to the other, and 100,000 for each one-way pair. That's 2.4 billion lines in all, and none got through.
+To make sure, four million random lines were tried for each of those 406, from one leaf to the other, and 100,000 for each one-way pair. None got through.
 
 ## Is it right?
 
-`find_refused` draws straight lines at random and follows them through the level's tree. It knows nothing of openings, so it doesn't repeat their mistakes. If a line gets from one leaf to another, the table has to say that they see each other. It works for any level, whichever tool made its table.
+`find_refused` draws straight lines at random and follows them through the level's tree. It knows nothing of openings, so it doesn't repeat their mistakes. If a line gets from one leaf to another, the table has to say that they see each other. It works for any level, whichever tool made its table. A line that comes within 0.002 units of a plane stops there, because both answers would do. So no line gets through a leaf thinner than that, and those have a test of their own.
 
 The tests do that with levels that are made up at random, and they compare the fast ways with slow ones that follow one opening at a time. For levels that are the same at every height, they work out the truth itself, by trying every line that only just gets past two corners.
 

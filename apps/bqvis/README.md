@@ -45,10 +45,10 @@ leaf 1163 doesn't see leaf 1175, but the line from '-1331 1832 25' to '1501 2508
 leaf 1159 doesn't see leaf 1175, but the line from '-1349 1820 21' to '2427 3091 815' goes through both
 leaf 1122 doesn't see leaf 1104, but the line from '-223 1730 66' to '1441 1714 417' goes through both
 leaf 1104 doesn't see leaf 1122, but the line from '-223 1730 66' to '1441 1714 417' goes through both
-bqvis: rogue/pak0.pak:maps/r1m2.bsp: places that the level hides from each other: 20, with 200000 lines
+bqvis: rogue/pak0.pak:maps/r1m2.bsp: places that the level hides from each other: 5, with 200000 lines
 ```
 
-It ends with exit code 1 if it found something. To look for more, `--lines 20000000` draws more lines, and `--seed 2` others. Lines stop at water, slime and lava, since many levels were made to show nothing through them. `--clear-liquids` lets them through.
+It ends with exit code 1 if it found something. It counts every pair of leaves once, and lists the first ten. To look for more, `--lines 20000000` draws more lines, and `--seed 2` others. Lines stop at water, slime and lava, since many levels were made to show nothing through them. `--clear-liquids` lets them through.
 
 `bqvis` can mend such a level. The old openings are gone, but the tree has them:
 

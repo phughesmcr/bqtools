@@ -90,6 +90,6 @@ A mapper can ask for something on a single brush: no shadow, a least light, or s
 
 A level that is read and written again has the same tables. Of 699 levels, from Quake's own to large new ones, most even come out as the same bytes. The others had gaps between their tables, something other than zeros in them, bytes after the last table, or the tables in another order. None of that means anything, so it isn't kept.
 
-The blocks that later tools put after the tables, called BSPX, are kept as they are. If you change the faces or the light, blocks that go with them are wrong, so take them out of `level.blocks`. A damaged list of blocks counts as none, as in FTEQW.
+The blocks that later tools put after the tables, called BSPX, are kept as they are. If you change the faces or the light, blocks that go with them are wrong, so take them out of `level.blocks`. A damaged list of blocks counts as none, as in FTEQW. Here that includes one whose blocks are larger together than the file, since they would have to share their bytes, and a small file could fill the memory.
 
 Version 29 has 16 bits for most numbers, and some levels need more. Writing one of those fails and names the table, and leaves it to the caller to pick BSP2. Only BSP2 has fractions in the bounds of nodes and leaves. In the other two formats they grow to the next whole number.
