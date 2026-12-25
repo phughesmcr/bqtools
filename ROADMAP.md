@@ -30,7 +30,7 @@ A link that opens a level, with nothing to install. Blood builds for WebAssembly
 
 Today [bqclient](apps/bqclient/README.md) shows a level as a map in a terminal, on top of [engine](pkg/engine/README.md) and [qcserver](pkg/qcserver/README.md). In order:
 
-1. **A console, and saved games.** *Next.* You can type commands, change settings, bind keys, and carry on where you stopped. The `console` package draws nothing itself. A saved game is the state of a level as text: its entities, the program's globals, the light styles and the clock.
+1. **A console, and saved games.** *Next.* You can type commands, change settings, bind keys, and carry on where you stopped. The `console` package draws nothing itself. A saved game is the state of a level as text: its entities, the program's globals, the light styles and the clock. FTEQW loads ours, and its own load here. *Both work in [bqserver](apps/bqserver/README.md)'s scripts*, and bqclient gets them now.
 2. **Live QuakeC**, which needs most of that state too.
 3. **Walls.** You see the level from the inside, with its textures, light and monsters, in the terminal at first. The `render` package draws in software, into plain memory, so tests can compare pictures. It has `caps: []`, so it can't touch a file or a screen, and a test holds it to no allocations per frame. The colours come from your own copy of Quake, or a free one.
 4. **A window, and sound**, both in the client. Blood's `ui` can open the window. Capturing the mouse and reaching the speakers may take a little C.

@@ -178,7 +178,7 @@ This is one Blood workspace. The apps are commands to build and run, and the pac
 |---|---|
 | [qcvm](pkg/qcvm/README.md) | The virtual machine |
 | [qcserver](pkg/qcserver/README.md) | Levels, physics and players |
-| [engine](pkg/engine/README.md) | Runs a game from level to level |
+| [engine](pkg/engine/README.md) | Runs a game from level to level, and saves it |
 | [progs](pkg/progs/README.md) | Reads, checks and writes bytecode |
 | [quakec](pkg/quakec/README.md) | Parses, checks and writes QuakeC |
 | [qc](pkg/qc/README.md) | Stands in for Quake's engine in tests |

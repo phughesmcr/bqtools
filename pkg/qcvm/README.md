@@ -25,7 +25,6 @@ while vm.resume()? is .Some(builtin) {
 
 - All opcodes of the original format (version 6).
 - Every builtin that Quake offers to server code, and the commonest that later engines added, such as `strcat` and `sprintf`. They work as in [FTEQW](https://github.com/fte-team/fteqw), and [one table](builtins/table.blood) lists them all. The ones that need a level are in [qcserver](../qcserver/README.md).
-
 - The state of a program that runs, as plain data. `vm.state()` takes it, and `vm.restore(state)` goes on from it to the same result. Everything in it goes by name, so it also fits a program that was changed since, and `restore` says what that has no place for.
 
 ## Speed
