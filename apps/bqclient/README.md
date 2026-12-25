@@ -53,14 +53,32 @@ The exit status is 0 after quitting or when the game ends itself, 1 if the game 
 | Shift | The other of the two while it is down |
 | `+` and `-` | Zoom |
 | Tab or `?` | Show the keys, and what the letters on the map stand for |
+| `` ` `` or Shift+Escape | Open the console |
 | `Q` or Escape | Quit, after a question |
 | Ctrl-C | Quit at once |
 
-Letters and digits count by their place on the keyboard where the terminal tells it. The game waits while a question or the list of keys is open.
+Letters and digits count by their place on the keyboard where the terminal tells it. The game waits while a question, the list of keys or the console is open.
 
-Each key runs a console command, and `--command 'bind g "impulse 9"'` gives it another. The names of commands and keys are the engines', so a line for one of them works here too, if the client has the command: `+forward`, `+back`, `+moveleft`, `+moveright`, `+left`, `+right`, `+moveup`, `+movedown`, `+jump`, `+attack` and `+speed` go on for as long as the key is down, and `sizeup` and `sizedown` zoom. [defaults.blood](keys/defaults.blood) has what the keys do at first.
+Each key runs a console command, and `bind g "impulse 9"` in the console gives it another. The names of commands and keys are the engines', so a line for one of them works here too, if the client has the command: `+forward`, `+back`, `+moveleft`, `+moveright`, `+left`, `+right`, `+moveup`, `+movedown`, `+jump`, `+attack` and `+speed` go on for as long as the key is down, and `sizeup` and `sizedown` zoom. [defaults.blood](keys/defaults.blood) has what the keys do at first.
 
 Games want to know when a key is let go. Terminals with the [Kitty keyboard protocol](https://sw.kovidgoyal.net/kitty/keyboard-protocol/), such as Ghostty, kitty and WezTerm, say so. In others a tap is a short step, and a key that stays down takes one step, waits until the terminal repeats the key, and goes on. Ctrl and Shift alone only work with the protocol, so `F` and `R` do the same.
+
+## The console
+
+It opens over the top half of the map, whatever the map shows. It has all that the game has said, and runs the lines that you type: commands, settings with a new value or none, and aliases. `cmdlist` and `cvarlist` list what there is, all of it or what starts with a word.
+
+| Key | What it does |
+|---|---|
+| Enter | Run the line |
+| Tab | Finish a name, or list those that it could be |
+| Up and Down | Lines from before |
+| Left, Right, Home, End | Move in the line, with Ctrl by a word |
+| Ctrl-U | Clear the line |
+| Page Up and Page Down | Look back at what was said, with Ctrl-Home and Ctrl-End for the first and the last of it |
+| F1 to F12 | What they do in the game |
+| `` ` `` or Escape | Close it. A line that you began stays |
+
+Its language is that of [console](../../pkg/console/README.md).
 
 ## The map
 
@@ -69,6 +87,14 @@ North is up, and the view follows the player. The map is a slice through the lev
 The server hands out only what might be in sight, like a server that a player connects to. So a monster in a room that can't be seen from here isn't on the map either.
 
 The size of the terminal and what it can draw decide how fine the map is. 80 x 24 is enough. `NO_COLOR` works, and a terminal with 256 colours gets the closest ones.
+
+## Differences
+
+FTEQW's console is the model, but for these:
+
+- Enter runs what is typed. FTEQW may finish the name first, and run something else.
+- `` ` `` closes the console also when a line has begun, instead of typing itself. To type one, paste it.
+- When a game asks for a command that isn't here, only the console says so.
 
 ## What it doesn't do
 
