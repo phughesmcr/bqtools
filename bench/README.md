@@ -16,7 +16,7 @@ blood build bqbench.main
 
 `vm` and `compilers` print their tables in Markdown.
 
-To see what a change does to the speed, `blood bench` needs none of the other programs. It times the five programs on the VM, compiles them with bqcc, asks a server what a player sees, reads and writes a big level, draws a hall with textures and light, and draws the terminal client's map, all in one process:
+To see what a change does to the speed, `blood bench` needs none of the other programs. It times the five programs on the VM, compiles them with bqcc, translates a game with [qc2b](../apps/qc2b/README.md), asks a server what a player sees, reads and writes a big level, draws a hall with textures and light, and draws the terminal client's map, all in one process:
 
 ```bash
 blood bench --save before
@@ -27,6 +27,8 @@ Then make the change, and compare:
 ```bash
 blood bench --compare before
 ```
+
+The game that `qc2b` gets is made of 50 kinds of monsters that find and hurt each other. Working out what each one's fields can hold once took 25 seconds for a real game, and nothing here showed it. That's what this is for.
 
 ## What it measures against
 
@@ -101,5 +103,6 @@ So a run without differences says nothing about these.
 | [views.blood](views.blood) | Makes the level on which `blood bench` times `Server.view` |
 | [levels.blood](levels.blood) | Makes the level that `blood bench` reads and writes |
 | [halls.blood](halls.blood) | Makes the level that `blood bench` draws |
+| [zoo.blood](zoo.blood) | Writes the game that `blood bench` translates |
 | [play.blood](play.blood) | Makes one program run on every VM, though they number their builtins differently |
 | [rust-qcvm](rust-qcvm/src/main.rs) | Runs a program on the Rust crate `qcvm`. It's in Rust, and `blood` leaves it alone |
