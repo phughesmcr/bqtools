@@ -45,22 +45,44 @@ pub fn Program.mark_functions(mut p: Program, flow: Flow, selves: Selves) {
     let asked: Vec<(SlotId, FunctionId)> = []
     for f in p.functions.values_view() {
         visit(f.steps) { term =>
-            if term.compares_function() is .Some(pair) && !p.is_empty(pair.1) && !asked.contains(pair) { asked.push(pair) }
+            if term.compares_function() is .Some(pair) && p.needs_mark(flow, pair) && !asked.contains(pair) { asked.push(pair) }
         }
     }
     let links = p.links(flow)
-    for (field, function) in asked {
+    let marks: Vec<Mark> = []
+    // A field that another is copied from needs a mark too, so there are more of them along the way.
+    while marks.len() < asked.len() {
+        let (field, function) = asked[marks.len()]
+        let holders = p.holders_of(flow, function)
+        for from in p.copied_from(field) {
+            if holders.contains(from) && !asked.contains((from, function)) { asked.push((from, function)) }
+        }
         let name = "${snake_case(p.slots[field].name)}_is_${snake_case(p.functions[function].name)}"
         let slot = p.add_slot(Slot { name, ty: .Float, home: .Field, at: p.slots[field].at, value: .Some(truth(0, false)), is_written: true })
-        let holders = p.holders_of(flow, function)
-        let near = p.near(selves, links, field, function, holders)
-        let mark = Mark { field, function, slot, holders, near }
+        marks.push(Mark { field, function, slot, near: p.near(selves, links, field, function, holders), holders })
+    }
+    for mark in marks {
         for i in p.functions.ids() {
             let steps = p.mark_state(mark, i)
-            steps.append_move(p.marked(links, mark, i, p.functions[i].steps.clone()))
+            steps.append_move(p.marked(links, marks, mark, i, p.functions[i].steps.clone()))
             p.functions[i].steps = steps
         }
     }
+}
+
+/// Whether it takes a mark to say if a field holds a function. One that does nothing is `.None` in Blood, unless
+/// something asks whether there's one at all.
+priv fn Program.needs_mark(p: Program, flow: Flow, pair: (SlotId, FunctionId)) -> bool { !p.is_empty(pair.1) || flow.is_asked(pair.0) }
+
+/// The fields that something copies to this one.
+priv fn Program.copied_from(p: Program, field: SlotId) -> Vec<SlotId> {
+    let found: Vec<SlotId> = []
+    for f in p.functions.values_view() {
+        visit(f.steps) { term =>
+            if term.kind is .Assign(target, value) && target.kind is .Member(_, to) && to == field && value.kind is .Member(_, from) { found.push(from) }
+        }
+    }
+    found
 }
 
 pub fn Program.is_empty(p: Program, index: FunctionId) -> bool {
@@ -246,18 +268,28 @@ priv fn Program.mark_state(mut p: Program, mark: Mark, function: FunctionId) -> 
     let is_it = next == mark.function
     if !is_it && !mark.near.contains(function) { return [] }
     let me = Term { at: 0, ty: .Entity, kind: .Read(p.functions[function].me) }
-    [p.answer(mark, .Some(p.functions[function].at.line), me, is_it)]
+    [p.answer(mark, .Some(p.functions[function].at.line), me, truth(0, is_it))]
 }
 
 /// The step that notes whether an entity's field has the function that's asked for.
-priv fn Program.answer(mut p: Program, mark: Mark, line: Option<u64>, object: Term, is_it: bool) -> Step {
-    let place = Term { at: object.at, ty: .Float, kind: .Member(object.clone(), mark.slot) }
-    p.new_step(line, .Do(Term { at: object.at, ty: .Float, kind: .Assign(place, truth(object.at, is_it)) }))
+priv fn Program.answer(mut p: Program, mark: Mark, line: Option<u64>, object: Term, move is_it: Term) -> Step {
+    p.new_step(line, .Do(Term { at: object.at, ty: .Float, kind: .Assign(mark.of(object), is_it) }))
+}
+
+/// The mark of an entity.
+priv fn Mark.of(mark: Mark, object: Term) -> Term { Term { at: object.at, ty: .Float, kind: .Member(object.clone(), mark.slot) } }
+
+/// The mark that goes along when a field is copied from another one that can hold the function.
+priv fn Mark.copied(mark: Mark, marks: [Mark], value: Term) -> Option<Term> {
+    let .Member(object, from) = value.kind else { return .None }
+    if !mark.holders.contains(from) { return .None }
+    let at = marks.find_index { other => other.field == from && other.function == mark.function }?
+    .Some(marks[at].of(object))
 }
 
 priv fn truth(at: u64, is_true: bool) -> Term { Term { at, ty: .Float, kind: .Number(if is_true { 1.0 } else { 0.0 }) } }
 
-priv fn Program.marked(mut p: Program, links: Links, mark: Mark, function: FunctionId, steps: [Step]) -> Vec<Step> {
+priv fn Program.marked(mut p: Program, links: Links, marks: [Mark], mark: Mark, function: FunctionId, steps: [Step]) -> Vec<Step> {
     let out: Vec<Step> = []
     for step in steps {
         match step.kind {
@@ -266,16 +298,20 @@ priv fn Program.marked(mut p: Program, links: Links, mark: Mark, function: Funct
             }
             .Do(_) | .Return(_) | .If(_, _, _) | .Break | .Continue => {}
         }
-        out.push(step.with_terms { term => term.asking(mark) }.with_blocks { block => p.marked(links, mark, function, block) })
+        out.push(step.with_terms { term => term.asking(mark) }.with_blocks { block => p.marked(links, marks, mark, function, block) })
         let .Do(term) = step.kind else { continue }
         let .Assign(target, value) = term.kind else { continue }
         let .Member(object, field) = target.kind else { continue }
         if field != mark.field { continue }
+        if mark.copied(marks, value) is .Some(copy) {
+            out.push(p.answer(mark, step.line, object, copy))
+            continue
+        }
         let is_it = value.kind == .Function(mark.function)
         if !is_it && value.can_be(mark.function, mark.holders) {
             p.refuse(function, term.at, "a comparison of functions, when the one that's assigned here could be either")
         }
-        if is_it || p.can_have(links, mark, function, object) { out.push(p.answer(mark, step.line, object, is_it)) }
+        if is_it || p.can_have(links, mark, function, object) { out.push(p.answer(mark, step.line, object, truth(object.at, is_it))) }
     }
     out
 }
@@ -305,7 +341,7 @@ priv fn Program.can_have(p: Program, links: Links, mark: Mark, function: Functio
 priv fn Term.asking(term: Term, mark: Mark) -> Term {
     if term.kind is .Binary(op, a, b) && term.compares_function() == .Some((mark.field, mark.function)) {
         let object = if a.kind is .Member(entity, _) { entity.clone() } else if b.kind is .Member(entity, _) { entity.clone() } else { a.clone() }
-        let answer = Term { at: term.at, ty: .Float, kind: .Member(object, mark.slot) }
+        let answer = mark.of(object)
         return if op == .Eq { answer } else { Term { at: term.at, ty: .Float, kind: .Not(answer) } }
     }
     term.with_parts { part => part.asking(mark) }

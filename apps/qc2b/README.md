@@ -118,6 +118,7 @@ pub fn func_pump(mut w: World, me: qc.Entity) {
 | `x & ~2`, `x &~= 2`, `x ^ 2`, `x % 2` | `x & ~2`, `x &= ~2`, `x ^ 2`, `x % 2.0` |
 | `v * w`, `v * 2`, `v / 2`, `v_x`, `v[0]` | `v.dot(w)`, `v.scale(2.0)`, `v.scale(1.0 / 2.0)`, `v.x`, `v.x` |
 | `dprint ("a", s, "\n")` | `w.engine.dprint("a${s}\n")` |
+| A control character in a text | Its number, as in `"\x02"` |
 | `bprint ("$qc_entered", self.netname)`, which is `#0:ex_bprint` | `w.engine.bprint_localized("$$qc_entered", [w.ents[me].netname.clone()])` |
 | `enum { RED, GREEN };`, `enum class Door { SHUT };` | `const`s: `RED`, `GREEN`, `DOOR_SHUT`. QuakeC lets any number go where one of these does |
 | `float KEYS = GOLD \| SILVER;` | `const KEYS: u32 = GOLD \| SILVER`, or what it comes to if those aren't all for the same thing |
@@ -147,7 +148,7 @@ A program that has no entities, such as [hello](../../examples/hello/hello.blood
 - **`other` that nobody set**, as in `PlayerPostThink`, or in a function in a field such as `th_die` whose callers have no `other` of their own. The translation has the world.
 - **A `case` that runs on into the next one**, which may have been meant to have a `break`.
 - **A local that may be read before it's set.** QuakeC has there what was left by whatever ran before. The translation starts it at nothing.
-- **An argument that's left out**, which gets nothing.
+- **An argument that's left out**, which gets nothing. In QuakeC it's whatever the last call had there.
 - **Text that may be set to `""`**, where an `if` asks for it. That counts as set in QuakeC. The translation asks whether there's any text.
 - **Sound channels 5 to 7**, which `qc` has no names for. They become `.Auto`.
 - **A name that a level may ask for, and that had to change.** That's a function that starts with a capital and that nothing calls, or a field with capitals in it.
@@ -167,15 +168,15 @@ With `--std qcc` it also tells you what id's compiler loses:
 - **Zero below zero.** `0 * -1` is `-0`, which an `if` in QuakeC takes for true and Blood takes for false. `0 - x` is plain 0 in QuakeC if `x` is 0, and `-x` is `-0`, which `vtos` shows.
 - **What's left over from a division, to the last bit.** Blood's `%` is exact. `fteqcc` works it out from a rounded division, which can be off by a hair when the numbers aren't whole.
 - **Comparisons with what isn't a number.** `!(a > b)` becomes `a <= b`, and those differ if a sum such as `0 / 0` went into either.
-- **Functions held in variables, compared.** A field and a function's name can be compared. Two fields can't, nor can a field that's set from another one that could hold the function. That's refused.
+- **Functions held in variables, compared.** A field and a function's name can be compared, and what's copied from one field to another takes the answer along. Two fields can't be compared, nor can a field that's set from a variable that could hold the function. That's refused.
 - **A variable for functions that has one in it from the start**, as in `void() held = { dprint ("on"); };` with `held = self.think` below it, if something may call the first one. Blood can't have a field of `World` start with a function that takes a `World`. Refused, as are setting one of the engine's functions to another, and an animation whose next function is assigned to.
 - **Functions held in variables, given a vector or a text that may change**, as in `self.push (self.origin)`. Blood won't lend them to a function that it doesn't know, which could keep them. The function's type would have to say `move`, and `qc2b` doesn't write that yet. Refused.
 - **The engine's enums as plain numbers**: compared with `<` or `>`, as in `self.solid > SOLID_TRIGGER`, or one that `qc` has no name for, as in `sound (self, CHAN_VOICE, "boss.wav", 1, 0.5)`. Refused.
 - **Mission Pack 1.** Its sounds have ranges such as 0.5, some take their channel and range from the map, and it copies functions from one entity to another that it goes on to compare. All of that is refused, as above.
-- **Characters that aren't plain ASCII** in a text, control characters among them. Refused.
+- **Text that isn't UTF-8**, as in a game from the days of code pages, or with Quake's gold letters as bytes from 128 up. A `str` can't hold it. Refused.
 - **Fields held in variables**, as in `void(.string field) seek`. Only `find` takes a field, by its name. Refused.
 - **What later engines added**, but for the re-release's functions that its games call, and `checkextension`. Refused where a game calls one.
-- **A function of the game's own that takes `...`**, a default for a parameter that isn't a constant, a list for a vector that looks at that vector, and a call with a missing argument whose result is used. Refused.
+- **A function of the game's own that takes `...`**, a default for a parameter that isn't a constant, and a list for a vector that looks at that vector. Refused.
 - **`nosave`.** A saved game would have the variable.
 - **Macros** themselves. The Blood has what comes out of them.
 - **A comment after a file's last definition** is dropped.
@@ -221,9 +222,9 @@ Id's QuakeC isn't in this repository, but all of versions 1.01 and 1.06 has been
 
 Both were compiled back to a program, too, and [`bqserver compare`](../bqserver/README.md#do-two-programs-play-the-same) played each beside the original, on all 38 levels, for five minutes without a player and five with one. They were the same after every frame.
 
-The game of the 2021 re-release has been through all of that as well, but for the slice's tests: translated as `fteqcc` reads it, checked, compiled back, and compared on all 42 levels, for a minute without a player and one with, with `bqserver`'s own tour and with a script. So has its Threewave CTF, on its 10 levels, where `blood lint` finds one `.clone()` that could go. The re-release's mission packs are refused, for what's above.
+The game of the 2021 re-release has been through all of that as well, but for the slice's tests: translated as `fteqcc` reads it, checked, compiled back, and compared on all 42 levels, for a minute without a player and one with, with `bqserver`'s own tour and with a script. So has its Threewave CTF, on its 10 levels, where `blood lint` finds one `.clone()` that could go. Rogue's Dissolution of Eternity has been through it too, on its 17 levels. The re-release's other mission packs are refused, for what's above.
 
-That takes an original without what id's compiler loses, as the translation keeps it. These were changed in a copy first:
+That takes an original without what a compiler loses, as the translation keeps it. These were changed in a copy first:
 
-- Seven lines that add two or three `random ()`s keep each in a variable.
-- `ai_charge ()` in `ogre.qc`, which leaves out its argument, passes 0.
+- Seven lines of id's that add two or three `random ()`s keep each in a variable.
+- `ai_charge ()` in `ogre.qc`, which leaves out its argument, passes 0, and so does `SelectSpawnPoint ()` in Rogue's.
