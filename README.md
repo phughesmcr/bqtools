@@ -24,6 +24,8 @@ QuakeC is the small language in which Quake (1996) keeps its monsters, doors and
 
 Processor time on an Apple M4 Pro. `bqcc` ran with `--std=qcc`, which gives [the same bytes as id's compiler](apps/bqcc/README.md#how-close-it-is-to-qcc). The other two also optimize a little, and gmqcc's VM isn't meant to be fast.
 
+The start of `e1m1` in a window, 1280 by 720 and [drawn in software](pkg/render/README.md), takes 5.5 ms on one core and 0.7 ms on all twelve.
+
 ## QuakeC, and the same in Blood
 
 This makes a lamp flicker, in QuakeC:
