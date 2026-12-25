@@ -167,6 +167,7 @@ This is one Blood workspace. The apps are commands to build and run, and the pac
 | [bqcvm](apps/bqcvm/README.md) | Runs bytecode, and lists it |
 | [bqserver](apps/bqserver/README.md) | Plays levels without a screen, to test and compare games |
 | [bqclient](apps/bqclient/README.md) | Plays a level in a terminal |
+| [bqbsp](apps/bqbsp/README.md) | Will make levels. So far it says what is in a `.map`, and what is wrong with it |
 | [qc2b](apps/qc2b/README.md) | Translates QuakeC to Blood |
 | [b2qc](apps/b2qc/README.md) | Translates some of Blood to QuakeC |
 
@@ -181,6 +182,8 @@ This is one Blood workspace. The apps are commands to build and run, and the pac
 | [quakec](pkg/quakec/README.md) | Parses, checks and writes QuakeC |
 | [qc](pkg/qc/README.md) | Stands in for Quake's engine in tests |
 | [bsp](pkg/bsp/README.md) | Reads and writes whole levels |
+| [mapfile](pkg/mapfile/README.md) | Reads the `.map` files of editors |
+| [wad](pkg/wad/README.md) | Finds textures in WAD files |
 | [render](pkg/render/README.md) | Draws a level from the inside, in software. So far its walls |
 | [models](pkg/models/README.md) | Reads what goes with a level. So far the palette |
 | [light](pkg/light/README.md) | Works out the light in a level. So far where it is dark |
