@@ -1,0 +1,254 @@
+/// Works out what fields can hold, for each breed of entity apart: a door's `think` is never a dog's. Entities are of one
+/// breed if they started out in the same function.
+namespace qc2b
+
+/// Something that a slot can hold, if it's for functions or entities.
+@derive(Copy, Eq, Hash)
+pub enum Thing {
+    Function(FunctionId)
+    /// An entity that a level or the engine has this function run for first.
+    Placed(FunctionId)
+    /// One that this function spawns.
+    Spawned(FunctionId)
+    /// One that was found, which may be of any breed.
+    Found
+    /// One that was found, and then had a function put in this field.
+    Given(SlotId)
+}
+
+/// What each slot can hold.
+pub struct Holdings {
+    /// By the breed of the entity: the one that has the field, or that the function runs for whose local or parameter
+    /// it is. Without a breed it's what a global holds, or the slot for any entity.
+    priv sets: Map<(Option<Thing>, SlotId), Set<Thing>> = Map.new()
+    /// The entities that each function runs for.
+    priv runs: std.arena.Arena<FunctionId, Set<Thing>>
+    /// The functions that something runs for an entity that isn't its own.
+    priv lent: Set<(FunctionId, Thing)> = Set.new()
+    /// How much there is in `sets` and `runs`, which only grows.
+    priv size: u64 = 0
+}
+
+/// A function that runs for an entity of some breed.
+@derive(Copy)
+priv struct Run {
+    function: FunctionId
+    me: Thing
+}
+
+/// The fields that the engine puts an entity in.
+priv const LINKS: [str; 2] = ["chain", "groundentity"]
+
+pub fn Program.holdings(p: Program, selves: Selves) -> Holdings {
+    let h = Holdings { runs: std.arena.Arena.filled(p.functions.len(), Set.new()) }
+    let player: Option<Thing> = .None
+    for i in p.functions.ids() {
+        let name = p.functions[i].name.clone()
+        if !p.is_root(selves, i) && !is_for_everyone(name) { continue }
+        // What the engine calls by name, it calls for a player.
+        let breed: Thing = if quakec.is_entry_point(name) { player ?? .Placed(i) } else { .Placed(i) }
+        if quakec.is_entry_point(name) { player = .Some(breed) }
+        h.run(i, breed)
+    }
+    let moves = [p.moves(i) for i in p.functions.ids()]
+    loop {
+        let before = h.size
+        for i in p.functions.ids() {
+            for me in h.runs[i].items_view().to_vec() {
+                for term in moves[i.raw.to_u64()] {
+                    h.follow(p, Run { function: i, me }, term)
+                }
+            }
+        }
+        if h.size > before { continue }
+        // A function that has breeds of its own is taken to run for those only.
+        for (function, breed) in h.lent.items_view().to_vec() {
+            if h.runs[function].len() == 0 { h.run(function, breed) }
+        }
+        if h.size > before { continue }
+        // What nothing leads to has nobody else to run for.
+        for i in p.functions.ids() {
+            if h.runs[i].len() == 0 { h.run(i, .Placed(i)) }
+        }
+        if h.size == before { return h }
+    }
+}
+
+/// The calls and assignments of a function, with those that its frame and its `return`s stand for.
+priv fn Program.moves(p: Program, function: FunctionId) -> Vec<Term> {
+    let f = p.functions[function].clone()
+    let moves: Vec<Term> = []
+    if f.state is .Some(state) && p.names.get_cloned("think") is .Some(.Slot(think)) {
+        let me = Term { at: 0, ty: .Entity, kind: .Read(f.me) }
+        let ty = p.slots[think].ty.clone()
+        moves.push(assignment(0, Term { at: 0, ty: ty.clone(), kind: .Member(me, think) }, Term { at: 0, ty, kind: .Function(state.next) }))
+    }
+    visit(f.steps) { term => if term.kind is .Assign(_, _) | .Call(_) { moves.push(term.clone()) } }
+    if f.result is .Some(result) {
+        for value in returned(f.steps) {
+            moves.push(assignment(value.at, Term { at: value.at, ty: value.ty.clone(), kind: .Read(result) }, value))
+        }
+    }
+    moves
+}
+
+/// What some statements give back.
+priv fn returned(steps: [Step]) -> Vec<Term> {
+    let values: Vec<Term> = []
+    for step in steps {
+        match step.kind {
+            .Return(.Some(value)) => values.push(value.clone())
+            .If(_, then, otherwise) => {
+                values.append_move(returned(then))
+                values.append_move(returned(otherwise))
+            }
+            .While(_, body) => values.append_move(returned(body))
+            .Return(.None) | .Do(_) | .Break | .Continue => {}
+        }
+    }
+    values
+}
+
+/// Has a function run for an entity.
+priv fn Holdings.run(mut h: Holdings, function: FunctionId, breed: Thing) {
+    if h.runs[function].contains(breed) { return }
+    h.runs.update_at(function) { breeds => let _ = breeds.insert(breed) }
+    h.size += 1
+}
+
+/// The same, unless it's only known that the entity was found.
+priv fn Holdings.run_or_lend(mut h: Holdings, function: FunctionId, breed: Thing) {
+    if breed.is_found() || h.is_for_any(function) { let _ = h.lent.insert((function, breed)) } else { h.run(function, breed) }
+}
+
+/// Whether a function runs for whatever was found, so that there's nothing more to learn about what it runs for.
+priv fn Holdings.is_for_any(h: Holdings, function: FunctionId) -> bool { h.runs[function].items_view().any { breed => breed.is_found() } }
+
+priv fn Thing.is_found(thing: Thing) -> bool { thing is .Found | .Given(_) }
+
+/// Has a slot hold something. A function in a field runs for the entity sooner or later.
+priv fn Holdings.add(mut h: Holdings, p: Program, owner: Option<Thing>, slot: SlotId, thing: Thing) {
+    let things = h.held(owner, slot)
+    if !things.insert(thing) { return }
+    h.sets.insert((owner, slot), things)
+    h.size += 1
+    let .Some(breed) = owner else { return }
+    h.add(p, .None, slot, thing)
+    if thing is .Function(function) && p.slots[slot].home == .Field { h.run_or_lend(function, if breed == .Found { .Given(slot) } else { breed }) }
+}
+
+priv fn Holdings.held(h: Holdings, owner: Option<Thing>, slot: SlotId) -> Set<Thing> { h.sets.get_cloned((owner, slot)) ?? Set.new() }
+
+/// Has everything hold what it can after an assignment or a call.
+priv fn Holdings.follow(mut h: Holdings, p: Program, run: Run, term: Term) {
+    match term.kind {
+        .Assign(target, value) if value.ty is .Entity | .Function(_, _) => h.assign(p, run, target, value)
+        .Call(call) => h.call(p, run, call)
+        _ => {}
+    }
+}
+
+priv fn Holdings.assign(mut h: Holdings, p: Program, run: Run, target: Term, value: Term) {
+    let .Some(slot) = target.slot() else { return }
+    let .Member(object, _) = target.kind else {
+        for thing in h.values(p, run, value).items_view() {
+            h.add(p, p.owner(run, slot), slot, thing)
+        }
+        return
+    }
+    for owner in h.values(p, run, object).items_view() {
+        for thing in h.values_with(p, run, value, object, owner).items_view() {
+            h.add(p, .Some(owner), slot, thing)
+        }
+    }
+}
+
+priv fn Holdings.call(mut h: Holdings, p: Program, run: Run, call: Call) {
+    let me = call.me ?? Term { at: 0, ty: .Entity, kind: .Read(p.functions[run.function].me) }
+    let is_own_function = call.callee.kind is .Member(object, _) && object.is_same(me)
+    for breed in h.values(p, run, me).items_view() {
+        let is_sure = is_own_function || breed == run.me || breed == .Spawned(run.function)
+        for thing in h.values_with(p, run, call.callee, me, breed).items_view() {
+            let .Function(callee) = thing else { continue }
+            if is_sure { h.run_or_lend(callee, breed) } else { let _ = h.lent.insert((callee, breed)) }
+            let runners = if h.runs[callee].contains(breed) { only(breed) } else { h.runs[callee].clone() }
+            for n in 0..std.num.min(call.arguments.len(), p.functions[callee].params.len()) {
+                for argument in h.values(p, run, call.arguments[n]).items_view() {
+                    for runner in runners.items_view() {
+                        h.add(p, .Some(runner), p.functions[callee].params[n], argument)
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Whose a variable is, while a function runs.
+priv fn Program.owner(p: Program, run: Run, slot: SlotId) -> Option<Thing> {
+    match p.slots[slot].home {
+        .Param | .Local | .Result => .Some(run.me)
+        .Global | .Field | .Passed | .Member => .None
+    }
+}
+
+/// What a term can be as a function runs.
+priv fn Holdings.values(h: Holdings, p: Program, run: Run, term: Term) -> Set<Thing> {
+    match term.kind {
+        .Function(own) => only(.Function(own))
+        .Read(slot) if slot == p.functions[run.function].me => only(run.me)
+        .Read(slot) if p.world == .Some(slot) => Set.new()
+        .Read(slot) if slot == p.functions[run.function].other || is_engine_slot(p, slot) => only(.Found)
+        .Read(slot) | .Inner(_, slot) => h.held(p.owner(run, slot), slot)
+        .Member(object, slot) => {
+            let found: Set<Thing> = Set.new()
+            for owner in h.values(p, run, object).items_view() {
+                found.append(h.in_field(p, owner, slot))
+            }
+            found
+        }
+        .Index(whole, _) => h.values(p, run, whole)
+        .Assign(_, value) => h.values(p, run, value)
+        .Call(call) => {
+            if p.engine_function(call) is .Some(engine) { return only(if engine.name == "spawn" { .Spawned(run.function) } else { .Found }) }
+            let found: Set<Thing> = Set.new()
+            for thing in h.values(p, run, call.callee).items_view() {
+                if thing is .Function(callee) && p.functions[callee].result is .Some(slot) { found.append(h.held(.None, slot)) }
+            }
+            found
+        }
+        _ => Set.new()
+    }
+}
+
+/// What a term can be while `object` is of a certain breed: if it's a field of that, it's only what such a one has there.
+priv fn Holdings.values_with(h: Holdings, p: Program, run: Run, term: Term, object: Term, breed: Thing) -> Set<Thing> {
+    if term.kind is .Member(from, field) && from.is_same(object) { h.in_field(p, breed, field) } else { h.values(p, run, term) }
+}
+
+/// What a field of an entity can hold.
+priv fn Holdings.in_field(h: Holdings, p: Program, owner: Thing, slot: SlotId) -> Set<Thing> {
+    let is_known = match owner {
+        .Found | .Function(_) => false
+        .Given(field) => field == slot
+        .Placed(_) | .Spawned(_) => true
+    }
+    if !is_known && p.slots[slot].ty is .Function(_, _) { return h.held(.None, slot) }
+    if !is_known || (LINKS.any { name => name == p.slots[slot].name }) { return only(.Found) }
+    let held = h.held(.Some(owner), slot)
+    for thing in h.held(.Some(.Found), slot).items_view() {
+        // A found entity that's given a function is of a breed that the function runs for.
+        if thing is .Function(f) && !h.runs[f].contains(owner) && !h.is_for_any(f) { continue }
+        let _ = held.insert(thing)
+    }
+    held
+}
+
+priv fn only(thing: Thing) -> Set<Thing> {
+    let set: Set<Thing> = [thing]
+    set
+}
+
+/// Whether a value can be a certain function, wherever the function that has it runs.
+pub fn Holdings.can_be(h: Holdings, p: Program, function: FunctionId, value: Term, held: FunctionId) -> bool {
+    h.runs[function].items_view().any { me => h.values(p, Run { function, me }, value).contains(.Function(held)) }
+}

@@ -106,7 +106,7 @@ pub fn func_pump(mut w: World, me: qc.Entity) {
 | `self.think = world.no_function`, which is how `b2qc` writes `.None` | `.None`, if nothing sets the field |
 | `held = self.th_run`, where `held` is declared as a function | A variable: a local if every function sets it before using it |
 | `if (self.th_run) self.th_run ();` | `if w.ents[me].th_run is .Some(th_run) { th_run(mut w, me) }` |
-| `if (self.touch == Demon_JumpTouch)` | A field, `touch_is_demon_jump_touch`, which is set along with `touch`: Blood can't compare functions |
+| `if (self.touch == Demon_JumpTouch)` | A field, `touch_is_demon_jump_touch`, which is set along with `touch` wherever that may have held or may get this function: Blood can't compare functions |
 | `find (world, targetname, s)` | `w.find(qc.WORLD) { e => w.ents[e].targetname == s }` |
 | `a && random () < 0.5` | `let by_chance = w.engine.random() < 0.5`, then `a && by_chance`: QuakeC works out both sides. With `-F lo` it doesn't, and it's Blood's own `&&` |
 | `a = b && c;` | With `--std qcc`, `a = b`, which is what it means to id's compiler |
@@ -198,9 +198,10 @@ With `--std qcc` it also tells you what id's compiler loses:
 | [track.blood](track.blood) | What each variable stands for along the way, through both branches of an `if` |
 | [analysis/scope.blood](analysis/scope.blood) | Finds where each variable is declared, and which can share a name |
 | [analysis/share.blood](analysis/share.blood) | Finds entities that need a variable, as in `self.enemy.health` |
+| [analysis/breed.blood](analysis/breed.blood) | Which functions the fields of each kind of entity can hold |
 | [analysis/recursion.blood](analysis/recursion.blood) | Finds what a function loses by calling itself |
 | [analysis/literal.blood](analysis/literal.blood) | Finds globals that share a place with a literal |
-| [rewrite/mark.blood](rewrite/mark.blood) | Gives comparisons of functions a field |
+| [rewrite/mark.blood](rewrite/mark.blood) | Gives each comparison with a function a field for its answer |
 | [rewrite/tidy.blood](rewrite/tidy.blood) | Drops what's left over |
 | [write/name.blood](write/name.blood) | Picks names |
 | [write/value.blood](write/value.blood), [write/call.blood](write/call.blood), [write/body.blood](write/body.blood) | Write expressions, calls and statements |
