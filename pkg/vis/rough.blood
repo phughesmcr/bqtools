@@ -1,0 +1,176 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Follows flow.c in id's vis and vis.blood in blood-qbsp. Copyright id Software and others: see COPYRIGHT.
+
+/// The rough answer: what could be seen if sight only had to keep going forward. It takes seconds where the exact answer
+/// can take hours, and it never leaves out what the exact one has.
+///
+/// Take any way through an opening. A line that uses it goes on into the next cluster and out of that by another way,
+/// and so on. Each of those later openings has a part in front of the first one, and the first has a part behind each of
+/// the later ones. So whoever starts there and only takes such ways reaches everything that a line can reach.
+namespace vis
+
+/// How many ways one flood follows at once, with a bit for each.
+priv const LANES: u64 = 64
+
+/// How many floods a core does before it hands them in.
+priv const FLOODS_AT_ONCE: u64 = 16
+
+/// Which lanes may use something, and for which flood that was worked out.
+@derive(Copy)
+priv struct Known {
+    flood: u64
+    lanes: u64
+}
+
+/// What a flood needs to remember. It's kept from one to the next, so that its room is used again.
+priv struct Flood {
+    /// Counts the floods, from 1.
+    number: u64
+    /// The lanes that have reached each cluster.
+    seen: Vec<u64>
+    /// Those of them that haven't gone on from there yet.
+    waiting: Vec<u64>
+    queue: Vec<u32>
+    /// The lanes that each portal has a part in front of.
+    ahead: Vec<Known>
+    /// The lanes that start behind each plane.
+    behind: Vec<Known>
+}
+
+/// Works out the rough answer, on every core.
+pub fn find_roughly(p: bsp.Portals) -> Visible needs { std.tasks.Tasks } {
+    let g = graph_of(p)
+    let floods = plan_floods(g)
+    let starts = [i * FLOODS_AT_ONCE for i in 0..(floods.len() + FLOODS_AT_ONCE - 1) / FLOODS_AT_ONCE]
+    let v = nothing_visible(p)
+    // A few at a time, since what they hand in takes far more room than the answer.
+    let at_once = std.tasks.Tasks.width() * 4
+    let done: u64 = 0
+    while done < starts.len() {
+        let now = starts[done..std.num.min(done + at_once, starts.len())]
+        let answers = std.tasks.par_map_dynamic(now, 1) { start =>
+            rows_of_floods(g, floods[start..std.num.min(start + FLOODS_AT_ONCE, floods.len())])
+        }
+        for i in 0..now.len() { add_rows(mut v, g, floods[now[i]..], answers[i]) }
+        done += now.len()
+    }
+    keep_mutual(mut v)
+    v
+}
+
+/// Shares the ways out among floods. All ways of a flood look in the same direction, and those that start farther along
+/// it come later.
+priv fn plan_floods(g: Graph) -> Vec<Vec<u32>> {
+    let order = Vec.from_fn(g.ways.len()) { i => i.to_u32() }
+    order.sort_by_key { way => g.ways[way.to_u64()].plane }
+    let floods: Vec<Vec<u32>> = []
+    for way in order {
+        let last = floods.len()
+        if last > 0 && floods[last - 1].len() < LANES && normal_of(g, floods[last - 1][0]) == normal_of(g, way) {
+            floods[last - 1].push(way)
+        } else {
+            floods.push([way])
+        }
+    }
+    floods
+}
+
+priv fn normal_of(g: Graph, way: u32) -> bsp.Point { g.planes[g.ways[way.to_u64()].plane.to_u64()].normal }
+
+/// What each way of some floods sees: a row of clusters for each, in order.
+priv fn rows_of_floods(g: Graph, floods: [Vec<u32>]) -> Vec<u64> {
+    let f = Flood {
+        number: 0,
+        seen: Vec.filled(g.cluster_count, 0),
+        waiting: Vec.filled(g.cluster_count, 0),
+        queue: [],
+        ahead: Vec.filled(g.shapes.len(), Known { flood: 0, lanes: 0 }),
+        behind: Vec.filled(g.planes.len(), Known { flood: 0, lanes: 0 }),
+    }
+    let rows: Vec<u64> = []
+    for ways in floods {
+        run_flood(mut f, g, ways)
+        put_rows(mut rows, f.seen, ways.len())
+    }
+    rows
+}
+
+priv fn run_flood(mut f: Flood, g: Graph, ways: [u32]) {
+    f.number += 1
+    for lanes in mut f.seen { lanes = 0 }
+    f.queue.clear()
+    for i in 0..ways.len() { reach(mut f, g.ways[ways[i].to_u64()].to, 1 << i) }
+    let next: u64 = 0
+    while next < f.queue.len() {
+        let here = f.queue[next].to_u64()
+        next += 1
+        let lanes = f.waiting[here]
+        f.waiting[here] = 0
+        for way in g.ways[g.first[here]..g.first[here + 1]] {
+            let new = lanes & ~f.seen[way.to.to_u64()]
+            if new == 0 { continue }
+            let through = new & lanes_ahead(mut f, g, ways, way.portal) & lanes_behind(mut f, g, ways, way.plane)
+            if through != 0 { reach(mut f, way.to, through) }
+        }
+    }
+}
+
+/// Notes that some lanes have reached a cluster for the first time.
+priv fn reach(mut f: Flood, cluster: u32, lanes: u64) {
+    let i = cluster.to_u64()
+    if f.waiting[i] == 0 { f.queue.push(cluster) }
+    f.waiting[i] |= lanes
+    f.seen[i] |= lanes
+}
+
+/// The lanes that a portal has a part in front of. The lanes look the same way, so it's all of them up to one of them.
+priv fn lanes_ahead(mut f: Flood, g: Graph, ways: [u32], portal: u32) -> u64 {
+    let known = f.ahead[portal.to_u64()]
+    if known.flood == f.number { return known.lanes }
+    let lanes: u64 = 0
+    for i in 0..ways.len() {
+        if !reaches_past(g.shapes[portal.to_u64()], g.planes[g.ways[ways[i].to_u64()].plane.to_u64()]) { break }
+        lanes |= 1 << i
+    }
+    f.ahead[portal.to_u64()] = Known { flood: f.number, lanes }
+    lanes
+}
+
+/// The lanes that start behind a plane, at least with a part of their opening.
+priv fn lanes_behind(mut f: Flood, g: Graph, ways: [u32], plane: u32) -> u64 {
+    let known = f.behind[plane.to_u64()]
+    if known.flood == f.number { return known.lanes }
+    let lanes: u64 = 0
+    for i in 0..ways.len() {
+        if starts_before(g.shapes[g.ways[ways[i].to_u64()].portal.to_u64()], g.planes[plane.to_u64()]) { lanes |= 1 << i }
+    }
+    f.behind[plane.to_u64()] = Known { flood: f.number, lanes }
+    lanes
+}
+
+/// Adds a row for each lane. A flood knows the lanes of each cluster, and a row has the clusters of a lane.
+priv fn put_rows(mut rows: Vec<u64>, seen: [u64], lanes: u64) {
+    let words = words_for(seen.len())
+    let start = rows.len()
+    for _ in 0..lanes * words { rows.push(0) }
+    for word in 0..words {
+        let square = [0u64; 64]
+        for i in 0..std.num.min(seen.len() - word * 64, 64) { square[i] = seen[word * 64 + i] }
+        turn(mut square)
+        for lane in 0..lanes { rows[start + lane * words + word] = square[lane] }
+    }
+}
+
+/// Adds what the ways of some floods see to the clusters that they lead out of.
+priv fn add_rows(mut v: Visible, g: Graph, floods: [Vec<u32>], rows: [u64]) {
+    let words = words_for(g.cluster_count)
+    let at: u64 = 0
+    for ways in floods {
+        for way in ways {
+            if at == rows.len() { return }
+            let from = g.ways[way.to_u64()].from.to_u64() * words
+            for i in 0..words { v.rows[from + i] |= rows[at + i] }
+            at += words
+        }
+    }
+}
