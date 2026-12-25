@@ -15,7 +15,7 @@ provide { std.tasks.PoolTasks } {
 picture.rgba()                                      // four bytes a pixel, as windows and PNG files take them
 ```
 
-It draws the level with its textures, its light, its water and its sky, and what is in it: doors, lifts and buttons, monsters, items and torches.
+It draws the level with its textures, its light, its water and its sky, and what is in it: doors, lifts and buttons, monsters, items and torches, explosions, blood and smoke.
 
 | File | |
 |---|---|
@@ -32,6 +32,8 @@ It draws the level with its textures, its light, its water and its sky, and what
 | [bands.blood](bands.blood) | Colours the picture by the plan, on every core |
 | [figures.blood](figures.blood) | Adds monsters, items and torches to it |
 | [floors.blood](floors.blood) | The light at their feet |
+| [sprites.blood](sprites.blood) | Adds explosions and other flat pictures |
+| [specks.blood](specks.blood) | Particles: sparks, blood and smoke |
 | [sight.blood](sight.blood) | What the level's visibility table lets you see |
 | [view.blood](view.blood) | Where places come out in the picture |
 | [outline.blood](outline.blood) | Which pixels a polygon covers |
@@ -100,6 +102,17 @@ A game moves its monsters ten times a second. So that they move smoothly all the
 
 A model gets the light of the floor under it. The sides that face up and east get more of it than the others. `glows` is for flames, which give their own.
 
+An explosion or a bubble is a sprite: a flat picture that hangs in the air. `World.add_sprite` takes it, and it's a thing like the others. Its file says whether it turns to you, and whether it stays upright. A frame of several pictures shows them in turn, by `age`. A sprite looks as it was painted, whatever the light.
+
+Sparks, blood and smoke are specks. Each has a place, a colour of the palette and a strength, and you see through the weak ones:
+
+```text
+let spark = render.Speck { place, colour: 111, strength: 0.5 }
+renderer.draw(world, render.Scene { camera, time, specks: [spark] }, mut picture)
+```
+
+They are round, and get smaller further away. [particles](../particles/README.md) knows how they move.
+
 ## Light
 
 A level comes with samples of its light, one every 16 texels or so. A pixel gets a blend of the four around it, so that light changes smoothly over a wall. A sample can have up to four styles, and each flickers in its own way.
@@ -121,6 +134,9 @@ Everything has the shape, the place and the light that it has in FTEQW. In pictu
 - **The light under a monster is a blend of the four samples around it**, as it is on the floor itself. FTEQW takes one of the four, and a monster gets brighter and darker in steps as it walks.
 - **Only a floor gives light to a monster.** FTEQW takes the first face on the way down, from whichever side, so a monster under a low ceiling can get the light of the room above.
 - **A frame's light and shade go smoothly to the next**, as its shape does.
+- **A speck in view always has a pixel.** In a small picture, FTEQW's can be smaller than that, and then many of them don't show.
+- **A sprite that lies flat to you and is rolled** is turned by as many degrees as its angle says. FTEQW takes the degrees for radians, and Quake didn't.
+- **No sprite takes light.** FTEQW gives some to those with `!` in their name.
 - **In a level without light, monsters look as they were painted**, like everything else in it. In FTEQW they are half black.
 
 ## What it can take
