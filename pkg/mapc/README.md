@@ -15,7 +15,7 @@ world.seen.portals(.Clear)                             // where one can see from
 
 let made = compiled.level(map)                         // made.level is a `bsp.Level`, still without light
 made.textures                                          // the names of the pictures that it needs, in order
-made.entities                                          // for each face, which entity of the map it's from
+made.wishes                                            // what is asked of the light, for each of its `tex_infos`
 ```
 
 [bqbsp](../../apps/bqbsp/README.md) does all this from the command line.
@@ -27,6 +27,7 @@ made.entities                                          // for each face, which e
 | [polygon.blood](polygon.blood) | Flat shapes and boxes |
 | [solid.blood](solid.blood) | The shape of a brush, and what can be wrong with it |
 | [part.blood](part.blood) | Which brushes are the world, and which are things in it |
+| [origin.blood](origin.blood) | The point that a thing turns around |
 | [volume.blood](volume.blood) | The brushes for each tree, grown for the boxes that collide with them |
 | [tree.blood](tree.blood) | A tree, and how to ask it |
 | [build.blood](build.blood) | Makes a tree |
@@ -50,6 +51,7 @@ made.entities                                          // for each face, which e
 | [corners.blood](corners.blood) | Makes corners at nearly the same place the same one |
 | [seams.blood](seams.blood) | Closes the seams between surfaces |
 | [bounds.blood](bounds.blood) | The boxes around leaves and nodes |
+| [wishes.blood](wishes.blood) | What a brush asks of the light |
 | [level.blood](level.blood) | Puts it all into the tables of a level |
 | [compile.blood](compile.blood) | Takes a map through all of this |
 | [testing/](testing/random_tests.blood) | Maps made up at random, and [the long way to find out what is at a point](testing/slow_tests.blood) |
@@ -64,12 +66,24 @@ The first of its sides whose texture says anything decides.
 | `*lava...`, `*slime...`, any other `*...` | Lava, slime, water |
 | `clip` | Stops players and monsters, and can't be seen |
 | `hint` | Fills nothing. Space is divided along its sides, except those with `hintskip` or `skip` |
-| `origin` | Left out so far |
+| `origin` | Fills nothing. Its middle is the point that a thing turns around |
 | `skip` | Says nothing. A brush with only this is solid |
 | `{...` | A fence: solid, and one sees through the holes in its picture |
 | anything else | Solid |
 
-Where brushes overlap, solid comes first, then sky, lava, slime and water. Brushes of `func_group` and `func_detail` join the world, and so do those of `func_detail_wall`. Those of `func_detail_fence` are fences, whatever their texture is. Those of `func_detail_illusionary` join it too, and nothing collides with them. Whatever else has brushes is a part of its own, in which liquids and sky are solid.
+Where brushes overlap, solid comes first, then sky, lava, slime and water. Brushes of these classes join the world:
+
+| Class | |
+|---|---|
+| `func_group` | As if they were the world's own |
+| `func_detail`, `func_detail_wall` | Detail: they don't divide the level into places |
+| `func_detail_fence` | Detail, and fences whatever their texture is |
+| `func_detail_illusionary` | Detail that nothing collides with. Liquids stay liquids |
+| `func_illusionary_visblocker` | Nothing collides with them, and what's behind them needn't be drawn: fog, or a waterfall |
+
+Whatever else has brushes is a part of its own, in which liquids and sky are solid. If one of its brushes is an `origin`, its model is written as seen from there, and the entity gets the key `origin`, so a mod can turn it around that point.
+
+Liquids of the world and the brushes of a `func_illusionary_visblocker` are seen from the inside too. The key `_mirrorinside` changes that: `1` for fences, for what nothing collides with and for all that moves, and `0` for none.
 
 No brush stops a map from being compiled. One without an inside, or that never ends, is left out, and so is a side whose three points are on one line. A brush whose sides disagree counts as what the first says, as in ericw-tools. Each of these gives a warning with its line.
 
@@ -203,20 +217,22 @@ These are all 54 maps of LibreQuake added up, next to ericw-tools 2.0.0-alpha11:
 
 | | `mapc` | ericw-tools |
 |---|---|---|
-| Surfaces | 428,866 | 532,969 |
-| Corners | 530,279 | 570,744 |
-| Edges | 990,689 | 1,171,168 |
+| Surfaces | 428,973 | 532,969 |
+| Corners | 530,287 | 570,744 |
+| Edges | 990,855 | 1,171,168 |
 | Planes | 170,951 | 178,714 |
-| Nodes | 218,828 | 294,491 |
-| Leaves | 137,252 | 182,723 |
+| Nodes | 218,802 | 294,491 |
+| Leaves | 137,226 | 182,723 |
 | Clip nodes | 297,986 | 745,274 |
-| Ways that a texture lies | 98,349 | 91,393 |
+| Ways that a texture lies | 98,957 | 91,393 |
 | Time for all of them | 7.8 s | 276 s |
 | The slowest, `lq_e2m5` | 1.1 s | 33.5 s |
 
 Both ran in turn on the same computer with 12 cores, which had other work too. The largest map tried, shib5 with 32,725 brushes, took 4 to 8 s there, and has 209,110 surfaces.
 
 A large world without any detail is hardest, since nothing says which walls matter most. `shib4` is one. It has 90,480 nodes here and 118,881 with ericw-tools, and 185,025 clip nodes instead of 9,831,229.
+
+Keys such as `_phong`, `_minlight` or `_shadow` on what joins the world ask something of the light on its brushes. The entity is gone by then. So surfaces that ask for something else have an entry of their own in the table of ways that a texture lies, and `wishes` says for each entry what that is.
 
 ## Trees to collide with
 
@@ -248,7 +264,7 @@ What a mod or a player can notice is as in other compilers. These are different:
 - **Closed rooms stay open in the trees to collide with.** ericw-tools fills those that no thing has its middle in. But a monster that's written a few units too high can be in such a place, and then it's stuck: in ericw's `lq_e4m4` and `lq_e4m5` that happens to seven, and in `lq_e2m5` and `lq_e1m8` four items fall out of the level. Here they are where they should be. It costs a tenth of these nodes over all of LibreQuake's maps.
 - **Nothing is drawn inside of solid.** Up to 8% of the area that ericw-tools draws is behind walls, where nobody gets to.
 - **Walls behind a fence are drawn**, also if the fence is part of the world. ericw-tools leaves those out.
-- **Not supported so far:** `func_illusionary_visblocker`, `_mirrorinside`, models with an `origin` brush, and the keys that ericw's `light` reads for single brushes, such as `_phong`. The number of each face's entity is there for those.
+- **An `origin` brush in a `func_detail`** or another class that joins the world gives a warning, and is left out. ericw-tools moves the detail to the middle of the level.
 
 ## How it's tested
 

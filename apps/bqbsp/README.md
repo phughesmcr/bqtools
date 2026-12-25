@@ -43,7 +43,11 @@ $ ./bqbsp room.map
 room.map:212: the level has a hole: there's a way from this `light` to the outside
 ```
 
-Editors draw that file as a line, and Quake shows it with `pointfile`. A level with a hole can still be played, so the exit status is 0, or 1 with `--leaktest`. Of the two files only the one that fits stays, so an old one doesn't lead you astray. That's why neither the map nor the level can be a `.prt` or `.pts` file.
+Editors draw that file as a line, and Quake shows it with `pointfile`. A level with a hole can still be played, so the exit status is 0, or 1 with `--leaktest`. Of the two files only the one that fits stays, so an old one doesn't lead you astray.
+
+Some brushes ask something of the light, with keys such as `_phong`, `_minlight` or `_shadow`. That goes into a `.texinfo.json` file for [bqlight](../bqlight/README.md), in the same form as ericw-tools has it. If no brush does, there's no such file.
+
+Neither the map nor the level can have a name that ends in `.prt`, `.pts` or `.texinfo.json`, since those files are written and removed beside the level.
 
 ## Textures
 
