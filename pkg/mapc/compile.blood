@@ -21,6 +21,14 @@ pub struct PartTrees {
     pub player: Tree
     /// The same for big monsters.
     pub big_monster: Tree
+    /// What there is to draw of `seen`, in the order of its nodes.
+    pub surfaces: Vec<Surface>
+    /// How textures lie on the surfaces.
+    pub looks: Vec<Look>
+    /// The boxes around the leaves and nodes of `seen`.
+    pub bounds: Bounds
+    /// The box around all of its brushes. `None` if there aren't any.
+    pub box: Option<Box>
 }
 
 /// Makes the trees of a map. It gives the same ones however many threads there are.
@@ -35,7 +43,7 @@ pub fn compile(map: mapfile.Map) -> Compiled needs { std.tasks.Tasks } {
         let solids = parts[job / USES.len()].solids
         let use = USES[job % USES.len()]
         // Only the world has an outside. A door is seen and touched from there.
-        if job < USES.len() { world_tree(solids, use, reach, occupants) } else { Finished { tree: thing_tree(solids, use, reach) } }
+        if job < USES.len() { world_tree(solids, use, reach, occupants) } else { thing_tree(solids, use, reach) }
     }
     let leak: Option<Leak> = .None
     match finished[0].seal {
@@ -50,18 +58,56 @@ pub fn compile(map: mapfile.Map) -> Compiled needs { std.tasks.Tasks } {
             warnings.push(Warning { line: map.entities[0].line, text: NOBODY })
         }
     }
-    Compiled { parts: [trees_from(parts[i].entity, finished[i * USES.len()..]) for i in 0..parts.len()], warnings, leak }
+    for job in finished { warn_of_fine(job.sight, mut warnings) }
+    Compiled { parts: [trees_from(parts[i], finished[i * USES.len()..]) for i in 0..parts.len()], warnings, leak }
 }
 
 /// A tree without what doesn't matter.
 priv struct Finished {
     tree: Tree
     seal: Seal = .Tight
+    /// Only for the tree of what is seen.
+    sight: Sight = Sight {}
+}
+
+/// What there is to draw.
+priv struct Sight {
+    surfaces: Vec<Surface> = []
+    looks: Vec<Look> = []
+    bounds: Bounds = Bounds { leaves: [], nodes: [] }
+}
+
+priv fn sight_of(solids: [Solid], volumes: [Volume], t: Tree) -> Sight needs { std.tasks.Tasks } {
+    let looks = Looks {}
+    let numbers = [[looks.number(look) for look in solid.looks] for solid in solids]
+    let openings = openings_of(t)
+    Sight { surfaces: surfaces_of(solids, volumes, t, openings, looks, numbers), bounds: bounds_of(t, openings), looks: move looks.list }
+}
+
+/// Warns of sides that an engine can't have light for, once for each way that a texture lies.
+priv fn warn_of_fine(sight: Sight, mut warnings: Vec<Warning>) {
+    let is_fine = Vec.filled(sight.looks.len(), false)
+    for s in sight.surfaces { if s.is_too_fine { is_fine[s.look.to_u64()] = true } }
+    for i in 0..is_fine.len() {
+        if is_fine[i] { warnings.push(Warning { line: sight.looks[i].line, text: "the texture of this side is too small to have light on it" }) }
+    }
 }
 
 /// The first three trees, which are in the order of `USES`.
-priv fn trees_from(entity: u64, trees: [Finished]) -> PartTrees {
-    PartTrees { entity, seen: trees[0].tree.clone(), player: trees[1].tree.clone(), big_monster: trees[2].tree.clone() }
+priv fn trees_from(part: Part, trees: [Finished]) -> PartTrees {
+    let sight = trees[0].sight.clone()
+    let corners: Vec<bsp.Point> = []
+    for solid in part.solids { corners.push(solid.box.low); corners.push(solid.box.high) }
+    PartTrees {
+        entity: part.entity
+        seen: trees[0].tree.clone()
+        player: trees[1].tree.clone()
+        big_monster: trees[2].tree.clone()
+        surfaces: sight.surfaces
+        looks: sight.looks
+        bounds: sight.bounds
+        box: if corners.is_empty() { .None } else { .Some(box_around(corners)) }
+    }
 }
 
 /// Makes a tree of the world. If the world has no hole, all that's outside of it counts as solid.
@@ -72,15 +118,25 @@ priv fn world_tree(solids: [Solid], use: Use, reach: f64, occupants: [Occupant])
     let ways_from = ways_from_leaves(tree, openings)
     let outside = go_around(tree, openings, ways_from)
     let seal = seal_of(tree, openings, outside, occupants)
-    if seal is .Tight { fill_outside(mut tree, openings, ways_from, outside) }
-    Finished { tree: second_tree(move plan, move tree, openings, use), seal }
+    if seal is .Tight {
+        fill_outside(mut tree, outside)
+        if use is .Seeing { fill_unseen(mut tree, openings, ways_from, occupants) }
+    }
+    finished(solids, move plan, move tree, openings, use, move seal)
 }
 
-priv fn thing_tree(solids: [Solid], use: Use, reach: f64) -> Tree needs { std.tasks.Tasks } {
+/// Makes the second tree, and what there is to draw if that's what it's for.
+priv fn finished(solids: [Solid], move plan: Plan, move first: Tree, openings: Openings, use: Use, move seal: Seal) -> Finished needs { std.tasks.Tasks } {
+    let tree = second_tree(mut plan, move first, openings, use)
+    let sight = if use is .Seeing { sight_of(solids, plan.volumes, tree) } else { Sight {} }
+    Finished { tree, seal, sight }
+}
+
+priv fn thing_tree(solids: [Solid], use: Use, reach: f64) -> Finished needs { std.tasks.Tasks } {
     let plan = plan_of(solids, use, reach)
     let tree = grow_tree(plan)
     let openings = openings_of(tree)
-    second_tree(move plan, move tree, openings, use)
+    finished(solids, move plan, move tree, openings, use, .Tight)
 }
 
 priv fn plan_of(solids: [Solid], use: Use, reach: f64) -> Plan {
@@ -90,7 +146,7 @@ priv fn plan_of(solids: [Solid], use: Use, reach: f64) -> Plan {
 }
 
 /// Makes a tree that says the same as the first one, but is only divided along walls that something can come to.
-priv fn second_tree(move plan: Plan, move first: Tree, openings: Openings, use: Use) -> Tree needs { std.tasks.Tasks } {
+priv fn second_tree(mut plan: Plan, move first: Tree, openings: Openings, use: Use) -> Tree needs { std.tasks.Tasks } {
     keep_reached_walls(mut plan.volumes, first, openings)
     plan.known = .Some(move first)
     let tree = grow_tree(plan)

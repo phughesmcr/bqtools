@@ -1,6 +1,6 @@
 # mapc
 
-Turns the brushes of a map into the trees of a level. A brush is the space behind all of its sides, and an engine can't work with that: it would have to go through all of them to find out what is at one point. A tree answers with a few questions. This never touches a file. You bring the map, as [mapfile](../mapfile/README.md) reads it.
+Turns the brushes of a map into a level: the trees that an engine asks what is where, and the surfaces that it draws. A brush is the space behind all of its sides, and an engine can't work with that: it would have to go through all of them to find out what is at one point. A tree answers with a few questions. This never touches a file. You bring the map, as [mapfile](../mapfile/README.md) reads it, and put the pictures of the textures in.
 
 ```text
 let compiled = mapc.compile(map)                       // uses every core, so it needs `std.tasks.Tasks`
@@ -12,9 +12,13 @@ world.player.find(bsp.point(0.0, 0.0, 24.0))           // solid where a player c
 
 compiled.leak                                          // the way out, if the level has a hole
 world.seen.portals(.Clear)                             // where one can see from room to room, for [vis](../vis/README.md)
+
+let made = compiled.level(map)                         // made.level is a `bsp.Level`, still without light
+made.textures                                          // the names of the pictures that it needs, in order
+made.entities                                          // for each face, which entity of the map it's from
 ```
 
-It stops there so far. The surfaces and the level itself are still to come.
+[bqbsp](../../apps/bqbsp/README.md) does all this from the command line.
 
 | File | |
 |---|---|
@@ -37,6 +41,14 @@ It stops there so far. The surfaces and the level itself are still to come.
 | [reached.blood](reached.blood) | Which sides something can come to |
 | [prune.blood](prune.blood) | Takes nodes out that nobody needs |
 | [portals.blood](portals.blood) | The openings that one can see through |
+| [look.blood](look.blood) | How a texture lies on a side |
+| [surface.blood](surface.blood) | What is seen of the sides of brushes |
+| [merge.blood](merge.blood) | Puts surfaces together that the tree has cut apart |
+| [divide.blood](divide.blood) | Cuts those that are too large for an engine |
+| [corners.blood](corners.blood) | Makes corners at nearly the same place the same one |
+| [seams.blood](seams.blood) | Closes the seams between surfaces |
+| [bounds.blood](bounds.blood) | The boxes around leaves and nodes |
+| [level.blood](level.blood) | Puts it all into the tables of a level |
 | [compile.blood](compile.blood) | Takes a map through all of this |
 | [testing/](testing/random_tests.blood) | Maps made up at random, and [the long way to find out what is at a point](testing/slow_tests.blood) |
 
@@ -52,9 +64,10 @@ The first of its sides whose texture says anything decides.
 | `hint` | Fills nothing. Space is divided along its sides, except those with `hintskip` or `skip` |
 | `origin` | Left out so far |
 | `skip` | Says nothing. A brush with only this is solid |
+| `{...` | A fence: solid, and one sees through the holes in its picture |
 | anything else | Solid |
 
-Where brushes overlap, solid comes first, then sky, lava, slime and water. Brushes of `func_group` and `func_detail` join the world, and so do those of `func_detail_wall` and `func_detail_fence`. Those of `func_detail_illusionary` do too, and nothing collides with them. Whatever else has brushes is a part of its own, in which liquids and sky are solid.
+Where brushes overlap, solid comes first, then sky, lava, slime and water. Brushes of `func_group` and `func_detail` join the world, and so do those of `func_detail_wall`. Those of `func_detail_fence` are fences, whatever their texture is. Those of `func_detail_illusionary` join it too, and nothing collides with them. Whatever else has brushes is a part of its own, in which liquids and sky are solid.
 
 No brush stops a map from being compiled. One without an inside, or that never ends, is left out, and so is a side whose three points are on one line. A brush whose sides disagree counts as what the first says, as in ericw-tools. Each of these gives a warning with its line.
 
@@ -101,7 +114,7 @@ Nobody gets to see a level from outside, but the tree has the space there too. O
    and doesn't reach the light.       counts as solid.
 ```
 
-From the outermost leaf it goes through every opening to the next one, and stops only at what is solid and at sky. If it comes to a thing in the level, such as a light or a player, the level has a hole. Then there's a warning with the line of that thing, `leak` has the way there through the fewest openings, and the outside stays. If it comes to none, all it went through becomes solid. Sky that nobody can see becomes solid as well.
+From the outermost leaf it goes through every opening to the next one, and stops only at what is solid and at sky. If it comes to a thing in the level, such as a light or a player, the level has a hole. Then there's a warning with the line of that thing, `leak` has the way there through the fewest openings, and the outside stays. If it comes to none, all it went through becomes solid. In the tree of what's seen, so does all that can't be reached from any thing in the level: sky that nobody sees, and hollows such as the inside of a crate.
 
 - **Detail doesn't keep the outside out**, as in ericw-tools: a hole that's only closed by a lamp is a hole. Water doesn't either.
 - **Sky does, wherever it's written**: also in a `func_detail`, and also if detail sticks into it.
@@ -126,13 +139,13 @@ Now it's known which sides of brushes matter: those with solid on one side and a
    +----+-----------+----+
 ```
 
-It doesn't find out again what fills a piece. It asks the first tree, which has the outside filled. So both say the same. With 60,000 points in each tree of 63 maps, they differed at one, in a crack 0.1 units wide.
+It doesn't find out again what fills a piece. It asks the first tree, which has the outside filled. So both say the same. With 60,000 points in each tree of 63 maps, they differed at two, one of them in a crack 0.1 units wide.
 
 These are the nodes of the world in LibreQuake's 54 maps, all added up:
 
 | | First tree | Second tree |
 |---|---|---|
-| What's seen | 507,855 | 268,001 |
+| What's seen | 507,855 | 261,161 |
 | Both to collide with | 2,085,340 | 418,202, and 314,754 [once they're shared](#trees-to-collide-with) |
 
 - **Only the part of a side that's reached counts.** A wall can be a hundred times as long as the room that it's seen from. The plane isn't used where the wall goes on behind other brushes.
@@ -154,6 +167,53 @@ These are the nodes of the world in LibreQuake's 54 maps, all added up:
 
 All leaves under a node that only detail divides are one cluster. There are no portals inside of it, so a lamp costs nothing. Such a cluster has no dents, which is what makes the work with it exact. With `.Opaque` there are no portals between water and air.
 
+## What there is to draw
+
+A side of a brush is drawn where it has open space before it and its own brush behind it. The openings between leaves say where that is, but the tree has cut them up:
+
+```text
+   openings            merged              divided             sewn
+
+   +---+-----+--+      +-----------+      +-----+-----+      +-----+-----+
+   |   |     |  |      |           |      |     |     |      |     |     |
+   |   +-----+--+      |           |      |     |     |      |     |     |
+   |   |  |     |      |     +-----+      |     +-----+      |     +-----+
+   |   |  |     |      |     |     |      |     |     |      o     |     |
+   +---+--+-----+      +-----+-----+      +-----+-----+      +--o--+-----+
+
+   Where a side can    Fewest pieces      No piece is         Corners of others
+   be seen             without a dent     over 256 texels     (o) join the edge
+```
+
+- **Merged.** Pieces of the same side go together again, as long as the whole has no dent. A side of a brush can have parts in several places.
+- **Divided.** Quake keeps the light of a surface in a table of 17 by 17 samples, 16 texels apart. Id's compiler cuts after 240 texels. Here a piece may have all 256. Engines don't all work out where a corner is with the same precision, though, and stop with an error if they come to one sample too many. Where that could happen, the cut goes between two samples, with 1/64 of a texel to spare.
+- **Sewn.** If a corner of one surface is in the middle of another one's edge, an engine rounds the two differently, and single pixels of the background shine through. So the edge gets that corner too. An engine draws a surface as triangles that all start at its first corner, so the first is one that makes none of them flat. If there's none, the surface is cut in two. None has more than 64 corners.
+
+Where two sides are at the same place, the one that's later in the map is drawn, as in ericw-tools. A liquid's surface is drawn from both sides. A fence stands in open space, so whatever is behind it is drawn as well.
+
+A texture so small that a side would need more than 4,096 pieces has no light, and there's a warning with its line.
+
+## The level
+
+`level` makes the tables: each plane, corner, edge and way that a texture lies only once. The planes of surfaces come first, since Quake's own format has only 16 bits for those. If a table is still too large for it, [bsp](../bsp/README.md) can write the level as BSP2.
+
+These are all 54 maps of LibreQuake added up, next to ericw-tools 2.0.0-alpha11:
+
+| | `mapc` | ericw-tools |
+|---|---|---|
+| Surfaces | 465,977 | 532,969 |
+| Corners | 572,101 | 570,744 |
+| Edges | 1,070,480 | 1,171,168 |
+| Planes | 170,967 | 178,714 |
+| Nodes | 296,779 | 294,491 |
+| Leaves | 185,167 | 182,723 |
+| Clip nodes | 378,015 | 745,274 |
+| Ways that a texture lies | 98,349 | 91,393 |
+| Time for all of them | 7.8 s | 276 s |
+| The slowest, `lq_e2m5` | 1.1 s | 33.5 s |
+
+Both ran in turn on the same computer with 12 cores, which had other work too. The largest map tried, shib5 with 32,725 brushes, took between 6 and 9 s, and has 281,734 surfaces.
+
 ## Trees to collide with
 
 An engine moves a player as a point. For that, the level has a second tree in which every brush has grown by as much as a player reaches from that point, and a third for big monsters:
@@ -172,7 +232,7 @@ For a box along the axes that's easy. A ramp also needs planes that it doesn't h
 
 Liquids aren't in these trees, as in Quake's own levels.
 
-Engines allow few of these nodes, and many parts of such a tree are the same. So once it's done, a look at all of its nodes finds those that ask the same question and lead to the same places, and keeps one of each. In LibreQuake's maps a quarter of them go. It took 0.03 s for a tree with 1.2 million nodes. All trees of the largest map tried, shib5 with 32,725 brushes, take 12 s on a computer with 12 cores and a load of 100. LibreQuake's maps take 0.8 s at most.
+Engines allow few of these nodes, and many parts of such a tree are the same. So once it's done, a look at all of its nodes finds those that ask the same question and lead to the same places, and keeps one of each. In LibreQuake's maps a quarter of them go. It took 0.03 s for a tree with 1.2 million nodes.
 
 ## Differences
 
@@ -181,9 +241,15 @@ What a mod or a player can notice is as in other compilers. These are different:
 - **Clip nodes are shared.** The compilers of id and ericw write every node of these trees by itself. Engines only follow the numbers from one node to the next, so they can't tell.
 - **`skip` on the first side of a brush of water** leaves it water. In ericw-tools that makes it a wall.
 - **A crack is measured across.** id's compiler for Quake 2 and ericw-tools count the edges longer than 0.2 units, and three of them make a hole. So for them a crack is a hole if a cut happened to give it one more corner.
-- **Closed rooms with nothing in them stay open in the trees to collide with.** ericw-tools fills those, as nobody can start there. A mod can still put a player into one. It costs a tenth of these nodes over all of LibreQuake's maps, but half of them in `lq_e3m6`, which has the most.
-- **Pockets in detail stay open.** ericw-tools fills a hollow that detail closes on all sides, such as the inside of a crate. Nobody gets to see one, and there are few: at most 9% of the leaves, in LibreQuake's `lq_e1m7`.
+- **Closed rooms stay open in the trees to collide with.** ericw-tools fills those that no thing has its middle in. But a monster that's written a few units too high can be in such a place, and then it's stuck: in ericw's `lq_e4m4` and `lq_e4m5` that happens to seven, and in `lq_e2m5` and `lq_e1m8` four items fall out of the level. Here they are where they should be. It costs a tenth of these nodes over all of LibreQuake's maps.
+- **Nothing is drawn inside of solid.** Up to 8% of the area that ericw-tools draws is behind walls, where nobody gets to.
+- **Walls behind a fence are drawn**, also if the fence is part of the world. ericw-tools leaves those out.
+- **Not supported so far:** `func_illusionary_visblocker`, `_mirrorinside`, models with an `origin` brush, and the keys that ericw's `light` reads for single brushes, such as `_phong`. The number of each face's entity is there for those.
 
 ## How it's tested
 
-The tests make up maps at random, with brushes that are turned, cut, thinner than a unit or on the same planes as others. Then they ask all trees about points near corners and anywhere else, and compare that with an answer that knows nothing of trees: it goes through all brushes, and finds out whether a box touches one by looking for a direction in which they are apart. In closed levels made the same way, all must be as that answer says on the inside, and solid outside. Lines at random go from cluster to cluster only through portals, and never come back to one. And everything is the same on one core as on many.
+The tests make up maps at random, with brushes that are turned, cut, thinner than a unit or on the same planes as others. Then they ask all trees about points near corners and anywhere else, and compare that with an answer that knows nothing of trees: it goes through all brushes, and finds out whether a box touches one by looking for a direction in which they are apart. In closed levels made the same way, all must be as that answer says on the inside, and solid outside. Lines at random go from cluster to cluster only through portals, and never come back to one.
+
+The surfaces of such a level are asked at random points too: wherever one thing ends and another starts, one surface with the right texture and side has to be there, and none anywhere else. No corner may lie in the middle of another surface's edge, and no table may point out of another one.
+
+And everything is the same on one core as on many.

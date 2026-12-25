@@ -1,0 +1,201 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Follows seams.blood in blood-qbsp, by Gianmarco (github.com/gsimone), and tjunc.cc in ericw-tools. Copyright id
+// Software and others: see COPYRIGHT.
+
+/// Closes the seams between surfaces. Where a corner of one is in the middle of another one's edge, rounding would leave
+/// gaps of a pixel here and there, so that edge gets a corner too.
+namespace mapc
+
+/// Engines have room for so many edges around a face.
+priv const MOST_EDGES: u64 = 64
+
+/// So many surfaces are one piece of work.
+priv const SURFACES_AT_ONCE: u64 = 64
+
+/// Gives surfaces that touch the same corners along their edges.
+priv fn sew(move surfaces: Vec<Surface>, looks: Looks) -> Vec<Surface> needs { std.tasks.Tasks } {
+    let some = move surfaces
+    loop {
+        let corners = Corners {}
+        let outlines = [corners.outline(s.shape) for s in some]
+        let near = Near.new(corners)
+        let numbers = [i for i in 0..some.len()]
+        let sewn = std.tasks.par_map_dynamic(numbers, SURFACES_AT_ONCE) { i => sewn_surfaces(some[i], outlines[i], near, looks) }
+        let is_done = true
+        let all: Vec<Surface> = []
+        for one in move sewn {
+            // A corner that's a little off the edge can make it too wide, and what's cut then has new corners.
+            is_done = is_done && !one.is_cut
+            for s in move one.surfaces { all.push(move s) }
+        }
+        if is_done { return all }
+        some = move all
+    }
+}
+
+/// What became of one surface.
+priv struct Sewn {
+    surfaces: Vec<Surface> = []
+    /// Whether it had to be cut, so that there are corners that others don't know of.
+    is_cut: bool = false
+}
+
+priv fn sewn_surfaces(s: Surface, outline: [u32], near: Near, looks: Looks) -> Sewn {
+    let bare = near.corners.without_spikes(outline)
+    let whole: Vec<u32> = []
+    for i in 0..bare.len() {
+        whole.push(bare[i])
+        for between in near.between(bare[i], bare[(i + 1) % bare.len()]) {
+            // In a sharp corner, a place can be on both edges.
+            if !bare.contains(between) && !whole.contains(between) { whole.push(between) }
+        }
+    }
+    let shape = near.corners.shape(whole)
+    if whole.len() < 3 || area_of(shape) < SAME_PLACE * SAME_PLACE { return Sewn {} }
+    let info = looks.list[s.look.to_u64()].info
+    if !s.is_too_fine && info.flags == 0 && is_too_wide(shape, info) {
+        let .Some(parts) = divided(shape, info) else { return Sewn { surfaces: [Surface { shape, is_too_fine: true, ..s.clone() }] } }
+        return Sewn { surfaces: [Surface { shape: part.clone(), ..s.clone() } for part in parts], is_cut: true }
+    }
+    Sewn { surfaces: [Surface { shape: part.clone(), ..s.clone() } for part in fans(shape)] }
+}
+
+/// The outline without the parts where it goes somewhere and comes back on the same line.
+pub fn Corners.without_spikes(c: Corners, outline: [u32]) -> Vec<u32> {
+    let left = outline.to_vec()
+    let i: u64 = 0
+    while i < left.len() && left.len() > 2 {
+        let n = left.len()
+        let (before, after) = (left[(i + n - 1) % n], left[(i + 1) % n])
+        if !c.is_spike(before, left[i], after) { i += 1; continue }
+        // If it comes back to the same corner, one of the two is enough.
+        left = [left[k] for k in 0..n if k != i && (before != after || k != (i + 1) % n)]
+        // What was a corner like any other can be a spike now.
+        i = 0
+    }
+    left
+}
+
+pub fn Corners.is_spike(c: Corners, before: u32, tip: u32, after: u32) -> bool {
+    if before == after { return true }
+    let b = c.list[tip.to_u64()]
+    let (one, other) = (c.list[before.to_u64()].sub(b), c.list[after.to_u64()].sub(b))
+    if one.dot(other) <= 0.0 { return false }
+    let across = one.cross(other)
+    across.dot(across) < SAME_PLACE * SAME_PLACE * std.num.max(one.dot(one), other.dot(other))
+}
+
+/// The corners of a level by where they are.
+priv struct Near {
+    corners: view Corners
+    /// The corners in each box of space, which is `BOX` wide.
+    boxes: Map<Cube, Vec<u32>>
+}
+
+priv const BOX: f64 = 64.0
+
+pub fn Near.new(corners: Corners) -> Near from { corners } {
+    let boxes: Map<Cube, Vec<u32>> = Map.new()
+    for i in 0..corners.list.len() {
+        let box = cube_at(corners.list[i].scale(1.0 / BOX))
+        let inside = if boxes.lookup(box) is .Some(some) { some.clone() } else { [] }
+        inside.push(i.to_u32())
+        boxes.insert(box, inside)
+    }
+    Near { corners, boxes }
+}
+
+/// The corners on the line between two others, in the order that they come on the way.
+pub fn Near.between(near: Near, from: u32, to: u32) -> Vec<u32> {
+    let (a, b) = (near.corners.list[from.to_u64()], near.corners.list[to.to_u64()])
+    let line = b.sub(a)
+    let length = line.dot(line).sqrt()
+    let direction = line.scale(1.0 / length)
+    let found: Vec<(f64, u32)> = []
+    // A long line goes through many boxes, but only near itself.
+    let steps = (length / BOX).ceil().to_u64()
+    let seen: Vec<Cube> = []
+    for step in 0..steps {
+        let stretch = box_around([a.towards(b, step.to_f64() / steps.to_f64()), a.towards(b, (step + 1).to_f64() / steps.to_f64())])
+        let reach = bsp.point(SAME_PLACE, SAME_PLACE, SAME_PLACE)
+        let (low, high) = (cube_at(stretch.low.sub(reach).scale(1.0 / BOX)), cube_at(stretch.high.add(reach).scale(1.0 / BOX)))
+        for x in low.x..high.x + 1 {
+            for y in low.y..high.y + 1 {
+                for z in low.z..high.z + 1 {
+                    let box = Cube { x, y, z }
+                    // Only the last few can come again.
+                    if seen[seen.len() - std.num.min(seen.len(), 16)..].any({ other => other == box }) { continue }
+                    seen.push(box)
+                    let .Some(inside) = near.boxes.lookup(box) else { continue }
+                    for i in inside {
+                        let way = near.corners.list[i.to_u64()].sub(a)
+                        let ahead = way.dot(direction)
+                        if i == from || i == to || ahead <= SAME_PLACE || ahead >= length - SAME_PLACE { continue }
+                        let aside = way.sub(direction.scale(ahead))
+                        if aside.dot(aside) < SAME_PLACE * SAME_PLACE { found.push((ahead, i)) }
+                    }
+                }
+            }
+        }
+    }
+    found.sort_by { p, q => if p.0 < q.0 { .Less } else if p.0 > q.0 { .Greater } else { .Equal } }
+    let list: Vec<u32> = []
+    for (_, i) in found { if list.is_empty() || list[list.len() - 1] != i { list.push(i) } }
+    list
+}
+
+/// The polygon turned so that an engine can draw it as triangles that all start at its first corner, or cut into more if
+/// there's no such corner. With three corners in a line, a triangle would be flat, and the gap still there.
+priv fn fans(shape: [bsp.Point]) -> Vec<Vec<bsp.Point>> {
+    let done: Vec<Vec<bsp.Point>> = []
+    let todo: Vec<Vec<bsp.Point>> = [shape.to_vec()]
+    while todo.try_pop() is .Some(some) {
+        let start = fan_start(some)
+        if start is .Some(first) && some.len() <= MOST_EDGES {
+            done.push([some[(first + i) % some.len()] for i in 0..some.len()])
+            continue
+        }
+        let .Some((from, to)) = best_cut(some) else { done.push(some); continue }
+        todo.push([some[i] for i in from..to + 1])
+        let rest = [some[i] for i in to..some.len()]
+        for i in 0..from + 1 { rest.push(some[i]) }
+        todo.push(rest)
+    }
+    done
+}
+
+/// A corner whose neighbours are both real corners, and not on a line with the next one.
+priv fn fan_start(shape: [bsp.Point]) -> Option<u64> {
+    let n = shape.len()
+    let is_corner = [!is_straight(shape[(i + n - 1) % n], shape[i], shape[(i + 1) % n]) for i in 0..n]
+    for i in 0..n { if is_corner[(i + 1) % n] && is_corner[(i + n - 1) % n] { return .Some(i) } }
+    .None
+}
+
+priv fn is_straight(a: bsp.Point, b: bsp.Point, c: bsp.Point) -> bool {
+    let line = c.sub(a)
+    let across = b.sub(a).cross(line)
+    across.dot(across) < 4.0 * SAME_PLACE * SAME_PLACE * line.dot(line)
+}
+
+/// The two corners to cut between: best so that no more cuts are needed, and then into halves.
+priv fn best_cut(shape: [bsp.Point]) -> Option<(u64, u64)> {
+    let n = shape.len()
+    let best: Option<(u64, u64)> = .None
+    let least: u64 = std.u64.MAX
+    for from in 0..n {
+        for to in from + 2..n {
+            if from == 0 && to == n - 1 { continue }
+            let one = [shape[i] for i in from..to + 1]
+            let other = [shape[i % n] for i in to..from + n + 1]
+            if area_of(one) < 1.0 || area_of(other) < 1.0 { continue }
+            let sides = std.num.max(one.len(), other.len())
+            let cost = sides + (if fan_start(one) is .Some(_) { 0 } else { 1000 }) + (if fan_start(other) is .Some(_) { 0 } else { 1000 })
+            if cost < least {
+                least = cost
+                best = .Some((from, to))
+            }
+        }
+    }
+    best
+}

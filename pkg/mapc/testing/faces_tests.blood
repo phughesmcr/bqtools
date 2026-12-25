@@ -1,0 +1,114 @@
+/// Looks at the faces of a level the long way, and asks what should be there.
+namespace mapc
+
+/// A face as its corners, on the plane that it looks away from.
+priv struct Shown {
+    p: bsp.Cut
+    shape: Vec<bsp.Point>
+    texture: Vec<u8>
+}
+
+/// The faces of one model.
+priv fn faces_of(made: Made, model: u64) -> Vec<Shown> {
+    let l = made.level
+    let first = l.models[model].first_face.to_u64()
+    [shown_face(made, l.faces[first + i]) for i in 0..l.models[model].face_count.to_u64()]
+}
+
+priv fn shown_face(made: Made, f: bsp.Face) -> Shown {
+    let l = made.level
+    let shape: Vec<bsp.Point> = []
+    for i in 0..f.edge_count {
+        let number = l.surf_edges[(f.first_edge + i).to_u64()]
+        let edge = l.edges[number.to_i64().abs().to_u64()]
+        shape.push(bsp.Point.from_vec3(l.vertices[(if number < 0 { edge.to } else { edge.from }).to_u64()]))
+    }
+    let plane = l.planes[f.plane.to_u64()]
+    let p = bsp.Cut { normal: bsp.Point.from_vec3(plane.normal), dist: plane.dist.to_f64() }
+    Shown { p: if f.is_back { p.flipped() } else { p }, shape, texture: made.textures[l.tex_infos[f.tex_info.to_u64()].texture.to_u64()].clone() }
+}
+
+/// Whether a place on the plane of a face is on the face too.
+priv fn Shown.at(face: Shown, place: bsp.Point) -> Answer {
+    let least = std.f64.INFINITY
+    for i in 0..face.shape.len() {
+        let (a, b) = (face.shape[i], face.shape[(i + 1) % face.shape.len()])
+        let .Some(out) = unit(face.p.normal.cross(b.sub(a))) else { continue }
+        least = std.num.min(least, -out.dot(place.sub(a)))
+    }
+    if least > CLOSE { .Inside } else if least < -CLOSE { .Outside } else { .Close }
+}
+
+/// The textures of the faces that one sees at a place, looking that way. `None` if it's too close to an edge to tell.
+priv fn textures_at(faces: [Shown], place: bsp.Point, direction: bsp.Point) -> Option<Vec<Vec<u8>>> {
+    let found: Vec<Vec<u8>> = []
+    for face in faces {
+        if face.p.normal.dot(direction) >= 0.0 || face.p.height(place).abs() > CLOSE { continue }
+        match face.at(place) {
+            .Close => return .None
+            .Inside => found.push(face.texture.clone())
+            .Outside => {}
+        }
+    }
+    .Some(found)
+}
+
+/// What should be seen there, on the way from one side of a surface to the other. `None` if it's too close to tell.
+priv fn textures_wanted(slow: [SlowBrush], before: bsp.Point, behind: bsp.Point) -> Option<(bsp.Point, Vec<Vec<u8>>)> {
+    let (from, to) = (slow_contents(slow, before)?, slow_contents(slow, behind)?)
+    let way = behind.sub(before)
+    // The surface belongs to what comes first in `Kind`, and that's the higher number for engines but for lava.
+    let is_going_in = to == bsp.SOLID || to == bsp.SKY || (from != bsp.SOLID && to < from)
+    let (inside, outside, contents) = if is_going_in { (behind, before, to) } else { (before, behind, from) }
+    let last: Option<(f64, Vec<u8>)> = .None
+    for brush in slow {
+        if brush.kind.contents() != contents || !is_inside(brush, inside) || is_inside(brush, outside) { continue }
+        // Where the way goes through it.
+        let (enters, leaves) = (0.0f64, 1.0f64)
+        for p in brush.planes {
+            let (a, b) = (p.height(before), p.height(behind))
+            if a > 0.0 && b < 0.0 { enters = std.num.max(enters, a / (a - b)) }
+            if a < 0.0 && b > 0.0 { leaves = std.num.min(leaves, a / (a - b)) }
+        }
+        let share = if is_going_in { enters } else { leaves }
+        if last is .Some((other, _)) && (share - other).abs() * way.dot(way).sqrt() > 1e-3 { return .None }
+        last = .Some((share, brush.texture.clone()))
+    }
+    let .Some((share, texture)) = last else { return .None }
+    let textures: Vec<Vec<u8>> = if is_drawn(texture) { [texture] } else { [] }
+    .Some((before.towards(behind, share), textures))
+}
+
+/// Whether a level's tables fit together, or what's wrong with them.
+priv fn mistake_in_tables(made: Made) -> str {
+    let l = made.level
+    let uses = Vec.filled(l.edges.len() * 2, 0u64)
+    for number in l.surf_edges { uses[number.to_i64().abs().to_u64() * 2 + (if number < 0 { 1 } else { 0 })] += 1 }
+    if uses.any({ n => n > 1 }) { return "an edge is used twice in the same direction" }
+    for model in 0..l.models.len() {
+        for face in faces_of(made, model) {
+            if face.shape.len() < 3 || face.shape.len() > MOST_EDGES { return "a face has ${face.shape.len()} corners" }
+            if face.shape.any({ a => face.p.height(a).abs() > 0.05 }) { return "a corner is off its plane" }
+        }
+    }
+    for i in 0..l.faces.len() {
+        let map = l.light_map(i)
+        let info = l.tex_infos[l.faces[i].tex_info.to_u64()]
+        if info.flags == 0 && std.num.max(map.width, map.height) > 17 { return "a face has too many samples" }
+        let ends = [l.surf_edges[(l.faces[i].first_edge + k).to_u64()] for k in 0..l.faces[i].edge_count]
+        for k in 0..ends.len() {
+            if end_of(l, ends[k]) != start_of(l, ends[(k + 1) % ends.len()]) { return "a face's edges don't meet" }
+        }
+    }
+    for node in l.nodes {
+        for i in node.first_face..node.first_face + node.face_count {
+            if l.faces[i.to_u64()].plane != node.plane { return "a face isn't on the plane of its node" }
+        }
+    }
+    if made.entities.len() != l.faces.len() { return "a face has no entity" }
+    ""
+}
+
+priv fn start_of(l: bsp.Level, number: i32) -> u32 { if number < 0 { l.edges[(-number).to_u64()].to } else { l.edges[number.to_u64()].from } }
+
+priv fn end_of(l: bsp.Level, number: i32) -> u32 { start_of(l, -number) }

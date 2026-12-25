@@ -1,0 +1,131 @@
+namespace mapc
+
+/// The room without a hole, with some more entities.
+priv fn level_with(more: Vec<mapfile.Entity>) -> Made needs { std.tasks.Tasks } {
+    let entities = open_room([missing_wall("wall")])
+    for entity in more { entities.push(entity.clone()) }
+    let map = mapfile.Map { entities }
+    compile(map).level(map)
+}
+
+test "a room is six faces around one leaf, and its level reads back as it was" {
+    provide { std.tasks.PoolTasks } {
+        let made = level_with([])
+        let l = made.level
+        assert mistake_in_tables(made) == "" && made.textures == [std.bytes.of_str("wall")]
+        // Each wall has 16 steps of light in both directions, so none had to be cut.
+        assert l.faces.len() == 6 && l.models.len() == 1 && l.leaves.len() == 2 && l.leaves[1].mark_count == 6
+        assert l.vertices.len() == 8 && l.edges.len() == 1 + 12
+        assert l.leaves[1].low == bsp.vec3(-128.0, -128.0, -128.0) && l.leaves[1].high == bsp.vec3(128.0, 128.0, 128.0)
+        assert l.models[0].visible_leaves == 1 && l.models[0].low == bsp.vec3(-143.0, -143.0, -143.0)
+        let bytes = l.to_bytes(.Version29)?
+        assert bsp.Level.from_bytes(bytes)?.to_bytes(.Version29)? == bytes
+    }
+}
+
+test "what has a tree of its own gets a model, and what joined the world is gone" {
+    provide { std.tasks.PoolTasks } {
+        let box = block([16.0, 0.0, 0.0], [32.0, 16.0, 16.0], "door")
+        let clip = block([48.0, 0.0, 0.0], [64.0, 16.0, 16.0], "clip")
+        let made = level_with([entity_of("func_detail", [box.clone()]), entity_of("func_wall", [clip]), entity_of("func_door", [box]), entity_of("func_group", [])])
+        let entities = bsp.read_entities(made.level.entity_text()).list
+        assert [std.text.from_utf8_lossy(e.get("classname") ?? []) for e in entities] == ["worldspawn", "light", "func_wall", "func_door"]
+        assert [std.text.from_utf8_lossy(e.get("model") ?? []) for e in entities] == ["", "", "*1", "*2"]
+        let models = made.level.models
+        assert [m.face_count for m in models] == [6 + 6, 0, 6]
+        assert [made.entities[i] for i in 0..18] == [if i < 12 && made.entities[i] != 2 { 0u64 } else if i < 12 { 2 } else { 4 } for i in 0..18]
+        // Engines ask for a node at the top of each tree, even if there's nothing to see.
+        assert models.all({ m => m.root is .Node(_) }) && mistake_in_tables(made) == ""
+    }
+}
+
+test "a texture that is too small for light gets none, and a warning" {
+    provide { std.tasks.PoolTasks } {
+        let tiny = block([16.0, 0.0, 0.0], [80.0, 64.0, 64.0], "tiny")
+        for i in 0..6 { tiny.sides[i].scale = [0.0001, 0.0001]; tiny.sides[i].line = 9 + i }
+        let entities = open_room([missing_wall("wall"), tiny])
+        let map = mapfile.Map { entities }
+        let level = compile(map)
+        // The texture lies the same on the other three.
+        assert [warning.line for warning in level.warnings] == [9, 10, 11]
+        let made = level.level(map)
+        assert made.level.faces.len() == 12 && [info.flags for info in made.level.tex_infos if info.flags == 1].len() == 3
+    }
+}
+
+test "random maps have a face wherever one thing ends and another starts, and only there" (seed: u64) {
+    provide { std.tasks.PoolTasks } {
+        verify.property(seed: seed * 6, trials: 6) { mut t =>
+            let map = random_view(mut t)
+            let made = compile(map).level(map)
+            let (faces, slow) = (faces_of(made, 0), slow_part(map, 0))
+            let is_right = [mistake_on_way(faces, slow, random_point(mut t, 200), random_point(mut t, 40)) for _ in 0..20].all({ m => m == "" })
+            is_right && mistake_in_tables(made) == "" && has_no_open_seam(faces)
+        }
+    }
+}
+
+/// A world and some detail, with nothing that one sees through.
+priv fn random_view(mut t: std.Tape) -> mapfile.Map {
+    let textures = ["a", "b", "c", "*water", "*lava", "sky1", "skip"]
+    let entities: Vec<mapfile.Entity> = []
+    for class in ["worldspawn", "func_detail", "func_group"] {
+        let brushes: Vec<mapfile.Brush> = []
+        for _ in 0..t.pick(6) {
+            let brush = random_brush(mut t)
+            let texture = std.bytes.of_str(textures[t.pick(textures.len())])
+            for side in mut brush.sides { side.texture = texture.clone() }
+            brushes.push(brush)
+        }
+        entities.push(entity_of(class, brushes))
+    }
+    mapfile.Map { entities }
+}
+
+/// Goes from one place to another, and compares the faces on the way with what should be there.
+priv fn mistake_on_way(faces: [Shown], slow: [SlowBrush], from: bsp.Point, to: bsp.Point) -> str {
+    let last = from
+    for step in 0..1024 {
+        let place = from.towards(to, step.to_f64() / 1024.0)
+        let .Some(contents) = slow_contents(slow, place) else { continue }
+        let before = slow_contents(slow, last) ?? contents
+        let start = last
+        last = place
+        // From a solid place nothing is seen, and neither is it from the sky.
+        if contents == before || before == bsp.SOLID || before == bsp.SKY { continue }
+        let .Some((surface, wanted)) = textures_wanted(slow, start, place) else { continue }
+        let .Some(found) = textures_at(faces, surface, to.sub(from)) else { continue }
+        if found != wanted { return "$surface, from $before to $contents: ${found.len()} faces and not ${wanted.len()}" }
+    }
+    ""
+}
+
+/// Whether no corner is on another face's edge without being a corner there too.
+priv fn has_no_open_seam(faces: [Shown]) -> bool {
+    let corners: Vec<bsp.Point> = []
+    for face in faces { for a in face.shape { corners.push(a) } }
+    for face in faces {
+        for i in 0..face.shape.len() {
+            let (a, b) = (face.shape[i], face.shape[(i + 1) % face.shape.len()])
+            if corners.any({ c => is_between(c, a, b) && !face.shape.contains(c) }) { return false }
+        }
+    }
+    true
+}
+
+priv fn is_between(c: bsp.Point, a: bsp.Point, b: bsp.Point) -> bool {
+    let line = b.sub(a)
+    let share = c.sub(a).dot(line) / line.dot(line)
+    let aside = c.sub(a.towards(b, share))
+    share > 0.001 && share < 0.999 && aside.dot(aside) < 0.005 * 0.005 && c.sub(a).dot(c.sub(a)) > 0.001 && c.sub(b).dot(c.sub(b)) > 0.001
+}
+
+test "a level is the same however many cores there are" (seed: u64) {
+    verify.property(seed: seed, trials: 1) { mut t =>
+        let map = large_map(mut t)
+        // With `Deterministic` one core does everything, in the order of the code.
+        let many = provide { std.tasks.PoolTasks } { compile(map).level(map) }
+        let one = provide { std.tasks.Tasks.Deterministic } { compile(map).level(map) }
+        many.level.to_bytes(.Bsp2)? == one.level.to_bytes(.Bsp2)?
+    }
+}

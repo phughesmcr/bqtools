@@ -1,6 +1,6 @@
 # bqbsp
 
-This will turn the `.map` from an editor into a level that Quake can play. So far it reads the map, makes the trees that a level needs, says what's in it, and finds what's wrong with it, such as a hole:
+This turns the `.map` from an editor into a level that Quake can play, and says what's in it and what's wrong with it, such as a hole:
 
 ```bash
 blood build bqbsp.main
@@ -14,16 +14,27 @@ room.map: 14 entities, 52 brushes, 316 sides, 9 textures
   func_detail: 2 entities, 8 brushes
   func_door: 1 entity, 2 brushes
   worldspawn: 1 entity, 42 brushes
-  trees: 214 nodes, 380 clip nodes
+  level: 268 faces, 214 nodes, 380 clip nodes, 193512 bytes
 $ ./bqbsp broken.map
 broken.map:212: expected a number, found `x`
 ```
 
-[mapfile](../../pkg/mapfile/README.md) says which formats it reads. Only a map that can't be read is refused, with exit status 1. Anything else is a warning. [mapc](../../pkg/mapc/README.md) makes the trees, and says what each texture and class does to a brush.
+That writes `room.bsp` beside the map, or wherever `-o FILE` says. It's still without light, and an engine draws all of it all the time. Two more tools change that, in this order:
 
-## Beside the map
+```bash
+./bqvis room.bsp      # what can be seen from where
+./bqlight room.bsp    # the light
+```
 
-A closed level gets a `.prt` file: the openings between its rooms, for tools that work out what can be seen from where. `--opaque-liquids` leaves out those between water and air.
+[mapfile](../../pkg/mapfile/README.md) says which formats it reads. Only a map that can't be read is refused, with exit status 1. Anything else is a warning. [mapc](../../pkg/mapc/README.md) makes the level, and says what each texture and class does to a brush.
+
+It uses every core. LibreQuake's largest level takes about a second.
+
+A level can be too large for Quake's own format, which has 16 bits for most numbers. Then it's written as BSP2, with a warning. FTEQW, QuakeSpasm, Ironwail and the re-release read that, but the first engines don't. With `--only-version-29` such a level isn't written, and the exit status is 1.
+
+## Beside the level
+
+A closed level gets a `.prt` file: the openings between its rooms, for [bqvis](../bqvis/README.md). `--opaque-liquids` leaves out those between water and air.
 
 If the level has a hole, there's a warning and a `.pts` file with the way through it, from the nearest thing in the level to the outside:
 
@@ -44,4 +55,8 @@ An editor writes only the names of the textures into a map. The pictures are in 
 
 `bqbsp` looks for each of them from the map's folder. If it isn't there, it looks for a file of that name beside the map, since the path is often from somebody else's computer. `--wad FILE` names one more, and can be repeated. Those come first, so their textures replace others with the same name.
 
-It warns about a WAD that it can't open, and about each texture that no WAD has, with the first line that uses it. Some names never need a picture, because they only tell the compiler something: `clip`, `skip`, `hint`, `hintskip`, `origin`, `*waterskip`, `*slimeskip` and `*lavaskip`.
+It warns about a WAD that it can't open, and about each texture that no WAD has, with the first line that uses it. Such a texture is chequered in the level, so it still works everywhere.
+
+A texture whose name starts with `+0` moves, and one with `+a` is for a button that has been pressed. The other pictures of that kind come into the level too, though the map doesn't name them.
+
+Some names never need a picture, because they only tell the compiler something: `clip`, `skip`, `hint`, `hintskip`, `origin`, `*waterskip`, `*slimeskip` and `*lavaskip`.
