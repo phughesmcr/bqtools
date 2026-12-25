@@ -1,0 +1,127 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Follows ltface.cc in ericw-tools. Copyright id Software and others: see COPYRIGHT.
+
+/// Dirt: light gets darker in corners and between things, as if some of it didn't find its way there.
+namespace light
+
+/// How many ways each sample looks to find out how closed in it is.
+priv const WAYS_TO_LOOK: u64 = 64
+
+/// How much darker a light gets at places that are closed in.
+@derive(Copy, Eq, Show)
+pub struct Dirt {
+    /// How much of its light a place loses that's closed in from all sides.
+    pub scale: f32 = 1.0
+    /// Above 1, only tight corners are dark. Below 1, wide ones are too.
+    pub gain: f32 = 1.0
+    /// Closer to the lamp than `start` there's none, and from `full` on there's all of it.
+    pub start: f32 = 0.0
+    pub full: f32 = 0.0
+}
+
+/// What the world asks for, if any light in the level gets darker in corners.
+@derive(Copy, Eq, Show)
+pub struct Corners {
+    /// For the light that walls throw back.
+    pub dirt: Dirt = Dirt {}
+    /// What's further away than this closes nothing in.
+    pub depth: f32 = 128.0
+    /// How many degrees places look to the side at most. With 90 they'd look along their own face.
+    pub angle: f32 = 88.0
+}
+
+/// Each light has dirt if it says so with 1, and none with -1. Otherwise the world decides, with `_dirt`. It's the world
+/// too that says how much, unless the light does.
+priv fn read_dirt(e: bsp.Entity, key: str, world: bsp.Entity) -> Option<Dirt> {
+    let own = number(e, key)
+    if own < 0.0 || own == 0.0 && number(world, "_dirt") <= 0.0 && number(world, "_dirty") <= 0.0 { return .None }
+    let has_start = value_of(e, "_dirt_off_radius").is_some() && value_of(e, "_dirt_on_radius").is_some()
+    .Some(Dirt {
+        scale: number_or(e, "_dirtscale", scale_of(world, "_dirtscale")).max(0.0),
+        gain: number_or(e, "_dirtgain", scale_of(world, "_dirtgain")).max(0.0),
+        start: if has_start { number(e, "_dirt_off_radius") } else { 0.0 },
+        full: if has_start { number(e, "_dirt_on_radius") } else { 0.0 },
+    })
+}
+
+/// `entities` are the level's own. It's `None` if nothing in them asks for dirt.
+pub fn read_corners(entities: [bsp.Entity], standard: Standard = .Bqlight) -> Option<Corners> {
+    if entities.is_empty() || standard == .Light { return .None }
+    let world = entities[0]
+    let keys = ["_dirt", "_dirty", "_minlight_dirt", "_sunlight_dirt", "_sunlight2_dirt"]
+    if !keys.any({ key => number(world, key) > 0.0 }) && !entities.any({ e => is_lamp(e) && number(e, "_dirt") > 0.0 }) { return .None }
+    .Some(Corners {
+        dirt: Dirt { scale: scale_of(world, "_dirtscale"), gain: scale_of(world, "_dirtgain") },
+        depth: number_or(world, "_dirtdepth", 128.0).max(1.0),
+        angle: std.num.clamp(number_or(world, "_dirtangle", 88.0), 1.0, 90.0),
+    })
+}
+
+/// How much of a light is left at a place this far from it. `closed` says how closed in the place is, from 0 to 1.
+pub fn Dirt.left(d: Dirt, closed: f32, distance: f32) -> f32 {
+    if closed <= 0.0 || distance < d.start { return 1.0 }
+    let share = if distance < d.full { (distance - d.start) / (d.full - d.start) } else { 1.0 }
+    let dirty = if d.gain == 1.0 { closed } else { closed.pow(d.gain) }
+    1.0 - (dirty * d.scale).min(1.0) * share
+}
+
+/// How closed in each of a face's places is, or nothing if the face gets no dirt. The places of a sample all have the
+/// same, since it has no sharp edges.
+pub fn Scene.closed_in(s: Scene, p: Patch) -> Vec<f32> {
+    let .Some(corners) = s.corners else { return [] }
+    if !s.models[p.model].gets_dirt { return [] }
+    let samples = s.look_around(s.middles_of(p), corners)
+    let closed: Vec<f32> = Vec.filled(p.grid.places.len(), 0.0)
+    for sample in 0..samples.len() { for i in p.grid.places_of(sample) { closed[i] = samples[sample] } }
+    closed
+}
+
+/// How much of the way to `depth` things take away from each place, as the mean of all ways it looks.
+priv fn Scene.look_around(s: Scene, p: Patch, corners: Corners) -> Vec<f32> {
+    let places = p.grid.places
+    let sums: Vec<f32> = Vec.filled(places.len(), 0.0)
+    let free: Vec<f32> = []
+    let start = s.tree.part_around(p.around.widened(corners.depth))
+    let ways = spiral(p.grid.surface.normal, Vec.from_fn(WAYS_TO_LOOK) { i => corners.angle * (i.to_f32() + 0.5) / WAYS_TO_LOOK.to_f32() })
+    for way in ways {
+        let ray = way.scale(corners.depth)
+        free.clear()
+        for _ in places { free.push(1.0) }
+        s.tree.shorten(start, places, p.middle, ray, mut free)
+        for i in p.casters {
+            let c = s.casters[i]
+            // What a game can take away, or what light gets through, makes no corner.
+            if c.style == 0 && c.clear == 0.0 && p.is_near(c, ray) { c.shorten(places, p.middle, ray, mut free) }
+        }
+        for i in 0..places.len() { sums[i] += 1.0 - free[i] }
+    }
+    let buried: Vec<bool> = Vec.filled(places.len(), false)
+    // The side of a closed door is in a wall, but not any more once a player sees it.
+    if p.model != 0 { s.tree.find_dark(places, p.middle, p.grid.surface.normal, 0.0, mut buried) }
+    [if buried[i] { 0.0 } else { sums[i] / WAYS_TO_LOOK.to_f32() } for i in 0..places.len()]
+}
+
+/// How much is left at each place of light that comes from everywhere, or from too far away for it to matter how far.
+pub fn Patch.left(p: Patch, dirt: Option<Dirt>) -> Vec<f32> {
+    let .Some(d) = dirt else { return Vec.filled(p.grid.places.len(), 1.0) }
+    if p.closed.is_empty() { return Vec.filled(p.grid.places.len(), 1.0) }
+    [d.left(closed, std.f32.INFINITY) for closed in p.closed]
+}
+
+/// The dirt that the light of walls gets.
+pub fn Scene.bounced_dirt(s: Scene) -> Option<Dirt> { if s.corners is .Some(corners) { .Some(corners.dirt) } else { .None } }
+
+/// Takes from `amounts` what dirt takes of a lamp's light.
+pub fn Rays.dirty(mut r: Rays, dirt: Dirt, from: bsp.Vec3, p: Patch) {
+    if p.closed.is_empty() { return }
+    for i in 0..r.amounts.len() {
+        if r.amounts[i] == 0.0 { continue }
+        let ray = from.sub(p.grid.places[i])
+        r.amounts[i] *= dirt.left(p.closed[i], ray.dot(ray).sqrt())
+    }
+}
+
+/// Takes the same share from the light of all styles.
+pub fn FaceLight.dirty(mut f: FaceLight, left: [f32]) {
+    for layer in mut f.layers { for i in 0..left.len() { layer.samples[i] = layer.samples[i].scale(left[i]) } }
+}

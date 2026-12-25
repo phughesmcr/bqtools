@@ -26,7 +26,7 @@ If a lamp has a colour, the colours go into a `.lit` file beside the level, whic
 It reads and writes the formats 29, BSP2 and 2PSB. What a level asks for and doesn't get, it says once for each key:
 
 ```text
-bqlight: ignored `_dirt`, which 1 entity has
+bqlight: ignored `_deviance`, which 1 entity has
 ```
 
 `compare` goes through the samples of all faces, without their colours:
