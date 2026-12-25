@@ -14,6 +14,7 @@ let visible = solver.finish()
 
 visible.sees(12, 40)                               // whether you see leaf 40 from leaf 12
 visible.store(mut level)?                          // puts it into the level
+vis.set_ambient(mut level)                         // and with it, where water and wind are heard
 
 vis.find_roughly(openings)                         // a much quicker answer that has too much in it
 vis.find_refused(level, .Clear, 200000, 1)         // looks for mistakes in the table of any level
@@ -37,6 +38,7 @@ All of this uses every core, so it needs `std.tasks.Tasks`. The answer is the sa
 | [box.blood](box.blood) | Boxes around shapes |
 | [bits.blood](bits.blood) | Turns rows of bits into columns |
 | [visible.blood](visible.blood) | The answer, and how it gets into a level |
+| [ambient.blood](ambient.blood) | Where water and wind are heard |
 | [line.blood](line.blood) | Which leaves a straight line goes through |
 | [sight.blood](sight.blood) | Tries a finished level with lines at random |
 | [testing/](testing/random_tests.blood) | Small levels for the tests, others that are made up at random, and [both answers worked out the slow way](testing/slow_tests.blood) |
@@ -138,6 +140,12 @@ These are seconds of one core, added up over all of them, because the machine wa
 | | ericw-tools | not tried | 518 s | 253 s, and 36 to 39 s in a quieter hour |
 
 The work itself is the same with any number of cores: 19 seconds for lqdm2 with one, with three, with four and with twelve, and the same bytes in the end. What's lost with many cores is the wait for the last ways of a round.
+
+## Water and wind
+
+Each leaf also says how loud water, sky, slime and lava are there, and the engine plays their sounds as you walk around. `set_ambient` takes that from the table: 255 wherever a wall with such a texture can be seen, and 0 everywhere else. id's `vis` has code for something in between that goes by distance, but it never comes to use, and none of Quake's 38 levels has any other number.
+
+With id's own tables, every byte for water, sky and slime comes out as it is in those levels, in all 35,566 leaves. With the tables made here, 64 of 106,698 differ, because a leaf no longer sees some far-off water or sky. Slime counts as water, as in id's `vis`. Lava has a place of its own, as in the `vis` that id published. Quake's levels have 0 there, so an older one must have made them. You can't hear the difference, since Quake has no sound for it.
 
 ## Differences
 
