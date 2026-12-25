@@ -169,7 +169,7 @@ This is one Blood workspace. The apps are commands to build and run, and the pac
 | [bqclient](apps/bqclient/README.md) | Plays a level in a terminal |
 | [bqbsp](apps/bqbsp/README.md) | Will make levels. So far it says what is in a `.map`, and what is wrong with it |
 | [bqvis](apps/bqvis/README.md) | Works out what can be seen from where in a level, or checks what it says already |
-| [bqlight](apps/bqlight/README.md) | Lights a level, nearly as Quake's own were lit |
+| [bqlight](apps/bqlight/README.md) | Lights a level with its lamps, suns, sky and lava, or nearly as Quake's own were lit |
 | [qc2b](apps/qc2b/README.md) | Translates QuakeC to Blood |
 | [b2qc](apps/b2qc/README.md) | Translates some of Blood to QuakeC |
 
@@ -190,7 +190,7 @@ This is one Blood workspace. The apps are commands to build and run, and the pac
 | [render](pkg/render/README.md) | Draws a level from the inside, in software. So far without doors, monsters and items |
 | [models](pkg/models/README.md) | Reads what goes with a level. So far the palette |
 | [vis](pkg/vis/README.md) | Works out what can be seen from where |
-| [light](pkg/light/README.md) | Works out the light in a level, from its lamps |
+| [light](pkg/light/README.md) | Works out the light in a level, from its lamps, suns and glowing surfaces |
 | [console](pkg/console/README.md) | Commands, settings, key bindings and the prompt |
 | [disk](pkg/disk/) | Reads files, in a PAK or not |
 | [words](pkg/words/README.md) | Splits text into words and numbers, as the engines do |
