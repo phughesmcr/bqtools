@@ -37,6 +37,7 @@ It draws the level with its textures, its light, its water and its sky, and what
 | [specks.blood](specks.blood) | Particles: sparks, blood and smoke |
 | [shrink.blood](shrink.blood) | Makes a small picture from a large one, for smooth edges on few pixels |
 | [tone.blood](tone.blood) | How bright it is shown then |
+| [tint.blood](tint.blood) | A colour over all of it, for a player who is under water or hurt |
 | [sight.blood](sight.blood) | What the level's visibility table lets you see |
 | [view.blood](view.blood) | Where places come out in the picture |
 | [outline.blood](outline.blood) | Which pixels a polygon covers |

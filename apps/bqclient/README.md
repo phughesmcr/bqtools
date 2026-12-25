@@ -109,6 +109,8 @@ The game runs in 20 frames a second. The view goes on between them: whatever mov
 | `fov` | 90 | How many degrees a picture of 4 by 3 shows from left to right |
 | `r_drawviewmodel` | 1 | Whether the weapon in your hand shows |
 | `r_dynamic` | 1 | Whether explosions, shots, rockets and powers light up what's around them |
+| `gl_polyblend` | 1 | Whether the view gets a tint under water, after a hit, for something picked up, and with powers |
+| `gl_cshiftpercent` | 100 | How strong those tints are, in percent |
 | `gamma` | 0.7 | How bright the dark parts are: below 1 brighter, above 1 darker |
 | `contrast` | 1.3 | How many times as bright all of it is, after that |
 | `cl_yawspeed`, `cl_pitchspeed` | 140, 150 | How fast you turn, and look up and down, in degrees per second |
@@ -156,6 +158,12 @@ A keyboard turns the player and nothing else does, so `+lookup` and `+lookdown` 
 
 The view starts brighter than in FTEQW, where `gamma` and `contrast` are 1. Quake's levels are dark, and made for a screen that they fill. In a terminal the same picture is a small patch between bright windows, and with 1 and 1 most of `e1m3` looks black there. The two settings do the same as in FTEQW, but only to the view, as the terminal has its own for the text.
 
+Being under water, a hit, something picked up and each power tint the view as in FTEQW, but for these:
+
+- `gamma` and `contrast` don't change the tints. FTEQW brightens them along with the rest, and at 0.7 and 1.3 quad damage would paint every shadow blue.
+- With your head inside a wall, as with `noclip`, there's no tint. FTEQW has that of slime there.
+- `gl_polyblend 0` also turns off the colours that a game lays over the view by itself, with `v_cshift`. In FTEQW those stay.
+
 A shot kicks the view, as in Quake. In FTEQW it only does with `v_gunkick 1`.
 
 The console follows FTEQW's, but for these:
@@ -169,7 +177,7 @@ The console follows FTEQW's, but for these:
 ## What it doesn't do
 
 - There is no sound.
-- The view doesn't show the tints for damage and water yet.
+- The view doesn't swing under water, and a hit doesn't make you flinch.
 - There's no mouse.
 - It plays alone.
 - The map doesn't know what a mod's own models are, unless their names have a word like `ogre` in them. The rest are plain marks.
