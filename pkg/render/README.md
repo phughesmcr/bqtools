@@ -3,31 +3,32 @@
 Draws a level of Quake as you see it from the inside, in software. It works in plain memory and never touches a file or a screen: you bring the level, and get a picture.
 
 ```text
-let world = render.World.new(level, palette)    // once for each level: a `bsp.Level` and a `models.Palette`
-let renderer = render.Renderer.new(world)       // the room that drawing needs
+let world = render.World.new(level, palette, lit)   // once for each level: a `bsp.Level`, a `models.Palette`
+                                                    // and what `bsp.read_lit` makes of a `.lit` file
+let renderer = render.Renderer.new(world)           // the room that drawing needs
 let picture = render.Picture.new(320, 200)
 let camera = render.Camera { eye, angles }
 
-renderer.draw(world, render.Scene { camera }, mut picture)
-picture.rgba()                                  // four bytes a pixel, as windows and PNG files take them
+renderer.draw(world, render.Scene { camera, time, light_styles }, mut picture)
+picture.rgba()                                      // four bytes a pixel, as windows and PNG files take them
 ```
 
-So far it draws the walls of the world with their textures, as bright as they were painted.
+So far it draws the walls of the world, with their textures and the light on them.
 
 | File | |
 |---|---|
-| [scene.blood](scene.blood) | What to draw in a frame: where the eye is, and which way it looks |
+| [scene.blood](scene.blood) | What to draw in a frame: where the eye is, which way it looks, and how the lights flicker |
 | [picture.blood](picture.blood) | The pixels, and how near each one is |
 | [world.blood](world.blood) | A level made ready to draw |
 | [textures.blood](textures.blood) | The pictures on its walls |
+| [light.blood](light.blood) | The light on those walls |
 | [renderer.blood](renderer.blood) | Goes through the level from near to far |
 | [sight.blood](sight.blood) | What the level's visibility table lets you see |
 | [view.blood](view.blood) | Where places come out in the picture |
 | [outline.blood](outline.blood) | Which pixels a polygon covers |
 | [surface.blood](surface.blood) | Which texel a face has at each pixel |
 | [fill.blood](fill.blood) | Colours the pixels |
-| [point.blood](point.blood) | Points and directions in `f64` |
-| [testing/](testing/rooms_tests.blood) | Small levels for the tests, and [a slow and obvious way to draw](testing/rays_tests.blood) that the real one has to agree with |
+| [testing/](testing/rooms_tests.blood) | Small levels for the tests, and a slow and obvious way to [draw](testing/rays_tests.blood) and to [light](testing/lamps_tests.blood) them that the real one has to agree with |
 
 ## How it draws
 
@@ -46,6 +47,14 @@ Every pixel shows one texel, the one in its middle. So a wall that you stand clo
 A texture comes in four sizes. Each pixel takes the one with the nearest to one texel for it, so that far walls glitter less when you move. Quake chose one size for a whole face.
 
 A face without a texture gets the chequered one of FTEQW. So does one whose texture is only a name, for a file of its own: this package doesn't look for that.
+
+## Light
+
+A level comes with samples of its light, one every 16 texels or so. A pixel gets a blend of the four around it, so that light changes smoothly over a wall. A sample can have up to four styles, and each flickers in its own way, ten times a second.
+
+Light makes a texture up to twice as bright as it was painted. If it would be more, all of it is turned down, so that it keeps its hue. The last 32 colours of the palette but one shine by themselves, on top of the light on them. All of that is as in FTEQW, and a level without light looks as it was painted.
+
+Quake's own renderer had only white light, in 64 steps of brightness, and every step took its colours from the palette. This one has all colours of light and no steps, so a dark corner has no bands in it. Coloured light comes from a `.lit` file, or from the block `RGBLIGHTING` in the level.
 
 ## What it can take
 

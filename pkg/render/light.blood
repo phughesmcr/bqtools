@@ -1,0 +1,142 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Follows r_surf.c in FTEQW. Copyright id Software and others: see COPYRIGHT.
+
+/// The light on a level's faces. A compiler measured it every few texels, in up to four styles, and each style flickers
+/// in its own way. A pixel gets a blend of the four samples around it.
+namespace render
+
+/// Where the samples of a face are.
+@derive(Copy)
+pub struct Grid {
+    /// The first one, among the samples of all faces. The others follow row by row.
+    pub start: u64 = 0
+    pub width: u32 = 1
+    pub height: u32 = 1
+    /// How many samples there are to a texel.
+    pub scale: f32 = 0.0
+    /// The place in the grid of the texel 0, 0, in samples.
+    pub offset_s: f32 = 0.0
+    pub offset_t: f32 = 0.0
+    /// Where the level has the samples of the first style. Those of the others follow.
+    pub source: u64 = 0
+    pub styles: [u8; 4] = [NO_STYLE; 4]
+}
+
+/// It ends a face's list of styles.
+priv const NO_STYLE: u8 = 255
+
+/// How bright a sample can get. At 1, a texture looks as it was painted.
+priv const MOST: f32 = 2.0
+
+/// The light of a sample of 1 in a style of 1. A sample counts in parts of 255 and a style in parts of 256.
+priv const UNIT: f32 = MOST / 256.0 / 255.0
+
+/// The grid of a face, whose texture lies along `s` and `t`. It gets the samples from `start` on.
+///
+/// A face without samples has a grid with only the first sample of all, which no other face has.
+pub fn Grid.from_face(level: bsp.Level, i: u64, s: Axis, t: Axis, start: u64) -> Grid {
+    let map = level.light_map(i)
+    let face = level.faces[i]
+    let styles = [NO_STYLE; 4]
+    for style in 0..4 {
+        if level.samples(face, map, style) is .None { break }
+        styles[style] = face.styles[style]
+    }
+    // Real levels never have more samples in use than there are.
+    let end = start + map.width.to_u64() * map.height.to_u64()
+    if styles[0] == NO_STYLE || end > level.light.len() + 1 { return Grid {} }
+    let info = level.tex_infos[face.tex_info.to_u64()]
+    let scale = 1.0 / (1u64 << map.shift).to_f64()
+    Grid {
+        start, width: map.width, height: map.height, scale: scale.to_f32(),
+        offset_s: ((info.s_offset.to_f64() - s.offset - map.s.to_f64()) * scale).to_f32(),
+        offset_t: ((info.t_offset.to_f64() - t.offset - map.t.to_f64()) * scale).to_f32(),
+        source: face.light.to_u64(), styles,
+    }
+}
+
+pub fn Grid.count(g: Grid) -> u64 { g.width.to_u64() * g.height.to_u64() }
+
+/// The light on all faces, each as it was when it was last drawn.
+pub struct Light {
+    /// Red, green and blue of every sample, from 0 to `MOST`.
+    priv samples: Vec<simd<f32, 4>>
+    /// How bright each style is in this frame. `NO_STYLE` is dark.
+    priv styles: Vec<f32>
+    /// How bright the styles of each face were when its samples were worked out.
+    priv worked_out: Vec<[f32; 4]>
+}
+
+/// Room for the light of a world.
+pub fn Light.new(world: World) -> Light {
+    // `at` looks at a sample to the right and one below, even where there are none.
+    let room: u64 = 1
+    for face in world.faces { room = std.num.max(room, face.grid.start + face.grid.count() + face.grid.width.to_u64() + 1) }
+    let l = Light {
+        samples: Vec.filled(room, std.simd.f32x4.splat(0.0)),
+        styles: Vec.filled(256, 0.0),
+        worked_out: Vec.filled(world.faces.len(), [-1.0; 4]),
+    }
+    // A face without samples is black, but a level without any light looks as it was painted.
+    if world.level.light.is_empty() { l.samples[0] = std.simd.f32x4.splat(1.0) }
+    l
+}
+
+/// Sets how bright the styles are at that time.
+pub fn Light.set_time(mut l: Light, time: f64, patterns: [Vec<u8>]) {
+    let tick = (time * TICKS).to_u64()
+    for i in 0..l.styles.len() - 1 {
+        let letter = if i < patterns.len() && !patterns[i].is_empty() { patterns[i][tick % patterns[i].len()] } else { 'm' }
+        l.styles[i] = (std.num.max(letter, 'a') - 'a').to_f32() * LETTER * UNIT
+    }
+}
+
+/// How many letters of a pattern pass in a second, and how much brighter one is than the one before.
+priv const TICKS: f64 = 10.0
+priv const LETTER: f32 = 22.0
+
+/// Works out the samples of a face, unless its styles are as bright as the last time.
+pub fn Light.fall_on(mut l: Light, world: World, face: u64) {
+    let grid = world.faces[face].grid
+    let bright = [0.0f32; 4]
+    for i in 0..4 { bright[i] = l.styles[grid.styles[i].to_u64()] }
+    if grid.start == 0 || l.worked_out[face] == bright { return }
+    l.worked_out[face] = bright
+    for i in 0..grid.count() {
+        let sum = std.simd.f32x4.splat(0.0)
+        for style in 0..4 {
+            if grid.styles[style] == NO_STYLE { break }
+            sum = sum + measured(world, grid.source + style * grid.count() + i) * std.simd.f32x4.splat(bright[style])
+        }
+        l.samples[grid.start + i] = bounded(sum)
+    }
+}
+
+/// Red, green and blue of a sample of the level's light, up to 255.
+priv fn measured(world: World, i: u64) -> simd<f32, 4> {
+    if world.light.is_empty() { return std.simd.f32x4.splat(world.level.light[i].to_f32()) }
+    std.simd.f32x4.from_array([world.light[i * 3].to_f32(), world.light[i * 3 + 1].to_f32(), world.light[i * 3 + 2].to_f32(), 0.0])
+}
+
+/// The light that's too bright made darker, in the same hue.
+priv fn bounded(light: simd<f32, 4>) -> simd<f32, 4> {
+    let most = std.simd.f32x4.reduce_max(light)
+    if most > MOST { light * std.simd.f32x4.splat(MOST / most) } else { light }
+}
+
+/// The light on a texel of a face.
+@inline
+pub fn Light.at(l: Light, grid: Grid, s: f32, t: f32) -> simd<f32, 4> {
+    let column = std.f32.clamp(s * grid.scale + grid.offset_s, 0.0, (grid.width - 1).to_f32())
+    let row = std.f32.clamp(t * grid.scale + grid.offset_t, 0.0, (grid.height - 1).to_f32())
+    let (left, top) = (column.to_u32(), row.to_u32())
+    let at = grid.start + (top * grid.width + left).to_u64()
+    let below = at + grid.width.to_u64()
+    let across = std.simd.f32x4.splat(column - left.to_f32())
+    let upper = blend(l.samples[at], l.samples[at + 1], across)
+    let lower = blend(l.samples[below], l.samples[below + 1], across)
+    blend(upper, lower, std.simd.f32x4.splat(row - top.to_f32()))
+}
+
+@inline
+priv fn blend(a: simd<f32, 4>, b: simd<f32, 4>, part: simd<f32, 4>) -> simd<f32, 4> { a + (b - a) * part }
