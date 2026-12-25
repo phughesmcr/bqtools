@@ -40,6 +40,7 @@ Once the scene is ready, a face's light depends on no other face, so it's the sa
 | [suns.blood](suns.blood) | Suns and the glow of the sky, as the ways that their light comes from |
 | [panels.blood](panels.blood) | Faces that give light, such as lava |
 | [walls.blood](walls.blood) | Faces that throw light back, cut into parts |
+| [sight.blood](sight.blood) | Which of those parts a place sees when it looks around |
 | [bounce.blood](bounce.blood) | How much light each part throws back, and what a face gets of it |
 | [dirt.blood](dirt.blood) | How closed in a place is, and how much darker that makes a light |
 | [polygon.blood](polygon.blood) | Outlines of faces, and how to cut them into parts |
@@ -87,20 +88,32 @@ Every face is lit by itself, so they are shared out among all cores, and the lev
 | shib1, a file of 59 MB | `--extra` | 7.33 s | 2.14 s | 0.99 s |
 | `alk_dismal`, the hardest one found | | 305 s | 85 s | 30 s |
 
-Light that walls throw back takes far more than all the rest, and [dirt](#dirt) next to nothing. These are levels that ask for both, with `--extra`:
+Light that walls throw back takes more than all the rest, and [dirt](#dirt) little. These are levels that ask for both, with `--extra`:
 
 | Level | | 1 core | 4 cores | All 12 |
 |---|---|---|---|---|
-| e1m1 of the re-release | Neither | 0.25 s | 0.07 s | 0.03 s |
-| | Dirt | 0.65 s | 0.17 s | 0.08 s |
-| | Bounces | 13.1 s | 3.3 s | 1.5 s |
-| | Both | 10.9 s | 2.8 s | 1.2 s |
-| lq_e1m1 of LibreQuake | Neither | 6.0 s | 1.5 s | 0.8 s |
-| | Dirt | 8.1 s | 2.0 s | 0.9 s |
-| | Bounces | 28.9 s | 7.7 s | 4.2 s |
-| | Both | 29.0 s | 7.3 s | 3.8 s |
+| e1m1 of the re-release | Neither | 0.20 s | 0.06 s | 0.03 s |
+| | Dirt | 0.57 s | 0.15 s | 0.06 s |
+| | Bounces | 3.38 s | 0.87 s | 0.39 s |
+| | Both | 3.79 s | 0.97 s | 0.44 s |
+| lq_e1m1 of LibreQuake | Neither | 5.45 s | 1.39 s | 0.60 s |
+| | Dirt | 6.64 s | 1.69 s | 0.72 s |
+| | Bounces | 13.25 s | 3.35 s | 1.47 s |
+| | Both | 14.82 s | 3.75 s | 1.60 s |
 
 That's the best of several runs of [bqlight](../../apps/bqlight/README.md) on an M4 Pro, reading and writing too, but of only one for `alk_dismal` on 1 core. Other work kept the computer busy meanwhile, and 4 of its 12 cores are slower ones.
+
+With bounces and no dirt, ericw-tools 2.0.0-alpha11 took this long for the same levels on all 12 cores, one run after the other in turn. Its program for macOS is made for Intel processors, so the computer has to translate it first, and one made for this computer would be faster:
+
+| Level | ericw-tools | This |
+|---|---|---|
+| hip1m1 | 3.3 s | 0.4 s |
+| e5m1 | 2.3 s | 0.3 s |
+| lq_e0m1 | 4.7 s | 0.3 s |
+| lq_e0m5 | 13.1 s | 0.4 s |
+| lq_e1m1 | 11.8 s | 1.5 s |
+| e1m1 | 6.1 s | 0.4 s |
+| ctf3 | 4.9 s | 0.5 s |
 
 For each face, a lamp is skipped if the face looks away from it or is out of its reach. A lamp with `delay` 1, 2 or 5 never fades to nothing, so its reach ends where it gives less than `Options.gate`, which is 0.1 of 255. A lower gate changes next to nothing but takes longer. A higher one is faster, and you'd see it in a level with thousands of such lamps. These are for every 64th face of `alk_dismal`, from the Alkaline mod, with 3784 lamps:
 
@@ -114,7 +127,7 @@ For each face, a lamp is skipped if the face looks away from it or is out of its
 
 If the level has a visibility table, `skip_unseen` also leaves out lamps whose light can't get to any leaf that the face touches. In `alk_dismal` that takes the time from 568 to 285 seconds of all cores together. Many tables end at the surface of water, where light goes on. So wherever the light gets to a leaf at such a surface, it goes on from the leaves behind it too. The tests make levels up at random, let [vis](../vis/README.md) make their tables, and check that the light has the same bytes with and without them.
 
-In 53 real levels, with 10.2 million samples, 12 samples and three more faces aren't the same. In the one that was looked into, the light goes exactly through an edge where two rooms touch without an opening. The table is right about that one, and it's the look at the shadows that lets a hair's breadth through. Bounced light goes along far more lines. With it, six levels were compared, and at most 83 samples and two faces of one of them aren't the same. Nearly all of those samples are 1 of 255 apart, and none more than 4.
+In 53 real levels, with 10.2 million samples, 12 samples and three more faces aren't the same. In the one that was looked into, the light goes exactly through an edge where two rooms touch without an opening. The table is right about that one, and it's the look at the shadows that lets a hair's breadth through. Looks at walls don't ask the table. With bounced light, five of seven levels had the same bytes with and without it. In one a single sample was 4 apart, and in one a face had one style less.
 
 ## Lamps
 
@@ -207,19 +220,33 @@ Walls, floors and ceilings throw light back, which lights the corners that no la
 
 A door throws light back if it throws a shadow on everything, and with `_bounce` -1 it never does. Liquids, the sky and textures with holes don't.
 
-Every wall is cut in half until its parts are short enough, and the halves are kept with the whole. First the lamps light the middle of every part, then the walls light each other as often as `_bounce` says, and what a part throws back all those times is added up. So at the end each sample asks every part once, and 16 bounces take less than twice as long as 2. A part that could give a face more than 1 of 255 is asked half by half, and one that gives it less than 0.01 not at all. What's in the way throws a shadow, as it does for lamps.
+First the lamps light every wall, which is cut into parts for that, up to 32 units long. Then each part looks around, along 64 ways, and gets what the parts that it sees throw back. That goes on as often as `_bounce` says, or until nobody would see one more. What a part throws back all those times is added up, so at the end each sample of a face looks around once, along 128 ways:
 
-A part gives a place in front of it as much as a round lamp of its size would, so close by it's never more than the wall itself throws back. Of all the light that a grey wall gets, half comes back. The light is made 1.2 times as bright as that, since mappers have set their lamps by ericw-tools: with that, the 16 levels that were compared get as much of it as there, on average.
+```text
+  ##############################
+  #     .  lit part            #     A look ends at the first wall. The tree says on which plane that is,
+  #      \   |   .             #     and the walls on that plane which part is there.
+  #       \  |  /              #
+  #   _    \ | /    _          #     The ways lie closer together straight ahead, as light from there
+  #     `-. \|/ .-'            #     counts more. So every way counts the same, and the light of a sample
+  ##########sample##############     is the mean of what it sees.
+```
 
-The parts are an approximation. Compared with parts of 16 units that are asked in ever smaller pieces, which takes 3 to 7 times as long, this is how close five levels come:
+All samples of a face look the same ways, so four of them go down the tree at once, and there's no grain. A model that lets light through, or that a game can take away, takes its share of what's behind it.
+
+Of all the light that a grey wall gets, half comes back. The light is made 1.2 times as bright as that, since mappers have set their lamps by ericw-tools: with that, 16 levels get 1.04 times as much of it as there, on average.
+
+In a room whose walls are all equally bright, every sample has to see just that much, whether it's in the middle of a wall or in a corner. A test holds it to that. In real levels, this is how many samples are as with 4096 ways, 1024 for walls and parts of 16 units:
 
 | Level | At most 1 of 255 apart | At most 4 |
 |---|---|---|
-| hip1m1 | 80.7% | 96.2% |
-| e5m1 | 89.1% | 98.1% |
-| lq_e0m1 | 72.6% | 91.4% |
-| lq_e0m5 | 75.8% | 93.5% |
-| lq_e1m1 | 87.2% | 96.4% |
+| hip1m1 | 92.1% | 98.9% |
+| e5m1 | 97.5% | 99.7% |
+| lq_e0m1 | 79.8% | 98.5% |
+| lq_e0m5 | 93.6% | 99.4% |
+| lq_e1m1 | 90.3% | 97.6% |
+| e1m1 | 95.4% | 99.4% |
+| ctf3 | 96.6% | 99.4% |
 
 ## Dirt
 
@@ -274,7 +301,7 @@ Blocks at the end of a level's file that hold light from before, such as `RGBLIG
 
 Suns are as in ericw-tools, but for the soft ones. There, the places that they shine from are drawn by chance from a square of longitude and latitude, which gets narrower the higher the sun is. The shadows of one that's right above are soft on two sides, and sharp on the other two. Here they are spread evenly over a disc.
 
-Bounced light is worked out in another way than in ericw-tools, as [Bounces](#bounces) says. There, a face is a single lamp in its middle, however large it is, and closer than 128 units it gets no brighter. Its light is the mean of all its samples, also of those that lie beyond its edge. So a wall with one bright spot shines from its middle, and the floor right beside a bright wall is too dark. ericw-tools' code never looks at a lamp's `_bouncescale`, although its manual has it. Here it counts. `_bouncestyled` is off unless it's asked for, as in its code, though the manual says that it's on.
+Bounced light is worked out in another way than in ericw-tools, as [Bounces](#bounces) says. There, a face is a single lamp in its middle, however large it is, and closer than 128 units it gets no brighter. Its light is the mean of all its samples, also of those that lie beyond its edge. So a wall with one bright spot shines from its middle, and the floor right beside a bright wall is too dark. Here every sample looks at the walls themselves. ericw-tools' code never looks at a lamp's `_bouncescale`, although its manual has it. Here it counts. `_bouncestyled` is off unless it's asked for, as in its code, though the manual says that it's on.
 
 For [dirt](#dirt), ericw-tools looks along 16 ways round, each at 3 heights, from all four places of a sample. With `_dirtmode` 1, which many levels of the re-release have, it draws the ways by chance, and corners are grainy. Here each sample looks once, along 64 ways that are all differently steep. There's nothing to choose, so `_dirtmode` does nothing. A closed door's sides get no dirt either. In ericw-tools they have all of it, and lose their least light to it.
 
@@ -316,14 +343,14 @@ With bounced light the two are further apart, since it's worked out so different
 
 | Level | Neither | Only dirt | Only bounces | Both | Both, at most 16 | Brighter here by |
 |---|---|---|---|---|---|---|
-| ctf3 of the re-release | 90.9% | 89.3% | 57.5% | 77.2% | 96.8% | -0.1 |
-| e1m1 of the re-release | 91.8% | 87.6% | 66.1% | 77.9% | 97.4% | 0.5 |
-| hip1m1 of the re-release | 90.0% | 89.1% | 57.2% | 80.1% | 96.8% | 1.4 |
-| e5m1 of the re-release | 87.8% | | 60.2% | | 87.5% | -5.0 |
-| lq_e0m5 of LibreQuake | 98.1% | 97.7% | 21.4% | 34.5% | 84.3% | -10.4 |
-| lq_e1m1 of LibreQuake | 91.3% | 91.1% | 69.1% | 77.2% | 95.3% | 0.5 |
+| ctf3 of the re-release | 90.9% | 89.3% | 54.5% | 77.3% | 96.8% | 0.6 |
+| e1m1 of the re-release | 91.8% | 87.6% | 64.4% | 78.0% | 97.0% | 1.1 |
+| hip1m1 of the re-release | 90.0% | 89.1% | 50.8% | 78.8% | 96.6% | 2.0 |
+| e5m1 of the re-release | 87.8% | | 55.5% | | 84.3% | -4.1 |
+| lq_e0m5 of LibreQuake | 98.1% | 97.7% | 21.0% | 33.2% | 84.4% | -10.1 |
+| lq_e1m1 of LibreQuake | 91.3% | 91.1% | 65.2% | 74.5% | 95.0% | 1.1 |
 
-With `_bouncecolorscale` 1, a palette and no dirt, it's 83.2% and 96.2% in hip1m1, since walls that aren't grey throw less light back there.
+With `_bouncecolorscale` 1, a palette and no dirt, 79.2% are at most 4 apart in hip1m1 and 95.9% at most 16, since walls that aren't grey throw less light back there.
 
 In the faces of alk_geo that were looked into, the gaps are in samples beyond the edges of slanted faces, which aren't seen. ericw-tools moves those to the face, and here they stay where they are. What is so far off in lqdm13 is the outside of one large model, whose bottom and sides lie right on the sky around the level. Light is measured one unit in front of them, which is in the sky. Here such a place is lit from below like any other. In ericw-tools it counts as in a wall, and gets the light in the middle of the model instead: with `_autominlight` -1, those faces are black there. In lqdm2 the floor under some torches is darker in ericw-tools, because their holders throw a shadow. They are brushes that let everything through, and those only should if they ask for it. `qbsp` says which they are in a file of its own, and that wasn't there.
 

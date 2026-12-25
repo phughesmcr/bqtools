@@ -5,7 +5,7 @@
 ///
 /// First it's worked out how much light each part of every wall gets, from the lamps, then from the other walls, and so
 /// on. What a part throws back all those times is added up. So however often light bounces, a face that's lit at the end
-/// only has to ask every part once.
+/// only has to look around once.
 namespace light
 
 /// Light that's thrown back is this much brighter than in nature. With that, levels get about as much of it as from
@@ -15,27 +15,33 @@ priv const BRIGHTNESS: f32 = 1.2
 /// If no part throws back more than this, nobody would see one more bounce.
 priv const LEAST_BOUNCE: f32 = 0.1
 
-/// A part that could give a place more light than this is cut in two, if it can be. That's about how much of a step there
-/// can be in a shadow's edge.
-priv const MOST_AT_ONCE: f32 = 1.0
+/// How many ways a sample looks, and a part of a wall.
+priv const WAYS_FOR_SAMPLES: u64 = 128
+priv const WAYS_FOR_WALLS: u64 = 64
 
-/// A part that gives less than this to every place isn't asked.
-priv const FAINTEST: f32 = 0.01
-
-priv const PI: f32 = 3.1415927
+/// So many places look around together.
+priv const PLACES_AT_ONCE: u64 = 64
 
 /// Works out what the walls throw back, if the world asks for that. `light_face` then adds it to what comes from lamps.
 pub fn Scene.bounce_light(mut s: Scene, l: bsp.Level) needs { std.tasks.Tasks } {
     if s.bounce.times == 0 { return }
     s.walls = s.find_walls(l)
+    s.sort_walls()
     let lamps = [Source { lamp: Lamp { colour: x.lamp.colour.scale(x.lamp.bounce), ..x.lamp.clone() }, reach: x.reach, view: x.view } for x in s.lamps if x.lamp.bounce > 0.0]
-    let fresh = std.tasks.par_map_dynamic(s.walls.view_of(), FACES_AT_ONCE) { w => s.light_from_lamps(w, lamps) }
+    let fresh = s.join(std.tasks.par_map_dynamic(s.walls.view_of(), FACES_AT_ONCE) { w => s.light_from_lamps(w, lamps) })
     let all = fresh.clone()
-    for _ in 1..s.bounce.times {
-        if !fresh.any({ layers => is_worth_it(layers) }) { break }
-        let next = std.tasks.par_map_dynamic(s.walls.view_of(), FACES_AT_ONCE) { w => s.light_from_walls(l, w, fresh) }
-        for i in 0..all.len() { add_layers(mut all[i], next[i]) }
-        fresh = move next
+    if s.bounce.times > 1 {
+        // What the parts see is the same for each bounce.
+        let sights = std.tasks.par_map_dynamic(s.walls.view_of(), FACES_AT_ONCE) { w => s.look_from(w) }
+        let numbers = Vec.from_fn(s.walls.len()) { i => i }
+        for _ in 1..s.bounce.times {
+            if !is_worth_it(fresh) { break }
+            fresh = s.join(std.tasks.par_map_dynamic(numbers.view_of(), FACES_AT_ONCE) { i => s.light_from_walls(s.walls[i], sights[i], fresh) })
+            for layer in fresh {
+                let at = layer_of(mut all, layer.style, layer.samples.len())
+                for i in 0..layer.samples.len() { all[at].samples[i] = all[at].samples[i].add(layer.samples[i]) }
+            }
+        }
     }
     s.thrown_back = all
 }
@@ -45,116 +51,73 @@ pub fn Scene.lacks_palette(s: Scene) -> bool { s.bounce.times > 0 && s.bounce.co
 
 priv fn is_worth_it(layers: [Layer]) -> bool { layers.any { y => y.samples.any { c => brightest(c) >= LEAST_BOUNCE } } }
 
-priv fn add_layers(mut to: Vec<Layer>, more: [Layer]) {
-    for layer in more {
-        if to.find_index({ y => y.style == layer.style }) is .Some(at) {
-            for i in 0..layer.samples.len() { to[at].samples[i] = to[at].samples[i].add(layer.samples[i]) }
-        } else { to.push(layer.clone()) }
+/// The light of the parts of all walls, one wall after the other.
+priv fn Scene.join(s: Scene, walls: [Vec<Layer>]) -> Vec<Layer> {
+    let all: Vec<Layer> = []
+    if s.walls.is_empty() { return all }
+    let last = s.walls[s.walls.len() - 1]
+    let count = last.first + last.places().len()
+    for i in 0..walls.len() {
+        for layer in walls[i] {
+            let at = layer_of(mut all, layer.style, count)
+            for k in 0..layer.samples.len() { all[at].samples[s.walls[i].first + k] = layer.samples[k] }
+        }
     }
+    all
 }
 
 priv fn Scene.light_from_lamps(s: Scene, w: Wall, lamps: [Source]) -> Vec<Layer> {
+    if s.models[w.model].ignores_lamps { return [] }
     let light = FaceLight {}
     let rays = Rays {}
     let p = s.patch_of(w)
-    if s.models[w.model].ignores_lamps { return [] }
     s.add_lamps(lamps, p, mut rays, mut light)
     s.add_suns(1.0, p, mut rays, mut light)
     s.throw_back(w, light)
 }
 
-priv fn Scene.light_from_walls(s: Scene, l: bsp.Level, w: Wall, from: [Vec<Layer>]) -> Vec<Layer> {
-    let light = FaceLight {}
-    let rays = Rays {}
-    if s.models[w.model].ignores_lamps { return [] }
+priv fn Scene.look_from(s: Scene, w: Wall) -> Sight {
+    if s.models[w.model].ignores_lamps { return Sight {} }
     let p = s.patch_of(w)
-    s.add_from_walls(l, from, p, mut rays, mut light)
+    s.look(p, p.grid.places, ways_out(w.normal, WAYS_FOR_WALLS))
+}
+
+priv fn Scene.light_from_walls(s: Scene, w: Wall, sight: Sight, from: [Layer]) -> Vec<Layer> {
+    if sight.parts.is_empty() { return [] }
+    let p = s.patch_of(w)
+    let light = FaceLight { layers: sight.light(p.grid.places.len(), 1.0 / WAYS_FOR_WALLS.to_f32(), from) }
     light.dirty(p.left(s.bounced_dirt()))
     s.throw_back(w, light)
 }
 
-/// The middles of its smallest parts, where its light is measured.
-pub fn Wall.places(w: Wall) -> Grid { Grid.from_places([part.middle for part in w.parts if part.halves == 0], w.normal) }
-
 priv fn Scene.patch_of(s: Scene, w: Wall) -> Patch {
-    let p = s.patch(w.places(), w.model)
+    let p = s.patch(Grid.from_places(w.places(), w.normal), w.model)
     p.closed = w.closed.clone()
     p
 }
 
-/// What each part throws back of the light that the smallest ones get. A larger one gives the average of its halves.
+/// What each part throws back of the light that it gets.
 pub fn Scene.throw_back(s: Scene, w: Wall, light: FaceLight) -> Vec<Layer> {
+    let scale = BRIGHTNESS * s.bounce.scale
+    [Layer { style: y.style, samples: [bsp.vec3(c.x * w.shade.x, c.y * w.shade.y, c.z * w.shade.z).scale(scale) for c in y.samples] } for y in light.layers if y.style == 0 || s.bounce.has_styles]
+}
+
+/// The light that walls throw back on each sample of a face.
+pub fn Scene.bounced_light(s: Scene, p: Patch) -> Vec<Layer> {
+    let samples = s.middles_of(p)
+    let places = samples.grid.places
+    let ways = ways_out(p.grid.surface.normal, WAYS_FOR_SAMPLES)
+    // Glass and water are lit from behind too.
+    if p.is_clear { ways.append_copy(ways_out(p.grid.surface.normal.scale(-1.0), WAYS_FOR_SAMPLES)) }
     let layers: Vec<Layer> = []
-    for y in light.layers {
-        if y.style != 0 && !s.bounce.has_styles { continue }
-        let samples = Vec.filled(w.parts.len(), ZERO)
-        let next = y.samples.len()
-        for left in 0..w.parts.len() {
-            // Halves come after the part that they are of.
-            let i = w.parts.len() - 1 - left
-            let part = w.parts[i]
-            if part.halves == 0 {
-                next -= 1
-                let c = y.samples[next].scale(BRIGHTNESS * s.bounce.scale)
-                samples[i] = bsp.vec3(c.x * w.shade.x, c.y * w.shade.y, c.z * w.shade.z)
-            } else {
-                let (one, other) = (part.halves.to_u64(), part.halves.to_u64() + 1)
-                let sum = samples[one].scale(w.parts[one].area).add(samples[other].scale(w.parts[other].area))
-                samples[i] = sum.scale(1.0 / (w.parts[one].area + w.parts[other].area))
-            }
+    let first: u64 = 0
+    while first < places.len() {
+        let these = places[first..std.num.min(first + PLACES_AT_ONCE, places.len())]
+        for layer in s.look(samples, these, ways).light(these.len(), 1.0 / WAYS_FOR_SAMPLES.to_f32(), s.thrown_back) {
+            let at = layer_of(mut layers, layer.style, places.len())
+            for i in 0..these.len() { layers[at].samples[first + i] = layer.samples[i] }
         }
-        layers.push(Layer { style: y.style, samples })
+        first += PLACES_AT_ONCE
     }
     layers
-}
-
-/// Adds the light that walls throw back. `from` has it for each part of each wall.
-pub fn Scene.add_from_walls(s: Scene, l: bsp.Level, from: [Vec<Layer>], p: Patch, mut r: Rays, mut light: FaceLight) {
-    let view = s.view_of(l, p)
-    let waiting: Vec<u32> = []
-    for i in 0..s.walls.len() {
-        let w = s.walls[i]
-        if from[i].is_empty() || !w.is_facing(p) { continue }
-        if view is .Some(view) && !view.has_any(w.leaves) { continue }
-        for layer in from[i] {
-            waiting.push(0)
-            while waiting.try_pop() is .Some(number) {
-                let part = w.parts[number.to_u64()]
-                let colour = layer.samples[number.to_u64()]
-                let most = brightest(colour) * part.share(p.around.distance(part.middle))
-                if !(most >= FAINTEST) { continue }
-                if most > MOST_AT_ONCE && part.halves != 0 {
-                    waiting.append_copy([part.halves, part.halves + 1])
-                } else if r.shine_back(w, part, p) && s.stop_light(part.middle, layer.style, p, mut r) {
-                    light.add(layer.style, colour, r)
-                }
-            }
-        }
-    }
-}
-
-/// Whether light can go from some place on the wall to some place on the face, if nothing is between them.
-priv fn Wall.is_facing(w: Wall, p: Patch) -> bool {
-    let surface = p.grid.surface
-    p.around.highest(w.normal) > w.dist && (p.is_clear || w.around.highest(surface.normal) > surface.dist)
-}
-
-/// How much of a part's light gets to a place this far in front of it, which is that of a round wall of its size. Right
-/// before the wall it's all, and from far away it fades with the square of the distance.
-priv fn Part.share(part: Part, distance: f32) -> f32 { part.area / (PI * distance * distance + part.area) }
-
-/// Fills in what a part gives each place if nothing is in the way. It's false if that's nothing.
-priv fn Rays.shine_back(mut r: Rays, w: Wall, part: Part, p: Patch) -> bool {
-    r.amounts.clear()
-    let is_lit = false
-    for place in p.grid.places {
-        let ray = part.middle.sub(place)
-        let distance = ray.dot(ray).sqrt()
-        let there = -ray.dot(w.normal) / distance.max(NEAREST)
-        let here = ray.dot(p.grid.surface.normal) / distance.max(NEAREST)
-        let facing = (if p.is_clear { here.abs() } else { here.max(0.0) }) * there.max(0.0)
-        if facing > 0.0 { is_lit = true }
-        r.amounts.push(if facing > 0.0 { facing * part.share(distance) } else { 0.0 })
-    }
-    is_lit
 }
