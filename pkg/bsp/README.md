@@ -13,6 +13,7 @@ let map = level.light_map(i)                // where a face's light samples lie:
 level.samples(level.faces[i], map, 0)       // the samples for its first light style, or `None`
 bsp.read_lit(lit, level.light.len())        // their colours, from a `.lit` file
 bsp.unpack_row(level.visibility, leaf.row, mut row)
+bsp.Portals.from_prt(prt)?                  // the openings between leaves, from a `.prt` file
 level.to_bytes(.Version29)?                 // fails with `TooBig` if the format has no room for it
 
 let file = bsp.File.from_bytes(bytes)?      // or only what you need: this borrows the bytes
@@ -27,6 +28,7 @@ file.block("RGBLIGHTING")                   // what a later tool added, if it's 
 | [tables.blood](tables.blood) | What each table holds, the same for every format |
 | [vec3.blood](vec3.blood) | Points and directions |
 | [point.blood](point.blood) | The same in `f64`, for tools that need it more exact |
+| [cut.blood](cut.blood) | Planes in `f64`, to divide space with |
 | [read.blood](read.blood) | Reads the tables, and checks every number that names an entry of another one |
 | [textures.blood](textures.blood) | The pictures on the walls, to read or to make a table of |
 | [blocks.blood](blocks.blood) | The blocks that later tools add after the tables |
@@ -34,6 +36,7 @@ file.block("RGBLIGHTING")                   // what a later tool added, if it's 
 | [visibility.blood](visibility.blood) | Unpacks and packs the rows that say which leaves can be seen from a leaf |
 | [level.blood](level.blood) | A whole level: every table, to draw, to change or to build from nothing |
 | [entities.blood](entities.blood) | Reads and writes the entities' text: the things in the level, with their keys and values |
+| [portals.blood](portals.blood) | The openings between a level's leaves, and the `.prt` files that hold them |
 | [write.blood](write.blood) | Writes a level in any of the formats |
 | [testing/](testing/sample_tests.blood) | A small level for the tests |
 
