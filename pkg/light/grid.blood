@@ -38,7 +38,11 @@ pub struct Grid {
     priv middle: Texel
     /// How far a place moves at once to get out of a wall, as id's light does it.
     priv move_by: f32
-    priv outline: Outline
+    /// The outline of the face, and then of others on the same curved wall that places lie on.
+    priv outlines: Vec<Outline>
+    /// What's known of each place on a curved wall, and the number of its outline. Both are empty for a flat face.
+    priv bends: Vec<Bent> = []
+    priv homes: Vec<u64> = []
     priv standard: Standard
 }
 
@@ -61,7 +65,7 @@ pub fn Grid.from_face(l: bsp.Level, face: u64, detail: Detail, standard: Standar
         step: apart,
         middle: middle_texel(l, l.faces[face]),
         move_by: apart * 0.5,
-        outline: Outline.from_face(l, face, surface, offset),
+        outlines: [Outline.from_face(l, face, surface, offset)],
         standard,
     }
     if detail == .Four { g.split() }
@@ -88,10 +92,42 @@ pub fn Grid.from_places(move places: Vec<bsp.Vec3>, normal: bsp.Vec3) -> Grid {
         step: 0.0,
         middle: zero,
         move_by: 0.0,
-        outline: Outline { corners: [], middle: place, normal },
+        outlines: [Outline { corners: [], middle: place, normal }],
         standard: .Bqlight,
     }
 }
+
+/// Puts the places around a curved wall if the face is a part of one. Those beyond an edge that light goes over then lie
+/// on the next face, so that both have the same light there. If that changes nothing, the face stays flat.
+pub fn Grid.bend(mut g: Grid, curves: Map<u32, Curve>, face: u32) {
+    let bends: Vec<Bent> = []
+    let is_flat = true
+    for place in g.places {
+        let .Some(bent) = bend_over(curves, face, place) else { return }
+        let way = bent.place.sub(place)
+        if bent.normal.dot(g.surface.normal) < FLAT || way.dot(way) > ON_EDGE * ON_EDGE { is_flat = false }
+        bends.push(bent)
+    }
+    if is_flat { return }
+    let faces = [face].to_vec()
+    for bent in bends {
+        let home = faces.find_index({ other => other == bent.face }) ?? faces.len()
+        if home == faces.len() {
+            let .Some(c) = curves.get_view(bent.face) else { return }
+            faces.push(bent.face)
+            g.outlines.push(c.outline.clone())
+        }
+        g.homes.push(home)
+    }
+    g.places = [bent.place for bent in bends]
+    g.bends = move bends
+}
+
+/// Whether all places look the same way.
+pub fn Grid.is_flat(g: Grid) -> bool { g.bends.is_empty() }
+
+/// The way that a place looks.
+pub fn Grid.normal_at(g: Grid, i: u64) -> bsp.Vec3 { if g.bends.is_empty() { g.surface.normal } else { g.bends[i].normal } }
 
 /// Leaves out these places too, but only where others of the same sample are left.
 pub fn Grid.leave_out(mut g: Grid, these: [bool]) {
@@ -104,7 +140,7 @@ pub fn Grid.leave_out(mut g: Grid, these: [bool]) {
 
 /// The places that are still in a wall, because all of the face around them is.
 pub fn Grid.buried(g: Grid, tree: Tree) -> Vec<u64> {
-    [i for i in 0..g.places.len() if !g.left_out[i] && g.outline.is_buried(tree, g.places[i])]
+    [i for i in 0..g.places.len() if !g.left_out[i] && g.outlines[if g.is_flat() { 0 } else { g.homes[i] }].is_buried(tree, g.places[i])]
 }
 
 /// Sees to it that no place in a wall, or behind one, makes a sample darker. A face's samples cover more than the face,
@@ -114,9 +150,7 @@ pub fn Grid.buried(g: Grid, tree: Tree) -> Vec<u64> {
 /// light there. Otherwise, places go back to the nearest one on the face.
 pub fn Grid.leave_walls(mut g: Grid, tree: Tree) {
     if g.standard == .Light { return g.move_inwards(tree) }
-    let hidden: Vec<bool> = []
-    tree.find_shadows(g.outline.middle, g.places, mut hidden)
-    let ways = Vec.from_fn(g.places.len()) { i => if hidden[i] { g.outline.way_back(tree, g.places[i]) } else { Option.None } }
+    let ways = g.ways_back(tree)
     for sample in 0..g.samples() {
         let own = g.places_of(sample)
         let is_partly_seen = own.any { i => ways[i].is_none() }
@@ -124,6 +158,23 @@ pub fn Grid.leave_walls(mut g: Grid, tree: Tree) {
             let .Some(nearest) = ways[i] else { continue }
             if is_partly_seen { g.left_out[i] = true } else { g.places[i] = nearest }
         }
+    }
+}
+
+/// Where each place goes that's in a wall or behind one, on the face or on the one that it lies on.
+priv fn Grid.ways_back(g: Grid, tree: Tree) -> Vec<Option<bsp.Vec3>> {
+    if !g.is_flat() { return Vec.from_fn(g.places.len()) { i => g.outlines[g.homes[i]].way_back(tree, g.places[i]) } }
+    let own = g.outlines[0]
+    let hidden: Vec<bool> = []
+    tree.find_shadows(own.middle, g.places, mut hidden)
+    Vec.from_fn(g.places.len()) { i => if hidden[i] { own.way_back(tree, g.places[i]) } else { Option.None } }
+}
+
+/// Moves the places of a curved wall out to where it would be if it were round, but not through anything.
+pub fn Grid.round_out(mut g: Grid, tree: Tree) {
+    for i in 0..g.bends.len() {
+        let place = g.places[i].add(g.bends[i].out)
+        if tree.is_free(g.places[i], place) { g.places[i] = place }
     }
 }
 
@@ -140,6 +191,14 @@ pub fn Grid.places_of(g: Grid, sample: u64) -> Vec<u64> {
 
 /// One place for each sample, in the middle of those that count for it.
 pub fn Grid.middles(g: Grid) -> Vec<bsp.Vec3> { if g.detail == .One { g.places.clone() } else { g.average(g.places) } }
+
+/// The same places as faces that are flat.
+pub fn Grid.flat_parts(g: Grid) -> Vec<Grid> {
+    let middles = g.middles()
+    if g.is_flat() { return [Grid.from_places(move middles, g.surface.normal)] }
+    let ways = g.average([bent.normal for bent in g.bends])
+    Vec.from_fn(middles.len()) { i => Grid.at(middles[i], unit_or(ways[i], g.surface.normal)) }
+}
 
 /// Turns the light at every place into the light of every sample.
 pub fn Grid.average(g: Grid, light: [bsp.Vec3]) -> Vec<bsp.Vec3> {

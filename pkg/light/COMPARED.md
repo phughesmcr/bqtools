@@ -70,6 +70,29 @@ Where two faces in one plane meet, both have a sample at the same place, and tho
 | dm4 | 5452 | 0.66 | 0.84 | 0.00 | 0.81% | 1.14% | 0.00% |
 | dm2 | 10161 | 2.20 | 1.75 | 0.21 | 2.82% | 2.83% | 0.27% |
 
+## Curved walls
+
+A round pillar can be worked out exactly: each place looks straight out of it, and nothing but the pillar itself is in the way. These are pillars from flat sides, 64 units in radius, in an empty room, with a lamp of 400 beside them. `qbsp` of ericw-tools made the levels, with `_phong` 1. This is how far the samples on the sides are from what's right for a round one, as the root of the mean square, and at most:
+
+| Sides | Lamp from the pillar's middle | Without `_phong` | ericw-tools | This |
+|---|---|---|---|---|
+| 6 | 120, 130 | 28.5, 90 | 13.3, 65 | 0.5, 1 |
+| 8 | 200, 60 | 14.5, 68 | 1.6, 5 | 0.3, 1 |
+| 8 | 110, 10 | 17.2, 80 | 16.4, 80 | 0.5, 2 |
+| 12 | 200, 60 | 12.0, 62 | 0.9, 4 | 0.5, 2 |
+| 16 | 150, -100 | 12.9, 59 | 0.7, 2 | 0.3, 1 |
+
+Real levels aren't as neat. shib2, whose map comes with the level, was made with `_phong` 1 in its world. In 16191 places, two of the world's faces meet at an angle of up to 87 degrees. This is the light in the middle of those edges, as each of the two has it:
+
+| | Average gap | Gaps over 4 | Gaps over 16 |
+|---|---|---|---|
+| Without `_phong` | 5.84 | 32.2% | 11.7% |
+| ericw-tools, without | 5.48 | 31.8% | 10.7% |
+| ericw-tools | 2.40 | 15.9% | 4.5% |
+| This | 2.24 | 15.9% | 3.4% |
+
+The gaps that are left were only looked into in a few places. There, an edge was close to that of a shadow, or a side was much narrower than the 16 units between samples.
+
 ## Bounces
 
 Each sample looks along 128 ways, and each part of a wall along 64. This is how close that comes to 4096 ways, 1024 for walls and parts of 16 units:

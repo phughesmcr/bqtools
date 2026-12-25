@@ -23,7 +23,7 @@ blood build bqlight.main
 
 If a lamp has a colour, the colours go into a `.lit` file beside the level, which most engines read. If there's a `.lit` file from before and no colour any more, it's written again without any.
 
-If there's a `NAME.texinfo.json` beside `NAME.bsp`, `bqlight` reads it. `qbsp` of ericw-tools puts it there, and it says what single brushes ask for, such as a [least light](../../pkg/light/README.md#models). A damaged one, or one for another level, is ignored with a warning.
+If there's a `NAME.texinfo.json` beside `NAME.bsp`, `bqlight` reads it. `qbsp` of ericw-tools puts it there, and it says what single brushes ask for, such as a [least light](../../pkg/light/README.md#models) or [smooth edges](../../pkg/light/README.md#curved-walls). A damaged one, or one for another level, is ignored with a warning.
 
 It reads and writes the formats 29, BSP2 and 2PSB. What a level asks for and doesn't get, it says once for each key:
 

@@ -33,6 +33,8 @@ Once the scene is ready, a face's light depends on no other face, so it's the sa
 | [surface.blood](surface.blood) | A face's plane, and where the texels of its texture are in the level |
 | [grid.blood](grid.blood) | The places on a face where its light is measured |
 | [outline.blood](outline.blood) | A face's outline, and the way back into it for places that are in a wall |
+| [curves.blood](curves.blood) | Which faces make a curved wall, and which way their corners look |
+| [bends.blood](bends.blood) | Where the light of a curved wall is measured, and which way each place looks |
 | [views.blood](views.blood) | Which lamps and suns a face needn't ask about, by the level's visibility |
 | [box.blood](box.blood) | Boxes around things, to see quickly what's far apart |
 | [tree.blood](tree.blood) | What stops light, and which places a lamp can't reach |
@@ -168,11 +170,35 @@ The first model is the world. Doors, lifts and so on are the others, and with `.
 
 A compiler makes some brushes a part of the world, such as those of a `func_detail`, and their keys get lost. `qbsp` of ericw-tools writes them into a file beside the level, `NAME.texinfo.json`, which [bsp](../bsp/README.md#wishes) reads. `Options.wishes` takes what's in there, and then these count for each brush: `_minlight`, `_minlight_color`, `_maxlight`, `_lightignore`, `_dirt` and `_bounce`. So does `_minlight` -1, for no least light at all. `_shadow` -1 only counts for what isn't solid. What is solid throws a shadow anyway, and `Shadows` says how many faces that is.
 
+The keys that make a wall [look round](#curved-walls) only come in that file, too.
+
 In a texture whose name starts with `{`, colour 255 is a hole, and light gets through those of a model.
 
 A door that's closed has sides in the wall, where it's black, and they come out once it opens. So places in a wall get the light that there is in the door's middle, as the mean of six ways to look from there. `_autominlight` 1 gives that to all places that have less, and 0 or -1 to none. `_autominlight_target` names an entity that is a better place to measure it.
 
 The light that a switched shadow takes goes into a layer of its own, and a game shows that as long as the shadow is off. Only the light of lamps without a style does so. The others shine through, since four styles are all that a face can have.
+
+## Curved walls
+
+A level has no curved walls, so mappers build pillars and pipes from flat ones, and each of those has one light and an edge where the next begins. With ericw-tools' `_phong`, the light goes on over the edges as if they were round. A mapper can ask for that in the world, for a model or for a `func_detail`:
+
+| Key | |
+|---|---|
+| `_phong` | With 1, it's smooth over edges of up to 89 degrees |
+| `_phong_angle` | Another angle than that |
+| `_phong_angle_concave` | The angle for edges that go inwards, if it's not the same |
+| `_phong_group` | A number. Light only goes on between faces with the same one |
+
+A level doesn't say which faces were a brush's, so these only count if `Options.wishes` has them, from the `NAME.texinfo.json` of a compiler. Without that, the level stays as it is, and there's a warning. Both faces at an edge have to ask for its angle, and they have to be of the same model. Water stays flat.
+
+First, all faces that are smooth with each other in a corner get one way to look there, between their own. A face counts by its angle in that corner and by the size of the flat wall that it's a part of. Between the corners, places look the ways in between.
+
+Where the light is measured is a little different too:
+
+- A place beyond an edge goes round it, and lies as far beyond it on the next face.
+- A place on a face moves out to where the wall would be if it were round, but no further than 16 units. The middle of a flat side lies further in than that, so the solid pillar would throw a shadow on it, and the light would end at an edge.
+
+A lamp was put beside pillars with 6, 8, 12 and 16 sides, 64 units in radius. Their samples are at most 2 of 255 from what a round one would have. Curved walls get dirt and bounced light as they look, too, but throw light back as the flat ones that they are.
 
 ## Bounces
 
@@ -261,6 +287,12 @@ What it does otherwise than ericw-tools:
 - **A door that throws a shadow** isn't in its own when the light in its middle is measured. There its sides are black.
 - **A model that the game moves by its `origin`** has its middle where the game puts it. There it's looked for where it would be without that.
 
+- **Curved walls** have no seam where more than two faces meet: all that are smooth with each other look the same way there. There, each face adds up only those that it's smooth with itself, so two that meet can look different ways.
+- **A wall that the compiler cut** has the same light as a whole one. There, the size of each piece counts by itself, so the light of a pillar depends on where the tree cuts it.
+- **Places beyond an edge** go as far round it as they were beyond it. There, they fall straight onto the next face, so they end up closer to the edge.
+- **The flat sides of a pillar** throw no shadow on themselves. There, the side that light goes on to can be black, and the light ends at the edge.
+- **`_phong_angle_concave`** makes a wall smooth by itself. There, it does nothing without `_phong`.
+
 [COMPARED.md](COMPARED.md) says how far apart the light of the three is, with id's levels and others.
 
 ## Is it right?
@@ -279,4 +311,3 @@ The light of lamps, suns and surfaces was compared with that of ericw-tools, and
 - Surfaces that give light from all over them, as in Quake 2 (`_surface_radiosity`), and groups of them (`_surflight_group`)
 - The colour of glass in the light behind it, and shadows of fences and glass that are part of the world
 - Solid parts of the world without a shadow (`_shadow` -1)
-- Smooth light over curved walls, called phong

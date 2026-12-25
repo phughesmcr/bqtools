@@ -1,0 +1,208 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Follows phong.cc in ericw-tools. Copyright id Software and others: see COPYRIGHT.
+
+/// Curved walls. A level has none, but mappers build pillars and pipes from flat faces, and `_phong` asks for light that
+/// goes over their edges as if they were round. For that, each corner gets a direction between those of its faces, and
+/// the places in between look the ways in between.
+namespace light
+
+/// The angle of `_phong` without one of its own: everything but right angles is smooth.
+priv const SMOOTH_ANGLE: f32 = 89.0
+
+/// Faces whose directions are this many degrees further apart are still smooth, since no plane in a level is exact.
+priv const ANGLE_OFF: f32 = 0.1
+
+/// An edge goes inwards if the middle of one of its faces is further than this in front of the other.
+priv const INWARDS: f32 = 0.1
+
+/// Faces are of one flat wall if the cosine between their directions is no less.
+priv const FLAT: f32 = 0.99999
+
+/// If more faces than this meet in a corner, the level is damaged.
+priv const MOST_AT_CORNER: u64 = 256
+
+/// A corner looks no further away from its face than this cosine.
+priv const FURTHEST_ASIDE: f32 = 0.1
+
+/// Stands for an edge that light doesn't go over.
+priv const NO_FACE: u32 = 4294967295
+
+/// A face that is smooth with others.
+pub struct Curve {
+    pub outline: Outline
+    /// Which way each of its corners looks.
+    pub normals: Vec<bsp.Vec3>
+    /// The face on the other side of each edge, if light goes on there.
+    pub beside: Vec<u32>
+}
+
+/// A flat side of a curved wall: a face that asks to be smooth.
+priv struct Side {
+    face: u32
+    normal: bsp.Vec3
+    middle: bsp.Vec3
+    area: f32
+    corners: Vec<bsp.Vec3>
+    /// The number of each corner. Faces that meet there have the same.
+    numbers: Vec<u32>
+    /// The cosine of the angle that it's smooth up to, at edges that go outwards and inwards.
+    outwards: f32
+    inwards: f32
+    group: i32
+}
+
+/// One of a face's corners.
+@derive(Copy)
+priv struct Corner {
+    side: u32
+    index: u32
+}
+
+/// The faces of all curved walls, by their numbers. `owners` has the model of each face, and `models` where that is.
+/// Faces are only smooth with others of the same model, since the game can move it.
+pub fn read_curves(l: bsp.Level, wishes: [bsp.Wishes], models: [Model], owners: [u32]) -> Map<u32, Curve> {
+    let curves: Map<u32, Curve> = Map.new()
+    let numbers: Map<(u32, u32, u32, u32), u32> = Map.new()
+    let sides: Vec<Side> = []
+    if wishes.is_empty() { return curves }
+    for face in 0..l.faces.len() {
+        let wish = wishes[l.faces[face].tex_info.to_u64()]
+        if read_side(l, face, wish, owners[face], mut numbers) is .Some(side) { sides.push(side) }
+    }
+    let meets = Vec.from_fn(numbers.len()) { _ => Vec.new<Corner>() }
+    for i in 0..sides.len() {
+        for k in 0..sides[i].numbers.len() { meets[sides[i].numbers[k].to_u64()].push(Corner { side: i.to_u32(), index: k.to_u32() }) }
+    }
+    for corners in mut meets { if corners.len() > MOST_AT_CORNER { corners.clear() } }
+    let areas = wall_areas(sides, meets)
+    let normals = [Vec.filled(b.corners.len(), b.normal) for b in sides]
+    for corners in meets { turn_corners(sides, corners, areas, mut normals) }
+    for i in 0..sides.len() {
+        let b = sides[i]
+        let offset = models[owners[b.face.to_u64()].to_u64()].offset
+        let beside = Vec.from_fn(b.corners.len()) { k => face_beside(sides, i, k, meets) }
+        curves.insert(b.face, Curve { outline: Outline.of(b.corners, b.normal, offset), normals: normals[i].clone(), beside })
+    }
+    curves
+}
+
+/// `None` for a face that isn't asked to be smooth, or can't be. Light comes from both sides of water, so that stays flat.
+priv fn read_side(l: bsp.Level, face: u64, wish: bsp.Wishes, model: u32, mut numbers: Map<(u32, u32, u32, u32), u32>) -> Option<Side> {
+    let group = wish.phong_group ?? 0
+    let own = wish.phong_angle ?? 0.0
+    let angle = if own > 0.0 { own } else if group != 0 { SMOOTH_ANGLE } else { 0.0 }
+    let concave = wish.phong_angle_concave ?? 0.0
+    let inwards = if concave > 0.0 { concave } else { angle }
+    let f = l.faces[face]
+    if inwards <= 0.0 || l.tex_infos[f.tex_info.to_u64()].flags & 1 != 0 || std.bytes.starts_with(texture_name(l, face), "*") { return .None }
+    let corners = face_corners(l, f)
+    let (middle, area) = middle_of(corners)?
+    let normal = l.planes[f.plane.to_u64()].normal.scale(if f.is_back { -1.0 } else { 1.0 })
+    let own_numbers: Vec<u32> = []
+    for c in corners {
+        // Zero can have a sign, and that would make it two different places.
+        let place = (model, (c.x + 0.0).to_bits(), (c.y + 0.0).to_bits(), (c.z + 0.0).to_bits())
+        let number = numbers.lookup(place) ?? numbers.len().to_u32()
+        numbers.insert(place, number)
+        own_numbers.push(number)
+    }
+    .Some(Side { face: face.to_u32(), normal, middle, area, corners, numbers: own_numbers, outwards: cosine(angle), inwards: cosine(inwards), group })
+}
+
+priv fn cosine(angle: f32) -> f32 { radians((angle + ANGLE_OFF).min(180.0)).sin_cos().1 }
+
+/// Whether light goes smoothly from one face to another that it meets.
+priv fn Side.joins(a: Side, b: Side) -> bool {
+    if a.group != b.group { return false }
+    let goes_inwards = a.normal.dot(b.middle.sub(a.middle)) > INWARDS || b.normal.dot(a.middle.sub(b.middle)) > INWARDS
+    a.normal.dot(b.normal) >= (if goes_inwards { a.inwards.max(b.inwards) } else { a.outwards.max(b.outwards) })
+}
+
+priv fn Side.is_level_with(a: Side, b: Side) -> bool {
+    a.normal.dot(b.normal) >= FLAT && a.normal.dot(b.middle.sub(a.middle)).abs() <= INWARDS && a.joins(b)
+}
+
+/// The size of the flat wall that each face is a part of.
+///
+/// A compiler cuts walls wherever that suits its tree. With the size of a face alone, the same pillar would have other
+/// light for every way to cut it.
+priv fn wall_areas(sides: [Side], meets: [Vec<Corner>]) -> Vec<f32> {
+    // Each face knows another one of its wall, and the last of them stands for all.
+    let next = Vec.from_fn(sides.len()) { i => i }
+    for corners in meets {
+        for i in 0..corners.len() {
+            for k in 0..i {
+                let (a, b) = (corners[i].side.to_u64(), corners[k].side.to_u64())
+                if a == b || !sides[a].is_level_with(sides[b]) { continue }
+                let (first, second) = (last_of(mut next, a), last_of(mut next, b))
+                next[first] = second
+            }
+        }
+    }
+    let sums: Vec<f32> = Vec.filled(sides.len(), 0.0)
+    for i in 0..sides.len() { sums[last_of(mut next, i)] += sides[i].area }
+    Vec.from_fn(sides.len()) { i => sums[last_of(mut next, i)] }
+}
+
+priv fn last_of(mut next: Vec<u64>, start: u64) -> u64 {
+    let i = start
+    while next[i] != i {
+        next[i] = next[next[i]]
+        i = next[i]
+    }
+    i
+}
+
+/// Turns the faces that meet in a corner the same way there, if they are smooth with each other or with others in between.
+/// So there's no seam, although the first and the last of them can be further apart than they ask for.
+///
+/// A face counts by the size of its wall, so that a narrow edge sides more than the walls beside it, and by its angle in
+/// this corner.
+priv fn turn_corners(sides: [Side], corners: [Corner], areas: [f32], mut normals: Vec<Vec<bsp.Vec3>>) {
+    let is_done: Vec<bool> = Vec.filled(corners.len(), false)
+    for first in 0..corners.len() {
+        if is_done[first] { continue }
+        is_done[first] = true
+        let together = [corners[first]].to_vec()
+        let sum = ZERO
+        let i: u64 = 0
+        while i < together.len() {
+            let c = together[i]
+            let b = sides[c.side.to_u64()]
+            sum = sum.add(b.normal.scale(b.angle_at(c.index.to_u64()) * areas[c.side.to_u64()]))
+            for k in 0..corners.len() {
+                if is_done[k] || !b.joins(sides[corners[k].side.to_u64()]) { continue }
+                is_done[k] = true
+                together.push(corners[k])
+            }
+            i += 1
+        }
+        let length = sum.dot(sum).sqrt()
+        if together.len() == 1 || !(length > 0.0) { continue }
+        let normal = sum.scale(1.0 / length)
+        for c in together {
+            if normal.dot(sides[c.side.to_u64()].normal) >= FURTHEST_ASIDE { normals[c.side.to_u64()][c.index.to_u64()] = normal }
+        }
+    }
+}
+
+/// The angle between the two edges at a corner.
+priv fn Side.angle_at(b: Side, i: u64) -> f32 {
+    let count = b.corners.len()
+    let to_next = b.corners[(i + 1) % count].sub(b.corners[i])
+    let to_last = b.corners[(i + count - 1) % count].sub(b.corners[i])
+    let lengths = (to_next.dot(to_next) * to_last.dot(to_last)).sqrt()
+    if lengths == 0.0 { 0.0 } else { std.num.clamp(to_next.dot(to_last) / lengths, -1.0, 1.0).acos() }
+}
+
+/// The face that light goes on to over the edge that starts at a corner. It has the same edge, the other way round.
+priv fn face_beside(sides: [Side], i: u64, corner: u64, meets: [Vec<Corner>]) -> u32 {
+    let b = sides[i]
+    let end = b.numbers[(corner + 1) % b.numbers.len()]
+    for c in meets[b.numbers[corner].to_u64()] {
+        let other = sides[c.side.to_u64()]
+        let before = other.numbers[(c.index.to_u64() + other.numbers.len() - 1) % other.numbers.len()]
+        if c.side.to_u64() != i && before == end && b.joins(other) { return other.face }
+    }
+    NO_FACE
+}
