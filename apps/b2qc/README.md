@@ -165,6 +165,7 @@ void() stand1 = [0, stand2]
 | `std.num.min(a, b)` and `max` | An `if` |
 | `x.to_u32()`, `x.to_i32()`, `n.to_f32()` | `x \| 0`, or just `x` beside a `&` or `\|`, and `n` |
 | Enums without values, the game's and `qc`'s | `float` constants |
+| `qc.Channel.Custom(6.0)`, `qc.Attenuation.Custom(x)` | `6`, `x`. QuakeC has only the number, so a pattern can't ask for one |
 | Structs, and arrays such as `[f32; 4]` | `typedef struct`, and `float a[4]` |
 | `w.counts[i.to_u64()]`, `w.counts.len()` | `counts[i]`, `4` |
 | `w.counts[std.num.min(i.to_u64(), w.counts.len() - 1)]` | `counts[i]`, which stays in the array by itself |
