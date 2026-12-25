@@ -18,6 +18,7 @@ level.to_bytes(.Version29)?                 // fails with `TooBig` if the format
 
 let file = bsp.File.from_bytes(bytes)?      // or only what you need: this borrows the bytes
 file.models()?                              // reads one table
+file.node(i)?                               // reads one node, and `clip_node` one clip node
 file.table(.Visibility)                     // a table's bytes, without a copy
 file.block("RGBLIGHTING")                   // what a later tool added, if it's there
 ```
