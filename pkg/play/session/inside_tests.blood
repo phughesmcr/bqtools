@@ -1,0 +1,221 @@
+namespace play
+
+/// Draws the view on one core, if it shows. The picture has the player's tone.
+priv fn show(mut s: Session, now: f64) -> Option<render.Picture> needs { std.sys.Fs } {
+    provide { std.tasks.Tasks.Deterministic } { drawn(mut s, now) }
+}
+
+priv fn drawn(mut s: Session, now: f64) -> Option<render.Picture> needs { std.sys.Fs, std.tasks.Tasks } {
+    let (picture, shown) = (render.Picture.new(80, 44), render.Picture.new(80, 44))
+    let tone = s.draw(1.0, now, mut picture)?
+    picture.shrink_into(mut shown, tone)
+    .Some(move shown)
+}
+
+test "a game starts inside, and a command shows the map and the view in turn" {
+    provide { std.sys.MemFs, Printed.Console } {
+        let s = colourful_session()?
+        assert show(mut s, 0.0).is_some() && s.shows_view()
+        for (now, is_inside) in [(1.0f64, false), (2.0, true)] {
+            s.key(.Down(key("m")), now)
+            assert show(mut s, now).is_some() == is_inside && s.shows_view() == is_inside
+        }
+        assert s.client.messages.shown(2.0).is_empty()
+    }
+}
+
+test "with few colours there's only the map, and that is said once" {
+    provide { std.sys.MemFs, Printed.Console } {
+        let s = colourful_session()?
+        s.screen = .OnlyMap
+        for now in [1.0f64, 2.0] {
+            s.key(.Down(key("m")), now)
+            assert show(mut s, now) is .None && !s.shows_view()
+        }
+        assert s.client.messages.log.rows(80, 9) == ["The view needs a terminal with 256 colours."]
+        // The terminal answers late that it has more.
+        s.screen = .Both
+        assert s.shows_view()
+    }
+}
+
+test "a level that can't be drawn shows as a map, and the game goes on" {
+    provide { std.sys.MemFs, Printed.Console } {
+        let s = colourful_session()?
+        for (file, why) in [([1u8, 2, 3].to_vec(), "gfx/palette.lmp is damaged"), ([], "gfx/palette.lmp is damaged")] {
+            s.client.messages = Messages {}
+            s.client.shows_map = false
+            s.inside = Inside {}
+            std.sys.Fs.write("/id1/gfx/palette.lmp", file)?
+            assert show(mut s, 0.0) is .None && !s.shows_view()
+            assert s.client.messages.shown(0.0) == ["Can't draw the level: $why"]
+        }
+        std.sys.Fs.remove("/id1/gfx/palette.lmp")?
+        s.client.messages = Messages {}
+        s.toggle_map(0.0)
+        assert show(mut s, 0.0) is .None
+        assert s.client.messages.shown(0.0) == ["Can't draw the level: gfx/palette.lmp is missing"]
+        assert s.advance(1.0)?
+        // With the file back, the view is too.
+        write_looks()?
+        s.toggle_map(1.0)
+        assert show(mut s, 1.0).is_some()
+    }
+}
+
+test "a damaged model changes to the map once, and then only that model is missing" {
+    provide { std.sys.MemFs, Printed.Console } {
+        let s = colourful_session()?
+        std.sys.Fs.write("/id1/progs/bad.mdl", std.bytes.of_str("IDPO and no more"))?
+        let _ = s.named("progs/bad.mdl")?
+        let _ = s.named("progs/gone.mdl")?
+        assert show(mut s, 0.0) is .None
+        assert s.client.messages.shown(0.0) == ["Can't draw it all: progs/bad.mdl is damaged"]
+        // A file that isn't there is no news for the player.
+        assert s.client.messages.log.rows(80, 9).any { line => line == "There's no progs/gone.mdl to draw" }
+        assert !s.shows_view()
+        s.toggle_map(0.0)
+        assert show(mut s, 0.0).is_some()
+        // On the next level the player has heard of it already.
+        s.game.server.command("changelevel next")?
+        let _ = s.advance(1.0)?
+        let _ = s.named("progs/bad.mdl")?
+        assert show(mut s, 1.0).is_some() && s.game.map == "next"
+    }
+}
+
+test "a screen without a map keeps the view when a model is damaged, and can try again when there is none" {
+    provide { std.sys.MemFs, Printed.Console } {
+        let s = colourful_session()?
+        s.screen = .OnlyView
+        std.sys.Fs.write("/id1/progs/bad.mdl", std.bytes.of_str("IDPO and no more"))?
+        let _ = s.named("progs/bad.mdl")?
+        assert show(mut s, 0.0).is_some() && s.client.messages.shown(0.0) == ["Can't draw it all: progs/bad.mdl is damaged"]
+        s.toggle_map(0.0)
+        assert s.shows_view() && s.client.messages.shown(0.0).contains("There's no map in a window yet.")
+        // The next level needs the file again.
+        std.sys.Fs.remove("/id1/gfx/palette.lmp")?
+        s.game.server.command("changelevel next")?
+        let _ = s.advance(1.0)?
+        assert show(mut s, 1.0) is .None
+        write_looks()?
+        s.toggle_map(2.0)
+        assert show(mut s, 2.0).is_some()
+    }
+}
+
+/// How bright the view is after this command, all in all.
+priv fn brightness(mut s: Session, command: str) -> u64 needs { std.sys.Fs, qcvm.Console, Printed } {
+    s.commands.add(command, .Player)
+    s.run_commands(0.0)
+    let sum: u64 = 0
+    if show(mut s, 0.0) is .Some(picture) {
+        for byte in picture.rgba() { sum += byte.to_u64() }
+    }
+    sum
+}
+
+test "the settings say how bright the view is, and never hide all of it" {
+    provide { std.sys.MemFs, Printed.Console } {
+        // Nothing else has a colour in there.
+        let s = colourful_session()?
+        sparkle(mut s)?
+        // A new game starts with a bright one.
+        let at_first = brightness(mut s, "")
+        assert at_first == brightness(mut s, "gamma 0.7;contrast 1.3")
+        let plain = brightness(mut s, "gamma 1;contrast 1")
+        assert brightness(mut s, "gamma 0.7;contrast 1") > plain && brightness(mut s, "gamma 1;contrast 1.3") > plain
+        assert brightness(mut s, "gamma 1.5;contrast 1") < plain && brightness(mut s, "gamma 1;contrast 0.7") < plain
+        assert brightness(mut s, "gamma 1;contrast 0") == brightness(mut s, "gamma 1;contrast 0.5") && brightness(mut s, "gamma 99;contrast 1") == brightness(mut s, "gamma 3;contrast 1")
+        assert brightness(mut s, "gamma 0;contrast none") == brightness(mut s, "gamma 0.2;contrast 0.5")
+    }
+}
+
+test "a flash shows over the view and keeps it moving, unless the player wants no tints" {
+    provide { std.sys.MemFs, Printed.Console } {
+        // All is black in there.
+        let s = colourful_session()?
+        let dark = brightness(mut s, "")
+        assert !s.is_moving(0.0)
+        let flash = brightness(mut s, "bf")
+        assert flash > dark && s.is_moving(0.0)
+        let weak = brightness(mut s, "gl_cshiftpercent 50")
+        assert weak > dark && weak < flash
+        assert brightness(mut s, "gl_cshiftpercent -100") == dark && brightness(mut s, "gl_polyblend 0; gl_cshiftpercent 100") == dark
+    }
+}
+
+test "under water the view has the colour of water" {
+    provide { std.sys.MemFs, Printed.Console } {
+        let s = colourful_session()?
+        let dry = brightness(mut s, "")
+        let level = bsp.Level.from_bytes(std.sys.Fs.read("/id1/maps/next.bsp")?)?
+        for leaf in mut level.leaves { if leaf.contents == bsp.EMPTY { leaf.contents = bsp.WATER } }
+        std.sys.Fs.write("/id1/maps/next.bsp", level.to_bytes(.Version29)?)?
+        s.game.server.command("changelevel next")?
+        let _ = s.advance(1.0)?
+        assert s.game.map == "next" && brightness(mut s, "") > dry
+    }
+}
+
+test "the view turns between two frames, and only it looks up" {
+    provide { std.sys.MemFs, Printed.Console } {
+        let s = colourful_session()?
+        s.keyboard.releases = .Told
+        s.key(.Down(key("PGUP")), 0.0)
+        s.key(.Down(key("LEFTARROW")), 0.0)
+        assert show(mut s, 0.0).is_some()
+        let _ = s.advance(0.01)?
+        assert (s.client.controls.pitch + 1.5).abs() < 0.01 && (s.client.controls.yaw - 1.4).abs() < 0.01
+        assert s.is_moving(0.01)
+        s.toggle_map(0.01)
+        let _ = s.advance(0.02)?
+        assert s.client.controls.pitch == 0.0 && (s.client.controls.yaw - 2.8).abs() < 0.01
+        assert !s.is_moving(0.02)
+    }
+}
+
+test "a tap ends on time, also between two frames" {
+    provide { std.sys.MemFs, Printed.Console } {
+        let s = colourful_session()?
+        let _ = s.advance(0.01)?
+        s.key(.Down(key("LEFTARROW")), 0.02)
+        let _ = s.advance(0.065)?
+        assert s.client.controls.is_turning()
+        assert !s.advance(0.08)? && !s.client.controls.is_turning()
+    }
+}
+
+test "nothing moves while the game waits" {
+    provide { std.sys.MemFs, Printed.Console } {
+        let s = colourful_session()?
+        s.keyboard.releases = .Told
+        s.key(.Down(key("LEFTARROW")), 0.0)
+        assert show(mut s, 0.0).is_some()
+        s.client.cover = .Help
+        assert !s.advance(0.05)? && !s.is_moving(0.05) && s.client.controls.yaw == 0.0
+        // The pause doesn't count for the turn after it either.
+        s.key(.Down(key("ESCAPE")), 5.0)
+        let _ = s.advance(5.01)?
+        assert s.client.controls.yaw < 2.0
+    }
+}
+
+/// Sparks fly all around the player.
+priv fn sparkle(mut s: Session) needs { std.sys.Fs, qcvm.Console, Printed } fails { engine.Error, qcvm.Fault.Kind } {
+    let _ = show(mut s, 0.0)
+    s.game.server.ask(.Particle, [.Vector(qcvm.vec3(30.0, 0.0, 30.0)), .Vector(qcvm.ZERO), .Number(3.0), .Number(200.0)])?
+    let _ = s.advance(0.05)?
+}
+
+test "the view is the same on any number of cores" {
+    provide { std.sys.MemFs, Printed.Console } {
+        let one = colourful_session()?
+        let all = colourful_session()?
+        sparkle(mut one)?
+        sparkle(mut all)?
+        let on_one = show(mut one, 0.0)
+        let on_all = provide { std.tasks.PoolTasks } { drawn(mut all, 0.0) }
+        assert on_one is .Some(a) && on_all is .Some(b) && a.rgba() == b.rgba()
+    }
+}

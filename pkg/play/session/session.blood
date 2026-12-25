@@ -1,0 +1,204 @@
+/// A game under way: the engine that runs it, and the client that shows it.
+namespace play
+
+/// The only player, who comes after the level itself.
+pub const PLAYER: qcvm.Entity = qcvm.Entity { index: 1 }
+
+pub struct Session {
+    pub game: engine.Game
+    pub client: Client
+    pub pace: Pace = Pace {}
+    pub keyboard: Keyboard = Keyboard {}
+    pub bindings: console.Bindings
+    pub commands: Commands
+    /// The line that the player types at the console.
+    pub prompt: console.Prompt
+    /// Where saves and configs go, if anywhere.
+    pub folder: Option<engine.SaveFolder>
+    /// What the screen can show. For a terminal that only turns out while the game runs.
+    pub screen: Screen
+    pub inside: Inside = Inside {}
+    /// Up to when the player has turned.
+    pub turned: f64 = 0.0
+}
+
+/// How a session starts.
+pub struct Setup {
+    /// The level to start on.
+    pub map: str
+    /// Where saves and configs go, if anywhere.
+    pub folder: Option<engine.SaveFolder> = .None
+    pub screen: Screen = .Both
+    /// Console commands that run first, with the settings that only this app has.
+    pub defaults: str = ""
+    /// Console commands from the player, which run after the player's config.
+    pub commands: Vec<str> = []
+}
+
+/// Starts a game with a player in it. The player's config and commands run before the first level, so they can set the
+/// rules, ask for another level, or load a save.
+pub fn Session.start(move game: engine.Game, setup: Setup, now: f64) -> Session needs { std.sys.Fs, qcvm.Console, Printed } fails { engine.Error } {
+    game.server.add_host_commands(own_commands())
+    let translation = game.read_translation()?
+    let s = Session {
+        game: move game
+        client: Client { translation, ..Client.new(PLAYER) }
+        bindings: console.Bindings.default()
+        commands: Commands.default()
+        prompt: console.Prompt.default()
+        folder: setup.folder.clone()
+        screen: setup.screen
+    }
+    s.commands.add(DEFAULTS, .Player)
+    s.commands.add(setup.defaults, .Player)
+    s.run_own_config(now)
+    for command in setup.commands { s.commands.add(command, .Player) }
+    s.run_commands(now)
+    if !s.game.map.is_empty() { return s }
+    let first = s.game.wanted_level() ?? setup.map.clone()
+    try { let _ = s.game.server.join("player", 0)? } catch {
+        kind => fail .Program { map: first, kind }
+    }
+    s.enter(first, now)?
+    s
+}
+
+/// Goes on to a level.
+priv fn Session.enter(mut s: Session, map: str, now: f64) needs { std.sys.Fs, qcvm.Console, Printed } fails { engine.Error } {
+    let loaded = s.game.enter(map)?
+    s.report(loaded.failures, now)
+    s.show_level(now)
+}
+
+/// Shows the level that the game is on now.
+pub fn Session.show_level(mut s: Session, now: f64) needs { Printed } {
+    s.client.enter(s.title_of(s.game.map))
+    s.inside.stage = .None
+    s.look(now)
+}
+
+/// What the level calls itself, or the name of its file if it doesn't say.
+priv fn Session.title_of(s: Session, map: str) -> str {
+    let title = plain_text(s.client.translation.translate(s.game.server.level_title())).replace("\n", " ").trim()
+    if title.is_empty() { readable(map) } else { title }
+}
+
+/// Goes to the level that the game or a command asks for, if any does. If that can't be had, the game stays on this
+/// one. Before the first level, there's nobody yet to take along.
+pub fn Session.follow(mut s: Session, now: f64) needs { std.sys.Fs, qcvm.Console, Printed } {
+    if s.game.map.is_empty() { return }
+    let .Some(map) = s.game.wanted_level() else { return }
+    try { s.enter(map, now)? } catch {
+        error => s.client.messages.say(readable(error.message()), now)
+    }
+}
+
+/// Whether anything goes on by itself: the game, or commands that wait for a frame.
+pub fn Session.is_running(s: Session) -> bool { !s.client.is_paused() || !s.commands.is_empty() }
+
+/// Runs the frames that are due. It returns whether there is anything new to see.
+pub fn Session.advance(mut s: Session, now: f64) -> bool needs { std.sys.Fs, qcvm.Console, Printed } fails { engine.Error } {
+    if !s.is_running() { return false }
+    s.turn(now)
+    // A key's time can be up between two frames.
+    s.release_keys(now)
+    s.run_commands(now)
+    let due = s.pace.take_due(now)
+    for _ in 0..due {
+        s.commands.start_frame()
+        s.release_keys(now)
+        s.run_commands(now)
+        if !s.client.is_paused() { s.frame(now)? }
+    }
+    due > 0
+}
+
+/// Runs a frame with what the player does, and looks at what came of it.
+priv fn Session.frame(mut s: Session, now: f64) needs { std.sys.Fs, qcvm.Console, Printed } fails { engine.Error } {
+    s.read_settings(now)
+    let input = s.client.controls.input()
+    try { s.game.server.set_input(s.client.player, input)? } catch {
+        kind => s.complain(kind, now)
+    }
+    let failures = s.game.frame(qcserver.FRAME)?
+    s.report(failures, now)
+    s.look(now)
+    s.run_commands(now)
+    s.follow(now)
+}
+
+/// Takes in the settings that say how the player moves.
+priv fn Session.read_settings(mut s: Session, now: f64) {
+    let runs = s.game.server.read_setting("cl_run") != 0.0
+    if runs != s.client.controls.runs { s.client.messages.say(if runs { "You run now." } else { "You walk now." }, now) }
+    s.client.controls.runs = runs
+    s.client.controls.turn_speed = s.game.server.read_setting("cl_yawspeed")
+    s.client.controls.pitch_speed = s.game.server.read_setting("cl_pitchspeed")
+}
+
+/// Shows the client how things are now. If the program can't say, the client keeps what it saw last.
+priv fn Session.look(mut s: Session, now: f64) needs { Printed } {
+    let events = s.game.server.take_events()
+    s.take_commands(events)
+    s.client.messages.print(std.bytes.of_str(console_only(Printed.take(), events)), now)
+    let seen: Option<qcserver.View> = try { .Some(s.game.server.view(s.client.player)?) } catch {
+        kind => {
+            s.complain(kind, now)
+            s.client.view.clone()
+        }
+    }
+    let .Some(view) = seen else { return }
+    events.retain { event => s.is_in_sight(event) }
+    for thing in view.things {
+        let .Some(id) = thing.model else { continue }
+        if !s.client.knows(id) { s.client.learn(id, s.game.server.model_name(id), s.game.server.model_bounds(id)) }
+    }
+    if s.inside.stage.take() is .Some(stage) {
+        stage.see(view, events, now)
+        s.inside.stage = .Some(move stage)
+    }
+    s.client.see(move view, events, now)
+}
+
+/// Queues the commands that the game has for the console. With `stuffcmd` they come in pieces.
+priv fn Session.take_commands(mut s: Session, events: [qcserver.Event]) {
+    for event in events {
+        match event {
+            .HostCommand { text } => s.commands.add(text, .Game)
+            .Command { client, text } => if client == s.client.player { s.commands.hear(text) }
+            _ => {}
+        }
+    }
+}
+
+/// Whether the player could see where an event is, if it's at a place. An engine's server keeps the others to itself.
+priv fn Session.is_in_sight(s: Session, event: qcserver.Event) -> bool {
+    match event {
+        .Particles { origin, .. } | .Burst { origin, .. } | .ColouredBurst { origin, .. } => s.could_see(origin)
+        .Beam { start, end, .. } => s.could_see(start) || s.could_see(end)
+        _ => true
+    }
+}
+
+priv fn Session.could_see(s: Session, place: qcvm.Vec3) -> bool { s.game.server.could_see(s.client.player, place) ?? true }
+
+/// Puts what went wrong among the messages. The game goes on, as it does in an engine.
+priv fn Session.report(mut s: Session, failures: [qcserver.Failure], now: f64) {
+    for failure in failures { s.complain(failure.fault.kind, now) }
+}
+
+pub fn Session.complain(mut s: Session, kind: qcvm.Fault.Kind, now: f64) { s.client.messages.say("fault: ${readable(kind.message())}", now) }
+
+/// When something happens next that no key brings about, if ever: a frame of the game, or a key that counts as let go.
+pub fn Session.next_change(s: Session) -> f64 { if s.is_running() { std.f64.min(s.pace.next, s.keyboard.next_release()) } else { std.f64.INFINITY } }
+
+/// Brings the floor plan up to date for a map of so many dots.
+pub fn Session.survey(mut s: Session, cols: u64, rows: u64, now: f64) {
+    try { survey(mut s.client, s.game.server, cols, rows)? } catch {
+        kind => s.complain(kind, now)
+    }
+}
+
+priv fn survey(mut c: Client, server: qcserver.Server, cols: u64, rows: u64) fails { qcvm.Fault.Kind } {
+    c.survey(cols, rows) { place => server.contents_at(place)? }?
+}

@@ -1,0 +1,135 @@
+/// What shows of the level: the view from the inside, or the map.
+///
+/// The game never depends on the view. If the screen can't show it, or a file that it needs is missing or damaged, the rest
+/// goes on.
+namespace play
+
+/// What a screen can show of the level.
+@derive(Copy, Eq, Show)
+pub enum Screen {
+    Both
+    /// Only the map, as in a terminal with few colours.
+    OnlyMap
+    /// Only the view.
+    OnlyView
+}
+
+/// Fields of view that make sense, in degrees.
+priv const NARROWEST: f32 = 10.0
+priv const WIDEST: f32 = 170.0
+
+/// The settings `gamma` and `contrast` go no further than this, so that you can always see enough to change them back.
+priv const GAMMAS: (f32, f32) = (0.2, 3.0)
+priv const CONTRASTS: (f32, f32) = (0.5, 4.0)
+
+/// What the view needs from one picture to the next.
+pub struct Inside {
+    /// The level that the game is on, once the view has shown it.
+    pub stage: Option<Stage> = .None
+    /// What the player has heard about damaged models.
+    priv damaged: Set<str> = Set.new()
+    /// Whether the player has heard that this screen can't show both.
+    priv is_told: bool = false
+}
+
+/// Whether the view shows, and not the map.
+pub fn Session.shows_view(s: Session) -> bool { s.screen != .OnlyMap && !s.client.shows_map && s.client.view is .Some(_) }
+
+/// Changes between the view and the map. Where there's only the view, that tries to draw it again if it couldn't be.
+pub fn Session.toggle_map(mut s: Session, now: f64) {
+    let why = match s.screen {
+        .Both => return s.client.shows_map = !s.client.shows_map
+        .OnlyMap => "The view needs a terminal with 256 colours."
+        .OnlyView if s.client.shows_map => return s.client.shows_map = false
+        .OnlyView => "There's no map in a window yet."
+    }
+    if !s.inside.is_told { s.client.messages.say(why, now) }
+    s.inside.is_told = true
+}
+
+/// Draws the view over all of `to`, and returns how the player wants to see that. It returns nothing if the map shows, and
+/// then leaves the picture as it is. `pixel_aspect` is how wide a pixel is, if it's 1 high.
+pub fn Session.draw(mut s: Session, pixel_aspect: f32, now: f64, mut to: render.Picture) -> Option<render.Tone> needs { std.sys.Fs, std.tasks.Tasks } {
+    if s.shows_view() { s.set_stage(now) }
+    if !s.shows_view() { return .None }
+    let .Some(stage) = s.inside.stage.take() else { return .None }
+    let controls = s.client.controls
+    let gaze = Gaze {
+        angles: qcvm.vec3(controls.pitch, controls.yaw, 0.0)
+        is_still: s.client.finish is .Some(_)
+        shows_weapon: s.game.server.read_setting("r_drawviewmodel") > 0.0
+        shows_lamps: s.game.server.read_setting("r_dynamic") > 0.0
+        fov: std.f32.clamp(s.game.server.read_setting("fov"), NARROWEST, WIDEST)
+        pixel_aspect
+    }
+    stage.draw(gaze, s.client.bolts, now, mut to)
+    let tone = s.tone(stage.eye(), now)
+    s.inside.stage = .Some(move stage)
+    .Some(tone)
+}
+
+/// Sees to it that there's a stage with all that it needs. If that can't be had, the view is gone until the player asks
+/// for it again.
+priv fn Session.set_stage(mut s: Session, now: f64) needs { std.sys.Fs } {
+    let .Some(view) = s.client.view else { return }
+    try {
+        let stage = s.inside.stage.take() ?? Stage.new(Scenery.load(s.game)?, s.client.player, view, s.game.server.lasting_events())
+        if stage.lacks_models() { stage.scenery.add_models(s.game)? }
+        s.tell_of_models(mut stage.scenery, now)
+        s.inside.stage = .Some(move stage)
+    } catch {
+        Undrawable { why } => s.fall_back("Can't draw the level: $why", now)
+        error => s.fall_back("Can't draw the level: ${error.message()}", now)
+    }
+}
+
+/// Tells about models that don't show. A damaged one gets the player's attention once. That some are missing is usual, as
+/// games name models that they never use.
+priv fn Session.tell_of_models(mut s: Session, mut scenery: Scenery, now: f64) {
+    for name in std.mem.take(mut scenery.missing) { s.client.messages.note(readable("There's no $name to draw")) }
+    for why in std.mem.take(mut scenery.damaged) {
+        if !s.inside.damaged.insert(why.clone()) { continue }
+        let text = "Can't draw it all: $why"
+        // The rest of the view is better than nothing at all.
+        if s.screen == .OnlyView { s.client.messages.say(readable(text), now) } else { s.fall_back(text, now) }
+    }
+}
+
+priv fn Session.fall_back(mut s: Session, why: str, now: f64) {
+    s.client.shows_map = true
+    s.client.messages.say(readable(why), now)
+}
+
+/// How bright the player wants the view, and what lies over it for someone with eyes at that place.
+priv fn Session.tone(mut s: Session, eye: qcvm.Vec3, now: f64) -> render.Tone {
+    let is_tinted = s.game.server.read_setting("gl_polyblend") > 0.0
+    let share = if is_tinted { std.f32.max(s.game.server.read_setting("gl_cshiftpercent") / 100.0, 0.0) } else { 0.0 }
+    // If nobody can say, it's air.
+    let contents = s.game.server.liquid_at(eye) ?? bsp.EMPTY
+    render.Tone {
+        tint: s.client.tint_in(contents, share, now)
+        gamma: std.f32.clamp(s.game.server.read_setting("gamma"), GAMMAS.0, GAMMAS.1)
+        contrast: std.f32.clamp(s.game.server.read_setting("contrast"), CONTRASTS.0, CONTRASTS.1)
+    }
+}
+
+/// Whether the view would look different by now, without a new frame of the game.
+pub fn Session.is_moving(s: Session, now: f64) -> bool {
+    if !s.is_running() || !s.shows_view() { return false }
+    let .Some(stage) = s.inside.stage else { return true }
+    s.client.controls.is_turning() || s.client.is_flashing(now) || stage.is_moving(now)
+}
+
+/// The longest that the player turns at once, in seconds. After a longer wait, for a level to load, nobody wants to face the
+/// other way.
+priv const LONGEST_TURN: f64 = 0.1
+
+/// Turns the player by the keys that were down since the last call. The end of a level holds everyone still, and on the map
+/// nobody can tell up from down.
+pub fn Session.turn(mut s: Session, now: f64) {
+    let passed = std.f64.clamp(now - s.turned, 0.0, LONGEST_TURN)
+    s.turned = now
+    if s.client.is_paused() || s.client.finish is .Some(_) { return }
+    s.client.controls.turn(passed, s.client.view is .Some(view) && view.status.is_on_ground)
+    if !s.shows_view() { s.client.controls.pitch = 0.0 }
+}
