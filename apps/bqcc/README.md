@@ -89,19 +89,19 @@ Both kinds take this too, as `fteqcc` does:
 | `a ? b : c` | It binds like `=`, so `a && b ? c : d` is `a && (b ? c : d)` |
 | `v[0]`, `v.x` | The same as `v_x`, for any vector. The index has to be written as a number |
 | `self->health` | The same as `self.health` |
-| `float list[4]`, `list[i]` | Only a global can be an array. The first element is `list[0]`, and an index past either end gives the element there. With `--std=qcc`, an index has to be written as a number |
+| `float list[4]`, `list[i]` | Only a global can be an array. The first element is `list[0]`, and an index past either end gives the element there. With more than 8192 elements, or with `--std=qcc`, an index has to be written as a number |
 | `string names[] = {"a", "b"};` | As long as its list. `names.length` is 2 |
 | `typedef struct { string model; float frame; } pose;` | A type for variables and for arrays of them, but not for fields, parameters or results. `p = poses[i]` copies all of it |
 | `void(entity e, float loud = 1) f` | `f(self)` is `f(self, 1)` |
 | `(entity)0`, `(float)x` | A zero can be made anything. Otherwise a cast only goes between types that could be assigned to each other |
 | `void() f = g;` in a function | A local can hold a function |
 | `for (float i = 0; i < 9; i++)` | `i` ends with the loop, and so does what's declared in its body |
-| `switch`, `break`, `continue` | A `case` can have any value, and is compared in turn. `default` can come anywhere |
+| `switch`, `break`, `continue` | A `case` can have any value, and is compared in turn. `default` can come anywhere. A `switch` or a condition on a `struct` or an array is refused, where `fteqcc` only warns |
 | A declaration without its `;`, at the end of a line | |
 | `const` | Nothing can assign to it, where `fteqcc` only warns |
 | `float A = 1;`, twice | The second one changes nothing, if the value is the same |
 | `nosave` | Saved games leave it out |
-| `var` | Changes nothing |
+| `var` | A function declared with it is a variable, which holds none until something is assigned to it. Otherwise it changes nothing |
 
 None of these words is reserved: each is a name wherever it couldn't mean anything else, and Quake's own `break ()` is still a call.
 

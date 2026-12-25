@@ -26,30 +26,8 @@ priv fn Checker.expr(mut c: Checker, e: Expr) -> Type fails { Diagnostic } {
             let .Some(i) = c.find(e.id, name) else { fail c.problem(e.id, .Unknown { what: "name", name: name.clone() }) }
             c.declared[i].ty.clone()
         }
-        .Member(object, field) => {
-            let left = c.expr(object)?
-            if field.kind is .Name(name) {
-                if left is .Array(_, _) && name == "length" { return .Float }
-                if left.member(name) is .Some(i) { return left.parts("")[i].1.clone() }
-            }
-            let right = c.expr(field)?
-            if left is .Entity && right is .Field(of) { return of.held() }
-            fail c.problem(e.id, .Operands { op: ".", left, right })
-        }
-        .Index(whole, index) => {
-            let left = c.expr(whole)?
-            let right = c.expr(index)?
-            let (of, count): (Type, u64) = match left {
-                .Vector => (.Float, 3)
-                .Array(of, count) => (of.clone(), count)
-                _ => fail c.problem(e.id, .Operands { op: "[]", left, right })
-            }
-            if !(right is .Float) { fail c.problem(e.id, .Operands { op: "[]", left, right }) }
-            // Any other index takes a call to look up, and `qcc` can't keep other values safe from one.
-            let fits = if index.kind is .Literal(.Number(x)) { x >= 0.0 && x < count.to_f32() && x == x.trunc() } else { left is .Array(_, _) && c.dialect.keeps_values() }
-            if !fits { fail c.problem(index.id, .Index { of: left, count }) }
-            of
-        }
+        .Member(object, field) => c.member(e.id, c.expr(object)?, field)?
+        .Index(whole, index) => c.element(e.id, c.expr(whole)?, index)?
         .Call(callee, arguments) => c.call(e.id, callee, arguments)?
         .Not(operand) => {
             let got = c.expr(operand)?
@@ -73,28 +51,25 @@ priv fn Checker.expr(mut c: Checker, e: Expr) -> Type fails { Diagnostic } {
             result
         }
         .Assign(target, value) => {
-            let left = c.expr(target)?
+            let left = c.target(target)?
             let right = c.expr(value)?
-            c.assignable(target)?
             if left is .Void | .Array(_, _) || !same_kind(left, right) { fail c.problem(e.id, .Operands { op: "=", left, right }) }
             right
         }
         .Compound(op, target, value) => {
-            let left = c.expr(target)?
+            let left = c.target(target)?
             let right = c.expr(value)?
-            c.assignable(target)?
             let fits = c.binary_result(op, left, right) is .Some(result) && result == left
             if !fits { fail c.problem(e.id, .Operands { op: "${op.symbol()}=", left, right }) }
             left
         }
         .Prefix(op, target) | .Postfix(op, target) => {
-            let got = c.expr(target)?
-            c.assignable(target)?
+            let got = c.target(target)?
             if !(got is .Float) { fail c.problem(e.id, .Operand { op: "${op.symbol()}${op.symbol()}", got }) }
             .Float
         }
         .Ternary(condition, yes, no) => {
-            let _ = c.expr(condition)?
+            c.condition(condition)
             let left = c.expr(yes)?
             let right = c.expr(no)?
             if left is .Void | .Array(_, _) || !same_kind(left, right) { fail c.problem(e.id, .Operands { op: "?:", left, right }) }
@@ -112,26 +87,80 @@ priv fn Checker.expr(mut c: Checker, e: Expr) -> Type fails { Diagnostic } {
     }
 }
 
+/// Checks something that's tested. As in `qcc` that can be anything with a word to look at, so it can't be a
+/// `struct` or an array.
+pub fn Checker.condition(mut c: Checker, e: Expr) {
+    if c.value_of(e) is .Some(got) && got is .Struct(_, _) | .Array(_, _) { c.report(e.id, .WrongPlace { what: "a condition", got }) }
+}
+
+/// The type of `left.field`.
+priv fn Checker.member(mut c: Checker, id: u64, move left: Type, field: Expr) -> Type fails { Diagnostic } {
+    if field.kind is .Name(name) {
+        if left is .Array(_, _) && name == "length" { return .Float }
+        if left.member(name) is .Some(i) { return left.parts("")[i].1.clone() }
+    }
+    let right = c.expr(field)?
+    if left is .Entity && right is .Field(of) { return of.held() }
+    fail c.problem(id, .Operands { op: ".", left, right })
+}
+
+/// The type of `left[index]`.
+priv fn Checker.element(mut c: Checker, id: u64, move left: Type, index: Expr) -> Type fails { Diagnostic } {
+    let right = c.expr(index)?
+    let (of, count): (Type, u64) = match left {
+        .Vector => (.Float, 3)
+        .Array(of, count) => (of.clone(), count)
+        _ => fail c.problem(id, .Operands { op: "[]", left, right })
+    }
+    if !(right is .Float) { fail c.problem(id, .Operands { op: "[]", left, right }) }
+    // Any other index takes a call to look up, and `qcc` can't keep other values safe from one.
+    let fits = if index.kind is .Literal(.Number(x)) { x >= 0.0 && x < count.to_f32() && x == x.trunc() } else { left is .Array(_, _) && c.dialect.keeps_values() }
+    if !fits { fail c.problem(index.id, .Index { of: left, count }) }
+    of
+}
+
 /// Where a name is in `declared`. With `autoproto`, that can be one that's declared further on.
 priv fn Checker.find(mut c: Checker, id: u64, name: str) -> Option<u64> {
     if c.scope.find(name) is .Some(i) { return .Some(i) }
     if !c.dialect.autoproto { return .None }
-    if c.scope.find_ahead(name) is .Some((whole, ty)) { let _ = c.declare_global(id, whole, ty) }
+    if c.scope.find_ahead(name) is .Some((whole, ahead)) {
+        let i = c.declare_global(id, whole, ahead.ty)
+        if ahead.is_const { c.forbid_changes(i, whole, ahead.ty) }
+    }
     c.scope.find(name)
 }
 
-/// Refuses to change what isn't a variable or a field, or a part of one.
-priv fn Checker.assignable(mut c: Checker, target: Expr) fails { Diagnostic } {
-    match target.kind {
-        .Name(name) => if c.scope.find(name) is .Some(i) && c.declared[i].is_const { fail c.problem(target.id, .Constant { name: name.clone() }) }
-        .Member(whole, _) => match c.expr(whole)? {
-            .Entity => {}
-            // It only has a length.
-            .Array(_, _) => fail c.problem(target.id, .Unassignable)
-            _ => c.assignable(whole)?
+/// The type of something that's about to change, which has to be a variable or a field, or a part of one.
+priv fn Checker.target(mut c: Checker, e: Expr) -> Type fails { Diagnostic } {
+    let (ty, refusal) = c.place(e)?
+    if refusal is .Some(d) { fail d }
+    ty
+}
+
+/// The type of an expression, and why it can't change if it can't.
+priv fn Checker.place(mut c: Checker, e: Expr) -> (Type, Option<Diagnostic>) fails { Diagnostic } {
+    match e.kind {
+        .Name(name) => {
+            let ty = c.expr(e)?
+            let is_const = c.scope.find(name) is .Some(i) && c.declared[i].is_const
+            (ty, if is_const { .Some(c.problem(e.id, .Constant { name: name.clone() })) } else { .None })
         }
-        .Index(whole, _) => c.assignable(whole)?
-        _ => fail c.problem(target.id, .Unassignable)
+        .Member(object, field) => {
+            let (whole, refusal) = c.place(object)?
+            let ty = c.member(e.id, whole.clone(), field)?
+            match whole {
+                // Its fields can change, wherever it came from.
+                .Entity => (ty, .None)
+                // It only has a length.
+                .Array(_, _) => (ty, .Some(c.problem(e.id, .Unassignable)))
+                _ => (ty, refusal)
+            }
+        }
+        .Index(object, index) => {
+            let (whole, refusal) = c.place(object)?
+            (c.element(e.id, move whole, index)?, refusal)
+        }
+        _ => (c.expr(e)?, .Some(c.problem(e.id, .Unassignable)))
     }
 }
 

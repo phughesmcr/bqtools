@@ -6,8 +6,8 @@
 /// rules, so that the compiler can't take a name for something else than what was checked.
 namespace quakec
 
-/// The longest that an array can be, as a program has no more words than that.
-priv const MAX_LENGTH: f32 = 65535.0
+/// The most words that a variable can take, as a program has no more than that.
+pub const MAX_WORDS: u64 = 65535
 
 /// The names declared so far, each with its place in the list.
 pub struct Scope {
@@ -19,8 +19,14 @@ pub struct Scope {
     priv types: Map<str, Type> = Map.new()
     /// What the globals start with that have been given a first value, and the length of each array.
     priv values: Map<str, Literal> = Map.new()
-    /// The type of every global in the program, declared so far or not.
-    priv ahead: Map<str, Type> = Map.new()
+    /// Every global in the program, declared so far or not.
+    priv ahead: Map<str, Ahead> = Map.new()
+}
+
+/// A global as its first declaration has it.
+pub struct Ahead {
+    pub ty: Type
+    pub is_const: bool
 }
 
 pub fn Scope.new(files: [File]) -> Scope {
@@ -31,7 +37,7 @@ pub fn Scope.new(files: [File]) -> Scope {
     s
 }
 
-/// Notes the types of the globals in a file, for `find_ahead`.
+/// Notes the globals in a file, for `find_ahead`.
 priv fn Scope.look_ahead(mut s: Scope, file: File) {
     for definition in file.definitions {
         match definition {
@@ -46,17 +52,20 @@ priv fn Scope.look_ahead(mut s: Scope, file: File) {
 priv fn Scope.expect(mut s: Scope, d: Declaration) {
     for declarator in d.declarators {
         // The first declaration is the one that counts, and an array has to come before what uses it.
-        if declarator.extent is .One && !s.ahead.contains(declarator.name) { s.ahead.insert(declarator.name.clone(), d.ty.clone()) }
+        if declarator.extent is .One && !s.ahead.contains(declarator.name) {
+            s.ahead.insert(declarator.name.clone(), Ahead { ty: d.ty.clone(), is_const: d.is_const })
+        }
     }
 }
 
-/// The name and the type of a global that's declared further on, and gives `name` its meaning: `origin_x` comes
+/// The name of a global that's declared further on, and how, if that gives `name` its meaning: `origin_x` comes
 /// with `origin`.
-pub fn Scope.find_ahead(s: Scope, name: str) -> Option<(str, Type)> {
+pub fn Scope.find_ahead(s: Scope, name: str) -> Option<(str, Ahead)> {
     let is_part = !s.ahead.contains_str(name) && name.len() > 2 && name.byte(name.len() - 2) == '_'
     let whole = if is_part { name[0..name.len() - 2] } else { name }
-    let ty = s.resolve(s.ahead.get_cloned_str(whole)?)
-    if ty.problem() is .None { .Some((whole.clone(), ty)) } else { .None }
+    let found = s.ahead.get_cloned_str(whole)?
+    found.ty = s.resolve(found.ty)
+    if found.ty.problem() is .None { .Some((whole.clone(), found)) } else { .None }
 }
 
 pub fn Scope.is_in_function(s: Scope) -> bool { !s.blocks.is_empty() }
@@ -102,9 +111,13 @@ pub fn Scope.step_out(mut s: Scope) -> Vec<Map<str, u64>> { std.mem.take(mut s.b
 /// Gives a type a name. That of an `enum` stands for `float`.
 pub fn Scope.name_type(mut s: Scope, name: str, ty: Type) { s.types.insert(name.clone(), ty.clone()) }
 
-pub fn Scope.name_struct(mut s: Scope, structure: Struct) {
-    let members = [Param { ty: s.resolve(member.ty), name: member.name.clone() } for member in structure.members]
-    s.name_type(structure.name, .Struct(structure.name.clone(), members))
+/// Gives a `struct` its name, and says whether a program has room for one. One that it hasn't gets no members, as
+/// those of a few that each hold the last twice wouldn't fit in memory.
+pub fn Scope.name_struct(mut s: Scope, structure: Struct) -> bool {
+    let ty: Type = .Struct(structure.name.clone(), [Param { ty: s.resolve(member.ty), name: member.name.clone() } for member in structure.members])
+    let fits = ty.words() <= MAX_WORDS
+    s.name_type(structure.name, if fits { ty } else { .Struct(structure.name.clone(), []) })
+    fits
 }
 
 /// The type with each name in it as what it stands for, if that's known.
@@ -128,7 +141,7 @@ pub fn Scope.type_of(mut s: Scope, d: Declaration, declarator: Declarator) -> Op
     let count = match declarator.extent {
         .One => return .Some(ty)
         .Listed => if declarator.value is .Some(.List(_, items)) { items.len() } else { 0 }
-        .Given(e) => if s.known(e) is .Some(.Number(x)) && x == x.trunc() && x > 0.0 && x <= MAX_LENGTH { x.to_u64() } else { 0 }
+        .Given(e) => if s.known(e) is .Some(.Number(x)) && x == x.trunc() && x > 0.0 && x <= MAX_WORDS.to_f32() { x.to_u64() } else { 0 }
     }
     if count == 0 { return .None }
     s.values.insert("${declarator.name}.length", .Number(count.to_f32()))
@@ -150,29 +163,55 @@ priv fn Scope.known(s: Scope, e: Expr) -> Option<Literal> {
     match e.kind {
         .Literal(literal) => .Some(literal.clone())
         .Name(name) => s.values.get_cloned_str(name)
-        .Binary(op, left, right) => {
-            if s.known(left) is .Some(.Number(a)) && s.known(right) is .Some(.Number(b)) && op.apply(a, b) is .Some(x) { .Some(.Number(x)) } else { .None }
-        }
+        .Binary(op, left, right) => op.combine(s.known(left)?, s.known(right)?)
         .Member(Expr { kind: .Name(array), .. }, Expr { kind: .Name("length"), .. }) => s.values.get_cloned_str("$array.length")
         .Cast(_, value) => s.known(value)
-        .Negate(operand) => if s.known(operand) is .Some(.Number(x)) { .Some(.Number(0.0 - x)) } else { .None }
+        .Not(operand) => if s.known(operand) is .Some(.Number(x)) { .Some(.Number(truth(x == 0.0))) } else { .None }
+        .Negate(operand) => match s.known(operand)? {
+            .Number(x) => .Some(.Number(0.0 - x))
+            .Vector(v) => .Some(.Vector([0.0 - v[0], 0.0 - v[1], 0.0 - v[2]]))
+            _ => .None
+        }
         .Complement(operand) => if s.known(operand) is .Some(.Number(x)) { .Some(.Number(-1.0 - x)) } else { .None }
+        .Ternary(condition, yes, no) => if s.known(condition) is .Some(.Number(x)) { s.known(if x == 0.0 { no } else { yes }) } else { .None }
         _ => .None
     }
 }
 
-/// What an operator makes of two numbers, if it isn't a comparison. The bits are those of whole numbers.
-priv fn Op.apply(op: Op, a: f32, b: f32) -> Option<f32> {
+/// What an operator makes of two values, if that's known. A vector goes with another, or is a number of times as long.
+priv fn Op.combine(op: Op, a: Literal, b: Literal) -> Option<Literal> {
+    match (op, a, b) {
+        (_, .Number(x), .Number(y)) => .Some(.Number(op.apply(x, y)))
+        (.Add | .Sub, .Vector(v), .Vector(w)) => .Some(.Vector([op.apply(v[0], w[0]), op.apply(v[1], w[1]), op.apply(v[2], w[2])]))
+        (.Mul | .Div, .Vector(v), .Number(x)) => .Some(.Vector([op.apply(v[0], x), op.apply(v[1], x), op.apply(v[2], x)]))
+        (.Mul, .Number(x), .Vector(v)) => .Some(.Vector([x * v[0], x * v[1], x * v[2]]))
+        (.Mul, .Vector(v), .Vector(w)) => .Some(.Number(v[0] * w[0] + v[1] * w[1] + v[2] * w[2]))
+        _ => .None
+    }
+}
+
+/// QuakeC's truth is a number.
+priv fn truth(is_so: bool) -> f32 { if is_so { 1.0 } else { 0.0 } }
+
+/// What an operator makes of two numbers. The bits are those of whole numbers.
+priv fn Op.apply(op: Op, a: f32, b: f32) -> f32 {
     match op {
-        .Mul => .Some(a * b)
-        .Div => .Some(a / b)
-        .Add => .Some(a + b)
-        .Sub => .Some(a - b)
-        .BitAnd => .Some((a.to_i32() & b.to_i32()).to_f32())
-        .BitOr => .Some((a.to_i32() | b.to_i32()).to_f32())
-        .BitXor => .Some((a.to_i32() ^ b.to_i32()).to_f32())
-        .BitClear => .Some((a.to_i32() & ~b.to_i32()).to_f32())
-        .Mod => .Some(a - b * (a / b).to_i32().to_f32())
-        .Eq | .Ne | .Le | .Ge | .Lt | .Gt | .And | .Or => .None
+        .Mul => a * b
+        .Div => a / b
+        .Add => a + b
+        .Sub => a - b
+        .BitAnd => (a.to_i32() & b.to_i32()).to_f32()
+        .BitOr => (a.to_i32() | b.to_i32()).to_f32()
+        .BitXor => (a.to_i32() ^ b.to_i32()).to_f32()
+        .BitClear => (a.to_i32() & ~b.to_i32()).to_f32()
+        .Mod => a - b * (a / b).to_i32().to_f32()
+        .Eq => truth(a == b)
+        .Ne => truth(a != b)
+        .Le => truth(a <= b)
+        .Ge => truth(a >= b)
+        .Lt => truth(a < b)
+        .Gt => truth(a > b)
+        .And => truth(a != 0.0 && b != 0.0)
+        .Or => truth(a != 0.0 || b != 0.0)
     }
 }

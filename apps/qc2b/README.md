@@ -170,6 +170,7 @@ With `--std qcc` it also tells you what id's compiler loses:
 - **A function that a level names in a field**, as in `"think" "SUB_UseTargets"`, which `horde1` of the re-release's `mg1` has. The game calls it as well, so it looks like any other and becomes `sub_use_targets`, and the level doesn't find it. Rename it by hand: Blood and `b2qc` take `SUB_UseTargets`.
 - **A field that a level sets to `""`**, as in `"targetname" ""`. That counts as set in QuakeC, and as nothing here. `secret1` and `secret6` of the re-release's `mg3` have some: a door gets no trigger of its own in QuakeC, and gets one here.
 - **A flag that's taken away when it isn't there.** `self.flags = self.flags - FL_ONGROUND` without the flag gives QuakeC a nonsense number, and stops Blood, where a `u32` can't go below zero.
+- **A flag that's half there.** `self.flags / 4` on 1026 is 256.5 in QuakeC and 256 here, as flags are a `u32`, which also stays exact past 2^24, where a `float` rounds.
 - **The clock in a `touch` that does nothing.** An engine sets `time` back to the frame's before it calls any `touch`, `SUB_Null` too, and has nothing to call for `.None`. What's running then goes on with a `time` that's a hair later.
 - **Zero below zero.** `0 * -1` is `-0`, which an `if` in QuakeC takes for true and Blood takes for false. `0 - x` is plain 0 in QuakeC if `x` is 0, and `-x` is `-0`, which `vtos` shows.
 - **What's left over from a division, to the last bit.** Blood's `%` is exact. `fteqcc` works it out from a rounded division, which can be off by a hair when the numbers aren't whole.
@@ -181,6 +182,7 @@ With `--std qcc` it also tells you what id's compiler loses:
 - **The engine's enums as plain numbers**, where two of them are compared for which is more, as in `self.solid > other.solid`, a channel or a range is compared so with anything, or one is given a number that it has no name for, as in `self.solid = 2.5`. Only channels and ranges can be any number. Refused.
 - **Text that isn't UTF-8**, as in a game from the days of code pages, or with Quake's gold letters as bytes from 128 up. A `str` can't hold it. Refused.
 - **Fields held in variables.** A function can take a field, if every call names it, as in `seek (target)`. One that's worked out, or that comes from a variable, is refused, and so is such a function as a value.
+- **A `switch` that doubles again and again.** Each `case` that runs on, and each `if` with a `break`, has what comes after it written twice. More than 10,000 statements in one function are refused.
 - **What later engines added**, but for the re-release's functions that its games call, and `checkextension`. Refused where a game calls one.
 - **A call that does something for a `...`** of a function of the game's own, a default for a parameter that's a variable, and a list for a vector that looks at that vector. Refused.
 - **`nosave`.** A saved game would have the variable.

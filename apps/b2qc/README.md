@@ -221,6 +221,8 @@ A game with a `worldspawn` is one for a Quake engine. Its program declares all o
 - **`for` goes through a range**, and nothing else. `~` only goes after `&`.
 - **`%` is worked out from a rounded division**, so it can be off by a hair when the numbers aren't whole.
 - **A `u32` can go below zero in QuakeC.** Natively, `to_u32()` makes 0 of a negative number, and taking 3 from 2 stops the program.
+- **`qc.Attenuation.Custom(1.0)` is `qc.Attenuation.Normal`** in QuakeC, where both are 1. Natively the two differ.
+- **`std.num.min(x, 1.0)` of what isn't a number** is 1 natively, and stays what it is in QuakeC.
 - Joining strings uses `strcat`, an extension that modern engines have.
 
 ## How it works
