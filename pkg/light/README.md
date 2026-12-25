@@ -36,6 +36,7 @@ A face's light depends on no other face, so it's the same whichever task lights 
 | [tree.blood](tree.blood) | What stops light, and which places a lamp can't reach |
 | [lamps.blood](lamps.blood) | The entities that give light, and how they fade with distance |
 | [suns.blood](suns.blood) | Suns and the glow of the sky, as the ways that their light comes from |
+| [panels.blood](panels.blood) | Faces that give light, such as lava |
 | [models.blood](models.blood) | What the world, doors and other models ask for |
 | [casters.blood](casters.blood) | Models that throw shadows |
 | [values.blood](values.blood) | Numbers, colours and angles, as mappers write them |
@@ -107,8 +108,19 @@ Every entity whose class starts with `light` is a lamp. As in id's `light`, so i
 | `_falloff` | How far away a lamp with `delay` 0 has faded to nothing, instead of `wait` |
 | `_nostaticlight` | Makes it give no light at all |
 | `_switchableshadow_target` | The name of a model whose shadow goes on and off with the lamp's style. The lamp gives no light itself |
+| `_surface` | A texture whose faces [give light](#surfaces) as this lamp would |
+| `_surface_offset` | How far in front of the face that light comes from, instead of 2 units |
+| `_surface_spotlight` | With 1, it shines like a spotlight away from the face |
+
+A lamp that's no more than 2 units deep in a wall shines from beside it.
 
 In the world, `_dist` makes all lamps fade sooner. id's `light` knows `light`, `style`, `targetname`, `target` and `angle`. The other keys are those of ericw-tools, as its manual describes them. A key that starts with a line also counts without it, as it does there. Keys of its that do nothing here yet are what `find_warnings` reports.
+
+## Surfaces
+
+Lava, slime, a sky or a panel in the ceiling can give light. A lamp with a `_surface` says how: it gives no light where it is, but there's a copy of it over each face with that texture, or over each part of a large one. Faces are cut at every 128 units along the axes of the level, as ericw-tools and GLQuake cut them, and a copy is in the middle of each part. Its other keys count for all copies, such as `light`, `delay`, `_color` and `style`.
+
+Water, slime and lava only give light on the side of the air. If a door has the texture, the light comes from where the game puts the door. `NoSurface` says how many lamps name a texture that no face has.
 
 ## Suns
 
@@ -213,7 +225,7 @@ The furthest off is dm2, with 98.9%. To check it, you need your own copy of the 
 
 ## What isn't there yet
 
-- Light from surfaces such as lava
+- Surfaces that give light from all over them, as in Quake 2 (`_surface_radiosity`), and groups of them (`_surflight_group`)
 - The colour of glass in the light behind it, and shadows of fences and glass that are part of the world
 - Keys such as `_shadow` on brushes that a level's compiler makes a part of the world. `qbsp` of ericw-tools writes those into a file of its own
 - Light that bounces off walls, and dirt in corners. Levels that are made with bounced light come out darker without it

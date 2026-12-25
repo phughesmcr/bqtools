@@ -1,0 +1,125 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Follows entities.cc in ericw-tools. Copyright id Software and others: see COPYRIGHT.
+
+/// Faces that give light, such as lava, a sky or a panel in the ceiling. A lamp with a `_surface` names their texture, and
+/// there's a copy of it over each part of them.
+namespace light
+
+/// Faces are cut into parts at each multiple of this along the axes of the level, but not so close to an end.
+priv const PART: f32 = 128.0
+priv const SMALLEST_PART: f32 = 8.0
+
+/// How far in front of the face a copy is, without a `_surface_offset`.
+priv const DEFAULT_OFFSET: f32 = 2.0
+
+/// No level is this large, so a face that claims to go on for longer is damaged.
+priv const FURTHEST: f32 = 65536.0
+
+/// A lamp with a `_surface`.
+priv struct Pattern {
+    texture: Vec<u8>
+    lamp: Lamp
+    offset: f32
+    /// If each copy is a spotlight that shines away from the face, how wide that is.
+    spot: Option<Cone>
+}
+
+/// The copies of all lamps that have a `_surface`. `owners` has the number of the model for each face.
+pub fn read_panels(l: bsp.Level, entities: [bsp.Entity], models: [Model], owners: [u32], tree: Tree) -> Vec<Lamp> {
+    let lamps: Vec<Lamp> = []
+    let patterns = read_patterns(entities)
+    if patterns.is_empty() { return lamps }
+    for face in 0..l.faces.len() {
+        let name = lower(texture_name(l, face))
+        if !patterns.any({ p => p.texture == name }) { continue }
+        let f = l.faces[face]
+        let normal = l.planes[f.plane.to_u64()].normal.scale(if f.is_back { -1.0 } else { 1.0 })
+        for middle in part_middles(l, f, models[owners[face].to_u64()].offset) {
+            // The side of water that looks down into it is another face, and gives no light.
+            if std.bytes.starts_with(name, "*") && !is_in_air(l, tree, middle.add(normal)) { continue }
+            for p in patterns { if p.texture == name { lamps.push(p.copy_to(middle, normal)) } }
+        }
+    }
+    lamps
+}
+
+priv fn read_patterns(entities: [bsp.Entity]) -> Vec<Pattern> {
+    [
+        Pattern {
+            texture: lit_texture(e),
+            lamp: read_lamp(e, entities),
+            offset: number_or(e, "_surface_offset", DEFAULT_OFFSET),
+            spot: if number(e, "_surface_spotlight") > 0.0 { cone_along(e, bsp.vec3(0.0, 0.0, 1.0)) } else { .None },
+        } for e in entities if gives_light(e) && !lit_texture(e).is_empty()
+    ]
+}
+
+/// The texture whose faces a lamp is for, or nothing.
+priv fn lit_texture(e: bsp.Entity) -> Vec<u8> { lower(value_of(e, "_surface") ?? []) }
+
+priv fn Pattern.copy_to(p: Pattern, middle: bsp.Vec3, normal: bsp.Vec3) -> Lamp {
+    let cone: Option<Cone> = if p.spot is .Some(spot) { .Some(Cone { way: normal, ..spot }) } else { p.lamp.cone }
+    Lamp { place: middle.add(normal.scale(p.offset)), cone, ..p.lamp }
+}
+
+/// The middle of each part of a face.
+priv fn part_middles(l: bsp.Level, f: bsp.Face, offset: bsp.Vec3) -> Vec<bsp.Vec3> {
+    let whole = Vec.from_fn(f.edge_count.to_u64()) { i => face_corner(l, f, i.to_u32()) }
+    if !whole.all({ c => c.x.abs() < FURTHEST && c.y.abs() < FURTHEST && c.z.abs() < FURTHEST }) { return [] }
+    let middles: Vec<bsp.Vec3> = []
+    let waiting = [move whole].to_vec()
+    while waiting.try_pop() is .Some(part) {
+        if find_cut(part) is .Some((axis, at)) {
+            waiting.push(side_of(part, axis, at, 1.0))
+            waiting.push(side_of(part, axis, at, -1.0))
+        } else if middle_of(part) is .Some(middle) {
+            middles.push(middle.add(offset))
+        }
+    }
+    middles
+}
+
+/// The first axis on which a part is too long, and where to cut it.
+priv fn find_cut(part: [bsp.Vec3]) -> Option<(u32, f32)> {
+    for axis in 0u32..3 {
+        let (low, high) = (std.f32.INFINITY, -std.f32.INFINITY)
+        for c in part {
+            low = low.min(c.dot(axis_way(axis)))
+            high = high.max(c.dot(axis_way(axis)))
+        }
+        let at = PART * ((low + high) * 0.5 / PART + 0.5).floor()
+        if high - at >= SMALLEST_PART && at - low >= SMALLEST_PART { return .Some((axis, at)) }
+    }
+    .None
+}
+
+/// What is above the cut, or below it with a `sign` of -1.
+priv fn side_of(part: [bsp.Vec3], axis: u32, at: f32, sign: f32) -> Vec<bsp.Vec3> {
+    let side: Vec<bsp.Vec3> = []
+    for i in 0..part.len() {
+        let (c, next) = (part[i], part[(i + 1) % part.len()])
+        let height = (c.dot(axis_way(axis)) - at) * sign
+        let then = (next.dot(axis_way(axis)) - at) * sign
+        if height >= 0.0 { side.push(c) }
+        if height > 0.0 && then < 0.0 || height < 0.0 && then > 0.0 { side.push(c.add(next.sub(c).scale(height / (height - then)))) }
+    }
+    side
+}
+
+/// The middle of its area, or `None` if it has none.
+priv fn middle_of(part: [bsp.Vec3]) -> Option<bsp.Vec3> {
+    let sum = bsp.vec3(0.0, 0.0, 0.0)
+    let area: f32 = 0.0
+    for i in 2..part.len() {
+        let across = part[i - 1].sub(part[0]).cross(part[i].sub(part[0]))
+        let size = across.dot(across).sqrt()
+        sum = sum.add(part[0].add(part[i - 1]).add(part[i]).scale(size / 3.0))
+        area += size
+    }
+    if area > 0.0 { .Some(sum.scale(1.0 / area)) } else { .None }
+}
+
+priv fn is_in_air(l: bsp.Level, tree: Tree, place: bsp.Vec3) -> bool {
+    let leaves = tree.leaves_in(Box { low: place, high: place }, STEPS_FOR_FACE) ?? []
+    leaves.any({ leaf => l.leaves[leaf.to_u64()].contents == bsp.EMPTY })
+}
