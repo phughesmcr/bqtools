@@ -96,7 +96,7 @@ For each face, a lamp is skipped if the face looks away from it or is out of its
 
 If the level has a visibility table, `skip_unseen` also leaves out lamps whose light can't get to any leaf that the face touches. In `alk_dismal` that takes the time from 568 to 285 seconds of all cores together. Many tables end at the surface of water, where light goes on. So wherever the light gets to a leaf at such a surface, it goes on from the leaves behind it too. The tests make levels up at random, let [vis](../vis/README.md) make their tables, and check that the light has the same bytes with and without them.
 
-In 55 real levels, with 16.2 million samples, 10 samples and one more face aren't the same. In the one that was looked into, the light goes exactly through an edge where two rooms touch without an opening. The table is right about that one, and it's the look at the shadows that lets a hair's breadth through.
+In 53 real levels, with 10.2 million samples, 12 samples and three more faces aren't the same. In the one that was looked into, the light goes exactly through an edge where two rooms touch without an opening. The table is right about that one, and it's the look at the shadows that lets a hair's breadth through.
 
 ## Lamps
 
