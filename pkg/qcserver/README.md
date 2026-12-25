@@ -43,6 +43,7 @@ These are the differences:
 - Client code (`csprogs.dat`) doesn't run, and many builtins that only FTEQW or DarkPlaces have are faults. `checkextension` only admits to what works.
 - There is room for 16 players at most, and exactly as many as `maxplayers` says.
 - The `pause` command goes to the host.
+- A game can't be saved once its level is over, as in id's engine. FTEQW saves it, though a note in its source says that it probably shouldn't.
 - An alias that a program made runs as the program's own command, whoever types it. In FTEQW that depends on how it was made.
 - In messages that a program writes itself, places reach 4096 units from the middle, as in Quake. FTEQW goes further on a level that is larger.
 
@@ -56,11 +57,13 @@ To check that, I ran the levels of id's game, its two mission packs, the rerelea
 |---|---|---|
 | FTEQW | Loads them, plays on and saves them again | Tried, with two saves on the rerelease's e1m1 |
 | QuakeSpasm, Ironwail | Should load them, and pass over the comment | From their sources |
+| The rerelease | Not known | It writes version 6 itself, and I couldn't try it |
 | Quakespasm-Spiked | Should load them, with FTEQW's lines from the comment | From its source |
 | id's original | Should stop with an error at the comment, as it would at that of FTEQW's saves | From its source |
 
 The other way round, two saves that FTEQW made load here and play on. A save from another engine doesn't have everything, so the game goes on nearly as it was. Version 6, which the rerelease writes, is read as Ironwail's source has it: version 5 with the game's name on the second line. I had no such file to try.
 
+- Saving takes about 3 ms on e1m1 and 0.1 seconds on `ad_sepulcher` of Arcane Dimensions, which has the most entities of the levels that I have, 4078, and makes a save of 2.7 MB. The disk takes 1 ms of that. Loading takes about as long as starting the level.
 - A save isn't trusted. A damaged one is a `SaveError` with the number of a line, and what the program has no place for comes back from `restore` as a list.
 - FTEQW saves a game with several players as a folder of files, which isn't read here.
 
