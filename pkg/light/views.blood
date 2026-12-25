@@ -1,0 +1,140 @@
+/// Which leaves the light of a lamp can get to, by the level's visibility table. What it can't get to needs no look at
+/// its shadows, which is most of the work in a big level.
+///
+/// ericw-tools does so too. The table is about what players see, and light goes further: through water, slime and lava,
+/// where many tables end. So from each leaf that the light gets to, it goes on into those next to it with something else
+/// in them.
+namespace light
+
+/// How far around a lamp, a face or a leaf to look for leaves. That's more than rounding and `TOUCH` can matter.
+priv const AROUND: f32 = 1.0
+
+/// After this many steps through the tree, a face is so big that something of it is seen from most places.
+priv const STEPS_FOR_FACE: u64 = 4096
+priv const STEPS_FOR_LEAF: u64 = 1048576
+
+/// The ways from each leaf into others that the table doesn't know of.
+priv struct Passages {
+    next: Vec<Vec<u32>>
+    /// A row like those of the table, of the leaves that have any.
+    starts: Vec<u8>
+}
+
+/// The leaves that light gets to, in a row like those of the table.
+pub struct View { row: Vec<u8> }
+
+/// Where a leaf is in a row.
+priv fn bit_of(leaf: u32) -> (u64, u8) { ((leaf.to_u64() - 1) / 8, 1u8 << ((leaf.to_u64() - 1) % 8).to_u8()) }
+
+/// Leaves of doors and other models have no place in the table, so they count as seen.
+pub fn View.has(v: View, leaf: u32) -> bool {
+    if leaf == 0 { return true }
+    let (at, bit) = bit_of(leaf)
+    at >= v.row.len() || v.row[at] & bit != 0
+}
+
+/// Uses the level's visibility table to skip lamps, if it has one. The light stays the same.
+///
+/// In id's light, lamps shine through the sky too. No table knows of that, so then it does nothing.
+pub fn Scene.skip_unseen(mut s: Scene, l: bsp.Level) needs { std.tasks.Tasks } {
+    if s.standard == .Light || l.visibility.is_empty() || l.models.is_empty() { return }
+    let .Some(passages) = find_passages(l, s.tree) else { return }
+    // Many lamps share a leaf.
+    let numbers: Map<Vec<u32>, u64> = Map.new()
+    let starts: Vec<Vec<u32>> = []
+    for source in mut s.lamps {
+        let place = source.lamp.place
+        // In a wall there are none, and no light gets out of there.
+        let .Some(leaves) = s.tree.leaves_in(Box { low: place, high: place }.widened(AROUND), STEPS_FOR_FACE) else { continue }
+        let number = numbers.lookup(leaves) ?? starts.len()
+        if number == starts.len() {
+            numbers.insert(leaves.clone(), number)
+            starts.push(leaves)
+        }
+        source.view = .Some(number)
+    }
+    s.views = std.tasks.par_map_dynamic(starts.view_of(), 1) { leaves => view_from(l, passages, leaves) }
+}
+
+/// All that light gets to from some leaves.
+priv fn view_from(l: bsp.Level, passages: Passages, leaves: [u32]) -> View {
+    let size = passages.starts.len()
+    let v = View { row: Vec.filled(size, 0) }
+    let row: Vec<u8> = Vec.filled(size, 0)
+    let waiting = leaves.to_vec()
+    let is_done: Vec<bool> = Vec.filled(l.leaves.len(), false)
+    while waiting.try_pop() is .Some(leaf) {
+        if is_done[leaf.to_u64()] { continue }
+        is_done[leaf.to_u64()] = true
+        read_row(l, leaf, mut row)
+        for at in 0..size {
+            let fresh = row[at] & ~v.row[at]
+            if fresh == 0 { continue }
+            v.row[at] |= fresh
+            for k in 0u8..8 {
+                if (fresh & passages.starts[at]) >> k & 1 != 0 { waiting.append_copy(passages.next[at * 8 + k.to_u64() + 1]) }
+            }
+        }
+    }
+    v
+}
+
+/// What the table says of a leaf, and the leaf itself.
+priv fn read_row(l: bsp.Level, leaf: u32, mut row: [u8]) {
+    bsp.unpack_row(l.visibility, l.leaves[leaf.to_u64()].row, mut row)
+    if leaf == 0 { return }
+    let (at, bit) = bit_of(leaf)
+    if at < row.len() { row[at] |= bit }
+}
+
+/// Two leaves next to each other with different things in them.
+@derive(Copy)
+priv struct Border {
+    from: u32
+    to: u32
+    is_seen: bool
+}
+
+/// `None` if the level is too strange to tell.
+priv fn find_passages(l: bsp.Level, tree: Tree) -> Option<Passages> needs { std.tasks.Tasks } {
+    let count = std.num.min(l.models[0].visible_leaves.to_u64() + 1, l.leaves.len())
+    // Every border has a liquid on one side at least.
+    let filled = [i.to_u32() for i in 1..count if is_liquid(l.leaves[i].contents)]
+    let found = std.tasks.par_map_dynamic(filled.view_of(), 4) { leaf => find_borders(l, tree, leaf) }
+    let borders: Vec<Border> = []
+    for some in found {
+        let .Some(more) = some else { return .None }
+        borders.append_copy(more)
+    }
+    // A table that was made for clear water has all that's seen through it already.
+    let clear: Vec<(i32, i32)> = []
+    for b in borders { if b.is_seen && !clear.contains(kinds(l, b)) { clear.push(kinds(l, b)) } }
+    let p = Passages { next: Vec.from_fn(l.leaves.len()) { _ => Vec.new<u32>() }, starts: Vec.filled((l.models[0].visible_leaves.to_u64() + 7) / 8, 0) }
+    for b in borders {
+        if clear.contains(kinds(l, b)) { continue }
+        for (from, to) in [(b.from, b.to), (b.to, b.from)] {
+            let (at, bit) = bit_of(from)
+            if at >= p.starts.len() { continue }
+            p.starts[at] |= bit
+            if !p.next[from.to_u64()].contains(to) { p.next[from.to_u64()].push(to) }
+        }
+    }
+    .Some(p)
+}
+
+priv fn is_liquid(contents: i32) -> bool { contents != bsp.EMPTY && contents != bsp.SOLID && contents != bsp.SKY }
+
+/// What is on the two sides of a border, in the same order whichever way it goes.
+priv fn kinds(l: bsp.Level, b: Border) -> (i32, i32) {
+    let (from, to) = (l.leaves[b.from.to_u64()].contents, l.leaves[b.to.to_u64()].contents)
+    (std.num.min(from, to), std.num.max(from, to))
+}
+
+priv fn find_borders(l: bsp.Level, tree: Tree, from: u32) -> Option<Vec<Border>> {
+    let leaf = l.leaves[from.to_u64()]
+    let near = tree.leaves_in(Box { low: leaf.low, high: leaf.high }.widened(AROUND), STEPS_FOR_LEAF)?
+    let v = View { row: Vec.filled((l.models[0].visible_leaves.to_u64() + 7) / 8, 0) }
+    // Without a row of its own, it sees everything, which says nothing about water.
+    if leaf.row >= 0 { bsp.unpack_row(l.visibility, leaf.row, mut v.row) }
+    .Some([Border { from, to, is_seen: leaf.row >= 0 && v.has(to) } for to in near if to != 0 && l.leaves[to.to_u64()].contents != leaf.contents])
+}

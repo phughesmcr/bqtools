@@ -31,6 +31,8 @@ A face's light depends on no other face, so it's the same whichever task lights 
 | [surface.blood](surface.blood) | A face's plane, and where the texels of its texture are in the level |
 | [grid.blood](grid.blood) | The places on a face where its light is measured |
 | [outline.blood](outline.blood) | A face's outline, and the way back into it for places that are in a wall |
+| [views.blood](views.blood) | Which lamps a face needn't ask about, by the level's visibility |
+| [box.blood](box.blood) | Boxes around things, to see quickly what's far apart |
 | [tree.blood](tree.blood) | What stops light, and which places a lamp can't reach |
 | [lamps.blood](lamps.blood) | The entities that give light, and how they fade with distance |
 | [values.blood](values.blood) | Numbers, colours and angles, as mappers write them |
@@ -61,9 +63,27 @@ A place is in a wall if there's something solid between it and the nearest place
 
 ## Shadows
 
-A place is dark if there's something solid on the way to the lamp. Water, slime, lava and sky let light through. Only the world throws shadows, not doors or other models.
+A place is dark if there's something solid on the way to the lamp. Water, slime and lava let light through. The sky doesn't, and ericw-tools agrees. Only the world throws shadows, not doors or other models.
 
 The way to look is down the level's own tree. All ways to a face start at the same lamp, so four of them go down together, and they start at the smallest part of the tree that holds the lamp and the face. The tests compare that with a slow way, on trees made up at random: cut the line at every plane of the level, and look up what is in each piece.
+
+## Big levels
+
+Every face is lit by itself, so they are shared out among all cores, and the level comes out the same on any number of them. Reading and writing the file is all that's left for one.
+
+For each face, a lamp is skipped if the face looks away from it or is out of its reach. A lamp with `delay` 1, 2 or 5 never fades to nothing, so its reach ends where it gives less than `Options.gate`, which is 0.1 of 255. A lower gate changes next to nothing but takes longer. A higher one is faster, and you'd see it in a level with thousands of such lamps. These are for every 64th face of `alk_dismal`, from the Alkaline mod, with 3784 lamps:
+
+| Gate | Time on all cores together | Samples as with 0.001 | At most 1 of 255 apart |
+|---|---|---|---|
+| 0.001 | 16.9 s | | |
+| 0.01 | 16.5 s | 100.0% | 100.0% |
+| 0.1 | 13.7 s | 99.0% | 99.9% |
+| 0.5 | 7.2 s | 81.0% | 93.7% |
+| 1 | 4.7 s | 60.5% | 78.0% |
+
+If the level has a visibility table, `skip_unseen` also leaves out lamps whose light can't get to any leaf that the face touches. In `alk_dismal` that takes the time from 568 to 285 seconds of all cores together. Many tables end at the surface of water, where light goes on. So wherever the light gets to a leaf at such a surface, it goes on from the leaves behind it too. The tests make levels up at random, let [vis](../vis/README.md) make their tables, and check that the light has the same bytes with and without them.
+
+In 55 real levels, with 16.2 million samples, 10 samples and one more face aren't the same. In the one that was looked into, the light goes exactly through an edge where two rooms touch without an opening. The table is right about that one, and it's the look at the shadows that lets a hair's breadth through.
 
 ## Lamps
 
@@ -104,6 +124,7 @@ Blocks at the end of a level's file that hold light from before, such as `RGBLIG
 | Places in a wall | Move towards the middle of the face in steps of 8 texels, up to six times | Don't count, or go to the nearest place on the face | id's have seams at walls, where one face ends and the next goes on |
 | Styles, if there are more than four on a face | The first four in the level's list of entities | The four that give the most light | A bright lamp can be missing in id's |
 | Styles with little light | One lamp has to give more than 1 of 255 somewhere | All of its lamps together have to come to 1 | Several faint lamps are lost in id's |
+| The sky | Lets the light of lamps through | Stops it, as in ericw-tools | Lamps can shine over walls in id's |
 | Bytes | The next lower number | The nearest number | id's are darker by half a step |
 
 The seams can be counted. Where two faces in one plane meet, both have a sample at the same place, and those should be equal. These are all such places in five levels:
