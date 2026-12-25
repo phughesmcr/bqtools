@@ -14,6 +14,7 @@ level.samples(level.faces[i], map, 0)       // the samples for its first light s
 bsp.read_lit(lit, level.light.len())        // their colours, from a `.lit` file
 bsp.unpack_row(level.visibility, leaf.row, mut row)
 bsp.Portals.from_prt(prt)?                  // the openings between leaves, from a `.prt` file
+bsp.read_wishes(json, level.tex_infos.len())?    // what is asked for some faces, from a `.texinfo.json` file
 level.to_bytes(.Version29)?                 // fails with `TooBig` if the format has no room for it
 
 let file = bsp.File.from_bytes(bytes)?      // or only what you need: this borrows the bytes
@@ -38,6 +39,7 @@ file.block("RGBLIGHTING")                   // what a later tool added, if it's 
 | [level.blood](level.blood) | A whole level: every table, to draw, to change or to build from nothing |
 | [entities.blood](entities.blood) | Reads and writes the entities' text: the things in the level, with their keys and values |
 | [portals.blood](portals.blood) | The openings between a level's leaves, and the `.prt` files that hold them |
+| [wishes.blood](wishes.blood) | What mappers ask of the light on single brushes, and the `.texinfo.json` files that hold it |
 | [write.blood](write.blood) | Writes a level in any of the formats |
 | [testing/](testing/sample_tests.blood) | A small level for the tests |
 
@@ -70,6 +72,19 @@ The samples are 16 texels apart, unless the block `LMSHIFT` says otherwise. The 
 Of `.lit` files it takes version 1, with a byte each for red, green and blue. FTEQW knows two more, and it also makes each colour as bright as the level's own sample there. This package leaves the colours as they are.
 
 Nothing here allocates while you draw: `light_map`, `samples`, `Textures.get` and `unpack_row` look at the level or fill what you give them.
+
+## Wishes
+
+A mapper can ask for something on a single brush: no shadow, a least light, or smooth edges with `_phong`. The compiler merges such brushes into the world, and a level has no place to say which faces were theirs. So ericw-tools' `qbsp` puts a file beside the level, `NAME.texinfo.json`, with an entry for each of the level's `tex_infos`, and faces that ask for different things get different `tex_infos`:
+
+```json
+{
+"0": {},
+"1": {"phong_angle": 89, "minlight": 20, "minlight_color": [255, 128, 0], "no_shadow": true}
+}
+```
+
+`read_wishes` and `wishes_text` read and write that form, so tools here and there can light each other's levels. [wishes.blood](wishes.blood) lists the keys. The reader skips others, such as those for Quake 2. It wants an entry for every one of the `tex_infos`: a file with more or fewer is for another level, or an older one of the same name.
 
 ## What it keeps
 
