@@ -24,6 +24,7 @@ So far it draws the level itself, with its textures, its light, its water and it
 | [world.blood](world.blood) | A level made ready to draw, with the things that can be in it |
 | [faces.blood](faces.blood) | Its faces, and how their textures and their light lie on them |
 | [textures.blood](textures.blood) | The pictures on its walls, and what each is for |
+| [blend.blood](blend.blood) | Blends texels into one, for the smaller sizes |
 | [frames.blood](frames.blood) | Pictures that take turns, for lamps that blink and screens that run |
 | [light.blood](light.blood) | The light on those walls |
 | [renderer.blood](renderer.blood) | Goes through the level from near to far, and makes a plan of what is in the picture |
@@ -54,9 +55,9 @@ A picture of 4 by 3 shows as many degrees from left to right as `fov` says, and 
 
 ## Textures
 
-Every pixel shows one texel, the one in its middle. So a wall that you stand close to is made of sharp squares, as in Quake's own renderer. FTEQW blends neighbouring texels unless you tell it not to (`gl_texturemode`), and its pictures look smoother and more blurred.
+Every pixel shows one texel, the one in its middle. So a wall that you stand close to is made of sharp squares, as in Quake's own renderer.
 
-A texture comes in four sizes. Each pixel takes the one with the nearest to one texel for it, so that far walls glitter less when you move. Quake chose one size for a whole face.
+A texture has eight sizes, each half as wide and as high as the one before. Each pixel takes the one with the nearest to one texel for it, so that far walls glitter less when you move.
 
 A face without a texture gets the chequered one of FTEQW. So does one whose texture is only a name, for a file of its own: this package doesn't look for that.
 
@@ -84,15 +85,26 @@ renderer.draw(world, render.Scene { camera, time, things: [door] }, mut picture)
 
 A few things have a level file of their own, such as a box of shells. `World.add_level` takes that and gives you its shape. Add all of them before you make the renderer.
 
-The light on a door stays as it was measured where the door was made, wherever it goes. It lies a tiny bit further away than it is, so that it doesn't flicker where it's flush with a wall. FTEQW does so in Quake's own levels, and here all levels get it.
+The light on a door stays as it was measured where the door was made, wherever it goes. It lies a tiny bit further away than it is, so that it doesn't flicker where it's flush with a wall.
 
 ## Light
 
-A level comes with samples of its light, one every 16 texels or so. A pixel gets a blend of the four around it, so that light changes smoothly over a wall. A sample can have up to four styles, and each flickers in its own way, ten times a second.
+A level comes with samples of its light, one every 16 texels or so. A pixel gets a blend of the four around it, so that light changes smoothly over a wall. A sample can have up to four styles, and each flickers in its own way.
 
 Light makes a texture up to twice as bright as it was painted. If it would be more, all of it is turned down, so that it keeps its hue. The last 32 colours of the palette but one shine by themselves, on top of the light on them. All of that is as in FTEQW, and a level without light looks as it was painted.
 
-Quake's own renderer had only white light, in 64 steps of brightness, and every step took its colours from the palette. This one has all colours of light and no steps, so a dark corner has no bands in it. FTEQW also puts a faint shine on walls, around the middle of what you look at. Up to 2 of 255 is all that it adds (`gl_specular`), and it's left out here. Coloured light comes from a `.lit` file, or from the block `RGBLIGHTING` in the level.
+Quake's own renderer had only white light, in 64 steps of brightness, and every step took its colours from the palette. This one has all colours of light and no steps, so a dark corner has no bands in it. Coloured light comes from a `.lit` file, or from the block `RGBLIGHTING` in the level.
+
+## Differences
+
+Everything has the shape, the place and the light that it has in FTEQW. In pictures of the same place from both, with the settings `gl_texturemode nn` and `gl_specular 0` there, most pixels are the same or 1 of 255 apart. These things are different on purpose:
+
+- **Texels are sharp.** FTEQW blends neighbouring ones unless you tell it not to, and its pictures look more blurred.
+- **The smaller sizes of a texture are made from the full one, by its light.** Levels bring their own, but those are often a rough choice from 256 colours, and they put yellow specks on a far desert. FTEQW makes its own too, from the numbers of the colours. Where a texture has a lot of contrast, those come out too dark. To compare, look at a far floor in both.
+- **Each pixel chooses a size** by how much of the texture it covers. FTEQW goes by the longer side of that, which is smoother on the ground ahead, and more blurred. Quake chose one size for a whole face.
+- **Light goes smoothly from one step of its pattern to the next.** FTEQW jumps ten times a second, unless `r_lightstylesmooth` is on. A step of six letters or more still is a jump, so a broken lamp flickers as it should.
+- **A door never flickers where it's flush with a wall.** FTEQW sees to that in Quake's own levels only.
+- **Walls have no shine.** FTEQW puts a faint one around the middle of what you look at (`gl_specular`), which adds up to 2 of 255.
 
 ## What it can take
 

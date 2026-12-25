@@ -103,8 +103,14 @@ priv const HAIR: f64 = 0.002
 /// What a pixel shows.
 pub struct Shown {
     pub hit: Hit
-    /// The number of its colour in the palette.
-    pub colour: u8
+    pub paint: Paint
+}
+
+/// The colour that a place was painted in, as red, green and blue up to 255, and how much of it shines by itself.
+@derive(Copy)
+pub struct Paint {
+    pub colour: [f64; 3]
+    pub shine: f64
 }
 
 /// What a pixel shows, or `None` if the edge of a face or of a texel is within a hair of its middle, or if two things are
@@ -121,21 +127,21 @@ pub fn sure_hit(level: bsp.Level, scene: Scene, width: u64, height: u64, x: u64,
         if i + 1 < rays[0].len() && rays[0][i + 1].ahead < around[0].ahead * 1.0001 { return .None }
         let info = level.tex_infos[level.faces[around[0].face].tex_info.to_u64()]
         let .Some(texture) = level.textures.get(shown_at(level, info.texture.to_u64(), scene.time, around[0].is_pressed)) else { return .None }
-        let .Some(colour) = sure_colour(texture, around, scene.time) else { return .None }
+        let .Some(found) = sure_paint(texture, around, scene.time) else { return .None }
         // The ray goes on through a hole.
-        if texture.name.starts_with("{") && colour == 255 { continue }
-        return .Some(.Some(Shown { hit: around[0], colour }))
+        let .Some(paint) = found else { continue }
+        return .Some(.Some(Shown { hit: around[0], paint }))
     }
     .Some(.None)
 }
 
-/// The colour that rays a hair apart find on a texture, if it's the same texel for all of them.
-priv fn sure_colour(texture: bsp.Texture, around: [Hit], time: f64) -> Option<u8> {
+/// What rays a hair apart find on a texture, if it's the same texel for all of them. A hole has no paint.
+priv fn sure_paint(texture: bsp.Texture, around: [Hit], time: f64) -> Option<Option<Paint>> {
     let .Some(mips) = texture.mips else { return .None }
     if texture.name.starts_with("sky") {
         let texel = sky_texel(texture, mips[0], around[0].way, time)
         for hit in around { if sky_texel(texture, mips[0], hit.way, time) != texel { return .None } }
-        return .Some(mips[0][texel])
+        return .Some(.Some(paint_of(mips[0][texel])))
     }
     // The rays tell how many texels are in a whole pixel.
     let (across_s, across_t) = (around[2].s - around[1].s, around[2].t - around[1].t)
@@ -144,28 +150,71 @@ priv fn sure_colour(texture: bsp.Texture, around: [Hit], time: f64) -> Option<u8
     let .Some(mip) = sure_mip(texels) else { return .None }
     let at = texel_at(texture, mip, around[0], time)
     for hit in around { if texel_at(texture, mip, hit, time) != at { return .None } }
-    .Some(mips[at.0][at.1])
+    .Some(paint_at(texture, mips[0], at))
+}
+
+/// A number in the picture, with the colour that `numbered` has for it.
+priv fn paint_of(number: u8) -> Paint {
+    Paint { colour: [number.to_f64(), (255 - number).to_f64(), (number ^ 85).to_f64()], shine: if number >= 224 && number != 255 { 1.0 } else { 0.0 } }
+}
+
+/// A texel of any size: the average light of all texels of the full size that are in the same part of the picture. It's a
+/// hole if more than half of them are.
+priv fn paint_at(texture: bsp.Texture, texels: [u8], at: Texel) -> Option<Paint> {
+    let (wide, high) = (texture.width.to_u64(), texture.height.to_u64())
+    let (all, holes, shine): (f64, f64, f64) = (0.0, 0.0, 0.0)
+    let light = [0.0f64; 3]
+    for y in at.row * high / at.high..(at.row + 1) * high / at.high {
+        for x in at.column * wide / at.wide..(at.column + 1) * wide / at.wide {
+            all += 1.0
+            let number = texels[y * wide + x]
+            if texture.name.starts_with("{") && number == 255 { holes += 1.0; continue }
+            let paint = paint_of(number)
+            for part in 0..3 {
+                light[part] += light_of(paint.colour[part].to_u32())
+                shine += light_of(paint.colour[part].to_u32()) * paint.shine
+            }
+        }
+    }
+    if holes > all / 2.0 { return .None }
+    let sum = light[0] + light[1] + light[2]
+    // A texel is kept in whole numbers.
+    let colour = light
+    for part in mut colour { part = number_for(part / (all - holes)).to_f64() }
+    .Some(Paint {
+        colour,
+        shine: if sum > 0.0 { (shine / sum * 255.0).round() / 255.0 } else { 0.0 },
+    })
 }
 
 /// Which size of a texture is nearest to one texel in a pixel, if the full one has that many. Each size has a quarter of
 /// the texels of the one before. `None` if it's too close to say.
 priv fn sure_mip(texels: f64) -> Option<u64> {
     let mip: u64 = 0
-    for limit in [2.0f64, 8.0, 32.0] {
+    for limit in [2.0f64, 8.0, 32.0, 128.0, 512.0, 2048.0, 8192.0] {
         if (texels / limit - 1.0).abs() < 0.001 { return .None }
         if texels > limit { mip += 1 }
     }
     .Some(mip)
 }
 
-/// The size of the texture and the number of the texel in it. A size with no texels leaves its place to the one before.
-priv fn texel_at(texture: bsp.Texture, mip: u64, hit: Hit, time: f64) -> (u64, u64) {
-    let (m, wide, high) = (mip, texture.width >> mip.to_u32(), texture.height >> mip.to_u32())
+/// A texel, in a size of its texture that is `wide` and `high`.
+@derive(Copy, Eq)
+priv struct Texel {
+    wide: u64
+    high: u64
+    column: u64
+    row: u64
+}
+
+/// The texel that a ray hits. A size with no texels leaves its place to the one before.
+priv fn texel_at(texture: bsp.Texture, mip: u64, hit: Hit, time: f64) -> Texel {
+    let (wide, high) = (texture.width >> mip.to_u32(), texture.height >> mip.to_u32())
     if wide == 0 || high == 0 { return texel_at(texture, mip - 1, hit, time) }
     let (s, t) = (hit.s / texture.width.to_f64(), hit.t / texture.height.to_f64())
     let swing = if texture.name.starts_with("*") { 0.125 } else { 0.0 }
     let (column, row) = (wrapped(s + (t + time).sin() * swing, wide), wrapped(t + (s + time).sin() * swing, high))
-    (m, row * wide.to_u64() + column)
+    Texel { wide: wide.to_u64(), high: high.to_u64(), column, row }
 }
 
 /// The texel at that part of a texture that goes on for ever.
