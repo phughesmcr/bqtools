@@ -227,7 +227,7 @@ Compared with ericw-tools 2.0.0-alpha11 and its `-extra`, 85 to 89% of the sampl
 | All | ad_necrokeep | 84.5% | 94.3% | 98.6% |
 | All | alk_undead | 83.8% | 92.7% | 97.9% |
 
-In the faces of alk_geo that were looked into, the gaps are in samples beyond the edges of slanted faces, which aren't seen. ericw-tools moves those to the face, and here they stay where they are.
+In the faces of alk_geo that were looked into, the gaps are in samples beyond the edges of slanted faces, which aren't seen. ericw-tools moves those to the face, and here they stay where they are. In lqdm2 the floor under some torches is darker in ericw-tools, because their holders throw a shadow. They are brushes that let everything through, and those only should if they ask for it. `qbsp` says which they are in a file of its own, and that wasn't there.
 
 ## Is it right?
 
