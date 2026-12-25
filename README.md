@@ -169,7 +169,7 @@ This is one Blood workspace. The apps are commands to build and run, and the pac
 | [bqclient](apps/bqclient/README.md) | Plays a level in a terminal |
 | [bqbsp](apps/bqbsp/README.md) | Makes a level of a `.map` from an editor, and shows where it has a hole |
 | [bqvis](apps/bqvis/README.md) | Works out what can be seen from where in a level, or checks what it says already |
-| [bqlight](apps/bqlight/README.md) | Lights a level with its lamps, suns, sky and lava, or nearly as Quake's own were lit |
+| [bqlight](apps/bqlight/README.md) | Lights a level with its lamps, suns, sky and lava and what its walls throw back, or nearly as Quake's own were lit |
 | [qc2b](apps/qc2b/README.md) | Translates QuakeC to Blood |
 | [b2qc](apps/b2qc/README.md) | Translates some of Blood to QuakeC |
 

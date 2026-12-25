@@ -40,7 +40,7 @@ Today [bqclient](apps/bqclient/README.md) plays a level in a terminal, seen from
 Today [bqcc](apps/bqcc/README.md) compiles the QuakeC that mods are written in now, along with all [six codebases of the re-release](https://github.com/id-Software/quake-rerelease-qc). It leaves out what those don't use, such as `#if` and macros with arguments, until a mod needs it. [bsp](pkg/bsp/README.md) reads and writes whole levels, with their textures, light and visibility. [bqbsp](apps/bqbsp/README.md) makes one of the `.map` from an editor, with textures from a WAD, and shows where it has a hole. [bqvis](apps/bqvis/README.md) works out what can be seen from where, on every core. Left to do:
 
 1. **`bqbsp`** comes to too many nodes in a large world without detail. It leaves out what few maps use, such as models with an `origin` brush, and will compile again each time you save.
-2. **`bqlight`** lights a level, with a `.lit` file for coloured light. Every face is a task of its own, with SIMD for the rays, and the file is the same however many cores made it. *Lamps, suns, the glow of the sky and surfaces such as lava work, and so do shadows of doors.* Light that bounces and dirt in corners come next.
+2. **`bqlight`** lights a level, with a `.lit` file for coloured light. Every face is a task of its own, with SIMD for the rays, and the file is the same however many cores made it. *Lamps, suns, the glow of the sky and surfaces such as lava work, and so do shadows of doors.* So do light that walls throw back, and dirt in corners. Smooth light over curved walls comes next.
 
 An editor and this repository are now enough to make a level, compile it and walk around in it.
 
