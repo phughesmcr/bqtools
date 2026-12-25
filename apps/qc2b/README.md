@@ -218,15 +218,16 @@ With `--std qcc` it also tells you what id's compiler loses:
 blood test qc2b
 ```
 
-The tests compare small programs with the whole of what they become. [Two more](engine_tests.blood) check that `qc2b` and [b2qc](../b2qc/README.md) agree on what the engine has. [bqcc's](../bqcc/translated_tests.blood) compile three programs, full of statements and operators, declarations, and structs and arrays, and then their translations, and each pair has to print the same.
+The tests compare small programs with the whole of what they become. [Two more](engine_tests.blood) check that `qc2b` and [b2qc](../b2qc/README.md) agree on what the engine has. [bqcc's](../bqcc/translated_tests.blood) compile four programs, full of statements and operators, declarations, structs and arrays, and functions in fields, and then their translations, and each pair has to print the same.
 
 Id's QuakeC isn't in this repository, but all of versions 1.01 and 1.06 has been translated, with `--std qcc`. That takes about a tenth of a second. `blood check` accepts both games, and `blood lint` has nothing to say about them. The tests of [the slice](../../examples/slice/README.md), which was translated by hand, pass on both, once they use the translation's names and show its monsters the player, as `qc` doesn't. Every monster, item, door and trigger was also spawned, used, touched and shot beside a player.
 
 Both were compiled back to a program, too, and [`bqserver compare`](../bqserver/README.md#do-two-programs-play-the-same) played each beside the original, on all 38 levels, for five minutes without a player and five with one. They were the same after every frame.
 
-The game of the 2021 re-release has been through all of that as well, but for the slice's tests: translated as `fteqcc` reads it, checked, compiled back, and compared on all 42 levels, for a minute without a player and one with, with `bqserver`'s own tour and with a script. So has its Threewave CTF, on its 10 levels, where `blood lint` finds one `.clone()` that could go. Rogue's Dissolution of Eternity has been through it too, on its 17 levels. The re-release's other mission packs are refused, for what's above.
+The game of the 2021 re-release has been through all of that as well, but for the slice's tests: translated as `fteqcc` reads it, checked, compiled back, and compared on all 42 levels, for a minute without a player and one with, with `bqserver`'s own tour and with a script. So have its Threewave CTF, on 10 levels, Hipnotic's Scourge of Armagon, on 18, and Rogue's Dissolution of Eternity, on 17. Hipnotic's code of 1997 has too, with `--std qcc`, on the re-release's levels. Its two newer episodes, `mg1` and `mg3`, are refused, for what's above.
 
 That takes an original without what a compiler loses, as the translation keeps it. These were changed in a copy first:
 
 - Seven lines of id's that add two or three `random ()`s keep each in a variable.
 - `ai_charge ()` in `ogre.qc`, which leaves out its argument, passes 0, and so does `SelectSpawnPoint ()` in Rogue's.
+- `ai_run` in 1.06 has a `local`, so that its `dist` is safe when it ends up calling itself.
