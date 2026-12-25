@@ -1,0 +1,140 @@
+/// The long way to find out what is at a point. It takes the brushes as the map has them, and shares nothing with the
+/// trees but the arithmetic of points.
+namespace mapc
+
+/// A brush as its corners, found by trying every three of its planes.
+priv struct SlowBrush {
+    kind: Kind
+    is_detail: bool = false
+    planes: Vec<bsp.Cut>
+    corners: Vec<bsp.Point>
+}
+
+/// Whether something is there. Nobody asks further where rounding could change the answer.
+@derive(Copy, Eq, Show)
+priv enum Answer {
+    Inside
+    Outside
+    Close
+}
+
+/// Nearer to a surface than this is too close to tell. Trees may move a plane by `SAME_DIST`, and turn it by
+/// `SAME_NORMAL`.
+priv const CLOSE: f64 = 0.05
+
+/// The brushes of an entity that have an inside, as what its class makes of them.
+priv fn slow_brushes(entity: mapfile.Entity) -> Vec<SlowBrush> {
+    let class = std.text.from_utf8_lossy(entity.keys.get("classname") ?? [])
+    let brushes: Vec<SlowBrush> = []
+    for brush in entity.brushes {
+        let planes = [p for side in brush.sides if plane_through(side.points) is .Some(p)]
+        let kinds = [kind for side in brush.sides if kind_of_texture(side.texture) is .Some(kind)]
+        let kind = if kinds.is_empty() { Kind.Solid } else { kinds[0] }
+        let is_world = class == "worldspawn" || class.starts_with("func_group") || class.starts_with("func_detail")
+        if kind is .Origin || (kind is .Hint && !is_world) { continue }
+        if !(kind is .Clip | .Hint) {
+            if !is_world { kind = .Solid }
+            if class == "func_detail_illusionary" { kind = .Illusion }
+        }
+        let slow = slow_brush(kind, planes)
+        slow.is_detail = class.starts_with("func_detail") && !(kind is .Hint)
+        if planes.all({ p => slow.corners.any({ a => p.height(a) < -1e-3 }) }) { brushes.push(slow) }
+    }
+    brushes
+}
+
+priv fn slow_brush(kind: Kind, planes: [bsp.Cut]) -> SlowBrush {
+    let corners: Vec<bsp.Point> = []
+    for i in 0..planes.len() {
+        for j in i + 1..planes.len() {
+            for k in j + 1..planes.len() {
+                let .Some(a) = meeting_point(planes[i], planes[j], planes[k]) else { continue }
+                if planes.all({ p => p.height(a) < 1e-3 }) { corners.push(a) }
+            }
+        }
+    }
+    SlowBrush { kind, planes: planes.to_vec(), corners }
+}
+
+/// The point that is on all three planes, by Cramer's rule.
+priv fn meeting_point(a: bsp.Cut, b: bsp.Cut, c: bsp.Cut) -> Option<bsp.Point> {
+    let across = b.normal.cross(c.normal)
+    let size = a.normal.dot(across)
+    if size.abs() < 1e-7 { return .None }
+    let sum = across.scale(a.dist).add(c.normal.cross(a.normal).scale(b.dist)).add(a.normal.cross(b.normal).scale(c.dist))
+    .Some(sum.scale(1.0 / size))
+}
+
+/// Whether a box at that place would be in the brush. Two shapes are apart if there's a direction in which they are,
+/// and it's enough to try their sides and the directions square to an edge of each. A box without size is a point.
+priv fn SlowBrush.at(brush: SlowBrush, place: bsp.Point, box: Box) -> Answer {
+    let least = std.f64.INFINITY
+    for p in brush.planes {
+        least = std.num.min(least, -p.height(place.add(box.corner(p.normal.scale(-1.0)))))
+        if least < -CLOSE { return .Outside }
+    }
+    let is_point = box.low == box.high
+    for i in 0..3 {
+        least = std.num.min(least, brush.overlap(place, box, axis(i)))
+        if is_point { continue }
+        for j in 0..brush.corners.len() {
+            for k in j + 1..brush.corners.len() {
+                let across = brush.corners[j].sub(brush.corners[k]).cross(axis(i))
+                let length = across.dot(across).sqrt()
+                if length > 1e-3 { least = std.num.min(least, brush.overlap(place, box, across.scale(1.0 / length))) }
+            }
+        }
+        if least < -CLOSE { return .Outside }
+    }
+    if least > CLOSE { .Inside } else { .Close }
+}
+
+/// How far the brush and the box reach into each other in that direction, or below zero how far they are apart.
+priv fn SlowBrush.overlap(brush: SlowBrush, place: bsp.Point, box: Box, direction: bsp.Point) -> f64 {
+    let low = std.f64.INFINITY
+    let high = -std.f64.INFINITY
+    for a in brush.corners {
+        low = std.num.min(low, a.dot(direction))
+        high = std.num.max(high, a.dot(direction))
+    }
+    let box_high = place.add(box.corner(direction)).dot(direction)
+    let box_low = place.add(box.corner(direction.scale(-1.0))).dot(direction)
+    std.num.min(high - box_low, box_high - low)
+}
+
+/// What there is to see at a point. `None` if it's too close to tell.
+priv fn slow_leaf(brushes: [SlowBrush], place: bsp.Point) -> Option<Leaf> {
+    let nothing = bsp.point(0.0, 0.0, 0.0)
+    let kinds: Vec<Kind> = []
+    let without_detail: Vec<Kind> = []
+    for brush in brushes {
+        if brush.kind is .Clip | .Hint { continue }
+        match brush.at(place, Box { low: nothing, high: nothing }) {
+            .Close => return .None
+            .Inside => {
+                kinds.push(brush.kind)
+                if !brush.is_detail { without_detail.push(brush.kind) }
+            }
+            .Outside => {}
+        }
+    }
+    kinds.sort()
+    without_detail.sort()
+    if kinds.is_empty() { return .Some(Leaf { contents: bsp.EMPTY }) }
+    let is_detail = without_detail.is_empty() || without_detail[0] != kinds[0]
+    .Some(Leaf { contents: kinds[0].contents(), is_detail })
+}
+
+/// Whether a box can't be at that place. `None` if it's too close to tell.
+priv fn slow_blocked(brushes: [SlowBrush], place: bsp.Point, box: Box) -> Option<bool> {
+    let is_close = false
+    for brush in brushes {
+        if !(brush.kind is .Solid | .Sky | .Clip) { continue }
+        match brush.at(place, box) {
+            .Close => is_close = true
+            .Inside => return .Some(true)
+            .Outside => {}
+        }
+    }
+    if is_close { .None } else { .Some(false) }
+}

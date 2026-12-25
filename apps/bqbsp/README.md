@@ -1,6 +1,6 @@
 # bqbsp
 
-This will turn the `.map` from an editor into a level that Quake can play. So far it reads the map, says what's in it, and finds what's wrong with it:
+This will turn the `.map` from an editor into a level that Quake can play. So far it reads the map, makes the trees that a level needs, says what's in it, and finds what's wrong with it:
 
 ```bash
 blood build bqbsp.main
@@ -14,11 +14,14 @@ room.map: 14 entities, 52 brushes, 316 sides, 9 textures
   func_detail: 2 entities, 8 brushes
   func_door: 1 entity, 2 brushes
   worldspawn: 1 entity, 42 brushes
+  trees: 214 nodes, 380 clip nodes
 $ ./bqbsp broken.map
 broken.map:212: expected a number, found `x`
 ```
 
-[mapfile](../../pkg/mapfile/README.md) says which formats it reads. Only a map that can't be read is refused, with exit status 1. Anything else is a warning, and the status stays 0. [mapc](../../pkg/mapc/README.md) says what each texture and class does to a brush.
+[mapfile](../../pkg/mapfile/README.md) says which formats it reads. Only a map that can't be read is refused, with exit status 1. Anything else is a warning, and the status stays 0. [mapc](../../pkg/mapc/README.md) makes the trees, and says what each texture and class does to a brush.
+
+The trees still have the space outside of the level in them, so the level will have fewer nodes than this says.
 
 ## Textures
 

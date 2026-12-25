@@ -1,0 +1,264 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Follows tree.blood in blood-qbsp, by Gianmarco (github.com/gsimone).
+
+/// Makes trees: takes a piece of space, finds a wall in it, and goes on with what's on each side of that.
+namespace mapc
+
+/// Makes the tree for these volumes. It's right for places up to `reach` from the middle along each axis.
+///
+/// If `is_shared`, parts of the tree that are the same are there only once. That's for boxes to collide with, where
+/// nobody needs to know in which leaf something is.
+priv fn grow_tree(volumes: [Volume], planes: Planes, reach: f64, is_shared: bool) -> Tree {
+    let b = Builder { volumes, planes: planes.list, is_shared, seen: [0 for _ in planes.list] }
+    b.leaves.push(Leaf { contents: bsp.SOLID })
+    for i in 0..volumes.len() {
+        let first = b.walls.len()
+        for wall in volumes[i].walls { b.walls.push(wall) }
+        b.pieces.push(Piece { volume: i, first, end: b.walls.len() })
+    }
+    for i in 0..3 {
+        b.path.push(bsp.Cut { normal: axis(i), dist: reach })
+        b.path.push(bsp.Cut { normal: axis(i).scale(-1.0), dist: reach })
+    }
+    let root = b.divide(0, whole_cell(reach), Filling {}, .None)
+    // Each node was made after those that it leads to.
+    let count = b.nodes.len().to_u32()
+    let nodes = [Node { plane: n.plane, front: turned(n.front, count), back: turned(n.back, count) } for n in b.nodes]
+    nodes.reverse()
+    Tree { planes: planes.list.clone(), nodes, leaves: b.leaves.clone(), root: turned(root, count) }
+}
+
+/// The child's number when all nodes are counted from the last one.
+priv fn turned(child: bsp.Child, count: u32) -> bsp.Child { if child is .Node(i) { .Node(count - 1 - i) } else { child } }
+
+/// A piece of space without holes or dents.
+priv struct Cell {
+    corners: Vec<bsp.Point>
+    box: Box
+}
+
+priv fn cell_of(move corners: Vec<bsp.Point>) -> Cell { Cell { box: box_around(corners), corners } }
+
+/// A cube around the middle that reaches so far along each axis.
+priv fn whole_cell(reach: f64) -> Cell {
+    let ends = [-reach, reach]
+    cell_of([bsp.point(ends[i % 2], ends[i / 2 % 2], ends[i / 4]) for i in 0u64..8])
+}
+
+/// A volume that takes up a part of a cell, with those of its walls that go through the cell.
+@derive(Copy)
+priv struct Piece {
+    volume: u64
+    /// Its walls in the builder's list.
+    first: u64
+    end: u64
+}
+
+/// What fills all of a cell.
+@derive(Copy)
+priv struct Filling {
+    /// By itself, without detail.
+    structure: Option<Kind> = .None
+    detail: Option<Kind> = .None
+}
+
+priv struct Builder {
+    volumes: [Volume]
+    planes: [bsp.Cut]
+    is_shared: bool
+    nodes: Vec<Node> = []
+    leaves: Vec<Leaf> = []
+    /// The nodes and leaves that are there already, if they are shared.
+    known_nodes: Map<(u32, u32, u32), u32> = Map.new()
+    known_leaves: Map<i32, u32> = Map.new()
+    /// The pieces in the cells on the way down to this one, with the latest cell last.
+    pieces: Vec<Piece> = []
+    walls: Vec<Wall> = []
+    /// The planes around the cell, looking out.
+    path: Vec<bsp.Cut> = []
+    /// For each plane, the last choice that it was looked at for.
+    seen: Vec<u64>
+    choices: u64 = 0
+}
+
+/// Makes the part of the tree for one cell. Its pieces are among those from `first` on. `cut` is the side of the last
+/// plane that the cell is on.
+///
+/// The walls on that plane are done with, whatever rounding says. So each time there are fewer planes left, and this
+/// comes to an end.
+priv fn Builder.divide(mut b: Builder, first: u64, cell: Cell, before: Filling, cut: Option<Facing>) -> bsp.Child {
+    let start = b.pieces.len()
+    let start_wall = b.walls.len()
+    let filling = b.keep_pieces(first, cell, before, cut)
+    let child = if b.pieces.len() == start || filling.structure == .Some(Kind.Solid) {
+        b.leaf(filling)
+    } else {
+        b.split(start, cell, filling)
+    }
+    b.pieces.truncate(start)
+    b.walls.truncate(start_wall)
+    child
+}
+
+/// Divides a cell along one of the walls in it.
+priv fn Builder.split(mut b: Builder, first: u64, cell: Cell, filling: Filling) -> bsp.Child {
+    let plane = choose_plane(mut b, first, cell)
+    let p = b.planes[plane.to_u64()]
+    let polygon = whole_plane(p)
+    let spare: Vec<bsp.Point> = []
+    for side in b.path {
+        if polygon.is_empty() { break }
+        cut_off(mut polygon, side, mut spare)
+    }
+    if polygon.len() < 3 {
+        // It only touches the cell, which is all on one side.
+        let is_back = cell.is_mostly_behind(p)
+        return b.divide(first, cell, filling, .Some(Facing { plane, is_back }))
+    }
+    let corners = polygon.clone()
+    for a in cell.corners {
+        let height = p.height(a)
+        if height > ON_PLANE { polygon.push(a) }
+        if height < -ON_PLANE { corners.push(a) }
+    }
+    b.path.push(p.flipped())
+    let front = b.divide(first, cell_of(polygon), filling, .Some(Facing { plane, is_back: false }))
+    b.path[b.path.len() - 1] = p
+    let back = b.divide(first, cell_of(corners), filling, .Some(Facing { plane, is_back: true }))
+    b.path.truncate(b.path.len() - 1)
+    b.node(Node { plane, front, back })
+}
+
+/// Finds the pieces that take up a part of the cell, among those from `first` on, and puts them at the end of the
+/// list. The answer is what fills all of the cell, together with what did `before`.
+priv fn Builder.keep_pieces(mut b: Builder, first: u64, cell: Cell, before: Filling, cut: Option<Facing>) -> Filling {
+    let filling = before
+    let start = b.pieces.len()
+    for i in first..start {
+        let piece = b.pieces[i]
+        if filling.hides(b.volumes[piece.volume]) || b.volumes[piece.volume].box.overlap(cell.box) is .None { continue }
+        let kept = b.walls.len()
+        if !b.keep_walls(piece, cell, cut) { b.walls.truncate(kept); continue }
+        let end = b.walls.len()
+        if end == kept {
+            filling.add(b.volumes[piece.volume])
+        } else if !(b.volumes[piece.volume].kind is .Hint) || b.walls[kept..end].any({ wall => wall.divides }) {
+            b.pieces.push(Piece { volume: piece.volume, first: kept, end })
+        }
+    }
+    // What came first may be hidden by what fills the cell.
+    let count = start
+    for i in start..b.pieces.len() {
+        let piece = b.pieces[i]
+        if filling.hides(b.volumes[piece.volume]) { continue }
+        b.pieces[count] = piece
+        count += 1
+    }
+    b.pieces.truncate(count)
+    filling
+}
+
+/// Adds those walls of a piece that go through the cell to the end of the list. The answer is `false` if one of them
+/// has all of the cell in front of it, so that the piece isn't there at all.
+priv fn Builder.keep_walls(mut b: Builder, piece: Piece, cell: Cell, cut: Option<Facing>) -> bool {
+    for i in piece.first..piece.end {
+        let wall = b.walls[i]
+        if cut is .Some(side) && wall.facing.plane == side.plane {
+            if wall.facing.is_back == side.is_back { return false }
+            continue
+        }
+        let p = b.planes[wall.facing.plane.to_u64()]
+        let (above, below) = cell.reach(p)
+        let (in_front, behind) = if wall.facing.is_back { (below, above) } else { (above, below) }
+        if !behind { return false }
+        if in_front { b.walls.push(wall) }
+    }
+    true
+}
+
+/// Whether some of the cell is in front of the plane, and whether some is behind it.
+priv fn Cell.reach(cell: Cell, p: bsp.Cut) -> (bool, bool) {
+    let (high, low) = cell.box.heights(p)
+    // For a plane across an axis, the box says it all. For others, it can only say no.
+    if high <= ON_PLANE || low >= -ON_PLANE || is_across_axis(p) { return (high > ON_PLANE, low < -ON_PLANE) }
+    let in_front = false
+    let behind = false
+    for a in cell.corners {
+        let height = p.height(a)
+        if height > ON_PLANE { in_front = true }
+        if height < -ON_PLANE { behind = true }
+        if in_front && behind { break }
+    }
+    (in_front, behind)
+}
+
+/// Whether the corner that is furthest from the plane is behind it.
+priv fn Cell.is_mostly_behind(cell: Cell, p: bsp.Cut) -> bool {
+    let furthest = 0.0f64
+    for a in cell.corners {
+        let height = p.height(a)
+        if height.abs() > furthest.abs() { furthest = height }
+    }
+    furthest < 0.0
+}
+
+/// The leaf for a cell that nothing divides.
+priv fn Builder.leaf(mut b: Builder, filling: Filling) -> bsp.Child {
+    if filling.structure == .Some(Kind.Solid) { return .Leaf(SOLID_LEAF) }
+    let leaf = filling.leaf()
+    let new = b.leaves.len().to_u32()
+    if b.is_shared {
+        if b.known_leaves.lookup(leaf.contents) is .Some(known) { return .Leaf(known) }
+        b.known_leaves.insert(leaf.contents, new)
+    }
+    b.leaves.push(leaf)
+    .Leaf(new)
+}
+
+/// Adds a node, unless both of its sides are the same or there is one like it to share.
+priv fn Builder.node(mut b: Builder, node: Node) -> bsp.Child {
+    if node.front == node.back { return node.front }
+    let new = b.nodes.len().to_u32()
+    if b.is_shared {
+        let key = (node.plane, code(node.front), code(node.back))
+        if b.known_nodes.lookup(key) is .Some(known) { return .Node(known) }
+        b.known_nodes.insert(key, new)
+    }
+    b.nodes.push(node)
+    .Node(new)
+}
+
+/// A number of its own for each child.
+priv fn code(child: bsp.Child) -> u32 {
+    match child {
+        .Node(i) => i * 2
+        .Leaf(i) => i * 2 + 1
+    }
+}
+
+/// Counts a volume in that has all of the cell in it.
+priv fn Filling.add(mut f: Filling, volume: Volume) {
+    let now = if volume.is_detail { f.detail } else { f.structure }
+    if now is .Some(kind) && kind <= volume.kind { return }
+    if volume.is_detail { f.detail = .Some(volume.kind) } else { f.structure = .Some(volume.kind) }
+}
+
+/// Whether a volume makes no difference where this fills everything. Detail doesn't hide the walls of what isn't
+/// detail, since those divide the level.
+priv fn Filling.hides(f: Filling, volume: Volume) -> bool {
+    let kind = if volume.is_detail { first_of(f.structure, f.detail) } else { f.structure }
+    let .Some(kind) = kind else { return false }
+    // A hint divides water, and an illusion is seen in it.
+    if volume.kind is .Hint | .Illusion { kind is .Solid } else { kind <= volume.kind }
+}
+
+priv fn Filling.leaf(f: Filling) -> Leaf {
+    let kind = first_of(f.structure, f.detail)
+    Leaf { contents: (kind ?? .Hint).contents(), is_detail: kind != f.structure }
+}
+
+/// The one that counts where both are.
+priv fn first_of(a: Option<Kind>, b: Option<Kind>) -> Option<Kind> {
+    let .Some(kind) = a else { return b }
+    if b is .Some(other) && other < kind { b } else { a }
+}

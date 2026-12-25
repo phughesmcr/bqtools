@@ -1,13 +1,17 @@
 # mapc
 
-Works out what the brushes of a map are, on the way to turning them into a level. A brush is the space behind all of its sides. This never touches a file. You bring the map, as [mapfile](../mapfile/README.md) reads it.
+Turns the brushes of a map into the trees of a level. A brush is the space behind all of its sides, and an engine can't work with that: it would have to go through all of them to find out what is at one point. A tree answers with a few questions. This never touches a file. You bring the map, as [mapfile](../mapfile/README.md) reads it.
 
 ```text
-let warnings: Vec<mapc.Warning> = []
-let parts = mapc.parts_of(map, mut warnings)    // the world, then the doors, lifts and so on
-parts[0].solids[0].kind                         // solid, water, sky ...
-warnings[0].line                                // what's odd in the map, and where
+let compiled = mapc.compile(map)                       // uses every core, so it needs `std.tasks.Tasks`
+compiled.warnings[0].line                              // what's odd in the map, and where
+
+let world = compiled.parts[0]                          // then the doors, lifts and so on
+world.seen.find(bsp.point(0.0, 0.0, 24.0)).contents    // `bsp.EMPTY`, `bsp.SOLID`, `bsp.WATER` ...
+world.player.find(bsp.point(0.0, 0.0, 24.0))           // solid where a player can't be
 ```
+
+It stops there so far. The openings between the leaves, the surfaces and the level itself are still to come.
 
 | File | |
 |---|---|
@@ -16,6 +20,12 @@ warnings[0].line                                // what's odd in the map, and wh
 | [polygon.blood](polygon.blood) | Flat shapes and boxes |
 | [solid.blood](solid.blood) | The shape of a brush, and what can be wrong with it |
 | [part.blood](part.blood) | Which brushes are the world, and which are things in it |
+| [volume.blood](volume.blood) | The brushes for each tree, grown for the boxes that collide with them |
+| [tree.blood](tree.blood) | A tree, and how to ask it |
+| [build.blood](build.blood) | Makes a tree |
+| [choice.blood](choice.blood) | Chooses the plane to divide space along |
+| [compile.blood](compile.blood) | Takes a map through all of this |
+| [testing/](testing/random_tests.blood) | Maps made up at random, and [the long way to find out what is at a point](testing/slow_tests.blood) |
 
 ## What a brush is
 
@@ -34,3 +44,49 @@ The first of its sides whose texture says anything decides.
 Where brushes overlap, solid comes first, then sky, lava, slime and water. Brushes of `func_group` and `func_detail` join the world, and so do those of `func_detail_wall` and `func_detail_fence`. Those of `func_detail_illusionary` do too, and nothing collides with them. Whatever else has brushes is a part of its own, in which liquids and sky are solid.
 
 No brush stops a map from being compiled. One without an inside, or that never ends, is left out, and so is a side whose three points are on one line. A brush whose sides disagree counts as what the first says, as in ericw-tools. Each of these gives a warning with its line. There is one difference: in ericw-tools `skip` counts as solid, so there a brush of water whose first side is `skip` is a wall.
+
+## A tree
+
+This is a corner of a room from above, with two walls. `A` and `B` are the planes of their sides, and the tree next to it takes at most two questions for any point:
+
+```text
+                                            A
+          1                               /   \
+                                     above     below
+  ------------------+------- A          /       \
+  ##################|                  1         B
+  ##################|                          /   \
+  ######## 3 #######|    2                 right    left
+  ##################|                        /       \
+  ##################|                       2         3
+                    B                     empty     solid
+```
+
+It starts with all of space, chooses one of the planes in it, and does the same for what's on each side. A piece of space is done when no side of a brush goes through it any more. Then it's a leaf.
+
+- **A brush is there as long as none of its sides says otherwise.** Each cell knows the brushes in it, and of each only the sides that still go through the cell. If the cell is all in front of one side, the brush is gone. If no side is left, the brush fills the cell.
+- **It always comes to an end.** Once space is divided along a plane, nobody asks again where that plane is: whatever lies on it is settled by its number, and not by comparing distances that are rounded. Each step uses up a plane, so no map is too hard for it, however thin its brushes are.
+- **Detail comes last.** Space is divided along the walls of the level first, and along lamps and trims only when nothing else is left. All that detail divides is then under one node, and can count as one place for whoever works out what can be seen from where.
+- **Any choice of planes is right, but some give a much smaller tree.** Cutting through a brush means having it twice. So the plane that wins is the one that cuts few brushes and has about as many on one side as on the other.
+
+## Trees to collide with
+
+An engine moves a player as a point. For that, the level has a second tree in which every brush has grown by as much as a player reaches from that point, and a third for big monsters:
+
+```text
+  . . . . . . . . . . .
+  .                   .
+  .   #############   .
+  .   ## a brush ##   .     The middle of a player can't come
+  .   #############   .     inside of the dots.
+  .                   .
+  . . . . . . . . . . .
+```
+
+For a box along the axes that's easy. A ramp also needs planes that it doesn't have as sides, where the edges of the player's box slide along its own edges. Without them a player would be stopped in the air next to a sharp edge.
+
+Liquids aren't in these trees, as in Quake's own levels. Parts that are the same are there only once, which matters since engines allow few of these nodes.
+
+## How it's tested
+
+The tests make up maps at random, with brushes that are turned, cut, thinner than a unit or on the same planes as others. Then they ask all trees about points near corners and anywhere else, and compare that with an answer that knows nothing of trees: it goes through all brushes, and finds out whether a box touches one by looking for a direction in which they are apart.
