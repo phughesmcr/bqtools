@@ -1,15 +1,16 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Follows r_main.c and r_bsp.c in Quake. Copyright id Software and others: see COPYRIGHT.
 
-/// Draws a frame: goes through the level from near to far, fills each face that can be seen, and then draws the things.
+/// Draws a frame: goes through the level from near to far, and through the things in it. What is in the picture goes into
+/// the plan, and then it's coloured.
 namespace render
 
-/// The room that drawing needs, kept from frame to frame so that a frame allocates nothing.
+/// The room that drawing needs, kept from frame to frame.
 pub struct Renderer {
     priv sight: Sight
     /// What is still to do on the way through the tree, the next at the end.
     priv ahead: Vec<Step>
-    priv outline: Outline
+    priv plan: Plan
     priv light: Light
 }
 
@@ -21,44 +22,45 @@ priv enum Step {
     Draw(u32)
 }
 
-/// How to draw some faces: those of the level itself, or those of a thing.
-priv struct Pass {
-    view: View
-    time: f64
-    is_thing: bool = false
-    is_pressed: bool = false
-}
+/// What some faces belong to: the level itself or a thing in it.
+@derive(Copy, Eq)
+priv enum Owner { Level, Calm, Pressed }
 
 /// Makes one for this world. It can't draw another, or what is added to this one later.
 pub fn Renderer.new(world: World) -> Renderer {
-    let corners: u32 = 0
-    for face in world.faces { corners = std.num.max(corners, face.corner_count) }
     Renderer {
         sight: Sight.new(world),
         // Entering a node takes one step off and puts three on.
         ahead: Vec.with_capacity(world.level.nodes.len() * 2 + 1),
-        outline: Outline.with_corners(corners.to_u64() + 1),
+        plan: Plan {},
         light: Light.new(world),
     }
 }
 
-/// Draws the scene over whatever was in the picture. Only the first picture of a new height makes it allocate.
+/// Draws the scene over whatever was in the picture. It works on every core that `Tasks` has, and the picture is the same
+/// on any number of them.
 ///
 /// A camera that makes no sense, with a NaN for example, sees nothing.
-pub fn Renderer.draw(mut r: Renderer, world: World, scene: Scene, mut to: Picture) {
-    to.clear()
-    let view = View.new(scene.camera, to.width, to.height)
+pub fn Renderer.draw(mut r: Renderer, world: World, scene: Scene, mut to: Picture) needs { std.tasks.Tasks } {
+    make_plan(mut r, world, scene, to.width, to.height)
+    colour(r, world, ROWS, mut to)
+}
+
+/// Finds out what is in a picture of this size.
+priv fn make_plan(mut r: Renderer, world: World, scene: Scene, width: u64, height: u64) {
+    r.plan.start(scene.time)
+    let view = View.new(scene.camera, width, height)
     if !view.is_sound() || world.level.models.is_empty() { return }
     r.sight.look_from(world, leaf_at(world.level, scene.camera.eye))
     r.light.set_time(scene.time, scene.light_styles)
-    let level = Pass { view, time: scene.time }
-    r.draw_level(world, scene.camera.eye, level, mut to)
-    for thing in scene.things { r.draw_thing(world, thing, level, mut to) }
+    r.add_level(world, scene.camera.eye, view, height)
+    for thing in scene.things { r.add_thing(world, thing, view, height) }
 }
 
 /// Goes through the tree with what is on the eye's side of each plane first. So most of what is hidden comes after what
 /// hides it, and costs little.
-priv fn Renderer.draw_level(mut r: Renderer, world: World, eye: bsp.Vec3, pass: Pass, mut to: Picture) {
+priv fn Renderer.add_level(mut r: Renderer, world: World, eye: bsp.Vec3, view: View, height: u64) {
+    r.plan.look(view.clone())
     r.ahead.clear()
     r.ahead.push(.Enter(world.level.models[0].root))
     while (try r.ahead.pop()).ok() is .Some(step) {
@@ -66,7 +68,7 @@ priv fn Renderer.draw_level(mut r: Renderer, world: World, eye: bsp.Vec3, pass: 
             .Enter(.Leaf(_)) => {}
             .Enter(.Node(i)) => {
                 let node = world.level.nodes[i.to_u64()]
-                if !r.sight.nodes[i.to_u64()] || !pass.view.may_show(node.low, node.high) { continue }
+                if !r.sight.nodes[i.to_u64()] || !view.may_show(node.low, node.high) { continue }
                 let is_front = height_above(world.level.planes[node.plane.to_u64()], eye) >= 0.0
                 r.ahead.push(.Enter(if is_front { node.back } else { node.front }))
                 r.ahead.push(.Draw(i))
@@ -75,39 +77,38 @@ priv fn Renderer.draw_level(mut r: Renderer, world: World, eye: bsp.Vec3, pass: 
             .Draw(i) => {
                 let node = world.level.nodes[i.to_u64()]
                 for f in node.first_face..node.first_face + node.face_count {
-                    if r.sight.faces[f.to_u64()] { r.draw_face(world, f.to_u64(), pass, mut to) }
+                    if r.sight.faces[f.to_u64()] { r.add_face(world, f.to_u64(), .Level, view, height) }
                 }
             }
         }
     }
 }
 
-priv fn Renderer.draw_thing(mut r: Renderer, world: World, thing: Thing, level: Pass, mut to: Picture) {
-    let view = level.view.relative_to(thing.place, thing.angles)
+priv fn Renderer.add_thing(mut r: Renderer, world: World, thing: Thing, eye: View, height: u64) {
+    let view = eye.relative_to(thing.place, thing.angles)
     if !view.is_sound() { return }
     let .Brushes(i) = thing.shape
     if i.to_u64() >= world.parts.len() { return }
     let part = world.parts[i.to_u64()]
     if !view.may_show(part.low, part.high) { return }
-    let pass = Pass { view, time: level.time, is_thing: true, is_pressed: thing.frame != 0 }
-    for f in part.first_face..part.first_face + part.face_count { r.draw_face(world, f.to_u64(), pass, mut to) }
+    r.plan.look(view.clone())
+    let owner = if thing.frame == 0 { Owner.Calm } else { Owner.Pressed }
+    for f in part.first_face..part.first_face + part.face_count { r.add_face(world, f.to_u64(), owner, view, height) }
 }
 
-priv fn Renderer.draw_face(mut r: Renderer, world: World, i: u64, pass: Pass, mut to: Picture) {
+/// Adds a face to the plan, if any of it can be seen from the front.
+priv fn Renderer.add_face(mut r: Renderer, world: World, i: u64, owner: Owner, view: View, height: u64) {
     let face = world.faces[i]
-    let height = face.normal.dot(pass.view.eye) - face.dist
-    if !(height > 0.0) { return }
+    let above = face.normal.dot(view.eye) - face.dist
+    if !(above > 0.0) { return }
     let first = face.first_corner.to_u64()
-    r.outline.set_corners(pass.view, world.corners[first..first + face.corner_count.to_u64()])
-    r.outline.trace(to.width, to.height)
-    if r.outline.is_empty() { return }
+    if !r.plan.outline(view, world.corners.view_of()[first..first + face.corner_count.to_u64()], height) { return }
     r.light.fall_on(world, i)
-    let surface = face.surface(pass.view, height)
-    if pass.is_thing { surface = surface.pushed_back() }
-    let texture = world.textures.showing(face.texture, pass.time, pass.is_pressed)
-    match texture.kind {
-        .Wall | .Fence => to.fill_wall(r.outline, surface, world, face.grid, texture, r.light)
-        .Liquid => to.fill_liquid(r.outline, surface, world, face.grid, texture, r.light, pass.time)
-        .Sky => to.fill_sky(r.outline, surface.nearness, pass.view, world, texture, pass.time)
-    }
+    let surface = face.surface(view, above)
+    r.plan.pieces.push(Piece {
+        surface: if owner == .Level { surface } else { surface.pushed_back() },
+        grid: face.grid,
+        texture: world.textures.showing(face.texture, r.plan.time, owner == .Pressed),
+        view: r.plan.views.len().to_u32() - 1,
+    })
 }

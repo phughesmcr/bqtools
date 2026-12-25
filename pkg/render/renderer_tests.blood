@@ -9,9 +9,13 @@ priv fn drawn(level: bsp.Level, camera: Camera, width: u64, height: u64) -> Pict
 priv fn drawn_lit(level: bsp.Level, lit: [u8], scene: Scene, width: u64, height: u64) -> Picture {
     let world = World.new(level.clone(), numbered(), .Some(lit))
     let to = Picture.new(width, height)
-    let r = Renderer.new(world)
-    r.draw(world, scene, mut to)
+    draw_alone(mut Renderer.new(world), world, scene, mut to)
     to
+}
+
+/// Draws on one core. A test of its own sees to it that more make no difference.
+priv fn draw_alone(mut r: Renderer, world: World, scene: Scene, mut to: Picture) {
+    provide { std.tasks.Tasks.Deterministic } { r.draw(world, scene, mut to) }
 }
 
 /// A picture as text, with the letter that is each pixel's colour. A dot is where nothing was drawn, and `#` is colour
@@ -93,6 +97,9 @@ test "a pillar with a room above it" {
         """
 }
 
+/// Whether there's a pixel that shows nothing.
+priv fn Picture.has_gap(p: Picture) -> bool { p.pixels.any { pixel => pixel.nearness == 0.0 } }
+
 /// A camera at that place that looks anywhere.
 priv fn random_camera(mut t: std.Tape, eye: bsp.Vec3) -> Camera {
     let degrees = [t.pick(3600).to_f32() / 10.0 for _ in 0..3]
@@ -116,7 +123,7 @@ priv fn agreed_pixels(level: bsp.Level, lit: [u8], scene: Scene, width: u64, hei
                 ([0.0f64; 3], 0.0f64)
             }
             if !is_close(to.pixel(x, y), colour) { return .None }
-            if (to.nearness[at].to_f64() - nearness).abs() > nearness * 0.0001 { return .None }
+            if (to.pixels[at].nearness.to_f64() - nearness).abs() > nearness * 0.0001 { return .None }
             agreed += 1
         }
     }
@@ -212,7 +219,7 @@ test "there are no cracks between faces" (seed: u64) {
         let (x, y) = (up_to(mut t, 0.3), up_to(mut t, 0.3))
         let eye = bsp.vec3(middle.x + up_to(mut t, 24.0), middle.y + up_to(mut t, 24.0), middle.z + up_to(mut t, 24.0))
         let p = drawn(leaning(level, x, y), random_camera(mut t, leaned(eye, x, y)), 80, 60)
-        !p.nearness.contains(0.0)
+        !p.has_gap()
     }
 }
 
@@ -235,7 +242,7 @@ test "a picture wider than 4 by 3 shows more at its sides" {
 test "a wall that's too near isn't drawn" {
     let level = level_of([["."]])
     let west = Camera { eye: bsp.vec3(1.5, 32.0, 32.0), angles: bsp.vec3(0.0, 180.0, 0.0) }
-    assert !drawn(level, west, 8, 6).nearness.contains(0.0)
+    assert !drawn(level, west, 8, 6).has_gap()
     assert as_text(drawn(level, Camera { eye: bsp.vec3(0.5, 32.0, 32.0), ..west }, 4, 3)) == "....\n....\n...."
 }
 
@@ -293,7 +300,7 @@ test "the next frame starts afresh" {
     let camera = Camera { eye: bsp.vec3(10.0, 32.0, 32.0), angles: bsp.vec3(0.0, 0.0, 0.0) }
     for x in [10.0f32, 100.0, 10.0, -10.0, 100.0] {
         let here = Camera { eye: bsp.vec3(x, 32.0, 32.0), ..camera }
-        r.draw(world, Scene { camera: here }, mut to)
+        draw_alone(mut r, world, Scene { camera: here }, mut to)
         assert to.pixels == drawn(world.level, here, 16, 12).pixels
     }
 }
@@ -310,20 +317,43 @@ test "the light of the last frame doesn't stay" (seed: u64) {
         for _ in 0..5 {
             let scene = random_flicker(mut t, random_camera(mut t, eye))
             scene.things = random_things(mut t, level, eye)
-            r.draw(world, scene, mut to)
+            draw_alone(mut r, world, scene, mut to)
             if to.pixels != drawn_lit(level, lit, scene, 24, 18).pixels { return false }
         }
         true
     }
 }
 
+test "a picture is the same on any number of cores" (seed: u64) {
+    verify.property(seed: spread(seed), trials: 20) { mut t =>
+        let (level, eye) = random_level(mut t)
+        paint(mut t, mut level)
+        add_random_boxes(mut t, mut level)
+        let lit = random_lamps(mut t, mut level)
+        let scene = random_flicker(mut t, random_camera(mut t, eye))
+        scene.things = random_things(mut t, level, eye)
+        let world = World.new(move level, numbered(), .Some(lit))
+        let r = Renderer.new(world)
+        let (one, many) = (Picture.new(64, 48), Picture.new(64, 48))
+        // One band for all of it can only be worked on by one core.
+        make_plan(mut r, world, scene, 64, 48)
+        provide { std.tasks.PoolTasks } {
+            colour(r, world, 48, mut one)
+            r.draw(world, scene, mut many)
+            if many.pixels != one.pixels { return false }
+            colour(r, world, t.uint_span(1, 60), mut many)
+        }
+        many.pixels == one.pixels
+    }
+}
+
 /// Draws with no room to allocate: `@budget` stops the test at the first time.
 @budget(max_heap_allocs: 0)
-priv fn draw_without_allocating(mut r: Renderer, world: World, scene: Scene, mut to: Picture) {
+priv fn draw_without_allocating(mut r: Renderer, world: World, scene: Scene, mut to: Picture) needs { std.tasks.Tasks } {
     r.draw(world, scene, mut to)
 }
 
-test "a frame allocates nothing" (seed: u64) {
+test "a frame allocates nothing once there's room for all it shows" (seed: u64) {
     verify.property(seed: spread(seed), trials: 20) { mut t =>
         let (level, eye) = random_level(mut t)
         paint(mut t, mut level)
@@ -332,11 +362,14 @@ test "a frame allocates nothing" (seed: u64) {
         let world = World.new(move level, numbered(), .Some(lit))
         let r = Renderer.new(world)
         let to = Picture.new(64, 48)
-        r.draw(world, Scene { camera: random_camera(mut t, eye) }, mut to)
         for _ in 0..10 {
             let scene = random_flicker(mut t, random_camera(mut t, eye))
             scene.things = random_things(mut t, world.level, eye)
-            draw_without_allocating(mut r, world, scene, mut to)
+            draw_alone(mut r, world, scene, mut to)
+            // Its lights are the only thing that changes.
+            scene.time += 0.1
+            provide { std.tasks.Tasks.Deterministic } { draw_without_allocating(mut r, world, scene, mut to) }
+            provide { std.tasks.PoolTasks } { draw_without_allocating(mut r, world, scene, mut to) }
         }
         true
     }

@@ -1,6 +1,6 @@
 # render
 
-Draws a level of Quake as you see it from the inside, in software. It works in plain memory and never touches a file or a screen: you bring the level, and get a picture.
+Draws a level of Quake as you see it from the inside, in software, on every core that you have. It works in plain memory and never touches a file or a screen: you bring the level, and get a picture.
 
 ```text
 let world = render.World.new(level, palette, lit)   // once for each level: a `bsp.Level`, a `models.Palette`
@@ -9,7 +9,9 @@ let renderer = render.Renderer.new(world)           // the room that drawing nee
 let picture = render.Picture.new(320, 200)
 let camera = render.Camera { eye, angles }
 
-renderer.draw(world, render.Scene { camera, time, light_styles }, mut picture)
+provide { std.tasks.PoolTasks } {
+    renderer.draw(world, render.Scene { camera, time, light_styles }, mut picture)
+}
 picture.rgba()                                      // four bytes a pixel, as windows and PNG files take them
 ```
 
@@ -24,7 +26,9 @@ So far it draws the level itself, with its textures, its light, its water and it
 | [textures.blood](textures.blood) | The pictures on its walls, and what each is for |
 | [frames.blood](frames.blood) | Pictures that take turns, for lamps that blink and screens that run |
 | [light.blood](light.blood) | The light on those walls |
-| [renderer.blood](renderer.blood) | Goes through the level from near to far |
+| [renderer.blood](renderer.blood) | Goes through the level from near to far, and makes a plan of what is in the picture |
+| [plan.blood](plan.blood) | That plan: polygons, and how each lies in the picture |
+| [bands.blood](bands.blood) | Colours the picture by the plan, on every core |
 | [sight.blood](sight.blood) | What the level's visibility table lets you see |
 | [view.blood](view.blood) | Where places come out in the picture |
 | [outline.blood](outline.blood) | Which pixels a polygon covers |
@@ -36,7 +40,11 @@ So far it draws the level itself, with its textures, its light, its water and it
 
 ## How it draws
 
-It goes through the level's tree with what is on the eye's side of each plane first, and leaves out what the visibility table hides and what is beside the picture. For each face it works out which pixels it covers in every row. A pixel that already has something nearer stays as it is, and that costs very little.
+It goes through the level's tree with what is on the eye's side of each plane first, and leaves out what the visibility table hides and what is beside the picture. What's left goes into a plan: the outline of each face, and how its texture lies in it.
+
+Then the picture is cut into bands of 16 rows. Each core takes a band, goes through the plan, and works out which pixels of the band each face covers. A pixel that already has something nearer stays as it is, and that costs very little. No two cores ever have the same pixel, and Blood's compiler sees to that: `std.tasks.par_for_chunks_mut` hands out parts that don't overlap. So nothing has to wait for anything else, and the picture is the same on any number of cores. A test says so.
+
+At 1280 by 720, the start of `e1m1` takes 5.9 ms on one core of an M4 Pro, and 1.4 ms on all twelve while the machine was busy with other work too.
 
 Quake's own renderer kept lists of edges instead, and found out what was in front before it coloured a single pixel. That was the right way for the computers of 1996. This one is shorter, it has no limit to how many faces it can show, and doors and monsters don't have to be cut to fit into the level.
 
@@ -88,7 +96,7 @@ Quake's own renderer had only white light, in 64 steps of brightness, and every 
 
 ## What it can take
 
-A frame allocates nothing, unless the picture is higher than any before. A test sees to that.
+A frame allocates nothing, unless there's more in it than in any before. A test sees to that, on one core and on all.
 
 The room that a renderer needs grows with the level's light: 16 bytes for each sample. That makes 100 MB for the largest level at hand, `shib3`, and a few for one of Quake's own.
 
