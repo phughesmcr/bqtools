@@ -20,6 +20,8 @@ loop {
 }
 ```
 
+`server.lasting_events()` has the light styles, torches and ambient sounds that the level has sent, for a host that comes later.
+
 Boxes of ammunition and health are levels of their own, in files like `maps/b_shell0.bsp`. Before `enter_level`, `server.missing_models(level)` says which of those it could use, and `add_brush_file` gives it one.
 
 The caller provides a `qcvm.Console` for what programs print. [engine](../engine/README.md) finds the files and keeps such a loop going from level to level. [bqclient/play/session.blood](../../apps/bqclient/play/session.blood) is a small host around that.
