@@ -52,6 +52,7 @@ The exit status is 0 after quitting or when the game ends itself, 1 if the game 
 | `R` | Switch between running, which the player does at first, and walking |
 | Shift | The other of the two while it is down |
 | `+` and `-` | Zoom |
+| F6 and F9 | Save the game, and go back to that |
 | Tab or `?` | Show the keys, and what the letters on the map stand for |
 | `` ` `` or Shift+Escape | Open the console |
 | `Q` or Escape | Quit, after a question |
@@ -80,6 +81,16 @@ It opens over the top half of the map, whatever the map shows. It has all that t
 
 Its language is that of [console](../../pkg/console/README.md).
 
+## Saves and the config
+
+`save NAME` saves the game and `load NAME` goes on from there. Without a name, and with F6 and F9, it's `quick`. Other engines' saves work too, as [qcserver](../../pkg/qcserver/README.md#saved-games) says: `load` also looks in the game's own folder, where many of them put theirs. `--command 'load quick'` starts from a save.
+
+`saveconfig` keeps your keys, your aliases, and the settings that you changed with `seta`. The next game starts with them. `exec NAME` runs a config, one of yours or one that comes with the game.
+
+All that is written goes to one folder: `~/.local/share/bqtools/GAME`, where `GAME` is the name of the game's folder, such as `id1`. `$XDG_DATA_HOME` takes the place of `~/.local/share`, and `--saves DIR` that of all of it. Nothing is written until you save something, and nothing goes into the game's own folder unless `DIR` is that.
+
+A game has commands of its own, and some mods save by themselves. They can use `save`, `load`, `bind` and `exec`, but no name leads out of the folder, `exec` only gives them the game's files, and `saveconfig` is yours alone. What they bind goes into no config.
+
 ## The map
 
 North is up, and the view follows the player. The map is a slice through the level at the height of the player's middle: walls are bright, a darker floor lies lower, and water, slime and lava have their colours. Doors and lifts lie on top. What stands on another floor is grey.
@@ -94,11 +105,13 @@ FTEQW's console is the model, but for these:
 
 - Enter runs what is typed. FTEQW may finish the name first, and run something else.
 - `` ` `` closes the console also when a line has begun, instead of typing itself. To type one, paste it.
+- A game's own `default.cfg`, `config.cfg` and `autoexec.cfg` don't run by themselves, because they would take away most of the keys above. `exec default` runs one.
+- A setting that you keep with `seta` stays as you have it when you load a save, but for `skill` and the other rules of a game.
 - When a game asks for a command that isn't here, only the console says so.
 
 ## What it doesn't do
 
 - There is no sound.
 - The player always looks straight ahead. Id's game aims up and down by itself, but a mod may not.
-- It can't save a game, and it plays alone.
+- It plays alone.
 - It doesn't know what a mod's own models are, unless their names have a word like `ogre` in them. The rest are plain marks.

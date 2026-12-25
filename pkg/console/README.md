@@ -17,6 +17,7 @@ settings.number("skill")                // 2.0
 | [alias.blood](alias.blood) | Names that stand for commands, and who made them |
 | [settings.blood](settings.blood) | Console variables: a text, and the number in it |
 | [bindings.blood](bindings.blood), [keys.blood](keys.blood) | Commands for keys that go down and up, and what keys are called |
+| [config.blood](config.blood) | The player's keys, aliases and settings as lines that bring them back |
 | [prompt.blood](prompt.blood), [complete.blood](complete.blood) | The line that's typed, its history, and names that finish themselves |
 | [scrollback.blood](scrollback.blood), [wrap.blood](wrap.blood) | What was said, in rows that fit a window |
 

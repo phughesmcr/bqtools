@@ -44,7 +44,7 @@ let lost = game.resume(saves.read("quick")?)?
 
 `save` needs one player, who is alive, in a level that isn't over. `resume` goes to the save's level, and a save that's damaged leaves the game where it was. `lost` names what the program has no place for. That is empty, unless the program has changed or another engine made the save: [qcserver](../qcserver/README.md#saved-games) says which ones can.
 
-Only a `SaveFolder` writes files, and only `NAME.sav` in its own folder. Programs can ask for a save by any name, so a name that could lead elsewhere is refused.
+Only a `SaveFolder` writes files, and only `NAME.sav` and `NAME.cfg` in its own folder. Programs can ask for a save by any name, so a name that could lead elsewhere is refused. `game.read_save` and `game.read_config` look there first, and then in the game's folders.
 
 ## Where it looks
 
@@ -60,6 +60,8 @@ Two more files are looked for in the same places. `maps/NAME.ent` replaces the e
 |---|---|
 | [engine.blood](engine.blood) | `Game`: entering levels and running frames |
 | [files.blood](files.blood) | `GameFiles`: finding and reading what a game needs |
-| [saves.blood](saves.blood) | Saving a game, going on from a save, and `SaveFolder` |
+| [saves.blood](saves.blood) | Saving a game, and going on from a save |
+| [configs.blood](configs.blood) | Finding files with commands for the console |
+| [save_folder.blood](save_folder.blood) | `SaveFolder`: the only code that writes files |
 | [translation.blood](translation.blood) | `Translation`: the words for the rerelease's texts, in English |
 | [error.blood](error.blood) | Why a game can't go on |

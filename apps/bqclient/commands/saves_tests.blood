@@ -1,0 +1,105 @@
+namespace bqclient
+
+/// Runs a command that a player types, and returns what shows then.
+priv fn answer(mut s: Session, command: str) -> Vec<str> needs { std.sys.Fs, qcvm.Console, Printed } {
+    s.client.messages.hide()
+    s.commands.add(command, .Player)
+    s.run_commands(0.0)
+    s.client.messages.shown(0.0)
+}
+
+test "a game goes on from a save, on its own level and with the player's own settings" {
+    provide { std.sys.MemFs, Printed.Console } {
+        let s = session()?
+        assert answer(mut s, "set mood calm; set cl_run 1; set skill 2; save") == ["Saved quick"]
+        let state = s.game.server.state()
+        s.client.controls.yaw = 45.0
+        assert answer(mut s, "map next; set mood wild; set cl_run 0; seta skill 0").is_empty() && s.client.title == "next"
+        s.commands.add("wait; wait; map next", .Game)
+        assert answer(mut s, "load") == ["Loaded quick"]
+        assert s.client.title == "start" && s.client.controls.yaw == 0.0 && s.commands.is_empty()
+        let mood = [setting.text.clone() for setting in s.game.server.list_settings() if setting.name == "mood"]
+        assert mood == ["calm"] && s.game.server.read_setting("skill") == 2.0 && s.game.server.read_setting("cl_run") == 0.0
+        assert s.game.server.state().vm == state.vm
+        assert s.advance(1.0)?
+    }
+}
+
+test "F6 saves, and F9 goes back there" {
+    provide { std.sys.MemFs, Printed.Console } {
+        let s = session()?
+        let seen = s.client.view.clone().get()?.status
+        s.key(key(terminal.KEY_F1 + 5), 0.0)
+        s.game.server.vm.set_float(PLAYER, .Health, 1.0)?
+        s.key(key(terminal.KEY_F1 + 8), 1.0)
+        assert s.client.view.get()?.status.health == seen.health && seen.health > 1
+    }
+}
+
+test "a save that isn't there or can't be made says so, and the game stays" {
+    provide { std.sys.MemFs, Printed.Console } {
+        let s = session()?
+        assert answer(mut s, "load nothing")[0].starts_with("Can't load: /saves/nothing.sav: ")
+        assert answer(mut s, "save ../out") == ["Can't save: no file here can be called ../out"]
+        s.game.server.vm.set_float(PLAYER, .Health, 0.0)?
+        assert answer(mut s, "save") == ["Can't save: the player is dead"]
+        s.folder = .None
+        assert answer(mut s, "save") == ["Can't save: there's no folder for that, so start with --saves DIR"]
+        assert s.client.title == "start"
+    }
+}
+
+test "a save from another version of the game loads, and says so if something is lost" {
+    provide { std.sys.MemFs, Printed.Console } {
+        let s = session()?
+        assert answer(mut s, "save") == ["Saved quick"]
+        let save = std.text.from_utf8_lossy(std.sys.Fs.read("/saves/quick.sav")?)
+        // The first block has the program's variables.
+        let around = std.text.split_once(save, "\n{\n")?
+        std.sys.Fs.write("/saves/quick.sav", std.bytes.of_str("${around.before}\n{\n\"newer\" \"1\"\n${around.after}"))?
+        assert answer(mut s, "load") == ["Loaded quick, without all that was in it: the console says what's lost"]
+        assert s.client.messages.log.rows(200, 1) == ["lost from the save: no variable newer of that type"]
+    }
+}
+
+test "a game can start from a save" {
+    provide { std.sys.MemFs, Printed.Console } {
+        let s = session()?
+        assert answer(mut s, "map next; save there") == ["Saved there"]
+        let s = session_with(qcserver.game_program(.WithPlayers), qcserver.WORLDSPAWN, ["load there"])?
+        assert s.client.title == "next" && s.client.view is .Some(_) && s.advance(1.0)?
+    }
+}
+
+test "the config brings back the player's keys, aliases and settings the next time" {
+    provide { std.sys.MemFs, Printed.Console } {
+        let s = session()?
+        assert answer(mut s, "bind g \"zap; wait\"; unbind q; alias zap impulse 9; seta cl_yawspeed 90; set mood wild") == []
+        s.commands.add("bind h quit; alias zip quit; seta trap 1; saveconfig", .Game)
+        assert answer(mut s, "saveconfig") == ["Saved config"]
+        assert s.client.messages.log.rows(200, 3) == ["Saved config", "/saves/config.cfg", "The game can't save the config"]
+        let text = std.text.from_utf8_lossy(std.sys.Fs.read("/saves/config.cfg")?)
+        for line in ["unbindall", "bind g \"zap; wait\"", "alias \"zap\" \"impulse 9\"", "seta \"cl_yawspeed\" \"90\""] { assert text.contains("$line\n") }
+        for word in ["mood", "trap", "zip", "bind h", "bind q"] { assert !text.contains(word) }
+
+        // What is on the command line comes after it.
+        let s = session_with(qcserver.game_program(.WithPlayers), qcserver.WORLDSPAWN, ["cl_run 0"])?
+        assert s.game.server.read_setting("cl_yawspeed") == 90.0 && s.game.server.read_setting("cl_run") == 0.0
+        assert s.bindings.find("g").get()?.text == "zap; wait" && s.bindings.find("q") is .None
+        assert s.client.messages.shown(0.0).is_empty()
+    }
+}
+
+test "a config runs as whoever asked for it, and a game doesn't get the player's" {
+    provide { std.sys.MemFs, Printed.Console } {
+        let s = session()?
+        std.sys.Fs.write("/id1/keys.cfg", b"bind g first\nbind h second")?
+        assert answer(mut s, "exec keys; bind i third") == []
+        assert s.bindings.find("h").get()? == console.Command { text: "second", source: .Player }
+        assert answer(mut s, "exec none") == ["no config called none"]
+        s.commands.add("exec keys.cfg; exec config", .Game)
+        assert answer(mut s, "saveconfig") == ["Saved config"]
+        assert s.bindings.find("h").get()?.source == .Game
+        assert s.client.messages.log.rows(200, 1) == ["no config called config"]
+    }
+}
