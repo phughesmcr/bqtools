@@ -26,6 +26,7 @@ file.block("RGBLIGHTING")                   // what a later tool added, if it's 
 | [file.blood](file.blood) | The header: a level's format, and where its 15 tables are |
 | [tables.blood](tables.blood) | What each table holds, the same for every format |
 | [vec3.blood](vec3.blood) | Points and directions |
+| [point.blood](point.blood) | The same in `f64`, for tools that need it more exact |
 | [read.blood](read.blood) | Reads the tables, and checks every number that names an entry of another one |
 | [textures.blood](textures.blood) | The pictures on the walls, to read or to make a table of |
 | [blocks.blood](blocks.blood) | The blocks that later tools add after the tables |
