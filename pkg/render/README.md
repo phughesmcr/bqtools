@@ -3,16 +3,16 @@
 Draws a level of Quake as you see it from the inside, in software, on every core that you have. It works in plain memory and never touches a file or a screen: you bring the level, and get a picture.
 
 ```text
-let world = render.World.new(level, palette, lit)   // once for each level: a `bsp.Level`, a `models.Palette`
-                                                    // and what `bsp.read_lit` makes of a `.lit` file
-let renderer = render.Renderer.new(world)           // the room that drawing needs
 let picture = render.Picture.new(320, 200)
 let camera = render.Camera { eye, angles }
 
 provide { std.tasks.PoolTasks } {
+    let world = render.World.new(level, palette, lit)   // once for each level: a `bsp.Level`, a `models.Palette`
+                                                        // and what `bsp.read_lit` makes of a `.lit` file
+    let renderer = render.Renderer.new(world)           // the room that drawing needs
     renderer.draw(world, render.Scene { camera, time, light_styles }, mut picture)
 }
-picture.rgba()                                      // four bytes a pixel, as windows and PNG files take them
+picture.rgba()                                          // four bytes a pixel, as windows and PNG files take them
 ```
 
 `picture.rgba_into(tone, mut bytes)` writes them for each frame into the same bytes, on every core, and sets how bright it all is on the way.
@@ -55,7 +55,7 @@ It goes through the level's tree with what is on the eye's side of each plane fi
 
 Then the picture is cut into bands of 16 rows. Each core takes a band, goes through the plan, and works out which pixels of the band each face covers. A pixel that already has something nearer stays as it is, and that costs very little. No two cores ever have the same pixel, and Blood's compiler sees to that: `std.tasks.par_for_chunks_mut` hands out parts that don't overlap. So nothing has to wait for anything else, and the picture is the same on any number of cores. A test says so.
 
-At 1280 by 720, the start of `e1m1` takes 5.5 ms on one core of an M4 Pro, and 0.7 ms on all twelve.
+At 1280 by 720, the start of `e1m1` takes 5.5 ms on one core of an M4 Pro, and 0.7 ms on all twelve. A place in the far larger `shib3` where a lot more is in sight takes 19 ms and 5.4, as the plan is made on one core. Each is the fastest of some 100 frames, without the time to show them. [`blood bench -k draw`](../../bench/README.md) times a place that needs no game: a hall that it makes up, on one core.
 
 Quake's own renderer kept lists of edges instead, and found out what was in front before it coloured a single pixel. That was the right way for the computers of 1996. This one is shorter, it has no limit to how many faces it can show, and doors and monsters don't have to be cut to fit into the level.
 
@@ -67,7 +67,7 @@ A picture of 4 by 3 shows as many degrees from left to right as `fov` says, and 
 
 Every pixel shows one texel, the one in its middle. So a wall that you stand close to is made of sharp squares, as in Quake's own renderer.
 
-A texture has eight sizes, each half as wide and as high as the one before. Each pixel takes the one with the nearest to one texel for it, so that far walls glitter less when you move.
+A texture has eight sizes, each half as wide and as high as the one before. Each pixel takes the one with the nearest to one texel for it, so that far walls glitter less when you move. `World.new` makes the smaller sizes, on every core: with the rest of its work that takes about 3 ms for `e1m1`, and 50 for `shib3`.
 
 A face without a texture gets the chequered one of FTEQW. So does one whose texture is only a name, for a file of its own: this package doesn't look for that.
 
@@ -166,4 +166,4 @@ A frame allocates nothing, unless there's more in it than in any before. A test 
 
 The room that a renderer needs grows with the level's light: 16 bytes for each sample. That makes 100 MB for the largest level at hand, `shib3`, and a few for one of Quake's own.
 
-Any level that `bsp` reads can be drawn, whatever is damaged in it, and so can any camera. `World.new` takes out what would make a damaged level take for ever: a node, a face or an edge that is in two places at once. None of 56 real levels had one. `World.level` gives you the level back to look at.
+Any level that `bsp` reads can be drawn, whatever is damaged in it, and so can any camera. `World.new` takes out what would make a damaged level take for ever: a node, a face or an edge that is in two places at once. None of 56 real levels had one.

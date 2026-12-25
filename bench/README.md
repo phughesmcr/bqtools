@@ -99,7 +99,7 @@ So a run without differences says nothing about these.
 | [fuzz.blood](fuzz.blood), [random_program.blood](random_program.blood) | `bqbench fuzz`, and what writes its programs |
 | [compilers.blood](compilers.blood) | `bqbench compilers` |
 | [timing.blood](timing.blood) | Runs other programs and measures them |
-| [benches.blood](benches.blood) | What `blood bench` times |
+| [benches_tests.blood](benches_tests.blood) | What `blood bench` times |
 | [views.blood](views.blood) | Makes the level on which `blood bench` times `Server.view` |
 | [levels.blood](levels.blood) | Makes the level that `blood bench` reads and writes |
 | [halls.blood](halls.blood) | Makes the level that `blood bench` draws |
