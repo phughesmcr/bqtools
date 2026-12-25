@@ -77,7 +77,6 @@ If the game has a sound that's missing or damaged, only the console says so.
 - **The status has names and bars** instead of the pictures of the game, and also shows how many monsters and secrets are left to find.
 - **`sensitivity` is 3 at first**, as in Quake. FTEQW has 10.
 - **`cl_maxfps` goes by the display at first.** FTEQW stops at 250 pictures a second.
-
 - **`s_mixahead` is 0.05 at first**, so that a shot sounds sooner. FTEQW has 0.1.
 
 Those of the console and the tints are in [play](../../pkg/play/README.md#differences), and those of the sound in [sound](../../pkg/sound/README.md#differences).

@@ -2,7 +2,7 @@
 
 bqtools should become everything you need to make a Quake mod, or a whole game, and an engine to play it in. It will be built from small Blood packages that are each worth reading by themselves.
 
-The 2021 re-release of Quake is what we aim to be compatible with. Every game in it already compiles here, and runs without a screen. The mods made for it should too, and there should be more to see than a map.
+The 2021 re-release of Quake is what we aim to be compatible with. Every game in it already compiles and runs here. The mods made for it should too.
 
 Nothing here has a date.
 
@@ -28,12 +28,13 @@ A link that opens a level, with nothing to install. Blood builds for WebAssembly
 
 ## The engine
 
-Today [bqwindow](apps/bqwindow/README.md) plays a level in a window and [bqclient](apps/bqclient/README.md) in a terminal, both with a console and saved games, on top of [play](pkg/play/README.md), [engine](pkg/engine/README.md) and [qcserver](pkg/qcserver/README.md). In order:
+Today [bqwindow](apps/bqwindow/README.md) plays a level in a window, with its textures, light, monsters and sound, and [bqclient](apps/bqclient/README.md) in a terminal. Both have a console and saved games, and are small apps on top of [play](pkg/play/README.md), [engine](pkg/engine/README.md), [qcserver](pkg/qcserver/README.md) and [render](pkg/render/README.md). `render` draws in software, on every core, into plain memory. It has `caps: []`, so it can't touch a file or a screen.
 
-1. **Live QuakeC**, as above. *Next.* A saved game already holds most of the state that it needs.
-2. **Walls.** You see the level from the inside, with its textures, light and monsters. *It works*: [render](pkg/render/README.md) draws in software, on every core, into plain memory, and has `caps: []`, so it can't touch a file or a screen. The colours come from your own copy of Quake, or a free one.
-3. **A window, and sound**, both in the client. *Both work* on a Mac: the window through Blood's `ui`, and [the mouse](pkg/mouse/README.md) and [the speakers](pkg/speaker/README.md) with a little C each. Music is missing, and on Linux the mouse and the sound.
-4. **Playing together.** Co-op and deathmatch over a network, and recorded games, which are made of the same messages.
+What's to come, in order:
+
+1. **Live QuakeC**, as above. A saved game already holds most of the state that it needs.
+2. **The rest of the client.** Music and menus, and on Linux the mouse and the sound. Those two take [a little C](README.md#packages) on a Mac.
+3. **Playing together.** Co-op and deathmatch over a network, and recorded games, which are made of the same messages.
 
 ## The tools
 

@@ -11,7 +11,7 @@ world.seen.find(bsp.point(0.0, 0.0, 24.0)).contents    // `bsp.EMPTY`, `bsp.SOLI
 world.player.find(bsp.point(0.0, 0.0, 24.0))           // solid where a player can't be
 
 compiled.leak                                          // the way out, if the level has a hole
-world.seen.portals(.Clear)                             // where one can see from room to room, for [vis](../vis/README.md)
+world.seen.portals(.Clear)                             // where one can see from room to room, for `vis`
 
 let made = compiled.level(map)                         // made.level is a `bsp.Level`, still without light
 made.textures                                          // the names of the pictures that it needs, in order

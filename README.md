@@ -59,7 +59,10 @@ blood build b2qc.main
 blood build bqbsp.main
 blood build bqvis.main
 blood build bqlight.main
+blood build bqwindow.main
 ```
+
+The last one has only been tried on a Mac. On Linux it takes [a few libraries more](https://github.com/anomalyco/blood/tree/main/pkg/ui#readme).
 
 ## For modders
 
@@ -68,14 +71,14 @@ blood build bqlight.main
 | Compile QuakeC | `./bqcc examples/hello/progs.src -o hello.dat` |
 | Run a function | `./bqcvm run hello.dat main` |
 | Compile a mod in Blood | `./bqcc examples/horde/*.blood -o horde.dat` |
-| Play it by a script | `./bqserver play horde.dat pak1.pak:maps/dm4.bsp script.txt` |
+| Make a level of a map | `./bqbsp examples/horde/arena.map -o arena.bsp && ./bqvis arena.bsp && ./bqlight arena.bsp` |
+| Play the mod there, by a script | `./bqserver play horde.dat arena.bsp examples/horde/arena.txt` |
 | Look for faults on every level | `./bqserver check mod.dat pak1.pak` |
 | Find where two builds differ in play | `./bqserver compare old.dat new.dat pak1.pak` |
-| Make a level of a map | `./bqbsp room.map && ./bqvis room.bsp && ./bqlight room.bsp` |
 | Translate QuakeC to Blood | `./qc2b examples/lamps/progs.src -o /tmp/lamps` |
 | And back | `./b2qc examples/lamps/*.blood -o lamps.qc` |
 
-The levels come with Quake. `check` runs them without a player, and `compare` also with one. Running all 38 of both PAKs for ten minutes each takes an M4 Pro 1.4 seconds.
+All but `check` and `compare` run just like that. Those two take the levels that come with Quake: `check` runs them without a player, and `compare` also with one. Running all 38 of both PAKs for ten minutes each takes an M4 Pro 1.4 seconds.
 
 Quake's own game code, translated by `qc2b`, [plays the same](apps/qc2b/README.md#how-its-checked) on every level, if a few lines that id's compiler gets wrong are fixed first. `bqcc` compiles as `fteqcc` does, with [most of what that adds](apps/bqcc/README.md#what-it-takes-of-later-quakec) to QuakeC. [The games of the 2021 re-release](https://github.com/id-Software/quake-rerelease-qc) need no options. They play the same as when `fteqcc` compiles them, but for [one thing that it gets wrong](apps/bqcc/README.md#two-kinds-of-quakec). The experimental `b2qc` takes [part of Blood](apps/b2qc/README.md#what-a-game-can-use).
 
@@ -94,11 +97,15 @@ Put `progs.dat` in a folder, `horde`, beside `id1`, and start the engine with `-
 **[bqwindow](apps/bqwindow/README.md)** plays a level in a window, with mouse and keyboard, sound (on a Mac), a console and saved games. It needs the levels of Quake, or of a free game such as [LibreQuake](https://github.com/lavenderdotpet/LibreQuake):
 
 ```sh
-blood build bqwindow.main
 ./bqwindow pak0.pak:maps/e1m1.bsp
 ```
 
-**[bqclient](apps/bqclient/README.md)** does the same in a terminal, and has a map from above.
+**[bqclient](apps/bqclient/README.md)** does the same in a terminal, and has a map from above:
+
+```sh
+blood build bqclient.main
+./bqclient pak0.pak:maps/e1m1.bsp
+```
 
 ## For Blood coders
 
@@ -204,7 +211,7 @@ This is one Blood workspace. The apps are commands to build and run, and the pac
 | [sound](pkg/sound/README.md) | Reads the sounds of a game, and mixes what someone in a level hears |
 | [speaker](pkg/speaker/README.md) | Plays sound that a program makes as it goes |
 | [console](pkg/console/README.md) | Commands, settings, key bindings and the prompt |
-| [disk](pkg/disk/) | Reads files, in a PAK or not |
+| [disk](pkg/disk/README.md) | Finds, reads and saves files, in a PAK or not |
 | [words](pkg/words/README.md) | Splits text into words and numbers, as the engines do |
 
 [vendor/blood_syntax](vendor/blood_syntax/NOTICE.md) is a copy of Blood's own parser, for b2qc. The two clients reach C through Blood's `ui` and `terminal` packages. The only C of our own is in [mouse](pkg/mouse/README.md), which holds the pointer in a window, and [speaker](pkg/speaker/README.md), with some 100 lines each. No Blood code here uses a raw pointer.
@@ -213,11 +220,11 @@ This is one Blood workspace. The apps are commands to build and run, and the pac
 
 | | |
 |---|---|
-| [hello](examples/hello/hello.blood) | The smallest program, in QuakeC and in Blood |
+| [hello](examples/hello/README.md) | The smallest program, in QuakeC and in Blood |
 | [lamps](examples/lamps/README.md) | A light switch, translated there and back |
-| [tour](examples/tour/tour.blood) | The parts of Blood that run on Quake's VM |
+| [tour](examples/tour/README.md) | The parts of Blood that run on Quake's VM |
 | [slice](examples/slice/README.md) | A door and a dog from Quake, translated by hand |
-| [horde](examples/horde/README.md) | A complete mod: ten waves of monsters |
+| [horde](examples/horde/README.md) | A complete mod: ten waves of monsters, with a small level of its own |
 
 ### Bench
 

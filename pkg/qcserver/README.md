@@ -34,7 +34,7 @@ There is room for one player, or up to 16 after `server.command("maxplayers 16")
 
 ## Differences from FTEQW that can matter
 
-The game plays as in [FTEQW](https://github.com/fte-team/fteqw), in single player and with its default settings. To check that, I patched FTEQW's dedicated server to print 50 fields of every entity after each frame, and ran id's 32 single-player levels in both: for 100 seconds without a player, and with one who follows a script until it or the level ends, which is 9 to 99 seconds. All the numbers agreed to within 0.01, and the rest was the same.
+The game plays as in [FTEQW](https://github.com/fte-team/fteqw), in single player and with its default settings. To check that, we patched FTEQW's dedicated server to print 50 fields of every entity after each frame, and ran id's 32 single-player levels in both: for 100 seconds without a player, and with one who follows a script until it or the level ends, which is 9 to 99 seconds. All the numbers agreed to within 0.01, and the rest was the same.
 
 These are the differences:
 
@@ -52,19 +52,19 @@ These are the differences:
 
 A save is version 5 of Quake's own format, the `.sav` that other engines write too. It has the skill, the level, the light styles, the program's globals and the entities. That isn't enough to go on exactly, so the rest follows after the last entity, in a `/* */` comment like the one that FTEQW writes. [saves/extras.blood](saves/extras.blood) lists what's in it.
 
-To check that, I ran the levels of id's game, its two mission packs, the rerelease's games and LibreQuake for 8 to 30 seconds, alone and with a player, and `bqserver compare --reload 0.5` saved and loaded one of the two games every half second. No level played differently.
+To check that, we ran the levels of id's game, its two mission packs, the rerelease's games and LibreQuake for 8 to 30 seconds, alone and with a player, and `bqserver compare --reload 0.5` saved and loaded one of the two games every half second. No level played differently.
 
 | Engine | Our saves in it | |
 |---|---|---|
 | FTEQW | Loads them, plays on and saves them again | Tried, with two saves on the rerelease's e1m1 |
 | QuakeSpasm, Ironwail | Should load them, and pass over the comment | From their sources |
-| The rerelease | Not known | It writes version 6 itself, and I couldn't try it |
+| The rerelease | Not known | It writes version 6 itself, and we couldn't try it |
 | Quakespasm-Spiked | Should load them, with FTEQW's lines from the comment | From its source |
 | id's original | Should stop with an error at the comment, as it would at that of FTEQW's saves | From its source |
 
-The other way round, two saves that FTEQW made load here and play on. A save from another engine doesn't have everything, so the game goes on nearly as it was. Version 6, which the rerelease writes, is read as Ironwail's source has it: version 5 with the game's name on the second line. I had no such file to try.
+The other way round, two saves that FTEQW made load here and play on. A save from another engine doesn't have everything, so the game goes on nearly as it was. Version 6, which the rerelease writes, is read as Ironwail's source has it: version 5 with the game's name on the second line. We had no such file to try.
 
-- Saving takes about 3 ms on e1m1 and 0.1 seconds on `ad_sepulcher` of Arcane Dimensions, which has the most entities of the levels that I have, 4078, and makes a save of 2.7 MB. The disk takes 1 ms of that. Loading takes about as long as starting the level.
+- Saving takes about 3 ms on e1m1 and 0.1 seconds on `ad_sepulcher` of Arcane Dimensions, which has the most entities of the levels that we have, 4078, and makes a save of 2.7 MB. The disk takes 1 ms of that. Loading takes about as long as starting the level.
 - A save isn't trusted. A damaged one is a `SaveError` with the number of a line, and what the program has no place for comes back from `restore` as a list.
 - FTEQW saves a game with several players as a folder of files, which isn't read here.
 

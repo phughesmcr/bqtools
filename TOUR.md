@@ -10,6 +10,7 @@ The stops below go from the outside in. Each names the files, what they do, and 
 | `entities/` | The players, monsters, doors and rockets of a level |
 | `builtins/` | What programs can ask for that needs no level |
 | `math/`, `text/` | Vectors and angles, numbers and words |
+| `state/` | All of a running machine as plain data, to go on from later |
 | `testing/` | What the tests share |
 
 | Folder in `qcserver` | What's in it |
@@ -19,6 +20,7 @@ The stops below go from the outside in. Each names the files, what they do, and 
 | `game/` | Starting levels, running frames, players |
 | `view/` | What a player sees |
 | `messages/` | The bytes that programs write to players, turned into events |
+| `saves/` | The state of a level, to go on from later, and saved games |
 | `builtins/` | What programs ask of a level |
 | `testing/` | What the tests share |
 
@@ -34,6 +36,7 @@ The stops below go from the outside in. Each names the files, what they do, and 
 | `commands/` | What the console runs, saves and configs |
 | `client/` | What the player sees and does |
 | `view/` | The level from the inside, and how it moves between two frames |
+| `sound/` | What there is to hear of the game |
 | `map/` | The floor plan |
 | `show/` | What there is to show around the view, for any screen |
 | `text/` | The game's text, made fit to show |
@@ -160,7 +163,7 @@ Good ones to start with:
 1. In `pkg/qcvm/machine/loop.blood`, swap the `a` and `b` of `.SubF` and run `blood test -k "expressions come"`. The test finds a big expression that goes wrong, and shows you a small one.
 2. In `pkg/qcserver/game/settings.blood`, set `sv_gravity` to 100 and run `blood test`. Which tests notice?
 3. Add a command to `pkg/qcserver/game/player_commands.blood` that heals the player, and a test beside the others in `pkg/qcserver/game/commands_tests.blood`.
-4. Add a variant to `Event`. The compiler stops at `Event.text_len`, `describe_event`, `print_texts`, the client's `hear` and a helper of the tests, whose `match`es name every one. Give the one in `apps/bqserver/cli/play.blood` a `_` at its end, and it stops at four. What would you no longer hear about?
+4. Add a variant to `Event`. The compiler stops at six functions, whose `match`es name every one: `Event.text_len`, `Event.lasts` and `Event.as_message` in `qcserver`, `Client.take` in `play`, and `describe_event` and `print_texts` in `bqserver`. Give the last one a `_` at its end, and it stops at five. What would you no longer hear about?
 
 ## Notes on Blood 0.0.22
 

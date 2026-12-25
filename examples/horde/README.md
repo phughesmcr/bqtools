@@ -53,9 +53,15 @@ To change the game, start with `budget_for` and `reward_for` in [waves.blood](wa
 blood test examples/horde
 ```
 
-These play all ten waves, on a flat floor without an engine. To see it on a real level, still without a screen, give [bqserver](../../apps/bqserver/README.md) a script of what the player does:
+These play all ten waves, on a flat floor without an engine. To see it on a level, still without a screen, give [bqserver](../../apps/bqserver/README.md) a script of what the player does. This takes no Quake, as [arena.map](arena.map) is a small level for it, and [arena.txt](arena.txt) a script:
 
 ```bash
+blood build bqbsp.main
+blood build bqvis.main
+blood build bqlight.main
 blood build bqserver.main
-./bqserver play progs.dat id1/PAK1.PAK:maps/dm4.bsp script.txt
+./bqbsp examples/horde/arena.map -o arena.bsp && ./bqvis arena.bsp && ./bqlight arena.bsp
+./bqserver play progs.dat arena.bsp examples/horde/arena.txt
 ```
+
+The player gets a few of the rottweilers before they get the player. The level's walls are plain unless its `wad` names a WAD with Quake's textures.
