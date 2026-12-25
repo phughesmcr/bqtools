@@ -3,17 +3,30 @@
 Works out how bright every place on a level's faces is, for lighting tools. It takes a level, as [bsp](../bsp/README.md) has it, and never touches a file.
 
 ```text
-let entities = bsp.read_entities(level.entity_text()).list
-light.number_styles(mut entities)                      // a style for each group of lamps that a game can switch
-let lamps = light.read_lamps(entities)
-let tree = light.Tree.from_level(level)                // what stops light
-let grid = light.Grid.from_face(level, face, .Four)?   // the places on a face, or `None` if it has no light
-grid.leave_walls(tree)
-tree.find_shadows(lamps[0].place, grid.places, mut hidden)       // which of them the lamp can't reach
+let lit = light.light_level(mut level, light.Options { detail: .Four })?
+lit.colours   // for `bsp.lit_bytes`, if a lamp has a colour
+lit.warnings  // what the mapper asked for and doesn't get
 ```
+
+That puts light into the level's faces, on all cores. A tool that wants to share out the work itself, or to light only some faces, takes these steps:
+
+```text
+let entities = bsp.read_entities(level.entity_text()).list
+light.number_styles(mut entities)                         // a style for each group of lamps that a game can switch
+let scene = light.Scene.new(level, entities, options)     // the lamps, and what stops their light
+let face = scene.light_face(level, i)                     // red, green and blue for every sample, before they are bytes
+let colours = light.put_light(mut level, faces)?
+```
+
+A face's light depends on no other face, so it's the same whichever task lights it, and the level is the same however many cores made it. The arithmetic is plain 32-bit floats without a maths library, so it should be the same on every computer too. A test holds the checksum of a small level against that, on macOS and on Linux.
 
 | File | |
 |---|---|
+| [level.blood](level.blood) | Lights a whole level |
+| [scene.blood](scene.blood) | What it takes to light any face: the options, the lamps and the tree |
+| [face.blood](face.blood) | Lights one face, with a layer for each style |
+| [rays.blood](rays.blood) | What one lamp gives to each place on a face |
+| [put.blood](put.blood) | Puts light into a level, as bytes |
 | [surface.blood](surface.blood) | A face's plane, and where the texels of its texture are in the level |
 | [grid.blood](grid.blood) | The places on a face where its light is measured |
 | [tree.blood](tree.blood) | What stops light, and which places a lamp can't reach |
@@ -53,3 +66,20 @@ Every entity whose class starts with `light` is a lamp. These keys count:
 | `_anglescale` | How much darker a face gets as it turns away: 0.5 if there's none |
 
 In the world, `_dist` makes all lamps fade sooner. id's `light` knows `light`, `style`, `targetname`, `target` and `angle`. The other keys are those of ericw-tools, as its manual describes them. Keys of its that do nothing here yet are what `find_warnings` reports.
+
+## Light
+
+What a lamp gives a place is what's left of its brightness at that distance, less if the face turns away from it. That is added up for all lamps, and then halved, as in id's `light`. The world's `_range` is another number to multiply with than 0.5.
+
+A face has a layer of samples for each style that shines on it, and at most four. As in id's `light`, a style gets its layer from the first lamp that gives some place more than 1 of 255 before that's halved. If more styles than four shine on a face, those of the first lamps in the level stay, and `Crowded` says how many faces that is.
+
+Levels hold one byte for a sample, so that's the most of its red, green and blue. An engine that reads `.lit` files uses the colours instead. A sample that's too bright for a byte gets darker in all three, so that it keeps its colour.
+
+Blocks at the end of a level's file that hold light from before, such as `RGBLIGHTING` and `LMSTYLE`, are taken out.
+
+## What isn't there yet
+
+- Suns, light from the sky and from surfaces such as lava
+- The least light of the world and of models, and shadows of doors and other models
+- Light that bounces off walls, and dirt in corners. Levels that are made with bounced light come out darker without it
+- Smooth light over curved walls, called phong
