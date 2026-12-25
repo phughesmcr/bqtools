@@ -51,7 +51,7 @@ blood run hello.main
 
 [hello.blood](../../examples/hello/hello.blood):
 
-```blood
+```rust
 namespace hello
 
 priv fn fact(n: f32) -> f32 {
@@ -110,7 +110,7 @@ A game takes the engine as a parameter, where QuakeC has it everywhere. In Quake
 
 A game declares what it keeps, in two structs of its own:
 
-```blood
+```rust
 pub struct Edict {
     classname: str
     think: Option<fn(mut World, qc.Entity)>
@@ -136,7 +136,7 @@ To run as Blood too, each field needs a default, and the world needs `@derive(qc
 
 A function takes the world, then QuakeC's `self`, then its `other`:
 
-```blood
+```rust
 fn stand1(mut w: World, me: qc.Entity) {
     w.animate(me, 0.0, stand2)
     if w.engine.random() < 0.2 { w.engine.sound(me, "dog/idle.wav", attenuation: .Idle) }

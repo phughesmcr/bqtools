@@ -58,7 +58,7 @@ void() func_pump =
 };
 ```
 
-```blood
+```rust
 /// Starts every pump in a chain of them.
 priv fn pump_use(mut w: World, me: qc.Entity, _other: qc.Entity) {
     if w.ents[me].state { return }

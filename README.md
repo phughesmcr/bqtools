@@ -51,7 +51,7 @@ priv fn lamp_flicker(mut w: World, me: qc.Entity) {
 
 You need [Blood](https://github.com/anomalyco/blood#get-started) 0.0.22, Clang 16 or later, and macOS 15 on Apple silicon, or Linux. Then:
 
-```sh
+```bash
 git clone https://github.com/phughesmcr/bqtools && cd bqtools
 blood build bqcc.main
 blood build bqcvm.main
@@ -90,7 +90,7 @@ Nothing here replaces a Quake engine, and Quake's own files aren't included.
 
 **[Horde](examples/horde/README.md)** is a mod for the engine you have: ten waves of monsters, alone or with friends. It needs the registered Quake.
 
-```sh
+```bash
 ./bqcc examples/horde/*.blood -o progs.dat
 ```
 
@@ -98,13 +98,13 @@ Put `progs.dat` in a folder, `horde`, beside `id1`, and start the engine with `-
 
 **[bqwindow](apps/bqwindow/README.md)** plays a level in a window, with mouse and keyboard, sound (on a Mac), a console and saved games. It needs the levels of Quake, or of a free game such as [LibreQuake](https://github.com/lavenderdotpet/LibreQuake):
 
-```sh
+```bash
 ./bqwindow pak0.pak:maps/e1m1.bsp
 ```
 
 **[bqclient](apps/bqclient/README.md)** does the same in a terminal, and has a map from above:
 
-```sh
+```bash
 blood build bqclient.main
 ./bqclient pak0.pak:maps/e1m1.bsp
 ```
@@ -117,7 +117,7 @@ You don't need to know Quake. [The tour](TOUR.md) goes through the code, and has
 
 [hello.blood](examples/hello/hello.blood) runs natively, as WebAssembly, and on Quake's virtual machine:
 
-```sh
+```bash
 blood run hello.main
 
 blood build hello.main --target wasm32-wasip1 -o hello.wasm

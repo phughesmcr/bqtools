@@ -38,6 +38,6 @@ To run a game on Quake's own levels, compile it and use [bqserver](../../apps/bq
 
 [hello](../../examples/hello/hello.blood) has no entities and only takes the `Engine`. A game that has them keeps them in a struct, with `@derive(qc.Game)` on it, as in [the lamps' defs.blood](../../examples/lamps/defs.blood). The derive lets `qc` at the fields that the engine works on, tells you if one is missing, and writes `World.new` and `World.animate`. The package needs this one:
 
-```blood
+```rust
 deps: [Dep { name: "qc", caps: [.Stdio] }]
 ```

@@ -59,7 +59,7 @@ made.wishes                                            // what is asked of the l
 
 ## What a brush is
 
-The first of its sides whose texture says anything decides.
+The first of its sides whose texture says anything decides. But one side with `{...` is enough to make a solid brush a fence.
 
 | Texture | |
 |---|---|
@@ -210,7 +210,7 @@ A side of a brush is drawn where it has open space before it and its own brush b
 
 Where two sides are at the same place, the one that's later in the map is drawn, as in ericw-tools. A liquid's surface is drawn from both sides. A fence stands in open space, so whatever is behind it is drawn as well.
 
-A texture so small that a side would need more than 4,096 pieces has no light, and there's a warning with its line.
+A texture so small that a side would need more than 4,096 pieces, or pieces narrower than a unit, has no light, and there's a warning with its line.
 
 ## The level
 
@@ -231,7 +231,7 @@ These are all 54 maps of LibreQuake added up, next to ericw-tools 2.0.0-alpha11:
 | Time for all of them | 4.2 s | 119 s |
 | The slowest, `lq_e2m5` | 0.45 s | 13.6 s |
 
-The times are those of [bqbsp](../../apps/bqbsp/README.md) and ericw's `qbsp` on all 12 cores of an M4 Pro, one map after the other. ericw-tools for macOS is made for Intel processors, so the computer has to translate it first, and one made for this computer would be faster. The largest map tried, shib5 with 32,725 brushes, took 3.6 s and has 209,110 surfaces.
+The times are those of [bqbsp](../../apps/bqbsp/README.md) and ericw's `qbsp` on all 12 cores of an M4 Pro, one map after the other. ericw-tools for macOS is made for Intel processors, so the computer has to translate it first, and one made for this computer would be faster. The largest map tried, shib5 with 32,725 brushes, took 3.6 s and has 209,111 surfaces.
 
 A large world without any detail is hardest, since nothing says which walls matter most. `shib4` is one. It has 90,480 nodes here and 118,881 with ericw-tools, and 185,025 clip nodes instead of 9,831,229.
 

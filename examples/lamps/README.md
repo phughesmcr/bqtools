@@ -56,13 +56,13 @@ priv fn switch_use(mut w: World, me: qc.Entity, _other: qc.Entity) {
 
 What comes out is an ordinary Blood package, which runs without Quake. [Its test](lamps_tests.blood) wires a switch to two lamps out of three, and lets 1.6 seconds go by:
 
-```sh
+```bash
 blood test examples/lamps
 ```
 
 ## There and back
 
-```sh
+```bash
 blood run b2qc.main -- examples/lamps/*.blood -o /tmp/lamps.qc
 blood run qc2b.main -- /tmp/lamps.qc -o /tmp/lamps-again
 ```
