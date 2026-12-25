@@ -47,7 +47,7 @@ All of this uses every core, so it needs `std.tasks.Tasks`. The answer is the sa
 
 A level's tree cuts its space into leaves, and none of them has a dent. Where two of them touch there is an opening, a flat shape that you can see through. A compiler for levels writes these openings into a `.prt` file next to the level.
 
-Most levels come without that file. The tree still knows where each cut is and what lies on both sides, so `find_openings` works them out again. For a level with 29,138 leaves that took 0.08 seconds on an M4 Pro that was busy with other work. There are two things to know:
+Most levels come without that file. The tree still knows where each cut is and what lies on both sides, so `find_openings` works them out again. For a level with 29,138 leaves that took 0.08 seconds on an M4 Pro. There are two things to know:
 
 - Walls with holes in their texture, such as grates and vines, are as solid as any other in the tree. Their names start with `{`. The compiler knew that you see through them and left openings there, but the level doesn't say so any more. `find_openings` refuses such a level, and says which texture it was.
 - A `.prt` file can say that several leaves are one cluster, which saves a lot of time later. Without the file each leaf is by itself.
@@ -82,14 +82,14 @@ Whoever leaves room one through `a` looks up. The way into room two leads down t
 
 Openings that look the same way go together, up to 64 of them, with a bit for each. That works because they are sorted: what is in front of one of them is also in front of all that come before it.
 
-These times are from an M4 Pro with 12 cores that was busy with other work (a load of 10 to 20). Water is opaque in e1m1 and clear in the others:
+These times are from an M4 Pro with 12 cores. Water is opaque in e1m1 and clear in the others:
 
 | Level | Leaves | Openings | Time |
 |---|---|---|---|
-| e1m1 | 1,148 | 3,016 | 0.006 s |
-| ad_swampy | 24,151 | 79,873 | 2.0 s |
-| ad_azad | 29,138 | 108,626 | 3.5 to 5.3 s |
-| shib4, with its `.prt` file | 28,150 in 26,741 clusters | 104,649 | 4.0 to 9.9 s |
+| e1m1 | 1,148 | 3,016 | 0.007 s |
+| ad_swampy | 24,151 | 79,871 | 1.6 s |
+| ad_azad | 29,138 | 108,636 | 2.1 s |
+| shib4, with the `.prt` file that [bqbsp](../../apps/bqbsp/README.md) writes | 24,604 | 98,023 | 3.1 s |
 
 ## The full answer
 
@@ -125,14 +125,14 @@ These are LibreQuake's `.map` files with the `.prt` files that blood-qbsp wrote 
 
 | Level | Leaves seen on average | Here | blood-qbsp | ericw-tools 2.0.0-alpha11 |
 |---|---|---|---|---|
-| lqdm12 | 143 of 500 | 0.6 s | 0.5 s | 2.9 s |
-| lqdm2 | 437 of 1,652 | 19 s | 20 s | 290 s |
-| lqdm1 | 696 of 2,215 | 76 s | 78 s | 1,291 s |
-| lqdm6 | 1,026 of 3,901 | 213 s | 200 s | not tried |
+| lqdm12 | 143 of 500 | 0.06 s | 0.08 s | 0.27 s |
+| lqdm2 | 437 of 1,652 | 1.9 s | 2.0 s | 24 s |
+| lqdm1 | 696 of 2,215 | 7.8 s | 9.5 s | 111 s |
+| lqdm6 | 1,026 of 3,901 | 23 s | 24 s | not tried |
 
-These are seconds of one core, added up over all of them, because the machine was busy with other work. For blood-qbsp they include making the level, which is a few seconds at most.
+These are seconds by the clock. For blood-qbsp they include making the level, which takes 0.3 seconds at most. Added up over all cores it spends up to a fifth less than this, but keeps fewer of them busy. ericw-tools for macOS is made for Intel processors, and one made for this computer would be faster.
 
-The work is the same with any number of cores: 19 seconds for lqdm2 with one, with three, with four and with twelve, and the same bytes in the end. What's lost with many cores is the wait for the last ways of a round. On all twelve, lqdm2 took 5.5 seconds by the clock.
+The work is the same with any number of cores: 16 to 17 seconds for lqdm2, added up over one, three or four, and the same bytes in the end. What's lost with many cores is the wait for the last ways of a round. By the clock lqdm2 takes 16 seconds with one core, 5.7 with three, 4.4 with four and 1.9 with all twelve, of which four are slower ones.
 
 Very large levels still take long. After ten minutes on twelve busy cores, 58,880 of the 159,742 ways through ad_swampy's openings were done, the easy ones first.
 

@@ -228,10 +228,10 @@ These are all 54 maps of LibreQuake added up, next to ericw-tools 2.0.0-alpha11:
 | Leaves | 137,226 | 182,723 |
 | Clip nodes | 297,986 | 745,274 |
 | Ways that a texture lies | 98,957 | 91,393 |
-| Time for all of them | 7.8 s | 276 s |
-| The slowest, `lq_e2m5` | 1.1 s | 33.5 s |
+| Time for all of them | 4.2 s | 119 s |
+| The slowest, `lq_e2m5` | 0.45 s | 13.6 s |
 
-Both ran in turn on the same computer with 12 cores, which had other work too. The largest map tried, shib5 with 32,725 brushes, took 4 to 8 s there, and has 209,110 surfaces.
+The times are those of [bqbsp](../../apps/bqbsp/README.md) and ericw's `qbsp` on all 12 cores of an M4 Pro, one map after the other. ericw-tools for macOS is made for Intel processors, so the computer has to translate it first, and one made for this computer would be faster. The largest map tried, shib5 with 32,725 brushes, took 3.6 s and has 209,110 surfaces.
 
 A large world without any detail is hardest, since nothing says which walls matter most. `shib4` is one. It has 90,480 nodes here and 118,881 with ericw-tools, and 185,025 clip nodes instead of 9,831,229.
 

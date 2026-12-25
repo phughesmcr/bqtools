@@ -86,11 +86,11 @@ Every face is lit by itself, so they are shared out among all cores, and the lev
 
 | Level | 1 core | 4 cores | All 12 |
 |---|---|---|---|
-| e1m1 | 0.21 s | 0.05 s | 0.02 s |
-| e1m1 of the re-release, with bounces and dirt | 3.79 s | 0.97 s | 0.44 s |
-| shib1, a file of 59 MB | 7.33 s | 2.14 s | 0.99 s |
+| e1m1 | 0.15 s | 0.04 s | 0.02 s |
+| e1m1 of the re-release, with bounces and dirt | 3.70 s | 0.97 s | 0.42 s |
+| shib1, a file of 59 MB | 5.03 s | 1.35 s | 0.59 s |
 
-That's the best of several runs of [bqlight](../../apps/bqlight/README.md) on an M4 Pro, while other work kept it busy. [COMPARED.md](COMPARED.md#time) has more.
+That's the best of several runs of [bqlight](../../apps/bqlight/README.md) on an M4 Pro. [COMPARED.md](COMPARED.md#time) has more.
 
 Two things save most of the time in levels with thousands of lamps:
 

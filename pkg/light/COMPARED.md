@@ -135,40 +135,40 @@ With the 64 ways, no more than one sample in 2000 is more than 4 apart. ericw-to
 
 | Level | | 1 core | 4 cores | All 12 |
 |---|---|---|---|---|
-| e1m1 | `--extra` | 0.21 s | 0.05 s | 0.02 s |
-| shib1, a file of 59 MB | `--extra` | 7.33 s | 2.14 s | 0.99 s |
-| `alk_dismal`, the hardest one found | | 305 s | 85 s | 30 s |
+| e1m1 | `--extra` | 0.15 s | 0.04 s | 0.02 s |
+| shib1, a file of 59 MB | `--extra` | 5.03 s | 1.35 s | 0.59 s |
+| `alk_dismal`, the hardest one found | | 158 s | 41 s | 18 s |
 
 Light that walls throw back takes more than all the rest, and dirt little. These are levels that ask for both, with `--extra`:
 
 | Level | | 1 core | 4 cores | All 12 |
 |---|---|---|---|---|
-| e1m1 of the re-release | Neither | 0.20 s | 0.06 s | 0.03 s |
-| | Dirt | 0.57 s | 0.15 s | 0.06 s |
-| | Bounces | 3.38 s | 0.87 s | 0.39 s |
-| | Both | 3.79 s | 0.97 s | 0.44 s |
-| lq_e1m1 of LibreQuake | Neither | 5.45 s | 1.39 s | 0.60 s |
-| | Dirt | 6.64 s | 1.69 s | 0.72 s |
-| | Bounces | 13.25 s | 3.35 s | 1.47 s |
-| | Both | 14.82 s | 3.75 s | 1.60 s |
+| e1m1 of the re-release | Neither | 0.19 s | 0.05 s | 0.02 s |
+| | Dirt | 0.55 s | 0.14 s | 0.06 s |
+| | Bounces | 3.29 s | 0.87 s | 0.38 s |
+| | Both | 3.70 s | 0.97 s | 0.42 s |
+| lq_e1m1 of LibreQuake | Neither | 5.35 s | 1.39 s | 0.58 s |
+| | Dirt | 6.50 s | 1.68 s | 0.71 s |
+| | Bounces | 12.83 s | 3.33 s | 1.38 s |
+| | Both | 14.42 s | 3.73 s | 1.55 s |
 
-That's the best of several runs of [bqlight](../../apps/bqlight/README.md) on an M4 Pro, reading and writing too, but of only one for `alk_dismal` on 1 core. Other work kept the computer busy meanwhile, and 4 of its 12 cores are slower ones.
+That's the best of several runs of [bqlight](../../apps/bqlight/README.md) on an M4 Pro, reading and writing too, but of only one for `alk_dismal`. 4 of its 12 cores are slower ones.
 
 With bounces and no dirt, ericw-tools 2.0.0-alpha11 took this long for the same levels on all 12 cores, one run after the other in turn. Its program for macOS is made for Intel processors, so the computer has to translate it first, and one made for this computer would be faster:
 
 | Level | ericw-tools | This |
 |---|---|---|
-| hip1m1 | 3.3 s | 0.4 s |
+| hip1m1 | 3.1 s | 0.4 s |
 | e5m1 | 2.3 s | 0.3 s |
-| lq_e0m1 | 4.7 s | 0.3 s |
-| lq_e0m5 | 13.1 s | 0.4 s |
-| lq_e1m1 | 11.8 s | 1.5 s |
-| e1m1 | 6.1 s | 0.4 s |
-| ctf3 | 4.9 s | 0.5 s |
+| lq_e0m1 | 4.6 s | 0.3 s |
+| lq_e0m5 | 12.5 s | 0.4 s |
+| lq_e1m1 | 11.6 s | 1.4 s |
+| e1m1 of the re-release | 5.9 s | 0.4 s |
+| ctf3 | 4.8 s | 0.4 s |
 
 ### Lamps that are far away
 
-A lamp whose light never fades to nothing is left out where it gives less than `Options.gate`. These are for every 64th face of `alk_dismal`, from the Alkaline mod, with 3784 lamps:
+A lamp whose light never fades to nothing is left out where it gives less than `Options.gate`. These are for every 64th face of `alk_dismal`, from the Alkaline mod, with 3784 lamps. The computer was busy with other work, so compare them only with each other:
 
 | Gate | Time on all cores together | Samples as with 0.001 | At most 1 of 255 apart |
 |---|---|---|---|
@@ -180,6 +180,6 @@ A lamp whose light never fades to nothing is left out where it gives less than `
 
 ### With and without the visibility table
 
-In `alk_dismal` the table takes the time from 568 to 285 seconds of all cores together.
+In `alk_dismal` the table halves the time.
 
 In 53 real levels, with 10.2 million samples, 12 samples and three more faces aren't the same. In the one that was looked into, the light goes exactly through an edge where two rooms touch without an opening. The table is right about that one, and it's the look at the shadows that lets a hair's breadth through. Looks at walls don't ask the table. With bounced light, five of seven levels had the same bytes with and without it. In one a single sample was 4 apart, and in one a face had one style less.

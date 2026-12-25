@@ -53,7 +53,7 @@ It goes through the level's tree with what is on the eye's side of each plane fi
 
 Then the picture is cut into bands of 16 rows. Each core takes a band, goes through the plan, and works out which pixels of the band each face covers. A pixel that already has something nearer stays as it is, and that costs very little. No two cores ever have the same pixel, and Blood's compiler sees to that: `std.tasks.par_for_chunks_mut` hands out parts that don't overlap. So nothing has to wait for anything else, and the picture is the same on any number of cores. A test says so.
 
-At 1280 by 720, the start of `e1m1` takes 5.9 ms on one core of an M4 Pro, and 1.4 ms on all twelve while the machine was busy with other work too.
+At 1280 by 720, the start of `e1m1` takes 5.5 ms on one core of an M4 Pro, and 0.7 ms on all twelve.
 
 Quake's own renderer kept lists of edges instead, and found out what was in front before it coloured a single pixel. That was the right way for the computers of 1996. This one is shorter, it has no limit to how many faces it can show, and doors and monsters don't have to be cut to fit into the level.
 
