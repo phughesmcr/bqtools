@@ -6,6 +6,10 @@ The format of Quake's levels. The server, the client and tools that make levels 
 let level = bsp.Level.from_bytes(bytes)?    // every table, as lists to read or change
 level.set_entity_text(text)
 level.textures.get(3)                       // a texture's name, size and pictures, or `None`
+let map = level.light_map(i)                // where a face's light samples lie: once per face, then keep it
+level.samples(level.faces[i], map, 0)       // the samples for its first light style, or `None`
+bsp.read_lit(lit, level.light.len())        // their colours, from a `.lit` file
+bsp.unpack_row(level.visibility, leaf.row, mut row)
 level.to_bytes(.Version29)?                 // fails with `TooBig` if the format has no room for it
 
 let file = bsp.File.from_bytes(bytes)?      // or only what you need: this borrows the bytes
@@ -21,6 +25,8 @@ file.block("RGBLIGHTING")                   // what a later tool added, if it's 
 | [read.blood](read.blood) | Reads the tables, and checks every number that names an entry of another one |
 | [textures.blood](textures.blood) | The pictures on the walls, to read or to make a table of |
 | [blocks.blood](blocks.blood) | The blocks that later tools add after the tables |
+| [light.blood](light.blood) | Where a face's light samples lie, and `.lit` files |
+| [visibility.blood](visibility.blood) | Unpacks and packs the rows that say which leaves can be seen from a leaf |
 | [level.blood](level.blood) | A whole level: every table, to draw, to change or to build from nothing |
 | [write.blood](write.blood) | Writes a level in any of the formats |
 | [testing/](testing/sample_tests.blood) | A small level for the tests |
@@ -38,6 +44,16 @@ A missing texture doesn't make a level damaged, since some of Quake's own have t
 FTEQW draws a chequered picture for a missing texture. It takes a number that is too high modulo the number of textures, so it draws one of the others there. If only a small picture of a texture is damaged, it draws that one black.
 
 Some tools put more after a texture's pictures, such as a palette of its own or a picture in more colours. That stays in the table, but `Textures.get` doesn't show it, and `Textures.from_list` makes a new table without it.
+
+## Light
+
+A face has a grid of samples over its texture, and its size isn't in the file: every engine works it out from the face's edges, and has to get the same answer as the compiler. `light_map` does it as FTEQW does. In 699 levels, from Quake's own to large new ones, that fits the room that the compiler left for all but 1 face in 4000. Most of those are in Hipnotic's and Rogue's levels, and FTEQW works out the same size for them.
+
+The samples are 16 texels apart, unless the block `LMSHIFT` says otherwise. The later block `DECOUPLED_LM` gives each face a grid of its own instead. This package doesn't read that one, so the light of such a level comes out wrong. It doesn't read the blocks `LMOFFSET` and `LMSTYLE` either, nor the setting `lightmap_scale` of the world, which FTEQW knows. None of the levels used them.
+
+Of `.lit` files it takes version 1, with a byte each for red, green and blue. FTEQW knows two more, and it also makes each colour as bright as the level's own sample there. This package leaves the colours as they are.
+
+Nothing here allocates while you draw: `light_map`, `samples`, `Textures.get` and `unpack_row` look at the level or fill what you give them.
 
 ## What it keeps
 
