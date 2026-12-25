@@ -8,6 +8,9 @@ pub struct Hit {
     pub face: u64
     /// How far ahead of the eye that is.
     pub ahead: f64
+    /// Where on the face's texture it is, in texels.
+    pub s: f64
+    pub t: f64
 }
 
 /// Follows the ray through a place on the picture, in pixels from its top left corner.
@@ -25,9 +28,13 @@ pub fn first_hit(level: bsp.Level, camera: Camera, width: u64, height: u64, x: f
         let descent = -normal.dot(way) * side
         if above <= 0.0 || descent <= 0.0 { continue }
         let ahead = above / descent
-        if ahead < 1.0 || !is_inside(level, face, normal, eye.add(way.scale(ahead))) { continue }
+        let place = eye.add(way.scale(ahead))
+        if ahead < 1.0 || !is_inside(level, face, normal, place) { continue }
         if first is .Some(hit) && hit.ahead <= ahead { continue }
-        first = .Some(Hit { face: i, ahead })
+        let info = level.tex_infos[face.tex_info.to_u64()]
+        let s = Point.from_vec3(info.s).dot(place) + info.s_offset.to_f64()
+        let t = Point.from_vec3(info.t).dot(place) + info.t_offset.to_f64()
+        first = .Some(Hit { face: i, ahead, s, t })
     }
     first
 }
@@ -47,7 +54,7 @@ priv fn is_inside(level: bsp.Level, face: bsp.Face, normal: Point, place: Point)
     let (left, right): (u64, u64) = (0, 0)
     for i in 0..face.edge_count {
         let (from, to) = edge_ends(level, level.surf_edges[(face.first_edge + i).to_u64()])
-        let side = cross(to.sub(from), place.sub(from)).dot(normal)
+        let side = to.sub(from).cross(place.sub(from)).dot(normal)
         if side >= 0.0 { left += 1 }
         if side <= 0.0 { right += 1 }
     }
@@ -62,21 +69,60 @@ priv fn edge_ends(level: bsp.Level, surf_edge: i32) -> (Point, Point) {
     if surf_edge < 0 { (to, from) } else { (from, to) }
 }
 
-priv fn cross(a: Point, b: Point) -> Point { point(a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x) }
-
 /// How far from its middle a pixel's ray may go wrong by rounding.
-priv const HAIR: f64 = 0.001
+priv const HAIR: f64 = 0.002
 
-/// What a pixel shows, or `None` if an edge is within a hair of its middle. There, rounding decides, and both ways to
-/// draw are right.
-pub fn sure_hit(level: bsp.Level, camera: Camera, width: u64, height: u64, x: u64, y: u64) -> Option<Option<Hit>> {
-    let (middle_x, middle_y) = (x.to_f64() + 0.5, y.to_f64() + 0.5)
-    let middle = first_hit(level, camera, width, height, middle_x, middle_y)
-    for (dx, dy) in [(-HAIR, -HAIR), (HAIR, -HAIR), (-HAIR, HAIR), (HAIR, HAIR)] {
-        let near = first_hit(level, camera, width, height, middle_x + dx, middle_y + dy)
-        if face_of(near) != face_of(middle) { return .None }
-    }
-    .Some(middle)
+/// What a pixel shows.
+@derive(Copy)
+pub struct Shown {
+    pub ahead: f64
+    /// The number of its colour in the palette.
+    pub colour: u8
 }
 
-priv fn face_of(hit: Option<Hit>) -> Option<u64> { if hit is .Some(h) { .Some(h.face) } else { .None } }
+/// What a pixel shows, or `None` if the edge of a face or of a texel is within a hair of its middle. There, rounding
+/// decides, and both ways to draw are right.
+pub fn sure_hit(level: bsp.Level, camera: Camera, width: u64, height: u64, x: u64, y: u64) -> Option<Option<Shown>> {
+    let around: Vec<Hit> = []
+    let missed: u64 = 0
+    for (dx, dy) in [(0.0f64, 0.0f64), (-HAIR, -HAIR), (HAIR, -HAIR), (-HAIR, HAIR), (HAIR, HAIR)] {
+        let hit = first_hit(level, camera, width, height, x.to_f64() + 0.5 + dx, y.to_f64() + 0.5 + dy)
+        if hit is .Some(hit) { around.push(hit) } else { missed += 1 }
+    }
+    if missed == 5 { return .Some(.None) }
+    if missed > 0 { return .None }
+    let face = level.faces[around[0].face]
+    let .Some(texture) = level.textures.get(level.tex_infos[face.tex_info.to_u64()].texture.to_u64()) else { return .None }
+    let .Some(mips) = texture.mips else { return .None }
+    // The rays a hair apart tell how many texels are in a whole pixel.
+    let (across_s, across_t) = (around[2].s - around[1].s, around[2].t - around[1].t)
+    let (down_s, down_t) = (around[3].s - around[1].s, around[3].t - around[1].t)
+    let texels = (across_s * down_t - across_t * down_s).abs() / (HAIR * HAIR * 4.0)
+    let .Some(mip) = sure_mip(texels) else { return .None }
+    let at = texel_at(texture, mip, around[0])
+    for hit in around { if hit.face != around[0].face || texel_at(texture, mip, hit) != at { return .None } }
+    .Some(.Some(Shown { ahead: around[0].ahead, colour: mips[at.0][at.1] }))
+}
+
+/// Which size of a texture is nearest to one texel in a pixel, if the full one has that many. Each size has a quarter of
+/// the texels of the one before. `None` if it's too close to say.
+priv fn sure_mip(texels: f64) -> Option<u64> {
+    let mip: u64 = 0
+    for limit in [2.0f64, 8.0, 32.0] {
+        if (texels / limit - 1.0).abs() < 0.001 { return .None }
+        if texels > limit { mip += 1 }
+    }
+    .Some(mip)
+}
+
+/// The size of the texture and the number of the texel in it. A size with no texels leaves its place to the one before.
+priv fn texel_at(texture: bsp.Texture, mip: u64, hit: Hit) -> (u64, u64) {
+    let (m, wide, high) = (mip, texture.width >> mip.to_u32(), texture.height >> mip.to_u32())
+    if wide == 0 || high == 0 { return texel_at(texture, mip - 1, hit) }
+    let column = wrapped(hit.s / texture.width.to_f64(), wide)
+    let row = wrapped(hit.t / texture.height.to_f64(), high)
+    (m, row * wide.to_u64() + column)
+}
+
+/// The texel at that part of a texture that goes on for ever.
+priv fn wrapped(part: f64, size: u32) -> u64 { ((part - part.floor()) * size.to_f64()).to_u64() % size.to_u64() }

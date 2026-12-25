@@ -2,30 +2,22 @@ namespace render
 
 /// One frame of a level.
 priv fn drawn(level: bsp.Level, camera: Camera, width: u64, height: u64) -> Picture {
-    let world = World.new(level.clone())
+    let world = World.new(level.clone(), numbered())
     let to = Picture.new(width, height)
     let r = Renderer.new(world)
     r.draw(world, Scene { camera }, mut to)
     to
 }
 
-/// A picture as text. Walls have the letter of the side of the room that they're on, where yaw 0 is east. Floors are `_`,
-/// ceilings `^`, and a dot is where nothing was drawn.
+/// A picture as text, with the letter that is each pixel's colour. A dot is where nothing was drawn, and `#` is colour
+/// 255. The sides of a room have the letters in `SIDES`.
 priv fn as_text(p: Picture) -> str {
     let text = ""
     for y in 0..p.height {
         if y > 0 { text.push("\n") }
         for x in 0..p.width {
-            text.push(match p.pixel(x, y).0 {
-                0 => "."
-                53 => "^"
-                203 => "_"
-                83 => "N"
-                103 => "E"
-                173 => "S"
-                153 => "W"
-                _ => "!"
-            })
+            let colour = p.pixel(x, y).0
+            text.push_byte(if colour == 0 { '.' } else if colour == 255 { '#' } else { colour & 127 })
         }
     }
     text
@@ -105,30 +97,49 @@ priv fn random_camera(mut t: std.Tape, eye: bsp.Vec3) -> Camera {
 /// Up to that much in one direction or the other.
 priv fn up_to(mut t: std.Tape, most: f32) -> f32 { (t.pick(2001).to_f32() / 1000.0 - 1.0) * most }
 
-/// Gives each face its own colour: its number and 1.
-priv fn number_faces(mut world: World) {
-    for i in 0..world.faces.len() { world.faces[i].colour = i.to_u32() + 1 }
-}
-
 /// Compares a frame with what the rays hit. Returns how many pixels they agree on, or `None` if they differ.
 priv fn agreed_pixels(level: bsp.Level, camera: Camera, width: u64, height: u64) -> Option<u64> {
-    let world = World.new(level.clone())
-    number_faces(mut world)
-    let to = Picture.new(width, height)
-    let r = Renderer.new(world)
-    r.draw(world, Scene { camera }, mut to)
+    let to = drawn(level, camera, width, height)
+    let palette = numbered()
     let agreed: u64 = 0
     for y in 0..height {
         for x in 0..width {
             let .Some(sure) = sure_hit(level, camera, width, height, x, y) else { continue }
             let at = y * width + x
-            let (face, nearness) = if sure is .Some(hit) { (hit.face + 1, 1.0 / hit.ahead) } else { (0u64, 0.0f64) }
-            if std.bytes.load_u32_le(to.pixels, at * 4) & 0xff_ffff != face.to_u32() { return .None }
+            let (colour, nearness) = if sure is .Some(shown) {
+                (palette.rgb(shown.colour), 1.0 / shown.ahead)
+            } else {
+                ((0u8, 0u8, 0u8), 0.0f64)
+            }
+            if to.pixel(x, y) != colour { return .None }
             if (to.nearness[at].to_f64() - nearness).abs() > nearness * 0.0001 { return .None }
             agreed += 1
         }
     }
     .Some(agreed)
+}
+
+/// Gives a level other textures: of odd sizes, each texel in a colour of its own, and lying at any angle and scale.
+priv fn paint(mut t: std.Tape, mut level: bsp.Level) {
+    let canvases: Vec<Canvas> = []
+    for _ in 0..level.tex_infos.len() {
+        let (width, height, first) = (t.uint_span(1, 100).to_u32(), t.uint_span(1, 100).to_u32(), t.pick(1000))
+        // Neighbours have different colours, and so have the four sizes.
+        canvases.push(Canvas.new(width, height) { m, i => ((first + m * 59 + i * 37) % 255 + 1).to_u8() })
+    }
+    level.textures = table_of(canvases)
+    for info in mut level.tex_infos {
+        info.s = askew(mut t, info.s)
+        info.t = askew(mut t, info.t)
+        info.s_offset = up_to(mut t, 500.0)
+        info.t_offset = up_to(mut t, 500.0)
+    }
+}
+
+/// The direction made up to 4 times shorter or 2 times longer, and turned a little.
+priv fn askew(mut t: std.Tape, way: bsp.Vec3) -> bsp.Vec3 {
+    let turned = way.add(bsp.vec3(up_to(mut t, 0.3), up_to(mut t, 0.3), up_to(mut t, 0.3)))
+    turned.scale(0.25 + t.pick(1001).to_f32() / 1000.0 * 1.75)
 }
 
 test "every pixel shows what a ray through it hits first" (seed: u64) {
@@ -138,6 +149,7 @@ test "every pixel shows what a ray through it hits first" (seed: u64) {
         // The eye can be so near to a wall that some of it is too near to draw. It can even be inside.
         let eye = bsp.vec3(middle.x + up_to(mut t, 40.0), middle.y + up_to(mut t, 40.0), middle.z + up_to(mut t, 40.0))
         let camera = random_camera(mut t, leaned(eye, x, y))
+        paint(mut t, mut level)
         let .Some(agreed) = agreed_pixels(leaning(level, x, y), camera, 24, 18) else { return false }
         // Few pixels are too near to an edge to say.
         agreed > 24 * 18 * 9 / 10
@@ -225,7 +237,7 @@ test "from inside a wall you see everything" {
 }
 
 test "the next frame starts afresh" {
-    let world = World.new(short_sighted())
+    let world = World.new(short_sighted(), numbered())
     let r = Renderer.new(world)
     let to = Picture.new(16, 12)
     let camera = Camera { eye: bsp.vec3(10.0, 32.0, 32.0), angles: bsp.vec3(0.0, 0.0, 0.0) }
@@ -238,12 +250,14 @@ test "the next frame starts afresh" {
 
 /// Draws with no room to allocate: `@budget` stops the test at the first time.
 @budget(max_heap_allocs: 0)
-priv fn draw_without_allocating(mut r: Renderer, world: World, scene: Scene, mut to: Picture) { r.draw(world, scene, mut to) }
+priv fn draw_without_allocating(mut r: Renderer, world: World, scene: Scene, mut to: Picture) {
+    r.draw(world, scene, mut to)
+}
 
 test "a frame allocates nothing" (seed: u64) {
     verify.property(seed: seed, trials: 20) { mut t =>
         let (level, eye) = random_level(mut t)
-        let world = World.new(move level)
+        let world = World.new(move level, numbered())
         let r = Renderer.new(world)
         let to = Picture.new(64, 48)
         r.draw(world, Scene { camera: random_camera(mut t, eye) }, mut to)
@@ -303,5 +317,6 @@ test "a damaged level that can be read can be drawn" (seed: u64) {
 }
 
 test "an empty level shows nothing" {
-    assert as_text(drawn(bsp.Level {}, Camera { eye: bsp.vec3(0.0, 0.0, 0.0), angles: bsp.vec3(0.0, 0.0, 0.0) }, 2, 2)) == "..\n.."
+    let camera = Camera { eye: bsp.vec3(0.0, 0.0, 0.0), angles: bsp.vec3(0.0, 0.0, 0.0) }
+    assert as_text(drawn(bsp.Level {}, camera, 2, 2)) == "..\n.."
 }
