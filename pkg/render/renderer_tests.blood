@@ -7,10 +7,21 @@ priv fn drawn(level: bsp.Level, camera: Camera, width: u64, height: u64) -> Pict
 
 /// One frame of a level with colours for its light, or with none.
 priv fn drawn_lit(level: bsp.Level, lit: [u8], scene: Scene, width: u64, height: u64) -> Picture {
-    let world = World.new(level.clone(), numbered(), .Some(lit))
+    drawn_with(level, lit, [], scene, width, height)
+}
+
+/// The same with models. A thing has the number that its model has here.
+priv fn drawn_with(level: bsp.Level, lit: [u8], figures: [models.Model], scene: Scene, width: u64, height: u64) -> Picture {
+    let world = world_with(level, lit, figures)
     let to = Picture.new(width, height)
     draw_alone(mut Renderer.new(world), world, scene, mut to)
     to
+}
+
+priv fn world_with(level: bsp.Level, lit: [u8], figures: [models.Model]) -> World {
+    let world = World.new(level.clone(), numbered(), .Some(lit))
+    for i in 0..figures.len() { assert world.add_model(figures[i].clone()) == .Model(i.to_u32()) }
+    world
 }
 
 /// Draws on one core. A test of its own sees to it that more make no difference.
@@ -110,17 +121,20 @@ priv fn random_camera(mut t: std.Tape, eye: bsp.Vec3) -> Camera {
 priv fn up_to(mut t: std.Tape, most: f32) -> f32 { (t.pick(2001).to_f32() / 1000.0 - 1.0) * most }
 
 /// Compares a frame with what the rays hit. Returns how many pixels they agree on, or `None` if they differ.
-priv fn agreed_pixels(level: bsp.Level, lit: [u8], scene: Scene, width: u64, height: u64) -> Option<u64> {
-    let to = drawn_lit(level, lit, scene, width, height)
+priv fn agreed_pixels(
+    level: bsp.Level, lit: [u8], figures: [models.Model], scene: Scene, width: u64, height: u64,
+) -> Option<u64> {
+    let to = drawn_with(level, lit, figures, scene, width, height)
     let agreed: u64 = 0
     for y in 0..height {
         for x in 0..width {
-            let .Some(sure) = sure_hit(level, scene, width, height, x, y) else { continue }
+            let .Some(sure) = sure_hit(level, figures, scene, width, height, x, y) else { continue }
             let at = y * width + x
-            let (colour, nearness) = if sure is .Some(shown) {
-                (seen(level, lit, scene, shown), 1.0 / shown.hit.ahead)
-            } else {
-                ([0.0f64; 3], 0.0f64)
+            let (colour, nearness) = ([0.0f64; 3], 0.0f64)
+            if sure is .Some(shown) {
+                let .Some(seen) = seen(level, lit, scene, shown) else { continue }
+                colour = seen
+                nearness = 1.0 / shown.hit.ahead
             }
             if !is_close(to.pixel(x, y), colour) { return .None }
             if (to.pixels[at].nearness.to_f64() - nearness).abs() > nearness * 0.0001 { return .None }
@@ -130,18 +144,37 @@ priv fn agreed_pixels(level: bsp.Level, lit: [u8], scene: Scene, width: u64, hei
     .Some(agreed)
 }
 
-/// The colour of what a pixel shows in the light on it, as red, green and blue up to 255.
-priv fn seen(level: bsp.Level, lit: [u8], scene: Scene, shown: Shown) -> [f64; 3] {
+/// The colour of what a pixel shows in the light on it, as red, green and blue up to 255. `None` if the light can't be
+/// told for sure.
+priv fn seen(level: bsp.Level, lit: [u8], scene: Scene, shown: Shown) -> Option<[f64; 3]> {
+    let hit = shown.hit
     let painted = shown.paint.colour
-    let info = level.tex_infos[level.faces[shown.hit.face].tex_info.to_u64()]
-    let .Some(texture) = level.textures.get(info.texture.to_u64()) else { return painted }
-    let is_liquid = texture.name.starts_with("*")
-    if texture.name.starts_with("sky") || is_liquid && info.flags == 1 { return painted }
-    let light = light_on(level, lit, scene, shown.hit.face, shown.hit.s, shown.hit.t)
-    let shine = if is_liquid { 0.0 } else { shown.paint.shine }
+    let (light, shine) = ([1.0f64; 3], shown.paint.shine)
+    if hit.thing is .Some(i) && scene.things[i].shape is .Model(_) {
+        let thing = scene.things[i]
+        if !thing.glows && !level.light.is_empty() {
+            let .Some(at_feet) = light_at_feet(level, lit, scene, thing.place) else { return .None }
+            for part in 0..3 { light[part] = at_feet[part] * hit.share }
+        }
+    } else {
+        if is_painted(level, hit.face) { return .Some(painted) }
+        light = light_on(level, lit, scene, hit.face, hit.s, hit.t)
+        if is_named(level, hit.face, "*") { shine = 0.0 }
+    }
     let seen = [0.0f64; 3]
     for part in 0..3 { seen[part] = std.f64.min(painted[part] * (light[part] + shine), 255.0) }
-    seen
+    .Some(seen)
+}
+
+/// Whether a face shows as it was painted, with no light on it: the sky, and liquids that say so.
+pub fn is_painted(level: bsp.Level, face: u64) -> bool {
+    is_named(level, face, "sky") || is_named(level, face, "*") && level.tex_infos[level.faces[face].tex_info.to_u64()].flags == 1
+}
+
+/// Whether the name of a face's texture starts like that.
+priv fn is_named(level: bsp.Level, face: u64, start: str) -> bool {
+    let info = level.tex_infos[level.faces[face].tex_info.to_u64()]
+    level.textures.get(info.texture.to_u64()) is .Some(texture) && texture.name.starts_with(start)
 }
 
 /// Whether a pixel is that colour, but for rounding.
@@ -205,8 +238,9 @@ test "every pixel shows what a ray through it hits first" (seed: u64) {
         let colours = if kind == 0 { [] } else { random_lamps(mut t, mut level) }
         let lit = if kind == 1 { [] } else { colours.view_of() }
         let scene = random_flicker(mut t, camera)
-        scene.things = random_things(mut t, level, camera.eye)
-        let .Some(agreed) = agreed_pixels(level, lit, scene, 24, 18) else { return false }
+        let figures = [random_figure(mut t) for _ in 0..2]
+        scene.things = random_things(mut t, level, figures.len(), camera)
+        let .Some(agreed) = agreed_pixels(level, lit, figures, scene, 24, 18) else { return false }
         // Few pixels are too near to an edge to say.
         agreed > 24 * 18 * 9 / 10
     }
@@ -310,14 +344,15 @@ test "the light of the last frame doesn't stay" (seed: u64) {
         paint(mut t, mut level)
         add_random_boxes(mut t, mut level)
         let lit = random_lamps(mut t, mut level)
-        let world = World.new(level.clone(), numbered(), .Some(lit))
+        let figures = [random_figure(mut t) for _ in 0..2]
+        let world = world_with(level, lit, figures)
         let r = Renderer.new(world)
         let to = Picture.new(24, 18)
         for _ in 0..5 {
             let scene = random_flicker(mut t, random_camera(mut t, eye))
-            scene.things = random_things(mut t, level, eye)
+            scene.things = random_things(mut t, level, figures.len(), scene.camera)
             draw_alone(mut r, world, scene, mut to)
-            if to.pixels != drawn_lit(level, lit, scene, 24, 18).pixels { return false }
+            if to.pixels != drawn_with(level, lit, figures, scene, 24, 18).pixels { return false }
         }
         true
     }
@@ -330,8 +365,9 @@ test "a picture is the same on any number of cores" (seed: u64) {
         add_random_boxes(mut t, mut level)
         let lit = random_lamps(mut t, mut level)
         let scene = random_flicker(mut t, random_camera(mut t, eye))
-        scene.things = random_things(mut t, level, eye)
-        let world = World.new(move level, numbered(), .Some(lit))
+        let figures = [random_figure(mut t) for _ in 0..2]
+        scene.things = random_things(mut t, level, figures.len(), scene.camera)
+        let world = world_with(level, lit, figures)
         let r = Renderer.new(world)
         let (one, many) = (Picture.new(64, 48), Picture.new(64, 48))
         // One band for all of it can only be worked on by one core.
@@ -358,17 +394,19 @@ test "a frame allocates nothing once there's room for all it shows" (seed: u64) 
         paint(mut t, mut level)
         add_random_boxes(mut t, mut level)
         let lit = random_lamps(mut t, mut level)
-        let world = World.new(move level, numbered(), .Some(lit))
+        let figures = [random_figure(mut t) for _ in 0..2]
+        let world = world_with(level, lit, figures)
         let r = Renderer.new(world)
         let to = Picture.new(64, 48)
         for _ in 0..10 {
             let scene = random_flicker(mut t, random_camera(mut t, eye))
-            scene.things = random_things(mut t, world.level, eye)
+            scene.things = random_things(mut t, level, figures.len(), scene.camera)
+            // Its lights change, and items spin.
+            let later = Scene { time: scene.time + 0.1, ..scene.clone() }
             draw_alone(mut r, world, scene, mut to)
-            // Its lights are the only thing that changes.
-            scene.time += 0.1
+            draw_alone(mut r, world, later, mut to)
             provide { std.tasks.Tasks.Deterministic } { draw_without_allocating(mut r, world, scene, mut to) }
-            provide { std.tasks.PoolTasks } { draw_without_allocating(mut r, world, scene, mut to) }
+            provide { std.tasks.PoolTasks } { draw_without_allocating(mut r, world, later, mut to) }
         }
         true
     }
@@ -419,9 +457,10 @@ test "a damaged level that can be read can be drawn" (seed: u64) {
         let (level, middle) = random_level(mut t)
         paint(mut t, mut level)
         add_random_boxes(mut t, mut level)
-        let things = random_things(mut t, level, middle)
+        let figures = [random_figure(mut t) for _ in 0..2]
+        let things = random_things(mut t, level, figures.len(), Camera { eye: middle, angles: NOWHERE })
         let .Some(level) = damaged(mut t, level) else { return true }
-        let world = World.new(move level, numbered(), .None)
+        let world = world_with(level, [], figures)
         let r = Renderer.new(world)
         let to = Picture.new(24, 18)
         for _ in 0..4 { draw_alone(mut r, world, Scene { camera: random_camera(mut t, middle), things: things.clone() }, mut to) }

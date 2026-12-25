@@ -1,0 +1,190 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Follows com_mesh.c in FTEQW. Copyright id Software and others: see COPYRIGHT.
+
+/// Monsters, items and torches: `progs/*.mdl`. A model is a net of triangles with a picture on it, its skin. For each
+/// pose the file says where the corners of the net are.
+namespace models
+
+pub struct Model {
+    /// How large all skins are, in texels.
+    pub width: u32
+    pub height: u32
+    pub skins: Vec<Skin>
+    /// The pictures of the skins, whose texels are colours of the palette. In a model with holes, 255 is one.
+    pub pictures: Vec<Vec<u8>>
+    pub has_holes: bool
+    pub triangles: Vec<Triangle>
+    pub frames: Vec<Frame>
+    /// Where the vertices are in each pose, one pose after another.
+    pub vertices: Vec<Vertex>
+    /// How many a pose has.
+    pub vertex_count: u32
+    /// A vertex is at its numbers times `scale`, plus `origin`.
+    pub scale: bsp.Vec3
+    pub origin: bsp.Vec3
+    /// Whether it lies on the ground and spins, as weapons and keys do.
+    pub spins: bool
+}
+
+/// A skin that has several pictures shows them one after another, over and over.
+@derive(Copy, Eq, Show)
+pub struct Skin {
+    pub first_picture: u32
+    pub picture_count: u32
+    /// How many seconds each picture stays.
+    pub interval: f32
+}
+
+/// A frame of an animation, by the number that the game has for it. One with several poses runs by itself, over and over.
+@derive(Copy, Eq, Show)
+pub struct Frame {
+    pub first_pose: u32
+    pub pose_count: u32
+    /// How many seconds it takes from each pose to the next.
+    pub interval: f32
+}
+
+/// It's seen from the side where its corners go round with the clock.
+@derive(Copy, Eq, Show)
+pub struct Triangle { pub corners: [Corner; 3] }
+
+@derive(Copy, Eq, Show)
+pub struct Corner {
+    /// Its number in each pose.
+    pub vertex: u32
+    /// Which place of the skin is there, in texels.
+    pub s: f32
+    pub t: f32
+}
+
+@derive(Copy, Eq, Show)
+pub struct Vertex {
+    pub place: [u8; 3]
+    /// Which way the surface faces there: a number in `NORMALS`.
+    pub normal: u8
+}
+
+priv const VERSION: u32 = 6
+
+/// The bits of its flags that matter to its looks.
+priv const SPINS: u32 = 8
+priv const HAS_HOLES: u32 = 1 << 14
+
+/// The bytes before a pose's vertices: two corners of a box around it, and its name.
+priv const POSE_HEADER: u64 = 24
+
+/// Reads a model. Files for other games than Quake are refused.
+pub fn Model.from_bytes(d: [u8]) -> Model fails { Error } {
+    let r = std.bytes.Reader.new(d)
+    if !std.bytes.starts_with(d, "IDPO") { fail .Damaged }
+    skip(mut r, 4)?
+    if number(mut r)? != VERSION { fail .Damaged }
+    let (scale, origin) = (place(mut r)?, place(mut r)?)
+    // How far it reaches, and where its eyes are.
+    skip(mut r, 16)?
+    let (skin_count, width, height) = (number(mut r)?, number(mut r)?, number(mut r)?)
+    let (vertex_count, triangle_count, frame_count) = (number(mut r)?, number(mut r)?, number(mut r)?)
+    // Whether all of its kind move in step, its flags, and how large its triangles are.
+    skip(mut r, 4)?
+    let flags = number(mut r)?
+    skip(mut r, 4)?
+    if skin_count == 0 || width == 0 || height == 0 || vertex_count < 3 || triangle_count == 0 || frame_count == 0 { fail .Damaged }
+    let m = Model {
+        width, height, skins: [], pictures: [], has_holes: flags & HAS_HOLES != 0, triangles: [], frames: [], vertices: [],
+        vertex_count, scale, origin, spins: flags & SPINS != 0,
+    }
+    for _ in 0..skin_count { m.read_skin(mut r)? }
+    m.read_triangles(mut r, triangle_count)?
+    for _ in 0..frame_count { m.read_frame(mut r)? }
+    // As in every engine, only a first skin with one picture gets this.
+    if m.skins[0].picture_count == 1 { fill_background(mut m.pictures[0], width.to_u64()) }
+    if m.has_holes { for picture in mut m.pictures { for texel in mut picture { if texel == 0 { texel = 255 } } } }
+    m
+}
+
+/// A skin is one picture, or a group of them.
+priv fn Model.read_skin(mut m: Model, mut r: std.bytes.Reader) fails { Error } {
+    let (picture_count, interval) = if number(mut r)? == 0 { (1u32, 1.0f32) } else { read_group(mut r)? }
+    let skin = Skin { first_picture: m.pictures.len().to_u32(), picture_count, interval }
+    for _ in 0..picture_count { m.pictures.push(taken(mut r, m.width.to_u64() * m.height.to_u64())?.to_vec()) }
+    m.skins.push(skin)
+}
+
+/// A frame is one pose, or a group of them.
+priv fn Model.read_frame(mut m: Model, mut r: std.bytes.Reader) fails { Error } {
+    let first_pose = (m.vertices.len() / m.vertex_count.to_u64()).to_u32()
+    let kind = number(mut r)?
+    // A group starts with a box around all of its poses. Some files have the bytes of its kind the wrong way round.
+    if kind != 0 && kind != 1 && kind != 0x0100_0000 { fail .Damaged }
+    let (pose_count, interval) = if kind == 0 { (1u32, 1.0f32) } else { read_posed_group(mut r)? }
+    for _ in 0..pose_count {
+        skip(mut r, POSE_HEADER)?
+        let bytes = taken(mut r, m.vertex_count.to_u64() * 4)?
+        for i in 0..m.vertex_count.to_u64() {
+            let normal = std.num.min(bytes[i * 4 + 3], (NORMALS.len() - 1).to_u8())
+            m.vertices.push(Vertex { place: [bytes[i * 4], bytes[i * 4 + 1], bytes[i * 4 + 2]], normal })
+        }
+    }
+    m.frames.push(Frame { first_pose, pose_count, interval })
+}
+
+/// How many there are in a group, and the time that each has. Every one has its own in the file, but as in FTEQW the
+/// first counts for all.
+priv fn read_group(mut r: std.bytes.Reader) -> (u32, f32) fails { Error } { read_intervals(mut r, number(mut r)?)? }
+
+/// The same, with a box around all poses in between.
+priv fn read_posed_group(mut r: std.bytes.Reader) -> (u32, f32) fails { Error } {
+    let count = number(mut r)?
+    skip(mut r, 8)?
+    read_intervals(mut r, count)?
+}
+
+priv fn read_intervals(mut r: std.bytes.Reader, count: u32) -> (u32, f32) fails { Error } {
+    if count == 0 { fail .Damaged }
+    let interval = real(mut r)?
+    skip(mut r, (count.to_u64() - 1) * 4)?
+    (count, if interval > 0.0 { interval } else { 0.1 })
+}
+
+/// Which place of the skin each vertex has, and then the triangles between them.
+priv fn Model.read_triangles(mut m: Model, mut r: std.bytes.Reader, count: u32) fails { Error } {
+    let seams = taken(mut r, m.vertex_count.to_u64() * 12)?.to_vec()
+    for _ in 0..count {
+        let is_front = number(mut r)? != 0
+        let corners = [Corner { vertex: 0, s: 0.0, t: 0.0 }; 3]
+        for corner in mut corners {
+            let vertex = number(mut r)?
+            // As in FTEQW, a triangle that has a vertex too many isn't seen.
+            if vertex >= m.vertex_count { continue }
+            let at = vertex.to_u64() * 12
+            // The front of the body has the left half of the skin, and its back the right half. A vertex between them
+            // has its place on the left one.
+            let is_moved = std.bytes.load_u32_le(seams, at) != 0 && !is_front
+            corner = Corner {
+                vertex,
+                s: middle_of(seams, at + 4) + (if is_moved { m.width.to_f32() / 2.0 } else { 0.0 }),
+                t: middle_of(seams, at + 8),
+            }
+        }
+        m.triangles.push(Triangle { corners })
+    }
+}
+
+/// The middle of the texel whose number is there. It can be below 0.
+priv fn middle_of(d: [u8], at: u64) -> f32 { std.bytes.load_i32_le(d, at).to_f32() + 0.5 }
+
+priv fn number(mut r: std.bytes.Reader) -> u32 fails { Error } {
+    let .Some(x) = r.u32_le() else { fail .Damaged }
+    x
+}
+
+priv fn real(mut r: std.bytes.Reader) -> f32 fails { Error } { std.f32.from_bits(number(mut r)?) }
+
+priv fn place(mut r: std.bytes.Reader) -> bsp.Vec3 fails { Error } { bsp.vec3(real(mut r)?, real(mut r)?, real(mut r)?) }
+
+priv fn taken(mut r: std.bytes.Reader, count: u64) -> [u8] fails { Error } {
+    let .Some(bytes) = r.take(count) else { fail .Damaged }
+    bytes
+}
+
+priv fn skip(mut r: std.bytes.Reader, count: u64) fails { Error } { let _ = taken(mut r, count)? }

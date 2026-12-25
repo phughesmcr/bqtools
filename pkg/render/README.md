@@ -15,7 +15,7 @@ provide { std.tasks.PoolTasks } {
 picture.rgba()                                      // four bytes a pixel, as windows and PNG files take them
 ```
 
-So far it draws the level itself, with its textures, its light, its water and its sky, and the doors, lifts and buttons in it. Monsters and items come next.
+It draws the level with its textures, its light, its water and its sky, and what is in it: doors, lifts and buttons, monsters, items and torches.
 
 | File | |
 |---|---|
@@ -30,14 +30,16 @@ So far it draws the level itself, with its textures, its light, its water and it
 | [renderer.blood](renderer.blood) | Goes through the level from near to far, and makes a plan of what is in the picture |
 | [plan.blood](plan.blood) | That plan: polygons, and how each lies in the picture |
 | [bands.blood](bands.blood) | Colours the picture by the plan, on every core |
+| [figures.blood](figures.blood) | Adds monsters, items and torches to it |
+| [floors.blood](floors.blood) | The light at their feet |
 | [sight.blood](sight.blood) | What the level's visibility table lets you see |
 | [view.blood](view.blood) | Where places come out in the picture |
 | [outline.blood](outline.blood) | Which pixels a polygon covers |
-| [surface.blood](surface.blood) | Which texel a face has at each pixel |
-| [fill.blood](fill.blood) | Colours the pixels, of walls and of fences with holes |
+| [surface.blood](surface.blood) | Which texel a face or a triangle has at each pixel |
+| [fill.blood](fill.blood) | Colours the pixels, of walls, of fences with holes and of monsters |
 | [liquids.blood](liquids.blood) | Colours those of water, slime, lava and teleporters |
 | [sky.blood](sky.blood) | Colours those of the sky |
-| [testing/](testing/rooms_tests.blood) | Small levels for the tests, and a slow and obvious way to [draw](testing/rays_tests.blood) and to [light](testing/lamps_tests.blood) them that the real one has to agree with |
+| [testing/](testing/rooms_tests.blood) | Small levels and [monsters](testing/monsters_tests.blood) for the tests, and a slow and obvious way to [draw](testing/rays_tests.blood) and to [light](testing/lamps_tests.blood) them that the real one has to agree with |
 
 ## How it draws
 
@@ -72,7 +74,7 @@ The start of a texture's name can make it more than a picture. All of these are 
 
 Doors, lifts and buttons have the first set while their `frame` is 0, and the second set otherwise. So a button changes when it's pressed.
 
-There's no fog, no pictures of a sky in files of their own, and no water that you can look through.
+There's no fog, no pictures of a sky in files of their own, and no water that you can look through. The grid of light for monsters that some newer levels have (`LIGHTGRID_OCTREE`) isn't used.
 
 ## Things
 
@@ -86,6 +88,17 @@ renderer.draw(world, render.Scene { camera, time, things: [door] }, mut picture)
 A few things have a level file of their own, such as a box of shells. `World.add_level` takes that and gives you its shape. Add all of them before you make the renderer.
 
 The light on a door stays as it was measured where the door was made, wherever it goes. It lies a tiny bit further away than it is, so that it doesn't flicker where it's flush with a wall.
+
+A monster, an item or a torch is a model from a file, and `World.add_model` gives you its shape:
+
+```text
+let dog = world.add_model(models.Model.from_bytes(bytes)?)
+let thing = render.Thing { shape: dog, place, angles, frame: 7, last_frame: 6, progress: 0.4, skin: 0, glows: false }
+```
+
+A game moves its monsters ten times a second. So that they move smoothly all the same, a thing says which frame it had before, and how far it is on its way from there to `frame`. A frame of several poses, such as a torch's, goes through them by itself, and `age` says since when. Skins with several pictures show them in turn, and weapons and keys spin. If a model has no such frame or skin, one that it has takes its place, as in FTEQW.
+
+A model gets the light of the floor under it. The sides that face up and east get more of it than the others. `glows` is for flames, which give their own.
 
 ## Light
 
@@ -104,7 +117,11 @@ Everything has the shape, the place and the light that it has in FTEQW. In pictu
 - **Each pixel chooses a size** by how much of the texture it covers. FTEQW goes by the longer side of that, which is smoother on the ground ahead, and more blurred. Quake chose one size for a whole face.
 - **Light goes smoothly from one step of its pattern to the next.** FTEQW jumps ten times a second, unless `r_lightstylesmooth` is on. A step of six letters or more still is a jump, so a broken lamp flickers as it should.
 - **A door never flickers where it's flush with a wall.** FTEQW sees to that in Quake's own levels only.
-- **Walls have no shine.** FTEQW puts a faint one around the middle of what you look at (`gl_specular`), which adds up to 2 of 255.
+- **Nothing has a shine.** FTEQW puts a faint one around the middle of what you look at (`gl_specular`), which adds up to 2 of 255 on walls and more on monsters.
+- **The light under a monster is a blend of the four samples around it**, as it is on the floor itself. FTEQW takes one of the four, and a monster gets brighter and darker in steps as it walks.
+- **Only a floor gives light to a monster.** FTEQW takes the first face on the way down, from whichever side, so a monster under a low ceiling can get the light of the room above.
+- **A frame's light and shade go smoothly to the next**, as its shape does.
+- **In a level without light, monsters look as they were painted**, like everything else in it. In FTEQW they are half black.
 
 ## What it can take
 
