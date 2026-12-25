@@ -9,6 +9,7 @@ blood build bqbsp.main
 ```text
 $ ./bqbsp room.map
 room.map:131: no WAD has the texture `door02`
+room.map:190: this brush has no inside, so it's left out
 room.map: 14 entities, 52 brushes, 316 sides, 9 textures
   func_detail: 2 entities, 8 brushes
   func_door: 1 entity, 2 brushes
@@ -17,7 +18,7 @@ $ ./bqbsp broken.map
 broken.map:212: expected a number, found `x`
 ```
 
-[mapfile](../../pkg/mapfile/README.md) says which formats it reads. Only a map that can't be read is refused, with exit status 1. Anything else is a warning, and the status stays 0.
+[mapfile](../../pkg/mapfile/README.md) says which formats it reads. Only a map that can't be read is refused, with exit status 1. Anything else is a warning, and the status stays 0. [mapc](../../pkg/mapc/README.md) says what each texture and class does to a brush.
 
 ## Textures
 
