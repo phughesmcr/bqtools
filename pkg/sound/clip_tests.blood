@@ -1,0 +1,114 @@
+namespace sound
+
+/// A chunk of a WAV file.
+priv fn chunk(name: str, body: [u8]) -> Vec<u8> {
+    let b = std.bytes.Bytes.new()
+    b.push_str(name)
+    b.push_u32_le(body.len().to_u32())
+    b.push_bytes(body)
+    if body.len() % 2 == 1 { b.push_byte(0) }
+    std.bytes.Bytes.into_vec(move b)
+}
+
+/// A `fmt ` chunk.
+priv fn format(kind: u16, channels: u16, rate: u32, bits: u16) -> Vec<u8> {
+    let b = std.bytes.Bytes.new()
+    b.push_u16_le(kind)
+    b.push_u16_le(channels)
+    b.push_u32_le(rate)
+    b.push_u32_le(0)
+    b.push_u16_le(0)
+    b.push_u16_le(bits)
+    chunk("fmt ", b.view_of())
+}
+
+/// A cue at a sample.
+priv fn cue(at: u32) -> Vec<u8> {
+    let b = std.bytes.Bytes.new()
+    for number in [1u32, 0, 0, 0, 0, 0, at] { b.push_u32_le(number) }
+    chunk("cue ", b.view_of())
+}
+
+/// How many samples the cue is long.
+priv fn mark(length: u32) -> Vec<u8> {
+    let b = std.bytes.Bytes.new()
+    b.push_str("adtlltxt")
+    b.push_u32_le(20)
+    b.push_u32_le(0)
+    b.push_u32_le(length)
+    b.push_str("mark")
+    chunk("LIST", b.view_of())
+}
+
+/// A WAV file of these chunks. The size at its start is wrong, as it is in some games.
+pub fn wav(chunks: [Vec<u8>]) -> Vec<u8> {
+    let b = std.bytes.Bytes.new()
+    b.push_str("RIFF")
+    b.push_u32_le(7)
+    b.push_str("WAVE")
+    for each in chunks { b.push_bytes(each) }
+    std.bytes.Bytes.into_vec(move b)
+}
+
+/// The simplest file: one channel of bytes.
+pub fn wav_of(rate: u32, bytes: [u8]) -> Vec<u8> { wav([format(1, 1, rate, 8), chunk("data", bytes)]) }
+
+test "8 and 16 bits mean the same" {
+    assert Clip.from_wav(wav_of(11025, [128, 255, 0]))? == Clip { samples: [0, 32512, -32768], rate: 11025 }
+    let wide = wav([format(1, 1, 22050, 16), chunk("data", [0, 0, 0xff, 0x7f, 0, 0x80])])
+    assert Clip.from_wav(wide)? == Clip { samples: [0, 32767, -32768], rate: 22050 }
+}
+
+test "several channels become one" {
+    let pairs = wav([format(1, 2, 11025, 8), chunk("data", [128, 130, 0, 0, 255, 1, 77])])
+    assert Clip.from_wav(pairs)?.samples == [256, -32768, 0]
+}
+
+/// A file of five bytes from 128 on, with these chunks after them.
+priv fn five_and(more: [Vec<u8>]) -> Vec<u8> {
+    let file = wav([format(1, 1, 11025, 8), chunk("data", [128, 129, 130, 131, 132])])
+    for each in more { file.append_move(each.clone()) }
+    file
+}
+
+test "a cue says where a sound repeats from, and a mark after it where that ends" {
+    let plain = Clip.from_wav(five_and([cue(2)]))?
+    assert plain.samples.len() == 5 && plain.repeats_from == .Some(2)
+    let marked = Clip.from_wav(five_and([cue(1), mark(3)]))?
+    assert marked.samples == [0, 256, 512, 768] && marked.repeats_from == .Some(1)
+    // Neither can go past the end.
+    let long = Clip.from_wav(five_and([cue(1), mark(std.u32.MAX)]))?
+    assert long.samples.len() == 5 && long.repeats_from == .Some(1)
+    assert Clip.from_wav(five_and([cue(5)]))?.repeats_from == .None
+}
+
+test "other chunks don't matter, and one can say that it's longer than the file" {
+    let whole = wav([chunk("JUNK", [1, 2, 3]), format(1, 1, 11025, 8), chunk("LIST", b"INFO"), chunk("data", [128, 129, 130, 131])])
+    assert Clip.from_wav(whole)?.samples.len() == 4
+    assert Clip.from_wav(whole[..whole.len() - 2])?.samples == [0, 256]
+}
+
+test "what can't play says why" {
+    let data = chunk("data", [1, 2, 3, 4])
+    for file in [b"R".to_vec(), b"RIFF".to_vec(), b"OggS and so on, for long enough".to_vec(), wav([data.clone()]), wav([format(1, 1, 11025, 8)])] {
+        assert (try Clip.from_wav(file)) == .Err(.NotWav)
+    }
+    for head in [format(3, 1, 11025, 32), format(2, 1, 11025, 4), format(1, 0, 11025, 8), format(1, 1, 0, 8), format(1, 1, 11025, 24)] {
+        assert (try Clip.from_wav(wav([head.clone(), data.clone()]))) == .Err(.Unsupported)
+    }
+}
+
+test "damaged files do no harm" {
+    let whole = wav([format(1, 2, 11025, 16), cue(3), mark(9), chunk("data", Vec.filled(64, 7u8))])
+    let random = std.rand.seeded(5)
+    for _ in 0..2000 {
+        let file = whole.clone()
+        for _ in 0u64..3 { file[random.below(file.len())] = random.below(256).to_u8() }
+        file.truncate(random.below(file.len() + 1))
+        let is_sound = match try Clip.from_wav(file) {
+            .Ok(clip) => clip.repeats_from is .None || (clip.repeats_from ?? 0) < clip.samples.len()
+            .Err(_) => true
+        }
+        assert is_sound
+    }
+}
