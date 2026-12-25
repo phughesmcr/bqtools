@@ -108,11 +108,10 @@ priv fn agreed_pixels(level: bsp.Level, lit: [u8], scene: Scene, width: u64, hei
     let agreed: u64 = 0
     for y in 0..height {
         for x in 0..width {
-            let .Some(sure) = sure_hit(level, scene.camera, width, height, x, y) else { continue }
+            let .Some(sure) = sure_hit(level, scene, width, height, x, y) else { continue }
             let at = y * width + x
             let (colour, nearness) = if sure is .Some(shown) {
-                let light = light_on(level, lit, scene, shown.hit.face, shown.hit.s, shown.hit.t)
-                (colour_in(light, shown.colour), 1.0 / shown.hit.ahead)
+                (seen(level, lit, scene, shown), 1.0 / shown.hit.ahead)
             } else {
                 ([0.0f64; 3], 0.0f64)
             }
@@ -124,11 +123,16 @@ priv fn agreed_pixels(level: bsp.Level, lit: [u8], scene: Scene, width: u64, hei
     .Some(agreed)
 }
 
-/// A colour of the palette in that light, as red, green and blue up to 255.
-priv fn colour_in(light: [f64; 3], colour: u8) -> [f64; 3] {
-    let (red, green, blue) = numbered().rgb(colour)
+/// The colour of what a pixel shows in the light on it, as red, green and blue up to 255.
+priv fn seen(level: bsp.Level, lit: [u8], scene: Scene, shown: Shown) -> [f64; 3] {
+    let (red, green, blue) = numbered().rgb(shown.colour)
     let painted = [red.to_f64(), green.to_f64(), blue.to_f64()]
-    let shine = if colour >= 224 && colour != 255 { 1.0 } else { 0.0 }
+    let info = level.tex_infos[level.faces[shown.hit.face].tex_info.to_u64()]
+    let .Some(texture) = level.textures.get(info.texture.to_u64()) else { return painted }
+    let is_liquid = texture.name.starts_with("*")
+    if texture.name.starts_with("sky") || is_liquid && info.flags == 1 { return painted }
+    let light = light_on(level, lit, scene, shown.hit.face, shown.hit.s, shown.hit.t)
+    let shine = if !is_liquid && shown.colour >= 224 && shown.colour != 255 { 1.0 } else { 0.0 }
     let seen = [0.0f64; 3]
     for part in 0..3 { seen[part] = std.f64.min(painted[part] * (light[part] + shine), 255.0) }
     seen
@@ -141,20 +145,36 @@ priv fn is_close(pixel: (u8, u8, u8), colour: [f64; 3]) -> bool {
     true
 }
 
-/// Gives a level other textures: of odd sizes, each texel in a colour of its own, and lying at any angle and scale.
+/// Gives a level other textures: walls, fences, water, sky and some that take turns. They have odd sizes and lie at any
+/// angle and scale.
 priv fn paint(mut t: std.Tape, mut level: bsp.Level) {
     let canvases: Vec<Canvas> = []
-    for _ in 0..level.tex_infos.len() {
-        let (width, height, first) = (t.uint_span(1, 100).to_u32(), t.uint_span(1, 100).to_u32(), t.pick(1000))
-        // Neighbours have different colours, and so have the four sizes.
-        canvases.push(Canvas.new(width, height) { m, i => ((first + m * 59 + i * 37) % 255 + 1).to_u8() })
+    for name in ["wall", "{fence", "*water", "sky"] {
+        canvases.push(motley(mut t, t.uint_span(1, 50).to_u32() * 2, t.uint_span(1, 100).to_u32()).named(name))
     }
+    let (width, height) = (t.uint_span(1, 100).to_u32(), t.uint_span(1, 100).to_u32())
+    for name in ["+1lamp", "+0lamp", "+blamp", "+2lamp", "+alamp"] { canvases.push(motley(mut t, width, height).named(name)) }
     level.textures = table_of(canvases)
     for info in mut level.tex_infos {
+        info.texture = t.pick(canvases.len()).to_u32()
+        info.flags = t.pick(2).to_u32()
         info.s = askew(mut t, info.s)
         info.t = askew(mut t, info.t)
         info.s_offset = up_to(mut t, 500.0)
         info.t_offset = up_to(mut t, 500.0)
+    }
+}
+
+/// A texture where neighbours have different colours, and so have the four sizes. A quarter are 0 or 255, for holes.
+priv fn motley(mut t: std.Tape, width: u32, height: u32) -> Canvas {
+    let first = t.pick(1000)
+    Canvas.new(width, height) { m, i =>
+        let texel = first + m * 59 + i * 37
+        match texel % 8 {
+            0 => 0
+            1 => 255
+            _ => (texel % 256).to_u8()
+        }
     }
 }
 
@@ -278,6 +298,7 @@ test "the next frame starts afresh" {
 test "the light of the last frame doesn't stay" (seed: u64) {
     verify.property(seed: seed, trials: 10) { mut t =>
         let (level, eye) = random_level(mut t)
+        paint(mut t, mut level)
         let lit = random_lamps(mut t, mut level)
         let world = World.new(level.clone(), numbered(), .Some(lit))
         let r = Renderer.new(world)
@@ -300,12 +321,14 @@ priv fn draw_without_allocating(mut r: Renderer, world: World, scene: Scene, mut
 test "a frame allocates nothing" (seed: u64) {
     verify.property(seed: seed, trials: 20) { mut t =>
         let (level, eye) = random_level(mut t)
-        let world = World.new(move level, numbered(), .None)
+        paint(mut t, mut level)
+        let lit = random_lamps(mut t, mut level)
+        let world = World.new(move level, numbered(), .Some(lit))
         let r = Renderer.new(world)
         let to = Picture.new(64, 48)
         r.draw(world, Scene { camera: random_camera(mut t, eye) }, mut to)
         for _ in 0..10 {
-            let scene = Scene { camera: random_camera(mut t, eye) }
+            let scene = random_flicker(mut t, random_camera(mut t, eye))
             draw_without_allocating(mut r, world, scene, mut to)
         }
         true
@@ -315,9 +338,10 @@ test "a frame allocates nothing" (seed: u64) {
 /// Numbers that sums go wrong with.
 priv const NASTY: [f32; 8] = [0.0, -1.0, 1e-30, 1e10, 3e38, std.f32.INFINITY, -std.f32.INFINITY, std.f32.NAN]
 
-test "no camera is too strange" (seed: u64) {
+test "no camera and no time is too strange" (seed: u64) {
     verify.property(seed: seed, trials: 200) { mut t =>
         let (level, middle) = random_level(mut t)
+        paint(mut t, mut level)
         let camera = Camera { eye: middle, angles: bsp.vec3(0.0, 0.0, 0.0) }
         for _ in 0..t.uint_span(1, 3) {
             let nasty = NASTY[t.pick(8)]
@@ -330,7 +354,8 @@ test "no camera is too strange" (seed: u64) {
                 _ => camera.pixel_aspect = nasty
             }
         }
-        drawn(level, camera, t.pick(20), t.pick(20)).height() < 20
+        let time = if t.pick(2) == 0 { NASTY[t.pick(8)].to_f64() } else { 1.0 }
+        drawn_lit(level, [], Scene { camera, time }, t.pick(20), t.pick(20)).height() < 20
     }
 }
 
@@ -353,6 +378,7 @@ priv fn damaged(mut t: std.Tape, level: bsp.Level) -> Option<bsp.Level> {
 test "a damaged level that can be read can be drawn" (seed: u64) {
     verify.property(seed: seed, trials: 200) { mut t =>
         let (level, middle) = random_level(mut t)
+        paint(mut t, mut level)
         let .Some(level) = damaged(mut t, level) else { return true }
         for _ in 0..4 { assert drawn(level, random_camera(mut t, middle), 24, 18).width() == 24 }
         true

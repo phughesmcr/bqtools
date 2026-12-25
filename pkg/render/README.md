@@ -13,21 +13,24 @@ renderer.draw(world, render.Scene { camera, time, light_styles }, mut picture)
 picture.rgba()                                      // four bytes a pixel, as windows and PNG files take them
 ```
 
-So far it draws the walls of the world, with their textures and the light on them.
+So far it draws the level itself, with its textures, its light, its water and its sky. Doors, monsters and all else that can move come next.
 
 | File | |
 |---|---|
 | [scene.blood](scene.blood) | What to draw in a frame: where the eye is, which way it looks, and how the lights flicker |
 | [picture.blood](picture.blood) | The pixels, and how near each one is |
 | [world.blood](world.blood) | A level made ready to draw |
-| [textures.blood](textures.blood) | The pictures on its walls |
+| [textures.blood](textures.blood) | The pictures on its walls, and what each is for |
+| [frames.blood](frames.blood) | Pictures that take turns, for lamps that blink and screens that run |
 | [light.blood](light.blood) | The light on those walls |
 | [renderer.blood](renderer.blood) | Goes through the level from near to far |
 | [sight.blood](sight.blood) | What the level's visibility table lets you see |
 | [view.blood](view.blood) | Where places come out in the picture |
 | [outline.blood](outline.blood) | Which pixels a polygon covers |
 | [surface.blood](surface.blood) | Which texel a face has at each pixel |
-| [fill.blood](fill.blood) | Colours the pixels |
+| [fill.blood](fill.blood) | Colours the pixels, of walls and of fences with holes |
+| [liquids.blood](liquids.blood) | Colours those of water, slime, lava and teleporters |
+| [sky.blood](sky.blood) | Colours those of the sky |
 | [testing/](testing/rooms_tests.blood) | Small levels for the tests, and a slow and obvious way to [draw](testing/rays_tests.blood) and to [light](testing/lamps_tests.blood) them that the real one has to agree with |
 
 ## How it draws
@@ -47,6 +50,17 @@ Every pixel shows one texel, the one in its middle. So a wall that you stand clo
 A texture comes in four sizes. Each pixel takes the one with the nearest to one texel for it, so that far walls glitter less when you move. Quake chose one size for a whole face.
 
 A face without a texture gets the chequered one of FTEQW. So does one whose texture is only a name, for a file of its own: this package doesn't look for that.
+
+The start of a texture's name can make it more than a picture. All of these are as in FTEQW:
+
+| Name | |
+|---|---|
+| `*water`, `!water` | A liquid. It swings to and fro by an eighth of its size. Most liquids have no light on them, and look as bright as they were painted. |
+| `sky` | Two layers of clouds, side by side in one picture. They move over the level, and the front one is twice as fast. Where it has colour 0 you see the back one. |
+| `{fence` | A wall with holes where it has colour 255. You see what's behind them. |
+| `+0lamp`, `+1lamp` … `+9lamp` | They take turns, five a second. If a number is missing they stand still. `+alamp` to `+jlamp` are a second set. |
+
+It has no fog, no pictures of a sky in files of their own, and no water that you can look through.
 
 ## Light
 
