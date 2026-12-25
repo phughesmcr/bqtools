@@ -18,6 +18,8 @@ pub struct Caster {
     priv tree: Tree
     /// Its faces, if some of them are fences. Then they stop the light, and not the tree.
     priv panes: Vec<Pane>
+    /// The picture of each fence, once for all faces that have it.
+    priv fences: Vec<Fence>
 }
 
 /// A face that light has to get through.
@@ -27,11 +29,13 @@ priv struct Pane {
     /// Ways out of the face, one for each edge, and how far along them the edge is.
     edges: Vec<(bsp.Vec3, f32)>
     info: bsp.TexInfo
-    /// The picture of a fence.
-    fence: Option<Fence>
+    /// Which of the model's pictures it has, if it's a fence.
+    fence: Option<u64>
 }
 
 priv struct Fence {
+    /// The number of the texture.
+    texture: u64
     width: u64
     height: u64
     texels: Vec<u8>
@@ -44,7 +48,9 @@ pub fn read_casters(l: bsp.Level, models: [Model]) -> Vec<Caster> {
         let .Some(shadow) = models[i].shadow else { continue }
         let m = models[i]
         let around = Box { low: l.models[i].low.add(m.offset), high: l.models[i].high.add(m.offset) }
-        casters.push(Caster { model: i, shadow, style: m.shadow_style, clear: m.clear, around, tree: Tree.from_model(l, i, m.offset), panes: read_panes(l, l.models[i], m.offset) })
+        let fences: Vec<Fence> = []
+        let panes = read_panes(l, l.models[i], m.offset, mut fences)
+        casters.push(Caster { model: i, shadow, style: m.shadow_style, clear: m.clear, around, tree: Tree.from_model(l, i, m.offset), panes, fences })
     }
     casters.sort_by_key { c => if c.style == 0 { 0u8 } else { 1 } }
     casters
@@ -95,7 +101,7 @@ priv fn is_open(place: bsp.Vec3, tree: Tree, casters: [Caster]) -> bool {
 pub fn Caster.find_shadows(c: Caster, from: bsp.Vec3, places: [bsp.Vec3], mut hidden: Vec<bool>) {
     if c.panes.is_empty() { return c.tree.find_shadows(from, places, mut hidden) }
     hidden.clear()
-    for place in places { hidden.push(c.panes.any { pane => pane.stops(from, place) }) }
+    for place in places { hidden.push(c.panes.any { pane => pane.meets(from, place, c.fences).is_some() }) }
 }
 
 /// The same for light that comes along `way`, from as far as `far`.
@@ -103,36 +109,32 @@ pub fn Caster.find_shadows_along(c: Caster, way: bsp.Vec3, far: f32, places: [bs
     if c.panes.is_empty() { return c.tree.find_dark(places, middle, way, far, mut hidden) }
     hidden.clear()
     let ray = way.scale(far)
-    for place in places { hidden.push(c.panes.any { pane => pane.stops(place.add(ray), place) }) }
+    for place in places { hidden.push(c.panes.any { pane => pane.meets(place.add(ray), place, c.fences).is_some() }) }
 }
 
 /// As `Tree.shorten`.
 pub fn Caster.shorten(c: Caster, places: [bsp.Vec3], middle: bsp.Vec3, ray: bsp.Vec3, mut free: Vec<f32>) {
     if c.panes.is_empty() { return c.tree.shorten(c.tree.root, places, middle, ray, mut free) }
     for i in 0..places.len() {
-        for pane in c.panes { if pane.meets(places[i], places[i].add(ray)) is .Some(share) { free[i] = free[i].min(share) } }
+        for pane in c.panes { if pane.meets(places[i], places[i].add(ray), c.fences) is .Some(share) { free[i] = free[i].min(share) } }
     }
 }
 
-/// The faces of a model with a fence, or nothing if it has none.
-priv fn read_panes(l: bsp.Level, m: bsp.Model, offset: bsp.Vec3) -> Vec<Pane> {
+/// The faces of a model with a fence, or nothing if it has none. `fences` gets their pictures.
+priv fn read_panes(l: bsp.Level, m: bsp.Model, offset: bsp.Vec3, mut fences: Vec<Fence>) -> Vec<Pane> {
     let panes: Vec<Pane> = []
-    let has_fence = false
     for i in m.first_face.to_u64()..std.num.min(m.first_face.to_u64() + m.face_count.to_u64(), l.faces.len()) {
         if l.faces[i].edge_count < 3 { continue }
-        let fence = read_fence(l, i)
-        has_fence = has_fence || fence.is_some()
-        panes.push(read_pane(l, l.faces[i], offset, move fence))
+        panes.push(read_pane(l, l.faces[i], offset, find_fence(l, i, mut fences)))
     }
-    if has_fence { panes } else { [] }
+    if fences.is_empty() { [] } else { panes }
 }
 
-priv fn read_pane(l: bsp.Level, f: bsp.Face, offset: bsp.Vec3, move fence: Option<Fence>) -> Pane {
+priv fn read_pane(l: bsp.Level, f: bsp.Face, offset: bsp.Vec3, fence: Option<u64>) -> Pane {
     let plane = l.planes[f.plane.to_u64()]
     let info = l.tex_infos[f.tex_info.to_u64()]
-    // The corners go round clockwise for those who look at the face.
-    let normal = plane.normal.scale(if f.is_back { -1.0 } else { 1.0 })
-    let corners = Vec.from_fn(f.edge_count.to_u64()) { i => face_corner(l, f, i.to_u32()).add(offset) }
+    let normal = face_normal(l, f)
+    let corners = Vec.from_fn(f.edge_count.to_u64()) { i => l.corner(f, i.to_u32()).add(offset) }
     let edges = Vec.from_fn(corners.len()) { i =>
         let out = normal.cross(corners[(i + 1) % corners.len()].sub(corners[i]))
         let length = out.dot(out).sqrt()
@@ -148,25 +150,28 @@ priv fn read_pane(l: bsp.Level, f: bsp.Face, offset: bsp.Vec3, move fence: Optio
     }
 }
 
-/// `None` if the face is no fence, or if its picture isn't in the level.
-priv fn read_fence(l: bsp.Level, face: u64) -> Option<Fence> {
-    let texture = l.textures.get(l.tex_infos[l.faces[face].tex_info.to_u64()].texture.to_u64())?
+/// The number of a face's picture in `fences`, which gets it with the first face that has it. It's `None` if the face is
+/// no fence, or if its picture isn't in the level.
+priv fn find_fence(l: bsp.Level, face: u64, mut fences: Vec<Fence>) -> Option<u64> {
+    let number = l.tex_infos[l.faces[face].tex_info.to_u64()].texture.to_u64()
+    if fences.find_index({ fence => fence.texture == number }) is .Some(at) { return .Some(at) }
+    let texture = l.textures.get(number)?
     let mips = texture.mips?
     if !std.bytes.starts_with(texture.name, "{") || mips[0].is_empty() { return .None }
-    .Some(Fence { width: texture.width.to_u64(), height: texture.height.to_u64(), texels: mips[0].to_vec() })
+    fences.push(Fence { texture: number, width: texture.width.to_u64(), height: texture.height.to_u64(), texels: mips[0].to_vec() })
+    .Some(fences.len() - 1)
 }
 
-priv fn Pane.stops(p: Pane, from: bsp.Vec3, to: bsp.Vec3) -> bool { p.meets(from, to).is_some() }
-
 /// Where along a line it meets the face, from 0 to 1. A hole is nothing to meet.
-priv fn Pane.meets(p: Pane, from: bsp.Vec3, to: bsp.Vec3) -> Option<f32> {
+priv fn Pane.meets(p: Pane, from: bsp.Vec3, to: bsp.Vec3, fences: [Fence]) -> Option<f32> {
     let start = from.dot(p.normal) - p.dist
     let end = to.dot(p.normal) - p.dist
     if (start >= 0.0) == (end >= 0.0) { return .None }
     let share = start / (start - end)
     let at = from.add(to.sub(from).scale(share))
     for (out, dist) in p.edges { if at.dot(out) > dist { return .None } }
-    let .Some(fence) = p.fence else { return .Some(share) }
+    let .Some(number) = p.fence else { return .Some(share) }
+    let fence = fences[number]
     let s = wrapped(at.dot(p.info.s) + p.info.s_offset, fence.width)
     let t = wrapped(at.dot(p.info.t) + p.info.t_offset, fence.height)
     if fence.texels[t * fence.width + s] == HOLE { .None } else { .Some(share) }

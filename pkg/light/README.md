@@ -74,6 +74,8 @@ Samples cover a little more than their face, so some of the places lie beyond it
 
 A place is in a wall if there's something solid between it and the nearest place on the face. Many places are right on the edge between a floor and a wall. Those are not in the wall, and neither is what's up to a tenth of a unit past it.
 
+A level with more than 268 million samples is damaged, and `light_level` refuses it with `TooBig` before it starts. The most that a real one was found to have is 9 million.
+
 ## Shadows
 
 A place is dark if there's something solid on the way to the lamp. Water, slime and lava let light through. The sky doesn't, and ericw-tools agrees. Doors and other models throw shadows only if they [ask for it](#models).
@@ -110,7 +112,7 @@ Every entity whose class starts with `light` is a lamp. As in id's `light`, so i
 | `style` | The light style that makes it flicker |
 | `targetname` | The name that switches it. `number_styles` gives each name a style, from 32 to 63 |
 | `target` | Makes it a spotlight that shines at the entity of that name |
-| `mangle` | Makes it a spotlight, by yaw and pitch |
+| `mangle` | Makes it a spotlight, by yaw and pitch, if it has no target |
 | `angle`, `_softangle` | How wide a spotlight is, and the part in its middle that has the full light |
 | `_anglescale` | How much darker a face gets as it turns away. If there's none it's the world's, and 0.5 without that |
 | `_falloff` | How far away a lamp with `delay` 0 has faded to nothing, instead of `wait` |
@@ -124,7 +126,7 @@ Every entity whose class starts with `light` is a lamp. As in id's `light`, so i
 
 A lamp that's no more than 2 units deep in a wall shines from beside it.
 
-In the world, `_dist` makes all lamps fade sooner. id's `light` knows `light`, `style`, `targetname`, `target` and `angle`. The other keys are those of ericw-tools, as its manual describes them. A key that starts with a line also counts without it, as it does there. Keys of its that do nothing here yet are what `find_warnings` reports.
+In the world, `_dist` makes all lamps fade sooner. id's `light` knows `light`, `style`, `targetname`, `target` and `angle`. The other keys are those of ericw-tools, as its manual describes them. A key that starts with a line also counts without it, as it does there. Keys of its that do nothing here yet are what `find_warnings` reports, and with `.Light` those that id's `light` doesn't know too.
 
 ## Surfaces
 
@@ -158,7 +160,7 @@ The first model is the world. Doors, lifts and so on are the others, and with `.
 |---|---|
 | `_minlight`, `_minlight_color` | The least light that each place has. A model without one, or with a lower one, has the world's. In the world, `light` is the same |
 | `_minlight_exclude`, and the same with `2` or `3` | A texture that doesn't get it |
-| `_maxlight` | No sample is brighter than this |
+| `_maxlight` | No sample is brighter than this, with the usual `_range` of 0.5 |
 | `_lightignore` | The model gets no light from lamps and suns, only the least light |
 | `_shadow` | It throws a shadow on everything |
 | `_shadowself`, `_shadowworldonly` | It throws one only on itself, or only on the world |
