@@ -188,7 +188,7 @@ This is one Blood workspace. The apps are commands to build and run, and the pac
 | [mapc](pkg/mapc/README.md) | Turns a map into a level. So far the trees of planes in it |
 | [render](pkg/render/README.md) | Draws a level from the inside, in software. So far without doors, monsters and items |
 | [models](pkg/models/README.md) | Reads what goes with a level. So far the palette |
-| [vis](pkg/vis/README.md) | Works out what can be seen from where. So far roughly |
+| [vis](pkg/vis/README.md) | Works out what can be seen from where |
 | [light](pkg/light/README.md) | Works out the light in a level, from its lamps |
 | [console](pkg/console/README.md) | Commands, settings, key bindings and the prompt |
 | [disk](pkg/disk/) | Reads files, in a PAK or not |

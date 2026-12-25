@@ -8,14 +8,18 @@ vis.fit(mut openings, level)?                      // checks that they belong to
 
 let openings = vis.find_openings(level, .Clear)?   // or finds them in the level itself
 
-let visible = vis.find_roughly(openings)           // what can be seen from where, at most
+let solver = vis.Solver.new(openings, 4000000000)? // works out what can be seen from where, in up to 4 GB
+while solver.step() {}                             // one round of it. `solver.progress()` says how far it is
+let visible = solver.finish()
+
 visible.sees(12, 40)                               // whether you see leaf 40 from leaf 12
 visible.store(mut level)?                          // puts it into the level
 
+vis.find_roughly(openings)                         // a much quicker answer that has too much in it
 vis.find_refused(level, .Clear, 200000, 1)         // looks for mistakes in the table of any level
 ```
 
-`find_roughly`, `store` and `find_refused` use every core, so they need `std.tasks.Tasks`.
+All of this uses every core, so it needs `std.tasks.Tasks`. The answer is the same however many there are. You can stop after any step: what isn't worked out by then keeps its rough answer, which never leaves anything out.
 
 | File | |
 |---|---|
@@ -25,11 +29,17 @@ vis.find_refused(level, .Clear, 200000, 1)         // looks for mistakes in the 
 | [liquids.blood](liquids.blood) | What stops sight |
 | [graph.blood](graph.blood) | The ways through the openings, sorted |
 | [rough.blood](rough.blood) | The rough answer, for 64 ways at a time |
+| [solver.blood](solver.blood) | The full answer for a level, in rounds |
+| [full.blood](full.blood) | The full answer for one way through an opening: follows every chain of openings from there |
+| [separators.blood](separators.blood) | The planes that bound what can be seen through two openings |
+| [beam.blood](beam.blood) | What lies between those planes, and what a chain can still reach |
+| [memory.blood](memory.blood) | What chains remember, so that later ones needn't look again |
+| [box.blood](box.blood) | Boxes around shapes |
 | [bits.blood](bits.blood) | Turns rows of bits into columns |
 | [visible.blood](visible.blood) | The answer, and how it gets into a level |
 | [line.blood](line.blood) | Which leaves a straight line goes through |
 | [sight.blood](sight.blood) | Tries a finished level with lines at random |
-| [testing/](testing/random_tests.blood) | Small levels for the tests, others that are made up at random, and [the rough answer worked out the slow way](testing/slow_tests.blood) |
+| [testing/](testing/random_tests.blood) | Small levels for the tests, others that are made up at random, and [both answers worked out the slow way](testing/slow_tests.blood) |
 
 ## Openings
 
@@ -66,7 +76,7 @@ A line of sight never turns. So once it's through an opening, whatever it goes t
 
 Whoever leaves room one through `a` looks up. The way into room two leads down through `b`, and no part of `b` is above `a`. So nobody in room one sees room two.
 
-`find_roughly` starts at every opening, both ways, and goes on through all others that pass this test. It never leaves out what can be seen, but it lets a line bend a little at every opening, so it finds too much. In Quake's e1m1 you see 118 leaves from the average one by id's own table, and 341 by the rough answer. The exact answer isn't written yet.
+`find_roughly` starts at every opening, both ways, and goes on through all others that pass this test. It never leaves out what can be seen, but it lets a line bend a little at every opening, so it finds too much. In Quake's e1m1 the average leaf sees 117 others in truth, and 341 by the rough answer.
 
 Openings that look the same way go together, up to 64 of them, with a bit for each. That works because they are sorted: what is in front of one of them is also in front of all that come before it.
 
@@ -79,8 +89,80 @@ These times are from an M4 Pro with 12 cores that was busy with other work (a lo
 | ad_azad | 29,138 | 108,626 | 3.5 to 5.3 s |
 | shib4, with its `.prt` file | 28,150 in 26,741 clusters | 104,649 | 4.0 to 9.9 s |
 
+## The full answer
+
+A line that gets through a chain of openings has to get through every two of them. So take the first opening and the last one so far, and all planes that touch an edge of one and a corner of the other, with one opening on each side. Behind the last opening, every line through both stays between those planes. They cut the next opening down to the part that can be seen, and if nothing is left of it, the chain ends there. id's `vis` found this out in 1996.
+
+Computers round, so each plane is a little off, and the farther away it cuts, the more that matters. Cut a sliver too much, and there is a hole in the world. So it's worked out how far off a plane can be at both openings, and how many times farther than the way between them any line in the level can go on. That says how far off it can be at the end, and it moves back by that much:
+
+```text
+     first             second
+      +                 +
+      |'-.              |
+      |   '-.           |
+      |      '-.        |
+      |         '-.     |
+      |            '-.  |
+      +               '-+
+                         '-.
+                        .   '-.      the lowest line through both
+                           .   '-.
+                              .   '-.
+           the plane that cuts   .   '-.
+```
+
+A plane that is `a` too high at the first opening and `b` too high at the second is up to `b + n(a + b)` too high after `n` times the way between them. Between openings that are 16 units apart, that's about a hundred-thousandth of a unit at the far end of a level 8,000 units long. What the planes let through because of it is at worst a pair of leaves too many, never one too few.
+
+Following every chain would take forever, so they help each other:
+
+- **Rounds.** Openings that see little go first. When one is finished, what it sees is all that a chain can see through it, which spares the later ones most of their work. In what order the cores finish must not change the answer. So 512 ways through openings are done at a time, on every core. They use what earlier rounds found, and nothing of their own round.
+- **Memory.** A chain ends where an earlier one came through with at least as much of both openings, and could go everywhere that this one can.
+- **Looking ahead.** Every few steps, a quick search finds out which leaves the beam between the planes can still reach at all.
+
+These are LibreQuake's `.map` files with the `.prt` files that blood-qbsp wrote for them, on an M4 Pro with 12 cores:
+
+| Level | Leaves seen on average | Here | blood-qbsp | ericw-tools 2.0.0-alpha11 |
+|---|---|---|---|---|
+| lqdm12 | 143 of 500 | 0.6 s | 0.5 s | 2.9 s |
+| lqdm2 | 437 of 1,652 | 19 s | 20 s | 290 s |
+| lqdm1 | 696 of 2,215 | 76 s | 78 s | 1,291 s |
+| lqdm6 | 1,026 of 3,901 | 213 s | 200 s | not tried |
+
+These are seconds of one core, added up over all of them, because the machine was busy with other work and the time on the clock said more about that. For blood-qbsp they include making the level, which is a few seconds at most. What a clock said goes up and down with that other work, a load of 50 to 130:
+
+| Level | | 1 core | 4 cores | 12 cores |
+|---|---|---|---|---|
+| lqdm12 | here | 1.5 s | 0.4 s | 0.4 s |
+| | ericw-tools | 10.8 s | 2.9 s | 1.0 s |
+| lqdm2 | here | 86 s | 11.8 s | 5.5 s |
+| | ericw-tools | not tried | 518 s | 253 s, and 36 to 39 s in a quieter hour |
+
+The work itself is the same with any number of cores: 19 seconds for lqdm2 with one, with three, with four and with twelve, and the same bytes in the end. What's lost with many cores is the wait for the last ways of a round.
+
+## Differences
+
+- **How small a gap can be.** id's `vis` takes everything within 0.1 units of a plane as being on it. That lets it see past corners by up to 0.1, and it loses openings that are cut down to less than that. Here it's a hair, as above, and planes only ever move back.
+- **Both ways.** Two leaves see each other or they don't: a pair counts only if it was found from both ends. id's tables have pairs that count one way only.
+- **The same answer every time.** In id's `vis`, an opening helps those that happen to be worked on after it's done. Here that goes by rounds, so neither the number of cores nor chance changes a bit.
+- **Without a `.prt` file.** The openings of a finished level can come from its tree.
+
+So this sees a little less than id's `vis` did when Quake's levels were made. Water is opaque here, as it was there:
+
+| Level | id | Here | Pairs that only id has | of these one way |
+|---|---|---|---|---|
+| e1m1 | 117.5 | 116.8 | 864 | 846 |
+| e1m3 | 87.8 | 87.5 | 352 | 344 |
+| e2m2 | 88.8 | 88.4 | 573 | 573 |
+| e4m7 | 92.5 | 91.7 | 1,144 | 1,116 |
+
+In all 38 levels, id's tables have 17,828 such pairs. 16,954 count one way only. 466 are two leaves of sky, which nobody can be in. The last 408 are most likely what comes of its tolerance of 0.1 units, or gaps thinner than a hair.
+
+To make sure, four million random lines were tried for each of those 408, from one leaf to the other, and 100,000 for each one-way pair. That's 2.4 billion lines in all, and none got through.
+
 ## Is it right?
 
 `find_refused` draws straight lines at random and follows them through the level's tree. It knows nothing of openings, so it doesn't repeat their mistakes. If a line gets from one leaf to another, the table has to say that they see each other. It works for any level, whichever tool made its table.
 
-The tests do that with levels that are made up at random, and they compare the fast way with a slow one that follows one opening at a time. Twenty million lines through each of e1m1, e4m7 and ad_azad found nothing that the rough answer leaves out.
+The tests do that with levels that are made up at random, and they compare the fast ways with slow ones that follow one opening at a time. For levels that are the same at every height, they work out the truth itself, by trying every line that only just gets past two corners.
+
+A million random lines through each of the 38 levels of Quake found nothing that the full answer leaves out, nor did twenty million through each of e1m1, e1m3, e4m8, and lqdm1 and lqdm2 of LibreQuake. Random lines alone aren't enough, though. An early version said that two leaves of e1m1 don't see each other, though there's a tiny gap, and twenty million lines didn't notice. What did was to try millions of lines between just those leaves that see each other in id's table and not in the answer.
