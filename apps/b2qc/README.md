@@ -151,7 +151,7 @@ void() stand1 = [0, stand2]
 };
 ```
 
-- **Its entities come in `self` and `other`** if it returns nothing and takes nothing else, so it can be a `think` or a `touch`, and be called by name too. Any other function has them as parameters.
+- **Its entity comes in `self`** if one of the game's function types is right for it, so it can be a `think`, and be called by name too. A second one comes in `other`, as for a `touch`, if it takes nothing else and returns nothing. Any other function has them as parameters.
 - **`w.animate(me, frame, next)`** is QuakeC's `[frame, next]`, and is written that way when it comes first. `w.hold(me, frame)` leaves `think` as it is, for a frame that leads back to itself.
 
 ## What a game can use
@@ -174,6 +174,7 @@ void() stand1 = [0, stand2]
 | `w.kills`, `w.engine.time` | `kills`, `time` |
 | `Option<fn(mut World, qc.Entity)>`, and with a second `qc.Entity` | A `void()` function, or none |
 | `Option<fn(mut World, qc.Entity, f32)>`, or with other parameters | A `void(float)` function, or none |
+| `fn(mut World, qc.Entity, qc.Entity) -> bool` | A `float(entity)` function |
 | `.None`, `.Some(f)`, `if x is .Some(f)` | An empty function, the function, `if (x)` |
 | `w.find(from) { e => w.ents[e].targetname == name }` | `find(from, targetname, name)` |
 | `w.engine.bprint_localized(s, [a, b])` | `ex_bprint(s, a, b)`, if the list is written out |
@@ -183,7 +184,7 @@ void() stand1 = [0, stand2]
 
 The engine is all of [`qc`](../../pkg/qc/engine.blood): what its `Engine` and [`Game`](../../pkg/qc/game.blood) do, its functions, constants and enums, and the engine's globals. An entity can have any of the engine's fields.
 
-Functions can have up to 8 parameters besides the world, and can recurse. One that can go in a field has its entities in `self` and `other`, so they don't count. A game can be any number of files, in one namespace, and they can use each other in any order.
+Functions can have up to 8 parameters besides the world, and can recurse. One that can go in a field has an entity in `self`, and maybe one in `other`, and those don't count. A game can be any number of files, in one namespace, and they can use each other in any order.
 
 All the files in a game's folder can be given, as `examples/slice/*.blood`, although some of what's in them is only for running as Blood. `b2qc` leaves that out:
 
@@ -207,7 +208,7 @@ A game with a `worldspawn` is one for a Quake engine. Its program declares all o
 
 ## Limits
 
-- **QuakeC has no local that holds a function**, and no global either. A function value has to be used before the game calls anything else, and can be kept only on an entity. A function can't return one.
+- **Id's QuakeC has no local that holds a function.** One that's used straight away is kept in a global. One that's used in a loop, or after the game has called something else, gets a `local`, which `bqcc` and `fteqcc` take. A function can't return one.
 - **A `u32` is a `float`**, which is exact up to 2^24. A bigger number that a `float` would round is refused, but sums can still get there, and `to_u32()` stops at 2^31 - 1.
 - **Text made while the game runs is temporary**, as in Quake. The VM keeps the last 1024 such strings, so one held while 1024 more are made is overwritten.
 - **A builtin that puts text together stops at 1023 bytes**, as in Quake. That goes for joined strings, and for one `dprint`. Natively there's no such limit.
