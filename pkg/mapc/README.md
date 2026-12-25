@@ -212,7 +212,9 @@ These are all 54 maps of LibreQuake added up, next to ericw-tools 2.0.0-alpha11:
 | Time for all of them | 7.8 s | 276 s |
 | The slowest, `lq_e2m5` | 1.1 s | 33.5 s |
 
-Both ran in turn on the same computer with 12 cores, which had other work too. The largest map tried, shib5 with 32,725 brushes, took between 6 and 9 s, and has 281,734 surfaces.
+Both ran in turn on the same computer with 12 cores, which had other work too. The largest map tried, shib5 with 32,725 brushes, took 6 to 7 s by itself, and has 281,734 surfaces.
+
+A large world without any detail comes out worse: `shib4` has 206,135 nodes here and 118,881 with ericw-tools, though 281,081 clip nodes instead of 9,831,229. The way that planes are chosen has room to get better there.
 
 ## Trees to collide with
 
@@ -240,7 +242,7 @@ What a mod or a player can notice is as in other compilers. These are different:
 
 - **Clip nodes are shared.** The compilers of id and ericw write every node of these trees by itself. Engines only follow the numbers from one node to the next, so they can't tell.
 - **`skip` on the first side of a brush of water** leaves it water. In ericw-tools that makes it a wall.
-- **A crack is measured across.** id's compiler for Quake 2 and ericw-tools count the edges longer than 0.2 units, and three of them make a hole. So for them a crack is a hole if a cut happened to give it one more corner.
+- **A crack is measured across.** id's compiler for Quake 2 and ericw-tools count the edges longer than 0.2 units, and three of them make a hole. So for them a crack is a hole if a cut happened to give it one more corner. ericw-tools 2.0.0-alpha11 finds holes in four of the five shib maps. Here they are closed, and so are the levels that their author made of them.
 - **Closed rooms stay open in the trees to collide with.** ericw-tools fills those that no thing has its middle in. But a monster that's written a few units too high can be in such a place, and then it's stuck: in ericw's `lq_e4m4` and `lq_e4m5` that happens to seven, and in `lq_e2m5` and `lq_e1m8` four items fall out of the level. Here they are where they should be. It costs a tenth of these nodes over all of LibreQuake's maps.
 - **Nothing is drawn inside of solid.** Up to 8% of the area that ericw-tools draws is behind walls, where nobody gets to.
 - **Walls behind a fence are drawn**, also if the fence is part of the world. ericw-tools leaves those out.
