@@ -141,23 +141,9 @@ priv fn Tree.blocked(t: Tree, start: i32, from: bsp.Vec3, ways: Ways, mut waitin
             let in_front = (stays_in_front | ((first >= touch) | (last >= touch)).bitmask()) & now.lines
             if behind == 0 { now.part = c.front; continue }
             if in_front == 0 { now.part = c.back; continue }
-            let cross = std.simd.f32x4.splat(-height) / climb
-            let enters_front = first >= zero
-            let leaves_front = last >= zero
-            let goes_back = enters_front & (enters_front ^ leaves_front)
-            let comes_front = leaves_front & (enters_front ^ leaves_front)
-            let front = Stretch {
-                part: c.front,
-                lines: in_front,
-                enter: std.simd.f32x4.select(comes_front, cross, now.enter),
-                leave: std.simd.f32x4.select(goes_back, cross, now.leave),
-            }
-            let back = Stretch {
-                part: c.back,
-                lines: behind,
-                enter: std.simd.f32x4.select(goes_back, cross, now.enter),
-                leave: std.simd.f32x4.select(comes_front, cross, now.leave),
-            }
+            let (front, back) = now.cut_in_two(c, first, last, std.simd.f32x4.splat(-height) / climb)
+            front.lines = in_front
+            back.lines = behind
             // The side that they start on comes first, since what's near them is what most often hides a place.
             let (near, far) = if height >= 0.0 { (front, back) } else { (back, front) }
             if far.part >= t.last_dark { waiting.push(far) }
@@ -166,6 +152,85 @@ priv fn Tree.blocked(t: Tree, start: i32, from: bsp.Vec3, ways: Ways, mut waitin
         if now.part < 0 && now.part >= t.last_dark { blocked = blocked | now.lines }
         let .Some(next) = waiting.try_pop() else { return blocked }
         now = Stretch { lines: next.lines & ~blocked, ..next }
+    }
+}
+
+/// What's left of a stretch on both sides of a cut. The lines are at the heights `first` and `last` where they enter it
+/// and leave it, and those that go through the cut do so at `cross`.
+@inline(always)
+priv fn Stretch.cut_in_two(s: Stretch, c: Cut, first: simd<f32, 4>, last: simd<f32, 4>, cross: simd<f32, 4>) -> (Stretch, Stretch) {
+    let zero = std.simd.f32x4.splat(0.0)
+    let enters_front = first >= zero
+    let leaves_front = last >= zero
+    let goes_back = enters_front & (enters_front ^ leaves_front)
+    let comes_front = leaves_front & (enters_front ^ leaves_front)
+    let front = Stretch {
+        part: c.front,
+        lines: s.lines,
+        enter: std.simd.f32x4.select(comes_front, cross, s.enter),
+        leave: std.simd.f32x4.select(goes_back, cross, s.leave),
+    }
+    let back = Stretch {
+        part: c.back,
+        lines: s.lines,
+        enter: std.simd.f32x4.select(goes_back, cross, s.enter),
+        leave: std.simd.f32x4.select(comes_front, cross, s.leave),
+    }
+    (front, back)
+}
+
+/// Finds the places from which the sky can be seen along `way`, if they look as far as `far`. `is_seen` is emptied
+/// first. In a level that leaks there may be nothing there at all, and then it isn't seen.
+///
+/// Under a sun that's right above, a look from the edge of a floor goes up along the wall. It counts as on that side of
+/// the wall where `middle` is, which is among the places.
+pub fn Tree.find_sky(t: Tree, places: [bsp.Vec3], middle: bsp.Vec3, way: bsp.Vec3, far: f32, mut is_seen: Vec<bool>) {
+    is_seen.clear()
+    let ray = way.scale(far)
+    let waiting: Vec<Stretch> = []
+    for i in 0..(places.len() + 3) / 4 {
+        let four = places[i * 4..std.num.min(i * 4 + 4, places.len())]
+        let seen = t.sees_sky(Ways.between(bsp.vec3(0.0, 0.0, 0.0), four), middle, ray, mut waiting)
+        for k in 0u32..four.len().to_u32() { is_seen.push((seen >> k) & 1 != 0) }
+    }
+}
+
+/// A bit for each of the lines from `starts` along `ray` that meets the sky before anything solid.
+///
+/// They all go the same way, so what's on the near side of a cut is the same for all of them.
+priv fn Tree.sees_sky(t: Tree, starts: Ways, middle: bsp.Vec3, ray: bsp.Vec3, mut waiting: Vec<Stretch>) -> u32 {
+    let touch = std.simd.f32x4.splat(TOUCH)
+    let seen = 0u32
+    let open = 15u32
+    waiting.clear()
+    let now = Stretch { part: t.root, lines: open, enter: std.simd.f32x4.splat(0.0), leave: std.simd.f32x4.splat(1.0) }
+    loop {
+        while now.part >= 0 && now.lines != 0 {
+            let c = t.cuts[now.part.to_u64()]
+            let height = starts.climb(c) - std.simd.f32x4.splat(c.dist)
+            let slope = c.height(ray) + c.dist
+            let climb = std.simd.f32x4.splat(slope)
+            let first = height + now.enter * climb
+            let last = height + now.leave * climb
+            let reaches_front = ((first >= touch) | (last >= touch)).bitmask()
+            let reaches_back = ((first <= -touch) | (last <= -touch)).bitmask()
+            let stays_on_it = ~(reaches_front | reaches_back)
+            let is_front = c.height(middle) >= 0.0
+            let in_front = (if is_front { reaches_front | stays_on_it } else { reaches_front }) & now.lines
+            let behind = (if is_front { reaches_back } else { reaches_back | stays_on_it }) & now.lines
+            if behind == 0 { now.part = c.front; continue }
+            if in_front == 0 { now.part = c.back; continue }
+            let (front, back) = now.cut_in_two(c, first, last, -height / climb)
+            front.lines = in_front
+            back.lines = behind
+            let (near, far) = if slope < 0.0 { (front, back) } else { (back, front) }
+            waiting.push(far)
+            now = near
+        }
+        if now.part == SKY { seen |= now.lines }
+        if now.part == SOLID || now.part == SKY { open &= ~now.lines }
+        let .Some(next) = waiting.try_pop() else { return seen }
+        now = Stretch { lines: next.lines & open, ..next }
     }
 }
 

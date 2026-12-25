@@ -26,15 +26,16 @@ A face's light depends on no other face, so it's the same whichever task lights 
 | [standard.blood](standard.blood) | Whose way it's done: this package's own, or that of id's `light` |
 | [scene.blood](scene.blood) | What it takes to light any face: the options, the lamps and the tree |
 | [face.blood](face.blood) | Lights one face, with a layer for each style |
-| [rays.blood](rays.blood) | What one lamp gives to each place on a face |
+| [rays.blood](rays.blood) | What one lamp or sun gives to each place on a face |
 | [put.blood](put.blood) | Puts light into a level, as bytes |
 | [surface.blood](surface.blood) | A face's plane, and where the texels of its texture are in the level |
 | [grid.blood](grid.blood) | The places on a face where its light is measured |
 | [outline.blood](outline.blood) | A face's outline, and the way back into it for places that are in a wall |
-| [views.blood](views.blood) | Which lamps a face needn't ask about, by the level's visibility |
+| [views.blood](views.blood) | Which lamps and suns a face needn't ask about, by the level's visibility |
 | [box.blood](box.blood) | Boxes around things, to see quickly what's far apart |
 | [tree.blood](tree.blood) | What stops light, and which places a lamp can't reach |
 | [lamps.blood](lamps.blood) | The entities that give light, and how they fade with distance |
+| [suns.blood](suns.blood) | Suns and the glow of the sky, as the ways that their light comes from |
 | [values.blood](values.blood) | Numbers, colours and angles, as mappers write them |
 | [styles.blood](styles.blood) | A light style for each group of lamps that a game can switch |
 | [warnings.blood](warnings.blood) | What a mapper asked for and doesn't get |
@@ -100,9 +101,27 @@ Every entity whose class starts with `light` is a lamp. As in id's `light`, so i
 | `target` | Makes it a spotlight that shines at the entity of that name |
 | `mangle` | Makes it a spotlight, by yaw and pitch |
 | `angle`, `_softangle` | How wide a spotlight is, and the part in its middle that has the full light |
-| `_anglescale` | How much darker a face gets as it turns away: 0.5 if there's none |
+| `_anglescale` | How much darker a face gets as it turns away. If there's none it's the world's, and 0.5 without that |
 
-In the world, `_dist` makes all lamps fade sooner. id's `light` knows `light`, `style`, `targetname`, `target` and `angle`. The other keys are those of ericw-tools, as its manual describes them. Keys of its that do nothing here yet are what `find_warnings` reports.
+In the world, `_dist` makes all lamps fade sooner. id's `light` knows `light`, `style`, `targetname`, `target` and `angle`. The other keys are those of ericw-tools, as its manual describes them. A key that starts with a line also counts without it, as it does there. Keys of its that do nothing here yet are what `find_warnings` reports.
+
+## Suns
+
+A sun shines the same way everywhere, on each place from which the first thing in its way is the sky. id's `light` has none, so these are ericw-tools' keys of the world:
+
+| Key | |
+|---|---|
+| `_sunlight` | How bright the sun is |
+| `_sunlight_mangle` | Which way it shines, by yaw and pitch: straight down if there's none |
+| `_sunlight_color` | Its colour |
+| `_sunlight_penumbra` | How many degrees it reaches from its middle, which makes the edges of shadows soft |
+| `_sun2`, `_sun2_mangle`, `_sun2_color` | The same for a second one |
+| `_sunlight2`, `_sunlight2_color` | The glow of all the sky, down to the horizon |
+| `_sunlight3`, `_sunlight3_color` | The same from below, for levels that float in the sky |
+
+A lamp with `_sun` is a sun too, with the lamp's `light`, `_color`, `style` and `_anglescale`. It shines at its `target`, or by its `mangle`, or at the middle of the map, and `_deviance` makes it soft. With `_sunlight2` or `_sunlight3` it's the glow of the sky.
+
+A soft sun shines from 64 places on its disc, and the sky from 65 on its dome.
 
 ## Light
 
@@ -125,7 +144,10 @@ Blocks at the end of a level's file that hold light from before, such as `RGBLIG
 | Styles, if there are more than four on a face | The first four in the level's list of entities | The four that give the most light | A bright lamp can be missing in id's |
 | Styles with little light | One lamp has to give more than 1 of 255 somewhere | All of its lamps together have to come to 1 | Several faint lamps are lost in id's |
 | The sky | Lets the light of lamps through | Stops it, as in ericw-tools | Lamps can shine over walls in id's |
+| Faces with the texture `trigger` | Have light | Have none, as in ericw-tools | Nothing, since games hide them. The file is smaller |
 | Bytes | The next lower number | The nearest number | id's are darker by half a step |
+
+Suns are as in ericw-tools, but for the soft ones. There, the places that they shine from are drawn by chance from a square of longitude and latitude, which gets narrower the higher the sun is. The shadows of one that's right above are soft on two sides, and sharp on the other two. Here they are spread evenly over a disc.
 
 The seams can be counted. Where two faces in one plane meet, both have a sample at the same place, and those should be equal. These are all such places in five levels:
 
@@ -161,7 +183,7 @@ The furthest off is dm2, with 98.9%. To check it, you need your own copy of the 
 
 ## What isn't there yet
 
-- Suns, light from the sky and from surfaces such as lava
+- Light from surfaces such as lava
 - The least light of the world and of models, and shadows of doors and other models
 - Light that bounces off walls, and dirt in corners. Levels that are made with bounced light come out darker without it
 - Smooth light over curved walls, called phong
