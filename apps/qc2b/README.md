@@ -98,6 +98,8 @@ pub fn func_pump(mut w: World, me: qc.Entity) {
 | `float` | `f32`; `bool` or `u32` if every use in the whole program agrees; `qc.Solid` and the like for the engine's own |
 | `FL_*`, `EF_*`, `CONTENT_*` | `qc.FL_ONGROUND` |
 | id's `SOLID_*`, `MOVETYPE_*`, `DAMAGE_*`, `CHAN_*`, `ATTN_*` and `MSG_*` | `.Trigger`, a variant of the enum in `qc`. A game's own, such as `DAMAGE_AXE`, stays a number |
+| `sound (self, 6, "fan.wav", 1, 0.5)` | `w.engine.sound(me, "fan.wav", channel: .Custom(6.0), attenuation: .Custom(0.5))` |
+| `self.solid > SOLID_TRIGGER` | `w.ents[me].solid is .Bbox \| .Slidebox \| .Bsp` |
 | `void() run1 = [$run1, run2] { .. };` | `w.animate(me, RUN, run2)`, with a constant for the first frame of each animation |
 | `void() wait = [$stand1, wait] { .. };` | `w.hold(me, STAND)`, if `wait` only ever runs as a `think`, so that it's still there. Otherwise as the next line has it |
 | `self.think = f` in `f` itself | `.Some(f_again)`, a function that calls `f`: Blood 0.0.22 checks a function that stores itself, but can't build it |
@@ -150,7 +152,6 @@ A program that has no entities, such as [hello](../../examples/hello/hello.blood
 - **A local that may be read before it's set.** QuakeC has there what was left by whatever ran before. The translation starts it at nothing.
 - **An argument that's left out**, which gets nothing. In QuakeC it's whatever the last call had there.
 - **Text that may be set to `""`**, where an `if` asks for it. That counts as set in QuakeC. The translation asks whether there's any text.
-- **Sound channels 5 to 7**, which `qc` has no names for. They become `.Auto`.
 - **A name that a level may ask for, and that had to change.** That's a function that starts with a capital and that nothing calls, or a field with capitals in it.
 
 With `--std qcc` it also tells you what id's compiler loses:
@@ -170,9 +171,9 @@ With `--std qcc` it also tells you what id's compiler loses:
 - **Comparisons with what isn't a number.** `!(a > b)` becomes `a <= b`, and those differ if a sum such as `0 / 0` went into either.
 - **Functions held in variables, compared.** A field and a function's name can be compared, and what's copied from one field to another takes the answer along. Two fields can't be compared, nor can a field that's set from a variable that could hold the function. That's refused.
 - **A variable for functions that has one in it from the start**, as in `void() held = { dprint ("on"); };` with `held = self.think` below it, if something may call the first one. Blood can't have a field of `World` start with a function that takes a `World`. Refused, as are setting one of the engine's functions to another, and an animation whose next function is assigned to.
-- **Functions held in variables, given a vector or a text that may change**, as in `self.push (self.origin)`. Blood won't lend them to a function that it doesn't know, which could keep them. The function's type would have to say `move`, and `qc2b` doesn't write that yet. Refused.
-- **The engine's enums as plain numbers**: compared with `<` or `>`, as in `self.solid > SOLID_TRIGGER`, or one that `qc` has no name for, as in `sound (self, CHAN_VOICE, "boss.wav", 1, 0.5)`. Refused.
-- **Mission Pack 1.** Its sounds have ranges such as 0.5, some take their channel and range from the map, and it copies functions from one entity to another that it goes on to compare. All of that is refused, as above.
+- **A monster's function that's called for a door.** Where a field is compared with a function, the answer is only noted for entities that may have held that function, going by what each starts out as. If some entities run a function of their own accord, and something also calls it for one that it found, that one is taken to be of the same kind.
+- **Functions held in variables, given a vector or a text that may change**, as in `self.push (self.origin)`. Blood won't lend them to a function that it doesn't know, which could keep them. The function's type would have to say `move`, and `qc2b` only writes that for functions that it knows. Refused.
+- **The engine's enums as plain numbers**, where two of them are compared for which is more, as in `self.solid > other.solid`, a channel or a range is compared so with anything, or one is given a number that it has no name for, as in `self.solid = 2.5`. Only channels and ranges can be any number. Refused.
 - **Text that isn't UTF-8**, as in a game from the days of code pages, or with Quake's gold letters as bytes from 128 up. A `str` can't hold it. Refused.
 - **Fields held in variables**, as in `void(.string field) seek`. Only `find` takes a field, by its name. Refused.
 - **What later engines added**, but for the re-release's functions that its games call, and `checkextension`. Refused where a game calls one.
