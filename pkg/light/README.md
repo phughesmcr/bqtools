@@ -34,6 +34,7 @@ A face's light depends on no other face, so it's the same whichever task lights 
 | [values.blood](values.blood) | Numbers, colours and angles, as mappers write them |
 | [styles.blood](styles.blood) | A light style for each group of lamps that a game can switch |
 | [warnings.blood](warnings.blood) | What a mapper asked for and doesn't get |
+| [compare.blood](compare.blood) | How much the light of two levels differs |
 | [testing/](testing/room_tests.blood) | Small rooms for the tests, and shadows worked out the long way to compare with |
 
 ## Places
@@ -76,6 +77,28 @@ A face has a layer of samples for each style that shines on it, and at most four
 Levels hold one byte for a sample, so that's the most of its red, green and blue. An engine that reads `.lit` files uses the colours instead. A sample that's too bright for a byte gets darker in all three, so that it keeps its colour.
 
 Blocks at the end of a level's file that hold light from before, such as `RGBLIGHTING` and `LMSTYLE`, are taken out.
+
+## How close it is to id's light
+
+Quake's levels were lit in 1996 with id's `light -extra`. All 38 of them, lit again here with `.Four`, come out nearly as they were:
+
+| Level | Samples | Equal | Faces with the same styles |
+|---|---|---|---|
+| start | 179946 | 99.9% | 100.0% |
+| e1m1 | 163096 | 99.9% | 100.0% |
+| e1m3 | 166428 | 99.9% | 100.0% |
+| e2m2 | 187080 | 99.9% | 100.0% |
+| e4m7 | 238231 | 99.8% | 100.0% |
+| dm4 | 41754 | 99.7% | 100.0% |
+
+The furthest off is dm2, with 98.9%. To check it, you need your own copy of the game. [bqlight](../../apps/bqlight/README.md) compares:
+
+```bash
+./bqlight id1/pak0.pak:maps/e1m1.bsp --extra -o /tmp/e1m1.bsp
+./bqlight compare id1/pak0.pak:maps/e1m1.bsp /tmp/e1m1.bsp
+```
+
+Where the tools of id and of ericw differ, this follows id's. In the picture, the one that counts is where the four places of `-extra` are. id's are the sample's own and three before it, and ericw-tools puts them around the sample. So light and shadows lie 4 texels further along here than there. On walls with gentle light that's a step or two of 255, and at the edges of shadows it's more. ericw-tools 2.0.0-alpha11, on the six levels above, gives 21 to 30% of the samples the same byte as id's tool, and 86 to 90% are at most 4 apart. Most of that is because of the places: with them around the sample here too, 69 to 75% were the same as from ericw-tools on the four levels tried. With one place for each sample, 87% of e1m1's samples get the same byte in both.
 
 ## What isn't there yet
 

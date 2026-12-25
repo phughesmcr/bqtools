@@ -13,6 +13,10 @@ blood build bqlight.main
 |---|---|
 | `bqlight LEVEL` | Lights a level in place |
 | `bqlight LEVEL -o OUT` | Writes it somewhere else. `LEVEL` can be `PAK:MEMBER` |
+| `bqlight compare A B` | Says how much the light of two levels differs that were made from the same map |
+
+| Option | |
+|---|---|
 | `--extra` | Measures the light at four places for each sample, which softens the edges of shadows |
 
 If a lamp has a colour, the colours go into a `.lit` file beside the level, which most engines read. If there's a `.lit` file from before and no colour any more, it's written again without any.
@@ -21,6 +25,20 @@ It reads and writes the formats 29, BSP2 and 2PSB. What a level asks for and doe
 
 ```text
 bqlight: ignored `_dirt`, which 1 entity has
+```
+
+`compare` goes through the samples of all faces, without their colours:
+
+```text
+$ ./bqlight compare id1/pak0.pak:maps/e1m1.bsp e1m1.bsp
+faces with light: 4563, 100.0% with the same styles
+samples: 163096
+99.9% are equal
+99.9% are at most 1 of 255 apart
+99.9% are at most 2 of 255 apart
+99.9% are at most 4 of 255 apart
+100.0% are at most 16 of 255 apart
+0.00 apart on average, and the second is 0.00 brighter
 ```
 
 A level with a `targetname` on a lamp gets a `style` for each of the names, so that the game can switch them.
