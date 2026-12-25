@@ -168,7 +168,7 @@ The first model is the world. Doors, lifts and so on are the others, and with `.
 | `_autominlight`, `_autominlight_target` | See below |
 | `origin` | Where the game puts it. That's where it's lit, and where its shadow falls from |
 
-A compiler makes some brushes a part of the world, such as those of a `func_detail`, and their keys get lost. `qbsp` of ericw-tools writes them into a file beside the level, `NAME.texinfo.json`, which [bsp](../bsp/README.md#wishes) reads. `Options.wishes` takes what's in there, and then these count for each brush: `_minlight`, `_minlight_color`, `_maxlight`, `_lightignore`, `_dirt` and `_bounce`. So does `_minlight` -1, for no least light at all. `_shadow` -1 only counts for what isn't solid. What is solid throws a shadow anyway, and `Shadows` says how many faces that is.
+A compiler makes some brushes a part of the world, such as those of a `func_detail`, and their keys get lost. [bqbsp](../../apps/bqbsp/README.md) and `qbsp` of ericw-tools write them into a file beside the level, `NAME.texinfo.json`, which [bsp](../bsp/README.md#wishes) reads. `Options.wishes` takes what's in there, and then these count for each brush: `_minlight`, `_minlight_color`, `_maxlight`, `_lightignore`, `_dirt` and `_bounce`. So does `_minlight` -1, for no least light at all. `_shadow` -1 only counts for what isn't solid. What is solid throws a shadow anyway, and `Shadows` says how many faces that is.
 
 The keys that make a wall [look round](#curved-walls) only come in that file, too.
 
