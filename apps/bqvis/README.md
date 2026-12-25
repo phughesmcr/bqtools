@@ -1,0 +1,57 @@
+# bqvis
+
+`bqvis` works out which parts of a level can be seen from which, on every core, and writes that into the level. Without it, a game draws and sends everything, which is slow in a large level. It takes the place of the `vis` tools of id and of ericw-tools. The work itself is done by a library, [vis](../../pkg/vis/README.md), which also says how it works and what it does differently.
+
+From the root of the repository:
+
+```bash
+blood build bqvis.main
+./bqvis e1m1.bsp
+```
+
+| Command | What it does |
+|---|---|
+| `bqvis LEVEL` | Works out what can be seen from where, and puts it into the level |
+| `bqvis LEVEL -o OUT` | Writes it somewhere else. `LEVEL` can be `PAK:MEMBER` |
+| `bqvis check LEVEL` | Looks for mistakes in what a level says already, whichever tool made it |
+
+| Option | |
+|---|---|
+| `--portals FILE` | The `.prt` file with the openings between the level's leaves. Without this, it's the one beside the level that has the same name |
+| `--opaque-liquids` | Takes water, slime and lava for walls. This is for levels without a `.prt` file |
+| `--fast` | Only works it out roughly, which is enough while you're still building. Nothing is hidden by mistake, but there's more to draw |
+| `--memory GB` | How much memory it may take: 4 GB if you don't say |
+
+If there's no `.prt` file, the openings come from the level itself. That doesn't work for a level with fences or other textures that have holes, whose names start with `{`. There it says which one it was, and `--portals` takes the file.
+
+Work that takes long says now and then how far it is. The level's file is replaced when all is done, so you can stop with Ctrl-C at any time and still have the old one:
+
+```text
+bqvis: 5120 of 25272 ways through openings, 6 s
+```
+
+The level also learns where water and sky can be heard, which is wherever they can be seen.
+
+## Checking a level
+
+`check` draws straight lines through a level at random. If one gets from one leaf to another, the level has to say that they see each other. If it doesn't, players there see a hole in the world, or a monster that appears out of nothing. Nothing in this needs a `.prt` file, or knows which tool was used.
+
+It found some in levels that were sold. With 200,000 lines for each, that's 11 of the 17 levels of Dissolution of Eternity, by Rogue, and 1 of the 18 of Scourge of Armagon, by Hipnotic. There were none in the 38 of Quake itself. With your own copy of the game:
+
+```text
+$ ./bqvis check rogue/pak0.pak:maps/r1m2.bsp
+leaf 1167 doesn't see leaf 1175, but the line from '-1331 1832 25' to '1501 2508 609' goes through both
+leaf 1163 doesn't see leaf 1175, but the line from '-1331 1832 25' to '1501 2508 609' goes through both
+leaf 1159 doesn't see leaf 1175, but the line from '-1349 1820 21' to '2427 3091 815' goes through both
+leaf 1122 doesn't see leaf 1104, but the line from '-223 1730 66' to '1441 1714 417' goes through both
+leaf 1104 doesn't see leaf 1122, but the line from '-223 1730 66' to '1441 1714 417' goes through both
+bqvis: rogue/pak0.pak:maps/r1m2.bsp: places that the level hides from each other: 20, with 200000 lines
+```
+
+It ends with exit code 1 if it found something. To look for more, `--lines 20000000` draws more lines, and `--seed 2` others. Lines stop at water, slime and lava, since many levels were made to show nothing through them. `--clear-liquids` lets them through.
+
+`bqvis` can mend such a level. The old openings are gone, but the tree has them:
+
+```bash
+./bqvis rogue/pak0.pak:maps/r1m2.bsp --opaque-liquids -o rogue/maps/r1m2.bsp
+```

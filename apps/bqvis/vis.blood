@@ -1,0 +1,109 @@
+/// Works out what can be seen from where, and puts it into a level's file.
+namespace bqvis
+
+/// A command that can't go on, and what to tell whoever typed it.
+pub struct CliError { pub why: str }
+
+/// What's wrong with the file at `path`.
+pub fn CliError.about(path: std.path.OsPath, why: str) -> CliError { CliError { why: "${path.display_safe()}: $why" } }
+
+/// Works out which parts of a level can be seen from which, on every core, and writes that into the level.
+@derive(cli.Command)
+@cli.Command(after_help: "FILE can be PAK:MEMBER. `bqvis check FILE` looks for mistakes in what a level says already.")
+pub struct VisCommand {
+    @cli.Command(positional: true, value_name: "FILE", help: "the level") file: cli.RawOperand,
+    @cli.Command(short: "o", value_name: "OUT", help: "where to write it, instead of over the old one") output: Option<std.path.OsPath>,
+    @cli.Command(value_name: "PRT", help: "the openings between the level's leaves, if they aren't in the .prt file beside it") portals: Option<std.path.OsPath>,
+    @cli.Command(help: "take water, slime and lava for walls. This is for levels without a .prt file") opaque_liquids: bool,
+    @cli.Command(help: "only work it out roughly. It takes seconds, but players' computers have more to draw") fast: bool,
+    @cli.Command(value_name: "GB", help: "how much memory it may take; 4 if you don't say") memory: Option<u64>,
+}
+
+pub fn VisCommand.run(command: VisCommand) needs { std.sys.Clock, std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } fails { std.sys.IoError, CliError } {
+    let input = command.file.path
+    let pak: Vec<std.path.OsPath> = []
+    if disk.split_pak_path(input) is .Some((file, _)) { pak.push(file.clone()) }
+    if command.output.is_none() && !pak.is_empty() { fail CliError.about(input, "a level in a PAK stays as it is: say where to write it with -o") }
+    let (level, format) = read_level(input)?
+    let openings = find_openings(command, level)?
+    let visible = if command.fast { vis.find_roughly(openings) } else { work_out(openings, command.memory ?? 4)? }
+    visible.store(mut level) catch { bsp.TooBig { .. } => fail CliError.about(input, TOO_BIG) }
+    vis.set_ambient(mut level)
+    let bytes = level.to_bytes(format) catch { bsp.TooBig { .. } => fail CliError.about(input, TOO_BIG) }
+    save(command.output ?? input, bytes, pak)?
+    std.sys.Stdio.write_out("the average leaf sees ${tenths(visible.average())} of ${openings.clusters.len()}\n")?
+}
+
+priv const TOO_BIG: str = "the level is too big for its format"
+
+priv fn read_level(path: std.path.OsPath) -> (bsp.Level, bsp.Format) needs { std.sys.Fs } fails { CliError } {
+    let bytes = read_file(path)?
+    try { (bsp.Level.from_bytes(bytes)?, bsp.File.from_bytes(bytes)?.format()) } catch { e => fail CliError.about(path, e.message()) }
+}
+
+priv fn read_file(path: std.path.OsPath) -> Vec<u8> needs { std.sys.Fs } fails { CliError } {
+    disk.read(path) catch {
+        std.sys.IoError { kind, .. } => fail CliError.about(path, kind.message())
+        e => fail CliError.about(path, e.message())
+    }
+}
+
+/// The openings of the `.prt` file that was named, or else of the one beside the level. If there's none, they come from the
+/// level's tree.
+priv fn find_openings(command: VisCommand, level: bsp.Level) -> bsp.Portals needs { std.sys.Fs } fails { CliError } {
+    let input = command.file.path
+    let portals = if command.portals.is_some() { command.portals } else { prt_beside(input) }
+    if portals is .Some(path) {
+        if command.opaque_liquids { fail CliError.about(path, "this file says already which liquids can be seen through: leave out --opaque-liquids") }
+        let bytes = read_file(path)?
+        let openings = bsp.Portals.from_prt(bytes) catch { e => fail CliError.about(path, e.message()) }
+        vis.fit(mut openings, level) catch { e => fail CliError.about(path, e.message()) }
+        return openings
+    }
+    vis.find_openings(level, if command.opaque_liquids { .Opaque } else { .Clear }) catch {
+        vis.OpeningsError.Fence(name) => fail CliError.about(input, "the texture $name has holes that the level doesn't know of: name the level's .prt file with --portals")
+        e => fail CliError.about(input, e.message())
+    }
+}
+
+priv fn prt_beside(level: std.path.OsPath) -> Option<std.path.OsPath> needs { std.sys.Fs } {
+    if disk.split_pak_path(level) is .Some(_) { return .None }
+    let path = level.with_extension_str("prt")?
+    if (try std.sys.Fs.stat_os(path)) is .Ok(_) { .Some(path) } else { .None }
+}
+
+/// The full answer. If it takes long, it says now and then how far it is.
+priv fn work_out(openings: bsp.Portals, gigabytes: u64) -> vis.Visible needs { std.sys.Clock, std.sys.Stdio, std.tasks.Tasks } fails { CliError } {
+    let solver = vis.Solver.new(openings, std.num.min(gigabytes, 1000000) * GIGABYTE) catch {
+        vis.TooMuchMemory { bytes } => fail CliError { why: "this takes ${(bytes + GIGABYTE - 1) / GIGABYTE} GB of memory: allow that with --memory, or use --fast" }
+    }
+    let start = std.sys.Clock.now()
+    let said = start
+    while solver.step() {
+        let now = std.sys.Clock.now()
+        // The longer it takes, the less often anybody looks.
+        if now - said < std.num.max(5 * SECOND, (now - start) / 10) { continue }
+        said = now
+        let progress = solver.progress()
+        std.sys.Stdio.eprintln("bqvis: ${progress.done} of ${progress.all} ways through openings, ${(now - start) / SECOND} s")
+    }
+    solver.finish()
+}
+
+priv const GIGABYTE: u64 = 1000000000
+
+/// In nanoseconds, as the clock counts them.
+priv const SECOND: u64 = 1000000000
+
+/// With one digit after the point.
+priv fn tenths(number: f64) -> str {
+    let n = (number * 10.0 + 0.5).to_u64()
+    "${n / 10}.${n % 10}"
+}
+
+priv fn save(path: std.path.OsPath, bytes: [u8], sources: [std.path.OsPath]) needs { std.sys.Fs } fails { CliError } {
+    disk.save(path, bytes, sources) catch {
+        disk.Overwritten { .. } => fail CliError.about(path, "that would replace the file that the level is in")
+        std.sys.IoError { kind, .. } => fail CliError.about(path, kind.message())
+    }
+}
