@@ -11,9 +11,9 @@ blood build bqserver.main
 | Command | What it does |
 |---|---|
 | `bqserver map FILE MAP [SECONDS]` | Runs a level without a player |
-| `bqserver play FILE MAP [SCRIPT]` | Runs a level with a player that follows a script |
+| `bqserver play FILE MAP [SCRIPT] [--saves DIR]` | Runs a level with a player that follows a script |
 | `bqserver check FILE PAK [SECONDS]` | Runs every level in a PAK, several at once, and says which ones had faults |
-| `bqserver compare A B MAP\|PAK [SECONDS [SCRIPT]]` | Says whether two programs play the same, and if not, where they first differ |
+| `bqserver compare A B MAP\|PAK [SECONDS [SCRIPT]] [--reload SECONDS]` | Says whether two programs play the same, and if not, where they first differ |
 
 `FILE`, `A` and `B` are a `progs.dat` or a game's `.pak`, and `MAP` is a `.bsp` or `pak0.pak:maps/e1m1.bsp`. A script has a step on each line, with the time in seconds first:
 
@@ -28,6 +28,8 @@ skill 2
 ```
 
 Lines without a time come first, as they run before the first level. That is the place for rules, such as `horde 1` for the horde mode of the rerelease's programs. A control with the wrong numbers stops the command, which says which line it is. Any other word is a command for the console, and one that nobody knows is printed, as a `play` or `compare` in which nothing moves may only have a misspelled script.
+
+With `--saves DIR`, a script can also have `3 save NAME` and `9 load NAME`, for saved games in that folder. A save that another engine made works too: see [qcserver](../../pkg/qcserver/README.md#saved-games). A `save` that comes from the program itself isn't followed.
 
 `play` prints what the game tells the player, with the words of the rerelease's English file if the game has that. `compare` leaves them out, as it's about what the programs send.
 
@@ -51,6 +53,8 @@ bqserver: 0 of 1 levels play the same
 ```
 
 Each level runs for `SECONDS` (300 by default) without a player, and again with one. That player follows `SCRIPT` to its end. Without a script it roams for `SECONDS`, fires every weapon, dies and starts over: see [cli/tour.blood](cli/tour.blood). The exit status is 0 if all levels are the same, and 1 if not. A level that neither program can start counts as not the same.
+
+`--reload SECONDS` saves the game of `B` that often, and goes on from the save in a new game. With the same program twice, that shows whether a saved game goes on as it would have.
 
 It compares what an engine can see:
 

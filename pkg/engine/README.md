@@ -34,6 +34,18 @@ pub fn main() fails { engine.Error, qcvm.Fault.Kind } {
 - **Errors are values.** `message()` says in words what an `engine.Error` is about.
 - **Words come last.** The rerelease's programs and levels send keys, such as `$qc_entered`, and what to fill in. `game.read_translation()` finds the words, and a `Translation` turns what the events carry into text to show. Without the rerelease's files the keys show.
 
+## Saving
+
+```rust
+let saves = engine.SaveFolder { path: std.path.OsPath.from_str("saves") }
+let _ = saves.write("quick", game.save("the Slipgate Complex")?)?
+let lost = game.resume(saves.read("quick")?)?
+```
+
+`save` needs one player, who is alive, in a level that isn't over. `resume` goes to the save's level, and a save that's damaged leaves the game where it was. `lost` names what the program has no place for. That is empty, unless the program has changed or another engine made the save: [qcserver](../qcserver/README.md#saved-games) says which ones can.
+
+Only a `SaveFolder` writes files, and only `NAME.sav` in its own folder. Programs can ask for a save by any name, so a name that could lead elsewhere is refused.
+
 ## Where it looks
 
 A level is looked for in the game folder of the first level, then in that of the program, then in `id1` beside the first level's folder. In each, loose files come before PAKs, and `pak1.pak` before `pak0.pak`. The first level itself can be anywhere.
@@ -48,5 +60,6 @@ Two more files are looked for in the same places. `maps/NAME.ent` replaces the e
 |---|---|
 | [engine.blood](engine.blood) | `Game`: entering levels and running frames |
 | [files.blood](files.blood) | `GameFiles`: finding and reading what a game needs |
+| [saves.blood](saves.blood) | Saving a game, going on from a save, and `SaveFolder` |
 | [translation.blood](translation.blood) | `Translation`: the words for the rerelease's texts, in English |
 | [error.blood](error.blood) | Why a game can't go on |
