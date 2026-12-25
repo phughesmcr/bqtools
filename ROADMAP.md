@@ -32,7 +32,7 @@ Today [bqwindow](apps/bqwindow/README.md) plays a level in a window and [bqclien
 
 1. **Live QuakeC**, as above. *Next.* A saved game already holds most of the state that it needs.
 2. **Walls.** You see the level from the inside, with its textures, light and monsters. *It works*: [render](pkg/render/README.md) draws in software, on every core, into plain memory, and has `caps: []`, so it can't touch a file or a screen. The colours come from your own copy of Quake, or a free one.
-3. **A window, and sound**, both in the client. *The window works*, through Blood's `ui`, with mouse and keyboard. Reaching the speakers may take a little C, as [holding the mouse](pkg/mouse/README.md) did.
+3. **A window, and sound**, both in the client. *Both work* on a Mac: the window through Blood's `ui`, and [the mouse](pkg/mouse/README.md) and [the speakers](pkg/speaker/README.md) with a little C each. Music is missing, and on Linux the mouse and the sound.
 4. **Playing together.** Co-op and deathmatch over a network, and recorded games, which are made of the same messages.
 
 ## The tools

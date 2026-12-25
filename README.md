@@ -91,7 +91,7 @@ Nothing here replaces a Quake engine, and Quake's own files aren't included.
 
 Put `progs.dat` in a folder, `horde`, beside `id1`, and start the engine with `-game horde +map dm4`.
 
-**[bqwindow](apps/bqwindow/README.md)** plays a level in a window, with mouse and keyboard, a console and saved games. There's no sound yet. It needs the levels of Quake, or of a free game such as [LibreQuake](https://github.com/lavenderdotpet/LibreQuake):
+**[bqwindow](apps/bqwindow/README.md)** plays a level in a window, with mouse and keyboard, sound (on a Mac), a console and saved games. It needs the levels of Quake, or of a free game such as [LibreQuake](https://github.com/lavenderdotpet/LibreQuake):
 
 ```sh
 blood build bqwindow.main
@@ -201,11 +201,13 @@ This is one Blood workspace. The apps are commands to build and run, and the pac
 | [vis](pkg/vis/README.md) | Works out what can be seen from where |
 | [light](pkg/light/README.md) | Works out the light in a level, from its lamps, suns and glowing surfaces |
 | [mouse](pkg/mouse/README.md) | Holds the pointer in a game's window, and says how far the mouse moves |
+| [sound](pkg/sound/README.md) | Reads the sounds of a game, and mixes what someone in a level hears |
+| [speaker](pkg/speaker/README.md) | Plays sound that a program makes as it goes |
 | [console](pkg/console/README.md) | Commands, settings, key bindings and the prompt |
 | [disk](pkg/disk/) | Reads files, in a PAK or not |
 | [words](pkg/words/README.md) | Splits text into words and numbers, as the engines do |
 
-[vendor/blood_syntax](vendor/blood_syntax/NOTICE.md) is a copy of Blood's own parser, for b2qc. The two clients reach C through Blood's `ui` and `terminal` packages. The only C of our own is in [mouse](pkg/mouse/README.md), some 100 lines that hold the pointer in a window. No Blood code here uses a raw pointer.
+[vendor/blood_syntax](vendor/blood_syntax/NOTICE.md) is a copy of Blood's own parser, for b2qc. The two clients reach C through Blood's `ui` and `terminal` packages. The only C of our own is in [mouse](pkg/mouse/README.md), which holds the pointer in a window, and [speaker](pkg/speaker/README.md), with some 100 lines each. No Blood code here uses a raw pointer.
 
 ### Examples
 

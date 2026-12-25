@@ -20,7 +20,7 @@ loop {
 }
 ```
 
-`server.lasting_events()` has the light styles, torches and ambient sounds that the level has sent, for a host that comes later. `server.model_names()` says what models the level uses, for one that draws them.
+`server.lasting_events()` has the light styles, torches and ambient sounds that the level has sent, for a host that comes later. `server.model_names()` and `server.sound_names()` say what models and sounds the level uses, for one that shows and plays them, and `server.ambience_at(place)` how loud water and the sky are there.
 
 `server.state()` is all of a running level as plain data, and `restore` goes on from it, also with a program that was changed since. In the same one, the game goes on exactly as it would have. `state.to_save(program, "the Slipgate Complex")` turns it into a saved game, and `State.from_save(text, program)` turns that back: see [below](#saved-games).
 

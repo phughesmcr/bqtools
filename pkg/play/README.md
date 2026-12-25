@@ -1,6 +1,6 @@
 # play
 
-A game with somebody who plays it: the keys, the console, saved games, and the view, but no screen. [bqwindow](../../apps/bqwindow/README.md) puts it in a window and [bqclient](../../apps/bqclient/README.md) in a terminal. [engine](../engine/README.md) runs the game below it, and [render](../render/README.md) draws.
+A game with somebody who plays it: the keys, the console, saved games, and the view and the sound, but no screen or speakers. [bqwindow](../../apps/bqwindow/README.md) puts it in a window and [bqclient](../../apps/bqclient/README.md) in a terminal. [engine](../engine/README.md) runs the game below it, and [render](../render/README.md) draws.
 
 ```text
 let wish = play.Wish { map: std.path.OsPath.from_str("id1/pak0.pak:maps/e1m1.bsp") }
@@ -24,6 +24,7 @@ A time is any clock in seconds that only goes forward, and nothing here reads on
 - **A mouse** turns the player's head with `s.turn_by(right, down)`, in degrees.
 - **What to show** around the view comes as values. `play.gauges(status)`, `play.weapon(status)` and the like say what there is and in which colour, and `s.client` has the messages, the console's text and how a level ended. The app decides how that looks.
 - **The view goes on between the game's frames**, of which there are 20 a second. `s.draw` takes any time, and `s.is_moving(now)` says whether another picture would differ from the last.
+- **Sound** is for an app with speakers, which says so with `hears: true`. `s.listen(mut piece)` fills a piece with what the player hears next.
 - **An app's own settings and keys** go in with the commands that `Session.open` takes.
 
 | Folder | |
@@ -33,6 +34,7 @@ A time is any clock in seconds that only goes forward, and nothing here reads on
 | [commands/](commands/commands.blood) | What the console runs, saves and configs |
 | [client/](client/client.blood) | What the player sees and does |
 | [view/](view/stage.blood) | The level from the inside, and how it moves between two frames |
+| [sound/](sound/ears.blood) | What the player hears, and [the sounds of a shot or an explosion](sound/noises.blood) |
 | [map/](map/plan.blood) | The floor plan |
 | [show/](show/status.blood) | What there is to show around the view |
 | [text/](text/messages.blood) | The game's text, made fit to show |
@@ -47,6 +49,8 @@ Being under water, a hit, something picked up and each power tint the view as in
 - `gl_polyblend 0` also turns off the colours that a game lays over the view by itself, with `v_cshift`. In FTEQW those stay.
 
 A shot kicks the view, as in Quake. In FTEQW it only does with `v_gunkick 1`.
+
+What [sound](../sound/README.md#differences) does in another way is there. There's no music, because Blood has no decoder for the files that it comes in.
 
 The console follows FTEQW's, but for these:
 

@@ -17,7 +17,7 @@ provide { mouse.System } {
 
 A `Motion` is what the mouse did since the last one: how far it went in points, with the system's own acceleration, and which buttons went down.
 
-This is the only package here with C of its own, because AppKit tells about motions only in the events of a window:
+Part of it is C, because AppKit tells about motions only in the events of a window:
 
 | File | |
 |---|---|

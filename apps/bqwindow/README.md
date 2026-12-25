@@ -58,6 +58,19 @@ On an M4 Pro, each picture of a window of 2304 by 1440 pixels takes some 8 ms wh
 
 If a level can't be drawn, because the game has no palette for example, the window says so and the console why. The same goes for a damaged model, and `togglemap`, which is on `M`, then shows the view without it.
 
+## The sound
+
+You hear where a monster is, and water and wind around you. On Linux the game is silent for now. These are the settings:
+
+| Setting | At first | |
+|---|---|---|
+| `volume` | 0.7 | How loud it all is, from 0 to 1 |
+| `ambient_level` | 0.3 | How loud water and wind are, from 0 to 1 |
+| `ambient_fade` | 100 | How fast those change as you walk. At 255, it takes a second from silence to the loudest |
+| `s_mixahead` | 0.05 | How many seconds of sound are ready ahead of time, from 0.02 to 0.3. More helps if it stutters, and with less you hear a shot sooner |
+
+If the game has a sound that's missing or damaged, only the console says so.
+
 ## Differences
 
 - **Letters and signs are keys by what they type**, not by their place. The window tells no more. So on a French keyboard, `W` is where that keyboard has it, and `bind` can change that. With Shift, a key counts as the one of a US keyboard: Shift and `2` still chooses the shotgun there, but on other keyboards it may not.
@@ -65,11 +78,14 @@ If a level can't be drawn, because the game has no palette for example, the wind
 - **`sensitivity` is 3 at first**, as in Quake. FTEQW has 10.
 - **`cl_maxfps` goes by the display at first.** FTEQW stops at 250 pictures a second.
 
-Those of the console and the tints are in [play](../../pkg/play/README.md#differences).
+- **`s_mixahead` is 0.05 at first**, so that a shot sounds sooner. FTEQW has 0.1.
+
+Those of the console and the tints are in [play](../../pkg/play/README.md#differences), and those of the sound in [sound](../../pkg/sound/README.md#differences).
 
 ## What it doesn't do
 
-- There's no sound. [That's planned](../../ROADMAP.md#the-engine).
+- There's no music. Games have it as Ogg or MP3 files, which nothing in Blood reads yet.
+- The sound stops while you drag the edge of the window.
 - On Linux, the mouse only clicks and scrolls. Looking around takes the keys there.
 - There are no menus, and no map from above.
 - The view doesn't swing under water, and a hit doesn't make you flinch.
@@ -85,4 +101,5 @@ Those of the console and the tints are in [play](../../pkg/play/README.md#differ
 | [aim.blood](aim.blood) | How the mouse turns the player's head |
 | [flow.blood](flow.blood) | When the next picture may go to the window |
 | [sight.blood](sight.blood) | The view, as bytes for the window |
+| [hearing.blood](hearing.blood) | What the player hears, for the speakers |
 | [hud/](hud/hud.blood) | What shows over it: messages, [the status](hud/status.blood) and [the console](hud/console.blood) |

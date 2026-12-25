@@ -1,0 +1,128 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Follows snd_dma.c in Quake and FTEQW. Copyright id Software and others: see COPYRIGHT.
+
+/// What the player hears.
+///
+/// An app that has speakers asks for it a piece at a time, with `Session.listen`. The game never depends on it: a sound whose
+/// file is missing or damaged stays silent.
+namespace play
+
+/// The sounds of water and of the sky, in the order in which a level says how loud they are. Slime and lava have none.
+priv const AMBIENCE: [str; 2] = ["ambience/water1.wav", "ambience/wind2.wav"]
+
+/// How loud water or the sky has to be to be heard, of 255.
+priv const FAINTEST: f32 = 8.0
+
+/// The settings of a game with sound: how loud it all is, water and the sky, and how fast those change in a second.
+pub const EARS_DEFAULTS: str = """
+    seta volume 0.7
+    seta ambient_level 0.3
+    seta ambient_fade 100
+
+    """
+
+pub struct Ears {
+    priv mixer: sound.Mixer = sound.Mixer.new()
+    /// By their names. One that can't play is here too, with nothing.
+    priv clips: Map<str, Option<sound.ClipId>> = Map.new()
+    /// What has begun since the last piece.
+    priv noises: Vec<Noise> = []
+    /// Whether the level's sounds still have to be read.
+    priv is_new_level: bool = true
+    /// How loud water and the sky are by now, of 255.
+    priv ambience: [f32; 2] = [0.0; 2]
+    priv random: std.rand.Rng = std.rand.seeded(1)
+}
+
+/// Goes on to another level. What still sounds is from the last one.
+pub fn Ears.enter(mut e: Ears) {
+    e.mixer.stop()
+    e.noises.clear()
+    e.ambience = [0.0; 2]
+    e.is_new_level = true
+}
+
+/// Takes in what happened in a frame.
+pub fn Ears.hear(mut e: Ears, events: [qcserver.Event], player: qcvm.Entity) {
+    for event in events {
+        if Noise.from_event(event, player, mut e.random) is .Some(noise) { e.noises.push(noise) }
+    }
+}
+
+/// How many sounds play now, near or far.
+pub fn Ears.count(e: Ears) -> u64 { e.mixer.count() }
+
+/// Fills `to` with what the player hears next, at `sound.RATE` frames a second. Each is a number for the left and one for the
+/// right, from -1 to 1.
+pub fn Session.listen(mut s: Session, mut to: [f32]) needs { std.sys.Fs } {
+    let .Some(ears) = s.ears.take() else { return to.fill(0.0) }
+    s.read_sounds(mut ears)
+    for noise in std.mem.take(mut ears.noises) {
+        let .Some(clip) = ears.clip(noise.name) else { continue }
+        if noise.repeats { ears.mixer.repeat(clip, noise.source) } else { ears.mixer.play(clip, noise.source) }
+    }
+    s.set_ambience(mut ears, (to.len() / 2).to_f32() / sound.RATE.to_f32())
+    ears.mixer.mix(s.ear(), std.f32.clamp(s.game.server.read_setting("volume"), 0.0, 1.0), mut to)
+    s.ears = .Some(move ears)
+}
+
+/// Where the player hears from: where the last frame had the player's eyes, or the camera.
+priv fn Session.ear(s: Session) -> sound.Ear {
+    let camera = if s.client.view is .Some(view) { view.camera } else { qcserver.Camera { entity: s.client.player, eye: qcvm.ZERO, angles: qcvm.ZERO } }
+    sound.Ear { place: as_bsp(camera.eye), right: as_bsp(qcvm.Axes.from_angles(camera.angles).right), owner: camera.entity.index }
+}
+
+/// Lets water and the sky get as loud as they are where the player is, over some time.
+priv fn Session.set_ambience(mut s: Session, mut ears: Ears, seconds: f32) {
+    let share = std.f32.clamp(s.game.server.read_setting("ambient_level"), 0.0, 1.0)
+    let most = std.f32.max(s.game.server.read_setting("ambient_fade"), 0.0) * seconds
+    let place = s.ear().place
+    let levels = (try s.game.server.ambience_at(qcvm.vec3(place.x, place.y, place.z))).ok() ?? [0; 4]
+    for i in 0..AMBIENCE.len() {
+        let level = levels[i].to_f32() * share
+        let goal = if level < FAINTEST { 0.0 } else { level }
+        ears.ambience[i] += std.f32.clamp(goal - ears.ambience[i], -most, most)
+        if ears.clip(AMBIENCE[i]) is .Some(clip) { ears.mixer.hum(clip, ears.ambience[i] / 255.0) }
+    }
+}
+
+/// The clip of that name, if it can play.
+priv fn Ears.clip(e: Ears, name: str) -> Option<sound.ClipId> { e.clips.get_cloned(name) ?? .None }
+
+/// Reads the sounds that aren't here yet: all that the level has named, when it begins, and later those that it plays
+/// without having named them.
+priv fn Session.read_sounds(mut s: Session, mut ears: Ears) needs { std.sys.Fs } {
+    let names = [noise.name.clone() for noise in ears.noises]
+    if ears.is_new_level {
+        names.append_move(s.game.server.sound_names())
+        names.append_move(known_noises())
+        for name in AMBIENCE { names.push(name.clone()) }
+        ears.is_new_level = false
+    }
+    names.retain { name => !ears.clips.contains(name) }
+    if names.is_empty() { return }
+    let files = s.game.read_files(names_of([file_of(name) for name in names])) catch {
+        error => {
+            s.client.messages.note(readable("Can't read the sounds: ${error.message()}"))
+            Map.new()
+        }
+    }
+    for name in names {
+        if ears.clips.contains(name) { continue }
+        let clip: Option<sound.ClipId> = if files.get_view(file_of(name)) is .Some(file) {
+            match try sound.Clip.from_wav(file.view_of()) {
+                .Ok(clip) => .Some(ears.mixer.add(move clip))
+                .Err(error) => {
+                    s.client.messages.note(readable("Can't play ${file_of(name)}: ${error.message()}"))
+                    .None
+                }
+            }
+        } else {
+            s.client.messages.note(readable("There's no ${file_of(name)} to play"))
+            .None
+        }
+        ears.clips.insert(name.clone(), clip)
+    }
+}
+
+priv fn file_of(name: str) -> str { "sound/$name" }
