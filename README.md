@@ -187,8 +187,9 @@ This is one Blood workspace. The apps are commands to build and run, and the pac
 | [mapfile](pkg/mapfile/README.md) | Reads the `.map` files of editors |
 | [wad](pkg/wad/README.md) | Finds textures in WAD files |
 | [mapc](pkg/mapc/README.md) | Turns a map into a level. So far the trees of planes in it |
-| [render](pkg/render/README.md) | Draws a level from the inside, in software. So far without doors, monsters and items |
-| [models](pkg/models/README.md) | Reads what goes with a level. So far the palette |
+| [render](pkg/render/README.md) | Draws a level from the inside with all that's in it, in software, on every core |
+| [particles](pkg/particles/README.md) | Sparks, blood, smoke and splashes, and how they move |
+| [models](pkg/models/README.md) | Reads what goes with a level: monsters, items, sprites and the palette |
 | [vis](pkg/vis/README.md) | Works out what can be seen from where |
 | [light](pkg/light/README.md) | Works out the light in a level, from its lamps, suns and glowing surfaces |
 | [console](pkg/console/README.md) | Commands, settings, key bindings and the prompt |
