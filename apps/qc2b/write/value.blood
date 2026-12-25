@@ -102,8 +102,8 @@ pub struct Writer {
     pub made: Vec<(str, str)> = []
     /// Where its variables are declared.
     pub scopes: Scopes
-    /// The variables that count the turns of a `for` over a range, which are whole numbers in Blood.
-    pub counters: Set<SlotId> = Set.new()
+    /// The variables that count the turns of a `for` over a range, which are whole numbers in Blood, and what each stays below.
+    pub counters: Map<SlotId, u64> = Map.new()
     /// The variable that this statement declares by assigning to it.
     pub starting: Option<SlotId> = .None
     /// The fields that are known to hold a function here.
@@ -136,9 +136,12 @@ pub fn Writer.new_name(mut x: Writer, name: str) -> str {
 /// Puts a value in a new variable, just before the statement that's being written.
 pub fn Writer.keep(mut x: Writer, name: str, piece: Piece) -> Piece { x.keep_at(x.lines.len(), name, piece) }
 
+/// Whether a piece is a variable that the translation made up in this block or one around it.
+pub fn Writer.is_made(x: Writer, piece: Piece) -> bool { x.made.any { made => made.1 == piece.text } }
+
 /// Puts a value in a new variable, before what's now the line at an index. What's in one already stays.
 pub fn Writer.keep_at(mut x: Writer, at: u64, name: str, piece: Piece) -> Piece {
-    if (x.made.any { made => made.1 == piece.text }) { return piece.clone() }
+    if x.is_made(piece) { return piece.clone() }
     let kept = x.new_name(name)
     x.lines.insert(at, .Text("let $kept = ${piece.typed_within(.Loose)}")) ?? ()
     whole(kept)
@@ -154,20 +157,18 @@ priv fn Writer.keep_value_at(mut x: Writer, at: u64, g: Game, term: Term, piece:
 
 /// What a term gives, as something to keep and not only look at.
 pub fn Game.kept(g: Game, term: Term, piece: Piece) -> Piece {
-    if g.is_lent_text(term) { Piece { text: "${piece.text}.clone()" } } else { piece.clone() }
+    if g.is_lent_place(term) { Piece { text: "${piece.text}.clone()" } } else { piece.clone() }
 }
 
-/// Whether a term is text that a variable holds, which has to be copied to be kept.
-priv fn Game.is_lent_text(g: Game, term: Term) -> bool {
-    if !(term.ty is .Str) { return false }
-    if term.kind is .Read(slot) { return !g.program.is_constant(slot) }
-    term.kind is .Member(_, _) | .Assign(_, _)
+/// Whether a term is text that a variable holds, or a struct with some, which has to be copied to be kept.
+priv fn Game.is_lent_place(g: Game, term: Term) -> bool {
+    has_text(term.ty) && (term.kind is .Assign(_, _) || term.root() is .Some(slot) && !g.program.is_constant(slot))
 }
 
 /// A name for what a term gives.
 pub fn Game.name_for(g: Game, term: Term) -> str {
     match term.kind {
-        .Member(_, slot) => g.names.slots.get_cloned(slot) ?? "value"
+        .Member(_, slot) | .Inner(_, slot) => g.names.slots.get_cloned(slot) ?? "value"
         .Read(slot) => snake_case(g.program.slots[slot].name)
         .Call(call) => if call.callee.kind is .Function(f) { g.name_for_result(term, f) } else { "answer" }
         .Binary(op, a, _) => match op {
@@ -176,7 +177,7 @@ pub fn Game.name_for(g: Game, term: Term) -> str {
             _ => "value"
         }
         .Not(_) => "is_so"
-        .Number(_) | .Vector(_) | .Axes(_) | .Text(_) | .Frame(_, _) | .World | .Made(_) | .Name(_) | .Function(_) | .Part(_, _) | .Complement(_) | .Assign(_, _) => "value"
+        .Number(_) | .Vector(_) | .List(_) | .Text(_) | .Frame(_, _) | .World | .Made(_) | .Name(_) | .Function(_) | .Part(_, _) | .Index(_, _) | .Length(_) | .Complement(_) | .Assign(_, _) => "value"
     }
 }
 
@@ -226,7 +227,8 @@ pub fn Writer.value(mut x: Writer, g: Game, term: Term) -> Piece {
     match term.kind {
         .Number(n) => bare(number(n), "f32")
         .Vector(v) => whole("qc.vec3(${number(v[0])}, ${number(v[1])}, ${number(v[2])})")
-        .Axes(parts) => {
+        .List(parts) => {
+            if term.ty is .Struct(name, _) { return whole("${g.names.structs.get_cloned(name) ?? ""} { ${std.text.join(x.members(g, term.ty, parts), ", ")} }") }
             let values = [Argument { value: parts[i].clone(), name: AXES[i].name(), is_passed: false } for i in 0..parts.len()]
             whole("qc.vec3(${std.text.join(texts_of(x.each_first(g, values)), ", ")})")
         }
@@ -250,6 +252,15 @@ pub fn Writer.value(mut x: Writer, g: Game, term: Term) -> Piece {
             let vector = x.value(g, whole_vector)
             whole("${vector.within(.Whole)}.${axis.name()}")
         }
+        .Inner(owner, slot) => {
+            let place = x.value(g, owner)
+            Piece { text: "${place.text}.${g.names.slots.get_cloned(slot) ?? ""}", lender: place.lender }
+        }
+        .Index(list, index) => {
+            let place = x.value(g, list)
+            Piece { text: "${place.text}[${x.index(g, list, place.text, index)}]", lender: place.lender }
+        }
+        .Length(list) => whole("${x.value(g, list).text}.len().to_f32()")
         .Not(_) => x.condition(g, term)
         .Complement(operand) => Piece { text: "-1.0 - ${x.as_kind(g, operand, .Number).within(.Product)}", grip: .Sum }
         .Binary(op, a, b) => x.binary(g, term, op, a, b)
@@ -259,6 +270,35 @@ pub fn Writer.value(mut x: Writer, g: Game, term: Term) -> Piece {
         }
         .Call(call) => x.result(g, term, call)
     }
+}
+
+/// A struct's members, each with its value.
+priv fn Writer.members(mut x: Writer, g: Game, ty: quakec.Type, parts: [Term]) -> Vec<str> {
+    let slots = g.program.members(ty)
+    let names = [g.names.slots.get_cloned(slot) ?? "" for slot in slots]
+    let values = [Argument { value: parts[i].clone(), slot: .Some(slots[i]), name: names[i].clone(), is_passed: false } for i in 0..parts.len()]
+    let pieces = x.each_first(g, values)
+    ["${names[i]}: ${g.kept(parts[i], pieces[i]).text}" for i in 0..parts.len()]
+}
+
+/// Which element of a list an index means. Past either end that's the element there, where Blood would stop.
+priv fn Writer.index(mut x: Writer, g: Game, list: Term, text: str, index: Term) -> str {
+    if index.kind is .Number(n) { return "${n.to_u64()}" }
+    let count: u64 = if list.ty is .Array(_, n) { n } else { 0 }
+    let counter: Option<u64> = if index.kind is .Read(slot) { x.counters.get_cloned(slot) } else { .None }
+    if counter is .Some(end) && index.kind is .Read(slot) {
+        let name = x.read(g, slot)
+        return if end <= count { name } else { "std.num.min($name, $text.len() - 1)" }
+    }
+    let piece = if g.kind_of(index) == .Some(.Flags) { x.value(g, index) } else { x.as_kind(g, index, .Number) }
+    let at = "${piece.typed_within(.Whole)}.to_u64()"
+    if g.known_number(index) is .Some(n) && n >= 0.0 && n < count.to_f32() { at } else { "std.num.min($at, $text.len() - 1)" }
+}
+
+/// The number that a term is, if it's written out or has a name.
+pub fn Game.known_number(g: Game, term: Term) -> Option<f32> {
+    if term.kind is .Read(slot) && g.program.is_constant(slot) && g.program.slots[slot].value is .Some(Term { kind: .Number(n), .. }) { return .Some(n) }
+    g.literal(term)
 }
 
 /// A call for what it gives back.
@@ -333,6 +373,7 @@ priv fn Writer.frame(mut x: Writer, g: Game, file: FileId, name: str) -> Piece {
 /// The number that a term is, whatever it's for.
 pub fn Game.literal(g: Game, term: Term) -> Option<f32> {
     if term.kind is .Number(n) { return .Some(n) }
+    if term.kind is .Length(list) && list.ty is .Array(_, count) { return .Some(count.to_f32()) }
     let .Read(slot) = term.kind else { return .None }
     if g.program.plain_constant(slot) is .Some(n) { return .Some(n) }
     if !g.program.is_constant(slot) || enum_constant(g.program.slots[slot].name) is .None { return .None }
@@ -352,7 +393,7 @@ pub fn Game.kind_of(g: Game, term: Term) -> Option<Kind> {
             }
             .Some(g.kind(slot))
         }
-        .Member(_, slot) => .Some(g.kind(slot))
+        .Member(_, _) | .Inner(_, _) | .Index(_, _) => if term.slot() is .Some(slot) { .Some(g.kind(slot)) } else { .None }
         .Not(_) => .Some(.Truth)
         .Assign(target, _) => g.kind_of(target)
         .Call(call) => g.result_kind(call)
@@ -365,7 +406,7 @@ pub fn Game.kind_of(g: Game, term: Term) -> Option<Kind> {
             .Add | .Sub => if g.is_flags(a) && g.is_flags(b) && !(g.kind_of(a) is .None && g.kind_of(b) is .None) { .Some(.Flags) } else { .Some(.Number) }
             _ => .Some(.Number)
         }
-        .Vector(_) | .Axes(_) | .Text(_) | .Frame(_, _) | .World | .Made(_) | .Name(_) | .Function(_) | .Part(_, _) | .Complement(_) => .Some(.Number)
+        .Vector(_) | .List(_) | .Text(_) | .Frame(_, _) | .World | .Made(_) | .Name(_) | .Function(_) | .Part(_, _) | .Length(_) | .Complement(_) => .Some(.Number)
     }
 }
 

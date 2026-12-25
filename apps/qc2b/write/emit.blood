@@ -11,6 +11,8 @@ pub struct Text {
 @derive(Copy, Eq)
 priv enum Item {
     Constant(SlotId)
+    /// A `struct`, by where it is among the program's.
+    Struct(u64)
     Function(FunctionId)
 }
 
@@ -45,15 +47,25 @@ priv fn add_sheets(file: quakec.File, mut sheets: Vec<Sheet>) {
 
 priv fn Sheet.new(file: quakec.File) -> Sheet {
     let lines: Vec<u64> = []
+    let remarks = read_remarks(file.text)
     for definition in file.definitions {
-        let declared = match definition {
-            .Declare(declaration) => declaration.declarators.clone()
-            .Enum(e) => e.constants().declarators
-            .Struct(_) | .Frames(_) | .Flags(_, _, _) | .Include(_, _) => []
+        match definition {
+            .Declare(declaration) => lines.append_move([file.places[declarator.id].line for declarator in declaration.declarators])
+            .Enum(e) => {
+                let members = [file.places[member.id].line for member in e.members]
+                remarks.open(file.places[e.id].line, members)
+                lines.append_move(members)
+            }
+            .Struct(own) => {
+                let members = [file.places[member.id].line for member in own.members]
+                remarks.open(file.places[own.id].line, members)
+                lines.push(file.places[own.id].line)
+                lines.append_move(members)
+            }
+            .Frames(_) | .Flags(_, _, _) | .Include(_, _) => {}
         }
-        lines.append_move([file.places[declarator.id].line for declarator in declared])
     }
-    Sheet { remarks: read_remarks(file.text), lines }
+    Sheet { remarks, lines }
 }
 
 /// A function in Blood, but for whether it's `pub`.
@@ -139,6 +151,9 @@ priv fn Emitter.function(mut e: Emitter, g: Game, index: FunctionId) {
         }
     }
     body.append_move(x.body(g))
+    visit(g.program.functions[index].steps) { term =>
+        if struct_in(term.ty) is .Some(name) { let _ = x.uses.insert(g.names.structs.get_cloned(name) ?? "") }
+    }
     e.sheets.update_at(file) { sheet => sheet.uses.append(x.uses.clone()) }
     e.notes.append(x.notes)
     e.written.insert(index, Written { head, body })
@@ -147,9 +162,7 @@ priv fn Emitter.function(mut e: Emitter, g: Game, index: FunctionId) {
 /// The comments inside a function.
 priv fn Emitter.margin(e: Emitter, g: Game, index: FunctionId) -> Margin {
     let at = g.program.functions[index].at
-    let end = e.sheets[at.file].next_definition(at.line)
-    let inside = [remark.clone() for remark in e.sheets[at.file].remarks.list if remark.is_inside && remark.first >= at.line && remark.first < end]
-    let margin = Margin { remarks: inside, blank: e.sheets[at.file].remarks.blank.clone(), line: at.line }
+    let margin = Margin { remarks: e.sheets[at.file].remarks_in(at.line), blank: e.sheets[at.file].remarks.blank.clone(), line: at.line }
     note_starts(g.program.functions[index].steps, mut margin.starts)
     margin
 }
@@ -166,6 +179,12 @@ priv fn note_starts(steps: [Step], mut starts: Set<u64>) {
             .While(_, body) => note_starts(body, mut starts)
         }
     }
+}
+
+/// The comments inside the braces of a definition that's on a line.
+priv fn Sheet.remarks_in(s: Sheet, line: u64) -> Vec<Remark> {
+    let end = s.next_definition(line)
+    [remark.clone() for remark in s.remarks.list if remark.is_inside && remark.first >= line && remark.first < end]
 }
 
 /// The line of the first definition after a line.
@@ -251,7 +270,7 @@ priv fn Writer.name_parameters(mut x: Writer, g: Game) -> Vec<(SlotId, str)> {
 }
 
 /// A function's first line, up to its brace. `given` has the names of its parameters.
-priv fn Writer.head(x: Writer, g: Game, given: [(SlotId, str)]) -> str {
+priv fn Writer.head(mut x: Writer, g: Game, given: [(SlotId, str)]) -> str {
     let f = g.program.functions[x.function].steps.view_of()
     let texts: Vec<str> = []
     let has_state = g.program.functions[x.function].state is .Some(_)
@@ -266,20 +285,30 @@ priv fn Writer.head(x: Writer, g: Game, given: [(SlotId, str)]) -> str {
     if g.selves.functions[x.function].takes.other {
         texts.push(if mentioned(f, g.program.functions[x.function].other) { "other: qc.Entity" } else { "_other: qc.Entity" })
     }
-    texts.append_move(["$name: ${g.type_of(slot)}" for (slot, name) in given])
+    let left_out = g.program.first_left_out(x.function)
+    for i in 0..given.len() {
+        let (slot, name) = given[i].clone()
+        let usual = if i >= left_out && g.program.slots[slot].value is .Some(value) { " = ${x.stored(g, value, slot).text}" } else { "" }
+        texts.push("$name: ${g.type_of(slot)}$usual")
+    }
     let gives = if g.program.functions[x.function].result is .Some(result) { " -> ${g.type_of(result)}" } else { "" }
     "fn ${g.names.functions[x.function]}(${std.text.join(texts, ", ")})$gives"
 }
 
 /// The Blood type of a slot.
-pub fn Game.type_of(g: Game, slot: SlotId) -> str {
-    match g.program.slots[slot].ty {
+pub fn Game.type_of(g: Game, slot: SlotId) -> str { g.type_text(slot, g.program.slots[slot].ty) }
+
+/// The same for a type that the slot has, or that the elements of its array have.
+priv fn Game.type_text(g: Game, slot: SlotId, ty: quakec.Type) -> str {
+    match ty {
         .Float => g.kind(slot).type_name()
         .Vector => "qc.Vec3"
         .Str => "str"
         .Entity => "qc.Entity"
         .Function(_, _) => if g.certain.contains(slot) { g.callback_type(slot) } else { "Option<${g.callback_type(slot)}>" }
-        _ => "()"
+        .Struct(name, _) => g.names.structs.get_cloned(name) ?? ""
+        .Array(of, count) => "[${g.type_text(slot, of)}; $count]"
+        .Void | .Field(_) | .Named(_) => "()"
     }
 }
 
@@ -302,6 +331,16 @@ priv fn Emitter.collect(mut e: Emitter, g: Game) {
     for i in g.program.slots.ids() {
         if g.program.is_constant(i) && e.is_used(g.names.slots.get_cloned(i) ?? "") { e.collect_constant(g, i, mut constants) }
     }
+    if g.has_world {
+        for i in g.world_slots() {
+            let (_, uses) = e.define(g, i, "", 1)
+            e.sheets.update_at(g.home_of_fields()) { sheet => sheet.uses.append(uses.clone()) }
+        }
+    }
+    for i in 0..g.program.structs.len() {
+        let at = g.program.structs[i].at
+        if e.is_used(g.names.structs.get_cloned(g.program.structs[i].name) ?? "") { e.sheets.update_at(at.file) { sheet => sheet.items.push((at, .Struct(i))) } }
+    }
     for i in g.program.functions.ids() {
         if g.program.functions[i].builtin is .Some(_) || g.program.functions[i].is_blank { continue }
         // One that does nothing is `.None` wherever it's a value.
@@ -323,13 +362,14 @@ priv fn Emitter.collect(mut e: Emitter, g: Game) {
 priv fn Emitter.collect_constant(mut e: Emitter, g: Game, slot: SlotId, mut seen: Set<SlotId>) {
     if engine_constant(g.program.slots[slot].name) is .Some(_) || !seen.insert(slot) { return }
     let at = g.program.slots[slot].at
-    e.sheets.update_at(at.file) { sheet => sheet.items.push((at, .Constant(slot))) }
+    let (_, uses) = e.define(g, slot, "", 0)
+    e.sheets.update_at(at.file) { sheet =>
+        sheet.items.push((at, .Constant(slot)))
+        sheet.uses.append(uses.clone())
+    }
     if g.formula(slot) is .Some(formula) {
         formula.visit { term =>
-            if term.kind is .Read(other) {
-                e.sheets.update_at(at.file) { sheet => let _ = sheet.uses.insert(g.names.slots.get_cloned(other) ?? "") }
-                e.collect_constant(g, other, mut seen)
-            }
+            if term.kind is .Read(other) { e.collect_constant(g, other, mut seen) }
         }
     }
 }
@@ -381,8 +421,15 @@ priv fn Emitter.file(mut e: Emitter, g: Game, file: FileId, has_structs: bool) -
                     comments.write(mut out, "")
                 }
                 last_line = at.line
-                out.push(g.constant(slot, e.reach(g.names.slots.get_cloned(slot) ?? "", file)))
+                let name = g.names.slots.get_cloned(slot) ?? ""
+                out.push(e.define(g, slot, "${e.reach(name, file)}const $name: ${g.type_of(slot)} = ", 0).0)
                 was_constant = true
+            }
+            .Struct(index) => {
+                out.push("\n")
+                e.sheets[file].comments_for(at.line, "").write(mut out, "")
+                e.write_struct(mut out, g, g.program.structs[index])
+                was_constant = false
             }
             .Function(index) => {
                 if !has_written {
@@ -524,16 +571,47 @@ priv fn Emitter.write_stand_ins(e: Emitter, mut out: str, g: Game, index: Functi
     }
 }
 
-priv fn Game.constant(g: Game, slot: SlotId, reach: str) -> str {
-    let name = g.names.slots.get_cloned(slot) ?? ""
-    let value = if g.formula(slot) is .Some(formula) {
-        g.constant_value(formula, slot)
-    } else if g.program.slots[slot].value is .Some(given) {
-        g.constant_value(given, slot)
-    } else {
-        g.empty_value(slot)
+/// The definition of a constant or a global: `head`, and after it what it starts with. The names are those of the game's
+/// that it uses.
+priv fn Emitter.define(e: Emitter, g: Game, slot: SlotId, head: str, depth: u64) -> (str, Set<str>) {
+    let x = Writer { function: FunctionId {}, margin: Margin { remarks: [], blank: [] }, scopes: Scopes {} }
+    let Slot { ty, at, value, .. } = g.program.slots[slot].clone()
+    if struct_in(ty) is .Some(name) { let _ = x.uses.insert(g.names.structs.get_cloned(name) ?? "") }
+    if !g.program.is_constant(slot) {
+        value = value.map { move given => g.program.without_frames(given) }
+    } else if g.formula(slot) is .Some(formula) {
+        value = .Some(formula)
     }
-    "${reach}const $name: ${g.type_of(slot)} = $value\n"
+    let start = match value {
+        .Some(Term { kind: .Vector(v), .. }) => "qc.Vec3 { x: ${number(v[0])}, y: ${number(v[1])}, z: ${number(v[2])} }"
+        .Some(Term { ty: .Array(_, _), kind: .List(parts), .. }) => x.elements(g, slot, parts, e.sheets[at.file].remarks_in(at.line), head.len(), depth)
+        .Some(given) => x.stored(g, given, slot).text
+        .None => if g.program.is_constant(slot) { g.empty_value(slot) } else { g.default_value(slot) }
+    }
+    ("$head$start\n", x.uses)
+}
+
+/// A value with its frames as numbers: Blood doesn't work out what a field starts with.
+priv fn Program.without_frames(p: Program, value: Term) -> Term {
+    if value.kind is .Frame(file, name) {
+        let frame = p.find_frame(file, name)
+        return value.with_kind(.Number((frame.first + frame.along).to_f32()))
+    }
+    value.with_parts { part => p.without_frames(part) }
+}
+
+/// A struct, whose members are `pub` if it is.
+priv fn Emitter.write_struct(e: Emitter, mut out: str, g: Game, own: Struct) {
+    let name = g.names.structs.get_cloned(own.name) ?? ""
+    let is_in_world = g.world_slots().any { slot => struct_in(g.program.slots[slot].ty) == .Some(own.name.clone()) }
+    let reach = if is_in_world { "pub " } else { e.reach(name, own.at.file) }
+    let is_copied = !(own.members.any { member => has_text(g.program.slots[member].ty) })
+    out.push("${if is_copied { "@derive(Copy)\n" } else { "" }}${reach}struct $name {\n")
+    for member in own.members {
+        let before = if reach == "pub " { "    pub " } else { "    " }
+        e.write_field(mut out, g, member, "$before${g.names.slots.get_cloned(member) ?? ""}: ${g.type_of(member)} = ${g.default_value(member)}\n")
+    }
+    out.push("}\n")
 }
 
 /// How a constant is worked out, if Blood can say it with operators alone: all of it is for the same thing.
@@ -542,13 +620,6 @@ pub fn Game.formula(g: Game, slot: SlotId) -> Option<Term> {
     let kind = g.kind(slot)
     let is_mixed = formula.any { term => !(term.kind is .Number(_)) && (g.kind_of(term) != .Some(kind) || g.is_signed(term)) }
     if is_mixed { .None } else { .Some(formula) }
-}
-
-/// The value of a constant, or the one that a global starts with.
-priv fn Game.constant_value(g: Game, value: Term, slot: SlotId) -> str {
-    if value.kind is .Vector(v) { return "qc.Vec3 { x: ${number(v[0])}, y: ${number(v[1])}, z: ${number(v[2])} }" }
-    let x = Writer { function: FunctionId {}, margin: Margin { remarks: [], blank: [] }, scopes: Scopes {} }
-    x.stored(g, value, slot).text
 }
 
 /// The constants for a file's animations.
@@ -565,15 +636,34 @@ priv fn Emitter.frame_constants(e: Emitter, g: Game, file: FileId) -> str {
     if out.is_empty() { "" } else { "// Each animation's first frame, in the order that the model numbers them.\n$out" }
 }
 
-/// `Edict` and `World`.
-priv fn Emitter.structs(mut e: Emitter, g: Game) -> str {
+/// The slots that some function uses.
+priv fn Program.used_slots(p: Program) -> Set<SlotId> {
     let used: Set<SlotId> = Set.new()
-    for f in g.program.functions.values_view() {
+    for f in p.functions.values_view() {
         visit(f.steps) { term =>
             if term.root() is .Some(slot) { let _ = used.insert(slot) }
             if term.kind is .Name(slot) { let _ = used.insert(slot) }
         }
     }
+    used
+}
+
+/// The globals that are fields of `World`.
+priv fn Game.world_slots(g: Game) -> Vec<SlotId> {
+    let used = g.program.used_slots()
+    for entity in [g.program.me, g.program.other, g.program.world] {
+        if entity is .Some(slot) { let _ = used.remove(slot) }
+    }
+    [
+        slot
+        for slot in g.program.slots.ids()
+        if used.contains(slot) && g.program.slots[slot].home == .Global && !is_engine_slot(g.program, slot) && !g.program.is_constant(slot)
+    ]
+}
+
+/// `Edict` and `World`.
+priv fn Emitter.structs(mut e: Emitter, g: Game) -> str {
+    let used = g.program.used_slots()
     let out = "pub struct Edict {\n    // The engine's fields, as far as the game uses them.\n    pub is_free: bool = false\n"
     let own = ""
     for i in g.program.slots.ids() {
@@ -593,15 +683,13 @@ priv fn Emitter.structs(mut e: Emitter, g: Game) -> str {
     }
     if !own.is_empty() { out.push("\n    // The game's own.\n$own") }
     out.push("}\n\n@derive(qc.Game)\npub struct World {\n    pub engine: qc.Engine = qc.Engine {}\n    pub ents: std.arena.Arena<qc.Entity, Edict> = std.arena.Arena.new()\n")
-    for i in g.program.slots.ids() {
-        if g.program.slots[i].home != .Global || is_engine_slot(g.program, i) || g.program.is_constant(i) || !used.contains(i) { continue }
-        if g.program.me == .Some(i) || g.program.other == .Some(i) || g.program.world == .Some(i) { continue }
-        let value = if g.program.slots[i].value is .Some(given) { g.constant_value(given, i) } else { g.default_value(i) }
+    for i in g.world_slots() {
+        let (field, _) = e.define(g, i, "    pub ${g.names.slots.get_cloned(i) ?? ""}: ${g.type_of(i)} = ", 1)
         // Blood can't work out what `World` is from a function that takes one.
-        if g.program.slots[i].ty is .Function(_, _) && value != ".None" {
+        if g.program.slots[i].ty is .Function(_, _) && !field.ends_with(" = .None\n") {
             let _ = e.notes.insert((g.program.slots[i].at, .Unsupported { what: "a variable that has a function in it from the start" }))
         }
-        e.write_field(mut out, g, i, "    pub ${g.names.slots.get_cloned(i) ?? ""}: ${g.type_of(i)} = $value\n")
+        e.write_field(mut out, g, i, field)
     }
     out.push("}\n")
     out
@@ -627,7 +715,7 @@ priv fn Program.starts_run(p: Program, slot: SlotId) -> bool {
 priv fn Emitter.write_field(e: Emitter, mut out: str, g: Game, slot: SlotId, field: str) {
     let at = g.program.slots[slot].at
     let is_first = !g.program.slots.values_view()[..slot.index()].any { before =>
-        before.at.line == at.line && before.at.file == at.file && before.home is .Global | .Field
+        before.at.line == at.line && before.at.file == at.file && before.home is .Global | .Field | .Member
     }
     if is_first {
         let comments = e.sheets[at.file].comments_for(at.line, "", g.program.starts_run(slot))

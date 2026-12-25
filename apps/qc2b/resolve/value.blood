@@ -10,14 +10,18 @@ pub fn Resolver.term(mut r: Resolver, e: quakec.Expr) -> Term {
         .Literal(value) => r.literal(e.id, value)
         .Name(name) => r.name(e.id, name)
         .Member(object, field) => {
-            let object = r.term(object)
-            r.member(e.id, object, r.term(field))
+            let whole = r.term(object)
+            if field.kind is .Name(name) && r.program.inner(e.id, whole, name) is .Some(part) { return part }
+            r.member(e.id, whole, r.term(field))
         }
-        .Index(whole, quakec.Expr { kind: .Literal(.Number(n)), .. }) => {
-            let vector = r.term(whole)
-            if vector.ty is .Vector { Term { at: e.id, ty: .Float, kind: .Part(vector, AXES[n.to_u64()]) } } else { r.untranslated(e.id, "`[]`") }
+        .Index(whole, index) => {
+            let of = r.term(whole)
+            let index = r.term(index)
+            // `quakec.check` has made sure that a vector's is a number from 0 to 2.
+            if of.ty is .Vector && index.kind is .Number(n) { return Term { at: e.id, ty: .Float, kind: .Part(of, AXES[n.to_u64()]) } }
+            let ty: quakec.Type = if of.ty is .Array(element, _) { element.clone() } else { .Void }
+            Term { at: e.id, ty, kind: .Index(of, index) }
         }
-        .Index(_, _) => r.untranslated(e.id, "`[]`")
         .Call(callee, arguments) => r.call(e.id, callee, arguments)
         .Not(operand) => Term { at: e.id, ty: .Float, kind: .Not(r.term(operand)) }
         .Negate(operand) => {
@@ -71,7 +75,7 @@ pub fn assignment(at: u64, target: Term, value: Term) -> Term { Term { at, ty: v
 priv fn one(at: u64) -> Term { Term { at, ty: .Float, kind: .Number(1.0) } }
 
 /// What a variable of some type holds before anything is put in it.
-priv fn nothing_of(at: u64, ty: quakec.Type) -> Term { Term { at, ty: ty.clone(), kind: empty_kind(ty) } }
+pub fn nothing_of(at: u64, ty: quakec.Type) -> Term { Term { at, ty: ty.clone(), kind: empty_kind(ty) } }
 
 /// Two values that are worked out one after the other.
 pub fn Resolver.sides(mut r: Resolver, left: quakec.Expr, right: quakec.Expr) -> (Term, Term) {
@@ -87,12 +91,28 @@ pub fn Resolver.call(mut r: Resolver, at: u64, callee: quakec.Expr, arguments: [
     let of = r.term(callee)
     let values = r.terms(arguments, true)
     let (ty, params): (quakec.Type, Vec<quakec.Param>) = if of.ty is .Function(result, params) { (result.clone(), params.list.clone()) } else { (.Void, []) }
-    if r.dialect.fills_in_arguments() && !values.is_empty() && values.len() < params.len() {
-        for param in params[values.len()..] {
-            values.push(nothing_of(at, param.ty))
-        }
+    for i in values.len()..params.len() {
+        let usual = r.usual(of, i, params[i])
+        // A call with no arguments at all only passes any if the first has a default.
+        if values.is_empty() && usual is .None { break }
+        values.push(Term { at, ..usual ?? nothing_of(at, params[i].ty) })
     }
     Term { at, ty, kind: .Call(Call { callee: of, arguments: values }) }
+}
+
+/// What a call passes for a parameter that it leaves out, if that has a default.
+priv fn Resolver.usual(mut r: Resolver, callee: Term, i: u64, param: quakec.Param) -> Option<Term> {
+    if callee.kind is .Function(index) { return r.program.slots[r.program.functions[index].params[i]].value.clone() }
+    r.default_of(param)
+}
+
+/// A parameter's default, whose names are those of globals wherever the call is.
+pub fn Resolver.default_of(mut r: Resolver, param: quakec.Param) -> Option<Term> {
+    let e = param.default.clone()?
+    let locals = std.mem.take(mut r.locals)
+    let value = r.term(e)
+    r.locals = locals
+    .Some(value)
 }
 
 /// Values that are worked out one after the other and then used together: `are_passed` if it's by a call.
@@ -107,6 +127,43 @@ pub fn Resolver.terms(mut r: Resolver, list: [quakec.Expr], are_passed: bool) ->
         values.push(value)
     }
     values
+}
+
+/// The expressions in a list, each with the name of the part that it's for.
+pub fn listed(name: str, ty: quakec.Type, items: [quakec.Value]) -> Vec<(str, quakec.Expr)> {
+    let parts = ty.parts(name)
+    let found: Vec<(str, quakec.Expr)> = []
+    for i in 0..items.len() {
+        if items[i] is .Expr(e) { found.push((parts[i].0.clone(), e.clone())) }
+        if items[i] is .List(_, inner) { found.append_move(listed(parts[i].0, parts[i].1, inner)) }
+    }
+    found
+}
+
+/// What a list comes to, given what each expression in it does. Whatever it leaves out of an array is zero.
+pub fn list_of(id: u64, ty: quakec.Type, items: [quakec.Value], values: [Term]) -> Term {
+    let used: u64 = 0
+    list_from(id, ty, items, values, mut used)
+}
+
+/// The same for a list in another, after as many of the values as are used already.
+priv fn list_from(id: u64, ty: quakec.Type, items: [quakec.Value], values: [Term], mut used: u64) -> Term {
+    let parts: Vec<Term> = []
+    for (_, of) in ty.parts("") {
+        let i = parts.len()
+        if i >= items.len() {
+            parts.push(nothing_of(id, of))
+        } else if items[i] is .List(at, inner) {
+            parts.push(list_from(at, of, inner, values, mut used))
+        } else {
+            parts.push(values[used].clone())
+            used += 1
+        }
+    }
+    if ty is .Vector && parts[0].kind is .Number(x) && parts[1].kind is .Number(y) && parts[2].kind is .Number(z) {
+        return Term { at: id, ty: .Vector, kind: .Vector([x, y, z]) }
+    }
+    Term { at: id, ty: ty.clone(), kind: .List(parts) }
 }
 
 /// `&&` or `||`, which look at both sides unless the dialect says to skip.
@@ -161,14 +218,16 @@ pub fn Resolver.changed_by_one(mut r: Resolver, at: u64, op: quakec.Op, target: 
     assignment(at, place, operation(at, op, place, one(at)))
 }
 
-/// Something that's about to be changed and may be looked at first, so whose field it is has to be worked out
-/// once.
+/// Something that's about to be changed and may be looked at first, so whose field it is, or which element, has to be
+/// worked out once.
 pub fn Resolver.place(mut r: Resolver, target: quakec.Expr) -> Term { r.settled(r.term(target)) }
 
 pub fn Resolver.settled(mut r: Resolver, target: Term) -> Term {
     match target.kind {
         .Part(whole, axis) => target.with_kind(.Part(r.settled(whole), axis))
+        .Inner(whole, slot) => target.with_kind(.Inner(r.settled(whole), slot))
         .Member(object, slot) if !(object.is_variable() || object.kind is .World) => target.with_kind(.Member(r.hold(object), slot))
+        .Index(whole, index) if !(index.is_variable() || index.kind is .Number(_)) => target.with_kind(.Index(whole.clone(), r.hold(index)))
         _ => target.clone()
     }
 }
@@ -223,6 +282,18 @@ pub fn Resolver.literal(r: Resolver, at: u64, value: quakec.Literal) -> Term {
         .Frame(name) => .Frame(r.frames.get_cloned(name) ?? r.file, name.clone())
     }
     Term { at, ty: value.type_of(), kind }
+}
+
+/// `whole.name`, if that's a part of a vector or a struct, or the length of an array.
+priv fn Program.inner(p: Program, at: u64, whole: Term, name: str) -> Option<Term> {
+    if whole.ty is .Array(_, _) { return .Some(Term { at, ty: .Float, kind: .Length(whole.clone()) }) }
+    let i = whole.ty.member(name)?
+    let (ty, kind): (quakec.Type, TermKind) = if whole.ty is .Struct(_, members) {
+        (members[i].ty.clone(), .Inner(whole.clone(), p.members(whole.ty)[i]))
+    } else {
+        (.Float, .Part(whole.clone(), AXES[i]))
+    }
+    .Some(Term { at, ty, kind })
 }
 
 /// `object.field`, where `origin_x` as a field is a part of `origin`.

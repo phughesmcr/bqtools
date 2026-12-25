@@ -42,6 +42,7 @@ pub fn resolve(files: [quakec.File], dialect: quakec.Dialect) -> Program {
     r.program.world = r.engine_entity("world")
     r.program.hold_functions()
     r.program.find_writes()
+    r.program.settle_defaults()
     r.program
 }
 
@@ -57,7 +58,14 @@ priv fn Resolver.source_file(mut r: Resolver, file: quakec.File) {
                 if e.name is .Some(name) { r.scope.name_type(name, .Float) }
                 r.declaration(e.constants())
             }
-            .Struct(structure) => r.refuse(structure.id, "a `struct`")
+            .Struct(structure) => {
+                r.scope.name_struct(structure)
+                let members = [
+                    r.program.add_slot(Slot { name: member.name.clone(), ty: r.scope.resolve(member.ty), home: .Member, at: r.spot(member.id) })
+                    for member in structure.members
+                ]
+                r.program.structs.push(Struct { name: structure.name.clone(), at: r.spot(structure.id), members })
+            }
             .Frames(names) => {
                 for name in names {
                     r.frames.insert(name.clone(), own)
@@ -153,6 +161,28 @@ priv fn Program.find_writes(mut p: Program) {
     }
 }
 
+/// Sees to it that every default is a constant, and refuses those that only a running program knows.
+priv fn Program.settle_defaults(mut p: Program) {
+    for slot in p.slots.ids() {
+        if p.slots[slot].home != .Param { continue }
+        let .Some(value) = p.slots[slot].value.clone() else { continue }
+        if value.kind is .Read(entity) && p.world == .Some(entity) {
+            p.slots[slot].value = .Some(value.with_kind(.World))
+        } else if !p.is_known(value) {
+            let _ = p.notes.insert((p.slots[slot].at, .Unsupported { what: "a default for a parameter that isn't a constant" }))
+        }
+    }
+}
+
+/// Whether a term is made of constants and what's written out.
+priv fn Program.is_known(p: Program, term: Term) -> bool {
+    !term.any { inner => match inner.kind {
+        .Read(slot) => !p.is_constant(slot)
+        .Function(_) | .Member(_, _) | .Call(_) | .Assign(_, _) => true
+        _ => false
+    } }
+}
+
 /// Whether a constant can be part of a sum in Blood. The engine's `SOLID_*` and the like are enums there.
 priv fn Program.is_number(p: Program, slot: SlotId) -> bool { p.is_constant(slot) && enum_constant(p.slots[slot].name) is .None }
 
@@ -183,7 +213,6 @@ priv fn Resolver.declaration(mut r: Resolver, d: quakec.Declaration) {
             // A marker, such as `end_sys_globals`.
             .Void => {}
             .Function(result, params) => r.function(declarator, result, params)
-            .Array(_, _) => r.refuse(declarator.id, "an array")
             _ => r.global(declarator, ty)
         }
     }
@@ -200,11 +229,8 @@ priv fn Resolver.global(mut r: Resolver, declarator: quakec.Declarator, ty: quak
             if ty is .Float && !(e.kind is .Literal(_)) && e.id != declarator.id { r.program.slots[slot].formula = .Some(r.term(e)) }
         }
         .Some(.List(id, items)) => {
-            let v: [f32; 3] = [0.0, 0.0, 0.0]
-            for i in 0..items.len() {
-                if items[i] is .Expr(e) && r.known(part_name(declarator.name, AXES[i]), e) is .Some(Term { kind: .Number(x), .. }) { v[i] = x }
-            }
-            r.program.slots[slot].value = .Some(Term { at: id, ty: .Vector, kind: .Vector(v) })
+            let values = [r.known(name, e) ?? nothing_of(e.id, .Float) for (name, e) in listed(declarator.name, ty, items)]
+            r.program.slots[slot].value = .Some(list_of(id, ty, items, values))
         }
         .Some(.Builtin(_) | .Named(_, _) | .Body(_)) | .None => {}
     }
@@ -247,7 +273,6 @@ pub fn part_name(name: str, axis: Axis) -> str { "${name}_${axis.name()}" }
 /// Declares a function, or fills in the body of one that was declared before.
 priv fn Resolver.function(mut r: Resolver, declarator: quakec.Declarator, result: quakec.Type, params: quakec.Params) {
     let index = r.declare(declarator.name, r.spot(declarator.id), result, params)
-    if (params.list.any { param => param.default is .Some(_) }) { r.refuse(declarator.id, "a parameter with a default") }
     let .Some(value) = declarator.value else { return }
     // The engine's own don't get a file, and the others are in the one that says what they do.
     r.program.functions[index].at = r.spot(declarator.id)
@@ -269,7 +294,10 @@ priv fn Resolver.declare(mut r: Resolver, name: str, at: Spot, result: quakec.Ty
     let function = Function {
         name: name.clone(),
         at,
-        params: [r.program.add_slot(Slot { name: param.name.clone(), ty: param.ty.clone(), home: .Param, at }) for param in params.list],
+        params: [
+            r.program.add_slot(Slot { name: param.name.clone(), ty: param.ty.clone(), home: .Param, at, value: r.default_of(param) })
+            for param in params.list
+        ],
         result: if result is .Void { .None } else { .Some(r.program.add_slot(Slot { name: "result", ty: result.clone(), home: .Result, at })) },
         me: r.program.add_slot(Slot { name: "me", ty: .Entity, home: .Param, at }),
         other: r.program.add_slot(Slot { name: "other", ty: .Entity, home: .Param, at }),

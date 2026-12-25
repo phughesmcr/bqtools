@@ -1,0 +1,116 @@
+/// Arrays, and the structs that aren't the game's world or what's on an entity. QuakeC has both, as long
+/// as they're variables: it can write one out only as the first value of a global.
+namespace b2qc
+
+/// `array[index]`. QuakeC takes the end's when an index is past it, and drops a fraction, so an index
+/// that Blood has to keep within the array is just what it was.
+pub fn Builder.element(mut b: Builder, game: Game, e: blood_syntax.SurfaceExprId, base: blood_syntax.SurfaceExprId, index: blood_syntax.SurfaceExprId) -> Term fails { Diagnostic } {
+    b.no_jumps(game, base)?
+    let array = b.value(game, base)?
+    let .Array(i) = array.ty else { fail b.error(game, e, .Unsupported { what: "an index into `${game.types.name_of(array.ty)}`" }) }
+    let at = b.index_in(game, base, index)?
+    Term { ty: game.types.arrays[i].of, expr: .Some(element_of(array.read(), at.read())) }
+}
+
+/// An index into the array that `base` is.
+pub fn Builder.index_in(mut b: Builder, game: Game, base: blood_syntax.SurfaceExprId, index: blood_syntax.SurfaceExprId) -> Term fails { Diagnostic } {
+    b.no_jumps(game, index)?
+    let bare = unbounded(b.tree(game), base, index)
+    if b.kind(game, bare) is .DotCall { recv, member: "to_u64", args, .. } && args.is_empty() {
+        let v = b.value(game, recv)?
+        if v.ty != .Uint { b.expect(game, recv, v, .Float)? }
+        return Term { ty: .Uint, expr: v.expr }
+    }
+    let v = b.lower(game, bare, .Some(.Uint), .Value)?
+    b.expect(game, bare, v, .Uint)?
+    v
+}
+
+/// The `i` of `std.num.min(i, array.len() - 1)`, or the whole of any other index.
+priv fn unbounded(tree: blood_syntax.Surface, array: blood_syntax.SurfaceExprId, index: blood_syntax.SurfaceExprId) -> blood_syntax.SurfaceExprId {
+    let .DotCall { recv, member: "min", args, .. } = kind_of(tree, index) else { return index }
+    if path_of(tree, recv) != .Some("std.num") || args.len() != 2 { return index }
+    let .Binary { op: .Sub, lhs, rhs } = kind_of(tree, args[1].value) else { return index }
+    let .DotCall { recv: counted, member: "len", .. } = kind_of(tree, lhs) else { return index }
+    let is_last = kind_of(tree, rhs) is .Lit { spelling: "1" } && path_of(tree, array) is .Some(path) && path_of(tree, counted) == .Some(path)
+    if is_last { args[0].value } else { index }
+}
+
+/// The struct that `Name { .. }` makes, if it's one of the game's.
+priv fn Builder.struct_of(b: Builder, game: Game, head: blood_syntax.SurfaceExprId) -> Option<u64> {
+    if path_of(b.tree(game), head) is .Some(name) { game.types.struct_ids.get_cloned(last_part(name)) } else { .None }
+}
+
+/// The member of that name of the struct with the number `i`.
+pub fn Builder.member_named(b: Builder, game: Game, e: blood_syntax.SurfaceExprId, i: u64, name: str) -> Member fails { Diagnostic } {
+    for member in game.types.structs[i].members {
+        if member.name == name { return member.clone() }
+    }
+    fail b.error(game, e, .Unknown { what: "field", name: name.clone() })
+}
+
+/// The default of a member that `Name { .. }` leaves out.
+priv fn Builder.default_of(b: Builder, game: Game, e: blood_syntax.SurfaceExprId, member: Member) -> blood_syntax.SurfaceExprId fails { Diagnostic } {
+    let .Some(value) = member.first else { fail b.error(game, e, .Unsupported { what: "this without its `${member.name}`, which has no default" }) }
+    value
+}
+
+/// `Name { .. }`, put together in a temporary: first what's written, in the order that Blood works it out.
+pub fn Builder.construct(mut b: Builder, game: Game, e: blood_syntax.SurfaceExprId, head: blood_syntax.SurfaceExprId, fields: [blood_syntax.SurfaceExprField]) -> Term fails { Diagnostic } {
+    let .Some(i) = b.struct_of(game, head) else {
+        fail b.error(game, e, .Unsupported { what: "this: a game can write a `qc.Vec3`, and structs of its own that aren't its world or on an entity" })
+    }
+    let t = b.temp(.Struct(i))
+    for field in fields {
+        let member = b.member_named(game, field.value, i, field.name)?
+        b.no_jumps(game, field.value)?
+        let v = b.lower(game, field.value, .Some(member.ty), .Value)?
+        b.expect(game, field.value, v, member.ty)?
+        b.push(assign_to(member_of(name_of(t), member.qc), v.read()))
+    }
+    for member in game.types.structs[i].members {
+        if (fields.any { f => f.name == member.name }) { continue }
+        let v = b.default(game, game.types.structs[i].at.unit, b.default_of(game, e, member)?, member.ty)?
+        b.push(assign_to(member_of(name_of(t), member.qc), v.read()))
+    }
+    Term { ty: .Struct(i), expr: .Some(name_of(t)) }
+}
+
+/// What a global starts as, which QuakeC has to know when the program is compiled.
+pub fn Builder.first_value(mut b: Builder, game: Game, e: blood_syntax.SurfaceExprId, ty: Ty) -> quakec.Value fails { Diagnostic } {
+    match (ty, b.kind(game, e)) {
+        (.Array(i), .List { items }) => .List(0, [b.first_value(game, item, game.types.arrays[i].of)? for item in items])
+        (.Array(i), .Repeat { value, len }) => {
+            let one = b.first_value(game, value, game.types.arrays[i].of)?
+            .List(0, [one.clone() for _ in 0..len])
+        }
+        (.Struct(i), .Construct { head, fields, update: .None }) if b.struct_of(game, head) == .Some(i) => {
+            for field in fields {
+                let _ = b.member_named(game, field.value, i, field.name)?
+            }
+            let parts: Vec<quakec.Value> = []
+            for member in game.types.structs[i].members {
+                if (fields.find_index { f => f.name == member.name }) is .Some(at) {
+                    parts.push(b.first_value(game, fields[at].value, member.ty)?)
+                    continue
+                }
+                let value = b.default_of(game, e, member)?
+                let unit = std.mem.replace(mut b.unit, game.types.structs[i].at.unit)
+                parts.push(b.first_value(game, value, member.ty)?)
+                b.unit = unit
+            }
+            .List(0, parts)
+        }
+        (.Array(_), _) | (.Struct(_), _) => fail b.error(game, e, .Unsupported { what: "a first value that isn't written out" })
+        _ => {
+            let before = b.out.len()
+            let v = b.lower(game, e, .Some(ty), .Value)?
+            b.expect(game, e, v, ty)?
+            let first = folded(v.read())
+            // The world is the one name that isn't a constant's.
+            let is_known = first.kind is .Literal(_) || first.kind is .Name(name) && game.fixed.contains(name) && name != "world"
+            if !is_known || b.out.len() != before { fail b.error(game, e, .Unsupported { what: "a first value that isn't a constant" }) }
+            .Expr(first)
+        }
+    }
+}

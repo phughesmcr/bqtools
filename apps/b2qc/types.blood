@@ -8,6 +8,8 @@ pub enum Ty {
     Float
     /// A `u32`, such as a set of flags. QuakeC has only `float`, which holds one exactly up to 2^24.
     Uint
+    /// An `i32`, which is how the bits of a number that may be below zero are looked at.
+    Int
     Bool
     Text
     Vector
@@ -16,6 +18,10 @@ pub enum Ty {
     Enum(u64)
     /// A function value, or an `Option` of one, by the number of its shape in `TypeTable`.
     Func(u64)
+    /// One of the game's structs, by its number in `TypeTable`.
+    Struct(u64)
+    /// An array, by its number in `TypeTable`.
+    Array(u64)
     /// The game's world. It holds nothing: QuakeC has its globals and its entities everywhere.
     World
     /// A `qc.Engine`, such as the world has. QuakeC has the builtins everywhere too.
@@ -27,8 +33,11 @@ pub enum Ty {
 /// Whether there's anything to keep in a variable.
 pub fn Ty.has_value(t: Ty) -> bool { !(t is .Unit | .World | .Engine | .Never) }
 
+/// Whether it's a whole number, and has bits.
+pub fn Ty.is_whole(t: Ty) -> bool { t is .Uint | .Int }
+
 /// Whether Blood passes one by view, and not as a copy. It copies only numbers, `bool`s and functions.
-pub fn Ty.is_viewed(t: Ty) -> bool { t is .Text | .Vector | .Entity | .Enum(_) }
+pub fn Ty.is_viewed(t: Ty) -> bool { t is .Text | .Vector | .Entity | .Enum(_) | .Struct(_) | .Array(_) }
 
 /// The type of two branches together, if they agree.
 pub fn Ty.join(a: Ty, b: Ty) -> Option<Ty> {
@@ -41,6 +50,22 @@ pub struct Enumeration {
     pub variants: Vec<str>
     /// The constant that each variant is written as.
     pub constants: Vec<str>
+}
+
+/// A struct that isn't the game's world or what's on an entity. QuakeC has these too.
+pub struct Structure {
+    pub name: str
+    pub at: Place
+    pub members: Vec<Member> = []
+    /// What QuakeC calls it, once `name_all` has said.
+    pub qc: str = ""
+}
+
+/// The type of an array: how many it has, of what.
+@derive(Copy, Eq)
+pub struct ArrayType {
+    pub of: Ty
+    pub len: u32
 }
 
 /// The parameters of a function value after its world. The first is the entity it acts for, which
@@ -61,6 +86,9 @@ pub fn Shape.passed(s: Shape) -> [Ty] {
 pub struct TypeTable {
     pub enums: Vec<Enumeration> = []
     pub enum_ids: Map<str, u64> = Map.new()
+    pub structs: Vec<Structure> = []
+    pub struct_ids: Map<str, u64> = Map.new()
+    pub arrays: Vec<ArrayType> = []
     pub shapes: Vec<Shape> = []
     /// For each shape, the field of the world that stands for `.None`. It's never set, so it's zero.
     pub nulls: Vec<str> = []
@@ -70,6 +98,7 @@ pub struct TypeTable {
 /// The struct that's the game's world.
 pub struct World {
     pub name: str
+    pub at: Place
     /// The field that holds its engine.
     pub engine: str
     /// The struct that it has for each entity, if it has any.
@@ -79,8 +108,8 @@ pub struct World {
 /// What the game calls its world. One without a world has nothing to call by this.
 priv fn TypeTable.world_name(types: TypeTable) -> str { if types.world is .Some(world) { world.name.clone() } else { "World" } }
 
-/// Whether it's the name of a struct that a game can have: its world, or what that has for each entity.
-pub fn TypeTable.has_struct(types: TypeTable, name: str) -> bool {
+/// Whether it's the name of the game's world, or of what that has for each entity.
+pub fn TypeTable.is_games_own(types: TypeTable, name: str) -> bool {
     types.world is .Some(world) && (name == world.name || world.edict is .Some(edict) && name == edict)
 }
 
@@ -101,12 +130,18 @@ pub fn TypeTable.shape(mut types: TypeTable, move shape: Shape) -> u64 {
 
 pub fn TypeTable.find_shape(types: TypeTable, shape: Shape) -> Option<u64> { types.shapes.find_index { s => s == shape } }
 
+/// Notes the type of an array, if it's new.
+pub fn TypeTable.add_array(mut types: TypeTable, array: ArrayType) {
+    if !types.arrays.contains(array) { types.arrays.push(array) }
+}
+
 /// How the type is written in Blood.
 pub fn TypeTable.name_of(types: TypeTable, t: Ty) -> str {
     match t {
         .Unit => "()"
         .Float => "f32"
         .Uint => "u32"
+        .Int => "i32"
         .Bool => "bool"
         .Text => "str"
         .Vector => "qc.Vec3"
@@ -119,17 +154,19 @@ pub fn TypeTable.name_of(types: TypeTable, t: Ty) -> str {
             }
             "fn(${std.text.join(params, ", ")})"
         }
+        .Struct(i) => types.structs[i].name.clone()
+        .Array(i) => "[${types.name_of(types.arrays[i].of)}; ${types.arrays[i].len}]"
         .World => types.world_name()
         .Engine => "qc.Engine"
         .Never => "!"
     }
 }
 
-/// The QuakeC type that holds it. QuakeC has no `bool`, `u32` or `enum`: each is a `float`.
+/// The QuakeC type that holds it. QuakeC has no `bool`, `u32`, `i32` or `enum`: each is a `float`.
 pub fn TypeTable.declared(types: TypeTable, t: Ty) -> quakec.Type {
     match t {
         .Unit | .World | .Engine | .Never => .Void
-        .Float | .Uint | .Bool | .Enum(_) => .Float
+        .Float | .Uint | .Int | .Bool | .Enum(_) => .Float
         .Text => .Str
         .Vector => .Vector
         .Entity => .Entity
@@ -138,6 +175,8 @@ pub fn TypeTable.declared(types: TypeTable, t: Ty) -> quakec.Type {
             let list: Vec<quakec.Param> = [quakec.Param { ty: types.declared(passed[j]), name: "v${j + 1}" } for j in 0..passed.len()]
             .Function(.Void, quakec.Params { list })
         }
+        .Struct(i) => .Named(types.structs[i].qc.clone())
+        .Array(i) => .Array(types.declared(types.arrays[i].of), types.arrays[i].len.to_u64())
     }
 }
 
@@ -154,7 +193,7 @@ pub fn shape_of(params: [Ty]) -> Option<Shape> {
 }
 
 // What's refused both as a type and as a value.
-pub const LISTS: str = "lists and arrays"
+pub const LISTS: str = "lists that grow: an array has a length, as in `[f32; 4]`"
 pub const TUPLES: str = "tuples"
 pub const CLOSURES: str = "closures, apart from the one that `find` takes"
 pub const OTHER_OPTIONS: str = "an `Option` of anything but a function"
@@ -168,6 +207,7 @@ pub fn resolve_type(types: TypeTable, tree: blood_syntax.Surface, id: blood_synt
         .Path { name, args } if args.is_empty() => match name {
             "f32" => .Float
             "u32" => .Uint
+            "i32" => .Int
             "bool" => .Bool
             "str" => .Text
             "qc.Vec3" => .Vector
@@ -175,6 +215,7 @@ pub fn resolve_type(types: TypeTable, tree: blood_syntax.Surface, id: blood_synt
             "qc.Engine" => .Engine
             _ => {
                 if types.world is .Some(world) && name == world.name { return .World }
+                if types.struct_ids.get_cloned(name) is .Some(i) { return .Struct(i) }
                 let .Some(i) = types.enum_ids.get_cloned(name) else {
                     fail .Unsupported { what: "the type `$name`" }
                 }
@@ -187,7 +228,12 @@ pub fn resolve_type(types: TypeTable, tree: blood_syntax.Surface, id: blood_synt
             if gives_nothing && shape_of(list) is .Some(shape) && types.find_shape(shape) is .Some(i) { return .Func(i) }
             fail .Unsupported { what: "this function type: a function value takes a world, then an entity, and returns nothing" }
         }
-        .Path { name: "Vec", .. } | .Slice { .. } | .Buf { .. } | .Array { .. } => fail .Unsupported { what: LISTS }
+        .Array { elem, len } => {
+            let array = ArrayType { of: resolve_type(types, tree, elem)?, len }
+            let .Some(i) = types.arrays.find_index { a => a == array } else { fail .Unsupported { what: LISTS } }
+            .Array(i)
+        }
+        .Path { name: "Vec", .. } | .Slice { .. } | .Buf { .. } => fail .Unsupported { what: LISTS }
         .Path { name: "Option", .. } => fail .Unsupported { what: OTHER_OPTIONS }
         .Path { name, .. } => fail .Unsupported { what: "the type `$name`" }
         .Tuple { .. } => fail .Unsupported { what: TUPLES }

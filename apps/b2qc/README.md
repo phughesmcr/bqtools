@@ -132,7 +132,7 @@ To run as Blood too, each field needs a default, and the world needs `@derive(qc
 
 - **A field with an engine field's name is the engine's.** `classname` is, and `speed` becomes `.float speed;`. QuakeC's `use` is `use_it`, as `use` is a word of Blood's. A field of the engine's with another type is refused.
 - **A game's globals are fields of the world**, `w.kills`. The engine's are its own, `w.engine.time`, and a world that has a `time` as well is refused.
-- **Everything starts at zero**, as in QuakeC, so a field's default can only be that.
+- **What's on an entity starts at zero**, as in QuakeC, so a default there can only be that. A field of the world can start as any constant.
 
 A function takes the world, then QuakeC's `self`, then its `other`:
 
@@ -160,10 +160,15 @@ void() stand1 = [0, stand2]
 |---|---|
 | `f32`, `bool`, `str`, `qc.Vec3`, `qc.Entity` | `float`, `float`, `string`, `vector`, `entity` |
 | `u32`, with `+ - * & \| ^`, `& ~` and comparisons | `float`, for flags and counts |
+| `i32`, for the bits of what may be below zero | `float` |
 | `x % y` | `x - y * (x / y \| 0)` |
 | `std.num.min(a, b)` and `max` | An `if` |
-| `x.to_u32()`, `n.to_f32()` | `x \| 0`, or just `x` beside a `&` or `\|`, and `n` |
+| `x.to_u32()`, `x.to_i32()`, `n.to_f32()` | `x \| 0`, or just `x` beside a `&` or `\|`, and `n` |
 | Enums without values, the game's and `qc`'s | `float` constants |
+| Structs, and arrays such as `[f32; 4]` | `typedef struct`, and `float a[4]` |
+| `w.counts[i.to_u64()]`, `w.counts.len()` | `counts[i]`, `4` |
+| `w.counts[std.num.min(i.to_u64(), w.counts.len() - 1)]` | `counts[i]`, which stays in the array by itself |
+| `fn f(n: f32 = 1.0)`, `f()` | `f(1)` |
 | `w.ents[e].health` | `e.health` |
 | `w.kills`, `w.engine.time` | `kills`, `time` |
 | `Option<fn(mut World, qc.Entity)>`, and with a second `qc.Entity` | A `void()` function, or none |
@@ -208,6 +213,9 @@ A game with a `worldspawn` is one for a Quake engine. Its program declares all o
 - **The VM's limits apply.** Calls go 1024 deep at most, the locals and temporaries of the calls in progress share 16,384 words, and a call from the host is stopped as a runaway after 16,777,216 statements.
 - Expressions nest 1000 deep at most, counting each term of a long chain.
 - Numbers are written in decimal, without a suffix: not `0x10` or `5u32`.
+- **Structs and arrays** are `fteqcc`'s QuakeC. `bqcc` takes them, and id's own compiler doesn't.
+- **An array has a length**, so there's no `Vec`. It can be a `const` or in the world, but not a local. Neither an array nor a struct can be on an entity, a parameter or a result, and a struct can't hold an array or a function.
+- **An index past the end** gives QuakeC the last element, and stops the program natively.
 - **`for` goes through a range**, and nothing else. `~` only goes after `&`.
 - **`%` is worked out from a rounded division**, so it can be off by a hair when the numbers aren't whole.
 - **A `u32` can go below zero in QuakeC.** Natively, `to_u32()` makes 0 of a negative number, and taking 3 from 2 stops the program.
@@ -230,6 +238,7 @@ A game with a `worldspawn` is one for a Quake engine. Its program declares all o
 | [lower/arithmetic.blood](lower/arithmetic.blood) | Literals and operators |
 | [lower/control.blood](lower/control.blood) | Branches and loops |
 | [lower/call.blood](lower/call.blood) | Calls and strings |
+| [lower/list.blood](lower/list.blood) | Structs and arrays, and what a global starts as |
 | [lower/operation.blood](lower/operation.blood) | What the world and its engine do |
 | [lower/value.blood](lower/value.blood) | Enums, function values and `match` |
 | [lower/entity.blood](lower/entity.blood) | Entities, globals and assignment |

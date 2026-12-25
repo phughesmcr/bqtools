@@ -61,15 +61,20 @@ pub fn Builder.global(mut b: Builder, game: Game, e: blood_syntax.SurfaceExprId,
 priv fn Builder.entity_field(mut b: Builder, game: Game, e: blood_syntax.SurfaceExprId, base: blood_syntax.SurfaceExprId, name: str)
     -> Option<(quakec.Expr, Member)> fails { Diagnostic }
 {
-    let .Index { base: ents, index } = b.kind(game, base) else { return .None }
-    let .Field { base: world, name: "ents" } = b.kind(game, ents) else { return .None }
-    if b.host(game, world) != .Some(.World) { return .None }
+    let .Some(index) = b.entity_index(game, base) else { return .None }
     if game.field(name) is .Some(field) {
         if field.is_system { let _ = b.used.insert(field.qc.clone()) }
         return .Some((b.object(game, index)?, field))
     }
     if name == "is_free" { fail b.error(game, e, .Unsupported { what: "`is_free`: only the engine knows which entities are free" }) }
     fail b.error(game, e, .Unknown { what: "field", name: name.clone() })
+}
+
+/// The `x` of `w.ents[x]`.
+priv fn Builder.entity_index(b: Builder, game: Game, e: blood_syntax.SurfaceExprId) -> Option<blood_syntax.SurfaceExprId> {
+    let .Index { base: ents, index } = b.kind(game, e) else { return .None }
+    let .Field { base: world, name: "ents" } = b.kind(game, ents) else { return .None }
+    if b.host(game, world) == .Some(.World) { .Some(index) } else { .None }
 }
 
 /// The field of an entity that has that name.
@@ -92,18 +97,25 @@ priv fn Builder.object(mut b: Builder, game: Game, index: blood_syntax.SurfaceEx
     name_of(t)
 }
 
-/// A part of a `qc.Vec3`.
+/// A part of a `qc.Vec3` or a struct.
 pub fn Builder.part(mut b: Builder, game: Game, e: blood_syntax.SurfaceExprId, base: blood_syntax.SurfaceExprId, name: str) -> Term fails { Diagnostic } {
     b.no_jumps(game, base)?
     let v = b.value(game, base)?
+    if v.ty is .Struct(i) {
+        let member = b.member_named(game, e, i, name)?
+        return Term { ty: member.ty, expr: .Some(member_of(v.read(), member.qc)) }
+    }
     let found: Option<u64> = if v.ty == .Vector { component(name) } else { .None }
     let .Some(axis) = found else { fail b.error(game, e, .Unknown { what: "field", name: name.clone() }) }
     let whole = v.read()
-    // QuakeC names a vector's parts after it, so it has to be in a variable or a field.
+    let is_field = b.kind(game, base) is .Field { base: object, .. } && b.entity_index(game, object) is .Some(_)
+    // QuakeC names a vector's parts after it, so it has to be in a variable or a field. One in an array
+    // or a struct has no name of its own.
     let part = match whole.kind {
         .Literal(.Vector(parts)) => number(parts[axis])
         .Name(n) => name_of("${n}_$name")
-        .Member(of, quakec.Expr { kind: .Name(field), .. }) => member_of(of.clone(), "${field}_$name")
+        .Member(of, quakec.Expr { kind: .Name(field), .. }) if is_field => member_of(of.clone(), "${field}_$name")
+        .Member(_, _) | .Index(_, _) => member_of(whole.clone(), name)
         _ => {
             let t = b.temp(.Vector)
             b.push(assign(t, whole.clone()))
@@ -144,6 +156,8 @@ pub enum Target {
     Variable { name: str }
     /// A field of an entity.
     Field { of: quakec.Expr, name: str }
+    /// A part of an array or a struct: `counts[i]`, `pose.frame` or `poses[i].place.x`.
+    Part { whole: str, index: Option<Term>, members: Vec<str> }
 }
 
 pub fn Builder.assignment(mut b: Builder, game: Game, place: blood_syntax.SurfaceExprId, value: blood_syntax.SurfaceExprId) -> Term fails { Diagnostic } {
@@ -159,8 +173,41 @@ pub fn Builder.assignment(mut b: Builder, game: Game, place: blood_syntax.Surfac
             b.expect(game, value, Term { ty: got }, ty)?
             b.store(game, mut operands, 1, name)
         }
+        .Part { whole, index, members } => {
+            let operands: Vec<Operand> = if index is .Some(at) { [Operand { term: at.clone() }] } else { [] }
+            let got = b.operand(game, mut operands, value, .Some(ty))?
+            b.expect(game, value, Term { ty: got }, ty)?
+            let to = name_of(whole)
+            if index is .Some(_) { to = element_of(to, operands[0].term.read()) }
+            for member in members {
+                to = member_of(to, member)
+            }
+            b.push(assign_to(to, operands[operands.len() - 1].term.read()))
+        }
     }
     Term { ty: .Unit }
+}
+
+/// The `x`, `y` or `z` of a vector.
+priv fn Target.axis(whole: Target, name: str) -> Target {
+    match whole {
+        .Variable { name: of } => .Variable { name: "${of}_$name" }
+        .Field { of, name: field } => .Field { of: of.clone(), name: "${field}_$name" }
+        .Part { .. } => whole.member(name.clone())
+    }
+}
+
+/// The member of that name of a struct.
+priv fn Target.member(whole: Target, move name: str) -> Target {
+    match whole {
+        .Variable { name: of } => .Part { whole: of.clone(), index: .None, members: [name] }
+        .Field { of, name: field } => .Field { of: member_of(of.clone(), field), name }
+        .Part { whole: of, index, members } => {
+            let deeper = members.clone()
+            deeper.push(name)
+            .Part { whole: of.clone(), index: index.clone(), members: deeper }
+        }
+    }
 }
 
 priv fn Builder.target(mut b: Builder, game: Game, place: blood_syntax.SurfaceExprId) -> (Target, Ty) fails { Diagnostic } {
@@ -176,15 +223,18 @@ priv fn Builder.target(mut b: Builder, game: Game, place: blood_syntax.SurfaceEx
             if b.entity_field(game, place, base, name)? is .Some((of, field)) {
                 return (.Field { of, name: field.qc.clone() }, field.ty)
             }
-            if component(name) is .Some(_) {
-                let (whole, ty) = b.target(game, base)?
-                if ty == .Vector {
-                    let part: Target = match whole {
-                        .Variable { name: of } => .Variable { name: "${of}_$name" }
-                        .Field { of, name: field } => .Field { of: of.clone(), name: "${field}_$name" }
-                    }
-                    return (move part, .Float)
-                }
+            let (whole, ty) = b.target(game, base)?
+            if ty is .Struct(i) {
+                let member = b.member_named(game, place, i, name)?
+                return (whole.member(member.qc), member.ty)
+            }
+            if ty == .Vector && component(name) is .Some(_) { return (whole.axis(name), .Float) }
+        }
+        .Index { base, index } => {
+            let (whole, ty) = b.target(game, base)?
+            if whole is .Variable { name } && ty is .Array(i) {
+                let at = b.index_in(game, base, index)?
+                return (.Part { whole: name.clone(), index: .Some(at), members: [] }, game.types.arrays[i].of)
             }
         }
         _ => {}

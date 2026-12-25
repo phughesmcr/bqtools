@@ -25,6 +25,8 @@ pub enum Home {
     Result
     /// What's passed to, or given back by, whatever function a variable holds.
     Passed
+    /// A member of a `struct`, in every variable of that type.
+    Member
 }
 
 /// Something that holds a value.
@@ -33,7 +35,8 @@ pub struct Slot {
     pub ty: quakec.Type
     pub home: Home
     pub at: Spot = Spot {}
-    /// The value of a global that never changes, or the one that it starts with.
+    /// The value of a global that never changes, or the one that it starts with. For a parameter, it's what a call
+    /// passes that leaves it out.
     pub value: Option<Term> = .None
     /// Whether anything assigns to it.
     pub is_written: bool = false
@@ -80,8 +83,8 @@ pub struct Term {
 pub enum TermKind {
     Number(f32)
     Vector([f32; 3])
-    /// A vector made of three numbers that are worked out.
-    Axes(Vec<Term>)
+    /// A vector, a `struct` or an array, made of its parts. The type says which.
+    List(Vec<Term>)
     Text(Vec<u8>)
     /// `$name`, and the file whose `$frame` line has it.
     Frame(FileId, str)
@@ -98,6 +101,12 @@ pub enum TermKind {
     Member(Term, SlotId)
     /// `x`, `y` or `z` of a vector.
     Part(Term, Axis)
+    /// A member of a `struct`.
+    Inner(Term, SlotId)
+    /// An element of an array.
+    Index(Term, Term)
+    /// How many elements an array has.
+    Length(Term)
     Call(Call)
     Not(Term)
     /// `~`, which is `-1 - x`.
@@ -179,6 +188,13 @@ pub struct Function {
     pub other: SlotId
 }
 
+/// A `struct` that the program declares.
+pub struct Struct {
+    pub name: str
+    pub at: Spot
+    pub members: Vec<SlotId>
+}
+
 /// What a name at the top level stands for.
 @derive(Copy, Eq)
 pub enum Meaning {
@@ -203,6 +219,7 @@ pub struct Program {
     pub slots: std.arena.Arena<SlotId, Slot>
     pub functions: std.arena.Arena<FunctionId, Function>
     pub names: Map<str, Meaning>
+    pub structs: Vec<Struct> = []
     /// The slots that `self`, `other` and `world` are.
     pub me: Option<SlotId> = .None
     pub other: Option<SlotId> = .None
@@ -219,18 +236,43 @@ pub fn Program.new_step(mut p: Program, line: Option<u64>, move kind: StepKind) 
     Step { key: p.keys, line, kind }
 }
 
+/// The slots of a `struct`'s members.
+pub fn Program.members(p: Program, ty: quakec.Type) -> Vec<SlotId> {
+    let .Struct(name, _) = ty else { return [] }
+    for own in p.structs {
+        if own.name == name { return own.members.clone() }
+    }
+    []
+}
+
 /// Whether a condition is a number that's never 0, as in `while (1)`.
 pub fn Term.is_always(condition: Term) -> bool { condition.kind is .Number(x) && x != 0.0 }
 
-/// Whether a term is a variable, or a part of one.
-pub fn Term.is_variable(term: Term) -> bool { term.kind is .Read(_) || term.kind is .Part(whole, _) && whole.is_variable() }
+/// Whether a term is a variable, or a part of one that's known when a program is compiled.
+pub fn Term.is_variable(term: Term) -> bool {
+    match term.kind {
+        .Read(_) => true
+        .Part(whole, _) | .Inner(whole, _) => whole.is_variable()
+        .Index(whole, index) => index.kind is .Number(_) && whole.is_variable()
+        _ => false
+    }
+}
 
 /// The variable or field that assigning to a term changes.
 pub fn Term.root(term: Term) -> Option<SlotId> {
     match term.kind {
         .Read(slot) | .Member(_, slot) => .Some(slot)
-        .Part(whole, _) => whole.root()
-        .Number(_) | .Vector(_) | .Axes(_) | .Text(_) | .Frame(_, _) | .World | .Made(_) | .Name(_) | .Function(_) | .Call(_) | .Not(_) | .Complement(_) | .Binary(_, _, _) | .Assign(_, _) => .None
+        .Part(whole, _) | .Inner(whole, _) | .Index(whole, _) => whole.root()
+        .Length(_) | .Number(_) | .Vector(_) | .List(_) | .Text(_) | .Frame(_, _) | .World | .Made(_) | .Name(_) | .Function(_) | .Call(_) | .Not(_) | .Complement(_) | .Binary(_, _, _) | .Assign(_, _) => .None
+    }
+}
+
+/// The slot that says what a term is for: that of a variable, a field or a member, or of what it's an element or a part of.
+pub fn Term.slot(term: Term) -> Option<SlotId> {
+    match term.kind {
+        .Read(slot) | .Member(_, slot) | .Inner(_, slot) => .Some(slot)
+        .Index(whole, _) | .Part(whole, _) => whole.slot()
+        _ => .None
     }
 }
 
@@ -246,10 +288,10 @@ pub fn Term.any(term: Term, holds: (Term) -> bool) -> bool {
     match term.kind {
         .Number(_) | .Vector(_) | .Text(_) | .Frame(_, _) | .World | .Made(_) | .Read(_) | .Name(_) | .Function(_) => false
         .Member(object, _) => object.any(holds)
-        .Part(whole, _) => whole.any(holds)
+        .Part(whole, _) | .Inner(whole, _) | .Length(whole) => whole.any(holds)
         .Not(operand) | .Complement(operand) => operand.any(holds)
-        .Binary(_, a, b) | .Assign(a, b) => a.any(holds) || b.any(holds)
-        .Axes(parts) => parts.any { part => part.any(holds) }
+        .Binary(_, a, b) | .Assign(a, b) | .Index(a, b) => a.any(holds) || b.any(holds)
+        .List(parts) => parts.any { part => part.any(holds) }
         .Call(call) => {
             if call.callee.any(holds) { return true }
             if call.me is .Some(me) && me.any(holds) { return true }
@@ -301,11 +343,14 @@ pub fn Term.with_parts(term: Term, change: (Term) -> Term) -> Term {
         .Number(_) | .Vector(_) | .Text(_) | .Frame(_, _) | .World | .Made(_) | .Read(_) | .Name(_) | .Function(_) => term.kind.clone()
         .Member(object, slot) => .Member(change(object), slot)
         .Part(whole, axis) => .Part(change(whole), axis)
+        .Inner(whole, slot) => .Inner(change(whole), slot)
+        .Index(whole, index) => .Index(change(whole), change(index))
+        .Length(whole) => .Length(change(whole))
         .Not(operand) => .Not(change(operand))
         .Complement(operand) => .Complement(change(operand))
         .Binary(op, a, b) => .Binary(op, change(a), change(b))
         .Assign(target, value) => .Assign(change(target), change(value))
-        .Axes(parts) => .Axes([change(part) for part in parts])
+        .List(parts) => .List([change(part) for part in parts])
         .Call(call) => .Call(Call {
             callee: change(call.callee),
             me: if call.me is .Some(me) { .Some(change(me)) } else { .None },
@@ -348,10 +393,13 @@ pub fn Term.is_same(a: Term, b: Term) -> bool {
     match a.kind {
         .Member(object, slot) => b.kind is .Member(other, field) && slot == field && object.is_same(other)
         .Part(whole, axis) => b.kind is .Part(other, along) && axis == along && whole.is_same(other)
+        .Inner(whole, slot) => b.kind is .Inner(other, member) && slot == member && whole.is_same(other)
+        .Index(whole, index) => b.kind is .Index(other, at) && whole.is_same(other) && index.is_same(at)
+        .Length(whole) => b.kind is .Length(other) && whole.is_same(other)
         .Not(operand) => b.kind is .Not(other) && operand.is_same(other)
         .Complement(operand) => b.kind is .Complement(other) && operand.is_same(other)
         .Binary(op, x, y) => b.kind is .Binary(other, z, u) && op == other && x.is_same(z) && y.is_same(u)
-        .Assign(_, _) | .Call(_) | .Axes(_) => false
+        .Assign(_, _) | .Call(_) | .List(_) => false
         .Number(_) | .Vector(_) | .Text(_) | .Frame(_, _) | .World | .Made(_) | .Read(_) | .Name(_) | .Function(_) => a.kind == b.kind
     }
 }

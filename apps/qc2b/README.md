@@ -124,6 +124,10 @@ pub fn func_pump(mut w: World, me: qc.Entity) {
 | `vector v = {1, f (), 0};` | `let v = qc.vec3(1.0, f(), 0.0)` |
 | `void() f = (void())0;`, `local void() f;` | An `Option` in the world, and a `let` |
 | `(entity)0`, `(float)x` | `qc.WORLD`, `x` |
+| `typedef struct { string mdl; float yaw; } pose;` | `struct Pose { mdl: str = "", yaw: f32 = 0.0 }` |
+| `float counts[4];`, `string names[] = {"a", "b"};` | `[f32; 4]`, in the world, and a `const` that's a `[str; 2]` |
+| `counts[i]` | `w.counts[i.to_u64()]` if `i` is known to be in it. Otherwise `w.counts[std.num.min(i.to_u64(), w.counts.len() - 1)]`: past the end QuakeC takes the last one, and Blood stops |
+| `void(float how = 1) f`, `f ()` | `fn f(mut w: World, how: f32 = 1.0)`, `f(mut w)` |
 | `#include "b.qc"` | A file of its own, `b.blood` |
 | `local float i;` | `let` where `i` gets its value, and another for each separate use |
 | `a = b = random ();` | `b = w.engine.random()`, then `a = b` |
@@ -157,7 +161,7 @@ With `--std qcc` it also tells you what id's compiler loses:
 
 ## What it doesn't cover
 
-- **Going back to QuakeC**, for some of what comes out. [b2qc](../b2qc/README.md) and `bqcc` don't take a global that starts at something other than zero and changes, bits of a number that may go below zero, a field whose function returns something, or a function with 8 parameters that uses `self`, which makes 9. Quake has none of those.
+- **Going back to QuakeC**, for some of what comes out. [b2qc](../b2qc/README.md) and `bqcc` don't take a field whose function returns something, or a function with 8 parameters that uses `self`, which makes 9. Quake has neither.
 - **A flag that's taken away when it isn't there.** `self.flags = self.flags - FL_ONGROUND` without the flag gives QuakeC a nonsense number, and stops Blood, where a `u32` can't go below zero.
 - **The clock in a `touch` that does nothing.** An engine sets `time` back to the frame's before it calls any `touch`, `SUB_Null` too, and has nothing to call for `.None`. What's running then goes on with a `time` that's a hair later.
 - **Zero below zero.** `0 * -1` is `-0`, which an `if` in QuakeC takes for true and Blood takes for false. `0 - x` is plain 0 in QuakeC if `x` is 0, and `-x` is `-0`, which `vtos` shows.
@@ -171,7 +175,7 @@ With `--std qcc` it also tells you what id's compiler loses:
 - **Characters that aren't plain ASCII** in a text, control characters among them. Refused.
 - **Fields held in variables**, as in `void(.string field) seek`. Only `find` takes a field, by its name. Refused.
 - **What later engines added**, but for the re-release's functions that its games call, and `checkextension`. Refused where a game calls one.
-- **Structs, arrays and defaults for parameters.** Refused, each by its name, and so are a function of the game's own that takes `...`, and a list for a vector that looks at that vector.
+- **A function of the game's own that takes `...`**, a default for a parameter that isn't a constant, a list for a vector that looks at that vector, and a call with a missing argument whose result is used. Refused.
 - **`nosave`.** A saved game would have the variable.
 - **Macros** themselves. The Blood has what comes out of them.
 - **A comment after a file's last definition** is dropped.
@@ -199,6 +203,7 @@ With `--std qcc` it also tells you what id's compiler loses:
 | [rewrite/tidy.blood](rewrite/tidy.blood) | Drops what's left over |
 | [write/name.blood](write/name.blood) | Picks names |
 | [write/value.blood](write/value.blood), [write/call.blood](write/call.blood), [write/body.blood](write/body.blood) | Write expressions, calls and statements |
+| [write/list.blood](write/list.blood) | Writes structs and arrays, and what they start with |
 | [write/loop.blood](write/loop.blood), [write/switch.blood](write/switch.blood) | Find what can be a `for` over a range, or a `match` |
 | [write/layout.blood](write/layout.blood), [write/remark.blood](write/remark.blood) | Lines and comments |
 | [write/emit.blood](write/emit.blood) | Writes the files |
@@ -210,13 +215,13 @@ With `--std qcc` it also tells you what id's compiler loses:
 blood test qc2b
 ```
 
-The tests compare small programs with the whole of what they become. [Two more](engine_tests.blood) check that `qc2b` and [b2qc](../b2qc/README.md) agree on what the engine has. [bqcc's](../bqcc/translated_tests.blood) compile a program full of loops, `switch`es and operators, and then its translation, and both have to print the same.
+The tests compare small programs with the whole of what they become. [Two more](engine_tests.blood) check that `qc2b` and [b2qc](../b2qc/README.md) agree on what the engine has. [bqcc's](../bqcc/translated_tests.blood) compile three programs, full of statements and operators, declarations, and structs and arrays, and then their translations, and each pair has to print the same.
 
 Id's QuakeC isn't in this repository, but all of versions 1.01 and 1.06 has been translated, with `--std qcc`. That takes about a tenth of a second. `blood check` accepts both games, and `blood lint` has nothing to say about them. The tests of [the slice](../../examples/slice/README.md), which was translated by hand, pass on both, once they use the translation's names and show its monsters the player, as `qc` doesn't. Every monster, item, door and trigger was also spawned, used, touched and shot beside a player.
 
 Both were compiled back to a program, too, and [`bqserver compare`](../bqserver/README.md#do-two-programs-play-the-same) played each beside the original, on all 38 levels, for five minutes without a player and five with one. They were the same after every frame.
 
-The game of the 2021 re-release has been through all of that as well, but for the slice's tests: translated as `fteqcc` reads it, checked, compiled back, and compared on all 42 levels, for a minute without a player and one with, with `bqserver`'s own tour and with a script.
+The game of the 2021 re-release has been through all of that as well, but for the slice's tests: translated as `fteqcc` reads it, checked, compiled back, and compared on all 42 levels, for a minute without a player and one with, with `bqserver`'s own tour and with a script. So has its Threewave CTF, on its 10 levels, where `blood lint` finds one `.clone()` that could go. The re-release's mission packs are refused, for what's above.
 
 That takes an original without what id's compiler loses, as the translation keeps it. These were changed in a copy first:
 
