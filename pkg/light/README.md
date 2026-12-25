@@ -286,7 +286,6 @@ What it does otherwise than ericw-tools:
 - **Soft suns** shine from places spread evenly over a disc. There they are drawn by chance from a square of longitude and latitude, so shadows of a sun that's right above are soft on only two sides.
 - **A door that throws a shadow** isn't in its own when the light in its middle is measured. There its sides are black.
 - **A model that the game moves by its `origin`** has its middle where the game puts it. There it's looked for where it would be without that.
-
 - **Curved walls** have no seam where more than two faces meet: all that are smooth with each other look the same way there. There, each face adds up only those that it's smooth with itself, so two that meet can look different ways.
 - **A wall that the compiler cut** has the same light as a whole one. There, the size of each piece counts by itself, so the light of a pillar depends on where the tree cuts it.
 - **Places beyond an edge** go as far round it as they were beyond it. There, they fall straight onto the next face, so they end up closer to the edge.

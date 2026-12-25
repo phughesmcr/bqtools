@@ -37,13 +37,19 @@ Today [bqclient](apps/bqclient/README.md) plays a level in a terminal, seen from
 
 ## The tools
 
-Today [bqcc](apps/bqcc/README.md) compiles the QuakeC that mods are written in now, along with all [six codebases of the re-release](https://github.com/id-Software/quake-rerelease-qc). It leaves out what those don't use, such as `#if` and macros with arguments, until a mod needs it. [bsp](pkg/bsp/README.md) reads and writes whole levels, with their textures, light and visibility. [bqbsp](apps/bqbsp/README.md) makes one of the `.map` from an editor, with textures from a WAD, and shows where it has a hole. It takes what mappers use now, such as models that turn around an `origin` brush and brushes from other maps, and can make the level again each time you save. [bqvis](apps/bqvis/README.md) works out what can be seen from where, on every core. What's left:
+An editor and this repository are enough to make a level, compile it and walk around in it:
 
-1. **`bqlight`** lights a level, with a `.lit` file for coloured light. Every face is a task of its own, with SIMD for the rays, and the file is the same however many cores made it. *Lamps, suns, the glow of the sky and surfaces such as lava work, and so do shadows of doors.* So do light that walls throw back, and dirt in corners. Smooth light over curved walls comes next.
+- **[bqcc](apps/bqcc/README.md)** compiles the QuakeC that mods are written in now, along with all [six codebases of the re-release](https://github.com/id-Software/quake-rerelease-qc). It leaves out what those don't use, such as `#if` and macros with arguments, until a mod needs it.
+- **[bqbsp](apps/bqbsp/README.md)** makes a level of the `.map` from an editor, and again each time you save it. It takes what mappers use now, such as Valve 220 texture axes, models that turn around an `origin` brush and brushes from other maps, and writes BSP2 for big levels.
+- **[bqvis](apps/bqvis/README.md)** works out what can be seen from where.
+- **[bqlight](apps/bqlight/README.md)** lights the level, in colour: lamps, suns, sky and lava, what walls throw back, dirt in corners, and smooth light over curved walls.
 
-An editor and this repository are now enough to make a level, compile it and walk around in it.
+The last three work on every core, and what they write is the same on any number of them. They start from [blood-qbsp](https://github.com/gsimone/blood-qbsp) by Gianmarco, which does much of this in Blood already, and is used with permission. [id's own tools](https://github.com/id-Software/Quake-Tools/tree/master/qutils) and [ericw-tools](https://github.com/ericwa/ericw-tools) are what we check them against. `bqcc --std=qcc` writes the same bytes as `qcc` for Quake's own code, and `bqlight --std=light` gives over 98% of the samples in each of its levels the same light as id's `light` did. Elsewhere they [do some things differently](DIFFERENCES.md) on purpose.
 
-All three of these tools start from [blood-qbsp](https://github.com/gsimone/blood-qbsp) by Gianmarco, which does much of this in Blood already, and is used with permission. [id's own tools](https://github.com/id-Software/Quake-Tools/tree/master/qutils) are what we check them against. Ours will take what mappers use now: Valve 220 texture axes, BSP2 for big levels, and coloured light. `bqcc --std=qcc` writes the same bytes as `qcc` for Quake's own code, and `bqlight` gives over 98% of the samples in each of its levels the same light as id's `light` did. `bqbsp` and `bqvis` don't try to match.
+What a mapper may still miss:
+
+- **Solid brushes that throw no shadow**, if the compiler made them a part of the world.
+- **Shadows of fences and glass** that are part of the world. Those of a model have some.
 
 ## Not planned
 
