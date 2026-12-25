@@ -22,6 +22,9 @@ pub struct Resolver {
     pub before: Vec<Step> = []
     /// What each loop around the statement does before another turn, the innermost last.
     pub turns: Vec<Turn> = []
+    /// The functions that take fields, and what each has become so far.
+    pub templates: Map<str, Template> = Map.new()
+    pub instances: Vec<Instance> = []
 }
 
 pub fn resolve(files: [quakec.File], dialect: quakec.Dialect) -> Program {
@@ -36,6 +39,7 @@ pub fn resolve(files: [quakec.File], dialect: quakec.Dialect) -> Program {
     for file in files {
         r.source_file(file)
     }
+    r.fill_templates()
     r.add_engine_fields()
     r.program.me = r.engine_entity("self")
     r.program.other = r.engine_entity("other")
@@ -168,7 +172,7 @@ priv fn Program.settle_defaults(mut p: Program) {
         let .Some(value) = p.slots[slot].value.clone() else { continue }
         if value.kind is .Read(entity) && p.world == .Some(entity) {
             p.slots[slot].value = .Some(value.with_kind(.World))
-        } else if !p.is_known(value) {
+        } else if !(value.kind is .Function(_)) && !p.is_known(value) {
             let _ = p.notes.insert((p.slots[slot].at, .Unsupported { what: "a default for a parameter that isn't a constant" }))
         }
     }
@@ -261,6 +265,7 @@ priv fn Resolver.known(mut r: Resolver, name: str, e: quakec.Expr) -> Option<Ter
 pub fn Resolver.declare_ahead(mut r: Resolver, name: str) {
     if r.scope.find_ahead(name) is .Some((whole, ty)) {
         if ty is .Function(result, params) {
+            if r.keep_template(whole, Spot {}, result, params, .None) { return }
             let _ = r.declare(whole, Spot {}, result, params)
         } else {
             let _ = r.global_slot(whole, ty)
@@ -272,18 +277,14 @@ pub fn part_name(name: str, axis: Axis) -> str { "${name}_${axis.name()}" }
 
 /// Declares a function, or fills in the body of one that was declared before.
 priv fn Resolver.function(mut r: Resolver, declarator: quakec.Declarator, result: quakec.Type, params: quakec.Params) {
+    if r.keep_template(declarator.name, r.spot(declarator.id), result, params, declarator.value) { return }
     let index = r.declare(declarator.name, r.spot(declarator.id), result, params)
     let .Some(value) = declarator.value else { return }
     // The engine's own don't get a file, and the others are in the one that says what they do.
     r.program.functions[index].at = r.spot(declarator.id)
     match value {
         .Builtin(_) | .Named(_, _) => r.program.functions[index].builtin = Key.of(value)
-        .Body(body) => {
-            if params.varargs { r.refuse(declarator.id, "a `...` among the parameters of a function with a body") }
-            r.program.functions[index].skips = r.dialect.lo
-            // The names of the parameters are the ones that come with the body.
-            r.body(index, params, body)
-        }
+        .Body(body) => r.define(index, params, body, [])
         // Only zero is known when a program is compiled.
         .Expr(_) | .List(_, _) => r.program.functions[index].is_blank = true
     }
@@ -291,27 +292,41 @@ priv fn Resolver.function(mut r: Resolver, declarator: quakec.Declarator, result
 
 priv fn Resolver.declare(mut r: Resolver, name: str, at: Spot, result: quakec.Type, params: quakec.Params) -> FunctionId {
     if r.program.names.get_cloned(name) is .Some(.Function(known)) { return known }
+    let index = r.new_function(name, at, result, params.list)
+    r.program.names.insert(name.clone(), .Function(index))
+    index
+}
+
+/// Adds a function that has no body yet, with slots for what it takes and gives.
+pub fn Resolver.new_function(mut r: Resolver, name: str, at: Spot, result: quakec.Type, params: [quakec.Param]) -> FunctionId {
     let function = Function {
         name: name.clone(),
         at,
         params: [
             r.program.add_slot(Slot { name: param.name.clone(), ty: param.ty.clone(), home: .Param, at, value: r.default_of(param) })
-            for param in params.list
+            for param in params
         ],
         result: if result is .Void { .None } else { .Some(r.program.add_slot(Slot { name: "result", ty: result.clone(), home: .Result, at })) },
         me: r.program.add_slot(Slot { name: "me", ty: .Entity, home: .Param, at }),
         other: r.program.add_slot(Slot { name: "other", ty: .Entity, home: .Param, at }),
     }
-    let index = r.program.functions.alloc(function)
-    r.program.names.insert(name.clone(), .Function(index))
-    index
+    r.program.functions.alloc(function)
 }
 
-priv fn Resolver.body(mut r: Resolver, index: FunctionId, params: quakec.Params, body: quakec.Body) {
+/// Fills in the body of a function, whose parameters have the names that come with it. `fields` are what those that take
+/// a field stand for.
+pub fn Resolver.define(mut r: Resolver, index: FunctionId, params: quakec.Params, body: quakec.Body, fields: [SlotId]) {
+    r.program.functions[index].skips = r.dialect.lo
     r.function = index
     r.locals = Map.new()
+    let named: u64 = 0
     for i in 0..params.list.len() {
-        let slot = r.program.functions[index].params[i]
+        if params.list[i].ty is .Field(_) {
+            r.bind(params.list[i].name, fields[named])
+            named += 1
+            continue
+        }
+        let slot = r.program.functions[index].params[i - named]
         r.program.slots[slot].name = params.list[i].name.clone()
         r.bind(params.list[i].name, slot)
     }

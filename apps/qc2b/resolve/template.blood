@@ -1,0 +1,105 @@
+/// Blood has nothing that stands for a field, so a function that takes one becomes a function for each field that calls
+/// of it name, as in `seek (target)`.
+namespace qc2b
+
+/// A function that takes fields.
+pub struct Template {
+    result: quakec.Type
+    params: quakec.Params
+    at: Spot
+    definition: Option<Definition> = .None
+}
+
+/// The body of a function, and what to read it with once it's known which fields are its parameters.
+pub struct Definition {
+    file: FileId
+    dialect: quakec.Dialect
+    frames: Map<str, FileId>
+    params: quakec.Params
+    body: quakec.Body
+}
+
+/// A function that a template has become.
+pub struct Instance {
+    template: str
+    fields: Vec<SlotId>
+    function: FunctionId
+}
+
+priv fn takes_field(param: quakec.Param) -> bool { param.ty is .Field(_) }
+
+/// Keeps a function that takes fields until calls name them, and says whether it's one. The engine's own aren't.
+pub fn Resolver.keep_template(mut r: Resolver, name: str, at: Spot, result: quakec.Type, params: quakec.Params, value: Option<quakec.Value>) -> bool {
+    if !params.list.any(takes_field) || value is .Some(.Builtin(_) | .Named(_, _)) { return false }
+    let known = r.templates.get_cloned(name)
+    if known is .Some(_) && !(value is .Some(.Body(_))) { return true }
+    let definition: Option<Definition> = if value is .Some(.Body(body)) {
+        .Some(Definition { file: r.file, dialect: r.dialect, frames: r.frames.clone(), params: params.clone(), body: body.clone() })
+    } else {
+        .None
+    }
+    // The first declaration has the defaults.
+    let first = if known is .Some(template) { template.params.clone() } else { params.clone() }
+    r.templates.insert(name.clone(), Template { result: result.clone(), params: first, at, definition })
+    true
+}
+
+/// A call of a function that takes fields, if that's what a name stands for.
+pub fn Resolver.call_template(mut r: Resolver, at: u64, name: str, arguments: [quakec.Expr]) -> Option<Term> {
+    if r.locals.contains(name) { return .None }
+    if !r.program.names.contains(name) { r.declare_ahead(name) }
+    let template = r.templates.get_cloned(name)?
+    let fields: Vec<SlotId> = []
+    let values: Vec<Term> = []
+    let given = r.arguments(at, .None, template.params.list, arguments)
+    for i in 0..given.len() {
+        let value = given[i].clone()
+        if i >= template.params.list.len() || !takes_field(template.params.list[i]) {
+            values.push(value)
+        } else if value.kind is .Name(field) {
+            fields.push(field)
+        } else {
+            return .Some(r.untranslated(value.at, "a field that isn't named in the call"))
+        }
+    }
+    // Nothing is passed at all, if the first parameter has no default.
+    if fields.is_empty() { return .Some(r.untranslated(at, "a field that isn't named in the call")) }
+    let index = r.instance(name, template, fields)
+    let callee = Term { at, ty: r.program.function_type(index), kind: .Function(index) }
+    .Some(Term { at, ty: template.result.clone(), kind: .Call(Call { callee, arguments: values }) })
+}
+
+/// The function that a template is for certain fields, which gets its body once every file has been read.
+priv fn Resolver.instance(mut r: Resolver, name: str, template: Template, fields: [SlotId]) -> FunctionId {
+    let known = r.instances.find_index { other => other.template == name && other.fields == fields }
+    if known is .Some(i) { return r.instances[i].function }
+    let function = r.new_function(name, template.at, template.result, [param.clone() for param in template.params.list if !takes_field(param)])
+    r.instances.push(Instance { template: name.clone(), fields: fields.to_vec(), function })
+    function
+}
+
+/// Reads the body of each function that a template has become. That can lead to more of them.
+pub fn Resolver.fill_templates(mut r: Resolver) {
+    let next: u64 = 0
+    while next < r.instances.len() {
+        let instance = r.instances[next].clone()
+        next += 1
+        let .Some(template) = r.templates.get_cloned(instance.template) else { continue }
+        let .Some(definition) = template.definition else { continue }
+        r.file = definition.file
+        r.frames = definition.frames.clone()
+        r.dialect = definition.dialect
+        r.program.functions[instance.function].at = template.at
+        r.define(instance.function, definition.params, definition.body, instance.fields)
+    }
+    r.templates.for_each { name, template =>
+        let own = [instance.clone() for instance in r.instances if instance.template == name]
+        if own.is_empty() { let _ = r.program.notes.insert((template.at, .Uncalled { name: name.clone() })) }
+        // One is enough to have the name for itself.
+        if own.len() > 1 {
+            for instance in own {
+                r.program.functions[instance.function].fields = std.text.join([r.program.slots[field].name.clone() for field in instance.fields], "_")
+            }
+        }
+    }
+}

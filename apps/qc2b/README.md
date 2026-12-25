@@ -130,7 +130,9 @@ pub fn func_pump(mut w: World, me: qc.Entity) {
 | `typedef struct { string mdl; float yaw; } pose;` | `struct Pose { mdl: str = "", yaw: f32 = 0.0 }` |
 | `float counts[4];`, `string names[] = {"a", "b"};` | `[f32; 4]`, in the world, and a `const` that's a `[str; 2]` |
 | `counts[i]` | `w.counts[i.to_u64()]` if `i` is known to be in it. Otherwise `w.counts[std.num.min(i.to_u64(), w.counts.len() - 1)]`: past the end QuakeC takes the last one, and Blood stops |
-| `void(float how = 1) f`, `f ()` | `fn f(mut w: World, how: f32 = 1.0)`, `f(mut w)` |
+| `void(float how = 1) f`, `f ()` | `fn f(mut w: World, how: f32 = 1.0)`, `f(mut w)`. A function that a parameter has by default is written in the call: Blood 0.0.22 doesn't take one there |
+| `void(.string field) clear`, `clear (target); clear (message);` | A function for each field that a call names, `clear_target` and `clear_message`. If they all name the same one, it's `clear` |
+| `void(string s, ...) tell`, `tell ("a", 1)` | `fn tell(mut w: World, s: str)`, `tell(mut w, "a")`: a function of the game's own has no way to look at what's passed for `...` |
 | `#include "b.qc"` | A file of its own, `b.blood` |
 | `local float i;` | `let` where `i` gets its value, and another for each separate use |
 | `a = b = random ();` | `b = w.engine.random()`, then `a = b` |
@@ -153,6 +155,7 @@ A program that has no entities, such as [hello](../../examples/hello/hello.blood
 - **An argument that's left out**, which gets nothing. In QuakeC it's whatever the last call had there.
 - **Text that may be set to `""`**, where an `if` asks for it. That counts as set in QuakeC. The translation asks whether there's any text.
 - **A name that a level may ask for, and that had to change.** That's a function that starts with a capital and that nothing calls, or a field with capitals in it.
+- **A function that takes a field, and that nothing calls.** There's no telling which field, so it's left out.
 
 With `--std qcc` it also tells you what id's compiler loses:
 
@@ -163,7 +166,9 @@ With `--std qcc` it also tells you what id's compiler loses:
 
 ## What it doesn't cover
 
-- **Going back to QuakeC**, for some of what comes out. [b2qc](../b2qc/README.md) and `bqcc` don't take a field whose function returns something, or a function with 8 parameters that uses `self`, which makes 9. Quake has neither.
+- **Going back to QuakeC**, for some of what comes out. [b2qc](../b2qc/README.md) and `bqcc` don't take a function with 8 parameters that uses `self`, which makes 9. Quake has none.
+- **A function that a level names in a field**, as in `"think" "SUB_UseTargets"`, which `horde1` of the re-release's `mg1` has. The game calls it as well, so it looks like any other and becomes `sub_use_targets`, and the level doesn't find it. Rename it by hand: Blood and `b2qc` take `SUB_UseTargets`.
+- **A field that a level sets to `""`**, as in `"targetname" ""`. That counts as set in QuakeC, and as nothing here. `secret1` and `secret6` of the re-release's `mg3` have some: a door gets no trigger of its own in QuakeC, and gets one here.
 - **A flag that's taken away when it isn't there.** `self.flags = self.flags - FL_ONGROUND` without the flag gives QuakeC a nonsense number, and stops Blood, where a `u32` can't go below zero.
 - **The clock in a `touch` that does nothing.** An engine sets `time` back to the frame's before it calls any `touch`, `SUB_Null` too, and has nothing to call for `.None`. What's running then goes on with a `time` that's a hair later.
 - **Zero below zero.** `0 * -1` is `-0`, which an `if` in QuakeC takes for true and Blood takes for false. `0 - x` is plain 0 in QuakeC if `x` is 0, and `-x` is `-0`, which `vtos` shows.
@@ -175,9 +180,9 @@ With `--std qcc` it also tells you what id's compiler loses:
 - **Functions held in variables, given a vector or a text that may change**, as in `self.push (self.origin)`. Blood won't lend them to a function that it doesn't know, which could keep them. The function's type would have to say `move`, and `qc2b` only writes that for functions that it knows. Refused.
 - **The engine's enums as plain numbers**, where two of them are compared for which is more, as in `self.solid > other.solid`, a channel or a range is compared so with anything, or one is given a number that it has no name for, as in `self.solid = 2.5`. Only channels and ranges can be any number. Refused.
 - **Text that isn't UTF-8**, as in a game from the days of code pages, or with Quake's gold letters as bytes from 128 up. A `str` can't hold it. Refused.
-- **Fields held in variables**, as in `void(.string field) seek`. Only `find` takes a field, by its name. Refused.
+- **Fields held in variables.** A function can take a field, if every call names it, as in `seek (target)`. One that's worked out, or that comes from a variable, is refused, and so is such a function as a value.
 - **What later engines added**, but for the re-release's functions that its games call, and `checkextension`. Refused where a game calls one.
-- **A function of the game's own that takes `...`**, a default for a parameter that isn't a constant, and a list for a vector that looks at that vector. Refused.
+- **A call that does something for a `...`** of a function of the game's own, a default for a parameter that's a variable, and a list for a vector that looks at that vector. Refused.
 - **`nosave`.** A saved game would have the variable.
 - **Macros** themselves. The Blood has what comes out of them.
 - **A comment after a file's last definition** is dropped.
@@ -189,6 +194,7 @@ With `--std qcc` it also tells you what id's compiler loses:
 |---|---|
 | [tree.blood](tree.blood) | The program as one tree: slots for variables and fields, and functions that refer to them |
 | [resolve.blood](resolve.blood) | Builds that from [quakec](../../pkg/quakec/README.md)'s syntax trees |
+| [resolve/template.blood](resolve/template.blood) | Makes a function that takes a field into one for each field |
 | [resolve/statement.blood](resolve/statement.blood), [resolve/switch.blood](resolve/switch.blood), [resolve/value.blood](resolve/value.blood) | Statements, `switch` and expressions, as fewer kinds of each |
 | [engine.blood](engine.blood) | The functions, globals, fields and constants that `qc` has |
 | [analysis/flow.blood](analysis/flow.blood) | What each `float` is for, and which functions each field can hold |
@@ -218,13 +224,13 @@ With `--std qcc` it also tells you what id's compiler loses:
 blood test qc2b
 ```
 
-The tests compare small programs with the whole of what they become. [Two more](engine_tests.blood) check that `qc2b` and [b2qc](../b2qc/README.md) agree on what the engine has. [bqcc's](../bqcc/translated_tests.blood) compile four programs, full of statements and operators, declarations, structs and arrays, and functions in fields, and then their translations, and each pair has to print the same.
+The tests compare small programs with the whole of what they become. [Two more](engine_tests.blood) check that `qc2b` and [b2qc](../b2qc/README.md) agree on what the engine has. [bqcc's](../bqcc/translated_tests.blood) compile five programs, full of statements and operators, declarations, structs and arrays, functions in fields, and fields and functions as arguments, and then their translations, and each pair has to print the same.
 
 Id's QuakeC isn't in this repository, but all of versions 1.01 and 1.06 has been translated, with `--std qcc`. That takes about a tenth of a second. `blood check` accepts both games, and `blood lint` has nothing to say about them. The tests of [the slice](../../examples/slice/README.md), which was translated by hand, pass on both, once they use the translation's names and show its monsters the player, as `qc` doesn't. Every monster, item, door and trigger was also spawned, used, touched and shot beside a player.
 
 Both were compiled back to a program, too, and [`bqserver compare`](../bqserver/README.md#do-two-programs-play-the-same) played each beside the original, on all 38 levels, for five minutes without a player and five with one. They were the same after every frame.
 
-The game of the 2021 re-release has been through all of that as well, but for the slice's tests: translated as `fteqcc` reads it, checked, compiled back, and compared on all 42 levels, for a minute without a player and one with, with `bqserver`'s own tour and with a script. So have its Threewave CTF, on 10 levels, Hipnotic's Scourge of Armagon, on 18, and Rogue's Dissolution of Eternity, on 17. Hipnotic's code of 1997 has too, with `--std qcc`, on the re-release's levels. Its two newer episodes, `mg1` and `mg3`, are refused, for what's above.
+The game of the 2021 re-release has been through all of that as well, but for the slice's tests: translated as `fteqcc` reads it, checked, compiled back, and compared on all 42 levels, for a minute without a player and one with, with `bqserver`'s own tour and with a script. So have its Threewave CTF, on 10 levels, Hipnotic's Scourge of Armagon, on 18, Rogue's Dissolution of Eternity, on 17, and the two newer episodes, `mg1`, on 25, and `mg3`, on 20. Hipnotic's code of 1997 has too, with `--std qcc`, on the re-release's levels. Three levels differ, for what's above: `horde1`, `secret1` and `secret6`. They're the same once `SUB_UseTargets` has its name back, and once the empty values are taken out of a copy of the levels.
 
 That takes an original without what a compiler loses, as the translation keeps it. These were changed in a copy first:
 
