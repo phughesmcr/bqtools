@@ -211,12 +211,13 @@ This is one Blood workspace. The apps are commands to build and run, and the pac
 | [light](pkg/light/README.md) | Works out the light in a level, from its lamps, suns and glowing surfaces |
 | [mouse](pkg/mouse/README.md) | Holds the pointer in a game's window, and says how far the mouse moves |
 | [sound](pkg/sound/README.md) | Reads the sounds of a game, and mixes what someone in a level hears |
+| [vorbis](pkg/vorbis/README.md) | Reads the music of a game, a piece at a time |
 | [speaker](pkg/speaker/README.md) | Plays sound that a program makes as it goes |
 | [console](pkg/console/README.md) | Commands, settings, key bindings and the prompt |
 | [disk](pkg/disk/README.md) | Finds, reads and saves files, in a PAK or not |
 | [words](pkg/words/README.md) | Splits text into words and numbers, as the engines do |
 
-[vendor/blood_syntax](vendor/blood_syntax/NOTICE.md) is a copy of Blood's own parser, for b2qc. The two clients reach C through Blood's `ui` and `terminal` packages. The only C of our own is in [mouse](pkg/mouse/README.md), which holds the pointer in a window, and [speaker](pkg/speaker/README.md), with some 100 lines each. No Blood code here uses a raw pointer.
+[vendor/blood_syntax](vendor/blood_syntax/NOTICE.md) is a copy of Blood's own parser, for b2qc, and [vendor/bloodmpeg](vendor/bloodmpeg/NOTICE.md) one of a Vorbis decoder, for vorbis. The two clients reach C through Blood's `ui` and `terminal` packages. The only C of our own is in [mouse](pkg/mouse/README.md), which holds the pointer in a window, and [speaker](pkg/speaker/README.md), with some 100 lines each. No Blood code here uses a raw pointer.
 
 ### Examples
 
@@ -238,6 +239,6 @@ This is one Blood workspace. The apps are commands to build and run, and the pac
 
 [GPL](LICENSE), version 2 or later. [COPYRIGHT](COPYRIGHT) lists whose work this follows.
 
-Thanks to id Software for releasing [Quake](https://github.com/id-Software/Quake) and [its tools](https://github.com/id-Software/Quake-Tools), and to those behind [FTEQW](https://github.com/fte-team/fteqw), [Ironwail](https://github.com/andrei-drexler/ironwail), [QuakeSpasm](https://github.com/sezero/quakespasm), FitzQuake, [gmqcc](https://github.com/graphitemaster/gmqcc), [QuakeC-releases](https://github.com/maddes-b/QuakeC-releases), [blood-qbsp](https://github.com/gsimone/blood-qbsp) and [Blood](https://github.com/anomalyco/blood).
+Thanks to id Software for releasing [Quake](https://github.com/id-Software/Quake) and [its tools](https://github.com/id-Software/Quake-Tools), and to those behind [FTEQW](https://github.com/fte-team/fteqw), [Ironwail](https://github.com/andrei-drexler/ironwail), [QuakeSpasm](https://github.com/sezero/quakespasm), FitzQuake, [gmqcc](https://github.com/graphitemaster/gmqcc), [QuakeC-releases](https://github.com/maddes-b/QuakeC-releases), [blood-qbsp](https://github.com/gsimone/blood-qbsp), [bloodmpeg](https://github.com/HarjjotSinghh/bloodmpeg) by Harjot Singh Rana, and [Blood](https://github.com/anomalyco/blood).
 
 Quake is a trademark of its owner. This project isn't connected with or endorsed by id Software, Bethesda or ZeniMax.

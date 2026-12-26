@@ -67,7 +67,7 @@ The menu follows id's, but for these:
 
 A shot kicks the view, as in Quake. In FTEQW it only does with `v_gunkick 1`.
 
-What [sound](../sound/README.md#differences) does in another way is there. There's no music, because Blood has no decoder for the files that it comes in.
+What [sound](../sound/README.md#differences) does in another way is there. There's no music yet: [vorbis](../vorbis/README.md) reads the files that it comes in, but nothing here plays them.
 
 The console follows FTEQW's, but for these:
 

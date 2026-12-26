@@ -1,0 +1,79 @@
+namespace vorbis
+
+/// The packets of a file, as text.
+priv fn packets(file: [u8]) -> Vec<str> fails { Error } {
+    let s = Stream.from_file(file)?
+    [std.text.from_utf8_slice(s.packet(i)) ?? "?" for i in 0..s.len()]
+}
+
+/// The first page of a stream, whose packet says no more than that it's Vorbis.
+priv fn opening(stream: u32) -> Vec<u8> { page(2, 0, stream, 0, [7], b"\x01vorbis") }
+
+priv fn joined(pages: [Vec<u8>]) -> Vec<u8> {
+    let file: Vec<u8> = []
+    for each in pages { file.push_bytes(each) }
+    file
+}
+
+/// 255 bytes, as much as a piece can have.
+priv fn full(letter: u8) -> Vec<u8> { Vec.filled(255, letter) }
+
+test "a packet can go over several pages, and a page have several packets" {
+    let (a, b) = (full('a'), full('b'))
+    let file = joined([
+        opening(7)
+        page(0, NO_FRAMES, 7, 1, [2, 255], joined([b"hi".to_vec(), a.clone()]))
+        page(1, NO_FRAMES, 7, 2, [255], b)
+        page(1, 5, 7, 3, [1, 3], b"cend")
+    ])
+    let found = packets(file)?
+    assert found.len() == 4 && found[1] == "hi" && found[3] == "end"
+    assert found[2].len() == 511 && found[2].starts_with("aa") && found[2].ends_with("bbc")
+    assert [(mark.packets, mark.frames) for mark in Stream.from_file(file)?.marks] == [(1, 0), (4, 5)]
+}
+
+test "a packet that isn't whole is left out, and an empty one too" {
+    let start = page(0, NO_FRAMES, 7, 1, [1, 255], joined([b"x".to_vec(), full('a')]))
+    // The page with its end is lost, or the next one knows nothing of it, or the file is over.
+    assert packets(joined([opening(7), start.clone(), page(1, 5, 7, 3, [1, 1], b"yz")]))? == [VORBIS, "x", "z"]
+    assert packets(joined([opening(7), start.clone(), page(0, 5, 7, 2, [1, 0, 1], b"yz")]))? == [VORBIS, "x", "y", "z"]
+    assert packets(joined([opening(7), start.clone()]))? == [VORBIS, "x"]
+    // The end of one without a start goes on over a page.
+    let lost = page(1, 5, 7, 1, [255], full('a'))
+    assert packets(joined([opening(7), lost, page(1, 5, 7, 2, [1, 1], b"yz")]))? == [VORBIS, "z"]
+}
+
+test "only the first Vorbis stream counts" {
+    let other = page(2, 0, 9, 0, [8], b"OpusHead")
+    let (a, b, c) = (page(0, 1, 8, 1, [1], b"n"), page(0, 1, 7, 1, [1], b"y"), page(4, 2, 7, 2, [1], b"z"))
+    let file = joined([other, opening(7), opening(8), a, b, c])
+    // What comes after its last page is another track.
+    file.push_bytes(page(0, 3, 7, 3, [1], b"n"))
+    assert packets(file)? == [VORBIS, "y", "z"]
+    assert (try packets(page(2, 0, 9, 0, [8], b"OpusHead"))) == .Err(.NotVorbis)
+}
+
+test "a damaged page is left out, and what lies between two" {
+    let pages = [opening(7), page(0, 1, 7, 1, [1], b"a"), page(0, 2, 7, 2, [1], b"b"), page(0, 3, 7, 3, [1], b"c")]
+    let whole = joined(pages)
+    let start = pages[0].len() + pages[1].len()
+    for at in start..start + pages[2].len() {
+        for change in [1u8, 0x80] {
+            let file = whole.clone()
+            file[at] ^= change
+            assert packets(file)? == [VORBIS, "a", "c"]
+        }
+    }
+    let file = joined([pages[0].clone(), b"OggS or not".to_vec(), pages[1].clone(), Vec.filled(70, 0u8)])
+    assert packets(file)? == [VORBIS, "a"]
+}
+
+test "a file of nothing but damage is soon over" {
+    let bad = page(0, 1, 7, 1, [1], b"a")
+    bad[HEADER_BYTES + 1] = 'b'
+    let file = opening(7)
+    for _ in 0..MOST_DAMAGED - 1 { file.push_bytes(bad) }
+    let last = page(0, 2, 7, 2, [1], b"c")
+    assert packets(joined([file.clone(), last.clone()]))? == [VORBIS, "c"]
+    assert packets(joined([file, bad, last]))? == [VORBIS]
+}

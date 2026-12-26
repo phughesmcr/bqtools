@@ -1,0 +1,151 @@
+/// A piece of music, to play from any place on.
+namespace vorbis
+
+pub struct Track {
+    priv decoder: bloodmpeg.Decoder
+    priv stream: Stream
+    /// For each packet with sound, how many frames are over at its end.
+    priv ends: Vec<u64>
+    /// How many frames come out of the packets before the first that counts.
+    priv lead: u64
+    priv frames: u64
+    priv repeats: Option<Span>
+    /// The frame that comes next.
+    priv at: u64 = 0
+    /// The packet that was decoded last, and its frames.
+    priv decoded: Option<u64> = .None
+    priv block: Vec<f32> = []
+}
+
+/// The first three packets have no sound, but what it takes to decode the others, and the comments.
+priv const HEADERS: u64 = 3
+
+/// Nothing in a real file is anywhere near as loud as this, which is 24 decibels above the full scale.
+priv const LOUDEST: f32 = 16.0
+
+/// Reads all of a file but its sound. That's decoded later, a little at a time.
+pub fn Track.from_bytes(file: [u8]) -> Track fails { Error } {
+    let stream = Stream.from_file(file)?
+    if stream.len() < HEADERS { fail .Damaged { reason: "it ends too early" } }
+    let decoder = bloodmpeg.Decoder.new(stream.packet(0), stream.packet(2)) catch {
+        bloodmpeg.Error { reason } => fail .Damaged { reason }
+    }
+    let ends = block_ends(decoder, stream)
+    stream.truncate(HEADERS + ends.len())
+    let (lead, end) = heard(stream.marks, ends)
+    if end <= lead { fail .Silent }
+    let frames = end - lead
+    let repeats = repeats_in(stream.packet(1), frames)
+    Track { decoder, stream, ends, lead, frames, repeats }
+}
+
+/// How many frames are over at the end of each packet with sound, up to the first that has none. The first only starts
+/// the second: each block goes over into the next, from the middle of one to the middle of the other.
+priv fn block_ends(decoder: bloodmpeg.Decoder, stream: Stream) -> Vec<u64> {
+    let ends: Vec<u64> = []
+    let (sum, before): (u64, Option<u64>) = (0, .None)
+    for i in HEADERS..stream.len() {
+        let .Some(size) = decoder.block_size(stream.packet(i)) else { break }
+        if before is .Some(last) { sum += (last + size) / 4 }
+        ends.push(sum)
+        before = .Some(size)
+    }
+    ends
+}
+
+/// From where to where the sound counts. The encoder needs whole blocks, and says with the time on the first page that
+/// some frames come before the start, and with the one on the last page that some come after the end.
+priv fn heard(marks: [Mark], ends: [u64]) -> (u64, u64) {
+    let timed = [Mark { packets: mark.packets - HEADERS, ..mark } for mark in marks if mark.packets > HEADERS]
+    if timed.is_empty() { return (0, 0) }
+    let (first, last) = (timed[0], timed[timed.len() - 1])
+    let is_only = timed.len() == 1
+    let before = if is_only { Mark { packets: 1, frames: 0 } } else { timed[timed.len() - 2] }
+    let end = ends[last.packets - 1]
+    // A page can't take away more than it has.
+    let on_last = end - ends[before.packets - 1]
+    let unheard = std.u64.saturating_sub(on_last, std.u64.saturating_sub(last.frames, before.frames))
+    let lead = if is_only { 0 } else { std.u64.saturating_sub(ends[first.packets - 1], first.frames) }
+    (lead, end - unheard)
+}
+
+/// How many frames make a second.
+pub fn Track.rate(t: Track) -> u64 { t.decoder.info.rate }
+
+/// How many numbers a frame has, from 1 to 8. Two are for the left and the right.
+pub fn Track.channels(t: Track) -> u64 { t.decoder.info.channels }
+
+/// How long it is.
+pub fn Track.frames(t: Track) -> u64 { t.frames }
+
+/// The part that `repeat` plays over and over: the one that the file's comments name, or all of it. A track of less
+/// than a tenth of a second has none.
+pub fn Track.repeats(t: Track) -> Option<Span> { t.repeats }
+
+/// What the file says about itself under a name such as "TITLE" or "ARTIST". Capitals make no difference in names.
+pub fn Track.comment(t: Track, name: str) -> Option<[u8]> from { t } { find_comment(t.stream.packet(1), name) }
+
+/// The frame that comes next.
+pub fn Track.at(t: Track) -> u64 { t.at }
+
+/// Goes on from another frame, or stops at the end if there are fewer. What comes then is the same as if all before it
+/// had played.
+pub fn Track.seek(mut t: Track, frame: u64) { t.at = std.num.min(frame, t.frames) }
+
+/// Fills `to` with the next frames, and says how many there were. At the end of the track, that's less than fit. The
+/// channels of a frame are in the order of a WAV file, each from -1 to 1 or a little more.
+pub fn Track.read(mut t: Track, mut to: [f32]) -> u64 { t.read_up_to(t.frames, mut to) }
+
+/// Fills all of `to`, and goes back to the start of what repeats at its end. If nothing does, silence follows the
+/// track.
+pub fn Track.repeat(mut t: Track, mut to: [f32]) {
+    let channels = t.channels()
+    let done: u64 = 0
+    loop {
+        let end = if t.repeats is .Some(span) && t.at < span.end { span.end } else { t.frames }
+        done += t.read_up_to(end, mut to[done * channels..])
+        let .Some(span) = t.repeats else { break }
+        if t.at < end { break }
+        t.at = span.start
+    }
+    std.slice.fill(mut to[done * channels..], 0.0)
+}
+
+/// Fills `to` with the next frames, but not with those from `end` on.
+priv fn Track.read_up_to(mut t: Track, end: u64, mut to: [f32]) -> u64 {
+    let channels = t.channels()
+    let wanted = std.num.min(to.len() / channels, end - t.at)
+    let done: u64 = 0
+    while done < wanted {
+        let from = t.find_block() * channels
+        let count = std.num.min((wanted - done) * channels, t.block.len() - from)
+        let _ = std.slice.copy_from(mut to[done * channels..done * channels + count], t.block[from..from + count])
+        done += count / channels
+        t.at += count / channels
+    }
+    done
+}
+
+/// Decodes the packet with the next frame, unless that was the last one. Says where in its block the frame is.
+priv fn Track.find_block(mut t: Track) -> u64 {
+    let frame = t.lead + t.at
+    let packet = std.slice.partition_point(t.ends) { end => end <= frame }
+    if t.decoded != .Some(packet) {
+        // A block starts in the one before, so that one has to be there.
+        if t.decoded != .Some(packet - 1) { let _ = t.decode(packet - 1) }
+        let block = t.decode(packet)
+        // A packet that the decoder refuses is silence, and just as long.
+        let size = (t.ends[packet] - t.ends[packet - 1]) * t.channels()
+        t.block = if block.len() == size { move block } else { Vec.filled(size, 0.0) }
+        t.decoded = .Some(packet)
+    }
+    frame - t.ends[packet - 1]
+}
+
+/// The frames that a packet adds, or none if it's damaged.
+priv fn Track.decode(mut t: Track, packet: u64) -> Vec<f32> {
+    let block = t.decoder.decode(t.stream.packet(HEADERS + packet)) catch { bloodmpeg.Error { .. } => [] }
+    // A damaged file can have anything in it, also what isn't a number. The rest of the game must still be heard.
+    for x in mut block { if !(x.abs() <= LOUDEST) { x = 0.0 } }
+    block
+}
