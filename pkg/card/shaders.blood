@@ -1,0 +1,266 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Follows the shaders of FTEQW, as `render` does. Copyright id Software and others: see COPYRIGHT.
+
+/// What the card does for each corner and each pixel, in Metal's own language. Everything comes out as in `render`, and most of it
+/// is worked out in the same steps.
+namespace card
+
+/// All of it, with the lists that it reads.
+fn source() -> str { std.text.join([declarations(), COMMON.clone(), FACES.clone()], "\n") }
+
+/// What several of them need.
+priv const COMMON: str = """
+    #define THREE(a) float3((a)[0], (a)[1], (a)[2])
+
+    // A corner on its way to the pixels.
+    struct Spot {
+        float4 at [[position, invariant]];
+        float ahead [[clip_distance]];
+        float2 texel [[user(texel)]];
+        // From the eye, as if the body stayed where it was made.
+        float3 way [[user(way)]];
+        // The texels of a face in a pixel, but for the distance.
+        float even [[flat, user(even)]];
+        uint number [[flat, user(number)]];
+        uint painting [[flat, user(painting)]];
+        uint4 bulbs [[flat, user(bulbs)]];
+    };
+
+    struct Pixel {
+        // The last is 1 divided by the distance ahead.
+        float4 at [[position]];
+        float2 texel [[user(texel)]];
+        float3 way [[user(way)]];
+        float even [[flat, user(even)]];
+        uint number [[flat, user(number)]];
+        uint painting [[flat, user(painting)]];
+        uint4 bulbs [[flat, user(bulbs)]];
+    };
+
+    // Puts a corner in the picture that is that way from the eye.
+    static void put(thread Spot& to, constant Stand& stand, float3 way) {
+        float ahead = dot(way, THREE(stand.forward));
+        to.at = float4(dot(way, THREE(stand.right)), dot(way, THREE(stand.up)), stand.nearness, ahead);
+        to.ahead = ahead - stand.nearest;
+        to.way = way;
+    }
+
+    // Black, and it shines a little. No other texel is like that.
+    constant uint HOLE = 0x01000000;
+
+    static float3 colour_of(uint texel) { return float3(texel & 255, texel >> 8 & 255, texel >> 16 & 255); }
+    static float shine_of(uint texel) { return float(texel >> 24) / 255.0; }
+
+    // A colour as a pixel has it: in whole numbers, with all cut off that's over 255.
+    static float3 whole(float3 colour) { return floor(min(colour + 0.5, 255.0)); }
+
+    static float4 inked(float3 colour, float strength) { return float4(colour / 255.0, strength); }
+
+    // How many times the picture is halved until a pixel has one texel. Below 0 there are several pixels to a texel.
+    static float level_for(float even, float nearness) { return 1.5 * log2(even / nearness); }
+    static uint nearest_size(float level) { return uint(clamp(ceil(level - 0.5), 0.0, 7.0)); }
+
+    // The texel at a place of a picture that is repeated for ever. The place counts in whole pictures.
+    static uint sharp_texel(const device uint* texels, Mip mip, float2 place) {
+        float2 part = place - floor(place);
+        uint column = min(uint(part.x * float(mip.width)), mip.width - 1);
+        uint line = min(uint(part.y * float(mip.height)), mip.height - 1);
+        return texels[mip.start + line * mip.width + column];
+    }
+
+    // What a pixel has got so far from the texels that it blends.
+    struct Mix {
+        float3 colour = 0.0;
+        float3 shine = 0.0;
+        // How much of it all isn't a hole.
+        float solid = 0.0;
+
+        void add(uint texel, float share) {
+            if (texel == HOLE) return;
+            float3 part = colour_of(texel) * share;
+            colour += part;
+            shine += part * shine_of(texel);
+            solid += share;
+        }
+    };
+
+    // The two columns around a place, or the two lines, and the share of the second.
+    struct Pair { uint first; uint second; float share; };
+
+    static Pair around(float place, uint size, bool goes_on) {
+        float from = place - 0.5;
+        float below = floor(from);
+        int first = int(below);
+        int count = int(size);
+        if (goes_on) {
+            first = ((first % count) + count) % count;
+            return { uint(first), uint(first + 1 == count ? 0 : first + 1), from - below };
+        }
+        return { uint(clamp(first, 0, count - 1)), uint(clamp(first + 1, 0, count - 1)), from - below };
+    }
+
+    // Adds the texels of one size around a place of the full picture, or the nearest one.
+    static void add_size(thread Mix& mix, const device uint* texels, Mip mip, float2 place, bool goes_on, bool blends, float share) {
+        float2 own = place * float2(mip.scale_s, mip.scale_t);
+        if (!blends) {
+            uint2 at = uint2(max(own, 0.0)) % uint2(mip.width, mip.height);
+            mix.add(texels[mip.start + at.y * mip.width + at.x], share);
+            return;
+        }
+        Pair across = around(own.x, mip.width, goes_on);
+        Pair down = around(own.y, mip.height, goes_on);
+        const device uint* upper = texels + mip.start + down.first * mip.width;
+        const device uint* lower = texels + mip.start + down.second * mip.width;
+        mix.add(upper[across.first], share * (1.0 - down.share) * (1.0 - across.share));
+        mix.add(upper[across.second], share * (1.0 - down.share) * across.share);
+        mix.add(lower[across.first], share * down.share * (1.0 - across.share));
+        mix.add(lower[across.second], share * down.share * across.share);
+    }
+
+    // What a pixel gets of a picture, as the player wants it.
+    static Mix mixed(constant Frame& frame, const device uint* texels, const device Painting& painting, float level, float2 place, bool goes_on) {
+        Mix mix;
+        if (level <= 0.0) {
+            add_size(mix, texels, painting.mips[0], place, goes_on, frame.blends_near, 1.0);
+        } else if (frame.sizes == 0) {
+            add_size(mix, texels, painting.mips[0], place, goes_on, frame.blends_far, 1.0);
+        } else if (frame.sizes == 1) {
+            add_size(mix, texels, painting.mips[nearest_size(level)], place, goes_on, frame.blends_far, 1.0);
+        } else {
+            uint size = min(uint(ceil(level)) - 1, 7u);
+            // The share goes by the nearness, which is the level's power of a third of 4.
+            float share = size == 7 ? 0.0 : (1.0 - exp2((float(size) - level) * 2.0 / 3.0)) / (1.0 - exp2(-2.0 / 3.0));
+            add_size(mix, texels, painting.mips[size], place, goes_on, frame.blends_far, 1.0 - share);
+            if (share > 0.0) add_size(mix, texels, painting.mips[size + 1], place, goes_on, frame.blends_far, share);
+        }
+        return mix;
+    }
+
+    // What a pixel shows of a picture in that light. The last number is 0 at a hole.
+    static float4 lit(constant Frame& frame, const device uint* texels, const device Painting& painting, float level, float2 place, bool goes_on, float3 light) {
+        if (frame.is_sharp) {
+            uint texel = sharp_texel(texels, painting.mips[nearest_size(level)], place / float2(painting.width, painting.height));
+            float3 colour = colour_of(texel);
+            return float4(whole(colour * light + colour * shine_of(texel)), texel == HOLE ? 0.0 : 1.0);
+        }
+        Mix mix = mixed(frame, texels, painting, level, place, goes_on);
+        if (mix.solid < 0.5) return 0.0;
+        return float4(whole((mix.colour * light + mix.shine) / mix.solid), 1.0);
+    }
+    """
+
+/// Walls and fences, and the light on them.
+priv const FACES: str = """
+    // Where a lamp shines on a face: the column and the row of the samples that are nearest to it, and what is left there of its
+    // reach. That's 0 if it doesn't shine there.
+    static float3 gleam(constant Bulb& bulb, const device Plate& plate) {
+        float3 place = THREE(bulb.place);
+        float above = dot(place, THREE(plate.normal)) - plate.dist;
+        float left = bulb.radius - above;
+        if (!(above > 0.0 && left > 0.0)) return 0.0;
+        float4 foot = float4(place - THREE(plate.normal) * above, 1.0);
+        float4 across = float4(plate.column_at[0], plate.column_at[1], plate.column_at[2], plate.column_at[3]);
+        float4 down = float4(plate.row_at[0], plate.row_at[1], plate.row_at[2], plate.row_at[3]);
+        return float3(dot(foot, across), dot(foot, down), left);
+    }
+
+    static bool shines(constant Bulb& bulb, const device Plate& plate) {
+        float3 own = gleam(bulb, plate);
+        if (!(own.z > 0.0)) return false;
+        float2 most = own.z * float2(length(THREE(plate.column_at)), length(THREE(plate.row_at)));
+        return all(own.xy >= -most) && all(own.xy <= most + float2(plate.light_width, plate.light_height));
+    }
+
+    vertex Spot face_corner(
+        uint i [[vertex_id]], constant Stand& stand [[buffer(1)]], const device Corner* corners [[buffer(2)]], const device Plate* plates [[buffer(3)]],
+        const device Painting* paintings [[buffer(4)]], const device uint* shown [[buffer(7)]], constant Bulb* bulbs [[buffer(9)]]
+    ) {
+        const device Corner& corner = corners[i];
+        const device Plate& plate = plates[corner.face];
+        Spot to;
+        put(to, stand, THREE(corner.place) - THREE(stand.eye));
+        to.texel = float2(corner.s, corner.t);
+        to.number = corner.face;
+        to.painting = shown[stand.first_shown + plate.texture];
+        float height = dot(THREE(stand.eye), THREE(plate.normal)) - plate.dist;
+        // From behind, no face shows.
+        if (!(height > 0.0)) to.at = float4(0.0, 0.0, 0.0, -1.0);
+        to.even = pow(plate.density / height, 1.0 / 3.0) * stand.fineness * paintings[to.painting].fineness;
+        to.bulbs = 0;
+        if (plate.lit == 2) {
+            for (uint n = 0; n < min(stand.bulb_count, 128u); n++) {
+                if (shines(bulbs[stand.first_bulb + n], plate)) to.bulbs[n / 32] |= 1u << (n % 32);
+            }
+        }
+        return to;
+    }
+
+    // Light that is too bright, made darker in the same hue.
+    static float3 bounded(float3 light) {
+        float most = max(max(light.x, light.y), light.z);
+        return most > 2.0 ? light * (2.0 / most) : light;
+    }
+
+    // The light at a pixel of a face.
+    static float3 light_on(
+        const device Plate& plate, float2 texel, constant Stand& stand, uint4 shining, const device uint* light, constant float* styles, constant Bulb* bulbs
+    ) {
+        if (plate.lit != 2) return float(plate.lit);
+        float2 last = float2(plate.light_width - 1, plate.light_height - 1);
+        float2 at = clamp(float2(dot(float3(texel, 1.0), THREE(plate.column)), dot(float3(texel, 1.0), THREE(plate.row))), 0.0, last);
+        float2 low = floor(at);
+        float2 high = min(low + 1.0, last);
+        float2 places[4] = { low, float2(high.x, low.y), float2(low.x, high.y), high };
+        float3 samples[4] = { 0.0, 0.0, 0.0, 0.0 };
+        uint count = plate.light_width * plate.light_height;
+        for (uint style = 0; style < 4 && plate.styles[style] != 255; style++) {
+            float bright = styles[plate.styles[style]];
+            const device uint* own = light + plate.light + style * count;
+            for (int i = 0; i < 4; i++) samples[i] += colour_of(own[uint(places[i].y) * plate.light_width + uint(places[i].x)]) * bright;
+        }
+        for (int i = 0; i < 4; i++) samples[i] = bounded(samples[i]);
+        if (any(shining != 0)) {
+            for (uint n = 0; n < stand.bulb_count && n < 128; n++) {
+                if ((shining[n / 32] >> (n % 32) & 1) == 0) continue;
+                constant Bulb& bulb = bulbs[stand.first_bulb + n];
+                float3 own = gleam(bulb, plate);
+                for (int i = 0; i < 4; i++) {
+                    float2 steps = places[i] - own.xy;
+                    float left = own.z - length(THREE(plate.along_column) * steps.x + THREE(plate.along_row) * steps.y);
+                    samples[i] += THREE(bulb.colour) * (max(left, 0.0) / 255.0);
+                }
+            }
+            for (int i = 0; i < 4; i++) samples[i] = bounded(samples[i]);
+        }
+        float2 part = at - low;
+        return mix(mix(samples[0], samples[1], part.x), mix(samples[2], samples[3], part.x), part.y);
+    }
+
+    static float4 face_colour(
+        Pixel pixel, constant Frame& frame, constant Stand& stand, const device Plate* plates, const device Painting* paintings, const device uint* texels,
+        const device uint* light, constant float* styles, constant Bulb* bulbs
+    ) {
+        float3 falling = light_on(plates[pixel.number], pixel.texel, stand, pixel.bulbs, light, styles, bulbs);
+        return lit(frame, texels, paintings[pixel.painting], level_for(pixel.even, pixel.at.w), pixel.texel, true, falling);
+    }
+
+    fragment float4 wall(
+        Pixel pixel [[stage_in]], constant Frame& frame [[buffer(0)]], constant Stand& stand [[buffer(1)]], const device Plate* plates [[buffer(3)]],
+        const device Painting* paintings [[buffer(4)]], const device uint* texels [[buffer(5)]], const device uint* light [[buffer(6)]],
+        constant float* styles [[buffer(8)]], constant Bulb* bulbs [[buffer(9)]]
+    ) {
+        return inked(face_colour(pixel, frame, stand, plates, paintings, texels, light, styles, bulbs).rgb, stand.strength);
+    }
+
+    // The card finds out what hides what before it colours walls. What can have holes has to come after that, so it has a shader of
+    // its own.
+    fragment float4 fence(
+        Pixel pixel [[stage_in]], constant Frame& frame [[buffer(0)]], constant Stand& stand [[buffer(1)]], const device Plate* plates [[buffer(3)]],
+        const device Painting* paintings [[buffer(4)]], const device uint* texels [[buffer(5)]], const device uint* light [[buffer(6)]],
+        constant float* styles [[buffer(8)]], constant Bulb* bulbs [[buffer(9)]]
+    ) {
+        float4 colour = face_colour(pixel, frame, stand, plates, paintings, texels, light, styles, bulbs);
+        if (colour.a == 0.0) discard_fragment();
+        return inked(colour.rgb, stand.strength);
+    }
+    """

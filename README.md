@@ -215,6 +215,7 @@ This is one Blood workspace. The apps are commands to build and run, and the pac
 | [mapc](pkg/mapc/README.md) | Turns a map into a level: its trees, portals and surfaces |
 | [decompile](pkg/decompile/README.md) | Turns a level back into a map |
 | [render](pkg/render/README.md) | Draws a level from the inside with all that's in it, in software, on every core |
+| [card](pkg/card/README.md) | Draws the same with the graphics card of a Mac |
 | [particles](pkg/particles/README.md) | Sparks, blood, smoke and splashes, and how they move |
 | [models](pkg/models/README.md) | Reads what goes with a level: monsters, items, sprites and the palette |
 | [vis](pkg/vis/README.md) | Works out what can be seen from where |
@@ -238,7 +239,7 @@ This is one Blood workspace. The apps are commands to build and run, and the pac
 | [shelf](pkg/shelf/README.md) | Finds Quake, its games and mods, and what their levels are called |
 | [words](pkg/words/README.md) | Splits text into words and numbers, as the engines do |
 
-[vendor/blood_syntax](vendor/blood_syntax/NOTICE.md) is a copy of Blood's own parser, for b2qc, [vendor/bloodmpeg](vendor/bloodmpeg/NOTICE.md) one of a Vorbis decoder, for vorbis, and [vendor/mp3dec](vendor/mp3dec/NOTICE.md) one of an MP3 decoder, for mp3. The two clients reach C through Blood's `ui` and `terminal` packages. There's no C of our own: [mouse](pkg/mouse/README.md), [gamepad](pkg/gamepad/README.md), [keyboard](pkg/keyboard/README.md) and [speaker](pkg/speaker/README.md) call the system's functions from Blood, and no other package here uses a raw pointer.
+[vendor/blood_syntax](vendor/blood_syntax/NOTICE.md) is a copy of Blood's own parser, for b2qc, [vendor/bloodmpeg](vendor/bloodmpeg/NOTICE.md) one of a Vorbis decoder, for vorbis, and [vendor/mp3dec](vendor/mp3dec/NOTICE.md) one of an MP3 decoder, for mp3. The two clients reach C through Blood's `ui` and `terminal` packages. There's no C of our own: [mouse](pkg/mouse/README.md), [gamepad](pkg/gamepad/README.md), [keyboard](pkg/keyboard/README.md), [speaker](pkg/speaker/README.md) and [card](pkg/card/README.md) call the system's functions from Blood, and no other package here uses a raw pointer.
 
 ### Examples
 

@@ -1,0 +1,124 @@
+/// What a picture of one size is drawn on, and how the card draws on it.
+namespace card
+
+/// How many pictures take turns. `Card.draw` waits until the card is done, so nobody ever sees half a picture. But a window can
+/// still be busy with the ones that it got before, and `ui` has up to two frames under way while it makes the next.
+const TURNS: u64 = 3
+
+linear struct Easel {
+    width: u64
+    height: u64
+    priv depth: Held
+    /// The finished pictures.
+    priv pictures: Vec<Held>
+    /// The same ones as a window wants them. Their colours are what a screen shows and not amounts of light, and the name of
+    /// the format says so.
+    priv shown: Vec<Held>
+    /// Which one is drawn on next.
+    priv turn: u64
+}
+
+fn Easel.new(device: Held, width: u64, height: u64) -> Easel needs { Metal } fails { Error } {
+    // How near each pixel is matters only while the card draws, so it takes no memory.
+    let depth = new_texture(device, DEPTH, width, height, TO_DRAW_ON, NOWHERE)?
+    let e = Easel { width, height, depth: move depth, pictures: Vec.new_linear(), shown: Vec.new_linear(), turn: 0 }
+    errdefer Easel.let_go(move e)
+    for _ in 0..TURNS {
+        e.pictures.push_linear(new_texture(device, COLOUR, width, height, TO_READ + TO_DRAW_ON + TO_READ_OTHERWISE, SHARED)?)
+        e.shown.push_linear(held(Metal.new_view(e.pictures.view_linear()[e.pictures.len_linear() - 1].object, SHOWN_COLOUR))?)
+    }
+    e
+}
+
+fn Easel.let_go(move e: Easel) needs { Metal } {
+    let Easel { depth, pictures, shown, .. } = move e
+    depth.let_go()
+    shown.drain_with { move one => one.let_go() }
+    pictures.drain_with { move one => one.let_go() }
+}
+
+/// The picture that was finished last, as a number that a window takes.
+fn Easel.number(e: Easel) -> u64 { e.shown.view_linear()[(e.turn + TURNS - 1) % TURNS].object.number() }
+
+/// Red, green, blue and 255 for each pixel of that picture, row by row from the top.
+fn Easel.rgba(e: Easel) -> Vec<u8> needs { Metal } {
+    let bytes = Vec.filled(e.width * e.height * 4, 0u8)
+    if std.os.target() is .MacOs {
+        Metal.read(e.pictures.view_linear()[(e.turn + TURNS - 1) % TURNS].object, mut bytes, e.width * 4, Region { width: e.width, height: e.height }, 0)
+    }
+    for i in 0..e.width * e.height { bytes.swap(i * 4, i * 4 + 2) }
+    bytes
+}
+
+/// The names of Metal for what happens to a texture before it's drawn on, and after that.
+priv const CLEAR: u64 = 2
+priv const FORGET: u64 = 0
+priv const KEEP: u64 = 1
+
+/// The name of Metal for a state that isn't the one after success.
+priv const DONE: u64 = 4
+
+/// Has the card draw the next picture, and waits until it's done. `draw` says what.
+fn Easel.paint(mut e: Easel, queue: Held, draw: (Brush) -> () from { draw }) needs { Metal } fails { Error } {
+    with_pool() {
+        let .Some(commands) = Metal.commands(queue.object) else { fail .NoRoom }
+        let plan = Metal.pass_plan(Metal.pass_class())
+        let colour = Metal.at(Metal.colours(plan), 0)
+        Metal.set_texture(colour, e.pictures.view_linear()[e.turn].object)
+        Metal.set_load(colour, CLEAR)
+        Metal.set_store(colour, KEEP)
+        Metal.set_clear_colour(colour, Colour {})
+        let depth = Metal.depth_of(plan)
+        Metal.set_texture(depth, e.depth.object)
+        Metal.set_load(depth, CLEAR)
+        Metal.set_store(depth, FORGET)
+        Metal.set_clear_depth(depth, 0.0)
+        let .Some(encoder) = Metal.encoder(commands, plan) else { fail .NoRoom }
+        draw(Brush { encoder })
+        Metal.end(encoder)
+        Metal.commit(commands)
+        Metal.wait(commands)
+        if Metal.status(commands) != DONE { fail .GaveUp(reason(Metal.error_of(commands))) }
+    }?
+    e.turn = (e.turn + 1) % TURNS
+}
+
+/// What draws while a picture is being made.
+@derive(Copy)
+struct Brush { priv encoder: Object }
+
+/// The names of Metal for triangles, for a list of `u32`, and for triangles that go round against the clock.
+priv const TRIANGLES: u64 = 3
+priv const LONG: u64 = 1
+priv const FROM_BEHIND: u64 = 2
+
+fn Brush.use(b: Brush, pipeline: Held, depth: Held) needs { Metal } {
+    Metal.use_pipeline(b.encoder, pipeline.object)
+    Metal.use_depth(b.encoder, depth.object)
+}
+
+/// Whether what's seen from behind shows.
+fn Brush.show_backs(b: Brush, shows: bool) needs { Metal } { Metal.use_culling(b.encoder, if shows { 0 } else { FROM_BEHIND }) }
+
+fn Brush.put_list(b: Brush, list: Held, slot: u64) needs { Metal } {
+    Metal.use_vertex_buffer(b.encoder, list.object, 0, slot)
+    Metal.use_fragment_buffer(b.encoder, list.object, 0, slot)
+}
+
+fn Brush.put_frame(b: Brush, frame: Frame) needs { Metal } {
+    Metal.use_vertex_frame(b.encoder, frame, std.mem.size_of<Frame>(), FRAME)
+    Metal.use_fragment_frame(b.encoder, frame, std.mem.size_of<Frame>(), FRAME)
+}
+
+fn Brush.put_stand(b: Brush, stand: Stand) needs { Metal } {
+    Metal.use_vertex_stand(b.encoder, stand, std.mem.size_of<Stand>(), STAND)
+    Metal.use_fragment_stand(b.encoder, stand, std.mem.size_of<Stand>(), STAND)
+}
+
+/// Draws triangles whose corners have the numbers from `first` on in a list.
+fn Brush.draw_listed(b: Brush, list: Held, first: u32, count: u32) needs { Metal } {
+    Metal.draw_listed(b.encoder, TRIANGLES, count.to_u64(), LONG, list.object, first.to_u64() * 4)
+}
+
+/// Draws triangles whose corners have the numbers from `first` on themselves.
+fn Brush.draw(b: Brush, first: u32, count: u32) needs { Metal } { Metal.draw(b.encoder, TRIANGLES, first.to_u64(), count.to_u64()) }

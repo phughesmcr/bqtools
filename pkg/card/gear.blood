@@ -1,0 +1,200 @@
+/// What the card needs once and for long: itself, shaders, and memory. Each is held by a `Held`, which has to be let go of,
+/// and the compiler sees to that.
+namespace card
+
+/// Why the card doesn't draw. Then the picture has to come from elsewhere.
+pub enum Error {
+    /// There's none, or it's one that has its own memory. Macs with a processor of Apple's have none of those.
+    NoCard
+    /// It refused the shaders, or something about them.
+    Refused(str)
+    /// It has no room for that much.
+    NoRoom
+    /// It gave up in the middle of a picture.
+    GaveUp(str)
+}
+
+pub fn Error.message(e: Error) -> str {
+    match e {
+        .NoCard => "there's no graphics card that it can use"
+        .Refused(why) => "the graphics card refused: $why"
+        .NoRoom => "the graphics card has no room for it"
+        .GaveUp(why) => "the graphics card gave up: $why"
+    }
+}
+
+/// Something of Metal's that would stay for ever if nobody let go of it.
+linear struct Held { priv object: Object }
+
+fn Held.let_go(move h: Held) needs { Metal } {
+    let Held { object } = move h
+    if std.os.target() is .MacOs { Metal.release(object) }
+}
+
+fn let_go_of(move all: Vec<Held>) needs { Metal } { all.drain_with { move one => one.let_go() } }
+
+/// Runs something, and forgets all then that Metal only lent out meanwhile.
+fn with_pool<R: ?Discard>(f: () -> R from { f } fails E) -> R needs { Metal } fails E {
+    let pool = Metal.push()
+    defer Metal.pop(pool)
+    f()?
+}
+
+fn held(given: Option<Object>) -> Held fails { Error } {
+    let .Some(object) = given else { fail .NoRoom }
+    Held { object }
+}
+
+/// The names of Metal for the text of a string, and for how a pixel is stored.
+priv const UTF8: u64 = 4
+const COLOUR: u64 = 80
+const SHOWN_COLOUR: u64 = 81
+const DEPTH: u64 = 252
+
+priv fn string(text: str) -> Held needs { Metal } fails { Error } {
+    held(Metal.string_of(Metal.alloc(Metal.string_class()), std.bytes.of_str(text), text.len(), UTF8))?
+}
+
+/// What Metal says is wrong.
+fn reason(given: Option<Object>) -> str needs { Metal } {
+    let .Some(error) = given else { return "it doesn't say why" }
+    let .Some(text) = Metal.description(error) else { return "it doesn't say why" }
+    let .Some(bytes) = Metal.utf8(text) else { return "it doesn't say why" }
+    (try bytes.to_str()).unwrap_or("nobody can read why")
+}
+
+/// Finds the card. One with memory of its own would need all of this written in another way.
+fn find_device() -> Held needs { Metal } fails { Error } {
+    if !(std.os.target() is .MacOs) { fail .NoCard }
+    let .Some(device) = Metal.create_device() else { fail .NoCard }
+    if !Metal.shares_memory(device) {
+        Metal.release(device)
+        fail .NoCard
+    }
+    Held { object: device }
+}
+
+fn new_queue(device: Held) -> Held needs { Metal } fails { Error } { held(Metal.new_queue(device.object))? }
+
+/// Compiles the shaders. If that fails, the reason says which line is wrong.
+fn compile(device: Held, source: str) -> Held needs { Metal } fails { Error } {
+    let text = string(source)?
+    let error = Slip {}
+    let library = Metal.new_library(device.object, text.object, .None, mut error)
+    text.let_go()
+    let .Some(library) = library else { fail .Refused(reason(error.object())) }
+    Held { object: library }
+}
+
+/// How what's drawn goes into the picture.
+@derive(Copy, Eq, Show, std.arena.Ordinal)
+enum Ink {
+    /// In the place of what's there.
+    Over
+    /// As much of it as its own alpha says.
+    Blended
+    /// On top of what's there, as much as its alpha says.
+    Added
+    /// Not at all: only how near it is counts.
+    Unseen
+}
+
+/// The names of Metal for what a colour is multiplied with.
+priv const NOTHING: u64 = 0
+priv const ALL: u64 = 1
+priv const ITS_ALPHA: u64 = 4
+priv const THE_REST: u64 = 5
+priv const ALL_CHANNELS: u64 = 15
+
+/// Puts two shaders together.
+fn new_pipeline(device: Held, library: Held, vertex: str, fragment: str, ink: Ink, has_depth: bool) -> Held needs { Metal } fails { Error } {
+    let of_vertex = function(library, vertex)?
+    defer of_vertex.let_go()
+    let of_fragment = function(library, fragment)?
+    defer of_fragment.let_go()
+    let plan = Held { object: Metal.init(Metal.alloc(Metal.pipeline_class())) }
+    defer plan.let_go()
+    Metal.set_vertex_function(plan.object, of_vertex.object)
+    Metal.set_fragment_function(plan.object, of_fragment.object)
+    let colour = Metal.at(Metal.colours(plan.object), 0)
+    Metal.set_format(colour, COLOUR)
+    Metal.set_write_mask(colour, if ink == .Unseen { 0 } else { ALL_CHANNELS })
+    if ink == .Blended || ink == .Added {
+        Metal.set_blending(colour, true)
+        Metal.set_source(colour, ITS_ALPHA)
+        Metal.set_destination(colour, if ink == .Added { ALL } else { THE_REST })
+        Metal.set_source_alpha(colour, NOTHING)
+        Metal.set_destination_alpha(colour, ALL)
+    }
+    if has_depth { Metal.set_depth_format(plan.object, DEPTH) }
+    let error = Slip {}
+    let .Some(pipeline) = Metal.new_pipeline(device.object, plan.object, mut error) else { fail .Refused("$vertex and $fragment: ${reason(error.object())}") }
+    Held { object: pipeline }
+}
+
+priv fn function(library: Held, name: str) -> Held needs { Metal } fails { Error } {
+    let text = string(name)?
+    let found = Metal.new_function(library.object, text.object)
+    text.let_go()
+    let .Some(object) = found else { fail .Refused("there's no $name") }
+    Held { object }
+}
+
+/// The names of Metal for how the depth of a pixel compares with what is there. Nearer is more.
+const NEARER: u64 = 4
+const AS_NEAR: u64 = 6
+const ANYWHERE: u64 = 7
+
+fn new_depth_test(device: Held, compare: u64, writes: bool) -> Held needs { Metal } fails { Error } {
+    let plan = Held { object: Metal.init(Metal.alloc(Metal.depth_class())) }
+    defer plan.let_go()
+    Metal.set_compare(plan.object, compare)
+    Metal.set_depth_write(plan.object, writes)
+    held(Metal.new_depth_state(device.object, plan.object))?
+}
+
+/// Memory with a copy of some numbers in it. There's always at least room for one, as Metal has no buffer without any.
+fn new_list(device: Held, from: [u32]) -> Held needs { Metal } fails { Error } {
+    if from.is_empty() { return new_list(device, [0])? }
+    held(Metal.new_buffer(device.object, from, from.len() * 4, 0))?
+}
+
+fn new_list_of_floats(device: Held, from: [f32]) -> Held needs { Metal } fails { Error } {
+    if from.is_empty() { return new_list(device, [])? }
+    held(Metal.new_buffer_of_floats(device.object, from, from.len() * 4, 0))?
+}
+
+fn new_list_of_corners(device: Held, from: [Corner]) -> Held needs { Metal } fails { Error } {
+    if from.is_empty() { return new_list(device, [])? }
+    held(Metal.new_buffer_of_corners(device.object, from, from.len() * std.mem.size_of<Corner>(), 0))?
+}
+
+fn new_list_of_plates(device: Held, from: [Plate]) -> Held needs { Metal } fails { Error } {
+    if from.is_empty() { return new_list(device, [])? }
+    held(Metal.new_buffer_of_plates(device.object, from, from.len() * std.mem.size_of<Plate>(), 0))?
+}
+
+fn new_list_of_paintings(device: Held, from: [Painting]) -> Held needs { Metal } fails { Error } {
+    if from.is_empty() { return new_list(device, [])? }
+    held(Metal.new_buffer_of_paintings(device.object, from, from.len() * std.mem.size_of<Painting>(), 0))?
+}
+
+fn new_list_of_bulbs(device: Held, from: [Bulb]) -> Held needs { Metal } fails { Error } {
+    if from.is_empty() { return new_list(device, [])? }
+    held(Metal.new_buffer_of_bulbs(device.object, from, from.len() * std.mem.size_of<Bulb>(), 0))?
+}
+
+/// The names of Metal for what a texture is for, and where it is.
+priv const TO_READ: u64 = 1
+priv const TO_DRAW_ON: u64 = 4
+priv const TO_READ_OTHERWISE: u64 = 16
+priv const SHARED: u64 = 0
+priv const ONLY_ON_CARD: u64 = 2
+priv const NOWHERE: u64 = 3
+
+fn new_texture(device: Held, format: u64, width: u64, height: u64, usage: u64, storage: u64) -> Held needs { Metal } fails { Error } {
+    let plan = Metal.texture_plan(Metal.texture_class(), format, width, height, false)
+    Metal.set_usage(plan, usage)
+    Metal.set_storage(plan, storage)
+    held(Metal.new_texture(device.object, plan))?
+}
