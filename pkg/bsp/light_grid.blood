@@ -1,0 +1,197 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Follows bspxfile.cc and lightgrid.cc in ericw-tools. Copyright id Software and others: see COPYRIGHT.
+
+/// The block `LIGHTGRID_OCTREE`: how bright the air is, at points in a grid all over the level. An engine lights monsters
+/// and weapons with it. Without it, they are as bright as the floor below them.
+namespace bsp
+
+/// How bright it is at one point of the grid, or `Hidden` if that's inside a wall.
+@derive(Eq)
+pub enum AirLight {
+    Hidden
+    /// For each light style that shines there: its number, then red, green and blue.
+    Lit(Vec<[u8; 4]>)
+}
+
+@derive(Eq)
+pub struct LightGrid {
+    /// How far apart its points are.
+    pub step: Vec3
+    /// How many there are along each axis.
+    pub size: [u32; 3]
+    /// Where the first is.
+    pub low: Vec3
+    /// The most styles that one point has.
+    pub style_count: u8
+    /// Where the tree starts.
+    pub root: GridChild
+    pub nodes: Vec<GridNode>
+    pub leaves: Vec<GridLeaf>
+}
+
+/// Divides a box of points into eight.
+@derive(Eq, Show)
+pub struct GridNode {
+    /// The first point on the upper side, on each axis.
+    pub middle: [u32; 3]
+    /// The upper side of x has bit 4 set in the child's place, that of y bit 2, and that of z bit 1.
+    pub children: [GridChild; 8]
+}
+
+@derive(Copy, Eq, Show)
+pub enum GridChild {
+    Node(u32)
+    Leaf(u32)
+    /// All of it is inside walls.
+    Hidden
+}
+
+/// A box of points.
+@derive(Eq)
+pub struct GridLeaf {
+    pub low: [u32; 3]
+    pub size: [u32; 3]
+    /// All of them, where x changes fastest and z slowest.
+    pub points: Vec<AirLight>
+}
+
+priv const LEAF_FLAG: u32 = 0x8000_0000
+priv const HIDDEN_FLAG: u32 = 0x4000_0000
+
+/// What stands for a hidden point, in place of the count of its styles.
+priv const HIDDEN_POINT: u8 = 0xff
+
+/// The block for a grid.
+pub fn LightGrid.to_bytes(g: LightGrid) -> Vec<u8> {
+    let b = std.bytes.Bytes.new()
+    push_vec3(mut b, g.step)
+    push_three(mut b, g.size)
+    push_vec3(mut b, g.low)
+    b.push_byte(g.style_count)
+    b.push_u32_le(grid_child_number(g.root))
+    b.push_u32_le(g.nodes.len().to_u32())
+    for node in g.nodes {
+        push_three(mut b, node.middle)
+        for child in node.children { b.push_u32_le(grid_child_number(child)) }
+    }
+    b.push_u32_le(g.leaves.len().to_u32())
+    for leaf in g.leaves {
+        push_three(mut b, leaf.low)
+        push_three(mut b, leaf.size)
+        for point in leaf.points {
+            match point {
+                .Hidden => b.push_byte(HIDDEN_POINT)
+                .Lit(styles) => {
+                    b.push_byte(styles.len().to_u8())
+                    for style in styles { b.push_bytes(style) }
+                }
+            }
+        }
+    }
+    b.into_vec()
+}
+
+priv fn push_three(mut b: std.bytes.Bytes, three: [u32; 3]) { for x in three { b.push_u32_le(x) } }
+
+priv fn grid_child_number(child: GridChild) -> u32 {
+    match child {
+        .Node(i) => i
+        .Leaf(i) => i | LEAF_FLAG
+        .Hidden => HIDDEN_FLAG
+    }
+}
+
+/// Reads the block, or returns `None` if it's damaged.
+pub fn LightGrid.from_bytes(d: [u8]) -> Option<LightGrid> {
+    let r = std.bytes.Reader.new(d)
+    let step = take_vec3(mut r)?
+    let size = take_three(mut r)?
+    let low = take_vec3(mut r)?
+    let style_count = r.u8()?
+    let root = grid_child(r.u32_le()?)
+    let nodes: Vec<GridNode> = []
+    for _ in 0..r.u32_le()? {
+        let node = GridNode { middle: take_three(mut r)?, children: [.Hidden; 8] }
+        for child in mut node.children { child = grid_child(r.u32_le()?) }
+        nodes.push(node)
+    }
+    let leaves: Vec<GridLeaf> = []
+    for _ in 0..r.u32_le()? { leaves.push(take_grid_leaf(mut r)?) }
+    let g = LightGrid { step, size, low, style_count, root, nodes, leaves }
+    if g.is_sound() { .Some(g) } else { .None }
+}
+
+/// Whether every child is there, and the tree doesn't go round in circles. ericw-tools numbers the children first, and others
+/// could number the parents first, so either will do.
+priv fn LightGrid.is_sound(g: LightGrid) -> bool {
+    let count = g.nodes.len()
+    let children_first = true
+    let parents_first = true
+    for i in 0..count {
+        for child in g.nodes[i].children {
+            children_first = children_first && g.has_child(child, 0, i)
+            parents_first = parents_first && g.has_child(child, i + 1, count)
+        }
+    }
+    g.has_child(g.root, 0, count) && (children_first || parents_first)
+}
+
+/// Whether the child is there, and if it's a node, one from `first` on and before `end`.
+priv fn LightGrid.has_child(g: LightGrid, child: GridChild, first: u64, end: u64) -> bool {
+    match child {
+        .Node(n) => n.to_u64() >= first && n.to_u64() < end
+        .Leaf(n) => n.to_u64() < g.leaves.len()
+        .Hidden => true
+    }
+}
+
+priv fn grid_child(number: u32) -> GridChild {
+    if number & HIDDEN_FLAG != 0 { return .Hidden }
+    if number & LEAF_FLAG != 0 { .Leaf(number & ~LEAF_FLAG) } else { .Node(number) }
+}
+
+priv fn take_grid_leaf(mut r: std.bytes.Reader) -> Option<GridLeaf> {
+    let low = take_three(mut r)?
+    let size = take_three(mut r)?
+    let leaf = GridLeaf { low, size, points: [] }
+    // Each point takes a byte at least, so a small file can't ask for much memory.
+    let row = size[0].to_u64() * size[1].to_u64()
+    if size[2] != 0 && row > r.remaining() / size[2].to_u64() { return .None }
+    for _ in 0..row * size[2].to_u64() {
+        let count = r.u8()?
+        if count == HIDDEN_POINT {
+            leaf.points.push(.Hidden)
+            continue
+        }
+        let styles: Vec<[u8; 4]> = []
+        for _ in 0..count { styles.push([r.u8()?, r.u8()?, r.u8()?, r.u8()?]) }
+        leaf.points.push(.Lit(styles))
+    }
+    .Some(leaf)
+}
+
+priv fn take_three(mut r: std.bytes.Reader) -> Option<[u32; 3]> { .Some([r.u32_le()?, r.u32_le()?, r.u32_le()?]) }
+
+priv fn take_vec3(mut r: std.bytes.Reader) -> Option<Vec3> {
+    let bits = take_three(mut r)?
+    .Some(vec3(std.f32.from_bits(bits[0]), std.f32.from_bits(bits[1]), std.f32.from_bits(bits[2])))
+}
+
+/// How bright it is at a point of the grid.
+pub fn LightGrid.at(g: LightGrid, point: [u32; 3]) -> Option<view AirLight> {
+    let child = g.root
+    while child is .Node(n) {
+        let node = g.nodes[n.to_u64()]
+        let place: u64 = 0
+        for axis in 0..3 { place = place * 2 + (if point[axis] >= node.middle[axis] { 1 } else { 0 }) }
+        child = node.children[place]
+    }
+    let .Leaf(n) = child else { return .None }
+    let leaf = g.leaves[n.to_u64()]
+    let at: u64 = 0
+    for axis in [2u64, 1, 0] {
+        if point[axis] < leaf.low[axis] || point[axis] - leaf.low[axis] >= leaf.size[axis] { return .None }
+        at = at * leaf.size[axis].to_u64() + (point[axis] - leaf.low[axis]).to_u64()
+    }
+    leaf.points.get_view(at)
+}

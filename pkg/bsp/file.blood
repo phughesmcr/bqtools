@@ -1,49 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Follows bspfile.h and gl_model.c in Quake, Ironwail and FTEQW. Copyright id Software and others: see COPYRIGHT.
 
-/// A level's file: a header that says where 15 tables are, then the tables. `read.blood` reads what is in them.
+/// A level's file: a header that says where the tables are, then the tables. `read.blood` reads what is in them.
 namespace bsp
-
-/// The formats that levels come in. The later two let levels grow, with wider numbers.
-@derive(Copy, Eq, Show, std.Enum)
-pub enum Format {
-    /// What Quake's own tools write.
-    @std.Name(text: "version 29")
-    Version29
-    @std.Name(text: "BSP2")
-    Bsp2
-    /// The first try at BSP2. It still has 16-bit bounds.
-    @std.Name(text: "2PSB")
-    Psb2
-}
-
-/// The tables, in the header's order.
-@derive(Copy, Eq, Show, std.Enum)
-pub enum Table {
-    Entities
-    Planes
-    Textures
-    Vertices
-    Visibility
-    Nodes
-    @std.Name(text: "texture placement")
-    TexInfos
-    Faces
-    Light
-    @std.Name(text: "clip node")
-    ClipNodes
-    Leaves
-    Marks
-    Edges
-    @std.Name(text: "surface edge")
-    SurfEdges
-    Models
-}
-
-priv const TABLE_COUNT: u64 = 15
-
-/// The format's number, then an offset and a size for each table.
-priv const HEADER_BYTES: u64 = 4 + TABLE_COUNT * 8
 
 @derive(Copy, Eq, Show)
 pub enum Error {
@@ -60,41 +19,13 @@ pub fn Error.message(e: Error) -> str {
     }
 }
 
-/// How long an entry of the table is.
-priv fn entry_bytes(table: Table, format: Format) -> u64 {
-    let is_wide = format != .Version29
-    match table {
-        .Entities | .Textures | .Visibility | .Light => 1
-        .Planes => 20
-        .Vertices => 12
-        .Nodes => match format {
-            .Version29 => 24
-            .Bsp2 => 44
-            .Psb2 => 32
-        }
-        .TexInfos => 40
-        .Faces => if is_wide { 28 } else { 20 }
-        .ClipNodes => if is_wide { 12 } else { 8 }
-        .Leaves => match format {
-            .Version29 => 28
-            .Bsp2 => 44
-            .Psb2 => 32
-        }
-        .Marks => if is_wide { 4 } else { 2 }
-        .Edges => if is_wide { 8 } else { 4 }
-        .SurfEdges => 4
-        .Models => 64
-    }
-}
-
 /// Where a table is, once it is known to fit.
 @derive(Copy)
-priv struct Place {
+struct Place {
     start: u64 = 0
     size: u64 = 0
-    /// How long an entry is, and how many there are.
+    /// How long an entry is.
     entry: u64 = 1
-    count: u64 = 0
 }
 
 /// A level in its file's bytes, which it borrows. Every table is in the file and whole, but what's in one is
@@ -102,51 +33,65 @@ priv struct Place {
 pub struct File {
     priv bytes: [u8]
     priv format: Format
-    priv places: [Place; 15]
+    /// By the table's number. Those that the format doesn't have are empty.
+    priv places: [Place; 21]
+    priv counts: Counts
 }
 
 pub fn File.from_bytes(d: [u8]) -> File fails { Error } {
-    if d.len() < HEADER_BYTES { fail .Format }
     let format = read_format(d)?
-    let places = [Place {}; 15]
-    for i in 0..TABLE_COUNT {
-        places[i] = read_place(d, Table.of(i), format)?
+    let shape = format.shape()
+    let places = [Place {}; 21]
+    let counts = Counts {}
+    let at = format.tag().len()
+    for table in format.header_order() {
+        let place = Place {
+            start: std.bytes.load_u32_le(d, at).to_u64(), size: std.bytes.load_u32_le(d, at + 4).to_u64(), entry: entry_bytes(table, shape),
+        }
+        if place.start > d.len() || place.size > d.len() - place.start || place.size % place.entry != 0 { fail .Damaged(table) }
+        places[table.index()] = place
+        counts.by_table[table.index()] = place.size / place.entry
+        at += 8
     }
-    File { bytes: d, format, places }
+    File { bytes: d, format, places, counts }
 }
 
+/// The format of a file, if it's long enough for the header.
 priv fn read_format(d: [u8]) -> Format fails { Error } {
-    if std.bytes.load_u32_le(d, 0) == 29 { return .Version29 }
-    if d.starts_with("BSP2") { return .Bsp2 }
-    if d.starts_with("2PSB") { return .Psb2 }
+    for i in 0..Format.count() {
+        let format = Format.of(i)
+        if d.len() < format.header_bytes() || !d.starts_with(format.tag()) { continue }
+        // Hexen II's have the same tags as Quake's.
+        if format.game() is .Quake | .Hexen2 && is_hexen2(d) != (format.game() == .Hexen2) { continue }
+        return format
+    }
     fail .Format
 }
 
-priv fn read_place(d: [u8], table: Table, format: Format) -> Place fails { Error } {
-    let at = 4 + table.index() * 8
+/// Whether a level that says it's one of Quake's is for Hexen II, as FTEQW decides it. Its models are longer, with room
+/// for seven trees of clip nodes. The sixth is where Quake's have the count of faces, and the game never used it.
+priv fn is_hexen2(d: [u8]) -> bool {
+    let at = 4 + Table.Models.index() * 8
     let start = std.bytes.load_u32_le(d, at).to_u64()
     let size = std.bytes.load_u32_le(d, at + 4).to_u64()
-    let entry = entry_bytes(table, format)
-    if start > d.len() || size > d.len() - start || size % entry != 0 { fail .Damaged(table) }
-    Place { start, size, entry, count: size / entry }
+    let entry = entry_bytes(.Models, Format.Hexen2.shape())
+    if size == 0 || size % entry != 0 || start + size > d.len() { return false }
+    std.bytes.load_u32_le(d, start + 60) == 0
 }
 
-/// How many bytes `entities_place` needs from the start of a file.
-pub const HEAD: u64 = HEADER_BYTES
+/// How many bytes `entities_place` needs from the start of a file. That's the longest header, Quake II's.
+pub const HEAD: u64 = 160
 
 /// Where the entities' text is in a file that starts so, and its size. With this a tool can read what a level is called
 /// without the rest of it. Nothing says yet that the file is that long.
 pub fn entities_place(head: [u8]) -> (u64, u64) fails { Error } {
-    if head.len() < HEADER_BYTES { fail .Format }
-    let _ = read_format(head)?
-    let at = 4 + Table.Entities.index() * 8
+    let at = read_format(head)?.header_place(.Entities)
     (std.bytes.load_u32_le(head, at).to_u64(), std.bytes.load_u32_le(head, at + 4).to_u64())
 }
 
 pub fn File.format(f: File) -> Format { f.format }
 
-/// The table's bytes. This is the way to read the three that aren't lists of anything: entities, visibility and
-/// light.
+/// The table's bytes. This is the way to read those that aren't lists of anything: entities, visibility and light.
 @inline(always)
 pub fn File.table(f: File, table: Table) -> [u8] {
     let place = f.places[table.index()]
@@ -160,4 +105,4 @@ priv fn before_zero(text: [u8]) -> [u8] { text[..std.bytes.find_byte(text, 0, te
 
 /// How many entries the table has.
 @inline(always)
-pub fn File.count(f: File, table: Table) -> u64 { f.places[table.index()].count }
+pub fn File.count(f: File, table: Table) -> u64 { f.counts.count(table) }

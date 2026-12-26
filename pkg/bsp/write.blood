@@ -4,34 +4,30 @@
 /// Writes levels. `read.blood` is the other side.
 namespace bsp
 
-/// The table has a number that the format has no room for. BSP2 has room for more than version 29.
+/// The table has a number that the format has no room for. `Format.wider` names one with more.
 ///
-/// No format has room for more than 4 GB. This names the table that passes that, or the last one, `Textures`, if it's
-/// a block after them.
+/// No format has room for more than 4 GB. This names the table that passes that, or `Textures` if it's a block after
+/// the tables.
 @derive(Copy, Eq, Show)
 pub struct TooBig { pub table: Table }
-
-/// The order that Quake's compiler writes the tables in.
-priv const FILE_ORDER: [Table; 15] = [
-    .Planes, .Leaves, .Vertices, .Nodes, .TexInfos, .Faces, .ClipNodes, .Marks, .SurfEdges, .Edges, .Models, .Light, .Visibility, .Entities,
-    .Textures,
-]
 
 /// The level as a file. Nothing is cut short to make it fit: if a number is too big for the format, it fails.
 ///
 /// Each table is filled up with zeros to a multiple of 4 bytes, and the blocks come after them. Where a format has
 /// no fractions, a node's or a leaf's bounds grow to the next whole number.
-pub fn Level.to_bytes(l: Level, format: Format) -> Vec<u8> fails { TooBig } {
-    let w = Writer { bytes: std.bytes.Bytes.zeroed(HEADER_BYTES), format, table: .Entities }
-    w.bytes.put_u32_le(0, format_number(format))
-    for table in FILE_ORDER {
-        w.table = table
+pub fn Level.to_bytes(l: Level, format: Format) -> Vec<u8> fails { TooBig }
+    requires format.game() == l.game
+{
+    let w = Writer { bytes: std.bytes.Bytes.zeroed(format.header_bytes()), shape: format.shape(), counts: l.counts() }
+    w.bytes.copy_from_str(0, format.tag(), 0, format.tag().len())
+    for table in format.file_order() {
         let start = w.bytes.len()
-        w.put_table(l)?
+        w.put_table(l, table)?
         let end = w.bytes.len()
         if end > std.u32.MAX.to_u64() { fail TooBig { table } }
-        w.bytes.put_u32_le(4 + table.index() * 8, start.to_u32())
-        w.bytes.put_u32_le(8 + table.index() * 8, (end - start).to_u32())
+        let at = format.header_place(table)
+        w.bytes.put_u32_le(at, start.to_u32())
+        w.bytes.put_u32_le(at + 4, (end - start).to_u32())
         w.bytes.resize((end + 3) / 4 * 4, 0)
     }
     put_blocks(mut w.bytes, l.blocks)?
@@ -41,165 +37,47 @@ pub fn Level.to_bytes(l: Level, format: Format) -> Vec<u8> fails { TooBig } {
 /// A file under construction.
 priv struct Writer {
     bytes: std.bytes.Bytes
-    format: Format
-    /// The table that is being written.
-    table: Table
+    shape: Shape
+    counts: Counts
 }
 
-/// Writes the entries of the table that it's at.
-priv fn Writer.put_table(mut w: Writer, l: Level) fails { TooBig } {
-    match w.table {
+priv fn Writer.put_table(mut w: Writer, l: Level, table: Table) fails { TooBig } {
+    match table {
         .Entities => w.bytes.push_bytes(l.entities)
-        .Planes => for x in l.planes { w.plane(x) }
+        .Planes => w.put(table, l.planes.clone())?
         .Textures => w.bytes.push_bytes(l.textures.bytes)
-        .Vertices => for x in l.vertices { w.vec3(x) }
+        .Vertices => w.put(table, l.vertices.clone())?
         .Visibility => w.bytes.push_bytes(l.visibility)
-        .Nodes => for x in l.nodes { w.node(x, l.nodes.len())? }
-        .TexInfos => for x in l.tex_infos { w.tex_info(x) }
-        .Faces => for x in l.faces { w.face(x)? }
+        .Nodes => w.put(table, l.nodes.clone())?
+        .TexInfos => {
+            let start = w.bytes.len()
+            w.put(table, l.tex_infos.clone())?
+            if l.game == .Quake2 { put_names(mut w.bytes, start, l) }
+        }
+        .Faces => w.put(table, l.faces.clone())?
         .Light => w.bytes.push_bytes(l.light)
-        .ClipNodes => for x in l.clip_nodes { w.clip_node(x, l.clip_nodes.len())? }
-        .Leaves => for x in l.leaves { w.leaf(x)? }
-        .Marks => for x in l.marks { w.index(x)? }
-        .Edges => for x in l.edges { w.edge(x)? }
-        .SurfEdges => for x in l.surf_edges { w.i32(x) }
-        .Models => for x in l.models { w.model(x, l.nodes.len(), l.clip_nodes.len())? }
+        .ClipNodes => w.put(table, l.clip_nodes.clone())?
+        .Leaves => w.put(table, l.leaves.clone())?
+        .Marks => w.put(table, l.marks.clone())?
+        .Edges => w.put(table, l.edges.clone())?
+        .SurfEdges => w.put(table, l.surf_edges.clone())?
+        .Models => w.put(table, l.models.clone())?
+        .LeafBrushes => w.put(table, l.leaf_brushes.clone())?
+        .Brushes => w.put(table, l.brushes.clone())?
+        .BrushSides => w.put(table, l.brush_sides.clone())?
+        .Pop => w.bytes.resize(w.bytes.len() + 256, 0)
+        .Areas => w.put(table, l.areas.clone())?
+        .AreaPortals => w.put(table, l.area_portals.clone())?
     }
 }
 
-/// What the file starts with.
-priv fn format_number(format: Format) -> u32 {
-    match format {
-        .Version29 => 29
-        .Bsp2 => std.bytes.load_u32_le("BSP2", 0)
-        .Psb2 => std.bytes.load_u32_le("2PSB", 0)
+/// Writes the entries. It takes the list, as a pass over an entry may change it, such as bounds without fractions.
+priv fn Writer.put<E: Entry>(mut w: Writer, table: Table, move list: Vec<E>) fails { TooBig } {
+    let p = Pass.new(w.shape, w.counts, false)
+    for e in mut list {
+        p.at = 0
+        e.pass(mut p)
+        if p.is_lost { fail TooBig { table } }
+        w.bytes.push_bytes(p.bytes[..p.at])
     }
-}
-
-priv fn Writer.u32(mut w: Writer, x: u32) { w.bytes.push_u32_le(x) }
-
-priv fn Writer.i32(mut w: Writer, x: i32) { w.u32(x.to_u32()) }
-
-priv fn Writer.f32(mut w: Writer, x: f32) { w.u32(x.to_bits()) }
-
-priv fn Writer.vec3(mut w: Writer, v: Vec3) {
-    w.f32(v.x)
-    w.f32(v.y)
-    w.f32(v.z)
-}
-
-/// Writes a number of an entry, or a count, which has 16 bits in version 29.
-priv fn Writer.index(mut w: Writer, x: u32) fails { TooBig } {
-    if x > top_index(w.format) { fail TooBig { table: w.table } }
-    if w.format == .Version29 { w.bytes.push_u16_le(x.to_u16()) } else { w.u32(x) }
-}
-
-/// Writes bounds, which only BSP2 has fractions in.
-priv fn Writer.bounds(mut w: Writer, low: Vec3, high: Vec3) fails { TooBig } {
-    if w.format == .Bsp2 {
-        w.vec3(low)
-        w.vec3(high)
-        return
-    }
-    for x in [low.x.floor(), low.y.floor(), low.z.floor(), high.x.ceil(), high.y.ceil(), high.z.ceil()] {
-        // This way round it also catches what isn't a number.
-        if !(x >= -32768.0 && x <= 32767.0) { fail TooBig { table: w.table } }
-        w.bytes.push_u16_le(x.to_i16().to_u16())
-    }
-}
-
-/// The number that stands for a node's side, if there's room for it: `child` in `read.blood` the other way round.
-/// Leaves count down from the top, and mustn't reach the nodes.
-priv fn child_number(to: Child, top: u32, nodes: u64) -> Option<u32> {
-    match to {
-        .Node(n) => .Some(n)
-        .Leaf(n) => counted_down(n.to_i64(), top, nodes)
-    }
-}
-
-/// The same for a clip node, where -1 is at the top.
-priv fn clip_child_number(to: ClipChild, top: u32, nodes: u64) -> Option<u32> {
-    match to {
-        .Node(n) => .Some(n)
-        .Contents(contents) => counted_down(-1 - contents.to_i64(), top, nodes)
-    }
-}
-
-priv fn counted_down(steps: i64, top: u32, nodes: u64) -> Option<u32> {
-    let number = top.to_i64() - steps
-    if steps >= 0 && number >= nodes.to_i64() { .Some(number.to_u32()) } else { .None }
-}
-
-priv fn Writer.plane(mut w: Writer, plane: Plane) {
-    w.vec3(plane.normal)
-    w.f32(plane.dist)
-    w.u32(plane.axis)
-}
-
-priv fn Writer.node(mut w: Writer, node: Node, nodes: u64) fails { TooBig } {
-    w.u32(node.plane)
-    for side in [node.front, node.back] {
-        let .Some(number) = child_number(side, top_index(w.format), nodes) else { fail TooBig { table: w.table } }
-        w.index(number)?
-    }
-    w.bounds(node.low, node.high)?
-    w.index(node.first_face)?
-    w.index(node.face_count)?
-}
-
-priv fn Writer.clip_node(mut w: Writer, node: ClipNode, nodes: u64) fails { TooBig } {
-    w.u32(node.plane)
-    for side in [node.front, node.back] {
-        let .Some(number) = clip_child_number(side, top_index(w.format), nodes) else { fail TooBig { table: w.table } }
-        w.index(number)?
-    }
-}
-
-priv fn Writer.leaf(mut w: Writer, leaf: Leaf) fails { TooBig } {
-    w.i32(leaf.contents)
-    w.i32(leaf.row)
-    w.bounds(leaf.low, leaf.high)?
-    w.index(leaf.first_mark)?
-    w.index(leaf.mark_count)?
-    w.bytes.push_bytes(leaf.ambient)
-}
-
-priv fn Writer.tex_info(mut w: Writer, info: TexInfo) {
-    w.vec3(info.s)
-    w.f32(info.s_offset)
-    w.vec3(info.t)
-    w.f32(info.t_offset)
-    w.u32(info.texture)
-    w.u32(info.flags)
-}
-
-priv fn Writer.face(mut w: Writer, face: Face) fails { TooBig } {
-    w.index(face.plane)?
-    w.index(if face.is_back { 1 } else { 0 })?
-    w.u32(face.first_edge)
-    w.index(face.edge_count)?
-    w.index(face.tex_info)?
-    w.bytes.push_bytes(face.styles)
-    w.i32(face.light)
-}
-
-priv fn Writer.edge(mut w: Writer, edge: Edge) fails { TooBig } {
-    w.index(edge.from)?
-    w.index(edge.to)?
-}
-
-/// Writes a model, which has 32-bit numbers in every format.
-priv fn Writer.model(mut w: Writer, model: Model, nodes: u64, clip_nodes: u64) fails { TooBig } {
-    w.vec3(model.low)
-    w.vec3(model.high)
-    w.vec3(model.origin)
-    let .Some(root) = child_number(model.root, std.u32.MAX, nodes) else { fail TooBig { table: w.table } }
-    w.u32(root)
-    for tree in model.clips {
-        let .Some(number) = clip_child_number(tree, std.u32.MAX, clip_nodes) else { fail TooBig { table: w.table } }
-        w.u32(number)
-    }
-    w.u32(model.visible_leaves)
-    w.u32(model.first_face)
-    w.u32(model.face_count)
 }

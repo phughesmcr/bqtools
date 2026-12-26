@@ -1,0 +1,183 @@
+/// One go over the fields of a table's entry, in the order that the file has them. It either reads them or writes them,
+/// and whoever calls it needn't know which. So `layout.blood` says only once what an entry looks like, and what was
+/// written reads back the same.
+///
+/// Big levels have hundreds of thousands of entries, so the small functions here are always inlined. A release build
+/// doesn't do that by itself.
+namespace bsp
+
+/// Room for the longest entry, a model of Hexen II.
+priv const MAX_ENTRY_BYTES: u64 = 80
+
+struct Pass {
+    shape: Shape
+    is_reading: bool
+    /// How many nodes and clip nodes the level has.
+    nodes: u64
+    clip_nodes: u64
+    /// The entry in the file.
+    bytes: [u8; 80] = [0; 80]
+    /// How far it has come. After the last field, that's how long the entry is.
+    at: u64 = 0
+    /// Whether some number means nothing, or has no room.
+    is_lost: bool = false
+}
+
+/// How many entries each table has.
+struct Counts { by_table: [u64; 21] = [0; 21] }
+
+@inline(always)
+fn Counts.count(c: Counts, table: Table) -> u64 { c.by_table[table.index()] }
+
+@inline(always)
+fn Pass.new(shape: Shape, counts: Counts, is_reading: bool) -> Pass {
+    Pass { shape, is_reading, nodes: counts.count(.Nodes), clip_nodes: counts.count(.ClipNodes) }
+}
+
+@inline(always)
+fn Pass.u32(mut p: Pass, mut x: u32) {
+    if p.is_reading { x = std.bytes.load_u32_le(p.bytes, p.at) } else { p.put(x, 4) }
+    p.at += 4
+}
+
+@inline(always)
+fn Pass.u16(mut p: Pass, mut x: u32) {
+    if p.is_reading {
+        x = std.bytes.load_u16_le(p.bytes, p.at).to_u32()
+    } else {
+        if x > 0xffff { p.is_lost = true }
+        p.put(x, 2)
+    }
+    p.at += 2
+}
+
+@inline(always)
+fn Pass.put(mut p: Pass, x: u32, count: u64) {
+    for i in 0..count { p.bytes[p.at + i] = ((x >> (i * 8).to_u32()) & 255).to_u8() }
+}
+
+/// An entry's number or a count, which has as many bits as the format gives them.
+@inline(always)
+fn Pass.index(mut p: Pass, mut x: u32) { if p.shape.is_wide { p.u32(mut x) } else { p.u16(mut x) } }
+
+/// The same where there may be none, which is -1 in the file.
+@inline(always)
+fn Pass.maybe_index(mut p: Pass, mut x: Option<u32>) {
+    let none = if p.shape.is_wide { std.u32.MAX } else { 0xffff }
+    let raw = x ?? none
+    if x.is_some() && raw == none { p.is_lost = true }
+    p.index(mut raw)
+    x = if raw == none { .None } else { .Some(raw) }
+}
+
+@inline(always)
+fn Pass.i32(mut p: Pass, mut x: i32) {
+    let raw = x.to_u32()
+    p.u32(mut raw)
+    x = raw.to_i32()
+}
+
+@inline(always)
+fn Pass.f32(mut p: Pass, mut x: f32) {
+    let raw = x.to_bits()
+    p.u32(mut raw)
+    x = std.f32.from_bits(raw)
+}
+
+@inline(always)
+fn Pass.vec3(mut p: Pass, mut v: Vec3) {
+    p.f32(mut v.x)
+    p.f32(mut v.y)
+    p.f32(mut v.z)
+}
+
+/// Bounds. Where the format has no fractions, they grow to the next whole numbers.
+@inline(always)
+fn Pass.bounds(mut p: Pass, mut low: Vec3, mut high: Vec3) {
+    if p.shape.has_fractions {
+        p.vec3(mut low)
+        p.vec3(mut high)
+        return
+    }
+    low = vec3(low.x.floor(), low.y.floor(), low.z.floor())
+    high = vec3(high.x.ceil(), high.y.ceil(), high.z.ceil())
+    p.whole_vec3(mut low)
+    p.whole_vec3(mut high)
+}
+
+@inline(always)
+fn Pass.whole_vec3(mut p: Pass, mut v: Vec3) {
+    p.whole(mut v.x)
+    p.whole(mut v.y)
+    p.whole(mut v.z)
+}
+
+@inline(always)
+fn Pass.whole(mut p: Pass, mut x: f32) {
+    if p.is_reading {
+        x = std.bytes.load_i16_le(p.bytes, p.at).to_f32()
+    } else if x >= -32768.0 && x <= 32767.0 {
+        p.put(x.to_i32().to_u32() & 0xffff, 2)
+    } else {
+        // What isn't a number comes here too.
+        p.is_lost = true
+    }
+    p.at += 2
+}
+
+@inline(always)
+fn Pass.four(mut p: Pass, mut four: [u8; 4]) {
+    for byte in mut four {
+        if p.is_reading { byte = p.bytes[p.at] } else { p.bytes[p.at] = byte }
+        p.at += 1
+    }
+}
+
+/// Passes over bytes that somebody else sees to.
+@inline(always)
+fn Pass.skip(mut p: Pass, count: u64) { p.at += count }
+
+/// What is on one side of a node. A leaf is a negative number there, from -1 for leaf 0 downwards.
+@inline(always)
+fn Pass.child(mut p: Pass, mut side: Child, is_wide: bool) {
+    let raw = match side {
+        .Node(n) => n.to_i64()
+        .Leaf(n) => -1 - n.to_i64()
+    }
+    p.side(mut raw, p.nodes, is_wide)
+    side = if raw >= 0 { .Node(raw.to_u32()) } else { .Leaf((-1 - raw).to_u32()) }
+}
+
+/// What is on one side of a clip node. What fills space is a negative number.
+@inline(always)
+fn Pass.clip_child(mut p: Pass, mut side: ClipChild, is_wide: bool) {
+    let raw = match side {
+        .Node(n) => n.to_i64()
+        .Contents(contents) => {
+            if contents >= 0 { p.is_lost = true }
+            contents.to_i64()
+        }
+    }
+    p.side(mut raw, p.clip_nodes, is_wide)
+    if raw < std.i32.MIN.to_i64() {
+        p.is_lost = true
+        raw = -1
+    }
+    side = if raw >= 0 { .Node(raw.to_u32()) } else { .Contents(raw.to_i32()) }
+}
+
+/// A node's number, or a negative one. Big levels use the numbers past 32767 for nodes, so only those past the last
+/// node are negative.
+@inline(always)
+fn Pass.side(mut p: Pass, mut x: i64, nodes: u64, is_wide: bool) {
+    let numbers: i64 = if is_wide { 1 << 32 } else { 1 << 16 }
+    let number: u32 = 0
+    if !p.is_reading {
+        let raw = if x >= 0 { x } else { x + numbers }
+        if raw >= numbers || x < 0 && raw < nodes.to_i64() { p.is_lost = true } else { number = raw.to_u32() }
+    }
+    if is_wide { p.u32(mut number) } else { p.u16(mut number) }
+    // A compiler can leave out all the clip nodes, and still say that a tree starts at node 0.
+    let is_node = number == 0 || number.to_u64() < nodes
+    x = if is_node { number.to_i64() } else { number.to_i64() - numbers }
+}
