@@ -37,7 +37,7 @@ Blood 0.0.22 makes WebAssembly for one core, with SIMD. This is how long a pictu
 
 So one core of WebAssembly takes three to four times as long as a native one. The game itself runs 72 frames a second, and one takes 0.02 ms in `start`, 0.07 in `e1m1` and 0.17 in `e4m7`, before any monster has seen the player. A sixtieth of a second of sound takes 0.04 ms.
 
-**With a graphics card** the browser draws the view, with WebGL 2, and the module only says what is in it. Then the view has all pixels of the window. In Chrome 159 on that computer, turning in `lq_e1m1` and `lq_e4m7`, a picture took the page 0.5 to 1 ms, and there were 60 a second in windows from 1280 x 800 to 3840 x 2160. The page can't see how long the card itself takes. We compared the two in six levels, in a view of 640 x 352. Of its 225,280 pixels, 13 to 175 differ by more than 8 of 255. In five of the levels 81 to 252 differ at all, and in `lq_e0m2` 7,847, nearly all of them by 1 or 2 in its foggy sky. The options have who draws, smooth edges and clear floors, as [in bqwindow](../bqwindow/README.md#the-view).
+**With a graphics card** the browser draws the view, with WebGL 2, and the module only says what is in it. Then the view has all pixels of the window. In Chrome 159 on that computer, turning in `lq_e1m1` and `lq_e4m7`, a picture took the page 0.5 to 1 ms, and there were 60 a second in windows from 1280 x 800 to 3840 x 2160. The page can't see how long the card itself takes. We compared the two in six levels, in a view of 640 x 352. Of its 225,280 pixels, fewer than 180 differ by more than 8 of 255. In five of the levels some 80 to 250 differ at all, and in `lq_e0m2` 7,900, nearly all of them by 1 or 2 in its foggy sky. The options have who draws, smooth edges and clear floors, as [in bqwindow](../bqwindow/README.md#the-view).
 
 The module draws where there's no card, where the browser doesn't know `EXT_clip_control`, if the card gives up, and with `vid_renderer sw`. The browser's own way to do without a card doesn't count as one.
 
@@ -47,7 +47,8 @@ The module has 6.2 MB. With LibreQuake's 50 MB in it, it takes some 130 MB of me
 
 ## What it doesn't do
 
-- **Others to play with.** A page can't open the sockets that Quake's servers use. It would take WebSockets or WebRTC, and a server that knows them, so the menu has nothing about other players.
+- **Others to play with.** A page can't open the sockets that Quake's servers use. It would take WebSockets or WebRTC, and a server that knows them, so the menu has nothing about other players. Nor can several share one screen yet, as in [bqwindow](../bqwindow/README.md).
+- **Your language.** At first the texts are in English, as nothing tells the page which one the browser has.
 - **More than one core.** Blood has no threads in WebAssembly yet. A long wait, such as for a large level, stops the page.
 - **Pictures by `F12`.** The browser has that key, and its own way to take one.
 - **A phone or a tablet.** There's nothing on the screen to touch.

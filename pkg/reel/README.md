@@ -7,8 +7,8 @@ let reel = reel.Reel.new()                                  // one for all pictu
 renderer.list(world, scene, width, height, mut listing)
 
 reel.begin(width, height)
-reel.add(world, listing, area)                              // once for each view
-reel.finish(tone)
+reel.add(world, listing, area, room)                        // once for each view: where it is, and where it's cut off
+reel.finish([(tone, room)])                                 // the parts of the picture, each with its own tone
 for step in reel.steps { ... }                              // which program, how it mixes, where, and which triangles
 ```
 

@@ -23,7 +23,7 @@ card.draw(world, listing, tone, width, height, mut bytes)?  // red, green, blue 
 
 - **Nothing is linked.** It looks for `libEGL.so.1` while the program runs. So nobody needs it to build a program, and where it's missing, `Card.open` fails with `NoCard`.
 - **It has no window.** It draws in memory of the card and copies the picture from there, as `ui` has a graphics system of its own and takes no texture from this one.
-- **Only `gear.blood` uses `std.Unsafe`**, as calling a function that was looked up needs that. `Card` calls five functions, which get plain numbers and lists.
+- **Only `gear.blood` uses `std.Unsafe`**, as calling a function that was looked up needs that. `Card` calls a few functions there, which get plain numbers and lists.
 - **The tests compare it with the renderer**, as those of `card` do. Where there's no EGL, such as on a Mac, they find no card and do nothing. With `BQTOOLS_NEEDS_CARD=1` one of them fails then, so that nobody takes that for a success.
 
 ## Nobody has tried it on a real card
