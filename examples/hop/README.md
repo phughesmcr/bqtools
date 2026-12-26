@@ -23,7 +23,7 @@ A map takes its textures from a WAD, and [bqpack](../../apps/bqpack/README.md#te
 ./bqpack make ~/hop/hop.wad ~/hop/pictures --game-folder ~/quake/id1
 ```
 
-`lamp1_fbr.png` becomes `lamp1`, which shines in the dark. The textures of a level that you have work too: `./bqpack make start.wad start.bsp`. But they belong to whoever drew them.
+`lamp1_fbr.png` becomes `lamp1`, which shines in the dark. The textures of a level that you have work too: `./bqpack make start.wad start.bsp`. But they belong to their authors.
 
 ## 2. The level
 
@@ -76,7 +76,7 @@ Players expect one folder, with everything in a PAK:
 
 `hop.zip` has `hop/pak0.pak` in it. A player unpacks it beside `id1`, and starts the engine with `-game hop +map hop`. If you change the level later, make the PAK again, or delete it while you work: in most engines, what's in it counts before the files beside it.
 
-Id's code is under the GPL. So whoever gets the mod may have its QuakeC too: put it into the archive, or say where it is.
+Id's code is under the GPL, so players have a right to your mod's QuakeC too: put it into the archive, or say where it is.
 
 ## Go on
 

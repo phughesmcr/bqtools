@@ -1,6 +1,6 @@
 # bqpack
 
-`bqpack` lists, unpacks and makes the archives that a game's files are in: PAK, PK3 and WAD. So it packs a finished mod, and turns pictures into textures for a map. It takes the place of QPakMan, and of `fteqcc` for archives.
+`bqpack` lists, unpacks and makes the archives that a game's files are in: PAK, PK3 and WAD. It packs a finished mod, and turns pictures into textures for a map. It takes the place of QPakMan, and of `fteqcc` for archives.
 
 From the root of the repository:
 
@@ -32,9 +32,9 @@ The ending says which kind of archive it is: `.pak`, `.pk3`, `.zip`, `.kpf`, `.w
 
 Every engine reads a PAK. A PK3 is a ZIP and so it's smaller, but Quake's first engines and QuakeSpasm don't know it.
 
-These stay out of it: files whose names start with a dot, Windows' `Thumbs.db` and `desktop.ini`, and other archives, as no engine looks for one in another. Only a `.zip` takes those too. A name that the game couldn't find is refused, and nothing is written: one with more than 55 letters in a PAK, or two that differ only in their capitals.
+These stay out of it: files whose names start with a dot, Windows' `Thumbs.db` and `desktop.ini`, and other archives, as no engine looks for one in another. Only a `.zip` takes those too. If the game couldn't find a name, nothing is written: one with more than 55 letters in a PAK, or two that differ only in their capitals.
 
-`unpack` writes over nothing. If one of the files is there already it stops before the first, unless you add `--force`. An archive can come from anyone, so a name such as `../../.profile`, which leads out of the folder, stays in it. The others come out, and the exit status is 1.
+`unpack` writes over nothing. If one of the files is there already it stops before the first, unless you add `--force`. A file whose name leads out of the folder, such as `../../.profile`, isn't unpacked. The others are, and the exit status is 1.
 
 [A mod, from nothing](../../examples/hop/README.md) has the steps before this.
 
@@ -46,18 +46,18 @@ A WAD for a map has textures of up to 256 colours, all from the game's palette, 
 |---|---|---|
 | `brick1.png` | `brick1` | |
 | `star_water1.png` or `#water1.png` | `*water1` | A liquid |
-| `plus_0lamp.png` to `plus_9lamp.png` | `+0lamp` to `+9lamp` | One that moves. `plus_alamp.png` is the first for when somebody uses it |
+| `plus_0lamp.png` to `plus_9lamp.png` | `+0lamp` to `+9lamp` | One that moves. `plus_alamp.png` is the first of those for a button that has been pressed |
 | `{fence.png` | `{fence` | Clear pixels are holes |
 | `sky1.png` | `sky1` | The left half has the clouds, whose clear pixels are holes, and the right half what's behind them |
 | `lamp1_fbr.png` | `lamp1` | One that shines |
 
-The last 32 of Quake's colours shine: they're as bright in the dark as in the light. Only a file whose name ends with `_fbr` gets some of them, so that no red wall glows by accident. From afar, a lamp stays as large as it is and doesn't light up the wall around it.
+The last 32 of Quake's colours shine: they're as bright in the dark as in the light. Only a file whose name ends with `_fbr` gets some of them, so that no red wall glows by accident.
 
 These are QPakMan's names, and `unpack` gives them to what it writes. A name of more than 15 letters is shortened as it does that, with a note.
 
 Black is a hole in the clouds of a sky, and so is Quake's last colour in a fence, if the picture has no clear pixels at all.
 
-The palette is `gfx/palette.lmp`, and it's Quake's own, so it isn't here. `bqpack` looks for it near the WAD and the pictures: in the folders above them, and in `id1` in one of those, loose or in a PAK. For anywhere else there's `--game-folder`:
+The palette is `gfx/palette.lmp` from your copy of the game. `bqpack` looks for it in the folders above the WAD and the pictures, and in `id1` in one of those, loose or in a PAK. For anywhere else there's `--game-folder`:
 
 ```bash
 ./bqpack make castle.wad pictures --game-folder ~/quake/id1
@@ -125,10 +125,9 @@ Others are a file each, such as the word that shows while the game is paused:
 ## Differences
 
 - `fteqcc -0` writes a file that's a PAK and a ZIP at once. Here it's a PAK, which the same engines read.
-- `fteqcc -z` cuts a PK3 into several files, which only FTEQW reads. There's nothing like it here.
-- `fteqcc` writes a wrong number at the end of its PK3s, and some programs refuse them for it. These are read here, and ones made here have the right number.
-- `fteqcc` puts a file's time into a PK3, so that the same files make other bytes on another day.
+- `fteqcc -z` cuts a PK3 into several files, which only FTEQW reads. `bqpack` doesn't.
+- `fteqcc` writes a wrong number at the end of its PK3s, and some programs refuse them for it. `bqpack` reads them, and writes the right number.
 - QPakMan turns each PNG in `gfx/` into a `.lmp` as it packs them. Here an archive has the files that you see in the folder.
 - QPakMan makes a texture larger if its sides are no multiples of 8. Here it's refused, as it would no longer look as you drew it.
-- The smaller sizes of a texture are averages of its pixels, and not dithered, as dots that small flicker when you walk.
-- The smaller sizes of a texture that was unpacked and packed again are new ones. The largest has the colours that it had. Some of Quake's colours are there twice, and then it can be the other one.
+- The smaller sizes of a texture are averages of its pixels, and not dithered, since dithering flickers when you walk.
+- A texture that was unpacked and packed again gets new smaller sizes. The largest looks as before.
