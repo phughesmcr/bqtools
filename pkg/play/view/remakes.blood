@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Follows gl_model.c in Ironwail. Copyright id Software and others: see COPYRIGHT.
 
-/// Finds the newer models that the rerelease of Quake has for its monsters and items, and their skins.
+/// Finds the newer models that the rerelease of Quake and some mods have for monsters and items, and their skins.
 namespace play
 
 /// How many pictures a skin can have that take turns.
@@ -13,18 +13,74 @@ fn remake_files(name: str) -> Option<[str; 2]> {
     .Some(["$stem.md5mesh", "$stem.md5anim"])
 }
 
+/// The one that a mod can have instead, as some made for FTEQW do: `progs/ogre.md3`.
+fn md3_for(name: str) -> str { "${std.text.strip_suffix(name, ".mdl") ?? name}.md3" }
+
 /// The newer model, if there's a good one. It has to come from the same game as the old one, or from one that builds on it:
-/// a mod's own monster isn't to look like that of the game below it.
+/// a mod's own monster isn't to look like that of the game below it. As in FTEQW, an `.md3` comes first.
 fn remake_of(name: str, old: models.Model, files: disk.Files) -> Option<models.Remake> {
     let parts = remake_files(name)?
-    for part in parts { if files.folders.lookup(part)? > files.folders.lookup(name)? { return .None } }
-    (try models.Remake.from_bytes(files.bytes.get_view(parts[0])?.view_of(), files.bytes.get_view(parts[1])?.view_of(), old)).ok()
+    if remake_file(name, md3_for(name), files) is .Some(file) && (try models.Remake.from_md3(file, old)).ok() is .Some(remake) { return .Some(remake) }
+    (try models.Remake.from_bytes(remake_file(name, parts[0], files)?, remake_file(name, parts[1], files)?, old)).ok()
 }
 
-/// Where the skins of a newer model are: `progs/ogre_00_00` has the first picture of the first one. Each has room for
-/// `MOST_TURNS`.
-fn PictureNames.from_remake(remake: models.Remake, skin_count: u64) -> PictureNames {
-    PictureNames { places: [["progs/${remake.skin}_${two_digits(i / MOST_TURNS)}_${two_digits(i % MOST_TURNS)}"] for i in 0..skin_count * MOST_TURNS] }
+/// A file of it, if it's from no older game than the model `name`.
+priv fn remake_file(name: str, part: str, files: disk.Files) -> Option<[u8]> from { files } {
+    if files.folders.lookup(part)? > files.folders.lookup(name)? { return .None }
+    .Some(files.bytes.get_view(part)?.view_of())
+}
+
+/// Gives newer models the skins that files beside them have. The number of the first file that isn't there says how many.
+fn with_skins(game: engine.Game, names: [str], move list: Vec<Draft>) -> Vec<Draft> needs { std.sys.Fs } {
+    let wanted: Vec<str> = []
+    for i in 0..names.len() {
+        let .Figure(m, remake) = list[i] else { continue }
+        if !m.picture_names.is_empty() { wanted.push(names[i].clone()) }
+        if remake is .Some(remake) && !remake.model.picture_names.is_empty() { wanted.push(md3_for(names[i])) }
+    }
+    if wanted.is_empty() { return list }
+    let all: Set<str> = Set.new()
+    for name in wanted { for skin in 0..models.MOST_SKINS { for file in models.skin_files(name, skin) { let _ = all.insert(file.clone()) } } }
+    let files = game.read_files(all)
+    let dressed: Vec<Draft> = []
+    for draft in move list {
+        let name = names[dressed.len()]
+        dressed.push(match move draft {
+            .Figure(old, remake) => {
+                let model = old
+                model.add_skins(skins_in(files, name))
+                .Figure(model, remake.map { move remake =>
+                    let newer = remake
+                    newer.model.add_skins(skins_in(files, md3_for(name)))
+                    newer
+                })
+            }
+            .Part(number) => .Part(number)
+            .Boxes(level) => .Boxes(level)
+            .Picture(sprite) => .Picture(sprite)
+            .Missing => .Missing
+            .Damaged(why) => .Damaged(why)
+        })
+    }
+    dressed
+}
+
+priv fn skins_in(files: disk.Files, name: str) -> Vec<[u8]> from { files } {
+    let found: Vec<[u8]> = []
+    for skin in 0..models.MOST_SKINS {
+        let places = models.skin_files(name, skin)
+        let file = if files.bytes.contains(places[0]) { places[0] } else { places[1] }
+        let .Some(bytes) = files.bytes.get_view(file) else { break }
+        found.push(bytes.view_of())
+    }
+    found
+}
+
+/// Where the skins are of the newer model for `name`: `progs/ogre_00_00` has the first picture of the first one. Each has room
+/// for `MOST_TURNS`.
+fn PictureNames.from_remake(name: str, remake: models.Remake, skin_count: u64) -> PictureNames {
+    let .Some(skin) = remake.skin else { return PictureNames.from_model(md3_for(name), remake.model) }
+    PictureNames { places: [["progs/${skin}_${two_digits(i / MOST_TURNS)}_${two_digits(i % MOST_TURNS)}"] for i in 0..skin_count * MOST_TURNS] }
 }
 
 priv fn two_digits(number: u64) -> str {
@@ -34,12 +90,13 @@ priv fn two_digits(number: u64) -> str {
 }
 
 /// The files with those skins whose colours are numbers in the palette. The others are in the album.
-fn lumps_of(names: PictureNames) -> Vec<str> { ["${places[0]}.lmp" for places in names.places] }
+fn lumps_of(names: PictureNames) -> Vec<str> { ["${places[0]}.lmp" for places in names.places if !places.is_empty()] }
 
-/// The newer model with its skins on, and the paintings that stand for some of them. It's nothing without a skin.
-fn worn(move r: models.Remake, skin_count: u64, lumps: disk.Files, album: Album) -> Option<(models.Model, Map<u32, render.Painting>)> {
-    let names = PictureNames.from_remake(r, skin_count)
+/// The newer model for `name` with its skins on, and the paintings that stand for some of them. It's nothing without a skin.
+fn worn(name: str, move r: models.Remake, skin_count: u64, lumps: disk.Files, album: Album) -> Option<(models.Model, Map<u32, render.Painting>)> {
+    let names = PictureNames.from_remake(name, r, skin_count)
     let found = album.paintings(names)
+    if r.skin is .None { return if found.is_empty() { .None } else { .Some((r.model, found)) } }
     let files = lumps_of(names)
     let painted: Map<u32, render.Painting> = Map.new()
     let skins: Vec<Vec<Vec<u8>>> = []

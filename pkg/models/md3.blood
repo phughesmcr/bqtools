@@ -1,0 +1,266 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Follows com_mesh.c and gl_alias.c in FTEQW. Copyright id Software and others: see COPYRIGHT.
+
+/// The models of Quake III, which mods of Quake have too: `*.md3`.
+///
+/// A file has a few surfaces, each with pictures of its own. It has no bones: for each pose it says where every corner is. Tags
+/// say where other things go, such as what a hand holds, and they move from pose to pose.
+///
+/// `progs/gun.md3_0.skin` is a text beside the model, which says what pictures the surfaces have in its first skin.
+namespace models
+
+priv const MD3_VERSION: u32 = 15
+/// The bytes that the name of a surface, a tag or a picture takes.
+priv const NAME_SIZE: u64 = 64
+/// The bytes of a surface before what it has.
+priv const SURFACE_SIZE: u64 = 108
+/// The steps that a place counts in are so many to a unit.
+priv const FINENESS: f32 = 64.0
+/// How many pictures there can be in all skins together.
+priv const MOST_PICTURES: u64 = 65536
+
+priv struct Surface {
+    name: str
+    pictures: Rows
+    triangles: Rows
+    on_picture: Rows
+    /// All of a pose, and then those of the next one.
+    places: Rows
+    corner_count: u64
+}
+
+fn is_md3(file: [u8]) -> bool { std.bytes.starts_with(file, "IDP3") }
+
+/// Reads a model. Its tags are bones on which nothing hangs. A model can have nothing but tags.
+pub fn Model.from_md3(d: [u8]) -> Model fails { Error } {
+    let r = std.bytes.Reader.new(d)
+    if !is_md3(taken(mut r, 4)?) || number(mut r)? != MD3_VERSION { fail .Damaged }
+    skip(mut r, NAME_SIZE)?
+    let flags = number(mut r)?
+    let (pose_count, tag_count, surface_count) = (number(mut r)?, number(mut r)?, number(mut r)?)
+    // Skins, which no file has here.
+    skip(mut r, 4)?
+    let poses = rows(d, pose_count, number(mut r)?, 56)?
+    let posed = pose_count.to_u64() * tag_count.to_u64()
+    if pose_count == 0 || posed > MOST_POSED { fail .Damaged }
+    let tags = rows(d, posed.to_u32(), number(mut r)?, NAME_SIZE + 48)?
+    let surfaces = read_surfaces(d, number(mut r)?.to_u64(), surface_count, pose_count)?
+    if surfaces.is_empty() && tag_count == 0 { fail .Damaged }
+
+    let (parts, triangles) = net_of(d, surfaces)?
+    let m = Model.unskinned(move parts, move triangles, skins_of(d, surfaces)?)
+    m.spins = flags & SPINS != 0
+    m.trail = Trail.from_flags(flags)
+    if m.paint == .Solid { m.paint = Paint.from_flags(flags) }
+    m.take_places(d, surfaces, poses.count)?
+    m.rig = read_tags(d, tags, tag_count.to_u64())?
+    for i in 0..poses.count {
+        let r = poses.read(d, i)
+        // A box, its middle and how far it reaches.
+        skip(mut r, 40)?
+        m.frames.push(Frame { first_pose: i.to_u32(), pose_count: 1, interval: USUAL_INTERVAL })
+        m.acts.push(Act { name: read_name(mut r, 16)? })
+    }
+    m
+}
+
+/// Each surface says where the next one is.
+priv fn read_surfaces(d: [u8], first: u64, count: u32, pose_count: u32) -> Vec<Surface> fails { Error } {
+    let surfaces: Vec<Surface> = []
+    let at = first
+    for _ in 0..count {
+        if at > d.len() { fail .Damaged }
+        let r = std.bytes.Reader.new(d[at..])
+        skip(mut r, 4)?
+        let name = read_name(mut r, NAME_SIZE)?
+        skip(mut r, 4)?
+        if number(mut r)? != pose_count { fail .Damaged }
+        let (picture_count, corner_count, triangle_count) = (number(mut r)?, number(mut r)?, number(mut r)?)
+        let triangles = rows_from(d, at, triangle_count, number(mut r)?, 12)?
+        let pictures = rows_from(d, at, picture_count, number(mut r)?, NAME_SIZE + 4)?
+        let on_picture = rows_from(d, at, corner_count, number(mut r)?, 8)?
+        let places = rows_from(d, at, corner_count, number(mut r)?, 8 * pose_count.to_u64())?
+        let size = number(mut r)?.to_u64()
+        if size < SURFACE_SIZE { fail .Damaged }
+        at += size
+        surfaces.push(Surface { name: known_name(name), pictures, triangles, on_picture, places, corner_count: corner_count.to_u64() })
+    }
+    surfaces
+}
+
+/// Those that a surface has count from its own start.
+priv fn rows_from(d: [u8], start: u64, count: u32, at: u32, size: u64) -> Rows fails { Error } {
+    let own = rows(d[start..], count, at, size)?
+    Rows { at: start + own.at, ..own }
+}
+
+/// A text that ends at a zero, or where there's no more room for it.
+priv fn read_name(mut r: std.bytes.Reader, size: u64) -> str fails { Error } {
+    let name = taken(mut r, size)?
+    std.text.from_utf8_lossy(name[..std.bytes.find_byte(name, 0, size, 0)])
+}
+
+/// id's own tool gave the same surface another name in simpler models that stand far away, such as `head_1`. As in Quake III,
+/// that end doesn't count.
+priv fn known_name(name: str) -> str {
+    let bytes = std.bytes.of_str(name)
+    if bytes.len() > 2 && bytes[bytes.len() - 2] == '_' { std.text.from_utf8_lossy(bytes[..bytes.len() - 2]) } else { name.clone() }
+}
+
+priv fn sum_of(counts: Vec<u64>) -> u64 { counts.fold(0u64) { sum, count => sum + count } }
+
+/// The parts, and the triangles of all.
+priv fn net_of(d: [u8], surfaces: [Surface]) -> (Vec<Part>, Vec<Triangle>) fails { Error } {
+    if sum_of([s.triangles.count for s in surfaces]) > MOST_PLACES { fail .Damaged }
+    let (parts, triangles): (Vec<Part>, Vec<Triangle>) = ([], [])
+    let first_corner: u64 = 0
+    for s in surfaces {
+        parts.push(Part { name: s.name.clone(), first: triangles.len().to_u32(), count: s.triangles.count.to_u32() })
+        for i in 0..s.triangles.count {
+            let r = s.triangles.read(d, i)
+            let corners = [NOWHERE; 3]
+            for corner in mut corners {
+                let own = number(mut r)?.to_u64()
+                if own >= s.corner_count { fail .Damaged }
+                let on = s.on_picture.read(d, own)
+                let (across, down) = (real(mut on)?, real(mut on)?)
+                if !is_on_skin(across.to_f64(), down.to_f64()) { fail .Damaged }
+                corner = Corner { vertex: (first_corner + own).to_u32(), s: across, t: down }
+            }
+            triangles.push(Triangle { corners })
+        }
+        first_corner += s.corner_count
+        if first_corner > MOST_PLACES { fail .Damaged }
+    }
+    (parts, triangles)
+}
+
+/// What the pictures of all surfaces are called, for each skin. If one has fewer than the others, it starts again.
+priv fn skins_of(d: [u8], surfaces: [Surface]) -> Vec<Vec<str>> fails { Error } {
+    let count = [s.pictures.count for s in surfaces].fold(1u64) { most, count => std.num.max(most, count) }
+    if count * surfaces.len() > MOST_PICTURES { fail .Damaged }
+    let skins: Vec<Vec<str>> = []
+    for i in 0..count {
+        let names: Vec<str> = []
+        for s in surfaces { names.push(if s.pictures.count == 0 { "" } else { read_name(mut s.pictures.read(d, i % s.pictures.count), NAME_SIZE)? }) }
+        skins.push(names)
+    }
+    skins
+}
+
+/// Where the corners of all surfaces are, pose after pose, and which way each faces.
+priv fn Model.take_places(mut m: Model, d: [u8], surfaces: [Surface], pose_count: u64) fails { Error } {
+    let count = sum_of([s.corner_count for s in surfaces])
+    if count * pose_count > MOST_PLACES { fail .Damaged }
+    m.vertex_count = count.to_u32()
+    m.scale = bsp.vec3(1.0 / FINENESS, 1.0 / FINENESS, 1.0 / FINENESS)
+    m.origin = bsp.vec3(-32768.0 / FINENESS, -32768.0 / FINENESS, -32768.0 / FINENESS)
+    let turns = [turn_of(i.to_u8()) for i in 0..256]
+    m.vertices.reserve(count * pose_count)
+    for pose in 0..pose_count {
+        for s in surfaces {
+            let own = d[s.places.at + pose * s.corner_count * 8..][..s.corner_count * 8]
+            for i in 0..s.corner_count {
+                let at = i * 8
+                let ((lean, up), (left, ahead)) = (turns[own[at + 6].to_u64()], turns[own[at + 7].to_u64()])
+                m.vertices.push(Vertex { place: [raised(own, at), raised(own, at + 2), raised(own, at + 4)], normal: normal_of(bsp.vec3(ahead * lean, left * lean, up)) })
+            }
+        }
+    }
+}
+
+/// A number from -32768 on, as one from 0 on.
+priv fn raised(d: [u8], at: u64) -> u16 { std.bytes.load_u16_le(d, at) ^ 0x8000 }
+
+/// How far to the side something points that has turned by so much, and how far ahead. 255 is all the way round.
+priv fn turn_of(steps: u8) -> (f32, f32) {
+    let turn = steps.to_f64() * std.f64.TAU / 255.0
+    (turn.sin().to_f32(), turn.cos().to_f32())
+}
+
+/// Where the tags are in each pose. Their axes point ahead, to the left and up.
+priv fn read_tags(d: [u8], tags: Rows, count: u64) -> Rig fails { Error } {
+    let rig = Rig {}
+    for i in 0..tags.count {
+        let r = tags.read(d, i)
+        let name = read_name(mut r, NAME_SIZE)?
+        if i < count { rig.joints.push(Joint { name, above: .None }) }
+        let bone = Bone { at: near_point(mut r)?, x: near_point(mut r)?, y: near_point(mut r)?, z: near_point(mut r)? }
+        rig.poses.push(bone)
+    }
+    rig
+}
+
+priv fn near_point(mut r: std.bytes.Reader) -> bsp.Point fails { Error } {
+    let point = bsp.Point.from_vec3(place(mut r)?)
+    if !is_near(point) { fail .Damaged }
+    point
+}
+
+/// How many skins a model can have from files.
+pub const MOST_SKINS: u64 = 32
+
+/// The files that can say what pictures a model has in one of its skins, the better one first: `progs/gun.md3_0.skin`, or
+/// `progs/gun_0.skin`. The first number without a file says how many skins there are.
+pub fn skin_files(model: str, skin: u64) -> [str; 2] {
+    let stem = std.text.strip_suffix(model, ".md3") ?? std.text.strip_suffix(model, ".iqm") ?? model
+    ["${model}_$skin.skin", "${stem}_$skin.skin"]
+}
+
+/// Gives a model the skins of its `*.skin` files, the first of which comes first. A part that a file doesn't name keeps what
+/// it has. An old model has its pictures in it, and nothing changes.
+pub fn Model.add_skins(mut m: Model, files: [[u8]]) {
+    let own = m.skins.len()
+    if m.picture_names.is_empty() || files.is_empty() { return }
+    let skins: Vec<Vec<str>> = []
+    for i in 0..std.num.max(own, files.len()) {
+        let names = m.picture_names[(i % own) * m.parts.len()..][..m.parts.len()].to_vec()
+        if i < files.len() {
+            for (part, picture) in read_skin(files[i]) {
+                for k in 0..names.len() { if m.parts[k].name == part { names[k] = picture.clone() } }
+            }
+        }
+        skins.push(names)
+    }
+    m.name_skins(skins)
+}
+
+/// Which part has which picture. Quake III writes a line as `head,models/gun/head.tga`, and DarkPlaces has
+/// `replace "head" "models/gun/head"` too. Other lines count for nothing, and nor do those for tags.
+priv fn read_skin(file: [u8]) -> Vec<(str, str)> {
+    let found: Vec<(str, str)> = []
+    let line_start: u64 = 0
+    while line_start < file.len() {
+        let end = std.bytes.find_byte(file, line_start, file.len(), '\n')
+        if (try read_pair(file[line_start..end])).ok() is .Some(pair) { found.push(pair) }
+        line_start = end + 1
+    }
+    found
+}
+
+priv fn read_pair(line: [u8]) -> (str, str) fails { Error } {
+    let t = Text { bytes: line }
+    if t.has("replace") { return (lossy(t.word()?), lossy(t.word()?)) }
+    let comma = std.bytes.find_byte(line, 0, line.len(), ',')
+    if comma == line.len() { fail .Damaged }
+    let (part, picture) = (Text { bytes: line[..comma] }, Text { bytes: line[comma + 1..] })
+    (lossy(part.word()?), lossy(picture.word()?))
+}
+
+priv fn lossy(word: [u8]) -> str { std.text.from_utf8_lossy(word) }
+
+/// Reads an `.md3` that stands for `old`. If its own flags say nothing, it spins or leaves a trail as the old one does. If it
+/// has fewer frames, the last one stands for those that it lacks.
+pub fn Remake.from_md3(file: [u8], old: Model) -> Remake fails { Error } {
+    let m = Model.from_md3(file)?
+    if m.triangles.is_empty() { fail .Damaged }
+    if !m.spins && m.trail == .None {
+        m.spins = old.spins
+        m.trail = old.trail
+    }
+    while m.frames.len() < old.frames.len() {
+        m.frames.push(m.frames[m.frames.len() - 1])
+        m.acts.push(old.acts[m.acts.len()].clone())
+    }
+    Remake { model: m, skin: .None }
+}
