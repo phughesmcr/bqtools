@@ -89,7 +89,8 @@ Plug one in and play. These are its buttons at first, by [their names in `bind`]
 | `GP_RTRIGGER` | Fire |
 | `GP_LTRIGGER`, `GP_A` | Jump, or swim up |
 | `GP_B` | Swim down |
-| `GP_RSHOULDER`, `GP_LSHOULDER` | The next weapon, or the one before |
+| `GP_RSHOULDER` | The next weapon |
+| `GP_LSHOULDER` | Show [the wheel of weapons](#the-wheel-of-weapons) while it's down. A tap takes the weapon before this one |
 | `GP_DPAD_UP`, `_RIGHT`, `_DOWN`, `_LEFT` | The rocket launcher, the lightning gun, the nailgun and the double-barrelled shotgun |
 | `GP_LTHUMB` | Walk while it's down |
 | `GP_RTHUMB` | Look straight ahead |
@@ -109,6 +110,12 @@ In the menu, the d-pad or the left stick goes up and down, `GP_A` is Enter, `GP_
 The pad shakes when you're hit, when you shoot, and when something explodes near by. It does so only if you used it after the mouse and the keyboard, and not while it lies on the table.
 
 Nobody has tried this with a real gamepad yet, only with made reports. So nobody has felt how strong 0.5 is.
+
+### The wheel of weapons
+
+All your weapons show in a ring for as long as the button is down. Point at one with the stick that looks around, and let go. You still walk meanwhile, and the game goes on. It works with the mouse too, if you give it a key: `bind MOUSE3 +weaponwheel`, or **Choose a weapon** in the menu's list of keys.
+
+The games of the 2021 re-release say in `wwheel.txt` what's on their wheel, and so can a mod. For any other game it's Quake's own weapons and those of the two mission packs, but for the proximity mines, which share a key with the grenades. Hexen II has no wheel, so there `GP_LSHOULDER` always takes the weapon before.
 
 ## The menu
 
@@ -288,6 +295,7 @@ At 0.3 the music stays well below the sounds. At 1, the loudest tracks of the re
 - **The game waits and is silent while another window is in front.** FTEQW goes on, with `s_inactive` at 1. A monster shouldn't get you while you answer a message.
 - **A stick counts from where it leans to, not by each axis**, and it's slow near its middle. So small motions are exact, and slow ones don't snap to straight lines. FTEQW takes each axis by itself, and evenly. The speeds, the dead zone and the names of the settings are Ironwail's.
 - **The first buttons of a gamepad are close to those of the 2021 re-release**, with the triggers for jumping and firing. In FTEQW the d-pad walks. Here it chooses weapons, since a stick walks better.
+- **The wheel of weapons is on the left shoulder**, and in FTEQW on the right, which here still takes the next weapon. It shows only what you have, and no ammunition, since the bar has that. In the re-release's Dissolution of Eternity the axe has the lava nailgun's bit on the wheel by mistake. Here it has its own, so it's always there.
 - **A gamepad shakes by what happens**: a hit, a shot or an explosion. FTEQW leaves that to a mod, and Ironwail goes by how loud the sound is, so a monster's roar shakes it too.
 - **Gamepads find their players.** In FTEQW, each gets the next free number when it's first used, and `cl_splitscreen` says how many play. Here the menu button of one lets somebody in.
 - **`cl_sbar` is 1 at first**, with the bar below the level as in Quake. FTEQW has 0. The names and bars of `cl_sbar 3` are only here.

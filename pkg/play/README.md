@@ -20,7 +20,7 @@ provide { std.sys.Host, std.tasks.PoolTasks, play.Printed.Console } {
 A time is any clock in seconds that only goes forward, and nothing here reads one. So a test plays a minute in no time, and always the same one.
 
 - **Keys** come as strokes: down, again, up, or all up when the window loses them. A screen that can't tell when a key goes up says so with `s.keyboard.releases = .Guessed`.
-- **A mouse** turns the player's head with `s.turn_by(right, down)`, in degrees. A stick does the same, or walks with `s.client.controls.stick_right` and `stick_forward`.
+- **A mouse** turns the player's head with `s.turn_by(right, down)`, in degrees. A stick does the same, or walks with `s.client.controls.stick_right` and `stick_forward`. While the wheel of weapons shows, it's the wheel's: `s.lean_on_wheel(right, down)` says so, and `s.client.wheel_marks(art)` what to draw.
 - **What to show** around the view comes as values. `play.gauges(status)`, `play.weapon(status)` and the like say what there is and in which colour, and `s.client` has the messages, the console's text and how a level ended. The app decides how that looks.
 - **The game's own pictures** are for a screen with enough pixels. `play.Art.load(s.game)` reads them, `s.client.bar_marks(art.pack())` says which belong on the status bar and where, and a `Sheet` has them drawn, each texel as a whole number of pixels.
 - **A bar that the game draws itself**, with its `csprogs.dat`, takes the place of ours. `s.draw_program(width, height, now)` has it draw for a window, and `s.program` has the page then, for [qcclient](../qcclient/README.md) to paint. If the program fails, the console says so, and our own bar is back. `cl_nocsqc 1` does without it from the next level on.

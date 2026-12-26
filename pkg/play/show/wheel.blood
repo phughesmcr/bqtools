@@ -1,0 +1,180 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Follows cl_input.c in FTEQW. Copyright id Software and others: see COPYRIGHT.
+
+/// The wheel of weapons, which shows for as long as its key is down. A stick or the mouse points at one of them, and
+/// letting go of the key takes it.
+namespace play
+
+/// The file in which the re-release's games say what's on it.
+priv const WHEEL_FILE: str = "wwheel.txt"
+
+/// A weapon on the wheel.
+@derive(Eq)
+struct Spoke {
+    /// The number that asks the game for it, and its bit among the things that the player has.
+    impulse: u8 = 0
+    item: i32 = 0
+    /// Its picture, and the one for when the player points at it.
+    picture: str = ""
+    lit: str = ""
+}
+
+/// What's on it where no file says: Quake's own weapons, as the status bar shows them. That has no picture of the axe.
+priv const PLAIN_SPOKES: [(u8, i32, str); 8] = [
+    (2, 1, "shotgun"), (3, 2, "sshotgun"), (4, 4, "nailgun"), (5, 8, "snailgun"), (6, 16, "rlaunch"), (7, 32, "srlaunch"), (8, 64, "lightng"), (1, 4096, "axe"),
+]
+
+/// What the mission packs add, by the pictures that only they have. Dissolution of Eternity's guns have only one each.
+priv const PACK_SPOKES: [(u8, i32, str, str); 7] = [
+    (225, 1 << 23, "inv_laser", "inv2_laser"), (226, 1 << 7, "inv_mjolnir", "inv2_mjolnir"),
+    (60, 1 << 12, "r_lava", "r_lava"), (61, 1 << 13, "r_superlava", "r_superlava"), (62, 1 << 14, "r_gren", "r_gren"),
+    (63, 1 << 15, "r_multirock", "r_multirock"), (64, 1 << 16, "r_plasma", "r_plasma"),
+]
+
+/// The axe's number and its bit, and the one that it has in Dissolution of Eternity, where a gun has the first.
+priv const AXE_IMPULSE: u8 = 1
+priv const AXE_BIT: i32 = 4096
+priv const MOVED_AXE_BIT: i32 = 2048
+
+/// How far the mouse goes before that means something, and where it stops counting, in its own steps.
+priv const LEAST_PUSH: f32 = 20.0
+priv const MOST_PUSH: f32 = 60.0
+
+/// Seconds. Whoever lets go sooner without pointing at anything wants the weapon before this one, as from any other key.
+priv const SHORT_TAP: f64 = 0.25
+priv const LAST_WEAPON: u8 = 12
+
+struct Wheel {
+    /// Clockwise, from the top.
+    spokes: Vec<Spoke>
+    opened: f64 = 0.0
+    /// How far the player points to the right and down.
+    right: f32 = 0.0
+    down: f32 = 0.0
+}
+
+/// What's on the wheel of this game.
+fn read_wheel(game: engine.Game) -> Vec<Spoke> needs { std.sys.Fs } {
+    let files = game.read_files(names_of([WHEEL_FILE, SCREEN_WAD])).bytes
+    let spokes: Vec<Spoke> = if files.get_view(WHEEL_FILE) is .Some(file) { spokes_in(file.view_of()) } else { [] }
+    if spokes.is_empty() {
+        for (impulse, item, name) in PLAIN_SPOKES { spokes.push(Spoke { impulse, item, picture: "inv_$name", lit: "inv2_$name" }) }
+        if files.get_view(SCREEN_WAD) is .Some(file) && (try wad.Archive.from_bytes(file.to_owned())).ok() is .Some(archive) {
+            for (impulse, item, name, lit) in PACK_SPOKES {
+                if archive.picture(std.bytes.of_str(name)) is .Some(_) { spokes.push(Spoke { impulse, item, picture: name.clone(), lit: lit.clone() }) }
+            }
+        }
+    }
+    move_axe(mut spokes)
+    spokes
+}
+
+/// Gives the axe a bit of its own. In the re-release's own file for Dissolution of Eternity it has that of a gun.
+fn move_axe(mut spokes: Vec<Spoke>) {
+    if !(spokes.any { spoke => spoke.item == AXE_BIT && spoke.impulse != AXE_IMPULSE }) { return }
+    for i in 0..spokes.len() { if spokes[i].impulse == AXE_IMPULSE { spokes[i].item = MOVED_AXE_BIT } }
+}
+
+/// Reads such a file. Each weapon starts with a line such as `slot 0`, and has a line for each thing about it.
+fn spokes_in(file: [u8]) -> Vec<Spoke> {
+    let spokes: Vec<Spoke> = []
+    for text in std.text.from_utf8_lossy(file).split("\n") {
+        let .Some(line) = console.Line.from_text(text) else { continue }
+        if line.verb == "slot" { spokes.push(Spoke {}) }
+        let .Some(spoke) = spokes.try_pop() else { continue }
+        match line.verb {
+            "impulse" => spoke.impulse = (line.number(1).to_i64() & 255).to_u8()
+            "weaponnum" => spoke.item = line.number(1).to_i32()
+            "icon" => spoke.picture = line.word(1)
+            "icon_sel" => spoke.lit = line.word(1)
+            _ => {}
+        }
+        spokes.push(move spoke)
+    }
+    spokes
+}
+
+/// The one that the player points at.
+fn Wheel.chosen(w: Wheel) -> Option<u64> {
+    if w.spokes.is_empty() || w.right.hypot(w.down) < LEAST_PUSH { return .None }
+    let share = w.right.atan2(-w.down) / (2.0 * std.f32.PI)
+    let count = w.spokes.len()
+    .Some(((share + 1.0) * count.to_f32() + 0.5).to_u64() % count)
+}
+
+/// The number for the game when the player lets go, or 0. For the weapon in hand it's 0 too, since some games take another
+/// kind of ammunition when they're asked for it again.
+fn Wheel.impulse(w: Wheel, items: i32, weapon: i32, now: f64) -> u8 {
+    let .Some(chosen) = w.chosen() else { return if now - w.opened < SHORT_TAP { LAST_WEAPON } else { 0 } }
+    let spoke = w.spokes.get_view(chosen) ?? return 0
+    if spoke.item & items != 0 && spoke.item != weapon { spoke.impulse } else { 0 }
+}
+
+/// Shows the wheel or takes it away. Hexen II has none.
+fn Session.turn_wheel(mut s: Session, is_press: bool, now: f64) needs { std.sys.Fs } {
+    if is_press {
+        if s.client.controls.wheel is .None && !s.game.server.is_hexen() && !s.is_watching() { s.client.controls.wheel = .Some(Wheel { spokes: read_wheel(s.game), opened: now }) }
+        return
+    }
+    let .Some(wheel) = s.client.controls.wheel.take() else { return }
+    let .Some(view) = s.client.view else { return }
+    let impulse = wheel.impulse(view.status.items, view.status.weapon, now)
+    if impulse != 0 { s.client.controls.impulse = impulse }
+}
+
+/// Points at a weapon with a stick, from -1 to 1 to the right and down. It returns whether the wheel shows at all. A stick
+/// that goes back to its middle leaves the choice as it was.
+pub fn Session.lean_on_wheel(mut s: Session, right: f32, down: f32) -> bool {
+    let .Some(wheel) = s.client.controls.wheel.take() else { return false }
+    if right.hypot(down) > 0.5 {
+        wheel.right = right * MOST_PUSH
+        wheel.down = down * MOST_PUSH
+    }
+    s.client.controls.wheel = .Some(move wheel)
+    true
+}
+
+/// The same with the mouse, which goes on from where it was.
+fn Session.push_wheel(mut s: Session, right: f32, down: f32) -> bool {
+    let .Some(wheel) = s.client.controls.wheel.take() else { return false }
+    let (x, y) = (wheel.right + right, wheel.down + down)
+    let share = std.f32.min(MOST_PUSH / std.f32.max(x.hypot(y), 1.0), 1.0)
+    wheel.right = x * share
+    wheel.down = y * share
+    s.client.controls.wheel = .Some(move wheel)
+    true
+}
+
+/// Where the weapons are on the page: around its middle, and so far away.
+priv const MIDDLE_AT: (f32, f32) = (160.0, 100.0)
+priv const AWAY: (f32, f32) = (104.0, 72.0)
+
+/// The wheel as a page, if it shows. Only what the player has is on it.
+pub fn Client.wheel_marks(c: Client, art: Art) -> Option<Vec<Mark>> {
+    let .Some(wheel) = c.controls.wheel else { return .None }
+    let status = c.view?.status
+    let chosen = wheel.chosen()
+    let marks: Vec<Mark> = []
+    for i in 0..wheel.spokes.len() {
+        let spoke = wheel.spokes[i]
+        if spoke.item & status.items == 0 { continue }
+        let is_lit = if chosen is .Some(at) { at == i } else { spoke.item == status.weapon }
+        let angle = i.to_f32() / wheel.spokes.len().to_f32() * 2.0 * std.f32.PI
+        let (x, y) = ((MIDDLE_AT.0 + AWAY.0 * angle.sin()).to_i32(), (MIDDLE_AT.1 - AWAY.1 * angle.cos()).to_i32())
+        let name = if is_lit { spoke.lit } else { spoke.picture }
+        if art.stamp(name) is .Some(stamp) {
+            let (left, half) = (x - stamp.width.to_i32() / 2, stamp.height.to_i32() / 2)
+            marks.push(picture(name, left, y - half))
+            // With only one picture, brackets tell.
+            if is_lit && spoke.lit == spoke.picture {
+                marks.push(.Text { x: left - LETTER, y: y - LETTER / 2, text: "[", font: .Gold })
+                marks.push(.Text { x: left + stamp.width.to_i32(), y: y - LETTER / 2, text: "]", font: .Gold })
+            }
+        } else {
+            // Of id's own weapons it's the axe that has none.
+            let word = if spoke.impulse == AXE_IMPULSE { "Axe" } else { "${spoke.impulse}" }
+            marks.push(.Text { x: x - letters(word).to_i32() * LETTER / 2, y: y - LETTER / 2, text: move word, font: if is_lit { .Gold } else { .White } })
+        }
+    }
+    .Some(marks)
+}
