@@ -28,6 +28,10 @@ Then make the change, and compare:
 blood bench --compare before
 ```
 
+## What its tests do
+
+`blood test bench` makes up programs too, and needs no other tools. [One test](transpiled_tests.blood) turns games in Blood into QuakeC, [another](translated_tests.blood) turns QuakeC into Blood, and [a third](round_trip_tests.blood) compiles QuakeC and turns that back into source. Before and after, a program has to print the same.
+
 ## What it measures against
 
 None of them comes with this repository. `vm` and `compilers` need macOS or Linux, which report the time that a program spent. [gmqcc](https://github.com/graphitemaster/gmqcc) builds both its compiler and its VM:

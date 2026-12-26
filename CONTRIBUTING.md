@@ -27,7 +27,7 @@ blood build bqweb --emit cdylib --target wasm32-unknown-unknown -o bqweb.wasm
 blood test
 ```
 
-The last build takes `wasm-ld`, from LLVM's `lld`. GitHub also runs the programs in `examples/` and checks what they print.
+On Linux, install [what the window needs](apps/bqwindow/README.md#on-linux) first. The last build takes `wasm-ld`, from LLVM's `lld`. GitHub also runs the programs in `examples/` and checks what they print.
 
 Blood keeps what it has worked out in `~/.cache/blood/v1/ws`, in a folder for each checkout. The file `origin` in there names the checkout. A folder can grow to gigabytes, and nothing clears it yet, so delete it when you delete the checkout. `BLOOD_DB=<folder>` has Blood use another one, which has to be outside the checkout.
 
