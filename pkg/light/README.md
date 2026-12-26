@@ -8,6 +8,8 @@ lit.colours   // for `bsp.lit_bytes`, if a lamp has a colour
 lit.warnings  // what the mapper asked for and doesn't get
 ```
 
+If the level has to stay as it is, since those who play it together need the same file, `colours_in_place` puts the new light where the level has its old one, for a `.lit` file.
+
 That puts light into the level's faces, on all cores. A tool that wants to share out the work itself, or to light only some faces, takes these steps:
 
 ```text
@@ -33,6 +35,7 @@ Once the scene is ready, a face's light depends on no other face, so it's the sa
 | [rays.blood](rays.blood) | What one lamp or sun gives to each place on a face |
 | [ways.blood](ways.blood) | Which way the light of each sample comes from |
 | [put.blood](put.blood) | Puts light into a level, as bytes |
+| [in_place.blood](in_place.blood) | Colours for a level that can't change |
 | [finer.blood](finer.blood) | Samples that are closer together, for engines that know where to find them |
 | [air.blood](air.blood) | The light of the air, for monsters and weapons |
 | [bright.blood](bright.blood) | Samples that can be brighter than white |
