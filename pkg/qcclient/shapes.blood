@@ -1,0 +1,282 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Follows pr_csqc.c and cl_ents.c in FTEQW. Copyright id Software and others: see COPYRIGHT.
+
+
+/// What a program makes itself, corner by corner: shapes in the level and on the page, and pictures that it lays on walls.
+///
+/// Those in the level become triangles when the program takes a shot, since lines and ribbons turn to the eye, which can still
+/// move until then.
+namespace qcclient
+
+/// A place where shapes have a corner, and what they are like there. On the page, only the first two numbers of the place count.
+@derive(Copy, Eq, Show)
+pub struct Corner {
+    pub place: qcvm.Vec3 = qcvm.ZERO
+    /// Where that is on the picture, to the right and down. 1 is the whole picture, and beyond that it starts again.
+    pub s: f32 = 0.0
+    pub t: f32 = 0.0
+    /// Red, green and blue, which multiply those of the picture, and how much it hides.
+    pub colour: [f32; 4] = [1.0; 4]
+}
+
+/// A triangle in the level.
+@derive(Copy, Eq, Show)
+pub struct Patch {
+    /// From the front they go round with the clock.
+    pub corners: [Corner; 3]
+    pub paint: Paint
+}
+
+/// What a shape is made with.
+@derive(Copy, Eq, Show)
+pub struct Paint {
+    /// A picture, by its number in the gallery. Without one, there are only the colours of the corners.
+    pub picture: Option<u64> = .None
+    /// Whether it adds its light to what's behind it, and hides nothing.
+    pub adds: bool = false
+    pub has_two_sides: bool = false
+}
+
+/// A picture that lies on the walls around a place.
+@derive(Copy, Eq, Show)
+pub struct Decal {
+    pub picture: u64
+    pub place: qcvm.Vec3
+    /// Away from the wall, and to the upper side of the picture. Each is 1 long.
+    pub normal: qcvm.Vec3
+    pub above: qcvm.Vec3
+    /// How wide and high it is, and how far it reaches before the wall and behind it together.
+    pub size: f32
+    pub depth: f32
+    pub colour: [f32; 4]
+}
+
+/// How a shape goes from corner to corner.
+@derive(Copy)
+priv enum Form {
+    /// All that's inside.
+    Filled
+    /// A line, as thin as it can be seen.
+    Thread
+    /// A line that reaches so far to both sides. The first side has another place on the picture, this much further.
+    Ribbon { reach: f32, lean: Spot }
+}
+
+struct Outline {
+    priv form: Form
+    paint: Paint
+    priv corners: Vec<Corner>
+}
+
+/// What the program's next shape will be like.
+@derive(Copy)
+struct Sketch {
+    priv paint: Paint
+    /// Whether it's for the page, and not for the level.
+    priv is_flat: bool
+}
+
+/// The most corners that all shapes of a picture can have together. A program that wants more is in a loop.
+priv const MOST_CORNERS: u64 = 65536
+
+/// Bits of the flags. The first two say how to paint it, and FTEQW only knows one way besides the usual one here too.
+priv const PAINTING: i32 = 3
+priv const ADDITIVE: i32 = 1
+priv const FLAT: i32 = 4
+priv const BOTH_SIDES: i32 = 0x400
+priv const LINES: i32 = 0x800
+
+/// Half of how thick a line in the level is, in pixels. It's a little more than one pixel, so that it has no gaps.
+priv const HALF_THREAD: f32 = 0.6
+
+fn Client.run_shapes(mut c: Client, call: qcvm.ShapeCall) needs { qcvm.Console } fails { qcvm.Fault.Kind } {
+    match call {
+        .BeginPolygon => {
+            let flags = if c.host.vm.arg_count() > 1 { c.host.vm.arg_int(1) } else { 0 }
+            c.corners.clear()
+            c.sketch = c.begun(flags, if c.host.vm.arg_count() > 2 { c.host.vm.arg_float(2) != 0.0 } else { flags & FLAT != 0 })?
+        }
+        .PolygonVertex => {
+            let (place, on_picture, colour, alpha) = (c.host.vm.arg_vector(0), c.arg_spot(1), c.host.vm.arg_vector(2), c.host.vm.arg_float(3))
+            if c.sketch is .None || c.corner_count >= MOST_CORNERS { return }
+            c.corner_count += 1
+            c.corners.push(Corner { place, s: on_picture.x, t: on_picture.y, colour: [colour.x, colour.y, colour.z, alpha] })
+        }
+        .EndPolygon => c.end_shape(.Filled)
+        .EndPolygonRibbon => c.end_shape(.Ribbon { reach: c.host.vm.arg_float(0), lean: c.arg_spot(1) })
+        .AddTrisoup => c.add_triangles()?
+        .AddDecal => c.add_decal()?
+    }
+}
+
+/// Something new, with the picture that the first argument names. There's nothing if the game doesn't have that.
+priv fn Client.begun(mut c: Client, flags: i32, is_flat: bool) -> Option<Sketch> needs { qcvm.Console } fails { qcvm.Fault.Kind } {
+    let is_plain = c.host.vm.arg_bytes(0)?.is_empty()
+    let picture: Option<u64> = if is_plain { .None } else { c.asked_picture(0)? }
+    if !is_plain && picture is .None { return .None }
+    .Some(Sketch { paint: Paint { picture, adds: flags & PAINTING == ADDITIVE, has_two_sides: flags & BOTH_SIDES != 0 }, is_flat })
+}
+
+/// Ends a shape. The next one can follow at once, and is made with the same.
+priv fn Client.end_shape(mut c: Client, form: Form) {
+    let .Some(sketch) = c.sketch else { return }
+    let corners = std.mem.take(mut c.corners)
+    c.add_shape(Outline { form: if form is .Filled && corners.len() == 2 { .Thread } else { form }, paint: sketch.paint, corners }, sketch.is_flat)
+}
+
+priv fn Client.add_shape(mut c: Client, move outline: Outline, is_flat: bool) {
+    if !is_flat { return c.outlines.push(move outline) }
+    // The page lies before the eye, and has as many pixels everywhere.
+    for patch in outline.patches(Gaze { eye: .Along(qcvm.vec3(0.0, 0.0, 1.0)), thread: 0.5 / c.wish.scale }) { c.page.put(patch.mark()) }
+}
+
+/// Forgets all shapes.
+fn Client.clear_shapes(mut c: Client) {
+    c.sketch = .None
+    c.corners.clear()
+    c.outlines.clear()
+    c.corner_count = 0
+}
+
+/// How many words a corner of `addtrisoup_simple` has: its place, that on the picture, and red, green, blue and alpha.
+priv const CORNER_WORDS: u64 = 9
+
+/// `addtrisoup_simple`: corners in the program's memory, and which of them make a triangle, or a line.
+priv fn Client.add_triangles(mut c: Client) needs { qcvm.Console } fails { qcvm.Fault.Kind } {
+    let (flags, corners, order) = (c.host.vm.arg_word(1).to_i32(), c.host.vm.arg_word(2), c.host.vm.arg_word(3))
+    let .Some(sketch) = c.begun(flags, flags & FLAT != 0)? else { return }
+    let (form, size) = if flags & LINES != 0 { (Form.Thread, 2u64) } else { (Form.Filled, 3u64) }
+    let count = std.num.min(c.host.vm.arg_word(4).to_u64(), MOST_CORNERS - c.corner_count) / size
+    c.corner_count += count * size
+    let numbers = c.host.vm.read_words(order, count * size)?
+    for i in 0..count {
+        let own: Vec<Corner> = []
+        for number in numbers[i * size..(i + 1) * size] {
+            let words = c.host.vm.read_words(corners.wrapping_add(number.wrapping_mul(CORNER_WORDS.to_u32() * 4)), CORNER_WORDS)?
+            let x = [std.f32.from_bits(word) for word in words]
+            own.push(Corner { place: qcvm.vec3(x[0], x[1], x[2]), s: x[3], t: x[4], colour: [x[5], x[6], x[7], x[8]] })
+        }
+        c.add_shape(Outline { form, paint: sketch.paint, corners: own }, sketch.is_flat)
+    }
+}
+
+/// `adddecal`. The two directions say how large it is: each is as long as 1 divided by that.
+priv fn Client.add_decal(mut c: Client) needs { qcvm.Console } fails { qcvm.Fault.Kind } {
+    let (place, up, side, colour) = (c.host.vm.arg_vector(1), c.host.vm.arg_vector(2), c.host.vm.arg_vector(3), c.host.vm.arg_vector(4))
+    let .Some(picture) = c.asked_picture(0)? else { return }
+    let decal = Decal {
+        picture, place, normal: up.normalized(), above: side.normalized()
+        size: 1.0 / side.length_f32()
+        depth: 1.0 / up.length_f32()
+        colour: [colour.x, colour.y, colour.z, c.host.vm.arg_float(5)]
+    }
+    add_up_to(mut c.scene.decals, MOST_WISHES, decal)
+}
+
+/// The triangles of all shapes in the level, as they look in a shot.
+fn Client.patches(c: Client, shot: Shot) -> Vec<Patch> {
+    let gaze = shot.gaze(c.wish.scale)
+    let patches: Vec<Patch> = []
+    for outline in c.outlines { patches.append_move(outline.patches(gaze)) }
+    patches
+}
+
+/// From where somebody sees a line.
+@derive(Copy)
+priv enum Eye {
+    /// From a place, with a way ahead, and nothing nearer than that.
+    At { place: qcvm.Vec3, ahead: qcvm.Vec3, nearest: f32 }
+    /// From far away, in this direction.
+    Along(qcvm.Vec3)
+}
+
+/// How somebody sees a line.
+@derive(Copy)
+priv struct Gaze {
+    eye: Eye
+    /// Half of what a line has to be thick, for each unit that it's ahead, or anywhere if the eye is far away.
+    thread: f32
+}
+
+priv fn Shot.gaze(s: Shot, scale: f32) -> Gaze {
+    let ahead = qcvm.Axes.from_angles(s.sight.angles).forward
+    let pixel = s.sight.lens.reach(s.area).y * 2.0 / std.f32.max(s.area.height() * scale, 1.0)
+    let eye = if s.sight.lens is .Flat(_, _) { Eye.Along(ahead) } else { Eye.At { place: s.sight.eye, ahead, nearest: std.f32.max(s.nearest, 1.0) } }
+    Gaze { eye, thread: pixel * HALF_THREAD }
+}
+
+/// Which way somebody looks at a place.
+priv fn Eye.towards(eye: Eye, place: qcvm.Vec3) -> qcvm.Vec3 {
+    match eye {
+        .At { place: own, .. } => place.sub(own)
+        .Along(way) => way
+    }
+}
+
+priv fn Outline.patches(o: Outline, gaze: Gaze) -> Vec<Patch> {
+    let corners = o.corners
+    match o.form {
+        .Filled => [Patch { corners: [corners[0], corners[i - 1], corners[i]], paint: o.paint } for i in 2..std.num.max(corners.len(), 2)]
+        .Thread => {
+            let .Some(ends) = gaze.cut(corners[0], corners[1]) else { return [] }
+            strip(ends, [gaze.half(ends[0].place), gaze.half(ends[1].place)], Spot {}, o.paint, gaze.eye)
+        }
+        .Ribbon { reach, lean } => strip(corners, Vec.filled(corners.len(), reach), lean, o.paint, gaze.eye)
+    }
+}
+
+/// Half of how thick a line has to be there.
+priv fn Gaze.half(g: Gaze, place: qcvm.Vec3) -> f32 {
+    if g.eye is .At { place: own, ahead, .. } { place.sub(own).dot(ahead) * g.thread } else { g.thread }
+}
+
+/// The part of a line that's ahead of the eye, if there is one.
+priv fn Gaze.cut(g: Gaze, from: Corner, to: Corner) -> Option<[Corner; 2]> {
+    let .At { place, ahead, nearest } = g.eye else { return .Some([from, to]) }
+    let (near, far) = (from.place.sub(place).dot(ahead) - nearest, to.place.sub(place).dot(ahead) - nearest)
+    if !(near > 0.0 || far > 0.0) { return .None }
+    let between = from.towards(to, near / (near - far))
+    .Some([if near > 0.0 { from } else { between }, if far > 0.0 { to } else { between }])
+}
+
+/// The corner that's this far on the way to another one.
+priv fn Corner.towards(a: Corner, b: Corner, part: f32) -> Corner {
+    let colour = a.colour
+    for i in 0..4 { colour[i] += (b.colour[i] - a.colour[i]) * part }
+    Corner { place: a.place.towards(b.place, part), s: a.s + (b.s - a.s) * part, t: a.t + (b.t - a.t) * part, colour }
+}
+
+/// A line that reaches so far to both of its sides, and turns them to the eye.
+priv fn strip(corners: [Corner], halves: [f32], lean: Spot, paint: Paint, eye: Eye) -> Vec<Patch> {
+    let sides: Vec<(Corner, Corner)> = []
+    for i in 0..corners.len() {
+        let corner = corners[i]
+        // Between two others, it goes the way from the one to the other.
+        let way = corners[std.num.min(i + 1, corners.len() - 1)].place.sub(corners[std.u64.saturating_sub(i, 1)].place)
+        let aside = way.cross(eye.towards(corner.place)).normalized().scale(halves[i])
+        sides.push((
+            Corner { place: corner.place.add(aside), s: corner.s + lean.x, t: corner.t + lean.y, ..corner },
+            Corner { place: corner.place.sub(aside), ..corner },
+        ))
+    }
+    let both = Paint { has_two_sides: true, ..paint }
+    let patches: Vec<Patch> = []
+    for i in 1..std.num.max(sides.len(), 1) {
+        let (from, to) = (sides[i - 1], sides[i])
+        patches.push(Patch { corners: [from.0, to.0, to.1], paint: both })
+        patches.push(Patch { corners: [to.1, from.1, from.0], paint: both })
+    }
+    patches
+}
+
+/// The same triangle on the page.
+priv fn Patch.mark(p: Patch) -> Mark {
+    let (corner, right, below) = (p.corners[0].place, p.corners[1].place, p.corners[2].place)
+    Mark {
+        ink: if p.paint.picture is .Some(number) { .Picture(number) } else { .Plain }
+        corner: spot(corner.x, corner.y)
+        across: spot(right.x - corner.x, right.y - corner.y)
+        down: spot(below.x - corner.x, below.y - corner.y)
+        triangle: .Some(p)
+    }
+}

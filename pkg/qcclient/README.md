@@ -22,6 +22,7 @@ A program that draws the view gets the level too, in `Setting.level`. Then `clie
 | [asking.blood](asking.blood) | What it asks of the game's own program, and of the speakers |
 | [living.blood](living.blood) | Its own things, as they move and think |
 | [views.blood](views.blood), [scene.blood](scene.blood) | Its views of the level, and where a place is on the page |
+| [shapes.blood](shapes.blood) | What it makes itself, corner by corner, and pictures on walls |
 | [drawing.blood](drawing.blood) | The builtins that draw |
 | [page.blood](page.blood) | What it has drawn |
 | [gallery.blood](gallery.blood) | The game's pictures and letters, in Quake's own form or as PNG, TGA or JPEG |
@@ -42,11 +43,12 @@ When a program fails, or runs for more than 20 million statements in one call, t
 | It can ask | [`getstatf` and its relatives, and about players](../qcvm/table/clients.blood). `sendevent` asks the game's own program |
 | It can draw | [Pictures, letters, lines and boxes](../qcvm/table/drawing.blood), turned, cut out or cut off |
 | It can show | [Views of the level](../qcvm/table/views.blood), any number of them, with the game's things, its own, and lamps |
+| It can make | [Shapes, lines and ribbons](../qcvm/table/shapes.blood) in the level or on the page, and pictures on the level's walls |
 | It can change | Its own sounds while they play, with `soundupdate` and `stopsound` |
 
 If a program has `CSQC_UpdateView`, that draws all that shows, and nobody calls its `CSQC_DrawHud`. That's as in FTEQW. Ironwail only knows the other two, so Arcane Dimensions, which has all three, draws its bar in another way there.
 
-We tried Arcane Dimensions, Alkaline, Copper, Top-Down Quake and the example `csqctest` that comes with FTEQW. Polygons that a program makes up itself and skeletons that it moves aren't there. Of the programs that we looked at, only those on Nuclide use more of them than one of `csqctest`'s models does.
+We tried Arcane Dimensions, Alkaline, Copper, Top-Down Quake and the example `csqctest` that comes with FTEQW. Skeletons that a program moves aren't there. Of the programs that we looked at, only those on Nuclide use more of them than one of `csqctest`'s models does.
 
 ## Speed
 
@@ -59,6 +61,10 @@ On an M4 Pro, in a window of 2880 by 1800 pixels, the bar of Arcane Dimensions t
 - **A picture that is larger stays sharp, and one that is smaller gets smooth.** Each pixel takes as much of each texel as it covers. In Ironwail and FTEQW that depends on settings for textures.
 - **What's upright begins and ends between two pixels.** So letters are as sharp in a window of an odd size, and there's no gap between two pictures that touch.
 - **Light that a program adds covers a little of what's behind it**, since nobody knows here what that will be. Over other things on the page it adds as elsewhere.
+- **Lines and ribbons turn to the eye that the view has in the end**, wherever it was when the program made them. A ribbon is as wide from every side, and in FTEQW it gets thin for who looks along it.
+- **A shape shows from its front**, unless its flags ask for both sides. In FTEQW a script of the game's for the picture can ask for that too. Such scripts aren't read here.
+- **A shape whose picture is missing doesn't show.** FTEQW shows a pattern in its place.
+- **Doors and lifts get no pictures on them**, only the level itself does, as in FTEQW. But a picture ends in the middle of nowhere here if its wall does, and leaves water and sky alone.
 - **A line break begins a new line at the left edge of the text.** FTEQW goes on at the same distance from it.
 - **`CSQC_Parse_Print` always hears of level 2**, as Quake's servers don't tell how important a text is.
 - **The end of a level has no bar**, as in Ironwail, and the text of a story is the engine's.
