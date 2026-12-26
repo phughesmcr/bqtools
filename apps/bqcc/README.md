@@ -50,6 +50,7 @@ The first five of these flags change what counts as true. `--std=qcc` starts wit
 | `lo` | off | `&&` and `\|\|` leave out their right side when the left one settles the answer |
 | `subscope` | off | A local belongs to the block that it's declared in. Otherwise it's there from then on |
 | `autoproto` | on | A global can be used before it's declared, unless it's an array. In `fteqcc` this is off at first |
+| `lax` | off | A value of one type does where another is wanted, as in `string s = 3;`, [with a warning](#mistakes-that-fteqcc-lets-through) |
 
 `#pragma flag enable NAME` and `#pragma flag disable NAME` do the same from that line on. Any other flag is refused by name.
 
@@ -121,6 +122,7 @@ Both kinds take this too, as `fteqcc` does:
 |---|---|
 | `float x = f();` in a function | A local needs no `local`, and starts with any value |
 | `float ALL = AXE \| SHOTGUN;` | Outside one, a first value can be worked out from numbers that are known |
+| `random(5)`, `random(1, 6)` | From 0 to 5, and from 1 to 6, if the program declares `random` as the engine's |
 | `void f(float x) { … }` | The same as `void(float x) f = { … };` |
 | `enum Colour { RED, GREEN = 4 };` | Constants. `Colour` is another name for `float`, and `Colour::RED` for `RED` |
 | `enum Colour : int { RED }` | Whole numbers in a program for FTEQW. In any other, `Colour` is a `float` still |
@@ -136,6 +138,7 @@ Both kinds take this too, as `fteqcc` does:
 | `float list[4]`, `list[i]` | For a global, a local, a field or a part of a `struct`. The first element is `list[0]`, and an index past either end gives the element there. With more than 8192 elements, or with `--std=qcc`, the index has to be known when the program is compiled |
 | `string names[] = {"a", "b"};` | As long as its list. `names.length` is 2 |
 | `typedef .float field_t;` | Another name for a type, which can be an array: `typedef float pair[2];`. A function with a body can't be declared with one |
+| `{.frame = 2}` | A list can say which member of a `struct` each value is for. The others start at zero |
 | `struct pose { string model; float frame; };` | A type for anything but what a function returns. `p = poses[i]` copies all of it. `typedef struct { … } pose;` is the same |
 | `union { float number; string text; }` | One place for either. It takes as many words as the largest |
 | `.union { … };`, or a `struct { … };` in another | With no name of its own, its members are those of what it's in |
@@ -157,10 +160,11 @@ Both kinds take this too, as `fteqcc` does:
 | `goto end;`, `end:` | A label can be `:end` too |
 | `return = x;` | What a `return;` gives from then on, and the end of the function |
 | `(void(float x)) { … }` | A function with no name, as a value |
-| `switch`, `break`, `continue` | A `case` can have any value, and is compared in turn. `default` can come anywhere, and `case 1..5:` is for all numbers from 1 to 5. A `switch` or a condition on a `struct` or an array is refused, where `fteqcc` only warns |
+| `switch`, `break`, `continue` | A `case` can have any value, and is compared in turn. `default` can come anywhere, even in an `if` or a loop that's in the `switch`, and `case 1..5:` is for all numbers from 1 to 5. A `switch` or a condition on a `struct` or an array is refused, where `fteqcc` only warns |
 | A declaration without its `;`, at the end of a line | |
 | `const` | Nothing can assign to it, where `fteqcc` only warns |
-| `accessor id : float;` | Another name for a type. What's in `{ … }` after it, which says how to read and set parts of one, is read past |
+| `class Door : Mover { … };` | [An entity's own fields and functions](#classes) |
+| `accessor id : float { … };` | Another name for a type, with [properties](#properties) if it says so |
 | `autocvar(speed, 320)` | A global `autocvar_speed`, which FTEQW and DarkPlaces keep the same as the setting `speed`. It's 320 until then. A string after that can say what it's for |
 | `_("Hello")` | A string that an engine can translate. Its global is called `dotranslate_1`, or by the next number that's free |
 | `float A = 1;`, twice | The second one changes nothing, if the value is the same |
@@ -188,6 +192,51 @@ A function that nothing uses needs no body, but with `--std=qcc`.
 | `__using (NAME) { … }` | The block. In `fteqcc`, a deprecated name gets no warning in it, and here it does |
 
 None of these words is reserved: each is a name wherever it couldn't mean anything else, and Quake's own `break ()` is still a call. Each can have `__` before it, as in `__static`, for a program that uses the word itself as a macro.
+
+### Classes
+
+```c
+class Mover {
+    float speed;
+    void() Mover = { speed = 100; };
+    virtual void(vector to) go = { … };
+};
+class Door : Mover {
+    virtual void(vector to) go;
+};
+void(vector to) Door::go = { this.speed *= 2; super::go(to); };
+
+void() func_door = { Door d = spawn(self, Door, speed: 50); d.go('0 0 64'); };
+```
+
+Something of a class is an entity, with fields that only its class and those after it know. Its functions find it as `this`, and as `self`, which is what it was again when they return. `spawn(Door)` makes a new one and `spawn(e, Door)` makes `e` one. Then it sets the fields that have a name and a `:`, sets `classname`, and runs what's named like each class, from `Door` up to `Mover`. A level's entity with the `classname` `Door` is one as well: `bqcc` adds a `spawnfunc_Door` if there's none.
+
+A `virtual` function is that of the entity's own class, and any other that of the variable's. `static` is for a variable or a function that belongs to the class and to no entity, as in `Door::count`.
+
+What it does otherwise than `fteqcc`:
+
+- A local comes before a field of its name, as in C++. In `fteqcc` the field does.
+- Fields of classes that have nothing to do with each other have places of their own in an entity. In `fteqcc` they share theirs, so an entity that's made another class finds the old one's values, and a wrong cast spoils others.
+- A class can't be defined twice.
+- A type that a function gives back needs no brackets: `Door next();`. But `Door();` in the class `Door` is what a new one runs.
+
+### Properties
+
+```c
+accessor buffer : float {
+    get float length = buf_getsize;
+    get string[float i] = bufstr_get;
+    set string[float i] = { bufstr_set(this, i, value); };
+    inline get string last = { return this[this.length - 1]; };
+};
+void(buffer b) show = { if (b.length) print(b[0], b.last); };
+```
+
+`b.length` calls `buf_getsize(b)`, and `b[0]` calls `bufstr_get(b, 0)`. A body has the names `this`, and `value` for what's set. With `set&` it can change `this`, as in `inline set& float low = { this = this - this % 256 + value; };`. In `bqcc` a property can have properties of its own, such as `b[0].length`, 32 deep. `b.length += 1` is refused: write both halves.
+
+### Mistakes that fteqcc lets through
+
+`fteqcc` compiles much that can't be meant, or not surely: `string s = 3;`, a vector where a number is wanted, a ninth argument to `...`, or a constant that changes. Some large mods have grown to need it. With `-F lax` or `#pragma flag enable lax`, `bqcc` takes these too, and says where each one is. A number for a vector is then all three of its parts, as in `v = 0`.
 
 ### Whole numbers
 
@@ -301,7 +350,9 @@ It uses one core, as more would hardly help. About half of the time goes on spli
 ## What it doesn't take yet
 
 - Blood and QuakeC in one program. A game in Blood declares the builtins that it calls, which other files would too.
-- Classes, and what an `accessor` says about reading and setting parts of its type.
+- What `fteqcc` does with whole numbers for engines that have none, by calling functions such as `AddInt`. Use `-T fte`.
+- Directives in what a macro stands for, `#merge`, `#package`, `[[attributes]]` and `(*f)(x)`. No mod that we have uses them but one, QEEntmod, which has a directive in a macro.
+- HexenC.
 
 ## The files
 
@@ -311,6 +362,7 @@ It uses one core, as more would hardly help. About half of the time goes on spli
 | [compile.blood](compile.blood) | Turns the syntax tree from [quakec](../../pkg/quakec/README.md) into a program |
 | [compile/statement.blood](compile/statement.blood), [compile/expression.blood](compile/expression.blood) | Do that for statements and expressions |
 | [compile/target.blood](compile/target.blood), [compile/assign.blood](compile/assign.blood) | Do that for what has a place in memory, and for what changes it |
+| [compile/class.blood](compile/class.blood) | Makes something of a class, and finds its functions |
 | [compile/array.blood](compile/array.blood) | Adds the functions that find an array's elements |
 | [compile/number.blood](compile/number.blood), [compile/shift.blood](compile/shift.blood) | Do that for whole numbers and pointers, and for `<<` and `>>` |
 | [locals.blood](locals.blood) | Where a function keeps its own values |

@@ -24,7 +24,13 @@ pub struct Parser {
     function: str = ""
     /// Whether that body has had a `return = x;` so far.
     sets_result: bool = false
+    /// Whether this is in a `switch` of that body.
+    is_in_switch: bool = false
+    /// The cases of that `switch` so far that are inside a statement of another, each of which goes to a label there.
+    inner_cases: Vec<Case> = []
     places: Vec<Place>
+    /// The names of the program's own types so far.
+    types: Set<str> = Set.new()
     /// What was declared inside the definition that's being read, which comes before it: `enum { ON } state;`.
     within: Vec<Definition> = []
 }
@@ -34,15 +40,15 @@ pub fn parse(name: str, source: [u8]) -> File fails { Diagnostic } {
     let l = lexer(name, source)
     let macros = Preprocessor {}
     let file = File { name: name.clone(), definitions: [], places: [], text: source.to_vec() }
-    let last = parse_part(mut file, next_tokens(mut l, mut macros)?)?
+    let last = parse_part(mut file, next_tokens(mut l, mut macros)?, mut macros.types)?
     if !(last.lexeme is .End) { fail Diagnostic { file: name.clone(), place: last.place, problem: .BadToken { why: "there's no other file to include here" } } }
     file
 }
 
 /// Adds the definitions that these tokens spell to a file, and gives the last token, which says why
 /// they end there.
-priv fn parse_part(mut file: File, move tokens: Vec<Token>) -> Token fails { Diagnostic } {
-    let p = Parser { file: file.name.clone(), tokens, places: std.mem.take(mut file.places) }
+priv fn parse_part(mut file: File, move tokens: Vec<Token>, mut types: Set<str>) -> Token fails { Diagnostic } {
+    let p = Parser { file: file.name.clone(), tokens, places: std.mem.take(mut file.places), types: std.mem.take(mut types) }
     while !p.is_at_end() {
         // A macro with a semicolon of its own leaves one that ends nothing.
         if p.eat(";") { continue }
@@ -51,6 +57,7 @@ priv fn parse_part(mut file: File, move tokens: Vec<Token>) -> Token fails { Dia
         if definition is .Some(found) { file.definitions.push(found) }
     }
     file.places = p.places
+    types = p.types
     p.tokens[p.at].clone()
 }
 
@@ -134,8 +141,13 @@ priv fn Parser.definition(mut p: Parser) -> Option<Definition> fails { Diagnosti
         }
         .Name(word) if word == "typedef" => return .Some(p.type_definition()?)
         .Name(word) if word == "accessor" && p.tokens[p.at + 1].lexeme is .Name(_) => return .Some(p.accessor()?)
+        .Name(_) if p.is_at_class() => return .Some(.Class(p.class()?))
+        // `Door::Door() { … }`, which has no type.
+        .Name(_) if p.tokens[p.at + 1].lexeme.is_punct("::") => return .Some(.Declare(p.declarators(Declaration { ty: .Void, declarators: [] }, p.place())?))
         _ => {
             let d = p.modified()?
+            // The words before it are for variables, but `fteqcc` takes them.
+            if p.is_at_class() { return .Some(.Class(p.class()?)) }
             let at = p.place()
             let is_struct = p.is_at_struct()
             d.ty = p.type_name()?
@@ -297,11 +309,19 @@ pub fn Parser.declaration(mut p: Parser) -> Declaration fails { Diagnostic } {
     let d = p.modified()?
     let at = p.place()
     d.ty = p.type_name()?
-    p.declarators(d, at)?
+    let made = p.declarators(d, at)?
+    for declarator in mut made.declarators {
+        // A function in another is one without a name, and a variable that starts with it.
+        if declarator.value is .Some(.Body(body)) {
+            let function = Unnamed { ty: made.ty.clone(), body: body.clone() }
+            declarator.value = .Some(.Expr(Expr { id: declarator.id, kind: .Function(std.Box.new(function)) }))
+        }
+    }
+    made
 }
 
 /// The words before a declaration's type.
-priv fn Parser.modified(mut p: Parser) -> Declaration fails { Diagnostic } {
+fn Parser.modified(mut p: Parser) -> Declaration fails { Diagnostic } {
     let d = Declaration { ty: .Void, declarators: [] }
     while p.modifier()? is .Some(modifier) {
         d.modifiers.push(modifier)
@@ -310,7 +330,7 @@ priv fn Parser.modified(mut p: Parser) -> Declaration fails { Diagnostic } {
 }
 
 /// The rest of a declaration, whose type was at `at`.
-priv fn Parser.declarators(mut p: Parser, move d: Declaration, at: Place) -> Declaration fails { Diagnostic } {
+fn Parser.declarators(mut p: Parser, move d: Declaration, at: Place) -> Declaration fails { Diagnostic } {
     // `.union { float ammo; float mana; };` makes a field of each member.
     if d.ty is .Field(.Named(_)) && p.is_punct(";") {
         d.declarators.push(Declarator { id: p.node(p.place()), name: "", extent: .One, value: .None })
@@ -322,6 +342,8 @@ priv fn Parser.declarators(mut p: Parser, move d: Declaration, at: Place) -> Dec
         let stars = p.stars()?
         let place = p.place()
         let name = p.name()?
+        // A class's function.
+        if p.eat("::") { name = "${name}::${p.name()?}" }
         let id = p.node(place)
         let extent = p.extent()?
         // `void f(float x)` is C's way to write `void(float x) f`. Nothing else can be declared with it.
@@ -365,7 +387,7 @@ priv fn Parser.extent(mut p: Parser) -> Extent fails { Diagnostic } {
 }
 
 /// Whether the next token is the first on its line, where the `;` of a declaration before it can be missing.
-priv fn Parser.starts_line(p: Parser) -> bool { p.tokens[p.at].place.line > p.tokens[p.at - 1].place.line }
+fn Parser.starts_line(p: Parser) -> bool { p.tokens[p.at].place.line > p.tokens[p.at - 1].place.line }
 
 /// What a name that's declared with this type starts with. The `=` before a body can be left out.
 priv fn Parser.first_value(mut p: Parser, ty: Type, extent: Extent) -> Option<Value> fails { Diagnostic } {
@@ -377,7 +399,7 @@ priv fn Parser.first_value(mut p: Parser, ty: Type, extent: Extent) -> Option<Va
 }
 
 /// An expression, or a list of what the parts of a vector, a `struct` or an array start with.
-priv fn Parser.variable_value(mut p: Parser) -> Value fails { Diagnostic } {
+fn Parser.variable_value(mut p: Parser) -> Value fails { Diagnostic } {
     let outer = p.depth
     defer p.depth = outer
     p.deepen()?
@@ -386,7 +408,15 @@ priv fn Parser.variable_value(mut p: Parser) -> Value fails { Diagnostic } {
     let id = p.node(place)
     let items: Vec<Value> = []
     while !p.eat("}") {
-        items.push(p.variable_value()?)
+        let place = p.place()
+        if p.is_punct(".") && p.tokens[p.at + 1].lexeme is .Name(_) && p.tokens[p.at + 2].lexeme.is_punct("=") {
+            p.advance()
+            let name = p.name()?
+            p.advance()
+            items.push(.Member(p.node(place), name, std.Box.new(p.variable_value()?)))
+        } else {
+            items.push(p.variable_value()?)
+        }
         if !p.eat(",") && !p.is_punct("}") { fail p.expected("`}`") }
     }
     .List(id, items)
@@ -400,7 +430,10 @@ priv fn Parser.enumeration(mut p: Parser) -> Enum fails { Diagnostic } {
     let is_flags = !p.is_word("enum")
     p.advance()
     let e = Enum { id: p.node(place), is_flags, name: .None, ty: .Float, is_class: p.eat_word("class"), members: [] }
-    if p.tokens[p.at].lexeme is .Name(_) { e.name = .Some(p.name()?) }
+    if p.tokens[p.at].lexeme is .Name(name) {
+        let _ = p.types.insert(name.clone())
+        e.name = .Some(p.name()?)
+    }
     if p.eat(":") {
         let refusal = p.expected("a type of number")
         e.ty = p.simple_type()?
@@ -432,27 +465,8 @@ priv fn Parser.type_definition(mut p: Parser) -> Definition fails { Diagnostic }
         let made = (try p.within.pop()).ok()
         if made is .Some(.Struct(structure)) { return .Struct(Struct { name, ..structure.clone() }) }
     }
+    let _ = p.types.insert(name.clone())
     .Alias(Alias { id: p.node(place), name, ty, extent })
-}
-
-/// `accessor filestream : float { … };`, another name for a type. What's between the braces are functions to call as if they
-/// were its members. No program that we know of does, so they're only read past.
-priv fn Parser.accessor(mut p: Parser) -> Definition fails { Diagnostic } {
-    p.advance()
-    let place = p.place()
-    let name = p.name()?
-    p.expect(":")?
-    let ty = p.whole_type()?
-    if p.eat("{") {
-        let open: u64 = 1
-        while open > 0 {
-            if p.is_at_end() { fail p.expected("`}`") }
-            if p.is_punct("{") { open += 1 } else if p.is_punct("}") { open -= 1 }
-            p.advance()
-        }
-    }
-    if !p.eat(";") && !p.starts_line() { fail p.expected("`;`") }
-    .Alias(Alias { id: p.node(place), name, ty, extent: .One })
 }
 
 /// Whether a `struct` or a `union` starts here.
@@ -475,22 +489,27 @@ priv fn Parser.structure(mut p: Parser) -> Type fails { Diagnostic } {
     if !p.eat("{") { return .Named(name) }
     let members: Vec<Member> = []
     while !p.eat("}") {
+        let at = p.place()
+        let is_new = p.is_at_struct() && p.tokens[p.at + 1].lexeme is .Name(_) && p.tokens[p.at + 2].lexeme.is_punct("{")
         let ty = p.type_name()?
         let place = p.place()
-        // What this one has can be used without a name for it.
         if p.eat(";") {
-            members.push(Member { id: p.node(place), ty, name: "", extent: .One })
+            // What this one has can be used without a name for it. One with a name of its own is only there to be used.
+            if !is_new { members.push(Member { id: p.node(place), ty, name: "", extent: .One }) }
             continue
         }
         loop {
             let own = p.pointer(ty)?
             let place = p.place()
             let name = p.name()?
+            // C's way to write `float(float x) f`.
+            if p.eat("(") { own = .Function(own, p.params(at)?) }
             members.push(Member { id: p.node(place), ty: own, name, extent: p.extent()? })
             if !p.eat(",") { break }
         }
         p.expect(";")?
     }
+    let _ = p.types.insert(name.clone())
     p.within.push(.Struct(Struct { id, name: name.clone(), is_union, members }))
     .Named(name)
 }
@@ -527,6 +546,8 @@ priv fn Parser.function_value(mut p: Parser) -> Value fails { Diagnostic } {
 pub fn Parser.body(mut p: Parser, move state: Option<State>) -> Body fails { Diagnostic } {
     let outer = std.mem.replace(mut p.sets_result, false)
     defer p.sets_result = outer
+    let was_in_switch = std.mem.replace(mut p.is_in_switch, false)
+    defer p.is_in_switch = was_in_switch
     p.expect("{")?
     let statements = p.statements_to_brace()?
     Body { state, statements, sets_result: p.sets_result }

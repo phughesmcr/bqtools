@@ -147,8 +147,8 @@ pub struct Compiler {
     exits: Exits = Exits {}
     /// The functions that find an array's elements and the like, each with its place in `defs`.
     added: Vec<(u64, Added)> = []
-    /// The functions with no name in the one being compiled, each with its place in `defs`.
-    unnamed: Vec<(u64, quakec.Body)> = []
+    /// The functions with no name in the one being compiled.
+    unnamed: Vec<Unnamed> = []
     /// Where parameters after the eighth are passed, as those before have places that every program has.
     more_parameters: Vec<u64> = []
     /// The variables that start with a function or a field, and where that is.
@@ -161,6 +161,17 @@ pub struct Compiler {
     translated: u64 = 0
     /// The first thing that's found to be more than the format holds.
     too_big: Option<str> = .None
+}
+
+/// A function with no name.
+struct Unnamed {
+    /// Its place in `defs`.
+    i: u64
+    /// Its type as the program writes it.
+    ty: quakec.Type
+    body: quakec.Body
+    /// The names of the function that it's in which it can use.
+    names: Map<str, u64>
 }
 
 /// Where the globals are in the memory of FTEQW's VM. It moves what a program has there to where they are.
@@ -186,6 +197,11 @@ fn compile_and_warn(files: [quakec.File], dialect: quakec.Dialect) -> (Vec<u8>, 
     }
     for file in files {
         c.source_file(file)
+    }
+    if c.scope.has_classes() {
+        for file in files {
+            c.makers(file)
+        }
     }
     // One of these can need another.
     while !c.added.is_empty() {
@@ -213,6 +229,12 @@ priv fn Compiler.source_file(mut c: Compiler, file: quakec.File) {
                 c.declaration(e.constants(c.dialect.target))
             }
             .Struct(structure) => { let _ = c.scope.name_struct(structure) }
+            .Class(class) => c.class(class)
+            .Accessor(accessor) => {
+                for function in c.scope.name_accessor(accessor) {
+                    c.declaration(function)
+                }
+            }
             .Alias(alias) => { let _ = c.scope.name_alias(alias) }
             .Include(_, other) => c.source_file(other)
             .Flags(_, names, is_on) => {
@@ -434,6 +456,8 @@ pub fn Compiler.declaration(mut c: Compiler, d: quakec.Declaration) {
 }
 
 priv fn Compiler.declarator(mut c: Compiler, d: quakec.Declaration, declarator: quakec.Declarator) {
+    if c.scope.is_known_already(d, declarator) { return }
+    if c.dialect.lax { let _ = c.scope.forget_constant(d, declarator) }
     // `quakec.check` has made sure that it has one.
     let ty = c.scope.type_of(d, declarator) ?? .Void
     if ty is .Field(of) && declarator.name.is_empty() {
@@ -443,7 +467,8 @@ priv fn Compiler.declarator(mut c: Compiler, d: quakec.Declaration, declarator: 
     let is_variable = d.has(.Var) || c.scope.is_in_function()
     let field: Option<str> = if is_variable { .None } else { declarator.other_name(ty) }
     let i = if field is .Some(field) { c.define_again(declarator.name, ty, field) } else { c.define(declarator.name, ty, is_variable) }
-    if ty is .Array(_, count) { c.scope.set_length(declarator.name, count) }
+    c.scope.set_length(declarator.name, ty)
+    c.scope.note_type(i, d, declarator)
     if d.has(.Nosave) {
         for k in i..c.last_part(i) + 1 {
             c.defs[k].is_nosave = true
@@ -482,15 +507,19 @@ pub fn Compiler.global_name(c: Compiler, name: str) -> Option<str> {
 /// Gives the variable at `place`, or the part of one that's called `name`, its first value. A local is set each time that
 /// it's declared, unless this is `qcc` and it's a literal in the function's own block. Anything else has it from the
 /// start, and later literals of that value may use its place, unless an earlier one has it.
-priv fn Compiler.first_value(mut c: Compiler, name: str, place: Value, value: quakec.Value, is_const: bool) {
+fn Compiler.first_value(mut c: Compiler, name: str, place: Value, value: quakec.Value, is_const: bool) {
     let is_lasting = c.scope.is_lasting()
+    if value is .List(id, items) && quakec.names_members(items) {
+        c.first_value(name, place, .List(id, (try place.ty.in_order(id, items)).ok() ?? []), is_const)
+        return
+    }
     if value is .List(_, items) {
         let parts = place.ty.parts(name)
         for k in 0..items.len() {
             c.first_value(parts[k].name, place.part(parts[k]), items[k], is_const)
         }
-        // What a list leaves out of an array is zero, though something else may have been there.
-        if place.ty is .Array(_, _) && !is_lasting {
+        // What a list leaves out is zero, though something else may have been there.
+        if !is_lasting {
             for k in items.len()..parts.len() {
                 c.clear(place.part(parts[k]))
             }
@@ -554,9 +583,13 @@ priv fn Compiler.function_value(mut c: Compiler, i: u64, d: quakec.Declaration, 
         .Named(number, name) => c.builtin(i, number, name)
         // A body names its parameters as its own definition does, which need not be as
         // an earlier declaration did.
-        .Body(body) if change is .Follow => c.function(i, ty, body.after_prior(ty), prior)
-        .Body(body) => c.function(i, ty, body, prior)
-        .Expr(_) | .List(_, _) => {}
+        .Body(body) => {
+            let outer = std.mem.replace(mut c.scope.class, c.scope.class_of(declarator.name))
+            let written = c.scope.type_as_written(i)
+            if change is .Follow { c.function(i, ty, body.after_prior(ty), written, prior) } else { c.function(i, ty, body, written, prior) }
+            c.scope.class = outer
+        }
+        .Expr(_) | .List(_, _) | .Member(_, _, _) => {}
     }
 }
 
@@ -595,9 +628,11 @@ priv fn Compiler.builtin(mut c: Compiler, i: u64, number: u32, name: str) {
     c.out.push_function(progs.Function { body: .Builtin(number.to_i64()), first_local, locals: 0, name: c.out.text.append(name), file: c.file, parms, parm_words })
 }
 
-/// Compiles a function, in which `prior` is the one that it goes round, if there is one.
-priv fn Compiler.function(mut c: Compiler, i: u64, ty: quakec.Type, body: quakec.Body, prior: Option<Value> = .None) {
+/// Compiles a function, in which `prior` is the one that it goes round, if there is one. `written` is what `Scope.type_as_written`
+/// gives.
+priv fn Compiler.function(mut c: Compiler, i: u64, ty: quakec.Type, body: quakec.Body, written: quakec.Type = .Void, prior: Option<Value> = .None) {
     let entered = c.enter_function(ty, prior)
+    c.scope.note_parameters(written)
     // No name in a program is `return`.
     if body.sets_result {
         let own = c.define("return", c.routine.result)
@@ -670,8 +705,10 @@ priv fn Compiler.leave_function(mut c: Compiler, i: u64, ty: quakec.Type, entere
     let (parms, parm_words) = parameters(ty)
     let name = c.out.text.append(c.defs[i].own_name())
     c.out.push_function(progs.Function { body: .Code(first), first_local, locals: c.locals_end - first_local, name, file: c.file, parms, parm_words })
-    for (unnamed, inner) in std.mem.take(mut c.unnamed) {
-        c.function(unnamed, c.defs[unnamed].ty.clone(), inner)
+    for Unnamed { i: inner, ty: written, body, names } in std.mem.take(mut c.unnamed) {
+        let blocks = std.mem.replace(mut c.scope.blocks, [names.clone()])
+        c.function(inner, c.defs[inner].ty.clone(), body, written)
+        c.scope.blocks = move blocks
     }
     c.scope.is_static = is_static
 }
@@ -791,7 +828,7 @@ priv fn Compiler.value_kind(c: Compiler, ty: quakec.Type) -> progs.ValueKind {
         .Float => .Float
         .Vector | .Variant => .Vector
         .Str => .Text
-        .Entity => .Entity
+        .Entity | .Class(_) => .Entity
         .Field(_) => .Field
         .Function(_, _) => .Function
     }

@@ -48,6 +48,7 @@ priv fn Parser.statement(mut p: Parser) -> Statement fails { Diagnostic } {
     let outer = p.depth
     defer p.depth = outer
     p.deepen()?
+    if p.is_in_switch && p.is_at_case() { return p.inner_case()? }
     let .Some(keyword) = p.keyword() else { return p.other_statement()? }
     let place = p.place()
     p.advance()
@@ -83,7 +84,7 @@ priv fn Parser.statement(mut p: Parser) -> Statement fails { Diagnostic } {
         .For => p.for_loop(p.node(place))?
         .Switch => {
             let subject = p.condition()?
-            .Switch(subject, p.cases()?)
+            p.switch(move subject)?
         }
         .Break => {
             p.advance()
@@ -136,11 +137,13 @@ priv fn Parser.using(mut p: Parser) -> Statement fails { Diagnostic } {
 
 /// A declaration or an expression.
 priv fn Parser.simple_statement(mut p: Parser) -> Statement fails { Diagnostic } {
-    if p.eat_word("local") || p.is_at_type() || p.is_punct(".") || p.is_at_modifier() || p.is_word("__deprecated") { return .Local(p.declaration()?) }
+    if p.eat_word("local") || p.is_at_declaration() { return .Local(p.declaration()?) }
     let value = p.expr(SEQUENCE)?
     p.expect(";")?
     .Evaluate(value)
 }
+
+priv fn Parser.is_at_declaration(p: Parser) -> bool { p.is_at_type() || p.is_punct(".") || p.is_at_modifier() || p.is_word("__deprecated") }
 
 /// Whether a type's name is here, which goes by what's after it.
 priv fn Parser.is_at_type(p: Parser) -> bool {
@@ -177,7 +180,13 @@ priv fn Parser.eat_before(mut p: Parser, word: str, punct: str) -> bool {
 /// A `for` from its `(` on.
 priv fn Parser.for_loop(mut p: Parser, id: u64) -> Statement fails { Diagnostic } {
     p.expect("(")?
-    let start: Option<Statement> = if p.eat(";") { .None } else { .Some(p.simple_statement()?) }
+    let start: Vec<Statement> = []
+    if !p.eat(";") {
+        while p.ends_before_declaration() {
+            start.push(p.simple_statement()?)
+        }
+        start.push(p.simple_statement()?)
+    }
     let condition: Option<Expr> = if p.is_punct(";") { .None } else { .Some(p.expr(SEQUENCE)?) }
     p.expect(";")?
     let step: Option<Expr> = if p.is_punct(")") { .None } else { .Some(p.expr(SEQUENCE)?) }
@@ -185,27 +194,89 @@ priv fn Parser.for_loop(mut p: Parser, id: u64) -> Statement fails { Diagnostic 
     .For { id, start, condition, step, body: p.statement()? }
 }
 
-/// What follows `switch (x)`.
-priv fn Parser.cases(mut p: Parser) -> Vec<Case> fails { Diagnostic } {
+/// Whether what's here goes up to a comma with a declaration after it, as in `i = 0, float x = 1;`. If so, the comma
+/// becomes a semicolon.
+priv fn Parser.ends_before_declaration(mut p: Parser) -> bool {
+    let here = p.at
+    defer p.at = here
+    let depth: u64 = 0
+    while p.tokens[p.at].lexeme is .Name(_) | .Number(_) | .Vector(_) | .Text(_) | .Grab(_) | .Punct(_) {
+        if p.tokens[p.at].lexeme is .Punct(punct) {
+            match punct[..] {
+                "(" | "[" | "{" => depth += 1
+                ")" | "]" | "}" => if depth == 0 { return false } else { depth -= 1 }
+                ";" if depth == 0 => return false
+                "," if depth == 0 => {
+                    p.at += 1
+                    if p.is_at_declaration() {
+                        p.tokens[p.at - 1].lexeme = .Punct(";")
+                        return true
+                    }
+                    continue
+                }
+                _ => {}
+            }
+        }
+        p.at += 1
+    }
+    false
+}
+
+/// What follows `switch (x)`. What comes before the first case is never reached, as in C, but what it declares is there
+/// for the cases.
+priv fn Parser.switch(mut p: Parser, move subject: Expr) -> Statement fails { Diagnostic } {
+    let was_in_switch = std.mem.replace(mut p.is_in_switch, true)
+    defer p.is_in_switch = was_in_switch
+    let outer = std.mem.take(mut p.inner_cases)
     p.expect("{")?
+    let all: Vec<Statement> = []
+    while !p.is_punct("}") && !p.is_at_case() {
+        if p.is_at_end() { fail p.expected("`case`") }
+        let unreached = p.statement()?
+        if unreached is .Local(_) { all.push(unreached) }
+    }
     let cases: Vec<Case> = []
     while !p.eat("}") {
-        let value: Option<Expr> = if p.eat_before("default", ":") {
-            if (cases.any { case => case.value is .None }) { fail p.expected("one `default` at most") }
-            .None
-        } else if p.eat_word("case") {
-            .Some(p.expr(LOOSEST)?)
-        } else {
-            fail p.expected("`case`")
-        }
-        let last: Option<Expr> = if value is .Some(_) && p.eat("..") { .Some(p.expr(LOOSEST)?) } else { .None }
-        p.expect(":")?
-        let statements: Vec<Statement> = []
-        while !p.is_punct("}") && !p.is_word("case") && !p.is_before("default", ":") {
+        let case = p.case(cases)?
+        while !p.is_punct("}") && !p.is_at_case() {
             if p.is_at_end() { fail p.expected("`}`") }
-            statements.push(p.statement()?)
+            case.statements.push(p.statement()?)
         }
-        cases.push(Case { value, last, statements })
+        cases.push(case)
     }
-    cases
+    let inner = std.mem.replace(mut p.inner_cases, outer)
+    if !inner.is_empty() && cases.len() > 0 { cases[cases.len() - 1].statements.push(.Break(subject.id)) }
+    cases.append_move(inner)
+    if all.is_empty() { return .Switch(subject, cases) }
+    all.push(.Switch(subject, cases))
+    .Block(all)
+}
+
+/// A `case` inside a statement of another, as in `case 1: if (x) { case 2: … }`. It's a label here, and the `switch` has
+/// a case at its end that goes to it.
+priv fn Parser.inner_case(mut p: Parser) -> Statement fails { Diagnostic } {
+    let place = p.place()
+    let case = p.case([])?
+    let id = p.node(place)
+    case.statements.push(.Goto(id, "case_$id"))
+    p.inner_cases.push(case)
+    .Label(id, "case_$id")
+}
+
+priv fn Parser.is_at_case(p: Parser) -> bool { p.is_word("case") || p.is_before("default", ":") }
+
+/// `case 1:`, `case 1..3:` or `default:`, after these others.
+priv fn Parser.case(mut p: Parser, others: [Case]) -> Case fails { Diagnostic } {
+    let value: Option<Expr> = if p.eat_before("default", ":") {
+        let has_one = others.any { case => case.value is .None } || p.inner_cases.any { case => case.value is .None }
+        if has_one { fail p.expected("one `default` at most") }
+        .None
+    } else if p.eat_word("case") {
+        .Some(p.expr(LOOSEST)?)
+    } else {
+        fail p.expected("`case`")
+    }
+    let last: Option<Expr> = if value is .Some(_) && p.eat("..") { .Some(p.expr(LOOSEST)?) } else { .None }
+    p.expect(":")?
+    Case { value, last, statements: [] }
 }

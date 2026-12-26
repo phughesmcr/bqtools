@@ -40,6 +40,8 @@ pub struct Checker {
     problems: Vec<Diagnostic>
     warnings: Vec<Diagnostic> = []
     routine: Routine = Routine {}
+    /// How many properties of `accessor`s this is inside.
+    properties: u64 = 0
 }
 
 /// The function being checked.
@@ -76,6 +78,11 @@ pub fn inspect(files: [File], dialect: Dialect = FTEQCC) -> Findings {
     for file in files {
         c.source_file(file)
     }
+    if c.scope.has_classes() {
+        for file in files {
+            c.makers(file)
+        }
+    }
     c.undefined_functions()
     Findings { problems: c.problems, warnings: c.warnings, scope: c.scope.again() }
 }
@@ -93,6 +100,12 @@ priv fn Checker.source_file(mut c: Checker, file: File) {
                 c.declaration(e.constants(c.dialect.target))
             }
             .Struct(structure) => c.structure(structure)
+            .Class(class) => c.class(class)
+            .Accessor(accessor) => {
+                for function in c.scope.name_accessor(accessor) {
+                    c.declaration(function)
+                }
+            }
             .Alias(alias) => {
                 if c.scope.name_alias(alias) is .Some(problem) { c.report(alias.id, problem) }
                 let ty = c.scope.resolve(.Named(alias.name.clone()))
@@ -114,6 +127,34 @@ priv fn Checker.source_file(mut c: Checker, file: File) {
     c.file = outer
     c.places = outer_places
     if outer_unit is .Some(unit) { c.scope.unit = unit }
+}
+
+/// Checks a class, and all that it declares.
+priv fn Checker.class(mut c: Checker, class: Class) {
+    let made = c.scope.name_class(class) catch {
+        problem => {
+            c.report(class.id, problem)
+            []
+        }
+    }
+    for declaration in made {
+        c.declaration(declaration)
+    }
+}
+
+/// Checks what `spawn` calls for each class in a file, now that nothing more can say what that does.
+priv fn Checker.makers(mut c: Checker, file: File) {
+    let outer = std.mem.replace(mut c.file, file.name.clone())
+    let outer_places = std.mem.replace(mut c.places, file.places.clone())
+    for definition in file.definitions {
+        match definition {
+            .Class(class) if class.members is .Some(_) => c.declaration(c.scope.maker(class))
+            .Include(_, other) => c.makers(other)
+            _ => {}
+        }
+    }
+    c.file = outer
+    c.places = outer_places
 }
 
 /// Changes the dialect for what follows.
@@ -157,7 +198,9 @@ priv fn same(a: Type, b: Type) -> bool {
         .Union(name, _) => b is .Union(other, _) && name == other
         .Pointer(x) => b is .Pointer(y) && same(x, y)
         .Array(x, count) => b is .Array(y, other) && count == other && same(x, y)
-        .Void | .Float | .Vector | .Str | .Entity | .Int | .Unsigned | .Int64 | .Unsigned64 | .Double | .Variant | .Named(_) => a == b
+        // A class only says more of an entity.
+        .Entity | .Class(_) => b.is_entity()
+        .Void | .Float | .Vector | .Str | .Int | .Unsigned | .Int64 | .Unsigned64 | .Double | .Variant | .Named(_) => a == b
     }
 }
 
@@ -257,6 +300,8 @@ pub fn Checker.declaration(mut c: Checker, d: Declaration) {
 
 /// Checks one name of a declaration, and what it starts with.
 priv fn Checker.declarator(mut c: Checker, d: Declaration, declarator: Declarator) {
+    if c.scope.is_known_already(d, declarator) { return }
+    if c.dialect.lax && c.scope.forget_constant(d, declarator) { c.warn(declarator.id, .InitializedTwice { name: declarator.name.clone() }) }
     let .Some(ty) = c.scope.type_of(d, declarator) else {
         c.report(declarator.id, .NoLength { name: declarator.name.clone() })
         return
@@ -286,7 +331,8 @@ priv fn Checker.declarator(mut c: Checker, d: Declaration, declarator: Declarato
         return
     }
     let i = c.declare(declarator.id, declarator.name, ty, is_variable)
-    if ty is .Array(_, count) { c.scope.set_length(declarator.name, count) }
+    c.scope.set_length(declarator.name, ty)
+    c.scope.note_type(i, d, declarator)
     if d.has(.Const) { c.forbid_changes(i, declarator.name, ty) }
     for modifier in d.modifiers {
         if modifier is .Deprecated(reason) { c.declared[i].deprecated = .Some(reason.clone()) }
@@ -352,7 +398,7 @@ priv fn Checker.variable_value(mut c: Checker, i: u64, declarator: Declarator, t
 }
 
 /// Checks what a variable starts with, which has to be known if it lasts as long as the program.
-priv fn Checker.first_value(mut c: Checker, name: str, ty: Type, value: Value) {
+fn Checker.first_value(mut c: Checker, name: str, ty: Type, value: Value) {
     match value {
         .Expr(e) => {
             let .Some(got) = c.value_of(e) else { return }
@@ -363,11 +409,21 @@ priv fn Checker.first_value(mut c: Checker, name: str, ty: Type, value: Value) {
             }
         }
         .List(id, items) => {
+            if names_members(items) {
+                let ordered = ty.in_order(id, items) catch {
+                    problem => {
+                        c.report(id, problem)
+                        return
+                    }
+                }
+                c.first_value(name, ty, .List(id, ordered))
+                return
+            }
             let parts = ty.parts(name)
             // Only the first member of a `union` can have one.
             if ty is .Union(_, _) { parts.truncate(1) }
-            // Whatever an array's list leaves out is zero.
-            if items.len() > parts.len() || items.len() < parts.len() && !(ty is .Array(_, _)) {
+            // Whatever a list leaves out is zero, but a vector that's short is more likely a mistake.
+            if items.len() > parts.len() || items.len() < parts.len() && !ty.is_made() {
                 c.report(id, .Parts { of: ty.clone(), want: parts.len(), got: items.len() })
                 return
             }
@@ -375,16 +431,17 @@ priv fn Checker.first_value(mut c: Checker, name: str, ty: Type, value: Value) {
                 c.first_value(parts[i].name, parts[i].ty, items[i])
             }
         }
-        .Builtin(_) | .Named(_, _) | .Body(_) => {}
+        // The last is only ever in a list.
+        .Builtin(_) | .Named(_, _) | .Body(_) | .Member(_, _, _) => {}
     }
 }
 
-/// Whether `e` is the name of a function or a field, whose number the variable `name` can start with, or where a
+/// Whether `e` is a function, or the name of one or of a field, whose number the variable `name` can start with, or where a
 /// global is.
 priv fn Checker.is_fixed(c: Checker, name: str, e: Expr) -> bool {
     if e.kind is .Address(target) { return c.is_in_globals(target) }
     if e.kind is .Cast(_, value) { return c.is_fixed(name, value) }
-    if c.is_first_value(e) || c.type_in_globals(e) is .Some(.Array(_, _)) { return true }
+    if e.kind is .Function(_) || c.is_first_value(e) || c.type_in_globals(e) is .Some(.Array(_, _)) { return true }
     e.kind is .Name(from) && from != name && c.scope.find(from) is .Some(i) && c.declared[i].ty is .Function(_, _) | .Field(_) && !c.declared[i].is_var && c.dialect.keeps_values()
 }
 
@@ -436,23 +493,26 @@ priv fn Checker.function_value(mut c: Checker, i: u64, d: Declaration, declarato
     c.declared[i].standing.set(d, value)
     c.declared[i].is_initialized = true
     if value is .Body(body) {
+        let outer = std.mem.replace(mut c.scope.class, c.scope.class_of(declarator.name))
         c.scope.enter()
         if change is .Wrap | .Follow {
             let prior = c.add(declarator.id, "prior", ty)
             c.declared[prior].is_const = true
         }
         let is_deprecated = c.declared[i].deprecated is .Some(_)
+        let written = c.scope.type_as_written(i)
         if change is .Follow {
-            c.body(declarator.id, ty, body.after_prior(ty), is_deprecated)
+            c.body(declarator.id, ty, body.after_prior(ty), written, is_deprecated)
         } else {
-            c.body(declarator.id, ty, body, is_deprecated)
+            c.body(declarator.id, ty, body, written, is_deprecated)
         }
         c.scope.leave()
+        c.scope.class = outer
     }
 }
 
-/// Checks a function's body, inside a scope of its own.
-pub fn Checker.body(mut c: Checker, id: u64, ty: Type, body: Body, is_deprecated: bool = false) {
+/// Checks a function's body, inside a scope of its own. `written` is its type as the program writes it, if there are accessors.
+pub fn Checker.body(mut c: Checker, id: u64, ty: Type, body: Body, written: Type, is_deprecated: bool = false) {
     let .Function(result, params) = ty else { return }
     let outer = std.mem.replace(mut c.routine, Routine { result: result.clone(), is_deprecated })
     let is_static = std.mem.replace(mut c.scope.is_static, false)
@@ -469,6 +529,7 @@ pub fn Checker.body(mut c: Checker, id: u64, ty: Type, body: Body, is_deprecated
         let _ = c.add(id, param.name, param.ty)
         if param.ty is .Vector || c.dialect.makes_fields_for_parameters() { c.add_parts(id, param.name, param.ty) }
     }
+    c.scope.note_parameters(written)
     if body.state is .Some(state) { c.state(state) }
     for statement in body.statements {
         c.statement(statement)

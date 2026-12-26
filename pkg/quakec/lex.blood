@@ -73,6 +73,8 @@ struct Lexer {
     is_list: bool = false
     /// The `#includelist` that began the list, which an `#endlist` has to end.
     list_start: Option<Place> = .None
+    /// The files that a macro in the list stands for, from the last on.
+    listed: Vec<std.path.OsPath> = []
     /// Each `#if` whose `#endif` is still to come, by its name and its place.
     branches: Vec<(str, Place)> = []
     /// Whether the file counts only the first time that it's read.
@@ -118,6 +120,9 @@ priv fn next_tokens(mut l: Lexer, mut p: Preprocessor) -> Vec<Token> fails { Dia
         let expansion = Expansion {}
         expand(mut tokens, p, use, mut expansion) catch {
             problem => fail Diagnostic { file: l.file.clone(), place, problem }
+        }
+        for problem in expansion.warnings {
+            p.warnings.push(Diagnostic { file: l.file.clone(), place, problem: problem.clone() })
         }
     }
 }
@@ -222,11 +227,12 @@ priv fn Lexer.skip_line(mut l: Lexer) {
 /// Reads one token, or nothing for a line that leaves nothing for the parser.
 priv fn Lexer.lexeme(mut l: Lexer, mut p: Preprocessor) -> Option<Lexeme> fails { Diagnostic } {
     if l.is_in_directive && (l.is_at_end() || l.peek(0) == '\n') { return .Some(.EndOfLine) }
-    if l.is_at_end() { return .Some(l.end()?) }
+    if l.is_list && !l.is_in_directive && l.listed.try_pop() is .Some(path) { return .Some(.Listed(path)) }
+    if l.is_at_end() { return .Some(l.end(mut p)?) }
     let c = l.peek(0)
     if c == 0 { fail l.problem("a zero byte: this isn't QuakeC") }
     if !l.is_in_directive && l.is_at_directive() { return l.follow(mut p)? }
-    if l.is_list && !l.is_in_directive { return .Some(.Listed(l.file_name()?)) }
+    if l.is_list && !l.is_in_directive { return l.next_listed(p)? }
     if c == '"' { return .Some(.Text(l.text()?)) }
     if c == '\'' { return .Some(if l.peek(1) == '\\' || l.peek(2) == '\'' { .Number("${l.character()?}") } else { .Vector(l.vector()?) }) }
     if std.text.is_ascii_digit(c) || (c == '.' && std.text.is_ascii_digit(l.peek(1))) { return .Some(.Number(l.number_text())) }
@@ -503,6 +509,30 @@ priv fn Lexer.file_name(mut l: Lexer) -> std.path.OsPath fails { Diagnostic } {
     name
 }
 
+/// The next file of a list, if there is one. A macro there can stand for any number of them.
+priv fn Lexer.next_listed(mut l: Lexer, p: Preprocessor) -> Option<Lexeme> fails { Diagnostic } {
+    let place = l.place()
+    let path = l.file_name()?
+    let name = path.display_safe()
+    if !p.macros.contains(name) { return .Some(.Listed(path)) }
+    let tokens: Vec<Token> = []
+    let expansion = Expansion {}
+    expand(mut tokens, p, [Token { lexeme: .Name(name), place, touches: false }], mut expansion) catch {
+        problem => fail Diagnostic { file: l.file.clone(), place, problem }
+    }
+    let text = spell(tokens)
+    let meaning = lexer(l.file, text)
+    let files: Vec<std.path.OsPath> = []
+    loop {
+        meaning.skip_space()?
+        if meaning.is_at_end() { break }
+        files.push(meaning.file_name()?)
+    }
+    files.reverse()
+    l.listed = files
+    .None
+}
+
 /// A path in the source. A `\` in one parts folders, as on the systems that most of QuakeC was written on.
 priv fn path_of(text: [u8]) -> std.path.OsPath { std.path.OsPath.from_bytes([if c == '\\' { '/' } else { c } for c in text]) }
 
@@ -611,7 +641,7 @@ priv fn Lexer.skip_branch(mut l: Lexer, can_have_else: bool, mut p: Preprocessor
     let nested: u64 = 0
     loop {
         l.skip_line()
-        if l.is_at_end() { return .None }
+        if l.is_at_end() { fail l.unended() }
         l.advance()
         let line = std.bytes.trim_ascii_start(l.source[l.at..l.line_end()])
         if !line.starts_with("#") { continue }
@@ -637,12 +667,16 @@ priv fn Lexer.skip_branch(mut l: Lexer, can_have_else: bool, mut p: Preprocessor
     .None
 }
 
-/// The end of the file, by which every list and branch has to end.
-priv fn Lexer.end(l: Lexer) -> Lexeme fails { Diagnostic } {
+/// The end of the file, by which every list has to end. An `#if` should too. But `fteqcc` doesn't mind one whose lines
+/// count, so mods have some.
+priv fn Lexer.end(l: Lexer, mut p: Preprocessor) -> Lexeme fails { Diagnostic } {
     if l.list_start is .Some(place) { fail Diagnostic { place, ..l.problem("`#includelist` without an `#endlist`") } }
-    if !l.branches.is_empty() {
-        let (name, place) = l.branches[l.branches.len() - 1]
-        fail Diagnostic { place, ..l.problem("`#$name` without an `#endif`") }
-    }
+    if !l.branches.is_empty() { p.warnings.push(l.unended()) }
     .End
+}
+
+/// The last `#if` so far has no `#endif`.
+priv fn Lexer.unended(l: Lexer) -> Diagnostic {
+    let (name, place) = l.branches[l.branches.len() - 1]
+    Diagnostic { place, ..l.problem("`#$name` without an `#endif`") }
 }

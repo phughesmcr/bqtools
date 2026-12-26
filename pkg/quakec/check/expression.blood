@@ -4,6 +4,9 @@
 /// Checks expressions, and gives their types.
 namespace quakec
 
+/// How deep properties can be in each other, as each is found by the types of all that it's in.
+priv const MAX_PROPERTIES: u64 = 32
+
 /// Checks an expression that any type will do for, and gives its type unless something is wrong with it.
 pub fn Checker.value_of(mut c: Checker, e: Expr) -> Option<Type> {
     let ty = c.expr(e) catch {
@@ -33,14 +36,10 @@ priv fn Checker.type_of(mut c: Checker, e: Expr) -> Type fails { Diagnostic } {
             c.literal(e.id, literal)
             literal.type_of()
         }
-        .Name(name) => {
-            let .Some(i) = c.find(e.id, name) else { fail c.problem(e.id, .Unknown { what: "name", name: name.clone() }) }
-            c.note_use(e.id, i)
-            c.declared[i].ty.clone()
-        }
-        .Member(object, field) => c.member(e.id, c.expr(object)?, field)?
-        .Index(whole, index) => c.element(e.id, c.expr(whole)?, index)?
-        .Call(callee, arguments) => c.call(e.id, callee, arguments)?
+        .Name(name) => if c.scope.implied(e.id, name) is .Some(meant) { c.type_of(meant)? } else { c.named(e.id, name)? }
+        .Member(object, field) => if c.scope.read_by_call(e) is .Some(property) { c.property(e.id, property)? } else { c.member(e.id, c.expr(object)?, field)? }
+        .Index(whole, index) => if c.scope.read_by_call(e) is .Some(property) { c.property(e.id, property)? } else { c.element(e.id, c.expr(whole)?, index)? }
+        .Call(callee, arguments) => if c.scope.spawned(callee, arguments) is .Some((at, class)) { c.spawn(e.id, class, arguments, at)? } else { c.call(e.id, callee, arguments)? }
         .Vector(parts) => {
             for i in 0..parts.len() {
                 let got = c.expr(parts[i])?
@@ -78,19 +77,12 @@ priv fn Checker.type_of(mut c: Checker, e: Expr) -> Type fails { Diagnostic } {
             if !c.has_opcode(op, a, b) && !(op is .Eq | .Ne && (c.is_whole_number(left) || c.is_whole_number(right))) { c.needs_fixed(e, op.symbol(), if a is .Float { b } else { a })? }
             result
         }
-        .Assign(target, value) => {
-            let left = c.target(target)?
-            let right = c.expr(value)?
-            if !(left is .Void | .Array(_, _)) {
-                if same_kind(left, right) { return right }
-                if c.becomes(value, right, left) { return left }
-            }
-            fail c.problem(e.id, .Operands { op: "=", left, right })
-        }
+        .Assign(target, value) => if c.scope.set_by_call(target, value) is .Some(property) { c.property(e.id, property)? } else { c.assigned(e.id, c.target(target)?, value)? }
         .Compound(op, target, value) => {
             let left = c.target(target)?
             let right = c.beside(left, value, c.expr(value)?)
-            let fits = c.binary_result(op, left, right) is .Some(result) && (same(result, left) || result.is_number() && left.is_number())
+            let got = c.binary_result(op, left, right) ?? .Void
+            let fits = same(got, left) || got.is_number() && left.is_number() || !(got is .Void) && c.casts(e.id, got, left)
             if !fits { fail c.problem(e.id, .Operands { op: "${op.symbol()}=", left, right }) }
             if !(left is .Float && right is .Float) && !c.has_opcode(op, left, right) { c.needs_fixed(e, "${op.symbol()}=", if left is .Float { right } else { left.clone() })? }
             left
@@ -108,6 +100,8 @@ priv fn Checker.type_of(mut c: Checker, e: Expr) -> Type fails { Diagnostic } {
             let right = c.expr(no)?
             // Then it only chooses what to do.
             if left is .Void || right is .Void { return .Void }
+            if left is .Int && right is .Float && c.dialect.target is .Fte && !no.is_whole_number() { return .Float }
+            if yes.is_none() && c.dialect.takes_zero_for_none() && (is_name(right) || right is .Pointer(_)) { return right }
             // Both sides are what the first one is, but for a number that's written out.
             if left is .Float && right.is_number() && yes.is_whole_number() { return right }
             let fits = same_kind(left, right) || (left is .Float || no.is_whole_number()) && c.becomes(no, right, left) || c.becomes_pointer(right, left)
@@ -145,17 +139,62 @@ priv fn Checker.type_of(mut c: Checker, e: Expr) -> Type fails { Diagnostic } {
         .SizeOf(Expr { kind: .Name(name), .. }) if c.scope.has_type(name) => c.size_of(e.id, .Named(name.clone()))?
         .SizeOf(value) => c.size_of(e.id, c.expr(value)?)?
         .SizeOfType(ty) => c.size_of(e.id, ty.view())?
+        .Made(made) => {
+            let of = c.scope.resolve(made.view().ty)
+            if of.problem() is .Some(problem) { fail c.problem(e.id, problem) }
+            c.first_value("", of, made.view().value)
+            of
+        }
+        .Labelled(_, _) => fail c.problem(e.id, .Misplaced { what: ":", home: "the `spawn` of a class, after the name of a field" })
         .Function(unnamed) => {
             let of = c.scope.resolve(unnamed.view().ty)
             if of.problem() is .Some(problem) { fail c.problem(e.id, problem) }
-            let blocks = c.scope.step_out()
+            let blocks = std.mem.replace(mut c.scope.blocks, [c.scope.shared()])
             c.scope.enter()
-            c.body(e.id, of, unnamed.view().body)
-            c.scope.leave()
+            c.body(e.id, of, unnamed.view().body, unnamed.view().ty)
             c.scope.blocks = move blocks
             of
         }
     }
+}
+
+/// The type of a property of an `accessor`.
+priv fn Checker.property(mut c: Checker, id: u64, property: Use) -> Type fails { Diagnostic } {
+    c.properties += 1
+    defer c.properties -= 1
+    if c.properties > MAX_PROPERTIES { fail c.problem(id, .TooDeep { limit: MAX_PROPERTIES }) }
+    c.call(id, property.callee, property.arguments)?
+}
+
+/// The type of what the program calls this.
+priv fn Checker.named(mut c: Checker, id: u64, name: str) -> Type fails { Diagnostic } {
+    let .Some(i) = c.find(id, name) else { fail c.problem(id, .Unknown { what: "name", name: name.clone() }) }
+    c.note_use(id, i)
+    c.declared[i].ty.clone()
+}
+
+/// The type of an assignment of `value` to something of the type `left`.
+priv fn Checker.assigned(mut c: Checker, id: u64, left: Type, value: Expr) -> Type fails { Diagnostic } {
+    let right = c.expr(value)?
+    if !(left is .Void) {
+        if same_kind(left, right) { return right }
+        if c.becomes(value, right, left) { return left.clone() }
+    }
+    fail c.problem(id, .Operands { op: "=", left: left.clone(), right })
+}
+
+/// The type of `spawn(Door, speed: 100)`, where `arguments[at]` is the name of the class. What comes before that is the
+/// entity to make one of it.
+priv fn Checker.spawn(mut c: Checker, id: u64, class: str, arguments: [Expr], at: u64) -> Type fails { Diagnostic } {
+    let got = if at == 0 { c.call(id, Expr { id, kind: .Name("spawn") }, [])? } else { c.expr(arguments[0])? }
+    if !got.is_entity() { fail c.problem(id, .Mismatch { what: "what `spawn` makes one of a class", want: .Entity, got }) }
+    let of: Type = .Class(class.clone())
+    for argument in arguments[at + 1..] {
+        let .Labelled(field, value) = argument.kind else { fail c.problem(argument.id, .Expected { what: "a field's name and a `:` before each value", found: "only a value" }) }
+        let _ = c.assigned(argument.id, c.member(argument.id, of.clone(), Expr { id: argument.id, kind: .Name(field.clone()) })?, value)?
+    }
+    let _ = c.named(id, "spawnfunc_$class")?
+    of
 }
 
 /// Whether this is a zero, which means none, whatever it's none of.
@@ -180,16 +219,19 @@ pub fn Expr.is_whole_number(e: Expr) -> bool { e.kind is .Literal(.Number(x)) &&
 priv fn Checker.is_whole_number(c: Checker, e: Expr) -> bool { c.fixed(e) is .Some(value) && value.converted(.Float) is .Number(x) && x == x.trunc() }
 
 /// The type that `e` has beside something of the type `other`, where it has the type `got` by itself. For id's
-/// instructions, an `int` that's known is a `float` beside one, or beside a vector.
+/// instructions, an `int` that's known is a `float` beside one, or beside a vector. What's `__variant` is whatever the
+/// other is, and an array beside a number is where its first element is.
 priv fn Checker.beside(c: Checker, other: Type, e: Expr, got: Type) -> Type {
+    if got is .Variant { return other.clone() }
+    if got is .Array(of, _) && other.is_number() && c.dialect.target is .Fte { return of.pointer() }
     if c.dialect.target is .Id && got.is_whole() && other is .Float | .Vector && c.fixed(e) is .Some(_) { .Float } else { got.clone() }
 }
 
 /// Whether a value of this type is one word that says where, or which, something is, or a whole number.
-priv fn is_word(ty: Type) -> bool { ty is .Int | .Unsigned | .Str | .Entity | .Field(_) | .Function(_, _) | .Pointer(_) }
+priv fn is_word(ty: Type) -> bool { ty is .Int | .Unsigned | .Str | .Entity | .Class(_) | .Field(_) | .Function(_, _) | .Pointer(_) }
 
 /// Whether a value of this type is which something is, or none.
-priv fn is_name(ty: Type) -> bool { ty is .Str | .Entity | .Field(_) | .Function(_, _) }
+priv fn is_name(ty: Type) -> bool { ty is .Str | .Entity | .Class(_) | .Field(_) | .Function(_, _) }
 
 /// Whether the value of `e` becomes one of the type `want` where that's wanted, though it has another. What's
 /// `__variant` is whatever is wanted, and a zero is none of it. A number becomes one of another kind, for which id's
@@ -198,7 +240,7 @@ fn Checker.becomes(mut c: Checker, e: Expr, got: Type, want: Type) -> bool {
     if got is .Variant { return !(want is .Void || want.is_made()) }
     if e.is_none() && c.dialect.takes_zero_for_none() && (is_name(want) || want is .Vector | .Pointer(_)) { return true }
     if c.becomes_pointer(got, want) { return true }
-    if !got.is_number() || !want.is_number() || c.dialect.target is .Id && want.is_wide() { return false }
+    if !got.is_number() || !want.is_number() || c.dialect.target is .Id && want.is_wide() { return c.casts(e.id, got, want) }
     if got.is_whole() == want.is_whole() || c.dialect.target is .Fte || c.fixed(e) is .Some(_) { return true }
     let name = if want is .Float { "itof" } else { "ftoi" }
     let blocks = c.scope.step_out()
@@ -208,6 +250,17 @@ fn Checker.becomes(mut c: Checker, e: Expr, got: Type, want: Type) -> bool {
     if !is_declared && !c.settles(e) { c.report(e.id, if want is .Float { .NoItof } else { .NoFtoi }) }
     true
 }
+
+/// Whether `lax` takes something of the type `got` for one of the type `want`, which gets a warning. The bits stay the same,
+/// but a number does for all three parts of a vector.
+priv fn Checker.casts(mut c: Checker, id: u64, got: Type, want: Type) -> bool {
+    if !c.dialect.lax || !(want is .Vector && got.is_number() || is_one_word(got) && is_one_word(want)) { return false }
+    if same(got, want) { return true }
+    c.warn(id, .Cast { from: got.clone(), to: want.clone() })
+    true
+}
+
+priv fn is_one_word(ty: Type) -> bool { ty is .Float || is_word(ty) }
 
 /// Whether `e` is the name of a global that nothing changes, as Quake's `TRUE` and `FALSE` are, though they aren't
 /// `const`. Nothing can change it from here on, as its first value is used.
@@ -249,7 +302,11 @@ priv fn Checker.needs_fixed(c: Checker, e: Expr, symbol: str, got: Type) fails {
 /// Checks something that's tested. As in `qcc` that can be anything with a word to look at, so it can't be a
 /// `struct` or an array.
 pub fn Checker.condition(mut c: Checker, e: Expr) {
-    if c.value_of(e) is .Some(got) && got.is_made() { c.report(e.id, .WrongPlace { what: "a condition", got }) }
+    let .Some(got) = c.value_of(e) else { return }
+    if !got.is_made() { return }
+    let problem: Problem = .WrongPlace { what: "a condition", got: got.clone() }
+    // An array is always somewhere.
+    if c.dialect.lax && got is .Array(_, _) { c.warn(e.id, problem) } else { c.report(e.id, problem) }
 }
 
 /// The type of `left.field`.
@@ -260,8 +317,11 @@ priv fn Checker.member(mut c: Checker, id: u64, move left: Type, field: Expr) ->
         if left is .Array(_, _) && name == "length" { return .Float }
         if left.member(name) is .Some(part) { return c.scope.resolve(part.ty) }
     }
-    let right = c.expr(field)?
-    if left is .Entity && right is .Field(of) {
+    let meaning = c.scope.member_in(left, field)
+    // After the `.`, a name is never one of the class that this is in.
+    let right = if meaning is .Some(known) { c.named(field.id, known.name())? } else if field.kind is .Name(name) { c.named(field.id, name)? } else { c.expr(field)? }
+    if meaning is .Some(.Global(_)) { return right }
+    if left.is_entity() && right is .Field(of) {
         // Where each part of a field is has to be known, as id's instructions can't work it out.
         if of.is_made() && c.dialect.target is .Id && !c.is_field(field) { fail c.problem(field.id, .NeedsFte { what: "`${right.name()}` that isn't a field's own name" }) }
         return of.held()
@@ -310,7 +370,11 @@ priv fn Checker.find(mut c: Checker, id: u64, name: str) -> Option<u64> {
 /// The type of something that's about to change, which has to be a variable or a field, or a part of one.
 priv fn Checker.target(mut c: Checker, e: Expr) -> Type fails { Diagnostic } {
     let (ty, refusal) = c.place(e)?
-    if refusal is .Some(d) { fail d }
+    if refusal is .Some(d) {
+        // What a function gave can change, to no effect.
+        if !c.dialect.lax || !(e.kind is .Call(_, _)) { fail d }
+        c.warnings.push(d.clone())
+    }
     c.needs_wide(e, ty)?
     if e.kind is .Name(name) && c.scope.find(name) is .Some(i) { c.declared[i].is_changed = true }
     ty
@@ -320,16 +384,23 @@ priv fn Checker.target(mut c: Checker, e: Expr) -> Type fails { Diagnostic } {
 priv fn Checker.place(mut c: Checker, e: Expr) -> (Type, Option<Diagnostic>) fails { Diagnostic } {
     match e.kind {
         .Name(name) => {
+            if c.scope.implied(e.id, name) is .Some(meant) {
+                if !(meant.kind is .Cast(_, _)) { return c.place(meant)? }
+                if name != "self" { return (c.expr(meant)?, .Some(c.problem(e.id, .Unassignable))) }
+            }
             let ty = c.expr(e)?
             let is_const = c.scope.find(name) is .Some(i) && c.declared[i].is_const
             (ty, if is_const { .Some(c.problem(e.id, .Constant { name: name.clone() })) } else { .None })
         }
+        .Member(_, _) | .Index(_, _) if c.scope.read_by_call(e) is .Some(_) => (c.expr(e)?, .Some(c.problem(e.id, .Unassignable)))
         .Member(object, field) => {
             let (whole, refusal) = c.place(object)?
             let ty = c.member(e.id, whole.clone(), field)?
             match whole {
+                // A function of its class can't.
+                .Class(_) if c.scope.member_in(whole, field) is .Some(.Global(_)) => (ty, .Some(c.problem(e.id, .Unassignable)))
                 // Its fields can change, wherever it came from. So can what's at a place in memory.
-                .Entity | .Pointer(_) => (ty, .None)
+                .Entity | .Class(_) | .Pointer(_) => (ty, .None)
                 // It only has a length.
                 .Array(_, _) => (ty, .Some(c.problem(e.id, .Unassignable)))
                 _ => (ty, refusal)
@@ -361,9 +432,18 @@ pub fn Checker.literal(mut c: Checker, id: u64, literal: Literal) {
 
 priv fn Checker.call(mut c: Checker, id: u64, callee: Expr, arguments: [Expr]) -> Type fails { Diagnostic } {
     let got = c.expr(callee)?
+    if is_random_range(callee, arguments, got) {
+        for i in 0..arguments.len() {
+            let got = c.expr(arguments[i])?
+            if !(got is .Float) && !c.becomes(arguments[i], got, .Float) { fail c.problem(arguments[i].id, .Mismatch { what: "argument ${i + 1}", want: .Float, got }) }
+        }
+        return .Float
+    }
     let .Function(result, params) = got else { fail c.problem(id, .NotCallable { got }) }
     let most = std.num.max(params.places(), ARGUMENT_PLACES)
-    if arguments.len() > most { fail c.problem(id, .TooManyArguments { got: arguments.len(), most }) }
+    // With `lax`, `...` only never gets the last of them.
+    let leaves_out = c.dialect.lax && params.varargs && arguments.len() <= MAX_ARGUMENTS
+    if arguments.len() > most && !leaves_out { fail c.problem(id, .TooManyArguments { got: arguments.len(), most }) }
     let places: u64 = 0
     // id's compiler doesn't count the arguments of a call with none, and Quake's code has such calls.
     let is_enough = arguments.len() >= params.list.len() || arguments.is_empty() || c.dialect.fills_in_arguments() || params.list[arguments.len()..].all { param => param.is_optional || param.default is .Some(_) }
@@ -377,8 +457,18 @@ priv fn Checker.call(mut c: Checker, id: u64, callee: Expr, arguments: [Expr]) -
         }
         places += if got is .Array(_, _) { 1 } else { got.places() }
     }
-    if places > most { fail c.problem(id, .TooManyArguments { got: places, most }) }
+    if places > most {
+        let problem: Problem = .TooManyArguments { got: places, most }
+        if !leaves_out { fail c.problem(id, problem) }
+        c.warn(id, problem)
+    }
     result.clone()
+}
+
+/// Whether this is `random(4)` or `random(1, 4)`, which give a number up to 4, or from 1 to 4. The engine's own `random`
+/// takes nothing.
+pub fn is_random_range(callee: Expr, arguments: [Expr], ty: Type) -> bool {
+    callee.kind is .Name("random") && (arguments.len() == 1 || arguments.len() == 2) && ty is .Function(.Float, params) && params.list.is_empty() && !params.varargs
 }
 
 /// Whether `!` takes a value of this type.
@@ -386,7 +476,7 @@ priv fn Checker.has_truth(c: Checker, ty: Type) -> bool {
     match ty {
         .Void | .Variant | .Named(_) | .Struct(_, _) | .Union(_, _) | .Array(_, _) => false
         .Field(_) => c.dialect.target is .Fte
-        .Float | .Vector | .Str | .Entity | .Function(_, _) | .Int | .Unsigned | .Int64 | .Unsigned64 | .Double | .Pointer(_) => true
+        .Float | .Vector | .Str | .Entity | .Class(_) | .Function(_, _) | .Int | .Unsigned | .Int64 | .Unsigned64 | .Double | .Pointer(_) => true
     }
 }
 

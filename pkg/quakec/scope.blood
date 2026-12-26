@@ -18,12 +18,26 @@ pub struct Scope {
     /// The parameters and locals of the function that this is in, a list for each block that has names of
     /// its own, from the outermost in. Outside functions there are none, and what's declared is global.
     pub blocks: Vec<Map<str, u64>> = []
+    /// Which of those in blocks last as long as the program.
+    priv lasting: Set<u64> = Set.new()
     /// What only the file that this is in knows, with those that it includes.
     pub unit: Unit = Unit {}
     /// Whether what's added now is `static`, and so belongs to that file.
     pub is_static: bool = false
     /// What the names of the program's own types stand for.
     priv types: Map<str, Type> = Map.new()
+    /// The classes defined so far.
+    priv classes: Map<str, Kin> = Map.new()
+    /// What the names of `accessor`s make of their values.
+    priv accessors: Map<str, Access> = Map.new()
+    /// Once there's one, the types of variables and functions as the program writes them, by their places in the list.
+    priv written: Map<u64, Type> = Map.new()
+    /// Likewise the members of each `struct`.
+    priv members: Map<str, Vec<Member>> = Map.new()
+    /// The class whose function this is in, or nothing.
+    pub class: str = ""
+    /// How many functions the entities of all classes together have in their fields.
+    priv links: u64 = 0
     /// The `enum`s whose numbers have names of their own: `RED` is `Colour::RED` too.
     priv enums: Set<str> = Set.new()
     /// What the globals start with that have been given a first value, and the length of each array, by what `key`
@@ -45,6 +59,10 @@ pub struct Unit {
 pub struct Ahead {
     pub ty: Type
     pub is_const: bool
+    /// Whether it's a variable whatever its type.
+    is_var: bool
+    /// Whether it has a first value.
+    is_set: bool
 }
 
 pub fn Scope.new(files: [File], move target: Target = .Id) -> Scope {
@@ -64,8 +82,14 @@ priv fn look_ahead(mut ahead: Map<str, Ahead>, file: File, is_static: bool, mut 
         match definition {
             .Declare(declaration) => if declaration.has(.Static) == is_static { expect(mut ahead, declaration) }
             .Enum(e) => if !is_static { expect(mut ahead, e.constants(target)) }
+            .Class(class) => if !is_static && class.members is .Some(_) { expect(mut ahead, class.maker()) }
             .Include(_, other) => if !is_static || !other.is_unit { look_ahead(mut ahead, other, is_static, mut target) }
             .Target(other) => target = other
+            .Accessor(accessor) => if !is_static {
+                for function in accessor.functions() {
+                    expect(mut ahead, function)
+                }
+            }
             .Struct(_) | .Alias(_) | .Frames(_) | .Flush(_) | .Flags(_, _, _) | .Noref(_) => {}
         }
     }
@@ -75,7 +99,7 @@ priv fn expect(mut ahead: Map<str, Ahead>, d: Declaration) {
     for declarator in d.declarators {
         // The first declaration is the one that counts, and an array has to come before what uses it.
         if declarator.extent is .One && !ahead.contains(declarator.name) {
-            ahead.insert(declarator.name.clone(), Ahead { ty: declarator.pointed(d.ty), is_const: d.has(.Const) })
+            ahead.insert(declarator.name.clone(), Ahead { ty: declarator.pointed(d.ty), is_const: d.has(.Const), is_var: d.has(.Var), is_set: declarator.value is .Some(_) })
         }
     }
 }
@@ -100,15 +124,16 @@ pub fn Scope.start_unit(mut s: Scope, file: File) -> Unit {
 
 /// The name of a global that's declared further on, and how, if that gives `name` its meaning: `origin_x` comes
 /// with `origin`.
-pub fn Scope.find_ahead(s: Scope, name: str) -> Option<(str, Ahead)> {
+pub fn Scope.find_ahead(s: Scope, found: str) -> Option<(str, Ahead)> {
+    let name = if found.starts_with("::") { found[2..] } else { found[..] }
     let is_part = s.expected(name) is .None && name.len() > 2 && name.byte(name.len() - 2) == '_'
     let whole = if is_part { name[0..name.len() - 2] } else { name }
-    let found = s.expected(whole)?
-    found.ty = s.resolve(found.ty)
-    if found.ty.problem() is .None { .Some((whole.clone(), found)) } else { .None }
+    let ahead = s.expected(whole)?
+    ahead.ty = s.resolve(ahead.ty)
+    if ahead.ty.problem() is .None { .Some((whole.clone(), ahead)) } else { .None }
 }
 
-priv fn Scope.expected(s: Scope, name: str) -> Option<Ahead> {
+fn Scope.expected(s: Scope, name: str) -> Option<Ahead> {
     if s.unit.ahead.get_cloned_str(name) is .Some(found) { return .Some(found) }
     s.ahead.get_cloned_str(name)
 }
@@ -131,15 +156,16 @@ pub fn Scope.find(s: Scope, name: str) -> Option<u64> {
     if plain.len() < name.len() { s.find_global(plain) } else { .None }
 }
 
-/// `RED` for `Colour::RED`, if the `enum` isn't a class, whose names always have both.
-priv fn Scope.plain(s: Scope, name: str) -> view str from { name } {
+/// `RED` for `Colour::RED`, if the `enum` isn't a class, whose names always have both. `::RED` is no other's.
+fn Scope.plain(s: Scope, name: str) -> view str from { name } {
+    if name.starts_with("::") { return name[2..] }
     if s.enums.is_empty() { return name }
     let at = name.find("::") catch { std.NotFound => return name }
     if s.enums.contains_str(name[..at]) { name[at + 2..] } else { name }
 }
 
 /// The global of this name. A `static` one hides another.
-priv fn Scope.find_global(s: Scope, name: str) -> Option<u64> {
+fn Scope.find_global(s: Scope, name: str) -> Option<u64> {
     if s.unit.find(name) is .Some(i) { return .Some(i) }
     s.globals.get_cloned_str(name)
 }
@@ -148,7 +174,7 @@ priv fn Scope.find_global(s: Scope, name: str) -> Option<u64> {
 priv fn Unit.find(unit: Unit, name: str) -> Option<u64> { if unit.names.is_empty() { .None } else { unit.names.get_cloned_str(name) } }
 
 /// The innermost local of this name, but for those in the first `outer` blocks.
-priv fn Scope.find_local(s: Scope, name: str, outer: u64) -> Option<u64> {
+fn Scope.find_local(s: Scope, name: str, outer: u64) -> Option<u64> {
     let i = s.blocks.len()
     while i > outer {
         i -= 1
@@ -166,6 +192,7 @@ pub fn Scope.find_declared(s: Scope, name: str, dialect: Dialect) -> Option<u64>
 
 pub fn Scope.add(mut s: Scope, name: str, i: u64) {
     if s.is_in_function() {
+        if s.is_static { let _ = s.lasting.insert(i) }
         s.blocks[s.blocks.len() - 1].insert(name.clone(), i)
     } else if s.is_static {
         s.unit.names.insert(name.clone(), i)
@@ -183,6 +210,15 @@ pub fn Scope.leave(mut s: Scope) { s.blocks.truncate(s.blocks.len() - 1) }
 /// Goes from a function to where names are global. To return to it, put what this gives in `blocks`.
 pub fn Scope.step_out(mut s: Scope) -> Vec<Map<str, u64>> { std.mem.take(mut s.blocks) }
 
+/// The names here that a function inside this one can use too, which are those of its `static` variables.
+pub fn Scope.shared(s: Scope) -> Map<str, u64> {
+    let names: Map<str, u64> = Map.new()
+    for block in s.blocks {
+        block.for_each { name, i => if s.lasting.contains(i) { names.insert(name.clone(), i) } else { let _ = names.remove(name) } }
+    }
+    names
+}
+
 /// Gives an `enum` its name, which stands for the type of its numbers.
 pub fn Scope.name_enum(mut s: Scope, e: Enum, target: Target) {
     let .Some(name) = e.name else { return }
@@ -191,7 +227,7 @@ pub fn Scope.name_enum(mut s: Scope, e: Enum, target: Target) {
 }
 
 /// Gives a type a name.
-priv fn Scope.name_type(mut s: Scope, name: str, ty: Type) { s.types.insert(name.clone(), s.resolve(ty)) }
+fn Scope.name_type(mut s: Scope, name: str, ty: Type) { s.types.insert(name.clone(), s.resolve(ty)) }
 
 /// Gives a `struct` or a `union` its name, and says why it can't have it if a program has no room for one. Then it gets
 /// no members, as those of a few that each hold the last twice wouldn't fit in memory.
@@ -208,6 +244,7 @@ pub fn Scope.name_struct(mut s: Scope, structure: Struct) -> Option<Problem> {
     let ty: Type = if structure.is_union { .Union(name.clone(), members) } else { .Struct(name.clone(), members) }
     let problem: Option<Problem> = if size > MAX_TYPES { .Some(.TooManyTypes { name: name.clone() }) } else { ty.excess(name) }
     s.name_type(name, if problem is .None { ty } else { .Struct(name.clone(), []) })
+    if !s.accessors.is_empty() { s.members.insert(name.clone(), structure.members.clone()) }
     problem
 }
 
@@ -230,7 +267,7 @@ pub fn Scope.resolve(s: Scope, ty: Type) -> Type {
         // A `struct` stays a name here, which `pointee` looks up.
         .Pointer(of) => s.resolve(of).pointer()
         .Function(result, params) => .Function(s.resolve(result), Params { list: s.resolve_all(params.list), varargs: params.varargs })
-        .Void | .Float | .Vector | .Str | .Entity | .Int | .Unsigned | .Int64 | .Unsigned64 | .Double | .Variant | .Struct(_, _) | .Union(_, _) | .Array(_, _) => ty.clone()
+        .Void | .Float | .Vector | .Str | .Entity | .Class(_) | .Int | .Unsigned | .Int64 | .Unsigned64 | .Double | .Variant | .Struct(_, _) | .Union(_, _) | .Array(_, _) => ty.clone()
     }
 }
 
@@ -288,8 +325,13 @@ pub fn Scope.set_value(mut s: Scope, name: str, value: Expr, ty: Type) -> Option
     .Some(literal)
 }
 
-/// Keeps the length of an array, which is known from then on.
-pub fn Scope.set_length(mut s: Scope, name: str, count: u64) { s.values.insert("${s.key(name)}.length", .Number(count.to_f32())) }
+/// Keeps the length of an array, which is known from then on, and how many bytes it takes.
+pub fn Scope.set_length(mut s: Scope, name: str, ty: Type) {
+    let .Array(_, count) = ty else { return }
+    let key = s.key(name)
+    s.values.insert("$key.length", .Number(count.to_f32()))
+    s.values.insert("$key.size", s.size_in_bytes(ty))
+}
 
 /// What a name's value is kept by. Several can have the same name if they're `static`, or a function's.
 priv fn Scope.key(s: Scope, name: str) -> str {
@@ -297,19 +339,48 @@ priv fn Scope.key(s: Scope, name: str) -> str {
     "$name:$own"
 }
 
+/// Whether a constant is declared again with the same number, but of another type, as headers from different places do.
+/// Then the first one stays.
+pub fn Scope.is_known_already(mut s: Scope, d: Declaration, declarator: Declarator) -> bool {
+    let name = declarator.name
+    if !d.has(.Const) || s.is_in_function() || !s.globals.contains_str(name) { return false }
+    let .Some(.Expr(e)) = declarator.value else { return false }
+    let .Some(first) = s.expected(name) else { return false }
+    let .Some(value) = s.known(e) else { return false }
+    let was = s.resolve(first.ty)
+    let ty = s.resolve(d.ty)
+    if !first.is_const || was == ty || !was.is_number() || !ty.is_number() { return false }
+    if !first.is_set && value.is_true() == .Some(false) { let _ = s.set_value(name, e, was) }
+    s.values.get_cloned_str(name) == .Some(value.converted(was))
+}
+
+/// Forgets a constant that's declared again with another number, so that this one is new, and says whether it was.
+pub fn Scope.forget_constant(mut s: Scope, d: Declaration, declarator: Declarator) -> bool {
+    let name = declarator.name
+    if !d.has(.Const) || s.is_in_function() || !s.globals.contains_str(name) { return false }
+    let .Some(.Expr(e)) = declarator.value else { return false }
+    let .Some(was) = s.values.get_cloned_str(name) else { return false }
+    let .Some(value) = s.known(e) else { return false }
+    if value.converted(was.type_of()) == was { return false }
+    let _ = s.globals.remove(name)
+    let _ = s.values.remove(name)
+    true
+}
+
 /// Whether `e` is known, and is the first value that a global of this type already has.
 pub fn Scope.has_value(s: Scope, name: str, e: Expr, ty: Type) -> bool { s.known(e) is .Some(value) && s.values.get_cloned_str(s.key(name)) == .Some(value.converted(ty)) }
 
 /// The value of `e` if that's always the same, where `is_constant` says whether a global is.
 pub fn Scope.fixed(s: Scope, e: Expr, is_constant: (str) -> bool) -> Option<Literal> {
-    if e.any({ inner => inner.kind is .Name(name) && !is_constant(name) }) { .None } else { s.known(e) }
+    // The name of an array only says which it is.
+    if e.any({ inner => inner.kind is .Name(name) && !is_constant(name) && !s.values.contains("${s.key(name)}.length") }) { .None } else { s.known(e) }
 }
 
 /// The value of `e` before the program starts.
 fn Scope.known(s: Scope, e: Expr) -> Option<Literal> {
     match e.kind {
         .Literal(literal) => .Some(literal.clone())
-        .Name(name) => s.values.get_cloned_str(s.key(name))
+        .Name(name) => if s.implied(e.id, name) is .Some(meant) { s.known(meant) } else { s.values.get_cloned_str(s.key(name)) }
         .Vector(parts) => {
             let v: [f32; 3] = [0.0, 0.0, 0.0]
             for i in 0..parts.len() {
@@ -319,6 +390,7 @@ fn Scope.known(s: Scope, e: Expr) -> Option<Literal> {
         }
         .Binary(op, left, right) => op.combine(s.known(left)?, s.known(right)?)
         .Member(Expr { kind: .Name(array), .. }, Expr { kind: .Name("length"), .. }) => s.values.get_cloned_str("${s.key(array)}.length")
+        .Member(array, Expr { kind: .Name("length"), .. }) => if s.type_in_globals(array)? is .Array(_, count) { .Some(.Number(count.to_f32())) } else { .None }
         .Cast(ty, value) => .Some(s.known(value)?.converted(s.resolve(ty.view())))
         .Not(operand) => {
             let value = s.known(operand)?
@@ -339,7 +411,21 @@ fn Scope.known(s: Scope, e: Expr) -> Option<Literal> {
             if first.is_true()? { .Some(first) } else { s.known(other) }
         }
         .SizeOfType(ty) => .Some(s.size_in_bytes(ty.view()))
-        .SizeOf(Expr { kind: .Name(name), .. }) if s.has_type(name) => .Some(s.size_in_bytes(.Named(name.clone())))
+        .SizeOf(Expr { kind: .Name(name), .. }) => if s.has_type(name) { .Some(s.size_in_bytes(.Named(name.clone()))) } else { s.values.get_cloned_str("${s.key(name)}.size") }
+        .SizeOf(Expr { kind: .Index(Expr { kind: .Name(name), .. }, _), .. }) => {
+            let key = s.key(name)
+            Op.Div.combine(s.values.get_cloned_str("$key.size")?, s.values.get_cloned_str("$key.length")?.converted(.Int))
+        }
+        _ => .None
+    }
+}
+
+/// The type of a global, or of a part of one, that isn't an array whose length its declaration leaves out.
+priv fn Scope.type_in_globals(s: Scope, e: Expr) -> Option<Type> {
+    match e.kind {
+        .Name(name) => if s.find_local(name, 0) is .None { .Some(s.find_ahead(name)?.1.ty) } else { .None }
+        .Member(whole, Expr { kind: .Name(name), .. }) => .Some(s.resolve(s.type_in_globals(whole)?.member(name)?.ty))
+        .Index(whole, _) => if s.type_in_globals(whole)? is .Array(of, _) { .Some(of.clone()) } else { .None }
         _ => .None
     }
 }

@@ -22,10 +22,12 @@ let text = file.to_source()                     // parses to the same tree again
 | [preprocess.blood](preprocess.blood) | The lines that start with `#`, such as `#define` |
 | [macro.blood](macro.blood) | What a `#define` makes a name stand for |
 | [condition.blood](condition.blood) | What an `#if` asks |
-| [parse.blood](parse.blood), [parse/statement.blood](parse/statement.blood), [parse/expression.blood](parse/expression.blood) | Build the tree |
+| [parse.blood](parse.blood), [parse/statement.blood](parse/statement.blood), [parse/expression.blood](parse/expression.blood), [parse/class.blood](parse/class.blood), [parse/accessor.blood](parse/accessor.blood) | Build the tree |
 | [check.blood](check.blood), [check/statement.blood](check/statement.blood), [check/expression.blood](check/expression.blood) | Check names and types |
 | [dialect.blood](dialect.blood) | How the QuakeC of `fteqcc` differs from that of `qcc` |
 | [standing.blood](standing.blood) | What becomes of a function that's given another body |
+| [class.blood](class.blood) | What a `class` has, and what it takes from the one before it |
+| [accessor.blood](accessor.blood) | What an `accessor` says of reading and setting parts of its type |
 | [scope.blood](scope.blood) | What a name means, for the checker and the compiler |
 | [print.blood](print.blood) | Writes a tree back as QuakeC |
 | [project.blood](project.blood) | Reads a program's files, from its `progs.src` on |

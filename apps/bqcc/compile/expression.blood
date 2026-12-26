@@ -10,7 +10,7 @@ priv const MAX_STATEMENTS: u64 = 0x40_0000
 pub fn Compiler.expr(mut c: Compiler, e: quakec.Expr) -> Value {
     match e.kind {
         .Literal(literal) => c.constant(literal)
-        .Name(name) => c.value_of_name(name)
+        .Name(name) => if c.scope.implied(e.id, name) is .Some(meant) { c.expr(meant) } else { c.value_of_name(name) }
         .Member(_, _) | .Index(_, _) | .Follow(_) => c.load(c.target(e))
         .Address(target) => {
             // Whatever gets it can change what's there.
@@ -27,7 +27,7 @@ pub fn Compiler.expr(mut c: Compiler, e: quakec.Expr) -> Value {
         }
         .SizeOfType(ty) => c.constant(c.scope.size_in_bytes(ty.view()))
         .Vector(parts) => c.vector(parts)
-        .Call(callee, arguments) => c.call(callee, arguments)
+        .Call(callee, arguments) => if c.scope.spawned(callee, arguments) is .Some((at, class)) { c.spawn(class, arguments, at) } else { c.call(callee, arguments) }
         .Not(operand) => {
             let value = c.expr(operand)
             if value.ty.is_wide() { return c.apply(.Eq, value, c.constant(quakec.Literal.Number(0.0).converted(value.ty))) }
@@ -60,10 +60,17 @@ pub fn Compiler.expr(mut c: Compiler, e: quakec.Expr) -> Value {
             c.run(first)
             c.expr(second)
         }
+        .Made(made) => {
+            let whole = c.temporary(c.scope.resolve(made.view().ty))
+            c.first_value("", whole, made.view().value, false)
+            whole
+        }
+        // It's for `spawn` alone.
+        .Labelled(_, value) => c.expr(value)
         .Function(unnamed) => {
             // No name in a program has a `{` in it.
             let i = c.define_global("{${c.defs.len()}}", c.scope.resolve(unnamed.view().ty))
-            c.unnamed.push((i, unnamed.view().body.clone()))
+            c.unnamed.push(Unnamed { i, ty: unnamed.view().ty.clone(), body: unnamed.view().body.clone(), names: c.scope.shared() })
             Value { at: c.defs[i].at, ty: c.defs[i].ty.clone() }
         }
     }
@@ -102,8 +109,9 @@ pub fn Compiler.operation(mut c: Compiler, code: progs.Opcode, a: u64, b: u64, t
 }
 
 /// Calls a function. The result is where the next call will put its own: see `hold`.
-priv fn Compiler.call(mut c: Compiler, callee: quakec.Expr, arguments: [quakec.Expr]) -> Value {
-    let function = c.expr(callee)
+fn Compiler.call(mut c: Compiler, callee: quakec.Expr, arguments: [quakec.Expr]) -> Value {
+    let Callee { function, entity } = if c.scope.has_classes() { c.callee(callee, arguments) } else { Callee { function: c.expr(callee) } }
+    if quakec.is_random_range(callee, arguments, function.ty) { return c.random_range(function, arguments) }
     let none: Vec<quakec.Param> = []
     let params = match function.ty {
         .Function(_, params) => params.list.view_of()
@@ -122,10 +130,12 @@ priv fn Compiler.call(mut c: Compiler, callee: quakec.Expr, arguments: [quakec.E
     if !left_out.is_empty() {
         // Their names are those of globals, whatever the caller's locals are called.
         let blocks = c.scope.step_out()
+        let class = std.mem.take(mut c.scope.class)
         for argument in left_out {
             c.argument(argument, params, mut values)
         }
         c.scope.blocks = move blocks
+        c.scope.class = class
     }
     // The words to pass, three at a time.
     let words: Vec<u64> = []
@@ -135,23 +145,46 @@ priv fn Compiler.call(mut c: Compiler, callee: quakec.Expr, arguments: [quakec.E
         }
     }
     let count = std.num.min(words.len(), progs.MAX_PARMS)
-    if c.dialect.target is .Fte && count > 0 {
-        // These take the first two themselves.
-        for i in 2..words.len() {
+    // FTEQW's calls take the first two themselves, from where they are.
+    let taken: u64 = if c.dialect.target is .Fte { std.num.min(count, 2) } else { 0 }
+    if c.dialect.keeps_values() {
+        for i in taken..words.len() {
             c.pass_words(words[i], i)
         }
+    }
+    let old: Option<Value> = .None
+    if entity is .Some(other) {
+        let me = c.value_of_name("::self").at
+        for i in 0..taken {
+            if words[i] == me { words[i] = c.duplicate(Value { at: me, ty: .Entity }).at }
+        }
+        old = .Some(c.become(other))
+    }
+    if taken > 0 {
         c.emit(Instruction { code: CALLS_WITH_VALUES[count - 1], a: function.at, b: words[0], c: if count > 1 { words[1] } else { 0 } })
     } else {
-        if c.dialect.keeps_values() {
-            for i in 0..words.len() {
-                c.pass_words(words[i], i)
-            }
-        }
         c.emit(Instruction { code: CALLS[count], a: function.at })
     }
+    if old is .Some(me) { c.restore(me) }
     let ty: quakec.Type = if function.ty is .Function(result, _) { result.clone() } else { .Void }
     let result = Value { at: progs.RETURN, ty }
     if outs.is_empty() { result } else { c.take_back(result, outs) }
+}
+
+/// `random(most)` or `random(least, most)`
+priv fn Compiler.random_range(mut c: Compiler, function: Value, arguments: [quakec.Expr]) -> Value {
+    let least = c.wanted(arguments[0], .Float)
+    let most = least.clone()
+    if arguments.len() == 2 {
+        least = c.keep(c.hold(least, arguments[1]))
+        most = c.keep(c.wanted(arguments[1], .Float))
+    }
+    if c.dialect.target is .Fte { return if arguments.len() == 1 { c.operation(.Rand1, most.at, 0, .Float) } else { c.operation(.Rand2, least.at, most.at, .Float) } }
+    most = c.keep(most)
+    let range = if arguments.len() == 1 { most } else { c.apply(.Sub, most, least) }
+    c.emit(Instruction { code: CALLS[0], a: function.at })
+    let random = c.apply(.Mul, Value { at: progs.RETURN, ty: .Float }, range)
+    if arguments.len() == 1 { random } else { c.apply(.Add, least, random) }
 }
 
 /// How many places these values take in a call.
@@ -270,7 +303,8 @@ pub fn Compiler.hold(mut c: Compiler, value: Value, next: quakec.Expr) -> Value 
 /// Whether evaluating an expression can call anything. In a program with an `itof` or an `ftoi`, that's so of all that
 /// could turn an `int` into a `float`, or a `float` into an `int`.
 pub fn Compiler.can_call(c: Compiler, e: quakec.Expr) -> bool {
-    e.has_call() || c.has_converter && c.dialect.target is .Id && e.any { inner => inner.kind is .Assign(_, _) | .Cast(_, _) | .Ternary(_, _, _) | .Vector(_) }
+    if e.has_call() || c.scope.has_accessors() && e.any({ inner => inner.kind is .Member(_, _) | .Index(_, _) && c.scope.is_property(inner) }) { return true }
+    c.has_converter && c.dialect.target is .Id && e.any { inner => inner.kind is .Assign(_, _) | .Cast(_, _) | .Ternary(_, _, _) | .Vector(_) }
 }
 
 /// A value that the next call won't change: the result of a call, or a part of one, is copied.
@@ -329,12 +363,14 @@ pub fn Compiler.copy_words(mut c: Compiler, from: u64, to: u64, count: u64) {
 
 priv fn Compiler.binary(mut c: Compiler, op: quakec.Op, left: quakec.Expr, right: quakec.Expr) -> Value {
     if op is .And | .Or { return c.logic(op, left, right) }
-    let a = c.hold(c.expr(left), right)
-    c.apply(op, a, c.expr(right))
+    let a = c.hold(c.address_or_value(left), right)
+    c.apply(op, a, c.address_or_value(right))
 }
 
 /// An operator between two values.
 pub fn Compiler.apply(mut c: Compiler, op: quakec.Op, a: Value, b: Value) -> Value {
+    if a.ty is .Variant && !(b.ty is .Variant) { return c.apply(op, a.as_type(b.ty), b) }
+    if b.ty is .Variant && !(a.ty is .Variant) { return c.apply(op, a, b.as_type(a.ty)) }
     if c.dialect.target is .Id {
         // An `int` that's known is a `float` beside one.
         if a.ty is .Float | .Vector && b.ty.is_whole() && c.known(b) is .Some(_) { return c.apply(op, a, c.converted(b, .Float)) }
@@ -386,8 +422,14 @@ priv fn Compiler.ternary(mut c: Compiler, condition: quakec.Expr, yes: quakec.Ex
         c.land(end)
         return other
     }
-    // A number that's written out is what the other side is.
-    if is_number && other.ty.is_number() && !(other.ty is .Float) {
+    // `value` can still become a `float`, where it's copied.
+    if value.ty is .Int && other.ty is .Float && !no.is_whole_number() && c.dialect.target is .Fte {
+        result = result.as_type(.Float)
+        c.code[copied] = Instruction { code: .ConvItoF, a: value.at, c: result.at }
+    }
+    // A number that's written out is what the other side is, and so is a `0` beside an entity or the like.
+    let is_none = yes.is_none() && !other.ty.is_number() && other.ty.words() == 1
+    if is_none || is_number && other.ty.is_number() && !(other.ty is .Float) {
         result = if other.ty.is_wide() { c.temporary(other.ty) } else { Value { ty: other.ty.clone(), ..result } }
         c.code[copied] = Instruction { code: store(other.ty), a: c.converted(value, other.ty).at, b: result.at }
     }

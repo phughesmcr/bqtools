@@ -183,6 +183,7 @@ With `--std qcc` it also tells you what id's compiler loses:
 - **Another name for a field**, as in `.float t_length = length;`, an `int`, a `__variant`, and a `$flush` after a `$frame` line. Refused.
 - **Functions held in variables, given a vector or a text that may change**, as in `self.push (self.origin)`. Blood won't lend them to a function that it doesn't know, which could keep them. The function's type would have to say `move`, and `qc2b` only writes that for functions that it knows. Refused.
 - **The engine's enums as plain numbers**, where two of them are compared for which is more, as in `self.solid > other.solid`, a channel or a range is compared so with anything, or one is given a number that it has no name for, as in `self.solid = 2.5`. Only channels and ranges can be any number. Refused.
+- **Classes, and an `accessor` with properties.** Refused.
 - **Text that isn't UTF-8**, as in a game from the days of code pages, or with Quake's gold letters as bytes from 128 up. A `str` can't hold it. Refused.
 - **Fields held in variables.** A function can take a field, if every call names it, as in `seek (target)`. One that's worked out, or that comes from a variable, is refused, and so is such a function as a value.
 - **A `switch` that doubles again and again.** Each `case` that runs on, and each `if` with a `break`, has what comes after it written twice. More than 10,000 statements in one function are refused.
