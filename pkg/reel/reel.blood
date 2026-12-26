@@ -1,0 +1,211 @@
+/// What a card has to do for a picture: a list of steps, and the numbers that the shaders read meanwhile. Whoever has a card goes
+/// through it from the first step to the last, and needn't know what a level is.
+namespace reel
+
+/// A program for the card. The first eight draw a `strokes.Shape`, and have its number.
+@derive(Copy, Eq, Show, std.arena.Ordinal)
+pub enum Shader { Wall, Fence, Liquid, Sky, Skin, Board, Shard, Dot, Blank, Last }
+
+/// How many lists `strokes` has numbers for, up to a whole number of fours.
+const LISTS: u64 = 24
+
+/// None of `frame`, `stand` and `pose` has more groups of four numbers than this. A card may be given more than a shader takes: it leaves
+/// the rest.
+pub const MOST_FOURS: u64 = 32
+
+/// One step: triangles that are drawn in one go. The last one is with `Shader.Last`, reads what the others drew, and has no depth.
+///
+/// All its parts are numbers of four bytes, so a page can read it too.
+@derive(Copy, strokes.Words) @repr(C)
+pub struct Step {
+    /// The number of its `Shader`, its `strokes.Ink` and its `strokes.Depth`.
+    pub shader: u32
+    pub ink: u32 = 0
+    pub depth: u32 = 0
+    /// How far it's pushed back, in the steps in which a slope counts.
+    pub push: f32 = 0.0
+    /// The depth of what is as near as can be. What's as far as can be has 0.
+    pub nearest: f32 = 1.0
+    /// Whether `Reel.corners` says which corners the triangles have. If not, they're numbered.
+    pub is_listed: u32 = 0
+    /// The first corner, and how many there are.
+    pub first: u32 = 0
+    pub count: u32 = 3
+    /// Where in the picture it draws, from the upper left corner. That can go beyond its edges.
+    pub left: u32
+    pub top: u32
+    pub width: u32
+    pub height: u32
+    /// Where in `Reel.uniforms` the numbers start that the shaders have as `frame`, `stand` and `pose`.
+    pub frame: u32
+    pub stand: u32 = 0
+    pub pose: u32 = 0
+}
+
+pub struct Reel {
+    /// The size of the picture, and how many samples each pixel should have.
+    pub width: u64 = 0
+    pub height: u64 = 0
+    pub samples: u32 = 1
+    priv anisotropy: u32 = 1
+    pub steps: Vec<Step> = []
+    /// What the shaders read as `world`. It stays the same for many pictures, so it's empty if they have it already.
+    pub world: Vec<u32> = []
+    /// What they read as `fresh`, and the corners of the triangles. Both are new for each picture.
+    pub fresh: Vec<u32> = []
+    pub corners: Vec<u32> = []
+    /// The numbers for `frame`, `stand` and `pose`.
+    pub uniforms: Vec<u32> = []
+    /// Where each list starts, by its number in `strokes`.
+    priv starts: [u32; 24] = [0; 24]
+    priv places: Vec<strokes.Place> = []
+    priv world_turn: u64 = 0
+    /// How many films the world had then. One can come at any time.
+    priv film_count: u64 = 0
+}
+
+pub fn Reel.new() -> Reel { Reel {} }
+
+/// Has the next picture bring the world again, for a card that has lost it.
+pub fn Reel.start_over(mut r: Reel) { r.world_turn = 0 }
+
+/// Starts a picture of several views. It's black where none of them is.
+pub fn Reel.begin(mut r: Reel, width: u64, height: u64, samples: u32 = 1, anisotropy: u32 = 1) {
+    r.width = width
+    r.height = height
+    r.samples = samples
+    r.anisotropy = std.num.clamp(anisotropy, 1, 16)
+    r.steps.clear()
+    // This one can be large, and it's rarely needed again.
+    r.world = []
+    r.fresh.clear()
+    r.corners.clear()
+    r.uniforms.clear()
+}
+
+/// Adds one view, in a part of the picture. If the listing doesn't have the level, what is there already stays behind it. It should be
+/// the same listing each time, filled anew: its turn says whether the world is another one.
+pub fn Reel.add(mut r: Reel, world: render.World, listing: render.Listing, area: render.Area) {
+    if area.width == 0 || area.height == 0 || area.left >= r.width || area.top >= r.height { return }
+    if r.world_turn != listing.world_turn || r.film_count != world.films.len() { r.take_world(world, listing.world_turn) }
+    let bends = r.take_lists(listing)
+    let frame = r.put_frame(strokes.frame_of(world, listing, area, r.anisotropy))
+    let plain = Step { shader: 0, left: area.left.to_u32(), top: area.top.to_u32(), width: area.width.to_u32(), height: area.height.to_u32(), frame }
+    if !r.steps.is_empty() {
+        let ink: strokes.Ink = if listing.shows_level { .Over } else { .Unseen }
+        r.steps.push(Step { shader: index(Shader.Blank), ink: index(ink), depth: index(strokes.Depth.Empties), ..plain })
+    }
+    // The level's own corners come first, and those of the rest after them.
+    let level = r.corners.len().to_u32()
+    r.corners.append_copy(listing.level_corners)
+    let rest = r.corners.len().to_u32()
+    r.corners.append_copy(listing.corners)
+    for run in listing.runs {
+        let stroke = strokes.Stroke.of(run)
+        // A new shape doesn't show as long as there are no shaders for it here.
+        if index(stroke.shape) >= index(Shader.Blank) { continue }
+        let stand = strokes.stand_for(listing, run)
+        let step = Step {
+            shader: index(stroke.shape), ink: index(stroke.ink), depth: index(stroke.depth), push: stroke.push, nearest: stand.nearness / stand.nearest
+            first: stroke.first, count: stroke.count, stand: r.put(stand), ..plain
+        }
+        match stroke.source {
+            .Level => {
+                step.is_listed = 1
+                step.first += level
+            }
+            .Frame => {
+                step.is_listed = 1
+                step.first += rest
+            }
+            .Figure(i) => step.pose = r.put(strokes.pose_of(listing.bodies[run.body.to_u64()], run.texture, r.places[i.to_u64()], bends[run.body.to_u64()]))
+            .Own => {}
+        }
+        r.steps.push(step)
+    }
+}
+
+/// Gives the picture its tone. That's the last step.
+pub fn Reel.finish(mut r: Reel, tone: render.Tone) {
+    let ripple = tone.ripple.waves(r.width, r.height)
+    r.put_list(strokes.TONES, tone.numbers())
+    r.put_list(strokes.WAVES, ripple)
+    let (width, height) = (r.width.to_u32(), r.height.to_u32())
+    let frame = r.put_frame(strokes.Frame { width: width.to_f32(), height: height.to_f32(), sways: strokes.bit(!ripple.is_empty()) })
+    r.steps.push(Step { shader: index(Shader.Last), left: 0, top: 0, width, height, frame })
+    fill_line(mut r.fresh)
+}
+
+/// Adds numbers up to the end of a line of the texture, as cards take whole lines.
+priv fn fill_line(mut words: Vec<u32>) { while words.len() % (ACROSS * 4) != 0 { words.push(0) } }
+
+/// How many lines of the texture these take.
+pub fn lines_of(words: [u32]) -> u64 { words.len() / (ACROSS * 4) }
+
+priv fn index<T: std.arena.Ordinal>(one: T) -> u32 { std.arena.Ordinal.index(one).to_u32() }
+
+/// Takes all that stays as long as the world does.
+priv fn Reel.take_world(mut r: Reel, world: render.World, turn: u64) {
+    r.world = []
+    r.put_in_world(strokes.CORNERS, strokes.corners_of(world))
+    r.put_in_world(strokes.PLATES, [strokes.Plate.of(face) for face in world.faces])
+    r.put_in_world(strokes.PAINTINGS, [strokes.Painting.of(texture) for texture in world.textures.list])
+    r.put_in_world(strokes.TIPS, strokes.tips_of(world))
+    r.add_to_world(strokes.VERTICES, strokes.vertices_of(world))
+    r.add_to_world(strokes.LIGHT, strokes.light_of(world))
+    if world.sky is .Some(box) { r.add_to_world(strokes.SKY, box.texels) }
+    r.add_to_world(strokes.TEXELS, world.textures.texels)
+    let (films, texels) = strokes.films_of(world)
+    r.put_in_world(strokes.FILMS, films)
+    r.add_to_world(strokes.FILM_TEXELS, texels)
+    fill_line(mut r.world)
+    r.places = strokes.places_of(world)
+    r.world_turn = turn
+    r.film_count = world.films.len()
+}
+
+priv fn Reel.put_in_world<T: strokes.Words>(mut r: Reel, list: u64, all: Vec<T>) {
+    r.starts[list] = r.world.len().to_u32()
+    for one in all { strokes.Words.put(one, mut r.world) }
+}
+
+priv fn Reel.add_to_world(mut r: Reel, list: u64, words: Vec<u32>) {
+    r.starts[list] = r.world.len().to_u32()
+    r.world.append_copy(words)
+}
+
+/// Takes what is new in each picture, and returns what `strokes.Pose.bends` says for each body.
+priv fn Reel.take_lists(mut r: Reel, listing: render.Listing) -> Vec<u32> {
+    r.put_list(strokes.SHOWN, listing.calm)
+    r.fresh.append_copy(listing.pressed)
+    r.put_list(strokes.STYLES, listing.styles)
+    r.put_list(strokes.SLIDES, listing.slides)
+    r.put_list(strokes.BULBS, strokes.bulbs_of(listing))
+    r.put_list(strokes.BOARDS, [strokes.Board.of(panel) for panel in listing.panels])
+    r.put_list(strokes.SHARDS, [strokes.Shard.of(flap) for flap in listing.flaps])
+    r.put_list(strokes.DOTS, [strokes.Dot.of(disc) for disc in listing.discs])
+    let (bends, starts) = strokes.bends_of(listing.bodies)
+    r.put_list(strokes.BENDS, bends)
+    starts
+}
+
+priv fn Reel.put_list<T: strokes.Words>(mut r: Reel, list: u64, all: [T]) {
+    r.starts[list] = r.fresh.len().to_u32()
+    for one in all { strokes.Words.put(one, mut r.fresh) }
+}
+
+/// Puts numbers for the shaders where a new group of four starts, and returns where that is.
+priv fn Reel.put<T: strokes.Words>(mut r: Reel, one: T) -> u32 {
+    let start = r.uniforms.len()
+    strokes.Words.put(one, mut r.uniforms)
+    while r.uniforms.len() % 4 != 0 { r.uniforms.push(0) }
+    start.to_u32()
+}
+
+/// The same for what a view has in common. It comes after the starts of all lists.
+priv fn Reel.put_frame(mut r: Reel, frame: strokes.Frame) -> u32 {
+    let start = r.uniforms.len()
+    for one in r.starts { r.uniforms.push(one) }
+    let _ = r.put(frame)
+    start.to_u32()
+}
