@@ -15,17 +15,20 @@ The tour leaves out the compilers and the renderer. To read those, start with [q
 | Effects: `needs` lists everything a function can touch | [bqcvm/cli/commands.blood](apps/bqcvm/cli/commands.blood) |
 | Services and layers: `main` provides the real system, tests an imaginary one | [qcvm/machine/console.blood](pkg/qcvm/machine/console.blood), [bqcvm/cli/commands_tests.blood](apps/bqcvm/cli/commands_tests.blood) |
 | Parallel work: every level at once, with the results in order | [bqserver/cli/check.blood](apps/bqserver/cli/check.blood) |
+| `scope`, `fork` and channels: `compile_along` compiles what another core has checked so far | [bqcc/compile.blood](apps/bqcc/compile.blood) |
+| Atomics, and a `linear struct`: a ring between two threads that never wait for each other | [speaker/ring.blood](pkg/speaker/ring.blood) |
 | Typed errors: `fails`, `?` and `catch` | [bqcvm/cli/open.blood](apps/bqcvm/cli/open.blood) |
 | Enums and exhaustive `match` | [qcserver/physics/turn.blood](pkg/qcserver/physics/turn.blood), [qcserver/game/outbox.blood](pkg/qcserver/game/outbox.blood) |
 | Recursive enums and your own `Show` | [qcvm/machine/expressions_tests.blood](pkg/qcvm/machine/expressions_tests.blood) |
 | Generics, traits, and enums that derive their own names | [qcvm/machine/definitions.blood](pkg/qcvm/machine/definitions.blood) |
+| A derive of your own: `@derive(Words)` turns a struct into the numbers that a shader reads | [strokes/words.blood](pkg/strokes/words.blood) |
 | Value types and borrowing | [qcvm/math/vec3.blood](pkg/qcvm/math/vec3.blood), [qcvm/machine/memory.blood](pkg/qcvm/machine/memory.blood) |
 | Constant tables | [progs/op.blood](pkg/progs/op.blood) |
 | Contracts: `requires` and `ensures` | [qcvm/machine/calls.blood](pkg/qcvm/machine/calls.blood), [qcvm/builtins/random.blood](pkg/qcvm/builtins/random.blood) |
 | Safe code that is fast: sizes that let the compiler drop bounds checks, and `defer` | [qcvm/machine/loop.blood](pkg/qcvm/machine/loop.blood) |
 | Budgets: a test that fails if the interpreter allocates | [qcvm/machine/run_tests.blood](pkg/qcvm/machine/run_tests.blood) |
 | Fuzzing: damaged files never crash it | [progs/load_tests.blood](pkg/progs/load_tests.blood), [qcserver/world/level_tests.blood](pkg/qcserver/world/level_tests.blood) |
-| Property tests: random programs against Blood's own answers | [qcvm/machine/expressions_tests.blood](pkg/qcvm/machine/expressions_tests.blood) |
+| Property tests: random programs against Blood's own answers | [qcvm/machine/expressions_tests.blood](pkg/qcvm/machine/expressions_tests.blood), [bench/transpiled_tests.blood](bench/transpiled_tests.blood) |
 
 ## 1. The front door
 
@@ -58,6 +61,7 @@ The interpreter is a loop around a `match`. There are two: `loop.blood` does the
 - **Rules that check themselves.** `CallStack.leave` says `requires s.depth() > 0`, so a call that breaks the rule stops there and gets the blame. [qcvm/builtins/random.blood](pkg/qcvm/builtins/random.blood) has the other half: `ensures`, a promise about the result.
 - **Borrowing is the default.** `Memory.float(m, ..)` only looks. `mut m` may change it, and `move` gives it away. The signature says which.
 - **Safe can be fast.** An operand has 16 bits, and there are always enough globals for the largest one. The compiler works out that no operand can miss, so `loop.blood` has the checks that make it safe and doesn't pay for them. Which field of which entity to load is up to the program, so `Rows` checks that every time.
+- **Two statements in one go.** A comparison is nearly always followed by a jump that asks for its result. The loop does both at once, as the slowest part of an interpreter is to find out what comes next.
 - **`defer` for what must happen on every way out.** The loop keeps its place in a local, which is quicker, and one `defer` writes it back whether the loop returns or fails.
 - **A bad program can't hurt the host.** Everything that can go wrong is a variant of `Fault.Kind`. There are limits on how deep calls go, how many statements a call can run, how many entities there are, and how much memory their fields and a program's own text take. Time has none: a `find` is one statement, and it walks every entity.
 - **A service of its own.** [qcvm/machine/console.blood](pkg/qcvm/machine/console.blood) is the smallest useful effect: a `service` with one function, a `layer` that prints and one that doesn't. Most tests use the quiet one.
@@ -114,6 +118,12 @@ Together they make engine code read like the game: `vm.set_vector(e, .Velocity, 
 - **Looking changes nothing.** `Server.view` borrows the server and returns a value. Ask twice and you get the same, which makes it easy to test.
 - **Try it on a copy.** `Game.enter` starts a level in a clone of the server. If anything fails, the old one was never touched.
 
+[qcvm/state/adopt.blood](pkg/qcvm/state/adopt.blood), then [qcserver/game/adopt.blood](pkg/qcserver/game/adopt.blood), change a game's program [while it runs](README.md#live-code)
+
+- **Two programs, one memory.** Each program has its own numbers for its variables, functions and texts, but both have the names. So the memory stays, and `Vm.adopt` gives each number in it the new program's meaning.
+- **What can't go along has a type.** A monster may be about to run a function that is gone. `Vm.adopt` returns that as a `Stray`. It knows nothing of monsters, so the server decides what this one does instead.
+- **A shortcut, checked against the long way.** [Its test](pkg/qcvm/state/adopt_tests.blood) fills the memory at random. `adopt` has to leave the same state as a game that was saved, and loaded with the new program.
+
 [bqserver/cli/check.blood](apps/bqserver/cli/check.blood) runs every level in a PAK at once, on all the processor's cores.
 
 - **Threads that can't trip over each other.** `par_map_dynamic` gives each level to whichever thread is free, and hands back the results in order. Each level gets a server of its own. Blood refuses to compile a task that uses a service that isn't marked `shareable`.
@@ -141,6 +151,7 @@ Good ones to start with:
 - [disk/archive_tests.blood](pkg/disk/archive_tests.blood) reads and writes files that only exist in memory, with `MemFs`.
 - [bqserver/cli/commands_tests.blood](apps/bqserver/cli/commands_tests.blood) plays a whole game that way. The commands can't tell, because they only ever asked for `std.sys.Fs`.
 - [qcvm/machine/expressions_tests.blood](pkg/qcvm/machine/expressions_tests.blood) makes up expressions, runs them on the VM, and checks the answers against Blood's own arithmetic.
+- [bench/transpiled_tests.blood](bench/transpiled_tests.blood) makes up whole games in Blood that print what runs in which order. As QuakeC they have to print the same. [bench/translated_tests.blood](bench/translated_tests.blood) goes the other way, and [bench/round_trip_tests.blood](bench/round_trip_tests.blood) compiles QuakeC, turns it back into source, and runs both.
 - [qcserver/world/level_tests.blood](pkg/qcserver/world/level_tests.blood) has a fuzz test. It takes a `std.Tape` of random choices, and Blood runs it many times. Try more with `blood test -k "damaged levels" --seeds 1000`.
 
 ## Change something
