@@ -41,6 +41,7 @@ It draws the level with its textures, its light, its fog, its water and its sky,
 | [renderer.blood](renderer.blood) | Goes through the level from near to far, and makes a plan of what is in the picture |
 | [plan.blood](plan.blood) | That plan: polygons, and how each lies in the picture |
 | [changes.blood](changes.blood) | Finds out what has changed since the last frame, so that only that is coloured |
+| [strips.blood](strips.blood) | Which columns of a row those are |
 | [hidden.blood](hidden.blood) | Says what can't show in a picture, whatever it does |
 | [bands.blood](bands.blood) | Colours the picture by the plan, on every core |
 | [veils.blood](veils.blood) | What you look through: water, glass and ghosts, from back to front |
@@ -90,7 +91,7 @@ A picture of 4 by 3 shows as many degrees from left to right as `fov` says, and 
 
 ### What stays as it is
 
-While you stand still, most of the picture doesn't change. `renderer.renew` draws like `draw`, but it holds the new plan against the last one, polygon by polygon, and colours only what is around those that differ. It returns whether there were any. `picture.freshen(tone, mut bytes)` then brings the bytes for the window up to date in the same places. The picture is the same as a new one, and a test says so.
+While you stand still, most of the picture doesn't change. `renderer.renew` draws like `draw`, but it holds the new plan against the last one, polygon by polygon, and colours only what is around those that differ. What's between two of them stays as it is. It returns whether there were any. `picture.freshen(tone, mut bytes)` then brings the bytes for the window up to date in the same places. The picture is the same as a new one, and a test says so.
 
 `Scene.flow_time` holds back liquids, the sky and lights that flicker, which would change a lot of the picture in every frame. `renderer.may_show(picture, low, high)` says whether anything in a box could show, so that a monster behind a wall is no reason for another frame.
 
