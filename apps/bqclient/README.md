@@ -54,7 +54,16 @@ It looks for Quake in the folder that you're in and those around that, in the fo
 | `--command TEXT` | A console command that runs before the game starts, such as `skill 2`. You can give several |
 | `--saves DIR` | Where [saves and the config](#saves-and-the-config) go |
 
-What launchers and guides write for other engines works too: `-basedir` and `-game` with one dash, `-hipnotic`, `-rogue`, `-quoth`, and `+COMMAND` with its words. Options about memory and the size of the window, such as `-heapsize 256000`, do nothing.
+What launchers and guides write for other engines works too: `-basedir` and `-game` with one dash, `-hipnotic`, `-rogue`, `-quoth`, and `+COMMAND` with its words. So do these, for which there are settings and commands too:
+
+| Option | |
+|---|---|
+| `-fullscreen`, `-window` | Fill the screen, or don't, from now on. [bqwindow](../bqwindow/README.md#full-screen) keeps that |
+| `-nosound`, `-nomusic`, `-nocdaudio`, `-noextmusic`, `-nomouse` | Do without the sound, the music or the mouse this time |
+| `-listen 4`, `-port 26005` | Make room for so many, 8 without a number, and say where they join: [see below](#your-own-game) |
+| `-nolan`, `-noudp` | Let nobody join |
+
+Options about memory and the size of the window, such as `-heapsize 256000`, do nothing. Neither do `-ip`, `-noipx`, `-sndspeed`, `-protocol` and `-fitz`, but the console says so. `-dedicated` is another program here: [bqserver](../bqserver/README.md#a-server-to-play-on).
 
 `game NAME` in the console changes to a mod or back to `id1` while the game runs, `mods` lists those that there are, and `maps` the levels.
 

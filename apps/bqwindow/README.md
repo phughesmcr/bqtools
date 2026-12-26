@@ -78,6 +78,7 @@ The game waits while the menu, the list of keys or the console is open, and whil
 | `sensitivity` | 3 | How far your head turns for a motion of the mouse |
 | `m_yaw`, `m_pitch` | 0.022 | The same to the side, and up and down. With `m_pitch -0.022`, up is down |
 | `in_windowed_mouse` | 1 | At 0, the game leaves the mouse alone |
+| `nomouse` | 0 | At 1, the same until you quit, as with `-nomouse` |
 
 ## A gamepad
 
@@ -282,6 +283,7 @@ You hear where a monster is, water and wind around you, and the level's music. T
 | `snd_waterfx` | 1 | How much water, slime and lava muffle the sounds while your head is in them, from 0 to 2 |
 | `s_mixahead` | 0.05 | How many seconds of sound are ready ahead of time, from 0.02 to 0.3. More helps if it stutters, and with less you hear a shot sooner |
 | `s_inactive` | 0 | Whether you hear the game while another window is in front |
+| `nosound`, `nomusic` | 0 | At 1, there's no sound or no music until you quit, as with `-nosound` and `-nomusic` |
 
 If the game has a sound or a track that's missing or damaged, only the console says so.
 
