@@ -1,4 +1,4 @@
-/// The slow and obvious way to draw: for each pixel, follow a ray from the eye and see which face it hits first. It knows
+/// The slow and obvious way to draw: for each pixel, follow a ray from the eye and see what it hits. It knows
 /// nothing of trees, visibility, outlines or rows, so if the renderer agrees with it, both are right.
 namespace render
 
@@ -24,19 +24,20 @@ priv fn hits(level: bsp.Level, cast: Cast, scene: Scene, way: bsp.Point) -> Vec<
     let eye = bsp.Point.from_vec3(scene.camera.eye)
     let hits = hits_on(level, 0, eye, way)
     for i in 0..scene.things.len() {
-        // The thing stays where it was made, and the ray moves instead.
+        // The thing stays as it was made, and the ray moves and shrinks instead.
         let thing = scene.things[i]
-        let from = eye.sub(bsp.Point.from_vec3(thing.place))
+        let shrink = 1.0 / thing.scale.to_f64()
+        let (from, towards) = (eye.sub(bsp.Point.from_vec3(thing.place)).scale(shrink), way.scale(shrink))
         let on_thing = match thing.shape {
-            .Brushes(model) => hits_on(level, model, turned_back(from, thing.angles), turned_back(way, thing.angles))
+            .Brushes(model) => hits_on(level, model, turned_back(from, thing.angles), turned_back(towards, thing.angles))
             .Model(n) => {
                 let figure = cast.figures[n.to_u64()]
                 let angles = figure_angles(figure, thing, scene.time)
                 // The light comes from the east and from above, half way between the two.
                 let light_from = turned_back(bsp.point(0.5f64.sqrt(), 0.0, 0.5f64.sqrt()), angles)
-                hits_on_figure(figure, thing, turned_back(from, angles), turned_back(way, angles), light_from)
+                hits_on_figure(figure, thing, turned_back(from, angles), turned_back(towards, angles), light_from)
             }
-            .Sprite(n) => hits_on_sprite(cast.sprites[n.to_u64()], thing, scene.camera, way)
+            .Sprite(n) => hits_on_sprite(cast.sprites[n.to_u64()], thing, scene.camera, from.scale(-1.0), towards)
         }
         for hit in on_thing { hits.push(Hit { thing: .Some(i), ..hit }) }
     }
@@ -119,6 +120,8 @@ priv const HAIR: f64 = 0.002
 pub struct Shown {
     pub hit: Hit
     pub paint: Paint
+    /// How much it hides of what is behind it.
+    pub strength: f64
 }
 
 /// The colour that a place was painted in, as red, green and blue up to 255, and how much of it shines by itself.
@@ -128,17 +131,21 @@ pub struct Paint {
     pub shine: f64
 }
 
-/// What a pixel shows, or `None` if the edge of a face or of a texel is within a hair of its middle, or if two things are
-/// as far away. There, rounding decides, and both ways to draw are right.
-pub fn sure_hit(
+/// What a pixel shows, from the front to the back: all that you can look through, and then what you can't. There's no more
+/// than one thing to look through that isn't the level's own, as it's only about right which of two is in front.
+///
+/// `None` if the edge of a face or of a texel is within a hair of the pixel's middle, or if two things are as far away. There,
+/// rounding decides, and both ways to draw are right.
+pub fn sure_hits(
     level: bsp.Level, cast: Cast, scene: Scene, width: u64, height: u64, x: u64, y: u64,
-) -> Option<Option<Shown>> {
+) -> Option<Vec<Shown>> {
     let rays: Vec<Vec<Hit>> = []
     for (dx, dy) in [(0.0f64, 0.0f64), (-HAIR, -HAIR), (HAIR, -HAIR), (-HAIR, HAIR), (HAIR, HAIR)] {
         let way = way_through(scene.camera, width, height, x.to_f64() + 0.5 + dx, y.to_f64() + 0.5 + dy)
         rays.push(hits(level, cast, scene, way))
     }
     for ray in rays { if ray.len() != rays[0].len() { return .None } }
+    let shown: Vec<Shown> = []
     for i in 0..rays[0].len() {
         let around = [ray[i].clone() for ray in rays]
         for hit in around { if hit.face != around[0].face || hit.thing != around[0].thing { return .None } }
@@ -147,9 +154,24 @@ pub fn sure_hit(
         let .Some(found) = sure_paint(texture, around, scene.time) else { return .None }
         // The ray goes on through a hole.
         let .Some(paint) = found else { continue }
-        return .Some(.Some(Shown { hit: around[0], paint }))
+        let strength = scene.strength_of(level, around[0])
+        if strength <= 0.0 { continue }
+        if around[0].thing is .Some(n) && scene.things[n].shape is .Model(_) {
+            // Of a ghost, only the front shows.
+            if shown.any({ before => before.hit.thing == around[0].thing }) { continue }
+        }
+        shown.push(Shown { hit: around[0], paint, strength })
+        if strength == 1.0 { break }
     }
-    .Some(.None)
+    let veils = shown.filter { one => one.strength < 1.0 }
+    if veils.len() > 1 && veils.any({ veil => veil.hit.thing is .Some(_) }) { .None } else { .Some(shown) }
+}
+
+/// How much of what is behind it a hit hides.
+priv fn Scene.strength_of(s: Scene, level: bsp.Level, hit: Hit) -> f64 {
+    if hit.thing is .Some(i) && s.things[i].strength is .Some(own) { return own.to_f64() }
+    let is_face = hit.thing is .None || s.things[hit.thing ?? 0].shape is .Brushes(_)
+    if is_face && is_named(level, hit.face, "*") { s.liquids.water.to_f64() } else { 1.0 }
 }
 
 /// The texture that is where a ray hits.
@@ -174,9 +196,9 @@ priv fn sure_paint(texture: bsp.Texture, around: [Hit], time: f64) -> Option<Opt
         return .Some(.Some(paint_of(mips[0][texel])))
     }
     // The rays tell how many texels are in a whole pixel.
-    let (across_s, across_t) = (around[2].s - around[1].s, around[2].t - around[1].t)
-    let (down_s, down_t) = (around[3].s - around[1].s, around[3].t - around[1].t)
-    let texels = (across_s * down_t - across_t * down_s).abs() / (HAIR * HAIR * 4.0)
+    let (falling_s, falling_t) = (around[4].s - around[1].s, around[4].t - around[1].t)
+    let (rising_s, rising_t) = (around[2].s - around[3].s, around[2].t - around[3].t)
+    let texels = (falling_s * rising_t - falling_t * rising_s).abs() / (HAIR * HAIR * 8.0)
     let .Some(mip) = sure_mip(texels) else { return .None }
     let at = texel_at(texture, mip, around[0], time)
     for hit in around { if texel_at(texture, mip, hit, time) != at { return .None } }

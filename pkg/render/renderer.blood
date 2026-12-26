@@ -16,6 +16,9 @@ pub struct Renderer {
     /// The number of the last picture.
     priv drawing: u64 = 0
     priv light: Light
+    priv walk: Walk
+    /// How much each liquid hides in this picture.
+    priv liquids: Liquids = Liquids {}
     /// The corners of the model that it's working on.
     priv spots: Vec<Spot>
     /// What is still to do on the way down to a floor.
@@ -30,9 +33,18 @@ priv enum Step {
     Draw(u32)
 }
 
-/// What some faces belong to: the level itself or a thing in it.
-@derive(Copy, Eq)
-priv enum Owner { Level, Calm, Pressed }
+/// What some faces have in common, which belong to the level itself or to a thing in it.
+@derive(Copy)
+priv struct Group {
+    /// Whether they are the level's own.
+    is_level: bool
+    /// Whether they are a button that is pressed.
+    is_pressed: bool = false
+    /// How much they hide, if they don't go by what they are.
+    strength: Option<f32> = .None
+    /// Where they come on the way from near to far.
+    order: u32
+}
 
 /// Makes one for this world. It can't draw another, or what is added to this one later.
 pub fn Renderer.new(world: World) -> Renderer {
@@ -46,6 +58,7 @@ pub fn Renderer.new(world: World) -> Renderer {
         plan: Plan {},
         last: Plan {},
         light: Light.new(world),
+        walk: Walk.new(world.level.nodes.len()),
         spots: Vec.with_capacity(most_spots),
         falls: Vec.with_capacity(most_steps),
     }
@@ -84,12 +97,15 @@ priv fn Renderer.colour_stale(mut r: Renderer, world: World, mut to: Picture) ne
 priv fn make_plan(mut r: Renderer, world: World, scene: Scene, width: u64, height: u64) {
     std.mem.swap(mut r.plan, mut r.last)
     let flow_time = scene.flow_time ?? scene.time
-    r.plan.start(flow_time, scene.mode)
+    r.plan.start(flow_time, scene)
     let view = View.new(scene.camera, width, height)
     if !view.is_sound() || world.level.models.is_empty() { return }
     r.sight.look_from(world, leaf_at(world.level, scene.camera.eye))
     r.light.start(flow_time, scene.light_styles)
-    r.light.set_lamps(scene.lamps, bsp.vec3(0.0, 0.0, 0.0), bsp.vec3(0.0, 0.0, 0.0))
+    r.light.set_lamps(scene.lamps, bsp.vec3(0.0, 0.0, 0.0), bsp.vec3(0.0, 0.0, 0.0), 1.0)
+    r.plan.haze = scene.fog.seen_from(view)
+    r.liquids = scene.liquids.where_clear(world.clear)
+    r.walk.start(scene.camera.eye)
     r.add_level(world, scene.camera.eye, view, height)
     for thing in scene.things {
         match thing.shape {
@@ -98,7 +114,10 @@ priv fn make_plan(mut r: Renderer, world: World, scene: Scene, width: u64, heigh
             .Sprite(i) => add_sprite(mut r, world, i, thing, view, height)
         }
     }
-    for speck in scene.specks { r.plan.add_speck(world, speck, view, width, height) }
+    r.plan.veils.sort_unstable_by { a, b => a.compare(b) }
+    for speck in scene.specks { r.add_speck(world, speck, view, width, height) }
+    // Among the veils, those behind come first.
+    if !r.plan.veils.is_empty() { r.plan.discs.sort_by { a, b => b.order.cmp(a.order) } }
 }
 
 /// Goes through the tree with what is on the eye's side of each plane first. So most of what is hidden comes after what
@@ -120,8 +139,9 @@ priv fn Renderer.add_level(mut r: Renderer, world: World, eye: bsp.Vec3, view: V
             }
             .Draw(i) => {
                 let node = world.level.nodes[i.to_u64()]
+                let group = Group { is_level: true, order: r.walk.pass(i.to_u64()) }
                 for f in node.first_face..node.first_face + node.face_count {
-                    if r.sight.faces[f.to_u64()] { r.add_face(world, f.to_u64(), .Level, view, height) }
+                    if r.sight.faces[f.to_u64()] { r.add_face(world, f.to_u64(), group, view, height) }
                 }
             }
         }
@@ -132,30 +152,36 @@ priv fn Renderer.add_level(mut r: Renderer, world: World, eye: bsp.Vec3, view: V
 priv fn Renderer.add_part(mut r: Renderer, world: World, i: u32, thing: Thing, lamps: [Lamp], eye: View, height: u64) {
     if i.to_u64() >= world.parts.len() { return }
     let part = world.parts[i.to_u64()]
-    let view = eye.relative_to(thing.place, thing.angles)
+    let view = eye.relative_to(thing.place, thing.angles, thing.scale.to_f64())
     if !view.is_sound() || !view.may_show(part.low, part.high) { return }
     r.plan.look(view.clone())
-    r.light.set_lamps(lamps, thing.place, thing.angles)
-    let owner = if thing.frame == 0 { Owner.Calm } else { Owner.Pressed }
-    for f in part.first_face..part.first_face + part.face_count { r.add_face(world, f.to_u64(), owner, view, height) }
+    r.light.set_lamps(lamps, thing.place, thing.angles, thing.scale)
+    let order = r.walk.order_of(world.level, thing.place_of(part.low.add(part.high).scale(0.5)))
+    let group = Group { is_level: false, is_pressed: thing.frame != 0, strength: thing.strength, order }
+    for f in part.first_face..part.first_face + part.face_count { r.add_face(world, f.to_u64(), group, view, height) }
 }
 
 /// Adds a face to the plan, if any of it can be seen from the front.
-priv fn Renderer.add_face(mut r: Renderer, world: World, i: u64, owner: Owner, view: View, height: u64) {
+priv fn Renderer.add_face(mut r: Renderer, world: World, i: u64, group: Group, view: View, height: u64) {
     let face = world.faces[i]
     let above = face.normal.dot(view.eye) - face.dist
     if !(above > 0.0) { return }
+    let kind = world.textures.list[face.texture.to_u64()].kind
+    let strength = group.strength ?? (if kind is .Liquid(liquid) { r.liquids.of(liquid) } else { 1.0 })
+    if !(strength > 0.0) { return }
     let first = face.first_corner.to_u64()
     let is_in = r.plan.outline(view, height, face.corner_count.to_u64()) { n => view.from_eye(world.corners[first + n]) }
     if !is_in { return }
     r.light.fall_on(world, i)
     let grid = r.light.with_lamps(face)
     let surface = face.surface(view, above)
+    if strength < 1.0 { r.plan.add_veil(group.order, view.distance_to(world.middle_of(face))) }
     r.plan.pieces.push(Piece {
-        surface: if owner == .Level { surface } else { surface.pushed_back() },
-        texture: world.textures.showing(face.texture, r.plan.time, owner == .Pressed),
+        surface: if group.is_level { surface } else { surface.pushed_back() },
+        texture: world.textures.showing(face.texture, r.plan.time, group.is_pressed),
         light: .Measured(grid),
         is_relit: r.light.is_new_on(i) || grid != face.grid,
         view: r.plan.views.len().to_u32() - 1,
+        strength,
     })
 }

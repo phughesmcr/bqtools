@@ -17,7 +17,7 @@ picture.rgba()                                          // four bytes a pixel, a
 
 `picture.rgba_into(tone, mut bytes)` writes them for each frame into the same bytes, on every core. On the way it sets how bright it all is, lays a colour over it, and has it sway for an eye under water. Swaying takes longer: 0.5 ms for 1280 by 720 pixels on all cores of an M4 Pro, and 0.1 without.
 
-It draws the level with its textures, its light, its water and its sky, and what is in it: doors, lifts and buttons, monsters, items and torches, explosions, blood and smoke.
+It draws the level with its textures, its light, its fog, its water and its sky, and what is in it: doors, lifts and buttons, monsters, items and torches, explosions, blood and smoke.
 
 | File | |
 |---|---|
@@ -31,12 +31,15 @@ It draws the level with its textures, its light, its water and its sky, and what
 | [blend.blood](blend.blood) | Blends texels into one, for the smaller sizes |
 | [frames.blood](frames.blood) | Pictures that take turns, for lamps that blink and screens that run |
 | [light.blood](light.blood) | The light on those walls |
+| [fog.blood](fog.blood) | What the fog hides |
+| [clear.blood](clear.blood) | Which liquids of a level can be looked through |
 | [lamps.blood](lamps.blood) | Light that comes and goes, of explosions and rockets |
 | [renderer.blood](renderer.blood) | Goes through the level from near to far, and makes a plan of what is in the picture |
 | [plan.blood](plan.blood) | That plan: polygons, and how each lies in the picture |
 | [changes.blood](changes.blood) | Finds out what has changed since the last frame, so that only that is coloured |
 | [hidden.blood](hidden.blood) | Says what can't show in a picture, whatever it does |
 | [bands.blood](bands.blood) | Colours the picture by the plan, on every core |
+| [veils.blood](veils.blood) | What you look through: water, glass and ghosts, from back to front |
 | [figures.blood](figures.blood) | Adds monsters, items and torches to it |
 | [floors.blood](floors.blood) | The light at their feet |
 | [sprites.blood](sprites.blood) | Adds explosions and other flat pictures |
@@ -59,6 +62,8 @@ It draws the level with its textures, its light, its water and its sky, and what
 It goes through the level's tree with what is on the eye's side of each plane first, and leaves out what the visibility table hides and what is beside the picture. What's left goes into a plan: the outline of each face, and how its texture lies in it.
 
 Then the picture is cut into bands of 16 rows. Each core takes a band, goes through the plan, and works out which pixels of the band each face covers. A pixel that already has something nearer stays as it is, and that costs very little. No two cores ever have the same pixel, and Blood's compiler sees to that: `std.tasks.par_for_chunks_mut` hands out parts that don't overlap. So nothing has to wait for anything else, and the picture is the same on any number of cores. A test says so.
+
+What you can look through comes last, from back to front. The level's tree tells the order, as it does for the rest.
 
 Eight pixels side by side are worked out together, with the vectors of `std.simd`. Mostly all eight lie between the same four samples of light and show the same size of the texture. Where they don't, each group of them gets its own.
 
@@ -130,7 +135,21 @@ The start of a texture's name can make it more than a picture. All of these are 
 
 Doors, lifts and buttons have the first set while their `frame` is 0, and the second set otherwise. So a button changes when it's pressed.
 
-There's no fog, no pictures of a sky in files of their own, and no water that you can look through. The grid of light for monsters that some newer levels have (`LIGHTGRID_OCTREE`) isn't used.
+There are no pictures of a sky in files of their own. The grid of light for monsters that some newer levels have (`LIGHTGRID_OCTREE`) isn't used.
+
+## Fog and water
+
+Fog hides more of what's further away. The scene says how much of it there is, and how much of it covers the sky:
+
+```text
+let fog = render.Fog { density: 0.05, colour: [0.3, 0.3, 0.4], sky: 0.5 }
+let liquids = render.Liquids { water: 0.6 }
+renderer.draw(world, render.Scene { camera, time, fog, liquids }, mut picture)
+```
+
+The numbers are those that levels give in their key `fog`, and mean as much as in QuakeSpasm and Ironwail.
+
+`Liquids` says how much water, slime, lava and teleporters hide of what's behind them, from 0 to 1. In most of id's levels you can't look into the water: their compiler took it for a wall, and left out all that's behind it. There the liquids stay as they are.
 
 ## Things
 
@@ -155,6 +174,8 @@ let thing = render.Thing { shape: dog, place, angles, frame: 7, last_frame: 6, p
 A game moves its monsters ten times a second. So that they move smoothly all the same, a thing says which frame it had before, and how far it is on its way from there to `frame`. A frame of several poses, such as a torch's, goes through them by itself, and `age` says since when. Skins with several pictures show them in turn, and weapons and keys spin. If a model has no such frame or skin, one that it has takes its place, as in FTEQW.
 
 A model gets the light of the floor under it. The sides that face up and east get more of it than the others. `glows` is for flames, which give their own.
+
+`strength` is for ghosts and glass, which you see through. `scale` makes a thing larger or smaller, and `tint` colours the light on it.
 
 `is_held` is for the weapon in the player's hand. No wall hides it, however near, and it's never all dark. Its place is the eye's, as weapons are made for that.
 
@@ -197,6 +218,10 @@ Everything has the shape, the place and the light that it has in FTEQW. In pictu
 - **Each pixel chooses a size** by how much of the texture it covers. FTEQW goes by the longer side of that, which is smoother on the ground ahead, and more blurred. Quake chose one size for a whole face.
 - **Light goes smoothly from one step of its pattern to the next.** FTEQW jumps ten times a second, unless `r_lightstylesmooth` is on. A step of six letters or more still is a jump, so a broken lamp flickers as it should.
 - **A door never flickers where it's flush with a wall.** FTEQW sees to that in Quake's own levels only.
+- **Fog goes by how far away a thing is.** FTEQW and QuakeSpasm go by how far ahead it is, so there the fog at the sides of the picture gets thicker as you turn. Ironwail does it as here.
+- **What you look through is laid down in the order of the level's tree.** Other engines sort it by the distance of a middle, so that a pane in front of a long pool can vanish behind it.
+- **Liquids hide all where a level isn't made for looking through them**, as in Ironwail. FTEQW doesn't look at the level for that.
+- **What a level says of its water is for its water alone.** In FTEQW lava, slime and teleporters go by it as well, if nothing is said of them.
 - **Nothing has a shine.** FTEQW puts a faint one around the middle of what you look at (`gl_specular`), which adds up to 2 of 255 on walls and more on monsters.
 - **The light under a monster is a blend of the four samples around it**, as it is on the floor itself. FTEQW takes one of the four, and a monster gets brighter and darker in steps as it walks.
 - **A weapon in hand has some light on all of its sides**, even in the dark. In FTEQW those that face away from the light can be black.

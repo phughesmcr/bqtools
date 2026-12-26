@@ -23,7 +23,7 @@ It has `caps: []`, so it can't open a connection or a file. It knows three proto
 |---|---|---|
 | `NETQUAKE`, 15 | Quake, and every engine since | |
 | `FITZQUAKE`, 666 | FitzQuake, QuakeSpasm, Ironwail, FTEQW | More than 255 models, sounds and frames, and see-through entities |
-| `RMQ`, 999 | The same but FitzQuake | Places beyond 4096 units, and finer angles, each in several ways |
+| `RMQ`, 999 | The same but FitzQuake | Places beyond 4096 units, and finer angles, each in several ways, and larger and smaller entities |
 
 - **`Message`** is what a server says, and **`Request`** what a player's machine does. The values are the same for every protocol, so nothing else has to know which one it is.
 - **A level starts with `Welcome`**, which names the protocol. From there on, both `Reader` and `Writer` use that.

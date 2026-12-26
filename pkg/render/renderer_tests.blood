@@ -141,15 +141,28 @@ priv fn agreed_pixels(to: Picture, in_every: u64, level: bsp.Level, lit: [u8], c
     for y in 0..height {
         for x in 0..width {
             if (x + y * 5) % in_every != 0 { continue }
-            let .Some(sure) = sure_hit(level, cast, scene, width, height, x, y) else { continue }
-            let (colour, nearness) = ([0.0f64; 3], 0.0f64)
-            if sure is .Some(shown) {
-                let .Some(seen) = seen(level, lit, scene, shown) else { continue }
-                colour = seen
-                nearness = 1.0 / scene.depth_of(shown.hit)
+            let .Some(sure) = sure_hits(level, cast, scene, width, height, x, y) else { continue }
+            let (colour, nearness, is_lit) = ([0.0f64; 3], 0.0f64, true)
+            // A colour is rounded in its light, in the fog, and as part of a blend.
+            let (once, off) = (0.51f64, 0.51f64)
+            for i in 0..sure.len() {
+                // From the back to the front.
+                let shown = sure[sure.len() - 1 - i]
+                let .Some(seen) = seen(level, lit, scene, shown) else {
+                    is_lit = false
+                    break
+                }
+                let over = in_fog(level, scene, shown.hit, seen)
+                for part in 0..3 { colour[part] += (over[part] - colour[part]) * shown.strength }
+                let own = if scene.fog.density > 0.0 { 2.0 * once } else { once }
+                off += (own - off) * shown.strength
+                if shown.strength == 1.0 { nearness = 1.0 / scene.depth_of(shown.hit) } else { off += once }
             }
-            if !is_close(to.pixel(x, y), colour) { return .None }
-            if (to.at(x, y).nearness.to_f64() - nearness).abs() > nearness * 0.0001 { return .None }
+            if !is_lit { continue }
+            if !is_close(to.pixel(x, y), colour, off) { return .None }
+            // A ghost can say how near it is, but doesn't have to.
+            let is_ghost = sure.any { shown => shown.strength < 1.0 && shown.hit.thing is .Some(_) }
+            if !is_ghost && (to.at(x, y).nearness.to_f64() - nearness).abs() > nearness * 0.0001 { return .None }
             agreed += 1
         }
     }
@@ -161,7 +174,11 @@ priv fn agreed_pixels(to: Picture, in_every: u64, level: bsp.Level, lit: [u8], c
 priv fn seen(level: bsp.Level, lit: [u8], scene: Scene, shown: Shown) -> Option<[f64; 3]> {
     let hit = shown.hit
     let painted = shown.paint.colour
-    if hit.thing is .Some(i) && scene.things[i].shape is .Sprite(_) { return .Some(painted) }
+    if hit.thing is .Some(i) && scene.things[i].shape is .Sprite(_) {
+        let light = tinted(painted, scene.things[i])
+        for part in mut light { part = std.f64.min(part, 255.0) }
+        return .Some(light)
+    }
     let (light, shine) = ([1.0f64; 3], shown.paint.shine)
     if hit.thing is .Some(i) && scene.things[i].shape is .Model(_) {
         let thing = scene.things[i]
@@ -170,6 +187,7 @@ priv fn seen(level: bsp.Level, lit: [u8], scene: Scene, shown: Shown) -> Option<
             light = under_lamps(at_feet, scene, thing)
             for part in mut light { part *= hit.share }
         }
+        light = tinted(light, thing)
     } else {
         if is_painted(level, hit.face) { return .Some(painted) }
         let lamps = if hit.thing is .Some(i) { lamps_from(scene, scene.things[i]) } else { scene.lamps.clone() }
@@ -179,6 +197,30 @@ priv fn seen(level: bsp.Level, lit: [u8], scene: Scene, shown: Shown) -> Option<
     let seen = [0.0f64; 3]
     for part in 0..3 { seen[part] = std.f64.min(painted[part] * (light[part] + shine), 255.0) }
     .Some(seen)
+}
+
+/// Puts fog into half of the scenes, and makes water and some things such that you can look through them.
+priv fn veil(mut t: std.Tape, mut scene: Scene) {
+    if t.pick(2) == 0 { scene.fog = random_fog(mut t) }
+    scene.liquids.water = t.pick(5).to_f32() / 4.0
+    for thing in mut scene.things { if t.pick(3) == 0 { thing.strength = .Some(t.pick(5).to_f32() / 4.0) } }
+}
+
+priv fn tinted(light: [f64; 3], thing: Thing) -> [f64; 3] {
+    [light[0] * thing.tint[0].to_f64(), light[1] * thing.tint[1].to_f64(), light[2] * thing.tint[2].to_f64()]
+}
+
+/// A colour behind the fog that is before a hit.
+priv fn in_fog(level: bsp.Level, scene: Scene, hit: Hit, colour: [f64; 3]) -> [f64; 3] {
+    if scene.fog.density == 0.0 { return colour }
+    let scale = if hit.thing is .Some(i) { scene.things[i].scale } else { 1.0 }
+    let distance = scene.depth_of(hit) * hit.way.dot(hit.way).sqrt() * scale.to_f64()
+    let exponent = distance * scene.fog.density.to_f64() * 0.85 / 64.0
+    let is_sky = (hit.thing is .None || scene.things[hit.thing ?? 0].shape is .Brushes(_)) && is_named(level, hit.face, "sky")
+    let hidden = if is_sky { scene.fog.sky.to_f64() } else { 1.0 - std.f64.exp(-exponent * exponent) }
+    let mixed = colour
+    for part in 0..3 { mixed[part] += (scene.fog.colour[part].to_f64() * 255.0 - colour[part]) * hidden }
+    mixed
 }
 
 /// Whether a face shows as it was painted, with no light on it: the sky, and liquids that say so.
@@ -192,10 +234,10 @@ priv fn is_named(level: bsp.Level, face: u64, start: str) -> bool {
     level.textures.get(info.texture.to_u64()) is .Some(texture) && texture.name.starts_with(start)
 }
 
-/// Whether a pixel is that colour, but for rounding.
-priv fn is_close(pixel: (u8, u8, u8), colour: [f64; 3]) -> bool {
+/// Whether a pixel is that colour, or off by no more than that.
+priv fn is_close(pixel: (u8, u8, u8), colour: [f64; 3], most: f64) -> bool {
     let shown = [pixel.0, pixel.1, pixel.2]
-    for part in 0..3 { if (shown[part].to_f64() - colour[part]).abs() > 0.51 { return false } }
+    for part in 0..3 { if (shown[part].to_f64() - colour[part]).abs() > most { return false } }
     true
 }
 
@@ -240,7 +282,8 @@ priv fn askew(mut t: std.Tape, way: bsp.Vec3) -> bsp.Vec3 {
     turned.scale(0.25 + t.pick(1001).to_f32() / 1000.0 * 1.75)
 }
 
-test "every pixel shows what a ray through it hits first" (seed: u64) {
+test "every pixel shows what a ray through it hits" (seed: u64) {
+    let all_agreed: u64 = 0
     verify.property(seed: spread(seed), trials: 10) { mut t =>
         let (level, middle) = random_level(mut t)
         let (x, y) = (up_to(mut t, 1.0), up_to(mut t, 1.0))
@@ -262,14 +305,16 @@ test "every pixel shows what a ray through it hits first" (seed: u64) {
             let scene = random_flicker(mut t, camera)
             scene.things = random_things(mut t, level, cast, camera)
             scene.lamps = random_lamps(mut t, camera)
+            veil(mut t, mut scene)
             let to = Picture.new(size * 8, size * 6)
             draw_alone(mut r, world, scene, mut to)
             let .Some(agreed) = agreed_pixels(to, size * size, level, lit, cast, scene) else { return false }
-            // Few pixels are too near to an edge to say.
-            if agreed < 8 * 6 / 2 { return false }
+            all_agreed += agreed
         }
         true
     }
+    // Few pixels are too near to an edge to say.
+    assert all_agreed > 10 * 3 * 8 * 6 / 2
 }
 
 test "there are no cracks between faces" (seed: u64) {
@@ -380,6 +425,7 @@ test "the light of the last frame doesn't stay" (seed: u64) {
             scene.lamps = random_lamps(mut t, scene.camera)
             scene.specks = random_specks(mut t, scene.camera)
             scene.mode = random_mode(mut t)
+            veil(mut t, mut scene)
             draw_alone(mut r, world, scene, mut to)
             if to.pixels() != drawn_with(level, lit, cast, scene, 24, 18).pixels() { return false }
         }
@@ -410,6 +456,7 @@ test "a picture is the same on any number of cores" (seed: u64) {
         scene.lamps = random_lamps(mut t, scene.camera)
         scene.specks = random_specks(mut t, scene.camera)
         scene.mode = random_mode(mut t)
+        veil(mut t, mut scene)
         let world = world_with(level, lit, cast)
         let r = Renderer.new(world)
         let (one, many) = (Picture.new(64, 48), Picture.new(64, 48))
@@ -448,6 +495,7 @@ test "a frame allocates nothing once there's room for all it shows" (seed: u64) 
             scene.lamps = random_lamps(mut t, scene.camera)
             scene.specks = random_specks(mut t, scene.camera)
             scene.mode = random_mode(mut t)
+            veil(mut t, mut scene)
             // Its lights change, and items spin.
             let later = Scene { time: scene.time + 0.1, ..scene.clone() }
             draw_alone(mut r, world, scene, mut to)

@@ -144,6 +144,9 @@ The game runs in 20 frames a second. The view goes on between them: whatever mov
 | `r_dynamic` | 1 | Whether explosions, shots, rockets and powers light up what's around them |
 | `gl_texturemode` | nn | How sharp textures are: `nn` is sharp, `ll` is smooth, and `nll` is sharp near by and smooth far away. [render](../../pkg/render/README.md#smooth-textures) has them all |
 | `r_waterwarp` | 1 | How far the view sways in water, slime and lava. 0 keeps it still |
+| `r_wateralpha` | 1 | How much water hides of what's behind it, from 0 to 1. That goes for levels that don't say so themselves, and where they are made for it |
+| `r_slimealpha`, `r_lavaalpha`, `r_telealpha` | 0 | The same for slime, lava and teleporters. 0 is as much as `r_wateralpha` |
+| `r_skyfog` | 0.5 | How much of the sky a level's fog hides |
 | `v_kickpitch`, `v_kickroll` | 0.6, 0.6 | How far a hit throws your head, up or down and to the side. 0 keeps it still |
 | `v_kicktime` | 0.5 | How many seconds it takes to come back |
 | `gl_polyblend` | 1 | Whether the view gets a tint under water, after a hit, for something picked up, and with powers |
