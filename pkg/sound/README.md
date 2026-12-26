@@ -9,7 +9,7 @@ mixer.play(shot, sound.Source { place: .Some(bsp.vec3(120.0, 40.0, 0.0)), owner:
 
 let ear = sound.Ear { place: eye, right, owner: 1 }
 let piece: Vec<f32> = Vec.filled(1024, 0.0)
-mixer.mix(ear, 0.7, mut piece)      // 512 frames, each a left and a right number from -1 to 1
+mixer.mix([ear], 0.7, mut piece)      // 512 frames, each a left and a right number from -1 to 1
 ```
 
 `mix` adds the sounds to what's in the piece already, which is how music gets in. A `Converter` puts it there first, from a recording that has any rate from 1 to 192000 frames a second, and up to 8 channels:

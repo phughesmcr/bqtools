@@ -30,6 +30,8 @@ pub struct Ears {
     priv clips: Map<str, Option<sound.ClipId>> = Map.new()
     /// What has begun since the last piece.
     noises: Vec<Noise> = []
+    /// How many of those are from before the game's last frame.
+    priv earlier: u64 = 0
     /// Whether the level's sounds still have to be read.
     priv is_new_level: bool = true
     /// How loud water and the sky are by now, of 255.
@@ -48,12 +50,16 @@ pub fn Ears.enter(mut e: Ears) {
     e.is_new_level = true
 }
 
-/// Takes in what happened in a frame.
+/// Goes on to another frame. Whatever two players at this screen hear in it sounds once.
+fn Ears.start_frame(mut e: Ears) { e.earlier = e.noises.len() }
+
+/// Takes in what happened in a frame around a player.
 pub fn Ears.hear(mut e: Ears, events: [qcserver.Event], player: qcvm.Entity) {
+    let (first, end) = (std.num.min(e.earlier, e.noises.len()), e.noises.len())
     for event in events {
         if event is .Music { to, track, next } && to.reaches(player) { e.music.play_numbers(track, next) }
         if event is .Hexen { to, what } && to.reaches(player) { e.hear_hexen(what) }
-        if Noise.from_event(event, player, mut e.random) is .Some(noise) && !(e.is_hexen && is_no_noise(noise.name)) { e.noises.push(noise) }
+        if Noise.from_event(event, player, mut e.random) is .Some(noise) && !(e.is_hexen && is_no_noise(noise.name)) && !(e.noises[first..end].any { other => other.is_same(noise) }) { e.noises.push(noise) }
     }
 }
 
@@ -87,15 +93,24 @@ pub fn Session.listen(mut s: Session, mut to: [f32]) needs { std.sys.Fs, Synthes
     to.fill(0.0)
     s.add_music(mut ears.music, mut to)
     ears.mixer.follow { owner => s.place_of(owner) }
-    ears.mixer.mix(sound.Ear { muffled: s.muffled(), ..s.ear() }, s.read_share("volume"), mut to)
+    let places = s.ears_here()
+    ears.mixer.mix(places, s.read_share("volume"), mut to)
     s.ears = .Some(move ears)
 }
 
-/// Where the player hears from: where the last frame had the player's eyes, or the camera, if the game's own program has no
+/// Everyone at this screen, and how much is muffled there.
+priv fn Session.ears_here(mut s: Session) -> Vec<sound.Ear> {
+    let ears = [ear_of(s.client, s.program)]
+    for seat in s.others { ears.push(ear_of(seat.client, seat.program)) }
+    for ear in mut ears { ear.muffled = s.muffled_at(ear.place) }
+    ears
+}
+
+/// Where a player hears from: where the last frame had the player's eyes, or the camera, if the game's own program has no
 /// other place for the ears.
-priv fn Session.ear(s: Session) -> sound.Ear {
-    if s.program is .Some(program) && program.listener is .Some((place, axes)) { return sound.Ear { place: as_bsp(place), right: as_bsp(axes.right), owner: s.client.player.index } }
-    let camera = if s.client.view is .Some(view) { view.camera } else { qcserver.Camera { entity: s.client.player, eye: qcvm.ZERO, angles: qcvm.ZERO } }
+priv fn ear_of(client: Client, program: Option<qcclient.Client>) -> sound.Ear {
+    if program is .Some(own) && own.listener is .Some((place, axes)) { return sound.Ear { place: as_bsp(place), right: as_bsp(axes.right), owner: client.player.index } }
+    let camera = if client.view is .Some(view) { view.camera } else { qcserver.Camera { entity: client.player, eye: qcvm.ZERO, angles: qcvm.ZERO } }
     sound.Ear { place: as_bsp(camera.eye), right: as_bsp(qcvm.Axes.from_angles(camera.angles).right), owner: camera.entity.index }
 }
 
@@ -120,23 +135,27 @@ priv fn Session.far_place_of(s: Session, owner: u32) -> Option<bsp.Vec3> {
     .Some(as_bsp(thing.origin.add(box.low.add(box.high).scale(0.5))))
 }
 
-/// How much is muffled where the player's eyes are.
-fn Session.muffled(mut s: Session) -> f32 {
-    let place = s.ear().place
+/// How much is muffled where the player's ears are.
+fn Session.muffled(mut s: Session) -> f32 { s.muffled_at(ear_of(s.client, s.program).place) }
+
+priv fn Session.muffled_at(mut s: Session, place: bsp.Vec3) -> f32 {
     match s.game.server.liquid_at(as_qcvm(place)) ?? bsp.EMPTY {
         bsp.WATER | bsp.SLIME | bsp.LAVA => s.game.server.read_setting("snd_waterfx")
         _ => 0.0
     }
 }
 
-/// Lets water and the sky get as loud as they are where the player is, over some time.
+/// Lets water and the sky get as loud as they are where the player is, over some time. With several players the loudest counts.
 priv fn Session.set_ambience(mut s: Session, mut ears: Ears, seconds: f32) {
     let share = s.read_share("ambient_level")
     let fade = s.game.server.read_setting("ambient_fade")
     // In the shortest piece it can still get from nothing to the most.
     let most = if fade > 0.0 { std.f32.min(fade, 1e8) * seconds } else { 0.0 }
-    let place = s.ear().place
-    let levels = (try s.game.server.ambience_at(as_qcvm(place))).ok() ?? [0; 4]
+    let levels = s.ambience_around(ear_of(s.client, s.program).place)
+    for seat in s.others {
+        let there = s.ambience_around(ear_of(seat.client, seat.program).place)
+        for i in 0..AMBIENCE.len() { levels[i] = std.num.max(levels[i], there[i]) }
+    }
     for i in 0..AMBIENCE.len() {
         let level = levels[i].to_f32() * share
         let goal = if level < FAINTEST { 0.0 } else { level }
@@ -144,6 +163,8 @@ priv fn Session.set_ambience(mut s: Session, mut ears: Ears, seconds: f32) {
         if ears.clip(AMBIENCE[i]) is .Some(clip) { ears.mixer.hum(clip, ears.ambience[i] / 255.0) }
     }
 }
+
+priv fn Session.ambience_around(s: Session, place: bsp.Vec3) -> [u8; 4] { (try s.game.server.ambience_at(as_qcvm(place))).ok() ?? [0; 4] }
 
 /// A setting that says how much of the full loudness there is, from 0 to 1. What isn't a number is silent.
 fn Session.read_share(mut s: Session, setting: str) -> f32 {

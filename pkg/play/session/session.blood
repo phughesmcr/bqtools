@@ -78,6 +78,13 @@ pub struct Session {
     reel: Reel
     /// The recording that the player makes.
     take: Option<Take> = .None
+    /// Everyone else at this screen: see `Seat`. The player at the wheel has the fields above, and that's the first one but for the
+    /// turns of the others.
+    pub others: Vec<Seat> = []
+    wheel: u64 = 0
+    /// How many the app has room for, and how many others the player last asked for.
+    most_seats: u64 = 1
+    wished: u64 = 0
 }
 
 /// How a session starts.
@@ -100,6 +107,8 @@ pub struct Setup {
     pub is_alone: bool = false
     /// The time of day when the game starts.
     pub clock: qcvm.Clock = qcvm.Clock {}
+    /// How many players the app can show at once, up to `MOST_SEATS`.
+    pub most_seats: u64 = 1
     /// Console commands that run first, with the settings that only this app has.
     pub defaults: str = ""
     /// Console commands from the player, which run after the player's config.
@@ -115,6 +124,8 @@ pub fn Session.start(move game: engine.Game, setup: Setup, now: f64) -> Session 
     if setup.folder is .Some(folder) { game.keep_files_in(folder) }
     game.server.vm.clock = setup.clock
     let translation = game.read_translation()?
+    let defaults = "$DEFAULTS${if setup.hears { EARS_DEFAULTS } else { "" }}${setup.defaults}"
+    if setup.most_seats > 1 { defaults.push(seat_defaults(defaults)) }
     let s = Session {
         game: move game
         client: Client { translation, ..Client.new(PLAYER) }
@@ -127,9 +138,10 @@ pub fn Session.start(move game: engine.Game, setup: Setup, now: f64) -> Session 
         menu: if setup.has_menu { .Some(Menu.new()) } else { .None }
         library: setup.library.clone()
         is_alone: setup.is_alone
-        defaults: "$DEFAULTS${if setup.hears { EARS_DEFAULTS } else { "" }}${setup.defaults}${if game.server.is_hexen() { HEXEN_DEFAULTS } else { "" }}"
+        defaults: "$defaults${if game.server.is_hexen() { HEXEN_DEFAULTS } else { "" }}"
         own_defaults: setup.defaults.clone()
         first: setup.map.clone()
+        most_seats: setup.most_seats
         chat: Chat.default()
         reel: Reel.default()
     }
@@ -167,11 +179,11 @@ pub fn Session.has_level(s: Session) -> bool { !s.game.map.is_empty() }
 pub fn Session.show_level(mut s: Session, now: f64) needs { std.sys.Fs, qcvm.Console, Printed } {
     // One that goes on over several levels says of each what's in it.
     if s.take.take() is .Some(take) { s.take = .Some(Take { recorder: .None, ..take }) }
-    s.client.enter(s.title_of(s.game.map))
-    s.inside.stage = .None
-    s.inside.looks = .None
-    s.inside.fog = .None
-    s.inside.sky = .None
+    s.in_turn { mut one =>
+        one.client.enter(one.title_of(one.game.map))
+        one.inside.leave()
+        one.program = .None
+    }
     s.autosaves = Autosave {}
     if s.ears.take() is .Some(ears) {
         ears.enter()
@@ -179,11 +191,10 @@ pub fn Session.show_level(mut s: Session, now: f64) needs { std.sys.Fs, qcvm.Con
         s.start_music(mut ears.music)
         s.ears = .Some(move ears)
     }
-    s.program = .None
     // Elsewhere, the first snapshot is still to come.
     if s.visit is .None {
         s.look(now)
-        s.start_program(now)
+        s.in_turn { mut one => one.start_program(now) }
     }
 }
 
@@ -197,12 +208,12 @@ pub fn Session.leave_level(mut s: Session) {
 fn Session.close_level(mut s: Session) {
     s.end_visit()
     s.shut_house()
+    s.leave_seats()
     s.game.leave()
     s.program = .None
     s.commands.forget(.Game)
     s.client.enter("")
-    s.inside.stage = .None
-    s.inside.looks = .None
+    s.inside.leave()
     if s.ears.take() is .Some(ears) {
         ears.enter()
         ears.music.stop()
@@ -211,7 +222,7 @@ fn Session.close_level(mut s: Session) {
 }
 
 /// What the level calls itself, or the name of its file if it doesn't say.
-priv fn Session.title_of(s: Session, map: str) -> str {
+fn Session.title_of(s: Session, map: str) -> str {
     let title = plain_text(s.client.translation.translate(s.game.server.level_title())).replace("\n", " ").trim()
     if title.is_empty() { readable(map) } else { title }
 }
@@ -225,46 +236,57 @@ pub fn Session.follow(mut s: Session, now: f64) needs { std.sys.Fs, qcvm.Console
 }
 
 /// Whether anything goes on by itself: the game, or commands that wait for a frame.
-pub fn Session.is_running(s: Session) -> bool { !s.is_away() && (!s.is_held() || !s.commands.is_empty()) }
+pub fn Session.is_running(s: Session) -> bool { !s.is_away() && (!s.is_held() || !s.commands.is_empty() || s.others.any { seat => !seat.commands.is_empty() }) }
 
 /// Runs the frames that are due. It returns whether there is anything new to see.
 pub fn Session.advance(mut s: Session, now: f64) -> bool needs { std.sys.Fs, qcvm.Console, Printed } fails { engine.Error } {
     s.hear_guests(now)
     if !s.is_running() { return false }
-    s.turn(now)
-    // A key's time can be up between two frames.
-    s.release_keys(now)
-    s.run_commands(now)
+    s.in_turn { mut one =>
+        one.turn(now)
+        // A key's time can be up between two frames.
+        one.release_keys(now)
+        one.run_commands(now)
+    }
     let due = s.pace.take_due(now)
     for _ in 0..due {
-        s.commands.start_frame()
-        s.release_keys(now)
-        s.run_commands(now)
+        s.in_turn { mut one =>
+            one.commands.start_frame()
+            one.release_keys(now)
+            one.run_commands(now)
+        }
         if s.is_away() { break }
+        if s.wants_seats() {
+            s.fill_seats(now)
+            s.greet_seats(now)
+        }
         if s.visit is .None { if !s.is_held() && s.has_level() { s.frame(now)? } } else { s.read_settings(now) }
     }
     if s.take is .Some(take) && take.is_full() { s.stop_recording(now) }
     !s.is_away() && s.follow_visit(now) || due > 0
 }
 
-/// Runs a frame with what the player does, and looks at what came of it.
+/// Runs a frame with what the players do, and looks at what came of it.
 priv fn Session.frame(mut s: Session, now: f64) needs { std.sys.Fs, qcvm.Console, Printed } fails { engine.Error } {
-    s.read_settings(now)
-    let input = s.next_input(now)
-    try { s.game.server.set_input(s.client.player, input)? } catch {
-        kind => s.complain(kind, now)
-    }
+    s.in_turn { mut one => one.steer_body(now) }
     let failures = s.game.frame(s.pace.every)?
     s.report(failures, now)
     s.look(now)
-    s.autosave(input)
-    s.run_commands(now)
+    s.autosave()
+    s.in_turn { mut one => one.run_commands(now) }
     s.follow(now)
+}
+
+/// Tells the game what the player does next.
+priv fn Session.steer_body(mut s: Session, now: f64) needs { qcvm.Console } {
+    s.read_settings(now)
+    let input = s.next_input(now)
+    s.game.server.set_input(s.client.player, input) catch { kind => s.complain(kind, now) }
 }
 
 /// Takes in the settings that say how the player moves.
 priv fn Session.read_settings(mut s: Session, now: f64) {
-    let runs = s.game.server.read_setting("cl_run") != 0.0
+    let runs = s.game.server.read_setting(s.own("cl_run")) != 0.0
     if runs != s.client.controls.runs { s.client.messages.say(if runs { "You run now." } else { "You walk now." }, now) }
     s.client.controls.runs = runs
     s.client.controls.turn_speed = s.read_speed("cl_yawspeed")
@@ -281,13 +303,18 @@ priv fn Session.read_speed(mut s: Session, setting: str) -> f32 {
     if speed.abs() <= FASTEST_TURN { speed } else { 0.0 }
 }
 
-/// Shows the client how things are now in our own game. If the program can't say, the client keeps what it saw last.
+/// Shows everyone how things are now in our own game.
 priv fn Session.look(mut s: Session, now: f64) needs { qcvm.Console, Printed } {
     let events = s.game.server.take_events()
     s.tell_guests(events, now)
     // What a program says to its developers isn't for players.
     let words = std.bytes.of_str(console_only(Printed.take(), events))
     if s.game.server.read_setting("developer") != 0.0 { s.client.messages.print(words, now) } else { s.client.messages.whisper(words) }
+    s.in_turn { mut one => one.look_at(events, now) }
+}
+
+/// Shows the client how things are now, and what happened. If the program can't say, the client keeps what it saw last.
+fn Session.look_at(mut s: Session, events: [qcserver.Event], now: f64) needs { qcvm.Console, Printed } {
     let seen: Option<qcserver.View> = try { .Some(s.game.server.view(s.client.player)?) } catch {
         kind => {
             // A program can say how a thing looks to each player, and fail at it.
@@ -296,8 +323,8 @@ priv fn Session.look(mut s: Session, now: f64) needs { qcvm.Console, Printed } {
         }
     }
     let .Some(view) = seen else { return }
-    events.retain { event => s.is_in_sight(event) }
-    s.show(Snapshot { player: s.client.player, view, events, scores: s.own_scores() }, s.pace.every, now)
+    let near = [event.clone() for event in events if s.is_in_sight(event)]
+    s.show(Snapshot { player: s.client.player, view, events: near, scores: s.own_scores() }, s.pace.every, now)
 }
 
 /// Everyone's score in our own game.
@@ -321,7 +348,7 @@ priv fn Session.ping_of(s: Session, e: qcvm.Entity) -> Option<u32> {
 /// Shows what has happened, and how everything is after it. The screen gets there in `takes` seconds. Every game goes
 /// through here, wherever it runs.
 fn Session.show(mut s: Session, move snapshot: Snapshot, takes: f64, now: f64) needs { qcvm.Console, Printed } {
-    s.write_down(snapshot, now)
+    if s.wheel == 0 { s.write_down(snapshot, now) }
     let Snapshot { view, events, scores, .. } = move snapshot
     s.client.scores = scores
     s.tell_program(mut events, now)
@@ -336,6 +363,7 @@ fn Session.show(mut s: Session, move snapshot: Snapshot, takes: f64, now: f64) n
         s.inside.stage = .Some(move stage)
     }
     if s.ears.take() is .Some(ears) {
+        if s.wheel == 0 { ears.start_frame() }
         ears.hear(events, s.client.player)
         s.ears = .Some(move ears)
     }
@@ -347,7 +375,7 @@ fn Session.show(mut s: Session, move snapshot: Snapshot, takes: f64, now: f64) n
 fn Session.take_commands(mut s: Session, events: [qcserver.Event]) {
     for event in events {
         match event {
-            .HostCommand { text } => s.commands.add(text, .Game)
+            .HostCommand { text } => if s.wheel == 0 { s.commands.add(text, .Game) }
             .Command { client, text } => if client == s.client.player { s.commands.hear(text) }
             _ => {}
         }

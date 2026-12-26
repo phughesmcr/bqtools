@@ -38,7 +38,7 @@ With `--saves DIR`, a script can also have `3 save NAME` and `9 load NAME`, for 
 
 `map`, `play` and `check` exit with status 1 if the program had faults.
 
-In a script there is room for one player, or up to 16 after `maxplayers`, from the next `map` on.
+In a script there is room for one player, or up to 16 after `maxplayers`, from the next level on.
 
 ## A server to play on
 

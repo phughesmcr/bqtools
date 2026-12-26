@@ -1,0 +1,161 @@
+namespace play
+
+/// A game with others at the same screen: `others` of them, and room for four.
+priv fn session_for(others: u64, command: str = "") -> Session needs { std.sys.Fs, qcvm.Console, Printed } fails { std.sys.IoError, engine.Error } {
+    let all = ["maxplayers 4", "coop 1", "deathmatch 0", "cl_splitscreen $others", command.clone()]
+    write_looks()?
+    let s = session_with(qcserver.game_program(.WithPlayers), qcserver.WORLDSPAWN, all, MOST_SEATS)?
+    s.screen = .Both
+    s.keyboard.releases = .Told
+    s
+}
+
+/// Runs a command and a frame.
+priv fn Session.say(mut s: Session, line: str, now: f64) needs { std.sys.Fs, qcvm.Console, Printed } fails { engine.Error } {
+    s.commands.add(std.bytes.of_str(line), .Player)
+    let _ = s.advance(now)?
+}
+
+/// Who plays here, by the numbers of their settings.
+priv fn Session.numbers(s: Session) -> Vec<u64> { [s.client_at(seat).number for seat in 0..s.seats()] }
+
+test "as many play at one screen as the setting says, each with eyes, a name and colours of their own" {
+    provide { std.sys.MemFs, Printed.Console } {
+        for others in 0u64..MOST_SEATS {
+            let s = session_for(others)?
+            assert s.seats() == others + 1 && s.game.server.players().len() == others + 1
+            for seat in 0..s.seats() {
+                let client = s.client_at(seat)
+                assert client.player == qcvm.Entity.at(seat + 1) && client.view is .Some(view) && view.camera.entity == client.player
+                assert !client.title.is_empty()
+            }
+            assert [score.colours for score in s.client.scores][..others + 1] == [0u8, 68, 221, 204][..others + 1]
+            if others > 0 { assert s.client.scores[1].name == std.bytes.of_str("player 2") }
+        }
+    }
+}
+
+test "each player steers their own body, and nobody else's" {
+    provide { std.sys.MemFs, Printed.Console } {
+        let s = session_for(1)?
+        s.for_seat(1) { mut one => one.key(.Down(key("w")), 0.0) }
+        assert s.client.controls.next().forward == 0.0 && s.client_at(1).controls.next().forward == 400.0
+        let _ = s.for_seat(1) { mut one => one.turn_by(90.0, 0.0) }
+        let _ = s.advance(0.1)?
+        assert s.game.server.input(qcvm.Entity.at(1))?.forward == 0.0 && s.game.server.input(qcvm.Entity.at(2))?.forward == 400.0
+        assert s.game.server.input(qcvm.Entity.at(2))?.angles.y != s.game.server.input(qcvm.Entity.at(1))?.angles.y
+        // Whatever happens in a turn, the first player is back at the wheel after it.
+        assert s.client.player == PLAYER
+    }
+}
+
+test "all of them look at one scenery, which is read once" {
+    provide { std.sys.MemFs, std.tasks.Tasks.Deterministic, Printed.Console } {
+        let s = session_for(2)?
+        for round in 0..2 {
+            for seat in 0..3 {
+                let picture = render.Picture.new(32, 24)
+                let parts = s.for_seat(seat) { mut one =>
+                    let drawn = one.draw(1.0, round.to_f64() * 0.1, mut picture)
+                    if drawn is .Some(_) && one.inside.stage is .Some(stage) { stage.scenery.world.parts.len() } else { 0 }
+                }
+                assert parts == .Some(2)
+            }
+            // Nobody reads it a second time.
+            std.sys.Fs.write("/id1/maps/start.bsp", [])?
+            let _ = s.advance(round.to_f64() * 0.1 + 0.05)?
+        }
+    }
+}
+
+test "somebody can come and go while the game runs" {
+    provide { std.sys.MemFs, Printed.Console } {
+        let s = session_for(1)?
+        s.say("cl_splitscreen 3", 0.1)?
+        assert s.numbers() == [1, 2, 3, 4] && s.client_at(3).view is .Some(_)
+        s.say("p3 leave", 0.2)?
+        let _ = s.advance(0.3)?
+        assert s.numbers() == [1, 2, 4] && s.game.server.players().len() == 3 && s.game.server.setting_text(SEATS) == "2"
+        // The free place and the free number go to the next.
+        s.say("cl_splitscreen 3", 0.4)?
+        assert s.numbers() == [1, 2, 4, 3] && s.client_at(3).player == qcvm.Entity.at(3)
+        s.say("cl_splitscreen 0", 0.5)?
+        assert s.numbers() == [1] && s.game.server.players() == [PLAYER]
+        // The game is the first player's.
+        s.say("leave", 0.6)?
+        assert s.has_level() && s.game.server.players() == [PLAYER]
+    }
+}
+
+test "nobody comes where there's no room, and the game says so" {
+    provide { std.sys.MemFs, Printed.Console } {
+        let s = session_for(0, "maxplayers 1")?
+        s.say("cl_splitscreen 1", 0.1)?
+        assert s.seats() == 1 && s.game.server.setting_text(SEATS) == "0" && s.notes().any { row => row.contains("Nobody else can play here") }
+        // But there is from the next level on.
+        s.say("maxplayers 2; cl_splitscreen 1; changelevel next", 0.2)?
+        let _ = s.advance(0.4)?
+        assert s.seats() == 2 && s.game.map == "next"
+        // An app for one has no others.
+        let alone = session_with(qcserver.game_program(.WithPlayers), qcserver.WORLDSPAWN, ["maxplayers 4", "cl_splitscreen 1"])?
+        assert alone.seats() == 1
+    }
+}
+
+test "all go along to the next level, and are gone after the game" {
+    provide { std.sys.MemFs, Printed.Console } {
+        let s = session_for(2)?
+        s.say("changelevel next", 0.1)?
+        let _ = s.advance(0.3)?
+        assert s.game.map == "next" && s.numbers() == [1, 2, 3] && s.client_at(2).view is .Some(_)
+        // A game for one has one place again.
+        s.say("maxplayers 1; cl_splitscreen 0; map start", 0.4)?
+        let _ = s.advance(0.6)?
+        assert s.game.map == "start" && s.numbers() == [1] && s.game.server.vm.entities.players() == 1
+    }
+}
+
+test "the menu is for whoever opened it, and holds the game for all" {
+    provide { std.sys.MemFs, Printed.Console } {
+        let s = session_for(1)?
+        s.menu = .Some(Menu.new())
+        s.for_seat(1) { mut one => one.key(.Down(key("ESCAPE")), 0.0) }
+        assert s.client.cover == .None && s.client_at(1).cover == .Menu && s.reader() == 1 && s.is_held()
+        // The first player's keys do nothing meanwhile, and open nothing.
+        for name in ["ESCAPE", "w"] { s.key(.Down(key(name)), 0.0) }
+        assert s.client.cover == .None && s.client.controls.input().forward == 0.0
+        s.for_seat(1) { mut one => one.key(.Down(key("ESCAPE")), 0.0) }
+        assert !s.is_held() && s.reader() == 0
+        s.for_seat(1) { mut one => one.put_cover(.Question) }
+        s.for_seat(1) { mut one => one.key(.Down(key("y")), 0.0) }
+        assert s.is_over()
+    }
+}
+
+test "each player has settings of their own, under the usual names" {
+    provide { std.sys.MemFs, Printed.Console } {
+        let s = session_for(1)?
+        s.say("p2 fov 60; p2 toggle cl_run; p2 name \"Second Best\"", 0.1)?
+        let _ = s.advance(0.2)?
+        let server = s.game.server
+        assert server.setting_text("fov") == "90" && server.setting_text("p2_fov") == "60" && server.setting_text("p2_cl_name") == "Second Best"
+        assert s.client.controls.runs && !s.client_at(1).controls.runs
+        assert server.player_called("Second Best") == .Some(qcvm.Entity.at(2)) && s.game.server.player_called("player") == .Some(PLAYER)
+        // The config keeps them.
+        assert std.text.from_utf8_lossy(std.bytes.of_str(s.config())).contains("p2_fov")
+    }
+}
+
+test "what two players hear at once sounds once" {
+    provide { std.sys.MemFs, Printed.Console } {
+        let blast: qcserver.Event = .Burst { to: .All, kind: .Explosion, origin: qcvm.ZERO }
+        let ears = Ears {}
+        ears.start_frame()
+        for player in [1u64, 2] { ears.hear([blast.clone(), .LocalSound { client: qcvm.Entity.at(player), name: "misc/talk${player}.wav" }], qcvm.Entity.at(player)) }
+        assert ears.noises.len() == 3
+        // The next one is another.
+        ears.start_frame()
+        ears.hear([blast.clone()], PLAYER)
+        assert ears.noises.len() == 4
+    }
+}

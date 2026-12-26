@@ -160,7 +160,7 @@ We tried bqserver, QuakeSpasm 0.97.0 and FTEQW, all on one machine, with a relay
 
 Our own game for others goes as in Quake, but for these:
 
-- `maxplayers` works at any time, and counts from the next `map` on. Quake refuses it while a game runs. Those who are here and find room come along.
+- `maxplayers` works at any time, and counts from the next level on. Quake refuses it while a game runs. Those who are here and find room come along.
 - It only makes the game a deathmatch if nobody has said which kind it is. In Quake it does so even after `coop 1`.
 - As long as the host is alone, a menu holds the game, and it goes on when somebody comes.
 - If the port is taken, it's one of the next nine. Id's Quake ends with an error.

@@ -1,0 +1,275 @@
+/// Two to four players at one screen.
+///
+/// All of this package is about one player: `client`, `inside`, `keyboard` and a few more of a `Session` are that player's. If
+/// others play along, theirs wait in `Session.others`, and each of them gets a turn at the wheel with `Session.in_turn` or
+/// `Session.for_seat`. Between those it's always the first player's turn, so whoever knows nothing of seats sees one player.
+///
+/// The game has them all as players of its own, and what they see comes from the same files, which are read only once.
+namespace play
+
+/// The most players at one screen, as in FTEQW and the re-release.
+pub const MOST_SEATS: u64 = 4
+
+/// How many play here besides the first one, by the name that FTEQW has for it. With 0 it's the usual game.
+const SEATS: str = "cl_splitscreen"
+
+/// What one player has to themselves, while another is at the wheel.
+pub struct Seat {
+    pub client: Client
+    pub program: Option<qcclient.Client> = .None
+    priv keyboard: Keyboard
+    priv inside: Inside = Inside {}
+    priv commands: Commands
+    priv jolt: Option<Jolt> = .None
+    priv turned: f64 = 0.0
+}
+
+/// How many players are here.
+pub fn Session.seats(s: Session) -> u64 { s.others.len() + 1 }
+
+/// Who sits there, from 0.
+pub fn Session.client_at(s: Session, seat: u64) -> view Client { if seat == s.wheel { s.client } else { s.others[(if seat == 0 { s.wheel } else { seat }) - 1].client } }
+
+/// Has a player at the wheel, and none of the others. The first one comes back in between.
+fn Session.sit(mut s: Session, seat: u64) {
+    if s.wheel == seat { return }
+    if s.wheel > 0 { s.trade(s.wheel - 1) }
+    if seat > 0 { s.trade(seat - 1) }
+    s.wheel = seat
+}
+
+/// Swaps what the player at the wheel has with what's in `others` there.
+priv fn Session.trade(mut s: Session, i: u64) {
+    let .Some(seat) = s.others.try_remove(i) else { return }
+    // There's one scenery, and it's with whoever looks at it.
+    seat.inside.put_scenery(s.inside.take_scenery())
+    std.mem.swap(mut s.client, mut seat.client)
+    std.mem.swap(mut s.program, mut seat.program)
+    std.mem.swap(mut s.keyboard, mut seat.keyboard)
+    std.mem.swap(mut s.inside, mut seat.inside)
+    std.mem.swap(mut s.commands, mut seat.commands)
+    std.mem.swap(mut s.jolt, mut seat.jolt)
+    std.mem.swap(mut s.turned, mut seat.turned)
+    let _ = try s.others.insert(i, move seat)
+}
+
+/// Takes the level's looks out of a view, and leaves nothing in their place.
+priv fn Inside.take_scenery(mut i: Inside) -> Option<Result<Scenery, Undrawable>> {
+    let .Some(stage) = i.stage.take() else { return i.looks.take() }
+    let scenery = std.mem.replace(mut stage.scenery, Scenery.none())
+    i.stage = .Some(move stage)
+    .Some(.Ok(move scenery))
+}
+
+/// Puts them into another view. Without any, that has to begin anew.
+priv fn Inside.put_scenery(mut i: Inside, move scenery: Option<Result<Scenery, Undrawable>>) {
+    let .Some(stage) = i.stage.take() else { return i.looks = move scenery }
+    let .Some(found) = move scenery else { return }
+    match move found {
+        .Ok(there) => {
+            stage.scenery = move there
+            i.stage = .Some(move stage)
+        }
+        .Err(why) => i.looks = .Some(.Err(why))
+    }
+}
+
+/// Does something for each player here, one after the other. Whoever has left the game is gone before their turn.
+pub fn Session.in_turn(mut s: Session, work: (mut Session) -> () fails E) fails E {
+    s.sit(0)
+    work(mut s)?
+    let seat: u64 = 1
+    loop {
+        s.sit(0)
+        s.clear_seats()
+        if seat > s.others.len() { return }
+        s.sit(seat)
+        work(mut s)?
+        seat += 1
+    }
+}
+
+/// Does something for one player, if anybody sits there.
+pub fn Session.for_seat<T>(mut s: Session, seat: u64, work: (mut Session) -> T) -> Option<T> {
+    s.clear_seats()
+    if seat > s.others.len() { return .None }
+    s.sit(seat)
+    let answer = work(mut s)
+    s.sit(0)
+    .Some(move answer)
+}
+
+/// The player that the keyboard is for: whoever has the menu open or something else that covers the level, or the first.
+pub fn Session.reader(s: Session) -> u64 {
+    if s.client.is_paused() { return 0 }
+    match s.others.find_index({ seat => seat.client.is_paused() }) {
+        .Some(i) => i + 1
+        .None => 0
+    }
+}
+
+/// Whether the player quits, or the game has ended itself.
+pub fn Session.is_over(s: Session) -> bool { s.client.is_over || s.others.any { seat => seat.client.is_over } }
+
+/// Whether somebody plays at this machine.
+priv fn is_here(server: qcserver.Server, e: qcvm.Entity) -> bool { server.find_client(e) is .Some(client) && client.machine == .Here }
+
+/// How many players besides the first the setting asks for, as far as this can be.
+priv fn Session.wished_seats(mut s: Session) -> u64 { std.f32.clamp(s.game.server.read_setting(SEATS), 0.0, (s.most_seats - 1).to_f32()).to_u64() }
+
+/// Takes away the seats of those who have left the game.
+priv fn Session.clear_seats(mut s: Session) {
+    let count = s.others.len()
+    if count == 0 { return }
+    let gone = [seat.client.player for seat in s.others if !is_here(s.game.server, seat.client.player)]
+    s.others.retain { seat => !gone.contains(seat.client.player) }
+    if s.others.len() < count { s.count_seats() }
+}
+
+/// Writes down how many there are now.
+priv fn Session.count_seats(mut s: Session) {
+    s.wished = s.others.len()
+    s.game.server.change_setting(SEATS, "${s.wished}")
+    let .Some(house) = s.house.take() else { return }
+    house.service.count_places(s.game.server)
+    s.house = .Some(house)
+}
+
+/// Takes the last players out of the game until only as many are left as the setting says.
+fn Session.dismiss_seats(mut s: Session, now: f64) needs { qcvm.Console } {
+    for i in s.wished_seats()..s.others.len() { s.game.server.leave_game(s.others[i].client.player) catch { kind => s.complain(kind, now) } }
+    s.clear_seats()
+}
+
+/// Has everyone but the first player leave a game that's over.
+fn Session.leave_seats(mut s: Session) {
+    s.sit(0)
+    if s.others.is_empty() { return }
+    for seat in s.others { s.game.server.empty_place(seat.client.player) }
+    s.clear_seats()
+}
+
+/// Gives a seat to everyone whom a save has at this machine.
+fn Session.seat_joined(mut s: Session) {
+    let count = s.game.server.joined_players().count { e => is_here(s.game.server, e) }
+    s.game.server.change_setting(SEATS, "${std.num.max(count, 1) - 1}")
+}
+
+/// Sees to it that as many play here as the setting says, if the game has room for them and it's our own.
+fn Session.fill_seats(mut s: Session, now: f64) needs { qcvm.Console } {
+    s.dismiss_seats(now)
+    let wished = s.wished_seats()
+    s.wished = wished
+    if !s.has_level() || s.visit is .Some(_) { return }
+    // Some may have come from a save.
+    for e in s.game.server.joined_players() {
+        if e == s.client.player || !is_here(s.game.server, e) || (s.others.any { seat => seat.client.player == e }) { continue }
+        if s.others.len() < wished { s.add_seat(e) } else { s.game.server.leave_game(e) catch { kind => s.complain(kind, now) } }
+    }
+    while s.others.len() < wished {
+        s.join_here() catch {
+            kind => {
+                s.client.messages.say(readable("Nobody else can play here: ${kind.message()}"), now)
+                break
+            }
+        }
+    }
+    s.count_seats()
+}
+
+/// Whether the setting has changed since the last time.
+fn Session.wants_seats(mut s: Session) -> bool { s.most_seats > 1 && s.wished_seats() != s.wished }
+
+/// Has the player with a number run a command.
+fn Session.tell_seat(mut s: Session, number: u64, text: str, source: console.Source, now: f64) {
+    if s.client.number == number { return s.commands.add(std.bytes.of_str(text), source) }
+    for seat in mut s.others {
+        if seat.client.number == number { return seat.commands.add(std.bytes.of_str(text), source) }
+    }
+    s.answer("There's no player $number here", source, now)
+}
+
+/// Takes the player at the wheel out of the game, which goes on for the others.
+fn Session.leave_seat(mut s: Session, now: f64) needs { qcvm.Console } {
+    if s.wheel == 0 { return s.client.messages.say("The game is the first player's, so say disconnect to end it", now) }
+    s.game.server.leave_game(s.client.player) catch { kind => s.complain(kind, now) }
+}
+
+/// Lets one more player at this machine into the game.
+priv fn Session.join_here(mut s: Session) needs { qcvm.Console } fails { qcvm.Fault.Kind } {
+    // What Hexen II sends to its players isn't here yet for more than one.
+    if s.game.server.is_hexen() { fail .Refused("Hexen II is for one here") }
+    let number = s.free_number()
+    let e = s.game.server.reserve(s.game.server.setting_text(own_name(NAME, number)), colours_set(s.game.server, own_name(COLOURS, number)).to_i32(), .Here)?
+    announce_program(mut s.game, e)
+    s.game.server.put_client(e) catch {
+        kind => {
+            s.game.server.empty_place(e)
+            fail kind
+        }
+    }
+    s.add_seat(e)
+}
+
+priv fn Session.add_seat(mut s: Session, player: qcvm.Entity) {
+    let client = Client { number: s.free_number(), translation: s.client.translation.clone(), ..Client.new(player) }
+    s.others.push(Seat { client: move client, keyboard: Keyboard { releases: .Told }, commands: Commands.default() })
+}
+
+/// The lowest number that no player here has.
+priv fn Session.free_number(s: Session) -> u64 {
+    let number: u64 = 2
+    while (s.others.any { seat => seat.client.number == number }) { number += 1 }
+    number
+}
+
+/// Brings those into the level who have just come, while it goes on.
+fn Session.greet_seats(mut s: Session, now: f64) needs { std.sys.Fs, qcvm.Console, Printed } {
+    s.in_turn { mut one =>
+        if one.client.view is .None {
+            one.client.enter(one.title_of(one.game.map))
+            one.look_at([], now)
+            one.start_program(now)
+        }
+    }
+}
+
+/// The settings that each player has to themselves.
+priv const OWN: [str; 9] = [NAME, COLOURS, "fov", "cl_run", "joy_sensitivity_yaw", "joy_sensitivity_pitch", "joy_invert", "joy_swapmovelook", "joy_rumble"]
+
+/// What a setting is called for the player with that number, such as `p2_fov` or `p2_cl_name`. The first has the plain names.
+fn own_name(setting: str, number: u64) -> str {
+    if number == 1 || !(OWN.any { name => name == setting }) { return setting.clone() }
+    if setting.starts_with("_") { "p$number$setting" } else { "p${number}_$setting" }
+}
+
+/// The same for the player at the wheel.
+pub fn Session.own(s: Session, setting: str) -> str { own_name(setting, s.client.number) }
+
+/// Has a command such as `toggle cl_run` or `fov 100` change the setting of whoever says it.
+fn Session.own_line(s: Session, move line: console.Line) -> console.Line {
+    if s.client.number == 1 { return line }
+    let at: u64 = if (["set", "seta", "toggle", "inc", "cycle", "reset"].any { verb => verb == line.verb }) { 1 } else { 0 }
+    let (name, own) = (line.word(at), s.own(line.word(at)))
+    if own == name { return line }
+    let text = if at == 0 { "$own ${line.rest(1)}" } else { "${line.verb} $own ${line.rest(2)}" }
+    console.Line.from_text(std.bytes.of_str(text)) ?? line
+}
+
+/// The shirts and trousers of players 2 to 4, one colour each: red, blue and yellow.
+priv const SHIRTS: [u8; 3] = [68, 221, 204]
+
+/// The settings of players 2 to 4 at first, where an app has them: those of the first player in `defaults`, but for name and
+/// colours.
+fn seat_defaults(defaults: str) -> str {
+    let text = "set $SEATS 0\n"
+    for number in 2..=MOST_SEATS {
+        for line in defaults.lines() {
+            let .Some(words) = console.Line.from_text(std.bytes.of_str(line)) else { continue }
+            let own = own_name(words.word(1), number)
+            if words.verb == "seta" && own != words.word(1) { text.push("seta $own ${words.rest(2)}\n") }
+        }
+        text.push("seta ${own_name(NAME, number)} \"player $number\"\nseta ${own_name(COLOURS, number)} ${SHIRTS[number - 2]}\n")
+    }
+    text
+}

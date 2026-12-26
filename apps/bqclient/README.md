@@ -192,7 +192,7 @@ The console then says where the others find you, such as `connect 192.168.1.5`. 
 
 | Command | |
 |---|---|
-| `maxplayers 4` | How many the next `map` has room for, up to 16. With more than one, it's a deathmatch unless you say otherwise, and `maxplayers 1` is for you alone |
+| `maxplayers 4` | How many the next level has room for, up to 16. With more than one, it's a deathmatch unless you say otherwise, and `maxplayers 1` is for you alone |
 | `coop 1`, `deathmatch 1`, `teamplay 1` | What kind of game the next `map` is |
 | `skill 2` | How hard the next `map` is, from 0 to 3 |
 | `fraglimit 20`, `timelimit 15` | The level ends after so many kills by one player, or so many minutes. Both count at once |
