@@ -30,11 +30,14 @@ A link that opens a level, with nothing to install. Blood builds for WebAssembly
 
 Today [bqwindow](apps/bqwindow/README.md) plays a level in a window, with its textures, light, monsters and sound, and [bqclient](apps/bqclient/README.md) in a terminal. Both have a console and saved games, and are small apps on top of [play](pkg/play/README.md), [engine](pkg/engine/README.md), [qcserver](pkg/qcserver/README.md) and [render](pkg/render/README.md). `render` draws in software, on every core, into plain memory. It has `caps: []`, so it can't touch a file or a screen.
 
-What's to come, in order:
+The goal is an engine that players would choose, with all that they expect of [FTEQW](https://github.com/fte-team/fteqw). What's to come, in order:
 
-1. **Live QuakeC**, as above. A saved game already holds most of the state that it needs.
-2. **The rest of the client.** Music, whose files [vorbis](pkg/vorbis/README.md) reads already, and on Linux the mouse and the sound. Those two take [a little C](README.md#packages) on a Mac.
-3. **Playing together.** Co-op and deathmatch over a network, and recorded games, which are made of the same messages.
+1. **The rest of the client.** Music, whose files [vorbis](pkg/vorbis/README.md) reads already, gamepads, and on Linux the mouse and the sound. It should find your copy of Quake and your mods by itself, and start with a menu.
+2. **The rest of the picture:** skyboxes, fog, water to see through, and the better textures and models of the re-release.
+3. **Playing together.** Co-op and deathmatch over a network, also on QuakeWorld servers, and recorded games, which are made of the same messages.
+4. **Hexen 2**, and Quake 2's and Half-Life's levels to walk around in.
+5. **A second renderer, on the graphics card.** The one in software stays.
+6. **Live QuakeC**, as above. A saved game already holds most of the state that it needs.
 
 ## The tools
 
@@ -47,6 +50,8 @@ An editor and this repository are enough to make a level, compile it and walk ar
 
 The last three work on every core, and what they write is the same on any number of them. They start from [blood-qbsp](https://github.com/gsimone/blood-qbsp) by Gianmarco, which does much of this in Blood already. It is unlicensed, and used with permission. [id's own tools](https://github.com/id-Software/Quake-Tools/tree/master/qutils) and [ericw-tools](https://github.com/ericwa/ericw-tools) are what we check them against. `bqcc --std=qcc` writes the same bytes as `qcc` for Quake's own code, and `bqlight --std=light` gives over 98% of the samples in each of its levels the same light as id's `light` did. Elsewhere they [do some things differently](DIFFERENCES.md) on purpose.
 
+The level tools will learn the formats of Hexen 2, Half-Life and Quake 2 too, and `bqcc` Hexen 2's language.
+
 What a mapper may still miss:
 
 - **Solid brushes that throw no shadow**, if the compiler made them a part of the world.
@@ -55,4 +60,3 @@ What a mapper may still miss:
 ## Not planned
 
 - **Quake's own files**, or anything made from them. You bring your own.
-- **A renderer that uses the graphics card.** Software first.
