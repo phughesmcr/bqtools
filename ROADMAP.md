@@ -8,13 +8,14 @@ Nothing here has a date.
 
 ## Live QuakeC
 
-Save a file, and the game that's running goes on with the new code. This isn't there yet.
+Save a file, and the game that's running [goes on with the new code](PLAYING.md#for-those-who-write-mods). bqwindow, bqclient and bqserver do that. What's left:
 
-Compiling is the easy half: `bqcc` takes [a few milliseconds](README.md#speed) for all of Quake's own QuakeC, less than a frame. Then the game has to move into the new program while monsters are in the middle of things. FTEQW's command `applycompile` writes every global and entity out as text, with functions by name, and reads it all into the new program. We'll start there. A saved game already holds most of the state that this needs. An open question is what a monster does when the function that it was about to call is gone.
+- Players on other machines should get a new `csprogs.dat` too.
+- A monster that's there already could take what its spawn function now sets, such as its health.
 
 ## Games in Blood
 
-[b2qc](apps/b2qc/README.md) turns a game in Blood into QuakeC, so other Quake engines can run it too. [horde](examples/horde/README.md) is a complete mod made that way. `b2qc` takes [part of Blood](apps/b2qc/README.md#what-a-game-can-use) so far, and will take more as games need it. Live code should work for these games as well.
+[b2qc](apps/b2qc/README.md) turns a game in Blood into QuakeC, so other Quake engines can run it too. [horde](examples/horde/README.md) is a complete mod made that way. `b2qc` takes [part of Blood](apps/b2qc/README.md#what-a-game-can-use) so far, and will take more as games need it. [Live code](#live-quakec) works for these games as well.
 
 ## In a browser
 
@@ -22,10 +23,7 @@ Compiling is the easy half: `bqcc` takes [a few milliseconds](README.md#speed) f
 
 ## The engine
 
-[bqwindow](apps/bqwindow/README.md) and [bqclient](apps/bqclient/README.md) play Quake and Hexen II, alone or with others. The goal is an engine that players would choose, with all that they expect of [FTEQW](https://github.com/fte-team/fteqw). Next come:
-
-1. **The graphics card on Linux by default.** Today you have to ask for it there, with `vid_renderer gl`, and we haven't tried it on a real card.
-2. **Live QuakeC**, as above.
+[bqwindow](apps/bqwindow/README.md) and [bqclient](apps/bqclient/README.md) play Quake and Hexen II, alone or with others. The goal is an engine that players would choose, with all that they expect of [FTEQW](https://github.com/fte-team/fteqw). Next comes the graphics card on Linux by default. Today you have to ask for it there, with `vid_renderer gl`, and we haven't tried it on a real card.
 
 ## The tools
 

@@ -29,6 +29,7 @@ pub fn main() fails { engine.Error, qcvm.Fault.Kind } {
 
 - **The host is in charge.** It says how much time goes by, sets what the players do with `game.server`, takes the events from there, and decides when to go to the level that the game wants.
 - **A bad level doesn't end a game.** If a file is missing or damaged, `enter` fails, and the game can run on where it was.
+- **Another program** takes over with `game.adopt(program)`, [on this level](../qcserver/README.md#another-program-while-it-runs) and on those that follow.
 - **`message()` says in words** what an `engine.Error` is about.
 - **Texts come last.** The re-release's programs and levels send keys, such as `$qc_entered`, and what to fill in. `game.read_translation("fr")` finds the words, and a `Translation` turns what the events carry into text: `tell` in that language, and `read` in English, for guests, recordings and programs. Without the re-release's files the keys show.
 

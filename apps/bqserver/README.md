@@ -44,6 +44,7 @@ Players type `connect ADDRESS` in [our programs](../../PLAYING.md#with-others) o
 | `--command COMMAND` | One more of these, such as `'skill 2'`. It can be repeated |
 | `--bans FILE` | Where to keep banned addresses, so that they stay out the next time too |
 | `--program FILE` | The game's program, if it isn't the one beside the level |
+| `--live FILE` | [Compile the game's code](#code-that-changes), and go on with it after each change |
 | `--protocol NUMBER` | 999 by default, 666 for other engines, or 15 for id's own Quake |
 | `--address IP:PORT` | Where to listen, such as `127.0.0.1:26000` for this machine alone |
 
@@ -55,6 +56,16 @@ While it runs, it reads commands. `help` lists them: `status`, `say`, `kick`, `b
 - **A ban is for an address**, so it can hit others in the same house. It ends with the server, unless `--bans` keeps it.
 - **A level that's missing doesn't end the game.** Everyone stays where they are.
 - **It isn't on any public list of servers.** It answers those who ask it directly.
+
+### Code that changes
+
+```text
+$ bqserver serve id1/pak0.pak:maps/e1m1.bsp --live mod/progs.src
+mod/weapons.qc:1308:23: error: expected a value, found `;`
+progs.dat: compiled in 15.1 ms, moved in 5.1, in the game 68.0 after the save
+```
+
+With `--live`, or `live FILE` while it runs, everyone plays on with the new code each time that you save a file of it. The times are in milliseconds. `live off` ends that, and [the manual](../../PLAYING.md#for-those-who-write-mods) has more. The `csprogs.dat` that players run on their own machines doesn't change like this.
 
 ### A config and a list of levels
 

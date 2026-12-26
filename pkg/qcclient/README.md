@@ -15,6 +15,7 @@ A program draws a list of views of the level, `client.shots`, and a page that li
 - **A program that draws the view needs the level** in `Setting.level`. Without it, what asks for a level is refused.
 - **`client.hear_news`** gives the program what the game's things say about themselves. `client.takes_key` and `client.change_input` let it have its say before the game does.
 - **A `Menu` is a client whose program is a menu**, with the same page. It hears of keys and the mouse as long as it's open.
+- **`client.adopt(program, mut game)`** goes on with a program that was changed. [qcserver](../qcserver/README.md#another-program-while-it-runs) says what goes along. One from a server can't be changed.
 - **What a program wants from others** waits in `client.pleas`, `client.sound_changes`, `client.notices` and `client.host` until the caller takes it.
 - **A program has a [server](../qcserver/README.md) of its own around it**, so sums, texts, files and settings work as in the game's program, and its own things move, think and bump into walls there.
 

@@ -30,6 +30,7 @@ while vm.resume()? is .Some(builtin) {
 - Memory that a program asks for with `memalloc`, 64 MB of it in all. A host reads a `struct` that a program points at with `vm.read_words(pointer, count)`.
 - [Limits](machine/limits.blood) on how much a program may do and hold, for a host that runs what strangers wrote. They count work and not time, so the same program always stops at the same place.
 - The state of a program that runs, as plain data. `vm.state()` takes it, and `vm.restore(state)` goes on from it to the same result. Everything in it goes by name, so it also fits a program that was changed since, and `restore` says what that has no place for. As in FTEQW, blocks of `memalloc` aren't in it.
+- Another program for a VM that runs, with `vm.adopt(program)`. [qcserver](../qcserver/README.md#another-program-while-it-runs) says what goes along.
 
 ## What programs ask for in vain
 

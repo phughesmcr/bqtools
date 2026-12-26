@@ -70,6 +70,19 @@ What FTEQW and DarkPlaces let programs ask for besides works as there, but for t
 - **A program doesn't hear the addresses of players**, and `logfrag` keeps no log.
 - **Players on other machines don't see what a program puts into somebody's hand**, nor light alone, rain and snow. Quake's protocol has no way to say so.
 
+## Another program while it runs
+
+`server.adopt(program)` goes on with a program that was changed, between two frames of a level. It takes 1.4 to 1.8 ms on an M4 Pro for `e1m1`, and up to 8.5 ms for the 3,768 entities of Arcane Dimensions' `ad_sepulcher`.
+
+- **All that both programs have goes along**, by its name and its type: globals, fields, functions that wait to be called, texts, buffers, tables and open files. What's new starts as the source says.
+- **A global that the game never changed takes the new first value**, so a number that you change in the source counts at once. If the game has written just the old first value there, nobody can tell, and it takes the new one too.
+- **A monster whose next function is gone** goes on with its `th_run` if it has an enemy, with its `th_walk` if it's on its way somewhere, and otherwise with its `th_stand`. Whatever else waits for such a function stops. `adopt` returns a line about each, such as `monster_ogre: ogre_walk3 is gone, so it goes on with ogre_stand1`.
+- **A program that lacks what every level needs is refused**, and the game stays as it was.
+- **What a spawn function has set stays**, as it doesn't run again. A monster has its new health from the next level on.
+- **Blocks of `memalloc` keep their bytes.** Nobody knows which of them are functions or texts, so those can be wrong afterwards.
+
+FTEQW's `applycompile` writes the game out as text and reads it back, and a monster whose function is gone does nothing any more.
+
 ## Monsters that know the way
 
 `movetogoal` steps straight towards the enemy, and tries around when a wall is there. The re-release has files with the ways through its levels, which [nav](../nav/README.md) reads. A program can have a monster walk by them with `ex_walkpathtogoal(dist, place)`. FTEQW always says that there's no way.

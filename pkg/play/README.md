@@ -29,7 +29,9 @@ A time is any clock in seconds that only goes forward. Nothing here reads one, s
 - **The menu** is for an app that says `has_menu: true`. `s.menu_marks(art, now)` says what to draw where. A mod's own `menu.dat` is drawn with `s.draw_game_menu(width, height, now)`.
 - **Sound** is for an app that says `hears: true`. `s.listen(mut piece)` fills a piece with what the player hears next, music included.
 - **The network** is a `play.Wire`. The app calls `s.exchange(mut wire, now)` in each turn of its loop. That joins games, looks for them, and lets others into the player's own. An app without a network says `is_alone: true`.
-- **More players at one screen** are for an app that says `most_seats: play.MOST_SEATS`. `s.for_seat(1) { mut s => s.key(stroke, now) }` has the second player take the first one's place for a moment.- **Loading a level** takes up to a second. An app that says `goes_aside: true` runs `play.guide(errands, outcomes)` in two tasks, and calls `s.travel(errands, outcomes, now)` over and over. `draw` and `listen` go on meanwhile. Otherwise the app waits.
+- **More players at one screen** are for an app that says `most_seats: play.MOST_SEATS`. `s.for_seat(1) { mut s => s.key(stroke, now) }` has the second player take the first one's place for a moment.
+- **Loading a level** takes up to a second. An app that says `goes_aside: true` runs `play.guide(errands, outcomes)` in two tasks, and calls `s.travel(errands, outcomes, now)` over and over. `draw` and `listen` go on meanwhile. Otherwise the app waits.
+- **Code that changes while it runs** is for an app that says `compiles: true`. It runs `live.work` of [live](../live/README.md) in a task, calls `s.go_on_live(orders, drafts, now)` before each frame, and `s.note_shown(now)` after each picture.
 - **Recordings** need nothing. `s.is_watching()` says that the mouse has nothing to turn, and `s.is_timing()` that each picture should come as soon as it can.
 - **A window that isn't in front** says so with `s.look_after(false)`, and the game waits.
 - **At the end**, `s.finish(mut wire, now)` says goodbye to the server, and keeps what the player recorded and changed.

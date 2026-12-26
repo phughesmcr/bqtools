@@ -488,6 +488,27 @@ The last three only show in levels that say where their light comes from. `bqlig
 
 `progs/ogre.mdl_0.png` takes the place of the first skin of `progs/ogre.mdl`. An `.md3` or `.iqm` names its pictures itself, or in a text beside it, such as `progs/ogre.md3_0.skin`.
 
+## For those who write mods
+
+Save a file of your code, and the game that you play goes on with it, in bqwindow and in bqclient:
+
+```bash
+./bqwindow -game mymod --live mymod/src/progs.src +map start
+```
+
+The console says how long it took: `progs.dat: compiled in 5.7 ms, moved in 2.1, shown 38.3 after the save`. If there's a mistake, it shows in a corner until it's gone, and the game goes on as it was.
+
+| Command | |
+|---|---|
+| `live` | Start with the `progs.src` in the folder that you're in, or in the game's folder, or in its `src`, `qc` or `source` |
+| `live FILE` | Start with this one. It takes [what `bqcc` takes](apps/bqcc/README.md): several files, a folder with a game in Blood, and options such as `-O2` |
+| `live off` | Leave the game as it is now |
+
+- **The level goes on where it was**, and [each thing in it](pkg/qcserver/README.md#another-program-while-it-runs) with what it was doing. What a spawn function sets counts from the next level on, or after `restart`.
+- **A `csprogs.dat` or a `menu.dat` works the same way.** If a new `csprogs.dat` draws the view and the old one didn't, or the other way round, it starts anew.
+- **Nothing is written.** When you're done, compile the program with [bqcc](apps/bqcc/README.md).
+- **Those who play from other machines** get the game's new code too, but not the `csprogs.dat`.
+
 ## The command line
 
 | Option | |
@@ -496,6 +517,7 @@ The last three only show in levels that say where their light comes from. `bqlig
 | `--basedir DIR` | The folder that has `id1` or `data1` in it. No other counts then |
 | `--game NAME` | A mod or a mission pack. If one needs another, name both, and the last counts most |
 | `--program FILE` | Another `progs.dat` than the game's, such as one that you have just compiled |
+| `--live FILE` | [A `progs.src`](#for-those-who-write-mods), or a folder of Blood files, to compile and to go on with after each change |
 | `--command TEXT` | A console command that runs before the game starts, such as `skill 2`. You can give several |
 | `--saves DIR` | Where saves and settings go |
 

@@ -71,6 +71,7 @@ These need Quake's files, or your own:
 
 | Job | Command |
 |---|---|
+| Play your mod, and go on with [each change to its code](PLAYING.md#for-those-who-write-mods) | `./bqwindow -game mymod --live mymod/src/progs.src` |
 | Host a game | `./bqserver serve id1/pak0.pak:maps/e1m1.bsp` |
 | Look for faults on every level | `./bqserver check mod.dat id1/pak1.pak` |
 | Find where two builds differ in play | `./bqserver compare old.dat new.dat id1/pak1.pak` |
@@ -187,6 +188,7 @@ str  s0, [x28, x8, lsl #2]
 | [engine](pkg/engine/README.md) | Takes a game from level to level, and saves it |
 | [play](pkg/play/README.md) | Adds a player to it, for any screen |
 | [qcclient](pkg/qcclient/README.md) | Runs a mod's own status bar, view and menu |
+| [live](pkg/live/README.md) | Compiles a game's code after each change, for a game that goes on with it |
 | [console](pkg/console/README.md) | Commands, settings and key bindings |
 | [wander](pkg/wander/README.md) | A small game for looking around in levels of Quake II and Half-Life |
 

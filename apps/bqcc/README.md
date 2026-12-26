@@ -34,6 +34,8 @@ A script that calls `fteqcc` needs little change: `-src FOLDER` and `-srcfile FI
 
 [LANGUAGE.md](LANGUAGE.md) lists the QuakeC that bqcc takes, and how it differs from `fteqcc` and `qcc`.
 
+A game that runs can also [take each change at once](../../PLAYING.md#for-those-who-write-mods), without a program on the disk. For that, `bqcc.Recipe` compiles in the process of an app.
+
 ## In an editor
 
 `bqcc lsp` speaks the [Language Server Protocol](https://microsoft.github.io/language-server-protocol/). In an editor that knows it, you get:

@@ -9,6 +9,7 @@ A mod or a level that works with other tools and engines has to work here. Apart
 | [recover](pkg/recover/README.md#differences) | `fteqcc` | A decompiled program is compiled again, and what isn't the same is named |
 | [qcvm](pkg/qcvm/README.md#differences) | FTEQW | A program's pointers can't leave its own memory |
 | [qcserver](pkg/qcserver/README.md#differences-from-fteqw-that-can-matter) | FTEQW | A fault in one monster's code doesn't end the game |
+| [Live QuakeC](pkg/qcserver/README.md#another-program-while-it-runs) | FTEQW | A monster goes on when the code that it was about to run is gone |
 | [nav](pkg/nav/README.md#differences) | FTEQW | Monsters in the re-release's levels can find their way around corners |
 | [qcclient](pkg/qcclient/README.md#differences) | Ironwail and FTEQW | A mod's program that fails doesn't end the game |
 | [play](pkg/play/README.md#differences) | FTEQW | Enter in the console runs what's typed, and nothing else |
