@@ -1,8 +1,8 @@
-/// Reads the pad on Linux, from the kernel's `/dev/input`. That needs no library, and desktops let whoever sits at the
+/// Reads the pads on Linux, from the kernel's `/dev/input`. That needs no library, and desktops let whoever sits at the
 /// computer read a pad there.
 namespace gamepad
 
-/// How many files are searched for a pad, and how long until the next search, in nanoseconds.
+/// How many files are searched for pads, and how long until the next search, in nanoseconds.
 priv const FILES: u32 = 64
 priv const PAUSE: u64 = 2_000_000_000
 
@@ -89,53 +89,82 @@ pub extern service Evdev {
 /// `_IOR('E', number, size)`: a question to the kernel about an input.
 priv fn request(number: u64, size: u64) -> u64 { 2 << 30 | size << 16 | 0x45 << 8 | number }
 
-/// The pad that was found, or when to look for one again.
+/// A pad that was found.
 @derive(Copy)
-struct Search {
-    priv file: Option<i32> = .None
+struct Found {
+    priv file: i32
+    /// The number of its file in `/dev/input`.
+    priv event: u32
     priv goes_by_letter: bool = false
-    priv next: u64 = 0
     /// The number of its effect, once it has one.
     priv effect: i16 = -1
 }
 
-fn Search.read(mut s: Search) -> Option<State> needs { Evdev } {
-    if !(std.os.target() is .Linux) { return .None }
-    if s.file is .None { s.look() }
-    let file = s.file?
-    let keys = Keys {}
-    // `EVIOCGKEY`
-    if Evdev.keys(file, request(0x18, 96), mut keys) < 0 {
-        // Someone pulled it out.
-        let _ = Evdev.close(file)
-        s = Search {}
-        return .None
-    }
-    .Some(state_from(keys, [axis_of(file, number) for number in AXES], s.goes_by_letter))
+/// The pads by their places, and when to look for more.
+@derive(Copy)
+struct Search {
+    priv found: [Option<Found>; 4] = [.None; 4]
+    priv next: u64 = 0
 }
 
-/// Looks for the first file that has the buttons of a pad. Whoever may not read one isn't told more about it.
+fn Search.read(mut s: Search) -> [Option<State>; 4] needs { Evdev } {
+    let states: [Option<State>; 4] = [.None; 4]
+    if !(std.os.target() is .Linux) { return states }
+    s.look()
+    for i in 0..PLACES {
+        let .Some(pad) = s.found[i] else { continue }
+        let keys = Keys {}
+        // `EVIOCGKEY`
+        if Evdev.keys(pad.file, request(0x18, 96), mut keys) < 0 {
+            // Someone pulled it out. When it's back, it's the first one found again.
+            let _ = Evdev.close(pad.file)
+            s.found[i] = .None
+            s.next = 0
+            continue
+        }
+        states[i] = .Some(state_from(keys, [axis_of(pad.file, number) for number in AXES], pad.goes_by_letter))
+    }
+    states
+}
+
+priv fn Search.is_full(s: Search) -> bool { s.found.all { place => place is .Some(_) } }
+
+/// Gives each file with the buttons of a pad a place, as long as there are any. Whoever may not read one isn't told more about it.
 priv fn Search.look(mut s: Search) needs { Evdev } {
     let now = std.perf.now_ns()
-    if !(std.os.target() is .Linux) || now < s.next { return }
+    if !(std.os.target() is .Linux) || s.is_full() || now < s.next { return }
     s.next = now + PAUSE
-    for i in 0..FILES {
-        let path = "/dev/input/event$i"
-        let file = open_file(path, HOW | TO_WRITE)
-        if file < 0 { file = open_file(path, HOW) }
-        if file < 0 { continue }
-        let keys = Keys {}
-        // `EVIOCGBIT` for `EV_KEY`: which there are.
-        if Evdev.keys(file, request(0x21, 96), mut keys) >= 0 && keys.contains(FIRST_BUTTON) {
-            let maker = Maker {}
-            // `EVIOCGID`
-            let _ = Evdev.maker(file, request(0x02, 8), mut maker)
-            s.goes_by_letter = maker.vendor != SONY && maker.vendor != NINTENDO
-            s.file = .Some(file)
-            return
+    for event in 0..FILES {
+        if s.is_full() { return }
+        let is_known = s.found.any { place => place is .Some(pad) && pad.event == event }
+        if is_known { continue }
+        let .Some(pad) = open_pad(event) else { continue }
+        for place in 0..PLACES {
+            if s.found[place] is .None {
+                s.found[place] = .Some(pad)
+                break
+            }
         }
-        let _ = Evdev.close(file)
     }
+}
+
+/// The file with that number, if it's a pad.
+priv fn open_pad(event: u32) -> Option<Found> needs { Evdev } {
+    if !(std.os.target() is .Linux) { return .None }
+    let path = "/dev/input/event$event"
+    let file = open_file(path, HOW | TO_WRITE)
+    if file < 0 { file = open_file(path, HOW) }
+    if file < 0 { return .None }
+    let keys = Keys {}
+    // `EVIOCGBIT` for `EV_KEY`: which there are.
+    if Evdev.keys(file, request(0x21, 96), mut keys) < 0 || !keys.contains(FIRST_BUTTON) {
+        let _ = Evdev.close(file)
+        return .None
+    }
+    let maker = Maker {}
+    // `EVIOCGID`
+    let _ = Evdev.maker(file, request(0x02, 8), mut maker)
+    .Some(Found { file, event, goes_by_letter: maker.vendor != SONY && maker.vendor != NINTENDO })
 }
 
 priv fn open_file(path: str, how: i32) -> i32 needs { Evdev } {
@@ -143,15 +172,15 @@ priv fn open_file(path: str, how: i32) -> i32 needs { Evdev } {
     provide { std.mem.Arena } { try { Evdev.open(std.ffi.CStr.from_str(path)?, how) } catch { std.Malformed { .. } => -1 } }
 }
 
-/// Plays a jolt on the pad that was found, in place of the last one. One without motors doesn't take it.
-fn Search.play(mut s: Search, jolt: Jolt) needs { Evdev } {
+/// Plays a jolt on the pad at a place, instead of the last one. One without motors doesn't take it.
+fn Search.play(mut s: Search, place: u64, jolt: Jolt) needs { Evdev } {
     if !(std.os.target() is .Linux) { return }
-    let .Some(file) = s.file else { return }
-    let effect = Effect { number: s.effect, milliseconds: (jolt.lasts * 1000.0).to_u16(), heavy: (jolt.heavy * 65535.0).to_u16(), light: (jolt.light * 65535.0).to_u16() }
+    let .Some(pad) = s.found[place] else { return }
+    let effect = Effect { number: pad.effect, milliseconds: (jolt.lasts * 1000.0).to_u16(), heavy: (jolt.heavy * 65535.0).to_u16(), light: (jolt.light * 65535.0).to_u16() }
     // `EVIOCSFF`, which is `_IOW('E', 0x80, ff_effect)`
-    if Evdev.learn(file, 1 << 30 | 48 << 16 | 0x45 << 8 | 0x80, mut effect) < 0 { return }
-    s.effect = effect.number
-    let _ = Evdev.tell(file, Word { number: effect.number.to_u16(), value: 1 }, 24)
+    if Evdev.learn(pad.file, 1 << 30 | 48 << 16 | 0x45 << 8 | 0x80, mut effect) < 0 { return }
+    s.found[place] = .Some(Found { effect: effect.number, ..pad })
+    let _ = Evdev.tell(pad.file, Word { number: effect.number.to_u16(), value: 1 }, 24)
 }
 
 /// An axis that isn't there stays as it is, all 0.

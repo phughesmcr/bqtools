@@ -245,7 +245,7 @@ This is one Blood workspace. The apps are commands to build and run, and the pac
 | [demo](pkg/demo/README.md) | Reads and writes recorded games |
 | [speaker](pkg/speaker/README.md) | Plays sound that a program makes as it goes |
 | [midi](pkg/midi/README.md) | Plays music that is written as notes, with the system's synthesiser |
-| [gamepad](pkg/gamepad/README.md) | Reads the sticks, triggers and buttons of a gamepad, and shakes it |
+| [gamepad](pkg/gamepad/README.md) | Reads the sticks, triggers and buttons of up to four gamepads, and shakes them |
 | [keyboard](pkg/keyboard/README.md) | Says where each letter is on the player's keyboard |
 | [console](pkg/console/README.md) | Commands, settings, key bindings and the prompt |
 | [disk](pkg/disk/README.md) | Finds, reads and saves files, in a PAK or a ZIP or neither, and makes such archives |
