@@ -43,6 +43,14 @@ assert.ok(view?.isNew && first.wantsMouse && !first.isOver, "the level shows, an
 assert.ok(new Set(new Uint32Array(game.pixels(view).slice().buffer)).size > 8, "the view has something in it");
 assert.equal(game.listen(800).length, 1600);
 
+// With a graphics card, the page gets steps instead of pixels. There's none in Node to take them.
+assert.ok(first.samples === 0 && game.text("shader", 0, 0).startsWith("#version 300 es") && game.text("shader", 99, 0) === "");
+game.call("card", game.table, "", now);
+assert.ok(goOn(game, 1).samples === 1 && game.list(0, steps => steps.length) % 17 === 0 && game.list(1, world => world.length) > 0);
+assert.ok(goOn(game, 1).samples === 1 && game.list(1, world => world.length) === 0, "the world comes once");
+game.call("card", game.table, "it fell out", now);
+assert.ok(goOn(game, 1).samples === 0, "without the card the pixels come again");
+
 // The player looks around, which makes another picture.
 goOn(game, 60);
 game.call("aim", game.table, 200, 0, now);

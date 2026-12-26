@@ -8,7 +8,8 @@ const AHEAD = 0.08;
 
 /// The sheets that `canvas.blood` numbers.
 const SHEETS = 14;
-const HEAD = 4;
+const VIEW = 0;
+const HEAD = 5;
 const PER_SHEET = 9;
 
 const IS_OVER = 1;
@@ -92,13 +93,13 @@ export class Game {
         const most = HEAD + SHEETS * PER_SHEET;
         const at = this.answer(most * 4);
         const count = this.call("go_on", this.table, width, height, took, isHere ? 1 : 0, Date.now() / 1000, now, at, most);
-        const [bits, heavy, light, lasts, ...rest] = new Int32Array(this.exports.memory.buffer, at, count);
+        const [bits, heavy, light, lasts, samples, ...rest] = new Int32Array(this.exports.memory.buffer, at, count);
         const sheets = [];
         for (let i = 0; i < rest.length; i += PER_SHEET) {
             const [sheet, left, top, width, height, across, down, shade, isNew] = rest.slice(i, i + PER_SHEET);
             sheets.push({ sheet, left, top, width, height, across, down, shade, isNew: isNew === 1 });
         }
-        return { isOver: (bits & IS_OVER) !== 0, wantsMouse: (bits & WANTS_MOUSE) !== 0, wantsScreen: (bits & WANTS_SCREEN) !== 0, heavy, light, lasts, sheets };
+        return { isOver: (bits & IS_OVER) !== 0, wantsMouse: (bits & WANTS_MOUSE) !== 0, wantsScreen: (bits & WANTS_SCREEN) !== 0, heavy, light, lasts, samples, sheets };
     }
 
     /// The pixels of a sheet, until the next call.
@@ -107,6 +108,19 @@ export class Game {
         const at = this.answer(size);
         if (!this.call("pixels", this.table, sheet, at, size)) throw new Error(`Sheet ${sheet} has another size.`);
         return new Uint8ClampedArray(this.exports.memory.buffer, at, size);
+    }
+
+    /// Lends one of the lists for the graphics card to `use`, for as long as that takes. That of the world can be large, so none has
+    /// room that stays.
+    list(number, use) {
+        const length = this.call("list", this.table, number, this.answer(4), 0) >>> 0;
+        const at = this.lend(length * 4);
+        try {
+            this.call("list", this.table, number, at, length);
+            return use(new Uint32Array(this.exports.memory.buffer, at, length));
+        } finally {
+            this.exports.blood_free(at, Math.max(length * 4, 1));
+        }
     }
 
     listen(frames) {
@@ -270,6 +284,7 @@ class Page {
             document.getElementById("game").append(canvas);
             return canvas;
         });
+        this.canvases[VIEW].className = "view";
         this.took = 0;
         this.wantsMouse = false;
         this.wantsScreen = false;
@@ -371,6 +386,8 @@ class Page {
             this.sound = await speakers;
             if (this.latest !== start) return;
             game.start(mods, level, seconds());
+            await this.findCard(game);
+            if (this.latest !== start) return;
             this.cupboard = cupboard;
             this.isAway = !document.hasFocus();
             this.game = game;
@@ -381,6 +398,16 @@ class Page {
         } catch (error) {
             if (this.latest === start) this.openDoor(error.message);
         }
+    }
+
+    /// Gets the graphics card ready for the view, once for all games, and tells the game whether there's one.
+    async findCard(game) {
+        let why = "";
+        try {
+            this.card ??= new (await import("./card.js")).Card(game);
+            this.element("game").prepend(this.card.canvas);
+        } catch (error) { why = error.message; }
+        game.call("card", game.table, why, seconds());
     }
 
     /// The music comes while the game goes on already.
@@ -414,7 +441,7 @@ class Page {
             this.openMenu();
             const ratio = devicePixelRatio;
             const shown = game.goOn(Math.round(innerWidth * ratio), Math.round(innerHeight * ratio), this.took, !this.isAway, seconds());
-            this.show(game, shown.sheets, ratio);
+            this.show(game, shown, ratio);
             this.sound?.goOn(game);
             this.took = seconds() - began;
             this.followMouse(shown);
@@ -442,18 +469,33 @@ class Page {
         this.key(3, "");
     }
 
-    show(game, sheets, ratio) {
-        for (const canvas of this.canvases) canvas.isWanted = false;
+    show(game, { samples, sheets }, ratio) {
+        const canvases = this.card ? [this.card.canvas, ...this.canvases] : this.canvases;
+        for (const canvas of canvases) canvas.isWanted = false;
         for (const sheet of sheets) {
-            const canvas = this.canvases[sheet.sheet];
+            const isByCard = sheet.sheet === VIEW && samples > 0;
+            const canvas = isByCard ? this.card.canvas : this.canvases[sheet.sheet];
             canvas.isWanted = true;
             for (const side of ["left", "top", "width", "height"]) canvas.style[side] = `${sheet[side] / ratio}px`;
             canvas.style.background = `rgb(10 12 18 / ${sheet.shade}%)`;
+            if (isByCard) {
+                this.drawByCard(game, sheet, samples);
+                continue;
+            }
             if (!sheet.isNew || sheet.across * sheet.down === 0) continue;
             if (canvas.width !== sheet.across || canvas.height !== sheet.down) Object.assign(canvas, { width: sheet.across, height: sheet.down });
             canvas.getContext("2d").putImageData(new ImageData(game.pixels(sheet), sheet.across, sheet.down), 0, 0);
         }
-        for (const canvas of this.canvases) canvas.hidden = !canvas.isWanted;
+        for (const canvas of canvases) canvas.hidden = !canvas.isWanted;
+    }
+
+    /// If the card fails, the module draws the next picture, and all after that.
+    drawByCard(game, { width, height }, samples) {
+        try { this.card.draw(game, width, height, samples); } catch (error) {
+            this.card.canvas.remove();
+            this.card = undefined;
+            game.call("card", game.table, error.message, seconds());
+        }
     }
 
     /// Gives the mouse to the game, or back, as the game wants it by now.

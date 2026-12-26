@@ -1,6 +1,6 @@
 # bqweb
 
-Plays Quake and Hexen II in a web page, with nothing to install. The game is the same library as in [bqwindow](../bqwindow/README.md), [play](../../pkg/play/README.md), as WebAssembly. Around it are one HTML file and one JavaScript module.
+Plays Quake and Hexen II in a web page, with nothing to install. The game is the same library as in [bqwindow](../bqwindow/README.md), [play](../../pkg/play/README.md), as WebAssembly. Around it are one HTML file and two JavaScript modules.
 
 ```bash
 sh apps/bqweb/page.sh ~/librequake
@@ -37,9 +37,13 @@ Blood 0.0.22 makes WebAssembly for one core, with SIMD. This is how long a pictu
 
 So one core of WebAssembly takes three to four times as long as a native one. The game itself runs 72 frames a second, and one takes 0.02 ms in `start`, 0.07 in `e1m1` and 0.17 in `e4m7`, before any monster has seen the player. A sixtieth of a second of sound takes 0.04 ms.
 
-The view therefore has as many pixels as the computer can draw in time, and the browser enlarges it. It starts with 256,000, which is 640 x 400, and looks after every 30 pictures whether that should be more or fewer. Text, the menu and the status bar are sharp at any size. In Chrome, turning in three of LibreQuake's levels, that gave 59 to 60 pictures a second in windows from 1280 x 800 to 3840 x 2160, with 760 to 920 pixels across the view.
+**With a graphics card** the browser draws the view, with WebGL 2, and the module only says what is in it. Then the view has all pixels of the window. In Chrome 159 on that computer, turning in `lq_e1m1` and `lq_e4m7`, a picture took the page 0.5 to 1 ms, and there were 60 a second in windows from 1280 x 800 to 3840 x 2160. The page can't see how long the card itself takes. In six levels at 640 x 400, the pictures of the two were the same but for 13 to 175 of 225,280 pixels. The options have who draws, smooth edges and clear floors, as [in bqwindow](../bqwindow/README.md#the-view).
 
-The module has 5.3 MB. With LibreQuake's 50 MB in it, it takes some 130 MB of memory, and the most that it can have is 4 GB.
+The module draws where there's no card, where the browser doesn't know `EXT_clip_control`, if the card gives up, and with `vid_renderer sw`. The browser's own way to do without a card doesn't count as one.
+
+The view that the module draws has as many pixels as the computer can draw in time, and the browser enlarges it. It starts with 256,000, which is 640 x 400, and looks after every 30 pictures whether that should be more or fewer. Text, the menu and the status bar are sharp at any size. In Chrome, turning in three of LibreQuake's levels, that gave 59 to 60 pictures a second in windows from 1280 x 800 to 3840 x 2160, with 760 to 920 pixels across the view.
+
+The module has 6.2 MB. With LibreQuake's 50 MB in it, it takes some 130 MB of memory, and the most that it can have is 4 GB.
 
 ## What it doesn't do
 
@@ -56,11 +60,13 @@ We tried it in Chrome 159 on a Mac, without a window: LibreQuake, Quake, a missi
 |---|---|
 | [index.html](index.html) | What shows before a game starts |
 | [bqweb.js](bqweb.js) | The page: its files, keys, mouse, speakers and storage. Its class `Game` talks to the module, and Node can use that too |
+| [card.js](card.js) | The view by the graphics card: takes the steps of [reel](../../pkg/reel/README.md) |
 | [web.blood](web.blood) | What the module exports. It asks the page for nothing, and keeps all files in memory |
 | [game.blood](game.blood) | The game between two calls |
 | [canvas.blood](canvas.blood) | What shows, as sheets that the page lays over each other |
+| [easel.blood](easel.blood) | What the graphics card gets for the view |
 | [crosshair.blood](crosshair.blood) | The mark in the middle of the view |
-| [sharpness.blood](sharpness.blood) | How many pixels the view gets |
+| [sharpness.blood](sharpness.blood) | How many pixels the view gets without a card |
 | [keys.blood](keys.blood), [pad.blood](pad.blood) | What a browser says about keys and gamepads, for the game |
 | [parcel.blood](parcel.blood) | Where dropped files go |
 | [page.sh](page.sh) | Puts the page together |

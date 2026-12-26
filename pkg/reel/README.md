@@ -12,7 +12,7 @@ reel.finish(tone)
 for step in reel.steps { ... }                              // which program, how it mixes, where, and which triangles
 ```
 
-There are two that do this so far. [gles](../gles/README.md) is for Linux, with OpenGL ES 3, and the page of [bqweb](../../apps/bqweb/README.md) does it in JavaScript, with WebGL 2. Both have the same language for shaders, so there's one set of them.
+There are two that do this so far. [gles](../gles/README.md) is for Linux, with OpenGL ES 3, and [card.js](../../apps/bqweb/card.js) of bqweb does it in a web page, with WebGL 2. Both have the same language for shaders, so there's one set of them.
 
 | File | |
 |---|---|

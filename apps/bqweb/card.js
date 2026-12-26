@@ -1,0 +1,215 @@
+// The view by the graphics card. The module says what is in it, as steps of pkg/reel, and this takes them with WebGL 2. gear.blood in
+// pkg/gles does the same on Linux.
+
+/// The lists of a picture, by their numbers in `easel.blood`.
+const [STEPS, WORLD, FRESH, CORNERS, UNIFORMS] = [0, 1, 2, 3, 4];
+
+/// How many numbers a `reel.Step` has, how many texels its textures have in a line, and the most groups of four numbers that a shader takes.
+const PER_STEP = 17;
+const ACROSS = 2048;
+const MOST_FOURS = 32;
+
+/// The numbers of a `strokes.Ink` and a `strokes.Depth` that do something of their own.
+const [BLENDED, ADDED, UNSEEN] = [1, 2, 3];
+const [HIDES, EMPTIES] = [0, 3];
+
+export class Card {
+    /// Gets the card ready, with the shaders that the module has. It throws what's wrong if there's none that is of use.
+    constructor(game) {
+        this.canvas = document.createElement("canvas");
+        this.canvas.className = "view card";
+        // With `failIfMajorPerformanceCaveat` there's none if the browser would only do its work itself. The module is faster at that.
+        const gl = this.gl = this.canvas.getContext("webgl2", { alpha: false, antialias: false, depth: false, powerPreference: "high-performance", failIfMajorPerformanceCaveat: true });
+        if (!gl) throw new Error("the browser has no graphics card for it");
+        // Depth goes from 0 to 1, as big levels flicker far away with any other.
+        const clip = gl.getExtension("EXT_clip_control");
+        if (!clip) throw new Error("the browser doesn't know EXT_clip_control");
+        clip.clipControlEXT(clip.LOWER_LEFT_EXT, clip.ZERO_TO_ONE_EXT);
+        const programs = [];
+        for (let i = 0, corners; (corners = game.text("shader", i, 0)) !== ""; i++) programs.push(this.compile(corners, game.text("shader", i, 1)));
+        this.programs = programs.map(program => this.finish(program));
+        [this.world, this.fresh] = [this.texture(), this.texture()];
+        this.freshLines = 0;
+        this.corners = gl.createBuffer();
+        this.size = {};
+        this.tests = [gl.GREATER, gl.GEQUAL, gl.GREATER, gl.ALWAYS];
+        [this.mostLines, this.mostSamples] = [gl.MAX_TEXTURE_SIZE, gl.MAX_SAMPLES].map(name => gl.getParameter(name));
+    }
+
+    /// Begins to make a program. The browser does several at a time if nobody asks for the first before the last has begun.
+    compile(...halves) {
+        const gl = this.gl;
+        const program = gl.createProgram();
+        const shaders = halves.map((source, i) => {
+            const shader = gl.createShader(i === 0 ? gl.VERTEX_SHADER : gl.FRAGMENT_SHADER);
+            gl.shaderSource(shader, source);
+            gl.compileShader(shader);
+            gl.attachShader(program, shader);
+            return shader;
+        });
+        gl.linkProgram(program);
+        return { program, shaders };
+    }
+
+    finish({ program, shaders }) {
+        const gl = this.gl;
+        if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
+            throw new Error(`the graphics card refused a shader: ${[...shaders.map(shader => gl.getShaderInfoLog(shader)), gl.getProgramInfoLog(program)].join(" ").trim()}`);
+        }
+        for (const shader of shaders) gl.deleteShader(shader);
+        gl.useProgram(program);
+        for (const [unit, name] of ["world", "fresh", "canvas"].entries()) gl.uniform1i(gl.getUniformLocation(program, name), unit);
+        return { program, places: ["frame", "stand", "pose"].map(name => gl.getUniformLocation(program, name)) };
+    }
+
+    /// A texture whose texels are taken as they are.
+    texture() {
+        const gl = this.gl;
+        const texture = gl.createTexture();
+        gl.bindTexture(gl.TEXTURE_2D, texture);
+        for (const size of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.texParameteri(gl.TEXTURE_2D, size, gl.NEAREST);
+        return texture;
+    }
+
+    /// Draws the view that the module has listed, in `canvas`. That's upside down, and the page turns it over.
+    draw(game, width, height, samples) {
+        const gl = this.gl;
+        if (gl.isContextLost()) throw new Error("the graphics card gave up");
+        this.fit(width, height, samples);
+        this.send(game);
+        gl.bindFramebuffer(gl.FRAMEBUFFER, this.drawn.board);
+        for (const what of [gl.DEPTH_TEST, gl.POLYGON_OFFSET_FILL]) gl.enable(what);
+        gl.disable(gl.SCISSOR_TEST);
+        gl.colorMask(true, true, true, true);
+        gl.depthMask(true);
+        gl.clearColor(0, 0, 0, 1);
+        gl.clearDepth(0);
+        gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+        gl.enable(gl.SCISSOR_TEST);
+        const steps = game.list(STEPS, words => words.slice());
+        const parts = new Float32Array(steps.buffer);
+        const uniforms = game.list(UNIFORMS, words => words.slice());
+        let hasTurned = false;
+        for (let at = 0; at < steps.length; at += PER_STEP) {
+            // The program with the last number gives a part of the picture its tone.
+            if (!hasTurned && steps[at] === this.programs.length - 1) {
+                this.turn();
+                hasTurned = true;
+            }
+            this.take(steps.subarray(at, at + PER_STEP), parts.subarray(at, at + PER_STEP), uniforms);
+        }
+    }
+
+    /// Takes one step.
+    take([number, ink, depth, , , isListed, first, count, left, top, width, height, across, down, ...starts], [, , , push, nearest], uniforms) {
+        const gl = this.gl;
+        const { program, places } = this.programs[number];
+        gl.useProgram(program);
+        if (ink === BLENDED || ink === ADDED) gl.enable(gl.BLEND); else gl.disable(gl.BLEND);
+        gl.blendFuncSeparate(gl.SRC_ALPHA, ink === ADDED ? gl.ONE : gl.ONE_MINUS_SRC_ALPHA, gl.ZERO, gl.ONE);
+        const shows = ink !== UNSEEN;
+        gl.colorMask(shows, shows, shows, shows);
+        gl.depthFunc(this.tests[depth]);
+        gl.depthMask(depth === HIDES || depth === EMPTIES);
+        gl.depthRange(0, nearest);
+        gl.polygonOffset(-push, 0);
+        gl.viewport(left, top, width, height);
+        gl.scissor(left, top, across, down);
+        for (const [i, place] of places.entries()) {
+            if (place) gl.uniform4uiv(place, uniforms, starts[i], Math.min(MOST_FOURS * 4, uniforms.length - starts[i]));
+        }
+        if (isListed) gl.drawElements(gl.TRIANGLES, count, gl.UNSIGNED_INT, first * 4); else gl.drawArrays(gl.TRIANGLES, first, count);
+    }
+
+    /// From now on it reads what it has drawn, and draws in the canvas.
+    turn() {
+        const gl = this.gl;
+        const { width, height, samples } = this.size;
+        if (samples > 1) {
+            // The part that the last step drew in would hold here too.
+            gl.disable(gl.SCISSOR_TEST);
+            gl.bindFramebuffer(gl.READ_FRAMEBUFFER, this.drawn.board);
+            gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, this.whole.board);
+            gl.blitFramebuffer(0, 0, width, height, 0, 0, width, height, gl.COLOR_BUFFER_BIT, gl.NEAREST);
+            gl.enable(gl.SCISSOR_TEST);
+        }
+        gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+        gl.disable(gl.DEPTH_TEST);
+        gl.activeTexture(gl.TEXTURE2);
+        gl.bindTexture(gl.TEXTURE_2D, this.whole.colours);
+    }
+
+    /// Copies to the card what is new.
+    send(game) {
+        const gl = this.gl;
+        const linesOf = words => {
+            const lines = words.length / 4 / ACROSS;
+            if (lines > this.mostLines) throw new Error("the graphics card has no room for it");
+            return lines;
+        };
+        const fill = words => gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32UI, ACROSS, linesOf(words), 0, gl.RGBA_INTEGER, gl.UNSIGNED_INT, words);
+        gl.activeTexture(gl.TEXTURE0);
+        gl.bindTexture(gl.TEXTURE_2D, this.world);
+        game.list(WORLD, words => {
+            if (words.length === 0) return;
+            fill(words);
+            if (gl.getError() !== gl.NO_ERROR) throw new Error("the graphics card has no room for it");
+        });
+        gl.activeTexture(gl.TEXTURE1);
+        gl.bindTexture(gl.TEXTURE_2D, this.fresh);
+        game.list(FRESH, words => {
+            const lines = linesOf(words);
+            if (lines <= this.freshLines) return gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, ACROSS, lines, gl.RGBA_INTEGER, gl.UNSIGNED_INT, words);
+            fill(words);
+            this.freshLines = lines;
+        });
+        gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, this.corners);
+        game.list(CORNERS, words => gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, words, gl.STREAM_DRAW));
+    }
+
+    /// Gets something to draw on for a view of that size, with as many samples in a pixel as the player wants and the card has.
+    fit(width, height, wanted) {
+        const gl = this.gl;
+        let samples = 1;
+        while (samples * 2 <= Math.min(wanted, this.mostSamples)) samples *= 2;
+        if (width === this.size.width && height === this.size.height && samples === this.size.samples) return;
+        for (const { board, colours, stores } of new Set([this.drawn, this.whole].filter(one => one))) {
+            gl.deleteFramebuffer(board);
+            gl.deleteTexture(colours);
+            for (const store of stores) gl.deleteRenderbuffer(store);
+        }
+        this.drawn = this.whole = undefined;
+        Object.assign(this.canvas, { width, height });
+        // A browser can make a canvas smaller than it was asked to.
+        if (gl.drawingBufferWidth !== width || gl.drawingBufferHeight !== height) throw new Error("the graphics card has no room for it");
+        this.whole = this.board(width, height, 1, samples === 1);
+        this.drawn = samples === 1 ? this.whole : this.board(width, height, samples, true);
+        this.size = { width, height, samples };
+    }
+
+    /// Something to draw on. Its colours are a texture, or if its pixels have several samples, a store, which no shader can read.
+    board(width, height, samples, hasDepths) {
+        const gl = this.gl;
+        const made = { board: gl.createFramebuffer(), colours: null, stores: [] };
+        gl.bindFramebuffer(gl.FRAMEBUFFER, made.board);
+        const store = (what, format) => {
+            const one = gl.createRenderbuffer();
+            gl.bindRenderbuffer(gl.RENDERBUFFER, one);
+            // One sample is none for WebGL.
+            gl.renderbufferStorageMultisample(gl.RENDERBUFFER, samples > 1 ? samples : 0, format, width, height);
+            gl.framebufferRenderbuffer(gl.FRAMEBUFFER, what, gl.RENDERBUFFER, one);
+            made.stores.push(one);
+        };
+        if (samples > 1) {
+            store(gl.COLOR_ATTACHMENT0, gl.RGBA8);
+        } else {
+            gl.activeTexture(gl.TEXTURE2);
+            made.colours = this.texture();
+            gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, width, height, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+            gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, made.colours, 0);
+        }
+        if (hasDepths) store(gl.DEPTH_ATTACHMENT, gl.DEPTH_COMPONENT32F);
+        if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) throw new Error("the graphics card has no room for it");
+        return made;
+    }
+}
