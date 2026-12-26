@@ -83,6 +83,18 @@ A server can give players the level, its models and its sounds: `gives_files`, w
 
 A level of 1.3 megabytes came over the relay whole, joining included, so soon after FTEQW's machine asked to join: 5.1 seconds at 0 ms, 5.7 at 50 ms, 8.5 at 100 ms with 5% loss, and 8.7 at 200 ms with 5%. Our own client took about 3 seconds at 50 ms and 5 at 100 ms with 5% loss.
 
+### Games with a program for the player's machine
+
+If the game has a `csprogs.dat`, players hear which one it is, and get the file as they get the others. Once theirs runs, the server's half can talk to it: with `SendEntity`, with messages that start with `SVC_CGAMEPACKET`, and with numbers and texts from `clientstat` and its relatives. What a player's half asks with `sendevent` reaches the program too.
+
+FTEQW's client and ours have both fetched such a program from here, and its two halves talked. So did those of FTEQW's own `csqctest`, in which both players walked and shot.
+
+- **Whatever got lost is said again**, as it is by then. So a thing that changes ten times while packets get lost is described once.
+- **Descriptions take three fifths of an answer at most**, so there's always room for where the players are. The rest has its turn in the next one.
+- **One description has 800 bytes at most, and one message 1,000.** What's longer doesn't go out. The host's console says that of a description, once in each level.
+
+Players of Quake's own protocol only get the game's usual looks, as if they had no such program.
+
 ### What stays out
 
 Spectators, skins and the short message for nails. Players of QuakeWorld who don't know chunks get no files. A camera that a program sets elsewhere doesn't show, and changes to `sv_friction` and `sv_accelerate` count from the next level. Hexen II's own way to move isn't QuakeWorld's, so its games speak only Quake's.
@@ -110,6 +122,8 @@ for messages in recorder.tell(view, events, scores) { demo.push_frame(mut file, 
 - **A tap on a key counts, even if it was shorter than a frame.** In Quake the last packet before a frame is the only one that counts.
 - **Whoever falls silent for half a second stands still.** In Quake they run on until the connection is given up, off a ledge if there's one.
 - **A turned head stays turned.** After a teleporter, the player's machine goes on about the old angles for as long as a packet takes there and back. Quake takes them, so the view flickers.
+- **Descriptions always have their length with them.** FTEQW leaves that out unless `sv_csqcdebug` is 1, and a program that reads too little then breaks the connection. FTEQW's client reads both.
+- **A player's half may ask a hundred things a second.** In FTEQW there's no limit.
 - **Fair shots go back 200 milliseconds at most, and hit monsters too.** FTEQW goes back as far as a player's connection takes, and only for other players.
 - **A player gets no file of id's from here.** FTEQW and mvdsv keep back what's in a PAK of id's. Here it also stays if it's unpacked.
 - **`status` doesn't say where players are.** Quake tells everyone the others' addresses.
@@ -123,6 +137,7 @@ for messages in recorder.tell(view, events, scores) { demo.push_frame(mut file, 
 | [world.blood](world.blood) | How players with QuakeWorld's protocol get into a level |
 | [world_sight.blood](world_sight.blood) | What they see, as changes to what they saw before |
 | [steps.blood](steps.blood) | How they move |
+| [far_half.blood](far_half.blood) | What the game's program and the one on a player's machine say to each other |
 | [gifts.blood](gifts.blood) | Files of the level for those who lack them |
 | [notice.blood](notice.blood) | What happens in the game, as messages |
 | [board.blood](board.blood) | Names, colours and scores |

@@ -58,7 +58,7 @@ Players join from [bqwindow](../bqwindow/README.md), [bqclient](../bqclient/READ
 |---|---|
 | `--deathmatch` | Everyone against everyone. Without it, they play together |
 | `--players NUMBER` | How many can play: 8, or up to 16 |
-| `--downloads` | Players who lack the level or its models get them from here. That works with FTEQW and our own clients, and [id's own files stay](../../pkg/engine/README.md#what-a-guest-may-have). `sv_downloads 0` ends it |
+| `--downloads` | Players who lack the level, its models or the game's `csprogs.dat` get them from here. That works with FTEQW and our own clients, and [id's own files stay](../../pkg/engine/README.md#what-a-guest-may-have). `sv_downloads 0` ends it |
 | `--name TEXT` | What lists of servers show |
 | `--config FILE` | A file of console commands to run first: see [below](#a-config-and-a-list-of-levels) |
 | `--command COMMAND` | One more of these, such as `'skill 2'` or `'fraglimit 20'`. It can be repeated |
