@@ -4,7 +4,7 @@
 /// What one lamp gives to each place on a face.
 namespace light
 
-/// Room for one lamp's light, which the next lamp uses again.
+/// Room for one lamp's light, which the next lamp uses again. A face that has corners needs its own.
 pub struct Rays {
     /// What the lamp gives each place.
     amounts: Vec<f32> = []
@@ -17,6 +17,9 @@ pub struct Rays {
     /// How much of red, green and blue light comes through glass to each place, or nothing if none is in the way. It's not
     /// in `amounts` yet.
     tints: Vec<bsp.Vec3> = []
+    /// How dirty each place is for lights with this `gain`, once one has asked.
+    dirty: Vec<f32> = []
+    gain: f32 = 1.0
 }
 
 pub struct Switched {
@@ -34,9 +37,9 @@ pub struct Patch {
     is_within: bool
     /// The mean of its places.
     middle: bsp.Vec3
-    /// The number of its model, and those whose shadows can fall on that.
+    /// The number of its model, and that of a model whose shadow doesn't count.
     model: u64
-    casters: Vec<u64>
+    without: Option<u64> = .None
     channels: Channels
     /// Whether the face is of glass or water. Then light from behind counts too.
     is_clear: bool
@@ -50,7 +53,7 @@ pub fn Scene.patch(s: Scene, move grid: Grid, model: u64 = 0) -> Patch {
     let sum = grid.places.fold(bsp.vec3(0.0, 0.0, 0.0)) { sum, place => sum.add(place) }
     let middle = sum.scale(1.0 / grid.places.len().to_f32())
     let is_within = if s.has_views && s.sieve is .Some(v) { grid.places.any { place => v.is_within(s.tree, place) } } else { false }
-    Patch { grid, around, leaves, is_within, middle, model, casters: [i for i in 0..s.casters.len() if s.casters[i].falls_on(model)], channels: s.models[model].channels, is_clear: s.models[model].clear > 0.0 }
+    Patch { grid, around, leaves, is_within, middle, model, channels: s.models[model].channels, is_clear: s.models[model].clear > 0.0 }
 }
 
 /// The same face with one place for each sample. For light without sharp edges, that's enough.
@@ -60,7 +63,7 @@ pub fn Scene.middles_of(s: Scene, p: Patch) -> Vec<Patch> {
     let patches: Vec<Patch> = []
     for grid in move p.grid.flat_parts() {
         let one = s.patch(move grid, p.model)
-        one.casters = p.casters.clone()
+        one.without = p.without
         one.is_clear = p.is_clear
         one.channels = p.channels
         patches.push(one)
@@ -90,23 +93,24 @@ pub fn Scene.trace_lamp(s: Scene, source: Source, p: Patch, mut r: Rays) -> bool
 /// Takes the light of a lamp away that has something in its way. It's false if none is left.
 fn Scene.stop_light(s: Scene, lamp: Lamp, p: Patch, mut r: Rays) -> bool {
     let from = lamp.place
+    let around = p.around.with(Box { low: from, high: from })
     r.tints.clear()
     if !lamp.shadow_channels.meet(FIRST) {
         r.found.clear()
         for _ in p.grid.places { r.found.push(false) }
     } else if s.sieve is .Some(v) {
-        v.find_shadows(from, p.grid.places, mut r.found, mut r.left)
-        if v.has_glass() { r.tints = r.left.clone() }
+        v.find_shadows(from, p.grid.places, around, mut r.found, mut r.left)
+        if v.has_glass { r.tints = r.left.clone() }
     } else {
-        s.tree.find_shadows(from, p.grid.places, mut r.found)
+        s.tree.find_shadows_in(around, from, p.grid.places, mut r.found)
     }
     let is_lit = false
     for i in 0..r.amounts.len() { if r.found[i] { r.amounts[i] = 0.0 } else if r.amounts[i] != 0.0 { is_lit = true } }
     if !is_lit { return false }
     r.switched.clear()
-    for i in p.casters {
+    for i in s.casters_near(p, from.sub(p.middle)) {
         let c = s.casters[i]
-        if !c.stops(lamp.shadow_channels) || !p.is_near(c, from.sub(p.middle)) { continue }
+        if !c.stops(lamp.shadow_channels) { continue }
         c.find_shadows(from, p.grid.places, mut r.found)
         if c.is_stained() { r.stain(c, [from for _ in p.grid.places], p.grid.places); continue }
         r.darken(c, s.models[p.model].shadow_style, lamp.style)
@@ -114,11 +118,13 @@ fn Scene.stop_light(s: Scene, lamp: Lamp, p: Patch, mut r: Rays) -> bool {
     true
 }
 
-/// Whether a model can be between a face and what's `ray` away from its middle.
-pub fn Patch.is_near(p: Patch, c: Caster, ray: bsp.Vec3) -> bool {
+/// The casters that can be between a face and what's `ray` away from its middle, and whose shadows can fall on it.
+pub fn Scene.casters_near(s: Scene, p: Patch, ray: bsp.Vec3) -> Vec<u64> {
+    if s.casters.is_empty() { return [] }
     let half = p.around.high.sub(p.around.low).scale(0.5)
-    let room = Box { low: c.around.low.sub(half), high: c.around.high.add(half) }.widened(AROUND)
-    room.is_crossed(p.around.low.add(half), ray.add(p.middle.sub(p.around.low.add(half))))
+    let middle = p.around.low.add(half)
+    [i.to_u64() for i in s.boxes_of_casters.crossed(middle, ray.add(p.middle.sub(middle)), half)
+        if s.casters[i.to_u64()].falls_on(p.model) && p.without != .Some(s.casters[i.to_u64()].model)]
 }
 
 /// Takes the light from the places that `found` has, since `c` is in front of them.
@@ -177,10 +183,10 @@ pub fn Scene.trace_sun(s: Scene, sun: Sun, p: Patch, mut r: Rays) -> bool {
         is_lit = true
         r.amounts = [if r.found[i] { amounts[i % amounts.len()] * left[i] } else { 0.0 } for i in 0..left.len()]
         r.tints.clear()
-        if s.sieve is .Some(v) && v.has_glass() { r.tints = r.left.clone() }
-        for i in p.casters {
+        if s.sieve is .Some(v) && v.has_glass { r.tints = r.left.clone() }
+        for i in s.casters_near(p, way.scale(s.far)) {
             let c = s.casters[i]
-            if !c.stops(FIRST) || !p.is_near(c, way.scale(s.far)) { continue }
+            if !c.stops(FIRST) { continue }
             c.find_shadows_along(way, s.far, p.grid.places, p.middle, mut r.found)
             if c.is_stained() { r.stain(c, [place.add(way.scale(s.far)) for place in p.grid.places], p.grid.places); continue }
             r.darken(c, s.models[p.model].shadow_style, sun.style)

@@ -42,6 +42,7 @@ Once the scene is ready, a face's light depends on no other face, so it's the sa
 | [bends.blood](bends.blood) | Where the light of a curved wall is measured, and which way each place looks |
 | [views.blood](views.blood) | Which lamps and suns a face needn't ask about, by the level's visibility |
 | [box.blood](box.blood) | Boxes around things, to see quickly what's far apart |
+| [boxes.blood](boxes.blood) | Many boxes in a tree, to find the few lamps, models and walls that matter to a face |
 | [tree.blood](tree.blood) | What stops light, and which places a lamp can't reach |
 | [sieve.blood](sieve.blood) | What is solid in the world and lets light through all the same |
 | [sides.blood](sides.blood) | Which solid parts of the tree that is, by their faces |
@@ -95,7 +96,9 @@ A level with more than 268 million samples is damaged, and `light_level` refuses
 
 A place is dark if there's something solid on the way to the lamp. Water, slime and lava let light through. The sky doesn't, and ericw-tools agrees. Doors and other models throw shadows only if they [ask for it](#models).
 
-The way to look is down the level's own tree. All ways to a face start at the same lamp, so four of them go down together, and they start at the smallest part of the tree that holds the lamp and the face. The tests compare that with a slow way, on trees made up at random: cut the line at every plane of the level, and look up what is in each piece.
+The way to look is down the level's own tree. All ways to a face start at the same lamp, so eight of them go down together, and they start at the smallest part of the tree that holds the lamp and the face. The tests compare that with a slow way, on trees made up at random: cut the line at every plane of the level, and look up what is in each piece.
+
+A face only asks the lamps whose reach it's in, and a line only the models that it can meet. Both are in trees of boxes, which find them without a look at the others.
 
 A `func_detail` with `_shadow` -1 is solid, but light goes through it. It also gets through the holes of a fence, and some of it through glass with a `_light_alpha`. The tree can't tell, as a compiler makes one solid part of such a brush and the wall behind it. So the faces say it: light gets into a solid part through such a face, and stops at the part's other faces, or at the next part that has none like it. The inside of a brush can be cut up into parts without any face. Those let light on if they are in the box around the open faces next to them, but only light that's in the brush already.
 
@@ -307,7 +310,7 @@ First the lamps light every wall, which is cut into parts for that, up to 32 uni
   ##########sample##############     is the mean of what it sees.
 ```
 
-All samples of a face look the same ways, so four of them go down the tree at once, and there's no grain. A model that lets light through, or that a game can take away, takes its share of what's behind it.
+All samples of a face look the same ways, so eight of them go down the tree at once, and there's no grain. A model that lets light through, or that a game can take away, takes its share of what's behind it.
 
 Of all the light that a grey wall gets, half comes back. The light is made 1.2 times as bright as that, since mappers have set their lamps by ericw-tools: with that, 16 levels get 1.04 times as much of it as there, on average.
 

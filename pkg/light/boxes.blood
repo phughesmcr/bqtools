@@ -1,0 +1,127 @@
+/// Many boxes in a tree of bigger ones, so that a face finds the few lamps, models and walls that matter to it without a
+/// look at all the others.
+namespace light
+
+/// Boxes, each with a number. The tree is a list: after each box come those in it, and it says where the next one is that
+/// isn't. So a walk through it needs no memory of where it has been.
+pub struct Boxes {
+    priv nodes: Vec<Node> = []
+    /// One more than the highest number.
+    priv count: u64 = 0
+}
+
+@derive(Copy)
+priv struct Node {
+    low: simd<f32, 4>
+    high: simd<f32, 4>
+    /// Where to go on if there's nothing to find in this one.
+    next: u32
+    /// The number of a box, or `INNER` if there are others in it.
+    number: u32
+}
+
+priv const INNER: u32 = std.u32.MAX
+
+/// Divides by this instead of 0. It's so small that a line doesn't leave a box that it starts in.
+priv const NO_WAY: f32 = 1.0e-20
+
+/// Two boxes can have the same number.
+pub fn Boxes.of(boxes: [(Box, u32)]) -> Boxes {
+    let b = Boxes {}
+    if boxes.is_empty() { return b }
+    b.nodes.reserve(boxes.len() * 2 - 1)
+    b.add(boxes)
+    for (_, number) in boxes { b.count = std.num.max(b.count, number.to_u64() + 1) }
+    b
+}
+
+priv fn Boxes.add(mut b: Boxes, boxes: [(Box, u32)]) {
+    let (all, number) = boxes[0]
+    for (box, _) in boxes[1..] { all = all.with(box) }
+    let at = b.nodes.len()
+    let node = Node { low: seated(all.low, -std.f32.INFINITY), high: seated(all.high, std.f32.INFINITY), next: at.to_u32() + 1, number }
+    b.nodes.push(node)
+    if boxes.len() == 1 { return }
+    let across = all.high.sub(all.low)
+    let sorted = boxes.to_vec()
+    sorted.sort_by_key { one => middle_along(one.0, across) }
+    b.add(sorted[..sorted.len() / 2])
+    b.add(sorted[sorted.len() / 2..])
+    b.nodes[at] = Node { next: b.nodes.len().to_u32(), number: INNER, ..node }
+}
+
+/// Twice how far along the longest side of all the boxes the middle of this one is.
+priv fn middle_along(box: Box, across: bsp.Vec3) -> f32 {
+    let sum = box.low.add(box.high)
+    let middle = if across.x >= across.y && across.x >= across.z { sum.x } else if across.y >= across.z { sum.y } else { sum.z }
+    if middle.is_finite() { middle } else { 0.0 }
+}
+
+@inline(always)
+priv fn seated(p: bsp.Vec3, last: f32) -> simd<f32, 4> { std.simd.f32x4.from_array([p.x, p.y, p.z, last]) }
+
+/// Goes on from `at`, which starts as 0, to the next box that a place is in, and gives its number.
+@inline
+pub fn Boxes.next_at(b: Boxes, place: bsp.Vec3, mut at: u64) -> Option<u32> {
+    let p = seated(place, 0.0)
+    while at < b.nodes.len() {
+        let node = b.nodes[at]
+        let is_in = ((node.low <= p) & (p <= node.high)).bitmask() == 15
+        at = if is_in { at + 1 } else { node.next.to_u64() }
+        if is_in && node.number != INNER { return .Some(node.number) }
+    }
+    .None
+}
+
+/// The numbers of the boxes that have a point in common with this one, from the lowest to the highest.
+pub fn Boxes.meeting(b: Boxes, box: Box) -> Vec<u32> {
+    let (low, high) = (seated(box.low, 0.0), seated(box.high, 0.0))
+    // A big level has thousands of lamps, and a bit for each is sooner in order than a list of them.
+    let bits: Vec<u64> = Vec.filled(b.count / 64 + 1, 0)
+    let at: u64 = 0
+    while at < b.nodes.len() {
+        let node = b.nodes[at]
+        if ((node.low <= high) & (low <= node.high)).bitmask() != 15 { at = node.next.to_u64(); continue }
+        if node.number != INNER { bits[node.number.to_u64() / 64] |= 1u64 << (node.number % 64).to_u64() }
+        at += 1
+    }
+    let found: Vec<u32> = []
+    for i in 0..bits.len() {
+        let left = bits[i]
+        while left != 0 {
+            found.push((i * 64 + left.trailing_zeros()).to_u32())
+            left &= left - 1
+        }
+    }
+    found
+}
+
+/// The same for those that a line from a point along `ray`, to its end, goes through, if each has so much more room on every
+/// side.
+pub fn Boxes.crossed(b: Boxes, from: bsp.Vec3, ray: bsp.Vec3, room: bsp.Vec3) -> Vec<u32> {
+    let (start, more) = (seated(from, 0.0), seated(room, 0.0))
+    let way = seated(bsp.vec3(slope(ray.x), slope(ray.y), slope(ray.z)), 1.0)
+    let (none, all) = (std.simd.f32x4.splat(0.0), std.simd.f32x4.splat(1.0))
+    let found: Vec<u32> = []
+    let at: u64 = 0
+    while at < b.nodes.len() {
+        let node = b.nodes[at]
+        let one = (node.low - more - start) / way
+        let other = (node.high + more - start) / way
+        let enter = std.simd.f32x4.max(std.simd.f32x4.min(one, other), none)
+        let leave = std.simd.f32x4.min(std.simd.f32x4.max(one, other), all)
+        at = node.go_on(at, std.simd.f32x4.reduce_max(enter) <= std.simd.f32x4.reduce_min(leave), mut found)
+    }
+    found.sort()
+    found
+}
+
+priv fn slope(by: f32) -> f32 { if by == 0.0 { NO_WAY } else { by } }
+
+/// Where to go on after the box at `at`. If that's one to look into, and it has a number, `found` gets it.
+@inline(always)
+priv fn Node.go_on(node: Node, at: u64, is_wanted: bool, mut found: Vec<u32>) -> u64 {
+    if !is_wanted { return node.next.to_u64() }
+    if node.number != INNER { found.push(node.number) }
+    at + 1
+}

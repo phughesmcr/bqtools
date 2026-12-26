@@ -242,6 +242,15 @@ With bounces and no dirt, ericw-tools 2.0.0-alpha11 took this long for the same 
 | e1m1 of the re-release | 5.9 s | 0.4 s |
 | ctf3 | 4.8 s | 0.4 s |
 
+The two tables above are from before lamps, models and walls were in trees of boxes, which made this faster. Large levels with bounces and dirt take it longest, and these are from after that. They are the shorter of two runs, one after the other in turn. The computer was busy with other work, so compare them only with each other. The processor time is that of all cores together:
+
+| Level | ericw-tools | This | Processor time there | Here |
+|---|---|---|---|---|
+| mg3m2 of the re-release | 114.4 s | 11.1 s | 491.9 s | 49.5 s |
+| mg3m2b of the re-release | 81.3 s | 8.7 s | 360.4 s | 41.3 s |
+| The same without its bounces | 12.0 s | 2.5 s | 54.8 s | 12.3 s |
+| `alk_pillars` | 125.7 s | 23.8 s | 537.0 s | 123.6 s |
+
 ### Lamps that are far away
 
 A lamp whose light never fades to nothing is left out where it gives less than `Options.gate`. These are for every 64th face of `alk_dismal`, from the Alkaline mod, with 3784 lamps. The computer was busy with other work, so compare them only with each other:
