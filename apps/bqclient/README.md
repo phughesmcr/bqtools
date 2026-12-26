@@ -128,6 +128,8 @@ The game also saves by itself, as `auto-LEVEL`, about every half a minute. It wa
 
 `saveconfig` keeps your keys, your aliases, and the settings that you changed with `seta`. The next game starts with them. `exec NAME` runs a config, one of yours or one that comes with the game.
 
+A config from another engine works as far as its commands exist here. Some settings go by its names too, such as `cl_alwaysrun`, `host_maxfps`, `vid_gamma`, `show_fps` and `scr_sbaralpha`. If there's more in it that doesn't exist here, one line says how many commands, and the console which.
+
 All that is written goes to one folder: `~/.local/share/bqtools/GAME`, where `GAME` is the name of the game's folder, such as `id1`. `$XDG_DATA_HOME` takes the place of `~/.local/share`, and `--saves DIR` that of all of it. Nothing is written until you or the game save something, and nothing goes into the game's own folder unless `DIR` is that.
 
 A game has commands of its own, and some mods save by themselves. They can use `save`, `load`, `bind` and `exec`, but no name leads out of the folder, `exec` only gives them the game's files, and `saveconfig` is yours alone. What they bind goes into no config.

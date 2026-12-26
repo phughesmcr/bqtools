@@ -180,6 +180,13 @@ Nearly all [settings of bqclient](../bqclient/README.md#the-view) work here as w
 | `gl_texture_anisotropy` | 1 | Up to 16. How much of a floor or a wall that you see at a flat angle the graphics card puts into each pixel. So what is far away on it stays clear |
 | `cl_maxfps` | 0 | How many pictures a second at most. 0 is as many as the display shows |
 | `crosshair` | 1 | What marks the middle of the view, where a shot goes: 1 is a cross, 2 a dot, and 0 nothing |
+| `crosshaircolor` | 255 255 255 | Its red, green and blue, from 0 to 255 |
+| `scr_crosshairscale` | 1 | How much larger it is than usual |
+| `crosshairalpha` | 1 | How much it hides, from 0 to 1 |
+| `scr_showfps` | 0 | 1 shows how many pictures there are in a second, in the lower right corner |
+| `scr_showspeed` | 0 | 1 shows how fast you go, in units per second |
+| `scr_clock` | 0 | 1 shows how long you have been in the level, and 2 the time of day |
+| `host_speeds` | 0 | 1 shows how many milliseconds a picture takes, and what for |
 
 `F12` keeps a picture of the window, with all that shows, in the folder with your saved games. `screenshot NAME` in the console gives it a name.
 
@@ -241,7 +248,7 @@ At 0.3 the music stays well below the sounds. At 1, the loudest tracks of the re
 - **The first buttons of a gamepad are close to those of the 2021 re-release**, with the triggers for jumping and firing. In FTEQW the d-pad walks. Here it chooses weapons, since a stick walks better.
 - **A gamepad shakes by what happens**: a hit, a shot or an explosion. FTEQW leaves that to a mod, and Ironwail goes by how loud the sound is, so a monster's roar shakes it too.
 - **`cl_sbar` is 1 at first**, with the bar below the level as in Quake. FTEQW has 0. The names and bars of `cl_sbar 3` are only here.
-- **`crosshair` has two marks.** FTEQW has many more, and settings for their size and colour. These grow with the window, and their dark edge shows on anything.
+- **`crosshair` has two marks.** FTEQW has many more. These grow with the window, and their dark edge shows on anything.
 - **`sensitivity` is 3 at first**, as in Quake. FTEQW has 10.
 - **There's no `m_filter` and no `m_accel`.** The first makes the view lag behind the mouse, and the second makes turns harder to learn.
 - **`cl_maxfps` goes by the display at first.** FTEQW stops at 250 pictures a second.
