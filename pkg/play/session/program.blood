@@ -13,7 +13,7 @@ priv const PLAYERS_PROGRAM: str = "csprogs.dat"
 priv const ENGINE: str = "Blood Quake Tools"
 
 /// The first byte of a message for the program, and of one about an effect.
-priv const FOR_PROGRAM: u8 = 83
+const FOR_PROGRAM: u8 = 83
 priv const EFFECT: u8 = 23
 
 /// The numbers of the program's own things, for all that tells things apart, start here. No game has as many.
@@ -90,24 +90,39 @@ priv fn players_program(mut game: engine.Game) -> Option<Cast> needs { qcvm.Cons
 priv fn Session.program_elsewhere(mut s: Session, now: f64) -> Option<Cast> needs { std.sys.Fs, qcvm.Console } fails { progs.Error } {
     if s.game.server.read_setting("cl_nocsqc") != 0.0 { return .None }
     if s.wanted_program.take() is .Some(wanted) {
-        if qcvm.Console.read_file(s.game.server.vm.folders, PLAYERS_PROGRAM) is .Some(file) && wanted.is_in(file) {
+        if s.find_wanted(wanted) is .Some((file, is_strange)) {
             s.wanted_program = .Some(wanted)
-            return .Some(Cast { program: progs.Program.from_bytes(file)? })
+            if is_strange { s.client.messages.note("The server's own program draws what shows") }
+            return .Some(Cast { program: progs.Program.from_bytes(file)?, is_strange })
         }
         if s.game.server.read_setting(FETCHES_PROGRAMS) == 0.0 {
             s.client.messages.note("The server has a program for players that isn't here. With $FETCHES_PROGRAMS 1, it may give it, and reconnect tries again.")
-        } else if s.folder is .Some(folder) && (folder.read_program(wanted.checksum) ?? .None) is .Some(file) && wanted.is_in(file) {
-            s.wanted_program = .Some(wanted)
-            s.client.messages.note("The server's own program draws what shows")
-            return .Some(Cast { program: progs.Program.from_bytes(file)?, is_strange: true })
         }
     }
     let own = players_program(mut s.game)? ?? return .None
     if qcclient.draws_bars(own.program) { .Some(Cast { is_only_bar: true, ..own }) } else { .None }
 }
 
-/// Whether this is the file of that program.
-priv fn FarProgram.is_in(program: FarProgram, file: [u8]) -> bool { file.len() == program.size && sums.md4_word(file) == program.checksum }
+/// The file of the program that a server counts on, if the player has it or lets servers give theirs. That one is a stranger's,
+/// which comes second.
+priv fn Session.find_wanted(mut s: Session, wanted: qw.ServedProgram) -> Option<(Vec<u8>, bool)> needs { std.sys.Fs, qcvm.Console } {
+    if qcvm.Console.read_file(s.game.server.vm.folders, PLAYERS_PROGRAM) is .Some(file) && wanted.is_in(file) { return .Some((file, false)) }
+    if s.game.server.read_setting(FETCHES_PROGRAMS) == 0.0 { return .None }
+    let .Some(folder) = s.folder else { return .None }
+    let file = (folder.read_program(wanted.checksum) ?? .None)?
+    if wanted.is_in(file) { .Some((file, true)) } else { .None }
+}
+
+/// Whether the program of this level's server is here and may run. It hasn't started then, so it can still fail to.
+fn Session.can_run_wanted(mut s: Session) -> bool needs { std.sys.Fs, qcvm.Console } {
+    let .Some(wanted) = s.wanted_program else { return false }
+    s.game.server.read_setting("cl_nocsqc") == 0.0 && s.find_wanted(wanted) is .Some(_)
+}
+
+/// Whether to ask a server for its program: it isn't here, and the player lets servers give theirs.
+fn Session.lacks_program(mut s: Session, wanted: qw.ServedProgram) -> bool needs { std.sys.Fs, qcvm.Console } {
+    s.game.server.read_setting("cl_nocsqc") == 0.0 && s.game.server.read_setting(FETCHES_PROGRAMS) != 0.0 && s.find_wanted(wanted) is .None
+}
 
 /// Whether the program runs that the server of this level counts on, so that the server can tell it things.
 pub fn Session.has_program_for_server(s: Session) -> bool { s.program is .Some(_) && s.wanted_program is .Some(_) }
@@ -163,13 +178,16 @@ pub fn Session.draw_program(mut s: Session, width: u64, height: u64, now: f64) -
 /// Whether the program draws all that shows of the level.
 pub fn Session.has_program_view(s: Session) -> bool { s.program is .Some(program) && program.has_view() }
 
-/// Tells the program what has happened, and takes away what it keeps to itself.
-fn Session.tell_program(mut s: Session, mut events: Vec<qcserver.Event>, now: f64) needs { qcvm.Console, Printed } {
+/// Tells the program what has happened, and takes away what it keeps to itself. `news` is what a server elsewhere says about its
+/// things, which only the program that it counts on can read.
+fn Session.tell_program(mut s: Session, mut events: Vec<qcserver.Event>, news: [qcserver.News], now: f64) needs { qcvm.Console, Printed } {
     if s.program is .None { return }
-    s.give_news(now)
+    let hears_server = s.visit is .None || s.has_program_for_server()
+    if hears_server { s.give_news(news, now) }
     let player = s.client.player
     let rest: Vec<qcserver.Event> = []
     for event in move std.mem.take(mut events) {
+        if event is .Message { .. } && !hears_server { continue }
         let text = s.text_of(event)
         let is_taken = s.with_program(now) { mut program, mut game => try give(mut program, event, text, player, mut game) }
         if is_taken != .Some(true) { rest.push(move event) }
@@ -178,10 +196,11 @@ fn Session.tell_program(mut s: Session, mut events: Vec<qcserver.Event>, now: f6
     s.client.messages.print(Printed.take(), now)
 }
 
-/// Gives the program what the game's things say about themselves.
-priv fn Session.give_news(mut s: Session, now: f64) needs { qcvm.Console } {
+/// Gives the program what the game's things say about themselves: those of the game here, or else what came from elsewhere.
+priv fn Session.give_news(mut s: Session, from_afar: [qcserver.News], now: f64) needs { qcvm.Console } {
     if !(s.program is .Some(program) && program.hears(.EntUpdate)) { return }
-    let news: Vec<qcserver.News> = s.game.server.news(s.client.player) catch { fault => return s.complain(fault.kind, now) }
+    let news: Vec<qcserver.News> = from_afar.to_vec()
+    if s.visit is .None { news = s.game.server.news(s.client.player) catch { fault => return s.complain(fault.kind, now) } }
     let _ = s.with_program(now) { mut program, mut game => try program.hear_news(news, mut game) }
 }
 

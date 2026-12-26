@@ -1,0 +1,105 @@
+namespace play
+
+/// A program for players that takes a note of all that it hears, and passes the last on to the server's program.
+priv const NOTES: str = "
+    entity self, other, world;
+    float time, seen, gone, said, counted;
+    .float entnum;
+    float() readbyte = #360;
+    float(float number) getstatf = #331;
+    void(string name, string types, ...) sendevent = #359;
+    void(float is_new) CSQC_Ent_Update = { readbyte(); seen = readbyte(); sendevent(\"Note\", \"f\", seen); };
+    void() CSQC_Ent_Remove = { gone = gone + 1; };
+    void() CSQC_Parse_Event = { said = readbyte(); };
+    float(float w, float h, float shows) CSQC_DrawHud = { counted = getstatf(40); return 1; };
+"
+
+/// A server whose program tells another half on the player's machine about its things. The player hasn't got that one.
+priv fn street_of_halves(commands: [str]) -> Street needs { std.sys.Fs, qcvm.Console, Printed } fails { std.sys.IoError, engine.Error, qcvm.Fault.Kind, quakec.Diagnostic, bqcc.Refused, bqcc.TooBig } {
+    let _ = session()?
+    std.sys.Fs.make_dir_all("/far/mod/maps")?
+    std.sys.Fs.write("/far/mod/maps/start.bsp", std.sys.Fs.read("/id1/maps/start.bsp")?)?
+    std.sys.Fs.write("/far/mod/progs.dat", qcserver.game_that_describes().finish())?
+    std.sys.Fs.write("/far/mod/csprogs.dat", bqcc.compile([quakec.parse("notes.qc", std.bytes.of_str(NOTES))?])?)?
+    let path = std.path.OsPath.from_str("/far/mod/progs.dat")
+    let files = engine.GameFiles.new(path, std.path.OsPath.from_str("/far/mod/maps/start.bsp"))
+    let t = street_with(engine.Game.new(engine.read_program(path)?, move files), [command.clone() for command in commands])?
+    t.game.server.show_global(40, "noted")
+    t.game.server.change_setting("sv_downloads", "1")
+    t
+}
+
+/// Something in the game that describes itself, by its frame.
+priv fn Street.add_talker(mut t: Street, frame: f32) -> qcvm.Entity fails { qcvm.Fault.Kind } {
+    let e = t.game.server.vm.spawn()?
+    t.game.server.vm.set_word(e, .SendEntity, t.game.server.vm.program().find_function("describe") ?? 0)?
+    t.game.server.vm.set_float(e, .Frame, frame)?
+    // Only what has a model shows. The level's own is there in any game.
+    t.game.server.vm.set_word(e, .Model, t.game.server.vm.word(qcvm.WORLD, .Model)?)?
+    t.game.server.vm.set_float(e, .Modelindex, 1.0)?
+    t.game.server.link(e)?
+    e
+}
+
+/// What the program has noted under this name, or -1 if none runs.
+priv fn Street.note(t: Street, name: str) -> f32 {
+    let .Some(program) = t.s.program else { return -1.0 }
+    if program.host.vm.program().find_global(name) is .Some(def) { program.host.vm.globals.float(def.at) } else { -1.0 }
+}
+
+test "a server's program comes over and the two halves talk, if the player allows it" {
+    provide { std.sys.MemFs, Printed.Console, std.tasks.PoolTasks } {
+        let t = street_of_halves(["cl_download_csprogs 1", "connect 127.0.0.1"])?
+        t.delay = 0.03
+        t.loss = 5
+        t.run(3.0)?
+        assert t.s.has_program_for_server() && t.s.program is .Some(program) && program.is_strange()
+        assert t.game.server.info_of(PLAYER, b"csqcactive") == b"1"
+        let talker = t.add_talker(5.0)?
+        t.run(1.0)?
+        let _ = t.s.draw_program(640, 480, t.now)
+        assert (t.note("seen"), t.note("counted")) == (5.0, 5.0)
+        t.game.server.relay(.Message { to: .All, bytes: [FOR_PROGRAM, 7] })
+        t.game.server.vm.remove(talker)?
+        t.run(1.0)?
+        assert t.note("said") == 7.0 && t.note("gone") == 1.0
+        // It's the same on the next level, and once the program is off, the server hears that.
+        let _ = t.game.enter("start")?
+        t.service.enter(t.game.server, "start", nanoseconds(t.now))?
+        t.run(3.0)?
+        let _ = t.add_talker(6.0)?
+        t.run(1.0)?
+        assert t.note("seen") == 6.0
+        t.s.program = .None
+        t.run(1.0)?
+        assert t.game.server.info_of(PLAYER, b"csqcactive") == b"0" && t.s.has_level()
+    }
+}
+
+test "no program comes from a server unless the player allows it" {
+    provide { std.sys.MemFs, Printed.Console } {
+        for commands in [["cl_downloads 1", "connect 127.0.0.1"], ["cl_download_csprogs 1; cl_nocsqc 1", "connect 127.0.0.1"]] {
+            let t = street_of_halves(commands)?
+            t.run(2.0)?
+            let _ = t.add_talker(5.0)?
+            t.run(1.0)?
+            assert t.s.has_level() && t.s.program is .None && t.game.server.info_of(PLAYER, b"csqcactive") != b"1"
+            assert !(std.sys.Fs.exists("/saves/programs")?)
+        }
+    }
+}
+
+test "whatever a server says to a program, the player goes on playing or hears why not" (seed: u64) {
+    provide { std.sys.MemFs, Printed.Console } {
+        let t = street_of_halves(["cl_download_csprogs 1", "connect 127.0.0.1"])?
+        t.luck = std.rand.seeded(seed)
+        t.run(2.0)?
+        for i in 0..20 { let _ = t.add_talker(i.to_f32())? }
+        t.damage = 20
+        for _ in 0..3 {
+            t.run(1.0)?
+            assert t.s.is_visiting() || t.s.client.cover == .Console
+            if !t.s.is_visiting() { t.type_in("reconnect") }
+        }
+    }
+}
