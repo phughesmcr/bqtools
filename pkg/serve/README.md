@@ -22,7 +22,7 @@ loop {
 
 ## Players are strangers
 
-- They can steer themselves, say who they are, talk, leave, and ask for `ping` and `status`. Everything else goes to the program, if it wants to know, or nowhere. There is no `rcon`, and nobody can cheat, pause the game or change the level.
+- They can steer themselves, say who they are, talk, leave, and ask for `ping` and `status`. Everything else goes to the program, if it wants to know, or nowhere. There is no `rcon`, nobody can pause the game or change the level, and nobody can cheat until the host sets `sv_cheats 1`.
 - What makes no sense ends the packet that it's in, and changes nothing. A fuzzer has one player send junk, commands in the wrong order and level changes in between, while the other has to play on undisturbed.
 - Each may ask for ten things a second after a first forty, and say one. Quake lets a player flood everyone's screen.
 - Names and messages lose Quake's second alphabet, and what nobody can type. So nobody can have a name that looks like another's, or that the host can't write down, and nothing tells the host's terminal what to do.
