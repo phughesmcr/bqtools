@@ -1,0 +1,107 @@
+namespace nav
+
+/// A node for a file, and the numbers of the nodes that its links lead to, with the kind of each.
+pub struct Place { pub at: bsp.Vec3, pub radius: u16 = 32, pub traits: u16 = 0, pub links: Vec<(u16, u8)> = [] }
+
+pub fn place_at(x: f32, y: f32, move links: Vec<(u16, u8)>) -> Place { Place { at: bsp.vec3(x, y, 0.0), links } }
+
+/// A file of these nodes. Links of the kind `Drop` have a leap, and the first link has a door, which is `*3`.
+pub fn file_with(places: [Place], version: u32 = 15) -> Vec<u8> {
+    let b = std.bytes.Bytes.new()
+    let links: Vec<(u16, u8)> = []
+    for place in places { links.append_copy(place.links) }
+    let leaps = links.filter { link => link.1 == 3 }.len()
+    b.push_str("NAV2")
+    for x in [version, places.len().to_u32(), links.len().to_u32(), leaps.to_u32()] { b.push_u32_le(x) }
+    if version >= 16 { b.push_u32_le((0.8f32).to_bits()) }
+    let first: u16 = 0
+    for place in places {
+        let count = place.links.len().to_u16()
+        for x in [place.traits, count, first, place.radius] { b.push_u16_le(x) }
+        first += count
+    }
+    for place in places { push_place(mut b, place.at) }
+    let leap: u16 = 0
+    for (to, kind) in links {
+        b.push_u16_le(to)
+        b.push_byte(kind)
+        b.push_byte(if version >= 18 { 255 } else { 0 })
+        b.push_u16_le(if kind == 3 { leap } else { 0xffff })
+        if kind == 3 { leap += 1 }
+    }
+    for i in 0..leaps { for x in [0.0f32, 1.0, 2.0] { push_place(mut b, bsp.vec3(i.to_f32(), x, 0.0)) } }
+    b.push_u32_le(1)
+    b.push_u16_le(0)
+    push_place(mut b, bsp.vec3(-8.0, -8.0, 0.0))
+    push_place(mut b, bsp.vec3(8.0, 8.0, 64.0))
+    if version == 13 || version == 14 { b.push_u64_le(0) }
+    if version >= 15 { b.push_u32_le(0xffff_fffd) }
+    b.into_vec()
+}
+
+priv fn push_place(mut b: std.bytes.Bytes, p: bsp.Vec3) { for x in [p.x, p.y, p.z] { b.push_u32_le(x.to_bits()) } }
+
+/// Two nodes with a way there and another back.
+priv fn there_and_back() -> Vec<Place> { [place_at(0.0, 0.0, [(1, 3)]), place_at(100.0, 0.0, [(0, 0)])] }
+
+test "every version that the rerelease plays with is read the same way" {
+    for version in 12u32..19 {
+        let n = Network.from_bytes(file_with(there_and_back(), version))?
+        assert [node.at.x for node in n.nodes] == [0.0, 100.0] && n.nodes[0].radius == 32.0
+        assert [(link.from, link.to, link.kind) for link in n.links] == [(0, 1, Kind.Drop), (1, 0, .Walk)]
+        assert n.links[0].leap == .Some(Leap { run_up: bsp.vec3(0.0, 0.0, 0.0), start: bsp.vec3(0.0, 1.0, 0.0), end: bsp.vec3(0.0, 2.0, 0.0) })
+        assert n.links[1].leap.is_none() && n.links[1].mover.is_none()
+        let .Some(door) = n.links[0].mover else { assert false; return }
+        assert door.high.z == 64.0 && door.model == if version < 15 { .None } else { .Some(3) }
+        assert n.links_from(1).len() == 1 && n.links_from(1)[0].to == 0
+    }
+}
+
+test "what isn't such a file, or isn't a version of it that we know, is refused by name" {
+    let whole = file_with(there_and_back())
+    assert (try Network.from_bytes([])).err() is .Some(.NotNav)
+    assert (try Network.from_bytes(b"NAV3 and more")).err() is .Some(.NotNav)
+    for version in [0u32, 11, 19, std.u32.MAX] {
+        assert (try Network.from_bytes(file_with(there_and_back(), version))).err() == .Some(.UnknownVersion(version))
+    }
+    for end in 4..whole.len() { assert (try Network.from_bytes(whole[..end])).err() is .Some(.Damaged) }
+}
+
+test "a link to nowhere, one of two nodes and one of none are damage" {
+    let whole = file_with(there_and_back())
+    // The first node's count and first link, the second's first link, where the first link leads, and its leap.
+    let (nodes, links): (u64, u64) = (20, 60)
+    for (at, value) in [(nodes + 2, 2u16), (nodes + 2, 0), (nodes + 4, 1), (nodes + 12, 0), (nodes + 12, 0xffff), (links, 2), (links + 4, 1)] {
+        let bytes = std.bytes.Bytes.from_vec(whole.clone())
+        bytes.put_u16_le(at, value)
+        assert (try Network.from_bytes(bytes.into_vec())).err() is .Some(.Damaged)
+    }
+    // Numbers of things that would never fit, and a place that isn't one.
+    for (at, value) in [(8u64, std.u32.MAX), (12, std.u32.MAX), (16, std.u32.MAX), (36, 0x7fc0_0000), (36, 0x7f80_0000)] {
+        let bytes = std.bytes.Bytes.from_vec(whole.clone())
+        bytes.put_u32_le(at, value)
+        assert (try Network.from_bytes(bytes.into_vec())).err() is .Some(.Damaged)
+    }
+}
+
+test "a damaged file never does more than lose ways" (seed: u64) {
+    verify.property(seed: seed * 2000, trials: 2000) { mut t =>
+        let bytes = file_with(there_and_back(), 12 + t.pick(7).to_u32())
+        for _ in 0..1 + t.pick(4) { bytes[4 + t.pick(bytes.len() - 4)] = t.pick(256).to_u8() }
+        let .Ok(n) = try Network.from_bytes(bytes) else { return true }
+        // Whatever it says, looking for a way comes to an end.
+        for goal in 0..n.nodes.len() {
+            let guide = n.guide_to(goal.to_u32(), { _ => true })
+            for start in 0..n.nodes.len() {
+                let (at, steps) = (start.to_u32(), 0u64)
+                while guide.next(at) is .Some(link) {
+                    at = n.links[link.to_u64()].to
+                    steps += 1
+                    if steps > n.nodes.len() { return false }
+                }
+            }
+            if n.near(n.nodes[goal].at, { _ => true }).is_empty() { return false }
+        }
+        true
+    }
+}

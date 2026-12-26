@@ -1,0 +1,124 @@
+namespace qcserver
+
+/// The room with a monster at the left end of a wall of cubes, and places for it to go: 0 beside it, 1 and 2 around the
+/// wall, and 3 behind it. `traits` are those of 1, and `kind` is that of the link from there to 2.
+priv fn room_with_wall(traits: u16 = 0, kind: u8 = 0) -> Server needs { qcvm.Console } fails { progs.Error, bsp.Error, qcvm.Fault.Kind, nav.Error } {
+    let sv = room_with("\"movetype\" \"4\" \"solid\" \"3\" \"yaw_speed\" \"90\" \"origin\" \"-100 0 25\"")?
+    sv.vm.set_me(THING)?
+    let _ = sv.drop_to_floor()?
+    for i in 0..31 { let _ = sv.add_cube(qcvm.vec3(0.0, i.to_f32() * 14.0 - 210.0, 20.0))? }
+    let around = nav.Place { traits, ..nav.place_at(-100.0, 300.0, [(0, 0), (2, kind)]) }
+    sv.paths = Paths { network: nav.Network.from_bytes(nav.file_with([
+        nav.place_at(-100.0, 0.0, [(1, 0)])
+        around
+        nav.place_at(100.0, 300.0, [(1, 0), (3, 0)])
+        nav.place_at(100.0, 0.0, [(2, 0)])
+    ]))? }
+    sv
+}
+
+/// Has the monster walk to `goal` for some tenths of a second, and returns the last answer.
+priv fn Server.walk_for(mut sv: Server, goal: qcvm.Vec3, tenths: u64) -> Walked needs { qcvm.Console } fails { qcvm.Fault.Kind } {
+    let walked = Walked.UnderWay
+    for _ in 0..tenths {
+        sv.vm.time += 0.1
+        walked = sv.walk_path_to_goal(8.0, goal)?
+        if walked != .UnderWay { break }
+    }
+    walked
+}
+
+/// Behind the wall, where a player would be.
+priv const BEHIND: qcvm.Vec3 = qcvm.Vec3 { x: 130.0, y: 0.0, z: 24.0 }
+
+test "a monster finds its way around a wall, and says how far it has come" {
+    provide { qcvm.Console.Null } {
+        let sv = room_with_wall()?
+        // It answers that it's at the end of the way, or at the goal.
+        assert sv.walk_for(BEHIND, 200)? is .Arrived | .AtEnd
+        assert sv.vm.vector(THING, .Origin)?.x > 50.0
+
+        let sv = room_with_wall()?
+        for (goal, answer) in [(BEHIND, 4.0f32), (qcvm.vec3(-100.0, 0.0, 30.0), 1.0), (qcvm.vec3(-130.0, 0.0, 24.0), 2.0)] {
+            sv.ask(.World(.WalkPathToGoal), [.Number(8.0), .Vector(goal)])?
+            assert sv.vm.globals.float(progs.RETURN) == answer
+        }
+    }
+}
+
+test "without a way that a monster can walk, the program hears so and the monster stays" {
+    provide { qcvm.Console.Null } {
+        for (traits, kind) in [(nav.NO_MONSTERS, 0u8), (nav.TELEPORTER, 0), (0, 1), (0, 2), (0, 5), (0, 6)] {
+            let sv = room_with_wall(traits, kind)?
+            assert sv.walk_for(BEHIND, 1)? == .Lost && sv.vm.vector(THING, .Origin)?.x == -100.0
+        }
+        // A link for walking that goes down like a wall, into the water beneath it.
+        let sv = room_with_wall()?
+        sv.paths.network.nodes[1].at.z = -400.0
+        assert sv.walk_for(BEHIND, 1)? == .Lost
+        let sv = room_with_wall()?
+        // Too high up, too far off, and nowhere.
+        for goal in [qcvm.vec3(130.0, 0.0, 400.0), qcvm.vec3(130.0, -900.0, 24.0), qcvm.vec3(std.f32.NAN, 0.0, 24.0)] { assert sv.walk_for(goal, 1)? == .Lost }
+        sv.paths = Paths {}
+        assert sv.walk_for(BEHIND, 1)? == .Lost
+        // Who flies does as ever.
+        let sv = room_with_wall()?
+        sv.vm.add_flag(THING, qcvm.FL_FLY)?
+        assert sv.walk_for(BEHIND, 1)? == .Lost
+    }
+}
+
+test "a monster that something holds up gives up for a while" {
+    provide { qcvm.Console.Null } {
+        let sv = room_with_wall()?
+        // The way is closed at its narrowest.
+        for i in 0..20 { for x in [-60.0f32, -140.0] { let _ = sv.add_cube(qcvm.vec3(x, i.to_f32() * 40.0 - 400.0, 20.0))? } }
+        let _ = sv.add_cube(qcvm.vec3(-100.0, 100.0, 20.0))?
+        assert sv.walk_for(BEHIND, 100)? == .Blocked
+        let gave_up = sv.vm.time
+        assert gave_up < 8.0
+        // Nothing moves it until it has rested.
+        let at = sv.vm.vector(THING, .Origin)?
+        assert sv.walk_for(BEHIND, 1)? == .Blocked && sv.vm.vector(THING, .Origin)? == at
+        sv.vm.time += 5.0
+        assert sv.walk_for(BEHIND, 1)? == .UnderWay
+    }
+}
+
+test "a place that's there only at times is on the way only then" {
+    provide { qcvm.Console.Null } {
+        for (trait, x, is_open) in [(nav.MAY_BE_SOLID, -100.0f32, false), (nav.MAY_BE_SOLID, 500.0, true), (nav.MAY_LACK_FLOOR, 500.0, true), (nav.MAY_KILL, 500.0, true)] {
+            let sv = room_with_wall(trait)?
+            let _ = sv.add_cube(qcvm.vec3(x, 300.0, 24.0))?
+            assert (sv.walk_for(BEHIND, 1)? == .UnderWay) == is_open
+        }
+    }
+}
+
+test "a monster wades where its head stays dry" {
+    provide { qcvm.Console.Null } {
+        // The room has no water. The second time the head would be in the floor, which is no air either.
+        for (z, answer) in [(0.0f32, Walked.UnderWay), (-60.0, .Lost)] {
+            let sv = room_with_wall(nav.UNDER_WATER)?
+            sv.paths.network.nodes[1].at.z = z
+            assert sv.walk_for(BEHIND, 1)? == answer
+        }
+        let sv = room_with_wall()?
+        sv.paths.network.nodes[1].at.z = -60.0
+        assert sv.walk_for(BEHIND, 1)? == .UnderWay
+    }
+}
+
+test "a monster that was moved elsewhere starts again from there" {
+    provide { qcvm.Console.Null } {
+        let sv = room_with_wall()?
+        assert sv.walk_for(BEHIND, 10)? == .UnderWay
+        sv.vm.set_vector(THING, .Origin, qcvm.vec3(100.0, 250.0, 24.03125))?
+        sv.link(THING)?
+        assert sv.walk_for(BEHIND, 100)? is .Arrived | .AtEnd
+        // One that's gone leaves nothing behind.
+        assert sv.walk_for(qcvm.vec3(-130.0, 0.0, 24.0), 5)? == .UnderWay && sv.paths.walks.contains(THING)
+        sv.remove(THING)?
+        assert sv.paths.walks.is_empty()
+    }
+}

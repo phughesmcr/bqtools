@@ -1,0 +1,234 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Follows nav.h in q2repro and sv_move.c in FTEQW. Copyright id Software and others: see COPYRIGHT.
+
+/// Reads the places in a level that somebody can be at, and the ways between them.
+///
+/// The rerelease keeps them in `bots/navigation/NAME.nav`. id never said how such a file is laid out. FTEQW and q2repro
+/// found out, and what they don't agree on was checked with the 76 files that the rerelease has.
+namespace nav
+
+pub struct Network {
+    pub nodes: Vec<Node> = []
+    /// Those that leave from the same node lie together.
+    pub links: Vec<Link> = []
+}
+
+/// A place to be at.
+@derive(Copy, Eq, Show)
+pub struct Node {
+    /// On the ground, where the feet of a player are.
+    pub at: bsp.Vec3
+    /// How near is near enough.
+    pub radius: f32
+    /// What is special about it: bits such as `TELEPORTER`.
+    pub traits: u16
+    /// Its links.
+    first: u32
+    count: u32
+}
+
+/// A place that's in a teleporter, on something that throws whoever comes, or on a lift that's up or down.
+pub const TELEPORTER: u16 = 1
+pub const PUSHER: u16 = 2
+pub const LIFT_UP: u16 = 4
+pub const LIFT_DOWN: u16 = 8
+
+pub const UNDER_WATER: u16 = 16
+
+/// A place that isn't always one to be at. The first has lava or something else that kills at times, the second only at
+/// times a floor, and the third at times a wall.
+pub const MAY_KILL: u16 = 32
+pub const MAY_LACK_FLOOR: u16 = 64
+pub const MAY_BE_SOLID: u16 = 128
+
+/// For players, and not for monsters.
+pub const NO_MONSTERS: u16 = 256
+
+/// A way from one node to another.
+@derive(Eq, Show)
+pub struct Link {
+    pub from: u32
+    pub to: u32
+    pub kind: Kind
+    /// Where to jump or step off, if it's that kind of link.
+    pub leap: Option<Leap> = .None
+    /// The door or lift that it goes through or with.
+    pub mover: Option<Mover> = .None
+}
+
+/// How to get along a link.
+@derive(Copy, Eq, Show)
+pub enum Kind {
+    Walk
+    LongJump
+    Teleport
+    /// Down from a ledge.
+    Drop
+    /// Something throws you there.
+    Pusher
+    /// Up onto something.
+    HighJump
+    Lift
+    Train
+    /// A long jump that somebody has put in by hand.
+    PlacedJump
+    /// Quake II has more, and Quake's files none of them.
+    Other(u8)
+}
+
+/// A leap from `start` to `end`. It takes a run-up from `run_up`, which is zero if it needs none.
+@derive(Copy, Eq, Show)
+pub struct Leap {
+    pub run_up: bsp.Vec3
+    pub start: bsp.Vec3
+    pub end: bsp.Vec3
+}
+
+/// A door, a lift or a train.
+@derive(Copy, Eq, Show)
+pub struct Mover {
+    pub low: bsp.Vec3
+    pub high: bsp.Vec3
+    /// Which of the level's models it is: 5 for `*5`. The oldest files don't say.
+    pub model: Option<u32>
+}
+
+@derive(Copy, Eq, Show)
+pub enum Error {
+    /// It doesn't start as such a file does.
+    NotNav
+    /// It's older or newer than those that the rerelease plays with.
+    UnknownVersion(u32)
+    /// It ends too early, or names something that it doesn't have.
+    Damaged
+}
+
+pub fn Error.message(e: Error) -> str {
+    match e {
+        .NotNav => "this isn't a file of ways through a level"
+        .UnknownVersion(version) => "version $version of these files isn't known"
+        .Damaged => "this file of ways through a level is damaged"
+    }
+}
+
+/// The versions with this layout. The rerelease has a few older files, for trying out its bots.
+priv const OLDEST: u32 = 12
+priv const NEWEST: u32 = 18
+
+/// How many bytes each thing takes.
+priv const NODE_BYTES: u64 = 8 + 12
+priv const LINK_BYTES: u64 = 6
+priv const LEAP_BYTES: u64 = 36
+
+/// Stands for no leap.
+priv const NO_LEAP: u64 = 0xffff
+
+/// Reads a whole file. What it returns names no node or link that isn't there, and each place in it is a number.
+pub fn Network.from_bytes(d: [u8]) -> Network fails { Error } {
+    if !std.bytes.starts_with(d, "NAV2") { fail .NotNav }
+    let r = std.bytes.Reader.new(d[4..])
+    let version = number(mut r)?
+    if version < OLDEST || version > NEWEST { fail .UnknownVersion(version) }
+    let node_count = number(mut r)?.to_u64()
+    let link_count = number(mut r)?.to_u64()
+    let leap_count = number(mut r)?.to_u64()
+    // From here on there's a number for searching, which only says how hard to look.
+    if version >= 16 { let _ = number(mut r)? }
+    if node_count * NODE_BYTES + link_count * LINK_BYTES + leap_count * LEAP_BYTES > r.remaining() { fail .Damaged }
+
+    let (nodes, owners) = read_nodes(mut r, node_count, link_count)?
+    // The byte after the kind says for which teams it is. All of them are for both.
+    let kept = [KeptLink { to: short(mut r)?, kind: Kind.from_byte((short(mut r)? & 0xff).to_u8()), leap: short(mut r)?.to_u64() } for _ in 0..link_count]
+    let leaps = [Leap { run_up: place(mut r)?, start: place(mut r)?, end: place(mut r)? } for _ in 0..leap_count]
+    let links: Vec<Link> = Vec.with_capacity(link_count)
+    for i in 0..link_count {
+        let KeptLink { to, kind, leap } = kept[i]
+        if to.to_u64() >= node_count || leap != NO_LEAP && leap >= leap_count { fail .Damaged }
+        links.push(Link { from: owners[i], to, kind, leap: if leap == NO_LEAP { .None } else { .Some(leaps[leap]) } })
+    }
+    read_movers(mut r, version, mut links)?
+    Network { nodes, links }
+}
+
+/// A link as the file has it.
+@derive(Copy)
+priv struct KeptLink { to: u32, kind: Kind, leap: u64 }
+
+/// Reads the nodes, and says from which each link leaves. Every link leaves from one.
+priv fn read_nodes(mut r: std.bytes.Reader, node_count: u64, link_count: u64) -> (Vec<Node>, Vec<u32>) fails { Error } {
+    let nodes: Vec<Node> = Vec.with_capacity(node_count)
+    let owners = Vec.filled(link_count, std.u32.MAX)
+    let owned: u64 = 0
+    for i in 0..node_count {
+        let traits = short(mut r)?
+        let count = short(mut r)?
+        let first = short(mut r)?
+        let radius = short(mut r)?
+        owned += count.to_u64()
+        if (first + count).to_u64() > link_count || owned > link_count { fail .Damaged }
+        for link in first.to_u64()..(first + count).to_u64() {
+            if owners[link] != std.u32.MAX { fail .Damaged }
+            owners[link] = i.to_u32()
+        }
+        nodes.push(Node { at: bsp.vec3(0.0, 0.0, 0.0), radius: radius.to_f32(), traits: traits.to_u16(), first, count })
+    }
+    if owned != link_count { fail .Damaged }
+    for i in 0..node_count { nodes[i].at = place(mut r)? }
+    (nodes, owners)
+}
+
+/// Reads which links go with a door or a lift.
+priv fn read_movers(mut r: std.bytes.Reader, version: u32, mut links: Vec<Link>) fails { Error } {
+    for _ in 0..number(mut r)? {
+        let link = short(mut r)?.to_u64()
+        let (low, high) = (place(mut r)?, place(mut r)?)
+        // Two of the versions name the thing by its keys. Its box says enough.
+        if version == 13 || version == 14 { let _ = (number(mut r)?, number(mut r)?) }
+        let model: Option<u32> = if version >= 15 { model_number(number(mut r)?) } else { .None }
+        if link >= links.len() { fail .Damaged }
+        links[link].mover = .Some(Mover { low, high, model })
+    }
+}
+
+/// The level's models have numbers below 0 there: -5 for `*5`.
+priv fn model_number(bits: u32) -> Option<u32> { if bits > 0x8000_0000 { .Some(std.u32.MAX - bits + 1) } else { .None } }
+
+priv fn Kind.from_byte(x: u8) -> Kind {
+    match x {
+        0 => .Walk
+        1 => .LongJump
+        2 => .Teleport
+        3 => .Drop
+        4 => .Pusher
+        5 => .HighJump
+        6 => .Lift
+        7 => .Train
+        8 => .PlacedJump
+        _ => .Other(x)
+    }
+}
+
+/// The links that leave from a node.
+pub fn Network.links_from(n: Network, node: u32) -> [Link] from { n } {
+    let Node { first, count, .. } = n.nodes[node.to_u64()]
+    n.links[first.to_u64()..(first + count).to_u64()]
+}
+
+priv fn number(mut r: std.bytes.Reader) -> u32 fails { Error } {
+    let .Some(x) = r.u32_le() else { fail .Damaged }
+    x
+}
+
+priv fn short(mut r: std.bytes.Reader) -> u32 fails { Error } {
+    let .Some(x) = r.u16_le() else { fail .Damaged }
+    x.to_u32()
+}
+
+/// Three numbers. One that isn't a number, or is without end, makes no place.
+priv fn place(mut r: std.bytes.Reader) -> bsp.Vec3 fails { Error } {
+    let p = bsp.vec3(real(mut r)?, real(mut r)?, real(mut r)?)
+    if !(p.dot(p) < std.f32.INFINITY) { fail .Damaged }
+    p
+}
+
+priv fn real(mut r: std.bytes.Reader) -> f32 fails { Error } { std.f32.from_bits(number(mut r)?) }

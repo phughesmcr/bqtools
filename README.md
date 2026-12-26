@@ -223,6 +223,7 @@ This is one Blood workspace. The apps are commands to build and run, and the pac
 | [recover](pkg/recover/README.md) | Turns bytecode back into QuakeC, and compares two programs |
 | [qc](pkg/qc/README.md) | Stands in for Quake's engine in tests |
 | [bsp](pkg/bsp/README.md) | Reads and writes whole levels |
+| [nav](pkg/nav/README.md) | Reads the ways through a level that the re-release has for its bots, and finds the shortest |
 | [mapfile](pkg/mapfile/README.md) | Reads and writes the `.map` files of editors |
 | [wad](pkg/wad/README.md) | Finds textures and pictures in WAD files, and turns others into some for a new one |
 | [pictures](pkg/pictures/README.md) | Reads the pictures that mods have in files of their own: TGA, PCX, PNG and JPEG |

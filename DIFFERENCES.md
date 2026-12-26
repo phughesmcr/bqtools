@@ -9,6 +9,7 @@ A mod or a level that works with other tools and engines has to work here. Elsew
 | [recover](pkg/recover/README.md#differences) | `fteqcc` | A decompiled program is compiled again, and what isn't the same is named |
 | [qcvm](pkg/qcvm/README.md#differences) | FTEQW | A program's pointers can't leave its own memory |
 | [qcserver](pkg/qcserver/README.md#differences-from-fteqw-that-can-matter) | FTEQW | A fault in one monster's code doesn't end the game |
+| [nav](pkg/nav/README.md#differences) | FTEQW | Monsters in the rerelease's levels can find their way around corners |
 | [qcclient](pkg/qcclient/README.md#differences) | Ironwail and FTEQW | A mod's program that fails doesn't end the game |
 | [play](pkg/play/README.md#differences) | FTEQW | Enter in the console runs what's typed, and nothing else |
 | [Hexen II](pkg/qcserver/README.md#hexen-ii) | Raven's engine | `restart` brings back the level and what you had as they were when you came |

@@ -54,6 +54,7 @@ These are the differences:
 - A game can't be saved once its level is over, as in id's engine. FTEQW saves it, though a note in its source says that it probably shouldn't.
 - An alias that a program made runs as the program's own command, whoever types it. In FTEQW that depends on how it was made.
 - `give a` gives the second mission pack its own armours. In Quake and Ironwail that would be its new nailguns. After `give`, the game itself says how much the weapon in hand has.
+- `ex_walkpathtogoal`, which programs for the rerelease can ask for, finds a way: see [below](#monsters-that-know-the-way). FTEQW always says that there's none.
 - In messages that a program writes itself, places reach 4096 units from the middle, as in Quake. FTEQW goes further on a level that is larger.
 
 What FTEQW and DarkPlaces let programs ask for besides works as there, but for these:
@@ -73,6 +74,16 @@ What FTEQW and DarkPlaces let programs ask for besides works as there, but for t
 - **A program that moves players itself, with `SV_PlayerPhysics`, always does so.** FTEQW has a setting against it. `SV_RunClientCommand` runs once in a frame, and not once for every packet.
 - **A program doesn't hear the addresses of players**, and `logfrag` keeps no log.
 - **Players on other machines don't see what a program puts into somebody's hand**, nor light alone, rain and snow. Quake's protocol has no way to say so.
+
+## Monsters that know the way
+
+`movetogoal` steps straight towards the enemy, and tries around when a wall is there. The rerelease has files with the ways through its levels, and its programs can have a monster walk by them, with `ex_walkpathtogoal(dist, place)`. [nav](../nav/README.md) reads them, and [physics/paths.blood](physics/paths.blood) does the walking. The answer is what id's Quake II has for it: 4 while the monster is on its way, 1 or 2 when it's there or as near as the ways go, 3 when something holds it up, and 0 when there's no way. After all but 4 a program goes on with `movetogoal`, so a level without such a file plays as ever.
+
+- **A monster only walks.** It takes no way with a jump, a ledge, a lift or a teleporter, and wades but doesn't swim. What a door or a moving floor closes at times is tried when somebody asks.
+- **It gives up for five seconds** when it comes no nearer for three, since others may stand in the way.
+- **A saved game doesn't have who was where on the way.** Each finds it again at once.
+
+The rerelease's own programs hardly use it. In `mg1` and `mg3` only a horde does, and the monsters that a horde sends lack the `allowPathFind` that it takes. Id's game leaves it out unless it's compiled with `USE_ADVANCED_PATHING`. To try it, we compiled that, put a player at three places in each of 14 levels without their doors, teleporters and exits, and sent all the monsters there that had a way. In 90 seconds 480 of 1193 came near or saw the player close by, and 215 without the files.
 
 ## Hexen II
 
