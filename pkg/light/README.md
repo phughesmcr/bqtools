@@ -17,7 +17,7 @@ let scene = light.Scene.new(level, entities, options)     // the lamps, and what
 scene.skip_unseen(level)                                  // optional: leaves out lamps by the level's visibility
 scene.bounce_light(level)                                 // what the walls throw back, if the world asks for it
 let face = scene.light_face(level, i)                     // red, green and blue for every sample, before they are bytes
-let colours = light.put_light(mut level, faces, options.standard)?
+let colours = light.put_light(mut level, faces, options)?
 ```
 
 ## Places
