@@ -249,6 +249,16 @@ renderer.draw(world, render.Scene { camera, time, specks: [spark] }, mut picture
 
 They are round, and get smaller further away. [particles](../particles/README.md) knows how they move.
 
+A sheet is a triangle that a program made: a piece of a beam, a trail or a mark on a wall. Each of its corners has a place, a colour, a strength, and a place on the sheet's film. That's a picture whose texels each say how much they hide:
+
+```text
+let smoke = world.add_film(64, 64, texels)
+let sheet = render.Sheet { corners, film: .Some(smoke) }
+renderer.draw(world, render.Scene { camera, time, sheets: [sheet] }, mut picture)
+```
+
+Nothing lights a sheet, and its texels are always sharp. Those that you look through are laid down from the back to the front, with the water and the glass. Unlike a model, a film can come after the renderer was made.
+
 ## Light
 
 A level comes with samples of its light, one every 16 texels or so. A pixel gets a blend of the four around it, so that light changes smoothly over a wall. A sample can have up to four styles, and each flickers in its own way.
