@@ -114,6 +114,20 @@ Of real levels, only two were found that use channels. In lq_e1m1 three faint la
 - Of the world's difference, about a fifth is in places inside of walls, which nobody sees.
 - 39 lamps are deep in walls, and ericw-tools lets some of them shine out.
 
+### Finer samples and the light of the air
+
+These were compared with the blocks that ericw-tools writes with `-world_units_per_luxel` and `-lightgrid`, sample by sample at the same places of the level, and point by point:
+
+| | | At most 1 of 255 apart | 4 | 16 |
+|---|---|---|---|---|
+| A room with two lamps and a `_gamma` | A sample every 4 units | 99.9% | 100.0% | 100.0% |
+| e1m1 | A sample every 8 units | 95.0% | 96.9% | 98.7% |
+| | Its usual samples | 94.3% | 96.3% | 98.3% |
+
+Where the first styles of a face aren't the same in both, the finer samples were left out.
+
+The air of that room is at most 1 apart at 99.2% of its points, and at most 4 at 99.9%. Where more lamps shine it's darker here, since a point has the light of its brightest side and not the sum of all lamps. In e1m1, half of the points have at most 0.91 times the light that they have there, and in start of the re-release, with bounces, 0.77 times. Every point that's open there is open here.
+
 ### What was found in single levels
 
 - In the faces of alk_geo that were looked into, the gaps are in samples beyond the edges of slanted faces, which aren't seen. ericw-tools moves those to the face, and here they stay where they are.

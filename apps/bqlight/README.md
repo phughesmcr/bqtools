@@ -18,6 +18,10 @@ blood build bqlight.main
 | Option | |
 |---|---|
 | `--extra` | Measures the light at four places for each sample, which softens the edges of shadows |
+| `--extra4` | Measures it at sixteen, which softens them more |
+| `--units-per-sample N` | Adds light with a sample every N units, for [some engines](../../pkg/light/README.md#more-for-some-engines) |
+| `--light-grid` | Adds the light of the air, so that some engines can light monsters by where they are |
+| `--hdr` | Adds light that can be brighter than white, for some engines. There's no `.lit` file then, so others show the level without colours |
 | `--palette FILE` | The game's 256 colours, for levels whose walls colour the light that they throw back (`_bouncecolorscale`), whose lamps throw a picture (`_project_texture`), or whose glass has colours. `FILE` can be `pak0.pak:gfx/palette.lmp` |
 | `--game-folder DIR` | Where the game's files are, for a level of Quake II or Half-Life that isn't in its `maps` folder. It can be there more than once |
 | `--std=light` | Does it as id's `light` did, with [its flaws](../../pkg/light/README.md#differences). Without it, it's `--std=bqlight` |
@@ -41,7 +45,7 @@ What a level asks for and doesn't get, it says once for each key:
 bqlight: ignored `_surflight_group`, which 1 entity has
 ```
 
-`compare` goes through the samples of all faces, without their colours:
+`compare` goes through the samples of all faces, without their colours. Finer ones only count if both levels have them in the same places:
 
 ```text
 $ ./bqlight id1/pak0.pak:maps/e1m1.bsp --std=light --extra -o e1m1.bsp

@@ -32,6 +32,9 @@ Once the scene is ready, a face's light depends on no other face, so it's the sa
 | [face.blood](face.blood) | Lights one face, with a layer for each style |
 | [rays.blood](rays.blood) | What one lamp or sun gives to each place on a face |
 | [put.blood](put.blood) | Puts light into a level, as bytes |
+| [finer.blood](finer.blood) | Samples that are closer together, for engines that know where to find them |
+| [air.blood](air.blood) | The light of the air, for monsters and weapons |
+| [bright.blood](bright.blood) | Samples that can be brighter than white |
 | [surface.blood](surface.blood) | A face's plane, and where the texels of its texture are in the level |
 | [grid.blood](grid.blood) | The places on a face where its light is measured |
 | [outline.blood](outline.blood) | A face's outline, and the way back into it for places that are in a wall |
@@ -68,7 +71,7 @@ Once the scene is ready, a face's light depends on no other face, so it's the sa
 
 ## Places
 
-A face has a sample of light every 16 texels, or as many as the level's block `LMSHIFT` says. This measures the light one unit in front of the face. `.One` measures it at the sample. `.Four` measures it at four places around it and takes their average, which softens the edges of shadows.
+A face has a sample of light every 16 texels, and there can be [finer ones](#more-for-some-engines) too. This measures the light one unit in front of the face. `.One` measures it at the sample. `.Four` measures it at four places around it and takes their average, which softens the edges of shadows, and `.Sixteen` does it at sixteen.
 
 Samples cover a little more than their face, so some of the places lie beyond its edge:
 
@@ -341,6 +344,25 @@ Water that has light of its own gets it from above and from below, as in ericw-t
 
 Blocks at the end of a level's file that hold light from before, such as `RGBLIGHTING` and `LMSTYLE`, are taken out.
 
+## More for some engines
+
+A level can have blocks at its end that some engines read, and the others never see. For these the level still has all of its usual light:
+
+| Block | What it's for | Who asks for it | Engines |
+|---|---|---|---|
+| `DECOUPLED_LM` | Samples every few units of the level, however the texture is stretched | `Options.sample_units`, or `_world_units_per_luxel` in the world or a model | FTEQW, QSS, ezQuake |
+| `LMSHIFT`, `LMOFFSET` | Samples every 8, 4 or 2 texels | `_lmscale` in a map, for `qbsp` of ericw-tools, which writes `LMSHIFT` | FTEQW, QSS |
+| `LIGHTGRID_OCTREE` | The light of the air | `Options.has_air` | FTEQW, QSS |
+| `LIGHTING_E5BGR9` | Light that can be brighter than white | `Options.has_bright` | FTEQW, QSS, ezQuake |
+
+That's what their source says. Ironwail, vkQuake and DarkPlaces read none of these. As ericw-tools' notes have it, the re-release of Quake II knows the first and the third.
+
+**Finer samples** come after the usual ones in the level's light, and those stay as they are without them. No side of a face gets more than 64, since ezQuake has no room for more, so on a large face they are further apart. A face has one list of styles for both.
+
+**The light of the air** is for monsters and weapons, which are as bright as the floor below them otherwise. It's measured every 32 units, or every 64 and so on in a level that would need more than 8 million points. A point in a wall or in a door is hidden, but one that's up to 2 units deep in there moves out. For each style, a point is as bright as the brightest of six walls that would be there, one on each side of a small cube. So a monster is as bright as a wall beside it.
+
+**Light brighter than white** goes up to 65408 instead of 255, and is finer in the dark. All three engines take the colours of a `.lit` file before these, so there must be none, and engines that don't know the block show the level without colours.
+
 ## Differences
 
 `Options.standard` chooses between two ways, and `bqlight --std=light` does too: `.Light` is what id's `light -extra` did, and `.Bqlight` is the normal way. How bright a lamp is, how it fades and how it lights a slanted face are the same in both, since mappers have set their lamps by it.
@@ -381,6 +403,8 @@ What it does otherwise than ericw-tools:
 - **Places beyond an edge** go as far round it as they were beyond it. There, they fall straight onto the next face, so they end up closer to the edge.
 - **The flat sides of a pillar** throw no shadow on themselves. There, the side that light goes on to can be black, and the light ends at the edge.
 - **`_phong_angle_concave`** makes a wall smooth by itself. There, it does nothing without `_phong`.
+- **The light of the air** is that of the brightest side. There, the most that each lamp gives to any side is added up, so between two lamps a monster is brighter than any wall can be. It also reaches the far sides of the level here, where there the last points are missing.
+- **`_world_units_per_luxel`** counts by itself. There, it does nothing without an option on the command line.
 
 What it does otherwise than Quake II's `qrad3`, and Half-Life's tools:
 
@@ -406,3 +430,11 @@ The light of lamps, suns and surfaces was compared with that of ericw-tools, and
 
 - Groups of surfaces that give light (`_surflight_group`)
 - Shadows of what players go through and is part of the world, if it's neither a fence nor glass
+- `_world_units_per_luxel` for a single `func_detail`
+
+Some of what ericw-tools has is left out on purpose:
+
+- **Where light comes from** (`-lux`, `LIGHTINGDIR`): only FTEQW reads it, for textures with bumps.
+- **Colours in the level** (`-bspxlit`, `RGBLIGHTING`): more engines read a `.lit` file, and those that know both take the file first.
+- **`-soft`** blurs each face by itself, which leaves seams between them. `.Sixteen`, `_deviance` and `_sunlight_penumbra` make soft shadows without any.
+- **`-lightmap_scale` and `_lightmap_scale`**: `_world_units_per_luxel` does the same for more engines.

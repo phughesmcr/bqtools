@@ -1,0 +1,293 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Follows lightgrid.cc and ltface.cc in ericw-tools. Copyright id Software and others: see COPYRIGHT.
+
+/// The light of the air: how bright monsters and weapons are, wherever they are. Without it, an engine lights them as
+/// bright as the floor below them.
+///
+/// It's measured at points in a grid. At each, it's as bright as the brightest of six sides of a small cube there, for each
+/// style of light.
+namespace light
+
+/// How far apart the points are. No more than `MOST_POINTS` are there: in a larger level they are further apart.
+priv const POINT_STEP: f32 = 32.0
+priv const MOST_POINTS: f64 = 8388608.0
+
+/// How far a point in a wall can move to get out of there.
+priv const POINT_MOVE: f32 = 2.0
+
+/// The tree of the points has no more cuts than this on a way, and no box shorter than this is cut again.
+priv const DEEPEST: u64 = 5
+priv const SHORTEST: u32 = 4
+
+/// If fewer points than this are in walls, a box isn't cut either.
+priv const FEW_HIDDEN: u64 = 8
+
+/// So many points in a row look for light together, in boxes with sides of this length.
+priv const POINTS_IN_ROW: u32 = 4
+
+/// How many ways each side of the cube looks for light from the walls.
+priv const WAYS_FOR_AIR: u64 = 64
+
+/// Where the points are, and which of them aren't in a wall.
+priv struct Air {
+    low: bsp.Vec3
+    step: f32
+    size: [u32; 3]
+    is_open: Vec<bool>
+}
+
+/// Some points beside each other, all in one leaf.
+@derive(Copy)
+priv struct Bunch {
+    leaf: u64
+    low: [u32; 3]
+    size: [u32; 3]
+}
+
+/// The light of the air all over a level.
+pub fn Scene.light_air(s: Scene, l: bsp.Level) -> bsp.LightGrid needs { std.tasks.Tasks } {
+    let air = s.find_air(l)
+    let grid = bsp.LightGrid { step: bsp.vec3(air.step, air.step, air.step), size: air.size, low: air.low, style_count: 0, root: .Hidden, nodes: [], leaves: [] }
+    if !air.is_open.is_empty() { grid.root = air.divide([0u32; 3], air.size, 0, mut grid) }
+    let bunches: Vec<Bunch> = []
+    for i in 0..grid.leaves.len() { push_bunches(i, grid.leaves[i], mut bunches) }
+    let rays = s.sun_rays()
+    let lit = std.tasks.par_map_dynamic(bunches.view_of(), 1) { b => s.light_bunch(air, b, rays) }
+    for i in 0..bunches.len() {
+        let b = bunches[i]
+        let at: u64 = 0
+        for point in points_in(b.low, b.size) {
+            let leaf = grid.leaves[b.leaf]
+            grid.leaves[b.leaf].points[place_in(point, leaf.low, leaf.size)] = lit[i][at].clone()
+            at += 1
+        }
+    }
+    for leaf in grid.leaves { for point in leaf.points { if point is .Lit(styles) { grid.style_count = std.num.max(grid.style_count, styles.len().to_u8()) } } }
+    grid
+}
+
+/// The box around the world's faces, full of points.
+fn Scene.find_air(s: Scene, l: bsp.Level) -> Air needs { std.tasks.Tasks } {
+    let world: Vec<bsp.Vec3> = []
+    for i in 0..l.faces.len() { if s.owners[i] == 0 { world.append_move(face_corners(l, l.faces[i])) } }
+    let box = Box.around(if world.is_empty() { ZERO } else { world[0] }, world)
+    let across = box.high.sub(box.low)
+    let air = Air { low: box.low, step: POINT_STEP, size: [0; 3], is_open: [] }
+    if world.is_empty() { return air }
+    while count_along(across.x, air.step) * count_along(across.y, air.step) * count_along(across.z, air.step) > MOST_POINTS { air.step *= 2.0 }
+    air.size = [count_along(across.x, air.step).to_u32(), count_along(across.y, air.step).to_u32(), count_along(across.z, air.step).to_u32()]
+    let rows = Vec.from_fn(air.size[1].to_u64() * air.size[2].to_u64()) { i => i }
+    let is_open = std.tasks.par_map_dynamic(rows.view_of(), 8) { i =>
+        let (y, z) = ((i % air.size[1].to_u64()).to_u32(), (i / air.size[1].to_u64()).to_u32())
+        [s.open_place(air.place([x, y, z])).is_some() for x in 0..air.size[0]]
+    }
+    for row in is_open { air.is_open.append_copy(row) }
+    air
+}
+
+priv fn count_along(across: f32, step: f32) -> f64 { (across / step).to_f64().floor() + 1.0 }
+
+priv fn Air.place(a: Air, point: [u32; 3]) -> bsp.Vec3 { a.low.add(bsp.vec3(point[0].to_f32(), point[1].to_f32(), point[2].to_f32()).scale(a.step)) }
+
+/// The place itself if it's in the open, or one that is and is close by.
+fn Scene.open_place(s: Scene, place: bsp.Vec3) -> Option<bsp.Vec3> {
+    if s.is_in_air(place) { return .Some(place) }
+    for i in 0u32..3 { for side in [POINT_MOVE, -POINT_MOVE] {
+        let near = place.add(axis_way(i).scale(side))
+        if s.is_in_air(near) { return .Some(near) }
+    } }
+    for x in [POINT_MOVE, -POINT_MOVE] { for y in [POINT_MOVE, -POINT_MOVE] { for z in [POINT_MOVE, -POINT_MOVE] {
+        let near = place.add(bsp.vec3(x, y, z))
+        if s.is_in_air(near) { return .Some(near) }
+    } } }
+    .None
+}
+
+/// Whether a place is neither in a wall nor in a model that throws a shadow. If such a door opens, the air around it says
+/// more about the light there than its inside.
+priv fn Scene.is_in_air(s: Scene, place: bsp.Vec3) -> bool { s.tree.is_free(place, place) && !s.casters.any({ c => c.hides_places() && c.has(place) }) }
+
+/// Puts a box of points into the grid, as a leaf or as a tree of them.
+priv fn Air.divide(a: Air, low: [u32; 3], size: [u32; 3], depth: u64, mut grid: bsp.LightGrid) -> bsp.GridChild {
+    let all = size[0].to_u64() * size[1].to_u64() * size[2].to_u64()
+    let hidden: u64 = 0
+    for point in points_in(low, size) { if !a.is_open[place_in(point, [0u32; 3], a.size)] { hidden += 1 } }
+    if hidden == all { return .Hidden }
+    if depth == DEEPEST || hidden < FEW_HIDDEN || size.any({ n => n < SHORTEST }) {
+        grid.leaves.push(bsp.GridLeaf { low, size, points: Vec.filled(all, bsp.AirLight.Hidden) })
+        return .Leaf(grid.leaves.len().to_u32() - 1)
+    }
+    let half = [size[0] / 2, size[1] / 2, size[2] / 2]
+    let children: [bsp.GridChild; 8] = [.Hidden; 8]
+    for i in 0u32..8 {
+        let (from, count) = ([0u32; 3], [0u32; 3])
+        for axis in 0..3u32 {
+            let k = axis.to_u64()
+            let is_upper = i >> (2 - axis) & 1 == 1
+            from[k] = low[k] + (if is_upper { half[k] } else { 0 })
+            count[k] = if is_upper { size[k] - half[k] } else { half[k] }
+        }
+        children[i.to_u64()] = a.divide(from, count, depth + 1, mut grid)
+    }
+    grid.nodes.push(bsp.GridNode { middle: [low[0] + half[0], low[1] + half[1], low[2] + half[2]], children })
+    .Node(grid.nodes.len().to_u32() - 1)
+}
+
+/// All points of a box, where x changes fastest.
+priv fn points_in(low: [u32; 3], size: [u32; 3]) -> Vec<[u32; 3]> {
+    let points: Vec<[u32; 3]> = []
+    for z in 0..size[2] { for y in 0..size[1] { for x in 0..size[0] { points.push([low[0] + x, low[1] + y, low[2] + z]) } } }
+    points
+}
+
+/// The place of a point in the list of all points of a box.
+priv fn place_in(point: [u32; 3], low: [u32; 3], size: [u32; 3]) -> u64 {
+    (point[0] - low[0]).to_u64() + size[0].to_u64() * ((point[1] - low[1]).to_u64() + size[1].to_u64() * (point[2] - low[2]).to_u64())
+}
+
+/// Cuts the points of a leaf into bunches.
+priv fn push_bunches(number: u64, leaf: bsp.GridLeaf, mut bunches: Vec<Bunch>) {
+    for from in points_in([0u32; 3], [part_count(leaf.size[0]), part_count(leaf.size[1]), part_count(leaf.size[2])]) {
+        let (low, size) = ([0u32; 3], [0u32; 3])
+        for k in 0..3u64 {
+            low[k] = leaf.low[k] + from[k] * POINTS_IN_ROW
+            size[k] = std.num.min(POINTS_IN_ROW, leaf.size[k] - from[k] * POINTS_IN_ROW)
+        }
+        bunches.push(Bunch { leaf: number, low, size })
+    }
+}
+
+priv fn part_count(points: u32) -> u32 { (points + POINTS_IN_ROW - 1) / POINTS_IN_ROW }
+
+/// The light at each point of a bunch. Each way of a sun is one of the `rays`.
+priv fn Scene.light_bunch(s: Scene, a: Air, b: Bunch, rays: [Ray]) -> Vec<bsp.AirLight> {
+    let open: Vec<bsp.Vec3> = []
+    let numbers: Vec<Option<u64>> = []
+    for point in points_in(b.low, b.size) {
+        let found: Option<bsp.Vec3> = if a.is_open[place_in(point, [0u32; 3], a.size)] { s.open_place(a.place(point)) } else { .None }
+        numbers.push(if found.is_some() { .Some(open.len()) } else { Option<u64>.None })
+        if found is .Some(place) { open.push(place) }
+    }
+    if open.is_empty() { return [bsp.AirLight.Hidden for _ in numbers] }
+    let light = s.light_places(move open, rays)
+    [if number is .Some(i) { light.at_place(i) } else { bsp.AirLight.Hidden } for number in numbers]
+}
+
+/// The bytes for one of the places, without the styles that give nothing there. If there are more than a face can have,
+/// those that give the most are left.
+priv fn FaceLight.at_place(f: FaceLight, i: u64) -> bsp.AirLight {
+    let styles: Vec<[u8; 4]> = []
+    for y in f.layers {
+        let (red, green, blue) = colour_bytes(y.samples[i], .Bqlight)
+        if red > 0 || green > 0 || blue > 0 { styles.push([y.style, red, green, blue]) }
+    }
+    if styles.len() > MAX_STYLES {
+        styles.sort_by_key { style => 255 - std.num.max(style[1], std.num.max(style[2], style[3])) }
+        styles.truncate(MAX_STYLES)
+    }
+    .Lit(styles)
+}
+
+/// One way of a sun, whose light is the same whichever way a side looks.
+priv struct Ray {
+    sun: Sun
+    /// How much it matters after all.
+    angle_scale: f32
+}
+
+priv fn Scene.sun_rays(s: Scene) -> Vec<Ray> {
+    let rays: Vec<Ray> = []
+    for sun in s.suns {
+        for way in sun.ways {
+            rays.push(Ray { sun: Sun { ways: [way], brightness: sun.brightness / sun.ways.len().to_f32(), angle_scale: 0.0, ..sun.clone() }, angle_scale: sun.angle_scale })
+        }
+    }
+    rays
+}
+
+/// The six ways that the sides of a cube look.
+priv fn cube_ways() -> Vec<bsp.Vec3> { Vec.from_fn(6) { i => axis_way(i.to_u32() / 2).scale(if i % 2 == 0 { 1.0 } else { -1.0 }) } }
+
+/// The light at some places in the open, from the brightest side of each for each style.
+priv fn Scene.light_places(s: Scene, move places: Vec<bsp.Vec3>, rays: [Ray]) -> FaceLight {
+    let count = places.len()
+    let p = s.patch(Grid.from_places(move places, ZERO))
+    // Light comes from all around.
+    p.is_clear = true
+    let sides = [if s.walls.is_empty() { FaceLight {} } else { FaceLight { layers: s.look(p, p.grid.places, ways_out(way, WAYS_FOR_AIR)).light(count, 1.0 / WAYS_FOR_AIR.to_f32(), s.thrown_back) } } for way in cube_ways()]
+    let r = Rays {}
+    s.add_lamps_to_sides(s.lamps, p, mut r, mut sides)
+    s.add_rays_to_sides(rays, 1.0, p, mut r, mut sides)
+    s.add_lamps_to_sides(s.least_lamps, p, mut r, mut sides)
+    let least = s.models[0].least
+    if least.brightness > 0.0 {
+        let amounts: Vec<f32> = Vec.filled(count, 1.0)
+        for side in mut sides { side.raise(Least { brightness: least.brightness * s.customs.least_unit, ..least }, amounts) }
+    }
+    s.add_lamps_to_sides(s.dark_lamps, p, mut r, mut sides)
+    s.add_rays_to_sides(rays, -1.0, p, mut r, mut sides)
+    let most = s.models[0].most * s.customs.most_unit
+    FaceLight { layers: [Layer { style: y.style, samples: [s.finished(limited(c, most)) for c in y.samples] } for y in brightest_side(sides, count)] }
+}
+
+priv fn brightest_side(sides: [FaceLight], count: u64) -> Vec<Layer> {
+    let layers: Vec<Layer> = []
+    for side in sides {
+        for y in side.layers {
+            let at = layer_of(mut layers, y.style, count)
+            for i in 0..count { if brightest(y.samples[i]) > brightest(layers[at].samples[i]) { layers[at].samples[i] = y.samples[i] } }
+        }
+    }
+    layers
+}
+
+/// Traces each lamp once, and gives each side what it would get of that as a wall.
+priv fn Scene.add_lamps_to_sides(s: Scene, sources: [Source], p: Patch, mut r: Rays, mut sides: [FaceLight]) {
+    let ways = cube_ways()
+    for source in sources {
+        if !source.lamp.channels.meet(FIRST) || p.around.distance(source.lamp.place) > source.reach || s.is_unseen(source, p) { continue }
+        if !r.shine_in_air(source, p.grid.places) || !s.stop_light(source.lamp, p, mut r) { continue }
+        for i in 0..sides.len() {
+            let facing = [source.lamp.facing(source.lamp.place.sub(place), ways[i]) for place in p.grid.places]
+            if facing.any({ x => x > 0.0 }) { s.add_lamp(source.lamp, p, r.turned(facing), mut sides[i]) }
+        }
+    }
+}
+
+priv fn Scene.add_rays_to_sides(s: Scene, rays: [Ray], sign: f32, p: Patch, mut r: Rays, mut sides: [FaceLight]) {
+    let ways = cube_ways()
+    for ray in rays {
+        if ray.sun.brightness * sign < 0.0 || !s.trace_sun(ray.sun, p, mut r) { continue }
+        for i in 0..sides.len() {
+            let height = ray.sun.ways[0].dot(ways[i])
+            if height >= TURNED_AWAY { sides[i].add_sun(ray.sun, r.turned(Vec.filled(p.grid.places.len(), 1.0 - ray.angle_scale + ray.angle_scale * height.max(0.0))), s.standard) }
+        }
+    }
+}
+
+/// What a lamp gives each place, whichever way that looks, as if nothing were in the way.
+priv fn Rays.shine_in_air(mut r: Rays, source: Source, places: [bsp.Vec3]) -> bool {
+    r.amounts = [{
+        let ray = source.lamp.place.sub(place)
+        let distance = ray.dot(ray).sqrt()
+        let share = if source.lamp.cone is .Some(cone) { cone.share(-ray.dot(cone.way) / distance.max(NEAREST)) } else { 1.0 }
+        if distance > source.reach || share == 0.0 { 0.0 } else { source.lamp.brightness_at(distance) * share }
+    } for place in places]
+    r.amounts.any { x => x != 0.0 }
+}
+
+/// How much a side that looks along `normal` gets of that.
+priv fn Lamp.facing(lamp: Lamp, to_lamp: bsp.Vec3, normal: bsp.Vec3) -> f32 {
+    let height = to_lamp.dot(normal)
+    if height <= 0.0 { return 0.0 }
+    if lamp.falloff is .Minimum { 1.0 } else { 1.0 - lamp.angle_scale + lamp.angle_scale * height / to_lamp.dot(to_lamp).sqrt() }
+}
+
+/// The same light on something that gets only a share of it at each place.
+priv fn Rays.turned(r: Rays, facing: [f32]) -> Rays {
+    Rays {
+        amounts: [r.amounts[i] * facing[i] for i in 0..facing.len()],
+        switched: [Switched { style: x.style, amounts: [x.amounts[i] * facing[i] for i in 0..facing.len()] } for x in r.switched],
+        tints: r.tints.clone(),
+    }
+}
