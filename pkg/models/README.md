@@ -27,4 +27,6 @@ A skin is a flat picture on a plain background, in a colour that nobody was mean
 
 As in FTEQW, all poses of a frame and all pictures of a skin take as long as the first of them. Models of other games, with 16 bits for each number, are refused.
 
+`model.dyed(shirt, trousers)` gives a player other colours. The skin has them in two rows of the palette, and each number from 0 to 13 is another row.
+
 A sprite says which way it faces: always to you, to you but upright, or as its angles say. The pictures of a frame that take turns can each have a time of its own. Sprites of Half-Life, and those with 32 bits for each texel, are refused.

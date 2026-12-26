@@ -200,7 +200,7 @@ A game moves its monsters ten times a second. So that they move smoothly all the
 
 A model gets the light of the floor under it. The sides that face up and east get more of it than the others. `glows` is for flames, which give their own.
 
-`strength` is for ghosts and glass, which you see through. `scale` makes a thing larger or smaller, and `tint` colours the light on it.
+`strength` is for ghosts and glass, which you see through. What `adds` its colours to those behind it looks like light itself, and black shows nothing there. `scale` makes a thing larger or smaller, and `tint` colours the light on it.
 
 `is_held` is for the weapon in the player's hand. No wall hides it, however near, and it's never all dark. Its place is the eye's, as weapons are made for that.
 
