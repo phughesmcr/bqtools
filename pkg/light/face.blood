@@ -19,6 +19,8 @@ pub struct FaceLight {
     pub layers: Vec<Layer> = []
     /// Whether it's in the light of more styles than a face can have. Those that give the least are left out.
     pub is_crowded: bool = false
+    /// Whether the layers have `ways` too.
+    priv has_ways: bool = false
 }
 
 /// The light of all lamps with one style.
@@ -27,6 +29,8 @@ pub struct Layer {
     pub style: u8
     /// Red, green and blue for each of the face's samples, row by row. They can be less than 0 or more than 255.
     pub samples: Vec<bsp.Vec3>
+    /// The way that the light of each sample comes from, if that's wanted: the sum of all ways, by how bright each is.
+    pub ways: Vec<bsp.Vec3> = []
 }
 
 /// Lights a face, without a look at any other, so faces can be lit at the same time and in any order.
@@ -50,7 +54,8 @@ pub fn Scene.light_face(s: Scene, l: bsp.Level, face: u64) -> FaceLight {
     // Water that has light of its own is lit from above and from below, whichever side of it this is, and has no corners.
     // So is glass.
     if s.standard == .Bqlight && (is_of_liquid(l, face) || usual_clearness(l, l.faces[face].tex_info.to_u64()) > 0.0) { patch.is_clear = true } else if keys.gets_dirt { patch.closed = s.closed_in(patch) }
-    let light = FaceLight {}
+    if s.has_ways { patch.weave = .Some(Weave.from_face(l, face)) }
+    let light = FaceLight { has_ways: s.has_ways }
     let rays = Rays {}
     if !keys.ignores_lamps { s.add_light(l, patch, mut rays, mut light) }
     if keys.least.brightness > 0.0 && !keys.without_least.contains(words.lower(texture_name(l, face))) { light.raise(Least { brightness: keys.least.brightness * s.customs.least_unit, ..keys.least }, patch.left(s.least_dirt)) }
@@ -59,7 +64,10 @@ pub fn Scene.light_face(s: Scene, l: bsp.Level, face: u64) -> FaceLight {
     if face < s.shining.len() && s.shining[face] != ZERO { light.glow(s.shining[face], patch.grid.places.len()) }
     // What takes light away comes last, or the least light would undo it.
     if !keys.ignores_lamps { s.take_light(patch, mut rays, mut light) }
-    for layer in mut light.layers { layer.samples = [s.finished(limited(c, keys.most * s.customs.most_unit)) for c in patch.grid.average(layer.samples)] }
+    for layer in mut light.layers {
+        layer.samples = [s.finished(limited(c, keys.most * s.customs.most_unit)) for c in patch.grid.average(layer.samples)]
+        if s.has_ways { layer.ways = patch.grid.average(layer.ways) }
+    }
     if s.standard == .Bqlight { light.keep_brightest() }
     // The engine of Quake II draws a face as bright as can be if it has no light at all.
     if l.game == .Quake2 && light.layers.is_empty() { light.layers.push(Layer { style: 0, samples: Vec.filled(patch.grid.samples(), ZERO) }) }
@@ -80,7 +88,10 @@ priv fn Scene.add_bounced(s: Scene, p: Patch, mut light: FaceLight) {
     for layer in s.bounced_light(p) {
         let .Some(at) = light.layer_for(layer.style, nothing, .Bqlight) else { continue }
         for sample in 0..layer.samples.len() {
-            for i in p.grid.places_of(sample) { light.layers[at].samples[i] = light.layers[at].samples[i].add(layer.samples[sample].scale(left[i])) }
+            for i in p.grid.places_of(sample) {
+                light.layers[at].samples[i] = light.layers[at].samples[i].add(layer.samples[sample].scale(left[i]))
+                if p.weave is .Some(weave) { light.layers[at].ways[i] = light.layers[at].ways[i].add(p.way_from(weave, i, layer.ways[sample]).scale(left[i])) }
+            }
         }
     }
 }
@@ -100,7 +111,7 @@ fn FaceLight.raise(mut f: FaceLight, least: Least, left: [f32], style: u8 = 0) {
 /// Adds what a face that shines gives itself.
 priv fn FaceLight.glow(mut f: FaceLight, own: bsp.Vec3, places: u64) {
     let everywhere: Vec<f32> = Vec.filled(places, 1.0)
-    if f.layer_for(0, everywhere, .Bqlight) is .Some(at) { f.layers[at].add(own, everywhere) }
+    if f.layer_for(0, everywhere, .Bqlight) is .Some(at) { f.layers[at].add(own, everywhere, []) }
 }
 
 /// Gives places of a model that are in a wall the light that there is in the model's middle, as the mean of six ways to
@@ -130,7 +141,7 @@ priv fn Scene.fill(s: Scene, l: bsp.Level, p: Patch, mut r: Rays, mut light: Fac
     let nothing: Vec<f32> = Vec.filled(p.grid.places.len(), 0.0)
     for layer in around.layers {
         let .Some(at) = light.layer_for(layer.style, nothing, .Bqlight) else { continue }
-        for i in places { light.layers[at].samples[i] = most_of(light.layers[at].samples[i], layer.samples[0]) }
+        for i in places { light.layers[at].lift(i, layer.samples[0]) }
     }
 }
 
@@ -162,7 +173,9 @@ priv fn texture_name(l: bsp.Level, face: u64) -> [u8] {
 pub fn Scene.add_lamps(s: Scene, sources: Sources, p: Patch, mut r: Rays, mut light: FaceLight) {
     for i in sources.boxes.meeting(p.around) {
         let source = sources.list[i.to_u64()]
-        if s.trace_lamp(source, p, mut r) { s.add_lamp(source.lamp, p, r, mut light) }
+        if !s.trace_lamp(source, p, mut r) { continue }
+        r.point_at(source.lamp.place, p)
+        s.add_lamp(source.lamp, p, r, mut light)
     }
 }
 
@@ -172,31 +185,33 @@ fn Scene.add_lamp(s: Scene, lamp: Lamp, p: Patch, r: Rays, mut light: FaceLight)
     let is_least = lamp.falloff == .Minimum
     if lamp.slide is .Some(slide) { light.add_tinted(at, r, tint_places(s.pictures, lamp, slide, p.grid.places), is_least); return }
     if !r.tints.is_empty() { light.add_tinted(at, r, Vec.filled(r.amounts.len(), lamp.colour), is_least); return }
-    if is_least { light.layers[at].raise(lamp.colour, r.amounts) } else { light.layers[at].add(lamp.colour, r.amounts) }
-    light.add_switched(r.switched, lamp.colour, is_least)
+    if is_least { light.layers[at].raise(lamp.colour, r.amounts) } else { light.layers[at].add(lamp.colour, r.amounts, r.ways) }
+    light.add_switched(r, lamp.colour, is_least)
 }
 
 /// Adds light with another colour at each place, which glass can change once more.
 priv fn FaceLight.add_tinted(mut f: FaceLight, at: u64, r: Rays, colours: [bsp.Vec3], is_least: bool = false) {
     let tints = [if r.tints.is_empty() { colours[i] } else { times(colours[i], r.tints[i]) } for i in 0..colours.len()]
-    f.layers[at].add_each(tints, r.amounts, is_least)
+    f.layers[at].add_each(tints, r.amounts, r.ways, is_least)
     for x in r.switched {
-        if f.layer_for(x.style, x.amounts, .Bqlight) is .Some(other) { f.layers[other].add_each(tints, x.amounts, is_least) }
+        if f.layer_for(x.style, x.amounts, .Bqlight) is .Some(other) { f.layers[other].add_each(tints, x.amounts, r.ways, is_least) }
     }
 }
 
-priv fn Layer.add_each(mut y: Layer, tints: [bsp.Vec3], amounts: [f32], is_least: bool) {
+priv fn Layer.add_each(mut y: Layer, tints: [bsp.Vec3], amounts: [f32], ways: [bsp.Vec3], is_least: bool) {
     for i in 0..tints.len() {
         let light = tints[i].scale(amounts[i])
-        y.samples[i] = if is_least { most_of(y.samples[i], light) } else { y.samples[i].add(light) }
+        if is_least { y.lift(i, light); continue }
+        y.samples[i] = y.samples[i].add(light)
+        y.count_way(i, ways, brightest(tints[i]) * amounts[i])
     }
 }
 
 /// Puts the light that shadows took into the layers of the styles that switch them.
-priv fn FaceLight.add_switched(mut f: FaceLight, switched: [Switched], colour: bsp.Vec3, is_least: bool) {
-    for x in switched {
+priv fn FaceLight.add_switched(mut f: FaceLight, r: Rays, colour: bsp.Vec3, is_least: bool) {
+    for x in r.switched {
         let .Some(at) = f.layer_for(x.style, x.amounts, .Bqlight) else { continue }
-        if is_least { f.layers[at].raise(colour, x.amounts) } else { f.layers[at].add(colour, x.amounts) }
+        if is_least { f.layers[at].raise(colour, x.amounts) } else { f.layers[at].add(colour, x.amounts, r.ways) }
     }
 }
 
@@ -210,28 +225,34 @@ pub fn Scene.add_suns(s: Scene, sign: f32, p: Patch, mut r: Rays, mut light: Fac
 fn FaceLight.add_sun(mut f: FaceLight, sun: Sun, r: Rays, standard: Standard) {
     let .Some(at) = f.layer_for(sun.style, r.amounts, standard) else { return }
     if !r.tints.is_empty() { f.add_tinted(at, r, Vec.filled(r.amounts.len(), sun.colour)); return }
-    f.layers[at].add(sun.colour, r.amounts)
-    f.add_switched(r.switched, sun.colour, false)
+    f.layers[at].add(sun.colour, r.amounts, r.ways)
+    f.add_switched(r, sun.colour, false)
 }
 
 /// The number of the layer for a style, with a new one if there's none yet. In id's light there may be no room for it.
 priv fn FaceLight.layer_for(mut f: FaceLight, style: u8, amounts: [f32], standard: Standard) -> Option<u64> {
     if f.layers.find_index({ layer => layer.style == style }) is .Some(at) { return .Some(at) }
     if standard == .Light && !f.has_room(amounts) { return .None }
-    f.layers.push(Layer { style, samples: Vec.filled(amounts.len(), bsp.vec3(0.0, 0.0, 0.0)) })
+    f.layers.push(Layer { style, samples: Vec.filled(amounts.len(), ZERO), ways: if f.has_ways { Vec.filled(amounts.len(), ZERO) } else { [] } })
     .Some(f.layers.len() - 1)
 }
 
-/// Adds light to each place.
-priv fn Layer.add(mut y: Layer, colour: bsp.Vec3, amounts: [f32]) {
+/// Adds light to each place, which comes from these `ways`, or from nowhere.
+priv fn Layer.add(mut y: Layer, colour: bsp.Vec3, amounts: [f32], ways: [bsp.Vec3]) {
     for i in 0..amounts.len() { y.samples[i] = y.samples[i].add(colour.scale(amounts[i])) }
+    if !y.ways.is_empty() { for i in 0..amounts.len() { y.count_way(i, ways, brightest(colour) * amounts[i]) } }
 }
 
 /// Sees to it that each place has this much light at least.
 priv fn Layer.raise(mut y: Layer, colour: bsp.Vec3, amounts: [f32]) {
-    for i in 0..amounts.len() {
-        y.samples[i] = most_of(y.samples[i], colour.scale(amounts[i]))
-    }
+    for i in 0..amounts.len() { y.lift(i, colour.scale(amounts[i])) }
+}
+
+/// The same for one place.
+priv fn Layer.lift(mut y: Layer, i: u64, least: bsp.Vec3) {
+    let before = y.samples[i]
+    y.samples[i] = most_of(before, least)
+    y.count_way(i, [], brightest(y.samples[i]) - brightest(before))
 }
 
 /// Whether id's light gives a new style a layer. The first ones to come take them all.

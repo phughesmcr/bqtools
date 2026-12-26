@@ -22,6 +22,8 @@ blood build bqlight.main
 | `--units-per-sample N` | Adds light with a sample every N units, for [some engines](../../pkg/light/README.md#more-for-some-engines) |
 | `--light-grid` | Adds the light of the air, so that some engines can light monsters by where they are |
 | `--hdr` | Adds light that can be brighter than white, for some engines. There's no `.lit` file then, so others show the level without colours |
+| `--lux` | Writes a `.lux` file too, which says where the light comes from. [Some engines](../../pkg/light/README.md#more-for-some-engines) need that for textures with bumps |
+| `--bspx` | Puts the colours, and with `--lux` where the light comes from, into the level itself instead of files beside it |
 | `--palette FILE` | The game's 256 colours, for levels whose walls colour the light that they throw back (`_bouncecolorscale`), whose lamps throw a picture (`_project_texture`), or whose glass has colours. `FILE` can be `pak0.pak:gfx/palette.lmp`. Without this, it's the one in the game's folder |
 | `--world KEY=VALUE` | A key for the world while it's lit, such as [`_bounce=1`](../../pkg/light/README.md#bounces) or [`_dirt=1`](../../pkg/light/README.md#dirt), whatever the map says. It can be there more than once, and the level's own keys stay as they are |
 | `--game-folder DIR` | Where the game's files are, for a level that isn't in its `maps` folder. It can be there more than once |
@@ -29,7 +31,7 @@ blood build bqlight.main
 
 The options of ericw's `light` work too, [as far as there's need for them](../bqbsp/README.md#old-profiles-and-scripts): `-extra4` is `--extra4`. Those that are keys of the world as well go there: `-bounce 3` is `--world _bounce=3`.
 
-If a lamp has a colour, the colours go into a `.lit` file beside the level, which most engines read. If there's a `.lit` file from before and no colour any more, it's written again without any.
+If a lamp has a colour, the colours go into a `.lit` file beside the level, which most engines read. If there's a `.lit` file from before and no colour any more, it's written again without any. A `.lux` file from before is made again too, since it would be wrong for the new light.
 
 If there's a `NAME.texinfo.json` beside `NAME.bsp`, `bqlight` reads it. [bqbsp](../bqbsp/README.md) and `qbsp` of ericw-tools put it there, and it says what single brushes ask for, such as a [least light](../../pkg/light/README.md#models) or [smooth edges](../../pkg/light/README.md#curved-walls). A damaged one, or one for another level, is ignored with a warning.
 

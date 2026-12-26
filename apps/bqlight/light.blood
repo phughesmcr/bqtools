@@ -19,6 +19,8 @@ pub struct LightCommand {
     @cli.Command(value_name: "N", help: "add light with a sample every N units, for engines that know DECOUPLED_LM") units_per_sample: Option<f32>,
     @cli.Command(help: "add the light of the air, for engines that light monsters with LIGHTGRID_OCTREE") light_grid: bool,
     @cli.Command(help: "add light that can be brighter than white, for engines that know LIGHTING_E5BGR9; it has the colours, so there's no .lit file") hdr: bool,
+    @cli.Command(help: "write a .lux file beside the level too, which says where the light comes from, for engines that show bumps in walls") lux: bool,
+    @cli.Command(help: "put what's for .lit and .lux files into the level itself, for engines that know RGBLIGHTING and LIGHTINGDIR") bspx: bool,
     @cli.Command(value_name: "KEY=VALUE", help: "a key for the world while it's lit, such as _bounce=1, whatever the map says (can be repeated)") world: Vec<str>,
     @cli.Command(value_name: "FILE", help: "the game's gfx/palette.lmp, if it isn't in the game's folder, for walls that colour the light that they throw back") palette: Option<std.path.OsPath>,
     @cli.Command(value_name: "DIR", help: "where the game's files are, if the level isn't in its folder (can be repeated)") game_folder: Vec<std.path.OsPath>,
@@ -38,14 +40,19 @@ pub fn LightCommand.run(command: LightCommand) needs { std.sys.Fs, std.sys.Stdio
     let finds = find_files(level, input, command.game_folder)
     let palette = if command.palette is .Some(path) { read_palette(path)? } else { finds.palette }
     let wishes = if command.std == .Bqlight { load_wishes(input, level.tex_infos.len()) } else { [] }
-    let options = light.Options { standard: command.std, detail: command.detail(), palette, wishes, pictures: finds.pictures, glows: finds.glows, sample_units: command.units_per_sample, has_bright: command.hdr, has_air: command.light_grid, world: command.world_keys()? }
+    let options = light.Options { standard: command.std, detail: command.detail(), palette, wishes, pictures: finds.pictures, glows: finds.glows, sample_units: command.units_per_sample, has_bright: command.hdr, has_colours: command.bspx, has_ways: command.lux || has_file(lux_path(output)), has_air: command.light_grid, world: command.world_keys()? }
+    let has_ways = options.has_ways
     let lit = light.light_level(mut level, options) catch {
         bsp.TooBig { .. } => fail CliError.about(input, TOO_BIG)
     }
+    let ways = (level.block("LIGHTINGDIR") ?? []).to_vec()
+    if !(command.lux && command.bspx) { level.blocks.retain { b => !std.bytes.eq(b.name, "LIGHTINGDIR") } }
     let bytes = level.to_bytes(format) catch { bsp.TooBig { .. } => fail CliError.about(input, TOO_BIG) }
     save(output, bytes, pak)?
     // In Half-Life and Quake II, light has colours in the level itself.
-    if command.hdr { save_bright(output, level)? } else if game.sample_bytes() == 1 { save_colours(output, level, lit.colours)? }
+    if command.hdr { save_bright(output, level)? } else if game.sample_bytes() == 1 { save_colours(output, level, lit.colours, command.bspx)? }
+    // An engine takes a file from an earlier time before the level's own block.
+    if has_ways && (!command.bspx || has_file(lux_path(output))) { save(lux_path(output), bsp.lit_bytes(ways), [output.clone()])? }
     for warning in finds.warnings { std.sys.Stdio.eprintln("bqlight: $warning") }
     for warning in lit.warnings { std.sys.Stdio.eprintln("bqlight: ${warning.message()}") }
 }
@@ -70,11 +77,11 @@ priv fn LightCommand.check_wants(command: LightCommand, input: std.path.OsPath, 
 priv fn LightCommand.detail(command: LightCommand) -> light.Detail { if command.extra4 { .Sixteen } else if command.extra { .Four } else { .One } }
 
 /// Refuses the names of the files beside a level, in capitals too, since some disks don't tell them apart. The colours
-/// would replace a level called `.lit`, and what single brushes ask for would be lost under one called `.texinfo.json`.
+/// would replace a level called `.lit`, the ways one called `.lux`, and what single brushes ask for would be lost under one called `.texinfo.json`.
 priv fn check_name(output: std.path.OsPath) fails { CliError } {
     let name = output.view_of()
     let n = name.len()
-    for ending in [".lit", ".texinfo.json"] {
+    for ending in [".lit", ".lux", ".texinfo.json"] {
         if n >= ending.len() && std.bytes.eq_ignore_ascii_case(name, n - ending.len(), n, ending) {
             fail CliError.about(output, "a level can't have the name of a file that goes beside one")
         }
@@ -117,6 +124,7 @@ priv fn load(path: std.path.OsPath) -> Vec<u8> needs { std.sys.Fs } fails { CliE
 }
 
 priv fn lit_path(level: std.path.OsPath) -> std.path.OsPath { level.with_extension_str("lit") ?? level.join_str(".lit") }
+priv fn lux_path(level: std.path.OsPath) -> std.path.OsPath { level.with_extension_str("lux") ?? level.join_str(".lux") }
 
 priv fn has_file(path: std.path.OsPath) -> bool needs { std.sys.Fs } { (try std.sys.Fs.stat_os(path)) is .Ok(_) }
 
@@ -128,10 +136,11 @@ priv fn save_bright(output: std.path.OsPath, level: bsp.Level) needs { std.sys.F
 }
 
 /// Writes the colours, if there are any. Without them, a file from an earlier time would still give the level the
-/// colours it had then. So if there is one, it gets the level's own light.
-priv fn save_colours(output: std.path.OsPath, level: bsp.Level, colours: Option<Vec<u8>>) needs { std.sys.Fs } fails { CliError } {
+/// colours it had then. So if there is one, it gets the level's own light. A level with colours `inside` needs no file
+/// otherwise.
+priv fn save_colours(output: std.path.OsPath, level: bsp.Level, colours: Option<Vec<u8>>, inside: bool) needs { std.sys.Fs } fails { CliError } {
     let path = lit_path(output)
-    if colours.is_none() && !has_file(path) { return }
+    if (inside || colours.is_none()) && !has_file(path) { return }
     let bytes = bsp.lit_bytes(colours ?? Vec.from_fn(level.light.len() * 3) { i => level.light[i / 3] })
     save(path, bytes, [output.clone()])?
 }

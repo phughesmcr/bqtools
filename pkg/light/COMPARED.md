@@ -128,6 +128,25 @@ Where the first styles of a face aren't the same in both, the finer samples were
 
 The air of that room is at most 1 apart at 99.2% of its points, and at most 4 at 99.9%. Where more lamps shine it's darker here, since a point has the light of its brightest side and not the sum of all lamps. In e1m1, half of the points have at most 0.91 times the light that they have there, and in start of the re-release, with bounces, 0.77 times. Every point that's open there is open here.
 
+### Where the light comes from
+
+This is how many degrees the ways are apart from those of ericw-tools' `-lux`, both with `-extra`. Only samples count that are at least 8 bright and at most 4 apart:
+
+| Level | On average | At most 2 | 5 | 15 |
+|---|---|---|---|---|
+| e1m1 | 0.9 | 95.1% | 98.2% | 99.1% |
+| e1m3 | 1.1 | 92.6% | 97.2% | 98.7% |
+| e4m2 | 0.9 | 93.9% | 97.7% | 99.0% |
+| dm3 | 0.7 | 97.2% | 98.8% | 99.2% |
+| e1m1quoth | 1.4 | 90.2% | 96.3% | 98.5% |
+| e1m2quoth | 4.3 | 84.8% | 89.1% | 92.0% |
+| ad_e1m1, with a sun and a sky | 1.6 | 83.6% | 93.5% | 98.3% |
+| lq_e1m7 of LibreQuake, with a large lake of lava | 22.5 | 74.6% | 75.3% | 76.9% |
+| hub of the re-release's Dimension of the Machine | 24.8 | 12.7% | 18.5% | 38.4% |
+| The same without bounces | 8.0 | 58.0% | 72.6% | 88.0% |
+
+In e1m2quoth, 33 lamps give a least light (`delay` 4), which comes from straight ahead here and has no way there. Without those it's 2.0 on average. In lq_e1m7, 23% of the samples are lit from behind their face there, and the faces looked at are of lava. For hub, most of it is light that walls throw back, which has no way there. For the same reason the first level of Quake II's demo has little in common.
+
 ### What was found in single levels
 
 - In the faces of alk_geo that were looked into, the gaps are in samples beyond the edges of slanted faces, which aren't seen. ericw-tools moves those to the face, and here they stay where they are.

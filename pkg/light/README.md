@@ -31,6 +31,7 @@ Once the scene is ready, a face's light depends on no other face, so it's the sa
 | [scene.blood](scene.blood) | What it takes to light any face: the options, the lamps and the tree |
 | [face.blood](face.blood) | Lights one face, with a layer for each style |
 | [rays.blood](rays.blood) | What one lamp or sun gives to each place on a face |
+| [ways.blood](ways.blood) | Which way the light of each sample comes from |
 | [put.blood](put.blood) | Puts light into a level, as bytes |
 | [finer.blood](finer.blood) | Samples that are closer together, for engines that know where to find them |
 | [air.blood](air.blood) | The light of the air, for monsters and weapons |
@@ -357,6 +358,8 @@ A level can have blocks at its end that some engines read, and the others never 
 | `LMSHIFT`, `LMOFFSET` | Samples every 8, 4 or 2 texels | `_lmscale` in a map, for `qbsp` of ericw-tools, which writes `LMSHIFT` | FTEQW, QSS |
 | `LIGHTGRID_OCTREE` | The light of the air | `Options.has_air` | FTEQW, QSS |
 | `LIGHTING_E5BGR9` | Light that can be brighter than white | `Options.has_bright` | FTEQW, QSS, ezQuake |
+| `RGBLIGHTING` | The colours that are in a `.lit` file otherwise, if there are any | `Options.has_colours` | FTEQW, QSS, ezQuake |
+| `LIGHTINGDIR` | Which way the light comes from, for textures with bumps | `Options.has_ways` | FTEQW |
 
 That's what their source says. Ironwail, vkQuake and DarkPlaces read none of these. As ericw-tools' notes have it, the re-release of Quake II knows the first and the third.
 
@@ -365,6 +368,8 @@ That's what their source says. Ironwail, vkQuake and DarkPlaces read none of the
 **The light of the air** is for monsters and weapons, which are as bright as the floor below them otherwise. It's measured every 32 units, or every 64 and so on in a level that would need more than 8 million points. A point in a wall or in a door is hidden, but one that's up to 2 units deep in there moves out. For each style, a point is as bright as the brightest of six walls that would be there, one on each side of a small cube. So a monster is as bright as a wall beside it.
 
 **Light brighter than white** goes up to 65408 instead of 255, and is finer in the dark. All three engines take the colours of a `.lit` file before these, so there must be none, and engines that don't know the block show the level without colours.
+
+**Where light comes from** has three bytes for each sample of a `.lit` file: along the rows of the texture, up its columns, and straight out of the wall. 128 is 0, and 0 is -1. If more than one lamp lights a place, their ways are added up, each by how bright it is there. The light of a sample already counts how slanted it is, so an engine has to divide by the third number before it puts the bumps in. FTEQW does, for walls whose light doesn't flicker. It also reads the same bytes from a `.lux` file beside the level, and DarkPlaces wants that under the name `.dlit`.
 
 ## Differences
 
@@ -408,6 +413,9 @@ What it does otherwise than ericw-tools:
 - **`_phong_angle_concave`** makes a wall smooth by itself. There, it does nothing without `_phong`.
 - **The light of the air** is that of the brightest side. There, the most that each lamp gives to any side is added up, so between two lamps a monster is brighter than any wall can be. It also reaches the far sides of the level here, where there the last points are missing.
 - **`_world_units_per_luxel`** counts by itself. There, it does nothing without an option on the command line.
+- **Where light comes from** counts all light: what walls throw back or shine with comes from those walls, and the least light from straight ahead, also that of a lamp with `delay` 4. In ericw-tools' `LIGHTINGDIR`, only lamps and suns count. Light from behind water or glass counts as if it were in front. There, it leads into the face, and engines can't use that.
+- **Where light comes from on a curved wall** goes by the way that the place looks, not by the flat face.
+- **With finer samples**, the usual ones have ways too. There, theirs are three zeros.
 
 What it does otherwise than Quake II's `qrad3`, and Half-Life's tools:
 
@@ -437,7 +445,5 @@ The light of lamps, suns and surfaces was compared with that of ericw-tools, and
 
 Some of what ericw-tools has is left out on purpose:
 
-- **Where light comes from** (`-lux`, `LIGHTINGDIR`): only FTEQW reads it, for textures with bumps.
-- **Colours in the level** (`-bspxlit`, `RGBLIGHTING`): more engines read a `.lit` file, and those that know both take the file first.
 - **`-soft`** blurs each face by itself, which leaves seams between them. `.Sixteen`, `_deviance` and `_sunlight_penumbra` make soft shadows without any.
 - **`-lightmap_scale` and `_lightmap_scale`**: `_world_units_per_luxel` does the same for more engines.
