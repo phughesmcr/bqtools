@@ -148,7 +148,7 @@ Scripts took each of the four classes through the demo from November 1997 to its
 
 **Multiplayer** in the menu has three pages:
 
-- **Join a game** lists the games on your network at home, with their players, their level, and how many milliseconds away they are. Enter joins one. For a game elsewhere, type its address on the first line, or paste it, and press Enter. **Master** takes the address of a master server of QuakeWorld, and Enter there lists the games that it knows. bqwindow has no address of one, and asks nobody outside of your home until you do that. Both addresses stay for the next time.
+- **Join a game** lists the games on your network at home, with their players, their level, and how many milliseconds away they are. Enter joins one. For a game elsewhere, type its address on the first line, or paste it, and press Enter. **Master** takes the address of a master server of QuakeWorld, and Enter there lists the games that it knows. bqwindow has no address of one, and asks nobody outside of your home until you do that. Both addresses stay for the next time. **Get missing files** lets servers give you [levels that you don't have](../bqclient/README.md#missing-levels).
 - **New game** opens one of your own, in which you play too. Choose where it begins, for how many it is, and whether you play together or against each other. Then the others find it on their first page.
 - **Setup** has your name, and the colours of your shirt and trousers.
 

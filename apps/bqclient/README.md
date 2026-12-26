@@ -153,7 +153,7 @@ A recording comes from anywhere, so it can only do what shows or sounds. It can'
 
 ## With others
 
-`connect ADDRESS` in the console joins a game on another machine, and so does `./bqclient +connect ADDRESS`. The address is a name or an IP, with a port if the server has another than usual: `connect 192.168.1.20:26001`. Servers of Quake, such as [bqserver](../bqserver/README.md#a-server-to-play-on), and those of QuakeWorld all work, and you need the same game files as they have. `slist` lists the games on your network at home. `disconnect` leaves, and `reconnect` goes back.
+`connect ADDRESS` in the console joins a game on another machine, and so does `./bqclient +connect ADDRESS`. The address is a name or an IP, with a port if the server has another than usual: `connect 192.168.1.20:26001`. Servers of Quake, such as [bqserver](../bqserver/README.md#a-server-to-play-on), and those of QuakeWorld all work, and you need the same game files as they have, but for what [a server may give you](#missing-levels). `slist` lists the games on your network at home. `disconnect` leaves, and `reconnect` goes back.
 
 | Key | Command | |
 |---|---|---|
@@ -166,6 +166,12 @@ A recording comes from anywhere, so it can only do what shows or sounds. It can'
 In a game of QuakeWorld, your own machine moves you at once, so you can play with somebody far away. In Quake's own you walk as late as a packet goes there and back, and only look around at once. That's how each of the two works. Others move evenly in both, though some packets are late or get lost: the picture waits as long as the last 64 packets took, and no longer.
 
 If there's no game, the console says why: nobody answers there, the server is full, or it has been silent for a minute.
+
+### Missing levels
+
+`cl_downloads 1` lets servers of QuakeWorld give you the levels, models and sounds that you lack. At first it's 0, and then the console says which level is missing. Only such files come, and no programs or configs. They go into `downloads` in the folder of your saves, and the console names the place. The game looks there last, so none of them ever replaces a file that you have, and you can delete the folder at any time.
+
+A level comes in small pieces, each of which has to be asked for. From a server that's 50 ms away, one of 1.3 MB took a little more than a minute and a half. The screen shows how much is there, and `disconnect` ends it. Quake's own servers can't give files.
 
 ### Your own game
 

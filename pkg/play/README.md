@@ -39,7 +39,7 @@ A time is any clock in seconds that only goes forward, and nothing here reads on
 
 | Folder | |
 |---|---|
-| [session/](session/session.blood) | A game that goes on, [the way to another level](session/trip.blood) and [the task for that](session/travel.blood), and what each key does to it. [The game's own program for players](session/program.blood) |
+| [session/](session/session.blood) | A game that goes on, [the way to another level](session/trip.blood) and [the task for that](session/travel.blood), [what a server gives for it](session/supplies.blood), and what each key does to it. [The game's own program for players](session/program.blood) |
 | [keys/](keys/keyboard.blood) | Which keys are down, and [what they do at first](keys/defaults.blood) |
 | [commands/](commands/commands.blood) | What the console runs, saves and configs |
 | [net/](net/told.blood) | What a game that runs elsewhere tells, [the connection to it](net/link.blood), and [recordings](net/film.blood) |
@@ -79,6 +79,7 @@ messages ─▶ a listener ─▶ Told ─▶ Queue, on time ────┘    
 - **[Session.show](session/session.blood) is the one place where a picture begins.** It hands the snapshot to the view, the ears, the status bar, and to the recording that the player makes.
 - **Our server knows the level too** when the game runs elsewhere, with `Server.visit_level`, but runs nothing in it. It says where the water is, how large a door is and what a model is called, as it does for a game of its own.
 - **On a QuakeWorld server, the player's own body is ahead** of all that. [WorldLink](net/world_link.blood) moves it with each step, over the level that's here anyway, and takes the steps again from where the server says that it was. If it was off, the eyes get to the right place within a tenth of a second.
+- **A game's own program for players**, its `csprogs.dat`, only runs in our own game so far. It hears what happens in `Session.show`, and knows the players from `client.scores`, both of which every game has. In a game elsewhere it could start with the first snapshot of a level. What's missing there is a way for `sendevent` to the server, and for what things say with `SendEntity` from it.
 - **[What a stranger may have us do](session/visit.blood)** is a short list of commands that show or sound. Nothing from a server or in a recording can touch keys, settings or files.
 
 ## Differences
@@ -140,6 +141,8 @@ Joining a server goes as in Quake and QuakeWorld, but for these:
 - Pings are on the list in Quake's own games too. Such a server only tells them to the console, so the client asks there every four seconds while the list shows, and keeps the answer from the screen.
 - On stairs the eyes go on rising evenly while the feet are in the air for a moment. In other engines the view jumps by up to 12 units there.
 - A server can have the client do no more than a recording can. In Quake, it can run any command, such as `bind`.
+- Files that are missing come from a QuakeWorld server only with `cl_downloads 1`, and go into `downloads` beside the saves. The game looks there last. FTEQW takes them unless `cl_downloads` is 0, and puts them among the game's own files.
+- Quake's own servers have no way to give files. DarkPlaces and FTEQW added one, which isn't here: `bqserver` and QuakeSpasm don't have it either.
 - There's no `rcon`, because it sends the password for anybody to read. `cmd` sends any other command.
 
 We tried bqserver, QuakeSpasm 0.97.0 and FTEQW, all on one machine, with a relay in between that delays and loses packets. At 50, 100 and 200 ms there and back, and with 5 of 100 lost in each direction, someone who ran for 1.5 seconds in `e1m1` got ahead by 5.5 units from one 60th of a second to the next in the middle, and by less than 9 at most. Without a relay it's the same.
