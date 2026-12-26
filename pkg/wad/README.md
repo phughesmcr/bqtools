@@ -11,7 +11,7 @@ wad.textures_to_bytes(textures)                 // the bytes of a new WAD
 wad.Wal.from_bytes(file)                        // a `wad.Wal`: its size, its pictures, and what a side with it is like
 
 let painting = wad.Painting { width, height, pixels }       // any picture: red, green, blue and how solid, for each pixel
-let lump = painting.to_texture("brick", palette, false)     // a texture in a game's colours, and its smaller sizes
+let lump = painting.to_texture("brick", palette, .Dull)     // a texture in a game's colours, and its smaller sizes
 let own = painting.to_own_colours("brick")                  // the same for Half-Life, with colours of its own
 let face = painting.to_picture("face1", palette)            // or a picture for its screen
 wad.lumps_to_bytes([lump, face])                            // the bytes of a WAD of these
@@ -21,4 +21,4 @@ wad.lumps_to_bytes([lump, face])                            // the bytes of a WA
 - **A damaged picture counts as missing.**
 - **In a picture 255 is a hole**, and among the letters it's 0.
 - **`WAD2` is Quake's kind, and `WAD3` Half-Life's**, where every texture has a palette of its own. `has_palettes` tells them apart. It writes `WAD3` if the textures have palettes.
-- **Quake's last 32 colours shine in the dark.** `to_texture` uses them only if its last argument is `true`. In the smaller sizes each texel is then a hole, a lamp or a wall, whichever most of its pixels are, and never a mix.
+- **Quake's last 32 colours shine in the dark.** `to_texture` uses them only if its last argument is `.All`. In the smaller sizes each texel is then a hole, a lamp or a wall, whichever most of its pixels are, and never a mix.
