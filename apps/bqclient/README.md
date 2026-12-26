@@ -109,6 +109,7 @@ The game runs in 20 frames a second. The view goes on between them: whatever mov
 | `fov` | 90 | How many degrees a picture of 4 by 3 shows from left to right |
 | `r_drawviewmodel` | 1 | Whether the weapon in your hand shows |
 | `r_dynamic` | 1 | Whether explosions, shots, rockets and powers light up what's around them |
+| `gl_texturemode` | nn | How sharp textures are: `nn` is sharp, `ll` is smooth, and `nll` is sharp near by and smooth far away. [render](../../pkg/render/README.md#smooth-textures) has them all |
 | `gl_polyblend` | 1 | Whether the view gets a tint under water, after a hit, for something picked up, and with powers |
 | `gl_cshiftpercent` | 100 | How strong those tints are, in percent |
 | `gamma` | 0.7 | How bright the dark parts are: below 1 brighter, above 1 darker |

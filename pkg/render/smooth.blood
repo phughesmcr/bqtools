@@ -1,0 +1,187 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Follows image.c in FTEQW. Copyright id Software and others: see COPYRIGHT.
+
+/// Smooth textures: pixels that blend the texels around their middle, or two sizes of a texture. It's for those who like
+/// that better than sharp texels, and takes longer.
+namespace render
+
+/// How pixels get their colours from texels.
+@derive(Copy, Eq, Show)
+pub struct TextureMode {
+    /// Whether a pixel blends the four texels around it where they are larger than a pixel, or only shows the nearest.
+    pub blends_near: bool = false
+    /// The same where they are smaller.
+    pub blends_far: bool = false
+    pub sizes: Sizes = .Nearest
+}
+
+/// Which of a texture's sizes are for a place where its texels are smaller than a pixel.
+@derive(Copy, Eq, Show)
+pub enum Sizes {
+    /// Only the full one. Far walls glitter then.
+    Full
+    /// The one with the nearest to one texel for each pixel.
+    Nearest
+    /// The two around that, blended.
+    Blended
+}
+
+/// Each pixel shows one texel.
+pub const SHARP: TextureMode = TextureMode {}
+
+/// The short names, those of OpenGL, and what they mean: near by, sizes and far away, each `n` for the nearest or `l` for
+/// blended. A dot is for the full size only.
+priv const MODE_NAMES: [(str, str, str); 6] = [
+    ("n", "GL_NEAREST", "n.n")
+    ("l", "GL_LINEAR", "l.l")
+    ("nn", "GL_NEAREST_MIPMAP_NEAREST", "nnn")
+    ("ln", "GL_LINEAR_MIPMAP_NEAREST", "lnl")
+    ("nl", "GL_NEAREST_MIPMAP_LINEAR", "nln")
+    ("ll", "GL_LINEAR_MIPMAP_LINEAR", "lll")
+]
+
+/// The mode that FTEQW's setting `gl_texturemode` has by that name, in small or capital letters.
+pub fn TextureMode.from_name(name: str) -> Option<TextureMode> {
+    let letters = name.clone()
+    for (short, long, meaning) in MODE_NAMES {
+        if std.text.eq_ignore_ascii_case(name, short) || std.text.eq_ignore_ascii_case(name, long) { letters = meaning.clone() }
+    }
+    if letters.len() != 3 { return .None }
+    let .Some(blends_near) = is_blended(letters.byte(0)) else { return .None }
+    let .Some(blends_far) = is_blended(letters.byte(2)) else { return .None }
+    if letters.byte(1) == '.' { return .Some(TextureMode { blends_near, blends_far, sizes: .Full }) }
+    let .Some(blends_sizes) = is_blended(letters.byte(1)) else { return .None }
+    .Some(TextureMode { blends_near, blends_far, sizes: if blends_sizes { .Blended } else { .Nearest } })
+}
+
+priv fn is_blended(letter: u8) -> Option<bool> {
+    match letter {
+        'n' | 'N' => .Some(false)
+        'l' | 'L' => .Some(true)
+        _ => .None
+    }
+}
+
+/// What a pixel has got so far from the texels that it blends.
+@derive(Copy)
+struct Mix {
+    colour: simd<f32, 4>
+    /// What of that shines by itself.
+    shine: simd<f32, 4>
+    /// How much of it all isn't a hole.
+    solid: f32 = 0.0
+}
+
+@inline
+fn Mix.new() -> Mix { Mix { colour: std.simd.f32x4.splat(0.0), shine: std.simd.f32x4.splat(0.0) } }
+
+/// Adds a texel. All shares together are 1.
+@inline
+fn Mix.add(mut m: Mix, texel: u32, share: f32) {
+    if texel == HOLE { return }
+    let colour = unpacked(texel)
+    let part = colour * std.simd.f32x4.splat(share)
+    m.colour = m.colour + part
+    m.shine = m.shine + part * shine(colour)
+    m.solid += share
+}
+
+/// Adds four texels.
+@inline
+fn Mix.add_four(mut m: Mix, texels: [u32; 4], shares: [f32; 4]) {
+    if (texels[0] | texels[1] | texels[2] | texels[3]) >> 24 != 0 {
+        for i in 0..4 { m.add(texels[i], shares[i]) }
+        return
+    }
+    // Nearly all texels are like this: there's no hole, and nothing shines.
+    let (four, parts) = (std.simd.u32x4.from_array(texels), std.simd.f32x4.from_array(shares))
+    let low = std.simd.u32x4.splat(255)
+    let red = std.simd.f32x4.reduce_add(std.simd.u32x4.to_f32(four & low) * parts)
+    let green = std.simd.f32x4.reduce_add(std.simd.u32x4.to_f32(four >> std.simd.u32x4.splat(8) & low) * parts)
+    let blue = std.simd.f32x4.reduce_add(std.simd.u32x4.to_f32(four >> std.simd.u32x4.splat(16)) * parts)
+    m.colour = m.colour + std.simd.f32x4.from_array([red, green, blue, 0.0])
+    m.solid += std.simd.f32x4.reduce_add(parts)
+}
+
+/// What the pixel shows in that light. It's a hole if more than half of it is, and otherwise the holes don't count.
+@inline
+fn Mix.lit(m: Mix, light: simd<f32, 4>) -> Option<u32> {
+    if m.solid < 0.5 { return .None }
+    .Some(packed((m.colour * light + m.shine) * std.simd.f32x4.splat(1.0 / m.solid)))
+}
+
+/// The two columns of a picture around a place, or its two lines, and the share of the second.
+@derive(Copy)
+struct Pair {
+    first: u32
+    second: u32
+    share: f32
+}
+
+/// The pair around a place that is at most half a texel below 0. After the last texel the picture starts again, or
+/// if it doesn't go on, the last one stays.
+@inline
+fn Pair.around(place: f32, size: u32, goes_on: bool) -> Pair {
+    // One picture further on, so that it's never below 0.
+    let from = place + size.to_f32() - 0.5
+    let whole = from.floor()
+    let (at, share) = (whole.to_u32(), from - whole)
+    if goes_on {
+        let first = at % size
+        return Pair { first, second: if first + 1 == size { 0 } else { first + 1 }, share }
+    }
+    let last = size - 1
+    Pair {
+        first: std.num.min(std.u32.saturating_sub(at, size), last)
+        second: std.num.min(std.u32.saturating_sub(at, last), last)
+        share
+    }
+}
+
+/// Adds the texels of one size around a place of the full picture, or the nearest one.
+@inline
+priv fn Textures.add_to(all: Textures, mut mix: Mix, mip: Mip, s: f32, t: f32, goes_on: bool, blends: bool, share: f32) {
+    if !blends { return mix.add(all.texel_at(mip, s, t), share) }
+    let across = Pair.around(s * mip.scale_s, mip.width, goes_on)
+    let down = Pair.around(t * mip.scale_t, mip.height, goes_on)
+    let texels = [
+        all.texel(mip, across.first, down.first), all.texel(mip, across.second, down.first)
+        all.texel(mip, across.first, down.second), all.texel(mip, across.second, down.second)
+    ]
+    let (upper, lower) = (share * (1.0 - down.share), share * down.share)
+    mix.add_four(texels, [upper * (1.0 - across.share), upper * across.share, lower * (1.0 - across.share), lower * across.share])
+}
+
+/// What a pixel gets of a texture that lies like this. `goes_on` says whether that starts again after its last texel.
+@inline
+fn Textures.mix(all: Textures, texture: Texture, surface: Surface, mode: TextureMode, near: f64, s: f32, t: f32, goes_on: bool) -> Mix {
+    let mix = Mix.new()
+    let (size, share) = surface.sizes(near)
+    if size == 0 && share == 0.0 {
+        all.add_to(mut mix, texture.mips[0], s, t, goes_on, mode.blends_near, 1.0)
+        return mix
+    }
+    match mode.sizes {
+        .Full => all.add_to(mut mix, texture.mips[0], s, t, goes_on, mode.blends_far, 1.0)
+        .Nearest => all.add_to(mut mix, texture.mips[surface.mip(near)], s, t, goes_on, mode.blends_far, 1.0)
+        .Blended => {
+            all.add_to(mut mix, texture.mips[size], s, t, goes_on, mode.blends_far, 1.0 - share)
+            if share > 0.0 { all.add_to(mut mix, texture.mips[size + 1], s, t, goes_on, mode.blends_far, share) }
+        }
+    }
+    mix
+}
+
+/// Fills in a polygon with a smooth texture. `light` says how much falls on a pixel: it gets the column, the row, the
+/// nearness and the texel.
+@inline
+fn Renderer.fill_smoothly(
+    r: Renderer, world: World, n: u64, texture: Texture, goes_on: bool, band: Band, mut pixels: [Pixel],
+    light: (f64, f64, f64, f32, f32) -> simd<f32, 4> from { light },
+) {
+    let surface = r.plan.pieces[n].surface
+    r.plan.fill(n, band, mut pixels) { x, y, near =>
+        let (s, t) = surface.texel(x, y, near)
+        world.textures.mix(texture, surface, r.plan.mode, near, s, t, goes_on).lit(light(x, y, near, s, t))
+    }
+}

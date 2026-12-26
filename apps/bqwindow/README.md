@@ -61,7 +61,7 @@ The commands `menu_main`, `menu_single`, `menu_load`, `menu_save`, `menu_options
 
 Each pixel of the window is one that [render](../../pkg/render/README.md) draws, in software and on every core. The game runs in 20 frames a second and the view goes on between them, as often as the display shows a new picture.
 
-Nearly all [settings of bqclient](../bqclient/README.md#the-view) work here as well, such as `fov`, `gamma` and `contrast`. These are different:
+Nearly all [settings of bqclient](../bqclient/README.md#the-view) work here as well, such as `fov`, `gamma`, `contrast` and `gl_texturemode`, for smooth textures. These are different:
 
 | Setting | At first | |
 |---|---|---|

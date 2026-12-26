@@ -1,0 +1,159 @@
+namespace render
+
+/// The mode with that name, which has to exist.
+priv fn mode_of(name: str) -> TextureMode { TextureMode.from_name(name) ?? SHARP }
+
+pub fn random_mode(mut t: std.Tape) -> TextureMode {
+    let sizes = [Sizes.Full, .Nearest, .Blended][t.pick(3)]
+    TextureMode { blends_near: t.pick(2) == 1, blends_far: t.pick(2) == 1, sizes }
+}
+
+test "modes have the names of FTEQW" {
+    let known: [(str, bool, Sizes, bool); 18] = [
+        ("n", false, .Full, false), ("l", true, .Full, true), ("nn", false, .Nearest, false), ("ln", true, .Nearest, true)
+        ("nl", false, .Blended, false), ("ll", true, .Blended, true), ("n.n", false, .Full, false), ("l.l", true, .Full, true)
+        ("nnn", false, .Nearest, false), ("lnl", true, .Nearest, true), ("nln", false, .Blended, false), ("lll", true, .Blended, true)
+        ("n.l", false, .Full, true), ("l.n", true, .Full, false), ("nnl", false, .Nearest, true), ("lnn", true, .Nearest, false)
+        ("nll", false, .Blended, true), ("lln", true, .Blended, false)
+    ]
+    for (name, blends_near, sizes, blends_far) in known {
+        assert TextureMode.from_name(name) == .Some(TextureMode { blends_near, blends_far, sizes })
+    }
+    for (short, long) in [("n", "GL_NEAREST"), ("l", "gl_linear"), ("nn", "GL_NEAREST_MIPMAP_NEAREST"), ("ln", "GL_LINEAR_MIPMAP_NEAREST"), ("nl", "GL_NEAREST_MIPMAP_LINEAR"), ("LL", "gl_linear_mipmap_linear")] {
+        assert TextureMode.from_name(long) == TextureMode.from_name(short) && TextureMode.from_name(long) is .Some(_)
+    }
+    assert mode_of("nn") == SHARP
+    for name in ["", "x", "nxn", "n.", ".nn", "llll", "GL_NEAREST_MIPMAP"] { assert TextureMode.from_name(name) is .None }
+}
+
+/// A level with a corridor from west to east whose west wall has the first of these textures. The others are dark.
+priv fn corridor(move canvas: Canvas) -> bsp.Level {
+    let level = level_of([["........"]])
+    level.textures = table_of([move canvas, Canvas.sized(1, 1, [0; 4])])
+    for i in 1..level.tex_infos.len() { level.tex_infos[i].texture = 1 }
+    level
+}
+
+/// The red of the middle row of what somebody sees who looks at that wall from so far away, in a picture of 16 by 12. A pixel
+/// is an eighth of that wide.
+priv fn reds(level: bsp.Level, ahead: f32, mode: TextureMode) -> Vec<u8> {
+    let camera = Camera { eye: bsp.vec3(ahead, 32.0, 32.0), angles: bsp.vec3(0.0, 180.0, 0.0) }
+    let to = drawn_lit(level, [], Scene { camera, mode }, 16, 12)
+    [to.pixel(x, 6).0 for x in 0..16]
+}
+
+test "a wall near by goes smoothly from one texel to the next" {
+    // Two columns of 0 and 200 take turns, and a texel is 4 pixels wide.
+    let level = corridor(Canvas.new(2, 1) { _, i => if i == 0 { 0 } else { 200 } })
+    assert reds(level, 2.0, SHARP) == [0, 0, 0, 0, 200, 200, 200, 200, 0, 0, 0, 0, 200, 200, 200, 200]
+    let smooth = [75u8, 25, 25, 75, 125, 175, 175, 125, 75, 25, 25, 75, 125, 175, 175, 125]
+    for name in ["l", "ln", "ll", "l.n"] { assert reds(level, 2.0, mode_of(name)) == smooth }
+    // What is for far walls changes nothing here.
+    for name in ["n", "nl", "nll", "n.l"] { assert reds(level, 2.0, mode_of(name)) == reds(level, 2.0, SHARP) }
+}
+
+test "a hole has a smooth edge, and what's behind doesn't show through it" {
+    // The hole is black in the palette of the tests, but the bars don't get darker beside it.
+    let level = corridor(Canvas.new(2, 1) { _, i => if i == 0 { 200 } else { 255 } }.named("{bars"))
+    assert reds(level, 2.0, mode_of("l")) == reds(level, 2.0, SHARP)
+}
+
+test "what shines does so smoothly" {
+    // Colour 240 shines, and has red 240. There's no other light.
+    let level = corridor(Canvas.new(2, 1) { _, i => if i == 0 { 0 } else { 240 } })
+    level.light = [0]
+    assert reds(level, 2.0, mode_of("l"))[0..8] == [90, 30, 30, 90, 150, 210, 210, 150]
+}
+
+test "skins and sprites don't start again at their edges" {
+    let ends = [(Pair.around(place, 4, true), Pair.around(place, 4, false)) for place in [0.25f32, 0.5, 2.0, 3.75, 4.0]]
+    assert [(on.first, on.second) for (on, _) in ends] == [(3u32, 0u32), (0, 1), (1, 2), (3, 0), (3, 0)]
+    assert [(stays.first, stays.second) for (_, stays) in ends] == [(0u32, 0u32), (0, 1), (1, 2), (3, 3), (3, 3)]
+    assert [on.share for (on, _) in ends] == [0.75f32, 0.0, 0.5, 0.25, 0.5]
+}
+
+/// The red that a size of a texture has at a place of the full one, worked out the long way. `None` if it takes the nearest
+/// texel and that's too close to say.
+priv fn red_at(all: Textures, mip: Mip, s: f64, t: f64, blends: bool) -> Option<f64> {
+    let (x, y) = (s * mip.scale_s.to_f64(), t * mip.scale_t.to_f64())
+    if !blends {
+        if (x - x.round()).abs() < 0.01 || (y - y.round()).abs() < 0.01 { return .None }
+        return .Some(red_of(all, mip, x.floor(), y.floor()))
+    }
+    let (left, top) = ((x - 0.5).floor(), (y - 0.5).floor())
+    let (right_share, lower_share) = (x - 0.5 - left, y - 0.5 - top)
+    let upper = red_of(all, mip, left, top) * (1.0 - right_share) + red_of(all, mip, left + 1.0, top) * right_share
+    let lower = red_of(all, mip, left, top + 1.0) * (1.0 - right_share) + red_of(all, mip, left + 1.0, top + 1.0) * right_share
+    .Some(upper * (1.0 - lower_share) + lower * lower_share)
+}
+
+/// The red of a texel, in a picture that goes on for ever.
+priv fn red_of(all: Textures, mip: Mip, column: f64, line: f64) -> f64 {
+    let (wide, high) = (mip.width.to_f64(), mip.height.to_f64())
+    let (x, y) = (column - (column / wide).floor() * wide, line - (line / high).floor() * high)
+    (all.texel(mip, x.to_u32(), y.to_u32()) & 255).to_f64()
+}
+
+/// How near a wall is whose pixels show that size, where 1 is for the full one.
+priv fn nearness_of(size: f64) -> f64 { std.f64.pow(2.0, size * -2.0 / 3.0) }
+
+/// The red of a pixel that is `unit` texels wide and high, by the rules of its mode.
+priv fn red_by(mode: TextureMode, all: Textures, unit: f64, s: f64, t: f64) -> Option<f64> {
+    let mips = all.list[0].mips
+    // How many sizes down there would be one texel for the pixel.
+    let far = std.f64.log2(unit)
+    if far <= 0.0 { return red_at(all, mips[0], s, t, mode.blends_near) }
+    match mode.sizes {
+        .Full => red_at(all, mips[0], s, t, mode.blends_far)
+        .Nearest => {
+            if (far - far.floor() - 0.5).abs() < 0.001 { return .None }
+            red_at(all, mips[far.round().to_u64()], s, t, mode.blends_far)
+        }
+        .Blended => {
+            let size = far.floor()
+            let share = (nearness_of(size) - nearness_of(far)) / (nearness_of(size) - nearness_of(size + 1.0))
+            let first = red_at(all, mips[size.to_u64()], s, t, mode.blends_far)?
+            let second = red_at(all, mips[size.to_u64() + 1], s, t, mode.blends_far)?
+            .Some(first * (1.0 - share) + second * share)
+        }
+    }
+}
+
+test "a pixel has what its mode says, near by and far away" (seed: u64) {
+    verify.property(seed: spread(seed), trials: 60) { mut t =>
+        let first = t.pick(200)
+        let level = corridor(Canvas.new(random_size(mut t), random_size(mut t)) { _, i => ((first + i * 37) % 224).to_u8() })
+        let mode = random_mode(mut t)
+        // A pixel is from a quarter of a texel to 32 texels wide.
+        let unit = std.f64.pow(2.0, t.pick(7001).to_f64() / 1000.0 - 2.0)
+        let seen = reds(level, (unit * 8.0).to_f32(), mode)
+        let world = world_of(move level)
+        for x in 0u64..16 {
+            // The wall is 64 wide and high, and the eye is ahead of its middle.
+            let (s, down) = (32.0 + (x.to_f64() - 7.5) * unit, 0.5 * unit - 32.0)
+            if s <= 0.0 || s >= 64.0 { continue }
+            let .Some(red) = red_by(mode, world.textures, unit, s, down) else { continue }
+            if (red - seen[x].to_f64()).abs() > 1.0 { return false }
+        }
+        true
+    }
+}
+
+test "clouds are smooth, and so are the edges of their holes" {
+    let clouds = Canvas.new(16, 8) { _, i => if i % 16 >= 8 { 100 } else if i % 4 < 2 { 200 } else { 0 } }.named("sky1")
+    let level = level_of([["...", "...", "..."]])
+    level.textures = table_of([clouds])
+    let camera = Camera { eye: bsp.vec3(96.0, 96.0, 32.0), angles: bsp.vec3(-90.0, 0.0, 0.0) }
+    let looks = [drawn_lit(level, [], Scene { camera, mode }, 64, 48) for mode in [SHARP, mode_of("l")]]
+    let between: u64 = 0
+    for x in 0u64..64 {
+        for y in 0u64..48 {
+            let (sharp, smooth) = (looks[0].pixel(x, y).0, looks[1].pixel(x, y).0)
+            assert (sharp == 100 || sharp == 200) && smooth >= 100 && smooth <= 200
+            // The one that is nearer to the middle has more of it.
+            assert (sharp == 200) == (smooth >= 150) || smooth == 150
+            if smooth > 110 && smooth < 190 { between += 1 }
+        }
+    }
+    assert between > 500
+}

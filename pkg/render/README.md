@@ -26,6 +26,7 @@ It draws the level with its textures, its light, its water and its sky, and what
 | [world.blood](world.blood) | A level made ready to draw, with the things that can be in it |
 | [faces.blood](faces.blood) | Its faces, and how their textures and their light lie on them |
 | [textures.blood](textures.blood) | The pictures on its walls, and what each is for |
+| [smooth.blood](smooth.blood) | Smooth textures, and the names of their modes |
 | [blend.blood](blend.blood) | Blends texels into one, for the smaller sizes |
 | [frames.blood](frames.blood) | Pictures that take turns, for lamps that blink and screens that run |
 | [light.blood](light.blood) | The light on those walls |
@@ -65,9 +66,37 @@ A picture of 4 by 3 shows as many degrees from left to right as `fov` says, and 
 
 ## Textures
 
-Every pixel shows one texel, the one in its middle. So a wall that you stand close to is made of sharp squares, as in Quake's own renderer.
+Every pixel shows one texel, the one in its middle. So a wall that you stand close to is made of sharp squares, as in Quake's own renderer. That can be changed, see below.
 
 A texture has eight sizes, each half as wide and as high as the one before. Each pixel takes the one with the nearest to one texel for it, so that far walls glitter less when you move. `World.new` makes the smaller sizes, on every core: with the rest of its work that takes about 3 ms for `e1m1`, and 50 for `shib3`.
+
+### Smooth textures
+
+`Scene.mode` can have a pixel blend the four texels around its middle, and two sizes of the texture. `TextureMode.from_name` knows all names that `gl_texturemode` has in FTEQW, in small or capital letters:
+
+| Name | The same | Near by | Far away |
+|---|---|---|---|
+| `nn`, at first | `nnn`, `GL_NEAREST_MIPMAP_NEAREST` | sharp | sharp, from one size |
+| `nl` | `nln`, `GL_NEAREST_MIPMAP_LINEAR` | sharp | sharp, two sizes blended |
+| `nll` | | sharp | smooth, two sizes blended |
+| `ln` | `lnl`, `GL_LINEAR_MIPMAP_NEAREST` | smooth | smooth, from one size |
+| `ll` | `lll`, `GL_LINEAR_MIPMAP_LINEAR` | smooth | smooth, two sizes blended |
+| `n`, `l` | `n.n` and `GL_NEAREST`, `l.l` and `GL_LINEAR` | sharp, smooth | the same, always from the full size |
+
+The first of three letters is for near by, the second for the sizes and the third for far away, so `nnl`, `lnn`, `lln`, `n.l` and `l.n` work too.
+
+The holes of a fence add no colour to its edges, and skins and sprites don't start again at theirs. Two walls whose textures don't continue each other can show a line where they meet, half a texel wide.
+
+It takes longer. These are for the start of `e1m1` at 1280 by 720 on an M4 Pro, each the fastest of 100 frames while the machine was busy with other work too:
+
+| Mode | One core | All twelve |
+|---|---|---|
+| `nn` | 6.0 ms | 0.9 ms |
+| `nll` | 11.9 ms | 2.3 ms |
+| `ln` | 14.7 ms | 2.1 ms |
+| `ll` | 15.0 ms | 2.0 ms |
+
+Sharp textures take as long as they did before there were others: 5.8 ms for the hall of `blood bench -k draw`, which takes 14.6 with `ll`.
 
 A face without a texture gets the chequered one of FTEQW. So does one whose texture is only a name, for a file of its own: this package doesn't look for that.
 
@@ -142,7 +171,8 @@ They add to the samples of the walls and doors that they reach, and to the light
 
 Everything has the shape, the place and the light that it has in FTEQW. In pictures of the same place from both, with the settings `gl_texturemode nn` and `gl_specular 0` there, most pixels are the same or 1 of 255 apart. These things are different on purpose:
 
-- **Texels are sharp.** FTEQW blends neighbouring ones unless you tell it not to, and its pictures look more blurred.
+- **Texels are sharp at first.** FTEQW has the mode `ll` then, and its pictures look more blurred.
+- **A mode with a name that doesn't exist** leaves them sharp. FTEQW takes `ln`.
 - **The smaller sizes of a texture are made from the full one, by its light.** Levels bring their own, but those are often a rough choice from 256 colours, and they put yellow specks on a far desert. FTEQW makes its own too, from the numbers of the colours. Where a texture has a lot of contrast, those come out too dark. To compare, look at a far floor in both.
 - **Each pixel chooses a size** by how much of the texture it covers. FTEQW goes by the longer side of that, which is smoother on the ground ahead, and more blurred. Quake chose one size for a whole face.
 - **Light goes smoothly from one step of its pattern to the next.** FTEQW jumps ten times a second, unless `r_lightstylesmooth` is on. A step of six letters or more still is a jump, so a broken lamp flickers as it should.
