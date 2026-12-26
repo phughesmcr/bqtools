@@ -128,6 +128,7 @@ These stand for something from the start:
 | `__DATE__`, `__TIME__` | When the program was compiled, such as `"Fri 04 Jul 1997"` and `"12:00"`. It's the time of Greenwich |
 | `__QCCVER__` | `"bqcc 0.1.0"` |
 | `__NULL__` | None of any type |
+| `FTEQCC`, `__FTEQCC__` | Nothing, but they're defined for an `#ifdef`, as the source that asks for `fteqcc` works here too |
 
 Any other directive is refused. A `progs.src` that starts with one is source itself, and any other is a list, as `qcc` has it. Something wrong in what a macro stands for is reported where the macro is used.
 
