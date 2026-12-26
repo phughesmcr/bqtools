@@ -1,0 +1,157 @@
+namespace protocol
+
+/// All that some bytes say. It fails if any of them can't be read.
+fn read_all(protocol: Protocol, bytes: [u8]) -> Vec<Message> fails { Error } {
+    let messages: Vec<Message> = []
+    let r = Reader.new(protocol, bytes)
+    while r.next()? is .Some(message) { messages.push(message) }
+    messages
+}
+
+fn written(protocol: Protocol, message: Message) -> Vec<u8> fails { Unfit } {
+    let w = Writer.new(protocol)
+    w.push(message)?
+    w.bytes
+}
+
+test "the bytes are those of id's engine" {
+    let print: Vec<u8> = [8, 'h', 'i', '\n', 0]
+    assert read_all(NETQUAKE, print)? == [Message.Print { text: std.bytes.of_str("hi\n") }]
+
+    // An entity's sound: volume 128, on channel 2 of entity 5, sound 9 at 1 2 -3.
+    let sound: Vec<u8> = [6, 1, 128, 42, 0, 9, 8, 0, 16, 0, 232, 255]
+    let shot = Message.Sound(Sound { entity: 5, channel: 2, sound: 9, origin: bsp.vec3(1.0, 2.0, -3.0), volume: 128 })
+    assert read_all(NETQUAKE, sound)? == [shot.clone()]
+    assert written(NETQUAKE, shot)? == sound
+
+    // Entity 300 is at 10 along the first axis, and looks along the second.
+    let update: Vec<u8> = [0x83, 0x42, 44, 1, 80, 0, 64]
+    let moved = Message.Update {
+        entity: 300
+        changes: Changes { origin: [.Some(10.0), .None, .None], angles: [.None, .None, .Some(90.0)] }
+    }
+    assert read_all(NETQUAKE, update)? == [moved.clone()]
+    assert written(NETQUAKE, moved)? == update
+}
+
+test "a level starts with its protocol, and the rest uses it" {
+    let welcome = Message.Welcome(Welcome {
+        protocol: RMQ
+        max_players: 8
+        is_deathmatch: true
+        title: std.bytes.of_str("the Slipgate Complex")
+        models: ["maps/e1m1.bsp", "progs/player.mdl"]
+        sounds: ["weapons/ric1.wav"]
+    })
+    let turn = Message.Turn { angles: bsp.vec3(0.0, 45.0, -90.0) }
+    let w = Writer.new(NETQUAKE)
+    w.push(welcome)?
+    w.push(turn)?
+    assert w.protocol == RMQ
+    assert read_all(NETQUAKE, w.bytes)? == [welcome, turn]
+}
+
+test "a player's machine refuses a protocol that it doesn't know" {
+    let strange: Vec<u8> = [WELCOME, 0xff, 0xff, 0, 0]
+    assert (try read_all(NETQUAKE, strange)) == .Err(.UnknownProtocol(65_535))
+    // Bit 6 of 999 is for something that nobody uses.
+    let flagged: Vec<u8> = [WELCOME, 0xe7, 3, 0, 0, 64, 0, 0, 0]
+    assert (try read_all(NETQUAKE, flagged)) == .Err(.UnknownProtocol(999))
+}
+
+test "nothing is read after an error" {
+    let r = Reader.new(NETQUAKE, [NOTHING, 99, NOTHING, NOTHING])
+    assert r.next()? == .Some(Message.Nothing)
+    assert (try r.next()) == .Err(.Unknown(99))
+    assert r.next()? == .None
+}
+
+test "a number that isn't one is an error" {
+    let w = Writer.new(NETQUAKE)
+    w.bytes.push(TIME)
+    w.bytes.push_u32_le(std.f32.NAN.to_bits())
+    assert (try read_all(NETQUAKE, w.bytes)) == .Err(.Nonsense)
+}
+
+test "what doesn't fit isn't there at all" {
+    let far = Message.Sound(Sound { entity: 9000, channel: 1, sound: 3, origin: bsp.vec3(0.0, 0.0, 0.0) })
+    let w = Writer.new(NETQUAKE)
+    w.push(.Nothing)?
+    assert (try w.push(far)) is .Err(_)
+    assert w.bytes == [NOTHING]
+    assert read_all(FITZQUAKE, written(FITZQUAKE, far)?)? == [far]
+}
+
+test "numbers that are a little too large become the largest" {
+    let status = Message.Status(Status { armour: 300, health: 40_000, velocity: bsp.vec3(9000.0, -9000.0, 0.0) })
+    let .Status(read) = read_all(NETQUAKE, written(NETQUAKE, status)?)?[0] else { fail Error.Nonsense }
+    assert read.armour == 255
+    assert read.health == 32_767
+    assert read.velocity == bsp.vec3(2032.0, -2048.0, 0.0)
+
+    let away = Message.Camera { entity: 1 }
+    assert read_all(NETQUAKE, written(NETQUAKE, away)?)? == [away]
+    let far = Message.Burst { kind: .Teleport, origin: bsp.vec3(5000.0, -5000.0, 0.0) }
+    let near = Message.Burst { kind: .Teleport, origin: bsp.vec3(4095.875, -4096.0, 0.0) }
+    assert read_all(NETQUAKE, written(NETQUAKE, far)?)? == [near]
+}
+
+test "text ends at its first zero" {
+    assert written(NETQUAKE, .CenterPrint { text: [65, 0, 2] })? == [CENTER_PRINT, 65, 0]
+}
+
+/// One of the protocols, with any way to write places and angles. Those that can write an entity's size do.
+fn any_protocol(mut random: std.Tape) -> Protocol {
+    match random.pick(4) {
+        0 => NETQUAKE
+        1 => Protocol { has_scale: true, ..FITZQUAKE }
+        _ => Protocol {
+            version: .Rmq
+            places: [Places.Eighths, .Fine, .Sixteenths, .Floats][random.pick(4)]
+            angles: [Angles.Bytes, .Shorts, .Floats][random.pick(3)]
+            has_scale: true
+        }
+    }
+}
+
+/// Bytes that start as a message does, and go on in any way.
+fn any_message(mut random: std.Tape) -> Vec<u8> {
+    let bytes: Vec<u8> = [if random.bool() { random.pick(60).to_u8() } else { random.uint_span(128, 255).to_u8() }]
+    bytes.push_bytes(random.bytes(80))
+    bytes
+}
+
+test "whatever can be read can be written, and reads the same again" (seed: u64, mut random: std.Tape) {
+    let protocol = any_protocol(mut random)
+    let r = Reader.new(protocol, any_message(mut random))
+    let message = try { r.next()? } catch {
+        e => {
+            assert !e.message().is_empty()
+            return
+        }
+    }
+    let .Some(first) = message else { return }
+    let w = Writer.new(protocol)
+    // Protocol 15 has no room for some of what the others have, and nobody writes Nehahra's.
+    try { w.push(first)? } catch {
+        Unfit {} => {
+            assert protocol == NETQUAKE
+            return
+        }
+    }
+    let again = Reader.new(protocol, w.bytes)
+    let .Some(second) = again.next()? else { fail Error.Unfinished }
+    if protocol != NETQUAKE { assert second == first }
+}
+
+test "damaged messages never trap, and end" (seed: u64, mut random: std.Tape) {
+    let protocol = any_protocol(mut random)
+    let bytes = random.bytes(300)
+    let r = Reader.new(protocol, bytes)
+    let count: u64 = 0
+    while (try r.next()) is .Ok(.Some(_)) { count += 1 }
+    assert count <= bytes.len()
+
+    let requests = Reader.new(protocol, bytes)
+    while (try requests.next_request()) is .Ok(.Some(_)) {}
+}

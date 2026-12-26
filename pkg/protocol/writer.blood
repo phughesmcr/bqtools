@@ -1,0 +1,266 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Follows common.c, sv_main.c and pr_cmds.c in Quake and QuakeSpasm. Copyright id Software and others: see COPYRIGHT.
+
+/// Writing messages, one after another.
+namespace protocol
+
+/// Collects messages as bytes.
+pub struct Writer {
+    /// What the bytes are written with. A `Welcome` changes it.
+    pub protocol: Protocol
+    pub bytes: Vec<u8> = []
+}
+
+pub fn Writer.new(protocol: Protocol) -> Writer { Writer { protocol } }
+
+/// Adds a message, or nothing at all if the protocol can't say it. Numbers that are only a little too large, such as
+/// more armour than fits, become the largest that does.
+pub fn Writer.push(mut w: Writer, message: Message) fails { Unfit } {
+    let before = w.bytes.len()
+    errdefer w.bytes.truncate(before)
+    match message {
+        .Nothing => w.byte(NOTHING)
+        .Disconnect => w.byte(DISCONNECT)
+        .Welcome(welcome) => w.welcome(welcome)
+        .Signon(stage) => w.pair(SIGNON, stage)
+        .Time(seconds) => {
+            w.byte(TIME)
+            w.float(seconds)
+        }
+        .Status(status) => w.status(status)
+        .Baseline { entity, look } => {
+            w.byte(if w.is_large(look) { LARGE_BASELINE } else { BASELINE })
+            w.short(entity)?
+            w.look(look)?
+        }
+        .Static(look) => {
+            w.byte(if w.is_large(look) { LARGE_STATIC } else { STATIC })
+            w.look(look)?
+        }
+        .Update { entity, changes } => w.update(entity, changes)?
+        .Sound(sound) => w.sound(sound)?
+        .StopSound { entity, channel } => {
+            w.byte(STOP_SOUND)
+            w.on_channel(entity, channel)?
+        }
+        .LocalSound { sound } => {
+            w.byte(LOCAL_SOUND)
+            w.byte(if sound > 255 { LARGE_SOUND } else { 0 })
+            w.numbered(sound)?
+        }
+        .Ambient { origin, sound, volume, attenuation } => {
+            w.byte(if sound > 255 { LARGE_AMBIENT } else { AMBIENT })
+            w.place(origin)
+            w.numbered(sound)?
+            w.byte(volume)
+            w.byte(steps(attenuation, 64.0))
+        }
+        .Particles { origin, direction, count, colour } => {
+            w.byte(PARTICLES)
+            w.place(origin)
+            for x in [direction.x, direction.y, direction.z] { w.small(x * 16.0) }
+            w.byte(count)
+            w.byte(colour)
+        }
+        .Burst { kind, origin } => {
+            w.pair(EFFECT, kind.code())
+            w.place(origin)
+        }
+        .ColouredBurst { origin, first, count } => {
+            w.pair(EFFECT, COLOURED_BURST)
+            w.place(origin)
+            w.byte(first)
+            w.byte(count)
+        }
+        .Beam { kind, entity, start, end } => {
+            w.pair(EFFECT, kind.code())
+            w.short(entity)?
+            w.place(start)
+            w.place(end)
+        }
+        .Damage { saved, taken, from } => {
+            w.byte(DAMAGE)
+            w.byte(saved)
+            w.byte(taken)
+            w.place(from)
+        }
+        .Turn { angles } => {
+            w.byte(TURN)
+            w.angles(w.protocol.angles, angles)
+        }
+        .Camera { entity } => {
+            w.byte(CAMERA)
+            w.short(entity)?
+        }
+        .LightStyle { style, pattern } => {
+            w.pair(LIGHT_STYLE, style)
+            w.text(pattern)
+        }
+        .Print { text } => w.lettered(PRINT, text)
+        .CenterPrint { text } => w.lettered(CENTER_PRINT, text)
+        .Command { text } => w.lettered(COMMAND, text)
+        .Name { player, name } => {
+            w.pair(NAME, player)
+            w.text(name)
+        }
+        .Frags { player, frags } => {
+            w.pair(FRAGS, player)
+            w.bytes.push_u16_le(frags.to_u16())
+        }
+        .Colours { player, colours } => {
+            w.pair(COLOURS, player)
+            w.byte(colours)
+        }
+        .Stat { stat, value } => {
+            w.pair(STAT, stat)
+            w.bytes.push_u32_le(value.to_u32())
+        }
+        .MonsterKilled => w.byte(MONSTER_KILLED)
+        .SecretFound => w.byte(SECRET_FOUND)
+        .Pause { is_paused } => w.pair(PAUSE, if is_paused { 1 } else { 0 })
+        .Music { track, next } => {
+            w.pair(MUSIC, track)
+            w.byte(next)
+        }
+        .Intermission => w.byte(INTERMISSION)
+        .Finale { text } => w.lettered(FINALE, text)
+        .Cutscene { text } => w.lettered(CUTSCENE, text)
+        .SellScreen => w.byte(SELL_SCREEN)
+        .BonusFlash => w.byte(BONUS_FLASH)
+        .Sky { name } => w.lettered(SKY, name)
+        .Fog { density, colour, seconds } => {
+            w.pair(FOG, steps(density, 255.0))
+            w.bytes.push_bytes(colour)
+            w.signed_short(seconds * 100.0)
+        }
+        .Achievement { name } => w.lettered(ACHIEVEMENT, name)
+    }
+}
+
+priv fn Writer.welcome(mut w: Writer, welcome: Welcome) {
+    w.protocol = welcome.protocol
+    w.byte(WELCOME)
+    w.bytes.push_u32_le(w.protocol.number())
+    if w.protocol.version is .Rmq { w.bytes.push_u32_le(w.protocol.flags()) }
+    w.byte(welcome.max_players)
+    w.byte(if welcome.is_deathmatch { 1 } else { 0 })
+    w.text(welcome.title)
+    w.names(welcome.models)
+    w.names(welcome.sounds)
+}
+
+/// Names, and an empty one after them.
+priv fn Writer.names(mut w: Writer, names: [str]) {
+    for name in names { w.text(std.bytes.of_str(name)) }
+    w.byte(0)
+}
+
+priv fn Writer.sound(mut w: Writer, sound: Sound) fails { Unfit } {
+    let attenuation = steps(sound.attenuation, 64.0)
+    let is_far = sound.entity > MOST_WITH_CHANNEL || sound.channel > 7
+    let flags: u8 = 0
+    if sound.volume != 255 { flags |= HAS_VOLUME }
+    if attenuation != 64 { flags |= HAS_ATTENUATION }
+    if is_far { flags |= LARGE_ENTITY }
+    if sound.sound > 255 { flags |= LARGE_SOUND }
+    w.pair(SOUND, flags)
+    if sound.volume != 255 { w.byte(sound.volume) }
+    if attenuation != 64 { w.byte(attenuation) }
+    if is_far {
+        if w.protocol.version is .Netquake || sound.channel > 255 { fail Unfit {} }
+        w.short(sound.entity)?
+        w.byte(sound.channel.to_u8())
+    } else {
+        w.on_channel(sound.entity, sound.channel)?
+    }
+    w.numbered(sound.sound)?
+    w.place(sound.origin)
+}
+
+/// The largest entity that fits into two bytes together with a channel.
+priv const MOST_WITH_CHANNEL: u32 = 8191
+
+priv fn Writer.on_channel(mut w: Writer, entity: u32, channel: u32) fails { Unfit } {
+    if entity > MOST_WITH_CHANNEL || channel > 7 { fail Unfit {} }
+    w.short(entity << 3 | channel)?
+}
+
+fn Writer.byte(mut w: Writer, x: u8) { w.bytes.push(x) }
+
+/// A message's own byte and the one after it.
+priv fn Writer.pair(mut w: Writer, code: u8, x: u8) {
+    w.byte(code)
+    w.byte(x)
+}
+
+fn Writer.short(mut w: Writer, x: u32) fails { Unfit } {
+    if x > 65_535 { fail Unfit {} }
+    w.bytes.push_u16_le(x.to_u16())
+}
+
+fn Writer.signed_short(mut w: Writer, x: f32) { w.bytes.push_u16_le(std.num.clamp(whole(x), -32_768, 32_767).to_u16()) }
+
+/// The number of a model or a sound, in two bytes if it needs them. Whoever reads it has to know which.
+fn Writer.numbered(mut w: Writer, x: u32) fails { Unfit } {
+    if x > w.protocol.most() { fail Unfit {} }
+    if x > 255 { w.short(x)? } else { w.byte(x.to_u8()) }
+}
+
+fn Writer.float(mut w: Writer, x: f32) { w.bytes.push_u32_le(if x.is_finite() { x.to_bits() } else { 0 }) }
+
+/// Text and the zero that ends it. A zero in the middle would end it too.
+fn Writer.text(mut w: Writer, text: [u8]) {
+    w.bytes.push_bytes(text[..std.bytes.find_byte(text, 0, text.len(), 0)])
+    w.byte(0)
+}
+
+priv fn Writer.lettered(mut w: Writer, code: u8, text: [u8]) {
+    w.byte(code)
+    w.text(text)
+}
+
+fn Writer.coordinate(mut w: Writer, x: f32) {
+    match w.protocol.places {
+        .Eighths => w.signed_short(x * 8.0)
+        .Fine => {
+            let below = x.floor()
+            let part = steps(x - below, 255.0)
+            // The last 255th is the next whole number.
+            w.signed_short(if part == 255 { below + 1.0 } else { below })
+            w.byte(if part == 255 { 0 } else { part })
+        }
+        .Sixteenths => w.bytes.push_u32_le(whole(x * 16.0).to_u32())
+        .Floats => w.float(x)
+    }
+}
+
+fn Writer.place(mut w: Writer, v: bsp.Vec3) { for x in [v.x, v.y, v.z] { w.coordinate(x) } }
+
+fn Writer.angle(mut w: Writer, kind: Angles, x: f32) {
+    match kind {
+        .Bytes => w.byte(around(x, 256.0).to_u8())
+        .Shorts => w.bytes.push_u16_le(around(x, 65_536.0).to_u16())
+        .Floats => w.float(x)
+    }
+}
+
+fn Writer.angles(mut w: Writer, kind: Angles, v: bsp.Vec3) { for x in [v.x, v.y, v.z] { w.angle(kind, x) } }
+
+/// A small whole number, from -128 to 127.
+fn Writer.small(mut w: Writer, x: f32) { w.byte(small(x).to_u8()) }
+
+/// The nearest whole number, as far as 32 bits go. What is no number is 0.
+fn whole(x: f32) -> i32 { x.round().to_i32_sat() }
+
+/// The nearest whole number that a signed byte can hold.
+fn small(x: f32) -> i32 { std.num.clamp(whole(x), -128, 127) }
+
+/// An angle as one of so many steps around the circle.
+fn around(degrees: f32, steps: f32) -> u32 {
+    if !degrees.is_finite() { return 0 }
+    // Whole turns go first, as a program can wind up many of them.
+    (degrees % 360.0 * steps / 360.0).round().to_i32().to_u32()
+}
+
+/// A number of up to 1 or so in steps of that size, as far as a byte goes.
+priv fn steps(x: f32, size: f32) -> u8 { std.num.clamp(whole(x * size), 0, 255).to_u8() }

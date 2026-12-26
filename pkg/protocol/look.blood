@@ -1,0 +1,246 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Follows cl_parse.c and sv_main.c in Quake and QuakeSpasm. Copyright id Software and others: see COPYRIGHT.
+
+/// What an entity looks like, and how little of it a server sends.
+///
+/// Every entity has a baseline, which is sent once. An update says only what differs from it, and never from the update
+/// before, which may have got lost.
+namespace protocol
+
+/// How an entity looks, and where it is.
+@derive(Copy, Eq, Show)
+pub struct Look {
+    /// The number of its model, or 0 for none.
+    pub model: u32 = 0
+    pub frame: u32 = 0
+    /// The player whose colours it wears, or 0.
+    pub colormap: u32 = 0
+    pub skin: u32 = 0
+    /// Bits for light and particles around it.
+    pub effects: u32 = 0
+    pub origin: bsp.Vec3 = bsp.vec3(0.0, 0.0, 0.0)
+    pub angles: bsp.Vec3 = bsp.vec3(0.0, 0.0, 0.0)
+    /// How solid it looks, from 1 for invisible to 255. With 0, the player decides, as for water.
+    pub alpha: u8 = 0
+    /// In sixteenths of its model's size.
+    pub scale: u8 = 16
+}
+
+/// The `alpha` for a program's number, where 1 is solid and 0 says nothing.
+pub fn alpha_from(x: f32) -> u8 { if x == 0.0 { 0 } else { std.num.clamp(whole(x * 254.0 + 1.0), 1, 255).to_u8() } }
+
+/// What an update says about an entity. The rest is as in its baseline.
+@derive(Eq, Show)
+pub struct Changes {
+    pub model: Option<u32> = .None
+    pub frame: Option<u32> = .None
+    pub colormap: Option<u32> = .None
+    pub skin: Option<u32> = .None
+    pub effects: Option<u32> = .None
+    /// One for each axis.
+    pub origin: [Option<f32>; 3] = [.None; 3]
+    pub angles: [Option<f32>; 3] = [.None; 3]
+    pub alpha: Option<u8> = .None
+    pub scale: Option<u8> = .None
+    /// It moves in steps, as monsters do, which a player's machine may want to smooth.
+    pub is_stepping: bool = false
+    /// When its next frame comes, in 255ths of a second.
+    pub next_frame: Option<u8> = .None
+}
+
+/// What an update has to say so that whoever has `from` gets `to`.
+pub fn Look.changes(from: Look, to: Look) -> Changes {
+    Changes {
+        model: changed(from.model, to.model)
+        frame: changed(from.frame, to.frame)
+        colormap: changed(from.colormap, to.colormap)
+        skin: changed(from.skin, to.skin)
+        effects: changed(from.effects, to.effects)
+        origin: changed_axes(from.origin, to.origin)
+        angles: changed_axes(from.angles, to.angles)
+        alpha: changed(from.alpha, to.alpha)
+        scale: changed(from.scale, to.scale)
+    }
+}
+
+priv fn changed<T: Eq + std.Copy>(from: T, to: T) -> Option<T> { if from == to { .None } else { .Some(to) } }
+
+priv fn changed_axes(from: bsp.Vec3, to: bsp.Vec3) -> [Option<f32>; 3] {
+    [changed(from.x, to.x), changed(from.y, to.y), changed(from.z, to.z)]
+}
+
+/// The baseline with what an update says about it.
+pub fn Look.with(l: Look, changes: Changes) -> Look {
+    Look {
+        model: changes.model ?? l.model
+        frame: changes.frame ?? l.frame
+        colormap: changes.colormap ?? l.colormap
+        skin: changes.skin ?? l.skin
+        effects: changes.effects ?? l.effects
+        origin: with_axes(l.origin, changes.origin)
+        angles: with_axes(l.angles, changes.angles)
+        alpha: changes.alpha ?? l.alpha
+        scale: changes.scale ?? l.scale
+    }
+}
+
+priv fn with_axes(v: bsp.Vec3, axes: [Option<f32>; 3]) -> bsp.Vec3 { bsp.vec3(axes[0] ?? v.x, axes[1] ?? v.y, axes[2] ?? v.z) }
+
+// What the first byte of a large baseline says.
+priv const LARGE_MODEL: u8 = 1
+priv const LARGE_FRAME: u8 = 2
+priv const BASE_ALPHA: u8 = 4
+priv const BASE_SCALE: u8 = 8
+
+/// Reads what a baseline or a static entity is like.
+fn Reader.look(mut r: Reader, is_large: bool) -> Look fails { Error } {
+    let flags = if is_large { r.byte()? } else { 0 }
+    let look = Look {
+        model: r.numbered(flags & LARGE_MODEL != 0)?
+        frame: r.numbered(flags & LARGE_FRAME != 0)?
+        colormap: r.byte()?.to_u32()
+        skin: r.byte()?.to_u32()
+    }
+    let (origin, angles) = ([0.0f32; 3], [0.0f32; 3])
+    for axis in 0..3 {
+        origin[axis] = r.coordinate()?
+        angles[axis] = r.angle(r.protocol.angles)?
+    }
+    look.origin = bsp.vec3(origin[0], origin[1], origin[2])
+    look.angles = bsp.vec3(angles[0], angles[1], angles[2])
+    if flags & BASE_ALPHA != 0 { look.alpha = r.byte()? }
+    if flags & BASE_SCALE != 0 { look.scale = r.byte()? }
+    look
+}
+
+/// Whether the look needs more than id's Quake has room for, in a protocol that has it.
+fn Writer.is_large(w: Writer, l: Look) -> bool { !(w.protocol.version is .Netquake) && w.look_flags(l) != 0 }
+
+priv fn Writer.look_flags(w: Writer, l: Look) -> u8 {
+    let flags: u8 = 0
+    if l.model > 255 { flags |= LARGE_MODEL }
+    if l.frame > 255 { flags |= LARGE_FRAME }
+    if l.alpha != 0 { flags |= BASE_ALPHA }
+    if l.scale != 16 && w.protocol.has_scale { flags |= BASE_SCALE }
+    flags
+}
+
+fn Writer.look(mut w: Writer, l: Look) fails { Unfit } {
+    let flags = if w.protocol.version is .Netquake { 0 } else { w.look_flags(l) }
+    if flags != 0 { w.byte(flags) }
+    w.numbered(l.model)?
+    w.numbered(l.frame)?
+    w.byte(l.colormap.to_u8())
+    w.byte(l.skin.to_u8())
+    for (place, angle) in [(l.origin.x, l.angles.x), (l.origin.y, l.angles.y), (l.origin.z, l.angles.z)] {
+        w.coordinate(place)
+        w.angle(w.protocol.angles, angle)
+    }
+    if flags & BASE_ALPHA != 0 { w.byte(l.alpha) }
+    if flags & BASE_SCALE != 0 { w.byte(l.scale) }
+}
+
+// What an update says about itself, in up to four bytes. The first has `UPDATE` too.
+priv const MORE_BITS: u32 = 1 << 0
+priv const ORIGIN: [u32; 3] = [1 << 1, 1 << 2, 1 << 3]
+priv const ANGLES: [u32; 3] = [1 << 8, 1 << 4, 1 << 9]
+priv const STEPPING: u32 = 1 << 5
+priv const FRAME: u32 = 1 << 6
+priv const MODEL: u32 = 1 << 10
+priv const COLORMAP: u32 = 1 << 11
+priv const SKIN: u32 = 1 << 12
+priv const EFFECTS: u32 = 1 << 13
+priv const LONG_ENTITY: u32 = 1 << 14
+/// The third byte follows. In 15, Nehahra has its own meaning for this.
+priv const THIRD_BYTE: u32 = 1 << 15
+priv const ALPHA: u32 = 1 << 16
+priv const HIGH_FRAME: u32 = 1 << 17
+priv const HIGH_MODEL: u32 = 1 << 18
+priv const NEXT_FRAME: u32 = 1 << 19
+priv const SCALED: u32 = 1 << 20
+priv const FOURTH_BYTE: u32 = 1 << 23
+
+/// Reads an update after its first byte.
+fn Reader.update(mut r: Reader, code: u8) -> Message fails { Error } {
+    let is_old = r.protocol.version is .Netquake
+    let bits = code.to_u32()
+    if bits & MORE_BITS != 0 { bits |= r.byte()?.to_u32() << 8 }
+    if !is_old {
+        if bits & THIRD_BYTE != 0 { bits |= r.byte()?.to_u32() << 16 }
+        if bits & FOURTH_BYTE != 0 { bits |= r.byte()?.to_u32() << 24 }
+    }
+    let entity = r.numbered(bits & LONG_ENTITY != 0)?
+    let changes = Changes { is_stepping: bits & STEPPING != 0 }
+    if bits & MODEL != 0 { changes.model = .Some(r.byte()?.to_u32()) }
+    if bits & FRAME != 0 { changes.frame = .Some(r.byte()?.to_u32()) }
+    if bits & COLORMAP != 0 { changes.colormap = .Some(r.byte()?.to_u32()) }
+    if bits & SKIN != 0 { changes.skin = .Some(r.byte()?.to_u32()) }
+    if bits & EFFECTS != 0 { changes.effects = .Some(r.byte()?.to_u32()) }
+    for axis in 0..3 {
+        if bits & ORIGIN[axis] != 0 { changes.origin[axis] = .Some(r.coordinate()?) }
+        if bits & ANGLES[axis] != 0 { changes.angles[axis] = .Some(r.angle(r.protocol.angles)?) }
+    }
+    if is_old {
+        if bits & THIRD_BYTE != 0 { changes.alpha = .Some(r.nehahra_alpha()?) }
+        return .Update { entity, changes }
+    }
+    if bits & ALPHA != 0 { changes.alpha = .Some(r.byte()?) }
+    if bits & SCALED != 0 { changes.scale = .Some(r.byte()?) }
+    if bits & HIGH_FRAME != 0 { changes.frame = .Some((changes.frame ?? 0) | r.byte()?.to_u32() << 8) }
+    if bits & HIGH_MODEL != 0 { changes.model = .Some((changes.model ?? 0) | r.byte()?.to_u32() << 8) }
+    if bits & NEXT_FRAME != 0 { changes.next_frame = .Some(r.byte()?) }
+    .Update { entity, changes }
+}
+
+/// Nehahra's films have see-through entities in protocol 15: a 1 or a 2, how solid the entity is, and with a 2 whether it
+/// glows.
+priv fn Reader.nehahra_alpha(mut r: Reader) -> u8 fails { Error } {
+    let kind = r.float()?
+    let alpha = r.float()?
+    if kind == 2.0 { let _ = r.float()? }
+    alpha_from(alpha)
+}
+
+fn Writer.update(mut w: Writer, entity: u32, c: Changes) fails { Unfit } {
+    let is_old = w.protocol.version is .Netquake
+    // In id's protocol, a model that doesn't fit can't be shown, but a frame can only be wrong.
+    if (c.model ?? 0) > w.protocol.most() { fail Unfit {} }
+    let bits: u32 = UPDATE.to_u32()
+    if entity > 255 { bits |= LONG_ENTITY }
+    if c.is_stepping { bits |= STEPPING }
+    if c.model is .Some(_) { bits |= MODEL }
+    if c.frame is .Some(_) { bits |= FRAME }
+    if c.colormap is .Some(_) { bits |= COLORMAP }
+    if c.skin is .Some(_) { bits |= SKIN }
+    if c.effects is .Some(_) { bits |= EFFECTS }
+    for axis in 0..3 {
+        if c.origin[axis] is .Some(_) { bits |= ORIGIN[axis] }
+        if c.angles[axis] is .Some(_) { bits |= ANGLES[axis] }
+    }
+    if !is_old {
+        if c.alpha is .Some(_) { bits |= ALPHA }
+        if c.scale is .Some(_) && w.protocol.has_scale { bits |= SCALED }
+        if c.frame is .Some(frame) && frame > 255 { bits |= HIGH_FRAME }
+        if c.model is .Some(model) && model > 255 { bits |= HIGH_MODEL }
+        if c.next_frame is .Some(_) { bits |= NEXT_FRAME }
+        if bits >= 1 << 16 { bits |= THIRD_BYTE }
+    }
+    if bits >= 1 << 8 { bits |= MORE_BITS }
+
+    w.byte(bits.to_u8())
+    if bits & MORE_BITS != 0 { w.byte((bits >> 8).to_u8()) }
+    if bits & THIRD_BYTE != 0 { w.byte((bits >> 16).to_u8()) }
+    if entity > 255 { w.short(entity)? } else { w.byte(entity.to_u8()) }
+    for x in [c.model, c.frame, c.colormap, c.skin, c.effects] {
+        if x is .Some(value) { w.byte(value.to_u8()) }
+    }
+    for axis in 0..3 {
+        if c.origin[axis] is .Some(x) { w.coordinate(x) }
+        if c.angles[axis] is .Some(x) { w.angle(w.protocol.angles, x) }
+    }
+    if bits & ALPHA != 0 { w.byte(c.alpha ?? 0) }
+    if bits & SCALED != 0 { w.byte(c.scale ?? 16) }
+    if bits & HIGH_FRAME != 0 { w.byte(((c.frame ?? 0) >> 8).to_u8()) }
+    if bits & HIGH_MODEL != 0 { w.byte(((c.model ?? 0) >> 8).to_u8()) }
+    if bits & NEXT_FRAME != 0 { w.byte(c.next_frame ?? 0) }
+}

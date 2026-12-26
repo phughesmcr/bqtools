@@ -1,0 +1,204 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Follows common.c and cl_parse.c in Quake and QuakeSpasm. Copyright id Software and others: see COPYRIGHT.
+
+/// Reading messages, one after another.
+///
+/// The bytes come from strangers. What can't be a message ends in an `Error`, and nothing in them makes this take more
+/// memory than some 24 bytes for each of theirs.
+namespace protocol
+
+/// Goes through the messages in some bytes, which it doesn't copy.
+@derive(Copy)
+pub struct Reader {
+    /// What the bytes are read with. A `Welcome` changes it.
+    pub protocol: Protocol
+    priv bytes: std.bytes.Reader
+}
+
+pub fn Reader.new(protocol: Protocol, bytes: [u8]) -> Reader { Reader { protocol, bytes: std.bytes.Reader.new(bytes) } }
+
+/// The next message, or none at the end. Nobody knows where the next one starts after an error, so the rest is lost.
+pub fn Reader.next(mut r: Reader) -> Option<Message> fails { Error } {
+    let .Some(code) = r.bytes.u8() else { return .None }
+    .Some(r.message(code) catch {
+        error => {
+            r.bytes = std.bytes.Reader.new([])
+            fail error
+        }
+    })
+}
+
+/// How many bytes are left.
+pub fn Reader.remaining(r: Reader) -> u64 { r.bytes.remaining() }
+
+priv fn Reader.message(mut r: Reader, code: u8) -> Message fails { Error } {
+    match code {
+        NOTHING => .Nothing
+        DISCONNECT => .Disconnect
+        STAT => .Stat { stat: r.byte()?, value: r.long()? }
+        CAMERA => .Camera { entity: r.short()? }
+        SOUND => .Sound(r.sound()?)
+        TIME => .Time(r.float()?)
+        PRINT => .Print { text: r.text()? }
+        COMMAND => .Command { text: r.text()? }
+        TURN => .Turn { angles: r.angles(r.protocol.angles)? }
+        WELCOME => .Welcome(r.welcome()?)
+        LIGHT_STYLE => .LightStyle { style: r.byte()?, pattern: r.text()? }
+        NAME => .Name { player: r.byte()?, name: r.text()? }
+        FRAGS => .Frags { player: r.byte()?, frags: r.signed_short()? }
+        STATUS => .Status(r.status()?)
+        STOP_SOUND => {
+            let both = r.short()?
+            .StopSound { entity: both >> 3, channel: both & 7 }
+        }
+        COLOURS => .Colours { player: r.byte()?, colours: r.byte()? }
+        PARTICLES => .Particles { origin: r.place()?, direction: r.direction()?, count: r.byte()?, colour: r.byte()? }
+        DAMAGE => .Damage { saved: r.byte()?, taken: r.byte()?, from: r.place()? }
+        STATIC => .Static(r.look(false)?)
+        LARGE_STATIC => .Static(r.look(true)?)
+        BASELINE => .Baseline { entity: r.short()?, look: r.look(false)? }
+        LARGE_BASELINE => .Baseline { entity: r.short()?, look: r.look(true)? }
+        EFFECT => r.effect()?
+        PAUSE => .Pause { is_paused: r.byte()? != 0 }
+        SIGNON => .Signon(r.byte()?)
+        CENTER_PRINT => .CenterPrint { text: r.text()? }
+        MONSTER_KILLED => .MonsterKilled
+        SECRET_FOUND => .SecretFound
+        AMBIENT => r.ambient(false)?
+        LARGE_AMBIENT => r.ambient(true)?
+        INTERMISSION => .Intermission
+        FINALE => .Finale { text: r.text()? }
+        MUSIC => .Music { track: r.byte()?, next: r.byte()? }
+        SELL_SCREEN => .SellScreen
+        CUTSCENE => .Cutscene { text: r.text()? }
+        SKY => .Sky { name: r.text()? }
+        BONUS_FLASH => .BonusFlash
+        FOG => {
+            let density = r.byte()?.to_f32() / 255.0
+            let colour = [r.byte()?, r.byte()?, r.byte()?]
+            .Fog { density, colour, seconds: r.signed_short()?.to_f32() / 100.0 }
+        }
+        ACHIEVEMENT => .Achievement { name: r.text()? }
+        LOCAL_SOUND => .LocalSound { sound: r.numbered(r.byte()? & LARGE_SOUND != 0)? }
+        _ if code >= UPDATE => r.update(code)?
+        _ => fail .Unknown(code)
+    }
+}
+
+/// The numbers of the protocol come first, and say how to read all that follows.
+priv fn Reader.welcome(mut r: Reader) -> Welcome fails { Error } {
+    r.protocol = match r.unsigned()? {
+        15 => NETQUAKE
+        666 => FITZQUAKE
+        999 => Protocol.from_flags(r.unsigned()?)?
+        other => fail .UnknownProtocol(other)
+    }
+    let max_players = r.byte()?
+    if max_players == 0 { fail .Nonsense }
+    let is_deathmatch = r.byte()? != 0
+    Welcome { protocol: r.protocol, max_players, is_deathmatch, title: r.text()?, models: r.names()?, sounds: r.names()? }
+}
+
+/// Names up to an empty one.
+priv fn Reader.names(mut r: Reader) -> Vec<str> fails { Error } {
+    let names: Vec<str> = []
+    loop {
+        let name = r.text()?
+        if name.is_empty() { return names }
+        names.push(std.text.from_utf8_lossy(name))
+    }
+}
+
+// What the first byte of a sound says.
+const HAS_VOLUME: u8 = 1
+const HAS_ATTENUATION: u8 = 2
+const LARGE_ENTITY: u8 = 8
+const LARGE_SOUND: u8 = 16
+
+priv fn Reader.sound(mut r: Reader) -> Sound fails { Error } {
+    let flags = r.byte()?
+    let volume = if flags & HAS_VOLUME != 0 { r.byte()? } else { 255 }
+    let attenuation = if flags & HAS_ATTENUATION != 0 { r.byte()?.to_f32() / 64.0 } else { 1.0 }
+    let both = r.short()?
+    let (entity, channel) = if flags & LARGE_ENTITY != 0 { (both, r.byte()?.to_u32()) } else { (both >> 3, both & 7) }
+    let sound = r.numbered(flags & LARGE_SOUND != 0)?
+    Sound { entity, channel, sound, origin: r.place()?, volume, attenuation }
+}
+
+priv fn Reader.ambient(mut r: Reader, is_large: bool) -> Message fails { Error } {
+    .Ambient { origin: r.place()?, sound: r.numbered(is_large)?, volume: r.byte()?, attenuation: r.byte()?.to_f32() / 64.0 }
+}
+
+priv fn Reader.effect(mut r: Reader) -> Message fails { Error } {
+    let code = r.byte()?
+    if code == COLOURED_BURST { return .ColouredBurst { origin: r.place()?, first: r.byte()?, count: r.byte()? } }
+    if Burst.values().find({ kind => kind.code() == code }) is .Some(kind) { return .Burst { kind, origin: r.place()? } }
+    if Beam.values().find({ kind => kind.code() == code }) is .Some(kind) {
+        return .Beam { kind, entity: r.short()?, start: r.place()?, end: r.place()? }
+    }
+    fail .UnknownEffect(code)
+}
+
+fn Reader.byte(mut r: Reader) -> u8 fails { Error } { r.bytes.u8() ?? fail .Unfinished }
+
+/// Two bytes, for a number that is never below 0.
+fn Reader.short(mut r: Reader) -> u32 fails { Error } { (r.bytes.u16_le() ?? fail .Unfinished).to_u32() }
+
+fn Reader.signed_short(mut r: Reader) -> i16 fails { Error } { r.bytes.i16_le() ?? fail .Unfinished }
+
+fn Reader.long(mut r: Reader) -> i32 fails { Error } { r.bytes.i32_le() ?? fail .Unfinished }
+
+fn Reader.unsigned(mut r: Reader) -> u32 fails { Error } { r.bytes.u32_le() ?? fail .Unfinished }
+
+/// The number of a model or a sound, in two bytes if it's large.
+fn Reader.numbered(mut r: Reader, is_large: bool) -> u32 fails { Error } {
+    if is_large { r.short()? } else { r.byte()?.to_u32() }
+}
+
+/// A number that is one. The others would spoil whatever is computed with them.
+fn Reader.float(mut r: Reader) -> f32 fails { Error } {
+    let x = std.f32.from_bits(r.unsigned()?)
+    if !x.is_finite() { fail .Nonsense }
+    x
+}
+
+/// Text up to the zero that ends it.
+fn Reader.text(mut r: Reader) -> Vec<u8> fails { Error } {
+    let all = r.bytes.view_of()
+    let count = std.bytes.find_byte(all, r.bytes.pos(), all.len(), 0) - r.bytes.pos()
+    let text = (r.bytes.take(count) ?? fail .Unfinished).to_vec()
+    let _ = r.byte()?
+    text
+}
+
+fn Reader.coordinate(mut r: Reader) -> f32 fails { Error } {
+    match r.protocol.places {
+        .Eighths => r.signed_short()?.to_f32() / 8.0
+        .Fine => r.signed_short()?.to_f32() + r.byte()?.to_f32() / 255.0
+        .Sixteenths => r.long()?.to_f32() / 16.0
+        .Floats => r.float()?
+    }
+}
+
+fn Reader.place(mut r: Reader) -> bsp.Vec3 fails { Error } { bsp.vec3(r.coordinate()?, r.coordinate()?, r.coordinate()?) }
+
+/// An angle, from -180 up to 180.
+fn Reader.angle(mut r: Reader, kind: Angles) -> f32 fails { Error } {
+    match kind {
+        .Bytes => (r.bytes.i8() ?? fail .Unfinished).to_f32() * 360.0 / 256.0
+        .Shorts => r.signed_short()?.to_f32() * 360.0 / 65_536.0
+        .Floats => r.float()?
+    }
+}
+
+fn Reader.angles(mut r: Reader, kind: Angles) -> bsp.Vec3 fails { Error } {
+    bsp.vec3(r.angle(kind)?, r.angle(kind)?, r.angle(kind)?)
+}
+
+/// A small whole number, such as a sixteenth of a speed.
+fn Reader.small(mut r: Reader) -> f32 fails { Error } { (r.bytes.i8() ?? fail .Unfinished).to_f32() }
+
+/// Where particles fly to, in sixteenths.
+priv fn Reader.direction(mut r: Reader) -> bsp.Vec3 fails { Error } {
+    bsp.vec3(r.small()?, r.small()?, r.small()?).scale(1.0 / 16.0)
+}

@@ -215,6 +215,8 @@ This is one Blood workspace. The apps are commands to build and run, and the pac
 | [sound](pkg/sound/README.md) | Reads the sounds of a game, mixes what someone in a level hears, and turns music into the rate of the speakers |
 | [vorbis](pkg/vorbis/README.md) | Reads the music of a game, a piece at a time |
 | [mp3](pkg/mp3/README.md) | The same for music that comes as MP3 |
+| [protocol](pkg/protocol/README.md) | What a server and its players tell each other, as bytes and as values |
+| [demo](pkg/demo/README.md) | Reads and writes recorded games |
 | [speaker](pkg/speaker/README.md) | Plays sound that a program makes as it goes |
 | [gamepad](pkg/gamepad/README.md) | Reads the sticks, triggers and buttons of a gamepad, and shakes it |
 | [keyboard](pkg/keyboard/README.md) | Says where each letter is on the player's keyboard |
