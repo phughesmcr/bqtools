@@ -8,7 +8,7 @@ client.draw(moment, qcclient.Wish { size: qcclient.spot(640.0, 400.0) }, mut gam
 let overlay = client.page.paint(client.gallery, 2.0)                                       // when the marks are others than before
 ```
 
-A `Moment` is all that the program can know of the game: the player's health and ammunition, the counts of the level, everyone's frags, and the stats that the game's own program sends it with `clientstat`. `game` is the server that has the settings, since a program reads and changes the player's.
+A `Moment` is all that the program can know of the game: the player's health and ammunition, the counts of the level, everyone's frags, and the stats that the game's own program sends it with `clientstat`. `game` is the server that has the settings, since a program reads and changes the player's. If the game runs on another machine, `Setting.rules` has what its server says about itself, and `client.hear_rules` tells of changes. Then `deathmatch`, `coop`, `teamplay`, `skill` and other rules read as they are there.
 
 A program that draws the view gets the level too, in `Setting.level`. Then `client.shots` has its views after each `draw`, with the things, lamps and eye of each. `client.hear_news` gives it what the game's things say about themselves, and `client.takes_key` and `client.change_input` let it have its say before the game does. A `Menu` is a client whose program is a menu, with the same page. It hears of keys and the mouse as long as it's open, and [play](../play/menu/game_menu.blood) says when that is.
 
@@ -92,6 +92,7 @@ On an M4 Pro, in a window of 2880 by 1800 pixels, the bar of Arcane Dimensions t
 - **A program that fails is off until the next level**, and the game goes on with its own view. FTEQW ends the game.
 - **Escape always leads out of a game's menu too.** The program hears of the first one, since it may have a page to go back to. The second in a row closes the menu, and so does the first if the program never says by itself when it's open. In FTEQW a menu without a way out keeps the player.
 - **A menu only draws while it's open**, and nobody calls its `m_drawloading`.
+- **In a joined game, `cvar("teamplay")` is the server's**, and so are the other rules of a game. In FTEQW it's the player's own setting, for games of theirs, and a program has to ask with `serverkey`.
 - **The page of a menu has at least 640 by 480 units**, and each is a whole number of pixels where there's room. In FTEQW that's up to the player's settings, and a menu for a larger page hangs over the edge.
 - **What a program's own things touch** calls functions that have the builtins of the game's side only, so they can't draw or read messages.
 - **A terminal runs no such program**, because its page is made of pixels. The game then sends its texts as to any player.
