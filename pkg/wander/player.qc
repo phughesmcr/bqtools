@@ -94,7 +94,7 @@ void() PutClientInServer =
 	self.solid = SOLID_SLIDEBOX;
 	self.movetype = MOVETYPE_WALK;
 	self.flags = FL_CLIENT;
-	self.no_exit_until = time + 1;
+	self.no_exit_until = time + 0.3;
 	self.stood_on = self;
 	stand();
 
