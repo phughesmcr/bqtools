@@ -25,7 +25,7 @@ blood build bqcc.main
 | `-I FOLDER` | Looks in this folder too for files that the source names |
 | `-W CODE`, `-W no-CODE`, `-W error-CODE` | Gives [a warning](#warnings), or doesn't, or refuses the program for it |
 | `-O1`, `-O2`, `-O3` | Leaves out the names that no engine looks up: of locals, constants without a name, functions and fields, which have tables of their own. All three mean the same. Version 1.06 of Quake goes from 392,524 bytes to 318,332, and plays the same |
-| `-g` | Writes `progs.lno` beside `progs.dat`, which says which line each statement comes from. FTEQW reads it, and so does [`bqcvm run`](../bqcvm/README.md) |
+| `-g` | For finding mistakes. Writes `progs.lno` beside `progs.dat`, which says which line each statement comes from. FTEQW reads it, and so does [`bqcvm run`](../bqcvm/README.md). The program also stops at [an index past the end](#an-index-past-the-end) of an array |
 | `--json` | Says [what's wrong as JSON](#for-other-programs), on standard output |
 
 A script that calls `fteqcc` needs little change. `-src FOLDER` and `-srcfile FILE` are just `bqcc FOLDER` and `bqcc FILE`, and `-std=` has two dashes. `-O` takes a number, and not the name of one optimisation.
@@ -250,7 +250,7 @@ Both kinds take this too, as `fteqcc` does:
 | `v[i]`, `v.x` | Part `i` of a vector, from 0 to 2, and the same as `v_x` |
 | `self->health` | The same as `self.health` |
 | `float *p = &self.health; *p = 5;` | Any engine can set a field through a pointer. Only [FTEQW](#what-only-fteqw-runs) can read one that way, or point at anything else |
-| `float list[4]`, `list[i]` | For a global, a local, a field or a part of a `struct`. The first element is `list[0]`, and an index past either end gives the element there. With more than 8192 elements, or with `--std=qcc`, the index has to be known when the program is compiled |
+| `float list[4]`, `list[i]` | For a global, a local, a field or a part of a `struct`. The first element is `list[0]`, and an index past either end gives the element there, or stops a program that's compiled [with `-g`](#an-index-past-the-end). With more than 8192 elements, or with `--std=qcc`, the index has to be known when the program is compiled |
 | `float grid[3][2]`, `grid[i][j]` | Three arrays of two. `grid[][2] = {{1, 2}, {3, 4}}` is as long as its list |
 | `string names[] = {"a", "b"};` | As long as its list. `names.length` is 2 |
 | `typedef .float field_t;` | Another name for a type, which can be an array: `typedef float pair[2];`. A function with a body can't be declared with one |
@@ -427,6 +427,16 @@ __accumulate void() PlayerPreThink = { … };
 ```
 
 Each part has its own names for the parameters, and its own locals. A `return` ends only the part that it's in. In `fteqcc` it ends the function, so that what one mod returns early from leaves out what the next adds. The function returns what the last part does that says so.
+
+### An index past the end
+
+A program for FTEQW stops at an index that its array has no element for. One for `id` goes on, with the first element or the last, unless it's compiled with `-g`. Then it stops too, in any engine, and says where:
+
+```text
+custom/randomizer.qc:1334: shuffledNumbers has 9 elements, and none at 9
+```
+
+That's from [quake1randomizer](https://github.com/Shiigu/quake1randomizer), which `fteqcc` stops as well, but with no more than "bounds check failed". The message is for the program's own `error` and `ftos`. Without an `error`, the program calls a function that doesn't exist, which stops it with less to read. Without `-g` nothing is checked, and a mod that has gone on until now still does.
 
 ### Characters in a string
 
