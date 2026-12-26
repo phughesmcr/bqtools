@@ -13,8 +13,10 @@ while solver.step() {}                             // one round of it. `solver.p
 let visible = solver.finish()
 
 visible.sees(12, 40)                               // whether you see leaf 40 from leaf 12
+visible.end_after(level, 4096.0)                   // hides what's farther away, if fog does so anyway
 visible.store(mut level)?                          // puts it into the level
-vis.set_ambient(mut level, [])                     // and with it, where water and wind are heard
+vis.set_ambient(mut level, [], [])                 // and with it, where water and wind are heard
+vis.hear_again(mut level)?                         // the same for all sounds in Quake II, which `store` does too
 
 let notes = solver.notes()                         // what it has found so far, as bytes to keep
 solver.go_on_from(notes)                           // a new solver goes on from there, with the same answer in the end
@@ -48,6 +50,7 @@ Whatever takes long uses every core, so it needs `std.tasks.Tasks`. The answer i
 | [box.blood](box.blood) | Boxes around shapes |
 | [bits.blood](bits.blood) | Turns rows of bits into columns |
 | [visible.blood](visible.blood) | The answer, and how it gets into a level |
+| [distance.blood](distance.blood) | Ends sight after some distance |
 | [ambient.blood](ambient.blood) | Where water and wind are heard |
 | [line.blood](line.blood) | Which leaves a straight line goes through |
 | [sight.blood](sight.blood) | Tries a finished level with lines at random |
@@ -154,7 +157,7 @@ A chase may take 1,000 steps. After that its goal counts as seen, which is at wo
 
 ### How long it takes
 
-These are on an M4 Pro with 12 cores, which were busy with other work too: the load was between 15 and 57 all the time. So the seconds that all cores spent together say more than those by the clock. Here is what that did for levels of LibreQuake, without a `.prt` file, and and with a load of about 27:
+These are on an M4 Pro with 12 cores, which were busy with other work too: the load was between 15 and 57 all the time. So the seconds that all cores spent together say more than those by the clock. Here is what that did for levels of LibreQuake, without a `.prt` file and with a load of about 27:
 
 | Level | Leaves seen on average | With chains alone | Now | Now, by the clock |
 |---|---|---|---|---|
@@ -162,6 +165,8 @@ These are on an M4 Pro with 12 cores, which were busy with other work too: the l
 | lqdm1 | 355 of 1,101 | 10.6 s | 9.6 s | 2.2 s |
 | lqdm6 | 607 of 2,144 | 37 s | 43 s | 10 s |
 | lqdm9 | 493 of 2,102 | 153 s | 73 s | 17 s |
+
+So it isn't always quicker: `lqdm6` takes longer than with chains alone, 43 s instead of 37 s.
 
 And here it is beside `vis` of ericw-tools 2.0.0-alpha11, built for this computer. The levels are Quake's e1m1 and e4m7, and three from Dimension of the Machine, compiled again from what [`bqlevel decompile`](../../apps/bqlevel/README.md#back-to-a-map) makes of them. The load was between 15 and 40, and up to 57 for the last one:
 
@@ -190,7 +195,7 @@ A `Solver` can stop at any time, and is rough only about what isn't done, so `bq
 
 Each leaf also says how loud water, sky, slime and lava are there, and the engine plays their sounds as you walk around. `set_ambient` takes that from the table: 255 wherever a wall with such a texture can be seen, and 0 everywhere else. id's `vis` has code for something in between that goes by distance, but it never comes to use, and none of Quake's 38 levels has any other number.
 
-With id's own tables, every byte for water, sky and slime comes out as it is in those levels, in all 35,566 leaves. With the tables made here, 59 of 106,698 differ, because a leaf no longer sees some far-off water or sky. Half-Life's liquids start with `!` and count too. Quake II's levels have no such numbers. Slime counts as water, as in id's `vis`. Lava has a place of its own, as in the `vis` that id published. Quake's levels have 0 there, so an older one must have made them. You can't hear the difference, since Quake has no sound for it.
+With id's own tables, every byte for water, sky and slime comes out as it is in those levels, in all 35,566 leaves. With the tables made here, 59 of 106,698 differ, because a leaf no longer sees some far-off water or sky. Half-Life's liquids start with `!` and count too. Quake II's levels have no such numbers. A wall with `_noambient` can be seen, but not heard. Slime counts as water, as in id's `vis`. Lava has a place of its own, as in the `vis` that id published. Quake's levels have 0 there, so an older one must have made them. You can't hear the difference, since Quake has no sound for it.
 
 ## Differences
 
@@ -199,7 +204,7 @@ With id's own tables, every byte for water, sky and slime comes out as it is in 
 - **The same answer every time.** In id's `vis`, an opening helps those that happen to be worked on after it's done. Here that goes by rounds, so neither the number of cores nor chance changes a bit.
 - **Without a `.prt` file.** The openings of a finished level can come from its tree.
 - **All that can be heard.** In Quake II's levels, ericw-tools leaves out the clusters after the last whole 64 when it works out what can be heard, and so all of them in a level with fewer than 64. Here none is left out.
-- **No sight distance.** ericw-tools can stop sight after so many units (`-visdist`). That leaves holes in the distance unless there's fog, so it isn't here.
+- **The end of sight.** With `-visdist`, ericw-tools compares how far two openings are apart while it follows chains. Here the full answer comes first, and then `end_after` takes out each pair of clusters whose boxes are farther apart. So two rooms go together or not at all, both ways, and nothing within that distance is missing.
 
 For 155 test maps of ericw-tools, for all games but Hexen II, its answer and this one were compared. 149 are the same, bit for bit. In the others, a few pairs near gaps of hardly any width differ. For each pair that only ericw-tools has, 200 lines were tried, and none got through.
 

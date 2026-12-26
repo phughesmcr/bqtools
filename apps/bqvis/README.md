@@ -20,8 +20,10 @@ blood build bqvis.main
 | `--portals FILE` | The `.prt` file with the openings between the level's leaves. Without this, it's the one beside the level that has the same name |
 | `--opaque-liquids` | Takes water, slime and lava for walls. This is for levels without a `.prt` file |
 | `--fast` | Only works it out roughly, in seconds, which is enough while you're still building. Nothing is hidden by mistake, but there's more to draw |
+| `--sight-distance UNITS` | Hides what's farther away. That's for levels whose fog hides it anyway, since otherwise there's a hole in the distance. With 0 there's no end |
 | `--memory GB` | How much memory it may take: 4 GB if you don't say |
 | `--silent SOUND` | `water`, `sky` or `lava`: seeing it doesn't mean hearing it. For more than one, write this again |
+| `--only-sounds` | Keeps what the level says can be seen, and only works out again what can be heard |
 
 If there's no `.prt` file, the openings come from the level itself. That doesn't work for a level with fences or other textures that have holes, whose names start with `{`. There it says which one it was, and `--portals` takes the file.
 
@@ -31,7 +33,7 @@ Work that takes long says now and then how far it is. The level's file is replac
 bqvis: 5120 of 25272 ways through openings, 6 s
 ```
 
-The level also learns where water and sky can be heard, which is wherever they can be seen. Quake II's levels learn instead from where to where any sound can be heard.
+The level also learns where water and sky can be heard, which is wherever they can be seen. Brushes with the key `_noambient` are silent: [bqbsp](../bqbsp/README.md) and ericw's `qbsp` say which those are, in the `.texinfo.json` file beside the level. Quake II's levels learn instead from where to where any sound can be heard.
 
 ## Checking a level
 
