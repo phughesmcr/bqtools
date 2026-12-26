@@ -129,7 +129,7 @@ What the game says, the console and the list of players are in the game's own le
 The list of players follows FTEQW's, but for these:
 
 - The colours of a player are beside the frags, and not behind them, where white numbers on a white shirt are hard to read.
-- With teams, each side has a line with all of its frags, and its players below that. In FTEQW the teams are a table of their own. In QuakeWorld the name of the team counts, and in Quake the colour of the trousers. A server of Quake's own kind doesn't say whether there are teams, so there the list has none.
+- With teams, each side has a line with all of its frags, and its players below that. In FTEQW the teams are a table of their own. In QuakeWorld the name of the team counts, and in Quake the colour of the trousers. In a capture the flag, whoever wears neither red nor blue is under "No side yet". Our servers and FTEQW's say whether there are teams, and so do our recordings. Quake's own servers don't, so there the list has none, except in a capture the flag.
 - Those who only watch are at the end, below a line that says so.
 - Hexen II has other colours for each class, which the list doesn't know, so it shows none there.
 - Of a list that's too long for the window, the last line says how many are missing.

@@ -109,6 +109,8 @@ Whoever wears the same trousers is in one team, as in Quake, and that's what `te
 
 What the host says with `serverinfo NAME VALUE` reaches these players too, a second later at most, up to 512 bytes of it in all.
 
+Quake's own protocol has no message for the rules. Its players hear them in lines that begin with `//`, as from FTEQW: `//fullserverinfo` with all of them when a level begins, and `//svi` with each that changes. Other engines take these for comments. Our client reads them, so its list of players has the teams there too.
+
 ### What stays out
 
 Skins and the short message for nails. Players of QuakeWorld who don't know chunks get no files. A camera that a program sets elsewhere doesn't show, and changes to `sv_friction` and `sv_accelerate` count from the next level. Hexen II's own way to move isn't QuakeWorld's, so its games speak only Quake's.
@@ -118,7 +120,7 @@ Skins and the short message for nails. Players of QuakeWorld who don't know chun
 A `Recorder` writes down what one player sees, as this server would say it to a `QuakeSpasm`. It takes a `View`, events and scores, so a client can record a game that runs on another machine too, and begin in the middle of a level:
 
 ```rust
-let recorder = serve.Recorder.new(game.server, player, view, scores, translation)?
+let recorder = serve.Recorder.new(game.server, player, view, scores, rules, translation)?
 for messages in recorder.tell(view, events, scores) { demo.push_frame(mut file, demo.Frame { angles, messages }) }
 ```
 
