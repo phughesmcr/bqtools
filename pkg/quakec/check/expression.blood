@@ -30,6 +30,7 @@ priv fn Checker.needs_wide(c: Checker, e: Expr, ty: Type) fails { Diagnostic } {
     if ty.is_wide() && c.dialect.target != .Fte { fail c.problem(e.id, .NeedsFte { what: "a value of the type `${ty.name()}`" }) }
 }
 
+/// Operators in operators take the stack of this one each time, so what takes a lot of it is in functions of its own.
 priv fn Checker.type_of(mut c: Checker, e: Expr) -> Type fails { Diagnostic } {
     match e.kind {
         .Literal(literal) => {
@@ -64,60 +65,12 @@ priv fn Checker.type_of(mut c: Checker, e: Expr) -> Type fails { Diagnostic } {
             c.needs_fixed(e, "~", got)?
             got
         }
-        .Binary(op, left, right) => {
-            let a = c.expr(left)?
-            let b = c.beside(a, right, c.expr(right)?)
-            a = c.beside(b, left, a)
-            // A `0` is none of whatever it's compared with.
-            if op is .Eq | .Ne && c.dialect.takes_zero_for_none() {
-                if right.is_none() && is_name(a) { b = a.clone() } else if left.is_none() && is_name(b) { a = b.clone() }
-            }
-            if op is .Div | .Mod && c.is_always(right, false) { c.warn(e.id, .DividesByZero) }
-            let .Some(result) = c.binary_result(op, a, b) else { fail c.problem(e.id, .Operands { op: op.symbol(), left: a, right: b }) }
-            // A number that's known can be compared as an `int`, if it has no fraction.
-            if !c.has_opcode(op, a, b) && !(op is .Eq | .Ne && (c.is_whole_number(left) || c.is_whole_number(right))) { c.needs_fixed(e, op.symbol(), if a is .Float { b } else { a })? }
-            result
-        }
+        .Binary(op, left, right) => c.binary(e, op, left, right)?
         .Assign(target, value) => if c.scope.set_by_call(target, value) is .Some(property) { c.property(e.id, property)? } else { c.assigned(e.id, c.target(target)?, value)? }
-        .Compound(op, target, value) => {
-            let left = c.target(target)?
-            let right = c.beside(left, value, c.expr(value)?)
-            let got = c.binary_result(op, left, right) ?? .Void
-            let fits = same(got, left) || got.is_number() && left.is_number() || !(got is .Void) && c.casts(e.id, got, left)
-            if !fits { fail c.problem(e.id, .Operands { op: "${op.symbol()}=", left, right }) }
-            if !(left is .Float && right is .Float) && !c.has_opcode(op, left, right) { c.needs_fixed(e, "${op.symbol()}=", if left is .Float { right } else { left.clone() })? }
-            left
-        }
-        .Prefix(op, target) | .Postfix(op, target) => {
-            let got = c.target(target)?
-            let symbol = "${op.symbol()}${op.symbol()}"
-            if !got.is_number() && !(got is .Pointer(_)) { fail c.problem(e.id, .Operand { op: symbol, got }) }
-            if !(got is .Float) { c.needs_fixed(e, symbol, got)? }
-            got
-        }
-        .Ternary(condition, yes, no) => {
-            c.condition(condition)
-            let left = c.expr(yes)?
-            let right = c.expr(no)?
-            // Then it only chooses what to do.
-            if left is .Void || right is .Void { return .Void }
-            if left is .Int && right is .Float && c.dialect.target is .Fte && !no.is_whole_number() { return .Float }
-            if yes.is_none() && c.dialect.takes_zero_for_none() && (is_name(right) || right is .Pointer(_)) { return right }
-            // Both sides are what the first one is, but for a number that's written out.
-            if left is .Float && right.is_number() && yes.is_whole_number() { return right }
-            let fits = same_kind(left, right) || (left is .Float || no.is_whole_number()) && c.becomes(no, right, left) || c.becomes_pointer(right, left)
-            if left is .Array(_, _) || !fits { fail c.problem(e.id, .Operands { op: "?:", left, right }) }
-            left
-        }
-        .Cast(ty, value) => {
-            let from = c.expr(value)?
-            let to = c.scope.resolve(ty.view())
-            // Then it can be made whatever else is wanted, with the same bits.
-            if to is .Variant && c.becomes(value, to, from) { return .Variant }
-            if to.problem() is .Some(problem) { fail c.problem(e.id, problem) }
-            if !value.is_none() && !(to is .Void) && !same_kind(from, to) && !(is_word(from) && is_word(to)) && !c.becomes(value, from, to) { fail c.problem(e.id, .BadCast { from, to }) }
-            to
-        }
+        .Compound(op, target, value) => c.compound(e, op, target, value)?
+        .Prefix(op, target) | .Postfix(op, target) => c.step(e, op, target)?
+        .Ternary(condition, yes, no) => c.ternary(e, condition, yes, no)?
+        .Cast(ty, value) => c.cast(e, ty.view(), value)?
         .Otherwise(value, other) => {
             let left = c.expr(value)?
             let right = c.expr(other)?
@@ -128,14 +81,7 @@ priv fn Checker.type_of(mut c: Checker, e: Expr) -> Type fails { Diagnostic } {
             let _ = c.expr(first)?
             c.expr(second)?
         }
-        .Address(target) => {
-            let (ty, refusal) = c.place(target)?
-            // A constant has a place too, but a letter hasn't.
-            let is_letter = target.kind is .Index(whole, _) && c.expr(whole)? is .Str
-            if is_letter || refusal is .Some(d) && !(d.problem is .Constant { .. }) { fail c.problem(e.id, .Operand { op: "&", got: ty }) }
-            if c.dialect.target != .Fte { fail c.problem(e.id, .NeedsFte { what: "`&`" }) }
-            if ty is .Array(of, _) { of.pointer() } else { ty.pointer() }
-        }
+        .Address(target) => c.address(e, target)?
         .Follow(_) => c.place(e)?.0
         .SizeOf(Expr { kind: .Name(name), .. }) if c.scope.has_type(name) => c.size_of(e.id, .Named(name.clone()))?
         .SizeOf(value) => c.size_of(e.id, c.expr(value)?)?
@@ -157,6 +103,79 @@ priv fn Checker.type_of(mut c: Checker, e: Expr) -> Type fails { Diagnostic } {
             of
         }
     }
+}
+
+/// The type of what an operator makes of two values.
+priv fn Checker.binary(mut c: Checker, e: Expr, op: Op, left: Expr, right: Expr) -> Type fails { Diagnostic } {
+    let a = c.expr(left)?
+    let b = c.beside(a, right, c.expr(right)?)
+    a = c.beside(b, left, a)
+    // A `0` is none of whatever it's compared with.
+    if op is .Eq | .Ne && c.dialect.takes_zero_for_none() {
+        if right.is_none() && is_name(a) { b = a.clone() } else if left.is_none() && is_name(b) { a = b.clone() }
+    }
+    if op is .Div | .Mod && c.is_always(right, false) { c.warn(e.id, .DividesByZero) }
+    let .Some(result) = c.binary_result(op, a, b) else { fail c.problem(e.id, .Operands { op: op.symbol(), left: a, right: b }) }
+    // A number that's known can be compared as an `int`, if it has no fraction.
+    if !c.has_opcode(op, a, b) && !(op is .Eq | .Ne && (c.is_whole_number(left) || c.is_whole_number(right))) { c.needs_fixed(e, op.symbol(), if a is .Float { b } else { a })? }
+    result
+}
+
+/// The type of `target += value`, or one like it.
+priv fn Checker.compound(mut c: Checker, e: Expr, op: Op, target: Expr, value: Expr) -> Type fails { Diagnostic } {
+    let left = c.target(target)?
+    let right = c.beside(left, value, c.expr(value)?)
+    let got = c.binary_result(op, left, right) ?? .Void
+    let fits = same(got, left) || got.is_number() && left.is_number() || !(got is .Void) && c.casts(e.id, got, left)
+    if !fits { fail c.problem(e.id, .Operands { op: "${op.symbol()}=", left, right }) }
+    if !(left is .Float && right is .Float) && !c.has_opcode(op, left, right) { c.needs_fixed(e, "${op.symbol()}=", if left is .Float { right } else { left.clone() })? }
+    left
+}
+
+/// The type of `++target`, or one like it.
+priv fn Checker.step(mut c: Checker, e: Expr, op: Op, target: Expr) -> Type fails { Diagnostic } {
+    let got = c.target(target)?
+    let symbol = "${op.symbol()}${op.symbol()}"
+    if !got.is_number() && !(got is .Pointer(_)) { fail c.problem(e.id, .Operand { op: symbol, got }) }
+    if !(got is .Float) { c.needs_fixed(e, symbol, got)? }
+    got
+}
+
+/// The type of `condition ? yes : no`.
+priv fn Checker.ternary(mut c: Checker, e: Expr, condition: Expr, yes: Expr, no: Expr) -> Type fails { Diagnostic } {
+    c.condition(condition)
+    let left = c.expr(yes)?
+    let right = c.expr(no)?
+    // Then it only chooses what to do.
+    if left is .Void || right is .Void { return .Void }
+    if left is .Int && right is .Float && c.dialect.target is .Fte && !no.is_whole_number() { return .Float }
+    if yes.is_none() && c.dialect.takes_zero_for_none() && (is_name(right) || right is .Pointer(_)) { return right }
+    // Both sides are what the first one is, but for a number that's written out.
+    if left is .Float && right.is_number() && yes.is_whole_number() { return right }
+    let fits = same_kind(left, right) || (left is .Float || no.is_whole_number()) && c.becomes(no, right, left) || c.becomes_pointer(right, left)
+    if left is .Array(_, _) || !fits { fail c.problem(e.id, .Operands { op: "?:", left, right }) }
+    left
+}
+
+/// The type of `(ty)value`.
+priv fn Checker.cast(mut c: Checker, e: Expr, ty: Type, value: Expr) -> Type fails { Diagnostic } {
+    let from = c.expr(value)?
+    let to = c.scope.resolve(ty)
+    // Then it can be made whatever else is wanted, with the same bits.
+    if to is .Variant && c.becomes(value, to, from) { return .Variant }
+    if to.problem() is .Some(problem) { fail c.problem(e.id, problem) }
+    if !value.is_none() && !(to is .Void) && !same_kind(from, to) && !(is_word(from) && is_word(to)) && !c.becomes(value, from, to) { fail c.problem(e.id, .BadCast { from, to }) }
+    to
+}
+
+/// The type of `&target`.
+priv fn Checker.address(mut c: Checker, e: Expr, target: Expr) -> Type fails { Diagnostic } {
+    let (ty, refusal) = c.place(target)?
+    // A constant has a place too, but a letter hasn't.
+    let is_letter = target.kind is .Index(whole, _) && c.expr(whole)? is .Str
+    if is_letter || refusal is .Some(d) && !(d.problem is .Constant { .. }) { fail c.problem(e.id, .Operand { op: "&", got: ty }) }
+    if c.dialect.target != .Fte { fail c.problem(e.id, .NeedsFte { what: "`&`" }) }
+    if ty is .Array(of, _) { of.pointer() } else { ty.pointer() }
 }
 
 /// The type of a property of an `accessor`.
