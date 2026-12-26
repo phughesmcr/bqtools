@@ -1,6 +1,6 @@
 # bqvis
 
-`bqvis` works out which parts of a level can be seen from which, on every core, and writes that into the level. Without it, a game draws and sends everything, which is slow in a large level. It takes the place of the `vis` tools of id and of ericw-tools. The work itself is done by a library, [vis](../../pkg/vis/README.md), which also says how it works and what it does differently.
+`bqvis` works out which parts of a level can be seen from which, on every core, and writes that into the level. Without it, a game draws and sends everything, which is slow in a large level. It works for Quake, Hexen II, Half-Life and Quake II. It takes the place of the `vis` tools of id and of ericw-tools. The work itself is done by a library, [vis](../../pkg/vis/README.md), which also says how it works and what it does differently.
 
 From the root of the repository:
 
@@ -19,18 +19,19 @@ blood build bqvis.main
 |---|---|
 | `--portals FILE` | The `.prt` file with the openings between the level's leaves. Without this, it's the one beside the level that has the same name |
 | `--opaque-liquids` | Takes water, slime and lava for walls. This is for levels without a `.prt` file |
-| `--fast` | Only works it out roughly, which is enough while you're still building. Nothing is hidden by mistake, but there's more to draw |
+| `--fast` | Only works it out roughly, in seconds, which is enough while you're still building. Nothing is hidden by mistake, but there's more to draw |
 | `--memory GB` | How much memory it may take: 4 GB if you don't say |
+| `--silent SOUND` | `water`, `sky` or `lava`: seeing it doesn't mean hearing it. For more than one, write this again |
 
 If there's no `.prt` file, the openings come from the level itself. That doesn't work for a level with fences or other textures that have holes, whose names start with `{`. There it says which one it was, and `--portals` takes the file.
 
-Work that takes long says now and then how far it is. The level's file is replaced when all is done, so you can stop with Ctrl-C at any time and still have the old one:
+Work that takes long says now and then how far it is. The level's file is replaced when all is done, so you can stop with Ctrl-C at any time and still have the old one. Every five minutes it writes what it has found so far into a file beside the level, whose name ends in `.bqvis`. The same command goes on from there, and the level comes out as if nobody had stopped it. The file is removed at the end. If you can't wait for that, stop it and give `--fast`: that takes what the file has, and is rough only about the rest. This is how far it is:
 
 ```text
 bqvis: 5120 of 25272 ways through openings, 6 s
 ```
 
-The level also learns where water and sky can be heard, which is wherever they can be seen.
+The level also learns where water and sky can be heard, which is wherever they can be seen. Quake II's levels learn instead from where to where any sound can be heard.
 
 ## Checking a level
 
@@ -48,7 +49,9 @@ leaf 1104 doesn't see leaf 1122, but the line from '-223 1730 66' to '1441 1714 
 bqvis: rogue/pak0.pak:maps/r1m2.bsp: places that the level hides from each other: 5, with 200000 lines
 ```
 
-It ends with exit code 1 if it found something. It counts every pair of leaves once, and lists the first ten. To look for more, `--lines 20000000` draws more lines, and `--seed 2` others. Lines stop at water, slime and lava, since many levels were made to show nothing through them. `--clear-liquids` lets them through.
+It ends with exit code 1 if it found something. It counts every pair of leaves once, and lists the first ten. To look for more, `--lines 20000000` draws more lines, and `--seed 2` others. Lines stop at water, slime and lava, since many levels were made to show nothing through them. `--clear-liquids` lets them through. Hexen II's own levels were made to be seen through at the surface of water, so use it there.
+
+A level can also hide things on purpose. ericw-tools' `func_illusionary_visblocker` is a veil that you walk through but don't see through. The level doesn't say where one is, so `check` takes what it hides for mistakes.
 
 `bqvis` can mend such a level. The old openings are gone, but the tree has them:
 

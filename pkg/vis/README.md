@@ -1,6 +1,6 @@
 # vis
 
-Works out which parts of a level can be seen from which. Engines draw and send only what the table in the level says can be seen from where you are, so that table has to be right: what it leaves out by mistake is a hole in the world. This never touches a file. You bring the level, as [bsp](../bsp/README.md) has it.
+Works out which parts of a level can be seen from which. Engines draw and send only what the table in the level says can be seen from where you are, so that table has to be right: what it leaves out by mistake is a hole in the world. It does this for Quake, Hexen II, Half-Life and Quake II. This never touches a file. You bring the level, as [bsp](../bsp/README.md) has it.
 
 ```text
 let openings = bsp.Portals.from_prt(prt)?          // the openings between the level's leaves, from a `.prt` file
@@ -14,7 +14,10 @@ let visible = solver.finish()
 
 visible.sees(12, 40)                               // whether you see leaf 40 from leaf 12
 visible.store(mut level)?                          // puts it into the level
-vis.set_ambient(mut level)                         // and with it, where water and wind are heard
+vis.set_ambient(mut level, [])                     // and with it, where water and wind are heard
+
+let notes = solver.notes()                         // what it has found so far, as bytes to keep
+solver.go_on_from(notes)                           // a new solver goes on from there, with the same answer in the end
 
 vis.find_roughly(openings)                         // a much quicker answer that has too much in it
 vis.find_refused(level, .Clear, 200000, 1)?        // looks for mistakes in the table of any level
@@ -32,6 +35,7 @@ Whatever takes long uses every core, so it needs `std.tasks.Tasks`. The answer i
 | [rough.blood](rough.blood) | The rough answer, for 64 ways at a time |
 | [solver.blood](solver.blood) | The full answer for a level, in rounds |
 | [full.blood](full.blood) | The full answer for one way through an opening: follows every chain of openings from there |
+| [notes.blood](notes.blood) | What a solver has found so far, so that another can go on from there |
 | [separators.blood](separators.blood) | The planes that bound what can be seen through two openings |
 | [beam.blood](beam.blood) | What lies between those planes, and what a chain can still reach |
 | [memory.blood](memory.blood) | What chains remember, so that later ones needn't look again |
@@ -55,6 +59,14 @@ Most levels come without that file. The tree still knows where each cut is and w
 Water is another choice. `.Clear` lets you see into it. `.Opaque` doesn't, as in the levels that came with Quake.
 
 A `.prt` file has only the corners of its openings, and they are rounded. The plane of a small opening is then a little askew, which far away is a lot. `fit` finds each opening in the level's tree and moves it onto the plane that it was cut from. If more than one opening in a hundred isn't there, or has other leaves on its sides, the file belongs to another level or an older version, and is refused. A few may be wrong, because compilers round too: in a file from ericw-tools it was 8 of 104,649.
+
+## Quake II
+
+Quake II's levels say themselves which leaves are one cluster, and their tables have a row for each cluster. So the answer is about clusters there, also without a `.prt` file. Leaves without a cluster are solid, and nobody sees through them.
+
+There's a second table, for what can be heard: `store` writes that too. A sound gets from a cluster to all that can be seen from any cluster that it sees, as in id's tools. Areas and the doors between them come from the compiler, and engines ask for them as they play. They change nothing here.
+
+There a flag says which walls have holes, and `find_openings` only refuses a level if there's something solid behind one of them.
 
 ## How thick sight is
 
@@ -120,6 +132,7 @@ A plane that is `a` too high at the first opening and `b` too high at the second
 Following every chain would take forever, so they help each other:
 
 - **Rounds.** Openings that see little go first. When one is finished, what it sees is all that a chain can see through it, which spares the later ones most of their work. In what order the cores finish must not change the answer. So 512 ways through openings are done at a time, on every core. They use what earlier rounds found, and nothing of their own round.
+- **Patience.** Few ways take minutes by themselves, and all cores would wait for the last one of a round. So a way that has looked at a million openings is put off until the others are done. What they found spares it some of the work, and it may look at eight times as many then. The limit counts openings, not seconds, so it's the same on every computer.
 - **Memory.** A chain ends where an earlier one came through with at least as much of both openings, and could go everywhere that this one can.
 - **Looking ahead.** Every few steps, a quick search finds out which leaves the beam between the planes can still reach at all.
 
@@ -136,13 +149,20 @@ These are seconds by the clock. For blood-qbsp they include making the level, wh
 
 The work is the same with any number of cores: 16 to 17 seconds for lqdm2, added up over one, three or four, and the same bytes in the end. What's lost with many cores is the wait for the last ways of a round. By the clock lqdm2 takes 16 seconds with one core, 5.7 with three, 4.4 with four and 1.9 with all twelve, of which four are slower ones.
 
-Very large levels still take long. After ten minutes on twelve busy cores, 58,880 of the 159,742 ways through ad_swampy's openings were done, the easy ones first.
+Very large levels still take long. shib2, from a mod called Shibboleth, has 12,542 leaves and 97,798 ways through openings. On twelve cores that were busy with other work too, half an hour wasn't enough. But a `Solver` can stop at any time, and is rough only about what isn't done, so `bqvis --fast` can take what's there:
+
+| After | Ways done | Leaves seen on average |
+|---|---|---|
+| the rough answer | 0 | 4,286 |
+| 10 minutes | 47,250 | 3,980 |
+| 20 minutes | 78,351 | 2,532 |
+| 30 minutes | 90,837 | 1,539 |
 
 ## Water and wind
 
 Each leaf also says how loud water, sky, slime and lava are there, and the engine plays their sounds as you walk around. `set_ambient` takes that from the table: 255 wherever a wall with such a texture can be seen, and 0 everywhere else. id's `vis` has code for something in between that goes by distance, but it never comes to use, and none of Quake's 38 levels has any other number.
 
-With id's own tables, every byte for water, sky and slime comes out as it is in those levels, in all 35,566 leaves. With the tables made here, 64 of 106,698 differ, because a leaf no longer sees some far-off water or sky. Slime counts as water, as in id's `vis`. Lava has a place of its own, as in the `vis` that id published. Quake's levels have 0 there, so an older one must have made them. You can't hear the difference, since Quake has no sound for it.
+With id's own tables, every byte for water, sky and slime comes out as it is in those levels, in all 35,566 leaves. With the tables made here, 64 of 106,698 differ, because a leaf no longer sees some far-off water or sky. Half-Life's liquids start with `!` and count too. Quake II's levels have no such numbers. Slime counts as water, as in id's `vis`. Lava has a place of its own, as in the `vis` that id published. Quake's levels have 0 there, so an older one must have made them. You can't hear the difference, since Quake has no sound for it.
 
 ## Differences
 
@@ -150,6 +170,10 @@ With id's own tables, every byte for water, sky and slime comes out as it is in 
 - **Both ways.** Two leaves see each other or they don't: a pair counts only if it was found from both ends. id's tables have pairs that count one way only.
 - **The same answer every time.** In id's `vis`, an opening helps those that happen to be worked on after it's done. Here that goes by rounds, so neither the number of cores nor chance changes a bit.
 - **Without a `.prt` file.** The openings of a finished level can come from its tree.
+- **All that can be heard.** In Quake II's levels, ericw-tools leaves out the clusters after the last whole 64 when it works out what can be heard, and so all of them in a level with fewer than 64. Here none is left out.
+- **No sight distance.** ericw-tools can stop sight after so many units (`-visdist`). That leaves holes in the distance unless there's fog, so it isn't here.
+
+For 150 test maps of ericw-tools, for all games but Hexen II, its answer and this one were compared. 145 are the same, bit for bit. In the others, a few pairs near gaps of hardly any width differ. Five million random lines through four of these found no mistake in either.
 
 So this sees a little less than id's `vis` did when Quake's levels were made. Water is opaque here, as it was there:
 
@@ -169,5 +193,7 @@ To make sure, four million random lines were tried for each of those 406, from o
 `find_refused` draws straight lines at random and follows them through the level's tree. It knows nothing of openings, so it doesn't repeat their mistakes. If a line gets from one leaf to another, the table has to say that they see each other. It works for any level, whichever tool made its table. A line that comes within 0.002 units of a plane stops there, because both answers would do. So no line gets through a leaf thinner than that, and those have a test of their own.
 
 The tests do that with levels that are made up at random, and they compare the fast ways with slow ones that follow one opening at a time. For levels that are the same at every height, they work out the truth itself, by trying every line that only just gets past two corners.
+
+Levels that others made are a test too. In the first three levels of Quake II's demo, five million lines get through between 71, 35 and 129 pairs of clusters that id's own table hides from each other, and in Hexen II's demo between 20, 4 and 15 pairs of leaves. In the tables made here for the same levels they found no mistake.
 
 A million random lines through each of the 38 levels of Quake found nothing that the full answer leaves out, nor did twenty million through each of e1m1, e1m3, e4m8, and lqdm1 and lqdm2 of LibreQuake. Random lines alone aren't enough, though. An early version said that two leaves of e1m1 don't see each other, though there's a tiny gap, and twenty million lines didn't notice. What did was to try millions of lines between just those leaves that see each other in id's table and not in the answer.

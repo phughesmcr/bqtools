@@ -17,6 +17,7 @@ pub struct VisCommand {
     @cli.Command(help: "take water, slime and lava for walls. This is for levels without a .prt file") opaque_liquids: bool,
     @cli.Command(help: "only work it out roughly. It takes seconds, but players' computers have more to draw") fast: bool,
     @cli.Command(value_name: "GB", help: "how much memory it may take; 4 if you don't say") memory: Option<u64>,
+    @cli.Command(value_name: "SOUND", help: "water, sky or lava: where one sees it, one doesn't hear it (can be repeated)") silent: Vec<vis.Sound>,
 }
 
 pub fn VisCommand.run(command: VisCommand) needs { std.sys.Clock, std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } fails { std.sys.IoError, CliError } {
@@ -26,12 +27,16 @@ pub fn VisCommand.run(command: VisCommand) needs { std.sys.Clock, std.sys.Fs, st
     if command.output.is_none() && !pak.is_empty() { fail CliError.about(input, "a level in a PAK stays as it is: say where to write it with -o") }
     let (level, format) = read_level(input)?
     let openings = find_openings(command, level)?
-    let visible = if command.fast { vis.find_roughly(openings) } else { work_out(openings, command.memory ?? 4)? }
+    let output = command.output ?? input
+    let notes = output.with_extension_str("bqvis")
+    let visible = if command.fast { work_out_roughly(openings, command.memory ?? 4, notes) } else { work_out(openings, command.memory ?? 4, notes)? }
     visible.store(mut level) catch { bsp.TooBig { .. } => fail CliError.about(input, TOO_BIG) }
-    vis.set_ambient(mut level)
+    vis.set_ambient(mut level, command.silent)
     let bytes = level.to_bytes(format) catch { bsp.TooBig { .. } => fail CliError.about(input, TOO_BIG) }
-    save(command.output ?? input, bytes, pak)?
-    std.sys.Stdio.write_out("the average leaf sees ${tenths(visible.average())} of ${openings.clusters.len()}\n")?
+    save(output, bytes, pak)?
+    if !command.fast && notes is .Some(path) { remove_notes(path) }
+    let place = if format.game() is .Quake2 { "cluster" } else { "leaf" }
+    std.sys.Stdio.write_out("the average $place sees ${tenths(visible.average())} of ${openings.clusters.len()}\n")?
 }
 
 priv const TOO_BIG: str = "the level is too big for its format"
@@ -39,7 +44,6 @@ priv const TOO_BIG: str = "the level is too big for its format"
 priv fn read_level(path: std.path.OsPath) -> (bsp.Level, bsp.Format) needs { std.sys.Fs } fails { CliError } {
     let bytes = read_file(path)?
     let format = try { bsp.File.from_bytes(bytes)?.format() } catch { e => fail CliError.about(path, e.message()) }
-    if format.game() is .Quake2 { fail CliError.about(path, "a level for ${format.game().name()}, which can't be done yet") }
     (bsp.Level.from_bytes(bytes) catch { e => fail CliError.about(path, e.message()) }, format)
 }
 
@@ -77,15 +81,46 @@ priv fn prt_beside(level: std.path.OsPath) -> Option<std.path.OsPath> needs { st
     if (try std.sys.Fs.stat_os(path)) is .Ok(_) { .Some(path) } else { .None }
 }
 
-/// The full answer. If it takes long, it says now and then how far it is.
-priv fn work_out(openings: bsp.Portals, gigabytes: u64) -> vis.Visible needs { std.sys.Clock, std.sys.Stdio, std.tasks.Tasks } fails { CliError } {
-    let solver = vis.Solver.new(openings, std.num.min(gigabytes, 1000000) * GIGABYTE) catch {
+/// The rough answer, but the full one wherever somebody has already ended a longer work on it.
+priv fn work_out_roughly(openings: bsp.Portals, gigabytes: u64, notes: Option<std.path.OsPath>) -> vis.Visible needs { std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } {
+    if notes is .Some(path) && (try std.sys.Fs.read_os(path)) is .Ok(found) && (try new_solver(openings, gigabytes)) is .Ok(solver) {
+        if solver.go_on_from(found) {
+            let progress = solver.progress()
+            std.sys.Stdio.eprintln("bqvis: ${path.display_safe()} has ${progress.done} of ${progress.all} ways through openings already")
+            return solver.finish()
+        }
+    }
+    vis.find_roughly(openings)
+}
+
+priv fn new_solver(openings: bsp.Portals, gigabytes: u64) -> vis.Solver needs { std.tasks.Tasks } fails { vis.TooMuchMemory } {
+    vis.Solver.new(openings, std.num.min(gigabytes, 1000000) * GIGABYTE)?
+}
+
+/// The full answer. If it takes long, it says now and then how far it is, and writes down what it has found so far. It goes
+/// on from there if somebody ended it.
+priv fn work_out(openings: bsp.Portals, gigabytes: u64, notes: Option<std.path.OsPath>) -> vis.Visible needs { std.sys.Clock, std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } fails { CliError } {
+    let solver = new_solver(openings, gigabytes) catch {
         vis.TooMuchMemory { bytes } => fail CliError { why: "this takes ${(bytes + GIGABYTE - 1) / GIGABYTE} GB of memory: allow that with --memory, or use --fast" }
+    }
+    if notes is .Some(path) && (try std.sys.Fs.read_os(path)) is .Ok(found) {
+        if solver.go_on_from(found) {
+            std.sys.Stdio.eprintln("bqvis: going on from ${path.display_safe()}, with ${solver.progress().done} ways done")
+        } else {
+            std.sys.Stdio.eprintln("bqvis: ${path.display_safe()} is about another version of the level, so this starts anew")
+        }
     }
     let start = std.sys.Clock.now()
     let said = start
+    let noted = start
     while solver.step() {
         let now = std.sys.Clock.now()
+        if notes is .Some(path) && now - noted >= NOTE_EVERY {
+            noted = now
+            if (try std.sys.Fs.write_atomic_os(path, solver.notes())) is .Err(e) {
+                std.sys.Stdio.eprintln("bqvis: ${path.display_safe()}: ${e.kind.message()}, so there's nothing to go on from if this is ended")
+            }
+        }
         // The longer it takes, the less often anybody looks.
         if now - said < std.num.max(5 * SECOND, (now - start) / 10) { continue }
         said = now
@@ -95,10 +130,20 @@ priv fn work_out(openings: bsp.Portals, gigabytes: u64) -> vis.Visible needs { s
     solver.finish()
 }
 
+/// Most levels are done before there are any.
+priv fn remove_notes(path: std.path.OsPath) needs { std.sys.Fs, std.sys.Stdio } {
+    std.sys.Fs.remove_os(path) catch {
+        std.sys.IoError { kind, .. } => if !(kind is .NotFound) { std.sys.Stdio.eprintln("bqvis: ${path.display_safe()}: ${kind.message()}, so remove this file yourself") }
+    }
+}
+
 priv const GIGABYTE: u64 = 1000000000
 
 /// In nanoseconds, as the clock counts them.
 priv const SECOND: u64 = 1000000000
+
+/// How often to write down what has been found. Most levels are done before that.
+priv const NOTE_EVERY: u64 = 300 * SECOND
 
 /// With one digit after the point.
 priv fn tenths(number: f64) -> str {
