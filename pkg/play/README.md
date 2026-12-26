@@ -115,6 +115,10 @@ With `chase_active 1`, a camera follows the player. It looks at what the player 
 - It stays off the walls and the doors behind the player. In QuakeSpasm it goes through doors, and right up to a wall it sees what's behind.
 - It doesn't bob, tilt or shake with the player's head.
 
+The weapon in the player's hand keeps its shape whatever `fov` is. In Quake and FTEQW a wide view draws it out, unless `r_viewmodel_fov` says otherwise, and so it does here at 0.
+
+The player can look almost straight up and down, as in QuakeSpasm. In Quake and FTEQW it's 70 degrees up and 80 down.
+
 A shot kicks the view, as in Quake. In FTEQW it only does with `v_gunkick 1`.
 
 What [sound](../sound/README.md#differences) does in another way is there.

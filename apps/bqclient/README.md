@@ -211,9 +211,14 @@ The game runs in 20 frames a second. The view goes on between them: whatever mov
 | `view_cols`, `view_rows` | 120, 38 | How large the view is at most, in cells. 0 is as large as the terminal |
 | `view_maxfps` | 60 | How many pictures a second at most |
 | `fov` | 90 | How many degrees a picture of 4 by 3 shows from left to right |
+| `zoom_fov` | 30 | The same while you look closer: `+zoom` does that as long as its key is down, and `togglezoom` until you say it again. You turn as much slower meanwhile |
 | `chase_active` | 0 | 1 looks at you from behind, over your shoulder or your head |
 | `chase_back`, `chase_right`, `chase_up` | 100, 0, 16 | How far that camera is from your eyes, if there's room |
-| `r_drawviewmodel` | 1 | Whether the weapon in your hand shows |
+| `r_drawviewmodel` | 1 | Whether the weapon in your hand shows. Between 0 and 1 you can look through it |
+| `r_viewmodel_fov` | 90 | The field of view that the weapon is drawn for, whatever `fov` is, so that a wide view doesn't draw it out. 0 is as `fov` |
+| `cl_gun_x`, `cl_gun_y`, `cl_gun_z` | 0, 0, 0 | How far it's moved to the right, up and ahead, in units |
+| `cl_bob` | 0.02 | How far you bob up and down when you walk. 0 keeps the view level |
+| `cl_rollangle` | 2 | How many degrees the view tilts when you step to the side |
 | `r_enhancedmodels` | 1 | Whether monsters and items look as in the rerelease of Quake, if the game has its newer models. What a mod brings itself always wins over that |
 | `r_dynamic` | 1 | Whether explosions, shots, rockets and powers light up what's around them |
 | `gl_texturemode` | nn | How sharp textures are: `nn` is sharp, `ll` is smooth, and `nll` is sharp near by and smooth far away. [render](../../pkg/render/README.md#smooth-textures) has them all |
@@ -228,6 +233,7 @@ The game runs in 20 frames a second. The view goes on between them: whatever mov
 | `gamma` | 0.7 | How bright the dark parts are: below 1 brighter, above 1 darker |
 | `contrast` | 1.3 | How many times as bright all of it is, after that |
 | `cl_yawspeed`, `cl_pitchspeed` | 140, 150 | How fast you turn, and look up and down, in degrees per second |
+| `cl_minpitch`, `cl_maxpitch` | -89, 89 | How far up and down you can look, in degrees. In Quake that's -70 and 80, and on a QuakeWorld server it's no more than that |
 
 `view_cols 0` in the console changes one, and `seta view_cols 0` with `saveconfig` keeps it.
 
