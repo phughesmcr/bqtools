@@ -119,6 +119,7 @@ Without a level, the menu lies over the game's own [recordings](../bqclient/READ
 - **Levels** has every level of the game, with the name that its maker gave it. Type a part of either to find one, and Escape to see all again. Then choose how hard it should be.
 - **Mods** has the mods and mission packs beside your `id1`, for each Quake that it found, and changes to the one that you choose.
 - **Save** has twelve places, `s0` to `s11`. **Load** has the newest save first, and also those that you made with F6 or in the console, and [those that the game makes by itself](../bqclient/README.md#saves-and-the-config).
+- **Options** has a page for each thing: the mouse and gamepad, the picture, the view and your weapon, the status bar and text, sound, and the game. The end of a page says what the setting is called in the console. **Reset to defaults** asks first. `menu_options` opens such a page too, with `mouse`, `picture`, `view`, `hud`, `sound`, `game` or `reset` after it.
 - **Keys**: Enter waits for a new key, and Backspace takes all keys from a line. A line has three at most.
 - What you change there goes into your config as you leave the page, along with what you changed in the console. So the next game has it too, and so has `bqclient`.
 
@@ -180,7 +181,7 @@ Nearly all [settings of bqclient](../bqclient/README.md#the-view) work here as w
 | `gl_texture_anisotropy` | 1 | Up to 16. How much of a floor or a wall that you see at a flat angle the graphics card puts into each pixel. So what is far away on it stays clear |
 | `cl_maxfps` | 0 | How many pictures a second at most. 0 is as many as the display shows |
 | `crosshair` | 1 | What marks the middle of the view, where a shot goes: 1 is a cross, 2 a dot, and 0 nothing |
-| `crosshaircolor` | 255 255 255 | Its red, green and blue, from 0 to 255 |
+| `crosshaircolor` | 0xffffff | Its red, green and blue, as `0x00ff00` or as `0 255 0` |
 | `scr_crosshairscale` | 1 | How much larger it is than usual |
 | `crosshairalpha` | 1 | How much it hides, from 0 to 1 |
 | `scr_showfps` | 0 | 1 shows how many pictures there are in a second, in the lower right corner |
