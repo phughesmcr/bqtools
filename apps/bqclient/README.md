@@ -197,6 +197,7 @@ The console then says where the others find you, such as `connect 192.168.1.5`. 
 | `skill 2` | How hard the next `map` is, from 0 to 3 |
 | `fraglimit 20`, `timelimit 15` | The level ends after so many kills by one player, or so many minutes. Both count at once |
 | `listen 0` | Nobody else can come, and those who are here stay. `listen` alone says how many are |
+| `maxspectators 2` | How many can come only to watch, [with FTEQW](../../pkg/serve/README.md#those-who-only-watch): 8 at first |
 | `port 26005` | Where they join from the next game on |
 | `status`, `kick NAME` | Who plays, and to show somebody out |
 | `sv_cheats 1` | Lets everyone use `god`, `give` and the like |

@@ -95,9 +95,17 @@ FTEQW's client and ours have both fetched such a program from here, and its two 
 
 Players of Quake's own protocol only get the game's usual looks, as if they had no such program.
 
+### Those who only watch
+
+Players of QuakeWorld's protocol can join to watch, as FTEQW's do with `spectator 1`. They fly through walls and all, or see through the eyes of a player, with that player's weapon, health and ammunition. How many can come is up to the setting `maxspectators`: 8 at first, and up to 16. They take no player's place.
+
+The game's program doesn't know that they're there, so they can't change how a game goes. All read what they say, and only the others who watch read what they say to their team. In a game where that's too much help, `maxspectators 0` keeps them out.
+
+FTEQW's client has flown over e1m1 here, followed a player, let go of them and talked. We haven't tried ezQuake's.
+
 ### What stays out
 
-Spectators, skins and the short message for nails. Players of QuakeWorld who don't know chunks get no files. A camera that a program sets elsewhere doesn't show, and changes to `sv_friction` and `sv_accelerate` count from the next level. Hexen II's own way to move isn't QuakeWorld's, so its games speak only Quake's.
+Skins and the short message for nails. Players of QuakeWorld who don't know chunks get no files. A camera that a program sets elsewhere doesn't show, and changes to `sv_friction` and `sv_accelerate` count from the next level. Hexen II's own way to move isn't QuakeWorld's, so its games speak only Quake's.
 
 ## Recording a game
 
@@ -126,6 +134,8 @@ for messages in recorder.tell(view, events, scores) { demo.push_frame(mut file, 
 - **A player's half may ask a hundred things a second.** In FTEQW there's no limit.
 - **Fair shots go back 200 milliseconds at most, and hit monsters too.** FTEQW goes back as far as a player's connection takes, and only for other players.
 - **A player gets no file of id's from here.** FTEQW and mvdsv keep back what's in a PAK of id's. Here it also stays if it's unpacked.
+- **Those who watch don't run any of the game's program.** In QuakeWorld they do, if it has `SpectatorConnect`, `SpectatorThink` or `SpectatorDisconnect`.
+- **What others say to a player alone stays with that player**, also if somebody watches through their eyes. The game's own words to them show.
 - **`status` doesn't say where players are.** Quake tells everyone the others' addresses.
 
 | File | |
@@ -137,6 +147,7 @@ for messages in recorder.tell(view, events, scores) { demo.push_frame(mut file, 
 | [world.blood](world.blood) | How players with QuakeWorld's protocol get into a level |
 | [world_sight.blood](world_sight.blood) | What they see, as changes to what they saw before |
 | [steps.blood](steps.blood) | How they move |
+| [watching.blood](watching.blood) | Those who only watch |
 | [far_half.blood](far_half.blood) | What the game's program and the one on a player's machine say to each other |
 | [gifts.blood](gifts.blood) | Files of the level for those who lack them |
 | [notice.blood](notice.blood) | What happens in the game, as messages |

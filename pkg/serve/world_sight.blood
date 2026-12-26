@@ -18,6 +18,15 @@ struct Sight {
     targets: Vec<(qcvm.Entity, qcvm.Vec3)>
 }
 
+/// Whom an answer is for, and what they see.
+struct Viewer {
+    view: qcserver.View
+    /// The player whose eyes these are. The world stands for somebody who flies around and only watches.
+    eyes: qcvm.Entity
+    /// The body of a watcher, who has no entity.
+    body: Option<qw.Player> = .None
+}
+
 /// The most things in sight, for players whose machines have room for more than id's, and for the others.
 priv const MOST_IN_SIGHT: u64 = 256
 priv const MOST_FOR_OLD: u64 = 64
@@ -64,7 +73,8 @@ priv fn World.base(mut w: World) -> Option<Map<u32, protocol.Look>> {
 }
 
 /// Says what has changed about the player: health, ammunition and so on, how fast they may run, and that the level is over.
-fn World.tell_numbers(mut w: World, o: Opening, server: qcserver.Server, view: qcserver.View, player: qcvm.Entity, mut sure: Mail) fails { qcvm.Fault.Kind } {
+fn World.tell_numbers(mut w: World, o: Opening, server: qcserver.Server, viewer: Viewer, mut sure: Mail) fails { qcvm.Fault.Kind } {
+    let view = viewer.view
     let status = o.status(view)
     let stats: Vec<(u8, i32)> = [
         (qw.STAT_HEALTH, status.health), (qw.STAT_ARMOUR, status.armour.to_i32()), (qw.STAT_AMMO, status.ammo.to_i32())
@@ -79,7 +89,7 @@ fn World.tell_numbers(mut w: World, o: Opening, server: qcserver.Server, view: q
         sure.say(.Common(.Stat { stat, value }))
     }
     w.stats = stats
-    w.tell_rules(server.step_rules(player)?, mut sure)
+    w.tell_rules(server.step_rules(viewer.eyes)?, mut sure)
     let kick = view.status.punch.x
     // It has been fading since the last shot, so only a new one makes it larger.
     if kick < w.kick - 0.5 { sure.say(.Kick { is_big: kick <= BIG_KICK }) }
@@ -102,13 +112,13 @@ priv fn World.tell_rules(mut w: World, rules: movement.Rules, mut sure: Mail) {
 
 /// The next answer, of up to `room` bytes. `moved` is when the players on other machines did something last, and `descriptions`
 /// is what `FarHalf.describe` has for it.
-fn World.answer(mut w: World, o: Opening, server: qcserver.Server, view: Option<qcserver.View>, player: qcvm.Entity, moved: Map<u32, u64>, descriptions: Vec<qw.Description>, room: u64, now: u64) -> Vec<u8> fails { qcvm.Fault.Kind } {
+fn World.answer(mut w: World, o: Opening, server: qcserver.Server, viewer: Option<Viewer>, moved: Map<u32, u64>, descriptions: Vec<qw.Description>, room: u64, now: u64) -> Vec<u8> fails { qcvm.Fault.Kind } {
     let answer = qw.Writer.onto([], w.extras)
     if w.unanswered > 1 { answer.push(.Choked { packets: std.num.min(w.unanswered - 1, 255).to_u8() }) ?? {} }
     if !descriptions.is_empty() { answer.push(.Descriptions(descriptions.clone())) ?? {} }
     let loose = w.loose.take()
     let rest: Vec<u8> = if loose.is_empty() { [] } else { loose[0].clone() }
-    if view is .Some(seen) { w.show(mut answer, o, server, seen, player, moved, room - std.num.min(rest.len(), room), now)? }
+    if viewer is .Some(seen) { w.show(mut answer, o, server, seen, moved, room - std.num.min(rest.len(), room), now)? }
     let packet = answer.into_bytes()
     if packet.len() + rest.len() <= room { packet.push_bytes(rest) }
     w.unanswered = 0
@@ -124,19 +134,21 @@ fn World.is_ready(w: World, now: u64) -> bool { w.unanswered > 0 && w.clear_at <
 
 /// Shows the players first and then the nearest things. What there's no room for stays as the player's machine has it.
 priv fn World.show(
-    mut w: World, mut answer: qw.Writer, o: Opening, server: qcserver.Server, view: qcserver.View, player: qcvm.Entity, moved: Map<u32, u64>, room: u64, now: u64
+    mut w: World, mut answer: qw.Writer, o: Opening, server: qcserver.Server, viewer: Viewer, moved: Map<u32, u64>, room: u64, now: u64
 ) fails { qcvm.Fault.Kind } {
+    let view = viewer.view
+    if viewer.body is .Some(own) { answer.push(.Player(own.clone())) ?? {} }
     let (since, base) = (w.since, w.base())
     let before = base ?? Map.new()
     let left = room.to_i64() - answer.bytes().len().to_i64() - ENTITIES_HEAD
     let things: Vec<(u32, protocol.Look)> = []
     let changes: Vec<qw.EntityChange> = []
     let most = if w.extras.takes_more_things() { MOST_IN_SIGHT } else { MOST_FOR_OLD }
-    for i in nearest_first(server, player, view) {
+    for i in nearest_first(server, viewer.eyes, view) {
         let thing = view.things[i]
         if server.is_client(thing.entity) {
             let start = answer.bytes().len()
-            if o.player_of(server, thing, player, view, moved, now)? is .Some(seen) {
+            if o.player_of(server, thing, viewer, moved, now)? is .Some(seen) {
                 // A model with too high a number looks like the usual one. Without themselves, players would be nowhere.
                 answer.push(.Player(seen.clone())) catch { protocol.Unfit {} => answer.push(.Player(qw.Player { model: .None, ..seen })) ?? {} }
             }
@@ -168,7 +180,7 @@ priv fn World.show(
     things.sort_by_key { thing => thing.0 }
     changes.sort_by_key { change => change.entity() }
     answer.push(.Entities { since: if base is .Some(_) { since } else { .None }, changes }) ?? {}
-    w.sights.push(Sight { packet: w.number, at: now, things, targets: targets_in(server, view, player)? })
+    w.sights.push(Sight { packet: w.number, at: now, things, targets: targets_in(server, view, viewer.eyes)? })
     // A player who asks for nothing gets everything each time.
     if since is .None { while w.sights.len() > MOST_REMEMBERED.to_u64() { let _ = w.sights.try_remove(0) } }
 }
@@ -197,11 +209,12 @@ priv fn World.size_of(w: World, change: qw.EntityChange) -> Option<i64> {
     .Some(scratch.bytes().len().to_i64() - ENTITIES_HEAD)
 }
 
-/// How a player looks to another, or their own body to themselves. That's always there.
-priv fn Opening.player_of(o: Opening, server: qcserver.Server, thing: qcserver.Thing, player: qcvm.Entity, view: qcserver.View, moved: Map<u32, u64>, now: u64) -> Option<qw.Player> fails { qcvm.Fault.Kind } {
+/// How a player looks to another, or their own body to themselves. That's always there, also for whoever sees through their eyes.
+priv fn Opening.player_of(o: Opening, server: qcserver.Server, thing: qcserver.Thing, viewer: Viewer, moved: Map<u32, u64>, now: u64) -> Option<qw.Player> fails { qcvm.Fault.Kind } {
     let e = thing.entity
-    let is_own = e == player
-    let look = o.look_of(thing) ?? (if is_own { protocol.Look { origin: place(thing.origin) } } else { return .None })
+    let has_eyes = e == viewer.eyes
+    let is_own = has_eyes && viewer.body is .None
+    let look = o.look_of(thing) ?? (if has_eyes { protocol.Look { origin: place(thing.origin) } } else { return .None })
     let is_dead = server.whole(e, .Health)? <= 0
     let age = if moved.lookup(e.index) is .Some(last) { std.num.min((now - last) / net.MILLISECOND, 255).to_u8() } else { 0 }
     let input = server.input(e)?
@@ -216,7 +229,7 @@ priv fn Opening.player_of(o: Opening, server: qcserver.Server, thing: qcserver.T
         velocity: place(server.vm.vector(e, .Velocity)?)
         model: if look.model == 0 || o.model(PLAYER_MODEL) == .Some(look.model) { .None } else { .Some(look.model) }
         skin: (look.skin & 0x7f).to_u8(), effects: (look.effects & KNOWN_EFFECTS).to_u8()
-        weapon_frame: if is_own { std.num.clamp(view.status.weapon_frame, 0, 255).to_u8() } else { 0 }
+        weapon_frame: if has_eyes { std.num.clamp(viewer.view.status.weapon_frame, 0, 255).to_u8() } else { 0 }
         is_dead, is_gib: server.vm.vector(e, .Mins)?.z > FEET, alpha: look.alpha
     })
 }
