@@ -102,7 +102,7 @@ pub fn func_pump(mut w: World, me: qc.Entity) {
 | `self.solid > SOLID_TRIGGER` | `w.ents[me].solid is .Bbox \| .Slidebox \| .Bsp` |
 | `void() run1 = [$run1, run2] { .. };` | `w.animate(me, RUN, run2)`, with a constant for the first frame of each animation |
 | `void() wait = [$stand1, wait] { .. };` | `w.hold(me, STAND)`, if `wait` only ever runs as a `think`, so that it's still there. Otherwise as the next line has it |
-| `self.think = f` in `f` itself | `.Some(f_again)`, a function that calls `f`: Blood 0.0.22 checks a function that stores itself, but can't build it |
+| `self.think = f` in `f` itself | `.Some(f_again)`, a function that calls `f`: Blood 0.0.23 checks a function that stores itself, but can't build it |
 | `self.think = SUB_Remove; self.touch = SUB_Remove;` | `.Some(sub_remove)` and `.Some(sub_remove_touch)`, which passes it on |
 | `self.use = SUB_Null` | `.None`, or the function if something asks whether the field is set |
 | `self.think = world.no_function`, which is how `b2qc` writes `.None` | `.None`, if nothing sets the field |
@@ -131,7 +131,7 @@ pub fn func_pump(mut w: World, me: qc.Entity) {
 | `typedef struct { string mdl; float yaw; } pose;` | `struct Pose { mdl: str = "", yaw: f32 = 0.0 }` |
 | `float counts[4];`, `string names[] = {"a", "b"};` | `[f32; 4]`, in the world, and a `const` that's a `[str; 2]` |
 | `counts[i]` | `w.counts[i.to_u64()]` if `i` is known to be in it. Otherwise `w.counts[std.num.min(i.to_u64(), w.counts.len() - 1)]`: past the end QuakeC takes the last one, and Blood stops |
-| `void(float how = 1) f`, `f ()` | `fn f(mut w: World, how: f32 = 1.0)`, `f(mut w)`. A function that a parameter has by default is written in the call: Blood 0.0.22 doesn't take one there |
+| `void(float how = 1) f`, `f ()` | `fn f(mut w: World, how: f32 = 1.0)`, `f(mut w)`. A function that a parameter has by default is written in the call: Blood 0.0.23 doesn't take one there |
 | `void(float a, optional float b) f`, `f (1)` | `f(mut w, 1.0, 0.0)` |
 | `void(.string field) clear`, `clear (target); clear (message);` | A function for each field that a call names, `clear_target` and `clear_message`. If they all name the same one, it's `clear` |
 | `void(string s, ...) tell`, `tell ("a", 1)` | `fn tell(mut w: World, s: str)`, `tell(mut w, "a")`: a function of the game's own has no way to look at what's passed for `...` |
@@ -181,7 +181,6 @@ With `--std qcc` it also tells you what id's compiler loses:
 - **A variable for functions that has one in it from the start**, as in `void() held = { dprint ("on"); };` with `held = self.think` below it, if something may call the first one. Blood can't have a field of `World` start with a function that takes a `World`. Refused, as are setting one of the engine's functions to another, and an animation whose next function is assigned to.
 - **A monster's function that's called for a door.** Where a field is compared with a function, the answer is only noted for entities that may have held that function, going by what each starts out as. If some entities run a function of their own accord, and something also calls it for one that it found, that one is taken to be of the same kind.
 - **Another name for a field**, as in `.float t_length = length;`, an `int`, a `__variant`, and a `$flush` after a `$frame` line. Refused.
-- **Functions held in variables, given a vector or a text that may change**, as in `self.push (self.origin)`. Blood won't lend them to a function that it doesn't know, which could keep them. The function's type would have to say `move`, and `qc2b` only writes that for functions that it knows. Refused.
 - **The engine's enums as plain numbers**, where two of them are compared for which is more, as in `self.solid > other.solid`, a channel or a range is compared so with anything, or one is given a number that it has no name for, as in `self.solid = 2.5`. Only channels and ranges can be any number. Refused.
 - **Classes, and an `accessor` with properties.** Refused.
 - **Text that isn't UTF-8**, as in a game from the days of code pages, or with Quake's gold letters as bytes from 128 up. A `str` can't hold it. Refused.
