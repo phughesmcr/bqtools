@@ -20,9 +20,8 @@ Everything that can go wrong is an `Error` with a `message`: no card, no room on
 
 | File | |
 |---|---|
-| [card.blood](card.blood) | `Card`: what's copied to the card, and what is drawn in which order |
+| [card.blood](card.blood) | `Card`: what's copied to the card, and what it draws. [strokes](../strokes/README.md) says how, and what the shaders read |
 | [shaders.blood](shaders.blood) | What the card does for each corner and each pixel |
-| [numbers.blood](numbers.blood) | What the shaders read, as Blood's own structs |
 | [gear.blood](gear.blood) | Shaders, memory and textures, each with an owner that has to let go of it |
 | [easel.blood](easel.blood) | The pictures that it draws on, and how |
 | [mac.blood](mac.blood) | The functions of Metal that those two call |
