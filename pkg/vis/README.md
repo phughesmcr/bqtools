@@ -65,7 +65,7 @@ Most levels come without that file. The tree still knows where each cut is and w
 - Walls with holes in their texture, such as grates and vines, are as solid as any other in the tree. Their names start with `{`. The compiler knew that you see through them and left openings there, but the level doesn't say so any more. `find_openings` refuses such a level, and says which texture it was.
 - A `.prt` file can say that several leaves are one cluster, which saves a lot of time later. Without the file each leaf is by itself.
 
-Water is another choice. `.Clear` lets you see into it. `.Opaque` doesn't, as in the levels that came with Quake.
+Water is another choice. `.Clear` lets you see into it. `.Opaque` doesn't, as in the levels that came with Quake and in those of Half-Life: Uplink.
 
 A `.prt` file has only the corners of its openings, and they are rounded. The plane of a small opening is then a little askew, which far away is a lot. `fit` finds each opening in the level's tree and moves it onto the plane that it was cut from. If more than one opening in a hundred isn't there, or has other leaves on its sides, the file belongs to another level or an older version, and is refused. A few may be wrong, because compilers round too: in a file from ericw-tools it was 8 of 104,649.
 
@@ -220,6 +220,18 @@ So this sees a little less than id's `vis` did when Quake's levels were made. Wa
 In all 38 levels, id's tables have 17,829 such pairs. 16,939 count one way only. 466 are two leaves of sky, which nobody can be in. The last 424 are most likely what comes of its tolerance of 0.1 units, or gaps thinner than a hair.
 
 To make sure, four million random lines were tried for each of those 406, from one leaf to the other, and 100,000 for each one-way pair. None got through.
+
+It's the same with Valve's tables, in all ten levels of Half-Life: Uplink. With clear water there's far more to see than they say, and nearly all of that is between air and water:
+
+| Level | Valve | Here, opaque | Here, clear |
+|---|---|---|---|
+| t0a0b2 | 157.6 | 156.9 | 180.5 |
+| t0a0c | 130.7 | 129.8 | 155.7 |
+| hldemo3 | 147.7 | 145.7 | 159.7 |
+
+There are pairs that only this finds, too. Of the 541 in hldemo3 that Valve's table hides both ways, lines got through between at least 233. In t0a0c there are 8, and none got through there.
+
+Some of those are really too many. A chain only cuts what lies ahead. id's `vis` can also cut the first opening again, down to what still sees the last one. With that, the average leaf sees about 0.1 fewer at most in seven levels of Quake and Uplink, but it takes about half as much work again. So it's left out.
 
 ## Is it right?
 
