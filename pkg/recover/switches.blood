@@ -1,0 +1,155 @@
+/// Finds the `switch`es of programs that have no instructions for them. There a `switch` is a row of comparisons, each with a
+/// jump to its case, and then a jump to the `default` or past it all. `fteqcc` puts the row after the cases, and `bqcc` before.
+namespace recover
+
+/// The comparisons of a `switch`, from block `first` up to `end`.
+priv struct Row {
+    subject: Value
+    cases: Vec<Case>
+    first: u64
+    end: u64
+}
+
+/// The first global, which is 0 as a value of any type.
+priv const NOTHING: u64 = 0
+
+fn find_switches(p: progs.Program, l: Layout, mut blocks: Vec<Block>, mut variables: Vec<Variable>) {
+    // id's compiler has none.
+    if l.maker is .Qcc { return }
+    let arrivals = arrivals_of(blocks)
+    for k in 0..blocks.len() {
+        let .Switch(subject, cases, rest, table) = blocks[k].end.clone() else { continue }
+        let after = table
+        while after < blocks.len() && blocks[after].end is .Table {
+            after += 1
+        }
+        if after == blocks.len() || !blocks[after].steps.is_empty() || !(blocks[after].end is .Jump(_)) { continue }
+        // The jump after the table is that of the `default`, or what comes after the `switch` if a `break` goes there.
+        if arrivals[after] == 0 { blocks[after].end = .Table } else if rest != after { blocks[k].end = .Switch(subject, cases, after, table) }
+    }
+    let k: u64 = 0
+    while k < blocks.len() {
+        if row_at(p, l, blocks, arrivals, k) is .Some(row) {
+            let (rest, end) = where_rest_goes(blocks, arrivals, row, k)
+            if fits(blocks, row, k, rest, end) {
+                let subject = taken_back(mut blocks, mut variables, k, row)
+                for i in row.first..end {
+                    // The first comparison ends a block that can do other things before.
+                    if i != k { blocks[i].end = .Table }
+                }
+                blocks[k].end = .Switch(subject, row.cases, rest, std.num.max(row.first, k + 1))
+            }
+        }
+        k += 1
+    }
+}
+
+/// How many jumps go to each block.
+fn arrivals_of(blocks: [Block]) -> Vec<u64> {
+    let arrivals: Vec<u64> = Vec.filled(blocks.len() + 1, 0)
+    for block in blocks {
+        match block.end {
+            .Jump(to) | .Branch(_, _, to) => arrivals[to] += 1
+            .Switch(_, cases, rest, _) => {
+                arrivals[rest] += 1
+                for case in cases {
+                    arrivals[case.to] += 1
+                }
+            }
+            .Next | .Leave | .Table => {}
+        }
+    }
+    arrivals
+}
+
+/// The comparisons that block `k` goes to at its end, or that start there.
+priv fn row_at(p: progs.Program, l: Layout, blocks: [Block], arrivals: [u64], k: u64) -> Option<Row> {
+    let first = match blocks[k].end {
+        .Jump(to) if to > k + 1 && to < blocks.len() && blocks[to].steps.is_empty() && arrivals[to] == 1 && !(blocks[to - 1].end is .Next | .Branch(_, _, _)) => to
+        // An `if` can only be the first of them if it asks for one value.
+        .Branch(.Two(_, _, _), true, _) => k
+        _ => return .None
+    }
+    let subject = subject_of(p, l, blocks[first].end)?
+    let cases: Vec<Case> = []
+    let at = first
+    while at < blocks.len() && (at == first || blocks[at].steps.is_empty() && arrivals[at] == 0) {
+        let .Branch(value, is_on, to) = blocks[at].end else { break }
+        let .Some(asked) = asked_for(p, l, value, is_on, subject) else { break }
+        cases.push(Case { value: asked, last: .None, to })
+        at += 1
+    }
+    if cases.is_empty() || at >= blocks.len() { return .None }
+    .Some(Row { subject, cases, first, end: at })
+}
+
+priv fn is_constant(p: progs.Program, l: Layout, value: Value) -> bool { if value is .Global(at, _) { !l.is_variable(p, at) } else { false } }
+
+/// What a comparison could be about: a variable.
+priv fn subject_of(p: progs.Program, l: Layout, end: End) -> Option<Value> {
+    let .Branch(value, _, _) = end else { return .None }
+    let subject = match value {
+        .Two(_, a, _) if !is_constant(p, l, a) => a
+        .Two(_, _, b) => b
+        .One(_, a) => a
+        _ => value
+    }
+    if subject.is_leaf() && !is_constant(p, l, subject) { .Some(subject.clone()) } else { .None }
+}
+
+/// The value that the jump is for, if it's for one alone.
+priv fn asked_for(p: progs.Program, l: Layout, value: Value, is_on: bool, subject: Value) -> Option<Value> {
+    match value {
+        .Two(code, a, b) => {
+            let is_equal = code is .EqF | .EqV | .EqS | .EqE | .EqFnc | .EqI
+            if !(is_equal && is_on || !is_on && code is .NeF | .NeV | .NeS | .NeE | .NeFnc | .NeI) { return .None }
+            if a == subject && is_constant(p, l, b) { .Some(b.clone()) } else if b == subject && is_constant(p, l, a) { .Some(a.clone()) } else { .None }
+        }
+        .One(code, a) => if is_on && a == subject && code is .NotF | .NotEnt | .NotFnc | .NotI { .Some(.Global(NOTHING, .One)) } else { .None }
+        _ => if !is_on && value == subject { .Some(.Global(NOTHING, .One)) } else { .None }
+    }
+}
+
+/// Where a value goes that no case has, and the block after the row and its last jump.
+priv fn where_rest_goes(blocks: [Block], arrivals: [u64], row: Row, k: u64) -> (u64, u64) {
+    if arrivals[row.end] == 0 && blocks[row.end].steps.is_empty() && blocks[row.end].end is .Jump(to) {
+        let is_inside = if row.first == k { to > row.end } else { to > k && to < row.first || to == row.end + 1 }
+        if is_inside { return (to, row.end + 1) }
+    }
+    (row.end, row.end)
+}
+
+/// Whether the cases are where a `switch` has them.
+priv fn fits(blocks: [Block], row: Row, k: u64, rest: u64, end: u64) -> bool {
+    let least = rest
+    let most: u64 = 0
+    for case in row.cases {
+        least = std.num.min(least, case.to)
+        most = std.num.max(most, case.to)
+    }
+    // Two values with a jump to the same place are more often an `||`, unless there's a jump for all others too.
+    if row.first == k { return row.cases.len() > 1 && end == row.end + 1 && least == end && most < blocks.len() }
+    least == k + 1 && most < row.first
+}
+
+/// What the `switch` is about, without the variable that only kept it for the comparisons.
+priv fn taken_back(mut blocks: Vec<Block>, mut variables: Vec<Variable>, k: u64, row: Row) -> Value {
+    let count = blocks[k].steps.len()
+    if count == 0 { return row.subject.clone() }
+    let .Own(i, 0, _) = row.subject else { return row.subject.clone() }
+    let .Store(.Own(kept, 0, _), given) = blocks[k].steps[count - 1] else { return row.subject.clone() }
+    let value = given.clone()
+    if i != kept || !(variables[i].name is .None) || variables[i].is_parameter { return row.subject.clone() }
+    let uses: u64 = 0
+    for block in blocks {
+        for step in block.steps {
+            uses += step.count_own(i)
+        }
+        if block.end.first_value() is .Some(value) { uses += value.count_own(i) }
+    }
+    if uses != row.cases.len() + 1 { return row.subject.clone() }
+    blocks[k].steps.truncate(count - 1)
+    variables[i].is_held = false
+    variables[i].is_unused = true
+    value
+}

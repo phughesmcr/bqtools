@@ -1,0 +1,144 @@
+/// Finds a name for everything that needs one, and makes sure that no two have the same.
+namespace recover
+
+/// What the names are, and those that can't be given again.
+priv struct Namer {
+    taken: Set<str>
+}
+
+/// The words that `bqcc` can't take for a name. The others that QuakeC has a use for are names as well, such as id's `self.state`,
+/// and so are all of them for fields.
+priv const RESERVED_WORDS: [str; 18] = [
+    "local", "if", "else", "while", "do", "until", "return", "for", "switch", "sizeof", "void", "float", "vector", "string", "entity", "int", "integer", "uint"
+]
+
+priv fn is_letter_or_digit(c: u8) -> bool { std.text.is_ascii_digit(c) || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' }
+
+/// The name with nothing in it that QuakeC doesn't allow, for all but fields.
+fn sanitised(name: str) -> str {
+    let clean = spelled(name)
+    if (RESERVED_WORDS.any { word => word == clean }) { "${clean}_" } else { clean }
+}
+
+/// The name in letters, digits and `_`: compilers join a class's name to those of what's in it with `::`.
+fn spelled(name: str) -> str {
+    let out = std.bytes.Bytes.new()
+    let is_break = false
+    for i in 0..name.len() {
+        let c = name.byte(i)
+        if is_letter_or_digit(c) || c == '_' {
+            if is_break { out.push_str("_") }
+            is_break = false
+            if out.len() == 0 && std.text.is_ascii_digit(c) { out.push_str("_") }
+            out.push_byte(c)
+        } else {
+            is_break = out.len() > 0
+        }
+    }
+    std.text.from_utf8_lossy(out.into_vec())
+}
+
+/// The name, or if something else has it, the same with a number after it.
+priv fn Namer.give(mut n: Namer, name: str) -> str {
+    let given = name.clone()
+    let i: u64 = 2
+    while !n.taken.insert(given.clone()) {
+        given = "${name}_$i"
+        i += 1
+    }
+    given
+}
+
+/// Names what all functions can use. `usual` knows what the engine's functions are mostly called, by their numbers.
+fn Names.new(p: progs.Program, l: Layout, usual: (i64) -> Option<str>) -> Names {
+    let n = Namer { taken: Set.new() }
+    let functions: Vec<str> = []
+    let called: Vec<Option<str>> = Vec.filled(p.functions().len(), .None)
+    for i in 0..p.global_defs().len() {
+        if l.declares[i] > 0 && called[l.declares[i]] is .None { called[l.declares[i]] = .Some(p.name(p.global_defs()[i].name)) }
+    }
+    for f in 0..p.functions().len() {
+        let function = p.functions()[f]
+        let name = sanitised(if called[f] is .Some(known) { known.clone() } else { p.name(function.name) })
+        if name.is_empty() && function.body is .Builtin(number) && usual(number) is .Some(other) { name = sanitised(other) }
+        if name.is_empty() { name = "function_$f" }
+        functions.push(if f == 0 { "" } else { n.give(name) })
+    }
+    let fields: Vec<str> = []
+    for def in p.field_defs() {
+        // Levels set fields by their names, so those have to stay.
+        let name = spelled(p.name(def.name))
+        // A vector's parts are defined after it, with names that belong to it.
+        fields.push(if fields.is_empty() { "" } else { n.give(if name.is_empty() { "field_${def.at}" } else { name }) })
+    }
+    let globals: Vec<str> = []
+    let by_field: Map<str, u64> = Map.new()
+    for i in 0..p.field_defs().len() {
+        let name = p.name(p.field_defs()[i].name)
+        if !by_field.contains(name) { by_field.insert(name, i) }
+    }
+    for i in 0..p.global_defs().len() {
+        let def = p.global_defs()[i]
+        // A local gets its name in its function.
+        globals.push(if is_unnamed(p, def.name) || is_outside(p, def) || l.owners[i] > 0 {
+            ""
+        } else if l.declares[i] > 0 {
+            functions[l.declares[i]].clone()
+        } else if def.kind is .Field && by_field.lookup(p.name(def.name)) is .Some(k) && p.field_defs()[k].at == p.globals()[def.at].to_u64() {
+            fields[k].clone()
+        } else {
+            let name = sanitised(p.name(def.name))
+            n.give(if name.is_empty() { "global_${def.at}" } else { name })
+        })
+    }
+    Names { globals, functions, fields, all: n.taken }
+}
+
+/// Names a function's variables. One that's called as something else that the function uses gets another name.
+fn own_names(p: progs.Program, l: Layout, names: Names, f: u64, lifted: Lifted) -> Vec<str> {
+    let n = Namer { taken: Set.new() }
+    if p.functions()[f].body is .Code(first) {
+        for s in p.statements()[first..l.ends[f]] {
+            for at in [s.a, s.b, s.c] {
+                if l.parts[at.to_u64()] is .Some(part) && !names.globals[part.def].is_empty() { let _ = n.taken.insert(names.globals[part.def].clone()) }
+            }
+        }
+    }
+    let own: Vec<str> = []
+    let counts: [u64; 3] = [0, 0, 0]
+    for variable in lifted.variables {
+        let name = if variable.name is .Some(at) { sanitised(p.name(at)) } else { "" }
+        if name.is_empty() {
+            let k: u64 = if variable.is_parameter { 0 } else if variable.at is .Some(_) { 1 } else { 2 }
+            counts[k] += 1
+            name = "${["arg", "var", "held"][k]}${counts[k]}"
+        }
+        // id's compiler lets no parameter have the name of a global, and nothing else does either.
+        if l.maker is .Qcc && names.all.contains(name) { let _ = n.taken.insert(name.clone()) }
+        own.push(n.give(name))
+    }
+    own
+}
+
+/// The path of a source file, from the folder that all go in. Nothing in a program can put a file anywhere else.
+fn safe_path(name: str) -> str {
+    let parts: Vec<str> = []
+    for piece in name.replace("\\", "/").split("/") {
+        let clean = std.bytes.Bytes.new()
+        for i in 0..piece.len() {
+            let c = piece.byte(i)
+            clean.push_byte(if is_letter_or_digit(c) || c == '_' || c == '-' || c == '.' { c } else { '_' })
+        }
+        let part = std.text.from_utf8_lossy(clean.into_vec())
+        // `..` and `.` are left out, and a drive's letter becomes a folder's name.
+        if (std.bytes.of_str(part).any { c => c != '.' }) { parts.push(part) }
+    }
+    if parts.is_empty() { return "progs.qc" }
+    let last = parts.len() - 1
+    // A folder has no point in its name, and a file has one, so no file can be where a folder has to be.
+    for i in 0..last {
+        parts[i] = parts[i].replace(".", "_")
+    }
+    if !parts[last].contains(".") || std.text.ascii_lower_str(parts[last]) == "progs.src" { parts[last] = "${parts[last]}.qc" }
+    std.text.join(parts, "/")
+}

@@ -1,0 +1,530 @@
+/// What each global of a program is for. A program doesn't say: constants, variables, locals and temporaries are all words of
+/// one array, and only some have a definition.
+namespace recover
+
+/// Which compiler a program is from, as far as that changes what its code means.
+@derive(Copy, Eq, Show)
+pub enum Maker {
+    /// id's, or `bqcc --std=qcc`. It never uses a temporary twice.
+    Qcc
+    /// Hexen II's.
+    Hcc
+    /// Any later one, for all engines.
+    Fteqcc
+    /// The same, for FTEQW alone.
+    Fte
+}
+
+/// A word of a variable or of a field that's longer than that.
+@derive(Copy, Eq)
+struct Part {
+    /// Which definition it belongs to.
+    def: u64
+    /// How many words of it come before.
+    offset: u64
+}
+
+/// A variable of a function, by the name that the program has for it.
+@derive(Copy)
+struct Local {
+    at: u64
+    width: u64
+    name: u32
+    kind: progs.ValueKind
+}
+
+struct Layout {
+    maker: Maker
+    /// For each global, the definition that it's part of, unless that's a local's.
+    parts: Vec<Option<Part>>
+    /// The same for each word of an entity, among the fields.
+    fields: Vec<Option<Part>>
+    /// Whether a statement writes to each global.
+    written: Vec<bool>
+    /// Whether one takes it for a vector.
+    is_wide: Vec<bool>
+    /// Whether what a call passes is copied as a vector only if it's one. Old compilers do so with all.
+    tells_width: bool
+    /// The unnamed ones that a function reads and another one writes.
+    is_shared: Vec<bool>
+    /// How many elements each array has, by the place of the first, and what they are.
+    arrays: Map<u64, Array>
+    /// The first word of the array that each global is in.
+    elements: Map<u64, u64>
+    /// Where each function's code ends.
+    ends: Vec<u64>
+    /// The locals with a name, for each function.
+    locals: Vec<Vec<Local>>
+    /// Whether any function has a name for more than its parameters.
+    names_locals: bool
+    /// How many words of what each function returns its callers use, if they agree.
+    returned: Vec<Option<u64>>
+    /// The function that each definition gives a name to, or 0.
+    declares: Vec<u64>
+    /// The function whose local each definition is of, or 0.
+    owners: Vec<u64>
+    /// Which globals a call of each function can change.
+    changes: Vec<Bits>
+    /// The place in `changes` of each variable that a function can change.
+    changing: Map<u64, u64>
+}
+
+/// Yes or no for each of many things.
+@derive(Eq)
+struct Bits { words: Vec<u64> }
+
+fn Bits.none(count: u64) -> Bits { Bits { words: Vec.filled((count + 63) / 64, 0u64) } }
+
+fn Bits.has(b: Bits, i: u64) -> bool { b.words[i / 64] >> (i % 64) & 1 == 1 }
+
+fn Bits.add(mut b: Bits, i: u64) { b.words[i / 64] = b.words[i / 64] | 1 << (i % 64) }
+
+/// Adds all that `other` has, and says whether any was new.
+fn Bits.add_all(mut b: Bits, other: Bits) -> bool {
+    let is_new = false
+    for i in 0..b.words.len() {
+        let both = b.words[i] | other.words[i]
+        if both != b.words[i] {
+            b.words[i] = both
+            is_new = true
+        }
+    }
+    is_new
+}
+
+/// Whether a definition has no name of its own: compilers define constants without one, as `IMMEDIATE` or, in Hexen II, `I+`.
+fn is_unnamed(p: progs.Program, name: u32) -> bool {
+    p.is_named(name, "") || p.is_named(name, "IMMEDIATE") || p.is_named(name, "I+") || p.text_at(name) is .None
+}
+
+/// Whether a definition is for one of the words that calls use, or for one that the program doesn't have.
+fn is_outside(p: progs.Program, def: progs.Def) -> bool { def.at < progs.RESERVED || def.at >= p.globals().len() }
+
+/// How many words a function's parameters take, one after another.
+fn parameter_words(f: progs.Function) -> u64 {
+    let words: u64 = 0
+    for i in 0..parameter_count(f) {
+        words += f.parm_words[i].to_u64()
+    }
+    words
+}
+
+fn parameter_count(f: progs.Function) -> u64 { if f.parms > progs.MAX_PARMS { 0 } else { f.parms } }
+
+/// The globals that are a function's own: its parameters, then its other locals. Several can share them.
+fn own_range(p: progs.Program, f: progs.Function) -> Span {
+    let first = f.first_local
+    // A function of a class has `self` there, which is the first global after what every program has.
+    if !(f.body is .Code(_)) || first < progs.RESERVED || first == progs.RESERVED && f.locals == 1 { return Span { first: 0, end: 0 } }
+    Span { first, end: std.num.min(first + std.num.max(f.locals, parameter_words(f)), p.global_count()) }
+}
+
+/// Things that follow each other: globals, or statements.
+@derive(Copy)
+struct Span {
+    first: u64
+    end: u64
+}
+
+fn Span.has(span: Span, at: u64) -> bool { at >= span.first && at < span.end }
+
+fn Layout.new(p: progs.Program) -> Layout {
+    let count = p.globals().len() + 3
+    let written = Vec.filled(count, false)
+    let is_wide = Vec.filled(count, false)
+    for s in p.statements() {
+        let info = progs.OPS[s.code.index()]
+        // What a call passes is copied as a vector, whatever it is.
+        let is_passed = s.op is .StoreV && is_parameter(s.b.to_u64())
+        for (slot, operand) in [(info.a, s.a), (info.b, s.b), (info.c, s.c)] {
+            if slot is .Vector && !is_passed { is_wide[operand.to_u64()] = true }
+        }
+        if s.result() is .Some(at) {
+            let width = if progs.OPS[s.code.index()].result == .B { info.b.width() } else { info.c.width() }
+            for i in 0..width {
+                written[at.to_u64() + i] = true
+            }
+        }
+    }
+    let maker = maker_of(p, written)
+    let (locals, owners) = find_locals(p, written)
+    let names_locals = false
+    for f in 0..locals.len() {
+        let end = p.functions()[f].first_local + parameter_words(p.functions()[f])
+        if (locals[f].any { local => local.at >= end }) { names_locals = true }
+    }
+    let l = Layout {
+        maker
+        parts: Vec.filled(count, .None)
+        fields: Vec.filled(p.entity_width() + 3, .None)
+        written
+        is_wide
+        tells_width: p.statements().any { s => s.op is .Store && is_parameter(s.b.to_u64()) }
+        is_shared: Vec.filled(count, false)
+        arrays: find_arrays(p)
+        elements: Map.new()
+        ends: ends_of(p)
+        locals
+        names_locals
+        returned: Vec.filled(p.functions().len(), .None)
+        owners
+        declares: find_declared(p, written)
+        changes: []
+        changing: Map.new()
+    }
+    l.find_returned(p)
+    for first in l.arrays.keys_view() {
+        if l.arrays.lookup(first) is .Some(array) {
+            for at in first..first + array.count * array.kind.width() {
+                if !l.elements.contains(at) { l.elements.insert(at, first) }
+            }
+        }
+    }
+    let defs = p.global_defs()
+    for i in 0..defs.len() {
+        let def = defs[i]
+        if is_outside(p, def) || l.owners[i] > 0 || is_unnamed(p, def.name) && (def.kind is .Void || l.written[def.at]) { continue }
+        for offset in 0..def.kind.width() {
+            // A vector's parts can have definitions too, which come after its own. So do those of a `struct`, and they say more
+            // than its own does. Some versions of `fteqcc` give it the number that others have for whole numbers of 64 bits.
+            if def.at + offset < count && !l.is_described(p, def.at + offset, def.kind) { l.parts[def.at + offset] = .Some(Part { def: i, offset }) }
+        }
+    }
+    let fields = p.field_defs()
+    for i in 1..fields.len() {
+        let def = fields[i]
+        for offset in 0..def.kind.width() {
+            if def.at + offset < l.fields.len() && l.fields[def.at + offset] is .None { l.fields[def.at + offset] = .Some(Part { def: i, offset }) }
+        }
+    }
+    l
+}
+
+/// Whether a definition of this kind has nothing to add to the one that's known for a place.
+priv fn Layout.is_described(l: Layout, p: progs.Program, at: u64, kind: progs.ValueKind) -> bool {
+    let .Some(part) = l.parts[at] else { return false }
+    !(p.global_defs()[part.def].kind is .Other | .Int64) || kind is .Other | .Int64
+}
+
+/// Whether a statement passes a vector for sure, by what it copies. Compilers that copy only vectors as such do it with
+/// everything where a function takes any number of arguments.
+fn Layout.passes_vector(l: Layout, p: progs.Program, s: progs.Statement) -> bool {
+    if !l.tells_width || !(s.op is .StoreV) || !is_parameter(s.b.to_u64()) { return false }
+    let at = s.a.to_u64()
+    if l.parts[at] is .Some(part) { return part.offset == 0 && p.global_defs()[part.def].kind is .Vector }
+    if l.written[at] { return false }
+    for i in 1..3 {
+        let word = p.globals()[at + i]
+        if word > 0 && word < progs.SMALLEST_FLOAT { return false }
+    }
+    true
+}
+
+/// How many words a function takes for one of its parameters, if it says so.
+fn parameter_width(function: progs.Function, i: u64) -> Option<u64> {
+    if i >= parameter_count(function) { return .None }
+    let width = function.parm_words[i].to_u64()
+    if width == 1 || width == 3 { .Some(width) } else { .None }
+}
+
+/// Finds how much of a function's result the statements after a call read.
+priv fn Layout.find_returned(mut l: Layout, p: progs.Program) {
+    let disagree = Vec.filled(l.returned.len(), false)
+    let callee: Option<u64> = .None
+    for s in p.statements() {
+        if callee is .Some(f) {
+            for site in sources(s) {
+                if site.at != progs.RETURN || site.width == 0 || site.is_open { continue }
+                if l.returned[f] is .Some(width) && width != site.width { disagree[f] = true }
+                l.returned[f] = .Some(site.width)
+            }
+        }
+        if s.op is .Call | .CallH { callee = l.known_callee(p, s.a.to_u64()) } else if s.op is .Goto | .Return | .Done { callee = .None }
+    }
+    for f in 0..disagree.len() {
+        if disagree[f] || l.returned[f] is .Some(width) && width != 1 && width != 3 { l.returned[f] = .None }
+    }
+}
+
+@derive(Copy)
+struct Array {
+    count: u64
+    kind: progs.ValueKind
+}
+
+/// How many statements there can be between the one that checks an index and the one that uses it.
+priv const CHECK_REACH: u64 = 4
+
+/// Finds the arrays by what looks an element up. In Hexen II the word before the first one has the last index, and FTEQW's
+/// have it checked just before.
+priv fn find_arrays(p: progs.Program) -> Map<u64, Array> {
+    let arrays: Map<u64, Array> = Map.new()
+    let statements = p.statements()
+    for i in 0..statements.len() {
+        let s = statements[i]
+        let kind: progs.ValueKind = match s.code {
+            .FetchGblF | .LoadAF => .Float
+            .FetchGblV | .LoadAV => .Vector
+            .FetchGblS | .LoadAS => .Text
+            .FetchGblE | .LoadAEnt => .Entity
+            .FetchGblFnc | .LoadAFnc => .Function
+            .LoadAI => .Int
+            _ => continue
+        }
+        let first = s.a.to_u64()
+        let count: u64 = 1
+        if s.code is .FetchGblF | .FetchGblV | .FetchGblS | .FetchGblE | .FetchGblFnc {
+            if first > 0 { count = p.globals()[first - 1].to_u64() + 1 }
+        } else {
+            let stride: u64 = 1
+            for back in 1..std.num.min(CHECK_REACH, i) + 1 {
+                let before = statements[i - back]
+                if before.code is .MulI { stride = p.globals()[before.b.to_u64()].to_u64() }
+                if before.code is .BoundCheck {
+                    count = before.b.to_u64()
+                    break
+                }
+            }
+            count = std.num.min(count.saturating_mul(stride), progs.GLOBAL_WORDS) / kind.width()
+        }
+        let width = kind.width()
+        if first + count.saturating_mul(width) > p.global_count() { count = (p.global_count() - std.num.min(first, p.global_count())) / width }
+        let known = arrays.lookup(first)
+        if known is .Some(array) && array.count >= count { continue }
+        arrays.insert(first, Array { count, kind: if known is .Some(array) { array.kind } else { kind } })
+    }
+    arrays
+}
+
+/// Which field a word of an entity belongs to.
+fn Layout.field(l: Layout, at: u64) -> Option<Part> { if at < l.fields.len() { l.fields[at] } else { .None } }
+
+fn is_parameter(at: u64) -> bool { at >= progs.PARMS && at < progs.RESERVED }
+
+priv fn ends_of(p: progs.Program) -> Vec<u64> {
+    let starts: Vec<u64> = [p.statements().len()]
+    for f in p.functions() {
+        if f.body is .Code(first) { starts.push(first) }
+    }
+    starts.sort()
+    let ends: Vec<u64> = []
+    for f in p.functions() {
+        ends.push(if f.body is .Code(first) { starts[std.slice.partition_point(starts) { start => start <= first }] } else { 0 })
+    }
+    ends
+}
+
+/// Which compiler it is from. Only id's gives every constant a definition and never uses a temporary twice.
+priv fn maker_of(p: progs.Program, written: [bool]) -> Maker {
+    let calls_bring_arguments = false
+    for s in p.statements() {
+        if s.code.index() >= progs.Opcode.StoreI.index() { return .Fte }
+        if s.op is .CallH { calls_bring_arguments = true }
+    }
+    if progs.is_hexens(p.crc()) { return .Hcc }
+    if calls_bring_arguments { return .Fte }
+    let is_defined = Vec.filled(written.len(), false)
+    let constants: u64 = 0
+    for def in p.global_defs() {
+        for i in 0..def.kind.width() {
+            if def.at + i < is_defined.len() { is_defined[def.at + i] = true }
+        }
+        if p.is_named(def.name, "IMMEDIATE") { constants += 1 }
+    }
+    if constants == 0 { return .Fteqcc }
+    let times = Vec.filled(written.len(), false)
+    for s in p.statements() {
+        let .Some(at) = s.result() else { continue }
+        let i = at.to_u64()
+        if i < progs.RESERVED || is_defined[i] { continue }
+        if times[i] { return .Fteqcc }
+        times[i] = true
+    }
+    // It copies each argument as three words, even if it's a number.
+    for s in p.statements() {
+        if s.op is .Store && is_parameter(s.b.to_u64()) { return .Fteqcc }
+    }
+    .Qcc
+}
+
+/// Finds the definitions that are of locals, and whose. Those of functions that share their locals come in runs, one
+/// for each function, in the order of the functions.
+priv fn find_locals(p: progs.Program, written: [bool]) -> (Vec<Vec<Local>>, Vec<u64>) {
+    let functions = p.functions()
+    let count = p.global_count()
+    // Whose each global is: none, one function's, or that of several.
+    let owners: Vec<u64> = Vec.filled(count, 0)
+    let several = functions.len()
+    // The functions that share the locals from one global on.
+    let sharing: Vec<Vec<u64>> = [[] for _ in 0..count]
+    for f in 1..functions.len() {
+        let own = own_range(p, functions[f])
+        for at in own.first..own.end {
+            owners[at] = if owners[at] == 0 { f } else { several }
+        }
+    }
+    for f in 1..functions.len() {
+        let first = functions[f].first_local
+        if own_range(p, functions[f]).has(first) && owners[first] == several { sharing[first].push(f) }
+    }
+    let locals: Vec<Vec<Local>> = [[] for _ in functions]
+    let belongs: Vec<u64> = Vec.filled(p.global_defs().len(), 0)
+    let current: u64 = 0
+    let turns = Vec.filled(count, 0u64)
+    for i in end_of_engines(p)..p.global_defs().len() {
+        let def = p.global_defs()[i]
+        if def.at < progs.RESERVED || def.at >= count || owners[def.at] == 0 || is_unnamed(p, def.name) || def.kind is .Void { continue }
+        // What says that a function is there can come while another is compiled.
+        if def.kind is .Function && !written[def.at] && names_function(p, def) { continue }
+        let local = Local { at: def.at, width: def.kind.width(), name: def.name, kind: def.kind }
+        if owners[def.at] != several {
+            current = owners[def.at]
+        } else if !sharing[def.at].is_empty() {
+            let turn = turns[def.at]
+            turns[def.at] += 1
+            if turn >= sharing[def.at].len() { continue }
+            current = sharing[def.at][turn]
+        } else if !(own_range(p, functions[current]).has(def.at)) {
+            continue
+        }
+        // A field that's declared in a function is one of all.
+        if def.kind is .Field && !written[def.at] && def.at >= functions[current].first_local + parameter_words(functions[current]) && names_field(p, def) { continue }
+        belongs[i] = current
+        // A vector's parts have names of their own from some compilers.
+        if !(locals[current].any { other => def.at >= other.at && def.at < other.at + other.width }) { locals[current].push(local) }
+    }
+    (locals, belongs)
+}
+
+/// How many definitions come first that the engine knows the places of.
+fn end_of_engines(p: progs.Program) -> u64 {
+    let end: u64 = 0
+    for i in 0..p.global_defs().len() {
+        let name = p.global_defs()[i].name
+        if p.is_named(name, "end_sys_globals") || p.is_named(name, "end_sys_fields") { end = i }
+    }
+    end
+}
+
+/// Finds which definitions are the names of functions. One of the engine's can be known by another name than it was compiled
+/// with: `bprint = #0:ex_bprint`.
+priv fn find_declared(p: progs.Program, written: [bool]) -> Vec<u64> {
+    let defs = p.global_defs()
+    let declares = Vec.filled(defs.len(), 0u64)
+    let is_named = Vec.filled(p.functions().len(), false)
+    for i in 0..defs.len() {
+        if defs[i].kind is .Function && !is_outside(p, defs[i]) && !written[defs[i].at] && names_function(p, defs[i]) {
+            declares[i] = p.globals()[defs[i].at].to_u64()
+            is_named[declares[i]] = true
+        }
+    }
+    for i in 0..defs.len() {
+        if !(defs[i].kind is .Function) || is_outside(p, defs[i]) || written[defs[i].at] || is_unnamed(p, defs[i].name) { continue }
+        let f = p.globals()[defs[i].at].to_u64()
+        if f == 0 || f >= is_named.len() || is_named[f] || defs[i].is_saved && p.text_at(p.functions()[f].name) != .Some(b"") { continue }
+        // A later definition can say the same again.
+        for k in i..defs.len() {
+            if defs[k].kind is .Function && !is_outside(p, defs[k]) && !written[defs[k].at] && p.globals()[defs[k].at] == p.globals()[defs[i].at] && p.text_at(defs[k].name) == p.text_at(defs[i].name) { declares[k] = f }
+        }
+        is_named[f] = true
+    }
+    declares
+}
+
+/// Whether the engine has the function, which it finds by its name if it has no number.
+fn is_engines(function: progs.Function) -> bool { function.body is .Builtin(_) || function.body is .Code(0) && function.first_local == 0 && function.locals == 0 }
+
+/// The engine's functions whose result only depends on what they take: `normalize`, `vlen`, `vectoyaw`, `rint`, `floor`,
+/// `ceil`, `fabs` and `vectoangles`.
+priv const PURE: [i64; 8] = [9, 12, 13, 36, 37, 38, 43, 51]
+
+/// Whether it makes no difference when a function is called.
+fn is_pure(function: progs.Function) -> bool { function.body is .Builtin(number) && (PURE.any { pure => pure == number }) }
+
+/// Whether the definition is the constant that has a function's number and its name.
+fn names_function(p: progs.Program, def: progs.Def) -> bool {
+    let f = p.globals()[def.at].to_u64()
+    f > 0 && f < p.functions().len() && p.text_at(p.functions()[f].name) == p.text_at(def.name)
+}
+
+/// The same for a field.
+priv fn names_field(p: progs.Program, def: progs.Def) -> bool {
+    let at = p.globals()[def.at].to_u64()
+    (p.field_defs().any { field => field.at == at && p.text_at(field.name) == p.text_at(def.name) })
+}
+
+/// Whether a global can have another value than it starts with. Engines set those that saved games keep.
+fn Layout.is_variable(l: Layout, p: progs.Program, at: u64) -> bool {
+    if l.written[at] { return true }
+    if l.parts[at] is .Some(part) {
+        let def = p.global_defs()[part.def]
+        return def.is_saved && !(def.kind is .Function | .Field) && !p.is_named(def.name, "world") && !is_unnamed(p, def.name)
+    }
+    false
+}
+
+/// Works out which variables each function can change, itself or by what it calls. One of the engine's can have others
+/// called, as when it moves something into a trigger, but it always puts `self` and `other` back.
+fn Layout.find_changes(mut l: Layout, p: progs.Program) {
+    for at in progs.RESERVED..p.global_count() {
+        if l.is_variable(p, at) || l.is_shared[at] { l.changing.insert(at, l.changing.len()) }
+    }
+    let any = Bits.none(l.changing.len())
+    for at in progs.RESERVED..p.global_count() {
+        let .Some(number) = l.changing.lookup(at) else { continue }
+        let is_kept = l.parts[at] is .Some(part) && (p.is_named(p.global_defs()[part.def].name, "self") || p.is_named(p.global_defs()[part.def].name, "other"))
+        if !is_kept { any.add(number) }
+    }
+    let functions = p.functions()
+    let callers: Vec<Vec<u64>> = [[] for _ in functions]
+    let queue: Vec<u64> = []
+    for f in 0..functions.len() {
+        if functions[f].body is .Builtin(_) || is_engines(functions[f]) {
+            l.changes.push(any.clone())
+            queue.push(f)
+            continue
+        }
+        let .Code(first) = functions[f].body else { continue }
+        let changed = Bits.none(l.changing.len())
+        for s in p.statements()[first..l.ends[f]] {
+            if s.result() is .Some(at) {
+                for i in 0..if is_wide_result(s) { 3u64 } else { 1u64 } {
+                    if l.changing.lookup(at.to_u64() + i) is .Some(number) { changed.add(number) }
+                }
+            }
+            if s.op is .Call | .CallH {
+                match l.known_callee(p, s.a.to_u64()) {
+                    .Some(callee) => callers[callee].push(f)
+                    .None => changed = Bits { words: Vec.filled(changed.words.len(), std.u64.MAX) }
+                }
+            }
+        }
+        l.changes.push(changed)
+        queue.push(f)
+    }
+    while !queue.is_empty() {
+        let f = queue.pop() ?? 0
+        let changed = l.changes[f].clone()
+        for caller in callers[f] {
+            if l.changes[caller].add_all(changed) { queue.push(caller) }
+        }
+    }
+}
+
+/// Whether a call can change a global. Without a function it's one that isn't known.
+fn Layout.can_change(l: Layout, callee: Option<u64>, at: u64) -> bool {
+    let .Some(number) = l.changing.lookup(at) else { return true }
+    if callee is .Some(f) { l.changes[f].has(number) } else { true }
+}
+
+priv fn is_wide_result(s: progs.Statement) -> bool {
+    let info = progs.OPS[s.code.index()]
+    (if info.result == .B { info.b } else { info.c }) is .Vector
+}
+
+/// The function that a call of the global at `at` always gets, if it's always the same.
+fn Layout.known_callee(l: Layout, p: progs.Program, at: u64) -> Option<u64> {
+    if l.written[at] { return .None }
+    let f = p.globals()[at].to_u64()
+    if f > 0 && f < p.functions().len() { .Some(f) } else { .None }
+}

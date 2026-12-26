@@ -1,0 +1,185 @@
+/// Random programs, compiled, turned back into QuakeC, and compiled again.
+namespace bqbench
+
+/// Compiles QuakeC, or says why that can't be done.
+priv fn compiled(files: [quakec.File], dialect: quakec.Dialect) -> progs.Program fails { CliError } {
+    try { progs.Program.from_bytes(bqcc.compile(files, dialect)?)? } catch {
+        bqcc.Refused { diagnostics } => fail CliError { why: diagnostics[0].render() }
+        bqcc.TooBig { what } => fail CliError { why: what }
+        e => fail CliError { why: e.message() }
+    }
+}
+
+/// Turns a program back into QuakeC, compiles that, and compares the two.
+priv fn there_and_back(first: progs.Program, dialect: quakec.Dialect) -> progs.Program needs { std.tasks.Tasks } fails { CliError, quakec.Diagnostic } {
+    let source = recover.decompile(first) { _ => .None }
+    if source.unknown.len() > 0 { fail CliError { why: "${source.unknown[0].name} has ${source.unknown[0].why}" } }
+    let again = compiled(source.parse()?, dialect)?
+    let found = recover.compare(source, first, again)
+    if found.different.len() > 0 { fail CliError { why: "${found.different[0].name} has ${found.different[0].why}" } }
+    if found.same != source.functions { fail CliError { why: "only ${found.same} of ${source.functions} are the same" } }
+    again
+}
+
+/// What comes between the two in the output.
+priv const BETWEEN: str = "\n---\n"
+
+/// Runs a program, and the one that its source in QuakeC becomes.
+priv fn play_both(source: str, dialect: quakec.Dialect) needs { std.tasks.Tasks, qcvm.Console } fails { CliError, quakec.Diagnostic, std.sys.IoError } {
+    let first = compiled([quakec.parse("random.qc", std.bytes.of_str(with_builtins(source)))?], dialect)?
+    let again = there_and_back(first, dialect)?
+    play(move first)?
+    qcvm.Console.print(std.bytes.of_str(BETWEEN))?
+    play(move again)?
+}
+
+/// Why that can't be done, or nothing.
+priv fn trouble(source: str, dialect: quakec.Dialect) -> str needs { std.tasks.Tasks, qcvm.Console } fails { std.sys.IoError } {
+    try {
+        play_both(source, dialect)?
+        ""
+    } catch {
+        CliError { why } => why
+        quakec.Diagnostic { file, place, problem } => quakec.Diagnostic { file, place, problem }.render()
+        e => fail e
+    }
+}
+
+/// The dialects, and what a file starts with to be for FTEQW.
+priv fn dialects() -> Vec<(str, quakec.Dialect)> { [("", quakec.QCC), ("", quakec.FTEQCC), ("", quakec.HCC), ("#pragma target fte\n", quakec.FTEQCC)] }
+
+test "random programs come back as source that does the same" {
+    let bad: Vec<str> = []
+    for (start, dialect) in dialects() {
+        for seed in 0..COUNT {
+            provide { std.tasks.PoolTasks, std.sys.Stdio.Capture, qcvm.Console.Stdout } {
+                let why = trouble("$start${random_program(seed)}", dialect)?
+                let printed = std.sys.Stdio.Capture.stdout_text()?.split(BETWEEN)
+                if why.is_empty() && printed[0] != printed[printed.len() - 1] { why = "it prints something else" }
+                if !why.is_empty() { bad.push("$start${dialect.is_qcc} $seed: $why") }
+            }
+        }
+    }
+    assert std.text.join(bad, "\n") == ""
+}
+
+test "random jumps come back as source that does the same" {
+    // id's compiler has no `switch`.
+    let bad: Vec<str> = []
+    for (start, dialect) in dialects()[1..] {
+        for seed in 0..COUNT * 4 {
+            provide { std.tasks.PoolTasks, std.sys.Stdio.Capture, qcvm.Console.Stdout } {
+                let why = trouble("$start${random_jumps(seed)}", dialect)?
+                let printed = std.sys.Stdio.Capture.stdout_text()?.split(BETWEEN)
+                if why.is_empty() && printed[0] != printed[printed.len() - 1] { why = "it prints something else" }
+                if !why.is_empty() { bad.push("$start${dialect.is_qcc} $seed: $why") }
+            }
+        }
+    }
+    assert std.text.join(bad, "\n") == ""
+}
+
+priv const COUNT: u64 = 30
+
+// Whatever the damage does, there has to be an answer.
+test "damaged programs come back as some source" (seed: u64) {
+    let random = std.tape.fresh(seed)
+    provide { std.tasks.PoolTasks } {
+        for _ in 0..20 {
+            let source = with_builtins(if random.pick(2) == 0 { random_program(random.pick(50)) } else { random_jumps(random.pick(1000000)) })
+            let bytes = bqcc.compile([quakec.parse("random.qc", std.bytes.of_str(source))?], if random.pick(2) == 0 { quakec.HCC } else { quakec.FTEQCC })?
+            for _ in 0..random.pick(8) + 1 {
+                bytes[random.pick(bytes.len())] = random.pick(256).to_u8()
+            }
+            let program = try { progs.Program.from_bytes(bytes)? } catch {
+                e => {
+                    assert !e.message().is_empty()
+                    continue
+                }
+            }
+            let made = recover.decompile(program) { number => qcvm.usual_name(program, number) }
+            let _ = recover.compare(made, program, program)
+            assert made.files.len() > 1
+        }
+    }
+}
+
+/// Writes functions that do little but jump.
+priv struct Jumper {
+    tape: std.Tape
+    /// How many texts there are to print, so that each place prints another.
+    places: u64 = 0
+}
+
+priv fn random_jumps(seed: u64) -> str {
+    let j = Jumper { tape: std.tape.fresh(seed) }
+    let body = j.block(3, false, false)
+    """
+    float n;
+    .float kind;
+    void(float x) f =
+    {
+        $body
+        print("end ");
+    };
+    void() main =
+    {
+        local float i;
+        self = spawn();
+        for (i = 0; i < 6; i = i + 1) { n = 0; self.kind = i; f(i); print("\\n"); }
+    };
+    """
+}
+
+/// Up to four statements. A `break` needs something round it, and so does a `continue`.
+priv fn Jumper.block(mut j: Jumper, depth: u64, can_break: bool, can_continue: bool) -> str {
+    std.text.join([j.statement(depth, can_break, can_continue) for _ in 0..j.tape.uint_span(1, 4)], "\n")
+}
+
+priv fn Jumper.say(mut j: Jumper) -> str {
+    j.places += 1
+    "print(\"${j.places} \");"
+}
+
+priv fn Jumper.test(mut j: Jumper) -> str {
+    let k = j.tape.pick(5)
+    match j.tape.pick(7) {
+        0 => "x"
+        1 => "!x"
+        2 => "x == $k"
+        3 => "x != $k"
+        4 => "x < $k"
+        5 => "x == $k || self.kind == 2"
+        _ => "x > $k && self.kind"
+    }
+}
+
+priv fn Jumper.statement(mut j: Jumper, depth: u64, can_break: bool, can_continue: bool) -> str {
+    match j.tape.pick(if depth == 0 { 7 } else { 14 }) {
+        0 | 1 | 2 => j.say()
+        3 => "x = x + 1;"
+        4 => "if (${j.test()}) { ${j.say()} return; }"
+        5 => if can_break { "if (${j.test()}) break;" } else { j.say() }
+        6 => if can_continue { "if (${j.test()}) continue;" } else { "x = x - 1;" }
+        7 => "if (${j.test()}) { ${j.block(depth - 1, can_break, can_continue)} }"
+        8 | 9 => "if (${j.test()}) { ${j.block(depth - 1, can_break, can_continue)} } else { ${j.block(depth - 1, can_break, can_continue)} }"
+        10 => "while (n < 9) { n = n + 1; ${j.block(depth - 1, true, true)} }"
+        11 => "do { n = n + 1; ${j.block(depth - 1, true, false)} } while (n < 7);"
+        _ => j.cases(depth, can_continue)
+    }
+}
+
+/// A `switch`, whose `default` can be anywhere, or nowhere.
+priv fn Jumper.cases(mut j: Jumper, depth: u64, can_continue: bool) -> str {
+    let count = j.tape.uint_span(1, 4)
+    let default_at = j.tape.pick(count + 2)
+    let out = "switch (${["x", "self.kind", "x + 1"][j.tape.pick(3)]}) {\n"
+    for i in 0..count {
+        if i == default_at { out.push("default:\n") }
+        if i != default_at || j.tape.pick(2) == 0 { out.push("case $i:\n") }
+        if j.tape.pick(5) > 0 { out.push(j.block(depth - 1, true, can_continue)) }
+        if j.tape.pick(4) > 0 { out.push("\nbreak;\n") }
+    }
+    out.push("}")
+    out
+}

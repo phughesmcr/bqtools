@@ -1,0 +1,475 @@
+/// Puts it all together: which file everything goes in, in what order, and what a whole program becomes.
+namespace recover
+
+/// A file of source, and its path from the folder that all of them go in.
+pub struct SourceFile {
+    pub path: str
+    pub text: Vec<u8>
+}
+
+/// A function that isn't in the source as it is in the program.
+pub struct Unknown {
+    pub name: str
+    pub why: str
+}
+
+/// A program as source.
+pub struct Source {
+    pub maker: Maker
+    /// `progs.src`, then what it lists.
+    pub files: Vec<SourceFile>
+    /// How many functions have code.
+    pub functions: u64
+    pub unknown: Vec<Unknown>
+    /// What everything is called.
+    names: Names
+}
+
+/// The kind of QuakeC that the source is in.
+pub fn Source.dialect(source: Source) -> quakec.Dialect {
+    match source.maker {
+        .Qcc => quakec.QCC
+        .Hcc => quakec.HCC
+        .Fteqcc | .Fte => quakec.FTEQCC
+    }
+}
+
+/// Reads the source as a compiler does, for one to compile it again.
+pub fn Source.parse(source: Source) -> Vec<quakec.File> needs { std.tasks.Tasks } fails { quakec.Diagnostic } {
+    let places: Map<std.path.OsPath, u64> = Map.new()
+    for i in 0..source.files.len() {
+        places.insert(std.path.OsPath.from_str(source.files[i].path).normalize(), i)
+    }
+    let project = quakec.Project.new()
+    project.open<quakec.Diagnostic>(std.path.OsPath.from_str("progs.src")) { path => if places.lookup(path.normalize()) is .Some(i) { .Some(source.files[i].text.clone()) } else { .None } }
+    project.parse_in_parallel()?
+    project.files
+}
+
+/// What a function has become.
+priv struct Written {
+    ty: quakec.Type
+    value: quakec.Value
+    needs_lo: bool
+}
+
+/// How many functions a core takes at a time.
+priv const BATCH: u64 = 32
+
+/// Turns a program back into QuakeC. `usual` knows what the engine's functions are mostly called, by their numbers.
+pub fn decompile(p: progs.Program, usual: (i64) -> Option<str>) -> Source needs { std.tasks.Tasks } {
+    let count = p.functions().len()
+    let l = Layout.new(p)
+    find_shared(p, mut l)
+    l.find_changes(p)
+    let lifted = joined(std.tasks.par_map_dynamic(starts_of(count), 1) { start => [lift(p, l, f) for f in batch_from(start, count)] })
+    let types = Types.new(p, l, lifted)
+    let names = Names.new(p, l, usual)
+    let written = joined(std.tasks.par_map_dynamic(starts_of(count), 1) { start => [write_function(p, l, types, names, f, lifted[f]) for f in batch_from(start, count)] })
+    let unknown: Vec<Unknown> = []
+    for f in 0..count {
+        if lifted[f].problem is .Some(why) { unknown.push(Unknown { name: names.functions[f].clone(), why: why.clone() }) }
+    }
+    let functions: u64 = 0
+    for f in p.functions() {
+        if !is_engines(f) { functions += 1 }
+    }
+    let planner = Planner.new(p, l, types, names, lifted)
+    let files = planner.files(written)
+    Source { maker: l.maker, files, functions, unknown, names }
+}
+
+/// The functions to begin at, for each core to take a few at a time.
+fn starts_of(count: u64) -> Vec<u64> { [i * BATCH for i in 0..(count + BATCH - 1) / BATCH] }
+
+fn batch_from(start: u64, count: u64) -> std.Range { start..std.num.min(start + BATCH, count) }
+
+/// What came of each function, in their order.
+fn joined<T>(move batches: Vec<Vec<T>>) -> Vec<T> {
+    let all: Vec<T> = []
+    for batch in move batches {
+        for item in move batch {
+            all.push(item)
+        }
+    }
+    all
+}
+
+/// Finds the globals without a name that functions tell each other something with.
+priv fn find_shared(p: progs.Program, mut l: Layout) needs { std.tasks.Tasks } {
+    let count = p.functions().len()
+    let exposed = joined(std.tasks.par_map_dynamic(starts_of(count), 1) { start => [exposed_by(p, l, f) for f in batch_from(start, count)] })
+    for list in exposed {
+        for at in list {
+            if l.parts[at] is .None { l.is_shared[at] = true }
+        }
+    }
+}
+
+priv fn exposed_by(p: progs.Program, l: Layout, f: u64) -> Vec<u64> { if p.functions()[f].body is .Code(_) { Links.new(p, l, f).exposed } else { [] } }
+
+priv fn write_function(p: progs.Program, l: Layout, t: Types, names: Names, f: u64, lifted: Lifted) -> Written {
+    let function = p.functions()[f]
+    let ty = signature(p, t, f, lifted)
+    let number: u32 = match function.body {
+        .Builtin(number) => number.to_u32()
+        .Code(_) => 0
+    }
+    if is_engines(function) {
+        let known = p.name(function.name)
+        return Written { ty, value: if known.is_empty() || known == names.functions[f] || known != sanitised(known) { .Builtin(number) } else { .Named(number, known) }, needs_lo: false }
+    }
+    let w = Writer { p, l, t, names, f, lifted, own: own_names(p, l, names, f, lifted) }
+    if ty is .Function(result, params) {
+        let list = params.list.clone()
+        let i: u64 = 0
+        for variable in 0..lifted.variables.len() {
+            if lifted.variables[variable].is_parameter && i < list.len() {
+                list[i].name = w.own[variable].clone()
+                i += 1
+            }
+        }
+        ty = .Function(result.clone(), quakec.Params { list, varargs: params.varargs })
+    }
+    if lifted.problem is .Some(_) { return Written { ty, value: .Body(quakec.Body { state: .None, statements: [] }), needs_lo: false } }
+    let statements = statements_of(w, lifted, false)
+    let needs_lo = false
+    if !(l.maker is .Qcc) && !lifted.has_logic && has_goto(statements) {
+        let other = statements_of(w, lifted, true)
+        if !has_goto(other) {
+            statements = other
+            needs_lo = true
+        }
+    }
+    let body: Vec<quakec.Statement> = []
+    for i in 0..lifted.variables.len() {
+        let variable = lifted.variables[i]
+        if variable.is_parameter || variable.is_unused { continue }
+        let value: Option<quakec.Value> = .None
+        if variable.at is .Some(at) && !l.written[at] {
+            if (p.globals()[at..at + variable.width].any { word => word != 0 }) { value = .Some(.Expr(w.constant(at, .Any, t.kind(t.own[f] + i)))) }
+        }
+        body.push(.Local(declaration(t.written(t.own[f] + i), w.own[i], value)))
+    }
+    let state = w.state()
+    for i in 0..statements.len() {
+        // The frame is written before the body.
+        if state is .Some(_) && statements[i] is .Block(inner) && inner.is_empty() { continue }
+        body.push(statements[i].clone())
+    }
+    Written { ty, value: .Body(quakec.Body { state, statements: body }), needs_lo }
+}
+
+priv fn declaration(move ty: quakec.Type, name: str, move value: Option<quakec.Value>, move modifiers: Vec<quakec.Modifier> = []) -> quakec.Declaration {
+    quakec.Declaration { ty, declarators: [quakec.Declarator { id: 0, name: name.clone(), extent: .One, value }], modifiers }
+}
+
+/// The type of a function, without the names of its parameters.
+priv fn signature(p: progs.Program, t: Types, f: u64, lifted: Lifted) -> quakec.Type {
+    let function = p.functions()[f]
+    let result = t.root(t.result(f))
+    let gives: quakec.Type = if t.varies.contains(t.result(f)) { .Variant } else if t.shapes[result] is .Unknown && !t.is_used[result] && !t.returns[f] { .Void } else if t.needs_name(result) { .Named(t.alias(result).0) } else if t.endless.contains(result) { .Float } else { t.written(result, 1) }
+    let count = parameter_count(function)
+    let passed = t.passed[f] ?? Passed { least: count, most: count }
+    let takes_any = function.parms > progs.MAX_PARMS
+    if is_engines(function) {
+        if passed.most > count || takes_any || passed.least < passed.most {
+            count = if passed.least < passed.most { std.num.max(passed.least, 1) } else { passed.most }
+            takes_any = takes_any || passed.least < passed.most
+        }
+    } else if passed.most > count { takes_any = true }
+    let list: Vec<quakec.Param> = []
+    for i in 0..count {
+        let param = quakec.Param { ty: if is_engines(function) { t.for_function(t.parameter(f, i)) } else { t.written(t.parameter(f, i), 1) }, name: "" }
+        if i >= passed.least && !takes_any { param.is_optional = true }
+        list.push(param)
+    }
+    let _ = lifted
+    .Function(gives, quakec.Params { list, varargs: takes_any })
+}
+
+/// What goes where.
+priv struct Planner {
+    p: view progs.Program
+    l: view Layout
+    t: view Types
+    names: view Names
+    lifted: view [Lifted]
+    /// The files' paths, and the functions of each.
+    paths: Vec<str>
+    members: Vec<Vec<u64>>
+    /// The file of each function.
+    homes: Vec<u64>
+    /// The definitions that each file starts with.
+    starts: Vec<Vec<u64>>
+    /// The last definition that the engine knows the place of.
+    last_known: u64
+}
+
+priv fn Planner.new(p: progs.Program, l: Layout, t: Types, names: Names, lifted: [Lifted]) -> Planner {
+    let functions = p.functions()
+    let paths: Vec<str> = []
+    let members: Vec<Vec<u64>> = []
+    let homes: Vec<u64> = [0]
+    let by_path: Map<str, u64> = Map.new()
+    for f in 1..functions.len() {
+        let path = safe_path(p.name(functions[f].file))
+        // Some systems take names that differ only in their case for one.
+        let key = std.text.ascii_lower_str(path)
+        let home = by_path.lookup(key) ?? paths.len()
+        if home == paths.len() {
+            by_path.insert(key, home)
+            paths.push(path)
+            members.push([])
+        }
+        members[home].push(f)
+        homes.push(home)
+    }
+    if paths.is_empty() {
+        paths.push("progs.qc")
+        members.push([])
+    }
+    let c = Planner { p, l, t, names, lifted, paths, members, homes, starts: [], last_known: 0 }
+    c.starts = c.find_starts()
+    c
+}
+
+/// Finds the file for each definition. The next local, or function of the engine's, tells which file was being compiled,
+/// but a function before that could use it already.
+priv fn Planner.find_starts(mut c: Planner) -> Vec<Vec<u64>> {
+    let defs = c.p.global_defs()
+    let first_use: Vec<u64> = Vec.filled(defs.len(), c.paths.len())
+    for f in 1..c.p.functions().len() {
+        let .Code(first) = c.p.functions()[f].body else { continue }
+        for s in c.p.statements()[first..c.l.ends[f]] {
+            for at in [s.a, s.b, s.c] {
+                if c.l.parts[at.to_u64()] is .Some(part) { first_use[part.def] = std.num.min(first_use[part.def], c.homes[f]) }
+            }
+        }
+    }
+    c.last_known = end_of_engines(c.p)
+    let homes: Vec<u64> = Vec.filled(defs.len(), 0)
+    let current = c.paths.len() - 1
+    for back in 1..defs.len() + 1 {
+        let i = defs.len() - back
+        if c.l.owners[i] > 0 {
+            current = c.homes[c.l.owners[i]]
+        } else if c.l.declares[i] > 0 {
+            let f = c.l.declares[i]
+            if is_engines(c.p.functions()[f]) { current = c.homes[f] }
+        }
+        homes[i] = if i <= c.last_known { 0 } else { std.num.min(current, first_use[i]) }
+    }
+    let starts: Vec<Vec<u64>> = [[] for _ in c.paths]
+    for i in 0..defs.len() {
+        if !is_outside(c.p, defs[i]) && !is_unnamed(c.p, defs[i].name) && c.l.parts[defs[i].at] == .Some(Part { def: i, offset: 0 }) { starts[homes[i]].push(i) }
+    }
+    starts
+}
+
+/// The text of a file as it grows, and what it has declared so far.
+priv struct Text {
+    out: std.bytes.Bytes
+    is_declared: Vec<bool>
+    has_lo: bool = false
+    has_field: Vec<bool>
+}
+
+priv fn Text.define(mut text: Text, move definition: quakec.Definition) { text.out.push_bytes(quakec.File { name: "", definitions: [definition], places: [] }.to_source()) }
+
+priv fn Text.line(mut text: Text, line: str) {
+    text.out.push_str(line)
+    text.out.push_str("\n")
+}
+
+priv fn Planner.files(c: Planner, written: [Written]) -> Vec<SourceFile> {
+    let list = std.bytes.Bytes.new()
+    list.push_str("progs.dat\n\n")
+    for path in c.paths {
+        list.push_str("$path\n")
+    }
+    let files: Vec<SourceFile> = [SourceFile { path: "progs.src", text: list.into_vec() }]
+    let text = Text { out: std.bytes.Bytes.new(), is_declared: Vec.filled(c.names.functions.len(), false), has_field: Vec.filled(c.p.field_defs().len(), false) }
+    for home in 0..c.paths.len() {
+        if home == 0 { c.introduce(mut text) }
+        for i in c.starts[home] {
+            c.define(i, written, mut text)
+        }
+        if home == 0 { c.define_shared(mut text) }
+        c.declare_ahead(home, written, mut text)
+        for f in c.members[home] {
+            if text.is_declared[f] && is_engines(c.p.functions()[f]) { continue }
+            c.function(f, written, mut text)
+        }
+        files.push(SourceFile { path: c.paths[home].clone(), text: std.mem.replace(mut text.out, std.bytes.Bytes.new()).into_vec() })
+    }
+    files
+}
+
+/// The first lines of the first file: how to compile it all.
+priv fn Planner.introduce(c: Planner, mut text: Text) {
+    let how = match c.l.maker {
+        .Qcc => "bqcc --std=qcc"
+        .Hcc => "bqcc --std=hcc"
+        .Fteqcc | .Fte => "bqcc"
+    }
+    text.line("// Decompiled by bqcvm. To compile it: $how progs.src")
+    if c.l.maker is .Fte { text.define(.Target(.Fte)) }
+    c.define_aliases(mut text)
+    text.line("")
+}
+
+/// Names the types that a function can't give without that.
+priv fn Planner.define_aliases(c: Planner, mut text: Text) {
+    let known: Set<str> = Set.new()
+    for node in 0..c.t.shapes.len() {
+        if c.t.root(node) != node { continue }
+        let .Function(result, _) = c.t.shapes[node] else { continue }
+        c.define_alias(result, mut known, mut text)
+    }
+    for f in 1..c.p.functions().len() {
+        c.define_alias(c.t.result(f), mut known, mut text)
+    }
+}
+
+priv fn Planner.define_alias(c: Planner, result: u64, mut known: Set<str>, mut text: Text) {
+    if !c.t.needs_name(result) { return }
+    let (name, ty) = c.t.alias(result)
+    if known.insert(name.clone()) { text.define(.Alias(quakec.Alias { id: 0, name, ty, extent: .One })) }
+}
+
+/// Declares variables that the program has no name for.
+priv fn Planner.define_shared(c: Planner, mut text: Text) {
+    for at in progs.RESERVED..c.p.global_count() {
+        if c.l.parts[at] is .None && c.l.arrays.lookup(at) is .Some(array) {
+            c.define_array(shared_name(at), at, array, mut text)
+            continue
+        }
+        if !c.l.is_shared[at] || at > 0 && c.l.is_shared[at - 1] && c.l.is_wide[at - 1] || at > 1 && c.l.is_shared[at - 2] && c.l.is_wide[at - 2] { continue }
+        let ty: quakec.Type = if c.l.is_wide[at] { .Vector } else { c.t.written(at) }
+        text.define(.Declare(declaration(ty, shared_name(at), .None)))
+    }
+}
+
+/// Writes one definition of a global or a field.
+priv fn Planner.define(c: Planner, i: u64, written: [Written], mut text: Text) {
+    let def = c.p.global_defs()[i]
+    let name = c.names.globals[i]
+    let word = c.p.globals()[def.at]
+    // An element is there with its array.
+    if c.l.elements.lookup(def.at) is .Some(first) && first != def.at { return }
+    let is_written = c.l.written[def.at]
+    let is_later = !(c.l.maker is .Qcc)
+    match def.kind {
+        .Void => {
+            text.define(.Declare(declaration(.Void, name, .None)))
+            return
+        }
+        .Function => {
+            if c.l.declares[i] > 0 {
+                c.declare(c.l.declares[i], written, mut text)
+                return
+            }
+            if word > 0 && word.to_u64() < written.len() { c.declare(word.to_u64(), written, mut text) }
+        }
+        .Field => if !is_written {
+            for k in 1..c.p.field_defs().len() {
+                if c.names.fields[k] == name {
+                    c.field(k, mut text)
+                    return
+                }
+            }
+        }
+        _ => {}
+    }
+    let w = c.writer(written)
+    if c.l.arrays.lookup(def.at) is .Some(array) {
+        c.define_array(name, def.at, array, mut text)
+        return
+    }
+    let has_value = def.kind.width() > 0 && (c.p.globals()[def.at..def.at + def.kind.width()].any { x => x != 0 })
+    let modifiers: Vec<quakec.Modifier> = []
+    if is_later && is_written && !def.is_saved { modifiers.push(.Nosave) }
+    if is_later && (def.kind is .Function | .Field || !is_written && def.is_saved && has_value) { modifiers.push(.Var) }
+    let value: Option<quakec.Value> = if has_value || !is_written && !def.is_saved && !(def.kind is .Function | .Field | .Entity) { .Some(.Expr(w.constant(def.at, .Any, c.t.kind(def.at)))) } else { .None }
+    text.define(.Declare(declaration(c.t.written(def.at), name, value, modifiers)))
+}
+
+/// Declares an array, with all that's in it.
+priv fn Planner.define_array(c: Planner, name: str, first: u64, array: Array, mut text: Text) {
+    let w = c.writer([])
+    let ty = c.t.written(if array.kind is .Vector { c.t.for_kind(.Vector) } else { first })
+    let kind = if array.kind is .Float && c.l.parts[first] is .Some(_) { c.t.kind(first) } else { array.kind }
+    let width = array.kind.width()
+    let is_empty = !(c.p.globals()[first..first + array.count * width].any { word => word != 0 })
+    let value: Option<quakec.Value> = if is_empty { .None } else { .Some(.List(0, [quakec.Value.Expr(w.constant(first + i * width, .Any, kind, true)) for i in 0..array.count])) }
+    let extent: quakec.Extent = .Given(expr(.Literal(.Number(array.count.to_f32()))))
+    text.define(.Declare(quakec.Declaration { ty, declarators: [quakec.Declarator { id: 0, name: name.clone(), extent, value }] }))
+}
+
+priv fn Planner.writer(c: Planner, written: [Written]) -> Writer {
+    let _ = written
+    Writer { p: c.p, l: c.l, t: c.t, names: c.names, f: 0, lifted: c.lifted[0], own: [] }
+}
+
+/// Writes a field, after those before it that no global has the place of.
+priv fn Planner.field(c: Planner, k: u64, mut text: Text) {
+    let def = c.p.field_defs()[k]
+    if text.has_field[k] { return }
+    text.has_field[k] = true
+    let ty: quakec.Type = .Field(c.t.written(c.t.fields + def.at, 1))
+    let value: Option<quakec.Value> = .None
+    if c.l.field(def.at) is .Some(part) && part.def != k {
+        // It's another name for one that's there, or for a part of it.
+        if part.offset > 0 || !(def.kind == c.p.field_defs()[part.def].kind) { return }
+        value = .Some(.Expr(name_of(c.names.fields[part.def])))
+    }
+    if def.kind is .Void { ty = .Field(.Void) }
+    text.define(.Declare(declaration(ty, c.names.fields[k], value)))
+}
+
+/// Says that there's a function, or for one of the engine's, which.
+priv fn Planner.declare(c: Planner, f: u64, written: [Written], mut text: Text) {
+    if text.is_declared[f] { return }
+    text.is_declared[f] = true
+    // With a function of this name, the instruction for it would become a call.
+    if c.t.draws && c.t.passed[f] is .None && is_engines(c.p.functions()[f]) && (c.names.functions[f] == "random" || c.names.functions[f] == "randomv") { return }
+    let value: Option<quakec.Value> = if is_engines(c.p.functions()[f]) { .Some(written[f].value.clone()) } else { .None }
+    text.define(.Declare(declaration(written[f].ty.clone(), c.names.functions[f], value)))
+}
+
+/// Declares the functions that this file uses before their bodies.
+priv fn Planner.declare_ahead(c: Planner, home: u64, written: [Written], mut text: Text) {
+    let count = c.names.functions.len()
+    for f in c.members[home] {
+        if is_engines(c.p.functions()[f]) {
+            c.declare(f, written, mut text)
+            continue
+        }
+        match c.p.functions()[f].body {
+            .Builtin(_) => {}
+            .Code(first) => for s in c.p.statements()[first..c.l.ends[f]] {
+                for at in [s.a, s.b, s.c] {
+                    if c.l.written[at.to_u64()] { continue }
+                    let .Some(part) = c.l.parts[at.to_u64()] else { continue }
+                    let other = c.p.globals()[at.to_u64()].to_u64()
+                    if !(c.p.global_defs()[part.def].kind is .Function) || other == 0 || other >= count { continue }
+                    if c.homes[other] > home || c.homes[other] == home && other > f { c.declare(other, written, mut text) }
+                }
+            }
+        }
+    }
+}
+
+priv fn Planner.function(c: Planner, f: u64, written: [Written], mut text: Text) {
+    let function = written[f]
+    text.line("")
+    if text.has_lo != function.needs_lo && c.p.functions()[f].body is .Code(_) {
+        text.define(.Flags(0, ["lo"], function.needs_lo))
+        text.line("")
+        text.has_lo = function.needs_lo
+    }
+    if c.lifted[f].problem is .Some(why) { text.line("// bqcvm couldn't turn this function back into QuakeC, as it has $why.") }
+    text.is_declared[f] = true
+    text.define(.Declare(declaration(function.ty.clone(), c.names.functions[f], .Some(function.value.clone()))))
+}

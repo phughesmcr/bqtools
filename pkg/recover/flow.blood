@@ -1,0 +1,402 @@
+/// Finds the `if`s, the loops and the `switch`es in what jumps where. A compiler writes the statements in the order of its
+/// source, so each of these is a stretch of its own, with others in it. A jump that belongs to none of them becomes a `goto`.
+namespace recover
+
+/// Where jumps go that have a name, for the statements between two others.
+@derive(Copy)
+priv struct Around {
+    /// Where the code goes on after the last of them.
+    follow: u64
+    /// Where `break` and `continue` go, if anywhere.
+    leaves: u64 = NOWHERE
+    again: u64 = NOWHERE
+    /// The start of a loop that's being written, whose last block is this. Only shorter ones can start there now.
+    opened: u64 = NOWHERE
+    last: u64 = 0
+}
+
+priv const NOWHERE: u64 = std.u64.MAX
+
+/// How often a function's loops are tried in another way before it takes the first one. Loops in loops double the work.
+priv const MAX_RETRIES: u64 = 200
+
+priv struct Shaper {
+    w: view Writer
+    blocks: Vec<Block>
+    retries: u64
+}
+
+/// The statements of a function. With `skips`, a value that several jumps settle becomes one with `&&` and `||`.
+fn statements_of(w: Writer, lifted: Lifted, skips: bool) -> Vec<quakec.Statement> {
+    let blocks = [Block { steps: block.steps.clone(), end: block.end.clone() } for block in lifted.blocks]
+    if skips { join_conditions(mut blocks) }
+    let count = blocks.len()
+    let shaper = Shaper { w, blocks, retries: 0 }
+    let statements = shaper.between(0, count, Around { follow: count })
+    let targets: Set<str> = Set.new()
+    for statement in statements {
+        find_gotos(statement, mut targets)
+    }
+    without_labels(statements, targets)
+}
+
+fn has_goto(statements: [quakec.Statement]) -> bool {
+    let targets: Set<str> = Set.new()
+    for statement in statements {
+        find_gotos(statement, mut targets)
+    }
+    targets.len() > 0
+}
+
+/// Joins two jumps in a row to one, where the second only looks at another value.
+priv fn join_conditions(mut blocks: Vec<Block>) {
+    let arrivals = arrivals_of(blocks)
+    for back in 1..blocks.len() + 1 {
+        let k = blocks.len() - back
+        loop {
+            let next = after_empty(blocks, k + 1)
+            if next >= blocks.len() || !blocks[next].steps.is_empty() || arrivals[k + 1..next + 1].any({ n => n > 0 }) { break }
+            let (.Branch(a, first_on, first), .Branch(b, second_on, second)) = (blocks[k].end.clone(), blocks[next].end.clone()) else { break }
+            let beyond = after_empty(blocks, next + 1)
+            let value: Value = if first == second && first_on == second_on {
+                if first_on { .Either(a, b) } else { .Both(a, b) }
+            } else if first == beyond && first_on != second_on {
+                if first_on { .Either(a, b) } else { .Both(a, b) }
+            } else { break }
+            arrivals[first] -= 1
+            blocks[k].end = .Branch(value, second_on, second)
+            blocks[next].end = .Next
+        }
+    }
+}
+
+/// The first block from `k` on that does anything.
+priv fn after_empty(blocks: [Block], k: u64) -> u64 {
+    let i = k
+    while i < blocks.len() && blocks[i].steps.is_empty() && blocks[i].end is .Next {
+        i += 1
+    }
+    i
+}
+
+priv fn label(k: u64) -> str { "L$k" }
+
+priv fn find_gotos(s: quakec.Statement, mut targets: Set<str>) {
+    match s {
+        .Goto(_, name) => { let _ = targets.insert(name.clone()) }
+        .Block(statements) => for inner in statements {
+            find_gotos(inner, mut targets)
+        }
+        .If(_, then, otherwise) => {
+            find_gotos(then, mut targets)
+            if otherwise is .Some(other) { find_gotos(other, mut targets) }
+        }
+        .While(_, body) | .DoWhile(body, _) => find_gotos(body, mut targets)
+        .For { body, .. } => find_gotos(body, mut targets)
+        .Switch(_, cases) => for case in cases {
+            for inner in case.statements {
+                find_gotos(inner, mut targets)
+            }
+        }
+        _ => {}
+    }
+}
+
+/// The statements without the labels that nothing goes to.
+priv fn without_labels(statements: [quakec.Statement], targets: Set<str>) -> Vec<quakec.Statement> {
+    let out: Vec<quakec.Statement> = []
+    for statement in statements {
+        match statement {
+            .Label(_, name) if !targets.contains(name) => {}
+            .Block(inner) => for one in without_labels(inner, targets) {
+                out.push(one.clone())
+            }
+            .If(condition, then, otherwise) => {
+                let other: Option<quakec.Statement> = if otherwise is .Some(body) { .Some(tidy(body, targets)) } else { .None }
+                out.push(.If(condition.clone(), tidy(then, targets), other))
+            }
+            .While(condition, body) => out.push(.While(condition.clone(), tidy(body, targets)))
+            .DoWhile(body, condition) => out.push(.DoWhile(tidy(body, targets), condition.clone()))
+            .For { id, start, condition, step, body } => out.push(.For { id, start: start.clone(), condition: condition.clone(), step: step.clone(), body: tidy(body, targets) })
+            .Switch(subject, cases) => out.push(.Switch(subject.clone(), [quakec.Case { value: case.value.clone(), last: case.last.clone(), statements: without_labels(case.statements, targets) } for case in cases]))
+            _ => out.push(statement.clone())
+        }
+    }
+    out
+}
+
+/// The body of an `if` or a loop, without braces round a single statement.
+priv fn tidy(body: quakec.Statement, targets: Set<str>) -> quakec.Statement {
+    let inner = if body is .Block(statements) { without_labels(statements, targets) } else { without_labels([body.clone()], targets) }
+    if inner.len() == 1 && !(inner[0] is .Label(_, _)) { inner[0].clone() } else { .Block(inner) }
+}
+
+/// The last block that goes back to `k`, and does so before `end`.
+priv fn Shaper.loop_end(s: Shaper, k: u64, end: u64) -> Option<u64> {
+    for back in 1..end - k + 1 {
+        let i = end - back
+        match s.blocks[i].end {
+            .Jump(to) | .Branch(_, _, to) => if to == k { return .Some(i) }
+            _ => {}
+        }
+    }
+    .None
+}
+
+/// What goes to a block, unless the code gets there anyway.
+priv fn Shaper.jump(s: Shaper, to: u64, around: Around) -> quakec.Statement {
+    if to == around.leaves { return .Break(0) }
+    if to == around.again { return .Continue(0) }
+    // The end of a function is a `return` away.
+    if to + 1 == s.blocks.len() && s.blocks[to].steps.is_empty() && s.blocks[to].end is .Leave { return .Return(.None) }
+    .Goto(0, label(to))
+}
+
+/// The statements from block `from` up to `end`.
+priv fn Shaper.between(mut s: Shaper, from: u64, end: u64, around: Around) -> Vec<quakec.Statement> {
+    let out: Vec<quakec.Statement> = []
+    let k = from
+    while k < end {
+        // The loop that starts here has it already.
+        if around.opened != k { out.push(.Label(0, label(k))) }
+        let limit = if around.opened == k { around.last } else { end }
+        if s.loop_end(k, limit) is .Some(last) {
+            k = s.repeat(k, last, end, around, mut out)
+            continue
+        }
+        for step in s.blocks[k].steps {
+            out.push(s.w.step(step))
+        }
+        match s.blocks[k].end.clone() {
+            .Next | .Leave | .Table => k += 1
+            .Jump(to) => {
+                let gets_there = to == k + 1 && k + 1 < end || k + 1 == end && to == around.follow
+                if !gets_there { out.push(s.jump(to, around)) }
+                k += 1
+            }
+            .Branch(value, is_on, to) => k = s.choose(k, end, value, is_on, to, around, mut out)
+            .Switch(subject, cases, rest, table) => k = s.switch(k, end, subject, cases, rest, table, around, mut out)
+        }
+    }
+    out
+}
+
+/// Whether a place between two blocks is where a jump goes: right there, or where the code goes on after the last of them.
+priv fn meets(to: u64, end: u64, around: Around) -> Option<u64> {
+    if to < end { return .Some(to) }
+    if to == around.follow { .Some(end) } else { .None }
+}
+
+/// Writes an `if` whose jump is at the end of block `k`, and gives the block after it.
+priv fn Shaper.choose(mut s: Shaper, k: u64, end: u64, value: Value, is_on: bool, to: u64, around: Around, mut out: Vec<quakec.Statement>) -> u64 {
+    if to > k && meets(to, end, around) is .Some(other) && other > k {
+        if other == k + 1 {
+            s.push_if(value, !is_on, .Block([]), .None, mut out)
+            return k + 1
+        }
+        // A jump at its end that goes further than the `else` part starts goes to where that ends.
+        if s.blocks[other - 1].end is .Jump(beyond) && beyond > other && meets(beyond, end, around) is .Some(join) && join > other && !s.is_left(k + 1, other, beyond, around) {
+            let then = s.between(k + 1, other, Around { follow: beyond, ..around })
+            let otherwise = s.between(other, join, Around { follow: if join == end { around.follow } else { join }, ..around })
+            s.push_if(value, !is_on, .Block(then), .Some(.Block(otherwise)), mut out)
+            return join
+        }
+        let then = s.between(k + 1, other, Around { follow: if other == end { around.follow } else { other }, ..around })
+        s.push_if(value, !is_on, .Block(then), .None, mut out)
+        return other
+    }
+    s.push_if(value, is_on, s.jump(to, around), .None, mut out)
+    k + 1
+}
+
+/// Whether the jump at the end of the blocks from `from` to `other` is the `break` of an `if` there, and not the end of
+/// what has an `else`: only then does something else go past that jump.
+priv fn Shaper.is_left(s: Shaper, from: u64, other: u64, beyond: u64, around: Around) -> bool {
+    !(s.jump(beyond, around) is .Goto(_, _)) && s.blocks[from..other].any { block =>
+        block.end is .Branch(_, _, to) && to == other
+    }
+}
+
+/// Adds `if (value) then else otherwise`, or `if (!value)` unless `is_on`.
+priv fn Shaper.push_if(s: Shaper, value: Value, is_on: bool, move then: quakec.Statement, move otherwise: Option<quakec.Statement>, mut out: Vec<quakec.Statement>) {
+    if then is .Block(statements) && (statements.all { statement => statement is .Label(_, _) }) && otherwise is .Some(other) && (!is_on || !(s.w.kind_of(value) is .Text)) {
+        // Only the `else` does something. What jumps into the other part comes out after both.
+        s.push_if(value, !is_on, .Block([other.clone(), then]), .None, mut out)
+        return
+    }
+    if is_on {
+        out.push(.If(s.w.test(value), then, otherwise))
+    } else if s.w.opposite(value) is .Some(condition) {
+        out.push(.If(condition, then, otherwise))
+    } else {
+        out.push(.If(s.w.test(value), otherwise ?? .Block([]), .Some(then)))
+    }
+}
+
+/// Writes a loop from block `k` to `last`, and gives the block after it.
+priv fn Shaper.repeat(mut s: Shaper, k: u64, last: u64, end: u64, around: Around, mut out: Vec<quakec.Statement>) -> u64 {
+    let after = last + 1
+    let leaves = if after == end { around.follow } else { after }
+    let (starts, ends) = (s.blocks[k].end.clone(), s.blocks[last].end.clone())
+    if ends is .Branch(value, is_on, to) && to == k {
+        // It asks at the end.
+        let asks_only = s.blocks[last].steps.is_empty()
+        let body = s.between(k, last, Around { follow: last, leaves, again: if asks_only { last } else { NOWHERE }, opened: k, last })
+        if last > k { body.push(.Label(0, label(last))) }
+        for step in s.blocks[last].steps {
+            body.push(s.w.step(step))
+        }
+        if is_on {
+            out.push(.DoWhile(.Block(body), s.w.test(value)))
+        } else if s.w.opposite(value) is .Some(condition) {
+            out.push(.DoWhile(.Block(body), condition))
+        } else {
+            body.push(.If(s.w.test(value), .Break(0), .None))
+            out.push(.While(one(), .Block(body)))
+        }
+        return after
+    }
+    if starts is .Branch(value, is_on, to) && k < last && (to == after || to == leaves) {
+        let asked: Option<Value> = if s.blocks[k].steps.is_empty() { .Some(value.clone()) } else { within(s.blocks[k].steps, value) }
+        let condition: Option<quakec.Expr> = if asked is .Some(v) { if is_on { s.w.opposite(v) } else { .Some(s.w.test(v)) } } else { .None }
+        if condition is .Some(e) {
+            let body = s.between(k + 1, after, Around { follow: k, leaves, again: k })
+            // What jumps to the last statements goes on with the loop, if they're what a `for` does each time.
+            if s.steps_at_end(k, last) is .Some(step) && goes_to(body, label(last)) && s.retries < MAX_RETRIES {
+                s.retries += 1
+                let other = s.between(k + 1, last, Around { follow: last, leaves, again: last })
+                if !has_goto(other) || !goes_to(other, label(last)) {
+                    out.push(.For { id: 0, start: [], condition: .Some(e), step: .Some(step), body: .Block(other) })
+                    return after
+                }
+            }
+            out.push(.While(e, .Block(body)))
+            return after
+        }
+    }
+    let body = s.between(k, after, Around { follow: k, leaves, again: k, opened: k, last })
+    out.push(.While(one(), .Block(body)))
+    after
+}
+
+priv fn one() -> quakec.Expr { expr(.Literal(.Number(1.0))) }
+
+priv fn goes_to(statements: [quakec.Statement], name: str) -> bool {
+    let targets: Set<str> = Set.new()
+    for statement in statements {
+        find_gotos(statement, mut targets)
+    }
+    targets.contains(name)
+}
+
+/// What the last block of a loop does, as one expression.
+priv fn Shaper.steps_at_end(s: Shaper, k: u64, last: u64) -> Option<quakec.Expr> {
+    if last <= k + 1 || s.blocks[last].steps.is_empty() || !(s.blocks[last].end is .Jump(_)) { return .None }
+    let whole: Option<quakec.Expr> = .None
+    for step in s.blocks[last].steps {
+        let .Evaluate(e) = s.w.step(step) else { return .None }
+        whole = .Some(if whole.take() is .Some(first) { expr(.Sequence(first, e)) } else { e })
+    }
+    whole
+}
+
+/// The condition with the assignment before it inside: `while ((e = next(e)))`.
+priv fn within(steps: [Step], value: Value) -> Option<Value> {
+    if steps.len() != 1 { return .None }
+    let .Store(target, given) = steps[0] else { return .None }
+    if !(target is .Global(_, _) | .Own(_, _, _)) { return .None }
+    with_set(value, target, given)
+}
+
+priv fn is_same_place(a: Value, b: Value) -> bool {
+    match (a, b) {
+        (.Global(x, _), .Global(y, _)) => x == y
+        (.Own(x, i, _), .Own(y, j, _)) => x == y && i == j
+        _ => false
+    }
+}
+
+priv fn with_set(value: Value, target: Value, given: Value) -> Option<Value> {
+    if is_same_place(value, target) { return .Some(.Set(target.clone(), given.clone())) }
+    match value {
+        .One(code, a) => .Some(.One(code, with_set(a, target, given)?))
+        .Two(code, a, .Global(at, width)) if !is_same_place(.Global(at, width), target) => .Some(.Two(code, with_set(a, target, given)?, .Global(at, width)))
+        .Both(a, b) => .Some(.Both(with_set(a, target, given)?, b.clone()))
+        .Either(a, b) => .Some(.Either(with_set(a, target, given)?, b.clone()))
+        _ => .None
+    }
+}
+
+/// Where a `switch` ends whose table is before its cases: where the others go from inside before the last one starts.
+priv fn Shaper.end_of_cases(s: Shaper, first: u64, cases: [Case], rest: u64) -> u64 {
+    let last = first
+    for case in cases {
+        last = std.num.max(last, case.to)
+    }
+    if rest > last {
+        let (ends_there, goes_past) = (false, false)
+        for block in s.blocks[first..rest] {
+            if block.end is .Jump(to) {
+                ends_there = ends_there || to == rest
+                goes_past = goes_past || to > rest
+            }
+        }
+        // If nothing leaves for there, it's the code of the `default`.
+        if ends_there || !goes_past { return rest }
+    }
+    last = std.num.max(last, rest)
+    let nearest = s.blocks.len()
+    for block in s.blocks[first..last] {
+        if block.end is .Jump(to) && to > last { nearest = std.num.min(nearest, to) }
+    }
+    if nearest < s.blocks.len() { return nearest }
+    while last + 1 < s.blocks.len() && !(s.blocks[last].end is .Leave | .Jump(_)) {
+        last += 1
+    }
+    last + 1
+}
+
+/// Writes a `switch`, if its cases are the blocks after it, and gives the block after that.
+priv fn Shaper.switch(mut s: Shaper, k: u64, end: u64, subject: Value, cases: [Case], rest: u64, table: u64, around: Around, mut out: Vec<quakec.Statement>) -> u64 {
+    let kind = s.w.kind_of(subject)
+    let after = table
+    while after < end && s.blocks[after].end is .Table {
+        after += 1
+    }
+    let targets: Vec<u64> = [case.to for case in cases]
+    // The table is after all that the cases do, and a `break` goes past it, or it's before that.
+    let (first, stop_at) = if table > k + 1 {
+        (k + 1, table)
+    } else {
+        let first = after
+        after = std.num.min(s.end_of_cases(first, cases, rest), end)
+        (first, after)
+    }
+    if rest < stop_at { targets.push(rest) }
+    targets.sort()
+    targets.dedup()
+    let fits = table > k && !targets.is_empty() && targets[0] == first && targets[targets.len() - 1] < stop_at && (rest < stop_at || rest == after || after == end && rest == around.follow)
+    if !fits {
+        for case in cases {
+            let same = s.w.case_test(subject, case, kind)
+            out.push(.If(same, s.jump(case.to, around), .None))
+        }
+        out.push(s.jump(rest, around))
+        return k + 1
+    }
+    let leaves = if after == end { around.follow } else { after }
+    let written: Vec<quakec.Case> = []
+    for i in 0..targets.len() {
+        let stop = if i + 1 < targets.len() { targets[i + 1] } else { stop_at }
+        for case in cases {
+            if case.to != targets[i] { continue }
+            let (value, last) = s.w.case_values(case, kind)
+            written.push(quakec.Case { value: .Some(value), last, statements: [] })
+        }
+        if rest == targets[i] { written.push(quakec.Case { value: .None, statements: [] }) }
+        let last = written.len() - 1
+        written[last].statements = s.between(targets[i], stop, Around { follow: if stop == stop_at { leaves } else { stop }, leaves, again: around.again })
+    }
+    out.push(.Switch(s.w.sure(subject, if kind is .Void { .Float } else { kind }), written))
+    after
+}

@@ -1,0 +1,892 @@
+/// Puts a function's instructions back together to expressions and simple statements. What jumps where stays as it is, for
+/// `flow.blood`.
+namespace recover
+
+/// How much of a variable an instruction takes.
+@derive(Copy, Eq)
+enum Width {
+    One
+    Three
+    /// All of it, whatever that is.
+    Any
+}
+
+/// What a statement works with.
+@derive(Eq)
+enum Value {
+    /// A variable that all functions share, or a constant, by its place.
+    Global(u64, Width)
+    /// One of the function's own, and how many words of it come before.
+    Own(u64, u64, Width)
+    /// An operator with one side, such as `!`.
+    One(progs.Opcode, Value)
+    Two(progs.Opcode, Value, Value)
+    /// A field of an entity.
+    Load(progs.Opcode, Value, Value)
+    /// Where a field of an entity is.
+    Place(Value, Value, Width)
+    Call(Value, Vec<Value>)
+    /// `random` as Hexen II's instructions have it.
+    Draw(progs.Opcode, Vec<Value>)
+    /// An element of an array.
+    Element(progs.Opcode, u64, Value)
+    /// `&&` and `||` that leave out their right side when they can.
+    Both(Value, Value)
+    Either(Value, Value)
+    /// A variable that's given a value, which is itself that value.
+    Set(Value, Value)
+}
+
+/// A statement without what it leads to.
+@derive(Eq)
+enum Step {
+    /// To a variable, or to a field.
+    Store(Value, Value)
+    /// The same, with what an operator makes of it and of what's there. The opcode is Hexen II's.
+    Change(progs.Opcode, Value, Value)
+    Do(Value)
+    /// Nothing for `return;`.
+    Return(Option<Value>)
+    State(Value, Value)
+    Cycle(progs.Opcode, Value, Value)
+    Think(Value, Value)
+}
+
+@derive(Eq)
+enum End {
+    /// It goes on with the next stretch.
+    Next
+    Jump(u64)
+    /// It goes to another stretch if the value counts as this.
+    Branch(Value, bool, u64)
+    Leave
+    /// It goes to the stretch of the case that has the value, or else to the next one. The table of the cases starts at the last.
+    Switch(Value, Vec<Case>, u64, u64)
+    /// It's a table of cases, which only a `switch` looks at.
+    Table
+}
+
+@derive(Eq)
+struct Case {
+    value: Value
+    last: Option<Value>
+    to: u64
+}
+
+/// Statements that run one after another, and what then.
+struct Block {
+    steps: Vec<Step>
+    end: End
+}
+
+/// A variable of a function's own.
+@derive(Copy)
+struct Variable {
+    /// Its place in the program, or none for one that keeps a value which the program had in none of its own.
+    at: Option<u64>
+    width: u64
+    name: Option<u32>
+    kind: Option<progs.ValueKind>
+    is_parameter: bool
+    /// Whether it's for a value that couldn't stay where it was, and whether nothing needs it after all.
+    is_held: bool = false
+    is_unused: bool = false
+}
+
+/// A function's code, as far as it's understood.
+struct Lifted {
+    variables: Vec<Variable>
+    blocks: Vec<Block>
+    /// Why this can't say what the function does.
+    problem: Option<str>
+    /// Whether it says itself that both sides of an `&&` or an `||` are evaluated.
+    has_logic: bool
+}
+
+/// What evaluating something needs, and what it can change.
+@derive(Eq)
+struct Effects {
+    /// The functions that it calls. None is one that isn't known.
+    calls: Vec<Option<u64>>
+    /// Whether it takes a random number, and nothing more.
+    draws: bool = false
+    reads_fields: bool = false
+    changes_fields: bool = false
+    /// The globals and the variables of its own that it reads.
+    globals: Vec<u64>
+    own: Vec<u64>
+    changed_global: Option<u64> = .None
+    changed_own: Option<u64> = .None
+}
+
+priv fn no_effects() -> Effects { Effects { calls: [], globals: [], own: [] } }
+
+priv fn Effects.is_none(e: Effects) -> bool { e.calls.is_empty() && e.globals.is_empty() && e.own.is_empty() && !e.draws && !e.reads_fields && !e.changes_fields }
+
+priv fn Effects.add(mut e: Effects, other: Effects) {
+    e.calls.append_cloned(other.calls)
+    e.globals.append_cloned(other.globals)
+    e.own.append_cloned(other.own)
+    e.draws = e.draws || other.draws
+    e.reads_fields = e.reads_fields || other.reads_fields
+    e.changes_fields = e.changes_fields || other.changes_fields
+}
+
+/// A value that's been worked out, and when.
+priv struct Term {
+    value: Value
+    /// The last statement whose place among others makes a difference to it, and the first one of all that it's made of.
+    time: u64
+    start: u64
+    effects: Effects
+}
+
+/// What stands in for one that's elsewhere, or that something is wrong with.
+priv fn nothing() -> Term { Term { value: .Global(0, .Any), time: 0, start: 0, effects: no_effects() } }
+
+fn Value.is_leaf(v: Value) -> bool { v is .Global(_, _) | .Own(_, _, _) }
+
+/// What a term waits for.
+@derive(Copy, Eq)
+priv enum Role {
+    /// So many statements that read it.
+    Uses(u64, u64)
+    /// A call that takes it as this argument.
+    Argument(u64)
+}
+
+priv struct Waiting {
+    role: Role
+    term: Term
+}
+
+priv struct Lifter {
+    p: view progs.Program
+    l: view Layout
+    own: Own
+    links: Links
+    variables: Vec<Variable>
+    /// The variable of each value that has to be in one, by what `Links.variable` gives.
+    kept: Map<u64, (u64, u64)>
+    steps: Vec<Step>
+    waiting: Vec<Waiting>
+    now: u64
+    first: u64
+    problem: Option<str>
+    has_logic: bool
+}
+
+fn lift(p: progs.Program, l: Layout, f: u64) -> Lifted {
+    let .Code(first) = p.functions()[f].body else { return Lifted { variables: [], blocks: [], problem: .None, has_logic: false } }
+    let links = Links.new(p, l, f)
+    let saves_self = p.functions()[f].first_local == progs.RESERVED && p.functions()[f].locals == 1
+    let lifter = Lifter { p, l, own: Own.new(p, l, f), links, variables: [], kept: Map.new(), steps: [], waiting: [], now: first, first, problem: .None, has_logic: false }
+    lifter.find_variables(f)
+    let blocks: Vec<Block> = []
+    for i in 0..lifter.links.stretches.len() {
+        let end = lifter.block(i)
+        blocks.push(Block { steps: lifter.with_chains(end), end })
+    }
+    if saves_self && (p.statements()[first..l.ends[f]].any { s => s.result() == .Some(progs.RESERVED.to_u16()) }) { lifter.fail_with("a change of `self` that ends with it") }
+    find_switches(p, l, mut blocks, mut lifter.variables)
+    Lifted { variables: std.mem.take(mut lifter.variables), blocks, problem: lifter.problem.clone(), has_logic: lifter.has_logic }
+}
+
+/// Puts `a = b = c` together again, whose value was kept to go to both.
+priv fn Lifter.with_chains(mut c: Lifter, end: End) -> Vec<Step> {
+    let steps = std.mem.take(mut c.steps)
+    let out: Vec<Step> = []
+    let i: u64 = 0
+    while i < steps.len() {
+        let last = i + 1
+        if steps[i] is .Store(.Own(held, 0, _), value) && c.variables[held].is_held {
+            while last < steps.len() && steps[last] is .Store(_, .Own(other, 0, _)) && other == held {
+                last += 1
+            }
+            let reads: u64 = if end.first_value() is .Some(v) { v.count_own(held) } else { 0 }
+            for step in steps[i + 1..] {
+                reads += step.count_own(held)
+            }
+            if last > i + 2 && reads == last - i - 1 {
+                let whole = value.clone()
+                for step in steps[i + 1..last - 1] {
+                    if step is .Store(target, _) { whole = .Set(c.without_held(mut out, target, steps[i + 1..]), whole) }
+                }
+                if steps[last - 1] is .Store(target, _) {
+                    let place = c.without_held(mut out, target, steps[i + 1..])
+                    out.push(.Store(place, whole))
+                }
+                c.variables[held].is_held = false
+                c.variables[held].is_unused = true
+                i = last
+                continue
+            }
+        }
+        out.push(steps[i].clone())
+        i += 1
+    }
+    out
+}
+
+/// id's compiler finds out where the value goes before it works that out. If the entity had to be kept for that, and for
+/// nothing else, it's back in its place here.
+priv fn Lifter.without_held(mut c: Lifter, mut out: Vec<Step>, target: Value, rest: [Step]) -> Value {
+    if !(c.l.maker is .Qcc) || out.is_empty() { return target.clone() }
+    let .Place(.Own(held, 0, _), field, width) = target else { return target.clone() }
+    let .Store(.Own(other, 0, _), entity) = out[out.len() - 1] else { return target.clone() }
+    let reads: u64 = 0
+    for step in rest {
+        reads += step.count_own(held)
+    }
+    if other != held || !c.variables[held].is_held || reads != 1 { return target.clone() }
+    let place: Value = .Place(entity.clone(), field.clone(), width)
+    out.truncate(out.len() - 1)
+    c.variables[held].is_held = false
+    c.variables[held].is_unused = true
+    place
+}
+
+/// How often a value reads a variable of the function's own.
+fn Value.count_own(v: Value, i: u64) -> u64 {
+    match v {
+        .Global(_, _) => 0
+        .Own(other, _, _) => if other == i { 1 } else { 0 }
+        .One(_, a) | .Element(_, _, a) => a.count_own(i)
+        .Two(_, a, b) | .Load(_, a, b) | .Place(a, b, _) | .Both(a, b) | .Either(a, b) | .Set(a, b) => a.count_own(i) + b.count_own(i)
+        .Call(callee, arguments) => callee.count_own(i) + count_in(arguments, i)
+        .Draw(_, bounds) => count_in(bounds, i)
+    }
+}
+
+priv fn count_in(values: [Value], i: u64) -> u64 {
+    let count: u64 = 0
+    for value in values {
+        count += value.count_own(i)
+    }
+    count
+}
+
+fn Step.count_own(s: Step, i: u64) -> u64 {
+    match s {
+        .Store(a, b) | .Change(_, a, b) | .State(a, b) | .Cycle(_, a, b) | .Think(a, b) => a.count_own(i) + b.count_own(i)
+        .Do(value) => value.count_own(i)
+        .Return(value) => if value is .Some(v) { v.count_own(i) } else { 0 }
+    }
+}
+
+/// What the end of a block looks at.
+fn End.first_value(e: End) -> Option<Value> {
+    match e {
+        .Branch(value, _, _) | .Switch(value, _, _, _) => .Some(value.clone())
+        .Next | .Jump(_) | .Leave | .Table => .None
+    }
+}
+
+priv fn Lifter.find_variables(mut c: Lifter, f: u64) {
+    let function = c.p.functions()[f]
+    let end = function.first_local + parameter_words(function)
+    let locals = c.l.locals[f].clone()
+    for local in locals {
+        c.variables.push(Variable { at: .Some(local.at), width: local.width, name: .Some(local.name), kind: .Some(local.kind), is_parameter: local.at < end })
+    }
+    let at = function.first_local
+    for i in 0..parameter_count(function) {
+        let width = function.parm_words[i].to_u64()
+        if c.own.words.lookup(at) is .Some((variable, 0)) && variable == c.variables.len() {
+            c.variables.push(Variable { at: .Some(at), width, name: .None, kind: if width == 3 { .Some(.Vector) } else { .None }, is_parameter: true })
+        }
+        at += width
+    }
+    // Then those that no name is left of, each as wide as all that's put there.
+    let spans: Map<u64, Span> = Map.new()
+    for i in 0..c.links.made.len() {
+        let root = c.links.variable(i)
+        if !c.links.made[root].is_kept { continue }
+        let made = c.links.made[i]
+        if made.by is .None && made.at >= progs.RESERVED && !c.l.written[made.at] && c.p.globals()[made.at] != 0 { c.fail_with("a vector that starts with a value and changes in part") }
+        let span = spans.lookup(root) ?? Span { first: made.at, end: made.at }
+        spans.insert(root, Span { first: std.num.min(span.first, made.at), end: std.num.max(span.end, made.at + made.width) })
+    }
+    for i in 0..c.links.made.len() {
+        let root = c.links.variable(i)
+        let .Some(span) = spans.lookup(root) else { continue }
+        if !c.kept.contains(root) {
+            if span.end - span.first > 3 { c.fail_with("a variable that no name says the size of") }
+            // What a call returns could be a vector, and isn't often.
+            c.kept.insert(root, (c.variables.len(), span.first))
+            c.variables.push(Variable { at: if span.first < progs.RESERVED { .None } else { .Some(span.first) }, width: if span.end - span.first > 1 { 3 } else { 1 }, name: .None, kind: .None, is_parameter: false })
+        }
+    }
+}
+
+priv fn Lifter.fail_with(mut c: Lifter, why: str) {
+    if c.problem is .None { c.problem = .Some("$why at statement ${c.now}") }
+}
+
+/// Whether evaluating one of these before the other could make a difference.
+priv fn Lifter.conflict(c: Lifter, a: Effects, b: Effects) -> bool { c.disturbs(a, b) || c.disturbs(b, a) }
+
+priv fn Lifter.disturbs(c: Lifter, a: Effects, b: Effects) -> bool {
+    if !a.calls.is_empty() || a.draws {
+        if !b.calls.is_empty() || b.draws { return true }
+    }
+    if !a.calls.is_empty() {
+        if b.reads_fields || b.changes_fields { return true }
+        // A function can use any global that it could know of.
+        if b.changed_global is .Some(_) { return true }
+        if (b.globals.any { at => a.calls.any({ callee => c.l.can_change(callee, at) }) }) { return true }
+    }
+    if a.changes_fields && (b.reads_fields || b.changes_fields) { return true }
+    if a.changed_global is .Some(at) && (b.globals.contains(at) || b.changed_global == .Some(at)) { return true }
+    a.changed_own is .Some(own) && (b.own.contains(own) || b.changed_own == .Some(own))
+}
+
+/// Adds a statement that does what its effects say at this moment. What was worked out before it, and is still waiting,
+/// has to go in a variable first if the statement would make a difference to it.
+priv fn Lifter.emit(mut c: Lifter, move step: Step, effects: Effects) {
+    c.make_way(effects, std.u64.MAX)
+    c.steps.push(step)
+}
+
+/// Adds a value that's evaluated for what it does alone.
+priv fn Lifter.do_only(mut c: Lifter, move term: Term) {
+    c.make_way(term.effects, term.time)
+    c.steps.push(.Do(term.value))
+}
+
+/// Puts those that wait in variables if they were worked out before a time and `effects` would get in their way.
+priv fn Lifter.make_way(mut c: Lifter, effects: Effects, before: u64) {
+    for i in 0..c.waiting.len() {
+        let time = c.waiting[i].term.time
+        if time >= before || !c.conflict(c.waiting[i].term.effects, effects) { continue }
+        c.make_way(c.waiting[i].term.effects.clone(), time)
+        let term = std.mem.replace(mut c.waiting[i].term, nothing())
+        c.waiting[i].term = c.put_away(term)
+    }
+}
+
+/// Puts a value in a new variable, and gives that.
+priv fn Lifter.put_away(mut c: Lifter, move term: Term) -> Term {
+    if term.value is .Place(entity, field, width) {
+        // A pointer has no variable, but what it's made of does.
+        let held = c.put_away(Term { value: entity.clone(), time: term.time, start: term.start, effects: no_effects() })
+        let which = if field is .Global(at, _) && !c.l.written[at] { Term { value: field.clone(), time: c.now, start: c.now, effects: no_effects() } } else { c.put_away(Term { value: field.clone(), time: term.time, start: term.start, effects: no_effects() }) }
+        let effects = held.effects.clone()
+        effects.add(which.effects)
+        return Term { value: .Place(held.value, which.value, width), time: c.now, start: c.now, effects }
+    }
+    let i = c.variables.len()
+    let width: u64 = if term.value.is_wide() { 3 } else { 1 }
+    c.variables.push(Variable { at: .None, width, name: .None, kind: .None, is_parameter: false, is_held: true })
+    let Term { value, effects } = term
+    c.steps.push(.Store(.Own(i, 0, .Any), value))
+    let _ = effects
+    Term { value: .Own(i, 0, .Any), time: c.now, start: c.now, effects: Effects { own: [i], ..no_effects() } }
+}
+
+/// The same for one that's no longer among those that wait.
+priv fn Lifter.hold(mut c: Lifter, move term: Term) -> Term {
+    c.make_way(term.effects, term.time)
+    c.put_away(term)
+}
+
+/// The same for one of several, after those that were worked out before it.
+priv fn Lifter.hold_one(mut c: Lifter, mut terms: Vec<Term>, k: u64) {
+    for i in 0..terms.len() {
+        if terms[i].time < terms[k].time && c.conflict(terms[i].effects, terms[k].effects) { c.hold_one(mut terms, i) }
+    }
+    let term = std.mem.replace(mut terms[k], nothing())
+    terms[k] = c.hold(term)
+}
+
+/// Whether it's a vector for sure.
+fn Value.is_wide(v: Value) -> bool {
+    match v {
+        .Global(_, width) | .Own(_, _, width) => width is .Three
+        .One(_, _) | .Call(_, _) | .Place(_, _, _) | .Both(_, _) | .Either(_, _) => false
+        .Two(code, _, _) | .Load(code, _, _) | .Element(code, _, _) | .Draw(code, _) => progs.OPS[code.index()].c is .Vector
+        .Set(target, _) => target.is_wide()
+    }
+}
+
+/// Makes sure that values can be evaluated in this order, right where they're used. A variable is only looked at in the
+/// end, unless `is_early`.
+priv fn Lifter.in_order(mut c: Lifter, move terms: Vec<Term>, is_early: bool) -> Vec<Term> {
+    for j in 1..terms.len() {
+        for i in 0..j {
+            if !c.conflict(terms[i].effects, terms[j].effects) { continue }
+            let (first, second) = (terms[i].value.is_leaf() && !is_early, terms[j].value.is_leaf() && !is_early)
+            if !first && !second && terms[i].time < terms[j].time && terms[i].start > terms[j].start {
+                // One was worked out in the middle of the other.
+                let term = std.mem.replace(mut terms[j], nothing())
+                terms[j] = c.hold(term)
+                continue
+            }
+            let is_wrong = if first && second { false } else if first { terms[i].time < terms[j].time } else if second { terms[j].time < terms[i].time } else { terms[j].time < terms[i].time }
+            if !is_wrong { continue }
+            c.hold_one(mut terms, if terms[i].time < terms[j].time { i } else { j })
+        }
+    }
+    terms
+}
+
+/// Makes sure that nothing which waits belongs between the parts of what a statement makes of these.
+priv fn Lifter.keep_together(mut c: Lifter, mut terms: Vec<Term>, more: Effects) {
+    for i in 0..terms.len() {
+        if terms[i].value.is_leaf() || terms[i].effects.is_none() { continue }
+        let is_split = c.waiting.any { waiting =>
+            let term = waiting.term
+            term.time > terms[i].time && c.conflict(term.effects, terms[i].effects) && (c.conflict(term.effects, more) || (terms.any { other => (other.value.is_leaf() || other.time > term.time) && c.conflict(term.effects, other.effects) }))
+        }
+        if is_split { c.hold_one(mut terms, i) }
+    }
+}
+
+/// When what's made of these counts as worked out. A variable is looked at in the end, and the rest was before.
+priv fn Lifter.time_of(c: Lifter, terms: [Term]) -> u64 {
+    let time: u64 = 0
+    for term in terms {
+        time = std.num.max(time, c.time_in(term))
+    }
+    time
+}
+
+/// The same for one, or 0 if it makes no difference.
+priv fn Lifter.time_in(c: Lifter, term: Term) -> u64 { if term.effects.is_none() { 0 } else if term.value.is_leaf() { c.now } else { term.time } }
+
+priv fn width_of(site: Site) -> Width { if site.is_open { .Any } else if site.width == 3 { .Three } else { .One } }
+
+/// What operand `k` of the statement has in it. If others read the same, they get it from a variable.
+priv fn Lifter.take(mut c: Lifter, s: progs.Statement, k: u64) -> Term {
+    let site = sources(s)[k]
+    if site.width == 0 { return nothing() }
+    if site.width == 2 { c.fail_with("a number of 64 bits") }
+    let width: Width = if site.is_open && c.l.passes_vector(c.p, s) { .Three } else { width_of(site) }
+    if c.links.sources[c.now - c.first][k] is .Some(made) {
+        let root = c.links.variable(made)
+        if c.kept.lookup(root) is .Some((variable, start)) { return c.variable(variable, site.at - start, width) }
+        return c.take_waiting(made)
+    }
+    if c.own.words.lookup(site.at) is .Some((variable, offset)) { return c.variable(variable, offset, width) }
+    if is_parameter(site.at) || site.at < progs.PARMS && site.at > 0 { c.fail_with("a use of what a call left behind") }
+    let effects = no_effects()
+    if c.l.is_variable(c.p, site.at) || c.l.is_shared[site.at] { effects.globals.push(site.at) }
+    if site.width == 3 {
+        // A part of a vector can change by itself.
+        for i in 1..3 {
+            if c.l.is_variable(c.p, site.at + i) || c.l.is_shared[site.at + i] { effects.globals.push(site.at + i) }
+        }
+    }
+    Term { value: .Global(site.at, width), time: c.now, start: c.now, effects }
+}
+
+priv fn Lifter.variable(c: Lifter, i: u64, offset: u64, width: Width) -> Term {
+    Term { value: .Own(i, offset, width), time: c.now, start: c.now, effects: Effects { own: [i], ..no_effects() } }
+}
+
+priv fn Lifter.stop_waiting(mut c: Lifter, i: u64) -> Term {
+    if c.waiting.try_remove(i) is .Some(Waiting { term, .. }) { term } else { nothing() }
+}
+
+/// Takes a value that's been waiting for this.
+priv fn Lifter.take_waiting(mut c: Lifter, made: u64) -> Term {
+    for i in 0..c.waiting.len() {
+        let .Uses(this, left) = c.waiting[i].role else { continue }
+        if this != made { continue }
+        if left <= 1 {
+            let term = c.stop_waiting(i)
+            if term.value.is_leaf() { term.start = c.now }
+            return term
+        }
+        c.waiting[i].role = .Uses(this, left - 1)
+        // To find a field again costs nothing.
+        if !(c.waiting[i].term.value is .Place(_, _, _)) && !c.waiting[i].term.value.is_leaf() {
+            c.make_way(c.waiting[i].term.effects.clone(), c.waiting[i].term.time)
+            let term = std.mem.replace(mut c.waiting[i].term, nothing())
+            c.waiting[i].term = c.put_away(term)
+        }
+        let term = c.waiting[i].term
+        return Term { value: term.value.clone(), time: term.time, start: if term.value.is_leaf() { c.now } else { term.start }, effects: term.effects.clone() }
+    }
+    c.fail_with("a value that isn't there")
+    nothing()
+}
+
+/// Puts a statement's result where it goes: in a variable, among a call's arguments, or with those that wait to be used.
+priv fn Lifter.give(mut c: Lifter, site: Site, move term: Term) {
+    if is_parameter(site.at) {
+        let i = (site.at - progs.PARMS) / 3
+        if progs.parm(i) != site.at { c.fail_with("a part of an argument") }
+        c.waiting.push(Waiting { role: .Argument(i), term })
+        return
+    }
+    let width = width_of(site)
+    if c.links.results[c.now - c.first] is .Some(made) {
+        let root = c.links.variable(made)
+        if c.kept.lookup(root) is .Some((variable, start)) {
+            c.store(.Own(variable, site.at - start, width), Effects { changed_own: .Some(variable), ..no_effects() }, term)
+            return
+        }
+        let reads = c.links.made[made].reads
+        if reads > 0 {
+            c.waiting.push(Waiting { role: .Uses(made, reads), term })
+        } else if !term.value.is_leaf() {
+            c.do_only(term)
+        }
+        return
+    }
+    if c.own.words.lookup(site.at) is .Some((variable, offset)) {
+        c.store(.Own(variable, offset, width), Effects { changed_own: .Some(variable), ..no_effects() }, term)
+        return
+    }
+    c.store(.Global(site.at, width), Effects { changed_global: .Some(site.at), ..no_effects() }, term)
+}
+
+priv fn Lifter.store(mut c: Lifter, move target: Value, move changes: Effects, move term: Term) {
+    if term.value is .Place(_, _, _) { c.fail_with("the address of a field") }
+    // What was worked out after the value and has to go in a variable before the change needs the value in one too.
+    let is_late = c.waiting.any { waiting => waiting.term.time > term.time && c.conflict(waiting.term.effects, term.effects) }
+    if is_late && (c.waiting.any { waiting => c.conflict(waiting.term.effects, changes) }) { term = c.hold(term) }
+    c.make_way(term.effects, term.time)
+    c.emit(.Store(target, term.value), changes)
+}
+
+/// Copies a value. If others use it too, they can have it from the variable that it went to.
+priv fn Lifter.pass_on(mut c: Lifter, s: progs.Statement) {
+    let site = target(s) ?? Site { at: 0, width: 0 }
+    let link = c.links.sources[c.now - c.first][0]
+    let place = c.named_place(site)
+    if link is .Some(made) && place is .Some(variable) && !c.links.made[c.links.variable(made)].is_kept {
+        for i in 0..c.waiting.len() {
+            let .Uses(this, left) = c.waiting[i].role else { continue }
+            if this != made || left < 2 || c.waiting[i].term.value is .Place(_, _, _) || c.waiting[i].term.value.is_leaf() { continue }
+            let term = c.stop_waiting(i)
+            c.give(site, term)
+            c.waiting.push(Waiting { role: .Uses(this, left - 1), term: variable })
+            return
+        }
+    }
+    c.give(site, c.take(s, 0))
+}
+
+/// The variable that's at a place, unless it's a temporary.
+priv fn Lifter.named_place(c: Lifter, site: Site) -> Option<Term> {
+    if is_parameter(site.at) || c.links.results[c.now - c.first] is .Some(_) { return .None }
+    if c.own.words.lookup(site.at) is .Some((variable, offset)) { return .Some(c.variable(variable, offset, .Any)) }
+    let effects = no_effects()
+    effects.globals.push(site.at)
+    .Some(Term { value: .Global(site.at, .Any), time: c.now, start: c.now, effects })
+}
+
+/// A value made of others.
+priv fn Lifter.made(c: Lifter, move value: Value, move effects: Effects, start: u64) -> Term { Term { value, time: c.now, start, effects } }
+
+/// The same for one that only makes something of another one.
+priv fn Lifter.from_one(mut c: Lifter, s: progs.Statement, code: progs.Opcode) {
+    let term = c.take(s, 0)
+    let time = c.time_in(term)
+    let Term { value, start, effects, .. } = term
+    c.finish(s, Term { value: .One(code, value), time, start, effects })
+}
+
+priv fn Lifter.two(mut c: Lifter, s: progs.Statement) -> (Term, Term) {
+    // The one that was worked out last is taken first, as only the others can still be in its way.
+    let a = c.take(s, 0)
+    let b = c.take(s, 1)
+    let both = c.in_order([a, b], false)
+    let more = no_effects()
+    more.reads_fields = s.op is .Load | .LoadV
+    c.keep_together(mut both, more)
+    let second = both.pop() ?? nothing()
+    let first = both.pop() ?? nothing()
+    (first, second)
+}
+
+/// The statements of stretch `i`, and what comes after.
+priv fn Lifter.block(mut c: Lifter, i: u64) -> End {
+    let Span { first, end } = c.links.stretches[i]
+    let after: End = .Next
+    for at in first..end {
+        c.now = at
+        let s = c.p.statements()[at]
+        after = c.statement(s)
+    }
+    if (c.waiting.any { waiting => waiting.role is .Argument(_) }) { c.fail_with("an argument that's worked out in several ways") }
+    c.waiting.clear()
+    after
+}
+
+priv fn Lifter.leap(mut c: Lifter, to: u32) -> u64 {
+    if c.links.stretch_at(to.to_u64()) is .Some(i) { return i }
+    c.fail_with("a jump out of the function")
+    0
+}
+
+priv fn Lifter.statement(mut c: Lifter, s: progs.Statement) -> End {
+    let info = progs.OPS[s.code.index()]
+    match s.op {
+        .Store | .StoreV => c.pass_on(s)
+        .Return | .Done => {
+            let value: Option<Value> = if s.a == 0 { .None } else { .Some(c.take(s, 0).value) }
+            // A function that ends says no more.
+            let is_last = s.op is .Done && c.now + 1 == c.first + c.links.sources.len()
+            if !is_last || value is .Some(_) { c.steps.push(.Return(value)) }
+            return .Leave
+        }
+        .If | .IfF => return .Branch(c.take(s, 0).value, true, c.leap(s.to))
+        .IfNot | .IfNotF => return .Branch(c.take(s, 0).value, false, c.leap(s.to))
+        .Goto => return .Jump(c.leap(s.to))
+        .Switch => return c.switch(s)
+        .Case => return .Table
+        .Load | .LoadV => {
+            let (entity, field) = c.two(s)
+            let effects = entity.effects.clone()
+            effects.add(field.effects)
+            effects.reads_fields = true
+            let start = std.num.min(entity.start, field.start)
+            c.finish(s, c.made(.Load(s.code, entity.value, field.value), effects, start))
+        }
+        .Address => {
+            let (entity, field) = c.two(s)
+            let effects = entity.effects.clone()
+            effects.add(field.effects)
+            // When it's known what entity it is, if finding that took a statement.
+            let start = if entity.value.is_leaf() { c.now } else { entity.time }
+            c.finish(s, c.made(.Place(entity.value, field.value, .Any), effects, start))
+        }
+        .StoreP | .StorePV => {
+            if s.c != 0 { c.fail_with("a store beside a pointer") }
+            let value = c.take(s, 0)
+            let place = c.take(s, 1)
+            c.store_field(place, value, if s.op is .StorePV { .Three } else { .One })
+        }
+        .StoreField | .StoreFieldV => {
+            let entity = c.take(s, 0)
+            let field = c.take(s, 1)
+            let value = c.take(s, 2)
+            let effects = entity.effects.clone()
+            effects.add(field.effects)
+            let start = if entity.value.is_leaf() { c.now } else { entity.time }
+            c.store_field(c.made(.Place(entity.value, field.value, .Any), effects, start), value, if s.op is .StoreFieldV { .Three } else { .One })
+        }
+        .NotF | .NotV | .NotS | .NotWord => {
+            c.from_one(s, s.code)
+        }
+        .Call | .CallH => c.call(s)
+        .State => {
+            let frame = c.take(s, 0).value
+            let next = c.take(s, 1).value
+            if !c.steps.is_empty() || c.now != c.first { c.fail_with("a frame in the middle of a function") }
+            c.steps.push(.State(frame, next))
+        }
+        _ => if info.a is .Unused || is_operator(s.code) || s.code.index() > progs.Opcode.BitOr.index() { c.other(s) } else { c.fail_with(info.name) }
+    }
+    .Next
+}
+
+priv fn Lifter.finish(mut c: Lifter, s: progs.Statement, move term: Term) {
+    if target(s) is .Some(site) { c.give(site, term) } else if !term.value.is_leaf() {
+        c.do_only(term)
+    }
+}
+
+/// Puts a value in a field. Which entity it's in is asked last, or first by the compilers of id and Raven.
+priv fn Lifter.store_field(mut c: Lifter, move place: Term, move value: Term, width: Width) {
+    if c.conflict(place.effects, value.effects) {
+        if c.l.maker is .Qcc {
+            if value.time < place.time && !value.value.is_leaf() { value = c.hold(value) }
+        } else if place.time < value.time {
+            // What the value does could change which entity it is.
+            let .Place(entity, field, _) = place.value else { return }
+            let held = c.hold(Term { value: entity, time: place.time, start: place.start, effects: place.effects.clone() })
+            place = Term { value: .Place(held.value, field, width), time: c.now, start: c.now, effects: held.effects }
+        } else if value.time < place.start && !value.value.is_leaf() || value.value.is_leaf() && value.time < place.time {
+            value = c.hold(value)
+        }
+    }
+    let effects = place.effects.clone()
+    effects.changes_fields = true
+    let .Place(entity, field, _) = place.value else {
+        c.fail_with("a store through a pointer")
+        return
+    }
+    c.store(.Place(entity, field, width), effects, value)
+}
+
+/// Finds a call's arguments. Those that wait longest are of calls that this one is an argument of.
+priv fn Lifter.call(mut c: Lifter, s: progs.Statement) {
+    let count = s.code.argument_count()
+    let brought: u64 = if s.op is .CallH { std.num.min(count, 2) } else { 0 }
+    let function = c.take(s, 0)
+    let terms: Vec<Term> = []
+    for i in 0..brought {
+        terms.push(c.take(s, i + 1))
+    }
+    let passed: Vec<Term> = []
+    for back in 0..count - brought {
+        let i = count - 1 - back
+        let found: Option<u64> = .None
+        for j in 0..c.waiting.len() {
+            if c.waiting[j].role == .Argument(i) { found = .Some(j) }
+        }
+        if found is .Some(j) {
+            passed.push(c.stop_waiting(j))
+        } else {
+            c.fail_with("a call without an argument")
+        }
+    }
+    // The last one was found first.
+    while (try passed.pop()).ok() is .Some(term) {
+        terms.push(term)
+    }
+    let callee = c.l.known_callee(c.p, s.a.to_u64())
+    terms = c.in_order(terms, c.l.maker is .Qcc)
+    let is_pure = callee is .Some(f) && is_pure(c.p.functions()[f])
+    let own = no_effects()
+    if !is_pure { own.calls.push(callee) }
+    c.keep_together(mut terms, own)
+    let time = if is_pure { c.time_of(terms) } else { c.now }
+    let effects = function.effects.clone()
+    let start = c.now
+    let arguments: Vec<Value> = []
+    for term in move terms {
+        if term.value is .Place(_, _, _) { c.fail_with("the address of a field") }
+        effects.add(term.effects)
+        start = std.num.min(start, term.start)
+        arguments.push(term.value)
+    }
+    effects.add(own)
+    effects.changed_global = .None
+    c.finish(s, Term { value: .Call(function.value, arguments), time, start, effects })
+}
+
+/// The opcodes with two sides that QuakeC has an operator for.
+fn is_operator(code: progs.Opcode) -> bool { operator(code) is .Some(_) }
+
+/// What the statements do that Hexen II and FTEQW added.
+priv fn Lifter.other(mut c: Lifter, s: progs.Statement) {
+    if operator(s.code) is .Some(_) {
+        if s.code is .And | .Or { c.has_logic = true }
+        let (a, b) = c.two(s)
+        let time = std.num.max(c.time_in(a), c.time_in(b))
+        let effects = a.effects.clone()
+        effects.add(b.effects)
+        c.finish(s, Term { value: .Two(s.code, a.value, b.value), time, start: std.num.min(a.start, b.start), effects })
+        return
+    }
+    let info = progs.OPS[s.code.index()]
+    match s.code {
+        .MulStoreF | .MulStoreVF | .DivStoreF | .AddStoreF | .AddStoreV | .SubStoreF | .SubStoreV | .BitSetStoreF | .BitClrStoreF => {
+            let value = c.take(s, 0)
+            let to = c.take(s, 1)
+            let changes = to.effects.clone()
+            match to.value {
+                .Own(i, _, _) => changes.changed_own = .Some(i)
+                .Global(at, _) => changes.changed_global = .Some(at)
+                _ => c.fail_with("a change of what's no variable")
+            }
+            changes.add(value.effects)
+            c.emit(.Change(s.code, to.value, value.value), changes)
+        }
+        .MulStorePF | .MulStorePVF | .DivStorePF | .AddStorePF | .AddStorePV | .SubStorePF | .SubStorePV | .BitSetStorePF | .BitClrStorePF => {
+            let value = c.take(s, 0)
+            let place = c.take(s, 1)
+            if c.conflict(place.effects, value.effects) && place.time < value.time {
+                let .Place(entity, field, width) = place.value else { return }
+                let held = c.hold(Term { value: entity, time: place.time, start: place.start, effects: place.effects.clone() })
+                place = Term { value: .Place(held.value, field, width), time: c.now, start: c.now, effects: held.effects }
+            }
+            if !(place.value is .Place(_, _, _)) { c.fail_with("a store through a pointer") }
+            let is_used = c.links.results[c.now - c.first] is .Some(made) && c.links.made[made].reads > 0
+            if is_used && place.value is .Place(entity, field, width) && !entity.is_leaf() {
+                let held = c.hold(Term { value: entity.clone(), time: place.time, start: place.start, effects: place.effects.clone() })
+                place = Term { value: .Place(held.value, field.clone(), width), time: c.now, start: c.now, effects: held.effects }
+            }
+            let changes = place.effects.clone()
+            changes.changes_fields = true
+            changes.reads_fields = true
+            changes.add(value.effects)
+            let .Place(entity, field, _) = place.value else { return }
+            let is_wide = info.c is .Vector
+            // What it became is there to be read again.
+            let load: Value = .Load(if is_wide { .LoadV } else { .LoadF }, entity.clone(), field.clone())
+            c.emit(.Change(s.code, .Place(entity, field, if is_wide { .Three } else { .One }), value.value), changes)
+            if is_used {
+                let effects = place.effects.clone()
+                effects.reads_fields = true
+                c.finish(s, c.made(load, effects, c.now))
+            }
+        }
+        .Rand0 | .Rand1 | .Rand2 | .RandV0 | .RandV1 | .RandV2 => {
+            let count: u64 = match s.code {
+                .Rand0 | .RandV0 => 0
+                .Rand1 | .RandV1 => 1
+                _ => 2
+            }
+            let terms: Vec<Term> = []
+            for k in 0..count {
+                terms.push(c.take(s, k))
+            }
+            let effects = no_effects()
+            let bounds: Vec<Value> = []
+            for term in move c.in_order(terms, false) {
+                effects.add(term.effects)
+                bounds.push(term.value)
+            }
+            effects.draws = true
+            c.finish(s, c.made(.Draw(s.code, bounds), effects, c.now))
+        }
+        .FetchGblF | .FetchGblV | .FetchGblS | .FetchGblE | .FetchGblFnc | .LoadAF | .LoadAV | .LoadAS | .LoadAEnt | .LoadAFld | .LoadAFnc | .LoadAI => {
+            let Term { value, start, effects, .. } = c.take(s, 1)
+            // Nothing says how many fields there are.
+            if s.code is .LoadAFld { c.fail_with("an array of fields") }
+            if s.code is .LoadAV {
+                // FTEQW counts the words, and QuakeC the vectors.
+                if value is .Two(.MulI, index, .Global(at, _)) && c.p.globals()[at] == 3 && !c.l.written[at] { value = index.clone() } else { c.fail_with("a part of a vector in an array") }
+            }
+            if c.own.words.contains(s.a.to_u64()) { c.fail_with("an array of its own") }
+            // Any of its elements could be the one that changes.
+            if c.l.written[s.a.to_u64()] { c.fail_with("an array that changes") }
+            c.finish(s, c.made(.Element(s.code, s.a.to_u64(), value), effects, start))
+        }
+        .CState | .CWState => {
+            if !c.steps.is_empty() || c.now != c.first { c.fail_with("frames in the middle of a function") }
+            c.steps.push(.Cycle(s.code, c.take(s, 0).value, c.take(s, 1).value))
+        }
+        .ThinkTime => {
+            let (entity, delay) = c.two(s)
+            let effects = entity.effects.clone()
+            effects.add(delay.effects)
+            effects.changes_fields = true
+            c.emit(.Think(entity.value, delay.value), effects)
+        }
+        .NotI | .ConvItoF | .ConvFtoI => {
+            c.from_one(s, s.code)
+        }
+        .BoundCheck => {}
+        .StoreIF | .StoreFI => {
+            c.from_one(s, if s.code is .StoreIF { .ConvItoF } else { .ConvFtoI })
+        }
+        _ => c.fail_with(progs.OPS[s.code.index()].name)
+    }
+}
+
+/// Reads the cases that a `switch` has at the end of its code.
+priv fn Lifter.switch(mut c: Lifter, s: progs.Statement) -> End {
+    let subject = c.take(s, 0).value
+    let cases: Vec<Case> = []
+    let at = s.to.to_u64()
+    let end = c.first + c.links.sources.len()
+    while at < end && at >= c.first && c.p.statements()[at].op is .Case {
+        let case = c.p.statements()[at]
+        let width: Width = if s.code is .SwitchV { .Three } else { .One }
+        cases.push(Case { value: .Global(case.a.to_u64(), width), last: if case.code is .CaseRange { .Some(.Global(case.b.to_u64(), width)) } else { .None }, to: c.leap(case.to) })
+        at += 1
+    }
+    if at >= end || at < c.first {
+        c.fail_with("a switch that has no end")
+        return .Leave
+    }
+    let rest = c.p.statements()[at]
+    .Switch(subject, cases, c.leap(if rest.op is .Goto { rest.to } else { at.to_u32() }), c.leap(s.to))
+}

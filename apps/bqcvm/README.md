@@ -1,6 +1,6 @@
 # bqcvm
 
-`bqcvm`, short for Blood QCVM, looks into programs for the Quake VM and runs their functions. The VM itself is a library, [qcvm](../../pkg/qcvm/README.md), which also says how fast it is and how it's checked.
+`bqcvm`, short for Blood QCVM, looks into programs for the Quake VM, turns them back into QuakeC and runs their functions. The VM itself is a library, [qcvm](../../pkg/qcvm/README.md), which also says how fast it is and how it's checked.
 
 You need [Blood](https://github.com/anomalyco/blood) 0.0.22 and Clang 16 or later, but not Quake. Blood runs on macOS 15 or later on Apple silicon, and on Linux. It changes quickly before version 1.0, so another version may not build this.
 
@@ -36,7 +36,24 @@ fact: hello.qc, 1 parameter, 2 local words
 |---|---|
 | `bqcvm info FILE` | Sizes and checksum |
 | `bqcvm dis FILE [FUNCTION]` | Lists the code |
+| `bqcvm decompile FILE [-o FOLDER]` | Turns it [back into QuakeC](#back-into-quakec) |
 | `bqcvm run FILE FUNCTION [ARG...]` | Calls one function, and shows what it returned in each way that makes sense: a program doesn't record the type |
+
+## Back into QuakeC
+
+If a mod's source is lost, `decompile` writes it anew from the program, in the files that it had:
+
+```text
+$ ./bqcvm decompile examples/hello/progs.dat -o /tmp/hello
+/tmp/hello: 2 functions in 1 file
+Compiled again, 2 do the same, 2 of them with the same instructions
+```
+
+It compiles that again as `bqcc` would, compares the two, and names each function that isn't the same. In Quake 1.06 all 2,025 are. Without `-o`, the folder is in the current one and has the program's name. Files that are there already are left alone, and then it writes nothing.
+
+Comments are gone, and so are the names of constants and frames. [recover](../../pkg/recover/README.md#what-it-cant-know) says what else can't be known, and which programs it was tried with.
+
+## When something goes wrong
 
 If a function goes wrong, `run` says which ones were running. With a `progs.lno` beside the program, which `bqcc -g` and `fteqcc` write, it says at which line each was:
 
