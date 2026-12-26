@@ -15,95 +15,52 @@ priv struct Options {
     @cli.Command(short: "D", value_name: "NAME[=VALUE]", help: "define a macro, as #define does") define: Vec<str>,
 }
 
-/// What was given doesn't go together.
-@derive(Copy)
-priv enum Mixed {
-    /// QuakeC and Blood.
-    Languages
-    /// A `progs.src`, which lists files, and other files.
-    Projects
-    /// Blood, and a macro for it.
-    Macros
-}
-
 /// No engine goes by this name.
 priv struct NoTarget { name: str }
 
-/// A program, and what's known of where it goes.
-priv struct Built {
-    program: Vec<u8>
-    /// Where the source says to write it, if it does.
-    output: Option<std.path.OsPath> = .None
-    /// The files that it's made from, which it can't be written over.
-    sources: Vec<std.path.OsPath>
-    warnings: Vec<quakec.Diagnostic> = []
-}
-
-/// Reads and compiles the `files` given. With none it's `progs.src`, as for `qcc`.
-priv fn build(files: [std.path.OsPath], options: Options) -> Built needs { std.sys.Clock, std.sys.Fs } fails { std.sys.IoError, disk.NotText, quakec.Diagnostic, quakec.NoFlag, NoTarget, b2qc.Refused, Refused, TooBig, Mixed } {
+/// The dialect that the options ask for.
+priv fn Options.dialect(options: Options) -> quakec.Dialect fails { quakec.NoFlag, NoTarget } {
     let dialect = options.std.dialect(options.flag)?
     if options.target is .Some(name) {
         let .Some(target) = quakec.Target.from_name(name) else { fail NoTarget { name: name.clone() } }
         dialect.target = target
     }
-    if (files.any { file => file.ends_with_bytes(".blood") }) {
-        if !options.define.is_empty() { fail .Macros }
-        return build_game(files, dialect)?
-    }
-    if files.len() > 1 && (files.any { file => quakec.is_project(file) }) { fail .Projects }
-    let project = quakec.Project.new()
-    project.set_build(this_build())
-    for folder in options.include {
-        project.look_in(folder)
-    }
-    for macro in options.define {
-        project.define(macro)?
-    }
-    let default = std.path.OsPath.from_str("progs.src")
-    for file in if files.is_empty() { [default][..] } else { files } {
-        project.add<std.sys.IoError>(file) { path => if path == file { .Some(std.sys.Fs.read_os(path)?) } else { disk.read_if_there(path)? } }?
-    }
-    let warnings = project.warnings().to_vec()
-    let (program, found) = compile_and_warn(project.files, dialect)?
-    warnings.append_move(move found)
-    Built { program, output: project.output, sources: project.sources, warnings }
+    dialect
 }
 
-/// What a program can say of how it's made. The time is that of Greenwich, so that it doesn't tell where.
-priv fn this_build() -> quakec.Build needs { std.sys.Clock } {
-    let now = std.time.at_offset(std.sys.Clock.wall(), 0)
-    quakec.Build { compiler: VERSION.clone(), date: std.time.format_civil(now, "%a %d %b %Y"), time: std.time.format_civil(now, "%H:%M") }
+/// The file that an operand names. For a folder, that's its `progs.src`.
+priv fn file_in(path: std.path.OsPath) -> std.path.OsPath needs { std.sys.Fs } {
+    let there = try std.sys.Fs.stat_follow_os(path)
+    if there is .Ok(found) && found.kind is .Dir { path.join_str("progs.src") } else { path.clone() }
 }
 
-/// Reads and compiles a game written in Blood.
-priv fn build_game(files: [std.path.OsPath], dialect: quakec.Dialect) -> Built needs { std.sys.Fs } fails { std.sys.IoError, disk.NotText, quakec.Diagnostic, b2qc.Refused, Refused, TooBig, Mixed } {
-    // A game declares the builtins that it calls, so other QuakeC would clash with it.
-    if !(files.all { file => file.ends_with_bytes(".blood") }) { fail .Languages }
-    let game = [b2qc.Source { path: file.display_safe(), text: disk.read_text(file)? } for file in files]
-    Built { program: compile([translate(game)?], dialect)?, sources: files.to_vec() }
+/// Writes a program, unless that's over one of the `sources`. If it can't be, this is why.
+priv fn Built.save(built: Built, sources: [std.path.OsPath]) -> Option<str> needs { std.sys.Fs } {
+    try { disk.save(built.output, built.program, sources)? } catch {
+        disk.Overwritten { path } => return .Some("bqcc: ${path.display_safe()} is one of the files to compile: write the program somewhere else")
+        // Whoever reads it had enough.
+        std.sys.IoError { kind: .BrokenPipe, .. } => return .None
+        std.sys.IoError { kind, path } => return .Some("bqcc: $path: $kind")
+    }
+    .None
 }
 
 /// Does what the command line says, whose words may not be UTF-8, as file names needn't be.
-priv fn run_command(args: [std.bytes.Bytes]) -> u8 needs { std.sys.Clock, std.sys.Fs, std.sys.Stdio } {
+priv fn run_command(args: [std.bytes.Bytes]) -> u8 needs { std.sys.Clock, std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } {
     let why = try {
         let options = cli.parse_versioned_bytes<Options>("bqcc", VERSION, args)?
-        let built = build([file.path.clone() for file in options.files], options)?
-        for warning in built.warnings {
-            std.sys.Stdio.eprintln(warning.render_warning())
+        let work = build([file_in(file.path) for file in options.files], options, options.dialect()?)?
+        let wrong = work.wrong.clone()
+        for built in work.programs {
+            for warning in built.warnings {
+                std.sys.Stdio.eprintln(warning.render_warning())
+            }
+            if built.save(work.paths) is .Some(why) { wrong.push(why) }
         }
-        disk.save(options.output ?? built.output ?? std.path.OsPath.from_str("progs.dat"), built.program, built.sources)?
-        return 0
+        if wrong.is_empty() { return 0 }
+        std.text.join(wrong, "\n")
     } catch {
-        quakec.Diagnostic { file, place, problem } => quakec.Diagnostic { file, place, problem }.render()
-        Refused { diagnostics } => std.text.join([d.render() for d in diagnostics], "\n")
-        b2qc.Refused { diagnostics } => b2qc.render_all(diagnostics)
-        TooBig { what } => "bqcc: the program is too big: $what"
-        Mixed.Languages => "bqcc: a game in Blood is compiled by itself: give only .blood files"
-        Mixed.Projects => "bqcc: a progs.src is compiled by itself, as it lists the files of its game"
-        Mixed.Macros => "bqcc: a game in Blood has no macros: leave out -D"
-        disk.NotText { path } => "bqcc: ${path.display_safe()} isn't UTF-8"
-        disk.Overwritten { path } => "bqcc: ${path.display_safe()} is one of the files to compile: write the program somewhere else"
-        std.sys.IoError { kind, path } => if kind is .BrokenPipe { return 0 } else { "bqcc: $path: $kind" }
+        Failed { why } => why
         quakec.NoFlag { name } => return cli.report(cli.refuse("error: bqcc has no flag `$name`"))
         NoTarget { name } => return cli.report(cli.refuse("error: bqcc knows no engine called `$name`"))
         usage => return cli.report(move usage)
@@ -113,7 +70,7 @@ priv fn run_command(args: [std.bytes.Bytes]) -> u8 needs { std.sys.Clock, std.sy
 }
 
 pub fn main() -> u8 {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
         // Whoever reads the output may stop before its end, as `head` does.
         std.sys.Process.ignore_sigpipe()
         run_command(std.os.args_bytes())

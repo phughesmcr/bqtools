@@ -9,13 +9,14 @@ blood build bqcc.main
 | Command | What it does |
 |---|---|
 | `bqcc` | Compiles `progs.src` in the current folder |
-| `bqcc path/to/progs.src` | Compiles what it lists, to where it says |
+| `bqcc path/to/progs.src`, `bqcc path/to` | Compiles what it lists, to where it says |
+| `bqcc server csqc/csprogs.src` | Compiles several programs, on every core. If one is wrong, the others are still written |
 | `bqcc a.qc b.qc` | Compiles these files, in order, to `progs.dat` |
 | `bqcc a.blood b.blood` | Compiles the game that these files make up, to `progs.dat` |
 
 | Option | |
 |---|---|
-| `-o FILE` | Puts the program somewhere else |
+| `-o FILE` | Puts the program somewhere else. With this, a `#pragma sourcefile` changes nothing |
 | `--std=qcc` | Compiles as `qcc` does. Without it, it's `--std=fteqcc` |
 | `-F FLAG`, `-F no-FLAG` | Turns one of `fteqcc`'s flags on or off |
 | `-T ENGINE` | [The engine](#what-only-fteqw-runs) that the program is for: `id`, which is any, or `fte` |
@@ -78,6 +79,7 @@ Both kinds take the directives that the re-release and Copper are written with:
 | `#include "other.qc"` | Between definitions. The path starts from the folder of the file that it's in. If there's no such file, it's looked for in the folders of `-I` and `#pragma includedir`, in order |
 | `#includelist` … `#endlist` | The same, for a list of files |
 | `#output "progs.dat"`, `#pragma PROGS_DAT "progs.dat"` | Where the program goes, from the folder of the file that says so |
+| `#pragma sourcefile csprogs.src` | Compiles this program too, by itself. It can name several. A `progs.src` that declares nothing makes no program of its own |
 | `#pragma includedir "lib"` | Adds a folder in which to look for files, from there too |
 | `#pragma target fte` | Says [which engine](#what-only-fteqw-runs) the program is for, before its first definition |
 | `#pragma once` | The file counts only the first time that it's read |
@@ -345,7 +347,7 @@ Compiling version 1.06 of Quake's QuakeC, in processor time, without what each c
 
 These are from an Apple M4 Pro, with the other three built with `-O3`. They don't do the same work: fteqcc and gmqcc optimize a little, and their programs are smaller. [`bqbench compilers`](../../bench/README.md) measures them again.
 
-It uses one core, as more would hardly help. About half of the time goes on splitting the files into words, which has to be in order, as macros go from one to the next, and on writing the code, where every global has its place by what came before it. Only parsing and checking could be done beside those. If they took no time at all, it would be 1.7 times as fast. Each was tried with `std.tasks`, and what the two saved would make it 1.1 to 1.2 times as fast.
+A program is compiled on one core, as more would hardly help. About half of the time goes on splitting the files into words, which has to be in order, as macros go from one to the next, and on writing the code, where every global has its place by what came before it. Only parsing and checking could be done beside those. If they took no time at all, it would be 1.7 times as fast. Each was tried with `std.tasks`, and what the two saved would make it 1.1 to 1.2 times as fast.
 
 ## What it doesn't take yet
 
@@ -368,4 +370,5 @@ It uses one core, as more would hardly help. About half of the time goes on spli
 | [locals.blood](locals.blood) | Where a function keeps its own values |
 | [opcode.blood](opcode.blood) | Which opcode does what, for each type |
 | [crc.blood](crc.blood) | The checksum that tells an engine which globals and fields a program has |
+| [build.blood](build.blood) | Reads the programs that a command names, and compiles each on a core of its own |
 | [main.blood](main.blood) | The command |
