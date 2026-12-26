@@ -12,6 +12,10 @@ card.draw(world, listing, tone, width, height)?             // waits until the p
 window.bind_external(slot, .MetalTexture, card.picture(), true)
 ```
 
+`card.begin`, `card.add` and `card.finish` make a picture of several views, each in a part of it, as programs of games can ask for.
+
+`card.set_quality(card.Quality { samples: 4, anisotropy: 16 })` has the card do more than `render` does. With several samples in each pixel, edges are smooth. With `anisotropy`, a pixel takes several places of a floor or a wall that is seen at a flat angle, one behind the other, and a smaller part of it for each. So what is far away on it is clear, and not a blur. With 1 for both, which is the start, the two pictures look the same.
+
 Everything that can go wrong is an `Error` with a `message`: no card, no room on it, shaders that it refuses. Nothing is half done then, and `renderer.draw` still works. A game should do that.
 
 | File | |
@@ -27,7 +31,9 @@ Everything that can go wrong is an `Error` with a `message`: no card, no room on
 
 `render` goes through the level and lists what can be in sight. That's the same work as for a picture in software, but it ends there: the card finds out what hides what. It gets the level once, and in each frame only what has moved.
 
-Apart from the pictures it draws on, it has no textures in Metal's sense. Texels, samples of light and faces lie in plain lists, as in `render`, and the shaders do with them what `render` does, in the same steps. So the two pictures are the same but for some pixels along edges, where one takes a pixel for this side and the other for that. What can be looked through comes last, from far to near, in the order in which `render` listed it. At the end the finished picture gets its tone: how bright it is, its tint, and its waves for somebody under water. The tests draw the same scenes with both and compare them. Where there's no card, they do nothing.
+Depth is the nearness of a pixel, as in `render`: 1 divided by the distance ahead. That way it's as exact far away as a `f32` can be, and big levels don't flicker.
+
+Apart from the pictures it draws on, it has no textures in Metal's sense. Texels, samples of light and faces lie in plain lists, as in `render`, and the shaders do with them what `render` does, in the same steps. So the two pictures are the same but for some pixels along edges, where one takes a pixel for this side and the other for that. What can be looked through comes last, from far to near, in the order in which `render` listed it. At the end the finished picture gets its tone: how bright it is, its tint, and its waves for somebody under water. The tests draw the same scenes with both and compare them. Where there's no card, they do nothing. `MTL_DEBUG_LAYER=1 blood test pkg/card` runs them with Metal's own checks, which find what a card would let pass.
 
 `draw` waits until the card is done, so a window never gets half a picture. Three pictures take turns, as a window can still be showing the last one, or the one before, while the next is drawn.
 

@@ -5,10 +5,12 @@ namespace card
 pub linear struct Card {
     priv device: Held
     priv queue: Held
+    priv library: Held
+    /// These draw. They are made for a number of samples.
     priv pipelines: Vec<Held>
-    /// What finishes a picture, and what empties a part of one.
-    priv last: Held
+    /// What empties a part of a picture, with its colours and without, and what finishes all of it.
     priv blanks: Vec<Held>
+    priv last: Held
     /// By their `Depth`.
     priv depths: Vec<Held>
     /// The lists of the world, in the order of `WORLD_LISTS`, or none yet.
@@ -19,6 +21,8 @@ pub linear struct Card {
     priv easel: Vec<Easel>
     /// The picture that's on its way, if there is one.
     priv work: Vec<Work>
+    priv samples: u64 = 1
+    priv anisotropy: u32 = 1
     /// Whether something is on it already.
     priv has_parts: bool = false
     /// Where each model starts among those of the world.
@@ -75,13 +79,12 @@ priv fn Card.ready() -> Card needs { Metal } fails { Error } {
     let queue = new_queue(device)?
     errdefer Held.let_go(move queue)
     let library = compile(device, source())?
-    defer Held.let_go(move library)
-    let pipelines: Vec<Held> = Vec.new_linear()
+    errdefer Held.let_go(move library)
+    let pipelines = pipelines_for(device, library, 1)?
     errdefer let_go_of(move pipelines)
-    for (vertex, fragment) in SHAPES {
-        for ink in INKS { pipelines.push_linear(new_pipeline(device, library, vertex, fragment, ink, true)?) }
-    }
-    let last = new_pipeline(device, library, "last_corner", "last", .Over, false)?
+    let blanks = blanks_for(device, library, 1)?
+    errdefer let_go_of(move blanks)
+    let last = new_pipeline(device, library, "last_corner", "last", .Over, 0)?
     errdefer Held.let_go(move last)
     let depths: Vec<Held> = Vec.new_linear()
     errdefer let_go_of(move depths)
@@ -89,15 +92,54 @@ priv fn Card.ready() -> Card needs { Metal } fails { Error } {
     depths.push_linear(new_depth_test(device, AS_NEAR, false)?)
     depths.push_linear(new_depth_test(device, NEARER, false)?)
     depths.push_linear(new_depth_test(device, ANYWHERE, true)?)
-    let blanks: Vec<Held> = Vec.new_linear()
-    errdefer let_go_of(move blanks)
-    for ink in [Ink.Over, Ink.Unseen] { blanks.push_linear(new_pipeline(device, library, "last_corner", "blank", ink, true)?) }
-    Card { device: move device, queue: move queue, pipelines: move pipelines, last: move last, blanks: move blanks, depths: move depths, world: Vec.new_linear(), level: Vec.new_linear(), easel: Vec.new_linear(), work: Vec.new_linear() }
+    Card { device: move device, queue: move queue, library: move library, pipelines: move pipelines, last: move last, blanks: move blanks, depths: move depths, world: Vec.new_linear(), level: Vec.new_linear(), easel: Vec.new_linear(), work: Vec.new_linear() }
+}
+
+priv fn pipelines_for(device: Held, library: Held, samples: u64) -> Vec<Held> needs { Metal } fails { Error } {
+    let all: Vec<Held> = Vec.new_linear()
+    errdefer let_go_of(move all)
+    for (vertex, fragment) in SHAPES { for ink in INKS { all.push_linear(new_pipeline(device, library, vertex, fragment, ink, samples)?) } }
+    all
+}
+
+priv fn blanks_for(device: Held, library: Held, samples: u64) -> Vec<Held> needs { Metal } fails { Error } {
+    let all: Vec<Held> = Vec.new_linear()
+    errdefer let_go_of(move all)
+    for ink in [Ink.Over, Ink.Unseen] { all.push_linear(new_pipeline(device, library, "last_corner", "blank", ink, samples)?) }
+    all
+}
+
+/// How much more work the card puts into a picture than `render` does. With 1 for both, the two look the same.
+@derive(Copy, Eq, Show)
+pub struct Quality {
+    /// How many samples each pixel has to find out what is in it, so that edges are smooth: 1, 2, 4 or 8. If the card doesn't have that
+    /// many, it's as many as it has.
+    pub samples: u32 = 1
+    /// Up to how many texels, or places between them, a pixel of a floor takes along the way that it's looked at. So what's far
+    /// away stays clear.
+    pub anisotropy: u32 = 1
+}
+
+/// Says how much, from the next picture on.
+pub fn Card.set_quality(mut c: Card, quality: Quality) needs { Metal } fails { Error } {
+    c.anisotropy = std.num.clamp(quality.anisotropy, 1, 16)
+    let samples = most_samples(c.device, quality.samples.to_u64())
+    if samples == c.samples { return }
+    with_pool() {
+        c.stop()
+        let pipelines = pipelines_for(c.device, c.library, samples)?
+        errdefer let_go_of(move pipelines)
+        let blanks = blanks_for(c.device, c.library, samples)?
+        let_go_of(std.mem.replace(mut c.pipelines, move pipelines))
+        let_go_of(std.mem.replace(mut c.blanks, move blanks))
+        std.mem.replace(mut c.easel, Vec.new_linear()).drain_with { move one => one.let_go() }
+        c.samples = samples
+    }?
 }
 
 /// Lets go of all that it has.
 pub fn Card.close(move c: Card) needs { Metal } {
-    let Card { device, queue, pipelines, last, blanks, depths, world, level, easel, work, .. } = move c
+    let Card { device, queue, library, pipelines, last, blanks, depths, world, level, easel, work, .. } = move c
     work.drain_with { move one => one.stop() }
     easel.drain_with { move one => one.let_go() }
     let_go_of(move level)
@@ -106,6 +148,7 @@ pub fn Card.close(move c: Card) needs { Metal } {
     let_go_of(move blanks)
     last.let_go()
     let_go_of(move pipelines)
+    library.let_go()
     queue.let_go()
     device.let_go()
 }
@@ -175,7 +218,7 @@ priv fn Card.stop(mut c: Card) needs { Metal } {
 priv fn Card.fit(mut c: Card, width: u64, height: u64) needs { Metal } fails { Error } {
     if !c.easel.is_empty_linear() && c.easel.view_linear()[0].width == width && c.easel.view_linear()[0].height == height { return }
     std.mem.replace(mut c.easel, Vec.new_linear()).drain_with { move one => one.let_go() }
-    c.easel.push_linear(Easel.new(c.device, width, height)?)
+    c.easel.push_linear(Easel.new(c.device, width, height, c.samples)?)
 }
 
 /// Copies what has changed of the world since the last picture.
@@ -228,7 +271,7 @@ priv fn Card.paint(mut c: Card, world: render.World, listing: render.Listing, ar
         brush.draw(0, 3)
     }
     c.has_parts = true
-    brush.put_frame(frame_of(world, listing, area))
+    brush.put_frame(frame_of(world, listing, area, c.anisotropy))
     for i in 0..WORLD_LISTS.len() { brush.put_list(c.world.view_linear()[i], WORLD_LISTS[i]) }
     for i in 0..FRAME_LISTS.len() { brush.put_list(own.view_linear()[i], FRAME_LISTS[i]) }
     for run in listing.runs {
