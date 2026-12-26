@@ -29,6 +29,8 @@ The options of ericw's `vis` work too, [as far as there's need for them](../bqbs
 
 If there's no `.prt` file, the openings come from the level itself. That doesn't work for a level with fences or other textures that have holes, whose names start with `{`. There it says which one it was, and `--portals` takes the file.
 
+A level with a hole gets no `.prt` file, but a `.pts` file with the way to the hole. `bqvis` leaves it as it is then, with exit status 1. Everything outside of the walls would count as well, which can take longer than the level itself, and all of it would be done again once the hole is closed. Until then, engines draw everything.
+
 Work that takes long says now and then how far it is. The level's file is replaced when all is done, so you can stop with Ctrl-C at any time and still have the old one. Every five minutes it writes what it has found so far into a file beside the level, whose name ends in `.bqvis`. The same command goes on from there, and the level comes out as if nobody had stopped it. The file is removed at the end. If you can't wait for that, stop it and give `--fast`: that takes what the file has, and is rough only about the rest. This is how far it is:
 
 ```text
