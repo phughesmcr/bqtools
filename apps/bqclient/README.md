@@ -111,6 +111,8 @@ The game runs in 20 frames a second. The view goes on between them: whatever mov
 | `r_dynamic` | 1 | Whether explosions, shots, rockets and powers light up what's around them |
 | `gl_texturemode` | nn | How sharp textures are: `nn` is sharp, `ll` is smooth, and `nll` is sharp near by and smooth far away. [render](../../pkg/render/README.md#smooth-textures) has them all |
 | `r_waterwarp` | 1 | How far the view sways in water, slime and lava. 0 keeps it still |
+| `v_kickpitch`, `v_kickroll` | 0.6, 0.6 | How far a hit throws your head, up or down and to the side. 0 keeps it still |
+| `v_kicktime` | 0.5 | How many seconds it takes to come back |
 | `gl_polyblend` | 1 | Whether the view gets a tint under water, after a hit, for something picked up, and with powers |
 | `gl_cshiftpercent` | 100 | How strong those tints are, in percent |
 | `gamma` | 0.7 | How bright the dark parts are: below 1 brighter, above 1 darker |
@@ -165,7 +167,6 @@ The rest is in [play](../../pkg/play/README.md#differences): the tints of the vi
 ## What it doesn't do
 
 - There is no sound.
-- A hit doesn't make you flinch.
 - There's no mouse.
 - It plays alone.
 - The map doesn't know what a mod's own models are, unless their names have a word like `ogre` in them. The rest are plain marks.
