@@ -1,6 +1,6 @@
 # console
 
-The console of Quake's engines: commands, settings, aliases, key bindings and the line where people type. It draws nothing. It holds what waits to be run and splits it into lines, and its callers run them: the server here knows `map` and `sv_gravity`, and the client knows what its keys do.
+The console of Quake's engines: commands, settings, aliases, key bindings and the line where people type. It draws nothing and runs nothing. It splits text into lines, and its callers run them: the server knows `map` and `sv_gravity`, and the client knows what its keys do.
 
 ```text
 script.add("skill 2; map e1m1\n")       // from the console, a file or a program
@@ -10,17 +10,7 @@ settings.set("skill", line.value(1))
 settings.number("skill")                // 2.0
 ```
 
-| File | |
-|---|---|
-| [script.blood](script.blood) | Text that waits, a line at a time, with `wait` and what aliases and files insert |
-| [line.blood](line.blood) | A line's words, without its quotes and comments |
-| [expand.blood](expand.blood), [choice.blood](choice.blood) | Settings in the middle of a line, and `if` |
-| [alias.blood](alias.blood) | Names that stand for commands, and who made them |
-| [settings.blood](settings.blood) | Console variables: a text, and the number in it |
-| [bindings.blood](bindings.blood), [keys.blood](keys.blood) | Commands for keys that go down and up, and what keys are called |
-| [config.blood](config.blood) | The player's keys, aliases and settings as lines that bring them back |
-| [prompt.blood](prompt.blood), [complete.blood](complete.blood) | The line that's typed, its history, and names that finish themselves |
-| [scrollback.blood](scrollback.blood), [wrap.blood](wrap.blood) | What was said, in rows that fit a window |
+[script.blood](script.blood) has what waits to be run, [settings.blood](settings.blood) the settings, [bindings.blood](bindings.blood) the keys, [config.blood](config.blood) writes all of that as a config, and [prompt.blood](prompt.blood) is the line that's typed.
 
 ## The language
 
@@ -37,6 +27,8 @@ It's that of FTEQW, without aliases in braces and strings that start with `\"`.
 A condition knows `=` (or `==`, `equal`), `!=`, `<`, `<=`, `>`, `>=`, `+`, `-`, `*`, `/`, `%`, `&&` (`and`), `||` (`or`), `!`, `&`, `|`, `^`, `cat` for one text after another, `isin` for a text in another, `defined NAME`, `strlen` and `int`. The name of a setting stands for its text there, with `$` or without. Nothing at all, `0`, `no`, `false` and `null` don't hold, and all else does.
 
 ## Differences
+
+These are from FTEQW:
 
 - **A condition goes from left to right.** So `10 - 4 - 3` is 3, where FTEQW begins at the right and has 9.
 - **`if 0 echo hi` says nothing.** In FTEQW, a condition on the same line as its command holds as soon as it comes to any text, even `0`.
