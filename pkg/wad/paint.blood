@@ -1,0 +1,194 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Follows quakegrb.c in Quake's tools, and QPakMan by Andrew Apted. Copyright id Software and others: see COPYRIGHT.
+
+/// Turns pictures of any colours into textures and pictures for the game, which has 256, and back.
+///
+/// The last 32 of them shine: engines draw them as bright in the dark as in the light. So a texel only gets one of these if
+/// whoever painted the texture asks for that. Else a red wall could have spots that glow.
+namespace wad
+
+/// A picture with all colours: red, green, blue and how solid it is for each pixel, row by row from the top.
+@derive(Copy)
+pub struct Painting {
+    pub width: u32
+    pub height: u32
+    pub pixels: [u8]
+}
+
+/// The first colour that shines.
+priv const FIRST_BRIGHT: u8 = 224
+
+/// The game's colours have red, green and blue for each of the 256.
+pub const PALETTE_BYTES: u64 = 768
+
+/// What a texture's sides are multiples of. Its smallest size has one texel for so many.
+pub const TEXTURE_STEP: u32 = 8
+
+/// What they are multiples of for every engine. Quake's first ones stop at other textures.
+pub const SAFE_TEXTURE_STEP: u32 = 16
+
+/// Which colours a texel can have.
+@derive(Copy, Eq, Hash)
+priv enum Choice {
+    Dull
+    Bright
+    All
+}
+
+/// Which colour stands for a hole, and how far from the left there can be some.
+@derive(Copy)
+priv struct Hole { colour: u8, width: u32 }
+
+/// Where a texture has holes: anywhere if it's a fence, whose name starts with `{`, and in the clouds of a sky. These are its
+/// left half, and pass over the right one.
+priv fn hole_in(name: [u8], width: u32) -> Option<Hole> {
+    if std.bytes.starts_with(name, "{") { return .Some(Hole { colour: 255, width }) }
+    if std.bytes.starts_with(words.lower(name), "sky") { return .Some(Hole { colour: 0, width: width / 2 }) }
+    .None
+}
+
+/// Where a picture for the screen has holes, which is anywhere.
+priv fn hole_in_picture(name: [u8], width: u32, height: u32) -> Hole {
+    Hole { colour: if is_letters(name, width, height) { 0 } else { 255 }, width }
+}
+
+/// The texture for a WAD, with its three smaller sizes. `shines` lets it have the colours that shine.
+/// `palette` has `PALETTE_BYTES`, and the sides of the painting are multiples of `TEXTURE_STEP`.
+pub fn Painting.to_texture(p: Painting, name: [u8], palette: [u8], shines: bool) -> Lump {
+    let hole = hole_in(name, p.width)
+    let full = p.texels(palette, hole, if shines { .All } else { .Dull })
+    let known: Map<(u32, Choice), u8> = Map.new()
+    let smaller = [p.smaller(full, step, palette, hole, mut known) for step in [2u32, 4, 8]]
+    Lump.from_texture(bsp.Texture { name, width: p.width, height: p.height, mips: .Some([full, smaller[0], smaller[1], smaller[2]]) })
+}
+
+/// The picture for the screen, where any colour does.
+pub fn Painting.to_picture(p: Painting, name: [u8], palette: [u8]) -> Lump {
+    let texels = p.texels(palette, .Some(hole_in_picture(name, p.width, p.height)), .All)
+    Lump.from_picture(name, Picture { width: p.width, height: p.height, texels })
+}
+
+/// The colour's number for each pixel.
+///
+/// Half solid is solid. Many pictures have no clear pixels, as their maker's program knew none. In those, the hole is where
+/// the colour is exactly that of its number.
+priv fn Painting.texels(p: Painting, palette: [u8], hole: Option<Hole>, choice: Choice) -> Vec<u8> {
+    let has_clear = false
+    if hole.is_some() {
+        for i in 0..p.pixels.len() / 4 { if p.pixels[i * 4 + 3] < 128 { has_clear = true } }
+    }
+    let known: Map<(u32, Choice), u8> = Map.new()
+    let texels: Vec<u8> = Vec.with_capacity(p.pixels.len() / 4)
+    for i in 0..p.pixels.len() / 4 {
+        let colour = p.colour(i)
+        if hole is .Some(h) && i % p.width.to_u64() < h.width.to_u64() {
+            let is_hole = if has_clear { p.pixels[i * 4 + 3] < 128 } else { colour == rgb_of(palette, h.colour) }
+            if is_hole {
+                texels.push(h.colour)
+                continue
+            }
+        }
+        texels.push(nearest(palette, colour, choice, hole, mut known))
+    }
+    texels
+}
+
+priv fn Painting.colour(p: Painting, i: u64) -> [u8; 3] { [p.pixels[i * 4], p.pixels[i * 4 + 1], p.pixels[i * 4 + 2]] }
+
+priv fn rgb_of(palette: [u8], number: u8) -> [u8; 3] {
+    let at = number.to_u64() * 3
+    [palette[at], palette[at + 1], palette[at + 2]]
+}
+
+/// The number of the colour that's closest, but never that of the hole. Some of the game's colours are there twice, and
+/// then it's the one that shines, or the first.
+priv fn nearest(palette: [u8], colour: [u8; 3], choice: Choice, hole: Option<Hole>, mut known: Map<(u32, Choice), u8>) -> u8 {
+    let key = (colour[0].to_u32() | colour[1].to_u32() << 8 | colour[2].to_u32() << 16, choice)
+    if known.lookup(key) is .Some(number) { return number }
+    let from = if choice is .Bright { FIRST_BRIGHT.to_u32() } else { 0 }
+    let to = if choice is .Dull { FIRST_BRIGHT.to_u32() } else { 256 }
+    let (best, best_distance) = (from.to_u8(), std.i32.MAX)
+    for number in from..to {
+        if hole is .Some(h) && h.colour.to_u32() == number { continue }
+        let other = rgb_of(palette, number.to_u8())
+        let distance: i32 = 0
+        for k in 0..3 {
+            let d = colour[k].to_i32() - other[k].to_i32()
+            distance += d * d
+        }
+        let shines_too = distance == best_distance && number >= FIRST_BRIGHT.to_u32() && best < FIRST_BRIGHT
+        if distance < best_distance || shines_too {
+            best = number.to_u8()
+            best_distance = distance
+        }
+    }
+    known.insert(key, best)
+    best
+}
+
+/// The picture with every `step` by `step` pixels as one, for walls that are further away. Such a texel is what most of its
+/// pixels are: a hole, bright or dull. Its colour is their average, and the others don't count. So a lamp stays as large as it
+/// is, and doesn't light up the wall around it.
+priv fn Painting.smaller(p: Painting, full: [u8], step: u32, palette: [u8], hole: Option<Hole>, mut known: Map<(u32, Choice), u8>) -> Vec<u8> {
+    let texels: Vec<u8> = Vec.with_capacity((p.width / step * (p.height / step)).to_u64())
+    for y in 0..p.height / step {
+        for x in 0..p.width / step {
+            let (dull, bright) = (Heap {}, Heap {})
+            for v in y * step..(y + 1) * step {
+                for u in x * step..(x + 1) * step {
+                    let i = v.to_u64() * p.width.to_u64() + u.to_u64()
+                    if hole is .Some(h) && full[i] == h.colour && u < h.width { continue }
+                    if full[i] >= FIRST_BRIGHT { bright.add(p.colour(i)) } else { dull.add(p.colour(i)) }
+                }
+            }
+            let solid = dull.count + bright.count
+            texels.push(if hole is .Some(h) && solid * 2 < step * step { h.colour } else if bright.count * 2 >= solid {
+                nearest(palette, bright.average(), .Bright, hole, mut known)
+            } else {
+                nearest(palette, dull.average(), .Dull, hole, mut known)
+            })
+        }
+    }
+    texels
+}
+
+/// Pixels that become one.
+@derive(Copy)
+priv struct Heap { sum: [u32; 3] = [0; 3], count: u32 = 0 }
+
+priv fn Heap.add(mut h: Heap, colour: [u8; 3]) {
+    for k in 0..3 { h.sum[k] += colour[k].to_u32() }
+    h.count += 1
+}
+
+priv fn Heap.average(h: Heap) -> [u8; 3] {
+    let average = [0u8; 3]
+    for k in 0..3 { average[k] = ((h.sum[k] + h.count / 2) / h.count).to_u8() }
+    average
+}
+
+/// A texture as a painting: red, green, blue and how solid it is for each pixel.
+pub fn texture_pixels(texture: bsp.Texture, palette: [u8]) -> Option<Vec<u8>> {
+    let mips = texture.mips?
+    .Some(pixels_of(mips[0], texture.width, texture.palette ?? palette, hole_in(texture.name, texture.width)))
+}
+
+/// A picture for the screen as a painting.
+pub fn picture_pixels(name: [u8], picture: Picture, palette: [u8]) -> Vec<u8> {
+    pixels_of(picture.texels, picture.width, palette, .Some(hole_in_picture(name, picture.width, picture.height)))
+}
+
+priv fn pixels_of(texels: [u8], width: u32, palette: [u8], hole: Option<Hole>) -> Vec<u8> {
+    let pixels: Vec<u8> = Vec.with_capacity(texels.len() * 4)
+    for i in 0..texels.len() {
+        let is_hole = hole is .Some(h) && texels[i] == h.colour && i % width.to_u64() < h.width.to_u64()
+        for part in rgb_of(palette, texels[i]) { pixels.push(part) }
+        pixels.push(if is_hole { 0 } else { 255 })
+    }
+    pixels
+}
+
+/// Whether a texture has colours that shine.
+pub fn shines(texture: bsp.Texture) -> bool {
+    if texture.mips is .Some(mips) && texture.palette.is_none() { mips[0].any { texel => texel >= FIRST_BRIGHT } } else { false }
+}
