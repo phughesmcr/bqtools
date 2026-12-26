@@ -128,7 +128,7 @@ The music comes from the files that FTEQW and other engines take, but for these:
 
 In [Hexen II](../../apps/bqwindow/README.md#hexen-ii) these things differ from the original:
 
-- Its music is written as notes, in MIDI files, and nothing here can play those. A recording in the folder `music` with the name of the notes takes their place, such as `casa1.ogg`. Without one the level gets its CD track, if there is such a file, and the console says what's missing.
+- Its music is written as notes, in MIDI files. A recording in the folder `music` with the name of the notes comes before those, such as `casa1.ogg`. The notes themselves only play in a window on a Mac, with [the system's synthesiser](../midi/README.md). Without either the level gets its CD track, if there is such a file, and the console says what's missing.
 - The menu has the pages Levels and Mods, as for Quake.
 - In a terminal that can't tell when a key goes up, a page to read stays for four seconds.
 

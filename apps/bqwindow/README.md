@@ -150,7 +150,7 @@ The commands behind them have the names of the original: `invleft`, `invright`, 
 
 The levels of a hub stay as you left them, and a saved game has them all.
 
-Scripts took each of the four classes through the demo from November 1997 to its end, jumping from one puzzle to the next. We don't have the whole game or the mission pack, so nobody has tried those here. Its music only plays [from recordings](../../pkg/play/README.md#differences), and there's no game with others.
+Scripts took each of the four classes through the demo from November 1997 to its end, jumping from one puzzle to the next. We don't have the whole game or the mission pack, so nobody has tried those here. Its music plays on a Mac, and on Linux only [from recordings](../../pkg/play/README.md#differences), and there's no game with others.
 
 ## Recordings
 
@@ -285,7 +285,7 @@ We tried all of it but a gamepad and such a screen on Ubuntu 24.04 in a containe
 
 ## What it doesn't do
 
-- Music plays from Ogg Vorbis and MP3 files, and from no others.
+- Music plays from Ogg Vorbis and MP3 files, and on a Mac from MIDI files.
 - While you drag the edge of the window, the view keeps its size and the sound stops. The pointer is only free in the menu, so the game waits then anyway.
 - There's no map from above.
 
