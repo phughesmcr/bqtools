@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Follows host.c and sbar.c in Ironwail. Copyright id Software and others: see COPYRIGHT.
 
-/// The game's own program on the player's side, which draws the status bar of many mods.
+/// The game's own program on the player's side, which draws the status bar of many mods, and all that shows of some.
 ///
-/// Whatever goes wrong with it, the game goes on, and shows its own bar and its own end of a level.
+/// Whatever goes wrong with it, the game goes on, and shows its own view, its own bar and its own end of a level.
 namespace play
 
 /// The file with a program for players. Without one, the game's own program can have the functions that draw.
@@ -12,9 +12,17 @@ priv const PLAYERS_PROGRAM: str = "csprogs.dat"
 /// What the engine calls itself to such a program.
 priv const ENGINE: str = "Blood Quake Tools"
 
+/// The first byte of a message for the program, and of one about an effect.
+priv const FOR_PROGRAM: u8 = 83
+priv const EFFECT: u8 = 23
+
+/// The numbers of the program's own things, for all that tells things apart, start here. No game has as many.
+priv const PROGRAMS_THINGS: u32 = 1 << 24
+
 /// Starts the game's program for players, if it has one, on the level that has just begun.
-fn Session.start_program(mut s: Session, now: f64) needs { qcvm.Console } {
+fn Session.start_program(mut s: Session, now: f64) needs { std.sys.Fs, qcvm.Console } {
     s.program = .None
+    s.game.server.set_program(s.client.player, false)
     if s.game.server.read_setting("cl_nocsqc") != 0.0 { return }
     let .Some(program) = s.find_players_program(now) else { return }
     let .Some(moment) = s.moment(now) else { return }
@@ -23,10 +31,15 @@ fn Session.start_program(mut s: Session, now: f64) needs { qcvm.Console } {
         title: std.bytes.of_str(s.client.title)
         seats: s.game.server.vm.entities.players()
         engine: ENGINE
+        // Only a program that draws the level has to know it.
+        level: if qcclient.draws_views(program) { s.level_for_program(now) } else { .None }
+        models: s.game.server.model_names()
     }
-    try { s.program = .Some(qcclient.Client.start(move program, s.game.server.vm.folders, setting, move moment, mut s.game.server)?) } catch {
+    try { s.program = .Some(qcclient.Client.start(move program, s.game.server.vm.folders, move setting, move moment, mut s.game.server)?) } catch {
         fault => s.end_program(fault, now)
     }
+    let hears_news = s.program is .Some(program) && program.hears(.EntUpdate)
+    s.game.server.set_program(s.client.player, hears_news)
     s.hear_program(now)
 }
 
@@ -44,73 +57,134 @@ priv fn Session.find_players_program(mut s: Session, now: f64) -> Option<progs.P
     if own.find_function(qcvm.Hook.DrawHud.name()) is .Some(_) { .Some(own.to_owned()) } else { .None }
 }
 
-/// Has the program draw for a window of so many pixels, and returns how many of them each unit of its page has. There's nothing
-/// if it isn't its turn.
-pub fn Session.draw_program(mut s: Session, width: u64, height: u64, now: f64) -> Option<f32> needs { qcvm.Console } {
-    let .Some(moment) = s.moment(now) else { return .None }
+/// The level once more, for a program that has things of its own in it.
+priv fn Session.level_for_program(mut s: Session, now: f64) -> Option<qcserver.Level> needs { std.sys.Fs } {
+    let file = s.game.read_map() catch { error => return s.cant_read_level(error.message(), now) }
+    let level = qcserver.Level.from_bytes(file) catch { error => return s.cant_read_level(error.message(), now) }
+    .Some(move level)
+}
+
+priv fn Session.cant_read_level(mut s: Session, why: str, now: f64) -> Option<qcserver.Level> {
+    s.client.messages.say(readable("Can't read the level for $PLAYERS_PROGRAM: $why"), now)
+    .None
+}
+
+/// Has the program do some work, and sees to what it asks for. There's nothing if there's no program, or if it has failed. Then
+/// it's off.
+priv fn Session.with_program<T>(mut s: Session, now: f64, work: (mut qcclient.Client, mut qcserver.Server) -> Result<T, qcvm.Fault>) -> Option<T> {
     let .Some(program) = s.program.take() else { return .None }
-    let has_turn = if s.client.finish is .Some(finish) { finish.ending == .Scores && program.has_scores() } else { true }
-    let scale = bar_scale(s.game.server.read_setting("scr_sbarscale"), width, height).to_f32()
-    let wish = qcclient.Wish { size: qcclient.spot(width.to_f32() / scale, height.to_f32() / scale), shows_scores: s.client.wants_scores }
-    if has_turn {
-        try { program.draw(move moment, wish, mut s.game.server)? } catch {
-            fault => {
-                s.end_program(fault, now)
-                return .None
-            }
+    // The program can ask what the keys do.
+    std.mem.swap(mut program.hands.bindings, mut s.bindings)
+    let result = work(mut program, mut s.game.server)
+    std.mem.swap(mut program.hands.bindings, mut s.bindings)
+    match move result {
+        .Ok(answer) => {
+            s.program = .Some(move program)
+            s.hear_program(now)
+            .Some(move answer)
+        }
+        .Err(fault) => {
+            s.end_program(fault, now)
+            .None
         }
     }
-    s.program = .Some(move program)
-    s.hear_program(now)
-    if has_turn { .Some(scale) } else { .None }
 }
+
+/// Has the program draw for a window of so many pixels, and returns how many of them each unit of its page has. There's nothing
+/// if it isn't its turn.
+pub fn Session.draw_program(mut s: Session, width: u64, height: u64, now: f64) -> Option<f32> needs { std.sys.Fs, std.tasks.Tasks, qcvm.Console } {
+    let has_view = s.has_program_view()
+    if has_view { s.prepare_view(now) }
+    let moment = s.moment(now)?
+    if has_view { s.look_around(mut moment, now) }
+    let scale = bar_scale(s.game.server.read_setting("scr_sbarscale"), width, height).to_f32()
+    let wish = qcclient.Wish { size: qcclient.spot(width.to_f32() / scale, height.to_f32() / scale), scale, shows_scores: s.client.wants_scores }
+    if !has_view && s.client.finish is .Some(finish) && !(finish.ending == .Scores && s.program is .Some(program) && program.has_scores()) { return .None }
+    s.with_program(now) { mut program, mut game => try program.draw(moment, wish, mut game) }?
+    .Some(scale)
+}
+
+/// Whether the program draws all that shows of the level.
+pub fn Session.has_program_view(s: Session) -> bool { s.program is .Some(program) && program.has_view() }
 
 /// Tells the program what has happened, and takes away what it keeps to itself.
 fn Session.tell_program(mut s: Session, mut events: Vec<qcserver.Event>, now: f64) needs { qcvm.Console, Printed } {
-    let .Some(program) = s.program.take() else { return }
+    if s.program is .None { return }
+    s.give_news(now)
+    let player = s.client.player
     let rest: Vec<qcserver.Event> = []
-    for event in events {
-        let is_taken: bool = s.gives(mut program, event) catch {
-            fault => {
-                s.end_program(fault, now)
-                return
-            }
-        }
-        if !is_taken { rest.push(event.clone()) }
+    for event in move std.mem.take(mut events) {
+        let text = s.text_of(event)
+        let is_taken = s.with_program(now) { mut program, mut game => try give(mut program, event, text, player, mut game) }
+        if is_taken != .Some(true) { rest.push(move event) }
     }
-    events = rest
-    s.program = .Some(move program)
-    s.hear_program(now)
+    events = move rest
     s.client.messages.print(Printed.take(), now)
 }
 
-/// Whether the program keeps an event to itself.
-priv fn Session.gives(mut s: Session, mut program: qcclient.Client, event: qcserver.Event) -> bool needs { qcvm.Console } fails { qcvm.Fault } {
+/// Gives the program what the game's things say about themselves.
+priv fn Session.give_news(mut s: Session, now: f64) needs { qcvm.Console } {
+    if !(s.program is .Some(program) && program.hears(.EntUpdate)) { return }
+    let news: Vec<qcserver.News> = s.game.server.news(s.client.player) catch { fault => return s.complain(fault.kind, now) }
+    let _ = s.with_program(now) { mut program, mut game => try program.hear_news(news, mut game) }
+}
+
+/// The text of an event for this player, in the player's language.
+priv fn Session.text_of(s: Session, event: qcserver.Event) -> Vec<u8> {
     match event {
-        .Print { client, text } if client is .None || client == .Some(s.client.player) => program.takes_print(s.client.translation.read(text), mut s.game.server)?
-        .CenterPrint { client, text } if client == s.client.player => program.takes_centred(s.client.translation.read(text), mut s.game.server)?
-        .Damage { client, taken, saved, from } if client == s.client.player => program.takes_damage(saved.to_f32(), taken.to_f32(), from, mut s.game.server)?
-        _ => false
+        .Print { text, .. } | .CenterPrint { text, .. } => s.client.translation.read(text)
+        _ => []
+    }
+}
+
+/// Gives the program an event, and returns whether it keeps that to itself.
+priv fn give(mut program: qcclient.Client, event: qcserver.Event, text: [u8], player: qcvm.Entity, mut game: qcserver.Server) -> bool needs { qcvm.Console } fails { qcvm.Fault } {
+    match event {
+        .Print { client, .. } if client is .None || client == .Some(player) => program.takes_print(text, mut game)?
+        .CenterPrint { client, .. } if client == player => program.takes_centred(text, mut game)?
+        .Command { client, text: script } if client == player => program.takes_script(script, mut game)?
+        .Damage { client, taken, saved, from } if client == player => program.takes_damage(saved.to_f32(), taken.to_f32(), from, mut game)?
+        .Sound { to, .. } if to.reaches(player) => program.takes_sound(event, mut game)?
+        .Message { to, bytes } if to.reaches(player) && bytes[0] == FOR_PROGRAM => {
+            program.hear_message(bytes[1..], mut game)?
+            true
+        }
+        _ => program.hears(.ParseTempEntity) && event.as_message() is .Some((to, bytes)) && to.reaches(player) && bytes[0] == EFFECT && program.takes_effect(bytes[1..], mut game)?
     }
 }
 
 /// Runs a command that only the program knows, and returns whether it does.
 fn Session.run_with_program(mut s: Session, line: console.Line, now: f64) -> bool needs { qcvm.Console, Printed } {
-    let .Some(program) = s.program.take() else { return false }
-    let is_known: bool = program.run_command(line.text, mut s.game.server) catch {
-        fault => {
-            s.end_program(fault, now)
-            return true
-        }
-    }
-    s.program = .Some(move program)
-    s.hear_program(now)
+    if s.program is .None { return false }
+    let is_known = s.with_program(now) { mut program, mut game => try program.run_command(line.text, mut game) }
     s.client.messages.print(Printed.take(), now)
-    is_known
+    // Nobody else knows a command that the program failed at.
+    is_known ?? true
 }
 
 /// Whether the program draws the status bar, and not we.
 fn Session.has_program_bar(s: Session) -> bool { s.program is .Some(program) && program.has_bar() }
+
+/// Tells the program that a key went down or up, and returns whether it keeps that to itself.
+fn Session.gives_key(mut s: Session, name: str, text: str, is_down: bool, now: f64) -> bool needs { qcvm.Console } {
+    let letter = if text.is_empty() { 0 } else { std.text.decode_char(text, 0).c.to_u64().to_u32() }
+    s.with_program(now) { mut program, mut game => try program.takes_key(name, letter, is_down, mut game) } ?? false
+}
+
+/// Moves the mouse by so many pixels. It returns how much of that turns the player: nothing if the program wants it for itself.
+pub fn Session.move_mouse(mut s: Session, right: f32, down: f32, now: f64) -> f32 needs { qcvm.Console } {
+    if s.client.is_paused() { return 1.0 }
+    let scale = if s.program is .Some(program) { program.wish.scale } else { return 1.0 }
+    let is_taken = s.with_program(now) { mut program, mut game => try program.takes_motion(qcclient.spot(right / scale, down / scale), mut game) }
+    if is_taken == .Some(true) { 0.0 } else if s.program is .Some(program) { program.hands.speed } else { 1.0 }
+}
+
+/// What the player does in the next frame of the game, after the program has had its say.
+fn Session.next_input(mut s: Session, now: f64) -> qcserver.Input needs { qcvm.Console } {
+    let input = s.client.controls.input()
+    if s.game.server.is_hexen() { s.client.hexen.add_input(mut input) }
+    s.with_program(now) { mut program, mut game => try program.change_input(input, qcserver.FRAME, mut game) } ?? input
+}
 
 /// Does what the program has asked for.
 priv fn Session.hear_program(mut s: Session, now: f64) {
@@ -118,20 +192,42 @@ priv fn Session.hear_program(mut s: Session, now: f64) {
     let script = program.host.take_script()
     if !script.is_empty() { s.commands.add(script, .Game) }
     for notice in std.mem.take(mut program.notices) { s.client.write_centred(plain_text(notice), now) }
-    // There's no level around the program where anything else could happen.
-    let _ = program.host.take_events()
+    if program.turned_to.take() is .Some(angles) { s.client.controls.face(angles) }
+    let events: Vec<qcserver.Event> = []
+    for event in move program.host.take_events() { events.push(of_program(move event)) }
     s.program = .Some(move program)
+    if s.inside.stage.take() is .Some(stage) {
+        stage.hear_all(events)
+        s.inside.stage = .Some(move stage)
+    }
+    if s.ears.take() is .Some(ears) {
+        ears.hear(events, s.client.player)
+        s.ears = .Some(move ears)
+    }
 }
+
+/// An event around one of the program's own things, whose numbers mean others in the game.
+priv fn of_program(move event: qcserver.Event) -> qcserver.Event {
+    match move event {
+        .Sound { to, entity, channel, name, volume, attenuation, origin, manner } =>
+            .Sound { to, entity: own_number(entity), channel, name, volume, attenuation, origin, manner }
+        .Beam { to, kind, entity, start, end } => .Beam { to, kind, entity: own_number(entity), start, end }
+        other => other
+    }
+}
+
+priv fn own_number(e: qcvm.Entity) -> qcvm.Entity { qcvm.Entity { index: e.index + PROGRAMS_THINGS } }
 
 priv fn Session.end_program(mut s: Session, fault: qcvm.Fault, now: f64) {
     s.program = .None
+    s.game.server.set_program(s.client.player, false)
     s.complain(fault.kind, now)
-    s.client.messages.say("The game's own status bar is off until the next level.", now)
+    s.client.messages.say("The game's own program for players is off until the next level.", now)
 }
 
 /// How things are, for the program.
 priv fn Session.moment(s: Session, now: f64) -> Option<qcclient.Moment> {
-    let .Some(view) = s.client.view else { return .None }
+    let view = s.client.view?
     let ending: Option<qcclient.Ending> = .None
     if s.client.finish is .Some(finish) { ending = .Some(qcclient.Ending { is_story: finish.ending != .Scores, since: finish.took }) }
     .Some(qcclient.Moment {
@@ -143,7 +239,20 @@ priv fn Session.moment(s: Session, now: f64) -> Option<qcclient.Moment> {
         stats: view.stats.clone()
         ending
         players: s.own_players()
+        is_covered: s.client.is_paused()
     })
+}
+
+/// Tells the program that draws the level how it is right now, between two frames of the game.
+priv fn Session.look_around(mut s: Session, mut moment: qcclient.Moment, now: f64) {
+    moment.input = s.client.controls.next()
+    let .Some(stage) = s.inside.stage.take() else { return }
+    let gaze = s.gaze(1.0, now)
+    let pose = stage.glance(gaze, now)
+    moment.time = stage.time()
+    moment.sight = qcclient.Sight { eye: as_qcvm(pose.place), angles: as_qcvm(pose.angles), lens: .Usual(gaze.fov) }
+    moment.things = stage.things_now()
+    s.inside.stage = .Some(move stage)
 }
 
 /// Everyone who plays in our own game, each at their place.

@@ -1,0 +1,145 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Follows pr_csqc.c and view.c in FTEQW. Copyright id Software and others: see COPYRIGHT.
+
+/// The views that the game's own program asks for, in the place of the player's.
+namespace play
+
+/// A camera this far from the player's eyes sees the player too.
+priv const BESIDE_ONESELF: f32 = 32.0
+
+/// How far back the camera goes for a view without perspective. From there, and through a narrow lens, what's near looks hardly
+/// larger than what's far away.
+priv const FAR_BACK: f32 = 65536.0
+
+/// Where the player sees from now, and which way.
+pub fn Stage.glance(mut s: Stage, gaze: Gaze, now: f64) -> Pose {
+    s.go_on(now)
+    s.look(gaze)
+}
+
+/// The game's things, each where it is now, on its way between two frames.
+pub fn Stage.things_now(s: Stage) -> Vec<qcserver.Thing> {
+    let things: Vec<qcserver.Thing> = []
+    for actor in s.actors {
+        let pose = actor.motion.at(s.time)
+        things.push(qcserver.Thing { origin: as_qcvm(pose.place), angles: as_qcvm(pose.angles), ..actor.thing.clone() })
+    }
+    things
+}
+
+/// Whether the program shows a model that nobody has read yet.
+pub fn Stage.lacks_models_of(s: Stage, program: qcclient.Client) -> bool {
+    program.shots.any { shot => shot.props.any { prop => prop.thing.model is .Some(id) && s.scenery.lacks_named(program.host.model_name(id)) } }
+}
+
+/// Reads all models that the program has named.
+pub fn Stage.add_models_of(mut s: Stage, program: qcclient.Client, game: engine.Game) needs { std.sys.Fs, std.tasks.Tasks } {
+    s.scenery.add_named(game, program.host.model_names())
+}
+
+/// A part of a picture, in pixels.
+@derive(Copy, Eq, Show)
+priv struct Pane { left: u64, top: u64, width: u64, height: u64 }
+
+/// The part that an area of the page takes. What's beyond the page is cut off.
+priv fn pane_of(area: qcclient.Area, page: qcclient.Spot, width: u64, height: u64) -> Pane {
+    let (left, right) = (pixel_at(area.low.x, page.x, width), pixel_at(area.high.x, page.x, width))
+    let (top, bottom) = (pixel_at(area.low.y, page.y, height), pixel_at(area.high.y, page.y, height))
+    Pane { left, top, width: std.u64.saturating_sub(right, left), height: std.u64.saturating_sub(bottom, top) }
+}
+
+priv fn pixel_at(x: f32, size: f32, pixels: u64) -> u64 {
+    let share = x / size
+    if share > 0.0 { (std.f32.min(share, 1.0) * pixels.to_f32()).round().to_u64() } else { 0 }
+}
+
+/// Draws what the program wants to show, and returns whether the picture didn't show that already.
+pub fn Stage.draw_views(mut s: Stage, program: qcclient.Client, gaze: Gaze, bolts: [Bolt], now: f64, mut to: render.Picture) -> bool needs { std.tasks.Tasks } {
+    s.go_on(now)
+    let head = s.look(gaze)
+    let is_new = false
+    for i in 0..program.shots.len() {
+        let shot = program.shots[i]
+        let pane = pane_of(shot.area, program.page.size, to.width(), to.height())
+        let is_whole = i == 0 && shot.shows_level && pane == Pane { left: 0, top: 0, width: to.width(), height: to.height() }
+        if i == 0 && !is_whole {
+            to.clear()
+            is_new = true
+        }
+        if pane.width == 0 || pane.height == 0 { continue }
+        s.set_view(program, shot, gaze, head, bolts, pane)
+        if is_whole {
+            is_new = s.scenery.renderer.renew(s.scenery.world, s.scene, mut to)
+            continue
+        }
+        if s.aside.width() != pane.width || s.aside.height() != pane.height { s.aside = render.Picture.new(pane.width, pane.height) }
+        s.scenery.renderer.draw(s.scenery.world, s.scene, mut s.aside)
+        to.paste(s.aside, pane.left, pane.top, !shot.shows_level)
+        is_new = true
+    }
+    is_new
+}
+
+/// Puts all that a view shows into the scene, for a player whose head is there.
+priv fn Stage.set_view(mut s: Stage, program: qcclient.Client, shot: qcclient.Shot, gaze: Gaze, head: Pose, bolts: [Bolt], pane: Pane) {
+    let eyes = Pose.new(shot.sight.eye, shot.sight.angles)
+    let way = eyes.place.sub(head.place)
+    s.is_followed = !(way.dot(way) <= BESIDE_ONESELF * BESIDE_ONESELF)
+    s.set_air(gaze, camera_of(shot, pane))
+    // From far back there would be nothing but fog.
+    if shot.sight.lens is .Flat(_, _) { s.scene.fog = render.Fog {} }
+    s.scene.shows_level = shot.shows_level
+    s.scene.things.clear()
+    s.scene.lamps.clear()
+    s.scene.specks.clear()
+    if shot.shows_level {
+        s.add_fixtures()
+        s.set_specks()
+        if gaze.shows_lamps { s.add_lamps() }
+    }
+    if shot.shows_game { s.add_things(bolts) }
+    if shot.shows_weapon && gaze.shows_weapon && !s.is_followed { s.add_held(eyes) }
+    for prop in shot.props {
+        let .Some(id) = prop.thing.model else { continue }
+        if s.scenery.costume_called(program.host.model_name(id), prop.thing) is .Some(costume) { s.scene.things.push(shown_prop(prop, costume, s.time)) }
+    }
+    for lamp in shot.lamps { s.scene.lamps.push(render.Lamp { place: as_bsp(lamp.place), radius: lamp.radius, colour: [lamp.colour.x, lamp.colour.y, lamp.colour.z] }) }
+}
+
+/// The camera that shows as much as a view asks for, in this part of a picture.
+priv fn camera_of(shot: qcclient.Shot, pane: Pane) -> render.Camera {
+    let (eye, angles) = (as_bsp(shot.sight.eye), as_bsp(shot.sight.angles))
+    let reach = shot.sight.lens.reach(shot.area)
+    let (place, nearest) = if shot.sight.lens is .Flat(_, _) {
+        reach = reach.times(1.0 / FAR_BACK)
+        (eye.sub(as_bsp(qcvm.Axes.from_angles(shot.sight.angles).forward).scale(FAR_BACK)), FAR_BACK + shot.nearest)
+    } else { (eye, shot.nearest) }
+    // The camera has its angle for the width of 4 by 3, or for the height where a view isn't as wide as that.
+    let half = if reach.x * 3.0 >= reach.y * 4.0 { reach.y * 4.0 / 3.0 } else { reach.y }
+    render.Camera {
+        eye: place, angles, nearest: std.f32.max(nearest, 1.0)
+        fov: half.atan() * 360.0 / std.f32.PI
+        pixel_aspect: pane.height.to_f32() * reach.x / (pane.width.to_f32() * reach.y)
+    }
+}
+
+/// How one of the program's own things looks.
+priv fn shown_prop(prop: qcclient.Prop, costume: Costume, time: f64) -> render.Thing {
+    let thing = prop.thing
+    render.Thing {
+        shape: costume.shape
+        place: as_bsp(thing.origin)
+        angles: as_bsp(thing.angles)
+        frame: thing.frame.to_u32()
+        last_frame: prop.last_frame.to_u32()
+        progress: prop.progress
+        age: time.to_f32()
+        skin: thing.skin.to_u32()
+        glows: costume.glows || thing.looks.glows
+        is_held: prop.is_held
+        scale: thing.looks.scale
+        strength: thing.looks.strength
+        adds: thing.looks.adds
+        tint: as_tint(thing.looks.tint)
+    }
+}
