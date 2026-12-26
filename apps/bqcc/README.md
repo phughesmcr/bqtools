@@ -250,6 +250,7 @@ Both kinds take this too, as `fteqcc` does:
 | `self->health` | The same as `self.health` |
 | `float *p = &self.health; *p = 5;` | Any engine can set a field through a pointer. Only [FTEQW](#what-only-fteqw-runs) can read one that way, or point at anything else |
 | `float list[4]`, `list[i]` | For a global, a local, a field or a part of a `struct`. The first element is `list[0]`, and an index past either end gives the element there. With more than 8192 elements, or with `--std=qcc`, the index has to be known when the program is compiled |
+| `float grid[3][2]`, `grid[i][j]` | Three arrays of two. `grid[][2] = {{1, 2}, {3, 4}}` is as long as its list |
 | `string names[] = {"a", "b"};` | As long as its list. `names.length` is 2 |
 | `typedef .float field_t;` | Another name for a type, which can be an array: `typedef float pair[2];`. A function with a body can't be declared with one |
 | `{.frame = 2}` | A list can say which member of a `struct` each value is for. The others start at zero |
