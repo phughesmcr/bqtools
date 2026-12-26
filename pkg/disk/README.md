@@ -15,6 +15,7 @@ game.find_first(["music/track02.ogg", "music/track02.mp3"])   // the one that th
 game.find_all("maps", ".bsp")                           // every level, and where it is
 game.find_fitting("sound/*/*.wav")                      // every file that a pattern fits, with its size
 
+disk.with_ending(path, ".map")                         // `room.map` for `room`, if that's what there is
 disk.save(path, bytes, sources)?
 ```
 

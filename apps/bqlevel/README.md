@@ -13,7 +13,7 @@ blood build bqlevel.main
 |---|---|
 | `bqlevel info LEVEL...` | Says which game and format a level is for, how large it is, and what's in it. With `--json`, [for scripts](#for-scripts) |
 | `bqlevel check LEVEL...` | Looks for mistakes |
-| `bqlevel find LEVEL NAME` | Says [where](#where-something-is) a texture, or an entity by its class or `targetname`, is |
+| `bqlevel find LEVEL NAME` | Says [where](#where-something-is) a texture, or an entity by its class, `targetname`, `target` or `killtarget`, is |
 | `bqlevel extract LEVEL PART` | Writes a part of the level into a file of its own |
 | `bqlevel insert LEVEL PART FILE` | Puts a part from a file into the level, in place of the old one |
 | `bqlevel remove LEVEL PART` | Takes a block out, or the pictures of the textures |
@@ -31,6 +31,8 @@ the texture `*teleport` at '1312 1096 -368'
 the texture `*teleport` at '1312 1096 -368'
 $ ./bqlevel find id1/pak0.pak:maps/e1m1.bsp t1
 the func_door with the model *3, around '0 576 -120', called `t1`
+the func_button with the model *4, around '-64 576 48', with the target `t1`
+the func_button with the model *19, around '96 708 -176', with the target `t1`
 ```
 
 Each face with the texture has its line, with the middle of it, so there are two for one that's seen from both sides. `*` stands for any letters and `?` for one, and capitals don't matter. If there's nothing with that name, the exit status is 1.

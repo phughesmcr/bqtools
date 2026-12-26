@@ -32,7 +32,7 @@ It uses every core. LibreQuake's largest level takes about a second.
 
 | Option | |
 |---|---|
-| `-o`, `--output FILE` | Where to write the level, instead of beside the map. `bqbsp MAP LEVEL` does the same |
+| `-o`, `--output FILE` | Where to write the level, instead of beside the map. `bqbsp MAP LEVEL` does the same, where `LEVEL` needs no `.bsp` |
 | `--game GAME` | `quake`, `hexen2`, `half-life` or `quake2` |
 | `--game-folder DIR` | A folder to look for textures in. It can be repeated |
 | `--wad FILE` | A WAD to look in first. It can be repeated |
@@ -68,7 +68,7 @@ If the level has a hole, the way through it is in `${MAP_BASE_NAME}.pts`, which 
 
 ### Old profiles and scripts
 
-What you've passed to ericw's `qbsp`, `vis` and `light` works here too: `-leaktest` is `--leaktest`, and `-omitdetail` is `--omit detail`. Some options change nothing any more, and can stay:
+What you've passed to ericw's `qbsp`, `vis` and `light` works here too: `-leaktest` is `--leaktest`, and `-omitdetail` is `--omit detail`. A name can do without its ending: `room` is `room.map` or `room.bsp`, unless there's a file called `room`. Some options change nothing any more, and can stay:
 
 - `-threads`, `-nopercent`, `-log` and all else that's about how a tool talks and how it uses the computer. These use every core, and write no logs.
 - `-bsp2` and `-qbism`, as a level gets the larger format if it needs it, and only then.

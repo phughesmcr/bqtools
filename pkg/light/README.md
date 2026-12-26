@@ -179,7 +179,7 @@ In the world, `_dist` makes all lamps fade sooner. id's `light` knows `light`, `
 
 Lava, slime, a sky or a panel in the ceiling can give light. A lamp with a `_surface` says how: it gives no light where it is, but there's a copy of it over each face with that texture, or over each part of a large one. Faces are cut at every 128 units along the axes of the level, as ericw-tools and GLQuake cut them, and a copy is in the middle of each part. Its other keys count for all copies, such as `light`, `delay`, `_color` and `style`.
 
-Water, slime and lava only give light on the side of the air. If a door has the texture, the light comes from where the game puts the door. `NoSurface` says how many lamps name a texture that no face has. A level gets no more than 65536 copies, since a damaged one could ask for millions, and `TooManyLamps` says how many faces are left without. The most that a real level was found to have is 3784 lamps of all kinds.
+Water, slime and lava only give light on the side of the air. If a door has the texture, the light comes from where the game puts the door. `NoSurface` says how many lamps name a texture that no face has, and the first of those. A level gets no more than 65536 copies, since a damaged one could ask for millions, and `TooManyLamps` says how many faces are left without. The most that a real level was found to have is 3784 lamps of all kinds.
 
 With a `_surface_radiosity` of 1, a face shines all over, as in Quake II. The number in `light` then says how bright the face is by itself, and so a large face gives more light than a small one. `delay`, `wait` and `_surface_offset` don't count, and lava also lights its ground. A `_surflight_radiosity` of 1 in the world asks for this from all lamps that don't say 0.
 
