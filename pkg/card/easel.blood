@@ -9,6 +9,8 @@ linear struct Easel {
     width: u64
     height: u64
     priv depth: Held
+    /// What it draws on before that gets its tone and becomes one of the pictures.
+    priv canvas: Held
     /// The finished pictures.
     priv pictures: Vec<Held>
     /// The same ones as a window wants them. Their colours are what a screen shows and not amounts of light, and the name of
@@ -21,7 +23,14 @@ linear struct Easel {
 fn Easel.new(device: Held, width: u64, height: u64) -> Easel needs { Metal } fails { Error } {
     // How near each pixel is matters only while the card draws, so it takes no memory.
     let depth = new_texture(device, DEPTH, width, height, TO_DRAW_ON, NOWHERE)?
-    let e = Easel { width, height, depth: move depth, pictures: Vec.new_linear(), shown: Vec.new_linear(), turn: 0 }
+    let canvas = match try new_texture(device, COLOUR, width, height, TO_READ + TO_DRAW_ON, ONLY_ON_CARD) {
+        .Ok(canvas) => canvas
+        .Err(error) => {
+            depth.let_go()
+            fail error
+        }
+    }
+    let e = Easel { width, height, depth: move depth, canvas: move canvas, pictures: Vec.new_linear(), shown: Vec.new_linear(), turn: 0 }
     errdefer Easel.let_go(move e)
     for _ in 0..TURNS {
         e.pictures.push_linear(new_texture(device, COLOUR, width, height, TO_READ + TO_DRAW_ON + TO_READ_OTHERWISE, SHARED)?)
@@ -31,8 +40,9 @@ fn Easel.new(device: Held, width: u64, height: u64) -> Easel needs { Metal } fai
 }
 
 fn Easel.let_go(move e: Easel) needs { Metal } {
-    let Easel { depth, pictures, shown, .. } = move e
+    let Easel { depth, canvas, pictures, shown, .. } = move e
     depth.let_go()
+    canvas.let_go()
     shown.drain_with { move one => one.let_go() }
     pictures.drain_with { move one => one.let_go() }
 }
@@ -58,13 +68,14 @@ priv const KEEP: u64 = 1
 /// The name of Metal for a state that isn't the one after success.
 priv const DONE: u64 = 4
 
-/// Has the card draw the next picture, and waits until it's done. `draw` says what.
-fn Easel.paint(mut e: Easel, queue: Held, draw: (Brush) -> () from { draw }) needs { Metal } fails { Error } {
+/// Has the card draw the next picture, and waits until it's done. `draw` says what, and `finish` puts all of that from the texture 0
+/// into the picture.
+fn Easel.paint(mut e: Easel, queue: Held, finish: (Brush) -> () from { finish }, draw: (Brush) -> () from { draw }) needs { Metal } fails { Error } {
     with_pool() {
         let .Some(commands) = Metal.commands(queue.object) else { fail .NoRoom }
         let plan = Metal.pass_plan(Metal.pass_class())
         let colour = Metal.at(Metal.colours(plan), 0)
-        Metal.set_texture(colour, e.pictures.view_linear()[e.turn].object)
+        Metal.set_texture(colour, e.canvas.object)
         Metal.set_load(colour, CLEAR)
         Metal.set_store(colour, KEEP)
         Metal.set_clear_colour(colour, Colour {})
@@ -76,6 +87,15 @@ fn Easel.paint(mut e: Easel, queue: Held, draw: (Brush) -> () from { draw }) nee
         let .Some(encoder) = Metal.encoder(commands, plan) else { fail .NoRoom }
         draw(Brush { encoder })
         Metal.end(encoder)
+        let last_plan = Metal.pass_plan(Metal.pass_class())
+        let last_colour = Metal.at(Metal.colours(last_plan), 0)
+        Metal.set_texture(last_colour, e.pictures.view_linear()[e.turn].object)
+        Metal.set_load(last_colour, FORGET)
+        Metal.set_store(last_colour, KEEP)
+        let .Some(last) = Metal.encoder(commands, last_plan) else { fail .NoRoom }
+        Metal.use_fragment_texture(last, e.canvas.object, 0)
+        finish(Brush { encoder: last })
+        Metal.end(last)
         Metal.commit(commands)
         Metal.wait(commands)
         if Metal.status(commands) != DONE { fail .GaveUp(reason(Metal.error_of(commands))) }
@@ -101,6 +121,9 @@ fn Brush.use(b: Brush, pipeline: Held, depth: Held) needs { Metal } {
 /// The card moves each corner to the nearest place out of 256 by 256 in a pixel. So two faces that lie in one plane, but have other
 /// corners, don't come out as near by that much, and would flicker.
 fn Brush.push_back(b: Brush, part: f32) needs { Metal } { Metal.use_push(b.encoder, 0.0, -part, 0.0) }
+
+/// Draws with these shaders where nothing hides anything.
+fn Brush.use_plain(b: Brush, pipeline: Held) needs { Metal } { Metal.use_pipeline(b.encoder, pipeline.object) }
 
 fn Brush.put_list(b: Brush, list: Held, slot: u64) needs { Metal } {
     Metal.use_vertex_buffer(b.encoder, list.object, 0, slot)
