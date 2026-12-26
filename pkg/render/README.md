@@ -197,6 +197,8 @@ let dog = world.add_model(models.Model.from_bytes(bytes)?)
 let thing = render.Thing { shape: dog, place, angles, frame: 7, last_frame: 6, progress: 0.4, skin: 0, glows: false }
 ```
 
+It takes paintings as well, by the numbers of the model's pictures, and [models](../models/README.md) reads the newer ones of the rerelease too.
+
 A game moves its monsters ten times a second. So that they move smoothly all the same, a thing says which frame it had before, and how far it is on its way from there to `frame`. A frame of several poses, such as a torch's, goes through them by itself, and `age` says since when. Skins with several pictures show them in turn, and weapons and keys spin. If a model has no such frame or skin, one that it has takes its place, as in FTEQW.
 
 A model gets the light of the floor under it. The sides that face up and east get more of it than the others. `glows` is for flames, which give their own.

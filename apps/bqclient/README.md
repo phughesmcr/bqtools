@@ -143,6 +143,7 @@ The game runs in 20 frames a second. The view goes on between them: whatever mov
 | `chase_active` | 0 | 1 looks at you from behind, over your shoulder or your head |
 | `chase_back`, `chase_right`, `chase_up` | 100, 0, 16 | How far that camera is from your eyes, if there's room |
 | `r_drawviewmodel` | 1 | Whether the weapon in your hand shows |
+| `r_enhancedmodels` | 1 | Whether monsters and items look as in the rerelease of Quake, if the game has its newer models. What a mod brings itself always wins over that |
 | `r_dynamic` | 1 | Whether explosions, shots, rockets and powers light up what's around them |
 | `gl_texturemode` | nn | How sharp textures are: `nn` is sharp, `ll` is smooth, and `nll` is sharp near by and smooth far away. [render](../../pkg/render/README.md#smooth-textures) has them all |
 | `r_waterwarp` | 1 | How far the view sways in water, slime and lava. 0 keeps it still |
@@ -161,7 +162,8 @@ The game runs in 20 frames a second. The view goes on between them: whatever mov
 
 `fog` and `sky` say what the level's fog and sky are, and change them until the next level: `fog 0.03 0.5 0.4 0.3` for its density and its colour, and `sky NAME` for the pictures of that name in the game's folder `gfx/env`.
 
-A picture in the game's folder `textures` takes the place of the texture with its name, and one in `textures/e1m1` does so in `e1m1` only. It can be a PNG, a TGA or a JPEG of any size. `NAME_glow` or `NAME_luma` beside it shows what shines in the dark, and `#` stands for the `*` of water.
+A picture in the game's folder `textures` takes the place of the texture with its name, and one in `textures/e1m1` does so in `e1m1` only. It can be a PNG, a TGA or a JPEG of any size. `NAME_glow` or `NAME_luma` beside it shows what shines in the dark, and `#` stands for the `*` of water. `progs/ogre.mdl_0.png` does the same for the first skin of `progs/ogre.mdl`.
+
 If a level can't be drawn, because the game has no palette for example, you get the map and a message. The same goes for a damaged model, and `M` then shows the view without it. The game itself goes on either way.
 
 ### Terminals that are slower than the game

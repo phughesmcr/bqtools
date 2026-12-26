@@ -19,6 +19,8 @@ pub struct Scenery {
     pub renderer: render.Renderer
     /// The level's fog, and what it says about its liquids.
     pub weather: Weather
+    /// Whether newer models stand for the old ones, if the game has some.
+    pub with_remakes: bool
     /// By the names of the models. One that can't be drawn is here too, with nothing.
     priv costumes: Map<str, Option<Costume>>
     /// By the numbers that the server has for them.
@@ -42,21 +44,21 @@ priv const PALETTE: str = "gfx/palette.lmp"
 /// The models that burn with a flame of their own.
 priv const FLAMES: [str; 2] = ["progs/flame.mdl", "progs/flame2.mdl"]
 
-/// Reads the level that the game is on, and the models that it uses.
-pub fn Scenery.load(game: engine.Game) -> Scenery needs { std.sys.Fs, std.tasks.Tasks } fails { Undrawable } {
+/// Reads the level that the game is on, and the models that it uses. `with_remakes` is for the newer models of the rerelease.
+pub fn Scenery.load(game: engine.Game, with_remakes: bool = true) -> Scenery needs { std.sys.Fs, std.tasks.Tasks } fails { Undrawable } {
     try {
         let map = "maps/${game.map}.bsp"
         let files = game.read_files(names_of([PALETTE, lit_of(map)]))
         let .Some(palette) = files.bytes.get_view(PALETTE) else { fail Undrawable { why: "$PALETTE is missing" } }
         let file = game.read_map()?
         let level = read_level(file) catch { e => fail Undrawable { why: "$map: ${e.message()}" } }
-        let lit = light_in(files.bytes, map, level.light.len())
+        let lit = light_in(files, map, level.light.len())
         let weather = Weather.from_entities(level.entities)
-        let levels = [TextureNames.new(map, level.textures)]
+        let levels = [PictureNames.from_level(map, level.textures)]
         let damaged: Vec<str> = []
         let paintings = Album.read(game, levels, mut damaged).paintings(levels[0])
         let world = render.World.new(move level, models.Palette.from_bytes(palette.view_of())?, lit, paintings)
-        let s = Scenery { renderer: render.Renderer.new(world), world: move world, weather, costumes: Map.new(), damaged }
+        let s = Scenery { renderer: render.Renderer.new(world), world: move world, weather, with_remakes, costumes: Map.new(), damaged }
         s.costumes.insert(move map, .Some(Costume { shape: .Brushes(0) }))
         let sky = s.weather.sky_name.clone()
         if !sky.is_empty() { s.set_sky(game, sky) }
@@ -69,6 +71,17 @@ pub fn Scenery.load(game: engine.Game) -> Scenery needs { std.sys.Fs, std.tasks.
     }
 }
 
+/// Whether the player wants the newer models.
+fn wants_remakes(mut game: engine.Game) -> bool { game.server.read_setting("r_enhancedmodels") > 0.0 }
+
+/// The same level with the other models. What the game did to its fog and its sky stays.
+pub fn Scenery.anew(s: Scenery, game: engine.Game, with_remakes: bool) -> Scenery needs { std.sys.Fs, std.tasks.Tasks } fails { Undrawable } {
+    let next = Scenery.load(game, with_remakes)?
+    if next.weather.sky_name != s.weather.sky_name { next.set_sky(game, s.weather.sky_name) }
+    next.weather = s.weather.clone()
+    next
+}
+
 /// Reads the models that the game uses and that aren't here yet. A program can still name some while a level runs.
 pub fn Scenery.add_models(mut s: Scenery, game: engine.Game) needs { std.sys.Fs, std.tasks.Tasks } {
     let names = game.server.model_names()
@@ -76,27 +89,8 @@ pub fn Scenery.add_models(mut s: Scenery, game: engine.Game) needs { std.sys.Fs,
     let new = [name.clone() for name in names if !name.is_empty() && !s.costumes.contains(name)]
     // A program doesn't have to name what lightning is made of.
     for name in links() { if !s.costumes.contains(name) { new.push(name.clone()) } }
-    let wanted = names_of(new)
-    for name in new { let _ = wanted.insert(lit_of(name)) }
-    let files = game.read_files(wanted)
-    let drafts: Vec<Draft> = []
-    let levels: Vec<TextureNames> = []
-    for name in new {
-        let draft = Draft.read(name, files) catch {
-            Undrawable { why } => {
-                s.damaged.push(why)
-                .Damaged
-            }
-        }
-        if draft is .Boxes(level) { levels.push(TextureNames.new(name, level.textures)) }
-        drafts.push(move draft)
-    }
-    let album = Album.read(game, levels, mut s.damaged)
-    let i: u64 = 0
-    for draft in move drafts {
-        s.costumes.insert(new[i].clone(), s.dress(new[i], move draft, files.bytes, album))
-        i += 1
-    }
+    let costumes = s.add(game, new, .None)
+    for i in 0..new.len() { s.costumes.insert(new[i].clone(), costumes[i]) }
     s.numbered = [s.costumes.get(name) ?? .None for name in names]
     s.renderer = render.Renderer.new(s.world)
 }
@@ -106,17 +100,9 @@ pub fn Scenery.dye(mut s: Scenery, game: engine.Game, things: [qcserver.Thing]) 
     let count = s.dyed.len()
     for thing in things {
         let .Some(dye) = s.dye_of(thing) else { continue }
-        if !s.dyed.contains(dye) { s.dyed.insert(dye, s.dyed_costume(game, dye)) }
+        if !s.dyed.contains(dye) { s.dyed.insert(dye, s.add(game, [game.server.model_name(dye.model)], .Some(dye.colours))[0]) }
     }
     if s.dyed.len() > count { s.renderer = render.Renderer.new(s.world) }
-}
-
-/// Reads a model once more, for these colours.
-priv fn Scenery.dyed_costume(mut s: Scenery, game: engine.Game, dye: Dye) -> Option<Costume> needs { std.sys.Fs, std.tasks.Tasks } {
-    let name = game.server.model_name(dye.model)
-    let model = (try models.Model.from_bytes(game.read_files(names_of([name.clone()])).bytes.lookup(name)?)).ok()?
-    let shape = s.world.add_model(model.dyed((dye.colours >> 4).to_u8(), (dye.colours & 15).to_u8()))
-    .Some(Costume { shape, ..s.costume_of(dye.model)? })
 }
 
 /// The colours that a thing has, if it's one that can have any, and there's room for them.
@@ -137,74 +123,45 @@ pub fn Scenery.costume_for(s: Scenery, thing: qcserver.Thing) -> Option<Costume>
     s.costume_of(thing.model?)
 }
 
-/// What the file of a model turned out to be.
-priv enum Draft {
-    /// It has no file, as it's a part of the level by this number.
-    Part(u32)
-    Boxes(bsp.Level)
-    Figure(models.Model)
-    Picture(models.Sprite)
-    Missing
-    Damaged
-}
-
-/// Reads a model. As in the engines, how its file starts says what it is, and not its name.
-priv fn Draft.read(name: str, files: disk.Files) -> Draft fails { Undrawable } {
-    if name.starts_with("*") { return .Part((std.num.parse_u64(name[1..]) ?? 0).to_u32()) }
-    if files.damaged.get_view(name) is .Some(why) { fail Undrawable { why: "$name: $why" } }
-    let .Some(bytes) = files.bytes.get_view(name) else { return .Missing }
-    let file = bytes.view_of()
-    try {
-        if std.bytes.starts_with(file, "IDPO") { return .Figure(models.Model.from_bytes(file)?) }
-        if std.bytes.starts_with(file, "IDSP") { return .Picture(models.Sprite.from_bytes(file)?) }
-        .Boxes(read_level(file)?)
-    } catch {
-        models.Error.Damaged => fail Undrawable { why: "$name is damaged" }
-        error => fail Undrawable { why: "$name: ${error.message()}" }
-    }
+/// Reads models and adds them to the world, maybe in the colours of a player. Says what each looks like there, if like
+/// anything.
+priv fn Scenery.add(mut s: Scenery, game: engine.Game, names: [str], dye: Option<i32>) -> Vec<Option<Costume>> needs { std.sys.Fs, std.tasks.Tasks } {
+    let drafts = Drafts.read(game, names, s.with_remakes, mut s.damaged)
+    let costumes: Vec<Option<Costume>> = []
+    for draft in move std.mem.take(mut drafts.list) { costumes.push(s.dress(names[costumes.len()], move draft, drafts, dye)) }
+    costumes
 }
 
 /// Reads one of Quake's levels. Those of other games have their light and pictures in other forms.
-priv fn read_level(d: [u8]) -> bsp.Level fails { bsp.Error } {
+fn read_level(d: [u8]) -> bsp.Level fails { bsp.Error } {
     if bsp.File.from_bytes(d)?.format().game() != .Quake { fail .Format }
     bsp.Level.from_bytes(d)?
 }
 
 /// Adds a model to the world, and says what it looks like there, if like anything.
-priv fn Scenery.dress(mut s: Scenery, name: str, move draft: Draft, files: Map<str, Vec<u8>>, album: Album) -> Option<Costume> needs { std.tasks.Tasks } {
+priv fn Scenery.dress(mut s: Scenery, name: str, move draft: Draft, drafts: Drafts, dye: Option<i32>) -> Option<Costume> needs { std.tasks.Tasks } {
     match move draft {
         .Part(number) => .Some(Costume { shape: .Brushes(number) })
         .Boxes(level) => {
-            let lit = light_in(files, name, level.light.len())
-            let paintings = album.paintings(TextureNames.new(name, level.textures))
+            let lit = light_in(drafts.files, name, level.light.len())
+            let paintings = drafts.album.paintings(PictureNames.from_level(name, level.textures))
             .Some(Costume { shape: s.world.add_level(move level, lit, paintings) })
         }
-        .Figure(model) => {
+        .Figure(old, remake) => {
+            let count = old.skins.len()
+            let newer = remake.and_then { move remake => worn(move remake, count, drafts.lumps, drafts.album) }
+            let (model, paintings) = newer ?? (old, drafts.album.paintings(PictureNames.from_model(name, old)))
+            if dye is .Some(colours) { model = model.dyed((colours >> 4).to_u8(), (colours & 15).to_u8()) }
             let trail = model.trail
-            .Some(Costume { shape: s.world.add_model(move model), trail, glows: FLAMES.any { flame => flame == name } })
+            .Some(Costume { shape: s.world.add_model(move model, paintings), trail, glows: FLAMES.any { flame => flame == name } })
         }
         .Picture(sprite) => .Some(Costume { shape: s.world.add_sprite(move sprite) })
         .Missing => {
             s.missing.push(name.clone())
             .None
         }
-        .Damaged => .None
+        .Damaged(_) => .None
     }
-}
-
-/// The names as a set, to look for.
-pub fn names_of(names: [str]) -> Set<str> {
-    let all: Set<str> = Set.new()
-    for name in names { let _ = all.insert(name.clone()) }
-    all
-}
-
-/// The file with the colours of a level's light.
-priv fn lit_of(name: str) -> str { "${std.text.strip_suffix(name, ".bsp") ?? name}.lit" }
-
-/// Those colours, if the game has them for a level with so many `samples` of light.
-priv fn light_in(files: Map<str, Vec<u8>>, name: str, samples: u64) -> Option<[u8]> from { files } {
-    bsp.read_lit(files.get_view(lit_of(name))?.view_of(), samples)
 }
 
 /// What a model looks like, by its name.
