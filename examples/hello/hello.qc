@@ -1,3 +1,5 @@
+// Id's own engines refuse a program without all of their fields.
+#pragma warning disable Q208
 entity self, other, world;
 float time;
 void end_sys_globals;

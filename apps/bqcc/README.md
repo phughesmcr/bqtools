@@ -156,11 +156,13 @@ What's allowed, and seldom meant, gets a warning such as ``ai.qc:425:14: warning
 |---|---|---|
 | `Q100` | on | What a `#warning` says |
 | `Q101`, `Q105` | on | A call with too many arguments, or too few. Most often it's an error |
+| `Q120` | on | A `#pragma` that nobody knows, or that does something only in `fteqcc`, such as `forcecrc` |
 | `Q201` | on | `if (a = 1)`. `while (e = find(e, ...))` is fine, as nobody knows what comes of it |
 | `Q204` | on | A value that's returned from a function that returns nothing. With `--std=qcc`, any that isn't of the function's type: otherwise that's an error |
-| `Q205` | on | `self.speed == 1000;`, `a + 1;`, and `a = b && c;`, which is `(a = b) && c` |
+| `Q205` | on | `self.speed == 1000;`, `a + 1;`, and `a = b && c;`, which is `(a = b) && c`. So does `if (a);`, with the `;` right behind it |
 | `Q206` | on | A function that can end without the value that it says it returns |
 | `Q207` | on | A global that gets another first value |
+| `Q208` | on | What comes before `end_sys_fields` isn't what any engine that we know keeps there. Engines go by that, and refuse such a program |
 | `Q302` | off | A local that nothing uses |
 | `F210` | off | A sound or a model that's used by its name, and never precached by it |
 | `F303` | on | An `#if` without an `#endif`, or a macro that's given one argument too many |
@@ -169,8 +171,9 @@ What's allowed, and seldom meant, gets a warning such as ``ai.qc:425:14: warning
 | `F324` | on | A `sprintf` that doesn't get what its text asks for |
 | `F326` | on | The use of what's `__deprecated` |
 | `F332` | on | A division by a zero that's written there |
+| `octal` | on | A number that starts with 0, such as `010`, which is eight for `fteqcc` and ten here. With `--std=qcc` nobody wonders |
 
-`-W all` turns on every one and `-W none` turns them all off. `-W error` refuses the program for any that's on. Later options change what earlier ones say. In the source, `#pragma warning enable CODE`, `disable CODE` and `error CODE` count from that line on, in later files too. A pragma can name several, and one that's `fteqcc`'s and means nothing here changes nothing.
+`-W all` turns on every one and `-W none` turns them all off. `-W error` refuses the program for any that's on. Later options change what earlier ones say. In the source, `#pragma warning enable CODE`, `disable CODE` and `error CODE` count from that line on, in later files too. A pragma can name several, and a code that's `fteqcc`'s and means nothing here changes nothing.
 
 They found mistakes in most of the mods that we compile. In Copper's `ai.qc`, `enemy_range == range(self.enemy);` was to assign, and so was `self.speed == 1000;` in id's own `misc.qc`. `fteqcc` has more kinds, such as `F322` for `if (s)` with a string, which most who write it mean.
 
@@ -196,7 +199,8 @@ Both kinds take the directives that the re-release and Copper are written with:
 | `#pragma once` | The file counts only the first time that it's read |
 | `#pragma noref 1`, `#pragma noref 0` | Between these, [an engine's function](#an-engines-function-after-one-with-a-body) takes the place of one with a body |
 | `#pragma warning disable Q205` | Says [which warnings](#warnings) to give from there on |
-| `#copyright`, and any other `#pragma` but `flag` | Change nothing |
+| `#pragma DONT_COMPILE_THIS_FILE` | Leaves out the rest of the file |
+| `#copyright`, and any other `#pragma` but `flag` | Change nothing. A `#pragma` that should gets [a warning](#warnings) |
 
 A `\` at the end of a line joins the next one to it. In a path, it's the same as a `/`.
 
@@ -267,7 +271,7 @@ Both kinds take this too, as `fteqcc` does:
 | `f(self,, 2)` | The second argument is its default |
 | `void(vector, float size) f = #321;` | A parameter needs no name, unless the function has a body |
 | `[x, y, z]`, `[x, y]` | A vector, whose parts can be worked out. The third is 0 if it's left out. `'320 24'` works too |
-| `0xFF`, `'A'`, `'\n'` | Numbers. One that starts with 0, such as `010`, is ten, where `fteqcc` takes it for eight |
+| `0xFF`, `'A'`, `'\n'` | Numbers. One that starts with 0, such as `010`, is ten, where `fteqcc` takes it for eight, with [a warning](#warnings) |
 | `int` | [A whole number](#whole-numbers) that comes from the engine |
 | `(entity)0`, `(float)x` | A zero can be made anything. Otherwise a cast only goes between types that could be assigned to each other |
 | `void() f = g;` in a function | A local can hold a function |

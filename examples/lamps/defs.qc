@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Follows defs.qc in Quake's QuakeC, version 1.06. Copyright id Software and others: see COPYRIGHT.
 
-// What the lamps need of the engine.
+// What the lamps need of the engine. Id's own engines refuse a program without all of their fields.
+#pragma warning disable Q208
 entity self, other, world;
 float time;
 void end_sys_globals;
