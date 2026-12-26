@@ -23,6 +23,7 @@ It draws the level with its textures, its light, its water and its sky, and what
 |---|---|
 | [scene.blood](scene.blood) | What to draw in a frame: where the eye is, which way it looks, how the lights flicker, and what is in the level |
 | [picture.blood](picture.blood) | The pixels, and how near each one is |
+| [eights.blood](eights.blood) | Eight pixels side by side, which are worked out together |
 | [world.blood](world.blood) | A level made ready to draw, with the things that can be in it |
 | [faces.blood](faces.blood) | Its faces, and how their textures and their light lie on them |
 | [textures.blood](textures.blood) | The pictures on its walls, and what each is for |
@@ -57,7 +58,16 @@ It goes through the level's tree with what is on the eye's side of each plane fi
 
 Then the picture is cut into bands of 16 rows. Each core takes a band, goes through the plan, and works out which pixels of the band each face covers. A pixel that already has something nearer stays as it is, and that costs very little. No two cores ever have the same pixel, and Blood's compiler sees to that: `std.tasks.par_for_chunks_mut` hands out parts that don't overlap. So nothing has to wait for anything else, and the picture is the same on any number of cores. A test says so.
 
-At 1280 by 720, the start of `e1m1` takes 5.5 ms on one core of an M4 Pro, and 0.7 ms on all twelve. A place in the far larger `shib3` where a lot more is in sight takes 19 ms and 5.4, as the plan is made on one core. Each is the fastest of some 100 frames, without the time to show them. [`blood bench -k draw`](../../bench/README.md) times a place that needs no game: a hall that it makes up, on one core.
+Eight pixels side by side are worked out together, with the vectors of `std.simd`. Mostly all eight lie between the same four samples of light and show the same size of the texture. Where they don't, each group of them gets its own.
+
+| The fastest of some 100 frames on an M4 Pro, without the time to show them | One core | All twelve |
+|---|---|---|
+| Start of `e1m1`, 1280 by 720 | 4.1 ms | 0.65 ms |
+| The same, 3456 by 2160: the whole screen of a MacBook Pro | 31 ms | 4.1 ms |
+| Start of the far larger `shib3`, 1280 by 720 | 8.0 ms | 2.2 ms |
+| The same, 3456 by 2160 | | 6.6 ms |
+
+The larger the level, the longer it takes to make the plan, which one core does alone. [`blood bench -k draw`](../../bench/README.md) times a place that needs no game: a hall that it makes up, on one core.
 
 Quake's own renderer kept lists of edges instead, and found out what was in front before it coloured a single pixel. That was the right way for the computers of 1996. This one is shorter, it has no limit to how many faces it can show, and doors and monsters don't have to be cut to fit into the level.
 
@@ -88,16 +98,16 @@ The first of three letters is for near by, the second for the sizes and the thir
 
 The holes of a fence add no colour to its edges, and skins and sprites don't start again at theirs. Two walls whose textures don't continue each other can show a line where they meet, half a texel wide.
 
-It takes longer. These are for the start of `e1m1` at 1280 by 720 on an M4 Pro, each the fastest of 100 frames while the machine was busy with other work too:
+It takes longer. These are for the start of `e1m1` at 1280 by 720 on an M4 Pro, each the fastest of some 100 frames:
 
 | Mode | One core | All twelve |
 |---|---|---|
-| `nn` | 6.0 ms | 0.9 ms |
-| `nll` | 11.9 ms | 2.3 ms |
-| `ln` | 14.7 ms | 2.1 ms |
-| `ll` | 15.0 ms | 2.0 ms |
+| `nn` | 4.1 ms | 0.65 ms |
+| `nll` | 11.7 ms | 1.5 ms |
+| `ln` | 14.1 ms | 1.9 ms |
+| `ll` | 14.5 ms | 2.0 ms |
 
-Sharp textures take as long as they did before there were others: 5.8 ms for the hall of `blood bench -k draw`, which takes 14.6 with `ll`.
+Only sharp textures are drawn eight pixels at once.
 
 A face without a texture gets the chequered one of FTEQW. So does one whose texture is only a name, for a file of its own: this package doesn't look for that.
 

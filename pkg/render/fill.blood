@@ -4,53 +4,79 @@
 /// those between, which made textures swim when you moved.
 namespace render
 
-/// Asks `colour` for each pixel of polygon `n` in a band that has nothing nearer yet. It gets the column, the row and the
-/// nearness, and says what the pixel shows, or `None` for a hole.
+/// An eight of which a polygon is about to colour some pixels.
+@derive(Copy)
+pub struct Patch {
+    /// The column of its first pixel, and its row.
+    pub x: f64
+    pub y: f64
+    /// How near the polygon is there.
+    pub nearness: simd<f32, 8>
+    /// Which pixels show the polygon, as far as it has no holes. What the others get doesn't matter.
+    pub shows: simd<bool, 8>
+}
+
+/// The colour of a pixel that shows what's behind a hole. No other colour is 0, as the highest byte of the others isn't.
+pub const CLEAR: u32 = 0
+
+/// Asks `colour` for all pixels of polygon `n` in a band that have nothing nearer yet. It gets them eight by eight, and says
+/// what they show, or `CLEAR`.
 @inline
-pub fn Plan.fill(p: Plan, n: u64, band: Band, mut pixels: [Pixel], colour: (f64, f64, f64) -> Option<u32> from { colour }) {
+pub fn Plan.fill(p: Plan, n: u64, band: Band, mut to: [Eight], colour: (Patch) -> simd<u32, 8> from { colour }) {
     let (outline, nearness) = (p.outlines[n], p.pieces[n].surface.nearness)
-    let first = outline.first.to_u64()
-    let dots = p.dots.view_of()[first..first + outline.count.to_u64()]
+    let spans = outline.spans(p.edges, band)
     for y in std.num.max(outline.top.to_u64(), band.top)..std.num.min(outline.bottom.to_u64(), band.bottom) {
-        let covered = span(dots, y, band.width)
-        for x in covered.from..covered.to {
-            let near = nearness.at(x.to_f64(), y.to_f64())
-            let at = (y - band.top) * band.width + x
-            if !(near.to_f32() > pixels[at].nearness) { continue }
-            let .Some(shown) = colour(x.to_f64(), y.to_f64(), near) else { continue }
-            pixels[at] = Pixel { colour: shown, nearness: near.to_f32() }
+        let covered = spans[y - band.top]
+        if covered.from >= covered.to { continue }
+        let row = (y - band.top) * band.eights
+        for i in covered.from.to_u64() / EIGHT..(covered.to.to_u64() + EIGHT - 1) / EIGHT {
+            let before = to[row + i]
+            let (x, y) = ((i * EIGHT).to_f64(), y.to_f64())
+            let near = nearness.eight(x, y)
+            let shows = covered.lanes(i * EIGHT) & (near > before.nearness)
+            if !std.simd.boolx8.any(shows) { continue }
+            let colours = colour(Patch { x, y, nearness: near, shows })
+            let solid = shows & (colours != std.simd.u32x8.splat(CLEAR))
+            to[row + i] = Eight {
+                colours: std.simd.u32x8.select(solid, colours, before.colours)
+                nearness: std.simd.f32x8.select(solid, near, before.nearness)
+            }
         }
     }
 }
 
+/// Asks `colour` for each pixel of a patch by itself, where eight at once would be no faster. It gets the column and the
+/// nearness.
+@inline
+pub fn Patch.one_by_one(p: Patch, colour: (f64, f64) -> u32 from { colour }) -> simd<u32, 8> {
+    let (near, shows, colours) = (std.simd.f32x8.to_array(p.nearness), std.simd.boolx8.to_array(p.shows), [CLEAR; 8])
+    for i in 0..EIGHT { if shows[i] { colours[i] = colour(p.x + i.to_f64(), near[i].to_f64()) } }
+    std.simd.u32x8.from_array(colours)
+}
+
 /// Fills in a face of the level: its texture and the light that was measured on it.
-priv fn fill_wall(r: Renderer, world: World, n: u64, texture: Texture, grid: Grid, band: Band, mut pixels: [Pixel]) {
+priv fn fill_wall(r: Renderer, world: World, n: u64, texture: Texture, grid: Grid, band: Band, mut to: [Eight]) {
     if r.plan.mode != SHARP {
-        return r.fill_smoothly(world, n, texture, true, band, mut pixels) { _, _, _, s, t => r.light.at(grid, s, t) }
+        return r.fill_smoothly(world, n, texture, true, band, mut to) { _, _, _, s, t => r.light.at(grid, s, t) }
     }
     let surface = r.plan.pieces[n].surface
-    r.plan.fill(n, band, mut pixels) { x, y, near =>
-        let (s, t) = surface.texel(x, y, near)
-        let texel = world.textures.texel_at(texture.mips[surface.mip(near)], s, t)
-        if texel == HOLE { return .None }
-        let colour = unpacked(texel)
-        .Some(packed(colour * (r.light.at(grid, s, t) + shine(colour))))
+    r.plan.fill(n, band, mut to) { patch =>
+        let (s, t) = surface.texels(patch)
+        r.light.eight_at(grid, patch, s, t).on(world.textures.eight_at(texture, surface, patch, s, t))
     }
 }
 
 /// Fills in a triangle of a model. `share` is how much of the light it gets.
-priv fn fill_skin(r: Renderer, world: World, n: u64, texture: Texture, light: simd<f32, 4>, share: Slope, band: Band, mut pixels: [Pixel]) {
+priv fn fill_skin(r: Renderer, world: World, n: u64, texture: Texture, light: simd<f32, 4>, share: Slope, band: Band, mut to: [Eight]) {
     if r.plan.mode != SHARP {
-        return r.fill_smoothly(world, n, texture, false, band, mut pixels) { x, y, near, _, _ =>
+        return r.fill_smoothly(world, n, texture, false, band, mut to) { x, y, near, _, _ =>
             light * std.simd.f32x4.splat((share.at(x, y) / near).to_f32())
         }
     }
     let surface = r.plan.pieces[n].surface
-    r.plan.fill(n, band, mut pixels) { x, y, near =>
-        let (s, t) = surface.texel(x, y, near)
-        let texel = world.textures.texel_at(texture.mips[surface.mip(near)], s, t)
-        if texel == HOLE { return .None }
-        let colour = unpacked(texel)
-        .Some(packed(colour * (light * std.simd.f32x4.splat((share.at(x, y) / near).to_f32()) + shine(colour))))
+    r.plan.fill(n, band, mut to) { patch =>
+        let (s, t) = surface.texels(patch)
+        let lights = Lights.even(std.simd.f32x4.splat(0.0)).plus(Lights.even(light), share.eight(patch.x, patch.y) / patch.nearness)
+        lights.on(world.textures.eight_at(texture, surface, patch, s, t))
     }
 }
