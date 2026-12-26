@@ -8,7 +8,7 @@
 
 https://github.com/user-attachments/assets/2c3d50bf-235f-4b53-b1b1-4cbece574320
 
-bqtools has tools for making Quake mods and levels, and an engine to play them in. All of it is written in [Blood](https://github.com/anomalyco/blood).
+bqtools has tools for making Quake mods and levels, and an engine to play them in. All of it is written in [Blood](https://github.com/anomalyco/blood). Save a file of your mod, and the game that's running goes on with it: [try that](#live-code), without any game files.
 
 | | What's here | Start with |
 |---|---|---|
@@ -58,6 +58,19 @@ These are the other tools. The three that you play with are built [further down]
 ```bash
 for app in bqserver bqbsp bqvis bqlight bqlevel bqpack qc2b b2qc; do blood build $app.main; done
 ```
+
+## Live code
+
+Save a file of a game's code, in QuakeC or in Blood, and the game goes on with it, on the same level and from the same moment. This plays [horde](examples/horde/README.md), a mod in Blood, as a map in the terminal:
+
+```bash
+blood build bqclient.main
+./bqcc examples/horde/*.blood -o progs.dat
+./bqbsp examples/horde/arena.map -o arena.bsp
+./bqclient arena.bsp --live examples/horde
+```
+
+In another window, change "The next wave comes in" in [waves.blood](examples/horde/waves.blood) and save it. It shows before each wave. `Q` quits. If you have Quake, `./bqwindow e1m1 --live examples/horde` [plays it in a window](#for-players). [The manual](PLAYING.md#for-those-who-write-mods) has the rest.
 
 ## For modders
 
@@ -141,10 +154,10 @@ This is how [the virtual machine](pkg/qcvm/machine/loop.blood) subtracts:
 `a`, `b` and `c` come from the bytecode, so Blood checks each access. They are 16-bit numbers and `globals` has room for all of those, so the compiler can leave the checks out. On arm64 this is left:
 
 ```asm
-ldr  s0, [x28, x9, lsl #2]
-ldr  s1, [x28, x10, lsl #2]
+ldr  s0, [x22, x20, lsl #2]
+ldr  s1, [x22, x10, lsl #2]
 fsub s0, s0, s1
-str  s0, [x28, x8, lsl #2]
+str  s0, [x22, x9, lsl #2]
 ```
 
 ### Bugs that shrink
