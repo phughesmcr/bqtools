@@ -33,14 +33,43 @@ pub struct Layer {
     pub ways: Vec<bsp.Vec3> = []
 }
 
+/// A layer without light yet, for so many samples.
+fn Layer.dark(style: u8, count: u64, has_ways: bool = false) -> Layer {
+    Layer { style, samples: Vec.filled(count, ZERO), ways: if has_ways { Vec.filled(count, ZERO) } else { [] } }
+}
+
 /// Lights a face, without a look at any other, so faces can be lit at the same time and in any order.
 ///
 /// Faces without light, such as water, sky and triggers, come back dark.
 pub fn Scene.light_face(s: Scene, l: bsp.Level, face: u64) -> FaceLight {
     if s.standard == .Bqlight && is_trigger(l, face) { return FaceLight {} }
-    let model = s.owners[face].to_u64()
     let keys = s.keys_of(l, face)
-    let .Some(grid) = Grid.from_face(l, face, s.detail, s.standard, keys.offset) else { return FaceLight {} }
+    let .Some(patch) = s.patch_from_face(l, face, keys) else { return FaceLight {} }
+    let light = FaceLight { has_ways: s.has_ways }
+    let rays = Rays {}
+    if !keys.ignores_lamps { s.add_light(l, patch, mut rays, mut light) }
+    if keys.least.brightness > 0.0 && !keys.without_least.contains(words.lower(texture_name(l, face))) {
+        light.raise(keys.least.times(s.customs.least_unit), patch.left(s.least_dirt))
+    }
+    if keys.filled != .None { s.fill(l, patch, mut rays, mut light) }
+    if s.lit_panels.lookup(face.to_u32()) is .Some(own) { light.raise(own.least, [1.0 for _ in patch.grid.places], own.style) }
+    if face < s.shining.len() && s.shining[face] != ZERO { light.glow(s.shining[face], patch.grid.places.len()) }
+    // What takes light away comes last, or the least light would undo it.
+    if !keys.ignores_lamps { s.take_light(patch, mut rays, mut light) }
+    for layer in mut light.layers {
+        layer.samples = [s.finished(limited(c, keys.most * s.customs.most_unit)) for c in patch.grid.average(layer.samples)]
+        if s.has_ways { layer.ways = patch.grid.average(layer.ways) }
+    }
+    if s.standard == .Bqlight { light.keep_brightest() }
+    // The engine of Quake II draws a face as bright as can be if it has no light at all.
+    if l.game == .Quake2 && light.layers.is_empty() { light.layers.push(Layer.dark(0, patch.grid.samples())) }
+    light
+}
+
+/// What's to light of a face that asks for `keys`, or `None` if it takes no light.
+priv fn Scene.patch_from_face(s: Scene, l: bsp.Level, face: u64, keys: Model) -> Option<Patch> {
+    let model = s.owners[face].to_u64()
+    let grid = Grid.from_face(l, face, s.detail, s.standard, keys.offset)?
     grid.bend(s.curves, face.to_u32())
     // The world isn't in the way of a model that isn't in its channel. Of other models, only those in the same ones are.
     let own = s.models[model].channels
@@ -53,25 +82,13 @@ pub fn Scene.light_face(s: Scene, l: bsp.Level, face: u64) -> FaceLight {
     patch.channels = keys.channels
     // Water that has light of its own is lit from above and from below, whichever side of it this is, and has no corners.
     // So is glass.
-    if s.standard == .Bqlight && (is_of_liquid(l, face) || usual_clearness(l, l.faces[face].tex_info.to_u64()) > 0.0) { patch.is_clear = true } else if keys.gets_dirt { patch.closed = s.closed_in(patch) }
-    if s.has_ways { patch.weave = .Some(Weave.from_face(l, face)) }
-    let light = FaceLight { has_ways: s.has_ways }
-    let rays = Rays {}
-    if !keys.ignores_lamps { s.add_light(l, patch, mut rays, mut light) }
-    if keys.least.brightness > 0.0 && !keys.without_least.contains(words.lower(texture_name(l, face))) { light.raise(Least { brightness: keys.least.brightness * s.customs.least_unit, ..keys.least }, patch.left(s.least_dirt)) }
-    if keys.filled != .None { s.fill(l, patch, mut rays, mut light) }
-    if s.lit_panels.lookup(face.to_u32()) is .Some(own) { light.raise(own.least, [1.0 for _ in patch.grid.places], own.style) }
-    if face < s.shining.len() && s.shining[face] != ZERO { light.glow(s.shining[face], patch.grid.places.len()) }
-    // What takes light away comes last, or the least light would undo it.
-    if !keys.ignores_lamps { s.take_light(patch, mut rays, mut light) }
-    for layer in mut light.layers {
-        layer.samples = [s.finished(limited(c, keys.most * s.customs.most_unit)) for c in patch.grid.average(layer.samples)]
-        if s.has_ways { layer.ways = patch.grid.average(layer.ways) }
+    if s.standard == .Bqlight && (is_of_liquid(l, face) || usual_clearness(l, l.faces[face].tex_info.to_u64()) > 0.0) {
+        patch.is_clear = true
+    } else if keys.gets_dirt {
+        patch.closed = s.closed_in(patch)
     }
-    if s.standard == .Bqlight { light.keep_brightest() }
-    // The engine of Quake II draws a face as bright as can be if it has no light at all.
-    if l.game == .Quake2 && light.layers.is_empty() { light.layers.push(Layer { style: 0, samples: Vec.filled(patch.grid.samples(), ZERO) }) }
-    light
+    if s.has_ways { patch.weave = .Some(Weave.from_face(l, face)) }
+    .Some(patch)
 }
 
 priv fn Scene.add_light(s: Scene, l: bsp.Level, p: Patch, mut r: Rays, mut light: FaceLight) {
@@ -90,7 +107,8 @@ priv fn Scene.add_bounced(s: Scene, p: Patch, mut light: FaceLight) {
         for sample in 0..layer.samples.len() {
             for i in p.grid.places_of(sample) {
                 light.layers[at].samples[i] = light.layers[at].samples[i].add(layer.samples[sample].scale(left[i]))
-                if p.weave is .Some(weave) { light.layers[at].ways[i] = light.layers[at].ways[i].add(p.way_from(weave, i, layer.ways[sample]).scale(left[i])) }
+                let .Some(weave) = p.weave else { continue }
+                light.layers[at].ways[i] = light.layers[at].ways[i].add(p.way_from(weave, i, layer.ways[sample]).scale(left[i]))
             }
         }
     }
@@ -118,7 +136,13 @@ priv fn FaceLight.glow(mut f: FaceLight, own: bsp.Vec3, places: u64) {
 /// look. The sides of a door would be black otherwise, once it opens.
 priv fn Scene.fill(s: Scene, l: bsp.Level, p: Patch, mut r: Rays, mut light: FaceLight) {
     let keys = s.models[p.model]
-    let places = if keys.filled == .All { Vec.from_fn(p.grid.places.len()) { i => i } } else if p.channels.meet(FIRST) { p.grid.buried(s.tree) } else { [] }
+    let places = if keys.filled == .All {
+        Vec.from_fn(p.grid.places.len()) { i => i }
+    } else if p.channels.meet(FIRST) {
+        p.grid.buried(s.tree)
+    } else {
+        []
+    }
     if places.is_empty() { return }
     let box = l.models[p.model]
     let middle = keys.fill_from ?? box.low.add(box.high).scale(0.5).add(keys.offset)
@@ -233,8 +257,7 @@ fn FaceLight.add_sun(mut f: FaceLight, sun: Sun, r: Rays, standard: Standard) {
 priv fn FaceLight.layer_for(mut f: FaceLight, style: u8, amounts: [f32], standard: Standard) -> Option<u64> {
     if f.layers.find_index({ layer => layer.style == style }) is .Some(at) { return .Some(at) }
     if standard == .Light && !f.has_room(amounts) { return .None }
-    f.layers.push(Layer { style, samples: Vec.filled(amounts.len(), ZERO), ways: if f.has_ways { Vec.filled(amounts.len(), ZERO) } else { [] } })
-    .Some(f.layers.len() - 1)
+    .Some(layer_of(mut f.layers, style, amounts.len(), f.has_ways))
 }
 
 /// Adds light to each place, which comes from these `ways`, or from nowhere.

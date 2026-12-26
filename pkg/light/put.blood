@@ -9,6 +9,14 @@ priv const LIGHT_BLOCKS: [str; 9] = [
     "RGBLIGHTING", "LIGHTING_E5BGR9", "LIGHTINGDIR", "LMOFFSET", "LMSTYLE", "LMSTYLE16", "DECOUPLED_LM", "LIGHTGRID_OCTREE", "LIGHTGRIDS",
 ]
 
+/// Those that say where an engine finds the light of a face, if it isn't where the face says.
+const OTHER_PLACES: [str; 5] = ["DECOUPLED_LM", "LMSHIFT", "LMOFFSET", "LMSTYLE", "LMSTYLE16"]
+
+fn is_one_of(b: bsp.Block, names: [str]) -> bool { names.any { name => std.bytes.eq(b.name, name) } }
+
+/// What a face has in place of a style that it doesn't have.
+const NO_STYLE: u8 = 255
+
 /// What a level gets besides its usual light, for engines that know where to look for it.
 pub struct More {
     /// The light of each face where the level's `DECOUPLED_LM` or `LMSHIFT` has its samples, or `None` for a face where they
@@ -37,22 +45,28 @@ priv struct Samples {
 /// The level itself has no colours, only how bright a sample is: as bright as the most of its red, green and blue. If
 /// there is a colour somewhere, the bytes for `bsp.lit_bytes` come back. Those of Half-Life and Quake II have colours
 /// themselves, so nothing comes back.
-pub fn put_light(mut l: bsp.Level, faces: [FaceLight], standard: Standard, more: More = More {}) -> Option<Vec<u8>> needs { std.tasks.Tasks } fails { bsp.TooBig } {
+pub fn put_light(
+    mut l: bsp.Level, faces: [FaceLight], standard: Standard, more: More = More {},
+) -> Option<Vec<u8>> needs { std.tasks.Tasks } fails { bsp.TooBig } {
     let grids = [l.face_grid(i) for i in 0..more.finer.len()]
-    l.blocks.retain { b => !LIGHT_BLOCKS.any { name => std.bytes.eq(b.name, name) } }
+    l.blocks.retain { b => !is_one_of(b, LIGHT_BLOCKS) }
     let all = Samples {}
     let usual = std.tasks.par_map_dynamic(faces, FACES_AT_ONCE) { f => face_bytes(f, standard, more) }
     for i in 0..faces.len() {
-        l.faces[i].styles = [255; 4]
+        l.faces[i].styles = [NO_STYLE; 4]
         for k in 0..faces[i].layers.len() { l.faces[i].styles[k] = faces[i].layers[k].style }
         // Some light may only get to finer samples.
-        if i < more.finer.len() && more.finer[i] is .Some(finer) { for k in 0..finer.layers.len() { l.faces[i].styles[k] = finer.layers[k].style } }
+        if i < more.finer.len() && more.finer[i] is .Some(finer) {
+            for k in 0..finer.layers.len() { l.faces[i].styles[k] = finer.layers[k].style }
+        }
         l.faces[i].light = all.push(usual[i], l.game)?
     }
     // Those for other engines come first, so that they are where they would be without the finer ones.
     if !more.finer.is_empty() { l.blocks.push(all.push_finer(l, more, grids, standard)?) }
     if more.has_bright { l.blocks.push(bsp.Block { name: b"LIGHTING_E5BGR9", data: all.bright.clone() }) }
-    if more.has_colours && all.is_coloured && l.game.sample_bytes() == 1 { l.blocks.push(bsp.Block { name: b"RGBLIGHTING", data: all.colours.clone() }) }
+    if more.has_colours && all.is_coloured && l.game.sample_bytes() == 1 {
+        l.blocks.push(bsp.Block { name: b"RGBLIGHTING", data: all.colours.clone() })
+    }
     if more.has_ways { l.blocks.push(bsp.Block { name: b"LIGHTINGDIR", data: all.ways.clone() }) }
     let Samples { light, colours, is_coloured, .. } = all
     if l.game.sample_bytes() == 3 {
@@ -64,8 +78,12 @@ pub fn put_light(mut l: bsp.Level, faces: [FaceLight], standard: Standard, more:
 }
 
 /// Adds the finer light, and returns the block that says where it is.
-priv fn Samples.push_finer(mut all: Samples, l: bsp.Level, more: More, grids: [Option<bsp.FaceGrid>], standard: Standard) -> bsp.Block needs { std.tasks.Tasks } fails { bsp.TooBig } {
-    let bytes = std.tasks.par_map_dynamic(more.finer.view_of(), FACES_AT_ONCE) { f => if f is .Some(light) { face_bytes(light, standard, more) } else { Samples {} } }
+priv fn Samples.push_finer(
+    mut all: Samples, l: bsp.Level, more: More, grids: [Option<bsp.FaceGrid>], standard: Standard,
+) -> bsp.Block needs { std.tasks.Tasks } fails { bsp.TooBig } {
+    let bytes = std.tasks.par_map_dynamic(more.finer.view_of(), FACES_AT_ONCE) { f =>
+        if f is .Some(light) { face_bytes(light, standard, more) } else { Samples {} }
+    }
     let own: Vec<bsp.FaceGrid> = []
     let starts = std.bytes.Bytes.new()
     for i in 0..bytes.len() {
@@ -73,7 +91,8 @@ priv fn Samples.push_finer(mut all: Samples, l: bsp.Level, more: More, grids: [O
         starts.push_u32_le(start.to_u32())
         if grids[i] is .Some(grid) { own.push(bsp.FaceGrid { start, ..grid }) }
     }
-    if own.is_empty() { bsp.Block { name: b"LMOFFSET", data: starts.into_vec() } } else { bsp.Block { name: b"DECOUPLED_LM", data: bsp.face_grids_bytes(own) } }
+    if own.is_empty() { return bsp.Block { name: b"LMOFFSET", data: starts.into_vec() } }
+    bsp.Block { name: b"DECOUPLED_LM", data: bsp.face_grids_bytes(own) }
 }
 
 /// Adds the bytes of a face, and says where they start, or -1 if there are none.
@@ -92,8 +111,9 @@ priv fn Samples.push(mut all: Samples, face: Samples, game: bsp.Game) -> i32 fai
 priv fn face_bytes(f: FaceLight, standard: Standard, more: More) -> Samples {
     let bytes = Samples {}
     for y in f.layers {
-        if more.has_ways { for i in 0..y.samples.len() { for byte in way_bytes(if y.ways.is_empty() { AHEAD } else { y.ways[i] }) { bytes.ways.push(byte) } } }
-        for sample in y.samples {
+        for i in 0..y.samples.len() {
+            let sample = y.samples[i]
+            if more.has_ways { for byte in way_bytes(if y.ways.is_empty() { AHEAD } else { y.ways[i] }) { bytes.ways.push(byte) } }
             let (red, green, blue) = colour_bytes(sample, standard)
             if red != green || green != blue { bytes.is_coloured = true }
             bytes.light.push(std.num.max(red, std.num.max(green, blue)))
