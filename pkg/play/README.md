@@ -167,6 +167,13 @@ Joining a server goes as in Quake and QuakeWorld, but for these:
 
 We tried bqserver, QuakeSpasm 0.97.0, FTEQW and mvdsv 1.20-dev, all on one machine, with a relay in between that delays and loses packets. At 50, 100 and 200 ms there and back, and with 5 of 100 lost in each direction, someone who ran for 1.5 seconds in `e1m1` got ahead by 5.5 units from one 60th of a second to the next in the middle, and by less than 9 at most. Without a relay it's the same.
 
+What players tell each other goes as in QuakeWorld and FTEQW, but for these:
+
+- `%` stands for what [shorthand.blood](session/shorthand.blood) has. FTEQW knows more, such as whom you aim at and what you last picked up, and letters in other colours.
+- A place is called after the nearest thing if there's no `.loc` file. In FTEQW it's then `someplace`.
+- The list of who plays has the teams if `teamplay` is on. A player's `skin` goes to the server, but nobody's shows here.
+- `setinfo` keeps no `password`, since it would be in the config and go to every server. So servers of QuakeWorld that ask for one can't be joined.
+
 Our own game for others goes as in Quake, but for these:
 
 - `maxplayers` works at any time, and counts from the next level on. Quake refuses it while a game runs. Those who are here and find room come along.

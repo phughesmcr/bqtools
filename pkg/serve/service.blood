@@ -49,6 +49,9 @@ priv const RULES: [str; 11] = [
     "deathmatch", "coop", "skill", "teamplay", "fraglimit", "timelimit", "samelevel", "noexit", "sv_gravity", "sv_maxspeed", PLACES
 ]
 
+/// How many bytes there are for all that's said besides.
+priv const MOST_SAID: u64 = 512
+
 /// How much a server and its players may send at once in this protocol.
 pub fn sizes(kind: protocol.Protocol) -> net.Sizes {
     // A long list of models is one message, and all that are still in use have room for it.
@@ -149,11 +152,11 @@ pub fn Service.hear(mut s: Service, mut server: qcserver.Server, now: u64) needs
     let kind = s.kind
     for event in s.host.take_events() {
         match event {
-            .Joined { player } => s.admit(mut server, player, "unnamed", 0, { e => Seat.new(player, e, kind, now) })
+            .Joined { player } => s.admit(mut server, player, "unnamed", 0, words.Info {}, { e => Seat.new(player, e, kind, now) })
             .JoinedWorld { player, info, extras, only_watches: true } => s.admit_watcher(server, player, info, extras, now)
             .JoinedWorld { player, info, extras, .. } => {
                 let name = std.text.from_utf8_lossy(plain(info.get(b"name") ?? b"unnamed"))
-                s.admit(mut server, player, name, qw.colours_of(info).to_i32(), { e => Seat.for_world(player, e, info, extras, now) })
+                s.admit(mut server, player, name, qw.colours_of(info).to_i32(), said_by(info), { e => Seat.for_world(player, e, info, extras, now) })
             }
             .Packet { player, number, lost, acknowledged, bytes } => {
                 s.follow(mut server, player, qw.Arrival { number, lost, acknowledged, bytes }, now)
@@ -171,13 +174,23 @@ pub fn Service.hear(mut s: Service, mut server: qcserver.Server, now: u64) needs
 }
 
 /// Gives somebody new a place in the game.
-priv fn Service.admit(mut s: Service, mut server: qcserver.Server, player: u64, name: str, colours: i32, seat: |qcvm.Entity| -> Seat) {
+priv fn Service.admit(mut s: Service, mut server: qcserver.Server, player: u64, name: str, colours: i32, move info: words.Info, seat: |qcvm.Entity| -> Seat) {
     try {
-        s.seats.push(seat(server.reserve(name, colours, .Loading)?))
+        s.seats.push(seat(server.reserve(name, colours, .Loading, move info)?))
         if s.host.address_of(player) is .Some(address) { s.log.push("somebody joins from ${address.text()}") }
     } catch {
         kind => s.host.dismiss(player, kind.message())
     }
+}
+
+/// What a player's machine says about the player that the program can read as it is. The rest has a place of its own, or is the
+/// server's to say, or is a secret.
+priv fn said_by(info: words.Info) -> words.Info {
+    let said = info.clone()
+    said.pairs.retain { pair =>
+        !std.bytes.starts_with(pair.0, "*") && !(["name", "topcolor", "bottomcolor", "password"].any { name => std.bytes.eq(pair.0, name) })
+    }
+    said
 }
 
 /// Empties the place of a player who is gone.
@@ -446,12 +459,34 @@ priv fn Service.inform(mut s: Service, server: qcserver.Server, now: u64) {
 /// Brings the rules up to date that others hear, and tells everyone which have changed since the last time.
 priv fn Service.note_rules(mut s: Service, server: qcserver.Server) {
     let rules = [net.Rule { name: std.bytes.of_str(name), value: std.bytes.of_str(server.setting_text(name)) } for name in RULES]
-    let before = std.mem.replace(mut s.host.rules, rules)
+    let count = rules.len()
+    rules.append_move(said_rules(server.said_info()))
+    let before = std.mem.replace(mut s.host.rules, rules.clone())
     // At first there are none.
-    for i in 0..before.len() {
-        let net.Rule { name, value } = s.host.rules[i].clone()
-        if value == before[i].value { continue }
-        s.announce("${std.text.from_utf8_lossy(name)} is ${std.text.from_utf8_lossy(value)} now")
-        for seat in mut s.seats { seat.sure.say(.ServerSetting { name: name.clone(), value: words.plain_part(value) }) }
+    if before.is_empty() { return }
+    for old in before { if !(rules.any { rule => rule.name == old.name }) { s.tell_rule(net.Rule { name: old.name.clone(), value: [] }) } }
+    for i in 0..rules.len() {
+        let rule = rules[i]
+        if before.any({ old => old.name == rule.name && old.value == rule.value }) { continue }
+        if i < count { s.announce("${std.text.from_utf8_lossy(rule.name)} is ${std.text.from_utf8_lossy(rule.value)} now") }
+        s.tell_rule(rule)
     }
+}
+
+priv fn Service.tell_rule(mut s: Service, rule: net.Rule) {
+    for seat in mut s.seats { seat.sure.say(.ServerSetting { name: rule.name.clone(), value: words.plain_part(rule.value) }) }
+}
+
+/// What the program or `serverinfo` says besides, as far as there's room for it in one message with the rest.
+priv fn said_rules(info: words.Info) -> Vec<net.Rule> {
+    let rules: Vec<net.Rule> = []
+    let left = MOST_SAID
+    for (name, value) in info.pairs {
+        let rule = net.Rule { name: words.plain_part(name), value: words.plain_part(value) }
+        let size = rule.name.len() + rule.value.len()
+        if size > left || (RULES.any { own => std.bytes.eq(rule.name, own) }) { continue }
+        left -= size
+        rules.push(rule)
+    }
+    rules
 }

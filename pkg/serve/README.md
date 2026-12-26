@@ -103,6 +103,12 @@ The game's program doesn't know that they're there, so they can't change how a g
 
 FTEQW's client has flown over e1m1 here, followed a player, let go of them and talked. So has our own, but for the talking. We haven't tried ezQuake's.
 
+### Teams
+
+Whoever wears the same trousers is in one team, as in Quake, and that's what `teamplay` and `say_team` go by. Players of QuakeWorld's protocol hear the name of it: `red` for 4, `blue` for 13, and `t6` for 5 and so on. What a player says to be their `team` is only for the game's program, which reads it with `infokey`.
+
+What the host says with `serverinfo NAME VALUE` reaches these players too, a second later at most, up to 512 bytes of it in all.
+
 ### What stays out
 
 Skins and the short message for nails. Players of QuakeWorld who don't know chunks get no files. A camera that a program sets elsewhere doesn't show, and changes to `sv_friction` and `sv_accelerate` count from the next level. Hexen II's own way to move isn't QuakeWorld's, so its games speak only Quake's.

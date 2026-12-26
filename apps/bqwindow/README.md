@@ -192,7 +192,7 @@ We tried the free demos: all three levels of Quake II's from 1997, and the ten o
 
 Its line **Another player** has somebody join [at this screen](#at-one-screen).
 
-`T` and `Y` talk to everyone or to your team, and Tab shows who plays. The console can do all of that as well, and it works [as in bqclient](../bqclient/README.md#with-others).
+`T` and `Y` talk to everyone or to your team, and Tab shows who plays. The console can do all of that as well, and it works [as in bqclient](../bqclient/README.md#with-others). There's also how one key [tells your team](../bqclient/README.md#talking-to-your-team) where you are and how much health you have.
 
 ## At one screen
 

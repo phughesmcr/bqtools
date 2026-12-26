@@ -166,7 +166,31 @@ A recording comes from anywhere, so it can only do what shows or sounds. It can'
 | `Y` | `messagemode2` | Say something to your team |
 | Tab | `+showscores` | Who plays, how many each has got, and how many milliseconds their packets take. In the terminal, that's `+showscores` on any key |
 
-`name Ann` says who you are, and `color 4 12` which shirt and trousers you wear, both from 0 to 13. The config keeps them.
+`name Ann` says who you are, and `color 4 12` which shirt and trousers you wear, both from 0 to 13. The config keeps them, and all else that you say about yourself:
+
+| Command | |
+|---|---|
+| `topcolor 4`, `bottomcolor 12` | Only the shirt, or only the trousers |
+| `team red` | Your team, for servers of QuakeWorld. On ours, and on those of Quake, whoever wears the same trousers is in one team |
+| `skin NAME`, `setinfo NAME VALUE` | What else a server, its game or the others may want to know. An empty value takes it back |
+| `userinfo` | All that you say |
+| `serverinfo` | What the server says about its game, on those of QuakeWorld and on our own |
+
+`bestweapon 8 7 5` takes the first of these weapons that you have and that has something to fire. `impulse 8 7 5` does the same.
+
+### Talking to your team
+
+`bind h "say_team %h health and %a armour at %l"` tells your team how you are with one key. When you say something, with `T` and `Y` too, these stand for what's true at that moment:
+
+| | |
+|---|---|
+| `%h`, `%a`, `%A` | Your health, your armour, and its colour as `g`, `y` or `r` |
+| `%w`, `%b` | The weapon in your hand, and the best that you have, both with what's left to fire, such as `rl:12` |
+| `%c` | Your cells |
+| `%p` | What you have of `quad`, `pent` and `ring` |
+| `%l`, `%d` | Where you are, and where you last died |
+
+The names of places come from `locs/LEVEL.loc` in the game's folder, as QuakeWorld's players make them. Without such a file, a place is called after the nearest weapon, armour or power, such as `rl` or `quad`. In Hexen II there are only `%h`, `%a`, `%l` and `%d`.
 
 In a game of QuakeWorld or on our own server, your own machine moves you at once, so you can play with somebody far away. On other servers of Quake you walk as late as a packet goes there and back, and only look around at once. That's how each of the two protocols works. Others move evenly in both, though some packets are late or get lost: the picture waits as long as the last 64 packets took, and no longer.
 

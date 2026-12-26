@@ -69,6 +69,8 @@ Players join from [bqwindow](../bqwindow/README.md), [bqclient](../bqclient/READ
 
 While it runs, it reads commands: `status`, `say`, `kick`, `ban`, `map`, `changelevel`, `maps`, any setting, and `quit`. `help` has the list, and `kick "Ann" Good night` says why. Players can't use any of these: [serve](../../pkg/serve/README.md#players-are-strangers) says what they can do.
 
+`serverinfo NAME VALUE` says more about the game to everyone, such as `serverinfo admin Ann`, and `localinfo NAME VALUE` only to the game's program. Alone, each lists what there is.
+
 On the internet, `--command 'sv_antilag 2'` makes shots [hit what the shooter saw](../../pkg/serve/README.md#shots-at-what-the-shooter-saw). It's up to the game's program at first, and id's doesn't ask for it.
 
 With QuakeWorld's protocol, others can come [to watch](../../pkg/serve/README.md#those-who-only-watch), such as with `spectator 1` in FTEQW. `maxspectators` says how many: 8 at first. `status` lists them, and `kick` and `ban` work on them too.

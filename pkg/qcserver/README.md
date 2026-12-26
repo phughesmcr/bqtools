@@ -34,7 +34,7 @@ Boxes of ammunition and health are levels of their own, in files like `maps/b_sh
 
 The caller provides a `qcvm.Console` for what programs print. [engine](../engine/README.md) finds the files and keeps such a loop going from level to level. [play/session/session.blood](../play/session/session.blood) is a small host around that.
 
-`server.command("sv_gravity 100; map e1m2")` runs commands of [console](../console/README.md), as a player types them. It knows settings, aliases, the commands for levels and chat, and those to try things out: `god`, `notarget`, `noclip`, `fly`, `give` and `setpos`, with `viewpos` to say where the player is and `edict 7` to see what an entity has. All the rest come back as events, for the host. A program gives commands with `localcmd`, which run at the end of the frame.
+`server.command("sv_gravity 100; map e1m2")` runs commands of [console](../console/README.md), as a player types them. It knows settings, aliases, the commands for levels and chat, and those to try things out: `god`, `notarget`, `noclip`, `fly`, `give` and `setpos`, with `viewpos` to say where the player is and `edict 7` to see what an entity has. `serverinfo NAME VALUE` is for what a program reads with `serverkey`, and `localinfo NAME VALUE` for what only `infokey(world, NAME)` finds. All the rest come back as events, for the host. A program gives commands with `localcmd`, which run at the end of the frame.
 
 There is room for one player, or up to 16 after `server.command("maxplayers 16")`. Before the first level that counts at once, and later from the next level on. In Hexen II it waits until there's no level that the players can come back to, as the things in those lie right after the players.
 
