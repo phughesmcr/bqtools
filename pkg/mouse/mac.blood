@@ -1,0 +1,128 @@
+/// Holds the pointer on a Mac. AppKit tells how far the mouse moved only in its events, and those belong to `ui`. A monitor
+/// sees each of them first, and passes it on as it is.
+namespace mouse
+
+/// A class or an object of AppKit, which only this file sees.
+@derive(Copy) @repr(transparent)
+struct Object { priv raw: u64 }
+
+@target(os: "macos")
+pub extern service AppKit {
+    @objc_class("NSApplication") priv fn application() -> objc.ObjcClass
+    @objc_class("NSCursor") priv fn cursor() -> objc.ObjcClass
+    @objc_class("NSEvent") priv fn event() -> objc.ObjcClass
+    @objc_class("NSScreen") priv fn screen() -> objc.ObjcClass
+    @objc_class("NSWindow") priv fn window() -> objc.ObjcClass
+
+    @objc("sharedApplication") priv fn shared(application: objc.ObjcClass) -> Object
+    @objc("isActive") priv fn is_active(app: Object) -> bool
+    @objc("keyWindow") priv fn key_window(app: Object) -> Option<Object>
+
+    @objc("windowNumber") priv fn number(window: Object) -> i64
+    @objc("contentLayoutRect") priv fn contents(window: Object) -> objc.CgRect
+    @objc("convertRectToScreen:") priv fn on_screen(window: Object, move area: objc.CgRect) -> objc.CgRect
+    @objc("convertPointFromScreen:") priv fn from_screen(window: Object, move at: objc.CgPoint) -> objc.CgPoint
+    @objc("windowNumberAtPoint:belowWindowWithWindowNumber:") priv fn number_at(window: objc.ObjcClass, move at: objc.CgPoint, below: i64) -> i64
+
+    @objc("screens") priv fn screens(screen: objc.ObjcClass) -> Object
+    @objc("firstObject") priv fn first(array: Object) -> Option<Object>
+    @objc("frame") priv fn frame(screen: Object) -> objc.CgRect
+
+    @objc("hide") priv fn hide(cursor: objc.ObjcClass)
+    @objc("unhide") priv fn unhide(cursor: objc.ObjcClass)
+    priv fn warp(move to: objc.CgPoint) -> i32 = "CGWarpMouseCursorPosition"
+    priv fn associate(does_mouse_move_pointer: i32) -> i32 = "CGAssociateMouseAndMouseCursorPosition"
+
+    @objc("mouseLocation") priv fn location(event: objc.ObjcClass) -> objc.CgPoint
+    @objc("pressedMouseButtons") priv fn pressed_buttons(event: objc.ObjcClass) -> u64
+    @objc("type") priv fn kind(event: Object) -> u64
+    @objc("buttonNumber") priv fn button(event: Object) -> i64
+    @objc("deltaX") priv fn delta_x(event: Object) -> f64
+    @objc("deltaY") priv fn delta_y(event: Object) -> f64
+
+    @objc_block("repeatable") priv fn watcher(f: (Object) -> Object) -> objc.ObjcBlock<fn(Object) -> Object>
+    @objc("addLocalMonitorForEventsMatchingMask:handler:")
+    priv fn watch(event: objc.ObjcClass, kinds: u64, watcher: objc.ObjcBlock<fn(Object) -> Object>) -> Option<Object>
+}
+
+/// The left button, the right one and any other, as they go down, go up and drag, and the mouse that just moves: a bit for
+/// each `NSEventType`.
+priv const WATCHED: u64 = 0b1110_0000_0000_0000_0000_1111_1110
+
+fn hold_on_mac(grip: u64, wants: bool) -> bool needs { AppKit, objc.BlockRuntime } {
+    if !(std.os.target() is .MacOs) { return false }
+    let app = AppKit.shared(AppKit.application())
+    let g = std.hot.with_box<Grip, Grip>(grip) { g => g }
+    if g.window is .Some(held) {
+        let is_in_front = AppKit.is_active(app) && AppKit.key_window(app) is .Some(front) && AppKit.number(front) == held
+        if wants && is_in_front { return true }
+        end(grip)
+        return false
+    }
+    if !wants { return false }
+    let .Some(front) = window_to_hold(app, g.was_held) else { return false }
+    if !g.is_watched { watch(grip) }
+    begin(grip, front)
+    true
+}
+
+/// The window in front, if the pointer is over its contents and nobody drags anything. The first time it can be anywhere:
+/// who starts a game wants to play.
+priv fn window_to_hold(app: Object, was_held: bool) -> Option<Object> needs { AppKit } {
+    let front = AppKit.key_window(app)?
+    if !AppKit.is_active(app) || AppKit.pressed_buttons(AppKit.event()) != 0 { return .None }
+    if !was_held { return .Some(front) }
+    let at = AppKit.location(AppKit.event())
+    if AppKit.number_at(AppKit.window(), at, 0) != AppKit.number(front) { return .None }
+    let inside = AppKit.contents(front)
+    let p = AppKit.from_screen(front, at)
+    let is_inside = p.x >= inside.origin.x && p.x < inside.origin.x + inside.size.width && p.y >= inside.origin.y && p.y < inside.origin.y + inside.size.height
+    if is_inside { .Some(front) } else { .None }
+}
+
+priv fn begin(grip: u64, front: Object) needs { AppKit } {
+    // Core Graphics counts from the top of the first screen, and AppKit from its bottom.
+    let area = AppKit.on_screen(front, AppKit.contents(front))
+    if AppKit.first(AppKit.screens(AppKit.screen())) is .Some(first) {
+        let top = AppKit.frame(first)
+        let y = top.origin.y + top.size.height - (area.origin.y + area.size.height / 2.0)
+        let _ = AppKit.warp(objc.CgPoint { x: area.origin.x + area.size.width / 2.0, y })
+    }
+    let _ = AppKit.associate(0)
+    AppKit.hide(AppKit.cursor())
+    let number = AppKit.number(front)
+    std.hot.with_box_mut<Grip, ()>(grip) { mut g =>
+        g.begin(number)
+        g.is_first = true
+    }
+}
+
+/// The pointer stays in the middle of the window, so that it can be held again when the game goes on.
+priv fn end(grip: u64) needs { AppKit } {
+    let _ = AppKit.associate(1)
+    AppKit.unhide(AppKit.cursor())
+    std.hot.with_box_mut<Grip, ()>(grip) { mut g => g.end() }
+}
+
+/// AppKit calls the monitor on the main thread, in the middle of `ui`'s work, and keeps it until the program ends. Once
+/// the box is gone, it finds nothing.
+priv fn watch(grip: u64) needs { AppKit, objc.BlockRuntime } {
+    let watcher = AppKit.watcher() { event =>
+        note(grip, event)
+        event
+    }
+    let _ = AppKit.watch(AppKit.event(), WATCHED, watcher)
+    objc.block_release(move watcher)
+    std.hot.with_box_mut<Grip, ()>(grip) { mut g => g.is_watched = true }
+}
+
+priv fn note(grip: u64, event: Object) needs { AppKit } {
+    let _ = std.hot.try_with_box_mut<Grip, ()>(grip) { mut g =>
+        if g.window is .None { return }
+        match AppKit.kind(event) {
+            1 | 3 | 25 => g.click(AppKit.button(event).to_u32(), true)
+            2 | 4 | 26 => g.click(AppKit.button(event).to_u32(), false)
+            _ => g.move_by(AppKit.delta_x(event), AppKit.delta_y(event))
+        }
+    }
+}

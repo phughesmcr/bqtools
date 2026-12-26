@@ -1,0 +1,366 @@
+/// Holds the pointer on Linux, on an X server or on the one that Wayland desktops run for older programs. `ui` keeps its
+/// connection to itself, so this is a second one. It hides the pointer over the window, reads how far the mouse itself
+/// moves, and puts the pointer back into the middle each time. It grabs nothing, as `ui` would see no clicks then.
+///
+/// The libraries are looked for at the start, so that a program without them still runs. Calling a function that was looked
+/// up needs `std.Unsafe`, and only a function that C could call as well may hold that. So those that `X11` names are such
+/// functions, at the end of this file.
+namespace mouse
+
+/// A connection, and where the libraries are.
+@derive(Copy) @repr(C)
+struct Server {
+    priv display: u64 = 0
+    /// libXi, through which libX11's functions are found as well.
+    priv input: u64 = 0
+    /// libXfixes
+    priv fixes: u64 = 0
+    priv root: u64 = 0
+    /// The property of a window that names its program.
+    priv process: u64 = 0
+}
+
+/// What the mouse did, in one event.
+@derive(Copy) @repr(C)
+struct Report {
+    kind: i32 = 0
+    button: i32 = 0
+    x: f64 = 0.0
+    y: f64 = 0.0
+}
+
+/// `XI_RawButtonPress`, `XI_RawButtonRelease` and `XI_RawMotion`
+priv const DOWN: i32 = 15
+priv const UP: i32 = 16
+priv const MOVE: i32 = 17
+
+@target(os: "linux")
+pub extern service X11 {
+    priv fn open(mut to: Server) -> bool = "bq_mouse_x11_open"
+    priv fn close(server: Server) = "bq_mouse_x11_close"
+    /// The window of this program that has the keyboard, or 0.
+    priv fn front(server: Server) -> u64 = "bq_mouse_x11_front"
+    /// Whether the pointer is over a window, with no button down.
+    priv fn is_over(server: Server, window: u64) -> bool = "bq_mouse_x11_is_over"
+    priv fn hide(server: Server, window: u64) = "bq_mouse_x11_hide"
+    priv fn show(server: Server, window: u64) = "bq_mouse_x11_show"
+    priv fn center(server: Server, window: u64) = "bq_mouse_x11_center"
+    /// Asks for the kinds of events that some bits name.
+    priv fn select(server: Server, mut kinds: u32) = "bq_mouse_x11_select"
+    /// Takes the next event, and returns whether there was one.
+    priv fn next(server: Server, mut to: Report) -> bool = "bq_mouse_x11_next"
+}
+
+fn Server.open() -> Option<Server> needs { X11 } {
+    let server = Server {}
+    if std.os.target() is .Linux && X11.open(mut server) { .Some(server) } else { .None }
+}
+
+fn Server.close(s: Server) needs { X11 } { if std.os.target() is .Linux { X11.close(s) } }
+
+fn Server.hold(s: Server, grip: u64, wants: bool) -> bool needs { X11 } {
+    if !(std.os.target() is .Linux) { return false }
+    let g = std.hot.with_box<Grip, Grip>(grip) { g => g }
+    if g.window is .Some(held) {
+        if wants && X11.front(s).to_i64() == held { return true }
+        s.watch(false)
+        X11.show(s, held.to_u64())
+        std.hot.with_box_mut<Grip, ()>(grip) { mut g => g.end() }
+        return false
+    }
+    if !wants { return false }
+    let front = X11.front(s)
+    if front == 0 || g.was_held && !X11.is_over(s, front) { return false }
+    // What's left of the last time doesn't count.
+    let old = Report {}
+    while X11.next(s, mut old) {}
+    X11.hide(s, front)
+    X11.center(s, front)
+    s.watch(true)
+    std.hot.with_box_mut<Grip, ()>(grip) { mut g => g.begin(front.to_i64()) }
+    true
+}
+
+/// Reads what the mouse did since the last time.
+fn Server.read(s: Server, grip: u64) needs { X11 } {
+    if !(std.os.target() is .Linux) { return }
+    let .Some(held) = std.hot.with_box<Grip, Option<i64>>(grip) { g => g.window } else { return }
+    let report = Report {}
+    let has_moved = false
+    while X11.next(s, mut report) {
+        let now = report
+        if now.kind == MOVE { has_moved = true }
+        std.hot.with_box_mut<Grip, ()>(grip) { mut g => g.note(now) }
+    }
+    if has_moved { X11.center(s, held.to_u64()) }
+}
+
+priv fn Server.watch(s: Server, wants: bool) needs { X11 } {
+    if !(std.os.target() is .Linux) { return }
+    let kinds: u32 = if wants { 1 << DOWN.to_u32() | 1 << UP.to_u32() | 1 << MOVE.to_u32() } else { 0 }
+    X11.select(s, mut kinds)
+}
+
+fn Grip.note(mut g: Grip, report: Report) {
+    if report.kind == MOVE {
+        g.move_by(report.x, report.y)
+    } else if button_of(report.button) is .Some(button) {
+        g.click(button, report.kind == DOWN)
+    }
+}
+
+/// X counts the middle button before the right one, and the ways of a wheel as buttons 4 to 7, which `ui` tells about.
+priv fn button_of(detail: i32) -> Option<u32> {
+    match detail {
+        1 => .Some(0)
+        2 => .Some(2)
+        3 => .Some(1)
+        x if x > 7 => .Some(x.to_u32() - 5)
+        _ => .None
+    }
+}
+
+/// `RTLD_NOW`
+priv const NOW: i32 = 2
+
+/// `GenericEvent`, `XIAllMasterDevices` and `XA_CARDINAL`
+priv const GENERIC: i32 = 35
+priv const ALL_POINTERS: i32 = 1
+priv const CARDINAL: u64 = 6
+
+/// The bits of `XQueryPointer` for buttons.
+priv const ANY_BUTTON: u32 = 0x1F00
+
+@derive(Copy) @repr(C)
+priv struct Mask {
+    device: i32
+    length: i32
+    bits: std.ffi.MutPtr<u32>
+}
+
+/// `XGenericEventCookie`, in the room that Xlib wants for any event.
+@repr(C)
+priv struct Event {
+    kind: i32 = 0
+    serial: u64 = 0
+    is_sent: i32 = 0
+    display: u64 = 0
+    extension: i32 = 0
+    of_extension: i32 = 0
+    cookie: u32 = 0
+    data: u64 = 0
+    rest: [u64; 17] = [0; 17]
+}
+
+/// The end of an `XIRawEvent`, from byte 56 on. The numbers of the axes that `mask` names follow each other in `raw_values`.
+priv const RAW_START: u64 = 56
+@derive(Copy) @repr(C)
+priv struct Raw {
+    detail: i32
+    flags: i32
+    mask_length: i32
+    mask: std.ffi.Ptr<u8>
+    values: std.ffi.Ptr<f64>
+    raw_values: std.ffi.Ptr<f64>
+}
+
+/// The functions of the libraries. `at` says where each lies.
+@target(os: "linux")
+priv extern service Library {
+    fn dlopen(path: std.ffi.CStr, flags: i32) -> u64 = "dlopen"
+    fn dlsym(library: u64, name: std.ffi.CStr) -> u64 = "dlsym"
+    fn getpid() -> i32 = "getpid"
+    fn setenv(name: std.ffi.CStr, value: std.ffi.CStr, overwrites: i32) -> i32 = "setenv"
+    @c_symbol("bq_mouse_x11_ignore") fn ignore() -> std.ffi.CFn<fn(u64, u64) -> i32>
+    @indirect fn open_display(at: u64, name: Option<std.ffi.CStr>) -> u64
+    @indirect fn with_display(at: u64, display: u64) -> u64
+    @indirect fn set_error_handler(at: u64, handler: std.ffi.CFn<fn(u64, u64) -> i32>) -> u64
+    @indirect fn intern(at: u64, display: u64, name: std.ffi.CStr, only_if_exists: i32) -> u64
+    @indirect fn query_version(at: u64, display: u64, mut major: i32, mut minor: i32) -> i32
+    @indirect fn focus(at: u64, display: u64, mut window: u64, mut revert_to: i32) -> i32
+    @indirect fn property(at: u64, display: u64, window: u64, name: u64, offset: i64, length: i64, deletes: i32, wanted: u64, mut kind: u64, mut format: i32, mut count: u64, mut left: u64, mut data: u64) -> i32
+    @indirect fn free(at: u64, data: u64) -> i32
+    @indirect fn pointer(at: u64, display: u64, window: u64, mut root: u64, mut child: u64, mut root_x: i32, mut root_y: i32, mut x: i32, mut y: i32, mut mask: u32) -> i32
+    @indirect fn geometry(at: u64, display: u64, window: u64, mut root: u64, mut x: i32, mut y: i32, mut width: u32, mut height: u32, mut border: u32, mut depth: u32) -> i32
+    @indirect fn warp(at: u64, display: u64, from: u64, to: u64, from_x: i32, from_y: i32, width: u32, height: u32, x: i32, y: i32) -> i32
+    @indirect fn with_window(at: u64, display: u64, window: u64)
+    @indirect fn select(at: u64, display: u64, window: u64, masks: Mask, count: i32) -> i32
+    @indirect fn next_event(at: u64, display: u64, mut to: Event) -> i32
+    @indirect fn event_data(at: u64, display: u64, mut of: Event) -> i32
+    @indirect fn free_event_data(at: u64, display: u64, mut of: Event)
+}
+
+/// A library or a function isn't there, or an X server too old for this.
+@derive(Copy)
+priv struct Refused {}
+
+priv fn look_up(library: u64, name: std.ffi.CStr) -> u64 needs { Library } fails { Refused } {
+    let at = Library.dlsym(library, name)
+    if at == 0 { fail Refused {} }
+    at
+}
+
+/// Without a handler, Xlib ends the program at the first error, and a window can be gone before a question about it arrives.
+@target(os: "linux")
+@c_fn("bq_mouse_x11_ignore")
+priv fn x11_ignore(display: u64, error: u64) -> i32 { 0 }
+
+@target(os: "linux")
+@c_fn("bq_mouse_x11_open")
+priv fn x11_open(mut to: Server) -> bool {
+    provide { std.Unsafe } {
+        provide { Library } {
+            try {
+                connect(mut to)?
+                true
+            } catch { Refused {} => false }
+        }
+    }
+}
+
+priv fn connect(mut to: Server) needs { Library, std.Unsafe } fails { Refused } {
+    to.input = Library.dlopen(c"libXi.so.6", NOW)
+    to.fixes = Library.dlopen(c"libXfixes.so.3", NOW)
+    if to.input == 0 || to.fixes == 0 { fail Refused {} }
+    // All that's needed later is looked up once, so that nothing is missing in the middle of a game.
+    for name in [c"XGetInputFocus", c"XGetWindowProperty", c"XFree", c"XQueryPointer", c"XGetGeometry", c"XWarpPointer", c"XPending", c"XNextEvent", c"XGetEventData", c"XFreeEventData", c"XFlush", c"XISelectEvents"] {
+        let _ = look_up(to.input, name)?
+    }
+    for name in [c"XFixesHideCursor", c"XFixesShowCursor"] { let _ = look_up(to.fixes, name)? }
+    let close = look_up(to.input, c"XCloseDisplay")?
+    to.display = Library.open_display(look_up(to.input, c"XOpenDisplay")?, .None)
+    if to.display == 0 { fail Refused {} }
+    errdefer Library.with_display(close, to.display)
+    let _ = Library.set_error_handler(look_up(to.input, c"XSetErrorHandler")?, Library.ignore())
+    to.root = Library.with_display(look_up(to.input, c"XDefaultRootWindow")?, to.display)
+    to.process = Library.intern(look_up(to.input, c"XInternAtom")?, to.display, c"_NET_WM_PID", 0)
+    // From 2.1 on, raw events come whoever has the pointer.
+    let (major, minor) = (2i32, 1i32)
+    let input_error = Library.query_version(look_up(to.input, c"XIQueryVersion")?, to.display, mut major, mut minor)
+    if input_error != 0 || major < 2 || major == 2 && minor < 1 { fail Refused {} }
+    // A pointer can be hidden from 4 on.
+    let (fixes_major, fixes_minor) = (4i32, 0i32)
+    let has_fixes = Library.query_version(look_up(to.fixes, c"XFixesQueryVersion")?, to.display, mut fixes_major, mut fixes_minor)
+    if has_fixes == 0 || fixes_major < 4 { fail Refused {} }
+    // `ui` takes Wayland if it's there, and then no other connection can hold the pointer.
+    let _ = Library.setenv(c"WAYLAND_DISPLAY", c"", 1)
+}
+
+@target(os: "linux")
+@c_fn("bq_mouse_x11_close")
+priv fn x11_close(s: Server) {
+    provide { std.Unsafe } { provide { Library } { let _ = Library.with_display(Library.dlsym(s.input, c"XCloseDisplay"), s.display) } }
+}
+
+@target(os: "linux")
+@c_fn("bq_mouse_x11_front")
+priv fn x11_front(s: Server) -> u64 {
+    provide { std.Unsafe } {
+        provide { Library } {
+            let (window, revert_to) = (0u64, 0i32)
+            let _ = Library.focus(Library.dlsym(s.input, c"XGetInputFocus"), s.display, mut window, mut revert_to)
+            // 0 is no window, and 1 whichever is under the pointer.
+            if window > 1 && process_of(s, window) == Library.getpid().to_u64() { window } else { 0 }
+        }
+    }
+}
+
+priv fn process_of(s: Server, window: u64) -> u64 needs { Library, std.Unsafe } {
+    let (kind, format, count, left, data) = (0u64, 0i32, 0u64, 0u64, 0u64)
+    let get = Library.dlsym(s.input, c"XGetWindowProperty")
+    let error = Library.property(get, s.display, window, s.process, 0, 1, 0, CARDINAL, mut kind, mut format, mut count, mut left, mut data)
+    if error != 0 || data == 0 { return 0 }
+    // Xlib hands over 32 bits as a long.
+    let process = if count == 1 && format == 32 { std.ffi.Ptr.from_raw<u64>(data).read() } else { 0 }
+    let _ = Library.free(Library.dlsym(s.input, c"XFree"), data)
+    process
+}
+
+@target(os: "linux")
+@c_fn("bq_mouse_x11_is_over")
+priv fn x11_is_over(s: Server, window: u64) -> bool {
+    provide { std.Unsafe } {
+        provide { Library } {
+            let .Some((width, height)) = size_of(s, window) else { return false }
+            let (root, child, root_x, root_y, x, y, mask) = (0u64, 0u64, 0i32, 0i32, 0i32, 0i32, 0u32)
+            let query = Library.dlsym(s.input, c"XQueryPointer")
+            let is_here = Library.pointer(query, s.display, window, mut root, mut child, mut root_x, mut root_y, mut x, mut y, mut mask)
+            is_here != 0 && mask & ANY_BUTTON == 0 && x >= 0 && x < width && y >= 0 && y < height
+        }
+    }
+}
+
+priv fn size_of(s: Server, window: u64) -> Option<(i32, i32)> needs { Library, std.Unsafe } {
+    let (root, x, y, width, height, border, depth) = (0u64, 0i32, 0i32, 0u32, 0u32, 0u32, 0u32)
+    let get = Library.dlsym(s.input, c"XGetGeometry")
+    let is_there = Library.geometry(get, s.display, window, mut root, mut x, mut y, mut width, mut height, mut border, mut depth)
+    if is_there != 0 { .Some((width.to_i32(), height.to_i32())) } else { .None }
+}
+
+@target(os: "linux")
+@c_fn("bq_mouse_x11_hide")
+priv fn x11_hide(s: Server, window: u64) {
+    provide { std.Unsafe } { provide { Library } { Library.with_window(Library.dlsym(s.fixes, c"XFixesHideCursor"), s.display, window) } }
+}
+
+@target(os: "linux")
+@c_fn("bq_mouse_x11_show")
+priv fn x11_show(s: Server, window: u64) {
+    provide { std.Unsafe } {
+        provide { Library } {
+            Library.with_window(Library.dlsym(s.fixes, c"XFixesShowCursor"), s.display, window)
+            let _ = Library.with_display(Library.dlsym(s.input, c"XFlush"), s.display)
+        }
+    }
+}
+
+@target(os: "linux")
+@c_fn("bq_mouse_x11_center")
+priv fn x11_center(s: Server, window: u64) {
+    provide { std.Unsafe } {
+        provide { Library } {
+            let .Some((width, height)) = size_of(s, window) else { return }
+            let _ = Library.warp(Library.dlsym(s.input, c"XWarpPointer"), s.display, 0, window, 0, 0, 0, 0, width / 2, height / 2)
+            let _ = Library.with_display(Library.dlsym(s.input, c"XFlush"), s.display)
+        }
+    }
+}
+
+@target(os: "linux")
+@c_fn("bq_mouse_x11_select")
+priv fn x11_select(s: Server, kinds: std.ffi.MutPtr<u32>) {
+    provide { std.Unsafe } {
+        provide { Library } {
+            let mask = Mask { device: ALL_POINTERS, length: 4, bits: kinds }
+            let _ = Library.select(Library.dlsym(s.input, c"XISelectEvents"), s.display, s.root, mask, 1)
+            let _ = Library.with_display(Library.dlsym(s.input, c"XFlush"), s.display)
+        }
+    }
+}
+
+@target(os: "linux")
+@c_fn("bq_mouse_x11_next")
+priv fn x11_next(s: Server, mut to: Report) -> bool {
+    to = Report {}
+    provide { std.Unsafe } {
+        provide { Library } {
+            // An `int` comes back, of which only the lower half counts.
+            if Library.with_display(Library.dlsym(s.input, c"XPending"), s.display) & 0xFFFFFFFF == 0 { return false }
+            let event = Event {}
+            let _ = Library.next_event(Library.dlsym(s.input, c"XNextEvent"), s.display, mut event)
+            if event.kind != GENERIC || Library.event_data(Library.dlsym(s.input, c"XGetEventData"), s.display, mut event) == 0 { return true }
+            to = report_of(event.of_extension, std.ffi.Ptr.from_raw<Raw>(event.data + RAW_START).read())
+            Library.free_event_data(Library.dlsym(s.input, c"XFreeEventData"), s.display, mut event)
+        }
+    }
+    true
+}
+
+priv fn report_of(kind: i32, raw: Raw) -> Report needs { std.Unsafe } {
+    let report = Report { kind, button: raw.detail }
+    if kind != MOVE || raw.mask_length < 1 { return report }
+    let axes = raw.mask.read()
+    if axes & 1 != 0 { report.x = raw.raw_values.read() }
+    if axes & 2 != 0 { report.y = raw.raw_values.read_at((axes & 1).to_u64()) }
+    report
+}
