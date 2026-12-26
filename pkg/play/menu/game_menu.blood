@@ -1,0 +1,166 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Follows menu.c and pr_menu.c in FTEQW. Copyright id Software and others: see COPYRIGHT.
+
+/// A game's own menu, a program that comes with it. It takes the place of our first page, and ours is there without it: when the
+/// game has none, when its program fails, and where Escape leads from it if there's no level.
+namespace play
+
+/// The file with the program.
+priv const MENUS_PROGRAM: str = "menu.dat"
+
+/// The setting that does without it, as in FTEQW.
+priv const WANTS_OURS: str = "forceqmenu"
+
+/// Starts the program of the game's own menu, if it has one and the player wants it. It isn't open yet.
+fn Session.start_game_menu(mut s: Session, now: f64) needs { std.sys.Fs, qcvm.Console } {
+    if s.menu is .None || s.game.server.read_setting(WANTS_OURS) != 0.0 { return }
+    let .Some(file) = qcvm.Console.read_file(s.game.server.vm.folders, MENUS_PROGRAM) else { return }
+    let program = progs.Program.from_bytes(file) catch {
+        error => return s.client.messages.say(readable("Can't read $MENUS_PROGRAM: ${error.message()}"), now)
+    }
+    if !qcclient.is_for_menus(program) { return s.client.messages.say("$MENUS_PROGRAM isn't the program of a menu.", now) }
+    try {
+        let menu = qcclient.Menu.start(move program, s.game.server.vm.folders, now, mut s.game.server)?
+        s.game_menu = .Some(move menu)
+    } catch {
+        fault => s.end_game_menu(fault, now)
+    }
+    s.hear_game_menu(.Game, now)
+}
+
+/// Opens the menu: the game's own if it has one, or else ours.
+fn Session.open_first_menu(mut s: Session, now: f64) needs { std.sys.Fs, qcvm.Console } {
+    if s.game_menu is .None { return s.open_menu(.Main, now) }
+    s.put_cover(.GameMenu)
+    s.settle_game_menu(now)
+}
+
+/// Has the game's menu draw for a window of so many pixels, and returns how many of them each unit of its page has. There's
+/// nothing if it isn't open.
+pub fn Session.draw_game_menu(mut s: Session, width: u64, height: u64, now: f64) -> Option<f32> needs { std.sys.Fs, qcvm.Console, Printed } {
+    if s.game_menu is .None { return .None }
+    s.settle_game_menu(now)
+    if s.client.cover != .GameMenu { return .None }
+    let scale = game_menu_scale(width, height)
+    let wish = qcclient.Wish { size: qcclient.spot(width.to_f32() / scale, height.to_f32() / scale), scale }
+    let _ = s.with_game_menu(.Game, now) { mut menu, mut game => try menu.draw(wish, now, mut game) }
+    s.run_commands(now)
+    if s.client.cover == .GameMenu { .Some(scale) } else { .None }
+}
+
+/// How large a unit of its page is. All of the page that such programs count on fits, in whole pixels if there are enough.
+priv fn game_menu_scale(width: u64, height: u64) -> f32 {
+    let most = std.f32.min(width.to_f32() / qcclient.MENU_SIZE.x, height.to_f32() / qcclient.MENU_SIZE.y)
+    if most < 1.0 { most } else { most.floor() }
+}
+
+/// Gives the game's menu a key that goes down.
+fn Session.press_in_game_menu(mut s: Session, key: Key, now: f64) needs { std.sys.Fs, qcvm.Console } {
+    let name = key.name ?? return
+    let letter = letter_of(key.text)
+    s.settle_game_menu(now)
+    let _ = s.with_game_menu(.Player, now) { mut menu, mut game => try menu.takes_key(name, letter, true, now, mut game) }
+}
+
+/// Tells it that a key went up.
+fn Session.let_go_in_game_menu(mut s: Session, name: str, now: f64) needs { std.sys.Fs, qcvm.Console } {
+    if s.client.cover != .GameMenu { return }
+    let _ = s.with_game_menu(.Player, now) { mut menu, mut game => try menu.takes_key(name, 0, false, now, mut game) }
+}
+
+/// Tells it that the mouse is so many pixels from the left and from the top.
+pub fn Session.point_in_game_menu(mut s: Session, x: f32, y: f32, now: f64) needs { std.sys.Fs, qcvm.Console, Printed } {
+    s.settle_game_menu(now)
+    let _ = s.with_game_menu(.Player, now) { mut menu, mut game => try menu.point(qcclient.spot(x, y).times(1.0 / menu.client.wish.scale), now, mut game) }
+    s.run_commands(now)
+}
+
+/// Runs a command that only the game's menu knows, and returns whether it does.
+fn Session.run_with_game_menu(mut s: Session, line: console.Line, source: console.Source, now: f64) -> bool needs { std.sys.Fs, qcvm.Console } {
+    s.with_game_menu(source, now) { mut menu, mut game => try menu.run_command(std.text.from_utf8_lossy(line.text), now, mut game) } ?? false
+}
+
+/// Ends the game's menu with the game.
+fn Session.stop_game_menu(mut s: Session, now: f64) needs { std.sys.Fs, qcvm.Console } {
+    let _ = s.with_game_menu(.Game, now) { mut menu, mut game => try menu.stop(now, mut game) }
+    s.game_menu = .None
+}
+
+/// Has the program do some work, and does what it wants then. Its commands are those of `source`: of the player, if a key did it.
+/// There's nothing if there's no program, or if it has failed.
+priv fn Session.with_game_menu<T>(mut s: Session, source: console.Source, now: f64, work: (mut qcclient.Menu, mut qcserver.Server) -> Result<T, qcvm.Fault>) -> Option<T> needs { std.sys.Fs, qcvm.Console } {
+    let .Some(menu) = s.game_menu.take() else { return .None }
+    let was_open = menu.is_open()
+    // The program can ask what the keys do.
+    std.mem.swap(mut menu.client.hands.bindings, mut s.bindings)
+    let result = work(mut menu, mut s.game.server)
+    std.mem.swap(mut menu.client.hands.bindings, mut s.bindings)
+    s.game_menu = .Some(move menu)
+    match move result {
+        .Ok(answer) => {
+            s.hear_game_menu(source, now)
+            if s.game_menu is .Some(menu) && menu.is_open() != was_open { s.follow_game_menu() }
+            .Some(move answer)
+        }
+        .Err(fault) => {
+            s.end_game_menu(fault, now)
+            .None
+        }
+    }
+}
+
+/// Opens the menu or closes it, if the program doesn't know yet whether it shows.
+priv fn Session.settle_game_menu(mut s: Session, now: f64) needs { std.sys.Fs, qcvm.Console } {
+    let is_wanted = s.client.cover == .GameMenu
+    if s.game_menu is .Some(menu) && menu.is_open() == is_wanted { return }
+    if !is_wanted {
+        let _ = s.with_game_menu(.Game, now) { mut menu, mut game => try menu.close(now, mut game) }
+        return s.keep_changes(now)
+    }
+    let around = s.around_menu()
+    let _ = s.with_game_menu(.Game, now) { mut menu, mut game => try menu.open(around, now, mut game) }
+    // One that closes again at once leaves the player to ours.
+    if !(s.game_menu is .Some(menu) && menu.is_open()) { s.open_menu(.Main, now) }
+}
+
+/// Shows or hides the menu, as its program wants. What the player has opened since stays.
+priv fn Session.follow_game_menu(mut s: Session) {
+    let is_open = s.game_menu is .Some(menu) && menu.is_open()
+    if is_open && s.client.cover == .None { s.put_cover(.GameMenu) }
+    if !is_open && s.client.cover == .GameMenu { s.uncover() }
+}
+
+/// Does what the program has asked for.
+priv fn Session.hear_game_menu(mut s: Session, source: console.Source, now: f64) {
+    let .Some(menu) = s.game_menu.take() else { return }
+    let script = menu.client.host.take_script()
+    if !script.is_empty() { s.commands.add(script, source) }
+    for notice in std.mem.take(mut menu.client.notices) { s.client.write_centred(plain_text(notice), now) }
+    let events = menu.client.host.take_events()
+    s.game_menu = .Some(move menu)
+    if s.ears.take() is .Some(ears) {
+        ears.hear(events, s.client.player)
+        s.ears = .Some(move ears)
+    }
+}
+
+/// Goes on without the game's menu, and with ours in its place.
+priv fn Session.end_game_menu(mut s: Session, fault: qcvm.Fault, now: f64) needs { std.sys.Fs } {
+    s.game_menu = .None
+    s.complain(fault.kind, now)
+    s.client.messages.say("The game's own menu is off, and ours takes its place.", now)
+    if s.client.cover == .GameMenu { s.open_menu(.Main, now) }
+}
+
+/// What the program can know of the rest.
+priv fn Session.around_menu(mut s: Session) -> qcclient.Around needs { std.sys.Fs } {
+    s.library.look()
+    let games = s.library.choices()
+    let current = s.library.current().command()
+    qcclient.Around {
+        is_playing: s.has_level()
+        seats: if s.has_level() && s.visit is .None { s.game.server.vm.entities.players() } else { 0 }
+        games: [qcclient.GameEntry { folder: game.folder.clone(), title: game.title.clone(), command: game.command() } for game in games]
+        current: games.find_index { game => game.command() == current }
+    }
+}

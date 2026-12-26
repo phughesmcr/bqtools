@@ -1,6 +1,6 @@
 # qcclient
 
-Runs the program that a game has for a player's own machine, its `csprogs.dat`. Most mods draw their status bar and the end of a level with one: Arcane Dimensions, Alkaline and Copper do. Some draw all that the player sees, such as a view from above. What it draws is a list of views of the level, and a page that lies over them. `paint` makes pixels of the page for a screen of any size, and [render](../render/README.md) draws the views. [play](../play/session/program.blood) starts and feeds a program, and [bqwindow](../../apps/bqwindow/README.md#the-status-bar) shows it.
+Runs the program that a game has for a player's own machine, its `csprogs.dat`, and the one for its menu, `menu.dat`. Most mods draw their status bar and the end of a level with one: Arcane Dimensions, Alkaline and Copper do. Some draw all that the player sees, such as a view from above. What it draws is a list of views of the level, and a page that lies over them. `paint` makes pixels of the page for a screen of any size, and [render](../render/README.md) draws the views. [play](../play/session/program.blood) starts and feeds a program, and [bqwindow](../../apps/bqwindow/README.md#the-status-bar) shows it.
 
 ```text
 let client = qcclient.Client.start(program, folders, qcclient.Setting { map: "e1m1", seats: 1, engine: "mine" }, moment, mut game)?
@@ -10,7 +10,9 @@ let overlay = client.page.paint(client.gallery, 2.0)                            
 
 A `Moment` is all that the program can know of the game: the player's health and ammunition, the counts of the level, everyone's frags, and the stats that the game's own program sends it with `clientstat`. `game` is the server that has the settings, since a program reads and changes the player's.
 
-A program that draws the view gets the level too, in `Setting.level`. Then `client.shots` has its views after each `draw`, with the things, lamps and eye of each. `client.hear_news` gives it what the game's things say about themselves, and `client.takes_key` and `client.change_input` let it have its say before the game does. What it wants from others waits in `client.pleas`, `client.sound_changes`, `client.notices` and `client.host` until somebody takes it.
+A program that draws the view gets the level too, in `Setting.level`. Then `client.shots` has its views after each `draw`, with the things, lamps and eye of each. `client.hear_news` gives it what the game's things say about themselves, and `client.takes_key` and `client.change_input` let it have its say before the game does. A `Menu` is a client whose program is a menu, with the same page. It hears of keys and the mouse as long as it's open, and [play](../play/menu/game_menu.blood) says when that is.
+
+What a program wants from others waits in `client.pleas`, `client.sound_changes`, `client.notices` and `client.host` until somebody takes it.
 
 | File | |
 |---|---|
@@ -24,6 +26,7 @@ A program that draws the view gets the level too, in `Setting.level`. Then `clie
 | [views.blood](views.blood), [scene.blood](scene.blood) | Its views of the level, and where a place is on the page |
 | [shapes.blood](shapes.blood) | What it makes itself, corner by corner, and pictures on walls |
 | [drawing.blood](drawing.blood) | The builtins that draw |
+| [menu.blood](menu.blood) | The menu that a game has of its own |
 | [page.blood](page.blood) | What it has drawn |
 | [gallery.blood](gallery.blood) | The game's pictures and letters, in Quake's own form or as PNG, TGA or JPEG |
 | [paint.blood](paint.blood) | A page as pixels |
@@ -49,7 +52,9 @@ When a program fails, or runs for more than 20 million statements in one call, t
 
 If a program has `CSQC_UpdateView`, that draws all that shows, and nobody calls its `CSQC_DrawHud`. That's as in FTEQW. Ironwail only knows the other two, so Arcane Dimensions, which has all three, draws its bar in another way there.
 
-We tried Arcane Dimensions, Alkaline, Copper, Top-Down Quake and the example `csqctest` that comes with FTEQW.
+A `menu.dat` has `m_init`, `m_shutdown`, `m_toggle`, `m_draw`, `m_keydown`, `m_keyup`, `Menu_InputEvent` and `m_consolecommand`. It can ask about [the window, the game and the other games](../qcvm/table/menu.blood), and about keys and settings. It can't ask for servers to join, open a web page or load a font of its own. Our own menu has a page for the servers.
+
+We tried Arcane Dimensions, Alkaline, Copper, Top-Down Quake and the example `csqctest` that comes with FTEQW, and the menus of Nuclide and of FTEQW's base game.
 
 ## Speed
 
@@ -72,5 +77,8 @@ On an M4 Pro, in a window of 2880 by 1800 pixels, the bar of Arcane Dimensions t
 - **The page lies over all of the views.** In FTEQW a picture that is drawn between two views is between them. What a later view would hide is left out here, so only one that shows on its edge looks different.
 - **Escape always opens the menu**, so no program can keep a player in. FTEQW asks the program first.
 - **A program that fails is off until the next level**, and the game goes on with its own view. FTEQW ends the game.
+- **Escape always leads out of a game's menu too.** The program hears of the first one, since it may have a page to go back to. The second in a row closes the menu, and so does the first if the program never says by itself when it's open. In FTEQW a menu without a way out keeps the player.
+- **A menu only draws while it's open**, and nobody calls its `m_drawloading`.
+- **The page of a menu has at least 640 by 480 units**, and each is a whole number of pixels where there's room. In FTEQW that's up to the player's settings, and a menu for a larger page hangs over the edge.
 - **What a program's own things touch** calls functions that have the builtins of the game's side only, so they can't draw or read messages.
 - **A terminal runs no such program**, because its page is made of pixels. The game then sends its texts as to any player.

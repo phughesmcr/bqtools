@@ -125,6 +125,8 @@ Without a level, the menu lies over the game's own [recordings](../bqclient/READ
 - **Keys**: Enter waits for a new key, and Backspace takes all keys from a line. A line has three at most.
 - What you change there goes into your config as you leave the page, along with what you changed in the console. So the next game has it too, and so has `bqclient`.
 
+Some mods have a menu of their own, a `menu.dat`. Escape opens that first, and Escape leads out of it again. `menu_main` opens the one here, and so does Escape in the mod's if there's no level. `forceqmenu 1` in the config goes without the mod's. We tried those of Nuclide and of FTEQW's base game.
+
 Without any Quake the menu says how to get one, and looks again when you have.
 
 The commands `menu_main`, `menu_single`, `menu_newgame`, `menu_multiplayer`, `menu_join`, `menu_host`, `menu_setup`, `menu_maps`, `menu_mods`, `menu_load`, `menu_save`, `menu_options`, `menu_keys` and `menu_quit` open its pages, `closemenu` closes it, and `togglemenu` does either.

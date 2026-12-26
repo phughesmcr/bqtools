@@ -1,0 +1,214 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Follows pr_menu.c and pr_clcmd.c in FTEQW. Copyright id Software and others: see COPYRIGHT.
+
+/// The program of a game's own menu, its `menu.dat`. It draws on a page as a status bar does, and has the keys while it's open.
+///
+/// The player always gets out of it with Escape, whatever the program says.
+namespace qcclient
+
+/// How large the page is until somebody says so. Programs of menus count on as much at least.
+pub const MENU_SIZE: Spot = Spot { x: 640.0, y: 480.0 }
+
+/// What `setkeydest` calls the game and the menu.
+priv const TO_GAME: i32 = 0
+priv const TO_MENU: i32 = 2
+
+/// What `setmousetarget` calls steps of the mouse, and a mark that it moves.
+priv const BY_STEPS: i32 = 1
+priv const BY_MARK: i32 = 2
+
+pub struct Menu {
+    pub client: Client
+    /// Whether the last key was an Escape that the program got.
+    priv has_escaped: bool = false
+    /// Where the mouse was last.
+    priv pointer: Spot = Spot {}
+}
+
+/// What is around a menu, for programs that ask.
+@derive(Default)
+pub struct Around {
+    /// Whether there's a level.
+    pub is_playing: bool = false
+    /// How many can play in the game that this machine runs, or 0 if it runs none.
+    pub seats: u64 = 0
+    /// The games that the player can change to, and which of them this is.
+    pub games: Vec<GameEntry> = []
+    pub current: Option<u64> = .None
+}
+
+/// A game that the player can change to.
+pub struct GameEntry {
+    pub folder: str
+    pub title: str
+    /// The console command that changes to it.
+    pub command: str
+}
+
+/// Whether this is the program of a menu.
+pub fn is_for_menus(program: progs.Program) -> bool { progs.is_menus(program.crc()) }
+
+/// Whether the menu shows and has the keys.
+pub fn Menu.is_open(m: Menu) -> bool { m.client.hands.has_keys }
+
+/// Starts the program of a menu, which isn't open yet. It reads files from `folders`, and shares the settings of `game`. All
+/// times here are those on the player's own clock.
+pub fn Menu.start(move program: progs.Program, folders: qcvm.Folders, now: f64, mut game: qcserver.Server) -> Menu needs { qcvm.Console } fails { qcvm.Fault } {
+    let m = Menu { client: Client.with_program(move program, folders, Moment.without_level(now), game.vm.clock) }
+    m.client.wish = Wish { size: MENU_SIZE }
+    m.client.page.clear(MENU_SIZE)
+    m.client.hands.has_cursor = true
+    let _ = m.run(.MenuInit, now, mut game) { _ => {} }?
+    m
+}
+
+/// Opens the menu. A program may close it again at once, as `is_open` says then.
+pub fn Menu.open(mut m: Menu, around: Around, now: f64, mut game: qcserver.Server) needs { qcvm.Console } fails { qcvm.Fault } {
+    m.client.around = around.clone()
+    m.client.hands.has_keys = true
+    m.has_escaped = false
+    let _ = m.run(.MenuToggle, now, mut game) { mut vm => vm.globals.set_float(progs.PARMS, 1.0) }?
+}
+
+/// Closes the menu, whatever the program wants.
+pub fn Menu.close(mut m: Menu, now: f64, mut game: qcserver.Server) needs { qcvm.Console } fails { qcvm.Fault } {
+    defer m.client.hands.has_keys = false
+    let _ = m.run(.MenuToggle, now, mut game) { mut vm => vm.globals.set_float(progs.PARMS, 0.0) }?
+    m.client.hands.held.clear()
+}
+
+/// Lets the program draw. What it draws is on the page of its client afterwards.
+pub fn Menu.draw(mut m: Menu, wish: Wish, now: f64, mut game: qcserver.Server) needs { qcvm.Console } fails { qcvm.Fault } {
+    m.client.page.clear(wish.size)
+    m.client.wish = wish
+    m.client.shots.clear()
+    m.client.clear_shapes()
+    let pixels = wish.size.times(wish.scale)
+    // DarkPlaces gives two numbers, and FTEQW two sizes.
+    let wants_numbers = m.takes_numbers()
+    let _ = m.run(.MenuDraw, now, mut game) { mut vm =>
+        if wants_numbers {
+            vm.globals.set_float(progs.parm(0), pixels.x)
+            vm.globals.set_float(progs.parm(1), pixels.y)
+        } else {
+            vm.globals.set_vector(progs.parm(0), qcvm.vec3(wish.size.x, wish.size.y, 0.0))
+            vm.globals.set_vector(progs.parm(1), qcvm.vec3(pixels.x, pixels.y, 0.0))
+        }
+    }?
+    m.client.page.clip = .None
+}
+
+/// Whether `m_draw` has two parameters that are numbers.
+priv fn Menu.takes_numbers(m: Menu) -> bool {
+    let hook = m.client.host.vm.hook(.MenuDraw) ?? return false
+    let f = m.client.host.vm.program().function(hook) ?? return false
+    f.parms == 2 && f.parm_words[0] == 1 && f.parm_words[1] == 1
+}
+
+/// Tells the program that a key went down or up. `letter` is what it types, or 0. The first Escape is the program's, which may go
+/// back a page. The next one closes the menu, and if the program has no say in that, the first does.
+pub fn Menu.takes_key(mut m: Menu, name: str, letter: u32, is_down: bool, now: f64, mut game: qcserver.Server) needs { qcvm.Console } fails { qcvm.Fault } {
+    if is_down {
+        let is_escape = name == "ESCAPE"
+        if is_escape && (m.has_escaped || !m.client.hands.chooses_keys) { return m.close(now, mut game)? }
+        m.has_escaped = is_escape
+    }
+    let key = number_of_key(name)
+    if key < 0 { return }
+    if is_down { m.client.hands.held.insert(key, true) } else if m.client.hands.held.remove(key) is .None { return }
+    if m.client.hears(.MenuInputEvent) { return m.tell(if is_down { 0.0 } else { 1.0 }, key.to_f32(), letter.to_f32(), now, mut game)? }
+    let _ = m.run(if is_down { .MenuKeyDown } else { .MenuKeyUp }, now, mut game) { mut vm =>
+        vm.globals.set_float(progs.parm(0), key.to_f32())
+        vm.globals.set_float(progs.parm(1), letter.to_f32())
+    }?
+}
+
+/// Tells the program where on its page the mouse is.
+pub fn Menu.point(mut m: Menu, at: Spot, now: f64, mut game: qcserver.Server) needs { qcvm.Console } fails { qcvm.Fault } {
+    let by = at.sub(m.pointer)
+    m.pointer = at
+    let has_cursor = m.client.hands.has_cursor
+    m.client.hands.mouse = if has_cursor { at } else { m.client.hands.mouse.add(by) }
+    if !m.client.hears(.MenuInputEvent) { return }
+    if has_cursor { m.tell(3.0, at.x, at.y, now, mut game)? } else { m.tell(2.0, by.x, by.y, now, mut game)? }
+}
+
+/// `Menu_InputEvent`, with the same numbers as `CSQC_InputEvent`.
+priv fn Menu.tell(mut m: Menu, kind: f32, a: f32, b: f32, now: f64, mut game: qcserver.Server) needs { qcvm.Console } fails { qcvm.Fault } {
+    let _ = m.run(.MenuInputEvent, now, mut game) { mut vm =>
+        for (i, x) in [(0u64, kind), (1, a), (2, b), (3, 0.0)] { vm.globals.set_float(progs.parm(i), x) }
+    }?
+}
+
+/// Gives the program a line from the console that nobody else knows, and returns whether it does. What comes after `menu_cmd` is
+/// always for it.
+pub fn Menu.run_command(mut m: Menu, line: str, now: f64, mut game: qcserver.Server) -> bool needs { qcvm.Console } fails { qcvm.Fault } {
+    let Ok(own) = try std.text.strip_prefix(line, "menu_cmd ") else {
+        return m.run(.MenuCommand, now, mut game) { mut vm => vm.globals.set_word(progs.PARMS, vm.strings.add(std.bytes.of_str(line))) }? && m.client.host.vm.globals.float(progs.RETURN) != 0.0
+    }
+    m.run(.GameCommand, now, mut game) { mut vm => vm.globals.set_word(progs.PARMS, vm.strings.add(std.bytes.of_str(own))) }?
+}
+
+/// Tells the program that the game ends.
+pub fn Menu.stop(mut m: Menu, now: f64, mut game: qcserver.Server) needs { qcvm.Console } fails { qcvm.Fault } {
+    let _ = m.run(.MenuShutdown, now, mut game) { _ => {} }?
+}
+
+/// Runs a function of the program's, if it has it.
+priv fn Menu.run(mut m: Menu, hook: qcvm.Hook, now: f64, mut game: qcserver.Server, pass: (mut qcvm.Vm) -> ()) -> bool needs { qcvm.Console } fails { qcvm.Fault } {
+    let passed = std.f64.max(now - m.client.host.vm.time, 0.0)
+    m.client.host.vm.time = now
+    m.client.host.vm.set_optional(.Time, now.to_f32())
+    if hook == .MenuDraw { m.client.host.vm.set_optional(.Frametime, passed.to_f32()) }
+    m.client.run(hook, mut game, pass)?
+}
+
+fn Client.run_menu(mut c: Client, call: qcvm.MenuCall) fails { qcvm.Fault.Kind } {
+    match call {
+        .SetKeyDest => {
+            c.hands.has_keys = match c.host.vm.arg_int(0) {
+                TO_GAME => false
+                TO_MENU => true
+                other => fail .Refused("setkeydest doesn't know $other")
+            }
+            c.hands.chooses_keys = true
+        }
+        .GetKeyDest => c.host.vm.return_float((if c.hands.has_keys { TO_MENU } else { TO_GAME }).to_f32())
+        .SetMouseTarget => match c.host.vm.arg_int(0) {
+            BY_STEPS => c.choose_cursor(false)
+            BY_MARK => c.choose_cursor(true)
+            other => fail .Refused("setmousetarget doesn't know $other")
+        }
+        .GetMouseTarget => c.host.vm.return_float((if c.hands.has_cursor { BY_MARK } else { BY_STEPS }).to_f32())
+        // The window has the only size that there is.
+        .GetResolution => {
+            let pixels = if c.host.vm.arg_int(0) > 0 { Spot {} } else { c.wish.size.times(c.wish.scale) }
+            c.host.vm.return_vector(qcvm.vec3(pixels.x, pixels.y, if pixels.x > 0.0 { 1.0 } else { 0.0 }))
+        }
+        .GetGameDirInfo => match c.asked_game() {
+            .Some(text) => c.host.vm.return_text(std.bytes.of_str(text))?
+            .None => c.host.vm.return_word(0)
+        }
+        .ClientState => c.host.vm.return_float(if c.around.is_playing { 2.0 } else { 1.0 })
+        .ClientCount => c.host.vm.return_float(c.around.seats.to_f32())
+    }
+}
+
+/// `getgamedirinfo`: what the program asks about a game. Game -1 is this one.
+priv fn Client.asked_game(c: Client) -> Option<str> {
+    let asked = c.host.vm.arg_int(0)
+    let number = if asked == -1 { c.around.current? } else if asked < 0 { return .None } else { asked.to_u64() }
+    let game = c.around.games.get_view(number)?
+    match c.host.vm.arg_int(1) {
+        // The last is all folders that the game is made of. The one that it's in says enough.
+        0 | 5 => .Some(game.folder.clone())
+        1 => .Some(game.title.clone())
+        3 => .Some(game.command.clone())
+        _ => .None
+    }
+}
+
+/// `isserver`: whether the game runs on this machine. For a menu it's a half if only one can play in it.
+fn Client.host_kind(c: Client) -> f32 {
+    if c.moment.is_host || c.around.seats > 1 { 1.0 } else if c.around.seats == 1 { 0.5 } else { 0.0 }
+}
