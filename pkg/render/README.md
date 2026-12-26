@@ -55,6 +55,7 @@ It draws the level with its textures, its light, its fog, its water and its sky,
 | [specks.blood](specks.blood) | Particles: sparks, blood and smoke |
 | [sheets.blood](sheets.blood) | Triangles that a program makes, with pictures of their own |
 | [stamps.blood](stamps.blood) | Pictures that lie on the level's walls |
+| [shadows.blood](shadows.blood) | Soft shadows on the floor under monsters and items |
 | [shrink.blood](shrink.blood) | Makes a small picture from a large one, for smooth edges on few pixels |
 | [tone.blood](tone.blood) | How bright it is shown then |
 | [ripple.blood](ripple.blood) | How it sways under water |
@@ -283,6 +284,8 @@ renderer.draw(world, render.Scene { camera, time, sheets: [sheet] }, mut picture
 Nothing lights a sheet, and its texels are always sharp. Those that you look through are laid down from the back to the front, with the water and the glass. Unlike a model, a film can come after the renderer was made.
 
 `world.stamp(stamp, mut scene.sheets)` makes sheets that lie on the level's walls, for the mark of a shot or a picture that somebody has sprayed there. It cuts them off where the wall ends.
+
+`world.shade(thing, time, 0.6, mut scene.sheets)` does so for a model's shadow: a soft round spot on the floor under it. It gets fainter as the model goes up, and 160 units above the floor there's none.
 
 ## Light
 

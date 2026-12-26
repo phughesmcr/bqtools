@@ -151,6 +151,12 @@ With `chase_active 1`, a camera follows the player. It looks at what the player 
 - It stays off the walls and the doors behind the player. In QuakeSpasm it goes through doors, and right up to a wall it sees what's behind.
 - It doesn't bob, tilt or shake with the player's head.
 
+What stands in a level has a shadow with `r_shadows 1`, as in QuakeSpasm, but for this:
+
+- It's a soft round spot, as wide as the monster is. QuakeSpasm lays the monster's own shape on the floor, as black as `r_shadows` says, and it can hang over a ledge.
+- It gets fainter as a thing goes up. Things on a lift have none.
+- `r_nolerp_list` is empty at first, so flames move smoothly too. QuakeSpasm lists them.
+
 The weapon in the player's hand keeps its shape whatever `fov` is. In Quake and FTEQW a wide view draws it out, unless `r_viewmodel_fov` says otherwise, and so it does here at 0.
 
 The player's own game runs in 72 frames a second, as in QuakeSpasm, however many pictures there are. In FTEQW it has as many frames as there are pictures, until `sv_mintic` says otherwise.

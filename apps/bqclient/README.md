@@ -270,10 +270,17 @@ The game runs in 72 frames a second. The view goes on between them: whatever mov
 | `v_gunkick` | 2 | How your own shots kick the view: 0 not at all, 1 at once as in Quake, and 2 smoothly |
 | `scr_ofsx`, `scr_ofsy`, `scr_ofsz` | 0, 0, 0 | How far the camera is ahead of your eyes, to their right and above them. That's for pictures and films, so it does nothing with others in the game |
 | `r_enhancedmodels` | 1 | Whether monsters and items look as in the rerelease of Quake, if the game has its newer models, or an `.md3` beside the old one. What a mod brings itself always wins over that |
+| `r_dynamic` | 1 | Whether explosions, shots, rockets and powers light up what's around them |
+| `gl_flashblend` | 0 | 1 shows those lights as balls in the air, as the first GLQuake did, and they light up nothing |
+| `r_shadows` | 0 | 1 puts a soft round shadow on the floor under monsters and items, and less a fainter one. Doors and lifts get none on them |
+| `r_noshadow_list` | bolts and lasers | The models without one, with commas between their names, such as `progs/bolt1.mdl`. Flames never have any |
+| `r_particles` | 1 | 0 leaves out sparks, blood, smoke and trails |
+| `r_lerpmodels` | 1 | 0 lets models go from one picture of their movement to the next at once, as in the first Quake |
+| `r_nolerp_list` | | The models that always do, such as `progs/flame.mdl,progs/flame2.mdl` |
+| `r_lerpmove` | 1 | 0 lets monsters jump from step to step, ten times a second |
 | `gl_overbright` | 1 | Whether light can make a wall brighter than it was painted. 0 is duller, as in the first GLQuake |
 | `gl_fullbrights` | 1 | Whether some colours shine in the dark, as lamps, eyes and buttons do |
 | `r_fastsky` | 0 | 1 gives the sky one colour, that of its clouds, and leaves out its pictures |
-| `r_dynamic` | 1 | Whether explosions, shots, rockets and powers light up what's around them |
 | `gl_texturemode` | nn | How sharp textures are: `nn` is sharp, `ll` is smooth, and `nll` is sharp near by and smooth far away. [render](../../pkg/render/README.md#smooth-textures) has them all |
 | `r_waterwarp` | 1 | How far the view sways in water, slime and lava. 0 keeps it still |
 | `r_wateralpha` | 1 | How much water hides of what's behind it, from 0 to 1. That goes for levels that don't say so themselves, and where they are made for it |
@@ -294,6 +301,8 @@ Those who make levels have more. They'd show what others can't see, so they do n
 |---|---|
 | `r_fullbright 1` | No light and no shadows: all looks as it was painted |
 | `r_lightmap 1` | Grey walls, so that only the light on them shows |
+| `r_drawworld 0` | Only what's in the level shows, and not the level itself |
+| `r_drawentities 0` | Only the level shows. With 2, all but doors, lifts and other parts of it show too, and with 3 only those |
 | `r_novis 1` | Draws what the level's table of visibility says is out of sight. What shows up then was wrongly left out |
 
 `view_cols 0` in the console changes one, and `seta view_cols 0` with `saveconfig` keeps it.
