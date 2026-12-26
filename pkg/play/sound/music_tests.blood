@@ -1,0 +1,201 @@
+namespace play
+
+/// How many frames a session hears at a time: a twentieth of a second.
+priv const PIECE: u64 = 2400
+
+/// A game whose levels ask for a track, and which has some tracks of a few seconds. The third is another one than the
+/// rest.
+priv fn session_with_music(world: str) -> Session needs { std.sys.Fs, qcvm.Console, Printed } fails { std.sys.IoError, engine.Error } {
+    std.sys.Fs.make_dir_all("/id1/music")?
+    for track in ["02", "04", "05"] { std.sys.Fs.write("/id1/music/track$track.ogg", vorbis.music_file(3))? }
+    std.sys.Fs.write("/id1/music/track03.ogg", vorbis.music_file(2))?
+    let s = session_with(qcserver.game_program(.WithPlayers), "{ \"classname\" \"worldspawn\" $world }", ["set bgmvolume 0.25"])?
+    s.ears = .Some(Ears {})
+    s.show_level(0.0)
+    s
+}
+
+/// The next frames of what the player hears.
+priv fn Session.hears(mut s: Session, pieces: u64) -> Vec<f32> needs { std.sys.Fs } {
+    let all: Vec<f32> = []
+    for _ in 0..pieces {
+        let piece: Vec<f32> = Vec.filled(PIECE * 2, 9.0)
+        s.listen(mut piece)
+        all.append_move(piece)
+    }
+    all
+}
+
+/// What a file sounds like from its start on, over and over, at a quarter of its loudness: the mixer leaves that as it is.
+priv fn music(seconds: u64, pieces: u64) -> Vec<f32> fails { vorbis.Error, NotFound } {
+    let track = vorbis.Track.from_bytes(vorbis.music_file(seconds))?
+    let .Some(converter) = sound.Converter.new(track.rate(), track.channels()) else { fail NotFound {} }
+    let recording: Vec<f32> = Vec.filled(converter.missing(pieces * PIECE) * track.channels(), 0.0)
+    track.repeat(mut recording)
+    let all: Vec<f32> = Vec.filled(pieces * PIECE * 2, 0.0)
+    converter.add_to(recording, 0.25, mut all)
+    all
+}
+
+priv fn Session.run_line(mut s: Session, line: str) needs { std.sys.Fs, qcvm.Console, Printed } {
+    s.commands.add(line, .Player)
+    s.run_commands(0.0)
+    s.follow(0.0)
+}
+
+priv fn Session.notes(s: Session) -> Vec<str> { s.client.messages.log.rows(200, 50) }
+
+/// A level that asks for a track, or for something else.
+priv fn write_level(name: str, world: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.write("/id1/maps/$name.bsp", qcserver.room_bytes("{ \"classname\" \"worldspawn\" $world }"))?
+}
+
+priv fn is_quiet(all: [f32]) -> bool { all.all { x => x == 0.0 } }
+
+test "a level's track plays from its start, over and over" {
+    provide { std.sys.MemFs, Printed.Console } {
+        let s = session_with_music("\"sounds\" \"4\"")?
+        // Three seconds of music and then some.
+        let all = s.hears(70)
+        assert all == music(3, 70)?
+        assert !is_quiet(all[320_000..])
+    }
+}
+
+test "the same track goes on with the next level, and another one waits until it has faded" {
+    provide { std.sys.MemFs, Printed.Console } {
+        let s = session_with_music("\"sounds\" \"4\"")?
+        let wanted = music(3, 70)?
+        let _ = s.hears(10)
+        s.run_line("map next")
+        assert s.game.map == "next"
+        assert s.hears(10) == wanted[10 * PIECE * 2..20 * PIECE * 2]
+
+        write_level("start", "\"sounds\" \"3\"")?
+        s.run_line("map start")
+        let fading = s.hears(20)
+        for i in 0..fading.len() { assert fading[i].abs() <= wanted[20 * PIECE * 2 + i].abs() }
+        assert !is_quiet(fading[..PIECE * 2])
+        assert fading[fading.len() - 2..].all { x => x.abs() < 0.001 }
+        assert s.hears(10) == music(2, 10)?
+    }
+}
+
+test "a game asks for tracks by their numbers" {
+    provide { std.sys.MemFs, Printed.Console } {
+        let s = session_with_music("\"sounds\" \"3\"")?
+        let _ = s.hears(1)
+        // For somebody else, or with nothing to start with.
+        s.hear(.Music { to: .One(qcvm.Entity { index: 2 }), track: 4, next: 4 })
+        s.hear(.Music { to: .All, track: 0, next: 4 })
+        assert s.hears(29) == music(2, 30)?[PIECE * 2..]
+        // Another one, but the game thinks better of it at once.
+        s.hear(.Music { to: .All, track: 4, next: 4 })
+        s.hear(.Music { to: .All, track: 3, next: 3 })
+        assert s.hears(10) == music(2, 40)?[30 * PIECE * 2..]
+        s.hear(.Music { to: .All, track: 0, next: 0 })
+        assert !is_quiet(s.hears(20))
+        assert is_quiet(s.hears(1))
+        // One that plays once, before the one that repeats.
+        s.hear(.Music { to: .All, track: 3, next: 5 })
+        assert s.hears(30) == music(2, 30)?
+        let rest = s.hears(200)
+        assert !is_quiet(rest[rest.len() - PIECE * 2..])
+    }
+}
+
+test "at no volume nothing is opened, and later the music goes on where it was" {
+    provide { std.sys.MemFs, Printed.Console } {
+        let s = session_with_music("\"sounds\" \"9\"")?
+        s.run_line("set bgmvolume 0")
+        assert is_quiet(s.hears(5))
+        assert !(s.notes().any { row => row.contains("track") })
+        s.run_line("set bgmvolume 0.25")
+        let _ = s.hears(5)
+        assert (s.notes().count { row => row == "There's no music for track 9" }) == 1
+
+        s.run_line("music 3")
+        let wanted = music(2, 30)?
+        assert s.hears(5) == wanted[..5 * PIECE * 2]
+        s.run_line("set bgmvolume 0")
+        // It gets quiet over one piece, and stops there. The next one makes it louder again.
+        let _ = s.hears(1)
+        assert is_quiet(s.hears(50))
+        s.run_line("set bgmvolume 0.25")
+        let _ = s.hears(1)
+        assert s.hears(5) == wanted[7 * PIECE * 2..12 * PIECE * 2]
+    }
+}
+
+test "music that can't play is silent, and the console says so once" {
+    provide { std.sys.MemFs, Printed.Console } {
+        let s = session_with_music("\"sounds\" \"6\"")?
+        std.sys.Fs.write("/id1/music/track06.mp3", b"ID3 and more")?
+        assert is_quiet(s.hears(2))
+        s.run_line("stopmusic")
+        let _ = s.hears(1)
+        s.run_line("music 6")
+        assert is_quiet(s.hears(2))
+        assert (s.notes().count { row => row == "Can't play music/track06.mp3: it isn't an Ogg file" }) == 1
+    }
+}
+
+test "a level can name a file, or leave the music alone" {
+    provide { std.sys.MemFs, Printed.Console } {
+        let s = session_with_music("\"sounds\" \"-1\" \"noise\" \"track03\"")?
+        assert s.hears(5) == music(2, 5)?
+        write_level("next", "\"sounds\" \"-2\"")?
+        s.run_line("map next")
+        assert s.game.map == "next"
+        assert s.hears(5) == music(2, 10)?[5 * PIECE * 2..]
+    }
+}
+
+test "a level's track can be any number" {
+    provide { std.sys.MemFs, Printed.Console } {
+        for number in ["nan", "-1", "1e30", "-1e30", "2.5", "258"] {
+            let s = session_with_music("\"sounds\" \"$number\"")?
+            assert s.hears(2).all { x => x.abs() <= 1.0 }
+        }
+    }
+}
+
+test "the player can choose the music" {
+    provide { std.sys.MemFs, Printed.Console } {
+        let s = session_with_music("")?
+        assert is_quiet(s.hears(1))
+        s.run_line("cd play 3")
+        assert s.hears(5) == music(2, 5)?
+        // It plays once, and here that's two seconds.
+        let _ = s.hears(40)
+        assert is_quiet(s.hears(1))
+        s.run_line("cd loop 3")
+        assert s.hears(5) == music(2, 5)?
+        s.run_line("cd stop")
+        let _ = s.hears(20)
+        assert is_quiet(s.hears(1))
+        s.run_line("music music/track03.ogg -")
+        assert s.hears(5) == music(2, 5)?
+        s.run_line("cd eject")
+        assert s.notes().any { row => row.starts_with("cd play <track>") }
+    }
+}
+
+test "without ears nothing is opened" {
+    provide { std.sys.MemFs, Printed.Console } {
+        let s = session_with_music("\"sounds\" \"9\"")?
+        s.ears = .None
+        s.run_line("music 9; map next; cd loop 9")
+        assert is_quiet(s.hears(5))
+        assert !(s.notes().any { row => row.contains("track") })
+    }
+}
+
+test "a track's file has one of the names that other engines know" {
+    let files = files_of_track("2")
+    assert files[..3] == ["music/track002", "music/track002.ogg", "music/track002.opus"]
+    assert files.any { file => file == "sound/cdtracks/track02.ogg" }
+    assert files_of_track("200").all { file => file.contains("track200") }
+    assert files_of_track("1000").is_empty()
+    assert files_of_track("boss").any { file => file == "music/boss.ogg" }
+}

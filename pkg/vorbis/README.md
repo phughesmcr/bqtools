@@ -10,7 +10,7 @@ track.repeat(mut piece)          // the next 60th of a second, and from the star
 track.seek(track.rate() * 90)    // a minute and a half in
 ```
 
-It has `caps: []`, so it can't open a file or reach a speaker. The frames have the rate of the file, and what plays them has to change that if the sound card wants another.
+It has `caps: []`, so it can't open a file or reach a speaker. The frames have the rate of the file, and [sound](../sound/README.md) can turn them into another. [play](../play/README.md) does that for the music of a level.
 
 - **`repeat`** fills all that it gets, and never ends. **`read`** stops at the end of the track, and says how many frames there were.
 - **`seek`** goes to any frame. What comes then is the same, to the last bit, as if everything before it had played.

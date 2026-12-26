@@ -36,7 +36,7 @@ The stops below go from the outside in. Each names the files, what they do, and 
 | `commands/` | What the console runs, saves and configs |
 | `client/` | What the player sees and does |
 | `view/` | The level from the inside, and how it moves between two frames |
-| `sound/` | What there is to hear of the game |
+| `sound/` | What there is to hear of the game, and its music |
 | `map/` | The floor plan |
 | `art/` | The game's own pictures, on the status bar and at the end of a level |
 | `menu/` | The pages of the menu, and what each key does to them |

@@ -88,16 +88,28 @@ A game without such pictures gets the names and bars.
 
 ## The sound
 
-You hear where a monster is, and water and wind around you. On Linux the game is silent for now. These are the settings:
+You hear where a monster is, water and wind around you, and the level's music. On Linux the game is silent for now. These are the settings:
 
 | Setting | At first | |
 |---|---|---|
-| `volume` | 0.7 | How loud it all is, from 0 to 1 |
+| `volume` | 0.7 | How loud the sounds are, from 0 to 1 |
+| `bgmvolume` | 0.3 | How loud the music is, from 0 to 1. At 0 it stops, and takes no time |
 | `ambient_level` | 0.3 | How loud water and wind are, from 0 to 1 |
 | `ambient_fade` | 100 | How fast those change as you walk. At 255, it takes a second from silence to the loudest |
 | `s_mixahead` | 0.05 | How many seconds of sound are ready ahead of time, from 0.02 to 0.3. More helps if it stutters, and with less you hear a shot sooner |
 
-If the game has a sound that's missing or damaged, only the console says so.
+If the game has a sound or a track that's missing or damaged, only the console says so.
+
+The music is the files `music/track02.ogg` and so on beside the game's PAKs, or in one. The re-release has them. For another copy of the game, put them into `id1/music` yourself. A mod can bring its own, which come first. The console has commands for them too:
+
+| Command | |
+|---|---|
+| `music 4` | Play a track over and over. It can also be a name, such as `music boss` |
+| `music 4 6` | Play it once, and then the other one over and over. With `-` for the other one, nothing follows |
+| `stopmusic` | Stop it, until a level or the game wants another |
+| `cd play 4`, `cd loop 4`, `cd stop` | The same, as Quake had it: once, over and over, and not at all |
+
+As in FTEQW, the music goes on while the menu or the console is open. At 0.3 it stays well below the sounds. At 1, the loudest tracks of the re-release are about as loud as a shot of your own.
 
 ## Differences
 
@@ -111,7 +123,7 @@ Those of the console, the tints and the bar are in [play](../../pkg/play/README.
 
 ## What it doesn't do
 
-- There's no music yet. [vorbis](../../pkg/vorbis/README.md) reads the Ogg files that games have it in, but nothing plays them.
+- Music plays only from Ogg Vorbis files. While a level loads, it stops for a moment.
 - While you drag the edge of the window, the view keeps its size and the sound stops.
 - On Linux, the mouse only clicks and scrolls. Looking around takes the keys there.
 - The menu has nothing for games with others, and there's no map from above.

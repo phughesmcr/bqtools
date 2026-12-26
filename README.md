@@ -96,7 +96,7 @@ Nothing here replaces a Quake engine, and Quake's own files aren't included.
 
 Put `progs.dat` in a folder, `horde`, beside `id1`, and start the engine with `-game horde +map dm4`.
 
-**[bqwindow](apps/bqwindow/README.md)** plays a level in a window, with mouse and keyboard, sound (on a Mac), menus, a console and saved games. It needs the levels of Quake, or of a free game such as [LibreQuake](https://github.com/lavenderdotpet/LibreQuake):
+**[bqwindow](apps/bqwindow/README.md)** plays a level in a window, with mouse and keyboard, sound and music (on a Mac), menus, a console and saved games. It needs the levels of Quake, or of a free game such as [LibreQuake](https://github.com/lavenderdotpet/LibreQuake):
 
 ```bash
 ./bqwindow pak0.pak:maps/e1m1.bsp
@@ -210,7 +210,7 @@ This is one Blood workspace. The apps are commands to build and run, and the pac
 | [vis](pkg/vis/README.md) | Works out what can be seen from where |
 | [light](pkg/light/README.md) | Works out the light in a level, from its lamps, suns and glowing surfaces |
 | [mouse](pkg/mouse/README.md) | Holds the pointer in a game's window, and says how far the mouse moves |
-| [sound](pkg/sound/README.md) | Reads the sounds of a game, and mixes what someone in a level hears |
+| [sound](pkg/sound/README.md) | Reads the sounds of a game, mixes what someone in a level hears, and turns music into the rate of the speakers |
 | [vorbis](pkg/vorbis/README.md) | Reads the music of a game, a piece at a time |
 | [speaker](pkg/speaker/README.md) | Plays sound that a program makes as it goes |
 | [console](pkg/console/README.md) | Commands, settings, key bindings and the prompt |

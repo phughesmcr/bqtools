@@ -1,0 +1,196 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Follows m_mp3.c and sv_user.c in FTEQW. Copyright id Software and others: see COPYRIGHT.
+
+/// The music of a game: which track plays, and what comes after it.
+///
+/// Quake played its CD, so a level and its program name tracks by their number. Today they are files. One that's missing or
+/// damaged is silent, and the game never depends on it.
+namespace play
+
+/// Where a track can be, and how its file can end. FTEQW looks in this order too, but there `.opus` comes before `.ogg`.
+/// Only Ogg Vorbis plays here, and the console says so of the others.
+priv const MUSIC_FOLDERS: [str; 2] = ["music/", "sound/cdtracks/"]
+priv const MUSIC_ENDINGS: [str; 6] = ["", ".ogg", ".opus", ".mp3", ".wav", ".flac"]
+
+/// How long it takes a track to fade out before another starts, in seconds.
+priv const FADE: f32 = 1.0
+
+/// What somebody wants to hear: a track by its number or its name, and what plays over and over after it, if anything.
+@derive(Eq)
+priv struct Tune { track: str, then: Option<str> }
+
+/// Whether the track itself plays over and over.
+priv fn Tune.repeats(t: Tune) -> bool { t.then == .Some(t.track.clone()) }
+
+/// A track that's open.
+priv struct Record {
+    tune: Tune
+    track: vorbis.Track
+    converter: sound.Converter
+}
+
+/// The music of an app that has speakers.
+struct Music {
+    priv tune: Option<Tune> = .None
+    /// Whether that has just changed, so that nobody has looked for its file yet.
+    priv is_new: bool = false
+    priv playing: Option<Record> = .None
+    /// What starts once the last one has faded, and how many seconds are left until then.
+    priv next: Option<Record> = .None
+    priv fade: Option<f32> = .None
+    /// What the console has said already about tracks that can't play.
+    priv told: Set<str> = Set.new()
+}
+
+fn Music.new() -> Music { Music {} }
+
+/// Plays a track, and then `then` over and over. If it's what plays already, it just goes on.
+priv fn Music.play(mut m: Music, track: str, move then: Option<str>) { m.change(.Some(Tune { track: track.clone(), then })) }
+
+fn Music.stop(mut m: Music) { m.change(.None) }
+
+priv fn Music.change(mut m: Music, move tune: Option<Tune>) {
+    if m.tune == tune { return }
+    m.tune = move tune
+    m.is_new = true
+}
+
+/// Plays what a game asks for, by the numbers of the tracks. None at all is silence. Without a second one the first
+/// repeats, and without a first one nothing changes.
+fn Music.play_numbers(mut m: Music, track: u8, next: u8) {
+    if track == 0 { return if next == 0 { m.stop() } }
+    m.play("$track", .Some("${if next == 0 { track } else { next }}"))
+}
+
+/// Plays what the level itself asks for: the track in `sounds` of its world. With -1 it's the file in `noise`, and with -2
+/// whatever plays goes on.
+fn Session.start_music(s: Session, mut m: Music) {
+    let vm = s.game.server.vm
+    let track = ((try vm.float(qcvm.WORLD, .Sounds)).ok() ?? 0.0).to_i64()
+    if track == -2 { return }
+    let noise = (try { std.text.from_utf8_lossy(vm.text(vm.word(qcvm.WORLD, .Noise)?)?) }).ok() ?? ""
+    if track == -1 && !noise.is_empty() { return m.play(noise, .Some(noise.clone())) }
+    let number = (track & 255).to_u8()
+    m.play_numbers(number, number)
+}
+
+/// Runs `music TRACK [NEXT]`, where NEXT is what plays over and over after the track. A `-` there means nothing, and without
+/// one the track itself repeats.
+fn Session.play_music(mut s: Session, track: str, next: str) {
+    let .Some(ears) = s.ears.take() else { return }
+    let then: Option<str> = match next {
+        "-" => .None
+        "" => .Some(track.clone())
+        _ => .Some(next.clone())
+    }
+    if !track.is_empty() { ears.music.play(track, then) }
+    s.ears = .Some(move ears)
+}
+
+fn Session.stop_music(mut s: Session) {
+    let .Some(ears) = s.ears.take() else { return }
+    ears.music.stop()
+    s.ears = .Some(move ears)
+}
+
+/// Runs `cd`, as far as it makes sense without a CD.
+fn Session.run_cd(mut s: Session, line: console.Line, source: console.Source, now: f64) {
+    match std.text.ascii_lower_str(line.word(1)) {
+        "play" => s.play_music(line.word(2), "-")
+        "loop" => s.play_music(line.word(2), line.word(3))
+        "stop" | "off" => s.stop_music()
+        _ => s.answer("cd play <track>, cd loop <track> [next] or cd stop", source, now)
+    }
+}
+
+/// Adds the next piece of the music to `to`. While it's silent no file is opened, and nothing is decoded.
+fn Session.add_music(mut s: Session, mut m: Music, mut to: [f32]) needs { std.sys.Fs } {
+    let volume = s.read_share("bgmvolume")
+    let is_audible = m.playing is .Some(record) && !record.converter.is_silent()
+    if volume == 0.0 && !is_audible { return }
+    if volume > 0.0 && m.is_new { s.change_track(mut m, is_audible) }
+    if m.fade is .Some(left) {
+        let less = std.f32.max(left - (to.len() / 2).to_f32() / sound.RATE.to_f32(), 0.0)
+        m.fade = .Some(less)
+        volume *= less / FADE
+    }
+    let .Some(playing) = m.playing.take() else { return }
+    playing.add_to(volume, mut to)
+    if m.fade == .Some(0.0) {
+        m.fade = .None
+        m.playing = m.next.take()
+    } else if playing.is_over() && m.fade is .None {
+        m.go_on()
+    } else {
+        m.playing = .Some(move playing)
+    }
+}
+
+/// Asks for what comes after a track that's over.
+priv fn Music.go_on(mut m: Music) {
+    let then: Option<str> = if m.tune.take() is .Some(tune) { tune.then.clone() } else { .None }
+    m.change(then.map { move track => Tune { track: track.clone(), then: .Some(track) } })
+}
+
+/// Opens the track that somebody asked for. That happens before the last one fades, as the start of a level is a better time
+/// for it than a second later.
+priv fn Session.change_track(mut s: Session, mut m: Music, is_audible: bool) needs { std.sys.Fs } {
+    m.is_new = false
+    m.next = .None
+    let goes_on = m.playing is .Some(record) && m.tune is .Some(tune) && record.tune == tune
+    if !goes_on && m.tune.clone() is .Some(tune) { m.next = s.open_track(mut m, tune) }
+    m.fade = if is_audible && !goes_on { .Some(m.fade ?? FADE) } else { .None }
+    if !is_audible && !goes_on { m.playing = m.next.take() }
+}
+
+priv fn Record.add_to(mut r: Record, volume: f32, mut to: [f32]) {
+    let piece: Vec<f32> = Vec.filled(r.converter.missing(to.len() / 2) * r.track.channels(), 0.0)
+    if r.tune.repeats() { r.track.repeat(mut piece) } else { let _ = r.track.read(mut piece) }
+    r.converter.add_to(piece, volume, mut to)
+}
+
+priv fn Record.is_over(r: Record) -> bool { !r.tune.repeats() && r.track.at() == r.track.frames() }
+
+/// Opens a track, if the game has it in a file that can play. The console says once why not.
+priv fn Session.open_track(mut s: Session, mut m: Music, tune: Tune) -> Option<Record> needs { std.sys.Fs } {
+    try { .Some(s.read_track(tune)?) } catch {
+        CantPlay { why } => {
+            if m.told.insert(why.clone()) { s.client.messages.note(readable(why)) }
+            .None
+        }
+    }
+}
+
+priv fn Session.read_track(s: Session, tune: Tune) -> Record needs { std.sys.Fs } fails { CantPlay } {
+    let .Some(file) = s.game.find_first(files_of_track(tune.track)) else {
+        fail CantPlay { why: "There's no music for track ${tune.track}" }
+    }
+    let files = s.game.read_files(names_of([file.clone()]))
+    let bytes = find_noise(files, file)?
+    let opened = vorbis.Track.from_bytes(bytes) catch {
+        error => fail CantPlay { why: "Can't play $file: ${error.message()}" }
+    }
+    let .Some(converter) = sound.Converter.new(opened.rate(), opened.channels()) else {
+        fail CantPlay { why: "Can't play $file: no music has ${opened.rate()} samples a second" }
+    }
+    Record { tune: tune.clone(), track: opened, converter }
+}
+
+/// The files that a track can be in. Number 2 is `track002` or `track02`, and a name can also be a path from the game's
+/// folder on.
+priv fn files_of_track(track: str) -> Vec<str> {
+    let number = (try std.num.parse_u64(track)).ok() ?? 0
+    let digits = "$number"
+    let names: Vec<str> = []
+    for folder in MUSIC_FOLDERS {
+        if number == 0 { names.push("$folder$track") }
+        for width in [3u64, 2] {
+            if number == 0 || digits.len() > width { continue }
+            names.push("${folder}track${std.text.repeat("0", width - digits.len())}$digits")
+        }
+    }
+    if number == 0 { names.push(track.clone()) }
+    let files: Vec<str> = []
+    for name in names { files.append_move(["$name$ending" for ending in MUSIC_ENDINGS]) }
+    files
+}

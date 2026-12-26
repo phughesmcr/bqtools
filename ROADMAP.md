@@ -28,11 +28,11 @@ A link that opens a level, with nothing to install. Blood builds for WebAssembly
 
 ## The engine
 
-Today [bqwindow](apps/bqwindow/README.md) plays a level in a window, with its textures, light, monsters and sound, and [bqclient](apps/bqclient/README.md) in a terminal. Both have a console and saved games, and are small apps on top of [play](pkg/play/README.md), [engine](pkg/engine/README.md), [qcserver](pkg/qcserver/README.md) and [render](pkg/render/README.md). `render` draws in software, on every core, into plain memory. It has `caps: []`, so it can't touch a file or a screen.
+Today [bqwindow](apps/bqwindow/README.md) plays a level in a window, with its textures, light, monsters, sound and music, and [bqclient](apps/bqclient/README.md) in a terminal. Both have a console and saved games, and are small apps on top of [play](pkg/play/README.md), [engine](pkg/engine/README.md), [qcserver](pkg/qcserver/README.md) and [render](pkg/render/README.md). `render` draws in software, on every core, into plain memory. It has `caps: []`, so it can't touch a file or a screen.
 
 The goal is an engine that players would choose, with all that they expect of [FTEQW](https://github.com/fte-team/fteqw). What's to come, in order:
 
-1. **The rest of the client.** Music, whose files [vorbis](pkg/vorbis/README.md) reads already, gamepads, and on Linux the mouse and the sound. It should find your copy of Quake and your mods by itself, and start with a menu.
+1. **The rest of the client.** Gamepads, and on Linux the mouse and the sound. It should find your copy of Quake and your mods by itself, and start with a menu.
 2. **The rest of the picture:** skyboxes, fog, water to see through, and the better textures and models of the re-release.
 3. **Playing together.** Co-op and deathmatch over a network, also on QuakeWorld servers, and recorded games, which are made of the same messages.
 4. **Hexen 2**, and Quake 2's and Half-Life's levels to walk around in.

@@ -26,6 +26,7 @@ A time is any clock in seconds that only goes forward, and nothing here reads on
 - **The menu** is for an app that says `has_menu: true`. A page is plain data, with what each line says and what it's for. What a key or the mouse does to it comes out as console commands, such as `seta volume 0.6`. `s.menu_marks(art, now)` says what to draw where, and `play.text_page(marks)` makes plain text of that.
 - **The view goes on between the game's frames**, of which there are 20 a second. `s.draw` takes any time, and `s.is_moving(now)` says whether another picture would differ from the last.
 - **Sound** is for an app with speakers, which says so with `hears: true`. `s.listen(mut piece)` fills a piece with what the player hears next.
+- **Music** is the track that the level or the game asks for, out of the game's own files. Only `listen` opens and decodes one, so an app without speakers never does.
 - **An app's own settings and keys** go in with the commands that `Session.open` takes.
 
 | Folder | |
@@ -35,7 +36,7 @@ A time is any clock in seconds that only goes forward, and nothing here reads on
 | [commands/](commands/commands.blood) | What the console runs, saves and configs |
 | [client/](client/client.blood) | What the player sees and does |
 | [view/](view/stage.blood) | The level from the inside, and how it moves between two frames |
-| [sound/](sound/ears.blood) | What the player hears, and [the sounds of a shot or an explosion](sound/noises.blood) |
+| [sound/](sound/ears.blood) | What the player hears, [the sounds of a shot or an explosion](sound/noises.blood), and [the music](sound/music.blood) |
 | [map/](map/plan.blood) | The floor plan |
 | [art/](art/art.blood) | The game's own pictures and letters: [the status bar](art/bar.blood), the end of a level, and [how large they are](art/layout.blood) |
 | [menu/](menu/menu.blood) | The menu: [its pages](menu/page.blood), what each key does to them, and [where all of it is](menu/drawing.blood) |
@@ -67,7 +68,16 @@ The menu follows id's, but for these:
 
 A shot kicks the view, as in Quake. In FTEQW it only does with `v_gunkick 1`.
 
-What [sound](../sound/README.md#differences) does in another way is there. There's no music yet: [vorbis](../vorbis/README.md) reads the files that it comes in, but nothing here plays them.
+What [sound](../sound/README.md#differences) does in another way is there.
+
+The music comes from the files that FTEQW and other engines take, but for these:
+
+- A track that plays already goes on when the next level asks for it, or the same one starts again. So it did on Quake's CD, and so it does in Ironwail. FTEQW starts it anew.
+- A level whose track is missing is silent, as in Ironwail. In FTEQW the last level's track goes on.
+- Only Ogg Vorbis plays. Of an MP3, an Opus, a FLAC or a WAV file the console says that it can't. If a folder has a track in several of these, the `.ogg` is the one that counts.
+- At `bgmvolume 0` the track waits, and goes on where it was. It takes no time then.
+
+A new level opens its track at once and lets the last one fade over a second meanwhile. Opening takes some 9 ms for the track of `e1m1` on an M4 Pro, and at the start of a level nobody misses them. After that, a 60th of a second of sound takes 36 µs with the decoding, and 0.12 ms at most. It could happen in the background, but Blood's tasks end with the block that began them, so the whole loop of the window would have to be inside of one.
 
 The console follows FTEQW's, but for these:
 
