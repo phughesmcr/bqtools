@@ -5,8 +5,8 @@ namespace bqpack
 struct Thing {
     name: Vec<u8>
     sort: Sort
-    width: u32 = 0
-    height: u32 = 0
+    width: u32
+    height: u32
 }
 
 @derive(Copy)
@@ -33,29 +33,23 @@ priv struct ThingLine { name: str, kind: str, width: u32, height: u32 }
 
 /// Reads a WAD. A level counts as one with its textures.
 fn read_wad(path: std.path.OsPath) -> wad.Archive needs { std.sys.Fs } fails { CliError } {
-    match move archive_in(path.view_of(), read_file(path)?) {
-        .Ok(archive) => archive
-        .Err(why) => fail CliError.about(path, why)
+    let bytes = read_file(path)?
+    archive_in(path.view_of(), move bytes) catch { e => fail e.about(path) }
+}
+
+/// The WAD in these bytes, or the textures of a level. The name says which it is.
+fn archive_in(name: [u8], move bytes: Vec<u8>) -> wad.Archive fails { Unfit } {
+    let whole = if is_level(name) { textures_of_level(bytes)? } else { bytes }
+    wad.Archive.from_bytes(move whole) catch { e => fail Unfit { why: e.message() } }
+}
+
+/// A WAD with a level's textures.
+priv fn textures_of_level(bytes: [u8]) -> Vec<u8> fails { Unfit } {
+    let level = bsp.File.from_bytes(bytes) catch { e => fail Unfit { why: e.message() } }
+    if level.format().game() == .Quake2 {
+        fail Unfit { why: "a level of Quake II has only the names of its textures" }
     }
-}
-
-/// The WAD in these bytes, or the textures of a level, or why there are none. The name says which it is.
-fn archive_in(name: [u8], move bytes: Vec<u8>) -> Result<wad.Archive, str> {
-    let whole = if is_level(name) {
-        match try textures_of_level(bytes) {
-            .Ok(textures) => textures
-            .Err(e) => return .Err(e.message())
-        }
-    } else { bytes }
-    if whole.is_empty() { return .Err("a level of Quake II has only the names of its textures") }
-    try { .Ok(wad.Archive.from_bytes(move whole)?) } catch { e => .Err(e.message()) }
-}
-
-/// A WAD with a level's textures. It's empty for Quake II.
-priv fn textures_of_level(bytes: [u8]) -> Vec<u8> fails { bsp.Error } {
-    let level = bsp.File.from_bytes(bytes)?
-    if level.format().game() == .Quake2 { return [] }
-    let textures = level.textures()?
+    let textures = level.textures() catch { e => fail Unfit { why: e.message() } }
     let list: Vec<bsp.Texture> = []
     for i in 0..textures.len() { if textures.get(i) is .Some(texture) { list.push(texture) } }
     wad.textures_to_bytes(list)
@@ -70,20 +64,29 @@ fn choose_in_wad(archive: wad.Archive, path: std.path.OsPath, names: [str]) -> V
     [things[i].clone() for i in 0..things.len() if is_chosen[i]]
 }
 
+/// What has this name. `texture` is the one of that name, if there is one.
 fn thing_of(archive: wad.Archive, name: [u8], texture: Option<bsp.Texture>) -> Thing {
-    if letters_in(archive, name) is .Some(sheet) { return Thing { name: name.to_vec(), sort: .Letters, width: sheet.width, height: sheet.height } }
-    if texture is .Some(found) && found.mips.is_some() && found.width > 0 && found.height > 0 {
-        return Thing { name: name.to_vec(), sort: .Texture, width: found.width, height: found.height }
+    let (sort, width, height) = if letters_in(archive, name) is .Some(sheet) {
+        (Sort.Letters, sheet.width, sheet.height)
+    } else if texture is .Some(found) && found.mips.is_some() && found.width > 0 && found.height > 0 {
+        (Sort.Texture, found.width, found.height)
+    } else if archive.picture(name) is .Some(found) {
+        (Sort.Picture, found.width, found.height)
+    } else {
+        (Sort.Unknown, 0u32, 0u32)
     }
-    if archive.picture(name) is .Some(found) { return Thing { name: name.to_vec(), sort: .Picture, width: found.width, height: found.height } }
-    Thing { name: name.to_vec(), sort: .Unknown }
+    Thing { name: name.to_vec(), sort, width, height }
 }
 
 /// One of the two sheets with letters, which have neither a size nor a kind of their own.
 priv fn letters_in(archive: wad.Archive, name: [u8]) -> Option<wad.Picture> from { archive } {
-    let (texels, rows) = if name == b"conchars" { (archive.letters()?, wad.LETTERS_SIDE) } else if name == b"tinyfont" {
+    let (texels, rows) = if name == b"conchars" {
+        (archive.letters()?, wad.LETTERS_SIDE)
+    } else if name == b"tinyfont" {
         (archive.small_letters()?, wad.SMALL_LETTERS_ROWS)
-    } else { return .None }
+    } else {
+        return .None
+    }
     .Some(wad.Picture { width: wad.LETTERS_SIDE.to_u32(), height: rows.to_u32(), texels })
 }
 
@@ -93,7 +96,9 @@ fn list_wad(things: [Thing], json: bool) needs { std.sys.Stdio } fails { std.sys
         let (name, kind) = (std.text.from_utf8_lossy(thing.name), thing.sort.name())
         lines.push_str(if json {
             "${std.json.encode(ThingLine { name, kind, width: thing.width, height: thing.height })}\n"
-        } else { "${padded("${thing.width}x${thing.height}", 11)}  $kind  ${words.printable(name)}\n" })
+        } else {
+            "${in_column("${thing.width}x${thing.height}")}  $kind  ${words.printable(name)}\n"
+        })
     }
     std.sys.Stdio.write_out(lines)?
     if !json { say(count(things.len(), "entry", "entries")) }
@@ -102,8 +107,11 @@ fn list_wad(things: [Thing], json: bool) needs { std.sys.Stdio } fails { std.sys
 /// A new file, or why there's none.
 priv struct Made { name: str, png: Result<Vec<u8>, str> }
 
+/// Returns whether everything came out.
 fn unpack_wad(path: std.path.OsPath, names: [str], folder: std.path.OsPath, force: bool, game: [std.path.OsPath]) -> bool
-    needs { std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } fails { CliError } {
+    needs { std.sys.Fs, std.sys.Stdio, std.tasks.Tasks }
+    fails { CliError }
+{
     let archive = read_wad(path)?
     let things = choose_in_wad(archive, path, names)?
     let needs_palette = things.any { thing => !(thing.sort is .Texture && archive.has_palettes) }
@@ -131,31 +139,50 @@ fn unpack_wad(path: std.path.OsPath, names: [str], folder: std.path.OsPath, forc
 
 priv fn png_of(archive: wad.Archive, thing: Thing, palette: [u8]) -> Made {
     let shown = std.text.from_utf8_lossy(thing.name)
-    let (pixels, shines) = match thing.sort {
+    let (pixels, shines) = pixels_of(archive, thing, palette) catch { e => return Made { name: shown, png: .Err(e.why) } }
+    let .Some(name) = file_name_of(thing.name, shines) else {
+        return Made { name: shown, png: .Err("no file can have this name") }
+    }
+    let png: Result<Vec<u8>, str> = try { .Ok(png_bytes(thing.width, thing.height, move pixels)?) } catch { e => .Err(e.why) }
+    Made { name: "$name.png", png }
+}
+
+/// The pixels of a texture or a picture, and whether it has colours that shine.
+priv fn pixels_of(archive: wad.Archive, thing: Thing, palette: [u8]) -> (Vec<u8>, bool) fails { Unfit } {
+    match thing.sort {
         .Texture => {
-            let .Some(texture) = archive.texture(thing.name) else { return Made { name: shown, png: .Err("it's damaged") } }
+            let .Some(texture) = archive.texture(thing.name) else { fail Unfit { why: "it's damaged" } }
             (wad.texture_pixels(texture, palette) ?? [], wad.shines(texture))
         }
         .Picture | .Letters => {
             let sheet = letters_in(archive, thing.name)
-            let .Some(picture) = if sheet.is_some() { sheet } else { archive.picture(thing.name) } else { return Made { name: shown, png: .Err("it's damaged") } }
+            let .Some(picture) = if sheet.is_some() { sheet } else { archive.picture(thing.name) } else {
+                fail Unfit { why: "it's damaged" }
+            }
             (wad.picture_pixels(thing.name, picture, palette), false)
         }
-        .Unknown => return Made { name: shown, png: .Err("this is damaged, or no picture") }
+        .Unknown => fail Unfit { why: "this is damaged, or no picture" }
     }
-    let .Some(name) = file_name_of(thing.name, shines) else { return Made { name: shown, png: .Err("no file can have this name") } }
-    Made { name: "$name.png", png: png_bytes(thing.width, thing.height, move pixels) }
 }
 
-priv fn png_bytes(width: u32, height: u32, move pixels: Vec<u8>) -> Result<Vec<u8>, str> {
-    try { .Ok(image.png_encode(image.Image { w: width, h: height, pixels })?) } catch { _ => .Err("this is too large for a PNG") }
+priv fn png_bytes(width: u32, height: u32, move pixels: Vec<u8>) -> Vec<u8> fails { Unfit } {
+    image.png_encode(image.Image { w: width, h: height, pixels }) catch {
+        _ => fail Unfit { why: "this is too large for a PNG" }
+    }
 }
 
 fn pack_wad(path: std.path.OsPath, from: std.path.OsPath, names: [str], game: bsp.Game, folders: [std.path.OsPath])
-    needs { std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } fails { CliError } {
+    needs { std.sys.Fs, std.sys.Stdio, std.tasks.Tasks }
+    fails { CliError }
+{
     // The game's pictures for the screen are all in one WAD, which always has this name.
-    let purpose = if words.fits_wildcards("gfx.wad", path.file_name() ?? []) { Purpose.Screen } else if game == .HalfLife { Purpose.HalfLife } else { Purpose.Quake }
-    if game == .Quake2 { fail CliError.about(path, "Quake II has no WADs. Its textures are files of their own") }
+    let is_for_screen = words.fits_wildcards("gfx.wad", path.file_name() ?? [])
+    let purpose: Purpose = match game {
+        .Quake2 => fail CliError.about(path, "Quake II has no WADs. Its textures are files of their own")
+        _ if is_for_screen => .Screen
+        .HalfLife => .HalfLife
+        .Quake | .Hexen2 => .Quake
+    }
     let source = open_source(from)?
     // The names mean textures if it's a single level or WAD, and otherwise files.
     let is_single = is_level(from.view_of()) || is_wad(from.view_of())
@@ -167,31 +194,39 @@ fn pack_wad(path: std.path.OsPath, from: std.path.OsPath, names: [str], game: bs
     lumps.sort_by_key { lump => words.lower(lump.name) }
     let bytes = wad.lumps_to_bytes(lumps)
     save(path, bytes, [file.path.clone() for file in source.files])?
-    say("${path.display_safe()}: ${count(lumps.len(), if purpose is .Screen { "picture" } else { "texture" }, if purpose is .Screen { "pictures" } else { "textures" })}, ${bytes.len()} bytes")
+    let (one, many) = if is_for_screen { ("picture", "pictures") } else { ("texture", "textures") }
+    say("${path.display_safe()}: ${count(lumps.len(), one, many)}, ${bytes.len()} bytes")
 }
 
 /// Makes a file such as `gfx/pause.lmp` of a picture.
-fn pack_picture(path: std.path.OsPath, source: Source, game: [std.path.OsPath]) needs { std.sys.Fs } fails { CliError } {
-    if source.files.len() != 1 { fail CliError.about(path, "this has room for one picture, and these are ${source.files.len()}") }
+fn pack_picture(path: std.path.OsPath, source: Source, game: [std.path.OsPath])
+    needs { std.sys.Fs }
+    fails { CliError }
+{
+    if source.files.len() != 1 {
+        fail CliError.about(path, "this has room for one picture, and these are ${source.files.len()}")
+    }
     let palette = find_quake_palette(game, [path.clone(), source.path.clone()])?
     let files = source.read_all()?
-    let .Ok(picture) = try pictures.read(files[0].bytes) else { fail CliError.about(source.path, "this isn't a picture that can be read here") }
-    let painting = wad.Painting { width: picture.w, height: picture.h, pixels: picture.pixels }
-    save(path, painting.to_picture(stem_of(path).view_of(), palette).bytes, [source.files[0].path.clone()])?
+    let picture = read_picture(files[0].bytes) catch { e => fail e.about(source.path) }
+    let lump = painting_of(picture).to_picture(stem_of(path).view_of(), palette)
+    save(path, lump.bytes, [source.files[0].path.clone()])?
 }
 
-fn unpack_picture(path: std.path.OsPath, folder: std.path.OsPath, force: bool, game: [std.path.OsPath]) -> bool needs { std.sys.Fs, std.sys.Stdio } fails { CliError } {
+fn unpack_picture(path: std.path.OsPath, folder: std.path.OsPath, force: bool, game: [std.path.OsPath])
+    needs { std.sys.Fs, std.sys.Stdio }
+    fails { CliError }
+{
     let bytes = read_file(path)?
-    let .Some(picture) = wad.Picture.from_bytes(bytes) else { fail CliError.about(path, "this isn't a picture. Some .lmp files are something else, such as the palette") }
+    let .Some(picture) = wad.Picture.from_bytes(bytes) else {
+        fail CliError.about(path, "this isn't a picture. Some .lmp files are something else, such as the palette")
+    }
     let palette = find_quake_palette(game, [path.clone()])?
     let stem = stem_of(path)
     let place = folder.join_str("${stem.to_str_lossy()}.png")
     check_free([place.clone()], force)?
-    let png = match png_bytes(picture.width, picture.height, wad.picture_pixels(stem.view_of(), picture, palette)) {
-        .Ok(png) => png
-        .Err(why) => fail CliError.about(path, why)
-    }
+    let pixels = wad.picture_pixels(stem.view_of(), picture, palette)
+    let png = png_bytes(picture.width, picture.height, move pixels) catch { e => fail e.about(path) }
     save(place, png, [path.clone()])?
     say("${place.display_safe()}: ${picture.width} by ${picture.height}")
-    true
 }
