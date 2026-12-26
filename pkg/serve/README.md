@@ -97,7 +97,7 @@ Players of Quake's own protocol only get the game's usual looks, as if they had 
 
 ### Those who only watch
 
-Players of QuakeWorld's protocol can join to watch, as FTEQW's and [our own](../../apps/bqclient/README.md#watching) do with `spectator 1`. They fly through walls and all, or see through the eyes of a player, with that player's weapon, health and ammunition. How many can come is up to the setting `maxspectators`: 8 at first, and up to 16. They take no player's place.
+Players of QuakeWorld's protocol can join to watch, as FTEQW's and [our own](../../PLAYING.md#watching) do with `spectator 1`. They fly through walls and all, or see through the eyes of a player, with that player's weapon, health and ammunition. How many can come is up to the setting `maxspectators`: 8 at first, and up to 16. They take no player's place.
 
 The game's program doesn't know that they're there, so they can't change how a game goes. All read what they say, and only the others who watch read what they say to their team. In a game where that's too much help, `maxspectators 0` keeps them out.
 

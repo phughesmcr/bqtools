@@ -52,7 +52,7 @@ level    e1m1
 #1       Ann, 0 frags, 0 minutes, 192.168.1.20:52793
 ```
 
-Players join from [bqwindow](../bqwindow/README.md), [bqclient](../bqclient/README.md#with-others), QuakeSpasm or FTEQW with `connect ADDRESS` in their console, and need the same game files. In ours and in FTEQW you move without lag, [however far away the server is](../../pkg/serve/README.md#without-lag). In FTEQW, give the port too: `connect ADDRESS:26000`. Over the internet, your router has to pass on UDP port 26000.
+Players join from [bqwindow](../bqwindow/README.md), [bqclient](../../PLAYING.md#with-others), QuakeSpasm or FTEQW with `connect ADDRESS` in their console, and need the same game files. In ours and in FTEQW you move without lag, [however far away the server is](../../pkg/serve/README.md#without-lag). In FTEQW, give the port too: `connect ADDRESS:26000`. Over the internet, your router has to pass on UDP port 26000.
 
 It runs [Hexen II](../../pkg/serve/README.md#hexen-ii) too, from a level such as `data1/pak0.pak:maps/demo1.bsp`. Our own clients and FTEQW can join that, and QuakeSpasm can't.
 

@@ -13,7 +13,7 @@ bqtools has tools for making Quake mods and levels, and an engine to play them i
 | | What's here | Start with |
 |---|---|---|
 | **[For modders](#for-modders)** | Compilers for QuakeC and for maps, a debugger, and a server that tests every level | [A mod, from nothing](examples/hop/README.md) |
-| **[For players](#for-players)** | Quake and Hexen II in a window, a web page or a terminal | [bqwindow](apps/bqwindow/README.md) |
+| **[For players](#for-players)** | Quake and Hexen II in a window, a web page or a terminal | [How to play](PLAYING.md) |
 | **[For Blood coders](#for-blood-coders)** | A compiler, a virtual machine, a renderer and a game server to read | [The tour](TOUR.md) |
 
 The repository is one Blood workspace:
@@ -81,7 +81,7 @@ These need Quake's files, or your own:
 
 ## For players
 
-**[bqwindow](apps/bqwindow/README.md)** plays Quake and [Hexen II](apps/bqwindow/README.md#hexen-ii) in a window, with menus, saved games, music, gamepads and games with others:
+**[bqwindow](apps/bqwindow/README.md)** plays Quake and [Hexen II](PLAYING.md#hexen-ii) in a window, with menus, saved games, music, gamepads and games with others:
 
 ```bash
 blood build bqwindow.main
@@ -95,6 +95,8 @@ Quake's own files aren't included. bqwindow finds them where Steam, GOG or Epic 
 ```bash
 ./bqwindow -basedir lite
 ```
+
+**[PLAYING.md](PLAYING.md)** is the manual: the keys, the menu, the settings and games with others.
 
 - **[An app to double-click](apps/bqwindow/README.md#an-app-to-double-click)** takes one more command.
 - **[bqweb](apps/bqweb/README.md)** is the same game in a web page, for one player. You make the page yourself.
@@ -256,6 +258,7 @@ These are milliseconds of processor time on an Apple M4 Pro, measured on 24 Dece
 
 ## More to read
 
+- [PLAYING.md](PLAYING.md): how to play.
 - [ROADMAP.md](ROADMAP.md): what comes next.
 - [DIFFERENCES.md](DIFFERENCES.md): what these tools do differently from others, on purpose.
 - [CONTRIBUTING.md](CONTRIBUTING.md): how to help.

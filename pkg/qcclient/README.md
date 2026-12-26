@@ -1,6 +1,6 @@
 # qcclient
 
-Runs the program that a game has for a player's own machine, its `csprogs.dat`, and the one for its menu, `menu.dat`. Most mods draw their status bar and the end of a level with one, and some draw all that the player sees, such as a view from above. [play](../play/session/program.blood) starts and feeds a program, and [bqwindow](../../apps/bqwindow/README.md#the-status-bar) shows it.
+Runs the program that a game has for a player's own machine, its `csprogs.dat`, and the one for its menu, `menu.dat`. Most mods draw their status bar and the end of a level with one, and some draw all that the player sees, such as a view from above. [play](../play/session/program.blood) starts and feeds a program, and [bqwindow](../../PLAYING.md#a-mods-own-bar-and-view) shows it.
 
 ```text
 let client = qcclient.Client.start(program, folders, qcclient.Setting { map: "e1m1", seats: 1, engine: "mine" }, moment, mut game)?
