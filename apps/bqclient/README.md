@@ -270,6 +270,9 @@ The game runs in 72 frames a second. The view goes on between them: whatever mov
 | `v_gunkick` | 2 | How your own shots kick the view: 0 not at all, 1 at once as in Quake, and 2 smoothly |
 | `scr_ofsx`, `scr_ofsy`, `scr_ofsz` | 0, 0, 0 | How far the camera is ahead of your eyes, to their right and above them. That's for pictures and films, so it does nothing with others in the game |
 | `r_enhancedmodels` | 1 | Whether monsters and items look as in the rerelease of Quake, if the game has its newer models, or an `.md3` beside the old one. What a mod brings itself always wins over that |
+| `gl_overbright` | 1 | Whether light can make a wall brighter than it was painted. 0 is duller, as in the first GLQuake |
+| `gl_fullbrights` | 1 | Whether some colours shine in the dark, as lamps, eyes and buttons do |
+| `r_fastsky` | 0 | 1 gives the sky one colour, that of its clouds, and leaves out its pictures |
 | `r_dynamic` | 1 | Whether explosions, shots, rockets and powers light up what's around them |
 | `gl_texturemode` | nn | How sharp textures are: `nn` is sharp, `ll` is smooth, and `nll` is sharp near by and smooth far away. [render](../../pkg/render/README.md#smooth-textures) has them all |
 | `r_waterwarp` | 1 | How far the view sways in water, slime and lava. 0 keeps it still |
@@ -284,6 +287,14 @@ The game runs in 72 frames a second. The view goes on between them: whatever mov
 | `contrast` | 1.3 | How many times as bright all of it is, after that |
 | `cl_yawspeed`, `cl_pitchspeed` | 140, 150 | How fast you turn, and look up and down, in degrees per second |
 | `cl_minpitch`, `cl_maxpitch` | -89, 89 | How far up and down you can look, in degrees. In Quake that's -70 and 80, and on a QuakeWorld server it's no more than that |
+
+Those who make levels have more. They'd show what others can't see, so they do nothing while somebody else is in the game, and no config keeps them:
+
+| Setting | |
+|---|---|
+| `r_fullbright 1` | No light and no shadows: all looks as it was painted |
+| `r_lightmap 1` | Grey walls, so that only the light on them shows |
+| `r_novis 1` | Draws what the level's table of visibility says is out of sight. What shows up then was wrongly left out |
 
 `view_cols 0` in the console changes one, and `seta view_cols 0` with `saveconfig` keeps it.
 

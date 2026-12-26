@@ -28,6 +28,7 @@ It draws the level with its textures, its light, its fog, its water and its sky,
 | [paste.blood](paste.blood) | A picture put over another |
 | [eights.blood](eights.blood) | Eight pixels side by side, which are worked out together |
 | [world.blood](world.blood) | A level made ready to draw, with the things that can be in it |
+| [style.blood](style.blood) | What of all that a world can do without |
 | [faces.blood](faces.blood) | Its faces, and how their textures and their light lie on them |
 | [textures.blood](textures.blood) | The pictures on its walls, and what each is for |
 | [paintings.blood](paintings.blood) | Pictures in files of their own that stand for those |
@@ -99,6 +100,10 @@ A picture of 4 by 3 shows as many degrees from left to right as `fov` says, and 
 While you stand still, most of the picture doesn't change. `renderer.renew` draws like `draw`, but it holds the new plan against the last one, polygon by polygon, and colours only what is around those that differ. What's between two of them stays as it is. It returns whether there were any. `picture.freshen(tone, mut bytes)` then brings the bytes for the window up to date in the same places. The picture is the same as a new one, and a test says so.
 
 `Scene.flow_time` holds back liquids, the sky and lights that flicker, which would change a lot of the picture in every frame. `renderer.may_show(picture, low, high)` says whether anything in a box could show, so that a monster behind a wall is no reason for another frame.
+
+### A world with less
+
+`World.new` takes a `Style`, which leaves things out: light brighter than a wall was painted (`has_overbright`), colours that shine in the dark (`has_shine`), all light (`has_light`), the pictures on the walls (`has_pictures`), the clouds and pictures in the sky (`has_clouds`), and what the level says about what can be seen from where (`has_sight`). It goes for what is added later too. To change it, make the world anew.
 
 ### Another way to draw
 
@@ -330,6 +335,7 @@ Everything has the shape, the place and the light that it has in FTEQW. In pictu
 - **A speck in view always has a pixel.** In a small picture, FTEQW's can be smaller than that, and then many of them don't show.
 - **A sprite that lies flat to you and is rolled** is turned by as many degrees as its angle says. FTEQW takes the degrees for radians, and Quake didn't.
 - **No sprite takes light.** FTEQW gives some to those with `!` in their name.
+- **A sky without clouds has the colour that its front clouds have on average.** In FTEQW and QuakeSpasm it can also be one that the player names.
 - **In a level without light, monsters look as they were painted**, like everything else in it. In FTEQW they are half black.
 
 ## What it can take
