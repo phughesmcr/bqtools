@@ -58,6 +58,8 @@ In each folder, loose files come before PAKs, and `pak1.pak` before `pak0.pak`.
 
 Two more files are looked for in the same places. `maps/NAME.ent` replaces the entities of the level `NAME`, which is how the rerelease's `ctf` puts its flags into id's levels. `localization/loc_english.txt` has the words.
 
+In a game of Hexen II, `data1` takes the place of `id1`. There `strings.txt` has the texts, and `maplist.txt` names the levels that need another program than `progs.dat`: `enter` and `resume` change to that, and the players keep what they have.
+
 `find_program` is for a level that comes without the name of a program. It takes the `progs.dat` of the level's own game, or else that of `id1`.
 
 `game.read_map()` and `game.read_files(names)` are for a host that shows the level: the file of the level that the game is on, and whichever others it needs, from the same places. A name that no place has is left out. `game.find_first(names)` says which of several files the game would take, such as a track of music as `.ogg` or `.mp3`.
@@ -68,6 +70,7 @@ Two more files are looked for in the same places. `maps/NAME.ent` replaces the e
 |---|---|
 | [engine.blood](engine.blood) | `Game`: entering levels and running frames |
 | [files.blood](files.blood) | `GameFiles`: finding and reading what a game needs |
+| [hexen.blood](hexen.blood) | The files that only Hexen II has |
 | [saves.blood](saves.blood) | Saving a game, and going on from a save |
 | [configs.blood](configs.blood) | Finding files with commands for the console |
 | [save_folder.blood](save_folder.blood) | `SaveFolder`: what a player keeps |

@@ -78,6 +78,8 @@ pub fn normal_of(way: bsp.Vec3) -> [i8; 3] { [rounded(way.x), rounded(way.y), ro
 priv fn rounded(x: f32) -> i8 { (std.f32.clamp(x, -1.0, 1.0) * 127.0).round().to_i8() }
 
 priv const VERSION: u32 = 6
+/// The version of Hexen II's mission pack, in which a vertex can have several places on the skin.
+priv const HEXEN_VERSION: u32 = 50
 
 /// The bits of its flags that matter to its looks.
 priv const SPINS: u32 = 8
@@ -116,9 +118,10 @@ priv const POSE_HEADER: u64 = 24
 /// Reads a model. Files for other games than Quake are refused.
 pub fn Model.from_bytes(d: [u8]) -> Model fails { Error } {
     let r = std.bytes.Reader.new(d)
-    if !std.bytes.starts_with(d, "IDPO") { fail .Damaged }
+    let is_hexen = std.bytes.starts_with(d, "RAPO")
+    if !is_hexen && !std.bytes.starts_with(d, "IDPO") { fail .Damaged }
     skip(mut r, 4)?
-    if number(mut r)? != VERSION { fail .Damaged }
+    if number(mut r)? != (if is_hexen { HEXEN_VERSION } else { VERSION }) { fail .Damaged }
     let (scale, origin) = (place(mut r)?, place(mut r)?)
     // How far it reaches, and where its eyes are.
     skip(mut r, 16)?
@@ -128,6 +131,7 @@ pub fn Model.from_bytes(d: [u8]) -> Model fails { Error } {
     skip(mut r, 4)?
     let flags = number(mut r)?
     skip(mut r, 4)?
+    let seam_count = if is_hexen { number(mut r)? } else { vertex_count }
     if skin_count == 0 || width == 0 || height == 0 || vertex_count < 3 || triangle_count == 0 || frame_count == 0 { fail .Damaged }
     let m = Model {
         width, height, skins: [], pictures: [], has_holes: flags & HAS_HOLES != 0, triangles: [], frames: [], vertices: [],
@@ -135,7 +139,8 @@ pub fn Model.from_bytes(d: [u8]) -> Model fails { Error } {
         trail: .from_flags(flags),
     }
     for _ in 0..skin_count { m.read_skin(mut r)? }
-    m.read_triangles(mut r, triangle_count)?
+    let seams = taken(mut r, seam_count.to_u64() * 12)?.to_vec()
+    for _ in 0..triangle_count { m.triangles.push(m.read_triangle(mut r, seams, is_hexen)?) }
     for _ in 0..frame_count { m.read_frame(mut r)? }
     // As in every engine, only a first skin with one picture gets this.
     if m.skins[0].picture_count == 1 { fill_background(mut m.pictures[0], width.to_u64()) }
@@ -187,32 +192,28 @@ priv fn read_intervals(mut r: std.bytes.Reader, count: u32) -> (u32, f32) fails 
     (count, if interval > 0.0 { interval } else { 0.1 })
 }
 
-/// Which place of the skin each vertex has, and then the triangles between them.
-priv fn Model.read_triangles(mut m: Model, mut r: std.bytes.Reader, count: u32) fails { Error } {
-    let seams = taken(mut r, m.vertex_count.to_u64() * 12)?.to_vec()
-    for _ in 0..count {
-        let is_front = number(mut r)? != 0
-        let corners = [NOWHERE; 3]
-        let is_whole = true
-        for corner in mut corners {
-            let vertex = number(mut r)?
-            if vertex >= m.vertex_count {
-                is_whole = false
-                continue
-            }
-            let at = vertex.to_u64() * 12
-            // The front of the body has the left half of the skin, and its back the right half. A vertex between them
-            // has its place on the left one.
-            let is_moved = std.bytes.load_u32_le(seams, at) != 0 && !is_front
-            corner = Corner {
-                vertex,
-                s: middle_of(seams, at + 4) + (if is_moved { m.width.to_f32() / 2.0 } else { 0.0 }),
-                t: middle_of(seams, at + 8),
-            }
-        }
+/// Reads a triangle. `seams` has the places on the skin: one for each vertex, unless the file is of Hexen II's own version,
+/// whose triangles say which place each corner has.
+priv fn Model.read_triangle(m: Model, mut r: std.bytes.Reader, seams: [u8], is_hexen: bool) -> Triangle fails { Error } {
+    let is_front = number(mut r)? != 0
+    let numbers = taken(mut r, 12)?.to_vec()
+    let corners = [NOWHERE; 3]
+    for i in 0..3 {
+        let vertex = if is_hexen { std.bytes.load_u16_le(numbers, i * 2).to_u32() } else { std.bytes.load_u32_le(numbers, i * 4) }
+        let seam = if is_hexen { std.bytes.load_u16_le(numbers, i * 2 + 6).to_u32() } else { vertex }
+        let at = seam.to_u64() * 12
         // As in FTEQW, a triangle that has a vertex too many isn't seen.
-        m.triangles.push(Triangle { corners: if is_whole { corners } else { [NOWHERE; 3] } })
+        if vertex >= m.vertex_count || at + 12 > seams.len() { return Triangle { corners: [NOWHERE; 3] } }
+        // The front of the body has the left half of the skin, and its back the right half. A vertex between them
+        // has its place on the left one.
+        let is_moved = std.bytes.load_u32_le(seams, at) != 0 && !is_front
+        corners[i] = Corner {
+            vertex,
+            s: middle_of(seams, at + 4) + (if is_moved { m.width.to_f32() / 2.0 } else { 0.0 }),
+            t: middle_of(seams, at + 8),
+        }
     }
+    Triangle { corners }
 }
 
 /// A triangle whose corners are all here covers nothing.
@@ -220,3 +221,25 @@ priv const NOWHERE: Corner = Corner { vertex: 0, s: 0.0, t: 0.0 }
 
 /// The middle of the texel whose number is there. It can be below 0.
 priv fn middle_of(d: [u8], at: u64) -> f32 { std.bytes.load_i32_le(d, at).to_f32() + 0.5 }
+
+/// The box around all of its poses: the low corner and the high one.
+pub fn Model.bounds(m: Model) -> (bsp.Vec3, bsp.Vec3) {
+    let (low, high) = ([255u8; 3], [0u8; 3])
+    for vertex in m.vertices {
+        for axis in 0..3 {
+            low[axis] = std.num.min(low[axis], vertex.place[axis])
+            high[axis] = std.num.max(high[axis], vertex.place[axis])
+        }
+    }
+    let (a, b) = (m.place_of(low), m.place_of(high))
+    // A scale below zero turns a model round.
+    (bsp.vec3(std.f32.min(a.x, b.x), std.f32.min(a.y, b.y), std.f32.min(a.z, b.z)), bsp.vec3(std.f32.max(a.x, b.x), std.f32.max(a.y, b.y), std.f32.max(a.z, b.z)))
+}
+
+priv fn Model.place_of(m: Model, p: [u8; 3]) -> bsp.Vec3 {
+    bsp.vec3(
+        p[0].to_f32() * m.scale.x + m.origin.x
+        p[1].to_f32() * m.scale.y + m.origin.y
+        p[2].to_f32() * m.scale.z + m.origin.z
+    )
+}

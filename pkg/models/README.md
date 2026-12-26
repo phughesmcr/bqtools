@@ -29,7 +29,7 @@ It read all 1263 models at hand: those of Quake and its mission packs, of LibreQ
 
 A skin is a flat picture on a plain background, in a colour that nobody was meant to see. In places a thin line of it would show at the edge of a monster. So the background of the first skin gets the colours next to it, and black further away, as in every engine.
 
-As in FTEQW, all poses of a frame and all pictures of a skin take as long as the first of them. Models of other games, with 16 bits for each number, are refused.
+As in FTEQW, all poses of a frame and all pictures of a skin take as long as the first of them. Those of Hexen II's mission pack, where a corner can have several places on the skin, are read too. Models of other games, with 16 bits for each number, are refused.
 
 The rerelease of Quake has a newer model beside most of the old ones, with bones and up to 1900 triangles. Its files don't say whether it spins or leaves a trail, so `Remake.from_bytes` takes the old model as well. Where all corners are in each frame is worked out once, when it's read. They go straight from there to the next frame, which is just where the bones would take them. So it draws like an old one, and all 63 of the rerelease take less than 20 MB together.
 
