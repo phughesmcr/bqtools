@@ -11,6 +11,7 @@ let game = disk.SearchPath { folders: [mod, id1] }
 let files = game.read(wanted)                           // what there is of so many files
 files.bytes                                             // by their names
 files.damaged                                           // and why those here can't be read
+game.find_broken()                                      // archives that nothing comes out of, and why
 game.find_first(["music/track02.ogg", "music/track02.mp3"])   // the one that the game would take
 game.find_all("maps", ".bsp")                           // every level, and where it is
 game.find_fitting("sound/*/*.wav")                      // every file that a pattern fits, with its size
