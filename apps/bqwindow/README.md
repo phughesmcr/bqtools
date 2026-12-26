@@ -168,13 +168,14 @@ Scripts took each of the four classes through the demo from November 1997 to its
 
 ## The view
 
-Each pixel of the window is one that [render](../../pkg/render/README.md) draws, in software and on every core. The game runs in 20 frames a second and the view goes on between them, as often as the display shows a new picture.
+Each pixel of the window is one that [render](../../pkg/render/README.md) draws, in software and on every core. On a Mac, the graphics card can do that instead, with [card](../../pkg/card/README.md): `vid_renderer metal` in the console, or "Drawn by" in the menu. The two pictures are the same but for a pixel here and there. If the card can't, the console says why and the processor goes on. The game runs in 20 frames a second and the view goes on between them, as often as the display shows a new picture.
 
 Nearly all [settings of bqclient](../bqclient/README.md#the-view) work here as well, such as `fov`, `gamma`, `contrast` and `gl_texturemode`, for smooth textures. These are different:
 
 | Setting | At first | |
 |---|---|---|
 | `r_renderscale` | 1 | How many pixels to draw across and down for each of the window's, from 0.1 to 2. Below 1 is faster, and above 1 has smoother edges |
+| `vid_renderer` | | Who draws the level: `metal` is the graphics card, `sw` the processor, and nothing whichever we think is best, which is the processor for now. FTEQW's other names, such as `gl` and `vk`, stand for the card too. A change shows at once |
 | `cl_maxfps` | 0 | How many pictures a second at most. 0 is as many as the display shows |
 | `crosshair` | 1 | What marks the middle of the view, where a shot goes: 1 is a cross, 2 a dot, and 0 nothing |
 
