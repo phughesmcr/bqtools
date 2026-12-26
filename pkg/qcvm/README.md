@@ -31,7 +31,26 @@ while vm.resume()? is .Some(builtin) {
 - Memory that a program asks for with `memalloc`, 64 MB of it in all, and its other functions. `fread` and `fwrite` bring it bytes of a file and back, `base64encode` and `base64decode` text, and `find_list` a list of entities, which goes by itself once nothing points into it. A host reads a `struct` that a program points at with `vm.read_words(pointer, count)`.
 - The state of a program that runs, as plain data. `vm.state()` takes it, and `vm.restore(state)` goes on from it to the same result. Everything in it goes by name, so it also fits a program that was changed since, and `restore` says what that has no place for. As in FTEQW, blocks of `memalloc` aren't in it.
 
-What draws, plays sounds or reads messages on a player's machine is in [qcclient](../qcclient/README.md). What needs a model, such as its frames and bones, is in qcserver as well. What a program asks for in vain is in two more tables. [One](table/absent.blood) has what this engine has no use for, or not yet. [The other](table/barred.blood) has what a program could do harm with, such as sending to any address, downloading or databases. The program hears that it didn't work, and goes on.
+What draws, plays sounds or reads messages on a player's machine is in [qcclient](../qcclient/README.md). What needs a model, such as its frames and bones, is in qcserver as well.
+
+## What programs ask for in vain
+
+FTEQW has 785 names for its builtins, and 729 of them do something in one of its three kinds of program. All are known here:
+
+| | |
+|---|---|
+| Work | 556. 39 of those are [second names](table/names.blood) for others, such as `tq_strlen` for `strlen` |
+| Are [absent](table/absent.blood) | 157, which this engine has no use for, or not yet. Each has its reason there |
+| Are [barred](table/barred.blood) | 16, with which a program could do harm, such as sending to any address, downloading or databases |
+
+A program that asks for one of the last two hears that it didn't work, and goes on. Of the 108 programs in the games and mods that we have, 95 ask for none that is absent, or only for `logfrag`, which notes down who killed whom. The others are:
+
+| Program | Asks in vain for |
+|---|---|
+| Nuclide and FreeCS | Bodies that fall by physics, brushes and land to edit, ways through a level, consoles on the page, and shaders, skins and fonts. Nuclide's menu also asks for lists of servers and of packages |
+| The rerelease | `ex_walkpathtogoal`: its monsters find no way, and walk as they always did. `mg3` also draws boxes for whoever makes a level |
+| `csqctest`, FTEQW's example | A browser on the page, land to edit, and news of single models |
+| Top-Down Quake | One shader |
 
 ## Speed
 

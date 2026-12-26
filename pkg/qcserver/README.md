@@ -62,6 +62,7 @@ What FTEQW and DarkPlaces let programs ask for besides works as there, but for t
 - **`soundlength` works without speakers.** FTEQW's server says 0 for all of them.
 - **`getlight` knows the light also without a screen.** FTEQW's dedicated server says the same grey everywhere.
 - **Whatever hangs on something that is pitched and turned stays in its place there.** FTEQW and DarkPlaces do the two turns in the wrong order.
+- **`rotatevectorsbytag` turns the program's directions as the bone has turned**, as the QuakeC does that `csqctest` has in its place. FTEQW turns them the other way round.
 - **Bones go from any skeleton to any other**, whichever way each has them. FTEQW's `skel_copybones` leaves one of the two ways out.
 - **A new skeleton is in the first pose** until the program says otherwise, and the number of a deleted one can come again at once. There can be 1024 of them.
 - **A frame goes over into one other.** FTEQW has a third and a fourth, and Half-Life's controllers. `skel_build_ptr` does take four. Bones that fall by themselves, with `skel_ragupdate`, aren't there.

@@ -44,8 +44,8 @@ When a program fails, or runs for more than 20 million statements in one call, t
 | The program has | `CSQC_Init`, `CSQC_WorldLoaded`, `CSQC_UpdateView`, `CSQC_DrawHud`, `CSQC_DrawScores`, `CSQC_InputEvent`, `CSQC_Input_Frame`, `CSQC_ConsoleCommand`, `CSQC_Ent_Update`, `CSQC_Ent_Remove`, `CSQC_Parse_Event`, `CSQC_Parse_StuffCmd`, `CSQC_Parse_Print`, `CSQC_Parse_CenterPrint`, `CSQC_Parse_Damage`, `CSQC_Parse_TempEntity`, `CSQC_Event_Sound` |
 | It's told | `time`, `cltime`, `frametime`, `clframetime`, `mapname`, `maxclients`, `deathmatch`, `coop`, `intermission`, `intermission_time`, `total_monsters`, `total_secrets`, `player_localentnum`, `player_localnum`, and the title of the level in `world.message` |
 | It can ask | [`getstatf` and its relatives, and about players](../qcvm/table/clients.blood). `sendevent` asks the game's own program |
-| It can draw | [Pictures, letters, lines and boxes](../qcvm/table/drawing.blood), turned, cut out or cut off |
-| It can show | [Views of the level](../qcvm/table/views.blood), any number of them, with the game's things, its own, and lamps |
+| It can draw | [Pictures, letters, lines and boxes](../qcvm/table/drawing.blood), turned, cut out or cut off, and text in lines that fit a box. A picture can be a frame of a sprite, or the program's own, from its memory or the bytes of a file |
+| It can show | [Views of the level](../qcvm/table/views.blood), any number of them, with the game's things, its own, and lamps. A lamp can stay until the program changes it, and a thing can have light of its own |
 | It can make | [Shapes, lines and ribbons](../qcvm/table/shapes.blood) in the level or on the page, and pictures on the level's walls |
 | It can move | [The bones](../qcvm/table/skeletons.blood) of its things, if their models have any |
 | It can change | Its own sounds while they play, with `soundupdate` and `stopsound`. `getsoundtime` says how far they are |
@@ -70,6 +70,8 @@ On an M4 Pro, in a window of 2880 by 1800 pixels, the bar of Arcane Dimensions t
 - **Lines and ribbons turn to the eye that the view has in the end**, wherever it was when the program made them. A ribbon is as wide from every side, and in FTEQW it gets thin for who looks along it.
 - **A shape shows from its front**, unless its flags ask for both sides. In FTEQW a script of the game's for the picture can ask for that too. Such scripts aren't read here.
 - **A shape whose picture is missing doesn't show.** FTEQW shows a pattern in its place.
+- **A thing with light of its own is as bright from all sides.** FTEQW's `addentity_lighting` also takes a direction for it.
+- **`r_uploadimage` takes red, green, blue and alpha, or a file.** FTEQW knows more forms, for the graphics card. A program's own pictures have room for 256 MiB.
 - **Doors and lifts get no pictures on them**, only the level itself does, as in FTEQW. But a picture ends in the middle of nowhere here if its wall does, and leaves water and sky alone.
 - **A line break begins a new line at the left edge of the text.** FTEQW goes on at the same distance from it.
 - **`CSQC_Parse_Print` always hears of level 2**, as Quake's servers don't tell how important a text is.
