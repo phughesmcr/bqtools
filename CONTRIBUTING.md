@@ -29,6 +29,8 @@ blood test
 
 The last build takes `wasm-ld`, from LLVM's `lld`. GitHub also runs the programs in `examples/` and checks what they print.
 
+Blood keeps what it has worked out in `~/.cache/blood/v1/ws`, in a folder for each checkout. The file `origin` in there names the checkout. A folder can grow to gigabytes, and nothing clears it yet, so delete it when you delete the checkout. `BLOOD_DB=<folder>` has Blood use another one, which has to be outside the checkout.
+
 - **Add a test** beside the code, in its `_tests.blood` file. No test needs game files: tests write their own small programs and levels, or use the ones in `examples/`.
 - **Don't add game data**, or anything made from it.
 - **Match the engines where a mod could tell.** A mod or a level that works elsewhere has to work here. When in doubt, [FTEQW](https://github.com/fte-team/fteqw/tree/f09ac7cccd2d713ddf881d3f1324703082c2cfe4) is right: that commit, playing Quake in single player with its default settings. Where the code does something odd, a comment says whether the engines do it too.

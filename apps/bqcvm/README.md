@@ -2,7 +2,7 @@
 
 `bqcvm`, short for Blood QCVM, looks into programs for the Quake VM, turns them back into QuakeC and runs their functions. The VM itself is a library, [qcvm](../../pkg/qcvm/README.md), which also says how fast it is and how it's checked.
 
-You need [Blood](https://github.com/anomalyco/blood) 0.0.22 and Clang 16 or later, but not Quake. Blood runs on macOS 15 or later on Apple silicon, and on Linux. It changes quickly before version 1.0, so another version may not build this.
+You need [Blood](https://github.com/anomalyco/blood) 0.0.23 and Clang 16 or later, but not Quake. Blood runs on macOS 15 or later on Apple silicon, and on Linux. It changes quickly before version 1.0, so another version may not build this.
 
 From the root of the repository:
 

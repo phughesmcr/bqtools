@@ -38,7 +38,7 @@ Apart from the pictures it draws on, it has no textures in Metal's sense. Texels
 
 ## Why the shaders aren't in Blood
 
-Blood has a package for shaders, `shader`. In 0.0.22 its shaders say what each pixel of a rectangle shows. They have no triangles whose corners they could place, and no textures or lists to read from. So these are in Metal's own language. They're text in a file of Blood, because Blood can't yet put another file into a program while it compiles. What they share with the rest is written only once: the structs are Blood's, and its package `abi` makes Metal's declarations of them. If a shader is wrong, a test says in which line.
+Blood has a package for shaders, `shader`. In 0.0.23 its shaders say what each pixel of a rectangle shows. They have no triangles whose corners they could place, and no textures or lists to read from. So these are in Metal's own language. They're text in a file of Blood, because Blood can't yet put another file into a program while it compiles. What they share with the rest is written only once: the structs are Blood's, and its package `abi` makes Metal's declarations of them. If a shader is wrong, a test says in which line.
 
 ## How it reaches the system
 
