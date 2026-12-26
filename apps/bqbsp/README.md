@@ -83,6 +83,8 @@ $ ./bqlight -lmshift 2 room.bsp
 error: `-lmshift` isn't an option here: `--units-per-sample` makes light finer
 ```
 
+LibreQuake has a script that builds its levels, with other options for each. Its 92 maps went through all three tools with just those. With a load of about 24 on 12 cores, `bqbsp` took 10 seconds for all of them, `bqvis` two minutes for 73, and `bqlight` 160 seconds, 40 of them with `-extra4`. The script asks `bqvis` for one more, but that has a hole.
+
 ## Which game
 
 TrenchBroom writes the game into the first line of a map, as in `// Game: Half-Life`, and `bqbsp` believes that. `--game` says it for a map without such a line, or another one. Without either, the level is for Quake.
