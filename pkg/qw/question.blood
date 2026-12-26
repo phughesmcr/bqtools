@@ -1,0 +1,143 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Follows cl_main.c and sv_main.c in QuakeWorld, and net_master.c in FTEQW. Copyright id Software and others: see COPYRIGHT.
+
+/// What's said outside of a connection: to be let in, to see what goes on at a server, and to find one.
+namespace qw
+
+@derive(Eq, Show)
+pub enum Question {
+    /// A number, please, to prove that answers reach the player.
+    Challenge
+    /// May I play? `port` is a number that the player's machine makes up, and `info` says who it is.
+    Connect { port: u16, challenge: i32, info: Info }
+    /// What's going on there?
+    Status
+    /// Which servers are there? This is for a master, which knows them.
+    Servers
+}
+
+@derive(Eq, Show)
+pub enum Answer {
+    Challenge { number: i32 }
+    Welcome
+    /// Often why the player can't get in.
+    Print { text: Vec<u8> }
+    Status(ServerStatus)
+    Servers { addresses: Vec<std.sys.SocketAddr> }
+}
+
+/// What a list of servers shows.
+@derive(Eq, Show)
+pub struct ServerStatus {
+    /// `hostname`, `map`, `maxclients` and others.
+    pub rules: Info
+    pub players: Vec<PlayerStatus>
+}
+
+@derive(Eq, Show)
+pub struct PlayerStatus {
+    pub name: Vec<u8>
+    pub frags: i32
+    pub minutes: u32
+    /// How long the player's packets take, in milliseconds.
+    pub ping: u32
+    /// The shirt in the upper four bits, and the trousers in the lower.
+    pub colours: u8
+}
+
+/// What all of these start with, where other packets have a number.
+priv const OUTSIDE: [u8; 4] = [0xff, 0xff, 0xff, 0xff]
+
+/// Where a server is if its address doesn't say, and where a master is.
+pub const PORT: u16 = 27_500
+pub const MASTER_PORT: u16 = 27_000
+
+/// Whether a packet is from outside of a connection.
+pub fn is_outside(packet: [u8]) -> bool { std.bytes.starts_with(packet, OUTSIDE) }
+
+/// The packet that asks this.
+pub fn Question.write(q: Question) -> Vec<u8> {
+    let bytes = OUTSIDE.to_vec()
+    match q {
+        .Challenge => bytes.push_str("getchallenge\n")
+        .Connect { port, challenge, info } => {
+            bytes.push_str("connect $PROTOCOL $port $challenge \"")
+            bytes.push_bytes(info.text())
+            bytes.push_str("\"\n")
+        }
+        .Status => bytes.push_str("status\n")
+        .Servers => bytes.push_str("c\n\0")
+    }
+    bytes
+}
+
+/// Reads an answer, or says that it's none.
+pub fn Answer.read(packet: [u8]) -> Option<Answer> {
+    if !is_outside(packet) || packet.len() < 5 { return .None }
+    let body = packet[5..]
+    match packet[4] {
+        'c' => .Some(.Challenge { number: leading_number(body)? })
+        'j' => .Some(.Welcome)
+        'n' if std.bytes.starts_with(body, b"\\") => .Some(.Status(read_status(body)))
+        'n' => .Some(.Print { text: body[..std.bytes.find_byte(body, 0, body.len(), 0)].to_vec() })
+        'd' if std.bytes.starts_with(body, b"\n") => .Some(.Servers { addresses: read_addresses(body[1..]) })
+        _ => .None
+    }
+}
+
+/// FTEQW puts more behind the number, which says what else it can do.
+priv fn leading_number(text: [u8]) -> Option<i32> {
+    let start: u64 = if std.bytes.starts_with(text, b"-") { 1 } else { 0 }
+    let end = start
+    while end < text.len() && text[end] >= '0' && text[end] <= '9' { end += 1 }
+    let number = std.num.parse_i64(std.text.from_utf8_lossy(text[..end])) ?? return .None
+    if number < std.i32.MIN.to_i64() || number > std.i32.MAX.to_i64() { .None } else { .Some(number.to_i32()) }
+}
+
+/// The rules are in the first line, and a player in each of the others.
+priv fn read_status(body: [u8]) -> ServerStatus {
+    let text = body[..std.bytes.find_byte(body, 0, body.len(), 0)]
+    let start = std.bytes.find_byte(text, 0, text.len(), '\n')
+    let players: Vec<PlayerStatus> = []
+    let at = start
+    while at < text.len() {
+        let end = std.bytes.find_byte(text, at + 1, text.len(), '\n')
+        if read_player(text[at..end]) is .Some(player) { players.push(player) }
+        at = end
+    }
+    ServerStatus { rules: Info.read(text[..start]), players }
+}
+
+/// Such as `12 5 33 48 "Ranger" "base" 4 13`: who, frags, minutes, ping, name, skin and colours.
+priv fn read_player(line: [u8]) -> Option<PlayerStatus> {
+    let parts = words_of(line)
+    if parts.len() < 8 { return .None }
+    let numbers = [leading_number(part) ?? 0 for part in parts]
+    .Some(PlayerStatus {
+        name: parts[4].clone()
+        frags: numbers[1]
+        minutes: std.num.max(numbers[2], 0).to_u32()
+        ping: std.num.max(numbers[3], 0).to_u32()
+        colours: std.num.clamp(numbers[6], 0, 13).to_u8() << 4 | std.num.clamp(numbers[7], 0, 13).to_u8()
+    })
+}
+
+/// The words of a line. One in quotes can have spaces.
+fn words_of(line: [u8]) -> Vec<Vec<u8>> {
+    let list: Vec<Vec<u8>> = []
+    let at: u64 = 0
+    while words.next(line, mut at) is .Some(word) { list.push(word) }
+    list
+}
+
+/// Four bytes of address and two of port for each server. Those that can't be one are left out.
+priv fn read_addresses(body: [u8]) -> Vec<std.sys.SocketAddr> {
+    let list: Vec<std.sys.SocketAddr> = []
+    let r = std.bytes.Reader.new(body)
+    while r.u32_be() is .Some(bits) && r.take(2) is .Some(port) {
+        let address = std.sys.SocketAddr.v4(std.sys.Ipv4Addr.from_bits(bits), port[0].to_u16() << 8 | port[1].to_u16())
+        // An address that starts with 0 is nobody's, and from 224 on it's for many at once.
+        if address.port() != 0 && bits >> 24 != 0 && bits >> 24 < 224 { list.push(address) }
+    }
+    list
+}

@@ -1,0 +1,305 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Follows cl_main.c, cl_parse.c and cl_input.c in QuakeWorld. Copyright id Software and others: see COPYRIGHT.
+
+/// A player's side of the game: asks a server to be let in, goes through what it wants before a level starts, and plays.
+///
+/// Packets go in and come out as bytes, and time is a number of nanoseconds, so a game works the same over any network,
+/// and in a test without one.
+namespace qw
+
+pub struct Guest {
+    /// Where to send everything.
+    pub server: std.sys.SocketAddr
+    /// Who the player is. Change it with `set_info`.
+    priv info: Info
+    /// A number that the player's machine makes up for itself.
+    priv port: u16
+    priv stage: Stage = .Asking { challenge: .None }
+    /// When it last asked, how often, and what the server said to it.
+    priv asked: u64 = 0
+    priv times: u64 = 0
+    priv reason: Vec<u8> = []
+    priv channel: Channel
+    priv listener: Listener
+    /// The start of the next level, while the names of its models and sounds come in.
+    priv welcome: Option<Welcome> = .None
+    priv models: Vec<str> = []
+    priv sounds: Vec<str> = []
+    /// The number that commands have to repeat.
+    priv count: i32 = 0
+    /// Whether the player's machine has loaded the level.
+    priv is_ready: bool = false
+    /// The last steps, the newest last.
+    priv steps: [movement.Step; 3] = [movement.Step {}; 3]
+    /// A bit for each of the last packets from the server, which is 0 if it got lost.
+    priv arrivals: u64 = std.u64.MAX
+    priv download: Option<Download> = .None
+    /// The start of a line that the server hasn't finished.
+    priv unfinished: Vec<u8> = []
+    priv news: Vec<News> = []
+    priv packets: Vec<Vec<u8>> = []
+}
+
+@derive(Copy, Eq, Show)
+priv enum Stage {
+    /// Until the server gives a number, that's what to ask for. Then it's to be let in.
+    Asking { challenge: Option<i32> }
+    /// Between two levels, or before the first.
+    Joining
+    Playing
+    Over
+}
+
+const SECOND: u64 = 1_000_000_000
+
+/// How often to ask, a second apart.
+priv const MOST_TIMES: u64 = 10
+
+/// A number that a server gives is good for a while only. So start over after asking with it so often.
+priv const TIMES_PER_NUMBER: u64 = 4
+
+priv const TIMEOUT: u64 = 60 * SECOND
+
+/// The longest line of commands.
+priv const LONGEST_LINE: u64 = 2048
+
+/// A player who wants to join. `port` is any number, but another one for each game on the same machine. The first `tick`
+/// asks.
+pub fn Guest.new(server: std.sys.SocketAddr, port: u16, move info: Info) -> Guest {
+    Guest { server, port, info, channel: Channel.new(0, .Player { port }), listener: Listener.new() }
+}
+
+/// Takes what came in through the player's socket.
+pub fn Guest.receive(mut g: Guest, now: u64, from: std.sys.SocketAddr, packet: [u8]) {
+    if from != g.server { return }
+    match g.stage {
+        .Asking { .. } => if Answer.read(packet) is .Some(answer) { g.take_answer(now, answer) }
+        .Joining | .Playing => {
+            if is_outside(packet) { return }
+            let .Some(arrival) = g.channel.receive(now, packet) else { return }
+            g.arrivals = (if arrival.lost < 63 { g.arrivals << (arrival.lost + 1) } else { 0 }) | 1
+            let heard = g.listener.hear(arrival.number, arrival.bytes) catch { error => return g.finish(.Nonsense(error)) }
+            g.take_heard(arrival.acknowledged, heard)
+        }
+        .Over => {}
+    }
+}
+
+priv fn Guest.take_answer(mut g: Guest, now: u64, move answer: Answer) {
+    match answer {
+        .Challenge { number } => {
+            g.stage = .Asking { challenge: .Some(number) }
+            g.ask()
+        }
+        .Print { text } => g.reason = text
+        .Welcome => {
+            g.stage = .Joining
+            g.channel.heard = now
+            g.news.push(.Welcome)
+            g.command(b"new")
+        }
+        _ => {}
+    }
+}
+
+priv fn Guest.ask(mut g: Guest) {
+    let .Asking { challenge } = g.stage else { return }
+    g.packets.push(match challenge {
+        .Some(number) => Question.Connect { port: g.port, challenge: number, info: g.info.clone() }.write()
+        .None => Question.Challenge.write()
+    })
+}
+
+/// Picks out what's for the connection, and passes on the rest.
+priv fn Guest.take_heard(mut g: Guest, acknowledged: u32, move heard: Heard) {
+    let rest: Vec<Message> = []
+    let Heard { messages, sight } = heard
+    for message in move messages {
+        match message {
+            .Welcome(welcome) => g.start_level(welcome)
+            .Sounds(names) => g.take_sounds(names)
+            .Models(names) => g.take_models(names)
+            .Download { percent, bytes } => g.take_piece(percent, bytes)
+            .Common(.Command { text }) => g.take_commands(text)
+            .Common(.Disconnect) => g.finish(.Dismissed)
+            other => rest.push(other)
+        }
+    }
+    if g.stage is .Over || rest.is_empty() && sight is .None { return }
+    g.news.push(.Heard { acknowledged, heard: Heard { messages: rest, sight } })
+}
+
+priv fn Guest.start_level(mut g: Guest, move welcome: Welcome) {
+    // FTEQW's server says nothing about the new level while it sends a file, and that was for the old one.
+    if g.download is .Some(_) { g.take_piece(0, .None) }
+    g.stage = .Joining
+    g.count = welcome.count
+    g.is_ready = false
+    g.welcome = .Some(welcome)
+    g.models.clear()
+    g.sounds.clear()
+    g.ask_from("soundlist", 0)
+}
+
+/// Asks for a list from this place on. The server sends as many as fit into a packet, and says how to go on.
+priv fn Guest.ask_from(mut g: Guest, list: str, place: u8) { g.command(std.bytes.of_str("$list ${g.count} $place")) }
+
+priv fn Guest.take_sounds(mut g: Guest, move names: Names) {
+    if g.welcome is .None || g.sounds.len() != names.after.to_u64() { return }
+    g.sounds.append_move(names.names)
+    if names.next != 0 { g.ask_from("soundlist", names.next) } else { g.ask_from("modellist", 0) }
+}
+
+priv fn Guest.take_models(mut g: Guest, move names: Names) {
+    if g.welcome is .None || g.models.len() != names.after.to_u64() { return }
+    g.models.append_move(names.names)
+    if names.next != 0 { return g.ask_from("modellist", names.next) }
+    let .Some(welcome) = std.mem.take(mut g.welcome) else { return }
+    g.news.push(.Level(Level { welcome, models: std.mem.take(mut g.models), sounds: std.mem.take(mut g.sounds) }))
+}
+
+/// The level is there. `checksum` is what `level_checksum` says about its file.
+pub fn Guest.ready(mut g: Guest, checksum: u32) {
+    if !(g.stage is .Joining) { return }
+    g.is_ready = true
+    g.command(std.bytes.of_str("prespawn ${g.count} 0 ${checksum.cast_signed()}"))
+}
+
+/// Asks for a file that the level needs, and says whether it did. It doesn't ask for one that `may_download` is against,
+/// nor for a second one at the same time.
+pub fn Guest.fetch(mut g: Guest, path: str) -> bool {
+    if g.download is .Some(_) || !may_download(path) { return false }
+    g.download = .Some(Download { path: path.clone() })
+    g.command(std.bytes.of_str("download $path"))
+    true
+}
+
+/// How many percent of a file have come, if one is on its way.
+pub fn Guest.fetched(g: Guest) -> Option<u8> { .Some(g.download?.percent) }
+
+priv fn Guest.take_piece(mut g: Guest, percent: u8, move piece: Option<Vec<u8>>) {
+    let .Some(file) = std.mem.take(mut g.download) else { return }
+    match file.take(percent, piece) {
+        .More => {
+            g.download = .Some(file)
+            g.command(b"nextdl")
+        }
+        .Done { bytes } => g.news.push(.File { path: file.path, bytes: .Some(bytes) })
+        .Failed => g.news.push(.File { path: file.path, bytes: .None })
+    }
+}
+
+/// Has the server run a command, such as `say hello` or `kill`. It arrives, and in order.
+pub fn Guest.command(mut g: Guest, text: [u8]) {
+    if g.stage is .Joining | .Playing {
+        let w = Writer.new()
+        w.push_request(.Command { text: text.to_vec() }, 0)
+        g.channel.send(w.into_bytes()) catch { Full {} => g.finish(.Overrun) }
+    }
+}
+
+/// Changes who the player is, and tells the server.
+pub fn Guest.set_info(mut g: Guest, name: [u8], value: [u8]) {
+    let key = plain(name)
+    g.info.set(key, value)
+    let command = b"setinfo \"".to_vec()
+    command.push_bytes(key)
+    command.push_str("\" \"")
+    command.push_bytes(g.info.get(key) ?? [])
+    command.push('"')
+    g.command(command)
+}
+
+/// What the player does in a step, and what to send to the server. A player's machine calls it for each step, at most 77
+/// times a second, also while it loads. It returns the number of the packet that the step went with, if it did.
+pub fn Guest.tick(mut g: Guest, now: u64, step: movement.Step) -> Option<u32> {
+    if g.stage is .Asking { .. } { g.ask_again(now) }
+    if !(g.stage is .Joining | .Playing) { return .None }
+    if now > g.channel.heard + TIMEOUT {
+        g.finish(.TimedOut)
+        return .None
+    }
+    let packet = g.channel.next_number()
+    let w = Writer.new()
+    if g.stage is .Playing {
+        g.steps = [g.steps[1], g.steps[2], rounded(step)]
+        w.push_request(.Moves(Moves { loss: g.loss(), steps: g.steps }), packet)
+        // The server has forgotten what's older.
+        let whole = g.listener.last_whole()
+        if whole is .Some(last) && std.u32.saturating_sub(packet, last) < MOST_KEPT - 1 {
+            w.push_request(.Since { packet: (last & 0xff).to_u8() }, packet)
+        }
+    }
+    g.packets.push(g.channel.next_packet(w.bytes()))
+    if g.stage is .Playing { .Some(packet) } else { .None }
+}
+
+priv fn Guest.ask_again(mut g: Guest, now: u64) {
+    if g.times > 0 && now < g.asked + SECOND { return }
+    if g.times == MOST_TIMES { return g.finish(.NoAnswer { reason: std.mem.take(mut g.reason) }) }
+    if g.times % TIMES_PER_NUMBER == 0 { g.stage = .Asking { challenge: .None } }
+    g.asked = now
+    g.times += 1
+    g.ask()
+}
+
+/// How many of a hundred packets from the server got lost lately.
+pub fn Guest.loss(g: Guest) -> u8 { ((64 - g.arrivals.popcount()) * 100 / 64).to_u8() }
+
+/// Says goodbye.
+pub fn Guest.leave(mut g: Guest) {
+    if !(g.stage is .Joining | .Playing) { return }
+    let w = Writer.new()
+    w.push_request(.Command { text: b"drop".to_vec() }, 0)
+    // Nobody waits for an answer, so make it likely that one of them gets there.
+    for _ in 0..3 { g.packets.push(g.channel.next_packet(w.bytes())) }
+    g.stage = .Over
+}
+
+/// What happened since the last call, in order.
+pub fn Guest.take_news(mut g: Guest) -> Vec<News> { std.mem.take(mut g.news) }
+
+/// What to send to `server` since the last call.
+pub fn Guest.take_packets(mut g: Guest) -> Vec<Vec<u8>> { std.mem.take(mut g.packets) }
+
+fn Guest.finish(mut g: Guest, move ending: Ending) {
+    g.stage = .Over
+    g.news.push(.Over(ending))
+}
+
+/// Takes console commands from the server. A line can come in pieces.
+priv fn Guest.take_commands(mut g: Guest, text: [u8]) {
+    for letter in text {
+        if letter == '\n' {
+            let line = std.mem.take(mut g.unfinished)
+            g.obey(line)
+        } else if g.unfinished.len() < LONGEST_LINE {
+            g.unfinished.push(letter)
+        }
+    }
+}
+
+/// The few commands that are about the connection. No other one does anything here.
+priv fn Guest.obey(mut g: Guest, line: [u8]) {
+    let at: u64 = 0
+    let first = words.next(line, mut at) ?? return
+    match std.text.from_utf8_lossy(first) {
+        "cmd" => g.command(line[std.num.min(at + 1, line.len())..])
+        // Players of the first QuakeWorld load each other's skins here.
+        "skins" => if g.stage is .Joining && g.is_ready {
+            g.command(std.bytes.of_str("begin ${g.count}"))
+            g.stage = .Playing
+            g.news.push(.Playing)
+        }
+        "changing" => {
+            g.stage = .Joining
+            g.news.push(.Changing)
+        }
+        "reconnect" => {
+            g.stage = .Joining
+            g.command(b"new")
+        }
+        "fullserverinfo" => g.news.push(.Rules(Info.read(words.next(line, mut at) ?? [])))
+        _ => g.news.push(.Command { line: line.to_vec() })
+    }
+}

@@ -220,6 +220,7 @@ This is one Blood workspace. The apps are commands to build and run, and the pac
 | [net](pkg/net/README.md) | Connections between a server and its players |
 | [serve](pkg/serve/README.md) | A game for players on other machines |
 | [movement](pkg/movement/README.md) | How a QuakeWorld player walks, jumps and swims |
+| [qw](pkg/qw/README.md) | QuakeWorld's messages, and a player's side of its connection |
 | [demo](pkg/demo/README.md) | Reads and writes recorded games |
 | [speaker](pkg/speaker/README.md) | Plays sound that a program makes as it goes |
 | [gamepad](pkg/gamepad/README.md) | Reads the sticks, triggers and buttons of a gamepad, and shakes it |

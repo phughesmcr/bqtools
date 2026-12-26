@@ -1,0 +1,331 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Follows cl_parse.c and cl_ents.c in QuakeWorld, and cl_parse.c in FTEQW. Copyright id Software and others: see COPYRIGHT.
+
+/// Reading messages, one after another.
+///
+/// The bytes come from strangers. What can't be a message ends in an `Error`, and nothing in them makes this take more
+/// memory than some 100 bytes for each of theirs.
+namespace qw
+
+/// Goes through the messages in some bytes, which it doesn't copy.
+@derive(Copy)
+pub struct Reader {
+    /// QuakeWorld writes numbers, and most messages, as Quake does.
+    priv base: protocol.Reader
+    /// All of them, with those that `base` is done with.
+    priv bytes: [u8]
+    priv is_whole_game: bool
+}
+
+/// Reads what a server sent to a player.
+pub fn Reader.new(bytes: [u8]) -> Reader {
+    Reader { base: protocol.Reader.new(protocol.NETQUAKE, bytes), bytes, is_whole_game: false }
+}
+
+/// Reads what a server put into a recording of the whole game, `.mvd`, where some messages have another form.
+pub fn Reader.for_whole_game(bytes: [u8]) -> Reader { Reader { is_whole_game: true, ..Reader.new(bytes) } }
+
+/// The next message, or none at the end. Nobody knows where the next one starts after an error, so the rest is lost.
+pub fn Reader.next(mut r: Reader) -> Option<Message> fails { protocol.Error } {
+    if r.base.remaining() == 0 { return .None }
+    .Some(r.message() catch {
+        error => {
+            r.base = protocol.Reader.new(protocol.NETQUAKE, [])
+            fail error
+        }
+    })
+}
+
+/// How many bytes are left.
+pub fn Reader.remaining(r: Reader) -> u64 { r.base.remaining() }
+
+priv fn Reader.message(mut r: Reader) -> Message fails { protocol.Error } {
+    let ahead = r.base
+    let code = ahead.byte()?
+    let hit: Option<Hit> = if code == EFFECT { kind_of_hit(ahead) } else { .None }
+    if is_shared(code) || code == TURN && !r.is_whole_game || code == EFFECT && hit is .None {
+        return .Common(r.base.next()? ?? fail .Unfinished)
+    }
+    let _ = r.base.byte()?
+    match code {
+        DISCONNECT => {
+            // A recording says here that it's over.
+            if r.is_whole_game { let _ = r.base.text()? }
+            .Common(.Disconnect)
+        }
+        STAT => .Common(.Stat { stat: r.base.byte()?, value: r.base.byte()?.to_i32() })
+        LARGE_STAT => .Common(.Stat { stat: r.base.byte()?, value: r.base.long()? })
+        SOUND => .Common(.Sound(r.sound()?))
+        MUSIC => {
+            let track = r.base.byte()?
+            .Common(.Music { track, next: track })
+        }
+        EFFECT => r.hits(hit ?? .Gunshot)?
+        WELCOME => .Welcome(r.welcome()?)
+        MODELS => .Models(r.names()?)
+        SOUNDS => .Sounds(r.names()?)
+        PRINT => .Print { kind: r.print_kind()?, text: r.base.text()? }
+        TURN => .PlayerTurn { player: r.base.byte()?, angles: r.base.angles(.Bytes)? }
+        PLAYER if r.is_whole_game => .PlayerUpdate(r.player_update()?)
+        PLAYER => .Player(r.player()?)
+        ENTITIES => .Entities { since: .None, changes: r.entity_changes()? }
+        CHANGED_ENTITIES => .Entities { since: .Some(r.base.byte()?), changes: r.entity_changes()? }
+        NAILS => .Nails(r.nails(false)?)
+        NUMBERED_NAILS => .Nails(r.nails(true)?)
+        FLASH => .Flash { entity: r.base.short()? }
+        SMALL_KICK => .Kick { is_big: false }
+        BIG_KICK => .Kick { is_big: true }
+        PING => .Ping { player: r.base.byte()?, milliseconds: r.base.short()? }
+        LOSS => .Loss { player: r.base.byte()?, percent: r.base.byte()? }
+        ENTERED => .Entered { player: r.base.byte()?, seconds: r.base.float()? }
+        USER => .User { player: r.base.byte()?, id: r.base.long()?, info: Info.read(r.base.text()?) }
+        USER_SETTING => .UserSetting { player: r.base.byte()?, name: r.base.text()?, value: r.base.text()? }
+        SERVER_SETTING => .ServerSetting { name: r.base.text()?, value: r.base.text()? }
+        DOWNLOAD => r.download()?
+        CHOKED => .Choked { packets: r.base.byte()? }
+        MAX_SPEED => .MaxSpeed(r.base.float()?)
+        OWN_GRAVITY => .OwnGravity(r.base.float()?)
+        INTERMISSION => .Intermission { origin: r.base.place()?, angles: r.base.angles(.Bytes)? }
+        _ => fail .Unknown(code)
+    }
+}
+
+/// Whether Quake has the same message, down to the bytes.
+fn is_shared(code: u8) -> bool {
+    match code {
+        NOTHING | CAMERA | COMMAND | LIGHT_STYLE | FRAGS | STOP_SOUND | DAMAGE | STATIC | BASELINE => true
+        PAUSE | CENTER_PRINT | MONSTER_KILLED | SECRET_FOUND | AMBIENT | FINALE | SELL_SCREEN => true
+        _ => false
+    }
+}
+
+// What is in the first two bytes of a sound, besides the entity and the channel.
+const HAS_VOLUME: u32 = 1 << 15
+const HAS_ATTENUATION: u32 = 1 << 14
+
+priv fn Reader.sound(mut r: Reader) -> protocol.Sound fails { protocol.Error } {
+    let bits = r.base.short()?
+    let volume = if bits & HAS_VOLUME != 0 { r.base.byte()? } else { 255 }
+    let attenuation = if bits & HAS_ATTENUATION != 0 { r.base.byte()?.to_f32() / 64.0 } else { 1.0 }
+    let sound = r.base.byte()?.to_u32()
+    protocol.Sound { entity: bits >> 3 & 1023, channel: bits & 7, sound, origin: r.base.place()?, volume, attenuation }
+}
+
+const GUNSHOT: u8 = 2
+const BLOOD: u8 = 12
+const LIGHTNING: u8 = 13
+
+/// Quake has the same effects, but for these.
+priv fn kind_of_hit(effect: protocol.Reader) -> Option<Hit> {
+    let r = effect
+    match r.byte() ?? 0 {
+        GUNSHOT => .Some(.Gunshot)
+        BLOOD => .Some(.Blood)
+        LIGHTNING => .Some(.Lightning)
+        _ => .None
+    }
+}
+
+priv fn Reader.hits(mut r: Reader, kind: Hit) -> Message fails { protocol.Error } {
+    let _ = r.base.byte()?
+    .Hits { kind, count: if kind is .Lightning { 1 } else { r.base.byte()? }, origin: r.base.place()? }
+}
+
+/// The only protocol. FTEQW and others can add to it, but only for those who ask for that.
+const PROTOCOL: u32 = 28
+
+/// Old recordings have a lower number and the same messages. Before the second, the rules weren't there yet.
+const OLDEST: u32 = 24
+const OLDEST_WITH_RULES: u32 = 25
+
+/// In the byte with the player's number.
+const SPECTATES: u8 = 128
+
+priv fn Reader.welcome(mut r: Reader) -> Welcome fails { protocol.Error } {
+    let number = r.base.unsigned()?
+    if number < OLDEST || number > PROTOCOL { fail .UnknownProtocol(number) }
+    let count = r.base.long()?
+    let folder = std.text.from_utf8_lossy(r.base.text()?)
+    if !is_plain_name(folder) { fail .Nonsense }
+    // A recording of the whole game says when it began instead.
+    let player: Option<u8> = if r.is_whole_game {
+        let _ = r.base.float()?
+        .None
+    } else {
+        .Some(r.base.byte()?)
+    }
+    Welcome {
+        count, folder
+        player: player.map { move x => x & ~SPECTATES }
+        is_spectator: (player ?? 0) & SPECTATES != 0
+        title: r.base.text()?
+        rules: if number < OLDEST_WITH_RULES { movement.Rules {} } else { r.rules()? }
+    }
+}
+
+priv fn Reader.rules(mut r: Reader) -> movement.Rules fails { protocol.Error } {
+    movement.Rules {
+        gravity: r.base.float()?
+        stop_speed: r.base.float()?
+        max_speed: r.base.float()?
+        spectator_max_speed: r.base.float()?
+        accelerate: r.base.float()?
+        air_accelerate: r.base.float()?
+        water_accelerate: r.base.float()?
+        friction: r.base.float()?
+        water_friction: r.base.float()?
+        own_gravity: r.base.float()?
+    }
+}
+
+/// Names up to an empty one, and what to ask for next.
+priv fn Reader.names(mut r: Reader) -> Names fails { protocol.Error } {
+    let after = r.base.byte()?
+    let names: Vec<str> = []
+    loop {
+        let name = r.base.text()?
+        if name.is_empty() { break }
+        names.push(std.text.from_utf8_lossy(name))
+    }
+    Names { after, names, next: r.base.byte()? }
+}
+
+priv fn Reader.print_kind(mut r: Reader) -> PrintKind fails { protocol.Error } {
+    match r.base.byte()? {
+        0 => .Pickup
+        1 => .Death
+        3 => .Chat
+        _ => .Important
+    }
+}
+
+/// A size of -1 instead of a piece says that there's no such file.
+priv fn Reader.download(mut r: Reader) -> Message fails { protocol.Error } {
+    let size = r.base.signed_short()?
+    let percent = r.base.byte()?
+    if size == -1 { return .Download { percent, bytes: .None } }
+    if size < 0 { fail .Nonsense }
+    .Download { percent, bytes: .Some([r.base.byte()? for _ in 0..size.to_u64()]) }
+}
+
+// What a player's message says about itself.
+const HAS_AGE: u32 = 1 << 0
+const HAS_STEP: u32 = 1 << 1
+const VELOCITY: [u32; 3] = [1 << 2, 1 << 3, 1 << 4]
+const PLAYER_MODEL: u32 = 1 << 5
+const PLAYER_SKIN: u32 = 1 << 6
+const PLAYER_EFFECTS: u32 = 1 << 7
+const PLAYER_WEAPON_FRAME: u32 = 1 << 8
+const DEAD: u32 = 1 << 9
+const GIB: u32 = 1 << 10
+
+priv fn Reader.player(mut r: Reader) -> Player fails { protocol.Error } {
+    let player = r.base.byte()?
+    let bits = r.base.short()?
+    let p = Player {
+        player
+        origin: r.base.place()?
+        frame: r.base.byte()?
+        is_dead: bits & DEAD != 0
+        is_gib: bits & GIB != 0
+    }
+    if bits & HAS_AGE != 0 { p.age = r.base.byte()? }
+    if bits & HAS_STEP != 0 { p.step = .Some(r.step_after(movement.Step {})?) }
+    let velocity = [0.0f32; 3]
+    for axis in 0..3 {
+        if bits & VELOCITY[axis] != 0 { velocity[axis] = r.base.signed_short()?.to_f32() }
+    }
+    p.velocity = bsp.vec3(velocity[0], velocity[1], velocity[2])
+    if bits & PLAYER_MODEL != 0 { p.model = .Some(r.base.byte()?) }
+    if bits & PLAYER_SKIN != 0 { p.skin = r.base.byte()? }
+    if bits & PLAYER_EFFECTS != 0 { p.effects = r.base.byte()? }
+    if bits & PLAYER_WEAPON_FRAME != 0 { p.weapon_frame = r.base.byte()? }
+    p
+}
+
+// The same in a recording of the whole game.
+const UPDATE_ORIGIN: [u32; 3] = [1 << 0, 1 << 1, 1 << 2]
+const UPDATE_ANGLES: [u32; 3] = [1 << 3, 1 << 4, 1 << 5]
+const UPDATE_EFFECTS: u32 = 1 << 6
+const UPDATE_SKIN: u32 = 1 << 7
+const UPDATE_DEAD: u32 = 1 << 8
+const UPDATE_GIB: u32 = 1 << 9
+const UPDATE_WEAPON_FRAME: u32 = 1 << 10
+const UPDATE_MODEL: u32 = 1 << 11
+
+priv fn Reader.player_update(mut r: Reader) -> PlayerUpdate fails { protocol.Error } {
+    let player = r.base.byte()?
+    let bits = r.base.short()?
+    let p = PlayerUpdate { player, frame: r.base.byte()?, is_dead: bits & UPDATE_DEAD != 0, is_gib: bits & UPDATE_GIB != 0 }
+    for axis in 0..3 {
+        if bits & UPDATE_ORIGIN[axis] != 0 { p.origin[axis] = .Some(r.base.coordinate()?) }
+    }
+    for axis in 0..3 {
+        if bits & UPDATE_ANGLES[axis] != 0 { p.angles[axis] = .Some(r.base.angle(.Shorts)?) }
+    }
+    if bits & UPDATE_MODEL != 0 { p.model = .Some(r.base.byte()?) }
+    if bits & UPDATE_SKIN != 0 { p.skin = .Some(r.base.byte()?) }
+    if bits & UPDATE_EFFECTS != 0 { p.effects = .Some(r.base.byte()?) }
+    if bits & UPDATE_WEAPON_FRAME != 0 { p.weapon_frame = .Some(r.base.byte()?) }
+    p
+}
+
+// What the two bytes of an entity's change hold besides its number.
+const ENTITY: u32 = 511
+const ORIGIN: [u32; 3] = [1 << 9, 1 << 10, 1 << 11]
+const YAW: u32 = 1 << 12
+const FRAME: u32 = 1 << 13
+const GONE: u32 = 1 << 14
+const MORE_BITS: u32 = 1 << 15
+// What a third byte adds, as if it were on top of them.
+const PITCH: u32 = 1 << 16
+const ROLL: u32 = 1 << 17
+const MODEL: u32 = 1 << 18
+const COLORMAP: u32 = 1 << 19
+const SKIN: u32 = 1 << 20
+const EFFECTS: u32 = 1 << 21
+const ANGLES: [u32; 3] = [PITCH, YAW, ROLL]
+
+priv fn Reader.entity_changes(mut r: Reader) -> Vec<EntityChange> fails { protocol.Error } {
+    let list: Vec<EntityChange> = []
+    loop {
+        let bits = r.base.short()?
+        if bits == 0 { return list }
+        let entity = bits & ENTITY
+        if bits & GONE != 0 {
+            list.push(.Gone { entity })
+            continue
+        }
+        if bits & MORE_BITS != 0 { bits |= r.base.byte()?.to_u32() << 16 }
+        let changes = protocol.Changes {}
+        if bits & MODEL != 0 { changes.model = .Some(r.base.byte()?.to_u32()) }
+        if bits & FRAME != 0 { changes.frame = .Some(r.base.byte()?.to_u32()) }
+        if bits & COLORMAP != 0 { changes.colormap = .Some(r.base.byte()?.to_u32()) }
+        if bits & SKIN != 0 { changes.skin = .Some(r.base.byte()?.to_u32()) }
+        if bits & EFFECTS != 0 { changes.effects = .Some(r.base.byte()?.to_u32()) }
+        for axis in 0..3 {
+            if bits & ORIGIN[axis] != 0 { changes.origin[axis] = .Some(r.base.coordinate()?) }
+            if bits & ANGLES[axis] != 0 { changes.angles[axis] = .Some(r.base.angle(.Bytes)?) }
+        }
+        list.push(.Changed { entity, changes })
+    }
+}
+
+/// A nail has 12 bits for each axis, in steps of two units, and 4 and 8 for its angles.
+priv fn Reader.nails(mut r: Reader, are_numbered: bool) -> Vec<Nail> fails { protocol.Error } {
+    let count = r.base.byte()?
+    let nails: Vec<Nail> = []
+    for _ in 0..count {
+        let number: Option<u8> = if are_numbered { .Some(r.base.byte()?) } else { .None }
+        let low = r.base.unsigned()?
+        let (x, y, z) = (low & 4095, low >> 12 & 4095, low >> 24 | (r.base.byte()?.to_u32() << 8))
+        nails.push(Nail {
+            number
+            origin: bsp.vec3(from_step(x), from_step(y), from_step(z & 4095))
+            angles: bsp.vec3((z >> 12).to_f32() * 22.5, r.base.angle(.Bytes)?, 0.0)
+        })
+    }
+    nails
+}
+
+priv fn from_step(x: u32) -> f32 { x.to_f32() * 2.0 - 4096.0 }

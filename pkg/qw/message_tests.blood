@@ -1,0 +1,139 @@
+namespace qw
+
+/// All that some bytes say. It fails if any of them can't be read.
+fn read_all(bytes: [u8]) -> Vec<Message> fails { protocol.Error } {
+    let messages: Vec<Message> = []
+    let r = Reader.new(bytes)
+    while r.next()? is .Some(message) { messages.push(message) }
+    messages
+}
+
+fn written(message: Message) -> Vec<u8> fails { protocol.Unfit } {
+    let w = Writer.new()
+    w.push(message)?
+    w.bytes().to_vec()
+}
+
+const PLACE: bsp.Vec3 = bsp.vec3(1.0, 2.0, -3.0)
+
+test "the bytes are those of id's server" {
+    // Sound 9 with volume 128 on channel 2 of entity 5.
+    let sound: Vec<u8> = [6, 42, 128, 128, 9, 8, 0, 16, 0, 232, 255]
+    let shot = Message.Common(.Sound(protocol.Sound { entity: 5, channel: 2, sound: 9, origin: PLACE, volume: 128 }))
+    assert read_all(sound)? == [shot.clone()]
+    assert written(shot)? == sound
+
+    let hits: Vec<u8> = [23, 2, 6, 8, 0, 16, 0, 232, 255]
+    assert read_all(hits)? == [Message.Hits { kind: .Gunshot, count: 6, origin: PLACE }]
+    let splash: Vec<u8> = [23, 11, 8, 0, 16, 0, 232, 255]
+    assert read_all(splash)? == [Message.Common(.Burst { kind: .Teleport, origin: PLACE })]
+
+    // The 3 is chat.
+    assert read_all([8, 3, 'h', 'i', 0])? == [Message.Print { kind: .Chat, text: b"hi".to_vec() }]
+    assert read_all([3, 0, 100, 38, 15, 0, 0, 0, 128])? == [
+        Message.Common(.Stat { stat: STAT_HEALTH, value: 100 }), .Common(.Stat { stat: STAT_ITEMS, value: std.i32.MIN })
+    ]
+}
+
+test "entities come as what changed" {
+    // Entity 300 goes to 10 along the first axis and gets frame 7 and skin 2, and entity 3 is gone.
+    let bytes: Vec<u8> = [48, 200, 0x2c, 0xa3, 16, 7, 2, 80, 0, 3, 0x40, 0, 0]
+    let changes = protocol.Changes { frame: .Some(7), skin: .Some(2), origin: [.Some(10.0), .None, .None] }
+    let expected = Message.Entities { since: .Some(200), changes: [.Changed { entity: 300, changes }, .Gone { entity: 3 }] }
+    assert read_all(bytes)? == [expected.clone()]
+    assert written(expected)? == bytes
+}
+
+test "a nail fits into six bytes" {
+    let nail = Nail { origin: bsp.vec3(-4096.0, 100.0, 4094.0), angles: bsp.vec3(45.0, 90.0, 0.0) }
+    let bytes = written(.Nails([nail]))?
+    assert bytes.len() == 8
+    assert read_all(bytes)? == [Message.Nails([nail])]
+}
+
+test "a level starts with who the player is, and the rules" {
+    let welcome = Message.Welcome(Welcome {
+        count: 3
+        folder: "ctf"
+        player: .Some(5)
+        is_spectator: true
+        title: b"Claustrophobopolis".to_vec()
+        rules: movement.Rules { gravity: 100.0, max_speed: 400.0 }
+    })
+    assert read_all(written(welcome)?)? == [welcome]
+}
+
+test "a player's machine refuses what it doesn't know, and a folder that leads elsewhere" {
+    let netquake: Vec<u8> = [WELCOME, 15, 0, 0, 0]
+    assert (try read_all(netquake)) == .Err(.UnknownProtocol(15))
+    for folder in ["..", "/tmp", "a/b", "", "c:\\x", ".ssh"] {
+        let w = Writer.new()
+        w.push(.Welcome(Welcome { count: 1, folder: folder.clone(), player: .Some(0), title: [], rules: movement.Rules {} }))?
+        assert (try read_all(w.bytes())) == .Err(.Nonsense)
+    }
+}
+
+test "what Quake says and QuakeWorld doesn't has no bytes" {
+    let w = Writer.new()
+    assert (try w.push(.Common(.Time(1.0)))) is .Err(_)
+    assert (try w.push(.Common(.Beam { kind: .Rope, entity: 1, start: PLACE, end: PLACE }))) is .Err(_)
+    assert (try w.push(.PlayerTurn { player: 1, angles: PLACE })) is .Err(_)
+    assert w.bytes().is_empty()
+}
+
+test "an info has a value for each name" {
+    let info = Info.read(b"\\name\\Ranger\\topcolor\\4\\bottomcolor\\99\\name\\other\\odd")
+    assert (info.get(b"name") ?? []) == b"Ranger"
+    assert info.colours() == 0x4d
+    info.set(b"name", b"a\\\"b\nc")
+    info.set(b"odd", b"")
+    info.set(b"topcolor", b"")
+    assert info.text() == b"\\name\\abc\\bottomcolor\\99".to_vec()
+}
+
+test "stats go where Quake has them" {
+    let status = protocol.Status {}
+    for (stat, value) in [(STAT_HEALTH, -20i32), (STAT_ITEMS, std.i32.MIN), (STAT_WEAPON, 32), (STAT_CELLS, 100i32)] {
+        note_stat(mut status, stat, value)
+    }
+    assert status == protocol.Status { health: -20, items: 0x8000_0000, weapon: 32, cells: 100 }
+}
+
+/// Bytes that start as a message does, and go on in any way.
+fn any_message(mut random: std.Tape) -> Vec<u8> {
+    let bytes: Vec<u8> = [random.pick(56).to_u8()]
+    bytes.push_bytes(random.bytes(80))
+    bytes
+}
+
+test "whatever can be read can be written, and reads the same again" (seed: u64, mut random: std.Tape) {
+    let bytes = any_message(mut random)
+    let is_whole_game = random.bool()
+    let r = if is_whole_game { Reader.for_whole_game(bytes) } else { Reader.new(bytes) }
+    let read = try r.next()
+    let .Ok(.Some(first)) = read else {
+        assert read is .Err(_) || bytes.is_empty()
+        return
+    }
+    let w = if is_whole_game { Writer.for_whole_game() } else { Writer.new() }
+    if (try w.push(first)) is .Err(_) {
+        // Entity 0 is the level, which never changes like this, and a piece of a file has an end.
+        assert first is .Entities { .. } || first is .Download { .. }
+        return
+    }
+    let again = if is_whole_game { Reader.for_whole_game(w.bytes()) } else { Reader.new(w.bytes()) }
+    assert again.next()? == .Some(first.clone())
+    assert again.remaining() == 0
+}
+
+test "damaged messages never trap, and end" (seed: u64, mut random: std.Tape) {
+    let bytes = random.bytes(300)
+    for reader in [Reader.new(bytes), Reader.for_whole_game(bytes)] {
+        let r = reader
+        let count: u64 = 0
+        while (try r.next()) is .Ok(.Some(_)) { count += 1 }
+        assert count <= bytes.len()
+    }
+    let requests = Reader.new(bytes)
+    while (try requests.next_request(random.pick(5000).to_u32())) is .Ok(.Some(_)) {}
+}

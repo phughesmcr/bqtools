@@ -1,0 +1,128 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Follows net_chan.c in QuakeWorld. Copyright id Software and others: see COPYRIGHT.
+
+/// One side of a connection: packets that can get lost, and one message at a time in them that must not.
+///
+/// Every packet has a number and says which was the last that came from the other side. A message that has to arrive
+/// rides along with an ordinary packet. A bit in each answer tells whether it did arrive, and if not, it rides again.
+namespace qw
+
+pub struct Channel {
+    /// When the other side last sent something.
+    pub heard: u64
+    priv side: Side
+    /// The number of the next packet to send.
+    priv next: u32 = 1
+    /// The last that came, and the last of our own that the other side had by then.
+    priv came: u32 = 0
+    priv acknowledged: u32 = 0
+    /// Changes with each message that arrives. The other side compares it with its own.
+    priv message_bit: bool = false
+    /// Messages that wait for the one on its way, and how long they are together.
+    priv waiting: std.VecDeque<Vec<u8>>
+    priv waiting_size: u64 = 0
+    /// The message on its way, its bit, and the number of the packet that last had it.
+    priv message: Vec<u8> = []
+    priv own_bit: bool = false
+    priv carried_by: u32 = 0
+}
+
+/// Packets to a server also have a number that a player's machine makes up for itself. A server can tell by it that a
+/// player is the same, even if a router has given them another port.
+@derive(Copy, Eq, Show)
+pub enum Side {
+    Player { port: u16 }
+    Server { port: u16 }
+}
+
+/// What a packet brought.
+@derive(Copy, Eq)
+pub struct Arrival {
+    pub number: u32
+    /// How many before it got lost.
+    pub lost: u32
+    /// The last packet of our own that the other side had when it sent this.
+    pub acknowledged: u32
+    /// Messages for a `Reader`.
+    pub bytes: [u8]
+}
+
+/// More waits than the other side can take.
+@derive(Copy, Eq, Show)
+pub struct Full {}
+
+/// In the first number that a message rides along, and in the second the bit of the last that arrived.
+priv const TOP: u32 = 1 << 31
+
+/// The most that rides along. The first servers have no room for packets of more than 1450 bytes.
+pub const LONGEST_MESSAGE: u64 = 1000
+
+/// The most that may wait.
+priv const MOST_WAITING: u64 = 65_536
+
+pub fn Channel.new(now: u64, side: Side) -> Channel { Channel { heard: now, side, waiting: std.VecDeque.new() } }
+
+/// Sends messages that have to arrive. They are whole, because several can ride as one.
+pub fn Channel.send(mut c: Channel, move bytes: Vec<u8>) fails { Full } {
+    if bytes.is_empty() { return }
+    let size = c.waiting_size + bytes.len()
+    if bytes.len() > LONGEST_MESSAGE || size > MOST_WAITING { fail Full {} }
+    c.waiting_size = size
+    c.waiting.push_back(move bytes)
+}
+
+/// The number that the next packet gets.
+pub fn Channel.next_number(c: Channel) -> u32 { c.next }
+
+/// The next packet, with `loose` in it, which can get lost.
+pub fn Channel.next_packet(mut c: Channel, loose: [u8]) -> Vec<u8> {
+    // The bit of an answer can only be about the message if its packet had time to get there.
+    let is_overdue = !c.message.is_empty() && c.acknowledged >= c.carried_by
+    let is_new = c.message.is_empty() && !c.waiting.is_empty()
+    if is_new {
+        c.join_waiting()
+        c.own_bit = !c.own_bit
+    }
+    let has_message = is_new || is_overdue
+    let packet: Vec<u8> = []
+    packet.push_u32_le(c.next | (if has_message { TOP } else { 0 }))
+    packet.push_u32_le(c.came | (if c.message_bit { TOP } else { 0 }))
+    if c.side is .Player { port } { packet.push_u16_le(port) }
+    if has_message {
+        c.carried_by = c.next
+        packet.push_bytes(c.message)
+    }
+    packet.push_bytes(loose)
+    c.next += 1
+    packet
+}
+
+/// Makes one message of as many as fit.
+priv fn Channel.join_waiting(mut c: Channel) {
+    while c.waiting.front() is .Some(next) && c.message.len() + next.len() <= LONGEST_MESSAGE {
+        c.waiting_size -= next.len()
+        c.message.push_bytes(next.view_of())
+        let _ = c.waiting.pop_front()
+    }
+}
+
+/// Whether everything that had to arrive has done so.
+pub fn Channel.is_idle(c: Channel) -> bool { c.message.is_empty() && c.waiting.is_empty() }
+
+/// Takes a packet from the other side. There's nothing in one that's late, came twice or can't be from there: who
+/// makes one up would have to guess which packets are on their way.
+pub fn Channel.receive(mut c: Channel, now: u64, packet: [u8]) -> Option<Arrival> {
+    let r = std.bytes.Reader.new(packet)
+    let first = r.u32_le()?
+    let second = r.u32_le()?
+    if c.side is .Server { port } && r.u16_le()? != port { return .None }
+    let (number, acknowledged) = (first & ~TOP, second & ~TOP)
+    if number <= c.came || acknowledged < c.acknowledged || acknowledged >= c.next { return .None }
+    let lost = number - c.came - 1
+    c.heard = now
+    c.came = number
+    c.acknowledged = acknowledged
+    if first & TOP != 0 { c.message_bit = !c.message_bit }
+    if acknowledged >= c.carried_by && (second & TOP != 0) == c.own_bit { c.message.clear() }
+    .Some(Arrival { number, lost, acknowledged, bytes: packet[r.pos()..] })
+}

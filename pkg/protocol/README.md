@@ -29,6 +29,7 @@ It has `caps: []`, so it can't open a connection or a file. It knows three proto
 - **A level starts with `Welcome`**, which names the protocol. From there on, both `Reader` and `Writer` use that.
 - **An `Update` is what differs** from how the entity was at first. `Look.changes` makes one, and `Look.with` applies it. It never builds on the update before, as that one may have got lost.
 - **`Writer.push` adds a whole message or nothing.** It fails with `Unfit` if the protocol has no number for a model, a sound or an entity.
+- **`Reader.byte`, `Writer.coordinate` and so on** are the parts that messages are made of. [qw](../qw/README.md) makes QuakeWorld's own of them.
 
 ## Bytes from strangers
 

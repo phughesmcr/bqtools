@@ -1,0 +1,142 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Follows cl_input.c, common.c and sv_user.c in QuakeWorld. Copyright id Software and others: see COPYRIGHT.
+
+/// What a player's machine tells the server.
+namespace qw
+
+@derive(Eq, Show)
+pub enum Request {
+    /// Says only that the player is still there.
+    Nothing
+    Moves(Moves)
+    /// A console command, such as `say hello`, from somebody who mustn't be trusted.
+    Command { text: Vec<u8> }
+    /// The player has all that was in the packet whose number ends in this byte, so later ones may build on it.
+    Since { packet: u8 }
+    /// A spectator wants to be here.
+    Teleport { place: bsp.Vec3 }
+}
+
+/// What a player did, up to now. The last two steps come again, in case that their packets were lost.
+@derive(Eq, Show)
+pub struct Moves {
+    /// How many of a hundred packets the player loses.
+    pub loss: u8 = 0
+    /// The newest comes last.
+    pub steps: [movement.Step; 3]
+}
+
+/// A step as it's after its way to the server, which is what the player's own machine must go by too.
+pub fn rounded(step: movement.Step) -> movement.Step {
+    let w = Writer.new()
+    w.step_after(movement.Step {}, step)
+    let r = Reader.new(w.bytes())
+    r.step_after(movement.Step {}) ?? step
+}
+
+// What a step says about itself.
+const STEP_ANGLES: [u8; 3] = [1, 128, 2]
+const STEP_FORWARD: u8 = 4
+const STEP_SIDE: u8 = 8
+const STEP_UP: u8 = 16
+const STEP_BUTTONS: u8 = 32
+const STEP_IMPULSE: u8 = 64
+
+/// Reads how a step differs from the one before.
+fn Reader.step_after(mut r: Reader, before: movement.Step) -> movement.Step fails { protocol.Error } {
+    let bits = r.base.byte()?
+    let step = before
+    let angles = [before.angles.x, before.angles.y, before.angles.z]
+    for axis in 0..3 {
+        if bits & STEP_ANGLES[axis] != 0 { angles[axis] = r.base.angle(.Shorts)? }
+    }
+    step.angles = bsp.vec3(angles[0], angles[1], angles[2])
+    if bits & STEP_FORWARD != 0 { step.forward = r.base.signed_short()?.to_f32() }
+    if bits & STEP_SIDE != 0 { step.side = r.base.signed_short()?.to_f32() }
+    if bits & STEP_UP != 0 { step.up = r.base.signed_short()?.to_f32() }
+    if bits & STEP_BUTTONS != 0 { step.buttons = r.base.byte()? }
+    if bits & STEP_IMPULSE != 0 { step.impulse = r.base.byte()? }
+    step.milliseconds = r.base.byte()?
+    step
+}
+
+/// The next request in a packet of this number, or none at the end. As with `next`, the rest is lost after an error.
+pub fn Reader.next_request(mut r: Reader, packet: u32) -> Option<Request> fails { protocol.Error } {
+    if r.base.remaining() == 0 { return .None }
+    .Some(r.request(packet) catch {
+        error => {
+            r.base = protocol.Reader.new(protocol.NETQUAKE, [])
+            fail error
+        }
+    })
+}
+
+priv fn Reader.request(mut r: Reader, packet: u32) -> Request fails { protocol.Error } {
+    match r.base.byte()? {
+        NOTHING => .Nothing
+        REQUEST_MOVES => {
+            let sum = r.base.byte()?
+            let start = r.bytes.len() - r.base.remaining()
+            let loss = r.base.byte()?
+            let oldest = r.step_after(movement.Step {})?
+            let middle = r.step_after(oldest)?
+            let newest = r.step_after(middle)?
+            if sum != checksum(r.bytes[start..r.bytes.len() - r.base.remaining()], packet) { fail .Nonsense }
+            .Moves(Moves { loss, steps: [oldest, middle, newest] })
+        }
+        REQUEST_COMMAND => .Command { text: r.base.text()? }
+        REQUEST_SINCE => .Since { packet: r.base.byte()? }
+        REQUEST_TELEPORT => .Teleport { place: r.base.place()? }
+        code => fail .Unknown(code)
+    }
+}
+/// Adds a request to a packet of this number.
+pub fn Writer.push_request(mut w: Writer, request: Request, packet: u32) {
+    match request {
+        .Nothing => w.base.byte(NOTHING)
+        .Moves(moves) => {
+            w.base.byte(REQUEST_MOVES)
+            let body = Writer.new()
+            body.base.byte(moves.loss)
+            let before = movement.Step {}
+            for step in moves.steps {
+                body.step_after(before, step)
+                before = step
+            }
+            w.base.byte(checksum(body.bytes(), packet))
+            w.base.bytes.push_bytes(body.bytes())
+        }
+        .Command { text } => w.lettered(REQUEST_COMMAND, text)
+        .Since { packet: since } => w.pair(REQUEST_SINCE, since)
+        .Teleport { place } => {
+            w.base.byte(REQUEST_TELEPORT)
+            w.base.place(place)
+        }
+    }
+}
+
+/// Writes how a step differs from the one before.
+fn Writer.step_after(mut w: Writer, before: movement.Step, step: movement.Step) {
+    let angles = [(before.angles.x, step.angles.x), (before.angles.y, step.angles.y), (before.angles.z, step.angles.z)]
+    let speeds = [(STEP_FORWARD, before.forward, step.forward), (STEP_SIDE, before.side, step.side), (STEP_UP, before.up, step.up)]
+    let bits: u8 = 0
+    for axis in 0..3 {
+        if angles[axis].0 != angles[axis].1 { bits |= STEP_ANGLES[axis] }
+    }
+    for (bit, old, new) in speeds {
+        if old != new { bits |= bit }
+    }
+    if before.buttons != step.buttons { bits |= STEP_BUTTONS }
+    if before.impulse != step.impulse { bits |= STEP_IMPULSE }
+
+    w.base.byte(bits)
+    for (old, new) in angles {
+        if old != new { w.base.angle(.Shorts, new) }
+    }
+    for (_, old, new) in speeds {
+        if old != new { w.base.signed_short(new) }
+    }
+    if before.buttons != step.buttons { w.base.byte(step.buttons) }
+    if before.impulse != step.impulse { w.base.byte(step.impulse) }
+    w.base.byte(step.milliseconds)
+}

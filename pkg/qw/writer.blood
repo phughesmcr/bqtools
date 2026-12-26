@@ -1,0 +1,313 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Follows sv_send.c, sv_ents.c and pr_cmds.c in QuakeWorld, and sv_mvd.c in FTEQW. Copyright id Software and others: see COPYRIGHT.
+
+/// Writing messages, one after another.
+namespace qw
+
+/// Collects messages as bytes.
+pub struct Writer {
+    priv base: protocol.Writer
+    priv is_whole_game: bool = false
+}
+
+/// Writes what a server sends to a player, or a player to a server.
+pub fn Writer.new() -> Writer { Writer { base: protocol.Writer.new(protocol.NETQUAKE) } }
+
+/// Writes a recording of the whole game.
+pub fn Writer.for_whole_game() -> Writer { Writer { is_whole_game: true, ..Writer.new() } }
+
+pub fn Writer.bytes(w: Writer) -> [u8] { w.base.bytes.view_of() }
+
+pub fn Writer.into_bytes(move w: Writer) -> Vec<u8> { w.base.bytes }
+
+/// Adds a message, or nothing at all if there's no way to say it: a sound with a number above 255, for example, or a
+/// message that only the other kind of recording has.
+pub fn Writer.push(mut w: Writer, message: Message) fails { protocol.Unfit } {
+    let before = w.base.bytes.len()
+    errdefer w.base.bytes.truncate(before)
+    match message {
+        .Common(common) => w.common(common)?
+        .Welcome(welcome) => w.welcome(welcome)?
+        .Models(names) => w.names(MODELS, names)
+        .Sounds(names) => w.names(SOUNDS, names)
+        .Print { kind, text } => {
+            w.pair(PRINT, match kind {
+                .Pickup => 0
+                .Death => 1
+                .Important => 2
+                .Chat => 3
+            })
+            w.base.text(text)
+        }
+        .Player(player) => w.player(player)?
+        .PlayerUpdate(update) => w.player_update(update)?
+        .PlayerTurn { player, angles } => {
+            if !w.is_whole_game { fail protocol.Unfit {} }
+            w.pair(TURN, player)
+            w.base.angles(.Bytes, angles)
+        }
+        .Entities { since, changes } => {
+            if since is .Some(packet) { w.pair(CHANGED_ENTITIES, packet) } else { w.base.byte(ENTITIES) }
+            for change in changes { w.entity_change(change)? }
+            w.base.bytes.push_u16_le(0)
+        }
+        .Nails(nails) => w.nails(nails)?
+        .Hits { kind, count, origin } => {
+            w.pair(EFFECT, match kind {
+                .Gunshot => GUNSHOT
+                .Blood => BLOOD
+                .Lightning => LIGHTNING
+            })
+            if !(kind is .Lightning) { w.base.byte(count) }
+            w.base.place(origin)
+        }
+        .Flash { entity } => {
+            w.base.byte(FLASH)
+            w.base.short(entity)?
+        }
+        .Kick { is_big } => w.base.byte(if is_big { BIG_KICK } else { SMALL_KICK })
+        .Ping { player, milliseconds } => {
+            w.pair(PING, player)
+            w.base.short(std.num.min(milliseconds, 65_535))?
+        }
+        .Loss { player, percent } => {
+            w.pair(LOSS, player)
+            w.base.byte(percent)
+        }
+        .Entered { player, seconds } => {
+            w.pair(ENTERED, player)
+            w.base.float(seconds)
+        }
+        .User { player, id, info } => {
+            w.pair(USER, player)
+            w.base.bytes.push_u32_le(id.to_u32())
+            w.base.text(info.text())
+        }
+        .UserSetting { player, name, value } => {
+            w.pair(USER_SETTING, player)
+            w.base.text(name)
+            w.base.text(value)
+        }
+        .ServerSetting { name, value } => {
+            w.lettered(SERVER_SETTING, name)
+            w.base.text(value)
+        }
+        .Download { percent, bytes } => {
+            w.base.byte(DOWNLOAD)
+            if bytes is .Some(piece) {
+                if piece.len() > LONGEST_PIECE { fail protocol.Unfit {} }
+                w.base.bytes.push_u16_le(piece.len().to_u16())
+                w.base.byte(percent)
+                w.base.bytes.push_bytes(piece)
+            } else {
+                w.base.bytes.push_u16_le(NO_FILE)
+                w.base.byte(percent)
+            }
+        }
+        .Choked { packets } => w.pair(CHOKED, packets)
+        .MaxSpeed(speed) => {
+            w.base.byte(MAX_SPEED)
+            w.base.float(speed)
+        }
+        .OwnGravity(gravity) => {
+            w.base.byte(OWN_GRAVITY)
+            w.base.float(gravity)
+        }
+        .Intermission { origin, angles } => {
+            w.base.byte(INTERMISSION)
+            w.base.place(origin)
+            w.base.angles(.Bytes, angles)
+        }
+    }
+}
+
+/// The most of a file that goes into one message.
+pub const LONGEST_PIECE: u64 = 1024
+
+/// Instead of a size: -1.
+priv const NO_FILE: u16 = 0xffff
+
+/// A message's own byte and the one after it.
+fn Writer.pair(mut w: Writer, code: u8, x: u8) {
+    w.base.byte(code)
+    w.base.byte(x)
+}
+
+fn Writer.lettered(mut w: Writer, code: u8, text: [u8]) {
+    w.base.byte(code)
+    w.base.text(text)
+}
+
+/// Few of Quake's messages are in another form here, and some aren't there at all.
+priv fn Writer.common(mut w: Writer, message: protocol.Message) fails { protocol.Unfit } {
+    match message {
+        .Disconnect => {
+            w.base.byte(DISCONNECT)
+            if w.is_whole_game { w.base.text(b"EndOfDemo") }
+        }
+        .Stat { stat, value } if value >= 0 && value <= 255 => {
+            w.pair(STAT, stat)
+            w.base.byte(value.to_u8())
+        }
+        .Stat { stat, value } => {
+            w.pair(LARGE_STAT, stat)
+            w.base.bytes.push_u32_le(value.to_u32())
+        }
+        .Sound(sound) => w.sound(sound)?
+        .Music { track, .. } => w.pair(MUSIC, track)
+        _ => {
+            let start = w.base.bytes.len()
+            w.base.push(message)?
+            let bytes = w.base.bytes[start..]
+            let is_turn = bytes[0] == TURN && !w.is_whole_game
+            let is_effect = bytes[0] == EFFECT && kind_of_hit(protocol.Reader.new(protocol.NETQUAKE, bytes[1..])) is .None
+            if !is_shared(bytes[0]) && !is_turn && !is_effect { fail protocol.Unfit {} }
+        }
+    }
+}
+
+priv fn Writer.sound(mut w: Writer, s: protocol.Sound) fails { protocol.Unfit } {
+    if s.entity > 1023 || s.channel > 7 || s.sound > 255 { fail protocol.Unfit {} }
+    let attenuation = std.num.clamp((s.attenuation * 64.0).round().to_i32_sat(), 0, 255).to_u8()
+    let bits = s.entity << 3 | s.channel
+    if s.volume != 255 { bits |= HAS_VOLUME }
+    if attenuation != 64 { bits |= HAS_ATTENUATION }
+    w.base.byte(SOUND)
+    w.base.short(bits)?
+    if s.volume != 255 { w.base.byte(s.volume) }
+    if attenuation != 64 { w.base.byte(attenuation) }
+    w.base.byte(s.sound.to_u8())
+    w.base.place(s.origin)
+}
+
+priv fn Writer.welcome(mut w: Writer, welcome: Welcome) fails { protocol.Unfit } {
+    if welcome.player.is_none() != w.is_whole_game { fail protocol.Unfit {} }
+    w.base.byte(WELCOME)
+    w.base.bytes.push_u32_le(PROTOCOL)
+    w.base.bytes.push_u32_le(welcome.count.to_u32())
+    w.base.text(std.bytes.of_str(welcome.folder))
+    match welcome.player {
+        .Some(player) => w.base.byte(player | (if welcome.is_spectator { SPECTATES } else { 0 }))
+        .None => w.base.float(0.0)
+    }
+    w.base.text(welcome.title)
+    let r = welcome.rules
+    let speeds = [r.gravity, r.stop_speed, r.max_speed, r.spectator_max_speed]
+    let changes = [r.accelerate, r.air_accelerate, r.water_accelerate, r.friction, r.water_friction, r.own_gravity]
+    for x in speeds { w.base.float(x) }
+    for x in changes { w.base.float(x) }
+}
+
+/// Names, and an empty one after them.
+priv fn Writer.names(mut w: Writer, code: u8, names: Names) {
+    w.pair(code, names.after)
+    for name in names.names { w.base.text(std.bytes.of_str(name)) }
+    w.base.byte(0)
+    w.base.byte(names.next)
+}
+
+priv fn Writer.player(mut w: Writer, p: Player) fails { protocol.Unfit } {
+    if w.is_whole_game { fail protocol.Unfit {} }
+    let velocity = [p.velocity.x, p.velocity.y, p.velocity.z]
+    let bits: u32 = 0
+    if p.age != 0 { bits |= HAS_AGE }
+    if p.step is .Some(_) { bits |= HAS_STEP }
+    for axis in 0..3 {
+        if velocity[axis] != 0.0 { bits |= VELOCITY[axis] }
+    }
+    if p.model is .Some(_) { bits |= PLAYER_MODEL }
+    if p.skin != 0 { bits |= PLAYER_SKIN }
+    if p.effects != 0 { bits |= PLAYER_EFFECTS }
+    if p.weapon_frame != 0 { bits |= PLAYER_WEAPON_FRAME }
+    if p.is_dead { bits |= DEAD }
+    if p.is_gib { bits |= GIB }
+
+    w.pair(PLAYER, p.player)
+    w.base.short(bits)?
+    w.base.place(p.origin)
+    w.base.byte(p.frame)
+    if p.age != 0 { w.base.byte(p.age) }
+    if p.step is .Some(step) { w.step_after(movement.Step {}, step) }
+    for x in velocity {
+        if x != 0.0 { w.base.signed_short(x) }
+    }
+    for (bit, x) in [(PLAYER_MODEL, p.model ?? 0), (PLAYER_SKIN, p.skin), (PLAYER_EFFECTS, p.effects), (PLAYER_WEAPON_FRAME, p.weapon_frame)] {
+        if bits & bit != 0 { w.base.byte(x) }
+    }
+}
+
+priv fn Writer.player_update(mut w: Writer, p: PlayerUpdate) fails { protocol.Unfit } {
+    if !w.is_whole_game { fail protocol.Unfit {} }
+    let bits: u32 = 0
+    for axis in 0..3 {
+        if p.origin[axis] is .Some(_) { bits |= UPDATE_ORIGIN[axis] }
+        if p.angles[axis] is .Some(_) { bits |= UPDATE_ANGLES[axis] }
+    }
+    let bytes = [(UPDATE_MODEL, p.model), (UPDATE_SKIN, p.skin), (UPDATE_EFFECTS, p.effects), (UPDATE_WEAPON_FRAME, p.weapon_frame)]
+    for (bit, x) in bytes {
+        if x is .Some(_) { bits |= bit }
+    }
+    if p.is_dead { bits |= UPDATE_DEAD }
+    if p.is_gib { bits |= UPDATE_GIB }
+
+    w.pair(PLAYER, p.player)
+    w.base.short(bits)?
+    w.base.byte(p.frame)
+    for axis in p.origin {
+        if axis is .Some(x) { w.base.coordinate(x) }
+    }
+    for axis in p.angles {
+        if axis is .Some(x) { w.base.angle(.Shorts, x) }
+    }
+    for (_, value) in bytes {
+        if value is .Some(x) { w.base.byte(x) }
+    }
+}
+
+priv fn Writer.entity_change(mut w: Writer, change: EntityChange) fails { protocol.Unfit } {
+    let (entity, changes) = match change {
+        .Gone { entity } => {
+            // Two bytes that are 0 would end the list.
+            if entity > ENTITY { fail protocol.Unfit {} }
+            return w.base.short(entity | GONE)?
+        }
+        .Changed { entity, changes } => (entity, changes)
+    }
+    let bytes = [(MODEL, changes.model), (FRAME, changes.frame), (COLORMAP, changes.colormap), (SKIN, changes.skin), (EFFECTS, changes.effects)]
+    if entity == 0 || entity > ENTITY || (changes.model ?? 0) > 255 { fail protocol.Unfit {} }
+    let bits = entity
+    for (bit, x) in bytes {
+        if x is .Some(_) { bits |= bit }
+    }
+    for axis in 0..3 {
+        if changes.origin[axis] is .Some(_) { bits |= ORIGIN[axis] }
+        if changes.angles[axis] is .Some(_) { bits |= ANGLES[axis] }
+    }
+    if bits >= 1 << 16 { bits |= MORE_BITS }
+    w.base.short(bits & 0xffff)?
+    if bits & MORE_BITS != 0 { w.base.byte((bits >> 16).to_u8()) }
+    for (_, value) in bytes {
+        if value is .Some(x) { w.base.byte((x & 0xff).to_u8()) }
+    }
+    for axis in 0..3 {
+        if changes.origin[axis] is .Some(x) { w.base.coordinate(x) }
+        if changes.angles[axis] is .Some(x) { w.base.angle(.Bytes, x) }
+    }
+}
+
+/// Either all of them have a number or none has.
+priv fn Writer.nails(mut w: Writer, nails: [Nail]) fails { protocol.Unfit } {
+    let are_numbered = nails.any { nail => nail.number is .Some(_) }
+    if nails.len() > 255 || are_numbered && !w.is_whole_game { fail protocol.Unfit {} }
+    w.pair(if are_numbered { NUMBERED_NAILS } else { NAILS }, nails.len().to_u8())
+    for nail in nails {
+        if are_numbered { w.base.byte(nail.number ?? 0) }
+        let pitch = (nail.angles.x / 22.5).round().to_i32_sat().to_u32() & 15
+        let z = to_step(nail.origin.z) | pitch << 12
+        w.base.bytes.push_u32_le(to_step(nail.origin.x) | to_step(nail.origin.y) << 12 | (z & 0xff) << 24)
+        w.base.byte((z >> 8).to_u8())
+        w.base.angle(.Bytes, nail.angles.y)
+    }
+}
+
+priv fn to_step(x: f32) -> u32 { std.num.clamp(((x + 4096.0) / 2.0).round().to_i32_sat(), 0, 4095).to_u32() }
