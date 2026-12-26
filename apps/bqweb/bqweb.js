@@ -499,7 +499,11 @@ class Page {
             const isByCard = sheet.sheet === VIEW && samples > 0;
             const canvas = isByCard ? this.card.canvas : this.canvases[sheet.sheet];
             canvas.isWanted = true;
-            for (const side of ["left", "top", "width", "height"]) canvas.style[side] = `${sheet[side] / ratio}px`;
+            for (const side of ["width", "height"]) canvas.style[side] = `${sheet[side]}px`;
+            // As a size, a browser would round this to whole pixels of the page, and some columns of texels would be wider than others.
+            // The card draws upside down.
+            const [top, up] = isByCard ? [sheet.top + sheet.height, -1] : [sheet.top, 1];
+            canvas.style.transform = `scale(${1 / ratio}) translate(${sheet.left}px, ${top}px) scaleY(${up})`;
             canvas.style.background = `rgb(10 12 18 / ${sheet.shade}%)`;
             if (isByCard) {
                 this.drawByCard(game, sheet, samples);

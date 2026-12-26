@@ -41,7 +41,7 @@ So one core of WebAssembly takes about four times as long as a native one. The g
 
 The module draws where there's no card, where the browser doesn't know `EXT_clip_control`, if the card gives up, and with `vid_renderer sw`. The browser's own way to do without a card doesn't count as one.
 
-The view that the module draws has as many pixels as the computer can draw in time, and the browser enlarges it. It starts with 256,000, which is 640 x 400, and looks after every 30 pictures whether that should be more or fewer. Text, the menu and the status bar are sharp at any size, and in the game's own letters. What those lack, such as accents, comes from the browser. In Chrome, turning in three of LibreQuake's levels, that gave 59 to 60 pictures a second in windows from 1280 x 800 to 3840 x 2160, with 760 to 920 pixels across the view.
+The view that the module draws has as many pixels as the computer can draw in time, and the browser enlarges it. It starts with 256,000, which is 640 x 400, and looks after every 30 pictures whether that should be more or fewer. Text, the menu and the status bar are sharp at any size, and in the game's own letters. What those lack, such as accents, comes from the browser. In Chrome, turning in three of LibreQuake's levels, that gave 59 to 60 pictures a second in windows from 1280 x 800 to 3840 x 2160, with 760 to 920 pixels across the view. In a recording that we made for `start`, at one and at two pixels to a point, the status bar in Chrome was the same as bqwindow's in every pixel, and the list of players and a story looked the same.
 
 The module has 6.2 MB. With LibreQuake's 50 MB in it, it takes some 130 MB of memory, and the most that it can have is 4 GB.
 
