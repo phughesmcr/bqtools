@@ -96,7 +96,7 @@ The exit status is 0 after quitting or when the game ends itself, 1 if the game 
 
 Letters and digits count by their place on the keyboard where the terminal tells it. The game waits while a question, the list of keys or the console is open.
 
-Each key runs a console command, and `bind g "impulse 9"` in the console gives it another. The names of commands and keys are the engines', so a line for one of them works here too, if the client has the command: `+forward`, `+back`, `+moveleft`, `+moveright`, `+left`, `+right`, `+moveup`, `+movedown`, `+lookup`, `+lookdown`, `+jump`, `+attack` and `+speed` go on for as long as the key is down. `centerview` looks ahead, `togglemap` changes between the view and the map, and `sizeup` and `sizedown` zoom. [defaults.blood](../../pkg/play/keys/defaults.blood) has what the keys do at first.
+Each key runs a console command, and `bind g "impulse 9"` in the console gives it another. The names of commands and keys are the engines', so a line for one of them works here too, if the client has the command: `+forward`, `+back`, `+moveleft`, `+moveright`, `+left`, `+right`, `+moveup`, `+movedown`, `+lookup`, `+lookdown`, `+jump`, `+attack` and `+speed` go on for as long as the key is down. While `+strafe` is down, the keys to turn step to the side, and with `+klook` those to walk look up and down. `centerview` looks ahead, `togglemap` changes between the view and the map, and `sizeup` and `sizedown` zoom. [defaults.blood](../../pkg/play/keys/defaults.blood) has what the keys do at first.
 
 Games want to know when a key is let go. Terminals with the [Kitty keyboard protocol](https://sw.kovidgoyal.net/kitty/keyboard-protocol/), such as Ghostty, kitty and WezTerm, say so. In others a tap is a short step, and a key that stays down takes one step, waits until the terminal repeats the key, and goes on. Ctrl and Shift alone only work with the protocol, so `F` and `R` do the same.
 
@@ -305,6 +305,7 @@ The game runs in 72 frames a second. The view goes on between them: whatever mov
 | `gl_cshiftpercent` | 100 | How strong those tints are, in percent |
 | `gamma` | 0.7 | How bright the dark parts are: below 1 brighter, above 1 darker |
 | `contrast` | 1.3 | How many times as bright all of it is, after that |
+| `cl_forwardspeed`, `cl_backspeed`, `cl_sidespeed`, `cl_upspeed` | 400 | How fast you run each way, in units per second, and walking is half of that. Up to 200 it's how fast you walk, and running is twice that. No text at all in `cl_backspeed` is as fast as ahead |
 | `cl_yawspeed`, `cl_pitchspeed` | 140, 150 | How fast you turn, and look up and down, in degrees per second |
 | `cl_minpitch`, `cl_maxpitch` | -89, 89 | How far up and down you can look, in degrees. In Quake that's -70 and 80, and on a QuakeWorld server it's no more than that |
 

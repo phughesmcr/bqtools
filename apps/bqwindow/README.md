@@ -77,6 +77,10 @@ The game waits while the menu, the list of keys or the console is open, and whil
 |---|---|---|
 | `sensitivity` | 3 | How far your head turns for a motion of the mouse |
 | `m_yaw`, `m_pitch` | 0.022 | The same to the side, and up and down. With `m_pitch -0.022`, up is down |
+| `freelook` | 1 | At 0, the mouse only looks up and down while `+mlook` has its key down. Without that it walks ahead and back, as in 1996 |
+| `lookspring` | 0 | At 1 and with `freelook 0`, your head gets level as `+mlook` ends |
+| `lookstrafe` | 0 | At 1, the mouse steps to the side instead of turning while `+mlook` is down |
+| `m_forward`, `m_side` | 1, 0.8 | How fast the mouse walks where it does, and steps to the side |
 | `in_windowed_mouse` | 1 | At 0, the game leaves the mouse alone |
 | `nomouse` | 0 | At 1, the same until you quit, as with `-nomouse` |
 
@@ -310,6 +314,7 @@ At 0.3 the music stays well below the sounds. At 1, the loudest tracks of the re
 - **Gamepads find their players.** In FTEQW, each gets the next free number when it's first used, and `cl_splitscreen` says how many play. Here the menu button of one lets somebody in.
 - **`cl_sbar` is 1 at first**, with the bar below the level as in Quake. FTEQW has 0. The names and bars of `cl_sbar 3` are only here.
 - **`crosshair` has two marks.** FTEQW has many more. These grow with the window, and their dark edge shows on anything.
+- **`lookstrafe` counts only with `+mlook`**, and that needs a key only with `freelook 0`. In FTEQW the mouse looks around as if `+mlook` were down from the start, so with `lookstrafe 1` it never turns you.
 - **`sensitivity` is 3 at first**, as in Quake. FTEQW has 10.
 - **There's no `m_filter` and no `m_accel`.** The first makes the view lag behind the mouse, and the second makes turns harder to learn.
 - **`cl_maxfps` goes by the display at first.** FTEQW stops at 250 pictures a second.
