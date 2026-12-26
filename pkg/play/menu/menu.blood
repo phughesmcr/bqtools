@@ -1,0 +1,192 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Follows menu.c in Quake and FTEQW. Copyright id Software and others: see COPYRIGHT.
+
+/// Where the player is in the menu, and what each key does to it. What comes of that are console commands, so none of this
+/// needs a game.
+namespace play
+
+/// The sounds of the menu: to another line, into a page, and for a setting that changes.
+priv const MOVE_SOUND: str = "play misc/menu1.wav"
+priv const ENTER_SOUND: str = "play misc/menu2.wav"
+priv const CHANGE_SOUND: str = "play misc/menu3.wav"
+
+/// How many keys a command can get here.
+priv const MOST_KEYS: u64 = 3
+
+pub struct Menu {
+    pub kind: PageKind = .Main
+    /// The pages that led to this one.
+    priv trail: Vec<PageKind> = []
+    /// The line that the player was on last, for every page.
+    priv lines: Map<PageKind, u64> = Map.new()
+    /// The first line that shows, on a page with too many.
+    top: u64 = 0
+    /// Whether the next key is the one for this line.
+    pub is_waiting: bool = false
+    /// Whether the mouse has hold of a slider.
+    priv is_dragging: bool = false
+    /// Where the mouse is, in texels of the page, if it has moved.
+    priv pointer: Option<(i32, i32)> = .None
+    /// The saved games, as of when the player asked for them.
+    pub saves: Vec<Saved> = []
+    /// Whether the player has changed something that isn't in the config yet.
+    has_changes: bool = false
+    /// Whether the menu comes back after the list of keys.
+    is_behind: bool = false
+}
+
+/// A menu that nobody has opened yet.
+pub fn Menu.new() -> Menu { Menu {} }
+
+/// Which line the player is on.
+pub fn Menu.line(m: Menu) -> u64 { m.lines.get_cloned(m.kind) ?? 0 }
+
+/// Goes on to a page. From there, `back` leads here again.
+pub fn Menu.enter(mut m: Menu, kind: PageKind) {
+    m.trail.push(m.kind)
+    m.show(kind)
+}
+
+/// Goes to a page straight from the game.
+pub fn Menu.start(mut m: Menu, kind: PageKind) {
+    m.trail.clear()
+    m.show(kind)
+}
+
+/// Goes back, and returns whether there was a page to go back to.
+pub fn Menu.back(mut m: Menu) -> bool {
+    let Ok(kind) = try m.trail.pop() else { return false }
+    m.show(kind)
+    true
+}
+
+priv fn Menu.show(mut m: Menu, kind: PageKind) {
+    m.kind = kind
+    m.top = 0
+    m.is_waiting = false
+    m.is_dragging = false
+    m.pointer = .None
+}
+
+/// Does what a key says, and returns the commands to run. `page` is what shows now.
+pub fn Menu.press(mut m: Menu, page: Page, key: Key) -> Vec<str> {
+    if page.kind == .Quit && !m.is_waiting {
+        if key.is("y") { return ["quit"] }
+        if key.is("n") { return ["menu_back"] }
+    }
+    let .Some(name) = key.name else { return [] }
+    if page.rows.is_empty() { return if name == "ESCAPE" { ["menu_back"] } else { [] } }
+    m.settle(page)
+    let job = page.rows[m.line()].job
+    if m.is_waiting { return m.take_key(job, name) }
+    match name {
+        "UPARROW" | "MWHEELUP" => m.move_by(page, -1)
+        "DOWNARROW" | "MWHEELDOWN" | "TAB" => m.move_by(page, 1)
+        "HOME" => m.move_to(page, 0, 1)
+        "END" => m.move_to(page, page.rows.len() - 1, -1)
+        "LEFTARROW" => change(job, -1)
+        "RIGHTARROW" => change(job, 1)
+        "ENTER" | "KP_ENTER" | "SPACE" => m.choose(job)
+        "MOUSE1" => m.click(page)
+        "ESCAPE" | "MOUSE2" => ["menu_back", ENTER_SOUND.clone()]
+        "BACKSPACE" | "DEL" => if job is .Bind { keys, .. } { freed(keys) } else { [] }
+        _ => []
+    }
+}
+
+/// Moves the mouse, in texels of the page, and returns the commands to run.
+pub fn Menu.point(mut m: Menu, page: Page, x: i32, y: i32) -> Vec<str> {
+    if m.pointer == .Some((x, y)) { return [] }
+    m.pointer = .Some((x, y))
+    if m.is_waiting || page.rows.is_empty() { return [] }
+    if m.is_dragging { return drag(page.rows[m.line()].job, x) }
+    let .Some(line) = page.line_at(m.top, x, y) else { return [] }
+    if line == m.line() || page.rows[line].job is .Tell { return [] }
+    m.lines.insert(m.kind, line)
+    []
+}
+
+/// Lets go of what the mouse holds.
+pub fn Menu.let_go(mut m: Menu) { m.is_dragging = false }
+
+/// Sees to it that the player is on a line that there is, and that it shows.
+fn Menu.settle(mut m: Menu, page: Page) {
+    let line = std.num.min(m.line(), std.u64.saturating_sub(page.rows.len(), 1))
+    m.lines.insert(m.kind, line)
+    let most = page.most_lines()
+    m.top = std.num.clamp(m.top, std.u64.saturating_sub(line + 1, most), line)
+}
+
+/// Goes up or down to the next line that does something. After the last comes the first.
+priv fn Menu.move_by(mut m: Menu, page: Page, by: i32) -> Vec<str> {
+    let count = page.rows.len().to_i32()
+    m.move_to(page, ((m.line().to_i32() + by + count) % count).to_u64(), by)
+}
+
+/// Goes to a line, or from there on `by` lines until one does something.
+priv fn Menu.move_to(mut m: Menu, page: Page, line: u64, by: i32) -> Vec<str> {
+    let count = page.rows.len().to_i32()
+    let at = line.to_i32()
+    for _ in 0..count {
+        if page.rows[at.to_u64()].job is .Tell { at = (at + by + count) % count } else { break }
+    }
+    m.lines.insert(m.kind, at.to_u64())
+    m.settle(page)
+    [MOVE_SOUND.clone()]
+}
+
+/// Does what the line is for.
+priv fn Menu.choose(mut m: Menu, job: Job) -> Vec<str> {
+    match job {
+        .Tell => []
+        .Run(commands) => [commands.clone(), ENTER_SOUND.clone()]
+        .Slide(_) | .Choose(_) => change(job, 1)
+        .Bind { .. } => {
+            m.is_waiting = true
+            [ENTER_SOUND.clone()]
+        }
+    }
+}
+
+/// Does what the line under the mouse is for.
+priv fn Menu.click(mut m: Menu, page: Page) -> Vec<str> {
+    let .Some((x, y)) = m.pointer else { return [] }
+    let .Some(line) = page.line_at(m.top, x, y) else { return [] }
+    let job = page.rows[line].job
+    if job is .Tell { return [] }
+    m.lines.insert(m.kind, line)
+    if job is .Slide(_) {
+        if x < SLIDER_AT - LETTER { return [] }
+        m.is_dragging = true
+        return drag(job, x)
+    }
+    m.choose(job)
+}
+
+/// Gives the key to the line's command. That has at most so many, and with another one the others are free again.
+priv fn Menu.take_key(mut m: Menu, job: Job, name: str) -> Vec<str> {
+    m.is_waiting = false
+    if name == "ESCAPE" { return [ENTER_SOUND.clone()] }
+    let .Bind { command, keys } = job else { return [] }
+    let commands = if keys.len() >= MOST_KEYS { freed(keys) } else { [] }
+    commands.append_move(["bind ${console.written_key(name)} \"$command\"", ENTER_SOUND.clone()])
+    commands
+}
+
+priv fn freed(keys: [str]) -> Vec<str> { ["unbind ${console.written_key(key)}" for key in keys] }
+
+/// Changes a setting by a step.
+priv fn change(job: Job, by: i32) -> Vec<str> {
+    match job {
+        .Slide(slider) => [slider.step(by), CHANGE_SOUND.clone()]
+        .Choose(choice) => [choice.step(by), CHANGE_SOUND.clone()]
+        _ => []
+    }
+}
+
+/// Puts a slider where the mouse is.
+priv fn drag(job: Job, x: i32) -> Vec<str> {
+    let .Slide(slider) = job else { return [] }
+    let next = slider.set((x - SLIDER_AT - LETTER / 2).to_f32() / SLIDER_WAY.to_f32())
+    if next == slider.set(slider.share()) { [] } else { [next] }
+}

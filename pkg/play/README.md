@@ -23,6 +23,7 @@ A time is any clock in seconds that only goes forward, and nothing here reads on
 - **A mouse** turns the player's head with `s.turn_by(right, down)`, in degrees.
 - **What to show** around the view comes as values. `play.gauges(status)`, `play.weapon(status)` and the like say what there is and in which colour, and `s.client` has the messages, the console's text and how a level ended. The app decides how that looks.
 - **The game's own pictures** are for a screen with enough pixels. `play.Art.load(s.game)` reads them, `s.client.bar_marks(art.pack())` says which belong on the status bar and where, and a `Sheet` has them drawn, each texel as a whole number of pixels.
+- **The menu** is for an app that says `has_menu: true`. A page is plain data, with what each line says and what it's for. What a key or the mouse does to it comes out as console commands, such as `seta volume 0.6`. `s.menu_marks(art, now)` says what to draw where, and `play.text_page(marks)` makes plain text of that.
 - **The view goes on between the game's frames**, of which there are 20 a second. `s.draw` takes any time, and `s.is_moving(now)` says whether another picture would differ from the last.
 - **Sound** is for an app with speakers, which says so with `hears: true`. `s.listen(mut piece)` fills a piece with what the player hears next.
 - **An app's own settings and keys** go in with the commands that `Session.open` takes.
@@ -37,6 +38,7 @@ A time is any clock in seconds that only goes forward, and nothing here reads on
 | [sound/](sound/ears.blood) | What the player hears, and [the sounds of a shot or an explosion](sound/noises.blood) |
 | [map/](map/plan.blood) | The floor plan |
 | [art/](art/art.blood) | The game's own pictures and letters: [the status bar](art/bar.blood), the end of a level, and [how large they are](art/layout.blood) |
+| [menu/](menu/menu.blood) | The menu: [its pages](menu/page.blood), what each key does to them, and [where all of it is](menu/drawing.blood) |
 | [show/](show/status.blood) | What there is to show around the view |
 | [text/](text/messages.blood) | The game's text, made fit to show |
 | [testing/](testing/games_tests.blood) | Small games for the tests, here and in the apps |
@@ -55,6 +57,13 @@ The status bar follows id's and FTEQW's, but for these:
 - With `cl_sbar 0` only the ground is gone, and all is where it was. FTEQW moves the weapons to the edge of the screen then.
 - In Dissolution of Eternity, plasma and multi-rockets have the pictures that are drawn for them. In id's code and in FTEQW they are swapped.
 - `viewsize` starts at 100, and there's nothing below that.
+
+The menu follows id's, but for these:
+
+- It has nothing for more players, and its options are those that there are here.
+- A change is in the config as soon as you leave the page. Engines write theirs when they quit.
+- A command can have three keys, as some do at first. In Quake it's two.
+- The list of saves has all that are in the folder, by any name, and no more than that.
 
 A shot kicks the view, as in Quake. In FTEQW it only does with `v_gunkick 1`.
 

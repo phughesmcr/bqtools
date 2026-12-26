@@ -15,7 +15,7 @@ It's made on a Mac. `ui` also has windows for Linux, with [more to install](http
 
 ## Mouse and keys
 
-The mouse turns your head. The game takes it when it starts, and lets it go for the console, for the question whether to quit and for the list of keys, or when you go to another window. Move the pointer over the game to give it back. So to resize the window, open the console first.
+The mouse turns your head. The game takes it when it starts, and lets it go for the menu, the console and the list of keys, or when you go to another window. Move the pointer over the game to give it back. So to resize the window, open the menu first.
 
 | Key | What it does |
 |---|---|
@@ -35,15 +35,27 @@ The mouse turns your head. The game takes it when it starts, and lets it go for 
 | `+` and `-` | More of the level, or more of the status bar |
 | `?` | Show the keys |
 | `` ` `` or Shift+Escape | Open [the console](../bqclient/README.md#the-console) |
-| `Q` or Escape | Quit, after a question |
+| Escape | Open [the menu](#the-menu) |
+| `Q` | Quit, after a question |
 
-The game waits while a question, the list of keys or the console is open. `bind MOUSE1 +jump` in the console has a click do something else, and the other keys change in the same way. The buttons are `MOUSE1` to `MOUSE5`, and the wheel is `MWHEELUP` and `MWHEELDOWN`. Command and V, or Ctrl and V on Linux, paste into the console.
+The game waits while the menu, the list of keys or the console is open. The menu changes what most keys do, and `bind MOUSE1 +jump` in the console has a click do anything else. The buttons are `MOUSE1` to `MOUSE5`, and the wheel is `MWHEELUP` and `MWHEELDOWN`. Command and V, or Ctrl and V on Linux, paste into the console.
 
 | Setting | At first | |
 |---|---|---|
 | `sensitivity` | 3 | How far your head turns for a motion of the mouse |
 | `m_yaw`, `m_pitch` | 0.022 | The same to the side, and up and down. With `m_pitch -0.022`, up is down |
 | `in_windowed_mouse` | 1 | At 0, the game leaves the mouse alone |
+
+## The menu
+
+Escape opens it: a new game, loading, saving, the options, the keys and quitting. The arrows, Enter and Escape get you around, and so do the mouse and its wheel. Left and Right change a setting, or drag its slider. It has the game's own pictures and letters, or plain text for a game without those.
+
+- **New game** starts the level `start`, or the one that you named if the game has none.
+- **Save** has twelve places, `s0` to `s11`. **Load** also has the saves that you made with F6 or in the console.
+- **Keys**: Enter waits for a new key, and Backspace takes all keys from a line. A line has three at most.
+- What you change there goes into your config as you leave the page, along with what you changed in the console. So the next game has it too, and so has `bqclient`.
+
+The commands `menu_main`, `menu_single`, `menu_load`, `menu_save`, `menu_options`, `menu_keys` and `menu_quit` open its pages, `closemenu` closes it, and `togglemenu` does either.
 
 ## The view
 
@@ -70,7 +82,7 @@ It's the game's own, out of the pictures in its `gfx.wad`: armour, face, health,
 | `cl_sbaralpha` | 0.75 | With `cl_sbar 2`, how much the ground hides, from 0 to 1 |
 | `viewsize` | 100 | At 110 the row with the weapons makes room for the level, and at 120 all of the bar. `+` and `-` change it |
 | `scr_sbarscale` | 0 | How many pixels a texel of the bar is wide. 0 goes by the size of the window |
-| `scr_menuscale` | 0 | The same for the pictures in the middle |
+| `scr_menuscale` | 0 | The same for the menu and the pictures at the end of a level |
 
 A game without such pictures gets the names and bars.
 
@@ -102,7 +114,7 @@ Those of the console, the tints and the bar are in [play](../../pkg/play/README.
 - There's no music. Games have it as Ogg or MP3 files, which nothing in Blood reads yet.
 - While you drag the edge of the window, the view keeps its size and the sound stops.
 - On Linux, the mouse only clicks and scrolls. Looking around takes the keys there.
-- There are no menus, and no map from above.
+- The menu has nothing for games with others, and there's no map from above.
 - The view doesn't swing under water, and a hit doesn't make you flinch.
 - It plays alone.
 

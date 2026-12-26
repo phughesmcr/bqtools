@@ -96,7 +96,7 @@ Nothing here replaces a Quake engine, and Quake's own files aren't included.
 
 Put `progs.dat` in a folder, `horde`, beside `id1`, and start the engine with `-game horde +map dm4`.
 
-**[bqwindow](apps/bqwindow/README.md)** plays a level in a window, with mouse and keyboard, sound (on a Mac), a console and saved games. It needs the levels of Quake, or of a free game such as [LibreQuake](https://github.com/lavenderdotpet/LibreQuake):
+**[bqwindow](apps/bqwindow/README.md)** plays a level in a window, with mouse and keyboard, sound (on a Mac), menus, a console and saved games. It needs the levels of Quake, or of a free game such as [LibreQuake](https://github.com/lavenderdotpet/LibreQuake):
 
 ```bash
 ./bqwindow pak0.pak:maps/e1m1.bsp

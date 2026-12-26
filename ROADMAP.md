@@ -33,7 +33,7 @@ Today [bqwindow](apps/bqwindow/README.md) plays a level in a window, with its te
 What's to come, in order:
 
 1. **Live QuakeC**, as above. A saved game already holds most of the state that it needs.
-2. **The rest of the client.** Music and menus, and on Linux the mouse and the sound. Those two take [a little C](README.md#packages) on a Mac.
+2. **The rest of the client.** Music, and on Linux the mouse and the sound. Those two take [a little C](README.md#packages) on a Mac.
 3. **Playing together.** Co-op and deathmatch over a network, and recorded games, which are made of the same messages.
 
 ## The tools
