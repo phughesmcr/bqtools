@@ -34,10 +34,10 @@ fact: hello.qc, 1 parameter, 2 local words
 
 | Command | What it does |
 |---|---|
-| `bqcvm info FILE` | Sizes and checksum |
+| `bqcvm info FILE` | Sizes, and which engine the program is for |
 | `bqcvm dis FILE [FUNCTION]` | Lists the code |
 | `bqcvm decompile FILE [-o FOLDER]` | Turns it [back into QuakeC](#back-into-quakec) |
-| `bqcvm run FILE FUNCTION [ARG...]` | Calls one function, and shows what it returned in each way that makes sense: a program doesn't record the type |
+| `bqcvm run FILE FUNCTION [ARG...]` | Calls one function, and shows what it returned in each way that makes sense: a program doesn't record the type. An argument is a number, a vector such as `"'1 2 3'"`, or text, as the parameter has it |
 
 ## Back into QuakeC
 
