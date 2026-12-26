@@ -51,7 +51,7 @@ priv fn with_offset(name: str, i: u64) -> str { if i == 0 { name.clone() } else 
 priv fn Names.is_variable(n: Names, at: u64) -> bool { n.written[at] || n.defs[at] is .Some(def) && def.is_saved }
 
 /// How to read the operand at `at`. A copy of three words, as for a parameter, can be of anything, and its definition may know.
-priv fn Names.meant(n: Names, p: Program, slot: Slot, at: u64) -> Slot {
+priv fn Names.meant(n: Names, globals: [u32], slot: Slot, at: u64) -> Slot {
     if !(slot is .Vector | .Result) { return slot }
     let kind = if n.defs[at] is .Some(def) { def.kind } else { ValueKind.Void }
     match kind {
@@ -63,7 +63,7 @@ priv fn Names.meant(n: Names, p: Program, slot: Slot, at: u64) -> Slot {
         .Field => .Field
         .Vector => .Vector
         // As a float, a number this small means something else.
-        _ => if p.globals[at] > 0 && p.globals[at] < SMALLEST_FLOAT { .Result } else { slot }
+        _ => if globals[at] > 0 && globals[at] < SMALLEST_FLOAT { .Result } else { slot }
     }
 }
 
@@ -90,36 +90,48 @@ priv fn escape(text: [u8]) -> str {
 /// A name from the program, safe to show.
 pub fn Program.label(p: Program, at: u32) -> str { escape(p.text_at(at) ?? b"?") }
 
-/// A global's starting value, read the way the operand reads it.
-priv fn Program.show_value(p: Program, slot: Slot, at: u64) -> str {
-    let word = p.globals[at]
+/// What a global holds, read the way the operand reads it. `text` shows a text by its number.
+priv fn Program.show_value(p: Program, slot: Slot, globals: [u32], at: u64, text: (u32) -> str) -> str {
+    let word = globals[at]
     match slot {
-        .Vector => "'${p.initial_float(at)} ${p.initial_float(at + 1)} ${p.initial_float(at + 2)}'"
-        .Text => match p.text_at(word) {
-            .Some(text) => quote(text)
-            .None => "?"
-        }
+        .Vector => "'${std.f32.from_bits(word)} ${std.f32.from_bits(globals[at + 1])} ${std.f32.from_bits(globals[at + 2])}'"
+        .Text => text(word)
         .Function => if word.to_u64() < p.functions.len() { p.label(p.functions[word.to_u64()].name) } else { "?" }
-        .Float => "${p.initial_float(at)}"
-        .Result if word >= SMALLEST_FLOAT => "${p.initial_float(at)}"
+        .Float => "${std.f32.from_bits(word)}"
+        .Result if word >= SMALLEST_FLOAT => "${std.f32.from_bits(word)}"
         .Int | .Offset => "${word.to_i32()}"
         .Unused | .Entity | .Field | .Pointer | .Result | .Wide | .Number | .Jump => "$word"
     }
 }
 
-priv fn Program.initial_float(p: Program, at: u64) -> f32 { std.f32.from_bits(p.globals[at]) }
-
 priv fn Program.show_operand(p: Program, n: Names, slot: Slot, operand: u64) -> str {
     let name = n.get(p, operand)
-    let slot = n.meant(p, slot, operand)
+    let slot = n.meant(p.globals, slot, operand)
     // Locals that nothing writes to start at zero, so any other value is almost always a constant's.
     let is_constant = p.globals[operand..operand + slot.width()].any { word => word != 0 }
     if !is_constant || slot is .Function || n.is_variable(operand) { return name }
-    "$name=${p.show_value(slot, operand)}"
+    let value = p.show_value(slot, p.globals, operand) { word => if p.text_at(word) is .Some(text) { quote(text) } else { "?" } }
+    "$name=$value"
 }
 
 /// One line of a listing, without its end.
 pub fn Program.show_statement(p: Program, n: Names, at: u64) -> str {
+    p.show_line(at) { slot, operand, _ => p.show_operand(n, slot, operand) }
+}
+
+/// The same while the program runs: with what each global that the statement reads holds now. `text` shows a text by its number.
+pub fn Program.show_step(p: Program, n: Names, at: u64, globals: [u32], text: (u32) -> str) -> str {
+    p.show_line(at) { slot, operand, is_result =>
+        let name = n.get(p, operand)
+        // Global 0 is what a function without a result returns.
+        if is_result || operand == 0 { return name }
+        let value = p.show_value(n.meant(globals, slot, operand), globals, operand, text)
+        if value == name { name } else { "$name=$value" }
+    }
+}
+
+/// A statement, with each operand as `show` has it. That hears whether the statement writes there.
+priv fn Program.show_line(p: Program, at: u64, show: (Slot, u64, bool) -> str) -> str {
     let s = p.statements[at]
     let info = OPS[s.code.index()]
     let line = ""
@@ -127,21 +139,21 @@ pub fn Program.show_statement(p: Program, n: Names, at: u64) -> str {
     line.push("  ")
     std.text.push_pad_end(mut line, "${info.name} ", 11, std.text.Char(' '))
     let is_first = true
-    for (slot, operand) in [(info.a, s.a), (info.b, s.b), (info.c, s.c)] {
+    for (slot, operand, place) in [(info.a, s.a, Operand.None), (info.b, s.b, .B), (info.c, s.c, .C)] {
         if slot is .Unused || slot is .Offset && operand == 0 { continue }
         if !is_first { line.push(", ") }
         is_first = false
         line.push(match slot {
             .Jump => "-> ${s.to}"
             .Number => "$operand"
-            _ => p.show_operand(n, slot, operand.to_u64())
+            _ => show(slot, operand.to_u64(), !(place is .None) && place == info.result)
         })
     }
     line
 }
 
 /// Where the code that starts at `first` stops: at the next function, or the end of the program.
-priv fn Names.code_end(n: Names, first: u64) -> u64 {
+pub fn Names.code_end(n: Names, first: u64) -> u64 {
     for at in first + 1..n.starts.len() {
         if n.starts[at] { break at }
     } else { n.starts.len() }
