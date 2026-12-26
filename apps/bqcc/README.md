@@ -155,6 +155,7 @@ What's allowed, and seldom meant, gets a warning such as ``ai.qc:425:14: warning
 | `Q100` | on | What a `#warning` says |
 | `Q101`, `Q105` | on | A call with too many arguments, or too few. Most often it's an error |
 | `Q201` | on | `if (a = 1)`. `while (e = find(e, ...))` is fine, as nobody knows what comes of it |
+| `Q204` | on | A value that's returned from a function that returns nothing. With `--std=qcc`, any that isn't of the function's type: otherwise that's an error |
 | `Q205` | on | `self.speed == 1000;`, `a + 1;`, and `a = b && c;`, which is `(a = b) && c` |
 | `Q206` | on | A function that can end without the value that it says it returns |
 | `Q207` | on | A global that gets another first value |
