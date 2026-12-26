@@ -17,7 +17,6 @@ $ ./bqcvm run examples/hello/progs.dat main
 6 * 7 = 42
 10! = 3628800
 vlen('6.000000 8.000000 0.000000') = 10
-returned 0.0 or '0.000000 0.000000 0.000000'
 $ ./bqcvm dis examples/hello/progs.dat fact
 fact: hello.qc, 1 parameter, 2 local words
       1  LE         n, $42=1.0, $43
@@ -37,7 +36,7 @@ fact: hello.qc, 1 parameter, 2 local words
 | `bqcvm info FILE` | Sizes, and which engine the program is for |
 | `bqcvm dis FILE [FUNCTION]` | Lists the code |
 | `bqcvm decompile FILE [-o FOLDER]` | Turns it [back into QuakeC](#back-into-quakec) |
-| `bqcvm run FILE FUNCTION [ARG...]` | Calls one function, and shows what it returned in each way that makes sense: a program doesn't record the type. An argument is a number, a vector such as `"'1 2 3'"`, or text, as the parameter has it |
+| `bqcvm run FILE FUNCTION [ARG...]` | Calls one function, and shows what it returned, if it returns anything. A program doesn't record the type, so that's [worked out](../../pkg/recover/README.md) from how the program makes and uses the value. An argument is a number, a vector such as `"'1 2 3'"`, or text, as the parameter has it |
 | `bqcvm run --trace FILE FUNCTION [ARG...]` | Does the same, and [shows each statement](#a-trace) before it runs |
 | `bqcvm debug FILE FUNCTION [ARG...]` | Calls one function, and [stops in it](#stopping-to-look) to look around |
 
@@ -77,7 +76,7 @@ fact (hello.qc:18)  return n * rest;
 > print rest
 rest = 2
 > c
-returned 6.0 or '6.000000 0.000000 0.000000'
+returned 6
 ```
 
 | Command | What it does |
@@ -118,7 +117,7 @@ fact (hello.qc:17)  rest = fact(n - 1);
 fact (hello.qc:18)  return n * rest;
       8  MUL_F      n=2.0, rest=1.0, $43
       9  RETURN     $43=2.0
-returned 2.0 or '2.000000 0.000000 0.000000'
+returned 2
 ```
 
 A program can do that itself for a part of its code, between `traceon()` and `traceoff()`, but that goes without the lines. Two more builtins print what a program has: `eprint(e)` an entity's fields, and `coredump()` those of all entities.

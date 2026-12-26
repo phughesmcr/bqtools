@@ -10,6 +10,7 @@ for file in source.files { .. }                               // progs.src, and 
 let again = bqcc.compile(source.parse()?, source.dialect())?
 let found = recover.compare(source, program, Program.from_bytes(again)?)
 found.different                                               // which functions, and why
+recover.result_kind(program, f)                               // only what function `f` returns
 ```
 
 ## What comes back
