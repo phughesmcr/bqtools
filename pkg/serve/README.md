@@ -16,7 +16,7 @@ loop {
 [bqserver](../../apps/bqserver/README.md#a-server-to-play-on) is a server of this kind, and its [hosting.blood](../../apps/bqserver/serve/hosting.blood) has the whole loop, with changes of level.
 
 - **QuakeSpasm 0.97.0 and FTEQW have joined it**, in protocol 999, also both in one game. They walked, shot, talked and changed levels.
-- **It speaks protocols 15, 666 and 999.** A server picks one for everyone. In 15, id's own, what has a number too large for it stays unseen.
+- **It speaks protocols 15, 666 and 999.** A server picks one for everyone. QuakeSpasm has joined in each. In 15, id's own, what has a number too large for it stays unseen.
 - **Each player only hears of what may be in sight**, from `Server.view`, and only what differs from how it was at first.
 - **What has to arrive does.** Names, prints and explosions that a program marks so go in `send`, and where things are now in `send_loose`.
 

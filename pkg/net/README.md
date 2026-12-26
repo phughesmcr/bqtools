@@ -23,7 +23,7 @@ loop {
 - **`Host` is the server's side, and `Guest` a player's.** Packets go in and come out as bytes, and the time is a number that you pass in. Neither knows about a network, so a test can lose, repeat and forge packets as it likes.
 - **`Socket` is the only part with `caps: [.Net]`.**
 - **There are two ways to send.** What goes through `send` arrives, once and in order. What goes through `send_loose` can get lost, and is right for what the next frame says again anyway.
-- **It speaks as Quake does**, so QuakeSpasm, Ironwail, FTEQW and id's own can join, and answer when asked what goes on there. QuakeWorld has a protocol of its own, which is in [qw](../qw/README.md).
+- **It speaks as Quake does.** QuakeSpasm and FTEQW have joined, and others of Quake's engines should be able to. QuakeWorld has a protocol of its own, which is in [qw](../qw/README.md).
 
 ## Packets from strangers
 
