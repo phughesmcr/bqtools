@@ -1,0 +1,144 @@
+/// Waits until somebody saves a file of a program, and compiles the program then.
+///
+/// It looks at the files a few times a second, as `bqbsp --watch` does: a program has few, and that works on every disk.
+namespace live
+
+/// How long to wait before the next look, in milliseconds, and before the one that tells whether an editor is still writing.
+priv const PAUSE: i64 = 40
+priv const SHORT_PAUSE: i64 = 10
+
+/// A file that's older than this many nanoseconds isn't one that somebody has just saved.
+priv const LONGEST_AGE: i64 = 60_000_000_000
+
+/// A program that somebody is writing, and how its files were at the last look. A task can take it along, and gives it back.
+pub struct Watch {
+    /// What the player calls it.
+    pub name: str
+    priv recipe: bqcc.Recipe
+    priv paths: Vec<std.path.OsPath> = []
+    priv states: Vec<Option<State>> = []
+    priv is_new: bool = true
+    /// When the newest of the files that changed last was saved, by `std.perf.now_ns`.
+    priv saved: Option<u64> = .None
+}
+
+/// What changes about a file when somebody writes it, or puts another in its place.
+@derive(Copy, Eq)
+priv struct State {
+    length: u64
+    modified: std.time.Timestamp
+    id: Option<std.sys.FileId>
+}
+
+/// What came of the last change.
+pub struct Draft {
+    pub programs: Vec<Program>
+    /// What's wrong with those that aren't here, and what looks wrong in the others, each as `bqcc` says it.
+    pub mistakes: Vec<str>
+    pub warnings: Vec<str>
+    /// How long it took to compile, in seconds.
+    pub took: f64
+    /// When the newest file was saved, by `std.perf.now_ns`. There's nothing for the first draft, which nobody has just saved.
+    pub saved: Option<u64> = .None
+}
+
+pub struct Program {
+    /// The name of the file that its source says it goes to, such as `progs.dat`.
+    pub file: str
+    pub program: progs.Program
+}
+
+/// The watch, and what it has seen, if anything.
+pub struct Report {
+    pub watch: Watch
+    pub draft: Option<Draft> = .None
+}
+
+/// Watches the program that these words name, which can have the options of `bqcc` among them.
+pub fn Watch.new(words: [str]) -> Watch fails { bqcc.NoRecipe } {
+    let recipe = bqcc.Recipe.from_words(words)?
+    Watch { name: if words.is_empty() { "progs.src" } else { std.text.join(words.to_vec(), " ") }, recipe }
+}
+
+/// Waits for a change for so many seconds at most, and compiles the program if there was one. The first time it does so at once.
+pub fn Watch.look(move w: Watch, most: f64) -> Report needs { std.sys.Clock, std.sys.Fs, std.tasks.Tasks } {
+    let end = std.perf.now_ns() + (most * 1_000_000_000.0).to_u64()
+    let is_new = w.is_new
+    if !is_new && !w.waits_for_change(end) { return Report { watch: move w } }
+    w.is_new = false
+    // Whatever changes from here on is for the next look.
+    let (began, start) = (std.perf.now_ns(), std.sys.Clock.wall())
+    let batch = w.recipe.compile()
+    let (programs, mistakes): (Vec<Program>, Vec<str>) = ([], batch.mistakes)
+    for made in batch.programs {
+        let file = std.path.OsPath.from_bytes(made.output.file_name() ?? []).to_str_lossy()
+        match try progs.Program.from_bytes(made.file) {
+            .Ok(program) => programs.push(Program { file, program })
+            .Err(error) => mistakes.push("$file: ${error.message()}")
+        }
+    }
+    let took = (std.perf.now_ns() - began).to_f64() / 1_000_000_000.0
+    w.follow(batch.paths, !mistakes.is_empty(), start)
+    let saved = w.saved
+    Report { watch: move w, draft: .Some(Draft { programs, mistakes, warnings: batch.warnings, took, saved }) }
+}
+
+/// Waits until a file has changed, and then until all are the same for two looks: an editor may still be writing one, or have
+/// removed the old one to put a new one there. Returns whether that happened before `end`.
+priv fn Watch.waits_for_change(mut w: Watch, end: u64) -> bool needs { std.sys.Clock, std.sys.Fs, std.tasks.Tasks } {
+    let before = w.states.clone()
+    while std.perf.now_ns() < end {
+        std.tasks.sleep(std.time.millis(if before == w.states { PAUSE } else { SHORT_PAUSE })) catch { std.tasks.Cancelled { .. } => return false }
+        let now = [state_of(path) for path in w.paths]
+        if now != w.states && now == before {
+            w.saved = time_of_save(w.states, now)
+            w.states = now
+            return true
+        }
+        before = now
+    }
+    false
+}
+
+/// When the newest file that isn't as it was got its content, by `std.perf.now_ns`. A file can also be older than the one that
+/// it took the place of.
+priv fn time_of_save(before: [Option<State>], now: [Option<State>]) -> Option<u64> needs { std.sys.Clock } {
+    let newest: i64 = 0
+    for i in 0..now.len() {
+        if now[i] is .Some(state) && now[i] != before[i] { newest = std.num.max(newest, state.modified.ns) }
+    }
+    let age = std.sys.Clock.wall().ns - newest
+    if age >= 0 && age < LONGEST_AGE { .Some(std.perf.now_ns() - age.to_u64()) } else { .None }
+}
+
+/// Goes by these files from now on. A missing one can turn up in a folder, so with a mistake the folders count too. `start` is
+/// when somebody began to read them.
+priv fn Watch.follow(mut w: Watch, paths: [std.path.OsPath], has_mistakes: bool, start: std.time.Timestamp) needs { std.sys.Fs } {
+    let known: Map<std.path.OsPath, Option<State>> = Map.new()
+    for i in 0..w.paths.len() { known.insert(w.paths[i].clone(), w.states[i]) }
+    let all: Vec<std.path.OsPath> = []
+    let seen: Set<std.path.OsPath> = Set.new()
+    for path in paths { if seen.insert(path.clone()) { all.push(path.clone()) } }
+    if has_mistakes {
+        for path in paths {
+            let folder = std.path.OsPath.from_bytes(path.parent() ?? ['.'])
+            if seen.insert(folder.clone()) { all.push(folder) }
+        }
+    }
+    w.states = [known.lookup(path) ?? state_before(path, start) for path in all]
+    w.paths = all
+}
+
+/// How a file was when somebody began to read it. If it has changed since, nobody knows, and nothing is unlike what it is now.
+priv fn state_before(path: std.path.OsPath, start: std.time.Timestamp) -> Option<State> needs { std.sys.Fs } {
+    let state = state_of(path)?
+    if state.modified.ns > start.ns { .None } else { .Some(state) }
+}
+
+priv fn state_of(path: std.path.OsPath) -> Option<State> needs { std.sys.Fs } {
+    let .Ok(found) = try std.sys.Fs.stat_follow_os(path) else { return .None }
+    let state = State { length: found.len, modified: found.modified, id: found.file_id() }
+    // A folder changes when it has another file, and not when one of them is written.
+    if found.kind is .Dir { state = State { length: (std.sys.Fs.list(path.display_safe()) ?? []).len(), modified: std.time.Timestamp { ns: 0 }, ..state } }
+    .Some(state)
+}
