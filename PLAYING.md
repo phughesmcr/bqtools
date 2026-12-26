@@ -212,6 +212,7 @@ The console then says what the others have to type, such as `connect 192.168.1.5
 | `maxspectators 2` | How many can [watch](#watching), up to 16. The default is 8 |
 | `status`, `kick NAME` | Say who is here, and show somebody out |
 | `listen 0` | Let nobody else in. Guests who are here stay |
+| `hostname "Ann's arena"` | What your game is called in the lists of others, from the next one on. By default it has your name |
 | `port 26005` | Where others join, from the next game on |
 | `sv_cheats 1` | Let everyone use `god`, `give` and the like |
 | `sv_downloads 1` | Give guests the levels, models and skins that they lack. The files of the games that people buy [stay with you](pkg/engine/README.md#what-a-guest-may-have) |
