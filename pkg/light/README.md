@@ -186,7 +186,7 @@ Lava, slime, a sky or a panel in the ceiling can give light. A lamp with a `_sur
 
 Water, slime and lava only give light on the side of the air. If a door has the texture, the light comes from where the game puts the door. `NoSurface` says how many lamps name a texture that no face has, and the first of those. A level gets no more than 65536 copies, since a damaged one could ask for millions, and `TooManyLamps` says how many faces are left without. The most that a real level was found to have is 3784 lamps of all kinds.
 
-With a `_surface_radiosity` of 1, a face shines all over, as in Quake II. The number in `light` then says how bright the face is by itself, and so a large face gives more light than a small one. `delay`, `wait` and `_surface_offset` don't count, and lava also lights its ground. A `_surflight_radiosity` of 1 in the world asks for this from all lamps that don't say 0.
+With a `_surface_radiosity` of 1, a face shines all over, as in Quake II. The number in `light` then says how bright the face is by itself, and so a large face gives more light than a small one. Without a `_color`, it shines in the average colour of its texture, which needs `Options.palette` in Quake and Hexen II, and is grey if nobody knows it. `_tex_saturation_boost` makes that colour stronger, also in Quake II. `delay`, `wait` and `_surface_offset` don't count, and lava also lights its ground. A `_surflight_radiosity` of 1 in the world asks for this from all lamps that don't say 0.
 
 These keys change the light of faces that shine all over, also of those that do in Quake II and Half-Life:
 
