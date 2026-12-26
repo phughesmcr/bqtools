@@ -207,7 +207,7 @@ A model gets the light of the floor under it, unless the level has light in the 
 
 `strength` is for ghosts and glass, which you see through. What `adds` its colours to those behind it looks like light itself, and black shows nothing there. `scale` makes a thing larger or smaller, and `tint` colours the light on it.
 
-Hexen II asks for a few more things. `own_light` gives a model a light of its own, or that of a style. `growth` makes it larger along some axes and from a root of its own, so that a thing can grow out of the floor. `wrap` puts another picture over it in place of its skin: `World.add_wrap` takes that, and there it's stone or ice for whoever got frozen. Models of glass and of smoke let through as much as each texel says, in four steps of strength for smoke, where the original has 16.
+Hexen II asks for a few more things. `own_light` gives a model or a door a light of its own, or that of a style. `growth` makes it larger along some axes and from a root of its own, so that a thing can grow out of the floor. `wrap` puts another picture over it in place of its skin: `World.add_wrap` takes that, and there it's stone or ice for whoever got frozen. Models of glass and of smoke let through as much as each texel says, in four steps of strength for smoke, where the original has 16.
 
 `is_held` is for the weapon in the player's hand. No wall hides it, however near, and it's never all dark. Its place is the eye's, as weapons are made for that.
 

@@ -1,6 +1,6 @@
 # bqclient
 
-Plays Quake in the terminal, seen from the inside or as a map from above. The game itself is a library, [play](../../pkg/play/README.md), and this is the screen and the keyboard. [bqwindow](../bqwindow/README.md) plays the same in a window.
+Plays Quake and Hexen II in the terminal, seen from the inside or as a map from above. The game itself is a library, [play](../../pkg/play/README.md), and this is the screen and the keyboard. [bqwindow](../bqwindow/README.md) plays the same in a window.
 
 A terminal with 256 colours or more starts with the view, and `M` changes to the map and back. This is the map:
 
@@ -48,7 +48,7 @@ It looks for Quake in the folder that you're in and those around that, in the fo
 | Option | |
 |---|---|
 | `LEVEL` | A name, a `.bsp` file, or `PAK:maps/NAME.bsp` |
-| `--basedir DIR` | The folder that has `id1` in it |
+| `--basedir DIR` | The folder that has `id1` in it, or Hexen II's `data1` |
 | `--game NAME` | A mod or a mission pack beside `id1`. If one needs another, name both, and the last counts most |
 | `--program FILE` | Another `progs.dat` than the game's, such as one that you have just compiled, or a PAK that holds one |
 | `--command TEXT` | A console command that runs before the game starts, such as `skill 2`. You can give several |
@@ -81,6 +81,8 @@ The exit status is 0 after quitting or when the game ends itself, 1 if the game 
 | `` ` `` or Shift+Escape | Open the console |
 | `Q` or Escape | Quit, after a question |
 | Ctrl-C | Quit at once |
+
+[Hexen II](../bqwindow/README.md#hexen-ii) has a few keys of its own, for its artifacts and for what there is to read. There Tab shows how you are, so only `?` shows the keys.
 
 Letters and digits count by their place on the keyboard where the terminal tells it. The game waits while a question, the list of keys or the console is open.
 

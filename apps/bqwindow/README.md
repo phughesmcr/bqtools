@@ -1,6 +1,6 @@
 # bqwindow
 
-Plays Quake in a window. The game itself is a library, [play](../../pkg/play/README.md), and this is the window: its keys, and what it shows around the view. Blood's own [ui](https://github.com/anomalyco/blood/tree/main/pkg/ui) opens it and draws the text.
+Plays Quake and [Hexen II](#hexen-ii) in a window. The game itself is a library, [play](../../pkg/play/README.md), and this is the window: its keys, and what it shows around the view. Blood's own [ui](https://github.com/anomalyco/blood/tree/main/pkg/ui) opens it and draws the text.
 
 ```bash
 blood build bqwindow.main
@@ -111,6 +111,32 @@ Without a level, the menu lies over the game's title. `disconnect` in the consol
 Without any Quake the menu says how to get one, and looks again when you have.
 
 The commands `menu_main`, `menu_single`, `menu_newgame`, `menu_maps`, `menu_mods`, `menu_load`, `menu_save`, `menu_options`, `menu_keys` and `menu_quit` open its pages, `closemenu` closes it, and `togglemenu` does either.
+
+## Hexen II
+
+If there's no Quake on the computer, the window starts with Hexen II or its free demo. If there is, `./bqwindow --basedir DIR` takes the folder that has `data1` in it, and so does `basedir DIR` in the console. The mission pack Portal of Praevus is `-game portals`.
+
+**New game** asks for a class first, and then how hard it should be. `playerclass 3` before `map` does it in the console, with 1 for the paladin, 2 for the crusader, 3 for the necromancer, 4 for the assassin and 5 for the mission pack's demoness.
+
+These keys are different at first:
+
+| Key | On a gamepad | What it does |
+|---|---|---|
+| `1` to `4` | | Choose a weapon |
+| `Z` or `C` | `GP_B` | Crouch, or go down in water and while flying |
+| Space | `GP_A` | Jump, or go up there |
+| `[` and `]` | `GP_DPAD_LEFT`, `_RIGHT` | Choose an artifact |
+| `E` or Enter | `GP_DPAD_UP` | Use it |
+| `\` | | Drop it |
+| Tab | `GP_VIEW` | Show the lower half of the bar while it's down: your class, your armour and your rings |
+| `X` | `GP_DPAD_DOWN` | Show your puzzle pieces while it's down |
+| `O` | | Show the tasks of the mission pack while it's down |
+
+The commands behind them have the names of the original: `invleft`, `invright`, `invuse`, `+showinfo`, `+showdm`, `+infoplaque` and `+crouch`.
+
+The levels of a hub stay as you left them, and a saved game has them all.
+
+Scripts took each of the four classes through the demo from November 1997 to its end, jumping from one puzzle to the next. We don't have the whole game or the mission pack, so nobody has tried those here. Its music only plays [from recordings](../../pkg/play/README.md#differences), and there's no game with others.
 
 ## The view
 

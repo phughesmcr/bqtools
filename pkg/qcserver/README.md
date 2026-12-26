@@ -72,7 +72,7 @@ A program for Hexen II or its mission pack Portal of Praevus says so in its head
 - **Ways to move.** Things that go along with another, pass through monsters, get pushed or swim; players who fly, crouch, are hasted or look through another's eyes; monsters that hunt; gravity and friction for each thing.
 - **What it shows.** Events have an enum of their own, `HexenEvent`: its effects, streams of lightning, plaques, tints and music. `view.status.hexen` has the mana, artifacts, rings and puzzle pieces, and `thing.looks` how big and how bright a thing is.
 
-[engine](../engine/README.md) brings what else it needs: the texts, the sizes of the models, and the program that a level names. We ran the four levels of the demo from November 1997 with each of its four classes, by scripts that fight, change levels, save, load and die. We don't have the whole game or the mission pack, so those are untried.
+[engine](../engine/README.md) brings what else it needs: the texts, the sizes of the models, and the program that a level names. We ran the four levels of the demo from November 1997 with each of its four classes, by scripts that fight, change levels, save, load and die. One jumps from puzzle to puzzle and solves them, from the first level to the end. We don't have the whole game or the mission pack, so those are untried.
 
 What differs from the original:
 

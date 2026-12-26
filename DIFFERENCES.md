@@ -9,6 +9,7 @@ A mod or a level that works with other tools and engines has to work here. Elsew
 | [qcvm](pkg/qcvm/README.md#differences) | FTEQW | A program's pointers can't leave its own memory |
 | [qcserver](pkg/qcserver/README.md#differences-from-fteqw-that-can-matter) | FTEQW | A fault in one monster's code doesn't end the game |
 | [play](pkg/play/README.md#differences) | FTEQW | Enter in the console runs what's typed, and nothing else |
+| [Hexen II](pkg/qcserver/README.md#hexen-ii) | Raven's engine | `restart` brings back the level and what you had as they were when you came |
 | [bqclient](apps/bqclient/README.md#differences) | FTEQW | The view goes through the terminal, two pixels to a character |
 | [bqwindow](apps/bqwindow/README.md#differences) | FTEQW | The game is silent while another window is in front |
 | [render](pkg/render/README.md#differences) | FTEQW | Each pixel chooses the size of its texture, and lamps fade smoothly |

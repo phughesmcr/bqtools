@@ -100,7 +100,7 @@ Nothing here replaces a Quake engine, and Quake's own files aren't included.
 
 Put `progs.dat` in a folder, `horde`, beside `id1`, and start the engine with `-game horde +map dm4`.
 
-**[bqwindow](apps/bqwindow/README.md)** plays Quake in a window, with mouse and keyboard or a gamepad, sound and music, menus, a console and saved games. It needs the files of Quake, or of a free game such as [LibreQuake](https://github.com/lavenderdotpet/LibreQuake), and finds them by itself:
+**[bqwindow](apps/bqwindow/README.md)** plays Quake and [Hexen II](apps/bqwindow/README.md#hexen-ii) in a window, with mouse and keyboard or a gamepad, sound and music, menus, a console and saved games. It needs the files of Quake, or of a free game such as [LibreQuake](https://github.com/lavenderdotpet/LibreQuake), and finds them by itself:
 
 ```bash
 ./bqwindow
@@ -258,6 +258,6 @@ This is one Blood workspace. The apps are commands to build and run, and the pac
 
 [GPL](LICENSE), version 2 or later. [COPYRIGHT](COPYRIGHT) lists whose work this follows.
 
-Thanks to id Software for releasing [Quake](https://github.com/id-Software/Quake) and [its tools](https://github.com/id-Software/Quake-Tools), and to those behind [FTEQW](https://github.com/fte-team/fteqw), [Ironwail](https://github.com/andrei-drexler/ironwail), [QuakeSpasm](https://github.com/sezero/quakespasm), FitzQuake, [gmqcc](https://github.com/graphitemaster/gmqcc), [QuakeC-releases](https://github.com/maddes-b/QuakeC-releases), [blood-qbsp](https://github.com/gsimone/blood-qbsp), [bloodmpeg](https://github.com/HarjjotSinghh/bloodmpeg) by Harjot Singh Rana, and [Blood](https://github.com/anomalyco/blood).
+Thanks to id Software for releasing [Quake](https://github.com/id-Software/Quake) and [its tools](https://github.com/id-Software/Quake-Tools), to Raven Software for releasing Hexen II, and to those behind [Hammer of Thyrion](https://github.com/sezero/uhexen2), [FTEQW](https://github.com/fte-team/fteqw), [Ironwail](https://github.com/andrei-drexler/ironwail), [QuakeSpasm](https://github.com/sezero/quakespasm), FitzQuake, [gmqcc](https://github.com/graphitemaster/gmqcc), [QuakeC-releases](https://github.com/maddes-b/QuakeC-releases), [blood-qbsp](https://github.com/gsimone/blood-qbsp), [bloodmpeg](https://github.com/HarjjotSinghh/bloodmpeg) by Harjot Singh Rana, and [Blood](https://github.com/anomalyco/blood).
 
 Quake is a trademark of its owner. This project isn't connected with or endorsed by id Software, Bethesda or ZeniMax.

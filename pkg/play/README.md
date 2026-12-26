@@ -42,6 +42,7 @@ A time is any clock in seconds that only goes forward, and nothing here reads on
 | [art/](art/art.blood) | The game's own pictures and letters: [the status bar](art/bar.blood), the end of a level, and [how large they are](art/layout.blood) |
 | [menu/](menu/menu.blood) | The menu: [its pages](menu/page.blood), what each key does to them, and [where all of it is](menu/drawing.blood) |
 | [show/](show/status.blood) | What there is to show around the view |
+| [hexen/](hexen/client.blood) | What only Hexen II has: its status bar and [artifacts](hexen/satchel.blood), [what there is to read](hexen/pages.blood), [its effects](hexen/effects.blood), [its menu](hexen/menu.blood) and [its sounds](hexen/noises.blood) |
 | [text/](text/messages.blood) | The game's text, made fit to show |
 | [testing/](testing/games_tests.blood) | Small games for the tests, here and in the apps |
 
@@ -94,6 +95,12 @@ The music comes from the files that FTEQW and other engines take, but for these:
 - A level whose track is missing is silent, as in Ironwail. In FTEQW the last level's track goes on.
 - Ogg Vorbis and MP3 play. Of an Opus, a FLAC or a WAV file the console says that it can't. If a folder has a track in several of these, the `.ogg` counts first, and then the `.mp3`.
 - At `bgmvolume 0` the track waits, and goes on where it was. It takes no time then.
+
+In [Hexen II](../../apps/bqwindow/README.md#hexen-ii) these things differ from the original:
+
+- Its music is written as notes, in MIDI files, and nothing here can play those. A recording in the folder `music` with the name of the notes takes their place, such as `casa1.ogg`. Without one the level gets its CD track, if there is such a file, and the console says what's missing.
+- The menu has the pages Levels and Mods, as for Quake.
+- In a terminal that can't tell when a key goes up, a page to read stays for four seconds.
 
 A new level opens its track at once and lets the last one fade over a second meanwhile. Opening takes some 9 ms for the track of `e1m1` on an M4 Pro, and at the start of a level nobody misses them. After that, a 60th of a second of sound takes 36 µs with the decoding, and 0.12 ms at most.
 
