@@ -12,6 +12,8 @@ pub struct Project {
     pub sources: Vec<std.path.OsPath> = []
     /// Where the program goes, if the source says so.
     pub output: Option<std.path.OsPath> = .None
+    /// Where to look for files that aren't beside the one that names them.
+    priv folders: Vec<std.path.OsPath> = []
     priv preprocessor: Preprocessor = Preprocessor {}
     /// The files that ask to be read only once, and have been.
     priv done: Set<std.path.OsPath> = Set.new()
@@ -33,6 +35,12 @@ pub fn is_project(path: std.path.OsPath) -> bool {
     bytes.len() >= 4 && std.bytes.eq_ignore_ascii_case(bytes, bytes.len() - 4, bytes.len(), ".src")
 }
 
+/// Adds a folder in which to look for files that aren't beside the one that names them, after those added so far.
+pub fn Project.look_in(mut p: Project, folder: std.path.OsPath) { p.folders.push(folder.clone()) }
+
+/// Says what the macros that tell how the program is made stand for.
+pub fn Project.set_build(mut p: Project, move build: Build) { p.preprocessor.build = build }
+
 /// Defines a macro as `-D` does, which is given as `NAME` or `NAME=VALUE`.
 pub fn Project.define(mut p: Project, macro: str) fails { Diagnostic } {
     // Only the first `=` ends the name.
@@ -47,10 +55,12 @@ pub fn Project.define(mut p: Project, macro: str) fails { Diagnostic } {
     let _ = next_tokens(mut l, mut p.preprocessor)?
 }
 
-/// Adds a file of QuakeC, or what a `progs.src` is made of. `read` brings the bytes of each file.
-pub fn Project.add<E>(mut p: Project, path: std.path.OsPath, read: (std.path.OsPath) -> Vec<u8> fails E) fails { E, Diagnostic } {
-    let file = p.read_file<E>(Input { name: path.clone(), path: path.clone() }, read)?
-    if p.preprocessor.output.take() is .Some(output) { p.output = .Some(folder(path).join_path(output)) }
+/// Adds a file of QuakeC, or what a `progs.src` is made of. `read` brings the bytes of a file, or nothing if
+/// there's none, as this looks for some in several folders.
+pub fn Project.add<E>(mut p: Project, path: std.path.OsPath, read: (std.path.OsPath) -> Option<Vec<u8>> fails E) fails { E, Diagnostic } {
+    let name = path.display_safe()
+    let .Some(found) = read(path)? else { fail Diagnostic { file: name.clone(), place: Place { line: 1, column: 1 }, problem: .NoFile { path: name } } }
+    let file = p.read_file<E>(Input { name: path.clone(), path: path.clone() }, found, read)?
     // A `progs.src` that only lists files isn't one of them.
     let is_list = is_project(path) && file.definitions.all { definition => definition is .Include(_, _) }
     if !is_list {
@@ -62,11 +72,10 @@ pub fn Project.add<E>(mut p: Project, path: std.path.OsPath, read: (std.path.OsP
     }
 }
 
-/// Reads a file, and those that it includes.
-priv fn Project.read_file<E>(mut p: Project, input: Input, read: (std.path.OsPath) -> Vec<u8> fails E) -> File fails { E, Diagnostic } {
+/// Reads a file that says `text`, and those that it includes.
+priv fn Project.read_file<E>(mut p: Project, input: Input, move text: Vec<u8>, read: (std.path.OsPath) -> Option<Vec<u8>> fails E) -> File fails { E, Diagnostic } {
     p.depth += 1
     defer p.depth -= 1
-    let text = read(input.path)?
     p.sources.push(input.path.clone())
     let file = File { name: input.name.display_safe(), definitions: [], places: [] }
     let l = lexer(file.name, text)
@@ -74,14 +83,32 @@ priv fn Project.read_file<E>(mut p: Project, input: Input, read: (std.path.OsPat
     loop {
         let last = parse_part(mut file, next_tokens(mut l, mut p.preprocessor)?)?
         if l.is_once { let _ = p.done.insert(input.path.normalize()) }
+        if p.preprocessor.output.take() is .Some(output) { p.output = .Some(folder(input.path).join_path(output)) }
+        for other in std.mem.take(mut p.preprocessor.folders) {
+            p.folders.push(folder(input.path).join_path(other))
+        }
         let .Include(path) = last.lexeme else { break }
-        let other = input.beside(path)
+        if p.done.contains(input.beside(path).path.normalize()) { continue }
+        let .Some((other, found)) = p.find<E>(input, path, read)? else {
+            fail Diagnostic { file: file.name.clone(), place: last.place, problem: .NoFile { path: path.display_safe() } }
+        }
         if p.done.contains(other.path.normalize()) { continue }
         if p.depth == MAX_INCLUDES { fail Diagnostic { file: file.name.clone(), place: last.place, problem: .TooDeep { limit: MAX_INCLUDES } } }
         file.places.push(last.place)
-        file.definitions.push(.Include(file.places.len() - 1, p.read_file<E>(other, read)?))
+        file.definitions.push(.Include(file.places.len() - 1, p.read_file<E>(other, found, read)?))
     }
     File { text, ..file }
+}
+
+/// Finds a file that this one names, and what it says.
+priv fn Project.find<E>(p: Project, input: Input, path: std.path.OsPath, read: (std.path.OsPath) -> Option<Vec<u8>> fails E) -> Option<(Input, Vec<u8>)> fails E {
+    let beside = input.beside(path)
+    if read(beside.path)? is .Some(text) { return .Some((beside, text)) }
+    for folder in p.folders {
+        let other = Input { name: path.clone(), path: folder.join_path(path) }
+        if read(other.path)? is .Some(text) { return .Some((other, text)) }
+    }
+    .None
 }
 
 /// A file that this one names, which is where this one is. The program's names start from the folder of its

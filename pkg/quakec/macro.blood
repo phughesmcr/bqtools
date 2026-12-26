@@ -1,4 +1,5 @@
-/// The names that `#define` gives a meaning, and putting that meaning in their place.
+/// The names that `#define` gives a meaning, and putting that meaning in their place. It goes as in C, with `#` and
+/// `##` and all, but that an `#append` adds to a meaning, and `__VA_COUNT__` says how many arguments `...` took.
 namespace quakec
 
 /// What a `#define` makes a name stand for.
@@ -6,6 +7,8 @@ priv struct Macro {
     name: str
     /// The names between its brackets, if it's one like `MAX(a, b)`.
     parameters: Option<Vec<str>> = .None
+    /// Whether it ends in `...`, and so takes any arguments at all after those. Its last parameter is then `REST`.
+    takes_rest: bool = false
     meaning: Vec<Token>
 }
 
@@ -14,20 +17,30 @@ priv const MAX_TOKENS: u64 = 65536
 
 priv const UNENDED_ARGUMENTS: str = "a macro's arguments have to end with a `)`"
 
+/// What a macro calls the arguments that its `...` takes, with the commas between them.
+priv const REST: str = "__VA_ARGS__"
+
 /// Reads what follows the name in a `#define`.
 fn Parser.macro(mut p: Parser, name: str) -> Macro fails { Diagnostic } {
-    let parameters: Option<Vec<str>> = .None
+    let macro = Macro { name: name.clone(), meaning: [] }
     // After a space, a bracket is part of what the name stands for.
     if p.tokens[p.at].touches && p.eat("(") {
-        parameters = .Some(p.macro_parameters()?)
-        for i in p.at..p.tokens.len() - 1 {
-            // `#1` is a builtin's number.
-            let joins = p.tokens[i].lexeme is .Punct(punct) && punct == "#" && !(p.tokens[i + 1].lexeme is .Number(_))
-            if joins { fail Diagnostic { file: p.file.clone(), place: p.tokens[i].place, problem: .BadToken { why: "a macro can't make text or a name with `#`" } } }
-        }
+        let names = p.macro_parameters()?
+        macro.takes_rest = names.contains(REST)
+        macro.parameters = .Some(names)
     }
     // The last token is the end of the line.
-    Macro { name: name.clone(), parameters, meaning: p.tokens[p.at..p.tokens.len() - 1].to_vec() }
+    macro.meaning = p.tokens[p.at..p.tokens.len() - 1].to_vec()
+    macro
+}
+
+/// Adds to what a macro stands for, as `#append` does. If there's none that takes the same, this is one.
+fn Preprocessor.append(mut p: Preprocessor, move macro: Macro) {
+    if p.macros.get_cloned(macro.name) is .Some(earlier) && earlier.parameters == macro.parameters {
+        earlier.meaning.append_move(std.mem.take(mut macro.meaning))
+        macro.meaning = earlier.meaning
+    }
+    p.macros.insert(macro.name.clone(), macro)
 }
 
 /// The names of a macro's parameters, from after the `(` on.
@@ -35,6 +48,10 @@ priv fn Parser.macro_parameters(mut p: Parser) -> Vec<str> fails { Diagnostic } 
     let names: Vec<str> = []
     if p.eat(")") { return names }
     loop {
+        if p.eat("...") {
+            names.push(REST.clone())
+            break
+        }
         let place = p.place()
         let name = p.name()?
         if names.contains(name) { fail Diagnostic { file: p.file.clone(), place, problem: .BadToken { why: "two parameters are called `$name`" } } }
@@ -49,7 +66,9 @@ priv fn Parser.macro_parameters(mut p: Parser) -> Vec<str> fails { Diagnostic } 
 fn Macro.number(macro: Macro) -> Option<f32> {
     let is_negative = macro.meaning.len() == 2 && macro.meaning[0].lexeme is .Punct("-")
     if macro.meaning.len() != 1 && !is_negative { return .None }
-    if macro.meaning[macro.meaning.len() - 1].lexeme is .Number(x) { .Some(if is_negative { -x } else { x }) } else { .None }
+    let .Number(text) = macro.meaning[macro.meaning.len() - 1].lexeme else { return .None }
+    let .Some(.Number(x)) = Literal.from_number(text) else { return .None }
+    .Some(if is_negative { -x } else { x })
 }
 
 /// How brackets nest after this, where they were nested `open` deep.
@@ -74,16 +93,16 @@ priv struct Expansion {
 /// Adds the tokens of `source`, with what macros stand for in their place. A place in a macro is of no use to a
 /// reader who only sees its name, so all of it is where the name is. As in C, a macro's own name stays as it is
 /// inside it, and what's in an argument is replaced before the macro sees it.
-priv fn expand(mut tokens: Vec<Token>, macros: Map<str, Macro>, source: [Token], mut e: Expansion) fails { Problem } {
+priv fn expand(mut tokens: Vec<Token>, p: Preprocessor, source: [Token], mut e: Expansion) fails { Problem } {
     e.depth += 1
     if e.depth > MAX_DEPTH { fail .TooDeep { limit: MAX_DEPTH } }
     let at: u64 = 0
     while at < source.len() {
         let token = source[at]
         at += 1
-        let macro: Option<view Macro> = if token.lexeme is .Name(name) && !token.is_own { macros.get_view(name) } else { .None }
+        let macro: Option<view Macro> = if token.lexeme is .Name(name) && !token.is_own { p.macros.get_view(name) } else { .None }
         let .Some(found) = macro else {
-            tokens.push(token.clone())
+            tokens.push(p.meant(token.clone()))
             continue
         }
         let name = found.name.clone()
@@ -91,7 +110,7 @@ priv fn expand(mut tokens: Vec<Token>, macros: Map<str, Macro>, source: [Token],
             tokens.push(Token { is_own: true, ..token.clone() })
             continue
         }
-        let arguments: Vec<Vec<Token>> = []
+        let arguments: Vec<Argument> = []
         if found.parameters is .Some(names) {
             let .Some((given, length)) = split_arguments(source[at..])? else {
                 tokens.push(token.clone())
@@ -100,42 +119,135 @@ priv fn expand(mut tokens: Vec<Token>, macros: Map<str, Macro>, source: [Token],
             at += length
             // `f()` gives one that's empty, or none.
             if names.is_empty() && given.len() == 1 && given[0].is_empty() { given.clear() }
+            let count = if found.takes_rest { join_rest(mut given, names.len() - 1, token.place) } else { 0 }
             if given.len() != names.len() { fail .Arity { want: names.len(), got: given.len() } }
-            for argument in given {
+            for i in 0..given.len() {
                 let expanded: Vec<Token> = []
-                expand(mut expanded, macros, argument, mut e)?
-                arguments.push(expanded)
+                expand(mut expanded, p, given[i], mut e)?
+                arguments.push(Argument { name: names[i].clone(), given: given[i].clone(), expanded })
+            }
+            if found.takes_rest {
+                let number: Vec<Token> = [Token { lexeme: .Number("$count"), place: token.place, touches: false }]
+                arguments.push(Argument { name: "__VA_COUNT__", given: number.clone(), expanded: number })
             }
         }
-        let meaning = found.with(arguments, token.place)
+        let meaning = found.with(arguments, token.place)?
         e.inside.push(name)
         if meaning.len() > e.room { fail .TooManyTokens { name: e.inside[0].clone() } }
         e.room -= meaning.len()
-        expand(mut tokens, macros, meaning, mut e)?
+        expand(mut tokens, p, meaning, mut e)?
         e.inside.truncate(e.inside.len() - 1)
     }
     e.depth -= 1
 }
 
-/// What a macro stands for at `place`, with each parameter as the argument for it.
-priv fn Macro.with(macro: Macro, arguments: [Vec<Token>], place: Place) -> Vec<Token> {
-    let names = macro.parameters.clone() ?? []
-    let tokens: Vec<Token> = []
-    for part in macro.meaning.view_of() {
-        let is_parameter = false
-        for i in 0..names.len() {
-            if part.lexeme is .Name(name) && name == names[i] {
-                is_parameter = true
-                // Its first token comes right after whatever the parameter does.
-                let touches = part.touches
-                for token in arguments[i] {
-                    tokens.push(Token { touches, ..token.clone() })
-                    touches = token.touches
-                }
-            }
-        }
-        if !is_parameter { tokens.push(Token { place, ..part.clone() }) }
+/// What a call gives for one of a macro's parameters.
+priv struct Argument {
+    name: str
+    /// As the call has it, which is what `#` and `##` go by.
+    given: Vec<Token>
+    /// With what macros in it stand for.
+    expanded: Vec<Token>
+}
+
+/// Makes one of the arguments from `first` on, commas and all, and gives how many they were.
+priv fn join_rest(mut given: Vec<Vec<Token>>, first: u64, place: Place) -> u64 {
+    if given.len() < first { return 0 }
+    let count = given.len() - first
+    let rest: Vec<Token> = []
+    for i in first..given.len() {
+        if i > first { rest.push(Token { lexeme: .Punct(","), place, touches: true }) }
+        rest.append_cloned(given[i])
     }
+    if rest.is_empty() { count = 0 }
+    given.truncate(first)
+    given.push(rest)
+    count
+}
+
+/// What a macro stands for at `place`, with each parameter as the argument for it.
+priv fn Macro.with(macro: Macro, arguments: [Argument], place: Place) -> Vec<Token> fails { Problem } {
+    let meaning = macro.meaning.view_of()
+    let tokens: Vec<Token> = []
+    // Whether what a `##` here would join something to is the last of `tokens`, and not an empty argument.
+    let has_left = false
+    for i in 0..meaning.len() {
+        if meaning[i].is_punct("##") { continue }
+        let argument = find_argument(arguments, meaning[i])
+        if i > 0 && meaning[i - 1].is_punct("#") && argument is .Some(found) {
+            // The `#` is there already, and becomes the text.
+            tokens[tokens.len() - 1].lexeme = .Text(spell(found.given))
+            continue
+        }
+        let joins_next = i + 1 < meaning.len() && meaning[i + 1].is_punct("##")
+        let joins_left = i > 0 && meaning[i - 1].is_punct("##")
+        let part: Vec<Token> = if argument is .Some(found) {
+            if joins_left || joins_next { found.given.clone() } else { found.expanded.clone() }
+        } else {
+            [Token { place, ..meaning[i].clone() }]
+        }
+        // Its first token comes right after whatever the parameter does.
+        if !part.is_empty() { part[0].touches = meaning[i].touches }
+        if !(joins_left && has_left) {
+            has_left = !part.is_empty()
+            tokens.append_move(part)
+            continue
+        }
+        let last = tokens.len() - 1
+        if argument is .Some(found) && found.name == REST {
+            // `, ## __VA_ARGS__` leaves the comma out if there are none.
+            if part.is_empty() && tokens[last].is_punct(",") { tokens.truncate(last) }
+        } else if !part.is_empty() {
+            let left = tokens[last].clone()
+            tokens.truncate(last)
+            tokens.append_move(paste(left, part[0])?)
+            part = part[1..].to_vec()
+        }
+        tokens.append_move(part)
+    }
+    tokens
+}
+
+priv fn Token.is_punct(token: Token, punct: str) -> bool { token.lexeme is .Punct(found) && found == punct }
+
+priv fn find_argument(arguments: [Argument], part: Token) -> Option<view Argument> {
+    let .Name(name) = part.lexeme else { return .None }
+    for argument in arguments {
+        if argument.name == name { return .Some(argument) }
+    }
+    .None
+}
+
+/// The tokens as the source could have them, with one space wherever something is between two.
+priv fn spell(tokens: [Token]) -> Vec<u8> {
+    let out = std.bytes.Bytes.new()
+    for i in 0..tokens.len() {
+        if i > 0 && !tokens[i].touches { out.push_byte(' ') }
+        match tokens[i].lexeme {
+            .Name(text) | .Number(text) | .Punct(text) => out.push_str(text)
+            .Grab(name) => out.push_str("$$$name")
+            .Vector(v) => out.push_str(vector_text(v))
+            .Text(text) => {
+                out.push_byte('"')
+                escape(mut out, text)
+                out.push_byte('"')
+            }
+            // The rest are lines, or the end of something, and in no argument.
+            _ => {}
+        }
+    }
+    std.bytes.Bytes.into_vec(move out)
+}
+
+/// The token, or tokens, that two make when nothing is between them.
+priv fn paste(left: Token, right: Token) -> Vec<Token> fails { Problem } {
+    let text = spell([left.clone(), Token { touches: true, ..right.clone() }])
+    let l = lexer("", text)
+    let p = Preprocessor {}
+    let tokens = l.line_tokens(mut p) catch { Diagnostic { problem, .. } => fail problem }
+    tokens.truncate(tokens.len() - 1)
+    for token in mut tokens { token.place = left.place }
+    if !tokens.is_empty() { tokens[0].touches = left.touches }
     tokens
 }
 

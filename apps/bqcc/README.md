@@ -19,6 +19,7 @@ blood build bqcc.main
 | `--std=qcc` | Compiles as `qcc` does. Without it, it's `--std=fteqcc` |
 | `-F FLAG`, `-F no-FLAG` | Turns one of `fteqcc`'s flags on or off |
 | `-D NAME`, `-D NAME=VALUE` | Defines a macro |
+| `-I FOLDER` | Looks in this folder too for files that the source names |
 
 ## Two kinds of QuakeC
 
@@ -66,16 +67,31 @@ Both kinds take the directives that the re-release and Copper are written with:
 | | |
 |---|---|
 | `#define NAME`, `#define NAME VALUE`, `#undef NAME` | What's defined in one file counts in those after it |
-| `#define TWICE(x) ((x) * 2)` | A macro with arguments, as in C: without a `(` after it, `TWICE` is just a name. It can't make text or a name with `#`, or take a `...` |
+| `#define TWICE(x) ((x) * 2)` | A macro with arguments, as in C: without a `(` after it, `TWICE` is just a name |
+| `#x`, `a##b`, `...` | In what a macro stands for, as in C too: the text of an argument, two words joined to one, and any arguments at all, which are then `__VA_ARGS__`. `__VA_COUNT__` is how many of those there are |
+| `#append NAME VALUE` | Adds to what `NAME` stands for |
 | `#ifdef`, `#ifndef`, `#else`, `#endif`, `#elifdef`, `#elifndef` | |
 | `#if`, `#elif` | [A condition](#what-an-if-can-ask) |
 | `#error text` | Stops there, and says the text |
-| `#include "other.qc"` | Between definitions. The path starts from the folder of the file that it's in |
+| `#include "other.qc"` | Between definitions. The path starts from the folder of the file that it's in. If there's no such file, it's looked for in the folders of `-I` and `#pragma includedir`, in order |
 | `#includelist` … `#endlist` | The same, for a list of files |
-| `#output "progs.dat"` | Where the program goes, from the folder of `progs.src` |
+| `#output "progs.dat"`, `#pragma PROGS_DAT "progs.dat"` | Where the program goes, from the folder of the file that says so |
+| `#pragma includedir "lib"` | Adds a folder in which to look for files, from there too |
 | `#pragma once` | The file counts only the first time that it's read |
 | `#pragma noref 1`, `#pragma noref 0` | Between these, [an engine's function](#an-engines-function-after-one-with-a-body) takes the place of one with a body |
 | `#copyright`, and any other `#pragma` but `flag` | Change nothing |
+
+A `\` at the end of a line joins the next one to it. In a path, it's the same as a `/`.
+
+These stand for something from the start:
+
+| | |
+|---|---|
+| `__FILE__`, `__LINE__`, `__LINESTR__` | The file and the line that they're used in, the last one as text |
+| `__FUNC__`, `__func__` | The name of the function, as text |
+| `__DATE__`, `__TIME__` | When the program was compiled, such as `"Fri 04 Jul 1997"` and `"12:00"`. It's the time of Greenwich |
+| `__QCCVER__` | `"bqcc 0.1.0"` |
+| `__NULL__` | None of any type |
 
 Any other directive is refused. A `progs.src` that starts with one is source itself, and any other is a list, as `qcc` has it. Something wrong in what a macro stands for is reported where the macro is used.
 
@@ -213,7 +229,7 @@ It uses one core, as more would hardly help. About half of the time goes on spli
 ## What it doesn't take yet
 
 - Blood and QuakeC in one program. A game in Blood declares the builtins that it calls, which other files would too.
-- The rest of what later compilers added: pointers, unions, classes, `accessor`, sums with an `int`, macros that use `#` or `##`, and arrays that are local, or that are part of a field or a `struct`. Neither the QuakeC of the 2021 re-release nor Copper needs these. Copper names `accessor` only for a compiler that defines `_ACCESSORS`, which neither `bqcc` nor `fteqcc` does.
+- The rest of what later compilers added: pointers, unions, classes, `accessor`, sums with an `int`, and arrays that are local, or that are part of a field or a `struct`. Neither the QuakeC of the 2021 re-release nor Copper needs these. Copper names `accessor` only for a compiler that defines `_ACCESSORS`, which neither `bqcc` nor `fteqcc` does.
 
 ## The files
 
