@@ -46,6 +46,9 @@ An editor and this repository are enough to make a level, compile it and walk ar
 - **[bqvis](apps/bqvis/README.md)** works out what can be seen from where, for the same games.
 - **[bqlight](apps/bqlight/README.md)** lights the level, in colour: lamps, suns, sky and lava, what walls throw back, dirt in corners, and smooth light over curved walls. It lights levels of the same games.
 - **[bqlevel](apps/bqlevel/README.md)** says what's in a finished level, looks for mistakes in it, and changes its entities, textures or format without the map.
+- **[bqpack](apps/bqpack/README.md)** packs a mod into a PAK or a PK3, and turns pictures, or the textures of other levels and games, into a WAD for the editor.
+
+[A small mod](examples/hop/README.md) goes through most of them, from a picture to an archive.
 
 The three that make a level work on every core, and what they write is the same on any number of them. They start from [blood-qbsp](https://github.com/gsimone/blood-qbsp) by Gianmarco, which does much of this in Blood already. It is unlicensed, and used with permission. [id's own tools](https://github.com/id-Software/Quake-Tools/tree/master/qutils) and [ericw-tools](https://github.com/ericwa/ericw-tools) are what we check them against. `bqcc --std=qcc` writes the same bytes as `qcc` for Quake's own code, and `bqlight --std=light` gives over 98% of the samples in each of its levels the same light as id's `light` did. Elsewhere they [do some things differently](DIFFERENCES.md) on purpose.
 

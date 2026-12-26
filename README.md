@@ -72,6 +72,8 @@ On Linux, the last one takes [a few libraries more](apps/bqwindow/README.md#on-l
 
 ## For modders
 
+**[A mod, from nothing](examples/hop/README.md)** goes through all of it: pictures, a map, its light, a little QuakeC, and an archive that a player can start.
+
 | Job | Command |
 |---|---|
 | Compile QuakeC | `./bqcc examples/hello/progs.src -o hello.dat` |

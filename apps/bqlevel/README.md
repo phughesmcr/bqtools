@@ -111,6 +111,21 @@ room.bsp: no mistake found
 
 Whether a level hides something that should be seen is a question for [`bqvis check`](../bqvis/README.md#checking-a-level).
 
+## If you know bsputil
+
+| `bsputil` | Here |
+|---|---|
+| `--extract-entities room.bsp` | `extract room.bsp entities` |
+| `--replace-entities room.ent room.bsp` | `insert room.bsp entities room.ent` |
+| `--extract-textures room.bsp` | `extract room.bsp textures` |
+| `--replace-textures new.wad room.bsp` | `insert room.bsp textures new.wad` |
+| `--extract-bspx-lump RGBLIGHTING light.bin room.bsp` | `extract room.bsp RGBLIGHTING -o light.bin` |
+| `--convert bsp2rmq room.bsp` | `convert room.bsp 2psb` |
+| `--decompile room.bsp` | `decompile room.bsp` |
+| `--check`, `--modelinfo` | `check`, `info` |
+| `--findfaces`, `--findleaf`, `--settexinfo` | Nothing: they are for whoever writes a compiler |
+| `--svg`, and the `.obj` of `bspinfo` | Nothing: [bqwindow](../bqwindow/README.md) shows a level, and [bqclient](../bqclient/README.md) has a map of it from above |
+
 ## Differences
 
 - `convert` stays within one game. ericw-tools also turns a level for Quake into one for Half-Life, but the numbers for contents, the colours and the sizes of players differ, so a map is the better start.

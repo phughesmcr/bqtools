@@ -44,7 +44,7 @@ TrenchBroom writes the game into a comment at the top, and `game_named` finds it
 
 ## Differences
 
-- **A slanted texture gets the nearest angle and scale.** In shib5, the largest map that this was tried with, 8,037 sides have one, which moves the texture on 8,383 of the level's 209,111 faces. ericw-tools 2.0.0-alpha11 moves it on 110,236 of them.
+- **QuArK's comments are only comments.** That editor could write `//TX1` or `//TX2` behind a side, for a texture that's slanted. ericw-tools reads them. Here such a side has the angle and the scale that stand before them.- **A slanted texture gets the nearest angle and scale.** In shib5, the largest map that this was tried with, 8,037 sides have one, which moves the texture on 8,383 of the level's 209,111 faces. ericw-tools 2.0.0-alpha11 moves it on 110,236 of them.
 
 ## How it's tested
 

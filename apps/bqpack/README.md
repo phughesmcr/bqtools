@@ -36,6 +36,8 @@ These stay out of it: files whose names start with a dot, Windows' `Thumbs.db` a
 
 `unpack` writes over nothing. If one of the files is there already it stops before the first, unless you add `--force`. An archive can come from anyone, so a name such as `../../.profile`, which leads out of the folder, stays in it. The others come out, and the exit status is 1.
 
+[A mod, from nothing](../../examples/hop/README.md) has the steps before this.
+
 ## Textures
 
 A WAD for a map has textures of up to 256 colours, all from the game's palette, and each in four sizes. `make` does all that with PNG, TGA, PCX, JPEG, BMP, WebP and GIF files. Their sides are multiples of 16. Multiples of 8 are taken too, with a note, as older engines stop at them. The file's name says the rest:
@@ -78,7 +80,7 @@ The palette is `gfx/palette.lmp`, and it's Quake's own, so it isn't here. `bqpac
 Quake's textures stay as they are. The same name can stand for two pictures: then a PNG or its like counts before a level or a WAD, and otherwise the first one, with a note.
 
 - **To Quake:** the colours are the nearest that don't shine. Half-Life's `!water` is called `*water`, and one of Quake II's gets a `*` or a `{` if its file says that it's a liquid or has holes. Skies stay out, as Quake's are two layers of clouds.
-- **To Half-Life**, whose textures have 256 colours each: a picture with more gets those that fit it best. What shines in Quake doesn't there, as a file beside the level says it.
+- **To Half-Life**, whose textures have 256 colours each: a picture with more gets those that fit it best. None of them shines by itself there.
 - **To Quake II:** no `.wal` files are written. `unpack` makes PNGs, which newer engines for it take.
 
 `list` and `unpack` take a level too. `./bqpack unpack maps/start.bsp` makes PNGs of its textures.
