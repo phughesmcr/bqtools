@@ -6,8 +6,9 @@ namespace gamepad
 priv const FILES: u32 = 64
 priv const PAUSE: u64 = 2_000_000_000
 
-/// `O_NONBLOCK` and `O_CLOEXEC`
+/// `O_NONBLOCK` and `O_CLOEXEC`, and `O_RDWR`, which a jolt needs.
 priv const HOW: i32 = 0x80800
+priv const TO_WRITE: i32 = 2
 
 /// The buttons that Linux numbers by their place, from `BTN_SOUTH` on. North comes before west, and between them and
 /// the shoulders are two that no pad has.
@@ -50,6 +51,30 @@ priv struct Maker {
     version: u16 = 0
 }
 
+/// `ff_effect` with an `ff_rumble_effect` in it: what the motors do once they're told to. The kernel numbers it.
+@derive(Copy) @repr(C)
+priv struct Effect {
+    kind: u16 = 0x50 // `FF_RUMBLE`
+    number: i16 = -1
+    priv direction: u16 = 0
+    priv trigger: [u16; 2] = [0; 2]
+    milliseconds: u16 = 0
+    priv delay: u16 = 0
+    priv unused: u16 = 0
+    heavy: u16 = 0
+    light: u16 = 0
+    priv others: [u16; 14] = [0; 14]
+}
+
+/// `input_event`: a word to the pad.
+@derive(Copy) @repr(C)
+priv struct Word {
+    priv time: [u64; 2] = [0; 2]
+    kind: u16 = 0x15 // `EV_FF`
+    number: u16
+    value: i32
+}
+
 @target(os: "linux")
 pub extern service Evdev {
     priv fn open(path: std.ffi.CStr, how: i32) -> i32 = "open"
@@ -57,6 +82,8 @@ pub extern service Evdev {
     priv fn keys(file: i32, request: u64, mut to: Keys) -> i32 = "ioctl"
     priv fn axis(file: i32, request: u64, mut to: Axis) -> i32 = "ioctl"
     priv fn maker(file: i32, request: u64, mut to: Maker) -> i32 = "ioctl"
+    priv fn learn(file: i32, request: u64, mut effect: Effect) -> i32 = "ioctl"
+    priv fn tell(file: i32, word: Word, bytes: u64) -> i64 = "write"
 }
 
 /// `_IOR('E', number, size)`: a question to the kernel about an input.
@@ -68,6 +95,8 @@ struct Search {
     priv file: Option<i32> = .None
     priv goes_by_letter: bool = false
     priv next: u64 = 0
+    /// The number of its effect, once it has one.
+    priv effect: i16 = -1
 }
 
 fn Search.read(mut s: Search) -> Option<State> needs { Evdev } {
@@ -91,7 +120,9 @@ priv fn Search.look(mut s: Search) needs { Evdev } {
     if !(std.os.target() is .Linux) || now < s.next { return }
     s.next = now + PAUSE
     for i in 0..FILES {
-        let file = open_file("/dev/input/event$i")
+        let path = "/dev/input/event$i"
+        let file = open_file(path, HOW | TO_WRITE)
+        if file < 0 { file = open_file(path, HOW) }
         if file < 0 { continue }
         let keys = Keys {}
         // `EVIOCGBIT` for `EV_KEY`: which there are.
@@ -107,9 +138,20 @@ priv fn Search.look(mut s: Search) needs { Evdev } {
     }
 }
 
-priv fn open_file(path: str) -> i32 needs { Evdev } {
+priv fn open_file(path: str, how: i32) -> i32 needs { Evdev } {
     if !(std.os.target() is .Linux) { return -1 }
-    provide { std.mem.Arena } { try { Evdev.open(std.ffi.CStr.from_str(path)?, HOW) } catch { std.Malformed { .. } => -1 } }
+    provide { std.mem.Arena } { try { Evdev.open(std.ffi.CStr.from_str(path)?, how) } catch { std.Malformed { .. } => -1 } }
+}
+
+/// Plays a jolt on the pad that was found, in place of the last one. One without motors doesn't take it.
+fn Search.play(mut s: Search, jolt: Jolt) needs { Evdev } {
+    if !(std.os.target() is .Linux) { return }
+    let .Some(file) = s.file else { return }
+    let effect = Effect { number: s.effect, milliseconds: (jolt.lasts * 1000.0).to_u16(), heavy: (jolt.heavy * 65535.0).to_u16(), light: (jolt.light * 65535.0).to_u16() }
+    // `EVIOCSFF`, which is `_IOW('E', 0x80, ff_effect)`
+    if Evdev.learn(file, 1 << 30 | 48 << 16 | 0x45 << 8 | 0x80, mut effect) < 0 { return }
+    s.effect = effect.number
+    let _ = Evdev.tell(file, Word { number: effect.number.to_u16(), value: 1 }, 24)
 }
 
 /// An axis that isn't there stays as it is, all 0.

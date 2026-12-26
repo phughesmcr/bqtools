@@ -1,6 +1,6 @@
 # gamepad
 
-Reads the sticks, triggers and buttons of a player's gamepad. [bqwindow](../../apps/bqwindow/README.md) plays with it.
+Reads the sticks, triggers and buttons of a player's gamepad, and shakes it. [bqwindow](../../apps/bqwindow/README.md) plays with it.
 
 ```rust
 provide { gamepad.Live } {
@@ -16,6 +16,14 @@ provide { gamepad.Live } {
 `read` says what the pad does right now, and there's nothing to open or close. A pad can come and go at any time. Without one it's `.None`.
 
 A stick is how far it leans to the right and down, each from -1 to 1. `eased` leaves out the middle, where no stick stands quite still, and makes the rest slow and exact near the middle and fast at the edge. The triggers count as buttons, from a fifth of their way on.
+
+`System.shake` moves the motors for a moment:
+
+```rust
+gamepad.System.shake(gamepad.Jolt { heavy: 0.8, light: 0.3, lasts: 0.2 })
+```
+
+`heavy` is for what's deep and strong, such as an explosion, and `light` for what's quick and fine. A Mac takes them as how strong and how sharp the jolt is, and chooses the motors itself. A pad without motors stays still, and nobody hears about it.
 
 ## The buttons
 
@@ -38,11 +46,12 @@ It's all Blood, with the system's functions declared in two files:
 - [mac.blood](mac.blood) asks GameController on a Mac, for the pad that was used last. That knows the pads of Xbox, PlayStation, Nintendo and many others.
 - [evdev.blood](evdev.blood) reads `/dev/input` on Linux, where the first pad that it finds counts. It looks for one every two seconds. Desktops let the player who sits at the computer read a pad, but if `read` says that there's none, look at who may read `/dev/input/event*`.
 
-**Nobody has tried it with a real pad yet.** The tests have a pad that GameController makes for this, and made reports of Linux. The calls into Linux were tried with a library in between that answers like a kernel with a pad. A read without a pad takes some 17 ns.
+A jolt goes to Core Haptics on a Mac, as a pattern in its own words. The first one for a pad only starts the engine for it, which can take a while, and the player waits for nothing. On Linux it's an effect that the kernel plays, if the player may write to the pad as well as read it.
+
+**Nobody has tried it with a real pad yet**, so nobody has felt a jolt either. The tests have a pad that GameController makes for this, and made reports of Linux. The calls were tried with a library in between that answers like a pad with motors: on a Mac, Core Haptics took the patterns, and on Linux the bytes were those of the kernel's own headers. A read without a pad takes some 17 ns.
 
 ## What it doesn't do
 
-- It doesn't rumble. That can't be tried without a pad in the hand, and each system has a way of its own for it.
-- It plays with one pad at a time. The paddles, touchpads, lights and motion sensors of some pads do nothing.
+- It plays with one pad at a time. The paddles, touchpads, lights and motion sensors of some pads do nothing, and neither do motors in the triggers.
 
 A package that depends on it needs `allow_ffi: true` on its `Dep`.

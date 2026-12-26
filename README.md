@@ -216,7 +216,7 @@ This is one Blood workspace. The apps are commands to build and run, and the pac
 | [vorbis](pkg/vorbis/README.md) | Reads the music of a game, a piece at a time |
 | [mp3](pkg/mp3/README.md) | The same for music that comes as MP3 |
 | [speaker](pkg/speaker/README.md) | Plays sound that a program makes as it goes |
-| [gamepad](pkg/gamepad/README.md) | Reads the sticks, triggers and buttons of a gamepad |
+| [gamepad](pkg/gamepad/README.md) | Reads the sticks, triggers and buttons of a gamepad, and shakes it |
 | [keyboard](pkg/keyboard/README.md) | Says where each letter is on the player's keyboard |
 | [console](pkg/console/README.md) | Commands, settings, key bindings and the prompt |
 | [disk](pkg/disk/README.md) | Finds, reads and saves files, in a PAK or a ZIP or neither |

@@ -89,8 +89,11 @@ In the menu, the d-pad or the left stick goes up and down, `GP_A` is Enter, `GP_
 | `joy_deadzone` | 0.175 | How far a stick moves before it counts, from 0 to 1 |
 | `joy_invert` | 0 | At 1, up is down |
 | `joy_swapmovelook` | 0 | At 1, the right stick walks and the left one looks |
+| `joy_rumble` | 0.5 | How strongly the pad shakes, from 0 to 1 |
 
-Nobody has tried this with a real gamepad yet, only with made reports.
+The pad shakes when you're hit, when you shoot, and when something explodes near by. It does so only if you used it after the mouse and the keyboard, and not while it lies on the table.
+
+Nobody has tried this with a real gamepad yet, only with made reports. So nobody has felt how strong 0.5 is.
 
 ## The menu
 
@@ -169,6 +172,7 @@ As in FTEQW, the music goes on while the menu or the console is open. It also do
 - **The game is silent while another window is in front.** FTEQW goes on, with `s_inactive` at 1.
 - **A stick counts from where it leans to, not by each axis**, and it's slow near its middle. So small motions are exact, and slow ones don't snap to straight lines. FTEQW takes each axis by itself, and evenly. The speeds, the dead zone and the names of the settings are Ironwail's.
 - **The first buttons of a gamepad are close to those of the 2021 re-release**, with the triggers for jumping and firing. In FTEQW the d-pad walks. Here it chooses weapons, since a stick walks better.
+- **A gamepad shakes by what happens**: a hit, a shot or an explosion. FTEQW leaves that to a mod, and Ironwail goes by how loud the sound is, so a monster's roar shakes it too.
 - **`cl_sbar` is 1 at first**, with the bar below the level as in Quake. FTEQW has 0. The names and bars of `cl_sbar 3` are only here.
 - **`sensitivity` is 3 at first**, as in Quake. FTEQW has 10.
 - **There's no `m_filter` and no `m_accel`.** The first makes the view lag behind the mouse, and the second makes turns harder to learn.
@@ -197,7 +201,6 @@ The window is one of X11, and under Wayland one of Xwayland, since `ui` has no w
 
 - Music plays from Ogg Vorbis and MP3 files, and from no others.
 - While you drag the edge of the window, the view keeps its size and the sound stops. The pointer is only free in the menu, so the game waits then anyway.
-- A gamepad doesn't rumble.
 - The menu has nothing for games with others, and there's no map from above.
 - It plays alone.
 
