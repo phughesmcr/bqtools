@@ -22,10 +22,11 @@ blood build bqlevel.main
 blood build b2qc.main
 blood build qc2b.main
 blood build bqbench.main
+blood build bqweb --emit cdylib --target wasm32-unknown-unknown -o bqweb.wasm
 blood test
 ```
 
-GitHub also runs the programs in `examples/` and checks what they print.
+The last build takes `wasm-ld`, from LLVM's `lld`. GitHub also runs the programs in `examples/` and checks what they print.
 
 - **Add a test** beside the code, in its `_tests.blood` file. No test needs game files: tests write their own small programs and levels, or use the ones in `examples/`.
 - **Don't add game data**, or anything made from it.
