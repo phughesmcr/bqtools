@@ -10,6 +10,8 @@ Further down are [Hexen II](#hexen-ii), [gamepads](#gamepads), [games with other
 
 ## Start
 
+Once you have [Blood and this repository](README.md#get-started):
+
 ```bash
 blood build bqwindow.main
 ./bqwindow                                      # the menu
@@ -19,7 +21,7 @@ blood build bqwindow.main
 ./bqwindow mine/new.bsp                         # a level from anywhere
 ```
 
-On Linux, the build takes [a few libraries more](apps/bqwindow/README.md#on-linux). [What else the command line takes](#the-command-line) is at the end.
+On Linux, build it [as its README says](apps/bqwindow/README.md#on-linux) instead. [What else the command line takes](#the-command-line) is at the end.
 
 ## Where the files go
 

@@ -25,10 +25,11 @@ The repository is one Blood workspace:
 
 ## Get started
 
-You need [Blood](https://github.com/anomalyco/blood#get-started) 0.0.23, Clang 16 or later, and macOS 15 on Apple silicon, or Linux. Another version of Blood may not build this. There are no finished programs to download yet.
+You need [Blood](https://github.com/anomalyco/blood#get-started) 0.0.23, Clang 16 or later, and macOS 15 on Apple silicon, or Linux. For just that version, give Blood's `install.sh` the option `--version 0.0.23`: a newer one can refuse this repository. There are no finished programs to download yet.
 
 ```bash
 git clone https://github.com/phughesmcr/bqtools && cd bqtools
+blood pkg fetch
 blood build bqcc.main
 blood build bqcvm.main
 ./bqcc examples/hello/progs.src -o hello.dat

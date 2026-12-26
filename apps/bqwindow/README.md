@@ -28,7 +28,7 @@ To remove it, delete the files that `tar -tzf` lists. Another computer needs the
 
 ```bash
 sudo apt install libwayland-client0 libxkbcommon0 libxcb1 libxcb-randr0 libharfbuzz0b libfontconfig1 libfreetype6 \
-  libvulkan1 mesa-vulkan-drivers libx11-6 libxi6 libxfixes3 libasound2t64 libasound2-plugins
+  libvulkan1 mesa-vulkan-drivers libegl1 libx11-6 libxi6 libxfixes3 libasound2t64 libasound2-plugins
 ```
 
 ## On Linux
