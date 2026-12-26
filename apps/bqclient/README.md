@@ -68,7 +68,7 @@ The exit status is 0 after quitting or when the game ends itself, 1 if the game 
 | Left and Right | Turn |
 | Page Up and Page Down | Look up and down. Walking a few steps levels your head again |
 | End | Look straight ahead |
-| Space | Jump, or swim up |
+| Space or Enter | Jump, or swim up |
 | `Z` | Swim down |
 | `F` or Ctrl | Fire |
 | `1` to `8` | Choose a weapon |

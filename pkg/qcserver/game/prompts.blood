@@ -3,8 +3,9 @@
 
 /// Questions that a program puts to a player, such as which team to join in the rerelease's Capture the Flag.
 ///
-/// The question and its answers show in the middle of the screen. The controls to walk ahead and back go through the
-/// answers, and the one to step to the right takes one. The player stands still until the program has the question gone.
+/// The question and its answers show in the middle of the screen, each with the key that takes it. The controls to walk
+/// ahead and back go through the answers, and so do those for the next weapon and the last. The ones to fire, to jump and
+/// to step to the right take one. The player stands still until the program has the question gone.
 namespace qcserver
 
 /// A question that a player sees.
@@ -31,6 +32,13 @@ pub struct Choice {
 @derive(Copy, Eq, Show, std.Enum)
 pub enum Push { Nothing, Back, On, Take }
 
+/// The impulses of Quake's programs that go to the next weapon and to the last.
+priv const NEXT: u8 = 10
+priv const LAST: u8 = 12
+
+/// The answers that have a key, which is the one of the weapon with that number.
+priv const KEYS: u64 = 9
+
 /// How fast somebody has to want to go for it to count, in units per second.
 priv const FIRM: f32 = 100.0
 
@@ -38,16 +46,17 @@ priv const FIRM: f32 = 100.0
 priv const PROMPT_LASTS: f64 = 1.0
 
 priv fn Push.from_input(input: Input) -> Push {
-    if input.side >= FIRM { return .Take }
+    if input.fire || input.jump || input.side >= FIRM { return .Take }
     if input.forward >= FIRM { .Back } else if input.forward <= -FIRM { .On } else { .Nothing }
 }
 
 /// The question with its answers, one to a line. The texts can be the rerelease's, which the host puts into words.
-priv fn Prompt.shown(prompt: Prompt) -> Text {
+fn Prompt.shown(prompt: Prompt) -> Text {
     let format = "{0}\n"
     let args: Vec<Vec<u8>> = [prompt.text.clone()]
     for i in 0..prompt.choices.len() {
-        format.push(if i == prompt.marked { "\n[[ {${i + 1}} ]]" } else { "\n{${i + 1}}" })
+        let answer = if i < KEYS { "${i + 1}. {${i + 1}}" } else { "{${i + 1}}" }
+        format.push(if i == prompt.marked { "\n[[ $answer ]]" } else { "\n$answer" })
         args.push(prompt.choices[i].text.clone())
     }
     .Format { format: std.bytes.of_str(format), args }
@@ -79,14 +88,23 @@ pub fn Server.add_choice(mut sv: Server) fails { qcvm.Fault.Kind } {
 /// Has the player go through the answers with the controls, and shows where they are. Returns the impulse of the one that
 /// they take.
 pub fn Server.go_through_prompt(mut sv: Server, e: qcvm.Entity) -> Option<f32> fails { qcvm.Fault.Kind } {
-    if sv.client(e)?.prompt is .None { return .None }
+    if !sv.is_answering(e)? { return .None }
     let client = sv.client(e)?.to_owned()
-    let .Some(prompt) = client.prompt.take() else { return .None }
-    let push = Push.from_input(client.input)
-    let (is_new, count) = (push != prompt.push, prompt.choices.len())
-    prompt.push = push
+    let (input, held) = (client.input, Push.from_input(client.input))
+    client.holds_answer = client.holds_answer && held == .Take
+    let .Some(prompt) = client.prompt.take() else {
+        sv.set_client(e, move client)
+        return .None
+    }
+    let count = prompt.choices.len()
+    // An impulse comes once, and a control stays down.
+    let push = if input.impulse == NEXT { Push.On } else if input.impulse == LAST { Push.Back } else if held != prompt.push { held } else { Push.Nothing }
+    prompt.push = held
     let taken: Option<f32> = .None
-    if is_new && count > 0 {
+    let number = input.impulse.to_u64()
+    if number >= 1 && number <= KEYS && number <= count {
+        taken = .Some(prompt.choices[number - 1].impulse)
+    } else if count > 0 {
         match push {
             .Nothing => {}
             .Back => prompt.marked = (prompt.marked + count - 1) % count
@@ -95,16 +113,22 @@ pub fn Server.go_through_prompt(mut sv: Server, e: qcvm.Entity) -> Option<f32> f
             .Take => if prompt.choices.get_view(prompt.marked) is .Some(choice) { taken = .Some(choice.impulse) }
         }
     }
-    if is_new && push is .Back | .On || sv.vm.time >= prompt.due {
+    if push is .Back | .On || sv.vm.time >= prompt.due {
         prompt.due = sv.vm.time + PROMPT_LASTS
         sv.outbox.send(.CenterPrint { client: e, text: prompt.shown() })
     }
-    sv.set_client(e, Client { prompt: .Some(prompt), ..client })
+    sv.set_client(e, Client { prompt: .Some(prompt), holds_answer: client.holds_answer || taken is .Some(_) && held == .Take, ..client })
     taken
 }
 
-/// What player `e` does with the controls in the level. Someone who answers a question goes nowhere.
+/// Whether the controls of player `e` are for a question.
+fn Server.is_answering(sv: Server, e: qcvm.Entity) -> bool fails { qcvm.Fault.Kind } { sv.client(e)?.prompt is .Some(_) || sv.client(e)?.holds_answer }
+
+/// What player `e` does with the controls in the level. Someone who answers a question goes nowhere, and neither fires nor
+/// changes weapon. The control that took the answer does nothing else until it's let go.
 pub fn Server.steering(sv: Server, e: qcvm.Entity) -> Input fails { qcvm.Fault.Kind } {
     let input = sv.input(e)?
-    if sv.client(e)?.prompt is .Some(_) { Input { forward: 0.0, side: 0.0, up: 0.0, ..input } } else { input }
+    if !sv.is_answering(e)? { return input }
+    let impulse = if input.impulse <= LAST { 0u8 } else { input.impulse }
+    Input { forward: 0.0, side: 0.0, up: 0.0, fire: false, jump: false, impulse, ..input }
 }

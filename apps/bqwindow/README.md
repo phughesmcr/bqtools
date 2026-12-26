@@ -55,7 +55,7 @@ The keys go by their place, and the table has what a US keyboard types there. On
 | Left and Right | Turn |
 | Page Up and Page Down | Look up and down. Walking a few steps levels your head again, unless the mouse moved it last |
 | End | Look straight ahead |
-| Space, or the right button | Jump, or swim up |
+| Space or Enter, or the right button | Jump, or swim up |
 | `Z` | Swim down |
 | `F`, Ctrl or a click | Fire |
 | `1` to `8` | Choose a weapon |
@@ -116,6 +116,10 @@ Nobody has tried this with a real gamepad yet, only with made reports. So nobody
 All your weapons show in a ring for as long as the button is down. Point at one with the stick that looks around, and let go. You still walk meanwhile, and the game goes on. It works with the mouse too, if you give it a key: `bind MOUSE3 +weaponwheel`, or **Choose a weapon** in the menu's list of keys.
 
 The games of the 2021 re-release say in `wwheel.txt` what's on their wheel, and so can a mod. For any other game it's Quake's own weapons and those of the two mission packs, but for the proximity mines, which share a key with the grenades. Hexen II has no wheel, so there `GP_LSHOULDER` always takes the weapon before.
+
+### When the game asks something
+
+The 2021 re-release's Capture the Flag asks which team you want, if `teamplay` has 1024 in it. Press the digit of an answer. Or go to it with the arrows, the mouse's wheel, the d-pad or the left stick, and take it with Enter, `GP_A` or whatever fires. You stand still until then. `impulse 100` in the console asks you again.
 
 ## The menu
 
