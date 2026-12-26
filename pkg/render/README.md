@@ -17,12 +17,15 @@ picture.rgba()                                          // four bytes a pixel, a
 
 `picture.rgba_into(tone, mut bytes)` writes them for each frame into the same bytes, on every core. On the way it sets how bright it all is, lays a colour over it, and has it sway for an eye under water. Swaying takes longer: 0.5 ms for 1280 by 720 pixels on all cores of an M4 Pro, and 0.1 without.
 
+Several views can share a picture. Each is drawn into one of its own size, and `picture.paste(view, left, top, false)` puts that where it belongs, on every core. With `shows_level: false` in the `Scene` only the things show, and pasted with `true` they stand on whatever is there already. `Camera.nearest` cuts off all that is nearer to the eye. So an eye far above a room, with a narrow view, sees into it from outside.
+
 It draws the level with its textures, its light, its fog, its water and its sky, and what is in it: doors, lifts and buttons, monsters, items and torches, explosions, blood and smoke.
 
 | File | |
 |---|---|
 | [scene.blood](scene.blood) | What to draw in a frame: where the eye is, which way it looks, how the lights flicker, and what is in the level |
 | [picture.blood](picture.blood) | The pixels, and how near each one is |
+| [paste.blood](paste.blood) | A picture put over another |
 | [eights.blood](eights.blood) | Eight pixels side by side, which are worked out together |
 | [world.blood](world.blood) | A level made ready to draw, with the things that can be in it |
 | [faces.blood](faces.blood) | Its faces, and how their textures and their light lie on them |

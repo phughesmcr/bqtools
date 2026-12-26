@@ -24,6 +24,7 @@ converter.add_to(recording, 0.3, mut piece)
 It has `caps: []`, so it can't open a file or reach a speaker. What comes out depends only on what goes in, so the tests compare numbers.
 
 - **`play`** starts a clip once and **`repeat`** over and over. A clip whose file marks a loop repeats anyway.
+- **`change`** has what a thing plays go on in another way, louder, faster or from another moment on, and **`hush`** stops it.
 - **`hum`** is for what's all around, such as wind. Each call says how loud it is from now on.
 - **A thing plays one sound at a time on a channel**, except on channel 0. That's how a monster's scream ends its growl.
 - **A source says how it plays** too: how fast, whether it starts late or leaves out its start, whether it's as loud on both sides, and whether it leaves a busy channel alone. One that `follows` goes where `Mixer.follow` says that its owner is.

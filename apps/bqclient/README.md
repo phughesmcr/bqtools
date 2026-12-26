@@ -216,4 +216,5 @@ The rest is in [play](../../pkg/play/README.md#differences): the tints of the vi
 - There is no sound.
 - There's no mouse.
 - It plays alone.
+- What a mod draws itself, with a `csprogs.dat`, doesn't show, since that's made of pixels. The bar is the client's own then, and the mod's texts come as any others do.
 - The map doesn't know what a mod's own models are, unless their names have a word like `ogre` in them. The rest are plain marks.

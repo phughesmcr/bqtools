@@ -202,7 +202,7 @@ This is one Blood workspace. The apps are commands to build and run, and the pac
 |---|---|
 | [qcvm](pkg/qcvm/README.md) | The virtual machine |
 | [qcserver](pkg/qcserver/README.md) | Levels, physics and players |
-| [qcclient](pkg/qcclient/README.md) | A mod's own status bar: runs what it has for the player's side, and paints that |
+| [qcclient](pkg/qcclient/README.md) | A mod's own status bar and view: runs what it has for the player's side |
 | [play](pkg/play/README.md) | A game with somebody who plays it, for any screen |
 | [engine](pkg/engine/README.md) | Runs a game from level to level, and saves it |
 | [progs](pkg/progs/README.md) | Reads, checks and writes bytecode |

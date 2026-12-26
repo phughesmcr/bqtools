@@ -162,7 +162,7 @@ If a level can't be drawn, because the game has no palette for example, the wind
 
 It's the game's own, out of the pictures in its `gfx.wad`: armour, face, health, ammunition, weapons, keys, powers and runes. Those of the two mission packs have their own weapons and items on it. The end of a level and of an episode show the game's pictures too. Each texel is a whole number of pixels, so it all stays crisp.
 
-Many mods draw the bar themselves, with a `csprogs.dat`. Then theirs shows, over all of the level, and at the end of a level their counts if they have any. We tried Arcane Dimensions, Alkaline and Copper. `cl_nocsqc 1` goes back to the one here, from the next level on.
+Many mods draw the bar themselves, with a `csprogs.dat`. Then theirs shows, over all of the level, and at the end of a level their counts if they have any. Some draw the whole view, such as Top-Down Quake with its room from above. We tried Arcane Dimensions, Alkaline, Copper, Top-Down Quake and FTEQW's `csqctest`. `cl_nocsqc 1` goes back to the view and the bar here, from the next level on. If such a program fails, that happens at once, and the console says why.
 
 | Setting | At first | |
 |---|---|---|

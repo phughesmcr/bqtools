@@ -8,7 +8,7 @@ A mod or a level that works with other tools and engines has to work here. Elsew
 | [bqcc](apps/bqcc/README.md#two-kinds-of-quakec) | `fteqcc` | A parameter's default can be a name, such as `FALSE`. `fteqcc` passes nothing for it |
 | [qcvm](pkg/qcvm/README.md#differences) | FTEQW | A program's pointers can't leave its own memory |
 | [qcserver](pkg/qcserver/README.md#differences-from-fteqw-that-can-matter) | FTEQW | A fault in one monster's code doesn't end the game |
-| [qcclient](pkg/qcclient/README.md#differences) | Ironwail and FTEQW | A mod's status bar is as sharp in a window of any size |
+| [qcclient](pkg/qcclient/README.md#differences) | Ironwail and FTEQW | A mod's program that fails doesn't end the game |
 | [play](pkg/play/README.md#differences) | FTEQW | Enter in the console runs what's typed, and nothing else |
 | [Hexen II](pkg/qcserver/README.md#hexen-ii) | Raven's engine | `restart` brings back the level and what you had as they were when you came |
 | [bqclient](apps/bqclient/README.md#differences) | FTEQW | The view goes through the terminal, two pixels to a character |
