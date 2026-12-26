@@ -1,0 +1,161 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Follows cmodel.c in Quake 2. Copyright id Software and others: see COPYRIGHT.
+
+/// How a level of Quake II answers "can a box move from here to there?"
+///
+/// Such a level has no trees for boxes. It still has the solid pieces that its mapper built, each with the planes around it,
+/// and every leaf lists those that reach into it. So a box of any size can move there.
+namespace qcserver
+
+/// A solid piece, with flat sides and no dents.
+@derive(Copy)
+pub struct Solid {
+    pub first_side: u32
+    pub side_count: u32
+    /// What it's made of, in Quake's numbers.
+    pub contents: i32
+}
+
+/// The solid pieces of a file.
+pub struct Solids {
+    pub list: Vec<Solid> = []
+    /// Their planes, which look away from them.
+    pub sides: Vec<Plane> = []
+    /// Which pieces reach into a leaf: the first in `names`, and how many.
+    pub leaves: Vec<(u32, u32)> = []
+    pub names: Vec<u32> = []
+}
+
+/// A box on its way through them.
+priv struct Sweep {
+    start: qcvm.Vec3
+    end: qcvm.Vec3
+    size: qcvm.Bounds
+    /// How far the box reaches from its origin along each axis, to either side.
+    reach: qcvm.Vec3
+    stops: Stops
+    fraction: f32 = 1.0
+    wall: Option<Plane> = .None
+    start_solid: bool = false
+    all_solid: bool = false
+    /// Those that it has met, as a piece can be in many leaves.
+    met: Vec<u32> = []
+    visits: u64 = 0
+}
+
+/// Moves a box of `size` from `start` to `end` through what is under `head`. The leaves of `tree` have their places in the
+/// file for numbers.
+pub fn Solids.trace(
+    solids: Solids, tree: Tree, head: Branch, start: qcvm.Vec3, end: qcvm.Vec3, size: qcvm.Bounds, stops: Stops,
+) -> Trace fails { qcvm.Fault.Kind } {
+    let reach = qcvm.ZERO
+    for i in 0..3 { reach = reach.with_axis(i, std.f32.max(size.low.axis(i).abs(), size.high.axis(i).abs())) }
+    let s = Sweep { start, end, size, reach, stops }
+    s.follow(solids, tree, head, Part { from: start, to: end }, 0)?
+    let t = Trace { all_solid: s.all_solid, start_solid: s.start_solid, in_open: !s.all_solid, end }
+    if s.wall is .Some(wall) && !s.all_solid {
+        t.fraction = s.fraction
+        t.end = start.towards(end, s.fraction)
+        t.normal = wall.normal
+        t.dist = wall.dist
+    }
+    t
+}
+
+/// How far the box reaches past its origin to both sides of a plane.
+priv fn Sweep.reach_over(s: Sweep, plane: Plane) -> f32 {
+    if plane.axis < 3 { return s.reach.axis(plane.axis) }
+    let sum: f32 = 0.0
+    for i in 0..3 { sum += (s.reach.axis(i) * plane.normal.axis(i)).abs() }
+    sum
+}
+
+/// Goes through the leaves that the box passes, the nearest first.
+priv fn Sweep.follow(mut s: Sweep, solids: Solids, tree: Tree, from: Branch, part: Part, depth: u64) fails { qcvm.Fault.Kind } {
+    if depth > MAX_DEPTH { fail .BadTree }
+    let at = from
+    loop {
+        // Something nearer has stopped it already.
+        if s.fraction <= part.low { return }
+        let node = match at {
+            .Leaf(leaf) => return s.enter(solids, leaf.number.to_u64())
+            .Node(i) => tree.node(i)?
+        }
+        s.visits += 1
+        if s.visits > MAX_VISITS { fail .BadTree }
+        let (d1, d2) = (node.plane.distance(part.from), node.plane.distance(part.to))
+        let reach = s.reach_over(node.plane)
+        if d1 >= reach && d2 >= reach {
+            at = node.front
+            continue
+        }
+        if d1 < -reach && d2 < -reach {
+            at = node.back
+            continue
+        }
+        // The box is on both sides for a while, so the two parts overlap.
+        let (near, far) = if d1 < d2 { (node.back, node.front) } else { (node.front, node.back) }
+        let (leaves_near, enters_far): (f32, f32) = if d1 == d2 { (1.0, 0.0) } else {
+            let height = (d1 - d2).abs()
+            let ahead = if d1 < d2 { -d1 } else { d1 }
+            ((ahead + reach + GAP.to_f32()) / height, (ahead - reach - GAP.to_f32()) / height)
+        }
+        s.follow(solids, tree, near, first_of(part, std.num.clamp(leaves_near, 0.0, 1.0)), depth + 1)?
+        return s.follow(solids, tree, far, rest_of(part, std.num.clamp(enters_far, 0.0, 1.0)), depth + 1)?
+    }
+}
+
+/// The part up to `k` of its own length, and the rest.
+priv fn first_of(p: Part, k: f32) -> Part { Part { to: p.from.towards(p.to, k), high: p.low + (p.high - p.low) * k, ..p } }
+priv fn rest_of(p: Part, k: f32) -> Part { Part { from: p.from.towards(p.to, k), low: p.low + (p.high - p.low) * k, ..p } }
+
+/// Meets all that reaches into a leaf.
+priv fn Sweep.enter(mut s: Sweep, solids: Solids, leaf: u64) {
+    if leaf >= solids.leaves.len() { return }
+    let (first, count) = solids.leaves[leaf]
+    for name in solids.names[first.to_u64()..(first + count).to_u64()] {
+        if !s.stops.has(solids.list[name.to_u64()].contents) || s.met.contains(name) { continue }
+        s.met.push(name)
+        s.meet(solids, solids.list[name.to_u64()])
+    }
+}
+
+/// Finds out when the box enters a piece, and through which side. It has done so once it's behind all of them.
+priv fn Sweep.meet(mut s: Sweep, solids: Solids, solid: Solid) {
+    if solid.side_count == 0 { return }
+    let (enters, leaves): (f32, f32) = (-1.0, 1.0)
+    let (starts_out, gets_out) = (false, false)
+    let through: Option<Plane> = .None
+    for side in solids.sides[solid.first_side.to_u64()..(solid.first_side + solid.side_count).to_u64()] {
+        // The corner that is furthest along on the way in.
+        let corner = qcvm.vec3(
+            if side.normal.x < 0.0 { s.size.high.x } else { s.size.low.x },
+            if side.normal.y < 0.0 { s.size.high.y } else { s.size.low.y },
+            if side.normal.z < 0.0 { s.size.high.z } else { s.size.low.z },
+        )
+        let dist = side.dist - corner.dot(side.normal)
+        let (d1, d2) = (s.start.dot(side.normal) - dist, s.end.dot(side.normal) - dist)
+        if d1 > 0.0 { starts_out = true }
+        if d2 > 0.0 { gets_out = true }
+        if d1 > 0.0 && d2 >= d1 { return }
+        if d1 <= 0.0 && d2 <= 0.0 { continue }
+        if d1 > d2 {
+            let at = (d1 - GAP.to_f32()) / (d1 - d2)
+            if at > enters {
+                enters = at
+                through = .Some(Plane { dist, ..side })
+            }
+        } else {
+            leaves = std.f32.min(leaves, (d1 + GAP.to_f32()) / (d1 - d2))
+        }
+    }
+    if !starts_out {
+        s.start_solid = true
+        if !gets_out { s.all_solid = true }
+        return
+    }
+    if enters < leaves && enters > -1.0 && enters < s.fraction {
+        s.fraction = std.f32.max(enters, 0.0)
+        s.wall = through
+    }
+}

@@ -87,6 +87,18 @@ What differs from the original:
 - Three flags that no program of Raven's uses aren't there: `FL_HUNTFACE`, `FL_NOZ` and `FL_SET_TRACE`.
 - Hexen II has no network play here yet.
 
+## Levels of Quake II and Half-Life
+
+These levels load too, for a program that knows their entities, such as [wander](../wander/README.md). `infokey(world, "*bspversion")` is `38` or `30` there, as in FTEQW.
+
+- **Half-Life's** have trees for boxes of three sizes: 32 wide and 72 high, 64 and 64, and 32 and 36 for a player who crouches.
+- **Quake II's** have solid pieces in place of those trees, so a box of any size fits. `traceline`, `tracebox`, walking and doors use them in the same way: [trace.blood](world/trace.blood) asks either. What can be seen goes by clusters.
+- **What fills a place** has Quake's numbers, with those for ladders and currents that Half-Life added. A program sees both games alike.
+
+A test walks boxes through the same room in both forms, and they stop in the same places. We went through the three levels of Quake II's demo, and through two for Half-Life that we made ourselves, since there are no free ones.
+
+The games' own programs aren't in QuakeC, and don't run here.
+
 ## Saved games
 
 A save is version 5 of Quake's own format, the `.sav` that other engines write too. It has the skill, the level, the light styles, the program's globals and the entities. That isn't enough to go on exactly, so the rest follows after the last entity, in a `/* */` comment like the one that FTEQW writes. [saves/extras.blood](saves/extras.blood) lists what's in it.
@@ -112,7 +124,7 @@ The other way round, two saves that FTEQW made load here and play on. A save fro
 | Folder | What's in it |
 |---|---|
 | [server.blood](server.blood) | The server, and which part of it answers each builtin |
-| `world/` | The level: its shape, with trees for boxes of four sizes or Hexen II's six, the entities it starts with, and who is where in it |
+| `world/` | The level: its shape, with trees for boxes of four sizes or Hexen II's six, or Quake II's solid pieces, the entities it starts with, and who is where in it |
 | `physics/` | How things move |
 | `game/` | Starting levels, running frames, players |
 | `view/` | What a player sees |
