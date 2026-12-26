@@ -71,7 +71,7 @@ The keys go by their place, and the table has what a US keyboard types there. On
 | Escape | Open [the menu](#the-menu) |
 | `Q` | Quit, after a question |
 
-The game waits while the menu, the list of keys or the console is open. The menu changes what most keys do, and `bind MOUSE1 +jump` in the console has a click do anything else. Some mods know more buttons, which are `+use` and `+button3` to `+button8`. The buttons are `MOUSE1` to `MOUSE5`, and the wheel is `MWHEELUP` and `MWHEELDOWN`. Command and V, or Ctrl and V on Linux, paste wherever you type. In the console, Command and C copy the line that you've begun, or without one all that the console has said. `scr_consize` and `scr_conalpha` are its height and how much it hides, and both are in the options.
+The game waits while the menu, the list of keys or the console is open, and while another window is in front. If others play too, it never does. With `cl_inactive 1` it goes on behind other windows. The menu changes what most keys do, and `bind MOUSE1 +jump` in the console has a click do anything else. Some mods know more buttons, which are `+use` and `+button3` to `+button8`. The buttons are `MOUSE1` to `MOUSE5`, and the wheel is `MWHEELUP` and `MWHEELDOWN`. Command and V, or Ctrl and V on Linux, paste wherever you type. In the console, Command and C copy the line that you've begun, or without one all that the console has said. `scr_consize` and `scr_conalpha` are its height and how much it hides, and both are in the options.
 
 | Setting | At first | |
 |---|---|---|
@@ -246,7 +246,7 @@ At 0.3 the music stays well below the sounds. At 1, the loudest tracks of the re
 
 ## Differences
 
-- **The game is silent while another window is in front.** FTEQW goes on, with `s_inactive` at 1.
+- **The game waits and is silent while another window is in front.** FTEQW goes on, with `s_inactive` at 1. A monster shouldn't get you while you answer a message.
 - **A stick counts from where it leans to, not by each axis**, and it's slow near its middle. So small motions are exact, and slow ones don't snap to straight lines. FTEQW takes each axis by itself, and evenly. The speeds, the dead zone and the names of the settings are Ironwail's.
 - **The first buttons of a gamepad are close to those of the 2021 re-release**, with the triggers for jumping and firing. In FTEQW the d-pad walks. Here it chooses weapons, since a stick walks better.
 - **A gamepad shakes by what happens**: a hit, a shot or an explosion. FTEQW leaves that to a mod, and Ironwail goes by how loud the sound is, so a monster's roar shakes it too.
