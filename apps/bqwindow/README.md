@@ -168,14 +168,16 @@ Scripts took each of the four classes through the demo from November 1997 to its
 
 ## The view
 
-Each pixel of the window is one that [render](../../pkg/render/README.md) draws, in software and on every core. On a Mac, the graphics card can do that instead, with [card](../../pkg/card/README.md): `vid_renderer metal` in the console, or "Drawn by" in the menu. The two pictures are the same but for a pixel here and there. If the card can't, the console says why and the processor goes on. The game runs in 20 frames a second and the view goes on between them, as often as the display shows a new picture.
+On a Mac, the graphics card draws the level, with [card](../../pkg/card/README.md). Elsewhere, or if the card can't, [render](../../pkg/render/README.md) does it in software and on every core. The two pictures are the same but for a pixel here and there. "Drawn by" in the menu, or `vid_renderer` in the console, says which of them you want. The game runs in 20 frames a second and the view goes on between them, as often as the display shows a new picture.
 
 Nearly all [settings of bqclient](../bqclient/README.md#the-view) work here as well, such as `fov`, `gamma`, `contrast` and `gl_texturemode`, for smooth textures. These are different:
 
 | Setting | At first | |
 |---|---|---|
 | `r_renderscale` | 1 | How many pixels to draw across and down for each of the window's, from 0.1 to 2. Below 1 is faster, and above 1 has smoother edges |
-| `vid_renderer` | | Who draws the level: `metal` is the graphics card, `sw` the processor, and nothing whichever we think is best, which is the processor for now. FTEQW's other names, such as `gl` and `vk`, stand for the card too. A change shows at once |
+| `vid_renderer` | | Who draws the level: `metal` is the graphics card, `sw` the processor, and nothing the card if there is one. FTEQW's other names, such as `gl` and `vk`, stand for the card too, and the console says why if it can't. A change shows at once |
+| `vid_multisample` | 0 | With 2 or 4, the graphics card finds out that many times in each pixel what is in it, so edges are smooth. QuakeSpasm's name for it, `vid_fsaa`, works too |
+| `gl_texture_anisotropy` | 1 | Up to 16. How much of a floor or a wall that you see at a flat angle the graphics card puts into each pixel. So what is far away on it stays clear |
 | `cl_maxfps` | 0 | How many pictures a second at most. 0 is as many as the display shows |
 | `crosshair` | 1 | What marks the middle of the view, where a shot goes: 1 is a cross, 2 a dot, and 0 nothing |
 
