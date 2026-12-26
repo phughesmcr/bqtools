@@ -1,0 +1,157 @@
+/// Reads the pad on Linux, from the kernel's `/dev/input`. That needs no library, and desktops let whoever sits at the
+/// computer read a pad there.
+namespace gamepad
+
+/// How many files are searched for a pad, and how long until the next search, in nanoseconds.
+priv const FILES: u32 = 64
+priv const PAUSE: u64 = 2_000_000_000
+
+/// `O_NONBLOCK` and `O_CLOEXEC`
+priv const HOW: i32 = 0x80800
+
+/// The buttons that Linux numbers by their place, from `BTN_SOUTH` on. North comes before west, and between them and
+/// the shoulders are two that no pad has.
+priv const FIRST_BUTTON: u32 = 0x130
+priv const BUTTONS: [u32; 15] = [A, B, 0, Y, X, 0, LSHOULDER, RSHOULDER, LTRIGGER, RTRIGGER, VIEW, MENU, GUIDE, LTHUMB, RTHUMB]
+
+/// The pads that have a d-pad of buttons, from `BTN_DPAD_UP` on.
+priv const FIRST_DPAD: u32 = 0x220
+priv const DPAD: [u32; 4] = [DPAD_UP, DPAD_DOWN, DPAD_LEFT, DPAD_RIGHT]
+
+/// The axes of the left stick, the right one, the triggers and a d-pad that has axes: `ABS_X`, `ABS_Y`, `ABS_RX`, `ABS_RY`,
+/// `ABS_Z`, `ABS_RZ`, `ABS_HAT0X` and `ABS_HAT0Y`.
+priv const AXES: [u64; 8] = [0, 1, 3, 4, 2, 5, 16, 17]
+
+/// The makers whose drivers go by the place of a button. The others' go by its letter, which gives X and Y the wrong places.
+priv const SONY: u16 = 0x054C
+priv const NINTENDO: u16 = 0x057E
+
+/// A bit for each key and button there is, up to `KEY_MAX`.
+@repr(C)
+struct Keys { bits: [u32; 24] = [0; 24] }
+
+/// `input_absinfo`: where an axis is, and how far it goes.
+@derive(Copy) @repr(C)
+struct Axis {
+    value: i32 = 0
+    least: i32 = 0
+    most: i32 = 0
+    priv fuzz: i32 = 0
+    priv flat: i32 = 0
+    priv resolution: i32 = 0
+}
+
+/// `input_id`
+@derive(Copy) @repr(C)
+priv struct Maker {
+    bus: u16 = 0
+    vendor: u16 = 0
+    product: u16 = 0
+    version: u16 = 0
+}
+
+@target(os: "linux")
+pub extern service Evdev {
+    priv fn open(path: std.ffi.CStr, how: i32) -> i32 = "open"
+    priv fn close(file: i32) -> i32 = "close"
+    priv fn keys(file: i32, request: u64, mut to: Keys) -> i32 = "ioctl"
+    priv fn axis(file: i32, request: u64, mut to: Axis) -> i32 = "ioctl"
+    priv fn maker(file: i32, request: u64, mut to: Maker) -> i32 = "ioctl"
+}
+
+/// `_IOR('E', number, size)`: a question to the kernel about an input.
+priv fn request(number: u64, size: u64) -> u64 { 2 << 30 | size << 16 | 0x45 << 8 | number }
+
+/// The pad that was found, or when to look for one again.
+@derive(Copy)
+struct Search {
+    priv file: Option<i32> = .None
+    priv goes_by_letter: bool = false
+    priv next: u64 = 0
+}
+
+fn Search.read(mut s: Search) -> Option<State> needs { Evdev } {
+    if !(std.os.target() is .Linux) { return .None }
+    if s.file is .None { s.look() }
+    let file = s.file?
+    let keys = Keys {}
+    // `EVIOCGKEY`
+    if Evdev.keys(file, request(0x18, 96), mut keys) < 0 {
+        // Someone pulled it out.
+        let _ = Evdev.close(file)
+        s = Search {}
+        return .None
+    }
+    .Some(state_from(keys, [axis_of(file, number) for number in AXES], s.goes_by_letter))
+}
+
+/// Looks for the first file that has the buttons of a pad. Whoever may not read one isn't told more about it.
+priv fn Search.look(mut s: Search) needs { Evdev } {
+    let now = std.perf.now_ns()
+    if !(std.os.target() is .Linux) || now < s.next { return }
+    s.next = now + PAUSE
+    for i in 0..FILES {
+        let file = open_file("/dev/input/event$i")
+        if file < 0 { continue }
+        let keys = Keys {}
+        // `EVIOCGBIT` for `EV_KEY`: which there are.
+        if Evdev.keys(file, request(0x21, 96), mut keys) >= 0 && keys.contains(FIRST_BUTTON) {
+            let maker = Maker {}
+            // `EVIOCGID`
+            let _ = Evdev.maker(file, request(0x02, 8), mut maker)
+            s.goes_by_letter = maker.vendor != SONY && maker.vendor != NINTENDO
+            s.file = .Some(file)
+            return
+        }
+        let _ = Evdev.close(file)
+    }
+}
+
+priv fn open_file(path: str) -> i32 needs { Evdev } {
+    if !(std.os.target() is .Linux) { return -1 }
+    provide { std.mem.Arena } { try { Evdev.open(std.ffi.CStr.from_str(path)?, HOW) } catch { std.Malformed { .. } => -1 } }
+}
+
+/// An axis that isn't there stays as it is, all 0.
+priv fn axis_of(file: i32, number: u64) -> Axis needs { Evdev } {
+    let axis = Axis {}
+    // `EVIOCGABS`
+    if std.os.target() is .Linux { let _ = Evdev.axis(file, request(0x40 + number, 24), mut axis) }
+    axis
+}
+
+fn Keys.contains(k: Keys, key: u32) -> bool { k.bits[(key / 32).to_u64()] >> (key % 32) & 1 != 0 }
+
+/// How far an axis is along its way, from 0 to 1, or nothing if it isn't there.
+priv fn Axis.share(a: Axis) -> Option<f32> {
+    if a.most <= a.least { return .None }
+    .Some((a.value - a.least).to_f32() / (a.most - a.least).to_f32())
+}
+
+/// From -1 to 1, and 0 if it isn't there.
+priv fn Axis.lean(a: Axis) -> f32 { if a.share() is .Some(share) { share * 2.0 - 1.0 } else { 0.0 } }
+
+priv fn Axis.is_pulled(a: Axis) -> bool { a.share() is .Some(share) && share > TRIGGER }
+
+/// What a pad does, from its keys and from its axes in the order of `AXES`.
+fn state_from(keys: Keys, axes: [Axis], goes_by_letter: bool) -> State {
+    let buttons = 0u32
+    for i in 0..BUTTONS.len() {
+        if keys.contains(FIRST_BUTTON + i.to_u32()) { buttons |= BUTTONS[i] }
+    }
+    for i in 0..DPAD.len() {
+        if keys.contains(FIRST_DPAD + i.to_u32()) { buttons |= DPAD[i] }
+    }
+    if goes_by_letter { buttons = buttons & ~(X | Y) | (if buttons & X != 0 { Y } else { 0 }) | (if buttons & Y != 0 { X } else { 0 }) }
+    let (left_trigger, right_trigger) = (axes[4], axes[5])
+    let left = Stick { x: axes[0].lean(), y: axes[1].lean() }
+    let right = Stick { x: axes[2].lean(), y: axes[3].lean() }
+    if axes[2].share() is .None {
+        // Simple pads have their right stick where others have the triggers, which are only buttons then.
+        right = Stick { x: left_trigger.lean(), y: right_trigger.lean() }
+    } else {
+        if left_trigger.is_pulled() { buttons |= LTRIGGER }
+        if right_trigger.is_pulled() { buttons |= RTRIGGER }
+    }
+    State { buttons: buttons | dpad(Stick { x: axes[6].lean(), y: axes[7].lean() }, 0.5), left, right }
+}
