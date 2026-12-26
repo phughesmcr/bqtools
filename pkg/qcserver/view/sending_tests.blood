@@ -1,0 +1,119 @@
+namespace qcserver
+
+/// The little game, with a function for things that describe themselves. One in frame 0 has nothing to say.
+///
+///     float(entity to, float changes) describe =
+///     {
+///         WriteByte(MSG_ENTITY, changes);
+///         WriteByte(MSG_ENTITY, self.frame);
+///         return self.frame;
+///     };
+priv fn game_that_describes() -> progs.Assembler {
+    let a = progs.Assembler.new()
+    let me = a.global("self", .Entity)
+    let write_byte = a.builtin("WriteByte", 52)
+    let (frame, count, about) = (a.word(field_place(.Frame)), a.word(0), a.float(DESCRIPTION.to_f32()))
+    let _ = a.function("describe", progs.Locals {})
+    a.emit(.StoreF, [about, progs.parm(0)])
+    a.emit(.Call2, [write_byte])
+    a.emit(.LoadF, [me, frame, count])
+    a.emit(.StoreF, [about, progs.parm(0)])
+    a.emit(.StoreF, [count, progs.parm(1)])
+    a.emit(.Call2, [write_byte])
+    a.emit(.Return, [count])
+    add_game(mut a, .WithPlayers)
+    a
+}
+
+/// A server with an ogre that has something to say.
+priv struct Talk { sv: Server, ogre: qcvm.Entity }
+
+/// An ogre in frame 5 that describes itself, before a player whose machine runs a program.
+priv fn talk() -> Talk needs { qcvm.Console } fails { progs.Error, bsp.Error, qcvm.Fault.Kind } {
+    let sv = rooms_for(game_that_describes())?
+    let ogre = sv.add_ogre(EAST)?
+    sv.vm.set_word(ogre, .SendEntity, sv.function("describe"))?
+    sv.vm.set_float(ogre, .Frame, 5.0)?
+    sv.set_program(PLAYER, true)
+    Talk { ogre, sv }
+}
+
+/// What the player hears about the ogre: that it's gone, what has changed and its frame, or nothing.
+priv fn Talk.hear(mut m: Talk) -> Option<Option<Vec<u8>>> needs { qcvm.Console } fails { qcvm.Fault } {
+    let news = m.sv.news(PLAYER)?
+    assert news.len() <= 1
+    if news.try_pop() is .Some(News { entity, bytes, .. }) && entity == m.ogre { .Some(bytes) } else { .None }
+}
+
+test "a thing that describes itself does so once, and again when something has changed" {
+    provide { qcvm.Console.Null } {
+        let m = talk()?
+        assert m.hear()? == .Some(.Some([255, 5])) && m.hear()? is .None
+        m.sv.vm.set_float(m.ogre, .SendFlags, 6.0)?
+        m.sv.ask(.Players(.SetSendNeeded), [.Word(m.ogre.index), .Vector(qcvm.vec3(1.0, 0.0, 0.0)), .Word(PLAYER.index)])?
+        assert m.hear()? == .Some(.Some([7, 5])) && m.hear()? is .None
+        assert m.sv.vm.float(m.ogre, .SendFlags)? == 0.0
+        // It's not among the other things, unless the player's machine has no program.
+        assert m.sv.seen()? == [PLAYER]
+        m.sv.set_program(PLAYER, false)
+        assert m.sv.seen()? == [PLAYER, m.ogre] && m.hear()? is .None
+    }
+}
+
+test "a thing goes with its sight, its own word or its entity" {
+    provide { qcvm.Console.Null } {
+        let m = talk()?
+        let _ = m.hear()?
+        for (place, frame, wanted) in [(WEST, 5.0f32, Option.Some(Option<Vec<u8>>.None)), (EAST, 5.0, .Some(.Some([255, 5]))), (EAST, 0.0, .None)] {
+            m.sv.vm.set_vector(m.ogre, .Origin, place)?
+            m.sv.vm.set_float(m.ogre, .Frame, frame)?
+            m.sv.link(m.ogre)?
+            assert m.hear()? == wanted
+        }
+        // A word against it is only heard when it's asked.
+        m.sv.vm.set_float(m.ogre, .SendFlags, 1.0)?
+        assert m.hear()? == .Some(.None) && m.hear()? is .None
+        m.sv.vm.set_float(m.ogre, .Frame, 3.0)?
+        assert m.hear()? == .Some(.Some([255, 3]))
+        m.sv.remove(m.ogre)?
+        assert m.hear()? == .Some(.None) && m.hear()? is .None
+    }
+}
+
+test "a thing can stay when it's out of sight" {
+    provide { qcvm.Console.Null } {
+        let m = talk()?
+        let _ = m.hear()?
+        m.sv.vm.set_float(m.ogre, .Pvsflags, NO_REMOVE.to_f32())?
+        m.sv.vm.set_vector(m.ogre, .Origin, WEST)?
+        m.sv.link(m.ogre)?
+        assert m.hear()? is .None
+    }
+}
+
+test "news that got lost comes again" {
+    provide { qcvm.Console.Null } {
+        let m = talk()?
+        let first = m.sv.news(PLAYER)?
+        m.sv.tell_again(PLAYER, first[0])
+        assert m.sv.news(PLAYER)? == first
+        m.sv.vm.set_float(m.ogre, .SendFlags, 1.0)?
+        let second = m.sv.news(PLAYER)?
+        m.sv.tell_again(PLAYER, second[0])
+        assert m.hear()? == .Some(.Some([1, 5]))
+        m.sv.tell_again(PLAYER, News { entity: m.ogre, bytes: .None, changes: 0 })
+        assert m.hear()? == .Some(.Some([255, 5]))
+    }
+}
+
+test "only a thing that describes itself can write about itself" {
+    provide { qcvm.Console.Null } {
+        let m = talk()?
+        assert (try m.sv.ask(.Messages(.WriteByte), [.Number(5.0), .Number(1.0)])).err() is .Some(.Refused(_))
+        // After one that fails, the next starts afresh.
+        m.sv.vm.set_word(m.ogre, .SendEntity, 99999)?
+        assert (try m.sv.news(PLAYER)).is_err()
+        m.sv.vm.set_word(m.ogre, .SendEntity, m.sv.function("describe"))?
+        assert m.hear()? == .Some(.Some([255, 5]))
+    }
+}

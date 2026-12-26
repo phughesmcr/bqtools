@@ -1,0 +1,144 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Follows sv_ents.c and pr_cmds.c in FTEQW. Copyright id Software and others: see COPYRIGHT.
+
+/// Things that a program describes itself, in bytes that only its other half on a player's machine can read.
+///
+/// Such a thing has a function in its field `SendEntity`. That runs for each player whose machine has a program, whenever
+/// something about the thing has changed. The bits in its `SendFlags` say what.
+namespace qcserver
+
+/// What a player's machine hears about such a thing.
+@derive(Eq, Show)
+pub struct News {
+    pub entity: qcvm.Entity
+    /// The thing in the program's own words, or nothing if it's gone.
+    pub bytes: Option<Vec<u8>>
+    /// What of it has changed, a bit for each. A host that finds the news lost gives them to `Server.tell_again`.
+    pub changes: u64
+}
+
+/// All that there is to tell.
+priv const EVERYTHING: u64 = 0xffff_ffff_ffff_ffff
+
+/// How many of those bits a number of QuakeC holds.
+priv const BITS: u64 = 24
+
+/// The bit of `pvsflags` for a thing that stays on the player's machine when it's out of sight.
+priv const NO_REMOVE: i32 = 128
+
+/// What a player's machine knows of these things, and what it has yet to hear.
+@derive(Copy)
+struct Knowledge { is_there: bool = false, changes: u64 = 0 }
+
+/// Says that the machine of `player` runs a program, or no longer does. On each new level it starts over.
+pub fn Server.set_program(mut sv: Server, player: qcvm.Entity, runs: bool) {
+    let _ = sv.programs.remove(player)
+    if runs { sv.programs.insert(player, Map.new()) }
+}
+
+/// Whether `e` describes itself to `player`, so that it isn't among what the player sees.
+fn Server.describes_itself(sv: Server, e: qcvm.Entity, player: qcvm.Entity) -> bool fails { qcvm.Fault.Kind } {
+    sv.vm.has_field(.SendEntity) && sv.programs.contains(player) && sv.vm.word(e, .SendEntity)? != 0
+}
+
+/// Everything about such things that the machine of `player` hasn't heard yet. The host has to deliver it, in this order.
+pub fn Server.news(mut sv: Server, player: qcvm.Entity) -> Vec<News> needs { qcvm.Console } fails { qcvm.Fault } {
+    try { sv.gather_news(player)? } catch {
+        kind => fail sv.vm.stop(move kind)
+    }
+}
+
+priv fn Server.gather_news(mut sv: Server, player: qcvm.Entity) -> Vec<News> needs { qcvm.Console } fails { qcvm.Fault.Kind } {
+    if !sv.programs.contains(player) || !sv.is_playing(player) || !sv.vm.has_field(.SendEntity) { return [] }
+    sv.take_send_flags()?
+    let watcher = sv.watcher(player, sv.camera(player)?)?
+    let news: Vec<News> = []
+    for i in 1..sv.vm.entities.len() {
+        let e = qcvm.Entity.at(i)
+        let known = sv.knowledge(player, e)
+        let is_shown = sv.vm.entities.is_in_use(e) && sv.describes_itself(e, player)? && sv.customize(e, player)? && sv.may_be_seen(sv.last_holder(e)?, watcher)?
+        if is_shown {
+            // What is new there has to be told whole.
+            let changes = if known.is_there { known.changes } else { EVERYTHING }
+            if changes == 0 { continue }
+            if sv.describe(e, player, changes)? is .Some(bytes) {
+                news.push(News { entity: e, bytes: .Some(bytes), changes })
+                sv.set_knowledge(player, e, Knowledge { is_there: true })
+                continue
+            }
+        }
+        if !known.is_there || sv.stays(e)? { continue }
+        news.push(News { entity: e, bytes: .None, changes: 0 })
+        sv.set_knowledge(player, e, Knowledge {})
+    }
+    news
+}
+
+/// Has the program describe `e` for `player`, unless it doesn't want to.
+priv fn Server.describe(mut sv: Server, e: qcvm.Entity, player: qcvm.Entity, changes: u64) -> Option<Vec<u8>> needs { qcvm.Console } fails { qcvm.Fault.Kind } {
+    sv.description = .Some([])
+    defer sv.description = .None
+    sv.vm.globals.set_entity(progs.parm(0), player)
+    sv.vm.globals.set_vector(progs.parm(1), qcvm.vec3(as_flags(changes), as_flags(changes >> BITS.to_u32()), as_flags(changes >> (2 * BITS).to_u32())))
+    sv.nest_for(e, sv.vm.word(e, .SendEntity)?)?
+    if sv.vm.globals.word(progs.RETURN) == 0 { .None } else { sv.description.take() }
+}
+
+/// The lowest bits as a number of QuakeC.
+priv fn as_flags(changes: u64) -> f32 { (changes & (1u64 << BITS.to_u32()) - 1).to_f32() }
+
+/// Whether a player's machine keeps `e` when it's out of sight.
+priv fn Server.stays(sv: Server, e: qcvm.Entity) -> bool fails { qcvm.Fault.Kind } {
+    sv.vm.entities.is_in_use(e) && sv.whole(e, .Pvsflags)? & NO_REMOVE != 0
+}
+
+/// Notes for each player what `SendFlags` says, and clears it.
+priv fn Server.take_send_flags(mut sv: Server) fails { qcvm.Fault.Kind } {
+    if !sv.vm.has_field(.SendFlags) { return }
+    for i in 1..sv.vm.entities.len() {
+        let e = qcvm.Entity.at(i)
+        if !sv.vm.entities.is_in_use(e) { continue }
+        let changes = sv.whole(e, .SendFlags)?
+        if changes == 0 { continue }
+        sv.note_for_all(e, changes.to_i64().to_u64())
+        sv.vm.set_float(e, .SendFlags, 0.0)?
+    }
+}
+
+priv fn Server.note_for_all(mut sv: Server, e: qcvm.Entity, changes: u64) {
+    for player in sv.joined_players() { sv.note_changes(player, e, changes) }
+}
+
+/// Notes that `player` has yet to hear of these changes of `e`.
+priv fn Server.note_changes(mut sv: Server, player: qcvm.Entity, e: qcvm.Entity, changes: u64) {
+    let known = sv.knowledge(player, e)
+    sv.set_knowledge(player, e, Knowledge { changes: known.changes | changes, ..known })
+}
+
+/// Has `Server.news` say this to `player` once more, because it got lost, as far as it's still true.
+pub fn Server.tell_again(mut sv: Server, player: qcvm.Entity, lost: News) {
+    if lost.bytes is .Some(_) { return sv.note_changes(player, lost.entity, lost.changes) }
+    // The machine still has the old thing, so whatever has come in its place has to be told whole.
+    sv.set_knowledge(player, lost.entity, Knowledge { is_there: true, changes: EVERYTHING })
+}
+
+priv fn Server.knowledge(sv: Server, player: qcvm.Entity, e: qcvm.Entity) -> Knowledge {
+    if sv.programs.get_view(player) is .Some(known) { known.get_cloned(e) ?? Knowledge {} } else { Knowledge {} }
+}
+
+priv fn Server.set_knowledge(mut sv: Server, player: qcvm.Entity, e: qcvm.Entity, knowledge: Knowledge) {
+    let .Some(known) = sv.programs.remove(player) else { return }
+    known.insert(e, knowledge)
+    sv.programs.insert(player, move known)
+}
+
+/// `setsendneeded`: some of a thing's bits have changed for one player, or for everyone.
+fn Server.set_send_needed(mut sv: Server) {
+    let (e, bits, player) = (sv.vm.arg_entity(0), sv.vm.arg_vector(1), sv.vm.arg_entity(2))
+    let changes: u64 = 0
+    for i in 0..3 {
+        let part = bits.axis(i).to_i64().to_u64() & (1u64 << BITS.to_u32()) - 1
+        changes |= part << (BITS * i).to_u32()
+    }
+    if player == qcvm.WORLD { sv.note_for_all(e, changes) } else { sv.note_changes(player, e, changes) }
+}
