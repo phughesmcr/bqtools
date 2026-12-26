@@ -144,7 +144,7 @@ world.set_sky([(.North, mountains), (.Up, moon)])
 renderer.start_over()
 ```
 
-A side without a picture is black. `world.set_sky([])` brings the clouds back. Any other change to a world after its first picture needs `start_over` too, or `renew` keeps what it has.
+A side without a picture is black. `world.set_sky([])` brings the clouds back. What you add to a world shows from the next picture on. Any other change after the first one needs `start_over` too, or `renew` keeps what it has.
 
 ## Fog and water
 
