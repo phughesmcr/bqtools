@@ -6,9 +6,9 @@ namespace vis
 /// would help each other less.
 priv const ROUND: u64 = 512
 
-/// How many openings a way may look at when its turn comes for the first time. A few ways take minutes, and all cores would
-/// have to wait for them. Later, when the others are done, they are often much quicker.
-priv const PATIENCE: u64 = 1000000
+/// How many openings a way may look at while it follows chains. That finds the answer for nearly all ways in most levels.
+/// For the others it would take minutes or hours, and it's quicker to ask for one opening after another.
+priv const QUICK: u64 = 8192
 
 /// The level has so many openings that their rows need more memory than allowed.
 @derive(Eq, Copy)
@@ -22,15 +22,10 @@ pub struct Solver {
     priv nothing: Visible
     /// What can be seen through each way at most: a row of clusters for each.
     priv rows: Vec<u64>
-    /// The ways to do next, with those first that see the least. What they find makes the others quicker.
+    /// The ways to do, with those first that see the least. What they find makes the others quicker.
     priv order: Vec<u32>
-    /// How many of them have had their turn.
-    priv tried: u64 = 0
-    /// Those of them that took too long, for the next time.
-    priv late: Vec<u32> = []
-    /// How many openings one way may look at.
-    priv patience: u64 = PATIENCE
-    priv done: u64 = 0
+    /// How many openings a way may look at while it follows chains.
+    priv quick: u64 = QUICK
 }
 
 /// How far a `Solver` has got.
@@ -48,49 +43,41 @@ pub fn Solver.new(p: bsp.Portals, max_bytes: u64) -> Solver needs { std.tasks.Ta
     if bytes > max_bytes { fail TooMuchMemory { bytes } }
     let graph = graph_of(p)
     let rows = rough_rows(graph)
-    let sizes = Vec.from_fn(graph.ways.len()) { way => count_bits(rows[way * words..(way + 1) * words]) }
     let order = Vec.from_fn(graph.ways.len()) { way => way.to_u32() }
-    order.sort_by_key { way => sizes[way.to_u64()] }
-    Solver { nothing: nothing_visible(p), graph, rows, order }
+    let s = Solver { nothing: nothing_visible(p), graph, rows, order }
+    s.sort()
+    s
 }
 
 /// How many ways are done, and how many there are.
-pub fn Solver.progress(s: Solver) -> Progress { Progress { done: s.done, all: s.graph.ways.len() } }
+pub fn Solver.progress(s: Solver) -> Progress { Progress { done: s.graph.ways.len() - s.order.len(), all: s.graph.ways.len() } }
 
 /// Does the next round, on every core. Returns whether there are more to do.
 pub fn Solver.step(mut s: Solver) -> bool needs { std.tasks.Tasks } {
-    let ways = s.order[s.tried..std.num.min(s.tried + ROUND, s.order.len())].to_vec()
+    let ways = s.order[..std.num.min(ROUND, s.order.len())].to_vec()
+    s.order = s.order[ways.len()..].to_vec()
     let words = words_for(s.graph.cluster_count)
-    let found = std.tasks.par_map_dynamic(ways, 1) { way => follow_way(s.graph, s.rows, way.to_u64(), s.patience) }
+    let found = std.tasks.par_map_dynamic(ways, 1) { way => follow_way(s.graph, s.rows, way.to_u64(), s.quick) }
     // What they found goes in when all are done.
     for i in 0..ways.len() {
         let start = ways[i].to_u64() * words
-        if found[i] is .Some(row) {
-            for k in 0..words { s.rows[start + k] = row[k] }
-            s.done += 1
-        } else {
-            s.late.push(ways[i])
-        }
+        for k in 0..words { s.rows[start + k] = found[i][k] }
     }
-    s.tried += ways.len()
-    if s.tried == s.order.len() {
-        s.order = std.mem.take(mut s.late)
-        s.tried = 0
-        s.patience *= 8
-    }
+    s.strike_out()
+    s.sort()
     !s.order.is_empty()
+}
+
+/// Puts the ways to do in their order.
+priv fn Solver.sort(mut s: Solver) {
+    let words = words_for(s.graph.cluster_count)
+    let sizes = [count_bits(s.rows[way * words..(way + 1) * words]) for way in 0..s.graph.ways.len()]
+    s.order.sort_by_key { way => (sizes[way.to_u64()], way) }
 }
 
 /// Puts together what each cluster sees through the ways out of it.
 pub fn Solver.finish(move s: Solver) -> Visible {
-    let v = move s.nothing
-    let words = words_for(s.graph.cluster_count)
-    for i in 0..s.graph.ways.len() {
-        let start = s.graph.ways[i].from.to_u64() * words
-        for k in 0..words { v.rows[start + k] |= s.rows[i * words + k] }
-    }
-    keep_mutual(mut v)
-    v
+    s.by_cluster()
 }
 
 /// The rough answer for each way.
