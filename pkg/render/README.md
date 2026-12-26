@@ -27,6 +27,7 @@ It draws the level with its textures, its light, its fog, its water and its sky,
 | [world.blood](world.blood) | A level made ready to draw, with the things that can be in it |
 | [faces.blood](faces.blood) | Its faces, and how their textures and their light lie on them |
 | [textures.blood](textures.blood) | The pictures on its walls, and what each is for |
+| [paintings.blood](paintings.blood) | Pictures in files of their own that stand for those |
 | [smooth.blood](smooth.blood) | Smooth textures, and the names of their modes |
 | [blend.blood](blend.blood) | Blends texels into one, for the smaller sizes |
 | [frames.blood](frames.blood) | Pictures that take turns, for lamps that blink and screens that run |
@@ -123,7 +124,7 @@ It takes longer. These are for the start of `e1m1` at 1280 by 720 on an M4 Pro, 
 
 Only sharp textures are drawn eight pixels at once.
 
-A face without a texture gets the chequered one of FTEQW. So does one whose texture is only a name, for a file of its own: this package doesn't look for that.
+A face without a texture gets the chequered one of FTEQW. So does one whose texture is only a name, if there's no painting for it.
 
 The start of a texture's name can make it more than a picture. All of these are as in FTEQW:
 
@@ -137,6 +138,18 @@ The start of a texture's name can make it more than a picture. All of these are 
 Doors, lifts and buttons have the first set while their `frame` is 0, and the second set otherwise. So a button changes when it's pressed.
 
 The grid of light for monsters that some newer levels have (`LIGHTGRID_OCTREE`) isn't used.
+
+### Paintings
+
+A picture in a file of its own can stand for a texture, with more texels and with any colours. You bring those that there are, by the numbers of the textures:
+
+```text
+let paintings: Map<u32, render.Painting> = Map.new()
+paintings.insert(7, render.Painting { picture: wall, glow: .Some(lamps) })
+let world = render.World.new(level, palette, lit, paintings)
+```
+
+It lies on the wall just as the texture did, whatever its size. In a fence, what is less than two thirds solid is a hole. `glow` shows what shines in the dark, and is black elsewhere. Without it nothing does. The clouds of a `sky` stay as they are.
 
 ## A sky of six pictures
 
@@ -230,6 +243,7 @@ Everything has the shape, the place and the light that it has in FTEQW. In pictu
 - **Each pixel chooses a size** by how much of the texture it covers. FTEQW goes by the longer side of that, which is smoother on the ground ahead, and more blurred. Quake chose one size for a whole face.
 - **Light goes smoothly from one step of its pattern to the next.** FTEQW jumps ten times a second, unless `r_lightstylesmooth` is on. A step of six letters or more still is a jump, so a broken lamp flickers as it should.
 - **A door never flickers where it's flush with a wall.** FTEQW sees to that in Quake's own levels only.
+- **What shines in a painting is as bright as its glow.** Other engines add the glow to the lit wall, and where both show the same lamp it comes out too bright.
 - **Fog goes by how far away a thing is.** FTEQW and QuakeSpasm go by how far ahead it is, so there the fog at the sides of the picture gets thicker as you turn. Ironwail does it as here.
 - **What you look through is laid down in the order of the level's tree.** Other engines sort it by the distance of a middle, so that a pane in front of a long pool can vanish behind it.
 - **Liquids hide all where a level isn't made for looking through them**, as in Ironwail. FTEQW doesn't look at the level for that.

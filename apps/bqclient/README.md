@@ -159,6 +159,7 @@ The game runs in 20 frames a second. The view goes on between them: whatever mov
 
 `fog` and `sky` say what the level's fog and sky are, and change them until the next level: `fog 0.03 0.5 0.4 0.3` for its density and its colour, and `sky NAME` for the pictures of that name in the game's folder `gfx/env`.
 
+A picture in the game's folder `textures` takes the place of the texture with its name, and one in `textures/e1m1` does so in `e1m1` only. It can be a PNG, a TGA or a JPEG of any size. `NAME_glow` or `NAME_luma` beside it shows what shines in the dark, and `#` stands for the `*` of water.
 If a level can't be drawn, because the game has no palette for example, you get the map and a message. The same goes for a damaged model, and `M` then shows the view without it. The game itself goes on either way.
 
 ### Terminals that are slower than the game
