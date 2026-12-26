@@ -30,35 +30,35 @@ blood build bqcc.main
 
 A script that calls `fteqcc` needs little change. `-src FOLDER` and `-srcfile FILE` are just `bqcc FOLDER` and `bqcc FILE`, and `-std=` has two dashes. `-O` takes a number, and not the name of one optimisation.
 
-()=>`## In an editor
+## In an editor
 
-\`bqcc lsp\` speaks the [Language Server Protocol](https://microsoft.github.io/language-server-protocol/), which most editors know. It shows:
+`bqcc lsp` speaks the [Language Server Protocol](https://microsoft.github.io/language-server-protocol/), which most editors know. It shows:
 
 - Mistakes and warnings, in every file of the program, while you type. After a mistake it goes on with the next statement, so there can be several
 - What a name is, with its type, its value and the comment above or behind its declaration
-- Where a name is defined, or declared if the cursor is on the definition. On an \`#include\` or a line of \`progs.src\` that's the file
+- Where a name is defined, or declared if the cursor is on the definition. On an `#include` or a line of `progs.src` that's the file
 - Everywhere that a name is used
 - The names of a file, and of the whole program
 - What could go on from what you've typed: after a dot the fields, and otherwise the function's own names first
 
-It finds the \`progs.src\` that lists a file in the file's folder, in those above it, or anywhere in the folder that's open. If several do, it checks them all. For a file that's in none, it only says what can't be read. Name the programs to have it look for none: \`bqcc lsp src/progs.src\`. The other options are those of \`bqcc\`, as in \`bqcc lsp --std=hcc\` or \`bqcc lsp -T fte -W all\`. It writes no files.
+It finds the `progs.src` that lists a file in the file's folder, in those above it, or anywhere in the folder that's open. If several do, it checks them all. For a file that's in none, it only says what can't be read. Name the programs to have it look for none: `bqcc lsp src/progs.src`. The other options are those of `bqcc`, as in `bqcc lsp --std=hcc` or `bqcc lsp -T fte -W all`. It writes no files.
 
 After each change it checks the whole program again. For the 57,000 lines of [Alkaline](https://github.com/fabiolimamp/alkaline) that takes about 50 ms, on a busy Apple M4 Pro. It doesn't rename or format, and has no debugger.
 
-These set it up, with \`bqcc\` in your \`PATH\`. We haven't tried them in the editors themselves: the tests only speak the protocol.
+These set it up, with `bqcc` in your `PATH`. We haven't tried them in the editors themselves: the tests only speak the protocol.
 
-**Neovim** 0.11 or later, in \`init.lua\`. It takes \`.qc\` for C, and this keeps the colours:
+**Neovim** 0.11 or later, in `init.lua`. It takes `.qc` for C, and this keeps the colours:
 
-\`\`\`lua
+```lua
 vim.filetype.add({ extension = { qc = "quakec", qh = "quakec", hc = "quakec" } })
 vim.api.nvim_create_autocmd("FileType", { pattern = "quakec", command = "setlocal syntax=c commentstring=//%s" })
 vim.lsp.config("bqcc", { cmd = { "bqcc", "lsp" }, filetypes = { "quakec" }, root_markers = { ".git", "progs.src" } })
 vim.lsp.enable("bqcc")
-\`\`\`
+```
 
-**Helix**, in \`languages.toml\`:
+**Helix**, in `languages.toml`:
 
-\`\`\`toml
+```toml
 [language-server.bqcc]
 command = "bqcc"
 args = ["lsp"]
@@ -68,23 +68,23 @@ name = "quakec"
 scope = "source.quakec"
 file-types = ["qc", "qh", "hc"]
 comment-tokens = "//"
-indent = { tab-width = 4, unit = "\\t" }
+indent = { tab-width = 4, unit = "\t" }
 grammar = "c"
 language-servers = ["bqcc"]
-\`\`\`
+```
 
-**VS Code** needs an extension to start it. Make a folder with these two files, run \`npm install\` in it, and give it to *Developer: Install Extension from Location…*:
+**VS Code** needs an extension to start it. Make a folder with these two files, run `npm install` in it, and give it to *Developer: Install Extension from Location…*:
 
-\`\`\`json
+```json
 {
   "name": "bqcc", "publisher": "local", "version": "0.0.1", "main": "extension.js",
   "engines": { "vscode": "^1.82.0" },
   "contributes": { "languages": [{ "id": "quakec", "aliases": ["QuakeC"], "extensions": [".qc", ".qh", ".hc"], "filenames": ["progs.src"] }] },
   "dependencies": { "vscode-languageclient": "^9.0.1" }
 }
-\`\`\`
+```
 
-\`\`\`js
+```js
 const { LanguageClient } = require("vscode-languageclient/node");
 let client;
 exports.activate = () => {
@@ -92,24 +92,24 @@ exports.activate = () => {
   return client.start();
 };
 exports.deactivate = () => client?.stop();
-\`\`\`
+```
 
-The first is \`package.json\`, and the second \`extension.js\`.
+The first is `package.json`, and the second `extension.js`.
 
 ### For other programs
 
-With \`--json\`, each mistake and warning is a line of its own on standard output:
+With `--json`, each mistake and warning is a line of its own on standard output:
 
-\`\`\`json
-{"severity":"error","file":"src/ai.qc","line":4,"column":8,"message":"\`=\` doesn't take \`float\` and \`string\`"}
-\`\`\`
+```json
+{"severity":"error","file":"src/ai.qc","line":4,"column":8,"message":"`=` doesn't take `float` and `string`"}
+```
 
-\`file\` is the path from the current folder. Lines and columns start from 1, and a column counts bytes. A warning has its \`code\` too, and what's wrong with no file in particular has only a \`severity\` and a \`message\`. The exit code is the same as without \`--json\`.
+`file` is the path from the current folder. Lines and columns start from 1, and a column counts bytes. A warning has its `code` too, and what's wrong with no file in particular has only a `severity` and a `message`. The exit code is the same as without `--json`.
 
 Without it, people read `src/ai.qc:4:8: error: …` or `warning: …` on standard error, in the form that terminals and editors make links of.
 
 ## Two kinds of QuakeC
-`
+
 | | `--std=fteqcc` | `--std=qcc` |
 |---|---|---|
 | `f() - g()` | Is what it says | Is always zero: the second call overwrites the first one's result |
