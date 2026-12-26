@@ -233,6 +233,7 @@ str  s0, [x28, x8, lsl #2]
 | [pictures](pkg/pictures/README.md) | Reads TGA, PCX, PNG and JPEG |
 | [words](pkg/words/README.md) | Splits text into words and numbers, as the engines do |
 | [sums](pkg/sums/README.md) | The checksums by which engines compare files |
+| [slot](pkg/slot/README.md) | Changes what lies in an `Option`, without a copy of it |
 
 There's no C of our own. The packages for devices and graphics cards call the system from Blood, and no other package here uses a raw pointer. [vendor/](vendor) has copies of three libraries by others: [Blood's parser](vendor/blood_syntax/NOTICE.md), a [Vorbis](vendor/bloodmpeg/NOTICE.md) and an [MP3](vendor/mp3dec/NOTICE.md) decoder.
 
