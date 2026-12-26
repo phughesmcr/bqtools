@@ -18,7 +18,7 @@ for home in shelf.find_homes(shelf.likely_places([here])) {     // every Quake a
 | [wander.blood](wander.blood) | Quake II and Half-Life, whose levels are only for looking around in |
 | [shops.blood](shops.blood) | Where Steam, GOG and Epic put them |
 | [games.blood](games.blood) | The games in a home, what they're called and where their files are |
-| [levels.blood](levels.blood) | The levels of a game, with their names |
+| [levels.blood](levels.blood) | The levels of a game, with their names and what they're for |
 
 ## Where it looks
 
@@ -44,7 +44,9 @@ A mod can say it in the first line of `descript.ion`, or in a `mapdb.json` like 
 
 Where Quake and Hexen II share a folder, the program of a mod says which of them it's for. A mod without one is in both lists, and in that of Quake II if it's in the same folder. `hw` and `siege` are in none, as they only play on servers of HexenWorld.
 
-A level's name is in its entities, or in Hexen II the number of a line in `strings.txt`, so `read_levels` looks into every level, but only at that part. All 75 of Arcane Dimensions with those of Quake take 3 ms on an M4 Pro. It uses one core, since more of them didn't make it faster. In a ZIP levels are compressed, so there it has to unpack them whole.
+A level's name is in its entities, or in Hexen II the number of a line in `strings.txt`, so `read_levels` looks into every level, but only at that part. All 75 of Arcane Dimensions with those of Quake take 7 ms on an M4 Pro. It uses one core, since more of them didn't make it faster. In a ZIP levels are compressed, so there it has to unpack them whole.
+
+The entities also say what a level is for, which is `Level.purpose`: a quest, an arena for players against each other, or a horde. An arena has two places for a deathmatch or more, and no monsters, or fewer than those places and nowhere for players who go together. The re-release has a list of this in `mapdb.json`, but only for some of its games, and mods have none.
 
 Levels that nobody can start in aren't listed. That leaves out the boxes of ammunition, which are levels to Quake too.
 

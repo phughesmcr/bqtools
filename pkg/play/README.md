@@ -110,7 +110,7 @@ The menu follows id's, but for these:
 - A command can have three keys, as some do at first. In Quake it's two.
 - **Join a game** looks on the network at home as soon as it opens, and lists what answers with its level, its players and its distance in milliseconds. In Quake the player first chooses a protocol and a port. Of what a server says, only its address gets into a command.
 - It asks a master only when the player presses Enter on one, and brings no address of any. FTEQW knows several and asks them by itself.
-- **New game** for others begins as one for four who play together, and has only the rules that count in it. The next game for one player has none of them left. **Horde** is there where the game has levels for it, as `mg1` of the re-release does.
+- **New game** for others begins as one for four who play together, and has only the rules that count in it. The next game for one player has none of them left. **Horde** is there where the game has levels for it, as `mg1` of the re-release does. A game that has only arenas, such as a capture the flag, begins as a deathmatch. The list has the levels first that are made for the kind of game. If the program can ask players for their team, that's the choice for teams.
 - A name counts with Enter or on the way to another line, and a colour at once. Quake has a line to accept both.
 - The list of saves has all that are in the folder, by any name, and no more than that. The newest is the first.
 

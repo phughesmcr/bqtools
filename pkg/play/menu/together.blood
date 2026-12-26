@@ -68,7 +68,7 @@ fn one_line(text: [u8]) -> str { readable(plain_text(text)).replace("\n", " ").t
 
 /// What a new game can be like, but for its level.
 @derive(Copy, Eq, Hash, Show)
-pub enum Rule { Seats, Places, Kind, Skill, Team, Frags, Minutes }
+pub enum Rule { Seats, Places, Kind, Skill, Team, Sides, Frags, Minutes }
 
 priv const PLACES: [u64; 7] = [2, 3, 4, 6, 8, 12, 16]
 
@@ -80,6 +80,8 @@ fn Rule.options(rule: Rule) -> Vec<(str, str)> {
         .Kind => [("coop 1; deathmatch 0", "co-operative"), ("coop 0; deathmatch 1", "deathmatch"), ("coop 0; deathmatch 2", "deathmatch, weapons stay"), ("coop 1; deathmatch 0", "horde")]
         .Skill => [("skill 0", "easy"), ("skill 1", "normal"), ("skill 2", "hard"), ("skill 3", "nightmare")]
         .Team => [("teamplay 0", "none"), ("teamplay 1", "can't hurt each other"), ("teamplay 2", "can hurt each other")]
+        // Bits of the re-release's programs: 1 and 2 keep a team from hurting itself, and 1024 has the game ask.
+        .Sides => [("teamplay 1027", "each player chooses"), ("teamplay 3", "the game chooses")]
         .Frags => [("fraglimit ${tens * 10}", if tens == 0 { "none" } else { "${tens * 10} frags" }) for tens in 0..=10]
         .Minutes => [("timelimit ${fives * 5}", if fives == 0 { "none" } else { "${fives * 5} minutes" }) for fives in 0..=12]
     }
@@ -94,7 +96,7 @@ priv fn Rule.label(rule: Rule) -> str {
         .Places => "Room for"
         .Kind => "Kind of game"
         .Skill => "Skill"
-        .Team => "Teams"
+        .Team | .Sides => "Teams"
         .Frags => "Frag limit"
         .Minutes => "Time limit"
     }
@@ -106,13 +108,26 @@ pub struct Party {
     level: Option<str> = .None
     /// Whether the game has levels where monsters come in waves, as one of the re-release has.
     has_hordes: bool = false
+    /// Whether all of the game's own levels are arenas, as in a capture the flag.
+    has_only_arenas: bool = false
+    /// Whether its program can ask players for their team.
+    asks_for_team: bool = false
     /// What the player has chosen of the rules, by its place among the options.
     priv chosen: Map<Rule, u64> = Map.new()
 }
 
-/// Which of the options it is. At first that's room for four who play together, and normal.
+/// Takes in what the game has to offer.
+fn Party.learn(mut p: Party, levels: [LevelChoice], server: qcserver.Server) {
+    p.has_hordes = first_for(levels, .Horde) is .Some(_)
+    p.has_only_arenas = !levels.is_empty() && !(levels.any { level => level.game == levels[0].game && level.purpose != .Arena })
+    p.asks_for_team = server.vm.program().find_function("ex_prompt") is .Some(_)
+}
+
+/// Which of the options it is. At first that's room for four who play together, and normal. A game for nothing but
+/// deathmatches begins with one.
 fn Party.at(p: Party, rule: Rule) -> u64 {
     p.chosen.get_cloned(rule) ?? match rule {
+        .Kind if p.has_only_arenas => 1
         .Places => 2
         .Skill => 1
         _ => 0
@@ -131,30 +146,49 @@ fn Party.seat(mut p: Party, seats: u64) { p.chosen.insert(.Seats, std.num.min(se
 /// Which rules count. Only those who play together meet monsters, and only a deathmatch has limits.
 priv fn Party.rules(p: Party, has_seats: bool) -> Vec<Rule> {
     let rules: Vec<Rule> = if has_seats { [.Kind, .Seats, .Places] } else { [.Kind, .Places] }
-    rules.append_move(if p.at(.Kind) is 0 | HORDE { [.Skill, .Team] } else { [.Team, .Frags, .Minutes] })
+    rules.append_move(if p.purpose() != .Arena { [.Skill, .Team] } else { [if p.asks_for_team { Rule.Sides } else { Rule.Team }, .Frags, .Minutes] })
     rules
 }
 
 /// Which kind of game a horde is.
 priv const HORDE: u64 = 3
 
+/// What its levels are made for.
+priv fn Party.purpose(p: Party) -> shelf.Purpose { match p.at(.Kind) { 0 => .Quest, HORDE => .Horde, _ => .Arena } }
+
+/// The levels, with those first that are made for it.
+fn Party.sorted(p: Party, levels: [LevelChoice]) -> Vec<LevelChoice> {
+    let purpose = p.purpose()
+    let sorted = [level.clone() for level in levels if level.purpose == purpose]
+    sorted.append_move([level.clone() for level in levels if level.purpose != purpose])
+    sorted
+}
+
 /// Where it begins: where the player says, or else a deathmatch or a horde in the game's first level that's made for one.
 priv fn Party.first_level(p: Party, levels: [LevelChoice]) -> str {
     if p.level is .Some(level) { return level.clone() }
-    if p.at(.Kind) == 0 { return engine.START.clone() }
-    first_for(levels, if p.at(.Kind) == HORDE { "horde" } else { "dm" }) ?? engine.START.clone()
+    let purpose = p.purpose()
+    if purpose == .Quest { engine.START.clone() } else { first_for(levels, purpose) ?? engine.START.clone() }
 }
 
-/// The game's first level whose name says that it's for such a game, as `dm1`, `hipdm1` and `horde1` do.
-priv fn first_for(levels: [LevelChoice], sign: str) -> Option<str> {
-    for level in levels { if level.game == levels[0].game && is_for(level.name, sign) { return .Some(level.name.clone()) } }
-    .None
+/// The game's own level to begin with. The first one with a number in its name comes before others that are made for it, such
+/// as `horde1` before `horde`. If none is, the name alone counts: `hipdm1` has monsters as well.
+priv fn first_for(levels: [LevelChoice], purpose: shelf.Purpose) -> Option<str> {
+    let best: Option<(u64, str)> = .None
+    for level in levels {
+        if level.game != levels[0].game { continue }
+        let (is_made, has_number) = (level.purpose == purpose, is_numbered(level.name, purpose))
+        if !is_made && !has_number { continue }
+        let rank = if !is_made { 2u64 } else if has_number { 0 } else { 1 }
+        if best is .Some(other) && other.0 <= rank { continue }
+        best = .Some((rank, level.name.clone()))
+    }
+    .Some(best?.1.clone())
 }
 
-/// Whether the game has levels for a horde.
-fn has_hordes(levels: [LevelChoice]) -> bool { first_for(levels, "horde") is .Some(_) }
-
-priv fn is_for(name: str, sign: str) -> bool {
+/// Whether the name says what it's for and has a number, as `dm1`, `hipdm1` and `horde1` do.
+priv fn is_numbered(name: str, purpose: shelf.Purpose) -> bool {
+    let sign = if purpose == .Horde { "horde" } else { "dm" }
     let after = (name.find(sign) ?? return false) + sign.len()
     after < name.len() && std.text.is_ascii_digit(name.byte(after))
 }
