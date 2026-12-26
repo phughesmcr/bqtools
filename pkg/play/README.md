@@ -158,7 +158,7 @@ Joining a server goes as in Quake and QuakeWorld, but for these:
 - Quake's own servers have no way to give files. DarkPlaces and FTEQW added one, which isn't here. Our own servers give files over QuakeWorld's protocol, with `sv_downloads 1`.
 - `rcon` is for the server that the player is in, and only sends a sum over the password. In FTEQW `cl_crypt_rcon 0` sends the password itself. Neither the config nor the game's programs get to see it.
 
-We tried bqserver, QuakeSpasm 0.97.0 and FTEQW, all on one machine, with a relay in between that delays and loses packets. At 50, 100 and 200 ms there and back, and with 5 of 100 lost in each direction, someone who ran for 1.5 seconds in `e1m1` got ahead by 5.5 units from one 60th of a second to the next in the middle, and by less than 9 at most. Without a relay it's the same.
+We tried bqserver, QuakeSpasm 0.97.0, FTEQW and mvdsv 1.20-dev, all on one machine, with a relay in between that delays and loses packets. At 50, 100 and 200 ms there and back, and with 5 of 100 lost in each direction, someone who ran for 1.5 seconds in `e1m1` got ahead by 5.5 units from one 60th of a second to the next in the middle, and by less than 9 at most. Without a relay it's the same.
 
 Our own game for others goes as in Quake, but for these:
 
@@ -179,7 +179,7 @@ Recordings follow Quake's, but for these:
 - `cl_startdemos 0` leaves out the recordings behind the menu, as in QuakeSpasm.
 - An `.mvd` always shows through some player's eyes. FTEQW can also fly around in a whole game, and show a few players at once.
 
-We tried `.mvd` and `.qwd` on two games of up to 20 minutes, which are examples of [mvdparser](https://github.com/vikpe/mvdparser), and on two that we made with FTEQW. A jump over 20 minutes with eight players takes half a second on an M4 Pro.
+We tried `.mvd` and `.qwd` on two games of up to 20 minutes, which are examples of [mvdparser](https://github.com/vikpe/mvdparser), on two that we made with FTEQW, and on one of mvdsv's. A jump over 20 minutes with eight players takes half a second on an M4 Pro.
 
 The [re-release](../engine/README.md)'s texts are in the player's language, one of its six. `lang` says which, as in FTEQW, and without it the system's `LANG` does. These things differ:
 
