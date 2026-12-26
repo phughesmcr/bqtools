@@ -369,4 +369,4 @@ We tried all of it but a gamepad and such a screen on Ubuntu 24.04 in a containe
 | [shot.blood](shot.blood) | A picture of the window, as a file |
 | [sight.blood](sight.blood) | The views, as bytes for the window |
 | [hearing.blood](hearing.blood) | What the player hears, for the speakers |
-| [hud/](hud/hud.blood) | What shows over it: messages, [the status in names and bars](hud/status.blood), [the game's own pictures](hud/slide.blood) and [the console](hud/console.blood) |
+| [hud/](hud/hud.blood) | What shows over it: messages, [the status in names and bars](hud/status.blood), [text in the game's letters](hud/written.blood) and [the console](hud/console.blood) |

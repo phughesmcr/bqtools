@@ -51,7 +51,7 @@ A time is any clock in seconds that only goes forward, and nothing here reads on
 | [view/](view/stage.blood) | The level from the inside, and how it moves between two frames |
 | [sound/](sound/ears.blood) | What the player hears, [the sounds of a shot or an explosion](sound/noises.blood), and [the music](sound/music.blood) |
 | [map/](map/plan.blood) | The floor plan |
-| [art/](art/art.blood) | The game's own pictures and letters: [the status bar](art/bar.blood), the end of a level, and [how large they are](art/layout.blood). A game without letters gets [ours](art/letters.blood) |
+| [art/](art/art.blood) | The game's own pictures and letters: [the status bar](art/bar.blood), the end of a level, [how large they are](art/layout.blood), and [the bytes to show](art/slide.blood), made anew only when something changes. A game without letters gets [ours](art/letters.blood) |
 | [menu/](menu/menu.blood) | The menu: [its pages](menu/page.blood), what each key does to them, and [where all of it is](menu/drawing.blood) |
 | [show/](show/status.blood) | What there is to show around the view |
 | [hexen/](hexen/client.blood) | What only Hexen II has: its status bar and [artifacts](hexen/satchel.blood), [what there is to read](hexen/pages.blood), [its effects](hexen/effects.blood), [its menu](hexen/menu.blood) and [its sounds](hexen/noises.blood) |
