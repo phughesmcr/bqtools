@@ -42,7 +42,6 @@ bsp.entities_place(head)?                   // from the first `bsp.HEAD` bytes: 
 | [textures.blood](textures.blood) | The pictures on the walls, to read or to make a table of |
 | [blocks.blood](blocks.blood) | The blocks that later tools add after the tables |
 | [face_grids.blood](face_grids.blood) | The block `DECOUPLED_LM`: a grid of light for each face, of any size |
-| [normals.blood](normals.blood) | The block `FACENORMALS`: which way each corner of a face faces |
 | [light_grid.blood](light_grid.blood) | The block `LIGHTGRID_OCTREE`: the light in the air, for things that move |
 | [brush_list.blood](brush_list.blood) | The block `BRUSHLIST`: the brushes, for boxes of any size to collide with |
 | [light.blood](light.blood) | Where a face's light samples lie, and `.lit` files |
@@ -130,4 +129,4 @@ The old formats have 16 bits for most numbers, and some levels need more. Writin
 
 ## Blocks
 
-Any block can be read, as bytes. These have types of their own, as engines use them: `DECOUPLED_LM`, `LMSHIFT`, `LMOFFSET` and `LMSTYLE` through `light_map` and `lit_face`, and `FACENORMALS`, `LIGHTGRID_OCTREE` and `BRUSHLIST`. `RGBLIGHTING` has the colours of a `.lit` file without its header, and `LIGHTINGDIR` as many bytes for where the light comes from. `LIGHTING_E5BGR9` has four bytes for each sample, and `bright_sample` turns them into numbers. [ericw-tools' page](https://ericw-tools.readthedocs.io/en/latest/bspx.html) describes them. Its newer `LIGHTGRIDS` isn't finished, and no engine reads it yet, so it's bytes here.
+Any block can be read, as bytes. These have types of their own, as engines use them: `DECOUPLED_LM`, `LMSHIFT`, `LMOFFSET` and `LMSTYLE` through `light_map` and `lit_face`, and `LIGHTGRID_OCTREE` and `BRUSHLIST`. `RGBLIGHTING` has the colours of a `.lit` file without its header, and `LIGHTINGDIR` as many bytes for where the light comes from. `LIGHTING_E5BGR9` has four bytes for each sample, and `bright_sample` turns them into numbers. [ericw-tools' page](https://ericw-tools.readthedocs.io/en/latest/bspx.html) describes them. Its newer `LIGHTGRIDS` isn't finished, and no engine reads it yet, so it's bytes here.
