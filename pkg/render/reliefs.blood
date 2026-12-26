@@ -1,0 +1,251 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Follows gl_shader.c, gl_model.c and the shader defaultwall.glsl in FTEQW. Copyright id Software and others: see COPYRIGHT.
+
+/// Walls that look carved. A picture says which way each texel of a wall faces, and the level says where its light comes from.
+/// So what faces the light is brighter than the wall would be, and what faces away from it is darker.
+namespace render
+
+/// How a texture is carved, and how much of it shines when the light falls on it just right.
+pub struct Relief {
+    /// Which way each texel faces: red for along the texture, green for up it, and blue for out of the wall. 128 is 0, 0 is as far
+    /// as it goes the other way, and 255 is all the way. It can be of any size.
+    pub ways: image.Image
+    /// The colour of that shine for each texel, which can be of another size. Without it, nothing shines.
+    pub gloss: Option<image.Image> = .None
+}
+
+/// A relief for a picture that only says how high each texel is, from black to white.
+pub fn Relief.from_heights(heights: image.Image) -> Relief {
+    let ways = image.Image { w: heights.w, h: heights.h, pixels: [] }
+    if !is_whole(heights) { return Relief { ways } }
+    for line in 0..heights.h {
+        for column in 0..heights.w {
+            let own = height_at(heights, column, line)
+            let right = height_at(heights, (column + 1) % heights.w, line)
+            let below = height_at(heights, column, (line + 1) % heights.h)
+            let (x, y) = ((own - right) * STEEPNESS, (below - own) * STEEPNESS)
+            let size = 1.0 / (x * x + y * y + 1.0).sqrt()
+            ways.pixels.push_bytes([byte_of(x * size), byte_of(y * size), byte_of(size), 255])
+        }
+    }
+    Relief { ways }
+}
+
+/// A relief that is flat all over, for something that only shines.
+pub fn Relief.flat() -> Relief { Relief { ways: image.Image { w: 1, h: 1, pixels: [128, 128, 255, 255] } } }
+
+/// How many texels a step from black to white is high.
+priv const STEEPNESS: f32 = 4.0
+
+/// How high a texel is, from 0 to 1.
+priv fn height_at(p: image.Image, column: u32, line: u32) -> f32 {
+    let own = colour_at(p, column, line)
+    (own[0].to_f32() + own[1].to_f32() + own[2].to_f32()) / 765.0
+}
+
+priv fn byte_of(part: f32) -> u8 { (part * 127.0 + 128.0).round().to_u8() }
+
+/// Adds the pictures of a relief for a texture, with room for their smaller sizes: `shrink` makes them.
+fn Textures.add_relief(mut t: Textures, texture: u32, relief: Relief) {
+    let own = texture.to_u64()
+    let (kind, width, height) = (t.list[own].kind, t.list[own].width, t.list[own].height)
+    if !(kind is .Wall | .Fence) || !is_whole(relief.ways) { return }
+    t.list[own].bumps = .Some(t.add_picture(relief.ways, width, height, true))
+    if relief.gloss is .Some(gloss) && is_whole(gloss) { t.list[own].gloss = .Some(t.add_picture(gloss, width, height, false)) }
+}
+
+/// Adds a picture that lies on a texture of that size, and gives its number. It has no holes, and none of it shines by itself.
+priv fn Textures.add_picture(mut t: Textures, picture: image.Image, width: u32, height: u32, has_ways: bool) -> u32 {
+    let full = Mip {
+        start: t.texels.len(), width: picture.w, height: picture.h
+        scale_s: picture.w.to_f32() / width.to_f32(), scale_t: picture.h.to_f32() / height.to_f32()
+    }
+    for i in 0..picture.w.to_u64() * picture.h.to_u64() {
+        t.texels.push(picture.pixels[i * 4].to_u32() | picture.pixels[i * 4 + 1].to_u32() << 8 | picture.pixels[i * 4 + 2].to_u32() << 16)
+    }
+    t.list.push(t.with_sizes(.Wall, width, height, full, has_ways))
+    t.list.len().to_u32() - 1
+}
+
+/// The middle of all the ways that a texel of a smaller size stands for.
+fn Textures.way_among(t: Textures, full: Mip, small: Mip, column: u32, line: u32) -> u32 {
+    let (sums, count) = ([0u64; 3], 0u64)
+    for y in start_of(line, full.height, small.height)..start_of(line + 1, full.height, small.height) {
+        for x in start_of(column, full.width, small.width)..start_of(column + 1, full.width, small.width) {
+            let texel = t.texel(full, x, y)
+            for part in 0..3 { sums[part] += (texel >> (part * 8).to_u32() & 255).to_u64() }
+            count += 1
+        }
+    }
+    let way: u32 = 0
+    for part in 0..3 { way |= ((sums[part] + count / 2) / count).to_u32() << (part * 8).to_u32() }
+    way
+}
+
+/// Whether a face with this texture may look carved at some time.
+fn Textures.may_be_carved(t: Textures, texture: u32) -> bool {
+    let own = t.list[texture.to_u64()]
+    if own.bumps is .Some(_) || own.frames.any({ frame => t.list[frame.to_u64()].bumps is .Some(_) }) { return true }
+    let .Some(other) = own.other else { return false }
+    let pressed = t.list[other.to_u64()]
+    pressed.bumps is .Some(_) || pressed.frames.any({ frame => t.list[frame.to_u64()].bumps is .Some(_) })
+}
+
+/// Which way light comes to a sample, as the world has it for each: along the texture, up it, and out of the wall. What would come
+/// from behind the wall comes from straight ahead.
+@inline
+priv fn way_at(world: World, i: u64) -> simd<f32, 4> {
+    let way = std.simd.f32x4.from_array([
+        world.ways[i * 3].to_f32() / 128.0 - 1.0, world.ways[i * 3 + 1].to_f32() / 128.0 - 1.0, world.ways[i * 3 + 2].to_f32() / 128.0 - 1.0, 0.0
+    ])
+    if std.simd.f32x4.lane(way, 2) > 0.0 { way } else { std.simd.f32x4.from_array([0.0, 0.0, 1.0, 0.0]) }
+}
+
+/// Which way the light of all styles comes to sample `i` of a grid. It's as long as the light is bright, so that the brightest
+/// counts most.
+@inline
+fn lean_of(world: World, grid: Grid, i: u64, bright: [f32; 4]) -> simd<f32, 4> {
+    let sum = std.simd.f32x4.splat(0.0)
+    for style in 0..4 {
+        if grid.styles[style] == NO_STYLE { break }
+        let at = grid.source + style * grid.count() + i
+        sum = sum + way_at(world, at) * std.simd.f32x4.splat(std.simd.f32x4.reduce_add(measured(world, at)) * bright[style])
+    }
+    sum
+}
+
+/// The same places for which way the light comes: that's after the light itself.
+@inline(always)
+fn Grid.leans(g: Grid) -> Grid { Grid { start: g.start + g.count(), ..g } }
+
+/// What a carved face needs besides its light.
+@derive(Copy, Eq)
+pub struct Carving {
+    grid: Grid
+    /// The texel straight below the eye, which can lie beside the face, and how far a texel is from the next.
+    priv s: f32
+    priv t: f32
+    priv step_s: f32
+    priv step_t: f32
+    /// How far the eye is above it.
+    priv height: f32
+}
+
+/// `slid` is how many texels its texture has slid along.
+fn Carving.of(face: Face, grid: Grid, eye: bsp.Point, height: f64, slid: f64) -> Carving {
+    Carving {
+        grid, height: height.to_f32(), s: (face.s.texel_at(eye) + slid).to_f32(), t: face.t.texel_at(eye).to_f32()
+        step_s: (1.0 / face.s.way.dot(face.s.way).sqrt()).to_f32(), step_t: (1.0 / face.t.way.dot(face.t.way).sqrt()).to_f32()
+    }
+}
+
+/// The ways from eight texels to the eye. Each is as long as it's far.
+@inline(always)
+priv fn Carving.to_eye(c: Carving, s: simd<f32, 8>, t: simd<f32, 8>) -> Lights {
+    Lights {
+        red: (std.simd.f32x8.splat(c.s) - s) * std.simd.f32x8.splat(c.step_s)
+        green: (t - std.simd.f32x8.splat(c.t)) * std.simd.f32x8.splat(c.step_t)
+        blue: std.simd.f32x8.splat(c.height)
+    }
+}
+
+/// What eight pixels get of a texture, before any light falls on it. The ways of a relief count as colours too.
+priv struct Daub {
+    colour: Lights
+    /// What of it shines by itself.
+    shine: Lights
+    /// Where it isn't a hole.
+    solid: simd<bool, 8>
+}
+
+@inline(always)
+priv fn Textures.daub_at(all: Textures, texture: Texture, surface: Surface, mode: TextureMode, patch: Patch, s: simd<f32, 8>, t: simd<f32, 8>) -> Daub {
+    if mode == SHARP {
+        let texels = all.eight_at(texture, surface, patch, s, t)
+        let (red, green, blue) = (part(texels, 0), part(texels, 8), part(texels, 16))
+        let share = part(texels, 24) * std.simd.f32x8.splat(1.0 / 255.0)
+        return Daub {
+            colour: Lights { red, green, blue }, shine: Lights { red: red * share, green: green * share, blue: blue * share }
+            solid: texels != std.simd.u32x8.splat(HOLE)
+        }
+    }
+    let (nearness, shows) = (std.simd.f32x8.to_array(patch.nearness), std.simd.boolx8.to_array(patch.shows))
+    let (colours, shines, solid) = ([[0.0f32; 8]; 3], [[0.0f32; 8]; 3], [0.0f32; 8])
+    for i in 0..EIGHT {
+        if !shows[i] { continue }
+        // Between two texels, a plain wall and a carved one have to choose the same. So the place is worked out as `fill_smoothly` does.
+        let near = nearness[i].to_f64()
+        let (own_s, own_t) = surface.texel(patch.x + i.to_f64(), patch.y, near)
+        let mix = all.mix(texture, surface, mode, near, own_s, own_t, true)
+        solid[i] = mix.solid
+        let whole = std.simd.f32x4.splat(1.0 / std.f32.max(mix.solid, 0.5))
+        let (colour, shine) = (std.simd.f32x4.to_array(mix.colour * whole), std.simd.f32x4.to_array(mix.shine * whole))
+        for part in 0..3 {
+            colours[part][i] = colour[part]
+            shines[part][i] = shine[part]
+        }
+    }
+    Daub { colour: Lights.of(colours), shine: Lights.of(shines), solid: std.simd.f32x8.from_array(solid) >= std.simd.f32x8.splat(0.5) }
+}
+
+@inline(always)
+priv fn Lights.of(parts: [[f32; 8]; 3]) -> Lights {
+    Lights { red: std.simd.f32x8.from_array(parts[0]), green: std.simd.f32x8.from_array(parts[1]), blue: std.simd.f32x8.from_array(parts[2]) }
+}
+
+/// Each of the three times a number of its own pixel.
+@inline(always)
+priv fn Lights.times(l: Lights, by: simd<f32, 8>) -> Lights { Lights { red: l.red * by, green: l.green * by, blue: l.blue * by } }
+
+@inline(always)
+priv fn Lights.dot(a: Lights, b: Lights) -> simd<f32, 8> { a.red * b.red + a.green * b.green + a.blue * b.blue }
+
+/// The same ways, 1 long. One of no length stays so.
+@inline(always)
+priv fn Lights.even_out(l: Lights) -> Lights { l.times(std.simd.f32x8.splat(1.0) / std.simd.f32x8.sqrt(std.simd.f32x8.max(l.dot(l), std.simd.f32x8.splat(NOTHING)))) }
+
+/// Too little to divide by.
+priv const NOTHING: f32 = 1.0e-20
+
+/// Light that comes flatter than this counts as if it came like this, or a little of it would make the sides of what is carved
+/// glare. It's how far out of the wall it comes, as a share of all its way.
+priv const FLATTEST: f32 = 0.25
+
+/// How bright the shine is at most, and how many times it's squared: the more, the smaller it is.
+priv const GLOSS: f32 = 0.3
+priv const GLOSS_SQUARES: u64 = 5
+
+/// Fills in a wall that is carved.
+fn fill_carved(r: Renderer, world: World, n: u64, texture: Texture, carving: Carving, band: Band, mut to: [Eight]) {
+    let .Some(own) = texture.bumps else { return }
+    let mode = r.plan.mode
+    let surface = r.plan.pieces[n].surface
+    let bumps = world.textures.list[own.to_u64()]
+    let bumps_surface = surface.finer(bumps.fineness / texture.fineness)
+    r.plan.fill(n, band, mut to) { patch =>
+        let (s, t) = surface.texels(patch)
+        let daub = world.textures.daub_at(texture, surface, mode, patch, s, t)
+        let lean = r.light.eight_at(carving.grid.leans(), patch, s, t)
+        let ways = world.textures.daub_at(bumps, bumps_surface, mode, patch, s, t).colour
+        let middle = std.simd.f32x8.splat(-128.0)
+        let way = Lights { red: ways.red + middle, green: ways.green + middle, blue: ways.blue + middle }.even_out()
+        // A flat place gets the light as it was measured, which had the slope of the wall in it.
+        let length = std.simd.f32x8.sqrt(lean.dot(lean))
+        let least = std.simd.f32x8.max(std.simd.f32x8.max(length * std.simd.f32x8.splat(FLATTEST), lean.blue), std.simd.f32x8.splat(NOTHING))
+        let more = (way.dot(lean) - lean.blue) / least
+        let light = r.light.eight_at(carving.grid, patch, s, t).times(std.simd.f32x8.max(more + std.simd.f32x8.splat(1.0), std.simd.f32x8.splat(0.0)))
+        let colour = daub.colour
+        if texture.gloss is .Some(gloss) {
+            let picture = world.textures.list[gloss.to_u64()]
+            let shine = world.textures.daub_at(picture, surface.finer(picture.fineness / texture.fineness), mode, patch, s, t).colour
+            let half = carving.to_eye(s, t).even_out().plus(lean.even_out(), std.simd.f32x8.splat(1.0)).even_out()
+            let much = std.simd.f32x8.max(half.dot(way), std.simd.f32x8.splat(0.0))
+            for _ in 0..GLOSS_SQUARES { much = much * much }
+            colour = colour.plus(shine, much * std.simd.f32x8.splat(GLOSS))
+        }
+        let red = shown(colour.red * light.red + daub.shine.red)
+        let green = shown(colour.green * light.green + daub.shine.green) << std.simd.u32x8.splat(8)
+        let blue = shown(colour.blue * light.blue + daub.shine.blue) << std.simd.u32x8.splat(16)
+        std.simd.u32x8.select(daub.solid, red | green | blue | std.simd.u32x8.splat(OPAQUE), std.simd.u32x8.splat(CLEAR))
+    }
+}
