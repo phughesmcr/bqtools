@@ -1,6 +1,6 @@
 # wad
 
-Reads WAD files, where the textures for the levels of Quake, Hexen II and Half-Life are kept, and the pictures for Quake's screen. It takes the bytes, and finds a texture or a picture by its name. It reads Quake II's textures too, which have a file each.
+Reads and writes WAD files, which hold the textures for the levels of Quake, Hexen II and Half-Life, and the pictures for Quake's screen. It also reads Quake II's textures, which have a file each.
 
 ```text
 let archive = wad.Archive.from_bytes(bytes)?    // fails if it isn't a WAD
@@ -17,17 +17,8 @@ let face = painting.to_picture("face1", palette)            // or a picture for 
 wad.lumps_to_bytes([lump, face])                            // the bytes of a WAD of these
 ```
 
-| File | |
-|---|---|
-| [archive.blood](archive.blood) | The list of what's in a WAD, and its textures |
-| [write.blood](write.blood) | Makes a WAD |
-| [paint.blood](paint.blood) | Finds the nearest colours for a picture, and turns textures back into pictures |
-| [palette.blood](palette.blood) | Finds the 256 colours that fit a picture best |
-| [picture.blood](picture.blood) | Its pictures and letters. A picture can also be a file of its own, such as `gfx/pause.lmp` |
-| [wal.blood](wal.blood) | Quake II's textures, such as `textures/e1u1/floor1_1.wal` |
-
-Capitals make no difference in a name, as in Quake. If a name is there twice, the first one counts. A damaged picture counts as one that isn't there. In a picture 255 is a hole, and among the letters it's 0.
-
-It reads `WAD2`, Quake's own kind, and `WAD3`, Half-Life's, where every texture has a palette of its own. `has_palettes` tells them apart. What it writes is `WAD3` if the textures have palettes.
-
-Quake's last 32 colours shine in the dark. `to_texture` gives them only to a texture that may have them, and keeps them apart in its smaller sizes: each texel there is a hole, a lamp or a wall, whichever most of its pixels are, and never something between.
+- **Capitals make no difference in a name**, as in Quake. If a name is there twice, the first one counts.
+- **A damaged picture counts as missing.**
+- **In a picture 255 is a hole**, and among the letters it's 0.
+- **`WAD2` is Quake's kind, and `WAD3` Half-Life's**, where every texture has a palette of its own. `has_palettes` tells them apart. It writes `WAD3` if the textures have palettes.
+- **Quake's last 32 colours shine in the dark.** `to_texture` uses them only if its last argument is `true`. In the smaller sizes each texel is then a hole, a lamp or a wall, whichever most of its pixels are, and never a mix.
