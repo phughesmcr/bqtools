@@ -150,7 +150,7 @@ A recording comes from anywhere, so it can only do what shows or sounds. It can'
 
 ## With others
 
-`connect ADDRESS` in the console joins a game on another machine, and so does `./bqclient +connect ADDRESS`. The address is a name or an IP, with a port if the server has another than usual: `connect 192.168.1.20:26001`. Servers of Quake, such as [bqserver](../bqserver/README.md#a-server-to-play-on), and those of QuakeWorld all work, and you need the same game files as they have. `disconnect` leaves, and `reconnect` goes back.
+`connect ADDRESS` in the console joins a game on another machine, and so does `./bqclient +connect ADDRESS`. The address is a name or an IP, with a port if the server has another than usual: `connect 192.168.1.20:26001`. Servers of Quake, such as [bqserver](../bqserver/README.md#a-server-to-play-on), and those of QuakeWorld all work, and you need the same game files as they have. `slist` lists the games on your network at home. `disconnect` leaves, and `reconnect` goes back.
 
 | Key | Command | |
 |---|---|---|

@@ -32,6 +32,7 @@ A time is any clock in seconds that only goes forward, and nothing here reads on
 - **A recording** is a game too, with `record` and `playdemo`. An app does nothing for it, but for `s.is_watching()`, when the mouse has nothing to turn, and `s.is_timing()`, when each picture should come as soon as it can. 
 - **A game on another machine** needs a `play.Wire`, which is the only thing here that touches a network. An app calls `s.exchange(mut wire, now)` in each turn of its loop, and `s.waits_for(now)` says what the player waits for, such as `Joining example.org`. `s.chat_line()` is what the player types to the others, and `s.client.board()` the list of them.
 - **A game that others can join** opens by itself once `maxplayers` and `map` have made one with room for them. `s.exchange` has all that takes: it opens the port, hears the guests and tells them what they see. [host.blood](session/host.blood) is the player's side of it, and [serve](../serve/README.md) the guests'.
+- **The search for such games** goes on while the menu's page for it shows, or after `slist` in the console. [lookout.blood](session/lookout.blood) has it, and `s.exchange` does the rest here too.
 - **At the end**, `s.finish(mut wire, now)` says goodbye to the server and keeps what the player recorded and changed.
 - **The way to another level** can take up to a second. An app that says `goes_aside: true` has two tasks run `play.guide(errands, outcomes)`, which also reads what the player sees and hears first, and calls `s.travel(errands, outcomes, now)` over and over. The second is there because one can wait for seconds until somebody knows a server's address. The game stands still until it's there, from the first level on. Meanwhile `listen` and `draw` work as ever, and `s.is_loading(now)` says when it takes so long that the player should know. Otherwise the session goes there by itself, and keeps the app waiting.
 - **An app's own settings and keys** go in with the commands that `Session.open` takes.
@@ -97,11 +98,15 @@ The status bar follows id's and FTEQW's, but for these:
 
 The menu follows id's, but for these:
 
-- It has nothing for more players, and its options are those that there are here. Mods and Levels are new, and as in Ironwail, typing finds one of them.
+- Its options are those that there are here. Mods and Levels are new, and as in Ironwail, typing finds one of them.
 - Its words are pictures, and there are none for those two. They're in the game's letters, twice as large.
 - **New game** asks for the episode if the game has some, and any level from the lists for how hard it should be. In Quake a player walks through `start` for both, which **Start** still does.
 - A change is in the config as soon as you leave the page. Engines write theirs when they quit.
 - A command can have three keys, as some do at first. In Quake it's two.
+- **Join a game** looks on the network at home as soon as it opens, and lists what answers with its level, its players and its distance in milliseconds. In Quake the player first chooses a protocol and a port. Of what a server says, only its address gets into a command.
+- It asks a master only when the player presses Enter on one, and brings no address of any. FTEQW knows several and asks them by itself.
+- **New game** for others begins as one for four who play together, and has only the rules that count in it. The next game for one player has none of them left.
+- A name counts with Enter or on the way to another line, and a colour at once. Quake has a line to accept both.
 - The list of saves has all that are in the folder, by any name, and no more than that. The newest is the first.
 
 With `chase_active 1`, a camera follows the player. It looks at what the player aims at, as in QuakeSpasm, but for these:

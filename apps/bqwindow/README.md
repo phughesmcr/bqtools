@@ -57,7 +57,7 @@ The keys go by their place, and the table has what a US keyboard types there. On
 | Escape | Open [the menu](#the-menu) |
 | `Q` | Quit, after a question |
 
-The game waits while the menu, the list of keys or the console is open. The menu changes what most keys do, and `bind MOUSE1 +jump` in the console has a click do anything else. Some mods know more buttons, which are `+use` and `+button3` to `+button8`. The buttons are `MOUSE1` to `MOUSE5`, and the wheel is `MWHEELUP` and `MWHEELDOWN`. Command and V, or Ctrl and V on Linux, paste into the console.
+The game waits while the menu, the list of keys or the console is open. The menu changes what most keys do, and `bind MOUSE1 +jump` in the console has a click do anything else. Some mods know more buttons, which are `+use` and `+button3` to `+button8`. The buttons are `MOUSE1` to `MOUSE5`, and the wheel is `MWHEELUP` and `MWHEELDOWN`. Command and V, or Ctrl and V on Linux, paste wherever you type.
 
 | Setting | At first | |
 |---|---|---|
@@ -103,6 +103,7 @@ Escape opens it. The arrows, Page Up and Page Down, Enter and Escape get you aro
 Without a level, the menu lies over the game's own [recordings](../bqclient/README.md#recordings), as in Quake, or over its title if it has none. `cl_startdemos 0` turns them off. `disconnect` in the console leads back there. The window also opens with the title if the first level is a large one, and says that it loads after a quarter of a second. On an M4 Pro the window takes 0.15 seconds to open, and the levels of Quake are in its first picture. `ad_sepulcher` of Arcane Dimensions comes half a second later.
 
 - **New game** starts with the level `start`, or with an episode if the game has some. A game without either begins on the level that you named.
+- **Multiplayer** has the games with others. [More on that](#with-others) is below.
 - **Levels** has every level of the game, with the name that its maker gave it. Type a part of either to find one, and Escape to see all again. Then choose how hard it should be.
 - **Mods** has the mods and mission packs beside your `id1`, for each Quake that it found, and changes to the one that you choose.
 - **Save** has twelve places, `s0` to `s11`. **Load** has the newest save first, and also those that you made with F6 or in the console, and [those that the game makes by itself](../bqclient/README.md#saves-and-the-config).
@@ -111,7 +112,7 @@ Without a level, the menu lies over the game's own [recordings](../bqclient/READ
 
 Without any Quake the menu says how to get one, and looks again when you have.
 
-The commands `menu_main`, `menu_single`, `menu_newgame`, `menu_maps`, `menu_mods`, `menu_load`, `menu_save`, `menu_options`, `menu_keys` and `menu_quit` open its pages, `closemenu` closes it, and `togglemenu` does either.
+The commands `menu_main`, `menu_single`, `menu_newgame`, `menu_multiplayer`, `menu_join`, `menu_host`, `menu_setup`, `menu_maps`, `menu_mods`, `menu_load`, `menu_save`, `menu_options`, `menu_keys` and `menu_quit` open its pages, `closemenu` closes it, and `togglemenu` does either.
 
 ## Hexen II
 
@@ -145,7 +146,13 @@ Scripts took each of the four classes through the demo from November 1997 to its
 
 ## With others
 
-`connect ADDRESS` in the console joins a server of Quake or QuakeWorld, `T` and `Y` talk to everyone there or to your team, and Tab shows who plays. `maxplayers 4; map start` opens a game of your own, in which you play too. All of that is [as in bqclient](../bqclient/README.md#with-others).
+**Multiplayer** in the menu has three pages:
+
+- **Join a game** lists the games on your network at home, with their players, their level, and how many milliseconds away they are. Enter joins one. For a game elsewhere, type its address on the first line, or paste it, and press Enter. **Master** takes the address of a master server of QuakeWorld, and Enter there lists the games that it knows. bqwindow has no address of one, and asks nobody outside of your home until you do that. Both addresses stay for the next time.
+- **New game** opens one of your own, in which you play too. Choose where it begins, for how many it is, and whether you play together or against each other. Then the others find it on their first page.
+- **Setup** has your name, and the colours of your shirt and trousers.
+
+`T` and `Y` talk to everyone or to your team, and Tab shows who plays. The console can do all of that as well, and it works [as in bqclient](../bqclient/README.md#with-others).
 
 ## The view
 
@@ -248,7 +255,7 @@ The window is one of X11, and under Wayland one of Xwayland, since `ui` has no w
 
 - Music plays from Ogg Vorbis and MP3 files, and from no others.
 - While you drag the edge of the window, the view keeps its size and the sound stops. The pointer is only free in the menu, so the game waits then anyway.
-- The menu has nothing for games with others, and there's no map from above.
+- There's no map from above.
 
 ## The files
 

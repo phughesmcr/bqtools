@@ -1,0 +1,126 @@
+/// The search for games to join: for the menu as long as its page shows, or for `slist` until it's over.
+///
+/// As with joining, the session neither knows a network nor waits for one. `Wire` brings the answers and has the questions sent.
+namespace play
+
+struct Lookout {
+    browser: browser.Browser = browser.Browser.new()
+    /// Whether it has yet to ask everybody at home. Who that is only the network knows.
+    asks_home: bool = false
+    /// The master to ask, until its address is there.
+    master: Option<net.Place> = .None
+    /// Whether somebody looks that up already.
+    is_looking_up: bool = false
+    /// What went wrong.
+    trouble: str = ""
+    /// How many games the console has listed, if that's what they are for.
+    listed: Option<u64> = .None
+    /// When it last heard anything.
+    heard: f64 = 0.0
+}
+
+/// How often to look for answers, in seconds. They say how far away a server is, so it's often.
+priv const ANSWERS_EVERY: f64 = 0.005
+
+/// Looks for games: through the master at that address, or at home without one.
+fn Session.look_out(mut s: Session, master: str, now: f64) {
+    let lookout = Lookout { heard: now }
+    if master.trim().is_empty() {
+        lookout.asks_home = true
+    } else if net.Place.from_text(master) is .Some(place) {
+        if place.address(qw.MASTER_PORT) is .Some(address) { lookout.browser.ask_master(address) } else { lookout.master = .Some(place) }
+    } else {
+        lookout.trouble = readable("${master.trim()} can't be an address")
+    }
+    s.lookout = .Some(move lookout)
+}
+
+/// Lists in the console who has a game open at home, as Quake's own `slist` does.
+fn Session.list_servers(mut s: Session, now: f64) {
+    s.look_out("", now)
+    if s.lookout.take() is .Some(lookout) {
+        lookout.listed = .Some(0)
+        s.lookout = .Some(move lookout)
+    }
+    s.client.messages.say("Looking for games...", now)
+}
+
+fn Lookout.is_done(l: Lookout) -> bool { !l.asks_home && l.master is .None && l.browser.is_done() }
+
+/// How the search goes, for as long as there's no game to show.
+fn Lookout.state(l: Lookout) -> str {
+    if !l.trouble.is_empty() { l.trouble.clone() } else if l.is_done() { "Nobody has a game open there." } else { "Looking for games..." }
+}
+
+/// When it wants to be heard again, if it isn't over.
+fn Session.next_answer(s: Session) -> f64 { if s.lookout is .Some(lookout) && !lookout.is_done() { lookout.heard + ANSWERS_EVERY } else { std.f64.INFINITY } }
+
+/// The master whose address the session has to know, once.
+fn Session.next_master(mut s: Session) -> Option<net.Place> {
+    let lookout = s.lookout.take()?
+    let place: Option<net.Place> = if lookout.is_looking_up { .None } else { lookout.master.clone() }
+    lookout.is_looking_up = true
+    s.lookout = .Some(move lookout)
+    place
+}
+
+/// Asks a master, now that its address is there.
+fn Session.ask_master(mut s: Session, place: net.Place, address: Option<std.sys.SocketAddr>) {
+    let lookout = s.lookout.take() ?? return
+    if lookout.master == .Some(place.clone()) {
+        lookout.master = .None
+        if address is .Some(found) {
+            lookout.browser.ask_master(if found.port() == 0 { found.with_port(qw.MASTER_PORT) } else { found })
+        } else { lookout.trouble = readable("Nobody knows where ${place.host} is") }
+    }
+    s.lookout = .Some(move lookout)
+}
+
+/// Whether the addresses of this machine are needed, to ask those beside it.
+fn Session.asks_home(s: Session) -> bool { s.lookout is .Some(lookout) && lookout.asks_home }
+
+/// Goes on with the search. `own` has the addresses of this machine, if they're needed.
+fn Session.look_on(mut s: Session, own: [std.sys.Ipv4Addr], now: f64) {
+    let lookout = s.lookout.take() ?? return
+    if lookout.listed is .None && !(s.client.cover == .Menu && s.menu is .Some(menu) && menu.kind == .Join) { return }
+    lookout.heard = now
+    if lookout.asks_home {
+        lookout.asks_home = false
+        lookout.browser.ask_neighbours(own)
+    }
+    lookout.browser.tick(nanoseconds(now))
+    for letter in move lookout.browser.take_letters() { s.outbox.push(net.Letter { to: letter.to, bytes: letter.bytes }) }
+    if lookout.listed is .Some(count) {
+        let found = s.others(lookout.browser.servers())
+        for server in found[count..] { s.client.messages.note(server_line(server)) }
+        lookout.listed = .Some(found.len())
+        if lookout.is_done() { return s.client.messages.say(if found.is_empty() { lookout.state() } else { "Use connect <server> to join one" }, now) }
+    }
+    s.lookout = .Some(move lookout)
+}
+
+/// Such as `192.168.1.20:26000  3/8  e1m1  Ann's game`.
+priv fn server_line(server: browser.Server) -> str {
+    "${server.address.text()}  ${server.players}/${server.most_players}  ${one_line(server.level)}  ${one_line(server.name)}"
+}
+
+/// Takes an answer.
+fn Session.hear_answer(mut s: Session, from: std.sys.SocketAddr, packet: [u8], now: f64) {
+    let lookout = s.lookout.take() ?? return
+    lookout.browser.receive(nanoseconds(now), from, packet)
+    s.lookout = .Some(move lookout)
+}
+
+/// The games of others among those that answered. Our own does too.
+priv fn Session.others(s: Session, found: [browser.Server]) -> Vec<browser.Server> {
+    let own: u16 = if s.house is .Some(house) { house.service.host.address.port() } else { 0 }
+    [server.clone() for server in found if !(server.address.port() == own && server.address.ip() == .V4(std.sys.Ipv4Addr.LOCALHOST))]
+}
+
+/// The page with the games to join.
+fn Session.servers_page(s: Session) -> Page {
+    let server = s.game.server
+    let (address, master) = (server.setting_text(LAST_SERVER), server.setting_text(MASTER))
+    let .Some(lookout) = s.lookout else { return join_page(address, master, [], "") }
+    join_page(address, master, s.others(lookout.browser.servers()), lookout.state())
+}
