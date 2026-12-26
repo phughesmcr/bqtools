@@ -69,6 +69,8 @@ Players join from [bqwindow](../bqwindow/README.md), [bqclient](../bqclient/READ
 
 While it runs, it reads commands: `status`, `say`, `kick`, `ban`, `map`, `changelevel`, `maps`, any setting, and `quit`. `help` has the list, and `kick "Ann" Good night` says why. Players can't use any of these: [serve](../../pkg/serve/README.md#players-are-strangers) says what they can do.
 
+On the internet, `--command 'sv_antilag 2'` makes shots [hit what the shooter saw](../../pkg/serve/README.md#shots-at-what-the-shooter-saw). It's up to the game's program at first, and id's doesn't ask for it.
+
 It runs 72 frames a second, and rests while nobody plays. With two players on e1m1, it took about 1% of a core of an M4 Pro, and 58 MB. If both move without lag, it's 3%.
 
 - **A level that's missing doesn't end the game.** Everyone stays where they are, and starts over if the level was at its end.

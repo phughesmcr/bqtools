@@ -52,6 +52,29 @@ Our own client moves as early. ezQuake hasn't been tried, only read.
 - **Each packet gets one answer**, as large as the `rate` that the player asked for allows, from 2,500 to 200,000 bytes a second.
 - **What changed is counted from an answer that arrived**, so a loss never leaves anything wrong.
 
+### Shots at what the shooter saw
+
+What a player sees was so a moment ago, and the shot takes as long again to get here. By then the target is elsewhere. So the server keeps where everything was in each answer, and a player's steps know the one that was the last to arrive. With the setting `sv_antilag`, traces go by that:
+
+| `sv_antilag` | Whose shots |
+|---|---|
+| 0 | Nobody's: players aim ahead |
+| 1, as at first | Those for which the game's program asks, with 64 in the flags of `traceline` |
+| 2 | Everyone's, in programs that know nothing of it, such as id's |
+
+We had one of our clients aim at the middle of another player on its screen, 480 to 700 units away, who ran to and fro at full speed. Of 180 shots hit:
+
+| There and back | Without it | With it | FTEQW's and mvdsv's servers with it |
+|---|---|---|---|
+| 0 ms | 180 | 180 | |
+| 100 ms | 22 and 25 | 157 to 180, in eleven runs | 179 and 180, and 180 |
+| 180 ms | | 178 | |
+| 300 ms | | 26 | FTEQW 180 |
+
+The runs below 180 were on a busy machine. Packets came unevenly then, so our client showed the other player a little later still, and no server hears of that.
+
+It goes back 200 milliseconds at most, which is why the last row is what it is. Otherwise players with a slow connection, or who claim to have one, would hit others who have long been behind a wall. Only shots go back: rockets and nails fly through the level as it is. Players of Quake's own protocol say nothing about what they saw, so they aim ahead as ever.
+
 ### Files that a player lacks
 
 A server can give players the level, its models and its sounds: `gives_files`, which `hand_out` takes from the setting `sv_downloads` and which is off at first. Only QuakeWorld's protocol has a way for that. It goes in chunks, as FTEQW and our own clients ask for them, and from its source ezQuake too. A player gets only what the level names, and only what [engine](../engine/README.md#what-a-guest-may-have) lets go, half a megabyte a second at most.
@@ -60,7 +83,7 @@ A level of 1.3 megabytes came over the relay whole, joining included, so soon af
 
 ### What stays out
 
-Spectators, skins, the short message for nails, and going back in time to where a shooter saw the others. Players of QuakeWorld who don't know chunks get no files. A camera that a program sets elsewhere doesn't show, and changes to `sv_friction` and `sv_accelerate` count from the next level. Hexen II's own way to move isn't QuakeWorld's, so its games speak only Quake's.
+Spectators, skins and the short message for nails. Players of QuakeWorld who don't know chunks get no files. A camera that a program sets elsewhere doesn't show, and changes to `sv_friction` and `sv_accelerate` count from the next level. Hexen II's own way to move isn't QuakeWorld's, so its games speak only Quake's.
 
 ## Recording a game
 
@@ -85,6 +108,7 @@ for messages in recorder.tell(view, events, scores) { demo.push_frame(mut file, 
 - **A tap on a key counts, even if it was shorter than a frame.** In Quake the last packet before a frame is the only one that counts.
 - **Whoever falls silent for half a second stands still.** In Quake they run on until the connection is given up, off a ledge if there's one.
 - **A turned head stays turned.** After a teleporter, the player's machine goes on about the old angles for as long as a packet takes there and back. Quake takes them, so the view flickers.
+- **Fair shots go back 200 milliseconds at most, and hit monsters too.** FTEQW goes back as far as a player's connection takes, and only for other players.
 - **A player gets no file of id's from here.** FTEQW and mvdsv keep back what's in a PAK of id's. Here it also stays if it's unpacked.
 - **`status` doesn't say where players are.** Quake tells everyone the others' addresses.
 
