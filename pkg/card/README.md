@@ -12,8 +12,6 @@ card.draw(world, listing, tone, width, height)?             // waits until the p
 window.bind_external(slot, .MetalTexture, card.picture(), true)
 ```
 
-Textures that flow, as some do in [levels of Quake II and Half-Life](../render/README.md#quake-ii-and-half-life), stand still so far. The listing says how far they have slid.
-
 `card.begin`, `card.add` and `card.finish` make a picture of several views, each in a part of it, as programs of games can ask for. They're also for several players at one screen: `finish` gives each part a tone of its own, and what no part covers is black.
 
 `card.set_quality(card.Quality { samples: 4, anisotropy: 16 })` has the card do more than `render` does. With several samples in each pixel, edges are smooth. With `anisotropy`, a pixel takes several places of a floor or a wall that is seen at a flat angle, one behind the other, and a smaller part of it for each. So what is far away on it is clear, and not a blur. With 1 for both, which is the start, the two pictures look the same.
