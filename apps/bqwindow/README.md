@@ -163,6 +163,8 @@ It's not the game: there are no monsters, no weapons and nothing to do. But you 
 
 A level looks for its textures and its sky beside it, and then in the first folder of its game that was found. Without them the walls are chequered.
 
+With the graphics card, water and conveyors that flow stand still so far. `vid_renderer sw` moves them.
+
 We tried the free demo of Quake II from 1997, all three levels of it. For Half-Life there's nothing free, so there it was two small levels that we made with [bqbsp](../bqbsp/README.md). Nobody has tried its own yet.
 
 ## Recordings
