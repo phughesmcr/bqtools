@@ -29,7 +29,7 @@ FTEQW's `pmove.c` has played the same steps, through the same trace: 3.1 million
 - **Three of FTEQW's own rules are left out**: it finds the ground at the foot of a steep slope, climbs steps in the air above 1,000 units a second, and jumps out of the water at walls that are too thin for id's. Most servers run mvdsv, which has none of them.
 - **`pm_walljump`, `pm_stepdown`, `pm_autobunny`, `pm_slidyslopes`, `pm_bunnyfriction` and changes to the height of steps aren't there.** Only FTEQW has them, and they're off unless a host turns them on. The player's place is then put right by the server's next answer.
 - **There are no ladders and no flying**, as Quake and QuakeWorld have none.
-- **The movement of Quake itself is a different one.** There, a player is one of the things that the game's physics move, so it's in [qcserver](../qcserver/README.md).
+- **The movement of Quake itself is a different one.** There, a player is one of the things that the game's physics move, so it's in [qcserver](../qcserver/README.md). That moves players by the rules here if their machines work out each step too.
 
 | File | |
 |---|---|

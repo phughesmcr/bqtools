@@ -1,0 +1,170 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Follows sv_user.c in QuakeWorld and FTEQW. Copyright id Software and others: see COPYRIGHT.
+
+/// Players whose own machines work out each step too, and show it before they hear from here.
+///
+/// That needs steps as long as theirs, and the same rules on both sides, which are those of `movement`. So such a player
+/// has no turn in the frames. Each step comes with `step_player` as soon as it's here.
+namespace qcserver
+
+/// What `movement` has to know from one step to the next, and entities have no field for.
+@derive(Copy, Eq, Show)
+pub struct Gait {
+    is_jump_held: bool = false
+    since_jump: u32 = 0
+    leaving_water: f32 = 0.0
+}
+
+/// From now on, player `e` moves with `step_player` alone.
+pub fn Server.expect_steps(mut sv: Server, e: qcvm.Entity) fails { qcvm.Fault.Kind } {
+    sv.set_client(e, Client { gait: .Some(Gait {}), ..sv.client(e)?.to_owned() })
+}
+
+/// Whether player `e` moves with `step_player`.
+pub fn Server.expects_steps(sv: Server, e: qcvm.Entity) -> bool { sv.find_client(e) is .Some(client) && client.gait is .Some(_) }
+
+/// The rules for the steps of player `e`.
+pub fn Server.step_rules(sv: Server, e: qcvm.Entity) -> movement.Rules fails { qcvm.Fault.Kind } {
+    let own_speed = if sv.vm.has_field(.Maxspeed) { sv.vm.float(e, .Maxspeed)? } else { 0.0 }
+    let own_gravity = if sv.vm.has_field(.Gravity) { sv.vm.float(e, .Gravity)? } else { 0.0 }
+    movement.Rules {
+        gravity: sv.rules.gravity
+        stop_speed: sv.rules.stop_speed
+        max_speed: if own_speed > 0.0 { own_speed } else { sv.rules.max_speed }
+        accelerate: sv.rules.accelerate
+        water_accelerate: sv.rules.accelerate
+        friction: sv.rules.friction
+        water_friction: sv.rules.friction
+        own_gravity: if own_gravity != 0.0 { own_gravity } else { 1.0 }
+    }
+}
+
+/// Moves player `e` by one step, with the program's own code before and after it. Returns what went wrong, if anything did.
+pub fn Server.step_player(mut sv: Server, e: qcvm.Entity, step: movement.Step) -> Option<Failure> needs { qcvm.Console } {
+    if sv.is_paused || !sv.is_playing(e) { return .None }
+    for part in step.parts() {
+        try { sv.take_step(e, part)? } catch {
+            kind => return .Some(sv.failure(e, move kind))
+        }
+    }
+    .None
+}
+
+priv fn Server.take_step(mut sv: Server, e: qcvm.Entity, step: movement.Step) needs { qcvm.Console } fails { qcvm.Fault.Kind } {
+    let dt = step.milliseconds.to_f64() * 0.001
+    sv.set_input(e, input_of(step))?
+    sv.press_buttons(e)?
+    sv.vm.set_optional(.Frametime, dt.to_f32())
+    let moves_by_program = sv.vm.hook(.RunClientCommand) is .Some(_) || sv.vm.hook(.PlayerPhysics) is .Some(_)
+    // Whoever flies or goes through walls does that as everywhere else.
+    if moves_by_program || !sv.can_step(e)? && sv.vm.move_type(e)? != .Still {
+        sv.move_player(e, dt)?
+    } else {
+        sv.step_along(e, step, dt)?
+    }
+    if sv.take_missile() is .Some(missile) { sv.take_turn(missile, HEAD_START)? }
+}
+
+/// Whether `movement` knows how player `e` moves: walking, or falling as the dead do.
+priv fn Server.can_step(sv: Server, e: qcvm.Entity) -> bool fails { qcvm.Fault.Kind } { sv.vm.move_type(e)? is .Walk | .Toss | .Bounce }
+
+priv fn Server.step_along(mut sv: Server, e: qcvm.Entity, step: movement.Step, dt: f64) needs { qcvm.Console } fails { qcvm.Fault.Kind } {
+    let input = sv.input(e)?
+    sv.tell_input(e, input, dt)?
+    sv.turn_head(e, input)?
+    sv.limit_velocity(e)?
+    if sv.can_step(e)? {
+        sv.fade_kick(e, dt)?
+        if sv.vm.float(e, .Health)? > 0.0 { sv.turn_body(e)? }
+    }
+    sv.think_before_step(e)?
+    if !sv.vm.entities.is_in_use(e) || !sv.think_if_due(e, dt)? { return }
+    if sv.can_step(e)? {
+        let body = sv.body_of(e)?
+        let rules = sv.step_rules(e)?
+        let outcome = provide { Among(sv, e) } { body.take(step, rules) }
+        sv.settle_step(e, outcome)?
+    }
+    if sv.vm.entities.is_in_use(e) { sv.run_if_any(e, .PlayerPostThink)? }
+}
+
+/// Runs `PlayerPreThink`. Programs of Quake have the player jump there, from the ground and out of the water. `movement` does
+/// both itself, so all that's left of those is the sound.
+priv fn Server.think_before_step(mut sv: Server, e: qcvm.Entity) needs { qcvm.Console } fails { qcvm.Fault.Kind } {
+    let rising = sv.vm.vector(e, .Velocity)?.z
+    let dazed_until = sv.vm.float(e, .TeleportTime)?
+    let can_jump = sv.vm.has_flag(e, qcvm.FL_ONGROUND)? && sv.vm.has_flag(e, qcvm.FL_JUMPRELEASED)?
+    sv.run_if_any(e, .PlayerPreThink)?
+    if !sv.vm.entities.is_in_use(e) { return }
+    let v = sv.vm.vector(e, .Velocity)?
+    if sv.vm.has_flag(e, qcvm.FL_WATERJUMP)? {
+        sv.vm.remove_flag(e, qcvm.FL_WATERJUMP)?
+        sv.vm.set_float(e, .TeleportTime, dazed_until)?
+        sv.vm.set_vector(e, .Velocity, qcvm.Vec3 { z: rising, ..v })?
+    } else if can_jump && !sv.vm.has_flag(e, qcvm.FL_JUMPRELEASED)? {
+        sv.vm.set_vector(e, .Velocity, qcvm.Vec3 { z: v.z - movement.JUMP_SPEED, ..v })?
+    }
+}
+
+priv fn Server.body_of(sv: Server, e: qcvm.Entity) -> movement.Body fails { qcvm.Fault.Kind } {
+    let gait = sv.client(e)?.gait ?? Gait {}
+    movement.Body {
+        origin: as_bsp(sv.vm.vector(e, .Origin)?)
+        velocity: as_bsp(sv.vm.vector(e, .Velocity)?)
+        kind: if sv.vm.float(e, .Health)? > 0.0 { .Alive } else { .Dead }
+        is_on_ground: sv.vm.has_flag(e, qcvm.FL_ONGROUND)?
+        is_jump_held: gait.is_jump_held
+        since_jump: gait.since_jump
+        leaving_water: gait.leaving_water
+    }
+}
+
+/// Puts player `e` where the step ended, and runs the `touch` functions of whatever was in the way.
+priv fn Server.settle_step(mut sv: Server, e: qcvm.Entity, move outcome: movement.Outcome) needs { qcvm.Console } fails { qcvm.Fault.Kind } {
+    let body = outcome.body
+    let gait = Gait { is_jump_held: body.is_jump_held, since_jump: body.since_jump, leaving_water: body.leaving_water }
+    sv.set_client(e, Client { gait: .Some(gait), ..sv.client(e)?.to_owned() })
+    sv.vm.set_float(e, .Waterlevel, outcome.depth.to_f32())?
+    sv.vm.set_float(e, .Watertype, outcome.liquid.to_f32())?
+    sv.vm.set_vector(e, .Origin, as_qcvm(body.origin))?
+    sv.vm.set_vector(e, .Oldorigin, as_qcvm(body.origin))?
+    if outcome.ground is .Some(ground) { sv.stand_on(e, qcvm.Entity { index: ground })? } else { sv.vm.remove_flag(e, qcvm.FL_ONGROUND)? }
+    // Those functions can ask how fast the player came, or change it.
+    let came = sv.vm.vector(e, .Velocity)?
+    for what in outcome.touched {
+        let other = qcvm.Entity { index: what }
+        if sv.vm.entities.is_in_use(e) && sv.vm.entities.is_in_use(other) { sv.impact(e, other)? }
+    }
+    if !sv.vm.entities.is_in_use(e) { return }
+    if sv.vm.vector(e, .Velocity)? == came { sv.vm.set_vector(e, .Velocity, as_qcvm(body.velocity))? }
+    sv.limit_velocity(e)?
+    sv.link_and_touch(e)?
+}
+
+/// What player `e` runs into.
+layer Among(sv: view Server, e: qcvm.Entity): movement.Space {
+    fn sweep(from: bsp.Vec3, to: bsp.Vec3) -> movement.Sweep {
+        // What makes no sense stops nobody.
+        let trace = sv.trace_from(e, as_qcvm(from), as_qcvm(to), .Everything) ?? Trace { end: as_qcvm(to), all_solid: false }
+        movement.Sweep {
+            is_stuck: trace.start_solid || trace.all_solid, fraction: trace.fraction, end: as_bsp(trace.end), normal: as_bsp(trace.normal)
+            what: (trace.hit ?? qcvm.WORLD).index
+        }
+    }
+    fn contents(at: bsp.Vec3) -> i32 {
+        let place = as_qcvm(at)
+        if (sv.contents_at(place) ?? bsp.EMPTY) == bsp.SOLID { bsp.SOLID } else { sv.liquid_at(place) ?? bsp.EMPTY }
+    }
+}
+
+/// What a player does in a step. The bits after `movement.JUMP` are those of `Input.others`.
+fn input_of(step: movement.Step) -> Input {
+    Input {
+        angles: as_qcvm(step.angles), forward: step.forward, side: step.side, up: step.up, impulse: step.impulse
+        fire: step.buttons & movement.FIRE != 0, jump: step.buttons & movement.JUMP != 0, others: step.buttons >> 2
+    }
+}
+
+priv fn as_bsp(v: qcvm.Vec3) -> bsp.Vec3 { bsp.vec3(v.x, v.y, v.z) }
+
+priv fn as_qcvm(v: bsp.Vec3) -> qcvm.Vec3 { qcvm.vec3(v.x, v.y, v.z) }

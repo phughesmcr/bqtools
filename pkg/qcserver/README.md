@@ -129,7 +129,7 @@ The other way round, two saves that FTEQW made load here and play on. A save fro
 |---|---|
 | [server.blood](server.blood) | The server, and which part of it answers each builtin |
 | `world/` | The level: its shape, with trees for boxes of four sizes or Hexen II's six, or Quake II's solid pieces, the entities it starts with, and who is where in it |
-| `physics/` | How things move |
+| `physics/` | How things move, and the steps of players whose machines take them first |
 | `game/` | Starting levels, running frames, players |
 | `view/` | What a player sees |
 | `messages/` | The bytes that programs write to players, turned into events and back |
