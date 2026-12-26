@@ -1,0 +1,97 @@
+namespace qw
+
+fn some_descriptions() -> Vec<Description> {
+    [Description { entity: 5, bytes: .Some([1, 2, 3]) }, Description { entity: 300, bytes: .None }, Description { entity: 6, bytes: .Some([]) }]
+}
+
+test "a program's words come after their length" {
+    let extras = WANTED.without_floats()
+    let w = Writer.new().with(extras)
+    w.push(.Descriptions(some_descriptions()))?
+    assert w.bytes() == [92, 5, 0, 3, 0, 1, 2, 3, 0x2c, 0x81, 6, 0, 0, 0, 0, 0]
+    w.push(.ForProgram { bytes: [9, 8] })?
+    w.push(.FloatStat { stat: 40, value: 0.5 })?
+    w.push(.TextStat { stat: 41, text: b"hi".to_vec() })?
+    let r = Reader.new(w.bytes()).with(extras)
+    assert r.next()? == .Some(.Descriptions(some_descriptions()))
+    assert r.next()? == .Some(.ForProgram { bytes: [9, 8] })
+    assert r.next()? == .Some(.FloatStat { stat: 40, value: 0.5 })
+    assert r.next()? == .Some(.TextStat { stat: 41, text: b"hi".to_vec() })
+    assert r.next()? is .None
+}
+
+test "a program's words don't go to those who can't read them, nor when they are too long" {
+    let w = Writer.new().with(WANTED.without_programs())
+    assert (try w.push(.Descriptions(some_descriptions()))) is .Err(_) && (try w.push(.ForProgram { bytes: [] })) is .Err(_)
+    let all = Writer.new().with(WANTED)
+    for entity in [0u32, 1 << 15] {
+        assert (try all.push(.Descriptions([Description { entity, bytes: .None }]))) is .Err(_)
+    }
+    assert (try all.push(.ForProgram { bytes: Vec.filled(65_536, 1) })) is .Err(_)
+    assert w.bytes().is_empty() && all.bytes().is_empty()
+}
+
+test "words without a length, and a level that's gone, can't be read" {
+    assert (try read_all([83, 1, 2])) == .Err(.Unknown(83)) && (try read_all([76, 5, 0])) == .Err(.Unknown(76))
+    assert (try read_all([92, 0, 0x80, 0, 0])) == .Err(.Nonsense)
+    // It says that three bytes come, and there are two.
+    assert (try read_all([90, 3, 0, 1, 2])) is .Err(_) && (try read_all([92, 5, 0, 3, 0, 1, 2])) is .Err(_)
+}
+
+fn read_plea(bytes: [u8]) -> Option<Request> fails { protocol.Error } {
+    let r = Reader.new(bytes)
+    r.next_request(0)?
+}
+
+test "what a program asks for comes with its arguments first" {
+    let arguments: Vec<Argument> = [.Text(b"hi".to_vec()), .Number(1.0), .Vector(bsp.vec3(1.0, 0.0, 0.0)), .Thing(3), .Whole(-1)]
+    let plea = Plea { name: "Buy", arguments }
+    let w = Writer.new()
+    w.push_request(.Plea(plea.clone()), 0)
+    assert w.bytes() == [
+        81, 1, 'h', 'i', 0, 2, 0, 0, 0x80, 0x3f, 3, 0, 0, 0x80, 0x3f, 0, 0, 0, 0, 0, 0, 0, 0, 4, 3, 0, 8, 255, 255, 255, 255, 0, 'B', 'u', 'y', 0
+    ]
+    assert read_plea(w.bytes())? == .Some(.Plea(plea))
+    // A pointer, which means nothing on another machine, and a seventh argument.
+    assert (try read_plea([81, 7, 0, 0, 0, 0, 0, 'x', 0])) is .Err(_)
+    assert (try read_plea([81, 4, 1, 0, 4, 1, 0, 4, 1, 0, 4, 1, 0, 4, 1, 0, 4, 1, 0, 4, 1, 0, 0, 'x', 0])) is .Err(_)
+}
+
+test "a server's rules say which program it counts on" {
+    let program = ServedProgram { size: 1000, checksum: 0xfedc_ba98 }
+    let rules = words.Info {}
+    assert program_in(rules) is .None && !is_unreadable(rules)
+    program.add_to(mut rules)
+    assert program_in(rules) == .Some(program) && !is_unreadable(rules)
+    // FTEQW has the numbers like this, and doesn't say how long the words are unless it's asked to.
+    let theirs = words.Info.read(b"\\*csprogs\\0xfedcba98\\*csprogssize\\0x3e8")
+    assert program_in(theirs) is .None && is_unreadable(theirs)
+    theirs.set(b"*csqcdebug", b"1")
+    assert program_in(theirs) == .Some(program)
+    theirs.set(b"*csprogssize", b"0xffffffff")
+    assert program_in(theirs) is .None
+}
+
+/// A server with a program, which lets players in who take what it says, and gives this answer to `new`.
+fn play_with_program(rules: str, random: std.Tape) -> (Guest, StandIn, Vec<News>) {
+    let (g, s, now, tape) = (some_player(), StandIn.new(), 0u64, random.clone())
+    s.extras = WANTED
+    s.rules = rules.clone()
+    let news = play(mut g, mut s, mut now, 0, mut tape)
+    (g, s, news)
+}
+
+test "a player joins a server with a program, and the program can ask for something" (seed: u64, mut random: std.Tape) {
+    let (g, s, news) = play_with_program("\\*csprogs\\5\\*csprogssize\\9\\*csqcdebug\\1", random)
+    assert g.has_programs() && (news.any { heard => heard is .Playing })
+    let now = 2 * SECOND
+    g.plead(Plea { name: "Buy", arguments: [] })
+    let _ = play(mut g, mut s, mut now, 0, mut random)
+    assert s.pleas == [Plea { name: "Buy", arguments: [] }]
+}
+
+test "a player joins once more without programs if nobody could read what the server's says" (seed: u64, mut random: std.Tape) {
+    let (g, s, news) = play_with_program("\\*csprogs\\5\\*csprogssize\\9", random)
+    assert !g.has_programs() && (news.any { heard => heard is .Playing }) && !(news.any { heard => heard is .Over(_) })
+    assert (s.commands.filter { command => command == "new" }).len() == 2
+}
