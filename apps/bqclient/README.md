@@ -131,6 +131,22 @@ All that is written goes to one folder: `~/.local/share/bqtools/GAME`, where `GA
 
 A game has commands of its own, and some mods save by themselves. They can use `save`, `load`, `bind` and `exec`, but no name leads out of the folder, `exec` only gives them the game's files, and `saveconfig` is yours alone. What they bind goes into no config.
 
+## Recordings
+
+`record NAME` records what you see from now on, and `stop` ends that. It takes a moment in the middle of a level as well as a start, any game that shows, and as many levels as you play. Without a name it's that of the level with a number, and `record NAME LEVEL` starts that level first. The file is a `.dem` in protocol 999, which QuakeSpasm and FTEQW play too, and it goes where the saves go.
+
+`playdemo NAME` plays one of yours, or one that comes with the game, such as `demo1`. These work while it does:
+
+| Key | Command | |
+|---|---|---|
+| Left and Right | `demo_jump -10`, `demo_jump +10` | Go back or ahead by ten seconds. `demo_jump 1:30` goes to that place |
+| Up and Down | `demo_setspeed 200` | Twice or half as fast. The command takes a percentage |
+| Space | `pause` | Hold it, until any key |
+
+`timedemo NAME` plays one without waiting for the clock, but shows each frame of it, and says how many that were in a second.
+
+A recording comes from anywhere, so it can only do what shows or sounds. It can't bind a key, change a setting, write a file or start another level, though some have commands for that in them. One that broke off, as when an engine crashes, plays up to there.
+
 ## The view
 
 A cell of the terminal shows two pixels, one above the other: the character `▀` in one colour on a ground of another. Each pixel is the average of 4 x 4 samples, added up as light and not as numbers in a file, so edges and far walls stay calm as you move. Where the terminal has 256 colours, each pixel gets the closest of those.

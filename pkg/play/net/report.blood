@@ -1,0 +1,252 @@
+/// Puts together what a client can show out of the messages that all kinds of servers have.
+///
+/// All of it comes from strangers. A number that stands for nothing here means nothing, and what doesn't fit is left out.
+namespace play
+
+/// How much can wait for the next snapshot, by the count of `qcserver.Event.cost`.
+priv const MOST_WAITING: u64 = 4_194_304
+
+/// No level reaches further from its middle than this, in units.
+priv const EDGE: f32 = 1_048_576.0
+
+/// What a program plays to end a sound: the next one on the same channel, which nobody hears.
+priv const SILENCE: str = "misc/null.wav"
+
+struct Report {
+    /// Whether the server gives a weapon by the number of its bit, as those of the mission packs do.
+    has_weapon_numbers: bool
+    player: qcvm.Entity = PLAYER
+    /// Who the player sees through, and from where. None until the server has said so for the first time in a level.
+    camera: Option<qcvm.Entity> = .None
+    eye: qcvm.Vec3 = qcvm.ZERO
+    time: f64 = 0.0
+    models: Vec<str> = []
+    sounds: Vec<str> = []
+    status: protocol.Status = protocol.Status {}
+    progress: qcserver.Progress = qcserver.Progress { killed: 0, monsters: 0, found: 0, secrets: 0 }
+    scores: Vec<Score> = []
+    priv events: Vec<qcserver.Event> = []
+    priv waiting: u64 = 0
+}
+
+/// Goes on to another level, whose files these are. It returns what to load, unless the level has no proper name.
+fn Report.enter(mut r: Report, title: [u8], models: [str], sounds: [str]) -> Option<FarLevel> {
+    r = Report { has_weapon_numbers: r.has_weapon_numbers, player: r.player, models: models.to_vec(), sounds: sounds.to_vec() }
+    if models.is_empty() { return .None }
+    let file = std.text.strip_prefix(models[0], "maps/") ?? ""
+    let map = std.text.strip_suffix(file, ".bsp") ?? ""
+    if !qw.is_plain_name(map) { return .None }
+    .Some(FarLevel { map: map.clone(), title: title.to_vec(), models: models.to_vec(), sounds: sounds.to_vec() })
+}
+
+/// Has an event wait for the next snapshot, unless too much does already.
+fn Report.say(mut r: Report, move event: qcserver.Event) {
+    let cost = event.cost()
+    if r.waiting + cost > MOST_WAITING { return }
+    r.waiting += cost
+    r.events.push(event)
+}
+
+/// Takes in a message that means the same whatever the protocol. What's left out here is for the connection, or nothing
+/// shows it yet, such as fog.
+fn Report.take(mut r: Report, message: protocol.Message) {
+    match message {
+        .Static(look) => {
+            let .Some(model) = r.model(look.model) else { return }
+            r.say(.Static {
+                model, frame: look.frame.to_i32(), colormap: look.colormap.to_i32(), skin: look.skin.to_i32()
+                origin: spot_in(look.origin), angles: angles_in(look.angles), looks: looks_in(look)
+            })
+        }
+        .Sound(sound) => {
+            let .Some(name) = r.sound(sound.sound) else { return }
+            r.say(.Sound {
+                to: .All, entity: qcvm.Entity { index: sound.entity }, channel: sound.channel.to_i32(), name, volume: sound.volume.to_i32()
+                attenuation: sound.attenuation, origin: spot_in(sound.origin), manner: qcserver.Manner {}
+            })
+        }
+        .StopSound { entity, channel } => r.say(.Sound {
+            to: .All, entity: qcvm.Entity { index: entity }, channel: channel.to_i32(), name: SILENCE, volume: 0, attenuation: 1.0, origin: r.eye
+            manner: qcserver.Manner {}
+        })
+        .LocalSound { sound } => if r.sound(sound) is .Some(name) { r.say(.LocalSound { client: r.player, name }) }
+        .Ambient { origin, sound, volume, attenuation } => {
+            let .Some(name) = r.sound(sound) else { return }
+            r.say(.Ambient { origin: spot_in(origin), name, volume: volume.to_i32(), attenuation })
+        }
+        .Particles { origin, direction, count, colour } =>
+            r.say(.Particles { origin: spot_in(origin), direction: spot_in(direction), colour: colour.to_i32(), count: count.to_i32() })
+        .Burst { kind, origin } => r.say(.Burst { to: .All, kind: burst_in(kind), origin: spot_in(origin) })
+        .ColouredBurst { origin, first, count } => r.say(.ColouredBurst { to: .All, origin: spot_in(origin), first, count })
+        .Beam { kind, entity, start, end } => r.say(.Beam {
+            to: .All, kind: beam_in(kind), entity: qcvm.Entity { index: entity }, start: spot_in(start), end: spot_in(end)
+        })
+        .Damage { saved, taken, from } => r.say(.Damage { client: r.player, taken: taken.to_i32(), saved: saved.to_i32(), from: spot_in(from) })
+        .Turn { angles } => r.say(.Turn { client: r.player, angles: angles_in(angles) })
+        .LightStyle { style, pattern } => r.say(.LightStyle { style: style.to_u64(), pattern: pattern.clone() })
+        .Print { text } => r.say(.Print { client: .None, text: .Plain(text.clone()) })
+        .CenterPrint { text } => r.say(.CenterPrint { client: r.player, text: .Plain(text.clone()) })
+        .Name { player, name } => {
+            r.list_player(player)
+            r.scores[player.to_u64()].name = name.clone()
+        }
+        .Frags { player, frags } => {
+            r.list_player(player)
+            r.scores[player.to_u64()].frags = frags.to_i32()
+        }
+        .Colours { player, colours } => {
+            r.list_player(player)
+            r.scores[player.to_u64()].colours = colours
+        }
+        .Stat { stat, value } => match stat {
+            protocol.STAT_SECRETS => r.progress.secrets = value
+            protocol.STAT_MONSTERS => r.progress.monsters = value
+            protocol.STAT_FOUND => r.progress.found = value
+            protocol.STAT_KILLED => r.progress.killed = value
+            _ => qw.note_stat(mut r.status, stat, value)
+        }
+        .MonsterKilled => r.progress.killed = std.i32.saturating_add(r.progress.killed, 1)
+        .SecretFound => r.progress.found = std.i32.saturating_add(r.progress.found, 1)
+        .Music { track, next } => r.say(.Music { to: .All, track, next })
+        .Intermission => r.say(.Intermission { to: .All })
+        .Finale { text } => r.say(.Finale { to: .All, text: text.clone() })
+        .Cutscene { text } => r.say(.Cutscene { to: .All, text: text.clone() })
+        .SellScreen => r.say(.SellScreen { to: .All })
+        .BonusFlash => r.say(.BonusFlash { to: .All })
+        .Pause { is_paused } => r.say(.Print { client: .None, text: .Plain(if is_paused { b"The game is paused.\n".to_vec() } else { b"The game goes on.\n".to_vec() }) })
+        .Nothing | .Disconnect | .Welcome(_) | .Signon(_) | .Time(_) | .Status(_) | .Baseline { .. } | .Update { .. } => {}
+        .Camera { .. } | .Command { .. } | .Sky { .. } | .Fog { .. } | .Achievement { .. } => {}
+    }
+}
+
+/// Sees to it that a player is on the list of scores.
+fn Report.list_player(mut r: Report, player: u8) {
+    let missing = std.u64.saturating_sub(player.to_u64() + 1, r.scores.len())
+    r.scores.append_move(Vec.filled(missing, Score.default()))
+}
+
+/// The file of a model or a sound, by its number.
+fn Report.model(r: Report, number: u32) -> Option<str> { if number == 0 { .None } else { r.models.get_cloned(number.to_u64() - 1) } }
+
+fn Report.sound(r: Report, number: u32) -> Option<str> { if number == 0 { .None } else { r.sounds.get_cloned(number.to_u64() - 1) } }
+
+/// The same number as `qcserver` has it.
+fn Report.model_id(r: Report, number: u32) -> Option<qcserver.ModelId> {
+    if number == 0 || number.to_u64() > r.models.len() { .None } else { .Some(qcserver.ModelId { index: number }) }
+}
+
+/// An entity as the client shows it. No protocol says whether anybody can bump into it.
+fn Report.thing(r: Report, entity: u32, look: protocol.Look, is_stepping: bool) -> qcserver.Thing {
+    qcserver.Thing {
+        entity: qcvm.Entity { index: entity }
+        model: r.model_id(look.model)
+        frame: look.frame.to_i32()
+        skin: look.skin.to_i32()
+        colormap: look.colormap.to_i32()
+        colours: r.colours_of(look.colormap)
+        effects: effects_in(look.effects)
+        origin: spot_in(look.origin)
+        angles: angles_in(look.angles)
+        is_stepping
+        is_solid: true
+        placing: if entity == r.player.index { .OnPlayer } else { .InLevel }
+        looks: looks_in(look)
+    }
+}
+
+/// The colours of the player with that number.
+priv fn Report.colours_of(r: Report, colormap: u32) -> Option<i32> {
+    if colormap == 0 { return .None }
+    let score = r.scores.get_cloned(colormap.to_u64() - 1)?
+    .Some(score.colours.to_i32())
+}
+
+/// How everything is now, with these things in sight, which can be in any order. What has waited goes along.
+fn Report.snapshot(mut r: Report, move seen: Vec<qcserver.Thing>) -> Snapshot {
+    seen.sort_by_key { thing => thing.entity.index }
+    let things: Vec<qcserver.Thing> = []
+    // Nothing is in two places at once.
+    for thing in move seen { if things.is_empty() || things[things.len() - 1].entity != thing.entity { things.push(move thing) } }
+    r.waiting = 0
+    let view = qcserver.View {
+        time: r.time
+        camera: qcserver.Camera { entity: r.camera ?? r.player, eye: r.eye, angles: qcvm.ZERO }
+        status: r.status_now()
+        progress: r.progress
+        things
+    }
+    Snapshot { player: r.player, view, events: std.mem.take(mut r.events), scores: r.scores.clone() }
+}
+
+priv fn Report.status_now(r: Report) -> qcserver.Status {
+    let s = r.status
+    qcserver.Status {
+        health: s.health
+        armour: count_in(s.armour)
+        items: s.items.cast_signed()
+        weapon: weapon_in(s.weapon, r.has_weapon_numbers)
+        weapon_model: r.model_id(s.weapon_model)
+        weapon_frame: count_in(s.weapon_frame)
+        ammo: count_in(s.ammo)
+        shells: count_in(s.shells)
+        nails: count_in(s.nails)
+        rockets: count_in(s.rockets)
+        cells: count_in(s.cells)
+        velocity: spot_in(s.velocity)
+        punch: angles_in(s.punch)
+        is_on_ground: s.is_on_ground
+        is_in_water: s.is_in_water
+    }
+}
+
+priv fn count_in(x: u32) -> i32 { std.num.min(x, 65_535).to_i32() }
+
+/// The bit of the weapon in hand. That of the axe is too high for a byte, so nothing at all stands for it.
+priv fn weapon_in(code: u8, is_number: bool) -> i32 {
+    if is_number { if code < 32 { (1u32 << code.to_u32()).cast_signed() } else { 0 } } else if code == 0 { AXE } else { code.to_i32() }
+}
+
+/// A server that knows of coloured glows sends the plain one too, for players who don't.
+priv fn effects_in(bits: u32) -> i32 {
+    let effects = (bits & 255).to_i32()
+    if effects & (qcserver.EF_BLUE | qcserver.EF_RED) != 0 { effects & ~qcserver.EF_DIMLIGHT } else { effects }
+}
+
+/// How something looks beyond its model. `protocol.alpha_from` goes the other way.
+fn looks_in(look: protocol.Look) -> qcserver.Looks {
+    let strength: Option<f32> = if look.alpha == 0 { .None } else { .Some((look.alpha.to_f32() - 1.0) / 254.0) }
+    qcserver.Looks { strength, scale: std.num.max(look.scale, 1).to_f32() / 16.0 }
+}
+
+/// A place that a level can have.
+fn spot_in(v: bsp.Vec3) -> qcvm.Vec3 { qcvm.vec3(coordinate_in(v.x), coordinate_in(v.y), coordinate_in(v.z)) }
+
+priv fn coordinate_in(x: f32) -> f32 { if x.is_finite() { std.f32.clamp(x, -EDGE, EDGE) } else { 0.0 } }
+
+/// Angles of no more than a few turns, so that sums of them stay exact.
+fn angles_in(v: bsp.Vec3) -> qcvm.Vec3 { qcvm.vec3(angle_in(v.x), angle_in(v.y), angle_in(v.z)) }
+
+priv fn angle_in(x: f32) -> f32 { if x.abs() <= 1080.0 { x } else if x.is_finite() { x - (x / 360.0).floor() * 360.0 } else { 0.0 } }
+
+priv fn burst_in(kind: protocol.Burst) -> qcserver.Burst {
+    match kind {
+        .Spike => .Spike
+        .SuperSpike => .SuperSpike
+        .Gunshot => .Gunshot
+        .Explosion => .Explosion
+        .TarExplosion => .TarExplosion
+        .WizardSpike => .WizardSpike
+        .KnightSpike => .KnightSpike
+        .LavaSplash => .LavaSplash
+        .Teleport => .Teleport
+    }
+}
+
+priv fn beam_in(kind: protocol.Beam) -> qcserver.Beam {
+    match kind {
+        .Lightning1 => .Lightning1
+        .Lightning2 => .Lightning2
+        .Lightning3 => .Lightning3
+        .Rope => .Rope
+    }
+}

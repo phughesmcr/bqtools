@@ -1,0 +1,160 @@
+namespace play
+
+/// The messages with which a server begins a level: `start`, a player and a door in it, and a torch's sound.
+fn opening(title: [u8]) -> Vec<u8> {
+    let w = protocol.Writer.new(protocol.NETQUAKE)
+    let _ = w.try_push(.Welcome(protocol.Welcome {
+        protocol: protocol.NETQUAKE, max_players: 2, is_deathmatch: false, title: title.to_vec()
+        models: ["maps/start.bsp", "progs/player.mdl", "progs/s_spot.spr"], sounds: ["misc/talk.wav", "ambience/fire1.wav"]
+    }))
+    let _ = w.try_push(.Baseline { entity: 1, look: protocol.Look { model: 2, origin: bsp.vec3(8.0, 0.0, 24.0) } })
+    let _ = w.try_push(.LightStyle { style: 1, pattern: b"az".to_vec() })
+    let _ = w.try_push(.Signon(1))
+    let _ = w.try_push(.Camera { entity: 1 })
+    let _ = w.try_push(.Signon(2))
+    let _ = w.try_push(.Signon(3))
+    w.bytes.clone()
+}
+
+/// Everything at some time: the player stands at `x`, with `health`.
+fn moment_at(time: f32, x: f32, health: i32) -> Vec<u8> {
+    let w = protocol.Writer.new(protocol.NETQUAKE)
+    let _ = w.try_push(.Time(time))
+    let _ = w.try_push(.Status(protocol.Status { health, view_height: 22.0, weapon: 1, is_on_ground: true }))
+    let look = protocol.Look { model: 2, origin: bsp.vec3(8.0, 0.0, 24.0) }
+    let _ = w.try_push(.Update { entity: 1, changes: look.changes(protocol.Look { origin: bsp.vec3(x, 0.0, 24.0), ..look }) })
+    w.bytes.clone()
+}
+
+/// A recording of ten seconds, a snapshot every tenth, on which the player goes 10 units in each. After 5 seconds, the server says so.
+fn ten_seconds() -> Vec<u8> {
+    let file = demo.start(.None)
+    demo.push_frame(mut file, demo.Frame { angles: bsp.vec3(0.0, 0.0, 0.0), messages: opening(b"The Hall") })
+    for i in 0u64..=100 {
+        let messages = moment_at(1.0 + i.to_f32() * 0.1, i.to_f32(), 100 - i.to_i32())
+        if i == 50 { messages.append_move([8, 'h', 'a', 'l', 'f', '\n', 0]) }
+        demo.push_frame(mut file, demo.Frame { angles: bsp.vec3(0.0, i.to_f32(), 0.0), messages })
+    }
+    file
+}
+
+/// All that's due up to `now`: how many snapshots, and the last of them.
+fn play_to(mut f: Film, now: f64) -> (u64, Option<Snapshot>) {
+    f.go_on(now, false)
+    let count = 0u64
+    let last: Option<Snapshot> = .None
+    while f.take_due() is .Some(due) {
+        if due is .Told(.Over) { break }
+        if due is .Snapshot { snapshot, .. } {
+            count += 1
+            last = .Some(snapshot.clone())
+        }
+    }
+    (count, last)
+}
+
+/// The text of what was printed.
+fn printed(snapshot: Snapshot) -> Vec<Vec<u8>> {
+    let texts: Vec<Vec<u8>> = []
+    for event in snapshot.events {
+        if event is .Print { text: .Plain(text), .. } { texts.push(text.clone()) }
+    }
+    texts
+}
+
+fn film() -> Film fails { demo.Error } { Film.new("ten", ten_seconds(), false, 0.0)? }
+
+test "a recording comes out at the pace at which it was made" {
+    let f = film()?
+    let (first, start) = play_to(mut f, 0.0)
+    // The first shows at once, and the way to the second begins right away.
+    assert first == 2 && start is .Some(there) && there.view.status.health == 99
+    let (some, later) = play_to(mut f, 0.21)
+    assert some == 2 && later is .Some(there) && there.view.status.health == 97
+    assert (f.next_change() - 0.3).abs() < 0.001
+    // Held, it stays where it is, whatever time it is.
+    f.go_on(5.0, true)
+    assert f.take_due() is .None
+    let (more, _) = play_to(mut f, 5.1)
+    assert more == 1
+}
+
+test "a snapshot has the player, the eyes and what the player did" {
+    let f = film()?
+    f.jump(3.0)
+    let (_, there) = play_to(mut f, 0.0)
+    let .Some(snapshot) = there else { fail std.NotFound {} }
+    let view = snapshot.view
+    assert snapshot.player == PLAYER && view.camera.entity == PLAYER && view.things.len() == 1
+    assert view.camera.eye == view.things[0].origin.add(qcvm.vec3(0.0, 0.0, 22.0))
+    assert view.status.weapon == 1 && view.status.is_on_ground
+    assert snapshot.gaze is .Some(gaze) && gaze.y > 25.0
+}
+
+test "a recording can have its own music" {
+    let track = 7u8
+    let file = demo.start(.Some(track.to_u32()))
+    let messages = opening(b"The Hall")
+    let w = protocol.Writer.new(protocol.NETQUAKE)
+    let _ = w.try_push(.Music { track: 2, next: 2 })
+    messages.append_move(w.bytes.clone())
+    messages.append_move(moment_at(1.0, 0.0, 50))
+    demo.push_frame(mut file, demo.Frame { angles: bsp.vec3(0.0, 0.0, 0.0), messages })
+    let (_, there) = play_to(mut Film.new("song", move file, false, 0.0)?, 0.0)
+    assert there is .Some(snapshot) && snapshot.events.any { event => event is .Music { track: 7, next: 7, .. } }
+}
+
+test "a jump ahead keeps what lasts, and one back starts over" {
+    let f = film()?
+    f.jump(7.0)
+    assert (f.passed - 7.0).abs() < 0.15
+    let is_there = false
+    while f.take_due() is .Some(due) {
+        if due is .Snapshot { snapshot, .. } && !is_there {
+            is_there = true
+            assert snapshot.view.status.health == 30 && printed(snapshot).is_empty()
+            assert snapshot.events.any { event => event is .LightStyle { style: 1, .. } }
+        }
+    }
+    assert is_there
+    f.jump(4.95)
+    assert (f.passed - 5.0).abs() < 0.15
+    let (_, last) = play_to(mut f, 0.5)
+    assert last is .Some(there) && there.view.status.health > 40
+    // Beyond the end, there's the last snapshot, and then nothing.
+    f.jump(1e9)
+    let (count, end) = play_to(mut f, 0.6)
+    assert count == 1 && end is .Some(there) && there.view.status.health == 0
+}
+
+test "a recording that broke off plays up to there" {
+    let file = ten_seconds()
+    file.truncate(file.len() - 7)
+    let f = Film.new("ten", move file, false, 0.0)?
+    f.jump(1e9)
+    let (_, end) = play_to(mut f, 0.0)
+    assert end is .Some(there) && there.view.status.health == 1
+    assert (try Film.new("none", b"nonsense".to_vec(), false, 0.0)) is .Err(_)
+}
+
+test "no recording brings a film down, whatever is in it" (seed: u64, mut tape: std.Tape) {
+    let file = ten_seconds()
+    for _ in 0..tape.pick(20) {
+        let at = tape.pick(file.len())
+        file[at] = tape.pick(256).to_u8()
+    }
+    let is_sane = true
+    if (try Film.new("x", move file, tape.bool(), 0.0)) is .Ok(f) {
+        let now: f64 = 0.0
+        for _ in 0..20 {
+            now += 0.2
+            if tape.pick(8) == 0 { f.jump(tape.pick(20).to_f64()) }
+            let (_, last) = play_to(mut f, now)
+            if last is .Some(there) {
+                if there.view.camera.eye.x.abs() > 1e7 || there.view.time < 0.0 { is_sane = false }
+                for thing in there.view.things { is_sane = is_sane && thing.origin.z.abs() <= 1e7 }
+            }
+        }
+    }
+    assert is_sane
+}

@@ -1,0 +1,178 @@
+/// A recording that plays.
+///
+/// It's read piece by piece as it plays, and nobody trusts what's in it. To jump ahead is to listen to all that's in
+/// between without showing it, and to jump back is to start over and do the same.
+namespace play
+
+struct Film {
+    name: str
+    priv bytes: Vec<u8>
+    /// Where each message is among those.
+    priv cuts: Vec<Cut> = []
+    priv next: u64 = 0
+    priv has_weapon_numbers: bool
+    /// The track of music that it plays all the time, whatever the level asks for.
+    priv track: Option<u8>
+    priv listener: QuakeListener
+    priv queue: Queue = Queue {}
+    /// Where the screen is, in the level's time, and when it got there by the clock on the wall.
+    priv time: f64 = 0.0
+    priv moved: f64
+    /// How many seconds of the recording go by in one.
+    speed: f64 = 1.0
+    /// How much of the recording has shown, over all its levels, in seconds.
+    passed: f64 = 0.0
+    /// Where whoever made it looked, by the clock on the wall.
+    priv gaze: Motion = Motion.still(Pose.new(qcvm.ZERO, qcvm.ZERO))
+    /// Whether another one follows it.
+    is_in_loop: bool = false
+    timing: Option<Timing> = .None
+}
+
+/// A message in the file.
+@derive(Copy)
+priv struct Cut {
+    from: u64
+    len: u64
+    angles: bsp.Vec3
+}
+
+/// How fast this machine shows a recording that doesn't wait for the clock.
+@derive(Copy)
+struct Timing {
+    began: f64
+    frames: u64 = 0
+}
+
+/// How long a wait counts at most, in seconds. After a longer one, such as for a level to load, the recording goes on where
+/// it was.
+priv const LONGEST_PAUSE: f64 = 0.25
+
+fn Film.new(name: str, move bytes: Vec<u8>, has_weapon_numbers: bool, now: f64) -> Film fails { demo.Error } {
+    let cuts: Vec<Cut> = []
+    let reader = demo.Reader.new(bytes)?
+    loop {
+        let next = reader.next() catch { error =>
+            // One that broke off, as when an engine crashes, plays up to there.
+            if cuts.is_empty() { fail error } else { break }
+        }
+        let .Some(frame) = next else { break }
+        let len = frame.messages.len()
+        cuts.push(Cut { from: bytes.len() - reader.remaining() - len, len, angles: frame.angles })
+    }
+    let track: Option<u8> = if reader.track is .Some(number) { .Some(number.to_u8()) } else { .None }
+    Film { name: name.clone(), bytes, cuts, track, has_weapon_numbers, listener: QuakeListener.new(has_weapon_numbers), moved: now }
+}
+
+/// Lets time pass, unless the recording is held.
+fn Film.go_on(mut f: Film, now: f64, is_held: bool) {
+    if !is_held { f.time += std.f64.clamp(now - f.moved, 0.0, LONGEST_PAUSE) * f.speed }
+    f.moved = now
+}
+
+/// The next thing that's due by now.
+fn Film.take_due(mut f: Film) -> Option<Due> {
+    loop {
+        let before = f.queue.shown
+        // One that runs against the clock never waits.
+        let time = if f.timing is .None { f.time } else { std.f64.INFINITY }
+        if f.queue.next(time) is .Some(due) {
+            if due is .Snapshot { snapshot, .. } {
+                let next = snapshot.view.time
+                f.passed += std.f64.clamp(next - (before ?? next), 0.0, LONGEST_WAY)
+                if before is .None || next < f.time - LONGEST_WAY { f.time = next }
+            }
+            return .Some(match move due {
+                .Snapshot { snapshot, takes } => .Snapshot { snapshot, takes: takes / f.speed }
+                other => other
+            })
+        }
+        if !f.queue.is_empty() { return .None }
+        f.queue.add(f.read())
+    }
+}
+
+/// Has whoever watches look along `angles`, `takes` seconds from now.
+fn Film.look(mut f: Film, angles: qcvm.Vec3, takes: f64, now: f64) { f.gaze.go(Pose.new(qcvm.ZERO, angles), now, now + takes) }
+
+/// Where whoever made it looked at this moment.
+fn Film.gaze_at(f: Film, now: f64) -> qcvm.Vec3 {
+    let angles = f.gaze.at(now).angles
+    qcvm.vec3(angles.x, angles.y, angles.z)
+}
+
+/// When the next thing is due by the clock on the wall.
+fn Film.next_change(f: Film) -> f64 { if f.timing is .None && f.queue.shown is .Some(shown) { f.moved + (shown - f.time) / f.speed } else { 0.0 } }
+
+/// What the next message says. At the end, or where it makes no sense any more, that's that it's over.
+priv fn Film.read(mut f: Film) -> Vec<Told> {
+    if f.next == f.cuts.len() { return [.Over] }
+    let cut = f.cuts[f.next]
+    f.next += 1
+    let told = f.listener.hear(f.bytes[cut.from..cut.from + cut.len]) ?? return [.Over]
+    let gaze = angles_in(cut.angles)
+    let seen: Vec<Told> = []
+    for one in move told {
+        match move one {
+            .Snapshot(snapshot) => {
+                snapshot.gaze = .Some(gaze)
+                if f.track is .Some(track) {
+                    snapshot.events = [if event is .Music { to, .. } { .Music { to, track, next: track } } else { event.clone() } for event in snapshot.events]
+                }
+                seen.push(.Snapshot(snapshot))
+            }
+            other => seen.push(other)
+        }
+    }
+    seen
+}
+
+/// Goes to a place in the recording, so many seconds after its start. What's due next is how everything is there.
+fn Film.jump(mut f: Film, to: f64) {
+    let goal = std.f64.max(to, 0.0)
+    let is_back = goal < f.passed
+    if is_back {
+        f.next = 0
+        f.passed = 0.0
+        f.listener = QuakeListener.new(f.has_weapon_numbers)
+    }
+    let level: Option<FarLevel> = .None
+    let last: Option<Snapshot> = .None
+    let time: Option<f64> = if is_back { .None } else { f.queue.shown }
+    let lasting = qcserver.Lasting.default()
+    let music: Option<qcserver.Event> = .None
+    // What waits already comes first.
+    let told = if is_back { f.read() } else { f.queue.take_all() }
+    loop {
+        for one in move told {
+            match one {
+                .Level(next) => {
+                    level = .Some(next)
+                    lasting = qcserver.Lasting.default()
+                    last = .None
+                    time = .None
+                }
+                .Snapshot(snapshot) => {
+                    f.passed += std.f64.clamp(snapshot.view.time - (time ?? snapshot.view.time), 0.0, LONGEST_WAY)
+                    time = .Some(snapshot.view.time)
+                    for event in snapshot.events {
+                        lasting.keep(event)
+                        if event is .Music { .. } | .Intermission { .. } | .Finale { .. } { music = .Some(event.clone()) }
+                    }
+                    last = .Some(snapshot)
+                }
+                _ => {}
+            }
+        }
+        // There's nothing after the last message to go on to.
+        if last is .Some(_) && f.passed >= goal || f.next == f.cuts.len() { break }
+        told = f.read()
+    }
+    f.queue = Queue {}
+    if level is .Some(there) { f.queue.add([.Level(there)]) }
+    if last is .Some(snapshot) {
+        snapshot.events = lasting.events()
+        if music is .Some(event) { snapshot.events.push(event) }
+        f.queue.add([.Snapshot(snapshot)])
+    }
+}

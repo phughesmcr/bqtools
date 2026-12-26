@@ -1,0 +1,208 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Follows cl_demo.c and host_cmd.c in Quake and QuakeSpasm, and cl_demo.c in FTEQW. Copyright id Software and others: see COPYRIGHT.
+
+/// Recordings: plays them, one or a few in a loop, and looks around in them.
+namespace play
+
+/// The setting that says whether a game shows its recordings behind the title.
+priv const SHOWS_LOOP: str = "cl_startdemos"
+
+/// What the names of recordings end with. Without an ending, the first of these that's there counts.
+priv const FILM_ENDINGS: [str; 1] = [".dem"]
+
+/// How far an arrow key jumps in a recording, in seconds.
+priv const LEAP: f64 = 10.0
+
+/// How much slower and faster a recording can play than it was made.
+priv const SPEEDS: (f64, f64) = (0.1, 10.0)
+
+/// The recordings that play one after the other behind the title, and which is next.
+@derive(Default)
+struct Reel {
+    names: Vec<str>
+    next: u64
+}
+
+/// Takes a recording out.
+priv fn Reel.drop(mut r: Reel, name: str) {
+    let .Some(at) = r.names.find_index { known => known == name } else { return }
+    if at < r.next { r.next -= 1 }
+    r.names = [r.names[i].clone() for i in 0..r.names.len() if i != at]
+}
+
+/// Begins to record whatever the player sees from now on, over as many levels as it takes. `record NAME MAP` starts that
+/// level first.
+fn Session.record(mut s: Session, name: str, map: str, now: f64) needs { std.sys.Fs } {
+    if s.take is .Some(take) { return s.client.messages.say(readable("${take.name} is being recorded already, and stop ends that"), now) }
+    let .Some(folder) = s.folder else { return s.client.messages.say("Can't record: $NO_FOLDER", now) }
+    if s.is_watching() { return s.client.messages.say("Can't record a recording", now) }
+    if map.is_empty() && !s.has_level() { return s.client.messages.say("There's nothing to record, so say which level: record <name> <level>", now) }
+    let file = if name.is_empty() { next_take_name(folder, s.game.map) } else if std.text.ascii_lower_str(name).ends_with(TAKE) { name.clone() } else { "$name$TAKE" }
+    if (try folder.has_recording(file)) is .Err(error) { return s.client.messages.say(readable("Can't record: ${error.message()}"), now) }
+    s.client.messages.say(readable("Recording $file, until stop"), now)
+    s.take = .Some(Take.new(file))
+    if !map.is_empty() { s.commands.insert("map \"$map\"", .Player) }
+}
+
+/// What the files that we record end with.
+priv const TAKE: str = ".dem"
+
+/// The first name that no recording has yet: the level's, with a number.
+priv fn next_take_name(folder: engine.SaveFolder, map: str) -> str needs { std.sys.Fs } {
+    let level = map.replace("/", "-")
+    let number: u64 = 1
+    while folder.has_recording("$level-$number$TAKE") ?? false { number += 1 }
+    "$level-$number$TAKE"
+}
+
+/// Adds to a recording what the player sees now.
+fn Session.write_down(mut s: Session, snapshot: Snapshot, now: f64) {
+    let .Some(take) = s.take.take() else { return }
+    take.add(s.game.server, s.client.translation, snapshot) catch { kind => s.complain(kind, now) }
+    s.take = .Some(take)
+}
+
+/// Ends a recording, and puts it into the player's folder.
+fn Session.stop_recording(mut s: Session, now: f64) needs { std.sys.Fs } {
+    let .Some(take) = s.take.take() else { return }
+    let .Some(folder) = s.folder else { return }
+    let name = take.name.clone()
+    try { s.tell_of(name, folder.write_recording(name, take.file())?, now) } catch {
+        error => s.client.messages.say(readable("Can't save the recording: ${error.message()}"), now)
+    }
+}
+
+/// Plays a recording from the game's files, or one that the player has made.
+fn Session.play_film(mut s: Session, name: str, is_timed: bool, now: f64) needs { std.sys.Fs, qcvm.Console, Printed } {
+    if name.is_empty() { return s.client.messages.say("playdemo <name> : play a recording", now) }
+    let film = s.find_film(name, now) catch { CantPlay { why } => return s.client.messages.say(readable(why), now) }
+    if is_timed { film.timing = .Some(Timing { began: now }) }
+    // Whoever asks for one wants to see it, and not the menu.
+    s.client.cover = .None
+    s.start_film(move film, now)
+}
+
+/// Has a recording take the place of whatever shows.
+priv fn Session.start_film(mut s: Session, move film: Film, now: f64) needs { std.sys.Fs, qcvm.Console, Printed } {
+    s.stop_recording(now)
+    s.game.server.refuse_request()
+    s.commands.forget(.Game)
+    let _ = s.watch(move film, now)
+}
+
+priv fn Session.find_film(s: Session, name: str, now: f64) -> Film needs { std.sys.Fs } fails { CantPlay } {
+    let has_ending = FILM_ENDINGS.any { ending => std.text.ascii_lower_str(name).ends_with(ending) }
+    let names: Vec<str> = if has_ending { [name.clone()] } else { ["$name$ending" for ending in FILM_ENDINGS] }
+    let bytes = s.read_film(names)?
+    let .Some(found) = bytes else { fail CantPlay { why: "There's no recording called $name" } }
+    Film.new(name, found, s.game.server.vm.has_field(.Items2), now) catch { error => fail CantPlay { why: "Can't play $name: ${error.message()}" } }
+}
+
+/// The first of these files that there is. What the player has made comes before what the game has.
+priv fn Session.read_film(s: Session, names: [str]) -> Option<Vec<u8>> needs { std.sys.Fs } fails { CantPlay } {
+    if s.folder is .Some(folder) {
+        for name in names {
+            // A name that the folder refuses can still be that of a file of the game.
+            if (try folder.read_recording(name)) is .Ok(.Some(bytes)) { return .Some(bytes) }
+        }
+    }
+    let .Some(file) = s.game.find_first(names) else { return .None }
+    let wanted: Set<str> = Set.new()
+    wanted.insert(file.clone())
+    let files = s.game.read_files(wanted)
+    if files.damaged.get_view(file) is .Some(why) { fail CantPlay { why: "Can't read $file: $why" } }
+    files.bytes.get_cloned(file)
+}
+
+/// Takes note of the recordings that a game has for its title, and plays them unless something else is going on.
+fn Session.set_loop(mut s: Session, names: [str], now: f64) needs { std.sys.Fs, qcvm.Console, Printed } {
+    s.reel = Reel { names: names.to_vec(), next: 0 }
+    if s.is_set_up && !s.has_level() && !s.is_away() { s.play_loop(now) }
+}
+
+/// Leaves the level for the title, with the game's own recordings behind it.
+fn Session.go_to_title(mut s: Session, now: f64) needs { std.sys.Fs, qcvm.Console, Printed } {
+    s.stop_recording(now)
+    s.leave_level()
+    s.play_loop(now)
+}
+
+/// Plays the game's own recordings behind the menu, unless the player has turned that off.
+fn Session.play_loop(mut s: Session, now: f64) needs { std.sys.Fs, qcvm.Console, Printed } {
+    if s.menu is .Some(_) && s.game.server.read_setting(SHOWS_LOOP) != 0.0 { s.play_next(now) }
+}
+
+/// Goes on with the next recording of the loop. One that can't play is out of it, and if none can, there's the title again.
+fn Session.play_next(mut s: Session, now: f64) needs { std.sys.Fs, qcvm.Console, Printed } {
+    while !s.reel.names.is_empty() {
+        s.reel.next %= s.reel.names.len()
+        let name = s.reel.names[s.reel.next].clone()
+        let .Ok(film) = try s.find_film(name, now) else {
+            s.reel.drop(name)
+            continue
+        }
+        s.reel.next += 1
+        film.is_in_loop = true
+        return s.start_film(move film, now)
+    }
+    if s.visit is .Some(_) { s.leave_level() }
+}
+
+/// Goes on after a recording whose level isn't here.
+fn Session.skip_film(mut s: Session, now: f64) needs { std.sys.Fs, qcvm.Console, Printed } {
+    if s.take_film() is .Some(film) && film.is_in_loop {
+        s.reel.drop(film.name)
+        return s.play_next(now)
+    }
+    s.go_to_title(now)
+}
+
+/// Jumps in the recording that plays: to `1:30` or `90`, or ahead and back with `+10` and `-10`.
+fn Session.jump(mut s: Session, text: str, now: f64) needs { std.sys.Fs, qcvm.Console, Printed } {
+    let .Some(seconds) = seconds_in(text) else { return s.client.messages.say("demo_jump <+seconds, -seconds or minutes:seconds> : go to another place in a recording", now) }
+    let is_step = text.starts_with("+") || text.starts_with("-")
+    s.jump_film(seconds, is_step, now)
+}
+
+priv fn Session.jump_film(mut s: Session, seconds: f64, is_step: bool, now: f64) needs { std.sys.Fs, qcvm.Console, Printed } {
+    let .Some(film) = s.take_film() else { return s.client.messages.say("There's no recording to jump in", now) }
+    film.jump(if is_step { film.passed + seconds } else { seconds })
+    // What was on its way in the view has nothing to do with the new place.
+    s.inside.stage = .None
+    s.client.see_anew()
+    let _ = s.watch(move film, now)
+}
+
+/// So many seconds, or minutes and seconds.
+priv fn seconds_in(text: str) -> Option<f64> {
+    let parts = text.split(":")
+    let last = std.num.parse_f64(parts[parts.len() - 1]) ?? std.f64.NAN
+    let minutes = if parts.len() == 2 { std.num.parse_f64(parts[0]) ?? std.f64.NAN } else { 0.0 }
+    let seconds = minutes * 60.0 + last
+    if parts.len() <= 2 && seconds.abs() < 1e6 { .Some(seconds) } else { .None }
+}
+
+/// Plays the recording faster or slower. At 1 it's as fast as it was made.
+fn Session.set_film_speed(mut s: Session, speed: f64, now: f64) {
+    let .Some(film) = s.take_film() else { return s.client.messages.say("There's no recording that could play faster", now) }
+    if speed > 0.0 { film.speed = std.f64.clamp(speed, SPEEDS.0, SPEEDS.1) }
+    s.client.messages.say("The recording plays at ${(film.speed * 100.0).round().to_i64()} %", now)
+    s.visit = .Some(.Recording(film))
+}
+
+/// Does what a key says while a recording shows. As in Quake, most of them open the menu in front of the game's own.
+fn Session.press_in_film(mut s: Session, key: Key, now: f64) needs { std.sys.Fs, qcvm.Console } {
+    let .Some(.Recording(film)) = s.visit else { return }
+    let speed = film.speed
+    let name = key.name ?? ""
+    match name {
+        _ if s.keeps_command(name) => s.run_key(key, now)
+        _ if film.is_in_loop => s.open_menu(.Main, now)
+        "SPACE" | "PAUSE" => s.put_cover(.Pause)
+        "RIGHTARROW" => s.commands.add("demo_jump +$LEAP", .Player)
+        "LEFTARROW" => s.commands.add("demo_jump -$LEAP", .Player)
+        "UPARROW" => s.set_film_speed(speed * 2.0, now)
+        "DOWNARROW" => s.set_film_speed(speed / 2.0, now)
+        _ => s.run_key(key, now)
+    }
+}

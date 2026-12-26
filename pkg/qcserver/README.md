@@ -24,6 +24,8 @@ loop {
 
 A player's machine can run a program of its own, as [qcclient](../qcclient/README.md) does. After `server.set_program(player, true)`, things with a `SendEntity` are no longer in the view. `server.news(player)` has what each of them says about itself, once whenever that has changed. If a packet with some of it gets lost, `server.tell_again` has it come once more. `server.hear_plea(player, plea)` runs the function `CSEv_NAME_TYPES` that such a program asks for with `sendevent`. A message that starts with `SVC_CGAMEPACKET` comes as an `Event.Message`.
 
+For a level whose game runs on another machine, `server.visit_level` has it know all this without running anything, and `server.relay(event)` takes what the other machine says happened.
+
 `server.state()` is all of a running level as plain data, and `restore` goes on from it, also with a program that was changed since. In the same one, the game goes on exactly as it would have. `state.to_save(program, "the Slipgate Complex")` turns it into a saved game, and `State.from_save(text, program)` turns that back: see [below](#saved-games).
 
 Boxes of ammunition and health are levels of their own, in files like `maps/b_shell0.bsp`. Before `enter_level`, `server.missing_models(level)` says which of those it could use, and `add_brush_file` gives it one.

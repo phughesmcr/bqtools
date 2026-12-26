@@ -20,6 +20,15 @@ loop {
 - **Each player only hears of what may be in sight**, from `Server.view`, and only what differs from how it was at first.
 - **What has to arrive does.** Names, prints and explosions that a program marks so go in `send`, and where things are now in `send_loose`.
 
+## Recording a game
+
+A `Recorder` writes down what one player sees, as this server would say it to a `QuakeSpasm`. It takes a `View`, events and scores, so a client can record a game that runs on another machine too, and begin in the middle of a level:
+
+```rust
+let recorder = serve.Recorder.new(game.server, player, view, scores, translation)?
+for messages in recorder.tell(view, events, scores) { demo.push_frame(mut file, demo.Frame { angles, messages }) }
+```
+
 ## Players are strangers
 
 - They can steer themselves, say who they are, talk, leave, and ask for `ping` and `status`. Everything else goes to the program, if it wants to know, or nowhere. There is no `rcon`, nobody can pause the game or change the level, and nobody can cheat until the host sets `sv_cheats 1`.
@@ -43,5 +52,6 @@ loop {
 | [sight.blood](sight.blood) | What a player sees in a frame |
 | [notice.blood](notice.blood) | What happens in the game, as messages |
 | [board.blood](board.blood) | Names, colours and scores |
+| [recorder.blood](recorder.blood) | The game of one player, for a recording |
 | [mail.blood](mail.blood) | Messages in portions of the right size |
 | [plain.blood](plain.blood) | Text without colours |
