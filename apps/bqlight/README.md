@@ -1,6 +1,6 @@
 # bqlight
 
-`bqlight` lights a level: it works out how bright every place on its walls is, from the lamps in it, and writes that into the level. It takes the place of the `light` tools of id and of ericw-tools. The work itself is done by a library, [light](../../pkg/light/README.md), which also says which keys of a lamp count and what isn't there yet.
+`bqlight` works out how bright every place on a level's walls is, from the lamps in it, and writes that into the level. It takes the place of the `light` tools of id and of ericw-tools. [light](../../pkg/light/README.md) says which keys of a lamp count and what isn't there yet.
 
 From the root of the repository:
 
@@ -24,15 +24,15 @@ blood build bqlight.main
 | `--hdr` | Adds light that can be brighter than white, for some engines. There's no `.lit` file then, so others show the level without colours |
 | `--lux` | Writes a `.lux` file too, which says where the light comes from. [Some engines](../../pkg/light/README.md#more-for-some-engines) need that for textures with bumps |
 | `--bspx` | Puts the colours, and with `--lux` where the light comes from, into the level itself instead of files beside it |
-| `--only-colours` | Leaves the level as it is, and only writes a `.lit` file for it, so that those without the file can still join a game with the same level. The light goes where the level's own is, so a face gets none in a style that it didn't have |
-| `--palette FILE` | The game's 256 colours, for levels whose walls colour the light that they throw back (`_bouncecolorscale`) or shine in their own colour (`_surface_radiosity`), whose lamps throw a picture (`_project_texture`), or whose glass has colours. `FILE` can be `pak0.pak:gfx/palette.lmp`. Without this, it's the one in the game's folder |
-| `--world KEY=VALUE` | A key for the world while it's lit, such as [`_bounce=1`](../../pkg/light/README.md#bounces) or [`_dirt=1`](../../pkg/light/README.md#dirt), whatever the map says. It can be there more than once, and the level's own keys stay as they are |
-| `--game-folder DIR` | Where the game's files are, for a level that isn't in its `maps` folder. It can be there more than once |
-| `--std=light` | Does it as id's `light` did, with [its flaws](../../pkg/light/README.md#differences). Without it, it's `--std=bqlight` |
+| `--only-colours` | Leaves the level as it is, and only writes a `.lit` file for it, so that players without the file can still join a game with it. A face gets no light in a style that it didn't have |
+| `--palette FILE` | The game's 256 colours, for levels whose walls colour the light that they throw back (`_bouncecolorscale`) or shine in their own colour (`_surface_radiosity`), whose lamps throw a picture (`_project_texture`), or whose glass has colours. `FILE` can be `pak0.pak:gfx/palette.lmp`. The default is the one in the game's folder |
+| `--world KEY=VALUE` | A key for the world while it's lit, such as [`_bounce=1`](../../pkg/light/README.md#bounces) or [`_dirt=1`](../../pkg/light/README.md#dirt), whatever the map says. It can be repeated, and the level's own keys stay as they are |
+| `--game-folder DIR` | Where the game's files are, for a level that isn't in its `maps` folder. It can be repeated |
+| `--std=light` | Does it as id's `light` did, with [its flaws](../../pkg/light/README.md#differences). The default is `--std=bqlight` |
 
-The options of ericw's `light` work too, [as far as there's need for them](../bqbsp/README.md#old-profiles-and-scripts): `-extra4` is `--extra4`. Those that are keys of the world as well go there: `-bounce 3` is `--world _bounce=3`. After `qbsp -onlyents`, scripts call `light -onlyents` too. Nothing is left to do then, and it only says so.
+The options of ericw's `light` work too, [as far as there's need for them](../bqbsp/README.md#old-profiles-and-scripts): `-extra4` is `--extra4`. Those that are keys of the world as well go there: `-bounce 3` is `--world _bounce=3`. `light -onlyents`, which scripts call after `qbsp -onlyents`, has nothing to do here, and only says so.
 
-If a lamp has a colour, the colours go into a `.lit` file beside the level, which most engines read. If there's a `.lit` file from before and no colour any more, it's written again without any. A `.lux` file from before is made again too, since it would be wrong for the new light.
+If a lamp has a colour, the colours go into a `.lit` file beside the level, which most engines read. A `.lit` or `.lux` file from before is made again too, so that it fits the new light.
 
 id's levels have no coloured lamps, but walls can colour the light that they throw back. This gives one such light, and its file stays as it is:
 
@@ -42,7 +42,7 @@ id's levels have no coloured lamps, but walls can colour the light that they thr
 
 For other lamps in a level that has to stay, put them into a copy with [`bqbsp --only-entities`](../bqbsp/README.md), and light that with `--only-colours -o LEVEL`.
 
-If there's a `NAME.texinfo.json` beside `NAME.bsp`, `bqlight` reads it. [bqbsp](../bqbsp/README.md) and `qbsp` of ericw-tools put it there, and it says what single brushes ask for, such as a [least light](../../pkg/light/README.md#models) or [smooth edges](../../pkg/light/README.md#curved-walls). A damaged one, or one for another level, is ignored with a warning.
+`bqlight` reads the `NAME.texinfo.json` that [bqbsp](../bqbsp/README.md) and ericw-tools' `qbsp` put beside `NAME.bsp`. It says what single brushes ask for, such as a [least light](../../pkg/light/README.md#models) or [smooth edges](../../pkg/light/README.md#curved-walls). A damaged one, or one for another level, is ignored with a warning.
 
 It reads and writes levels for Quake, Hexen II, Half-Life and Quake II, and lights each [as its own game does](../../pkg/light/README.md#other-games). For some of that it needs files of the game. It looks for them in the folder that `maps` is in, and beside that in `id1`, `data1`, `valve` or `baseq2`:
 
@@ -54,13 +54,13 @@ It reads and writes levels for Quake, Hexen II, Half-Life and Quake II, and ligh
 
 They can be in a PAK. Without them, walls are grey. The light of the last two has colours in the level itself, so there's no `.lit`, and `--std=light` isn't for them.
 
-What a level asks for and doesn't get, it says once for each key:
+It names each key that it doesn't know once:
 
 ```text
 bqlight: ignored `_surflight_atten`, which 1 entity has
 ```
 
-`compare` goes through the samples of all faces, without their colours. Finer ones only count if both levels have them in the same places:
+`compare` goes through the samples of all faces, without their colours:
 
 ```text
 $ ./bqlight id1/pak0.pak:maps/e1m1.bsp --std=light --extra -o e1m1.bsp
