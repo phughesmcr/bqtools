@@ -306,7 +306,7 @@ Light makes a texture up to twice as bright as it was painted. If it would be mo
 
 Quake's own renderer had only white light, in 64 steps of brightness, and every step took its colours from the palette. This one has all colours of light and no steps, so a dark corner has no bands in it. Coloured light comes from a `.lit` file, from the block `LIGHTING_E5BGR9` or `RGBLIGHTING` in the level, whichever is there first, or from the level itself in Quake II and Half-Life. That first block has the light that can be brighter than white, and so can a `.lit` file: see `bsp.read_bright_lit`. Where the block `DECOUPLED_LM` has finer samples for the faces, they are used. The starts of `e1m1` and `start` were drawn with the light that ericw-tools puts into these blocks, `LMSHIFT` and `LIGHTGRID_OCTREE`, and look right with each.
 
-An explosion, a rocket or a shot lights up what's around it for as long as it's there. The scene says where such lamps are in this frame, how far each one reaches, and its colour, which can be more than 1. It can also be less than 0, and then the lamp takes light away:
+An explosion, a rocket or a shot lights up what's around it for as long as it's there. The scene says where such lamps are in this frame, how far each one reaches, and its colour, which can be more than 1. It can also be less than 0, and then the lamp takes light away from the level, but not from the models near it:
 
 ```text
 let blast = render.Lamp { place, radius: 350.0, colour: [4.0, 2.0, 0.5] }
