@@ -50,7 +50,7 @@ Anybody can run a server, and what it says can be made to do harm:
 - **No bytes trap, loop or take much memory.** A length never comes from the bytes, things in sight are 2,048 at most and players 256, and an unknown message ends the game with an `Error`. A line of commands has at most 2,048 letters.
 - **A server's commands don't run here.** `Guest` knows the few that are about the connection. All others come out as `News.Command`, and are text. Whoever runs them must let them do no more than a game's own program may: no binding of keys, no changes to settings that are saved.
 - **Only packets from the server's address count**, and only with a number higher than the last one.
-- **A file is asked for only if the player's side wants it, and only one at a time.** `may_download` says yes to levels, models, sounds and pictures in their own folders. Names with `..`, a leading dot, a colon or a backslash are refused, and so are programs, configs and the names that Windows has for devices. A file ends at 256 MiB. Put it where nothing is overwritten.
+- **A file is asked for only if the player's side wants it, and only one at a time.** `may_download` says yes to levels, models, sounds and pictures in their own folders. Names with `..`, a leading dot, a colon or a backslash are refused, and so are programs, configs and the names that Windows has for devices. A file ends at 256 MiB, and a skin at 128 KiB. Put it where nothing is overwritten.
 
 It hides nothing: whoever is between a player and the server can read and change everything, as in QuakeWorld.
 

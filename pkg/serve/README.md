@@ -79,7 +79,7 @@ It goes back 200 milliseconds at most, which is why the last row is what it is. 
 
 ### Files that a player lacks
 
-A server can give players the level, its models and its sounds: `gives_files`, which `hand_out` takes from the setting `sv_downloads` and which is off at first. Only QuakeWorld's protocol has a way for that. It goes in chunks, as FTEQW and our own clients ask for them, and from its source ezQuake too. A player gets only what the level names, and only what [engine](../engine/README.md#what-a-guest-may-have) lets go, half a megabyte a second at most.
+A server can give players the level, its models and its sounds: `gives_files`, which `hand_out` takes from the setting `sv_downloads` and which is off at first. Only QuakeWorld's protocol has a way for that. It goes in chunks, as FTEQW and our own clients ask for them, and from its source ezQuake too. A player gets only what the level names and the skins that players wear, and only what [engine](../engine/README.md#what-a-guest-may-have) lets go, half a megabyte a second at most.
 
 A level of 1.3 megabytes came over the relay whole, joining included, so soon after FTEQW's machine asked to join: 5.1 seconds at 0 ms, 5.7 at 50 ms, 8.5 at 100 ms with 5% loss, and 8.7 at 200 ms with 5%. Our own client took about 3 seconds at 50 ms and 5 at 100 ms with 5% loss.
 
@@ -123,7 +123,7 @@ With the levels of the demo from November 1997, up to three of our own clients p
 
 ### What stays out
 
-Skins and the short message for nails. Players of QuakeWorld who don't know chunks get no files. A camera that a program sets elsewhere doesn't show, and changes to `sv_friction` and `sv_accelerate` count from the next level. In Hexen II, nobody sees the colours that another player chose.
+The short message for nails. Players of QuakeWorld who don't know chunks get no files. A camera that a program sets elsewhere doesn't show, and changes to `sv_friction` and `sv_accelerate` count from the next level. In Hexen II, nobody sees the colours that another player chose.
 
 ## Recording a game
 

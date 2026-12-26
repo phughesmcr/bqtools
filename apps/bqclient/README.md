@@ -195,7 +195,8 @@ A recording comes from anywhere, so it can only do what shows or sounds. It can'
 |---|---|
 | `topcolor 4`, `bottomcolor 12` | Only the shirt, or only the trousers |
 | `team red` | Your team, for servers of QuakeWorld. On ours, and on those of Quake, whoever wears the same trousers is in one team |
-| `skin NAME`, `setinfo NAME VALUE` | What else a server, its game or the others may want to know. An empty value takes it back |
+| `skin NAME` | [What you look like](#skins) on a server of QuakeWorld, and on ours |
+| `setinfo NAME VALUE` | What else a server, its game or the others may want to know. An empty value takes it back |
 | `userinfo` | All that you say |
 | `serverinfo` | What the server says about its game, on those of QuakeWorld and on our own |
 
@@ -221,6 +222,19 @@ If there's no game, the console says why: nobody answers there, the server is fu
 
 Some servers ask for a password. `password WORD; connect ADDRESS` says it, and so does `password WORD; reconnect` once a server has refused you. Only that one server hears it, as often as you come back to it. It's in no config, so you type it again the next time you start. To watch, say the one for watching. The word goes over the network as it is, so don't take one that you use elsewhere.
 
+### Skins
+
+In QuakeWorld a player can wear a skin of their own. It's a picture, `skins/NAME.pcx` in the game's folder, and only those who have it see it. Many collections of them are around, and with `cl_downloads 1` a skin that you lack comes from the server, if that has it. You choose how it all looks to you:
+
+| Setting | At first | |
+|---|---|---|
+| `noskins` | `0` | `1` shows nobody's skin, and `2` only those that you have, without asking the server for more |
+| `baseskin` | | The skin of whoever has none, or one that's missing |
+| `teamskin`, `enemyskin` | | The skin that your friends or your enemies wear for you, whatever they chose |
+| `teamcolor`, `enemycolor` | `off` | The same for their colours: `4`, or `4 12` for the shirt and the trousers |
+
+So `enemycolor 4; teamcolor 13` makes all enemies red and all friends blue. The last four work in any game with others, also in one of Quake's own. Your own body stays as it is. A server of QuakeWorld can forbid them.
+
 ### Watching
 
 `spectator 1; connect ADDRESS` joins a game only to watch it. That takes no player's place, and nobody can see you or shoot you. It works on servers of QuakeWorld and on our own, if they have room for it. You fly through walls and all, with `+jump` to rise and `+movedown` to sink, or see through a player's eyes:
@@ -235,11 +249,11 @@ You stay with that player over the next levels too. `chase_active 1` shows them 
 
 ### Missing levels
 
-`cl_downloads 1` lets servers of QuakeWorld, and our own, give you the levels, models and sounds that you lack. At first it's 0, and then the console says which level is missing. Only such files come, and no configs, nor programs, which [bqwindow](../bqwindow/README.md#the-status-bar) asks you about. They go into `downloads` in the folder of your saves, and the console names the place. The game looks there last, so none of them ever replaces a file that you have, and you can delete the folder at any time.
+`cl_downloads 1` lets servers of QuakeWorld, and our own, give you the levels, models, sounds and skins that you lack. At first it's 0, and then the console says which level is missing. Only such files come, and no configs, nor programs, which [bqwindow](../bqwindow/README.md#the-status-bar) asks you about. They go into `downloads` in the folder of your saves, and the console names the place. The game looks there last, so none of them ever replaces a file that you have, and you can delete the folder at any time.
 
 From FTEQW's server, 50 ms away, a level of 1.3 MB took 3 seconds. A server that gives one piece at a time takes a minute and a half for that. The screen shows how much is there, and `disconnect` ends it. Quake's own servers can't give files.
 
-`sv_downloads 1` does the same for guests of your own game, if they lack a level or a model that you have. id's levels and all else that people buy stay with you: [what a guest may have](../../pkg/engine/README.md#what-a-guest-may-have) is only what a mod or a mapper made.
+`sv_downloads 1` does the same for guests of your own game, if they lack a level, a model or a skin that you have. id's levels and all else that people buy stay with you: [what a guest may have](../../pkg/engine/README.md#what-a-guest-may-have) is only what a mod or a mapper made.
 
 ### Your own game
 
