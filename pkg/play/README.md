@@ -83,6 +83,7 @@ messages ─▶ a listener ─▶ Told ─▶ Queue, on time ────┘    
 - **[Session.show](session/session.blood) is the one place where a picture begins.** It hands the snapshot to the view, the ears, the status bar, and to the recording that the player makes.
 - **Our server knows the level too** when the game runs elsewhere, with `Server.visit_level`, but runs nothing in it. It says where the water is, how large a door is and what a model is called, as it does for a game of its own.
 - **On a QuakeWorld server, the player's own body is ahead** of all that. [WorldLink](net/world_link.blood) moves it with each step, over the level that's here anyway, and takes the steps again from where the server says that it was. If it was off, the eyes get to the right place within a tenth of a second.
+- **[Whoever only watches](session/spectator.blood)** gets the same snapshots. While they see through a player's eyes, no body of their own is ahead of that, and `Snapshot.gaze` says where to look, as in a recording.
 - **[A game's own program for players](session/program.blood)**, its `csprogs.dat`, starts with the first snapshot of a level, wherever the game runs. So it hears all that happens there. In a game elsewhere the server says which one it counts on, in `FarLevel.program`. That's the player's own if it's the same file. Otherwise it's one that the server gave, if `cl_download_csprogs` allows that, and then it runs as a stranger's. If it's neither, the player's own draws the status bar and no more. `s.has_program_for_server()` says whether the right one runs. What the server says about its game, such as `teamplay`, is what the program reads there. The server hears whether the right one runs. From then on its things describe themselves to the program, and the program can ask the server's with `sendevent`.
 - **[What a stranger may have us do](session/visit.blood)** is a short list of commands that show or sound. Nothing from a server or in a recording can touch keys, settings or files.
 
@@ -113,6 +114,11 @@ The menu follows id's, but for these:
 - **New game** for others begins as one for four who play together, and has only the rules that count in it. The next game for one player has none of them left. **Horde** is there where the game has levels for it, as `mg1` of the re-release does. A game that has only arenas, such as a capture the flag, begins as a deathmatch. The list has the levels first that are made for the kind of game. If the program can ask players for their team, that's the choice for teams.
 - A name counts with Enter or on the way to another line, and a colour at once. Quake has a line to accept both.
 - The list of saves has all that are in the folder, by any name, and no more than that. The newest is the first.
+
+Whoever only watches a game changes eyes with the same keys as in QuakeWorld, but for these:
+
+- `track` without a name goes to the next player, as in a recording. FTEQW says how to use it.
+- What picks a player by itself, such as `cl_autotrack` or `cl_hightrack`, isn't there.
 
 With `chase_active 1`, a camera follows the player. It looks at what the player aims at, as in QuakeSpasm, but for these:
 

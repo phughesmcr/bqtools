@@ -172,6 +172,18 @@ In a game of QuakeWorld or on our own server, your own machine moves you at once
 
 If there's no game, the console says why: nobody answers there, the server is full, or it has been silent for a minute.
 
+### Watching
+
+`spectator 1; connect ADDRESS` joins a game only to watch it. That takes no player's place, and nobody can see you or shoot you. It works on servers of QuakeWorld and on our own, if they have room for it. You fly through walls and all, with `+jump` to rise and `+movedown` to sink, or see through a player's eyes:
+
+| Key | Command | |
+|---|---|---|
+| Ctrl | `+attack` | See through a player's eyes, or fly on from there |
+| Space | `+jump` | Go to the next player. While you fly, it takes you up |
+| | `track NAME` | See through the eyes of that player. `track` alone goes to the next one, and `track off` lets you fly |
+
+You stay with that player over the next levels too. `chase_active 1` shows them from behind, and `record` records what you see. To play, say `spectator 0; reconnect`. The config doesn't keep `spectator`, so the next time you start, you come to play.
+
 ### Missing levels
 
 `cl_downloads 1` lets servers of QuakeWorld, and our own, give you the levels, models and sounds that you lack. At first it's 0, and then the console says which level is missing. Only such files come, and no configs, nor programs, which [bqwindow](../bqwindow/README.md#the-status-bar) asks you about. They go into `downloads` in the folder of your saves, and the console names the place. The game looks there last, so none of them ever replaces a file that you have, and you can delete the folder at any time.
@@ -197,7 +209,7 @@ The console then says where the others find you, such as `connect 192.168.1.5`. 
 | `skill 2` | How hard the next `map` is, from 0 to 3 |
 | `fraglimit 20`, `timelimit 15` | The level ends after so many kills by one player, or so many minutes. Both count at once |
 | `listen 0` | Nobody else can come, and those who are here stay. `listen` alone says how many are |
-| `maxspectators 2` | How many can come only to watch, [with FTEQW](../../pkg/serve/README.md#those-who-only-watch): 8 at first |
+| `maxspectators 2` | How many can come [only to watch](#watching): 8 at first, and up to 16 |
 | `port 26005` | Where they join from the next game on |
 | `status`, `kick NAME` | Who plays, and to show somebody out |
 | `sv_cheats 1` | Lets everyone use `god`, `give` and the like |
