@@ -25,6 +25,7 @@ while vm.resume()? is .Some(builtin) {
 
 - All opcodes of the original format (version 6), and those that Hexen 2 and FTEQW added: whole numbers, 64-bit ones, pointers, arrays, `switch` and more.
 - Every builtin that Quake offers to server code, and most of what [FTEQW](https://github.com/fte-team/fteqw), DarkPlaces, QuakeSpasm-Spiked and the rerelease added to them: text, buffers, tables, JSON, files, and entities and their fields. [Tables](table/table.blood) list them all, by subject. The ones that need a level are in [qcserver](../qcserver/README.md).
+- Hexen II's programs, and those of its mission pack Portal of Praevus. They have [other numbers](table/hexen.blood) for some builtins, and some of their own.
 - [The names](table/extensions.blood) by which a program asks with `checkextension` what it can use. A test looks up every builtin, field and global that a name stands for, so none promises what isn't there.
 - Memory that a program asks for with `memalloc`, 64 MB of it in all, and its other functions. A host reads a `struct` that a program points at with `vm.read_words(pointer, count)`.
 - The state of a program that runs, as plain data. `vm.state()` takes it, and `vm.restore(state)` goes on from it to the same result. Everything in it goes by name, so it also fits a program that was changed since, and `restore` says what that has no place for. As in FTEQW, blocks of `memalloc` aren't in it.
