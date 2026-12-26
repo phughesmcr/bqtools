@@ -10,14 +10,30 @@ namespace qcclient
 priv const STEP_LIMIT: u64 = 20_000_000
 
 pub struct Client {
-    /// The program has a server of its own around it, without a level. So it does sums, reads files and sets settings just as
+    /// The program has a server of its own around it. So it does sums, reads files, sets settings and moves its things just as
     /// the game's own program does.
     pub host: qcserver.Server
     pub gallery: Gallery
     pub page: Page = Page {}
     /// Text that the program wants in the middle of the screen, until somebody takes it.
     pub notices: Vec<Vec<u8>> = []
+    /// The views that it has asked for, the first below the others, and all of them below the page.
+    pub shots: Vec<Shot> = []
+    /// The one that it's putting together.
+    scene: Shot = Shot {}
+    /// Where it wants to hear from: the place, and the directions there.
+    pub listener: Option<(qcvm.Vec3, qcvm.Axes)> = .None
+    /// Where it has turned the player's head, until somebody takes it.
+    pub turned_to: Option<qcvm.Vec3> = .None
+    pub hands: Hands
     moment: Moment
+    wish: Wish = Wish { size: Spot {} }
+    /// What the program reads now, and the level's things as text, with how far it has got there.
+    letter: Letter = Letter {}
+    entities: Vec<u8> = []
+    reciting: Letter = Letter {}
+    /// Its own things for those of the game that describe themselves, by the number that they have there.
+    twins: Map<u32, qcvm.Entity>
     /// The start of a line that the program will get.
     unfinished: Vec<u8> = []
 }
@@ -31,6 +47,10 @@ pub struct Setting {
     pub seats: u64 = 1
     /// The engine's name.
     pub engine: str = ""
+    /// The level itself, if the program should draw what the player sees and not only a status bar, and the names of the game's
+    /// models by their numbers.
+    pub level: Option<qcserver.Level> = .None
+    pub models: Vec<str> = []
 }
 
 /// What to draw.
@@ -38,23 +58,32 @@ pub struct Setting {
 pub struct Wish {
     /// How large the page is, in units of the program's own. Status bars count on 320 at least.
     pub size: Spot
+    /// How many pixels each unit has.
+    pub scale: f32 = 1.0
     /// Whether the player wants to see how everyone does.
     pub shows_scores: bool = false
 }
 
 /// Whether the program has anything for a player's machine.
 pub fn is_for_players(program: progs.Program) -> bool {
-    for hook in [qcvm.Hook.DrawHud, .DrawScores] { if program.find_function(hook.name()) is .Some(_) { return true } }
+    for hook in [qcvm.Hook.UpdateView, .DrawHud, .DrawScores] { if program.find_function(hook.name()) is .Some(_) { return true } }
     false
 }
 
 /// Starts a program on a level. It reads files from `folders`, and shares the settings of `game`.
-pub fn Client.start(move program: progs.Program, folders: qcvm.Folders, setting: Setting, move moment: Moment, mut game: qcserver.Server) -> Client needs { qcvm.Console } fails { qcvm.Fault } {
-    let c = Client { host: qcserver.Server.new(move program), gallery: Gallery.open(folders), moment }
+pub fn Client.start(move program: progs.Program, folders: qcvm.Folders, move setting: Setting, move moment: Moment, mut game: qcserver.Server) -> Client needs { qcvm.Console } fails { qcvm.Fault } {
+    let c = Client { host: qcserver.Server.new(move program), gallery: Gallery.open(folders), moment, hands: Hands.default(), twins: Map.new() }
     c.host.vm.folders = folders.clone()
     c.host.vm.clock = game.vm.clock
     c.host.vm.step_limit = STEP_LIMIT
-    try { c.set_up(setting, game)? } catch {
+    let level = std.mem.take(mut setting.level)
+    try {
+        if level is .Some(level) {
+            c.entities = level.entities.clone()
+            c.host.look_on(setting.map, move level, setting.models)?
+        }
+        c.set_up(setting, game)?
+    } catch {
         kind => fail c.host.vm.stop(move kind)
     }
     let _ = c.run(.ClientInit, mut game) { mut vm =>
@@ -63,6 +92,7 @@ pub fn Client.start(move program: progs.Program, folders: qcvm.Folders, setting:
         vm.globals.set_word(progs.parm(1), vm.strings.add(std.bytes.of_str(setting.engine)))
         vm.globals.set_float(progs.parm(2), 1.0)
     }?
+    let _ = c.run(.WorldLoaded, mut game) { _ => {} }?
     c
 }
 
@@ -74,22 +104,45 @@ priv fn Client.set_up(mut c: Client, setting: Setting, game: qcserver.Server) fa
         let handle = c.host.vm.strings.keep(text.clone())
         if c.host.vm.has_field(field) { c.host.vm.set_word(qcvm.WORLD, field, handle)? }
     }
+    c.host.vm.time = c.moment.time
+    c.host.vm.set_optional(.Time, c.moment.time.to_f32())
     c.host.vm.set_optional(.Maxclients, setting.seats.to_f32())
     c.host.vm.set_optional(.PlayerLocalentnum, c.moment.player.index.to_f32())
     c.host.vm.set_optional(.PlayerLocalnum, c.moment.player.index.to_f32() - 1.0)
     for (global, name) in [(qcvm.Global.Deathmatch, "deathmatch"), (.Coop, "coop")] { c.host.vm.set_optional(global, words.atof(game.setting_text(name))) }
 }
 
+/// Whether the program draws all that the player sees: `shots`, and the page over them.
+pub fn Client.has_view(c: Client) -> bool { c.host.vm.hook(.UpdateView) is .Some(_) && !c.entities.is_empty() }
+
 /// Whether the program draws the status bar, so that nobody else should.
-pub fn Client.has_bar(c: Client) -> bool { c.host.vm.hook(.DrawHud) is .Some(_) }
+pub fn Client.has_bar(c: Client) -> bool { if c.has_view() { !c.shots.any { shot => shot.wants_bar } } else { c.host.vm.hook(.DrawHud) is .Some(_) } }
 
 /// Whether the program draws the end of a level.
 pub fn Client.has_scores(c: Client) -> bool { c.host.vm.hook(.DrawScores) is .Some(_) }
 
-/// Lets the program draw. What it draws is on the page afterwards.
+/// Lets the program draw. What it draws is on the page afterwards, and in `shots`.
 pub fn Client.draw(mut c: Client, move moment: Moment, wish: Wish, mut game: qcserver.Server) needs { qcvm.Console } fails { qcvm.Fault } {
-    c.tell(move moment)
     c.page.clear(wish.size)
+    c.wish = wish
+    c.shots.clear()
+    if c.has_view() {
+        let time = moment.time
+        c.scene = Shot {}
+        try { c.with(mut game) { mut c => c.live(time)? }? } catch {
+            kind => fail c.host.vm.stop(move kind)
+        }
+        c.tell(move moment)
+        c.scene = c.first_scene()
+        let is_covered = c.moment.is_covered
+        c.show_input(c.moment.input, 0.0)
+        let _ = c.run(.UpdateView, mut game) { mut vm =>
+            for (i, x) in [(0u64, wish.size.x), (1, wish.size.y), (2, if is_covered { 0.0 } else { 1.0 })] { vm.globals.set_float(progs.parm(i), x) }
+        }?
+        return
+    }
+    c.host.vm.time = moment.time
+    c.tell(move moment)
     // As in Ironwail, the end of a level has no bar.
     if c.moment.ending is .None { let _ = c.run(.DrawHud, mut game) { mut vm => pass_wish(mut vm, wish) }? }
     c.page.clip = .None
@@ -106,7 +159,6 @@ priv fn pass_wish(mut vm: qcvm.Vm, wish: Wish) {
 priv fn Client.tell(mut c: Client, move moment: Moment) {
     let passed = std.f64.max(moment.clock - c.moment.clock, 0.0)
     let time = moment.time.to_f32()
-    c.host.vm.time = moment.time
     c.host.vm.set_optional(.Time, time)
     c.host.vm.set_optional(.Frametime, passed.to_f32())
     c.host.vm.set_optional(.Clframetime, passed.to_f32())
@@ -115,6 +167,14 @@ priv fn Client.tell(mut c: Client, move moment: Moment) {
     c.host.vm.set_optional(.IntermissionTime, if moment.ending is .Some(ending) { ending.since.to_f32() } else { 0.0 })
     c.host.vm.set_optional(.TotalMonsters, moment.progress.monsters.to_f32())
     c.host.vm.set_optional(.TotalSecrets, moment.progress.secrets.to_f32())
+    let body = moment.things.find_index { thing => thing.entity == moment.player }
+    let place = if body is .Some(i) { moment.things[i].origin } else { moment.sight.eye }
+    for (global, v) in [(qcvm.Global.ViewAngles, moment.input.angles), (.PmoveOrg, place), (.PmoveVel, moment.status.velocity)] {
+        if c.host.vm.find_global(global) is .Some(at) { c.host.vm.globals.set_vector(at, v) }
+    }
+    c.host.vm.set_optional(.PmoveOnground, if moment.status.is_on_ground { 1.0 } else { 0.0 })
+    c.host.vm.set_optional(.Clientcommandframe, c.next_input().to_f32())
+    c.host.vm.set_optional(.Servercommandframe, c.next_input().to_f32() - 1.0)
     c.moment = moment
 }
 
@@ -122,21 +182,29 @@ priv fn Client.tell(mut c: Client, move moment: Moment) {
 fn Client.run(mut c: Client, hook: qcvm.Hook, mut game: qcserver.Server, pass: (mut qcvm.Vm) -> ()) -> bool needs { qcvm.Console } fails { qcvm.Fault } {
     let .Some(f) = c.host.vm.hook(hook) else { return false }
     pass(mut c.host.vm)
-    c.host.take_settings(game.lend_settings())
-    defer game.take_settings(c.host.lend_settings())
-    try { c.nest(f)? } catch {
+    try { c.with(mut game) { mut c => c.nest(f)? }? } catch {
         kind => fail c.host.vm.stop(move kind)
     }
     true
 }
 
+/// Does some work with the settings of `game`.
+fn Client.with(mut c: Client, mut game: qcserver.Server, work: (mut Client) -> () fails E) fails E {
+    c.host.take_settings(game.lend_settings())
+    defer game.take_settings(c.host.lend_settings())
+    work(mut c)?
+}
+
 /// Runs function `f` until it returns, doing what it asks for on the way.
-priv fn Client.nest(mut c: Client, f: u32) needs { qcvm.Console } fails { qcvm.Fault.Kind } {
+fn Client.nest(mut c: Client, f: u32) needs { qcvm.Console } fails { qcvm.Fault.Kind } {
     c.host.vm.start(f)?
     while c.host.vm.resume()? is .Some(builtin) {
         match builtin {
             .Drawing(call) => c.run_drawing(call)?
             .Clients(call) => c.run_clients(call)?
+            .Views(call) => c.run_views(call)?
+            .Reading(call) => c.run_reading(call)?
+            .Keys(call) => c.run_keys(call)?
             other => c.host.builtin(other)?
         }
     }

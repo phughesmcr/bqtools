@@ -1,0 +1,115 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Follows pr_csqc.c, cl_parse.c and common.c in FTEQW. Copyright id Software and others: see COPYRIGHT.
+
+/// What the game's own program has written for the one on this side: things that describe themselves, effects and messages.
+namespace qcclient
+
+/// Bytes that the program reads one after another.
+struct Letter {
+    bytes: Vec<u8> = []
+    at: u64 = 0
+}
+
+/// The next `count` bytes as a whole number, the lowest first. There's nothing after the end.
+priv fn Letter.take(mut l: Letter, count: u64) -> Option<u32> {
+    if l.bytes.len() - l.at < count {
+        l.at = l.bytes.len()
+        return .None
+    }
+    let number: u32 = 0
+    for i in 0..count { number |= l.bytes[l.at + i].to_u32() << (i * 8).to_u32() }
+    l.at += count
+    .Some(number)
+}
+
+/// The next bytes as a number with a sign. Programs of all engines get -1 after the end.
+priv fn Letter.take_signed(mut l: Letter, count: u64) -> i32 {
+    let .Some(number) = l.take(count) else { return -1 }
+    let unused = 32 - count.to_i32() * 8
+    number.to_i32() << unused >> unused
+}
+
+/// The bytes up to the next 0.
+priv fn Letter.take_text(mut l: Letter) -> Vec<u8> {
+    let text: Vec<u8> = []
+    while l.take(1) is .Some(byte) && byte != 0 { text.push(byte.to_u8()) }
+    text
+}
+
+/// Gives the program what an entity has written with its `SendEntity`, or that it's gone. Each has a thing of its own on this
+/// side, which is there from the first news on.
+pub fn Client.hear_news(mut c: Client, news: [qcserver.News], mut game: qcserver.Server) needs { qcvm.Console } fails { qcvm.Fault } {
+    if news.is_empty() { return }
+    try {
+        c.with(mut game) { mut c =>
+            for one in news {
+                if one.bytes is .Some(bytes) { c.update_twin(one.entity, bytes)? } else { c.remove_twin(one.entity)? }
+            }
+        }?
+    } catch {
+        kind => fail c.host.vm.stop(move kind)
+    }
+    c.letter = Letter {}
+}
+
+priv fn Client.update_twin(mut c: Client, entity: qcvm.Entity, bytes: [u8]) needs { qcvm.Console } fails { qcvm.Fault.Kind } {
+    let .Some(update) = c.host.vm.hook(.EntUpdate) else { return }
+    let known = if c.twins.get_cloned(entity.index) is .Some(twin) && c.host.vm.entities.is_in_use(twin) { twin } else { qcvm.WORLD }
+    let is_new = known == qcvm.WORLD
+    let twin = if is_new { c.host.vm.spawn()? } else { known }
+    if is_new {
+        c.twins.insert(entity.index, twin)
+        c.host.vm.set_float(twin, .Entnum, entity.index.to_f32())?
+    }
+    c.letter = Letter { bytes: bytes.to_vec() }
+    c.host.vm.set_me(twin)?
+    c.host.vm.globals.set_bool(progs.PARMS, is_new)
+    c.nest(update)?
+}
+
+/// Tells the program that a thing is gone. If it has nothing to say to that, its own one goes too.
+priv fn Client.remove_twin(mut c: Client, entity: qcvm.Entity) needs { qcvm.Console } fails { qcvm.Fault.Kind } {
+    let .Some(twin) = c.twins.remove(entity.index) else { return }
+    if !c.host.vm.entities.is_in_use(twin) { return }
+    c.host.vm.set_me(twin)?
+    if c.host.vm.hook(.EntRemove) is .Some(remove) { return c.nest(remove)? }
+    c.host.unlink(twin)
+    c.host.vm.remove(twin)?
+}
+
+/// Gives the program a message that the game has written for it.
+pub fn Client.hear_message(mut c: Client, bytes: [u8], mut game: qcserver.Server) needs { qcvm.Console } fails { qcvm.Fault } { let _ = c.reads(.ParseEvent, bytes, mut game)? }
+
+/// Gives the program an effect as the game has written it, and returns whether it shows that itself.
+pub fn Client.takes_effect(mut c: Client, bytes: [u8], mut game: qcserver.Server) -> bool needs { qcvm.Console } fails { qcvm.Fault } { c.reads(.ParseTempEntity, bytes, mut game)? }
+
+priv fn Client.reads(mut c: Client, hook: qcvm.Hook, bytes: [u8], mut game: qcserver.Server) -> bool needs { qcvm.Console } fails { qcvm.Fault } {
+    c.letter = Letter { bytes: bytes.to_vec() }
+    let is_taken = c.takes(hook, mut game) { _ => {} }?
+    c.letter = Letter {}
+    is_taken
+}
+
+fn Client.run_reading(mut c: Client, call: qcvm.ReadingCall) fails { qcvm.Fault.Kind } {
+    match call {
+        .ReadByte => c.host.vm.return_float(if c.letter.take(1) is .Some(byte) { byte.to_f32() } else { -1.0 })
+        .ReadChar => c.host.vm.return_float(c.letter.take_signed(1).to_f32())
+        .ReadShort | .ReadEntityNum => c.host.vm.return_float(c.letter.take_signed(2).to_f32())
+        .ReadLong => c.host.vm.return_float(c.letter.take_signed(4).to_f32())
+        .ReadCoord => c.host.vm.return_float(c.letter.take_signed(2).to_f32() / 8.0)
+        .ReadAngle => c.host.vm.return_float(c.letter.take_signed(1).to_f32() * 360.0 / 256.0)
+        .ReadFloat => c.host.vm.return_word(c.letter.take(4) ?? (-1.0f32).to_bits())
+        .ReadString => c.host.vm.return_text(c.letter.take_text())?
+        .GetEntityToken => c.return_entity_token()?
+    }
+}
+
+/// `getentitytoken`: the next word of the text that the level's things are in. With an argument it starts again.
+priv fn Client.return_entity_token(mut c: Client) fails { qcvm.Fault.Kind } {
+    if c.host.vm.arg_count() > 0 {
+        let text = c.host.vm.arg_bytes(0)?.to_vec()
+        c.reciting = Letter { bytes: if text.is_empty() { c.entities.clone() } else { text } }
+        return c.host.vm.return_word(0)
+    }
+    if words.next(c.reciting.bytes, mut c.reciting.at) is .Some(word) { c.host.vm.return_text(word)? } else { c.host.vm.return_word(0) }
+}

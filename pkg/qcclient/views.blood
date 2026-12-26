@@ -1,0 +1,309 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Follows pr_csqc.c in FTEQW. Copyright id Software and others: see COPYRIGHT.
+
+/// How a program shows the level: it sets up a view, puts things in it, and takes a shot of that.
+namespace qcclient
+
+/// One number of a vector, or all of them.
+@derive(Copy)
+priv enum Part { All, X, Y, Z }
+
+/// What `setproperty` and `getproperty` are about.
+@derive(Copy)
+priv enum Property {
+    Corner(Part)
+    Size(Part)
+    /// The corner and the size at once.
+    Area
+    Fov(Part)
+    /// As with the setting `fov`.
+    UsualFov
+    Origin(Part)
+    Angles(Part)
+    Level
+    Bar
+    Crosshair
+    Nearest
+    Furthest
+    /// Where the player's own head points.
+    Head(Part)
+    Perspective
+    /// The size of the page in its units, and in pixels.
+    PageSize
+    PixelSize
+    Player
+}
+
+/// The numbers are those of FTEQW.
+priv fn known_property(number: i32) -> Option<Property> {
+    match number {
+        1 => .Some(.Corner(.All))
+        2 => .Some(.Corner(.X))
+        3 => .Some(.Corner(.Y))
+        4 => .Some(.Size(.All))
+        5 => .Some(.Size(.X))
+        6 => .Some(.Size(.Y))
+        7 => .Some(.Area)
+        8 => .Some(.Fov(.All))
+        9 => .Some(.Fov(.X))
+        10 => .Some(.Fov(.Y))
+        11 => .Some(.Origin(.All))
+        12 => .Some(.Origin(.X))
+        13 => .Some(.Origin(.Y))
+        14 => .Some(.Origin(.Z))
+        15 => .Some(.Angles(.All))
+        16 => .Some(.Angles(.X))
+        17 => .Some(.Angles(.Y))
+        18 => .Some(.Angles(.Z))
+        19 => .Some(.Level)
+        20 => .Some(.Bar)
+        21 => .Some(.Crosshair)
+        23 => .Some(.Nearest)
+        24 => .Some(.Furthest)
+        33 => .Some(.Head(.All))
+        34 => .Some(.Head(.X))
+        35 => .Some(.Head(.Y))
+        36 => .Some(.Head(.Z))
+        200 => .Some(.Perspective)
+        203 => .Some(.UsualFov)
+        204 => .Some(.PageSize)
+        205 => .Some(.PixelSize)
+        206 | 207 => .Some(.Player)
+        _ => .None
+    }
+}
+
+/// Bits of what `addentities` adds: the game's things, and the weapon in hand. Others are for the program's own, by their
+/// `drawmask`.
+priv const MASK_GAME: i32 = 1
+priv const MASK_WEAPON: i32 = 2
+
+/// Bits of `renderflags`: it's placed from the eye, only others see it, nothing hides it, it shines, and it faces as the
+/// global directions say.
+priv const RF_VIEWMODEL: i32 = 1
+priv const RF_EXTERNALMODEL: i32 = 2
+priv const RF_DEPTHHACK: i32 = 4
+priv const RF_ADDITIVE: i32 = 8
+priv const RF_USEAXIS: i32 = 16
+
+fn Client.run_views(mut c: Client, call: qcvm.ViewCall) needs { qcvm.Console } fails { qcvm.Fault.Kind } {
+    match call {
+        .ClearScene => c.scene = c.first_scene()
+        .AddEntities => {
+            let mask = c.host.vm.arg_int(0)
+            if mask & MASK_GAME != 0 { c.scene.shows_game = true }
+            if mask & MASK_WEAPON != 0 { c.scene.shows_weapon = true }
+            c.add_own_things(mask)?
+        }
+        .AddEntity => c.add_thing(c.host.vm.arg_entity(0))?
+        .SetProperty => c.host.vm.return_bool(c.set_property())
+        .GetProperty => c.return_property()
+        .RenderScene => c.take_shot()?
+        .AddLight => {
+            let (radius, colour) = (c.host.vm.arg_float(1), c.host.vm.arg_vector(2))
+            c.scene.lamps.push(Lamp { place: c.host.vm.arg_vector(0), radius, colour })
+            c.host.vm.return_float(c.scene.lamps.len().to_f32())
+        }
+        .Project => c.host.vm.return_vector(c.scene.on_page(c.host.vm.arg_vector(0)))
+        .Unproject => c.host.vm.return_vector(c.scene.in_level(c.host.vm.arg_vector(0)))
+        .SetListener => {
+            let axes = qcvm.Axes { forward: c.host.vm.arg_vector(1), right: c.host.vm.arg_vector(2), up: c.host.vm.arg_vector(3) }
+            c.listener = .Some((c.host.vm.arg_vector(0), axes))
+        }
+        .GetEntity => c.return_about_thing()?
+    }
+}
+
+/// A view as the player would have it without a program, with nothing in it but the lights that were added for this picture.
+fn Client.first_scene(c: Client) -> Shot { Shot { area: Area { low: Spot {}, high: c.page.size }, sight: c.moment.sight, lamps: c.scene.lamps.clone() } }
+
+/// Adds all of the program's things that are for one of these purposes.
+priv fn Client.add_own_things(mut c: Client, mask: i32) needs { qcvm.Console } fails { qcvm.Fault.Kind } {
+    let me = c.host.vm.me()?
+    // The number of entities can grow on the way.
+    let i: u64 = 1
+    while i < c.host.vm.entities.len() {
+        let e = qcvm.Entity.at(i)
+        i += 1
+        if !c.host.vm.entities.is_in_use(e) || c.host.whole(e, .Drawmask)? & mask == 0 { continue }
+        let predraw = c.host.vm.word(e, .Predraw)?
+        if predraw != 0 {
+            // It can move the thing, and add it by itself, or not at all.
+            c.host.vm.set_me(e)?
+            c.nest(predraw)?
+            if c.host.vm.globals.float(progs.RETURN) != 0.0 || !c.host.vm.entities.is_in_use(e) { continue }
+        }
+        c.add_thing(e)?
+    }
+    c.host.vm.set_me(me)?
+}
+
+/// Puts a thing in the view, if it has a model.
+priv fn Client.add_thing(mut c: Client, e: qcvm.Entity) fails { qcvm.Fault.Kind } {
+    c.host.vm.entities.check(e)?
+    let flags = c.host.whole(e, .Renderflags)?
+    let thing = c.host.thing(e)?
+    if thing.model is .None || flags & RF_EXTERNALMODEL != 0 { return }
+    if flags & RF_USEAXIS != 0 { thing.angles = c.host.angles_for(e, c.host.vm.axes()?)? }
+    if flags & RF_VIEWMODEL != 0 { thing.placing = .InHand }
+    if flags & RF_ADDITIVE != 0 { thing.looks.adds = true }
+    // The number of a player stands for that one's colours.
+    if thing.colormap > 0 && thing.colormap.to_u64() <= c.moment.players.len() { thing.colours = .Some(c.moment.players[thing.colormap.to_u64() - 1].colours.to_i32()) }
+    c.scene.props.push(Prop {
+        thing
+        last_frame: c.host.whole(e, .Frame2)?
+        progress: 1.0 - std.f32.clamp(or_zero(c.host.vm.float(e, .Lerpfrac)?), 0.0, 1.0)
+        is_held: flags & (RF_VIEWMODEL | RF_DEPTHHACK) != 0
+    })
+}
+
+/// `renderscene`. What the program has drawn so far where the level comes is behind that.
+priv fn Client.take_shot(mut c: Client) fails { qcvm.Fault.Kind } {
+    let shot = c.scene.clone()
+    let from_eye = qcvm.Axes.from_angles(shot.sight.angles)
+    for prop in mut shot.props {
+        if prop.thing.placing != .InHand { continue }
+        let e = prop.thing.entity
+        prop.thing.origin = shot.sight.eye.add(from_eye.place(prop.thing.origin))
+        prop.thing.angles = c.host.angles_for(e, from_eye.turned_by(c.host.axes_for(e, prop.thing.angles)?))?
+    }
+    if shot.shows_level { c.page.cover(shot.area) }
+    c.shots.push(shot)
+}
+
+/// Does what `setproperty` asks for, and returns whether it's something that a program can change.
+priv fn Client.set_property(mut c: Client) -> bool {
+    let .Some(property) = known_property(c.host.vm.arg_int(0)) else { return false }
+    let area = c.scene.area
+    let size = spot(area.width(), area.height())
+    match property {
+        .Corner(part) => c.scene.area = area_at(c.changed_spot(area.low, part), size)
+        .Size(part) => c.scene.area = area_at(area.low, c.changed_spot(size, part))
+        .Area => c.scene.area = area_at(c.arg_spot(1), c.arg_spot(2))
+        .Fov(part) => {
+            let widths = c.changed_spot(c.scene.sight.lens.widths(area), part)
+            c.scene.sight.lens = if c.scene.sight.lens is .Flat(_, _) { .Flat(widths.x, widths.y) } else { .Exact(widths.x, widths.y) }
+        }
+        .UsualFov => c.scene.sight.lens = .Usual(c.host.vm.arg_float(1))
+        .Origin(part) => c.scene.sight.eye = c.changed(c.scene.sight.eye, part)
+        .Angles(part) => c.scene.sight.angles = c.changed(c.scene.sight.angles, part)
+        .Level => c.scene.shows_level = c.host.vm.arg_float(1) != 0.0
+        .Bar => c.scene.wants_bar = c.host.vm.arg_float(1) != 0.0
+        .Crosshair => c.scene.wants_crosshair = c.host.vm.arg_float(1) != 0.0
+        .Nearest => c.scene.nearest = c.host.vm.arg_float(1)
+        // The view goes on for ever.
+        .Furthest => {}
+        .Head(part) => {
+            c.moment.input.angles = c.changed(c.moment.input.angles, part)
+            c.turned_to = .Some(c.moment.input.angles)
+        }
+        .Perspective => {
+            let (widths, has_perspective) = (c.scene.sight.lens.widths(area), c.host.vm.arg_float(1) != 0.0)
+            if has_perspective == (c.scene.sight.lens is .Flat(_, _)) {
+                c.scene.sight.lens = if has_perspective { .Exact(widths.x, widths.y) } else { .Flat(widths.x, widths.y) }
+            }
+        }
+        .PageSize | .PixelSize | .Player => return false
+    }
+    true
+}
+
+/// `getproperty`. Nothing is known of a number that isn't in the list.
+priv fn Client.return_property(mut c: Client) {
+    let scene = c.scene
+    let area = scene.area
+    let .Some(property) = known_property(c.host.vm.arg_int(0)) else { return c.host.vm.return_vector(qcvm.ZERO) }
+    match property {
+        .Corner(part) => c.return_part(flat(area.low), part)
+        .Size(part) => c.return_part(flat(spot(area.width(), area.height())), part)
+        .Area => c.host.vm.return_vector(flat(area.low))
+        .Fov(part) => c.return_part(flat(scene.sight.lens.widths(area)), part)
+        .UsualFov => c.host.vm.return_float(if scene.sight.lens is .Usual(degrees) { degrees } else { scene.sight.lens.widths(area).x })
+        .Origin(part) => c.return_part(scene.sight.eye, part)
+        .Angles(part) => c.return_part(scene.sight.angles, part)
+        .Level => c.host.vm.return_bool(scene.shows_level)
+        .Bar => c.host.vm.return_bool(scene.wants_bar)
+        .Crosshair => c.host.vm.return_bool(scene.wants_crosshair)
+        .Nearest => c.host.vm.return_float(scene.nearest)
+        .Furthest => c.host.vm.return_float(0.0)
+        .Head(part) => c.return_part(c.moment.input.angles, part)
+        .Perspective => c.host.vm.return_bool(!(scene.sight.lens is .Flat(_, _)))
+        .PageSize => c.host.vm.return_vector(flat(c.page.size))
+        .PixelSize => c.host.vm.return_vector(flat(c.page.size.times(c.wish.scale)))
+        .Player => c.host.vm.return_float(c.moment.player.index.to_f32())
+    }
+}
+
+priv fn area_at(low: Spot, size: Spot) -> Area { Area { low, high: low.add(size) } }
+
+priv fn flat(s: Spot) -> qcvm.Vec3 { qcvm.vec3(s.x, s.y, 0.0) }
+
+/// A vector with what the second argument says about a part of it.
+priv fn Client.changed(c: Client, v: qcvm.Vec3, part: Part) -> qcvm.Vec3 {
+    match part {
+        .All => c.host.vm.arg_vector(1)
+        .X => qcvm.Vec3 { x: c.host.vm.arg_float(1), ..v }
+        .Y => qcvm.Vec3 { y: c.host.vm.arg_float(1), ..v }
+        .Z => qcvm.Vec3 { z: c.host.vm.arg_float(1), ..v }
+    }
+}
+
+priv fn Client.changed_spot(c: Client, s: Spot, part: Part) -> Spot {
+    let v = c.changed(flat(s), part)
+    spot(v.x, v.y)
+}
+
+priv fn Client.return_part(mut c: Client, v: qcvm.Vec3, part: Part) {
+    match part {
+        .All => c.host.vm.return_vector(v)
+        .X => c.host.vm.return_float(v.x)
+        .Y => c.host.vm.return_float(v.y)
+        .Z => c.host.vm.return_float(v.z)
+    }
+}
+
+/// `getentity`: what the game shows of a thing of its own. The program knows it only by its number.
+priv fn Client.return_about_thing(mut c: Client) fails { qcvm.Fault.Kind } {
+    let (number, asked) = (c.host.vm.arg_int(0), c.host.vm.arg_int(1))
+    if asked == -1 {
+        let count = c.moment.things.len()
+        return c.host.vm.return_float(if count == 0 { 1.0 } else { c.moment.things[count - 1].entity.index.to_f32() + 1.0 })
+    }
+    let found = c.moment.things.find_index { thing => thing.entity.index.to_i32() == number }
+    let .Some(i) = found else { return c.host.vm.return_vector(qcvm.ZERO) }
+    let thing = c.moment.things[i]
+    let axes = qcvm.Axes.from_angles(thing.angles)
+    let bounds = if thing.model is .Some(model) { c.model_bounds(model) } else { qcvm.POINT }
+    match asked {
+        0 => c.host.vm.return_bool(true)
+        1 => c.host.vm.return_vector(thing.origin)
+        2 => c.host.vm.return_vector(axes.forward)
+        3 => c.host.vm.return_vector(axes.right)
+        4 => c.host.vm.return_vector(axes.up)
+        5 => c.host.vm.return_float(thing.looks.scale)
+        6 => {
+            c.host.vm.set_axes(axes)?
+            c.host.vm.return_vector(thing.origin)
+        }
+        7 => c.host.vm.return_float(thing.looks.strength ?? 1.0)
+        8 => c.host.vm.return_vector(thing.looks.tint)
+        9 | 10 => {
+            let colours = (thing.colours ?? 0).to_u32()
+            let colour = c.gallery.shirt((if asked == 9 { colours & 15 } else { colours >> 4 & 15 }).to_u8())
+            c.host.vm.return_vector(qcvm.vec3(colour[0], colour[1], colour[2]))
+        }
+        11 => c.host.vm.return_float(thing.skin.to_f32())
+        12 => c.host.vm.return_vector(bounds.low)
+        13 => c.host.vm.return_vector(bounds.high)
+        14 => c.host.vm.return_vector(thing.origin.add(bounds.low))
+        15 => c.host.vm.return_vector(thing.origin.add(bounds.high))
+        200 => c.host.vm.return_float(if thing.model is .Some(model) { model.index.to_f32() } else { 0.0 })
+        202 => c.host.vm.return_float(thing.effects.to_f32())
+        203 => c.host.vm.return_float(thing.frame.to_f32())
+        204 => c.host.vm.return_vector(thing.angles)
+        _ => c.host.vm.return_vector(qcvm.ZERO)
+    }
+}
+
+/// How large a model is, if the program's side knows it.
+priv fn Client.model_bounds(c: Client, id: qcserver.ModelId) -> qcvm.Bounds { if id.index.to_u64() < c.host.model_count() { c.host.model_bounds(id) } else { qcvm.POINT } }
