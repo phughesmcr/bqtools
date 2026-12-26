@@ -55,6 +55,7 @@ It draws the level with its textures, its light, its fog, its water and its sky,
 | [fill.blood](fill.blood) | Colours the pixels, of walls, of fences with holes and of monsters |
 | [liquids.blood](liquids.blood) | Colours those of water, slime, lava and teleporters |
 | [sky.blood](sky.blood) | Colours those of the sky |
+| [skybox.blood](skybox.blood) | The same for a sky of six pictures |
 | [testing/](testing/rooms_tests.blood) | Small levels and [monsters](testing/monsters_tests.blood) for the tests, and a slow and obvious way to [draw](testing/rays_tests.blood) and to [light](testing/lamps_tests.blood) them that the real one has to agree with |
 
 ## How it draws
@@ -135,7 +136,18 @@ The start of a texture's name can make it more than a picture. All of these are 
 
 Doors, lifts and buttons have the first set while their `frame` is 0, and the second set otherwise. So a button changes when it's pressed.
 
-There are no pictures of a sky in files of their own. The grid of light for monsters that some newer levels have (`LIGHTGRID_OCTREE`) isn't used.
+The grid of light for monsters that some newer levels have (`LIGHTGRID_OCTREE`) isn't used.
+
+## A sky of six pictures
+
+In place of the clouds, the sky can have pictures of all that's around: mountains, a moon, a city. Each is an `image.Image`, and upright for somebody who looks that way:
+
+```text
+world.set_sky([(.North, mountains), (.Up, moon)])
+renderer.start_over()
+```
+
+They are always smooth, also with sharp textures. A side without a picture is black. The clouds come back with `world.set_sky([])`. Any other change to a world after its first picture needs `start_over` too, or `renew` keeps what it has.
 
 ## Fog and water
 

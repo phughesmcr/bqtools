@@ -1,0 +1,136 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Follows gl_sky.c in QuakeSpasm. Copyright id Software and others: see COPYRIGHT.
+
+/// A sky of six pictures, as if they were painted on the inside of a box around the eye, so far away that nobody gets nearer.
+/// They are always smooth, whatever the textures are.
+namespace render
+
+/// Which way each picture of a sky lies from the eye.
+@derive(Copy, Eq, Show)
+pub enum SkySide { East, West, North, South, Up, Down }
+
+pub struct SkyBox {
+    /// The texels of all six, one picture after another. Each has its last column and its last line twice, so that every
+    /// texel has one to its right and one below.
+    priv texels: Vec<u32>
+    /// By the number of the side.
+    priv sides: [Pane; 6]
+}
+
+/// Where a picture is among the texels.
+@derive(Copy)
+priv struct Pane {
+    start: u32
+    width: u32
+    height: u32
+}
+
+/// Has the sky show these pictures from now on, each upright for somebody who looks that way. A side without one is black.
+/// Without any at all, the sky is the level's own again.
+///
+/// A renderer has to hear of it with `Renderer.start_over`.
+pub fn World.set_sky(mut w: World, pictures: [(SkySide, image.Image)]) {
+    w.sky = if pictures.is_empty() { .None } else { .Some(SkyBox.new(pictures)) }
+}
+
+priv fn SkyBox.new(pictures: [(SkySide, image.Image)]) -> SkyBox {
+    // The first texels are for the sides that have no picture.
+    let b = SkyBox { texels: Vec.filled(4, OPAQUE), sides: [Pane { start: 0, width: 1, height: 1 }; 6] }
+    for (side, picture) in pictures {
+        let count = picture.w.to_u64() * picture.h.to_u64()
+        if count == 0 || picture.pixels.len() < count * 4 { continue }
+        b.sides[side.number()] = Pane { start: b.texels.len().to_u32(), width: picture.w, height: picture.h }
+        let (last_column, last_line) = (picture.w.to_u64() - 1, picture.h.to_u64() - 1)
+        for y in 0..=last_line + 1 {
+            for x in 0..=last_column + 1 {
+                let at = std.num.min(y, last_line) * (last_column + 1) + std.num.min(x, last_column)
+                b.texels.push(std.bytes.load_u32_le(picture.pixels, at * 4) | OPAQUE)
+            }
+        }
+    }
+    b
+}
+
+priv fn SkySide.number(side: SkySide) -> u64 {
+    match side {
+        .East => 0
+        .West => 1
+        .North => 2
+        .South => 3
+        .Up => 4
+        .Down => 5
+    }
+}
+
+@inline(always)
+priv fn all(number: u32) -> simd<u32, 8> { std.simd.u32x8.splat(number) }
+
+/// What eight pixels show that look that way: so far to the east, to the north and up.
+@inline(always)
+fn SkyBox.eight_at(b: SkyBox, x: simd<f32, 8>, y: simd<f32, 8>, z: simd<f32, 8>) -> simd<u32, 8> {
+    let (wide, deep, high) = (std.simd.f32x8.abs(x), std.simd.f32x8.abs(y), std.simd.f32x8.abs(z))
+    let is_level = (wide >= high) | (deep >= high)
+    let is_along_x = is_level & (wide >= deep)
+    let (west, south) = (std.simd.f32x8.neg(x), std.simd.f32x8.neg(y))
+    // How far it goes towards the side that it hits, and past the middle of that to the right and up.
+    let ahead = std.simd.f32x8.select(is_along_x, x, std.simd.f32x8.select(is_level, y, z))
+    let reach = std.simd.f32x8.abs(ahead)
+    let right = std.simd.f32x8.select(is_level, std.simd.f32x8.select(is_along_x, south, x) / ahead, south / reach)
+    let up = std.simd.f32x8.select(is_level, z / reach, west / ahead)
+    let first = std.simd.u32x8.select(is_along_x, all(0), std.simd.u32x8.select(is_level, all(2), all(4)))
+    let is_opposite = ahead < std.simd.f32x8.splat(0.0)
+    b.blended_at(first + std.simd.u32x8.select(is_opposite, all(1), all(0)), right, up)
+}
+
+/// The four texels around a place on each of these sides, blended. The place counts from -1 to 1.
+@inline(always)
+priv fn SkyBox.blended_at(b: SkyBox, sides: simd<u32, 8>, right: simd<f32, 8>, up: simd<f32, 8>) -> simd<u32, 8> {
+    let (start, width, height) = b.panes_of(sides)
+    let (half, one) = (std.simd.f32x8.splat(0.5), all(1))
+    // At the edge of a picture, the first texel counts for the whole.
+    let column = within((half + right * half) * from_whole(width) - half, width)
+    let line = within((half - up * half) * from_whole(height) - half, height)
+    let (first_column, first_line) = (floors(column), floors(line))
+    let row = width + one
+    let above = start + to_whole(first_line) * row + to_whole(first_column)
+    let below = above + row
+    let share = column - first_column
+    blended(
+        blended(b.texels_at(above), b.texels_at(above + one), share),
+        blended(b.texels_at(below), b.texels_at(below + one), share),
+        line - first_line,
+    )
+}
+
+/// Where the pictures of eight sides start, and how wide and high they are. Mostly it's one side for all eight.
+@inline(always)
+priv fn SkyBox.panes_of(b: SkyBox, sides: simd<u32, 8>) -> (simd<u32, 8>, simd<u32, 8>, simd<u32, 8>) {
+    let first = std.simd.u32x8.reduce_min(sides)
+    if first == std.simd.u32x8.reduce_max(sides) {
+        let pane = b.sides[first.to_u64()]
+        return (all(pane.start), all(pane.width), all(pane.height))
+    }
+    let numbers = std.simd.u32x8.to_array(sides)
+    let (start, width, height) = ([0u32; 8], [0u32; 8], [0u32; 8])
+    for i in 0..EIGHT {
+        let pane = b.sides[numbers[i].to_u64()]
+        start[i] = pane.start
+        width[i] = pane.width
+        height[i] = pane.height
+    }
+    (std.simd.u32x8.from_array(start), std.simd.u32x8.from_array(width), std.simd.u32x8.from_array(height))
+}
+
+/// The places that are nearest to these and in a picture with so many columns or lines.
+@inline(always)
+priv fn within(places: simd<f32, 8>, counts: simd<u32, 8>) -> simd<f32, 8> {
+    std.simd.f32x8.min(std.simd.f32x8.max(places, std.simd.f32x8.splat(0.0)), from_whole(counts - all(1)))
+}
+
+@inline(always)
+priv fn SkyBox.texels_at(b: SkyBox, places: simd<u32, 8>) -> simd<u32, 8> {
+    let at = std.simd.u32x8.to_array(places)
+    let texels = [0u32; 8]
+    for i in 0..EIGHT { texels[i] = b.texels[at[i].to_u64()] }
+    std.simd.u32x8.from_array(texels)
+}
