@@ -68,7 +68,7 @@ made.wishes                                            // what is asked of the l
 | [area.blood](area.blood) | The areas that its doors close off |
 | [leave_out.blood](leave_out.blood) | Takes out what isn't wanted for now |
 | [compile.blood](compile.blood) | Takes a map through all of this |
-| [slips.blood](slips.blood) | What's wrong with the entities, such as no place to begin |
+| [slips.blood](slips.blood) | What's wrong with the entities, such as no place to begin, and what they ask for in vain |
 | [testing/](testing/random_tests.blood) | Maps made up at random, and [the long way to find out what is at a point](testing/slow_tests.blood) |
 
 ## What a brush is

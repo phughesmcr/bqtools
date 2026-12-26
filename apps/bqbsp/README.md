@@ -111,7 +111,7 @@ LibreQuake has a script that builds its levels, with other options for each. Its
 
 ## Which game
 
-TrenchBroom writes the game into the first line of a map, as in `// Game: Half-Life`, and `bqbsp` believes that. `--game` says it for a map without such a line, or another one. Without either, the level is for Quake.
+TrenchBroom writes the game into the first line of a map, as in `// Game: Half-Life`, and `bqbsp` believes that. `--game` says it for a map without such a line, or another one. Without either, the level is for Quake, or for Quake II if the second line is `// Format: Quake2`. If the map names a game that isn't known here, such as a mod that has its own entry in TrenchBroom, there's a warning with the game that the level is for.
 
 A level can be too large for the game's own format, which has 16 bits for most numbers. For Quake and Hexen II it's then written as BSP2, and for Quake II as QBISM, with a warning. FTEQW, QuakeSpasm, Ironwail and the re-release read BSP2, but the first engines don't. With `--original-format` such a level isn't written, and the exit status is 1. Half-Life has no larger format, so there it's always like that.
 
@@ -157,6 +157,10 @@ mkdir -p new
 done
 ```
 
+## Texts
+
+`\n` starts a new line, and between two `\b` the letters are red: `"message" "press the \bred\b button"`. Half-Life's letters have no other colour, so there it stays as it is. If a closing quote is missing, the text goes on over the end of its line, and there's a warning with that line.
+
 ## Beside the level
 
 A closed level gets a `.prt` file: the openings between its rooms, for [bqvis](../bqvis/README.md). `--opaque-liquids` leaves out those between water and air.
@@ -170,7 +174,7 @@ room.map:212: the level has a hole: there's a way from this `light` to the outsi
 
 Editors draw that file as a line, and Quake shows it with `pointfile`. A level with a hole can still be played, so the exit status is 0, or 1 with `--leaktest`. Of the two files only the one that fits stays, so an old one doesn't lead you astray.
 
-Some brushes ask something of the light, with keys such as `_phong`, `_minlight` or `_shadow`, or `_noambient` so that nobody hears their water or sky. That goes into a `.texinfo.json` file for [bqlight](../bqlight/README.md) and [bqvis](../bqvis/README.md), in the same form as ericw-tools has it. If no brush does, there's no such file.
+Some brushes ask something of the light, with keys such as `_phong`, `_minlight` or `_shadow`, or `_noambient` so that nobody hears their water or sky. That goes into a `.texinfo.json` file for [bqlight](../bqlight/README.md) and [bqvis](../bqvis/README.md), in the same form as ericw-tools has it. If no brush does, there's no such file. What nothing here knows, such as `_surflight_atten` or `_lmscale`, is named once for each key.
 
 Neither the map nor the level can have a name that ends in `.prt`, `.pts` or `.texinfo.json`, since those files are written and removed beside the level. If a WAD or another map that the level needs is in the place of one of them, nothing is written, and the exit status is 1.
 
