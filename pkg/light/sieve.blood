@@ -81,26 +81,30 @@ priv struct Clearness {
 priv fn Clearness.is_wall(c: Clearness) -> bool { c.clear == 0.0 && c.fence.is_none() && c.stain.is_none() }
 
 /// What each of the level's `tex_infos` lets through. `fences` and `stains` get the pictures.
-priv fn read_clearness(l: bsp.Level, pictures: bsp.Textures, palette: [u8], world: Channels, wishes: [bsp.Wishes], mut fences: Vec<Fence>, mut stains: Vec<Stain>) -> Vec<Clearness> {
+priv fn read_clearness(
+    l: bsp.Level, world: Channels, facts: Facts, mut fences: Vec<Fence>, mut stains: Vec<Stain>,
+) -> Vec<Clearness> {
+    let wishes = facts.wishes
     Vec.from_fn(l.tex_infos.len()) { i =>
         let own = usual_clearness(l, i)
         let is_silent = i >= wishes.len() || !wishes[i].no_shadow && wishes[i].light_alpha.is_none()
         let clear = if !channels_of(world, wishes, i).meet(FIRST) { 1.0 } else if is_silent { own } else { wishes[i].clear() }
         Clearness {
             clear,
-            fence: if clear == 1.0 { .None } else { find_fence(l, pictures, i, mut fences) },
+            fence: if clear == 1.0 { .None } else { find_fence(l, facts.pictures, i, mut fences) },
             // Glass that nothing gets through as it is can still be as clear as can be, once light has its colour.
-            stain: if clear == 1.0 || clear == 0.0 && own == 0.0 { .None } else { find_stain(l, pictures, palette, i, mut stains) },
+            stain: if clear == 1.0 || clear == 0.0 && own == 0.0 { .None } else { find_stain(l, facts, i, mut stains) },
         }
     }
 }
 
 /// What light in the first channel gets through in the world, or `None` if it's nothing. `world` has the channels of all
-/// that has no others of its own, and `wishes` can be empty.
-pub fn read_sieve(l: bsp.Level, tree: Tree, world: Channels, wishes: [bsp.Wishes], owners: [u32], pictures: bsp.Textures, palette: [u8]) -> Option<Sieve> {
+/// that has no others of its own.
+fn read_sieve(l: bsp.Level, tree: Tree, world: Channels, facts: Facts) -> Option<Sieve> {
     let (fences, stains): (Vec<Fence>, Vec<Stain>) = ([], [])
-    let kinds = read_clearness(l, pictures, palette, world, wishes, mut fences, mut stains)
-    if wishes.is_empty() && !kinds.any({ kind => !kind.is_wall() }) { return .None }
+    let kinds = read_clearness(l, world, facts, mut fences, mut stains)
+    let is_silent = facts.wishes.is_empty()
+    if is_silent && !kinds.any({ kind => !kind.is_wall() }) { return .None }
     let sides = Sides.of(tree)
     // The cut and the face of each, and whether nothing solid is behind it.
     let panes: Vec<(u32, u64, bool)> = []
@@ -108,13 +112,13 @@ pub fn read_sieve(l: bsp.Level, tree: Tree, world: Channels, wishes: [bsp.Wishes
     let has_standing = false
     for face in 0..l.faces.len() {
         let kind = kinds[l.faces[face].tex_info.to_u64()]
-        if owners[face] != 0 || kind.is_wall() && (wishes.is_empty() || !is_wall(l, face)) { continue }
+        if facts.owners[face] != 0 || kind.is_wall() && (is_silent || !is_wall(l, face)) { continue }
         let .Some(f) = Leaning.of(l, tree, face) else { continue }
         // A wall with something solid behind it is in the tree. One without is a brush that players go through.
         if kind.is_wall() && tree.is_filled_behind(f) { continue }
         let is_solid = !kind.is_wall() && sides.open(tree, f)
         // Without wishes, nobody knows whether something that players go through should throw a shadow. In Quake II, glass does.
-        if kind.clear == 1.0 || !is_solid && wishes.is_empty() && l.game != .Quake2 { continue }
+        if kind.clear == 1.0 || !is_solid && is_silent && l.game != .Quake2 { continue }
         panes.push((f.cut.to_u32(), face, !is_solid))
         if is_solid { continue }
         has_standing = true
@@ -122,7 +126,7 @@ pub fn read_sieve(l: bsp.Level, tree: Tree, world: Channels, wishes: [bsp.Wishes
     }
     if !has_standing && !sides.are_open.any({ is_open => is_open }) { return .None }
     for face in 0..l.faces.len() {
-        if owners[face] != 0 || !kinds[l.faces[face].tex_info.to_u64()].is_wall() { continue }
+        if facts.owners[face] != 0 || !kinds[l.faces[face].tex_info.to_u64()].is_wall() { continue }
         let .Some(f) = Leaning.of(l, tree, face) else { continue }
         if sides.close(tree, f) { panes.push((f.cut.to_u32(), face, false)) }
     }
@@ -130,14 +134,19 @@ pub fn read_sieve(l: bsp.Level, tree: Tree, world: Channels, wishes: [bsp.Wishes
     panes.sort()
     let v = Sieve { tree: sides.opened(tree), watch, panes: [], panes_on: Vec.filled(tree.cuts.len(), (0, 0)), fences, stains, lumps }
     for (cut, face, is_standing) in panes {
-        let number = v.panes.len().to_u32()
         let kind = kinds[l.faces[face].tex_info.to_u64()]
-        if kind.clear > 0.0 || kind.stain.is_some() { v.has_glass = true }
-        v.panes.push(Pane { clear: kind.clear, stain: kind.stain, is_standing, ..read_pane(l, l.faces[face], ZERO, kind.fence) })
-        let (first, end) = v.panes_on[cut.to_u64()]
-        v.panes_on[cut.to_u64()] = (if end == 0 { number } else { first }, number + 1)
+        v.add(cut.to_u64(), move Pane { clear: kind.clear, stain: kind.stain, is_standing, ..read_pane(l, l.faces[face], ZERO, kind.fence) })
     }
     .Some(v)
+}
+
+/// Adds a face to those on a cut. All of the same cut have to come one after the other.
+priv fn Sieve.add(mut v: Sieve, cut: u64, move pane: Pane) {
+    if pane.clear > 0.0 || pane.stain.is_some() { v.has_glass = true }
+    let number = v.panes.len().to_u32()
+    let (first, end) = v.panes_on[cut]
+    v.panes_on[cut] = (if end == 0 { number } else { first }, number + 1)
+    v.panes.push(pane)
 }
 
 /// Which way light goes along a line.
