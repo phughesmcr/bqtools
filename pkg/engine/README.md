@@ -44,7 +44,9 @@ let lost = game.resume(saves.read("quick")?)?
 
 `save` needs one player, who is alive, in a level that isn't over. `resume` goes to the save's level, and a save that's damaged leaves the game where it was. `lost` names what the program has no place for. That is empty, unless the program has changed or another engine made the save: [qcserver](../qcserver/README.md#saved-games) says which ones can. `start_save` takes the game as it is now, and leaves the writing to you, a few entities at a time.
 
-Only a `SaveFolder` writes files, and only `NAME.sav` and `NAME.cfg` in its own folder. Programs can ask for a save by any name, so a name that could lead elsewhere is refused. `saves.names()` lists the saves in it, and `saves.newest_names()` has the newest first. Configs and texts go there too. `game.read_save` and `game.read_config` look there first, and then in the game's folders.
+A `SaveFolder` writes only `NAME.sav` and `NAME.cfg`, in its own folder. Programs can ask for a save by any name, so a name that could lead elsewhere is refused. `saves.names()` lists the saves in it, and `saves.newest_names()` has the newest first. Configs and texts go there too. `game.read_save` and `game.read_config` look there first, and then in the game's folders.
+
+Programs write files as well, with `fopen` and the like. After `game.keep_files_in(folder)` they can do that in `data`, a folder beside the saves, and only there. They read what is in it first, and then the game's own files, but no configs, as those can have a player's passwords. `read_program_file` and the three beside it are what a layer of `qcvm.Console` calls for this. Without such a layer a program finds no files.
 
 ## Where it looks
 
@@ -68,6 +70,7 @@ Two more files are looked for in the same places. `maps/NAME.ent` replaces the e
 | [files.blood](files.blood) | `GameFiles`: finding and reading what a game needs |
 | [saves.blood](saves.blood) | Saving a game, and going on from a save |
 | [configs.blood](configs.blood) | Finding files with commands for the console |
-| [save_folder.blood](save_folder.blood) | `SaveFolder`: the only code here that writes files |
+| [save_folder.blood](save_folder.blood) | `SaveFolder`: what a player keeps |
+| [program_files.blood](program_files.blood) | The files that programs read, write and search for |
 | [translation.blood](translation.blood) | `Translation`: the words for the rerelease's texts, in English |
 | [error.blood](error.blood) | Why a game can't go on |

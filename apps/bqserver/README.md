@@ -32,7 +32,7 @@ skill 2
 
 Lines without a time come first, as they run before the first level. That is the place for rules, such as `horde 1` for the horde mode of the rerelease's programs. A control with the wrong numbers stops the command, which says which line it is. Any other word is a command for the console, and one that nobody knows is printed, as a `play` or `compare` in which nothing moves may only have a misspelled script.
 
-With `--saves DIR`, a script can also have `3 save NAME` and `9 load NAME`, for saved games in that folder. A save that another engine made works too: see [qcserver](../../pkg/qcserver/README.md#saved-games). A `save` that comes from the program itself isn't followed.
+With `--saves DIR`, a script can also have `3 save NAME` and `9 load NAME`, for saved games in that folder. A save that another engine made works too: see [qcserver](../../pkg/qcserver/README.md#saved-games). A `save` that comes from the program itself isn't followed. What the program writes with `fopen` goes into `data` in the same folder, and without one it can only read. For programs it's always midnight on the first day of 1970, so that each run comes to the same.
 
 `play` prints what the game tells the player, with the words of the rerelease's English file if the game has that. `compare` leaves them out, as it's about what the programs send.
 

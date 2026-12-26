@@ -1,0 +1,260 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Follows pr_bgcmd.c in FTEQW. Copyright id Software and others: see COPYRIGHT.
+
+/// Files and searches. A file is read as a whole when the program opens it, and written as a whole when the program closes it.
+/// So nothing here waits for a disk in between, and a file that a program is still writing is never half there.
+namespace qcvm
+
+/// The most files that a program can have open, as in FTEQW.
+priv const MAX_FILES: u64 = 256
+
+/// How much a program can write from when it starts to when it ends, so that none fills a disk. Each file counts for a little
+/// more than it has in it.
+priv const MAX_WRITTEN: u64 = 268435456
+priv const WRITING_COST: u64 = 4096
+
+/// A file that a program has open.
+@derive(std.Default)
+priv struct OpenFile {
+    name: str
+    bytes: Vec<u8>
+    /// Where the program reads or writes next.
+    at: u64
+    use: FileUse
+}
+
+@derive(Copy, Eq, std.Default)
+priv enum FileUse {
+    /// A line at a time.
+    @std.Default(default)
+    Read
+    /// `fgets` gives all of it at once.
+    ReadWhole
+    Write
+}
+
+pub fn Vm.run_files(mut vm: Vm, call: FileCall) needs { Console } fails { Fault.Kind } {
+    match call {
+        .FOpen => {
+            let f = vm.open(vm.arg_bytes(0)?.to_vec(), vm.arg_int(1))?
+            vm.return_number(f)
+        }
+        .FClose => if vm.asked_file()? is .Some(f) { vm.close(f)? }
+        .FGets => {
+            let line: Option<Vec<u8>> = if vm.asked_file()? is .Some(f) { vm.files.things[f].next_line() } else { .None }
+            // Only the end of the file is no text at all, and an empty line isn't.
+            if line is .Some(text) { vm.return_text(text)? } else { vm.return_word(0) }
+        }
+        .FPuts => if vm.asked_file()? is .Some(f) { vm.write(f, vm.joined_text(1)?)? }
+        .FSeek => {
+            let .Some(f) = vm.asked_file()? else { return vm.return_word(0) }
+            let from = vm.files.things[f].at
+            if vm.arg_count() > 1 { vm.files.things[f].at = std.num.min(vm.arg_word(1).to_u64(), vm.files.things[f].bytes.len()) }
+            vm.return_word(from.to_u32())
+        }
+        .FSize => {
+            let .Some(f) = vm.asked_file()? else { return vm.return_word(0) }
+            let size = vm.files.things[f].bytes.len()
+            if vm.arg_count() > 1 && vm.files.things[f].use == .Write { vm.resize_file(f, vm.arg_word(1).to_u64())? }
+            vm.return_word(size.to_u32())
+        }
+        .FExists => vm.return_bool(vm.has_own_file(vm.arg_bytes(0)?))
+        // Those three return zero if all went well.
+        .FRemove => {
+            let name = file_name(vm.arg_bytes(0)?)
+            let is_done = if name is .Some(name) { Console.remove_file(vm.folders, name) } else { false }
+            vm.return_float(if is_done { 0.0 } else { -1.0 })
+        }
+        .FCopy => vm.return_float(if vm.copy_file()? { 0.0 } else { -1.0 })
+        .FRename => {
+            let is_done = vm.has_own_file(vm.arg_bytes(0)?) && vm.copy_file()? && Console.remove_file(vm.folders, file_name(vm.arg_bytes(0)?) ?? "")
+            vm.return_float(if is_done { 0.0 } else { -1.0 })
+        }
+        .WriteToFile => if vm.asked_file()? is .Some(f) { vm.write(f, vm.fields_text(vm.arg_entity(1))?)? }
+        .BufLoadFile => vm.return_bool(vm.load_buffer()?)
+        .BufWriteFile => vm.return_bool(vm.write_buffer()?)
+        .WhichPack => {
+            let found = Console.find_files(vm.folders, vm.arg_text(0)?)
+            let archive = if found.is_empty() { "" } else { found[0].archive.clone() }
+            vm.return_text(std.bytes.of_str(archive))?
+        }
+        .SearchBegin => {
+            let s = vm.start_search()?
+            vm.return_number(s)
+        }
+        .SearchEnd => if vm.searches.place(vm.arg_float(0)) is .Some(s) { vm.searches.remove(s, []) }
+        .SearchGetSize => vm.return_float(if vm.searches.place(vm.arg_float(0)) is .Some(s) { vm.searches.things[s].len().to_f32() } else { 0.0 })
+        .SearchGetFileName => vm.return_text(if vm.found_file() is .Some(file) { std.bytes.of_str(file.name) } else { [] })?
+        .SearchGetFileSize => vm.return_float(if vm.found_file() is .Some(file) { file.size.to_f32() } else { 0.0 })
+        .SearchGetFileMTime => {
+            let modified: Option<std.time.Timestamp> = if vm.found_file() is .Some(file) { file.modified } else { .None }
+            vm.return_text(if modified is .Some(time) { show_time(Clock { utc: time, ..vm.clock }, "%Y-%m-%d %H:%M:%S") } else { [] })?
+        }
+        .SearchGetPackageName => vm.return_text(if vm.found_file() is .Some(file) { std.bytes.of_str(file.archive) } else { [] })?
+        .SearchFOpen => {
+            let f: Option<u64> = if vm.found_file() is .Some(file) { vm.open(std.bytes.of_str(file.name), 0)? } else { .None }
+            vm.return_number(f)
+        }
+    }
+}
+
+/// The number of something that a program has opened, or -1 if there's none.
+priv fn Vm.return_number(mut vm: Vm, number: Option<u64>) { vm.return_float(if number is .Some(n) { n.to_f32() } else { -1.0 }) }
+
+/// The open file that the first argument is.
+priv fn Vm.asked_file(vm: Vm) -> Option<u64> needs { Console } fails { Fault.Kind } {
+    let place = vm.files.place(vm.arg_float(0)) ?? 0
+    if place > 0 { return .Some(place) }
+    say("there is no open file ${vm.arg_float(0)}\n")?
+    .None
+}
+
+/// `fopen`: reads a file, or begins a new one.
+priv fn Vm.open(mut vm: Vm, asked: [u8], mode: i32) -> Option<u64> needs { Console } fails { Fault.Kind } {
+    let .Some(name) = file_name(asked) else {
+        say("${std.text.from_utf8_lossy(asked)} is no name for a program's file\n")?
+        return .None
+    }
+    let file = match mode {
+        0 | 4 => OpenFile { name, bytes: Console.read_file(vm.folders, name)?, at: 0, use: if mode == 0 { .Read } else { .ReadWhole } }
+        // To write more at the end, or from the start. Without a folder there's nowhere to write.
+        1 | 2 => {
+            if vm.folders.own is .None { return .None }
+            let bytes = if mode == 1 { Console.read_file(vm.folders, name) ?? [] } else { [] }
+            OpenFile { name, at: bytes.len(), bytes, use: .Write }
+        }
+        _ => return .None
+    }
+    if vm.files.count() > MAX_FILES {
+        say("${file.name}: too many files are open\n")?
+        return .None
+    }
+    vm.charge(file.bytes.len())?
+    .Some(vm.files.add(file)?)
+}
+
+/// Closes a file, and writes it if that's what it was for.
+priv fn Vm.close(mut vm: Vm, f: u64) needs { Console } fails { Fault.Kind } {
+    let file = std.mem.replace(mut vm.files.things[f], OpenFile.default())
+    vm.files.remove(f, OpenFile.default())
+    vm.refund(file.bytes.len())
+    if file.use == .Write { let _ = vm.save_file(file.name, file.bytes)? }
+}
+
+/// Closes what a program has left open, before it starts over for a new level.
+pub fn Vm.close_files(mut vm: Vm) needs { Console } fails { Fault.Kind } {
+    for f in 1..vm.files.things.len() {
+        if vm.files.is_taken[f] { vm.close(f)? }
+    }
+}
+
+/// Writes a file of the program's own, and says whether that went well.
+priv fn Vm.save_file(mut vm: Vm, name: str, bytes: [u8]) -> bool needs { Console } fails { Fault.Kind } {
+    vm.written += bytes.len() + WRITING_COST
+    let is_done = vm.written <= MAX_WRITTEN && Console.write_file(vm.folders, name, bytes)
+    if !is_done { say("couldn't write data/$name\n")? }
+    is_done
+}
+
+/// The next line without its end, or all that's left. None if nothing is.
+priv fn OpenFile.next_line(mut file: OpenFile) -> Option<Vec<u8>> {
+    if file.use == .Write || file.at >= file.bytes.len() { return .None }
+    let rest = file.bytes[file.at..]
+    if file.use == .ReadWhole {
+        file.at = file.bytes.len()
+        return .Some(rest.to_vec())
+    }
+    let end = std.bytes.find_byte(rest, 0, rest.len(), '\n')
+    file.at += end + 1
+    .Some([c for c in rest[..end] if c != '\r'])
+}
+
+/// Writes over what is at the file's place, or after its end.
+priv fn Vm.write(mut vm: Vm, f: u64, text: [u8]) fails { Fault.Kind } {
+    if vm.files.things[f].use != .Write { return }
+    let at = vm.files.things[f].at
+    if at + text.len() > vm.files.things[f].bytes.len() { vm.resize_file(f, at + text.len())? }
+    for i in 0..text.len() { vm.files.things[f].bytes[at + i] = text[i] }
+    vm.files.things[f].at = at + text.len()
+}
+
+/// Cuts a file, or adds zeros to it.
+priv fn Vm.resize_file(mut vm: Vm, f: u64, size: u64) fails { Fault.Kind } {
+    let now = vm.files.things[f].bytes.len()
+    if size < now {
+        vm.refund(now - size)
+        vm.files.things[f].bytes.truncate(size)
+        vm.files.things[f].at = std.num.min(vm.files.things[f].at, size)
+    } else {
+        vm.charge(size - now)?
+        vm.files.things[f].bytes.append_move(Vec.filled(size - now, 0))
+    }
+}
+
+/// Whether the program has written that file, and not only its game.
+priv fn Vm.has_own_file(vm: Vm, asked: [u8]) -> bool needs { Console } {
+    let .Some(name) = file_name(asked) else { return false }
+    let folders = Folders { own: vm.folders.own.clone() }
+    !Console.find_files(folders, "data/$name").is_empty()
+}
+
+/// Copies the file that the first argument names to the second.
+priv fn Vm.copy_file(mut vm: Vm) -> bool needs { Console } fails { Fault.Kind } {
+    let .Some(from) = file_name(vm.arg_bytes(0)?) else { return false }
+    let .Some(to) = file_name(vm.arg_bytes(1)?) else { return false }
+    let .Some(bytes) = Console.read_file(vm.folders, from) else { return false }
+    vm.save_file(to, bytes)?
+}
+
+/// `buf_loadfile`: puts each line of a file in a buffer.
+priv fn Vm.load_buffer(mut vm: Vm) -> bool needs { Console } fails { Fault.Kind } {
+    let b = vm.buffers.place(vm.arg_float(1)) ?? 0
+    if b == 0 { return false }
+    let .Some(name) = file_name(vm.arg_bytes(0)?) else { return false }
+    let .Some(bytes) = Console.read_file(vm.folders, name) else { return false }
+    let file = OpenFile { name, bytes, at: 0, use: .Read }
+    while file.next_line() is .Some(line) {
+        if vm.buffers.things[b].texts.len() > LAST_PLACE { fail .TooMuchText }
+        vm.set_text(b, vm.buffers.things[b].texts.len(), line)?
+    }
+    true
+}
+
+/// `buf_writefile`: writes the texts of a buffer to a file, each on a line. The next arguments are the first place and how many.
+priv fn Vm.write_buffer(mut vm: Vm) -> bool needs { Console } fails { Fault.Kind } {
+    let b = vm.buffers.place(vm.arg_float(1)) ?? 0
+    let .Some(f) = vm.asked_file()? else { return false }
+    if b == 0 { return false }
+    let texts = vm.buffers.things[b].clone().texts
+    let first = if vm.arg_count() > 2 { std.num.max(vm.arg_int(2), 0).to_u64() } else { 0 }
+    let count = if vm.arg_count() > 3 { std.num.max(vm.arg_int(3), 0).to_u64() } else { texts.len() }
+    for i in first..std.num.min(first + count, texts.len()) {
+        if texts[i] is .Some(text) {
+            vm.write(f, text)?
+            vm.write(f, "\n")?
+        }
+    }
+    true
+}
+
+/// `search_begin`: finds the files that a pattern fits. A fourth argument names the archive to look in.
+priv fn Vm.start_search(mut vm: Vm) -> Option<u64> needs { Console } fails { Fault.Kind } {
+    let pattern = vm.arg_text(0)?
+    if vm.searches.count() > MAX_FILES {
+        say("search_begin: too many searches\n")?
+        return .None
+    }
+    let found = Console.find_files(vm.folders, pattern)
+    if vm.arg_count() > 3 {
+        let archive = vm.arg_text(3)?
+        if !archive.is_empty() { found = [file.clone() for file in found if file.archive == archive] }
+    }
+    .Some(vm.searches.add(found)?)
+}
+
+/// The file that a search has found: the first argument is the search, and the second is which.
+priv fn Vm.found_file(vm: Vm) -> Option<FoundFile> {
+    let s = vm.searches.place(vm.arg_float(0))?
+    if vm.arg_float(1) < 0.0 { return .None }
+    vm.searches.things[s].get_cloned(vm.arg_float(1).to_u64())
+}

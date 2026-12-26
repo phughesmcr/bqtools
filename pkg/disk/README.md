@@ -13,6 +13,7 @@ files.bytes                                             // by their names
 files.damaged                                           // and why those here can't be read
 game.find_first(["music/track02.ogg", "music/track02.mp3"])   // the one that the game would take
 game.find_all("maps", ".bsp")                           // every level, and where it is
+game.find_fitting("sound/*/*.wav")                      // every file that a pattern fits, with its size
 
 disk.save(path, bytes, sources)?
 ```
@@ -26,6 +27,7 @@ A `SearchPath` looks where an engine would: the first folder wins, in a folder a
 | [archive.blood](archive.blood) | Archives of any kind, and paths that lead into them |
 | [pak.blood](pak.blood), [zip.blood](zip.blood) | PAKs, and ZIPs with Blood's `zip` |
 | [search.blood](search.blood) | A game's folders |
+| [patterns.blood](patterns.blood) | Files by patterns such as `maps/*.bsp` |
 | [save.blood](save.blood) | Sources that are text, and saving |
 
 A PAK of hundreds of megabytes isn't loaded to read one file. Its directory says where that is. A ZIP is, each time that something in it is wanted.

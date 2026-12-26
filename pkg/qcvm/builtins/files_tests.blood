@@ -1,0 +1,151 @@
+namespace qcvm
+
+/// A shelf of files that starts with these, all by their names. Every layer here has the same.
+priv layer OneFolder: Console {
+    let kept: Shared<Mutex<Map<str, Vec<u8>>>> = Shared.new_mutex(first_files())
+    fn print(text: [u8]) {}
+    fn read_file(folders: Folders, name: str) -> Option<Vec<u8>> { kept.with_mutex { mut files => files.lookup(name) } }
+    fn write_file(folders: Folders, name: str, bytes: [u8]) -> bool {
+        kept.with_mutex { mut files => files.insert(name.clone(), bytes.to_vec()) }
+        true
+    }
+    fn remove_file(folders: Folders, name: str) -> bool { kept.with_mutex { mut files => files.remove(name) is .Some(_) } }
+    fn find_files(folders: Folders, pattern: str) -> Vec<FoundFile> {
+        let wanted = if pattern.starts_with("data/") { pattern["data/".len()..].clone() } else { pattern.clone() }
+        let names = kept.with_mutex { mut files => files.keys_view().to_vec() }
+        [FoundFile { name: name.clone(), archive: "id1/pak0.pak", size: name.len() } for name in names if words.fits_wildcards(wanted, name)]
+    }
+}
+
+priv fn first_files() -> Map<str, Vec<u8>> {
+    let files: Map<str, Vec<u8>> = Map.new()
+    files.insert("lines.txt", std.bytes.of_str("one\r\n\nthree"))
+    files
+}
+
+/// A program that may write.
+priv fn writer() -> Vm fails { progs.Error } {
+    let vm = vm_with(bare_program())?
+    vm.folders.own = .Some(std.path.OsPath.from_str("/own"))
+    vm
+}
+
+priv fn Vm.open_file(mut vm: Vm, name: str, mode: f32) -> f32 needs { Console } fails { Fault.Kind } {
+    vm.ask_number(.Files(.FOpen), [.Text(name.clone()), .Number(mode)])?
+}
+
+test "a file is read line by line, and an empty line isn't its end" {
+    provide { OneFolder } {
+        let vm = writer()?
+        assert vm.open_file("lines.txt", 0.0)? == 1.0
+        for line in ["one", "", "three"] {
+            assert vm.ask_text(.Files(.FGets), [.Number(1.0)])? == line
+            assert vm.globals.word(progs.RETURN) != 0
+        }
+        vm.ask(.Files(.FGets), [.Number(1.0)])?
+        assert vm.globals.word(progs.RETURN) == 0
+        // All of it at once.
+        assert vm.open_file("data/lines.txt", 4.0)? == 2.0
+        assert vm.ask_text(.Files(.FGets), [.Number(2.0)])? == "one\r\n\nthree"
+        assert vm.open_file("none.txt", 0.0)? == -1.0
+        assert vm.open_file("lines.txt", 9.0)? == -1.0
+    }
+}
+
+test "what a program writes is there once the file is closed" {
+    provide { OneFolder } {
+        let vm = writer()?
+        assert vm.open_file("new.txt", 2.0)? == 1.0
+        vm.ask(.Files(.FPuts), [.Number(1.0), .Text("a"), .Text("b\n")])?
+        assert vm.open_file("new.txt", 0.0)? == -1.0
+        vm.ask(.Files(.FClose), [.Number(1.0)])?
+        assert vm.open_file("new.txt", 1.0)? == 1.0
+        vm.ask(.Files(.FPuts), [.Number(1.0), .Text("c")])?
+        // A level that ends closes it too.
+        vm.close_files()?
+        vm.restart(1)
+        assert vm.open_file("new.txt", 4.0)? == 1.0
+        assert vm.ask_text(.Files(.FGets), [.Number(1.0)])? == "ab\nc"
+        // Nobody writes in a file that is open for reading.
+        vm.ask(.Files(.FPuts), [.Number(1.0), .Text("no")])?
+        vm.ask(.Files(.FClose), [.Number(1.0)])?
+        assert Console.read_file(vm.folders, "new.txt") is .Some(bytes) && std.bytes.eq(bytes, "ab\nc")
+    }
+}
+
+test "a program can write in the middle of a file, and make it shorter or longer" {
+    provide { OneFolder } {
+        let vm = writer()?
+        let f = Arg.Number(vm.open_file("new.txt", 2.0)?)
+        vm.ask(.Files(.FPuts), [f.clone(), .Text("abcdef")])?
+        vm.ask(.Files(.FSeek), [f.clone(), .Word(2)])?
+        assert vm.globals.word(progs.RETURN) == 6
+        vm.ask(.Files(.FPuts), [f.clone(), .Text("XY")])?
+        vm.ask(.Files(.FSize), [f.clone(), .Word(5)])?
+        assert vm.globals.word(progs.RETURN) == 6
+        vm.ask(.Files(.FClose), [f.clone()])?
+        assert Console.read_file(vm.folders, "new.txt") is .Some(bytes) && std.bytes.eq(bytes, "abXYe")
+    }
+}
+
+test "a program without a folder writes nothing" {
+    provide { OneFolder } {
+        let vm = vm_with(bare_program())?
+        assert vm.open_file("new.txt", 2.0)? == -1.0 && vm.open_file("lines.txt", 1.0)? == -1.0
+        assert vm.open_file("lines.txt", 0.0)? == 1.0
+    }
+}
+
+test "files can be copied, renamed and removed" {
+    provide { OneFolder } {
+        let vm = writer()?
+        assert vm.ask_number(.Files(.FCopy), [.Text("lines.txt"), .Text("copy.txt")])? == 0.0
+        assert vm.ask_number(.Files(.FRename), [.Text("copy.txt"), .Text("moved.txt")])? == 0.0
+        assert vm.ask_number(.Files(.FExists), [.Text("copy.txt")])? == 0.0
+        assert vm.ask_number(.Files(.FExists), [.Text("moved.txt")])? == 1.0
+        assert vm.ask_number(.Files(.FRemove), [.Text("moved.txt")])? == 0.0
+        assert vm.ask_number(.Files(.FRemove), [.Text("moved.txt")])? == -1.0
+        assert vm.ask_number(.Files(.FCopy), [.Text("lines.txt"), .Text("../out.txt")])? == -1.0
+    }
+}
+
+test "a program can't fill the disk" {
+    provide { OneFolder } {
+        let vm = writer()?
+        vm.written = MAX_WRITTEN - WRITING_COST - 3
+        for (text, is_there) in [("abc", true), ("d", false)] {
+            let f = vm.open_file("$text.txt", 2.0)?
+            vm.ask(.Files(.FPuts), [.Number(f), .Text(text.clone())])?
+            vm.ask(.Files(.FClose), [.Number(f)])?
+            assert (Console.read_file(vm.folders, "$text.txt") is .Some(_)) == is_there
+        }
+    }
+}
+
+test "a search has names, sizes and archives" {
+    provide { OneFolder } {
+        let vm = writer()?
+        assert vm.ask_number(.Files(.SearchBegin), [.Text("*.txt"), .Number(0.0), .Number(1.0)])? == 1.0
+        assert vm.ask_number(.Files(.SearchGetSize), [.Number(1.0)])? == 1.0
+        assert vm.ask_text(.Files(.SearchGetFileName), [.Number(1.0), .Number(0.0)])? == "lines.txt"
+        assert vm.ask_text(.Files(.SearchGetFileName), [.Number(1.0), .Number(1.0)])? == ""
+        assert vm.ask_text(.Files(.SearchGetFileName), [.Number(1.0), .Number(-1.0)])? == ""
+        assert vm.ask_text(.Files(.SearchGetPackageName), [.Number(1.0), .Number(0.0)])? == "id1/pak0.pak"
+        assert vm.ask_number(.Files(.SearchFOpen), [.Number(1.0), .Number(0.0)])? == 1.0
+        assert vm.ask_text(.Files(.FGets), [.Number(1.0)])? == "one"
+        vm.ask(.Files(.SearchEnd), [.Number(1.0)])?
+        assert vm.ask_number(.Files(.SearchGetSize), [.Number(1.0)])? == 0.0
+    }
+}
+
+test "a buffer goes to a file and comes back" {
+    provide { OneFolder } {
+        let vm = writer()?
+        for _ in 0..2 { vm.ask(.Buffers(.BufCreate), [])? }
+        assert vm.ask_number(.Files(.BufLoadFile), [.Text("lines.txt"), .Number(1.0)])? == 1.0
+        let f = vm.open_file("copy.txt", 2.0)?
+        assert vm.ask_number(.Files(.BufWriteFile), [.Number(f), .Number(1.0), .Number(1.0), .Number(9.0)])? == 1.0
+        vm.ask(.Files(.FClose), [.Number(f)])?
+        assert Console.read_file(vm.folders, "copy.txt") is .Some(bytes) && std.bytes.eq(bytes, "\nthree\n")
+    }
+}
