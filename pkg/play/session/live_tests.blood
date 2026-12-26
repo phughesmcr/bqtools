@@ -1,0 +1,182 @@
+namespace play
+
+/// A session in an app that compiles, and what it says to the task for that.
+priv struct Writing {
+    s: Session
+    orders: std.sync.Channel<Option<engine.Order>>
+    drafts: std.sync.Channel<engine.Draft>
+}
+
+priv fn writing(move s: Session) -> Writing {
+    s.workshop = .Some(Workshop { name: "progs.src" })
+    Writing { s: move s, orders: std.sync.Channel.new(4), drafts: std.sync.Channel.new(4) }
+}
+
+priv fn Writing.close(move w: Writing) {
+    let Writing { s: _, orders, drafts } = move w
+    std.sync.Channel.release(move orders)
+    std.sync.Channel.release(move drafts)
+}
+
+/// Has the session take in a draft of `progs.src`, and returns whether there's anything new to see.
+priv fn Writing.take(mut w: Writing, move draft: engine.Draft) -> bool needs { std.sys.Fs, qcvm.Console, Printed } {
+    let _ = w.drafts.try_send(move draft)
+    w.look()
+}
+
+priv fn Writing.look(mut w: Writing) -> bool needs { std.sys.Fs, qcvm.Console, Printed } { w.s.go_on_live(w.orders, w.drafts, 1.0) }
+
+/// The game of these tests with one more function.
+priv fn game_with_function(name: str) -> engine.Made fails { progs.Error } {
+    let a = progs.Assembler.new()
+    let _ = a.function(name, progs.Locals {})
+    a.emit(.Done, [])
+    qcserver.add_game(mut a, .WithPlayers)
+    engine.Made { file: "progs.dat", program: progs.Program.from_bytes(a.finish())? }
+}
+
+/// A program from this QuakeC, with the number that says what it's for.
+priv fn made_of(file: str, source: str, number: u32) -> engine.Made fails { quakec.Diagnostic, bqcc.Refused, bqcc.TooBig, progs.Error } {
+    let bytes = bqcc.compile([quakec.parse("a.qc", std.bytes.of_str(source))?])?
+    if number != 0 { for i in 0..4 { bytes[4 + i] = (number >> i.to_u32() * 8 & 255).to_u8() } }
+    engine.Made { file: file.clone(), program: progs.Program.from_bytes(bytes)? }
+}
+
+test "the game goes on with what the player saves, and the next picture tells" {
+    provide { std.sys.MemFs, Printed.Console } {
+        let w = writing(session()?)
+        defer Writing.close(move w)
+        assert !w.look()
+        let clock = w.s.game.clock
+        assert w.take(engine.Draft { name: "progs.src", programs: [game_with_function("jump")?], warnings: ["a.qc:1:1: warning: hm"], took: 0.017 })
+        assert w.s.game.server.function("jump") != 0 && w.s.game.clock == clock && w.s.client.messages.shown(1.0).is_empty()
+        w.s.note_shown(1.0)
+        let shown = w.s.client.messages.shown(1.0)
+        assert shown.len() == 1 && shown[0].starts_with("progs.dat: compiled in 17.0 ms, taken over in ") && !shown[0].contains("saved")
+        assert w.s.client.messages.log.text().contains("a.qc:1:1: warning: hm")
+        // Once is enough.
+        w.s.client.messages.hide()
+        w.s.note_shown(1.0)
+        assert w.s.client.messages.shown(1.0).is_empty() && w.s.advance(1.1)?
+    }
+}
+
+test "a mistake stays in the corner until it's gone, and the game goes on as it was" {
+    provide { std.sys.MemFs, Printed.Console } {
+        let w = writing(session()?)
+        defer Writing.close(move w)
+        let _ = w.take(engine.Draft { name: "progs.src", programs: [game_with_function("jump")?] })
+        assert w.take(engine.Draft { name: "progs.src", mistakes: ["/a/b.qc:3:4: error: expected a value\n  more", "/a/c.qc:1:1: error: what", "/a/c.qc:2:1: error: what"] })
+        assert w.s.readings(Rate {}) == ["b.qc:3:4: error: expected a value", "and 2 more mistakes"]
+        assert w.s.client.messages.shown(1.0) == ["progs.src has 3 mistakes, so the game goes on as it was"]
+        assert w.s.client.messages.log.text().contains("/a/c.qc:2:1: error: what") && w.s.game.server.function("jump") != 0
+        // The game can't do anything with a program that isn't one for it.
+        let _ = w.take(engine.Draft { name: "progs.src", programs: [made_of("progs.dat", "float a;", 0)?] })
+        assert w.s.readings(Rate {})[0].contains("define") && w.s.game.server.function("jump") != 0 && w.s.advance(1.1)?
+        let _ = w.take(engine.Draft { name: "progs.src", programs: [game_with_function("run")?] })
+        assert w.s.readings(Rate {}).is_empty() && w.s.game.server.function("run") != 0
+    }
+}
+
+test "on the way to another level the newest program waits, and those of another name don't count" {
+    provide { std.sys.MemFs, std.tasks.PoolTasks, Printed.Console } {
+        let w = writing(session()?)
+        defer Writing.close(move w)
+        w.s.goes_aside = true
+        ask_for(mut w.s, "map next", 1.0)
+        assert w.s.is_away() && !w.take(engine.Draft { name: "progs.src", programs: [game_with_function("jump")?] })
+        let trip = w.s.next_trip().get()?
+        w.s.arrive(trip.go(), 1.0)?
+        assert w.s.game.map == "next" && w.s.game.server.function("jump") == 0
+        assert w.look() && w.s.game.server.function("jump") != 0
+        assert w.drafts.try_send(engine.Draft { name: "another.src", programs: [game_with_function("run")?] }).is_ok()
+        assert !w.look() && w.s.game.server.function("run") == 0
+    }
+}
+
+priv fn hud(colour: str) -> engine.Made fails { quakec.Diagnostic, bqcc.Refused, bqcc.TooBig, progs.Error } {
+    made_of("csprogs.dat", "
+        float(vector where, vector size, vector colour, float alpha, float flags) drawfill = #323;
+        float drawn;
+        void(vector page, float shows_scores) CSQC_DrawHud = { drawn = drawn + 1; drawfill('0 0 0', '8 8 0', '$colour', 1, 0); };
+    ", 0)?
+}
+
+priv fn times_drawn(s: Session) -> f32 {
+    let program = if s.program is .Some(program) { program } else { return -1.0 }
+    if program.host.vm.program().find_global("drawn") is .Some(def) { program.host.vm.globals.float(def.at) } else { -1.0 }
+}
+
+test "a status bar that wasn't there comes, changes and goes along" {
+    provide { std.sys.MemFs, std.tasks.PoolTasks, Printed.Console } {
+        let w = writing(session()?)
+        defer Writing.close(move w)
+        assert w.s.program is .None
+        let _ = w.take(engine.Draft { name: "progs.src", programs: [hud("1 0 0")?] })
+        assert w.s.draw_program(640, 400, 1.0) is .Some(_) && times_drawn(w.s) == 1.0
+        let _ = w.take(engine.Draft { name: "progs.src", programs: [hud("0 1 0")?] })
+        assert w.s.draw_program(640, 400, 1.0) is .Some(_) && times_drawn(w.s) == 2.0
+        // On the next level it starts anew, and it's still the one that the player writes.
+        ask_for(mut w.s, "map next", 1.0)
+        assert times_drawn(w.s) == 0.0
+    }
+}
+
+test "a menu that wasn't there comes, and changes while it's open" {
+    provide { std.sys.MemFs, Printed.Console } {
+        let w = writing(menu_session()?)
+        defer Writing.close(move w)
+        for (size, boxes) in [("8 8 0", 1u64), ("9 9 0", 2)] {
+            let source = "
+                float(vector where, vector size, vector colour, float alpha, float flags) drawfill = #457;
+                void(float to) setkeydest = #601;
+                float drawn;
+                void(float opens) m_toggle = { if (opens) setkeydest(2); else setkeydest(0); };
+                void(vector size) m_draw = { drawn = drawn + 1; for (float i = 0; i < drawn; i++) drawfill('0 0 0', '$size', '1 0 0', 1, 0); };
+            "
+            let _ = w.take(engine.Draft { name: "progs.src", programs: [made_of("menu.dat", source, 10020)?] })
+            if w.s.client.cover != .GameMenu { strike(mut w.s, ["ESCAPE"]) }
+            assert w.s.draw_game_menu(640, 480, 1.0) is .Some(_) && w.s.game_menu is .Some(menu) && menu.client.page.marks.len() == boxes
+        }
+    }
+}
+
+test "live finds the sources, says what it does, and ends" {
+    provide { std.sys.MemFs, Printed.Console } {
+        let w = writing(session()?)
+        defer Writing.close(move w)
+        w.s.workshop = .Some(Workshop {})
+        ask_for(mut w.s, "live", 1.0)
+        assert w.s.client.messages.shown(1.0) == ["There's no progs.src here or in the game's folder, so say live <file>"] && !w.s.is_live()
+        std.sys.Fs.make_dir_all("/id1/src")?
+        std.sys.write_text("/id1/src/progs.src", "")?
+        ask_for(mut w.s, "live", 1.0)
+        let _ = w.look()
+        let order = w.orders.recv()?.get()?
+        assert order.words == ["/id1/src/progs.src"] && order.name == order.words[0] && w.s.is_live()
+        ask_for(mut w.s, "live src/progs.src -O2", 1.0)
+        let _ = w.look()
+        let order = w.orders.recv()?.get()?
+        assert order.name == "src/progs.src -O2" && order.words == ["/id1/src/progs.src", "-O2"]
+        w.s.client.messages.hide()
+        ask_for(mut w.s, "live; live off; live off", 1.0)
+        assert w.s.client.messages.shown(1.0) == ["src/progs.src -O2 is live", "The game stays as it is now", "Nothing was live"]
+        let _ = w.look()
+        assert w.orders.recv()? is .None && !w.s.is_live()
+        // The game can't have its own code changed.
+        w.s.commands.add("live src/progs.src", .Game)
+        w.s.run_commands(1.0)
+        assert !w.s.is_live()
+    }
+}
+
+test "a game that starts with a draft never sees the program in its files" {
+    provide { std.sys.MemFs, Printed.Console } {
+        let _ = session()?
+        let path = std.path.OsPath.from_str("/id1/progs.dat")
+        let game = engine.Game.new(engine.read_program(path)?, engine.GameFiles.new(path, std.path.OsPath.from_str("/id1/maps/start.bsp")))
+        let draft = engine.Draft { name: "progs.src", programs: [game_with_function("jump")?] }
+        let s = Session.start(move game, Setup { map: .Some("start"), compiles: true, draft: .Some(draft) }, 0.0)?
+        assert s.is_live() && s.game.map == "start" && s.game.server.function("jump") != 0
+    }
+}

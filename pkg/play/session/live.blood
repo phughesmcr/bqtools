@@ -1,0 +1,170 @@
+/// Live QuakeC: the game goes on with the code that somebody saves while it runs.
+///
+/// An app has a task run `live.work`, and calls `Session.go_on_live` before each frame. That tells the task what to watch, and takes
+/// what it has compiled. `Session.note_shown` after a picture says how long all of it took.
+namespace play
+
+/// The programs of the game that the player is writing.
+struct Workshop {
+    /// What the player calls them, or an empty text while there are none.
+    name: str = ""
+    /// What the app's task still has to hear.
+    order: Option<Option<engine.Order>> = .None
+    /// The newest programs, while there's no game here that could go on with them.
+    waiting: Option<engine.Draft> = .None
+    /// What's wrong with the newest, for as long as it is.
+    mistakes: Vec<str> = []
+    /// What to tell the player after the next picture.
+    news: Option<News> = .None
+}
+
+/// Programs that the game goes on with, and that no picture has shown yet. The times are in seconds.
+priv struct News {
+    files: Vec<str>
+    compiled: f64
+    moved: f64
+    saved: Option<u64>
+}
+
+/// The file that lists the sources of a game in QuakeC, and where it can be in the folder of a game.
+priv const SOURCES: str = "progs.src"
+priv const SOURCE_FOLDERS: [str; 4] = ["", "src/", "qc/", "source/"]
+
+/// How many letters of a mistake there's room for in a corner. The console has all of it.
+priv const CORNER: u64 = 72
+
+/// Does what `live FILE` says, which can have the options of `bqcc` too, or `live off`.
+fn Session.choose_live(mut s: Session, line: console.Line, now: f64) needs { std.sys.Fs } {
+    let .Some(workshop) = s.workshop else { return s.client.messages.say("There's no compiler in this app", now) }
+    let is_on = !workshop.name.is_empty()
+    let words = [line.word(i) for i in 1..=line.arg_count()]
+    if words == ["off"] {
+        s.workshop = .Some(Workshop { order: .Some(.None) })
+        return s.client.messages.say(if is_on { "The game stays as it is now" } else { "Nothing was live" }, now)
+    }
+    if words.is_empty() && is_on { return s.client.messages.say(readable("${workshop.name} is live"), now) }
+    if words.is_empty() {
+        let .Some(path) = s.find_sources() else { return s.client.messages.say("There's no $SOURCES here or in the game's folder, so say live <file>", now) }
+        words = [path]
+    }
+    let name = std.text.join(words.clone(), " ")
+    s.client.messages.say(readable("$name is live from now on"), now)
+    let order = engine.Order { name: name.clone(), words: [if word.starts_with("-") { word.clone() } else { s.path_named(word) } for word in words] }
+    s.workshop = .Some(Workshop { name, order: .Some(.Some(order)) })
+}
+
+/// The folders where the sources of this game can be: the one that the player is in, and the game's own.
+priv fn Session.source_places(s: Session) -> Vec<std.path.OsPath> {
+    let places = [s.library.here.clone()]
+    places.append_cloned(s.game.folders().folders)
+    places
+}
+
+/// The list of the game's sources, if there's one where most mods have it.
+priv fn Session.find_sources(s: Session) -> Option<str> needs { std.sys.Fs } {
+    for place in s.source_places() {
+        for folder in SOURCE_FOLDERS {
+            let path = place.join_str("$folder$SOURCES")
+            if std.sys.Fs.exists_os(path) ?? false { return .Some(path.to_str_lossy()) }
+        }
+    }
+    .None
+}
+
+/// Where a file or a folder is that the player names.
+priv fn Session.path_named(s: Session, name: str) -> str needs { std.sys.Fs } {
+    for place in s.source_places() {
+        let path = place.join_str(name)
+        if std.sys.Fs.exists_os(path) ?? false { return path.to_str_lossy() }
+    }
+    name.clone()
+}
+
+/// Tells the app's task what to watch, and goes on with what it has compiled. Returns whether there's anything new to see.
+pub fn Session.go_on_live(mut s: Session, orders: std.sync.Channel<Option<engine.Order>>, drafts: std.sync.Channel<engine.Draft>, now: f64) -> bool needs { std.sys.Fs, qcvm.Console, Printed } {
+    let .Some(workshop) = s.workshop.take() else { return false }
+    if workshop.order.take() is .Some(order) { let _ = orders.try_send(move order) }
+    let draft: Option<engine.Draft> = drafts.try_recv().ok()
+    // One of those that the player has turned away from can still come in.
+    if draft is .Some(newest) && newest.name != workshop.name { draft = .None }
+    if draft is .Some(newest) && newest.programs.is_empty() {
+        s.workshop = .Some(move workshop)
+        s.take_draft(newest, now)
+        return true
+    }
+    if draft is .Some(_) { workshop.waiting = move draft }
+    let is_ready = !s.is_away() && s.visit is .None
+    let next: Option<engine.Draft> = if is_ready { workshop.waiting.take() } else { .None }
+    s.workshop = .Some(move workshop)
+    let .Some(newest) = move next else { return false }
+    s.take_draft(newest, now)
+    true
+}
+
+/// Goes on with the programs of a draft, and tells the player what's wrong with it.
+fn Session.take_draft(mut s: Session, draft: engine.Draft, now: f64) needs { std.sys.Fs, qcvm.Console, Printed } {
+    let began = std.perf.now_ns()
+    let files: Vec<str> = []
+    let mistakes = draft.mistakes.clone()
+    for made in draft.programs {
+        try { s.go_on_with(made, now)? } catch {
+            error => {
+                mistakes.push("${made.file}: ${error.message()}")
+                continue
+            }
+        }
+        files.push(made.file.clone())
+    }
+    for text in draft.warnings { s.client.messages.note(readable(text)) }
+    for text in mistakes { s.client.messages.note(readable(text)) }
+    if !mistakes.is_empty() { s.client.messages.say(readable("${draft.name} has ${several(mistakes.len(), "mistake")}, so the game goes on as it was"), now) }
+    let .Some(workshop) = s.workshop.take() else { return }
+    workshop.mistakes = mistakes
+    if !files.is_empty() { workshop.news = .Some(News { files, compiled: draft.took, moved: (std.perf.now_ns() - began).to_f64() / 1e9, saved: draft.saved }) }
+    s.workshop = .Some(move workshop)
+}
+
+/// Has the part of the game that a program is for go on with it.
+priv fn Session.go_on_with(mut s: Session, made: engine.Made, now: f64) needs { std.sys.Fs, qcvm.Console, Printed } fails { engine.Error } {
+    let file = std.text.ascii_lower_str(made.file)
+    if file == MENUS_PROGRAM {
+        s.game.keep_draft(file, made.program.clone())
+        return s.renew_game_menu(made.program, now)
+    }
+    if file == PLAYERS_PROGRAM {
+        s.game.keep_draft(file, made.program.clone())
+    } else {
+        for note in s.game.adopt(made.program.clone())? { s.client.messages.note(readable(note)) }
+    }
+    if s.has_level() { s.in_turn { mut one => one.renew_program(now) } }
+}
+
+/// Whether the player is writing programs of this game, so that an app looks for them also while the game waits.
+pub fn Session.is_live(s: Session) -> bool { s.workshop is .Some(workshop) && !workshop.name.is_empty() }
+
+/// Says how long it took until the picture that shows now, if it's the first with a new program.
+pub fn Session.note_shown(mut s: Session, now: f64) {
+    let .Some(workshop) = s.workshop.take() else { return }
+    let news = workshop.news.take()
+    s.workshop = .Some(move workshop)
+    let .Some(News { files, compiled, moved, saved }) = move news else { return }
+    let text = "${std.text.join(files, ", ")}: compiled in ${thousandths(compiled)} ms, taken over in ${thousandths(moved)} ms"
+    if saved is .Some(saved) { text.push(", on the screen ${thousandths((std.perf.now_ns() - saved).to_f64() / 1e9)} ms after it was saved") }
+    s.client.messages.say(readable(text), now)
+}
+
+/// What's wrong with the newest programs, in two lines at most.
+fn Session.live_mistakes(s: Session) -> Vec<str> {
+    let .Some(workshop) = s.workshop else { return [] }
+    if workshop.mistakes.is_empty() { return [] }
+    let text = workshop.mistakes[0].split("\n")[0].clone()
+    // The name of the file says enough without its folder.
+    let place = text.split(": ")[0].clone()
+    if (try place.rfind("/")) is .Ok(slash) { text = text[slash + 1..].clone() }
+    if text.len() > CORNER { text = "${text[..text.floor_char_boundary(CORNER)]}..." }
+    let lines = [readable(text)]
+    if workshop.mistakes.len() > 1 { lines.push("and ${several(workshop.mistakes.len() - 1, "more mistake")}") }
+    lines
+}
+
+priv fn several(count: u64, what: str) -> str { if count == 1 { "1 $what" } else { "$count ${what}s" } }
