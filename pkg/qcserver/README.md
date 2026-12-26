@@ -67,6 +67,7 @@ What FTEQW and DarkPlaces let programs ask for besides works as there, but for t
 - **A frame goes over into one other.** FTEQW has a third and a fourth, and Half-Life's controllers. `skel_build_ptr` does take four. Bones that fall by themselves, with `skel_ragupdate`, aren't there.
 - **Rain and snow fall to the bottom of their box**, and no further.
 - **The bursts that only those engines have are Quake's own particles**, in the colours that come closest. Those of quad damage look like the others.
+- **A question to a player keeps them where they are.** The rerelease's Capture the Flag asks which team to join, with `ex_prompt`. The controls to walk go through the answers, and the one to step to the right takes one, as in FTEQW. There a held key only counts once too, but all answers show here, and not just three.
 - **A program that moves players itself, with `SV_PlayerPhysics`, always does so.** FTEQW has a setting against it. `SV_RunClientCommand` runs once in a frame, and not once for every packet.
 - **A program doesn't hear the addresses of players**, and `logfrag` keeps no log.
 - **Players on other machines don't see what a program puts into somebody's hand**, nor light alone, rain and snow. Quake's protocol has no way to say so.

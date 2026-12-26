@@ -1,0 +1,110 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Follows pr_cmds.c in FTEQW. Copyright id Software and others: see COPYRIGHT.
+
+/// Questions that a program puts to a player, such as which team to join in the rerelease's Capture the Flag.
+///
+/// The question and its answers show in the middle of the screen. The controls to walk ahead and back go through the
+/// answers, and the one to step to the right takes one. The player stands still until the program has the question gone.
+namespace qcserver
+
+/// A question that a player sees.
+@derive(Eq)
+pub struct Prompt {
+    pub text: Vec<u8>
+    pub choices: Vec<Choice> = []
+    /// Which of them the player has got to.
+    pub marked: u64 = 0
+    /// What the controls did in the last frame. A key that's held counts once.
+    pub push: Push = .Nothing
+    /// When the player has to be told again, since text in the middle of the screen fades.
+    pub due: f64 = 0.0
+}
+
+/// An answer, and the impulse that tells the program of it.
+@derive(Eq)
+pub struct Choice {
+    pub text: Vec<u8>
+    pub impulse: f32
+}
+
+/// What the controls do to a question.
+@derive(Copy, Eq, Show, std.Enum)
+pub enum Push { Nothing, Back, On, Take }
+
+/// How fast somebody has to want to go for it to count, in units per second.
+priv const FIRM: f32 = 100.0
+
+/// How long a question stays on the screen by itself, in seconds, with some to spare.
+priv const PROMPT_LASTS: f64 = 1.0
+
+priv fn Push.from_input(input: Input) -> Push {
+    if input.side >= FIRM { return .Take }
+    if input.forward >= FIRM { .Back } else if input.forward <= -FIRM { .On } else { .Nothing }
+}
+
+/// The question with its answers, one to a line. The texts can be the rerelease's, which the host puts into words.
+priv fn Prompt.shown(prompt: Prompt) -> Text {
+    let format = "{0}\n"
+    let args: Vec<Vec<u8>> = [prompt.text.clone()]
+    for i in 0..prompt.choices.len() {
+        format.push(if i == prompt.marked { "\n[[ {${i + 1}} ]]" } else { "\n{${i + 1}}" })
+        args.push(prompt.choices[i].text.clone())
+    }
+    .Format { format: std.bytes.of_str(format), args }
+}
+
+/// `ex_prompt` and `ex_clearprompt`: puts a question to the player in the first argument, in place of any before. Without
+/// one, there's none any more.
+pub fn Server.put_prompt(mut sv: Server) fails { qcvm.Fault.Kind } {
+    let e = sv.vm.arg_entity(0)
+    let client = sv.client(e)?.to_owned()
+    if sv.vm.arg_count() > 1 {
+        // Whatever the player holds down already isn't an answer.
+        client.prompt = .Some(Prompt { text: sv.vm.arg_bytes(1)?.to_vec(), push: Push.from_input(client.input) })
+    } else if client.prompt.take() is .Some(_) {
+        sv.outbox.send(.CenterPrint { client: e, text: .Plain([]) })
+    }
+    sv.set_client(e, move client)
+}
+
+/// `ex_promptchoice`: adds an answer to the question.
+pub fn Server.add_choice(mut sv: Server) fails { qcvm.Fault.Kind } {
+    let e = sv.vm.arg_entity(0)
+    let client = sv.client(e)?.to_owned()
+    let .Some(prompt) = client.prompt.take() else { fail .Refused("ex_promptchoice: there is no question to answer") }
+    prompt.choices.push(Choice { text: sv.vm.arg_bytes(1)?.to_vec(), impulse: sv.vm.arg_float(2) })
+    sv.set_client(e, Client { prompt: .Some(prompt), ..client })
+}
+
+/// Has the player go through the answers with the controls, and shows where they are. Returns the impulse of the one that
+/// they take.
+pub fn Server.go_through_prompt(mut sv: Server, e: qcvm.Entity) -> Option<f32> fails { qcvm.Fault.Kind } {
+    if sv.client(e)?.prompt is .None { return .None }
+    let client = sv.client(e)?.to_owned()
+    let .Some(prompt) = client.prompt.take() else { return .None }
+    let push = Push.from_input(client.input)
+    let (is_new, count) = (push != prompt.push, prompt.choices.len())
+    prompt.push = push
+    let taken: Option<f32> = .None
+    if is_new && count > 0 {
+        match push {
+            .Nothing => {}
+            .Back => prompt.marked = (prompt.marked + count - 1) % count
+            .On => prompt.marked = (prompt.marked + 1) % count
+            // A saved game can have marked one that isn't there.
+            .Take => if prompt.choices.get_view(prompt.marked) is .Some(choice) { taken = .Some(choice.impulse) }
+        }
+    }
+    if is_new && push is .Back | .On || sv.vm.time >= prompt.due {
+        prompt.due = sv.vm.time + PROMPT_LASTS
+        sv.outbox.send(.CenterPrint { client: e, text: prompt.shown() })
+    }
+    sv.set_client(e, Client { prompt: .Some(prompt), ..client })
+    taken
+}
+
+/// What player `e` does with the controls in the level. Someone who answers a question goes nowhere.
+pub fn Server.steering(sv: Server, e: qcvm.Entity) -> Input fails { qcvm.Fault.Kind } {
+    let input = sv.input(e)?
+    if sv.client(e)?.prompt is .Some(_) { Input { forward: 0.0, side: 0.0, up: 0.0, ..input } } else { input }
+}
