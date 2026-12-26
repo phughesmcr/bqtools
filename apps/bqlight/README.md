@@ -23,10 +23,11 @@ blood build bqlight.main
 | `--light-grid` | Adds the light of the air, so that some engines can light monsters by where they are |
 | `--hdr` | Adds light that can be brighter than white, for some engines. There's no `.lit` file then, so others show the level without colours |
 | `--palette FILE` | The game's 256 colours, for levels whose walls colour the light that they throw back (`_bouncecolorscale`), whose lamps throw a picture (`_project_texture`), or whose glass has colours. `FILE` can be `pak0.pak:gfx/palette.lmp` |
+| `--world KEY=VALUE` | A key for the world while it's lit, such as [`_bounce=1`](../../pkg/light/README.md#bounces) or [`_dirt=1`](../../pkg/light/README.md#dirt), whatever the map says. It can be there more than once, and the level's own keys stay as they are |
 | `--game-folder DIR` | Where the game's files are, for a level of Quake II or Half-Life that isn't in its `maps` folder. It can be there more than once |
 | `--std=light` | Does it as id's `light` did, with [its flaws](../../pkg/light/README.md#differences). Without it, it's `--std=bqlight` |
 
-The options of ericw's `light` work too, [as far as there's need for them](../bqbsp/README.md#old-profiles-and-scripts): `-extra4` is `--extra4`. Those that are keys of the world as well, such as `-bounce`, only work as keys.
+The options of ericw's `light` work too, [as far as there's need for them](../bqbsp/README.md#old-profiles-and-scripts): `-extra4` is `--extra4`. Those that are keys of the world as well go there: `-bounce 3` is `--world _bounce=3`.
 
 If a lamp has a colour, the colours go into a `.lit` file beside the level, which most engines read. If there's a `.lit` file from before and no colour any more, it's written again without any.
 

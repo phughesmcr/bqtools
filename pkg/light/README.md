@@ -286,7 +286,7 @@ A lamp was put beside pillars with 6, 8, 12 and 16 sides, 64 units in radius. Th
 
 ## Bounces
 
-Walls, floors and ceilings throw light back, which lights the corners that no lamp shines into. id's `light` knows nothing of that, and with `.Bqlight` the world has to ask for it with ericw-tools' keys:
+Walls, floors and ceilings throw light back, which lights the corners that no lamp shines into. id's `light` knows nothing of that, and with `.Bqlight` the world has to ask for it with ericw-tools' keys, or `Options.world` with the same ones:
 
 | Key | |
 |---|---|

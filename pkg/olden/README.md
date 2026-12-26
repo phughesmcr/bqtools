@@ -3,9 +3,10 @@
 Takes the options of older tools for those of ours. Mappers have scripts and editor profiles that they've used for years, and those pass `-leaktest` to a `qbsp`, not `--leaktest`. So [bqbsp](../../apps/bqbsp/README.md), [bqvis](../../apps/bqvis/README.md) and [bqlight](../../apps/bqlight/README.md) go through their command line with this first.
 
 ```text
-priv const OLD: [(str, olden.Now); 4] = [
+priv const OLD: [(str, olden.Now); 5] = [
     ("-leaktest", .Is("--leaktest")),                      // it's written like this now
     ("-convert bp", .Is("--convert primitives")),          // an option that depends on what it's given
+    ("-bounce", .Key("_bounce")),                          // `--world _bounce=3` for `-bounce 3`, and 1 without a number
     ("-tjunc", .Gone(1)),                                  // nobody needs it any more, nor the word after it
     ("-noclip", .Not("things collide with those trees")),  // it can't be had, and why
 ]

@@ -39,6 +39,7 @@ It uses every core. LibreQuake's largest level takes about a second.
 | `--add FILE` | Puts [another map](#leaving-things-out-and-adding-some) into this one. It can be repeated |
 | `--omit KIND` | Leaves out [detail](#leaving-things-out-and-adding-some): `detail` for all of it, or `detail-wall`, `detail-fence` or `detail-illusionary`. It can be repeated |
 | `--subdivide TEXELS` | Cuts surfaces that are wider than so many texels, at least 32. It's 256 if you don't say, which every engine can do with, and with 0 nothing is cut |
+| `--lit-liquids` | Lets water, slime and lava have light. An engine that doesn't know of this shows them as bright as ever. They're cut like walls then, so there are more surfaces |
 | `--no-fill` | Keeps what's outside of the level, as if it had a hole |
 | `--original-format` | Fails if the level is too large for the game's own format |
 | `--no-pictures` | Writes only the names and sizes of textures, for engines that find the pictures in WADs |
@@ -73,13 +74,13 @@ What you've passed to ericw's `qbsp`, `vis` and `light` works here too: `-leakte
 - `-bsp2` and `-qbism`, as a level gets the larger format if it needs it, and only then.
 - `-oldaxis`, `-forcegoodtree`, `-level`, `-gate` and others that chose between fast and good.
 
-Anything else is refused, with exit status 2, and the reason if there's one worth knowing. Most of what `light` can be told is a key of the map's world here, and is refused with its name:
+Most of what `light` can be told is a key of the map's world, so `-bounce 3` is `--world _bounce=3` here. Anything else is refused, with exit status 2, and the reason if there's one worth knowing:
 
 ```text
 $ ./bqbsp -noclip room.map
 error: `-noclip` isn't an option here: things collide with those trees
-$ ./bqlight -bounce 2 room.bsp
-error: `-bounce` isn't an option here: give the map's world the key `_bounce`
+$ ./bqlight -lmshift 2 room.bsp
+error: `-lmshift` isn't an option here: `--units-per-sample` makes light finer
 ```
 
 ## Which game
