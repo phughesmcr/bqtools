@@ -7,7 +7,7 @@ const RATE = 48000;
 const AHEAD = 0.08;
 
 /// The sheets that `canvas.blood` numbers.
-const SHEETS = 13;
+const SHEETS = 14;
 const HEAD = 4;
 const PER_SHEET = 9;
 
@@ -88,10 +88,10 @@ export class Game {
     why() { return this.text("why", this.table); }
 
     /// Goes on with the game, and tells what to show. The numbers are as in `web.blood`.
-    goOn(width, height, took, now) {
+    goOn(width, height, took, isHere, now) {
         const most = HEAD + SHEETS * PER_SHEET;
         const at = this.answer(most * 4);
-        const count = this.call("go_on", this.table, width, height, took, now, at, most);
+        const count = this.call("go_on", this.table, width, height, took, isHere ? 1 : 0, Date.now() / 1000, now, at, most);
         const [bits, heavy, light, lasts, ...rest] = new Int32Array(this.exports.memory.buffer, at, count);
         const sheets = [];
         for (let i = 0; i < rest.length; i += PER_SHEET) {
@@ -120,8 +120,11 @@ export class Game {
         for (let path; (path = this.text("next_to_keep", this.table, now)) !== "";) yield [path, this.bytes("read", this.table, path)];
     }
 
-    /// Where dropped files go, by their paths. One that's of no use has an empty place.
-    sort(paths) { return this.text("sort", paths.join("\n")).split("\n"); }
+    /// The folder of the game that a level is for, by the first `LEVEL_HEAD` bytes of it.
+    base(head) { return this.text("base", head); }
+
+    /// Where dropped files go, by their paths. Those in no folder go to `base`. One that's of no use has an empty place.
+    sort(paths, base = "id1") { return this.text("sort", base, paths.join("\n")).split("\n"); }
 }
 
 /// Plays the pieces that the page sends, one after another, and silence when there are none.
@@ -241,11 +244,21 @@ async function droppedFiles(transfer) {
     return found;
 }
 
-const folderOf = place => place.split("/")[0];
-const isBase = place => ["id1", "data1"].includes(folderOf(place));
+/// How much of a level says which game it's for.
+const LEVEL_HEAD = 160;
 
-/// Whether these files have Quake or Hexen II itself among them, and not only a level or a mod for it.
-const haveBase = files => files.some(([place]) => isBase(place) && !place.includes("/maps/"));
+/// Whether this is a level in no folder.
+const isLooseLevel = path => /^\/?[^/]+\.bsp$/i.test(path);
+
+const folderOf = place => place.split("/")[0];
+const isBase = place => ["id1", "data1", "baseq2", "valve"].includes(folderOf(place));
+
+/// Whether this is only a level, or something for one.
+const isExtra = place => /^\w+\/(maps\/.+|[^/]+\.wad)$/.test(place);
+
+/// Whether these files have a game itself among them, and not only a level or a mod for it. Levels of Quake II and Half-Life
+/// need nothing else for looking around in them.
+const haveBase = files => files.some(([place]) => isBase(place) && (!isExtra(place) || ["baseq2", "valve"].includes(folderOf(place))));
 const seconds = () => performance.now() / 1000;
 
 class Page {
@@ -303,14 +316,16 @@ class Page {
     /// Finds the games in these files. With several mods among them, the player says which one to play.
     async sortOut(files) {
         const sorter = await Game.load(await this.program);
-        const places = sorter.sort(files.map(([path]) => path));
+        const [, level] = files.find(([path]) => isLooseLevel(path)) ?? [];
+        const base = level && sorter.base(new Uint8Array(await level.slice(0, LEVEL_HEAD).arrayBuffer()));
+        const places = sorter.sort(files.map(([path]) => path), base);
         const found = files.map(([, file], i) => [places[i], file]).filter(([place]) => place !== "");
         if (found.length === 0) return this.openDoor("There's no game in that. It takes the folder that has id1 in it, a mod, a .pak or a .bsp.");
         const mods = [...new Set(found.map(([place]) => place).filter(place => !isBase(place)).map(folderOf))].sort();
-        const levels = found.map(([place]) => place.match(/^id1\/maps\/(.+)\.bsp$/)?.[1]).filter(level => level);
+        const levels = found.map(([place]) => place.match(/^\w+\/maps\/(.+)\.bsp$/)?.[1]).filter(name => name);
         // Whoever brings a single level wants to be in it.
-        const level = !haveBase(found) && mods.length === 0 && levels.length === 1 ? levels[0] : "";
-        const start = mod => this.play(found.filter(([place]) => isBase(place) || folderOf(place) === mod), mod === undefined ? [] : [mod], level);
+        const first = mods.length === 0 && levels.length === 1 && found.every(([place]) => isExtra(place)) ? levels[0] : "";
+        const start = mod => this.play(found.filter(([place]) => isBase(place) || folderOf(place) === mod), mod === undefined ? [] : [mod], first);
         if (mods.length === 0 || mods.length === 1 && !haveBase(found)) return start(mods[0]);
         this.openDoor();
         this.element("mods").hidden = false;
@@ -357,6 +372,7 @@ class Page {
             if (this.latest !== start) return;
             game.start(mods, level, seconds());
             this.cupboard = cupboard;
+            this.isAway = !document.hasFocus();
             this.game = game;
             this.element("door").hidden = true;
             requestAnimationFrame(() => this.goOn(game));
@@ -387,11 +403,17 @@ class Page {
     /// One picture, and the next one after that.
     goOn(game) {
         if (this.game !== game) return;
+        this.turn(game);
+        requestAnimationFrame(() => this.goOn(game));
+    }
+
+    turn(game) {
         this.try(game, () => {
             const began = seconds();
             this.readPad(game);
+            this.openMenu();
             const ratio = devicePixelRatio;
-            const shown = game.goOn(Math.round(innerWidth * ratio), Math.round(innerHeight * ratio), this.took, seconds());
+            const shown = game.goOn(Math.round(innerWidth * ratio), Math.round(innerHeight * ratio), this.took, !this.isAway, seconds());
             this.show(game, shown.sheets, ratio);
             this.sound?.goOn(game);
             this.took = seconds() - began;
@@ -403,7 +425,21 @@ class Page {
                 this.openDoor(game.why());
             }
         });
-        requestAnimationFrame(() => this.goOn(game));
+    }
+
+    /// Opens the menu for a player who took the mouse back with Esc. Another window or tab takes the mouse too, a moment before
+    /// it's in front, and then the game only waits.
+    openMenu() {
+        if (this.isAway) this.lostMouse = undefined;
+        if (this.lostMouse === undefined || seconds() < this.lostMouse + 0.1) return;
+        this.lostMouse = undefined;
+        for (const kind of [0, 2]) this.key(kind, "Escape");
+    }
+
+    /// The player does something else. A page can't take the mouse back by itself, so it takes a click or a key to go on.
+    leave() {
+        this.isAway = true;
+        this.key(3, "");
     }
 
     show(game, sheets, ratio) {
@@ -431,12 +467,14 @@ class Page {
     holdMouse() { Promise.resolve(document.body.requestPointerLock()).catch(() => {}); }
 
     readPad(game) {
-        const pads = [...navigator.getGamepads()].filter(pad => pad?.mapping === "standard");
+        // A pad says what it does to every page, so one that's behind others doesn't listen.
+        const pads = document.hasFocus() ? [...navigator.getGamepads()].filter(pad => pad?.mapping === "standard") : [];
         this.pad = pads.sort((a, b) => b.timestamp - a.timestamp)[0];
         if (this.pad === undefined && !this.hadPad) return;
         this.hadPad = this.pad !== undefined;
         // The buttons of a standard pad come in the order of ours.
         const buttons = (this.pad?.buttons ?? []).slice(0, 17).reduce((bits, button, i) => button.pressed || button.value > 0.2 ? bits | 1 << i : bits, 0);
+        if (buttons !== 0) this.isAway = false;
         game.call("pad", game.table, buttons, ...(this.pad?.axes ?? [0, 0, 0, 0]).slice(0, 4), seconds());
     }
 
@@ -462,19 +500,28 @@ class Page {
 
         addEventListener("keydown", event => {
             if (!this.game) return;
+            this.isAway = false;
             this.sound?.context.resume();
             if (event.altKey && event.code === "Enter") {
                 event.preventDefault();
                 if (!event.repeat) this.changeScreen(!document.fullscreenElement);
                 return;
             }
-            // The browser keeps its own keys: those with Command, to paste, to fill the screen, and to look into the page.
-            if (event.metaKey || event.ctrlKey && event.code === "KeyV" || event.code === "F11" || event.code === "F12") return;
-            event.preventDefault();
+            // The browser keeps its own keys: those with Command, to fill the screen, and to look into the page.
+            if (event.metaKey || event.code === "F11" || event.code === "F12") return;
+            // It also copies and pastes, but a game can have a use for those keys.
+            if (!(event.ctrlKey && ["KeyC", "KeyV"].includes(event.code))) event.preventDefault();
             this.key(event.repeat ? 1 : 0, event.code, event.key.length === 1 && !event.ctrlKey ? event.key : "", event);
         });
         addEventListener("keyup", event => this.key(2, event.code));
-        addEventListener("blur", () => this.key(3, ""));
+        addEventListener("blur", () => this.leave());
+        addEventListener("copy", event => {
+            const game = this.game;
+            const text = game && this.try(game, () => game.text("copy", game.table));
+            if (!text) return;
+            event.clipboardData.setData("text/plain", text);
+            event.preventDefault();
+        });
         addEventListener("paste", event => {
             const game = this.game;
             if (game) this.try(game, () => game.call("paste", game.table, event.clipboardData.getData("text")));
@@ -483,6 +530,7 @@ class Page {
         const view = this.element("game");
         view.addEventListener("mousedown", event => {
             event.preventDefault();
+            this.isAway = false;
             this.sound?.context.resume();
             // The click that gives the mouse to the game does nothing else.
             if (this.wantsMouse && !document.pointerLockElement) return this.holdMouse();
@@ -511,11 +559,17 @@ class Page {
         document.addEventListener("pointerlockchange", () => {
             if (document.pointerLockElement || !this.wantsMouse) return;
             this.key(3, "");
-            this.key(0, "Escape");
-            this.key(2, "Escape");
+            this.lostMouse = seconds();
         });
         document.addEventListener("fullscreenchange", () => this.tellScreen());
-        document.addEventListener("visibilitychange", () => { if (document.hidden && this.game) this.keep(this.game); });
+        document.addEventListener("visibilitychange", () => {
+            const game = this.game;
+            if (!document.hidden || !game) return;
+            // The browser asks for no more pictures until the page shows again, so this is the last turn before that.
+            this.leave();
+            this.turn(game);
+            this.keep(game);
+        });
         addEventListener("beforeunload", event => { if (this.game && this.wantsMouse) event.preventDefault(); });
     }
 

@@ -13,8 +13,11 @@ The script makes a folder, `bqweb-page`, with all that the page needs. It takes 
 
 - **LibreQuake**, if its folder was there for the script. That's the one with `id1` in it, from an archive of [its releases](https://github.com/lavenderdotpet/LibreQuake/releases). The one called `lite` has 50 MB of game and 29 MB of music, and `full` has four times the game. A link can go straight to a level: `?level=lq_e0m1`.
 - **Your own files.** Drop them on the page, or choose them: the folder that has `id1` or `data1` in it, with mods beside it, or a mod, a `.pak` or a `.bsp` alone. What lacks Quake itself gets LibreQuake for that. The page reads your files into its memory, and sends them nowhere.
+- **Levels of Quake II and Half-Life**, [to look around in](../bqwindow/README.md#quake-ii-and-half-life). Drop `baseq2` or `valve`, or a `.bsp` alone, which says itself which game it's for. Half-Life's can have its `.wad` files along. Without its textures a level is chequered.
 
 Click to give the game the mouse, and press Esc for the menu. Alt and Enter fill the screen. The keys are [those of bqwindow](../bqwindow/README.md#mouse-and-keys). A gamepad works too, if the browser knows its buttons.
+
+When you go to another tab or window, the game waits, and a click or a key goes on with it. With `cl_inactive 1` it doesn't wait while the page can still be seen, but a browser stops a page in a hidden tab in any case. While the console is open, copying takes the line that you began, or else all of its text.
 
 Saves and settings stay in the browser's storage, for this page alone. Every game has its own, and LibreQuake's are apart from those of your own files. They're gone if you clear the site's data.
 
@@ -32,7 +35,7 @@ Blood 0.0.22 makes WebAssembly for one core, with SIMD. This is how long a pictu
 | `start`, 640 x 400 | 8.5, 8.3 | 9.1, 9.3 | 2.2, 2.3 | 1.4, 0.8 |
 | `e1m1`, 1280 x 720 | 19.4, 21.7 | 22.1, 31.1 | 5.8, 6.6 | 2.8, 2.0 |
 
-So one core of WebAssembly takes three to four times as long as a native one. A frame of the game takes 0.01 ms, and a sixtieth of a second of sound 0.04 ms.
+So one core of WebAssembly takes three to four times as long as a native one. The game itself runs 72 frames a second, and one takes 0.02 ms in `start`, 0.07 in `e1m1` and 0.17 in `e4m7`, before any monster has seen the player. A sixtieth of a second of sound takes 0.04 ms.
 
 The view therefore has as many pixels as the computer can draw in time, and the browser enlarges it. It starts with 256,000, which is 640 x 400, and looks after every 30 pictures whether that should be more or fewer. Text, the menu and the status bar are sharp at any size. In Chrome, turning in three of LibreQuake's levels, that gave 59 to 60 pictures a second in windows from 1280 x 800 to 3840 x 2160, with 760 to 920 pixels across the view.
 
@@ -45,7 +48,7 @@ The module has 5.3 MB. With LibreQuake's 50 MB in it, it takes some 130 MB of me
 - **Pictures by `F12`.** The browser has that key, and its own way to take one.
 - **A phone or a tablet.** There's nothing on the screen to touch.
 
-We tried it in Chrome 159 on a Mac, without a window: LibreQuake, Quake, a mission pack and Hexen II's demo, with made keys, clicks and drops, and a made gamepad. Nobody has tried it in Safari or Firefox yet, nor with a real gamepad, nor listened to it there.
+We tried it in Chrome 159 on a Mac, without a window: LibreQuake, Quake, a mission pack, the demos of Hexen II and Quake II, and a level for Half-Life that we made, with made keys, clicks and drops, and a made gamepad. Nobody has tried it in Safari or Firefox yet, nor with a real gamepad, nor listened to it there.
 
 ## The files
 
@@ -56,6 +59,7 @@ We tried it in Chrome 159 on a Mac, without a window: LibreQuake, Quake, a missi
 | [web.blood](web.blood) | What the module exports. It asks the page for nothing, and keeps all files in memory |
 | [game.blood](game.blood) | The game between two calls |
 | [canvas.blood](canvas.blood) | What shows, as sheets that the page lays over each other |
+| [crosshair.blood](crosshair.blood) | The mark in the middle of the view |
 | [sharpness.blood](sharpness.blood) | How many pixels the view gets |
 | [keys.blood](keys.blood), [pad.blood](pad.blood) | What a browser says about keys and gamepads, for the game |
 | [parcel.blood](parcel.blood) | Where dropped files go |
