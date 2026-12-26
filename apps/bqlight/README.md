@@ -18,7 +18,7 @@ blood build bqlight.main
 | Option | |
 |---|---|
 | `--extra` | Measures the light at four places for each sample, which softens the edges of shadows |
-| `--palette FILE` | The game's 256 colours, for levels whose walls colour the light that they throw back (`_bouncecolorscale`). `FILE` can be `pak0.pak:gfx/palette.lmp` |
+| `--palette FILE` | The game's 256 colours, for levels whose walls colour the light that they throw back (`_bouncecolorscale`), or whose lamps throw a picture (`_project_texture`). `FILE` can be `pak0.pak:gfx/palette.lmp` |
 | `--game-folder DIR` | Where the game's files are, for a level of Quake II or Half-Life that isn't in its `maps` folder. It can be there more than once |
 | `--std=light` | Does it as id's `light` did, with [its flaws](../../pkg/light/README.md#differences). Without it, it's `--std=bqlight` |
 
@@ -38,7 +38,7 @@ They can be in a PAK. Without them, walls are grey. The light of these two has c
 What a level asks for and doesn't get, it says once for each key:
 
 ```text
-bqlight: ignored `_project_texture`, which 1 entity has
+bqlight: ignored `_surflight_group`, which 1 entity has
 ```
 
 `compare` goes through the samples of all faces, without their colours:

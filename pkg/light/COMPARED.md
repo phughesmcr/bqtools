@@ -88,8 +88,18 @@ Shadows on single brushes of the world, and some keys, were compared on small le
 | `_gamma` 1.5 | 95.8% | 99.6% | 100.0% |
 | Two lamps with `_deviance` | 85.0% | 92.3% | 95.4% |
 | One, with `delay` 2 | 95.8% | 98.7% | 99.9% |
+| `_project_texture`, straight down | 100.0% | 100.0% | 100.0% |
+| The same, slanted, tilted and with a `_project_fov` | 98.8% | 99.0% | 99.9% |
+| `_project_texture` with a block in the way | 94.1% | 96.2% | 97.6% |
+| Two suns and a sky with `_suntexture` | 99.7% | 99.9% | 99.9% |
+| `_surface_radiosity`, a panel on a wall | 94.2% | 96.5% | 98.0% |
+| The same on a ceiling | 77.8% | 87.3% | 93.0% |
 
 In the fourth, a block that is neither a fence nor glass throws a shadow only in ericw-tools. In the third, four faces of the glass get light in single corners only there, at most 15 of 255. Why isn't known. The levels with channels have models, blocks of the world, fences and glass in channel 2 or 3, and lamps that light one channel and have shadows in another. In one, a lamp with `delay` 4 lights the edges of seven more faces in ericw-tools, all turned away from it.
+
+Faces with `_surface_radiosity` were compared with `-emissivequality HIGH`, where ericw-tools has many small lamps on such a face. Normally it has one in the middle, whose shadows are sharp. The room's floor and its walls without a panel are at most 2.2 apart on average on each face. The wall and the ceiling around a panel are up to 7.6 apart, and up to 86 in single places right beside it. A block under the panel is up to 9.1 apart on average. Furthest off is the panel itself, which is 47 to 58 darker here on average. Here, it gets no light from itself.
+
+In map2b of the re-release's Dimension of the Machine, lava shines that way. Without bounces, 92.4% are at most 4 apart from ericw-tools at that quality, and 96.8% at most 16. With its one bounce it's 71.2% and 93.8%, at the normal quality.
 
 Of real levels, only two were found that use channels. In lq_e1m1 three faint lamps are kept off the world, and now 91.3% of the faces have the same styles, where it was 86.3% before. alk_pillars has 27 doors and other models in channels 1 and 2, and 20 lamps that only light 2. There, 84.1% are at most 4 apart, and 96.7% at most 16. Without bounces and dirt it's 88.8% and 98.7%. What's left was looked into:
 

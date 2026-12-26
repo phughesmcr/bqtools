@@ -45,6 +45,8 @@ Once the scene is ready, a face's light depends on no other face, so it's the sa
 | [lamps.blood](lamps.blood) | The entities that give light, and how they fade with distance |
 | [quake2.blood](quake2.blood), [half_life.blood](half_life.blood) | The same where Quake II and Half-Life have keys of their own |
 | [spread.blood](spread.blood) | Lamps that are as big as a ball |
+| [skies.blood](skies.blood) | Suns that only shine through one kind of sky |
+| [slides.blood](slides.blood) | Lamps that throw a picture on the walls |
 | [suns.blood](suns.blood) | Suns and the glow of the sky, as the ways that their light comes from |
 | [panels.blood](panels.blood) | Faces that give light, such as lava |
 | [shine.blood](shine.blood) | Faces that shine all over, in Quake II and Half-Life |
@@ -139,7 +141,7 @@ Every entity whose class starts with `light` is a lamp. As in id's `light`, so i
 | `light`, `_light` | How bright it is: 300 if there's none. Below zero, it takes light away |
 | `wait` | How many units each unit of distance counts for |
 | `delay` | How it fades: 0 evenly, 1 by the distance, 2 by its square, 3 not at all, 4 as the least light that a place has, 5 like 2 but not brighter close by |
-| `_color` | Red, green and blue, up to 1 or up to 255 |
+| `_color` | Red, green and blue, up to 1 or up to 255. They can also come first in `light`, before how bright it is |
 | `style` | The light style that makes it flicker |
 | `targetname` | The name that switches it. `number_styles` gives each name a style, from 32 to 63, or as the world's `_compilerstyle_start` and `_compilerstyle_max` say |
 | `target` | Makes it a spotlight that shines at the entity of that name |
@@ -155,6 +157,8 @@ Every entity whose class starts with `light` is a lamp. As in id's `light`, so i
 | `_light_channel_mask`, `_shadow_channel_mask` | What it lights, and what's in its way. See [Channels](#channels) |
 | `_switchableshadow_target` | The name of a model whose shadow goes on and off with the lamp's style. The lamp gives no light itself |
 | `_surface` | A texture whose faces [give light](#surfaces) as this lamp would |
+| `_surface_radiosity` | With 1, those faces shine all over |
+| `_project_texture` | A texture that the lamp [throws on the walls](#pictures) |
 | `_surface_offset` | How far in front of the face that light comes from, instead of 2 units |
 | `_surface_spotlight` | With 1, it shines like a spotlight away from the face |
 
@@ -170,6 +174,12 @@ Lava, slime, a sky or a panel in the ceiling can give light. A lamp with a `_sur
 
 Water, slime and lava only give light on the side of the air. If a door has the texture, the light comes from where the game puts the door. `NoSurface` says how many lamps name a texture that no face has. A level gets no more than 65536 copies, since a damaged one could ask for millions, and `TooManyLamps` says how many faces are left without. The most that a real level was found to have is 3784 lamps of all kinds.
 
+With a `_surface_radiosity` of 1, a face shines all over, as in Quake II. The number in `light` then says how bright the face is by itself, and so a large face gives more light than a small one. `delay`, `wait` and `_surface_offset` don't count, and lava also lights its ground. A `_surflight_radiosity` of 1 in the world asks for this from all lamps that don't say 0.
+
+## Pictures
+
+A lamp with a `_project_texture` throws that texture on the walls, like a slide projector. The picture's middle is where the lamp's `_project_mangle`, `mangle`, `target` or `angles` point, whichever is there first, and its longer side is `_project_fov` degrees wide, or 90. The colours are multiplied by the lamp's own and by 2. The lamp is a spotlight as well, if it has a `mangle` or a `target`, so the picture is cut off where the cone ends. The texture has to be in the level, and colours need `Options.palette`. `NoPicture` counts the lamps that miss either, which shine without a picture.
+
 ## Suns
 
 A sun shines the same way everywhere, on each place from which the first thing in its way is the sky. id's `light` has none, so these are ericw-tools' keys of the world:
@@ -184,9 +194,9 @@ A sun shines the same way everywhere, on each place from which the first thing i
 | `_sunlight2`, `_sunlight2_color` | The glow of all the sky, down to the horizon |
 | `_sunlight3`, `_sunlight3_color` | The same from below, for levels that float in the sky |
 
-A lamp with `_sun` is a sun too, with the lamp's `light`, `_color`, `style`, `_anglescale` and `_dirt`. It shines at its `target`, or by its `mangle`, or at the middle of the map, and `_deviance` makes it soft. With `_sunlight2` or `_sunlight3` it's the glow of the sky.
+A lamp with `_sun` is a sun too, with the lamp's `light`, `_color`, `style`, `_anglescale` and `_dirt`. It shines at its `target`, or by its `mangle`, or at the middle of the map, and `_deviance` makes it soft. With a `_suntexture`, it only shines through a sky with that texture. With `_sunlight2` or `_sunlight3` it's the glow of the sky.
 
-A soft sun shines from 64 places on its disc, and the sky from 65 on its dome.
+A soft sun shines from 64 places on its disc, and the sky from 65 on its dome. Some compilers fill the sky around a level with something solid. It's still the sky where a face with its texture is in front.
 
 ## Other games
 
@@ -390,6 +400,6 @@ The light of lamps, suns and surfaces was compared with that of ericw-tools, and
 
 ## What isn't there yet
 
-- Surfaces that give light from all over them in Quake (`_surface_radiosity`), and groups of them (`_surflight_group`)
+- Groups of surfaces that give light (`_surflight_group`)
 - The colour of glass in the light behind it
 - Shadows of what players go through and is part of the world, if it's neither a fence nor glass
