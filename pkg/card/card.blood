@@ -158,9 +158,10 @@ pub fn Card.close(move c: Card) needs { Metal } {
 /// same listing each time, filled anew: its turns say what has to be copied again. After a failure it can be tried again, but the
 /// last picture is still the one before.
 pub fn Card.draw(mut c: Card, world: render.World, listing: render.Listing, tone: render.Tone, width: u64, height: u64) needs { Metal } fails { Error } {
+    let whole = render.Area { left: 0, top: 0, width, height }
     c.begin(width, height)?
-    c.add(world, listing, render.Area { left: 0, top: 0, width, height })?
-    c.finish(tone)?
+    c.add(world, listing, whole, whole)?
+    c.finish([(tone, whole)])?
 }
 
 /// Starts a picture of several views. It's black where none of them is.
@@ -173,40 +174,57 @@ pub fn Card.begin(mut c: Card, width: u64, height: u64) needs { Metal } fails { 
     }?
 }
 
-/// Draws one view into a part of it. What is outside of the picture is cut off. If the listing doesn't have the level, what is there
-/// already stays behind it.
-pub fn Card.add(mut c: Card, world: render.World, listing: render.Listing, area: render.Area) needs { Metal } fails { Error } {
-    if !(std.os.target() is .MacOs) || c.work.is_empty_linear() || area.width == 0 || area.height == 0 { return }
-    if area.left >= c.easel.view_linear()[0].width || area.top >= c.easel.view_linear()[0].height { return }
+/// Draws one view into a part of it. What is outside of `room`, which is a part of it too, is cut off. If the listing doesn't have the
+/// level, what is there already stays behind it.
+pub fn Card.add(mut c: Card, world: render.World, listing: render.Listing, area: render.Area, room: render.Area) needs { Metal } fails { Error } {
+    if !(std.os.target() is .MacOs) || c.work.is_empty_linear() { return }
+    let .Some(room) = c.within(room) else { return }
+    if area.width == 0 || area.height == 0 || area.left < room.left || area.top < room.top || area.left >= room.left + room.width || area.top >= room.top + room.height { return }
     with_pool() {
         c.take_world(world, listing)?
-        c.paint(world, listing, area)?
+        c.paint(world, listing, area, room)?
     }?
 }
 
-/// Gives it its tone, and waits until the card has done all of it.
-pub fn Card.finish(mut c: Card, tone: render.Tone) needs { Metal } fails { Error } {
-    if !(std.os.target() is .MacOs) { return }
-    with_pool() { c.complete(tone)? }?
+/// As much of a part as the picture has, if that's any of it.
+priv fn Card.within(c: Card, part: render.Area) -> Option<render.Area> {
+    let (width, height) = (c.easel.view_linear()[0].width, c.easel.view_linear()[0].height)
+    if part.width == 0 || part.height == 0 || part.left >= width || part.top >= height { return .None }
+    .Some(render.Area { width: std.num.min(part.width, width - part.left), height: std.num.min(part.height, height - part.top), ..part })
 }
 
-priv fn Card.complete(mut c: Card, tone: render.Tone) needs { Metal } fails { Error } {
+/// Gives each part of it a tone, and waits until the card has done all of it. What no part has stays black.
+pub fn Card.finish(mut c: Card, parts: [(render.Tone, render.Area)]) needs { Metal } fails { Error } {
+    if !(std.os.target() is .MacOs) { return }
+    with_pool() { c.complete(parts)? }?
+}
+
+priv fn Card.complete(mut c: Card, parts: [(render.Tone, render.Area)]) needs { Metal } fails { Error } {
     if c.work.is_empty_linear() { return }
-    let tones = new_list(c.device, tone.numbers())?
-    defer Held.let_go(move tones)
-    let (width, height) = (c.easel.view_linear()[0].width, c.easel.view_linear()[0].height)
-    let ripple = tone.ripple.waves(width, height)
-    let waves = new_list_of_floats(c.device, ripple)?
-    defer Held.let_go(move waves)
-    let frame = Frame { width: width.to_f32(), height: height.to_f32(), sways: bit(!ripple.is_empty()) }
+    // For each part what the tone makes of each number, and then its waves.
+    let lists: Vec<Held> = Vec.new_linear()
+    defer let_go_of(move lists)
+    let frames: Vec<Frame> = []
+    let areas: Vec<render.Area> = []
+    for (tone, part) in parts {
+        let .Some(area) = c.within(part) else { continue }
+        let ripple = tone.ripple.waves(area.width, area.height)
+        lists.push_linear(new_list(c.device, tone.numbers())?)
+        lists.push_linear(new_list_of_floats(c.device, ripple)?)
+        frames.push(Frame { left: area.left.to_f32(), top: area.top.to_f32(), width: area.width.to_f32(), height: area.height.to_f32(), sways: bit(!ripple.is_empty()) })
+        areas.push(area)
+    }
     let .Ok(work) = try c.work.pop_linear() else { return }
     let .Ok(easel) = try c.easel.pop_linear() else { return work.stop() }
     let result = try easel.finish(move work) { brush =>
         brush.use_plain(c.last)
-        brush.put_frame(frame)
-        brush.put_list(tones, TONES)
-        brush.put_list(waves, WAVES)
-        brush.draw(0, 3)
+        for i in 0..areas.len() {
+            brush.use_part(areas[i], areas[i])
+            brush.put_frame(frames[i])
+            brush.put_list(lists.view_linear()[i * 2], TONES)
+            brush.put_list(lists.view_linear()[i * 2 + 1], WAVES)
+            brush.draw(0, 3)
+        }
     }
     c.easel.push_linear(move easel)
     result?
@@ -254,7 +272,7 @@ priv const WORLD_LISTS: [u64; 8] = [CORNERS, PLATES, PAINTINGS, TEXELS, LIGHT, S
 /// The slots of those that are new in each frame.
 priv const FRAME_LISTS: [u64; 5] = [SHOWN, STYLES, BULBS, BOARDS, DOTS]
 
-priv fn Card.paint(mut c: Card, world: render.World, listing: render.Listing, area: render.Area) needs { Metal } fails { Error } {
+priv fn Card.paint(mut c: Card, world: render.World, listing: render.Listing, area: render.Area, room: render.Area) needs { Metal } fails { Error } {
     let own: Vec<Held> = Vec.new_linear()
     defer let_go_of(move own)
     let shown = listing.calm.clone()
@@ -267,7 +285,7 @@ priv fn Card.paint(mut c: Card, world: render.World, listing: render.Listing, ar
     let corners = new_list(c.device, listing.corners)?
     defer Held.let_go(move corners)
     let brush = c.work.view_linear()[0].brush()
-    brush.use_part(area, c.easel.view_linear()[0].width, c.easel.view_linear()[0].height)
+    brush.use_part(area, room)
     if c.has_parts {
         let blank: u64 = if listing.shows_level { 0 } else { 1 }
         brush.use(c.blanks.view_linear()[blank], c.depths.view_linear()[index(Depth.Empties)])

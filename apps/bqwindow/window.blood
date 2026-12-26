@@ -65,7 +65,7 @@ priv fn run(mut s: play.Session, mut painter: Painter, mut window: ui.Window, mu
     let keys = Keys.of(std.os.target())
     keys.layout = keyboard.System.layout()
     let (canvas, flow) = (Canvas { art: play.Art.load(s.game), names: names_from(mut window) }, Flow {})
-    let (pad, full) = (Pad {}, Full {})
+    let (pads, full) = (Pads {}, Full {})
     full.resize(seconds(std.perf.now_ns()))
     let is_in_front = true
     let changes = s.changes
@@ -75,7 +75,7 @@ priv fn run(mut s: play.Session, mut painter: Painter, mut window: ui.Window, mu
     let title = ""
     let work = play.Work {}
     loop {
-        let count = window.poll_window(milliseconds([s.next_change() - seconds(std.perf.now_ns()), next_piece(mut s), longest_wait(s, pad)]), mut events, mut scene, ui.OutlineText {})
+        let count = window.poll_window(milliseconds([s.next_change() - seconds(std.perf.now_ns()), next_piece(mut s), longest_wait(s, pads.is_there)]), mut events, mut scene, ui.OutlineText {})
         for event in events[..count] {
             match event.kind {
                 ui.engine.EV_QUIT => return
@@ -98,15 +98,16 @@ priv fn run(mut s: play.Session, mut painter: Painter, mut window: ui.Window, mu
                     if is_toggle(event) {
                         s.commands.add(set_full(!is_full(window, scene.vp())), .Player)
                         s.run_commands(now)
-                    } else if is_paste(event) && s.takes_text() {
-                        if window.clipboard_read() is .Some(text) { s.type_text(text) }
-                    } else if is_copy(event) && s.client.cover == .Console {
-                        let _ = window.clipboard_write(s.text_to_copy())
+                    } else if is_paste(event) && (s.for_seat(s.reader()) { mut s => s.takes_text() } ?? false) {
+                        if window.clipboard_read() is .Some(text) { let _ = s.for_seat(s.reader()) { mut s => s.type_text(text) } }
+                    } else if is_copy(event) && s.client_at(s.reader()).cover == .Console {
+                        let text = s.for_seat(s.reader()) { mut s => s.text_to_copy() }
+                        let _ = window.clipboard_write(text ?? "")
                     } else {
                         if event.kind == ui.engine.EV_DOWN { let _ = point(mut s, event, pixels_of(window, scene.vp()), scene.vp().w, canvas.menu_across()) }
                         for stroke in keys.take(event) {
-                            s.key(stroke, now)
-                            pad.is_held = false
+                            give_key(mut s, stroke, now)
+                            pads.lay_down()
                         }
                     }
                 }
@@ -119,25 +120,18 @@ priv fn run(mut s: play.Session, mut painter: Painter, mut window: ui.Window, mu
         let motion = held_motion(mut s)
         if aim(mut s, motion, now) {
             is_stale = true
-            pad.is_held = false
+            pads.lay_down()
         }
         for stroke in keys.take_buttons(motion) {
-            s.key(stroke, now)
+            give_key(mut s, stroke, now)
             is_stale = true
         }
-        // A pad says what it does to every program, so one behind others doesn't listen.
-        let state = pad.choose(if is_in_front { gamepad.System.read() } else { gamepad.NONE })
-        for stroke in pad.take(state, s.client.cover, is_choosing_key(s), now) {
-            s.key(stroke, now)
-            is_stale = true
-        }
-        if pad.steer(mut s, now) { is_stale = true }
+        if pads.take(mut s, pads_now(is_in_front), now) { is_stale = true }
         s.set_clock(play.wall_clock())
         s.look_after(is_in_front)
         if s.advance(now)? { is_stale = true }
         work.game += seconds(std.perf.now_ns()) - now
-        // One that lies on the table stays still.
-        if s.take_jolt() is .Some(jolt) && pad.is_held && pad.place is .Some(place) { gamepad.System.shake(place, gamepad.Jolt { heavy: jolt.heavy, light: jolt.light, lasts: jolt.lasts }) }
+        pads.shake(mut s)
         if s.travel(errands, outcomes, now)? { is_stale = true }
         s.exchange(mut wire, now)
         if !s.is_away() && full.follow(mut s, is_full(window, scene.vp()), now) { let _ = ui.WindowHost.toggle_fullscreen(window.host_handle()) }
@@ -160,7 +154,7 @@ priv fn run(mut s: play.Session, mut painter: Painter, mut window: ui.Window, mu
         // On Linux `ui` can stretch what it has to a new size without a word about it.
         let is_new = is_stale || scene.vp() != points || s.is_moving(now)
         // While the game waits, the view stays as it is, but the messages over it go away.
-        if (is_new || now - shown >= longest_wait(s, Pad {})) && (flow.is_open(now) || s.is_timing()) {
+        if (is_new || now - shown >= longest_wait(s, false)) && (flow.is_open(now) || s.is_timing()) {
             points = scene.vp()
             let size = pixels_of(window, points)
             let began = seconds(std.perf.now_ns())
@@ -211,10 +205,17 @@ fn upload(mut window: ui.Window, canvas: Canvas, picture: Fresh) -> bool needs {
     !window.replace_image(canvas.name_of(picture.slot), bytes, picture.width, picture.height).is_none()
 }
 
-/// What the mouse did, if the game has it.
+/// What all pads do. A pad says that to every program, so one behind others doesn't listen, and only sees which ones are there.
+priv fn pads_now(is_in_front: bool) -> [Option<gamepad.State>; 4] needs { gamepad.System } {
+    let states = gamepad.System.read()
+    for state in mut states { if !is_in_front && state is .Some(_) { state = .Some(gamepad.State {}) } }
+    states
+}
+
+/// What the mouse did, if the game has it. It lets go for a menu that anybody here opens.
 priv fn held_motion(mut s: play.Session) -> mouse.Motion needs { mouse.System } {
     let motion = mouse.Motion {}
-    if mouse.System.hold(wants_mouse(mut s)) { mouse.System.take(mut motion) }
+    if mouse.System.hold(s.for_seat(s.reader()) { mut s => wants_mouse(mut s) } ?? false) { mouse.System.take(mut motion) }
     motion
 }
 
@@ -222,20 +223,34 @@ priv fn let_go() needs { mouse.System } { let _ = mouse.System.hold(false) }
 
 /// Tells the menu where the mouse is, in a window that is `points` wide, and returns whether that changed anything.
 priv fn point(mut s: play.Session, event: ui.engine.HostEvent, size: ui.PixelSize, points: f32, across: f32) -> bool needs { std.sys.Fs, qcvm.Console, play.Printed } {
-    if !(s.client.cover is .Menu | .GameMenu) { return false }
     // An event has sixteenths of a point.
     let pixels = size.w.to_f32() / points / 16.0
-    if s.client.cover == .GameMenu {
-        s.point_in_game_menu(event.a.to_f32() * pixels, event.b.to_f32() * pixels, seconds(std.perf.now_ns()))
-        return true
-    }
-    let window = (size.w.to_u64(), size.h.to_u64())
-    let (x, y) = s.page_layout(window.0, window.1).texel_at(window, across, event.a.to_f32() * pixels, event.b.to_f32() * pixels)
-    s.point(x, y, seconds(std.perf.now_ns()))
+    let (x, y) = (event.a.to_f32() * pixels, event.b.to_f32() * pixels)
+    s.for_seat(s.reader()) { mut s =>
+        match s.client.cover {
+            .GameMenu => {
+                s.point_in_game_menu(x, y, seconds(std.perf.now_ns()))
+                true
+            }
+            .Menu => {
+                let window = (size.w.to_u64(), size.h.to_u64())
+                let (column, row) = s.page_layout(window.0, window.1).texel_at(window, across, x, y)
+                s.point(column, row, seconds(std.perf.now_ns()))
+            }
+            _ => false
+        }
+    } ?? false
 }
 
-priv fn longest_wait(s: play.Session, pad: Pad) -> f64 {
-    if s.is_away() { ROAD_WAIT } else if s.client.cover == .None { LONGEST_WAIT } else if pad.is_there { PAD_WAIT } else if s.client.cover == .Menu { MENU_WAIT } else if s.client.cover == .GameMenu { GAME_MENU_WAIT } else { LONGEST_WAIT }
+priv fn longest_wait(s: play.Session, has_pads: bool) -> f64 {
+    if s.is_away() { return ROAD_WAIT }
+    match s.client_at(s.reader()).cover {
+        .None => LONGEST_WAIT
+        _ if has_pads => PAD_WAIT
+        .Menu => MENU_WAIT
+        .GameMenu => GAME_MENU_WAIT
+        _ => LONGEST_WAIT
+    }
 }
 
 /// Whether a window that's so large in points fills its screen.

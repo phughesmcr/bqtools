@@ -1,4 +1,4 @@
-/// Draws what shows of the level, as bytes for the window.
+/// Draws what each player here sees of the level, as pictures for the window.
 namespace bqwindow
 
 /// The settings that only a window has, and what the mouse and a gamepad do. At 0, `cl_maxfps` says nothing, and the display alone says
@@ -57,47 +57,81 @@ priv const SCALES: (f32, f32) = (0.1, 2.0)
 /// The most pixels across or down that a window takes.
 priv const MOST_PIXELS: f32 = 16384.0
 
-/// The view from the inside.
+/// What one player sees goes to this part of a window, in pixels.
+@derive(Copy)
+struct Place { seat: u64, area: render.Area }
+
+/// A picture of the level, and the part of the window that it takes.
+@derive(Copy)
+struct Seen {
+    picture: Fresh
+    area: render.Area
+    /// Whether the last look changed it.
+    is_new: bool
+}
+
+/// The views from the inside.
 pub struct Sight {
-    priv across: u64 = 0
-    priv down: u64 = 0
-    /// The texture that it's in, if the graphics card has drawn it. Otherwise it's 0, and the rest is the picture.
-    pub texture: u64 = 0
-    priv picture: render.Picture = render.Picture.new(0, 0)
-    priv tone: render.Tone = render.Tone {}
+    /// The pictures of the last look. The graphics card draws all views in one, and we draw one for each.
+    seen: Vec<Seen> = []
+    /// Those that we draw, by the player.
+    priv drawings: Vec<Drawing> = []
+}
+
+/// A view that we draw.
+priv struct Drawing {
+    picture: render.Picture = render.Picture.new(0, 0)
+    tone: render.Tone = render.Tone {}
     /// The same with its tone, in the red, green, blue and alpha that the window takes.
-    pub bytes: Vec<u8> = []
-    /// Whether the last look changed them.
-    pub is_new: bool = false
+    bytes: Vec<u8> = []
 }
 
-pub fn Sight.width(v: Sight) -> u64 { v.across }
+/// The bytes of a player's view, if the graphics card doesn't have it.
+fn Sight.bytes(v: Sight, seat: u64) -> [u8] from { v } { v.drawings[seat].bytes }
 
-pub fn Sight.height(v: Sight) -> u64 { v.down }
-
-/// Draws the view for a window of so many pixels, and returns whether there is one. `painter` does it if it can.
-pub fn Sight.look(mut v: Sight, mut s: play.Session, mut painter: Painter, size: ui.PixelSize, now: f64) -> bool needs { std.sys.Fs, std.tasks.Tasks, card.Metal } {
-    let scale = std.f32.clamp(s.game.server.read_setting("r_renderscale"), SCALES.0, SCALES.1)
-    let (width, height) = (pixels(size.w, scale), pixels(size.h, scale))
-    match painter.paint(mut s, width, height, now) {
-        .Picture(texture) => {
-            // If we draw the next one, the window doesn't have it, whatever is in it.
-            v = Sight { across: width, down: height, texture, is_new: true }
-            return true
-        }
-        .Nothing => return false
-        .Failed => {}
+/// Draws what these players see, and returns which of the views show. `painter` does it if it can.
+fn Sight.look(mut v: Sight, mut s: play.Session, mut painter: Painter, places: [Place], now: f64) -> Vec<bool> needs { std.sys.Fs, std.tasks.Tasks, card.Metal } {
+    v.seen = []
+    let whole = render.Area { left: 0, top: 0, width: 1, height: 1 }
+    for place in places {
+        whole.width = std.num.max(whole.width, place.area.left + place.area.width)
+        whole.height = std.num.max(whole.height, place.area.top + place.area.height)
     }
-    v.across = width
-    v.down = height
-    v.texture = 0
-    if v.picture.width() != width || v.picture.height() != height { v.picture = render.Picture.new(width, height) }
-    let .Some(drawn) = s.draw(1.0, now, mut v.picture) else { return false }
-    let is_toned = drawn.tone == v.tone
-    v.tone = drawn.tone
-    v.is_new = drawn.is_new || !is_toned
-    if !is_toned { v.picture.rgba_into(v.tone, mut v.bytes) } else if drawn.is_new { v.picture.freshen(v.tone, mut v.bytes) }
-    true
+    let scale = std.f32.min(std.f32.clamp(s.game.server.read_setting("r_renderscale"), SCALES.0, SCALES.1), MOST_PIXELS / std.num.max(whole.width, whole.height).to_f32())
+    let within = scaled(whole, scale)
+    if painter.paint(mut s, [Place { area: scaled(place.area, scale), ..place } for place in places], within.width, within.height, now) is .Some(shown) {
+        // If we draw the next ones, the window doesn't have them, whatever is in ours.
+        v.drawings = []
+        let picture = Fresh { slot: slot_of(0, VIEW), width: within.width, height: within.height, texture: painter.picture() }
+        if shown.contains(true) { v.seen.push(Seen { picture, area: whole, is_new: true }) }
+        return shown
+    }
+    while v.drawings.len() < s.seats() { v.drawings.push(Drawing {}) }
+    let shown: Vec<bool> = []
+    for place in places {
+        let area = scaled(place.area, scale)
+        let drawn = s.for_seat(place.seat) { mut s => v.drawings[place.seat].renew(mut s, area.width, area.height, now) } ?? .None
+        shown.push(drawn is .Some(_))
+        let .Some(is_new) = drawn else { continue }
+        v.seen.push(Seen { picture: Fresh { slot: slot_of(place.seat, VIEW), width: area.width, height: area.height }, area: place.area, is_new })
+    }
+    shown
 }
 
-priv fn pixels(size: u32, scale: f32) -> u64 { std.f32.clamp(size.to_f32() * scale, 1.0, MOST_PIXELS).to_u64() }
+/// Draws the view of the player at the wheel, and returns whether that changed anything. If the map shows, there's nothing.
+priv fn Drawing.renew(mut d: Drawing, mut s: play.Session, width: u64, height: u64, now: f64) -> Option<bool> needs { std.sys.Fs, std.tasks.Tasks } {
+    if d.picture.width() != width || d.picture.height() != height { d.picture = render.Picture.new(width, height) }
+    let drawn = s.draw(1.0, now, mut d.picture)?
+    let is_toned = drawn.tone == d.tone && !d.bytes.is_empty()
+    d.tone = drawn.tone
+    if !is_toned { d.picture.rgba_into(d.tone, mut d.bytes) } else if drawn.is_new { d.picture.freshen(d.tone, mut d.bytes) }
+    .Some(drawn.is_new || !is_toned)
+}
+
+/// The same part of a picture that is so many times as large. It has a pixel at least.
+priv fn scaled(area: render.Area, scale: f32) -> render.Area {
+    let (left, top) = (times(area.left, scale), times(area.top, scale))
+    render.Area { left, top, width: std.num.max(times(area.left + area.width, scale), left + 1) - left, height: std.num.max(times(area.top + area.height, scale), top + 1) - top }
+}
+
+priv fn times(length: u64, scale: f32) -> u64 { (length.to_f32() * scale).to_u64() }
