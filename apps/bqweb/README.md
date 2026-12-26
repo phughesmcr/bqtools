@@ -31,7 +31,7 @@ LibreQuake isn't in this repository. Its models, textures, sounds and levels are
 
 **The processor** does with `vid_renderer sw`, without a card, or where the browser lacks `EXT_clip_control`. Blood 0.0.24 makes WebAssembly for one core, which takes about four times as long as the native program on one core. So the view gets as many pixels as the computer can draw in time, and the browser enlarges it. Text, the menu and the status bar stay sharp.
 
-The module has 6.2 MB. With LibreQuake's 50 MB in it, it takes some 130 MB of memory, and it can have 4 GB at most.
+The module has 6.8 MB. With LibreQuake's 50 MB in it, it takes some 130 MB of memory, and it can have 4 GB at most.
 
 ## Limits
 
