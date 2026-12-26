@@ -60,8 +60,12 @@ Shadows on single brushes of the world were compared on small levels made for it
 | Fences, of the world and as a model | 98.4% | 99.6% | 99.7% |
 | Glass with `_light_alpha` | 96.5% | 99.3% | 99.8% |
 | What players go through, with `_shadow` 1 | 94.5% | 96.0% | 97.3% |
+| Channels: the lowest of five levels | 96.9% | 99.6% | 100.0% |
+| Channels, with a sun and dirt | 93.2% | 99.7% | 100.0% |
 
-In the last one, a block that is neither a fence nor glass throws a shadow only in ericw-tools. In the third, four faces of the glass get light in single corners only there, at most 15 of 255. Why isn't known.
+In the fourth, a block that is neither a fence nor glass throws a shadow only in ericw-tools. In the third, four faces of the glass get light in single corners only there, at most 15 of 255. Why isn't known. The levels with channels have models, blocks of the world, fences and glass in channel 2 or 3, and lamps that light one channel and have shadows in another. In one, a lamp with `delay` 4 lights the edges of seven more faces in ericw-tools, all turned away from it.
+
+Of real levels, only two were found that use channels. In lq_e1m1 three faint lamps are kept off the world, and now 91.3% of the faces have the same styles, where it was 86.3% before. alk_pillars has 27 doors and other models in channels 1 and 2, and 20 lamps that only light 2. Bounced light and dirt make the two differ much more there: 49.5% are at most 4 apart, and 81.7% at most 16.
 
 ### What was found in single levels
 

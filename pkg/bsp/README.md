@@ -75,12 +75,12 @@ Nothing here allocates while you draw: `light_map`, `samples`, `Textures.get` an
 
 ## Wishes
 
-A mapper can ask for something on a single brush: no shadow, a least light, or smooth edges with `_phong`. The compiler merges such brushes into the world, and a level has no place to say which faces were theirs. So ericw-tools' `qbsp` puts a file beside the level, `NAME.texinfo.json`, with an entry for each of the level's `tex_infos`, and faces that ask for different things get different `tex_infos`:
+A mapper can ask for something on a single brush: no shadow, a least light, lamps of its own, or smooth edges with `_phong`. The compiler merges such brushes into the world, and a level has no place to say which faces were theirs. So ericw-tools' `qbsp` puts a file beside the level, `NAME.texinfo.json`, with an entry for each of the level's `tex_infos`, and faces that ask for different things get different `tex_infos`:
 
 ```json
 {
 "0": {},
-"1": {"phong_angle":89.0,"minlight":20.0,"minlight_color":[255,128,0],"light_alpha":0.5,"no_minlight":false,"no_dirt":false,"no_shadow":true,"no_bounce":false,"light_ignore":false}
+"1": {"phong_angle":89.0,"minlight":20.0,"minlight_color":[255,128,0],"light_alpha":0.5,"object_channel_mask":2,"no_minlight":false,"no_dirt":false,"no_shadow":true,"no_bounce":false,"light_ignore":false}
 }
 ```
 

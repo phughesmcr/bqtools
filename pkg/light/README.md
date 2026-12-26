@@ -50,6 +50,7 @@ Once the scene is ready, a face's light depends on no other face, so it's the sa
 | [polygon.blood](polygon.blood) | Outlines of faces, and how to cut them into parts |
 | [models.blood](models.blood) | What the world, doors and other models ask for |
 | [casters.blood](casters.blood) | Models that throw shadows |
+| [channels.blood](channels.blood) | Which lamps light which things |
 | [values.blood](values.blood) | Numbers, colours and angles, as mappers write them |
 | [styles.blood](styles.blood) | A light style for each group of lamps or shadows that a game can switch |
 | [warnings.blood](warnings.blood) | What a mapper asked for and doesn't get |
@@ -90,6 +91,22 @@ Each line goes down a tree where all those parts are open, since what it meets t
 
 A fence is a face whose texture's name starts with `{`, and colour 255 is a hole in it. Glass takes its share once, where light gets in.
 
+### Channels
+
+A mapper can light a thing by itself, or let a lamp shine through a wall. For that there are 32 channels, and three keys that name some of them, as the sum of 1, 2, 4 and so on:
+
+| Key | Of | |
+|---|---|---|
+| `_object_channel_mask` | A model or a `func_detail` | The channels that it's in: 1 if there's none |
+| `_light_channel_mask` | A lamp | It only lights what's in one of these: 1 if there's none |
+| `_shadow_channel_mask` | A lamp | Only what's in one of these is in the way of its light. If there's none, it's what the lamp lights |
+
+So with `_object_channel_mask` 2, a statue is black until a lamp with `_light_channel_mask` 2 shines on it, which lights nothing else and goes through the walls of the world. With 3, a lamp or a statue is in both.
+
+The keys are those of ericw-tools, and so is the rest: what isn't in channel 1 alone throws a shadow without a `_shadow`, throws no light back, and is only darker in corners with things that share a channel with it. Suns, and the light that walls throw back, are always in channel 1.
+
+What's in the world and in another channel isn't in the way of light in the first one, so that goes through it as through a `_shadow` of -1. For light in the other channels, those faces are looked at one by one, like the fences of a door. A level with none of these keys takes no longer.
+
 ## Big levels
 
 Every face is lit by itself, so they are shared out among all cores, and the level comes out the same on any number of them. Reading and writing the file is nearly all that's left for one. With `--extra`:
@@ -127,6 +144,7 @@ Every entity whose class starts with `light` is a lamp. As in id's `light`, so i
 | `_dirt`, `_dirtscale`, `_dirtgain` | How much darker its light is in corners, if not as the world says. See [Dirt](#dirt) |
 | `_dirt_off_radius`, `_dirt_on_radius` | Closer to the lamp than the first there's no dirt, and from the second on there's all of it |
 | `_nostaticlight` | Makes it give no light at all |
+| `_light_channel_mask`, `_shadow_channel_mask` | What it lights, and what's in its way. See [Channels](#channels) |
 | `_switchableshadow_target` | The name of a model whose shadow goes on and off with the lamp's style. The lamp gives no light itself |
 | `_surface` | A texture whose faces [give light](#surfaces) as this lamp would |
 | `_surface_offset` | How far in front of the face that light comes from, instead of 2 units |
@@ -174,12 +192,13 @@ The first model is the world. Doors, lifts and so on are the others, and with `.
 | `_shadowself`, `_shadowworldonly` | It throws one only on itself, or only on the world |
 | `_switchableshadow` | It throws one that a game can switch off. `number_styles` puts the style for that into `switchshadstyle` |
 | `_dirt` | With -1, it has no dirt |
+| `_object_channel_mask` | Which lamps light it. See [Channels](#channels) |
 | `alpha` | Glass: light comes from both sides, and this share of it is stopped if the model throws a shadow |
 | `_light_alpha` | How much of the light its shadow stops, if that's another share than `alpha` |
 | `_autominlight`, `_autominlight_target` | See below |
 | `origin` | Where the game puts it. That's where it's lit, and where its shadow falls from |
 
-A compiler makes some brushes a part of the world, such as those of a `func_detail`, and their keys get lost. [bqbsp](../../apps/bqbsp/README.md) and `qbsp` of ericw-tools write them into a file beside the level, `NAME.texinfo.json`, which [bsp](../bsp/README.md#wishes) reads. `Options.wishes` takes what's in there, and then these count for each brush: `_minlight`, `_minlight_color`, `_maxlight`, `_lightignore`, `_dirt` and `_bounce`. So does `_minlight` -1, for no least light at all. With `_shadow` -1, [light goes through it](#shadows), and it throws none back. With `_light_alpha`, it's glass that stops that share of the light, from 0 to 1.
+A compiler makes some brushes a part of the world, such as those of a `func_detail`, and their keys get lost. [bqbsp](../../apps/bqbsp/README.md) and `qbsp` of ericw-tools write them into a file beside the level, `NAME.texinfo.json`, which [bsp](../bsp/README.md#wishes) reads. `Options.wishes` takes what's in there, and then these count for each brush: `_minlight`, `_minlight_color`, `_maxlight`, `_lightignore`, `_dirt`, `_bounce` and `_object_channel_mask`. So does `_minlight` -1, for no least light at all. With `_shadow` -1, [light goes through it](#shadows), and it throws none back. With `_light_alpha`, it's glass that stops that share of the light, from 0 to 1.
 
 The keys that make a wall [look round](#curved-walls) only come in that file, too.
 
@@ -299,6 +318,9 @@ What it does otherwise than ericw-tools:
 - **A model that the game moves by its `origin`** has its middle where the game puts it. There it's looked for where it would be without that.
 - **Glass behind glass** stops its share of what's left. There, only one of the two counts.
 - **What players go through** throws no shadow if it's neither a fence nor glass, even with `_shadow` 1 in a `func_detail_illusionary`. There it does.
+- **A lamp just inside a wall** shines from beside it if the wall is in its way, whatever channels it has. There, only one whose masks are both 1 does.
+- **A lamp with `delay` 4** lights no wall that is turned away from it. There, it lights the upper edge of one if nothing is between the two.
+- **A sun's masks** do nothing, as there, but here there's a warning.
 - **Curved walls** have no seam where more than two faces meet: all that are smooth with each other look the same way there. There, each face adds up only those that it's smooth with itself, so two that meet can look different ways.
 - **A wall that the compiler cut** has the same light as a whole one. There, the size of each piece counts by itself, so the light of a pillar depends on where the tree cuts it.
 - **Places beyond an edge** go as far round it as they were beyond it. There, they fall straight onto the next face, so they end up closer to the edge.

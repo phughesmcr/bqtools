@@ -1,22 +1,24 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Follows trace_embree.cc in ericw-tools. Copyright id Software and others: see COPYRIGHT.
 
-/// Doors and other models that throw shadows, because a mapper asked for them.
+/// Doors and other models that throw shadows, because a mapper asked for them, and what's in other channels than the rest
+/// of the world.
 namespace light
 
 /// A texel of this colour is a hole, if the name of the texture starts with `{`.
 priv const HOLE: u8 = 255
 
 pub struct Caster {
-    /// The model's number.
+    /// The model's number, which is 0 for a part of the world.
     priv model: u64
+    priv channels: Channels
     priv shadow: Shadow
     priv style: u8
     priv clear: f32
     priv around: Box
     /// The model as solid parts, where the game puts it.
     priv tree: Tree
-    /// Its faces, if some of them are fences. Then they stop the light, and not the tree.
+    /// Its faces, if some of them are fences, or if it's a part of the world. Then they stop the light, and not the tree.
     priv panes: Vec<Pane>
     /// The picture of each fence, once for all faces that have it.
     priv fences: Vec<Fence>
@@ -47,19 +49,49 @@ struct Fence {
     texels: Vec<u8>
 }
 
-/// The models that throw shadows. Those that a game can switch come last.
-pub fn read_casters(l: bsp.Level, models: [Model]) -> Vec<Caster> {
-    let casters: Vec<Caster> = []
+/// The models that throw shadows, and the parts of the world. Those that a game can switch come last.
+pub fn read_casters(l: bsp.Level, models: [Model], wishes: [bsp.Wishes], owners: [u32]) -> Vec<Caster> {
+    let casters = read_parts(l, models[0].channels, wishes, owners)
     for i in 1..models.len() {
         let .Some(shadow) = models[i].shadow else { continue }
         let m = models[i]
         let around = Box { low: l.models[i].low.add(m.offset), high: l.models[i].high.add(m.offset) }
         let fences: Vec<Fence> = []
         let panes = read_panes(l, l.models[i], m.offset, mut fences)
-        casters.push(Caster { model: i, shadow, style: m.shadow_style, clear: m.light_clear ?? m.clear, around, tree: Tree.from_model(l, i, m.offset), panes, fences })
+        casters.push(Caster { model: i, channels: m.channels, shadow, style: m.shadow_style, clear: m.light_clear ?? m.clear, around, tree: Tree.from_model(l, i, m.offset), panes, fences })
     }
     casters.sort_by_key { c => if c.style == 0 { 0u8 } else { 1 } }
     casters
+}
+
+/// What's in other channels than the first in the world: one caster for all that is in the same ones and lets as much light
+/// through. It doesn't take the sky, nor water, since light goes through that.
+priv fn read_parts(l: bsp.Level, world: Channels, wishes: [bsp.Wishes], owners: [u32]) -> Vec<Caster> {
+    let parts: Vec<Caster> = []
+    for face in 0..l.faces.len() {
+        let f = l.faces[face]
+        let info = f.tex_info.to_u64()
+        let own = channels_of(world, wishes, info)
+        if owners[face] != 0 || own == FIRST || f.edge_count < 3 { continue }
+        let clear = if info < wishes.len() { wishes[info].clear() } else { 0.0 }
+        let name = words.lower(texture_name(l, face))
+        if clear == 1.0 || std.bytes.starts_with(name, "*") || std.bytes.starts_with(name, "sky") { continue }
+        let corners = face_corners(l, f)
+        let at = parts.find_index({ part => part.channels == own && part.clear == clear }) ?? parts.len()
+        if at == parts.len() {
+            parts.push(Caster { model: 0, channels: own, shadow: .Everything, style: 0, clear, around: Box.around(corners[0], corners), tree: Tree.nothing(), panes: [], fences: [] })
+        }
+        corners.push(parts[at].around.high)
+        parts[at].around = Box.around(parts[at].around.low, corners)
+        parts[at].panes.push(read_pane(l, f, ZERO, find_fence(l, info, mut parts[at].fences)))
+    }
+    parts
+}
+
+/// The channels of the world's faces with this `tex_info`.
+fn channels_of(world: Channels, wishes: [bsp.Wishes], tex_info: u64) -> Channels {
+    if tex_info >= wishes.len() { return world }
+    if wishes[tex_info].object_channel_mask is .Some(bits) { Channels { bits } } else { world }
 }
 
 /// Whether a model's faces are in this shadow.
@@ -75,6 +107,13 @@ pub fn Caster.falls_on(c: Caster, model: u64) -> bool {
 /// glass, they are seen.
 pub fn Caster.hides_places(c: Caster) -> bool { c.shadow == .Everything && c.style == 0 && c.clear == 0.0 && c.panes.is_empty() }
 
+/// Whether it's in the way of light that has shadows in these channels. The parts of the world that are in the first one
+/// too are in its tree already, if that counts.
+pub fn Caster.stops(c: Caster, light: Channels) -> bool {
+    let is_in_tree = c.model == 0 && c.channels.meet(FIRST) && light.meet(FIRST)
+    c.channels.meet(light) && !is_in_tree
+}
+
 /// Whether some light gets through it, or a game can take it away.
 pub fn Caster.is_veil(c: Caster) -> bool { c.style != 0 || c.clear > 0.0 }
 
@@ -88,19 +127,20 @@ priv const NUDGE: f32 = 2.0
 
 /// A place in the open for a lamp that's in a wall or in a model that counts as one, but only just. If there's none near
 /// by, it's where it was.
-pub fn way_out(place: bsp.Vec3, tree: Tree, casters: [Caster]) -> bsp.Vec3 {
-    if is_open(place, tree, casters) { return place }
+pub fn way_out(lamp: Lamp, tree: Tree, casters: [Caster]) -> bsp.Vec3 {
+    let place = lamp.place
+    if is_open(place, lamp.shadow_channels, tree, casters) { return place }
     for axis in 0u32..3 {
         for by in [-NUDGE, NUDGE] {
             let near = place.add(axis_way(axis).scale(by))
-            if is_open(near, tree, casters) { return near }
+            if is_open(near, lamp.shadow_channels, tree, casters) { return near }
         }
     }
     place
 }
 
-priv fn is_open(place: bsp.Vec3, tree: Tree, casters: [Caster]) -> bool {
-    tree.is_free(place, place) && !casters.any { c => c.hides_places() && c.has(place) }
+priv fn is_open(place: bsp.Vec3, light: Channels, tree: Tree, casters: [Caster]) -> bool {
+    (!light.meet(FIRST) || tree.is_free(place, place)) && !casters.any { c => c.hides_places() && c.stops(light) && c.has(place) }
 }
 
 /// Says of each place whether the model is between it and `from`. `hidden` is emptied first.
