@@ -100,8 +100,9 @@ These levels load too, for a program that knows their entities, such as [wander]
 - **Half-Life's** have trees for boxes of three sizes: 32 wide and 72 high, 64 and 64, and 32 and 36 for a player who crouches.
 - **Quake II's** have solid pieces in place of those trees, so a box of any size fits. `traceline`, `tracebox`, walking and doors use them in the same way: [trace.blood](world/trace.blood) asks either. What can be seen goes by clusters.
 - **What fills a place** has Quake's numbers, with those for ladders and currents that Half-Life added. A program sees both games alike.
+- **What a level says about an entity** is also in the global `__fullspawndata` as the entity starts, for a program that has it. Half-Life's lists of what happens when have the names of things as their keys, and those are no fields. FTEQW has it too.
 
-A test walks boxes through the same room in both forms, and they stop in the same places. We went through the three levels of Quake II's demo, and through two for Half-Life that we made ourselves, since there are no free ones.
+A test walks boxes through the same room in both forms, and they stop in the same places. We went through the levels of the two games' free demos, three of Quake II and ten of Half-Life.
 
 The games' own programs aren't in QuakeC, and don't run here.
 
