@@ -1,0 +1,220 @@
+/// Finds the textures for a new WAD, in pictures, levels, other WADs and the files of Quake II.
+namespace bqpack
+
+/// What the new WAD is for.
+@derive(Copy)
+enum Purpose {
+    /// Quake's or Hexen II's levels.
+    Quake
+    HalfLife
+    /// The pictures of the status bar.
+    Screen
+}
+
+/// Something for the new WAD, still as it was found.
+struct Found {
+    name: str
+    /// What to call the file that it's in.
+    file: str
+    art: Art
+}
+
+enum Art {
+    Painting { image: image.Image, shines: bool }
+    /// A texture as levels and WADs have it.
+    Texture { bytes: Vec<u8>, colours: Colours }
+}
+
+/// Whose colours a texture's numbers mean.
+@derive(Copy, Eq)
+enum Colours {
+    /// The ones that Quake or Hexen II has for everything.
+    Game
+    /// Its own, as in Half-Life.
+    Own
+    Quake2
+}
+
+/// What was in a file, and how many textures there are of no use for the new WAD.
+priv struct Look { found: Vec<Found> = [], notes: Vec<str> = [], skies: u64 = 0, odd: u64 = 0 }
+
+/// The endings of pictures that `pictures` reads.
+priv const PICTURES: [str; 8] = [".png", ".tga", ".pcx", ".jpg", ".jpeg", ".bmp", ".webp", ".gif"]
+
+priv fn has_ending(name: [u8], endings: [str]) -> bool {
+    let lower = std.text.from_utf8_lossy(words.lower(name))
+    endings.any { ending => lower.ends_with(ending) }
+}
+
+priv fn is_picture(name: [u8]) -> bool { has_ending(name, PICTURES) }
+
+fn is_level(name: [u8]) -> bool { has_ending(name, [".bsp"]) }
+
+fn is_wad(name: [u8]) -> bool { has_ending(name, [".wad"]) }
+
+priv fn is_wal(name: [u8]) -> bool { has_ending(name, [".wal"]) }
+
+/// Finds everything in the files of `source`, and leaves only those files there that were of use. `names` are those of textures
+/// then, if not all are wanted. If two things have one name, a picture counts before a texture from elsewhere, and then the
+/// first. Two pictures are a slip.
+fn gather(mut source: Source, names: [str], purpose: Purpose) -> Vec<Found> needs { std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } fails { CliError } {
+    let all = source.files.len()
+    let pictures = [file.clone() for file in source.files if is_picture(file.name.view_of())]
+    let others = [file.clone() for file in source.files if !(purpose is .Screen) && has_ending(file.name.view_of(), [".bsp", ".wad", ".wal"])]
+    source.files = pictures
+    source.files.append_move(others)
+    if source.files.is_empty() { fail CliError.about(source.path, "there are no ${if purpose is .Screen { "pictures" } else { "pictures or textures" }} in it") }
+    let useless = all - source.files.len()
+    if useless > 0 { say("left out ${count(useless, "file that has no textures", "files that have no textures")}") }
+    let pile = Pile {}
+    for (start, end) in batches(source.files) {
+        let files = source.files[start..end]
+        let read = source.read(files)?
+        let looks = std.tasks.par_map_dynamic(Vec.from_fn(files.len()) { i => i }, 1) { i =>
+            match read[i] {
+                .Ok(bytes) => look_into(files[i].name, bytes, names, purpose)
+                .Err(why) => Result<Look, str>.Err(why.clone())
+            }
+        }
+        let i: u64 = 0
+        for look in move looks {
+            match move look {
+                .Ok(look) => pile.add(move look)
+                .Err(why) => pile.why.push("${files[i].name.display_safe()}: $why")
+            }
+            i += 1
+        }
+    }
+    if !pile.why.is_empty() { fail CliError { why: pile.why } }
+    pile.tell()
+    if pile.found.is_empty() { fail CliError.about(source.path, "there are no textures in it") }
+    pile.found
+}
+
+/// All that was found so far.
+priv struct Pile {
+    found: Vec<Found> = []
+    /// Where each name is among them.
+    places: Map<str, u64> = Map.new()
+    /// Names that something else had first.
+    hidden: Vec<str> = []
+    notes: Vec<str> = []
+    skies: u64 = 0
+    odd: u64 = 0
+    why: Vec<str> = []
+}
+
+priv fn Pile.add(mut pile: Pile, move look: Look) {
+    pile.skies += look.skies
+    pile.odd += look.odd
+    for note in look.notes { pile.notes.push(note.clone()) }
+    for thing in move look.found {
+        let .Some(place) = pile.places.lookup(thing.name) else {
+            pile.places.insert(thing.name.clone(), pile.found.len())
+            pile.found.push(move thing)
+            continue
+        }
+        match (pile.found[place].art, thing.art) {
+            (.Painting { .. }, .Painting { .. }) => pile.why.push("${thing.file}: this would be `${thing.name}`, as is ${pile.found[place].file}")
+            (.Texture { bytes, .. }, .Texture { bytes: other, .. }) => if bytes != other { pile.hide(thing.name) }
+            _ => pile.hide(thing.name)
+        }
+    }
+}
+
+priv fn Pile.hide(mut pile: Pile, name: str) { if !pile.hidden.contains(name) { pile.hidden.push(name.clone()) } }
+
+/// How many names a note lists.
+priv const FEW: u64 = 5
+
+priv fn Pile.tell(pile: Pile) needs { std.sys.Stdio } {
+    for note in pile.notes { say("note: $note") }
+    let hidden = pile.hidden
+    if !hidden.is_empty() {
+        let more = if hidden.len() > FEW { " and ${hidden.len() - FEW} more" } else { "" }
+        say("note: ${count(hidden.len(), "name is", "names are")} there again with another picture, and the first one counts: ${std.text.join(hidden[..std.num.min(hidden.len(), FEW)].to_vec(), ", ")}$more")
+    }
+    if pile.skies > 0 { say("left out ${count(pile.skies, "sky", "skies")}, as only Quake's have clouds that move") }
+    if pile.odd > 0 { say("left out ${count(pile.odd, "texture whose sides are", "textures whose sides are")} no multiples of ${wad.SAFE_TEXTURE_STEP}") }
+}
+
+priv fn look_into(file: std.path.OsPath, bytes: [u8], names: [str], purpose: Purpose) -> Result<Look, str> {
+    let name = file.view_of()
+    if is_picture(name) { return look_at_picture(file, bytes, purpose) }
+    if is_wal(name) { return look_at_wal(file, bytes, purpose) }
+    let archive = match move archive_in(name, bytes.to_vec()) {
+        .Ok(archive) => archive
+        .Err(why) => return .Err(why)
+    }
+    let is_chosen = chosen(archive.texture_names(), names) catch { Missing { names: missing } => return .Err("there's no ${std.text.join(missing, ", ")}") }
+    let colours = if archive.has_palettes { Colours.Own } else { Colours.Game }
+    let look = Look {}
+    let i: u64 = 0
+    for key in archive.texture_names() {
+        i += 1
+        if !is_chosen[i - 1] { continue }
+        let texture = archive.texture(key)
+        if texture is .None || !(thing_of(archive, key, texture).sort is .Texture) { continue }
+        if texture is .Some(texture) { look.add(file, renamed(std.text.from_utf8_lossy(key), purpose), texture, colours, purpose) }
+    }
+    .Ok(look)
+}
+
+priv fn Look.add(mut look: Look, file: std.path.OsPath, name: str, texture: bsp.Texture, colours: Colours, purpose: Purpose) {
+    // One that needs no other colours stays as it is, whatever it is.
+    if colours != purpose.colours() {
+        if purpose is .Quake && wad.is_sky(std.bytes.of_str(name)) { look.skies += 1; return }
+        if !has_sides(texture.width, texture.height, wad.TEXTURE_STEP) { look.odd += 1; return }
+    }
+    // The same texture can have capitals in one level and none in another.
+    look.push(file, name, .Texture { bytes: bsp.Texture { name: b"", ..texture }.to_bytes(), colours })
+}
+
+/// Adds something under a name that a WAD has room for.
+priv fn Look.push(mut look: Look, file: std.path.OsPath, whole: str, move art: Art) {
+    let (name, shown) = (shortened(whole), file.display_safe())
+    if name != whole { look.notes.push("$shown: `$name` in the WAD, as ${whole.len()} letters are more than the ${LONGEST_NAME} that it has room for") }
+    look.found.push(Found { name, file: shown, art })
+}
+
+/// Whether both sides are multiples of `step`.
+fn has_sides(width: u32, height: u32, step: u32) -> bool { width % step == 0 && height % step == 0 }
+
+/// Whose colours the textures in the new WAD have.
+fn Purpose.colours(purpose: Purpose) -> Colours { if purpose is .HalfLife { .Own } else { .Game } }
+
+/// A liquid starts with `*` in Quake, and with `!` in Half-Life.
+priv fn renamed(name: str, purpose: Purpose) -> str {
+    let (from, to) = match purpose {
+        .Quake => ("!", "*")
+        .HalfLife => ("*", "!")
+        .Screen => return name.clone()
+    }
+    if name.starts_with(from) { "$to${name[1..]}" } else { name.clone() }
+}
+
+priv fn look_at_picture(file: std.path.OsPath, bytes: [u8], purpose: Purpose) -> Result<Look, str> {
+    let .Ok(picture) = try pictures.read(bytes) else { return .Err("this isn't a picture that can be read here") }
+    let label = if purpose is .Screen { Label { name: std.text.ascii_lower_str(stem_of(file).to_str_lossy()), shines: false } } else { label_of(file) }
+    if !(purpose is .Screen) && !has_sides(picture.w, picture.h, wad.TEXTURE_STEP) {
+        return .Err("it's ${picture.w} by ${picture.h}, and the sides of a texture are multiples of ${wad.SAFE_TEXTURE_STEP}")
+    }
+    let look = Look {}
+    if !(purpose is .Screen) && !has_sides(picture.w, picture.h, wad.SAFE_TEXTURE_STEP) {
+        look.notes.push("${file.display_safe()}: it's ${picture.w} by ${picture.h}. Older engines stop at sides that aren't multiples of ${wad.SAFE_TEXTURE_STEP}")
+    }
+    look.push(file, renamed(label.name, purpose), .Painting { image: picture, shines: label.shines })
+    .Ok(look)
+}
+
+/// In Quake II a texture's file says what the name says elsewhere: which is a liquid, a fence or the sky.
+priv fn look_at_wal(file: std.path.OsPath, bytes: [u8], purpose: Purpose) -> Result<Look, str> {
+    let .Some(wal) = wad.Wal.from_bytes(bytes) else { return .Err("this isn't a texture of Quake II's, or it's damaged") }
+    if wal.flags & bsp.quake2.SKY != 0 { return .Ok(Look { skies: 1 }) }
+    let start = if wal.flags & bsp.quake2.WARP != 0 { "*" } else if wal.flags & bsp.quake2.FENCE != 0 { "{" } else { "" }
+    let name = label_of(file).name
+    let look = Look {}
+    let texture = bsp.Texture { name: b"", width: wal.width, height: wal.height, mips: wal.mips }
+    look.add(file, renamed(if name.starts_with(start) { name } else { "$start$name" }, purpose), texture, .Quake2, purpose)
+    .Ok(look)
+}

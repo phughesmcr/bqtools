@@ -112,7 +112,7 @@ test "pictures become textures, and textures pictures" {
         put("/quake/work/tex/wall.png", plain_png(64, 64, GREY)?)?
         put("/quake/work/tex/readme.txt", b"mine")?
         // The colours are in the game's folder, which is beside this one.
-        assert run(["make", "/quake/work/my.wad", "/quake/work/tex"])? == (0, "bqpack: left out 1 file that's no picture\nbqpack: /quake/work/my.wad: 3 pictures, 6688 bytes\n")
+        assert run(["make", "/quake/work/my.wad", "/quake/work/tex"])? == (0, "bqpack: left out 1 file that has no textures\nbqpack: /quake/work/my.wad: 3 textures, 6688 bytes\n")
         assert run(["list", "/quake/work/my.wad"])? == (0, "      16x16  texture  *lava1\n      32x16  texture  +0red\n      64x64  texture  wall\nbqpack: 3 entries\n")
         let archive = wad.Archive.from_bytes(std.sys.Fs.read("/quake/work/my.wad")?)?
         for (name, shines) in [("*lava1", true), ("+0red", false), ("wall", false)] {
@@ -123,6 +123,79 @@ test "pictures become textures, and textures pictures" {
         assert run(["make", "/quake/work/again.wad", "/quake/work/out"])?.0 == 0
         assert std.sys.Fs.read("/quake/work/again.wad")? == std.sys.Fs.read("/quake/work/my.wad")?
         assert run(["list", "--json", "/quake/work/my.wad", "wall"])? == (0, "{\"name\":\"wall\",\"kind\":\"texture\",\"width\":64,\"height\":64}\n")
+    }
+}
+
+/// A level that has these textures, each all of one colour.
+priv fn level_with(textures: [(str, u8)]) -> Vec<u8> fails { bsp.TooBig } {
+    let names = [std.bytes.of_str(name) for (name, _) in textures]
+    let texels = [Vec.filled(256, colour) for (_, colour) in textures]
+    let table = bsp.Textures.from_list(Vec.from_fn(textures.len()) { i =>
+        let all = texels[i].view_of()
+        Option.Some(bsp.Texture { name: names[i], width: 16, height: 16, mips: .Some([all, all[..64], all[..16], all[..4]]) })
+    })
+    bsp.Level { textures: table }.to_bytes(.Version29)?
+}
+
+test "a level's textures go into a WAD as they are, and a folder's too" {
+    provide { Pretend } {
+        put("/maps/a.bsp", level_with([("Brick", 7), ("*lava1", 230), ("sky1", 3)])?)?
+        put("/maps/b.bsp", level_with([("brick", 7), ("*lava1", 231), ("door", 5)])?)?
+        // The game's colours aren't needed for it.
+        assert run(["list", "/maps/a.bsp"])? == (0, "      16x16  texture  brick\n      16x16  texture  *lava1\n      16x16  texture  sky1\nbqpack: 3 entries\n")
+        let (status, text) = run(["make", "/all.wad", "/maps"])?
+        assert status == 0 && text.starts_with("bqpack: note: 1 name is there again with another picture, and the first one counts: *lava1\nbqpack: /all.wad: 4 textures")
+        let archive = wad.Archive.from_bytes(std.sys.Fs.read("/all.wad")?)?
+        for (name, colour) in [("brick", 7u8), ("*lava1", 230), ("sky1", 3), ("door", 5)] {
+            assert archive.texture(std.bytes.of_str(name)) is .Some(texture) && texture.mips is .Some(mips) && mips[0] == Vec.filled(256, colour)
+        }
+        // Here the names are those of textures.
+        assert run(["make", "/some.wad", "/maps/a.bsp", "sky*", "brick"])?.1.starts_with("bqpack: /some.wad: 2 textures") && run(["make", "/no.wad", "/maps/a.bsp", "door"])?.0 == 1
+        // A picture of one's own is meant to replace what's in the levels.
+        put_palette()?
+        put("/maps/door.png", plain_png(16, 16, GREY)?)?
+        assert run(["make", "/new.wad", "/maps", "--game-folder", "/quake/id1"])?.0 == 0
+        assert wad.Archive.from_bytes(std.sys.Fs.read("/new.wad")?)?.texture("door") is .Some(texture) && texture.mips is .Some(mips) && mips[0][0] == 80
+    }
+}
+
+test "textures go to Half-Life, and come back" {
+    provide { Pretend } {
+        put_palette()?
+        put("/quake/a.bsp", level_with([("brick", 7), ("*lava1", 230), ("sky1", 3)])?)?
+        assert run(["make", "/quake/hl.wad", "/quake/a.bsp", "--game", "half-life"])?.0 == 0
+        assert run(["list", "/quake/hl.wad"])?.1 == "      16x16  texture  !lava1\n      16x16  texture  brick\n      16x16  texture  sky1\nbqpack: 3 entries\n"
+        assert run(["make", "/quake/back.wad", "/quake/hl.wad"])?.1.starts_with("bqpack: left out 1 sky, as only Quake's have clouds that move\nbqpack: /quake/back.wad: 2 textures")
+        let archive = wad.Archive.from_bytes(std.sys.Fs.read("/quake/back.wad")?)?
+        assert archive.texture("brick") is .Some(texture) && texture.mips is .Some(mips) && mips[0][0] == 7
+        // Nothing in Half-Life's says that it shines.
+        assert archive.texture("*lava1") is .Some(lava) && !wad.shines(lava)
+        assert run(["make", "/x.wad", "/quake/a.bsp", "--game", "quake2"])?.0 == 1 && run(["make", "/x.pak", "/quake", "--game", "half-life"])?.0 == 1
+    }
+}
+
+/// A texture of Quake II's that is all of one colour.
+priv fn wal_with(colour: u8, flags: u32) -> Vec<u8> {
+    let b = std.bytes.Bytes.zeroed(wad.WAL_HEADER_BYTES)
+    for (at, number) in [(32u64, 16u32), (36, 16), (40, 100), (44, 356), (48, 420), (52, 436), (88, flags)] { b.put_u32_le(at, number) }
+    b.resize(440, colour)
+    b.into_vec()
+}
+
+test "Quake II's textures get Quake's colours, and names that say what they are" {
+    provide { Pretend } {
+        put_palette()?
+        for (name, flags) in [("wall", 0u32), ("water1", bsp.quake2.WARP), ("bars", bsp.quake2.FENCE), ("sky1", bsp.quake2.SKY)] {
+            put("/quake/baseq2/textures/e1/$name.wal", wal_with(9, flags))?
+        }
+        assert run(["make", "/quake/q2.wad", "/quake/baseq2/textures"])?.1.contains("Quake II's colours are missing")
+        // Its colours are the last thing in a picture, and here the ninth is grey.
+        put("/quake/baseq2/pics/colormap.pcx", Vec.from_fn(1000) { i => if i >= 232 + 27 && i < 232 + 30 { 80u8 } else { 0 } })?
+        assert run(["make", "/quake/q2.wad", "/quake/baseq2/textures"])?.1.starts_with("bqpack: left out 1 sky, as only Quake's have clouds that move\nbqpack: /quake/q2.wad: 3 textures")
+        let archive = wad.Archive.from_bytes(std.sys.Fs.read("/quake/q2.wad")?)?
+        for name in ["wall", "*water1", "{bars"] {
+            assert archive.texture(std.bytes.of_str(name)) is .Some(texture) && texture.mips is .Some(mips) && mips[0] == Vec.filled(256, 80u8)
+        }
     }
 }
 

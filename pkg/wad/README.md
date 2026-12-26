@@ -12,6 +12,7 @@ wad.Wal.from_bytes(file)                        // a `wad.Wal`: its size, its pi
 
 let painting = wad.Painting { width, height, pixels }       // any picture: red, green, blue and how solid, for each pixel
 let lump = painting.to_texture("brick", palette, false)     // a texture in a game's colours, and its smaller sizes
+let own = painting.to_own_colours("brick")                  // the same for Half-Life, with colours of its own
 let face = painting.to_picture("face1", palette)            // or a picture for its screen
 wad.lumps_to_bytes([lump, face])                            // the bytes of a WAD of these
 ```
@@ -21,6 +22,7 @@ wad.lumps_to_bytes([lump, face])                            // the bytes of a WA
 | [archive.blood](archive.blood) | The list of what's in a WAD, and its textures |
 | [write.blood](write.blood) | Makes a WAD |
 | [paint.blood](paint.blood) | Finds the nearest colours for a picture, and turns textures back into pictures |
+| [palette.blood](palette.blood) | Finds the 256 colours that fit a picture best |
 | [picture.blood](picture.blood) | Its pictures and letters. A picture can also be a file of its own, such as `gfx/pause.lmp` |
 | [wal.blood](wal.blood) | Quake II's textures, such as `textures/e1u1/floor1_1.wal` |
 

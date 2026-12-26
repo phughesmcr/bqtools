@@ -31,9 +31,34 @@ priv fn Sort.name(sort: Sort) -> str {
 @derive(std.Json)
 priv struct ThingLine { name: str, kind: str, width: u32, height: u32 }
 
+/// Reads a WAD. A level counts as one with its textures.
 fn read_wad(path: std.path.OsPath) -> wad.Archive needs { std.sys.Fs } fails { CliError } {
-    let bytes = read_file(path)?
-    wad.Archive.from_bytes(bytes) catch { e => fail CliError.about(path, e.message()) }
+    match move archive_in(path.view_of(), read_file(path)?) {
+        .Ok(archive) => archive
+        .Err(why) => fail CliError.about(path, why)
+    }
+}
+
+/// The WAD in these bytes, or the textures of a level, or why there are none. The name says which it is.
+fn archive_in(name: [u8], move bytes: Vec<u8>) -> Result<wad.Archive, str> {
+    let whole = if is_level(name) {
+        match try textures_of_level(bytes) {
+            .Ok(textures) => textures
+            .Err(e) => return .Err(e.message())
+        }
+    } else { bytes }
+    if whole.is_empty() { return .Err("a level of Quake II has only the names of its textures") }
+    try { .Ok(wad.Archive.from_bytes(move whole)?) } catch { e => .Err(e.message()) }
+}
+
+/// A WAD with a level's textures. It's empty for Quake II.
+priv fn textures_of_level(bytes: [u8]) -> Vec<u8> fails { bsp.Error } {
+    let level = bsp.File.from_bytes(bytes)?
+    if level.format().game() == .Quake2 { return [] }
+    let textures = level.textures()?
+    let list: Vec<bsp.Texture> = []
+    for i in 0..textures.len() { if textures.get(i) is .Some(texture) { list.push(texture) } }
+    wad.textures_to_bytes(list)
 }
 
 /// The things in a WAD that somebody named, or all.
@@ -41,11 +66,11 @@ fn choose_in_wad(archive: wad.Archive, path: std.path.OsPath, names: [str]) -> V
     let things: Vec<Thing> = []
     for name in archive.texture_names() { things.push(thing_of(archive, name, archive.texture(name))) }
     for name in archive.picture_names() { things.push(thing_of(archive, name, .None)) }
-    let is_chosen = chosen([thing.name.clone() for thing in things], names, path)?
+    let is_chosen = chosen([thing.name.clone() for thing in things], names) catch { e => fail e.in_archive(path) }
     [things[i].clone() for i in 0..things.len() if is_chosen[i]]
 }
 
-priv fn thing_of(archive: wad.Archive, name: [u8], texture: Option<bsp.Texture>) -> Thing {
+fn thing_of(archive: wad.Archive, name: [u8], texture: Option<bsp.Texture>) -> Thing {
     if letters_in(archive, name) is .Some(sheet) { return Thing { name: name.to_vec(), sort: .Letters, width: sheet.width, height: sheet.height } }
     if texture is .Some(found) && found.mips.is_some() && found.width > 0 && found.height > 0 {
         return Thing { name: name.to_vec(), sort: .Texture, width: found.width, height: found.height }
@@ -82,7 +107,7 @@ fn unpack_wad(path: std.path.OsPath, names: [str], folder: std.path.OsPath, forc
     let archive = read_wad(path)?
     let things = choose_in_wad(archive, path, names)?
     let needs_palette = things.any { thing => !(thing.sort is .Texture && archive.has_palettes) }
-    let palette = if needs_palette { find_palette(game, [path.clone()])? } else { [] }
+    let palette = if needs_palette { find_quake_palette(game, [path.clone()])? } else { [] }
     let made = std.tasks.par_map_dynamic(things, 1) { thing => png_of(archive, thing, palette) }
     check_free([folder.join_str(file.name) for file in made], force)?
     let done: u64 = 0
@@ -126,87 +151,29 @@ priv fn png_bytes(width: u32, height: u32, move pixels: Vec<u8>) -> Result<Vec<u
     try { .Ok(image.png_encode(image.Image { w: width, h: height, pixels })?) } catch { _ => .Err("this is too large for a PNG") }
 }
 
-/// The endings of pictures that `pictures` reads.
-priv const PICTURES: [str; 8] = [".png", ".tga", ".pcx", ".jpg", ".jpeg", ".bmp", ".webp", ".gif"]
-
-priv fn is_picture(name: [u8]) -> bool {
-    let lower = std.text.from_utf8_lossy(words.lower(name))
-    PICTURES.any { ending => lower.ends_with(ending) }
-}
-
-fn pack_wad(path: std.path.OsPath, move source: Source, game: [std.path.OsPath]) needs { std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } fails { CliError } {
-    let others = source.files.count { file => !is_picture(file.name.view_of()) }
-    source.files.retain { file => is_picture(file.name.view_of()) }
-    if source.files.is_empty() { fail CliError.about(source.path, "there are no pictures in it") }
-    if others > 0 { say("left out ${count(others, "file that's no picture", "files that are no pictures")}") }
+fn pack_wad(path: std.path.OsPath, from: std.path.OsPath, names: [str], game: bsp.Game, folders: [std.path.OsPath])
+    needs { std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } fails { CliError } {
     // The game's pictures for the screen are all in one WAD, which always has this name.
-    let is_for_screen = words.fits_wildcards("gfx.wad", path.file_name() ?? [])
-    check_names([file.name.clone() for file in source.files], is_for_screen)?
-    let palette = find_palette(game, [path.clone(), source.path.clone()])?
-    let files = source.read_all()?
-    let made = std.tasks.par_map_dynamic(files, 1) { file => lump_of(file, palette, is_for_screen) }
-    let (lumps, why): (Vec<wad.Lump>, Vec<str>) = ([], [])
-    for lump in move made {
-        match move lump {
-            .Ok(done) => {
-                if done.note is .Some(note) { say("note: $note") }
-                lumps.push(move done.lump)
-            }
-            .Err(message) => why.push(move message)
-        }
-    }
-    if !why.is_empty() { fail CliError { why } }
-    lumps.sort_by_key { lump => lump.name.clone() }
+    let purpose = if words.fits_wildcards("gfx.wad", path.file_name() ?? []) { Purpose.Screen } else if game == .HalfLife { Purpose.HalfLife } else { Purpose.Quake }
+    if game == .Quake2 { fail CliError.about(path, "Quake II has no WADs. Its textures are files of their own") }
+    let source = open_source(from)?
+    // The names mean textures if it's a single level or WAD, and otherwise files.
+    let is_single = is_level(from.view_of()) || is_wad(from.view_of())
+    let textures: Vec<str> = if is_single { names.to_vec() } else { [] }
+    if !is_single { source = source.choose(names)? }
+    let found = gather(mut source, textures, purpose)?
+    let colours = find_colours(found, purpose, folders, [path.clone(), from.clone()])?
+    let lumps = std.tasks.par_map_dynamic(found, 1) { thing => thing.paint(colours, purpose) }
+    lumps.sort_by_key { lump => words.lower(lump.name) }
     let bytes = wad.lumps_to_bytes(lumps)
     save(path, bytes, [file.path.clone() for file in source.files])?
-    say("${path.display_safe()}: ${count(lumps.len(), "picture", "pictures")}, ${bytes.len()} bytes")
+    say("${path.display_safe()}: ${count(lumps.len(), if purpose is .Screen { "picture" } else { "texture" }, if purpose is .Screen { "pictures" } else { "textures" })}, ${bytes.len()} bytes")
 }
-
-/// Refuses two files that would be one texture, and says which names are too long.
-priv fn check_names(files: [std.path.OsPath], is_for_screen: bool) needs { std.sys.Stdio } fails { CliError } {
-    let why: Vec<str> = []
-    let there: Map<str, str> = Map.new()
-    for file in files {
-        let (whole, shown) = (whole_name(file, is_for_screen), file.display_safe())
-        let name = shortened(whole)
-        if name != whole { say("note: $shown: `$name` in the WAD, as ${whole.len()} letters are more than the ${LONGEST_NAME} that it has room for") }
-        if there.get_view(name) is .Some(other) { why.push("$shown: this would be `$name`, as is $other") } else { there.insert(name, shown) }
-    }
-    if !why.is_empty() { fail CliError { why } }
-}
-
-/// What the thing in a file would be called if there were room for any name.
-priv fn whole_name(file: std.path.OsPath, is_for_screen: bool) -> str {
-    if is_for_screen { std.text.ascii_lower_str(stem_of(file).to_str_lossy()) } else { label_of(file).name }
-}
-
-/// Something for a WAD, and what its maker should know.
-priv struct Painted { lump: wad.Lump, note: Option<str> }
-
-/// The texture or the picture that a file has, in the game's colours, or what's wrong with it.
-priv fn lump_of(file: disk.NewMember, palette: [u8], is_for_screen: bool) -> Result<Painted, str> {
-    let shown = file.path.display_safe()
-    let .Ok(picture) = try pictures.read(file.bytes) else { return .Err("$shown: this isn't a picture that can be read here") }
-    let painting = wad.Painting { width: picture.w, height: picture.h, pixels: picture.pixels }
-    let name = std.bytes.of_str(shortened(whole_name(file.path, is_for_screen)))
-    if is_for_screen { return .Ok(Painted { lump: painting.to_picture(name, palette), note: .None }) }
-    let size = "$shown: it's ${picture.w} by ${picture.h}"
-    if !has_sides(picture, wad.TEXTURE_STEP) { return .Err("$size, and the sides of a texture are multiples of ${wad.SAFE_TEXTURE_STEP}") }
-    .Ok(Painted {
-        lump: painting.to_texture(name, palette, label_of(file.path).shines),
-        note: if has_sides(picture, wad.SAFE_TEXTURE_STEP) { .None } else {
-            .Some("$size. Older engines stop at sides that aren't multiples of ${wad.SAFE_TEXTURE_STEP}")
-        },
-    })
-}
-
-/// Whether both sides of a picture are multiples of `step`.
-priv fn has_sides(picture: image.Image, step: u32) -> bool { picture.w % step == 0 && picture.h % step == 0 }
 
 /// Makes a file such as `gfx/pause.lmp` of a picture.
 fn pack_picture(path: std.path.OsPath, source: Source, game: [std.path.OsPath]) needs { std.sys.Fs } fails { CliError } {
     if source.files.len() != 1 { fail CliError.about(path, "this has room for one picture, and these are ${source.files.len()}") }
-    let palette = find_palette(game, [path.clone(), source.path.clone()])?
+    let palette = find_quake_palette(game, [path.clone(), source.path.clone()])?
     let files = source.read_all()?
     let .Ok(picture) = try pictures.read(files[0].bytes) else { fail CliError.about(source.path, "this isn't a picture that can be read here") }
     let painting = wad.Painting { width: picture.w, height: picture.h, pixels: picture.pixels }
@@ -216,7 +183,7 @@ fn pack_picture(path: std.path.OsPath, source: Source, game: [std.path.OsPath]) 
 fn unpack_picture(path: std.path.OsPath, folder: std.path.OsPath, force: bool, game: [std.path.OsPath]) -> bool needs { std.sys.Fs, std.sys.Stdio } fails { CliError } {
     let bytes = read_file(path)?
     let .Some(picture) = wad.Picture.from_bytes(bytes) else { fail CliError.about(path, "this isn't a picture. Some .lmp files are something else, such as the palette") }
-    let palette = find_palette(game, [path.clone()])?
+    let palette = find_quake_palette(game, [path.clone()])?
     let stem = stem_of(path)
     let place = folder.join_str("${stem.to_str_lossy()}.png")
     check_free([place.clone()], force)?
@@ -227,33 +194,4 @@ fn unpack_picture(path: std.path.OsPath, folder: std.path.OsPath, force: bool, g
     save(place, png, [path.clone()])?
     say("${place.display_safe()}: ${picture.width} by ${picture.height}")
     true
-}
-
-/// The file with the game's 256 colours.
-priv const PALETTE: str = "gfx/palette.lmp"
-
-/// How many folders above a file are looked into.
-priv const FOLDERS_ABOVE: u64 = 4
-
-/// The game's colours, which no WAD of Quake's has. They are in the folders that somebody named, or near one of these files: in
-/// a folder above it, or in the game's own folder in one of those.
-priv fn find_palette(chosen: [std.path.OsPath], near: [std.path.OsPath]) -> Vec<u8> needs { std.sys.Fs } fails { CliError } {
-    let folders = chosen.to_vec()
-    if chosen.is_empty() {
-        for path in near {
-            folders.push(path.clone())
-            let above = std.path.OsPath.from_bytes(path.parent() ?? [])
-            if above.is_empty() { above = std.path.OsPath.from_str(".") }
-            for _ in 0..FOLDERS_ABOVE {
-                for name in [".", "id1", "data1"] { folders.push(above.join_str(name)) }
-                above = above.join_str("..")
-            }
-        }
-    }
-    let wanted: Set<str> = Set.new()
-    let _ = wanted.insert(PALETTE.clone())
-    let files = disk.SearchPath { folders }.read(wanted)
-    let found = files.bytes.get_view(PALETTE)
-    if found is .Some(palette) && palette.len() == wad.PALETTE_BYTES { return palette.view_of().to_vec() }
-    fail CliError { why: ["the game's colours are missing: there's no $PALETTE near. `--game-folder` says where the game is, such as `--game-folder quake/id1`"] }
 }

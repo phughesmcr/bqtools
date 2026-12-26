@@ -61,6 +61,28 @@ The palette is `gfx/palette.lmp`, and it's Quake's own, so it isn't here. `bqpac
 ./bqpack make castle.wad pictures --game-folder ~/quake/id1
 ```
 
+### From levels, and from other games
+
+`make` also takes textures out of levels, other WADs and Quake II's `.wal` files, alone or in a folder or a PAK:
+
+```bash
+./bqpack make start.wad maps/start.bsp                 # the textures of a level
+./bqpack make start.wad maps/start.bsp 'sky*' brick1   # some of them
+./bqpack make all.wad pak1.pak 'maps/*.bsp'            # those of every level in a PAK, each once
+./bqpack make mine.wad textures                        # pictures, WADs and levels in a folder
+./bqpack make hl.wad halflife.wad --game-folder id1    # Half-Life's, in Quake's colours
+./bqpack make e1u1.wad baseq2/pak0.pak textures/e1u1 --game-folder baseq2 --game-folder id1
+./bqpack make mine.wad textures --game half-life       # and any of these for Half-Life
+```
+
+Quake's textures stay as they are. The same name can stand for two pictures: then a PNG or its like counts before a level or a WAD, and otherwise the first one, with a note.
+
+- **To Quake:** the colours are the nearest that don't shine. Half-Life's `!water` is called `*water`, and one of Quake II's gets a `*` or a `{` if its file says that it's a liquid or has holes. Skies stay out, as Quake's are two layers of clouds.
+- **To Half-Life**, whose textures have 256 colours each: a picture with more gets those that fit it best. What shines in Quake doesn't there, as a file beside the level says it.
+- **To Quake II:** no `.wal` files are written. `unpack` makes PNGs, which newer engines for it take.
+
+`list` and `unpack` take a level too. `./bqpack unpack maps/start.bsp` makes PNGs of its textures.
+
 ## The game's own pictures
 
 `gfx.wad` has the numbers, the faces and the letters of Quake's status bar. A WAD with this name gets pictures of any size, in any of the 256 colours, with clear pixels as holes. The two sheets of letters, `conchars` and Hexen II's `tinyfont`, are stored as the game wants them.
@@ -96,6 +118,7 @@ Others are a file each, such as the word that shows while the game is paused:
 | `-9 mod.pk3dir` | | `make mod.pk3 mod.pk3dir` |
 | `-0 mod.pk3dir` | `mod -o mod.pak` | `make mod.pak mod` |
 | | `*.png -o my.wad` | `make my.wad FOLDER` |
+| | `-extract my.bsp` | `unpack my.bsp` |
 
 ## Differences
 
