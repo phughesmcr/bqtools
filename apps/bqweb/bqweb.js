@@ -1,0 +1,554 @@
+// The page around bqweb.wasm. This one file does for three places: in a page it's the page, in its audio worklet it plays the
+// sound, and Node takes only `Game` from it, for the tests.
+
+const RATE = 48000;
+
+/// How far ahead sound is made, in seconds. A picture can take a while, and the sound mustn't stop for it.
+const AHEAD = 0.08;
+
+/// The sheets that `canvas.blood` numbers.
+const SHEETS = 13;
+const HEAD = 4;
+const PER_SHEET = 9;
+
+const IS_OVER = 1;
+const WANTS_MOUSE = 2;
+const WANTS_SCREEN = 4;
+
+/// The files of LibreQuake that lie beside the page. Without music it plays too.
+const FREE_PAKS = ["id1/pak0.pak", "id1/pak1.pak"];
+const FREE_MUSIC = [2, 3, 4, 5, 6, 7, 8, 9, 10, 11].map(track => `id1/music/track${String(track).padStart(2, "0")}.ogg`);
+
+/// The module, with text and bytes instead of numbers. Its memory moves when it grows, so nothing keeps a view of it.
+export class Game {
+    static async load(program) { return new Game((await WebAssembly.instantiate(program, {})).exports); }
+
+    constructor(exports) {
+        this.exports = exports;
+        exports.__wasm_call_ctors?.();
+        this.table = exports.bqweb_new();
+        this.room = { at: 0, size: 0 };
+    }
+
+    /// Calls `bqweb_NAME`. Text and bytes go into the module's memory for as long as that takes.
+    call(name, ...values) {
+        const lent = [];
+        const numbers = values.flatMap(value => {
+            if (typeof value === "string") value = new TextEncoder().encode(value);
+            if (!(value instanceof Uint8Array)) return [value];
+            const at = this.lend(value.length);
+            new Uint8Array(this.exports.memory.buffer, at, value.length).set(value);
+            lent.push([at, value.length]);
+            return [at, value.length];
+        });
+        try {
+            return this.exports[`bqweb_${name}`](...numbers);
+        } finally {
+            for (const [at, size] of lent) this.exports.blood_free(at, Math.max(size, 1));
+        }
+    }
+
+    lend(size) {
+        const at = this.exports.blood_alloc(Math.max(size, 1), 16) >>> 0;
+        if (at === 0) throw new Error("There isn't enough memory for this game.");
+        return at;
+    }
+
+    /// Room for an answer of so many bytes. It stays for the next one.
+    answer(size) {
+        if (this.room.size < size) {
+            if (this.room.size > 0) this.exports.blood_free(this.room.at, this.room.size);
+            this.room = { at: this.lend(size), size };
+        }
+        return this.room.at;
+    }
+
+    /// Asks for bytes whose length only the module knows.
+    bytes(name, ...values) {
+        for (let size = 4096; ;) {
+            const at = this.answer(size);
+            const length = this.call(name, ...values, at, size) >>> 0;
+            if (length <= size) return new Uint8Array(this.exports.memory.buffer, at, length).slice();
+            size = length;
+        }
+    }
+
+    text(name, ...values) { return new TextDecoder().decode(this.bytes(name, ...values)); }
+
+    put(path, bytes) {
+        if (!this.call("put", this.table, path, bytes)) throw new Error(`There's no room for ${path}.`);
+    }
+
+    start(mods, level, now) {
+        const today = new Date();
+        if (!this.call("start", this.table, mods.join("\n"), level, today / 1000, -60 * today.getTimezoneOffset(), now)) throw new Error(this.why());
+    }
+
+    /// Why the game didn't start, or what ended it.
+    why() { return this.text("why", this.table); }
+
+    /// Goes on with the game, and tells what to show. The numbers are as in `web.blood`.
+    goOn(width, height, took, now) {
+        const most = HEAD + SHEETS * PER_SHEET;
+        const at = this.answer(most * 4);
+        const count = this.call("go_on", this.table, width, height, took, now, at, most);
+        const [bits, heavy, light, lasts, ...rest] = new Int32Array(this.exports.memory.buffer, at, count);
+        const sheets = [];
+        for (let i = 0; i < rest.length; i += PER_SHEET) {
+            const [sheet, left, top, width, height, across, down, shade, isNew] = rest.slice(i, i + PER_SHEET);
+            sheets.push({ sheet, left, top, width, height, across, down, shade, isNew: isNew === 1 });
+        }
+        return { isOver: (bits & IS_OVER) !== 0, wantsMouse: (bits & WANTS_MOUSE) !== 0, wantsScreen: (bits & WANTS_SCREEN) !== 0, heavy, light, lasts, sheets };
+    }
+
+    /// The pixels of a sheet, until the next call.
+    pixels({ sheet, across, down }) {
+        const size = across * down * 4;
+        const at = this.answer(size);
+        if (!this.call("pixels", this.table, sheet, at, size)) throw new Error(`Sheet ${sheet} has another size.`);
+        return new Uint8ClampedArray(this.exports.memory.buffer, at, size);
+    }
+
+    listen(frames) {
+        const at = this.answer(frames * 8);
+        this.call("listen", this.table, at, frames * 2);
+        return new Float32Array(this.exports.memory.buffer, at, frames * 2).slice();
+    }
+
+    /// The files that the player saved or changed since the last call, with their paths.
+    *kept(now) {
+        for (let path; (path = this.text("next_to_keep", this.table, now)) !== "";) yield [path, this.bytes("read", this.table, path)];
+    }
+
+    /// Where dropped files go, by their paths. One that's of no use has an empty place.
+    sort(paths) { return this.text("sort", paths.join("\n")).split("\n"); }
+}
+
+/// Plays the pieces that the page sends, one after another, and silence when there are none.
+function playPieces() {
+    registerProcessor("bqweb", class extends AudioWorkletProcessor {
+        constructor() {
+            super();
+            this.pieces = [];
+            this.at = 0;
+            this.port.onmessage = ({ data }) => this.pieces.push(data);
+        }
+
+        process(_, [[left, right]]) {
+            for (let i = 0; i < left.length && this.pieces.length > 0; i++) {
+                left[i] = this.pieces[0][this.at];
+                right[i] = this.pieces[0][this.at + 1];
+                this.at += 2;
+                if (this.at >= this.pieces[0].length) {
+                    this.pieces.shift();
+                    this.at = 0;
+                }
+            }
+            return true;
+        }
+    });
+}
+
+/// The speakers. A browser keeps them silent until the player has clicked or pressed a key.
+class Speakers {
+    static async open() {
+        const context = new AudioContext({ sampleRate: RATE, latencyHint: "interactive" });
+        await context.audioWorklet.addModule(import.meta.url);
+        return new Speakers(context);
+    }
+
+    constructor(context) {
+        this.context = context;
+        this.node = new AudioWorkletNode(context, "bqweb", { numberOfInputs: 0, outputChannelCount: [2] });
+        this.node.connect(context.destination);
+        /// Up to when there is sound, by the clock of the speakers.
+        this.until = 0;
+    }
+
+    /// Has the game make as much sound as is missing.
+    goOn(game) {
+        if (this.context.state !== "running") return;
+        const now = this.context.currentTime;
+        this.until = Math.max(this.until, now);
+        const missing = Math.floor((now + AHEAD - this.until) * RATE);
+        if (missing < 256) return;
+        const piece = game.listen(missing);
+        this.node.port.postMessage(piece, [piece.buffer]);
+        this.until += missing / RATE;
+    }
+}
+
+/// What the player keeps, in the browser's own storage. `shelf` keeps LibreQuake's saves apart from those of other games.
+class Cupboard {
+    static async open(shelf) {
+        const asked = indexedDB.open("bqweb", 1);
+        asked.onupgradeneeded = () => asked.result.createObjectStore("kept");
+        return new Cupboard(await answerOf(asked), shelf);
+    }
+
+    constructor(base, shelf) {
+        this.base = base;
+        this.shelf = shelf;
+    }
+
+    store(mode) { return this.base.transaction("kept", mode).objectStore("kept"); }
+
+    keep(path, bytes) { return answerOf(this.store("readwrite").put(bytes, [this.shelf, path])); }
+
+    async all() {
+        const mine = IDBKeyRange.bound([this.shelf], [this.shelf, []]);
+        const store = this.store("readonly");
+        const [keys, files] = await Promise.all([answerOf(store.getAllKeys(mine)), answerOf(store.getAll(mine))]);
+        return keys.map(([, path], i) => [path, files[i]]);
+    }
+}
+
+const answerOf = request => new Promise((resolve, reject) => {
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+});
+
+/// Reads a file from beside the page, or returns nothing if there's none. `tell` hears which share of it is there.
+async function fetchFile(path, tell = () => {}) {
+    const response = await fetch(path);
+    if (!response.ok) return undefined;
+    const all = Number(response.headers.get("Content-Length")) || Infinity;
+    const pieces = [];
+    let length = 0;
+    for (const reader = response.body.getReader(); ;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        pieces.push(value);
+        length += value.length;
+        tell(Math.min(length / all, 1));
+    }
+    return new Uint8Array(await new Blob(pieces).arrayBuffer());
+}
+
+/// Every file in what the player dropped, with its path.
+async function droppedFiles(transfer) {
+    const found = [];
+    const walk = async entry => {
+        if (entry.isFile) return found.push([entry.fullPath, await new Promise((resolve, reject) => entry.file(resolve, reject))]);
+        // A browser lists a folder in pieces, and an empty one is the last.
+        const reader = entry.createReader();
+        for (let entries; (entries = await new Promise((resolve, reject) => reader.readEntries(resolve, reject))).length > 0;) {
+            for (const inside of entries) await walk(inside);
+        }
+    };
+    // The list is empty once this function has waited for anything.
+    for (const entry of [...transfer.items].map(item => item.webkitGetAsEntry()).filter(entry => entry)) await walk(entry);
+    return found;
+}
+
+const folderOf = place => place.split("/")[0];
+const isBase = place => ["id1", "data1"].includes(folderOf(place));
+
+/// Whether these files have Quake or Hexen II itself among them, and not only a level or a mod for it.
+const haveBase = files => files.some(([place]) => isBase(place) && !place.includes("/maps/"));
+const seconds = () => performance.now() / 1000;
+
+class Page {
+    constructor() {
+        this.program = WebAssembly.compileStreaming?.(fetch("bqweb.wasm")).catch(() => this.compile()) ?? this.compile();
+        this.canvases = Array.from({ length: SHEETS }, () => {
+            const canvas = document.createElement("canvas");
+            canvas.hidden = true;
+            document.getElementById("game").append(canvas);
+            return canvas;
+        });
+        this.took = 0;
+        this.wantsMouse = false;
+        this.wantsScreen = false;
+        this.listenToPlayer();
+        this.lookForFreeGame();
+    }
+
+    async compile() { return WebAssembly.compile(await (await fetch("bqweb.wasm")).arrayBuffer()); }
+
+    element(id) { return document.getElementById(id); }
+
+    /// A link can name a level, as in `?level=e1m1`. It opens at once if LibreQuake is here.
+    async lookForFreeGame() {
+        const isHere = (await fetch(FREE_PAKS[0], { method: "HEAD" }).catch(() => ({ ok: false }))).ok;
+        this.element("free").hidden = this.element("free-says").hidden = !isHere;
+        const level = new URLSearchParams(location.search).get("level");
+        if (isHere && level !== null) this.play([], [], level);
+    }
+
+    /// Shows the door again, with what went wrong if anything did.
+    openDoor(why = "") {
+        this.game = undefined;
+        this.element("why").textContent = why;
+        this.element("wait").hidden = true;
+        this.element("choice").hidden = false;
+        this.element("door").hidden = false;
+        this.element("door").classList.add("over");
+        if (document.pointerLockElement) document.exitPointerLock();
+    }
+
+    wait(what, share) {
+        this.element("why").textContent = "";
+        this.element("wait").hidden = false;
+        this.element("choice").hidden = true;
+        this.element("what").textContent = what;
+        if (share === undefined) this.element("bar").removeAttribute("value"); else this.element("bar").value = share;
+    }
+
+    /// Takes the files that the player chose, once they're there.
+    async take(coming) {
+        try { await this.sortOut(await coming); } catch (error) { this.openDoor(error.message); }
+    }
+
+    /// Finds the games in these files. With several mods among them, the player says which one to play.
+    async sortOut(files) {
+        const sorter = await Game.load(await this.program);
+        const places = sorter.sort(files.map(([path]) => path));
+        const found = files.map(([, file], i) => [places[i], file]).filter(([place]) => place !== "");
+        if (found.length === 0) return this.openDoor("There's no game in that. It takes the folder that has id1 in it, a mod, a .pak or a .bsp.");
+        const mods = [...new Set(found.map(([place]) => place).filter(place => !isBase(place)).map(folderOf))].sort();
+        const levels = found.map(([place]) => place.match(/^id1\/maps\/(.+)\.bsp$/)?.[1]).filter(level => level);
+        // Whoever brings a single level wants to be in it.
+        const level = !haveBase(found) && mods.length === 0 && levels.length === 1 ? levels[0] : "";
+        const start = mod => this.play(found.filter(([place]) => isBase(place) || folderOf(place) === mod), mod === undefined ? [] : [mod], level);
+        if (mods.length === 0 || mods.length === 1 && !haveBase(found)) return start(mods[0]);
+        this.openDoor();
+        this.element("mods").hidden = false;
+        this.element("mods").replaceChildren(...[undefined, ...mods].map(mod => {
+            const button = document.createElement("button");
+            button.textContent = mod ?? "The game itself";
+            button.onclick = () => start(mod);
+            return button;
+        }));
+    }
+
+    /// Plays a game with these files. One that lacks Quake itself gets LibreQuake for that.
+    async play(files, mods, level) {
+        // Whoever starts another game meanwhile wants that one.
+        const start = this.latest = {};
+        try {
+            this.game = undefined;
+            this.wantsMouse = false;
+            this.element("door").hidden = false;
+            this.element("mods").hidden = true;
+            this.wait("Loading");
+            // The browser takes this as an answer to the click only if nothing has been waited for.
+            const speakers = this.speakers ??= Speakers.open().catch(() => undefined);
+            const game = await Game.load(await this.program);
+            const isOwn = haveBase(files);
+            for (const [i, [place, file]] of files.entries()) {
+                this.wait(`Reading ${place}`, i / files.length);
+                game.put(`/quake/${place}`, new Uint8Array(await file.arrayBuffer()));
+            }
+            if (!isOwn) {
+                for (const path of FREE_PAKS) {
+                    const bytes = await fetchFile(path, share => this.wait(`Loading ${path} of LibreQuake`, share));
+                    if (bytes === undefined) throw new Error("This needs Quake too, and LibreQuake isn't here. Drop the folder that has both in it.");
+                    game.put(`/quake/${path}`, bytes);
+                }
+            }
+            const cupboard = await Cupboard.open(isOwn ? "own" : "free").catch(() => undefined);
+            this.element("lost").hidden = cupboard !== undefined;
+            for (const [path, bytes] of await cupboard?.all() ?? []) game.put(path, bytes);
+            this.wait("Starting");
+            // One more picture, so that the words show before the module keeps the page waiting.
+            await new Promise(resolve => requestAnimationFrame(() => setTimeout(resolve)));
+            this.sound = await speakers;
+            if (this.latest !== start) return;
+            game.start(mods, level, seconds());
+            this.cupboard = cupboard;
+            this.game = game;
+            this.element("door").hidden = true;
+            requestAnimationFrame(() => this.goOn(game));
+            this.keepOften(game);
+            if (!isOwn) this.fetchMusic(game);
+        } catch (error) {
+            if (this.latest === start) this.openDoor(error.message);
+        }
+    }
+
+    /// The music comes while the game goes on already.
+    async fetchMusic(game) {
+        for (const path of FREE_MUSIC) {
+            const bytes = await fetchFile(path).catch(() => undefined);
+            if (bytes === undefined || this.game !== game) return;
+            game.put(`/quake/${path}`, bytes);
+        }
+    }
+
+    /// Runs something of the game's. If the module breaks, the game is over, but the page isn't.
+    try(game, work) {
+        try { return work(); } catch (error) {
+            if (this.game === game) this.openDoor(`The game broke: ${error.message}`);
+            return undefined;
+        }
+    }
+
+    /// One picture, and the next one after that.
+    goOn(game) {
+        if (this.game !== game) return;
+        this.try(game, () => {
+            const began = seconds();
+            this.readPad(game);
+            const ratio = devicePixelRatio;
+            const shown = game.goOn(Math.round(innerWidth * ratio), Math.round(innerHeight * ratio), this.took, seconds());
+            this.show(game, shown.sheets, ratio);
+            this.sound?.goOn(game);
+            this.took = seconds() - began;
+            this.followMouse(shown);
+            if (shown.wantsScreen !== this.wantsScreen) this.changeScreen(this.wantsScreen = shown.wantsScreen);
+            if (shown.lasts > 0) this.pad?.vibrationActuator?.playEffect?.("dual-rumble", { duration: shown.lasts, strongMagnitude: shown.heavy / 100, weakMagnitude: shown.light / 100 });
+            if (shown.isOver) {
+                this.keep(game);
+                this.openDoor(game.why());
+            }
+        });
+        requestAnimationFrame(() => this.goOn(game));
+    }
+
+    show(game, sheets, ratio) {
+        for (const canvas of this.canvases) canvas.isWanted = false;
+        for (const sheet of sheets) {
+            const canvas = this.canvases[sheet.sheet];
+            canvas.isWanted = true;
+            for (const side of ["left", "top", "width", "height"]) canvas.style[side] = `${sheet[side] / ratio}px`;
+            canvas.style.background = `rgb(10 12 18 / ${sheet.shade}%)`;
+            if (!sheet.isNew || sheet.across * sheet.down === 0) continue;
+            if (canvas.width !== sheet.across || canvas.height !== sheet.down) Object.assign(canvas, { width: sheet.across, height: sheet.down });
+            canvas.getContext("2d").putImageData(new ImageData(game.pixels(sheet), sheet.across, sheet.down), 0, 0);
+        }
+        for (const canvas of this.canvases) canvas.hidden = !canvas.isWanted;
+    }
+
+    /// Gives the mouse to the game, or back, as the game wants it by now.
+    followMouse({ wantsMouse }) {
+        if (wantsMouse === this.wantsMouse) return;
+        this.wantsMouse = wantsMouse;
+        if (wantsMouse) this.holdMouse(); else if (document.pointerLockElement) document.exitPointerLock();
+    }
+
+    /// A browser gives the mouse only soon after a click or a key. If it doesn't, the next click asks again.
+    holdMouse() { Promise.resolve(document.body.requestPointerLock()).catch(() => {}); }
+
+    readPad(game) {
+        const pads = [...navigator.getGamepads()].filter(pad => pad?.mapping === "standard");
+        this.pad = pads.sort((a, b) => b.timestamp - a.timestamp)[0];
+        if (this.pad === undefined && !this.hadPad) return;
+        this.hadPad = this.pad !== undefined;
+        // The buttons of a standard pad come in the order of ours.
+        const buttons = (this.pad?.buttons ?? []).slice(0, 17).reduce((bits, button, i) => button.pressed || button.value > 0.2 ? bits | 1 << i : bits, 0);
+        game.call("pad", game.table, buttons, ...(this.pad?.axes ?? [0, 0, 0, 0]).slice(0, 4), seconds());
+    }
+
+    key(kind, place, text = "", { shiftKey = false, ctrlKey = false, metaKey = false } = {}) {
+        const game = this.game;
+        if (game) this.try(game, () => game.call("key", game.table, kind, place, text, (shiftKey ? 1 : 0) | (ctrlKey || metaKey ? 2 : 0), seconds()));
+    }
+
+    listenToPlayer() {
+        this.element("free").onclick = () => this.play([], [], "");
+        for (const id of ["folder", "files"]) {
+            this.element(id).onclick = () => {
+                const input = Object.assign(document.createElement("input"), { type: "file", multiple: true, webkitdirectory: id === "folder" });
+                input.onchange = () => this.take([...input.files].map(file => [file.webkitRelativePath || file.name, file]));
+                input.click();
+            };
+        }
+        addEventListener("dragover", event => event.preventDefault());
+        addEventListener("drop", event => {
+            event.preventDefault();
+            this.take(droppedFiles(event.dataTransfer));
+        });
+
+        addEventListener("keydown", event => {
+            if (!this.game) return;
+            this.sound?.context.resume();
+            if (event.altKey && event.code === "Enter") {
+                event.preventDefault();
+                if (!event.repeat) this.changeScreen(!document.fullscreenElement);
+                return;
+            }
+            // The browser keeps its own keys: those with Command, to paste, to fill the screen, and to look into the page.
+            if (event.metaKey || event.ctrlKey && event.code === "KeyV" || event.code === "F11" || event.code === "F12") return;
+            event.preventDefault();
+            this.key(event.repeat ? 1 : 0, event.code, event.key.length === 1 && !event.ctrlKey ? event.key : "", event);
+        });
+        addEventListener("keyup", event => this.key(2, event.code));
+        addEventListener("blur", () => this.key(3, ""));
+        addEventListener("paste", event => {
+            const game = this.game;
+            if (game) this.try(game, () => game.call("paste", game.table, event.clipboardData.getData("text")));
+        });
+
+        const view = this.element("game");
+        view.addEventListener("mousedown", event => {
+            event.preventDefault();
+            this.sound?.context.resume();
+            // The click that gives the mouse to the game does nothing else.
+            if (this.wantsMouse && !document.pointerLockElement) return this.holdMouse();
+            this.key(0, `Mouse${event.button}`, "", event);
+        });
+        addEventListener("mouseup", event => this.key(2, `Mouse${event.button}`));
+        addEventListener("mousemove", event => {
+            const game = this.game;
+            if (!game) return;
+            const [name, x, y] = document.pointerLockElement ? ["aim", event.movementX, event.movementY] : ["point", event.clientX * devicePixelRatio, event.clientY * devicePixelRatio];
+            this.try(game, () => game.call(name, game.table, x, y, seconds()));
+        });
+        view.addEventListener("contextmenu", event => event.preventDefault());
+        view.addEventListener("wheel", event => {
+            event.preventDefault();
+            // A touchpad scrolls in small steps, and a notch of a wheel is one large one.
+            const isBack = Math.sign(event.deltaY) !== Math.sign(this.scrolled ?? 0);
+            this.scrolled = (isBack ? 0 : this.scrolled ?? 0) + event.deltaY;
+            if (Math.abs(this.scrolled) < 40) return;
+            const place = this.scrolled < 0 ? "WheelUp" : "WheelDown";
+            this.scrolled = 0;
+            this.key(0, place, "", event);
+            this.key(2, place);
+        }, { passive: false });
+        // The browser takes the mouse back on Esc and keeps that key for itself, so this is how the menu opens.
+        document.addEventListener("pointerlockchange", () => {
+            if (document.pointerLockElement || !this.wantsMouse) return;
+            this.key(3, "");
+            this.key(0, "Escape");
+            this.key(2, "Escape");
+        });
+        document.addEventListener("fullscreenchange", () => this.tellScreen());
+        document.addEventListener("visibilitychange", () => { if (document.hidden && this.game) this.keep(this.game); });
+        addEventListener("beforeunload", event => { if (this.game && this.wantsMouse) event.preventDefault(); });
+    }
+
+    /// Fills the screen, or gives the page back. The game hears what came of it, as the browser can refuse.
+    async changeScreen(fills) {
+        if (fills !== (document.fullscreenElement !== null)) {
+            try {
+                await (fills ? document.documentElement.requestFullscreen() : document.exitFullscreen());
+                // Where a browser knows this, Esc opens the menu here too, and Ctrl+W doesn't close the page.
+                if (fills) await navigator.keyboard?.lock?.();
+            } catch {}
+        }
+        this.tellScreen();
+    }
+
+    tellScreen() {
+        const game = this.game;
+        if (game) this.try(game, () => game.call("fill", game.table, document.fullscreenElement === null ? 0 : 1));
+    }
+
+    async keepOften(game) {
+        while (this.game === game) {
+            this.keep(game);
+            await new Promise(resolve => setTimeout(resolve, 1000));
+        }
+    }
+
+    /// Takes what the player saved or changed into the browser's storage. If that's full, the player should know.
+    keep(game) {
+        this.try(game, () => {
+            for (const [path, bytes] of game.kept(seconds())) this.cupboard?.keep(path, bytes).catch(() => this.element("lost").hidden = false);
+        });
+    }
+}
+
+if (globalThis.registerProcessor) playPieces(); else if (globalThis.document) globalThis.bqweb = new Page();

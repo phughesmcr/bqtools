@@ -1,0 +1,69 @@
+// Plays a level in bqweb.wasm without a browser: node apps/bqweb/test.mjs bqweb.wasm PROGRAM LEVEL
+//
+// It needs no files of Quake. Any compiled program and level will do, such as those of examples/horde.
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+
+// Older versions of Node take a `.js` for something else than a module, unless it comes like this.
+const page = await readFile(new URL("bqweb.js", import.meta.url), "utf8");
+const { Game } = await import(`data:text/javascript,${encodeURIComponent(page)}`);
+
+const [wasm, program, level] = await Promise.all(process.argv.slice(2, 5).map(path => readFile(path)));
+const module = await WebAssembly.compile(wasm);
+assert.deepEqual(WebAssembly.Module.imports(module), [], "the module asks the page for nothing");
+
+const FRAME = 1 / 60;
+const VIEW = 0;
+
+/// Starts the level, with a palette from black to white. `kept` is what the player has from another time.
+async function start(kept = []) {
+    const game = await Game.load(module);
+    game.put("/quake/id1/progs.dat", new Uint8Array(program));
+    game.put("/quake/id1/maps/test.bsp", new Uint8Array(level));
+    game.put("/quake/id1/gfx/palette.lmp", Uint8Array.from({ length: 768 }, (_, i) => i / 3));
+    for (const [path, bytes] of kept) game.put(path, bytes);
+    return game;
+}
+
+let now = 0;
+const goOn = (game, pictures) => {
+    let shown;
+    for (let i = 0; i < pictures; i++) shown = game.goOn(640, 400, FRAME, now += FRAME);
+    return shown;
+};
+const press = (game, place, text = "") => { for (const kind of [0, 2]) game.call("key", game.table, kind, place, text, 0, now); };
+
+const game = await start();
+assert.throws(() => game.start([], "nowhere", now), /nowhere/, "a level that isn't there says so");
+game.start([], "test", now);
+
+const first = game.goOn(640, 400, 0, now);
+const view = first.sheets.find(({ sheet }) => sheet === VIEW);
+assert.ok(view?.isNew && first.wantsMouse && !first.isOver, "the level shows, and wants the mouse");
+assert.ok(new Set(new Uint32Array(game.pixels(view).slice().buffer)).size > 8, "the view has something in it");
+assert.equal(game.listen(800).length, 1600);
+
+// The player looks around, which makes another picture.
+goOn(game, 60);
+game.call("aim", game.table, 200, 0, now);
+assert.ok(goOn(game, 1).sheets.find(({ sheet }) => sheet === VIEW).isNew, "the view turns with the mouse");
+
+press(game, "F6");
+goOn(game, 2);
+const kept = [...game.kept(now)];
+assert.ok(kept.some(([path, bytes]) => path === "/saves/bqtools/id1/quick.sav" && bytes.length > 0), "the page gets the save");
+assert.deepEqual([...game.kept(now)], [], "and gets it once");
+
+// Another time, the save is there again.
+const later = await start(kept);
+later.start([], "test", now);
+press(later, "F9");
+assert.ok(!goOn(later, 2).isOver);
+press(later, "Backquote", "`");
+assert.ok(!goOn(later, 2).wantsMouse, "the console gives the mouse back");
+for (const letter of "quit") press(later, `Key${letter.toUpperCase()}`, letter);
+press(later, "Enter");
+assert.ok(goOn(later, 2).isOver, "quit ends the game");
+
+assert.deepEqual(game.sort(["Quake/id1/pak0.pak", "Quake/quake.exe", "new.bsp"]), ["id1/pak0.pak", "", "id1/maps/new.bsp"]);
+console.log("bqweb.wasm plays");

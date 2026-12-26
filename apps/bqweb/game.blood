@@ -1,0 +1,164 @@
+/// The game between two calls of the page, and what those calls do.
+namespace bqweb
+
+/// Where the page puts the game's folders, and what the player keeps.
+const HOME: str = "/quake"
+const SAVES: str = "/saves"
+
+/// A system with only one thing set: where to keep files. In there, every game gets a folder of its own.
+layer Home: std.sys.Env {
+    fn var(name: str) -> Option<str> { if name == "XDG_DATA_HOME" { .Some(SAVES.clone()) } else { .None } }
+    fn var_bytes(_name: str) -> Option<std.bytes.Bytes> { .None }
+    fn vars_bytes() -> Vec<std.sys.EnvEntryBytes> { [] }
+    fn arg(_i: u64) -> Option<str> { .None }
+    fn arg_bytes(_i: u64) -> Option<std.bytes.Bytes> { .None }
+    fn hostname() -> str fails { std.sys.IoError } { "" }
+}
+
+/// The settings that only a page has, and what the mouse and a gamepad do.
+const DEFAULTS: str = """
+    bind MOUSE1 +attack
+    bind MOUSE2 +jump
+    bind MOUSE3 +forward
+    bind MWHEELUP "impulse 12"
+    bind MWHEELDOWN "impulse 10"
+    seta sensitivity 3
+    seta m_yaw 0.022
+    seta m_pitch 0.022
+    seta r_renderscale 1
+    seta vid_fullscreen 0
+    bind GP_RTRIGGER +attack
+    bind GP_LTRIGGER +jump
+    bind GP_A +jump
+    bind GP_B +movedown
+    bind GP_RSHOULDER "impulse 10"
+    bind GP_LSHOULDER "impulse 12"
+    bind GP_DPAD_UP "impulse 7"
+    bind GP_DPAD_RIGHT "impulse 8"
+    bind GP_DPAD_DOWN "impulse 5"
+    bind GP_DPAD_LEFT "impulse 3"
+    bind GP_LTHUMB +speed
+    bind GP_RTHUMB centerview
+    bind GP_VIEW +showscores
+    seta joy_sensitivity_yaw 240
+    seta joy_sensitivity_pitch 130
+    seta joy_deadzone 0.175
+    seta joy_invert 0
+    seta joy_swapmovelook 0
+
+    """
+
+struct Game {
+    session: play.Session
+    canvas: Canvas
+    priv pad: Pad = Pad {}
+    priv changes: u64
+    /// The size of the window in the last picture.
+    priv window: (u64, u64)
+    /// The files that the page keeps already, by their length and number.
+    priv kept: Map<str, (u64, u64)>
+    /// What ended the game, if it wasn't the player.
+    why: str = ""
+}
+
+/// Starts a game with the files that are there. Without a level the menu opens.
+fn Game.start(games: [str], level: str, clock: qcvm.Clock, now: f64) -> Game needs { std.sys.Env, std.sys.Fs, qcvm.Console, play.Printed } fails { play.CantStart } {
+    let wish = play.Wish {
+        level: if level.is_empty() { .None } else { .Some(std.path.OsPath.from_str(level)) }
+        basedir: .Some(std.path.OsPath.from_str(HOME))
+        games: games.to_vec()
+        hears: true
+        has_menu: true
+        is_alone: true
+        clock
+    }
+    Game.of(play.Session.open(wish, .OnlyView, "$DEFAULTS${play.PICTURE_DEFAULTS}", now)?)
+}
+
+fn Game.of(move session: play.Session) -> Game needs { std.sys.Fs } {
+    session.keyboard.releases = .Told
+    Game { canvas: Canvas.of(session.game), changes: session.changes, window: (1, 1), kept: kept_files(), session: move session }
+}
+
+/// Goes on with the game, and draws it for a window of so many pixels. `took` is how long the last picture took, in seconds.
+fn Game.go_on(mut g: Game, width: u64, height: u64, took: f64, now: f64) needs { std.sys.Fs, std.tasks.Tasks, qcvm.Console, play.Printed } {
+    let _ = g.pad.steer(mut g.session, now)
+    try { let _ = g.session.advance(now)? } catch {
+        error => {
+            g.why = error.message()
+            g.session.client.is_over = true
+        }
+    }
+    if g.session.changes != g.changes {
+        g.changes = g.session.changes
+        let sharpness = g.canvas.sharpness
+        g.canvas = Canvas.of(g.session.game)
+        g.canvas.sharpness = sharpness
+    }
+    if g.canvas.has_new_view() { g.canvas.sharpness.learn(took, g.canvas.is_whole()) }
+    g.window = (std.num.max(width, 1), std.num.max(height, 1))
+    g.canvas.renew(mut g.session, g.window.0, g.window.1, now)
+    // A page can't write a picture of itself to a disk.
+    if g.session.take_shot() is .Some(path) { g.session.tell_of_shot(path, false, now) }
+}
+
+/// Whether the game wants the mouse for itself. The menu needs all of its buttons when it waits for a key.
+fn Game.wants_mouse(g: Game) -> bool { !g.session.client.is_paused() && !g.session.is_watching() || g.is_choosing_key() }
+
+priv fn Game.is_choosing_key(g: Game) -> bool { g.session.client.cover == .Menu && g.session.menu is .Some(menu) && menu.is_waiting }
+
+/// Whether the player wants the game to fill the screen.
+fn Game.wants_screen(mut g: Game) -> bool { g.session.game.server.read_setting("vid_fullscreen") != 0.0 }
+
+/// Tells the game whether it fills the screen by now. The player can change that without the menu, and a browser can refuse.
+fn Game.fill(mut g: Game, fills: bool) { if fills != g.wants_screen() { g.session.commands.add(if fills { "seta vid_fullscreen 1" } else { "seta vid_fullscreen 0" }, .Player) } }
+
+/// Turns the player's head as far as the settings say for a motion of the mouse. With a negative `m_pitch`, up is down. The
+/// game's own program can want the mouse for itself.
+fn Game.aim(mut g: Game, right: f32, down: f32, now: f64) needs { qcvm.Console } {
+    let sensitivity = g.session.game.server.read_setting("sensitivity") * g.session.move_mouse(right, down, now)
+    let (yaw, pitch) = (g.session.game.server.read_setting("m_yaw"), g.session.game.server.read_setting("m_pitch"))
+    let _ = g.session.turn_by(right * sensitivity * yaw, down * sensitivity * pitch)
+}
+
+/// Tells the menu which pixel of the window the mouse is on.
+fn Game.point(mut g: Game, x: f32, y: f32, now: f64) needs { std.sys.Fs, qcvm.Console, play.Printed } {
+    if g.session.client.cover != .Menu { return }
+    let (right, down) = g.session.page_layout(g.window.0, g.window.1).texel_at(g.window, 1.0, x, y)
+    let _ = g.session.point(right, down, now)
+}
+
+/// Takes what the gamepad does by now.
+fn Game.take_pad(mut g: Game, state: gamepad.State, now: f64) needs { std.sys.Fs, qcvm.Console, play.Printed } {
+    let is_covered = g.session.client.cover != .None && !g.is_choosing_key()
+    for stroke in g.pad.take(state, is_covered, now) { g.session.key(stroke, now) }
+}
+
+/// The next file that the page should keep, because the player saved a game or changed a setting. Each comes once.
+fn Game.next_to_keep(mut g: Game, now: f64) -> Option<str> needs { std.sys.Fs } {
+    g.session.keep_changes(now)
+    for (path, mark) in kept_files().entries() {
+        if g.kept.get_cloned(path) == .Some(mark) { continue }
+        g.kept.insert(path.clone(), mark)
+        return .Some(path.clone())
+    }
+    .None
+}
+
+/// All files that the player keeps, with their length and number. A file gets another number when it's written again.
+priv fn kept_files() -> Map<str, (u64, u64)> needs { std.sys.Fs } {
+    let found: Map<str, (u64, u64)> = Map.new()
+    let folders: Vec<str> = [SAVES.clone()]
+    while folders.try_pop() is .Some(folder) {
+        for entry in std.sys.Fs.list(folder) ?? [] {
+            let path = "$folder/${entry.name}"
+            if entry.kind == .Dir {
+                folders.push(path)
+            } else {
+                let .Ok(facts) = try std.sys.Fs.stat(path) else { continue }
+                found.insert(path, (facts.len, facts.inode))
+            }
+        }
+    }
+    found
+}

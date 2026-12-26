@@ -1,0 +1,278 @@
+/// What the page shows: the view, and over it sheets with the game's own pictures and letters. The browser makes a sheet as
+/// large as it should be, so one has only as many pixels as the game drew.
+namespace bqweb
+
+/// The sheets, from the lowest to the highest. The page has a canvas for each.
+const VIEW: u64 = 0
+priv const PAPER: u64 = 1
+priv const CROSSHAIR: u64 = 2
+priv const BAR: u64 = 3
+priv const POWERS: u64 = 4
+priv const PAGE: u64 = 5
+priv const MESSAGES: u64 = 6
+priv const CENTRE: u64 = 7
+priv const CONSOLE: u64 = 8
+priv const TITLE: u64 = 9
+priv const VEIL: u64 = 10
+priv const PANEL: u64 = 11
+priv const MENU: u64 = 12
+const SHEETS: u64 = 13
+
+/// How dark the ground of text is, and that of all behind the menu and the console, in hundredths.
+priv const SHADE: i32 = 55
+priv const VEIL_SHADE: i32 = 60
+priv const CONSOLE_SHADE: i32 = 92
+
+/// How high a line of text is, and how much room there is around it, in texels.
+priv const LINE: u64 = 10
+priv const MARGIN: u64 = 4
+
+/// The longest lines in the middle, in letters.
+priv const LONGEST: u64 = 38
+
+/// Letters of the game's that no keyboard has: the cursor, and a dot.
+priv const CURSOR: str = "\x0b"
+priv const DOT: str = "\x0f"
+
+/// Where a sheet lies in the window, in the window's pixels, and how many of its own it has.
+@derive(Copy, Eq, Show)
+struct Placed {
+    sheet: u64
+    left: i32 = 0
+    top: i32 = 0
+    width: u64
+    height: u64
+    across: u64 = 0
+    down: u64 = 0
+    /// How dark its ground is, in hundredths.
+    shade: i32 = 0
+    /// Whether its pixels are other ones than before.
+    is_new: bool = false
+}
+
+/// What a sheet was made from. It's only made anew when something of that changes.
+@derive(Eq)
+priv struct Made {
+    layout: play.Layout
+    marks: Vec<play.Mark>
+    tone: render.Tone
+}
+
+struct Canvas {
+    priv art: play.Art
+    priv picture: render.Picture = render.Picture.new(0, 0)
+    priv tone: render.Tone = render.Tone {}
+    priv made: Map<u64, Made> = Map.new()
+    priv paper: Option<(Vec<qcclient.Mark>, render.Tone, f32)> = .None
+    /// The pixels of each sheet, as red, green, blue and alpha.
+    priv bytes: Vec<Vec<u8>>
+    sharpness: Sharpness = Sharpness {}
+    /// What shows, from the lowest to the highest.
+    placed: Vec<Placed> = []
+}
+
+fn Canvas.of(game: engine.Game) -> Canvas needs { std.sys.Fs } { Canvas { art: play.Art.load(game), bytes: [[] for _ in 0..SHEETS] } }
+
+/// The pixels of a sheet.
+fn Canvas.pixels(c: Canvas, sheet: u64) -> [u8] from { c } { c.bytes[sheet] }
+
+/// Whether the last picture had another view than the one before it.
+fn Canvas.has_new_view(c: Canvas) -> bool { c.placed.any { placed => placed.sheet == VIEW && placed.is_new } }
+
+/// Whether the view had all pixels that the window has for it.
+fn Canvas.is_whole(c: Canvas) -> bool {
+    for placed in c.placed { if placed.sheet == VIEW { return placed.across >= placed.width } }
+    true
+}
+
+/// Draws what shows by now in a window of so many pixels.
+fn Canvas.renew(mut c: Canvas, mut s: play.Session, width: u64, height: u64, now: f64) needs { std.sys.Fs, std.tasks.Tasks, qcvm.Console } {
+    c.placed.clear()
+    let window = (width, height)
+    if s.has_level() { c.show_level(mut s, window, now) } else if c.art.title_layout(width, height) is .Some(layout) {
+        c.show(TITLE, layout, c.art.title_marks(), (0, 0), 0, s.brightness())
+    }
+    c.show_texts(mut s, window, now)
+    c.show_cover(mut s, window, now)
+}
+
+/// The level, and what the game says about the player.
+priv fn Canvas.show_level(mut c: Canvas, mut s: play.Session, window: (u64, u64), now: f64) needs { std.sys.Fs, std.tasks.Tasks, qcvm.Console } {
+    let (width, height) = window
+    let tone = s.brightness()
+    // A program that fails leaves the bar to us, and one at the end of a level says whether the page is its own.
+    let drawn = s.draw_program(width, height, now)
+    let has_view = drawn is .Some(_) && s.has_program_view()
+    let status = s.status_layout(c.art, width, height, now)
+    let view_height = height
+    if status is .Pictures(layout) && layout.is_solid && !has_view { view_height -= std.num.min((layout.height - layout.above) * layout.scale, height - 1) }
+    let hides_level = has_view && s.program is .Some(program) && program.shots.is_empty()
+    if !hides_level { c.show_view(mut s, width, view_height, now) }
+    if drawn is .Some(scale) { c.show_paper(s, scale, tone) }
+    let has_crosshair = !has_view || s.program is .Some(program) && program.has_crosshair()
+    if has_crosshair { c.show_crosshair(mut s, (width, view_height), tone) }
+    match status {
+        .Pictures(layout) => {
+            c.show(BAR, layout, s.client.bar_marks(c.art.pack(), layout, now), (0, (height - std.num.min(layout.height * layout.scale, height)).to_i32()), 0, tone)
+            if s.power_marks(c.art, width, height) is .Some((corner, marks)) {
+                c.show(POWERS, corner, marks, ((width - std.num.min(corner.width * corner.scale, width)).to_i32(), 0), 0, tone)
+            }
+        }
+        .Names => c.show_names(mut s, window, tone)
+        .Nothing => {}
+    }
+    // A program that leaves the bar to us leaves the end of a level to us too.
+    let has_own_end = drawn is .Some(_) && (!has_view || s.program is .Some(program) && program.has_bar())
+    if !has_own_end { c.show_page(mut s, window, now) }
+}
+
+priv fn Canvas.show_view(mut c: Canvas, mut s: play.Session, width: u64, height: u64, now: f64) needs { std.sys.Fs, std.tasks.Tasks } {
+    let scale = std.f32.clamp(s.game.server.read_setting("r_renderscale"), 0.1, 1.0)
+    let (across, down) = c.sharpness.fit(std.num.max((width.to_f32() * scale).to_u64(), 1), std.num.max((height.to_f32() * scale).to_u64(), 1))
+    if c.picture.width() != across || c.picture.height() != down { c.picture = render.Picture.new(across, down) }
+    let .Some(drawn) = s.draw(1.0, now, mut c.picture) else { return }
+    let is_new = drawn.is_new || drawn.tone != c.tone
+    c.tone = drawn.tone
+    if is_new { c.picture.rgba_into(c.tone, mut c.bytes[VIEW]) }
+    c.placed.push(Placed { sheet: VIEW, width, height, across, down, is_new })
+}
+
+/// What the game's own program has drawn.
+priv fn Canvas.show_paper(mut c: Canvas, s: play.Session, scale: f32, tone: render.Tone) {
+    let .Some(program) = s.program else { return }
+    let overlay = program.page.paint(program.gallery, scale)
+    if overlay.pixels.is_empty() { return }
+    let wanted = (program.page.marks.clone(), tone, scale)
+    let is_new = c.paper != .Some(wanted.clone())
+    if is_new {
+        play.enlarge(overlay.pixels, overlay.width, 1, tone, mut c.bytes[PAPER])
+        c.paper = .Some(move wanted)
+    }
+    c.placed.push(Placed { sheet: PAPER, left: overlay.left.to_i32(), top: overlay.top.to_i32(), width: overlay.width * overlay.times, height: overlay.height * overlay.times, across: overlay.width, down: overlay.height, is_new })
+}
+
+/// The mark in the middle of the view, while there is something to aim at. It's a letter, as it was in Quake.
+priv fn Canvas.show_crosshair(mut c: Canvas, mut s: play.Session, view: (u64, u64), tone: render.Tone) {
+    let kind = s.game.server.read_setting("crosshair").to_i32()
+    let is_aiming = kind != 0 && s.client.finish is .None && s.client.view is .Some(seen) && seen.status.health > 0
+    if !is_aiming { return }
+    let layout = play.Layout { scale: s.page_layout(view.0, view.1).scale, width: play.LETTER.to_u64(), height: play.LETTER.to_u64() }
+    c.show(CROSSHAIR, layout, [.Text { text: if kind == 2 { DOT } else { "+" }, x: 0, y: 0, font: .White }], middle_of(layout, view), 0, tone)
+}
+
+/// How the player is in words, for a game without the pictures, and for those who like it better.
+priv fn Canvas.show_names(mut c: Canvas, mut s: play.Session, window: (u64, u64), tone: render.Tone) {
+    let .Some(view) = s.client.view else { return }
+    let words = ["${gauge.name} ${gauge.value}" for gauge in play.gauges(view.status)]
+    words.append_move([word.text.clone() for word in play.weapon(view.status)])
+    words.append_move([word.text.clone() for word in play.powers(view.status)])
+    let scale = s.page_layout(window.0, window.1).scale
+    let layout = text_layout([std.text.join(words, "  ")], scale)
+    c.show(BAR, layout, text_marks([std.text.join(words, "  ")], .White), (0, (window.1 - std.num.min(layout.height * scale, window.1)).to_i32()), SHADE, tone)
+}
+
+/// The end of a level, or what a book in Hexen II says.
+priv fn Canvas.show_page(mut c: Canvas, mut s: play.Session, window: (u64, u64), now: f64) {
+    let marks = s.client.finish_marks(c.art, now)
+    if marks is .None { marks = s.client.reading_marks(c.art) }
+    if marks is .Some(marks) {
+        let layout = s.finish_layout(window.0, window.1)
+        return c.show(PAGE, layout, marks, if layout.is_solid { (0, 0) } else { middle_of(layout, window) }, 0, s.brightness())
+    }
+    let .Some(finish) = s.client.finish else { return }
+    let lines = if finish.story(LONGEST, now) is .Some((_, told)) { told } else { s.client.scores(finish) }
+    c.show_lines(PAGE, mut s, lines, .White, window)
+}
+
+/// What was said, from the top, and what the game wants in the middle.
+priv fn Canvas.show_texts(mut c: Canvas, mut s: play.Session, window: (u64, u64), now: f64) {
+    let scale = s.page_layout(window.0, window.1).scale
+    let shown = s.client.messages.shown(now)
+    if s.chat_line() is .Some(line) { shown.push(line) }
+    // The console has them too, in the same place.
+    if !shown.is_empty() && s.client.cover != .Console {
+        let lines = console.wrapped(std.text.join(shown, "\n"), letters_across(window.0, scale))
+        c.show(MESSAGES, text_layout(lines, scale), text_marks(lines, .White), (0, 0), SHADE, s.brightness())
+    }
+    if s.client.cover is .Menu | .Console || !s.has_level() { return }
+    let has_page = c.placed.any { placed => placed.sheet == PAGE }
+    let .Some(words) = s.client.centre(has_page, now) else { return }
+    // Text from the game may be centred with spaces already.
+    let lines = [line.trim().clone() for line in console.wrapped(words.text, LONGEST)]
+    let layout = text_layout(lines, scale)
+    let marks: Vec<play.Mark> = [.Text { text: lines[i].clone(), x: ((layout.width - lines[i].len() * play.LETTER.to_u64()) / 2).to_i32(), y: (MARGIN + i * LINE).to_i32(), font: .White } for i in 0..lines.len()]
+    c.show(CENTRE, layout, marks, (middle_of(layout, window).0, (window.1 / 5).to_i32()), SHADE, s.brightness())
+}
+
+/// Whatever covers the level.
+priv fn Canvas.show_cover(mut c: Canvas, mut s: play.Session, window: (u64, u64), now: f64) {
+    let veil = Placed { sheet: VEIL, width: window.0, height: window.1, shade: VEIL_SHADE }
+    match s.client.cover {
+        .Menu => {
+            let .Some(marks) = s.menu_marks(c.art, now) else { return }
+            let layout = s.page_layout(window.0, window.1)
+            c.placed.push(veil)
+            c.show(MENU, layout, marks, middle_of(layout, window), 0, s.brightness())
+        }
+        .Console => c.show_console(mut s, window)
+        .Help => {
+            c.placed.push(veil)
+            c.show_lines(PANEL, mut s, [line.clone() for line in play.KEYS], .White, window)
+        }
+        .Question => {
+            c.placed.push(veil)
+            c.show_lines(PANEL, mut s, ["Quit?", "", play.ANSWERS[0].clone(), play.ANSWERS[1].clone()], .White, window)
+        }
+        _ => {}
+    }
+}
+
+/// The console over the top half of the window: what was said, and the line that the player types.
+priv fn Canvas.show_console(mut c: Canvas, mut s: play.Session, window: (u64, u64)) {
+    let scale = s.page_layout(window.0, window.1).scale
+    let layout = play.Layout { scale, width: window.0 / scale + 1, height: std.num.max(window.1 / scale / 2, LINE * 4) }
+    let letters = letters_across(window.0, scale)
+    let lines = s.client.messages.log.rows(letters, (layout.height - MARGIN * 2) / LINE - 1)
+    let before = play.readable(s.prompt.before())
+    lines.push("]${play.end_that_fits(before, letters - 2)}$CURSOR${play.readable(s.prompt.after())}")
+    // The newest line is at the bottom.
+    let first = layout.height - MARGIN - lines.len() * LINE
+    let marks: Vec<play.Mark> = [.Text { text: lines[i].clone(), x: MARGIN.to_i32(), y: (first + i * LINE).to_i32(), font: if i + 1 == lines.len() { .Gold } else { .White } } for i in 0..lines.len()]
+    c.show(CONSOLE, layout, marks, (0, 0), CONSOLE_SHADE, s.brightness())
+}
+
+/// Lines in the middle of the window.
+priv fn Canvas.show_lines(mut c: Canvas, sheet: u64, mut s: play.Session, lines: [str], font: play.Font, window: (u64, u64)) {
+    let layout = text_layout(lines, s.page_layout(window.0, window.1).scale)
+    c.show(sheet, layout, text_marks(lines, font), middle_of(layout, window), SHADE, s.brightness())
+}
+
+/// Shows a sheet, and makes it if it isn't there yet.
+priv fn Canvas.show(mut c: Canvas, sheet: u64, layout: play.Layout, move marks: Vec<play.Mark>, corner: (i32, i32), shade: i32, tone: render.Tone) {
+    let wanted = Made { layout, marks: move marks, tone }
+    let is_new = !(c.made.get_view(sheet) is .Some(made) && made == wanted)
+    if is_new {
+        layout.sheet(c.art, wanted.marks).rgba_into(1, tone, mut c.bytes[sheet])
+        c.made.insert(sheet, move wanted)
+    }
+    c.placed.push(Placed { sheet, left: corner.0, top: corner.1, width: layout.width * layout.scale, height: layout.height * layout.scale, across: layout.width, down: layout.height, shade, is_new })
+}
+
+/// Where a sheet's corner is when its middle is that of the window.
+priv fn middle_of(layout: play.Layout, window: (u64, u64)) -> (i32, i32) {
+    (((window.0.to_i64() - (layout.width * layout.scale).to_i64()) / 2).to_i32(), ((window.1.to_i64() - (layout.height * layout.scale).to_i64()) / 2).to_i32())
+}
+
+/// How many letters fit across a window.
+priv fn letters_across(width: u64, scale: u64) -> u64 { std.num.max(std.u64.saturating_sub(width / scale, MARGIN * 2) / play.LETTER.to_u64(), 8) }
+
+/// A sheet that has just enough room for these lines.
+priv fn text_layout(lines: [str], scale: u64) -> play.Layout {
+    let longest: u64 = 0
+    for line in lines { longest = std.num.max(longest, line.len()) }
+    play.Layout { scale, width: longest * play.LETTER.to_u64() + MARGIN * 2, height: lines.len() * LINE + MARGIN * 2 - 2 }
+}
+
+priv fn text_marks(lines: [str], font: play.Font) -> Vec<play.Mark> {
+    [.Text { text: lines[i].clone(), x: MARGIN.to_i32(), y: (MARGIN + i * LINE).to_i32(), font } for i in 0..lines.len()]
+}
