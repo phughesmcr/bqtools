@@ -1,0 +1,134 @@
+namespace qcserver
+
+/// The little game with `functions` of its own that do nothing, a setting that starts with `glow`, and fields that a monster
+/// has.
+priv fn draft_with(functions: [str], glow: f32) -> progs.Program fails { progs.Error } {
+    let a = progs.Assembler.new()
+    let at = a.global("autocvar_Glow", .Float)
+    a.file.globals[at] = glow.to_bits()
+    let _ = a.global("last_words", .Function)
+    add_game(mut a, .Basic)
+    for field in [qcvm.Field.Health, .Enemy] { if !is_basic(field) { a.field(field.name(), field.kind()) } }
+    for name in ["th_stand", "th_walk", "th_run"] { a.field(name, .Function) }
+    for name in functions {
+        let _ = a.function(name, progs.Locals {})
+        a.emit(.Done, [])
+    }
+    progs.Program.from_bytes(a.finish())?
+}
+
+/// Puts a function in a field, by its name.
+priv fn Server.give_function(mut sv: Server, e: qcvm.Entity, field: str, name: str) fails { qcvm.Fault.Kind } {
+    let at = [def.at for def in sv.vm.program().field_defs() if sv.vm.program().is_named(def.name, field)]
+    sv.vm.entities.set_word(sv.vm.entities.place(e, at[0], 1)?, sv.function(name))
+}
+
+/// A monster that's about to bite.
+priv fn Server.add_dog(mut sv: Server, health: f32) -> qcvm.Entity fails { qcvm.Fault.Kind } {
+    let dog = sv.vm.spawn()?
+    sv.vm.set_word(dog, .Classname, sv.vm.strings.keep(b"monster_dog"))?
+    sv.vm.set_float(dog, .Health, health)?
+    sv.vm.set_float(dog, .Nextthink, 9.0)?
+    for (field, name) in [("think", "dog_bite"), ("th_stand", "dog_stand"), ("th_walk", "dog_walk"), ("th_run", "dog_run")] { sv.give_function(dog, field, name)? }
+    dog
+}
+
+const DOG: [str; 4] = ["dog_stand", "dog_walk", "dog_run", "dog_bite"]
+
+test "a monster whose next step is gone goes on with what it can always do" {
+    provide { qcvm.Console.Null } {
+        let sv = server_with_game(DOG)?
+        let dogs = [sv.add_dog(25.0)?, sv.add_dog(25.0)?, sv.add_dog(25.0)?, sv.add_dog(25.0)?, sv.add_dog(-5.0)?]
+        sv.vm.set_entity(dogs[1], .Goalentity, dogs[0])?
+        for dog in [dogs[2], dogs[3]] {
+            sv.vm.set_entity(dog, .Goalentity, dogs[0])?
+            sv.vm.set_entity(dog, .Enemy, dogs[0])?
+        }
+        let notes = sv.adopt(draft_with(["dog_run", "dog_walk", "dog_stand"], 1.0)?)?
+        assert notes == [
+            "monster_dog: dog_bite is gone, so it goes on with dog_stand"
+            "monster_dog: dog_bite is gone, so it goes on with dog_walk"
+            "2 times: monster_dog: dog_bite is gone, so it goes on with dog_run"
+            "monster_dog: dog_bite is gone, so it stops"
+        ]
+        for i in 0..4 {
+            assert sv.vm.word(dogs[i], .Think)? == sv.function(["dog_stand", "dog_walk", "dog_run", "dog_run"][i])
+            assert sv.vm.float(dogs[i], .Nextthink)? == 9.0
+        }
+        assert sv.vm.word(dogs[4], .Think)? == 0 && sv.vm.float(dogs[4], .Nextthink)? == 0.0
+    }
+}
+
+test "a function that's gone is named with whoever had it" {
+    provide { qcvm.Console.Null } {
+        let sv = server_with_game(DOG)?
+        let dog = sv.add_dog(25.0)?
+        sv.give_function(dog, "touch", "dog_bite")?
+        sv.vm.set_float(dog, .Nextthink, 0.0)?
+        sv.vm.globals.set_word(sv.vm.program().find_global("last_words").get()?.at, sv.function("dog_bite"))
+        // Nobody waits for its next thought, so nobody misses that.
+        assert sv.adopt(draft_with(["dog_run", "dog_walk", "dog_stand"], 1.0)?)? == [
+            "last_words was dog_bite, which is gone"
+            "monster_dog: its touch was dog_bite, which is gone"
+        ]
+        assert sv.vm.word(dog, .Touch)? == 0
+    }
+}
+
+test "a setting starts as the new program says, unless somebody has set it" {
+    provide { qcvm.Console.Null } {
+        let sv = server_with_game([])?
+        let _ = sv.adopt(draft_with([], 2.0)?)?
+        assert sv.setting_text("glow") == "2" && sv.vm.globals.float(sv.vm.program().find_global("autocvar_Glow").get()?.at) == 2.0
+        sv.change_setting("glow", "5")
+        let _ = sv.adopt(draft_with(["new"], 3.0)?)?
+        assert sv.setting_text("glow") == "5" && sv.vm.globals.float(sv.vm.program().find_global("autocvar_Glow").get()?.at) == 5.0
+    }
+}
+
+test "what the program tells players about itself is found again" {
+    let a = progs.Assembler.new()
+    let _ = a.global("mood", .Float)
+    add_game(mut a, .Basic)
+    provide { qcvm.Console.Null } {
+        let sv = server_with(move a)?
+        sv.show_global(40, "mood")
+        sv.show_global(41, "touches")
+        let next = progs.Program.from_bytes(game_program(.Basic).finish())?
+        let touches = next.find_global("touches").get()?.at
+        assert touches != sv.stats[1].at
+        let _ = sv.adopt(next)?
+        assert [(stat.number, stat.at) for stat in sv.stats] == [(41u64, touches)]
+    }
+}
+
+test "a program that the engine can't go on with is refused, and nothing changes" {
+    provide { qcvm.Console.Null } {
+        let sv = server_with_game(DOG)?
+        let before = sv.vm.state()
+        assert (try sv.adopt(progs.Program.from_bytes(progs.Assembler.new().finish())?)).err() == .Some(.NoDefinition("self"))
+        let hexens = game_program(.Basic)
+        hexens.set_crc(38488)
+        assert (try sv.adopt(progs.Program.from_bytes(hexens.finish())?)).is_err()
+        assert sv.vm.state() == before && sv.function("dog_bite") != 0
+    }
+}
+
+test "a game goes on through its frames with another program" {
+    provide { qcvm.Console.Null } {
+        let sv = server_with_game([])?
+        let e = sv.vm.spawn()?
+        sv.vm.set_word(e, .Think, sv.function("count"))?
+        sv.vm.set_float(e, .Nextthink, sv.vm.time.to_f32() + 0.15)?
+        assert sv.run_frames(2)? == 0
+        let _ = sv.adopt(draft_with(["first", "second"], 1.0)?)?
+        assert sv.run_frames(20)? == 0
+        assert sv.vm.globals.float(sv.vm.program().find_global("touches").get()?.at) == 1.0
+    }
+}
+
+priv fn server_with_game(functions: [str]) -> Server needs { qcvm.Console } fails { progs.Error, bsp.Error, qcvm.Fault.Kind } {
+    let sv = Server.new(draft_with(functions, 1.0)?)
+    let _ = sv.start_level("test", room(WORLDSPAWN)?)?
+    sv
+}
