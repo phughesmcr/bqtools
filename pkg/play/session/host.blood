@@ -1,0 +1,195 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Follows host_cmd.c, net_main.c and sv_main.c in Quake and QuakeSpasm. Copyright id Software and others: see COPYRIGHT.
+
+/// Our own game, open to others: they join over the network while the player here goes on in it.
+///
+/// A game with room for more than one opens by itself. As with joining, the session neither knows a network nor waits for one:
+/// `Wire` opens the door, `receive` takes what comes in, and `take_letters` has what should go out.
+namespace play
+
+/// What it takes to have guests.
+struct House {
+    service: serve.Service
+    /// What has gone wrong on this level because of a guest, so that nobody has to read it in every frame.
+    known: Set<str> = Set.new()
+    /// When it last heard them.
+    heard: f64 = 0.0
+}
+
+/// Who may come in, and where.
+@derive(Copy)
+struct Door {
+    /// Whether a game with room for others is open to them.
+    is_open: bool = true
+    port: u16 = browser.QUAKE_PORT
+    /// Whether that couldn't be had for this game.
+    is_stuck: bool = false
+}
+
+/// How often the game's frames run while others can join. That's as often as id's Quake draws at most, and with fewer, guests
+/// would see what they do later.
+priv const OPEN_FRAME: f64 = 1.0 / 72.0
+
+/// How long another packet can take to come, in seconds, while the game waits and nobody is there.
+const KNOCKS_EVERY: f64 = 0.05
+
+/// The protocol for guests. QuakeSpasm, FTEQW and our own clients know it.
+priv const SPOKEN: protocol.Protocol = protocol.RMQ
+
+/// Why guests have to go.
+priv const FAREWELL: str = "The host has ended the game"
+
+/// Whether the game that runs has room for others, and its door is still shut.
+fn Session.wants_door(s: Session) -> bool {
+    s.house is .None && s.door.is_open && !s.door.is_stuck && s.has_level() && !s.is_away() && s.visit is .None && s.game.server.vm.entities.players() > 1 && !s.game.server.is_hexen()
+}
+
+/// Opens the game to others, who reach it at `addresses`. The secret must be new and random each time.
+fn Session.open_house(mut s: Session, secret: std.crypto.SipKey, port: u16, addresses: [std.sys.Ipv4Addr], now: f64) {
+    let server = s.game.server
+    let name = server.setting_text("hostname")
+    if name.is_empty() { name = "${server.setting_text(NAME)}'s game" }
+    let host = net.Host.new(secret, name, std.sys.SocketAddr.unspecified(port), server.vm.entities.players(), serve.sizes(SPOKEN))
+    let opened = try serve.Service.new(move host, SPOKEN, server, s.game.map, s.client.translation.clone())
+    match move opened {
+        .Ok(service) => {
+            s.house = .Some(House { service })
+            s.pace.every = OPEN_FRAME
+            s.client.messages.say("Others can join now", now)
+            let ending = if port == browser.QUAKE_PORT { "" } else { ":$port" }
+            for ip in addresses { if ip != std.sys.Ipv4Addr.LOCALHOST { s.client.messages.note("They join with connect ${ip.text()}$ending") } }
+        }
+        .Err(kind) => {
+            s.door.is_stuck = true
+            s.complain(kind, now)
+        }
+    }
+}
+
+/// Goes on without others, because there's no door for them.
+fn Session.stay_alone(mut s: Session, why: str, now: f64) {
+    s.door.is_stuck = true
+    s.client.messages.say(readable("Nobody can join: $why"), now)
+}
+
+/// Whether somebody else plays here, for whom the game goes on whatever covers the level on this screen.
+fn Session.has_guests(s: Session) -> bool { s.house is .Some(house) && !house.service.is_empty() }
+
+/// Does what the guests' machines have said. While a level loads, that has to wait.
+fn Session.hear_guests(mut s: Session, now: f64) needs { qcvm.Console } {
+    let .Some(house) = s.house.take() else { return }
+    house.heard = now
+    if s.is_away() {
+        house.service.host.tick(nanoseconds(now))
+        return s.house = .Some(house)
+    }
+    house.service.hear(mut s.game.server, nanoseconds(now))
+    for failure in move std.mem.take(mut house.service.failures) {
+        let why = readable(failure.fault.kind.message())
+        if house.known.insert(why.clone()) { s.client.messages.note("fault: $why") }
+    }
+    for line in house.service.take_log() { s.client.messages.note(readable(line)) }
+    s.house = .Some(house)
+}
+
+/// Takes a packet that came through the door.
+fn Session.hear_knock(mut s: Session, from: std.sys.SocketAddr, packet: [u8], now: f64) {
+    let .Some(house) = s.house.take() else { return }
+    house.service.host.receive(nanoseconds(now), from, packet)
+    s.house = .Some(house)
+}
+
+/// What to send to guests since the last call.
+fn Session.take_invitations(mut s: Session) -> Vec<net.Letter> {
+    let .Some(house) = s.house.take() else { return [] }
+    let letters = house.service.host.take_letters()
+    s.house = .Some(house)
+    letters
+}
+
+/// Tells the guests what has happened in a frame, and what they see now.
+fn Session.tell_guests(mut s: Session, events: [qcserver.Event], now: f64) needs { qcvm.Console } {
+    let .Some(house) = s.house.take() else { return }
+    house.service.tell(mut s.game.server, events, nanoseconds(now))
+    s.house = .Some(house)
+}
+
+/// Has the guests come along to the level that the game has just entered.
+fn Session.lead_guests(mut s: Session, now: f64) {
+    s.door.is_stuck = false
+    let has_room = s.game.server.vm.entities.players() > 1
+    if has_room && s.game.server.is_hexen() { s.client.messages.say("Nobody can join: what Hexen II sends to its players isn't here yet", now) }
+    let .Some(house) = s.house.take() else { return }
+    house.known.clear()
+    house.service.enter(s.game.server, s.game.map, nanoseconds(now)) catch { kind => s.complain(kind, now) }
+    s.house = .Some(house)
+}
+
+/// Whether the guests come along on a trip. A new game may have no room for them.
+fn Session.keeps_guests(s: Session, goal: Goal) -> bool {
+    if s.game.server.request is .Some(.Change(_) | .Restart) { return goal is .Level(_) }
+    goal is .Level(_) && s.game.server.next_places() > 1
+}
+
+/// Takes the guests out of the game, and shuts it.
+fn Session.see_guests_off(mut s: Session) needs { qcvm.Console } {
+    let .Some(house) = s.house.take() else { return }
+    for e in s.game.server.joined_players() { let _ = house.service.dismiss(mut s.game.server, e, FAREWELL) }
+    s.house = .Some(house)
+    s.shut_house()
+}
+
+/// Shuts a game that's over anyway.
+fn Session.shut_house(mut s: Session) {
+    s.pace.every = qcserver.FRAME
+    let .Some(house) = s.house.take() else { return }
+    s.outbox.append_move(serve.Service.close(house.service, FAREWELL))
+}
+
+/// `listen 1` lets others in, `listen 0` keeps them out, and `listen` says who can come and where.
+fn Session.let_others_in(mut s: Session, line: console.Line, now: f64) {
+    if line.arg_count() > 0 {
+        s.door.is_open = line.number(1) != 0.0
+        s.door.is_stuck = false
+        if s.house.take() is .Some(house) {
+            house.service.host.is_open = s.door.is_open
+            s.house = .Some(house)
+        }
+    }
+    let places = s.game.server.next_places()
+    let answer = if !s.door.is_open {
+        "Nobody can join"
+    } else if s.house is .Some(house) {
+        "Others can join: ${house.service.host.locals + house.service.guest_count()} of ${house.service.host.most_players} are here, on port ${house.service.host.address.port()}"
+    } else if places > 1 {
+        "The next new game has room for $places"
+    } else {
+        "The game has room for one, so say maxplayers 4 before the next new game"
+    }
+    s.client.messages.say(answer, now)
+}
+
+/// `port NUMBER` says where others knock from the next new game on.
+fn Session.choose_port(mut s: Session, line: console.Line, now: f64) {
+    let number = line.number(1).to_i64()
+    if line.arg_count() > 0 && number > 0 && number < 65_536 {
+        s.door.port = number.to_u16()
+        s.door.is_stuck = false
+    }
+    s.client.messages.say("Others join on port ${s.door.port}${if s.house is .Some(_) { " from the next new game on" } else { "" }}", now)
+}
+
+/// Says who plays.
+fn Session.tell_status(mut s: Session, now: f64) {
+    let .Some(house) = s.house else { return s.client.messages.say("Nobody else can be here", now) }
+    s.client.messages.print(std.bytes.of_str(house.service.status(s.game.server)), now)
+}
+
+/// `kick WHO [WHY]` shows a guest out.
+fn Session.kick_guest(mut s: Session, line: console.Line, now: f64) needs { qcvm.Console } {
+    let .Some(house) = s.house.take() else { return s.client.messages.say("Nobody else can be here", now) }
+    let why = if line.arg_count() > 1 { line.joined(2) } else { "You were kicked" }
+    let is_gone = s.game.server.player_called(line.word(1)) is .Some(e) && house.service.dismiss(mut s.game.server, e, why)
+    s.house = .Some(house)
+    if !is_gone { s.client.messages.say(readable("There's no guest called \"${line.word(1)}\""), now) }
+}

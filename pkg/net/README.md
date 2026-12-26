@@ -21,6 +21,7 @@ loop {
 ```
 
 - **`Host` is the server's side, and `Guest` a player's.** Packets go in and come out as bytes, and the time is a number that you pass in. Neither knows about a network, so a test can lose, repeat and forge packets as it likes.
+- **A host can close.** With `is_open` false, strangers get no answer, and those who play stay. `locals` is how many play right at the server, without a connection.
 - **`Socket` is the only part with `caps: [.Net]`.**
 - **There are two ways to send.** What goes through `send` arrives, once and in order. What goes through `send_loose` can get lost, and is right for what the next frame says again anyway.
 - **It speaks as Quake does.** QuakeSpasm and FTEQW have joined, and others of Quake's engines should be able to. QuakeWorld has a protocol of its own, which is in [qw](../qw/README.md).
@@ -36,7 +37,7 @@ UDP says who sent a packet, and that can be a lie. So the first question is alwa
 That's what TCP does with SYN cookies. FTEQW's server has the same idea for these players, and we took it from there.
 
 - **A stranger's packet can't be made into a large one.** With what UDP and IP add, the answer to a request to join is at most 2.5 times as long as the request. Less isn't possible with players who don't know of this. All other answers are cut to texts of `LONGEST_TEXT`, 32 bytes, and each address gets 10 a second, after a first 40.
-- **What a player sends has bounds.** One who sends a message without end, or never says that anything arrived, is out before it takes much memory: `Sizes` says how much.
+- **What a player sends has bounds.** One who sends a message without end, or never says that anything arrived, is out before it takes much memory: `Sizes` says how much. The same goes for whoever floods a server that is busy with loading a level.
 - **No packet traps.** A fuzzer has tried 6,200 series of up to 40 packets on a server, and 125,000 questions and answers.
 - **A secret must be new each time.** Take it from `std.sys.Random`.
 

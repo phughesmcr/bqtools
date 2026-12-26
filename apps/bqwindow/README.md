@@ -145,7 +145,7 @@ Scripts took each of the four classes through the demo from November 1997 to its
 
 ## With others
 
-`connect ADDRESS` in the console joins a server of Quake or QuakeWorld, `T` and `Y` talk to everyone there or to your team, and Tab shows who plays, [as in bqclient](../bqclient/README.md#with-others).
+`connect ADDRESS` in the console joins a server of Quake or QuakeWorld, `T` and `Y` talk to everyone there or to your team, and Tab shows who plays. `maxplayers 4; map start` opens a game of your own, in which you play too. All of that is [as in bqclient](../bqclient/README.md#with-others).
 
 ## The view
 

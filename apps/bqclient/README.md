@@ -164,6 +164,31 @@ In a game of QuakeWorld, your own machine moves you at once, so you can play wit
 
 If there's no game, the console says why: nobody answers there, the server is full, or it has been silent for a minute.
 
+### Your own game
+
+A game with room for others is open to them, and you play in it too:
+
+```
+maxplayers 4; coop 1; map start
+```
+
+The console then says where the others find you, such as `connect 192.168.1.5`. They can come from bqwindow and bqclient, and also from QuakeSpasm or FTEQW. If they aren't on your network at home, your router has to pass on UDP port 26000.
+
+| Command | |
+|---|---|
+| `maxplayers 4` | How many the next `map` has room for, up to 16. With more than one, it's a deathmatch unless you say otherwise, and `maxplayers 1` is for you alone |
+| `coop 1`, `deathmatch 1`, `teamplay 1` | What kind of game the next `map` is |
+| `skill 2` | How hard the next `map` is, from 0 to 3 |
+| `fraglimit 20`, `timelimit 15` | The level ends after so many kills by one player, or so many minutes. Both count at once |
+| `listen 0` | Nobody else can come, and those who are here stay. `listen` alone says how many are |
+| `port 26005` | Where they join from the next game on |
+| `status`, `kick NAME` | Who plays, and to show somebody out |
+| `sv_cheats 1` | Lets everyone use `god`, `give` and the like |
+
+While somebody else plays, nothing holds the game: neither a menu nor the console, and `pause` doesn't either. Alone it waits for you as always. A game with room for more than one can't be saved. For a game without anybody in front of it, there's [bqserver](../bqserver/README.md#a-server-to-play-on).
+
+### Strangers
+
 Nothing that a server or a player there says can touch your keys, settings or files. It's text, or what shows and sounds, and letters that would do something to a terminal are left out. As in Quake, anybody between you and the server can read and change everything.
 
 ## The view

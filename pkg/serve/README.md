@@ -20,6 +20,8 @@ loop {
 - **Each player only hears of what may be in sight**, from `Server.view`, and only what differs from how it was at first.
 - **What has to arrive does.** Names, prints and explosions that a program marks so go in `send`, and where things are now in `send_loose`.
 
+Whoever runs the game can also play in it, as a player who joins with `qcserver.Server.join` before the service opens. The list of players has them too, and `has_seat` tells who is on another machine. That's how [play](../play/README.md) does it.
+
 ## Recording a game
 
 A `Recorder` writes down what one player sees, as this server would say it to a `QuakeSpasm`. It takes a `View`, events and scores, so a client can record a game that runs on another machine too, and begin in the middle of a level:
@@ -38,6 +40,7 @@ for messages in recorder.tell(view, events, scores) { demo.push_frame(mut file, 
 
 ## Differences
 
+- **Everyone hears of a new `fraglimit`** and the other rules that lists of servers show, a second later at most. In Quake only some settings do that.
 - **Joining players wait until the last level is out of the way.** QuakeSpasm forgets it a frame after `reconnect`, and with it what came too early.
 - **A tap on a key counts, even if it was shorter than a frame.** In Quake the last packet before a frame is the only one that counts.
 - **Whoever falls silent for half a second stands still.** In Quake they run on until the connection is given up, off a ledge if there's one.

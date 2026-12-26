@@ -31,6 +31,7 @@ A time is any clock in seconds that only goes forward, and nothing here reads on
 - **Music** is the track that the level or the game asks for, out of the game's own files. Only `listen` opens and decodes one, so an app without speakers never does.
 - **A recording** is a game too, with `record` and `playdemo`. An app does nothing for it, but for `s.is_watching()`, when the mouse has nothing to turn, and `s.is_timing()`, when each picture should come as soon as it can. 
 - **A game on another machine** needs a `play.Wire`, which is the only thing here that touches a network. An app calls `s.exchange(mut wire, now)` in each turn of its loop, and `s.waits_for(now)` says what the player waits for, such as `Joining example.org`. `s.chat_line()` is what the player types to the others, and `s.client.board()` the list of them.
+- **A game that others can join** opens by itself once `maxplayers` and `map` have made one with room for them. `s.exchange` has all that takes: it opens the port, hears the guests and tells them what they see. [host.blood](session/host.blood) is the player's side of it, and [serve](../serve/README.md) the guests'.
 - **At the end**, `s.finish(mut wire, now)` says goodbye to the server and keeps what the player recorded and changed.
 - **The way to another level** can take up to a second. An app that says `goes_aside: true` has two tasks run `play.guide(errands, outcomes)`, which also reads what the player sees and hears first, and calls `s.travel(errands, outcomes, now)` over and over. The second is there because one can wait for seconds until somebody knows a server's address. The game stands still until it's there, from the first level on. Meanwhile `listen` and `draw` work as ever, and `s.is_loading(now)` says when it takes so long that the player should know. Otherwise the session goes there by itself, and keeps the app waiting.
 - **An app's own settings and keys** go in with the commands that `Session.open` takes.
@@ -137,6 +138,15 @@ Joining a server goes as in Quake and QuakeWorld, but for these:
 - There's no `rcon`, because it sends the password for anybody to read. `cmd` sends any other command.
 
 We tried bqserver, QuakeSpasm 0.97.0 and FTEQW, all on one machine, with a relay in between that delays and loses packets. At 50, 100 and 200 ms there and back, and with 5 of 100 lost in each direction, someone who ran for 1.5 seconds in `e1m1` got ahead by 5.5 units from one 60th of a second to the next in the middle, and by less than 9 at most. Without a relay it's the same.
+
+Our own game for others goes as in Quake, but for these:
+
+- `maxplayers` works at any time, and counts from the next `map` on. Quake refuses it while a game runs. Those who are here and find room come along.
+- It only makes the game a deathmatch if nobody has said which kind it is. In Quake it does so even after `coop 1`.
+- As long as the host is alone, a menu holds the game, and it goes on when somebody comes.
+- The game runs 72 times a second while it's open, as id's Quake does at most, and 20 times otherwise.
+- If the port is taken, it's one of the next nine. Id's Quake ends with an error.
+- While the next level loads, guests hear that the host is still there, and what they do meanwhile counts for nothing.
 
 Recordings follow Quake's, but for these:
 

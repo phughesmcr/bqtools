@@ -59,7 +59,10 @@ pub struct Session {
     visit: Option<Visit> = .None
     /// The last server that the player went to.
     last_server: Option<net.Place> = .None
-    /// The last words to servers that the player has left.
+    /// Our own game, if others can join it, and who may.
+    house: Option<House> = .None
+    door: Door = Door {}
+    /// The last words to servers that the player has left, and to guests.
     outbox: Vec<net.Letter> = []
     /// The recordings that play behind the title.
     reel: Reel
@@ -172,6 +175,7 @@ pub fn Session.show_level(mut s: Session, now: f64) needs { std.sys.Fs, qcvm.Con
 pub fn Session.leave_level(mut s: Session) {
     if s.menu is .None {
         s.end_visit()
+        s.shut_house()
         return s.client.is_over = true
     }
     s.close_level()
@@ -181,6 +185,7 @@ pub fn Session.leave_level(mut s: Session) {
 /// Leaves the level, and shows nothing in its place yet.
 fn Session.close_level(mut s: Session) {
     s.end_visit()
+    s.shut_house()
     s.game.leave()
     s.program = .None
     s.commands.forget(.Game)
@@ -213,6 +218,7 @@ pub fn Session.is_running(s: Session) -> bool { !s.is_away() && (!s.is_held() ||
 
 /// Runs the frames that are due. It returns whether there is anything new to see.
 pub fn Session.advance(mut s: Session, now: f64) -> bool needs { std.sys.Fs, qcvm.Console, Printed } fails { engine.Error } {
+    s.hear_guests(now)
     if !s.is_running() { return false }
     s.turn(now)
     // A key's time can be up between two frames.
@@ -237,7 +243,7 @@ priv fn Session.frame(mut s: Session, now: f64) needs { std.sys.Fs, qcvm.Console
     try { s.game.server.set_input(s.client.player, input)? } catch {
         kind => s.complain(kind, now)
     }
-    let failures = s.game.frame(qcserver.FRAME)?
+    let failures = s.game.frame(s.pace.every)?
     s.report(failures, now)
     s.look(now)
     s.autosave(input)
@@ -263,6 +269,7 @@ priv fn Session.read_speed(mut s: Session, setting: str) -> f32 {
 /// Shows the client how things are now in our own game. If the program can't say, the client keeps what it saw last.
 priv fn Session.look(mut s: Session, now: f64) needs { qcvm.Console, Printed } {
     let events = s.game.server.take_events()
+    s.tell_guests(events, now)
     s.client.messages.print(std.bytes.of_str(console_only(Printed.take(), events)), now)
     let seen: Option<qcserver.View> = try { .Some(s.game.server.view(s.client.player)?) } catch {
         kind => {
@@ -273,7 +280,7 @@ priv fn Session.look(mut s: Session, now: f64) needs { qcvm.Console, Printed } {
     }
     let .Some(view) = seen else { return }
     events.retain { event => s.is_in_sight(event) }
-    s.show(Snapshot { player: s.client.player, view, events, scores: s.own_scores() }, qcserver.FRAME, now)
+    s.show(Snapshot { player: s.client.player, view, events, scores: s.own_scores() }, s.pace.every, now)
 }
 
 /// Everyone's score in our own game.
@@ -283,9 +290,15 @@ priv fn Session.own_scores(s: Session) -> Vec<Score> {
     for e in server.joined_players() {
         let .Some(client) = server.find_client(e) else { continue }
         let frags = if server.is_playing(e) { server.whole(e, .Frags) ?? 0 } else { 0 }
-        scores[e.slot() - 1] = Score { name: std.bytes.of_str(client.name), colours: client.colours.to_u8(), frags, ping: .None, is_spectator: false }
+        scores[e.slot() - 1] = Score { name: std.bytes.of_str(client.name), colours: client.colours.to_u8(), frags, ping: s.ping_of(e), is_spectator: false }
     }
     scores
+}
+
+/// How long the packets of a guest take, in milliseconds. Whoever plays right here needs none.
+priv fn Session.ping_of(s: Session, e: qcvm.Entity) -> Option<u32> {
+    let .Some(house) = s.house else { return .None }
+    .Some(((house.service.delay_of(e) ?? 0.0) * 1000.0).round().to_u32())
 }
 
 /// Shows what has happened, and how everything is after it. The screen gets there in `takes` seconds. Every game goes
@@ -343,8 +356,12 @@ fn Session.report(mut s: Session, failures: [qcserver.Failure], now: f64) {
 
 pub fn Session.complain(mut s: Session, kind: qcvm.Fault.Kind, now: f64) { s.client.messages.say("fault: ${readable(kind.message())}", now) }
 
-/// When something happens next that no key brings about, if ever: a frame of the game, or a key that counts as let go.
-pub fn Session.next_change(s: Session) -> f64 { if s.is_running() { std.f64.min(std.f64.min(s.pace.next, s.next_news()), s.keyboard.next_release()) } else { std.f64.INFINITY } }
+/// When something happens next that no key brings about, if ever: a frame of the game, a key that counts as let go, or
+/// somebody who wants to join.
+pub fn Session.next_change(s: Session) -> f64 {
+    if s.is_running() { return std.f64.min(std.f64.min(s.pace.next, s.next_news()), s.keyboard.next_release()) }
+    if s.house is .Some(house) { house.heard + KNOCKS_EVERY } else { std.f64.INFINITY }
+}
 
 /// Brings the floor plan up to date for a map of so many dots.
 pub fn Session.survey(mut s: Session, cols: u64, rows: u64, now: f64) {

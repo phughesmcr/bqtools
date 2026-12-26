@@ -38,7 +38,7 @@ With `--saves DIR`, a script can also have `3 save NAME` and `9 load NAME`, for 
 
 `map`, `play` and `check` exit with status 1 if the program had faults.
 
-In a script there is room for one player, or up to 16 after `maxplayers`, which has to come before the first level.
+In a script there is room for one player, or up to 16 after `maxplayers`, from the next `map` on.
 
 ## A server to play on
 
@@ -52,7 +52,7 @@ level    e1m1
 #1       Ann, 0 frags, 0 minutes, 192.168.1.20:52793
 ```
 
-Players join from QuakeSpasm or FTEQW with `connect ADDRESS` in their console, and need the same game files. Over the internet, your router has to pass on UDP port 26000.
+Players join from [bqwindow](../bqwindow/README.md), [bqclient](../bqclient/README.md#with-others), QuakeSpasm or FTEQW with `connect ADDRESS` in their console, and need the same game files. Over the internet, your router has to pass on UDP port 26000.
 
 | Option | |
 |---|---|

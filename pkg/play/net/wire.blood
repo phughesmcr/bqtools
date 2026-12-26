@@ -1,16 +1,22 @@
-/// The network, for an app whose player can join games.
+/// The network, for an app whose player can join games and have guests.
 namespace play
 
-/// A door to the network, which opens only once there's something to send. Whoever has one closes it.
+/// A door to the network, which opens only once there's something to send, or a game that others can join. Whoever has one
+/// closes it.
 pub linear struct Wire {
     priv socket: Option<net.Socket>
+    /// Whether guests come through it. Theirs has a port that they know.
+    priv is_for_guests: bool
     priv packet: std.bytes.Bytes
 }
 
 /// How many packets to take at once. More than this can only be an attack, and the game has to go on.
 priv const MOST_AT_ONCE: u64 = 1000
 
-pub fn Wire.new() -> Wire { Wire { socket: .None, packet: std.bytes.Bytes.new() } }
+/// How many ports to try. More than one game can be open on a machine.
+priv const PORTS: u16 = 10
+
+pub fn Wire.new() -> Wire { Wire { socket: .None, is_for_guests: false, packet: std.bytes.Bytes.new() } }
 
 pub fn Wire.close(move w: Wire) needs { std.sys.Net } {
     let Wire { socket, .. } = move w
@@ -25,18 +31,41 @@ priv fn Wire.hear(mut w: Wire, mut s: Session, now: f64) needs { std.sys.Net } {
     }
 }
 
+/// Opens a door at a port, or at any if that's 0, and shuts the last one. It returns false if that port can't be had.
+priv fn Wire.open_at(mut w: Wire, port: u16) -> bool needs { std.sys.Net } {
+    let opened = (try net.Socket.open(std.sys.SocketAddr.unspecified(port))).ok()
+    if move std.mem.replace(mut w.socket, move opened) is .Some(old) { net.Socket.close(move old) }
+    w.is_for_guests = port != 0
+    w.socket is .Some(_)
+}
+
 /// Sends a letter. If the system has no door, it's lost, like one that the network loses.
 fn Wire.send(mut w: Wire, letter: net.Letter) needs { std.sys.Net } {
-    if w.socket is .None {
-        let opened = (try net.Socket.open(std.sys.SocketAddr.unspecified(0))).ok()
-        if move std.mem.replace(mut w.socket, move opened) is .Some(old) { net.Socket.close(move old) }
-    }
+    if w.socket is .None { let _ = w.open_at(0) }
     if w.socket is .Some(socket) { socket.send(letter.to, letter.bytes) }
 }
 
-/// Hears what servers say, and tells them what the player does. An app calls this in every turn of its loop.
-pub fn Session.exchange(mut s: Session, mut wire: Wire, now: f64) needs { std.sys.Net } {
+/// Opens the door for guests if our own game has room for them, and shuts it once that's over.
+priv fn Wire.mind_guests(mut w: Wire, mut s: Session, now: f64) needs { std.sys.Net, std.sys.Random } {
+    if s.house is .Some(_) { return }
+    if !s.wants_door() {
+        if w.is_for_guests { let _ = w.open_at(0) }
+        return
+    }
+    let secret = std.crypto.SipKey.random() catch { std.os.Errno { .. } => return s.stay_alone("the system has no random numbers", now) }
+    let addresses = std.sys.Net.local_addrs() catch { std.sys.IoError { .. } => [] }
+    for port in s.door.port..std.u16.saturating_add(s.door.port, PORTS) {
+        if w.open_at(port) { return s.open_house(secret, port, addresses, now) }
+    }
+    s.stay_alone("the system has no free port from ${s.door.port} on", now)
+}
+
+/// Hears what servers and guests say, and tells them what goes on here. An app calls this in every turn of its loop.
+pub fn Session.exchange(mut s: Session, mut wire: Wire, now: f64) needs { std.sys.Net, std.sys.Random } {
     wire.hear(mut s, now)
     s.speak(now)
+    // Last words go out where the others know this machine.
+    for letter in std.mem.take(mut s.outbox) { wire.send(letter) }
+    wire.mind_guests(mut s, now)
     for letter in s.take_letters() { wire.send(letter) }
 }

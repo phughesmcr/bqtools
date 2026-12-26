@@ -1,0 +1,164 @@
+namespace play
+
+/// Our own game, and those who join it. No network has a part in it.
+priv struct Home {
+    s: Session
+    guests: Vec<serve.Machine> = []
+    now: f64 = 1.0
+}
+
+priv const HOME: std.sys.SocketAddr = std.sys.SocketAddr.localhost(26_000)
+
+/// A game that begins with these commands, with somebody in front of it.
+priv fn home(commands: [str]) -> Home needs { std.sys.Fs, qcvm.Console, Printed } fails { std.sys.IoError, engine.Error } {
+    let _ = session()?
+    let path = std.path.OsPath.from_str("/id1/progs.dat")
+    let files = engine.GameFiles.new(path, std.path.OsPath.from_str("/id1/maps/start.bsp"))
+    let folder = engine.SaveFolder { path: std.path.OsPath.from_str("/saves") }
+    let s = Session.start(engine.Game.new(engine.read_program(path)?, move files), Setup { has_menu: true, folder: .Some(folder), commands: commands.to_vec() }, 1.0)?
+    Home { s }
+}
+
+/// Lets so many seconds go by.
+priv fn Home.run(mut h: Home, seconds: f64) needs { std.sys.Fs, qcvm.Console, Printed } fails { engine.Error } {
+    let end = h.now + seconds
+    while h.now < end {
+        h.now += 1.0 / 72.0
+        let _ = h.s.advance(h.now)?
+        if h.s.wants_door() { h.s.open_house(std.crypto.SipKey.from_bytes([7; 16]), 26_000, [], h.now) }
+        let clock = nanoseconds(h.now)
+        for letter in h.s.take_letters() { serve.deliver(mut h.guests, letter, HOME, clock) }
+        for (from, packet) in serve.packets_of(mut h.guests, clock) { h.s.receive(from, packet, h.now) }
+    }
+}
+
+priv fn Home.invite(mut h: Home, name: str) {
+    h.guests.push(serve.Machine.new(name, std.sys.SocketAddr.localhost(4000 + h.guests.len().to_u16()), HOME))
+}
+
+priv fn Home.type_in(mut h: Home, command: str) needs { std.sys.Fs, qcvm.Console, Printed } { ask_for(mut h.s, command, h.now) }
+
+priv fn Home.has_heard(h: Home, words: str) -> bool { h.s.client.messages.log.rows(80, 50).any { line => line.contains(words) } }
+
+priv fn Home.names(h: Home) -> Vec<str> { [std.text.from_utf8_lossy(score.name) for score in h.s.client.scores if !score.name.is_empty()] }
+
+test "a game with room for others opens by itself, and they play on whatever the host does" {
+    provide { std.sys.MemFs, Printed.Console } {
+        let h = home(["_cl_name Ann", "maxplayers 4", "map start"])?
+        h.invite("Bob")
+        h.run(2.0)?
+        assert h.names() == ["Ann", "Bob"] && h.guests[0].signon == 4 && h.s.client.shows_board() == false
+        assert h.s.client.scores[0].ping == .Some(0) && h.s.client.scores[1].ping is .Some(_)
+        // A menu holds only a game for one.
+        h.type_in("menu_main")
+        let before = h.s.game.server.vm.time
+        h.run(1.0)?
+        assert h.s.client.cover == .Menu && h.s.game.server.vm.time - before > 0.9
+        h.type_in("closemenu; pause")
+        assert h.s.client.cover == .None && h.has_heard("can't wait")
+        h.type_in("say hello")
+        h.guests[0].say("say hi")
+        h.run(0.5)?
+        assert h.guests[0].take_prints().contains("Ann: hello") && h.has_heard("Bob: hi")
+        h.type_in("status")
+        assert h.has_heard("players: 2 of 4") && h.has_heard("#2 Bob")
+    }
+}
+
+test "without guests, the game waits for its host" {
+    provide { std.sys.MemFs, Printed.Console } {
+        let h = home(["maxplayers 2", "map start"])?
+        h.run(1.0)?
+        h.type_in("menu_main")
+        let before = h.s.game.server.vm.time
+        h.run(1.0)?
+        assert h.s.game.server.vm.time == before && h.s.next_change() < h.now + 0.1
+        // Somebody who comes finds it going on.
+        h.invite("Bob")
+        h.run(2.0)?
+        assert h.s.game.server.vm.time > before && h.names().len() == 2
+    }
+}
+
+test "guests come along to the next level, and to a new game that has room" {
+    provide { std.sys.MemFs, Printed.Console } {
+        let h = home(["maxplayers 4", "coop 1", "map start"])?
+        h.invite("Bob")
+        h.run(2.0)?
+        for (command, map) in [("changelevel next", "next"), ("restart", "next"), ("maxplayers 8; map start", "start")] {
+            h.type_in(command)
+            h.run(3.0)?
+            assert h.s.game.map == map && h.guests[0].signon == 4 && !h.guests[0].is_over && h.names().len() == 2
+        }
+        assert h.s.client.scores.len() == 8
+        // A level that isn't there changes nothing.
+        h.type_in("changelevel nowhere")
+        h.run(1.0)?
+        assert h.s.game.map == "start" && h.names().len() == 2 && h.guests[0].signon == 4
+    }
+}
+
+test "guests hear that the game is over, whatever ends it" {
+    provide { std.sys.MemFs, Printed.Console } {
+        for ending in ["disconnect", "maxplayers 1; map start", "connect 127.0.0.1:9", "kick Bob"] {
+            let h = home(["maxplayers 4", "map start"])?
+            h.invite("Bob")
+            h.run(2.0)?
+            assert h.guests[0].signon == 4
+            h.type_in(ending)
+            h.run(0.5)?
+            assert h.guests[0].is_over && !h.s.has_guests()
+            assert h.guests[0].take_prints().contains(if ending == "kick Bob" { "kicked" } else { "The host has ended the game" })
+        }
+    }
+}
+
+test "the host says who can come" {
+    provide { std.sys.MemFs, Printed.Console } {
+        let h = home(["maxplayers 2", "listen 0", "map start"])?
+        h.run(0.5)?
+        assert h.s.house is .None
+        h.type_in("listen 1")
+        h.invite("Bob")
+        h.run(2.0)?
+        assert h.names().len() == 2
+        // Full.
+        h.invite("Eve")
+        h.run(1.0)?
+        assert h.guests[1].is_over && h.names().len() == 2
+        // Whoever is here stays.
+        h.type_in("listen 0")
+        h.run(1.0)?
+        assert h.names().len() == 2 && h.has_heard("Nobody can join")
+        h.type_in("maxplayers 1; map start")
+        h.run(0.5)?
+        assert h.names().len() == 1 && h.s.house is .None && h.s.pace.every == qcserver.FRAME
+    }
+}
+
+test "a game for more than one can't be saved, and loading one ends it" {
+    provide { std.sys.MemFs, Printed.Console } {
+        let h = home(["map start"])?
+        h.type_in("save one")
+        h.type_in("maxplayers 4; map start")
+        h.invite("Bob")
+        h.run(2.0)?
+        assert h.names().len() == 2
+        h.type_in("save two")
+        assert h.has_heard("more than one player can't be saved")
+        h.type_in("load one")
+        h.run(1.0)?
+        assert h.guests[0].is_over && h.s.client.scores.len() == 1 && h.s.house is .None && h.s.game.server.setting_text("deathmatch") == "0"
+    }
+}
+
+test "Hexen II stays without guests, and says so" {
+    provide { std.sys.MemFs, Printed.Console } {
+        let s = hexen_session([])?
+        ask_for(mut s, "maxplayers 4; map next", 1.0)
+        let _ = s.advance(1.1)?
+        assert s.game.map == "next"
+        assert s.has_level() && !s.wants_door()
+        assert s.client.messages.log.rows(200, 50).any { line => line.contains("Nobody can join: what Hexen II") }
+    }
+}

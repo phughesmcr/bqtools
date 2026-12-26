@@ -37,6 +37,7 @@ The stops below go from the outside in. Each names the files, what they do, and 
 | `keys/` | Which keys are down, and what they do at first |
 | `commands/` | What the console runs, saves and configs |
 | `client/` | What the player sees and does |
+| `net/` | Games that run elsewhere, and recordings |
 | `view/` | The level from the inside, and how it moves between two frames |
 | `sound/` | What there is to hear of the game, and its music |
 | `map/` | The floor plan |

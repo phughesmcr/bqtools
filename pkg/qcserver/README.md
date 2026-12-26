@@ -34,7 +34,7 @@ The caller provides a `qcvm.Console` for what programs print. [engine](../engine
 
 `server.command("sv_gravity 100; map e1m2")` runs commands of [console](../console/README.md), as a player types them. It knows settings, aliases, the commands for levels and chat, and those to try things out: `god`, `notarget`, `noclip`, `fly`, `give` and `setpos`, with `viewpos` to say where the player is and `edict 7` to see what an entity has. All the rest come back as events, for the host. A program gives commands with `localcmd`, which run at the end of the frame.
 
-There is room for one player, or up to 16 after `server.command("maxplayers 16")`, which has to come before the first level.
+There is room for one player, or up to 16 after `server.command("maxplayers 16")`. Before the first level that counts at once, and later from the next `map` on.
 
 ## Differences from FTEQW that can matter
 

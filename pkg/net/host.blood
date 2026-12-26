@@ -20,13 +20,19 @@ pub struct Host {
     pub rules: Vec<Rule> = []
     /// Nobody from here gets in.
     pub banned: Vec<std.sys.IpAddr> = []
+    /// Whether strangers get an answer. If not, those who play go on alone.
+    pub is_open: bool = true
+    /// How many can play, and how many of them do so without a connection, on the server's own machine.
+    pub most_players: u64
+    pub locals: u64 = 0
     priv sizes: Sizes
-    priv most_players: u64
     priv peers: Vec<Peer> = []
     priv secret: std.crypto.SipKey
     /// How many answers each address may still have.
     priv askers: std.SecureMap<str, ratelimit.Limiter>
     priv events: Vec<Event> = []
+    /// How many bytes are in those.
+    priv heard: u64 = 0
     priv letters: Vec<Letter> = []
 }
 
@@ -94,6 +100,10 @@ priv const PASS_LASTS: u64 = 120
 /// A player's machine says something every few seconds, even while it loads a level.
 const TIMEOUT: u64 = 60 * SECOND
 
+/// How many bytes can wait for `take_events`. Sixteen players who do nothing but play say as much in
+/// more than a minute, and no level takes so long to load.
+priv const MOST_HEARD: u64 = 4_000_000
+
 /// A stranger's packet with more than this can't be a request to get in.
 priv const LONGEST_KNOCK: u64 = 64
 
@@ -112,8 +122,9 @@ pub fn Host.new(secret: std.crypto.SipKey, name: str, address: std.sys.SocketAdd
 pub fn Host.receive(mut h: Host, now: u64, from: std.sys.SocketAddr, datagram: [u8]) {
     let .Some(packet) = Packet.read(datagram) else { return }
     if h.banned.contains(from.ip()) { return }
-    if packet is .Control { body } { return h.answer(now, from, body) }
+    if packet is .Control { body } { return if h.is_open { h.answer(now, from, body) } }
     let known = h.peers.find_index { peer => peer.address == from }
+    if !h.is_open && known is .None { return }
     if packet is .Piece { number, is_last: true, bytes } && pass_in(bytes) is .Some(pass) && h.is_valid(now, from, pass) {
         // The same pass again only means that the receipt got lost.
         if !(known is .Some(i) && h.peers[i].pass == pass) { return h.let_in(now, from, number, pass, known) }
@@ -123,11 +134,18 @@ pub fn Host.receive(mut h: Host, now: u64, from: std.sys.SocketAddr, datagram: [
     let replies: Vec<Vec<u8>> = []
     match h.peers[i].channel.receive(now, packet, mut replies) {
         .Nothing => {}
-        .Message { bytes } => h.events.push(.Message { player, bytes })
-        .Loose { bytes } => h.events.push(.Loose { player, bytes })
+        .Message { bytes } => if h.has_room_for(bytes) { h.events.push(.Message { player, bytes }) } else { h.lose(i, .TooLong) }
+        .Loose { bytes } => if h.has_room_for(bytes) { h.events.push(.Loose { player, bytes }) }
         .TooLong => h.lose(i, .TooLong)
     }
     for reply in replies { h.write_to(from, reply) }
+}
+
+/// Whether this can wait too for somebody to take it.
+priv fn Host.has_room_for(mut h: Host, bytes: [u8]) -> bool {
+    if h.heard + bytes.len() > MOST_HEARD { return false }
+    h.heard += bytes.len()
+    true
 }
 
 /// Sends a message that has to arrive. Those who can't take that much are lost.
@@ -172,7 +190,10 @@ pub fn Host.tick(mut h: Host, now: u64) {
 }
 
 /// What happened since the last call, in order.
-pub fn Host.take_events(mut h: Host) -> Vec<Event> { std.mem.take(mut h.events) }
+pub fn Host.take_events(mut h: Host) -> Vec<Event> {
+    h.heard = 0
+    std.mem.take(mut h.events)
+}
 
 /// What to send since the last call.
 pub fn Host.take_letters(mut h: Host) -> Vec<Letter> { std.mem.take(mut h.letters) }
@@ -207,7 +228,7 @@ priv fn Host.answer(mut h: Host, now: u64, from: std.sys.SocketAddr, body: [u8])
     if !h.may_answer(now, from) { return }
     let is_connected = h.peers.any { peer => peer.address == from }
     let answer: Answer = match question {
-        .Connect if is_connected || h.peers.len() < h.most_players => .Welcome { port: .Some(h.address.port()) }
+        .Connect if is_connected || h.has_place() => .Welcome { port: .Some(h.address.port()) }
         .Connect => .Refusal { reason: b"Server is full.\n".to_vec() }
         .ConnectOther => .Refusal { reason: b"Incompatible version.\n".to_vec() }
         .Server => .Server(ServerInfo {
@@ -254,7 +275,7 @@ priv fn Host.greet(mut h: Host, now: u64, from: std.sys.SocketAddr, packet: Pack
 priv fn Host.let_in(mut h: Host, now: u64, from: std.sys.SocketAddr, number: u32, pass: u64, known: Option<u64>) {
     if known is .Some(i) { h.lose(i, .Reconnected) }
     h.write_to(from, Packet.Receipt { number }.write())
-    if h.peers.len() >= h.most_players {
+    if !h.has_place() {
         return h.write_to(from, Packet.Loose { number: 1, bytes: farewell("Server is full.").view_of() }.write())
     }
     let player = h.free_number()
@@ -262,6 +283,8 @@ priv fn Host.let_in(mut h: Host, now: u64, from: std.sys.SocketAddr, number: u32
     h.peers.push(Peer { player, address: from, channel, pass })
     h.events.push(.Joined { player })
 }
+
+priv fn Host.has_place(h: Host) -> bool { h.peers.len() + h.locals < h.most_players }
 
 /// The lowest number that no player has.
 priv fn Host.free_number(h: Host) -> u64 {
