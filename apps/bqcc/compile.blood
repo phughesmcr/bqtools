@@ -19,6 +19,26 @@ pub struct TooBig {
     pub what: str
 }
 
+/// What `qcc` calls a value that the source has without a name.
+priv const LITERAL: str = "IMMEDIATE"
+
+/// What to make besides the program that the source says.
+@derive(Copy)
+struct Extras {
+    /// Whether to leave out the names that no engine looks up.
+    is_small: bool = false
+    /// Whether to say which line each statement comes from.
+    has_lines: bool = false
+}
+
+/// What comes of a program's source.
+struct Compiled {
+    program: Vec<u8>
+    /// The `progs.lno` that says which line each statement comes from, if that's wanted.
+    lines: Vec<u8> = []
+    warnings: Vec<quakec.Diagnostic>
+}
+
 /// A global with a name: a variable, a constant, a field or a function.
 priv struct Def {
     name: str
@@ -42,6 +62,17 @@ priv struct Def {
 
 /// What the program calls it, which saved games find it by.
 priv fn Def.own_name(def: Def) -> str { if def.namesakes == 0 { def.name.clone() } else { "${def.name}:${def.namesakes}" } }
+
+/// Whether an engine may look for its name, or need it for a saved game. Functions and fields have tables of their own,
+/// but some engines look here for the functions that they call.
+priv fn Def.is_looked_up(def: Def) -> bool {
+    if def.is_local || def.name == LITERAL { return false }
+    match def.ty {
+        .Field(_) => def.is_variable
+        .Function(_, _) => !def.is_initialized || def.is_assigned || quakec.is_entry_point(def.name)
+        _ => true
+    }
+}
 
 /// A value that a constant holds. Constants that hold the same value share one global.
 @derive(Eq, Hash)
@@ -119,6 +150,7 @@ priv struct Exits {
 
 pub struct Compiler {
     dialect: quakec.Dialect
+    extras: Extras
     /// The file being built. Its globals are the program's memory as it starts.
     out: progs.Writer
     /// Statement 0 is here already.
@@ -159,6 +191,10 @@ pub struct Compiler {
     statics: Map<str, u64> = Map.new()
     /// How many strings can be put in another language.
     translated: u64 = 0
+    /// Where each node of the file is, if anyone wants to know.
+    places: Vec<quakec.Place> = []
+    /// The statements that a line of the source starts with, each with the line.
+    lines: Vec<(u64, u64)> = []
     /// The first thing that's found to be more than the format holds.
     too_big: Option<str> = .None
 }
@@ -178,15 +214,16 @@ struct Unnamed {
 priv const GLOBALS_AT: u32 = 0x8000_0000
 
 /// Compiles the files of a program, given in order, to the bytes of a `progs.dat`.
-pub fn compile(files: [quakec.File], dialect: quakec.Dialect = quakec.FTEQCC) -> Vec<u8> fails { Refused, TooBig } { compile_and_warn(files, dialect)?.0 }
+pub fn compile(files: [quakec.File], dialect: quakec.Dialect = quakec.FTEQCC) -> Vec<u8> fails { Refused, TooBig } { compile_with(files, dialect, Extras {})?.program }
 
 /// Compiles them, and says what looks wrong all the same.
-fn compile_and_warn(files: [quakec.File], dialect: quakec.Dialect) -> (Vec<u8>, Vec<quakec.Diagnostic>) fails { Refused, TooBig } {
+fn compile_with(files: [quakec.File], dialect: quakec.Dialect, extras: Extras) -> Compiled fails { Refused, TooBig } {
     let findings = quakec.inspect(files, dialect)
     if !findings.problems.is_empty() { fail Refused { diagnostics: findings.problems } }
     let scope = findings.scope
     let c = Compiler {
         dialect,
+        extras,
         has_converter: scope.find_ahead("itof") is .Some(_) || scope.find_ahead("ftoi") is .Some(_),
         out: progs.Writer.new(),
         code: [Instruction { code: .Done }],
@@ -209,14 +246,16 @@ fn compile_and_warn(files: [quakec.File], dialect: quakec.Dialect) -> (Vec<u8>, 
             c.add_function(i, added)
         }
     }
-    (finish(move c)?, findings.warnings)
+    let (program, lines) = finish(move c)?
+    Compiled { program, lines, warnings: findings.warnings }
 }
 
 /// Compiles a file, whose frames count from zero.
 priv fn Compiler.source_file(mut c: Compiler, file: quakec.File) {
     let outer = c.file
-    c.file = c.out.text.append(file.name)
+    c.file = c.name_at(file.name)
     c.next_frame = 0
+    let outer_places = if c.extras.has_lines { std.mem.replace(mut c.places, file.places.clone()) } else { [] }
     let outer_unit: Option<quakec.Unit> = if file.is_unit { .Some(c.scope.start_unit(file)) } else { .None }
     if !c.dialect.knows_earlier_frames() { c.frames.clear() }
     for definition in file.definitions {
@@ -247,6 +286,7 @@ priv fn Compiler.source_file(mut c: Compiler, file: quakec.File) {
         }
     }
     if outer_unit is .Some(unit) { c.scope.unit = unit }
+    c.places = outer_places
     c.file = outer
 }
 
@@ -435,7 +475,7 @@ pub fn Compiler.constant(mut c: Compiler, literal: quakec.Literal) -> Value {
     if value is .Translated(_) {
         c.name_translated(made.at)
     } else {
-        c.defs.push(Def { name: "IMMEDIATE", ty, at: made.at, is_local: false, is_initialized: true })
+        c.defs.push(Def { name: LITERAL.clone(), ty, at: made.at, is_local: false, is_initialized: true })
     }
     c.constants.insert(move value, made.at)
     Value { is_fixed: true, ..made }
@@ -570,7 +610,7 @@ priv fn Compiler.function_value(mut c: Compiler, i: u64, d: quakec.Declaration, 
     // An engine finds a function by its name, so what was there gets another.
     if c.defs[i].standing.is_set && value is .Body(_) {
         let number = c.out.globals[c.defs[i].at]
-        c.out.rename_function(number, c.out.text.append("${c.defs[i].own_name()}:prior"))
+        c.out.rename_function(number, c.name_at("${c.defs[i].own_name()}:prior"))
         if change is .Wrap | .Follow {
             let held = c.add_global(ty)
             c.out.globals[held.at] = number
@@ -586,12 +626,16 @@ priv fn Compiler.function_value(mut c: Compiler, i: u64, d: quakec.Declaration, 
         .Body(body) => {
             let outer = std.mem.replace(mut c.scope.class, c.scope.class_of(declarator.name))
             let written = c.scope.type_as_written(i)
+            c.note_line(declarator.id)
             if change is .Follow { c.function(i, ty, body.after_prior(ty), written, prior) } else { c.function(i, ty, body, written, prior) }
             c.scope.class = outer
         }
         .Expr(_) | .List(_, _) | .Member(_, _, _) => {}
     }
 }
+
+/// Where a name is in the text. As in `qcc`, each has its own there, unless the program is to be small.
+fn Compiler.name_at(mut c: Compiler, name: str) -> u32 { if c.extras.is_small { c.out.text.place(name) } else { c.out.text.append(name) } }
 
 /// Makes global `i` the function that's about to be added.
 priv fn Compiler.name_function(mut c: Compiler, i: u64) {
@@ -625,7 +669,7 @@ priv fn Compiler.builtin(mut c: Compiler, i: u64, number: u32, name: str) {
     let (parms, parm_words) = parameters(c.defs[i].ty)
     // An engine looks for a name only if everything else is 0. `qcc` always says where locals would go.
     let first_local = if number == 0 { 0 } else { c.out.globals.len() }
-    c.out.push_function(progs.Function { body: .Builtin(number.to_i64()), first_local, locals: 0, name: c.out.text.append(name), file: c.file, parms, parm_words })
+    c.out.push_function(progs.Function { body: .Builtin(number.to_i64()), first_local, locals: 0, name: c.name_at(name), file: c.file, parms, parm_words })
 }
 
 /// Compiles a function, in which `prior` is the one that it goes round, if there is one. `written` is what `Scope.type_as_written`
@@ -648,6 +692,7 @@ priv fn Compiler.function(mut c: Compiler, i: u64, ty: quakec.Type, body: quakec
 /// Compiles one that isn't in the source.
 priv fn Compiler.add_function(mut c: Compiler, i: u64, added: Added) {
     let ty = c.defs[i].ty.clone()
+    c.note_line(0)
     if added is .Body(body) {
         c.function(i, ty, body)
         return
@@ -703,7 +748,7 @@ priv fn Compiler.leave_function(mut c: Compiler, i: u64, ty: quakec.Type, entere
 
     c.name_function(i)
     let (parms, parm_words) = parameters(ty)
-    let name = c.out.text.append(c.defs[i].own_name())
+    let name = c.name_at(c.defs[i].own_name())
     c.out.push_function(progs.Function { body: .Code(first), first_local, locals: c.locals_end - first_local, name, file: c.file, parms, parm_words })
     for Unnamed { i: inner, ty: written, body, names } in std.mem.take(mut c.unnamed) {
         let blocks = std.mem.replace(mut c.scope.blocks, [names.clone()])
@@ -762,11 +807,30 @@ priv fn Compiler.place_locals(mut c: Compiler, entered: Entered) {
     }
 }
 
+/// Notes that what follows comes from where `id` is.
+pub fn Compiler.note_line(mut c: Compiler, id: u64) {
+    // What the compiler adds isn't anywhere.
+    if c.extras.has_lines { c.lines.push((c.code.len(), if id < c.places.len() { c.places[id].line } else { 0 })) }
+}
+
 pub fn Compiler.emit(mut c: Compiler, move instruction: Instruction) { c.code.push(move instruction) }
 
+/// The line of each statement.
+priv fn Compiler.line_of_each(c: Compiler) -> Vec<u32> {
+    let lines: Vec<u32> = Vec.filled(c.code.len(), 0)
+    for i in 0..c.lines.len() {
+        let (from, line) = c.lines[i]
+        let to = if i + 1 < c.lines.len() { c.lines[i + 1].0 } else { lines.len() }
+        for at in from..to {
+            lines[at] = line.to_u32()
+        }
+    }
+    lines
+}
+
 /// Writes out what's been compiled: the statements, a definition for every named global, and the
-/// checksum.
-priv fn finish(move c: Compiler) -> Vec<u8> fails { TooBig } {
+/// checksum. With it goes what says the line of each statement, if that's wanted.
+priv fn finish(move c: Compiler) -> (Vec<u8>, Vec<u8>) fails { TooBig } {
     if c.too_big.take() is .Some(what) { fail TooBig { what } }
     // Every argument is copied as three words, so the globals must reach that far even from a float
     // that came last. `qcc` stops short there, which bqcvm refuses.
@@ -793,19 +857,21 @@ priv fn finish(move c: Compiler) -> Vec<u8> fails { TooBig } {
     for def in c.defs {
         // A parameter can be a field, but only `qcc` makes a new one for it.
         if def.ty is .Field(of) && !c.keeps(def) && !def.is_variable {
-            let name = c.out.text.append(def.own_name())
+            let name = c.name_at(def.own_name())
             c.out.push_field_def(progs.Def { kind: c.value_kind(of), is_saved: false, at: c.out.globals[def.at].to_u64(), name })
         }
         // Saved games keep the globals that the program can change. `qcc` leaves out any with a first value.
         let is_constant = def.is_initialized && (c.dialect.is_qcc || !def.is_assigned)
         let is_saved = !is_constant && !def.is_local && !def.is_nosave && c.is_saved(def.ty)
-        let name = c.out.text.append(def.own_name())
+        if c.extras.is_small && !def.is_looked_up() { continue }
+        let name = c.name_at(def.own_name())
         c.out.push_global_def(progs.Def { kind: c.value_kind(def.ty), is_saved, at: def.at, name })
     }
     c.out.is_extended = c.dialect.target is .Fte
     c.out.entity_width = c.field_words
     c.out.crc = crc16(progdefs(c.defs))
-    progs.Writer.finish(move c.out)
+    let lines = if c.extras.has_lines { c.out.line_file(c.line_of_each()) } else { [] }
+    (progs.Writer.finish(move c.out), lines)
 }
 
 /// Whether an engine that saves a game can do so with a global of this type. No kind that every engine knows is an

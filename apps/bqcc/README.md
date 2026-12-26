@@ -23,6 +23,10 @@ blood build bqcc.main
 | `-D NAME`, `-D NAME=VALUE` | Defines a macro |
 | `-I FOLDER` | Looks in this folder too for files that the source names |
 | `-W CODE`, `-W no-CODE`, `-W error-CODE` | Gives [a warning](#warnings), or doesn't, or refuses the program for it |
+| `-O1`, `-O2`, `-O3` | Leaves out the names that no engine looks up: of locals, constants without a name, functions and fields, which have tables of their own. All three mean the same. Version 1.06 of Quake goes from 392,524 bytes to 318,332, and plays the same |
+| `-g` | Writes `progs.lno` beside `progs.dat`, which says which line each statement comes from. FTEQW reads it, and so does [`bqcvm run`](../bqcvm/README.md) |
+
+A script that calls `fteqcc` needs little change. `-src FOLDER` and `-srcfile FILE` are just `bqcc FOLDER` and `bqcc FILE`, and `-std=` has two dashes. `-O` takes a number, and not the name of one optimisation.
 
 ## Two kinds of QuakeC
 
@@ -380,6 +384,7 @@ A program is compiled on one core, as more would hardly help. About half of the 
 
 - Blood and QuakeC in one program. A game in Blood declares the builtins that it calls, which other files would too.
 - What `fteqcc` does with whole numbers for engines that have none, by calling functions such as `AddInt`. Use `-T fte`.
+- `#message`, `#datafile`, `#pragma defaultstatic`, and the options `-E`, `-K` and `-v`. We found no mod that uses the directives, but FTEQW's own test of its csqc, which has the pragma.
 - Directives in what a macro stands for, `#merge`, `#package`, `[[attributes]]` and `(*f)(x)`. No mod that we have uses them but one, QEEntmod, which has a directive in a macro.
 - HexenC.
 

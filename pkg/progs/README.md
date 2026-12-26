@@ -19,6 +19,7 @@ file.finish()                                       // a progs.dat
 | [opcode.blood](opcode.blood) | The opcodes by name, for code that writes programs |
 | [load.blood](load.blood) | Reads a file and checks all of it, so that a VM needn't |
 | [write.blood](write.blood) | Writes a file |
+| [lines.blood](lines.blood) | Reads and writes `progs.lno`, which says which line of the source each statement comes from |
 | [listing.blood](listing.blood) | Shows a program's code, for `bqcvm dis` |
 | [testing/](testing/assembler_tests.blood) | An assembler and two small programs, for tests here and in the packages that use this one |
 

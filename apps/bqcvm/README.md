@@ -38,4 +38,13 @@ fact: hello.qc, 1 parameter, 2 local words
 | `bqcvm dis FILE [FUNCTION]` | Lists the code |
 | `bqcvm run FILE FUNCTION [ARG...]` | Calls one function, and shows what it returned in each way that makes sense: a program doesn't record the type |
 
+If a function goes wrong, `run` says which ones were running. With a `progs.lno` beside the program, which `bqcc -g` and `fteqcc` write, it says at which line each was:
+
+```text
+bqcvm: program error: too deep
+  at statement 6
+  in deep (a.qc:9)
+  in main (a.qc:20)
+```
+
 `FILE` is a `progs.dat` or a game's `.pak`. To run whole levels, use [bqserver](../bqserver/README.md).
