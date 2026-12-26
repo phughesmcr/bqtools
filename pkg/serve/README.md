@@ -105,7 +105,7 @@ for messages in recorder.tell(view, events, scores) { demo.push_frame(mut file, 
 
 ## Differences
 
-- **Everyone hears of a new `fraglimit`** and the other rules that lists of servers show, a second later at most. In Quake only some settings do that.
+- **Everyone hears of a new `fraglimit`** and the other rules that lists of servers show, a second later at most. QuakeWorld's clients get it as a setting too, for the programs that they run. In Quake only some settings do that.
 - **Joining players wait until the last level is out of the way.** QuakeSpasm forgets it a frame after `reconnect`, and with it what came too early.
 - **A tap on a key counts, even if it was shorter than a frame.** In Quake the last packet before a frame is the only one that counts.
 - **Whoever falls silent for half a second stands still.** In Quake they run on until the connection is given up, off a ledge if there's one.
