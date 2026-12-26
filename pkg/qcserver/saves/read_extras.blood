@@ -41,6 +41,18 @@ priv fn Words.precached(mut w: Words, count: u64) -> str fails { SaveError } {
     std.text.from_utf8_lossy(w.rest()?)
 }
 
+/// The lines about what a program keeps by number.
+@derive(std.Enum)
+priv enum ShelfLine { Buffer, Text, Table, Cell }
+
+/// Those about a player who has a place already. `info` can also be the server's.
+@derive(std.Enum)
+priv enum ClientLine { Class, Bot, Info, Prompt, Choice }
+
+/// Those about what a player who comes later should see or hear.
+@derive(std.Enum)
+priv enum SceneryLine { Static, Ambient, Message, Effect, Midi }
+
 /// Reads a line that only we write.
 priv fn State.read_own(mut state: State, name: str, mut w: Words, program: progs.Program) fails { SaveError } {
     if state.links is .None && name != "save" { fail w.error("bq.save should come first") }
@@ -50,7 +62,6 @@ priv fn State.read_own(mut state: State, name: str, mut w: Words, program: progs
         "time" => state.vm.time = w.time()?
         "random" => state.vm.random = qcvm.Random.from_state(w.count()?)
         "tokens" => while w.has_more() { state.vm.tokens.push(w.next()?) }
-        "buffer" | "text" | "table" | "cell" => read_shelf(mut state.vm, name, mut w)?
         "players" => {
             let places = w.count()?
             if places == 0 || places > MAX_PLAYERS { fail w.error("there can't be $places players") }
@@ -62,8 +73,7 @@ priv fn State.read_own(mut state: State, name: str, mut w: Words, program: progs
             if place == 0 || place > state.clients.len() { fail w.error("there is no place for player $place") }
             state.clients[place - 1] = .Some(w.client()?)
         }
-        "journey" | "traveller" | "luggage" | "level" => state.read_journey(name, mut w, program)?
-        "class" | "bot" | "info" | "prompt" | "choice" => state.read_client(name, mut w)?
+        "journey" => state.journey = .Some(Journey { left_at: w.time()?, tasks: w.count()?, effects: w.count()?, spot: w.name()? })
         "private" => state.private_info.set(w.next()?, w.next()?)
         "registered" => state.registered.push(w.name()?)
         "stat" => {
@@ -75,11 +85,6 @@ priv fn State.read_own(mut state: State, name: str, mut w: Words, program: progs
         "alias" => state.aliases.push(console.Alias { name: w.name()?, text: w.name()?, source: .Game })
         "commands" => state.commands = w.next()?
         "watch" => state.watch = Watch { player: w.entity()?, checked_at: w.time()?, eyes: w.vector()? }
-        "static" | "ambient" | "message" | "effect" | "midi" => {
-            let scenery = state.scenery.take() ?? []
-            scenery.append_move(w.events(name)?)
-            state.scenery = .Some(scenery)
-        }
         "links" => {
             let links = state.links.take() ?? []
             while w.has_more() { links.push(w.entity()?) }
@@ -103,28 +108,39 @@ priv fn State.read_own(mut state: State, name: str, mut w: Words, program: progs
             let i = state.entity_in(mut w)?
             state.vm.entities[i].removed_at = .None
         }
-        _ => fail w.error("nothing is called bq.${words.printable(name)}")
+        _ => state.read_one_of_several(name, mut w, program)?
     }
 }
 
+/// Reads a line of one of the groups above, or of a journey.
+priv fn State.read_one_of_several(mut state: State, name: str, mut w: Words, program: progs.Program) fails { SaveError } {
+    if ShelfLine.from_name(name) is .Some(what) { return read_shelf(mut state.vm, what, mut w)? }
+    if ClientLine.from_name(name) is .Some(what) { return state.read_client(what, mut w)? }
+    if JourneyLine.from_name(name) is .Some(what) { return state.read_journey(what, mut w, program)? }
+    let .Some(what) = SceneryLine.from_name(name) else { fail w.error("nothing is called bq.${words.printable(name)}") }
+    let scenery = state.scenery.take() ?? []
+    scenery.append_move(w.events(what)?)
+    state.scenery = .Some(scenery)
+}
+
 /// Reads more about a player who has a place already, or what the server says about itself.
-priv fn State.read_client(mut state: State, name: str, mut w: Words) fails { SaveError } {
+priv fn State.read_client(mut state: State, what: ClientLine, mut w: Words) fails { SaveError } {
     let place = w.count()?
-    if name == "info" && place == 0 { return state.info.set(w.next()?, w.next()?) }
+    if what is .Info && place == 0 { return state.info.set(w.next()?, w.next()?) }
     let .Some(.Some(client)) = state.clients.get_cloned(place.wrapping_sub(1)) else { fail w.error("there is no player $place") }
-    match name {
-        "class" => {
+    match what {
+        .Class => {
             client.class = w.integer()?.to_u8()
             client.input.crouch = w.flag()?
         }
-        "bot" => client.machine = .Nobody
-        "info" => client.info.set(w.next()?, w.next()?)
-        "prompt" => {
+        .Bot => client.machine = .Nobody
+        .Info => client.info.set(w.next()?, w.next()?)
+        .Prompt => {
             let marked = w.count()?
             let push = Push.from_name(w.name()?) ?? fail w.error("there is no such push")
             client.prompt = .Some(Prompt { marked, push, due: w.time()?, text: w.next()? })
         }
-        _ => {
+        .Choice => {
             let .Some(prompt) = client.prompt.take() else { fail w.error("there is no question to answer") }
             prompt.choices.push(Choice { impulse: w.float()?, text: w.next()? })
             client.prompt = .Some(prompt)
@@ -134,11 +150,11 @@ priv fn State.read_client(mut state: State, name: str, mut w: Words) fails { Sav
 }
 
 /// Reads a buffer or a hash table, or something in the last one.
-priv fn read_shelf(mut vm: qcvm.State, name: str, mut w: Words) fails { SaveError } {
-    match name {
-        "buffer" => vm.buffers.push((w.count()?, qcvm.Buffer { texts: [] }))
-        "table" => vm.tables.push((w.count()?, qcvm.TableState { kind: w.kind()? }))
-        "text" => {
+priv fn read_shelf(mut vm: qcvm.State, what: ShelfLine, mut w: Words) fails { SaveError } {
+    match what {
+        .Buffer => vm.buffers.push((w.count()?, qcvm.Buffer { texts: [] }))
+        .Table => vm.tables.push((w.count()?, qcvm.TableState { kind: w.kind()? }))
+        .Text => {
             let last = vm.buffers.len()
             if last == 0 { fail w.error("a text comes before the first buffer") }
             let place = w.count()?
@@ -147,7 +163,7 @@ priv fn read_shelf(mut vm: qcvm.State, name: str, mut w: Words) fails { SaveErro
             while vm.buffers[last - 1].1.texts.len() <= place { vm.buffers[last - 1].1.texts.push(.None) }
             vm.buffers[last - 1].1.texts[place] = .Some(text)
         }
-        _ => {
+        .Cell => {
             let last = vm.tables.len()
             if last == 0 { fail w.error("a value comes before the first hash table") }
             let kind = w.kind()?
@@ -228,19 +244,19 @@ priv fn Words.share(mut w: Words) -> Option<f32> fails { SaveError } {
 }
 
 /// Reads what `Event.push_to` wrote.
-priv fn Words.events(mut w: Words, kind: str) -> Vec<Event> fails { SaveError } {
-    match kind {
-        "static" => [.Static {
+priv fn Words.events(mut w: Words, what: SceneryLine) -> Vec<Event> fails { SaveError } {
+    match what {
+        .Static => [.Static {
             model: w.name()?, frame: w.integer()?, colormap: w.integer()?, skin: w.integer()?
             origin: w.vector()?, angles: w.vector()?, looks: w.looks()?
         }]
-        "effect" => [w.effect()?]
-        "midi" => [.Hexen { to: .Init, what: .Midi { name: w.name()? } }]
-        "ambient" => {
+        .Effect => [w.effect()?]
+        .Midi => [.Hexen { to: .Init, what: .Midi { name: w.name()? } }]
+        .Ambient => {
             let (name, volume, attenuation) = (w.name()?, w.integer()?, w.float()?)
             [.Ambient { origin: w.vector()?, name, volume, attenuation }]
         }
-        _ => {
+        .Message => {
             let bytes = std.text.from_hex(w.name()?) catch { _ => fail w.error("the message isn't made of pairs of digits") }
             let events = try read_message(.Init, bytes, [])
             events.ok() ?? [.Message { to: .Init, bytes }]
