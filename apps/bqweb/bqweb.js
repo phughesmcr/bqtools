@@ -12,6 +12,10 @@ const VIEW = 0;
 const HEAD = 5;
 const PER_SHEET = 9;
 
+/// The bits of a sheet.
+const IS_NEW = 1;
+const HAS_STRAYS = 2;
+
 const IS_OVER = 1;
 const WANTS_MOUSE = 2;
 const WANTS_SCREEN = 4;
@@ -19,6 +23,17 @@ const WANTS_SCREEN = 4;
 /// The files of LibreQuake that lie beside the page. Without music it plays too.
 const FREE_PAKS = ["id1/pak0.pak", "id1/pak1.pak"];
 const FREE_MUSIC = [2, 3, 4, 5, 6, 7, 8, 9, 10, 11].map(track => `id1/music/track${String(track).padStart(2, "0")}.ogg`);
+
+/// Writes a letter that the game's font lacks in the middle of its place, with a shadow, as the game's have a dark edge.
+function write(context, { x, y, width, height, colour, letter }) {
+    context.font = `bold ${height * 9 / 8}px system-ui, sans-serif`;
+    context.textAlign = "center";
+    context.textBaseline = "alphabetic";
+    for (const [off, style] of [[height * 0.075, "#0a0c12"], [0, colour]]) {
+        context.fillStyle = style;
+        context.fillText(letter, x + width / 2 + off, y + height * 7 / 8 + off);
+    }
+}
 
 /// The module, with text and bytes instead of numbers. Its memory moves when it grows, so nothing keeps a view of it.
 export class Game {
@@ -96,8 +111,8 @@ export class Game {
         const [bits, heavy, light, lasts, samples, ...rest] = new Int32Array(this.exports.memory.buffer, at, count);
         const sheets = [];
         for (let i = 0; i < rest.length; i += PER_SHEET) {
-            const [sheet, left, top, width, height, across, down, shade, isNew] = rest.slice(i, i + PER_SHEET);
-            sheets.push({ sheet, left, top, width, height, across, down, shade, isNew: isNew === 1 });
+            const [sheet, left, top, width, height, across, down, shade, news] = rest.slice(i, i + PER_SHEET);
+            sheets.push({ sheet, left, top, width, height, across, down, shade, isNew: (news & IS_NEW) !== 0, hasStrays: (news & HAS_STRAYS) !== 0 });
         }
         return { isOver: (bits & IS_OVER) !== 0, wantsMouse: (bits & WANTS_MOUSE) !== 0, wantsScreen: (bits & WANTS_SCREEN) !== 0, heavy, light, lasts, samples, sheets };
     }
@@ -108,6 +123,14 @@ export class Game {
         const at = this.answer(size);
         if (!this.call("pixels", this.table, sheet, at, size)) throw new Error(`Sheet ${sheet} has another size.`);
         return new Uint8ClampedArray(this.exports.memory.buffer, at, size);
+    }
+
+    /// The letters over a sheet that the game's font lacks, and where they go.
+    strays({ sheet }) {
+        return this.text("strays", this.table, sheet).split("\n").map(line => {
+            const [, x, y, width, height, colour, letter] = /^(-?\d+) (-?\d+) (\d+) (\d+) (\d+) (.*)$/.exec(line);
+            return { x: +x, y: +y, width: +width, height: +height, colour: `#${(+colour).toString(16).padStart(6, "0")}`, letter };
+        });
     }
 
     /// Lends one of the lists for the graphics card to `use`, for as long as that takes. That of the world can be large, so none has
@@ -484,7 +507,9 @@ class Page {
             }
             if (!sheet.isNew || sheet.across * sheet.down === 0) continue;
             if (canvas.width !== sheet.across || canvas.height !== sheet.down) Object.assign(canvas, { width: sheet.across, height: sheet.down });
-            canvas.getContext("2d").putImageData(new ImageData(game.pixels(sheet), sheet.across, sheet.down), 0, 0);
+            const context = canvas.getContext("2d");
+            context.putImageData(new ImageData(game.pixels(sheet), sheet.across, sheet.down), 0, 0);
+            if (sheet.hasStrays) for (const stray of game.strays(sheet)) write(context, stray);
         }
         for (const canvas of canvases) canvas.hidden = !canvas.isWanted;
     }

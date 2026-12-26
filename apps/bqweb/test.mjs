@@ -56,6 +56,16 @@ goOn(game, 60);
 game.call("aim", game.table, 200, 0, now);
 assert.ok(goOn(game, 1).sheets.find(({ sheet }) => sheet === VIEW).isNew, "the view turns with the mouse");
 
+// What the game's letters lack comes with its place, and the page writes it.
+press(game, "KeyT", "t");
+press(game, "KeyE", "é");
+const said = goOn(game, 1).sheets.find(({ hasStrays }) => hasStrays);
+assert.ok(said && game.pixels(said).length === said.width * said.height * 4, "that sheet has all of the window's pixels");
+const [stray, ...others] = game.strays(said);
+assert.ok(others.length === 0 && stray.letter === "é" && stray.width === stray.height && stray.x > stray.y, "one letter is missing");
+press(game, "Escape");
+assert.ok(!goOn(game, 1).sheets.some(({ hasStrays }) => hasStrays));
+
 press(game, "F6");
 goOn(game, 2);
 const kept = [...game.kept(now)];

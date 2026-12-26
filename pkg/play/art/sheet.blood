@@ -17,6 +17,12 @@ pub enum Mark {
     Text { text: str, x: i32, y: i32, font: Font }
     /// The same with letters that are twice as wide and high, or in the game's own large ones.
     Large { text: str, x: i32, y: i32, font: Font }
+    /// A picture made as wide and high as that. The share of it hides what's behind.
+    Stretched { name: str, x: i32, y: i32, width: i32, height: i32, share: f32 }
+    /// A dark ground for text, of which that share hides what's behind.
+    Shade { x: i32, y: i32, width: i32, height: i32, share: f32 }
+    /// A box in a colour of the palette.
+    Fill { x: i32, y: i32, width: i32, height: i32, colour: u8 }
 }
 
 /// How the game's letters look.
@@ -69,6 +75,35 @@ pub fn Sheet.draw(mut s: Sheet, art: Art, marks: [Mark], x: i32, y: i32, ground:
             .Ground { name, x: right, y: down } => s.stamp(art, name, (0, std.i32.MAX), x + right, y + down, ground)
             .Text { text, x: right, y: down, font } => s.write(art, text, x + right, y + down, font, 1)
             .Large { text, x: right, y: down, font } => if art.has_large(text) { s.write_large(art, text, x + right, y + down) } else { s.write(art, text, x + right, y + down, font, 2) }
+            .Stretched { name, x: right, y: down, width, height, share } => s.stretch(art, name, (x + right, y + down), (width, height), share)
+            .Shade { x: right, y: down, width, height, share } => s.fill(x + right, y + down, width, height, ink_of(DARK) & ~render.OPAQUE | hiding(share))
+            .Fill { x: right, y: down, width, height, colour } => if colour.to_u64() < art.colours.len() { s.fill(x + right, y + down, width, height, art.colours[colour.to_u64()]) }
+        }
+    }
+}
+
+/// The part of a colour that says how much it hides.
+priv fn hiding(share: f32) -> u32 { (std.f32.clamp(share, 0.0, 1.0) * 255.0).round().to_u32() << 24 }
+
+/// Gives a box one colour, as far as it's on the sheet.
+priv fn Sheet.fill(mut s: Sheet, x: i32, y: i32, width: i32, height: i32, colour: u32) {
+    for down in std.num.max(y, 0)..std.num.max(std.num.min(y + height, s.height.to_i32()), 0) {
+        for right in std.num.max(x, 0)..std.num.max(std.num.min(x + width, s.width.to_i32()), 0) { s.pixels[down.to_u64() * s.width + right.to_u64()] = colour }
+    }
+}
+
+/// Draws a picture in another size. It has no holes.
+priv fn Sheet.stretch(mut s: Sheet, art: Art, name: str, corner: (i32, i32), size: (i32, i32), share: f32) {
+    let .Some(stamp) = art.stamp(name) else { return }
+    if size.0 <= 0 || size.1 <= 0 { return }
+    let hides = hiding(share)
+    for down in 0..size.1 {
+        let y = corner.1 + down
+        if y < 0 || y >= s.height.to_i32() { continue }
+        let row = down.to_u64() * stamp.height / size.1.to_u64() * stamp.width
+        for right in std.num.max(-corner.0, 0)..std.num.min(size.0, s.width.to_i32() - corner.0) {
+            let texel = stamp.texels[row + right.to_u64() * stamp.width / size.0.to_u64()]
+            s.pixels[y.to_u64() * s.width + (corner.0 + right).to_u64()] = art.colours[texel.to_u64()] & ~render.OPAQUE | hides
         }
     }
 }
@@ -86,7 +121,7 @@ priv fn Sheet.stamp(mut s: Sheet, art: Art, name: str, rows: (i32, i32), x: i32,
     let .Some(stamp) = art.stamp(name) else { return }
     let first = std.num.min(rows.0.to_u64(), stamp.height)
     let count = std.num.min(rows.1.to_u64(), stamp.height - first)
-    let hides = (std.f32.clamp(share, 0.0, 1.0) * 255.0).round().to_u32() << 24
+    let hides = hiding(share)
     s.put(stamp.texels[first * stamp.width..], stamp.width, (stamp.width, count), x, y, 1, HOLE) { texel => art.colours[texel.to_u64()] & ~render.OPAQUE | hides }
 }
 
@@ -96,18 +131,144 @@ priv fn Sheet.dye(mut s: Sheet, art: Art, name: str, x: i32, y: i32, dyes: [u8; 
     s.put(stamp.texels, stamp.width, (stamp.width, stamp.height), x, y, 1, HOLE) { texel => art.colours[dyes[texel.to_u64()].to_u64()] }
 }
 
-/// Writes a line in the game's letters, so many times as large. It has none beyond ASCII.
+/// Writes a line in the game's letters, so many times as large. The place of one that they lack stays empty.
 priv fn Sheet.write(mut s: Sheet, art: Art, text: str, x: i32, y: i32, font: Font, times: u64) {
     if !art.has_letters() { return }
-    let at = x
     if font == .Small { return s.write_small(art, text, x, y) }
-    for character in text.chars() {
-        let letter = numbered(if character < 128 { character.to_u8() } else if character == NO_BREAK { ' ' } else { '?' }, font, art.is_hexen())
+    for cell in cells_in(text) {
+        let .Some((letter, tint)) = cell.picture(text, font, art.is_hexen()) else { continue }
         let from = letter / LETTERS_IN_ROW * LETTER.to_u64() * wad.LETTERS_SIDE + letter % LETTERS_IN_ROW * LETTER.to_u64()
-        s.put(art.letters[from..], wad.LETTERS_SIDE, (LETTER.to_u64(), LETTER.to_u64()), at, y, times, 0) { texel => art.colours[texel.to_u64()] }
-        at += LETTER * times.to_i32()
+        s.put(art.letters[from..], wad.LETTERS_SIDE, (LETTER.to_u64(), LETTER.to_u64()), x + cell.column.to_i32() * LETTER * times.to_i32(), y, times, 0) { texel => tinted(art.colours[texel.to_u64()], tint) }
     }
 }
+
+/// A colour of the palette with less red, green and blue.
+priv fn tinted(colour: u32, tint: [f32; 3]) -> u32 {
+    let part = colour & render.OPAQUE
+    for i in 0..3 {
+        let shift = i.to_u32() * 8
+        part |= ((colour >> shift & 255).to_f32() * tint[i]).round().to_u32() << shift
+    }
+    part
+}
+
+/// A letter of a line: which bytes it has, and which columns of the line.
+@derive(Copy)
+priv struct Cell {
+    from: u64
+    end: u64
+    column: u64
+    width: u64
+}
+
+/// The letters of a line. One can be made of several characters, or as wide as two.
+priv fn cells_in(text: str) -> Vec<Cell> {
+    let cells: Vec<Cell> = []
+    let (at, column) = (0u64, 0u64)
+    while at < text.len() {
+        // The game's pictures below the space have a width too.
+        let is_plain = text.byte(at) < 128 && (at + 1 == text.len() || text.byte(at + 1) < 128)
+        let (end, width) = if is_plain { (at + 1, 1u64) } else { (text.cluster_at(at).end, text.cluster_at(at).width) }
+        cells.push(Cell { from: at, end, column, width })
+        at = end
+        column += width
+    }
+    cells
+}
+
+/// How many columns a line has.
+fn columns(text: str) -> u64 {
+    let count: u64 = 0
+    for cell in cells_in(text) { count += cell.width }
+    count
+}
+
+/// The character of a letter that's made of just one.
+priv fn only_character(letter: str) -> Option<u32> {
+    let found: Option<u32> = .None
+    for c in letter.chars() {
+        if found is .Some(_) { return .None }
+        found = .Some(c)
+    }
+    found
+}
+
+/// The number of a letter's picture, and what to multiply its colours with. The game's font lacks most of those beyond ASCII.
+priv fn Cell.picture(p: Cell, text: str, font: Font, is_hexen: bool) -> Option<(u64, [f32; 3])> {
+    let first = only_character(text[p.from..p.end])?
+    if lettered(first) is .Some((glyph, tint)) { return .Some((if is_hexen && glyph >= 128 { glyph.to_u64() + 128 } else { glyph.to_u64() }, tint)) }
+    if first == NO_BREAK { return .Some((' ', [1.0; 3])) }
+    if first < 128 { .Some((numbered(first.to_u8(), font, is_hexen), [1.0; 3])) } else { .None }
+}
+
+/// A letter that the game's font lacks, for the app to draw in a font of its own.
+@derive(Eq, Show)
+pub struct Stray {
+    pub text: str
+    /// The place that's empty for it, in the sheet's texels.
+    pub x: i32
+    pub y: i32
+    pub width: i32
+    pub height: i32
+    /// The colour of the letters around it, as 0xRRGGBB.
+    pub colour: u32
+}
+
+/// All such letters in these marks.
+pub fn Layout.strays(l: Layout, art: Art, marks: [Mark], tone: render.Tone) -> Vec<Stray> {
+    let strays: Vec<Stray> = []
+    let numbers = tone.numbers()
+    for mark in marks {
+        let (text, x, y, font, times) = match mark {
+            .Text { text, x, y, font } => (text.clone(), x, y, font, 1i32)
+            .Large { text, x, y, font } => (text.clone(), x, y, font, 2i32)
+            _ => continue
+        }
+        if text.is_ascii() { continue }
+        for cell in cells_in(text) {
+            if cell.width == 0 || cell.picture(text, font, art.is_hexen()) is .Some(_) { continue }
+            strays.push(Stray { text: text[cell.from..cell.end].clone(), x: l.x + x + cell.column.to_i32() * LETTER * times, y: l.y + y, width: cell.width.to_i32() * LETTER * times, height: LETTER * times, colour: toned(art.ink(font), numbers) })
+        }
+    }
+    strays
+}
+
+/// What a colour becomes with the brightness that the player chose.
+priv fn toned(colour: u32, numbers: [u32; 768]) -> u32 {
+    numbers[(colour >> 16 & 255).to_u64()] << 16 | numbers[256 + (colour >> 8 & 255).to_u64()] << 8 | numbers[512 + (colour & 255).to_u64()]
+}
+
+/// The brightest colour that much of the letters has. Their edges are darker.
+priv fn Art.ink(a: Art, font: Font) -> u32 {
+    let counts = [0u64; 256]
+    for byte in 65..91u8 {
+        let letter = numbered(byte, font, a.is_hexen())
+        for y in 0..LETTER.to_u64() {
+            for x in 0..LETTER.to_u64() {
+                let texel = a.letters[(letter / LETTERS_IN_ROW * LETTER.to_u64() + y) * wad.LETTERS_SIDE + letter % LETTERS_IN_ROW * LETTER.to_u64() + x]
+                if texel != 0 { counts[texel.to_u64()] += 1 }
+            }
+        }
+    }
+    let all: u64 = 0
+    for count in counts { all += count }
+    // From the brightest colour on, until enough of the letters is as bright or brighter.
+    let (seen, last) = (0u64, 0u32)
+    let left: Vec<(u32, u32, u64)> = [(brightness_of(a.colours[i]), a.colours[i], counts[i]) for i in 1..std.num.min(counts.len(), a.colours.len()) if counts[i] > 0]
+    left.sort_by_key { one => ~one.0 }
+    for (_, colour, count) in left {
+        last = colour
+        seen += count
+        if seen * MUCH >= all { break }
+    }
+    ink_of(last) & ~render.OPAQUE
+}
+
+/// One texel in so many of the letters is much of them.
+priv const MUCH: u64 = 12
+
+/// How bright a colour of the palette looks.
+priv fn brightness_of(colour: u32) -> u32 { (colour & 255) * 3 + (colour >> 8 & 255) * 6 + (colour >> 16 & 255) }
 
 /// The space at which no line ends.
 priv const NO_BREAK: u32 = 0xa0
