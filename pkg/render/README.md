@@ -226,7 +226,7 @@ A level comes with samples of its light, one every 16 texels or so. A pixel gets
 
 Light makes a texture up to twice as bright as it was painted. If it would be more, all of it is turned down, so that it keeps its hue. The last 32 colours of the palette but one shine by themselves, on top of the light on them. All of that is as in FTEQW, and a level without light looks as it was painted.
 
-Quake's own renderer had only white light, in 64 steps of brightness, and every step took its colours from the palette. This one has all colours of light and no steps, so a dark corner has no bands in it. Coloured light comes from a `.lit` file, or from the block `RGBLIGHTING` in the level. Where the block `DECOUPLED_LM` has finer samples for the faces, they are used.
+Quake's own renderer had only white light, in 64 steps of brightness, and every step took its colours from the palette. This one has all colours of light and no steps, so a dark corner has no bands in it. Coloured light comes from a `.lit` file, or from the block `RGBLIGHTING` in the level. Where the block `DECOUPLED_LM` has finer samples for the faces, they are used. The starts of `e1m1` and `start` were drawn with the light that ericw-tools puts into these blocks, `LMSHIFT` and `LIGHTGRID_OCTREE`, and look right with each.
 
 An explosion, a rocket or a shot lights up what's around it for as long as it's there. The scene says where such lamps are in this frame, how far each one reaches, and its colour, which can be more than 1:
 
