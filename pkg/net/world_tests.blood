@@ -1,0 +1,120 @@
+/// Tests of what a server does with strangers who speak QuakeWorld's protocol.
+namespace net
+
+priv fn world_host(places: u64) -> Host {
+    let h = new_host(places)
+    h.speaks_world = true
+    h
+}
+
+/// The number that the host gives out at `now`.
+priv fn Host.ask_number(mut h: Host, now: u64, from: std.sys.SocketAddr) -> Option<i32> {
+    let came = h.answers(now, from, [qw.Question.Challenge.write()])
+    let last = came.try_pop()?
+    match qw.Answer.read(last)? {
+        .Challenge { number, .. } => .Some(number)
+        _ => .None
+    }
+}
+
+priv fn asking_in(number: i32) -> Vec<u8> {
+    let info = words.Info.default()
+    info.set(b"name", b"Ann")
+    qw.Question.Connect { port: 5, challenge: number, info, extras: qw.WANTED }.write()
+}
+
+/// Has somebody ask for a number and join with it.
+priv fn Host.admit_world(mut h: Host, now: u64, from: std.sys.SocketAddr) -> Vec<Vec<u8>> {
+    let number = h.ask_number(now, from) ?? 0
+    h.answers(now, from, [asking_in(number)])
+}
+
+priv fn refusal_of(why: str) -> Vec<Vec<u8>> { [qw.Answer.Print { text: std.bytes.of_str(why) }.write()] }
+
+test "a stranger with QuakeWorld's protocol gets a short answer at most, and only from a host that wants them" {
+    let questions: Vec<qw.Question> = [.Challenge, .Status, .Servers]
+    let h = world_host(8)
+    h.players = Vec.filled(8, PlayerInfo { number: 0, name: b"A long name".to_vec(), colours: 0, frags: 0, seconds: 0 })
+    for question in questions {
+        let asked = question.write()
+        let length = asked.len()
+        // Every packet carries 28 bytes more.
+        for answer in h.answers(SECOND, player_address(), [asked]) { assert (answer.len() + 28) * 2 <= (length + 28) * 3 }
+    }
+    assert h.answers(SECOND, player_address(), Vec.filled(1000, qw.Question.Challenge.write())).len() < 40
+    assert h.answers(SECOND, player_address().with_port(9), [asking_in(1)]).len() == 0
+    h.speaks_world = false
+    assert h.answers(9 * SECOND, player_address(), [qw.Question.Challenge.write()]).is_empty()
+}
+
+test "nobody joins with QuakeWorld's protocol without the right number" {
+    let h = world_host(8)
+    let now = 1000 * SECOND
+    let number = h.ask_number(now, player_address()) ?? 0
+    let elsewhere = address("192.168.1.21:4000")
+    let too_late = refusal_of("That took too long. Please try again.\n")
+    assert h.answers(now, player_address(), [asking_in(number ^ 1)]) == too_late
+    assert h.answers(now, elsewhere, [asking_in(number)]) == too_late
+    assert h.answers(now + 61 * SECOND, player_address(), [asking_in(number)]) == too_late
+    assert h.take_events().is_empty()
+    // Half a minute later it's still good.
+    assert h.answers(now + 29 * SECOND, player_address(), [asking_in(number)]) == [qw.Answer.Welcome.write()]
+    assert h.take_events().len() == 1
+}
+
+test "whoever asks both ways joins with QuakeWorld's protocol" {
+    let h = world_host(2)
+    let asked = Question.Connect.write()
+    asked.push_bytes(b"\x01\x22\0\0\0\0\0getchallenge 1 \"FTE-Quake\"\n\0")
+    asked[3] = asked.len().to_u8()
+    assert h.answers(SECOND, player_address(), [asked.clone()]).is_empty()
+    assert h.answers(SECOND, player_address(), [Question.Connect.write()]).len() == 2
+    h.speaks_world = false
+    assert h.answers(SECOND, player_address(), [asked]).len() == 2
+}
+
+test "asking twice joins once, and whoever starts over later gets in again" {
+    let h = world_host(2)
+    let now = 1000 * SECOND
+    for i in 0..3 { assert h.admit_world(now + i * 2 * SECOND, player_address()) == [qw.Answer.Welcome.write()] }
+    assert h.take_events().len() == 1
+    let channel = qw.Channel.new(now, .Player { port: 5 })
+    h.receive(now + 5 * SECOND, player_address(), channel.next_packet([]))
+    let _ = h.admit_world(now + 6 * SECOND, player_address())
+    let events = h.take_events()
+    assert events.len() == 3 && events[0] is .Packet { .. } && events[1] == .Left { player: 0, reason: .Reconnected } && events[2] is .JoinedWorld { player: 0, .. }
+    // The same machine can also come back with Quake's own protocol.
+    h.admit(now + 7 * SECOND, player_address())
+    assert h.take_events() == [Event.Left { player: 0, reason: .Reconnected }, .Joined { player: 0 }]
+}
+
+test "players of both protocols share the places" {
+    let h = world_host(2)
+    h.admit(SECOND, player_address())
+    let other = player_address().with_port(9)
+    assert h.admit_world(SECOND, other) == [qw.Answer.Welcome.write()]
+    assert h.admit_world(SECOND, player_address().with_port(10)) == refusal_of("Server is full.\n")
+    assert h.address_of(1) == .Some(other)
+    h.dismiss(1, "Go away")
+    assert h.address_of(1) is .None && h.take_letters().len() == 3
+    h.tick(62 * SECOND)
+    assert h.take_events().len() == 3
+}
+
+test "whatever comes from a stranger or a player, a host goes on" (seed: u64) {
+    let random = std.rand.seeded(seed)
+    let h = world_host(2)
+    let _ = h.admit_world(SECOND, player_address())
+    for _ in 0..200 {
+        let junk = [random.below(256).to_u8() for _ in 0..random.below(80)]
+        if random.below(2) == 0 {
+            junk = [0xff, 0xff, 0xff, 0xff]
+            let words = ["connect", "28", "5", "\"", "\\name\\Ann", "getchallenge", "\n", "status", "0x58455446", "-1", "99999999999999999999"]
+            for _ in 0..random.below(9) { junk.push_str("${words[random.below(words.len())]} ") }
+        }
+        h.receive(2 * SECOND, player_address().with_port(random.below(2).to_u16() + 4000), junk)
+        let _ = h.take_letters()
+    }
+    let places = [player for player in 0u64..4 if h.address_of(player) is .Some(_)]
+    assert places.len() <= 2
+}

@@ -1,0 +1,357 @@
+/// Tests of players with QuakeWorld's protocol, who sit in the same game as all others.
+namespace serve
+
+/// A `Party` with players of that kind too.
+priv struct Mixed {
+    party: Party
+    rovers: Vec<Rover> = []
+    /// Of a hundred packets, so many get lost, either way.
+    loss: u64 = 0
+    random: std.rand.Rng = std.rand.seeded(7)
+}
+
+/// The machine of such a player, which works out where the player is as soon as a key is down.
+priv struct Rover {
+    guest: qw.Guest
+    address: std.sys.SocketAddr
+    step: movement.Step = movement.Step { milliseconds: 20 }
+    level: Option<qw.Level> = .None
+    rules: movement.Rules = movement.Rules {}
+    /// The player's body in the last answer, and all others in it.
+    own: Option<qw.Player> = .None
+    others: Vec<qw.Player> = []
+    seen: Vec<qw.Seen> = []
+    /// Everything else that the server said, oldest first.
+    heard: Vec<qw.Message> = []
+    commands: Vec<str> = []
+    changes: u64 = 0
+    ending: Option<qw.Ending> = .None
+    is_playing: bool = false
+}
+
+priv fn mixed(places: u64) -> Mixed needs { qcvm.Console } fails { progs.Error, bsp.Error, qcvm.Fault.Kind } { Mixed { party: party(protocol.RMQ, places)? } }
+
+priv fn Mixed.invite(mut m: Mixed, name: str) {
+    let info = words.Info.default()
+    for (key, value) in [("name", name.clone()), ("topcolor", "4"), ("bottomcolor", "5"), ("*z_ext", "4"), ("rate", "100000")] { info.set(std.bytes.of_str(key), std.bytes.of_str(value)) }
+    let address = std.sys.SocketAddr.localhost(5000 + m.rovers.len().to_u16())
+    m.rovers.push(Rover { guest: qw.Guest.new(m.party.service.host.address, 9, info), address })
+}
+
+/// Gives something the looks of the level itself, since the game of the tests has no other models.
+priv fn Mixed.show(mut m: Mixed, e: qcvm.Entity) fails { qcvm.Fault.Kind } {
+    m.party.server.vm.set_word(e, .Model, m.party.server.vm.word(qcvm.WORLD, .Model)?)?
+    m.party.server.vm.set_float(e, .Modelindex, 1.0)?
+    m.party.server.link(e)?
+}
+
+/// Puts everybody on the floor, apart from each other, where they can be seen and walk. The game of the tests doesn't.
+priv fn Mixed.stand_up(mut m: Mixed) fails { qcvm.Fault.Kind } {
+    for e in m.party.server.players() {
+        m.party.server.have_walk(e, qcvm.vec3(0.0, e.index.to_f32() * 60.0 - 120.0, 24.03125))?
+        m.show(e)?
+    }
+}
+
+priv fn Mixed.is_lost(mut m: Mixed) -> bool { m.random.below(100) < m.loss }
+
+/// Lets some frames go by. In each, every machine sends a packet.
+priv fn Mixed.run(mut m: Mixed, frames: u64) needs { qcvm.Console } fails { qcvm.Fault.Kind } {
+    for _ in 0..frames {
+        let now = m.party.now + 20 * net.MILLISECOND
+        for i in 0..m.rovers.len() {
+            let _ = m.rovers[i].guest.tick(now, m.rovers[i].step)
+            m.rovers[i].step.impulse = 0
+            for packet in m.rovers[i].guest.take_packets() {
+                if !m.is_lost() { m.party.service.host.receive(now, m.rovers[i].address, packet) }
+            }
+        }
+        // As in `Party.run`, whose machines take the letters. So take those for the others first.
+        m.party.now = now
+        speak(mut m.party.machines, mut m.party.service.host, now)
+        m.party.service.hear(mut m.party.server, now)
+        m.party.failures += m.party.server.frame(FRAME)?.len()
+        let events = m.party.server.take_events()
+        m.party.service.tell(mut m.party.server, events, now)
+        for letter in m.party.service.host.take_letters() {
+            deliver(mut m.party.machines, letter, m.party.service.host.address, now)
+            for i in 0..m.rovers.len() {
+                if m.rovers[i].address == letter.to && !m.is_lost() { m.rovers[i].guest.receive(now, m.party.service.host.address, letter.bytes) }
+            }
+        }
+        for rover in mut m.rovers { rover.listen() }
+    }
+}
+
+priv fn Rover.listen(mut r: Rover) {
+    for news in r.guest.take_news() {
+        match news {
+            .Level(level) => {
+                r.rules = level.welcome.rules
+                r.level = .Some(level.clone())
+                r.guest.ready(1)
+            }
+            .Heard { heard, .. } => {
+                if heard.sight is .Some(seen) {
+                    r.seen = seen.clone()
+                    r.others = []
+                }
+                for message in heard.messages { r.take(message) }
+            }
+            .Command { line } => r.commands.push(std.text.from_utf8_lossy(line))
+            .Playing => r.is_playing = true
+            .Changing => {
+                r.changes += 1
+                r.is_playing = false
+            }
+            .Over(ending) => r.ending = .Some(ending.clone())
+            _ => {}
+        }
+    }
+}
+
+priv fn Rover.take(mut r: Rover, message: qw.Message) {
+    match message {
+        .Player(player) => {
+            if r.level is .Some(level) && level.welcome.player == .Some(player.player) { r.own = .Some(player.clone()) } else { r.others.push(player.clone()) }
+        }
+        .MaxSpeed(speed) => r.rules.max_speed = speed
+        .OwnGravity(gravity) => r.rules.own_gravity = gravity
+        other => r.heard.push(other.clone())
+    }
+}
+
+priv fn Rover.body(r: Rover) -> qw.Player fails { std.NotFound } { r.own.clone() ?? fail std.NotFound {} }
+
+priv fn Rover.has_heard(r: Rover, message: qw.Message) -> bool { r.heard.contains(message) }
+
+test "players of both protocols join one game, and see and hear each other" {
+    provide { qcvm.Console.Null } {
+        let m = mixed(4)?
+        m.party.invite("Ann")
+        m.invite("Bob")
+        m.run(60)?
+        m.stand_up()?
+        m.run(5)?
+        assert m.party.failures == 0 && m.party.service.failures.is_empty()
+        let rover = m.rovers[0]
+        assert rover.is_playing && m.party.machines[0].signon == 4
+        assert rover.level is .Some(level) && level.models[0] == "maps/start.bsp" && level.welcome.player == .Some(0)
+        let own = rover.body()?
+        let number = own.player
+        assert number == 0 && rover.others.len() == 1 && rover.others[0].player == 1 - number
+        assert rover.has_heard(.UserSetting { player: 1 - number, name: b"name".to_vec(), value: b"Ann".to_vec() })
+        assert rover.has_heard(.Common(.Stat { stat: qw.STAT_HEALTH, value: 100 }))
+        assert m.party.machines[0].heard.contains(.Name { player: number, name: b"Bob".to_vec() })
+        assert m.party.machines[0].heard.contains(.Colours { player: number, colours: 0x45 })
+        assert m.party.machines[0].looks.contains(number.to_u32() + 1)
+        m.rovers[0].guest.command(b"say \"hello\"")
+        m.party.machines[0].say("say hi")
+        m.run(5)?
+        assert m.party.machines[0].take_prints().contains("Bob: hello")
+        assert m.rovers[0].has_heard(.Print { kind: .Chat, text: b"Ann: hi\n".to_vec() })
+    }
+}
+
+test "a player's machine is right about where the player is, whatever gets lost" (seed: u64) {
+    provide { qcvm.Console.Null } {
+        let m = mixed(1)?
+        m.invite("Ann")
+        m.run(60)?
+        m.stand_up()?
+        m.run(5)?
+        let start = m.rovers[0].body()?
+        let random = std.rand.seeded(seed)
+        m.random = std.rand.seeded(seed)
+        m.loss = 20
+        for _ in 0..30 {
+            m.rovers[0].step = movement.Step {
+                milliseconds: 20, angles: bsp.vec3(0.0, random.below(360).to_f32(), 0.0), forward: 400.0, buttons: random.below(4).to_u8()
+            }
+            m.run(3)?
+        }
+        // Once nothing gets lost any more, both sides have the same.
+        m.loss = 0
+        m.rovers[0].step = movement.Step { milliseconds: 20 }
+        m.run(150)?
+        let own = m.rovers[0].body()?
+        assert own.origin == place(m.party.server.vm.vector(qcvm.Entity.at(1), .Origin)?) && own.velocity == bsp.vec3(0.0, 0.0, 0.0)
+        assert own.origin != start.origin && m.party.failures == 0 && m.party.service.failures.is_empty()
+    }
+}
+
+test "nobody gets ahead with steps that take longer than they should" {
+    provide { qcvm.Console.Null } {
+        let m = mixed(2)?
+        for name in ["Ann", "Eve"] { m.invite(name) }
+        m.run(60)?
+        m.stand_up()?
+        m.run(5)?
+        let starts = [m.rovers[0].body()?.origin, m.rovers[1].body()?.origin]
+        m.rovers[0].step = movement.Step { milliseconds: 20, forward: 200.0 }
+        m.rovers[1].step = movement.Step { milliseconds: 100, forward: 200.0 }
+        m.run(20)?
+        let ways = [m.rovers[i].body()?.origin.x - starts[i].x for i in 0..2]
+        // At most, Eve has saved up half a second.
+        assert ways[0] > 20.0 && ways[1] < ways[0] + 100.0
+    }
+}
+
+test "a player from whom nothing comes falls all the same, and is gone after a while" {
+    provide { qcvm.Console.Null } {
+        let m = mixed(1)?
+        m.invite("Ann")
+        m.run(60)?
+        m.stand_up()?
+        let e = qcvm.Entity.at(1)
+        let start = m.party.server.vm.vector(e, .Origin)?
+        m.party.server.vm.set_vector(e, .Origin, qcvm.Vec3 { z: start.z + 40.0, ..start })?
+        m.loss = 100
+        m.run(80)?
+        assert (m.party.server.vm.vector(e, .Origin)?.z - start.z).abs() < 1.0
+        m.party.now += 61 * net.SECOND
+        m.run(3)?
+        assert m.party.service.is_empty() && m.party.server.players().is_empty()
+    }
+}
+
+test "what a player sees is right again after every loss" (seed: u64) {
+    provide { qcvm.Console.Null } {
+        let m = mixed(2)?
+        m.invite("Ann")
+        m.run(60)?
+        m.random = std.rand.seeded(seed)
+        m.loss = 30
+        let things: Vec<qcvm.Entity> = []
+        for i in 0..40 {
+            let e = m.party.server.vm.spawn()?
+            m.party.server.vm.set_vector(e, .Origin, qcvm.vec3(i.to_f32(), 0.0, 0.0))?
+            m.show(e)?
+            things.push(e)
+        }
+        for _ in 0..60 {
+            let e = things[m.random.below(things.len())]
+            m.party.server.vm.set_vector(e, .Origin, qcvm.vec3(m.random.below(100).to_f32(), 5.0, 0.0))?
+            m.party.server.vm.set_float(e, .Modelindex, m.random.below(2).to_f32())?
+            m.run(1)?
+        }
+        m.loss = 0
+        m.run(5)?
+        let shown = [e for e in things if m.party.server.vm.float(e, .Modelindex)? != 0.0]
+        assert m.rovers[0].seen.map({ one => one.entity }) == shown.map({ e => e.index })
+        for i in 0..shown.len() { assert m.rovers[0].seen[i].look.origin == place(m.party.server.vm.vector(shown[i], .Origin)?) }
+    }
+}
+
+test "players of both protocols come along to the next level" {
+    provide { qcvm.Console.Null } {
+        let m = mixed(2)?
+        m.party.invite("Ann")
+        m.invite("Bob")
+        m.run(60)?
+        let _ = m.party.server.enter_level("next", level()?)?
+        m.party.service.enter(m.party.server, "next", m.party.now)?
+        assert m.party.server.players().is_empty()
+        m.run(60)?
+        assert m.party.server.players().len() == 2 && m.party.failures == 0
+        let rover = m.rovers[0]
+        assert rover.is_playing && rover.changes == 1 && rover.level is .Some(level) && level.welcome.count == 2 && level.models[0] == "maps/next.bsp"
+    }
+}
+
+test "a player hears of shots, kicks, new rules and the end of the level" {
+    provide { qcvm.Console.Null } {
+        let m = mixed(1)?
+        m.invite("Ann")
+        m.run(60)?
+        let e = qcvm.Entity.at(1)
+        m.rovers[0].heard.clear()
+        m.party.server.vm.set_vector(e, .Punchangle, qcvm.vec3(-4.0, 0.0, 0.0))?
+        m.party.server.vm.set_float(e, .Effects, qcserver.EF_MUZZLEFLASH.to_f32())?
+        m.party.server.vm.set_float(e, .Maxspeed, 200.0)?
+        m.party.server.change_setting("sv_gravity", "400")
+        m.party.service.tell(mut m.party.server, [.Intermission { to: .All }], m.party.now)
+        m.run(3)?
+        let rover = m.rovers[0]
+        assert rover.has_heard(.Kick { is_big: true }) && rover.has_heard(.Flash { entity: 1 })
+        assert rover.rules.max_speed == 200.0 && rover.rules.own_gravity == 0.5
+        assert rover.heard.count({ message => message is .Intermission { .. } }) == 1
+    }
+}
+
+test "a slow connection gets fewer answers, and nothing that has to arrive is lost" {
+    provide { qcvm.Console.Null } {
+        let m = mixed(1)?
+        m.invite("Ann")
+        m.run(60)?
+        m.rovers[0].guest.command(b"setinfo rate 1")
+        m.run(5)?
+        m.rovers[0].heard.clear()
+        for i in 0..20 { m.party.service.announce("line $i") }
+        m.run(200)?
+        let rover = m.rovers[0]
+        assert rover.heard.any { message => message is .Choked { packets } && packets > 0 }
+        for i in 0..20 { assert rover.has_heard(.Print { kind: .Important, text: std.bytes.of_str("line $i\n") }) }
+    }
+}
+
+/// Something that the machine of a stranger might send.
+priv fn world_mischief(mut random: std.rand.Rng, packet: u32) -> Vec<u8> {
+    let w = qw.Writer.new()
+    let junk: Vec<u8> = []
+    for _ in 0..random.below(6) {
+        match random.below(6) {
+            0 => {
+                let step = movement.Step {
+                    milliseconds: random.below(256).to_u8(), impulse: random.below(256).to_u8(), buttons: random.below(256).to_u8()
+                    angles: bsp.vec3(0.0, random.below(360).to_f32(), 0.0), forward: random.below(65_536).to_f32() - 32_768.0
+                }
+                w.push_request(.Moves(qw.Moves { steps: [step; 3] }), packet)
+            }
+            1 => w.push_request(.Since { packet: random.below(256).to_u8() }, packet)
+            2 => for _ in 0..random.below(60) { junk.push(random.below(256).to_u8()) }
+            _ => {
+                let commands = [
+                    "new", "soundlist 1 0", "soundlist 1 4000000000", "modellist 1 0", "modellist 2 1", "prespawn 1 0 0", "spawn 1 0", "begin 1", "begin 2", "pings"
+                    "setinfo name \"\"", "setinfo rate 1", "setinfo rate nan", "say hi", "kill", "ping", "status", "nextdl 0 0 1", "download maps/start.bsp"
+                ]
+                w.push_request(.Command { text: std.bytes.of_str(commands[random.below(commands.len())]) }, packet)
+            }
+        }
+    }
+    let bytes = w.into_bytes()
+    bytes.push_bytes(junk)
+    bytes
+}
+
+test "whatever the machine of such a player sends, the others play on" (seed: u64) {
+    provide { qcvm.Console.Null } {
+        let random = std.rand.seeded(seed)
+        let m = mixed(3)?
+        m.invite("Ann")
+        m.party.invite("Bob")
+        let eve = std.sys.SocketAddr.localhost(6000)
+        m.party.service.host.receive(m.party.now, eve, qw.Question.Challenge.write())
+        for letter in m.party.service.host.take_letters() {
+            if qw.Answer.read(letter.bytes) is .Some(.Challenge { number, extras }) {
+                m.party.service.host.receive(m.party.now, eve, qw.Question.Connect { port: 1, challenge: number, info: words.Info.default(), extras }.write())
+            }
+        }
+        let channel = qw.Channel.new(m.party.now, .Player { port: 1 })
+        for _ in 0..40 {
+            let bytes = world_mischief(mut random, channel.next_number())
+            let packet = channel.next_packet(bytes)
+            // Hers are cut off here and there.
+            let kept = if random.below(5) == 0 { random.below(packet.len() + 1) } else { packet.len() }
+            m.party.service.host.receive(m.party.now, eve, packet[..kept])
+            if random.below(12) == 0 {
+                let _ = m.party.server.enter_level("next", level()?)?
+                m.party.service.enter(m.party.server, "next", m.party.now)?
+            }
+            m.run(1 + random.below(4))?
+        }
+        m.run(60)?
+        assert m.rovers[0].is_playing && m.rovers[0].ending is .None && m.party.machines[0].signon == 4 && !m.party.machines[0].is_confused
+        assert m.party.failures == 0 && m.party.service.failures.is_empty()
+    }
+}

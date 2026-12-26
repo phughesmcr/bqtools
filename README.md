@@ -234,7 +234,7 @@ This is one Blood workspace. The apps are commands to build and run, and the pac
 | [mp3](pkg/mp3/README.md) | The same for music that comes as MP3 |
 | [protocol](pkg/protocol/README.md) | What a server and its players tell each other, as bytes and as values |
 | [net](pkg/net/README.md) | Connections between a server and its players |
-| [serve](pkg/serve/README.md) | A game for players on other machines |
+| [serve](pkg/serve/README.md) | A game for players on other machines, in Quake's protocol and QuakeWorld's |
 | [movement](pkg/movement/README.md) | How a QuakeWorld player walks, jumps and swims |
 | [qw](pkg/qw/README.md) | QuakeWorld's messages, and a player's side of its connection |
 | [browser](pkg/browser/README.md) | Finds games to join, at home and on the internet |

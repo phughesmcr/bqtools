@@ -22,6 +22,8 @@ struct Seat {
     delay: f32 = 0.0
     /// The level's time when the program last turned the player's head.
     turned: f32 = 0.0
+    /// What there's to know besides if the player speaks QuakeWorld's protocol.
+    world: Option<World> = .None
 }
 
 /// How far the player's machine is with the level. Each step follows from what it says, once and in order.
@@ -48,12 +50,20 @@ priv const REQUESTS: ratelimit.Config = ratelimit.Config.per_second(10, 40)
 priv const TALK_COST: u64 = 10
 
 /// A player who does nothing for so long has lost the connection, and stands still.
-priv const STILL_AFTER: u64 = net.SECOND / 2
+const STILL_AFTER: u64 = net.SECOND / 2
 
 fn Seat.new(player: u64, entity: qcvm.Entity, kind: protocol.Protocol, now: u64) -> Seat {
     Seat {
         player, entity, joined: now, moved: now
         stage: .Waiting { until: now }, sure: Mail.new(kind, PORTION), limiter: ratelimit.Limiter.new(REQUESTS)
+    }
+}
+
+/// The seat of a player with QuakeWorld's protocol, who starts when their machine asks for it.
+fn Seat.for_world(player: u64, entity: qcvm.Entity, info: words.Info, extras: qw.Extras, now: u64) -> Seat {
+    Seat {
+        sure: Mail.for_world(extras), stage: .Waiting { until: std.u64.MAX }, world: .Some(World.new(info, extras, now))
+        ..Seat.new(player, entity, protocol.NETQUAKE, now)
     }
 }
 
@@ -108,13 +118,19 @@ fn Seat.enter(mut seat: Seat, o: Opening, past: Past, translation: engine.Transl
         for notice in o.notices(event, translation) { seat.take(notice, past.time) }
     }
     for news in progress_news(.None, past.progress) { seat.sure.add(news) }
-    seat.sure.add(.Signon(3))
+    if seat.world is .Some(_) { seat.sure.add(.Command { text: b"skins\n".to_vec() }) } else { seat.sure.add(.Signon(3)) }
     seat.stage = .Entered
 }
 
 /// Passes on a notice that has to arrive, if it's for this player.
 fn Seat.take(mut seat: Seat, notice: Notice, time: f32) {
-    if !notice.is_sure || !seat.is_for(notice) { return }
+    if !seat.is_for(notice) { return }
+    if seat.world.take() is .Some(world) {
+        if notice.message is .Intermission { world.has_ended = true }
+        if !notice.is_sure { world.loose.add_if_room(notice.message) }
+        seat.world = .Some(world)
+    }
+    if !notice.is_sure { return }
     match notice.message {
         .Turn { .. } => {
             seat.turned = time
@@ -155,6 +171,30 @@ fn Seat.steer(mut seat: Seat, mut server: qcserver.Server, m: protocol.Move, now
     })?
     seat.moved = now
     seat.is_fresh = true
+}
+
+/// Notes a packet from a player with QuakeWorld's protocol, which says by itself how long an answer takes to get there.
+fn Seat.note(mut seat: Seat, mut server: qcserver.Server, arrival: qw.Arrival, now: u64) {
+    let .Some(world) = seat.world.take() else { return }
+    if world.note(arrival.number, arrival.acknowledged, now) is .Some(delay) {
+        seat.delay += (delay - seat.delay) / 8.0
+        server.set_delay(seat.entity, seat.delay) ?? {}
+    }
+    seat.world = .Some(world)
+}
+
+/// Notes which answer the next one may build on.
+fn Seat.build_on(mut seat: Seat, packet: u8) {
+    let .Some(world) = seat.world.take() else { return }
+    world.since = .Some(packet)
+    seat.world = .Some(world)
+}
+
+/// Shows a player with QuakeWorld's protocol that a gun fires.
+fn Seat.flash(mut seat: Seat, entity: u32) {
+    let .Some(world) = seat.world.take() else { return }
+    world.loose.say(.Flash { entity })
+    seat.world = .Some(world)
 }
 
 /// Lets go of the controls of a player from whom nothing comes.

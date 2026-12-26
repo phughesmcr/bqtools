@@ -168,7 +168,7 @@ A recording comes from anywhere, so it can only do what shows or sounds. It can'
 
 `name Ann` says who you are, and `color 4 12` which shirt and trousers you wear, both from 0 to 13. The config keeps them.
 
-In a game of QuakeWorld, your own machine moves you at once, so you can play with somebody far away. In Quake's own you walk as late as a packet goes there and back, and only look around at once. That's how each of the two works. Others move evenly in both, though some packets are late or get lost: the picture waits as long as the last 64 packets took, and no longer.
+In a game of QuakeWorld or on our own server, your own machine moves you at once, so you can play with somebody far away. On other servers of Quake you walk as late as a packet goes there and back, and only look around at once. That's how each of the two protocols works. Others move evenly in both, though some packets are late or get lost: the picture waits as long as the last 64 packets took, and no longer.
 
 If there's no game, the console says why: nobody answers there, the server is full, or it has been silent for a minute.
 
@@ -176,7 +176,7 @@ If there's no game, the console says why: nobody answers there, the server is fu
 
 `cl_downloads 1` lets servers of QuakeWorld give you the levels, models and sounds that you lack. At first it's 0, and then the console says which level is missing. Only such files come, and no programs or configs. They go into `downloads` in the folder of your saves, and the console names the place. The game looks there last, so none of them ever replaces a file that you have, and you can delete the folder at any time.
 
-A level comes in small pieces, each of which has to be asked for. From a server that's 50 ms away, one of 1.3 MB took a little more than a minute and a half. The screen shows how much is there, and `disconnect` ends it. Quake's own servers can't give files.
+From FTEQW's server, 50 ms away, a level of 1.3 MB took 3 seconds. A server that gives one piece at a time takes a minute and a half for that. The screen shows how much is there, and `disconnect` ends it. Quake's own servers can't give files.
 
 ### Your own game
 

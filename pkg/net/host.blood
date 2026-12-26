@@ -22,15 +22,19 @@ pub struct Host {
     pub banned: Vec<std.sys.IpAddr> = []
     /// Whether strangers get an answer. If not, those who play go on alone.
     pub is_open: bool = true
+    /// Whether players can join with QuakeWorld's protocol too.
+    pub speaks_world: bool = false
     /// How many can play, and how many of them do so without a connection, on the server's own machine.
     pub most_players: u64
     pub locals: u64 = 0
     priv sizes: Sizes
     priv peers: Vec<Peer> = []
-    priv secret: std.crypto.SipKey
+    /// Those who speak QuakeWorld's protocol, if `speaks_world` lets them in.
+    worlds: Vec<WorldPeer> = []
+    secret: std.crypto.SipKey
     /// How many answers each address may still have.
     priv askers: std.SecureMap<str, ratelimit.Limiter>
-    priv events: Vec<Event> = []
+    events: Vec<Event> = []
     /// How many bytes are in those.
     priv heard: u64 = 0
     priv letters: Vec<Letter> = []
@@ -62,6 +66,10 @@ pub enum Event {
     Message { player: u64, bytes: Vec<u8> }
     /// Requests that can get lost.
     Loose { player: u64, bytes: Vec<u8> }
+    /// Somebody joined with QuakeWorld's protocol, and says who that is and what additions their machine can take.
+    JoinedWorld { player: u64, info: words.Info, extras: qw.Extras }
+    /// A packet from such a player, as in `qw.Arrival`. The requests are for `qw.Reader`.
+    Packet { player: u64, number: u32, lost: u32, acknowledged: u32, bytes: Vec<u8> }
 }
 
 @derive(Copy, Eq, Show)
@@ -120,64 +128,83 @@ pub fn Host.new(secret: std.crypto.SipKey, name: str, address: std.sys.SocketAdd
 
 /// Takes what came in through the socket.
 pub fn Host.receive(mut h: Host, now: u64, from: std.sys.SocketAddr, datagram: [u8]) {
-    let .Some(packet) = Packet.read(datagram) else { return }
     if h.banned.contains(from.ip()) { return }
+    let .Some(packet) = Packet.read(datagram) else { return if h.speaks_world { h.receive_world(now, from, datagram) } }
     if packet is .Control { body } { return if h.is_open { h.answer(now, from, body) } }
     let known = h.peers.find_index { peer => peer.address == from }
     if !h.is_open && known is .None { return }
     if packet is .Piece { number, is_last: true, bytes } && pass_in(bytes) is .Some(pass) && h.is_valid(now, from, pass) {
         // The same pass again only means that the receipt got lost.
-        if !(known is .Some(i) && h.peers[i].pass == pass) { return h.let_in(now, from, number, pass, known) }
+        if !(known is .Some(i) && h.peers[i].pass == pass) { return h.let_in(now, from, number, pass) }
     }
     let .Some(i) = known else { return h.greet(now, from, packet) }
     let player = h.peers[i].player
     let replies: Vec<Vec<u8>> = []
     match h.peers[i].channel.receive(now, packet, mut replies) {
         .Nothing => {}
-        .Message { bytes } => if h.has_room_for(bytes) { h.events.push(.Message { player, bytes }) } else { h.lose(i, .TooLong) }
+        .Message { bytes } => if h.has_room_for(bytes) { h.events.push(.Message { player, bytes }) } else { h.lose(player, .TooLong) }
         .Loose { bytes } => if h.has_room_for(bytes) { h.events.push(.Loose { player, bytes }) }
-        .TooLong => h.lose(i, .TooLong)
+        .TooLong => h.lose(player, .TooLong)
     }
     for reply in replies { h.write_to(from, reply) }
 }
 
 /// Whether this can wait too for somebody to take it.
-priv fn Host.has_room_for(mut h: Host, bytes: [u8]) -> bool {
+fn Host.has_room_for(mut h: Host, bytes: [u8]) -> bool {
     if h.heard + bytes.len() > MOST_HEARD { return false }
     h.heard += bytes.len()
     true
 }
 
-/// Sends a message that has to arrive. Those who can't take that much are lost.
+/// Sends a message that has to arrive. Those who can't take that much are lost. For a player with QuakeWorld's protocol, it
+/// can't be longer than `qw.LONGEST_MESSAGE`.
 pub fn Host.send(mut h: Host, player: u64, move messages: Vec<u8>) {
-    let .Some(i) = h.peer_of(player) else { return }
-    h.peers[i].channel.send(move messages) catch { Full {} => h.lose(i, .TooSlow) }
+    if h.world_of(player) is .Some(i) {
+        h.worlds[i].channel.send(move messages) catch { qw.Full {} => h.lose(player, .TooSlow) }
+    } else if h.peer_of(player) is .Some(i) {
+        h.peers[i].channel.send(move messages) catch { Full {} => h.lose(player, .TooSlow) }
+    }
 }
 
 /// Sends a message that can get lost.
 pub fn Host.send_loose(mut h: Host, player: u64, messages: [u8]) {
-    let .Some(i) = h.peer_of(player) else { return }
-    h.letters.push(Letter { to: h.peers[i].address, bytes: h.peers[i].channel.loose(messages) })
+    if h.world_of(player) is .Some(i) {
+        h.letters.push(Letter { to: h.worlds[i].address, bytes: h.worlds[i].channel.next_packet(messages) })
+    } else if h.peer_of(player) is .Some(i) {
+        h.letters.push(Letter { to: h.peers[i].address, bytes: h.peers[i].channel.loose(messages) })
+    }
 }
+
+/// How many bytes `send_loose` has room for, for a player with QuakeWorld's protocol.
+pub fn Host.room(h: Host, player: u64) -> u64 { if h.world_of(player) is .Some(i) { h.worlds[i].channel.room() } else { 0 } }
 
 /// Whether everything that had to reach the player has done so.
 pub fn Host.is_idle(h: Host, player: u64) -> bool {
+    if h.world_of(player) is .Some(i) { return h.worlds[i].channel.is_idle() }
     let .Some(i) = h.peer_of(player) else { return true }
     h.peers[i].channel.is_idle()
 }
 
 /// Where a player is.
-pub fn Host.address_of(h: Host, player: u64) -> Option<std.sys.SocketAddr> { .Some(h.peers[h.peer_of(player)?].address) }
+pub fn Host.address_of(h: Host, player: u64) -> Option<std.sys.SocketAddr> {
+    if h.world_of(player) is .Some(i) { .Some(h.worlds[i].address) } else { .Some(h.peers[h.peer_of(player)?].address) }
+}
 
 /// Ends the connection of a player who said goodbye. It brings no event.
-pub fn Host.forget(mut h: Host, player: u64) { h.peers.retain { peer => peer.player != player } }
+pub fn Host.forget(mut h: Host, player: u64) {
+    h.peers.retain { peer => peer.player != player }
+    h.worlds.retain { peer => peer.player != player }
+}
 
 /// Ends a player's connection and says why. It brings no event.
 pub fn Host.dismiss(mut h: Host, player: u64, reason: str) {
-    let .Some(i) = h.peer_of(player) else { return }
-    let farewell = h.peers[i].channel.loose(farewell(reason))
     // Nobody waits for a receipt, so make it likely that one of them gets there.
-    for _ in 0..3 { h.letters.push(Letter { to: h.peers[i].address, bytes: farewell.clone() }) }
+    if h.world_of(player) is .Some(i) {
+        for _ in 0..3 { h.letters.push(Letter { to: h.worlds[i].address, bytes: h.worlds[i].farewell(reason) }) }
+    } else if h.peer_of(player) is .Some(i) {
+        let farewell = h.peers[i].channel.loose(farewell(reason))
+        for _ in 0..3 { h.letters.push(Letter { to: h.peers[i].address, bytes: farewell.clone() }) }
+    }
     h.forget(player)
 }
 
@@ -186,7 +213,9 @@ pub fn Host.tick(mut h: Host, now: u64) {
     for peer in mut h.peers {
         if peer.channel.next_packet(now) is .Some(bytes) { h.letters.push(Letter { to: peer.address, bytes }) }
     }
-    while h.peers.find_index({ peer => now > peer.channel.heard + TIMEOUT }) is .Some(i) { h.lose(i, .TimedOut) }
+    let silent = [peer.player for peer in h.peers if now > peer.channel.heard + TIMEOUT]
+    for peer in h.worlds { if now > peer.channel.heard + TIMEOUT { silent.push(peer.player) } }
+    for player in silent { h.lose(player, .TimedOut) }
 }
 
 /// What happened since the last call, in order.
@@ -200,17 +229,25 @@ pub fn Host.take_letters(mut h: Host) -> Vec<Letter> { std.mem.take(mut h.letter
 
 priv fn Host.peer_of(h: Host, player: u64) -> Option<u64> { h.peers.find_index { peer => peer.player == player } }
 
-priv fn Host.write_to(mut h: Host, to: std.sys.SocketAddr, bytes: Vec<u8>) {
+priv fn Host.world_of(h: Host, player: u64) -> Option<u64> { h.worlds.find_index { peer => peer.player == player } }
+
+/// Who plays from this address, whatever the protocol.
+fn Host.player_at(h: Host, from: std.sys.SocketAddr) -> Option<u64> {
+    if h.worlds.find({ peer => peer.address == from }) is .Some(peer) { return .Some(peer.player) }
+    .Some(h.peers.find({ peer => peer.address == from })?.player)
+}
+
+fn Host.write_to(mut h: Host, to: std.sys.SocketAddr, bytes: Vec<u8>) {
     h.letters.push(Letter { to, bytes: bytes.clone() })
 }
 
-priv fn Host.lose(mut h: Host, i: u64, reason: Reason) {
-    let peer = h.peers.swap_remove(i) catch { NotFound {} => return }
-    h.events.push(.Left { player: peer.player, reason })
+fn Host.lose(mut h: Host, player: u64, reason: Reason) {
+    h.forget(player)
+    h.events.push(.Left { player, reason })
 }
 
 /// Whether to answer this stranger once more.
-priv fn Host.may_answer(mut h: Host, now: u64, from: std.sys.SocketAddr) -> bool {
+fn Host.may_answer(mut h: Host, now: u64, from: std.sys.SocketAddr) -> bool {
     let who = from.with_port(0).text()
     let answers = h.askers.get_cloned(who) ?? ratelimit.Limiter.new(ANSWERS)
     if !answers.allow(now) { return false }
@@ -225,7 +262,7 @@ priv fn Host.may_answer(mut h: Host, now: u64, from: std.sys.SocketAddr) -> bool
 
 priv fn Host.answer(mut h: Host, now: u64, from: std.sys.SocketAddr, body: [u8]) {
     let .Some(question) = Question.read(body) else { return }
-    if !h.may_answer(now, from) { return }
+    if h.speaks_world && asks_for_world(body) || !h.may_answer(now, from) { return }
     let is_connected = h.peers.any { peer => peer.address == from }
     let answer: Answer = match question {
         .Connect if is_connected || h.has_place() => .Welcome { port: .Some(h.address.port()) }
@@ -272,8 +309,8 @@ priv fn Host.greet(mut h: Host, now: u64, from: std.sys.SocketAddr, packet: Pack
 }
 
 /// Starts the connection with somebody who said the number back in piece `number`.
-priv fn Host.let_in(mut h: Host, now: u64, from: std.sys.SocketAddr, number: u32, pass: u64, known: Option<u64>) {
-    if known is .Some(i) { h.lose(i, .Reconnected) }
+priv fn Host.let_in(mut h: Host, now: u64, from: std.sys.SocketAddr, number: u32, pass: u64) {
+    if h.player_at(from) is .Some(player) { h.lose(player, .Reconnected) }
     h.write_to(from, Packet.Receipt { number }.write())
     if !h.has_place() {
         return h.write_to(from, Packet.Loose { number: 1, bytes: farewell("Server is full.").view_of() }.write())
@@ -284,12 +321,12 @@ priv fn Host.let_in(mut h: Host, now: u64, from: std.sys.SocketAddr, number: u32
     h.events.push(.Joined { player })
 }
 
-priv fn Host.has_place(h: Host) -> bool { h.peers.len() + h.locals < h.most_players }
+fn Host.has_place(h: Host) -> bool { h.peers.len() + h.worlds.len() + h.locals < h.most_players }
 
 /// The lowest number that no player has.
-priv fn Host.free_number(h: Host) -> u64 {
+fn Host.free_number(h: Host) -> u64 {
     let player: u64 = 0
-    while h.peer_of(player) is .Some(_) { player += 1 }
+    while h.address_of(player) is .Some(_) { player += 1 }
     player
 }
 

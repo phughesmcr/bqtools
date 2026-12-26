@@ -1,0 +1,90 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Follows sv_main.c in QuakeWorld and FTEQW. Copyright id Software and others: see COPYRIGHT.
+
+/// The same for players who speak QuakeWorld's protocol.
+///
+/// Their machines prove by themselves that answers reach them: they ask for a number first, and join with it. So here too,
+/// the server remembers nothing until then. Later, each of their packets gets one answer, and nothing goes out without one.
+namespace net
+
+/// The connection of such a player.
+struct WorldPeer {
+    player: u64
+    address: std.sys.SocketAddr
+    channel: qw.Channel
+    /// What the player's machine said when it joined, and when that was.
+    port: u16
+    joined: u64
+}
+
+/// How long somebody who asks to join once more may only have missed the answer, though they've said something since. After
+/// that, they have started over.
+priv const REPEATS_FOR: u64 = 3 * SECOND
+
+/// A number is good for one to two times this long.
+priv const NUMBER_LASTS: u64 = 30 * SECOND
+
+/// Takes a packet that isn't one of Quake's own protocol.
+fn Host.receive_world(mut h: Host, now: u64, from: std.sys.SocketAddr, datagram: [u8]) {
+    if qw.Question.read(datagram) is .Some(question) { return if h.is_open && h.may_answer(now, from) { h.answer_world(now, from, question) } }
+    let .Some(i) = h.worlds.find_index { peer => peer.address == from } else { return }
+    let player = h.worlds[i].player
+    let .Some(arrival) = h.worlds[i].channel.receive(now, datagram) else { return }
+    if !h.has_room_for(arrival.bytes) { return h.lose(player, .TooLong) }
+    h.events.push(.Packet { player, number: arrival.number, lost: arrival.lost, acknowledged: arrival.acknowledged, bytes: arrival.bytes.to_vec() })
+}
+
+/// Whether a question of Quake's own protocol says that its sender also asks in QuakeWorld's. FTEQW's machines ask both ways
+/// and take the first answer, which would be the worse one. So only the other question gets one.
+fn asks_for_world(body: [u8]) -> bool { std.bytes.rfind(body, b"getchallenge") is .Some(_) }
+
+priv fn Host.answer_world(mut h: Host, now: u64, from: std.sys.SocketAddr, move question: qw.Question) {
+    match move question {
+        .Challenge => h.write_to(from, qw.Answer.Challenge { number: h.number_for(from, now), extras: qw.WANTED }.write())
+        .Connect { port, challenge, info, extras } => {
+            let is_right = [now, std.u64.saturating_sub(now, NUMBER_LASTS)].any { time => h.number_for(from, time) == challenge }
+            if !is_right { return h.write_to(from, refusal("That took too long. Please try again.")) }
+            if h.worlds.any({ peer => peer.address == from && peer.port == port && peer.is_new(now) }) { return h.write_to(from, qw.Answer.Welcome.write()) }
+            if (info.get(b"spectator") ?? b"0") != b"0" { return h.write_to(from, refusal("There's no room for spectators.")) }
+            if h.player_at(from) is .Some(player) { h.lose(player, .Reconnected) }
+            if !h.has_place() { return h.write_to(from, refusal("Server is full.")) }
+            let player = h.free_number()
+            h.worlds.push(WorldPeer { player, address: from, channel: qw.Channel.new(now, .Server { port }), port, joined: now })
+            h.events.push(.JoinedWorld { player, info, extras })
+            h.write_to(from, qw.Answer.Welcome.write())
+        }
+        // The answer would be many times as long as the question, and go to an address that anybody can make up.
+        .Status | .Servers => {}
+    }
+}
+
+/// Whether the player's machine may not know yet that it's in. FTEQW asks again after a few seconds, when a level loads for
+/// that long.
+priv fn WorldPeer.is_new(peer: WorldPeer, now: u64) -> bool { peer.channel.heard == peer.joined || now < peer.joined + REPEATS_FOR }
+
+priv fn refusal(why: str) -> Vec<u8> { qw.Answer.Print { text: std.bytes.of_str("$why\n") }.write() }
+
+/// The number that proves somebody gets what is sent to `from`. It changes with time.
+fn Host.number_for(h: Host, from: std.sys.SocketAddr, now: u64) -> i32 {
+    let text = "${from.text()} world ${now / NUMBER_LASTS}"
+    (h.secret.hash13(std.bytes.of_str(text).view_of()) & 0x7fff_ffff).to_i32()
+}
+
+/// What the server says about itself to players with QuakeWorld's protocol.
+pub fn Host.info(h: Host) -> words.Info {
+    let rules = words.Info.default()
+    rules.set(b"hostname", words.plain_part(h.name))
+    rules.set(b"map", words.plain_part(h.level))
+    rules.set(b"maxclients", std.bytes.of_str("${h.most_players}"))
+    for rule in h.rules { rules.set(rule.name, words.plain_part(rule.value)) }
+    rules
+}
+
+/// Tells such a player to go.
+fn WorldPeer.farewell(mut peer: WorldPeer, reason: str) -> Vec<u8> {
+    let w = qw.Writer.new()
+    for message in [qw.Message.Print { kind: .Important, text: std.bytes.of_str("$reason\n") }, qw.Message.Common(.Disconnect)] {
+        w.push(message) ?? {}
+    }
+    peer.channel.next_packet(w.bytes())
+}

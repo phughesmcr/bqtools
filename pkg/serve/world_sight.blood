@@ -1,0 +1,199 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Follows sv_ents.c and sv_send.c in QuakeWorld and FTEQW. Copyright id Software and others: see COPYRIGHT.
+
+/// What a player with QuakeWorld's protocol sees.
+///
+/// Each of the player's packets gets one answer. It says where the players are, and of all other things only what has
+/// changed since an answer that the player surely has. So most of a level's things cost nothing.
+namespace serve
+
+/// The other things in an answer, as the player's machine has them after it.
+struct Sight {
+    packet: u32
+    /// When it went out.
+    at: u64
+    /// By the numbers of their entities, from the lowest on.
+    things: Vec<(u32, protocol.Look)>
+}
+
+/// The most things in sight, for players whose machines have room for more than id's, and for the others.
+priv const MOST_IN_SIGHT: u64 = 256
+priv const MOST_FOR_OLD: u64 = 64
+
+/// How many answers a player's machine remembers. What builds on an older one means nothing.
+priv const MOST_REMEMBERED: u32 = 60
+
+/// What `effects` can say in QuakeWorld. Two of the bits are for whoever carries a flag, and a `qw.Message.Flash` stands for
+/// that of a gun.
+priv const KNOWN_EFFECTS: u32 = 1 | 4 | 8 | 64 | 128
+
+/// The box of a player who is more than a head begins this far below the middle.
+priv const FEET: f32 = -24.0
+
+/// Notes what else the player has by now: `acknowledged` was the last answer to arrive when the packet left.
+fn World.note(mut w: World, number: u32, acknowledged: u32, now: u64) -> Option<f32> {
+    w.number = number
+    w.unanswered += 1
+    w.since = .None
+    let answer = w.sights.find({ sight => sight.packet == acknowledged })?
+    .Some((now - answer.at).to_f32() / net.SECOND.to_f32())
+}
+
+/// The things that the next answer can build on, if there's an answer that will do.
+priv fn World.base(mut w: World) -> Option<Map<u32, protocol.Look>> {
+    let since = w.since?
+    let found = w.sights.find({ sight => (sight.packet & 0xff).to_u8() == since })?.packet
+    w.sights.retain { sight => sight.packet >= found }
+    if found + MOST_REMEMBERED <= w.number { return .None }
+    let base: Map<u32, protocol.Look> = Map.new()
+    for (entity, look) in w.sights[0].things { base.insert(entity, look) }
+    .Some(base)
+}
+
+/// Says what has changed about the player: health, ammunition and so on, how fast they may run, and that the level is over.
+fn World.tell_numbers(mut w: World, o: Opening, server: qcserver.Server, view: qcserver.View, player: qcvm.Entity, mut sure: Mail) fails { qcvm.Fault.Kind } {
+    let status = o.status(view)
+    let stats: Vec<(u8, i32)> = [
+        (qw.STAT_HEALTH, status.health), (qw.STAT_ARMOUR, status.armour.to_i32()), (qw.STAT_AMMO, status.ammo.to_i32())
+        (qw.STAT_SHELLS, status.shells.to_i32()), (qw.STAT_NAILS, status.nails.to_i32()), (qw.STAT_ROCKETS, status.rockets.to_i32())
+        (qw.STAT_CELLS, status.cells.to_i32()), (qw.STAT_WEAPON, view.status.weapon), (qw.STAT_ITEMS, view.status.items)
+        (qw.STAT_WEAPON_MODEL, status.weapon_model.to_i32())
+    ]
+    if w.minds_eyes { stats.push((qw.STAT_VIEW_HEIGHT, status.view_height.to_i32_sat())) }
+    for i in 0..stats.len() {
+        if i < w.stats.len() && w.stats[i] == stats[i] { continue }
+        let (stat, value) = stats[i]
+        sure.say(.Common(.Stat { stat, value }))
+    }
+    w.stats = stats
+    w.tell_rules(server.step_rules(player)?, mut sure)
+    let kick = view.status.punch.x
+    // It has been fading since the last shot, so only a new one makes it larger.
+    if kick < w.kick - 0.5 { sure.say(.Kick { is_big: kick <= BIG_KICK }) }
+    w.kick = kick
+    if w.has_ended { sure.say(.Intermission { origin: place(view.camera.eye), angles: place(view.camera.angles) }) }
+    w.has_ended = false
+}
+
+/// How far id's programs kick the view when a large weapon fires, in degrees.
+priv const BIG_KICK: f32 = -4.0
+
+/// Of the rules, only the player's own speed and gravity can change later. So those stand for the level's too.
+priv fn World.tell_rules(mut w: World, rules: movement.Rules, mut sure: Mail) {
+    let gravity = if w.rules.gravity == 0.0 { rules.own_gravity } else { rules.own_gravity * rules.gravity / w.rules.gravity }
+    if rules.max_speed != w.rules.max_speed { sure.say(.MaxSpeed(rules.max_speed)) }
+    if gravity != w.rules.own_gravity { sure.say(.OwnGravity(gravity)) }
+    w.rules.max_speed = rules.max_speed
+    w.rules.own_gravity = gravity
+}
+
+/// The next answer, of up to `room` bytes. `moved` is when the players on other machines did something last.
+fn World.answer(mut w: World, o: Opening, server: qcserver.Server, view: Option<qcserver.View>, player: qcvm.Entity, moved: Map<u32, u64>, room: u64, now: u64) -> Vec<u8> fails { qcvm.Fault.Kind } {
+    let answer = qw.Writer.onto([], w.extras)
+    if w.unanswered > 1 { answer.push(.Choked { packets: std.num.min(w.unanswered - 1, 255).to_u8() }) ?? {} }
+    let loose = w.loose.take()
+    let rest: Vec<u8> = if loose.is_empty() { [] } else { loose[0].clone() }
+    if view is .Some(seen) { w.show(mut answer, o, server, seen, player, moved, room - std.num.min(rest.len(), room), now)? }
+    let packet = answer.into_bytes()
+    if packet.len() + rest.len() <= room { packet.push_bytes(rest) }
+    w.unanswered = 0
+    w.clear_at = std.num.max(w.clear_at, now) + (packet.len() + HEADERS) * net.SECOND / w.rate
+    packet
+}
+
+/// What the network adds to each packet.
+priv const HEADERS: u64 = 40
+
+/// Whether the player wants an answer, and the connection can take it.
+fn World.is_ready(w: World, now: u64) -> bool { w.unanswered > 0 && w.clear_at <= now }
+
+/// Shows the players first and then the nearest things. What there's no room for stays as the player's machine has it.
+priv fn World.show(
+    mut w: World, mut answer: qw.Writer, o: Opening, server: qcserver.Server, view: qcserver.View, player: qcvm.Entity, moved: Map<u32, u64>, room: u64, now: u64
+) fails { qcvm.Fault.Kind } {
+    let (since, base) = (w.since, w.base())
+    let before = base ?? Map.new()
+    let left = room.to_i64() - answer.bytes().len().to_i64() - ENTITIES_HEAD
+    let things: Vec<(u32, protocol.Look)> = []
+    let changes: Vec<qw.EntityChange> = []
+    let most = if w.extras.takes_more_things() { MOST_IN_SIGHT } else { MOST_FOR_OLD }
+    for i in nearest_first(server, player, view) {
+        let thing = view.things[i]
+        if server.is_client(thing.entity) {
+            let start = answer.bytes().len()
+            if o.player_of(server, thing, player, view, moved, now)? is .Some(seen) {
+                // A model with too high a number looks like the usual one. Without themselves, players would be nowhere.
+                answer.push(.Player(seen.clone())) catch { protocol.Unfit {} => answer.push(.Player(qw.Player { model: .None, ..seen })) ?? {} }
+            }
+            left -= (answer.bytes().len() - start).to_i64()
+        } else if thing.placing == .InLevel && things.len() < most && o.look_of(thing) is .Some(look) {
+            let entity = thing.entity.index
+            let known = before.lookup(entity)
+            let old = known ?? protocol.Look {}
+            let news = old.changes(protocol.Look { effects: look.effects & KNOWN_EFFECTS, ..look })
+            if known is .Some(_) && news == (protocol.Changes {}) {
+                things.push((entity, old))
+                continue
+            }
+            let now_seen = old.with(news)
+            let change = qw.EntityChange.Changed { entity, changes: news }
+            let size = w.size_of(change)
+            if size is .Some(bytes) && bytes <= left {
+                left -= bytes
+                things.push((entity, now_seen))
+                changes.push(change)
+            } else if known is .Some(_) {
+                things.push((entity, old))
+            }
+        }
+    }
+    let still: Set<u32> = Set.new()
+    for (entity, _) in things { let _ = still.insert(entity) }
+    for entity in before.keys_view() { if !still.contains(entity) { changes.push(.Gone { entity }) } }
+    things.sort_by_key { thing => thing.0 }
+    changes.sort_by_key { change => change.entity() }
+    answer.push(.Entities { since: if base is .Some(_) { since } else { .None }, changes }) ?? {}
+    w.sights.push(Sight { packet: w.number, at: now, things })
+    // A player who asks for nothing gets everything each time.
+    if since is .None { while w.sights.len() > MOST_REMEMBERED.to_u64() { let _ = w.sights.try_remove(0) } }
+}
+
+/// A list of changes has its kind, what it builds on, and an end.
+priv const ENTITIES_HEAD: i64 = 4
+
+/// The entities whose guns fire in this frame. In QuakeWorld that's something that happens, and not how they look.
+fn flashes_in(server: qcserver.Server) -> Vec<u32> {
+    let all = [qcvm.Entity.at(i) for i in 1..server.vm.entities.len()]
+    [e.index for e in all if server.vm.entities.is_in_use(e) && (server.whole(e, .Effects) ?? 0) & qcserver.EF_MUZZLEFLASH != 0]
+}
+
+/// How many bytes a change takes, unless the player's protocol has no way to say it.
+priv fn World.size_of(w: World, change: qw.EntityChange) -> Option<i64> {
+    let scratch = qw.Writer.onto([], w.extras)
+    (try scratch.push(.Entities { since: .Some(0), changes: [change.clone()] })).ok()?
+    .Some(scratch.bytes().len().to_i64() - ENTITIES_HEAD)
+}
+
+/// How a player looks to another, or their own body to themselves. That's always there.
+priv fn Opening.player_of(o: Opening, server: qcserver.Server, thing: qcserver.Thing, player: qcvm.Entity, view: qcserver.View, moved: Map<u32, u64>, now: u64) -> Option<qw.Player> fails { qcvm.Fault.Kind } {
+    let e = thing.entity
+    let is_own = e == player
+    let look = o.look_of(thing) ?? (if is_own { protocol.Look { origin: place(thing.origin) } } else { return .None })
+    let is_dead = server.whole(e, .Health)? <= 0
+    let age = if moved.lookup(e.index) is .Some(last) { std.num.min((now - last) / net.MILLISECOND, 255).to_u8() } else { 0 }
+    let input = server.input(e)?
+    let step = movement.Step {
+        milliseconds: age, forward: input.forward, side: input.side, up: input.up
+        // The dead don't look around.
+        angles: if is_dead { bsp.vec3(0.0, thing.angles.y, 0.0) } else { place(input.angles) }
+    }
+    .Some(qw.Player {
+        player: (e.index - 1).to_u8(), origin: look.origin, frame: (look.frame & 0xff).to_u8()
+        age: if is_own { 0 } else { age }, step: if is_own { .None } else { .Some(step) }
+        velocity: place(server.vm.vector(e, .Velocity)?)
+        model: if look.model == 0 || o.model(PLAYER_MODEL) == .Some(look.model) { .None } else { .Some(look.model) }
+        skin: (look.skin & 0x7f).to_u8(), effects: (look.effects & KNOWN_EFFECTS).to_u8()
+        weapon_frame: if is_own { std.num.clamp(view.status.weapon_frame, 0, 255).to_u8() } else { 0 }
+        is_dead, is_gib: server.vm.vector(e, .Mins)?.z > FEET, alpha: look.alpha
+    })
+}

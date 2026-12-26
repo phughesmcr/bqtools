@@ -147,7 +147,7 @@ A new level opens its track at once and lets the last one fade over a second mea
 
 Joining a server goes as in Quake and QuakeWorld, but for these:
 
-- `connect` finds out which kind of server there is. It asks QuakeWorld's way first, and Quake's own too if there's no answer within 0.4 seconds. FTEQW does the same, and other engines know one kind or have a command for each.
+- `connect` finds out which kind of server there is. It asks QuakeWorld's way first, at the ports of both, and Quake's own too if there's no answer within 0.4 seconds. Our own servers speak both. FTEQW does the same, and other engines know one kind or have a command for each.
 - The picture is as far behind the server as the packets of the last seconds need, and no further. Quake shows one packet late at any time, and FTEQW has settings for it.
 - Pings are on the list in Quake's own games too. Such a server only tells them to the console, so the client asks there every four seconds while the list shows, and keeps the answer from the screen.
 - On stairs the eyes go on rising evenly while the feet are in the air for a moment. In other engines the view jumps by up to 12 units there.

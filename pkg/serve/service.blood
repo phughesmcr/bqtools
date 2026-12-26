@@ -21,6 +21,10 @@ pub struct Service {
     /// The scores that everyone knows.
     priv scores: Vec<Score> = []
     priv log: Vec<str> = []
+    /// Goes up with every level, for players with QuakeWorld's protocol.
+    priv count: i32 = 1
+    /// The folder of the mod's files, for the same. This one is that of QuakeWorld itself.
+    pub folder: str = "qw"
     /// When the first frame was.
     priv began: Option<u64> = .None
     /// When strangers who ask next get new answers, and those who load a level the next sign of life.
@@ -45,6 +49,8 @@ pub fn sizes(kind: protocol.Protocol) -> net.Sizes {
 pub fn Service.new(move host: net.Host, kind: protocol.Protocol, server: qcserver.Server, level: str, move translation: engine.Translation) -> Service fails { qcvm.Fault.Kind } {
     let s = Service { host, kind, opening: Opening.new(server, kind, translation)?, translation }
     s.host.level = std.bytes.of_str(level)
+    // Hexen II has other messages, and QuakeWorld has none for them.
+    s.host.speaks_world = !server.is_hexen()
     s.count_places(server)
     s
 }
@@ -80,11 +86,15 @@ pub fn Service.take_log(mut s: Service) -> Vec<str> { std.mem.take(mut s.log) }
 pub fn Service.enter(mut s: Service, server: qcserver.Server, level: str, now: u64) fails { qcvm.Fault.Kind } {
     s.opening = Opening.new(server, s.kind, s.translation)?
     s.host.level = std.bytes.of_str(level)
+    s.count += 1
     s.count_places(server)
     for seat in mut s.seats {
         // Those who come just now don't know of any other level.
-        if !(seat.stage is .Waiting { .. }) { seat.sure.add(.Command { text: b"reconnect\n".to_vec() }) }
-        seat.stage = .Waiting { until: now + FORGETS_AFTER }
+        if !(seat.stage is .Waiting { .. }) {
+            seat.sure.add(.Command { text: if seat.world is .Some(_) { b"changing\nreconnect\n".to_vec() } else { b"reconnect\n".to_vec() } })
+        }
+        // One with QuakeWorld's protocol asks for the new level.
+        seat.stage = .Waiting { until: if seat.world is .Some(_) { std.u64.MAX } else { now + FORGETS_AFTER } }
         seat.turned = 0.0
         seat.is_fresh = false
         for portion in move seat.sure.take() { s.host.send(seat.player, portion) }
@@ -107,22 +117,29 @@ pub fn Service.address_of(s: Service, e: qcvm.Entity) -> Option<std.sys.SocketAd
 
 /// Does what the players' machines have said since the last call.
 pub fn Service.hear(mut s: Service, mut server: qcserver.Server, now: u64) needs { qcvm.Console } {
+    let kind = s.kind
     for event in s.host.take_events() {
         match event {
-            .Joined { player } => s.admit(mut server, player, now)
+            .Joined { player } => s.admit(mut server, player, "unnamed", 0, { e => Seat.new(player, e, kind, now) })
+            .JoinedWorld { player, info, extras } => {
+                let name = std.text.from_utf8_lossy(plain(info.get(b"name") ?? b"unnamed"))
+                s.admit(mut server, player, name, qw.colours_of(info).to_i32(), { e => Seat.for_world(player, e, info, extras, now) })
+            }
+            .Packet { player, number, lost, acknowledged, bytes } => {
+                s.follow(mut server, player, qw.Arrival { number, lost, acknowledged, bytes }, now)
+            }
             .Left { player, reason } => s.empty(mut server, player, reason.text())
             .Message { player, bytes } | .Loose { player, bytes } => s.listen(mut server, player, bytes, now)
         }
     }
-    for seat in s.seats { seat.rest(mut server, now) ?? {} }
+    for seat in mut s.seats { if seat.world is .Some(_) { s.failures.append_move(seat.idle(mut server, now)) } else { seat.rest(mut server, now) ?? {} } }
     for e in server.take_dropped() { let _ = s.dismiss(mut server, e, "the game has asked you to leave") }
 }
 
 /// Gives somebody new a place in the game.
-priv fn Service.admit(mut s: Service, mut server: qcserver.Server, player: u64, now: u64) {
+priv fn Service.admit(mut s: Service, mut server: qcserver.Server, player: u64, name: str, colours: i32, seat: |qcvm.Entity| -> Seat) {
     try {
-        let e = server.reserve("unnamed", 0, .Loading)?
-        s.seats.push(Seat.new(player, e, s.kind, now))
+        s.seats.push(seat(server.reserve(name, colours, .Loading)?))
         if s.host.address_of(player) is .Some(address) { s.log.push("somebody joins from ${address.text()}") }
     } catch {
         kind => s.host.dismiss(player, kind.message())
@@ -158,6 +175,23 @@ priv fn Service.listen(mut s: Service, mut server: qcserver.Server, player: u64,
     }
 }
 
+/// Goes through a packet from the machine of a player with QuakeWorld's protocol.
+priv fn Service.follow(mut s: Service, mut server: qcserver.Server, player: u64, arrival: qw.Arrival, now: u64) needs { qcvm.Console } {
+    let r = qw.Reader.new(arrival.bytes)
+    let .Some(first) = s.seats.find_index { seat => seat.player == player } else { return }
+    s.seats[first].note(mut server, arrival, now)
+    loop {
+        let .Some(i) = s.seats.find_index { seat => seat.player == player } else { return }
+        let .Ok(.Some(request)) = try r.next_request(arrival.number) else { return }
+        match request {
+            .Moves(moves) => s.failures.append_move(s.seats[i].walk(mut server, moves, arrival.lost, now))
+            .Command { text } => s.obey(mut server, i, plain(text), now)
+            .Since { packet } => s.seats[i].build_on(packet)
+            .Nothing | .Teleport { .. } => {}
+        }
+    }
+}
+
 /// The longest command that a player can give.
 priv const LONGEST_COMMAND: u64 = 512
 
@@ -172,18 +206,17 @@ priv fn Service.obey(mut s: Service, mut server: qcserver.Server, i: u64, text: 
     if !s.seats[i].may_ask(line.verb, now) { return }
     let e = s.seats[i].entity
     try {
+        if s.seats[i].world is .Some(_) && WorldVerb.from_name(line.verb) is .Some(verb) { return s.obey_world(mut server, i, verb, line, now)? }
         match (Verb.from_name(line.verb), s.seats[i].stage) {
             (.Some(.Prespawn), .Loading) => s.seats[i].settle(s.opening)
-            (.Some(.Spawn), .Settling) => {
-                server.put_client(e)?
-                s.seats[i].enter(s.opening, Past.of(server), s.translation)
-            }
+            (.Some(.Spawn), .Settling) => s.bring_in(mut server, i)?
             (.Some(.Begin), .Entered) => s.seats[i].stage = .Playing
             // Twice, or too late, or for the last level.
             (.Some(.Prespawn | .Spawn | .Begin), _) => {}
             (.Some(.Ping), _) => s.seats[i].print(s.pings(server))
             (.Some(.Status), _) => s.seats[i].print(s.status(server))
             (.None, _) => {
+                if line.verb == "setinfo" { s.seats[i].hear_setting(line) }
                 if line.verb == "say" && server.find_client(e) is .Some(client) { s.log.push("${client.name}: ${qcserver.said_in(line, 1)}") }
                 server.player_command(e, text)?
             }
@@ -191,6 +224,51 @@ priv fn Service.obey(mut s: Service, mut server: qcserver.Server, i: u64, text: 
     } catch {
         kind => s.failures.push(server.failure(e, move kind))
     }
+}
+
+/// Brings the player in seat `i` into the level, and tells them how it is.
+priv fn Service.bring_in(mut s: Service, mut server: qcserver.Server, i: u64) needs { qcvm.Console } fails { qcvm.Fault.Kind } {
+    let e = s.seats[i].entity
+    server.put_client(e)?
+    if s.seats[i].world is .Some(_) { server.expect_steps(e)? }
+    s.seats[i].enter(s.opening, Past.of(server), s.translation)
+}
+
+/// The same for what only the machine of a player with QuakeWorld's protocol says. Most of it has the number of the level,
+/// and is too late if that's another one by now.
+priv fn Service.obey_world(mut s: Service, mut server: qcserver.Server, i: u64, verb: WorldVerb, line: console.Line, now: u64) needs { qcvm.Console } fails { qcvm.Fault.Kind } {
+    let is_current = line.number(1) == s.count.to_f32()
+    let after = line.number(2).to_u32_sat()
+    match (verb, s.seats[i].stage) {
+        (.New, .Waiting { .. } | .Loading | .Settling) => s.seats[i].greet_world(s.opening, server, s.host.info(), s.folder, s.count)?
+        (.SoundList, .Loading) if is_current => s.seats[i].list_names(s.opening.welcome.sounds, after, { move names => .Sounds(names) })
+        (.ModelList, .Loading) if is_current => s.seats[i].list_names(s.opening.welcome.models, after, { move names => .Models(names) })
+        (.Prespawn, .Loading) if is_current => {
+            s.seats[i].sure.add(.Command { text: std.bytes.of_str("cmd spawn ${s.count} 0\n") })
+            s.seats[i].stage = .Settling
+        }
+        (.Spawn, .Settling) if is_current => s.bring_in(mut server, i)?
+        (.Begin, .Entered) if is_current => s.seats[i].stage = .Playing
+        (.Pings, _) => s.tell_pings(i, now)
+        (.Drop, _) => {
+            let player = s.seats[i].player
+            s.host.forget(player)
+            s.empty(mut server, player, "left")
+        }
+        _ => {}
+    }
+}
+
+/// How well everyone's connection does, for the list of players.
+priv fn Service.tell_pings(mut s: Service, i: u64, now: u64) {
+    let about: Vec<qw.Message> = []
+    for seat in s.seats {
+        let player = (seat.entity.index - 1).to_u8()
+        about.push(.Ping { player, milliseconds: (seat.delay * 1000.0).to_u32_sat() })
+        if seat.world is .Some(world) { about.push(.Loss { player, percent: world.loss }) }
+        about.push(.Entered { player, seconds: ((now - seat.joined) / net.SECOND).to_f32() })
+    }
+    for message in about { s.seats[i].sure.say(message) }
 }
 
 /// How long each player's connection takes. Games read this to show it next to the scores.
@@ -222,10 +300,12 @@ pub fn Service.tell(mut s: Service, mut server: qcserver.Server, events: [qcserv
     let scores = scores_of(server)
     let news = news_of(s.scores, scores)
     s.scores = move scores
+    let flashes = if s.seats.any({ seat => seat.world is .Some(_) }) { flashes_in(server) } else { [] }
     for seat in mut s.seats {
         if seat.is_inside() {
             for message in news { seat.sure.add(message) }
             for notice in notices { seat.take(notice, time) }
+            for entity in flashes { seat.flash(entity) }
         } else if seat.stage is .Waiting { until } && now >= until && s.host.is_idle(seat.player) {
             seat.greet(s.opening)
         }
@@ -234,12 +314,30 @@ pub fn Service.tell(mut s: Service, mut server: qcserver.Server, events: [qcserv
     }
     // Whoever's head turns should hear of it before the frame in which it has.
     s.host.tick(now)
+    s.answer_worlds(mut server, now)
     for seat in s.seats {
-        if !(seat.stage is .Playing) { continue }
+        if !(seat.stage is .Playing) || seat.world is .Some(_) { continue }
         let packets = s.opening.packets(mut server, seat, notices, sizes(s.kind).piece) ?? []
         for packet in packets { s.host.send_loose(seat.player, packet) }
     }
     if now >= s.informs { s.inform(server, now) }
+}
+
+/// Answers the packets of players with QuakeWorld's protocol.
+priv fn Service.answer_worlds(mut s: Service, mut server: qcserver.Server, now: u64) needs { qcvm.Console } {
+    let moved: Map<u32, u64> = Map.new()
+    for seat in s.seats { moved.insert(seat.entity.index, seat.moved) }
+    for seat in mut s.seats {
+        let .Some(world) = seat.world.take() else { continue }
+        if world.is_ready(now) {
+            let view: Option<qcserver.View> = if seat.is_inside() { (try server.view(seat.entity)).ok() } else { .None }
+            if view is .Some(seen) { world.tell_numbers(s.opening, server, seen, seat.entity, mut seat.sure) ?? {} }
+            for portion in move seat.sure.take() { s.host.send(seat.player, portion) }
+            let packet = world.answer(s.opening, server, view, seat.entity, moved, s.host.room(seat.player), now) ?? []
+            s.host.send_loose(seat.player, packet)
+        }
+        seat.world = .Some(world)
+    }
 }
 
 priv fn sign_of_life(kind: protocol.Protocol) -> Vec<u8> {
@@ -265,7 +363,7 @@ priv fn Service.inform(mut s: Service, server: qcserver.Server, now: u64) {
             seconds: ((now - joined) / net.SECOND).to_u32()
         })
     }
-    for seat in s.seats { if !(seat.stage is .Playing) { s.host.send_loose(seat.player, sign_of_life(s.kind)) } }
+    for seat in s.seats { if !(seat.stage is .Playing) && seat.world is .None { s.host.send_loose(seat.player, sign_of_life(s.kind)) } }
 }
 
 /// Tells everyone about rules that have changed since the last time.

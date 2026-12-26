@@ -52,7 +52,7 @@ level    e1m1
 #1       Ann, 0 frags, 0 minutes, 192.168.1.20:52793
 ```
 
-Players join from [bqwindow](../bqwindow/README.md), [bqclient](../bqclient/README.md#with-others), QuakeSpasm or FTEQW with `connect ADDRESS` in their console, and need the same game files. Over the internet, your router has to pass on UDP port 26000.
+Players join from [bqwindow](../bqwindow/README.md), [bqclient](../bqclient/README.md#with-others), QuakeSpasm or FTEQW with `connect ADDRESS` in their console, and need the same game files. In ours and in FTEQW you move without lag, [however far away the server is](../../pkg/serve/README.md#without-lag). In FTEQW, give the port too: `connect ADDRESS:26000`. Over the internet, your router has to pass on UDP port 26000.
 
 | Option | |
 |---|---|
@@ -66,7 +66,7 @@ Players join from [bqwindow](../bqwindow/README.md), [bqclient](../bqclient/READ
 
 While it runs, it reads commands: `status`, `say`, `kick`, `ban`, `map`, `changelevel`, any setting, and `quit`. `help` has the list, and `kick "Ann" Good night` says why. Players can't use any of these: [serve](../../pkg/serve/README.md#players-are-strangers) says what they can do.
 
-It runs 72 frames a second, and rests while nobody plays. With two players on e1m1, it took about 1% of a core of an M4 Pro, and 58 MB.
+It runs 72 frames a second, and rests while nobody plays. With two players on e1m1, it took about 1% of a core of an M4 Pro, and 58 MB. If both move without lag, it's 3%.
 
 - **A level that's missing doesn't end the game.** Everyone stays where they are, and starts over if the level was at its end.
 - **A ban lasts until the server ends**, and is for an address. So it can hit others in the same house.

@@ -17,10 +17,42 @@ loop {
 
 - **QuakeSpasm 0.97.0 and FTEQW have joined it**, in protocol 999, also both in one game. They walked, shot, talked and changed levels.
 - **It speaks protocols 15, 666 and 999.** A server picks one for everyone. QuakeSpasm has joined in each. In 15, id's own, what has a number too large for it stays unseen.
+- **It speaks QuakeWorld's protocol besides**, to whoever asks for that, in the same game: see [below](#without-lag).
 - **Each player only hears of what may be in sight**, from `Server.view`, and only what differs from how it was at first.
 - **What has to arrive does.** Names, prints and explosions that a program marks so go in `send`, and where things are now in `send_loose`.
 
 Whoever runs the game can also play in it, as a player who joins with `qcserver.Server.join` before the service opens. The list of players has them too, and `has_seat` tells who is on another machine. That's how [play](../play/README.md) does it.
+
+## Without lag
+
+In Quake's protocol, a key does something once a packet has gone to the server and back. In QuakeWorld's, the player's machine works out each step at once, and the server takes the same steps with the same rules. So players of QuakeWorld's protocol walk here by the rules of [movement](../movement/README.md), and all else in the game is Quake's: the program, the monsters, the doors and what they shoot.
+
+We chose between two ways to do that:
+
+| | Who can use it | What it takes here |
+|---|---|---|
+| QuakeWorld's protocol 28 | FTEQW, ezQuake and our own clients | The server's side. [qw](../qw/README.md) had the messages, the channel and the player's side |
+| FTEQW's additions to Quake's protocol, `PEXT2_REPLACEMENTDELTAS` and `PREDINFO` | FTEQW and QuakeSpasm-Spiked | Both sides, from nothing |
+
+The first one is less work and serves more players. QuakeSpasm, Ironwail and vkQuake join as before.
+
+FTEQW's client joined over a relay that delays and loses packets, with a line added to its source that wrote down where its player was. It walked, turned, strafed and jumped on e1m1 for 10 seconds:
+
+| There and back, lost each way | Protocol | From the key to the first half unit | Jumps of more than a unit |
+|---|---|---|---|
+| 0 ms, 0% | QuakeWorld's | 24 ms | 2, of 2.7 units at most |
+| 100 ms, 5% | QuakeWorld's | 27 ms | None |
+| 200 ms, 10% | QuakeWorld's | 20 ms | None |
+| 100 ms, 5% | Quake's | 128 ms | 45, of 5.3 units at most |
+
+Our own client moves as early. ezQuake hasn't been tried, only read.
+
+- **Nobody gets ahead with long steps.** A player's steps may take as much time as goes by, with half a second saved up at most.
+- **Whoever falls silent still falls**, and is hit and carried like the others.
+- **Each packet gets one answer**, as large as the `rate` that the player asked for allows, from 2,500 to 200,000 bytes a second.
+- **What changed is counted from an answer that arrived**, so a loss never leaves anything wrong.
+
+What stays out: spectators, skins, the short message for nails, and going back in time to where a shooter saw the others. A camera that a program sets elsewhere doesn't show, and changes to `sv_friction` and `sv_accelerate` count from the next level. Hexen II's own way to move isn't QuakeWorld's, so its games speak only Quake's.
 
 ## Recording a game
 
@@ -34,7 +66,7 @@ for messages in recorder.tell(view, events, scores) { demo.push_frame(mut file, 
 ## Players are strangers
 
 - They can steer themselves, say who they are, talk, leave, and ask for `ping` and `status`. Everything else goes to the program, if it wants to know, or nowhere. There is no `rcon`, nobody can pause the game or change the level, and nobody can cheat until the host sets `sv_cheats 1`.
-- What makes no sense ends the packet that it's in, and changes nothing. A fuzzer has one player send junk, commands in the wrong order and level changes in between, while the other has to play on undisturbed.
+- What makes no sense ends the packet that it's in, and changes nothing. A fuzzer has one player send junk, commands in the wrong order and level changes in between, while the other has to play on undisturbed. Another does that in QuakeWorld's protocol.
 - Each may ask for ten things a second after a first forty, and say one. Quake lets a player flood everyone's screen.
 - Names and messages lose Quake's second alphabet, and what nobody can type. So nobody can have a name that looks like another's, or that the host can't write down, and nothing tells the host's terminal what to do.
 
@@ -53,6 +85,9 @@ for messages in recorder.tell(view, events, scores) { demo.push_frame(mut file, 
 | [seat.blood](seat.blood) | One player, from the connection up to the game |
 | [opening.blood](opening.blood) | What a player's machine needs to know to load a level |
 | [sight.blood](sight.blood) | What a player sees in a frame |
+| [world.blood](world.blood) | How players with QuakeWorld's protocol get into a level |
+| [world_sight.blood](world_sight.blood) | What they see, as changes to what they saw before |
+| [steps.blood](steps.blood) | How they move |
 | [notice.blood](notice.blood) | What happens in the game, as messages |
 | [board.blood](board.blood) | Names, colours and scores |
 | [recorder.blood](recorder.blood) | The game of one player, for a recording |

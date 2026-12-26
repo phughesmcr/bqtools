@@ -25,6 +25,7 @@ loop {
 - **`Socket` is the only part with `caps: [.Net]`.**
 - **There are two ways to send.** What goes through `send` arrives, once and in order. What goes through `send_loose` can get lost, and is right for what the next frame says again anyway.
 - **It speaks as Quake does.** QuakeSpasm and FTEQW have joined, and others of Quake's engines should be able to. QuakeWorld has a protocol of its own, which is in [qw](../qw/README.md).
+- **A host can let players of QuakeWorld in too**, at the same port and on the same seats, with `speaks_world`. They come as `JoinedWorld`, and what they send as `Packet`. From there on the packets are those of `qw.Channel`, which whoever runs the game has to keep.
 
 ## Packets from strangers
 
@@ -34,7 +35,7 @@ UDP says who sent a packet, and that can be a lie. So the first question is alwa
 2. The number is in a console command that every Quake carries out: `cmd join 1234`. It sends `join 1234` back. That's good for two minutes, as QuakeSpasm can take half a minute to look up the server's name before it answers.
 3. Whoever knows the number does get what's sent to that address. Only now is there a connection, and a player in the game.
 
-That's what TCP does with SYN cookies. FTEQW's server has the same idea for these players, and we took it from there.
+That's what TCP does with SYN cookies. FTEQW's server has the same idea for these players, and we took it from there. QuakeWorld asks for such a number in its own way, and gets the same one.
 
 - **A stranger's packet can't be made into a large one.** With what UDP and IP add, the answer to a request to join is at most 2.5 times as long as the request. Less isn't possible with players who don't know of this. All other answers are cut to texts of `LONGEST_TEXT`, 32 bytes, and each address gets 10 a second, after a first 40.
 - **What a player sends has bounds.** One who sends a message without end, or never says that anything arrived, is out before it takes much memory: `Sizes` says how much. The same goes for whoever floods a server that is busy with loading a level.
@@ -49,6 +50,8 @@ It hides nothing. As in Quake, whoever is between a player and the server can re
 - **What got lost is sent again after two round trips**, 50 ms to 1 s. Quake waits a second and FTEQW 0.3, whatever the connection is like.
 - **The server tells nobody the players' addresses.** Quake tells everybody who asks.
 - **A server gives up on a player after a minute**, and QuakeSpasm after five. A machine that still loads a level says so every few seconds.
+- **`status` of QuakeWorld gets no answer.** The list of players is many times as long as the question, and a stranger could have it sent to somebody else. Lists of servers can ask Quake's way.
+- **FTEQW gets QuakeWorld's protocol at once.** It asks both ways and takes the first answer, so its question the other way stays without one.
 - **There are no passwords and no IPv6.** Neither QuakeSpasm nor FTEQW needs them to join.
 
 | File | |
@@ -57,6 +60,7 @@ It hides nothing. As in Quake, whoever is between a player and the server can re
 | [question.blood](question.blood) | What strangers ask, and the answers |
 | [channel.blood](channel.blood) | One side of a connection: what gets lost is sent again |
 | [host.blood](host.blood) | The server's side of all of them, and who gets in |
+| [world.blood](world.blood) | How players of QuakeWorld ask to be let in |
 | [guest.blood](guest.blood) | A player's side |
 | [place.blood](place.blood) | Where a server is, as somebody types it |
 | [socket.blood](socket.blood) | UDP |

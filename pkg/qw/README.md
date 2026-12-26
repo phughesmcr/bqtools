@@ -1,6 +1,6 @@
 # qw
 
-What a QuakeWorld server and its players tell each other, and a player's side of the connection.
+What a QuakeWorld server and its players tell each other, and a player's side of the connection. [serve](../serve/README.md) has the server's.
 
 QuakeWorld is id's Quake for deathmatch over the internet. It has a protocol of its own: a server says only what changed since a packet that surely arrived, and a player's machine moves its player at once, without waiting for an answer.
 
@@ -64,7 +64,6 @@ The tests have a server of their own, and lose, repeat and mix up packets on the
   - FTEQW's other way to send what's in sight, and programs that a server runs on the player's machine. A recording with one of these doesn't open.
   - Voices and tints, which are read and dropped.
 - **Nothing is sent to a server but moves and commands.** QuakeWorld could also upload a picture of the player's screen.
-- **There's no server.** Quake's own protocol has one here, in [serve](../serve/README.md).
 
 | File | |
 |---|---|
