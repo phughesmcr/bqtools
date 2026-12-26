@@ -165,7 +165,7 @@ For those who make levels, `r_showtris`, `r_showbboxes` and `r_speeds` are as in
 
 The weapon in the player's hand keeps its shape whatever `fov` is. In Quake and FTEQW a wide view draws it out, unless `r_viewmodel_fov` says otherwise, and so it does here at 0.
 
-The player's own game runs in 72 frames a second, as in QuakeSpasm, however many pictures there are. In FTEQW it has as many frames as there are pictures, until `sv_mintic` says otherwise.
+The player's own game runs in 72 frames a second, as in QuakeSpasm, however many pictures there are. In FTEQW it has as many frames as there are pictures, until `sv_mintic` says otherwise. With `sv_gamespeed` or `host_framerate` a frame has more or less of the game's time in it, up to ten times as much. More than usual goes in several steps, so that nobody runs slower or jumps lower for it. With guests both settings do nothing, since their machines take steps at the speed of life.
 
 The player can look almost straight up and down, as in QuakeSpasm. In Quake and FTEQW it's 70 degrees up and 80 down.
 

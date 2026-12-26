@@ -128,6 +128,8 @@ Its language is that of [console](../../pkg/console/README.md). These help to tr
 | `alias hi "say hi %1"` | A command of your own. `%1` is the first word after it, and `%*` all of them |
 | `pause` | Hold the game, until Escape or the Pause key |
 | `path` | List the folders and archives that the game is read from |
+| `sv_gamespeed 0.5` | Have your own game go half as fast, or up to ten times as fast. `slowmo` and `host_timescale` are the same, and below 0.1 it's as fast as life. With guests it always is |
+| `host_framerate 0.05` | Have each of the game's frames take so many seconds, whatever the clock says. 0 goes by the clock again |
 | `developer 1` | Show what the game's program says to its developers over the view too, and not only in the console |
 | `condump` | Write all that the console has said to `condump.txt`, where the saves go |
 
@@ -142,6 +144,8 @@ The game also saves by itself, as `auto-LEVEL`, about every half a minute. It wa
 A config from another engine works as far as its commands exist here. Some settings go by its names too, such as `cl_alwaysrun`, `host_maxfps`, `vid_gamma`, `show_fps` and `scr_sbaralpha`. What QuakeSpasm and FTEQW write into every config, and does nothing here, goes by without a word. If there's more that doesn't exist here, one line says how many commands, and the console which.
 
 All that is written goes to one folder: `~/.local/share/bqtools/GAME`, where `GAME` is the name of the game's folder, such as `id1`. `$XDG_DATA_HOME` takes the place of `~/.local/share`, and `--saves DIR` that of all of it. Nothing is written until you or the game save something or you type at the console, and nothing goes into the game's own folder unless `DIR` is that.
+
+A game can keep things in the config itself, in `savedgamecfg` and in `saved1` to `saved4`. A mod that starts with the config of Quake leaves those out.
 
 A game has commands of its own, and some mods save by themselves. They can use `save`, `load`, `bind` and `exec`, but no name leads out of the folder, `exec` only gives them the game's files, and `saveconfig` is yours alone. What they bind goes into no config.
 
