@@ -42,11 +42,10 @@ curl -fL "https://github.com/gfx-rs/wgpu-native/releases/download/v29.0.1.1/wgpu
 unzip /tmp/wgpu.zip -d /tmp/wgpu-native
 sudo cp -r /tmp/wgpu-native/include/webgpu /usr/local/include/
 sudo cp /tmp/wgpu-native/lib/libwgpu_native.a /usr/local/lib/
-export BLOOD_CC=clang-19
 blood build bqwindow.main
 ```
 
-Ubuntu's `clang` is version 18, so `BLOOD_CC` names the newer one, for `app.sh` and `blood test` as well. The headers have to be in `/usr/local` or `/usr`. If some are missing, the program builds all the same, but can't open a window.
+Ubuntu 24.04's own `clang` is version 18, and Blood finds the newer one beside it. The headers have to be in `/usr/local` or `/usr`. If some are missing, the program builds all the same, but can't open a window.
 
 These should be the packages of other systems. Nobody has tried them:
 
