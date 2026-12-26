@@ -27,6 +27,31 @@ pub struct Holdings {
     priv lent: Set<(FunctionId, Thing)> = Set.new()
     /// How much there is in `sets` and `runs`, which only grows.
     priv size: u64 = 0
+    /// The size when each slot last got something new, whoever's it is, and when each function got another entity.
+    priv filled: std.arena.Arena<SlotId, u64>
+    priv lengthened: std.arena.Arena<FunctionId, u64>
+    /// The size when each function was last followed for an entity.
+    priv followed: Map<(FunctionId, Thing), u64> = Map.new()
+    /// The same for whichever entity was last.
+    priv last_followed: std.arena.Arena<FunctionId, Option<u64>>
+    /// What each assignment to a field and each argument has been worked through for, by its place among what the
+    /// function does and the slot that it's for.
+    priv given: Map<(FunctionId, Thing, u64, SlotId), Given> = Map.new()
+}
+
+/// Some entities, and things that a slot of each of them holds already.
+priv struct Given {
+    owners: Set<Thing> = Set.new()
+    things: Set<Thing> = Set.new()
+}
+
+/// The calls and assignments of a function, and what they look at.
+priv struct Moves {
+    terms: Vec<Term>
+    /// Whether each of them does the same for every entity that the function runs for.
+    is_shared: Vec<bool> = []
+    slots: Set<SlotId> = Set.new()
+    functions: Set<FunctionId> = Set.new()
 }
 
 /// A function that runs for an entity of some breed.
@@ -40,7 +65,12 @@ priv struct Run {
 priv const LINKS: [str; 2] = ["chain", "groundentity"]
 
 pub fn Program.holdings(p: Program, selves: Selves) -> Holdings {
-    let h = Holdings { runs: std.arena.Arena.filled(p.functions.len(), Set.new()) }
+    let h = Holdings {
+        runs: std.arena.Arena.filled(p.functions.len(), Set.new()),
+        filled: std.arena.Arena.filled(p.slots.len(), 0),
+        lengthened: std.arena.Arena.filled(p.functions.len(), 0),
+        last_followed: std.arena.Arena.filled(p.functions.len(), .None),
+    }
     let player: Option<Thing> = .None
     for i in p.functions.ids() {
         let name = p.functions[i].name.clone()
@@ -54,8 +84,17 @@ pub fn Program.holdings(p: Program, selves: Selves) -> Holdings {
     loop {
         let before = h.size
         for i in p.functions.ids() {
+            let own = moves[i.raw.to_u64()]
+            let known = h.size
+            let latest = h.latest(p, own)
             for me in h.runs[i].items_view().to_vec() {
-                h.follow(p, Run { function: i, me }, moves[i.raw.to_u64()])
+                if h.size > known {
+                    known = h.size
+                    latest = h.latest(p, own)
+                }
+                // Nothing that it looks at is any different, so it would do no more than the last time.
+                if h.followed.get_cloned((i, me)) is .Some(last) && last >= latest { continue }
+                h.follow(p, Run { function: i, me }, own, latest)
             }
         }
         if h.size > before { continue }
@@ -67,7 +106,8 @@ pub fn Program.holdings(p: Program, selves: Selves) -> Holdings {
             seen += 1
             if h.runs[function].len() > 0 { continue }
             h.run(function, breed)
-            h.follow(p, Run { function, me: breed }, moves[function.raw.to_u64()])
+            let own = moves[function.raw.to_u64()]
+            h.follow(p, Run { function, me: breed }, own, h.latest(p, own))
         }
         if h.size > before { continue }
         // What nothing leads to has nobody else to run for.
@@ -78,8 +118,51 @@ pub fn Program.holdings(p: Program, selves: Selves) -> Holdings {
     }
 }
 
+/// The size when anything that a function's moves look at last changed.
+priv fn Holdings.latest(h: Holdings, p: Program, moves: Moves) -> u64 {
+    let latest: u64 = 0
+    for slot in moves.slots.items_view() {
+        latest = std.num.max(latest, h.filled[slot])
+        for thing in h.held(.None, slot).items_view() {
+            if thing is .Function(f) { latest = std.num.max(latest, h.latest_of(p, f)) }
+        }
+    }
+    for f in moves.functions.items_view() {
+        latest = std.num.max(latest, h.latest_of(p, f))
+    }
+    latest
+}
+
+/// The size when a function last got another entity to run for, or another thing to give back.
+priv fn Holdings.latest_of(h: Holdings, p: Program, function: FunctionId) -> u64 {
+    if p.functions[function].result is .Some(result) { std.num.max(h.lengthened[function], h.filled[result]) } else { h.lengthened[function] }
+}
+
 /// The calls and assignments of a function, with those that its frame and its `return`s stand for.
-priv fn Program.moves(p: Program, function: FunctionId) -> Vec<Term> {
+priv fn Program.moves(p: Program, function: FunctionId) -> Moves {
+    let moves = Moves { terms: p.terms_that_move(function) }
+    let own = p.functions[function].me
+    for term in moves.terms.clone() {
+        let is_own = term.kind is .Call(_) || term.any { inner => inner.kind is .Read(slot) && (slot == own || p.slots[slot].home is .Param | .Local | .Result) }
+        moves.is_shared.push(!is_own)
+        let looked_at: Vec<Term> = []
+        if term.kind is .Assign(target, value) {
+            if target.kind is .Member(object, _) { looked_at.push(object.clone()) }
+            looked_at.push(value.clone())
+        } else {
+            looked_at.push(term.clone())
+        }
+        for part in looked_at {
+            part.visit { inner =>
+                if inner.kind is .Read(slot) | .Member(_, slot) | .Inner(_, slot) { let _ = moves.slots.insert(slot) }
+                if inner.kind is .Function(f) { let _ = moves.functions.insert(f) }
+            }
+        }
+    }
+    moves
+}
+
+priv fn Program.terms_that_move(p: Program, function: FunctionId) -> Vec<Term> {
     let f = p.functions[function].clone()
     let moves: Vec<Term> = []
     if f.state is .Some(state) && p.names.get_cloned("think") is .Some(.Slot(think)) {
@@ -118,6 +201,7 @@ priv fn Holdings.run(mut h: Holdings, function: FunctionId, breed: Thing) {
     if h.runs[function].contains(breed) { return }
     h.runs.update_at(function) { breeds => let _ = breeds.insert(breed) }
     h.size += 1
+    h.lengthened[function] = h.size
 }
 
 /// The same, unless it's only known that the entity was found.
@@ -135,6 +219,7 @@ priv fn Holdings.add(mut h: Holdings, p: Program, owner: Option<Thing>, slot: Sl
     if h.sets.get_view((owner, slot)) is .Some(things) && things.contains(thing) { return }
     let _ = h.sets.update_or_insert((owner, slot), { => only(thing) }, { mut things => let _ = things.insert(thing) })
     h.size += 1
+    h.filled[slot] = h.size
     let .Some(breed) = owner else { return }
     h.add(p, .None, slot, thing)
     if thing is .Function(function) && p.slots[slot].home == .Field { h.run_or_lend(function, if breed == .Found { .Given(slot) } else { breed }) }
@@ -143,17 +228,23 @@ priv fn Holdings.add(mut h: Holdings, p: Program, owner: Option<Thing>, slot: Sl
 priv fn Holdings.held(h: Holdings, owner: Option<Thing>, slot: SlotId) -> Set<Thing> { h.sets.get_cloned((owner, slot)) ?? Set.new() }
 
 /// Has everything hold what it can after a function's assignments and calls.
-priv fn Holdings.follow(mut h: Holdings, p: Program, run: Run, moves: [Term]) {
-    for term in moves {
+priv fn Holdings.follow(mut h: Holdings, p: Program, run: Run, moves: Moves, latest: u64) {
+    let start = h.size
+    let is_known = h.last_followed[run.function] is .Some(last) && last >= latest
+    h.followed.insert((run.function, run.me), start)
+    h.last_followed[run.function] = .Some(start)
+    for i in 0..moves.terms.len() {
+        if is_known && moves.is_shared[i] && h.size == start { continue }
+        let term = moves.terms[i]
         match term.kind {
-            .Assign(target, value) if value.ty is .Entity | .Function(_, _) => h.assign(p, run, target, value)
-            .Call(call) => h.call(p, run, call)
+            .Assign(target, value) if value.ty is .Entity | .Function(_, _) => h.assign(p, run, i, target, value)
+            .Call(call) => h.call(p, run, i, call)
             _ => {}
         }
     }
 }
 
-priv fn Holdings.assign(mut h: Holdings, p: Program, run: Run, target: Term, value: Term) {
+priv fn Holdings.assign(mut h: Holdings, p: Program, run: Run, place: u64, target: Term, value: Term) {
     let .Some(slot) = target.slot() else { return }
     let .Member(object, _) = target.kind else {
         for thing in h.values(p, run, value).items_view() {
@@ -161,29 +252,48 @@ priv fn Holdings.assign(mut h: Holdings, p: Program, run: Run, target: Term, val
         }
         return
     }
-    for owner in h.values(p, run, object).items_view() {
-        for thing in h.values_with(p, run, value, object, owner).items_view() {
-            h.add(p, .Some(owner), slot, thing)
+    let owners = h.values(p, run, object)
+    if value.kind is .Member(from, _) && from.is_same(object) {
+        for owner in owners.items_view() {
+            for thing in h.values_with(p, run, value, object, owner).items_view() {
+                h.add(p, .Some(owner), slot, thing)
+            }
         }
+        return
     }
+    h.give(p, (run.function, run.me, place, slot), owners, h.values(p, run, value))
 }
 
-priv fn Holdings.call(mut h: Holdings, p: Program, run: Run, call: Call) {
+/// Has a slot of each of some entities hold each of some things. Both only ever grow for one `key`, so what was there the
+/// last time needn't be gone through again.
+priv fn Holdings.give(mut h: Holdings, p: Program, key: (FunctionId, Thing, u64, SlotId), owners: Set<Thing>, things: Set<Thing>) {
+    let is_long = owners.len() * things.len() > 16
+    let before = if is_long { h.given.get_cloned(key) ?? Given {} } else { Given {} }
+    let new = [thing for thing in things.items_view() if !before.things.contains(thing)]
+    for owner in owners.items_view() {
+        for thing in if before.owners.contains(owner) { new.view_of() } else { things.items_view() } {
+            h.add(p, .Some(owner), key.3, thing)
+        }
+    }
+    if is_long { h.given.insert(key, Given { owners: owners.clone(), things: things.clone() }) }
+}
+
+priv fn Holdings.call(mut h: Holdings, p: Program, run: Run, place: u64, call: Call) {
     let me = call.me ?? Term { at: 0, ty: .Entity, kind: .Read(p.functions[run.function].me) }
     let is_own_function = call.callee.kind is .Member(object, _) && object.is_same(me)
+    let runners: Map<FunctionId, Set<Thing>> = Map.new()
     for breed in h.values(p, run, me).items_view() {
         let is_sure = is_own_function || breed == run.me || breed == .Spawned(run.function)
         for thing in h.values_with(p, run, call.callee, me, breed).items_view() {
             let .Function(callee) = thing else { continue }
             if is_sure { h.run_or_lend(callee, breed) } else { let _ = h.lent.insert((callee, breed)) }
-            let runners = if h.runs[callee].contains(breed) { only(breed) } else { h.runs[callee].clone() }
-            for n in 0..std.num.min(call.arguments.len(), p.functions[callee].params.len()) {
-                for argument in h.values(p, run, call.arguments[n]).items_view() {
-                    for runner in runners.items_view() {
-                        h.add(p, .Some(runner), p.functions[callee].params[n], argument)
-                    }
-                }
-            }
+            let own = if h.runs[callee].contains(breed) { only(breed) } else { h.runs[callee].clone() }
+            let _ = runners.update_or_insert(callee, { => own.clone() }, { mut all => all.append(own.clone()) })
+        }
+    }
+    for (callee, owners) in runners.entries() {
+        for n in 0..std.num.min(call.arguments.len(), p.functions[callee].params.len()) {
+            h.give(p, (run.function, run.me, place, p.functions[callee].params[n]), owners, h.values(p, run, call.arguments[n]))
         }
     }
 }
