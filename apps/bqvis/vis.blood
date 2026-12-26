@@ -1,14 +1,8 @@
 /// Works out what can be seen from where, and puts it into a level's file.
 namespace bqvis
 
-/// A command that can't go on, and what to tell whoever typed it.
-struct CliError { why: str }
-
 /// Tells whoever waits how it goes, away from what the command finds.
 priv fn tell(line: str) needs { std.sys.Stdio } { std.sys.Stdio.eprintln("bqvis: $line") }
-
-/// What's wrong with the file at `path`.
-fn CliError.about(path: std.path.OsPath, why: str) -> CliError { CliError { why: "${path.display_safe()}: $why" } }
 
 /// Works out which parts of a level can be seen from which, on every core, and writes that into the level.
 @derive(cli.Command)
@@ -31,12 +25,12 @@ struct VisCommand {
     @cli.Command(help: "keep what the level says can be seen, and only work out what can be heard") only_sounds: bool,
 }
 
-fn VisCommand.run(command: VisCommand) needs { Machine } fails { std.sys.IoError, CliError } {
+fn VisCommand.run(command: VisCommand) needs { Machine } fails { std.sys.IoError, tool.CliError } {
     let input = command.file.path
     if command.output.is_none() && disk.split_archive_path(input) is .Some(_) {
-        fail CliError.about(input, "a level in a PAK stays as it is: say where to write it with -o")
+        fail tool.about(input, "a level in a PAK stays as it is: say where to write it with -o")
     }
-    let (level, format) = read_level(input)?
+    let (level, format) = tool.read_level(input)?
     if command.only_sounds { return command.save_sounds(mut level, format)? }
     let openings = find_openings(command, level)?
     let notes = (command.output ?? input).with_extension_str("bqvis")
@@ -44,7 +38,7 @@ fn VisCommand.run(command: VisCommand) needs { Machine } fails { std.sys.IoError
     let visible = if command.fast { work_out_roughly(openings, memory, notes) } else { work_out(openings, memory, notes)? }
     // An old profile may say 0, which stood for no end.
     if command.sight_distance is .Some(units) && units > 0 { visible.end_after(level, units.to_f32()) }
-    visible.store(mut level) catch { bsp.TooBig { .. } => fail CliError.about(input, TOO_BIG) }
+    visible.store(mut level) catch { bsp.TooBig { .. } => fail tool.about(input, TOO_BIG) }
     command.save(mut level, format)?
     if !command.fast && notes is .Some(path) { remove_notes(path) }
     let place = if format.game() is .Quake2 { "cluster" } else { "leaf" }
@@ -54,13 +48,13 @@ fn VisCommand.run(command: VisCommand) needs { Machine } fails { std.sys.IoError
 /// Works out what can be heard, by what the level says can be seen.
 fn VisCommand.save_sounds(command: VisCommand, mut level: bsp.Level, format: bsp.Format)
     needs { Machine }
-    fails { std.sys.IoError, CliError }
+    fails { std.sys.IoError, tool.CliError }
 {
     let input = command.file.path
     if level.visibility.is_empty() {
-        fail CliError.about(input, "the level doesn't say yet what can be seen: leave out --only-sounds")
+        fail tool.about(input, "the level doesn't say yet what can be seen: leave out --only-sounds")
     }
-    vis.hear_again(mut level) catch { bsp.TooBig { .. } => fail CliError.about(input, TOO_BIG) }
+    vis.hear_again(mut level) catch { bsp.TooBig { .. } => fail tool.about(input, TOO_BIG) }
     command.save(mut level, format)?
     std.sys.Stdio.write_out("only what can be heard is new\n")?
 }
@@ -68,77 +62,56 @@ fn VisCommand.save_sounds(command: VisCommand, mut level: bsp.Level, format: bsp
 /// Works out how loud water, sky and lava are in each leaf, and writes the level.
 fn VisCommand.save(command: VisCommand, mut level: bsp.Level, format: bsp.Format)
     needs { std.sys.Fs, std.sys.Stdio, std.tasks.Tasks }
-    fails { CliError }
+    fails { tool.CliError }
 {
     let input = command.file.path
-    vis.set_ambient(mut level, command.silent, load_wishes(input, level.tex_infos.len()))
-    let bytes = level.to_bytes(format) catch { bsp.TooBig { .. } => fail CliError.about(input, TOO_BIG) }
+    let wishes = tool.read_wishes(input, level.tex_infos.len()) catch {
+        tool.CliError { why } => {
+            tell("ignored $why")
+            []
+        }
+    }
+    vis.set_ambient(mut level, command.silent, wishes)
+    let bytes = level.to_bytes(format) catch { bsp.TooBig { .. } => fail tool.about(input, TOO_BIG) }
     let sources: Vec<std.path.OsPath> = []
     if disk.split_archive_path(input) is .Some((pak, _)) { sources.push(pak.clone()) }
     let output = command.output ?? input
     disk.save(output, bytes, sources) catch {
-        disk.Overwritten { .. } => fail CliError.about(output, "that would replace the file that the level is in")
-        std.sys.IoError { kind, .. } => fail CliError.about(output, kind.message())
+        disk.Overwritten { .. } => fail tool.about(output, "that would replace the file that the level is in")
+        std.sys.IoError { kind, .. } => fail tool.about(output, kind.message())
     }
-}
-
-/// Reads which walls nobody hears, from the file beside the level that `bqbsp` and ericw-tools' `qbsp` put there. If it's
-/// damaged, or another level's, the level can still do without it.
-priv fn load_wishes(level: std.path.OsPath, count: u64) -> Vec<bsp.Wishes> needs { std.sys.Fs, std.sys.Stdio } {
-    let .Some(path) = level.with_extension_str("texinfo.json") else { return [] }
-    let why = try { return bsp.read_wishes(disk.read(path)?, count)? } catch {
-        std.sys.IoError { kind, .. } => if kind is .NotFound { return [] } else { kind.message() }
-        disk.ArchiveError.Missing(_) | disk.ArchiveError.NotPak | disk.ArchiveError.CutOff | disk.ArchiveError.BadZip(_) => return []
-        e => e.message()
-    }
-    tell("ignored ${path.display_safe()}: $why")
-    []
 }
 
 priv const TOO_BIG: str = "the level is too big for its format"
 
-priv fn read_level(path: std.path.OsPath) -> (bsp.Level, bsp.Format) needs { std.sys.Fs } fails { CliError } {
-    let bytes = read_file(path)?
-    try {
-        (bsp.Level.from_bytes(bytes)?, bsp.File.from_bytes(bytes)?.format())
-    } catch { e => fail CliError.about(path, e.message()) }
-}
-
-priv fn read_file(path: std.path.OsPath) -> Vec<u8> needs { std.sys.Fs } fails { CliError } {
-    disk.read(path) catch {
-        std.sys.IoError { kind, .. } => fail CliError.about(path, kind.message())
-        e => fail CliError.about(path, e.message())
-    }
-}
-
 /// The openings of the `.prt` file that was named, or else of the one beside the level. If there's none, they come from the
 /// level's tree, unless its compiler has left the way to a hole there.
-priv fn find_openings(command: VisCommand, level: bsp.Level) -> bsp.Portals needs { std.sys.Fs } fails { CliError } {
+priv fn find_openings(command: VisCommand, level: bsp.Level) -> bsp.Portals needs { std.sys.Fs } fails { tool.CliError } {
     let input = command.file.path
     let portals = if command.portals.is_some() { command.portals } else { file_beside(input, "prt") }
     if portals is .Some(path) {
         if command.opaque_liquids {
             let why = "this file says already which liquids can be seen through: leave out --opaque-liquids"
-            fail CliError.about(path, why)
+            fail tool.about(path, why)
         }
-        let bytes = read_file(path)?
-        let openings = bsp.Portals.from_prt(bytes) catch { e => fail CliError.about(path, e.message()) }
+        let bytes = tool.read(path)?
+        let openings = bsp.Portals.from_prt(bytes) catch { e => fail tool.about(path, e.message()) }
         vis.fit(mut openings, level) catch {
-            vis.OpeningsError.Damaged => fail CliError.about(input, vis.OpeningsError.Damaged.message())
-            e => fail CliError.about(path, e.message())
+            vis.OpeningsError.Damaged => fail tool.about(input, vis.OpeningsError.Damaged.message())
+            e => fail tool.about(path, e.message())
         }
         return openings
     }
     if file_beside(input, "pts") is .Some(way) {
         let why = "the level has a hole, so all that's outside would count too"
-        fail CliError.about(input, "$why: ${way.display_safe()} has the way to it")
+        fail tool.about(input, "$why: ${way.display_safe()} has the way to it")
     }
     vis.find_openings(level, if command.opaque_liquids { .Opaque } else { .Clear }) catch {
         vis.OpeningsError.Fence(name) => {
             let why = "the texture $name has holes that the level doesn't know of"
-            fail CliError.about(input, "$why: name the level's .prt file with --portals")
+            fail tool.about(input, "$why: name the level's .prt file with --portals")
         }
-        e => fail CliError.about(input, e.message())
+        e => fail tool.about(input, e.message())
     }
 }
 
@@ -170,12 +143,12 @@ priv fn work_out_roughly(openings: bsp.Portals, memory: u64, notes: Option<std.p
 /// on from there if somebody ended it.
 priv fn work_out(openings: bsp.Portals, memory: u64, notes: Option<std.path.OsPath>) -> vis.Visible
     needs { Machine }
-    fails { CliError }
+    fails { tool.CliError }
 {
     let solver = vis.Solver.new(openings, memory) catch {
         vis.TooMuchMemory { bytes } => {
             let gigabytes = (bytes + GIGABYTE - 1) / GIGABYTE
-            fail CliError { why: "this takes $gigabytes GB of memory: allow that with --memory, or use --fast" }
+            fail tool.CliError { why: "this takes $gigabytes GB of memory: allow that with --memory, or use --fast" }
         }
     }
     if notes is .Some(path) && (try std.sys.Fs.read_os(path)) is .Ok(found) {

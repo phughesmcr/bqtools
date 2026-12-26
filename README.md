@@ -228,6 +228,7 @@ str  s0, [x28, x8, lsl #2]
 |---|---|
 | [disk](pkg/disk/README.md) | Finds, reads and saves a game's files, also in PAK and ZIP archives |
 | [shelf](pkg/shelf/README.md) | Finds the Quake, the mods and the levels on a computer |
+| [tool](pkg/tool/README.md) | What our tools for the command line share |
 | [wad](pkg/wad/README.md) | Reads and writes WAD files |
 | [pictures](pkg/pictures/README.md) | Reads TGA, PCX, PNG and JPEG |
 | [words](pkg/words/README.md) | Splits text into words and numbers, as the engines do |

@@ -1,0 +1,10 @@
+# tool
+
+What our tools for the command line share: how one says that it can't go on, and how it reads its files.
+
+```text
+fail tool.about(path, "it has no light")          // a CliError: `main` prints its `why` and ends with 1
+let bytes = tool.read(path)?                      // a file, or one in a PAK; if it can't be read, a CliError says why
+let (level, format) = tool.read_level(path)?
+tool.read_wishes(path, count)?                    // the .texinfo.json file beside a level, or nothing if there's none
+```
