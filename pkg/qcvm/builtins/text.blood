@@ -16,7 +16,36 @@ pub fn Vm.run_text(mut vm: Vm, call: TextCall) needs { Console } fails { Fault.K
         .StrUnzone => {}
         .SubString => vm.return_text(substring(vm.arg_bytes(0)?, vm.arg_int(1), vm.arg_int(2)))?
         .StrStrOfs => vm.return_float(vm.find_in_text()?)
-        .StrCaseCmp => vm.return_float(vm.compare_text()?)
+        .InStr => vm.return_from_found()?
+        .StrNCmp => vm.return_float(vm.compare_text(.AsTheyAre)?)
+        .StrCaseCmp => vm.return_float(vm.compare_text(.IgnoringCase)?)
+        .StrPad => vm.return_text(padded_text(vm.joined_text(1)?, vm.arg_int(0)))?
+        .StrTrim => vm.return_text(std.bytes.trim_ascii(vm.arg_bytes(0)?).to_vec())?
+        .StrReplace | .StrIReplace => {
+            let text = with_replaced(vm.arg_bytes(2)?, vm.arg_bytes(0)?, vm.arg_bytes(1)?, call == .StrIReplace)?
+            vm.return_text(move text)?
+        }
+        .StrToLower => vm.return_text(Restyle { case: 1, colour: 0, digits: 0 }.apply(vm.arg_bytes(0)?))?
+        .StrToUpper => vm.return_text(Restyle { case: 2, colour: 0, digits: 0 }.apply(vm.arg_bytes(0)?))?
+        .StrLenNoCol => vm.return_float(without_colours(vm.arg_bytes(0)?).len().to_f32())
+        .StrDecolorize => vm.return_text(without_colours(vm.arg_bytes(0)?))?
+        .InfoAdd => vm.return_text(info_with(vm.arg_bytes(0)?, vm.arg_bytes(1)?, vm.joined_text(2)?))?
+        .InfoGet => vm.return_text(info_value(vm.arg_bytes(0)?, vm.arg_bytes(1)?))?
+        .Stoi => vm.return_word(whole_from(vm.arg_bytes(0)?, 10))
+        .Itos => vm.return_text(std.bytes.of_str("${vm.arg_word(0).to_i32()}"))?
+        .Stoh => vm.return_word(whole_from(vm.arg_bytes(0)?, 16))
+        .Htos => vm.return_text(std.bytes.of_str(std.text.fmt_hex_u64(vm.arg_word(0).to_u64(), 8)))?
+        .UriEscape => vm.return_text(escaped(vm.arg_bytes(0)?))?
+        .UriUnescape => vm.return_text(unescaped(vm.arg_bytes(0)?))?
+        .ArgEscape => vm.return_text(in_quotes(vm.arg_bytes(0)?))?
+        .Crc16 => {
+            let text = vm.joined_text(1)?
+            vm.return_float(crc16(if vm.arg_float(0) != 0.0 { words.lower(text) } else { text }).to_f32())
+        }
+        .DigestHex => match digest(vm.arg_text(0)?, vm.joined_text(1)?) {
+            .Some(sum) => vm.return_text(std.bytes.of_str(sum))?
+            .None => vm.return_word(0)
+        }
         .Str2Chr => vm.return_float(vm.char_at()?)
         .Chr2Str => vm.return_text(vm.text_from_chars())?
         .StrConv => vm.return_text(vm.restyled_text()?)?
@@ -24,7 +53,15 @@ pub fn Vm.run_text(mut vm: Vm, call: TextCall) needs { Console } fails { Fault.K
             vm.tokens = split_tokens(vm.arg_bytes(0)?, if call == .Tokenize { .Code } else { .Console })
             vm.return_float(vm.tokens.len().to_f32())
         }
+        .TokenizeBySeparator => {
+            let separators: Vec<Vec<u8>> = []
+            for i in 1..vm.arg_count() { separators.push(vm.arg_bytes(i)?.to_vec()) }
+            vm.tokens = split_at(vm.arg_bytes(0)?, separators)
+            vm.return_float(vm.tokens.len().to_f32())
+        }
         .Argv => vm.return_token()?
+        .ArgvStart => vm.return_float(if vm.asked_token() is .Some(i) { vm.tokens[i].start.to_f32() } else { -1.0 })
+        .ArgvEnd => vm.return_float(if vm.asked_token() is .Some(i) { vm.tokens[i].end.to_f32() } else { -1.0 })
         .Argc => vm.return_float(vm.tokens.len().to_f32())
         .Sprintf => vm.return_text(vm.sprintf()?)?
     }
@@ -126,21 +163,38 @@ pub fn Vm.find_in_text(vm: Vm) -> f32 fails { Fault.Kind } {
     if at < text.len() || wanted.is_empty() { at.to_f32() } else { -1.0 }
 }
 
-/// `strcasecmp` and `strncasecmp`: 0 if the first two arguments are the same but for capitals, and
-/// otherwise -1 or 1 for which comes first. The next say how much to compare, and from where in each.
-pub fn Vm.compare_text(vm: Vm) -> f32 fails { Fault.Kind } {
+/// `instr`: the text from where the second argument starts in the first, or no string at all.
+priv fn Vm.return_from_found(mut vm: Vm) fails { Fault.Kind } {
+    let text = vm.arg_bytes(0)?
+    let wanted = vm.arg_bytes(1)?
+    let at = std.bytes.find(text, 0, text.len(), wanted)
+    if at == text.len() && !wanted.is_empty() { vm.return_word(0) } else { vm.return_text(text[at..].to_vec())? }
+}
+
+/// Whether capitals matter.
+@derive(Copy, Eq)
+pub enum Compare {
+    AsTheyAre
+    IgnoringCase
+}
+
+/// `strncmp` and `strncasecmp`: 0 if the first two arguments are the same, and otherwise -1 or 1 for which comes first.
+/// The next say how much to compare, and from where in each.
+pub fn Vm.compare_text(vm: Vm, how: Compare) -> f32 fails { Fault.Kind } {
     let a = vm.text_from(0, 3)?
     let b = vm.text_from(1, 4)?
     // C takes a negative count for a huge one.
     let count = if vm.arg_count() > 2 && vm.arg_int(2) >= 0 { vm.arg_int(2).to_u64() } else { std.u64.MAX }
     for i in 0..std.num.min(count, std.num.max(a.len(), b.len())) {
         // Bytes from 128 up are negative in C, so they come first.
-        let x = std.text.ascii_upper(words.byte_at(a, i)).to_i8()
-        let y = std.text.ascii_upper(words.byte_at(b, i)).to_i8()
+        let x = how.letter(words.byte_at(a, i)).to_i8()
+        let y = how.letter(words.byte_at(b, i)).to_i8()
         if x != y { return if x < y { -1.0 } else { 1.0 } }
     }
     0.0
 }
+
+priv fn Compare.letter(how: Compare, c: u8) -> u8 { if how == .IgnoringCase { std.text.ascii_upper(c) } else { c } }
 
 /// Argument `i` from the place on that argument `from` says. All of it, if the call has no such argument.
 priv fn Vm.text_from(vm: Vm, i: u64, from: u64) -> [u8] fails { Fault.Kind } {
@@ -152,8 +206,11 @@ priv fn Vm.text_from(vm: Vm, i: u64, from: u64) -> [u8] fails { Fault.Kind } {
 
 /// `argv`: a word of the last line that `tokenize` split.
 pub fn Vm.return_token(mut vm: Vm) fails { Fault.Kind } {
-    match from_either_end(vm.arg_int(0), vm.tokens.len()) {
-        .Some(i) => vm.return_text(vm.tokens[i].clone())?
+    match vm.asked_token() {
+        .Some(i) => vm.return_text(vm.tokens[i].text.clone())?
         .None => vm.return_word(0)
     }
 }
+
+/// Which word the first argument asks for.
+priv fn Vm.asked_token(vm: Vm) -> Option<u64> { from_either_end(vm.arg_int(0), vm.tokens.len()) }
