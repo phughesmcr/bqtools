@@ -1,0 +1,193 @@
+namespace play
+
+/// A server and a player's machine, and what is on the way between them. No network has a part in it.
+struct Street {
+    game: engine.Game
+    service: serve.Service
+    s: Session
+    now: f64 = 1.0
+    /// How long a packet takes one way, in seconds, and how many of a hundred get lost.
+    delay: f64 = 0.0
+    loss: u64 = 0
+    /// How many of a hundred that the server sends have a wrong byte.
+    damage: u64 = 0
+    priv luck: std.rand.Rng = std.rand.seeded(7)
+    priv mail: Vec<Parcel> = []
+}
+
+/// A packet on its way, and when it arrives.
+priv struct Parcel {
+    due: f64
+    is_for_server: bool
+    bytes: Vec<u8>
+}
+
+const SERVER: std.sys.SocketAddr = std.sys.SocketAddr.localhost(26_000)
+const PLAYER_AT: std.sys.SocketAddr = std.sys.SocketAddr.localhost(40_000)
+
+/// A server on `start`, and a player in front of the menu who has given these commands.
+fn street(commands: [str]) -> Street needs { std.sys.Fs, qcvm.Console, Printed } fails { std.sys.IoError, engine.Error, qcvm.Fault.Kind } {
+    let _ = session()?
+    let path = std.path.OsPath.from_str("/id1/progs.dat")
+    let files = engine.GameFiles.new(path, std.path.OsPath.from_str("/id1/maps/start.bsp"))
+    let game = engine.Game.new(engine.read_program(path)?, files.clone())
+    let _ = game.server.set_max_players(4)
+    game.server.change_setting("deathmatch", "1")
+    let _ = game.enter("start")?
+    let host = net.Host.new(std.crypto.SipKey.from_bytes([7; 16]), "A street", SERVER, 4, serve.sizes(protocol.RMQ))
+    let service = serve.Service.new(move host, protocol.RMQ, game.server, "start", engine.Translation.none())?
+    let s = Session.start(engine.Game.new(engine.read_program(path)?, move files), Setup { has_menu: true, commands: commands.to_vec() }, 1.0)?
+    Street { game, service, s }
+}
+
+/// Lets so many seconds go by.
+fn Street.run(mut t: Street, seconds: f64) needs { std.sys.Fs, qcvm.Console, Printed } fails { engine.Error } {
+    let end = t.now + seconds
+    while t.now < end {
+        t.now += 1.0 / 72.0
+        t.deliver()
+        let clock = nanoseconds(t.now)
+        t.service.hear(mut t.game.server, clock)
+        let _ = t.game.frame(1.0 / 72.0)?
+        let events = t.game.server.take_events()
+        t.service.tell(mut t.game.server, events, clock)
+        t.service.host.tick(clock)
+        for letter in t.service.host.take_letters() { t.post(false, letter.bytes) }
+        let _ = t.s.advance(t.now)?
+        t.s.speak(t.now)
+        for letter in t.s.take_letters() { if letter.to == SERVER { t.post(true, letter.bytes) } }
+    }
+}
+
+priv fn Street.post(mut t: Street, is_for_server: bool, bytes: [u8]) {
+    if t.luck.below(100) < t.loss { return }
+    let copy = bytes.to_vec()
+    // What starts with the first byte can't change, or the packet would be none.
+    if !is_for_server && copy.len() > 8 && t.luck.below(100) < t.damage { copy[8 + t.luck.below(copy.len() - 8)] = t.luck.below(256).to_u8() }
+    t.mail.push(Parcel { due: t.now + t.delay, is_for_server, bytes: copy })
+}
+
+priv fn Street.deliver(mut t: Street) {
+    let waiting: Vec<Parcel> = []
+    for parcel in move std.mem.take(mut t.mail) {
+        if parcel.due > t.now { waiting.push(parcel) } else if parcel.is_for_server {
+            t.service.host.receive(nanoseconds(t.now), PLAYER_AT, parcel.bytes)
+        } else { t.s.receive(SERVER, parcel.bytes, t.now) }
+    }
+    t.mail = waiting
+}
+
+/// The player types a command.
+fn Street.type_in(mut t: Street, command: str) needs { std.sys.Fs, qcvm.Console, Printed } { ask_for(mut t.s, command, t.now) }
+
+fn Street.has_heard(t: Street, words: str) -> bool { t.s.client.messages.log.rows(80, 50).any { line => line.contains(words) } }
+
+test "a player joins a server, walks around there, and leaves" {
+    provide { std.sys.MemFs, Printed.Console } {
+        let t = street(["_cl_name Ann", "connect 127.0.0.1"])?
+        assert t.s.is_joining() && t.s.client.cover == .None && t.s.waits_for(1.0) == .Some("Joining 127.0.0.1")
+        t.run(2.0)?
+        assert t.s.has_level() && !t.s.is_joining() && t.s.waits_for(t.now) is .None && t.s.client.view is .Some(_)
+        assert t.game.server.joined_players().len() == 1
+        assert t.s.client.scores.len() == 4 && t.s.client.scores[0].name == b"Ann"
+        t.game.server.have_walk(PLAYER, qcvm.vec3(-100.0, 0.0, 24.0))?
+        t.run(0.5)?
+        let before = t.s.client.place() ?? qcvm.ZERO
+        t.type_in("+forward")
+        t.run(0.5)?
+        t.type_in("-forward")
+        let after = t.s.client.place() ?? qcvm.ZERO
+        assert after.x - before.x > 32.0
+        t.type_in("say hello")
+        t.run(0.3)?
+        assert t.has_heard("Ann: hello")
+        t.type_in("disconnect")
+        t.run(0.3)?
+        assert !t.s.has_level() && t.s.client.cover == .Menu && t.game.server.joined_players().is_empty()
+    }
+}
+
+test "chat goes to everyone, and Escape takes it back" {
+    provide { std.sys.MemFs, Printed.Console } {
+        let t = street(["_cl_name Ann", "connect 127.0.0.1"])?
+        t.run(1.0)?
+        t.s.key(.Down(key("t")), t.now)
+        for name in ["y", "o"] { t.s.key(.Down(key(name)), t.now) }
+        assert t.s.chat_line() == .Some("Say: yo_")
+        t.s.key(.Down(key("ENTER")), t.now)
+        t.run(0.3)?
+        assert t.has_heard("Ann: yo") && t.s.chat_line() is .None
+        t.s.key(.Down(key("t")), t.now)
+        t.s.key(.Down(key("w")), t.now)
+        t.s.key(.Down(key("ESCAPE")), t.now)
+        t.run(0.3)?
+        assert t.s.chat_line() is .None && t.s.client.cover == .None && !t.has_heard("Ann: w")
+    }
+}
+
+test "somebody says why there's no game" {
+    provide { std.sys.MemFs, Printed.Console } {
+        // Nothing arrives.
+        let t = street(["connect 127.0.0.1"])?
+        t.loss = 100
+        t.run(30.0)?
+        assert t.has_heard("No server answers there") && !t.s.is_visiting() && t.s.client.cover == .Console
+        // The server ends.
+        t.loss = 0
+        t.type_in("connect 127.0.0.1")
+        t.run(1.0)?
+        assert t.s.has_level()
+        for e in t.game.server.joined_players() { let _ = t.service.dismiss(mut t.game.server, e, "The server has ended") }
+        t.run(0.5)?
+        assert t.has_heard("The server has ended") && !t.s.has_level()
+        // It has a number for a name that nobody knows.
+        t.type_in("connect a b")
+        assert t.has_heard("a b can't be a server's address")
+        t.type_in("reconnect")
+        t.run(1.0)?
+        assert t.s.has_level()
+    }
+}
+
+test "the player goes along to the next level" {
+    provide { std.sys.MemFs, Printed.Console } {
+        let t = street(["connect 127.0.0.1"])?
+        t.delay = 0.03
+        t.loss = 10
+        t.run(4.0)?
+        assert t.s.has_level() && t.s.game.map == "start"
+        let _ = t.game.enter("next")?
+        t.service.enter(t.game.server, "next", nanoseconds(t.now))?
+        t.run(5.0)?
+        assert t.s.has_level() && t.s.game.map == "next" && t.s.client.view is .Some(_)
+    }
+}
+
+test "the list of players says how long their packets take" {
+    provide { std.sys.MemFs, Printed.Console } {
+        let t = street(["_cl_name Ann", "connect 127.0.0.1"])?
+        t.delay = 0.05
+        t.run(1.0)?
+        t.type_in("+showscores")
+        t.run(8.0)?
+        let ping = t.s.client.scores[0].ping ?? 0
+        assert ping > 90 && ping < 130
+        // The answer is for the list, and not for the screen.
+        assert !t.has_heard("ping times")
+    }
+}
+
+test "whatever a server says, the player goes on playing or hears why not" (seed: u64) {
+    provide { std.sys.MemFs, Printed.Console } {
+        let t = street(["connect 127.0.0.1"])?
+        t.luck = std.rand.seeded(seed)
+        t.damage = 20
+        for _ in 0..4 {
+            t.run(1.0)?
+            assert t.s.is_visiting() || t.s.client.cover == .Console
+            if !t.s.is_visiting() { t.type_in("reconnect") }
+        }
+        let place = t.s.client.place() ?? qcvm.ZERO
+        assert place.x.is_finite() && place.length() < 1e7
+    }
+}

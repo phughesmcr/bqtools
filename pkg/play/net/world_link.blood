@@ -1,0 +1,207 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Follows cl_main.c, cl_input.c and cl_pred.c in QuakeWorld. Copyright id Software and others: see COPYRIGHT.
+
+/// A connection to a QuakeWorld server.
+///
+/// The player's machine moves the player's own body at once, and the server's word comes later. So only the others show some
+/// way behind.
+namespace play
+
+struct WorldLink {
+    priv guest: qw.Guest
+    listener: WorldListener = WorldListener.new()
+    /// What the server has said, for `Link`.
+    told: Vec<Told> = []
+    is_in: bool = false
+    is_playing: bool = false
+    /// When this level began for the player, which its time counts from.
+    priv began: f64 = 0.0
+    /// The time of the last snapshot.
+    priv heard: f64 = 0.0
+    /// When each of the last steps went off, by the number of its packet.
+    priv sent: std.VecDeque<(u32, f64)> = std.VecDeque.new()
+    /// Up to when the player has made steps, and the last of them.
+    priv stepped: f64 = 0.0
+    priv step: movement.Step = movement.Step {}
+    priv prediction: Option<qw.Prediction> = .None
+    /// What the server said last about the player's body, and after which step, if the body doesn't know yet.
+    priv answer: Option<(u32, qw.Player)> = .None
+    /// When it last asked for everyone's pings.
+    priv pinged: f64 = 0.0
+    /// How far the body was off, and when that turned out.
+    priv off: bsp.Vec3 = bsp.vec3(0.0, 0.0, 0.0)
+    priv turned_out: f64 = 0.0
+}
+
+/// How often the player's machine makes a step, in seconds. Servers allow no more than 77 a second.
+priv const STEPS_EVERY: f64 = 0.0135
+
+/// The longest step. After a longer wait, such as for a level to load, the player goes on from there.
+priv const LONGEST_STEP: f64 = 0.25
+
+/// How many steps without an answer count.
+priv const MOST_SENT: u64 = 256
+
+/// How long the view takes to catch up when the body was elsewhere than the player's machine thought, in seconds. If it was
+/// further off than that many units, somebody has put it there.
+priv const CATCHES_UP: f64 = 0.1
+priv const CATCHES: f32 = 64.0
+
+/// `port` is any number, but another one for each game on this machine.
+fn WorldLink.new(server: std.sys.SocketAddr, port: u16, who: Who) -> WorldLink {
+    let info = qw.Info.default()
+    for (name, value) in settings_of(who) { info.set(name, value) }
+    info.set(b"rate", b"25000")
+    // The server says everything, down to what a player picks up.
+    info.set(b"msg", b"0")
+    WorldLink { guest: qw.Guest.new(server, port, move info) }
+}
+
+/// Who the player is, as such a server has it.
+priv fn settings_of(who: Who) -> Vec<(Vec<u8>, Vec<u8>)> {
+    let (shirt, trousers) = colours_of(who.colours)
+    [(b"name".to_vec(), std.bytes.of_str(who.name)), (b"topcolor".to_vec(), std.bytes.of_str("$shirt")), (b"bottomcolor".to_vec(), std.bytes.of_str("$trousers"))]
+}
+
+fn WorldLink.introduce(mut l: WorldLink, who: Who) { for (name, value) in settings_of(who) { l.guest.set_info(name, value) } }
+
+/// Whether the server has said anything yet.
+fn WorldLink.has_answer(l: WorldLink) -> bool { l.guest.has_answer() }
+
+fn WorldLink.receive(mut l: WorldLink, from: std.sys.SocketAddr, packet: [u8], now: f64) {
+    l.guest.receive(nanoseconds(now), from, packet)
+    l.hear(now)
+}
+
+/// Takes in what the server has said since the last call.
+priv fn WorldLink.hear(mut l: WorldLink, now: f64) {
+    for news in move l.guest.take_news() {
+        match move news {
+            .Welcome => l.is_in = true
+            .Level(level) => l.enter(level)
+            .Heard { acknowledged, heard } => {
+                l.take_time(acknowledged, now)
+                l.listener.own = .None
+                l.told.append_move(l.listener.hear(heard, l.heard))
+                if l.listener.own is .Some(own) { l.answer = .Some((acknowledged, own.clone())) }
+            }
+            .Rules(info) => l.listener.take_rules(info)
+            .Command { line } => {
+                line.push('\n')
+                l.told.push(.Command { text: line })
+            }
+            .Playing => l.start(now)
+            .Changing => l.is_playing = false
+            .File { path, bytes } => l.told.push(.File { path, bytes })
+            .Over(ending) => l.told.push(.Over { why: l.reason_for(ending) })
+        }
+    }
+}
+
+priv fn WorldLink.enter(mut l: WorldLink, level: qw.Level) {
+    l.is_playing = false
+    let .Some(far) = l.listener.enter(level) else { return l.told.push(.Over { why: NONSENSE.clone() }) }
+    l.told.append_move([.Level(far), .Signon(1)])
+}
+
+/// The player steps into the level.
+priv fn WorldLink.start(mut l: WorldLink, now: f64) {
+    l.is_playing = true
+    l.began = now
+    l.heard = 0.0
+    l.stepped = now
+    l.sent = std.VecDeque.new()
+    l.prediction = .None
+    l.answer = .None
+}
+
+/// Works out which time a packet is about. The server doesn't say, but it names the last step that it had by then. So it's
+/// the time of that step, and what the way back takes doesn't count.
+priv fn WorldLink.take_time(mut l: WorldLink, acknowledged: u32, now: f64) {
+    let time = if l.is_playing { l.heard } else { now - l.began }
+    while l.sent.front() is .Some(step) && step.0 <= acknowledged {
+        time = step.1 - l.began
+        let _ = l.sent.pop_front()
+    }
+    l.heard = std.f64.max(l.heard, time)
+}
+
+priv fn WorldLink.reason_for(l: WorldLink, ending: qw.Ending) -> str {
+    match ending {
+        .NoAnswer { reason } => if reason.is_empty() { NO_ANSWER.clone() } else { "The server says no: ${plain_text(reason).trim()}" }
+        .Dismissed => l.listener.last_words()
+        .TimedOut => SILENCE_FOR_A_MINUTE.clone()
+        .Nonsense(error) => "$NONSENSE: ${error.message()}"
+        .Overrun => TOO_MUCH.clone()
+    }
+}
+
+/// Says that the level is there, whose file has this `qw.level_checksum`.
+fn WorldLink.answer(mut l: WorldLink, checksum: u32) { l.guest.ready(checksum) }
+
+fn WorldLink.command(mut l: WorldLink, text: [u8]) { l.guest.command(text) }
+
+/// Whether it's time for the next step, or for a sign of life.
+fn WorldLink.is_due(l: WorldLink, now: f64) -> bool { now >= l.stepped + STEPS_EVERY }
+
+/// Makes a step.
+fn WorldLink.act(mut l: WorldLink, input: qcserver.Input, now: f64) needs { movement.Space } {
+    let passed = now - l.stepped
+    let milliseconds = (std.f64.min(passed, LONGEST_STEP) * 1000.0).floor()
+    l.stepped = if passed > LONGEST_STEP { now } else { l.stepped + milliseconds / 1000.0 }
+    l.step = movement.Step {
+        milliseconds: milliseconds.to_u8(), angles: as_bsp(input.angles), forward: input.forward, side: input.side, up: input.up
+        buttons: (if input.fire { movement.FIRE } else { 0 }) | (if input.jump { movement.JUMP } else { 0 }), impulse: input.impulse
+    }
+    l.settle(now)
+    let packet = l.guest.tick(nanoseconds(now), l.step)
+    l.hear(now)
+    let .Some(number) = packet else { return }
+    l.sent.push_back((number, now))
+    while l.sent.len() > MOST_SENT { let _ = l.sent.pop_front() }
+    if l.prediction.take() is .Some(prediction) {
+        prediction.take(number, l.step, l.listener.rules)
+        l.prediction = .Some(prediction)
+    }
+}
+
+/// Puts the body where the server says, with the steps since then.
+priv fn WorldLink.settle(mut l: WorldLink, now: f64) needs { movement.Space } {
+    let .Some((step, own)) = l.answer.take() else { return }
+    let .Some(prediction) = l.prediction.take() else {
+        l.prediction = .Some(qw.Prediction.new(movement.Body { origin: own.origin, velocity: own.velocity, kind: if l.listener.is_spectator { .Spectator } else { .Alive } }))
+        return
+    }
+    let left = l.off_by(now)
+    let off = prediction.settle(step, own, l.listener.rules)
+    if off != bsp.vec3(0.0, 0.0, 0.0) {
+        l.off = if off.dot(off) > CATCHES * CATCHES { bsp.vec3(0.0, 0.0, 0.0) } else { left.add(off) }
+        l.turned_out = now
+    }
+    l.prediction = .Some(prediction)
+}
+
+/// How much of the way to where the body really is the view still has to go.
+priv fn WorldLink.off_by(l: WorldLink, now: f64) -> bsp.Vec3 { l.off.scale(std.f64.clamp(1.0 - (now - l.turned_out) / CATCHES_UP, 0.0, 1.0).to_f32()) }
+
+/// The player's body at this moment, for a player who looks along `angles`. That's in the middle of a step, which goes on
+/// until the next one with the same keys.
+fn WorldLink.body_at(mut l: WorldLink, angles: qcvm.Vec3, now: f64) -> Option<movement.Body> needs { movement.Space } {
+    if !l.is_playing || l.listener.is_level_over() { return .None }
+    l.settle(now)
+    let .Some(prediction) = l.prediction else { return .None }
+    let milliseconds = std.f64.clamp((now - l.stepped) * 1000.0, 0.0, 250.0).to_u8()
+    let body = prediction.body.after(movement.Step { milliseconds, angles: as_bsp(angles), impulse: 0, ..l.step }, l.listener.rules)
+    .Some(movement.Body { origin: body.origin.add(l.off_by(now)), ..body })
+}
+
+/// Asks how long everyone's packets take, if it's been a while.
+fn WorldLink.ask_pings(mut l: WorldLink, now: f64) {
+    if !l.is_playing || now < l.pinged + ASKS_EVERY { return }
+    l.pinged = now
+    l.command(b"pings")
+}
+
+fn WorldLink.leave(mut l: WorldLink) { l.guest.leave() }
+
+fn WorldLink.take_letters(mut l: WorldLink) -> Vec<net.Letter> { letters_to(l.guest.server, l.guest.take_packets()) }

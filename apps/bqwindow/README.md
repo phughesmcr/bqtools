@@ -49,7 +49,8 @@ The keys go by their place, and the table has what a US keyboard types there. On
 | `R` | Switch between running, which the player does at first, and walking |
 | Shift | The other of the two while it is down |
 | F6 and F9 | Save the game, and go back to that |
-| Tab | Show the monsters, the secrets and the time while it's down |
+| Tab | Show the monsters, the secrets and the time while it's down, or who plays |
+| `T`, `Y` | Say something to everyone, or to your team |
 | `+` and `-` | More of the level, or more of the status bar |
 | `?` | Show the keys |
 | `` ` `` or Shift+Escape | Open [the console](../bqclient/README.md#the-console) |
@@ -141,6 +142,10 @@ Scripts took each of the four classes through the demo from November 1997 to its
 ## Recordings
 
 `record`, `stop`, `playdemo` and the keys that go back and ahead work [as in bqclient](../bqclient/README.md#recordings). While one plays, the mouse is free.
+
+## With others
+
+`connect ADDRESS` in the console joins a server of Quake or QuakeWorld, `T` and `Y` talk to everyone there or to your team, and Tab shows who plays, [as in bqclient](../bqclient/README.md#with-others).
 
 ## The view
 
@@ -244,7 +249,6 @@ The window is one of X11, and under Wayland one of Xwayland, since `ui` has no w
 - Music plays from Ogg Vorbis and MP3 files, and from no others.
 - While you drag the edge of the window, the view keeps its size and the sound stops. The pointer is only free in the menu, so the game waits then anyway.
 - The menu has nothing for games with others, and there's no map from above.
-- It plays alone.
 
 ## The files
 

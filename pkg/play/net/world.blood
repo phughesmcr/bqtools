@@ -1,0 +1,230 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Follows cl_parse.c, cl_ents.c and cl_tent.c in QuakeWorld. Copyright id Software and others: see COPYRIGHT.
+
+/// Makes snapshots out of what a QuakeWorld server says, or a recording of one.
+///
+/// Such a server leaves more to the player's machine than Quake's own: which model a player has, how high the eyes are, how
+/// a shot kicks, and how many particles a hit makes.
+namespace play
+
+struct WorldListener {
+    priv report: Report
+    /// How players here move. The server can change that at any time.
+    rules: movement.Rules = movement.Rules {}
+    /// Which of the players is the one here. Recordings of whole games have none.
+    player: Option<u8> = .None
+    /// Whether the player only watches, and flies through walls.
+    is_spectator: bool = false
+    /// What the server said last about the player's own body.
+    own: Option<qw.Player> = .None
+    /// What everyone has said about themselves, by the number of their place.
+    priv infos: Vec<qw.Info> = []
+    /// The numbers of the models that the server doesn't have to name: a player and a nail.
+    priv body: Option<u32> = .None
+    priv nail: Option<u32> = .None
+    /// The things in sight, but for players and nails.
+    priv things: Vec<qcserver.Thing> = []
+    /// How far the last shot kicked the view, in degrees, and when.
+    priv kick: f32 = 0.0
+    priv kicked: f64 = 0.0
+    /// What there is to look at once the level is over: from where, and which way.
+    priv last_sight: Option<(qcvm.Vec3, qcvm.Vec3)> = .None
+    priv nails: u32 = 0
+}
+
+/// Nails have no numbers of their own, so they get some that no entity has. Each is another one in every snapshot.
+priv const FIRST_NAIL: u32 = 1_000_000
+priv const MOST_NAILS: u32 = 1_000_000
+
+/// How high the eyes are above a body that lies there, and above a head that rolls around.
+priv const DEAD_EYES: f32 = -16.0
+priv const GIB_EYES: f32 = 8.0
+
+/// How fast the view comes back from a kick, in degrees a second.
+priv const CALMS: f32 = 10.0
+
+/// In QuakeWorld, these two bits say who has a flag, where other games hide something with one of them.
+priv const FLAGS: u32 = 16 | 32
+
+fn WorldListener.new() -> WorldListener { WorldListener { report: Report { has_weapon_numbers: false } } }
+
+/// Goes on to a level. It returns what to load, unless the level has no proper name.
+fn WorldListener.enter(mut l: WorldListener, level: qw.Level) -> Option<FarLevel> {
+    let welcome = level.welcome
+    // The server says who's there only once, however many levels follow.
+    let (scores, infos) = (std.mem.take(mut l.report.scores), std.mem.take(mut l.infos))
+    l = WorldListener { rules: welcome.rules, player: welcome.player, is_spectator: welcome.is_spectator, infos, ..WorldListener.new() }
+    let far = l.report.enter(welcome.title, level.models, level.sounds)
+    l.report.scores = scores
+    l.body = number_of(level.models, "progs/player.mdl")
+    l.nail = number_of(level.models, "progs/spike.mdl")
+    if l.player is .Some(player) {
+        l.report.player = entity_of(player)
+        l.report.camera = .Some(l.report.player)
+    }
+    far
+}
+
+/// The number that messages have for a model, if they can.
+priv fn number_of(models: [str], file: str) -> Option<u32> {
+    let at = models.find_index({ model => model == file })?
+    .Some(at.to_u32() + 1)
+}
+
+/// Players are the first entities after the level itself.
+fn entity_of(player: u8) -> qcvm.Entity { qcvm.Entity { index: player.to_u32() + 1 } }
+
+/// Takes in what a packet said, which is about `time` in the level. If it says where anybody is, that makes a snapshot.
+fn WorldListener.hear(mut l: WorldListener, move heard: qw.Heard, time: f64) -> Vec<Told> {
+    let qw.Heard { messages, sight } = move heard
+    l.report.time = time
+    let told: Vec<Told> = []
+    let is_about_places = sight is .Some(_)
+    if sight is .Some(seen) { l.things = [l.report.thing(one.entity, one.look, false) for one in seen] }
+    let players: Vec<qcserver.Thing> = []
+    let nails: Vec<qcserver.Thing> = []
+    let flashes: Vec<u32> = []
+    for message in move messages {
+        match move message {
+            .Common(common) => match move common {
+                .Command { text } => told.push(.Command { text })
+                .Disconnect => told.push(.Over { why: l.report.last_words() })
+                other => l.report.take(other)
+            }
+            .Print { kind, text } => {
+                // Quake's own servers mark what players say like that.
+                let line: Vec<u8> = if kind == .Chat { [1] } else { [] }
+                line.push_bytes(text)
+                l.report.say(.Print { client: .None, text: .Plain(line) })
+            }
+            .Player(player) => {
+                is_about_places = true
+                players.push(l.thing_of(player))
+                if l.player == Option.Some(player.player) { l.own = .Some(player) }
+            }
+            .Nails(all) => for nail in all { nails.push(l.nail_thing(nail)) }
+            .Hits { kind, count, origin } => l.report.take(particles_of(kind, count, origin))
+            .Flash { entity } => flashes.push(entity)
+            .Kick { is_big } => {
+                l.kick = if is_big { 4.0 } else { 2.0 }
+                l.kicked = time
+            }
+            .Ping { player, milliseconds } => {
+                l.report.list_player(player)
+                l.report.scores[player.to_u64()].ping = .Some(milliseconds)
+            }
+            .User { player, info, .. } => l.introduce(player, info)
+            .UserSetting { player, name, value } => {
+                let info = l.infos.get_cloned(player.to_u64()) ?? qw.Info.default()
+                info.set(name, value)
+                l.introduce(player, info)
+            }
+            .MaxSpeed(speed) => l.rules.max_speed = speed
+            .OwnGravity(gravity) => l.rules.own_gravity = gravity
+            .Intermission { origin, angles } => {
+                l.last_sight = .Some((spot_in(origin), angles_in(angles)))
+                l.report.say(.Intermission { to: .All })
+            }
+            _ => {}
+        }
+    }
+    if is_about_places {
+        let seen = l.things.clone()
+        seen.append_move(players)
+        seen.append_move(nails)
+        for thing in mut seen { if flashes.contains(thing.entity.index) { thing.effects |= qcserver.EF_MUZZLEFLASH } }
+        told.push(.Snapshot(l.snapshot(move seen)))
+    }
+    told
+}
+
+/// How everything is now, seen through the player's eyes.
+priv fn WorldListener.snapshot(mut l: WorldListener, move seen: Vec<qcserver.Thing>) -> Snapshot {
+    if l.own is .Some(own) {
+        let place = spot_in(own.origin)
+        l.report.eye = qcvm.Vec3 { z: place.z + l.eye_height(), ..place }
+        l.report.status.velocity = own.velocity
+        l.report.status.weapon_frame = own.weapon_frame.to_u32()
+    }
+    l.report.status.punch = bsp.vec3(-std.num.max(l.kick - CALMS * (l.report.time - l.kicked).to_f32(), 0.0), 0.0, 0.0)
+    if l.last_sight is .Some((eye, _)) { l.report.eye = eye }
+    let snapshot = l.report.snapshot(move seen)
+    if l.last_sight is .Some((_, angles)) { snapshot.gaze = .Some(angles) }
+    snapshot
+}
+
+/// How high the player's eyes are above the body.
+fn WorldListener.eye_height(l: WorldListener) -> f32 {
+    match l.own {
+        .Some(own) if own.is_gib => GIB_EYES
+        .Some(own) if own.is_dead => DEAD_EYES
+        _ => l.report.status.view_height
+    }
+}
+
+/// Whether the player only looks on, as the level is over.
+fn WorldListener.is_level_over(l: WorldListener) -> bool { l.last_sight is .Some(_) }
+
+/// What the server said last, for a player whom it sends away.
+fn WorldListener.last_words(l: WorldListener) -> str { l.report.last_words() }
+
+/// A player as the client shows one.
+priv fn WorldListener.thing_of(l: WorldListener, p: qw.Player) -> qcserver.Thing {
+    let angles = if p.step is .Some(step) { step.angles } else { bsp.vec3(0.0, 0.0, 0.0) }
+    let look = protocol.Look {
+        model: p.model ?? l.body ?? 0
+        frame: p.frame.to_u32()
+        skin: p.skin.to_u32()
+        colormap: p.player.to_u32() + 1
+        effects: p.effects.to_u32() & ~FLAGS
+        origin: p.origin
+        // A body bends only a little to where its head looks.
+        angles: bsp.vec3(-angles.x / 3.0, angles.y, 0.0)
+        alpha: p.alpha
+    }
+    qcserver.Thing { is_solid: !p.is_dead, ..l.report.thing(entity_of(p.player).index, look, false) }
+}
+
+priv fn WorldListener.nail_thing(mut l: WorldListener, nail: qw.Nail) -> qcserver.Thing {
+    let entity = if nail.number is .Some(number) { FIRST_NAIL - 1 - number.to_u32() } else { FIRST_NAIL + l.nails }
+    l.nails = (l.nails + 1) % MOST_NAILS
+    l.report.thing(entity, protocol.Look { model: l.nail ?? 0, origin: nail.origin, angles: nail.angles }, false)
+}
+
+/// What a hit scatters, as Quake's own servers would say it.
+priv fn particles_of(kind: qw.Hit, count: u8, origin: bsp.Vec3) -> protocol.Message {
+    let (colour, each): (u8, u32) = match kind {
+        .Gunshot => (0, 20)
+        .Blood => (73, 20)
+        .Lightning => (225, 50)
+    }
+    .Particles { origin, direction: bsp.vec3(0.0, 0.0, 0.0), count: std.num.min(count.to_u32() * each, 255).to_u8(), colour }
+}
+
+/// Takes note of what a player says about themselves.
+priv fn WorldListener.introduce(mut l: WorldListener, player: u8, info: qw.Info) {
+    l.report.list_player(player)
+    let i = player.to_u64()
+    let missing = std.u64.saturating_sub(i + 1, l.infos.len())
+    l.infos.append_move(Vec.filled(missing, qw.Info.default()))
+    l.infos[i] = info.clone()
+    l.report.scores[i].name = (info.get(b"name") ?? []).to_vec()
+    l.report.scores[i].colours = info.colours()
+    l.report.scores[i].is_spectator = info.number(b"*spectator") != 0.0
+}
+
+/// Takes in the settings that a server has for how players move.
+fn WorldListener.take_rules(mut l: WorldListener, info: qw.Info) {
+    l.rules.extras = movement.Extras {
+        bunny_speed_cap: number_in(info, b"pm_bunnyspeedcap")
+        same_jump: number_in(info, b"pm_ktjump")
+        slide_fix: number_in(info, b"pm_slidefix") != 0.0
+        air_step: number_in(info, b"pm_airstep") != 0.0
+        keeps_ground: number_in(info, b"pm_pground") != 0.0
+    }
+}
+
+priv fn number_in(info: qw.Info, name: [u8]) -> f32 {
+    let x = info.number(name)
+    if x.is_finite() { std.f64.clamp(x, -10_000.0, 10_000.0).to_f32() } else { 0.0 }
+}

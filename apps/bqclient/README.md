@@ -79,6 +79,7 @@ The exit status is 0 after quitting or when the game ends itself, 1 if the game 
 | F6 and F9 | Save the game, and go back to that |
 | Tab or `?` | Show the keys, and what the letters on the map stand for |
 | `` ` `` or Shift+Escape | Open the console |
+| `T`, `Y` | Say something to everyone, or to your team |
 | `Q` or Escape | Quit, after a question |
 | Ctrl-C | Quit at once |
 
@@ -146,6 +147,24 @@ A game has commands of its own, and some mods save by themselves. They can use `
 `timedemo NAME` plays one without waiting for the clock, but shows each frame of it, and says how many that were in a second.
 
 A recording comes from anywhere, so it can only do what shows or sounds. It can't bind a key, change a setting, write a file or start another level, though some have commands for that in them. One that broke off, as when an engine crashes, plays up to there.
+
+## With others
+
+`connect ADDRESS` in the console joins a game on another machine, and so does `./bqclient +connect ADDRESS`. The address is a name or an IP, with a port if the server has another than usual: `connect 192.168.1.20:26001`. Servers of Quake, such as [bqserver](../bqserver/README.md#a-server-to-play-on), and those of QuakeWorld all work, and you need the same game files as they have. `disconnect` leaves, and `reconnect` goes back.
+
+| Key | Command | |
+|---|---|---|
+| `T` | `messagemode` | Say something to everyone |
+| `Y` | `messagemode2` | Say something to your team |
+| Tab | `+showscores` | Who plays, how many each has got, and how many milliseconds their packets take. In the terminal, that's `+showscores` on any key |
+
+`name Ann` says who you are, and `color 4 12` which shirt and trousers you wear, both from 0 to 13. The config keeps them.
+
+In a game of QuakeWorld, your own machine moves you at once, so you can play with somebody far away. In Quake's own you walk as late as a packet goes there and back, and only look around at once. That's how each of the two works. Others move evenly in both, though some packets are late or get lost: the picture waits as long as the last 64 packets took, and no longer.
+
+If there's no game, the console says why: nobody answers there, the server is full, or it has been silent for a minute.
+
+Nothing that a server or a player there says can touch your keys, settings or files. It's text, or what shows and sounds, and letters that would do something to a terminal are left out. As in Quake, anybody between you and the server can read and change everything.
 
 ## The view
 
@@ -231,6 +250,5 @@ The rest is in [play](../../pkg/play/README.md#differences): the tints of the vi
 
 - There is no sound.
 - There's no mouse.
-- It plays alone.
 - What a mod draws itself, with a `csprogs.dat`, doesn't show, since that's made of pixels. The bar is the client's own then, and the mod's texts come as any others do.
 - The map doesn't know what a mod's own models are, unless their names have a word like `ogre` in them. The rest are plain marks.

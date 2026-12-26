@@ -57,4 +57,5 @@ It hides nothing. As in Quake, whoever is between a player and the server can re
 | [channel.blood](channel.blood) | One side of a connection: what gets lost is sent again |
 | [host.blood](host.blood) | The server's side of all of them, and who gets in |
 | [guest.blood](guest.blood) | A player's side |
+| [place.blood](place.blood) | Where a server is, as somebody types it |
 | [socket.blood](socket.blood) | UDP |

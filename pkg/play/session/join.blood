@@ -1,0 +1,187 @@
+/// A game on another machine that the player joins.
+///
+/// The session neither knows a network nor waits for one: `receive` takes a packet that came in, `speak` says what the player
+/// does, and `take_letters` has what should go out. `exchange` does all of that for an app with a `Wire`.
+namespace play
+
+/// Goes to a server by its name or address.
+fn Session.connect(mut s: Session, text: str, now: f64) needs { std.sys.Fs } {
+    if text.trim().is_empty() { return s.client.messages.say("connect <server> : join a game, such as connect example.org or connect 192.168.1.20:26000", now) }
+    let .Some(place) = net.Place.from_text(text) else { return s.client.messages.say(readable("${text.trim()} can't be a server's address"), now) }
+    s.join(place, now)
+}
+
+/// Joins the last server again, or starts over on this one.
+fn Session.reconnect(mut s: Session, now: f64) needs { std.sys.Fs } {
+    let .Some(place) = s.last_server.clone() else { return s.client.messages.say("There's no server to go back to. Use connect <server> first.", now) }
+    s.join(place, now)
+}
+
+fn Session.join(mut s: Session, place: net.Place, now: f64) needs { std.sys.Fs } {
+    s.stop_recording(now)
+    s.close_level()
+    s.game.server.refuse_request()
+    s.client.cover = .None
+    s.last_server = .Some(place.clone())
+    s.client.messages.note(readable("Joining ${place.text()}"))
+    let link = Link.new(place)
+    // One that's a number needs nobody to look it up.
+    if place.address(0) is .Some(address) { link.ask(address, s.who(), s.game.server.vm.has_field(.Items2), now) }
+    s.visit = .Some(.Server(link))
+}
+
+/// The server whose address the session has to know, once.
+pub fn Session.next_place(mut s: Session) -> Option<net.Place> {
+    let link = s.take_link()?
+    let place: Option<net.Place> = if link.wants_address() { .Some(link.place.clone()) } else { .None }
+    s.visit = .Some(.Server(link))
+    place
+}
+
+/// Goes on with joining at the address of `place`, if there's one.
+pub fn Session.take_address(mut s: Session, place: net.Place, address: Option<std.sys.SocketAddr>, now: f64) needs { std.sys.Fs, qcvm.Console, Printed } {
+    // The player may be on the way elsewhere by now.
+    if !(s.visit is .Some(.Server(link)) && link.is_looking() && link.place == place) { return }
+    let .Some(found) = address else { return s.end_game("Nobody knows where ${place.host} is", now) }
+    let link = s.take_link() ?? return
+    link.ask(found, s.who(), s.game.server.vm.has_field(.Items2), now)
+    s.visit = .Some(.Server(link))
+}
+
+/// Who the player is to others.
+fn Session.who(s: Session) -> Who { Who { name: s.game.server.setting_text(NAME), colours: s.own_colours() } }
+
+/// Whether the game that shows is on another machine, or will be.
+pub fn Session.is_visiting(s: Session) -> bool { s.visit is .Some(.Server(_)) }
+
+/// Whether the player waits for a server that hasn't said yet which level it's on.
+pub fn Session.is_joining(s: Session) -> bool { s.is_visiting() && !s.has_level() && !s.is_away() }
+
+/// What the player waits for, if it takes so long that somebody should say so.
+pub fn Session.waits_for(s: Session, now: f64) -> Option<str> {
+    if s.is_loading(now) { return .Some("Loading") }
+    if s.is_joining() && s.visit is .Some(.Server(link)) { .Some(readable("Joining ${link.place.text()}")) } else { .None }
+}
+
+/// The connection, if there's one. Whoever takes it gives it back, or it's over.
+fn Session.take_link(mut s: Session) -> Option<Link> {
+    if !s.is_visiting() { return .None }
+    match move s.visit.take() {
+        .Some(.Server(link)) => .Some(link)
+        _ => .None
+    }
+}
+
+/// Goes on with a game on another machine: shows what's due by now.
+fn Session.attend(mut s: Session, move link: Link, now: f64) -> bool needs { std.sys.Fs, qcvm.Console, Printed } {
+    let is_new = false
+    while link.take_due(now) is .Some(due) {
+        is_new = true
+        match move due {
+            .Told(told) => match move told {
+                .Level(level) => {
+                    s.visit = .Some(.Server(link))
+                    s.set_off(.Far(level), now)
+                    if s.is_away() { return true }
+                    link = s.take_link() ?? return true
+                }
+                .Signon(step) => link.answer(step, s.who(), qw.level_checksum(s.game.read_map() ?? []))
+                .Command { text } => s.commands.hear(text)
+                .Over { why } => {
+                    s.end_game(why, now)
+                    return true
+                }
+                _ => {}
+            }
+            .Snapshot { snapshot, takes } => {
+                if s.body_in(mut link, now) is .Some(body) { put_body(mut snapshot, body, link.eye_height()) }
+                s.show_snapshot(snapshot, takes, now)
+            }
+        }
+    }
+    s.visit = .Some(.Server(link))
+    is_new
+}
+
+/// Shows the player's own body where it is by now, in a snapshot from a server that knows it only from earlier.
+priv fn put_body(mut snapshot: Snapshot, body: movement.Body, eye_height: f32) {
+    let place = as_qcvm(body.origin)
+    for thing in mut snapshot.view.things { if thing.entity == snapshot.player { thing.origin = place } }
+    if snapshot.view.camera.entity != snapshot.player { return }
+    snapshot.view.camera.eye = place.add(qcvm.vec3(0.0, 0.0, eye_height))
+    snapshot.view.status.velocity = as_qcvm(body.velocity)
+    snapshot.view.status.is_on_ground = body.is_on_ground
+}
+
+/// The player's own body at this moment, if this machine knows better than what showed last.
+priv fn Session.body_in(s: Session, mut link: Link, now: f64) -> Option<movement.Body> {
+    let controls = s.client.controls
+    let obstacles = s.obstacles_in(link)
+    provide { Around(s.game.server, obstacles) } { link.body_at(qcvm.vec3(controls.pitch, controls.yaw, 0.0), now) }
+}
+
+priv fn Session.obstacles_in(s: Session, link: Link) -> Vec<qcserver.Thing> { obstacles_for(s.client.player, s.client.scores.len(), link.things, s.game.server) }
+
+/// The same for the eyes of a picture: where they are, and how fast the body goes.
+fn Session.own_body(mut s: Session, now: f64) -> Option<OwnBody> {
+    if s.is_away() { return .None }
+    let link = s.take_link()?
+    let body = s.body_in(mut link, now)
+    let eye_height = link.eye_height()
+    s.visit = .Some(.Server(link))
+    let found = body?
+    .Some(OwnBody { place: as_qcvm(found.origin), eye_height, velocity: as_qcvm(found.velocity), is_on_ground: found.is_on_ground })
+}
+
+/// Ends a game on another machine that the player didn't mean to leave.
+fn Session.end_game(mut s: Session, why: str, now: f64) needs { std.sys.Fs, qcvm.Console, Printed } {
+    s.stop_recording(now)
+    s.close_level()
+    s.play_loop(now)
+    s.client.messages.say(readable(why), now)
+    s.put_cover(.Console)
+}
+
+/// Has the server run a command of the player's.
+fn Session.tell_server(mut s: Session, text: [u8]) {
+    let link = s.take_link() ?? return
+    link.command(text)
+    s.visit = .Some(.Server(link))
+}
+
+/// Tells the server that the player has another name by now, or other colours.
+fn Session.introduce(mut s: Session) {
+    let link = s.take_link() ?? return
+    link.introduce(s.who())
+    s.visit = .Some(.Server(link))
+}
+
+/// Takes a packet that came in.
+pub fn Session.receive(mut s: Session, from: std.sys.SocketAddr, packet: [u8], now: f64) {
+    let link = s.take_link() ?? return
+    link.receive(from, packet, now)
+    s.visit = .Some(.Server(link))
+}
+
+/// Says to a server whatever it's time for. That goes on while a level loads, or the server would think that nobody is there.
+pub fn Session.speak(mut s: Session, now: f64) {
+    if s.visit is .Some(.Server(link)) && link.is_due(now) && !s.is_away() { s.turn(now) }
+    let link = s.take_link() ?? return
+    link.tick(now)
+    if link.is_due(now) {
+        let input = s.client.controls.input()
+        let obstacles = s.obstacles_in(link)
+        provide { Around(s.game.server, obstacles) } { link.act(input, now) }
+    }
+    if s.client.wants_scores { link.ask_pings(now) }
+    s.visit = .Some(.Server(link))
+}
+
+/// What to send since the last call.
+pub fn Session.take_letters(mut s: Session) -> Vec<net.Letter> {
+    let letters = std.mem.take(mut s.outbox)
+    let link = s.take_link() ?? return letters
+    letters.append_move(link.take_letters())
+    s.visit = .Some(.Server(link))
+    letters
+}

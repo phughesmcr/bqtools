@@ -1,0 +1,191 @@
+namespace play
+
+/// A QuakeWorld server with one player on `start`, as far as a player's machine can tell, and the way to it.
+struct Arena {
+    game: engine.Game
+    channel: qw.Channel
+    s: Session
+    now: f64 = 1.0
+    /// How long a packet takes one way, in seconds, and how many of a hundred get lost.
+    delay: f64 = 0.0
+    loss: u64 = 0
+    /// Where the player is, and the number of the last packet with steps.
+    body: movement.Body = movement.Body { origin: bsp.vec3(-100.0, 0.0, 24.0) }
+    heard: u32 = 0
+    is_begun: bool = false
+    commands: Vec<str> = []
+    priv luck: std.rand.Rng = std.rand.seeded(9)
+    priv mail: Vec<Parcel> = []
+}
+
+const ARENA_AT: std.sys.SocketAddr = std.sys.SocketAddr.localhost(27_500)
+
+/// Everything there is to know about the player at first.
+priv const RULES: movement.Rules = movement.Rules {}
+
+fn arena() -> Arena needs { std.sys.Fs, qcvm.Console, Printed } fails { std.sys.IoError, engine.Error } {
+    let s = session()?
+    ask_for(mut s, "_cl_name Ann", 1.0)
+    let path = std.path.OsPath.from_str("/id1/progs.dat")
+    let files = engine.GameFiles.new(path, std.path.OsPath.from_str("/id1/maps/start.bsp"))
+    let game = engine.Game.new(engine.read_program(path)?, move files)
+    let _ = game.enter("start")?
+    ask_for(mut s, "connect 127.0.0.1", 1.0)
+    Arena { game, channel: qw.Channel.new(0, .Server { port: 0 }), s }
+}
+
+/// Lets so many seconds go by. The server answers each packet at once.
+fn Arena.run(mut a: Arena, seconds: f64) needs { std.sys.Fs, qcvm.Console, Printed } fails { engine.Error } {
+    let end = a.now + seconds
+    while a.now < end {
+        a.now += 1.0 / 144.0
+        let waiting: Vec<Parcel> = []
+        for parcel in move std.mem.take(mut a.mail) {
+            if parcel.due > a.now { waiting.push(parcel) } else if parcel.is_for_server { a.hear(parcel.bytes) } else {
+                a.s.receive(ARENA_AT, parcel.bytes, a.now)
+            }
+        }
+        a.mail.append_move(waiting)
+        let _ = a.s.advance(a.now)?
+        a.s.speak(a.now)
+        for letter in a.s.take_letters() { if letter.to == ARENA_AT { a.post(true, letter.bytes) } }
+    }
+}
+
+priv fn Arena.post(mut a: Arena, is_for_server: bool, bytes: [u8]) {
+    if a.luck.below(100) < a.loss { return }
+    a.mail.push(Parcel { due: a.now + a.delay, is_for_server, bytes: bytes.to_vec() })
+}
+
+priv fn Arena.hear(mut a: Arena, packet: [u8]) {
+    if std.bytes.starts_with(packet, [255, 255, 255, 255]) {
+        let answer: Vec<u8> = [255, 255, 255, 255]
+        let words = [word.clone() for word in std.text.from_utf8_lossy(packet[4..]).split(" ")]
+        answer.push_str(if words[0] == "connect" { "j" } else { "c1234" })
+        // `connect 28 PORT CHALLENGE`. Whoever knocks again has a connection already.
+        if words.len() > 3 && a.commands.is_empty() { a.channel = qw.Channel.new(0, .Server { port: std.num.parse_u16(words[2]) ?? 0 }) }
+        return a.post(false, answer)
+    }
+    let (number, requests) = if a.channel.receive(0, packet) is .Some(arrival) { (arrival.number, requests_in(arrival)) } else { return }
+    for request in requests {
+        match request {
+            .Command { text } => a.obey(std.text.from_utf8_lossy(text))
+            .Moves(moves) => {
+                if !a.is_begun { continue }
+                // What a lost packet said comes again in the next two.
+                let missed = std.num.clamp(number - a.heard, 1, 3).to_u64()
+                a.heard = number
+                a.body = after_steps(a.game.server, a.body, moves.steps[3 - missed..])
+            }
+            _ => {}
+        }
+    }
+    let w = qw.Writer.new()
+    if a.is_begun {
+        let _ = try w.push(.Player(qw.Player { player: 0, origin: a.body.origin, velocity: a.body.velocity, frame: 0 }))
+        let _ = try w.push(.Entities { since: .None, changes: [] })
+    }
+    a.post(false, a.channel.next_packet(w.bytes()))
+}
+
+priv fn requests_in(arrival: qw.Arrival) -> Vec<qw.Request> {
+    let requests: Vec<qw.Request> = []
+    let r = qw.Reader.new(arrival.bytes)
+    while (try r.next_request(arrival.number)) is .Ok(.Some(request)) { requests.push(request) }
+    requests
+}
+
+/// Where a body is after these steps on `level`.
+priv fn after_steps(level: qcserver.Server, body: movement.Body, steps: [movement.Step]) -> movement.Body {
+    let now = body
+    let nothing: Vec<qcserver.Thing> = []
+    provide { Around(level, nothing) } { for step in steps { now = now.after(step, RULES) } }
+    now
+}
+
+fn Arena.say(mut a: Arena, message: qw.Message) {
+    let w = qw.Writer.new()
+    let _ = try w.push(message)
+    let _ = try a.channel.send(w.into_bytes())
+}
+
+priv fn Arena.obey(mut a: Arena, command: str) {
+    a.commands.push(command.clone())
+    if command == "new" {
+        a.say(.Welcome(qw.Welcome { count: 5, folder: "qw", player: .Some(0), title: b"The Start".to_vec(), rules: RULES }))
+        let info = qw.Info.default()
+        info.set(b"name", b"Ann")
+        a.say(.User { player: 0, id: 1, info })
+    } else if command.starts_with("soundlist") {
+        a.say(.Sounds(qw.Names { after: 0, names: ["misc/talk.wav"], next: 0 }))
+    } else if command.starts_with("modellist") {
+        a.say(.Models(qw.Names { after: 0, names: ["maps/start.bsp", "progs/player.mdl"], next: 0 }))
+    } else if command.starts_with("prespawn") {
+        a.stuff("cmd spawn 5 0\n")
+    } else if command.starts_with("spawn") {
+        a.say(.Common(.Stat { stat: qw.STAT_HEALTH, value: 100 }))
+        a.stuff("skins\n")
+    } else if command.starts_with("begin") { a.is_begun = true }
+}
+
+fn Arena.stuff(mut a: Arena, text: str) { a.say(.Common(.Command { text: std.bytes.of_str(text) })) }
+
+/// Where the eyes are now, as a picture would have it.
+fn Arena.eyes(mut a: Arena) -> qcvm.Vec3 {
+    let body = a.s.own_body(a.now)
+    if body is .Some(own) { own.place } else { qcvm.vec3(0.0, 0.0, -1000.0) }
+}
+
+test "on a QuakeWorld server the player moves at once, evenly, and ends up where the server says" {
+    provide { std.sys.MemFs, Printed.Console } {
+        let a = arena()?
+        a.delay = 0.1
+        a.loss = 5
+        a.run(5.0)?
+        assert a.is_begun && a.s.has_level() && a.s.client.scores[0].name == b"Ann"
+        assert a.s.client.view is .Some(view) && view.status.health == 100
+        let start = a.eyes()
+        ask_for(mut a.s, "+forward", a.now)
+        // It takes 200 milliseconds until the server's answer is here.
+        a.run(0.1)?
+        let soon = a.eyes()
+        assert soon.x - start.x > 4.0 && a.body.origin.x - start.x < 4.0
+        let most: f32 = 0.0
+        let least: f32 = 1000.0
+        a.run(0.3)?
+        let last = a.eyes().x
+        for _ in 0..40 {
+            a.run(0.013)?
+            let x = a.eyes().x
+            most = std.f32.max(most, x - last)
+            least = std.f32.min(least, x - last)
+            last = x
+        }
+        // At 320 units a second, two pictures of these are 4.4 units apart.
+        assert most < 6.0 && least > 3.0
+        ask_for(mut a.s, "-forward", a.now)
+        a.run(2.0)?
+        assert a.eyes().sub(as_qcvm(a.body.origin)).length() < 0.2
+    }
+}
+
+test "what a QuakeWorld server says is read as it's meant" {
+    provide { std.sys.MemFs, Printed.Console } {
+        let a = arena()?
+        a.run(1.0)?
+        a.say(.Print { kind: .Chat, text: b"Bob: hi\n".to_vec() })
+        a.say(.Ping { player: 0, milliseconds: 42 })
+        a.stuff("bind w quit\nset volume 0\nbf\n")
+        a.run(0.2)?
+        assert a.s.client.messages.log.rows(80, 50).any { line => line.contains("Bob: hi") }
+        assert a.s.client.scores[0].ping == .Some(42)
+        // A stranger can't touch the player's keys and settings.
+        assert a.s.bindings.find("w").get()?.text == "+forward" && a.s.game.server.setting_text("volume") != "0"
+        ask_for(mut a.s, "say hello there", a.now)
+        a.run(0.2)?
+        assert a.commands.contains("say hello there")
+        ask_for(mut a.s, "disconnect", a.now)
+        a.run(0.1)?
+        assert a.commands.contains("drop") && !a.s.is_visiting()
+    }
+}

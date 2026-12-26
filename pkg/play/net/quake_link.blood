@@ -1,0 +1,154 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Follows cl_main.c, cl_input.c and cl_parse.c in Quake and QuakeSpasm. Copyright id Software and others: see COPYRIGHT.
+
+/// A connection to a server of Quake's own kind.
+///
+/// It says where the player is, and the screen follows that, some way behind. So the player moves as late as the way there
+/// and back takes, but looks around at once.
+namespace play
+
+struct QuakeLink {
+    priv guest: net.Guest
+    priv listener: QuakeListener
+    /// What the server has said, for `Link`.
+    told: Vec<Told> = []
+    /// The start of a line of commands that the server hasn't finished.
+    priv unfinished: Vec<u8> = []
+    /// Whether the server has let the player in, and whether the player is in the level.
+    is_in: bool = false
+    is_playing: bool = false
+    /// When to say next what the player does.
+    priv speaks: f64 = 0.0
+    priv pings: Pings = Pings {}
+}
+
+/// How often the player's machine says what the player does, in seconds. Servers of today run as many frames.
+priv const SPEAKS_EVERY: f64 = 1.0 / 72.0
+
+/// The longest line of commands from a server.
+priv const LONGEST_STUFF: u64 = 2048
+
+fn QuakeLink.new(server: std.sys.SocketAddr, has_weapon_numbers: bool) -> QuakeLink {
+    QuakeLink { guest: net.Guest.new(server, serve.sizes(protocol.RMQ)), listener: QuakeListener.new(has_weapon_numbers) }
+}
+
+fn QuakeLink.receive(mut l: QuakeLink, from: std.sys.SocketAddr, packet: [u8], now: f64) {
+    l.guest.receive(nanoseconds(now), from, packet)
+    l.hear()
+}
+
+/// Asks again, sends again what got lost, or finds that nobody is there any more.
+fn QuakeLink.tick(mut l: QuakeLink, now: f64) {
+    l.guest.tick(nanoseconds(now))
+    l.hear()
+}
+
+/// Takes in what the server has said since the last call.
+priv fn QuakeLink.hear(mut l: QuakeLink) {
+    for news in l.guest.take_news() {
+        match news {
+            .Welcome => l.is_in = true
+            .Message { bytes } | .Loose { bytes } => l.listen(bytes)
+            .Over(ending) => l.told.push(.Over { why: reason_for(ending) })
+        }
+    }
+}
+
+priv fn reason_for(ending: net.Ending) -> str {
+    match ending {
+        .Refused { reason } => "The server says no: ${plain_text(reason).trim()}"
+        .NoAnswer => NO_ANSWER.clone()
+        .TimedOut => SILENCE_FOR_A_MINUTE.clone()
+        .Overrun => TOO_MUCH.clone()
+    }
+}
+
+priv fn QuakeLink.listen(mut l: QuakeLink, bytes: [u8]) {
+    let told: Vec<Told> = l.listener.hear(bytes) catch { error => [.Over { why: "$NONSENSE: ${error.message()}" }] }
+    for one in move told {
+        match move one {
+            .Command { text } => l.take_commands(text)
+            .Snapshot(snapshot) => {
+                snapshot.events.retain { event => !l.pings.take(event) }
+                l.pings.tell(mut l.listener.report.scores)
+                l.told.push(.Snapshot(snapshot))
+            }
+            .Level(level) => {
+                l.is_playing = false
+                l.told.push(.Level(level))
+            }
+            other => l.told.push(other)
+        }
+    }
+}
+
+/// Answers those of the server's commands that are about the connection, and leaves the others for the console. A line can
+/// come in pieces.
+priv fn QuakeLink.take_commands(mut l: QuakeLink, text: [u8]) {
+    for letter in text {
+        if letter != '\n' {
+            if l.unfinished.len() < LONGEST_STUFF { l.unfinished.push(letter) }
+            continue
+        }
+        let line = std.mem.take(mut l.unfinished)
+        // The next level comes by itself after this one.
+        if line == b"reconnect" { continue }
+        if std.bytes.starts_with(line, b"cmd ") {
+            l.command(line[4..])
+        } else {
+            line.push('\n')
+            l.told.push(.Command { text: line })
+        }
+    }
+}
+
+/// Goes on with joining, once the player's machine is as far as the server has said.
+fn QuakeLink.answer(mut l: QuakeLink, step: u8, who: Who) {
+    match step {
+        1 => l.command(b"prespawn")
+        2 => {
+            l.introduce(who)
+            l.command(b"spawn ")
+        }
+        _ => {
+            l.command(b"begin")
+            l.is_playing = true
+        }
+    }
+}
+
+/// Tells the server who the player is.
+fn QuakeLink.introduce(mut l: QuakeLink, who: Who) {
+    let (shirt, trousers) = colours_of(who.colours)
+    l.command(std.bytes.of_str("name \"${who.name.replace("\"", "'")}\""))
+    l.command(std.bytes.of_str("color $shirt $trousers"))
+}
+
+/// Has the server run a command.
+fn QuakeLink.command(mut l: QuakeLink, text: [u8]) {
+    let w = protocol.Writer.new(l.listener.protocol)
+    w.push_request(.Command { text: text.to_vec() })
+    l.guest.send(w.bytes)
+}
+
+/// Whether it's time to say what the player does.
+fn QuakeLink.is_due(l: QuakeLink, now: f64) -> bool { l.is_playing && now >= l.speaks }
+
+fn QuakeLink.act(mut l: QuakeLink, input: qcserver.Input, now: f64) {
+    l.speaks = std.f64.max(l.speaks + SPEAKS_EVERY, now)
+    let w = protocol.Writer.new(l.listener.protocol)
+    w.push_request(.Move(protocol.Move {
+        time: l.listener.report.time.to_f32(), angles: as_bsp(input.angles), forward: input.forward, side: input.side, up: input.up
+        fire: input.fire, jump: input.jump, impulse: input.impulse
+    }))
+    l.guest.send_loose(w.bytes)
+}
+
+/// Asks how long everyone's packets take, if it's been a while.
+fn QuakeLink.ask_pings(mut l: QuakeLink, now: f64) { if l.is_playing && l.pings.ask(now) { l.command(b"ping") } }
+
+fn QuakeLink.leave(mut l: QuakeLink) { l.guest.leave() }
+
+fn QuakeLink.take_letters(mut l: QuakeLink) -> Vec<net.Letter> { letters_to(l.guest.server, l.guest.take_packets()) }
+
+fn nanoseconds(seconds: f64) -> u64 { (std.f64.max(seconds, 0.0) * 1_000_000_000.0).to_u64() }

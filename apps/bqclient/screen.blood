@@ -10,23 +10,28 @@ priv const ROAD_WAIT: f64 = 0.01
 
 /// Plays a game in the terminal until the player quits or the terminal goes away. The terminal is as it was
 /// before, whichever way this ends.
-pub fn run_in_terminal(mut s: play.Session) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.tasks.Tasks, qcvm.Console, play.Printed, terminal.HostSys, std.os.Libc, std.os.ExitCleanup } fails { engine.Error, NoTerminal } {
+pub fn run_in_terminal(mut s: play.Session) needs { std.sys.Clock, std.sys.Dns, std.sys.Env, std.sys.Fs, std.sys.Net, std.tasks.Tasks, qcvm.Console, play.Printed, terminal.HostSys, std.os.Libc, std.os.ExitCleanup } fails { engine.Error, NoTerminal } {
     let host = terminal.Host.open_options(terminal.HostOptions { mouse: false, ..terminal.HostOptions {} })
     let is_tty = host.is_tty()
     let size = host.size()
     let screen = terminal.Screen.from_caps(terminal.caps_from_env(), .Dark, size.ws_col, size.ws_row)
     let flow = Flow {}
-    let trips: std.sync.Channel<play.Trip> = std.sync.Channel.new(1)
-    defer std.sync.Channel.release(move trips)
-    let arrivals: std.sync.Channel<play.Arrival> = std.sync.Channel.new(1)
-    defer std.sync.Channel.release(move arrivals)
+    let errands: std.sync.Channel<play.Errand> = std.sync.Channel.new(play.ERRANDS)
+    defer std.sync.Channel.release(move errands)
+    let outcomes: std.sync.Channel<play.Outcome> = std.sync.Channel.new(play.ERRANDS)
+    defer std.sync.Channel.release(move outcomes)
+    let wire = play.Wire.new()
+    defer play.Wire.close(move wire)
     let played = scope {
-        let guiding = fork { play.guide(trips, arrivals) }
+        // A name that takes long to look up holds up no trip like this.
+        let guiding = fork { play.guide(errands, outcomes) }
         defer std.tasks.Task.join_ok(move guiding)
-        defer trips.close()
-        try run(mut host, mut screen, mut flow, mut s, trips, arrivals)
+        let looking = fork { play.guide(errands, outcomes) }
+        defer std.tasks.Task.join_ok(move looking)
+        defer errands.close()
+        try run(mut host, mut screen, mut flow, mut s, errands, outcomes, mut wire)
     }
-    s.finish(seconds(host.now()))
+    s.finish(mut wire, seconds(host.now()))
     take_answers(mut host, mut screen, mut flow)
     let _ = terminal.Host.close(move host)
     if !is_tty { fail NoTerminal {} }
@@ -38,12 +43,12 @@ pub fn run_in_terminal(mut s: play.Session) needs { std.sys.Clock, std.sys.Env, 
 /// The game and the drawing take turns here, though a level could be drawn while the game works on its next frame. On an
 /// M4 Pro a frame of the game takes 0.06 ms on average in `e1m1`, where drawing takes 2 ms on all cores. So there's nothing
 /// to gain, and like this no picture shows half a frame.
-priv fn run(mut host: terminal.Host, mut screen: terminal.Screen, mut flow: Flow, mut s: play.Session, trips: std.sync.Channel<play.Trip>, arrivals: std.sync.Channel<play.Arrival>) needs { std.sys.Clock, std.sys.Fs, std.tasks.Tasks, qcvm.Console, play.Printed, terminal.HostSys, std.os.Libc, std.os.ExitCleanup } fails { engine.Error } {
+priv fn run(mut host: terminal.Host, mut screen: terminal.Screen, mut flow: Flow, mut s: play.Session, errands: std.sync.Channel<play.Errand>, outcomes: std.sync.Channel<play.Outcome>, mut wire: play.Wire) needs { std.sys.Clock, std.sys.Fs, std.sys.Net, std.tasks.Tasks, qcvm.Console, play.Printed, terminal.HostSys, std.os.Libc, std.os.ExitCleanup } fails { engine.Error } {
     let bytes = [0u8; 256]
     let is_stale = true
     let sight = Sight {}
     let drawn: u64 = 0
-    let is_loading = false
+    let waits_for: Option<str> = .None
     while host.is_tty() {
         let now = seconds(host.now())
         let palette = Palette.of(screen.look.depth)
@@ -51,16 +56,18 @@ priv fn run(mut host: terminal.Host, mut screen: terminal.Screen, mut flow: Flow
         s.set_clock(play.wall_clock())
         // While the game waits, a key or a new size brings the loop here.
         if s.advance(now)? || s.client.is_paused() { is_stale = true }
-        if s.travel(trips, arrivals, now)? { is_stale = true }
-        if s.is_loading(now) != is_loading {
-            is_loading = !is_loading
+        if s.travel(errands, outcomes, now)? { is_stale = true }
+        s.exchange(mut wire, now)
+        if s.waits_for(now) != waits_for {
+            waits_for = s.waits_for(now)
             is_stale = true
         }
         if (is_stale || s.is_moving(now)) && (now >= flow.opens() || s.is_timing()) {
             flow.begin(picture_rate(mut s), now)
             sight.look(mut s, room_on(screen, host.size()), now)
             paint(s.client, sight.picture(), mut screen.grid, palette, now)
-            if is_loading { paint_loading(mut screen.grid, palette) }
+            if s.chat_line() is .Some(line) { paint_chat(line, mut screen.grid, palette) }
+            if waits_for is .Some(what) { paint_wait(what, mut screen.grid, palette) }
             if s.client.cover == .Console { paint_console(s.client.messages.log, s.prompt, mut screen.grid, palette) }
             is_stale = false
             drawn += 1

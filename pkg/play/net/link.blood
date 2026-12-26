@@ -1,0 +1,198 @@
+/// A connection to a game on another machine: asks to be let in, hears what happens there, and says what the player does.
+///
+/// Packets go in and come out as bytes, and all times are in seconds by the clock on the wall. So a test needs no network.
+///
+/// Nobody can tell from an address which kind of server is there. So this asks both ways, QuakeWorld's first, and stays with
+/// the first one that lets the player in.
+namespace play
+
+struct Link {
+    /// Where the server is, as the player typed it.
+    place: net.Place
+    /// The ways to talk to it that are still open: none before somebody knows its address, then one of each kind, and in the
+    /// end only the one that the server took.
+    priv worlds: Vec<WorldLink> = []
+    priv quakes: Vec<QuakeLink> = []
+    /// When it began to ask, and whether somebody looks up the address before that.
+    priv asked: Option<f64> = .None
+    priv is_looked_up: bool = false
+    /// When it last let time pass.
+    priv ticked: f64 = 0.0
+    /// The things of the last snapshot that came in, which may still have to wait before it shows.
+    things: Vec<qcserver.Thing> = []
+    priv queue: Queue = Queue {}
+    priv lag: Lag = Lag {}
+}
+
+/// Who the player is.
+struct Who {
+    name: str
+    /// The shirt in the upper four bits, and the trousers in the lower.
+    colours: u8
+}
+
+/// How long a QuakeWorld server has to answer before this asks for the other kind too, in seconds. FTEQW's servers know both,
+/// and QuakeWorld's is the better one to play with.
+priv const PATIENCE: f64 = 0.4
+
+/// How often to listen for packets, in seconds.
+priv const LISTENS_EVERY: f64 = 0.004
+
+// Why it's over.
+const NO_ANSWER: str = "No server answers there"
+const SILENCE_FOR_A_MINUTE: str = "The server has been silent for a minute"
+const TOO_MUCH: str = "The connection can't keep up"
+const NONSENSE: str = "The server said something that nobody here understands"
+
+fn Link.new(place: net.Place) -> Link { Link { place: place.clone() } }
+
+/// Whether nobody knows the address yet.
+fn Link.is_looking(l: Link) -> bool { l.asked is .None }
+
+/// Whether somebody has to look it up now. That's so once.
+fn Link.wants_address(mut l: Link) -> bool { l.is_looking() && !std.mem.replace(mut l.is_looked_up, true) }
+
+/// Asks at `address`, whose port counts only if the player gave one.
+fn Link.ask(mut l: Link, address: std.sys.SocketAddr, who: Who, has_weapon_numbers: bool, now: f64) {
+    // Any number will do that no other game on this machine has.
+    let number = (nanoseconds(now) / 1000 & 0xffff).to_u16()
+    l.worlds = [WorldLink.new(address.with_port(l.place.port ?? qw.PORT), number, who)]
+    l.quakes = [QuakeLink.new(address.with_port(l.place.port ?? browser.QUAKE_PORT), has_weapon_numbers)]
+    l.asked = .Some(now)
+}
+
+/// Takes a packet that came in from the network.
+fn Link.receive(mut l: Link, from: std.sys.SocketAddr, packet: [u8], now: f64) {
+    for way in mut l.worlds { way.receive(from, packet, now) }
+    for way in mut l.quakes { way.receive(from, packet, now) }
+    l.take_in(now)
+}
+
+/// Lets time pass: asks again, sends again what got lost, or finds that nobody is there any more.
+fn Link.tick(mut l: Link, now: f64) {
+    l.ticked = now
+    let is_time = now >= (l.asked ?? now) + PATIENCE || l.is_in()
+    if is_time && !(l.worlds.any { way => way.has_answer() }) { for way in mut l.quakes { way.tick(now) } }
+    l.take_in(now)
+}
+
+/// Goes through what the server has said since the last call.
+priv fn Link.take_in(mut l: Link, now: f64) {
+    l.choose()
+    let told: Vec<Told> = []
+    for way in mut l.worlds { told.append_move(std.mem.take(mut way.told)) }
+    for way in mut l.quakes { told.append_move(std.mem.take(mut way.told)) }
+    for one in told {
+        match one {
+            .Snapshot(snapshot) => {
+                l.lag.hear(snapshot.view.time, now)
+                l.things = snapshot.view.things.clone()
+            }
+            .Level(_) => {
+                l.lag.forget()
+                l.things.clear()
+            }
+            _ => {}
+        }
+    }
+    l.queue.add(told)
+    // While a level loads, nothing gets out. Nobody but an attacker says so much meanwhile.
+    if l.queue.len() > MOST_QUEUED {
+        l.queue = Queue {}
+        l.queue.add([.Over { why: TOO_MUCH.clone() }])
+    }
+}
+
+/// How much of what the server says can wait.
+priv const MOST_QUEUED: u64 = 5000
+
+/// Closes the ways that lead nowhere.
+priv fn Link.choose(mut l: Link) {
+    if l.worlds.is_empty() || l.quakes.is_empty() { return }
+    let (world_is_in, quake_is_in) = (l.worlds[0].is_in, l.quakes[0].is_in)
+    if quake_is_in || has_no_answer(l.worlds[0].told) {
+        l.worlds.clear()
+    } else if world_is_in || has_no_answer(l.quakes[0].told) {
+        l.quakes.clear()
+    }
+}
+
+priv fn has_no_answer(told: [Told]) -> bool { told.any { one => one is .Over { why } && why == NO_ANSWER } }
+
+/// Whether a server has let the player in.
+fn Link.is_in(l: Link) -> bool { l.worlds.any { way => way.is_in } || l.quakes.any { way => way.is_in } }
+
+/// Whether the player is in a level there.
+fn Link.is_playing(l: Link) -> bool { l.worlds.any { way => way.is_playing } || l.quakes.any { way => way.is_playing } }
+
+/// The next thing that's due by now.
+fn Link.take_due(mut l: Link, now: f64) -> Option<Due> { l.queue.next(l.lag.time(now)) }
+
+/// When to look again whether something has come in, as nothing else tells.
+fn Link.next_change(l: Link) -> f64 { l.ticked + LISTENS_EVERY }
+
+/// Whether it's time to say what the player does.
+fn Link.is_due(l: Link, now: f64) -> bool { l.worlds.any { way => way.is_due(now) } || l.quakes.any { way => way.is_due(now) } }
+
+/// Says what the player does from now on.
+fn Link.act(mut l: Link, input: qcserver.Input, now: f64) needs { movement.Space } {
+    for way in mut l.worlds { way.act(input, now) }
+    for way in mut l.quakes { if way.is_playing { way.act(input, now) } }
+    l.take_in(now)
+}
+
+/// Goes on with joining, once the player's machine is as far as the server has said. `checksum` is `qw.level_checksum` of
+/// the level's file.
+fn Link.answer(mut l: Link, step: u8, who: Who, checksum: u32) {
+    for way in mut l.worlds { way.answer(checksum) }
+    for way in mut l.quakes { way.answer(step, who) }
+}
+
+/// Has the server run a command.
+fn Link.command(mut l: Link, text: [u8]) {
+    for way in mut l.worlds { way.command(text) }
+    for way in mut l.quakes { way.command(text) }
+}
+
+/// Tells the server who the player is by now.
+fn Link.introduce(mut l: Link, who: Who) {
+    for way in mut l.worlds { way.introduce(who) }
+    for way in mut l.quakes { way.introduce(who) }
+}
+
+/// Asks how long everyone's packets take, if it's been a while.
+fn Link.ask_pings(mut l: Link, now: f64) {
+    for way in mut l.worlds { way.ask_pings(now) }
+    for way in mut l.quakes { way.ask_pings(now) }
+}
+
+/// The player's own body at this moment, if this machine knows better than the last snapshot.
+fn Link.body_at(mut l: Link, angles: qcvm.Vec3, now: f64) -> Option<movement.Body> needs { movement.Space } {
+    let body: Option<movement.Body> = .None
+    for way in mut l.worlds { body = way.body_at(angles, now) }
+    body
+}
+
+/// How high the eyes are above that body.
+fn Link.eye_height(l: Link) -> f32 { if l.worlds.is_empty() { 0.0 } else { l.worlds[0].listener.eye_height() } }
+
+/// Says goodbye.
+fn Link.leave(mut l: Link) {
+    for way in mut l.worlds { way.leave() }
+    for way in mut l.quakes { way.leave() }
+}
+
+/// What to send since the last call.
+fn Link.take_letters(mut l: Link) -> Vec<net.Letter> {
+    let letters: Vec<net.Letter> = []
+    for way in mut l.worlds { letters.append_move(way.take_letters()) }
+    for way in mut l.quakes { letters.append_move(way.take_letters()) }
+    letters
+}
+
+/// These packets as letters to one address.
+fn letters_to(to: std.sys.SocketAddr, move packets: Vec<Vec<u8>>) -> Vec<net.Letter> {
+    let letters: Vec<net.Letter> = []
+    for bytes in move packets { letters.push(net.Letter { to, bytes }) }
+    letters
+}

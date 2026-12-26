@@ -29,8 +29,10 @@ A time is any clock in seconds that only goes forward, and nothing here reads on
 - **The view goes on between the game's frames**, of which there are 20 a second. `s.draw` takes any time, and `s.is_moving(now)` says whether another picture would differ from the last. What moves out of sight doesn't count. `drawn.is_new` says whether the picture has changed at all.
 - **Sound** is for an app with speakers, which says so with `hears: true`. `s.listen(mut piece)` fills a piece with what the player hears next.
 - **Music** is the track that the level or the game asks for, out of the game's own files. Only `listen` opens and decodes one, so an app without speakers never does.
-- **A recording** is a game too, with `record` and `playdemo`. An app does nothing for it, but for `s.is_watching()`, when the mouse has nothing to turn, and `s.is_timing()`, when each picture should come as soon as it can. When it's over, `s.finish(now)` keeps what the player recorded and changed.
-- **The way to another level** can take up to a second. An app that says `goes_aside: true` has a task run `play.guide(trips, arrivals)`, which also reads what the player sees and hears first, and calls `s.travel(trips, arrivals, now)` over and over. The game stands still until it's there, from the first level on. Meanwhile `listen` and `draw` work as ever, and `s.is_loading(now)` says when it takes so long that the player should know. Otherwise the session goes there by itself, and keeps the app waiting.
+- **A recording** is a game too, with `record` and `playdemo`. An app does nothing for it, but for `s.is_watching()`, when the mouse has nothing to turn, and `s.is_timing()`, when each picture should come as soon as it can. 
+- **A game on another machine** needs a `play.Wire`, which is the only thing here that touches a network. An app calls `s.exchange(mut wire, now)` in each turn of its loop, and `s.waits_for(now)` says what the player waits for, such as `Joining example.org`. `s.chat_line()` is what the player types to the others, and `s.client.board()` the list of them.
+- **At the end**, `s.finish(mut wire, now)` says goodbye to the server and keeps what the player recorded and changed.
+- **The way to another level** can take up to a second. An app that says `goes_aside: true` has two tasks run `play.guide(errands, outcomes)`, which also reads what the player sees and hears first, and calls `s.travel(errands, outcomes, now)` over and over. The second is there because one can wait for seconds until somebody knows a server's address. The game stands still until it's there, from the first level on. Meanwhile `listen` and `draw` work as ever, and `s.is_loading(now)` says when it takes so long that the player should know. Otherwise the session goes there by itself, and keeps the app waiting.
 - **An app's own settings and keys** go in with the commands that `Session.open` takes.
 
 | Folder | |
@@ -38,7 +40,7 @@ A time is any clock in seconds that only goes forward, and nothing here reads on
 | [session/](session/session.blood) | A game that goes on, [the way to another level](session/trip.blood) and [the task for that](session/travel.blood), and what each key does to it. [The game's own program for players](session/program.blood) |
 | [keys/](keys/keyboard.blood) | Which keys are down, and [what they do at first](keys/defaults.blood) |
 | [commands/](commands/commands.blood) | What the console runs, saves and configs |
-| [net/](net/told.blood) | What a game that runs elsewhere tells, and [recordings](net/film.blood) |
+| [net/](net/told.blood) | What a game that runs elsewhere tells, [the connection to it](net/link.blood), and [recordings](net/film.blood) |
 | [client/](client/client.blood) | What the player sees and does |
 | [view/](view/stage.blood) | The level from the inside, and how it moves between two frames |
 | [sound/](sound/ears.blood) | What the player hears, [the sounds of a shot or an explosion](sound/noises.blood), and [the music](sound/music.blood) |
@@ -62,19 +64,20 @@ These run first, each over the one before: the game's `quake.rc` with its `defau
 
 ## One path to the screen
 
-A game on this machine and a recording look the same, because both go the same way from a `Snapshot` on. That's all there is to see at one moment, with what has happened since the last:
+A game on this machine, one on a server and a recording look the same, because all of them go the same way from a `Snapshot` on. That's all there is to see at one moment, with what has happened since the last:
 
 ```text
 our own server's frame ──────────────────────────────┐
                                                      ├─▶ Snapshot ─▶ Session.show ─▶ stage, ears, client
-messages ─▶ QuakeListener ─▶ Told ─▶ Queue, on time ─┘                    └────────▶ a recording
+messages ─▶ a listener ─▶ Told ─▶ Queue, on time ────┘                    └────────▶ a recording
 ```
 
-- **[QuakeListener](net/quake.blood) knows the messages of one protocol.** What it makes of them is a `Told`: a level to go to, a `Snapshot`, or a command. No number in it is left as a stranger wrote it: a place is on the map, a model is one that there is, and an unknown one is nothing.
-- **[Queue](net/queue.blood) holds each until it's due**, and says how long the way there takes. So the view goes on between two of them at an even pace.
+- **[QuakeListener](net/quake.blood) and [WorldListener](net/world.blood) each know the messages of one protocol.** What they make of them is a `Told`: a level to go to, a `Snapshot`, or a command. No number in it is left as a stranger wrote it: a place is on the map, a model is one that there is, and an unknown one is nothing.
+- **[Queue](net/queue.blood) holds each until it's due**, and says how long the way there takes. So the view goes on between two of them at an even pace. [Lag](net/lag.blood) says how far behind a server the screen has to stay for that, from when the last 64 came.
 - **[Session.show](session/session.blood) is the one place where a picture begins.** It hands the snapshot to the view, the ears, the status bar, and to the recording that the player makes.
 - **Our server knows the level too** when the game runs elsewhere, with `Server.visit_level`, but runs nothing in it. It says where the water is, how large a door is and what a model is called, as it does for a game of its own.
-- **[What a stranger may have us do](session/visit.blood)** is a short list of commands that show or sound. Nothing in a recording can touch keys, settings or files.
+- **On a QuakeWorld server, the player's own body is ahead** of all that. [WorldLink](net/world_link.blood) moves it with each step, over the level that's here anyway, and takes the steps again from where the server says that it was. If it was off, the eyes get to the right place within a tenth of a second.
+- **[What a stranger may have us do](session/visit.blood)** is a short list of commands that show or sound. Nothing from a server or in a recording can touch keys, settings or files.
 
 ## Differences
 
@@ -123,6 +126,17 @@ In [Hexen II](../../apps/bqwindow/README.md#hexen-ii) these things differ from t
 - In a terminal that can't tell when a key goes up, a page to read stays for four seconds.
 
 A new level opens its track at once and lets the last one fade over a second meanwhile. Opening takes some 9 ms for the track of `e1m1` on an M4 Pro, and at the start of a level nobody misses them. After that, a 60th of a second of sound takes 36 µs with the decoding, and 0.12 ms at most.
+
+Joining a server goes as in Quake and QuakeWorld, but for these:
+
+- `connect` finds out which kind of server there is. It asks QuakeWorld's way first, and Quake's own too if there's no answer within 0.4 seconds. FTEQW does the same, and other engines know one kind or have a command for each.
+- The picture is as far behind the server as the packets of the last seconds need, and no further. Quake shows one packet late at any time, and FTEQW has settings for it.
+- Pings are on the list in Quake's own games too. Such a server only tells them to the console, so the client asks there every four seconds while the list shows, and keeps the answer from the screen.
+- On stairs the eyes go on rising evenly while the feet are in the air for a moment. In other engines the view jumps by up to 12 units there.
+- A server can have the client do no more than a recording can. In Quake, it can run any command, such as `bind`.
+- There's no `rcon`, because it sends the password for anybody to read. `cmd` sends any other command.
+
+We tried bqserver, QuakeSpasm 0.97.0 and FTEQW, all on one machine, with a relay in between that delays and loses packets. At 50, 100 and 200 ms there and back, and with 5 of 100 lost in each direction, someone who ran for 1.5 seconds in `e1m1` got ahead by 5.5 units from one 60th of a second to the next in the middle, and by less than 9 at most. Without a relay it's the same.
 
 Recordings follow Quake's, but for these:
 
