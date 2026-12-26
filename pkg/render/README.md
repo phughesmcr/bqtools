@@ -50,6 +50,7 @@ It draws the level with its textures, its light, its fog, its water and its sky,
 | [ripple.blood](ripple.blood) | How it sways under water |
 | [tint.blood](tint.blood) | A colour over all of it, for a player who is under water or hurt |
 | [sight.blood](sight.blood) | What the level's visibility table lets you see |
+| [ways.blood](ways.blood) | How far a line gets before a wall or a door |
 | [view.blood](view.blood) | Where places come out in the picture |
 | [outline.blood](outline.blood) | Which pixels a polygon covers |
 | [surface.blood](surface.blood) | Which texel a face or a triangle has at each pixel |

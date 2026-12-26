@@ -122,6 +122,9 @@ Nearly all [settings of bqclient](../bqclient/README.md#the-view) work here as w
 |---|---|---|
 | `r_renderscale` | 1 | How many pixels to draw across and down for each of the window's, from 0.1 to 2. Below 1 is faster, and above 1 has smoother edges |
 | `cl_maxfps` | 0 | How many pictures a second at most. 0 is as many as the display shows |
+| `crosshair` | 1 | What marks the middle of the view, where a shot goes: 1 is a cross, 2 a dot, and 0 nothing |
+
+`F12` keeps a picture of the window, with all that shows, in the folder with your saved games. `screenshot NAME` in the console gives it a name.
 
 On an M4 Pro, each picture of a window of 2304 by 1440 pixels takes some 8 ms while you turn all the time in `e1m1`, from the game to the window.
 
@@ -179,6 +182,7 @@ At 0.3 the music stays well below the sounds. At 1, the loudest tracks of the re
 - **The first buttons of a gamepad are close to those of the 2021 re-release**, with the triggers for jumping and firing. In FTEQW the d-pad walks. Here it chooses weapons, since a stick walks better.
 - **A gamepad shakes by what happens**: a hit, a shot or an explosion. FTEQW leaves that to a mod, and Ironwail goes by how loud the sound is, so a monster's roar shakes it too.
 - **`cl_sbar` is 1 at first**, with the bar below the level as in Quake. FTEQW has 0. The names and bars of `cl_sbar 3` are only here.
+- **`crosshair` has two marks.** FTEQW has many more, and settings for their size and colour. These grow with the window, and their dark edge shows on anything.
 - **`sensitivity` is 3 at first**, as in Quake. FTEQW has 10.
 - **There's no `m_filter` and no `m_accel`.** The first makes the view lag behind the mouse, and the second makes turns harder to learn.
 - **`cl_maxfps` goes by the display at first.** FTEQW stops at 250 pictures a second.

@@ -140,6 +140,8 @@ The game runs in 20 frames a second. The view goes on between them: whatever mov
 | `view_cols`, `view_rows` | 120, 38 | How large the view is at most, in cells. 0 is as large as the terminal |
 | `view_maxfps` | 60 | How many pictures a second at most |
 | `fov` | 90 | How many degrees a picture of 4 by 3 shows from left to right |
+| `chase_active` | 0 | 1 looks at you from behind, over your shoulder or your head |
+| `chase_back`, `chase_right`, `chase_up` | 100, 0, 16 | How far that camera is from your eyes, if there's room |
 | `r_drawviewmodel` | 1 | Whether the weapon in your hand shows |
 | `r_dynamic` | 1 | Whether explosions, shots, rockets and powers light up what's around them |
 | `gl_texturemode` | nn | How sharp textures are: `nn` is sharp, `ll` is smooth, and `nll` is sharp near by and smooth far away. [render](../../pkg/render/README.md#smooth-textures) has them all |

@@ -79,6 +79,11 @@ The menu follows id's, but for these:
 - A command can have three keys, as some do at first. In Quake it's two.
 - The list of saves has all that are in the folder, by any name, and no more than that. The newest is the first.
 
+With `chase_active 1`, a camera follows the player. It looks at what the player aims at, as in QuakeSpasm, but for these:
+
+- It stays off the walls and the doors behind the player. In QuakeSpasm it goes through doors, and right up to a wall it sees what's behind.
+- It doesn't bob, tilt or shake with the player's head.
+
 A shot kicks the view, as in Quake. In FTEQW it only does with `v_gunkick 1`.
 
 What [sound](../sound/README.md#differences) does in another way is there.
