@@ -180,6 +180,7 @@ The console follows FTEQW's, but for these:
 - The config says which keys the player has bound, and leaves out the game's. FTEQW writes them all, so the keys of one mod end up in the next.
 - A setting that you keep with `seta` stays as you have it when you load a save, but for `skill` and the other rules of a game.
 - When a game asks for a command that isn't here, only the console says so.
+- What a program says to its developers with `dprint` is always in the console, where mappers look for it. FTEQW leaves it out without `developer 1`. That setting shows it over the view here.
 
 The game [saves by itself](session/autosave.blood), and goes back there after a death, as in Ironwail. FTEQW saves every five minutes, once the player stands still, even in the middle of a fight. This is different from Ironwail:
 

@@ -118,6 +118,7 @@ Its language is that of [console](../../pkg/console/README.md). These help to tr
 | `alias hi "say hi %1"` | A command of your own. `%1` is the first word after it, and `%*` all of them |
 | `pause` | Hold the game, until Escape or the Pause key |
 | `path` | List the folders and archives that the game is read from |
+| `developer 1` | Show what the game's program says to its developers over the view too, and not only in the console |
 | `condump` | Write all that the console has said to `condump.txt`, where the saves go |
 
 ## Saves and the config
