@@ -12,7 +12,7 @@ provide { std.sys.Host, std.tasks.PoolTasks, play.Printed.Console } {
         s.key(.Down(play.Key { name: .Some("w"), code: 'w', text: "w" }), now)
         let _ = s.advance(now)?                                 // the game's frames that are due by now
         if s.client.is_over { return }
-        if s.draw(1.0, now, mut picture) is .Some(tone) { .. }  // show it with `picture.rgba_into(tone, mut bytes)`
+        if s.draw(1.0, now, mut picture) is .Some(drawn) { .. } // show it with `picture.rgba_into(drawn.tone, mut bytes)`
     }
 }
 ```
@@ -24,7 +24,7 @@ A time is any clock in seconds that only goes forward, and nothing here reads on
 - **What to show** around the view comes as values. `play.gauges(status)`, `play.weapon(status)` and the like say what there is and in which colour, and `s.client` has the messages, the console's text and how a level ended. The app decides how that looks.
 - **The game's own pictures** are for a screen with enough pixels. `play.Art.load(s.game)` reads them, `s.client.bar_marks(art.pack())` says which belong on the status bar and where, and a `Sheet` has them drawn, each texel as a whole number of pixels.
 - **The menu** is for an app that says `has_menu: true`. A page is plain data, with what each line says and what it's for. What a key or the mouse does to it comes out as console commands, such as `seta volume 0.6`. `s.menu_marks(art, now)` says what to draw where, and `play.text_page(marks)` makes plain text of that.
-- **The view goes on between the game's frames**, of which there are 20 a second. `s.draw` takes any time, and `s.is_moving(now)` says whether another picture would differ from the last.
+- **The view goes on between the game's frames**, of which there are 20 a second. `s.draw` takes any time, and `s.is_moving(now)` says whether another picture would differ from the last. What moves out of sight doesn't count. `drawn.is_new` says whether the picture has changed at all.
 - **Sound** is for an app with speakers, which says so with `hears: true`. `s.listen(mut piece)` fills a piece with what the player hears next.
 - **Music** is the track that the level or the game asks for, out of the game's own files. Only `listen` opens and decodes one, so an app without speakers never does.
 - **The way to another level** can take up to a second. An app that says `goes_aside: true` has a task run `play.guide(trips, arrivals)`, which also reads what the player sees and hears first, and calls `s.travel(trips, arrivals, now)` over and over. The game stands still until it's there, from the first level on. Meanwhile `listen` and `draw` work as ever, and `s.is_loading(now)` says when it takes so long that the player should know. Otherwise the session goes there by itself, and keeps the app waiting.

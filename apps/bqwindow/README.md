@@ -125,6 +125,8 @@ Nearly all [settings of bqclient](../bqclient/README.md#the-view) work here as w
 
 On an M4 Pro, each picture of a window of 2304 by 1440 pixels takes some 8 ms while you turn all the time in `e1m1`, from the game to the window.
 
+While you stand still, only what moves is drawn again. Water, the sky and lights that flicker go on with the game's 20 frames a second then. At the start of `e1m1`, that takes 7% of one core, and at the start of `start`, with a sky and two monsters in view, 62%. Drawing all of it each time took 2.4 and 2.8 cores.
+
 If a level can't be drawn, because the game has no palette for example, the window says so and the console why. The same goes for a damaged model, and `togglemap`, which is on `M`, then shows the view without it.
 
 ## The status bar

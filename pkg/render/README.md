@@ -34,6 +34,8 @@ It draws the level with its textures, its light, its water and its sky, and what
 | [lamps.blood](lamps.blood) | Light that comes and goes, of explosions and rockets |
 | [renderer.blood](renderer.blood) | Goes through the level from near to far, and makes a plan of what is in the picture |
 | [plan.blood](plan.blood) | That plan: polygons, and how each lies in the picture |
+| [changes.blood](changes.blood) | Finds out what has changed since the last frame, so that only that is coloured |
+| [hidden.blood](hidden.blood) | Says what can't show in a picture, whatever it does |
 | [bands.blood](bands.blood) | Colours the picture by the plan, on every core |
 | [figures.blood](figures.blood) | Adds monsters, items and torches to it |
 | [floors.blood](floors.blood) | The light at their feet |
@@ -74,6 +76,12 @@ Quake's own renderer kept lists of edges instead, and found out what was in fron
 A pixel belongs to the face that its middle lies in, and two faces that share an edge work out the same columns for it. So there are no cracks between them. If a corner of one face touches the middle of another's edge, a pixel there can still show what's behind. Compilers for Quake add corners to stop that.
 
 A picture of 4 by 3 shows as many degrees from left to right as `fov` says, and a wider one shows more at its sides, as in FTEQW. Things less than 1 unit ahead of the eye aren't drawn, and FTEQW does the same.
+
+### What stays as it is
+
+While you stand still, most of the picture doesn't change. `renderer.renew` draws like `draw`, but it holds the new plan against the last one, polygon by polygon, and colours only what is around those that differ. It returns whether there were any. `picture.freshen(tone, mut bytes)` then brings the bytes for the window up to date in the same places. The picture is the same as a new one, and a test says so.
+
+`Scene.flow_time` holds back liquids, the sky and lights that flicker, which would change a lot of the picture in every frame. `renderer.may_show(picture, low, high)` says whether anything in a box could show, so that a monster behind a wall is no reason for another frame.
 
 ## Textures
 

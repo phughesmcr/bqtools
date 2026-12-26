@@ -18,6 +18,9 @@ pub struct Stage {
     /// Torches and all else that the game has handed over for good. The `age` of each is what it's ahead of the others, so
     /// that they don't flicker in step.
     priv fixtures: Vec<render.Thing> = []
+    /// The time that liquids and flickering lights show, and whether a frame has come since.
+    priv flow_time: f64
+    priv is_new: bool = true
     /// What to draw, kept from frame to frame.
     priv scene: render.Scene
     /// The entity that the player sees from, which doesn't show.
@@ -30,7 +33,7 @@ pub fn Stage.new(move scenery: Scenery, player: qcvm.Entity, view: qcserver.View
     let eyes = Eyes.new(view, player, view.time)
     let nowhere = bsp.vec3(0.0, 0.0, 0.0)
     let scene = render.Scene { camera: render.Camera { eye: nowhere, angles: nowhere } }
-    let s = Stage { scenery, player, clock: Clock.new(view.time), eyes, time: view.time, scene, camera: view.camera.entity }
+    let s = Stage { scenery, player, clock: Clock.new(view.time), eyes, time: view.time, flow_time: view.time, scene, camera: view.camera.entity }
     for event in lasting { s.hear(event) }
     s.hand.see(view.status, view.time)
     follow(mut s.actors, view.things, view.time, view.time)
@@ -49,6 +52,7 @@ pub fn Stage.see(mut s: Stage, view: qcserver.View, events: [qcserver.Event], ki
     follow(mut s.actors, view.things, s.time, view.time)
     for thing in view.things { if thing.effects & qcserver.EF_MUZZLEFLASH != 0 && thing.placing != .InHand { s.fire(thing) } }
     s.camera = view.camera.entity
+    s.is_new = true
     s.clock.go(view.time, now)
 }
 
@@ -113,12 +117,18 @@ pub struct Gaze {
     pub pixel_aspect: f32
 }
 
-/// Draws how it all looks now, with these bolts.
-pub fn Stage.draw(mut s: Stage, gaze: Gaze, bolts: [Bolt], now: f64, mut to: render.Picture) needs { std.tasks.Tasks } {
+/// Draws how it all looks now, with these bolts, and returns whether the picture didn't show that already.
+pub fn Stage.draw(mut s: Stage, gaze: Gaze, bolts: [Bolt], now: f64, mut to: render.Picture) -> bool needs { std.tasks.Tasks } {
     s.go_on(now)
     let look = s.eyes.look(gaze.angles, gaze.is_still, s.time)
-    s.scene.camera = render.Camera { eye: look.place, angles: look.angles, fov: gaze.fov, pixel_aspect: gaze.pixel_aspect }
+    let camera = render.Camera { eye: look.place, angles: look.angles, fov: gaze.fov, pixel_aspect: gaze.pixel_aspect }
+    // While the camera stays where it is, liquids only go on with the game's frames. So nothing but what moves has to be
+    // drawn between two of them.
+    if s.is_new || camera != s.scene.camera { s.flow_time = s.time }
+    s.is_new = false
+    s.scene.camera = camera
     s.scene.time = s.time
+    s.scene.flow_time = .Some(s.flow_time)
     s.scene.mode = gaze.mode
     s.set_things(bolts)
     if gaze.shows_weapon && !gaze.is_still { s.add_held(look) }
@@ -128,7 +138,21 @@ pub fn Stage.draw(mut s: Stage, gaze: Gaze, bolts: [Bolt], now: f64, mut to: ren
     specks.clear()
     s.dust.each { place, colour, strength => specks.push(render.Speck { place, colour, strength }) }
     s.scene.specks = move specks
-    s.scenery.renderer.draw(s.scenery.world, s.scene, mut to)
+    let is_new = s.scenery.renderer.renew(s.scenery.world, s.scene, mut to)
+    for i in 0..s.actors.len() { s.actors[i].is_hidden = !s.may_show(s.actors[i], to) }
+    is_new
+}
+
+/// Whether what a thing does before the next frame of the game could change this picture, which is the last one.
+priv fn Stage.may_show(s: Stage, actor: Actor, drawn: render.Picture) -> bool {
+    if !s.is_moving_now(actor, s.time) { return false }
+    let (now, end) = (actor.motion.at(s.time), actor.motion.end())
+    // Its light can be on a wall that shows.
+    if glow_light(actor.thing.effects, now.place, 0.0) is .Some(_) || s.is_rocket(actor) { return true }
+    let .Some(costume) = s.costume_on(actor) else { return false }
+    let nowhere = bsp.vec3(0.0, 0.0, 0.0)
+    let (low, high) = s.scenery.world.room_of(costume.shape, now.angles != nowhere || end.angles != nowhere)
+    s.scenery.renderer.may_show(drawn, now.place.min(end.place).add(low), now.place.max(end.place).add(high))
 }
 
 /// Where the player's eyes were in the last picture.
@@ -144,11 +168,9 @@ pub fn Stage.time(s: Stage) -> f64 { s.time }
 priv fn Stage.set_things(mut s: Stage, bolts: [Bolt]) {
     let time = s.time
     s.scene.things.clear()
-    for thing in s.fixtures { s.scene.things.push(render.Thing { age: thing.age + time.to_f32(), ..thing }) }
+    for thing in s.fixtures { s.scene.things.push(render.Thing { age: thing.age + s.flow_time.to_f32(), ..thing }) }
     for actor in s.actors {
-        if !s.shows(actor.thing) { continue }
-        let .Some(id) = actor.thing.model else { continue }
-        if s.scenery.costume_of(id) is .Some(costume) { s.scene.things.push(actor.shown(costume, time)) }
+        if s.costume_on(actor) is .Some(costume) { s.scene.things.push(actor.shown(costume, time)) }
     }
     for bolt in bolts {
         // Lightning from the player's own gun stays with the player, who may have moved since.
@@ -167,6 +189,16 @@ priv fn Stage.shows(s: Stage, thing: qcserver.Thing) -> bool {
     }
 }
 
+/// What a thing looks like, if it's one that shows.
+priv fn Stage.costume_on(s: Stage, actor: Actor) -> Option<Costume> {
+    if !s.shows(actor.thing) { return .None }
+    s.scenery.costume_of(actor.thing.model?)
+}
+
+priv fn Stage.is_rocket(s: Stage, actor: Actor) -> bool {
+    actor.thing.model is .Some(id) && s.scenery.costume_of(id) is .Some(costume) && costume.trail == .Rocket
+}
+
 /// Lights up all that gives light now. What doesn't show itself can still glow.
 priv fn Stage.set_lamps(mut s: Stage) {
     for blaze in s.blazes { if blaze.at(s.time) is .Some(lamp) { s.scene.lamps.push(lamp) } }
@@ -175,8 +207,7 @@ priv fn Stage.set_lamps(mut s: Stage) {
         let place = actor.motion.at(s.time).place
         let flicker = flicker_of(actor.thing.entity, s.time)
         if glow_light(actor.thing.effects, place, flicker) is .Some(lamp) { s.scene.lamps.push(lamp) }
-        let is_rocket = actor.thing.model is .Some(id) && s.scenery.costume_of(id) is .Some(costume) && costume.trail == .Rocket
-        if is_rocket { s.scene.lamps.push(rocket_light(place, flicker)) }
+        if s.is_rocket(actor) { s.scene.lamps.push(rocket_light(place, flicker)) }
     }
 }
 
@@ -207,7 +238,11 @@ pub fn Stage.goes_on(s: Stage, now: f64) -> bool { s.clock.is_running(now) }
 /// flows can wait for that.
 pub fn Stage.is_moving(s: Stage, now: f64) -> bool {
     let time = s.clock.at(now)
-    s.goes_on(now) && (s.eyes.are_moving(time) || s.hand.is_moving(time) || !s.blazes.is_empty() || s.dust.count() > 0 || s.actors.any { actor => actor.is_moving(time) })
+    s.goes_on(now) && (s.eyes.are_moving(time) || s.hand.is_moving(time) || !s.blazes.is_empty() || s.dust.count() > 0 || s.actors.any { actor => !actor.is_hidden && s.is_moving_now(actor, time) })
+}
+
+priv fn Stage.is_moving_now(s: Stage, actor: Actor, time: f64) -> bool {
+    actor.is_moving(time) || s.costume_on(actor) is .Some(costume) && s.scenery.world.spins(costume.shape)
 }
 
 /// Whether there's a thing or a weapon whose model wasn't there yet when the scenery was read.
