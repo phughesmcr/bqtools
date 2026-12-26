@@ -54,26 +54,62 @@ pub fn Session.go_on_live(mut s: Session, orders: std.sync.Channel<Option<engine
     let draft: Option<engine.Draft> = drafts.try_recv().ok()
     // One of those that the player has turned away from can still come in.
     if draft is .Some(newest) && newest.name != workshop.name { draft = .None }
-    if draft is .Some(newest) && newest.programs.is_empty() {
-        s.workshop = .Some(move workshop)
-        s.take_draft(newest, now)
-        return true
-    }
-    if draft is .Some(_) { workshop.waiting = move draft }
-    let is_ready = !s.is_away() && s.visit is .None
-    let next: Option<engine.Draft> = if is_ready { workshop.waiting.take() } else { .None }
+    let older: Option<engine.Draft> = if draft is .Some(_) { workshop.waiting.take() } else { .None }
     s.workshop = .Some(move workshop)
+    let is_new = false
+    if move draft is .Some(newest) {
+        is_new = s.tell_mistakes(newest, now)
+        // Of those that wait, one that can't be compiled any more is still better than the one in the game.
+        if older is .Some(older) {
+            for made in older.programs { if !(newest.programs.any { it => it.file == made.file }) { newest.programs.push(made.clone()) } }
+        }
+        slot.change(mut s.workshop) { mut workshop => workshop.waiting = .Some(newest.clone()) }
+    }
+    if s.is_away() || s.visit is .Some(_) { return is_new }
+    let next: Option<engine.Draft> = .None
+    slot.change(mut s.workshop) { mut workshop => next = workshop.waiting.take() }
     let .Some(newest) = move next else { return false }
-    s.take_draft(newest, now)
+    s.adopt_draft(newest, now)
     true
 }
 
-/// Goes on with the programs of a draft, and tells the player what's wrong with it.
+/// Tells the player what's wrong with a draft, and goes on with its programs.
 fn Session.take_draft(mut s: Session, draft: engine.Draft, now: f64) needs { std.sys.Fs, qcvm.Console } {
+    let _ = s.tell_mistakes(draft, now)
+    s.adopt_draft(draft, now)
+}
+
+/// Tells the player what the compiler says of a draft, whatever the game does meanwhile. Returns whether there's anything new to see.
+priv fn Session.tell_mistakes(mut s: Session, draft: engine.Draft, now: f64) -> bool {
+    for text in draft.warnings { s.client.messages.note(readable(text)) }
+    let is_new = !draft.mistakes.is_empty()
+    slot.change(mut s.workshop) { mut workshop =>
+        is_new = is_new || !workshop.mistakes.is_empty()
+        workshop.mistakes = []
+    }
+    s.add_mistakes(draft.mistakes, draft.programs.is_empty(), now)
+    is_new
+}
+
+/// Shows these mistakes, besides those that show already. `is_as_it_was` says that nothing came of the draft.
+priv fn Session.add_mistakes(mut s: Session, mistakes: [str], is_as_it_was: bool, now: f64) {
+    if mistakes.is_empty() { return }
+    for text in mistakes { s.client.messages.note(readable(text)) }
+    let end = if is_as_it_was { ", so the game goes on as it was" } else { "" }
+    s.client.messages.say("${several(mistakes.len(), "mistake")} in the code$end", now)
+    slot.change(mut s.workshop) { mut workshop => for text in mistakes { workshop.mistakes.push(text.clone()) } }
+}
+
+/// Goes on with the programs of a draft, and tells the player if the game can't.
+priv fn Session.adopt_draft(mut s: Session, draft: engine.Draft, now: f64) needs { std.sys.Fs, qcvm.Console } {
     let began = std.perf.now_ns()
     let files: Vec<str> = []
-    let mistakes = draft.mistakes.clone()
+    let mistakes: Vec<str> = []
     for made in draft.programs {
+        if draft.is_for_another_engine(made.file) {
+            s.client.messages.note(readable("${made.file} is for another engine, so nothing changes here"))
+            continue
+        }
         try { s.go_on_with(made, now)? } catch {
             error => {
                 mistakes.push("${made.file}: ${error.message()}")
@@ -82,13 +118,10 @@ fn Session.take_draft(mut s: Session, draft: engine.Draft, now: f64) needs { std
         }
         files.push(made.file.clone())
     }
-    for text in draft.warnings { s.client.messages.note(readable(text)) }
-    for text in mistakes { s.client.messages.note(readable(text)) }
-    if !mistakes.is_empty() { s.client.messages.say("${several(mistakes.len(), "mistake")} in the code, so the game goes on as it was", now) }
-    let .Some(workshop) = s.workshop.take() else { return }
-    workshop.mistakes = mistakes
-    if !files.is_empty() { workshop.news = .Some(News { files, compiled: draft.took, moved: (std.perf.now_ns() - began).to_f64() / 1e9, saved: draft.saved }) }
-    s.workshop = .Some(move workshop)
+    s.add_mistakes(mistakes, files.is_empty(), now)
+    if files.is_empty() { return }
+    let news = News { files, compiled: draft.took, moved: (std.perf.now_ns() - began).to_f64() / 1e9, saved: draft.saved }
+    slot.change(mut s.workshop) { mut workshop => workshop.news = .Some(news.clone()) }
 }
 
 /// Has the part of the game that a program is for go on with it.
