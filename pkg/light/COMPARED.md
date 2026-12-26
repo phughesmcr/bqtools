@@ -32,13 +32,38 @@ For Quake II, there's no second way that does it all as `qrad3` did. This is the
 
 | Level | Samples | At most 4 apart | At most 16 | Brighter here by | With the limit: at most 4 | At most 16 | Brighter by |
 |---|---|---|---|---|---|---|---|
-| demo1 | 572613 | 72.6% | 91.0% | 3.3 | 77.2% | 94.7% | 1.5 |
-| demo2 | 707454 | 67.9% | 88.2% | 4.4 | 76.0% | 94.7% | 1.4 |
-| demo3 | 751992 | 75.1% | 92.6% | 2.4 | 79.5% | 95.7% | 1.0 |
+| demo1 | 572613 | 71.5% | 89.9% | 3.9 | 76.2% | 93.6% | 2.1 |
+| demo2 | 707454 | 66.7% | 87.1% | 5.1 | 74.9% | 93.6% | 2.0 |
+| demo3 | 751992 | 73.6% | 91.9% | 2.7 | 78.0% | 95.0% | 1.3 |
 
-Without any light that walls throw back, only 32.9% of demo2 would be at most 4 apart, and with one bounce instead of eight 73.9%, both with the limit. In the faces that are furthest off, `qrad3` has a straight dark edge across the light of the sky, where one part of a wall sees it and the next one doesn't. ericw-tools' own light has 20.1% at most 4 apart from `qrad3`'s in demo2.
+Lamps on doors and lifts are dark in these levels, though the `qrad3` that id published lights them. Here they shine. Without them, each column would be about one percent better.
 
-Half-Life has no free levels to compare with. Its numbers come from the source of its tools, and tests check a few that were worked out by hand. Nobody has compared a whole level yet.
+Without any light that walls throw back, only 33.3% of demo2 would be at most 4 apart, and with one bounce instead of eight 73.1%, both with the limit. In the faces that are furthest off, `qrad3` has a straight dark edge across the light of the sky, where one part of a wall sees it and the next one doesn't. ericw-tools' own light has 20.1% at most 4 apart from `qrad3`'s in demo2.
+
+## With Half-Life's levels
+
+Valve lit the ten levels of Half-Life's demo, Uplink, with its own `qrad`. The list of textures that shine, `lights.rad`, isn't in there. So we worked out how brightly each of them does from the levels: its colour is on its own faces, and its brightness is the one that fits the rest best, with one number for a texture in a level. Much of the light depends on those numbers, so this says less than it does for the other games. But they come out alike: `~light3c` has between 3210 and 3410 in six levels, and 3700 in the seventh.
+
+The three `hldemo` levels have darker shadows than the others. Everything in them fits `qrad`'s options `-gamma 0.6 -scale 1.1`, so our light went through the same curve before it was compared. Light is thrown back once, as often as `qrad` does it by itself. This is the world, without faces that shine or show the sky:
+
+| Level | Samples | At most 1 apart | At most 4 | At most 16 |
+|---|---|---|---|---|
+| hldemo1 | 94585 | 34.2% | 77.6% | 97.4% |
+| hldemo2 | 137496 | 27.7% | 59.5% | 87.3% |
+| hldemo3 | 110838 | 28.7% | 62.5% | 88.7% |
+| t0a0 | 176732 | 37.6% | 73.7% | 93.6% |
+| t0a0a | 186725 | 38.3% | 74.6% | 94.1% |
+| t0a0b | 273117 | 36.1% | 71.0% | 90.2% |
+| t0a0b1 | 182444 | 39.9% | 76.2% | 89.7% |
+| t0a0b2 | 103214 | 37.9% | 73.5% | 94.3% |
+| t0a0c | 127397 | 31.2% | 66.1% | 92.1% |
+| t0a0d | 59015 | 21.2% | 47.9% | 75.8% |
+
+With the eight times that we throw light back otherwise, 38 to 74% are at most 4 apart. Doors and other models are further off, with 26 to 56%: their backs and undersides, which touch a wall, are black in Valve's and get light here.
+
+Lamps with a switch have samples of their own, which no texture has a part in. Where Valve's have any light, 92.1% of them are at most 4 apart in hldemo1, 87.3% in hldemo3 and 70.7% in t0a0. In t0a0b2 only 45.6% are: `qrad` leaves out a switched lamp where it gives less than 1 of 256, and there up to 18 of them light the same wall.
+
+The sun and the sky fit too: in the middle, sunlit ground in hldemo2 has 147.0 here and 147.9 in Valve's. Two things there don't. In the three levels with a sun, 125 faces are black in Valve's and lit here, and 124 of them are out of sight of every `light_environment`, which `qrad` needs. And some walls just below the sky are up to four times as bright as here; we don't know why.
 
 ## With ericw-tools
 

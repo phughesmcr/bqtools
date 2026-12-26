@@ -227,9 +227,9 @@ Mappers set their lamps by what the tool of their game makes of them, so `level.
 | `light_environment` | The sun, and the glow of the sky: `_light`, `_diffuse_light` and `_spread`. Only the first one counts |
 | `info_texlights` | Textures that shine, with a key for each. `Options.glows` has those of a `lights.rad` |
 
-A level of Half-Life whose lamps have a `light` or a `delay` is for ericw-tools, and is lit in Quake's way, without `light_environment`.
+A level of Half-Life whose lamps have a `light` or a `delay` is for ericw-tools, and is lit in Quake's way, without `light_environment` and without textures that shine.
 
-A face that shines is cut into parts of up to 64 units, and each lights what's in front of it as a flat piece of its size. Doors and other models that shine only light themselves.
+A face that shines is cut into parts of up to 64 units, and each lights what's in front of it as a flat piece of its size. A lamp on a door shines from where the door is at the start.
 
 Quake II's levels have only the names of their textures, and Half-Life's can leave the pictures in a WAD. `Options.pictures` takes them, and `Options.palette` the 256 colours of Quake II's. Without pictures all is grey, and fences have no holes. In both games light has colours in the level itself, so `Lit.colours` is always empty.
 
@@ -423,6 +423,10 @@ What it does otherwise than Quake II's `qrad3`, and Half-Life's tools:
 - **Bright light** can be as bright as a byte. `qrad3` stops at 196, which leaves flat spots under lamps. A `_maxlight` of 1.53 in the world does the same.
 - **Bounced light** comes from what each sample sees, as in the other games. There, each part of a wall is one lamp, and light can stop at the edges of those parts.
 - **Black** is black. `qrad3` makes no sample darker than 1.
+- **Faint lamps with a switch** count too. Half-Life's `qrad` leaves out each that gives a place less than 1 of 256, which can be seen as an edge.
+- **Water lets light through.** In Half-Life's levels it's dark below.
+- **Light is thrown back up to 8 times** in Half-Life, and with its `qrad` only once unless a mapper asks for more. A `_bounce` of 1 in the world does the same.
+- **The sun shines wherever the sky can be seen.** In Half-Life's levels, a place also has to be in sight of a `light_environment`.
 - **Places in a wall**, and the sides of closed doors, get light as in Quake's levels.
 
 [COMPARED.md](COMPARED.md) says how far apart the light of the three is, with id's levels and others.
