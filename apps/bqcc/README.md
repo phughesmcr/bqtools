@@ -326,7 +326,7 @@ void(vector to) Door::go = { this.speed *= 2; super::go(to); };
 void() func_door = { Door d = spawn(self, Door, speed: 50); d.go('0 0 64'); };
 ```
 
-Something of a class is an entity, with fields that only its class and those after it know. Its functions find it as `this`, and as `self`, which is what it was again when they return. `spawn(Door)` makes a new one and `spawn(e, Door)` makes `e` one. Then it sets the fields that have a name and a `:`, sets `classname`, and runs what's named like each class, from `Door` up to `Mover`. A level's entity with the `classname` `Door` is one as well: `bqcc` adds a `spawnfunc_Door` if there's none.
+Something of a class is an entity, which `class Mover : entity` can say too, with fields that only its class and those after it know. Its functions find it as `this`, and as `self`, which is what it was again when they return. `spawn(Door)` makes a new one and `spawn(e, Door)` makes `e` one. Then it sets the fields that have a name and a `:`, sets `classname`, and runs what's named like each class, from `Door` up to `Mover`. A level's entity with the `classname` `Door` is one as well: `bqcc` adds a `spawnfunc_Door` if there's none.
 
 A `virtual` function is that of the entity's own class, and any other that of the variable's. `static` is for a variable or a function that belongs to the class and to no entity, as in `Door::count`.
 
