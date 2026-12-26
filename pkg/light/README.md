@@ -56,6 +56,7 @@ Once the scene is ready, a face's light depends on no other face, so it's the sa
 | [suns.blood](suns.blood) | Suns and the glow of the sky, as the ways that their light comes from |
 | [panels.blood](panels.blood) | Faces that give light, such as lava |
 | [shine.blood](shine.blood) | Faces that shine all over, in Quake II and Half-Life |
+| [surfaces.blood](surfaces.blood) | What the world and single brushes ask of faces that shine |
 | [walls.blood](walls.blood) | Faces that throw light back, cut into parts |
 | [sight.blood](sight.blood) | Which of those parts a place sees when it looks around |
 | [bounce.blood](bounce.blood) | How much light each part throws back, and what a face gets of it |
@@ -170,7 +171,7 @@ Every entity whose class starts with `light` is a lamp. As in id's `light`, so i
 | `_surface_offset` | How far in front of the face that light comes from, instead of 2 units |
 | `_surface_spotlight` | With 1, it shines like a spotlight away from the face |
 
-A lamp that's no more than 2 units deep in a wall shines from beside it.
+A lamp that's no more than 2 units deep in a wall shines from beside it, unless it has a `_nonudge` of 1.
 
 The small lamps of one with `_deviance` share its brightness. With `delay` 0 or 4, each is as bright as the whole, as in ericw-tools, so there the light has to be set by `_samples`. If a level has more than 65536 lamps by then, the rest stay points.
 
@@ -183,6 +184,18 @@ Lava, slime, a sky or a panel in the ceiling can give light. A lamp with a `_sur
 Water, slime and lava only give light on the side of the air. If a door has the texture, the light comes from where the game puts the door. `NoSurface` says how many lamps name a texture that no face has, and the first of those. A level gets no more than 65536 copies, since a damaged one could ask for millions, and `TooManyLamps` says how many faces are left without. The most that a real level was found to have is 3784 lamps of all kinds.
 
 With a `_surface_radiosity` of 1, a face shines all over, as in Quake II. The number in `light` then says how bright the face is by itself, and so a large face gives more light than a small one. `delay`, `wait` and `_surface_offset` don't count, and lava also lights its ground. A `_surflight_radiosity` of 1 in the world asks for this from all lamps that don't say 0.
+
+These keys change the light of faces that shine all over, also of those that do in Quake II and Half-Life:
+
+| Key | Of | |
+|---|---|---|
+| `_surflightscale`, `_surflightskyscale` | The world | How much more they give to others, and how much more the sky does. Without the key it's 1, or 0.65 in Quake II, where the numbers are smaller |
+| `_surflight_minlight_scale` | The world, a lamp, a brush | How much more they have themselves. The world's only counts if neither of the others is there |
+| `_surflight_group` | A lamp, a brush | A number. A lamp with a `_surface` only counts for brushes with the same |
+| `_surflight_color` | A brush | Another colour than the lamp's or the texture's |
+| `_surflight_rescale` | A brush | With 0, what's beside a face gets less of its light and what's in front as much as before. That's usual in Quake II and Half-Life, where 1 turns it off |
+
+Those of a brush, also of one in a door, need `Options.wishes`, which [say what single brushes ask for](#models).
 
 ## Pictures
 
@@ -294,6 +307,7 @@ Walls, floors and ceilings throw light back, which lights the corners that no la
 | `_bounce` | How many times light is thrown back, up to 100 |
 | `_bouncescale` | How bright it is then, 1 if there's none. For one lamp's light, it's a key of the lamp |
 | `_bouncecolorscale` | How much of a wall's own colour the light takes on, from 0 to 1. That needs `Options.palette` |
+| `_tex_saturation_boost` | How much stronger that colour is, from 0 to 1. Not in Quake II, where all colours are as strong as they get |
 | `_bouncelightsubdivision` | How long the parts of a wall are at most, instead of 32 units. Shorter ones are slower and more exact |
 | `_bouncestyled` | With 1, light that flickers or can be switched is thrown back too |
 
@@ -444,14 +458,17 @@ The light of lamps, suns and surfaces was compared with that of ericw-tools, and
 
 ## What isn't there yet
 
-To see what mappers use, the entities of 468 levels and the sources of about 100 more were searched for the keys of ericw-tools.
+To see what mappers use, the entities of 468 levels, the sources of about 100 more, and the maps and entity files on GitHub were searched for the keys of ericw-tools. These do nothing here, and `find_warnings` names them. Outside of ericw-tools' own tests, none was found that needs one:
 
-- **`_world_units_per_luxel` for a single `func_detail`** isn't read. No level was found that has it.
-- **Lamps with a `_surface` in groups** (`_surflight_group`) all count for each face with their texture. No level was found that has groups.
-- **How strongly all surfaces shine** can't be set with one key (`_surflightscale`, `_surflightskyscale`, `_surflightskydist`, `_surflight_atten`, `_surflight_minlight_scale`, `_surflightsubdivision`, `_sky_surface`), only lamp by lamp. No level was found that does.
-- **`_minlight_mottle`, `_addmin`, `_lightcolorscale`, `_spotlightautofalloff`, `_bleed` and `_nonudge`** do nothing. One level turns the first off, and no other was found that has one of them.
+- **More about faces that shine:** `_surflight_atten`, `_surflight_style`, `_surflight_targetname`, `_surflightskydist`, `_surflightsubdivision` and `_sky_surface`.
+- **`_minlight_mottle`, `_addmin`, `_lightcolorscale`, `_spotlightautofalloff` and `_bleed`**. One level turns the first off.
 
 Some of what ericw-tools has is left out on purpose:
 
+- **`_world_units_per_luxel` for a single `func_detail`**: such a brush has the samples of the world. A compiler keeps no such key, so nobody can say how often it's used. Doors and other models can have it.
+- **`-novanilla`** drops the usual light, and most engines would show the level dark.
+- **`-wrnormals`**: the light has the [round edges](#curved-walls) in it already. FTEQW could use the normals for its own moving lights.
+- **`-facestyles`**: a face has 4 styles at most. Where there are more, the brightest stay.
+- **`-lightgrid_dist`**: the light of the air is measured every 32 units, as is usual there too.
 - **`-soft`** blurs each face by itself, which leaves seams between them. `.Sixteen`, `_deviance` and `_sunlight_penumbra` make soft shadows without any.
 - **`-lightmap_scale` and `_lightmap_scale`**: `_world_units_per_luxel` does the same for more engines.

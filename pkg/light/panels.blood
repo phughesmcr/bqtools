@@ -38,19 +38,25 @@ priv struct Pattern {
     offset: f32
     /// If each copy is a spotlight that shines away from the face, how wide that is.
     spot: Option<Cone>
+    /// Only for faces with the same number: `_surflight_group`.
+    group: i32
+    /// How much brighter the face itself is: `_surflight_minlight_scale`.
+    own_scale: Option<f32>
     /// Whether the whole face shines, and not one lamp over each part. That's `_surface_radiosity`.
     is_whole: bool
 }
 
 /// The copies of all lamps that have a `_surface`. `owners` has the number of the model for each face.
-pub fn read_panels(l: bsp.Level, entities: [bsp.Entity], models: [Model], owners: [u32], customs: Customs = Customs {}) -> Panels {
+pub fn read_panels(l: bsp.Level, entities: [bsp.Entity], models: [Model], owners: [u32], customs: Customs = Customs {}, surfaces: Surfaces = Surfaces {}) -> Panels {
     let panels = Panels {}
     let patterns = read_patterns(entities, customs)
     if patterns.is_empty() { return panels }
     let in_air = find_faces_in_air(l)
     for face in 0..l.faces.len() {
         let name = words.lower(texture_name(l, face))
-        let copies = patterns.count { p => p.texture == name }
+        if !patterns.any({ p => p.texture == name }) { continue }
+        let asked = surfaces.on(l, face)
+        let copies = patterns.count { p => p.is_for(name, asked) }
         if copies == 0 { continue }
         // The side of water that looks down into it is another face, and gives no light. Lava that shines all over does so
         // on both sides, as it can be clear enough to see its ground.
@@ -58,15 +64,18 @@ pub fn read_panels(l: bsp.Level, entities: [bsp.Entity], models: [Model], owners
         let f = l.faces[face]
         let normal = face_normal(l, f)
         let corners = face_corners(l, f)
-        let size = if patterns.any({ p => p.is_whole && p.texture == name }) { SHINING_PART } else { PART }
+        let size = if patterns.any({ p => p.is_whole && p.is_for(name, asked) }) { SHINING_PART } else { PART }
         if most_parts(corners, size) * copies.to_f32() > (MOST_COPIES - panels.lamps.len()).to_f32() { panels.left_out += 1; continue }
         let offset = models[owners[face].to_u64()].offset
         for p in patterns {
-            if p.texture != name || is_below && !p.is_whole { continue }
+            if !p.is_for(name, asked) || is_below && !p.is_whole { continue }
             for (middle, area) in parts_of(corners, if p.is_whole { SHINING_PART } else { PART }) {
-                panels.lamps.push(if p.is_whole { p.piece_at(middle.add(offset), normal, area) } else { p.copy_to(middle.add(offset), normal) })
+                panels.lamps.push(if p.is_whole { p.piece_at(middle.add(offset), normal, area, asked) } else { p.copy_to(middle.add(offset), normal) })
             }
-            if p.is_whole { panels.own.insert(face.to_u32(), Panel { least: Least { brightness: p.lamp.brightness, colour: p.lamp.colour }, style: p.lamp.style }) }
+            if p.is_whole {
+                let least = Least { brightness: p.lamp.brightness * asked.scale_of_own(p.own_scale), colour: asked.colour ?? p.lamp.colour }
+                panels.own.insert(face.to_u32(), Panel { least, style: p.lamp.style })
+            }
         }
     }
     panels
@@ -78,6 +87,8 @@ priv fn read_patterns(entities: [bsp.Entity], customs: Customs) -> Vec<Pattern> 
             texture: lit_texture(e),
             lamp: read_lamp(e, entities, customs),
             offset: if number(e, "_surface_offset") == 0.0 { DEFAULT_OFFSET } else { number(e, "_surface_offset") },
+            group: std.num.clamp(number(e, "_surflight_group"), -1.0e6, 1.0e6).to_i32(),
+            own_scale: factor(e, "_surflight_minlight_scale"),
             spot: if number(e, "_surface_spotlight") > 0.0 { cone_along(e, bsp.vec3(0.0, 0.0, 1.0)) } else { .None },
             is_whole: (if value_of(e, "_surface_radiosity").is_some() { number(e, "_surface_radiosity") } else { number(entities[0], "_surflight_radiosity") }) == 1.0,
         } for e in entities if gives_light(e) && !lit_texture(e).is_empty()
@@ -86,6 +97,8 @@ priv fn read_patterns(entities: [bsp.Entity], customs: Customs) -> Vec<Pattern> 
 
 /// The texture whose faces a lamp is for, or nothing.
 priv fn lit_texture(e: bsp.Entity) -> Vec<u8> { words.lower(value_of(e, "_surface") ?? []) }
+
+priv fn Pattern.is_for(p: Pattern, texture: [u8], asked: Shining) -> bool { std.bytes.eq(p.texture, texture) && p.group == asked.group }
 
 priv fn Pattern.copy_to(p: Pattern, middle: bsp.Vec3, normal: bsp.Vec3) -> Lamp {
     let cone: Option<Cone> = if p.spot is .Some(spot) { .Some(Cone { way: normal, ..spot }) } else { p.lamp.cone }
@@ -98,16 +111,24 @@ priv const SIDEWAYS: f32 = 0.5
 /// Light gets to what is level with the face too, even if rounding puts it a little behind.
 priv const BESIDE_FACE: f32 = -0.01
 
+/// How the light of a face spreads with that.
+priv fn half_sideways(normal: bsp.Vec3) -> Cone { Cone { way: normal, edge: BESIDE_FACE, core: BESIDE_FACE, fade: SIDEWAYS } }
+
+/// The more the face turns away from a place, the less of it there is to see from there.
+priv fn as_in_nature(normal: bsp.Vec3) -> Cone { Cone { way: normal, edge: 0.0, core: 0.0, fade: 1.0 } }
+
 /// A part of a face that shines all over.
-priv fn Pattern.piece_at(p: Pattern, middle: bsp.Vec3, normal: bsp.Vec3, area: f32) -> Lamp {
+priv fn Pattern.piece_at(p: Pattern, middle: bsp.Vec3, normal: bsp.Vec3, area: f32, asked: Shining) -> Lamp {
+    let is_soft = asked.is_soft ?? true
     Lamp {
         place: middle.add(normal.scale(IN_FRONT)),
-        brightness: p.lamp.brightness * area.max(1.0),
+        brightness: p.lamp.brightness * asked.scale * area.max(1.0),
+        colour: asked.colour ?? p.lamp.colour,
         falloff: .FromPiece,
         area: area.max(1.0),
         wait: 1.0,
-        angle_scale: SIDEWAYS,
-        cone: .Some(Cone { way: normal, edge: BESIDE_FACE, core: BESIDE_FACE, fade: SIDEWAYS }),
+        angle_scale: if is_soft { SIDEWAYS } else { 1.0 },
+        cone: .Some(if is_soft { half_sideways(normal) } else { as_in_nature(normal) }),
         ball: .None,
         ..p.lamp.clone()
     }

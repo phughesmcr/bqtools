@@ -48,7 +48,7 @@ They can be in a PAK. Without them, walls are grey. The light of the last two ha
 What a level asks for and doesn't get, it says once for each key:
 
 ```text
-bqlight: ignored `_surflight_group`, which 1 entity has
+bqlight: ignored `_surflight_atten`, which 1 entity has
 ```
 
 `compare` goes through the samples of all faces, without their colours. Finer ones only count if both levels have them in the same places:
