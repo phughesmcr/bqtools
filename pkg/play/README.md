@@ -33,6 +33,7 @@ A time is any clock in seconds that only goes forward, and nothing here reads on
 - **A recording** is a game too, with `record` and `playdemo`. An app does nothing for it, but for `s.is_watching()`, when the mouse has nothing to turn, and `s.is_timing()`, when each picture should come as soon as it can. 
 - **A game on another machine** needs a `play.Wire`, which is the only thing here that touches a network. An app calls `s.exchange(mut wire, now)` in each turn of its loop, and `s.waits_for(now)` says what the player waits for, such as `Joining example.org`. `s.chat_line()` is what the player types to the others, and `s.client.board()` the list of them.
 - **A game that others can join** opens by itself once `maxplayers` and `map` have made one with room for them. `s.exchange` has all that takes: it opens the port, hears the guests and tells them what they see. [host.blood](session/host.blood) is the player's side of it, and [serve](../serve/README.md) the guests'.
+- **More players at one screen** are for an app that says `most_seats: play.MOST_SEATS`. A `Session` is one player's, as ever, and that's the first. The others wait in it, and `s.for_seat(1) { mut s => s.key(stroke, now) }` has one of them take the first one's place for a moment: all that you can do with a session is then about them. `s.in_turn` does something for each. `s.seats()` says how many there are, `s.client_at(seat)` who, and `s.reader()` whom the keyboard is for. [seats.blood](session/seats.blood) has it.
 - **The search for such games** goes on while the menu's page for it shows, or after `slist` in the console. [lookout.blood](session/lookout.blood) has it, and `s.exchange` does the rest here too.
 - **A window that isn't in front** says so with `s.look_after(false)`, and the game waits, unless others play in it too.
 - **An app without a network** says `is_alone: true`. Then the menu has nothing about other players, and `connect` says why it does nothing.
@@ -42,7 +43,7 @@ A time is any clock in seconds that only goes forward, and nothing here reads on
 
 | Folder | |
 |---|---|
-| [session/](session/session.blood) | A game that goes on, [the way to another level](session/trip.blood) and [the task for that](session/travel.blood), [what a server gives for it](session/supplies.blood), what each key does to it, [the lines typed at the console](session/history.blood), and [the game's own program for players](session/program.blood) |
+| [session/](session/session.blood) | A game that goes on, [the players at one screen](session/seats.blood), [the way to another level](session/trip.blood) and [the task for that](session/travel.blood), [what a server gives for it](session/supplies.blood), what each key does to it, [the lines typed at the console](session/history.blood), and [the game's own program for players](session/program.blood) |
 | [keys/](keys/keyboard.blood) | Which keys are down, and [what they do at first](keys/defaults.blood) |
 | [commands/](commands/commands.blood) | What the console runs, saves and configs |
 | [net/](net/told.blood) | What a game that runs elsewhere tells, [the connection to it](net/link.blood), and [recordings](net/film.blood) |
@@ -163,6 +164,8 @@ Our own game for others goes as in Quake, but for these:
 - `maxplayers` works at any time, and counts from the next level on. Quake refuses it while a game runs. Those who are here and find room come along.
 - It only makes the game a deathmatch if nobody has said which kind it is. In Quake it does so even after `coop 1`.
 - As long as the host is alone, a menu holds the game, and it goes on when somebody comes.
+- Up to four can play at one machine, as in FTEQW with `cl_splitscreen` and in the re-release. Here anybody can come and go while the game runs, and a save has all of them. Other engines may refuse such a save.
+- Each player at one screen has a program of their own from `csprogs.dat`, as if at a machine of their own. In FTEQW, one program draws all their views, and hears by number whose it is. So a program that knows only one player works here for all.
 - If the port is taken, it's one of the next nine. Id's Quake ends with an error.
 - While the next level loads, guests hear that the host is still there, and what they do meanwhile counts for nothing.
 

@@ -181,7 +181,31 @@ We tried the free demo of Quake II from 1997, all three levels of it. For Half-L
 - **New game** opens one of your own, in which you play too. Choose where it begins, for how many it is, and whether you play together or against each other. Then the others find it on their first page.
 - **Setup** has your name, and the colours of your shirt and trousers.
 
+Its line **Another player** has somebody join [at this screen](#at-one-screen).
+
 `T` and `Y` talk to everyone or to your team, and Tab shows who plays. The console can do all of that as well, and it works [as in bqclient](../bqclient/README.md#with-others).
+
+## At one screen
+
+Up to four can play in one window, together or against each other, and guests from the network can join them. Whoever has a gamepad that nobody uses yet presses its menu button, `GP_MENU`, and is in the game. If the game has no room for more than one, a page asks whether the level may start again. **New game** in the multiplayer menu starts with as many as **Players here** says.
+
+- **The keyboard and the mouse are the first player's.** So is the first gamepad that somebody uses, until another player needs it. All others need a gamepad each, and the window says so to whoever lacks one.
+- **Two sit side by side**, or one above the other in a window that isn't wider than 4 to 3. Of three, the first has the upper half. Each has a view, a status bar, messages, a crosshair and a list of who plays, all to the size of their part. The end of a level is there once for all.
+- **The menu belongs to whoever opens it**, and the keyboard with it, until it's closed. The game waits for everyone then, unless there are guests.
+- **Name, colours, `fov`, running, and the settings of the gamepad** are each player's own. Whoever opens **Setup** or **Mouse and gamepad** sees theirs. In the console, those of the others begin with their number, such as `p2_fov 100` or `p2_cl_name Ann`. What a button does is the same for all.
+- **You hear what's near any of you**, each sound from the player who's nearest to it.
+- **A saved game** has everyone who plays at this machine, and they are all back when you load it.
+
+| Command | |
+|---|---|
+| `playalong` | One more player at this screen |
+| `leave` | Whoever says it leaves the game. For the first player it's `disconnect` |
+| `cl_splitscreen 1` | How many play here besides the first, from 0 to 3 |
+| `p2 impulse 9` | Has the second player do something. There's `p1` to `p4` |
+
+In somebody else's game there's room for one at each machine, and so there is in Hexen II.
+
+On an M4 Pro, with the graphics card in a window of 2304 by 1440 pixels, four in `e1m3` see 120 pictures a second like one. At the start of `ad_sepulcher`, the view takes 5 ms for one and 18 for four. In software it's 9 and 37. Nobody has played this with real gamepads yet.
 
 ## The view
 
@@ -264,6 +288,7 @@ At 0.3 the music stays well below the sounds. At 1, the loudest tracks of the re
 - **A stick counts from where it leans to, not by each axis**, and it's slow near its middle. So small motions are exact, and slow ones don't snap to straight lines. FTEQW takes each axis by itself, and evenly. The speeds, the dead zone and the names of the settings are Ironwail's.
 - **The first buttons of a gamepad are close to those of the 2021 re-release**, with the triggers for jumping and firing. In FTEQW the d-pad walks. Here it chooses weapons, since a stick walks better.
 - **A gamepad shakes by what happens**: a hit, a shot or an explosion. FTEQW leaves that to a mod, and Ironwail goes by how loud the sound is, so a monster's roar shakes it too.
+- **Gamepads find their players.** In FTEQW, each gets the next free number when it's first used, and `cl_splitscreen` says how many play. Here the menu button of one lets somebody in.
 - **`cl_sbar` is 1 at first**, with the bar below the level as in Quake. FTEQW has 0. The names and bars of `cl_sbar 3` are only here.
 - **`crosshair` has two marks.** FTEQW has many more. These grow with the window, and their dark edge shows on anything.
 - **`sensitivity` is 3 at first**, as in Quake. FTEQW has 10.
@@ -321,11 +346,12 @@ We tried all of it but a gamepad and such a screen on Ubuntu 24.04 in a containe
 | [window.blood](window.blood) | The window, and the only code that touches it |
 | [keys.blood](keys.blood) | What the window says about its keys, buttons and wheel, for the game |
 | [aim.blood](aim.blood) | How the mouse turns the player's head |
-| [pad.blood](pad.blood) | What a gamepad does, in the game and in the menu |
+| [pad.blood](pad.blood), [pads.blood](pads.blood) | What a gamepad does, in the game and in the menu, and which player has which |
+| [panes.blood](panes.blood) | Which part of the window each player has |
 | [full.blood](full.blood), [size.blood](size.blood) | A full screen, or a window, and how large that is |
 | [flow.blood](flow.blood) | When the next picture may go to the window |
 | [canvas.blood](canvas.blood) | All pictures that the window shows, and which of them are new |
 | [shot.blood](shot.blood) | A picture of the window, as a file |
-| [sight.blood](sight.blood) | The view, as bytes for the window |
+| [sight.blood](sight.blood) | The views, as bytes for the window |
 | [hearing.blood](hearing.blood) | What the player hears, for the speakers |
 | [hud/](hud/hud.blood) | What shows over it: messages, [the status in names and bars](hud/status.blood), [the game's own pictures](hud/slide.blood) and [the console](hud/console.blood) |

@@ -32,7 +32,7 @@ Today [bqwindow](apps/bqwindow/README.md) plays a level in a window, with its te
 
 The goal is an engine that players would choose, with all that they expect of [FTEQW](https://github.com/fte-team/fteqw). What's to come, in order:
 
-1. **Playing together.** [bqserver](apps/bqserver/README.md#a-server-to-play-on) is a server that QuakeSpasm and FTEQW can join, and in QuakeWorld's protocol without lag. [qw](pkg/qw/README.md) can join QuakeWorld's servers, and [demo](pkg/demo/README.md) reads recorded games of both. The clients join servers of both kinds, make and play recordings, and open games of their own, and bqwindow's menu has all of that.
+1. **Playing together.** [bqserver](apps/bqserver/README.md#a-server-to-play-on) is a server that QuakeSpasm and FTEQW can join, and in QuakeWorld's protocol without lag. [qw](pkg/qw/README.md) can join QuakeWorld's servers, and [demo](pkg/demo/README.md) reads recorded games of both. The clients join servers of both kinds, make and play recordings, and open games of their own, and bqwindow's menu has all of that. Up to four can play [at one screen](apps/bqwindow/README.md#at-one-screen).
 2. **Hexen II with more than one player.**
 3. **The graphics card on Linux** too. Today only a Mac's draws.
 4. **Live QuakeC**, as above. A saved game already holds most of the state that it needs.
