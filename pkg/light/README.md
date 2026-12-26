@@ -86,7 +86,7 @@ Every entity whose class starts with `light` is a lamp, and so is any other with
 | `_surface_offset` | How far in front of the face that light comes from, instead of 2 units |
 | `_surface_spotlight` | With 1, it shines like a spotlight away from the face |
 
-A lamp that's no more than 2 units deep in a wall shines from beside it, unless it has a `_nonudge` of 1.
+A lamp that's right on a wall, or no more than 2 units deep in it, shines from beside it, unless it has a `_nonudge` of 1.
 
 With `delay` 0 or 4, each small lamp of one with `_deviance` is as bright as the whole, as in ericw-tools, so set the light by `_samples`. In the world, `_dist` makes all lamps fade sooner.
 
@@ -164,7 +164,7 @@ Doors, lifts and the world itself can ask for these, with ericw-tools' keys:
 
 | Key | |
 |---|---|
-| `_minlight`, `_minlight_color` | The least light that each place has. A model without one, or with a lower one, has the world's. In the world, `light` is the same |
+| `_minlight`, `_minlight_color` | The least light that each place has. A model that only has one of the two takes the other from the world. In Quake it can't have less than the world, and in Quake II it can. In the world, `light` is the same as `_minlight` |
 | `_minlight_exclude`, and the same with `2` or `3` | A texture that doesn't get it |
 | `_maxlight` | No sample is brighter than this, with the usual `_range` of 0.5 |
 | `_lightignore` | The model gets no light from lamps and suns, only the least light |
