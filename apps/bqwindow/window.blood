@@ -18,8 +18,11 @@ priv const LONGEST_WAIT: f64 = 0.25
 /// The same while the menu is open, whose cursor moves.
 priv const MENU_WAIT: f64 = 0.1
 
+/// The same while there's a gamepad and something covers the level, as no event tells about its buttons.
+priv const PAD_WAIT: f64 = 0.015
+
 /// Plays a game in a window until the player quits or closes it.
-pub fn run_in_window(mut s: play.Session) needs { std.sys.Fs, std.tasks.Tasks, qcvm.Console, play.Printed, ui.WindowHost, mouse.System, speaker.System } fails { engine.Error, NoWindow } {
+pub fn run_in_window(mut s: play.Session) needs { std.sys.Fs, std.tasks.Tasks, qcvm.Console, play.Printed, ui.WindowHost, mouse.System, gamepad.System, keyboard.System, speaker.System } fails { engine.Error, NoWindow } {
     let window = ui.Window.open(WIDTH, HEIGHT, "bqwindow", .Dark, .Standard { min_w_pt: SMALLEST.0, min_h_pt: SMALLEST.1 })
     if !window.is_open() { fail NoWindow {} }
     defer window.close()
@@ -28,11 +31,14 @@ pub fn run_in_window(mut s: play.Session) needs { std.sys.Fs, std.tasks.Tasks, q
     let scene = ui.Scene.new<()>(WIDTH, HEIGHT)
     let events = [ui.engine.HostEvent { kind: 0, mods: 0, a: 0, b: 0, t_ns: 0 }; 32]
     let keys = Keys.of(std.os.target())
+    keys.layout = keyboard.System.layout()
     let (canvas, flow) = (Canvas { art: play.Art.load(s.game) }, Flow {})
+    let (pad, full) = (Pad {}, Full {})
+    let is_in_front = true
     let (is_stale, shown) = (true, 0.0f64)
     let title = ""
     loop {
-        let count = window.poll_window(milliseconds([s.next_change() - seconds(std.perf.now_ns()), next_piece(mut s), longest_wait(s)]), mut events, mut scene, ui.OutlineText {})
+        let count = window.poll_window(milliseconds([s.next_change() - seconds(std.perf.now_ns()), next_piece(mut s), longest_wait(s, pad)]), mut events, mut scene, ui.OutlineText {})
         for event in events[..count] {
             match event.kind {
                 ui.engine.EV_QUIT => return s.keep_changes(seconds(std.perf.now_ns()))
@@ -44,10 +50,18 @@ pub fn run_in_window(mut s: play.Session) needs { std.sys.Fs, std.tasks.Tasks, q
                     if point(mut s, event, window.pixel_size(), scene.vp().w, canvas.menu_across()) { is_stale = true }
                     continue
                 }
-                ui.engine.EV_RESIZE => scene.input_with(mut s, event.input(0.0, 0.0) ?? .Cancel, { s, mut v => draw(s, Pictures {}, 0.0, mut v) }) { _, move _, move commands => move commands }
+                ui.engine.EV_RESIZE => {
+                    full.resize(seconds(std.perf.now_ns()))
+                    scene.input_with(mut s, event.input(0.0, 0.0) ?? .Cancel, { s, mut v => draw(s, Pictures {}, 0.0, mut v) }) { _, move _, move commands => move commands }
+                }
                 _ => {
                     let now = seconds(std.perf.now_ns())
-                    if is_paste(event) && s.client.cover == .Console {
+                    if event.kind == ui.engine.EV_FOCUS || event.kind == ui.engine.EV_BLUR { is_in_front = event.kind == ui.engine.EV_FOCUS }
+                    if event.kind == ui.engine.EV_FOCUS || keys.is_new_layout(event) { keys.layout = keyboard.System.layout() }
+                    if is_toggle(event) {
+                        s.commands.add(set_full(!is_full(window, scene.vp())), .Player)
+                        s.run_commands(now)
+                    } else if is_paste(event) && s.client.cover == .Console {
                         if window.clipboard_read() is .Some(text) { s.type_text(text) }
                     } else {
                         if event.kind == ui.engine.EV_DOWN { let _ = point(mut s, event, window.pixel_size(), scene.vp().w, canvas.menu_across()) }
@@ -66,16 +80,25 @@ pub fn run_in_window(mut s: play.Session) needs { std.sys.Fs, std.tasks.Tasks, q
             s.key(stroke, now)
             is_stale = true
         }
+        // A pad says what it does to every program, so one behind others doesn't listen.
+        let state: Option<gamepad.State> = if is_in_front { gamepad.System.read() } else { .None }
+        pad.is_there = state is .Some(_)
+        for stroke in pad.take(state ?? gamepad.State {}, s.client.cover, is_choosing_key(s), now) {
+            s.key(stroke, now)
+            is_stale = true
+        }
+        if pad.steer(mut s, now) { is_stale = true }
         if s.advance(now)? { is_stale = true }
+        if full.follow(mut s, is_full(window, scene.vp()), now) { let _ = ui.WindowHost.toggle_fullscreen(window.host_handle()) }
         if s.client.is_over { return }
-        go_on_hearing(mut s)
+        go_on_hearing(mut s, is_in_front)
         if s.client.title != title {
             title = s.client.title.clone()
             window.set_title(title)
         }
         let is_new = is_stale || s.is_moving(now)
         // While the game waits, the view stays as it is, but the messages over it go away.
-        if (is_new || now - shown >= longest_wait(s)) && flow.is_open(now) {
+        if (is_new || now - shown >= longest_wait(s, Pad {})) && flow.is_open(now) {
             let fresh = if is_new { canvas.renew(mut s, window.pixel_size(), now) } else { [] }
             if canvas.renew_menu(mut s, window.pixel_size(), now) is .Some(page) { fresh.push(page) }
             for picture in fresh {
@@ -110,7 +133,16 @@ priv fn point(mut s: play.Session, event: ui.engine.HostEvent, size: ui.PixelSiz
     s.point(x, y, seconds(std.perf.now_ns()))
 }
 
-priv fn longest_wait(s: play.Session) -> f64 { if s.client.cover == .Menu { MENU_WAIT } else { LONGEST_WAIT } }
+priv fn longest_wait(s: play.Session, pad: Pad) -> f64 {
+    if s.client.cover == .None { LONGEST_WAIT } else if pad.is_there { PAD_WAIT } else if s.client.cover == .Menu { MENU_WAIT } else { LONGEST_WAIT }
+}
+
+/// Whether a window that's so large in points fills its screen.
+priv fn is_full(window: ui.Window, size: ui.Size) -> bool needs { ui.WindowHost } {
+    let .Some(display) = window.window_display() else { return false }
+    let screen = display.frame_rect()
+    fills((size.w, size.h), (screen.w, screen.h))
+}
 
 /// How long to wait for the first of what comes next, each in seconds from now.
 priv fn milliseconds(waits: [f64]) -> u64 {

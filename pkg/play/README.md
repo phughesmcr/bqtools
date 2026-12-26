@@ -20,7 +20,7 @@ provide { std.sys.Host, std.tasks.PoolTasks, play.Printed.Console } {
 A time is any clock in seconds that only goes forward, and nothing here reads one. So a test plays a minute in no time, and always the same one.
 
 - **Keys** come as strokes: down, again, up, or all up when the window loses them. A screen that can't tell when a key goes up says so with `s.keyboard.releases = .Guessed`.
-- **A mouse** turns the player's head with `s.turn_by(right, down)`, in degrees.
+- **A mouse** turns the player's head with `s.turn_by(right, down)`, in degrees. A stick does the same, or walks with `s.client.controls.stick_right` and `stick_forward`.
 - **What to show** around the view comes as values. `play.gauges(status)`, `play.weapon(status)` and the like say what there is and in which colour, and `s.client` has the messages, the console's text and how a level ended. The app decides how that looks.
 - **The game's own pictures** are for a screen with enough pixels. `play.Art.load(s.game)` reads them, `s.client.bar_marks(art.pack())` says which belong on the status bar and where, and a `Sheet` has them drawn, each texel as a whole number of pixels.
 - **The menu** is for an app that says `has_menu: true`. A page is plain data, with what each line says and what it's for. What a key or the mouse does to it comes out as console commands, such as `seta volume 0.6`. `s.menu_marks(art, now)` says what to draw where, and `play.text_page(marks)` makes plain text of that.

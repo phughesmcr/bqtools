@@ -13,9 +13,15 @@ The exit status is 0 after quitting or closing the window, 1 if the game couldn'
 
 It's made on a Mac. `ui` also has windows for Linux, with [more to install](https://github.com/anomalyco/blood/tree/main/pkg/ui#readme), but nobody has tried this there yet.
 
+## Full screen
+
+Alt and Enter fill the screen, or give the game its window back. So does `vid_fullscreen 1`, which is in the options too. The system's own button for that works as well, and the setting follows it.
+
 ## Mouse and keys
 
 The mouse turns your head. The game takes it when it starts, and lets it go for the menu, the console and the list of keys, or when you go to another window. Move the pointer over the game to give it back. So to resize the window, open the menu first.
+
+The keys go by their place, and the table has what a US keyboard types there. On a French keyboard, `W` `S` `A` `D` are the keys with `Z` `S` `Q` `D`, and `bind w` is for the one with `Z`. In the console, each key types what it says.
 
 | Key | What it does |
 |---|---|
@@ -45,6 +51,34 @@ The game waits while the menu, the list of keys or the console is open. The menu
 | `sensitivity` | 3 | How far your head turns for a motion of the mouse |
 | `m_yaw`, `m_pitch` | 0.022 | The same to the side, and up and down. With `m_pitch -0.022`, up is down |
 | `in_windowed_mouse` | 1 | At 0, the game leaves the mouse alone |
+
+## A gamepad
+
+Plug one in and play. These are its buttons at first, by [their names in `bind`](../../pkg/gamepad/README.md#the-buttons), and the menu changes them like keys:
+
+| Button | What it does |
+|---|---|
+| Left stick, right stick | Walk, and look around |
+| `GP_RTRIGGER` | Fire |
+| `GP_LTRIGGER`, `GP_A` | Jump, or swim up |
+| `GP_B` | Swim down |
+| `GP_RSHOULDER`, `GP_LSHOULDER` | The next weapon, or the one before |
+| `GP_DPAD_UP`, `_RIGHT`, `_DOWN`, `_LEFT` | The rocket launcher, the lightning gun, the nailgun and the double-barrelled shotgun |
+| `GP_LTHUMB` | Walk while it's down |
+| `GP_RTHUMB` | Look straight ahead |
+| `GP_VIEW` | Show the monsters, the secrets and the time |
+| `GP_MENU` | Open the menu. That can't be changed |
+
+In the menu, the d-pad or the left stick goes up and down, `GP_A` is Enter, `GP_B` goes back, and `GP_X` takes the keys from a line.
+
+| Setting | At first | |
+|---|---|---|
+| `joy_sensitivity_yaw`, `joy_sensitivity_pitch` | 240, 130 | How fast a stick turns your head at the most, in degrees per second |
+| `joy_deadzone` | 0.175 | How far a stick moves before it counts, from 0 to 1 |
+| `joy_invert` | 0 | At 1, up is down |
+| `joy_swapmovelook` | 0 | At 1, the right stick walks and the left one looks |
+
+Nobody has tried this with a real gamepad yet, only with made reports.
 
 ## The menu
 
@@ -97,6 +131,7 @@ You hear where a monster is, water and wind around you, and the level's music. O
 | `ambient_level` | 0.3 | How loud water and wind are, from 0 to 1 |
 | `ambient_fade` | 100 | How fast those change as you walk. At 255, it takes a second from silence to the loudest |
 | `s_mixahead` | 0.05 | How many seconds of sound are ready ahead of time, from 0.02 to 0.3. More helps if it stutters, and with less you hear a shot sooner |
+| `s_inactive` | 0 | Whether you hear the game while another window is in front |
 
 If the game has a sound or a track that's missing or damaged, only the console says so.
 
@@ -113,7 +148,9 @@ As in FTEQW, the music goes on while the menu or the console is open. At 0.3 it 
 
 ## Differences
 
-- **Letters and signs are keys by what they type**, not by their place. The window tells no more. So on a French keyboard, `W` is where that keyboard has it, and `bind` can change that. With Shift, a key counts as the one of a US keyboard: Shift and `2` still chooses the shotgun there, but on other keyboards it may not.
+- **The game is silent while another window is in front.** FTEQW goes on, with `s_inactive` at 1.
+- **A stick counts from where it leans to, not by each axis**, and it's slow near its middle. So small motions are exact, and slow ones don't snap to straight lines. FTEQW takes each axis by itself, and evenly. The speeds, the dead zone and the names of the settings are Ironwail's.
+- **The first buttons of a gamepad are close to those of the 2021 re-release**, with the triggers for jumping and firing. In FTEQW the d-pad walks. Here it chooses weapons, since a stick walks better.
 - **`cl_sbar` is 1 at first**, with the bar below the level as in Quake. FTEQW has 0. The names and bars of `cl_sbar 3` are only here.
 - **`sensitivity` is 3 at first**, as in Quake. FTEQW has 10.
 - **`cl_maxfps` goes by the display at first.** FTEQW stops at 250 pictures a second.
@@ -125,7 +162,7 @@ Those of the console, the tints and the bar are in [play](../../pkg/play/README.
 
 - Music plays only from Ogg Vorbis files. While a level loads, it stops for a moment.
 - While you drag the edge of the window, the view keeps its size and the sound stops.
-- On Linux, the mouse only clicks and scrolls. Looking around takes the keys there.
+- A gamepad doesn't rumble.
 - The menu has nothing for games with others, and there's no map from above.
 - It plays alone.
 
@@ -137,6 +174,8 @@ Those of the console, the tints and the bar are in [play](../../pkg/play/README.
 | [window.blood](window.blood) | The window, and the only code that touches it |
 | [keys.blood](keys.blood) | What the window says about its keys, buttons and wheel, for the game |
 | [aim.blood](aim.blood) | How the mouse turns the player's head |
+| [pad.blood](pad.blood) | What a gamepad does, in the game and in the menu |
+| [full.blood](full.blood) | A full screen, or a window |
 | [flow.blood](flow.blood) | When the next picture may go to the window |
 | [canvas.blood](canvas.blood) | All pictures that the window shows, and which of them are new |
 | [sight.blood](sight.blood) | The view, as bytes for the window |

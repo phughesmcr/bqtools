@@ -213,11 +213,13 @@ This is one Blood workspace. The apps are commands to build and run, and the pac
 | [sound](pkg/sound/README.md) | Reads the sounds of a game, mixes what someone in a level hears, and turns music into the rate of the speakers |
 | [vorbis](pkg/vorbis/README.md) | Reads the music of a game, a piece at a time |
 | [speaker](pkg/speaker/README.md) | Plays sound that a program makes as it goes |
+| [gamepad](pkg/gamepad/README.md) | Reads the sticks, triggers and buttons of a gamepad |
+| [keyboard](pkg/keyboard/README.md) | Says where each letter is on the player's keyboard |
 | [console](pkg/console/README.md) | Commands, settings, key bindings and the prompt |
 | [disk](pkg/disk/README.md) | Finds, reads and saves files, in a PAK or not |
 | [words](pkg/words/README.md) | Splits text into words and numbers, as the engines do |
 
-[vendor/blood_syntax](vendor/blood_syntax/NOTICE.md) is a copy of Blood's own parser, for b2qc, and [vendor/bloodmpeg](vendor/bloodmpeg/NOTICE.md) one of a Vorbis decoder, for vorbis. The two clients reach C through Blood's `ui` and `terminal` packages. There's no C of our own: [mouse](pkg/mouse/README.md) and [speaker](pkg/speaker/README.md) call the system's functions from Blood, and no other package here uses a raw pointer.
+[vendor/blood_syntax](vendor/blood_syntax/NOTICE.md) is a copy of Blood's own parser, for b2qc, and [vendor/bloodmpeg](vendor/bloodmpeg/NOTICE.md) one of a Vorbis decoder, for vorbis. The two clients reach C through Blood's `ui` and `terminal` packages. There's no C of our own: [mouse](pkg/mouse/README.md), [gamepad](pkg/gamepad/README.md), [keyboard](pkg/keyboard/README.md) and [speaker](pkg/speaker/README.md) call the system's functions from Blood, and no other package here uses a raw pointer.
 
 ### Examples
 
