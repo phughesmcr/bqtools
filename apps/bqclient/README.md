@@ -191,6 +191,8 @@ The size of the terminal and what it can draw decide how fine the map is. 80 x 2
 
 The game and the drawing take turns, though a level could be drawn on some cores while the game works on another. There's nothing to gain: on an M4 Pro a frame of the game takes 0.06 ms on average in `e1m1` and 1.4 ms at worst, and drawing takes 2 ms on all cores, for 120 x 38 cells. Like this no picture ever shows half a frame. All cores work on the picture itself, and it's the same on any number of them.
 
+A level loads in a task of its own, so that keys still count meanwhile. If that takes longer than a quarter of a second, the terminal says so.
+
 A keyboard turns the player and nothing else does, so `+lookup` and `+lookdown` are on Page Up and Page Down, and on the map you always look straight ahead, because you couldn't tell.
 
 The view starts brighter than in FTEQW, where `gamma` and `contrast` are 1. Quake's levels are dark, and made for a screen that they fill. In a terminal the same picture is a small patch between bright windows, and with 1 and 1 most of `e1m3` looks black there. The two settings do the same as in FTEQW, but only to the view, as the terminal has its own for the text.

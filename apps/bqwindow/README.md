@@ -99,7 +99,7 @@ Nobody has tried this with a real gamepad yet, only with made reports. So nobody
 
 Escape opens it. The arrows, Page Up and Page Down, Enter and Escape get you around, and so do the mouse and its wheel. Left and Right change a setting, or drag its slider. It has the game's own pictures and letters, or plain text for a game without those.
 
-Without a level, the menu lies over the game's title. `disconnect` in the console leads back there.
+Without a level, the menu lies over the game's title. `disconnect` in the console leads back there. The window also opens with the title if the first level is a large one, and says that it loads after a quarter of a second. On an M4 Pro the window takes 0.15 seconds to open, and the levels of Quake are in its first picture. `ad_sepulcher` of Arcane Dimensions comes half a second later.
 
 - **New game** starts with the level `start`, or with an episode if the game has some. A game without either begins on the level that you named.
 - **Levels** has every level of the game, with the name that its maker gave it. Type a part of either to find one, and Escape to see all again. Then choose how hard it should be.
