@@ -1,0 +1,169 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Follows net_dgrm.c in Quake and QuakeSpasm, and net_chan.c in FTEQW. Copyright id Software and others: see COPYRIGHT.
+
+/// One side of a connection: what gets lost on the way is sent again, and arrives once and in order.
+///
+/// Time goes in as nanoseconds and packets come out as bytes, so a connection works the same over any network, and in
+/// a test without one.
+namespace net
+
+pub struct Channel {
+    /// When the other side last sent something.
+    pub heard: u64
+    /// How long a packet and its receipt take, in nanoseconds. A guess until the first receipt.
+    pub round_trip: u64 = FIRST_GUESS
+    priv sizes: Sizes
+    /// Messages that wait for the one on its way, and how long they are together.
+    priv waiting: std.VecDeque<Vec<u8>>
+    priv waiting_size: u64 = 0
+    /// The message on its way, and how much of it has arrived.
+    priv message: Vec<u8> = []
+    priv arrived: u64 = 0
+    /// The number of the piece on its way, or of the next.
+    priv number: u32 = 0
+    /// When that piece was last sent, and how often, or 0 times.
+    priv sent: u64 = 0
+    priv times: u32 = 0
+    priv next_loose: u32 = 0
+    /// What has arrived of the other side's message, and the piece that must come next.
+    priv pieces: Vec<u8> = []
+    priv awaited: u32 = 0
+    /// Loose messages with a lower number than this come too late.
+    priv expected: u32 = 0
+}
+
+/// How much fits. The first Quake has no room for more than the defaults.
+@derive(Copy, Eq, Show)
+pub struct Sizes {
+    /// The most of a long message that goes into one packet.
+    pub piece: u64 = 1024
+    /// The longest message, in both directions.
+    pub message: u64 = 8000
+    /// The most that may wait to be sent.
+    pub waiting: u64 = 1_048_576
+}
+
+/// What a packet brought.
+@derive(Eq, Show)
+pub enum Arrival {
+    Nothing
+    /// A whole message that had to arrive.
+    Message { bytes: Vec<u8> }
+    /// A message that others may have got lost before.
+    Loose { bytes: Vec<u8> }
+    /// The other side sends more than it may. There's no going on with it.
+    TooLong
+}
+
+/// More waits than the other side can take.
+@derive(Copy, Eq, Show)
+pub struct Full {}
+
+pub const MILLISECOND: u64 = 1_000_000
+pub const SECOND: u64 = 1_000_000_000
+
+priv const FIRST_GUESS: u64 = 250 * MILLISECOND
+
+/// A piece goes out again after two round trips, but never sooner or later than this.
+priv const SOONEST: u64 = 50 * MILLISECOND
+priv const LATEST: u64 = SECOND
+
+pub fn Channel.new(now: u64, sizes: Sizes) -> Channel {
+    Channel { heard: now, sizes, waiting: std.VecDeque.new() }
+}
+
+/// A connection whose first pieces came before it was one. The next is `awaited`, and a loose message went out already.
+fn Channel.late(now: u64, sizes: Sizes, awaited: u32) -> Channel {
+    let c = Channel.new(now, sizes)
+    c.awaited = awaited
+    c.next_loose = 1
+    c
+}
+
+/// Sends a message that has to arrive, as soon as those before it have. `bytes` are whole protocol messages, because
+/// several can travel as one.
+pub fn Channel.send(mut c: Channel, move bytes: Vec<u8>) fails { Full } {
+    if bytes.is_empty() { return }
+    let size = c.waiting_size + bytes.len()
+    if bytes.len() > c.sizes.message || size > c.sizes.waiting { fail Full {} }
+    c.waiting_size = size
+    c.waiting.push_back(move bytes)
+}
+
+/// The packet for a message that can get lost.
+pub fn Channel.loose(mut c: Channel, bytes: [u8]) -> Vec<u8> {
+    let number = c.next_loose
+    c.next_loose = std.u32.wrapping_add(number, 1)
+    Packet.Loose { number, bytes }.write()
+}
+
+/// The next packet to send now, if there is one: a piece that wasn't sent yet, or whose receipt is overdue.
+pub fn Channel.next_packet(mut c: Channel, now: u64) -> Option<Vec<u8>> {
+    if c.overdue() is .Some(at) && now < at { return .None }
+    if c.message.is_empty() { c.join_waiting() }
+    if c.message.is_empty() { return .None }
+    let end = std.num.min(c.arrived + c.sizes.piece, c.message.len())
+    c.sent = now
+    c.times = std.u32.saturating_add(c.times, 1)
+    let is_last = end == c.message.len()
+    .Some(Packet.Piece { number: c.number, is_last, bytes: c.message[c.arrived..end] }.write())
+}
+
+/// When the piece on its way goes out again, unless its receipt comes before.
+pub fn Channel.overdue(c: Channel) -> Option<u64> {
+    if c.times == 0 { return .None }
+    // Each time that nothing comes back, wait twice as long.
+    let patience = std.num.clamp(c.round_trip * 2, SOONEST, LATEST) << std.num.min(c.times - 1, 5).to_u64()
+    .Some(c.sent + std.num.min(patience, LATEST))
+}
+
+/// Whether everything that had to arrive has done so.
+pub fn Channel.is_idle(c: Channel) -> bool { c.message.is_empty() && c.waiting.is_empty() }
+
+/// Makes one message of as many as fit.
+priv fn Channel.join_waiting(mut c: Channel) {
+    while c.waiting.front() is .Some(next) && c.message.len() + next.len() <= c.sizes.message {
+        c.waiting_size -= next.len()
+        c.message.push_bytes(next.view_of())
+        let _ = c.waiting.pop_front()
+    }
+}
+
+/// Takes a packet from the other side. A receipt that it has to get goes to `replies`.
+pub fn Channel.receive(mut c: Channel, now: u64, packet: Packet, mut replies: Vec<Vec<u8>>) -> Arrival {
+    match packet {
+        .Control { .. } => return .Nothing
+        .Receipt { number } => c.take_receipt(now, number)
+        .Loose { number, bytes } => {
+            if number < c.expected { return .Nothing }
+            c.expected = std.u32.saturating_add(number, 1)
+            c.heard = now
+            return .Loose { bytes: bytes.to_vec() }
+        }
+        .Piece { number, is_last, bytes } => {
+            c.heard = now
+            // One that came before needs a receipt too: the first can have got lost.
+            replies.push(Packet.Receipt { number }.write())
+            if number != c.awaited { return .Nothing }
+            if c.pieces.len() + bytes.len() > c.sizes.message { return .TooLong }
+            c.awaited = std.u32.wrapping_add(number, 1)
+            c.pieces.push_bytes(bytes)
+            if is_last { return .Message { bytes: std.mem.take(mut c.pieces) } }
+        }
+    }
+    .Nothing
+}
+
+priv fn Channel.take_receipt(mut c: Channel, now: u64, number: u32) {
+    if c.times == 0 || number != c.number { return }
+    c.heard = now
+    // After sending twice, nobody knows which one the receipt is for.
+    if c.times == 1 { c.round_trip = (c.round_trip * 7 + std.u64.saturating_sub(now, c.sent)) / 8 }
+    c.arrived = std.num.min(c.arrived + c.sizes.piece, c.message.len())
+    if c.arrived == c.message.len() {
+        c.message.clear()
+        c.arrived = 0
+    }
+    c.number = std.u32.wrapping_add(number, 1)
+    c.times = 0
+}

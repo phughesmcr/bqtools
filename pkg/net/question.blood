@@ -1,0 +1,194 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Follows net_dgrm.c in Quake and QuakeSpasm. Copyright id Software and others: see COPYRIGHT.
+
+/// What a stranger asks a server, and what it answers.
+namespace net
+
+/// Bodies of `Packet.Control`. All text is bytes in the game's own font.
+@derive(Copy, Eq)
+pub enum Question {
+    /// May I play?
+    Connect
+    /// The same from another game, or from another version of this one.
+    ConnectOther
+    /// What's going on there? A game on the same network asks everybody at once.
+    Server
+    /// Who is this player? Players count from 0.
+    Player { number: u8 }
+    /// What comes after the rule of this name? The first comes after none.
+    Rule { after: [u8] }
+}
+
+@derive(Eq, Show)
+pub enum Answer {
+    /// Go on at this port. Some servers leave it out, because it's the one that was asked.
+    Welcome { port: Option<u16> }
+    Refusal { reason: Vec<u8> }
+    Server(ServerInfo)
+    Player(PlayerInfo)
+    Rule(Rule)
+    /// There are no more rules.
+    NoRule
+}
+
+/// What a list of servers shows.
+@derive(Eq, Show)
+pub struct ServerInfo {
+    /// Where the server thinks it is. It's often wrong about that, so go by where the answer came from.
+    pub address: Vec<u8>
+    pub name: Vec<u8>
+    /// The file of the level, without folder and `.bsp`.
+    pub level: Vec<u8>
+    pub players: u8
+    pub most_players: u8
+}
+
+@derive(Eq, Show)
+pub struct PlayerInfo {
+    pub number: u8
+    pub name: Vec<u8>
+    /// The shirt in the upper four bits, and the trousers in the lower.
+    pub colours: u8
+    pub frags: i32
+    /// How long the player has been there.
+    pub seconds: u32
+}
+
+/// A setting that changes the game, such as `teamplay`.
+@derive(Eq, Show)
+pub struct Rule {
+    pub name: Vec<u8>
+    pub value: Vec<u8>
+}
+
+/// Text that a stranger can have an answer repeat is cut to this many bytes, so that nobody can use a server to throw
+/// large packets at others.
+pub const LONGEST_TEXT: u64 = 32
+
+priv const CONNECT: u8 = 0x01
+priv const SERVER: u8 = 0x02
+priv const PLAYER: u8 = 0x03
+priv const RULE: u8 = 0x04
+priv const WELCOME: u8 = 0x81
+priv const REFUSAL: u8 = 0x82
+priv const SERVER_ANSWER: u8 = 0x83
+priv const PLAYER_ANSWER: u8 = 0x84
+priv const RULE_ANSWER: u8 = 0x85
+
+/// What `Connect` and `Server` ask for.
+priv const GAME: [u8; 6] = b"QUAKE\0"
+priv const VERSION: u8 = 3
+
+/// Reads the body of a control packet, or says that it's no question. What's behind the question is ignored, because
+/// engines add their own.
+pub fn Question.read(body: [u8]) -> Option<Question> {
+    if body.is_empty() { return .None }
+    let rest = body[1..]
+    let is_game = std.bytes.starts_with(rest, GAME) && rest.len() > GAME.len() && rest[GAME.len()] == VERSION
+    match body[0] {
+        CONNECT => .Some(if is_game { .Connect } else { .ConnectOther })
+        SERVER if is_game => .Some(.Server)
+        PLAYER if !rest.is_empty() => .Some(.Player { number: rest[0] })
+        RULE => .Some(.Rule { after: text_at(rest) })
+        _ => .None
+    }
+}
+
+/// The packet that asks this.
+pub fn Question.write(q: Question) -> Vec<u8> {
+    let body: Vec<u8> = []
+    match q {
+        .Connect | .ConnectOther | .Server => {
+            body.push(if q is .Server { SERVER } else { CONNECT })
+            body.push_bytes(GAME)
+            body.push(if q is .ConnectOther { 0 } else { VERSION })
+        }
+        .Player { number } => body.push_bytes([PLAYER, number])
+        .Rule { after } => {
+            body.push(RULE)
+            push_text(mut body, after)
+        }
+    }
+    Packet.Control { body: body.view_of() }.write()
+}
+
+/// Reads the body of a control packet, or says that it's no answer.
+pub fn Answer.read(body: [u8]) -> Option<Answer> {
+    let r = std.bytes.Reader.new(body)
+    match r.u8()? {
+        WELCOME => .Some(.Welcome { port: match r.u32_le() {
+            .Some(port) if port > 0 && port <= 0xffff => .Some(port.to_u16())
+            _ => .None
+        } })
+        REFUSAL => .Some(.Refusal { reason: take_text(mut r) })
+        SERVER_ANSWER => .Some(.Server(ServerInfo {
+            address: take_text(mut r)
+            name: take_text(mut r)
+            level: take_text(mut r)
+            players: r.u8()?
+            most_players: r.u8()?
+        }))
+        PLAYER_ANSWER => .Some(.Player(PlayerInfo {
+            number: r.u8()?
+            name: take_text(mut r)
+            colours: (r.u32_le()? & 0xff).to_u8()
+            frags: r.i32_le()?
+            seconds: r.u32_le()?
+        }))
+        RULE_ANSWER => {
+            let name = take_text(mut r)
+            .Some(if name.is_empty() { .NoRule } else { .Rule(Rule { name, value: take_text(mut r) }) })
+        }
+        _ => .None
+    }
+}
+
+/// The packet that answers this.
+pub fn Answer.write(answer: Answer) -> Vec<u8> {
+    let body: Vec<u8> = []
+    match answer {
+        .Welcome { port } => {
+            body.push(WELCOME)
+            if port is .Some(number) { body.push_u32_le(number.to_u32()) }
+        }
+        .Refusal { reason } => {
+            body.push(REFUSAL)
+            push_text(mut body, reason.view_of())
+        }
+        .Server(info) => {
+            body.push(SERVER_ANSWER)
+            for text in [info.address.view_of(), info.name.view_of(), info.level.view_of()] { push_text(mut body, text) }
+            body.push_bytes([info.players, info.most_players, VERSION])
+        }
+        .Player(info) => {
+            body.push_bytes([PLAYER_ANSWER, info.number])
+            push_text(mut body, info.name.view_of())
+            body.push_u32_le(info.colours.to_u32())
+            body.push_u32_le(info.frags.cast_unsigned())
+            body.push_u32_le(info.seconds)
+            // Quake tells everybody the player's address here. That's nobody's business.
+            push_text(mut body, [])
+        }
+        .Rule(rule) => {
+            body.push(RULE_ANSWER)
+            for text in [rule.name.view_of(), rule.value.view_of()] { push_text(mut body, text) }
+        }
+        .NoRule => body.push(RULE_ANSWER)
+    }
+    Packet.Control { body: body.view_of() }.write()
+}
+
+/// The text at the start, up to its 0 or to the end.
+priv fn text_at(bytes: [u8]) -> [u8] { bytes[..std.bytes.find_byte(bytes, 0, bytes.len(), 0)] }
+
+priv fn take_text(mut r: std.bytes.Reader) -> Vec<u8> {
+    let text: Vec<u8> = []
+    while r.u8() is .Some(letter) && letter != 0 { text.push(letter) }
+    text
+}
+
+/// A 0 would end the text early.
+priv fn push_text(mut body: Vec<u8>, text: [u8]) {
+    body.push_bytes(text_at(text[..std.num.min(text.len(), LONGEST_TEXT)]))
+    body.push(0)
+}

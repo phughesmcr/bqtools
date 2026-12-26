@@ -1,0 +1,137 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Follows net_dgrm.c in QuakeSpasm. Copyright id Software and others: see COPYRIGHT.
+
+/// A player's side of the connection: asks a server to be let in, and then talks to it.
+namespace net
+
+pub struct Guest {
+    /// Where to send everything. A server can go on at another port than the one it was asked at.
+    pub server: std.sys.SocketAddr
+    priv stage: Stage = .Asking
+    priv channel: Channel
+    /// When it last asked, and how often.
+    priv asked: u64 = 0
+    priv times: u64 = 0
+    priv news: Vec<News> = []
+    priv packets: Vec<Vec<u8>> = []
+}
+
+@derive(Copy, Eq, Show)
+priv enum Stage { Asking, Talking, Over }
+
+/// What a player hears.
+@derive(Eq, Show)
+pub enum News {
+    /// The server lets the player in.
+    Welcome
+    /// Messages that arrive once and in order, for `protocol.Reader`. The server mustn't be trusted.
+    Message { bytes: Vec<u8> }
+    /// Messages that can get lost.
+    Loose { bytes: Vec<u8> }
+    /// It's over, and nothing more will come.
+    Over(Ending)
+}
+
+@derive(Eq, Show)
+pub enum Ending {
+    /// The server says no, and why.
+    Refused { reason: Vec<u8> }
+    /// Nobody answers there.
+    NoAnswer
+    /// Nothing came for a minute.
+    TimedOut
+    /// The server sent more than it may, or didn't take what it was sent.
+    Overrun
+}
+
+/// How often to ask, a second apart.
+priv const MOST_TIMES: u64 = 10
+
+/// A player who wants to join. The first `tick` asks.
+pub fn Guest.new(server: std.sys.SocketAddr, sizes: Sizes) -> Guest {
+    Guest { server, channel: Channel.new(0, sizes) }
+}
+
+/// Takes what came in through the player's socket.
+pub fn Guest.receive(mut g: Guest, now: u64, from: std.sys.SocketAddr, datagram: [u8]) {
+    let .Some(packet) = Packet.read(datagram) else { return }
+    if from != g.server { return }
+    match g.stage {
+        .Asking => if packet is .Control { body } && Answer.read(body) is .Some(answer) { g.take_answer(now, answer) }
+        .Talking => match g.channel.receive(now, packet, mut g.packets) {
+            .Nothing => {}
+            .Message { bytes } => g.news.push(.Message { bytes })
+            .Loose { bytes } => g.news.push(.Loose { bytes })
+            .TooLong => g.finish(.Overrun)
+        }
+        .Over => {}
+    }
+}
+
+priv fn Guest.take_answer(mut g: Guest, now: u64, move answer: Answer) {
+    match answer {
+        .Refusal { reason } => g.finish(.Refused { reason })
+        .Welcome { port } => {
+            if port is .Some(number) { g.server = g.server.with_port(number) }
+            g.stage = .Talking
+            g.channel.heard = now
+            // A router lets the server's packets in once the player has sent one to its port.
+            g.send(bytes_of(.Nothing))
+            g.news.push(.Welcome)
+        }
+        _ => {}
+    }
+}
+
+/// Sends requests that have to arrive.
+pub fn Guest.send(mut g: Guest, move requests: Vec<u8>) {
+    if g.stage is .Talking { g.channel.send(move requests) catch { Full {} => g.finish(.Overrun) } }
+}
+
+/// Sends requests that can get lost.
+pub fn Guest.send_loose(mut g: Guest, requests: [u8]) {
+    if g.stage is .Talking { g.packets.push(g.channel.loose(requests)) }
+}
+
+/// Says goodbye.
+pub fn Guest.leave(mut g: Guest) {
+    let farewell = bytes_of(.Disconnect)
+    // Nobody waits for a receipt, so make it likely that one of them gets there.
+    for _ in 0..3 { g.send_loose(farewell.view_of()) }
+    g.stage = .Over
+}
+
+/// Asks once more, or sends again what got lost. A player's machine calls it in each frame.
+pub fn Guest.tick(mut g: Guest, now: u64) {
+    match g.stage {
+        .Asking if g.times > 0 && now < g.asked + SECOND => {}
+        .Asking if g.times == MOST_TIMES => g.finish(.NoAnswer)
+        .Asking => {
+            g.asked = now
+            g.times += 1
+            g.packets.push(Question.Connect.write())
+        }
+        .Talking => {
+            if g.channel.next_packet(now) is .Some(packet) { g.packets.push(packet) }
+            if now > g.channel.heard + TIMEOUT { g.finish(.TimedOut) }
+        }
+        .Over => {}
+    }
+}
+
+/// What happened since the last call, in order.
+pub fn Guest.take_news(mut g: Guest) -> Vec<News> { std.mem.take(mut g.news) }
+
+/// What to send to `server` since the last call.
+pub fn Guest.take_packets(mut g: Guest) -> Vec<Vec<u8>> { std.mem.take(mut g.packets) }
+
+priv fn Guest.finish(mut g: Guest, move ending: Ending) {
+    g.stage = .Over
+    g.news.push(.Over(ending))
+}
+
+priv fn bytes_of(request: protocol.Request) -> Vec<u8> {
+    let w = protocol.Writer.new(protocol.NETQUAKE)
+    w.push_request(request)
+    w.bytes
+}

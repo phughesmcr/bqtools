@@ -1,0 +1,103 @@
+/// Tests of connections, without a network: a test carries the packets from one side to the other.
+namespace net
+
+priv fn address(text: str) -> std.sys.SocketAddr {
+    std.sys.SocketAddr.parse(text) catch { std.Malformed { .. } => std.sys.SocketAddr.unspecified(0) }
+}
+
+priv fn server_address() -> std.sys.SocketAddr { address("192.168.1.10:26000") }
+
+priv fn player_address() -> std.sys.SocketAddr { address("192.168.1.20:4000") }
+
+priv fn new_host(most_players: u64) -> Host {
+    Host.new(std.crypto.SipKey.from_bytes([7; 16]), "Test", server_address(), most_players, Sizes {})
+}
+
+/// A server and a player, and what each has heard.
+priv struct Pair {
+    host: Host
+    guest: Guest
+    now: u64 = 1_000_000_000_000
+    events: Vec<Event> = []
+    news: Vec<News> = []
+    /// One in so many packets gets lost, and as many arrive twice.
+    trouble_one_in: u64 = 0
+}
+
+priv fn new_pair(most_players: u64) -> Pair {
+    Pair { host: new_host(most_players), guest: Guest.new(server_address(), Sizes {}) }
+}
+
+/// How often the next packet arrives.
+priv fn Pair.copies(p: Pair, mut random: std.Tape) -> u64 {
+    if p.trouble_one_in == 0 { return 1 }
+    if random.pick(p.trouble_one_in) == 0 { return 0 }
+    if random.pick(p.trouble_one_in) == 0 { 2 } else { 1 }
+}
+
+/// Lets time pass, a hundredth of a second at a time.
+priv fn Pair.run(mut p: Pair, steps: u64, mut random: std.Tape) {
+    for _ in 0..steps {
+        p.now += 10 * MILLISECOND
+        p.guest.tick(p.now)
+        for packet in p.guest.take_packets() {
+            for _ in 0..p.copies(mut random) { p.host.receive(p.now, player_address(), packet.view_of()) }
+        }
+        p.host.tick(p.now)
+        p.events.append_move(p.host.take_events())
+        for letter in p.host.take_letters() {
+            for _ in 0..p.copies(mut random) { p.guest.receive(p.now, server_address(), letter.bytes.view_of()) }
+        }
+        for news in p.guest.take_news() {
+            if news is .Loose { bytes } && answer_to(bytes.view_of()) is .Some(request) { p.guest.send(request) }
+            p.news.push(news.clone())
+        }
+    }
+}
+
+/// What every Quake does with the command `cmd`: the rest goes back to the server.
+priv fn answer_to(messages: [u8]) -> Option<Vec<u8>> {
+    let r = protocol.Reader.new(protocol.NETQUAKE, messages)
+    let .Ok(.Some(.Command { text })) = try r.next() else { return .None }
+    let command = b"cmd "
+    if !std.bytes.starts_with(text.view_of(), command) { return .None }
+    .Some(bytes_of(.Command { text: text.slice(command.len(), text.len() - 1) }))
+}
+
+test "a player joins, and both say something" (_seed: u64, mut random: std.Tape) {
+    let p = new_pair(4)
+    p.run(20, mut random)
+    assert p.events == [Event.Joined { player: 0 }]
+    p.host.send(0, b"hello".to_vec())
+    p.guest.send(b"good day".to_vec())
+    p.guest.send_loose(b"I look left")
+    p.host.send_loose(0, b"you see a wall")
+    p.run(20, mut random)
+    assert p.events.contains(.Message { player: 0, bytes: b"good day".to_vec() })
+    assert p.events.contains(.Loose { player: 0, bytes: b"I look left".to_vec() })
+    assert p.news.contains(.Message { bytes: b"hello".to_vec() })
+    assert p.news.contains(.Loose { bytes: b"you see a wall".to_vec() })
+    assert p.host.is_idle(0)
+}
+
+test "long messages arrive whole and in order, whatever gets lost" (_seed: u64, mut random: std.Tape) {
+    let p = new_pair(1)
+    p.run(20, mut random)
+    p.trouble_one_in = 2 + random.pick(8)
+    let sent: Vec<u8> = []
+    for number in 0..1 + random.pick(12) {
+        let message = Vec.filled(1 + random.pick(8000), number.to_u8())
+        sent.push_bytes(message.view_of())
+        p.host.send(0, message)
+    }
+    for _ in 0..200 {
+        if p.host.is_idle(0) { break }
+        p.run(100, mut random)
+    }
+    let came: Vec<u8> = []
+    for news in p.news { if news is .Message { bytes } { came.push_bytes(bytes.view_of()) } }
+    assert std.bytes.starts_with(sent.view_of(), came.view_of())
+    // When nothing gets through for a minute, one of them gives up.
+    let is_over = p.events.any { event => event is .Left { .. } } || p.news.any { news => news is .Over(_) }
+    assert came == sent || is_over
+}
