@@ -46,7 +46,7 @@ A program that asks for one of the last two hears that it didn't work, and goes 
 | Program | Asks in vain for |
 |---|---|
 | Nuclide and FreeCS | Bodies that fall by physics, brushes and terrain to edit, ways through a level, consoles on the page, and shaders, skins and fonts. Nuclide's menu also asks for lists of servers and of packages |
-| The re-release's `mg3` | Boxes in the view, for whoever makes a level |
+| The re-release's `mg3` | Boxes in the view, for authors of levels |
 | `csqctest`, FTEQW's example | A browser on the page, terrain to edit, and news of single models |
 | Top-Down Quake | One shader |
 

@@ -129,7 +129,7 @@ These work with `--std=qcc` too:
 | `nosave` | Saved games leave it out |
 | `.float t_length = length;` | Another name for the field `length`, which a level can use as well. It has to come before anything that uses it |
 | `.__variant field` | A parameter that takes any field, and `__variant x` one that takes any value but a `struct`. A function can only pass it on. One that returns a `__variant` gives whatever is wanted where it's called |
-| `void(__inout float a, __out float b) f` | `f(x, y)` changes `x` and `y`, which can be anything that's assigned to. `b` is 0 at first, where `fteqcc` has what was there before |
+| `void(__inout float a, __out float b) f` | `f(x, y)` changes `x` and `y`, which can be anything that's assigned to. `b` starts as 0, where `fteqcc` has what was there before |
 | More than 8 parameters | For the program's own functions, up to 64 |
 | `0` | None, for a string, an entity, a field or a function |
 | `"one" "two"` | One string. So is `R"(C:\new)"`, whose `\` are as they are |
