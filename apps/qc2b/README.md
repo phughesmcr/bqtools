@@ -175,7 +175,7 @@ These work, but not always as in QuakeC:
 - Arrays in a function or on an entity
 - A second name for a field, as in `.float t_length = length;`, and `$flush` after a `$frame` line
 - A field worked out as the game runs, or held in a variable
-- Two function fields compared, a function field set from a variable and then compared, and a function copied between `think` and `use`, `touch` or `blocked`
+- Two function fields compared, a function field set from a variable and then compared, and a function copied between `think` and `use`, `touch` or `blocked`. The field that's set from a variable is only named once nothing else is refused, as it takes longest to find
 - A function variable that starts with a function in it
 - `self.solid > other.solid`, and a number that one of the engine's enums has no name for
 - A function of the game's own that reads what's passed for `...`
