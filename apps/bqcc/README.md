@@ -160,6 +160,9 @@ Both kinds take this too, as `fteqcc` does:
 | `switch`, `break`, `continue` | A `case` can have any value, and is compared in turn. `default` can come anywhere, and `case 1..5:` is for all numbers from 1 to 5. A `switch` or a condition on a `struct` or an array is refused, where `fteqcc` only warns |
 | A declaration without its `;`, at the end of a line | |
 | `const` | Nothing can assign to it, where `fteqcc` only warns |
+| `accessor id : float;` | Another name for a type. What's in `{ … }` after it, which says how to read and set parts of one, is read past |
+| `autocvar(speed, 320)` | A global `autocvar_speed`, which FTEQW and DarkPlaces keep the same as the setting `speed`. It's 320 until then. A string after that can say what it's for |
+| `_("Hello")` | A string that an engine can translate. Its global is called `dotranslate_1`, or by the next number that's free |
 | `float A = 1;`, twice | The second one changes nothing, if the value is the same |
 | `nosave` | Saved games leave it out |
 | `.float t_length = length;` | Another name for the field `length`, which a level can use as well. It has to come before anything that uses it |
@@ -207,6 +210,8 @@ void() think = { heal(&self.health, 5i); };
 | | |
 |---|---|
 | `int`, `__uint` | Whole numbers of 32 bits, with every operator. `7 / i` is a `float`, as 7 is one, and `7i / i` is an `int`. `7u` is a `__uint` |
+| `__int64`, `__uint64` | The same of 64 bits: `7l` and `7ul`, or `7ll` and `7ull` |
+| `__double` | A number of 64 bits with a fraction: `0.1d`. It's also what a `float` and a whole number of 64 bits make, where `fteqcc` has a `float`, which can't hold them |
 | `&x` | Where a variable, a field, a member or an element is. A field has a place only once `spawn` has made its entity |
 | `*p`, `p[i]`, `p->member` | What's there. `p + 1` is the place after it, and `p - q` how many lie between two |
 | `void *` | A place for anything, which counts in bytes |
@@ -217,7 +222,7 @@ An index past the end of an array stops the program here, and says so. A number 
 
 `fteqcc` has a target for each version of FTEQW that added something, such as `fte_5768`. Those all mean `fte` here. `dp` and `qss`, whose engines have a few of the instructions, mean `id`, and those engines run that too.
 
-To check it, random programs were compiled by both and run by FTEQW's own VM: 300 of them, with sums, pointers, unions and arrays of `struct`s in fields and locals. `fteqcc` took 293, and 286 of them came out the same. In the others, it takes a `__uint` over 2147483647 for a negative number where it's made a `float`, or the two VMs round a number differently when they print it.
+To check it, random programs were compiled by both and run by FTEQW's own VM: 300 of them, with sums, pointers, unions and arrays of `struct`s in fields and locals. `fteqcc` took 293, and 286 of them came out the same. In the others, it takes a `__uint` over 2147483647 for a negative number where it's made a `float`, or the two VMs round a number differently when they print it. Numbers of 64 bits were checked another way, as `fteqcc` gets `%`, division and `if` wrong for some of them: random sums come to the same worked out by `bqcc` as they do when the program runs.
 
 ### A body after another
 
@@ -296,7 +301,7 @@ It uses one core, as more would hardly help. About half of the time goes on spli
 ## What it doesn't take yet
 
 - Blood and QuakeC in one program. A game in Blood declares the builtins that it calls, which other files would too.
-- The rest of what later compilers added: classes, `accessor`, `__int64` and `__double`. Neither the QuakeC of the 2021 re-release nor Copper needs these. Copper names `accessor` only for a compiler that defines `_ACCESSORS`, which neither `bqcc` nor `fteqcc` does.
+- Classes, and what an `accessor` says about reading and setting parts of its type.
 
 ## The files
 

@@ -1,0 +1,133 @@
+/// Numbers of every type, which come to the same whether the compiler works them out or the program does.
+namespace bqcc
+
+priv const TYPES: [str; 6] = ["int", "__uint", "__int64", "__uint64", "float", "__double"]
+
+/// An expression of numbers twice: with the numbers in it, and with variables that hold them.
+priv struct Sum {
+    known: str
+    read: str
+}
+
+/// Writes a random expression, and adds each variable that it reads to `vars`.
+priv fn sum(mut t: std.Tape, depth: u64, mut vars: Vec<str>) -> Sum {
+    let kind = if depth == 0 { 0 } else { t.pick(12) }
+    if kind < 2 { return number(mut t, 0, 0x7fff_ffff, mut vars) }
+    if kind == 2 {
+        let ty = TYPES[t.pick(6)].clone()
+        let of = sum(mut t, depth - 1, mut vars)
+        return Sum { known: "($ty)(${of.known})", read: "($ty)(${of.read})" }
+    }
+    if kind == 3 {
+        let sign: str = ["-", "~", "!"][t.pick(3)].clone()
+        let of = sum(mut t, depth - 1, mut vars)
+        return Sum { known: "$sign(${of.known})", read: "$sign(${of.read})" }
+    }
+    let left = sum(mut t, depth - 1, mut vars)
+    if kind == 4 {
+        let (yes, no) = (sum(mut t, depth - 1, mut vars), sum(mut t, depth - 1, mut vars))
+        let ty = TYPES[t.pick(6)].clone()
+        return Sum { known: "(${left.known} ? ($ty)${yes.known} : ($ty)${no.known})", read: "(${left.read} ? ($ty)${yes.read} : ($ty)${no.read})" }
+    }
+    let ops: [str; 18] = ["/", "%", "+", "-", "*", "+", "-", "*", "&", "|", "^", "<<", ">>", "<", "<=", "==", "&&", "||"]
+    let at = t.pick(18)
+    let right = match ops[at] {
+        // Dividing by zero stops a program, and C doesn't say what comes of moving bits further than there are.
+        "/" | "%" => number(mut t, 1, 0x7fff_ffff, mut vars)
+        "<<" | ">>" => number(mut t, 0, 20, mut vars)
+        _ => sum(mut t, depth - 1, mut vars)
+    }
+    let op = ops[at].clone()
+    Sum { known: "(${left.known} $op ${right.known})", read: "(${left.read} $op ${right.read})" }
+}
+
+/// A number of any type, for which `least` and `most` are all right, and a variable that holds it.
+priv fn number(mut t: std.Tape, least: u64, most: u64, mut vars: Vec<str>) -> Sum {
+    let kind = t.pick(6)
+    let x = [t.uint_span(least, std.num.min(most, 9)), t.uint_span(least, most), most][t.pick(3)]
+    // Some are longer than 32 bits, if they may be.
+    let times: u64 = if most > 20 && t.pick(2) == 0 { 0x1_0000_0001 } else { 1 }
+    let known: str = match kind {
+        0 => "${x}i"
+        1 => "${x}u"
+        2 => "${x * times}l"
+        3 => "${x * times}ul"
+        4 => "${x % 4096}.5"
+        _ => "${x}.25d"
+    }
+    let name = "v${vars.len()}"
+    vars.push("${TYPES[kind]} $name = $known;")
+    Sum { known: move known, read: move name }
+}
+
+test "random sums of every type of number are the same known as read" (seed: u64) {
+    verify.property(seed: seed * 65, trials: 65) { mut t =>
+        let vars: Vec<str> = []
+        let of = sum(mut t, 3, mut vars)
+        let source = """
+            __double D = ${of.known};
+            __int64 N = ${of.known};
+            float() main = {
+                ${std.text.join(vars, " ")}
+                __double d = ${of.read};
+                __int64 n = ${of.read};
+                return (d == D || (d != d && D != D)) + (n == N) * 2;
+            };
+            """
+        t.show("program", source)
+        let got = try { "${run(source, FOR_FTE)?}" } catch {
+            Refused { diagnostics } => diagnostics[0].render()
+            TooBig { what } => "too big: $what"
+            quakec.Diagnostic { problem, .. } => problem.message()
+            qcvm.Fault { kind, .. } => kind.message()
+            e => e.message()
+        }
+        t.show("got", got)
+        got == "3.0"
+    }
+}
+
+test "a number of 64 bits holds what a `float` can't" {
+    let shared = """
+        __uint64 mask;
+        __int64 low = -5l;
+        typedef enum : __uint64 { FIRST = 1, LAST = 1ul << 40 } flags;
+        entity() spawn = #14;
+        .__int64 seen;
+        .__double when;
+        struct trio { float a; __int64 b; __double c; } trios[3];
+        __int64(__int64 a, float b, __double c) add = { return a + b + c; };
+        """
+    let cases: Vec<(str, f32)> = [
+        ("mask |= 1ull << 40; mask |= FIRST; mask &= ~LAST; sum = mask;", 1.0),
+        ("__int64 a = 16777217l * 16777217l; sum = (a >> 40) * 10 + (a & 0xffl);", 2561.0),
+        ("__uint64 u = ~0ul; sum = (u > 5ul) + (u / 3ul == 0x5555555555555555ul) * 10 + (u % 10ul) * 100;", 511.0),
+        ("__double d = 0.1d; d *= 3; sum = (d > 0.3d) + (d == 0.3d) * 10 + (d % 0.25d < 0.0500001d) * 100;", 101.0),
+        ("sum = add(low, 3, 2.75d);", 0.0),
+        ("entity e = spawn(); e.seen = low; e.seen += 1; e.when = 2.5; sum = e.seen * 10 + e.when * 2;", -35.0),
+        ("float i = 2; trios[i].b = low; trios[i].c = 0.5; trios[1] = trios[i]; sum = trios[1].b + trios[1].c;", -4.5),
+        ("__int64 *p = &trios[1].b; *p = 77; sum = trios[1].b + sizeof(trio) * 100;", 2077.0),
+        ("__int64 big = 1l << 32; if (big) sum = 1; if (!big) sum += 10; if (big && low) sum += 100;", 101.0),
+        ("__int64 none; sum = (none ? 1 : low) + (none ?: 4l) * 10;", 35.0),
+        ("switch (low) { case 5l: sum = 1; break; case -5l: sum = 2; }", 2.0),
+        ("vector v = '1 2 3' * low; sum = v * '100 10 1';", -615.0),
+        ("int i = low; __uint u = low; sum = i + (u == 4294967291u) * 10;", 5.0),
+    ]
+    for (statements, want) in cases {
+        assert for_fte(shared, statements)? == want
+    }
+}
+
+test "every type of number has a kind of its own in a program for FTEQW, and is saved" {
+    let source = "float a; int b; __uint c; __int64 d; __uint64 e; __double f; __int64 last;"
+    let p = program(source, FOR_FTE)?
+    let kinds = [def.kind for def in p.global_defs() if def.is_saved]
+    assert kinds == [.Float, .Int, .Unsigned, .Int64, .Unsigned64, .Double, .Int64]
+    assert saved(program(source)?) == ["a"]
+    assert (p.find_global("last").get()?.at - p.find_global("f").get()?.at) == 2
+}
+
+test "a program that any engine runs can declare numbers of 64 bits, and copy what holds one" {
+    let shared = "__uint64 mask; .__double when; void(__int64 a) take = #99; typedef struct { __int64 a; float b; } pair; pair one, two; enum : __uint64 { ON = 3 };"
+    assert for_either(shared, "one.b = 4; two = one; sum = two.b * 10 + ON;")? == 43.0
+}

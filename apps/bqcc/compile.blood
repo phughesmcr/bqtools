@@ -49,8 +49,11 @@ priv enum Constant {
     Float(u32)
     /// A whole number, or where a field is in an entity.
     Whole(u32)
+    /// A number of 64 bits.
+    Wide(u64)
     Vector((u32, u32, u32))
     Text(Vec<u8>)
+    Translated(Vec<u8>)
 }
 
 /// Where an expression's value is, and its type.
@@ -154,6 +157,8 @@ pub struct Compiler {
     pointers: Vec<(u64, u64)> = []
     /// How many `static` names there are of each kind so far.
     statics: Map<str, u64> = Map.new()
+    /// How many strings can be put in another language.
+    translated: u64 = 0
     /// The first thing that's found to be more than the format holds.
     too_big: Option<str> = .None
 }
@@ -355,9 +360,13 @@ priv fn Compiler.literal(c: Compiler, literal: quakec.Literal) -> (Constant, Vec
             (.Vector((key(v[0]), key(v[1]), key(v[2]))), words)
         }
         .Text(text) => (.Text(text.clone()), [0])
+        .Translated(text) => (.Translated(text.clone()), [0])
         .Number(x) => (.Float(key(x)), [x.to_bits()])
         .Int(x) => (.Whole(x.to_u32()), [x.to_u32()])
         .Unsigned(x) => (.Whole(x), [x])
+        .Int64(x) => wide_constant(x.to_u64())
+        .Unsigned64(x) => wide_constant(x)
+        .Double(x) => wide_constant(x.to_bits())
         .Frame(name) => {
             // `quakec.check` has made sure that a line names it.
             let (number, _) = c.frames.get_cloned_str(name) ?? (0, 0)
@@ -372,8 +381,14 @@ priv fn Compiler.put(mut c: Compiler, at: u64, value: Constant, words: [u32]) {
     for i in 0..words.len() {
         c.out.globals[at + i] = words[i]
     }
-    if value is .Text(text) { c.out.globals[at] = c.out.text.append(text) }
+    match value {
+        .Text(text) | .Translated(text) => c.out.globals[at] = c.out.text.append(text)
+        .Float(_) | .Whole(_) | .Wide(_) | .Vector(_) => {}
+    }
 }
+
+/// What `Compiler.literal` gives for a number of 64 bits.
+priv fn wide_constant(bits: u64) -> (Constant, Vec<u32>) { (.Wide(bits), [bits.to_u32(), (bits >> 32).to_u32()]) }
 
 /// The bits that a number is compared by, which are the same for both zeros.
 priv fn key(x: f32) -> u32 { if x == 0.0 { 0 } else { x.to_bits() } }
@@ -395,9 +410,19 @@ pub fn Compiler.constant(mut c: Compiler, literal: quakec.Literal) -> Value {
     if c.constants.get_cloned(value) is .Some(at) { return Value { at, ty, is_fixed: true } }
     let made = c.add_global(ty)
     c.put(made.at, value, words)
-    c.defs.push(Def { name: "IMMEDIATE", ty, at: made.at, is_local: false, is_initialized: true })
+    if value is .Translated(_) {
+        c.name_translated(made.at)
+    } else {
+        c.defs.push(Def { name: "IMMEDIATE", ty, at: made.at, is_local: false, is_initialized: true })
+    }
     c.constants.insert(move value, made.at)
     Value { is_fixed: true, ..made }
+}
+
+/// Gives a string that can be put in another language the name that an engine looks for.
+priv fn Compiler.name_translated(mut c: Compiler, at: u64) {
+    c.translated += 1
+    c.defs.push(Def { name: "dotranslate_${c.translated}", ty: .Str, at, is_local: false, is_initialized: true })
 }
 
 pub fn Compiler.declaration(mut c: Compiler, d: quakec.Declaration) {
@@ -493,6 +518,7 @@ priv fn Compiler.first_value(mut c: Compiler, name: str, place: Value, value: qu
     }
     let (constant, words) = c.literal(literal)
     c.put(place.at, constant, words)
+    if constant is .Translated(_) { c.name_translated(place.at) }
     if !is_const && !c.dialect.shares_first_values() { return }
     if c.constants.get_cloned(constant) is .Some(earlier) && earlier < place.at { return }
     c.constants.insert(move constant, place.at)
@@ -748,15 +774,19 @@ priv fn finish(move c: Compiler) -> Vec<u8> fails { TooBig } {
 /// Whether an engine that saves a game can do so with a global of this type. No kind that every engine knows is an
 /// `int`'s.
 priv fn Compiler.is_saved(c: Compiler, ty: quakec.Type) -> bool {
-    !(ty.is_made() || ty is .Field(_) | .Function(_, _) | .Pointer(_) || ty.is_whole() && c.dialect.target is .Id)
+    !(ty.is_made() || ty is .Field(_) | .Function(_, _) | .Pointer(_) || c.dialect.target is .Id && ty.is_number() && !(ty is .Float))
 }
 
 priv fn Compiler.value_kind(c: Compiler, ty: quakec.Type) -> progs.ValueKind {
     match ty {
         // The definitions of a `struct`'s members and an array's elements say what's in it.
         .Void | .Named(_) | .Struct(_, _) | .Union(_, _) | .Array(_, _) => .Void
-        .Int | .Unsigned | .Pointer(_) if c.dialect.target is .Id => .Void
-        .Int | .Unsigned => .Int
+        .Int | .Unsigned | .Int64 | .Unsigned64 | .Double | .Pointer(_) if c.dialect.target is .Id => .Void
+        .Int => .Int
+        .Unsigned => .Unsigned
+        .Int64 => .Int64
+        .Unsigned64 => .Unsigned64
+        .Double => .Double
         .Pointer(_) => .Pointer
         .Float => .Float
         .Vector | .Variant => .Vector

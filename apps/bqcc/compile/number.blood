@@ -7,9 +7,13 @@ namespace bqcc
 pub fn Compiler.known(c: Compiler, value: Value) -> Option<quakec.Literal> {
     if !value.is_fixed || !value.ty.is_number() { return .None }
     let bits = c.out.globals[value.at]
+    let all: u64 = if value.ty.is_wide() { bits.to_u64() | c.out.globals[value.at + 1].to_u64() << 32 } else { 0 }
     .Some(match value.ty {
         .Int => .Int(bits.to_i32())
         .Unsigned => .Unsigned(bits)
+        .Int64 => .Int64(all.to_i64())
+        .Unsigned64 => .Unsigned64(all)
+        .Double => .Double(f64.from_bits(all))
         _ => .Number(f32.from_bits(bits))
     })
 }
@@ -45,14 +49,10 @@ pub fn Compiler.converted(mut c: Compiler, value: Value, want: quakec.Type) -> V
     }
     if value.ty == want { return value.clone() }
     if c.known(value) is .Some(number) { return c.constant(number.converted(want)) }
-    if value.ty.is_whole() && want.is_whole() { return value.as_type(want) }
+    if value.ty.is_whole() && want.is_whole() && value.ty.words() == want.words() { return value.as_type(want) }
     if c.dialect.target is .Fte {
-        let code: progs.Opcode = match (value.ty, want) {
-            (.Unsigned, _) => .ConvUF
-            (_, .Unsigned) => .ConvFU
-            (_, .Int) => .ConvFtoI
-            _ => .ConvItoF
-        }
+        // What takes two instructions goes by the whole numbers that hold most.
+        let .Some(code) = conversion(value.ty, want) else { return c.converted(c.converted(value, .Int64), want) }
         return c.operation(code, value.at, 0, want)
     }
     let blocks = c.scope.step_out()
@@ -82,7 +82,7 @@ pub fn Compiler.combined(mut c: Compiler, op: quakec.Op, a: Value, b: Value) -> 
     .Some(c.constant(if is_float { known.converted(.Float) } else { known }))
 }
 
-/// An operator between two numbers, of which one is whole at least.
+/// An operator between two numbers, of which one at least isn't a `float`.
 pub fn Compiler.whole(mut c: Compiler, op: quakec.Op, left: Value, right: Value) -> Value {
     if op is .And | .Or { return c.join(op, left, right) }
     if op is .ShiftLeft | .ShiftRight { return c.shift_whole(op, left, right) }
@@ -92,27 +92,30 @@ pub fn Compiler.whole(mut c: Compiler, op: quakec.Op, left: Value, right: Value)
     let (operand, result) = op.on_numbers(a.ty, b.ty) ?? (.Int, .Int)
     if operand is .Float {
         if mixed(op, a.ty is .Int) is .Some(code) && (a.ty is .Int || b.ty is .Int) { return c.operation(code, a.at, b.at, result) }
-        return c.apply(op, c.converted(a, .Float), c.converted(b, .Float))
+        return c.converted(c.apply(op, c.converted(a, .Float), c.converted(b, .Float)), result)
     }
     let x = c.converted(a, operand)
     let y = c.converted(b, operand)
     match op {
-        .Mod => c.apply(.Sub, x, c.apply(.Mul, c.apply(.Div, x, y), y))
+        .Mod => {
+            let ratio = c.apply(.Div, x, y)
+            if operand is .Double { ratio = c.converted(c.converted(ratio, .Int64), .Double) }
+            c.apply(.Sub, x, c.apply(.Mul, ratio, y))
+        }
         .BitClear => c.apply(.Sub, x, c.apply(.BitAnd, x, y))
         // There's no instruction for these two, but the other way round there is.
-        .Ge if operand is .Unsigned => c.operation(.LeU, y.at, x.at, .Int)
-        .Gt if operand is .Unsigned => c.operation(.LtU, y.at, x.at, .Int)
-        _ => c.operation(whole(op, operand is .Unsigned), x.at, y.at, result)
+        .Ge if !(operand is .Int) => c.operation(whole(.Le, operand), y.at, x.at, .Int)
+        .Gt if !(operand is .Int) => c.operation(whole(.Lt, operand), y.at, x.at, .Int)
+        _ => c.operation(whole(op, operand), x.at, y.at, result)
     }
 }
 
 /// Moves the bits of a number, whose fraction gets lost if it has one.
 pub fn Compiler.shift_whole(mut c: Compiler, op: quakec.Op, value: Value, count: Value) -> Value {
-    let is_unsigned = value.ty is .Unsigned
-    let bits = c.converted(value, if is_unsigned { .Unsigned } else { .Int })
+    let (ty, result) = op.on_numbers(value.ty, value.ty) ?? (.Int, .Int)
+    let bits = c.converted(value, if ty.is_whole() { ty } else { .Int })
     let by = c.converted(count, .Int)
-    let code: progs.Opcode = if op is .ShiftLeft { .LShiftI } else if is_unsigned { .RShiftU } else { .RShiftI }
-    c.converted(c.operation(code, bits.at, by.at, bits.ty), value.ty)
+    c.converted(c.operation(whole(op, bits.ty), bits.at, by.at, bits.ty), result)
 }
 
 /// An operator of which one side at least is a pointer. A number counts what it points to, or bytes if that can be

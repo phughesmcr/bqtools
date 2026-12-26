@@ -230,7 +230,7 @@ pub fn Scope.resolve(s: Scope, ty: Type) -> Type {
         // A `struct` stays a name here, which `pointee` looks up.
         .Pointer(of) => s.resolve(of).pointer()
         .Function(result, params) => .Function(s.resolve(result), Params { list: s.resolve_all(params.list), varargs: params.varargs })
-        .Void | .Float | .Vector | .Str | .Entity | .Int | .Unsigned | .Variant | .Struct(_, _) | .Union(_, _) | .Array(_, _) => ty.clone()
+        .Void | .Float | .Vector | .Str | .Entity | .Int | .Unsigned | .Int64 | .Unsigned64 | .Double | .Variant | .Struct(_, _) | .Union(_, _) | .Array(_, _) => ty.clone()
     }
 }
 
@@ -320,7 +320,10 @@ fn Scope.known(s: Scope, e: Expr) -> Option<Literal> {
         .Binary(op, left, right) => op.combine(s.known(left)?, s.known(right)?)
         .Member(Expr { kind: .Name(array), .. }, Expr { kind: .Name("length"), .. }) => s.values.get_cloned_str("${s.key(array)}.length")
         .Cast(ty, value) => .Some(s.known(value)?.converted(s.resolve(ty.view())))
-        .Not(operand) => .Some(.Number(truth(s.known(operand)?.to_number()? == 0.0)))
+        .Not(operand) => {
+            let value = s.known(operand)?
+            .Some(Literal.Number(truth(!value.is_true()?)).converted(if value is .Number(_) { .Float } else { .Int }))
+        }
         .Negate(operand) => {
             let value = s.known(operand)?
             if value is .Vector(v) { return .Some(.Vector([0.0 - v[0], 0.0 - v[1], 0.0 - v[2]])) }
@@ -328,12 +331,12 @@ fn Scope.known(s: Scope, e: Expr) -> Option<Literal> {
         }
         .Complement(operand) => {
             let value = s.known(operand)?
-            Op.Sub.combine(Literal.Number(-1.0).converted(value.type_of()), value)
+            Op.Sub.combine(Literal.Int(-1).converted(value.type_of()), value)
         }
-        .Ternary(condition, yes, no) => s.known(if s.known(condition)?.to_number()? == 0.0 { no } else { yes })
+        .Ternary(condition, yes, no) => s.known(if s.known(condition)?.is_true()? { yes } else { no })
         .Otherwise(value, other) => {
             let first = s.known(value)?
-            if first.to_number()? == 0.0 { s.known(other) } else { .Some(first) }
+            if first.is_true()? { .Some(first) } else { s.known(other) }
         }
         .SizeOfType(ty) => .Some(s.size_in_bytes(ty.view()))
         .SizeOf(Expr { kind: .Name(name), .. }) if s.has_type(name) => .Some(s.size_in_bytes(.Named(name.clone())))
@@ -366,81 +369,151 @@ pub fn Op.combine(op: Op, a: Literal, b: Literal) -> Option<Literal> {
     }
     let (operand, result) = op.on_numbers(a.type_of(), b.type_of())?
     if operand is .Float { return .Some(Literal.Number(op.apply(a.to_number()?, b.to_number()?)).converted(result)) }
-    let whole = op.apply_whole(a.converted(operand).word()?, b.converted(operand).word()?, operand is .Unsigned)?
-    .Some(Literal.Int(whole.to_i32()).converted(result))
+    if a.converted(operand) is .Double(x) && b.converted(operand) is .Double(y) { return op.apply_double(x, y) }
+    let whole = op.apply_whole(a.converted(operand).to_whole()?, b.converted(operand).to_whole()?, operand)?
+    // A `float` whose bits move is a whole number until they have.
+    .Some(Literal.Int64(whole).converted(operand).converted(result))
 }
 
 /// The value as one of another type, if both are numbers.
 pub fn Literal.converted(literal: Literal, ty: Type) -> Literal {
-    match (ty, literal) {
-        (.Float, .Int(x)) => .Number(x.to_f32())
-        (.Float, .Unsigned(x)) => .Number(x.to_f32())
-        (.Int, .Number(x)) => .Int(x.to_i32())
-        (.Int, .Unsigned(x)) => .Int(x.to_i32())
-        (.Unsigned, .Number(x)) => .Unsigned(x.to_u32())
-        (.Unsigned, .Int(x)) => .Unsigned(x.to_u32())
-        (.Vector, .Number(x)) if x == 0.0 => .Vector([0.0, 0.0, 0.0])
-        _ => literal.clone()
+    let converted: Option<Literal> = match literal {
+        .Number(x) if ty is .Vector && x == 0.0 => .Some(.Vector([0.0, 0.0, 0.0]))
+        .Number(x) => match ty {
+            .Int => .Some(.Int(x.to_i32()))
+            .Unsigned => .Some(.Unsigned(x.to_u32()))
+            .Int64 => .Some(.Int64(x.to_i64()))
+            .Unsigned64 => .Some(.Unsigned64(x.to_u64()))
+            .Double => .Some(.Double(x.to_f64()))
+            _ => .None
+        }
+        .Double(x) => match ty {
+            .Float => .Some(.Number(x.to_f32()))
+            .Unsigned64 => .Some(.Unsigned64(x.to_u64()))
+            .Double => .None
+            _ => whole_as(x.to_i64(), ty)
+        }
+        .Int(x) => whole_as(x.to_i64(), ty)
+        .Unsigned(x) => whole_as(x.to_i64(), ty)
+        .Int64(x) => whole_as(x, ty)
+        .Unsigned64(x) => match ty {
+            .Float => .Some(.Number(x.to_f32()))
+            .Double => .Some(.Double(x.to_f64()))
+            _ => whole_as(x.to_i64(), ty)
+        }
+        .Vector(_) | .Text(_) | .Translated(_) | .Frame(_) => .None
     }
+    converted ?? literal.clone()
+}
+
+/// A whole number as one of the type `ty`, if that's one of numbers.
+priv fn whole_as(x: i64, ty: Type) -> Option<Literal> {
+    .Some(match ty {
+        .Float => .Number(x.to_f32())
+        .Int => .Int(x.to_i32())
+        .Unsigned => .Unsigned(x.to_u32())
+        .Int64 => .Int64(x)
+        .Unsigned64 => .Unsigned64(x.to_u64())
+        .Double => .Double(x.to_f64())
+        _ => return .None
+    })
 }
 
 /// The value as a `float`, if it's a number.
-priv fn Literal.to_number(literal: Literal) -> Option<f32> { if literal.converted(.Float) is .Number(x) { .Some(x) } else { .None } }
+fn Literal.to_number(literal: Literal) -> Option<f32> { if literal.converted(.Float) is .Number(x) { .Some(x) } else { .None } }
+
+/// Whether a number counts as true, which any but zero does.
+priv fn Literal.is_true(literal: Literal) -> Option<bool> { if literal.converted(.Double) is .Double(x) { .Some(x != 0.0) } else { .None } }
 
 /// The bits of a whole number.
-priv fn Literal.word(literal: Literal) -> Option<u32> {
-    match literal {
-        .Int(x) => .Some(x.to_u32())
-        .Unsigned(x) => .Some(x)
-        _ => .None
-    }
-}
+priv fn Literal.to_whole(literal: Literal) -> Option<i64> { if literal.type_of().is_whole() && literal.converted(.Int64) is .Int64(x) { .Some(x) } else { .None } }
 
 /// Whether an operator says if something is so.
 pub fn Op.is_question(op: Op) -> bool { op is .Eq | .Ne | .Le | .Ge | .Lt | .Gt | .And | .Or }
 
 /// What two numbers are made before an operator takes them, and what it gives. A whole number meets a `float` as one
-/// itself, as in `fteqcc`, unless it's their bits that count.
+/// itself, as in `fteqcc`, unless it's their bits that count. One of 64 bits meets it as a `__double`, which holds more
+/// of both.
 pub fn Op.on_numbers(op: Op, a: Type, b: Type) -> Option<(Type, Type)> {
     if !a.is_number() || !b.is_number() || op is .Cross { return .None }
     if a is .Float && b is .Float { return .Some((.Float, .Float)) }
-    let whole: Type = if a is .Unsigned || b is .Unsigned { .Unsigned } else { .Int }
-    let operand: Type = if a is .Float || b is .Float { .Float } else { whole.clone() }
+    let whole = whole_beside(a, b)
+    let is_exact = a is .Double || b is .Double
+    let operand: Type = if a.is_whole() && b.is_whole() { whole.clone() } else if is_exact || whole.is_wide() { .Double } else { .Float }
     .Some(match op {
         .BitAnd | .BitOr | .BitXor | .BitClear => (whole.clone(), whole)
-        .ShiftLeft | .ShiftRight => (if a is .Unsigned { .Unsigned } else { .Int }, a.clone())
+        .ShiftLeft | .ShiftRight => (whole_beside(a, a), a.clone())
         .Eq | .Ne | .Le | .Ge | .Lt | .Gt | .And | .Or => (operand, .Int)
         .Mul | .Div | .Mod | .Add | .Sub | .Cross => (operand.clone(), operand)
     })
 }
 
-/// What an operator makes of two whole numbers, given and returned as their bits. Nothing comes of dividing by zero.
-priv fn Op.apply_whole(op: Op, a: u32, b: u32, is_unsigned: bool) -> Option<u32> {
-    let (x, y) = if is_unsigned { (a.to_i64(), b.to_i64()) } else { (a.to_i32().to_i64(), b.to_i32().to_i64()) }
-    let result: i64 = match op {
-        .Mul => return .Some(a.wrapping_mul(b))
-        .Div => if y == 0 { return .None } else { x / y }
-        .Mod => if y == 0 { return .None } else { x % y }
-        .Add => x + y
-        .Sub => x - y
-        .BitAnd => x & y
-        .BitOr => x | y
-        .BitXor => x ^ y
-        .BitClear => x & ~y
-        // As the VM has it, only the last five bits of the count matter.
-        .ShiftLeft => x << (b & 31).to_i64()
-        .ShiftRight => x >> (b & 31).to_i64()
-        .Eq => flag(x == y)
-        .Ne => flag(x != y)
-        .Le => flag(x <= y)
-        .Ge => flag(x >= y)
-        .Lt => flag(x < y)
-        .Gt => flag(x > y)
-        .And => flag(x != 0 && y != 0)
-        .Or => flag(x != 0 || y != 0)
+/// The type of whole number that has as many bits as the longer of these, and no numbers below zero if one that long has
+/// none.
+priv fn whole_beside(a: Type, b: Type) -> Type {
+    if a.is_wide() || b.is_wide() { return if a is .Unsigned64 || b is .Unsigned64 { .Unsigned64 } else { .Int64 } }
+    if a is .Unsigned || b is .Unsigned { .Unsigned } else { .Int }
+}
+
+/// What an operator makes of two whole numbers of the type `ty`, whose bits come out right as far as that goes. Nothing
+/// comes of dividing by zero.
+priv fn Op.apply_whole(op: Op, a: i64, b: i64, ty: Type) -> Option<i64> {
+    let is_unsigned = ty is .Unsigned64
+    let is_less = if is_unsigned { a.to_u64() < b.to_u64() } else { a < b }
+    // As the VM has it, only the last bits of the count matter.
+    let count = b & if ty.is_wide() { 63 } else { 31 }
+    .Some(match op {
+        .Mul => a.wrapping_mul(b)
+        .Div | .Mod if b == 0 => return .None
+        .Div if is_unsigned => (a.to_u64() / b.to_u64()).to_i64()
+        // The one result that's too large is the largest there is.
+        .Div if b == -1 => if ty is .Int64 { if a == std.i64.MIN { std.i64.MAX } else { -a } } else { std.num.min(-a, std.i32.MAX.to_i64()) }
+        .Div => a / b
+        .Mod => a.wrapping_sub(Op.Div.apply_whole(a, b, ty)?.wrapping_mul(b))
+        .Add => a.wrapping_add(b)
+        .Sub => a.wrapping_sub(b)
+        .BitAnd => a & b
+        .BitOr => a | b
+        .BitXor => a ^ b
+        .BitClear => a & ~b
+        .ShiftLeft => (a.to_u64() << count.to_u64()).to_i64()
+        .ShiftRight if is_unsigned => (a.to_u64() >> count.to_u64()).to_i64()
+        .ShiftRight => a >> count
+        .Eq => flag(a == b)
+        .Ne => flag(a != b)
+        .Le => flag(is_less || a == b)
+        .Ge => flag(!is_less)
+        .Lt => flag(is_less)
+        .Gt => flag(!is_less && a != b)
+        .And => flag(a != 0 && b != 0)
+        .Or => flag(a != 0 || b != 0)
         .Cross => return .None
-    }
-    .Some(result.to_u32())
+    })
+}
+
+/// What an operator makes of two numbers of the type `__double`, but for those that take their bits.
+priv fn Op.apply_double(op: Op, a: f64, b: f64) -> Option<Literal> {
+    .Some(match op {
+        .Mul => .Double(a * b)
+        .Div => .Double(a / b)
+        .Mod => .Double(a - (a / b).to_i64().to_f64() * b)
+        .Add => .Double(a + b)
+        .Sub => .Double(a - b)
+        _ => {
+            let is_so = match op {
+                .Eq => a == b
+                .Ne => a != b
+                .Le => a <= b
+                .Ge => a >= b
+                .Lt => a < b
+                .Gt => a > b
+                .And => a != 0.0 && b != 0.0
+                .Or => a != 0.0 || b != 0.0
+                _ => return .None
+            }
+            .Int(flag(is_so).to_i32())
+        }
+    })
 }
 
 priv fn flag(is_so: bool) -> i64 { if is_so { 1 } else { 0 } }
