@@ -163,9 +163,9 @@ Doors, lifts and buttons have the first set while their `frame` is 0, and the se
 | 128, 256, 512 | Nobody sees it |
 | 33554432 | A wall with holes |
 
-Textures that follow each other in the level's own table take turns there, two a second. A level for Quake II has only the names of its pictures, so all of them come in as [paintings](#paintings). A painting gives the texture its size too, if the level doesn't say that.
+Textures that follow each other in the level's own table take turns there, two a second. A level for Quake II has only the names of its pictures. Put them into `level.textures` before, as [play](../play/view/textures.blood) does, or bring [paintings](#paintings), which also say how large the texture is.
 
-In Half-Life each texture has its own 256 colours, and none of them shines. Textures whose names start with `scroll` are conveyors, and move 100 texels a second.
+In Half-Life each texture has its own 256 colours, and none of them shines. The brightest light shows them as they were painted, where in the other games that's half of it. Textures whose names start with `scroll` are conveyors, and move 100 texels a second.
 
 The sky of both is a [box of pictures](#a-sky-of-six-pictures), and plain without those.
 
