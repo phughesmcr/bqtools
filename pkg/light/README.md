@@ -53,6 +53,7 @@ Once the scene is ready, a face's light depends on no other face, so it's the sa
 | [channels.blood](channels.blood) | Which lamps light which things |
 | [values.blood](values.blood) | Numbers, colours and angles, as mappers write them |
 | [styles.blood](styles.blood) | A light style for each group of lamps or shadows that a game can switch |
+| [keep_styles.blood](keep_styles.blood) | The same styles again, for new entities in a level that has its light |
 | [warnings.blood](warnings.blood) | What a mapper asked for and doesn't get |
 | [compare.blood](compare.blood) | How much the light of two levels differs |
 | [testing/](testing/room_tests.blood) | Small rooms for the tests, and shadows worked out the long way to compare with |

@@ -32,7 +32,7 @@ It uses every core. LibreQuake's largest level takes about a second.
 
 | Option | |
 |---|---|
-| `-o`, `--output FILE` | Where to write the level, instead of beside the map |
+| `-o`, `--output FILE` | Where to write the level, instead of beside the map. `bqbsp MAP LEVEL` does the same |
 | `--game GAME` | `quake`, `hexen2`, `half-life` or `quake2` |
 | `--game-folder DIR` | A folder to look for textures in. It can be repeated |
 | `--wad FILE` | A WAD to look in first. It can be repeated |
@@ -43,6 +43,22 @@ It uses every core. LibreQuake's largest level takes about a second.
 | `--leaktest` | Fails if the level has a hole |
 | `--opaque-liquids` | Nobody sees into liquids or out of them |
 | `--watch` | Makes the level again whenever the map has changed |
+
+## From TrenchBroom
+
+The three tools take the places of `qbsp`, `vis` and `light`. For Quake, put their paths into TrenchBroom's preferences, under the game's compilation tools, and the profile that comes with it works as it is. For another game make a profile whose working directory is `${MAP_DIR_PATH}`, with these tasks:
+
+| Task | Tool | Parameters |
+|---|---|---|
+| Export Map | | Target: `${MAP_BASE_NAME}-compile.map` |
+| Run Tool | the path of `bqbsp` | `--game-folder "${GAME_DIR_PATH}/baseq2" ${MAP_BASE_NAME}-compile.map ${MAP_BASE_NAME}.bsp` |
+| Run Tool | the path of `bqvis` | `${MAP_BASE_NAME}.bsp` |
+| Run Tool | the path of `bqlight` | `${MAP_BASE_NAME}.bsp` |
+| Copy Files | | Source: `${MAP_BASE_NAME}.bsp`, target: `${GAME_DIR_PATH}/${MODS[-1]}/maps` |
+
+`baseq2` is Quake II's folder. Hexen II's is `data1`, and Half-Life's is `valve`. Tick "Stop on nonzero error code" for each tool, so that a map with a mistake doesn't put the old level into the game. In Quake and Hexen II, coloured lamps need one more task, which copies `${MAP_BASE_NAME}.lit` as well. While you're still building, a second profile saves time: give `bqvis` the option `--fast`, or leave it out.
+
+If the level has a hole, the way through it is in `${MAP_BASE_NAME}.pts`, which TrenchBroom's menu can load as a point file.
 
 ## Which game
 
@@ -56,7 +72,7 @@ TrenchBroom can leave a layer out when it exports a map, but the map that it sav
 
 ## New entities for an old level
 
-Light takes long, and moving a monster changes none of it. `--only-entities` reads the map and puts only its entities into the level that's there. All else in the file stays, light too. If the map has another number of things made of brushes than the level, it has to be made again, and nothing is written.
+Light takes long, and moving a monster changes none of it. `--only-entities` reads the map and puts only its entities into the level that's there. All else in the file stays, light too. A lamp that the game switches is known to the light by a number, so it gets the one that its name had before. If the map has another number of things made of brushes than the level, it has to be made again, and nothing is written.
 
 ## Each time the map is saved
 
