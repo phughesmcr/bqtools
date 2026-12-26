@@ -314,6 +314,8 @@ The game runs in 72 frames a second. The view goes on between them: whatever mov
 | `gl_cshiftpercent` | 100 | How strong those tints are, in percent |
 | `gamma` | 0.7 | How bright the dark parts are: below 1 brighter, above 1 darker |
 | `contrast` | 1.3 | How many times as bright all of it is, after that |
+| `con_notifytime` | 3 | How many seconds a message stays over the view. The console keeps them all |
+| `scr_centertime` | 2 | The same for a text in the middle |
 | `cl_forwardspeed`, `cl_backspeed`, `cl_sidespeed`, `cl_upspeed` | 400 | How fast you run each way, in units per second, and walking is half of that. Up to 200 it's how fast you walk, and running is twice that. No text at all in `cl_backspeed` is as fast as ahead |
 | `cl_yawspeed`, `cl_pitchspeed` | 140, 150 | How fast you turn, and look up and down, in degrees per second |
 | `cl_minpitch`, `cl_maxpitch` | -89, 89 | How far up and down you can look, in degrees. In Quake that's -70 and 80, and on a QuakeWorld server it's no more than that |

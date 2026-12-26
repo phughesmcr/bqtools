@@ -238,6 +238,8 @@ Nearly all [settings of bqclient](../bqclient/README.md#the-view) work here as w
 | `crosshaircolor` | 0xffffff | Its red, green and blue, as `0x00ff00` or as `0 255 0` |
 | `scr_crosshairscale` | 1 | How much larger it is than usual |
 | `crosshairalpha` | 1 | How much it hides, from 0 to 1 |
+| `scr_consize`, `scr_conalpha` | 0.5, 0.9 | How much of the window the console takes, and how much it hides of what's behind it |
+| `scr_conspeed` | 2000 | How fast the console comes down and goes up. 320 is the whole window in a second, and at 0 it's there at once |
 | `scr_showfps` | 0 | 1 shows how many pictures there are in a second, in the lower right corner |
 | `scr_showspeed` | 0 | 1 shows how fast you go, in units per second |
 | `scr_clock` | 0 | 1 shows how long you have been in the level, and 2 the time of day |
@@ -329,6 +331,7 @@ At 0.3 the music stays well below the sounds. At 1, the loudest tracks of the re
 - **There's no `m_filter` and no `m_accel`.** The first makes the view lag behind the mouse, and the second makes turns harder to learn.
 - **`cl_maxfps` goes by the display at first.** FTEQW stops at 250 pictures a second.
 - **Water muffles the sounds**, as in Ironwail. FTEQW does something like it only when it plays through OpenAL.
+- **`scr_conspeed 0` has the console there at once.** In FTEQW it would never come.
 - **`s_mixahead` is 0.05 at first**, so that a shot sounds sooner. FTEQW has 0.1.
 
 Those of the console, the tints and the bar are in [play](../../pkg/play/README.md#differences), and those of the sound in [sound](../../pkg/sound/README.md#differences).
