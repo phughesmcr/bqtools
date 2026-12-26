@@ -30,6 +30,7 @@ It has `caps: []`: packets go in and come out as bytes, and the time is a number
 - **`Heard` is what a packet said.** The values are those of [protocol](../protocol/README.md) where Quake has the same, so a game can show both alike. The things in sight are always whole, whatever the packet left out.
 - **`Prediction` is where the player is by now.** `take` moves the body with each step. `settle` compares with what the server said about an earlier one, takes the later steps again, and returns how far off the guess was.
 - **`Question` and `Answer` are for a list of servers.** Ask a master for `Servers`, and each of them for its `Status`. The package knows no master's name. Whoever has a list asks each server slowly, and only when the player wants to see it.
+- **`Order` is a command from whoever runs the server**, `rcon`, with a seal that only somebody with the password can make. `order_packet` writes one.
 - **`Listener` reads recordings too.** `Arrival.from_recording` takes a packet of a player's `.qwd` apart. `Listener.for_whole_game` is for an `.mvd`, in which a server recorded all players at once. [demo](../demo/README.md) reads the files.
 
 ## A server is a stranger
@@ -76,6 +77,7 @@ The tests have a server of their own, and lose, repeat and mix up packets on the
 | [message.blood](message.blood) | What a server says |
 | [request.blood](request.blood) | What a player's machine says |
 | [question.blood](question.blood) | What's said outside of a connection |
+| [order.blood](order.blood) | Commands for a server from whoever runs it |
 | [info.blood](info.blood) | Which colours a player says they wear |
 | [download.blood](download.blood) | Files from a server, and which ones to ask for |
 | [chunks.blood](chunks.blood) | A file in many chunks at once, and how many to ask for |

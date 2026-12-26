@@ -156,7 +156,7 @@ Joining a server goes as in Quake and QuakeWorld, but for these:
 - A server's program for players runs only with `cl_download_csprogs 1`, as in FTEQW, but [with limits](../qcclient/README.md#what-it-cant-do) on its time, its memory and what it sees of the player's settings. There it can do all that the player's own can. Each server's program has its own folder for files, with room for 16 MiB.
 - Files that are missing come from a QuakeWorld server only with `cl_downloads 1`, and go into `downloads` beside the saves. The game looks there last. FTEQW takes them unless `cl_downloads` is 0, and puts them among the game's own files.
 - Quake's own servers have no way to give files. DarkPlaces and FTEQW added one, which isn't here. Our own servers give files over QuakeWorld's protocol, with `sv_downloads 1`.
-- There's no `rcon`, because it sends the password for anybody to read. `cmd` sends any other command.
+- `rcon` is for the server that the player is in, and only sends a sum over the password. In FTEQW `cl_crypt_rcon 0` sends the password itself. Neither the config nor the game's programs get to see it.
 
 We tried bqserver, QuakeSpasm 0.97.0 and FTEQW, all on one machine, with a relay in between that delays and loses packets. At 50, 100 and 200 ms there and back, and with 5 of 100 lost in each direction, someone who ran for 1.5 seconds in `e1m1` got ahead by 5.5 units from one 60th of a second to the next in the middle, and by less than 9 at most. Without a relay it's the same.
 
