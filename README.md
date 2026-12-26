@@ -41,7 +41,6 @@ This compiles a little QuakeC, the language of Quake's game code, and runs it:
 6 * 7 = 42
 10! = 3628800
 vlen('6.000000 8.000000 0.000000') = 10
-returned 0.0 or '0.000000 0.000000 0.000000'
 ```
 
 These are the other tools. The three that you play with are built [further down](#for-players):

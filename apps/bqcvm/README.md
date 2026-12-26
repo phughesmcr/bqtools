@@ -11,7 +11,7 @@ blood build bqcvm.main
 | `bqcvm info FILE` | Sizes, and which engine the program is for |
 | `bqcvm dis FILE [FUNCTION]` | Lists the code |
 | `bqcvm decompile FILE [-o FOLDER]` | Turns it [back into QuakeC](#back-into-quakec) |
-| `bqcvm run FILE FUNCTION [ARG...]` | Calls one function, and shows what it returned as a number and as a vector: a program doesn't record the type. An argument is a number, a vector such as `"'1 2 3'"`, or text, as the parameter has it |
+| `bqcvm run FILE FUNCTION [ARG...]` | Calls one function, and shows what it returned, if it returns anything. A program doesn't record the type, so that's [worked out](../../pkg/recover/README.md) from how the program uses the value. An argument is a number, a vector such as `"'1 2 3'"`, or text, as the parameter has it |
 | `bqcvm run --trace FILE FUNCTION [ARG...]` | Does the same, and [shows each statement](#a-trace) before it runs |
 | `bqcvm debug FILE FUNCTION [ARG...]` | Calls one function, and [stops in it](#stopping-to-look) to look around |
 
