@@ -44,7 +44,7 @@ let lost = game.resume(saves.read("quick")?)?
 
 `save` needs one player, who is alive, in a level that isn't over. `resume` goes to the save's level, and a save that's damaged leaves the game where it was. `lost` names what the program has no place for. That is empty, unless the program has changed or another engine made the save: [qcserver](../qcserver/README.md#saved-games) says which ones can.
 
-Only a `SaveFolder` writes files, and only `NAME.sav` and `NAME.cfg` in its own folder. Programs can ask for a save by any name, so a name that could lead elsewhere is refused. `saves.names()` lists the saves in it, and `saves.newest_names()` has the newest first. `game.read_save` and `game.read_config` look there first, and then in the game's folders.
+Only a `SaveFolder` writes files, and only `NAME.sav` and `NAME.cfg` in its own folder. Programs can ask for a save by any name, so a name that could lead elsewhere is refused. `saves.names()` lists the saves in it, and `saves.newest_names()` has the newest first. Configs and texts go there too. `game.read_save` and `game.read_config` look there first, and then in the game's folders.
 
 ## Where it looks
 

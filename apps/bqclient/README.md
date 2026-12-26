@@ -90,12 +90,12 @@ Games want to know when a key is let go. Terminals with the [Kitty keyboard prot
 
 ## The console
 
-It opens over the top half of the screen, whatever that shows. It has all that the game has said, and runs the lines that you type: commands, settings with a new value or none, and aliases. `cmdlist` and `cvarlist` list what there is, all of it or what starts with a word.
+It opens over the top half of the screen, whatever that shows. It has all that the game has said, and runs the lines that you type: commands, settings with a new value or none, and aliases. `cmdlist`, `cvarlist` and `bindlist` list what there is, all of it or what starts with a word, and `find WORD` what has the word anywhere in its name.
 
 | Key | What it does |
 |---|---|
 | Enter | Run the line |
-| Tab | Finish a name, or list those that it could be |
+| Tab | Finish a name, or list those that it could be. After `map` that's a level, after `game` a mod, and after `load` a save |
 | Up and Down | Lines from before |
 | Left, Right, Home, End | Move in the line, with Ctrl by a word |
 | Ctrl-U | Clear the line |
@@ -103,7 +103,19 @@ It opens over the top half of the screen, whatever that shows. It has all that t
 | F1 to F12 | What they do in the game |
 | `` ` `` or Escape | Close it. A line that you began stays |
 
-Its language is that of [console](../../pkg/console/README.md).
+Its language is that of [console](../../pkg/console/README.md). These help to try things out:
+
+| Command | |
+|---|---|
+| `god`, `notarget` | Nothing hurts you, or monsters don't notice you. The same again ends it |
+| `noclip`, `fly` | Go through walls, or fly |
+| `give 7`, `give h 100` | A weapon by its number, or health. `a` is armour, and `s`, `n`, `r` and `c` are shells, nails, rockets and cells |
+| `viewpos`, `setpos X Y Z` | Say where you are, and go there |
+| `toggle`, `cycle`, `inc`, `reset` | Change a setting: `cycle fov 90 110`, `inc fov 5`, `reset fov` |
+| `alias hi "say hi %1"` | A command of your own. `%1` is the first word after it, and `%*` all of them |
+| `pause` | Hold the game, until Escape or the Pause key |
+| `path` | List the folders and archives that the game is read from |
+| `condump` | Write all that the console has said to `condump.txt`, where the saves go |
 
 ## Saves and the config
 

@@ -2,7 +2,7 @@
 
 The rules of Quake around [qcvm](../qcvm/README.md), as a library: levels, monsters, physics, doors, weapons and players. It draws nothing, plays no sound and opens no file. Its host gives it levels and what players do, and gets back what they see, as values, and what happens, as events.
 
-[bqwindow](../../apps/bqwindow/README.md) plays it in a window, [bqclient](../../apps/bqclient/README.md) in a terminal, and [bqserver](../../apps/bqserver/README.md) runs id Software's levels without a screen. It has no cheats or network. The rerelease's texts leave it as the program sends them, for the host to put into words.
+[bqwindow](../../apps/bqwindow/README.md) plays it in a window, [bqclient](../../apps/bqclient/README.md) in a terminal, and [bqserver](../../apps/bqserver/README.md) runs id Software's levels without a screen. It has no network. The rerelease's texts leave it as the program sends them, for the host to put into words.
 
 ## Using it
 
@@ -28,7 +28,7 @@ Boxes of ammunition and health are levels of their own, in files like `maps/b_sh
 
 The caller provides a `qcvm.Console` for what programs print. [engine](../engine/README.md) finds the files and keeps such a loop going from level to level. [play/session/session.blood](../play/session/session.blood) is a small host around that.
 
-`server.command("sv_gravity 100; map e1m2")` runs commands of [console](../console/README.md), as a player types them. It knows settings, aliases and the commands for levels and chat, and the rest come back as events, for the host. A program gives commands with `localcmd`, which run at the end of the frame.
+`server.command("sv_gravity 100; map e1m2")` runs commands of [console](../console/README.md), as a player types them. It knows settings, aliases, the commands for levels and chat, and those to try things out: `god`, `notarget`, `noclip`, `fly`, `give` and `setpos`, with `viewpos` to say where the player is. All the rest come back as events, for the host. A program gives commands with `localcmd`, which run at the end of the frame.
 
 There is room for one player, or up to 16 after `server.command("maxplayers 16")`, which has to come before the first level.
 
@@ -47,6 +47,7 @@ These are the differences:
 - A level is refused if a node of its trees comes before its parent, since such a tree could go round in circles. Compilers number the parents first.
 - A game can't be saved once its level is over, as in id's engine. FTEQW saves it, though a note in its source says that it probably shouldn't.
 - An alias that a program made runs as the program's own command, whoever types it. In FTEQW that depends on how it was made.
+- `give a` gives the second mission pack its own armours. In Quake and Ironwail that would be its new nailguns. After `give`, the game itself says how much the weapon in hand has.
 - In messages that a program writes itself, places reach 4096 units from the middle, as in Quake. FTEQW goes further on a level that is larger.
 
 ## Saved games

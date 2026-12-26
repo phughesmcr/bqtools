@@ -21,4 +21,4 @@ settings.number("skill")                // 2.0
 | [prompt.blood](prompt.blood), [complete.blood](complete.blood) | The line that's typed, its history, and names that finish themselves |
 | [scrollback.blood](scrollback.blood), [wrap.blood](wrap.blood) | What was said, in rows that fit a window |
 
-It follows FTEQW, without `if`, `$setting` in a line, aliases in braces or with `%1`, keys with `ctrl+` before them, and strings that start with `\"`.
+It follows FTEQW, without `if`, `$setting` in a line, aliases in braces, keys with `ctrl+` before them, and strings that start with `\"`.

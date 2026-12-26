@@ -1,0 +1,164 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Follows host_cmd.c in Quake and Ironwail. Copyright id Software and others: see COPYRIGHT.
+
+/// What players can do to try things out, and Quake forbids in a deathmatch: `god`, `noclip`, `give` and the like.
+namespace qcserver
+
+@derive(Copy, std.Enum)
+enum Cheat {
+    /// Nothing hurts.
+    God
+    /// Monsters don't notice the player.
+    Notarget
+    /// Goes through walls.
+    Noclip
+    Fly
+    /// `give h 100`, or `give 7`.
+    Give
+    /// `setpos X Y Z [PITCH YAW ROLL]` goes anywhere.
+    @std.Name(text: "setpos")
+    SetPos
+}
+
+/// How far from the middle of a level `setpos` goes. No level is as large.
+priv const FARTHEST: f32 = 1000000.0
+
+/// Kinds of ammunition by the first letter that `give` takes. The second mission pack counts what its new weapons fire
+/// apart, in fields of its own, and the usual one has what the weapon in hand takes.
+priv const AMMUNITION: [(u8, qcvm.Field, str, bool); 7] = [
+    ('s', .AmmoShells, "ammo_shells1", false)
+    ('n', .AmmoNails, "ammo_nails1", false)
+    ('r', .AmmoRockets, "ammo_rockets1", false)
+    ('c', .AmmoCells, "ammo_cells1", false)
+    ('l', .AmmoNails, "ammo_lava_nails", true)
+    ('m', .AmmoRockets, "ammo_multi_rockets", true)
+    ('p', .AmmoCells, "ammo_plasma", true)
+]
+
+/// The lightning gun is the last of id's weapons.
+priv const LIGHTNING: i32 = 64
+
+/// Weapons that the first mission pack added, by what `give` calls them. Its fans' games took them over.
+priv const MORE_WEAPONS: [(str, i32); 3] = [("6a", 1 << 16), ("9", 1 << 23), ("0", 1 << 7)]
+
+/// How well the green, yellow and red armour protect, and the most that each has.
+priv const ARMOUR: [(f32, f32); 3] = [(0.3, 100.0), (0.6, 150.0), (0.8, 999.0)]
+
+/// Where the three armours are among the items, in id's game and in the second mission pack.
+priv const ARMOUR_BIT: i32 = 13
+priv const PACK_ARMOUR_BIT: i32 = 23
+
+/// Does what the player `e` asks for, unless the rules or death stand in the way.
+fn Server.cheat(mut sv: Server, e: qcvm.Entity, cheat: Cheat, line: console.Line) needs { qcvm.Console } fails { qcvm.Fault.Kind } {
+    if sv.settings.number("deathmatch") != 0.0 && sv.settings.number("sv_cheats") == 0.0 {
+        return sv.print_to(e, "Cheats need sv_cheats 1 in a deathmatch\n")
+    }
+    if sv.vm.float(e, .Health)? <= 0.0 { return sv.print_to(e, "Can't cheat -- Already dead\n") }
+    match cheat {
+        .God => sv.switch_flag(e, qcvm.FL_GODMODE, "godmode", line)?
+        .Notarget => sv.switch_flag(e, qcvm.FL_NOTARGET, "notarget", line)?
+        .Noclip => sv.switch_move(e, qcvm.MOVE_NOCLIP, "noclip", line)?
+        .Fly => sv.switch_move(e, qcvm.MOVE_FLY, "flymode", line)?
+        .Give => sv.give(e, line)?
+        .SetPos => sv.put_at(e, line)?
+    }
+}
+
+/// `god` changes between on and off, and `god 1` or `god 0` says which.
+priv fn is_wanted(was_on: bool, line: console.Line) -> bool { if line.arg_count() == 0 { !was_on } else { line.number(1) != 0.0 } }
+
+priv fn Server.tell_switch(mut sv: Server, e: qcvm.Entity, name: str, is_on: bool) { sv.print_to(e, "$name ${if is_on { "ON" } else { "OFF" }}\n") }
+
+priv fn Server.switch_flag(mut sv: Server, e: qcvm.Entity, flag: i32, name: str, line: console.Line) fails { qcvm.Fault.Kind } {
+    let is_on = is_wanted(sv.vm.has_flag(e, flag)?, line)
+    if is_on { sv.vm.add_flag(e, flag)? } else { sv.vm.remove_flag(e, flag)? }
+    sv.tell_switch(e, name, is_on)
+}
+
+priv fn Server.switch_move(mut sv: Server, e: qcvm.Entity, kind: f32, name: str, line: console.Line) fails { qcvm.Fault.Kind } {
+    let is_on = is_wanted(sv.vm.float(e, .Movetype)? == kind, line)
+    sv.vm.set_float(e, .Movetype, if is_on { kind } else { qcvm.MOVE_WALK })?
+    sv.tell_switch(e, name, is_on)
+}
+
+/// `setpos`, which takes what `viewpos` says. The player stays there, even inside a wall.
+priv fn Server.put_at(mut sv: Server, e: qcvm.Entity, line: console.Line) fails { qcvm.Fault.Kind } {
+    // Others write the place in brackets.
+    let numbers = [words.atof(word) for word in line.joined(1).replace("(", " ").replace(")", " ").split(" ") if !word.is_empty()]
+    if numbers.len() != 3 && numbers.len() != 6 { return sv.print_to(e, "setpos X Y Z [PITCH YAW ROLL]\n") }
+    let place = [std.f32.clamp(x, -FARTHEST, FARTHEST) for x in numbers]
+    if sv.vm.float(e, .Movetype)? != qcvm.MOVE_NOCLIP {
+        sv.vm.set_float(e, .Movetype, qcvm.MOVE_NOCLIP)?
+        sv.tell_switch(e, "noclip", true)
+    }
+    sv.vm.set_vector(e, .Velocity, qcvm.ZERO)?
+    sv.vm.set_vector(e, .Origin, qcvm.vec3(place[0], place[1], place[2]))?
+    sv.link(e)?
+    if place.len() == 6 { sv.turn_view(e, qcvm.vec3(place[3], place[4], place[5]))? }
+}
+
+/// `viewpos`: where the player `e` is and looks, as the `setpos` that leads back there.
+fn Server.tell_place(mut sv: Server, e: qcvm.Entity) fails { qcvm.Fault.Kind } {
+    let (at, view) = (sv.vm.vector(e, .Origin)?, sv.vm.vector(e, .VAngle)?)
+    let numbers = [std.text.show(x.round().to_i32()) for x in [at.x, at.y, at.z, view.x, view.y, view.z]]
+    sv.print_to(e, "setpos ${std.text.join(numbers, " ")}\n")
+}
+
+/// `give WHAT [COUNT]`: a weapon by its number, or health, armour or ammunition by the first letter.
+priv fn Server.give(mut sv: Server, e: qcvm.Entity, line: console.Line) needs { qcvm.Console } fails { qcvm.Fault.Kind } {
+    let what = std.text.ascii_lower_str(line.word(1))
+    let count = std.f32.clamp(line.number(2), 0.0, 999.0)
+    let letter = if what.is_empty() { ' ' } else { what.byte(0) }
+    match letter {
+        'h' => sv.vm.set_float(e, .Health, std.num.max(count, 1.0))?
+        'a' => sv.give_armour(e, count)?
+        _ if std.text.is_ascii_digit(letter) => sv.give_weapon(e, what)?
+        _ => if !sv.give_ammunition(e, letter, count)? {
+            return sv.print_to(e, "give 2 to 8 for a weapon, or h, a, s, n, r or c and how much\n")
+        }
+    }
+    // The game itself knows best what the weapon in hand takes.
+    if sv.vm.program().find_function("W_SetCurrentAmmo") is .Some(f) {
+        sv.vm.set_clock(sv.vm.time.to_f32())?
+        sv.vm.set_me(e)?
+        sv.nest(f)?
+    }
+}
+
+/// Whether the program counts ammunition as the second mission pack does.
+priv fn Server.is_second_pack(sv: Server) -> bool { sv.vm.program().find_field("ammo_shells1") is .Some(_) }
+
+priv fn Server.give_weapon(mut sv: Server, e: qcvm.Entity, name: str) fails { qcvm.Fault.Kind } {
+    let bits: i32 = 0
+    // The shotgun is 2, and the first of the items. Everybody has the axe.
+    if name.byte(0) >= '2' && name.byte(0) <= '8' { bits = 1 << (name.byte(0) - '2').to_i32() }
+    if !sv.is_second_pack() {
+        for (more, bit) in MORE_WEAPONS { if name == more { bits = bit } }
+    }
+    sv.vm.set_float(e, .Items, (sv.whole(e, .Items)? | bits).to_f32())?
+}
+
+priv fn Server.give_armour(mut sv: Server, e: qcvm.Entity, count: f32) fails { qcvm.Fault.Kind } {
+    let kind: i32 = 0
+    while kind < 2 && count > ARMOUR[kind.to_u64()].1 { kind += 1 }
+    let first = if sv.is_second_pack() { PACK_ARMOUR_BIT } else { ARMOUR_BIT }
+    sv.vm.set_float(e, .Armortype, ARMOUR[kind.to_u64()].0)?
+    sv.vm.set_float(e, .Armorvalue, count)?
+    sv.vm.set_float(e, .Items, (sv.whole(e, .Items)? & ~(7 << first) | 1 << (first + kind)).to_f32())?
+}
+
+/// Gives ammunition, unless no kind has that letter.
+priv fn Server.give_ammunition(mut sv: Server, e: qcvm.Entity, wanted: u8, count: f32) -> bool fails { qcvm.Fault.Kind } {
+    for (letter, field, own_field, is_for_new) in AMMUNITION {
+        if letter != wanted { continue }
+        if sv.vm.program().find_field(own_field) is .Some(def) {
+            sv.vm.entities.set_word(sv.vm.entities.place(e, def.at, 1)?, count.to_bits())
+            if (sv.whole(e, .Weapon)? > LIGHTNING) != is_for_new { return true }
+        } else if is_for_new {
+            return false
+        }
+        sv.vm.set_float(e, field, count)?
+        return true
+    }
+    false
+}
