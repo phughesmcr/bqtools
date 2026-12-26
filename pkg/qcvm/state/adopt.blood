@@ -1,0 +1,277 @@
+/// Another program for a game that's running, such as the same one after somebody changed its source.
+///
+/// Everything stays where it is, and only what the old program knew by a number of its own is changed: the places of
+/// variables, functions, fields, and the program's texts. All of those go by name. So this keeps more than a saved game
+/// does, such as open files, and takes much less time.
+namespace qcvm
+
+/// A variable that held a function which the new program doesn't have. It holds none now.
+@derive(Eq, Show)
+pub struct Stray {
+    /// Whose variable it is, or none for a global.
+    pub entity: Option<Entity> = .None
+    pub variable: str
+    pub function: str
+}
+
+/// A variable that both programs have, by the same name and type.
+priv struct Move {
+    name: str
+    kind: progs.ValueKind
+    from: u64
+    to: u64
+}
+
+/// A variable's function isn't in the new program.
+priv struct Gone { function: str }
+
+/// Some words of an entity that lie together in both programs.
+@derive(Copy)
+priv struct Stretch {
+    from: u64
+    to: u64
+    width: u64
+}
+
+/// Turns what the old program's words mean into the new one's.
+priv struct Carrier {
+    old: progs.Program
+    /// The new number of each function, or 0 for one that's gone.
+    functions: Vec<u32>
+    /// The new place of each word of an entity, and of each global.
+    fields: Vec<Option<u64>>
+    globals: Vec<Option<u64>>
+    /// How wide an entity was, and is.
+    old_width: u64
+    width: u64
+    /// The old program's own texts that something holds, with what they are now.
+    texts: Map<u32, u32>
+}
+
+/// Goes on with `program`, between two calls from the engine. What only the new program has gets its first value, and
+/// what only the old one had goes.
+///
+/// A global that still holds what the old program started it with takes the new program's first value instead, since
+/// that's probably what somebody has just changed. A game that has written that very value can't be told from one that
+/// never wrote any.
+///
+/// Words in memory from `memalloc` have no type, so those stay as they are, and texts and functions among them mean
+/// nothing any more.
+pub fn Vm.adopt(mut vm: Vm, move program: progs.Program) -> Vec<Stray> fails { Fault.Kind } {
+    let old_width = vm.entities.width
+    let has_added = old_width > vm.program.entity_width()
+    let old_fields = vm.field_defs.places.clone()
+    let next = Vm.new(move program)
+    if has_added { next.add_fields() }
+    let width = next.entities.width
+    if vm.entities.len() * width > MAX_FIELD_WORDS { fail .TooManyEntities }
+
+    let globals = moves(vm.program, vm.program.global_defs(), vm.program.global_count(), next.program, next.program.global_defs(), true)
+    let fields = moves(vm.program, vm.program.field_defs(), vm.program.entity_width(), next.program, next.program.field_defs(), false)
+    if has_added { add_engine_moves(mut fields, old_fields, vm.program.entity_width(), next.field_defs) }
+
+    let _ = vm.calls.unwind()
+    let Vm { program, globals: memory, global_defs, field_defs, hooks, callees, .. } = move next
+    let carrier = Carrier {
+        old: std.mem.replace(mut vm.program, program)
+        functions: []
+        fields: places_after(fields, old_width)
+        globals: places_after(globals, vm.globals.words.len())
+        old_width
+        width
+        texts: Map.new()
+    }
+    carrier.functions = new_numbers(carrier.old, vm.program)
+    let strays: Vec<Stray> = []
+
+    let before = std.mem.replace(mut vm.globals, memory)
+    for move_ in globals {
+        let end = move_.from + move_.kind.width()
+        // Nobody has written it, so it's as the source says.
+        if before.words[move_.from..end] == carrier.old.globals()[move_.from..end] { continue }
+        for i in 0..move_.kind.width() {
+            let word = carrier.word(move_, before.words[move_.from + i], mut vm.strings) catch {
+                Gone { function } => {
+                    strays.push(Stray { variable: move_.name.clone(), function })
+                    0u32
+                }
+            }
+            vm.globals.set_word(move_.to + i, word)
+        }
+    }
+    carrier.move_entities(mut vm, fields, mut strays)
+    for table in mut vm.tables.things {
+        carrier.move_cells(mut table)
+    }
+
+    vm.global_defs = global_defs
+    vm.field_defs = field_defs
+    vm.hooks = hooks
+    vm.callees = callees
+    vm.switch = Switch {}
+    vm.names = .None
+    vm.tally.clear()
+    strays
+}
+
+/// Gives every entity a row as the new program has it.
+priv fn Carrier.move_entities(mut c: Carrier, mut vm: Vm, fields: [Move], mut strays: Vec<Stray>) {
+    let stretches = stretches_of(fields)
+    let special = [move_.clone() for move_ in fields if move_.kind is .Text | .Function | .Field | .Pointer]
+    let old = std.mem.replace(mut vm.entities.fields, Memory { words: Vec.filled(vm.entities.len() * c.width, 0) })
+    vm.entities.width = c.width
+    for i in 0..vm.entities.len() {
+        let (from, to) = (i * c.old_width, i * c.width)
+        for s in stretches {
+            let _ = std.slice.copy_from(mut vm.entities.fields.words.slice_mut(to + s.to, to + s.to + s.width), old.words[from + s.from..from + s.from + s.width])
+        }
+        let e = Entity.at(i)
+        for move_ in special {
+            let word = old.words[from + move_.from]
+            if word == 0 { continue }
+            let there = c.word(move_, word, mut vm.strings) catch {
+                Gone { function } => {
+                    if vm.entities.is_in_use(e) { strays.push(Stray { entity: .Some(e), variable: move_.name.clone(), function }) }
+                    0u32
+                }
+            }
+            vm.entities.set_word(to + move_.to, there)
+        }
+    }
+}
+
+/// The functions and the fields that a hash table holds. One that's gone is 0.
+priv fn Carrier.move_cells(c: Carrier, mut table: Table) {
+    let has_any = table.cells.values_view().any { cells => cells.any { cell => cell.kind is CELL_FIELD | CELL_FUNCTION } }
+    if !has_any { return }
+    for (name, cells) in move std.mem.take(mut table.cells).into_entries() {
+        for cell in mut cells {
+            if cell.kind == CELL_FUNCTION { cell.words[0] = c.function(cell.words[0]) }
+            if cell.kind == CELL_FIELD { cell.words[0] = c.field(cell.words[0]) }
+        }
+        table.cells.insert(name, cells)
+    }
+}
+
+/// The new word for a variable's old one. For a function that's gone, this fails with its name.
+priv fn Carrier.word(mut c: Carrier, variable: Move, word: u32, mut strings: Strings) -> u32 fails { Gone } {
+    match variable.kind {
+        .Text => c.text(word, mut strings)
+        .Function => {
+            let f = c.function(word)
+            if f == 0 && word != 0 { fail Gone { function: c.old.function_name(word) ?? "without a name" } }
+            f
+        }
+        .Field => c.field(word)
+        .Pointer => c.pointer(word)
+        _ => word
+    }
+}
+
+/// The engine's own texts stay, and a number that's none becomes 0. One of the old program's becomes one of the engine's.
+priv fn Carrier.text(mut c: Carrier, word: u32, mut strings: Strings) -> u32 {
+    if word.to_i32() < 0 { return if strings.get(word) is .Some(_) { word } else { 0 } }
+    if word == 0 { return 0 }
+    if c.texts.lookup(word) is .Some(known) { return known }
+    let .Some(text) = c.old.text_at(word) else { return 0 }
+    let made = strings.add(text.to_vec())
+    c.texts.insert(word, made)
+    made
+}
+
+priv fn Carrier.function(c: Carrier, word: u32) -> u32 { c.functions.get_cloned(word.to_u64()) ?? 0 }
+
+priv fn Carrier.field(c: Carrier, word: u32) -> u32 { ((c.fields.get_cloned(word.to_u64()) ?? .None) ?? 0).to_u32() }
+
+/// A pointer to a variable goes along with it. One to memory of the program's own stays.
+priv fn Carrier.pointer(c: Carrier, word: u32) -> u32 {
+    let at = word_at(GLOBALS_AT, word)
+    if at < c.globals.len() { return if c.globals[at] is .Some(to) { pointer_to(GLOBALS_AT, to) } else { 0 } }
+    let field = word_at(FIELDS_AT, word)
+    if c.old_width == 0 || word < FIELDS_AT || word >= HEAP_AT || field > MAX_FIELD_WORDS { return word }
+    let .Some(to) = c.fields.get_cloned(field % c.old_width) ?? .None else { return 0 }
+    pointer_to(FIELDS_AT, field / c.old_width * c.width + to)
+}
+
+/// The variables that both programs have. The locals of functions aren't among them, as nothing runs that could need them.
+priv fn moves(old: progs.Program, old_defs: [progs.Def], old_end: u64, next: progs.Program, next_defs: [progs.Def], are_globals: bool) -> Vec<Move> {
+    let places: Map<str, progs.Def> = Map.new()
+    let is_local = if are_globals { locals_of(next) } else { [] }
+    for def in next_defs {
+        if is_local.get_cloned(def.at) == .Some(true) { continue }
+        if name_at(next, def.name) is .Some(name) { let _ = places.ensure(name, def) }
+    }
+    let was_local = if are_globals { locals_of(old) } else { [] }
+    let is_moved = Vec.filled(old_end, false)
+    let found: Vec<Move> = []
+    // What has no type can be the start of a `struct` or an array, whose parts come after it with types of their own.
+    let in_order = [def for def in old_defs if def.kind != .Void]
+    in_order.append_move([def for def in old_defs if def.kind == .Void])
+    for def in in_order {
+        let end = def.at + def.kind.width()
+        // The first definition of a vector covers its parts, such as `origin_x`.
+        if end > old_end || was_local.get_cloned(def.at) == .Some(true) || is_moved[def.at..end].all({ it => it }) { continue }
+        let .Some(name) = name_at(old, def.name) else { continue }
+        let .Some(to) = places.lookup(name) else { continue }
+        if to.kind != def.kind && !(is_whole(to.kind) && is_whole(def.kind)) { continue }
+        for at in def.at..end { is_moved[at] = true }
+        found.push(Move { name, kind: def.kind, from: def.at, to: to.at })
+    }
+    found
+}
+
+priv fn is_whole(kind: progs.ValueKind) -> bool { kind is .Int | .Unsigned }
+
+/// Which globals are the locals of some function.
+priv fn locals_of(p: progs.Program) -> Vec<bool> {
+    let is_local = Vec.filled(p.globals().len(), false)
+    for f in p.functions() {
+        for at in f.first_local..f.first_local + f.locals { is_local[at] = true }
+    }
+    is_local
+}
+
+/// Adds the fields that only the engine knows, which come after the program's. See `Vm.add_fields`.
+priv fn add_engine_moves(mut fields: Vec<Move>, old: [Option<u64>], old_end: u64, next: Definitions<Field>) {
+    for field in Field.values() {
+        if old[field.index()] is .Some(from) && from >= old_end && next.place(field) is .Some(to) {
+            fields.push(Move { name: field.name(), kind: field.kind(), from, to })
+        }
+    }
+}
+
+/// Where each old word goes, if it goes anywhere.
+priv fn places_after(moves: [Move], count: u64) -> Vec<Option<u64>> {
+    let places: Vec<Option<u64>> = Vec.filled(count, .None)
+    for move_ in moves {
+        for i in 0..move_.kind.width() { places[move_.from + i] = .Some(move_.to + i) }
+    }
+    places
+}
+
+/// The same moves as few long copies, since most programs still have most fields where they were.
+priv fn stretches_of(moves: [Move]) -> Vec<Stretch> {
+    let stretches: Vec<Stretch> = []
+    for move_ in moves {
+        let width = move_.kind.width()
+        let last = stretches.len()
+        if last > 0 {
+            let s = stretches[last - 1]
+            if s.from + s.width == move_.from && s.to + s.width == move_.to {
+                stretches[last - 1].width += width
+                continue
+            }
+        }
+        stretches.push(Stretch { from: move_.from, to: move_.to, width })
+    }
+    stretches
+}
+
+/// The number that each of the old functions has in the new program, by its name, or 0.
+priv fn new_numbers(old: progs.Program, next: progs.Program) -> Vec<u32> {
+    let numbers: Map<str, u32> = Map.new()
+    for f in 1..next.functions().len() {
+        if name_at(next, next.functions()[f].name) is .Some(name) { let _ = numbers.ensure(name, f.to_u32()) }
+    }
+    [if name_at(old, f.name) is .Some(name) { numbers.lookup(name) ?? 0 } else { 0 } for f in old.functions()]
+}
