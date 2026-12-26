@@ -31,7 +31,9 @@ The mouse turns your head. The game takes it when it starts, and lets it go for 
 | `R` | Switch between running, which the player does at first, and walking |
 | Shift | The other of the two while it is down |
 | F6 and F9 | Save the game, and go back to that |
-| Tab or `?` | Show the keys |
+| Tab | Show the monsters, the secrets and the time while it's down |
+| `+` and `-` | More of the level, or more of the status bar |
+| `?` | Show the keys |
 | `` ` `` or Shift+Escape | Open [the console](../bqclient/README.md#the-console) |
 | `Q` or Escape | Quit, after a question |
 
@@ -58,6 +60,20 @@ On an M4 Pro, each picture of a window of 2304 by 1440 pixels takes some 8 ms wh
 
 If a level can't be drawn, because the game has no palette for example, the window says so and the console why. The same goes for a damaged model, and `togglemap`, which is on `M`, then shows the view without it.
 
+## The status bar
+
+It's the game's own, out of the pictures in its `gfx.wad`: armour, face, health, ammunition, weapons, keys, powers and runes. Those of the two mission packs have their own weapons and items on it. The end of a level and of an episode show the game's pictures too. Each texel is a whole number of pixels, so it all stays crisp.
+
+| Setting | At first | |
+|---|---|---|
+| `cl_sbar` | 1 | 1 is the bar below the level. With 2 the level shows through its ground, and with 0 there's no ground. 3 has names and bars instead, with how many monsters and secrets there are |
+| `cl_sbaralpha` | 0.75 | With `cl_sbar 2`, how much the ground hides, from 0 to 1 |
+| `viewsize` | 100 | At 110 the row with the weapons makes room for the level, and at 120 all of the bar. `+` and `-` change it |
+| `scr_sbarscale` | 0 | How many pixels a texel of the bar is wide. 0 goes by the size of the window |
+| `scr_menuscale` | 0 | The same for the pictures in the middle |
+
+A game without such pictures gets the names and bars.
+
 ## The sound
 
 You hear where a monster is, and water and wind around you. On Linux the game is silent for now. These are the settings:
@@ -74,12 +90,12 @@ If the game has a sound that's missing or damaged, only the console says so.
 ## Differences
 
 - **Letters and signs are keys by what they type**, not by their place. The window tells no more. So on a French keyboard, `W` is where that keyboard has it, and `bind` can change that. With Shift, a key counts as the one of a US keyboard: Shift and `2` still chooses the shotgun there, but on other keyboards it may not.
-- **The status has names and bars** instead of the pictures of the game, and also shows how many monsters and secrets are left to find.
+- **`cl_sbar` is 1 at first**, with the bar below the level as in Quake. FTEQW has 0. The names and bars of `cl_sbar 3` are only here.
 - **`sensitivity` is 3 at first**, as in Quake. FTEQW has 10.
 - **`cl_maxfps` goes by the display at first.** FTEQW stops at 250 pictures a second.
 - **`s_mixahead` is 0.05 at first**, so that a shot sounds sooner. FTEQW has 0.1.
 
-Those of the console and the tints are in [play](../../pkg/play/README.md#differences), and those of the sound in [sound](../../pkg/sound/README.md#differences).
+Those of the console, the tints and the bar are in [play](../../pkg/play/README.md#differences), and those of the sound in [sound](../../pkg/sound/README.md#differences).
 
 ## What it doesn't do
 
@@ -99,6 +115,7 @@ Those of the console and the tints are in [play](../../pkg/play/README.md#differ
 | [keys.blood](keys.blood) | What the window says about its keys, buttons and wheel, for the game |
 | [aim.blood](aim.blood) | How the mouse turns the player's head |
 | [flow.blood](flow.blood) | When the next picture may go to the window |
+| [canvas.blood](canvas.blood) | All pictures that the window shows, and which of them are new |
 | [sight.blood](sight.blood) | The view, as bytes for the window |
 | [hearing.blood](hearing.blood) | What the player hears, for the speakers |
-| [hud/](hud/hud.blood) | What shows over it: messages, [the status](hud/status.blood) and [the console](hud/console.blood) |
+| [hud/](hud/hud.blood) | What shows over it: messages, [the status in names and bars](hud/status.blood), [the game's own pictures](hud/slide.blood) and [the console](hud/console.blood) |

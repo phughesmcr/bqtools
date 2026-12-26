@@ -38,6 +38,7 @@ The stops below go from the outside in. Each names the files, what they do, and 
 | `view/` | The level from the inside, and how it moves between two frames |
 | `sound/` | What there is to hear of the game |
 | `map/` | The floor plan |
+| `art/` | The game's own pictures, on the status bar and at the end of a level |
 | `show/` | What there is to show around the view, for any screen |
 | `text/` | The game's text, made fit to show |
 | `testing/` | What the tests share |

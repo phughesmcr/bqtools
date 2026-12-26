@@ -22,6 +22,7 @@ A time is any clock in seconds that only goes forward, and nothing here reads on
 - **Keys** come as strokes: down, again, up, or all up when the window loses them. A screen that can't tell when a key goes up says so with `s.keyboard.releases = .Guessed`.
 - **A mouse** turns the player's head with `s.turn_by(right, down)`, in degrees.
 - **What to show** around the view comes as values. `play.gauges(status)`, `play.weapon(status)` and the like say what there is and in which colour, and `s.client` has the messages, the console's text and how a level ended. The app decides how that looks.
+- **The game's own pictures** are for a screen with enough pixels. `play.Art.load(s.game)` reads them, `s.client.bar_marks(art.pack())` says which belong on the status bar and where, and a `Sheet` has them drawn, each texel as a whole number of pixels.
 - **The view goes on between the game's frames**, of which there are 20 a second. `s.draw` takes any time, and `s.is_moving(now)` says whether another picture would differ from the last.
 - **Sound** is for an app with speakers, which says so with `hears: true`. `s.listen(mut piece)` fills a piece with what the player hears next.
 - **An app's own settings and keys** go in with the commands that `Session.open` takes.
@@ -35,6 +36,7 @@ A time is any clock in seconds that only goes forward, and nothing here reads on
 | [view/](view/stage.blood) | The level from the inside, and how it moves between two frames |
 | [sound/](sound/ears.blood) | What the player hears, and [the sounds of a shot or an explosion](sound/noises.blood) |
 | [map/](map/plan.blood) | The floor plan |
+| [art/](art/art.blood) | The game's own pictures and letters: [the status bar](art/bar.blood), the end of a level, and [how large they are](art/layout.blood) |
 | [show/](show/status.blood) | What there is to show around the view |
 | [text/](text/messages.blood) | The game's text, made fit to show |
 | [testing/](testing/games_tests.blood) | Small games for the tests, here and in the apps |
@@ -46,6 +48,13 @@ Being under water, a hit, something picked up and each power tint the view as in
 - `gamma` and `contrast` don't change the tints. FTEQW brightens them along with the rest, and at 0.7 and 1.3 quad damage would paint every shadow blue.
 - With your head inside a wall, as with `noclip`, there's no tint. FTEQW has that of slime there.
 - `gl_polyblend 0` also turns off the colours that a game lays over the view by itself, with `v_cshift`. In FTEQW those stay.
+
+The status bar follows id's and FTEQW's, but for these:
+
+- It's as large as the window allows in whole steps, so that every texel is a square. FTEQW stretches it by any factor.
+- With `cl_sbar 0` only the ground is gone, and all is where it was. FTEQW moves the weapons to the edge of the screen then.
+- In Dissolution of Eternity, plasma and multi-rockets have the pictures that are drawn for them. In id's code and in FTEQW they are swapped.
+- `viewsize` starts at 100, and there's nothing below that.
 
 A shot kicks the view, as in Quake. In FTEQW it only does with `v_gunkick 1`.
 

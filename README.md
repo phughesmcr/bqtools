@@ -202,7 +202,7 @@ This is one Blood workspace. The apps are commands to build and run, and the pac
 | [qc](pkg/qc/README.md) | Stands in for Quake's engine in tests |
 | [bsp](pkg/bsp/README.md) | Reads and writes whole levels |
 | [mapfile](pkg/mapfile/README.md) | Reads the `.map` files of editors |
-| [wad](pkg/wad/README.md) | Finds textures in WAD files |
+| [wad](pkg/wad/README.md) | Finds textures and pictures in WAD files |
 | [mapc](pkg/mapc/README.md) | Turns a map into a level: its trees, portals and surfaces |
 | [render](pkg/render/README.md) | Draws a level from the inside with all that's in it, in software, on every core |
 | [particles](pkg/particles/README.md) | Sparks, blood, smoke and splashes, and how they move |
