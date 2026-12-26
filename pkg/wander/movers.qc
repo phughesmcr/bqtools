@@ -10,6 +10,9 @@
 
 float START_OPEN = 1;
 
+// Breaks what's in front of whoever fires.
+.float breaks;
+
 float SHUT = 0;
 float OPENING = 1;
 float OPEN = 2;
@@ -23,15 +26,20 @@ float CLOSING = 3;
 .float held_until;
 .void() arrive;
 
-// Shows a brush model the way that Half-Life's keys say.
+// Shows a brush model the way that Half-Life's keys say. All but the plain way can hide it.
 void() show =
 {
 	setmodel(self, self.model);
-	if (self.rendermode == 0 || self.rendermode == 4)
+	if (self.rendermode == 0)
+		return;
+	if (self.renderamt <= 0)
+	{
+		self.alpha = -1;
+		return;
+	}
+	if (self.rendermode == 4)
 		return;
 	self.alpha = self.renderamt / 255;
-	if (self.renderamt <= 0)
-		self.alpha = -1;
 	if (self.rendermode == 3 || self.rendermode == 5)
 		self.effects = self.effects | EF_ADDITIVE;
 };
@@ -129,6 +137,19 @@ void() near_door =
 	door_opens();
 };
 
+// Looks out for who comes into a space.
+void(vector low, vector high, void() then) watch =
+{
+	local entity field;
+
+	field = spawn();
+	field.owner = self;
+	field.solid = SOLID_TRIGGER;
+	field.touch = then;
+	setorigin(field, '0 0 0');
+	setsize(field, low, high);
+};
+
 float(entity a, entity b) go_together =
 {
 	if (a.team && a.team == b.team)
@@ -143,7 +164,7 @@ float(entity a, entity b) go_together =
 // Doors that touch open together, so each has the space around all of them to look out for.
 void() watch_door =
 {
-	local entity e, found, field;
+	local entity e, found;
 	local vector low, high;
 	local float is_more;
 
@@ -173,17 +194,14 @@ void() watch_door =
 		}
 	} while (is_more);
 
-	field = spawn();
-	field.owner = self;
-	field.solid = SOLID_TRIGGER;
-	field.touch = near_door;
-	setorigin(field, '0 0 0');
-	setsize(field, low - '60 60 8', high + '60 60 8');
+	watch(low - '60 60 8', high + '60 60 8', near_door);
 };
 
 // A door as wide as a room that goes up or down is a lift. It doesn't wait by the way that players come, but goes to its other
 // end when somebody steps on it, and stays there. Once it has carried someone, it also comes to whoever waits at an end.
 .float is_lift, has_carried;
+// Whether it runs on rails and knows where.
+.float is_car;
 
 void() lift_is_open = { self.state = OPEN; };
 
@@ -312,6 +330,16 @@ void() func_door =
 	start_door();
 };
 
+// What most of them turn about, as their keys say.
+vector() turning_axis =
+{
+	if (self.spawnflags & 64)
+		return '0 0 1';
+	if (self.spawnflags & 128)
+		return '1 0 0';
+	return '0 1 0';
+};
+
 void() func_door_rotating =
 {
 	local vector axis, from;
@@ -321,19 +349,58 @@ void() func_door_rotating =
 	self.angles = from;
 	if (is_half_life && self.spawnflags & 8)
 		self.solid = SOLID_NOT;
-	axis = '0 1 0';
-	if (self.spawnflags & 64)
-		axis = '0 0 1';
-	else if (self.spawnflags & 128)
-		axis = '1 0 0';
+	axis = turning_axis();
 	if (self.spawnflags & 2)
 		axis = axis * -1;
 	if (!self.distance)
 		self.distance = 90;
 	self.turns = TRUE;
+	// What the story tips over, such as a pillar. A shot clears the way.
+	if (is_half_life && self.classname == "func_door_rotating" && self.targetname != "" && self.wait < 0 && self.spawnflags & 192
+		&& !(self.spawnflags & START_OPEN))
+	{
+		self.breaks = TRUE;
+		return;
+	}
 	self.shut_at = self.angles;
 	self.open_at = self.angles + axis * self.distance;
 	start_door();
+};
+
+// This one follows a wheel that somebody turns. Here it opens as any other.
+void() momentary_door = { func_door(); };
+
+// Turns a wheel, and what else has its name with it.
+void() near_wheel =
+{
+	local entity e, wheel;
+
+	if (!(other.flags & FL_CLIENT))
+		return;
+	wheel = self.owner;
+	for (e = find(world, classname, wheel.classname); e != world; e = find(e, classname, wheel.classname))
+	{
+		if (e != wheel && (wheel.targetname == "" || e.targetname != wheel.targetname))
+			continue;
+		self = e;
+		door_opens();
+	}
+};
+
+void() watch_wheel = { watch(self.absmin - '40 40 8', self.absmax + '40 40 8', near_wheel); };
+
+// A wheel to turn, or something large that turns with one, such as a bridge. It stays as it is then, so that there's a way across.
+void() momentary_rot_button =
+{
+	local float only_follows;
+
+	only_follows = self.spawnflags & 1;
+	self.spawnflags = self.spawnflags & 194;
+	func_door_rotating();
+	self.wait = -1;
+	self.think = watch_wheel;
+	if (only_follows)
+		self.nextthink = -1;
 };
 
 // In the game it goes back first and to the side then. Here it goes there at once.
@@ -497,6 +564,133 @@ void() func_train =
 };
 
 void() path_corner = {};
+void() path_track = {};
+
+// The next stop of a railway car, or the one before if it goes back.
+.float goes_back;
+entity(entity stop, float back) next_stop =
+{
+	local entity before;
+
+	if (back)
+	{
+		// The car itself also names its first stop.
+		for (before = find(world, target, stop.targetname); before != world; before = find(before, target, stop.targetname))
+			if (before.classname == "path_track")
+				return before;
+		return world;
+	}
+	if (stop.target == "")
+		return world;
+	return find(world, targetname, stop.target);
+};
+
+vector(entity stop) car_place = { return stop.origin + '0 0 1' * self.height; };
+
+// Which way a car stands at a stop. They are made facing west.
+vector(entity stop) car_angles =
+{
+	local entity ahead;
+	local vector way, to;
+
+	ahead = next_stop(stop, FALSE);
+	way = ahead.origin - stop.origin;
+	if (ahead == world)
+		way = stop.origin - next_stop(stop, TRUE).origin;
+	to = '0 0 0';
+	to_y = vectoyaw(way) + 180;
+	return to;
+};
+
+.entity stop;
+
+void() car_goes_on =
+{
+	local entity to;
+	local vector way, turn;
+	local float takes;
+
+	setorigin(self, car_place(self.stop));
+	self.angles = car_angles(self.stop);
+	self.velocity = self.avelocity = '0 0 0';
+	to = next_stop(self.stop, self.goes_back);
+	if (to == world)
+	{
+		self.goes_back = !self.goes_back;
+		self.state = SHUT;
+		return;
+	}
+	self.stop = to;
+	way = car_place(to) - self.origin;
+	turn = car_angles(to) - self.angles;
+	if (turn_y > 180)
+		turn_y = turn_y - 360;
+	else if (turn_y < -180)
+		turn_y = turn_y + 360;
+	takes = vlen(way) / self.speed;
+	if (takes < 0.05)
+		takes = 0.05;
+	self.velocity = way * (1 / takes);
+	self.avelocity = turn * (1 / takes);
+	self.think = car_goes_on;
+	self.nextthink = self.ltime + takes;
+};
+
+void() car_starts =
+{
+	self.stop = find(world, targetname, self.target);
+	if (self.target == "" || self.stop == world)
+		return;
+	setorigin(self, car_place(self.stop));
+	self.angles = car_angles(self.stop);
+	self.is_car = TRUE;
+};
+
+// A railway car. In the game a player drives it. Here it goes to the end of its track with whoever steps on it, and back the next
+// time.
+void() func_tracktrain =
+{
+	be_solid();
+	if (self.spawnflags & 8)
+		self.solid = SOLID_NOT;
+	if (self.speed <= 0)
+		self.speed = 100;
+	self.think = car_starts;
+	self.nextthink = self.ltime + 0.3;
+};
+
+// Swings about `open_at`, fastest there.
+void() swing =
+{
+	local float step;
+
+	step = self.speed * self.speed / fabs(self.distance) * 0.1;
+	if ((self.open_at - self.angles) * self.movedir < 0)
+		step = -step;
+	self.avelocity = self.avelocity + self.movedir * step;
+	self.nextthink = self.ltime + 0.1;
+};
+
+// Swings if it does so from the start, and for good.
+.float damp;
+void() func_pendulum =
+{
+	local vector from;
+
+	from = self.angles;
+	be_solid();
+	self.angles = from;
+	if (self.spawnflags & 8)
+		self.solid = SOLID_NOT;
+	self.movedir = turning_axis();
+	self.open_at = from + self.movedir * self.distance * 0.5;
+	if (!(self.spawnflags & 1) || self.damp || !self.distance)
+		return;
+	if (!self.speed)
+		self.speed = 100;
+	self.think = swing;
+	self.nextthink = self.ltime + 0.1;
+};
 
 void() keep_turning = { self.nextthink = self.ltime + 1000; };
 

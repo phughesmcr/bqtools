@@ -172,7 +172,7 @@ It's not the game: there are no monsters, no weapons and nothing to do. But you 
 
 A level looks for its textures and its sky beside it, and then in the first folder of its game that was found. Without them the walls are chequered.
 
-We tried the free demo of Quake II from 1997, all three levels of it. For Half-Life there's nothing free, so there it was two small levels that we made with [bqbsp](../bqbsp/README.md). Nobody has tried its own yet.
+We tried the free demos: all three levels of Quake II's from 1997, and the ten of Half-Life's, which is called Uplink. Walls, light, skies, water, glass and fences look the same with the graphics card and without. In Uplink all ladders lead up, the lifts and the railway car take you along, and the ways between levels that we took lead to the right place. Its marks on walls, glows, beams and everything that's a model, such as people and lamps on a table, aren't drawn. In neither game have we tried the full version.
 
 ## Recordings
 

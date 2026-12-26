@@ -36,6 +36,19 @@ void() stand =
 	setsize(self, stands_low, stands_high);
 };
 
+void() crouch =
+{
+	if (self.is_crouched)
+		return;
+	self.is_crouched = TRUE;
+	self.maxspeed = 107;
+	self.view_ofs_z = crouches_eyes;
+	setsize(self, crouches_low, crouches_high);
+	// The feet stay on the floor, and come up in the air.
+	if (self.flags & FL_ONGROUND)
+		setorigin(self, self.origin - '0 0 1' * (crouches_low_z - stands_low_z));
+};
+
 void() SetNewParms = { parm1 = 0; };
 
 void() SetChangeParms =
@@ -51,6 +64,7 @@ void() SetChangeParms =
 	parm3 = from_y;
 	parm4 = from_z;
 	parm5 = self.v_angle_y;
+	parm6 = self.is_crouched;
 };
 
 // The start with the name that the last level gave, or else one without a name, or any at all.
@@ -63,7 +77,7 @@ entity() find_start =
 	{
 		if (e.targetname == spot)
 			return e;
-		if (any == world || e.targetname == "")
+		if (any == world || (any.targetname != "" && e.targetname == ""))
 			any = e;
 	}
 	return any;
@@ -86,14 +100,16 @@ void() PutClientInServer =
 
 	start = world;
 	if (parm1 && spot != "")
-		start = find(world, targetname, spot);
+		start = find_mark(spot);
 	if (start != world)
 	{
 		at_x = parm2;
 		at_y = parm3;
 		at_z = parm4;
 		at = at + start.origin;
-		tracebox(at, stands_low, stands_high, at, FALSE, self);
+		if (parm6)
+			crouch();
+		tracebox(at, self.mins, self.maxs, at, FALSE, self);
 		if (!trace_startsolid)
 		{
 			setorigin(self, at);
@@ -104,6 +120,7 @@ void() PutClientInServer =
 			return;
 		}
 	}
+	stand();
 	start = find_start();
 	setorigin(self, start.origin + '0 0 1');
 	self.angles = self.v_angle = start.angles;
@@ -114,19 +131,6 @@ void() ClientConnect = { centerprint(self, "This level is for looking around.\nT
 void() ClientDisconnect = {};
 void() ClientKill = { PutClientInServer(); };
 void() StartFrame = {};
-
-void() crouch =
-{
-	if (self.is_crouched)
-		return;
-	self.is_crouched = TRUE;
-	self.maxspeed = 107;
-	self.view_ofs_z = crouches_eyes;
-	setsize(self, crouches_low, crouches_high);
-	// The feet stay on the floor, and come up in the air.
-	if (self.flags & FL_ONGROUND)
-		setorigin(self, self.origin - '0 0 1' * (crouches_low_z - stands_low_z));
-};
 
 void() get_up =
 {
@@ -214,7 +218,7 @@ void() climb =
 	makevectors(turn);
 	wish = v_forward * self.movement_x + v_right * self.movement_y;
 	up = wish * self.ladder_way;
-	wish = normalize(wish - self.ladder_way * up) * 100;
+	wish = (wish - self.ladder_way * up) * (100 / (vlen(wish) + 1));
 	if (self.v_angle_x > 30)
 		up = -up;
 	up = up + self.movement_z;
@@ -275,6 +279,15 @@ void() step_on_lift =
 		return;
 	before = self.stood_on;
 	self.stood_on = self.groundentity;
+	if (self.groundentity.is_car && self.groundentity.state == SHUT)
+	{
+		player = self;
+		self = self.groundentity;
+		self.state = OPENING;
+		car_goes_on();
+		self = player;
+		return;
+	}
 	if (!self.groundentity.is_lift)
 		return;
 	self.groundentity.has_carried = TRUE;

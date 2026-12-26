@@ -17,6 +17,23 @@
 // Someone who has just come in stands in the way out at times. It works again once they have left it.
 .float no_exit_until;
 
+// Quake and Quake II leave some things out by how hard the game is. In Half-Life the same flags say something else.
+void(void() makes) CheckSpawn =
+{
+	local float hardness, leaves_out;
+
+	hardness = cvar("skill");
+	leaves_out = 512;
+	if (hardness < 0.5)
+		leaves_out = 256;
+	else if (hardness > 1.5)
+		leaves_out = 1024;
+	if (!is_half_life && self.spawnflags & leaves_out)
+		remove(self);
+	else
+		makes();
+};
+
 void() worldspawn =
 {
 	is_half_life = infokey(world, "*bspversion") == "30";
@@ -58,9 +75,6 @@ void() info_player_start = {};
 void() info_landmark = {};
 void() info_teleport_destination = {};
 void() misc_teleporter_dest = {};
-
-// Breaks what's in front of whoever fires.
-.float breaks;
 
 void() func_breakable =
 {
@@ -174,12 +188,48 @@ void(entity e, entity to) teleport =
 	e.flags = e.flags - (e.flags & FL_ONGROUND);
 };
 
+// These two only tell others what to do.
+void() trigger_auto = {};
+.string calls;
+void() multi_manager = { self.calls = strzone(__fullspawndata); };
+
+// Whether the start of a level calls something, itself or through others. Those have a key for each that they call.
+float(string name, float steps) comes_by_itself =
+{
+	local entity e;
+	local string key;
+
+	if (steps > 8)
+		return FALSE;
+	key = strcat("\t\"", name, "\" ");
+	for (e = find(world, classname, "trigger_auto"); e != world; e = find(e, classname, "trigger_auto"))
+		if (e.target == name)
+			return TRUE;
+	for (e = find(world, classname, "multi_manager"); e != world; e = find(e, classname, "multi_manager"))
+		if (e.targetname != "" && strstrofs(e.calls, key) >= 0)
+			if (comes_by_itself(e.targetname, steps + 1))
+				return TRUE;
+	return FALSE;
+};
+
+// Half-Life's teleporters can wait for others to turn them on. That may be the end of the game, which doesn't come here.
+.string master;
+
 void() teleport_touch =
 {
 	local entity to;
 
 	if (!(other.flags & FL_CLIENT))
 		return;
+	if (self.master != "")
+	{
+		if (!comes_by_itself(self.master, 0))
+		{
+			remove(self);
+			return;
+		}
+		self.master = "";
+	}
 	to = find(world, targetname, self.target);
 	if (to != world)
 		teleport(other, to);
@@ -197,6 +247,9 @@ void() misc_teleporter =
 	self.touch = teleport_touch;
 	setsize(self, '-8 -8 8', '8 8 24');
 };
+
+// In the game they move for whoever pushes them. Here a shot gets them out of the way.
+void() func_pushable = { func_breakable(); };
 
 void() push_touch =
 {
@@ -224,7 +277,20 @@ void() trigger_push =
 	}
 	else if (!is_half_life)
 		self.speed = self.speed * 10;
+	if (is_half_life && self.spawnflags & 2)
+		return;
 	self.touch = push_touch;
+};
+
+// The mark of this name. What goes to the other level with the player has the name too.
+entity(string name) find_mark =
+{
+	local entity mark;
+
+	for (mark = find(world, targetname, name); mark != world; mark = find(mark, targetname, name))
+		if (mark.classname == "info_landmark")
+			return mark;
+	return world;
 };
 
 // Goes to another level. In Half-Life both have a mark in the same place, and players keep how far they are from it.
@@ -242,7 +308,7 @@ void() leave =
 	if (self.landmark != "")
 	{
 		forceinfokey(world, "spot", self.landmark);
-		mark = find(world, targetname, self.landmark);
+		mark = find_mark(self.landmark);
 		if (mark != world)
 			other.left_by = mark;
 	}
@@ -251,10 +317,41 @@ void() leave =
 	changelevel(self.map);
 };
 
+void() trigger_transition = { be_trigger(); };
+
+// Half-Life's lifts between two levels: the way out is somewhere in the ceiling, for a button to call. The space that goes to the
+// other level with the player is the cabin, and leads there at once.
+void() find_cabin =
+{
+	local entity e;
+
+	for (e = find(world, classname, "trigger_transition"); e != world; e = find(e, classname, "trigger_transition"))
+	{
+		if (e.targetname != self.landmark || vlen(e.size) > 600)
+			continue;
+		e.map = self.map;
+		e.landmark = self.landmark;
+		e.touch = leave;
+		remove(self);
+		return;
+	}
+};
+
 void() trigger_changelevel =
 {
 	be_trigger();
 	self.touch = leave;
+	if (!is_half_life)
+		return;
+	if (self.targetname != "" && self.landmark != "")
+	{
+		self.think = find_cabin;
+		self.nextthink = time + 0.3;
+		return;
+	}
+	// It waits to be called, but has no name.
+	if (self.spawnflags & 2)
+		remove(self);
 };
 
 // What calls it in the game leads out here.
