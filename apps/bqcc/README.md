@@ -10,7 +10,8 @@ blood build bqcc.main
 | Command | What it does |
 |---|---|
 | `bqcc` | Compiles `progs.src` in the current folder |
-| `bqcc path/to/progs.src`, `bqcc path/to` | Compiles the files that it lists. Its first line says where the program goes |
+| `bqcc path/to/progs.src` | Compiles the files that it lists. Its first line says where the program goes |
+| `bqcc path/to` | Compiles the `progs.src` in that folder, or else the game in its Blood files |
 | `bqcc server csqc/csprogs.src` | Compiles several programs at once. If one is wrong, the others are still written |
 | `bqcc a.qc b.qc` | Compiles these files, in order, to `progs.dat` |
 | `bqcc a.blood b.blood` | Compiles the game in these Blood files, to `progs.dat` |
