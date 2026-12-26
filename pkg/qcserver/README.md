@@ -88,7 +88,7 @@ The other way round, two saves that FTEQW made load here and play on. A save fro
 | Folder | What's in it |
 |---|---|
 | [server.blood](server.blood) | The server, and which part of it answers each builtin |
-| `world/` | The level: its shape, the entities it starts with, and who is where in it |
+| `world/` | The level: its shape, with trees for boxes of four sizes or Hexen II's six, the entities it starts with, and who is where in it |
 | `physics/` | How things move |
 | `game/` | Starting levels, running frames, players |
 | `view/` | What a player sees |
