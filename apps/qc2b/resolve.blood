@@ -143,7 +143,7 @@ priv fn Program.hold_functions(mut p: Program) {
             continue
         }
         let ty = p.function_type(i)
-        let value: Option<Term> = if p.functions[i].is_blank { .None } else { .Some(Term { at: 0, ty: ty.clone(), kind: .Function(i) }) }
+        let value: Option<Term> = if p.functions[i].is_blank { p.functions[i].first.clone() } else { .Some(Term { at: 0, ty: ty.clone(), kind: .Function(i) }) }
         holders.slots.insert(i, p.add_slot(Slot { name: p.functions[i].name.clone(), ty, home: .Global, at: p.functions[i].at, value }))
     }
     for i in p.functions.ids() {
@@ -151,6 +151,10 @@ priv fn Program.hold_functions(mut p: Program) {
             let _ = p.notes.insert((p.functions[i].at, .Unsupported { what: "an animation that goes on with a function that's assigned to" }))
         }
         p.functions[i].steps = holders.steps(p.functions[i].steps)
+    }
+    for slot in p.slots.values_view() {
+        let is_early = slot.value is .Some(value) && value.any { part => part.kind is .Function(i) && p.functions[i].is_blank }
+        if is_early { let _ = p.notes.insert((slot.at, .Unsupported { what: "a first value that's another variable's, which comes later" })) }
     }
 }
 
@@ -167,7 +171,7 @@ priv fn Holders.term(holders: Holders, term: Term) -> Term {
 }
 
 /// Marks every slot that something assigns to, and forgets how any was worked out if Blood can't say it. One for
-/// functions counts too, as Blood has no constant that holds one.
+/// a function that starts with none counts too, as a constant would never have any.
 priv fn Program.find_writes(mut p: Program) {
     let written: Set<SlotId> = Set.new()
     for f in p.functions.values_view() {
@@ -176,12 +180,17 @@ priv fn Program.find_writes(mut p: Program) {
         }
     }
     for i in p.slots.ids() {
-        p.slots[i].is_written = written.contains(i) || (p.slots[i].home == .Global && p.slots[i].ty is .Function(_, _))
+        p.slots[i].is_written = written.contains(i) || (p.slots[i].home == .Global && p.slots[i].ty is .Function(_, _) && !p.starts_with_function(i))
     }
     for i in p.slots.ids() {
         let is_settled = p.is_constant(i) && p.slots[i].formula is .Some(formula) && !formula.any { term => term.kind is .Read(other) && !p.is_number(other) }
         if !is_settled { p.slots[i].formula = .None }
     }
+}
+
+/// Whether a slot has a function in it from the start.
+pub fn Program.starts_with_function(p: Program, slot: SlotId) -> bool {
+    p.slots[slot].value is .Some(value) && value.any { part => part.kind is .Function(_) }
 }
 
 /// Sees to it that every default is a constant, and refuses those that only a running program knows.
@@ -240,9 +249,9 @@ priv fn unsayable(ty: quakec.Type) -> Option<str> {
     }
 }
 
-/// Adds a slot, and for one that holds functions the slots that those take.
+/// Adds a slot, and for one that holds functions, or an array of them, the slots that those take.
 pub fn Program.add_slot(mut p: Program, move slot: Slot) -> SlotId {
-    let held = if slot.ty is .Field(of) { of.clone() } else { slot.ty.clone() }
+    let held = if slot.ty is .Field(of) | .Array(of, _) { of.clone() } else { slot.ty.clone() }
     if held is .Function(result, params) {
         for param in params.list {
             slot.signature.push(p.add_slot(Slot { name: param.name.clone(), ty: param.ty.clone(), home: .Passed, at: slot.at }))
@@ -281,16 +290,16 @@ priv fn Resolver.global(mut r: Resolver, declarator: quakec.Declarator, ty: quak
     // One that was used before this has no place yet.
     if r.program.slots[slot].at.line == 0 { r.program.slots[slot].at = r.spot(declarator.id) }
     match declarator.value {
-        .Some(.Expr(e)) => {
+        .Some(.Expr(e)) if declarator.other_name(ty) is .None => {
             r.program.slots[slot].value = r.known(declarator.name, e, ty)
             // An enum's constant that only counts on from the last one says no more than its number.
             if ty is .Float && !(e.kind is .Literal(_)) && e.id != declarator.id { r.program.slots[slot].formula = .Some(r.term(e)) }
         }
         .Some(.List(id, items)) => {
-            let values = [r.known(name, e, of) ?? nothing_of(e.id, .Float) for (name, e, of) in listed(declarator.name, ty, items)]
+            let values = [r.known(name, e, of) ?? nothing_of(e.id, of) for (name, e, of) in listed(declarator.name, ty, items)]
             r.program.slots[slot].value = .Some(list_of(id, ty, items, values))
         }
-        .Some(.Builtin(_) | .Named(_, _) | .Body(_) | .Member(_, _, _)) | .None => {}
+        .Some(_) | .None => {}
     }
 }
 
@@ -311,8 +320,31 @@ priv fn Resolver.global_slot(mut r: Resolver, name: str, ty: quakec.Type) -> Slo
 
 /// What a global starts with, worked out.
 priv fn Resolver.known(mut r: Resolver, name: str, e: quakec.Expr, ty: quakec.Type) -> Option<Term> {
-    let value = r.scope.set_value(name, e, ty)?
-    .Some(r.literal(e.id, value))
+    if r.scope.set_value(name, e, ty) is .Some(value) { return .Some(r.literal(e.id, value).fitted(ty)) }
+    // The rest of what `quakec.check` lets through is a function, or what another global starts with.
+    let value = r.program.first_value(r.term(e))
+    if value is .None { r.refuse(e.id, "a first value that's a place or a field") }
+    value
+}
+
+/// What a term comes to before the program starts, if it's a function or a part of a global.
+priv fn Program.first_value(p: Program, term: Term) -> Option<Term> {
+    match term.kind {
+        .Function(i) if p.functions[i].is_blank => .Some(p.functions[i].first.clone() ?? nothing_of(term.at, term.ty))
+        .Function(_) | .Number(_) | .Vector(_) | .Text(_) | .Frame(_, _) => .Some(term.clone())
+        .Read(slot) => .Some(p.slots[slot].value.clone() ?? nothing_of(term.at, term.ty))
+        .Index(whole, Term { kind: .Number(n), .. }) => if p.first_value(whole)?.kind is .List(parts) { parts.get_cloned(n.to_u64()) } else { .Some(nothing_of(term.at, term.ty)) }
+        .Part(whole, axis) => if p.first_value(whole)?.kind is .Vector(v) { .Some(term.with_kind(.Number(match axis { .X => v[0], .Y => v[1], .Z => v[2] }))) } else { .None }
+        .Inner(whole, slot) => {
+            let .List(parts) = p.first_value(whole)?.kind else { return .None }
+            let members = p.members(whole.ty)
+            for i in 0..parts.len() {
+                if members.get_cloned(i) == .Some(slot) { return .Some(parts[i].clone()) }
+            }
+            .None
+        }
+        _ => .None
+    }
 }
 
 /// Gives a name its meaning before its declaration, as `autoproto` allows.
@@ -354,8 +386,11 @@ priv fn Resolver.function(mut r: Resolver, declarator: quakec.Declarator, result
             let _ = r.bodies.insert(index)
             r.define(index, params, body, [])
         }
-        // Only zero is known when a program is compiled.
-        .Expr(_) | .List(_, _) | .Member(_, _, _) => r.program.functions[index].is_blank = true
+        .Expr(e) => {
+            r.program.functions[index].first = r.known(declarator.name, e, .Function(result.clone(), params.clone()))
+            r.program.functions[index].is_blank = true
+        }
+        .List(_, _) | .Member(_, _, _) => r.program.functions[index].is_blank = true
     }
 }
 

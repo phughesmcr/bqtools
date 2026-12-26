@@ -130,6 +130,7 @@ pub fn func_pump(mut w: World, me: qc.Entity) {
 | `typedef vector place;`, `place p;` | The type itself: `qc.Vec3` |
 | `typedef struct { string mdl; float yaw; } pose;` | `struct Pose { mdl: str = "", yaw: f32 = 0.0 }` |
 | `float counts[4];`, `string names[] = {"a", "b"};` | `[f32; 4]`, in the world, and a `const` that's a `[str; 2]` |
+| `void() steps[] = {rise, fall};`, `steps[0] ();` | `fn steps() -> [Option<fn(mut World, qc.Entity)>; 2]`, and `steps()[0]`: Blood's constants can't hold functions. The same goes for a `struct` with one in it |
 | `counts[i]` | `w.counts[i.to_u64()]` if `i` is known to be in it. Otherwise `w.counts[std.num.min(i.to_u64(), w.counts.len() - 1)]`: past the end QuakeC takes the last one, and Blood stops |
 | `void(float how = 1) f`, `f ()` | `fn f(mut w: World, how: f32 = 1.0)`, `f(mut w)`. A function that a parameter has by default is written in the call: Blood 0.0.23 doesn't take one there |
 | `void(float a, optional float b) f`, `f (1)` | `f(mut w, 1.0, 0.0)` |
@@ -178,8 +179,10 @@ With `--std qcc` it also tells you what id's compiler loses:
 - **What's left over from a division, to the last bit.** Blood's `%` is exact. `fteqcc` works it out from a rounded division, which can be off by a hair when the numbers aren't whole.
 - **Comparisons with what isn't a number.** `!(a > b)` becomes `a <= b`, and those differ if a sum such as `0 / 0` went into either.
 - **Functions held in variables, compared.** A field and a function's name can be compared, and what's copied from one field to another takes the answer along. Two fields can't be compared, nor can a field that's set from a variable that could hold the function. That's refused.
-- **A variable for functions that has one in it from the start**, as in `void() held = { dprint ("on"); };` with `held = self.think` below it, if something may call the first one. Blood can't have a field of `World` start with a function that takes a `World`. Refused, as are setting one of the engine's functions to another, and an animation whose next function is assigned to.
+- **A variable for functions that has one in it from the start**, as in `void() held = { dprint ("on"); };` with `held = self.think` below it, if something may call the first one, or in a list of them that's written to. Blood can't have a field of `World` start with a function that takes a `World`. Refused, as are a variable that's a `struct` with a function in it, if the game writes to it, setting one of the engine's functions to another, and an animation whose next function is assigned to.
 - **A monster's function that's called for a door.** Where a field is compared with a function, the answer is only noted for entities that may have held that function, going by what each starts out as. If some entities run a function of their own accord, and something also calls it for one that it found, that one is taken to be of the same kind.
+- **A function that's copied between `think` and `use`, `touch` or `blocked`.** The engine calls the first without an `other`, so they have different types. Refused.
+- **Arrays in a function**, as in `local float order[8];`, arrays as fields, and a `union`. Refused.
 - **Another name for a field**, as in `.float t_length = length;`, an `int`, a `__variant`, and a `$flush` after a `$frame` line. Refused.
 - **The engine's enums as plain numbers**, where two of them are compared for which is more, as in `self.solid > other.solid`, a channel or a range is compared so with anything, or one is given a number that it has no name for, as in `self.solid = 2.5`. Only channels and ranges can be any number. Refused.
 - **Classes, and an `accessor` with properties.** Refused.
