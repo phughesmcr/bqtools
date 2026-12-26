@@ -1,0 +1,87 @@
+/// Orders from whoever runs the server and sits somewhere else: `rcon`, as players of QuakeWorld know it.
+///
+/// `qw.Order` says how a server knows whose they are. Nobody hears why an order was refused, or whether this server takes any.
+namespace bqserver
+
+/// Who may give orders from elsewhere.
+struct Remote {
+    /// Whoever knows this may. As long as it's empty, nobody may.
+    password: str = ""
+    /// The last orders. The network can bring one twice, and so can somebody who has listened.
+    done: Vec<qw.Order> = []
+    /// How many wrong ones to look at.
+    tries: ratelimit.Limiter = ratelimit.Limiter.new(TRIES)
+}
+
+/// So many tries a second, and so many at once, whoever sends them: an address can be made up.
+priv const TRIES: ratelimit.Config = ratelimit.Config.per_second(10, 50)
+
+/// At ten tries a second, eight letters that are no word last longer than any server.
+priv const SHORTEST_PASSWORD: u64 = 8
+
+/// How many seconds the clocks of the two machines may be apart, with the way in between. An order that's older is no good.
+priv const CLOCKS_APART: i64 = 60
+
+priv const REFUSAL: str = "No. The password or the clock is wrong, or there's no rcon.\n"
+
+/// What a packet has room for, and how much of a long answer goes out.
+priv const PORTION: u64 = 1200
+priv const LONGEST_ANSWER: u64 = 65_536
+
+/// Takes a packet that came at `time`, in seconds since 1970. Returns what whoever sits at the server should know.
+pub fn Hosting.receive(mut h: Hosting, now: u64, time: i64, from: std.sys.SocketAddr, packet: [u8]) -> Vec<str> needs { std.sys.Fs, qcvm.Console } {
+    let .Some(order) = qw.Order.read(packet) else {
+        h.service.host.receive(now, from, packet)
+        return []
+    }
+    if h.service.host.banned.contains(from.ip()) || h.remote.tries.available_tokens(now) == 0 || h.remote.done.contains(order) { return [] }
+    if !h.remote.accepts(order, time) {
+        let _ = h.remote.tries.allow(now)
+        let refusal = qw.Answer.Print { text: std.bytes.of_str(REFUSAL) }.write()
+        if refusal.len() <= packet.len() { h.service.host.write_to(from, refusal) }
+        return if h.known.insert("rcon") { ["refused an rcon from ${from.text()}, and won't say so again on this level"] } else { [] }
+    }
+    let command = order.command()
+    h.remote.done.retain { done => done.time >= time - CLOCKS_APART }
+    h.remote.done.push(move order)
+    let answer = h.obey_from_afar(command)
+    for portion in move portions(answer) { h.service.host.write_to(from, qw.Answer.Print { text: portion }.write()) }
+    ["${from.text()} rcon: ${serve.readable(std.bytes.of_str(command))}"]
+}
+
+priv fn Remote.accepts(r: Remote, order: qw.Order, time: i64) -> bool {
+    !r.password.is_empty() && order.time >= time - CLOCKS_APART && order.time <= time + CLOCKS_APART && order.is_sealed_with(std.bytes.of_str(r.password))
+}
+
+/// Does what the order says. The answer is all that would have shown here.
+priv fn Hosting.obey_from_afar(mut h: Hosting, command: str) -> str needs { std.sys.Fs, qcvm.Console } {
+    // The new password could be read on the way.
+    if console.Line.from_text(std.bytes.of_str(command)) is .Some(line) && AdminCommand.from_name(line.verb) is .Some(.RconPassword) {
+        return "The password can only be changed at the server itself.\n"
+    }
+    provide { Hearing.Console } {
+        let answer = h.obey(command)
+        let printed = std.text.from_utf8_lossy(Hearing.heard())
+        if printed.is_empty() && answer.is_empty() { "Done.\n" } else { "$printed$answer" }
+    }
+}
+
+/// The answer in pieces that each fit into a packet.
+priv fn portions(answer: str) -> Vec<Vec<u8>> {
+    let bytes = std.bytes.of_str(answer)
+    let rest = bytes[..std.num.min(bytes.len(), LONGEST_ANSWER)]
+    let found: Vec<Vec<u8>> = []
+    while !rest.is_empty() {
+        let end = std.num.min(rest.len(), PORTION)
+        found.push(rest[..end].to_vec())
+        rest = rest[end..]
+    }
+    found
+}
+
+/// Sets the password, or with an empty one ends all this. Returns what's wrong with it, if anything is.
+fn Hosting.choose_password(mut h: Hosting, password: str) -> str {
+    if !password.is_empty() && password.len() < SHORTEST_PASSWORD { return "A password needs at least $SHORTEST_PASSWORD letters.\n" }
+    h.remote.password = password.clone()
+    if password.is_empty() { "There's no rcon now.\n" } else { "" }
+}

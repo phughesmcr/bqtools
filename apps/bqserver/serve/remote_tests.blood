@@ -1,0 +1,109 @@
+namespace bqserver
+
+priv const WHEN: i64 = 1_700_000_000
+priv const PASSWORD: [u8] = b"swordfish"
+
+/// Somebody at another machine, who sends an order at `WHEN`. Returns what came back, and what the server's console shows.
+priv fn Evening.receive_order(mut v: Evening, packet: [u8], from: std.sys.SocketAddr) -> (Vec<str>, Vec<str>) needs { std.sys.Fs, qcvm.Console } {
+    let news = v.h.receive(v.now, WHEN, from, packet)
+    let answers = [read_print(letter.bytes) for letter in v.h.service.host.take_letters() if letter.to == from]
+    (answers, news)
+}
+
+priv fn read_print(packet: [u8]) -> str {
+    if qw.Answer.read(packet) is .Some(.Print { text }) { std.text.from_utf8_lossy(text).trim() } else { "?" }
+}
+
+priv fn afar() -> std.sys.SocketAddr { std.sys.SocketAddr.localhost(4444) }
+
+test "whoever knows the password runs the server from elsewhere" {
+    provide { LevelsInMemory } {
+        let v = open(Offer { commands: ["rcon_password swordfish"], ..offer() })?
+        let (answers, news) = v.receive_order(qw.order_packet(PASSWORD, b"fraglimit 20", WHEN), afar())
+        assert answers == ["Done."] && news == ["127.0.0.1:4444 rcon: fraglimit 20"]
+        assert v.h.game.server.setting_text("fraglimit") == "20"
+        // What the game prints comes back too.
+        let (answers, _) = v.receive_order(qw.order_packet(PASSWORD, b"fraglimit", WHEN), afar())
+        assert answers.len() == 1 && answers[0].contains("fraglimit") && answers[0].contains("20")
+        let (answers, _) = v.receive_order(qw.order_packet(PASSWORD, b"help", WHEN), afar())
+        assert std.text.join(answers, "").contains("changelevel NAME")
+    }
+}
+
+test "a wrong order hears the same whatever was wrong, and does nothing" {
+    provide { LevelsInMemory } {
+        let v = open(offer())?
+        let right = qw.order_packet(PASSWORD, b"fraglimit 20", WHEN)
+        let (without, _) = v.receive_order(right, afar())
+        assert v.h.obey("rcon_password swordfish") == ""
+        let (wrong, news) = v.receive_order(qw.order_packet(b"swordfisH", b"fraglimit 20", WHEN), afar())
+        let (old, _) = v.receive_order(qw.order_packet(PASSWORD, b"fraglimit 20", WHEN - 61), afar())
+        let (early, _) = v.receive_order(qw.order_packet(PASSWORD, b"fraglimit 20", std.i64.MAX), afar())
+        assert [without, wrong, old, early].all { answers => answers == [REFUSAL.trim()] }
+        // An answer to somebody who may have made up the address isn't longer than what they sent.
+        let (short, _) = v.receive_order(b"\xff\xff\xff\xffrcon swordfish fraglimit 20", afar())
+        assert short.is_empty() && news.is_empty() && v.h.game.server.setting_text("fraglimit") == "0"
+        assert v.h.obey("rcon_password \"\"") == "There's no rcon now.\n"
+        let (off, _) = v.receive_order(right, afar())
+        assert off == [REFUSAL.trim()]
+    }
+}
+
+test "an order that comes twice counts once" {
+    provide { LevelsInMemory } {
+        let v = open(Offer { commands: ["rcon_password swordfish"], ..offer() })?
+        let order = qw.order_packet(PASSWORD, b"fraglimit 20", WHEN)
+        let _ = v.receive_order(order, afar())
+        assert v.h.obey("fraglimit 5") == ""
+        let (answers, news) = v.receive_order(order, std.sys.SocketAddr.localhost(5555))
+        assert answers.is_empty() && news.is_empty() && v.h.game.server.setting_text("fraglimit") == "5"
+    }
+}
+
+test "after some wrong tries, nobody is heard for a moment" {
+    provide { LevelsInMemory } {
+        let v = open(Offer { commands: ["rcon_password swordfish"], ..offer() })?
+        let refusals: u64 = 0
+        for i in 0..200 {
+            let (answers, _) = v.receive_order(qw.order_packet(std.bytes.of_str("guess $i"), b"status", WHEN), afar())
+            refusals += answers.len()
+        }
+        assert refusals == 50
+        let right = qw.order_packet(PASSWORD, b"fraglimit 20", WHEN)
+        let (answers, _) = v.receive_order(right, afar())
+        assert answers.is_empty()
+        v.now += net.SECOND
+        let (answers, _) = v.receive_order(right, afar())
+        assert answers == ["Done."]
+    }
+}
+
+test "a password is long, and only set at the server itself" {
+    provide { LevelsInMemory } {
+        let v = open(offer())?
+        assert v.h.obey("rcon_password short").contains("at least 8") && v.h.remote.password.is_empty()
+        assert v.h.obey("rcon_password swordfish") == ""
+        let (answers, _) = v.receive_order(qw.order_packet(PASSWORD, b"rcon_password something-else", WHEN), afar())
+        assert answers == ["The password can only be changed at the server itself."] && v.h.remote.password == "swordfish"
+        // Nor can the game's program read it.
+        assert v.h.game.server.setting_text("rcon_password") == ""
+    }
+}
+
+test "somebody who is banned gives no orders" {
+    provide { LevelsInMemory } {
+        let v = open(Offer { commands: ["rcon_password swordfish", "ban 127.0.0.1"], ..offer() })?
+        let (answers, _) = v.receive_order(qw.order_packet(PASSWORD, b"unban 127.0.0.1", WHEN), afar())
+        assert answers.is_empty() && v.h.service.host.banned.len() == 1
+    }
+}
+
+test "junk after rcon does no harm" (junk: [u8; 90]) {
+    provide { LevelsInMemory } {
+        let v = open(Offer { commands: ["rcon_password swordfish"], ..offer() })?
+        let packet = b"\xff\xff\xff\xffrcon ".to_vec()
+        packet.push_bytes(junk)
+        let (answers, _) = v.receive_order(packet, afar())
+        assert answers.len() <= 1 && v.h.remote.done.is_empty()
+    }
+}

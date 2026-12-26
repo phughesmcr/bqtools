@@ -11,8 +11,10 @@ pub struct Offer {
     pub program: Option<std.path.OsPath> = .None
     pub players: u64 = 8
     pub is_deathmatch: bool = false
-    /// Console commands to run before the first level.
+    /// Console commands to run at the start. Those for the game come before the first level.
     pub commands: Vec<str> = []
+    /// Where the banned addresses are, so that they last.
+    pub bans: Option<std.path.OsPath> = .None
     /// Whether players who lack the level's files get them from here.
     pub gives_files: bool = false
     /// What lists of servers show.
@@ -28,6 +30,12 @@ pub struct Hosting {
     pub is_over: bool = false
     /// What has gone wrong on this level, so that nobody has to read it in every frame.
     priv known: Set<str> = Set.new()
+    priv bans: Option<std.path.OsPath> = .None
+    /// The levels to play in turn, or none to go where the game does.
+    priv round: Vec<str> = []
+    /// Whether it was a command that asked for the next level, and not the game.
+    priv is_ordered: bool = false
+    priv remote: Remote = Remote {}
 }
 
 /// As often as id's Quake draws at most. A shorter frame would change how the game plays, and with a longer one, players
@@ -63,7 +71,7 @@ pub fn Hosting.open(offer: Offer, secret: std.crypto.SipKey) -> Hosting needs { 
     let game = engine.Game.new(open_program(program)?, engine.GameFiles.new(program, offer.map))
     try {
         game.server.command(std.bytes.of_str(if offer.gives_files { "set ${serve.GIVES} 1" } else { "set ${serve.GIVES} 0" }))?
-        for command in offer.commands { game.server.command(std.bytes.of_str(command))? }
+        for command in offer.commands { if !is_for_admin(command) { game.server.command(std.bytes.of_str(command))? } }
     } catch {
         kind => fail CliError { why: kind.message() }
     }
@@ -73,6 +81,7 @@ pub fn Hosting.open(offer: Offer, secret: std.crypto.SipKey) -> Hosting needs { 
     let is_chosen = game.server.setting_text("deathmatch") != "0" || game.server.setting_text("coop") != "0"
     if !is_chosen { game.server.change_setting(if offer.is_deathmatch { "deathmatch" } else { "coop" }, "1") }
     let host = net.Host.new(secret, offer.name, offer.address, offer.players, serve.sizes(offer.kind))
+    if offer.bans is .Some(path) { host.banned = read_bans(path)? }
     try {
         let _ = game.enter(engine.level_name(offer.map))?
         let translation = game.read_translation("")?
@@ -80,10 +89,19 @@ pub fn Hosting.open(offer: Offer, secret: std.crypto.SipKey) -> Hosting needs { 
             kind => fail engine.Error.Program { map: game.map.clone(), kind }
         }
         if game.mod_name() is .Some(name) { service.folder = name }
-        Hosting { game, service }
+        let h = Hosting { game, service, bans: offer.bans.clone() }
+        for command in offer.commands {
+            if is_for_admin(command) { qcvm.Console.print(std.bytes.of_str(h.obey(command))) ?? {} }
+        }
+        h
     } catch {
         e => fail CliError { why: e.message() }
     }
+}
+
+/// Whether a command is one of the server's own, which need a game that's open.
+priv fn is_for_admin(command: str) -> bool {
+    console.Line.from_text(std.bytes.of_str(command)) is .Some(line) && AdminCommand.from_name(line.verb) is .Some(_)
 }
 
 priv fn Hosting.run(mut h: Hosting, mut doors: Doors) needs { Machine, std.sys.Fs, std.sys.Stdio, qcvm.Console } fails { std.sys.IoError } {
@@ -97,7 +115,7 @@ priv fn Hosting.run(mut h: Hosting, mut doors: Doors) needs { Machine, std.sys.F
         now = std.sys.Clock.now()
         for _ in 0..MOST_PACKETS {
             let .Some((from, packet)) = doors.next_packet() else { break }
-            h.service.host.receive(now, from, packet)
+            for line in h.receive(now, std.sys.Clock.wall().ns / net.SECOND.to_i64(), from, packet) { std.sys.Stdio.write_out("$line\n")? }
         }
         if h.service.is_empty() || now >= next {
             for line in h.step(now) { std.sys.Stdio.write_out("$line\n")? }
@@ -124,7 +142,8 @@ pub fn Hosting.step(mut h: Hosting, now: u64) -> Vec<str> needs { std.sys.Fs, qc
         if event is .HostCommand { text } { news.push("unknown command: ${serve.readable(text).trim()}") }
     }
     h.service.tell(mut h.game.server, events, now)
-    if h.game.wanted_level() is .Some(map) { h.go_to(map, now, mut news) }
+    if h.game.wanted_level() is .Some(map) { h.go_to(h.next_level(map), now, mut news) }
+    h.is_ordered = false
     news
 }
 

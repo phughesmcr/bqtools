@@ -60,18 +60,44 @@ Players join from [bqwindow](../bqwindow/README.md), [bqclient](../bqclient/READ
 | `--players NUMBER` | How many can play: 8, or up to 16 |
 | `--downloads` | Players who lack the level or its models get them from here. That works with FTEQW and our own clients, and [id's own files stay](../../pkg/engine/README.md#what-a-guest-may-have). `sv_downloads 0` ends it |
 | `--name TEXT` | What lists of servers show |
-| `--command COMMAND` | A console command to run first, such as `'skill 2'` or `'fraglimit 20'`. It can be repeated |
+| `--config FILE` | A file of console commands to run first: see [below](#a-config-and-a-list-of-levels) |
+| `--command COMMAND` | One more of these, such as `'skill 2'` or `'fraglimit 20'`. It can be repeated |
+| `--bans FILE` | Where to keep the addresses that are banned, so that they stay out the next time too |
 | `--program FILE` | The game's program, if it isn't the one beside the level |
 | `--protocol NUMBER` | 999, or 666 for other engines and 15 for id's own Quake |
 | `--address IP:PORT` | Where to listen, such as `127.0.0.1:26000` for this machine alone |
 
-While it runs, it reads commands: `status`, `say`, `kick`, `ban`, `map`, `changelevel`, any setting, and `quit`. `help` has the list, and `kick "Ann" Good night` says why. Players can't use any of these: [serve](../../pkg/serve/README.md#players-are-strangers) says what they can do.
+While it runs, it reads commands: `status`, `say`, `kick`, `ban`, `map`, `changelevel`, `maps`, any setting, and `quit`. `help` has the list, and `kick "Ann" Good night` says why. Players can't use any of these: [serve](../../pkg/serve/README.md#players-are-strangers) says what they can do.
 
 It runs 72 frames a second, and rests while nobody plays. With two players on e1m1, it took about 1% of a core of an M4 Pro, and 58 MB. If both move without lag, it's 3%.
 
 - **A level that's missing doesn't end the game.** Everyone stays where they are, and starts over if the level was at its end.
-- **A ban lasts until the server ends**, and is for an address. So it can hit others in the same house.
+- **A ban is for an address**, so it can hit others in the same house. It lasts until the server ends, or for good with `--bans`.
 - **It isn't on any public list of servers**, and answers those who ask it directly.
+
+### A config and a list of levels
+
+```text
+// dm.cfg
+fraglimit 20; timelimit 15
+maps dm2 dm3 dm4 dm6
+rcon_password "a long one that nobody guesses"
+```
+
+`bqserver serve id1/pak1.pak:maps/dm2.bsp --deathmatch --config dm.cfg` runs this at the start. Settings of the game come before the first level, and the server's own commands after it. A mod's `server.cfg` doesn't run by itself, as it would in FTEQW: it's for somebody else's server.
+
+With `maps`, the levels take turns whenever a game ends. `map` and `changelevel` that you type go where they say, `restart` and `samelevel 1` stay on the level, and `maps off` goes where the game does.
+
+### From elsewhere
+
+With an `rcon_password`, whoever knows it can run the server from another machine. That works in FTEQW and in our own clients: `rcon_password "..."` and then `rcon status` or `rcon map dm3`. There's no `rcon` until you set one.
+
+- **The password doesn't go over the network**, only a sum over it, the time and the command. FTEQW and ezQuake know that as `cl_crypt_rcon`, which is on at first, and a password in plain letters is refused. The command and the answer can be read on the way.
+- **An order counts once.** Somebody who has listened can't send it again, nor change it. The clocks of the two machines may be a minute apart.
+- **Nobody hears what was wrong**, or whether there's an `rcon` at all. The answer is always the same, and never longer than the question.
+- **It looks at ten wrong tries a second**, after a first fifty, whoever sends them. More than that, and it hears nobody for a moment, the owner neither. What you type at the server always counts.
+- **Choose a long password.** Somebody who has listened can try words at home, as fast as their machine goes. It needs 8 letters at least. In a config, others on the machine don't see it, as they would see a `--command`.
+- **The password can only be changed at the server itself.** Programs of games can't read it.
 
 ## Who else plays?
 
