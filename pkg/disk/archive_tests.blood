@@ -1,0 +1,100 @@
+namespace disk
+
+/// A PAK with one file, for the tests of anything that reads them.
+pub fn pak_with(name: [u8], data: [u8]) -> Vec<u8> {
+    let pak = std.bytes.Bytes.new()
+    pak.push_str("PACK")
+    pak.push_u32_le((12 + data.len()).to_u32())
+    pak.push_u32_le(ENTRY_BYTES.to_u32())
+    pak.push_bytes(data)
+    pak.push_bytes(name)
+    pak.resize(12 + data.len() + NAME_BYTES, 0)
+    pak.push_u32_le(12)
+    pak.push_u32_le(data.len().to_u32())
+    pak.into_vec()
+}
+
+test "files are found inside a PAK" {
+    // `MemFs` stands in for the disk, so the test leaves nothing behind.
+    provide { std.sys.MemFs } {
+        let data = b"some bytes"
+        std.sys.Fs.write("/pak0.pak", pak_with("PROGS.DAT", data))?
+        assert members(std.path.OsPath.from_str("/pak0.pak"))? == [std.path.OsPath.from_str("PROGS.DAT")]
+        // Names match in any case, and `progs.dat` is what a PAK alone means.
+        assert std.bytes.eq(read(std.path.OsPath.from_str("/pak0.pak"))?, data)
+        assert std.bytes.eq(read(std.path.OsPath.from_str("/pak0.pak:progs.dat"))?, data)
+        for name in ["csprogs.dat", "progs.map"] {
+            let why = try {
+                let _ = read(std.path.OsPath.from_str("/pak0.pak:$name"))?
+                ""
+            } catch {
+                std.sys.IoError { .. } => "io"
+                e => e.message()
+            }
+            assert why == "the archive has no $name"
+        }
+    }
+}
+
+/// A ZIP with these files, one stored as it is and the next compressed.
+pub fn zip_with(files: [(str, [u8])]) -> Vec<u8> fails { zip.Error } {
+    let archive = zip.Archive.new()
+    let is_packed = false
+    for (name, data) in files {
+        archive.put(name, data, if is_packed { .Deflated } else { .Stored })?
+        is_packed = !is_packed
+    }
+    archive.to_bytes()
+}
+
+test "a ZIP is read like a PAK" {
+    provide { std.sys.MemFs } {
+        let shade = b"a shade of brown, a shade of brown, a shade of brown"
+        for path in ["/pak0.pk3", "/QuakeEX.KPF", "/mod.zip"] {
+            std.sys.Fs.write(path, zip_with([("progs.dat", b"code"), ("Textures/", b""), ("empty", b""), ("Textures/Wall.tga", shade)])?)?
+            let path = std.path.OsPath.from_str(path)
+            assert members(path)?.map { name => name.to_str_lossy() } == ["progs.dat", "empty", "Textures/Wall.tga"]
+            assert read(path)? == b"code"
+            assert read(join_archive_path(path, std.path.OsPath.from_str("textures/wall.tga")))? == shade
+            let none: Option<Vec<u8>> = try read(join_archive_path(path, std.path.OsPath.from_str("none")))
+            assert none is .None
+        }
+    }
+}
+
+test "a damaged ZIP says so, and one damaged file in it doesn't spoil the others" {
+    provide { std.sys.MemFs } {
+        let path = std.path.OsPath.from_str("/pak0.pk3")
+        let bytes = zip_with([("one", b"11111"), ("two", b"22222222222222222222")])?
+        // The first file's bytes come after its header of 30 bytes and its name.
+        bytes[33] = '2'
+        std.sys.Fs.write_os(path, bytes)?
+        let files = read_members(path, [std.path.OsPath.from_str("one"), std.path.OsPath.from_str("two")])?
+        assert files == [.Err("a damaged ZIP"), .Ok(b"22222222222222222222")]
+        for len in [0u64, 10, bytes.len() - 1] {
+            std.sys.Fs.write_os(path, bytes[..len].to_vec())?
+            let why = try {
+                let _ = members(path)?
+                ""
+            } catch {
+                std.sys.IoError { .. } => "io"
+                e => e.message()
+            }
+            assert why == "a damaged ZIP"
+        }
+    }
+}
+
+test "a part of a file is read without the rest" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.write("/loose", b"0123456789")?
+        std.sys.Fs.write("/pak0.pak", pak_with("packed", b"0123456789"))?
+        std.sys.Fs.write("/pak0.pk3", zip_with([("packed", b"0123456789")])?)?
+        for path in ["/loose", "/pak0.pak:packed", "/pak0.pk3:packed"] {
+            let path = std.path.OsPath.from_str(path)
+            assert read_part(path, 3, 4)? == b"3456"
+            assert read_part(path, 8, 4)? == b"89"
+            assert read_part(path, 20, 4)?.is_empty()
+        }
+    }
+}

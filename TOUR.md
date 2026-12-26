@@ -155,7 +155,7 @@ Each file's tests are beside it, in `*_tests.blood`. Three helpers make them sho
 Good ones to start with:
 
 - [qcvm/machine/run_tests.blood](pkg/qcvm/machine/run_tests.blood) captures what a program prints with `Stdio.Capture`. It also shows that a warm interpreter allocates nothing: `@budget(max_heap_allocs: 0)` stops the test at the first allocation.
-- [disk/pak_tests.blood](pkg/disk/pak_tests.blood) reads and writes files that only exist in memory, with `MemFs`.
+- [disk/archive_tests.blood](pkg/disk/archive_tests.blood) reads and writes files that only exist in memory, with `MemFs`.
 - [bqserver/cli/commands_tests.blood](apps/bqserver/cli/commands_tests.blood) plays a whole game that way. The commands can't tell, because they only ever asked for `std.sys.Fs`.
 - [qcvm/machine/expressions_tests.blood](pkg/qcvm/machine/expressions_tests.blood) makes up expressions, runs them on the VM, and checks the answers against Blood's own arithmetic.
 - [qcserver/world/level_tests.blood](pkg/qcserver/world/level_tests.blood) has a fuzz test. It takes a `std.Tape` of random choices, and Blood runs it many times. Try more with `blood test -k "damaged levels" --seeds 1000`.
