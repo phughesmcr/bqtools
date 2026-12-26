@@ -8,6 +8,8 @@ namespace qw
 pub struct Writer {
     priv base: protocol.Writer
     priv is_whole_game: bool = false
+    /// What the start of the level said.
+    priv extras: Extras = Extras {}
 }
 
 /// Writes what a server sends to a player, or a player to a server.
@@ -16,20 +18,27 @@ pub fn Writer.new() -> Writer { Writer { base: protocol.Writer.new(protocol.NETQ
 /// Writes a recording of the whole game.
 pub fn Writer.for_whole_game() -> Writer { Writer { is_whole_game: true, ..Writer.new() } }
 
+/// The same with additions. A `Welcome` changes them.
+fn Writer.with(move w: Writer, extras: Extras) -> Writer {
+    w.extras = extras
+    w.base.protocol = extras.protocol()
+    w
+}
+
 pub fn Writer.bytes(w: Writer) -> [u8] { w.base.bytes.view_of() }
 
 pub fn Writer.into_bytes(move w: Writer) -> Vec<u8> { w.base.bytes }
 
-/// Adds a message, or nothing at all if there's no way to say it: a sound with a number above 255, for example, or a
-/// message that only the other kind of recording has.
+/// Adds a message, or nothing at all if there's no way to say it: a sound with a number above 255 where the
+/// `Welcome` had no `Extras` for it, for example, or a message that only the other kind of recording has.
 pub fn Writer.push(mut w: Writer, message: Message) fails { protocol.Unfit } {
     let before = w.base.bytes.len()
     errdefer w.base.bytes.truncate(before)
     match message {
         .Common(common) => w.common(common)?
         .Welcome(welcome) => w.welcome(welcome)?
-        .Models(names) => w.names(MODELS, names)
-        .Sounds(names) => w.names(SOUNDS, names)
+        .Models(names) => w.names(if names.after > 255 { MORE_MODEL_NAMES } else { MODELS }, names)?
+        .Sounds(names) => w.names(if names.after > 255 { MORE_SOUND_NAMES } else { SOUNDS }, names)?
         .Print { kind, text } => {
             w.pair(PRINT, match kind {
                 .Pickup => 0
@@ -44,7 +53,7 @@ pub fn Writer.push(mut w: Writer, message: Message) fails { protocol.Unfit } {
         .PlayerTurn { player, angles } => {
             if !w.is_whole_game { fail protocol.Unfit {} }
             w.pair(TURN, player)
-            w.base.angles(.Bytes, angles)
+            w.base.angles(w.base.protocol.angles, angles)
         }
         .Entities { since, changes } => {
             if since is .Some(packet) { w.pair(CHANGED_ENTITIES, packet) } else { w.base.byte(ENTITIES) }
@@ -116,7 +125,7 @@ pub fn Writer.push(mut w: Writer, message: Message) fails { protocol.Unfit } {
         .Intermission { origin, angles } => {
             w.base.byte(INTERMISSION)
             w.base.place(origin)
-            w.base.angles(.Bytes, angles)
+            w.base.angles(w.base.protocol.angles, angles)
         }
     }
 }
@@ -155,6 +164,25 @@ priv fn Writer.common(mut w: Writer, message: protocol.Message) fails { protocol
         }
         .Sound(sound) => w.sound(sound)?
         .Music { track, .. } => w.pair(MUSIC, track)
+        .Turn { angles } if w.extras.has_mvdsv(WITH_REASON) && !w.is_whole_game => {
+            w.pair(TURN, 0)
+            w.base.angles(w.base.protocol.angles, angles)
+        }
+        .Static(look) if w.extras.has(SHORT_BASELINES) && look != protocol.Look {} => {
+            w.base.byte(SHORT_STATIC)
+            w.changes(0, protocol.Look {}.changes(look))?
+        }
+        .Baseline { entity, look } if w.extras.has(SHORT_BASELINES) && entity <= MOST_EXTRA_ENTITY && look != protocol.Look {} => {
+            w.base.byte(SHORT_BASELINE)
+            w.changes(entity, protocol.Look {}.changes(look))?
+        }
+        .Ambient { origin, sound, volume, attenuation } if sound > 255 && w.extras.has(MORE_SOUNDS) => {
+            w.pair(LARGE_AMBIENT, 1)
+            w.base.place(origin)
+            w.base.short(sound)?
+            w.base.byte(volume)
+            w.base.byte(to_64ths(attenuation))
+        }
         _ => {
             let start = w.base.bytes.len()
             w.base.push(message)?
@@ -167,8 +195,17 @@ priv fn Writer.common(mut w: Writer, message: protocol.Message) fails { protocol
 }
 
 priv fn Writer.sound(mut w: Writer, s: protocol.Sound) fails { protocol.Unfit } {
-    if s.entity > 1023 || s.channel > 7 || s.sound > 255 { fail protocol.Unfit {} }
-    let attenuation = std.num.clamp((s.attenuation * 64.0).round().to_i32_sat(), 0, 255).to_u8()
+    let attenuation = to_64ths(s.attenuation)
+    if s.entity > 1023 || s.channel > 7 || s.sound > 255 {
+        if !w.extras.has(MORE_SOUNDS) || s.channel > 255 { fail protocol.Unfit {} }
+        w.pair(LARGE_SOUND, ALL_OF_SOUND)
+        w.base.byte(s.volume)
+        w.base.byte(attenuation)
+        w.base.short(s.entity)?
+        w.base.byte(s.channel.to_u8())
+        w.base.short(s.sound)?
+        return w.base.place(s.origin)
+    }
     let bits = s.entity << 3 | s.channel
     if s.volume != 255 { bits |= HAS_VOLUME }
     if attenuation != 64 { bits |= HAS_ATTENUATION }
@@ -180,9 +217,20 @@ priv fn Writer.sound(mut w: Writer, s: protocol.Sound) fails { protocol.Unfit } 
     w.base.place(s.origin)
 }
 
+/// What a large sound says about itself: it has a volume and an attenuation, and two bytes each for entity and sound.
+priv const ALL_OF_SOUND: u8 = 27
+
+priv fn to_64ths(attenuation: f32) -> u8 { std.num.clamp((attenuation * 64.0).round().to_i32_sat(), 0, 255).to_u8() }
+
 priv fn Writer.welcome(mut w: Writer, welcome: Welcome) fails { protocol.Unfit } {
     if welcome.player.is_none() != w.is_whole_game { fail protocol.Unfit {} }
+    w.extras = welcome.extras
+    w.base.protocol = w.extras.protocol()
     w.base.byte(WELCOME)
+    for (name, flags) in w.extras.sets() {
+        w.base.bytes.push_u32_le(name)
+        w.base.bytes.push_u32_le(flags)
+    }
     w.base.bytes.push_u32_le(PROTOCOL)
     w.base.bytes.push_u32_le(welcome.count.to_u32())
     w.base.text(std.bytes.of_str(welcome.folder))
@@ -199,11 +247,15 @@ priv fn Writer.welcome(mut w: Writer, welcome: Welcome) fails { protocol.Unfit }
 }
 
 /// Names, and an empty one after them.
-priv fn Writer.names(mut w: Writer, code: u8, names: Names) {
-    w.pair(code, names.after)
+priv fn Writer.names(mut w: Writer, code: u8, names: Names) fails { protocol.Unfit } {
+    let has_room = w.extras.has(if code == MORE_SOUND_NAMES { MORE_SOUNDS } else { MORE_MODELS })
+    if names.after > 255 && !has_room { fail protocol.Unfit {} }
+    w.base.byte(code)
+    if names.after > 255 { w.base.short(names.after)? } else { w.base.byte(names.after.to_u8()) }
     for name in names.names { w.base.text(std.bytes.of_str(name)) }
     w.base.byte(0)
-    w.base.byte(names.next)
+    // Whoever reads it knows the upper byte.
+    w.base.byte((names.next & 0xff).to_u8())
 }
 
 priv fn Writer.player(mut w: Writer, p: Player) fails { protocol.Unfit } {
@@ -221,19 +273,37 @@ priv fn Writer.player(mut w: Writer, p: Player) fails { protocol.Unfit } {
     if p.weapon_frame != 0 { bits |= PLAYER_WEAPON_FRAME }
     if p.is_dead { bits |= DEAD }
     if p.is_gib { bits |= GIB }
+    if p.alpha != 0 && w.extras.has(WITH_ALPHA) { bits |= PLAYER_ALPHA | PLAYER_EXTRAS }
+    let (model, skin) = (p.model ?? 0, p.skin)
+    if w.extras.has(MORE_MODELS) && p.model is .Some(_) {
+        if skin >= LARGE_PLAYER_MODEL { fail protocol.Unfit {} }
+        if model > 255 {
+            model -= 256
+            skin |= LARGE_PLAYER_MODEL
+            bits |= PLAYER_SKIN
+        }
+    }
+    if model > 255 { fail protocol.Unfit {} }
 
     w.pair(PLAYER, p.player)
-    w.base.short(bits)?
-    w.base.place(p.origin)
+    w.base.short(bits & 0xffff)?
+    if bits & PLAYER_EXTRAS != 0 { w.base.byte((bits >> 16).to_u8()) }
+    for x in [p.origin.x, p.origin.y, p.origin.z] { w.coordinate(x) }
     w.base.byte(p.frame)
     if p.age != 0 { w.base.byte(p.age) }
     if p.step is .Some(step) { w.step_after(movement.Step {}, step) }
     for x in velocity {
         if x != 0.0 { w.base.signed_short(x) }
     }
-    for (bit, x) in [(PLAYER_MODEL, p.model ?? 0), (PLAYER_SKIN, p.skin), (PLAYER_EFFECTS, p.effects), (PLAYER_WEAPON_FRAME, p.weapon_frame)] {
+    let rest = [(PLAYER_MODEL, model.to_u8()), (PLAYER_SKIN, skin), (PLAYER_EFFECTS, p.effects), (PLAYER_WEAPON_FRAME, p.weapon_frame), (PLAYER_ALPHA, p.alpha)]
+    for (bit, x) in rest {
         if bits & bit != 0 { w.base.byte(x) }
     }
+}
+
+/// One number of the place of a player or an entity.
+priv fn Writer.coordinate(mut w: Writer, x: f32) {
+    if w.extras.has_mvdsv(FLOATS_FOR_BODIES) { w.base.float(x) } else { w.base.coordinate(x) }
 }
 
 priv fn Writer.player_update(mut w: Writer, p: PlayerUpdate) fails { protocol.Unfit } {
@@ -243,7 +313,8 @@ priv fn Writer.player_update(mut w: Writer, p: PlayerUpdate) fails { protocol.Un
         if p.origin[axis] is .Some(_) { bits |= UPDATE_ORIGIN[axis] }
         if p.angles[axis] is .Some(_) { bits |= UPDATE_ANGLES[axis] }
     }
-    let bytes = [(UPDATE_MODEL, p.model), (UPDATE_SKIN, p.skin), (UPDATE_EFFECTS, p.effects), (UPDATE_WEAPON_FRAME, p.weapon_frame)]
+    if (p.model ?? 0) > 255 { fail protocol.Unfit {} }
+    let bytes = [(UPDATE_MODEL, p.model.map { move x => x.to_u8() }), (UPDATE_SKIN, p.skin), (UPDATE_EFFECTS, p.effects), (UPDATE_WEAPON_FRAME, p.weapon_frame)]
     for (bit, x) in bytes {
         if x is .Some(_) { bits |= bit }
     }
@@ -254,7 +325,7 @@ priv fn Writer.player_update(mut w: Writer, p: PlayerUpdate) fails { protocol.Un
     w.base.short(bits)?
     w.base.byte(p.frame)
     for axis in p.origin {
-        if axis is .Some(x) { w.base.coordinate(x) }
+        if axis is .Some(x) { w.coordinate(x) }
     }
     for axis in p.angles {
         if axis is .Some(x) { w.base.angle(.Shorts, x) }
@@ -265,17 +336,38 @@ priv fn Writer.player_update(mut w: Writer, p: PlayerUpdate) fails { protocol.Un
 }
 
 priv fn Writer.entity_change(mut w: Writer, change: EntityChange) fails { protocol.Unfit } {
-    let (entity, changes) = match change {
-        .Gone { entity } => {
-            // Two bytes that are 0 would end the list.
-            if entity > ENTITY { fail protocol.Unfit {} }
-            return w.base.short(entity | GONE)?
-        }
-        .Changed { entity, changes } => (entity, changes)
+    match change {
+        .Gone { entity } => w.entity(entity, GONE, 0)?
+        // The level never changes like this, and two bytes that are 0 would end the list.
+        .Changed { entity: 0, .. } => fail protocol.Unfit {}
+        .Changed { entity, changes } => w.changes(entity, changes)?
     }
-    let bytes = [(MODEL, changes.model), (FRAME, changes.frame), (COLORMAP, changes.colormap), (SKIN, changes.skin), (EFFECTS, changes.effects)]
-    if entity == 0 || entity > ENTITY || (changes.model ?? 0) > 255 { fail protocol.Unfit {} }
-    let bits = entity
+}
+
+/// The largest number of an entity that has additions.
+priv const MOST_EXTRA_ENTITY: u32 = 2047
+
+/// The number of an entity with the bits that say what follows.
+priv fn Writer.entity(mut w: Writer, entity: u32, bits: u32, extra: u32) fails { protocol.Unfit } {
+    if entity > (if w.extras.has(MORE_ENTITIES) { MOST_EXTRA_ENTITY } else { ENTITY }) { fail protocol.Unfit {} }
+    // The entity's upper two bits are next to each other there too.
+    let more = extra | entity >> 9 << 5
+    if more >= 1 << 8 { more |= SECOND_BYTE }
+    let all = entity & ENTITY | bits
+    if more != 0 { all |= EXTRA_BITS }
+    if all >= 1 << 16 { all |= MORE_BITS }
+    w.base.short(all & 0xffff)?
+    if all & MORE_BITS != 0 { w.base.byte((all >> 16).to_u8()) }
+    if more != 0 { w.base.byte((more & 0xff).to_u8()) }
+    if more & SECOND_BYTE != 0 { w.base.byte((more >> 8).to_u8()) }
+}
+
+priv fn Writer.changes(mut w: Writer, entity: u32, changes: protocol.Changes) fails { protocol.Unfit } {
+    let is_large = (changes.model ?? 0) > 255
+    if is_large && !w.extras.has(MORE_MODELS) { fail protocol.Unfit {} }
+    let small_model: Option<u32> = if is_large { .None } else { changes.model }
+    let bytes = [(MODEL, small_model), (FRAME, changes.frame), (COLORMAP, changes.colormap), (SKIN, changes.skin), (EFFECTS, changes.effects)]
+    let (bits, extra): (u32, u32) = (0, 0)
     for (bit, x) in bytes {
         if x is .Some(_) { bits |= bit }
     }
@@ -283,16 +375,21 @@ priv fn Writer.entity_change(mut w: Writer, change: EntityChange) fails { protoc
         if changes.origin[axis] is .Some(_) { bits |= ORIGIN[axis] }
         if changes.angles[axis] is .Some(_) { bits |= ANGLES[axis] }
     }
-    if bits >= 1 << 16 { bits |= MORE_BITS }
-    w.base.short(bits & 0xffff)?
-    if bits & MORE_BITS != 0 { w.base.byte((bits >> 16).to_u8()) }
+    if is_large { extra |= HIGH_MODEL }
+    if changes.scale is .Some(_) && w.extras.has(WITH_SCALE) { extra |= SCALE }
+    if changes.alpha is .Some(_) && w.extras.has(WITH_ALPHA) { extra |= ALPHA }
+
+    w.entity(entity, bits, extra)?
+    if is_large { w.base.short(changes.model ?? 0)? }
     for (_, value) in bytes {
         if value is .Some(x) { w.base.byte((x & 0xff).to_u8()) }
     }
     for axis in 0..3 {
-        if changes.origin[axis] is .Some(x) { w.base.coordinate(x) }
-        if changes.angles[axis] is .Some(x) { w.base.angle(.Bytes, x) }
+        if changes.origin[axis] is .Some(x) { w.coordinate(x) }
+        if changes.angles[axis] is .Some(x) { w.base.angle(w.base.protocol.angles, x) }
     }
+    if extra & SCALE != 0 { w.base.byte(changes.scale ?? 16) }
+    if extra & ALPHA != 0 { w.base.byte(changes.alpha ?? 0) }
 }
 
 /// Either all of them have a number or none has.

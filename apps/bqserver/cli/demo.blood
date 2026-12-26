@@ -4,72 +4,121 @@ namespace bqserver
 /// What a recording has in it.
 priv struct Contents {
     recording: str
-    protocol: Option<protocol.Protocol> = .None
+    /// What the server and the player spoke.
+    protocol: protocol.Protocol = protocol.NETQUAKE
+    is_quakeworld: bool = false
     /// The files of its levels.
     levels: Vec<str> = []
     messages: u64 = 0
-    seconds: f32 = 0.0
-    /// Why the rest can't be read, if it can't.
-    refusal: Option<str> = .None
+    seconds: f64 = 0.0
 }
+
+/// Why the rest of a recording can't be read.
+priv struct Unreadable { why: str }
+
+/// How the names of recordings end: Quake's, those of a QuakeWorld player and those of a QuakeWorld server.
+priv const ENDINGS: [str; 3] = [".dem", ".qwd", ".mvd"]
+
+priv fn has_ending(name: [u8], ending: str) -> bool { std.bytes.ends_with(words.lower(name), ending) }
 
 /// Reads a recording, or every one in a PAK or a ZIP. It fails if any can't be read to its end.
 pub fn describe_demos(path: std.path.OsPath) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, CliError } {
     let paths: Vec<std.path.OsPath> = [path.clone()]
     if disk.is_archive(path.view_of()) {
         let names = open_directory(path)?
-        paths = [disk.join_archive_path(path, name) for name in names if std.bytes.ends_with(words.lower(name.view_of()), ".dem")]
+        paths = [disk.join_archive_path(path, name) for name in names if ENDINGS.any { ending => has_ending(name.view_of(), ending) }]
     }
     if paths.is_empty() { fail CliError.about(path, "no recordings") }
     let bad: u64 = 0
     for one in paths {
-        let contents = read_contents(engine.level_name(one), open_file(one)?)
-        contents.print()?
-        if contents.refusal is .Some(_) { bad += 1 }
+        let file = open_file(one)?
+        let c = Contents { recording: engine.level_name(one), is_quakeworld: !has_ending(one.view_of(), ".dem") }
+        let refusal: Option<str> = .None
+        try {
+            if has_ending(one.view_of(), ".qwd") {
+                c.read_player(file)?
+            } else if c.is_quakeworld {
+                c.read_whole_game(file)?
+            } else {
+                c.read_quake(file)?
+            }
+        } catch {
+            Unreadable { why } => refusal = .Some(why)
+        }
+        if refusal is .Some(_) { bad += 1 }
+        c.print(refusal)?
     }
     if bad > 0 { fail CliError { why: "$bad of ${paths.len()} recordings can't be read to the end" } }
 }
 
-/// Reads all of a recording, as far as it makes sense.
-priv fn read_contents(recording: str, file: [u8]) -> Contents {
-    let c = Contents { recording: recording.clone() }
-    try {
-        let r = demo.Reader.new(file)?
-        while r.next()? is .Some(frame) {
-            c.take(frame.messages) catch {
-                e => {
-                    c.refusal = .Some("${e.message()}, after ${c.messages} messages")
-                    return c
-                }
-            }
-        }
-    } catch {
-        e => c.refusal = .Some("${e.message()}, after ${c.messages} messages")
+/// Goes through Quake's own recording.
+priv fn Contents.read_quake(mut c: Contents, file: [u8]) fails { Unreadable } {
+    let r = demo.Reader.new(file) catch { e => fail Unreadable { why: e.message() } }
+    while (r.next() catch { e => fail Unreadable { why: e.message() } }) is .Some(frame) {
+        c.take(frame.messages) catch { e => fail Unreadable { why: e.message() } }
     }
-    c
+}
+
+/// Goes through what a QuakeWorld player recorded.
+priv fn Contents.read_player(mut c: Contents, file: [u8]) fails { Unreadable } {
+    let r = demo.QwdReader.new(file)
+    let listener = qw.Listener.new()
+    let start: Option<f32> = .None
+    while (r.next() catch { e => fail Unreadable { why: e.message() } }) is .Some(record) {
+        c.seconds = (record.seconds - (start ?? record.seconds)).to_f64()
+        if start is .None { start = .Some(record.seconds) }
+        let .Packet { bytes } = record.what else { continue }
+        // What was said outside of the connection has nothing about the game.
+        if qw.is_outside(bytes) { continue }
+        let .Some(arrival) = qw.Arrival.from_recording(bytes) else { continue }
+        let heard = listener.hear(arrival.number, arrival.bytes) catch { e => fail Unreadable { why: e.message() } }
+        c.take_quakeworld(heard)
+    }
+}
+
+/// Goes through what a QuakeWorld server recorded.
+priv fn Contents.read_whole_game(mut c: Contents, file: [u8]) fails { Unreadable } {
+    let r = demo.MvdReader.new(file)
+    let listener = qw.Listener.for_whole_game()
+    while (r.next() catch { e => fail Unreadable { why: e.message() } }) is .Some(record) {
+        let heard = listener.hear(record.frame, record.messages) catch { e => fail Unreadable { why: e.message() } }
+        c.seconds = record.milliseconds.to_f64() / 1000.0
+        c.take_quakeworld(heard)
+    }
 }
 
 /// Counts the messages that the server sent at once.
 priv fn Contents.take(mut c: Contents, bytes: [u8]) fails { protocol.Error } {
-    let r = protocol.Reader.new(c.protocol ?? protocol.NETQUAKE, bytes)
+    let r = protocol.Reader.new(c.protocol, bytes)
     while r.next()? is .Some(message) {
         c.messages += 1
         match message {
             .Welcome(welcome) => {
-                c.protocol = .Some(welcome.protocol)
-                let level = welcome.models.get_cloned(0) ?? "?"
-                c.levels.push(engine.level_name(std.path.OsPath.from_str(level)))
+                c.protocol = welcome.protocol
+                c.take_level(welcome.models)
             }
-            .Time(seconds) => c.seconds = std.num.max(c.seconds, seconds)
+            .Time(seconds) => c.seconds = std.num.max(c.seconds, seconds.to_f64())
             _ => {}
         }
     }
 }
 
-priv fn Contents.print(c: Contents) needs { std.sys.Stdio } fails { std.sys.IoError } {
+priv fn Contents.take_quakeworld(mut c: Contents, heard: qw.Heard) {
+    c.messages += heard.messages.len() + (if heard.sight is .Some(_) { 1 } else { 0 })
+    for message in heard.messages {
+        if message is .Models(names) && names.after == 0 { c.take_level(names.names) }
+    }
+}
+
+/// The first model is the level itself.
+priv fn Contents.take_level(mut c: Contents, models: Vec<str>) {
+    c.levels.push(engine.level_name(std.path.OsPath.from_str(models.get_cloned(0) ?? "?")))
+}
+
+priv fn Contents.print(c: Contents, refusal: Option<str>) needs { std.sys.Stdio } fails { std.sys.IoError } {
     let levels = words.printable(std.text.join(c.levels, ", "))
-    let number = (c.protocol ?? protocol.NETQUAKE).number()
-    let seconds = std.text.fmt_f64_fixed_ties_even(c.seconds.to_f64(), 1)
-    let line = c.refusal ?? "${c.messages} messages up to $seconds seconds"
-    std.sys.Stdio.write_out("${level_column(c.recording)}$levels, protocol $number: $line\n")?
+    let spoken = if c.is_quakeworld { "QuakeWorld" } else { "protocol ${c.protocol.number()}" }
+    let seconds = std.text.fmt_f64_fixed_ties_even(c.seconds, 1)
+    let line = if refusal is .Some(why) { "$why, after ${c.messages} messages" } else { "${c.messages} messages up to $seconds seconds" }
+    std.sys.Stdio.write_out("${level_column(c.recording)}$levels, $spoken: $line\n")?
 }

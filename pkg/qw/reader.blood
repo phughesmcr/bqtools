@@ -15,6 +15,7 @@ pub struct Reader {
     /// All of them, with those that `base` is done with.
     priv bytes: [u8]
     priv is_whole_game: bool
+    priv extras: Extras = Extras {}
 }
 
 /// Reads what a server sent to a player.
@@ -24,6 +25,13 @@ pub fn Reader.new(bytes: [u8]) -> Reader {
 
 /// Reads what a server put into a recording of the whole game, `.mvd`, where some messages have another form.
 pub fn Reader.for_whole_game(bytes: [u8]) -> Reader { Reader { is_whole_game: true, ..Reader.new(bytes) } }
+
+/// The same with what the start of the level said about additions. A `Welcome` changes it.
+fn Reader.with(r: Reader, extras: Extras) -> Reader {
+    let base = r.base
+    base.protocol = extras.protocol()
+    Reader { base, extras, ..r }
+}
 
 /// The next message, or none at the end. Nobody knows where the next one starts after an error, so the rest is lost.
 pub fn Reader.next(mut r: Reader) -> Option<Message> fails { protocol.Error } {
@@ -43,7 +51,8 @@ priv fn Reader.message(mut r: Reader) -> Message fails { protocol.Error } {
     let ahead = r.base
     let code = ahead.byte()?
     let hit: Option<Hit> = if code == EFFECT { kind_of_hit(ahead) } else { .None }
-    if is_shared(code) || code == TURN && !r.is_whole_game || code == EFFECT && hit is .None {
+    let is_plain_turn = code == TURN && !r.is_whole_game && !r.extras.has_mvdsv(WITH_REASON)
+    if is_shared(code) || is_plain_turn || code == EFFECT && hit is .None {
         return .Common(r.base.next()? ?? fail .Unfinished)
     }
     let _ = r.base.byte()?
@@ -62,10 +71,28 @@ priv fn Reader.message(mut r: Reader) -> Message fails { protocol.Error } {
         }
         EFFECT => r.hits(hit ?? .Gunshot)?
         WELCOME => .Welcome(r.welcome()?)
-        MODELS => .Models(r.names()?)
-        SOUNDS => .Sounds(r.names()?)
+        MODELS => .Models(r.names(false)?)
+        MORE_MODEL_NAMES => .Models(r.names(true)?)
+        SOUNDS => .Sounds(r.names(false)?)
+        MORE_SOUND_NAMES => .Sounds(r.names(true)?)
+        LARGE_SOUND => .Common(.Sound(r.base.sound()?))
+        LARGE_AMBIENT => .Common(r.base.ambient(r.base.byte()? & 1 != 0)?)
+        SHORT_STATIC => .Common(.Static(r.first_look()?.1))
+        SHORT_BASELINE => {
+            let (entity, look) = r.first_look()?
+            .Common(.Baseline { entity, look })
+        }
+        VOICE => {
+            r.skip_voice()?
+            .Common(.Nothing)
+        }
         PRINT => .Print { kind: r.print_kind()?, text: r.base.text()? }
-        TURN => .PlayerTurn { player: r.base.byte()?, angles: r.base.angles(.Bytes)? }
+        TURN if r.is_whole_game => .PlayerTurn { player: r.base.byte()?, angles: r.angles()? }
+        TURN => {
+            // Whether a teleporter did it.
+            let _ = r.base.byte()?
+            .Common(.Turn { angles: r.angles()? })
+        }
         PLAYER if r.is_whole_game => .PlayerUpdate(r.player_update()?)
         PLAYER => .Player(r.player()?)
         ENTITIES => .Entities { since: .None, changes: r.entity_changes()? }
@@ -85,9 +112,22 @@ priv fn Reader.message(mut r: Reader) -> Message fails { protocol.Error } {
         CHOKED => .Choked { packets: r.base.byte()? }
         MAX_SPEED => .MaxSpeed(r.base.float()?)
         OWN_GRAVITY => .OwnGravity(r.base.float()?)
-        INTERMISSION => .Intermission { origin: r.base.place()?, angles: r.base.angles(.Bytes)? }
+        INTERMISSION => .Intermission { origin: r.base.place()?, angles: r.angles()? }
         _ => fail .Unknown(code)
     }
+}
+
+priv fn Reader.angles(mut r: Reader) -> bsp.Vec3 fails { protocol.Error } { r.base.angles(r.base.protocol.angles)? }
+
+/// One number of the place of a player or an entity.
+priv fn Reader.coordinate(mut r: Reader) -> f32 fails { protocol.Error } {
+    if r.extras.has_mvdsv(FLOATS_FOR_BODIES) { r.base.float()? } else { r.base.coordinate()? }
+}
+
+/// Who speaks, two bytes for the order, and the sound.
+priv fn Reader.skip_voice(mut r: Reader) fails { protocol.Error } {
+    for _ in 0..3 { let _ = r.base.byte()? }
+    for _ in 0..r.base.short()? { let _ = r.base.byte()? }
 }
 
 /// Whether Quake has the same message, down to the bytes.
@@ -131,7 +171,7 @@ priv fn Reader.hits(mut r: Reader, kind: Hit) -> Message fails { protocol.Error 
     .Hits { kind, count: if kind is .Lightning { 1 } else { r.base.byte()? }, origin: r.base.place()? }
 }
 
-/// The only protocol. FTEQW and others can add to it, but only for those who ask for that.
+/// The only protocol. What servers add to it, they add only for those who ask: see `Extras`.
 const PROTOCOL: u32 = 28
 
 /// Old recordings have a lower number and the same messages. Before the second, the rules weren't there yet.
@@ -142,7 +182,14 @@ const OLDEST_WITH_RULES: u32 = 25
 const SPECTATES: u8 = 128
 
 priv fn Reader.welcome(mut r: Reader) -> Welcome fails { protocol.Error } {
+    let extras = Extras {}
     let number = r.base.unsigned()?
+    while is_set(number) {
+        extras.add(number, r.base.unsigned()?)?
+        number = r.base.unsigned()?
+    }
+    r.extras = extras
+    r.base.protocol = extras.protocol()
     if number < OLDEST || number > PROTOCOL { fail .UnknownProtocol(number) }
     let count = r.base.long()?
     let folder = std.text.from_utf8_lossy(r.base.text()?)
@@ -160,6 +207,7 @@ priv fn Reader.welcome(mut r: Reader) -> Welcome fails { protocol.Error } {
         is_spectator: (player ?? 0) & SPECTATES != 0
         title: r.base.text()?
         rules: if number < OLDEST_WITH_RULES { movement.Rules {} } else { r.rules()? }
+        extras
     }
 }
 
@@ -179,15 +227,18 @@ priv fn Reader.rules(mut r: Reader) -> movement.Rules fails { protocol.Error } {
 }
 
 /// Names up to an empty one, and what to ask for next.
-priv fn Reader.names(mut r: Reader) -> Names fails { protocol.Error } {
-    let after = r.base.byte()?
+priv fn Reader.names(mut r: Reader, are_more: bool) -> Names fails { protocol.Error } {
+    let after = if are_more { r.base.short()? } else { r.base.byte()?.to_u32() }
     let names: Vec<str> = []
     loop {
         let name = r.base.text()?
         if name.is_empty() { break }
         names.push(std.text.from_utf8_lossy(name))
     }
-    Names { after, names, next: r.base.byte()? }
+    // It's the lower byte of a number that is close to the last one here.
+    let next = r.base.byte()?.to_u32()
+    if next != 0 { next |= after + names.len().to_u32() & 0xff00 }
+    Names { after, names, next }
 }
 
 priv fn Reader.print_kind(mut r: Reader) -> PrintKind fails { protocol.Error } {
@@ -218,13 +269,22 @@ const PLAYER_EFFECTS: u32 = 1 << 7
 const PLAYER_WEAPON_FRAME: u32 = 1 << 8
 const DEAD: u32 = 1 << 9
 const GIB: u32 = 1 << 10
+// The same for additions. The byte of the last three comes only if the first is there.
+const PLAYER_EXTRAS: u32 = 1 << 15
+const PLAYER_SCALE: u32 = 1 << 16
+const PLAYER_ALPHA: u32 = 1 << 17
+const PLAYER_TINT: u32 = 1 << 19
+
+/// In a player's skin: the number of the model is larger by 256.
+const LARGE_PLAYER_MODEL: u8 = 128
 
 priv fn Reader.player(mut r: Reader) -> Player fails { protocol.Error } {
     let player = r.base.byte()?
     let bits = r.base.short()?
+    if r.extras.has(WITH_SCALE | WITH_ALPHA) && bits & PLAYER_EXTRAS != 0 { bits |= r.base.byte()?.to_u32() << 16 }
     let p = Player {
         player
-        origin: r.base.place()?
+        origin: bsp.vec3(r.coordinate()?, r.coordinate()?, r.coordinate()?)
         frame: r.base.byte()?
         is_dead: bits & DEAD != 0
         is_gib: bits & GIB != 0
@@ -236,10 +296,17 @@ priv fn Reader.player(mut r: Reader) -> Player fails { protocol.Error } {
         if bits & VELOCITY[axis] != 0 { velocity[axis] = r.base.signed_short()?.to_f32() }
     }
     p.velocity = bsp.vec3(velocity[0], velocity[1], velocity[2])
-    if bits & PLAYER_MODEL != 0 { p.model = .Some(r.base.byte()?) }
+    if bits & PLAYER_MODEL != 0 { p.model = .Some(r.base.byte()?.to_u32()) }
     if bits & PLAYER_SKIN != 0 { p.skin = r.base.byte()? }
+    if r.extras.has(MORE_MODELS) && p.model is .Some(model) && p.skin >= LARGE_PLAYER_MODEL {
+        p.model = .Some(model + 256)
+        p.skin -= LARGE_PLAYER_MODEL
+    }
     if bits & PLAYER_EFFECTS != 0 { p.effects = r.base.byte()? }
     if bits & PLAYER_WEAPON_FRAME != 0 { p.weapon_frame = r.base.byte()? }
+    if bits & PLAYER_SCALE != 0 { let _ = r.base.byte()? }
+    if bits & PLAYER_ALPHA != 0 { p.alpha = r.base.byte()? }
+    if bits & PLAYER_TINT != 0 { r.skip_tint()? }
     p
 }
 
@@ -258,12 +325,12 @@ priv fn Reader.player_update(mut r: Reader) -> PlayerUpdate fails { protocol.Err
     let bits = r.base.short()?
     let p = PlayerUpdate { player, frame: r.base.byte()?, is_dead: bits & UPDATE_DEAD != 0, is_gib: bits & UPDATE_GIB != 0 }
     for axis in 0..3 {
-        if bits & UPDATE_ORIGIN[axis] != 0 { p.origin[axis] = .Some(r.base.coordinate()?) }
+        if bits & UPDATE_ORIGIN[axis] != 0 { p.origin[axis] = .Some(r.coordinate()?) }
     }
     for axis in 0..3 {
         if bits & UPDATE_ANGLES[axis] != 0 { p.angles[axis] = .Some(r.base.angle(.Shorts)?) }
     }
-    if bits & UPDATE_MODEL != 0 { p.model = .Some(r.base.byte()?) }
+    if bits & UPDATE_MODEL != 0 { p.model = .Some(r.base.byte()?.to_u32()) }
     if bits & UPDATE_SKIN != 0 { p.skin = .Some(r.base.byte()?) }
     if bits & UPDATE_EFFECTS != 0 { p.effects = .Some(r.base.byte()?) }
     if bits & UPDATE_WEAPON_FRAME != 0 { p.weapon_frame = .Some(r.base.byte()?) }
@@ -286,28 +353,73 @@ const SKIN: u32 = 1 << 20
 const EFFECTS: u32 = 1 << 21
 const ANGLES: [u32; 3] = [PITCH, YAW, ROLL]
 
+/// Another byte follows, with additions.
+const EXTRA_BITS: u32 = 1 << 23
+
+// What that byte and the one after it add.
+const SCALE: u32 = 1 << 0
+const ALPHA: u32 = 1 << 1
+const HIGH_MODEL: u32 = 1 << 3
+const ENTITY_512: u32 = 1 << 5
+const ENTITY_1024: u32 = 1 << 6
+const SECOND_BYTE: u32 = 1 << 7
+const TINT: u32 = 1 << 10
+const KNOWN_BITS: u32 = SCALE | ALPHA | HIGH_MODEL | ENTITY_512 | ENTITY_1024 | SECOND_BYTE | TINT
+
 priv fn Reader.entity_changes(mut r: Reader) -> Vec<EntityChange> fails { protocol.Error } {
     let list: Vec<EntityChange> = []
-    loop {
-        let bits = r.base.short()?
-        if bits == 0 { return list }
-        let entity = bits & ENTITY
-        if bits & GONE != 0 {
-            list.push(.Gone { entity })
-            continue
-        }
-        if bits & MORE_BITS != 0 { bits |= r.base.byte()?.to_u32() << 16 }
-        let changes = protocol.Changes {}
-        if bits & MODEL != 0 { changes.model = .Some(r.base.byte()?.to_u32()) }
-        if bits & FRAME != 0 { changes.frame = .Some(r.base.byte()?.to_u32()) }
-        if bits & COLORMAP != 0 { changes.colormap = .Some(r.base.byte()?.to_u32()) }
-        if bits & SKIN != 0 { changes.skin = .Some(r.base.byte()?.to_u32()) }
-        if bits & EFFECTS != 0 { changes.effects = .Some(r.base.byte()?.to_u32()) }
-        for axis in 0..3 {
-            if bits & ORIGIN[axis] != 0 { changes.origin[axis] = .Some(r.base.coordinate()?) }
-            if bits & ANGLES[axis] != 0 { changes.angles[axis] = .Some(r.base.angle(.Bytes)?) }
-        }
-        list.push(.Changed { entity, changes })
+    while r.entity_change()? is .Some(change) { list.push(change) }
+    list
+}
+
+/// One of them, or none at the end of the list.
+priv fn Reader.entity_change(mut r: Reader) -> Option<EntityChange> fails { protocol.Error } {
+    let bits = r.base.short()?
+    if bits == 0 { return .None }
+    let extra: u32 = 0
+    // An entity that's gone has these bits only if its number needs them.
+    if bits & MORE_BITS != 0 && (bits & GONE == 0 || r.extras.has(MORE_ENTITIES)) { bits |= r.base.byte()?.to_u32() << 16 }
+    if bits & EXTRA_BITS != 0 && r.extras.has(ANY_OF_ENTITIES) {
+        extra = r.base.byte()?.to_u32()
+        if extra & SECOND_BYTE != 0 { extra |= r.base.byte()?.to_u32() << 8 }
+        if extra & ~KNOWN_BITS != 0 { fail .Nonsense }
+    }
+    let entity = bits & ENTITY
+    if extra & ENTITY_512 != 0 { entity += 512 }
+    if extra & ENTITY_1024 != 0 { entity += 1024 }
+    if bits & GONE != 0 { return .Some(.Gone { entity }) }
+
+    let changes = protocol.Changes {}
+    if bits & MODEL != 0 {
+        changes.model = .Some(r.base.byte()?.to_u32() + (if extra & HIGH_MODEL != 0 { 256 } else { 0 }))
+    } else if extra & HIGH_MODEL != 0 {
+        changes.model = .Some(r.base.short()?)
+    }
+    if bits & FRAME != 0 { changes.frame = .Some(r.base.byte()?.to_u32()) }
+    if bits & COLORMAP != 0 { changes.colormap = .Some(r.base.byte()?.to_u32()) }
+    if bits & SKIN != 0 { changes.skin = .Some(r.base.byte()?.to_u32()) }
+    if bits & EFFECTS != 0 { changes.effects = .Some(r.base.byte()?.to_u32()) }
+    for axis in 0..3 {
+        if bits & ORIGIN[axis] != 0 { changes.origin[axis] = .Some(r.coordinate()?) }
+        if bits & ANGLES[axis] != 0 { changes.angles[axis] = .Some(r.base.angle(r.base.protocol.angles)?) }
+    }
+    if extra & SCALE != 0 { changes.scale = .Some(r.base.byte()?) }
+    if extra & ALPHA != 0 { changes.alpha = .Some(r.base.byte()?) }
+    if extra & TINT != 0 { r.skip_tint()? }
+    .Some(.Changed { entity, changes })
+}
+
+/// Red, green and blue to mix into an entity's colours. Quake's own servers can't say that, so nothing here shows it.
+priv fn Reader.skip_tint(mut r: Reader) fails { protocol.Error } {
+    for _ in 0..3 { let _ = r.base.byte()? }
+}
+
+/// What an entity is like at first, as what differs from nothing at all.
+priv fn Reader.first_look(mut r: Reader) -> (u32, protocol.Look) fails { protocol.Error } {
+    match r.entity_change()? {
+        .Some(.Changed { entity, changes }) => (entity, protocol.Look {}.with(changes))
+        .Some(.Gone { .. }) => fail .Nonsense
+        .None => (0, protocol.Look {})
     }
 }
 

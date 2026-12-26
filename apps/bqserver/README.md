@@ -15,7 +15,7 @@ blood build bqserver.main
 | `bqserver play FILE MAP [SCRIPT] [--saves DIR]` | Runs a level with a player that follows a script |
 | `bqserver check FILE PAK [SECONDS]` | Runs every level in a PAK, several at once, and says which ones had faults |
 | `bqserver compare A B MAP\|PAK [SECONDS [SCRIPT]] [--reload SECONDS]` | Says whether two programs play the same, and if not, where they first differ |
-| `bqserver demo DEMO\|PAK` | Says what's in recorded games, and whether all of it can be read |
+| `bqserver demo DEMO\|PAK` | Says what's in recorded games, `.dem`, `.qwd` or `.mvd`, and whether all of it can be read |
 
 `FILE`, `A` and `B` are a `progs.dat` or a game's `.pak`, and `MAP` is a `.bsp` or `pak0.pak:maps/e1m1.bsp`. A script has a step on each line, with the time in seconds first:
 

@@ -30,13 +30,13 @@ It has `caps: []`: packets go in and come out as bytes, and the time is a number
 - **`Heard` is what a packet said.** The values are those of [protocol](../protocol/README.md) where Quake has the same, so a game can show both alike. The things in sight are always whole, whatever the packet left out.
 - **`Prediction` is where the player is by now.** `take` moves the body with each step. `settle` compares with what the server said about an earlier one, takes the later steps again, and returns how far off the guess was.
 - **`Question` and `Answer` are for a list of servers.** Ask a master for `Servers`, and each of them for its `Status`. The package knows no master's name. Whoever has a list asks each server slowly, and only when the player wants to see it.
-- **`Listener.for_whole_game` reads recordings of all players at once**, as servers make them.
+- **`Listener` reads recordings too.** `Arrival.from_recording` takes a packet of a player's `.qwd` apart. `Listener.for_whole_game` is for an `.mvd`, in which a server recorded all players at once. [demo](../demo/README.md) reads the files.
 
 ## A server is a stranger
 
 Anybody can run a server, and what it says can be made to do harm:
 
-- **No bytes trap, loop or take much memory.** A length never comes from the bytes, things in sight are 512 at most and players 256, and an unknown message ends the game with an `Error`. A line of commands has at most 2,048 letters.
+- **No bytes trap, loop or take much memory.** A length never comes from the bytes, things in sight are 2,048 at most and players 256, and an unknown message ends the game with an `Error`. A line of commands has at most 2,048 letters.
 - **A server's commands don't run here.** `Guest` knows the few that are about the connection. All others come out as `News.Command`, and are text. Whoever runs them must let them do no more than a game's own program may: no binding of keys, no changes to settings that are saved.
 - **Only packets from the server's address count**, and only with a number higher than the last one.
 - **A file is asked for only if the player's side wants it, and only one at a time.** `may_download` says yes to levels, models, sounds and pictures in their own folders. Names with `..`, a leading dot, a colon or a backslash are refused, and so are programs, configs and the names that Windows has for devices. A file ends at 256 MiB. Put it where nothing is overwritten.
@@ -49,14 +49,20 @@ We joined FTEQW's dedicated server, on the same machine and with id's own `qwpro
 
 How well do we guess where the player is? One ran and jumped about for 40 seconds on dm4. Of 2,207 answers, 1,547 agreed with the guess, and none was off by 0.3 units or more. The rest comes from FTEQW, which rounds the player's place to an eighth of a unit before each step. Without that (`pm_noround 1`), 1 of 1,653 answers on dm3 was off. FTEQW's server has `sv_nqplayerphysics` set to `auto`, which moves players by Quake's rules if the game is id's own. It must be 0 for guesses to be right, and the server says so.
 
-The tests have a server of their own, and lose, repeat and mix up packets on the way. A fuzzer has tried 134,000 damaged messages, 559,000 answers and 1,490 whole games with a hostile server.
+With the additions below, we joined a level that has 452 models, with 256 things in sight and numbers up to 1,209, and one with places as floats.
+Recordings from real servers read to their ends: 13 whole games of up to 20 minutes, with 4.2 million messages. They are the examples of two programs on GitHub, [mvdparser](https://github.com/vikpe/mvdparser) and [quakeworld_records_mvdparser](https://github.com/miltonizer/quakeworld_records_mvdparser). So do two that we made with FTEQW. The longest, with 878,000 messages, takes 0.1 seconds.
+
+The tests have a server of their own, and lose, repeat and mix up packets on the way. A fuzzer has tried 149,000 damaged messages, 225,000 answers and 1,490 whole games with a hostile server.
 
 ## Differences
 
 - **A player's place isn't rounded before a step**, as with id's server. FTEQW rounds it, which nobody sees: see above.
 - **A download doesn't hold up the next level.** QuakeWorld waits until the old level's file is there, and only then goes on.
 - **`skins` starts the game only once the level is loaded.** A server that says it earlier could put a player into a level that they don't see yet.
-- **It's protocol 28 without extensions.** FTEQW and mvdsv have many, and speak plain QuakeWorld with whoever asks for none. What's missed is levels larger than 4,096 units from the middle, more than 512 things, and faster downloads.
+- **It asks for few additions.** FTEQW and mvdsv have some forty, and use only those that a player's machine asks for. `WANTED` has the ones that make a level larger or a place finer: more models, sounds and things, floats, and see-through things of any size. The others stay out:
+  - FTEQW's other way to send what's in sight, and programs that a server runs on the player's machine. A recording with one of these doesn't open.
+  - Voices and tints, which are read and dropped.
+  - Faster downloads, as few players miss a level today.
 - **Nothing is sent to a server but moves and commands.** QuakeWorld could also upload a picture of the player's screen.
 - **There's no server.** Quake's own protocol has one here, in [serve](../serve/README.md).
 
@@ -72,6 +78,7 @@ The tests have a server of their own, and lose, repeat and mix up packets on the
 | [question.blood](question.blood) | What's said outside of a connection |
 | [info.blood](info.blood) | What a player or a server says about itself |
 | [download.blood](download.blood) | Files from a server, and which ones to ask for |
+| [extras.blood](extras.blood) | What today's servers add to the messages |
 | [reader.blood](reader.blood), [writer.blood](writer.blood) | From bytes, and to bytes |
 | [codes.blood](codes.blood) | The byte that each message starts with |
 | [checksum.blood](checksum.blood), [md4.blood](md4.blood) | The sums that a server checks |
