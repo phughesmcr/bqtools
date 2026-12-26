@@ -94,6 +94,8 @@ rcon_password "a long one that nobody guesses"
 
 With `maps`, the levels take turns whenever a game ends. `map` and `changelevel` that you type go where they say, `restart` and `samelevel 1` stay on the level, and `maps off` goes where the game does.
 
+`in 60 map e1m1` does something later, such as `in 3500 "say One minute left"`. It goes by the clock on the wall, whether anybody plays or not, and on whatever level that is.
+
 ### From elsewhere
 
 With an `rcon_password`, whoever knows it can run the server from another machine. That works in FTEQW and in our own clients: `rcon_password "..."` and then `rcon status` or `rcon map dm3`. There's no `rcon` until you set one.

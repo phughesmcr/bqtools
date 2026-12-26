@@ -28,9 +28,9 @@ It's that of FTEQW, without aliases in braces and strings that start with `\"`.
 
 | | |
 |---|---|
-| `echo $fov`, `echo ${fov}` | A setting's text, outside quotes and as the line runs. `$$` is a single `$`, and a name that no setting has stays as it is |
+| `echo $fov`, `echo ${fov}` | A setting's text, outside quotes and as the line runs. `$$` is a single `$`, a name that no setting has stays as it is, and so does a `$` in the text of a setting |
 | `if ($fov > 100) echo wide else echo narrow` | One command or the other. Either can be several in braces, over many lines |
-| `in 5 echo hi` | Runs a command five seconds later |
+| `in 5 echo hi` | Runs a command five seconds later, on whatever level. What a game's program wants later is for its level |
 | `wait` | Leaves the rest for the next frame |
 | `bind ctrl+x quit` | A key together with `ctrl`, `alt` or `shift`, or with several of them. If a key has nothing for what's held with it, it does what it does alone |
 
@@ -41,4 +41,4 @@ A condition knows `=` (or `==`, `equal`), `!=`, `<`, `<=`, `>`, `>=`, `+`, `-`, 
 - **A condition goes from left to right.** So `10 - 4 - 3` is 3, where FTEQW begins at the right and has 9.
 - **`if 0 echo hi` says nothing.** In FTEQW, a condition on the same line as its command holds as soon as it comes to any text, even `0`.
 - **`and` and `or` are `&&` and `||`.** In FTEQW they work on the bits of whole numbers, so that `1 and 2` doesn't hold.
-- **A game's lines don't get passwords**, nor other settings that are the player's alone.
+- **Only the player's lines and a game's configs get settings.** FTEQW fills in `$name` for whatever a program sends too, so a server could have the player tell what's in one. A config that comes with a game doesn't get passwords, nor other settings that are the player's alone.
