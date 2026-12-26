@@ -1,0 +1,226 @@
+/// The two programs that are compared, and what each has where: the same variable, function or field can have another place in
+/// the second.
+namespace recover
+
+/// One of the two programs.
+struct Side {
+    p: view progs.Program
+    l: Layout
+    /// Where the first program has each global, function and field.
+    globals: Vec<Option<u64>>
+    functions: Vec<Option<u64>>
+    fields: Vec<Option<u64>>
+    /// The array that each function of the second one looks an element up in.
+    arrays: Map<u64, u64>
+}
+
+/// What a word of a program is to one of its functions.
+@derive(Copy)
+priv enum Word {
+    /// Its own, as a variable or for a moment.
+    Private
+    /// A variable that all functions share, by its place in the first program.
+    Shared(u64)
+    Constant
+}
+
+/// A function of one side.
+struct Code {
+    f: u64
+    first: u64
+    end: u64
+    own: Span
+    passed: u64
+    /// Where its locals with a name have which word of what.
+    names: Map<u64, (str, u64)>
+    /// What each word is that it uses, and which are the first of a vector that's a variable.
+    words: Map<u64, Word>
+    vectors: Set<u64>
+    /// Those that hold a function which makes no difference to anything else.
+    pure: Set<u64>
+    /// The first word of the array that each function looks an element up in, by where the function's number is.
+    arrays: Map<u64, u64>
+    /// What it passes to others as a whole vector for sure.
+    passed_whole: Set<u64>
+    /// Whether several ways lead to each statement, and whether any but the one before does.
+    joins: Vec<bool>
+    starts: Vec<bool>
+    /// The words that something reads which other statements wrote before a jump.
+    crossing: Vec<u64>
+}
+
+fn first_side(p: progs.Program, l: Layout) -> Side {
+    Side { p, l: l.clone(), globals: [.Some(at) for at in 0..p.global_count() + 3], functions: [.Some(f) for f in 0..p.functions().len()], fields: [.Some(at) for at in 0..p.entity_width() + 3], arrays: Map.new() }
+}
+
+/// Finds everything by the names that the source has for it.
+fn second_side(names: Names, p: progs.Program, first: Layout, again: progs.Program) -> Side {
+    let l = Layout.new(again)
+    let by_name: Map<str, u64> = Map.new()
+    for i in 0..names.globals.len() {
+        if !names.globals[i].is_empty() && !by_name.contains(names.globals[i]) { by_name.insert(names.globals[i].clone(), p.global_defs()[i].at) }
+    }
+    let globals: Vec<Option<u64>> = Vec.filled(l.parts.len(), .None)
+    for at in progs.RESERVED..l.parts.len() {
+        let .Some(part) = l.parts[at] else { continue }
+        let name = again.name(again.global_defs()[part.def].name)
+        if by_name.lookup(name) is .Some(place) {
+            globals[at] = .Some(place + part.offset)
+        } else if name.starts_with("global_") && (try std.num.parse_u64(name["global_".len()..])).ok() is .Some(place) {
+            globals[at] = .Some(place + part.offset)
+        }
+    }
+    // The elements of an array have no names.
+    for at in progs.RESERVED..l.parts.len() {
+        if globals[at] is .Some(place) && first.arrays.lookup(place) is .Some(array) {
+            for i in 1..array.count * array.kind.width() {
+                if at + i < globals.len() { globals[at + i] = .Some(place + i) }
+            }
+        }
+    }
+    for at in 0..globals.len() {
+        // One that a saved game can bring back is a variable in both, though bqcc saves only what the program changes.
+        if globals[at] is .Some(place) && place < p.global_count() && first.is_variable(p, place) { l.is_shared[at] = true }
+    }
+    let functions_by_name: Map<str, u64> = Map.new()
+    for f in 1..names.functions.len() {
+        functions_by_name.insert(names.functions[f].clone(), f)
+    }
+    let functions = [functions_by_name.lookup(again.name(f.name)) for f in again.functions()]
+    // One of the engine's can have another name for the engine than for the program.
+    for i in 0..l.declares.len() {
+        if l.declares[i] > 0 { functions[l.declares[i]] = functions_by_name.lookup(again.name(again.global_defs()[i].name)) }
+    }
+    let fields_by_name: Map<str, u64> = Map.new()
+    for i in 1..names.fields.len() {
+        fields_by_name.insert(names.fields[i].clone(), p.field_defs()[i].at)
+    }
+    let fields: Vec<Option<u64>> = Vec.filled(l.fields.len(), .None)
+    for at in 0..l.fields.len() {
+        let .Some(part) = l.fields[at] else { continue }
+        if fields_by_name.lookup(again.name(again.field_defs()[part.def].name)) is .Some(place) { fields[at] = .Some(place + part.offset) }
+    }
+    let places: Map<str, u64> = Map.new()
+    for def in again.global_defs() {
+        places.insert(again.name(def.name), def.at)
+    }
+    let arrays: Map<u64, u64> = Map.new()
+    for f in 1..again.functions().len() {
+        let name = again.name(again.functions()[f].name)
+        if name.ends_with("[]") && places.lookup(name[0..name.len() - 2]) is .Some(at) { arrays.insert(f, at) }
+    }
+    Side { p: again, l, globals, functions, fields, arrays }
+}
+
+/// Whether two words of the programs' data mean the same. Nothing says what they are, but a small number is hardly ever
+/// one text in one program and another function in the other.
+fn is_same_word(sides: [Side], a: (u64, u64), b: (u64, u64)) -> bool {
+    let (one, other) = (sides[a.0].p, sides[b.0].p)
+    let (x, y) = (one.globals()[a.1], other.globals()[b.1])
+    if x == y && (x == 0 || x >= progs.SMALLEST_FLOAT) { return true }
+    // Compilers keep one 0 for both.
+    if x & 0x7fffffff == 0 && y & 0x7fffffff == 0 { return true }
+    if one.text_at(x) is .Some(text) && other.text_at(y) is .Some(same) && text == same && (x == 0) == (y == 0) { return true }
+    if a.0 == b.0 { return x == y }
+    let (i, j) = (x.to_u64(), y.to_u64())
+    if i > 0 && has_one_place(sides[a.0].functions, sides[b.0].functions, i, j) { return true }
+    // Only FTEQW's programs have whole numbers.
+    x == y && sides[0].l.maker is .Fte || has_one_place(sides[a.0].fields, sides[b.0].fields, i, j)
+}
+
+priv fn has_one_place(first: [Option<u64>], second: [Option<u64>], i: u64, j: u64) -> bool { i < first.len() && j < second.len() && first[i] is .Some(place) && second[j] == .Some(place) }
+
+fn Code.new(side: Side, f: u64) -> Code {
+    let function = side.p.functions()[f]
+    let first = if function.body is .Code(first) { first } else { 0 }
+    let end = side.l.ends[f]
+    let code = Code { f, first, end, own: own_range(side.p, function), passed: parameter_words(function), names: Map.new(), words: Map.new(), vectors: Set.new(), pure: Set.new(), arrays: Map.new(), passed_whole: Set.new(), joins: Vec.filled(end - first, false), starts: Vec.filled(end - first, false), crossing: [] }
+    let start = code.own.first
+    for i in 0..parameter_count(function) {
+        if function.parm_words[i] == 3 { let _ = code.vectors.insert(start) }
+        start += function.parm_words[i].to_u64()
+    }
+    for local in side.l.locals[f] {
+        if local.width == 3 { let _ = code.vectors.insert(local.at) }
+        for i in 0..local.width {
+            code.names.insert(local.at + i, (side.p.name(local.name), i))
+        }
+    }
+    for at in 0..progs.RESERVED {
+        code.words.insert(at, if at >= progs.RETURN { .Private } else { .Constant })
+    }
+    for s in side.p.statements()[first..end] {
+        if side.l.passes_vector(side.p, s) { let _ = code.passed_whole.insert(s.a.to_u64()) }
+        if s.op is .Call | .CallH && side.l.known_callee(side.p, s.a.to_u64()) is .Some(callee) && is_pure(side.p.functions()[callee]) { let _ = code.pure.insert(s.a.to_u64()) }
+        if s.op is .Call | .CallH && side.l.known_callee(side.p, s.a.to_u64()) is .Some(callee) && side.arrays.lookup(callee) is .Some(array) { code.arrays.insert(s.a.to_u64(), array) }
+        for at in [s.a, s.b, s.c] {
+            for word in at.to_u64()..std.num.min(at.to_u64() + 3, side.p.global_count()) {
+                if !code.words.contains(word) { code.words.insert(word, what_is(side, code, word)) }
+            }
+            if !code.own.has(at.to_u64()) && side.l.is_variable(side.p, at.to_u64()) && side.l.parts[at.to_u64()] is .Some(part) && part.offset == 0 && side.p.global_defs()[part.def].kind is .Vector { let _ = code.vectors.insert(at.to_u64()) }
+        }
+    }
+    let times = Vec.filled(end - first, 0u64)
+    let statements = side.p.statements()
+    times[0] = 1
+    code.starts[0] = true
+    for at in first..end {
+        let ways = ways(side.p, at)
+        for to in ways.jumps {
+            if to < first || to >= end { continue }
+            times[to - first] += 1
+            code.starts[to - first] = true
+        }
+        if at + 1 == end { continue }
+        if ways.goes_on { times[at + 1 - first] += 1 }
+        if !ways.goes_on || !ways.jumps.is_empty() { code.starts[at + 1 - first] = true }
+    }
+    for i in 0..times.len() {
+        code.joins[i] = times[i] > 1
+    }
+    let crossing: Set<u64> = Set.new()
+    let here: Set<u64> = Set.new()
+    for at in first..end {
+        if code.starts[at - first] { here = Set.new() }
+        for word in read_by(statements[at]) {
+            if !here.contains(word) && crossing.insert(word) && code.has_private(word) { code.crossing.push(word) }
+        }
+        for word in written_by(statements[at]) {
+            let _ = here.insert(word)
+        }
+    }
+    code.crossing.sort()
+    code
+}
+
+/// The words that a statement reads, with those that a call passes.
+fn read_by(s: progs.Statement) -> Vec<u64> {
+    let words: Vec<u64> = []
+    for site in sources(s) {
+        for i in 0..if site.is_open { 3 } else { site.width } {
+            words.push(site.at + i)
+        }
+    }
+    if s.op is .Call | .CallH {
+        let brought: u64 = if s.op is .CallH { 2 } else { 0 }
+        for i in brought * 3..std.num.max(s.code.argument_count(), brought) * 3 {
+            words.push(progs.PARMS + i)
+        }
+    }
+    words
+}
+
+priv fn written_by(s: progs.Statement) -> Vec<u64> { if target(s) is .Some(site) { [site.at + i for i in 0..site.width] } else { [] } }
+
+fn Code.has_private(code: Code, at: u64) -> bool { code.words.lookup(at) is .Some(.Private) }
+
+fn what_is(side: Side, code: Code, at: u64) -> Word {
+    let l = side.l
+    if code.own.has(at) {
+        let is_private = l.written[at] || at < code.own.first + code.passed || code.names.contains(at) && side.p.globals()[at] == 0 && l.written[at]
+        return if is_private { .Private } else { .Constant }
+    }
+    // One that the first program doesn't have is none of those that it does.
+    if l.is_shared[at] || l.is_variable(side.p, at) && l.parts[at] is .Some(_) { return .Shared(side.globals[at] ?? progs.GLOBAL_WORDS * 2 + at) }
+    if l.written[at] { .Private } else { .Constant }
+}

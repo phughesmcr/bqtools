@@ -1,0 +1,206 @@
+/// The values that both programs work out, and whether two of them are the same. Nothing runs: a value is known by how it's
+/// made.
+namespace recover
+
+/// What a word can be known to hold.
+enum Node {
+    /// What the program has at this place, on this side.
+    Constant(u64, u64)
+    /// A word of a parameter, counted from the first.
+    Passed(u64)
+    /// What a local still has from the last call, by its name and the word of it.
+    Kept(str, u64)
+    /// Something that nobody put there.
+    Unset
+    /// What was copied along with a single word.
+    Stray(u64)
+    /// What a global has at this time.
+    Shared(u64, u64)
+    /// Something that's the same on both sides, and how many words of its variable come before.
+    Known(u64)
+    /// A word of what a call or a random number gave at this time.
+    Given(u64, u64)
+    /// A word of a field, which has so many before it, at this time.
+    Load(u64, u64, u64, u64)
+    /// A word of what an instruction makes of others.
+    Made(progs.Opcode, u64, Vec<u64>)
+}
+
+fn Walker.node(mut w: Walker, move node: Node) -> u64 {
+    w.nodes.push(node)
+    w.nodes.len() - 1
+}
+
+/// The operator that an instruction uses on what's there.
+fn changes_by(code: progs.Opcode) -> Option<progs.Opcode> {
+    match code {
+        .MulStoreF | .MulStorePF => .Some(.MulF)
+        .MulStoreVF | .MulStorePVF => .Some(.MulVF)
+        .DivStoreF | .DivStorePF => .Some(.DivF)
+        .AddStoreF | .AddStorePF => .Some(.AddF)
+        .AddStoreV | .AddStorePV => .Some(.AddV)
+        .SubStoreF | .SubStorePF => .Some(.SubF)
+        .SubStoreV | .SubStorePV => .Some(.SubV)
+        .BitSetStoreF | .BitSetStorePF => .Some(.BitOr)
+        // Less those of the bits that it has.
+        .BitClrStoreF | .BitClrStorePF => .Some(.SubF)
+        _ => .None
+    }
+}
+
+/// The instruction that does the same as one for an int and a float, once one of the two is what the other is.
+fn alike_for_ints(code: progs.Opcode) -> Option<(progs.Opcode, u64)> {
+    match code {
+        .AddFI => .Some((.AddF, 1))
+        .AddIF => .Some((.AddF, 0))
+        .SubFI => .Some((.SubF, 1))
+        .SubIF => .Some((.SubF, 0))
+        .MulFI => .Some((.MulF, 1))
+        .MulIF => .Some((.MulF, 0))
+        .DivFI => .Some((.DivF, 1))
+        .DivIF => .Some((.DivF, 0))
+        .BitAndFI => .Some((.BitAndI, 0))
+        .BitAndIF => .Some((.BitAndI, 1))
+        .BitOrFI => .Some((.BitOrI, 0))
+        .BitOrIF => .Some((.BitOrI, 1))
+        _ => .None
+    }
+}
+
+/// What a jump looks at, without the `!` that it can have before that, and where it goes for true and for false.
+fn Walker.without_not(mut w: Walker, value: u64, yes: u64, no: u64) -> (u64, u64, u64) {
+    let node = value
+    let (first, second) = (yes, no)
+    while w.nodes[node] is .Made(code, _, words) {
+        // `x == 0` asks the same as `!x`, and `x != 0` the same as `x`. `x != y` is `!(x == y)`.
+        let is_with_nothing = words.len() == 2 && w.known_word(words[1]) == .Some(0)
+        if !(code is .NotF | .NotEnt | .NotFnc | .NotI) && !(is_with_nothing && code is .EqF | .EqE | .EqFnc | .EqI | .NeF | .NeE | .NeFnc | .NeI) { break }
+        node = words[0]
+        if !(code is .NeF | .NeE | .NeFnc | .NeI) {
+            let old = first
+            first = second
+            second = old
+        }
+    }
+    if w.nodes[node] is .Made(code, k, words) && opposite_of(code) is .Some(equal) && code is .NeF | .NeV | .NeS | .NeE | .NeFnc | .NeI {
+        let same: Node = .Made(equal, k, words.clone())
+        return (w.node(same), second, first)
+    }
+    (node, first, second)
+}
+
+/// Whether two nodes are the same, whatever they are.
+fn Walker.is_same(mut w: Walker, a: u64, b: u64) -> bool {
+    if a == b { return true }
+    if w.known.lookup((a, b)) is .Some(known) { return known }
+    let result = w.is_alike(a, b)
+    w.known.insert((a, b), result)
+    result
+}
+
+priv fn Walker.is_alike(mut w: Walker, a: u64, b: u64) -> bool {
+    match (w.nodes[a], w.nodes[b]) {
+        (.Stray(one), .Stray(other)) => w.is_same(one, other)
+        (.Stray(one), _) => w.is_same(one, b)
+        (_, .Stray(other)) => w.is_same(a, other)
+        (.Constant(side, at), .Constant(other_side, other)) => is_same_word(w.sides, (side, at), (other_side, other))
+        // One that has the name of something else gets a number after its own.
+        (.Kept(name, i), .Kept(other, k)) => i == k && (other == sanitised(name) || other.starts_with("${sanitised(name)}_"))
+        // Whatever nobody put there can be anything.
+        (.Unset, .Kept(_, _)) | (.Unset, .Unset) => true
+        (.Unset, .Constant(1, at)) if w.codes[1].names.contains(at) => true
+        (.Shared(at, time), .Shared(other, then)) => at == other && time == then
+        (.Given(time, i), .Given(then, k)) => time == then && i == k
+        (.Load(entity, field, offset, time), .Load(other, other_field, other_offset, then)) => offset == other_offset && time == then && w.is_same(entity, other) && w.is_same(field, other_field)
+        (.Made(code, i, words), .Made(other_code, k, others)) => {
+            if code != other_code || i != k || words.len() != others.len() { return false }
+            let (mine, theirs) = (words.clone(), others.clone())
+            if code is .Call0 | .Call1 | .Call2 | .Call3 {
+                for n in 0..mine.len() / 3 {
+                    if !w.has_same_words(mine[1 + n * 3..4 + n * 3], theirs[1 + n * 3..4 + n * 3]) { return false }
+                }
+                return w.is_same(mine[0], theirs[0])
+            }
+            for n in 0..mine.len() {
+                if !w.is_same(mine[n], theirs[n]) { return false }
+            }
+            true
+        }
+        (.Made(_, 0, _), .Constant(_, _)) => {
+            if w.known_word(a) is .Some(word) { w.known_word(b) == .Some(word) } else { false }
+        }
+        _ => false
+    }
+}
+
+/// How many words of a variable or a value come before this one. A single word is the first.
+fn Walker.offset(w: Walker, node: u64) -> u64 {
+    match w.nodes[node] {
+        .Constant(side, at) => {
+            if at > 0 && w.sides[side].l.is_wide[at - 1] { return 1 }
+            if at > 1 && w.sides[side].l.is_wide[at - 2] { return 2 }
+            if w.sides[side].l.parts[at] is .Some(part) { part.offset } else { 0 }
+        }
+        .Passed(at) => w.offset_passed(at)
+        .Shared(at, _) => if at < w.sides[0].l.parts.len() && w.sides[0].l.parts[at] is .Some(part) { part.offset } else { 0 }
+        .Load(_, _, at, _) => if at < w.sides[0].l.fields.len() && w.sides[0].l.fields[at] is .Some(part) { part.offset } else { at }
+        .Known(i) | .Kept(_, i) | .Given(_, i) | .Made(_, i, _) => i
+        .Stray(other) => w.offset(other)
+        .Unset => 0
+    }
+}
+
+priv fn Walker.offset_passed(w: Walker, at: u64) -> u64 {
+    let function = w.sides[0].p.functions()[w.codes[0].f]
+    let first: u64 = 0
+    for i in 0..parameter_count(function) {
+        let width = function.parm_words[i].to_u64()
+        if at < first + width { return at - first }
+        first += width
+    }
+    0
+}
+
+/// Whether both sides have the same in these words, as long as either has a vector there.
+fn Walker.has_same_words(mut w: Walker, a: [u64], b: [u64]) -> bool {
+    if a.len() != b.len() { return false }
+    for i in 0..a.len() {
+        if i > 0 && (w.nodes[a[i]] is .Unset || w.nodes[a[i]] is .Stray(_) && w.nodes[b[i]] is .Stray(_) | .Unset) { break }
+        // What a call gives is copied whole, and only the source knows how much of it there is.
+        if i > 0 && w.is_given(a[i]) && !w.is_given(b[i]) { break }
+        if !w.is_same(a[i], b[i]) { return false }
+    }
+    true
+}
+
+priv fn Walker.is_given(w: Walker, node: u64) -> bool {
+    match w.nodes[node] {
+        .Given(_, _) => true
+        .Stray(other) => w.nodes[other] is .Given(_, _)
+        _ => false
+    }
+}
+
+/// How many constants can be worked out inside each other. Source hardly has more than two.
+priv const DEEPEST_SUM: u64 = 8
+
+/// A value that's the same whenever the program runs. Some compilers work out more of those than others.
+fn Walker.known_word(w: Walker, node: u64, depth: u64 = 0) -> Option<u32> {
+    if depth > DEEPEST_SUM { return .None }
+    match w.nodes[node] {
+        .Constant(side, at) => .Some(w.sides[side].p.globals()[at])
+        .Made(code, 0, words) if words.len() == 2 => {
+            let (a, b) = (std.f32.from_bits(w.known_word(words[0], depth + 1)?), std.f32.from_bits(w.known_word(words[1], depth + 1)?))
+            match code {
+                .AddF => .Some((a + b).to_bits())
+                .SubF => .Some((a - b).to_bits())
+                .MulF => .Some((a * b).to_bits())
+                .DivF => .Some((a / b).to_bits())
+                .BitAnd => .Some((a.to_i32() & b.to_i32()).to_f32().to_bits())
+                .BitOr => .Some((a.to_i32() | b.to_i32()).to_f32().to_bits())
+                _ => .None
+            }
+        }
+        _ => .None
+    }
+}

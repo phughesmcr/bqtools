@@ -1,0 +1,369 @@
+/// Follows one of the two programs to the next thing that others can notice, and keeps what each word has in it on the way.
+namespace recover
+
+/// Something that others can notice.
+enum Event {
+    /// It goes on at the first statement if the value counts as true, and else at the second.
+    Branch(u64, u64, u64)
+    /// What's called, and with how many arguments.
+    Call(u64, u64)
+    /// A place, and the words that go there.
+    Write(u64, Vec<u64>)
+    Return(Vec<u64>)
+    /// One of Hexen II's or of id's special instructions, with what it takes.
+    Special(progs.Opcode, Vec<u64>)
+    /// It goes round for ever and does nothing.
+    Never
+}
+
+/// A word that a side has in a field now.
+priv fn Walker.load(mut w: Walker, side: u64, entity: u64, field: u64, offset: u64) -> u64 {
+    if w.written is .Some(last) {
+        let place = last.places[side]
+        if w.nodes[place] is .Load(other, other_field, start, _) && offset >= start && offset < start + last.words[side].len() {
+            let node = last.words[side][offset - start]
+            if w.is_same(entity, other) && w.is_same(field, other_field) { return node }
+        }
+    }
+    w.node(.Load(entity, field, offset, w.memory))
+}
+
+/// What one side has in a global.
+fn Walker.read(mut w: Walker, side: u64, state: State, at: u64) -> u64 {
+    match w.codes[side].words.lookup(at) ?? .Constant {
+        .Private => state.words.lookup(at) ?? w.first_word(side, at)
+        .Shared(place) => state.globals.lookup(place) ?? w.shared_node(place)
+        .Constant => w.constant(side, at)
+    }
+}
+
+/// The same for one that none of the function's instructions names.
+priv fn Walker.outside(mut w: Walker, side: u64, state: State, at: u64) -> u64 {
+    match what_is(w.sides[side], w.codes[side], at) {
+        .Shared(place) => state.globals.lookup(place) ?? w.shared_node(place)
+        _ => w.constant(side, at)
+    }
+}
+
+/// What a global had when it was last known to be the same on both sides.
+fn Walker.shared_node(mut w: Walker, place: u64) -> u64 {
+    if w.shared.lookup(place) is .Some(node) { return node }
+    let node = w.node(.Shared(place, w.now))
+    w.shared.insert(place, node)
+    node
+}
+
+priv fn Walker.constant(mut w: Walker, side: u64, at: u64) -> u64 {
+    let key = (side + 2, at)
+    if w.first_words.lookup(key) is .Some(node) { return node }
+    let node = w.node(.Constant(side, at))
+    w.first_words.insert(key, node)
+    node
+}
+
+/// What a word of a function's own has when it starts.
+priv fn Walker.first_word(mut w: Walker, side: u64, at: u64) -> u64 {
+    let own = w.codes[side].own
+    let is_passed = own.has(at) && at < own.first + w.codes[side].passed
+    let key: (u64, u64) = if is_passed { (4, at - own.first) } else { (side, at) }
+    if w.first_words.lookup(key) is .Some(node) { return node }
+    let node = w.node(if is_passed { .Passed(at - own.first) } else if w.codes[side].names.lookup(at) is .Some((name, i)) { .Kept(name, i) } else { .Unset })
+    w.first_words.insert(key, node)
+    node
+}
+
+fn Walker.set(w: Walker, side: u64, mut state: State, at: u64, node: u64) {
+    if w.codes[side].words.lookup(at) is .Some(.Shared(place)) { state.globals.insert(place, node) } else { state.words.insert(at, node) }
+    // What a call passes is a single word until the others are put there.
+    if is_parameter(at) && (at - progs.PARMS) % 3 == 0 {
+        for i in 1..3 {
+            let _ = state.words.remove(at + i)
+        }
+    }
+}
+
+fn Walker.read_words(mut w: Walker, side: u64, state: State, at: u64, width: u64) -> Vec<u64> { [w.read(side, state, at + i) for i in 0..width] }
+
+/// Follows one side to the next thing that others can notice.
+fn Walker.next_event(mut w: Walker, side: u64, mut state: State) -> Event {
+    let (first, end) = (w.codes[side].first, w.codes[side].end)
+    let steps: u64 = 0
+    state.is_joined = false
+    state.from = .Some(state.place())
+    let is_met = std.mem.replace(mut state.is_met, false)
+    while state.at >= first && state.at < end {
+        steps += 1
+        if steps > end - first + 1 { return .Never }
+        let at = state.at
+        if w.codes[side].joins[at - first] && !(is_met && steps == 1) {
+            state.is_joined = true
+            state.from = .Some(state.place())
+        }
+        let s = w.sides[side].p.statements()[at]
+        let (a, b, c) = (s.a.to_u64(), s.b.to_u64(), s.c.to_u64())
+        let to = s.to.to_u64()
+        let info = progs.OPS[s.code.index()]
+        match s.op {
+            .Goto => {
+                state.at = to
+                continue
+            }
+            .If | .IfF | .IfNot | .IfNotF => {
+                let value = w.read(side, state, a)
+                let (yes, no) = if s.op is .If | .IfF { (to, at + 1) } else { (at + 1, to) }
+                let (node, first, second) = w.without_not(value, yes, no)
+                if w.known_word(node) is .Some(word) {
+                    // `while (1)` needs no jump, and not all compilers make one.
+                    state.at = if word != 0 { first } else { second }
+                    continue
+                }
+                return .Branch(node, first, second)
+            }
+            .Switch => {
+                let (width, equal): (u64, progs.Opcode) = match s.code {
+                    .SwitchV => (3, .EqV)
+                    .SwitchS => (1, .EqS)
+                    .SwitchE => (1, .EqE)
+                    .SwitchFnc => (1, .EqFnc)
+                    .SwitchI => (1, .EqI)
+                    _ => (1, .EqF)
+                }
+                state.subject = w.read_words(side, state, a, width)
+                state.equal = equal
+                state.at = to
+                continue
+            }
+            .Case => {
+                let words = state.subject.clone()
+                // There's a case without a `switch` in damaged programs only.
+                if words.is_empty() { words.push(w.node(.Unset)) }
+                if s.code is .CaseRange {
+                    let low = w.node(.Made(.Ge, 0, [words[0], w.read(side, state, a)]))
+                    let high = w.node(.Made(.Le, 0, [words[0], w.read(side, state, b)]))
+                    return .Branch(w.node(.Made(.And, 0, [low, high])), to, at + 1)
+                }
+                words.append_cloned(w.read_words(side, state, a, words.len()))
+                let asked = w.node(.Made(state.equal, 0, words))
+                let (node, first, second) = w.without_not(asked, to, at + 1)
+                return .Branch(node, first, second)
+            }
+            .Call | .CallH => {
+                if s.op is .CallH {
+                    for i in 0..std.num.min(s.code.argument_count(), 2) {
+                        let words = w.read_whole(side, state, [b, c][i])
+                        for k in 0..3 {
+                            state.words.insert(progs.parm(i) + k, words[k])
+                        }
+                    }
+                }
+                let callee = w.read(side, state, a)
+                if w.codes[side].arrays.lookup(a) is .Some(array) {
+                    // bqcc looks up an element of a constant array with a function, for all engines.
+                    let index = w.read(side, state, progs.PARMS)
+                    let place = w.array_place(side, array)
+                    let is_wide = place < w.l.parts.len() && w.l.parts[place] is .Some(part) && w.sides[0].p.global_defs()[part.def].kind is .Vector
+                    let words = w.element(side, state, array, index, if is_wide { 3 } else { 1 })
+                    while words.len() < 3 {
+                        words.push(w.node(.Given(w.now, words.len())))
+                    }
+                    for word in progs.PARMS..progs.RESERVED {
+                        let _ = state.words.remove(word)
+                    }
+                    for i in 0..3 {
+                        state.words.insert(progs.RETURN + i, words[i])
+                    }
+                    state.at += 1
+                    continue
+                }
+                if w.is_pure(callee) {
+                    let words: Vec<u64> = [w.callee(callee)]
+                    for i in 0..s.code.argument_count() {
+                        for k in 0..3 {
+                            let word = w.read(side, state, progs.parm(i) + k)
+                            words.push(word)
+                        }
+                    }
+                    for i in 0..3 {
+                        state.words.insert(progs.RETURN + i, w.node(.Made(call_of(s.code.argument_count()), i, words.clone())))
+                    }
+                    state.at += 1
+                    continue
+                }
+                return .Call(callee, s.code.argument_count())
+            }
+            .Return | .Done => {
+                let whole = w.read_whole(side, state, a)
+                if w.sides[0].l.returned[w.codes[0].f] == .Some(1) { whole.truncate(1) }
+                return .Return(whole)
+            }
+            .StoreP | .StorePV => return .Write(w.read(side, state, b), w.read_words(side, state, a, info.a.width()))
+            .StoreField | .StoreFieldV => {
+                let place = w.place_node(side, state, a, b)
+                return .Write(place, w.read_words(side, state, c, info.c.width()))
+            }
+            .State => return .Special(s.code, [w.read(side, state, a), w.read(side, state, b)])
+            .Store | .StoreV => {
+                // What a call passes can be copied as a vector though it's only a word.
+                let words = if info.a.width() == 3 && is_parameter(b) && !w.codes[side].passed_whole.contains(a) { w.read_whole(side, state, a) } else { w.read_words(side, state, a, info.a.width()) }
+                for i in 0..words.len() {
+                    w.set(side, mut state, b + i, words[i])
+                }
+            }
+            .Load | .LoadV => {
+                let entity = w.read(side, state, a)
+                let (field, offset) = w.field(side, state, b)
+                for i in 0..info.c.width() {
+                    let node = w.load(side, entity, field, offset + i)
+                    w.set(side, mut state, c + i, node)
+                }
+            }
+            .Address => {
+                let node = w.place_node(side, state, a, b)
+                w.set(side, mut state, c, node)
+            }
+            _ => match s.code {
+                .CState | .CWState | .ThinkTime | .Rand0 | .Rand1 | .Rand2 | .RandV0 | .RandV1 | .RandV2 => {
+                    let words: Vec<u64> = []
+                    for site in sources(s) {
+                        words.append_cloned(w.read_words(side, state, site.at, site.width))
+                    }
+                    return .Special(s.code, words)
+                }
+                .MulStorePF | .MulStorePVF | .DivStorePF | .AddStorePF | .AddStorePV | .SubStorePF | .SubStorePV | .BitSetStorePF | .BitClrStorePF => {
+                    let place = w.read(side, state, b)
+                    let words = [w.word_there(side, place, i) for i in 0..std.num.max(info.c.width(), 1)]
+                    words.append_cloned(w.read_words(side, state, a, info.a.width()))
+                    if s.code is .BitClrStorePF { words[1] = w.node(.Made(.BitAnd, 0, words.clone())) }
+                    let made = [w.node(.Made(changes_by(s.code) ?? s.code, i, words.clone())) for i in 0..std.num.max(info.c.width(), 1)]
+                    if target(s) is .Some(site) {
+                        for i in 0..site.width {
+                            w.set(side, mut state, site.at + i, made[i])
+                        }
+                    }
+                    return .Write(place, made)
+                }
+                .BoundCheck => {}
+                _ => w.work_out(side, mut state, s)
+            }
+        }
+        state.at += 1
+    }
+    .Never
+}
+
+priv fn Walker.place_node(mut w: Walker, side: u64, state: State, entity: u64, field: u64) -> u64 {
+    let (place, offset) = w.field(side, state, field)
+    let whole = w.read(side, state, entity)
+    w.node(.Load(whole, place, offset, 0))
+}
+
+/// Which field an operand is, and how many words come before it in that. All constant ones count from the first.
+priv fn Walker.field(mut w: Walker, side: u64, state: State, at: u64) -> (u64, u64) {
+    let node = w.read(side, state, at)
+    if w.nodes[node] is .Constant(of, place) {
+        let value = w.sides[of].p.globals()[place].to_u64()
+        if value < w.sides[of].fields.len() && w.sides[of].fields[value] is .Some(field) { return (w.constant(0, 0), field) }
+    }
+    (node, 0)
+}
+
+/// An instruction that does nothing but work something out.
+priv fn Walker.work_out(mut w: Walker, side: u64, mut state: State, s: progs.Statement) {
+    let words: Vec<u64> = []
+    let sites = sources(s)
+    let info = progs.OPS[s.code.index()]
+    for k in 0..3 {
+        if k == 0 && s.code is .FetchGblF | .FetchGblV | .FetchGblS | .FetchGblE | .FetchGblFnc | .LoadAF | .LoadAV | .LoadAS | .LoadAEnt | .LoadAFld | .LoadAFnc | .LoadAI {
+            // Which array it is. Its first word's value is no matter.
+            let place = w.array_place(side, s.a.to_u64())
+            words.push(w.node(.Shared(place, 0)))
+            continue
+        }
+        words.append_cloned(w.read_words(side, state, sites[k].at, sites[k].width))
+    }
+    let code: progs.Opcode = match s.code {
+        .StoreIF => .ConvItoF
+        .StoreFI => .ConvFtoI
+        // Nor does it matter what an array is said to hold.
+        .LoadAS | .LoadAEnt | .LoadAFnc | .LoadAI => .LoadAF
+        _ => s.code
+    }
+    if changes_by(code) is .Some(operator) {
+        // What's there comes first.
+        words = w.read_words(side, state, sites[1].at, info.b.width())
+        words.append_cloned(w.read_words(side, state, sites[0].at, sites[0].width))
+        if s.code is .BitClrStoreF { words[1] = w.node(.Made(.BitAnd, 0, words.clone())) }
+        code = operator
+    }
+    code = match code {
+        .AndI | .AndIF | .AndFI => .And
+        .OrI | .OrIF | .OrFI => .Or
+        _ => code
+    }
+    if alike_for_ints(code) is .Some((other, k)) {
+        words[k] = w.node(.Made(if info.a is .Int && k == 0 || info.b is .Int && k == 1 { .ConvItoF } else { .ConvFtoI }, 0, [words[k]]))
+        code = other
+    }
+    let .Some(site) = target(s) else { return }
+    let is_element = s.code is .FetchGblF | .FetchGblV | .FetchGblS | .FetchGblE | .FetchGblFnc
+    let made = if is_element { w.element(side, state, s.a.to_u64(), words[1], site.width) } else { [w.node(.Made(code, i, words.clone())) for i in 0..site.width] }
+    for i in 0..site.width {
+        w.set(side, mut state, site.at + i, made[i])
+    }
+}
+
+/// An element of an array, by the array's first word.
+priv fn Walker.element(mut w: Walker, side: u64, state: State, array: u64, index: u64, width: u64) -> Vec<u64> {
+    if w.nodes[index] is .Constant(of, place) {
+        // It's always the same one.
+        let at = array + std.f32.from_bits(w.sides[of].p.globals()[place]).to_u64() * width
+        if at + width <= w.sides[side].p.global_count() {
+            return [if w.codes[side].words.contains(at + i) { w.read(side, state, at + i) } else { w.outside(side, state, at + i) } for i in 0..width]
+        }
+    }
+    let words: Vec<u64> = [w.node(.Shared(w.array_place(side, array), 0)), index]
+    [w.node(.Made(.FetchGblF, i, words.clone())) for i in 0..width]
+}
+
+/// What a word of a field has now, by the place of the field.
+priv fn Walker.word_there(mut w: Walker, side: u64, place: u64, i: u64) -> u64 {
+    if w.nodes[place] is .Load(entity, field, offset, _) { return w.load(side, entity, field, offset + i) }
+    w.node(.Made(.LoadF, i, [place, w.node(.Given(w.now, 0))]))
+}
+
+priv fn Walker.array_place(w: Walker, side: u64, at: u64) -> u64 {
+    if w.sides[side].globals[at] is .Some(place) { place } else { progs.GLOBAL_WORDS * 2 + at }
+}
+
+/// The three words from `at` on, for something that could be a vector or a single word. A program copies both in one way.
+priv fn Walker.read_whole(mut w: Walker, side: u64, state: State, at: u64) -> Vec<u64> {
+    let words = w.read_words(side, state, at, 3)
+    if w.is_vector_at(side, at) { return words }
+    let is_whole = side == 0 && w.offset(words[1]) == 1 && w.offset(words[2]) == 2
+    if is_whole { return words }
+    [words[0], w.node(.Stray(words[1])), w.node(.Stray(words[2]))]
+}
+
+/// Whether a vector has its place there.
+priv fn Walker.is_vector_at(w: Walker, side: u64, at: u64) -> bool {
+    w.codes[side].vectors.contains(at)
+}
+
+/// The call that takes its arguments from where the engine looks for them.
+priv fn call_of(count: u64) -> progs.Opcode {
+    match count {
+        0 => .Call0
+        1 => .Call1
+        2 => .Call2
+        _ => .Call3
+    }
+}
+
+priv fn Walker.is_pure(w: Walker, callee: u64) -> bool {
+    w.nodes[callee] is .Constant(side, at) && w.codes[side].pure.contains(at)
+}
+
+/// What's called. All numbers that no function has are the same.
+fn Walker.callee(mut w: Walker, node: u64) -> u64 {
+    if w.nodes[node] is .Constant(side, at) && w.sides[side].p.globals()[at].to_u64() >= w.sides[side].functions.len() { w.constant(0, 0) } else { node }
+}

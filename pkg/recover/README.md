@@ -46,7 +46,7 @@ These were turned back and compiled again. `compare` walks through each function
 | Quake 1.06 | 2,025 | 2,025 | 2,024 |
 | Its two mission packs | 5,946 | 5,946 | 5,944 |
 | The seven games of the 2021 re-release | 16,439 | 16,436 | 7,980 |
-| Hexen II's demo | 1,531 | 1,531 | 421 |
+| Hexen II's demo | 1,531 | 1,531 | 626 |
 | Arcane Dimensions | 9,792 | 9,788 | 4,849 |
 | Alkaline 1.2 | 5,692 | 5,690 | 2,695 |
 | Quoth | 4,277 | 4,277 | 1,974 |
@@ -78,4 +78,8 @@ From the decompiler in `fteqcc`, whose code was read and not run:
 | [types.blood](types.blood) | Finds out the types from what's done with everything |
 | [names.blood](names.blood) | Names what has none |
 | [writer.blood](writer.blood), [operators.blood](operators.blood) | Write it as QuakeC, for [quakec](../quakec/README.md) to print |
-| [compare.blood](compare.blood) | Whether two programs do the same |
+| [compare.blood](compare.blood) | Whether two programs do the same, and what comes out if they don't |
+| [walk.blood](walk.blood) | Goes through a function of both at once |
+| [sides.blood](sides.blood) | What each of the two has where |
+| [values.blood](values.blood) | Whether two values are the same, by how they're made |
+| [events.blood](events.blood) | Follows one side to the next thing that others can notice |

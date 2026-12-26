@@ -320,7 +320,7 @@ To check it, random programs were compiled by both and run by FTEQW's own VM: 30
 | `void setorigin(entity e, vector to) : 2;` | The engine's function 2, as with `= #2` |
 | `[$run1 run]` | A state without its comma |
 
-The last three work for any engine. The others do with `-T fte` as well, and are refused for `id`. The only difference between `--std=hcc` and `-T hexen2` is in the flags: `ifvector` and `vectorlogic` are off, so a vector counts by its `x`, as it did in Hexen II.
+The last three work for any engine. The others do with `-T fte` as well, and are refused for `id`. `--std=hcc` differs from `-T hexen2` in two ways, as Hexen II's own compiler did. `ifvector` and `vectorlogic` are off, so a vector counts by its `x`. And `self.enemy = f()` sets the field of what `self` is before the call, as with `--std=qcc`.
 
 All of Hexen II's own code [in uHexen2](https://github.com/sezero/uhexen2) compiles: the game, its second half, the mission pack, HexenWorld and *Siege*. Each program has the `crc` and the fields that `fteqcc` gives it. For the game, each of the 1531 functions that both programs have was called on our VM, with an engine that stops at the first thing that needs a server. All but 14 did the same. Eleven of those differ only in what follows a `float` that's returned, which nothing reads, two in an index past the end of an array, and one in how often it asks for an entity that isn't there.
 
@@ -352,6 +352,10 @@ Each part has its own names for the parameters, and its own locals. A `return` e
 | `\(` `\=` `\)` `\+` | The same for a slider, and its knob |
 | `\x1c` `\{28}` `\{x1c}` | A character by its number, from 1 to 255 |
 | `\u20ac` `\U0001f600` | A character of Unicode, as UTF-8 |
+
+### What a saved game keeps
+
+A saved game has the globals that the program changes. A global that has a value and is only read isn't one of them. `fteqcc` saves that too if it has `var` before it, so once a mod's `var float DAMAGE = 10;` has become 20, an older saved game brings the 10 back. With `bqcc` it's what the program says. What a program changes only by its name, with `externset`, isn't saved either. We found that in [Nuclide](https://github.com/VeraVisions/Nuclide) alone, for the clocks that it sets anew in each frame.
 
 ## How close it is to qcc
 
