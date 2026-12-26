@@ -7,8 +7,8 @@ let picture = render.Picture.new(320, 200)
 let camera = render.Camera { eye, angles }
 
 provide { std.tasks.PoolTasks } {
-    let world = render.World.new(level, palette, lit)   // once for each level: a `bsp.Level`, a `models.Palette`
-                                                        // and what `bsp.read_lit` makes of a `.lit` file
+    // Once for each level: a `bsp.Level`, a `models.Palette` and what `bsp.read_lit` makes of a `.lit` file.
+    let world = render.World.new(level, palette, render.Extras { lit })
     let renderer = render.Renderer.new(world)           // the room that drawing needs
     renderer.draw(world, render.Scene { camera, time, light_styles }, mut picture)
 }
@@ -117,7 +117,7 @@ A picture in a file of its own can stand for a texture, with more texels and any
 ```text
 let paintings: Map<u32, render.Painting> = Map.new()
 paintings.insert(7, render.Painting { picture: wall, glow: .Some(lamps) })
-let world = render.World.new(level, palette, lit, paintings)
+let world = render.World.new(level, palette, render.Extras { lit, paintings })
 ```
 
 It lies on the wall just as the texture did, whatever its size. In a fence, what is less than two thirds solid is a hole. `glow` shows what shines in the dark, and is black elsewhere.
@@ -130,7 +130,7 @@ Light can make a flat wall look carved. That takes a picture that says which way
 let ways = bsp.read_lit(bytes, samples)                     // reads a `.lux` file too
 let reliefs: Map<u32, render.Relief> = Map.new()
 reliefs.insert(7, render.Relief { ways: slopes, gloss: .Some(shine) })
-let world = render.World.new(level, palette, lit, paintings, ways, reliefs)
+let world = render.World.new(level, palette, render.Extras { lit, ways, paintings, reliefs })
 ```
 
 Without `ways` the block of the level counts, and without that nothing is carved. In the picture red is for along the texture, green for up it and blue for out of the wall. `Relief.from_heights` makes one of a picture that says how high each texel is. `gloss` is the colour that a texel throws back when it lies just between the eye and the light, like a wet stone.
