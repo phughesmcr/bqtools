@@ -44,7 +44,7 @@ A game on another machine can count on a program too, and its server may give it
 |---|---|
 | Settings | It has a copy of them, without passwords and what `Server.hide_setting` names. What it changes there changes nothing for the player |
 | Work | 5 million statements in one call. In all, it has 100 million at once, and 30 million more in each second. A builtin counts as several, by what it goes through |
-| Memory | 64 MiB for its things, texts and files, 64 KiB for a single text, and 16 million pixels for its pictures |
+| Memory | 64 MiB for its things, texts, files, and the settings and commands that it makes, 64 KiB for a single text, and 16 million pixels for its pictures |
 
 Of the programs that we have, Arcane Dimensions' takes the most to start, 19 million. The most that one goes on with is 1.1 million a second, with 60 pictures in each, and none held more than half a megabyte after ten seconds. We also wrote 25 that do nothing but one thing all the time, such as looking for an entity among a thousand, sorting a list or drawing long texts. In a small room, with files in memory and on an M4 Pro that was busy with other work too, each was stopped within 1.1 seconds, and all but one within half a second. A builtin that's dearer than we know would take longer, as nobody looks at a clock.
 
