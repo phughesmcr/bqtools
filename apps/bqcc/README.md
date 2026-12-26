@@ -400,10 +400,12 @@ To check it, random programs were compiled by both and run by FTEQW's own VM: 30
 | `thinktime door : 0.1;` | `door` thinks in 0.1 seconds |
 | `void() walk = [++ $walk1 .. $walk8] { … };` | Shows the next of these frames each time, round and round, and has itself called again. From a higher number to a lower one, they go back. With `[++(w) …]` they're those of the player's weapon |
 | `loop { … }`, `until (x) …`, `do … until (x);` | `while (1)`, and `while` with `!(x)` |
+| `__state [$run1, run];`, `__state [++ 1 .. 8];` | What a function does that has it before its body, but from here |
+| `exit;` | A `return;` |
 | `void setorigin(entity e, vector to) : 2;` | The engine's function 2, as with `= #2` |
 | `[$run1 run]` | A state without its comma |
 
-The last three work for any engine. The others do with `-T fte` as well, and are refused for `id`. `--std=hcc` differs from `-T hexen2` in two ways, as Hexen II's own compiler did. `ifvector` and `vectorlogic` are off, so a vector counts by its `x`. And `self.enemy = f()` sets the field of what `self` is before the call, as with `--std=qcc`.
+`random` and `[++ 1 .. 8]` need `-T fte` or `-T hexen2`, and are refused for `id`. The others work for any engine, where `thinktime` sets the entity's `nextthink`. Each of these words can have `__` before it, as in `__loop`. `--std=hcc` differs from `-T hexen2` in two ways, as Hexen II's own compiler did. `ifvector` and `vectorlogic` are off, so a vector counts by its `x`. And `self.enemy = f()` sets the field of what `self` is before the call, as with `--std=qcc`.
 
 All of Hexen II's own code [in uHexen2](https://github.com/sezero/uhexen2) compiles: the game, its second half, the mission pack, HexenWorld and *Siege*. Each program has the `crc` and the fields that `fteqcc` gives it. For the game, each of the 1531 functions that both programs have was called on our VM, with an engine that stops at the first thing that needs a server. All but 14 did the same. Eleven of those differ only in what follows a `float` that's returned, which nothing reads, two in an index past the end of an array, and one in how often it asks for an entity that isn't there.
 
