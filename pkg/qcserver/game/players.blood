@@ -6,7 +6,7 @@ namespace qcserver
 
 /// id's limit. FTEQW has room for 255, and for at least 32 as soon as the game is a deathmatch or
 /// cooperative. Here there are as many places as `maxplayers` says, since programs can count them.
-priv const MAX_PLAYERS: u64 = 16
+pub const MAX_PLAYERS: u64 = 16
 
 /// How many numbers a player carries from level to level. FTEQW also takes `parm17` and up, to 64.
 priv const CARRIED: u64 = 16
@@ -26,6 +26,17 @@ pub struct Input {
     pub impulse: u8 = 0
 }
 
+/// Where a player's machine is, and whether it has the level yet.
+@derive(Copy, Eq, Show)
+pub enum Machine {
+    /// The server's own, which has each level as soon as the game does.
+    Here
+    /// Another, which still loads the level. Its player stays outside until `put_client`.
+    Loading
+    /// Another, which shows the level.
+    Ready
+}
+
 /// A player who has joined.
 @derive(Eq)
 pub struct Client {
@@ -36,6 +47,7 @@ pub struct Client {
     pub parms: Option<[f32; 16]> = .None
     /// The entity that the player sees from, where that's another one.
     pub camera: Option<qcvm.Entity> = .None
+    pub machine: Machine = .Here
 }
 
 /// The colour that says which team the player is in.
@@ -55,15 +67,22 @@ pub fn Server.set_max_players(mut sv: Server, count: u64) -> bool {
 /// Takes a free place for a player called `name`, and returns its entity. The player enters the level
 /// at once if one is running, and otherwise when `enter_level` starts one.
 pub fn Server.join(mut sv: Server, name: str, colours: i32) -> qcvm.Entity needs { qcvm.Console } fails { qcvm.Fault.Kind } {
+    let e = sv.reserve(name, colours, .Here)?
+    errdefer sv.empty_place(e)
+    if !sv.vm.is_loading { sv.put_client(e)? }
+    e
+}
+
+/// Takes a free place for a player, and returns its entity. One on another machine enters with `put_client`, once that
+/// has loaded the level, and again on each level that follows.
+pub fn Server.reserve(mut sv: Server, name: str, colours: i32, machine: Machine) -> qcvm.Entity fails { qcvm.Fault.Kind } {
     for field in PLAYER_FIELDS {
         let _ = sv.vm.require_field(field)?
     }
     let _ = sv.parms_place()?
     let .Some(i) = sv.clients.find_index { client => client is .None } else { fail .Refused("the server is full") }
     let e = qcvm.Entity.at(i + 1)
-    sv.clients[i] = .Some(Client { name: sv.free_name(e, name), colours })
-    errdefer sv.empty_place(e)
-    if !sv.vm.is_loading { sv.put_client(e)? }
+    sv.clients[i] = .Some(Client { name: sv.free_name(e, name), colours, machine })
     e
 }
 
@@ -83,17 +102,21 @@ pub fn Server.free_name(sv: Server, e: qcvm.Entity, name: str) -> str {
     free
 }
 
-/// Whether somebody other than `e` has the name, whatever the capitals.
-priv fn Server.is_name_taken(sv: Server, e: qcvm.Entity, name: str) -> bool {
+/// Whether somebody other than `e` has the name.
+priv fn Server.is_name_taken(sv: Server, e: qcvm.Entity, name: str) -> bool { sv.player_called(name) is .Some(other) && other != e }
+
+/// The player with this name, whatever the capitals.
+pub fn Server.player_called(sv: Server, name: str) -> Option<qcvm.Entity> {
     let lower = std.text.ascii_lower_str(name)
-    sv.joined_players().any { other => other != e && sv.find_client(other) is .Some(client) && std.text.ascii_lower_str(client.name) == lower }
+    sv.joined_players().find { e => sv.find_client(e) is .Some(client) && std.text.ascii_lower_str(client.name) == lower }
 }
 
 /// Takes the player `e` out of the game.
 pub fn Server.leave_game(mut sv: Server, e: qcvm.Entity) needs { qcvm.Console } fails { qcvm.Fault.Kind } {
     let _ = sv.client(e)?
+    // Whatever goes wrong in the program, the player is gone.
+    defer sv.empty_place(e)
     if sv.is_playing(e) { sv.run_for(e, .ClientDisconnect)? }
-    sv.empty_place(e)
 }
 
 /// Clears what is left of whoever had the place `e`.
@@ -124,7 +147,7 @@ pub fn Server.is_client(sv: Server, e: qcvm.Entity) -> bool { e != qcvm.WORLD &&
 
 /// Whether `e` is a player who has entered the level.
 pub fn Server.is_playing(sv: Server, e: qcvm.Entity) -> bool {
-    e != qcvm.WORLD && sv.clients.get_view(e.slot() - 1) is .Some(place) && place is .Some(client) && client.parms is .Some(_)
+    e != qcvm.WORLD && sv.clients.get_view(e.slot() - 1) is .Some(place) && place is .Some(client) && client.parms is .Some(_) && client.machine != .Loading
 }
 
 /// Everyone who has joined.
@@ -149,6 +172,7 @@ pub fn Server.is_anyone_firing(sv: Server) -> bool { sv.clients.any { place => p
 pub fn Server.put_client(mut sv: Server, e: qcvm.Entity) needs { qcvm.Console } fails { qcvm.Fault.Kind } {
     let client = sv.client(e)?.to_owned()
     client.camera = .None
+    if client.machine == .Loading { client.machine = .Ready }
     if client.parms is .None {
         sv.run_for(e, .SetNewParms)?
         client.parms = .Some(sv.read_parms()?)

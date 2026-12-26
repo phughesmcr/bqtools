@@ -7,7 +7,7 @@ namespace qcserver
 /// The commands that the engine knows how to do for a player, such as `say_team`.
 @derive(Copy, std.Enum)
 priv enum PlayerCommand {
-    Kill, Name, Color, Say, SayTeam
+    Kill, Name, Color, Say, SayTeam, Tell
     /// Says where the player is.
     @std.Name(text: "viewpos")
     ViewPos
@@ -17,9 +17,10 @@ priv enum PlayerCommand {
 fn is_players(verb: str) -> bool { PlayerCommand.from_name(verb) is .Some(_) || Cheat.from_name(verb) is .Some(_) }
 
 /// Runs a command from player `e`, such as `kill` or `say hi`. A program can define
-/// `SV_ParseClientCommand` to handle them itself.
+/// `SV_ParseClientCommand` to handle them itself. Those who aren't in the level yet can only say who they are.
 pub fn Server.player_command(mut sv: Server, e: qcvm.Entity, text: [u8]) needs { qcvm.Console } fails { qcvm.Fault.Kind } {
     let _ = sv.client(e)?
+    if !sv.is_playing(e) { return sv.client_command(e, text)? }
     let .Some(f) = sv.vm.program().find_function("SV_ParseClientCommand") else { return sv.client_command(e, text)? }
     sv.vm.globals.set_word(progs.PARMS, sv.vm.strings.add(text.to_vec()))
     sv.vm.set_clock(sv.vm.time.to_f32())?
@@ -36,17 +37,23 @@ pub fn Server.command_for_client(mut sv: Server) needs { qcvm.Console } fails { 
 }
 
 priv fn Server.client_command(mut sv: Server, e: qcvm.Entity, text: [u8]) needs { qcvm.Console } fails { qcvm.Fault.Kind } {
-    if !sv.is_playing(e) { return }
     let .Some(line) = console.Line.from_text(text) else { return }
-    if Cheat.from_name(line.verb) is .Some(cheat) { return sv.cheat(e, cheat, line)? }
+    let machine = sv.client(e)?.machine
     match PlayerCommand.from_name(line.verb) {
-        .Some(.Kill) => sv.kill(e)?
         .Some(.Name) => if line.arg_count() > 0 { sv.set_name(e, line)? }
         .Some(.Color) => if line.arg_count() > 0 { sv.set_colours(e, line)? }
+        _ if !sv.is_playing(e) => {}
+        .Some(.Kill) => sv.kill(e)?
         .Some(.Say) => if line.arg_count() > 0 { sv.chat(e, line, .Everyone)? }
         .Some(.SayTeam) => if line.arg_count() > 0 { sv.chat(e, line, .Team)? }
         .Some(.ViewPos) => sv.tell_place(e)?
-        .None => sv.outbox.send(.HostCommand { text: line.text.clone() })
+        .Some(.Tell) => if line.arg_count() > 1 { sv.tell(e, line)? }
+        .None => {
+            if Cheat.from_name(line.verb) is .Some(cheat) { return sv.cheat(e, cheat, line)? }
+            // Nobody else has a say in what the host does.
+            if machine != .Here { return sv.print_to(e, "Unknown command \"${line.verb}\"\n") }
+            sv.outbox.send(.HostCommand { text: line.text.clone() })
+        }
     }
 }
 
@@ -65,10 +72,11 @@ priv fn Server.set_name(mut sv: Server, e: qcvm.Entity, line: console.Line) fail
     let client = sv.client(e)?.to_owned()
     let name = sv.free_name(e, line.word(1))
     if name == client.name { return }
+    sv.set_client(e, Client { name: name.clone(), ..client.clone() })
+    if !sv.is_playing(e) { return }
     sv.outbox.send(.Print { client: .None, text: .Plain(std.bytes.of_str("${client.name} changed their name to $name\n")) })
     let handle = sv.vm.strings.keep(std.bytes.of_str(name))
     sv.vm.set_word(e, .Netname, handle)?
-    sv.set_client(e, Client { name, ..client })
 }
 
 /// `color SHIRT TROUSERS`, or one colour for both. The trousers also say which team it is.
@@ -76,21 +84,31 @@ priv fn Server.set_colours(mut sv: Server, e: qcvm.Entity, line: console.Line) f
     let shirt = std.num.min(line.number(1).to_i32() & 15, 13)
     let trousers = std.num.min(line.number(line.arg_count()).to_i32() & 15, 13)
     sv.set_client(e, Client { colours: shirt * 16 + trousers, ..sv.client(e)?.to_owned() })
-    sv.vm.set_float(e, .Team, (trousers + 1).to_f32())?
+    if sv.is_playing(e) { sv.vm.set_float(e, .Team, (trousers + 1).to_f32())? }
 }
 
 /// Who hears a player.
 @derive(Copy)
 priv enum Audience { Everyone, Team }
 
+/// What a player says from word `i` on. One message is one line.
+priv fn said_in(line: console.Line, i: u64) -> str {
+    let said = line.rest(i).trim()
+    // Quotes around the message aren't part of it, and the second can be missing.
+    if (try std.text.strip_prefix(said, "\"")).ok() is .Some(open) { said = std.text.strip_suffix(open, "\"") ?? open }
+    said.replace("\r", "").replace("\n", "")
+}
+
+/// `tell NAME TEXT`: only that player hears it.
+priv fn Server.tell(mut sv: Server, e: qcvm.Entity, line: console.Line) fails { qcvm.Fault.Kind } {
+    let .Some(listener) = sv.player_called(line.word(1)) else { return sv.print_to(e, "Nobody is called ${line.word(1)}\n") }
+    sv.print_to(listener, "\u{1}${sv.client(e)?.name} tells you: ${said_in(line, 2)}\n")
+}
+
 /// Says what follows the verb to everyone, or only to those with the same trousers. FTEQW does that
 /// whether or not teams play, and puts the speaker in brackets.
 priv fn Server.chat(mut sv: Server, e: qcvm.Entity, line: console.Line, audience: Audience) fails { qcvm.Fault.Kind } {
-    let said = line.rest(1).trim()
-    // Quotes around the message aren't part of it, and the second can be missing.
-    if (try std.text.strip_prefix(said, "\"")).ok() is .Some(open) { said = std.text.strip_suffix(open, "\"") ?? open }
-    // One message is one line.
-    said = said.replace("\r", "").replace("\n", "")
+    let said = said_in(line, 1)
     let speaker = sv.client(e)?.to_owned()
     let message = match audience {
         .Everyone => "\u{1}${speaker.name}: $said\n"
