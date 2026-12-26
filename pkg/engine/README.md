@@ -70,6 +70,14 @@ Quake II and Half-Life have no program in QuakeC. For their levels a game change
 
 `game.read_map()` and `game.read_files(names)` are for a host that shows the level: the file of the level that the game is on, and whichever others it needs, from the same places. A name that no place has is left out. `game.find_first(names)` says which of several files the game would take, such as a track of music as `.ogg` or `.mp3`.
 
+## What a guest may have
+
+`game.read_gift("maps/NAME.bsp")` reads a file for somebody who lacks it, unless it's part of a game that people buy:
+
+- What's in the folders of id's, Raven's and Valve's games and their mission packs stays, but for loose files in `id1`, where people put levels of their own.
+- A loose file in `id1` stays too if a PAK beside it has one of that name, or if there's no PAK to tell by.
+- So does a mod's file if id's game has one of that name. Guests have that already.
+
 ## The files
 
 | File | |
@@ -79,6 +87,7 @@ Quake II and Half-Life have no program in QuakeC. For their levels a game change
 | [hexen.blood](hexen.blood) | The files that only Hexen II has |
 | [wander.blood](wander.blood) | Levels of Quake II and Half-Life, for looking around in |
 | [saves.blood](saves.blood) | Saving a game, and going on from a save |
+| [gifts.blood](gifts.blood) | Which files a guest of the game may have |
 | [configs.blood](configs.blood) | Finding files with commands for the console |
 | [save_folder.blood](save_folder.blood) | `SaveFolder`: what a player keeps |
 | [program_files.blood](program_files.blood) | The files that programs read, write and search for |

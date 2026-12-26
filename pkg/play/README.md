@@ -153,7 +153,7 @@ Joining a server goes as in Quake and QuakeWorld, but for these:
 - On stairs the eyes go on rising evenly while the feet are in the air for a moment. In other engines the view jumps by up to 12 units there.
 - A server can have the client do no more than a recording can. In Quake, it can run any command, such as `bind`.
 - Files that are missing come from a QuakeWorld server only with `cl_downloads 1`, and go into `downloads` beside the saves. The game looks there last. FTEQW takes them unless `cl_downloads` is 0, and puts them among the game's own files.
-- Quake's own servers have no way to give files. DarkPlaces and FTEQW added one, which isn't here: `bqserver` and QuakeSpasm don't have it either.
+- Quake's own servers have no way to give files. DarkPlaces and FTEQW added one, which isn't here. Our own servers give files over QuakeWorld's protocol, with `sv_downloads 1`.
 - There's no `rcon`, because it sends the password for anybody to read. `cmd` sends any other command.
 
 We tried bqserver, QuakeSpasm 0.97.0 and FTEQW, all on one machine, with a relay in between that delays and loses packets. At 50, 100 and 200 ms there and back, and with 5 of 100 lost in each direction, someone who ran for 1.5 seconds in `e1m1` got ahead by 5.5 units from one 60th of a second to the next in the middle, and by less than 9 at most. Without a relay it's the same.
