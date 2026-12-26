@@ -1,6 +1,6 @@
 # olden
 
-Takes the options of older tools for those of ours. Mappers have scripts and editor profiles that they've used for years, and those pass `-leaktest` to a `qbsp`, not `--leaktest`. So [bqbsp](../../apps/bqbsp/README.md), [bqvis](../../apps/bqvis/README.md) and [bqlight](../../apps/bqlight/README.md) go through their command line with this first.
+Translates the options of older level tools into those of [bqbsp](../../apps/bqbsp/README.md), [bqvis](../../apps/bqvis/README.md) and [bqlight](../../apps/bqlight/README.md), so that mappers' scripts and editor profiles go on working: they pass `-leaktest`, and not `--leaktest`.
 
 ```text
 priv const OLD: [(str, olden.Now); 7] = [
@@ -16,8 +16,7 @@ priv const OLD: [(str, olden.Now); 7] = [
 olden.translate(args, OLD)?                                // the command line in our own words, for `cli`
 ```
 
-An old option only counts as `Gone` if the result is as good without it. What would make it another one, and isn't there, is refused, so nobody waits an hour for a level that isn't what they asked for. An option with one dash that nobody knows is refused too, such as `-objexport`: that isn't `-o` with a file called `bjexport`, since such a name has a dot or a slash in it.
-
-ericw's tools have switches that can be on without being named, so those can be turned off as well, with `-transwater 0`, `-transwater -1` or `-notranswater`. A `Switch` says what's written for either. What all of ericw's tools have, such as `-threads` and `-nopercent`, needn't be in the table.
-
-[translate.blood](translate.blood) is all of it.
+- **An old option only counts as `Gone` if the result is as good without it.** If the result would differ, it's refused, so nobody waits an hour for a level that isn't what they asked for.
+- **An unknown option with one dash is refused too**, such as `-objexport`. It isn't taken for `-o` with a file called `bjexport`, since such a name has to have a dot or a slash in it.
+- **A `Switch` can be turned off** as in ericw's tools, with `-transwater 0`, `-transwater -1` or `-notranswater`.
+- **What all of ericw's tools have**, such as `-threads` and `-nopercent`, needn't be in the table.
