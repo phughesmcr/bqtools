@@ -22,6 +22,7 @@ file.models()?                              // reads one table
 file.node(i)?                               // reads one node, and `clip_node` one clip node
 file.table(.Visibility)                     // a table's bytes, without a copy
 file.block("RGBLIGHTING")                   // what a later tool added, if it's there
+bsp.entities_place(head)?                   // from the first `bsp.HEAD` bytes: where the entities are, to read no more
 ```
 
 | File | |

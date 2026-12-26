@@ -217,6 +217,7 @@ This is one Blood workspace. The apps are commands to build and run, and the pac
 | [keyboard](pkg/keyboard/README.md) | Says where each letter is on the player's keyboard |
 | [console](pkg/console/README.md) | Commands, settings, key bindings and the prompt |
 | [disk](pkg/disk/README.md) | Finds, reads and saves files, in a PAK or a ZIP or neither |
+| [shelf](pkg/shelf/README.md) | Finds Quake, its games and mods, and what their levels are called |
 | [words](pkg/words/README.md) | Splits text into words and numbers, as the engines do |
 
 [vendor/blood_syntax](vendor/blood_syntax/NOTICE.md) is a copy of Blood's own parser, for b2qc, and [vendor/bloodmpeg](vendor/bloodmpeg/NOTICE.md) one of a Vorbis decoder, for vorbis. The two clients reach C through Blood's `ui` and `terminal` packages. There's no C of our own: [mouse](pkg/mouse/README.md), [gamepad](pkg/gamepad/README.md), [keyboard](pkg/keyboard/README.md) and [speaker](pkg/speaker/README.md) call the system's functions from Blood, and no other package here uses a raw pointer.
