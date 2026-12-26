@@ -13,6 +13,9 @@ priv struct Declared {
     is_const: bool = false
     /// Whether it's a variable whatever its type, so that a function's needs no body.
     is_var: bool = false
+    has_body: bool = false
+    /// The engine's function that it is, if it's one.
+    builtin: Option<Value> = .None
     /// Where it was declared first.
     file: str
     place: Place
@@ -29,6 +32,8 @@ pub struct Checker {
     file: str
     places: Vec<Place>
     problems: Vec<Diagnostic>
+    /// What the function being checked returns.
+    result: Type = .Void
     /// How many loops this is inside, and how many `switch`es.
     loops: u64 = 0
     switches: u64 = 0
@@ -57,6 +62,11 @@ priv fn Checker.source_file(mut c: Checker, file: File) {
                 c.declaration(e.constants())
             }
             .Struct(structure) => c.structure(structure)
+            .Alias(alias) => {
+                let ty = c.scope.resolve(alias.ty)
+                if !ty.is_open() && ty.problem() is .Some(problem) { c.report(alias.id, problem) }
+                c.scope.name_type(alias.name, ty)
+            }
             .Frames(names) => {
                 for name in names {
                     let _ = c.frames.insert(name.clone())
@@ -65,6 +75,7 @@ priv fn Checker.source_file(mut c: Checker, file: File) {
             // The names stay.
             .Flush(_) => {}
             .Flags(id, names, is_on) => c.flags(id, names, is_on)
+            .Noref(is_on) => c.dialect.noref = is_on
             .Include(_, other) => c.source_file(other)
         }
     }
@@ -104,7 +115,7 @@ priv fn same(a: Type, b: Type) -> bool {
             true
         }
         .Struct(name, _) => b is .Struct(other, _) && name == other
-        .Void | .Float | .Vector | .Str | .Entity | .Variant | .Named(_) | .Array(_, _) => a == b
+        .Void | .Float | .Vector | .Str | .Entity | .Int | .Variant | .Named(_) | .Array(_, _) => a == b
     }
 }
 
@@ -224,7 +235,7 @@ pub fn Checker.declaration(mut c: Checker, d: Declaration) {
 /// Checks what the parameters are in a call that leaves them out.
 priv fn Checker.defaults(mut c: Checker, params: Params) {
     for param in params.list {
-        if param.default is .Some(e) && c.value_of(e) is .Some(got) && !param.takes(got) {
+        if param.default is .Some(e) && c.value_of(e) is .Some(got) && !param.takes(got) && !c.becomes(e.id, got, param.ty) {
             c.report(e.id, .Mismatch { what: "`${param.name}`", want: param.ty.clone(), got })
         }
     }
@@ -243,7 +254,10 @@ priv fn Checker.value(mut c: Checker, i: u64, declarator: Declarator, ty: Type, 
     let is_assigned = c.scope.is_in_function() && c.dialect.keeps_values()
     // A value can be given again, if it's the same one.
     let is_again = value is .Expr(e) && c.scope.has_value(declarator.name, e)
-    if c.declared[i].is_initialized && !is_assigned && !is_again {
+    let is_engines = value is .Builtin(_) | .Named(_, _)
+    let is_taken = is_engines && c.dialect.takes_builtins_again() && c.declared[i].has_body
+    if is_engines && c.dialect.takes_builtins_again() && c.declared[i].builtin == .Some(value.clone()) || is_taken && !c.dialect.noref { return }
+    if c.declared[i].is_initialized && !is_assigned && !is_again && !is_taken {
         c.report(declarator.id, .InitializedTwice { name: declarator.name.clone() })
         return
     }
@@ -258,8 +272,14 @@ priv fn Checker.value(mut c: Checker, i: u64, declarator: Declarator, ty: Type, 
             }
         }
         .Expr(_) | .List(_, _) => c.first_value(declarator.name, ty, value)
-        .Builtin(_) | .Named(_, _) => {}
-        .Body(body) => c.body(declarator.id, ty, body)
+        .Builtin(_) | .Named(_, _) => {
+            c.declared[i].has_body = false
+            c.declared[i].builtin = .Some(value.clone())
+        }
+        .Body(body) => {
+            c.declared[i].has_body = true
+            c.body(declarator.id, ty, body)
+        }
     }
     c.declared[i].is_initialized = true
 }
@@ -269,7 +289,7 @@ priv fn Checker.first_value(mut c: Checker, name: str, ty: Type, value: Value) {
     match value {
         .Expr(e) => {
             let .Some(got) = c.value_of(e) else { return }
-            if !same(got, ty) {
+            if !same(got, ty) && !c.becomes(e.id, got, ty) {
                 c.report(e.id, .Mismatch { what: "the value of `$name`", want: ty.clone(), got })
             } else if !c.scope.is_in_function() && c.scope.set_value(name, e) is .None {
                 c.report(e.id, .NotKnown { name: name.clone() })
@@ -291,9 +311,14 @@ priv fn Checker.first_value(mut c: Checker, name: str, ty: Type, value: Value) {
 }
 
 priv fn Checker.body(mut c: Checker, id: u64, ty: Type, body: Body) {
-    let .Function(_, params) = ty else { return }
+    let .Function(result, params) = ty else { return }
+    c.result = result.clone()
     c.scope.enter()
+    if params.list.any({ param => param.name.is_empty() }) {
+        c.report(id, .Expected { what: "a name for each parameter of a function with a body", found: "only a type" })
+    }
     for param in params.list {
+        if param.name.is_empty() { continue }
         if !c.dialect.hides_globals() && c.scope.globals.contains_str(param.name) {
             c.report(id, .HidesGlobal { name: param.name.clone() })
         } else if c.scope.find_declared(param.name, c.dialect) is .Some(i) {

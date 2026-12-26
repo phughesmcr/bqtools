@@ -11,9 +11,10 @@ priv const MARK: str = "\u{feff}"
 pub enum Lexeme {
     /// A name or a keyword: QuakeC reserves no words.
     Name(str)
-    /// A number. A minus sign before it is a token of its own.
+    /// A number, or a quoted character such as `'A'`, which stands for its number. A minus sign before one is a
+    /// token of its own.
     Number(f32)
-    /// A quoted vector, such as `'1 0 -1'`.
+    /// A quoted vector, such as `'1 0 -1'`, or `'320 24'` whose last number is zero.
     Vector([f32; 3])
     /// A quoted string, with its escapes replaced.
     Text(Vec<u8>)
@@ -25,9 +26,13 @@ pub enum Lexeme {
     Flush
     /// `#pragma flag`: flags to turn on, or off.
     Flags(Vec<str>, bool)
+    /// `#pragma noref`, with whether it's turned on.
+    Noref(bool)
     Punct(str)
     /// Another file, whose text comes next.
     Include(std.path.OsPath)
+    /// The end of a directive's line, for what reads the rest of one.
+    EndOfLine
     End
 }
 
@@ -36,6 +41,8 @@ pub struct Token {
     pub place: Place
     /// Whether nothing separates it from the token before.
     pub touches: bool
+    /// Whether it's a macro's own name inside that macro, which stands for nothing more.
+    pub is_own: bool = false
 }
 
 /// Longer ones come before those that they start with, and otherwise the common ones come first.
@@ -59,8 +66,8 @@ priv struct Lexer {
     is_list: bool = false
     /// The `#includelist` that began the list, which an `#endlist` has to end.
     list_start: Option<Place> = .None
-    /// Each `#ifdef` whose `#endif` is still to come.
-    branches: Vec<Place> = []
+    /// Each `#if` whose `#endif` is still to come, by its name and its place.
+    branches: Vec<(str, Place)> = []
     /// Whether the file counts only the first time that it's read.
     is_once: bool = false
 }
@@ -84,16 +91,44 @@ priv fn start_project(mut l: Lexer, mut p: Preprocessor) fails { Diagnostic } {
 /// their place. The last one is `Include` or `End`.
 priv fn next_tokens(mut l: Lexer, mut p: Preprocessor) -> Vec<Token> fails { Diagnostic } {
     let tokens: Vec<Token> = []
-    let inside: Vec<str> = []
     loop {
         let token = l.token(mut p)?
-        let is_last = token.lexeme is .Include(_) | .End
         let place = token.place
-        let room = MAX_TOKENS
-        expand(mut tokens, p.macros, move token, mut inside, mut room) catch {
+        let is_last = token.lexeme is .Include(_) | .End
+        let macro: Option<view Macro> = if token.lexeme is .Name(name) { p.macros.get_view(name) } else { .None }
+        let .Some(found) = macro else {
+            tokens.push(token)
+            if is_last { return tokens }
+            continue
+        }
+        let takes_arguments = found.parameters is .Some(_)
+        let use: Vec<Token> = [token]
+        if takes_arguments { l.arguments(mut use, mut p)? }
+        let expansion = Expansion {}
+        expand(mut tokens, p.macros, use, mut expansion) catch {
             problem => fail Diagnostic { file: l.file.clone(), place, problem }
         }
-        if is_last { return tokens }
+    }
+}
+
+/// Adds the brackets that follow the name of a macro, and what's in them. If something else follows, the name
+/// stands for itself.
+priv fn Lexer.arguments(mut l: Lexer, mut use: Vec<Token>, mut p: Preprocessor) fails { Diagnostic } {
+    let (at, line, line_start) = (l.at, l.line, l.line_start)
+    l.skip_space()?
+    if l.peek(0) != '(' {
+        l.at = at
+        l.line = line
+        l.line_start = line_start
+        return
+    }
+    let open: u64 = 0
+    loop {
+        let token = l.token(mut p)?
+        if token.lexeme is .Include(_) | .End { fail Diagnostic { place: use[0].place, ..l.problem(UNENDED_ARGUMENTS) } }
+        open = token.lexeme.nested(open)
+        use.push(token)
+        if open == 0 { return }
     }
 }
 
@@ -169,7 +204,7 @@ priv fn Lexer.lexeme(mut l: Lexer, mut p: Preprocessor) -> Option<Lexeme> fails 
     if l.is_at_directive() { return l.follow(mut p)? }
     if l.is_list { return .Some(.Include(l.file_name()?)) }
     if c == '"' { return .Some(.Text(l.text()?)) }
-    if c == '\'' { return .Some(.Vector(l.vector()?)) }
+    if c == '\'' { return .Some(if l.peek(1) == '\\' || l.peek(2) == '\'' { .Number(l.character()?) } else { .Vector(l.vector()?) }) }
     if std.text.is_ascii_digit(c) || (c == '.' && std.text.is_ascii_digit(l.peek(1))) { return .Some(.Number(l.literal_number())) }
     if is_letter(c) { return .Some(.Name(l.name())) }
     if c == '$' { return l.grab()? }
@@ -206,8 +241,17 @@ priv fn Lexer.name(mut l: Lexer) -> str {
     std.text.from_utf8_lossy(l.source[from..l.at])
 }
 
-/// A number in the code, which can end in an `f` as in C.
+/// A number in the code, which can end in an `f` as in C, or have `0x` before digits in base 16.
 priv fn Lexer.literal_number(mut l: Lexer) -> f32 {
+    if l.peek(0) == '0' && (l.peek(1) | 0x20) == 'x' && std.text.is_ascii_hexdigit(l.peek(2)) {
+        l.at += 2
+        let x: f64 = 0.0
+        while std.text.is_ascii_hexdigit(l.peek(0)) {
+            x = x * 16.0 + hex_digit(l.peek(0)).to_f64()
+            l.advance()
+        }
+        return x.to_f32()
+    }
     let x = l.number()
     if l.peek(0) == 'f' && !is_letter(l.peek(1)) && !std.text.is_ascii_digit(l.peek(1)) { l.advance() }
     x
@@ -272,6 +316,8 @@ priv fn Lexer.escaped(l: Lexer) -> u8 fails { Diagnostic } {
     fail l.problem("unknown escape")
 }
 
+priv fn hex_digit(c: u8) -> u8 { if c <= '9' { c - '0' } else { (c | 0x20) - 'a' + 10 } }
+
 /// Adds the character whose number is here: `x1c`, `{28}` or `{x1c}`.
 priv fn Lexer.numbered(mut l: Lexer, mut text: Vec<u8>) fails { Diagnostic } {
     let start = l.place()
@@ -284,9 +330,7 @@ priv fn Lexer.numbered(mut l: Lexer, mut text: Vec<u8>) fails { Diagnostic } {
     let digits: u64 = 0
     let number: u32 = 0
     while digits < most && (if is_decimal { std.text.is_ascii_digit(l.peek(0)) } else { std.text.is_ascii_hexdigit(l.peek(0)) }) {
-        let c = l.peek(0)
-        let digit = if c <= '9' { c - '0' } else { (c | 0x20) - 'a' + 10 }
-        number = number * (if is_decimal { 10 } else { 16 }) + digit.to_u32()
+        number = number * (if is_decimal { 10 } else { 16 }) + hex_digit(l.peek(0)).to_u32()
         digits += 1
         l.advance()
     }
@@ -298,15 +342,38 @@ priv fn Lexer.numbered(mut l: Lexer, mut text: Vec<u8>) fails { Diagnostic } {
     text.push(number.to_u8())
 }
 
+/// The number of a character between quotes, which can be one that a string needs a `\` for.
+priv fn Lexer.character(mut l: Lexer) -> f32 fails { Diagnostic } {
+    l.advance()
+    let text: Vec<u8> = []
+    if l.peek(0) != '\\' {
+        text.push(l.peek(0))
+        l.advance()
+    } else {
+        l.advance()
+        match l.peek(0) {
+            'x' | 'X' | '{' => l.numbered(mut text)?
+            c => {
+                text.push(if c == '.' { 0x1c } else { l.escaped()? })
+                l.advance()
+            }
+        }
+    }
+    if l.peek(0) != '\'' { fail l.problem("only one character goes between single quotes") }
+    l.advance()
+    text[0].to_f32()
+}
+
 priv fn Lexer.vector(mut l: Lexer) -> [f32; 3] fails { Diagnostic } {
     l.advance()
     let v: [f32; 3] = [0.0, 0.0, 0.0]
     for i in 0..3 {
         if l.peek(0) == 0 { fail l.problem("a vector has to end") }
+        if i == 2 && l.peek(0) == '\'' { break }
         v[i] = l.number()
         l.skip_space()?
     }
-    if l.peek(0) != '\'' { fail l.problem("a vector is three numbers between quotes") }
+    if l.peek(0) != '\'' { fail l.problem("a vector is two or three numbers between quotes") }
     l.advance()
     v
 }
@@ -383,19 +450,20 @@ priv fn Lexer.follow(mut l: Lexer, mut p: Preprocessor) -> Option<Lexeme> fails 
     let directive = directive(line) catch { problem => fail Diagnostic { file: l.file.clone(), place, problem } }
     match directive {
         .Define(name, from) => {
-            let meaning = l.meaning(l.at + from, mut p)?
-            p.macros.insert(name, meaning)
+            let rest = l.rest(l.at + from, mut p)?
+            let macro = rest.macro(name)?
+            p.macros.insert(name, macro)
         }
         .Undef(name) => { let _ = p.macros.remove(name) }
-        .If(name, wanted) => {
-            l.branches.push(place)
-            if p.macros.contains(name) != wanted { return l.skip_branch(true)? }
+        .If(condition) => {
+            l.branches.push((next_name(line, 1).0, place))
+            if !l.holds(condition, mut p)? { return l.skip_branch(true, mut p)? }
         }
-        .Else => {
-            if l.branches.is_empty() { fail l.problem("`#else` without an `#ifdef`") }
-            return l.skip_branch(false)?
+        .Else(_) => {
+            if l.branches.is_empty() { fail l.problem("`#${next_name(line, 1).0}` without an `#if`") }
+            return l.skip_branch(false, mut p)?
         }
-        .EndIf => { let _ = l.branches.pop() catch { std.NotFound { .. } => fail l.problem("`#endif` without an `#ifdef`") } }
+        .EndIf => { let _ = l.branches.pop() catch { std.NotFound { .. } => fail l.problem("`#endif` without an `#if`") } }
         .StartList => {
             l.is_list = true
             l.list_start = .Some(place)
@@ -413,6 +481,10 @@ priv fn Lexer.follow(mut l: Lexer, mut p: Preprocessor) -> Option<Lexeme> fails 
             l.skip_line()
             return .Some(.Flags(names, is_on))
         }
+        .Noref(is_on) => {
+            l.skip_line()
+            return .Some(.Noref(is_on))
+        }
         .Once => l.is_once = true
         .Remark => {}
     }
@@ -420,20 +492,34 @@ priv fn Lexer.follow(mut l: Lexer, mut p: Preprocessor) -> Option<Lexeme> fails 
     .None
 }
 
-/// What a macro stands for: the tokens from `from` to the end of the line.
-priv fn Lexer.meaning(l: Lexer, from: u64, mut p: Preprocessor) -> Vec<Token> fails { Diagnostic } {
+/// What a directive's line says from `from` on, for a parser. No macro in it is replaced.
+priv fn Lexer.rest(l: Lexer, from: u64, mut p: Preprocessor) -> Parser fails { Diagnostic } {
     let rest = Lexer { file: l.file.clone(), source: l.source[..l.line_end()], at: from, line: l.line, line_start: l.line_start }
     let tokens: Vec<Token> = []
     loop {
         let token = rest.token(mut p)?
-        if token.lexeme is .End { return tokens }
+        if token.lexeme is .End {
+            tokens.push(Token { lexeme: .EndOfLine, ..token })
+            return Parser { file: l.file.clone(), tokens, places: [] }
+        }
         tokens.push(token)
     }
 }
 
-/// Skips the rest of this line, and those after it that an `#ifdef` leaves out: to its `#endif`, or to its
-/// `#else` if there can be one. What's on them needn't be QuakeC.
-priv fn Lexer.skip_branch(mut l: Lexer, can_have_else: bool) -> Option<Lexeme> fails { Diagnostic } {
+/// Whether what follows the directive here counts.
+priv fn Lexer.holds(l: Lexer, condition: Condition, mut p: Preprocessor) -> bool fails { Diagnostic } {
+    match condition {
+        .Defined(name, wanted) => p.macros.contains(name) == wanted
+        .Expression(from) => {
+            let rest = l.rest(l.at + from, mut p)?
+            rest.holds(p.macros)?
+        }
+    }
+}
+
+/// Skips the rest of this line, and those after it that an `#if` leaves out: to its `#endif`, or to an `#else`
+/// or `#elif` that has what counts instead, if there can be one. What's on them needn't be QuakeC.
+priv fn Lexer.skip_branch(mut l: Lexer, can_have_else: bool, mut p: Preprocessor) -> Option<Lexeme> fails { Diagnostic } {
     let nested: u64 = 0
     loop {
         l.skip_line()
@@ -449,8 +535,13 @@ priv fn Lexer.skip_branch(mut l: Lexer, can_have_else: bool) -> Option<Lexeme> f
                 l.branches.truncate(l.branches.len() - 1)
                 break
             }
-            "else" if nested == 0 && can_have_else => break
-            "elif" | "elifdef" | "elifndef" if nested == 0 && can_have_else => fail l.problem("unknown directive `#$name`")
+            "else" | "elif" | "elifdef" | "elifndef" if nested == 0 && can_have_else => {
+                l.at = l.line_end() - line.len()
+                let place = l.place()
+                let found = directive(line) catch { problem => fail Diagnostic { file: l.file.clone(), place, problem } }
+                let counts = if found is .Else(.Some(condition)) { l.holds(condition, mut p)? } else { true }
+                if counts { break }
+            }
             _ => {}
         }
     }
@@ -461,6 +552,9 @@ priv fn Lexer.skip_branch(mut l: Lexer, can_have_else: bool) -> Option<Lexeme> f
 /// The end of the file, by which every list and branch has to end.
 priv fn Lexer.end(l: Lexer) -> Lexeme fails { Diagnostic } {
     if l.list_start is .Some(place) { fail Diagnostic { place, ..l.problem("`#includelist` without an `#endlist`") } }
-    if !l.branches.is_empty() { fail Diagnostic { place: l.branches[l.branches.len() - 1], ..l.problem("`#ifdef` without an `#endif`") } }
+    if !l.branches.is_empty() {
+        let (name, place) = l.branches[l.branches.len() - 1]
+        fail Diagnostic { place, ..l.problem("`#$name` without an `#endif`") }
+    }
     .End
 }

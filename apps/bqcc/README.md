@@ -55,23 +55,45 @@ To check that it means the same as `fteqcc`, both compiled version 1.06 of Quake
 
 The QuakeC of the 2021 re-release compiles with no options: Quake's own, both mission packs, *Capture the Flag*, *Dimension of the Machine* (`mg1`) and `mg3`. All their levels go the same for a minute with `fteqcc`'s program and with `bqcc`'s, alone, with a player who wanders and shoots, and with one who follows a script. For that, the `fteqcc` that we built needed the names that `mg3` has as defaults to be written out. It passes nothing for a parameter whose default is a name such as `FALSE`, so `impulse 9` gives no keys. In the `mg3` that comes with the game it does.
 
-[Copper](http://www.lunaran.com/copper/) 1.30 compiles with no options too, but for the part that runs in the player's client, `csprogs.src`. All 38 levels of Quake go the same for a minute with `bqcc`'s program, with `fteqcc`'s and with the one that Copper comes with, alone and with a player.
+[Copper](http://www.lunaran.com/copper/) 1.30 compiles with no options too. All 38 levels of Quake go the same for a minute with `bqcc`'s program, with `fteqcc`'s and with the one that Copper comes with, alone and with a player.
+
+Its `csprogs.src`, the part that draws the status bar and the scores in the player's own engine, has the same `crc` and the same functions in all three, but for what those that find an array's elements are called. A field that they name is at the same place in each. None of our engines runs such a program yet, so its drawing was run on a small VM made for this, with stand-ins for the engine's functions. From 3000 random states of a game, `bqcc`'s program and `fteqcc`'s made the same calls to the engine, with the same arguments, for six frames each, and so did the one that Copper comes with from 1000. Calls of `mod` are left out of that, as `fteqcc` makes one for each `%`. `bqcc`'s file is larger, 94,680 bytes to 69,542, as it keeps the names and values that nothing uses.
 
 ## Macros and files
 
-Both kinds take the directives that the re-release is written with:
+Both kinds take the directives that the re-release and Copper are written with:
 
 | | |
 |---|---|
-| `#define NAME`, `#define NAME VALUE`, `#undef NAME` | What's defined in one file counts in those after it. A macro can't have arguments |
-| `#ifdef`, `#ifndef`, `#else`, `#endif` | |
+| `#define NAME`, `#define NAME VALUE`, `#undef NAME` | What's defined in one file counts in those after it |
+| `#define TWICE(x) ((x) * 2)` | A macro with arguments, as in C: without a `(` after it, `TWICE` is just a name. It can't make text or a name with `#`, or take a `...` |
+| `#ifdef`, `#ifndef`, `#else`, `#endif`, `#elifdef`, `#elifndef` | |
+| `#if`, `#elif` | [A condition](#what-an-if-can-ask) |
+| `#error text` | Stops there, and says the text |
 | `#include "other.qc"` | Between definitions. The path starts from the folder of the file that it's in |
 | `#includelist` … `#endlist` | The same, for a list of files |
 | `#output "progs.dat"` | Where the program goes, from the folder of `progs.src` |
 | `#pragma once` | The file counts only the first time that it's read |
+| `#pragma noref 1`, `#pragma noref 0` | Between these, [an engine's function](#an-engines-function-after-one-with-a-body) takes the place of one with a body |
 | `#copyright`, and any other `#pragma` but `flag` | Change nothing |
 
 Any other directive is refused. A `progs.src` that starts with one is source itself, and any other is a list, as `qcc` has it. Something wrong in what a macro stands for is reported where the macro is used.
+
+### What an `#if` can ask
+
+It takes whole numbers, macros that stand for one, `defined(NAME)`, `!`, brackets, comparisons, `&&` and `||`. A name that isn't defined is 0.
+
+As in `fteqcc`, and unlike in C, `&&` doesn't come before `||`, and they group to the right: `#if A && B || C` is `A && (B || C)`. Brackets make it clear. Where `fteqcc` leaves out what it can't read at the end of the line, `bqcc` refuses it.
+
+### An engine's function after one with a body
+
+```c
+float(float x) floor = { … };
+#pragma noref 1
+float(float x) floor = #37;
+```
+
+Every call of `floor` is one of the engine's here, those above the `#pragma` too. Without that line the body stays, and the `#37` changes nothing. `fteqcc` does the same, and warns about the second case. It also uses `noref` to leave out what nothing uses, which `bqcc` always keeps.
 
 ## What it takes of later QuakeC
 
@@ -93,8 +115,14 @@ Both kinds take this too, as `fteqcc` does:
 | `self->health` | The same as `self.health` |
 | `float list[4]`, `list[i]` | Only a global can be an array. The first element is `list[0]`, and an index past either end gives the element there. With more than 8192 elements, or with `--std=qcc`, an index has to be written as a number |
 | `string names[] = {"a", "b"};` | As long as its list. `names.length` is 2 |
+| `typedef .float field_t;` | Another name for a type. A function with a body can't be declared with one |
 | `typedef struct { string model; float frame; } pose;` | A type for variables and for arrays of them, but not for fields, parameters or results. `p = poses[i]` copies all of it |
 | `void(entity e, float loud = 1) f` | `f(self)` is `f(self, 1)` |
+| `void(vector v, optional float size) f` | `f(v)` passes one argument, and an engine can tell. What a function with a body finds in one that was left out is anything |
+| `void(vector, float size) f = #321;` | A parameter needs no name, unless the function has a body |
+| `[x, y, z]`, `[x, y]` | A vector, whose parts can be worked out. The third is 0 if it's left out. `'320 24'` works too |
+| `0xFF`, `'A'`, `'\n'` | Numbers. One that starts with 0, such as `010`, is ten, where `fteqcc` takes it for eight |
+| `int` | [A whole number](#whole-numbers) that comes from the engine |
 | `(entity)0`, `(float)x` | A zero can be made anything. Otherwise a cast only goes between types that could be assigned to each other |
 | `void() f = g;` in a function | A local can hold a function |
 | `for (float i = 0; i < 9; i++)` | `i` ends with the loop, and so does what's declared in its body |
@@ -103,13 +131,20 @@ Both kinds take this too, as `fteqcc` does:
 | `const` | Nothing can assign to it, where `fteqcc` only warns |
 | `float A = 1;`, twice | The second one changes nothing, if the value is the same |
 | `nosave` | Saved games leave it out |
+| `__used` | Changes nothing, as every name is kept |
 | `.float t_length = length;` | Another name for the field `length`, which a level can use as well. It has to come before anything that uses it |
-| `.__variant field` | A parameter that takes any field, and `__variant x` one that takes any value but a `struct`. A function can only pass it on |
+| `.__variant field` | A parameter that takes any field, and `__variant x` one that takes any value but a `struct`. A function can only pass it on. One that returns a `__variant` gives whatever is wanted where it's called |
 | `"\bGold\b key"` | `\b` or `\s` starts bronze letters, and ends them. A string can also have [these characters](#characters-in-a-string) |
 | `$flush` | The frames that later `$frame` lines name count from zero again |
 | `var` | A function declared with it is a variable, which holds none until something is assigned to it. Otherwise it changes nothing |
 
 None of these words is reserved: each is a name wherever it couldn't mean anything else, and Quake's own `break ()` is still a call.
+
+### Whole numbers
+
+An engine's function can give an `int`, such as `getstati`, or take one. `bqcc` keeps it in a variable, passes it on, and tests it in an `if`. Where a `float` is wanted, it calls the program's own `float(int) itof`, as `fteqcc` does, and refuses the program if there's none. That's for an argument, a `return`, an assignment, a local's first value and `(float)i`.
+
+The other way takes a call, such as `ftoi(x)`, but for `(int)0`. No operator takes an `int`, and nor does `switch`: `(float)i + 1` works, and `i + 1` is refused. A saved game leaves out an `int`, as it has no way to write one.
 
 ### Characters in a string
 
@@ -141,7 +176,7 @@ What `qcc` takes and `bqcc` refuses:
 - A parameter with a global's name, which `qcc` reads as the global, or two parameters with one name.
 - A variable with the name of a vector's part, as in `float org_x; vector org;`. `qcc` gives such a vector too few words.
 - An assignment to something that isn't a variable or a field, such as `a + b = 2;` or `1 = 2;`.
-- The builtin `#0`, which `qcc` makes a function that does nothing, and `#-1`, which it makes one that starts at the program's first statement.
+- The builtin `#-1`, which `qcc` makes a function that starts at the program's first statement.
 - A `$frame` line inside a function or a declaration.
 - A string compared with a number, where both come from calls, as in `s() == f()`.
 - A thousand operators in a row, or anything else that nests that deep.
@@ -153,7 +188,7 @@ What `qcc` takes and `bqcc` refuses:
 What `bqcc` takes and `qcc` refuses, besides [what came later](#what-it-takes-of-later-quakec):
 
 - An empty block, a field or a call right after a call, and `a -1`.
-- Some of what `fteqcc` added: directives, `.5`, `1.0f`, all escapes in a string but `\n` and `\"`, a `;` too many, `void(string s, ...) f`, and `#0:name` for a builtin that's known by its name.
+- Some of what `fteqcc` added: directives, `.5`, `1.0f`, all escapes in a string but `\n` and `\"`, a `;` too many, `void(string s, ...) f`, and `#0:name` for a builtin that's known by its name. A plain `#0` is known by the name that it's declared with, where `qcc` makes a function that does nothing.
 - `dprint(")")`, where `qcc` takes the string for the bracket itself.
 - The part of a vector field, such as `origin_x`, as an argument that has to be a `.float`, or declared again as one.
 - A product of a float and a vector that both come from calls, assigned to a vector, as in `a = f() * v();`.
@@ -178,7 +213,7 @@ It uses one core, as more would hardly help. About half of the time goes on spli
 ## What it doesn't take yet
 
 - Blood and QuakeC in one program. A game in Blood declares the builtins that it calls, which other files would too.
-- The rest of what later compilers added: `#if`, macros with arguments, pointers, unions, classes, `int` variables, and arrays that are local, or that are part of a field or a `struct`. The QuakeC of the 2021 re-release has none of these.
+- The rest of what later compilers added: pointers, unions, classes, `accessor`, sums with an `int`, macros that use `#` or `##`, and arrays that are local, or that are part of a field or a `struct`. Neither the QuakeC of the 2021 re-release nor Copper needs these. Copper names `accessor` only for a compiler that defines `_ACCESSORS`, which neither `bqcc` nor `fteqcc` does.
 
 ## The files
 

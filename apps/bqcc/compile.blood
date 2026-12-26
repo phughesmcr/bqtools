@@ -29,6 +29,8 @@ priv struct Def {
     /// Whether the source gives it a first value, which makes it a constant unless something assigns to it.
     is_initialized: bool = false
     is_assigned: bool = false
+    /// Whether it's a function that's the program's own.
+    has_body: bool = false
     /// Whether the source says to leave it out of saved games.
     is_nosave: bool = false
 }
@@ -90,6 +92,10 @@ pub struct Compiler {
     next_frame: u64 = 0
     /// Where the file's name is in the text.
     file: u32 = 0
+    /// Whether the program has the `itof` that makes an `int` a `float`, which takes a call.
+    has_itof: bool
+    /// What the function being compiled returns.
+    result: quakec.Type = .Void
     field_words: u64 = 0
     /// The words of the function being compiled, where it keeps its values.
     locals: Locals = Locals {}
@@ -106,12 +112,14 @@ pub struct Compiler {
 pub fn compile(files: [quakec.File], dialect: quakec.Dialect = quakec.FTEQCC) -> Vec<u8> fails { Refused, TooBig } {
     let diagnostics = quakec.check(files, dialect)
     if !diagnostics.is_empty() { fail Refused { diagnostics } }
+    let scope = quakec.Scope.new(files)
     let c = Compiler {
         dialect,
+        has_itof: scope.find_ahead("itof") is .Some(_),
         out: progs.Writer.new(),
         code: [Instruction { code: .Done }],
         defs: [],
-        scope: quakec.Scope.new(files),
+        scope,
         constants: Map.new(),
         frames: Map.new(),
     }
@@ -141,12 +149,14 @@ priv fn Compiler.source_file(mut c: Compiler, file: quakec.File) {
                 c.declaration(e.constants())
             }
             .Struct(structure) => { let _ = c.scope.name_struct(structure) }
+            .Alias(alias) => c.scope.name_type(alias.name, alias.ty)
             .Include(_, other) => c.source_file(other)
             .Flags(_, names, is_on) => {
                 for name in names {
                     c.dialect = c.dialect.with_flag(name, is_on) ?? c.dialect
                 }
             }
+            .Noref(is_on) => c.dialect.noref = is_on
         }
     }
     c.file = outer
@@ -348,7 +358,7 @@ priv fn Compiler.first_value(mut c: Compiler, i: u64, ty: quakec.Type, value: qu
     let .Expr(e) = value else { return }
     let Def { at, .. } = c.defs[i]
     if c.keeps(c.defs[i]) || c.scope.blocks.len() > 1 || c.defs[i].is_local && !(e.kind is .Literal(_)) {
-        let found = c.expr(e)
+        let found = c.converted(c.expr(e), ty)
         c.copy_value(found, Value { at, ty: ty.clone() })
         return
     }
@@ -381,9 +391,12 @@ priv fn parameters(ty: quakec.Type) -> (u64, [u8; 8]) {
     (params.list.len(), sizes)
 }
 
-/// Adds a function of the engine's, which it finds by its number or, if that's 0, by its name.
+/// Adds a function of the engine's, which it finds by its number or, if that's 0, by its name. One that's there
+/// already is the same, or has a body. If that gives way, every call is of the engine's, even those above it.
 priv fn Compiler.builtin(mut c: Compiler, i: u64, number: u32, name: str) {
+    if c.defs[i].is_initialized && !(c.defs[i].has_body && c.dialect.noref) { return }
     c.name_function(i)
+    c.defs[i].has_body = false
     let (parms, parm_words) = parameters(c.defs[i].ty)
     // An engine looks for a name only if everything else is 0. `qcc` always says where locals would go.
     let first_local = if number == 0 { 0 } else { c.out.globals.len() }
@@ -398,7 +411,8 @@ priv fn Compiler.function(mut c: Compiler, i: u64, ty: quakec.Type, body: quakec
     // keep safe from recursion, not even its parameters.
     c.locals_end = first_local
     c.scope.enter()
-    if ty is .Function(_, params) {
+    if ty is .Function(result, params) {
+        c.result = result.clone()
         for param in params.list {
             let _ = c.define(param.name, param.ty)
         }
@@ -420,6 +434,7 @@ priv fn Compiler.function(mut c: Compiler, i: u64, ty: quakec.Type, body: quakec
     }
 
     c.name_function(i)
+    c.defs[i].has_body = true
     let (parms, parm_words) = parameters(ty)
     let name = c.out.text.append(c.defs[i].name)
     c.out.push_function(progs.Function { body: .Code(first), first_local, locals: c.locals_end - first_local, name, file: c.file, parms, parm_words })
@@ -472,7 +487,7 @@ priv fn finish(move c: Compiler) -> Vec<u8> fails { TooBig } {
         }
         // Saved games keep the globals that the program can change. `qcc` leaves out any with a first value.
         let is_constant = def.is_initialized && (c.dialect.is_qcc || !def.is_assigned)
-        let is_saved = !is_constant && !def.is_local && !def.is_nosave && !(def.ty is .Field(_) | .Function(_, _) | .Struct(_, _) | .Array(_, _))
+        let is_saved = !is_constant && !def.is_local && !def.is_nosave && !(def.ty is .Int | .Field(_) | .Function(_, _) | .Struct(_, _) | .Array(_, _))
         let name = c.out.text.append(def.name)
         c.out.push_global_def(progs.Def { kind: value_kind(def.ty), is_saved, at: def.at, name })
     }
@@ -483,8 +498,9 @@ priv fn finish(move c: Compiler) -> Vec<u8> fails { TooBig } {
 
 priv fn value_kind(ty: quakec.Type) -> progs.ValueKind {
     match ty {
-        // The definitions of a `struct`'s members and an array's elements say what's in it.
-        .Void | .Named(_) | .Struct(_, _) | .Array(_, _) => .Void
+        // The definitions of a `struct`'s members and an array's elements say what's in it. No kind that every
+        // engine knows is an `int`'s.
+        .Void | .Int | .Named(_) | .Struct(_, _) | .Array(_, _) => .Void
         .Float => .Float
         .Vector | .Variant => .Vector
         .Str => .Text

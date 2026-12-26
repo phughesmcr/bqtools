@@ -1,0 +1,157 @@
+/// The names that `#define` gives a meaning, and putting that meaning in their place.
+namespace quakec
+
+/// What a `#define` makes a name stand for.
+priv struct Macro {
+    name: str
+    /// The names between its brackets, if it's one like `MAX(a, b)`.
+    parameters: Option<Vec<str>> = .None
+    meaning: Vec<Token>
+}
+
+/// The most tokens that a macro can stand for, counting those of each macro in it.
+priv const MAX_TOKENS: u64 = 65536
+
+priv const UNENDED_ARGUMENTS: str = "a macro's arguments have to end with a `)`"
+
+/// Reads what follows the name in a `#define`.
+fn Parser.macro(mut p: Parser, name: str) -> Macro fails { Diagnostic } {
+    let parameters: Option<Vec<str>> = .None
+    // After a space, a bracket is part of what the name stands for.
+    if p.tokens[p.at].touches && p.eat("(") {
+        parameters = .Some(p.macro_parameters()?)
+        for i in p.at..p.tokens.len() - 1 {
+            // `#1` is a builtin's number.
+            let joins = p.tokens[i].lexeme is .Punct(punct) && punct == "#" && !(p.tokens[i + 1].lexeme is .Number(_))
+            if joins { fail Diagnostic { file: p.file.clone(), place: p.tokens[i].place, problem: .BadToken { why: "a macro can't make text or a name with `#`" } } }
+        }
+    }
+    // The last token is the end of the line.
+    Macro { name: name.clone(), parameters, meaning: p.tokens[p.at..p.tokens.len() - 1].to_vec() }
+}
+
+/// The names of a macro's parameters, from after the `(` on.
+priv fn Parser.macro_parameters(mut p: Parser) -> Vec<str> fails { Diagnostic } {
+    let names: Vec<str> = []
+    if p.eat(")") { return names }
+    loop {
+        let place = p.place()
+        let name = p.name()?
+        if names.contains(name) { fail Diagnostic { file: p.file.clone(), place, problem: .BadToken { why: "two parameters are called `$name`" } } }
+        names.push(name)
+        if !p.eat(",") { break }
+    }
+    p.expect(")")?
+    names
+}
+
+/// The number that a macro stands for, if it's just that.
+fn Macro.number(macro: Macro) -> Option<f32> {
+    let is_negative = macro.meaning.len() == 2 && macro.meaning[0].lexeme is .Punct("-")
+    if macro.meaning.len() != 1 && !is_negative { return .None }
+    if macro.meaning[macro.meaning.len() - 1].lexeme is .Number(x) { .Some(if is_negative { -x } else { x }) } else { .None }
+}
+
+/// How brackets nest after this, where they were nested `open` deep.
+fn Lexeme.nested(lexeme: Lexeme, open: u64) -> u64 {
+    match lexeme {
+        .Punct("(") => open + 1
+        .Punct(")") if open > 0 => open - 1
+        _ => open
+    }
+}
+
+/// How far putting one name's meaning in its place has got.
+priv struct Expansion {
+    /// The macros that this is in, from the one in the source on.
+    inside: Vec<str> = []
+    /// How deep this is in macros and their arguments.
+    depth: u64 = 0
+    /// How many more tokens the first macro can stand for.
+    room: u64 = MAX_TOKENS
+}
+
+/// Adds the tokens of `source`, with what macros stand for in their place. A place in a macro is of no use to a
+/// reader who only sees its name, so all of it is where the name is. As in C, a macro's own name stays as it is
+/// inside it, and what's in an argument is replaced before the macro sees it.
+priv fn expand(mut tokens: Vec<Token>, macros: Map<str, Macro>, source: [Token], mut e: Expansion) fails { Problem } {
+    e.depth += 1
+    if e.depth > MAX_DEPTH { fail .TooDeep { limit: MAX_DEPTH } }
+    let at: u64 = 0
+    while at < source.len() {
+        let token = source[at]
+        at += 1
+        let macro: Option<view Macro> = if token.lexeme is .Name(name) && !token.is_own { macros.get_view(name) } else { .None }
+        let .Some(found) = macro else {
+            tokens.push(token.clone())
+            continue
+        }
+        let name = found.name.clone()
+        if e.inside.contains(name) {
+            tokens.push(Token { is_own: true, ..token.clone() })
+            continue
+        }
+        let arguments: Vec<Vec<Token>> = []
+        if found.parameters is .Some(names) {
+            let .Some((given, length)) = split_arguments(source[at..])? else {
+                tokens.push(token.clone())
+                continue
+            }
+            at += length
+            // `f()` gives one that's empty, or none.
+            if names.is_empty() && given.len() == 1 && given[0].is_empty() { given.clear() }
+            if given.len() != names.len() { fail .Arity { want: names.len(), got: given.len() } }
+            for argument in given {
+                let expanded: Vec<Token> = []
+                expand(mut expanded, macros, argument, mut e)?
+                arguments.push(expanded)
+            }
+        }
+        let meaning = found.with(arguments, token.place)
+        e.inside.push(name)
+        if meaning.len() > e.room { fail .TooManyTokens { name: e.inside[0].clone() } }
+        e.room -= meaning.len()
+        expand(mut tokens, macros, meaning, mut e)?
+        e.inside.truncate(e.inside.len() - 1)
+    }
+    e.depth -= 1
+}
+
+/// What a macro stands for at `place`, with each parameter as the argument for it.
+priv fn Macro.with(macro: Macro, arguments: [Vec<Token>], place: Place) -> Vec<Token> {
+    let names = macro.parameters.clone() ?? []
+    let tokens: Vec<Token> = []
+    for part in macro.meaning.view_of() {
+        let is_parameter = false
+        for i in 0..names.len() {
+            if part.lexeme is .Name(name) && name == names[i] {
+                is_parameter = true
+                // Its first token comes right after whatever the parameter does.
+                let touches = part.touches
+                for token in arguments[i] {
+                    tokens.push(Token { touches, ..token.clone() })
+                    touches = token.touches
+                }
+            }
+        }
+        if !is_parameter { tokens.push(Token { place, ..part.clone() }) }
+    }
+    tokens
+}
+
+/// The arguments in the brackets that `tokens` start with, if they do, and how many tokens that is.
+priv fn split_arguments(tokens: [Token]) -> Option<(Vec<Vec<Token>>, u64)> fails { Problem } {
+    let arguments: Vec<Vec<Token>> = [[]]
+    let open: u64 = 0
+    for i in 0..tokens.len() {
+        let lexeme = tokens[i].lexeme
+        let before = open
+        open = lexeme.nested(open)
+        // Nothing but a `(` can start them.
+        if before == 0 && open == 0 { return .None }
+        if open == 0 { return .Some((arguments, i + 1)) }
+        if before == 0 { continue }
+        if open == 1 && lexeme is .Punct(",") { arguments.push([]) } else { arguments[arguments.len() - 1].push(tokens[i].clone()) }
+    }
+    if open == 0 { .None } else { fail .BadToken { why: UNENDED_ARGUMENTS } }
+}

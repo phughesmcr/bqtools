@@ -124,13 +124,15 @@ pub fn func_pump(mut w: World, me: qc.Entity) {
 | `bprint ("$qc_entered", self.netname)`, which is `#0:ex_bprint` | `w.engine.bprint_localized("$$qc_entered", [w.ents[me].netname.clone()])` |
 | `enum { RED, GREEN };`, `enum class Door { SHUT };` | `const`s: `RED`, `GREEN`, `DOOR_SHUT`. QuakeC lets any number go where one of these does |
 | `float KEYS = GOLD \| SILVER;` | `const KEYS: u32 = GOLD \| SILVER`, or what it comes to if those aren't all for the same thing |
-| `vector v = {1, f (), 0};` | `let v = qc.vec3(1.0, f(), 0.0)` |
+| `vector v = {1, f (), 0};`, `vector v = [1, f ()];` | `let v = qc.vec3(1.0, f(), 0.0)` |
 | `void() f = (void())0;`, `local void() f;` | An `Option` in the world, and a `let` |
 | `(entity)0`, `(float)x` | `qc.WORLD`, `x` |
+| `typedef vector place;`, `place p;` | The type itself: `qc.Vec3` |
 | `typedef struct { string mdl; float yaw; } pose;` | `struct Pose { mdl: str = "", yaw: f32 = 0.0 }` |
 | `float counts[4];`, `string names[] = {"a", "b"};` | `[f32; 4]`, in the world, and a `const` that's a `[str; 2]` |
 | `counts[i]` | `w.counts[i.to_u64()]` if `i` is known to be in it. Otherwise `w.counts[std.num.min(i.to_u64(), w.counts.len() - 1)]`: past the end QuakeC takes the last one, and Blood stops |
 | `void(float how = 1) f`, `f ()` | `fn f(mut w: World, how: f32 = 1.0)`, `f(mut w)`. A function that a parameter has by default is written in the call: Blood 0.0.22 doesn't take one there |
+| `void(float a, optional float b) f`, `f (1)` | `f(mut w, 1.0, 0.0)` |
 | `void(.string field) clear`, `clear (target); clear (message);` | A function for each field that a call names, `clear_target` and `clear_message`. If they all name the same one, it's `clear` |
 | `void(string s, ...) tell`, `tell ("a", 1)` | `fn tell(mut w: World, s: str)`, `tell(mut w, "a")`: a function of the game's own has no way to look at what's passed for `...` |
 | `#include "b.qc"` | A file of its own, `b.blood` |
@@ -178,7 +180,7 @@ With `--std qcc` it also tells you what id's compiler loses:
 - **Functions held in variables, compared.** A field and a function's name can be compared, and what's copied from one field to another takes the answer along. Two fields can't be compared, nor can a field that's set from a variable that could hold the function. That's refused.
 - **A variable for functions that has one in it from the start**, as in `void() held = { dprint ("on"); };` with `held = self.think` below it, if something may call the first one. Blood can't have a field of `World` start with a function that takes a `World`. Refused, as are setting one of the engine's functions to another, and an animation whose next function is assigned to.
 - **A monster's function that's called for a door.** Where a field is compared with a function, the answer is only noted for entities that may have held that function, going by what each starts out as. If some entities run a function of their own accord, and something also calls it for one that it found, that one is taken to be of the same kind.
-- **Another name for a field**, as in `.float t_length = length;`, a `__variant`, and a `$flush` after a `$frame` line. Refused.
+- **Another name for a field**, as in `.float t_length = length;`, an `int`, a `__variant`, and a `$flush` after a `$frame` line. Refused.
 - **Functions held in variables, given a vector or a text that may change**, as in `self.push (self.origin)`. Blood won't lend them to a function that it doesn't know, which could keep them. The function's type would have to say `move`, and `qc2b` only writes that for functions that it knows. Refused.
 - **The engine's enums as plain numbers**, where two of them are compared for which is more, as in `self.solid > other.solid`, a channel or a range is compared so with anything, or one is given a number that it has no name for, as in `self.solid = 2.5`. Only channels and ranges can be any number. Refused.
 - **Text that isn't UTF-8**, as in a game from the days of code pages, or with Quake's gold letters as bytes from 128 up. A `str` can't hold it. Refused.

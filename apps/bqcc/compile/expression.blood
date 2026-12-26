@@ -9,6 +9,7 @@ pub fn Compiler.expr(mut c: Compiler, e: quakec.Expr) -> Value {
         .Literal(literal) => c.constant(literal)
         .Name(name) => c.value_of_name(name)
         .Member(_, _) | .Index(_, _) => c.load(c.target(e))
+        .Vector(parts) => c.vector(parts)
         .Call(callee, arguments) => c.call(callee, arguments)
         .Not(operand) => {
             let value = c.expr(operand)
@@ -32,11 +33,51 @@ pub fn Compiler.expr(mut c: Compiler, e: quakec.Expr) -> Value {
         .Cast(ty, value) => {
             let to = c.scope.resolve(ty)
             // A zero is the same in every type, but a vector takes three.
-            let from = if to is .Vector && value.kind is .Literal(.Number(_)) { c.expr(nothing()) } else { c.expr(value) }
+            let from = if to is .Vector && value.kind is .Literal(.Number(_)) { c.expr(nothing()) } else { c.converted(c.expr(value), to) }
             Value { at: from.at, ty: to }
         }
     }
 }
+
+/// `[x, y, z]` or `[x, y]`. Each part is put in its place before the next one is evaluated.
+priv fn Compiler.vector(mut c: Compiler, parts: [quakec.Expr]) -> Value {
+    let known: [f32; 3] = [0.0, 0.0, 0.0]
+    let count: u64 = 0
+    for part in parts {
+        let .Some(x) = written_number(part) else { break }
+        known[count] = x
+        count += 1
+    }
+    if count == parts.len() { return c.constant(.Vector(known)) }
+    let whole = c.temporary(.Vector)
+    for i in 0..3 {
+        let part = if i < parts.len() { c.expr(parts[i]) } else { c.constant(.Number(0.0)) }
+        c.copy_value(part, whole.part(i))
+    }
+    whole
+}
+
+/// The number that's written out here, if that's all there is.
+priv fn written_number(e: quakec.Expr) -> Option<f32> {
+    if e.kind is .Literal(.Number(x)) { return .Some(x) }
+    if e.kind is .Negate(operand) && operand.kind is .Literal(.Number(x)) { return .Some(0.0 - x) }
+    .None
+}
+
+/// The value as what `want` is, where `quakec.check` takes another type for it. A call makes an `int` a
+/// `float`, and anything else has the same words.
+pub fn Compiler.converted(mut c: Compiler, value: Value, want: quakec.Type) -> Value {
+    if value.ty is .Variant { return Value { at: value.at, ty: want.clone() } }
+    if !needs_itof(value.ty, want) { return value.clone() }
+    let blocks = c.scope.step_out()
+    let itof = c.value_of_name("itof")
+    c.scope.blocks = move blocks
+    c.pass(value, 0)
+    c.emit(Instruction { code: .Call1, a: itof.at })
+    Value { at: progs.RETURN, ty: .Float }
+}
+
+pub fn needs_itof(got: quakec.Type, want: quakec.Type) -> bool { got is .Int && want is .Float }
 
 /// Emits an operation whose result is a new temporary.
 pub fn Compiler.operation(mut c: Compiler, code: progs.Opcode, a: u64, b: u64, ty: quakec.Type) -> Value {
@@ -48,16 +89,17 @@ pub fn Compiler.operation(mut c: Compiler, code: progs.Opcode, a: u64, b: u64, t
 /// Calls a function. The result is where the next call will put its own: see `hold`.
 priv fn Compiler.call(mut c: Compiler, callee: quakec.Expr, arguments: [quakec.Expr]) -> Value {
     let function = c.expr(callee)
+    let params: Vec<quakec.Param> = if function.ty is .Function(_, quakec.Params { list, .. }) { list.clone() } else { [] }
     let values: Vec<Value> = []
     for argument in arguments {
-        c.argument(argument, mut values)
+        c.argument(argument, params, mut values)
     }
-    let left_out = defaults(function.ty, arguments.len())
+    let left_out = defaults(params, arguments.len())
     if !left_out.is_empty() {
         // Their names are those of globals, whatever the caller's locals are called.
         let blocks = c.scope.step_out()
         for argument in left_out {
-            c.argument(argument, mut values)
+            c.argument(argument, params, mut values)
         }
         c.scope.blocks = move blocks
     }
@@ -72,22 +114,35 @@ priv fn Compiler.call(mut c: Compiler, callee: quakec.Expr, arguments: [quakec.E
 }
 
 /// Evaluates an argument, and adds it to those before it.
-priv fn Compiler.argument(mut c: Compiler, e: quakec.Expr, mut values: Vec<Value>) {
+priv fn Compiler.argument(mut c: Compiler, e: quakec.Expr, params: [quakec.Param], mut values: Vec<Value>) {
     for earlier in mut values {
         earlier = c.hold(earlier, e)
     }
     let value = c.expr(e)
+    // There's none for those that `...` takes.
+    if values.len() < params.len() {
+        let want = params[values.len()].ty
+        if needs_itof(value.ty, want) {
+            for earlier in mut values {
+                earlier = c.keep(earlier)
+            }
+        }
+        value = c.converted(value, want)
+    }
     // `qcc` puts each in its place at once, where a call in the next one puts its own.
     if !c.dialect.keeps_values() { c.pass(value, values.len()) }
     values.push(value)
 }
 
-/// What a call to something of type `callee` passes for the arguments after the first `given`: what the
-/// parameter is by default, or else zero. A call with none at all passes none, unless the first has a default.
-priv fn defaults(callee: quakec.Type, given: u64) -> Vec<quakec.Expr> {
-    let .Function(_, quakec.Params { list, .. }) = callee else { return [] }
-    if given >= list.len() || given == 0 && list[0].default is .None { return [] }
-    [param.default.clone() ?? nothing() for param in list[given..]]
+/// What a call passes for the parameters after the first `given`, up to the first `optional` one: what each is by
+/// default, or else zero. A call with no arguments at all passes none, unless the first has a default.
+priv fn defaults(params: [quakec.Param], given: u64) -> Vec<quakec.Expr> {
+    if given >= params.len() || given == 0 && params[0].default is .None { return [] }
+    let end = given
+    while end < params.len() && !params[end].is_optional {
+        end += 1
+    }
+    [param.default.clone() ?? nothing() for param in params[given..end]]
 }
 
 /// Three words of zero, which will do for a value of any type.
@@ -99,7 +154,13 @@ pub fn Compiler.pass(mut c: Compiler, value: Value, i: u64) { c.emit(Instruction
 /// A value that's about to wait while `next` is evaluated, whose calls would put their own results in the same
 /// place as this one's.
 pub fn Compiler.hold(mut c: Compiler, value: Value, next: quakec.Expr) -> Value {
-    if c.dialect.keeps_values() && next.has_call() { c.keep(value) } else { value.clone() }
+    if c.dialect.keeps_values() && c.can_call(next) { c.keep(value) } else { value.clone() }
+}
+
+/// Whether evaluating an expression can call anything. In a program with an `itof`, that's so of all that could turn
+/// an `int` into a `float`.
+priv fn Compiler.can_call(c: Compiler, e: quakec.Expr) -> bool {
+    e.has_call() || c.has_itof && e.any { inner => inner.kind is .Assign(_, _) | .Cast(_, _) }
 }
 
 /// A value that the next call won't change: the result of a call, or a part of one, is copied.

@@ -40,7 +40,7 @@ What's to come, in order:
 
 An editor and this repository are enough to make a level, compile it and walk around in it:
 
-- **[bqcc](apps/bqcc/README.md)** compiles the QuakeC that mods are written in now, along with all [six codebases of the re-release](https://github.com/id-Software/quake-rerelease-qc). It leaves out what those don't use, such as `#if` and macros with arguments, until a mod needs it.
+- **[bqcc](apps/bqcc/README.md)** compiles the QuakeC that mods are written in now, along with all [six codebases of the re-release](https://github.com/id-Software/quake-rerelease-qc) and both halves of [Copper](http://www.lunaran.com/copper/), the one in the server and the one in the player's client. It leaves out what those don't use, such as pointers and classes, until a mod needs it.
 - **[bqbsp](apps/bqbsp/README.md)** makes a level of the `.map` from an editor, and again each time you save it. It takes what mappers use now, such as Valve 220 texture axes, models that turn around an `origin` brush and brushes from other maps, and writes BSP2 for big levels.
 - **[bqvis](apps/bqvis/README.md)** works out what can be seen from where.
 - **[bqlight](apps/bqlight/README.md)** lights the level, in colour: lamps, suns, sky and lava, what walls throw back, dirt in corners, and smooth light over curved walls.
