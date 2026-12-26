@@ -2,58 +2,84 @@
 namespace bqvis
 
 /// A command that can't go on, and what to tell whoever typed it.
-pub struct CliError { pub why: str }
+struct CliError { why: str }
+
+/// Tells whoever waits how it goes, away from what the command finds.
+priv fn tell(line: str) needs { std.sys.Stdio } { std.sys.Stdio.eprintln("bqvis: $line") }
 
 /// What's wrong with the file at `path`.
-pub fn CliError.about(path: std.path.OsPath, why: str) -> CliError { CliError { why: "${path.display_safe()}: $why" } }
+fn CliError.about(path: std.path.OsPath, why: str) -> CliError { CliError { why: "${path.display_safe()}: $why" } }
 
 /// Works out which parts of a level can be seen from which, on every core, and writes that into the level.
 @derive(cli.Command)
 @cli.Command(after_help: "FILE can be PAK:MEMBER. `bqvis check FILE` looks for mistakes in what a level says already.")
-pub struct VisCommand {
+struct VisCommand {
     @cli.Command(positional: true, value_name: "FILE", help: "the level") file: cli.RawOperand,
-    @cli.Command(short: "o", value_name: "OUT", help: "where to write it, instead of over the old one") output: Option<std.path.OsPath>,
-    @cli.Command(value_name: "PRT", help: "the openings between the level's leaves, if they aren't in the .prt file beside it") portals: Option<std.path.OsPath>,
-    @cli.Command(help: "take water, slime and lava for walls. This is for levels without a .prt file") opaque_liquids: bool,
-    @cli.Command(help: "only work it out roughly. It takes seconds, but players' computers have more to draw") fast: bool,
-    @cli.Command(value_name: "UNITS", help: "hide what's farther away than this, for levels whose fog does so anyway") sight_distance: Option<u32>,
+    @cli.Command(short: "o", value_name: "OUT", help: "where to write it, instead of over the old one")
+    output: Option<std.path.OsPath>,
+    @cli.Command(value_name: "PRT", help: "the openings between the level's leaves, if they aren't in the .prt file beside it")
+    portals: Option<std.path.OsPath>,
+    @cli.Command(help: "take water, slime and lava for walls. This is for levels without a .prt file")
+    opaque_liquids: bool,
+    @cli.Command(help: "only work it out roughly. It takes seconds, but players' computers have more to draw")
+    fast: bool,
+    @cli.Command(value_name: "UNITS", help: "hide what's farther away than this, for levels whose fog does so anyway")
+    sight_distance: Option<u32>,
     @cli.Command(value_name: "GB", help: "how much memory it may take; 4 if you don't say") memory: Option<u64>,
-    @cli.Command(value_name: "SOUND", help: "water, sky or lava: where one sees it, one doesn't hear it (can be repeated)") silent: Vec<vis.Sound>,
+    @cli.Command(value_name: "SOUND", help: "water, sky or lava: where one sees it, one doesn't hear it (can be repeated)")
+    silent: Vec<vis.Sound>,
     @cli.Command(help: "keep what the level says can be seen, and only work out what can be heard") only_sounds: bool,
 }
 
-pub fn VisCommand.run(command: VisCommand) needs { std.sys.Clock, std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } fails { std.sys.IoError, CliError } {
+fn VisCommand.run(command: VisCommand) needs { Machine } fails { std.sys.IoError, CliError } {
     let input = command.file.path
-    let pak: Vec<std.path.OsPath> = []
-    if disk.split_archive_path(input) is .Some((file, _)) { pak.push(file.clone()) }
-    if command.output.is_none() && !pak.is_empty() { fail CliError.about(input, "a level in a PAK stays as it is: say where to write it with -o") }
+    if command.output.is_none() && disk.split_archive_path(input) is .Some(_) {
+        fail CliError.about(input, "a level in a PAK stays as it is: say where to write it with -o")
+    }
     let (level, format) = read_level(input)?
-    if command.only_sounds { return save_sounds(command, move level, format, pak)? }
+    if command.only_sounds { return command.save_sounds(mut level, format)? }
     let openings = find_openings(command, level)?
-    let output = command.output ?? input
-    let notes = output.with_extension_str("bqvis")
-    let visible = if command.fast { work_out_roughly(openings, command.memory ?? 4, notes) } else { work_out(openings, command.memory ?? 4, notes)? }
+    let notes = (command.output ?? input).with_extension_str("bqvis")
+    let memory = std.num.min(command.memory ?? 4, 1000000) * GIGABYTE
+    let visible = if command.fast { work_out_roughly(openings, memory, notes) } else { work_out(openings, memory, notes)? }
     // An old profile may say 0, which stood for no end.
     if command.sight_distance is .Some(units) && units > 0 { visible.end_after(level, units.to_f32()) }
     visible.store(mut level) catch { bsp.TooBig { .. } => fail CliError.about(input, TOO_BIG) }
-    vis.set_ambient(mut level, command.silent, load_wishes(input, level.tex_infos.len()))
-    let bytes = level.to_bytes(format) catch { bsp.TooBig { .. } => fail CliError.about(input, TOO_BIG) }
-    save(output, bytes, pak)?
+    command.save(mut level, format)?
     if !command.fast && notes is .Some(path) { remove_notes(path) }
     let place = if format.game() is .Quake2 { "cluster" } else { "leaf" }
     std.sys.Stdio.write_out("the average $place sees ${tenths(visible.average())} of ${openings.clusters.len()}\n")?
 }
 
 /// Works out what can be heard, by what the level says can be seen.
-priv fn save_sounds(command: VisCommand, move level: bsp.Level, format: bsp.Format, pak: [std.path.OsPath])
-    needs { std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } fails { std.sys.IoError, CliError } {
+fn VisCommand.save_sounds(command: VisCommand, mut level: bsp.Level, format: bsp.Format)
+    needs { Machine }
+    fails { std.sys.IoError, CliError }
+{
     let input = command.file.path
-    if level.visibility.is_empty() { fail CliError.about(input, "the level doesn't say yet what can be seen: leave out --only-sounds") }
+    if level.visibility.is_empty() {
+        fail CliError.about(input, "the level doesn't say yet what can be seen: leave out --only-sounds")
+    }
     vis.hear_again(mut level) catch { bsp.TooBig { .. } => fail CliError.about(input, TOO_BIG) }
+    command.save(mut level, format)?
+    std.sys.Stdio.write_out("only what can be heard is new\n")?
+}
+
+/// Works out how loud water, sky and lava are in each leaf, and writes the level.
+fn VisCommand.save(command: VisCommand, mut level: bsp.Level, format: bsp.Format)
+    needs { std.sys.Fs, std.sys.Stdio, std.tasks.Tasks }
+    fails { CliError }
+{
+    let input = command.file.path
     vis.set_ambient(mut level, command.silent, load_wishes(input, level.tex_infos.len()))
     let bytes = level.to_bytes(format) catch { bsp.TooBig { .. } => fail CliError.about(input, TOO_BIG) }
-    save(command.output ?? input, bytes, pak)?
-    std.sys.Stdio.write_out("only what can be heard is new\n")?
+    let sources: Vec<std.path.OsPath> = []
+    if disk.split_archive_path(input) is .Some((pak, _)) { sources.push(pak.clone()) }
+    let output = command.output ?? input
+    disk.save(output, bytes, sources) catch {
+        disk.Overwritten { .. } => fail CliError.about(output, "that would replace the file that the level is in")
+        std.sys.IoError { kind, .. } => fail CliError.about(output, kind.message())
+    }
 }
 
 /// Reads which walls nobody hears, from the file beside the level that `bqbsp` and ericw-tools' `qbsp` put there. If it's
@@ -65,7 +91,7 @@ priv fn load_wishes(level: std.path.OsPath, count: u64) -> Vec<bsp.Wishes> needs
         disk.ArchiveError.Missing(_) | disk.ArchiveError.NotPak | disk.ArchiveError.BadZip(_) => return []
         e => e.message()
     }
-    std.sys.Stdio.eprintln("bqvis: ignored ${path.display_safe()}: $why")
+    tell("ignored ${path.display_safe()}: $why")
     []
 }
 
@@ -73,8 +99,9 @@ priv const TOO_BIG: str = "the level is too big for its format"
 
 priv fn read_level(path: std.path.OsPath) -> (bsp.Level, bsp.Format) needs { std.sys.Fs } fails { CliError } {
     let bytes = read_file(path)?
-    let format = try { bsp.File.from_bytes(bytes)?.format() } catch { e => fail CliError.about(path, e.message()) }
-    (bsp.Level.from_bytes(bytes) catch { e => fail CliError.about(path, e.message()) }, format)
+    try {
+        (bsp.Level.from_bytes(bytes)?, bsp.File.from_bytes(bytes)?.format())
+    } catch { e => fail CliError.about(path, e.message()) }
 }
 
 priv fn read_file(path: std.path.OsPath) -> Vec<u8> needs { std.sys.Fs } fails { CliError } {
@@ -90,7 +117,10 @@ priv fn find_openings(command: VisCommand, level: bsp.Level) -> bsp.Portals need
     let input = command.file.path
     let portals = if command.portals.is_some() { command.portals } else { file_beside(input, "prt") }
     if portals is .Some(path) {
-        if command.opaque_liquids { fail CliError.about(path, "this file says already which liquids can be seen through: leave out --opaque-liquids") }
+        if command.opaque_liquids {
+            let why = "this file says already which liquids can be seen through: leave out --opaque-liquids"
+            fail CliError.about(path, why)
+        }
         let bytes = read_file(path)?
         let openings = bsp.Portals.from_prt(bytes) catch { e => fail CliError.about(path, e.message()) }
         vis.fit(mut openings, level) catch {
@@ -100,10 +130,14 @@ priv fn find_openings(command: VisCommand, level: bsp.Level) -> bsp.Portals need
         return openings
     }
     if file_beside(input, "pts") is .Some(way) {
-        fail CliError.about(input, "the level has a hole, so all that's outside would count too: ${way.display_safe()} has the way to it")
+        let why = "the level has a hole, so all that's outside would count too"
+        fail CliError.about(input, "$why: ${way.display_safe()} has the way to it")
     }
     vis.find_openings(level, if command.opaque_liquids { .Opaque } else { .Clear }) catch {
-        vis.OpeningsError.Fence(name) => fail CliError.about(input, "the texture $name has holes that the level doesn't know of: name the level's .prt file with --portals")
+        vis.OpeningsError.Fence(name) => {
+            let why = "the texture $name has holes that the level doesn't know of"
+            fail CliError.about(input, "$why: name the level's .prt file with --portals")
+        }
         e => fail CliError.about(input, e.message())
     }
 }
@@ -116,32 +150,39 @@ priv fn file_beside(level: std.path.OsPath, extension: str) -> Option<std.path.O
 }
 
 /// The rough answer, but the full one wherever somebody has already ended a longer work on it.
-priv fn work_out_roughly(openings: bsp.Portals, gigabytes: u64, notes: Option<std.path.OsPath>) -> vis.Visible needs { std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } {
-    if notes is .Some(path) && (try std.sys.Fs.read_os(path)) is .Ok(found) && (try new_solver(openings, gigabytes)) is .Ok(solver) {
+priv fn work_out_roughly(openings: bsp.Portals, memory: u64, notes: Option<std.path.OsPath>) -> vis.Visible
+    needs { std.sys.Fs, std.sys.Stdio, std.tasks.Tasks }
+{
+    if notes is .Some(path)
+        && (try std.sys.Fs.read_os(path)) is .Ok(found)
+        && (try vis.Solver.new(openings, memory)) is .Ok(solver)
+    {
         if solver.go_on_from(found) {
             let progress = solver.progress()
-            std.sys.Stdio.eprintln("bqvis: ${path.display_safe()} has ${progress.done} of ${progress.all} ways through openings already")
+            tell("${path.display_safe()} has ${progress.done} of ${progress.all} ways through openings already")
             return solver.finish()
         }
     }
     vis.find_roughly(openings)
 }
 
-priv fn new_solver(openings: bsp.Portals, gigabytes: u64) -> vis.Solver needs { std.tasks.Tasks } fails { vis.TooMuchMemory } {
-    vis.Solver.new(openings, std.num.min(gigabytes, 1000000) * GIGABYTE)?
-}
-
 /// The full answer. If it takes long, it says now and then how far it is, and writes down what it has found so far. It goes
 /// on from there if somebody ended it.
-priv fn work_out(openings: bsp.Portals, gigabytes: u64, notes: Option<std.path.OsPath>) -> vis.Visible needs { std.sys.Clock, std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } fails { CliError } {
-    let solver = new_solver(openings, gigabytes) catch {
-        vis.TooMuchMemory { bytes } => fail CliError { why: "this takes ${(bytes + GIGABYTE - 1) / GIGABYTE} GB of memory: allow that with --memory, or use --fast" }
+priv fn work_out(openings: bsp.Portals, memory: u64, notes: Option<std.path.OsPath>) -> vis.Visible
+    needs { Machine }
+    fails { CliError }
+{
+    let solver = vis.Solver.new(openings, memory) catch {
+        vis.TooMuchMemory { bytes } => {
+            let gigabytes = (bytes + GIGABYTE - 1) / GIGABYTE
+            fail CliError { why: "this takes $gigabytes GB of memory: allow that with --memory, or use --fast" }
+        }
     }
     if notes is .Some(path) && (try std.sys.Fs.read_os(path)) is .Ok(found) {
         if solver.go_on_from(found) {
-            std.sys.Stdio.eprintln("bqvis: going on from ${path.display_safe()}, with ${solver.progress().done} ways done")
+            tell("going on from ${path.display_safe()}, with ${solver.progress().done} ways done")
         } else {
-            std.sys.Stdio.eprintln("bqvis: ${path.display_safe()} is about another version of the level, so this starts anew")
+            tell("${path.display_safe()} is about another version of the level, so this starts anew")
         }
     }
     let start = std.sys.Clock.now()
@@ -152,14 +193,15 @@ priv fn work_out(openings: bsp.Portals, gigabytes: u64, notes: Option<std.path.O
         if notes is .Some(path) && now - noted >= NOTE_EVERY {
             noted = now
             if (try std.sys.Fs.write_atomic_os(path, solver.notes())) is .Err(e) {
-                std.sys.Stdio.eprintln("bqvis: ${path.display_safe()}: ${e.kind.message()}, so there's nothing to go on from if this is ended")
+                let why = "${path.display_safe()}: ${e.kind.message()}"
+                tell("$why, so there's nothing to go on from if this is ended")
             }
         }
         // The longer it takes, the less often anybody looks.
         if now - said < std.num.max(5 * SECOND, (now - start) / 10) { continue }
         said = now
         let progress = solver.progress()
-        std.sys.Stdio.eprintln("bqvis: ${progress.done} of ${progress.all} ways through openings, ${(now - start) / SECOND} s")
+        tell("${progress.done} of ${progress.all} ways through openings, ${(now - start) / SECOND} s")
     }
     solver.finish()
 }
@@ -167,7 +209,9 @@ priv fn work_out(openings: bsp.Portals, gigabytes: u64, notes: Option<std.path.O
 /// Most levels are done before there are any.
 priv fn remove_notes(path: std.path.OsPath) needs { std.sys.Fs, std.sys.Stdio } {
     std.sys.Fs.remove_os(path) catch {
-        std.sys.IoError { kind, .. } => if !(kind is .NotFound) { std.sys.Stdio.eprintln("bqvis: ${path.display_safe()}: ${kind.message()}, so remove this file yourself") }
+        std.sys.IoError { kind, .. } => if !(kind is .NotFound) {
+            tell("${path.display_safe()}: ${kind.message()}, so remove this file yourself")
+        }
     }
 }
 
@@ -183,11 +227,4 @@ priv const NOTE_EVERY: u64 = 300 * SECOND
 priv fn tenths(number: f64) -> str {
     let n = (number * 10.0 + 0.5).to_u64()
     "${n / 10}.${n % 10}"
-}
-
-priv fn save(path: std.path.OsPath, bytes: [u8], sources: [std.path.OsPath]) needs { std.sys.Fs } fails { CliError } {
-    disk.save(path, bytes, sources) catch {
-        disk.Overwritten { .. } => fail CliError.about(path, "that would replace the file that the level is in")
-        std.sys.IoError { kind, .. } => fail CliError.about(path, kind.message())
-    }
 }
