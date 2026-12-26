@@ -1,6 +1,6 @@
 # qcclient
 
-Runs the program that a game has for a player's own machine, its `csprogs.dat`, and the one for its menu, `menu.dat`. Most mods draw their status bar and the end of a level with one, and some draw all that the player sees, such as a view from above. [play](../play/session/program.blood) starts and feeds a program, and [bqwindow](../../PLAYING.md#a-mods-own-bar-and-view) shows it.
+Runs a mod's program for the player's own machine, `csprogs.dat`, and the one for its menu, `menu.dat`. Many mods draw their status bar and the end of a level with the first, and some draw all that the player sees. [play](../play/session/program.blood) starts and feeds a program, and [bqwindow](../../PLAYING.md#a-mods-own-bar-and-view) shows it.
 
 ```text
 let client = qcclient.Client.start(program, folders, qcclient.Setting { map: "e1m1", seats: 1, engine: "mine" }, moment, mut game)?
@@ -8,7 +8,7 @@ client.draw(moment, qcclient.Wish { size: qcclient.spot(640.0, 400.0) }, mut gam
 let overlay = client.page.paint(client.gallery, 2.0)                                       // when the marks are others than before
 ```
 
-What a program draws is a list of views of the level, `client.shots`, and a page that lies over them. [render](../render/README.md) draws the views, and `paint` makes pixels of the page for a screen of any size.
+A program draws a list of views of the level, `client.shots`, and a page that lies over them. [render](../render/README.md) draws the views, and `paint` makes pixels of the page for a screen of any size.
 
 - **A `Moment` is all that the program can know of the game:** the player's health and ammunition, the counts of the level, everyone's frags, and the stats that the game's own program sends with `clientstat`.
 - **`game` is the server that has the settings**, since a program reads and changes the player's. If the game runs on another machine, `Setting.rules` has what its server says about itself, such as `deathmatch` and `skill`, and `client.hear_rules` tells of changes.
@@ -22,15 +22,13 @@ What a program draws is a list of views of the level, `client.shots`, and a page
 
 A program fails if it breaks a rule or runs for more than 20 million statements in one call. The call says why, and the caller shows a view and a bar of its own instead. A program writes files only into the folder `data` of what the player keeps, its commands run as the game's and not as the player's, and each list that it can fill has a bound.
 
-A server on another machine may give a program. The player hasn't chosen that one, so `Setting.is_strange` holds it to [a stranger's limits](stranger.blood):
+A program that came from a server is held to [a stranger's limits](stranger.blood), with `Setting.is_strange`:
 
 | | |
 |---|---|
 | Settings | It has a copy of them, without passwords and what `Server.hide_setting` names. What it changes there changes nothing for the player |
 | Work | 5 million statements in one call. In all, it has 100 million at once, and 30 million more in each second. A builtin counts as several, by what it goes through |
 | Memory | 64 MiB for its things, texts, files, and the settings and commands that it makes, 64 KiB for a single text, and 16 million pixels for its pictures |
-
-Of the programs of the mods that we have, Arcane Dimensions' takes the most to start, 19 million statements, and none goes on with more than 1.1 million a second.
 
 ## What works
 
@@ -49,17 +47,17 @@ If a program has `CSQC_UpdateView`, that draws all that shows, and its `CSQC_Dra
 
 A `menu.dat` has `m_init`, `m_shutdown`, `m_toggle`, `m_draw`, `m_keydown`, `m_keyup`, `Menu_InputEvent` and `m_consolecommand`. It can ask about [the window, the game and the other games](../qcvm/table/menu.blood), and about keys and settings. It can't ask for servers to join, open a web page or load a font of its own.
 
-Arcane Dimensions, Alkaline, Copper, Top-Down Quake and FTEQW's example `csqctest` have been tried, and the menus of Nuclide and of FTEQW's base game.
-
-On an M4 Pro, running a program takes less than 1 ms for a picture. Painting a bar takes some 0.2 ms, or 4.5 ms if it doesn't lie on whole units, and only when something on it changes.
+We tried Arcane Dimensions, Alkaline, Copper, Top-Down Quake and FTEQW's example `csqctest`, and the menus of Nuclide and of FTEQW's base game.
 
 ## Differences
+
+These are from FTEQW, where Ironwail isn't named.
 
 What programs may do:
 
 - **A program that fails is off until the next level**, and the game goes on with its own view. FTEQW ends the game.
 - **Escape always opens the menu**, so no program can keep a player in. FTEQW asks the program first.
-- **Escape always leads out of a game's menu too.** The program hears of the first one, since it may have a page to go back to. The second in a row closes the menu, and so does the first if the program never says when it's open.
+- **Escape always leads out of a game's menu too.** The program hears of the first one, since it may have a page to go back to. The second in a row closes the menu.
 - **A menu only draws while it's open**, and its `m_drawloading` isn't called.
 - **In a joined game, `cvar("teamplay")` is the server's**, and so are the other rules of a game. In FTEQW it's the player's own setting, and a program has to ask with `serverkey`.
 - **`CSQC_Parse_Print` always hears of level 2**, as Quake's servers don't tell how important a text is.
