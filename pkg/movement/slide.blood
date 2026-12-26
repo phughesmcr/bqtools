@@ -1,0 +1,135 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Follows pmove.c in QuakeWorld and FTEQW. Copyright id Software and others: see COPYRIGHT.
+
+/// Moving a body along walls and up steps.
+namespace movement
+
+/// The highest step that a body climbs without a jump.
+priv const STEP_HEIGHT: f32 = 18.0
+
+/// How often a body can hit something in one step.
+priv const MOST_HITS: u64 = 4
+
+/// What a body hit on its way.
+@derive(Copy, Eq)
+struct Hits {
+    floor: bool = false
+    /// Something upright, which can be a step.
+    wall: bool = false
+    /// A steep slope or a ceiling.
+    slope: bool = false
+}
+
+priv fn Hits.are_none(h: Hits) -> bool { h == Hits {} }
+
+priv fn Hits.add(mut h: Hits, normal: bsp.Vec3) {
+    if normal.z >= FLOOR {
+        h.floor = true
+    } else if normal.z == 0.0 {
+        h.wall = true
+    } else {
+        h.slope = true
+    }
+}
+
+/// Takes the part of `v` out that goes into a surface.
+fn along(v: bsp.Vec3, normal: bsp.Vec3) -> bsp.Vec3 {
+    let out = v.sub(normal.scale(v.dot(normal)))
+    bsp.vec3(without_creep(out.x), without_creep(out.y), without_creep(out.z))
+}
+
+/// Stops very slow movement, which would never end.
+priv fn without_creep(x: f32) -> f32 { if x.abs() < 0.1 { 0.0 } else { x } }
+
+/// The part of `v` that goes into none of the surfaces, if there's any.
+priv fn along_all(v: bsp.Vec3, normals: [bsp.Vec3]) -> Option<bsp.Vec3> {
+    let last = v
+    for i in 0..normals.len() {
+        last = along(v, normals[i])
+        let is_free = true
+        for j in 0..normals.len() {
+            if j != i && last.dot(normals[j]) < 0.0 { is_free = false }
+        }
+        if is_free { return .Some(last) }
+    }
+    if normals.len() != 2 { return .None }
+    // Into a corner, there's only the way along the edge.
+    let edge = normals[0].cross(normals[1])
+    .Some(edge.scale(edge.dot(last)))
+}
+
+/// Moves the body for the length of the step, along whatever it hits.
+fn Move.slide(mut m: Move) -> Hits needs { Space } {
+    let first = m.body.velocity
+    let normals: [bsp.Vec3; 4] = [ZERO; 4]
+    let count: u64 = 0
+    let hits = Hits {}
+    let left = m.seconds
+    for _ in 0..MOST_HITS {
+        let way = Space.sweep(m.body.origin, m.body.origin.add(m.body.velocity.scale(left)))
+        if way.is_stuck {
+            m.body.velocity = ZERO
+            return Hits { floor: true, wall: true }
+        }
+        if way.fraction > 0.0 {
+            m.body.origin = way.end
+            count = 0
+        }
+        if way.fraction == 1.0 { break }
+        hits.add(way.normal)
+        left -= left * way.fraction
+        normals[count] = way.normal
+        count += 1
+        m.body.velocity = along_all(first, normals[..count]) ?? ZERO
+        // Going back where it came from, a body would tremble in a corner.
+        if m.body.velocity.dot(first) <= 0.0 {
+            m.body.velocity = ZERO
+            break
+        }
+    }
+    if m.body.leaving_water > 0.0 { m.body.velocity = first }
+    hits
+}
+
+/// Slides, and once more from a step higher if something was in the way. The one that gets farther counts.
+fn Move.climb(mut m: Move, is_in_air: bool) -> Hits needs { Space } {
+    let before = m.body
+    let hits = m.slide()
+    if hits.are_none() { return hits }
+    let height = STEP_HEIGHT
+    if is_in_air {
+        if !hits.wall { return hits }
+        // Only a step counts, which has ground in front of it, and only as much of it as a player on the ground could climb.
+        let from = if before.velocity.z < 0.0 { m.body.origin } else { before.origin }
+        let floor = Space.sweep(from, above(from, -STEP_HEIGHT))
+        if floor.fraction == 1.0 || floor.normal.z < FLOOR { return hits }
+        height = STEP_HEIGHT - (from.z - floor.end.z)
+    }
+    let below = m.body
+    m.body = before
+    let up = Space.sweep(before.origin, above(before.origin, height))
+    if !up.is_stuck { m.body.origin = up.end }
+    if is_in_air && before.velocity.z < 0.0 { m.body.velocity.z = 0.0 }
+    let _ = m.slide()
+    let down = Space.sweep(m.body.origin, above(m.body.origin, -height))
+    if !down.is_stuck { m.body.origin = down.end }
+    let is_too_steep = down.fraction != 1.0 && down.normal.z < FLOOR
+    let farther = way_squared(before.origin, m.body.origin) > way_squared(before.origin, below.origin)
+    if is_too_steep || m.body.origin.z < before.origin.z || !farther {
+        m.body = below
+        return hits
+    }
+    m.body.velocity.z = below.velocity.z
+    if !m.body.is_on_ground && m.depth < 2 && hits.wall {
+        // A step of 16 units in the air costs 16% of the speed.
+        let part = (1.0 - 0.01 * (m.body.origin.z - before.origin.z).to_f64()).to_f32()
+        m.body.velocity = bsp.Vec3 { x: m.body.velocity.x * part, y: m.body.velocity.y * part, ..m.body.velocity }
+    }
+    hits
+}
+
+/// How far apart two places are on the map, squared.
+priv fn way_squared(a: bsp.Vec3, b: bsp.Vec3) -> f32 {
+    let way = b.sub(a)
+    way.x * way.x + way.y * way.y
+}

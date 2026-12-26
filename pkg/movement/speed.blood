@@ -1,0 +1,120 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Follows pmove.c in QuakeWorld and FTEQW. Copyright id Software and others: see COPYRIGHT.
+
+/// How a body gets faster and slower, on the ground, in the air, in the water and as a spectator.
+namespace movement
+
+/// In the air, a player's keys can't add more speed than this in any direction.
+priv const MOST_IN_AIR: f32 = 30.0
+
+/// Whoever does nothing in the water sinks at this speed.
+priv const SINKING: f32 = 60.0
+
+/// Friction with the ground or the water.
+fn Move.rub(mut m: Move) needs { Space } {
+    if m.body.leaving_water > 0.0 { return }
+    let v = m.body.velocity
+    let speed = length(v)
+    if speed < 1.0 {
+        m.body.velocity = bsp.vec3(0.0, 0.0, v.z)
+        return
+    }
+    let loss = if m.depth >= 2 {
+        speed * m.rules.water_friction * m.depth.to_f32() * m.seconds
+    } else if m.body.is_on_ground {
+        let friction = if m.is_at_edge(speed) { m.rules.friction * 2.0 } else { m.rules.friction }
+        std.num.max(speed, m.rules.stop_speed) * friction * m.seconds
+    } else {
+        return
+    }
+    m.body.velocity = v.scale(std.num.max(speed - loss, 0.0) / speed)
+}
+
+/// Whether the ground ends just ahead. The box that looks starts at the player's feet and not at the origin, so it
+/// has to be a deep drop.
+priv fn Move.is_at_edge(m: Move, speed: f32) -> bool needs { Space } {
+    let v = m.body.velocity
+    let ahead = m.body.origin.add(bsp.vec3(v.x / speed * 16.0, v.y / speed * 16.0, LOW.z))
+    let below = Space.sweep(ahead, above(ahead, -34.0))
+    !below.is_stuck && below.fraction == 1.0
+}
+
+/// Adds speed in a direction until the body goes `speed` that way.
+priv fn Move.accelerate(mut m: Move, direction: bsp.Vec3, speed: f32, rate: f32) {
+    if m.can_steer() { m.add_speed(direction, speed - m.body.velocity.dot(direction), rate * m.seconds * speed) }
+}
+
+/// As `accelerate`, but only up to `MOST_IN_AIR`. Whoever turns while jumping still gets faster and faster, because
+/// only the speed in the wanted direction counts.
+priv fn Move.accelerate_in_air(mut m: Move, direction: bsp.Vec3, speed: f32) {
+    if !m.can_steer() { return }
+    let before = flat_speed(m.body.velocity)
+    let missing = std.num.min(speed, MOST_IN_AIR) - m.body.velocity.dot(direction)
+    m.add_speed(direction, missing, m.rules.accelerate * speed * m.seconds)
+    let cap = m.rules.max_speed * m.rules.extras.bunny_speed_cap
+    let now = flat_speed(m.body.velocity)
+    if cap > 0.0 && now > before && now > cap {
+        let part = std.num.max(before, cap) / now
+        m.body.velocity = bsp.Vec3 { x: m.body.velocity.x * part, y: m.body.velocity.y * part, ..m.body.velocity }
+    }
+}
+
+priv fn Move.can_steer(m: Move) -> bool { m.body.kind != .Dead && m.body.leaving_water <= 0.0 }
+
+priv fn Move.add_speed(mut m: Move, direction: bsp.Vec3, missing: f32, most: f32) {
+    if missing > 0.0 { m.body.velocity = m.body.velocity.add(direction.scale(std.num.min(most, missing))) }
+}
+
+priv fn flat_speed(v: bsp.Vec3) -> f32 { length(bsp.vec3(v.x, v.y, 0.0)) }
+
+/// Where the player wants to go.
+priv fn Move.wish(m: Move, ways: Ways) -> bsp.Vec3 {
+    ways.forward.scale(m.step.forward).add(ways.right.scale(m.step.side))
+}
+
+fn Move.walk_or_fall(mut m: Move) needs { Space } {
+    let (direction, wanted) = split(m.wish(m.level))
+    let speed = std.num.min(wanted, m.rules.max_speed)
+    let fall = m.rules.own_gravity * m.rules.gravity * m.seconds
+    if !m.body.is_on_ground {
+        m.accelerate_in_air(direction, speed)
+        m.body.velocity.z -= fall
+        let hits = if m.rules.extras.air_step { m.climb(true) } else { m.slide() }
+        if m.rules.extras.keeps_ground && hits.floor { m.body.is_on_ground = true }
+        return
+    }
+    let slide_fix = m.rules.extras.slide_fix
+    m.body.velocity.z = if slide_fix { std.num.min(m.body.velocity.z, 0.0) } else { 0.0 }
+    m.accelerate(direction, speed, m.rules.accelerate)
+    if slide_fix { m.body.velocity.z -= fall }
+    if m.body.velocity.x == 0.0 && m.body.velocity.y == 0.0 {
+        m.body.velocity = ZERO
+        return
+    }
+    let _ = m.climb(false)
+}
+
+fn Move.swim(mut m: Move) needs { Space } {
+    let is_idle = m.step.forward == 0.0 && m.step.side == 0.0 && m.step.up == 0.0
+    let wish = above(m.wish(m.ways), if is_idle { -SINKING } else { m.step.up })
+    let (direction, wanted) = split(wish)
+    let speed = (std.num.min(wanted, m.rules.max_speed).to_f64() * 0.7).to_f32()
+    m.accelerate(direction, speed, m.rules.water_accelerate)
+    let _ = m.climb(false)
+}
+
+/// Moves a spectator, whom nothing stops.
+fn Move.fly(mut m: Move) {
+    let speed = length(m.body.velocity)
+    if speed < 1.0 {
+        m.body.velocity = ZERO
+    } else {
+        let loss = std.num.max(speed, m.rules.stop_speed) * m.rules.friction * 1.5 * m.seconds
+        m.body.velocity = m.body.velocity.scale(std.num.max(speed - loss, 0.0) / speed)
+    }
+    let (direction, wanted) = split(above(m.wish(m.ways), m.step.up))
+    let goal = std.num.min(wanted, m.rules.spectator_max_speed)
+    m.add_speed(direction, goal - m.body.velocity.dot(direction), m.rules.accelerate * m.seconds * goal)
+    m.body.origin = m.body.origin.add(m.body.velocity.scale(m.seconds))
+    m.body.is_on_ground = false
+}

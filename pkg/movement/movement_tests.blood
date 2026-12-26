@@ -1,0 +1,242 @@
+namespace movement
+
+/// The half of space behind a plane.
+@derive(Copy)
+struct Half {
+    normal: bsp.Vec3
+    dist: f32
+}
+
+/// A block of something, which is what all its halves share.
+struct Block {
+    halves: Vec<Half>
+    contents: i32 = bsp.SOLID
+}
+
+/// A level for the tests, made of blocks.
+layer Blocks(blocks: Vec<Block>): Space {
+    fn sweep(from: bsp.Vec3, to: bsp.Vec3) -> Sweep {
+        let nearest = Sweep { end: to }
+        for block in blocks {
+            if block.contents == bsp.SOLID && block.meet(from, to) is .Some(sweep) && sweep.fraction < nearest.fraction { nearest = sweep }
+        }
+        nearest
+    }
+    fn contents(at: bsp.Vec3) -> i32 {
+        for block in blocks {
+            if block.halves.all({ h => h.normal.dot(at) < h.dist }) { return block.contents }
+        }
+        bsp.EMPTY
+    }
+}
+
+/// How close to a surface a box gets.
+priv const GAP: f32 = 0.03125
+
+/// Where a player's box runs into the block, if it does.
+priv fn Block.meet(block: Block, from: bsp.Vec3, to: bsp.Vec3) -> Option<Sweep> {
+    let enters: f32 = -1.0
+    let leaves: f32 = 1.0
+    let normal = ZERO
+    let starts_inside = true
+    for h in block.halves {
+        // As wide as the box is that way, so that the box can be a point.
+        let n = h.normal
+        let reach = n.x.abs() * 16.0 + n.y.abs() * 16.0 - (if n.z > 0.0 { LOW.z } else { HIGH.z }) * n.z
+        let a = n.dot(from) - h.dist - reach
+        let b = n.dot(to) - h.dist - reach
+        if a >= 0.0 { starts_inside = false }
+        if a >= 0.0 && b >= a { return .None }
+        if a < 0.0 && b < 0.0 { continue }
+        if a > b {
+            let at = std.num.max((a - GAP) / (a - b), 0.0)
+            if at > enters {
+                enters = at
+                normal = n
+            }
+        } else {
+            leaves = std.num.min(leaves, a / (a - b))
+        }
+    }
+    if starts_inside { return .Some(Sweep { is_stuck: true, fraction: 0.0, end: from }) }
+    if enters < 0.0 || enters >= leaves { return .None }
+    .Some(Sweep { fraction: enters, end: from.add(to.sub(from).scale(enters)), normal })
+}
+
+/// A block between two corners.
+priv fn block(low: bsp.Vec3, high: bsp.Vec3) -> Block {
+    Block {
+        halves: [
+            Half { normal: bsp.vec3(1.0, 0.0, 0.0), dist: high.x }
+            Half { normal: bsp.vec3(-1.0, 0.0, 0.0), dist: -low.x }
+            Half { normal: bsp.vec3(0.0, 1.0, 0.0), dist: high.y }
+            Half { normal: bsp.vec3(0.0, -1.0, 0.0), dist: -low.y }
+            Half { normal: bsp.vec3(0.0, 0.0, 1.0), dist: high.z }
+            Half { normal: bsp.vec3(0.0, 0.0, -1.0), dist: -low.z }
+        ]
+    }
+}
+
+/// Solid ground below a height, from `x` on.
+priv fn ground(x: f32, height: f32) -> Block { block(bsp.vec3(x, -4000.0, -4000.0), bsp.vec3(4000.0, 4000.0, height)) }
+
+/// A floor at height 0.
+priv fn floor() -> Block { ground(-4000.0, 0.0) }
+
+/// Somebody who stands at `x`.
+priv fn standing(x: f32) -> Body { Body { origin: bsp.vec3(x, 0.0, 24.03125), is_on_ground: true } }
+
+/// Somebody who runs along the x axis.
+priv const RUN: Step = Step { milliseconds: 13, forward: 400.0 }
+
+/// The body after the same step many times.
+priv fn Body.keep(b: Body, step: Step, times: u64, rules: Rules) -> Body needs { Space } {
+    let now = b
+    for _ in 0..times { now = now.after(step, rules) }
+    now
+}
+
+test "a runner reaches the server's speed, and friction stops them" {
+    provide { Blocks([floor()]) } {
+        let fast = standing(0.0).keep(RUN, 100, Rules {})
+        assert (fast.velocity.x - 320.0).abs() < 0.01
+        assert fast.is_on_ground
+        assert fast.origin.z == 24.03125
+        assert fast.keep(Step { milliseconds: 13 }, 100, Rules {}).velocity == ZERO
+    }
+}
+
+test "looking straight down or up doesn't change where forwards is" {
+    provide { Blocks([floor()]) } {
+        for pitch in [-90.0f32, 0.0, 80.0, 90.0] {
+            let step = Step { angles: bsp.vec3(pitch, 0.0, 0.0), ..RUN }
+            assert (standing(0.0).keep(step, 100, Rules {}).velocity.x - 320.0).abs() < 0.01
+        }
+    }
+}
+
+test "a jump reaches 45 units, and holding the key gives no second one" {
+    provide { Blocks([floor()]) } {
+        let b = standing(0.0)
+        let highest = b.origin.z
+        let jumps: u64 = 0
+        for _ in 0..200 {
+            let next = b.after(Step { milliseconds: 13, buttons: JUMP }, Rules {})
+            if b.is_on_ground && !next.is_on_ground { jumps += 1 }
+            b = next
+            highest = std.num.max(highest, b.origin.z)
+        }
+        assert jumps == 1
+        assert highest - 24.0 > 42.0
+        assert highest - 24.0 < 46.0
+        assert b.is_on_ground
+        assert b.is_jump_held
+        let free = b.after(Step { milliseconds: 13 }, Rules {})
+        assert !free.after(Step { milliseconds: 13, buttons: JUMP }, Rules {}).is_on_ground
+    }
+}
+
+test "a step of 16 units is climbed, and one of 20 is a wall" {
+    for (height, is_climbed) in [(16.0f32, true), (20.0, false)] {
+        provide { Blocks([floor(), ground(100.0, height)]) } {
+            let b = standing(0.0).keep(RUN, 60, Rules {})
+            assert (b.origin.x > 150.0) == is_climbed
+            assert (b.origin.z > 30.0) == is_climbed
+        }
+    }
+}
+
+test "a gentle slope is ground, and a steep one isn't" {
+    for (up, is_ground) in [(0.8f32, true), (0.6, false)] {
+        let across = -(1.0 - up * up).to_f64().sqrt().to_f32()
+        let slope = Block { halves: [Half { normal: bsp.vec3(across, 0.0, up), dist: 0.0 }] }
+        provide { Blocks([move slope]) } {
+            // High enough that the box's lower corner is just off the slope.
+            let height = 24.0 + 16.0 * -across / up + 0.04
+            let b = Body { origin: bsp.vec3(0.0, 0.0, height) }.after(Step { milliseconds: 1 }, Rules {})
+            assert b.is_on_ground == is_ground
+        }
+    }
+}
+
+test "somebody in the water sinks, swims up, and jumps out at an edge" {
+    let water = Block { contents: bsp.WATER, ..block(bsp.vec3(-4000.0, -4000.0, -500.0), bsp.vec3(100.0, 4000.0, 0.0)) }
+    provide { Blocks([ground(100.0, 8.0), move water]) } {
+        let deep = Body { origin: bsp.vec3(0.0, 0.0, -200.0) }
+        assert deep.keep(Step { milliseconds: 13 }, 20, Rules {}).velocity.z < 0.0
+        assert deep.after(Step { milliseconds: 13, buttons: JUMP }, Rules {}).velocity.z > 0.0
+        // With the waist in the water, and the wall 4 units ahead.
+        let b = Body { origin: bsp.vec3(80.0, 0.0, -5.0) }.after(RUN, Rules {})
+        assert b.velocity.z > 300.0
+        assert b.leaving_water > 0.0
+        assert b.keep(RUN, 150, Rules {}).origin.z > 32.0
+    }
+}
+
+test "the dead fall but don't walk, and spectators fly through walls" {
+    provide { Blocks([floor(), ground(100.0, 500.0)]) } {
+        let dead = Body { kind: .Dead, ..standing(0.0) }.keep(RUN, 50, Rules {})
+        assert dead.origin.x == 0.0
+        assert dead.is_jump_held
+        let above_it = Body { origin: bsp.vec3(0.0, 0.0, 200.0), kind: .Dead }
+        assert above_it.keep(RUN, 100, Rules {}).is_on_ground
+        let ghost = Body { kind: .Spectator, ..standing(0.0) }.keep(RUN, 100, Rules {})
+        assert ghost.origin.x > 200.0
+        assert (ghost.velocity.x - 400.0).abs() < 1.0
+    }
+}
+
+test "a place inside of a wall by an eighth of a unit is put right" {
+    provide { Blocks([floor()]) } {
+        let b = Body { origin: bsp.vec3(0.0, 0.0, 23.9) }.after(RUN, Rules {})
+        assert b.origin.z > 24.0
+        assert b.velocity.x > 0.0
+        let stuck = Body { origin: bsp.vec3(0.0, 0.0, 10.0) }.after(RUN, Rules {})
+        assert stuck.origin == bsp.vec3(0.0, 0.0, 10.0)
+        assert stuck.velocity == ZERO
+    }
+}
+
+test "a server's extras change jumps" {
+    provide { Blocks([floor()]) } {
+        let fast = Body { velocity: bsp.vec3(600.0, 0.0, 0.0), origin: bsp.vec3(0.0, 0.0, 200.0) }
+        let turn = Step { milliseconds: 13, side: -400.0 }
+        assert flat_speed(fast.after(turn, Rules {}).velocity) > 600.0
+        assert flat_speed(fast.after(turn, Rules { extras: Extras { bunny_speed_cap: 1.5 } }).velocity) < 600.01
+        let landing = Body { velocity: bsp.vec3(0.0, 0.0, -100.0), ..standing(0.0) }
+        let jump = Step { milliseconds: 13, buttons: JUMP }
+        assert landing.after(jump, Rules { extras: Extras { same_jump: 1.0 } }).velocity.z > 250.0
+    }
+}
+
+test "a long step ends near many short ones, and none at all changes little" {
+    provide { Blocks([floor()]) } {
+        let long = standing(0.0).after(Step { milliseconds: 250, ..RUN }, Rules {})
+        let short = standing(0.0).keep(Step { milliseconds: 10, ..RUN }, 25, Rules {})
+        assert (long.origin.x - short.origin.x).abs() < 12.0
+        assert standing(0.0).after(Step { milliseconds: 0, ..RUN }, Rules {}) == standing(0.0)
+    }
+}
+
+test "no body gets into a wall, wherever the player goes" (seed: u64, mut random: std.Tape) {
+    let blocks: Vec<Block> = [floor(), ground(150.0, 16.0), ground(200.0, 120.0)]
+    for _ in 0..6 {
+        let at = bsp.vec3(random.pick(400).to_f32() - 200.0, random.pick(400).to_f32() - 200.0, random.pick(60).to_f32())
+        blocks.push(block(at, at.add(bsp.vec3(40.0, 40.0, 8.0 + random.pick(60).to_f32()))))
+    }
+    provide { Blocks(blocks) } {
+        let b = Body { origin: bsp.vec3(0.0, 0.0, 200.0) }
+        for _ in 0..200 {
+            let step = Step {
+                milliseconds: random.pick(256).to_u8(),
+                angles: bsp.vec3(random.pick(180).to_f32() - 90.0, random.pick(360).to_f32(), 0.0),
+                forward: random.pick(1000).to_f32() - 500.0,
+                side: random.pick(1000).to_f32() - 500.0,
+                buttons: random.pick(4).to_u8(),
+            }
+            b = b.after(step, Rules {})
+            assert !Space.sweep(b.origin, b.origin).is_stuck
+            assert b.origin.z > 24.0
+        }
+    }
+}

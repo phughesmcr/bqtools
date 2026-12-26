@@ -1,0 +1,140 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Follows pmove.c in QuakeWorld and FTEQW. Copyright id Software and others: see COPYRIGHT.
+
+/// A player's body, and a step of it from beginning to end.
+namespace movement
+
+/// All that the next step depends on.
+@derive(Copy, Eq, Show)
+pub struct Body {
+    pub origin: bsp.Vec3
+    pub velocity: bsp.Vec3 = ZERO
+    pub kind: Kind = .Alive
+    pub is_on_ground: bool = false
+    /// The player hasn't let go of the key since the last jump, so there's no other.
+    pub is_jump_held: bool = false
+    /// Milliseconds since the last jump, for a short while after it.
+    pub since_jump: u32 = 0
+    /// For how many seconds more a jump out of the water goes on.
+    pub leaving_water: f32 = 0.0
+}
+
+@derive(Copy, Eq, Show)
+pub enum Kind {
+    Alive
+    /// Falls and slides, but doesn't move by itself.
+    Dead
+    /// Flies through everything, and only looks.
+    Spectator
+}
+
+/// The longest step that is taken at once, in milliseconds.
+priv const LONGEST: u8 = 50
+
+/// A jump is over after so many milliseconds.
+priv const JUMP_TIME: u32 = 50
+
+/// How steep the ground can be: the upward part of what points away from it.
+priv const FLOOR: f32 = 0.7
+
+/// Whoever rises faster than this has left the ground.
+priv const LIFT_OFF: f32 = 180.0
+
+/// Where the body is after a step, and how fast. The same step from the same place always ends in the same one.
+pub fn Body.after(b: Body, step: Step, rules: Rules) -> Body needs { Space } {
+    if step.milliseconds > LONGEST {
+        let half = step.milliseconds / 2
+        let middle = b.after(Step { milliseconds: half, ..step }, rules)
+        return middle.after(Step { milliseconds: step.milliseconds - half, ..step }, rules)
+    }
+    let m = Move {
+        body: b, step, rules
+        seconds: (step.milliseconds.to_f64() * 0.001).to_f32()
+        ways: Ways.from_angles(step.angles)
+        level: Ways.from_angles(bsp.vec3(0.0, step.angles.y, 0.0))
+    }
+    if b.kind == .Spectator { m.fly() } else { m.go() }
+    m.body
+}
+
+/// A step that is being taken.
+struct Move {
+    body: Body
+    step: Step
+    rules: Rules
+    seconds: f32
+    ways: Ways
+    /// The same without looking up or down. Whoever looks straight down still walks forwards.
+    level: Ways
+    /// How deep in a liquid the body is: 0 for not at all, 1 for the feet, 2 for the waist and 3 for the eyes.
+    depth: u32 = 0
+    liquid: i32 = bsp.EMPTY
+    /// What points away from the ground that the body stands on.
+    ground: bsp.Vec3 = ZERO
+}
+
+priv fn Move.go(mut m: Move) needs { Space } {
+    m.get_unstuck()
+    m.look_around()
+    if m.depth == 2 { m.try_leaving_water() }
+    if m.body.velocity.z < 0.0 || m.body.kind == .Dead { m.body.leaving_water = 0.0 }
+    m.body.leaving_water = std.num.max(m.body.leaving_water - m.seconds, 0.0)
+    if m.body.since_jump > 0 {
+        let since = m.body.since_jump + m.step.milliseconds.to_u32()
+        m.body.since_jump = if since > JUMP_TIME { 0 } else { since }
+    }
+    m.jump_or_not()
+    m.rub()
+    if m.depth >= 2 { m.swim() } else { m.walk_or_fall() }
+    m.look_around()
+    // Whoever landed hard on a slope goes along it now, and not into it.
+    if !m.rules.extras.keeps_ground && m.body.is_on_ground && m.body.velocity.z < -300.0 { m.turn_along_ground() }
+}
+
+/// Places come over the network in eighths of a unit, which can put a body into a wall. Finds a free one nearby.
+priv fn Move.get_unstuck(mut m: Move) needs { Space } {
+    let start = m.body.origin
+    for z in [0.0f32, -0.125, 0.125] {
+        for x in [0.0f32, -0.125, 0.125] {
+            for y in [0.0f32, -0.125, 0.125] {
+                let place = start.add(bsp.vec3(x, y, z))
+                if !Space.sweep(place, place).is_stuck {
+                    m.body.origin = place
+                    return
+                }
+            }
+        }
+    }
+}
+
+/// Notes what the body stands on and what it's in.
+priv fn Move.look_around(mut m: Move) needs { Space } {
+    let origin = m.body.origin
+    let rest = origin
+    if m.body.velocity.z > LIFT_OFF {
+        m.body.is_on_ground = false
+    } else if !m.rules.extras.keeps_ground || m.body.is_on_ground {
+        let below = Space.sweep(origin, above(origin, -1.0))
+        m.body.is_on_ground = !below.is_stuck && below.normal.z >= FLOOR
+        if m.body.is_on_ground {
+            m.ground = below.normal
+            m.body.leaving_water = 0.0
+            rest = below.end
+        }
+    }
+    m.liquid = bsp.EMPTY
+    m.depth = 0
+    for height in [LOW.z + 1.0, (LOW.z + HIGH.z) * 0.5, EYES] {
+        let contents = Space.contents(above(origin, height))
+        if contents > bsp.WATER { break }
+        if m.depth == 0 { m.liquid = contents }
+        m.depth += 1
+    }
+    // From a little above the ground, a jump would go higher than it should.
+    if !m.rules.extras.keeps_ground && m.depth < 2 { m.body.origin = rest }
+}
+
+/// How high the eyes are above the origin.
+priv const EYES: f32 = 22.0
+
+fn above(place: bsp.Vec3, height: f32) -> bsp.Vec3 { bsp.Vec3 { z: place.z + height, ..place } }
