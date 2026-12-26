@@ -28,6 +28,7 @@ A mod or a level that works with other tools and engines has to work here. Elsew
 | [browser](pkg/browser/README.md#differences) | Quake | It asks each neighbour at home, and doesn't shout |
 | [particles](pkg/particles/README.md#differences) | FTEQW | A spark flies the same way at any number of frames a second |
 | [bqlevel](apps/bqlevel/README.md#differences) | ericw-tools | A level stays in the formats of its game |
+| [bqpack](apps/bqpack/README.md#differences) | `fteqcc`, QPakMan | The same files always make the same archive |
 | [mapfile](pkg/mapfile/README.md#differences) | ericw-tools | A slanted texture gets the nearest angle in Quake's format |
 | [mapc](pkg/mapc/README.md#differences) | ericw-tools | Nothing is drawn inside of solid |
 | [decompile](pkg/decompile/README.md#differences) | ericw-tools | A wall that looks like a teleporter stays a wall |

@@ -1,0 +1,132 @@
+/// The commands.
+namespace bqpack
+
+/// A command that can't go on, and what to tell whoever typed it, line by line.
+pub struct CliError { pub why: Vec<str> }
+
+/// What's wrong with the file at `path`.
+pub fn CliError.about(path: std.path.OsPath, why: str) -> CliError { CliError { why: ["${path.display_safe()}: $why"] } }
+
+/// Lists, unpacks and makes the archives that a game's files are in: PAK, PK3 (or any ZIP) and WAD.
+@derive(cli.Command)
+@cli.Command(name: "bqpack", after_help: "NAME is a file or a folder in the archive, where * is any letters up to the next slash and ? is one. Without one it's everything. A .lmp file with a picture counts as an archive too.")
+pub enum Command {
+    @cli.Command(help: "Say what's in an archive")
+    List {
+        @cli.Command(positional: true, value_name: "ARCHIVE", help: "the archive") archive: cli.RawOperand
+        @cli.Command(positional: true, value_name: "NAME", help: "only these") names: Vec<str>
+        @cli.Command(help: "write it as JSON, with a line for each file") json: bool
+    }
+    @cli.Command(help: "Take the files out of an archive. Textures and pictures become PNGs")
+    Unpack {
+        @cli.Command(positional: true, value_name: "ARCHIVE", help: "the archive") archive: cli.RawOperand
+        @cli.Command(positional: true, value_name: "NAME", help: "only these") names: Vec<str>
+        @cli.Command(short: "o", value_name: "FOLDER", help: "where to, instead of a folder here with the archive's name") output: Option<std.path.OsPath>
+        @cli.Command(help: "write over files that are there already") force: bool
+        @cli.Command(value_name: "DIR", help: "where the game's files are, for its colours, if they aren't near") game_folder: Vec<std.path.OsPath>
+    }
+    @cli.Command(help: "Write one file of an archive to the standard output")
+    Print {
+        @cli.Command(positional: true, value_name: "ARCHIVE", help: "the archive") archive: cli.RawOperand
+        @cli.Command(positional: true, value_name: "NAME", help: "the file") name: str
+    }
+    @cli.Command(help: "Make an archive. Its ending says which kind: .pak, .pk3, .zip, .wad or .lmp")
+    Make {
+        @cli.Command(positional: true, value_name: "ARCHIVE", help: "the new archive") archive: cli.RawOperand
+        @cli.Command(positional: true, value_name: "FROM", help: "a folder with the files, another archive or a single file") from: cli.RawOperand
+        @cli.Command(positional: true, value_name: "NAME", help: "only these") names: Vec<str>
+        @cli.Command(value_name: "DIR", help: "where the game's files are, for its colours, if they aren't near") game_folder: Vec<std.path.OsPath>
+    }
+}
+
+/// Returns whether all was well.
+pub fn Command.run(command: Command) -> bool needs { std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } fails { std.sys.IoError, CliError } {
+    match command {
+        .List { archive, names, json } => {
+            match kind_of(archive.path)? {
+                .Pak | .Zip => list_files(open_source(archive.path)?.choose(names)?, json)?
+                .Wad => list_wad(choose_in_wad(read_wad(archive.path)?, archive.path, names)?, json)?
+                .Picture => fail CliError.about(archive.path, "this is a single picture. `unpack` makes a PNG of it")
+            }
+            true
+        }
+        .Unpack { archive, names, output, force, game_folder } => {
+            let kind = kind_of(archive.path)?
+            if kind is .Picture && !names.is_empty() { fail CliError.about(archive.path, "this is a single picture, with no names in it") }
+            let folder = output ?? if kind is .Picture { std.path.OsPath.from_str("") } else { stem_of(archive.path) }
+            match kind {
+                .Pak | .Zip => unpack_files(open_source(archive.path)?.choose(names)?, folder, force)?
+                .Wad => unpack_wad(archive.path, names, folder, force, game_folder)?
+                .Picture => unpack_picture(archive.path, folder, force, game_folder)?
+            }
+        }
+        .Print { archive, name } => {
+            if kind_of(archive.path)? is .Wad | .Picture { fail CliError.about(archive.path, "only a file in a PAK or a ZIP can be printed") }
+            std.sys.Stdio.write_out(read_file(disk.join_archive_path(archive.path, std.path.OsPath.from_str(name)))?)?
+            true
+        }
+        .Make { archive, from, names, game_folder } => {
+            let kind = kind_of(archive.path)?
+            let source = open_source(from.path)?.choose(names)?
+            match kind {
+                .Pak | .Zip => pack_files(archive.path, source, kind)?
+                .Wad => pack_wad(archive.path, source, game_folder)?
+                .Picture => pack_picture(archive.path, source, game_folder)?
+            }
+            true
+        }
+    }
+}
+
+/// The kinds of archives, which a file's name tells.
+@derive(Copy)
+enum Kind {
+    Pak
+    Zip
+    Wad
+    /// A single picture for the screen, such as `gfx/pause.lmp`.
+    Picture
+}
+
+priv fn kind_of(path: std.path.OsPath) -> Kind fails { CliError } {
+    let name = path.view_of()
+    if disk.is_pak(name) { return .Pak }
+    if disk.is_archive(name) { return .Zip }
+    if words.fits_wildcards("*.wad", path.file_name() ?? []) { return .Wad }
+    if words.fits_wildcards("*.lmp", path.file_name() ?? []) { return .Picture }
+    fail CliError.about(path, "an archive's name ends with .pak, .pk3, .zip, .kpf, .wad or .lmp")
+}
+
+/// A file's name without its folder and its ending.
+fn stem_of(path: std.path.OsPath) -> std.path.OsPath {
+    let name = std.path.OsPath.from_bytes(path.file_name() ?? [])
+    name.with_extension_str("") ?? name
+}
+
+fn read_file(path: std.path.OsPath) -> Vec<u8> needs { std.sys.Fs } fails { CliError } {
+    disk.read(path) catch {
+        std.sys.IoError { kind, .. } => fail CliError.about(path, kind.message())
+        e => fail CliError.about(path, e.message())
+    }
+}
+
+/// Writes a file, and the folders that it's in. It mustn't replace any of the `sources`.
+fn save(path: std.path.OsPath, bytes: [u8], sources: [std.path.OsPath]) needs { std.sys.Fs } fails { CliError } {
+    try {
+        disk.create_folder(std.path.OsPath.from_bytes(path.parent() ?? []))?
+        disk.save(path, bytes, sources)?
+    } catch {
+        disk.Overwritten { .. } => fail CliError.about(path, "that would replace a file that this is made from")
+        std.sys.IoError { kind, .. } => fail CliError.about(path, kind.message())
+    }
+}
+
+/// Says no before anything is written if one of the new files is there already.
+fn check_free(paths: [std.path.OsPath], force: bool) needs { std.sys.Fs } fails { CliError } {
+    if force { return }
+    for path in paths {
+        if std.sys.Fs.exists_os(path) ?? false { fail CliError.about(path, "it's there already, so nothing was unpacked. `--force` writes over what's there") }
+    }
+}
+
+fn count(n: u64, one: str, many: str) -> str { if n == 1 { "1 $one" } else { "$n $many" } }

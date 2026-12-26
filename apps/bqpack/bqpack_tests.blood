@@ -1,0 +1,202 @@
+namespace bqpack
+
+priv bundle Pretend = { std.sys.MemFs, std.tasks.PoolTasks }
+
+priv fn word(text: str) -> std.bytes.Bytes {
+    let b = std.bytes.Bytes.new()
+    b.push_str(text)
+    b
+}
+
+/// Runs a command, and returns its exit status and all it said.
+priv fn run(args: [str]) -> (u8, str) needs { std.sys.Fs, std.tasks.Tasks } fails { std.Malformed } {
+    provide { std.sys.Stdio.Capture } {
+        let status = run_command([word(arg) for arg in args])
+        (status, "${std.sys.Stdio.Capture.stdout_text()?}${std.sys.Stdio.Capture.stderr_text()?}")
+    }
+}
+
+priv fn put(path: str, bytes: [u8]) needs { std.sys.Fs } fails { std.sys.IoError } {
+    disk.create_folder(std.path.OsPath.from_bytes(std.path.OsPath.from_str(path).parent() ?? []))?
+    std.sys.Fs.write(path, bytes.to_vec())?
+}
+
+/// A mod, with what a Mac leaves in every folder.
+priv fn put_mod() needs { std.sys.Fs } fails { std.sys.IoError } {
+    for (name, bytes) in [("progs.dat", "code"), ("maps/start.bsp", "start"), ("maps/end.bsp", "end"), ("sound/a/b.wav", "beep"), (".DS_Store", "x")] { put("/mod/$name", std.bytes.of_str(bytes))? }
+}
+
+/// The game's folder, with greys, and reds that shine.
+priv fn put_palette() needs { std.sys.Fs } fails { std.sys.IoError } {
+    let palette: Vec<u8> = []
+    for i in 0u8..224 { for _ in 0..3 { palette.push(i) } }
+    for i in 224u32..255 { palette.append_move([(i - 124).to_u8(), 0, 0]) }
+    palette.append_move([159, 91, 83])
+    put("/quake/id1/gfx/palette.lmp", palette)?
+}
+
+/// A PNG that is all of one colour.
+priv fn plain_png(width: u32, height: u32, colour: [u8; 4]) -> Vec<u8> fails { image.Error } {
+    let pixels: Vec<u8> = []
+    for _ in 0..width * height { for part in colour { pixels.push(part) } }
+    image.png_encode(image.Image { w: width, h: height, pixels })?
+}
+
+const GREY: [u8; 4] = [80, 80, 80, 255]
+const RED: [u8; 4] = [120, 0, 0, 255]
+
+test "a mod goes into an archive and comes out again" {
+    provide { Pretend } {
+        put_mod()?
+        for kind in ["pak", "pk3", "zip"] {
+            assert run(["make", "/new.$kind", "/mod"])?.0 == 0
+            assert run(["list", "/new.$kind"])? == (0, "          3  maps/end.bsp\n          5  maps/start.bsp\n          4  progs.dat\n          4  sound/a/b.wav\nbqpack: 4 files, 16 bytes\n")
+            assert run(["unpack", "/new.$kind", "-o", "/$kind"])? == (0, "bqpack: /$kind: 4 files\n")
+            for name in ["progs.dat", "maps/start.bsp", "maps/end.bsp", "sound/a/b.wav"] {
+                assert std.sys.Fs.read("/$kind/$name")? == std.sys.Fs.read("/mod/$name")?
+            }
+        }
+        // From one kind to the other, and with nothing lost on the way.
+        assert run(["make", "/other.pak", "/new.pk3"])?.0 == 0 && std.sys.Fs.read("/other.pak")? == std.sys.Fs.read("/new.pak")?
+        assert run(["print", "/new.pk3", "progs.dat"])? == (0, "code") && run(["print", "/new.pak", "none"])?.0 == 1
+    }
+}
+
+test "a name is a file, a folder or a pattern, and one that fits nothing is a slip" {
+    provide { Pretend } {
+        put_mod()?
+        assert run(["make", "/new.pak", "/mod", "maps/*.bsp", "progs.dat"])?.0 == 0
+        assert run(["list", "--json", "/new.pak"])? == (0, "{\"name\":\"maps/end.bsp\",\"bytes\":3}\n{\"name\":\"maps/start.bsp\",\"bytes\":5}\n{\"name\":\"progs.dat\",\"bytes\":4}\n")
+        assert run(["list", "/new.pak", "maps/"])?.1.ends_with("bqpack: 2 files, 8 bytes\n")
+        assert run(["list", "/new.pak", "progs.dat", "progs.dta", "sound"])? == (1, "bqpack: /new.pak: there's no progs.dta\nbqpack: /new.pak: there's no sound\n")
+    }
+}
+
+test "whatever an archive calls its files, none leaves the folder" {
+    provide { Pretend } {
+        let archive = zip.Archive.new()
+        for name in ["../out.txt", "/abs.txt", "a/../../out.txt", "C:\\out.txt", "good.txt", "GOOD.TXT"] { archive.put(name, b"x", .Stored)? }
+        put("/in/bad.pk3", archive.to_bytes())?
+        let (status, text) = run(["unpack", "/in/bad.pk3", "-o", "/in/to"])?
+        assert status == 1 && text.contains("../out.txt: left") && text.contains("GOOD.TXT: left where it is, as the archive has another one") && text.ends_with("bqpack: /in/to: 1 file\n")
+        assert [file.name.clone() for file in disk.files_under(std.path.OsPath.from_str("/"))?] == ["in/bad.pk3", "in/to/good.txt"]
+    }
+}
+
+test "nothing that's there already is lost" {
+    provide { Pretend } {
+        put_mod()?
+        assert run(["make", "/new.pak", "/mod"])?.0 == 0
+        put("/to/progs.dat", b"mine")?
+        assert run(["unpack", "/new.pak", "-o", "/to"])?.0 == 1 && std.sys.Fs.read_text("/to/progs.dat")? == "mine" && !std.sys.Fs.exists("/to/maps")?
+        assert run(["unpack", "/new.pak", "-o", "/to", "--force"])?.0 == 0 && std.sys.Fs.read_text("/to/progs.dat")? == "code"
+        assert run(["make", "/new.pak", "/new.pak"])? == (1, "bqpack: /new.pak: that would replace a file that this is made from\n")
+    }
+}
+
+test "an archive in a folder isn't packed for the game, but is to hand it out" {
+    provide { Pretend } {
+        put_mod()?
+        for _ in 0..2 { assert run(["make", "/mod/pak0.pak", "/mod"])?.0 == 0 }
+        assert run(["list", "/mod/pak0.pak"])?.1.ends_with("bqpack: 4 files, 16 bytes\n")
+        assert run(["make", "/mod.zip", "/mod", "*.pak"])?.0 == 0 && run(["list", "/mod.zip"])?.1.contains("  pak0.pak\n")
+        assert run(["make", "/none.pk3", "/mod", "pak0.pak"])?.0 == 1 && run(["make", "/mod.rar", "/mod"])?.0 == 1
+    }
+}
+
+test "pictures become textures, and textures pictures" {
+    provide { Pretend } {
+        put_palette()?
+        put("/quake/work/tex/star_Lava1_fbr.png", plain_png(16, 16, RED)?)?
+        put("/quake/work/tex/plus_0red.png", plain_png(32, 16, RED)?)?
+        put("/quake/work/tex/wall.png", plain_png(64, 64, GREY)?)?
+        put("/quake/work/tex/readme.txt", b"mine")?
+        // The colours are in the game's folder, which is beside this one.
+        assert run(["make", "/quake/work/my.wad", "/quake/work/tex"])? == (0, "bqpack: left out 1 file that's no picture\nbqpack: /quake/work/my.wad: 3 pictures, 6688 bytes\n")
+        assert run(["list", "/quake/work/my.wad"])? == (0, "      16x16  texture  *lava1\n      32x16  texture  +0red\n      64x64  texture  wall\nbqpack: 3 entries\n")
+        let archive = wad.Archive.from_bytes(std.sys.Fs.read("/quake/work/my.wad")?)?
+        for (name, shines) in [("*lava1", true), ("+0red", false), ("wall", false)] {
+            assert archive.texture(std.bytes.of_str(name)) is .Some(texture) && wad.shines(texture) == shines
+        }
+        assert run(["unpack", "/quake/work/my.wad", "-o", "/quake/work/out"])? == (0, "bqpack: /quake/work/out: 3 pictures\n")
+        assert [file.name.clone() for file in disk.files_under(std.path.OsPath.from_str("/quake/work/out"))?] == ["plus_0red.png", "star_lava1_fbr.png", "wall.png"]
+        assert run(["make", "/quake/work/again.wad", "/quake/work/out"])?.0 == 0
+        assert std.sys.Fs.read("/quake/work/again.wad")? == std.sys.Fs.read("/quake/work/my.wad")?
+        assert run(["list", "--json", "/quake/work/my.wad", "wall"])? == (0, "{\"name\":\"wall\",\"kind\":\"texture\",\"width\":64,\"height\":64}\n")
+    }
+}
+
+test "an archive is the same on any number of cores" {
+    provide { Pretend } {
+        put_palette()?
+        for i in 0u32..40 {
+            put("/mod/sound/$i.wav", Vec.filled(100 + i.to_u64() * 50, i.to_u8()))?
+            put("/tex/wall$i.png", plain_png(16 + i / 8 * 16, 32, [(i * 6).to_u8(), 80, 40, 255])?)?
+        }
+        for (name, from) in [("new.pk3", "mod"), ("new.wad", "tex")] {
+            assert run(["make", "/many/$name", "/$from", "--game-folder", "/quake/id1"])?.0 == 0
+            assert (provide { std.tasks.Tasks.Deterministic } { run(["make", "/one/$name", "/$from", "--game-folder", "/quake/id1"])? }).0 == 0
+            assert std.sys.Fs.read("/many/$name")? == std.sys.Fs.read("/one/$name")?
+        }
+    }
+}
+
+test "everything that's wrong with textures is said at once, and no WAD is written" {
+    provide { Pretend } {
+        put_palette()?
+        put("/tex/a/wall.png", plain_png(16, 16, GREY)?)?
+        put("/tex/b/Wall_fbr.png", plain_png(16, 16, GREY)?)?
+        assert run(["make", "/my.wad", "/tex", "--game-folder", "/quake/id1"])? == (1, "bqpack: b/Wall_fbr.png: this would be `wall`, as is a/wall.png\n")
+        put("/other/broken.png", b"no picture")?
+        put("/other/small.png", plain_png(20, 16, GREY)?)?
+        let (status, text) = run(["make", "/my.wad", "/other", "--game-folder", "/quake/id1"])?
+        assert status == 1 && text.contains("broken.png: this isn't a picture") && text.contains("small.png: it's 20 by 16, and") && !std.sys.Fs.exists("/my.wad")?
+        put("/other/small.png", plain_png(24, 16, GREY)?)?
+        assert run(["make", "/my.wad", "/other", "small.png"])?.1.contains("the game's colours are missing")
+    }
+}
+
+test "a name that's too long is shortened as QPakMan does it" {
+    provide { Pretend } {
+        put_palette()?
+        put("/tex/plus_1_may_mpiloilon.png", plain_png(16, 16, GREY)?)?
+        let (status, text) = run(["make", "/my.wad", "/tex", "--game-folder", "/quake/id1"])?
+        assert status == 0 && text.starts_with("bqpack: note: plus_1_may_mpiloilon.png: `+1_may_piloilon` in the WAD, as 16 letters are more than the 15 ")
+        assert run(["list", "/my.wad"])?.1.contains("  +1_may_piloilon\n")
+    }
+}
+
+test "gfx.wad has pictures of any size, and the letters as the game wants them" {
+    provide { Pretend } {
+        put_palette()?
+        put("/quake/gfx/NUM_1.png", plain_png(24, 20, RED)?)?
+        put("/quake/gfx/CONCHARS.png", plain_png(128, 128, [0, 0, 0, 0])?)?
+        assert run(["make", "/quake/gfx.wad", "/quake/gfx"])?.0 == 0
+        assert run(["list", "/quake/gfx.wad"])? == (0, "    128x128  letters  conchars\n      24x20  picture  num_1\nbqpack: 2 entries\n")
+        let archive = wad.Archive.from_bytes(std.sys.Fs.read("/quake/gfx.wad")?)?
+        assert archive.letters() is .Some(letters) && letters.all { texel => texel == 0 }
+        assert archive.picture("num_1") is .Some(digit) && digit.texels.all { texel => texel == 244 }
+    }
+}
+
+test "a single picture for the screen goes both ways" {
+    provide { Pretend } {
+        put_palette()?
+        put("/quake/pause.png", plain_png(10, 5, RED)?)?
+        assert run(["make", "/quake/id1/gfx/pause.lmp", "/quake/pause.png"])? == (0, "")
+        assert std.sys.Fs.read("/quake/id1/gfx/pause.lmp")? == wad.Picture { width: 10, height: 5, texels: Vec.filled(50, 244u8) }.to_bytes()
+        assert run(["unpack", "/quake/id1/gfx/pause.lmp", "-o", "/out"])? == (0, "bqpack: /out/pause.png: 10 by 5\n")
+        assert std.sys.Fs.read("/out/pause.png")? == std.sys.Fs.read("/quake/pause.png")?
+        assert run(["unpack", "/quake/id1/gfx/palette.lmp"])?.0 == 1
+    }
+}
+
+test "names of textures and files go both ways" {
+    for (name, shines, file) in [("*lava", true, "star_lava_fbr"), ("+0door", false, "plus_0door"), ("-metal", false, "minu_metal"), ("/x", false, "divd_x"), ("{fence", false, "{fence"), ("a b", false, ""), ("a/b", false, ""), ("*", false, ""), ("", false, "")] {
+        assert (file_name_of(name, shines) ?? "") == file
+        if file.is_empty() { continue }
+        let label = label_of(std.path.OsPath.from_str("deep/$file.png"))
+        assert label.name == name && label.shines == shines
+    }
+    assert label_of(std.path.OsPath.from_str("#Water1.TGA")).name == "*water1" && label_of(std.path.OsPath.from_str("+0slip.v2.png")).name == "+0slip.v2"
+}

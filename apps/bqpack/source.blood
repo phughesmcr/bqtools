@@ -1,0 +1,105 @@
+/// Files to take: those in a folder or an archive, or a single one.
+namespace bqpack
+
+struct Source {
+    path: std.path.OsPath
+    is_archive: bool
+    files: Vec<Item>
+}
+
+struct Item {
+    /// With the folders that lead to it, from the source on.
+    name: std.path.OsPath
+    /// Where it is on the disk. In an archive it has no such place.
+    path: std.path.OsPath
+    size: u64
+}
+
+/// How many bytes are read at once, where the files don't all have to be there together.
+priv const BYTES_AT_ONCE: u64 = 0x1000_0000
+
+fn open_source(path: std.path.OsPath) -> Source needs { std.sys.Fs } fails { CliError } {
+    let files: Vec<Item> = []
+    let is_archive = false
+    try {
+        let stat = std.sys.Fs.stat_follow_os(path)?
+        if stat.kind is .Dir {
+            for file in disk.files_under(path)? { files.push(Item { name: std.path.OsPath.from_str(file.name), path: file.path.clone(), size: file.size }) }
+        } else if disk.is_archive(path.view_of()) {
+            is_archive = true
+            for file in disk.members_with_sizes(path)? { files.push(Item { name: file.path.clone(), path: path.clone(), size: file.size }) }
+        } else {
+            files.push(Item { name: std.path.OsPath.from_bytes(path.file_name() ?? []), path: path.clone(), size: stat.len })
+        }
+    } catch {
+        std.sys.IoError { kind, .. } => fail CliError.about(path, kind.message())
+        e => fail CliError.about(path, e.message())
+    }
+    Source { path: path.clone(), is_archive, files }
+}
+
+/// Only the files that somebody named, or all of them.
+fn Source.choose(move source: Source, names: [str]) -> Source fails { CliError } {
+    let is_chosen = chosen([file.name.view_of().to_vec() for file in source.files], names, source.path)?
+    let files: Vec<Item> = []
+    let i: u64 = 0
+    for file in source.files {
+        if is_chosen[i] { files.push(file.clone()) }
+        i += 1
+    }
+    Source { path: source.path, is_archive: source.is_archive, files }
+}
+
+/// Which of the names in an archive somebody means. A name that means none of them is a slip.
+fn chosen(names: [Vec<u8>], wanted: [str], archive: std.path.OsPath) -> Vec<bool> fails { CliError } {
+    if wanted.is_empty() { return Vec.filled(names.len(), true) }
+    let is_chosen = Vec.filled(names.len(), false)
+    let missing: Vec<str> = []
+    for want in wanted {
+        let is_there = false
+        for i in 0..names.len() {
+            if !means(want, names[i]) { continue }
+            is_chosen[i] = true
+            is_there = true
+        }
+        if !is_there { missing.push("${archive.display_safe()}: there's no $want") }
+    }
+    if missing.is_empty() { is_chosen } else { fail CliError { why: missing } }
+}
+
+/// Whether `want` stands for a file, or for a folder that it's in.
+priv fn means(want: str, name: [u8]) -> bool {
+    let pattern = std.text.strip_suffix(want, "/") ?? want
+    if words.fits_wildcards(pattern, name) { return true }
+    for i in 0..name.len() {
+        if name[i] == '/' && words.fits_wildcards(pattern, name[..i]) { return true }
+    }
+    false
+}
+
+/// The bytes of some of the files, or why there are none.
+fn Source.read(source: Source, files: [Item]) -> Vec<Result<Vec<u8>, str>> needs { std.sys.Fs } fails { CliError } {
+    if source.is_archive {
+        return disk.read_members(source.path, [file.name.clone() for file in files]) catch {
+            std.sys.IoError { kind, .. } => fail CliError.about(source.path, kind.message())
+            e => fail CliError.about(source.path, e.message())
+        }
+    }
+    [try { .Ok(std.sys.Fs.read_os(file.path)?) } catch { std.sys.IoError { kind, .. } => .Err(kind.message()) } for file in files]
+}
+
+/// Reads all files for a new archive, which has either all of them or isn't made.
+fn Source.read_all(source: Source) -> Vec<disk.NewMember> needs { std.sys.Fs } fails { CliError } {
+    let files: Vec<disk.NewMember> = []
+    let why: Vec<str> = []
+    let i: u64 = 0
+    for read in move source.read(source.files)? {
+        let name = source.files[i].name.clone()
+        match move read {
+            .Ok(bytes) => files.push(disk.NewMember { path: name, bytes })
+            .Err(message) => why.push("${name.display_safe()}: $message")
+        }
+        i += 1
+    }
+    if why.is_empty() { files } else { fail CliError { why } }
+}

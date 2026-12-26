@@ -1,0 +1,92 @@
+/// PAKs and ZIPs.
+namespace bqpack
+
+/// A line for scripts about a file in an archive.
+@derive(std.Json)
+priv struct FileLine { name: str, bytes: u64 }
+
+fn list_files(source: Source, json: bool) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let lines = std.bytes.Bytes.new()
+    let size: u64 = 0
+    for file in source.files {
+        size += file.size
+        let name = file.name.to_str_lossy()
+        lines.push_str(if json { "${std.json.encode(FileLine { name, bytes: file.size })}\n" } else { "${padded("${file.size}", 11)}  ${words.printable(name)}\n" })
+    }
+    std.sys.Stdio.write_out(lines)?
+    if !json { say("${count(source.files.len(), "file", "files")}, $size bytes") }
+}
+
+/// A number with blanks before it, so that those below each other end in one place.
+fn padded(number: str, width: u64) -> str { "${std.text.repeat(" ", if number.len() < width { width - number.len() } else { 0 })}$number" }
+
+/// Whoever made the archive chose the names in it, so those that lead out of the folder stay where they are. Returns whether
+/// everything came out.
+fn unpack_files(source: Source, folder: std.path.OsPath, force: bool) -> bool needs { std.sys.Fs, std.sys.Stdio } fails { CliError } {
+    let is_well = true
+    let files: Vec<Item> = []
+    let there: Set<Vec<u8>> = Set.new()
+    for file in source.files {
+        if !disk.stays_inside(file.name.view_of()) {
+            say("${file.name.display_safe()}: left where it is, as this name isn't one for a file in the folder")
+            is_well = false
+        } else if there.insert(words.lower(file.name.view_of())) {
+            files.push(file.clone())
+        } else {
+            // An engine takes the first one. On many disks the next would replace it.
+            say("${file.name.display_safe()}: left where it is, as the archive has another one before it")
+        }
+    }
+    check_free([folder.join(file.name.view_of()) for file in files], force)?
+    let done: u64 = 0
+    let start: u64 = 0
+    while start < files.len() {
+        let (end, size) = (start + 1, files[start].size)
+        while end < files.len() && size + files[end].size <= BYTES_AT_ONCE {
+            size += files[end].size
+            end += 1
+        }
+        let i = start
+        for read in move source.read(files[start..end])? {
+            match move read {
+                .Ok(bytes) => {
+                    save(folder.join(files[i].name.view_of()), bytes, [source.path.clone()])?
+                    done += 1
+                }
+                .Err(why) => {
+                    say("${files[i].name.display_safe()}: $why")
+                    is_well = false
+                }
+            }
+            i += 1
+        }
+        start = end
+    }
+    say("${folder.display_safe()}: ${count(done, "file", "files")}")
+    is_well
+}
+
+/// More files than this in a PAK, and the first engines stop at it.
+priv const MANY_FILES: u64 = 2048
+
+fn pack_files(path: std.path.OsPath, move source: Source, kind: Kind) needs { std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } fails { CliError } {
+    // A whole mod can go into a ZIP to hand it out, with its PAKs. In one for an engine, nothing would look into them.
+    if !words.fits_wildcards("*.zip", path.file_name() ?? []) {
+        let inner = source.files.count { file => disk.is_archive(file.name.view_of()) }
+        if inner > 0 {
+            source.files.retain { file => !disk.is_archive(file.name.view_of()) }
+            say("left out ${count(inner, "archive", "archives")}, as engines don't look for one in another")
+        }
+    }
+    if source.files.is_empty() { fail CliError.about(source.path, "there's nothing in it to pack") }
+    let files = source.read_all()?
+    let bytes = try {
+        match kind {
+            .Pak => disk.pak_to_bytes(files)?
+            _ => disk.zip_to_bytes(std.tasks.par_map_dynamic(files, 1) { file => file.compress() })?
+        }
+    } catch { disk.Unfit { why } => fail CliError { why } }
+    save(path, bytes, [file.path.clone() for file in source.files])?
+    say("${path.display_safe()}: ${count(files.len(), "file", "files")}, ${bytes.len()} bytes")
+    if kind is .Pak && files.len() > MANY_FILES { say("note: Quake's first engines stop at a PAK with more than $MANY_FILES files. Newer ones read it, or two smaller ones") }
+}

@@ -64,6 +64,7 @@ blood build bqbsp.main
 blood build bqvis.main
 blood build bqlight.main
 blood build bqlevel.main
+blood build bqpack.main
 blood build bqwindow.main
 ```
 
@@ -82,6 +83,8 @@ On Linux, the last one takes [a few libraries more](apps/bqwindow/README.md#on-l
 | Play a level with friends | `./bqserver serve pak0.pak:maps/e1m1.bsp` |
 | Look for faults on every level | `./bqserver check mod.dat pak1.pak` |
 | Find where two builds differ in play | `./bqserver compare old.dat new.dat pak1.pak` |
+| Pack a mod | `./bqpack make pak0.pak mymod` |
+| Make a WAD of pictures | `./bqpack make castle.wad pictures` |
 | Translate QuakeC to Blood | `./qc2b examples/lamps/progs.src -o /tmp/lamps` |
 | And back | `./b2qc examples/lamps/*.blood -o lamps.qc` |
 
@@ -199,6 +202,7 @@ This is one Blood workspace. The apps are commands to build and run, and the pac
 | [bqvis](apps/bqvis/README.md) | Works out what can be seen from where in a level, or checks what it says already |
 | [bqlight](apps/bqlight/README.md) | Lights a level with its lamps, suns, sky and lava and what its walls throw back, or nearly as Quake's own were lit |
 | [bqlevel](apps/bqlevel/README.md) | Says what's in a finished level, looks for mistakes, changes its entities, textures or format, and turns it back into a map |
+| [bqpack](apps/bqpack/README.md) | Lists, unpacks and makes PAK, PK3 and WAD files, with textures from pictures |
 | [qc2b](apps/qc2b/README.md) | Translates QuakeC to Blood |
 | [b2qc](apps/b2qc/README.md) | Translates some of Blood to QuakeC |
 
@@ -218,7 +222,7 @@ This is one Blood workspace. The apps are commands to build and run, and the pac
 | [qc](pkg/qc/README.md) | Stands in for Quake's engine in tests |
 | [bsp](pkg/bsp/README.md) | Reads and writes whole levels |
 | [mapfile](pkg/mapfile/README.md) | Reads and writes the `.map` files of editors |
-| [wad](pkg/wad/README.md) | Finds textures and pictures in WAD files |
+| [wad](pkg/wad/README.md) | Finds textures and pictures in WAD files, and turns others into some for a new one |
 | [pictures](pkg/pictures/README.md) | Reads the pictures that mods have in files of their own: TGA, PCX, PNG and JPEG |
 | [mapc](pkg/mapc/README.md) | Turns a map into a level: its trees, portals and surfaces |
 | [decompile](pkg/decompile/README.md) | Turns a level back into a map |
@@ -244,7 +248,7 @@ This is one Blood workspace. The apps are commands to build and run, and the pac
 | [gamepad](pkg/gamepad/README.md) | Reads the sticks, triggers and buttons of a gamepad, and shakes it |
 | [keyboard](pkg/keyboard/README.md) | Says where each letter is on the player's keyboard |
 | [console](pkg/console/README.md) | Commands, settings, key bindings and the prompt |
-| [disk](pkg/disk/README.md) | Finds, reads and saves files, in a PAK or a ZIP or neither |
+| [disk](pkg/disk/README.md) | Finds, reads and saves files, in a PAK or a ZIP or neither, and makes such archives |
 | [shelf](pkg/shelf/README.md) | Finds Quake, its games and mods, and what their levels are called |
 | [olden](pkg/olden/README.md) | Takes the options of older map tools for ours |
 | [words](pkg/words/README.md) | Splits text into words and numbers, as the engines do |

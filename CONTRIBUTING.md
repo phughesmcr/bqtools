@@ -19,6 +19,7 @@ blood build bqbsp.main
 blood build bqvis.main
 blood build bqlight.main
 blood build bqlevel.main
+blood build bqpack.main
 blood build b2qc.main
 blood build qc2b.main
 blood build bqbench.main
