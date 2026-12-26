@@ -8,6 +8,7 @@ The stops below go from the outside in. Each names the files, what they do, and 
 |---|---|
 | `machine/` | Runs it: memory, calls, strings, faults |
 | `entities/` | The players, monsters, doors and rockets of a level |
+| `table/` | The numbers and names of all that programs can ask for |
 | `builtins/` | What programs can ask for that needs no level |
 | `math/`, `text/` | Vectors and angles, numbers and words |
 | `state/` | All of a running machine as plain data, to go on from later |
@@ -113,9 +114,10 @@ Together they make engine code read like the game: `vm.set_vector(e, .Velocity, 
 
 ## 7. What programs ask for
 
-[qcvm/builtins/table.blood](pkg/qcvm/builtins/table.blood), [qcvm/builtins/run.blood](pkg/qcvm/builtins/run.blood), [qcserver/server.blood](pkg/qcserver/server.blood), and [qcvm/builtins/sprintf.blood](pkg/qcvm/builtins/sprintf.blood) for a small parser
+[qcvm/table/table.blood](pkg/qcvm/table/table.blood), [qcvm/table/maths.blood](pkg/qcvm/table/maths.blood), [qcvm/builtins/run.blood](pkg/qcvm/builtins/run.blood), [qcserver/server.blood](pkg/qcserver/server.blood), and [qcvm/builtins/sprintf.blood](pkg/qcvm/builtins/sprintf.blood) for a small parser
 
-- **Turn numbers into names early.** Programs ask for builtin 14, or for `spawn`. Both become `.Spawn` before anything runs, and the rest of the code only knows that.
+- **Turn numbers into names early.** Programs ask for builtin 14, or for `spawn`. Both become `.Entities(.Spawn)` before anything runs, and the rest of the code only knows that.
+- **Enums within an enum.** There are hundreds of builtins, too many for one `match`. `Builtin` only names the subject, such as `.Maths(call)`, and each subject has an `enum` and a `match` of its own, on a page or two. The compiler still knows if you forget one.
 - **One `match` hands on to another.** `Server.builtin` does what needs a level, and gives the rest to `Vm.builtin`.
 - **`Option` for "maybe".** `read_directive` returns `.None` for a format that makes no sense, and `let .Some(d) = .. else { .. }` leaves the happy path flat.
 

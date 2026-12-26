@@ -13,7 +13,7 @@ let vm = qcvm.Vm.new(progs.Program.from_bytes(bytes)?)
 vm.start(function)?
 while vm.resume()? is .Some(builtin) {
     match builtin {
-        .SetOrigin => { .. }        // the host's own
+        .World(call) => { .. }      // the host's own
         _ => vm.builtin(builtin)?   // maths, text, entities
     }
 }
@@ -24,7 +24,7 @@ while vm.resume()? is .Some(builtin) {
 ## What it covers
 
 - All opcodes of the original format (version 6).
-- Every builtin that Quake offers to server code, and the commonest that later engines added, such as `strcat` and `sprintf`. They work as in [FTEQW](https://github.com/fte-team/fteqw), and [one table](builtins/table.blood) lists them all. The ones that need a level are in [qcserver](../qcserver/README.md).
+- Every builtin that Quake offers to server code, and the commonest that later engines added, such as `strcat` and `sprintf`. They work as in [FTEQW](https://github.com/fte-team/fteqw), and [tables](table/table.blood) list them all, by subject. The ones that need a level are in [qcserver](../qcserver/README.md).
 - The state of a program that runs, as plain data. `vm.state()` takes it, and `vm.restore(state)` goes on from it to the same result. Everything in it goes by name, so it also fits a program that was changed since, and `restore` says what that has no place for.
 
 ## Speed
