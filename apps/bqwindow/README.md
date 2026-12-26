@@ -122,7 +122,7 @@ A game without such pictures gets the names and bars.
 
 ## The sound
 
-You hear where a monster is, water and wind around you, and the level's music. On Linux the game is silent for now. These are the settings:
+You hear where a monster is, water and wind around you, and the level's music. These are the settings:
 
 | Setting | At first | |
 |---|---|---|
@@ -177,7 +177,7 @@ The window is one of X11, and under Wayland one of Xwayland, since `ui` has no w
 ## What it doesn't do
 
 - Music plays only from Ogg Vorbis files. While a level loads, it stops for a moment.
-- While you drag the edge of the window, the view keeps its size and the sound stops.
+- While you drag the edge of the window, the view keeps its size and the sound stops. The pointer is only free in the menu, so the game waits then anyway.
 - A gamepad doesn't rumble.
 - The menu has nothing for games with others, and there's no map from above.
 - It plays alone.
