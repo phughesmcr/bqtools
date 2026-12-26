@@ -71,10 +71,12 @@ The status bar follows id's and FTEQW's, but for these:
 
 The menu follows id's, but for these:
 
-- It has nothing for more players, and its options are those that there are here.
+- It has nothing for more players, and its options are those that there are here. Mods and Levels are new, and as in Ironwail, typing finds one of them.
+- Its words are pictures, and there are none for those two. They're in the game's letters, twice as large.
+- **New game** asks for the episode if the game has some, and any level from the lists for how hard it should be. In Quake a player walks through `start` for both, which **Start** still does.
 - A change is in the config as soon as you leave the page. Engines write theirs when they quit.
 - A command can have three keys, as some do at first. In Quake it's two.
-- The list of saves has all that are in the folder, by any name, and no more than that.
+- The list of saves has all that are in the folder, by any name, and no more than that. The newest is the first.
 
 A shot kicks the view, as in Quake. In FTEQW it only does with `v_gunkick 1`.
 
