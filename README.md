@@ -110,7 +110,9 @@ It also opens [levels of Quake II and Half-Life](apps/bqwindow/README.md#quake-i
 
 [A script](apps/bqwindow/README.md#an-app-to-double-click) makes an app of it, to double-click. On Linux that's an archive to unpack, with an entry for the desktop's menu.
 
-**[bqclient](apps/bqclient/README.md)** does the same in a terminal, and has a map from above:
+**[bqweb](apps/bqweb/README.md)** does the same in a web page, for one player, with LibreQuake or with files that you drop on it. They stay on your computer. Nobody has put it online yet, but [a script](apps/bqweb/README.md) makes the page.
+
+**[bqclient](apps/bqclient/README.md)** plays in a terminal, and has a map from above:
 
 ```bash
 blood build bqclient.main
@@ -191,6 +193,7 @@ This is one Blood workspace. The apps are commands to build and run, and the pac
 | [bqserver](apps/bqserver/README.md) | Opens a game to others on a network, and plays levels without a screen to test and compare games |
 | [bqwindow](apps/bqwindow/README.md) | Plays a level in a window |
 | [bqclient](apps/bqclient/README.md) | Plays a level in a terminal |
+| [bqweb](apps/bqweb/README.md) | Plays a level in a web page |
 | [bqbsp](apps/bqbsp/README.md) | Makes a level of a `.map` from an editor, again each time you save if you like, and shows where it has a hole |
 | [bqvis](apps/bqvis/README.md) | Works out what can be seen from where in a level, or checks what it says already |
 | [bqlight](apps/bqlight/README.md) | Lights a level with its lamps, suns, sky and lava and what its walls throw back, or nearly as Quake's own were lit |

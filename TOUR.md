@@ -2,7 +2,7 @@
 
 Quake (1996) keeps its rules out of the engine. What an ogre does, how a door opens and how much a rocket hurts are written in a small language, QuakeC, and compiled to a file called `progs.dat`. `qcvm` runs that file, and `qcserver` is the part of the engine that the file talks to.
 
-The stops below go from the outside in. Each names the files, what they do, and the Blood to look out for. You need no Quake knowledge, and can stop after the third with a good idea of how it all works. The machine is a package, `qcvm`, and the game around it another, `qcserver`. The file format is a third, `progs`, because the compilers need it too. `bqcvm` and `bqserver` are commands around the first two, and `play` adds a player, for the clients `bqwindow` and `bqclient`. A name from another package starts with that package's, such as `progs.Program`. Within a package no file imports another; the folders are only there for readers.
+The stops below go from the outside in. Each names the files, what they do, and the Blood to look out for. You need no Quake knowledge, and can stop after the third with a good idea of how it all works. The machine is a package, `qcvm`, and the game around it another, `qcserver`. The file format is a third, `progs`, because the compilers need it too. `bqcvm` and `bqserver` are commands around the first two, and `play` adds a player, for the clients `bqwindow`, `bqclient` and `bqweb`. A name from another package starts with that package's, such as `progs.Program`. Within a package no file imports another; the folders are only there for readers.
 
 | Folder in `qcvm` | What's in it |
 |---|---|

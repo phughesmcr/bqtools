@@ -8,7 +8,7 @@ Nothing here has a date.
 
 ## Three experiments
 
-The first two are at the centre of the project. Nobody knows yet how far any of them goes.
+The first two are at the centre of the project, and nobody knows yet how far they go. The third works.
 
 ### Live QuakeC
 
@@ -24,7 +24,7 @@ Compiling is the easy half. The game then has to move into the new program while
 
 ### In a browser
 
-A link that opens a level, with nothing to install. Blood builds for WebAssembly, and the server's code already compiles for it. What's missing is a way to get at files there, and then the renderer. The levels would come from [LibreQuake](https://github.com/lavenderdotpet/LibreQuake), which is free to share.
+A link that opens a level, with nothing to install. [bqweb](apps/bqweb/README.md) does that: the whole game as WebAssembly, in one page, with [LibreQuake](https://github.com/lavenderdotpet/LibreQuake), which is free to share, or with your own files. One core draws 640 x 400 pixels in 6 to 9 ms on an M4 Pro, [three to four times as long](apps/bqweb/README.md#how-fast-it-is) as a native one, and that's enough for 60 pictures a second. What's missing is others to play with, for which a server would have to know WebSockets or WebRTC, and more than one core, for which Blood would need threads there.
 
 ## The engine
 

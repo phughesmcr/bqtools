@@ -1,6 +1,6 @@
 # play
 
-A game with somebody who plays it: the keys, the console, saved games, and the view and the sound, but no screen or speakers. [bqwindow](../../apps/bqwindow/README.md) puts it in a window and [bqclient](../../apps/bqclient/README.md) in a terminal. [engine](../engine/README.md) runs the game below it, and [render](../render/README.md) draws.
+A game with somebody who plays it: the keys, the console, saved games, and the view and the sound, but no screen or speakers. [bqwindow](../../apps/bqwindow/README.md) puts it in a window, [bqclient](../../apps/bqclient/README.md) in a terminal and [bqweb](../../apps/bqweb/README.md) in a web page. [engine](../engine/README.md) runs the game below it, and [render](../render/README.md) draws.
 
 ```text
 provide { std.sys.Host, std.tasks.PoolTasks, play.Printed.Console } {
@@ -28,12 +28,13 @@ A time is any clock in seconds that only goes forward, and nothing here reads on
 - **The menu** is for an app that says `has_menu: true`. A page is plain data, with what each line says and what it's for. What a key or the mouse does to it comes out as console commands, such as `seta volume 0.6`. `s.menu_marks(art, now)` says what to draw where, and `play.text_page(marks)` makes plain text of that.
 - **The view goes on between the game's frames**, of which there are 72 a second, or fewer in a recording and on some servers. `s.draw` takes any time, and `s.is_moving(now)` says whether another picture would differ from the last. What moves out of sight doesn't count. `drawn.is_new` says whether the picture has changed at all.
 - **Sound** is for an app with speakers, which says so with `hears: true`. `s.listen(mut piece)` fills a piece with what the player hears next.
-- **Music** is the track that the level or the game asks for, out of the game's own files. Only `listen` opens and decodes one, so an app without speakers never does.
+- **Music** is the track that the level or the game asks for, out of the game's own files. Only `listen` opens and decodes one, so an app without speakers never does. `s.look_for_music()` looks again, for an app whose files come late.
 - **A recording** is a game too, with `record` and `playdemo`. An app does nothing for it, but for `s.is_watching()`, when the mouse has nothing to turn, and `s.is_timing()`, when each picture should come as soon as it can. 
 - **A game on another machine** needs a `play.Wire`, which is the only thing here that touches a network. An app calls `s.exchange(mut wire, now)` in each turn of its loop, and `s.waits_for(now)` says what the player waits for, such as `Joining example.org`. `s.chat_line()` is what the player types to the others, and `s.client.board()` the list of them.
 - **A game that others can join** opens by itself once `maxplayers` and `map` have made one with room for them. `s.exchange` has all that takes: it opens the port, hears the guests and tells them what they see. [host.blood](session/host.blood) is the player's side of it, and [serve](../serve/README.md) the guests'.
 - **The search for such games** goes on while the menu's page for it shows, or after `slist` in the console. [lookout.blood](session/lookout.blood) has it, and `s.exchange` does the rest here too.
 - **A window that isn't in front** says so with `s.look_after(false)`, and the game waits, unless others play in it too.
+- **An app without a network** says `is_alone: true`. Then the menu has nothing about other players, and `connect` says why it does nothing.
 - **At the end**, `s.finish(mut wire, now)` says goodbye to the server and keeps what the player recorded and changed.
 - **The way to another level** can take up to a second. An app that says `goes_aside: true` has two tasks run `play.guide(errands, outcomes)`, which also reads what the player sees and hears first, and calls `s.travel(errands, outcomes, now)` over and over. The second is there because one can wait for seconds until somebody knows a server's address. The game stands still until it's there, from the first level on. Meanwhile `listen` and `draw` work as ever, and `s.is_loading(now)` says when it takes so long that the player should know. Otherwise the session goes there by itself, and keeps the app waiting.
 - **An app's own settings and keys** go in with the commands that `Session.open` takes.
