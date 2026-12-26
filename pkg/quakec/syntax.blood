@@ -16,6 +16,11 @@ pub enum Op {
     BitXor,
     /// The left side without the bits of the right one. It's only in `&~=`.
     BitClear,
+    /// `<<` and `>>`, which move the bits of a whole number.
+    ShiftLeft,
+    ShiftRight,
+    /// `><`: the vector that's square to two others.
+    Cross,
     Add,
     Sub,
     Eq,
@@ -36,6 +41,9 @@ pub fn Op.from_symbol(symbol: str) -> Option<Op> {
         "|" => .Some(.BitOr)
         "%" => .Some(.Mod)
         "^" => .Some(.BitXor)
+        "<<" => .Some(.ShiftLeft)
+        ">>" => .Some(.ShiftRight)
+        "><" => .Some(.Cross)
         "+" => .Some(.Add)
         "-" => .Some(.Sub)
         "==" => .Some(.Eq)
@@ -60,6 +68,8 @@ pub fn Op.from_assignment(symbol: str) -> Option<Op> {
         "&=" => .Some(.BitAnd)
         "|=" | "(+)" => .Some(.BitOr)
         "^=" => .Some(.BitXor)
+        "<<=" => .Some(.ShiftLeft)
+        ">>=" => .Some(.ShiftRight)
         "&~=" | "(-)" => .Some(.BitClear)
         _ => .None
     }
@@ -74,6 +84,9 @@ pub fn Op.symbol(op: Op) -> str {
         .Mod => "%"
         .BitXor => "^"
         .BitClear => "&~"
+        .ShiftLeft => "<<"
+        .ShiftRight => ">>"
+        .Cross => "><"
         .Add => "+"
         .Sub => "-"
         .Eq => "=="
@@ -90,7 +103,7 @@ pub fn Op.symbol(op: Op) -> str {
 /// How tightly an operator binds: the lower, the tighter. These are id's, so `&` binds like `*`.
 pub fn Op.level(op: Op) -> u64 {
     match op {
-        .Mul | .Div | .BitAnd | .BitOr | .Mod | .BitXor | .BitClear => 2
+        .Mul | .Div | .BitAnd | .BitOr | .Mod | .BitXor | .BitClear | .ShiftLeft | .ShiftRight | .Cross => 2
         .Add | .Sub => 3
         .Eq | .Ne | .Le | .Ge | .Lt | .Gt => 4
         .And | .Or => 6
@@ -102,6 +115,9 @@ priv const ASSIGN_LEVEL: u64 = 5
 
 /// The level of a whole expression.
 priv const LOOSEST: u64 = 6
+
+/// That of one where `a, b` is an expression too, and not two of them.
+priv const SEQUENCE: u64 = 7
 
 /// How far `!` and `~` reach: `!a & b` is `!(a & b)`.
 priv const NOT_REACH: u64 = 4
@@ -157,20 +173,26 @@ pub enum Expr.Kind {
     Postfix(Op, Expr)
     /// `condition ? yes : no`
     Ternary(Expr, Expr, Expr)
+    /// `value ?: other`: the value, or the other one if that's false.
+    Otherwise(Expr, Expr)
+    /// `first, second`, which is the second.
+    Sequence(Expr, Expr)
     /// `(entity)0`
     Cast(Type, Expr)
+    /// `(void()) { ... }`: a function with no name. As few have one, it's kept out of the size of all others.
+    Function(Type, std.Box<Body>)
 }
 
 /// Whether an expression, or anything in it, passes a test. The outside comes first.
 pub fn Expr.any(e: Expr, holds: (Expr) -> bool) -> bool {
     if holds(e) { return true }
     match e.kind {
-        .Binary(_, a, b) | .Member(a, b) | .Index(a, b) | .Assign(a, b) | .Compound(_, a, b) => a.any(holds) || b.any(holds)
+        .Binary(_, a, b) | .Member(a, b) | .Index(a, b) | .Assign(a, b) | .Compound(_, a, b) | .Otherwise(a, b) | .Sequence(a, b) => a.any(holds) || b.any(holds)
         .Not(operand) | .Negate(operand) | .Complement(operand) | .Prefix(_, operand) | .Postfix(_, operand) | .Cast(_, operand) => operand.any(holds)
         .Ternary(condition, yes, no) => condition.any(holds) || yes.any(holds) || no.any(holds)
         .Call(callee, arguments) => callee.any(holds) || arguments.any { argument => argument.any(holds) }
         .Vector(parts) => parts.any { part => part.any(holds) }
-        .Literal(_) | .Name(_) => false
+        .Literal(_) | .Name(_) | .Function(_, _) => false
     }
 }
 
@@ -181,6 +203,8 @@ pub fn Expr.has_call(e: Expr) -> bool {
             .Call(_, _) => true
             // The VM can't look an index up, so the compiler makes a function that does.
             .Index(_, index) => !(index.kind is .Literal(_))
+            // Nor can it move bits by a number that it works out.
+            .Binary(.ShiftLeft | .ShiftRight, _, count) | .Compound(.ShiftLeft | .ShiftRight, _, count) => !(count.kind is .Literal(_))
             _ => false
         }
     }
@@ -192,6 +216,8 @@ pub enum Statement {
     /// `local float a, b;`, or without the `local`.
     Local(Declaration)
     Return(Option<Expr>)
+    /// `return = x;`: what the function returns from here on, unless a `return` says something else.
+    SetResult(Expr)
     While(Expr, Statement)
     DoWhile(Statement, Expr)
     /// Any part of `for (start; condition; step)` can be left out.
@@ -200,6 +226,10 @@ pub enum Statement {
     Switch(Expr, Vec<Case>)
     Break(u64)
     Continue(u64)
+    /// `goto name;`
+    Goto(u64, str)
+    /// `name:`, for a `goto`.
+    Label(u64, str)
     Evaluate(Expr)
 }
 
@@ -208,6 +238,8 @@ pub enum Statement {
 pub struct Case {
     /// The value that it's for, or none for `default`.
     pub value: Option<Expr>
+    /// The last value of `case 1..5:`, which is for all from the first one on.
+    pub last: Option<Expr> = .None
     pub statements: Vec<Statement>
 }
 
@@ -231,6 +263,8 @@ pub struct State {
 pub struct Body {
     pub state: Option<State>
     pub statements: Vec<Statement>
+    /// Whether there's a `return = x;` among them.
+    pub sets_result: bool = false
 }
 
 /// What follows the `=` after a name.
@@ -251,13 +285,35 @@ pub enum Value {
 pub struct Declarator {
     pub id: u64
     pub name: str
-    pub extent: Extent = .One
+    pub extent: Extent
     pub value: Option<Value>
 }
 
 /// The field that this gives another name, as `.float t_length = length;` does.
 pub fn Declarator.other_name(d: Declarator, ty: Type) -> Option<str> {
     if ty is .Field(_) && d.value is .Some(.Expr(Expr { kind: .Name(field), .. })) && field != d.name { .Some(field.clone()) } else { .None }
+}
+
+/// What `Modifier` a word is, with or without two underscores before it. `deprecated` isn't here, as it can have a
+/// reason after it.
+pub fn Modifier.from_word(word: str) -> Option<Modifier> {
+    match if word.starts_with("__") { word[2..] } else { word[..] } {
+        "const" => .Some(.Const)
+        "var" => .Some(.Var)
+        "nosave" => .Some(.Nosave)
+        "static" => .Some(.Static)
+        "nonstatic" => .Some(.Nonstatic)
+        "noref" | "unused" => .Some(.Noref)
+        "used" => .Some(.Used)
+        "inline" => .Some(.Inline)
+        "strip" | "ignore" => .Some(.Strip)
+        "shared" => .Some(.Shared)
+        "extern" => .Some(.Extern)
+        "weak" => .Some(.Weak)
+        "wrap" => .Some(.Wrap)
+        "accumulate" => .Some(.Accumulate)
+        _ => .None
+    }
 }
 
 /// How many of its type a name has.
@@ -270,31 +326,67 @@ pub enum Extent {
     Given(Expr)
 }
 
+/// A word before the type of a declaration.
+@derive(Eq)
+pub enum Modifier {
+    /// Nothing can assign to it.
+    Const
+    /// It's a variable, even if its type is a function's or a field's.
+    Var
+    /// Saved games leave it out.
+    Nosave
+    /// Outside a function, only this file knows it, with those that it includes. In one, it keeps its value from one
+    /// call to the next.
+    Static
+    /// It isn't `static`.
+    Nonstatic
+    /// Nothing need use it. Nor need anything else, as far as `bqcc` is concerned.
+    Noref
+    /// It's to be kept, as everything is.
+    Used
+    /// Calls could be replaced by what the function does.
+    Inline
+    /// It's left without a value, or a body.
+    Strip
+    /// Programs that run together share it.
+    Shared
+    /// Something else gives it its value, or its body.
+    Extern
+    /// Another body for the function takes this one's place.
+    Weak
+    /// The function was there before. This body goes round that one, which is called `prior` in it.
+    Wrap
+    /// This body follows those that the function has.
+    Accumulate
+    /// It's better not to use it, for this reason if there's one.
+    Deprecated(str)
+}
+
 /// A type and the names declared with it.
 @derive(Eq)
 pub struct Declaration {
     pub ty: Type
     pub declarators: Vec<Declarator>
-    /// `const`: nothing can assign to it.
-    pub is_const: bool = false
-    /// `var`: it's a variable, even if its type is a function's.
-    pub is_var: bool = false
-    /// `nosave`: saved games leave it out.
-    pub is_nosave: bool = false
+    pub modifiers: Vec<Modifier> = []
 }
+
+/// Whether it has this modifier.
+pub fn Declaration.has(d: Declaration, modifier: Modifier) -> bool { d.modifiers.contains(modifier) }
 
 /// `enum Colour { RED, GREEN = 4 };`
 @derive(Eq)
 pub struct Enum {
     pub id: u64
+    /// Whether it's an `enumflags`, whose constants are a bit each.
+    pub is_flags: bool = false
     pub name: Option<str>
     /// Whether a program writes its names as `Colour::RED`.
     pub is_class: bool
     pub members: Vec<Declarator>
 }
 
-/// The declaration that means the same: constants, each one more than the one before it unless it
-/// has a value of its own.
+/// The declaration that means the same: constants, each one more than the one before it, or twice that for flags,
+/// unless it has a value of its own.
 pub fn Enum.constants(e: Enum) -> Declaration {
     let prefix = if e.is_class && e.name is .Some(name) { "${name}::" } else { "" }
     let declarators: Vec<Declarator> = []
@@ -302,15 +394,16 @@ pub fn Enum.constants(e: Enum) -> Declaration {
         let Declarator { id, name, value } = e.members[i].clone()
         if value is .None {
             let next: Expr.Kind = if i == 0 {
-                .Literal(.Number(0.0))
+                .Literal(.Number(if e.is_flags { 1.0 } else { 0.0 }))
             } else {
-                .Binary(.Add, Expr { id, kind: .Name(declarators[i - 1].name.clone()) }, Expr { id, kind: .Literal(.Number(1.0)) })
+                let (op, by): (Op, f32) = if e.is_flags { (.Mul, 2.0) } else { (.Add, 1.0) }
+                .Binary(op, Expr { id, kind: .Name(declarators[i - 1].name.clone()) }, Expr { id, kind: .Literal(.Number(by)) })
             }
             value = .Some(.Expr(Expr { id, kind: next }))
         }
-        declarators.push(Declarator { id, name: "$prefix$name", value })
+        declarators.push(Declarator { id, name: "$prefix$name", extent: .One, value })
     }
-    Declaration { ty: .Float, declarators, is_const: true }
+    Declaration { ty: .Float, declarators, modifiers: [.Const] }
 }
 
 /// `typedef struct { string model; float frame; } Pose;`
@@ -358,6 +451,8 @@ pub enum Definition {
 pub struct File {
     pub name: str
     pub definitions: Vec<Definition>
+    /// Whether what it declares as `static` ends with it. It doesn't in one that another includes.
+    pub is_unit: bool = true
     /// Where each node is, by its id.
     pub places: Vec<Place>
     /// What it was parsed from, for the comments.

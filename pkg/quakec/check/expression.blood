@@ -24,6 +24,7 @@ priv fn Checker.expr(mut c: Checker, e: Expr) -> Type fails { Diagnostic } {
         }
         .Name(name) => {
             let .Some(i) = c.find(e.id, name) else { fail c.problem(e.id, .Unknown { what: "name", name: name.clone() }) }
+            c.note_use(e.id, i)
             c.declared[i].ty.clone()
         }
         .Member(object, field) => c.member(e.id, c.expr(object)?, field)?
@@ -62,7 +63,7 @@ priv fn Checker.expr(mut c: Checker, e: Expr) -> Type fails { Diagnostic } {
             let right = c.expr(value)?
             if !(left is .Void | .Array(_, _)) {
                 if same_kind(left, right) { return right }
-                if c.becomes(value.id, right, left) { return left }
+                if c.becomes(value, right, left) { return left }
             }
             fail c.problem(e.id, .Operands { op: "=", left, right })
         }
@@ -89,26 +90,55 @@ priv fn Checker.expr(mut c: Checker, e: Expr) -> Type fails { Diagnostic } {
             let from = c.expr(value)?
             let to = c.scope.resolve(ty)
             // Then it can be made whatever else is wanted, with the same bits.
-            if to is .Variant && c.becomes(e.id, to, from) { return .Variant }
+            if to is .Variant && c.becomes(value, to, from) { return .Variant }
             if to.problem() is .Some(problem) { fail c.problem(e.id, problem) }
-            // Zero means none, whatever it's none of.
-            let is_none = value.kind is .Literal(.Number(x)) && x == 0.0
-            if !is_none && !(to is .Void) && !same_kind(from, to) && !c.becomes(e.id, from, to) { fail c.problem(e.id, .BadCast { from, to }) }
+            if !value.is_none() && !(to is .Void) && !same_kind(from, to) && !c.becomes(value, from, to) { fail c.problem(e.id, .BadCast { from, to }) }
             to
+        }
+        .Otherwise(value, other) => {
+            let left = c.expr(value)?
+            let right = c.expr(other)?
+            if !has_truth(left) || !same_kind(left, right) { fail c.problem(e.id, .Operands { op: "?:", left, right }) }
+            left
+        }
+        .Sequence(first, second) => {
+            let _ = c.expr(first)?
+            c.expr(second)?
+        }
+        .Function(ty, body) => {
+            let of = c.scope.resolve(ty)
+            if of.problem() is .Some(problem) { fail c.problem(e.id, problem) }
+            let blocks = c.scope.step_out()
+            c.scope.enter()
+            c.body(e.id, of, body.view())
+            c.scope.leave()
+            c.scope.blocks = move blocks
+            of
         }
     }
 }
 
-/// Whether a value becomes one of the type `want` where that's wanted, though it has another. What's `__variant` is
-/// whatever is wanted, and `itof` makes an `int` a `float`, for which the program has to declare it.
-fn Checker.becomes(mut c: Checker, id: u64, got: Type, want: Type) -> bool {
+/// Whether this is a zero, which means none, whatever it's none of.
+pub fn Expr.is_none(e: Expr) -> bool { e.kind is .Literal(.Number(x)) && x == 0.0 }
+
+/// Notes that something uses `declared[i]`, and says so if it's better not to.
+priv fn Checker.note_use(mut c: Checker, id: u64, i: u64) {
+    c.declared[i].is_used = true
+    if c.declared[i].deprecated is .Some(reason) && !c.routine.is_deprecated { c.warn(id, .Deprecated { name: c.declared[i].name.clone(), reason: reason.clone() }) }
+}
+
+/// Whether the value of `e` becomes one of the type `want` where that's wanted, though it has another. What's
+/// `__variant` is whatever is wanted, a zero is none of it, and `itof` makes an `int` a `float`, for which the program
+/// has to declare it.
+fn Checker.becomes(mut c: Checker, e: Expr, got: Type, want: Type) -> bool {
     if got is .Variant { return !(want is .Void | .Struct(_, _) | .Array(_, _)) }
+    if e.is_none() && c.dialect.takes_zero_for_none() && want is .Str | .Entity | .Field(_) | .Function(_, _) { return true }
     if !(got is .Int && want is .Float) { return false }
     let blocks = c.scope.step_out()
-    let itof = c.find(id, "itof")
+    let itof = c.find(e.id, "itof")
     c.scope.blocks = move blocks
     let is_declared = itof is .Some(i) && c.declared[i].ty is .Function(.Float, params) && params.list.len() == 1 && params.list[0].ty is .Int
-    if !is_declared { c.report(id, .NoItof) }
+    if !is_declared { c.report(e.id, .NoItof) }
     true
 }
 
@@ -197,13 +227,15 @@ pub fn Checker.literal(mut c: Checker, id: u64, literal: Literal) {
 priv fn Checker.call(mut c: Checker, id: u64, callee: Expr, arguments: [Expr]) -> Type fails { Diagnostic } {
     let got = c.expr(callee)?
     let .Function(result, params) = got else { fail c.problem(id, .NotCallable { got }) }
-    if arguments.len() > MAX_ARGUMENTS { fail c.problem(id, .TooManyArguments { got: arguments.len() }) }
+    let most = std.num.max(params.list.len(), ARGUMENT_PLACES)
+    if arguments.len() > most { fail c.problem(id, .TooManyArguments { got: arguments.len(), most }) }
     // id's compiler doesn't count the arguments of a call with none, and Quake's code has such calls.
     let is_enough = arguments.len() >= params.list.len() || arguments.is_empty() || c.dialect.fills_in_arguments() || params.list[arguments.len()..].all { param => param.is_optional || param.default is .Some(_) }
     if !is_enough || arguments.len() > params.list.len() && !params.varargs { fail c.problem(id, .Arity { want: params.list.len(), got: arguments.len() }) }
     for i in 0..arguments.len() {
-        let got = c.expr(arguments[i])?
-        if i < params.list.len() && !params.list[i].takes(got) && !c.becomes(arguments[i].id, got, params.list[i].ty) {
+        let changes = i < params.list.len() && params.list[i].passing != .In
+        let got = if changes { c.target(arguments[i])? } else { c.expr(arguments[i])? }
+        if i < params.list.len() && !params.list[i].takes(got) && (changes || !c.becomes(arguments[i], got, params.list[i].ty)) {
             fail c.problem(arguments[i].id, .Mismatch { what: "argument ${i + 1}", want: params.list[i].ty.clone(), got })
         }
     }
@@ -222,7 +254,8 @@ priv fn Checker.binary_result(c: Checker, op: Op, a: Type, b: Type) -> Option<Ty
         .Mul if floats || vectors => .Some(.Float)
         .Add | .Sub if vectors => .Some(.Vector)
         .Div if a is .Vector && b is .Float => .Some(.Vector)
-        .Add | .Sub | .Div | .BitAnd | .BitOr | .Mod | .BitXor | .BitClear | .Le | .Ge | .Lt | .Gt | .And | .Or if floats => .Some(.Float)
+        .Cross if vectors => .Some(.Vector)
+        .Add | .Sub | .Div | .BitAnd | .BitOr | .Mod | .BitXor | .BitClear | .ShiftLeft | .ShiftRight | .Le | .Ge | .Lt | .Gt | .And | .Or if floats => .Some(.Float)
         .And | .Or if c.dialect.joins_any_values() && has_truth(a) && has_truth(b) => .Some(.Float)
         .Eq | .Ne if same_kind(a, b) && has_truth(a) => .Some(.Float)
         _ => .None

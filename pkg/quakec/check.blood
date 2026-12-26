@@ -8,14 +8,18 @@ namespace quakec
 
 /// Anything with a name: a variable, a constant, a field, a function or a parameter.
 priv struct Declared {
+    name: str
     ty: Type
     is_initialized: bool = false
     is_const: bool = false
     /// Whether it's a variable whatever its type, so that a function's needs no body.
     is_var: bool = false
-    has_body: bool = false
-    /// The engine's function that it is, if it's one.
-    builtin: Option<Value> = .None
+    /// Whether it's a function's parameter or local.
+    is_local: bool
+    is_used: bool = false
+    standing: Standing = Standing {}
+    /// Why not to use it, if the source says that it's better not to.
+    deprecated: Option<str> = .None
     /// Where it was declared first.
     file: str
     place: Place
@@ -32,27 +36,50 @@ pub struct Checker {
     file: str
     places: Vec<Place>
     problems: Vec<Diagnostic>
-    /// What the function being checked returns.
+    warnings: Vec<Diagnostic> = []
+    routine: Routine = Routine {}
+}
+
+/// The function being checked.
+pub struct Routine {
+    /// What it returns.
     result: Type = .Void
     /// How many loops this is inside, and how many `switch`es.
     loops: u64 = 0
     switches: u64 = 0
+    /// Its labels so far, and the names that a `goto` has, each with its id.
+    labels: Set<str> = Set.new()
+    gotos: Vec<(u64, str)> = []
+    /// Whether to say nothing of what's deprecated in it, as it is too.
+    is_deprecated: bool = false
+}
+
+/// What there is to say about a program.
+pub struct Findings {
+    /// What has to be put right before it can be compiled.
+    pub problems: Vec<Diagnostic>
+    /// What only looks wrong.
+    pub warnings: Vec<Diagnostic>
 }
 
 /// Everything wrong with a program whose files are given in the order they're compiled, which for
-/// Quake is the order of `progs.src`. A name has to be declared before it's used.
-pub fn check(files: [File], dialect: Dialect = FTEQCC) -> Vec<Diagnostic> {
+/// Quake is the order of `progs.src`.
+pub fn check(files: [File], dialect: Dialect = FTEQCC) -> Vec<Diagnostic> { inspect(files, dialect).problems }
+
+/// Checks a program, as `check` does, and gives warnings too.
+pub fn inspect(files: [File], dialect: Dialect = FTEQCC) -> Findings {
     let c = Checker { dialect, declared: [], scope: Scope.new(files), frames: Set.new(), file: "", places: [], problems: [] }
     for file in files {
         c.source_file(file)
     }
     c.undefined_functions()
-    c.problems
+    Findings { problems: c.problems, warnings: c.warnings }
 }
 
 priv fn Checker.source_file(mut c: Checker, file: File) {
     let outer = std.mem.replace(mut c.file, file.name.clone())
     let outer_places = std.mem.replace(mut c.places, file.places.clone())
+    let outer_unit: Option<Unit> = if file.is_unit { .Some(c.scope.start_unit(file)) } else { .None }
     if !c.dialect.knows_earlier_frames() { c.frames.clear() }
     for definition in file.definitions {
         match definition {
@@ -81,6 +108,7 @@ priv fn Checker.source_file(mut c: Checker, file: File) {
     }
     c.file = outer
     c.places = outer_places
+    if outer_unit is .Some(unit) { c.scope.unit = unit }
 }
 
 /// Changes the dialect for what follows.
@@ -102,6 +130,12 @@ pub fn Checker.report(mut c: Checker, id: u64, move problem: Problem) {
     c.problems.push(move diagnostic)
 }
 
+/// Keeps what only looks wrong.
+pub fn Checker.warn(mut c: Checker, id: u64, move problem: Problem) {
+    let diagnostic = c.problem(id, move problem)
+    c.warnings.push(move diagnostic)
+}
+
 /// Types are the same whatever their parameters are called.
 priv fn same(a: Type, b: Type) -> bool {
     match a {
@@ -110,7 +144,7 @@ priv fn same(a: Type, b: Type) -> bool {
             let .Function(other_result, other) = b else { return false }
             if !same(result, other_result) || params.varargs != other.varargs || params.list.len() != other.list.len() { return false }
             for i in 0..params.list.len() {
-                if !same(params.list[i].ty, other.list[i].ty) { return false }
+                if !same(params.list[i].ty, other.list[i].ty) || params.list[i].passing != other.list[i].passing { return false }
             }
             true
         }
@@ -138,22 +172,25 @@ priv fn same_kind(a: Type, b: Type) -> bool {
 }
 
 /// Adds a name where there is none, or finds that it's already there with this type. It returns the
-/// name's place in `declared`.
-pub fn Checker.declare(mut c: Checker, id: u64, name: str, ty: Type) -> u64 {
+/// name's place in `declared`. If `is_variable`, one that's a field's holds any field, and isn't one.
+pub fn Checker.declare(mut c: Checker, id: u64, name: str, ty: Type, is_variable: bool = false) -> u64 {
     if c.scope.find_declared(name, c.dialect) is .Some(i) {
         let was = c.declared[i].ty.clone()
         if !same(was, ty) { c.report(id, .Redeclared { name: name.clone(), was }) }
         return i
     }
     let i = c.add(id, name, ty)
-    c.add_parts(id, name, ty)
+    c.declared[i].is_var = is_variable
+    if !(is_variable && ty is .Field(_)) { c.add_parts(id, name, ty) }
     i
 }
 
 /// Declares a global, even in a function.
 pub fn Checker.declare_global(mut c: Checker, id: u64, name: str, ty: Type) -> u64 {
     let blocks = c.scope.step_out()
+    let is_static = std.mem.replace(mut c.scope.is_static, c.scope.is_static_ahead(name))
     let i = c.declare(id, name, ty)
+    c.scope.is_static = is_static
     c.scope.blocks = move blocks
     i
 }
@@ -169,21 +206,19 @@ priv fn Checker.add_parts(mut c: Checker, id: u64, name: str, ty: Type) {
 }
 
 priv fn Checker.add(mut c: Checker, id: u64, name: str, ty: Type) -> u64 {
-    c.declared.push(Declared { ty: ty.clone(), file: c.file.clone(), place: c.places[id] })
+    c.declared.push(Declared { name: name.clone(), ty: ty.clone(), is_local: !c.scope.is_lasting(), file: c.file.clone(), place: c.places[id] })
     let i = c.declared.len() - 1
     c.scope.add(name, i)
     i
 }
 
-/// A function has to be given a body by the end of the last file.
+/// A function has to be given a body by the end of the last file, if anything uses it.
 priv fn Checker.undefined_functions(mut c: Checker) {
-    let undefined: Vec<Diagnostic> = []
-    c.scope.globals.for_each { name, i =>
-        let global = c.declared[i]
-        if global.ty is .Function(_, _) && !global.is_initialized && !global.is_var {
-            undefined.push(Diagnostic { file: global.file.clone(), place: global.place, problem: .Undefined { name: name.clone() } })
-        }
-    }
+    let undefined = [
+        Diagnostic { file: d.file.clone(), place: d.place, problem: .Undefined { name: d.name.clone() } }
+        for d in c.declared
+        if d.ty is .Function(_, _) && !d.is_local && !d.is_var && !d.standing.is_set && !d.standing.is_excused && (d.is_used || !c.dialect.forgives_unused_functions())
+    ]
     c.problems.append_move(move undefined)
 }
 
@@ -201,41 +236,60 @@ priv fn Checker.structure(mut c: Checker, structure: Struct) {
 }
 
 pub fn Checker.declaration(mut c: Checker, d: Declaration) {
+    let outer = std.mem.replace(mut c.scope.is_static, d.has(.Static))
     for declarator in d.declarators {
-        let .Some(ty) = c.scope.type_of(d, declarator) else {
-            c.report(declarator.id, .NoLength { name: declarator.name.clone() })
-            continue
-        }
-        if ty.problem() is .Some(problem) {
-            c.report(declarator.id, problem)
-            continue
-        }
-        if ty.words() > MAX_WORDS {
-            c.report(declarator.id, .TooManyWords { name: declarator.name.clone() })
-            continue
-        }
-        if c.scope.is_in_function() && (ty is .Field(_) | .Array(_, _)) {
-            c.report(declarator.id, .WrongPlace { what: "a local", got: ty })
-            continue
-        }
-        if ty is .Function(_, params) { c.defaults(params) }
-        let field = declarator.other_name(ty)
-        if field is .Some(_) && c.scope.find_declared(declarator.name, c.dialect) is .Some(_) {
-            // It has a place of its own by now.
-            c.report(declarator.id, .Misplaced { what: declarator.name.clone(), home: "one declaration, before anything uses it" })
-            continue
-        }
-        let i = c.declare(declarator.id, declarator.name, ty)
-        if d.is_const { c.forbid_changes(i, declarator.name, ty) }
-        if d.is_var { c.declared[i].is_var = true }
-        if declarator.value is .Some(value) { c.value(i, declarator, ty, value) }
+        c.declarator(d, declarator)
+    }
+    c.scope.is_static = outer
+}
+
+/// Checks one name of a declaration, and what it starts with.
+priv fn Checker.declarator(mut c: Checker, d: Declaration, declarator: Declarator) {
+    let .Some(ty) = c.scope.type_of(d, declarator) else {
+        c.report(declarator.id, .NoLength { name: declarator.name.clone() })
+        return
+    }
+    if ty.problem() is .Some(problem) {
+        c.report(declarator.id, problem)
+        return
+    }
+    if ty.words() > MAX_WORDS {
+        c.report(declarator.id, .TooManyWords { name: declarator.name.clone() })
+        return
+    }
+    if c.scope.is_in_function() && (ty is .Array(_, _) || ty is .Field(_) && !c.dialect.keeps_values()) {
+        c.report(declarator.id, .WrongPlace { what: "a local", got: ty })
+        return
+    }
+    if ty is .Function(_, params) { c.parameters(declarator.id, params, declarator.value is .Some(.Builtin(_) | .Named(_, _))) }
+    let is_variable = d.has(.Var) || c.scope.is_in_function()
+    let is_other_name = !is_variable && declarator.other_name(ty) is .Some(_)
+    if is_other_name && c.scope.find_declared(declarator.name, c.dialect) is .Some(_) {
+        // It has a place of its own by now.
+        c.report(declarator.id, .Misplaced { what: declarator.name.clone(), home: "one declaration, before anything uses it" })
+        return
+    }
+    let i = c.declare(declarator.id, declarator.name, ty, is_variable)
+    if ty is .Array(_, count) { c.scope.set_length(declarator.name, count) }
+    if d.has(.Const) { c.forbid_changes(i, declarator.name, ty) }
+    for modifier in d.modifiers {
+        if modifier is .Deprecated(reason) { c.declared[i].deprecated = .Some(reason.clone()) }
+    }
+    c.declared[i].standing.note(d)
+    match declarator.value {
+        .Some(.Expr(_) | .List(_, _)) if d.has(.Strip) => {}
+        .Some(value) if value is .Expr(_) | .List(_, _) => c.variable_value(i, declarator, ty, value, is_other_name)
+        .Some(value) => c.function_value(i, d, declarator, ty, value)
+        .None => {}
     }
 }
 
-/// Checks what the parameters are in a call that leaves them out.
-priv fn Checker.defaults(mut c: Checker, params: Params) {
+/// Checks how many parameters there are, and what they are in a call that leaves them out.
+priv fn Checker.parameters(mut c: Checker, id: u64, params: Params, is_engines: bool) {
+    let most = if is_engines || !c.dialect.keeps_values() { ARGUMENT_PLACES } else { MAX_ARGUMENTS }
+    if params.list.len() > most { c.report(id, .TooManyParameters { got: params.list.len(), most }) }
     for param in params.list {
-        if param.default is .Some(e) && c.value_of(e) is .Some(got) && !param.takes(got) && !c.becomes(e.id, got, param.ty) {
+        if param.default is .Some(e) && c.value_of(e) is .Some(got) && !param.takes(got) && !c.becomes(e, got, param.ty) {
             c.report(e.id, .Mismatch { what: "`${param.name}`", want: param.ty.clone(), got })
         }
     }
@@ -249,49 +303,34 @@ pub fn Checker.forbid_changes(mut c: Checker, i: u64, name: str, ty: Type) {
     }
 }
 
-/// Checks the value of `declared[i]`.
-priv fn Checker.value(mut c: Checker, i: u64, declarator: Declarator, ty: Type, value: Value) {
-    let is_assigned = c.scope.is_in_function() && c.dialect.keeps_values()
+/// Checks what `declared[i]` starts with, which isn't a function's body.
+priv fn Checker.variable_value(mut c: Checker, i: u64, declarator: Declarator, ty: Type, value: Value, is_other_name: bool) {
+    let is_assigned = !c.scope.is_lasting() && c.dialect.keeps_values()
     // A value can be given again, if it's the same one.
     let is_again = value is .Expr(e) && c.scope.has_value(declarator.name, e)
-    let is_engines = value is .Builtin(_) | .Named(_, _)
-    let is_taken = is_engines && c.dialect.takes_builtins_again() && c.declared[i].has_body
-    if is_engines && c.dialect.takes_builtins_again() && c.declared[i].builtin == .Some(value.clone()) || is_taken && !c.dialect.noref { return }
-    if c.declared[i].is_initialized && !is_assigned && !is_again && !is_taken {
+    if c.declared[i].is_initialized && !is_assigned && !is_again {
         c.report(declarator.id, .InitializedTwice { name: declarator.name.clone() })
         return
     }
-    if c.scope.is_in_function() && !(value is .Expr(_) | .List(_, _)) {
-        c.report(declarator.id, .Misplaced { what: declarator.name.clone(), home: "a declaration outside of any function" })
-        return
-    }
-    match value {
-        .Expr(e) if declarator.other_name(ty) is .Some(_) => {
-            if c.value_of(e) is .Some(got) && !same(got, ty) {
-                c.report(e.id, .Mismatch { what: "the value of `${declarator.name}`", want: ty.clone(), got })
-            }
+    if is_other_name && value is .Expr(e) {
+        if c.value_of(e) is .Some(got) && !same(got, ty) {
+            c.report(e.id, .Mismatch { what: "the value of `${declarator.name}`", want: ty.clone(), got })
         }
-        .Expr(_) | .List(_, _) => c.first_value(declarator.name, ty, value)
-        .Builtin(_) | .Named(_, _) => {
-            c.declared[i].has_body = false
-            c.declared[i].builtin = .Some(value.clone())
-        }
-        .Body(body) => {
-            c.declared[i].has_body = true
-            c.body(declarator.id, ty, body)
-        }
+    } else {
+        c.first_value(declarator.name, ty, value)
     }
     c.declared[i].is_initialized = true
+    c.declared[i].standing.is_set = true
 }
 
-/// Checks what a variable starts with, which for a global has to be known.
+/// Checks what a variable starts with, which has to be known if it lasts as long as the program.
 priv fn Checker.first_value(mut c: Checker, name: str, ty: Type, value: Value) {
     match value {
         .Expr(e) => {
             let .Some(got) = c.value_of(e) else { return }
-            if !same(got, ty) && !c.becomes(e.id, got, ty) {
+            if !same(got, ty) && !c.becomes(e, got, ty) {
                 c.report(e.id, .Mismatch { what: "the value of `$name`", want: ty.clone(), got })
-            } else if !c.scope.is_in_function() && c.scope.set_value(name, e) is .None {
+            } else if c.scope.is_lasting() && c.scope.set_value(name, e) is .None && !c.is_fixed(name, e) {
                 c.report(e.id, .NotKnown { name: name.clone() })
             }
         }
@@ -310,10 +349,54 @@ priv fn Checker.first_value(mut c: Checker, name: str, ty: Type, value: Value) {
     }
 }
 
-priv fn Checker.body(mut c: Checker, id: u64, ty: Type, body: Body) {
+/// Whether `e` is the name of a function or a field, whose number the variable `name` can start with.
+priv fn Checker.is_fixed(c: Checker, name: str, e: Expr) -> bool {
+    e.kind is .Name(from) && from != name && c.scope.find(from) is .Some(i) && c.declared[i].ty is .Function(_, _) | .Field(_) && !c.declared[i].is_var && c.dialect.keeps_values()
+}
+
+/// Checks the body of the function `declared[i]`, or the number that makes it the engine's.
+priv fn Checker.function_value(mut c: Checker, i: u64, d: Declaration, declarator: Declarator, ty: Type, value: Value) {
+    if c.scope.is_in_function() {
+        c.report(declarator.id, .Misplaced { what: declarator.name.clone(), home: "a declaration outside of any function" })
+        return
+    }
+    if !(ty is .Function(_, _)) {
+        c.report(declarator.id, .WrongPlace { what: "a function", got: ty.clone() })
+        return
+    }
+    let change = c.declared[i].standing.change(d, value, c.dialect)
+    match change {
+        .Skip => return
+        .Refuse => {
+            c.report(declarator.id, if d.has(.Wrap) { .Undefined { name: declarator.name.clone() } } else { .InitializedTwice { name: declarator.name.clone() } })
+            c.declared[i].standing.is_excused = true
+            return
+        }
+        .Set | .Wrap | .Follow => {}
+    }
+    c.declared[i].standing.set(d, value)
+    c.declared[i].is_initialized = true
+    if value is .Body(body) {
+        c.scope.enter()
+        if change is .Wrap | .Follow {
+            let prior = c.add(declarator.id, "prior", ty)
+            c.declared[prior].is_const = true
+        }
+        let is_deprecated = c.declared[i].deprecated is .Some(_)
+        if change is .Follow {
+            c.body(declarator.id, ty, body.after_prior(ty), is_deprecated)
+        } else {
+            c.body(declarator.id, ty, body, is_deprecated)
+        }
+        c.scope.leave()
+    }
+}
+
+/// Checks a function's body, inside a scope of its own.
+pub fn Checker.body(mut c: Checker, id: u64, ty: Type, body: Body, is_deprecated: bool = false) {
     let .Function(result, params) = ty else { return }
-    c.result = result.clone()
-    c.scope.enter()
+    let outer = std.mem.replace(mut c.routine, Routine { result: result.clone(), is_deprecated })
+    let is_static = std.mem.replace(mut c.scope.is_static, false)
     if params.list.any({ param => param.name.is_empty() }) {
         c.report(id, .Expected { what: "a name for each parameter of a function with a body", found: "only a type" })
     }
@@ -331,5 +414,9 @@ priv fn Checker.body(mut c: Checker, id: u64, ty: Type, body: Body) {
     for statement in body.statements {
         c.statement(statement)
     }
-    c.scope.leave()
+    c.scope.is_static = is_static
+    let routine = std.mem.replace(mut c.routine, outer)
+    for (place, name) in routine.gotos {
+        if !routine.labels.contains(name) { c.report(place, .Unknown { what: "label", name: name.clone() }) }
+    }
 }

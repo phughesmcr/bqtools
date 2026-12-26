@@ -7,6 +7,7 @@ A mod or a level that works with other tools and engines has to work here. Elsew
 | [bqcc](apps/bqcc/README.md#how-close-it-is-to-qcc) | `qcc` | It keeps an assignment that `qcc` can lose |
 | [bqcc](apps/bqcc/README.md#two-kinds-of-quakec) | `fteqcc` | A parameter's default can be a name, such as `FALSE`. `fteqcc` passes nothing for it |
 | [qcvm](pkg/qcvm/README.md#differences) | FTEQW | A file that a program writes is there once it's closed, and never half of it |
+| [bqcc](apps/bqcc/README.md#a-body-after-another) | `fteqcc` | A `return` in one part of an `__accumulate` function doesn't leave out the parts after it |
 | [qcserver](pkg/qcserver/README.md#differences-from-fteqw-that-can-matter) | FTEQW | A fault in one monster's code doesn't end the game |
 | [play](pkg/play/README.md#differences) | FTEQW | Enter in the console runs what's typed, and nothing else |
 | [bqclient](apps/bqclient/README.md#differences) | FTEQW | The view goes through the terminal, two pixels to a character |

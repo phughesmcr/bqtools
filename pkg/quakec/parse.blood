@@ -22,7 +22,11 @@ pub struct Parser {
     depth: u64 = 0
     /// The name that's being declared, which `__FUNC__` stands for in its body.
     function: str = ""
+    /// Whether that body has had a `return = x;` so far.
+    sets_result: bool = false
     places: Vec<Place>
+    /// What was declared inside the definition that's being read, which comes before it: `enum { ON } state;`.
+    within: Vec<Definition> = []
 }
 
 /// Parses a file that's complete in itself. One that includes others is for `Project` to read.
@@ -31,7 +35,7 @@ pub fn parse(name: str, source: [u8]) -> File fails { Diagnostic } {
     let macros = Preprocessor {}
     let file = File { name: name.clone(), definitions: [], places: [], text: source.to_vec() }
     let last = parse_part(mut file, next_tokens(mut l, mut macros)?)?
-    if last.lexeme is .Include(_) { fail Diagnostic { file: name.clone(), place: last.place, problem: .BadToken { why: "there's no other file to include here" } } }
+    if last.lexeme is .Include(_, _) { fail Diagnostic { file: name.clone(), place: last.place, problem: .BadToken { why: "there's no other file to include here" } } }
     file
 }
 
@@ -42,13 +46,15 @@ priv fn parse_part(mut file: File, move tokens: Vec<Token>) -> Token fails { Dia
     while !p.is_at_end() {
         // A macro with a semicolon of its own leaves one that ends nothing.
         if p.eat(";") { continue }
-        file.definitions.push(p.definition()?)
+        let definition = p.definition()?
+        file.definitions.append_move(std.mem.take(mut p.within))
+        file.definitions.push(definition)
     }
     file.places = p.places
     p.tokens[p.at].clone()
 }
 
-pub fn Parser.is_at_end(p: Parser) -> bool { p.tokens[p.at].lexeme is .Include(_) | .End }
+pub fn Parser.is_at_end(p: Parser) -> bool { p.tokens[p.at].lexeme is .Include(_, _) | .End }
 
 /// Gives a node an id, and remembers where it is.
 pub fn Parser.node(mut p: Parser, place: Place) -> u64 {
@@ -90,7 +96,7 @@ pub fn Parser.expected(p: Parser, what: str) -> Diagnostic {
         .Frames(_) => "a `$$frame` line"
         .Flush => "`$$flush`"
         .Flags(_, _) | .Noref(_) => "a `#pragma`"
-        .Include(_) => "another file"
+        .Include(_, _) => "another file"
         .Punct(punct) => "`$punct`"
         .EndOfLine => "the end of the line"
         .End => "the end of the file"
@@ -115,7 +121,12 @@ priv fn Parser.definition(mut p: Parser) -> Definition fails { Diagnostic } {
         .Flush => .Flush(p.node(p.place()))
         .Flags(names, is_on) => .Flags(p.node(p.place()), names.clone(), is_on)
         .Noref(is_on) => .Noref(is_on)
-        .Name(word) if word == "enum" => return .Enum(p.enumeration()?)
+        .Name(word) if is_enum(word) => {
+            let e = p.enumeration()?
+            if !(p.tokens[p.at].lexeme is .Name(_)) || p.starts_line() { return .Enum(e) }
+            p.within.push(.Enum(e))
+            return .Declare(p.declarators(Declaration { ty: .Float, declarators: [] }, p.place())?)
+        }
         .Name(word) if word == "typedef" => return p.type_definition()?
         _ => return .Declare(p.declaration()?)
     }
@@ -143,6 +154,10 @@ pub fn Parser.type_name(mut p: Parser) -> Type fails { Diagnostic } {
     p.deepen()?
     let place = p.place()
     if p.eat(".") { return .Field(p.type_name()?) }
+    if p.tokens[p.at].lexeme is .Name(word) && is_enum(word) {
+        p.within.push(.Enum(p.enumeration()?))
+        return .Float
+    }
     let base = p.simple_type()?
     if p.eat("(") { .Function(base, p.params(place)?) } else { base }
 }
@@ -158,36 +173,79 @@ priv fn Parser.params(mut p: Parser, place: Place) -> Params fails { Diagnostic 
             params.varargs = true
             break
         }
-        let is_optional = p.eat_word("optional")
+        let (is_optional, passing) = p.passing()
         let ty = p.type_name()?
+        // As in C++, which many know better.
+        if p.eat("&") { passing = .InOut }
         let name = if p.tokens[p.at].lexeme is .Name(_) { p.name()? } else { "" }
         // What's left out of a call has no value.
         let default: Option<Expr> = if !is_optional && p.eat("=") { .Some(p.expr(LOOSEST)?) } else { .None }
-        params.list.push(Param { ty, name, default, is_optional })
+        params.list.push(Param { ty, name, default, is_optional, passing })
         if !p.eat(",") { break }
     }
     p.expect(")")?
     let got = params.list.len()
-    if got > MAX_ARGUMENTS { fail Diagnostic { file: p.file.clone(), place, problem: .TooManyParameters { got } } }
+    if got > MAX_ARGUMENTS { fail Diagnostic { file: p.file.clone(), place, problem: .TooManyParameters { got, most: MAX_ARGUMENTS } } }
     params
+}
+
+/// The words before a parameter's type: whether it's `optional`, and which way its value goes.
+priv fn Parser.passing(mut p: Parser) -> (bool, Passing) {
+    let is_optional = false
+    let passing: Passing = .In
+    loop {
+        if p.eat_word("optional") || p.eat_word("__optional") {
+            is_optional = true
+        } else if p.eat_word("__inout") || p.eat_word("inout") {
+            passing = .InOut
+        } else if p.eat_word("__out") {
+            passing = .Out
+        } else if !p.eat_word("__in") {
+            return (is_optional, passing)
+        }
+    }
+}
+
+/// The modifier here, if there is one. One of these words can be a name too, but then no type comes after it.
+priv fn Parser.modifier(mut p: Parser) -> Option<Modifier> fails { Diagnostic } {
+    if p.eat_word("__deprecated") { return .Some(.Deprecated(p.reason()?)) }
+    if !p.is_at_modifier() { return .None }
+    let .Name(word) = p.tokens[p.at].lexeme else { return .None }
+    let modifier = Modifier.from_word(word)
+    p.advance()
+    modifier
+}
+
+/// Whether the word here is a modifier, which a type comes after, or another one.
+pub fn Parser.is_at_modifier(p: Parser) -> bool {
+    p.tokens[p.at].lexeme is .Name(word) && Modifier.from_word(word) is .Some(_) && match p.tokens[p.at + 1].lexeme {
+        .Name(_) => true
+        .Punct(next) => next == "." && p.tokens[p.at + 1].touches == false
+        _ => false
+    }
+}
+
+/// The `("reason")` after a `__deprecated`, which can be left out.
+priv fn Parser.reason(mut p: Parser) -> str fails { Diagnostic } {
+    if !p.eat("(") { return "" }
+    let wrong = p.expected("a reason, as a string")
+    let .Some(.Text(reason)) = p.literal()? else { fail wrong }
+    p.expect(")")?
+    std.text.from_utf8_lossy(reason)
 }
 
 pub fn Parser.declaration(mut p: Parser) -> Declaration fails { Diagnostic } {
     let d = Declaration { ty: .Void, declarators: [] }
-    loop {
-        if p.eat_word("const") {
-            d.is_const = true
-        } else if p.eat_word("nosave") {
-            d.is_nosave = true
-        } else if p.eat_word("var") {
-            d.is_var = true
-        } else if !p.eat_word("__used") {
-            // `__used` asks that a name be kept, and all of them are.
-            break
-        }
+    while p.modifier()? is .Some(modifier) {
+        d.modifiers.push(modifier)
     }
     let at = p.place()
     d.ty = p.type_name()?
+    p.declarators(d, at)?
+}
+
+/// The rest of a declaration, whose type was at `at`.
+priv fn Parser.declarators(mut p: Parser, move d: Declaration, at: Place) -> Declaration fails { Diagnostic } {
     let has_body = false
     loop {
         let place = p.place()
@@ -198,7 +256,7 @@ pub fn Parser.declaration(mut p: Parser) -> Declaration fails { Diagnostic } {
         p.function = name.clone()
         let is_alone = d.declarators.is_empty() && p.eat("(")
         if is_alone { d.ty = .Function(d.ty.clone(), p.params(at)?) }
-        let value = p.first_value(d.ty)?
+        let value = p.first_value(d.ty, extent)?
         has_body = value is .Some(.Body(_))
         d.declarators.push(Declarator { id, name, extent, value })
         if is_alone || !p.eat(",") { break }
@@ -220,8 +278,8 @@ priv fn Parser.extent(mut p: Parser) -> Extent fails { Diagnostic } {
 priv fn Parser.starts_line(p: Parser) -> bool { p.tokens[p.at].place.line > p.tokens[p.at - 1].place.line }
 
 /// What a name that's declared with this type starts with. The `=` before a body can be left out.
-priv fn Parser.first_value(mut p: Parser, ty: Type) -> Option<Value> fails { Diagnostic } {
-    let is_function = ty is .Function(_, _)
+priv fn Parser.first_value(mut p: Parser, ty: Type, extent: Extent) -> Option<Value> fails { Diagnostic } {
+    let is_function = ty is .Function(_, _) && extent is .One
     let has_value = p.eat("=") || is_function && (p.is_punct("{") || p.is_punct("["))
     if !has_value { return .None }
     let is_code = is_function && (p.is_punct("#") || p.is_punct("{") || p.is_punct("["))
@@ -244,11 +302,14 @@ priv fn Parser.variable_value(mut p: Parser) -> Value fails { Diagnostic } {
     .List(id, items)
 }
 
+priv fn is_enum(word: str) -> bool { word == "enum" || word == "enumflags" || word == "__enumflags" }
+
 /// `enum Colour : int { RED, GREEN = 4 }`. Every number is a `float`, whatever type comes after the `:`.
 priv fn Parser.enumeration(mut p: Parser) -> Enum fails { Diagnostic } {
     let place = p.place()
+    let is_flags = !p.is_word("enum")
     p.advance()
-    let e = Enum { id: p.node(place), name: .None, is_class: p.eat_word("class"), members: [] }
+    let e = Enum { id: p.node(place), is_flags, name: .None, is_class: p.eat_word("class"), members: [] }
     if p.tokens[p.at].lexeme is .Name(_) { e.name = .Some(p.name()?) }
     if p.eat(":") && !p.eat_word("int") && !p.eat_word("float") { fail p.expected("`int` or `float`") }
     p.expect("{")?
@@ -256,7 +317,7 @@ priv fn Parser.enumeration(mut p: Parser) -> Enum fails { Diagnostic } {
         let place = p.place()
         let name = p.name()?
         let id = p.node(place)
-        e.members.push(Declarator { id, name, value: p.first_value(.Float)? })
+        e.members.push(Declarator { id, name, extent: .One, value: p.first_value(.Float, .One)? })
         if !p.eat(",") && !p.is_punct("}") { fail p.expected("`}`") }
     }
     e
@@ -311,8 +372,16 @@ priv fn Parser.function_value(mut p: Parser) -> Value fails { Diagnostic } {
     } else {
         .None
     }
+    .Body(p.body(state)?)
+}
+
+/// A function's body, from its `{` on.
+pub fn Parser.body(mut p: Parser, move state: Option<State>) -> Body fails { Diagnostic } {
+    let outer = std.mem.replace(mut p.sets_result, false)
+    defer p.sets_result = outer
     p.expect("{")?
-    .Body(Body { state, statements: p.statements_to_brace()? })
+    let statements = p.statements_to_brace()?
+    Body { state, statements, sets_result: p.sets_result }
 }
 
 /// A literal, for an animation's frame.

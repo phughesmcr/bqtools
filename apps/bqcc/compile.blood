@@ -29,11 +29,19 @@ priv struct Def {
     /// Whether the source gives it a first value, which makes it a constant unless something assigns to it.
     is_initialized: bool = false
     is_assigned: bool = false
-    /// Whether it's a function that's the program's own.
-    has_body: bool = false
+    is_const: bool = false
     /// Whether the source says to leave it out of saved games.
     is_nosave: bool = false
+    /// Whether it's a variable whatever its type, so that a field's holds any field.
+    is_variable: bool = false
+    /// What's known of it if it's a function.
+    standing: quakec.Standing = quakec.Standing {}
+    /// How many others have its name, being `static` or another file's. The program's own names tell them apart.
+    namesakes: u64 = 0
 }
+
+/// What the program calls it, which saved games find it by.
+priv fn Def.own_name(def: Def) -> str { if def.namesakes == 0 { def.name.clone() } else { "${def.name}:${def.namesakes}" } }
 
 /// A value that a constant holds. Constants that hold the same value share one global.
 @derive(Eq, Hash)
@@ -47,6 +55,8 @@ priv enum Constant {
 pub struct Value {
     at: u64
     ty: quakec.Type
+    /// Whether it's there from the start, and nothing changes it.
+    is_fixed: bool = false
 }
 
 /// One of the parts that `quakec.Type.parts` gives.
@@ -66,6 +76,19 @@ priv struct Instruction {
     a: u64 = 0
     b: u64 = 0
     c: u64 = 0
+}
+
+/// What the function being compiled needs until its end.
+priv struct Routine {
+    /// What it returns.
+    result: quakec.Type = .Void
+    /// Where `return = x;` puts what it returns, if it has one.
+    own_result: Option<Value> = .None
+    /// The parameters that a call gets back, each with its number.
+    outs: Vec<(u64, Value)> = []
+    /// Where each label is, and the jumps to them.
+    labels: Map<str, u64> = Map.new()
+    gotos: Vec<(u64, str)> = []
 }
 
 /// The jumps out of the loop or the `switch` being compiled, until where they go is known.
@@ -94,8 +117,7 @@ pub struct Compiler {
     file: u32 = 0
     /// Whether the program has the `itof` that makes an `int` a `float`, which takes a call.
     has_itof: bool
-    /// What the function being compiled returns.
-    result: quakec.Type = .Void
+    routine: Routine = Routine {}
     field_words: u64 = 0
     /// The words of the function being compiled, where it keeps its values.
     locals: Locals = Locals {}
@@ -104,14 +126,25 @@ pub struct Compiler {
     exits: Exits = Exits {}
     /// The functions that find an array's elements, each with its place in `defs`.
     accessors: Vec<(u64, quakec.Body)> = []
+    /// The functions with no name in the one being compiled, each with its place in `defs`.
+    unnamed: Vec<(u64, quakec.Body)> = []
+    /// Where parameters after the eighth are passed, as those before have places that every program has.
+    more_parameters: Vec<u64> = []
+    /// The variables that start with a function or a field, and where that is.
+    copies: Vec<(u64, u64)> = []
+    /// How many `static` names there are of each kind so far.
+    statics: Map<str, u64> = Map.new()
     /// The first thing that's found to be more than the format holds.
     too_big: Option<str> = .None
 }
 
 /// Compiles the files of a program, given in order, to the bytes of a `progs.dat`.
-pub fn compile(files: [quakec.File], dialect: quakec.Dialect = quakec.FTEQCC) -> Vec<u8> fails { Refused, TooBig } {
-    let diagnostics = quakec.check(files, dialect)
-    if !diagnostics.is_empty() { fail Refused { diagnostics } }
+pub fn compile(files: [quakec.File], dialect: quakec.Dialect = quakec.FTEQCC) -> Vec<u8> fails { Refused, TooBig } { compile_and_warn(files, dialect)?.0 }
+
+/// Compiles them, and says what looks wrong all the same.
+fn compile_and_warn(files: [quakec.File], dialect: quakec.Dialect) -> (Vec<u8>, Vec<quakec.Diagnostic>) fails { Refused, TooBig } {
+    let findings = quakec.inspect(files, dialect)
+    if !findings.problems.is_empty() { fail Refused { diagnostics: findings.problems } }
     let scope = quakec.Scope.new(files)
     let c = Compiler {
         dialect,
@@ -127,10 +160,9 @@ pub fn compile(files: [quakec.File], dialect: quakec.Dialect = quakec.FTEQCC) ->
         c.source_file(file)
     }
     for (i, body) in std.mem.take(mut c.accessors) {
-        let Def { ty, .. } = c.defs[i]
-        c.function(i, ty.clone(), body)
+        c.function(i, c.defs[i].ty.clone(), body)
     }
-    finish(move c)?
+    (finish(move c)?, findings.warnings)
 }
 
 /// Compiles a file, whose frames count from zero.
@@ -138,6 +170,7 @@ priv fn Compiler.source_file(mut c: Compiler, file: quakec.File) {
     let outer = c.file
     c.file = c.out.text.append(file.name)
     c.next_frame = 0
+    let outer_unit: Option<quakec.Unit> = if file.is_unit { .Some(c.scope.start_unit(file)) } else { .None }
     if !c.dialect.knows_earlier_frames() { c.frames.clear() }
     for definition in file.definitions {
         match definition {
@@ -159,22 +192,34 @@ priv fn Compiler.source_file(mut c: Compiler, file: quakec.File) {
             .Noref(is_on) => c.dialect.noref = is_on
         }
     }
+    if outer_unit is .Some(unit) { c.scope.unit = unit }
     c.file = outer
 }
 
 /// Gives a name to the words at `at`, and gives its place in `defs`.
 priv fn Compiler.add_def(mut c: Compiler, name: str, ty: quakec.Type, at: u64) -> u64 {
     let i = c.defs.len()
-    c.defs.push(Def { name: name.clone(), ty: ty.clone(), at, is_local: c.scope.is_in_function() })
+    let namesakes: u64 = 0
+    if c.scope.is_static {
+        namesakes = c.statics.get_cloned(name) ?? (if c.scope.has_global(name) { 1 } else { 0 })
+        c.statics.insert(name.clone(), namesakes + 1)
+    }
+    c.defs.push(Def { name: name.clone(), ty: ty.clone(), at, is_local: !c.scope.is_lasting(), namesakes })
     c.scope.add(name, i)
     i
 }
 
-/// Where a name is in `defs`, adding it, and all that it's made of, if it's new.
-pub fn Compiler.define(mut c: Compiler, name: str, ty: quakec.Type) -> u64 {
+/// Where a name is in `defs`, adding it, and all that it's made of, if it's new. If `is_variable`, one that's a field's
+/// is a word that holds any field.
+pub fn Compiler.define(mut c: Compiler, name: str, ty: quakec.Type, is_variable: bool = false) -> u64 {
     if c.scope.find_declared(name, c.dialect) is .Some(i) { return i }
-    if c.scope.is_in_function() && c.dialect.keeps_values() { return c.define_local(name, ty) }
+    if !c.scope.is_lasting() && c.dialect.keeps_values() { return c.define_local(name, ty) }
     let i = c.add_def(name, ty, c.out.globals.len())
+    if ty is .Field(_) && is_variable {
+        c.defs[i].is_variable = true
+        c.out.globals.push(0)
+        return i
+    }
     let parts = ty.parts(name)
     // A field's word says where it is in an entity. If it's a vector's, its parts are fields of their own,
     // which take its words. The words of anything else are those of its parts.
@@ -202,7 +247,9 @@ priv fn Compiler.define_again(mut c: Compiler, name: str, ty: quakec.Type, field
 /// Defines a global, even in a function.
 pub fn Compiler.define_global(mut c: Compiler, name: str, ty: quakec.Type) -> u64 {
     let blocks = c.scope.step_out()
+    let is_static = std.mem.replace(mut c.scope.is_static, c.scope.is_static_ahead(name))
     let i = c.define(name, ty)
+    c.scope.is_static = is_static
     c.scope.blocks = move blocks
     i
 }
@@ -240,7 +287,7 @@ pub fn Compiler.last_part(c: Compiler, i: u64) -> u64 {
 /// Where a name's value is.
 pub fn Compiler.value_of_name(mut c: Compiler, name: str) -> Value {
     let i = c.scope.find(name) ?? c.define_ahead(name)
-    Value { at: c.defs[i].at, ty: c.defs[i].ty.clone() }
+    Value { at: c.defs[i].at, ty: c.defs[i].ty.clone(), is_fixed: c.defs[i].is_const && !c.defs[i].is_local }
 }
 
 /// Defines a global that's used before its declaration, as `autoproto` allows.
@@ -309,34 +356,41 @@ priv fn Compiler.name_frames(mut c: Compiler, names: [str]) {
 pub fn Compiler.constant(mut c: Compiler, literal: quakec.Literal) -> Value {
     let ty = literal.type_of()
     let (value, words) = c.literal(literal)
-    if c.constants.get_cloned(value) is .Some(at) { return Value { at, ty } }
+    if c.constants.get_cloned(value) is .Some(at) { return Value { at, ty, is_fixed: true } }
     let made = c.add_global(ty)
     c.put(made.at, value, words)
     c.defs.push(Def { name: "IMMEDIATE", ty, at: made.at, is_local: false, is_initialized: true })
     c.constants.insert(move value, made.at)
-    made
+    Value { is_fixed: true, ..made }
 }
 
 pub fn Compiler.declaration(mut c: Compiler, d: quakec.Declaration) {
+    let outer = std.mem.replace(mut c.scope.is_static, d.has(.Static))
     for declarator in d.declarators {
-        // `quakec.check` has made sure that it has one.
-        let ty = c.scope.type_of(d, declarator) ?? .Void
-        let field = declarator.other_name(ty)
-        let i = if field is .Some(field) { c.define_again(declarator.name, ty, field) } else { c.define(declarator.name, ty) }
-        if d.is_nosave {
-            for k in i..c.last_part(i) + 1 {
-                c.defs[k].is_nosave = true
-            }
+        c.declarator(d, declarator)
+    }
+    c.scope.is_static = outer
+}
+
+priv fn Compiler.declarator(mut c: Compiler, d: quakec.Declaration, declarator: quakec.Declarator) {
+    // `quakec.check` has made sure that it has one.
+    let ty = c.scope.type_of(d, declarator) ?? .Void
+    let is_variable = d.has(.Var) || c.scope.is_in_function()
+    let field: Option<str> = if is_variable { .None } else { declarator.other_name(ty) }
+    let i = if field is .Some(field) { c.define_again(declarator.name, ty, field) } else { c.define(declarator.name, ty, is_variable) }
+    if ty is .Array(_, count) { c.scope.set_length(declarator.name, count) }
+    if d.has(.Nosave) {
+        for k in i..c.last_part(i) + 1 {
+            c.defs[k].is_nosave = true
         }
-        if declarator.value is .Some(value) && field is .None {
-            match value {
-                .Expr(_) | .List(_, _) => c.first_value(i, ty, value, d.is_const)
-                .Builtin(number) => c.builtin(i, number, declarator.name)
-                .Named(number, name) => c.builtin(i, number, name)
-                // A body names its parameters as its own definition does, which need not be as
-                // an earlier declaration did.
-                .Body(body) => c.function(i, ty, body)
-            }
+    }
+    c.defs[i].is_const = d.has(.Const)
+    c.defs[i].standing.note(d)
+    if declarator.value is .Some(value) && field is .None {
+        if !(value is .Expr(_) | .List(_, _)) {
+            c.function_value(i, d, declarator, ty, value)
+        } else if !d.has(.Strip) {
+            c.first_value(i, ty, value, d.has(.Const))
         }
     }
 }
@@ -357,19 +411,49 @@ priv fn Compiler.first_value(mut c: Compiler, i: u64, ty: quakec.Type, value: qu
     }
     let .Expr(e) = value else { return }
     let Def { at, .. } = c.defs[i]
-    if c.keeps(c.defs[i]) || c.scope.blocks.len() > 1 || c.defs[i].is_local && !(e.kind is .Literal(_)) {
+    if c.keeps(c.defs[i]) || !c.scope.is_lasting() && (c.scope.blocks.len() > 1 || !(e.kind is .Literal(_))) {
         let found = c.converted(c.expr(e), ty)
         c.copy_value(found, Value { at, ty: ty.clone() })
         return
     }
-    // `quakec.check` has made sure that it's known.
-    let .Some(literal) = c.scope.set_value(c.defs[i].name, e) else { return }
+    c.defs[i].is_initialized = true
+    let .Some(literal) = c.scope.set_value(c.defs[i].name, e) else {
+        // `quakec.check` has made sure that it's a function or a field, whose number may not be known yet.
+        c.copies.push((at, c.expr(e).at))
+        return
+    }
     let (constant, words) = c.literal(literal)
     c.put(at, constant, words)
-    c.defs[i].is_initialized = true
     if !is_const && !c.dialect.shares_first_values() { return }
     if c.constants.get_cloned(constant) is .Some(earlier) && earlier < at { return }
     c.constants.insert(move constant, at)
+}
+
+/// Makes `defs[i]` the function that its declaration says.
+priv fn Compiler.function_value(mut c: Compiler, i: u64, d: quakec.Declaration, declarator: quakec.Declarator, ty: quakec.Type, value: quakec.Value) {
+    let change = c.defs[i].standing.change(d, value, c.dialect)
+    if change is .Skip | .Refuse { return }
+    let prior: Option<Value> = .None
+    // An engine finds a function by its name, so what was there gets another.
+    if c.defs[i].standing.is_set && value is .Body(_) {
+        let number = c.out.globals[c.defs[i].at]
+        c.out.rename_function(number, c.out.text.append("${c.defs[i].own_name()}:prior"))
+        if change is .Wrap | .Follow {
+            let held = c.add_global(ty)
+            c.out.globals[held.at] = number
+            prior = .Some(held)
+        }
+    }
+    c.defs[i].standing.set(d, value)
+    match value {
+        .Builtin(number) => c.builtin(i, number, declarator.name)
+        .Named(number, name) => c.builtin(i, number, name)
+        // A body names its parameters as its own definition does, which need not be as
+        // an earlier declaration did.
+        .Body(body) if change is .Follow => c.function(i, ty, body.after_prior(ty), prior)
+        .Body(body) => c.function(i, ty, body, prior)
+        .Expr(_) | .List(_, _) => {}
+    }
 }
 
 /// Makes global `i` the function that's about to be added.
@@ -380,49 +464,61 @@ priv fn Compiler.name_function(mut c: Compiler, i: u64) {
 }
 
 /// The number of parameters and their sizes. A function that takes any arguments at all has -1 parameters,
-/// and one that takes some and then any has those.
+/// and one that takes some and then any has those. Those that a call has no room for aren't counted.
 priv fn parameters(ty: quakec.Type) -> (u64, [u8; 8]) {
     let sizes: [u8; 8] = [0, 0, 0, 0, 0, 0, 0, 0]
     let .Function(_, params) = ty else { return (0, sizes) }
     if params.varargs && params.list.is_empty() { return (progs.ANY_PARMS, sizes) }
-    for i in 0..params.list.len() {
+    let count = std.num.min(params.list.len(), progs.MAX_PARMS)
+    for i in 0..count {
         sizes[i] = params.list[i].ty.words().to_u8()
     }
-    (params.list.len(), sizes)
+    (count, sizes)
 }
 
-/// Adds a function of the engine's, which it finds by its number or, if that's 0, by its name. One that's there
-/// already is the same, or has a body. If that gives way, every call is of the engine's, even those above it.
+/// Adds a function of the engine's, which it finds by its number or, if that's 0, by its name. If the function had a
+/// body, every call is of the engine's now, even those above.
 priv fn Compiler.builtin(mut c: Compiler, i: u64, number: u32, name: str) {
-    if c.defs[i].is_initialized && !(c.defs[i].has_body && c.dialect.noref) { return }
     c.name_function(i)
-    c.defs[i].has_body = false
     let (parms, parm_words) = parameters(c.defs[i].ty)
     // An engine looks for a name only if everything else is 0. `qcc` always says where locals would go.
     let first_local = if number == 0 { 0 } else { c.out.globals.len() }
     c.out.push_function(progs.Function { body: .Builtin(number.to_i64()), first_local, locals: 0, name: c.out.text.append(name), file: c.file, parms, parm_words })
 }
 
-priv fn Compiler.function(mut c: Compiler, i: u64, ty: quakec.Type, body: quakec.Body) {
+/// Compiles a function, in which `prior` is the one that it goes round, if there is one.
+priv fn Compiler.function(mut c: Compiler, i: u64, ty: quakec.Type, body: quakec.Body, prior: Option<Value> = .None) {
     let first_local = c.out.globals.len()
     let first_def = c.defs.len()
     c.locals = Locals {}
     // As in `qcc`, this moves only at a `local` statement. A function without one has no locals to
     // keep safe from recursion, not even its parameters.
     c.locals_end = first_local
+    c.routine = Routine {}
+    let is_static = std.mem.replace(mut c.scope.is_static, false)
     c.scope.enter()
+    if prior is .Some(held) { let _ = c.add_def("prior", held.ty, held.at) }
     if ty is .Function(result, params) {
-        c.result = result.clone()
+        c.routine.result = result.clone()
         for param in params.list {
             let _ = c.define(param.name, param.ty)
         }
     }
     let first = c.code.len()
+    if ty is .Function(_, params) { c.take_parameters(params.list) }
+    // No name in a program is `return`.
+    if body.sets_result {
+        let own = c.define("return", c.routine.result)
+        c.routine.own_result = .Some(Value { at: c.defs[own].at, ty: c.defs[own].ty.clone() })
+    }
     if body.state is .Some(state) { c.state(state) }
     for statement in body.statements {
         c.statement(statement)
     }
-    c.emit(Instruction { code: .Done })
+    c.leave()
+    for (from, label) in c.routine.gotos.clone() {
+        c.aim([from], c.routine.labels.get_cloned(label) ?? from)
+    }
     if c.code.len() - first > 0x7fff && c.too_big is .None {
         c.too_big = .Some("`${c.defs[i].name}` has more statements than the 32767 that a jump can cross")
     }
@@ -434,10 +530,33 @@ priv fn Compiler.function(mut c: Compiler, i: u64, ty: quakec.Type, body: quakec
     }
 
     c.name_function(i)
-    c.defs[i].has_body = true
     let (parms, parm_words) = parameters(ty)
-    let name = c.out.text.append(c.defs[i].name)
+    let name = c.out.text.append(c.defs[i].own_name())
     c.out.push_function(progs.Function { body: .Code(first), first_local, locals: c.locals_end - first_local, name, file: c.file, parms, parm_words })
+    for (unnamed, inner) in std.mem.take(mut c.unnamed) {
+        c.function(unnamed, c.defs[unnamed].ty.clone(), inner)
+    }
+    c.scope.is_static = is_static
+}
+
+/// Starts a function with what its call passes for it beyond the eight parameters that the VM knows of, and notes those
+/// that the call gets back.
+priv fn Compiler.take_parameters(mut c: Compiler, params: [quakec.Param]) {
+    for i in 0..params.len() {
+        if i < progs.MAX_PARMS && params[i].passing == .In { continue }
+        let own = c.value_of_name(params[i].name)
+        if i >= progs.MAX_PARMS { c.copy_value(Value { at: c.parameter(i), ty: own.ty.clone() }, own) }
+        if params[i].passing != .In { c.routine.outs.push((i, own)) }
+    }
+}
+
+/// Where a call puts its argument `i`.
+pub fn Compiler.parameter(mut c: Compiler, i: u64) -> u64 {
+    if i < progs.MAX_PARMS { return progs.parm(i) }
+    while c.more_parameters.len() <= i - progs.MAX_PARMS {
+        c.more_parameters.push(c.add_global(.Vector).at)
+    }
+    c.more_parameters[i - progs.MAX_PARMS]
 }
 
 /// Puts a function's own words after the globals so far, now that no more constants come among them.
@@ -471,6 +590,9 @@ priv fn finish(move c: Compiler) -> Vec<u8> fails { TooBig } {
             }
         }
     }
+    for (to, from) in c.copies {
+        c.out.globals[to] = c.out.globals[from]
+    }
     if c.out.globals.len() > 0x10000 { fail TooBig { what: "there are more than 65536 globals" } }
     for s in c.code[1..] {
         c.out.push_statement(s.code, [s.a.to_u16(), s.b.to_u16(), s.c.to_u16()])
@@ -481,14 +603,14 @@ priv fn finish(move c: Compiler) -> Vec<u8> fails { TooBig } {
     c.out.push_field_def(none)
     for def in c.defs {
         // A parameter can be a field, but only `qcc` makes a new one for it.
-        if def.ty is .Field(of) && !c.keeps(def) {
-            let name = c.out.text.append(def.name)
+        if def.ty is .Field(of) && !c.keeps(def) && !def.is_variable {
+            let name = c.out.text.append(def.own_name())
             c.out.push_field_def(progs.Def { kind: value_kind(of), is_saved: false, at: c.out.globals[def.at].to_u64(), name })
         }
         // Saved games keep the globals that the program can change. `qcc` leaves out any with a first value.
         let is_constant = def.is_initialized && (c.dialect.is_qcc || !def.is_assigned)
         let is_saved = !is_constant && !def.is_local && !def.is_nosave && !(def.ty is .Int | .Field(_) | .Function(_, _) | .Struct(_, _) | .Array(_, _))
-        let name = c.out.text.append(def.name)
+        let name = c.out.text.append(def.own_name())
         c.out.push_global_def(progs.Def { kind: value_kind(def.ty), is_saved, at: def.at, name })
     }
     c.out.entity_width = c.field_words

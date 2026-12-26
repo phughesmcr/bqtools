@@ -18,11 +18,24 @@ pub struct Scope {
     /// The parameters and locals of the function that this is in, a list for each block that has names of
     /// its own, from the outermost in. Outside functions there are none, and what's declared is global.
     pub blocks: Vec<Map<str, u64>> = []
+    /// What only the file that this is in knows, with those that it includes.
+    pub unit: Unit = Unit {}
+    /// Whether what's added now is `static`, and so belongs to that file.
+    pub is_static: bool = false
     /// What the names of the program's own types stand for.
     priv types: Map<str, Type> = Map.new()
-    /// What the globals start with that have been given a first value, and the length of each array.
+    /// What the globals start with that have been given a first value, and the length of each array, by what `key`
+    /// makes of their names.
     priv values: Map<str, Literal> = Map.new()
     /// Every global in the program, declared so far or not.
+    priv ahead: Map<str, Ahead> = Map.new()
+}
+
+/// The `static` names of a file, and of those that it includes.
+pub struct Unit {
+    /// Those declared so far, each with its place in the list.
+    priv names: Map<str, u64> = Map.new()
+    /// All of them.
     priv ahead: Map<str, Ahead> = Map.new()
 }
 
@@ -35,48 +48,78 @@ pub struct Ahead {
 pub fn Scope.new(files: [File]) -> Scope {
     let s = Scope { globals: Map.new() }
     for file in files {
-        s.look_ahead(file)
+        look_ahead(mut s.ahead, file, false)
     }
     s
 }
 
-/// Notes the globals in a file, for `find_ahead`.
-priv fn Scope.look_ahead(mut s: Scope, file: File) {
+/// Notes the globals in a file, for `find_ahead`: those that are `static`, or the others.
+priv fn look_ahead(mut ahead: Map<str, Ahead>, file: File, is_static: bool) {
     for definition in file.definitions {
         match definition {
-            .Declare(declaration) => s.expect(declaration)
-            .Enum(e) => s.expect(e.constants())
-            .Include(_, other) => s.look_ahead(other)
+            .Declare(declaration) => if declaration.has(.Static) == is_static { expect(mut ahead, declaration) }
+            .Enum(e) => if !is_static { expect(mut ahead, e.constants()) }
+            .Include(_, other) => if !is_static || !other.is_unit { look_ahead(mut ahead, other, is_static) }
             .Struct(_) | .Alias(_) | .Frames(_) | .Flush(_) | .Flags(_, _, _) | .Noref(_) => {}
         }
     }
 }
 
-priv fn Scope.expect(mut s: Scope, d: Declaration) {
+priv fn expect(mut ahead: Map<str, Ahead>, d: Declaration) {
     for declarator in d.declarators {
         // The first declaration is the one that counts, and an array has to come before what uses it.
-        if declarator.extent is .One && !s.ahead.contains(declarator.name) {
-            s.ahead.insert(declarator.name.clone(), Ahead { ty: d.ty.clone(), is_const: d.is_const })
+        if declarator.extent is .One && !ahead.contains(declarator.name) {
+            ahead.insert(declarator.name.clone(), Ahead { ty: d.ty.clone(), is_const: d.has(.Const) })
         }
     }
+}
+
+/// Starts on a file whose `static` names end with it. What this gives goes back in `unit` then.
+pub fn Scope.start_unit(mut s: Scope, file: File) -> Unit {
+    let unit = Unit {}
+    look_ahead(mut unit.ahead, file, true)
+    std.mem.replace(mut s.unit, unit)
 }
 
 /// The name of a global that's declared further on, and how, if that gives `name` its meaning: `origin_x` comes
 /// with `origin`.
 pub fn Scope.find_ahead(s: Scope, name: str) -> Option<(str, Ahead)> {
-    let is_part = !s.ahead.contains_str(name) && name.len() > 2 && name.byte(name.len() - 2) == '_'
+    let is_part = s.expected(name) is .None && name.len() > 2 && name.byte(name.len() - 2) == '_'
     let whole = if is_part { name[0..name.len() - 2] } else { name }
-    let found = s.ahead.get_cloned_str(whole)?
+    let found = s.expected(whole)?
     found.ty = s.resolve(found.ty)
     if found.ty.problem() is .None { .Some((whole.clone(), found)) } else { .None }
 }
 
+priv fn Scope.expected(s: Scope, name: str) -> Option<Ahead> {
+    if s.unit.ahead.get_cloned_str(name) is .Some(found) { return .Some(found) }
+    s.ahead.get_cloned_str(name)
+}
+
 pub fn Scope.is_in_function(s: Scope) -> bool { !s.blocks.is_empty() }
+
+/// Whether what's declared now lasts as long as the program, and isn't made anew for each call of a function.
+pub fn Scope.is_lasting(s: Scope) -> bool { s.is_static || !s.is_in_function() }
+
+/// Whether any file has a global of this name that isn't `static`.
+pub fn Scope.has_global(s: Scope, name: str) -> bool { s.ahead.contains_str(name) }
+
+/// Whether a global of this name that isn't declared yet is a `static` one.
+pub fn Scope.is_static_ahead(s: Scope, name: str) -> bool { s.unit.ahead.contains_str(name) }
 
 pub fn Scope.find(s: Scope, name: str) -> Option<u64> {
     if s.find_local(name, 0) is .Some(i) { return .Some(i) }
+    s.find_global(name)
+}
+
+/// The global of this name. A `static` one hides another.
+priv fn Scope.find_global(s: Scope, name: str) -> Option<u64> {
+    if s.unit.find(name) is .Some(i) { return .Some(i) }
     s.globals.get_cloned_str(name)
 }
+
+/// The place of a `static` name. Most files have none, and this is asked about every name.
+priv fn Unit.find(unit: Unit, name: str) -> Option<u64> { if unit.names.is_empty() { .None } else { unit.names.get_cloned_str(name) } }
 
 /// The innermost local of this name, but for those in the first `outer` blocks.
 priv fn Scope.find_local(s: Scope, name: str, outer: u64) -> Option<u64> {
@@ -90,6 +133,7 @@ priv fn Scope.find_local(s: Scope, name: str, outer: u64) -> Option<u64> {
 
 /// What a declaration of this name declares again, rather than something new.
 pub fn Scope.find_declared(s: Scope, name: str, dialect: Dialect) -> Option<u64> {
+    if !s.is_in_function() && s.is_static { return s.unit.find(name) }
     if !s.is_in_function() || !dialect.hides_globals() { return s.find(name) }
     s.find_local(name, if dialect.subscope { s.blocks.len() - 1 } else { 0 })
 }
@@ -97,6 +141,8 @@ pub fn Scope.find_declared(s: Scope, name: str, dialect: Dialect) -> Option<u64>
 pub fn Scope.add(mut s: Scope, name: str, i: u64) {
     if s.is_in_function() {
         s.blocks[s.blocks.len() - 1].insert(name.clone(), i)
+    } else if s.is_static {
+        s.unit.names.insert(name.clone(), i)
     } else {
         s.globals.insert(name.clone(), i)
     }
@@ -156,7 +202,6 @@ pub fn Scope.type_of(mut s: Scope, d: Declaration, declarator: Declarator) -> Op
         .Given(e) => if s.known(e) is .Some(.Number(x)) && x == x.trunc() && x > 0.0 && x <= MAX_WORDS.to_f32() { x.to_u64() } else { 0 }
     }
     if count == 0 { return .None }
-    s.values.insert("${declarator.name}.length", .Number(count.to_f32()))
     .Some(.Array(ty, count))
 }
 
@@ -164,17 +209,26 @@ pub fn Scope.type_of(mut s: Scope, d: Declaration, declarator: Declarator) -> Op
 /// it takes a running program to know.
 pub fn Scope.set_value(mut s: Scope, name: str, value: Expr) -> Option<Literal> {
     let .Some(literal) = s.known(value) else { return .None }
-    s.values.insert(name.clone(), literal.clone())
+    s.values.insert(s.key(name), literal.clone())
     .Some(literal)
 }
 
+/// Keeps the length of an array, which is known from then on.
+pub fn Scope.set_length(mut s: Scope, name: str, count: u64) { s.values.insert("${s.key(name)}.length", .Number(count.to_f32())) }
+
+/// What a name's value is kept by. Several can have the same name if they're `static`, or a function's.
+priv fn Scope.key(s: Scope, name: str) -> str {
+    let own = s.find_local(name, 0) ?? s.unit.find(name) ?? return name.clone()
+    "$name:$own"
+}
+
 /// Whether `e` is known, and is the first value that a global already has.
-pub fn Scope.has_value(s: Scope, name: str, e: Expr) -> bool { s.known(e) is .Some(value) && s.values.get_cloned_str(name) == .Some(value) }
+pub fn Scope.has_value(s: Scope, name: str, e: Expr) -> bool { s.known(e) is .Some(value) && s.values.get_cloned_str(s.key(name)) == .Some(value) }
 
 priv fn Scope.known(s: Scope, e: Expr) -> Option<Literal> {
     match e.kind {
         .Literal(literal) => .Some(literal.clone())
-        .Name(name) => s.values.get_cloned_str(name)
+        .Name(name) => s.values.get_cloned_str(s.key(name))
         .Vector(parts) => {
             let v: [f32; 3] = [0.0, 0.0, 0.0]
             for i in 0..parts.len() {
@@ -184,7 +238,7 @@ priv fn Scope.known(s: Scope, e: Expr) -> Option<Literal> {
             .Some(.Vector(v))
         }
         .Binary(op, left, right) => op.combine(s.known(left)?, s.known(right)?)
-        .Member(Expr { kind: .Name(array), .. }, Expr { kind: .Name("length"), .. }) => s.values.get_cloned_str("$array.length")
+        .Member(Expr { kind: .Name(array), .. }, Expr { kind: .Name("length"), .. }) => s.values.get_cloned_str("${s.key(array)}.length")
         .Cast(_, value) => s.known(value)
         .Not(operand) => if s.known(operand) is .Some(.Number(x)) { .Some(.Number(truth(x == 0.0))) } else { .None }
         .Negate(operand) => match s.known(operand)? {
@@ -194,6 +248,7 @@ priv fn Scope.known(s: Scope, e: Expr) -> Option<Literal> {
         }
         .Complement(operand) => if s.known(operand) is .Some(.Number(x)) { .Some(.Number(-1.0 - x)) } else { .None }
         .Ternary(condition, yes, no) => if s.known(condition) is .Some(.Number(x)) { s.known(if x == 0.0 { no } else { yes }) } else { .None }
+        .Otherwise(value, other) => if s.known(value) is .Some(.Number(x)) { if x == 0.0 { s.known(other) } else { .Some(.Number(x)) } } else { .None }
         _ => .None
     }
 }
@@ -205,6 +260,7 @@ priv fn Op.combine(op: Op, a: Literal, b: Literal) -> Option<Literal> {
         (.Add | .Sub, .Vector(v), .Vector(w)) => .Some(.Vector([op.apply(v[0], w[0]), op.apply(v[1], w[1]), op.apply(v[2], w[2])]))
         (.Mul | .Div, .Vector(v), .Number(x)) => .Some(.Vector([op.apply(v[0], x), op.apply(v[1], x), op.apply(v[2], x)]))
         (.Mul, .Number(x), .Vector(v)) => .Some(.Vector([x * v[0], x * v[1], x * v[2]]))
+        (.Cross, .Vector(v), .Vector(w)) => .Some(.Vector([v[1] * w[2] - v[2] * w[1], v[2] * w[0] - v[0] * w[2], v[0] * w[1] - v[1] * w[0]]))
         (.Mul, .Vector(v), .Vector(w)) => .Some(.Number(v[0] * w[0] + v[1] * w[1] + v[2] * w[2]))
         _ => .None
     }
@@ -214,7 +270,7 @@ priv fn Op.combine(op: Op, a: Literal, b: Literal) -> Option<Literal> {
 priv fn truth(is_so: bool) -> f32 { if is_so { 1.0 } else { 0.0 } }
 
 /// What an operator makes of two numbers. The bits are those of whole numbers.
-fn Op.apply(op: Op, a: f32, b: f32) -> f32 {
+pub fn Op.apply(op: Op, a: f32, b: f32) -> f32 {
     match op {
         .Mul => a * b
         .Div => a / b
@@ -224,6 +280,10 @@ fn Op.apply(op: Op, a: f32, b: f32) -> f32 {
         .BitOr => (a.to_i32() | b.to_i32()).to_f32()
         .BitXor => (a.to_i32() ^ b.to_i32()).to_f32()
         .BitClear => (a.to_i32() & ~b.to_i32()).to_f32()
+        // Bits that are moved further than all of them are gone.
+        .ShiftLeft => if b >= 0.0 && b < 32.0 { (a.to_i32().to_u32().to_u64() << b.to_u64() & 0xffff_ffff).to_u32().to_i32().to_f32() } else { 0.0 }
+        .ShiftRight => (a.to_i32() >> std.num.clamp(b, 0.0, 31.0).to_i32()).to_f32()
+        .Cross => 0.0
         .Mod => a - b * (a / b).to_i32().to_f32()
         .Eq => truth(a == b)
         .Ne => truth(a != b)

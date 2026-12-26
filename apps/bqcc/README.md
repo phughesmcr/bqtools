@@ -121,6 +121,7 @@ Both kinds take this too, as `fteqcc` does:
 | `float ALL = AXE \| SHOTGUN;` | Outside one, a first value can be worked out from numbers that are known |
 | `void f(float x) { … }` | The same as `void(float x) f = { … };` |
 | `enum Colour { RED, GREEN = 4 };` | Constants. `Colour` is another name for `float`, whatever type the `enum` says that it's made of |
+| `enumflags { A, B, C };` | Constants of a bit each: 1, 2 and 4 |
 | `enum class Shape { ROUND };` | The same, but the name is `Shape::ROUND` |
 | `vector v = {1, 2, 3};` | A list of what its parts start with |
 | `+=`, `-=`, `*=`, `/=`, `&=`, `\|=`, `^=`, `&~=` | `f().x += 1` calls `f` once. `(+)` is another way to write `\|=`, and `(-)` to write `&~=` |
@@ -142,17 +143,38 @@ Both kinds take this too, as `fteqcc` does:
 | `(entity)0`, `(float)x` | A zero can be made anything. Otherwise a cast only goes between types that could be assigned to each other |
 | `void() f = g;` in a function | A local can hold a function |
 | `for (float i = 0; i < 9; i++)` | `i` ends with the loop, and so does what's declared in its body |
-| `switch`, `break`, `continue` | A `case` can have any value, and is compared in turn. `default` can come anywhere. A `switch` or a condition on a `struct` or an array is refused, where `fteqcc` only warns |
+| `a ?: b` | `a` if it isn't zero, and `b` if it is. `a` is evaluated once |
+| `a, b` | Does `a`, and then gives `b`. In brackets or a condition, or in a `for`, as in `for (i = 0, j = 9; i < j; i++, j--)` |
+| `a << b`, `a >> b` | Bits, moved by whole numbers. `-5 >> 1` is `-3`, as it is with a whole number in C |
+| `v >< w` | The vector that's square to both |
+| `if not (x)` | The same as `if (!(x))` |
+| `goto end;`, `end:` | A label can be `:end` too |
+| `return = x;` | What a `return;` gives from then on, and the end of the function |
+| `(void(float x)) { … }` | A function with no name, as a value |
+| `switch`, `break`, `continue` | A `case` can have any value, and is compared in turn. `default` can come anywhere, and `case 1..5:` is for all numbers from 1 to 5. A `switch` or a condition on a `struct` or an array is refused, where `fteqcc` only warns |
 | A declaration without its `;`, at the end of a line | |
 | `const` | Nothing can assign to it, where `fteqcc` only warns |
 | `float A = 1;`, twice | The second one changes nothing, if the value is the same |
 | `nosave` | Saved games leave it out |
-| `__used` | Changes nothing, as every name is kept |
 | `.float t_length = length;` | Another name for the field `length`, which a level can use as well. It has to come before anything that uses it |
 | `.__variant field` | A parameter that takes any field, and `__variant x` one that takes any value but a `struct`. A function can only pass it on. One that returns a `__variant` gives whatever is wanted where it's called |
+| `void(__inout float a, __out float b) f` | `f(x, y)` changes `x` and `y`, which can be anything that's assigned to. `b` is 0 at first, where `fteqcc` has what was there before |
+| More than 8 parameters | For the program's own functions, up to 64 |
+| `0` | None, for a string, an entity, a field or a function |
+| `"one" "two"` | One string. So is `R"(C:\new)"`, whose `\` are as they are |
 | `"\bGold\b key"` | `\b` or `\s` starts bronze letters, and ends them. A string can also have [these characters](#characters-in-a-string) |
 | `$flush` | The frames that later `$frame` lines name count from zero again |
-| `var` | A function declared with it is a variable, which holds none until something is assigned to it. Otherwise it changes nothing |
+| `var` | A function or a field declared with it is a variable, which holds none until something is assigned to it. Otherwise it changes nothing |
+| `static` | Outside a function, a name that only its own file knows, with those that this includes. In one, a variable that keeps its value from call to call |
+| `extern` | Something else has the function, so it needs no body |
+| `__weak` | Another body can take the place of this one, whichever comes first |
+| `__wrap` | The function calls what it was before by the name `prior` |
+| `__accumulate` | [The body follows](#a-body-after-another) those that the function has |
+| `__deprecated("use f")` | What uses the name gets a warning |
+| `strip` | The body or the first value is left out |
+| `inline`, `shared`, `noref`, `nonstatic`, `__used` | Change nothing |
+
+A function that nothing uses needs no body, but with `--std=qcc`.
 
 None of these words is reserved: each is a name wherever it couldn't mean anything else, and Quake's own `break ()` is still a call.
 
@@ -161,6 +183,15 @@ None of these words is reserved: each is a name wherever it couldn't mean anythi
 An engine's function can give an `int`, such as `getstati`, or take one. `bqcc` keeps it in a variable, passes it on, and tests it in an `if`. Where a `float` is wanted, it calls the program's own `float(int) itof`, as `fteqcc` does, and refuses the program if there's none. That's for an argument, a `return`, an assignment, a local's first value and `(float)i`.
 
 The other way takes a call, such as `ftoi(x)`, but for `(int)0`. No operator takes an `int`, and nor does `switch`: `(float)i + 1` works, and `i + 1` is refused. A saved game leaves out an `int`, as it has no way to write one.
+
+### A body after another
+
+```c
+void() PlayerPreThink = { … };
+__accumulate void() PlayerPreThink = { … };
+```
+
+Each part has its own names for the parameters, and its own locals. A `return` ends only the part that it's in. In `fteqcc` it ends the function, so that what one mod returns early from leaves out what the next adds. The function returns what the last part does that says so.
 
 ### Characters in a string
 
@@ -173,6 +204,7 @@ The other way takes a call, such as `ftoi(x)`, but for `(int)0`. No operator tak
 | `\<` `\-` `\>` | The left end of a line, its middle and its right end |
 | `\(` `\=` `\)` `\+` | The same for a slider, and its knob |
 | `\x1c` `\{28}` `\{x1c}` | A character by its number, from 1 to 255 |
+| `\u20ac` `\U0001f600` | A character of Unicode, as UTF-8 |
 
 ## How close it is to qcc
 

@@ -36,6 +36,17 @@ pub fn Compiler.expr(mut c: Compiler, e: quakec.Expr) -> Value {
             let from = if to is .Vector && value.kind is .Literal(.Number(_)) { c.expr(nothing()) } else { c.converted(c.expr(value), to) }
             Value { at: from.at, ty: to }
         }
+        .Otherwise(value, other) => c.otherwise(value, other)
+        .Sequence(first, second) => {
+            c.run(first)
+            c.expr(second)
+        }
+        .Function(ty, body) => {
+            // No name in a program has a `{` in it.
+            let i = c.define_global("{${c.defs.len()}}", c.scope.resolve(ty))
+            c.unnamed.push((i, body.get()))
+            Value { at: c.defs[i].at, ty: c.defs[i].ty.clone() }
+        }
     }
 }
 
@@ -67,7 +78,8 @@ priv fn written_number(e: quakec.Expr) -> Option<f32> {
 /// The value as what `want` is, where `quakec.check` takes another type for it. A call makes an `int` a
 /// `float`, and anything else has the same words.
 pub fn Compiler.converted(mut c: Compiler, value: Value, want: quakec.Type) -> Value {
-    if value.ty is .Variant { return Value { at: value.at, ty: want.clone() } }
+    // A `0` is none of whatever it's wanted for.
+    if value.ty is .Variant || value.ty is .Float && want is .Str | .Entity | .Field(_) | .Function(_, _) { return Value { at: value.at, ty: want.clone() } }
     if !needs_itof(value.ty, want) { return value.clone() }
     let blocks = c.scope.step_out()
     let itof = c.value_of_name("itof")
@@ -91,8 +103,13 @@ priv fn Compiler.call(mut c: Compiler, callee: quakec.Expr, arguments: [quakec.E
     let function = c.expr(callee)
     let params: Vec<quakec.Param> = if function.ty is .Function(_, quakec.Params { list, .. }) { list.clone() } else { [] }
     let values: Vec<Value> = []
+    let outs: Vec<(u64, Target)> = []
     for argument in arguments {
-        c.argument(argument, params, mut values)
+        if values.len() < params.len() && params[values.len()].passing != .In {
+            c.changing_argument(argument, params[values.len()], mut values, mut outs)
+        } else {
+            c.argument(argument, params, mut values)
+        }
     }
     let left_out = defaults(params, arguments.len())
     if !left_out.is_empty() {
@@ -108,9 +125,46 @@ priv fn Compiler.call(mut c: Compiler, callee: quakec.Expr, arguments: [quakec.E
             c.pass(values[i], i)
         }
     }
-    c.emit(Instruction { code: CALLS[values.len()], a: function.at })
+    c.emit(Instruction { code: CALLS[std.num.min(values.len(), progs.MAX_PARMS)], a: function.at })
     let ty: quakec.Type = if function.ty is .Function(result, _) { result.clone() } else { .Void }
-    Value { at: progs.RETURN, ty }
+    let result = Value { at: progs.RETURN, ty }
+    if outs.is_empty() { result } else { c.take_back(result, outs) }
+}
+
+/// Evaluates an argument that the function changes, and adds where that goes to `outs`. The function gets what's there, or
+/// zero if it only gives.
+priv fn Compiler.changing_argument(mut c: Compiler, e: quakec.Expr, param: quakec.Param, mut values: Vec<Value>, mut outs: Vec<(u64, Target)>) {
+    for earlier in mut values {
+        earlier = c.hold(earlier, e)
+    }
+    c.note_change(e)
+    let target = c.keep_target(c.target(e))
+    let value = c.expr(nothing())
+    if param.passing == .InOut {
+        if target is .Element { .. } {
+            for earlier in mut values {
+                earlier = c.keep(earlier)
+            }
+        }
+        value = c.load(target)
+    }
+    outs.push((values.len(), target))
+    values.push(value)
+}
+
+/// Gives a call's arguments what the function left in its parameters, and gives what it returned.
+priv fn Compiler.take_back(mut c: Compiler, result: Value, outs: [(u64, Target)]) -> Value {
+    let given = [Value { at: c.parameter(i), ty: target.type_of() } for (i, target) in outs]
+    let kept = result.clone()
+    // An array's element takes a call to change.
+    if outs.any({ out => out.1 is .Element { .. } }) {
+        if !(result.ty is .Void) { kept = c.duplicate(result) }
+        given = [c.duplicate(value) for value in given]
+    }
+    for i in 0..outs.len() {
+        c.store(outs[i].1, given[i])
+    }
+    kept
 }
 
 /// Evaluates an argument, and adds it to those before it.
@@ -149,7 +203,7 @@ priv fn defaults(params: [quakec.Param], given: u64) -> Vec<quakec.Expr> {
 priv fn nothing() -> quakec.Expr { expr(.Literal(.Vector([0.0, 0.0, 0.0]))) }
 
 /// Puts a value where a function finds its argument `i`. It's copied as three words, whatever its type.
-pub fn Compiler.pass(mut c: Compiler, value: Value, i: u64) { c.emit(Instruction { code: .StoreV, a: value.at, b: progs.parm(i) }) }
+pub fn Compiler.pass(mut c: Compiler, value: Value, i: u64) { c.emit(Instruction { code: .StoreV, a: value.at, b: c.parameter(i) }) }
 
 /// A value that's about to wait while `next` is evaluated, whose calls would put their own results in the same
 /// place as this one's.
@@ -206,6 +260,8 @@ pub fn Compiler.apply(mut c: Compiler, op: quakec.Op, a: Value, b: Value) -> Val
         }
         .BitXor => (c.apply(.BitOr, a, b), c.apply(.BitAnd, a, b))
         .BitClear => (a.clone(), c.apply(.BitAnd, a, b))
+        .ShiftLeft | .ShiftRight => return c.shift(op, a, b)
+        .Cross => return c.cross(a, b)
         _ => (a.clone(), b.clone())
     }
     let (code, ty) = binary(op, first.ty, second.ty)
@@ -220,6 +276,16 @@ priv fn Compiler.ternary(mut c: Compiler, condition: quakec.Expr, yes: quakec.Ex
     c.land(otherwise)
     let value = c.expr(no)
     c.copy_value(value, result)
+    c.land(end)
+    result
+}
+
+/// `value ?: other`: the value, unless it counts as false.
+priv fn Compiler.otherwise(mut c: Compiler, value: quakec.Expr, other: quakec.Expr) -> Value {
+    let result = c.duplicate(c.expr(value))
+    let end = c.leap(.If, c.truth(result, c.dialect.ifvector).at)
+    let instead = c.expr(other)
+    c.copy_value(instead, result)
     c.land(end)
     result
 }
