@@ -270,6 +270,7 @@ Both kinds take this too, as `fteqcc` does:
 | `a, b` | Does `a`, and then gives `b`. In brackets or a condition, or in a `for`, as in `for (i = 0, j = 9; i < j; i++, j--)` |
 | `a << b`, `a >> b` | Bits, moved by whole numbers. `-5 >> 1` is `-3`, as it is with a whole number in C |
 | `v >< w` | The vector that's square to both |
+| `v & w`, `v \| w`, `v ^ w`, `v &= w` | Each part of one with that of the other |
 | `if not (x)` | The same as `if (!(x))` |
 | `goto end;`, `end:` | A label can be `:end` too |
 | `return = x;` | What a `return;` gives from then on, and the end of the function |
