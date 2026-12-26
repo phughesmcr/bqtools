@@ -1,0 +1,157 @@
+namespace qcserver
+
+/// The room with two walls that can be seen: a floor 128 units wide, and the top of the cube. Both have the
+/// texture `metal`. The floor has light, in the usual style and half as much in style 1.
+priv fn walled_room() -> Level fails { bsp.Error, bsp.TooBig } {
+    let l = room_level(std.bytes.of_str(WORLDSPAWN))
+    l.textures = bsp.Textures.from_list([.Some(bsp.Texture { name: b"metal", width: 64, height: 32, mips: .None })])
+    l.tex_infos.push(bsp.TexInfo { s: bsp.vec3(1.0, 0.0, 0.0), s_offset: 0.0, t: bsp.vec3(0.0, -1.0, 0.0), t_offset: 0.0, texture: 0, flags: 0 })
+    l.light = Vec.from_fn(2 * 9 * 9) { i => if i < 9 * 9 { 100u8 } else { 50 } }
+    // No surface edge can be -0.
+    l.edges.push(bsp.Edge { from: 0, to: 0 })
+    add_square(mut l, 0, 0, 64.0, 0.0)
+    add_square(mut l, 1, 5, 7.0, 7.0)
+    l.faces[0].styles = [0, 1, 255, 255]
+    l.faces[0].light = 0
+    Level.from_bytes(l.to_bytes(.Version29)?)?
+}
+
+/// Adds a square that looks up from a node's plane, as the only wall of a model.
+priv fn add_square(mut l: bsp.Level, model: u64, node: u64, size: f32, z: f32) {
+    let first = l.vertices.len().to_u32()
+    let face = l.faces.len().to_u32()
+    l.faces.push(bsp.Face {
+        plane: l.nodes[node].plane, is_back: false, first_edge: l.surf_edges.len().to_u32(), edge_count: 4,
+        tex_info: 0, styles: [255; 4], light: -1,
+    })
+    for (x, y) in [(-size, -size), (-size, size), (size, size), (size, -size)] { l.vertices.push(bsp.vec3(x, y, z)) }
+    for i in 0u32..4 {
+        l.surf_edges.push(l.edges.len().to_i32())
+        l.edges.push(bsp.Edge { from: first + i, to: first + (i + 1) % 4 })
+    }
+    l.nodes[node].first_face = face
+    l.nodes[node].face_count = 1
+    l.models[model].first_face = face
+    l.models[model].face_count = 1
+}
+
+priv fn walled_server() -> Server needs { qcvm.Console } fails { progs.Error, bsp.Error, bsp.TooBig, qcvm.Fault.Kind } {
+    let sv = server_with(game_program(.Basic))?
+    let _ = sv.start_level("test", walled_room()?)?
+    sv
+}
+
+/// What a surface builtin returns, as a number and as a direction.
+priv fn Server.about(mut sv: Server, call: qcvm.SurfaceCall, args: Vec<qcvm.Arg>) -> f32 needs { qcvm.Console } fails { qcvm.Fault.Kind } {
+    sv.ask(.Surfaces(call), args)?
+    sv.vm.globals.float(progs.RETURN)
+}
+
+priv fn Server.place(mut sv: Server, call: qcvm.SurfaceCall, args: Vec<qcvm.Arg>) -> qcvm.Vec3 needs { qcvm.Console } fails { qcvm.Fault.Kind } {
+    sv.ask(.Surfaces(call), args)?
+    sv.vm.globals.vector(progs.RETURN)
+}
+
+test "a program can go round a wall" {
+    provide { qcvm.Console.Null } {
+        let sv = walled_server()?
+        let world: qcvm.Arg = .Entity(qcvm.WORLD)
+        assert sv.about(.CountCorners, [world.clone(), .Number(0.0)])? == 4.0
+        assert sv.place(.GetCorner, [world.clone(), .Number(0.0), .Number(2.0)])? == qcvm.vec3(64.0, 64.0, 0.0)
+        assert sv.place(.GetNormal, [world.clone(), .Number(0.0)])? == qcvm.vec3(0.0, 0.0, 1.0)
+        assert sv.about(.CountTriangles, [world.clone(), .Number(0.0)])? == 2.0
+        assert sv.place(.GetTriangle, [world.clone(), .Number(0.0), .Number(1.0)])? == qcvm.vec3(0.0, 2.0, 3.0)
+        // Neither the wall nor the corner is there.
+        for (wall, corner) in [(1.0f32, 0.0f32), (-1.0, 0.0), (0.0, 4.0), (0.0, -1.0)] {
+            assert sv.place(.GetCorner, [world.clone(), .Number(wall), .Number(corner)])? == qcvm.ZERO
+        }
+        assert sv.about(.CountCorners, [world.clone(), .Number(1.0)])? == 0.0
+    }
+}
+
+test "a program can ask what it's standing on, and where that is nearest" {
+    provide { qcvm.Console.Null } {
+        let sv = walled_server()?
+        let world: qcvm.Arg = .Entity(qcvm.WORLD)
+        let beside = qcvm.vec3(100.0, 20.0, 5.0)
+        assert sv.about(.FindNearest, [world.clone(), .Vector(beside)])? == 0.0
+        assert sv.place(.NearestPlace, [world.clone(), .Number(0.0), .Vector(beside)])? == qcvm.vec3(64.0, 20.0, 0.0)
+        assert sv.place(.NearestPlace, [world.clone(), .Number(0.0), .Vector(qcvm.vec3(3.0, 4.0, 5.0))])? == qcvm.vec3(3.0, 4.0, 0.0)
+        // The file's first texture goes by -1 too.
+        for wall in [0.0f32, -1.0] {
+            sv.ask(.Surfaces(.GetTexture), [world.clone(), .Number(wall)])?
+            assert std.bytes.eq(sv.vm.text(sv.vm.globals.word(progs.RETURN))?, "metal")
+        }
+        // Something that isn't made of walls has none.
+        let e = sv.vm.spawn()?
+        assert sv.about(.FindNearest, [.Entity(e), .Vector(beside)])? == -1.0
+        sv.ask(.Surfaces(.GetTexture), [.Entity(e), .Number(0.0)])?
+        assert sv.vm.globals.word(progs.RETURN) == 0
+    }
+}
+
+test "a trace says what's on the wall that it hit" {
+    provide { qcvm.Console.Null } {
+        let sv = walled_server()?
+        for (end, wanted) in [(-50.0f32, "metal"), (150.0, "")] {
+            sv.ask(.World(.TraceLine), [.Vector(qcvm.vec3(1.0, 2.0, 100.0)), .Vector(qcvm.vec3(1.0, 2.0, end)), .Number(0.0), .Entity(qcvm.WORLD)])?
+            for global in [qcvm.Global.TraceSurfacename, .TraceDphittexturename] {
+                assert std.bytes.eq(sv.vm.text(sv.vm.globals.word(sv.vm.at(global)?))?, wanted)
+            }
+        }
+    }
+}
+
+test "a door's walls are where the door is" {
+    provide { qcvm.Console.Null } {
+        let sv = walled_server()?
+        let door = sv.add_cube(qcvm.vec3(100.0, 0.0, 50.0))?
+        assert sv.place(.GetCorner, [.Entity(door), .Number(0.0), .Number(2.0)])? == qcvm.vec3(107.0, 7.0, 57.0)
+        assert sv.place(.NearestPlace, [.Entity(door), .Number(0.0), .Vector(qcvm.vec3(100.0, 0.0, 90.0))])? == qcvm.vec3(100.0, 0.0, 57.0)
+        // Turned a quarter to the left.
+        sv.vm.set_vector(door, .Angles, qcvm.vec3(0.0, 90.0, 0.0))?
+        let corner = sv.place(.GetCorner, [.Entity(door), .Number(0.0), .Number(2.0)])?
+        assert is_close(corner.x, 93.0) && is_close(corner.y, 7.0) && is_close(corner.z, 57.0)
+        let across = sv.place(.GetAttribute, [.Entity(door), .Number(0.0), .Number(0.0), .Number(1.0)])?
+        assert is_close(across.x, 0.0) && is_close(across.y, 1.0)
+    }
+}
+
+test "a corner says how the texture lies there" {
+    provide { qcvm.Console.Null } {
+        let sv = walled_server()?
+        let wanted = [
+            (0.0f32, qcvm.vec3(64.0, 64.0, 0.0)), (1.0, qcvm.vec3(1.0, 0.0, 0.0)), (2.0, qcvm.vec3(0.0, 1.0, 0.0)),
+            (3.0, qcvm.vec3(0.0, 0.0, 1.0)), (4.0, qcvm.vec3(1.0, -2.0, 0.0)), (5.0, qcvm.ZERO), (9.0, qcvm.ZERO),
+        ]
+        for (which, value) in wanted {
+            assert sv.place(.GetAttribute, [.Entity(qcvm.WORLD), .Number(0.0), .Number(2.0), .Number(which)])? == value
+        }
+    }
+}
+
+test "getlight is the light on the floor below, as bright as its styles are now" {
+    provide { qcvm.Console.Null } {
+        let sv = walled_server()?
+        let above: qcvm.Arg = .Vector(qcvm.vec3(10.0, 10.0, 200.0))
+        // Without a pattern a style is at `m`, which the engines make a little brighter than it was measured.
+        let usual = 12.0f32 * 22.0 / 256.0
+        assert is_close(sv.about(.GetLight, [above.clone()])?, 150.0 * usual)
+        sv.ask(.Effects(.LightStyle), [.Number(1.0), .Text("a")])?
+        assert is_close(sv.about(.GetLight, [above.clone()])?, 100.0 * usual)
+        sv.ask(.Effects(.LightStyle), [.Number(0.0), .Text("z")])?
+        assert is_close(sv.about(.GetLight, [above.clone()])?, 100.0 * 25.0 * 22.0 / 256.0)
+        // Inside the floor there's nothing below.
+        assert sv.about(.GetLight, [.Vector(qcvm.vec3(10.0, 10.0, -5.0))])? == 0.0
+    }
+}
+
+test "a level whose tables for drawing are damaged has no walls, and plays" {
+    provide { qcvm.Console.Null } {
+        let d = room_bytes(std.bytes.of_str(WORLDSPAWN))
+        let l = bsp.Level.from_bytes(d)?
+        l.surf_edges = [5]
+        let level = Level.from_bytes(l.to_bytes(.Version29)?)?
+        assert level.surfaces.level.faces.is_empty() && level.surfaces.level.surf_edges.is_empty()
+    }
+}

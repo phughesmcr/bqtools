@@ -1,0 +1,180 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Follows pr_bgcmd.c and gl_rlight.c in FTEQW. Copyright id Software and others: see COPYRIGHT.
+
+/// What a level's walls look like, for programs that ask. Nothing in the game's own rules needs it.
+namespace qcserver
+
+/// The walls of a file, with their textures and the light on them.
+pub struct Surfaces {
+    /// Only the tables that say where the walls are, what is on them and how bright they are.
+    priv level: bsp.Level = bsp.Level {}
+    priv textures: Vec<Texture> = []
+}
+
+priv struct Texture {
+    name: Vec<u8>
+    width: f32
+    height: f32
+}
+
+/// The walls of one model in a file, and the tree that they are in.
+@derive(Copy)
+pub struct FaceRange {
+    pub root: bsp.Child = .Leaf(0)
+    pub first: u64 = 0
+    pub count: u64 = 0
+}
+
+/// The blocks with a finer grid for the light, or with other styles.
+priv const LIGHT_BLOCKS: [str; 4] = ["LMSHIFT", "DECOUPLED_LM", "LMOFFSET", "LMSTYLE"]
+
+pub fn Surfaces.from_file(file: bsp.File) -> Surfaces fails { bsp.Error } {
+    let textures = file.textures()?
+    Surfaces {
+        level: bsp.Level {
+            game: file.format().game(),
+            planes: file.planes()?,
+            vertices: file.vertices()?,
+            nodes: file.nodes()?,
+            tex_infos: file.tex_infos()?,
+            faces: file.faces()?,
+            light: file.table(.Light).to_vec(),
+            edges: file.edges()?,
+            surf_edges: file.surf_edges()?,
+            blocks: [
+                bsp.Block { name: std.bytes.of_str(name), data: data.to_vec() }
+                for name in LIGHT_BLOCKS if file.block(name) is .Some(data)
+            ],
+        },
+        textures: Vec.from_fn(textures.len()) { i =>
+            let .Some(texture) = textures.get(i) else { return Texture { name: [], width: 0.0, height: 0.0 } }
+            Texture { name: texture.name.to_vec(), width: texture.width.to_f32(), height: texture.height.to_f32() }
+        },
+    }
+}
+
+/// The name of a texture, by its number in the file. It's empty if there is none.
+fn Surfaces.texture_name(s: Surfaces, i: u64) -> Vec<u8> { if i < s.textures.len() { s.textures[i].name.clone() } else { [] } }
+
+priv fn Surfaces.tex_info(s: Surfaces, face: u64) -> bsp.TexInfo {
+    s.level.tex_infos[s.level.faces[face].tex_info.to_u64()]
+}
+
+/// The number of the texture on a face. Nobody has checked that there is one.
+fn Surfaces.texture_of(s: Surfaces, face: u64) -> u64 { s.tex_info(face).texture.to_u64() }
+
+/// The corners of a face, clockwise for those who look at it.
+fn Surfaces.corners(s: Surfaces, face: u64) -> Vec<qcvm.Vec3> {
+    let it = s.level.faces[face]
+    Vec.from_fn(it.edge_count.to_u64()) { i => vector(s.level.corner(it, i.to_u32())) }
+}
+
+/// Which way a face looks.
+fn Surfaces.normal(s: Surfaces, face: u64) -> qcvm.Vec3 {
+    let it = s.level.faces[face]
+    let normal = vector(s.level.planes[it.plane.to_u64()].normal)
+    if it.is_back { qcvm.ZERO.sub(normal) } else { normal }
+}
+
+/// Which way the texture's columns and rows run along a face, a unit long. The rows count downwards, so
+/// the second is up.
+fn Surfaces.texture_axes(s: Surfaces, face: u64) -> (qcvm.Vec3, qcvm.Vec3) {
+    let info = s.tex_info(face)
+    let normal = s.normal(face)
+    let along = [v.sub(normal.scale(v.dot(normal))).normalized() for v in [vector(info.s), qcvm.ZERO.sub(vector(info.t))]]
+    (along[0], along[1])
+}
+
+/// The place in its texture that a point of a face has, where 1 is the texture's width or height.
+fn Surfaces.texture_place(s: Surfaces, face: u64, p: qcvm.Vec3) -> (f32, f32) {
+    let info = s.tex_info(face)
+    let (across, down) = (vector(info.s).dot(p) + info.s_offset, vector(info.t).dot(p) + info.t_offset)
+    let .Some(texture) = s.textures.get_view(info.texture.to_u64()) else { return (across, down) }
+    if texture.width == 0.0 || texture.height == 0.0 { return (across, down) }
+    (across / texture.width, down / texture.height)
+}
+
+/// The point of a face that is nearest to `p`.
+fn Surfaces.nearest_place(s: Surfaces, face: u64, p: qcvm.Vec3) -> qcvm.Vec3 {
+    let corners = s.corners(face)
+    if corners.is_empty() { return p }
+    let plane = s.level.planes[s.level.faces[face].plane.to_u64()]
+    let normal = vector(plane.normal)
+    let flat = p.sub(normal.scale(normal.dot(p) - plane.dist))
+    let (is_left, is_right) = (false, false)
+    let best = corners[0]
+    for i in 0..corners.len() {
+        let from = corners[i]
+        let way = corners[(i + 1) % corners.len()].sub(from)
+        let side = way.cross(flat.sub(from)).dot(normal)
+        is_left = is_left || side > 0.0
+        is_right = is_right || side < 0.0
+        let along = if way.is_zero() { 0.0 } else { std.num.clamp(flat.sub(from).dot(way) / way.dot(way), 0.0, 1.0) }
+        let on_edge = from.add(way.scale(along))
+        if distance_squared(on_edge, flat) < distance_squared(best, flat) { best = on_edge }
+    }
+    // A point beside no edge is on the face itself.
+    if is_left && is_right { best } else { flat }
+}
+
+priv fn distance_squared(a: qcvm.Vec3, b: qcvm.Vec3) -> f32 {
+    let way = a.sub(b)
+    way.dot(way)
+}
+
+/// The face of a model that is nearest to `p`, and of several the first.
+///
+/// All faces of a node lie on its plane. So whatever is behind a plane further away than the best so far
+/// can be left out, and a level with many thousands of faces takes a look at a few.
+fn Surfaces.nearest(s: Surfaces, faces: FaceRange, p: qcvm.Vec3) -> Option<u64> {
+    if p.has_nan() { return .None }
+    let best: Option<u64> = .None
+    let least = std.f32.INFINITY
+    let todo: Vec<(bsp.Child, f32)> = [(faces.root, 0.0)]
+    // A damaged tree can lead to the same nodes again and again.
+    for _ in 0..s.level.nodes.len() * 2 + 1 {
+        let .Some((child, away)) = (try todo.pop()).ok() else { break }
+        if away > least { continue }
+        let .Node(i) = child else { continue }
+        let node = s.level.nodes[i.to_u64()]
+        let plane = s.level.planes[node.plane.to_u64()]
+        let height = vector(plane.normal).dot(p) - plane.dist
+        let (near, far) = if height >= 0.0 { (node.front, node.back) } else { (node.back, node.front) }
+        todo.push((far, std.num.max(away, height * height)))
+        todo.push((near, away))
+        if height * height > least { continue }
+        for face in node.first_face.to_u64()..(node.first_face + node.face_count).to_u64() {
+            let distance = distance_squared(s.nearest_place(face, p), p)
+            let is_better = distance < least || distance == least && face < (best ?? 0)
+            if is_better && face >= faces.first && face < faces.first + faces.count {
+                best = .Some(face)
+                least = distance
+            }
+        }
+    }
+    best
+}
+
+/// How bright a face is at `p`, which is on it. 255 is as bright as the light table goes. `strength` says how bright each
+/// light style is at the moment, where 1 is as it was measured. Without any light in the level, everything is bright.
+fn Surfaces.light_at(s: Surfaces, face: u64, p: qcvm.Vec3, strength: (u8) -> f32) -> f32 {
+    if s.level.light.is_empty() { return 255.0 }
+    let map = s.level.light_map(face)
+    let info = s.tex_info(face)
+    let (across, down) = if map.axes is .Some(axes) {
+        (vector(axes.s).dot(p) + axes.s_offset, vector(axes.t).dot(p) + axes.t_offset)
+    } else {
+        let step = (1u64 << map.shift).to_f32()
+        let (column, row) = (vector(info.s).dot(p) + info.s_offset, vector(info.t).dot(p) + info.t_offset)
+        ((column - map.s.to_f32()) / step, (row - map.t.to_f32()) / step)
+    }
+    let lit = s.level.lit_face(face)
+    let light: f32 = 0.0
+    for style in 0u64..4 {
+        let .Some(samples) = s.level.samples(lit, map, style) else { break }
+        let x = std.num.min(std.f32.max(across, 0.0).to_u64(), map.width.to_u64() - 1)
+        let y = std.num.min(std.f32.max(down, 0.0).to_u64(), map.height.to_u64() - 1)
+        light += samples[y * map.width.to_u64() + x].to_f32() * strength(lit.styles[style])
+    }
+    light
+}
