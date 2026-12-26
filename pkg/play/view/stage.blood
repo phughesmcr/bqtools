@@ -11,13 +11,13 @@ pub struct Stage {
     priv hand: Hand = Hand {}
     priv actors: Vec<Actor> = []
     priv blazes: Vec<Blaze> = []
-    priv dust: particles.Particles = particles.Particles.new(1)
+    priv dust: particles.Particles
     /// Up to when the particles have moved, in the game's time.
     priv time: f64
     priv random: std.rand.Rng = std.rand.seeded(1)
-    /// Torches and all else that the game has handed over for good. The `age` of each is what it's ahead of the others, so
-    /// that they don't flicker in step.
-    priv fixtures: Vec<render.Thing> = []
+    priv fixtures: Vec<Standing> = []
+    /// What goes on in Hexen II besides.
+    priv spectacle: Spectacle = Spectacle {}
     /// The time that liquids and flickering lights show, and whether a frame has come since.
     priv flow_time: f64
     priv is_new: bool = true
@@ -28,13 +28,22 @@ pub struct Stage {
     priv is_followed: bool = false
 }
 
+/// A torch or something else that the game has handed over for good.
+priv struct Standing {
+    /// Its `age` is what it's ahead of the others, so that they don't flicker in step.
+    thing: render.Thing
+    costume: Costume
+    looks: qcserver.Looks
+}
+
 /// A level where the player sees `view` now. `lasting` is what has happened in it and still counts:
 /// `qcserver.Server.lasting_events`.
 pub fn Stage.new(move scenery: Scenery, player: qcvm.Entity, view: qcserver.View, lasting: [qcserver.Event]) -> Stage {
     let eyes = Eyes.new(view, player, view.time)
     let nowhere = bsp.vec3(0.0, 0.0, 0.0)
     let scene = render.Scene { camera: render.Camera { eye: nowhere, angles: nowhere } }
-    let s = Stage { scenery, player, clock: Clock.new(view.time), eyes, time: view.time, flow_time: view.time, scene, camera: view.camera.entity }
+    let dust = if scenery.is_hexen { particles.Particles.for_hexen(1) } else { particles.Particles.new(1) }
+    let s = Stage { scenery, player, clock: Clock.new(view.time), eyes, dust, time: view.time, flow_time: view.time, scene, camera: view.camera.entity }
     for event in lasting { s.hear(event) }
     s.hand.see(view.status, view.time)
     follow(mut s.actors, view.things, view.time, view.time)
@@ -67,14 +76,19 @@ priv fn Stage.hear(mut s: Stage, event: qcserver.Event) {
         .Static { model, frame, skin, origin, angles, looks, .. } => {
             let .Some(costume) = s.scenery.costume(model) else { return }
             let age = s.random.below(100).to_f32() / 10.0
-            s.fixtures.push(render.Thing {
+            let thing = render.Thing {
                 shape: costume.shape, place: as_bsp(origin), angles: as_bsp(angles), frame: frame.to_u32(), skin: skin.to_u32(), age,
                 glows: costume.glows || looks.glows, scale: looks.scale, strength: looks.strength, adds: looks.adds, tint: as_tint(looks.tint),
-            })
+            }
+            s.fixtures.push(Standing { thing, costume, looks })
+        }
+        .Hexen { to, what } => if to.reaches(s.player) {
+            let home: Option<bsp.Vec3> = if what is .Stream(stream) { s.pose_of(stream.entity) } else { .None }
+            s.spectacle.hear(what, home, s.scenery, mut s.dust, s.time)
         }
         _ => {
             scatter(mut s.dust, event)
-            if Blaze.from_event(event, s.time) is .Some(blaze) { s.blazes.push(blaze) }
+            if Blaze.from_event(event, s.time) is .Some(blaze) { s.blazes.push(if s.scenery.is_hexen { blaze.in_hexen() } else { blaze }) }
         }
     }
 }
@@ -82,13 +96,15 @@ priv fn Stage.hear(mut s: Stage, event: qcserver.Event) {
 /// Lights up a shot, in place of the last one by the same shooter.
 priv fn Stage.fire(mut s: Stage, shooter: qcserver.Thing) {
     s.blazes.retain { blaze => blaze.gun != .Some(shooter.entity) }
-    s.blazes.push(Blaze.from_shot(shooter, mut s.random, s.time))
+    let blaze = Blaze.from_shot(shooter, mut s.random, s.time)
+    s.blazes.push(if s.scenery.is_hexen { blaze.in_hexen() } else { blaze })
 }
 
 /// Lets time pass for the particles, and has whatever flies leave more of them behind.
 priv fn Stage.go_on(mut s: Stage, now: f64) {
     let time = s.clock.at(now)
-    s.dust.advance(time - s.time)
+    let passed = time - s.time
+    s.dust.advance(passed)
     s.time = time
     s.blazes.retain { blaze => blaze.at(time) is .Some(_) }
     for actor in mut s.actors {
@@ -97,7 +113,9 @@ priv fn Stage.go_on(mut s: Stage, now: f64) {
         let .Some(costume) = s.scenery.costume_of(id) else { continue }
         if costume.trail != .None { actor.leave_trail(costume.trail, mut s.dust, time) }
         if actor.thing.effects & qcserver.EF_BRIGHTFIELD != 0 { s.dust.shell(actor.motion.at(time).place) }
+        if actor.thing.effects & qcserver.EF_DARKFIELD != 0 && passed > 0.0 { s.dust.darken(actor.motion.at(time).place) }
     }
+    s.spectacle.go_on(s.scenery, mut s.dust, s.scene.camera.eye, time)
 }
 
 /// How the player looks at it.
@@ -166,10 +184,15 @@ priv fn Stage.may_show(s: Stage, actor: Actor, drawn: render.Picture) -> bool {
     if !s.is_moving_now(actor, s.time) { return false }
     let (now, end) = (actor.motion.at(s.time), actor.motion.end())
     // Its light can be on a wall that shows.
-    if glow_light(actor.thing.effects, now.place, 0.0) is .Some(_) || s.is_rocket(actor) { return true }
+    if !s.lamps_of(actor, now.place, 0.0).is_empty() { return true }
     let .Some(costume) = s.costume_on(actor) else { return false }
     let nowhere = bsp.vec3(0.0, 0.0, 0.0)
-    let (low, high) = s.scenery.world.room_of(costume.shape, now.angles != nowhere || end.angles != nowhere, actor.thing.looks.scale)
+    let thing = render.Thing { shape: costume.shape, place: now.place, scale: actor.thing.looks.scale }
+    s.scenery.wardrobe.put_on(mut thing, costume, actor.thing.looks, s.scene.camera.eye, s.time)
+    let is_turned = costume.hovers || now.angles != nowhere || end.angles != nowhere
+    let (low, high) = s.scenery.world.room_of(costume.shape, is_turned, thing.scale, thing.growth)
+    // An item that hovers goes up and down by itself.
+    if costume.hovers { low.z -= HOVER; high.z += HOVER }
     s.scenery.renderer.may_show(drawn, now.place.min(end.place).add(low), now.place.max(end.place).add(high))
 }
 
@@ -186,10 +209,20 @@ pub fn Stage.time(s: Stage) -> f64 { s.time }
 priv fn Stage.set_things(mut s: Stage, bolts: [Bolt]) {
     let time = s.time
     s.scene.things.clear()
-    for thing in s.fixtures { s.scene.things.push(render.Thing { age: thing.age + s.flow_time.to_f32(), ..thing }) }
-    for actor in s.actors {
-        if s.costume_on(actor) is .Some(costume) { s.scene.things.push(actor.shown(costume, time)) }
+    let eye = s.scene.camera.eye
+    for one in s.fixtures {
+        let thing = render.Thing { age: one.thing.age + s.flow_time.to_f32(), ..one.thing }
+        s.scenery.wardrobe.put_on(mut thing, one.costume, one.looks, eye, s.flow_time)
+        s.scene.things.push(move thing)
     }
+    for actor in s.actors {
+        let .Some(costume) = s.costume_on(actor) else { continue }
+        let thing = actor.shown(costume, time)
+        s.scenery.wardrobe.put_on(mut thing, costume, actor.thing.looks, eye, time)
+        s.scene.things.push(move thing)
+    }
+    let homes = [s.pose_of(entity) for entity in s.spectacle.anchors()]
+    s.spectacle.show(mut s.scene.things, s.scenery, mut s.dust, eye, time, homes)
     for bolt in bolts {
         // Lightning from the player's own gun stays with the player, who may have moved since.
         let start = if bolt.entity == s.player { s.place_of(bolt.entity) ?? bolt.start } else { bolt.start }
@@ -197,7 +230,12 @@ priv fn Stage.set_things(mut s: Stage, bolts: [Bolt]) {
     }
 }
 
-/// Whether a thing shows in the level, seen from where the camera is.
+/// What a thing looks like, if it's one that shows in the level from where the camera is.
+priv fn Stage.costume_on(s: Stage, actor: Actor) -> Option<Costume> {
+    if !s.shows(actor.thing) { return .None }
+    s.scenery.costume_for(actor.thing)
+}
+
 priv fn Stage.shows(s: Stage, thing: qcserver.Thing) -> bool {
     if thing.entity == s.camera && !s.is_followed || thing.effects & qcserver.EF_NODRAW != 0 { return false }
     match thing.placing {
@@ -207,14 +245,14 @@ priv fn Stage.shows(s: Stage, thing: qcserver.Thing) -> bool {
     }
 }
 
-/// What a thing looks like, if it's one that shows.
-priv fn Stage.costume_on(s: Stage, actor: Actor) -> Option<Costume> {
-    if !s.shows(actor.thing) { return .None }
-    s.scenery.costume_for(actor.thing)
-}
-
-priv fn Stage.is_rocket(s: Stage, actor: Actor) -> bool {
-    actor.thing.model is .Some(id) && s.scenery.costume_of(id) is .Some(costume) && costume.trail == .Rocket
+/// The lights that a thing gives at that place: by its `effects`, and by what it leaves behind.
+priv fn Stage.lamps_of(s: Stage, actor: Actor, place: bsp.Vec3, flicker: f32) -> Vec<render.Lamp> {
+    let trail = if actor.thing.model is .Some(id) && s.scenery.costume_of(id) is .Some(costume) { costume.trail } else { models.Trail.None }
+    if s.scenery.is_hexen { return hexen_lamps(actor.thing.effects, trail, place, flicker) }
+    let lamps: Vec<render.Lamp> = []
+    if glow_light(actor.thing.effects, place, flicker) is .Some(lamp) { lamps.push(lamp) }
+    if trail == .Rocket { lamps.push(rocket_light(place, flicker)) }
+    lamps
 }
 
 /// Lights up all that gives light now. What doesn't show itself can still glow.
@@ -224,28 +262,40 @@ priv fn Stage.set_lamps(mut s: Stage) {
         if actor.is_held() { continue }
         let place = actor.motion.at(s.time).place
         let flicker = flicker_of(actor.thing.entity, s.time)
-        if glow_light(actor.thing.effects, place, flicker) is .Some(lamp) { s.scene.lamps.push(lamp) }
-        if s.is_rocket(actor) { s.scene.lamps.push(rocket_light(place, flicker)) }
+        s.scene.lamps.append_move(s.lamps_of(actor, place, flicker))
     }
+    s.spectacle.add_lamps(mut s.scene.lamps, s.time)
 }
 
 /// Puts the weapon in the player's hand, for somebody who looks like that, and whatever else the program wants there.
 priv fn Stage.add_held(mut s: Stage, look: Pose) {
     let .Some(head) = s.eyes.hand(look) else { return }
-    if s.hand.model is .Some(model) && s.scenery.costume_of(model) is .Some(costume) { s.scene.things.push(s.hand.shown(costume, head, s.time)) }
+    let wardrobe = s.scenery.wardrobe
+    if s.hand.model is .Some(model) && s.scenery.costume_of(model) is .Some(costume) {
+        let thing = s.hand.shown(costume, head, s.time)
+        // It shines as the player does.
+        let shine = for actor in s.actors { if actor.thing.entity == s.player { break actor.thing.looks.shine } } else { qcserver.Shine.Plain }
+        wardrobe.put_on(mut thing, costume, qcserver.Looks { shine, shade: s.spectacle.weapon_shade }, look.place, s.time)
+        s.scene.things.push(move thing)
+    }
     for actor in s.actors {
         if !actor.is_held() || actor.thing.effects & qcserver.EF_NODRAW != 0 { continue }
-        if actor.thing.model is .Some(id) && s.scenery.costume_of(id) is .Some(costume) { s.scene.things.push(actor.held(costume, head, s.time)) }
+        let .Some(id) = actor.thing.model else { continue }
+        let .Some(costume) = s.scenery.costume_of(id) else { continue }
+        let thing = actor.held(costume, head, s.time)
+        wardrobe.put_on(mut thing, costume, actor.thing.looks, look.place, s.time)
+        s.scene.things.push(move thing)
     }
 }
 
 /// Where a thing shows.
 priv fn Stage.place_of(s: Stage, entity: qcvm.Entity) -> Option<qcvm.Vec3> {
-    for actor in s.actors {
-        if actor.thing.entity != entity { continue }
-        let place = actor.motion.at(s.time).place
-        return .Some(qcvm.vec3(place.x, place.y, place.z))
-    }
+    let place = s.pose_of(entity)?
+    .Some(qcvm.vec3(place.x, place.y, place.z))
+}
+
+priv fn Stage.pose_of(s: Stage, entity: qcvm.Entity) -> Option<bsp.Vec3> {
+    for actor in s.actors { if actor.thing.entity == entity { return .Some(actor.motion.at(s.time).place) } }
     .None
 }
 
@@ -256,11 +306,11 @@ pub fn Stage.goes_on(s: Stage, now: f64) -> bool { s.clock.is_running(now) }
 /// flows can wait for that.
 pub fn Stage.is_moving(s: Stage, now: f64) -> bool {
     let time = s.clock.at(now)
-    s.goes_on(now) && (s.scenery.weather.is_changing(time) || s.eyes.are_moving(time) || s.hand.is_moving(time) || !s.blazes.is_empty() || s.dust.count() > 0 || s.actors.any { actor => !actor.is_hidden && s.is_moving_now(actor, time) })
+    s.goes_on(now) && (s.scenery.weather.is_changing(time) || s.eyes.are_moving(time) || s.hand.is_moving(time) || !s.blazes.is_empty() || s.dust.count() > 0 || s.spectacle.is_busy() || s.actors.any { actor => !actor.is_hidden && s.is_moving_now(actor, time) })
 }
 
 priv fn Stage.is_moving_now(s: Stage, actor: Actor, time: f64) -> bool {
-    actor.is_moving(time) || s.costume_on(actor) is .Some(costume) && s.scenery.world.spins(costume.shape)
+    actor.is_moving(time) || s.costume_on(actor) is .Some(costume) && (costume.hovers || s.scenery.world.spins(costume.shape))
 }
 
 /// Whether there's a thing or a weapon whose model wasn't there yet when the scenery was read, or not in those colours.

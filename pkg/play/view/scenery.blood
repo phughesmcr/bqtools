@@ -12,6 +12,12 @@ pub struct Costume {
     pub trail: models.Trail = .None
     /// Whether it gives its own light, as flames do.
     pub glows: bool = false
+    /// Whether it hangs in the air, turns and glows, as items do in Hexen II.
+    pub hovers: bool = false
+    /// Whether it always turns to the eye.
+    pub faces_eye: bool = false
+    /// How many frames a sprite or a model has.
+    pub frames: u32 = 1
 }
 
 pub struct Scenery {
@@ -19,6 +25,9 @@ pub struct Scenery {
     pub renderer: render.Renderer
     /// The level's fog, and what it says about its liquids.
     pub weather: Weather
+    /// Whether this is Hexen II, and what things can wear there.
+    pub is_hexen: bool
+    pub wardrobe: Wardrobe = Wardrobe {}
     /// Whether newer models stand for the old ones, if the game has some.
     pub with_remakes: bool
     /// By the names of the models. One that can't be drawn is here too, with nothing.
@@ -40,6 +49,8 @@ priv struct Dye { model: qcserver.ModelId, colours: i32 }
 priv const MOST_DYED: u64 = 64
 
 priv const PALETTE: str = "gfx/palette.lmp"
+/// Its last byte says how many colours of the palette are bright in the dark.
+priv const SHADES: str = "gfx/colormap.lmp"
 
 /// The models that burn with a flame of their own.
 priv const FLAMES: [str; 2] = ["progs/flame.mdl", "progs/flame2.mdl"]
@@ -48,8 +59,13 @@ priv const FLAMES: [str; 2] = ["progs/flame.mdl", "progs/flame2.mdl"]
 pub fn Scenery.load(game: engine.Game, with_remakes: bool = true) -> Scenery needs { std.sys.Fs, std.tasks.Tasks } fails { Undrawable } {
     try {
         let map = "maps/${game.map}.bsp"
-        let files = game.read_files(names_of([PALETTE, lit_of(map)]))
-        let .Some(palette) = files.bytes.get_view(PALETTE) else { fail Undrawable { why: "$PALETTE is missing" } }
+        let is_hexen = game.server.is_hexen()
+        let wanted = names_of([PALETTE, SHADES, lit_of(map)])
+        if is_hexen { for name in wrap_names() { let _ = wanted.insert(name.clone()) } }
+        let files = game.read_files(wanted)
+        let .Some(colours) = files.bytes.get_view(PALETTE) else { fail Undrawable { why: "$PALETTE is missing" } }
+        let palette = models.Palette.from_bytes(colours.view_of())?
+        if files.bytes.get_view(SHADES) is .Some(shades) { palette = (move palette).with_shades(shades.view_of()) }
         let file = game.read_map()?
         let level = read_level(file) catch { e => fail Undrawable { why: "$map: ${e.message()}" } }
         let lit = light_in(files, map, level.light.len())
@@ -57,8 +73,11 @@ pub fn Scenery.load(game: engine.Game, with_remakes: bool = true) -> Scenery nee
         let levels = [PictureNames.from_level(map, level.textures)]
         let damaged: Vec<str> = []
         let paintings = Album.read(game, levels, mut damaged).paintings(levels[0])
-        let world = render.World.new(move level, models.Palette.from_bytes(palette.view_of())?, lit, paintings)
-        let s = Scenery { renderer: render.Renderer.new(world), world: move world, weather, with_remakes, costumes: Map.new(), damaged }
+        let world = render.World.new(move level, palette, lit, paintings)
+        let wardrobe = if is_hexen { Wardrobe.read(files, palette, mut world) } else { Wardrobe {} }
+        let s = Scenery {
+            renderer: render.Renderer.new(world), world: move world, weather, is_hexen, wardrobe, with_remakes, costumes: Map.new(), damaged
+        }
         s.costumes.insert(move map, .Some(Costume { shape: .Brushes(0) }))
         let sky = s.weather.sky_name.clone()
         if !sky.is_empty() { s.set_sky(game, sky) }
@@ -88,8 +107,11 @@ pub fn Scenery.add_models(mut s: Scenery, game: engine.Game) needs { std.sys.Fs,
     // The first model is none at all, and has no name.
     let new = [name.clone() for name in names if !name.is_empty() && !s.costumes.contains(name)]
     // A program doesn't have to name what lightning is made of.
-    for name in links() { if !s.costumes.contains(name) { new.push(name.clone()) } }
+    let own = if s.is_hexen { hexen_parts() } else { links() }
+    for name in own { if !s.costumes.contains(name) && !new.contains(name) { new.push(name.clone()) } }
     let costumes = s.add(game, new, .None)
+    // Hexen II's demo and the game without its mission pack don't have all of them.
+    if s.is_hexen { s.missing.retain { name => names.any { named => named == name } } }
     for i in 0..new.len() { s.costumes.insert(new[i].clone(), costumes[i]) }
     s.numbered = [s.costumes.get(name) ?? .None for name in names]
     s.renderer = render.Renderer.new(s.world)
@@ -132,9 +154,9 @@ priv fn Scenery.add(mut s: Scenery, game: engine.Game, names: [str], dye: Option
     costumes
 }
 
-/// Reads one of Quake's levels. Those of other games have their light and pictures in other forms.
+/// Reads a level of Quake or Hexen II. Those of other games have their light and pictures in other forms.
 fn read_level(d: [u8]) -> bsp.Level fails { bsp.Error } {
-    if bsp.File.from_bytes(d)?.format().game() != .Quake { fail .Format }
+    if !(bsp.File.from_bytes(d)?.format().game() is .Quake | .Hexen2) { fail .Format }
     bsp.Level.from_bytes(d)?
 }
 
@@ -152,10 +174,18 @@ priv fn Scenery.dress(mut s: Scenery, name: str, move draft: Draft, drafts: Draf
             let newer = remake.and_then { move remake => worn(move remake, count, drafts.lumps, drafts.album) }
             let (model, paintings) = newer ?? (old, drafts.album.paintings(PictureNames.from_model(name, old)))
             if dye is .Some(colours) { model = model.dyed((colours >> 4).to_u8(), (colours & 15).to_u8()) }
-            let trail = model.trail
-            .Some(Costume { shape: s.world.add_model(move model, paintings), trail, glows: FLAMES.any { flame => flame == name } })
+            let costume = Costume {
+                shape: .Model(0), trail: model.trail, glows: FLAMES.any { flame => flame == name }, hovers: s.is_hexen && model.spins
+                faces_eye: model.faces_eye, frames: model.frames.len().to_u32()
+            }
+            // There items turn in another way.
+            if s.is_hexen { model.spins = false }
+            .Some(Costume { shape: s.world.add_model(move model, paintings), ..costume })
         }
-        .Picture(sprite) => .Some(Costume { shape: s.world.add_sprite(move sprite) })
+        .Picture(sprite) => {
+            let frames = sprite.frames.len().to_u32()
+            .Some(Costume { shape: s.world.add_sprite(move sprite), frames })
+        }
         .Missing => {
             s.missing.push(name.clone())
             .None

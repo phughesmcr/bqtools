@@ -207,6 +207,8 @@ A model gets the light of the floor under it, unless the level has light in the 
 
 `strength` is for ghosts and glass, which you see through. What `adds` its colours to those behind it looks like light itself, and black shows nothing there. `scale` makes a thing larger or smaller, and `tint` colours the light on it.
 
+Hexen II asks for a few more things. `own_light` gives a model a light of its own, or that of a style. `growth` makes it larger along some axes and from a root of its own, so that a thing can grow out of the floor. `wrap` puts another picture over it in place of its skin: `World.add_wrap` takes that, and there it's stone or ice for whoever got frozen. Models of glass and of smoke let through as much as each texel says, in four steps of strength for smoke, where the original has 16.
+
 `is_held` is for the weapon in the player's hand. No wall hides it, however near, and it's never all dark. Its place is the eye's, as weapons are made for that.
 
 An explosion or a bubble is a sprite: a flat picture that hangs in the air. `World.add_sprite` takes it, and it's a thing like the others. Its file says whether it turns to you, and whether it stays upright. A frame of several pictures shows them in turn, by `age`. A sprite looks as it was painted, whatever the light.
@@ -228,7 +230,7 @@ Light makes a texture up to twice as bright as it was painted. If it would be mo
 
 Quake's own renderer had only white light, in 64 steps of brightness, and every step took its colours from the palette. This one has all colours of light and no steps, so a dark corner has no bands in it. Coloured light comes from a `.lit` file, or from the block `RGBLIGHTING` in the level. Where the block `DECOUPLED_LM` has finer samples for the faces, they are used. The starts of `e1m1` and `start` were drawn with the light that ericw-tools puts into these blocks, `LMSHIFT` and `LIGHTGRID_OCTREE`, and look right with each.
 
-An explosion, a rocket or a shot lights up what's around it for as long as it's there. The scene says where such lamps are in this frame, how far each one reaches, and its colour, which can be more than 1:
+An explosion, a rocket or a shot lights up what's around it for as long as it's there. The scene says where such lamps are in this frame, how far each one reaches, and its colour, which can be more than 1. It can also be less than 0, and then the lamp takes light away:
 
 ```text
 let blast = render.Lamp { place, radius: 350.0, colour: [4.0, 2.0, 0.5] }
