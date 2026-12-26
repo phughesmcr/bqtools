@@ -15,7 +15,7 @@ The script makes a folder, `bqweb-page`, with all that the page needs. It takes 
 - **Your own files.** Drop them on the page, or choose them: the folder that has `id1` or `data1` in it, with mods beside it, or a mod, a `.pak` or a `.bsp` alone. What lacks Quake itself gets LibreQuake for that. The page reads your files into its memory, and sends them nowhere.
 - **Levels of Quake II and Half-Life**, [to look around in](../bqwindow/README.md#quake-ii-and-half-life). Drop `baseq2` or `valve`, or a `.bsp` alone, which says itself which game it's for. Half-Life's can have its `.wad` files along. Without its textures a level is chequered.
 
-Click to give the game the mouse, and press Esc for the menu. Alt and Enter fill the screen. The keys are [those of bqwindow](../bqwindow/README.md#mouse-and-keys). A gamepad works too, if the browser knows its buttons.
+Click to give the game the mouse, and press Esc for the menu. Alt and Enter fill the screen. The keys are [those of bqwindow](../bqwindow/README.md#mouse-and-keys). A gamepad works too, if the browser knows its buttons. A mod's own menu, [its `menu.dat`](../bqwindow/README.md), opens before the one here.
 
 When you go to another tab or window, the game waits, and a click or a key goes on with it. With `cl_inactive 1` it doesn't wait while the page can still be seen, but a browser stops a page in a hidden tab in any case. While the console is open, copying takes the line that you began, or else all of its text.
 
@@ -37,7 +37,7 @@ Blood 0.0.22 makes WebAssembly for one core, with SIMD. This is how long a pictu
 
 So one core of WebAssembly takes three to four times as long as a native one. The game itself runs 72 frames a second, and one takes 0.02 ms in `start`, 0.07 in `e1m1` and 0.17 in `e4m7`, before any monster has seen the player. A sixtieth of a second of sound takes 0.04 ms.
 
-**With a graphics card** the browser draws the view, with WebGL 2, and the module only says what is in it. Then the view has all pixels of the window. In Chrome 159 on that computer, turning in `lq_e1m1` and `lq_e4m7`, a picture took the page 0.5 to 1 ms, and there were 60 a second in windows from 1280 x 800 to 3840 x 2160. The page can't see how long the card itself takes. In six levels at 640 x 400, the pictures of the two were the same but for 13 to 175 of 225,280 pixels. The options have who draws, smooth edges and clear floors, as [in bqwindow](../bqwindow/README.md#the-view).
+**With a graphics card** the browser draws the view, with WebGL 2, and the module only says what is in it. Then the view has all pixels of the window. In Chrome 159 on that computer, turning in `lq_e1m1` and `lq_e4m7`, a picture took the page 0.5 to 1 ms, and there were 60 a second in windows from 1280 x 800 to 3840 x 2160. The page can't see how long the card itself takes. We compared the two in six levels, in a view of 640 x 352. Of its 225,280 pixels, 13 to 175 differ by more than 8 of 255. In five of the levels 81 to 252 differ at all, and in `lq_e0m2` 7,847, nearly all of them by 1 or 2 in its foggy sky. The options have who draws, smooth edges and clear floors, as [in bqwindow](../bqwindow/README.md#the-view).
 
 The module draws where there's no card, where the browser doesn't know `EXT_clip_control`, if the card gives up, and with `vid_renderer sw`. The browser's own way to do without a card doesn't count as one.
 
@@ -52,7 +52,7 @@ The module has 6.2 MB. With LibreQuake's 50 MB in it, it takes some 130 MB of me
 - **Pictures by `F12`.** The browser has that key, and its own way to take one.
 - **A phone or a tablet.** There's nothing on the screen to touch.
 
-We tried it in Chrome 159 on a Mac, without a window: LibreQuake, Quake, a mission pack, the demos of Hexen II and Quake II, and a level for Half-Life that we made, with made keys, clicks and drops, and a made gamepad. Nobody has tried it in Safari or Firefox yet, nor with a real gamepad, nor listened to it there.
+We tried it in Chrome 159 on a Mac, without a window: LibreQuake, Quake, a mission pack, the demos of Hexen II and Quake II, and a level for Half-Life that we made, with made keys, clicks and drops, and a made gamepad. The menus of FTEQW's base game and of Nuclide open too, the second from only a part of its files. Nobody has tried it in Safari or Firefox yet, nor with a real gamepad, nor listened to it there.
 
 ## The files
 

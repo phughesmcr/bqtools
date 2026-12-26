@@ -17,7 +17,8 @@ priv const TITLE: u64 = 10
 priv const VEIL: u64 = 11
 priv const PANEL: u64 = 12
 priv const MENU: u64 = 13
-const SHEETS: u64 = 14
+priv const GAME_MENU: u64 = 14
+const SHEETS: u64 = 15
 
 /// How dark the ground of text is, and that of all behind the menu, in hundredths.
 priv const SHADE: i32 = 55
@@ -57,12 +58,20 @@ priv struct Made {
     tone: render.Tone
 }
 
+/// A page that a program of the game's has drawn on, as pixels, and what they were made from.
+priv struct Paper {
+    marks: Vec<qcclient.Mark>
+    look: (qcclient.Spot, f32, render.Tone)
+    overlay: qcclient.Overlay
+}
+
 struct Canvas {
     priv art: play.Art
     priv picture: render.Picture = render.Picture.new(0, 0)
     priv tone: render.Tone = render.Tone {}
     priv made: Map<u64, Made> = Map.new()
-    priv paper: Option<(Vec<qcclient.Mark>, render.Tone, f32)> = .None
+    /// What the game's own programs have drawn, by its sheet.
+    priv papers: Map<u64, Paper> = Map.new()
     /// The kind, the colour and the strength of the mark in the middle.
     priv crosshair: Option<(play.CrosshairKind, u32, f32)> = .None
     priv rate: play.Rate = play.Rate.new()
@@ -89,7 +98,7 @@ fn Canvas.is_whole(c: Canvas) -> bool {
 }
 
 /// Draws what shows by now in a window of so many pixels.
-fn Canvas.renew(mut c: Canvas, mut s: play.Session, width: u64, height: u64, is_here: bool, now: f64) needs { std.sys.Fs, std.tasks.Tasks, qcvm.Console } {
+fn Canvas.renew(mut c: Canvas, mut s: play.Session, width: u64, height: u64, is_here: bool, now: f64) needs { std.sys.Fs, std.tasks.Tasks, qcvm.Console, play.Printed } {
     c.placed.clear()
     c.rate.add(play.Work {}, now)
     let window = (width, height)
@@ -112,7 +121,7 @@ priv fn Canvas.show_level(mut c: Canvas, mut s: play.Session, window: (u64, u64)
     if status is .Pictures(layout) && layout.is_solid && !has_view { view_height -= std.num.min((layout.height - layout.above) * layout.scale, height - 1) }
     let hides_level = has_view && s.program is .Some(program) && program.shots.is_empty()
     if !hides_level { c.show_view(mut s, width, view_height, now) }
-    if drawn is .Some(scale) { c.show_paper(s, scale, tone) }
+    if drawn is .Some(scale) && s.program is .Some(program) { c.show_paper(PAPER, program, scale, tone) }
     let has_crosshair = !has_view || s.program is .Some(program) && program.has_crosshair()
     if has_crosshair { c.show_crosshair(mut s, (width, view_height)) }
     match status {
@@ -149,18 +158,19 @@ priv fn Canvas.show_view(mut c: Canvas, mut s: play.Session, width: u64, height:
     c.placed.push(Placed { sheet: VIEW, width, height, across, down, is_new })
 }
 
-/// What the game's own program has drawn.
-priv fn Canvas.show_paper(mut c: Canvas, s: play.Session, scale: f32, tone: render.Tone) {
-    let .Some(program) = s.program else { return }
-    let overlay = program.page.paint(program.gallery, scale)
-    if overlay.pixels.is_empty() { return }
-    let wanted = (program.page.marks.clone(), tone, scale)
-    let is_new = c.paper != .Some(wanted.clone())
+/// What a program of the game's has drawn, if that's anything. It's only made anew when the page has changed.
+priv fn Canvas.show_paper(mut c: Canvas, sheet: u64, client: qcclient.Client, scale: f32, tone: render.Tone) {
+    let look = (client.page.size, scale, tone)
+    let is_new = !(c.papers.get_view(sheet) is .Some(paper) && paper.look == look && paper.marks == client.page.marks)
     if is_new {
-        play.enlarge(overlay.pixels, overlay.width, 1, tone, mut c.bytes[PAPER])
-        c.paper = .Some(move wanted)
+        let overlay = client.page.paint(client.gallery, scale)
+        play.enlarge(overlay.pixels, overlay.width, 1, tone, mut c.bytes[sheet])
+        c.papers.insert(sheet, Paper { marks: client.page.marks.clone(), look, overlay: move overlay })
     }
-    c.placed.push(Placed { sheet: PAPER, left: overlay.left.to_i32(), top: overlay.top.to_i32(), width: overlay.width * overlay.times, height: overlay.height * overlay.times, across: overlay.width, down: overlay.height, is_new })
+    let .Some(paper) = c.papers.get_view(sheet) else { return }
+    let o = paper.overlay
+    if o.pixels.is_empty() { return }
+    c.placed.push(Placed { sheet, left: o.left.to_i32(), top: o.top.to_i32(), width: o.width * o.times, height: o.height * o.times, across: o.width, down: o.height, is_new })
 }
 
 /// The mark in the middle of the view.
@@ -224,7 +234,7 @@ priv fn Canvas.show_texts(mut c: Canvas, mut s: play.Session, window: (u64, u64)
         let lines = console.wrapped(std.text.join(shown, "\n"), letters_across(window.0, scale))
         c.show(MESSAGES, text_layout(lines, scale), text_marks(lines, .White), (0, 0), SHADE, s.brightness())
     }
-    if s.client.cover is .Menu | .Console || !s.has_level() { return }
+    if s.client.cover is .Menu | .GameMenu | .Console || !s.has_level() { return }
     let has_page = c.placed.any { placed => placed.sheet == PAGE }
     let .Some(words) = s.client.centre(has_page, now) else { return }
     // Text from the game may be centred with spaces already.
@@ -235,7 +245,7 @@ priv fn Canvas.show_texts(mut c: Canvas, mut s: play.Session, window: (u64, u64)
 }
 
 /// Whatever covers the level.
-priv fn Canvas.show_cover(mut c: Canvas, mut s: play.Session, window: (u64, u64), is_here: bool, now: f64) {
+priv fn Canvas.show_cover(mut c: Canvas, mut s: play.Session, window: (u64, u64), is_here: bool, now: f64) needs { std.sys.Fs, qcvm.Console, play.Printed } {
     let veil = Placed { sheet: VEIL, width: window.0, height: window.1, shade: VEIL_SHADE }
     match s.client.cover {
         .Menu => {
@@ -244,6 +254,7 @@ priv fn Canvas.show_cover(mut c: Canvas, mut s: play.Session, window: (u64, u64)
             c.placed.push(veil)
             c.show(MENU, layout, marks, middle_of(layout, window), 0, s.brightness())
         }
+        .GameMenu => if s.draw_game_menu(window.0, window.1, now) is .Some(scale) && s.game_menu is .Some(menu) { c.show_paper(GAME_MENU, menu.client, scale, s.brightness()) }
         .Console => c.show_console(mut s, window)
         .Help => {
             c.placed.push(veil)
