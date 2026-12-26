@@ -1,0 +1,202 @@
+/// Finds what a program does that's allowed, and is seldom meant.
+namespace quakec
+
+/// A sound or a model that something uses, and what to say if nothing precaches it.
+struct Wanted {
+    name: Vec<u8>
+    found: Diagnostic
+    level: Level
+}
+
+/// Whether evaluating `e` can do something besides giving a value.
+priv fn Expr.has_effect(e: Expr) -> bool {
+    match e.kind {
+        .Call(_, _) | .Assign(_, _) | .Compound(_, _, _) | .Prefix(_, _) | .Postfix(_, _) | .Made(_) | .Labelled(_, _) => true
+        // Naming a setting makes it.
+        .Name(name) => name.starts_with("autocvar_")
+        // The first is `a && f();`, for an `if`.
+        .Binary(.And | .Or, _, right) | .Otherwise(_, right) | .Sequence(_, right) => right.has_effect()
+        // Some write `f() ? 0 : 0;` where they want no value.
+        .Ternary(condition, yes, no) => condition.has_effect() || yes.has_effect() || no.has_effect()
+        // `(void)x` says that this is meant.
+        .Cast(ty, value) => ty.view() is .Void || value.has_effect()
+        .Literal(_) | .Member(_, _) | .Index(_, _) | .Vector(_) | .Not(_) | .Negate(_) | .Complement(_) | .Address(_) | .Follow(_)
+        | .SizeOf(_) | .SizeOfType(_) | .Binary(_, _, _) | .Function(_) => false
+    }
+}
+
+/// Whether this is an assignment, with an `&&` or an `||` after it or not.
+priv fn Expr.starts_with_assignment(e: Expr) -> bool {
+    match e.kind {
+        .Assign(_, _) => true
+        .Binary(.And | .Or, left, _) => left.starts_with_assignment()
+        _ => false
+    }
+}
+
+/// Checks an expression whose value nothing takes.
+pub fn Checker.unused_value(mut c: Checker, e: Expr) {
+    if c.value_of(e) is .None { return }
+    let why = match e.kind {
+        // `=` binds tighter than these do.
+        .Binary(op, left, _) if op is .And | .Or && left.starts_with_assignment() => "the assignment ends before `${op.symbol()}`: put brackets round all that comes after the `=`"
+        .Binary(.Eq, _, _) => "this compares, and changes nothing: what assigns is `=`"
+        // A getter can do something, but it isn't what it's for.
+        _ if !e.has_effect() => "nothing comes of this value"
+        _ => return
+    }
+    c.warn(e.id, .NoEffect { why })
+}
+
+/// Where a statement is, as far as anything in it knows.
+priv fn Statement.id(s: Statement) -> Option<u64> {
+    match s {
+        .Block(statements) => {
+            for inner in statements {
+                if inner.id() is .Some(id) { return .Some(id) }
+            }
+            .None
+        }
+        .Local(d) => if d.declarators.is_empty() { .None } else { .Some(d.declarators[0].id) }
+        .Return(value) => if value is .Some(e) { .Some(e.id) } else { .None }
+        .DoWhile(body, condition) => .Some(body.id() ?? condition.id)
+        .SetResult(e) | .While(e, _) | .If(e, _, _) | .Switch(e, _) | .Evaluate(e) => .Some(e.id)
+        .For { id, .. } | .Break(id) | .Continue(id) | .Goto(id, _) | .Label(id, _) => .Some(id)
+    }
+}
+
+/// Checks some statements, one after another, and says whether what's after them is ever reached.
+pub fn Checker.statements(mut c: Checker, statements: [Statement]) -> bool {
+    let goes_on = true
+    let is_told = false
+    for s in statements {
+        // Nobody minds a `return` or a `break` that's there to be sure.
+        if !goes_on && !is_told && !(s is .Label(_, _) | .Return(_) | .Break(_)) && s.id() is .Some(id) {
+            c.warn(id, .Unreachable)
+            is_told = true
+        }
+        let labels = c.routine.labels.len()
+        let has_break = c.routine.has_break
+        let ends = c.statement(s)
+        // A `goto` can lead to a label. Otherwise a `break` here leaves nothing, as after a `return`.
+        if goes_on || c.routine.labels.len() > labels { goes_on = ends } else { c.routine.has_break = has_break }
+    }
+    goes_on
+}
+
+/// Whether `e` is known, and is or isn't zero.
+pub fn Checker.is_always(c: Checker, e: Expr, truth: bool) -> bool { c.fixed(e) is .Some(value) && value.converted(.Float) is .Number(x) && (x != 0.0) == truth }
+
+/// Says which locals nothing uses, of those in `declared` from `first` on.
+pub fn Checker.unused_locals(mut c: Checker, first: u64) {
+    let i = first
+    while i < c.declared.len() {
+        let has_parts = c.declared[i].ty is .Vector && i + 3 < c.declared.len()
+        // The parts of a vector come right after it.
+        let uses = if has_parts { 4 } else { 1 }
+        let is_used = c.declared[i..i + uses].any { d => d.is_used }
+        if c.declared[i].is_local && !is_used {
+            let problem: Problem = .UnusedLocal { name: c.declared[i].name.clone() }
+            c.warn_of(Diagnostic { file: c.file.clone(), place: c.declared[i].place, problem })
+        }
+        i += uses
+    }
+}
+
+/// Checks a call of one of the engine's functions, whose arguments have these types.
+pub fn Checker.engine_call(mut c: Checker, id: u64, name: str, arguments: [Expr], types: [Type]) {
+    match name {
+        "precache_model" | "precache_model2" | "precache_sound" | "precache_sound2" => {
+            if c.known_text(arguments, 0) is .Some(file) { let _ = c.precached.insert(file) }
+        }
+        "setmodel" | "ambientsound" => c.needs_file(arguments, 1)
+        "sound" => c.needs_file(arguments, 2)
+        "sprintf" => c.format(id, arguments, types)
+        _ => {}
+    }
+}
+
+/// The text of an argument, if it's known.
+priv fn Checker.known_text(c: Checker, arguments: [Expr], i: u64) -> Option<Vec<u8>> {
+    if i >= arguments.len() { return .None }
+    if arguments[i].kind is .Literal(.Text(text)) { return .Some(text.clone()) }
+    if c.fixed(arguments[i]) is .Some(.Text(text)) { .Some(text.clone()) } else { .None }
+}
+
+/// Notes the file that an argument names, which the program has to precache somewhere.
+priv fn Checker.needs_file(mut c: Checker, arguments: [Expr], i: u64) {
+    let .Some(name) = c.known_text(arguments, i) else { return }
+    let shown = std.text.from_utf8_lossy(name)
+    // No model at all is what most things end with, and a `*` starts the name of a part of the level.
+    if shown.is_empty() || shown.starts_with("*") { return }
+    let found = c.problem(arguments[i].id, .NotPrecached { name: shown })
+    let level = c.level_of(found)
+    if !(level is .Quiet) { c.wanted.push(Wanted { name, found, level }) }
+}
+
+/// Says which files are used and never precached. A program that precaches none is one for an engine that does it itself.
+pub fn Checker.unprecached(mut c: Checker) {
+    if c.precached.is_empty() { return }
+    let wanted = std.mem.take(mut c.wanted)
+    for Wanted { name, found, level } in move wanted {
+        if !c.precached.insert(name.clone()) { continue }
+        c.keep(level, found)
+    }
+}
+
+/// Checks that `sprintf` gets what its text asks for, as FTEQW and DarkPlaces read that.
+priv fn Checker.format(mut c: Checker, id: u64, arguments: [Expr], types: [Type]) {
+    let .Some(text) = c.known_text(arguments, 0) else { return }
+    let next: u64 = 1
+    let used: u64 = 1
+    let at = std.bytes.find_byte(text, 0, text.len(), '%')
+    while at < text.len() {
+        let start = at
+        at += 1
+        // `%2$s` is for the second argument, whichever were used so far.
+        let digits = at
+        while digits < text.len() && std.text.is_ascii_digit(text[digits]) {
+            digits += 1
+        }
+        let own: Option<u64> = .None
+        if digits > at && digits < text.len() && text[digits] == '$' {
+            own = .Some(std.num.parse_u64(std.text.from_utf8_lossy(text[at..digits])) ?? 0)
+            at = digits + 1
+        }
+        let is_whole = false
+        let is_wide = false
+        while at < text.len() && (std.text.is_ascii_digit(text[at]) || std.bytes.of_str("-+ #.*hlLq").contains(text[at])) {
+            if text[at] == 'l' { is_whole = true }
+            if text[at] == 'q' { is_wide = true }
+            if text[at] == '*' { next += 1 }
+            at += 1
+        }
+        let letter: u8 = if at < text.len() { text[at] } else { 0 }
+        at += 1
+        if letter != '%' {
+            let shown = std.text.from_utf8_lossy(text[start..std.num.min(at, text.len())])
+            let want: Type = match letter {
+                's' | 'S' => .Str
+                'v' | 'V' => .Vector
+                'i' | 'I' | 'p' | 'P' => .Int
+                'd' | 'c' | 'o' | 'u' | 'x' | 'X' | 'e' | 'E' | 'f' | 'F' | 'g' | 'G' => if is_whole { .Int } else { .Float }
+                _ => {
+                    c.warn(id, .Format { why: "`sprintf` knows no `$shown`" })
+                    return
+                }
+            }
+            let i = own ?? next
+            if own is .None { next += 1 }
+            used = std.num.max(used, std.num.max(i + 1, next))
+            if i == 0 || i >= types.len() {
+                c.warn(id, .Format { why: "there's no argument for `$shown`" })
+                return
+            }
+            let got = types[i].clone()
+            let fits = is_wide || got is .Variant || (if want is .Int { is_word(got) && !(got is .Str) } else { same(got, want) })
+            if !fits { c.warn(arguments[i].id, .Format { why: "`$shown` is for a `${want.name()}`, and this is a `${got.name()}`" }) }
+        }
+        at = std.bytes.find_byte(text, std.num.min(at, text.len()), text.len(), '%')
+    }
+    if used < types.len() { c.warn(arguments[used].id, .Format { why: "the text has no `%` for this argument" }) }
+}

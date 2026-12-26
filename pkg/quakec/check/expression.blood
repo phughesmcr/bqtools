@@ -72,6 +72,7 @@ priv fn Checker.type_of(mut c: Checker, e: Expr) -> Type fails { Diagnostic } {
             if op is .Eq | .Ne && c.dialect.takes_zero_for_none() {
                 if right.is_none() && is_name(a) { b = a.clone() } else if left.is_none() && is_name(b) { a = b.clone() }
             }
+            if op is .Div | .Mod && c.is_always(right, false) { c.warn(e.id, .DividesByZero) }
             let .Some(result) = c.binary_result(op, a, b) else { fail c.problem(e.id, .Operands { op: op.symbol(), left: a, right: b }) }
             // A number that's known can be compared as an `int`, if it has no fraction.
             if !c.has_opcode(op, a, b) && !(op is .Eq | .Ne && (c.is_whole_number(left) || c.is_whole_number(right))) { c.needs_fixed(e, op.symbol(), if a is .Float { b } else { a })? }
@@ -290,7 +291,7 @@ priv fn Checker.becomes_pointer(c: Checker, got: Type, want: Type) -> bool {
 
 /// The value of `e`, if it's a number that nothing can change, or that's looked at before anything does: a variable's
 /// own first value will do for that of another.
-priv fn Checker.fixed(c: Checker, e: Expr) -> Option<Literal> {
+pub fn Checker.fixed(c: Checker, e: Expr) -> Option<Literal> {
     if c.scope.is_lasting() { return c.scope.known(e) }
     c.scope.fixed(e) { name => c.scope.find(name) is .Some(i) && c.declared[i].is_const && c.declared[i].is_initialized && !c.declared[i].is_local }
 }
@@ -306,6 +307,8 @@ priv fn Checker.needs_fixed(c: Checker, e: Expr, symbol: str, got: Type) fails {
 /// `struct` or an array.
 pub fn Checker.condition(mut c: Checker, e: Expr) {
     let .Some(got) = c.value_of(e) else { return }
+    // One that isn't known can be meant, as in `while (e = find(e, …))`.
+    if e.kind is .Assign(_, value) && c.fixed(value) is .Some(_) { c.warn(e.id, .Assigns) }
     if !got.is_made() { return }
     let problem: Problem = .WrongPlace { what: "a condition", got: got.clone() }
     // An array is always somewhere.
@@ -376,7 +379,7 @@ priv fn Checker.target(mut c: Checker, e: Expr) -> Type fails { Diagnostic } {
     if refusal is .Some(d) {
         // What a function gave can change, to no effect.
         if !c.dialect.lax || !(e.kind is .Call(_, _)) { fail d }
-        c.warnings.push(d.clone())
+        c.warn_of(d.clone())
     }
     c.needs_wide(e, ty)?
     if e.kind is .Name(name) && c.scope.find(name) is .Some(i) { c.declared[i].is_changed = true }
@@ -389,7 +392,7 @@ priv fn Checker.place(mut c: Checker, e: Expr) -> (Type, Option<Diagnostic>) fai
         .Name(name) => {
             if c.scope.implied(e.id, name) is .Some(meant) {
                 if !(meant.kind is .Cast(_, _)) { return c.place(meant)? }
-                if name != "self" { return (c.expr(meant)?, .Some(c.problem(e.id, .Unassignable))) }
+                return (c.expr(meant)?, if name == "self" { .None } else { .Some(c.problem(e.id, .Unassignable)) })
             }
             let i = c.used(e.id, name)?
             (c.declared[i].ty.clone(), if c.declared[i].is_const { .Some(c.problem(e.id, .Constant { name: name.clone() })) } else { .None })
@@ -446,6 +449,11 @@ priv fn Checker.call(mut c: Checker, id: u64, callee: Expr, arguments: [Expr]) -
     // With `lax`, `...` only never gets the last of them.
     let leaves_out = c.dialect.lax && params.varargs && arguments.len() <= MAX_ARGUMENTS
     if arguments.len() > most && !leaves_out { fail c.problem(id, .TooManyArguments { got: arguments.len(), most }) }
+    if arguments.len() < params.list.len() && !arguments.is_empty() && !(params.list[arguments.len()].is_optional || params.list[arguments.len()].default is .Some(_)) {
+        c.warn(id, .Arity { want: params.list.len(), got: arguments.len() })
+    }
+    let is_format = callee.kind is .Name("sprintf")
+    let types: Vec<Type> = []
     let places: u64 = 0
     // id's compiler doesn't count the arguments of a call with none, and Quake's code has such calls.
     let is_enough = arguments.len() >= params.list.len() || arguments.is_empty() || c.dialect.fills_in_arguments() || params.list[arguments.len()..].all { param => param.is_optional || param.default is .Some(_) }
@@ -458,12 +466,14 @@ priv fn Checker.call(mut c: Checker, id: u64, callee: Expr, arguments: [Expr]) -
             fail c.problem(arguments[i].id, .Mismatch { what: "argument ${i + 1}", want: params.list[i].ty.clone(), got })
         }
         places += if got is .Array(_, _) { 1 } else { got.places() }
+        if is_format { types.push(got) }
     }
     if places > most {
         let problem: Problem = .TooManyArguments { got: places, most }
         if !leaves_out { fail c.problem(id, problem) }
         c.warn(id, problem)
     }
+    if callee.kind is .Name(name) { c.engine_call(id, name, arguments, types) }
     result.clone()
 }
 

@@ -22,6 +22,7 @@ blood build bqcc.main
 | `-T ENGINE` | [The engine](#what-only-fteqw-runs) that the program is for: `id`, which is any, or `fte` |
 | `-D NAME`, `-D NAME=VALUE` | Defines a macro |
 | `-I FOLDER` | Looks in this folder too for files that the source names |
+| `-W CODE`, `-W no-CODE`, `-W error-CODE` | Gives [a warning](#warnings), or doesn't, or refuses the program for it |
 
 ## Two kinds of QuakeC
 
@@ -63,6 +64,31 @@ The QuakeC of the 2021 re-release compiles with no options: Quake's own, both mi
 
 Its `csprogs.src`, the part that draws the status bar and the scores in the player's own engine, has the same `crc` and the same functions in all three, but for what those that find an array's elements are called. A field that they name is at the same place in each. None of our engines runs such a program yet, so its drawing was run on a small VM made for this, with stand-ins for the engine's functions. From 3000 random states of a game, `bqcc`'s program and `fteqcc`'s made the same calls to the engine, with the same arguments, for six frames each, and so did the one that Copper comes with from 1000. Calls of `mod` are left out of that, as `fteqcc` makes one for each `%`. `bqcc`'s file is larger, 94,968 bytes to 69,542, as it keeps the names and values that nothing uses.
 
+## Warnings
+
+What's allowed, and seldom meant, gets a warning such as ``ai.qc:425:14: warning: this compares, and changes nothing: what assigns is `=` [Q205]``. The codes are `fteqcc`'s:
+
+| Code | At first | |
+|---|---|---|
+| `Q100` | on | What a `#warning` says |
+| `Q101`, `Q105` | on | A call with too many arguments, or too few. Most often it's an error |
+| `Q201` | on | `if (a = 1)`. `while (e = find(e, ...))` is fine, as nobody knows what comes of it |
+| `Q205` | on | `self.speed == 1000;`, `a + 1;`, and `a = b && c;`, which is `(a = b) && c` |
+| `Q206` | on | A function that can end without the value that it says it returns |
+| `Q207` | on | A global that gets another first value |
+| `Q302` | off | A local that nothing uses |
+| `F210` | off | A sound or a model that's used by its name, and never precached by it |
+| `F303` | on | An `#if` without an `#endif`, or a macro that's given one argument too many |
+| `F314` | on | What only [`lax`](#mistakes-that-fteqcc-lets-through) takes |
+| `F323` | off | What's never reached, but for a `return` or a `break` |
+| `F324` | on | A `sprintf` that doesn't get what its text asks for |
+| `F326` | on | The use of what's `__deprecated` |
+| `F332` | on | A division by a zero that's written there |
+
+`-W all` turns on every one and `-W none` turns them all off. `-W error` refuses the program for any that's on. Later options change what earlier ones say. In the source, `#pragma warning enable CODE`, `disable CODE` and `error CODE` count from that line on, in later files too. A pragma can name several, and one that's `fteqcc`'s and means nothing here changes nothing.
+
+They found mistakes in most of the mods that we compile. In Copper's `ai.qc`, `enemy_range == range(self.enemy);` was to assign, and so was `self.speed == 1000;` in id's own `misc.qc`. `fteqcc` has more kinds, such as `F322` for `if (s)` with a string, which most who write it mean.
+
 ## Macros and files
 
 Both kinds take the directives that the re-release and Copper are written with:
@@ -84,6 +110,7 @@ Both kinds take the directives that the re-release and Copper are written with:
 | `#pragma target fte` | Says [which engine](#what-only-fteqw-runs) the program is for, before its first definition |
 | `#pragma once` | The file counts only the first time that it's read |
 | `#pragma noref 1`, `#pragma noref 0` | Between these, [an engine's function](#an-engines-function-after-one-with-a-body) takes the place of one with a body |
+| `#pragma warning disable Q205` | Says [which warnings](#warnings) to give from there on |
 | `#copyright`, and any other `#pragma` but `flag` | Change nothing |
 
 A `\` at the end of a line joins the next one to it. In a path, it's the same as a `/`.

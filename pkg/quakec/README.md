@@ -24,6 +24,8 @@ let text = file.to_source()                     // parses to the same tree again
 | [condition.blood](condition.blood) | What an `#if` asks |
 | [parse.blood](parse.blood), [parse/statement.blood](parse/statement.blood), [parse/expression.blood](parse/expression.blood), [parse/class.blood](parse/class.blood), [parse/accessor.blood](parse/accessor.blood) | Build the tree |
 | [check.blood](check.blood), [check/statement.blood](check/statement.blood), [check/expression.blood](check/expression.blood) | Check names and types |
+| [check/advice.blood](check/advice.blood) | Finds what's allowed and seldom meant |
+| [warning.blood](warning.blood) | Which warnings there are, and which of them a program wants |
 | [dialect.blood](dialect.blood) | How the QuakeC of `fteqcc` differs from that of `qcc` |
 | [standing.blood](standing.blood) | What becomes of a function that's given another body |
 | [class.blood](class.blood) | What a `class` has, and what it takes from the one before it |

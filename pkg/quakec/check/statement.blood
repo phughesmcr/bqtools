@@ -16,18 +16,20 @@ pub fn Checker.state(mut c: Checker, state: State) {
     c.declared[next].is_used = true
 }
 
-pub fn Checker.statement(mut c: Checker, s: Statement) {
+/// Checks a statement, and says whether what's after it can be reached from here.
+pub fn Checker.statement(mut c: Checker, s: Statement) -> bool {
     match s {
         .Block(statements) => {
             if c.dialect.subscope { c.scope.enter() }
-            for statement in statements {
-                c.statement(statement)
-            }
+            let goes_on = c.statements(statements)
             if c.dialect.subscope { c.scope.leave() }
+            return goes_on
         }
         .Local(declaration) => c.declaration(declaration)
         .Return(value) => {
             if value is .Some(v) && c.value_of(v) is .Some(got) { let _ = c.becomes(v, got, c.routine.result) }
+            if value is .None { c.routine.returns_nothing = true }
+            return false
         }
         .SetResult(value) => {
             let want = c.routine.result.clone()
@@ -35,52 +37,73 @@ pub fn Checker.statement(mut c: Checker, s: Statement) {
                 c.report(value.id, .Mismatch { what: "what this function returns", want, got })
             }
         }
-        .Goto(id, name) => c.routine.gotos.push((id, name.clone()))
+        .Goto(id, name) => {
+            c.routine.gotos.push((id, name.clone()))
+            return false
+        }
         .Label(id, name) => if !c.routine.labels.insert(name.clone()) { c.report(id, .RepeatedLabel { name: name.clone() }) }
         .While(condition, body) => {
             c.condition(condition)
-            c.body_of_loop(body)
+            let has_break = c.body_of_loop(body)
+            return has_break || !c.is_always(condition, true)
         }
         .DoWhile(body, condition) => {
-            c.body_of_loop(body)
+            let has_break = c.body_of_loop(body)
             c.condition(condition)
+            return has_break || !c.is_always(condition, true)
         }
         .For { start, condition, step, body, .. } => {
             // What's declared in one ends with it, even without `subscope`.
             c.scope.enter()
             for first in start {
-                c.statement(first)
+                let _ = c.statement(first)
             }
             if condition is .Some(e) { c.condition(e) }
-            if step is .Some(e) { let _ = c.value_of(e) }
-            c.body_of_loop(body)
+            if step is .Some(e) { c.unused_value(e) }
+            let has_break = c.body_of_loop(body)
+            let has_end = condition is .Some(e) && !c.is_always(e, true)
             c.scope.leave()
+            return has_break || has_end
         }
-        .Switch(subject, cases) => c.cases(subject, cases)
-        .Break(id) => if c.routine.loops + c.routine.switches == 0 { c.report(id, .Misplaced { what: "break", home: "a loop or a `switch`" }) }
-        .Continue(id) => if c.routine.loops == 0 { c.report(id, .Misplaced { what: "continue", home: "a loop" }) }
+        .Switch(subject, cases) => return c.cases(subject, cases)
+        .Break(id) => {
+            if c.routine.loops + c.routine.switches == 0 { c.report(id, .Misplaced { what: "break", home: "a loop or a `switch`" }) }
+            c.routine.has_break = true
+            return false
+        }
+        .Continue(id) => {
+            if c.routine.loops == 0 { c.report(id, .Misplaced { what: "continue", home: "a loop" }) }
+            return false
+        }
         .If(condition, then, otherwise) => {
             c.condition(condition)
-            c.statement(then)
-            if otherwise is .Some(other) { c.statement(other) }
+            let goes_on = c.statement(then)
+            return if otherwise is .Some(other) { c.statement(other) || goes_on } else { true }
         }
-        .Evaluate(value) => {
-            let _ = c.value_of(value)
-        }
+        .Evaluate(value) => c.unused_value(value)
     }
+    true
 }
 
-priv fn Checker.body_of_loop(mut c: Checker, body: Statement) {
+/// Checks the body of a loop, and says whether a `break` leaves it.
+priv fn Checker.body_of_loop(mut c: Checker, body: Statement) -> bool {
+    let outer = std.mem.replace(mut c.routine.has_break, false)
     c.routine.loops += 1
-    c.statement(body)
+    let _ = c.statement(body)
     c.routine.loops -= 1
+    std.mem.replace(mut c.routine.has_break, outer)
 }
 
-priv fn Checker.cases(mut c: Checker, subject: Expr, cases: [Case]) {
+/// Checks a `switch`, and says whether what's after it can be reached.
+priv fn Checker.cases(mut c: Checker, subject: Expr, cases: [Case]) -> bool {
     let of = c.value_of(subject)
     if of is .Some(got) && (got is .Void || got.is_made()) {
         c.report(subject.id, .WrongPlace { what: "the value of a `switch`", got: got.clone() })
     }
+    let outer = std.mem.replace(mut c.routine.has_break, false)
+    // Without a `default`, it may do nothing.
+    let is_partial = !(cases.any { case => case.value is .None })
+    let falls_through = true
     c.routine.switches += 1
     if c.dialect.subscope { c.scope.enter() }
     for case in cases {
@@ -94,10 +117,9 @@ priv fn Checker.cases(mut c: Checker, subject: Expr, cases: [Case]) {
                 c.report(last.id, .NeedsFte { what: "a `case` for some `int`s" })
             }
         }
-        for statement in case.statements {
-            c.statement(statement)
-        }
+        falls_through = c.statements(case.statements)
     }
     if c.dialect.subscope { c.scope.leave() }
     c.routine.switches -= 1
+    std.mem.replace(mut c.routine.has_break, outer) || falls_through || is_partial
 }
