@@ -1,0 +1,103 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Follows pr_skelobj.c and com_mesh.c in FTEQW. Copyright id Software and others: see COPYRIGHT.
+
+/// What the server knows of its models besides their size: their frames and bones. It reads that when a program first asks, as
+/// most never do.
+namespace qcserver
+
+/// Reads what there is to know of the model called `name`, unless that's done. Of one that isn't there, or is damaged, there's
+/// nothing.
+priv fn Server.study(mut sv: Server, name: str) needs { qcvm.Console } {
+    if name.is_empty() || name.starts_with("*") || sv.anatomies.contains(name) { return }
+    let found = read_anatomy(sv.vm.folders, name) ?? models.Anatomy {}
+    sv.anatomies.insert(name.clone(), found)
+}
+
+priv fn read_anatomy(folders: qcvm.Folders, name: str) -> Option<models.Anatomy> needs { qcvm.Console } {
+    let file = qcvm.Console.read_file(folders, name)?
+    if !models.is_model(file) { return .None }
+    let (groups, cues) = (qcvm.Console.read_file(folders, "$name.framegroups") ?? [], qcvm.Console.read_file(folders, "$name.events") ?? [])
+    (try models.Anatomy.from_files(file, groups, cues)).ok()
+}
+
+/// The same for the model with this `modelindex`.
+fn Server.study_model(mut sv: Server, index: f32) needs { qcvm.Console } {
+    let i = index.to_u64()
+    if i < sv.models.len() { sv.study(sv.models[i].name.clone()) }
+}
+
+/// The same for all that `e` is fixed to by a bone.
+pub fn Server.study_holders(mut sv: Server, e: qcvm.Entity) needs { qcvm.Console } fails { qcvm.Fault.Kind } {
+    let last = e
+    for _ in 0..MAX_CHAIN {
+        let holder = sv.holder(last)?
+        if holder == qcvm.WORLD { break }
+        if sv.whole(last, .TagIndex)? > 0 { sv.study_model(sv.vm.float(holder, .Modelindex)?) }
+        last = holder
+    }
+}
+
+/// What the server has read of the model with this `modelindex`.
+fn Server.anatomy(sv: Server, index: f32) -> Option<view models.Anatomy> { sv.anatomies.get_view(sv.models.get_view(index.to_u64())?.name) }
+
+/// Which fields say what frame a thing is in, how long it has been, and which frame it comes from.
+@derive(Copy)
+priv struct FrameFields {
+    frame: qcvm.Field
+    age: qcvm.Field
+    last: qcvm.Field
+    last_age: qcvm.Field
+    /// How much the frame that it comes from still counts.
+    share: qcvm.Field
+}
+
+priv const ALL_BONES: FrameFields = FrameFields { frame: .Frame, age: .Frame1time, last: .Frame2, last_age: .Frame2time, share: .Lerpfrac }
+/// Those for the bones before `basebone`, which are the legs as a rule.
+priv const BASE_BONES: FrameFields = FrameFields { frame: .Baseframe, age: .Baseframe1time, last: .Baseframe2, last_age: .Baseframe2time, share: .Baselerpfrac }
+
+/// Where the bones of `e` are by its frames in this model, as the one sees it that each hangs on.
+fn Server.bones_by_frame(sv: Server, e: qcvm.Entity, anatomy: models.Anatomy) -> Vec<models.Bone> fails { qcvm.Fault.Kind } {
+    let bones = sv.bones_by(e, anatomy, ALL_BONES)?
+    let base = std.num.max(sv.whole(e, .Basebone)?, 1).to_u64() - 1
+    if base == 0 { return bones }
+    let legs = sv.bones_by(e, anatomy, BASE_BONES)?
+    [if i < base { legs[i].clone() } else { bones[i].clone() } for i in 0..bones.len()]
+}
+
+priv fn Server.bones_by(sv: Server, e: qcvm.Entity, anatomy: models.Anatomy, fields: FrameFields) -> Vec<models.Bone> fails { qcvm.Fault.Kind } {
+    let bones = anatomy.bones_at(std.num.max(sv.whole(e, fields.frame)?, 0).to_u64(), sv.age(e, fields.age)?)
+    let share = sv.optional(e, fields.share)?
+    if share == 0.0 { return bones }
+    let last = anatomy.bones_at(std.num.max(sv.whole(e, fields.last)?, 0).to_u64(), sv.age(e, fields.last_age)?)
+    models.mix(bones, last, share.to_f64())
+}
+
+/// The bit of `renderflags` with which the time of a frame is when it began. Otherwise it's how long it has been.
+priv const RF_FRAMETIMESARESTARTTIMES: i32 = 64
+
+/// How many seconds a thing has been in a frame, by the field for that.
+pub fn Server.age(sv: Server, e: qcvm.Entity, field: qcvm.Field) -> f32 fails { qcvm.Fault.Kind } {
+    let time = sv.optional(e, field)?
+    if sv.whole(e, .Renderflags)? & RF_FRAMETIMESARESTARTTIMES != 0 { sv.vm.time.to_f32() - time } else { time }
+}
+
+/// What a field has, or 0 if the program has no such field.
+fn Server.optional(sv: Server, e: qcvm.Entity, field: qcvm.Field) -> f32 fails { qcvm.Fault.Kind } { if sv.vm.has_field(field) { sv.vm.float(e, field)? } else { 0.0 } }
+
+/// Where the bones of `e` are in its model, if the program has moved them by more than one frame, or on from one to another.
+pub fn Server.own_bones(mut sv: Server, e: qcvm.Entity) -> Option<Vec<models.Bone>> needs { qcvm.Console } fails { qcvm.Fault.Kind } {
+    if sv.find_skeleton(sv.optional(e, .Skeletonindex)?) is .None && sv.whole(e, .Basebone)? <= 0 { return .None }
+    sv.study_model(sv.vm.float(e, .Modelindex)?)
+    let bones = sv.bones(e)?
+    if bones.is_empty() { .None } else { .Some(bones) }
+}
+
+/// Where the bones of `e` are in its model: as its skeleton has them, or else as its frames say. There are none if its model has
+/// none, or nobody has asked about it: see `study_model`.
+fn Server.bones(sv: Server, e: qcvm.Entity) -> Vec<models.Bone> fails { qcvm.Fault.Kind } {
+    let .Some(anatomy) = sv.anatomy(sv.vm.float(e, .Modelindex)?) else { return [] }
+    if sv.find_skeleton(sv.optional(e, .Skeletonindex)?) is .Some(i) && sv.skeletons[i].bones.len() >= anatomy.rig.joints.len() {
+        return sv.skeletons[i].in_model()
+    }
+    models.in_model(anatomy.rig.joints, sv.bones_by_frame(e, anatomy)?)
+}

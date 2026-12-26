@@ -1,0 +1,265 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Follows pr_skelobj.c in FTEQW. Copyright id Software and others: see COPYRIGHT.
+
+/// Bones that a program moves by itself: a head that looks around, or legs that run while the arms shoot.
+///
+/// A program makes a skeleton for a model, fills it with what frames of that model say, moves some of its bones, and puts its
+/// number in the `skeletonindex` of a thing. Bones count from 1, and where a program names the first and the last, the last
+/// one isn't meant any more. 0 is all of them.
+namespace qcserver
+
+/// The bones of a model, for a program to move. When a program has deleted one, it has none any more.
+struct Skeleton {
+    /// The `modelindex` that it was made for.
+    model: f32
+    joints: Vec<models.Joint>
+    bones: Vec<models.Bone>
+    /// Whether they are as the model sees them. If not, each is as the one sees it that it hangs on.
+    is_in_model: bool
+}
+
+/// More than these are too many. Each takes some kilobytes.
+priv const MOST_SKELETONS: u64 = 1024
+
+fn Server.run_skeletons(mut sv: Server, call: qcvm.SkeletonCall) needs { qcvm.Console } fails { qcvm.Fault.Kind } {
+    let number = sv.vm.arg_float(0)
+    let found = sv.find_skeleton(number)
+    match call {
+        .Create => {
+            sv.study_model(number)
+            let made = sv.add_skeleton(number, sv.vm.arg_count() > 1 && sv.vm.arg_float(1) != 0.0)
+            sv.vm.return_float(made)
+        }
+        .Build => sv.build_skeleton()?
+        .BuildFromList => sv.build_from_list()?
+        .CountBones => sv.vm.return_float(if found is .Some(i) { sv.skeletons[i].bones.len().to_f32() } else { 0.0 })
+        .BoneName => {
+            let name: str = if sv.asked_joint(found) is .Some(joint) { joint.name.clone() } else { "" }
+            sv.vm.return_text(std.bytes.of_str(name))?
+        }
+        .BoneAbove => {
+            let above: f32 = if sv.asked_joint(found) is .Some(joint) && joint.above is .Some(above) { (above + 1).to_f32() } else { 0.0 }
+            sv.vm.return_float(above)
+        }
+        .FindBone => {
+            let name = sv.vm.arg_text(1)?
+            sv.vm.return_float(if found is .Some(i) { number_of(sv.skeletons[i].joints, name) } else { 0.0 })
+        }
+        .BoneOnBone => {
+            let bones = if found is .Some(i) { sv.skeletons[i].on_bones() } else { [] }
+            sv.return_bone(bones)?
+        }
+        .BoneInModel => {
+            let bones = if found is .Some(i) { sv.skeletons[i].in_model() } else { [] }
+            sv.return_bone(bones)?
+        }
+        .SetBone => {
+            let bone = sv.asked_bone(2)?
+            sv.change_bones(found, sv.asked_place()) { _ => bone.clone() }
+        }
+        .SetBoneInLevel => sv.set_bone_in_level()?
+        .TurnBone => {
+            let turn = sv.asked_bone(2)?
+            sv.change_bones(found, sv.asked_place()) { bone => turn.carry(bone) }
+        }
+        .TurnBoneFirst => {
+            let turn = sv.asked_bone(2)?
+            sv.change_bones(found, sv.asked_place()) { bone => bone.carry(turn) }
+        }
+        .TurnBones => {
+            let turn = sv.asked_bone(3)?
+            sv.change_bones(found, sv.asked_stretch(1)) { bone => turn.carry(bone) }
+        }
+        .CopyBones => sv.copy_bones()
+        .Delete => if found is .Some(i) { sv.skeletons[i].bones = [] }
+    }
+}
+
+/// Which bones a program means: from the first to before the last, both of which count from 1. With 0 there's no end to them on
+/// that side.
+@derive(Copy)
+priv struct Stretch {
+    first: i32
+    last: i32
+}
+
+/// Their places in a list of so many, which count from 0.
+priv fn Stretch.within(s: Stretch, count: u64) -> std.Range {
+    let first = std.num.max(s.first, 1).to_u64() - 1
+    let end = if s.last <= 0 { count } else { std.num.min(s.last.to_u64() - 1, count) }
+    std.num.min(first, end)..end
+}
+
+/// Those of the arguments `i` and the next one.
+priv fn Server.asked_stretch(sv: Server, i: u64) -> Stretch { Stretch { first: sv.vm.arg_int(i), last: sv.vm.arg_int(i + 1) } }
+
+/// The one bone of the second argument.
+priv fn Server.asked_place(sv: Server) -> Stretch {
+    let bone = sv.vm.arg_int(1)
+    if bone < 1 || bone == std.i32.MAX { Stretch { first: 1, last: 1 } } else { Stretch { first: bone, last: bone + 1 } }
+}
+
+/// The place of a skeleton in the list, by the number that the program has for it.
+fn Server.find_skeleton(sv: Server, number: f32) -> Option<u64> {
+    let i = number.to_u64()
+    if i > 0 && i <= sv.skeletons.len() && !sv.skeletons[i - 1].bones.is_empty() { .Some(i - 1) } else { .None }
+}
+
+/// Makes a skeleton for the model with this `modelindex`, and returns its number. It's 0 if that has no bones, or there are too
+/// many. Its bones are those of the first pose until the program says otherwise.
+priv fn Server.add_skeleton(mut sv: Server, model: f32, is_in_model: bool) -> f32 {
+    let .Some(anatomy) = sv.anatomy(model) else { return 0.0 }
+    let bones = anatomy.bones_at(0, 0.0)
+    if bones.is_empty() { return 0.0 }
+    let joints = anatomy.rig.joints.clone()
+    let made = Skeleton { model, bones: if is_in_model { models.in_model(joints, bones) } else { bones }, joints, is_in_model }
+    if sv.skeletons.find_index({ s => s.bones.is_empty() }) is .Some(i) {
+        sv.skeletons[i] = move made
+        return (i + 1).to_f32()
+    }
+    if sv.skeletons.len() >= MOST_SKELETONS { return 0.0 }
+    sv.skeletons.push(move made)
+    sv.skeletons.len().to_f32()
+}
+
+fn Skeleton.in_model(s: Skeleton) -> Vec<models.Bone> { if s.is_in_model { s.bones.clone() } else { models.in_model(s.joints, s.bones) } }
+
+priv fn Skeleton.on_bones(s: Skeleton) -> Vec<models.Bone> { if s.is_in_model { models.on_bones(s.joints, s.bones) } else { s.bones.clone() } }
+
+/// What the second argument's bone is called, and hangs on.
+priv fn Server.asked_joint(sv: Server, found: Option<u64>) -> Option<view models.Joint> {
+    let i = std.num.max(sv.vm.arg_int(1), 0).to_u64()
+    if i == 0 { return .None }
+    sv.skeletons[found?].joints.get_view(i - 1)
+}
+
+/// The number of the bone with this name, or 0.
+fn number_of(joints: [models.Joint], name: str) -> f32 { if joints.find_index({ joint => joint.name == name }) is .Some(i) { (i + 1).to_f32() } else { 0.0 } }
+
+/// Returns the second argument's bone of these, with its directions in the global ones.
+priv fn Server.return_bone(mut sv: Server, bones: [models.Bone]) fails { qcvm.Fault.Kind } {
+    let i = std.num.max(sv.vm.arg_int(1), 0).to_u64()
+    let pose = Pose.from_bone(if i > 0 && i <= bones.len() { bones[i - 1].clone() } else { models.Bone {} })
+    sv.vm.set_axes(pose.axes)?
+    sv.vm.return_vector(pose.place)
+}
+
+/// The bone whose place is in argument `i`. Its directions are in the next three, or else in the global ones.
+priv fn Server.asked_bone(sv: Server, i: u64) -> models.Bone fails { qcvm.Fault.Kind } {
+    let axes = if sv.vm.arg_count() > i + 3 {
+        qcvm.Axes { forward: sv.vm.arg_vector(i + 1), right: sv.vm.arg_vector(i + 2), up: sv.vm.arg_vector(i + 3) }
+    } else { sv.vm.axes()? }
+    Pose { place: sv.vm.arg_vector(i), axes }.to_bone()
+}
+
+priv fn Server.change_bones(mut sv: Server, found: Option<u64>, which: Stretch, change: (models.Bone) -> models.Bone) {
+    let .Some(i) = found else { return }
+    for k in which.within(sv.skeletons[i].bones.len()) { sv.skeletons[i].bones[k] = change(sv.skeletons[i].bones[k]) }
+}
+
+/// `skel_build`: fills a skeleton with what the frames of a thing say, or adds a share of that to it. For 0 it makes a new one.
+priv fn Server.build_skeleton(mut sv: Server) needs { qcvm.Console } fails { qcvm.Fault.Kind } {
+    let (number, e, model, kept) = (sv.vm.arg_float(0), sv.vm.arg_entity(1), sv.vm.arg_float(2), sv.vm.arg_float(3))
+    let added = if sv.vm.arg_count() > 6 { sv.vm.arg_float(6) } else { 1.0 - kept }
+    let which = sv.asked_stretch(4)
+    sv.vm.return_float(0.0)
+    sv.vm.entities.check(e)?
+    sv.study_model(model)
+    let .Some(anatomy) = sv.anatomy(model) else { return }
+    let bones = sv.bones_by_frame(e, anatomy)?
+    if bones.is_empty() { return }
+    if number == 0.0 { number = sv.add_skeleton(model, false) }
+    if sv.fill(number, which, Blend { kept: kept.to_f64(), added: added.to_f64() }, bones)? { sv.vm.return_float(number) }
+}
+
+/// How much counts of the bones that a skeleton has, and of the new ones.
+@derive(Copy)
+priv struct Blend {
+    kept: f64
+    added: f64
+}
+
+/// Puts new bones in a skeleton, or some of them. It returns whether it could.
+priv fn Server.fill(mut sv: Server, number: f32, which: Stretch, blend: Blend, bones: [models.Bone]) -> bool needs { qcvm.Console } fails { qcvm.Fault.Kind } {
+    let .Some(i) = sv.find_skeleton(number) else { return false }
+    let count = sv.skeletons[i].bones.len()
+    let range = which.within(count)
+    if sv.skeletons[i].is_in_model {
+        if range.cur != 0 || range.end != count || blend.kept != 0.0 {
+            qcvm.say("skel_build: only a whole skeleton can be built if it was made with bones as the model sees them\n")?
+            return false
+        }
+        sv.skeletons[i].is_in_model = false
+    }
+    for k in range {
+        if k >= bones.len() { break }
+        let share = bones[k].share(blend.added)
+        sv.skeletons[i].bones[k] = if blend.kept == 0.0 { share } else { sv.skeletons[i].bones[k].share(blend.kept).add(share) }
+    }
+    true
+}
+
+/// How many words `skelblend_t` has: a model and a skeleton to take bones from, the first and the last bone, how much to keep of
+/// what's there, then four shares, frames and times each. The rest is for Half-Life's models.
+priv const BLEND_WORDS: u64 = 24
+
+/// Nobody mixes more than these at once.
+priv const MOST_BLENDS: i32 = 1024
+
+/// `skel_build_ptr`: the same with a list of what to add.
+priv fn Server.build_from_list(mut sv: Server) needs { qcvm.Console } fails { qcvm.Fault.Kind } {
+    let (number, count, list, size) = (sv.vm.arg_float(0), sv.vm.arg_word(1).to_i32(), sv.vm.arg_word(2), sv.vm.arg_word(3))
+    sv.vm.return_float(0.0)
+    let .Some(i) = sv.find_skeleton(number) else { return }
+    if size.to_u64() < BLEND_WORDS * 4 { return }
+    for k in 0..std.num.clamp(count, 0, MOST_BLENDS).to_u32() {
+        let words = sv.vm.read_words(list.wrapping_add(k.wrapping_mul(size)), BLEND_WORDS)?
+        let from = sv.find_skeleton(words[1].to_i32().to_f32())
+        let bones: Vec<models.Bone> = []
+        if words[1] == 0 {
+            let model = if words[0] == 0 { sv.skeletons[i].model } else { words[0].to_i32().to_f32() }
+            sv.study_model(model)
+            if sv.anatomy(model) is .Some(anatomy) { bones = mixed(anatomy, words) }
+        } else if from is .Some(from) { bones = sv.skeletons[from].on_bones() }
+        if bones.is_empty() { continue }
+        let which = Stretch { first: words[2].to_i32(), last: words[3].to_i32() }
+        if !sv.fill(number, which, Blend { kept: f32.from_bits(words[4]).to_f64(), added: 1.0 }, bones)? { return }
+    }
+    sv.vm.return_float(number)
+}
+
+/// What the four frames of such a list say together.
+priv fn mixed(anatomy: models.Anatomy, words: [u32]) -> Vec<models.Bone> {
+    let sum = [models.Bone {}.share(0.0) for _ in anatomy.rig.joints]
+    for k in 0..4 {
+        let share = f32.from_bits(words[5 + k]).to_f64()
+        if share == 0.0 { continue }
+        let bones = anatomy.bones_at(std.num.max(words[9 + k].to_i32(), 0).to_u64(), f32.from_bits(words[13 + k]))
+        for b in 0..std.num.min(bones.len(), sum.len()) { sum[b] = sum[b].add(bones[b].share(share)) }
+    }
+    sum
+}
+
+/// `skel_copybones`. If only one of the skeletons has its bones as the model sees them, they're worked out for the other.
+priv fn Server.copy_bones(mut sv: Server) {
+    let (to, from) = (sv.find_skeleton(sv.vm.arg_float(0)), sv.find_skeleton(sv.vm.arg_float(1)))
+    let (.Some(to), .Some(from)) = (to, from) else { return }
+    let bones = if sv.skeletons[to].is_in_model { sv.skeletons[from].in_model() } else { sv.skeletons[from].on_bones() }
+    for k in sv.asked_stretch(2).within(std.num.min(sv.skeletons[to].bones.len(), bones.len())) { sv.skeletons[to].bones[k] = bones[k].clone() }
+}
+
+/// `skel_set_bone_world`: moves a bone of a thing's skeleton to a place in the level. The fourth argument can be angles.
+priv fn Server.set_bone_in_level(mut sv: Server) needs { qcvm.Console } fails { qcvm.Fault.Kind } {
+    let (e, k) = (sv.vm.arg_entity(0), std.num.max(sv.vm.arg_int(1), 0).to_u64())
+    sv.vm.entities.check(e)?
+    let there = if sv.vm.arg_count() == 4 {
+        Pose { place: sv.vm.arg_vector(2), axes: sv.axes_for(e, sv.vm.arg_vector(3))? }.to_bone()
+    } else { sv.asked_bone(2)? }
+    let .Some(i) = sv.find_skeleton(sv.optional(e, .Skeletonindex)?) else { return }
+    if k == 0 || k > sv.skeletons[i].bones.len() { return }
+    sv.study_holders(e)?
+    let seen = sv.pose(e)?.to_bone().back().carry(there)
+    sv.skeletons[i].bones[k - 1] = if !sv.skeletons[i].is_in_model && sv.skeletons[i].joints[k - 1].above is .Some(above) {
+        sv.skeletons[i].in_model()[above].back().carry(seen)
+    } else { seen }
+}

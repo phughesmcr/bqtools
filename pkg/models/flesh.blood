@@ -1,0 +1,133 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Follows gl_model.c in Ironwail and com_mesh.c in FTEQW. Copyright id Software and others: see COPYRIGHT.
+
+/// The corners of a model that has bones, and how they hang on those.
+namespace models
+
+/// A corner of the net hangs on some of the bones, one after another in the list of weights.
+@derive(Copy)
+struct Hanger {
+    first: u64
+    count: u64
+}
+
+/// How a corner hangs on one bone.
+@derive(Copy)
+struct Weight {
+    bone: u64
+    share: f64
+    /// Where the corner is, as the bone sees it.
+    place: bsp.Point
+}
+
+struct Flesh {
+    hangers: Vec<Hanger> = []
+    weights: Vec<Weight> = []
+    /// For each corner, the first one that the surface goes on at without an edge. Where the skin has a seam, several share one.
+    same: Vec<u64> = []
+}
+
+/// Each corner has to hang on something.
+fn Flesh.new(move hangers: Vec<Hanger>, move weights: Vec<Weight>) -> Flesh fails { Error } {
+    let count: u64 = 0
+    for hanger in hangers {
+        if hanger.count == 0 || hanger.first + hanger.count > weights.len() { fail .Damaged }
+        count += hanger.count
+    }
+    if count > MOST_PLACES { fail .Damaged }
+    Flesh { hangers, weights }
+}
+
+/// How many places one pose has to be worked out from: weights can count for several corners.
+priv fn Flesh.places_in_pose(f: Flesh) -> u64 { f.hangers.fold(0u64) { sum, hanger => sum + hanger.count } }
+
+/// How many places there can be to work out: for each pose, one for each bone that a corner hangs on. All 63 models of the
+/// rerelease have 1.8 million corners together.
+const MOST_PLACES: u64 = 8_000_000
+
+/// The furthest that a vertex can be from the middle, and its place on the skin from the corner.
+const FURTHEST: f64 = 65536.0
+
+fn is_near(place: bsp.Point) -> bool { place.x.abs() < FURTHEST && place.y.abs() < FURTHEST && place.z.abs() < FURTHEST }
+
+/// Where the corners are with the bones there.
+priv fn Flesh.places(f: Flesh, bones: [Bone]) -> Vec<bsp.Point> { [hanger.place(bones, f.weights) for hanger in f.hangers] }
+
+/// Where a corner is. The shares should be 1 together, and if they aren't, they count as if they were.
+priv fn Hanger.place(h: Hanger, bones: [Bone], weights: [Weight]) -> bsp.Point {
+    let (sum, shares) = (bsp.point(0.0, 0.0, 0.0), 0.0f64)
+    for weight in weights[h.first..][..h.count] {
+        sum = sum.add(bones[weight.bone].place_of(weight.place).scale(weight.share))
+        shares += weight.share
+    }
+    if shares > 0.0 { sum.scale(1.0 / shares) } else { sum }
+}
+
+/// Works out where all vertices are in each pose, and which way the surface faces there. Between two poses each goes straight
+/// on, which is just what it would do if the bones went there first.
+fn Model.take_poses(mut m: Model, rig: Rig, mut flesh: Flesh) fails { Error } {
+    let pose_count = if rig.joints.is_empty() { 0 } else { rig.poses.len() / rig.joints.len() }
+    if pose_count == 0 || flesh.hangers.is_empty() || flesh.places_in_pose() * pose_count > MOST_PLACES { fail .Damaged }
+    let places: Vec<bsp.Point> = []
+    for pose in 0..pose_count { places.append_move(flesh.places(in_model(rig.joints, rig.pose(pose)))) }
+    let (low, high) = (places[0], places[0])
+    for place in places {
+        if !is_near(place) { fail .Damaged }
+        low = bsp.point(std.f64.min(low.x, place.x), std.f64.min(low.y, place.y), std.f64.min(low.z, place.z))
+        high = bsp.point(std.f64.max(high.x, place.x), std.f64.max(high.y, place.y), std.f64.max(high.z, place.z))
+    }
+    let step = high.sub(low).scale(1.0 / std.u16.MAX.to_f64())
+    m.origin = low.to_vec3()
+    m.scale = step.to_vec3()
+    let count = flesh.hangers.len()
+    m.vertex_count = count.to_u32()
+    if flesh.same.is_empty() { flesh.same = same_places(places[..count], []) }
+    for pose in 0..pose_count {
+        let own = places[pose * count..][..count]
+        let ways = facings(m.triangles, own, flesh.same)
+        for i in 0..count {
+            let from = own[i].sub(low)
+            m.vertices.push(Vertex { place: [steps(from.x, step.x), steps(from.y, step.y), steps(from.z, step.z)], normal: normal_of(ways[i]) })
+        }
+    }
+}
+
+priv fn steps(way: f64, step: f64) -> u16 { if step > 0.0 { std.f64.min((way / step).round(), std.u16.MAX.to_f64()).to_u16() } else { 0 } }
+
+/// For each vertex, the first one at the same place. If they have `ways` that they face, those have to be the same too.
+fn same_places(places: [bsp.Point], ways: [bsp.Point]) -> Vec<u64> {
+    let first: Map<((u64, u64, u64), (u64, u64, u64)), u64> = Map.new()
+    let same: Vec<u64> = []
+    for i in 0..places.len() {
+        let key = (bits_of(places[i]), if i < ways.len() { bits_of(ways[i]) } else { (0u64, 0u64, 0u64) })
+        let found = first.lookup(key) ?? i
+        if found == i { first.insert(key, i) }
+        same.push(found)
+    }
+    same
+}
+
+priv fn bits_of(p: bsp.Point) -> (u64, u64, u64) { (p.x.to_bits(), p.y.to_bits(), p.z.to_bits()) }
+
+/// Which way the surface faces at each vertex: as all triangles around it do, the larger ones more than the others.
+priv fn facings(triangles: [Triangle], places: [bsp.Point], same: [u64]) -> Vec<bsp.Vec3> {
+    let ways = Vec.filled(places.len(), bsp.point(0.0, 0.0, 0.0))
+    for triangle in triangles {
+        let corners = triangle.corners
+        let (a, b, c) = (same[corners[0].vertex.to_u64()], same[corners[1].vertex.to_u64()], same[corners[2].vertex.to_u64()])
+        let way = places[c].sub(places[a]).cross(places[b].sub(places[a]))
+        for i in [a, b, c] { ways[i] = ways[i].add(way) }
+    }
+    for i in 0..ways.len() { if same[i] == i { ways[i] = ways[i].scale(1.0 / std.f64.max(ways[i].dot(ways[i]).sqrt(), 1.0e-9)) } }
+    [ways[first].to_vec3() for first in same]
+}
+
+/// Where each vertex is if the bones are there, and which way the surface faces. Nothing for a model without bones, or with
+/// more of them than these.
+pub fn Model.bent(m: Model, bones: [Bone]) -> Option<(Vec<bsp.Point>, Vec<bsp.Vec3>)> {
+    if m.rig.joints.is_empty() || bones.len() < m.rig.joints.len() { return .None }
+    let places = m.flesh.places(bones)
+    if !places.all({ place => is_near(place) }) { return .None }
+    let ways = facings(m.triangles, places, m.flesh.same)
+    .Some((places, ways))
+}

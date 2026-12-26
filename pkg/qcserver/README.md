@@ -61,6 +61,9 @@ What FTEQW and DarkPlaces let programs ask for besides works as there, but for t
 - **The nearest point of a surface is exact.** FTEQW steps away from the surface where it should step onto it, so the point lies twice as far off.
 - **`getlight` knows the light also without a screen.** FTEQW's dedicated server says the same grey everywhere.
 - **Whatever hangs on something that is pitched and turned stays in its place there.** FTEQW and DarkPlaces do the two turns in the wrong order.
+- **Bones go from any skeleton to any other**, whichever way each has them. FTEQW's `skel_copybones` leaves one of the two ways out.
+- **A new skeleton is in the first pose** until the program says otherwise, and the number of a deleted one can come again at once. There can be 1024 of them.
+- **A frame goes over into one other.** FTEQW has a third and a fourth, and Half-Life's controllers. `skel_build_ptr` does take four. Bones that fall by themselves, with `skel_ragupdate`, aren't there.
 - **Rain and snow fall to the bottom of their box**, and no further.
 - **The bursts that only those engines have are Quake's own particles**, in the colours that come closest. Those of quad damage look like the others.
 - **A program that moves players itself, with `SV_PlayerPhysics`, always does so.** FTEQW has a setting against it. `SV_RunClientCommand` runs once in a frame, and not once for every packet.

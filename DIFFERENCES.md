@@ -14,6 +14,7 @@ A mod or a level that works with other tools and engines has to work here. Elsew
 | [Quake II, Half-Life](pkg/wander/README.md#how-it-differs-from-the-games) | The games | Doors open for whoever comes near, as nothing else would open them |
 | [bqclient](apps/bqclient/README.md#differences) | FTEQW | The view goes through the terminal, two pixels to a character |
 | [bqwindow](apps/bqwindow/README.md#differences) | FTEQW | The game is silent while another window is in front |
+| [models](pkg/models/README.md#differences) | FTEQW | Where a model's corners are in each pose is worked out once, when it's read |
 | [render](pkg/render/README.md#differences) | FTEQW | Each pixel chooses the size of its texture, and lamps fade smoothly |
 | [sound](pkg/sound/README.md#differences) | FTEQW | A sound that gives way to another fades out, and doesn't click |
 | [vorbis](pkg/vorbis/README.md#differences) | FTEQW | A track can repeat from its middle, if its comments say so |

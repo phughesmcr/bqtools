@@ -1,0 +1,348 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Follows com_mesh.c in FTEQW. Copyright id Software and others: see COPYRIGHT.
+
+/// Models with bones, as newer mods bring them: `*.iqm`, which FTEQW's own tools call `*.vvm`.
+///
+/// A file has a few meshes, each with a picture of its own, and lists of what there is to know of each corner: where it is, which
+/// way it faces, which place on its picture it has, and which bones it hangs on. Animations have a pose of all bones for each
+/// moment. The start of the file says how many there are of everything, and where.
+namespace models
+
+priv struct Source {
+    bytes: [u8]
+    /// 1 or 2. The first leaves out the fourth number of each turn.
+    version: u32
+    flags: u32
+    texts: Rows
+    meshes: Rows
+    lists: Rows
+    triangles: Rows
+    joints: Rows
+    movers: Rows
+    acts: Rows
+    /// The numbers of the poses.
+    frames: Rows
+    corner_count: u64
+}
+
+/// Things of `size` bytes, one after another. All of them are in the file.
+@derive(Copy)
+priv struct Rows {
+    at: u64
+    count: u64
+    size: u64
+}
+
+/// One of the lists about corners. Each corner has `width` numbers there.
+@derive(Copy)
+priv struct CornerList {
+    kind: NumberKind
+    width: u64
+    rows: Rows
+}
+
+@derive(Copy, Eq)
+priv enum NumberKind { I8, U8, I16, U16, I32, U32, F16, F32, F64 }
+
+/// What the lists about corners are for.
+priv const PLACES: u32 = 0
+priv const ON_PICTURE: u32 = 1
+priv const FACING: u32 = 2
+priv const BONES: u32 = 4
+priv const SHARES: u32 = 5
+
+/// How many bones a corner can hang on.
+priv const MOST_HOLDS: u64 = 4
+priv const MOST_BONES: u64 = 1024
+/// How many bones there can be in all poses together.
+priv const MOST_POSED: u64 = 1_000_000
+
+fn is_iqm(file: [u8]) -> bool { std.bytes.starts_with(file, "INTERQUAKEMODEL\0") }
+
+/// Reads a model. Its only skin has a picture for each part, and `part.name` says which. One without corners only has poses, for
+/// the skeletons that programs make. What only FTEQW knows, such as more skins, isn't read.
+pub fn Model.from_iqm(d: [u8]) -> Model fails { Error } {
+    let s = Source.read(d)?
+    let (parts, triangles) = s.net()?
+    let m = Model.unskinned(move parts, move triangles)
+    m.spins = s.flags & SPINS != 0
+    m.trail = Trail.from_flags(s.flags)
+    let (joints, rests) = s.joints()?
+    if s.corner_count == 0 {
+        m.rig = s.rig(move joints, move rests)?
+        if m.rig.poses.is_empty() { fail .Damaged }
+        m.read_acts(s)?
+        return m
+    }
+    let .Some(list) = s.list(PLACES)? else { fail .Damaged }
+    if m.parts.is_empty() || m.triangles.is_empty() { fail .Damaged }
+    let places = list.points(s)
+    let ways = if s.list(FACING)? is .Some(list) { list.points(s) } else { [] }
+    let same = same_places(places, ways)
+    if s.list(BONES)? is .Some(bones) && s.list(SHARES)? is .Some(shares) && !joints.is_empty() {
+        let at_rest = in_model(joints, rests)
+        let flesh = Flesh { same, ..s.flesh(places, bones, shares, at_rest)? }
+        let rig = s.rig(move joints, move rests)?
+        m.take_poses(rig, mut flesh)?
+        m.rig = move rig
+        m.flesh = move flesh
+        m.read_acts(s)?
+    } else {
+        // All corners hang on one bone, which never moves.
+        let hangers = [Hanger { first: i, count: 1 } for i in 0..places.len()]
+        let flesh = Flesh { same, ..Flesh.new(move hangers, [Weight { bone: 0, share: 1.0, place } for place in places])? }
+        m.take_poses(Rig { joints: [Joint { name: "", above: .None }], poses: [Bone {}] }, mut flesh)?
+        m.add_still(1)
+    }
+    m
+}
+
+priv fn Source.read(d: [u8]) -> Source fails { Error } {
+    if !is_iqm(d) { fail .Damaged }
+    let r = std.bytes.Reader.new(d)
+    skip(mut r, 16)?
+    let version = number(mut r)?
+    if version != 1 && version != 2 { fail .Damaged }
+    skip(mut r, 4)?
+    let flags = number(mut r)?
+    let texts = read_rows(mut r, d, 1)?
+    let meshes = read_rows(mut r, d, 24)?
+    let list_count = number(mut r)?
+    let corner_count = number(mut r)?.to_u64()
+    let lists = rows(d, list_count, number(mut r)?, 20)?
+    let triangles = read_rows(mut r, d, 12)?
+    // Which triangles are next to each other.
+    skip(mut r, 4)?
+    let numbers = turn_size(version)
+    let joints = read_rows(mut r, d, 8 + (numbers + 6) * 4)?
+    let movers = read_rows(mut r, d, 8 + (numbers + 6) * 8)?
+    let acts = read_rows(mut r, d, 20)?
+    let (frame_count, number_count) = (number(mut r)?, number(mut r)?)
+    let frames = rows(d, frame_count, number(mut r)?, number_count.to_u64() * 2)?
+    Source { bytes: d, version, flags, texts, meshes, lists, triangles, joints, movers, acts, frames, corner_count }
+}
+
+/// How many numbers the turn of a bone has.
+priv fn turn_size(version: u32) -> u64 { if version == 1 { 3 } else { 4 } }
+
+/// How many things there are, and where. Those that have no bytes can be as many as they like.
+priv fn read_rows(mut r: std.bytes.Reader, d: [u8], size: u64) -> Rows fails { Error } {
+    let count = number(mut r)?
+    rows(d, count, number(mut r)?, size)?
+}
+
+priv fn rows(d: [u8], count: u32, at: u32, size: u64) -> Rows fails { Error } {
+    let rows = Rows { at: at.to_u64(), count: count.to_u64(), size }
+    if count == 0 { return Rows { at: 0, ..rows } }
+    if rows.count.saturating_mul(size) > d.len() || rows.at + rows.count * size > d.len() { fail .Damaged }
+    rows
+}
+
+/// What's in a row.
+priv fn Source.row(s: Source, rows: Rows, i: u64) -> std.bytes.Reader { std.bytes.Reader.new(s.bytes[rows.at + i * rows.size..][..rows.size]) }
+
+/// A text, from this place up to the next zero.
+priv fn Source.text(s: Source, at: u32) -> str {
+    let all = s.bytes[s.texts.at..][..s.texts.count]
+    let start = std.num.min(at.to_u64(), all.len())
+    std.text.from_utf8_lossy(all[start..std.bytes.find_byte(all, start, all.len(), 0)])
+}
+
+/// What's said of each corner for this use, if anything.
+priv fn Source.list(s: Source, use_: u32) -> Option<CornerList> fails { Error } {
+    for i in 0..s.lists.count {
+        let r = s.row(s.lists, i)
+        let found = number(mut r)?
+        skip(mut r, 4)?
+        let (kind, width, at) = (number(mut r)?, number(mut r)?.to_u64(), number(mut r)?)
+        if found != use_ || at == 0 { continue }
+        if kind.to_u64() >= KINDS.len() || width == 0 || width > 16 { fail .Damaged }
+        let (kind, size) = KINDS[kind.to_u64()]
+        return .Some(CornerList { kind, width, rows: rows(s.bytes, s.corner_count.to_u32(), at, width * size)? })
+    }
+    .None
+}
+
+/// By the numbers that files have for them, with the bytes that each number takes.
+priv const KINDS: [(NumberKind, u64); 9] = [(.I8, 1), (.U8, 1), (.I16, 2), (.U16, 2), (.I32, 4), (.U32, 4), (.F16, 2), (.F32, 4), (.F64, 8)]
+
+/// A number of a corner. A corner that has fewer has 0 for the others.
+priv fn CornerList.number(l: CornerList, s: Source, corner: u64, part: u64) -> f64 {
+    if part >= l.width { return 0.0 }
+    let (d, at) = (s.bytes, l.rows.at + corner * l.rows.size + part * (l.rows.size / l.width))
+    match l.kind {
+        .I8 => d[at].to_i8().to_f64()
+        .U8 => d[at].to_f64()
+        .I16 => std.bytes.load_i16_le(d, at).to_f64()
+        .U16 => std.bytes.load_u16_le(d, at).to_f64()
+        .I32 => std.bytes.load_i32_le(d, at).to_f64()
+        .U32 => std.bytes.load_u32_le(d, at).to_f64()
+        .F16 => from_half(std.bytes.load_u16_le(d, at))
+        .F32 => std.f32.from_bits(std.bytes.load_u32_le(d, at)).to_f64()
+        .F64 => std.f64.from_bits(std.bytes.load_u64_le(d, at))
+    }
+}
+
+/// The same, where the most that a whole number can be stands for 1.
+priv fn CornerList.share(l: CornerList, s: Source, corner: u64, part: u64) -> f64 {
+    let most = match l.kind {
+        .I8 => 127.0
+        .U8 => 255.0
+        .I16 => 32767.0
+        .U16 => 65535.0
+        .I32 => 2147483647.0
+        .U32 => 4294967295.0
+        .F16 | .F32 | .F64 => 1.0
+    }
+    l.number(s, corner, part) / most
+}
+
+priv fn CornerList.points(l: CornerList, s: Source) -> Vec<bsp.Point> {
+    [bsp.point(l.share(s, i, 0), l.share(s, i, 1), l.share(s, i, 2)) for i in 0..s.corner_count]
+}
+
+/// A number of 16 bits: its sign, five for its size, and ten for the rest.
+priv fn from_half(bits: u16) -> f64 {
+    let (size, rest) = ((bits >> 10 & 31).to_i32(), (bits & 1023).to_f64() / 1024.0)
+    let number = if size == 0 { rest * std.f64.exp2(-14.0) } else if size == 31 { std.f64.INFINITY } else { (1.0 + rest) * std.f64.exp2((size - 15).to_f64()) }
+    if bits >> 15 == 0 { number } else { -number }
+}
+
+/// The parts, and the triangles of all.
+priv fn Source.net(s: Source) -> (Vec<Part>, Vec<Triangle>) fails { Error } {
+    let on_picture = s.list(ON_PICTURE)?
+    let triangles: Vec<Triangle> = []
+    for i in 0..s.triangles.count {
+        let r = s.row(s.triangles, i)
+        let corners = [NOWHERE; 3]
+        for corner in mut corners {
+            let vertex = number(mut r)?
+            if vertex.to_u64() >= s.corner_count { fail .Damaged }
+            let (across, down) = if on_picture is .Some(list) { (list.share(s, vertex.to_u64(), 0), list.share(s, vertex.to_u64(), 1)) } else { (0.0f64, 0.0f64) }
+            if !(std.f64.max(across.abs(), down.abs()) < FURTHEST) { fail .Damaged }
+            corner = Corner { vertex, s: across.to_f32(), t: down.to_f32() }
+        }
+        triangles.push(Triangle { corners })
+    }
+    let parts: Vec<Part> = []
+    for i in 0..s.meshes.count {
+        let r = s.row(s.meshes, i)
+        // What the mesh is called, and which corners it has.
+        skip(mut r, 4)?
+        let name = s.text(number(mut r)?)
+        skip(mut r, 8)?
+        let (first, count) = (number(mut r)?, number(mut r)?)
+        if first.to_u64() + count.to_u64() > s.triangles.count { fail .Damaged }
+        parts.push(Part { name, first, count })
+    }
+    (parts, triangles)
+}
+
+/// The bones, and where they are at rest.
+priv fn Source.joints(s: Source) -> (Vec<Joint>, Vec<Bone>) fails { Error } {
+    let (joints, rests): (Vec<Joint>, Vec<Bone>) = ([], [])
+    if std.num.max(s.joints.count, s.movers.count) > MOST_BONES { fail .Damaged }
+    for i in 0..s.joints.count {
+        let r = s.row(s.joints, i)
+        let name = s.text(number(mut r)?)
+        joints.push(Joint { name, above: above_of(signed(mut r)?, i)? })
+        let numbers: Vec<f64> = []
+        for _ in 0..turn_size(s.version) + 6 { numbers.push(real(mut r)?.to_f64()) }
+        rests.push(bone_of(numbers)?)
+    }
+    // A file with nothing but poses doesn't have to name the bones.
+    if joints.is_empty() { for i in 0..s.movers.count { joints.push(Joint { name: "", above: above_of(signed(mut s.row(s.movers, i))?, i)? }) } }
+    if s.movers.count > 0 && s.movers.count != joints.len() { fail .Damaged }
+    (joints, rests)
+}
+
+/// A bone comes after the one that it hangs on.
+priv fn above_of(number: i32, own: u64) -> Option<u64> fails { Error } {
+    if number < 0 { return .None }
+    if number.to_u64() >= own { fail .Damaged }
+    .Some(number.to_u64())
+}
+
+/// A bone by its place, its turn and how much it's stretched along each of its axes.
+priv fn bone_of(numbers: [f64]) -> Bone fails { Error } {
+    let (at, turn) = (bsp.point(numbers[0], numbers[1], numbers[2]), bsp.point(numbers[3], numbers[4], numbers[5]))
+    let stretched = numbers[numbers.len() - 3..]
+    let bone = if numbers.len() == 9 {
+        Bone.new(at, turn, -std.f64.max(1.0 - turn.dot(turn), 0.0).sqrt())
+    } else {
+        let length = (turn.dot(turn) + numbers[6] * numbers[6]).sqrt()
+        if length > 0.0 { Bone.new(at, turn.scale(1.0 / length), numbers[6] / length) } else { Bone { at } }
+    }
+    if !(at.is_finite() && bone.x.is_finite() && bone.y.is_finite() && bone.z.is_finite()) { fail .Damaged }
+    Bone { x: bone.x.scale(stretched[0]), y: bone.y.scale(stretched[1]), z: bone.z.scale(stretched[2]), ..bone }
+}
+
+/// The bones in all poses, or only at rest if there are none.
+priv fn Source.rig(s: Source, move joints: Vec<Joint>, move rests: Vec<Bone>) -> Rig fails { Error } {
+    if s.frames.count == 0 { return Rig { joints, poses: rests } }
+    if s.movers.count == 0 || s.movers.count * s.frames.count > MOST_POSED { fail .Damaged }
+    let poses: Vec<Bone> = []
+    for i in 0..s.frames.count {
+        let pose = s.row(s.frames, i)
+        for j in 0..s.movers.count {
+            let r = s.row(s.movers, j)
+            skip(mut r, 4)?
+            let changes = number(mut r)?
+            let numbers: Vec<f64> = []
+            for _ in 0..turn_size(s.version) + 6 { numbers.push(real(mut r)?.to_f64()) }
+            // Those numbers that change have two bytes in each pose, which count so many steps.
+            for part in 0..numbers.len() {
+                let step = real(mut r)?.to_f64()
+                if changes >> part.to_u32() & 1 == 0 { continue }
+                let .Some(steps) = pose.u16_le() else { fail .Damaged }
+                numbers[part] += steps.to_f64() * step
+            }
+            poses.push(bone_of(numbers)?)
+        }
+    }
+    Rig { joints, poses }
+}
+
+/// How the corners hang on the bones. `at_rest` says where those are in the model at first.
+priv fn Source.flesh(s: Source, places: [bsp.Point], bones: CornerList, shares: CornerList, at_rest: [Bone]) -> Flesh fails { Error } {
+    let back = [bone.back() for bone in at_rest]
+    let (hangers, weights): (Vec<Hanger>, Vec<Weight>) = ([], [])
+    for i in 0..places.len() {
+        let first = weights.len()
+        for part in 0..std.num.min(MOST_HOLDS, bones.width) {
+            let share = shares.share(s, i, part)
+            if share == 0.0 { continue }
+            weights.push(weight_on(back, bones.number(s, i, part), share, places[i])?)
+        }
+        // Some files don't say how much, and mean all of it.
+        if weights.len() == first { weights.push(weight_on(back, bones.number(s, i, 0), 1.0, places[i])?) }
+        hangers.push(Hanger { first, count: weights.len() - first })
+    }
+    Flesh.new(move hangers, move weights)?
+}
+
+priv fn weight_on(back: [Bone], bone: f64, share: f64, place: bsp.Point) -> Weight fails { Error } {
+    if !(bone >= 0.0) || bone.to_u64() >= back.len() || !(share > 0.0) { fail .Damaged }
+    Weight { bone: bone.to_u64(), share, place: back[bone.to_u64()].place_of(place) }
+}
+
+/// The animations, each of which is a frame. Without any, each pose is one.
+priv fn Model.read_acts(mut m: Model, s: Source) fails { Error } {
+    if s.acts.count == 0 { return m.add_still(std.num.max(s.frames.count, 1)) }
+    for i in 0..s.acts.count {
+        let r = s.row(s.acts, i)
+        let name = s.text(number(mut r)?)
+        let (first_pose, pose_count, rate, flags) = (number(mut r)?, number(mut r)?, real(mut r)?, number(mut r)?)
+        if pose_count == 0 || first_pose.to_u64() + pose_count.to_u64() > s.frames.count { fail .Damaged }
+        m.frames.push(Frame { first_pose, pose_count, interval: if rate > 0.0 && rate.is_finite() { 1.0 / rate } else { USUAL_INTERVAL }, loops: flags & 1 != 0 })
+        m.acts.push(Act { name })
+    }
+}
+
+/// Adds a frame for each of the first poses.
+fn Model.add_still(mut m: Model, count: u64) {
+    for i in 0..count {
+        m.frames.push(Frame { first_pose: i.to_u32(), pose_count: 1, interval: USUAL_INTERVAL })
+        m.acts.push(Act { name: "" })
+    }
+}

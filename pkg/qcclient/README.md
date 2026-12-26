@@ -44,11 +44,12 @@ When a program fails, or runs for more than 20 million statements in one call, t
 | It can draw | [Pictures, letters, lines and boxes](../qcvm/table/drawing.blood), turned, cut out or cut off |
 | It can show | [Views of the level](../qcvm/table/views.blood), any number of them, with the game's things, its own, and lamps |
 | It can make | [Shapes, lines and ribbons](../qcvm/table/shapes.blood) in the level or on the page, and pictures on the level's walls |
+| It can move | [The bones](../qcvm/table/skeletons.blood) of its things, if their models have any |
 | It can change | Its own sounds while they play, with `soundupdate` and `stopsound` |
 
 If a program has `CSQC_UpdateView`, that draws all that shows, and nobody calls its `CSQC_DrawHud`. That's as in FTEQW. Ironwail only knows the other two, so Arcane Dimensions, which has all three, draws its bar in another way there.
 
-We tried Arcane Dimensions, Alkaline, Copper, Top-Down Quake and the example `csqctest` that comes with FTEQW. Skeletons that a program moves aren't there. Of the programs that we looked at, only those on Nuclide use more of them than one of `csqctest`'s models does.
+We tried Arcane Dimensions, Alkaline, Copper, Top-Down Quake and the example `csqctest` that comes with FTEQW.
 
 ## Speed
 

@@ -13,38 +13,30 @@ pub struct Remake {
     pub skin: str
 }
 
-/// A corner of the net hangs on some of the bones, one after another in the file.
-@derive(Copy)
-priv struct Hanger {
-    first: u64
-    count: u64
-}
-
-/// How a corner hangs on one bone.
-@derive(Copy)
-priv struct Weight {
-    bone: u64
-    share: f64
-    /// Where the corner is, as the bone sees it.
-    place: bsp.Point
-}
-
-/// How many places there can be to work out: for each pose, one for each bone that a corner hangs on. All 63 models of the
-/// rerelease have 1.8 million corners together.
-priv const MOST_PLACES: u64 = 8_000_000
-
-/// The furthest that a vertex can be from the middle, and its place on the skin from the corner.
-priv const FURTHEST: f64 = 65536.0
-
 /// Reads a model that stands for `old`. It spins or leaves a trail if the old one does, as its own files don't say. If it has
-/// fewer frames, the last one stands for those that it lacks. One of several meshes is refused, as nobody has one.
+/// fewer frames, the last one stands for those that it lacks. It has no bones for programs to ask about, as the old one has none.
 pub fn Remake.from_bytes(mesh: [u8], moves: [u8], old: Model) -> Remake fails { Error } {
+    let model = Model.from_md5(mesh, moves)?
+    let last = model.frames.len() - 1
+    let skin = model.parts[0].name.clone()
+    Remake {
+        model: Model {
+            paint: old.paint, spins: old.spins, trail: old.trail, acts: old.acts.clone(), rig: Rig {}, flesh: Flesh {}, skins: [], pictures: []
+            parts: [Part { name: "", ..model.parts[0].clone() }]
+            frames: [model.frames[std.num.min(i, last)] for i in 0..std.num.max(last + 1, old.frames.len())], ..model
+        }
+        skin
+    }
+}
+
+/// Reads a model that stands for itself, with a frame for each pose. One of several meshes is refused, as nobody has one.
+pub fn Model.from_md5(mesh: [u8], moves: [u8]) -> Model fails { Error } {
     let t = Text { bytes: mesh }
     t.start()?
     // Where the bones are at rest doesn't matter, and nor do those that never move: a pose says all about the others.
     let _ = t.count_of("numJoints")?
     if t.count_of("numMeshes")? != 1 { fail .Damaged }
-    let how = Moves.from_bytes(moves)?
+    let rig = Rig.from_moves(moves)?
     t.expect("joints")?
     while !t.has("}") { let _ = t.word()? }
     t.expect("mesh")?
@@ -54,21 +46,15 @@ pub fn Remake.from_bytes(mesh: [u8], moves: [u8], old: Model) -> Remake fails { 
     let skin = std.text.from_utf8_slice(name) catch { std.Malformed { .. } => fail .Damaged }
     let (hangers, places) = read_corners(mut t)?
     let triangles = read_net(mut t, places)?
-    let weights = read_weights(mut t, how.joints.len())?
-    let count: u64 = 0
-    for hanger in hangers {
-        if hanger.count == 0 || hanger.first + hanger.count > weights.len() { fail .Damaged }
-        count += hanger.count
-    }
-    if count * how.poses.len() > MOST_PLACES { fail .Damaged }
-    let last = how.poses.len() - 1
-    let model = Model {
-        width: 1, height: 1, skins: [], pictures: [], paint: old.paint, triangles, vertices: [],
-        frames: [Frame { first_pose: std.num.min(i, last).to_u32(), pose_count: 1, interval: 1.0 } for i in 0..std.num.max(last + 1, old.frames.len())],
-        vertex_count: hangers.len().to_u32(), scale: bsp.vec3(0.0, 0.0, 0.0), origin: bsp.vec3(0.0, 0.0, 0.0), spins: old.spins, trail: old.trail,
-    }
-    model.take_poses(how, hangers, weights)?
-    Remake { model, skin }
+    let weights = read_weights(mut t, rig.joints.len())?
+    let pose_count = rig.poses.len() / std.num.max(rig.joints.len(), 1)
+    let m = Model.unskinned([Part { name: move skin, first: 0, count: triangles.len().to_u32() }], move triangles)
+    let flesh = Flesh.new(hangers, weights)?
+    m.take_poses(rig, mut flesh)?
+    m.rig = move rig
+    m.flesh = move flesh
+    m.add_still(pose_count)
+    m
 }
 
 /// How each corner hangs, and which place of the skin it has.
@@ -115,72 +101,6 @@ priv fn read_weights(mut t: Text, bone_count: u64) -> Vec<Weight> fails { Error 
         weights.push(weight)
     }
     weights
-}
-
-/// Works out where all vertices are in each pose, and which way the surface faces there. Between two poses each goes straight
-/// on, which is just what it would do if the bones went there first.
-priv fn Model.take_poses(mut m: Model, moves: Moves, hangers: [Hanger], weights: [Weight]) fails { Error } {
-    let places: Vec<bsp.Point> = []
-    for pose in 0..moves.poses.len() {
-        let bones = moves.bones(pose)
-        for hanger in hangers { places.push(hanger.place(bones, weights)) }
-    }
-    let (low, high) = (places[0], places[0])
-    for place in places {
-        if !(std.f64.max(std.f64.max(place.x.abs(), place.y.abs()), place.z.abs()) < FURTHEST) { fail .Damaged }
-        low = bsp.point(std.f64.min(low.x, place.x), std.f64.min(low.y, place.y), std.f64.min(low.z, place.z))
-        high = bsp.point(std.f64.max(high.x, place.x), std.f64.max(high.y, place.y), std.f64.max(high.z, place.z))
-    }
-    let step = high.sub(low).scale(1.0 / std.u16.MAX.to_f64())
-    m.origin = low.to_vec3()
-    m.scale = step.to_vec3()
-    let count = hangers.len()
-    let same = same_places(places[..count])
-    for pose in 0..moves.poses.len() {
-        let own = places[pose * count..][..count]
-        let ways = facings(m.triangles, own, same)
-        for i in 0..count {
-            let from = own[i].sub(low)
-            m.vertices.push(Vertex { place: [steps(from.x, step.x), steps(from.y, step.y), steps(from.z, step.z)], normal: normal_of(ways[same[i]]) })
-        }
-    }
-}
-
-priv fn steps(way: f64, step: f64) -> u16 { if step > 0.0 { std.f64.min((way / step).round(), std.u16.MAX.to_f64()).to_u16() } else { 0 } }
-
-/// Where a corner is. The shares should be 1 together, and if they aren't, they count as if they were.
-priv fn Hanger.place(h: Hanger, bones: [Bone], weights: [Weight]) -> bsp.Point {
-    let (sum, shares) = (bsp.point(0.0, 0.0, 0.0), 0.0f64)
-    for weight in weights[h.first..][..h.count] {
-        sum = sum.add(bones[weight.bone].place_of(weight.place).scale(weight.share))
-        shares += weight.share
-    }
-    if shares > 0.0 { sum.scale(1.0 / shares) } else { sum }
-}
-
-/// For each vertex, the first one at the same place. Where the skin has a seam, several share one.
-priv fn same_places(places: [bsp.Point]) -> Vec<u64> {
-    let first: Map<(u64, u64, u64), u64> = Map.new()
-    let same: Vec<u64> = []
-    for i in 0..places.len() {
-        let key = (places[i].x.to_bits(), places[i].y.to_bits(), places[i].z.to_bits())
-        let found = first.lookup(key) ?? i
-        if found == i { first.insert(key, i) }
-        same.push(found)
-    }
-    same
-}
-
-/// Which way the surface faces at each vertex: as all triangles around it do, the larger ones more than the others.
-priv fn facings(triangles: [Triangle], places: [bsp.Point], same: [u64]) -> Vec<bsp.Vec3> {
-    let ways = Vec.filled(places.len(), bsp.point(0.0, 0.0, 0.0))
-    for triangle in triangles {
-        let corners = triangle.corners
-        let (a, b, c) = (same[corners[0].vertex.to_u64()], same[corners[1].vertex.to_u64()], same[corners[2].vertex.to_u64()])
-        let way = places[c].sub(places[a]).cross(places[b].sub(places[a]))
-        for i in [a, b, c] { ways[i] = ways[i].add(way) }
-    }
-    [way.scale(1.0 / std.f64.max(way.dot(way).sqrt(), 1.0e-9)).to_vec3() for way in ways]
 }
 
 /// Gives a remade model its skins, each a few pictures of `width` by `height` texels that take turns.

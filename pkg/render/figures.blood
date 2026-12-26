@@ -15,9 +15,12 @@ pub struct Figure {
     pub high: bsp.Vec3
 }
 
-/// Those texels of a model that hide about as much of what's behind them. The others are holes.
+/// Those texels of a part of a model that hide about as much of what's behind them. The others are holes.
 @derive(Copy)
 pub struct Layer {
+    /// The triangles of the part: the number of the first one, and how many there are.
+    pub first: u32
+    pub count: u32
     /// The texture that is the model's first picture. The others follow.
     pub first_texture: u32
     pub strength: f32
@@ -45,8 +48,11 @@ pub fn Figure.new(move model: models.Model, paintings: Map<u32, Painting>, mut t
     let layers: Vec<Layer> = []
     let kind = if model.paint == .Solid { Kind.Wall } else { Kind.Fence }
     for strength in model.paint.strengths() {
-        let layer = layers.len()
-        layers.push(Layer { first_texture: textures.list.len().to_u32(), strength })
+        let layer = layers.len() / std.num.max(model.parts.len(), 1)
+        for i in 0..model.parts.len() {
+            let part = model.parts[i]
+            layers.push(Layer { first: part.first, count: part.count, first_texture: (textures.list.len() + i).to_u32(), strength })
+        }
         for i in 0..model.pictures.len() {
             textures.list.push(if paintings.get_view(i.to_u32()) is .Some(painting) && painting.is_whole() {
                 textures.add_painting(kind, model.width, model.height, painting)
@@ -145,10 +151,13 @@ pub struct Guise {
     /// The eye, as if the model stayed where it was made and the eye had moved instead.
     pub view: View
     pub pose: Move
+    /// What it comes from and how far it has got from there, where the last frame and this one have two poses each.
+    pub last: Option<(Move, f32)> = .None
+    /// Where a skeleton has put its vertices, in place of any pose.
+    pub bent: Option<Bent> = .None
     pub fit: Fit
-    /// What it wears: so many of these. They are all on the same triangles, and each has holes where another shows.
-    pub coats: [Coat; 4] = [Coat { texture: 0, strength: 1.0 }; 4]
-    pub coat_count: u64 = 0
+    /// What it wears. Those on the same triangles have holes where another shows.
+    pub coats: Vec<Coat> = []
     /// How many texels of those there are for one of the model's own, across and down.
     pub texels: [f64; 2]
     /// Red, green and blue on a surface that faces neither to the light nor away from it.
@@ -165,14 +174,13 @@ pub struct Coat {
     pub texture: u32
     /// How much it hides of what's behind it, or how much it adds.
     pub strength: f32
+    /// The triangles that wear it: the number of the first one, and how many there are.
+    pub first: u32
+    pub count: u32
 }
 
-/// Puts on one more, if there's room for it.
-priv fn Guise.wear(mut g: Guise, coat: Coat) {
-    if g.coat_count == g.coats.len() { return }
-    g.coats[g.coat_count] = coat
-    g.coat_count += 1
-}
+/// Where the bones of a skeleton put a model's vertices, and which way the surface faces there.
+pub struct Bent { pub places: Vec<bsp.Point>, pub ways: Vec<bsp.Vec3> }
 
 /// How a model is in this frame, if it can be in the picture.
 fn Renderer.guise_of(mut r: Renderer, world: World, i: u32, thing: Thing, scene: Scene, eye: View, flow_time: f64) -> Option<Guise> {
@@ -182,11 +190,17 @@ fn Renderer.guise_of(mut r: Renderer, world: World, i: u32, thing: Thing, scene:
     let strength = thing.strength ?? 1.0
     let view = eye.relative_to(thing.place, angles, thing.scale.to_f64())
     let fit = figure.fit(thing.growth)
+    let bent = figure.model.bent_for(thing, scene)
+    if bent is .Some(own) {
+        let (low, high) = box_around(own.places)
+        fit = Fit { low, high, ..fit }
+    }
     if !(strength > 0.0) || !view.is_sound() || !view.may_show(fit.low, fit.high) { return .None }
     let glows = thing.glows || world.level.light_size() == 0
     let light = if glows { std.simd.f32x4.splat(1.0) } else { r.light_for(world, thing, scene.lamps) }
+    let (pose, last) = figure.model.moves_for(thing)
     let guise = Guise {
-        view, pose: figure.model.move_of(thing), fit, texels: [1.0; 2], light: std.simd.f32x4.to_array(light * thing.tint_on_light()),
+        view, pose, last, bent, fit, texels: [1.0; 2], light: std.simd.f32x4.to_array(light * thing.tint_on_light()),
         light_from: if glows { bsp.point(0.0, 0.0, 0.0) } else { Turn.by(angles).back(LIGHT_FROM) },
         nearer: if thing.is_held { HELD } else { 1.0 }, adds: thing.adds,
     }
@@ -194,10 +208,12 @@ fn Renderer.guise_of(mut r: Renderer, world: World, i: u32, thing: Thing, scene:
         let texture = world.wraps[wrap.to_u64()]
         let picture = world.textures.list[texture.to_u64()]
         guise.texels = [picture.width.to_f64() / figure.model.width.to_f64(), picture.height.to_f64() / figure.model.height.to_f64()]
-        guise.wear(Coat { texture, strength })
+        guise.coats.push(Coat { texture, strength, first: 0, count: figure.model.triangles.len().to_u32() })
     } else {
         let picture = figure.model.picture_at(thing.skin, flow_time)
-        for layer in figure.layers { guise.wear(Coat { texture: layer.first_texture + picture, strength: strength * layer.strength }) }
+        for layer in figure.layers {
+            guise.coats.push(Coat { texture: layer.first_texture + picture, strength: strength * layer.strength, first: layer.first, count: layer.count })
+        }
     }
     .Some(guise)
 }
@@ -209,7 +225,10 @@ priv fn add_figure(mut r: Renderer, world: World, i: u32, thing: Thing, scene: S
     r.pose(model, guise)
     r.plan.look(guise.view.clone())
     let first = r.plan.pieces.len()
-    for coat in guise.coats[..guise.coat_count] { for triangle in model.triangles { r.add_triangle(triangle, guise, coat, height) } }
+    for coat in guise.coats {
+        let fineness = world.textures.list[coat.texture.to_u64()].fineness
+        for triangle in model.triangles[coat.first.to_u64()..][..coat.count.to_u64()] { r.add_triangle(triangle, guise, coat, fineness, height) }
+    }
     r.add_veils(world, thing, first)
 }
 
@@ -260,36 +279,67 @@ priv fn models.Model.picture_at(m: models.Model, skin: u32, time: f64) -> u32 {
     own.first_picture + ((time / own.interval.to_f64()).to_u64() % own.picture_count.to_u64()).to_u32()
 }
 
-/// From which pose to which it's on its way. As in FTEQW, a frame that isn't there is counted on from the first again.
-priv fn models.Model.move_of(m: models.Model, thing: Thing) -> Move {
-    let frame = m.frames[thing.frame.to_u64() % m.frames.len()]
-    if thing.progress < 1.0 && thing.last_frame != thing.frame {
-        let last = m.frames[thing.last_frame.to_u64() % m.frames.len()]
-        return m.move_between(last.first_pose, frame.first_pose, std.f32.max(thing.progress, 0.0))
-    }
-    let poses = std.f32.max(thing.age, 0.0) / frame.interval
-    let pose = (poses.to_u64() % frame.pose_count.to_u64()).to_u32()
-    m.move_between(frame.first_pose + pose, frame.first_pose + (pose + 1) % frame.pose_count, poses - poses.floor())
+/// The model as the skeleton of the thing has it, if there is one that fits.
+priv fn models.Model.bent_for(m: models.Model, thing: Thing, scene: Scene) -> Option<Bent> {
+    let (places, ways) = m.bent(scene.skeletons.get_view(thing.skeleton?.to_u64())?.view_of())?
+    .Some(Bent { places, ways })
 }
 
-priv fn models.Model.move_between(m: models.Model, from: u32, to: u32, part: f32) -> Move {
+priv fn box_around(places: [bsp.Point]) -> (bsp.Vec3, bsp.Vec3) {
+    let (low, high) = (places[0].to_vec3(), places[0].to_vec3())
+    for place in places {
+        low = low.min(place.to_vec3())
+        high = high.max(place.to_vec3())
+    }
+    (low, high)
+}
+
+/// Between which two poses it is. If the last frame and this one have two each, the second result says how it comes from the
+/// last one.
+priv fn models.Model.moves_for(m: models.Model, thing: Thing) -> (Move, Option<(Move, f32)>) {
+    let now = m.move_of(thing.frame, thing.age)
+    if !(thing.progress < 1.0) || thing.last_frame == thing.frame { return (now, .None) }
+    let last = m.move_of(thing.last_frame, thing.last_age)
+    let progress = std.f32.max(thing.progress, 0.0)
+    // Most frames have one pose, and then two are enough.
+    if now.part == 0.0 && last.part == 0.0 { return (Move { from: last.from, to: now.from, part: progress }, .None) }
+    (now, .Some((last, progress)))
+}
+
+/// From which pose to which a frame is on its way. As in FTEQW, a frame that isn't there is counted on from the first again.
+priv fn models.Model.move_of(m: models.Model, frame: u32, age: f32) -> Move {
+    let (from, to, part) = m.frames[frame.to_u64() % m.frames.len()].poses_at(age)
     let count = m.vertex_count.to_u64()
     Move { from: from.to_u64() * count, to: to.to_u64() * count, part }
 }
 
 /// Works out where all vertices are, and their shares of the light.
 priv fn Renderer.pose(mut r: Renderer, m: models.Model, guise: Guise) {
-    let view = guise.view
-    let fit = guise.fit
-    let (way, light_from) = (guise.pose, guise.light_from)
     r.spots.clear()
-    for i in 0..m.vertex_count.to_u64() {
-        let (from, to) = (m.vertices[way.from + i], m.vertices[way.to + i])
-        let (before, after) = (share(from.normal, light_from), share(to.normal, light_from))
-        r.spots.push(Spot {
-            place: view.from_eye(fit.place_of(from.place, to.place, way.part)), share: before + (after - before) * way.part,
-        })
+    let view = guise.view
+    if guise.bent is .Some(bent) {
+        for i in 0..bent.places.len() {
+            r.spots.push(Spot { place: view.from_eye(bent.places[i].to_vec3()), share: share(models.normal_of(bent.ways[i]), guise.light_from) })
+        }
+        return
     }
+    for i in 0..m.vertex_count.to_u64() {
+        let (place, light) = m.spot(guise.fit, guise.pose, guise.light_from, i)
+        if guise.last is .Some((last, progress)) {
+            let (before, light_before) = m.spot(guise.fit, last, guise.light_from, i)
+            place = before.add(place.sub(before).scale(progress))
+            light = light_before + (light - light_before) * progress
+        }
+        r.spots.push(Spot { place: view.from_eye(place), share: light })
+    }
+}
+
+/// Where a vertex is on its way, and its share of the light.
+@inline
+priv fn models.Model.spot(m: models.Model, fit: Fit, way: Move, light_from: bsp.Point, i: u64) -> (bsp.Vec3, f32) {
+    let (from, to) = (m.vertices[way.from + i], m.vertices[way.to + i])
+    let (before, after) = (share(from.normal, light_from), share(to.normal, light_from))
+    (fit.place_of(from.place, to.place, way.part), before + (after - before) * way.part)
 }
 
 /// The share of the light for a surface that faces that way.
@@ -299,7 +349,7 @@ priv fn share(normal: [i8; 3], light_from: bsp.Point) -> f32 {
 }
 
 /// Adds a triangle to the plan, if any of it can be seen from the front.
-priv fn Renderer.add_triangle(mut r: Renderer, triangle: models.Triangle, guise: Guise, coat: Coat, height: u64) {
+priv fn Renderer.add_triangle(mut r: Renderer, triangle: models.Triangle, guise: Guise, coat: Coat, fineness: f64, height: u64) {
     let view = guise.view
     let corners = triangle.corners
     let spots = [r.spots[corners[0].vertex.to_u64()], r.spots[corners[1].vertex.to_u64()], r.spots[corners[2].vertex.to_u64()]]
@@ -313,7 +363,7 @@ priv fn Renderer.add_triangle(mut r: Renderer, triangle: models.Triangle, guise:
         shares[i] = spots[i].share.to_f64()
     }
     r.plan.pieces.push(Piece {
-        surface: tripod.surface(view, s, t).nearer(guise.nearer), texture: coat.texture,
+        surface: tripod.surface(view, s, t, fineness).nearer(guise.nearer), texture: coat.texture,
         light: .Shaded(guise.light, tripod.slope(view, shares).scale(guise.nearer)), view: r.plan.views.len().to_u32() - 1,
         strength: coat.strength, adds: guise.adds,
     })

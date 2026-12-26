@@ -8,6 +8,8 @@ palette.rgb(224)                                   // red, green and blue
 let model = models.Model.from_bytes(bytes)?        // `progs/*.mdl`: a monster, an item or a torch
 model.frames.len()
 let remake = models.Remake.from_bytes(mesh, moves, model)?    // `progs/*.md5mesh` and `*.md5anim`: the same with more triangles
+let newer = models.Model.from_iqm(bytes)?          // `*.iqm` and `*.vvm`: models with bones, as newer mods have them
+newer.regroup(models.Group.list(bytes))            // `*.framegroups`: which poses make up its frames
 let sprite = models.Sprite.from_bytes(bytes)?      // `progs/*.spr`: a flat picture, such as an explosion
 ```
 
@@ -16,7 +18,12 @@ let sprite = models.Sprite.from_bytes(bytes)?      // `progs/*.spr`: a flat pict
 | [palette.blood](palette.blood) | The colours that every texel is a number of |
 | [model.blood](model.blood) | Nets of triangles that move from pose to pose, and their skins |
 | [md5.blood](md5.blood) | The newer models of the rerelease, whose corners hang on bones |
-| [bones.blood](bones.blood) | Those bones, and how they move |
+| [iqm.blood](iqm.blood) | Models with bones that newer mods bring |
+| [bones.blood](bones.blood) | Bones: where each is, and what hangs on it |
+| [moves.blood](moves.blood) | How those of the rerelease's models move |
+| [flesh.blood](flesh.blood) | Where the corners go with the bones they hang on |
+| [acts.blood](acts.blood) | The files that say which poses are a frame and what happens in it |
+| [anatomy.blood](anatomy.blood) | What programs ask about a model: its frames, and where its bones are in them |
 | [sprite.blood](sprite.blood) | Flat pictures that hang in the air, and which way they face |
 | [numbers.blood](numbers.blood) | Reads the numbers in the older models and in sprites |
 | [text.blood](text.blood) | Reads the words and numbers in the newer models, which are text |
@@ -37,6 +44,18 @@ The rerelease of Quake has a newer model beside most of the old ones, with bones
 
 Such a model gets its skins from `model.wear(width, height, skins)`. They are in files of their own, and `remake.skin` says how those are called: `ogre` for `progs/ogre_00_00.lmp`.
 
+An `.iqm` keeps its bones, so that a program can move them: `models.in_model(joints, bones)` says where they are in the model, and `model.bent(bones)` where the corners are then. It can have several parts, each with a picture of its own, whose file `part.name` says. Without the picture a part is grey. Its animations are frames, and so is each pose if it has none.
+
+A `.framegroups` file beside any model puts its poses together into frames: a line such as `0 15 10 1 hover` has the first pose, how many there are, how many a second, and whether they start again. FTEQW reads it for all kinds of models, and so does [play](../play/README.md). `.events` says what happens in a frame, such as a step that can be heard.
+
 `model.dyed(shirt, trousers)` gives a player other colours. The skin has them in two rows of the palette, and each number from 0 to 13 is another row.
 
 A sprite says which way it faces: always to you, to you but upright, or as its angles say. The pictures of a frame that take turns can each have a time of its own. Sprites of Half-Life, and those with 32 bits for each texel, are refused.
+
+## Differences
+
+Next to FTEQW:
+
+- **Where the corners are in each pose is worked out when a model is read**, and not for each picture. That goes for `.iqm` too, and bones only count again if a program moves them. A pose that would take more than 8 million places together is refused.
+- **What only FTEQW's own tools write isn't read:** more skins and other data at the end of an `.iqm`, colours of single corners, and `.framegroups` as JSON. We found none of the last two in the mods at hand. Of an `.md5mesh` it takes one mesh, as in the rerelease.
+- **Which way a corner faces comes from the triangles around it.** What the file says only tells where the surface has an edge.
