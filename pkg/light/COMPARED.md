@@ -108,7 +108,7 @@ Shadows on single brushes of the world, and some keys, were compared on small le
 | `_surface_radiosity`, a panel on a wall | 94.2% | 96.5% | 98.0% |
 | The same on a ceiling | 77.8% | 87.3% | 93.0% |
 
-In the fourth, a block that is neither a fence nor glass throws a shadow only in ericw-tools. In the third, four faces of the glass get light in single corners only there, at most 15 of 255. Why isn't known. The levels with channels have models, blocks of the world, fences and glass in channel 2 or 3, and lamps that light one channel and have shadows in another. In one, a lamp with `delay` 4 lights the edges of seven more faces in ericw-tools, all turned away from it.
+In the fourth, a block that is neither a fence nor glass threw a shadow only in ericw-tools when this was measured. Now it does here too. In the third, four faces of the glass get light in single corners only there, at most 15 of 255. Why isn't known. The levels with channels have models, blocks of the world, fences and glass in channel 2 or 3, and lamps that light one channel and have shadows in another. In one, a lamp with `delay` 4 lights the edges of seven more faces in ericw-tools, all turned away from it.
 
 With coloured glass in a model, what differs most is the light on the glass itself.
 

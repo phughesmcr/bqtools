@@ -439,8 +439,12 @@ The light of lamps, suns and surfaces was compared with that of ericw-tools, and
 
 ## What isn't there yet
 
-- Groups of surfaces that give light (`_surflight_group`)
-- `_world_units_per_luxel` for a single `func_detail`
+To see what mappers use, the entities of 468 levels and the sources of about 100 more were searched for the keys of ericw-tools.
+
+- **`_world_units_per_luxel` for a single `func_detail`** isn't read. No level was found that has it.
+- **Lamps with a `_surface` in groups** (`_surflight_group`) all count for each face with their texture. No level was found that has groups.
+- **How strongly all surfaces shine** can't be set with one key (`_surflightscale`, `_surflightskyscale`, `_surflightskydist`, `_surflight_atten`, `_surflight_minlight_scale`, `_surflightsubdivision`, `_sky_surface`), only lamp by lamp. No level was found that does.
+- **`_minlight_mottle`, `_addmin`, `_lightcolorscale`, `_spotlightautofalloff`, `_bleed` and `_nonudge`** do nothing. One level turns the first off, and no other was found that has one of them.
 
 Some of what ericw-tools has is left out on purpose:
 
