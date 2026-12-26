@@ -139,6 +139,7 @@ These are from FTEQW, where no other engine is named. [bqwindow](../../apps/bqwi
 - `maxplayers` works at any time, and counts from the next level on. It only makes the game a deathmatch if you haven't said which kind it is.
 - While you are alone, a menu holds the game. It goes on when somebody comes.
 - Players at one screen can come and go while the game runs, and a save has all of them. Other engines may refuse such a save.
+- `cl_splitscreen` makes just enough room on the next level by itself, and opens no door to the network. A game for one becomes a co-operative one then, unless `deathmatch` is on.
 - Each player at one screen has a `csprogs.dat` of their own running. In FTEQW one program draws all their views, so it has to know about them.
 - If the port is taken, the game takes one of the next nine. Id's Quake ends with an error.
 

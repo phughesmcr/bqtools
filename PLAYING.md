@@ -282,7 +282,7 @@ A player with a gamepad that nobody uses presses its menu button, `GP_MENU`, and
 |---|---|
 | `playalong` | Add a player at this screen |
 | `leave` | The player who says it leaves the game |
-| `cl_splitscreen 1` | How many play here besides the first, from 0 to 3 |
+| `cl_splitscreen 1` | How many play here besides the first, from 0 to 3. The next level makes room for them. If the one that runs has none, the menu asks whether to start it again |
 | `p2 impulse 9` | Have the second player do something. `p1` to `p4` work |
 
 In a game on another machine, only one player at each screen can join.
