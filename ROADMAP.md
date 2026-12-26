@@ -49,7 +49,7 @@ An editor and this repository are enough to make a level, compile it and walk ar
 
 The three that make a level work on every core, and what they write is the same on any number of them. They start from [blood-qbsp](https://github.com/gsimone/blood-qbsp) by Gianmarco, which does much of this in Blood already. It is unlicensed, and used with permission. [id's own tools](https://github.com/id-Software/Quake-Tools/tree/master/qutils) and [ericw-tools](https://github.com/ericwa/ericw-tools) are what we check them against. `bqcc --std=qcc` writes the same bytes as `qcc` for Quake's own code, and `bqlight --std=light` gives over 98% of the samples in each of its levels the same light as id's `light` did. Elsewhere they [do some things differently](DIFFERENCES.md) on purpose.
 
-`bqcc` will learn Hexen 2's language. What the light still lacks is in [its README](pkg/light/README.md#what-isnt-there-yet).
+What the light still lacks is in [its README](pkg/light/README.md#what-isnt-there-yet).
 
 ## Not planned
 

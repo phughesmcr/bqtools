@@ -31,16 +31,6 @@ while vm.resume()? is .Some(builtin) {
 
 Bones and drawing aren't here yet. What a program asks for in vain is in two more tables. [One](table/absent.blood) has what this engine has no use for, or not yet. [The other](table/barred.blood) has what a program could do harm with, such as sending to any address, downloading or databases. The program hears that it didn't work, and goes on.
 
-## Differences
-
-What a program asks for gets the same answer as in FTEQW, but for these. To compare, a program put 136 questions to both, in a level, with those of qcserver among them.
-
-- **A file that a program writes is there once the program closes it**, and then all of it is. A program can't read the player's configs, or write outside a folder of its own beside the saves.
-- **Buffers and tables are part of a saved game**, all of them.
-- **`strncmp` returns -1, 0 or 1.** FTEQW returns how far apart the letters are, so a program can only go by the sign.
-- **`strdecolorize` keeps what follows `^^`.** That's how the text shows, and how long `strlennocol` says it is.
-- **`fcopy` copies the first file to the second.** FTEQW opens the first for both, so it writes over what it should read.
-
 ## Speed
 
 Five small QuakeC programs made up for this, on this VM (as `bqcvm`) and on the one that comes with [gmqcc](https://github.com/graphitemaster/gmqcc), which is C++ built with `-O3`:
@@ -75,12 +65,19 @@ In a real level the interpreter is a small part of the work, and most of the tim
 
 ## Differences
 
+What a program asks for gets the same answer as in FTEQW, but for these. To compare, a program put 136 questions to both, in a level, with those of qcserver among them.
+
 | | Here | In FTEQW |
 |---|---|---|
 | A pointer | Counts bytes in the program's own memory: its fields, its globals and its text. Each use is checked, so a program can't reach the engine's memory, whatever it does | Reaches anything that the engine keeps for its programs |
 | `memcpy`, `memcmp` and `memfill8` with an offset | Start that far on | Check the place that far on, and then use the start |
 | The room that a function asks for with `PUSH` | Starts as zeros, so a run always gives the same result | Holds what was there before |
 | A letter counted from one of the engine's strings | Is a new string with the rest | Is another string, or none |
+| A file that a program closes | Takes the old one's place once all of it is written | Is written over the old one, so an interruption leaves half of it |
+| Buffers and tables | Are part of a saved game, all of them | Are too, but for buffers that the program marks |
+| `strncmp` | Returns -1, 0 or 1 | Returns how far apart the letters are, so a program can only go by the sign |
+| `strdecolorize` | Keeps what follows `^^`, which is how the text shows, and how long `strlennocol` says it is | Doesn't |
+| `fcopy` | Copies the first file to the second | Opens the first for both, and writes over what it should read |
 
 ## How it's checked
 
