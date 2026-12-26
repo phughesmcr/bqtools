@@ -1,0 +1,194 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Follows pr_cmds.c, host_cmd.c and sv_main.c in Hexen II and Hammer of Thyrion. Copyright Raven Software and others: see COPYRIGHT.
+
+/// Hexen II: what a server keeps for it, and the builtins that only its programs have.
+///
+/// The game runs like Quake, and the rest of this package plays it. The files in this folder have what's different.
+namespace qcserver
+
+/// What only a game of Hexen II needs.
+pub struct Hexen {
+    /// The texts of `strings.txt`. Programs and levels name them by number, from 1.
+    texts: Vec<Vec<u8>> = []
+    /// Where players enter the level that somebody asked for last.
+    next_spot: str = ""
+    journey: Journey
+    /// What the last step of a monster ran into.
+    step: Trace = Trace { end: qcvm.ZERO }
+}
+
+/// What the game remembers besides the level. Saved games keep it.
+@derive(Eq)
+pub struct Journey {
+    /// The place where players enter this level.
+    pub spot: str = ""
+    /// The other levels of this part of the game that they have been to, as they left them.
+    pub levels: Vec<State> = []
+    /// The players as they left the last level.
+    pub travellers: Vec<Traveller> = []
+    /// What the last level's clock said then.
+    pub left_at: f64 = 0.0
+    /// The bits of the tasks that the mission pack lists.
+    pub tasks: u64 = 0
+    /// How many effects have started.
+    pub effects: u64 = 0
+}
+
+/// A player between two levels.
+@derive(Eq)
+pub struct Traveller {
+    pub entity: qcvm.Entity
+    pub fields: Vec<qcvm.Variable>
+}
+
+/// The most tasks that there's room for.
+priv const TASKS: i32 = 64
+
+/// Gives the game its texts: the file `strings.txt`, with one on each line.
+pub fn Server.set_texts(mut sv: Server, file: [u8]) {
+    sv.hexen.texts.clear()
+    let from: u64 = 0
+    while from < file.len() {
+        let end = std.bytes.find_byte(file, from, file.len(), '\n')
+        let line = [if c == '@' { '\n' } else { c } for c in file[from..end] if c != '\r']
+        sv.hexen.texts.push(line)
+        from = end + 1
+    }
+}
+
+/// The text with this number, or none for 0 and those that aren't there.
+pub fn Server.text_number(sv: Server, number: i32) -> Vec<u8> {
+    if number < 1 { return [] }
+    sv.hexen.texts.get_cloned(number.to_u64() - 1) ?? []
+}
+
+/// The level's name, by the number of its text, or else what its maker wrote.
+pub fn Server.hexen_title(sv: Server) -> Vec<u8> {
+    let number = (try sv.whole(qcvm.WORLD, .Message)).ok() ?? 0
+    let title = sv.text_number(number)
+    if !title.is_empty() { return title }
+    let .Ok(name) = try sv.vm.word(qcvm.WORLD, .Netname) else { return [] }
+    (sv.vm.find_text(name) ?? b"").to_vec()
+}
+
+/// The tasks that the players have, by their bits.
+pub fn Server.tasks(sv: Server) -> u64 { sv.hexen.journey.tasks }
+
+/// Sends something that only Hexen II has.
+priv fn Server.tell_all(mut sv: Server, move what: HexenEvent) { sv.outbox.send(.Hexen { to: .All, what }) }
+
+pub fn Server.run_hexen(mut sv: Server, call: qcvm.HexenCall) needs { qcvm.Console } fails { qcvm.Fault.Kind } {
+    match call {
+        .GetString => {
+            let number = sv.vm.arg_int(0)
+            if number < 1 || number.to_u64() > sv.hexen.texts.len() { qcvm.say("getstring: there is no text $number\n")? }
+            sv.vm.return_word(sv.vm.strings.keep(sv.text_number(number)))
+        }
+        .LightStyleStatic => sv.steady_light(sv.vm.arg_int(0), sv.vm.arg_int(1))?
+        .LightStyleValue => sv.vm.return_float(sv.light_letter(sv.vm.arg_int(0)))
+        .Particle2 => sv.tell_all(.Spray {
+            origin: sv.vm.arg_vector(0), slowest: sv.vm.arg_vector(1), fastest: sv.vm.arg_vector(2)
+            colour: sv.vm.arg_int(3), behaviour: sv.vm.arg_int(4), count: sv.vm.arg_int(5)
+        })
+        .Particle3 => sv.tell_all(.Cloud {
+            origin: sv.vm.arg_vector(0), reach: sv.vm.arg_vector(1), colour: sv.vm.arg_int(2), behaviour: sv.vm.arg_int(3), count: sv.vm.arg_int(4)
+        })
+        .Particle4 => sv.tell_all(.Ball {
+            origin: sv.vm.arg_vector(0), radius: sv.vm.arg_float(1), colour: sv.vm.arg_int(2), behaviour: sv.vm.arg_int(3), count: sv.vm.arg_int(4)
+        })
+        .ParticleExplosion => sv.tell_all(.Explosion { origin: sv.vm.arg_vector(0), colour: sv.vm.arg_int(1), radius: sv.vm.arg_int(2), count: sv.vm.arg_int(3) })
+        .RainGo => {
+            let (low, high, way) = (sv.vm.arg_vector(0), sv.vm.arg_vector(1), sv.vm.arg_vector(3))
+            sv.tell_all(.Shower {
+                origin: qcvm.Vec3 { z: high.z, ..low }, size: sv.vm.arg_vector(2), way: (way.x.to_i32(), way.y.to_i32())
+                colour: sv.vm.arg_int(4), count: sv.vm.arg_int(5)
+            })
+        }
+        .StartEffect => sv.start_effect()?
+        .EndEffect => sv.tell_all(.EndEffect { slot: std.num.max(sv.vm.arg_int(1), 0).to_u64() })
+        .DoWhiteFlash => for client in sv.players() { sv.outbox.send(.Command { client, text: std.bytes.of_str("wf\n") }) }
+        .UpdateSoundPos => {
+            let entity = sv.vm.arg_entity(0)
+            sv.tell_all(.MoveSound { entity, channel: sv.vm.arg_int(1), origin: sv.vm.middle(entity)? })
+        }
+        .StopSound => sv.tell_all(.StopSound { entity: sv.vm.arg_entity(0), channel: sv.vm.arg_int(1) })
+        .ChangeYaw => {
+            let left = sv.turn_left()?
+            sv.change_yaw()?
+            sv.vm.return_float(left)
+        }
+        .MoveToGoal => {
+            let has_moved = sv.hunt(sv.vm.arg_float(0))?
+            sv.vm.return_bool(has_moved)
+        }
+        .MoveStep => {
+            let me = sv.vm.me()?
+            let by = qcvm.vec3(sv.vm.arg_float(0), sv.vm.arg_float(1), sv.vm.arg_float(2))
+            let is_asking = sv.vm.arg_float(3) != 0.0
+            let has_moved = sv.step(me, by, .Now, .Straight)?
+            sv.vm.set_me(me)?
+            if is_asking { sv.tell_trace(sv.hexen.step)? }
+            sv.vm.return_bool(has_moved)
+        }
+        .SetClass => sv.set_class_of(sv.vm.arg_entity(0), sv.vm.arg_int(1))?
+        .ChangeLevel => {
+            // The first one that goes off counts, as in Quake.
+            if sv.is_changing { return }
+            sv.is_changing = true
+            sv.add_command("\nchangelevel \"${sv.vm.arg_text(0)?}\" \"${sv.vm.arg_text(1)?}\"\n")
+        }
+        .PlaqueDraw => {
+            let .Some(to) = sv.destination()? else { return qcvm.say("msg_entity: not a client\n")? }
+            sv.outbox.send(.Hexen { to, what: .Plaque { text: sv.text_number(sv.vm.arg_int(1)) } })
+        }
+        .UpdateInfoPlaque => sv.change_task(sv.vm.arg_int(0), sv.vm.arg_int(1))?
+        .SetPuzzleModel => sv.give_model(sv.vm.arg_entity(0), puzzle_model(sv.vm.arg_text(1)?))?
+        .PrecachePuzzleModel => {
+            let name = puzzle_model(sv.vm.arg_text(0)?)
+            sv.vm.return_word(sv.vm.arg_word(0))
+            if sv.find_model(name) is .None { let _ = sv.load_model(name)? }
+        }
+        other => sv.vm.builtin(.Hexen(other))?
+    }
+}
+
+/// The file of a puzzle piece's model.
+pub fn puzzle_model(piece: str) -> str { "models/puzzle/$piece.mdl" }
+
+/// `lightstylestatic`: a style that doesn't flicker, from 0 for dark to 25.
+priv fn Server.steady_light(mut sv: Server, style: i32, value: i32) needs { qcvm.Console } fails { qcvm.Fault.Kind } {
+    if style < 0 || style.to_u64() >= LIGHT_STYLES { return qcvm.say("WARNING: Bad lightstyle $style.\n")? }
+    let letter = 'a' + std.num.clamp(value, 0, 25).to_u8()
+    sv.outbox.send(.LightStyle { style: style.to_u64(), pattern: [letter] })
+}
+
+/// `lightstylevalue`: how bright a style is where it starts, by the same count.
+priv fn Server.light_letter(sv: Server, style: i32) -> f32 {
+    for (number, pattern) in sv.outbox.lasting.patterns() {
+        if number.to_i64() == style.to_i64() && !pattern.is_empty() { return (std.num.max(pattern[0], 'a') - 'a').to_f32() }
+    }
+    0.0
+}
+
+/// `updateInfoPlaque`: sets a task with 1, crosses it out with 2, and otherwise does whichever it wasn't.
+priv fn Server.change_task(mut sv: Server, task: i32, mode: i32) fails { qcvm.Fault.Kind } {
+    if task < 0 || task >= TASKS { fail .Refused("updateInfoPlaque: there is no task $task") }
+    let bit = 1u64 << task.to_u64()
+    let is_set = sv.hexen.journey.tasks & bit != 0
+    if is_set && mode & 1 != 0 || !is_set && mode & 2 != 0 { return }
+    sv.hexen.journey.tasks ^= bit
+}
+
+/// Reads what the world of Hexen II says about its music: `MIDI`, a file of notes, and `CD`, a track.
+fn Server.start_music(mut sv: Server, world: bsp.Entity) {
+    for pair in world.pairs {
+        match std.text.ascii_lower_str(std.text.from_utf8_lossy(pair.key)) {
+            "midi" => sv.outbox.send(.Hexen { to: .Init, what: .Midi { name: std.text.from_utf8_lossy(pair.value) } })
+            "cd" => {
+                let track = words.atof(pair.value).to_i32().to_u8()
+                sv.outbox.send(.Music { to: .Init, track, next: track })
+            }
+            _ => {}
+        }
+    }
+}

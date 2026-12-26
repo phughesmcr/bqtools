@@ -1,0 +1,190 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Follows sv_main.c and cl_ents.c in Hexen II and Hammer of Thyrion. Copyright Raven Software and others: see COPYRIGHT.
+
+/// How Hexen II's things look, and how its players are.
+namespace qcserver
+
+/// What a thing's own light is like.
+@derive(Copy, Eq, Show)
+pub enum Shine {
+    /// It has the light of where it is.
+    Plain
+    /// It's as bright as can be.
+    Full
+    /// It pulses, as things of power do.
+    Pulsing
+    /// It flickers like a torch.
+    Torch
+    /// It's black.
+    Dark
+    /// So bright, up to 1, wherever it is.
+    Fixed(f32)
+}
+
+/// How big a thing is drawn, and in what light. Only Hexen II's programs say so.
+@derive(Copy, Eq, Show)
+pub struct Looks {
+    /// How many times as big as its model, along each of the model's axes.
+    pub scale: qcvm.Vec3 = qcvm.Vec3 { x: 1.0, y: 1.0, z: 1.0 }
+    /// What stays where it is as the thing grows, as a part of its height: 0 is the bottom, and 1 the top.
+    pub root: f32 = 0.5
+    pub shine: Shine = .Plain
+    /// Whether what's behind shows through, as with the game's own ghosts.
+    pub is_see_through: bool = false
+}
+
+/// How things look that say nothing about it.
+pub const PLAIN_LOOKS: Looks = Looks {}
+
+// Bits of `drawflags`.
+priv const SHINE_BITS: i32 = 7
+priv const SCALE_BITS: i32 = 24
+priv const SCALE_XY: i32 = 8
+priv const SCALE_Z: i32 = 16
+priv const ROOT_BITS: i32 = 96
+priv const ROOT_BOTTOM: i32 = 32
+priv const ROOT_TOP: i32 = 64
+priv const TRANSLUCENT: i32 = 128
+
+/// How `e` looks besides its model.
+fn Server.looks(sv: Server, e: qcvm.Entity) -> Looks fails { qcvm.Fault.Kind } {
+    if !sv.vm.is_hexen() { return Looks {} }
+    let flags = sv.whole(e, .Drawflags)?
+    let size = sv.vm.float(e, .Scale)?
+    // Nothing is as big as ever. The game's messages have room for up to 2.55.
+    if size <= 0.0 { size = 1.0 }
+    let along = if flags & SCALE_BITS == SCALE_Z { 1.0f32 } else { size }
+    Looks {
+        scale: qcvm.vec3(along, along, if flags & SCALE_BITS == SCALE_XY { 1.0 } else { size })
+        root: match flags & ROOT_BITS {
+            ROOT_BOTTOM => 0.0
+            ROOT_TOP => 1.0
+            _ => 0.5
+        }
+        shine: match flags & SHINE_BITS {
+            1 => .Full
+            2 => .Pulsing
+            3 => .Torch
+            4 => .Dark
+            7 => .Fixed(std.f32.clamp(sv.vm.float(e, .Abslight)?, 0.0, 1.0))
+            _ => .Plain
+        }
+        is_see_through: flags & TRANSLUCENT != 0
+    }
+}
+
+// Bits of Hexen II's `effects` that mean something else in Quake.
+priv const HEXEN_DARKLIGHT: i32 = 16
+priv const HEXEN_DARKFIELD: i32 = 32
+priv const HEXEN_LIGHT: i32 = 64
+priv const HEXEN_NODRAW: i32 = 128
+
+/// Bits of a thing's `effects` that only Hexen II has: a glow that takes light away, one like a torch, and a shell of
+/// dark particles.
+pub const EF_DARKLIGHT: i32 = 1 << 24
+pub const EF_LIGHT: i32 = 1 << 25
+pub const EF_DARKFIELD: i32 = 1 << 26
+
+/// The `effects` of a program of Hexen II, with the usual bits in place of its own.
+priv fn without_hexen(raw: i32) -> i32 {
+    // Something that has any other effect still shows.
+    if raw == HEXEN_NODRAW { return EF_NODRAW }
+    let effects = raw & (EF_BRIGHTFIELD | EF_MUZZLEFLASH | EF_BRIGHTLIGHT | EF_DIMLIGHT)
+    if raw & HEXEN_DARKLIGHT != 0 { effects |= EF_DARKLIGHT }
+    if raw & HEXEN_LIGHT != 0 { effects |= EF_LIGHT }
+    if raw & HEXEN_DARKFIELD != 0 { effects |= EF_DARKFIELD }
+    effects
+}
+
+/// The model that `viewer` sees of `e`. Weapons and armour on the ground look right for who would pick them up: the
+/// digit at the end of such a model's name is that of the class.
+fn Server.model_for(sv: Server, e: qcvm.Entity, viewer: qcvm.Entity) -> Option<ModelId> fails { qcvm.Fault.Kind } {
+    let model = sv.model_of(e)?
+    if !sv.vm.is_hexen() || !sv.vm.has_flag(e, qcvm.FL_CLASS_DEPENDENT)? { return model }
+    let .Some(id) = model else { return .None }
+    let class = sv.whole(viewer, .Playerclass)?
+    let name = sv.models[id.index.to_u64()].name
+    if class < 1 || class > 5 || name.len() < 5 { return model }
+    let start = name[..name.floor_char_boundary(name.len() - 5)]
+    if sv.find_model("$start$class.mdl") is .Some(i) { .Some(ModelId { index: i.to_u32() }) } else { model }
+}
+
+/// The kinds of artifacts that players carry, in the order of the bar along the bottom of the screen.
+pub const ARTIFACTS: u64 = 15
+priv const ARTIFACT_FIELDS: [qcvm.Field; 15] = [
+    .CntTorch, .CntHBoost, .CntShBoost, .CntManaBoost, .CntTeleport, .CntTome, .CntSummon, .CntInvisibility, .CntGlyph
+    .CntHaste, .CntBlast, .CntPolymorph, .CntFlight, .CntCubeofforce, .CntInvincibility
+]
+priv const PUZZLE_FIELDS: [qcvm.Field; 8] = [
+    .PuzzleInv1, .PuzzleInv2, .PuzzleInv3, .PuzzleInv4, .PuzzleInv5, .PuzzleInv6, .PuzzleInv7, .PuzzleInv8
+]
+
+/// What a player of Hexen II has, and how the player is, besides what Quake counts.
+@derive(Eq, Show)
+pub struct HexenStatus {
+    /// The number of the class, or 0 for none yet.
+    pub class: u8
+    pub level: i32
+    pub experience: i32
+    pub strength: i32
+    pub intelligence: i32
+    pub wisdom: i32
+    pub dexterity: i32
+    pub max_health: i32
+    pub blue_mana: i32
+    pub green_mana: i32
+    pub max_mana: i32
+    /// What the amulet, the bracers, the breastplate and the helmet are still good for.
+    pub armour: [i32; 4]
+    /// How many of each artifact there are.
+    pub artifacts: [i32; 15]
+    /// The one to use next, from 1, or 0 for none.
+    pub chosen: i32
+    /// Bits of what is at work: of artifacts, and those that are about to end.
+    pub active: i32
+    pub ending: i32
+    /// Bits of the rings that the player has, those at work, and those about to end. Each has a part of its power left.
+    pub rings: i32
+    pub active_rings: i32
+    pub ending_rings: i32
+    pub ring_power: [i32; 4]
+    /// The names of the puzzle pieces, some of them empty.
+    pub puzzle: Vec<str>
+    pub tasks: u64
+    pub is_flying: bool
+    /// Whether the player looks through something else's eyes, and can't move.
+    pub is_watching: bool
+}
+
+fn Server.hexen_status(sv: Server, e: qcvm.Entity) -> HexenStatus fails { qcvm.Fault.Kind } {
+    let artifacts = [0i32; 15]
+    for i in 0..ARTIFACT_FIELDS.len() { artifacts[i] = sv.whole(e, ARTIFACT_FIELDS[i])? }
+    let puzzle: Vec<str> = []
+    for field in PUZZLE_FIELDS { puzzle.push(std.text.from_utf8_lossy(sv.vm.find_text(sv.vm.word(e, field)?) ?? b"")) }
+    HexenStatus {
+        class: std.num.clamp(sv.whole(e, .Playerclass)?, 0, 5).to_u8()
+        level: sv.whole(e, .Level)?
+        experience: sv.whole(e, .Experience)?
+        strength: sv.whole(e, .Strength)?
+        intelligence: sv.whole(e, .Intelligence)?
+        wisdom: sv.whole(e, .Wisdom)?
+        dexterity: sv.whole(e, .Dexterity)?
+        max_health: sv.whole(e, .MaxHealth)?
+        blue_mana: sv.whole(e, .Bluemana)?
+        green_mana: sv.whole(e, .Greenmana)?
+        max_mana: sv.whole(e, .MaxMana)?
+        armour: [sv.whole(e, .ArmorAmulet)?, sv.whole(e, .ArmorBracer)?, sv.whole(e, .ArmorBreastplate)?, sv.whole(e, .ArmorHelmet)?]
+        artifacts
+        chosen: sv.whole(e, .Inventory)?
+        active: sv.whole(e, .ArtifactActive)?
+        ending: sv.whole(e, .ArtifactLow)?
+        rings: sv.whole(e, .Rings)?
+        active_rings: sv.whole(e, .RingsActive)?
+        ending_rings: sv.whole(e, .RingsLow)?
+        ring_power: [sv.whole(e, .RingFlight)?, sv.whole(e, .RingWater)?, sv.whole(e, .RingTurning)?, sv.whole(e, .RingRegeneration)?]
+        puzzle
+        tasks: sv.hexen.journey.tasks
+        is_flying: sv.vm.move_type(e)? == .Fly
+        is_watching: sv.vm.entity(e, .Cameramode)? != qcvm.WORLD
+    }
+}

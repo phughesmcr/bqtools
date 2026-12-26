@@ -1,0 +1,163 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Follows sv_phys.c, sv_user.c and sv_move.c in Hexen II and Hammer of Thyrion. Copyright Raven Software and others: see COPYRIGHT.
+
+/// How things move in Hexen II, where that isn't as in Quake.
+namespace qcserver
+
+/// How fast somebody who flies floats up and down, in units per second, and how that changes in a frame of the game's
+/// own, which had up to 72 a second. It's meant for that many: with fewer, the game itself only ever floats up.
+priv const HOVER_SPEED: f32 = 6.0
+priv const HOVER_STEP: f32 = 0.4
+priv const HOVER_TIME: f64 = 1.0 / 72.0
+
+/// The most entities that can go along with one.
+priv const LONGEST_CHAIN: u64 = 10
+
+/// How fast each class swims, as a part of walking.
+priv const SWIM_DEMONESS: f32 = 0.5
+priv const SWIM_OTHERS: f32 = 0.7
+/// A paladin gets better at it. These are for the levels 1 to 8.
+priv const SWIM_PALADIN: [f32; 8] = [0.75, 0.8, 0.85, 0.85, 0.9, 0.9, 0.95, 0.95]
+
+/// How fast a player walks, ahead and to the side.
+priv const WALK: (f32, f32) = (200.0, 225.0)
+
+/// Gives `e` its turn, and takes along whoever goes with it.
+fn Server.lead_turn(mut sv: Server, e: qcvm.Entity, dt: f64) needs { qcvm.Console } fails { qcvm.Fault.Kind } {
+    if sv.vm.entity(e, .Movechain)? == qcvm.WORLD { return sv.take_own_turn(e, dt)? }
+    let (origin, angles) = (sv.vm.vector(e, .Origin)?, sv.vm.vector(e, .Angles)?)
+    sv.take_own_turn(e, dt)?
+    if !sv.vm.entities.is_in_use(e) { return }
+    let by = sv.vm.vector(e, .Origin)?.sub(origin)
+    let turn = sv.vm.vector(e, .Angles)?.sub(angles)
+    if by.is_zero() && turn.is_zero() { return }
+    let next = sv.vm.entity(e, .Movechain)?
+    for _ in 0..LONGEST_CHAIN {
+        if next == qcvm.WORLD || !sv.vm.entities.is_in_use(next) { break }
+        sv.vm.set_vector(next, .Origin, sv.vm.vector(next, .Origin)?.add(by))?
+        if sv.vm.has_flag(next, qcvm.FL_MOVECHAIN_ANGLE)? { sv.vm.set_vector(next, .Angles, sv.vm.vector(next, .Angles)?.add(turn))? }
+        if !by.is_zero() {
+            // Quake's other moves put a thing on the lists of the level, and these wouldn't.
+            sv.link(next)?
+            let f = sv.vm.word(next, .Chainmoved)?
+            if f != 0 {
+                sv.vm.set_me(next)?
+                sv.vm.set_other(e)?
+                sv.nest(f)?
+                if !sv.vm.entities.is_in_use(next) { break }
+            }
+        }
+        next = sv.vm.entity(next, .Movechain)?
+    }
+}
+
+/// Moves a player who flies or swims by magic, and lets them float a little up and down.
+fn Server.drifting_turn(mut sv: Server, e: qcvm.Entity, dt: f64) needs { qcvm.Console } fails { qcvm.Fault.Kind } {
+    if !sv.think_if_due(e, dt)? { return }
+    let _ = sv.is_swimming(e)?
+    let _ = sv.slide(e, dt.to_f32())?
+    if !sv.vm.entities.is_in_use(e) { return }
+    // A jump would take this away.
+    sv.vm.add_flag(e, qcvm.FL_ONGROUND)?
+    let v = sv.vm.vector(e, .Velocity)?
+    let share = (dt / HOVER_TIME).to_f32()
+    if v.z.abs() <= HOVER_SPEED {
+        v.z += sv.vm.float(e, .Hoverz)? * share
+        if v.z.abs() >= HOVER_SPEED {
+            let back = if v.z > 0.0 { -HOVER_STEP } else { HOVER_STEP }
+            sv.vm.set_float(e, .Hoverz, back)?
+            v.z += back * share
+        }
+    } else {
+        // It takes a while to come to rest.
+        v.z *= std.f32.max(1.0 - 0.1 * share, 0.0)
+    }
+    sv.vm.set_vector(e, .Velocity, v)?
+}
+
+/// Flying goes where the player looks, and up and down by keys.
+fn Server.steer_flight(mut sv: Server, e: qcvm.Entity, wish: qcvm.Vec3, dt: f64) fails { qcvm.Fault.Kind } {
+    let view = qcvm.Axes.from_angles(sv.vm.vector(e, .VAngle)?)
+    let to = view.forward.scale(wish.x).add(view.right.scale(wish.y)).add(view.up.scale(wish.z))
+    let (capped, speed) = sv.capped(e, to, to.length_f32())?
+    sv.glide(e, capped, speed, dt)?
+}
+
+/// How fast `e` swims, as a part of walking.
+fn Server.swim_share(sv: Server, e: qcvm.Entity) -> f32 fails { qcvm.Fault.Kind } {
+    if !sv.vm.is_hexen() { return SWIM_OTHERS }
+    match Class.from_number(sv.whole(e, .Playerclass)?) {
+        .Some(.Demoness) => SWIM_DEMONESS
+        .Some(.Paladin) => {
+            let level = std.num.max(sv.whole(e, .Level)?, 1).to_u64()
+            if level > SWIM_PALADIN.len() { 1.0 } else { SWIM_PALADIN[level - 1] }
+        }
+        _ => SWIM_OTHERS
+    }
+}
+
+/// What a player's keys come to: haste and tricks of the mind change that. `wish` is how fast they want to go ahead,
+/// sideways and up.
+fn Server.hexen_wish(sv: Server, e: qcvm.Entity, wish: qcvm.Vec3) -> qcvm.Vec3 fails { qcvm.Fault.Kind } {
+    // Someone who looks through another's eyes stands still.
+    if sv.vm.entity(e, .Cameramode)? != qcvm.WORLD { return qcvm.ZERO }
+    let haste = sv.vm.float(e, .Hasted)?
+    if haste == 0.0 { return wish }
+    // Running doesn't add to haste.
+    let walk = if haste > 1.0 { qcvm.Vec3 { x: within(wish.x, WALK.0), y: within(wish.y, WALK.1), ..wish } } else { wish }
+    walk.scale(haste)
+}
+
+/// Tells the program what it asks about a player besides Quake's buttons: whether they duck, and how much light is on
+/// them, which decides who sees an assassin.
+fn Server.press_hexen_buttons(mut sv: Server, e: qcvm.Entity, input: Input) fails { qcvm.Fault.Kind } {
+    let flags = sv.whole(e, .Flags2)? & ~qcvm.FL2_CROUCHED
+    if input.crouch { flags |= qcvm.FL2_CROUCHED }
+    sv.vm.set_float(e, .Flags2, flags.to_f32())?
+    let light = sv.light_below(sv.vm.vector(e, .Origin)?)?
+    sv.vm.set_float(e, .LightLevel, light)?
+}
+
+/// Whether `e` goes through monsters and players, and hits them all the same: a number for `solid` that Quake hasn't.
+fn Server.is_phasing(sv: Server, e: qcvm.Entity) -> bool fails { qcvm.Fault.Kind } { sv.vm.is_hexen() && sv.vm.float(e, .Solid)? == 5.0 }
+
+/// Whether something that phases goes through `e`.
+priv fn Server.is_ghostly_to(sv: Server, e: qcvm.Entity) -> bool fails { qcvm.Fault.Kind } {
+    sv.vm.has_flag(e, qcvm.FL_MONSTER)? || sv.vm.move_type(e)? == .Walk
+}
+
+/// Moves something that phases. `t` is what it met first.
+fn Server.phase_by(mut sv: Server, e: qcvm.Entity, by: qcvm.Vec3, t: Trace) -> Trace needs { qcvm.Console } fails { qcvm.Fault.Kind } {
+    let .Some(met) = t.hit else { return t }
+    if !sv.is_ghostly_to(met)? { return t }
+    let start = sv.vm.vector(e, .Origin)?
+    let further = sv.trace_from(e, start, start.add(by), .Brushes)?
+    sv.vm.set_vector(e, .Origin, t.end)?
+    sv.impact(e, met)?
+    further
+}
+
+/// Keeps a fish in the water: a move that would end elsewhere comes to nothing.
+fn Server.kept_wet(sv: Server, t: Trace, start: qcvm.Vec3) -> Trace fails { qcvm.Fault.Kind } {
+    if sv.contents_at(t.end)? == bsp.WATER { t } else { Trace { fraction: 0.0, end: start, ..t } }
+}
+
+/// How far `self` still has to turn to face `ideal_yaw`: more than 0 to the left.
+fn Server.turn_left(sv: Server) -> f32 fails { qcvm.Fault.Kind } {
+    let me = sv.vm.me()?
+    let turn = sv.vm.float(me, .IdealYaw)? - qcvm.wrap_angle(sv.vm.vector(me, .Angles)?.y)
+    if turn >= 180.0 { turn - 360.0 } else if turn <= -180.0 { turn + 360.0 } else { turn }
+}
+
+/// Hexen II's `movetogoal`: takes `self` a step of `dist` towards its `goalentity`, and returns whether the way that it
+/// faces was free.
+fn Server.hunt(mut sv: Server, dist: f32) -> bool needs { qcvm.Console } fails { qcvm.Fault.Kind } {
+    let me = sv.vm.me()?
+    let goal = sv.vm.entity(me, .Goalentity)?
+    sv.vm.globals.set_vector(sv.vm.at(.TracePlaneNormal)?, qcvm.ZERO)
+    if !sv.vm.has_flag(me, qcvm.FL_SUPPORTED)? { return false }
+    if sv.vm.entity(me, .Enemy)? != qcvm.WORLD && sv.is_near(me, goal, dist)? { return false }
+    let is_free = sv.step_towards(me, sv.vm.float(me, .IdealYaw)?, dist)?
+    if !is_free || sv.vm.random.next() & 3 == 1 { sv.new_direction(me, goal, dist)? }
+    is_free
+}

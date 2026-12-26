@@ -28,7 +28,7 @@ Boxes of ammunition and health are levels of their own, in files like `maps/b_sh
 
 The caller provides a `qcvm.Console` for what programs print. [engine](../engine/README.md) finds the files and keeps such a loop going from level to level. [play/session/session.blood](../play/session/session.blood) is a small host around that.
 
-`server.command("sv_gravity 100; map e1m2")` runs commands of [console](../console/README.md), as a player types them. It knows settings, aliases, the commands for levels and chat, and those to try things out: `god`, `notarget`, `noclip`, `fly`, `give` and `setpos`, with `viewpos` to say where the player is. All the rest come back as events, for the host. A program gives commands with `localcmd`, which run at the end of the frame.
+`server.command("sv_gravity 100; map e1m2")` runs commands of [console](../console/README.md), as a player types them. It knows settings, aliases, the commands for levels and chat, and those to try things out: `god`, `notarget`, `noclip`, `fly`, `give` and `setpos`, with `viewpos` to say where the player is and `edict 7` to see what an entity has. All the rest come back as events, for the host. A program gives commands with `localcmd`, which run at the end of the frame.
 
 There is room for one player, or up to 16 after `server.command("maxplayers 16")`, which has to come before the first level.
 
@@ -63,6 +63,26 @@ What FTEQW and DarkPlaces let programs ask for besides works as there, but for t
 - **A program doesn't hear the addresses of players**, and `logfrag` keeps no log.
 - **Players on other machines don't see what a program puts into somebody's hand**, nor light alone, rain and snow. Quake's protocol has no way to say so.
 
+## Hexen II
+
+A program for Hexen II or its mission pack Portal of Praevus says so in its header, and the server then plays by that game's rules. They follow the engine that Raven released, as [Hammer of Thyrion](https://github.com/sezero/uhexen2) keeps it, and live in `hexen/`:
+
+- **Classes.** `playerclass 3` before a new game chooses the necromancer, and the numbers go from 1, the paladin, to 5, the mission pack's demoness. What's in a level depends on the class.
+- **Hubs.** Players go back and forth in a group of levels, and each stays as they left it, until the program says that the group is done. They take all that they have along. A saved game has all of the hub's levels.
+- **Ways to move.** Things that go along with another, pass through monsters, get pushed or swim; players who fly, crouch, are hasted or look through another's eyes; monsters that hunt; gravity and friction for each thing.
+- **What it shows.** Events have an enum of their own, `HexenEvent`: its effects, streams of lightning, plaques, tints and music. `view.status.hexen` has the mana, artifacts, rings and puzzle pieces, and `thing.looks` how big and how bright a thing is.
+
+[engine](../engine/README.md) brings what else it needs: the texts, the sizes of the models, and the program that a level names. We ran the four levels of the demo from November 1997 with each of its four classes, by scripts that fight, change levels, save, load and die. We don't have the whole game or the mission pack, so those are untried.
+
+What differs from the original:
+
+- What hovers does so at the same speed however long a frame is. In the original it depends on that.
+- When a monster looks along a line, that's a line. In the original the world stops it as if it were as thick as the monster. FTEQW has mended that too.
+- `restart` typed by hand does what the game does when a player dies: the level is again as it was when they came, and so is what they have. In the original it keeps their things and starts the level afresh.
+- An effect that fades by itself isn't saved.
+- Three flags that no program of Raven's uses aren't there: `FL_HUNTFACE`, `FL_NOZ` and `FL_SET_TRACE`.
+- Hexen II has no network play here yet.
+
 ## Saved games
 
 A save is version 5 of Quake's own format, the `.sav` that other engines write too. It has the skill, the level, the light styles, the program's globals and the entities. That isn't enough to go on exactly, so the rest follows after the last entity, in a `/* */` comment like the one that FTEQW writes. [saves/extras.blood](saves/extras.blood) lists what's in it.
@@ -93,6 +113,7 @@ The other way round, two saves that FTEQW made load here and play on. A save fro
 | `game/` | Starting levels, running frames, players |
 | `view/` | What a player sees |
 | `messages/` | The bytes that programs write to players, turned into events and back |
+| `hexen/` | What only Hexen II has |
 | `saves/` | The state of a level, to go on from later, and saved games |
 | `builtins/` | What programs ask of a level |
 | `testing/` | What the tests share |

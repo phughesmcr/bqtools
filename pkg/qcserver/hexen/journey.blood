@@ -1,0 +1,113 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Follows host_cmd.c and sv_main.c in Hexen II and Hammer of Thyrion. Copyright Raven Software and others: see COPYRIGHT.
+
+/// From level to level.
+///
+/// Hexen II's levels come in groups, and players go back and forth in one. So a level that they leave stays as it is,
+/// for when they come back, until the group is done. The players themselves go on with all that they have, where Quake's
+/// only take sixteen numbers along.
+namespace qcserver
+
+/// Bits of `serverflags` with which the program says that a group of levels is over.
+priv const NEW_UNIT: i32 = 16
+priv const NEW_EPISODE: i32 = 32
+
+/// Packs up the level and the players, who go on to the place `next_spot` of another one.
+fn Server.leave_level(mut sv: Server) fails { qcvm.Fault.Kind } {
+    sv.server_flags = sv.vm.optional(.Serverflags)
+    let spot = std.mem.take(mut sv.hexen.next_spot)
+    let is_new = sv.server_flags.to_i32() & (NEW_UNIT | NEW_EPISODE) != 0
+    // In a deathmatch, every level is a new start for all.
+    let is_hub = sv.settings.number("deathmatch") == 0.0
+    let travellers: Vec<Traveller> = []
+    if is_hub { for e in sv.players() { travellers.push(Traveller { entity: e, fields: sv.luggage(e)? }) } }
+    if is_new || !is_hub {
+        sv.hexen.journey.levels.clear()
+    } else {
+        let left = sv.state()
+        left.journey = .None
+        left.commands = []
+        for client in mut left.clients { client = .None }
+        for e in 1..=std.num.min(left.vm.players, left.vm.entities.len() - 1) { left.vm.entities[e] = qcvm.EntityState {} }
+        sv.hexen.journey.levels.retain { level => level.map != left.map }
+        sv.hexen.journey.levels.push(left)
+    }
+    sv.hexen.journey.spot = spot
+    sv.hexen.journey.travellers = travellers
+    sv.hexen.journey.left_at = sv.vm.time
+}
+
+/// What player `e` takes along: everything but the other things of the level.
+priv fn Server.luggage(sv: Server, e: qcvm.Entity) -> Vec<qcvm.Variable> fails { qcvm.Fault.Kind } {
+    sv.vm.entities.check(e)?
+    [variable.clone() for variable in sv.vm.fields(e) if !(variable.value is .Entity(other) && other != qcvm.WORLD && !sv.is_client(other))]
+}
+
+/// Starts all over, as a new game does.
+fn Server.forget_journey(mut sv: Server) {
+    let spot = std.mem.take(mut sv.hexen.next_spot)
+    sv.hexen.journey = Journey { spot }
+}
+
+/// Tells the program about the game that a level is part of, before anything is in it.
+fn Server.set_hexen_globals(mut sv: Server) {
+    if sv.vm.find_global(.Startspot) is .Some(at) {
+        let spot = sv.hexen.journey.spot.clone()
+        sv.vm.globals.set_word(at, if spot.is_empty() { 0 } else { sv.vm.strings.keep(std.bytes.of_str(spot)) })
+    }
+    sv.vm.set_optional(.Randomclass, sv.settings.number("randomclass"))
+    sv.vm.set_optional(.ClPlayerclass, sv.chosen_class().number().to_f32())
+}
+
+/// The level `name` as the players left it, if they've been there.
+fn Server.kept_level(sv: Server, name: str) -> Option<State> {
+    for level in sv.hexen.journey.levels { if level.map == name { return .Some(level.clone()) } }
+    .None
+}
+
+/// Goes on with a level that players come back to.
+fn Server.reopen(mut sv: Server, move level: Level, move state: State) -> Loaded needs { qcvm.Console } fails { qcvm.Fault.Kind } {
+    let loaded = sv.start_level(state.map, move level)?
+    // What the program marked starts afresh each time, such as what waits for a switch in another level.
+    let fresh = sv.vm.state().entities
+    for i in 0..state.vm.entities.len() {
+        if starts_afresh(state.vm.entities[i]) { state.vm.entities[i] = fresh.get_cloned(i) ?? qcvm.EntityState { removed_at: .Some(0.0) } }
+    }
+    state.clients = sv.clients.clone()
+    state.vm.random = sv.vm.random
+    state.aliases = [alias.clone() for alias in sv.aliases.sorted() if alias.source == .Game]
+    let _ = sv.resume(state)?
+    sv.vm.set_optional(.Serverflags, sv.server_flags)
+    sv.set_hexen_globals()
+    loaded
+}
+
+priv fn starts_afresh(entity: qcvm.EntityState) -> bool {
+    entity.fields.any { variable => variable.key == .Name("flags") && variable.value is .Float(flags) && flags.to_i32() & qcvm.FL_ARCHIVE_OVERRIDE != 0 }
+}
+
+/// Brings player `e` into the level, with all from the last one if there is anything.
+fn Server.put_hexen_client(mut sv: Server, e: qcvm.Entity) needs { qcvm.Console } fails { qcvm.Fault.Kind } {
+    let client = sv.client(e)?.to_owned()
+    client.camera = .None
+    if client.machine == .Loading { client.machine = .Ready }
+    client.parms = .Some([0.0; 16])
+    let luggage = sv.hexen.journey.travellers.find { traveller => traveller.entity == e }
+    if luggage is .None && client.machine == .Here { client.class = sv.chosen_class().number() }
+    sv.set_client(e, client.clone())
+    if luggage is .Some(traveller) { sv.vm.set_fields(e, traveller.fields)? } else { sv.vm.entities.zero(e) }
+    sv.vm.set_float(e, .StatsRestored, if luggage is .Some(_) { 1.0 } else { 0.0 })?
+    sv.vm.set_float(e, .Colormap, e.index.to_f32())?
+    sv.vm.set_float(e, .Team, (client.trousers() + 1).to_f32())?
+    sv.vm.set_word(e, .Netname, sv.vm.strings.keep(std.bytes.of_str(client.name)))?
+    sv.vm.set_float(e, .Playerclass, client.class.to_f32())?
+    if luggage is .Some(_) {
+        // Whatever the player waits for comes as much later as this level's clock is ahead of the last one's.
+        sv.vm.globals.set_float(progs.PARMS, (sv.vm.time - sv.hexen.journey.left_at).to_f32())
+        sv.run_for(e, .ClientReEnter)?
+    } else {
+        sv.run_for(e, .ClientConnect)?
+        sv.run_for(e, .PutClientInServer)?
+    }
+    sv.settle_client(e)?
+}
