@@ -1,6 +1,6 @@
 # qcclient
 
-Runs the program that a game has for a player's own machine, its `csprogs.dat`, and the one for its menu, `menu.dat`. Most mods draw their status bar and the end of a level with one: Arcane Dimensions, Alkaline and Copper do. Some draw all that the player sees, such as a view from above. What it draws is a list of views of the level, and a page that lies over them. `paint` makes pixels of the page for a screen of any size, and [render](../render/README.md) draws the views. [play](../play/session/program.blood) starts and feeds a program, and [bqwindow](../../apps/bqwindow/README.md#the-status-bar) shows it.
+Runs the program that a game has for a player's own machine, its `csprogs.dat`, and the one for its menu, `menu.dat`. Most mods draw their status bar and the end of a level with one, and some draw all that the player sees, such as a view from above. [play](../play/session/program.blood) starts and feeds a program, and [bqwindow](../../apps/bqwindow/README.md#the-status-bar) shows it.
 
 ```text
 let client = qcclient.Client.start(program, folders, qcclient.Setting { map: "e1m1", seats: 1, engine: "mine" }, moment, mut game)?
@@ -8,37 +8,21 @@ client.draw(moment, qcclient.Wish { size: qcclient.spot(640.0, 400.0) }, mut gam
 let overlay = client.page.paint(client.gallery, 2.0)                                       // when the marks are others than before
 ```
 
-A `Moment` is all that the program can know of the game: the player's health and ammunition, the counts of the level, everyone's frags, and the stats that the game's own program sends it with `clientstat`. `game` is the server that has the settings, since a program reads and changes the player's. If the game runs on another machine, `Setting.rules` has what its server says about itself, and `client.hear_rules` tells of changes. Then `deathmatch`, `coop`, `teamplay`, `skill` and other rules read as they are there.
+What a program draws is a list of views of the level, `client.shots`, and a page that lies over them. [render](../render/README.md) draws the views, and `paint` makes pixels of the page for a screen of any size.
 
-A program that draws the view gets the level too, in `Setting.level`. Then `client.shots` has its views after each `draw`, with the things, lamps and eye of each. `client.hear_news` gives it what the game's things say about themselves, and `client.takes_key` and `client.change_input` let it have its say before the game does. A `Menu` is a client whose program is a menu, with the same page. It hears of keys and the mouse as long as it's open, and [play](../play/menu/game_menu.blood) says when that is.
-
-What a program wants from others waits in `client.pleas`, `client.sound_changes`, `client.notices` and `client.host` until somebody takes it.
-
-| File | |
-|---|---|
-| [client.blood](client.blood) | Starts a program, and calls what it has |
-| [moment.blood](moment.blood) | What it's told, and what it can ask |
-| [hearing.blood](hearing.blood) | The commands, texts and hits that it hears of first, and can keep to itself |
-| [reading.blood](reading.blood) | What the game's things say about themselves, and messages |
-| [keys.blood](keys.blood) | The keys, the mouse, and what the player does next |
-| [asking.blood](asking.blood) | What it asks of the game's own program, and of the speakers |
-| [living.blood](living.blood) | Its own things, as they move and think |
-| [stranger.blood](stranger.blood) | A program that a server chose, and its limits |
-| [views.blood](views.blood), [scene.blood](scene.blood) | Its views of the level, and where a place is on the page |
-| [shapes.blood](shapes.blood) | What it makes itself, corner by corner, and pictures on walls |
-| [drawing.blood](drawing.blood) | The builtins that draw |
-| [menu.blood](menu.blood) | The menu that a game has of its own |
-| [page.blood](page.blood) | What it has drawn |
-| [gallery.blood](gallery.blood) | The game's pictures and letters, in Quake's own form or as PNG, TGA or JPEG |
-| [paint.blood](paint.blood) | A page as pixels |
-
-A program has a [server](../qcserver/README.md) of its own around it. So everything that does sums, texts, files and settings works as in the game's own program. If it draws views, that server has the level as well, and the program's own things move, think and bump into walls there. Otherwise what asks for a level is refused.
+- **A `Moment` is all that the program can know of the game:** the player's health and ammunition, the counts of the level, everyone's frags, and the stats that the game's own program sends with `clientstat`.
+- **`game` is the server that has the settings**, since a program reads and changes the player's. If the game runs on another machine, `Setting.rules` has what its server says about itself, such as `deathmatch` and `skill`, and `client.hear_rules` tells of changes.
+- **A program that draws the view needs the level** in `Setting.level`. Without it, what asks for a level is refused.
+- **`client.hear_news`** gives the program what the game's things say about themselves. `client.takes_key` and `client.change_input` let it have its say before the game does.
+- **A `Menu` is a client whose program is a menu**, with the same page. It hears of keys and the mouse as long as it's open.
+- **What a program wants from others** waits in `client.pleas`, `client.sound_changes`, `client.notices` and `client.host` until the caller takes it.
+- **A program has a [server](../qcserver/README.md) of its own around it**, so sums, texts, files and settings work as in the game's program, and its own things move, think and bump into walls there.
 
 ## What it can't do
 
-When a program fails, or runs for more than 20 million statements in one call, the call says why, and whoever called shows a view and a bar of their own instead. It writes files only into the folder `data` of what the player keeps, its commands run as the game's and not as the player's, and of each list that it can fill, what goes beyond a bound is dropped. That's the same for every program, whoever made it.
+A program fails if it breaks a rule or runs for more than 20 million statements in one call. The call says why, and the caller shows a view and a bar of its own instead. A program writes files only into the folder `data` of what the player keeps, its commands run as the game's and not as the player's, and each list that it can fill has a bound.
 
-A game on another machine can count on a program too, and its server may give it. Then the player hasn't chosen it, so `Setting.is_strange` holds it to [a stranger's limits](stranger.blood):
+A server on another machine may give a program. The player hasn't chosen that one, so `Setting.is_strange` holds it to [a stranger's limits](stranger.blood):
 
 | | |
 |---|---|
@@ -46,7 +30,7 @@ A game on another machine can count on a program too, and its server may give it
 | Work | 5 million statements in one call. In all, it has 100 million at once, and 30 million more in each second. A builtin counts as several, by what it goes through |
 | Memory | 64 MiB for its things, texts, files, and the settings and commands that it makes, 64 KiB for a single text, and 16 million pixels for its pictures |
 
-Of the programs that we have, Arcane Dimensions' takes the most to start, 19 million. The most that one goes on with is 1.1 million a second, with 60 pictures in each, and none held more than half a megabyte after ten seconds. We also wrote 25 that do nothing but one thing all the time, such as looking for an entity among a thousand, sorting a list or drawing long texts. In a small room, with files in memory and on an M4 Pro that was busy with other work too, each was stopped within 1.1 seconds, and all but one within half a second. A builtin that's dearer than we know would take longer, as nobody looks at a clock.
+Of the programs of the mods that we have, Arcane Dimensions' takes the most to start, 19 million statements, and none goes on with more than 1.1 million a second.
 
 ## What works
 
@@ -61,38 +45,42 @@ Of the programs that we have, Arcane Dimensions' takes the most to start, 19 mil
 | It can move | [The bones](../qcvm/table/skeletons.blood) of its things, if their models have any |
 | It can change | Its own sounds while they play, with `soundupdate` and `stopsound`. `getsoundtime` says how far they are |
 
-If a program has `CSQC_UpdateView`, that draws all that shows, and nobody calls its `CSQC_DrawHud`. That's as in FTEQW. Ironwail only knows the other two, so Arcane Dimensions, which has all three, draws its bar in another way there.
+If a program has `CSQC_UpdateView`, that draws all that shows, and its `CSQC_DrawHud` isn't called, as in FTEQW. Ironwail only knows `CSQC_DrawHud` and `CSQC_DrawScores`, so Arcane Dimensions, which has all three, draws its bar in another way there.
 
-A `menu.dat` has `m_init`, `m_shutdown`, `m_toggle`, `m_draw`, `m_keydown`, `m_keyup`, `Menu_InputEvent` and `m_consolecommand`. It can ask about [the window, the game and the other games](../qcvm/table/menu.blood), and about keys and settings. It can't ask for servers to join, open a web page or load a font of its own. Our own menu has a page for the servers.
+A `menu.dat` has `m_init`, `m_shutdown`, `m_toggle`, `m_draw`, `m_keydown`, `m_keyup`, `Menu_InputEvent` and `m_consolecommand`. It can ask about [the window, the game and the other games](../qcvm/table/menu.blood), and about keys and settings. It can't ask for servers to join, open a web page or load a font of its own.
 
-We tried Arcane Dimensions, Alkaline, Copper, Top-Down Quake and the example `csqctest` that comes with FTEQW, and the menus of Nuclide and of FTEQW's base game.
+Arcane Dimensions, Alkaline, Copper, Top-Down Quake and FTEQW's example `csqctest` have been tried, and the menus of Nuclide and of FTEQW's base game.
 
-## Speed
-
-A program that draws the whole view took between 0.04 and 0.6 ms for a picture, with 200 pictures each of Arcane Dimensions, `csqctest` and Top-Down Quake. That was on an M4 Pro that had much else to do. The level itself takes far longer, and is drawn on all cores.
-
-On an M4 Pro, in a window of 2880 by 1800 pixels, the bar of Arcane Dimensions takes 0.02 ms to run. Painting it takes 0.2 ms, and that of Alkaline 0.25 ms, only when something on it changes. That's because all on them lies on whole units, so each unit is painted once and then made larger. If it doesn't, all 830,000 pixels of Alkaline's are painted by themselves, which takes 4.5 ms. That's little enough for one core.
+On an M4 Pro, running a program takes less than 1 ms for a picture. Painting a bar takes some 0.2 ms, or 4.5 ms if it doesn't lie on whole units, and only when something on it changes.
 
 ## Differences
 
-- **A picture that is larger stays sharp, and one that is smaller gets smooth.** Each pixel takes as much of each texel as it covers. In Ironwail and FTEQW that depends on settings for textures.
-- **What's upright begins and ends between two pixels.** So letters are as sharp in a window of an odd size, and there's no gap between two pictures that touch.
-- **Light that a program adds covers a little of what's behind it**, since nobody knows here what that will be. Over other things on the page it adds as elsewhere.
-- **Lines and ribbons turn to the eye that the view has in the end**, wherever it was when the program made them. A ribbon is as wide from every side, and in FTEQW it gets thin for who looks along it.
-- **A shape shows from its front**, unless its flags ask for both sides. In FTEQW a script of the game's for the picture can ask for that too. Such scripts aren't read here.
+What programs may do:
+
+- **A program that fails is off until the next level**, and the game goes on with its own view. FTEQW ends the game.
+- **Escape always opens the menu**, so no program can keep a player in. FTEQW asks the program first.
+- **Escape always leads out of a game's menu too.** The program hears of the first one, since it may have a page to go back to. The second in a row closes the menu, and so does the first if the program never says when it's open.
+- **A menu only draws while it's open**, and its `m_drawloading` isn't called.
+- **In a joined game, `cvar("teamplay")` is the server's**, and so are the other rules of a game. In FTEQW it's the player's own setting, and a program has to ask with `serverkey`.
+- **`CSQC_Parse_Print` always hears of level 2**, as Quake's servers don't tell how important a text is.
+- **What a program's own things touch** calls functions that have the builtins of the game's side only, so they can't draw or read messages.
+- **A terminal runs no such program**, because its page is made of pixels.
+
+What the page looks like:
+
+- **A picture that is larger stays sharp, and one that is smaller gets smooth.** In Ironwail and FTEQW that depends on settings for textures.
+- **Edges lie between two pixels**, so letters are sharp in a window of an odd size, and pictures that touch have no gap.
+- **Light that a program adds covers a little of the view behind it.** Over other things on the page it adds as elsewhere.
+- **The page lies over all of the views.** In FTEQW a picture that is drawn between two views is between them. What a later view would hide is left out here.
+- **A line break begins a new line at the left edge of the text.** FTEQW goes on at the same distance from it.
+- **The page of a menu has at least 640 x 480 units.** In FTEQW that's up to the player's settings, and a menu for a larger page hangs over the edge.
+- **The end of a level has no bar**, as in Ironwail, and the text of a story is the engine's.
+
+What the views look like:
+
+- **Lines and ribbons turn to the eye that the view has in the end**, and a ribbon is as wide from every side. In FTEQW it gets thin when seen along its length.
+- **A shape shows from its front**, unless its flags ask for both sides. Scripts for a picture, which can ask for that in FTEQW, aren't read.
 - **A shape whose picture is missing doesn't show.** FTEQW shows a pattern in its place.
 - **A thing with light of its own is as bright from all sides.** FTEQW's `addentity_lighting` also takes a direction for it.
-- **`r_uploadimage` takes red, green, blue and alpha, or a file.** FTEQW knows more forms, for the graphics card. A program's own pictures have room for 256 MiB.
-- **Doors and lifts get no pictures on them**, only the level itself does, as in FTEQW. But a picture ends in the middle of nowhere here if its wall does, and leaves water and sky alone.
-- **A line break begins a new line at the left edge of the text.** FTEQW goes on at the same distance from it.
-- **`CSQC_Parse_Print` always hears of level 2**, as Quake's servers don't tell how important a text is.
-- **The end of a level has no bar**, as in Ironwail, and the text of a story is the engine's.
-- **The page lies over all of the views.** In FTEQW a picture that is drawn between two views is between them. What a later view would hide is left out here, so only one that shows on its edge looks different.
-- **Escape always opens the menu**, so no program can keep a player in. FTEQW asks the program first.
-- **A program that fails is off until the next level**, and the game goes on with its own view. FTEQW ends the game.
-- **Escape always leads out of a game's menu too.** The program hears of the first one, since it may have a page to go back to. The second in a row closes the menu, and so does the first if the program never says by itself when it's open. In FTEQW a menu without a way out keeps the player.
-- **A menu only draws while it's open**, and nobody calls its `m_drawloading`.
-- **In a joined game, `cvar("teamplay")` is the server's**, and so are the other rules of a game. In FTEQW it's the player's own setting, for games of theirs, and a program has to ask with `serverkey`.
-- **The page of a menu has at least 640 by 480 units**, and each is a whole number of pixels where there's room. In FTEQW that's up to the player's settings, and a menu for a larger page hangs over the edge.
-- **What a program's own things touch** calls functions that have the builtins of the game's side only, so they can't draw or read messages.
-- **A terminal runs no such program**, because its page is made of pixels. The game then sends its texts as to any player.
+- **`r_uploadimage` takes red, green, blue and alpha, or a file.** FTEQW knows more forms. A program's own pictures have room for 256 MiB.
+- **Pictures on walls end where their wall does**, and leave water and sky alone. Doors and lifts get none, as in FTEQW.
