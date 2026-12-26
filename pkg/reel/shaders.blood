@@ -16,8 +16,8 @@ pub struct Source { pub corners: str, pub pixels: str }
 
 pub fn Shader.source(s: Shader) -> Source {
     let (corners, pixels): (Vec<str>, Vec<str>) = match s {
-        .Wall => ([PUT, FACES, FACE_CORNER], [TEXTURES, FACES, LIGHT, WALL])
-        .Fence => ([PUT, FACES, FACE_CORNER], ["#define HAS_HOLES", TEXTURES, FACES, LIGHT, WALL])
+        .Wall => ([PUT, FACES, FACE_CORNER], [TEXTURES, FACES, LIGHT, RELIEFS, WALL])
+        .Fence => ([PUT, FACES, FACE_CORNER], ["#define HAS_HOLES", TEXTURES, FACES, LIGHT, RELIEFS, WALL])
         .Liquid => ([PUT, FACES, FACE_CORNER], [TEXTURES, FACES, LIGHT, LIQUID])
         .Sky => ([PUT, FACES, FACE_CORNER], [TEXTURES, SKY])
         .Skin => ([PUT, EVENNESS, SKIN_CORNER], [TEXTURES, SKIN])
@@ -58,9 +58,10 @@ priv fn places() -> str {
 priv fn words_in(bytes: str) -> u64 { (std.num.parse_u64(bytes) ?? 0) / 4 }
 
 /// The lists of the world, and after them those of a picture.
-priv const NAMES: [(str, u64); 20] = [
+priv const NAMES: [(str, u64); 21] = [
     ("CORNERS", strokes.CORNERS), ("PLATES", strokes.PLATES), ("PAINTINGS", strokes.PAINTINGS), ("TEXELS", strokes.TEXELS), ("LIGHT", strokes.LIGHT)
-    ("BOX", strokes.SKY), ("VERTICES", strokes.VERTICES), ("TIPS", strokes.TIPS), ("FILMS", strokes.FILMS), ("FILM_TEXELS", strokes.FILM_TEXELS)
+    ("WAYS", strokes.WAYS), ("BOX", strokes.SKY), ("VERTICES", strokes.VERTICES), ("TIPS", strokes.TIPS), ("FILMS", strokes.FILMS)
+    ("FILM_TEXELS", strokes.FILM_TEXELS)
     ("SHOWN", strokes.SHOWN), ("STYLES", strokes.STYLES), ("BULBS", strokes.BULBS), ("BOARDS", strokes.BOARDS), ("SHARDS", strokes.SHARDS)
     ("DOTS", strokes.DOTS), ("BENDS", strokes.BENDS), ("SLIDES", strokes.SLIDES), ("TONES", strokes.TONES), ("WAVES", strokes.WAVES)
 ]
@@ -396,6 +397,104 @@ priv const LIGHT: str = """
     }
     """
 
+/// Walls that look carved, as in reliefs.blood of `render`.
+priv const RELIEFS: str = """
+    // Which way the light comes to this pixel of a face: along its texture, up it, and out of the wall. It's as long as the light is
+    // bright.
+    vec3 lean_here() {
+        uint plate = plate_at(number);
+        uint width = word(plate + Plate_light_width);
+        uint height = word(plate + Plate_light_height);
+        vec2 last = vec2(width - 1u, height - 1u);
+        vec2 at = clamp(vec2(dot(vec3(texel, 1.0), real3(plate + Plate_column)), dot(vec3(texel, 1.0), real3(plate + Plate_row))), vec2(0.0), last);
+        vec2 low = floor(at);
+        vec2 high = min(low + 1.0, last);
+        vec2 places[4] = vec2[4](low, vec2(high.x, low.y), vec2(low.x, high.y), high);
+        vec3 leans[4] = vec3[4](vec3(0.0), vec3(0.0), vec3(0.0), vec3(0.0));
+        uint own = word(plate + Plate_light);
+        uint styles = word(plate + Plate_styles);
+        for (uint n = 0u; n < 4u && (styles & 255u) != 255u; n++) {
+            float bright = fresh_real(start(STYLES) + (styles & 255u));
+            for (int i = 0; i < 4; i++) {
+                uint sample_at = own + uint(places[i].y) * width + uint(places[i].x);
+                vec3 from = colour_of(word(start(WAYS) + sample_at)) / 128.0 - 1.0;
+                // What would come from behind the wall comes from straight ahead.
+                if (!(from.z > 0.0)) from = vec3(0.0, 0.0, 1.0);
+                leans[i] += from * (dot(colour_of(word(start(LIGHT) + sample_at)), vec3(1.0)) * bright);
+            }
+            own += width * height;
+            styles >>= 8;
+        }
+        if (any(notEqual(shining, uvec4(0u)))) {
+            vec3 along_column = real3(plate + Plate_along_column);
+            vec3 along_row = real3(plate + Plate_along_row);
+            vec3 along_s = real3(plate + Plate_along_s);
+            vec3 along_t = real3(plate + Plate_along_t);
+            for (uint n = 0u; n < min(stand_word(Stand_bulb_count), 128u); n++) {
+                if ((shining[n / 32u] >> (n % 32u) & 1u) == 0u) continue;
+                uint bulb = bulb_at(n);
+                float much = dot(fresh_real3(bulb + Bulb_colour), vec3(1.0)) / 255.0;
+                if (!(much > 0.0)) continue;
+                vec3 foot = gleam(bulb, plate);
+                float above = fresh_real(bulb + Bulb_radius) - foot.z;
+                for (int i = 0; i < 4; i++) {
+                    vec2 steps = places[i] - foot.xy;
+                    vec3 aside = along_column * steps.x + along_row * steps.y;
+                    float left = max(foot.z - length(aside), 0.0);
+                    vec3 to_lamp = vec3(-dot(aside, along_s), dot(aside, along_t), above);
+                    // The two axes of a texture needn't be at right angles, so this isn't as long as its parts say.
+                    leans[i] += to_lamp * (left * much / sqrt(dot(aside, aside) + above * above));
+                }
+            }
+        }
+        vec2 part = at - low;
+        return mix(mix(leans[0], leans[1], part.x), mix(leans[2], leans[3], part.x), part.y);
+    }
+
+    // The same way, 1 long. One of no length stays so.
+    vec3 even_out(vec3 one) { return one / sqrt(max(dot(one, one), 1e-20)); }
+
+    // What a pixel gets of a picture on a wall, before any light falls on it. Its last part is 0 at a hole.
+    Blend daub(uint painting, float level, vec2 place) {
+        Blend own = NOTHING;
+        if (frame_word(Frame_is_sharp) != 0u) {
+            add(own, sharp_texel(mip_of(painting, nearest_size(level)), place / real2(painting + Painting_width)), 1.0);
+            return own;
+        }
+        own = blended(painting, level, place, true);
+        float much = max(own.solid, 0.5);
+        return Blend(own.colour / much, own.shine / much, own.solid < 0.5 ? 0.0 : 1.0);
+    }
+
+    // The same of a picture that lies on another one, which may be finer.
+    vec3 daub_on(uint painting, uint other, float level, vec2 place) {
+        return daub(other, level + 1.5 * log2(real(other + Painting_fineness) / real(painting + Painting_fineness)), place).colour;
+    }
+
+    // What a carved wall shows at a place. `to_eye` and `lean` are ways in its own terms, and `light` is what was measured.
+    vec4 carved(uint painting, float level, vec2 place, vec3 light, vec3 lean, vec3 to_eye) {
+        Blend own = daub(painting, level, place);
+        if (own.solid == 0.0) return vec4(0.0);
+        vec3 facing = even_out(daub_on(painting, painting_at(word(painting + Painting_bumps) - 1u), level, place) - 128.0);
+        // A flat place gets the light as it was measured, which had the slope of the wall in it.
+        float least = max(max(length(lean) * 0.25, lean.z), 1e-20);
+        light *= max((dot(facing, lean) - lean.z) / least + 1.0, 0.0);
+        uint gloss = word(painting + Painting_gloss);
+        if (gloss != 0u) {
+            vec3 shine = daub_on(painting, painting_at(gloss - 1u), level, place);
+            float much = max(dot(even_out(even_out(to_eye) + even_out(lean)), facing), 0.0);
+            for (int i = 0; i < 5; i++) much *= much;
+            own.colour += shine * (much * 0.3);
+        }
+        return vec4(whole(own.colour * light + own.shine), 1.0);
+    }
+
+    // Whether this pixel is of a wall that is carved, and the level says where its light comes from.
+    bool is_carved() {
+        return word(painting_at(painting) + Painting_bumps) != 0u && word(plate_at(number) + Plate_has_ways) != 0u && stand_word(Stand_has_own_light) == 0u;
+    }
+    """
+
 /// Walls and fences.
 priv const WALL: str = """
     vec4 face_colour() {
@@ -403,6 +502,17 @@ priv const WALL: str = """
         uint own = painting_at(painting);
         vec2 at = texel + vec2(slid, 0.0);
         Streak streak = streak_of(own, at, level_here());
+        if (is_carved()) {
+            uint plate = plate_at(number);
+            vec3 lean = lean_here();
+            vec3 to_eye = vec3(-dot(way, real3(plate + Plate_along_s)), dot(way, real3(plate + Plate_along_t)), -dot(way, real3(plate + Plate_normal)));
+            vec4 all = vec4(0.0);
+            for (uint n = 0u; n < streak.count; n++) {
+                vec2 place = at + streak.way * ((float(n) + 0.5) / float(streak.count) - 0.5);
+                all += carved(own, streak.level, place, light, lean, to_eye);
+            }
+            return all.a * 2.0 < float(streak.count) ? vec4(0.0) : vec4(whole(all.rgb / all.a), 1.0);
+        }
         if (streak.count == 1u) return lit(own, streak.level, at, true, light);
         vec4 sum = vec4(0.0);
         for (uint n = 0u; n < streak.count; n++) {
