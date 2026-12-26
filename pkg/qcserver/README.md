@@ -127,6 +127,6 @@ A save is version 5 of Quake's own format, the `.sav` that other engines write t
 | id's original | Should stop with an error at the comment, as it would at that of FTEQW's saves | From its source |
 | The re-release | Not known. It writes version 6 | Not tried |
 
-- **Other engines' saves load here**, FTEQW's for sure. They don't have everything, so the game goes on nearly as it was. Version 6 is read as Ironwail reads it, and we had no file to try. FTEQW's folders, for games with several players, aren't read.
+- **Other engines' saves load here.** We tried two of FTEQW's. They don't have everything, so the game goes on nearly as it was. Version 6 is read as Ironwail reads it, but we had no such file to try. FTEQW saves a game with several players as a folder, which isn't read.
 - **A save isn't trusted.** A damaged one is a `SaveError` with the number of a line. What the program has no place for comes back from `restore` as a list.
 - **A large level takes a moment**: 50 ms for the 4,600 entities of Arcane Dimensions' `ad_sepulcher`. `state.start_save` spreads the writing over some frames, and then the longest wait is 8 ms.

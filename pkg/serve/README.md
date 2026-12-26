@@ -42,7 +42,7 @@ What a player sees was so a moment ago, and the shot takes as long again to get 
 | 1, the default | Those for which the game's program asks, with 64 in the flags of `traceline` |
 | 2 | Everyone's, in programs that know nothing of it, such as id's |
 
-At 100 ms there and back, 22 to 25 of 180 shots at a running player hit without it, and 157 to 180 with it.
+At 100 ms there and back, 22 and 25 of 180 shots at a running player hit without it, and 157 to 180 with it.
 
 It goes back 200 ms at most. Otherwise players with a slow connection would hit others who have long been behind a wall. Only shots go back: rockets and nails fly through the level as it is. Players of Quake's own protocol say nothing about what they saw, so they aim ahead as ever.
 
