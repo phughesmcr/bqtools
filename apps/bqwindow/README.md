@@ -25,7 +25,19 @@ sh apps/bqwindow/app.sh
 
 On a Mac this makes `bqtools.app` in the folder that you're in, with [our icon](../../assets/icon.svg). It needs nothing but Blood. Move the app where you like: into `Applications`, or beside `id1`, whose Quake it then takes first. Apple hasn't signed it, so a Mac that got it from elsewhere warns before the first start. Open Anyway in System Settings, under Privacy & Security, starts it all the same. If you build it yourself, there's no warning.
 
-On Linux the script makes `bqtools.desktop`, and beside it the folder `bqtools` with the program. Only the script was tried, not the file on a desktop.
+On Linux it takes [what the window is built with](#on-linux), and makes an archive such as `bqtools-0.1.0-linux-x86_64.tar.gz`. It has the program, the icon, the licences and an entry for the desktop's menu. This installs it for you alone, and with `sudo` and `/usr/local` it's there for everyone:
+
+```bash
+mkdir -p ~/.local
+tar -xzf bqtools-*-linux-*.tar.gz -C ~/.local
+```
+
+To get rid of it, delete the files that `tar -tzf` lists. Another computer needs the same kind of processor, a Vulkan driver, and for an archive made on Ubuntu 24.04 glibc 2.38 or later. The other libraries are on most desktops. On an Ubuntu without a desktop, these did:
+
+```bash
+sudo apt install libwayland-client0 libxkbcommon0 libxcb1 libxcb-randr0 libharfbuzz0b libfontconfig1 libfreetype6 \
+  libvulkan1 mesa-vulkan-drivers libx11-6 libxi6 libxfixes3 libasound2t64 libasound2-plugins
+```
 
 ## Mouse and keys
 
@@ -237,19 +249,36 @@ Those of the console, the tints and the bar are in [play](../../pkg/play/README.
 
 ## On Linux
 
-`ui` needs [a few libraries more](https://github.com/anomalyco/blood/tree/main/pkg/ui#readme) there: Clang 19, LLD, `wgpu-native` 29 and the development packages it lists. Blood 0.0.22 also gives Clang a flag that `ui`'s own code can't be built with. A script leaves that out, here with `wgpu-native` in `/usr/local`:
+Blood's `ui` needs Clang 19 or later there, LLD, the headers of a few libraries, and `wgpu-native` 29, which draws with Vulkan. On Ubuntu 24.04:
 
 ```bash
-cat > blood-cc <<'END'
-#!/bin/sh
-for a do shift; [ "$a" = -fno-gnu-inline-asm ] || set -- "$@" "$a"; done
-exec clang-19 -Wno-unused-command-line-argument -fuse-ld=lld -L/usr/local/lib -Wl,-rpath,/usr/local/lib "$@"
-END
-chmod +x blood-cc
-BLOOD_CC="$PWD/blood-cc" blood build bqwindow.main
+sudo apt install clang-19 lld-19 unzip libwayland-dev libxcb1-dev libxcb-randr0-dev libxkbcommon-dev \
+  libfreetype-dev libharfbuzz-dev libfontconfig-dev
+curl -fL "https://github.com/gfx-rs/wgpu-native/releases/download/v29.0.1.1/wgpu-linux-$(uname -m)-release.zip" -o /tmp/wgpu.zip
+unzip /tmp/wgpu.zip -d /tmp/wgpu-native
+sudo cp -r /tmp/wgpu-native/include/webgpu /usr/local/include/
+sudo cp /tmp/wgpu-native/lib/libwgpu_native.a /usr/local/lib/
+BLOOD_CC="$PWD/apps/bqwindow/cc.sh" blood build bqwindow.main
 ```
 
-The window is one of X11, and under Wayland one of Xwayland, since `ui` has no way to hold the mouse in Wayland itself. We tried both on Debian 13 in a container, with a made mouse and keyboard and no graphics card, but not on a real desktop yet.
+[cc.sh](cc.sh) calls Clang without a flag of Blood 0.0.22 that `ui`'s own code can't be built with. Once those packages are there, `blood test` wants it too. The headers have to be in `/usr/local` or `/usr`, as Blood takes none from elsewhere. With only the `.a` there, `wgpu-native` becomes part of the program.
+
+These should be the packages of other systems. Nobody has tried them:
+
+| System | Packages |
+|---|---|
+| Fedora | `clang lld unzip wayland-devel libxcb-devel libxkbcommon-devel freetype-devel harfbuzz-devel fontconfig-devel` |
+| Arch | `clang lld unzip wayland libxcb libxkbcommon freetype2 harfbuzz fontconfig` |
+
+These things differ from a Mac:
+
+- **The window is one of X11**, and under Wayland one of Xwayland, since `ui` has no way to hold the mouse in Wayland itself.
+- **A point is always one pixel**, so the picture is sharp on any screen, but the window opens small on one with many pixels to the inch. Fill the screen, or drag its edge.
+- **Saves and configs are in `~/.local/share/bqtools`**, or in `bqtools` where `XDG_DATA_HOME` says.
+- **A gamepad** is read from `/dev/input`, if [the system lets you](../../pkg/gamepad/README.md).
+- **A picture by `F12`** is drawn once more, as nothing can read the window itself.
+
+We tried all of it but a gamepad and such a screen on Ubuntu 24.04 in a container: on Xvfb with Openbox and on Xwayland in Weston, with LibreQuake, a made mouse and keyboard, Mesa's Vulkan for the processor, and PulseAudio without a sound card. Nobody has tried it on a real desktop yet.
 
 ## What it doesn't do
 
