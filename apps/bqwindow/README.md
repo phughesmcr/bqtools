@@ -111,7 +111,7 @@ Those of the console, the tints and the bar are in [play](../../pkg/play/README.
 
 ## What it doesn't do
 
-- There's no music. Games have it as Ogg or MP3 files, which nothing in Blood reads yet.
+- There's no music yet. [vorbis](../../pkg/vorbis/README.md) reads the Ogg files that games have it in, but nothing plays them.
 - While you drag the edge of the window, the view keeps its size and the sound stops.
 - On Linux, the mouse only clicks and scrolls. Looking around takes the keys there.
 - The menu has nothing for games with others, and there's no map from above.
