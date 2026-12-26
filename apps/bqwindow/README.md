@@ -249,6 +249,8 @@ It's the game's own, out of the pictures in its `gfx.wad`: armour, face, health,
 
 Many mods draw the bar themselves, with a `csprogs.dat`. Then theirs shows, over all of the level, and at the end of a level their counts if they have any. Some draw the whole view, such as Top-Down Quake with its room from above. We tried Arcane Dimensions, Alkaline, Copper, Top-Down Quake and FTEQW's `csqctest`. `cl_nocsqc 1` goes back to the view and the bar here, from the next level on. If such a program fails, that happens at once, and the console says why.
 
+In a game on another machine, your own `csprogs.dat` does all of that if it's the one that the server counts on. If it's another one, it only draws the bar. With `cl_download_csprogs 1`, or "Run their programs" in the menu, the server's own program runs instead. At first it's 0, since that's code from somebody you may not know. It then runs with [less time, less memory and a copy of your settings](../../pkg/qcclient/README.md#what-it-cant-do), and writes files only into a folder of its own beside your saves. Escape always gets you to the menu.
+
 | Setting | At first | |
 |---|---|---|
 | `cl_sbar` | 1 | 1 is the bar below the level. With 2 the level shows through its ground, and with 0 there's no ground. 3 has names and bars instead, with how many monsters and secrets there are |

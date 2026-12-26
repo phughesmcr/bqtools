@@ -83,7 +83,7 @@ messages ─▶ a listener ─▶ Told ─▶ Queue, on time ────┘    
 - **[Session.show](session/session.blood) is the one place where a picture begins.** It hands the snapshot to the view, the ears, the status bar, and to the recording that the player makes.
 - **Our server knows the level too** when the game runs elsewhere, with `Server.visit_level`, but runs nothing in it. It says where the water is, how large a door is and what a model is called, as it does for a game of its own.
 - **On a QuakeWorld server, the player's own body is ahead** of all that. [WorldLink](net/world_link.blood) moves it with each step, over the level that's here anyway, and takes the steps again from where the server says that it was. If it was off, the eyes get to the right place within a tenth of a second.
-- **A game's own program for players**, its `csprogs.dat`, only runs in our own game so far. It hears what happens in `Session.show`, and knows the players from `client.scores`, both of which every game has. In a game elsewhere it could start with the first snapshot of a level. What's missing there is a way for `sendevent` to the server, and for what things say with `SendEntity` from it.
+- **[A game's own program for players](session/program.blood)**, its `csprogs.dat`, starts with the first snapshot of a level, wherever the game runs. So it hears all that happens there. In a game elsewhere the server says which one it counts on, in `FarLevel.program`. That's the player's own if it's the same file. Otherwise it's one that the server gave, if `cl_download_csprogs` allows that, and then it runs as a stranger's. If it's neither, the player's own draws the status bar and no more. `s.has_program_for_server()` says whether the right one runs.
 - **[What a stranger may have us do](session/visit.blood)** is a short list of commands that show or sound. Nothing from a server or in a recording can touch keys, settings or files.
 
 ## Differences
@@ -153,6 +153,7 @@ Joining a server goes as in Quake and QuakeWorld, but for these:
 - Pings are on the list in Quake's own games too. Such a server only tells them to the console, so the client asks there every four seconds while the list shows, and keeps the answer from the screen.
 - On stairs the eyes go on rising evenly while the feet are in the air for a moment. In other engines the view jumps by up to 12 units there.
 - A server can have the client do no more than a recording can. In Quake, it can run any command, such as `bind`.
+- A server's program for players runs only with `cl_download_csprogs 1`, as in FTEQW, but [with limits](../qcclient/README.md#what-it-cant-do) on its time, its memory and what it sees of the player's settings. There it can do all that the player's own can. Each server's program has its own folder for files, with room for 16 MiB.
 - Files that are missing come from a QuakeWorld server only with `cl_downloads 1`, and go into `downloads` beside the saves. The game looks there last. FTEQW takes them unless `cl_downloads` is 0, and puts them among the game's own files.
 - Quake's own servers have no way to give files. DarkPlaces and FTEQW added one, which isn't here. Our own servers give files over QuakeWorld's protocol, with `sv_downloads 1`.
 - There's no `rcon`, because it sends the password for anybody to read. `cmd` sends any other command.

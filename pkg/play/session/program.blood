@@ -19,45 +19,98 @@ priv const EFFECT: u8 = 23
 /// The numbers of the program's own things, for all that tells things apart, start here. No game has as many.
 const PROGRAMS_THINGS: u32 = 1 << 24
 
-/// Starts the game's program for players, if it has one, on the level that has just begun.
-fn Session.start_program(mut s: Session, now: f64) needs { std.sys.Fs, qcvm.Console } {
-    s.program = .None
-    let found = players_program(mut s.game) catch {
+/// Whether servers may give a program too.
+const FETCHES_PROGRAMS: str = "cl_download_csprogs"
+
+/// Where the programs of servers keep their files, in the folder of the saves, and how many bytes those of one server may take.
+priv const SERVERS: str = "servers"
+priv const SERVERS_ROOM: u64 = 16 * 1024 * 1024
+
+/// The program that gets the part, and how much of it.
+priv struct Cast {
+    program: progs.Program
+    /// Whether a server chose it, and not the player.
+    is_strange: bool = false
+    /// Whether the server counts on another one, so that this can only draw the status bar.
+    is_only_bar: bool = false
+}
+
+/// Starts the program for players, if there's one, on the level that this is the first view of.
+fn Session.start_program(mut s: Session, view: qcserver.View, now: f64) needs { std.sys.Fs, qcvm.Console } {
+    let found = try { if s.visit is .None { players_program(mut s.game)? } else { s.program_elsewhere(now)? } } catch {
         error => return s.client.messages.say(readable("Can't read $PLAYERS_PROGRAM: ${error.message()}"), now)
     }
-    let .Some(program) = move found else { return }
-    let .Some(moment) = s.moment(now) else { return }
+    let .Some(Cast { program, is_strange, is_only_bar }) = move found else { return }
     let setting = qcclient.Setting {
         map: s.game.map.clone()
         title: std.bytes.of_str(s.client.title)
-        seats: s.game.server.vm.entities.players()
+        seats: s.client.scores.len()
         engine: ENGINE
         // Only a program that draws the level has to know it.
-        level: if qcclient.draws_views(program) { s.level_for_program(now) } else { .None }
+        level: if !is_only_bar && qcclient.draws_views(program) { s.level_for_program(now) } else { .None }
         models: s.game.server.model_names()
+        is_strange
     }
-    try { s.program = .Some(qcclient.Client.start(move program, s.game.server.vm.folders, move setting, move moment, mut s.game.server)?) } catch {
+    let folders = if is_strange { s.strangers_folders() } else { s.game.server.vm.folders.clone() }
+    try { s.program = .Some(qcclient.Client.start(move program, folders, move setting, s.moment(view, now), mut s.game.server)?) } catch {
         fault => s.end_program(fault, now)
     }
     s.hear_program(now)
 }
 
+/// The files for a program that a server chose. It reads the game's, and writes into a folder that only this server has.
+priv fn Session.strangers_folders(s: Session) -> qcvm.Folders {
+    let own: Option<std.path.OsPath> = .None
+    if s.folder is .Some(folder) && s.visit is .Some(.Server(link)) {
+        let name = link.place.text().replace(":", "_")
+        if qw.is_plain_name(name) { own = .Some(folder.path.join_str(SERVERS).join_str(name)) }
+    }
+    qcvm.Folders { games: s.game.server.vm.folders.games.clone(), own, room: SERVERS_ROOM }
+}
+
 /// Tells the game whether a program will run on this player's machine. The game asks when the player comes in.
 fn announce_program(mut game: engine.Game, player: qcvm.Entity) needs { qcvm.Console } {
     let found = try players_program(mut game)
-    game.server.set_program(player, found is .Ok(.Some(program)) && qcclient.joins_in(program))
+    game.server.set_program(player, found is .Ok(.Some(cast)) && qcclient.joins_in(cast.program))
 }
 
 /// The program that has something for players, if there's one and the player wants it.
-priv fn players_program(mut game: engine.Game) -> Option<progs.Program> needs { qcvm.Console } fails { progs.Error } {
+priv fn players_program(mut game: engine.Game) -> Option<Cast> needs { qcvm.Console } fails { progs.Error } {
     if game.server.read_setting("cl_nocsqc") != 0.0 { return .None }
     if qcvm.Console.read_file(game.server.vm.folders, PLAYERS_PROGRAM) is .Some(file) {
         let program = progs.Program.from_bytes(file)?
-        if qcclient.is_for_players(program) { return .Some(program) }
+        if qcclient.is_for_players(program) { return .Some(Cast { program }) }
     }
     let own = game.server.vm.program()
-    if own.find_function(qcvm.Hook.DrawHud.name()) is .Some(_) { .Some(own.to_owned()) } else { .None }
+    if own.find_function(qcvm.Hook.DrawHud.name()) is .Some(_) { .Some(Cast { program: own.to_owned() }) } else { .None }
 }
+
+/// The program for a level elsewhere: the one that its server counts on, if the player has it or lets the server give it.
+/// Otherwise the player's own can still draw the status bar, which needs nothing that only the right one would know.
+priv fn Session.program_elsewhere(mut s: Session, now: f64) -> Option<Cast> needs { std.sys.Fs, qcvm.Console } fails { progs.Error } {
+    if s.game.server.read_setting("cl_nocsqc") != 0.0 { return .None }
+    if s.wanted_program.take() is .Some(wanted) {
+        if qcvm.Console.read_file(s.game.server.vm.folders, PLAYERS_PROGRAM) is .Some(file) && wanted.is_in(file) {
+            s.wanted_program = .Some(wanted)
+            return .Some(Cast { program: progs.Program.from_bytes(file)? })
+        }
+        if s.game.server.read_setting(FETCHES_PROGRAMS) == 0.0 {
+            s.client.messages.note("The server has a program for players that isn't here. With $FETCHES_PROGRAMS 1, it may give it, and reconnect tries again.")
+        } else if s.folder is .Some(folder) && (folder.read_program(wanted.checksum) ?? .None) is .Some(file) && wanted.is_in(file) {
+            s.wanted_program = .Some(wanted)
+            s.client.messages.note("The server's own program draws what shows")
+            return .Some(Cast { program: progs.Program.from_bytes(file)?, is_strange: true })
+        }
+    }
+    let own = players_program(mut s.game)? ?? return .None
+    if qcclient.draws_bars(own.program) { .Some(Cast { is_only_bar: true, ..own }) } else { .None }
+}
+
+/// Whether this is the file of that program.
+priv fn FarProgram.is_in(program: FarProgram, file: [u8]) -> bool { file.len() == program.size && sums.md4_word(file) == program.checksum }
+
+/// Whether the program runs that the server of this level counts on, so that the server can tell it things.
+pub fn Session.has_program_for_server(s: Session) -> bool { s.program is .Some(_) && s.wanted_program is .Some(_) }
 
 /// The level once more, for a program that has things of its own in it.
 priv fn Session.level_for_program(mut s: Session, now: f64) -> Option<qcserver.Level> needs { std.sys.Fs } {
@@ -75,6 +128,7 @@ priv fn Session.cant_read_level(mut s: Session, why: str, now: f64) -> Option<qc
 /// it's off.
 priv fn Session.with_program<T>(mut s: Session, now: f64, work: (mut qcclient.Client, mut qcserver.Server) -> Result<T, qcvm.Fault>) -> Option<T> needs { qcvm.Console } {
     let .Some(program) = s.program.take() else { return .None }
+    program.rest(now)
     // The program can ask what the keys do.
     std.mem.swap(mut program.hands.bindings, mut s.bindings)
     let result = work(mut program, mut s.game.server)
@@ -97,7 +151,7 @@ priv fn Session.with_program<T>(mut s: Session, now: f64, work: (mut qcclient.Cl
 pub fn Session.draw_program(mut s: Session, width: u64, height: u64, now: f64) -> Option<f32> needs { std.sys.Fs, std.tasks.Tasks, qcvm.Console } {
     let has_view = s.has_program_view()
     if has_view { s.prepare_view(now) }
-    let moment = s.moment(now)?
+    let moment = s.moment(s.client.view?, now)
     if has_view { s.look_around(mut moment, now) }
     let scale = bar_scale(s.game.server.read_setting("scr_sbarscale"), width, height).to_f32()
     let wish = qcclient.Wish { size: qcclient.spot(width.to_f32() / scale, height.to_f32() / scale), scale, shows_scores: s.client.wants_scores }
@@ -185,11 +239,10 @@ pub fn Session.move_mouse(mut s: Session, right: f32, down: f32, now: f64) -> f3
     if is_taken == .Some(true) { 0.0 } else if s.program is .Some(program) { program.hands.speed } else { 1.0 }
 }
 
-/// What the player does in the next frame of the game, after the program has had its say.
-fn Session.next_input(mut s: Session, now: f64) -> qcserver.Input needs { qcvm.Console } {
+/// What the player does in the next `frame` seconds of the game, after the program has had its say.
+fn Session.next_input(mut s: Session, frame: f64, now: f64) -> qcserver.Input needs { qcvm.Console } {
     let input = s.client.controls.input()
     if s.game.server.is_hexen() { s.client.hexen.add_input(mut input) }
-    let frame = s.pace.every
     s.with_program(now) { mut program, mut game => try program.change_input(input, frame, mut game) } ?? input
 }
 
@@ -213,7 +266,15 @@ priv fn Session.hear_program(mut s: Session, now: f64) needs { qcvm.Console } {
         ears.change(sound_changes, PROGRAMS_THINGS)
         s.ears = .Some(move ears)
     }
-    for plea in pleas { s.game.server.hear_plea(s.client.player, plea) catch { fault => s.complain(fault.kind, now) } }
+    for plea in pleas { s.plead(plea, now) }
+}
+
+/// Has the game's program hear what the one on this machine asks, wherever it runs. A recording hears nothing.
+priv fn Session.plead(mut s: Session, plea: qcserver.Plea, now: f64) needs { qcvm.Console } {
+    if s.visit is .None { return s.game.server.hear_plea(s.client.player, plea) catch { fault => s.complain(fault.kind, now) } }
+    let link = s.take_link() ?? return
+    link.plead(plea)
+    s.visit = .Some(.Server(link))
 }
 
 /// An event around one of the program's own things, whose numbers mean others in the game.
@@ -235,12 +296,11 @@ priv fn Session.end_program(mut s: Session, fault: qcvm.Fault, now: f64) {
     s.client.messages.say("The game's own program for players is off until the next level.", now)
 }
 
-/// How things are, for the program.
-priv fn Session.moment(s: Session, now: f64) -> Option<qcclient.Moment> {
-    let view = s.client.view?
+/// How things are in this view, for the program.
+priv fn Session.moment(s: Session, view: qcserver.View, now: f64) -> qcclient.Moment {
     let ending: Option<qcclient.Ending> = .None
     if s.client.finish is .Some(finish) { ending = .Some(qcclient.Ending { is_story: finish.ending != .Scores, since: finish.took }) }
-    .Some(qcclient.Moment {
+    qcclient.Moment {
         time: view.time
         clock: now
         player: s.client.player
@@ -251,7 +311,7 @@ priv fn Session.moment(s: Session, now: f64) -> Option<qcclient.Moment> {
         players: [qcclient.Player { name: score.name.clone(), colours: score.colours, frags: score.frags } for score in s.client.scores]
         sounds: if s.ears is .Some(ears) { [sound.Playing { owner: playing.owner - PROGRAMS_THINGS, ..playing } for playing in ears.mixer.playing(PROGRAMS_THINGS)] } else { [] }
         is_covered: s.client.is_paused()
-    })
+    }
 }
 
 /// Tells the program that draws the level how it is right now, between two frames of the game.

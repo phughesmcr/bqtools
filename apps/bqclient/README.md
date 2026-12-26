@@ -174,7 +174,7 @@ If there's no game, the console says why: nobody answers there, the server is fu
 
 ### Missing levels
 
-`cl_downloads 1` lets servers of QuakeWorld, and our own, give you the levels, models and sounds that you lack. At first it's 0, and then the console says which level is missing. Only such files come, and no programs or configs. They go into `downloads` in the folder of your saves, and the console names the place. The game looks there last, so none of them ever replaces a file that you have, and you can delete the folder at any time.
+`cl_downloads 1` lets servers of QuakeWorld, and our own, give you the levels, models and sounds that you lack. At first it's 0, and then the console says which level is missing. Only such files come, and no configs, nor programs, which [bqwindow](../bqwindow/README.md#the-status-bar) asks you about. They go into `downloads` in the folder of your saves, and the console names the place. The game looks there last, so none of them ever replaces a file that you have, and you can delete the folder at any time.
 
 From FTEQW's server, 50 ms away, a level of 1.3 MB took 3 seconds. A server that gives one piece at a time takes a minute and a half for that. The screen shows how much is there, and `disconnect` ends it. Quake's own servers can't give files.
 
