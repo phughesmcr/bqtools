@@ -1,0 +1,83 @@
+/// Reads the layout of a keyboard on Linux from the X server, or from the one that Wayland desktops run for older programs.
+/// The libraries are looked for each time, so that a program without them still runs.
+namespace keyboard
+
+/// The keys by their numbers on Linux, from left to right and from top to bottom, and what a US keyboard has there.
+priv const US_FROM: [(u32, str); 4] = [(2, "1234567890-="), (16, "qwertyuiop[]"), (30, "asdfghjkl;'`"), (43, "\\zxcvbnm,./")]
+
+/// An X server counts them from here.
+priv const FIRST: u32 = 8
+
+/// `RTLD_NOW`, and `XkbUseCoreKbd`
+priv const NOW: i32 = 2
+priv const KEYBOARD: u32 = 0x100
+
+/// `XkbStateRec`
+@derive(Copy) @repr(C)
+priv struct Status {
+    group: u8 = 0
+    locked: u8 = 0
+    base: u16 = 0
+    latched: u16 = 0
+    mods: [u8; 6] = [0; 6]
+    buttons: u16 = 0
+    rest: [u8; 6] = [0; 6]
+}
+
+@target(os: "linux")
+pub extern service X11 {
+    /// What each of the keys with these numbers types, by itself and with Shift.
+    priv fn read(numbers: [u32], mut plain: [u32], mut shifted: [u32]) -> bool = "bq_keyboard_x11_read"
+}
+
+fn layout_on_x11() -> Vec<Key> needs { X11 } {
+    if !(std.os.target() is .Linux) { return [] }
+    let (us, numbers): (Vec<u32>, Vec<u32>) = ([], [])
+    for (first, characters) in US_FROM {
+        for i in 0..characters.len() {
+            us.push(characters.byte(i).to_u32())
+            numbers.push(FIRST + first + i.to_u32())
+        }
+    }
+    let (plain, shifted): (Vec<u32>, Vec<u32>) = (Vec.filled(us.len(), 0), Vec.filled(us.len(), 0))
+    if !X11.read(numbers, mut plain, mut shifted) { return [] }
+    [Key { us: us[i], plain: plain[i], shifted: shifted[i] } for i in 0..us.len()]
+}
+
+/// The functions of the libraries. `at` says where each lies.
+@target(os: "linux")
+priv extern service Library {
+    fn dlopen(path: std.ffi.CStr, flags: i32) -> u64 = "dlopen"
+    fn dlsym(library: u64, name: std.ffi.CStr) -> u64 = "dlsym"
+    @indirect fn open_display(at: u64, name: Option<std.ffi.CStr>) -> u64
+    @indirect fn close_display(at: u64, display: u64) -> i32
+    @indirect fn status(at: u64, display: u64, keyboard: u32, mut to: Status) -> i32
+    @indirect fn sign(at: u64, display: u64, key: u32, group: i32, level: i32) -> u64
+    @indirect fn character(at: u64, sign: u32) -> u32
+}
+
+@target(os: "linux")
+@c_fn("bq_keyboard_x11_read")
+priv fn x11_read(numbers: [u32], mut plain: [u32], mut shifted: [u32]) -> bool {
+    provide { std.Unsafe } {
+        provide { Library } {
+            let server = Library.dlopen(c"libX11.so.6", NOW)
+            let signs = Library.dlopen(c"libxkbcommon.so.0", NOW)
+            if server == 0 || signs == 0 { return false }
+            let (status, sign) = (Library.dlsym(server, c"XkbGetState"), Library.dlsym(server, c"XkbKeycodeToKeysym"))
+            let character = Library.dlsym(signs, c"xkb_keysym_to_utf32")
+            let (open, close) = (Library.dlsym(server, c"XOpenDisplay"), Library.dlsym(server, c"XCloseDisplay"))
+            if status == 0 || sign == 0 || character == 0 || open == 0 || close == 0 { return false }
+            let display = Library.open_display(open, .None)
+            if display == 0 { return false }
+            defer { let _ = Library.close_display(close, display) }
+            let now = Status {}
+            if Library.status(status, display, KEYBOARD, mut now) != 0 { return false }
+            for i in 0..numbers.len() {
+                plain[i] = Library.character(character, Library.sign(sign, display, numbers[i], now.group.to_i32(), 0).to_u32())
+                shifted[i] = Library.character(character, Library.sign(sign, display, numbers[i], now.group.to_i32(), 1).to_u32())
+            }
+            true
+        }
+    }
+}
