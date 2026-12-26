@@ -269,6 +269,7 @@ The window is one of X11, and under Wayland one of Xwayland, since `ui` has no w
 | [full.blood](full.blood) | A full screen, or a window |
 | [flow.blood](flow.blood) | When the next picture may go to the window |
 | [canvas.blood](canvas.blood) | All pictures that the window shows, and which of them are new |
+| [shot.blood](shot.blood) | A picture of the window, as a file |
 | [sight.blood](sight.blood) | The view, as bytes for the window |
 | [hearing.blood](hearing.blood) | What the player hears, for the speakers |
 | [hud/](hud/hud.blood) | What shows over it: messages, [the status in names and bars](hud/status.blood), [the game's own pictures](hud/slide.blood) and [the console](hud/console.blood) |
