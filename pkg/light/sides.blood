@@ -1,0 +1,254 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Follows trace_embree.cc in ericw-tools. Copyright id Software and others: see COPYRIGHT.
+
+/// Which solid parts of the level's tree light gets into, by the faces that they have.
+///
+/// A solid part is one side of a cut. Its number is twice that of the cut, and one more for the back.
+namespace light
+
+/// A part that so many cuts lead to isn't measured, and could be anywhere. No sound level comes close.
+priv const MOST_CUTS: u64 = 512
+
+/// After this many steps down the tree, a face is damaged.
+priv const MOST_STEPS: u64 = 65536
+
+/// A face of the world, and the cut that it's on.
+struct Leaning {
+    cut: u64
+    corners: Vec<bsp.Vec3>
+    normal: bsp.Vec3
+}
+
+/// `None` for a face without a size, or one that's on no cut.
+fn Leaning.of(l: bsp.Level, tree: Tree, face: u64) -> Option<Leaning> {
+    let corners = face_corners(l, l.faces[face])
+    let (middle, _) = middle_of(corners)?
+    let normal = face_normal(l, l.faces[face])
+    .Some(Leaning { cut: tree.cut_along(middle, normal)?, corners, normal })
+}
+
+/// What's known of each solid part.
+struct Sides {
+    /// Whether it has a face that lets light in.
+    are_open: Vec<bool>
+    /// Whether it has any other.
+    are_closed: Vec<bool>
+    /// Which of the others are the inside of something open.
+    are_inside: Vec<bool>
+    /// The cut above each cut, and which side of that it's on.
+    above: Vec<(i32, bool)>
+    /// The boxes around the open faces of each part.
+    doors: Map<u64, Vec<Box>> = Map.new()
+}
+
+fn Sides.of(t: Tree) -> Sides {
+    let count = t.cuts.len()
+    let above = Vec.filled(count, (-1i32, false))
+    for i in 0..count {
+        let c = t.cuts[i]
+        if c.front >= 0 { above[c.front.to_u64()] = (i.to_i32(), true) }
+        if c.back >= 0 { above[c.back.to_u64()] = (i.to_i32(), false) }
+    }
+    Sides { are_open: Vec.filled(count * 2, false), are_closed: Vec.filled(count * 2, false), are_inside: Vec.filled(count * 2, false), above }
+}
+
+/// Notes that light gets in through a face.
+fn Sides.open(mut s: Sides, t: Tree, f: Leaning) {
+    for (side, box) in t.sides_behind(f) {
+        s.are_open[side] = true
+        let doors = s.doors.lookup(side) ?? []
+        doors.push(box)
+        s.doors.insert(side, doors)
+    }
+}
+
+/// Notes that a face stops light. It's true if something open is behind it.
+fn Sides.close(mut s: Sides, t: Tree, f: Leaning) -> bool {
+    let is_needed = false
+    for (side, _) in t.sides_behind(f) {
+        s.are_closed[side] = true
+        if s.are_open[side] { is_needed = true }
+    }
+    is_needed
+}
+
+/// The solid parts behind a face, each with the box around that piece of the face.
+priv fn Tree.sides_behind(t: Tree, f: Leaning) -> Vec<(u64, Box)> {
+    let found: Vec<(u64, Box)> = []
+    // Its front is where its own normal points.
+    let is_front = t.cuts[f.cut].normal.dot(f.normal) < 0.0
+    let waiting: Vec<(u64, Vec<bsp.Vec3>)> = [(f.cut * 2 + (if is_front { 0u64 } else { 1 }), f.corners.clone())]
+    let steps: u64 = 0
+    while waiting.try_pop() is .Some((side, shape)) {
+        steps += 1
+        if steps > MOST_STEPS { return found }
+        let part = t.end_at(side)
+        if shape.is_empty() { continue }
+        if part == SOLID { found.push((side, Box.around(shape[0], shape))) }
+        if part < 0 { continue }
+        let next = t.cuts[part.to_u64()]
+        let front = part.to_u64() * 2
+        let (low, high) = next.span(shape)
+        if low > -TOUCH && high < TOUCH {
+            // It's along this cut too, and what's behind it is on one side.
+            waiting.push((if next.normal.dot(f.normal) < 0.0 { front } else { front + 1 }, move shape))
+        } else if low > -TOUCH {
+            waiting.push((front, move shape))
+        } else if high < TOUCH {
+            waiting.push((front + 1, move shape))
+        } else {
+            waiting.push((front, part_beyond(shape, next.normal, next.dist, 1.0)))
+            waiting.push((front + 1, part_beyond(shape, next.normal, next.dist, -1.0)))
+        }
+    }
+    found
+}
+
+/// How far the lowest and the highest corner are in front of a cut.
+priv fn Cut.span(c: Cut, corners: [bsp.Vec3]) -> (f32, f32) {
+    let (low, high) = (std.f32.INFINITY, -std.f32.INFINITY)
+    for corner in corners {
+        low = low.min(c.height(corner))
+        high = high.max(c.height(corner))
+    }
+    (low, high)
+}
+
+/// Finds what's inside of the open brushes, and which open parts light can go between. For each lump of those it returns
+/// the boxes around their open faces. `around` holds the level.
+///
+/// The inside of a brush has no face, and neither has what's outside of the level. Only what's in the box around the faces
+/// of a lump can be the inside of its brushes.
+fn Sides.lumps(mut s: Sides, t: Tree, around: Box) -> Vec<Vec<Box>> {
+    let open = [side for side in 0..s.are_open.len() if s.are_open[side]]
+    let rooms = [s.room(t, side, around) for side in open]
+    let doors = [s.doors.remove(side) ?? [] for side in open]
+    let brushes = [box_of(lump) for lump in gathered(doors, join(rooms)) if !lump.is_empty()]
+    for side in 0..s.are_open.len() {
+        if s.are_open[side] || s.are_closed[side] || t.end_at(side) != SOLID { continue }
+        let rough = s.rough_room(t, side, around)
+        if !brushes.any({ box => box.overlaps(rough) }) { continue }
+        let room = s.room(t, side, around)
+        if !brushes.any({ box => box.overlaps(room) }) { continue }
+        s.are_inside[side] = true
+        rooms.push(room)
+    }
+    [lump.clone() for lump in gathered(doors, join(rooms)) if !lump.is_empty()]
+}
+
+/// The boxes of each lump, at the place of its first part.
+priv fn gathered(doors: [Vec<Box>], lumps: [u64]) -> Vec<Vec<Box>> {
+    let all: Vec<Vec<Box>> = [[] for _ in lumps]
+    for i in 0..doors.len() { all[lumps[i]].append_copy(doors[i]) }
+    all
+}
+
+priv fn box_of(boxes: [Box]) -> Box {
+    let all = boxes[0]
+    for box in boxes { all = Box.around(all.low, [all.high, box.low, box.high]) }
+    all
+}
+
+/// For each box the number of the first one in its lump. Boxes that touch are in the same.
+priv fn join(boxes: [Box]) -> Vec<u64> {
+    let first = Vec.from_fn(boxes.len()) { i => i }
+    let sorted = Vec.from_fn(boxes.len()) { i => i }
+    sorted.sort_by { a, b => if boxes[a].low.x < boxes[b].low.x { .Less } else if boxes[a].low.x > boxes[b].low.x { .Greater } else { .Equal } }
+    // Those that began further to the west and may still reach here.
+    let near: Vec<u64> = []
+    for i in sorted {
+        let box = boxes[i].widened(TOUCH)
+        near.retain { other => boxes[other].high.x >= box.low.x }
+        for other in near {
+            if !box.meets(boxes[other]) { continue }
+            let (a, b) = (first_of(first, i), first_of(first, other))
+            first[std.num.max(a, b)] = std.num.min(a, b)
+        }
+        near.push(i)
+    }
+    Vec.from_fn(boxes.len()) { i => first_of(first, i) }
+}
+
+priv fn first_of(first: [u64], i: u64) -> u64 {
+    let at = i
+    while first[at] != at { at = first[at] }
+    at
+}
+
+/// What's on a side of a cut.
+priv fn Tree.end_at(t: Tree, side: u64) -> i32 { if side % 2 == 0 { t.cuts[side / 2].front } else { t.cuts[side / 2].back } }
+
+/// The same tree with what's open marked.
+fn Sides.opened(s: Sides, t: Tree) -> Tree {
+    Tree {
+        cuts: Vec.from_fn(t.cuts.len()) { i => Cut { front: s.mark(t, i * 2), back: s.mark(t, i * 2 + 1), ..t.cuts[i] } },
+        ..t.clone()
+    }
+}
+
+priv fn Sides.mark(s: Sides, t: Tree, side: u64) -> i32 { if s.are_open[side] { OPENED } else if s.are_inside[side] { INSIDE } else { t.end_at(side) } }
+
+/// The space in front of a plane.
+@derive(Copy)
+priv struct Half {
+    normal: bsp.Vec3
+    dist: f32
+}
+
+/// What the cuts above a part leave of the level, each as the half that the part is in.
+priv fn Sides.halves(s: Sides, t: Tree, side: u64) -> Vec<Half> {
+    let halves: Vec<Half> = []
+    let (at, is_front) = ((side / 2).to_i32(), side % 2 == 0)
+    while at >= 0 && halves.len() <= MOST_CUTS {
+        let c = t.cuts[at.to_u64()]
+        halves.push(if is_front { Half { normal: c.normal, dist: c.dist } } else { Half { normal: c.normal.scale(-1.0), dist: -c.dist } })
+        let (next, next_front) = s.above[at.to_u64()]
+        at = next
+        is_front = next_front
+    }
+    halves
+}
+
+/// A box that holds a part. Only cuts across the axes make it smaller.
+priv fn Sides.rough_room(s: Sides, t: Tree, side: u64, around: Box) -> Box {
+    let room = around
+    for h in s.halves(t, side) {
+        if h.normal.x == 1.0 { room.low.x = room.low.x.max(h.dist) }
+        if h.normal.y == 1.0 { room.low.y = room.low.y.max(h.dist) }
+        if h.normal.z == 1.0 { room.low.z = room.low.z.max(h.dist) }
+        if h.normal.x == -1.0 { room.high.x = room.high.x.min(-h.dist) }
+        if h.normal.y == -1.0 { room.high.y = room.high.y.min(-h.dist) }
+        if h.normal.z == -1.0 { room.high.z = room.high.z.min(-h.dist) }
+    }
+    room
+}
+
+/// The smallest box around a part, or `around` if nobody can tell.
+priv fn Sides.room(s: Sides, t: Tree, side: u64, around: Box) -> Box {
+    let halves = s.halves(t, side)
+    if halves.len() > MOST_CUTS { return around }
+    for axis in 0u32..3 {
+        halves.push(Half { normal: axis_way(axis), dist: around.low.dot(axis_way(axis)) })
+        halves.push(Half { normal: axis_way(axis).scale(-1.0), dist: -around.high.dot(axis_way(axis)) })
+    }
+    let corners: Vec<bsp.Vec3> = []
+    for i in 0..halves.len() {
+        let shape = halves[i].square(around)
+        for k in 0..halves.len() { if k != i && !shape.is_empty() { shape = part_beyond(shape, halves[k].normal, halves[k].dist, 1.0) } }
+        corners.append_copy(shape)
+    }
+    if corners.is_empty() { around } else { Box.around(corners[0], corners) }
+}
+
+/// A square on its plane that's larger than the level.
+priv fn Half.square(h: Half, around: Box) -> Vec<bsp.Vec3> {
+    let across = around.high.sub(around.low)
+    let size = across.dot(across).sqrt()
+    let middle = around.low.add(across.scale(0.5))
+    let on_it = middle.sub(h.normal.scale(middle.dot(h.normal) - h.dist))
+    let other = if h.normal.z.abs() < 0.7 { bsp.vec3(0.0, 0.0, 1.0) } else { bsp.vec3(1.0, 0.0, 0.0) }
+    let one = h.normal.cross(other)
+    let one = one.scale(size / one.dot(one).sqrt())
+    let two = h.normal.cross(one)
+    [on_it.add(one).add(two), on_it.sub(one).add(two), on_it.sub(one).sub(two), on_it.add(one).sub(two)]
+}

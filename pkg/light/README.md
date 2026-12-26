@@ -38,6 +38,8 @@ Once the scene is ready, a face's light depends on no other face, so it's the sa
 | [views.blood](views.blood) | Which lamps and suns a face needn't ask about, by the level's visibility |
 | [box.blood](box.blood) | Boxes around things, to see quickly what's far apart |
 | [tree.blood](tree.blood) | What stops light, and which places a lamp can't reach |
+| [sieve.blood](sieve.blood) | What is solid in the world and lets light through all the same |
+| [sides.blood](sides.blood) | Which solid parts of the tree that is, by their faces |
 | [lamps.blood](lamps.blood) | The entities that give light, and how they fade with distance |
 | [suns.blood](suns.blood) | Suns and the glow of the sky, as the ways that their light comes from |
 | [panels.blood](panels.blood) | Faces that give light, such as lava |
@@ -81,6 +83,8 @@ A level with more than 268 million samples is damaged, and `light_level` refuses
 A place is dark if there's something solid on the way to the lamp. Water, slime and lava let light through. The sky doesn't, and ericw-tools agrees. Doors and other models throw shadows only if they [ask for it](#models).
 
 The way to look is down the level's own tree. All ways to a face start at the same lamp, so four of them go down together, and they start at the smallest part of the tree that holds the lamp and the face. The tests compare that with a slow way, on trees made up at random: cut the line at every plane of the level, and look up what is in each piece.
+
+A `func_detail` with `_shadow` -1 is solid, but light goes through it. The tree can't tell, as a compiler makes one solid part of such a brush and the wall behind it. So the faces say it: light gets into a solid part where a face with `_shadow` -1 is, and stops at the part's other faces, or at the next part that has none like it. The inside of a brush can be cut up into parts without any face. Those let light on if they are in the box around the open faces next to them, but only light that's in the brush already. Each line goes down the level's own tree first, and only those that something is in the way of are followed again. A level without such faces has no second look, and takes no longer.
 
 ## Big levels
 
@@ -170,7 +174,7 @@ The first model is the world. Doors, lifts and so on are the others, and with `.
 | `_autominlight`, `_autominlight_target` | See below |
 | `origin` | Where the game puts it. That's where it's lit, and where its shadow falls from |
 
-A compiler makes some brushes a part of the world, such as those of a `func_detail`, and their keys get lost. [bqbsp](../../apps/bqbsp/README.md) and `qbsp` of ericw-tools write them into a file beside the level, `NAME.texinfo.json`, which [bsp](../bsp/README.md#wishes) reads. `Options.wishes` takes what's in there, and then these count for each brush: `_minlight`, `_minlight_color`, `_maxlight`, `_lightignore`, `_dirt` and `_bounce`. So does `_minlight` -1, for no least light at all. `_shadow` -1 only counts for what isn't solid. What is solid throws a shadow anyway, and `Shadows` says how many faces that is.
+A compiler makes some brushes a part of the world, such as those of a `func_detail`, and their keys get lost. [bqbsp](../../apps/bqbsp/README.md) and `qbsp` of ericw-tools write them into a file beside the level, `NAME.texinfo.json`, which [bsp](../bsp/README.md#wishes) reads. `Options.wishes` takes what's in there, and then these count for each brush: `_minlight`, `_minlight_color`, `_maxlight`, `_lightignore`, `_dirt` and `_bounce`. So does `_minlight` -1, for no least light at all. With `_shadow` -1, [light goes through it](#shadows), and it throws none back.
 
 The keys that make a wall [look round](#curved-walls) only come in that file, too.
 
@@ -311,4 +315,3 @@ The light of lamps, suns and surfaces was compared with that of ericw-tools, and
 
 - Surfaces that give light from all over them, as in Quake 2 (`_surface_radiosity`), and groups of them (`_surflight_group`)
 - The colour of glass in the light behind it, and shadows of fences and glass that are part of the world
-- Solid parts of the world without a shadow (`_shadow` -1)

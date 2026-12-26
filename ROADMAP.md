@@ -54,7 +54,6 @@ The level tools will learn the formats of Hexen 2, Half-Life and Quake 2 too, an
 
 What a mapper may still miss:
 
-- **Solid brushes that throw no shadow**, if the compiler made them a part of the world.
 - **Shadows of fences and glass** that are part of the world. Those of a model have some.
 
 ## Not planned

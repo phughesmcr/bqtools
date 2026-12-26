@@ -1,0 +1,174 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Follows trace_embree.cc in ericw-tools. Copyright id Software and others: see COPYRIGHT.
+
+/// What is solid in the world and lets light through all the same, because a mapper asked for that.
+///
+/// The level's tree only knows what's solid, and a compiler makes one solid part out of a brush and the wall behind it.
+/// So it's the faces that say it. Where one that throws no shadow has something solid behind it, light gets in there, and
+/// stops at the other faces of the same solid part, or at the next one.
+///
+/// Few lines come to such a place. All of them go through the level's own tree first, and only those that something is in
+/// the way of are followed once more. A level without any of this has no sieve.
+namespace light
+
+/// A side of a cut that light gets into, although it's solid.
+const OPENED: i32 = std.i32.MIN
+
+/// The same without a face. That's the inside of a large brush, and only light that's in the brush already gets there.
+const INSIDE: i32 = std.i32.MIN + 1
+
+/// How far around the level's box to look for what's inside of a brush.
+priv const BEYOND: f32 = 16.0
+
+/// Two faces that meet leave no gap for light between them, so each stops it this far beyond its edges too.
+priv const SEAM: f32 = 0.05
+
+pub struct Sieve {
+    /// The level's own tree but for its solid parts.
+    priv tree: Tree
+    /// The faces that stop light in what's open, and for each cut the first of its own and the one after its last.
+    priv panes: Vec<Pane>
+    priv panes_on: Vec<(u32, u32)>
+    /// The boxes around the faces where light gets in and out, for each lump of solid parts that touch each other.
+    pub lumps: Vec<Vec<Box>>
+}
+
+/// What a line comes to.
+@derive(Copy)
+priv struct End {
+    /// `SOLID` or `SKY`, or `FIRST_LEAF` if there's nothing.
+    part: i32
+    /// Where along the line that is, from 0 to 1.
+    share: f32
+    /// As in `Hit`.
+    cut: i32
+}
+
+priv const NO_END: End = End { part: FIRST_LEAF, share: 1.0, cut: -1 }
+
+/// A piece of a line, and the cut that it came through to get there, or -1.
+@derive(Copy)
+priv struct Strand {
+    part: i32
+    enter: f32
+    leave: f32
+    cut: i32
+    /// Whether it went from one side of that cut to the other. Otherwise it started there.
+    is_crossing: bool
+}
+
+/// What light gets through in the world, or `None` if it's nothing.
+pub fn read_sieve(l: bsp.Level, tree: Tree, wishes: [bsp.Wishes], owners: [u32]) -> Option<Sieve> {
+    if !wishes.any({ w => w.no_shadow }) { return .None }
+    let sides = Sides.of(tree)
+    for face in 0..l.faces.len() {
+        if owners[face] != 0 || !wishes[l.faces[face].tex_info.to_u64()].no_shadow { continue }
+        if Leaning.of(l, tree, face) is .Some(f) { sides.open(tree, f) }
+    }
+    if !sides.are_open.any({ is_open => is_open }) { return .None }
+    let hard: Vec<(u32, u64)> = []
+    for face in 0..l.faces.len() {
+        if owners[face] != 0 || wishes[l.faces[face].tex_info.to_u64()].no_shadow { continue }
+        let .Some(f) = Leaning.of(l, tree, face) else { continue }
+        if sides.close(tree, f) { hard.push((f.cut.to_u32(), face)) }
+    }
+    let lumps = sides.lumps(tree, Box { low: l.models[0].low, high: l.models[0].high }.widened(BEYOND))
+    hard.sort()
+    let v = Sieve { tree: sides.opened(tree), panes: [], panes_on: Vec.filled(tree.cuts.len(), (0, 0)), lumps }
+    for (cut, face) in hard {
+        let number = v.panes.len().to_u32()
+        v.panes.push(read_pane(l, l.faces[face], ZERO, .None))
+        let (first, end) = v.panes_on[cut.to_u64()]
+        v.panes_on[cut.to_u64()] = (if end == 0 { number } else { first }, number + 1)
+    }
+    .Some(v)
+}
+
+/// Follows a line from `from` along `ray` to the first thing that stops light. One that goes along a cut is on that side
+/// of it where `middle` is, or in front. It's as `Tree.blocked` and `Tree.first_met` do it, but for one line.
+priv fn Sieve.follow(v: Sieve, from: bsp.Vec3, ray: bsp.Vec3, middle: Option<bsp.Vec3>, mut waiting: Vec<Strand>) -> End {
+    waiting.clear()
+    let is_within = false
+    let now = Strand { part: v.tree.root, enter: 0.0, leave: 1.0, cut: -1, is_crossing: false }
+    loop {
+        while now.part >= 0 {
+            let c = v.tree.cuts[now.part.to_u64()]
+            let height = c.height(from)
+            let climb = c.climb(ray)
+            let first = height + now.enter * climb
+            let last = height + now.leave * climb
+            let reaches_front = first >= TOUCH || last >= TOUCH
+            let reaches_back = first <= -TOUCH || last <= -TOUCH
+            if now.enter == 0.0 && first.abs() < TOUCH { now.cut = now.part }
+            if reaches_front && reaches_back {
+                let cross = -height / climb
+                let (near, far) = if climb < 0.0 { (c.front, c.back) } else { (c.back, c.front) }
+                waiting.push(Strand { part: far, enter: cross, leave: now.leave, cut: now.part, is_crossing: true })
+                now = Strand { part: near, leave: cross, ..now }
+                continue
+            }
+            let is_behind = if reaches_front || reaches_back { reaches_back } else if middle is .Some(m) { c.height(m) < 0.0 } else { false }
+            now.part = if is_behind { c.back } else { c.front }
+        }
+        // What starts inside of a brush is in there already.
+        let stops = now.part == SOLID || now.part == INSIDE && !is_within && now.enter > 0.0 || now.part == SKY && is_within
+        if stops { return End { part: SOLID, share: now.enter, cut: now.cut } }
+        if now.part == SKY { return End { part: SKY, share: now.enter, cut: now.cut } }
+        is_within = now.part == OPENED || now.part == INSIDE
+        let .Some(next) = waiting.try_pop() else { return NO_END }
+        now = next
+        if !now.is_crossing { continue }
+        let at = from.add(ray.scale(now.enter))
+        if v.is_stopped(now.cut.to_u64(), at) {
+            // Only its front throws light back.
+            return End { part: SOLID, share: now.enter, cut: if v.sees_front(now.cut.to_u64(), at, ray) { now.cut } else { -1 } }
+        }
+    }
+}
+
+/// Whether a face on this cut stops light at a place on it.
+priv fn Sieve.is_stopped(v: Sieve, cut: u64, at: bsp.Vec3) -> bool {
+    let (first, end) = v.panes_on[cut]
+    for i in first..end { if v.panes[i.to_u64()].has(at, SEAM) { return true } }
+    false
+}
+
+/// Whether light that goes along `ray` comes to the front of a face there.
+priv fn Sieve.sees_front(v: Sieve, cut: u64, at: bsp.Vec3, ray: bsp.Vec3) -> bool {
+    let (first, end) = v.panes_on[cut]
+    for i in first..end { if v.panes[i.to_u64()].facing.dot(ray) < 0.0 && v.panes[i.to_u64()].has(at, SEAM) { return true } }
+    false
+}
+
+/// Takes back what `hidden` says of the places that light gets to through the sieve. The sky stops it, as it does without.
+pub fn Sieve.uncover(v: Sieve, from: bsp.Vec3, places: [bsp.Vec3], mut hidden: Vec<bool>) {
+    let waiting: Vec<Strand> = []
+    for i in 0..places.len() { if hidden[i] { hidden[i] = v.follow(from, places[i].sub(from), .None, mut waiting).part != FIRST_LEAF } }
+}
+
+/// Adds the places that see the sky through the sieve to those of `Tree.find_sky`.
+pub fn Sieve.find_sky(v: Sieve, places: [bsp.Vec3], middle: bsp.Vec3, way: bsp.Vec3, far: f32, mut is_seen: Vec<bool>) {
+    let waiting: Vec<Strand> = []
+    for i in 0..places.len() { if !is_seen[i] { is_seen[i] = v.follow(places[i], way.scale(far), .Some(middle), mut waiting).part == SKY } }
+}
+
+/// The same for `Tree.shorten`, whose shares are in `free`.
+pub fn Sieve.lengthen(v: Sieve, places: [bsp.Vec3], middle: bsp.Vec3, ray: bsp.Vec3, mut free: Vec<f32>) {
+    let waiting: Vec<Strand> = []
+    for i in 0..places.len() {
+        if free[i] >= 1.0 { continue }
+        let end = v.follow(places[i], ray, .Some(middle), mut waiting)
+        free[i] = if end.part == SOLID { end.share } else { 1.0 }
+    }
+}
+
+/// The same for `Tree.find_hits`.
+pub fn Sieve.look_through(v: Sieve, places: [bsp.Vec3], middle: bsp.Vec3, ray: bsp.Vec3, mut hits: Vec<Hit>) {
+    let waiting: Vec<Strand> = []
+    for i in 0..places.len() {
+        // Those that start in something solid may be in an open brush.
+        if hits[i].cut < 0 && hits[i].share > 0.0 { continue }
+        let end = v.follow(places[i], ray, .Some(middle), mut waiting)
+        hits[i] = Hit { cut: if end.part == SOLID { end.cut } else { -1 }, share: end.share }
+    }
+}
