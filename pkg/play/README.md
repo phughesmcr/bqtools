@@ -102,6 +102,6 @@ The console follows FTEQW's, but for these:
 
 The game [saves by itself](session/autosave.blood), and goes back there after a death, as in Ironwail. FTEQW saves every five minutes, once the player stands still, even in the middle of a fight. This is different from Ironwail:
 
-- It writes the save in the course of some frames, since that takes 50 ms on `ad_sepulcher` with its 4600 entities. Now no frame takes longer than 9 ms for it. Ironwail has a thread for that.
+- It writes the save in the course of some frames, since that takes 50 ms on `ad_sepulcher` with its 4600 entities. Now the longest wait is some 8 ms, on an M4 Pro. Ironwail has a thread for that.
 - `sv_autoload` is only on or off, and a `restart` that you type while alive always goes to the start of the level.
 - Malice sends `v_cshift 0 0 0 40` without ending the line, so its next command is glued to the 40. As in FTEQW, that one runs too, but with its quotes, and before whatever the game sent after it.
