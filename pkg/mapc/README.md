@@ -106,6 +106,7 @@ Some keys change what an entity's brushes do, or those of the world:
 | `_chop_order` | Where two brushes overlap, the one with the higher number is seen. It's 0 without this key |
 | `_chop` | With `0`, the same as `_chop_order` with `1` |
 | `_hulls` | Which trees the brushes are in, as bits: 1 for what's seen, 2 for the first one to collide with, 4 for the second and so on. With `0` they are in all |
+| `_litwater`, `_splitturb` | With `1`, liquids have light, and with `0` they have none, whatever the rest of the level does |
 
 `leave_out` does without some of the brushes, for a level that's still being built:
 

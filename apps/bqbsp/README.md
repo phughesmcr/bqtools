@@ -1,10 +1,19 @@
 # bqbsp
 
-This turns the `.map` from an editor into a level for Quake, Hexen II, Half-Life or Quake II, and says what's in it and what's wrong with it, such as a hole:
+This turns the `.map` from an editor into a level for Quake, Hexen II, Half-Life or Quake II, and says what's in it and what's wrong with it, such as a hole. With two more tools, the level has its light and is fast to draw. From the root of the repository:
 
 ```bash
 blood build bqbsp.main
+blood build bqvis.main
+blood build bqlight.main
+./bqbsp room.map            # makes room.bsp
+./bqvis room.bsp            # what can be seen from where
+./bqlight room.bsp --extra  # the light
 ```
+
+The three take the places of `qbsp`, `vis` and `light`, in [TrenchBroom](#from-trenchbroom) as in a [script for ericw-tools](#old-profiles-and-scripts), whose options they know. If you've never made a mod, [this one](../../examples/hop/README.md) goes from an empty folder to an archive that others can play.
+
+This is what `bqbsp` says:
 
 ```text
 $ ./bqbsp room.map
@@ -19,12 +28,7 @@ $ ./bqbsp broken.map
 broken.map:212: expected a number, found `x`
 ```
 
-That writes `room.bsp` beside the map, or wherever `-o FILE` says. It's still without light, and an engine draws all of it all the time. Two more tools change that, in this order:
-
-```bash
-./bqvis room.bsp      # what can be seen from where
-./bqlight room.bsp    # the light
-```
+It writes `room.bsp` beside the map, or wherever `-o FILE` says. That can be played already, but it's bright everywhere, and an engine draws all of it all the time. [bqvis](../bqvis/README.md) and [bqlight](../bqlight/README.md) change that.
 
 [mapfile](../../pkg/mapfile/README.md) says which formats it reads. Only a map that can't be read is refused, with exit status 1. Anything else is a warning. [mapc](../../pkg/mapc/README.md) makes the level, and says what each texture and class does to a brush.
 
@@ -39,7 +43,7 @@ It uses every core. LibreQuake's largest level takes about a second.
 | `--add FILE` | Puts [another map](#leaving-things-out-and-adding-some) into this one. It can be repeated |
 | `--omit KIND` | Leaves out [detail](#leaving-things-out-and-adding-some): `detail` for all of it, or `detail-wall`, `detail-fence` or `detail-illusionary`. It can be repeated |
 | `--subdivide TEXELS` | Cuts surfaces that are wider than so many texels, at least 32. It's 256 if you don't say, which every engine can do with, and with 0 nothing is cut |
-| `--lit-liquids` | Lets water, slime and lava have light. An engine that doesn't know of this shows them as bright as ever. They're cut like walls then, so there are more surfaces |
+| `--lit-liquids` | Lets water, slime and lava have light. An engine that doesn't know of this shows them as bright as ever. They're cut like walls then, so there are more surfaces. A map can say it by itself, with `_litwater` in the world or in a `func_group` |
 | `--no-fill` | Keeps what's outside of the level, as if it had a hole |
 | `--original-format` | Fails if the level is too large for the game's own format |
 | `--no-pictures` | Writes only the names and sizes of textures, for engines that find the pictures in WADs |
@@ -52,7 +56,15 @@ It uses every core. LibreQuake's largest level takes about a second.
 
 ## From TrenchBroom
 
-The three tools take the places of `qbsp`, `vis` and `light`. For Quake, put their paths into TrenchBroom's preferences, under the game's compilation tools, and the profile that comes with it works as it is. For another game make a profile whose working directory is `${MAP_DIR_PATH}`, with these tasks:
+For Quake, put the paths of the three tools into TrenchBroom's preferences, under the game's compilation tools: `bqbsp` for `qbsp`, `bqvis` for `vis` and `bqlight` for `light`. The profile that comes with it works as it is, but for coloured lamps. Those need one more task, Copy Files, with `${MAP_BASE_NAME}.lit` as its source and the same target as the one that's there.
+
+To play from the editor, choose Launch in the menu Run, add the path of [`bqwindow`](../bqwindow/README.md) as an engine, and give it these parameters:
+
+```text
+-basedir "${GAME_DIR_PATH}" -game ${MODS[-1]} +map ${MAP_BASE_NAME}
+```
+
+For another game make a profile whose working directory is `${MAP_DIR_PATH}`, with these tasks:
 
 | Task | Tool | Parameters |
 |---|---|---|
@@ -62,7 +74,7 @@ The three tools take the places of `qbsp`, `vis` and `light`. For Quake, put the
 | Run Tool | the path of `bqlight` | `${MAP_BASE_NAME}.bsp` |
 | Copy Files | | Source: `${MAP_BASE_NAME}.bsp`, target: `${GAME_DIR_PATH}/${MODS[-1]}/maps` |
 
-`baseq2` is Quake II's folder. Hexen II's is `data1`, and Half-Life's is `valve`. Tick "Stop on nonzero error code" for each tool, so that a map with a mistake doesn't put the old level into the game. In Quake and Hexen II, coloured lamps need one more task, which copies `${MAP_BASE_NAME}.lit` as well. While you're still building, a second profile saves time: give `bqvis` the option `--fast`, or leave it out.
+`baseq2` is Quake II's folder. Hexen II's is `data1`, and Half-Life's is `valve`. Tick "Stop on nonzero error code" for each tool, so that a map with a mistake doesn't put the old level into the game. Hexen II needs the task for coloured lamps too. While you're still building, a second profile saves time: give `bqvis` the option `--fast`, or leave it out.
 
 If the level has a hole, the way through it is in `${MAP_BASE_NAME}.pts`, which TrenchBroom's menu can load as a point file.
 
@@ -82,6 +94,13 @@ error: `-noclip` isn't an option here: things collide with those trees
 $ ./bqlight -lmshift 2 room.bsp
 error: `-lmshift` isn't an option here: `--units-per-sample` makes light finer
 ```
+
+Some of what ericw-tools can do isn't here, on purpose:
+
+- `-bmodelcontents`: water in a `func_door` is water only for FTEQW. Here it's solid for every engine, and in Quake II it's water anyway.
+- `-notriggermodels` and `-includeskip` are for a single engine or game each.
+- `.wal_json` files. Quake II's textures come with their `.wal`, and a side can say everything itself.
+- The Lua scripts of `maputil`. A `.map` is text, so any language can go through it.
 
 LibreQuake has a script that builds its levels, with other options for each. Its 92 maps went through all three tools with just those. With a load of about 24 on 12 cores, `bqbsp` took 10 seconds for all of them, `bqvis` two minutes for 73, and `bqlight` 160 seconds, 40 of them with `-extra4`. The script asks `bqvis` for one more, but that has a hole.
 
