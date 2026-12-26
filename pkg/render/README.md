@@ -33,6 +33,7 @@ It draws the level with its textures, its light, its fog, its water and its sky,
 | [paintings.blood](paintings.blood) | Pictures in files of their own that stand for those |
 | [smooth.blood](smooth.blood) | Smooth textures, and the names of their modes |
 | [blend.blood](blend.blood) | Blends texels into one, for the smaller sizes |
+| [quake2.blood](quake2.blood) | What the bits of Quake II's textures make of them |
 | [frames.blood](frames.blood) | Pictures that take turns, for lamps that blink and screens that run |
 | [light.blood](light.blood) | The light on those walls |
 | [fog.blood](fog.blood) | What the fog hides |
@@ -149,6 +150,25 @@ The start of a texture's name can make it more than a picture. All of these are 
 
 Doors, lifts and buttons have the first set while their `frame` is 0, and the second set otherwise. So a button changes when it's pressed.
 
+### Quake II and Half-Life
+
+`World.new` takes their levels too. In Quake II bits say what a face is like, and not the name of its texture:
+
+| Bit | |
+|---|---|
+| 4 | The sky |
+| 8 | A liquid, with light on it if it has some |
+| 16, 32 | Glass, which hides a third or two of what's behind it |
+| 64 | It flows: 1.6 pictures a second, or half of one if it's a liquid. Its light stays where it is |
+| 128, 256, 512 | Nobody sees it |
+| 33554432 | A wall with holes |
+
+Textures that follow each other in the level's own table take turns there, two a second. A level for Quake II has only the names of its pictures, so all of them come in as [paintings](#paintings). A painting gives the texture its size too, if the level doesn't say that.
+
+In Half-Life each texture has its own 256 colours, and none of them shines. Textures whose names start with `scroll` are conveyors, and move 100 texels a second.
+
+The sky of both is a [box of pictures](#a-sky-of-six-pictures), and plain without those.
+
 ### Paintings
 
 A picture in a file of its own can stand for a texture, with more texels and with any colours. You bring those that there are, by the numbers of the textures:
@@ -235,7 +255,7 @@ A level comes with samples of its light, one every 16 texels or so. A pixel gets
 
 Light makes a texture up to twice as bright as it was painted. If it would be more, all of it is turned down, so that it keeps its hue. The last 32 colours of the palette but one shine by themselves, on top of the light on them. All of that is as in FTEQW, and a level without light looks as it was painted.
 
-Quake's own renderer had only white light, in 64 steps of brightness, and every step took its colours from the palette. This one has all colours of light and no steps, so a dark corner has no bands in it. Coloured light comes from a `.lit` file, or from the block `RGBLIGHTING` in the level. Where the block `DECOUPLED_LM` has finer samples for the faces, they are used. The starts of `e1m1` and `start` were drawn with the light that ericw-tools puts into these blocks, `LMSHIFT` and `LIGHTGRID_OCTREE`, and look right with each.
+Quake's own renderer had only white light, in 64 steps of brightness, and every step took its colours from the palette. This one has all colours of light and no steps, so a dark corner has no bands in it. Coloured light comes from a `.lit` file, from the block `RGBLIGHTING` in the level, or from the level itself in Quake II and Half-Life. Where the block `DECOUPLED_LM` has finer samples for the faces, they are used. The starts of `e1m1` and `start` were drawn with the light that ericw-tools puts into these blocks, `LMSHIFT` and `LIGHTGRID_OCTREE`, and look right with each.
 
 An explosion, a rocket or a shot lights up what's around it for as long as it's there. The scene says where such lamps are in this frame, how far each one reaches, and its colour, which can be more than 1. It can also be less than 0, and then the lamp takes light away:
 
@@ -262,6 +282,9 @@ Everything has the shape, the place and the light that it has in FTEQW. In pictu
 - **What you look through is laid down in the order of the level's tree.** Other engines sort it by the distance of a middle, so that a pane in front of a long pool can vanish behind it.
 - **Liquids hide all where a level isn't made for looking through them**, as in Ironwail. FTEQW doesn't look at the level for that.
 - **What a level says of its water is for its water alone.** In FTEQW lava, slime and teleporters go by it as well, if nothing is said of them.
+- **Quake II's glass has light on it**, as other walls have. The game draws it as if it were painted that bright.
+- **Liquids that flow take their waves along** in Quake II. In the game the waves stay, and run against the stream.
+- **Conveyors of Half-Life always move**, as fast as they do if their level says nothing.
 - **Nothing has a shine.** FTEQW puts a faint one around the middle of what you look at (`gl_specular`), which adds up to 2 of 255 on walls and more on monsters.
 - **The light under a monster is a blend of the four samples around it**, as it is on the floor itself. FTEQW takes one of the four, and a monster gets brighter and darker in steps as it walks.
 - **A weapon in hand has some light on all of its sides**, even in the dark. In FTEQW those that face away from the light can be black.
