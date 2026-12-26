@@ -2,7 +2,7 @@
 
 A virtual machine for Quake's game code, as a library. It loads a `progs.dat` and runs its functions. [bqcvm](../../apps/bqcvm/README.md) is a command around it, and [qcserver](../qcserver/README.md) a server on top of it, which can run whole levels.
 
-It's also meant to learn Blood from: real work, in small files that say why they are the way they are. **[Take the tour](../../TOUR.md).**
+To learn Blood from it, [take the tour](../../TOUR.md).
 
 ## Using it
 
@@ -48,9 +48,9 @@ A program that asks for one of the last two hears that it didn't work, and goes 
 
 | Program | Asks in vain for |
 |---|---|
-| Nuclide and FreeCS | Bodies that fall by physics, brushes and land to edit, ways through a level, consoles on the page, and shaders, skins and fonts. Nuclide's menu also asks for lists of servers and of packages |
+| Nuclide and FreeCS | Bodies that fall by physics, brushes and terrain to edit, ways through a level, consoles on the page, and shaders, skins and fonts. Nuclide's menu also asks for lists of servers and of packages |
 | The rerelease's `mg3` | Boxes in the view, for whoever makes a level |
-| `csqctest`, FTEQW's example | A browser on the page, land to edit, and news of single models |
+| `csqctest`, FTEQW's example | A browser on the page, terrain to edit, and news of single models |
 | Top-Down Quake | One shader |
 
 ## Speed
@@ -109,22 +109,3 @@ What a program asks for gets the same answer as in FTEQW, but for these. To comp
 `blood test` needs nothing else, except that the first run fetches `verify`, Blood's own package for property tests. The tests write their own programs and levels, so they are also the shortest examples of how each part is used. (`blood lint` reads `verify` too, and all its advice is about that.)
 
 [`bqbench fuzz`](../../bench/README.md) runs random programs here and on gmqcc's VM, from two or three compilers, and looks for differences. The added opcodes were compared by hand with FTEQW's own VM, which it can build as a program of its own: 5000 random operations, and a program that uses pointers, arrays and `switch`, gave the same results.
-
-## The Blood in it
-
-| Feature | A good place to see it |
-|---|---|
-| Effects: `needs` lists everything a function can touch | [bqcvm/cli/commands.blood](../../apps/bqcvm/cli/commands.blood) |
-| Services and layers: `main` provides the real system, tests an imaginary one | [machine/console.blood](machine/console.blood), [bqcvm/cli/commands_tests.blood](../../apps/bqcvm/cli/commands_tests.blood) |
-| Parallel work: every level at once, with the results in order | [bqserver/cli/check.blood](../../apps/bqserver/cli/check.blood) |
-| Typed errors: `fails`, `?` and `catch` | [bqcvm/cli/open.blood](../../apps/bqcvm/cli/open.blood) |
-| Enums and exhaustive `match` | [qcserver/physics/turn.blood](../qcserver/physics/turn.blood), [qcserver/game/outbox.blood](../qcserver/game/outbox.blood) |
-| Recursive enums and your own `Show` | [machine/expressions_tests.blood](machine/expressions_tests.blood) |
-| Generics, traits, and enums that derive their own names | [machine/definitions.blood](machine/definitions.blood) |
-| Value types and borrowing | [math/vec3.blood](math/vec3.blood), [machine/memory.blood](machine/memory.blood) |
-| Constant tables | [progs/op.blood](../progs/op.blood) |
-| Contracts: `requires` and `ensures` | [machine/calls.blood](machine/calls.blood), [builtins/random.blood](builtins/random.blood) |
-| Safe code that is fast: sizes that let the compiler drop bounds checks, and `defer` | [machine/loop.blood](machine/loop.blood) |
-| Budgets: a test that fails if the interpreter allocates | [machine/run_tests.blood](machine/run_tests.blood) |
-| Fuzzing: damaged files never crash it | [progs/load_tests.blood](../progs/load_tests.blood), [qcserver/world/level_tests.blood](../qcserver/world/level_tests.blood) |
-| Property tests: random programs against Blood's own answers | [machine/expressions_tests.blood](machine/expressions_tests.blood) |

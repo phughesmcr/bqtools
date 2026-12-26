@@ -1,19 +1,20 @@
 # What's different on purpose
 
-A mod or a level that works with other tools and engines has to work here. Elsewhere some things are done in another way, because that's faster, looks better or always gives the same result. Each part says what and why:
+A mod or a level that works with other tools and engines has to work here. Apart from that, some things differ because they're faster, look better or always give the same result this way. Here is one for each part. The links have the others, with the reasons:
 
 | Part | Compared with | One of the differences |
 |---|---|---|
-| [bqcc](apps/bqcc/README.md#how-close-it-is-to-qcc) | `qcc` | It keeps an assignment that `qcc` can lose |
+| [bqcc](apps/bqcc/LANGUAGE.md#where-qcc-differs) | `qcc` | It keeps an assignment that `qcc` can lose |
 | [bqcc](apps/bqcc/README.md#two-kinds-of-quakec) | `fteqcc` | A parameter's default can be a name, such as `FALSE`. `fteqcc` passes nothing for it |
 | [recover](pkg/recover/README.md#differences) | `fteqcc` | A decompiled program is compiled again, and what isn't the same is named |
 | [qcvm](pkg/qcvm/README.md#differences) | FTEQW | A program's pointers can't leave its own memory |
 | [qcserver](pkg/qcserver/README.md#differences-from-fteqw-that-can-matter) | FTEQW | A fault in one monster's code doesn't end the game |
-| [nav](pkg/nav/README.md#differences) | FTEQW | Monsters in the rerelease's levels can find their way around corners |
+| [nav](pkg/nav/README.md#differences) | FTEQW | Monsters in the re-release's levels can find their way around corners |
 | [qcclient](pkg/qcclient/README.md#differences) | Ironwail and FTEQW | A mod's program that fails doesn't end the game |
 | [play](pkg/play/README.md#differences) | FTEQW | Enter in the console runs what's typed, and nothing else |
 | [Hexen II](pkg/qcserver/README.md#hexen-ii) | Raven's engine | `restart` brings back the level and what you had as they were when you came |
-| [Quake II, Half-Life](pkg/wander/README.md#how-it-differs-from-the-games) | The games | Doors open for whoever comes near, as nothing else would open them |
+| [Quake II, Half-Life](pkg/wander/README.md#how-it-differs-from-the-games) | The games | Doors open for a player who comes near, as nothing else would open them |
+| [console](pkg/console/README.md#differences) | FTEQW | A condition goes from left to right: `10 - 4 - 3` is 3, not 9 |
 | [bqclient](apps/bqclient/README.md#differences) | FTEQW | The view goes through the terminal, two pixels to a character |
 | [bqwindow](apps/bqwindow/README.md#differences) | FTEQW | The game is silent while another window is in front |
 | [models](pkg/models/README.md#differences) | FTEQW | Where a model's corners are in each pose is worked out once, when it's read |
@@ -23,20 +24,20 @@ A mod or a level that works with other tools and engines has to work here. Elsew
 | [mp3](pkg/mp3/README.md#differences) | `ffmpeg` | Sound that is too loud is cut off at the loudest number |
 | [protocol](pkg/protocol/README.md#differences) | Quake | A number that is too large becomes the largest, not a small one |
 | [net](pkg/net/README.md#differences) | Quake and QuakeSpasm | A stranger costs a server no memory until it has proved that it's there |
-| [serve](pkg/serve/README.md#differences) | Quake and QuakeSpasm | Whoever loses the connection stands still, and doesn't run off a ledge |
+| [serve](pkg/serve/README.md#differences) | Quake and QuakeSpasm | A player who loses the connection stands still, and doesn't run off a ledge |
 | [movement](pkg/movement/README.md#differences) | QuakeWorld and FTEQW | Looking straight down doesn't change where forwards is |
 | [qw](pkg/qw/README.md#differences) | QuakeWorld and FTEQW | A download doesn't hold up the next level |
-| [browser](pkg/browser/README.md#differences) | Quake | It asks each neighbour at home, and doesn't shout |
+| [browser](pkg/browser/README.md#differences) | Quake | It asks each neighbour at home, and doesn't broadcast |
 | [particles](pkg/particles/README.md#differences) | FTEQW | A spark flies the same way at any number of frames a second |
 | [bqlevel](apps/bqlevel/README.md#differences) | ericw-tools | A level stays in the formats of its game |
 | [bqpack](apps/bqpack/README.md#differences) | `fteqcc`, QPakMan | The same files always make the same archive |
 | [mapfile](pkg/mapfile/README.md#differences) | ericw-tools | A slanted texture gets the nearest angle in Quake's format |
 | [mapc](pkg/mapc/README.md#differences) | ericw-tools | Nothing is drawn inside of solid |
 | [decompile](pkg/decompile/README.md#differences) | ericw-tools | A wall that looks like a teleporter stays a wall |
-| [vis](pkg/vis/README.md#differences) | id's `vis` | If you see me, I see you |
+| [vis](pkg/vis/README.md#differences) | id's `vis` | Two places see each other, or neither does |
 | [light](pkg/light/README.md#differences) | id's `light`, ericw-tools | Light that a wall throws back comes from where the wall is bright |
 
 Some differences go through all of it:
 
-- **Work that takes long runs on every core**, and what comes out is the same on any number of them.
+- **Long work runs on every core**, and what comes out is the same on any number of them.
 - **Files aren't trusted.** A damaged program, level, texture or save is refused, or read as far as it makes sense.

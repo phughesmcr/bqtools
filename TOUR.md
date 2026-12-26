@@ -2,50 +2,30 @@
 
 Quake (1996) keeps its rules out of the engine. What an ogre does, how a door opens and how much a rocket hurts are written in a small language, QuakeC, and compiled to a file called `progs.dat`. `qcvm` runs that file, and `qcserver` is the part of the engine that the file talks to.
 
-The stops below go from the outside in. Each names the files, what they do, and the Blood to look out for. You need no Quake knowledge, and can stop after the third with a good idea of how it all works. The machine is a package, `qcvm`, and the game around it another, `qcserver`. The file format is a third, `progs`, because the compilers need it too. `bqcvm` and `bqserver` are commands around the first two, and `play` adds a player, for the clients `bqwindow`, `bqclient` and `bqweb`. A name from another package starts with that package's, such as `progs.Program`. Within a package no file imports another; the folders are only there for readers.
+The tour goes through these parts, from the outside in: the VM (`qcvm`, with the file format in `progs`), the server (`qcserver`), and the clients (`play`, and the apps on top of it). You need to know nothing about Quake. After the third stop you'll have a good idea of how it all works.
 
-| Folder in `qcvm` | What's in it |
-|---|---|
-| `machine/` | Runs it: memory, calls, strings, faults |
-| `entities/` | The players, monsters, doors and rockets of a level |
-| `table/` | The numbers and names of all that programs can ask for |
-| `builtins/` | What programs can ask for that needs no level |
-| `math/`, `text/` | Vectors and angles, numbers and words |
-| `state/` | All of a running machine as plain data, to go on from later |
-| `testing/` | What the tests share |
+A name from another package starts with that package's, such as `progs.Program`. Within a package no file imports another: the folders are only there for readers.
 
-| Folder in `qcserver` | What's in it |
-|---|---|
-| `world/` | The level: its shape, the entities it starts with, and who is where in it |
-| `physics/` | How things move |
-| `game/` | Starting levels, running frames, players |
-| `view/` | What a player sees |
-| `messages/` | The bytes that programs write to players, turned into events |
-| `saves/` | The state of a level, to go on from later, and saved games |
-| `builtins/` | What programs ask of a level |
-| `testing/` | What the tests share |
+The tour leaves out the compilers and the renderer. To read those, start with [quakec](pkg/quakec/README.md), which reads QuakeC, [mapc](pkg/mapc/README.md), which makes a level from a map, or [render](pkg/render/README.md), which draws it.
 
-| Folder in `bqserver` | What's in it |
-|---|---|
-| `cli/` | The command line, and a small host for the server |
-| `serve/` | A server that others join, and what whoever runs it can type |
-| `compare/` | How it tells whether two programs play the same |
+## If you're here for one feature
 
-| Folder in `play` | What's in it |
+| Feature | A good place to see it |
 |---|---|
-| `session/` | A game that goes on, from its start to its end, and what each key does to it |
-| `keys/` | Which keys are down, and what they do at first |
-| `commands/` | What the console runs, saves and configs |
-| `client/` | What the player sees and does |
-| `net/` | Games that run elsewhere, and recordings |
-| `view/` | The level from the inside, and how it moves between two frames |
-| `sound/` | What there is to hear of the game, and its music |
-| `map/` | The floor plan |
-| `art/` | The game's own pictures, on the status bar and at the end of a level |
-| `menu/` | The pages of the menu, and what each key does to them |
-| `show/` | What there is to show around the view, for any screen |
-| `text/` | The game's text, made fit to show |
-| `testing/` | What the tests share |
+| Effects: `needs` lists everything a function can touch | [bqcvm/cli/commands.blood](apps/bqcvm/cli/commands.blood) |
+| Services and layers: `main` provides the real system, tests an imaginary one | [qcvm/machine/console.blood](pkg/qcvm/machine/console.blood), [bqcvm/cli/commands_tests.blood](apps/bqcvm/cli/commands_tests.blood) |
+| Parallel work: every level at once, with the results in order | [bqserver/cli/check.blood](apps/bqserver/cli/check.blood) |
+| Typed errors: `fails`, `?` and `catch` | [bqcvm/cli/open.blood](apps/bqcvm/cli/open.blood) |
+| Enums and exhaustive `match` | [qcserver/physics/turn.blood](pkg/qcserver/physics/turn.blood), [qcserver/game/outbox.blood](pkg/qcserver/game/outbox.blood) |
+| Recursive enums and your own `Show` | [qcvm/machine/expressions_tests.blood](pkg/qcvm/machine/expressions_tests.blood) |
+| Generics, traits, and enums that derive their own names | [qcvm/machine/definitions.blood](pkg/qcvm/machine/definitions.blood) |
+| Value types and borrowing | [qcvm/math/vec3.blood](pkg/qcvm/math/vec3.blood), [qcvm/machine/memory.blood](pkg/qcvm/machine/memory.blood) |
+| Constant tables | [progs/op.blood](pkg/progs/op.blood) |
+| Contracts: `requires` and `ensures` | [qcvm/machine/calls.blood](pkg/qcvm/machine/calls.blood), [qcvm/builtins/random.blood](pkg/qcvm/builtins/random.blood) |
+| Safe code that is fast: sizes that let the compiler drop bounds checks, and `defer` | [qcvm/machine/loop.blood](pkg/qcvm/machine/loop.blood) |
+| Budgets: a test that fails if the interpreter allocates | [qcvm/machine/run_tests.blood](pkg/qcvm/machine/run_tests.blood) |
+| Fuzzing: damaged files never crash it | [progs/load_tests.blood](pkg/progs/load_tests.blood), [qcserver/world/level_tests.blood](pkg/qcserver/world/level_tests.blood) |
+| Property tests: random programs against Blood's own answers | [qcvm/machine/expressions_tests.blood](pkg/qcvm/machine/expressions_tests.blood) |
 
 ## 1. The front door
 
@@ -63,9 +43,9 @@ The stops below go from the outside in. Each names the files, what they do, and 
 [progs/op.blood](pkg/progs/op.blood), [progs/program.blood](pkg/progs/program.blood), [progs/load.blood](pkg/progs/load.blood)
 
 - **Tables, not code.** `OPS` has a row for each instruction: its name, and what its operands mean. The loader checks files with it, and the lister prints with it.
-- **Check once, at the edge.** `Program.from_bytes` either returns a program whose every operand is in range or fails with a `progs.Error` that says which statement is wrong. The interpreter never has to ask again, because the fields are `priv`: other packages can read them through methods, but only `progs` can change them.
-- **Permission from outside.** `progs` and `quakec`, which reads QuakeC, have `caps: []` in their packages. They can't open a file, use the network or print, unless their caller hands them the means, and then `needs` has to say so in the signature.
-- **Say it in the type.** In the file a function with a negative address is a builtin. In `Function` it is `.Code(first)` or `.Builtin(number)`, and nobody has to remember the trick.
+- **Check once, at the edge.** `Program.from_bytes` either returns a program whose every operand is in range or fails with a `progs.Error` that says which statement is wrong. The interpreter needn't check again. The fields are `priv`, so only `progs` can change them.
+- **Permission from outside.** `progs` and `quakec`, which reads QuakeC, have `caps: []` in their packages. They can't open a file, use the network or print, unless the caller hands them the means, and then the signature says so after `needs`.
+- **Say it in the type.** In the file a function with a negative address is a builtin. In `Function` it is `.Code(first)` or `.Builtin(number)`, so no other code has to know the trick.
 
 ## 3. The machine
 
@@ -90,7 +70,7 @@ Each game puts its variables somewhere else, so the engine finds them by name.
 
 - **Enums that name themselves.** `std.Enum` derives `trace_endpos` from `.TraceEndpos`. A misspelled field is a compile error, not a crash in the middle of a level.
 - **A derive of our own.** A game in Blood puts `@derive(qc.Game)` on its world. [qc/derive.blood](pkg/qc/derive.blood) looks through the arena to the struct on each entity, copies the fields that the engine shares, and names any that are missing.
-- **Generics that earn their place.** `Definitions<Known>` serves both globals and fields. Its functions ask only for the traits that they use.
+- **Generics.** `Definitions<Known>` serves both globals and fields. Its functions ask only for the traits that they use.
 - **A number with a meaning.** An `Entity` is one `u32`, but no one can pass a frame number for it.
 
 Together they make engine code read like the game: `vm.set_vector(e, .Velocity, ZERO)?`.
@@ -110,7 +90,6 @@ Together they make engine code read like the game: `vm.set_vector(e, .Velocity, 
 [qcserver/physics/turn.blood](pkg/qcserver/physics/turn.blood), then whichever you like: [fly](pkg/qcserver/physics/fly.blood), [slide](pkg/qcserver/physics/slide.blood), [push](pkg/qcserver/physics/push.blood), [swing](pkg/qcserver/physics/swing.blood), [monsters](pkg/qcserver/physics/monsters.blood), [chase](pkg/qcserver/physics/chase.blood), [players](pkg/qcserver/physics/players.blood)
 
 - **`match` as a table of contents.** `move_entity` is one line for each kind of movement. The compiler knows if you forget one.
-- **One idea to a file.** Each opens with what it is about in plain words.
 - **Named defaults.** `Input { forward: 400.0 }` leaves the rest of the controls alone, thanks to defaults in the `struct`.
 
 ## 7. What programs ask for
@@ -120,7 +99,7 @@ Together they make engine code read like the game: `vm.set_vector(e, .Velocity, 
 - **Turn numbers into names early.** Programs ask for builtin 14, or for `spawn`. Both become `.Entities(.Spawn)` before anything runs, and the rest of the code only knows that.
 - **Enums within an enum.** There are hundreds of builtins, too many for one `match`. `Builtin` only names the subject, such as `.Maths(call)`, and each subject has an `enum` and a `match` of its own, on a page or two. The compiler still knows if you forget one.
 - **One `match` hands on to another.** `Server.builtin` does what needs a level, and gives the rest to `Vm.builtin`.
-- **`Option` for "maybe".** `read_directive` returns `.None` for a format that makes no sense, and `let .Some(d) = .. else { .. }` leaves the happy path flat.
+- **`Option` for "maybe".** `read_directive` returns `.None` for a format that makes no sense, and `let .Some(d) = .. else { .. }` leaves the rest of the function flat.
 
 ## 8. A whole game
 
@@ -131,13 +110,13 @@ Together they make engine code read like the game: `vm.set_vector(e, .Velocity, 
 
 [qcserver/messages/read.blood](pkg/qcserver/messages/read.blood), [qcserver/view/view.blood](pkg/qcserver/view/view.blood), [engine/engine.blood](pkg/engine/engine.blood)
 
-- **Bytes become values at once.** A program sends an explosion as raw network bytes, one builtin call at a time. They come out as `.Burst { kind: .Explosion, .. }`, and nobody further on sees a byte.
+- **Bytes become values at once.** A program sends an explosion as raw network bytes, one builtin call at a time. They come out as `.Burst { kind: .Explosion, .. }`, and the rest of the code sees no bytes.
 - **Looking changes nothing.** `Server.view` borrows the server and returns a value. Ask twice and you get the same, which makes it easy to test.
 - **Try it on a copy.** `Game.enter` starts a level in a clone of the server. If anything fails, the old one was never touched.
 
 [bqserver/cli/check.blood](apps/bqserver/cli/check.blood) runs every level in a PAK at once, on all the processor's cores.
 
-- **Threads that can't trip over each other.** `par_map_dynamic` gives each level to whichever thread is free, and hands back the results in order. Each level gets a server of its own. Blood refuses to compile a task that uses a service that isn't marked `shareable`, so a `Console` with state that two threads could spoil could not slip in.
+- **Threads that can't trip over each other.** `par_map_dynamic` gives each level to whichever thread is free, and hands back the results in order. Each level gets a server of its own. Blood refuses to compile a task that uses a service that isn't marked `shareable`.
 
 ## 9. A client
 
@@ -169,11 +148,11 @@ Good ones to start with:
 1. In `pkg/qcvm/machine/loop.blood`, swap the `a` and `b` of `.SubF` and run `blood test -k "expressions come"`. The test finds a big expression that goes wrong, and shows you a small one.
 2. In `pkg/qcserver/game/settings.blood`, set `sv_gravity` to 100 and run `blood test`. Which tests notice?
 3. Add a command to `pkg/qcserver/game/player_commands.blood` that heals the player, and a test beside the others in `pkg/qcserver/game/commands_tests.blood`.
-4. Add a variant to `Event`. The compiler stops at seven functions, whose `match`es name every one: `Event.text_len`, `Event.lasts` and `Event.as_message` in `qcserver`, `Opening.notices` in `serve`, `Client.take` in `play`, and `describe_event` and `print_texts` in `bqserver`. Give the last one a `_` at its end, and it stops at six. What would you no longer hear about?
+4. Add a variant to `Event` in `qcserver`. The compiler stops at each `match` that names every variant. Give the one in `print_texts`, in `bqserver`, a `_` at its end, and the compiler no longer tells you about that place.
 
 ## Notes on Blood 0.0.23
 
-For anyone writing something similar. We tried each of these on that version:
+We ran into these while writing this, and tried each on that version:
 
 - **A function that stores itself in a field passes `blood check` but doesn't build.** The build stops with `bad_callback`. QuakeC does this often: a function called `pump_think` sets `self.think = pump_think` to run again. `qc2b` writes a second function that calls the first, and stores that.
 - **Functions can't be compared.** `==` on a field that holds one is refused with `trait_impl`. Quake asks whether `self.touch == Demon_JumpTouch`, so the translation keeps a `bool` beside the field.
