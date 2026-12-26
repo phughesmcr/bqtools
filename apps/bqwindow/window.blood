@@ -23,12 +23,19 @@ priv const ROAD_WAIT: f64 = 0.01
 /// The same while the console is on its way.
 priv const CONSOLE_WAIT: f64 = 0.005
 
-/// Plays a game in a window until the player quits or closes it.
-fn run_in_window(mut s: play.Session) needs { std.sys.Clock, std.sys.Dns, std.sys.Fs, std.sys.Net, std.sys.Random, std.tasks.Tasks, qcvm.Console, play.Printed, ui.WindowHost, ui.MacUnsafeHost, Cards, mouse.System, gamepad.System, keyboard.System, play.Synthesiser, speaker.System } fails { engine.Error, NoWindow } {
+/// The same while the player writes a program, as no event tells when it's compiled.
+priv const LIVE_WAIT: f64 = 0.02
+
+/// Plays a game in a window until the player quits or closes it. `watch` is for the program that the player is writing, if any.
+fn run_in_window(mut s: play.Session, watch: Option<live.Watch>) needs { std.sys.Clock, std.sys.Dns, std.sys.Fs, std.sys.Net, std.sys.Random, std.tasks.Tasks, qcvm.Console, play.Printed, ui.WindowHost, ui.MacUnsafeHost, Cards, mouse.System, gamepad.System, keyboard.System, play.Synthesiser, speaker.System } fails { engine.Error, NoWindow } {
     let errands: std.sync.Channel<play.Errand> = std.sync.Channel.new(play.ERRANDS)
     defer std.sync.Channel.release(move errands)
     let outcomes: std.sync.Channel<play.Outcome> = std.sync.Channel.new(play.ERRANDS)
     defer std.sync.Channel.release(move outcomes)
+    let orders: std.sync.Channel<Option<engine.Order>> = std.sync.Channel.new(live.ROOM)
+    defer std.sync.Channel.release(move orders)
+    let drafts: std.sync.Channel<engine.Draft> = std.sync.Channel.new(live.ROOM)
+    defer std.sync.Channel.release(move drafts)
     let wire = play.Wire.new()
     defer play.Wire.close(move wire)
     scope {
@@ -37,6 +44,9 @@ fn run_in_window(mut s: play.Session) needs { std.sys.Clock, std.sys.Dns, std.sy
         defer std.tasks.Task.join_ok(move guiding)
         let looking = fork { play.guide(errands, outcomes) }
         defer std.tasks.Task.join_ok(move looking)
+        let compiling = fork { live.work(watch, orders, drafts) }
+        defer std.tasks.Task.join_ok(move compiling)
+        defer orders.close()
         defer errands.close()
         // A window takes a moment to open. By then most levels are there.
         let _ = s.travel(errands, outcomes, seconds(std.perf.now_ns()))?
@@ -51,12 +61,12 @@ fn run_in_window(mut s: play.Session) needs { std.sys.Clock, std.sys.Dns, std.sy
         defer Painter.close(move painter)
         // What the player recorded and changed is kept, however this ends.
         defer s.finish(mut wire, seconds(std.perf.now_ns()))
-        run(mut s, mut painter, mut window, mut size, errands, outcomes, mut wire)?
+        run(mut s, mut painter, mut window, mut size, errands, outcomes, orders, drafts, mut wire)?
     }
 }
 
 /// Plays, draws, and waits for what happens next, over and over.
-priv fn run(mut s: play.Session, mut painter: Painter, mut window: ui.Window, mut wanted: Size, errands: std.sync.Channel<play.Errand>, outcomes: std.sync.Channel<play.Outcome>, mut wire: play.Wire) needs { std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Random, std.tasks.Tasks, qcvm.Console, play.Printed, ui.WindowHost, ui.MacUnsafeHost, Cards, mouse.System, gamepad.System, keyboard.System, play.Synthesiser, speaker.System } fails { engine.Error, NoWindow } {
+priv fn run(mut s: play.Session, mut painter: Painter, mut window: ui.Window, mut wanted: Size, errands: std.sync.Channel<play.Errand>, outcomes: std.sync.Channel<play.Outcome>, orders: std.sync.Channel<Option<engine.Order>>, drafts: std.sync.Channel<engine.Draft>, mut wire: play.Wire) needs { std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Random, std.tasks.Tasks, qcvm.Console, play.Printed, ui.WindowHost, ui.MacUnsafeHost, Cards, mouse.System, gamepad.System, keyboard.System, play.Synthesiser, speaker.System } fails { engine.Error, NoWindow } {
     let scene = ui.Scene.new<()>(wanted.width(), wanted.height())
     let opened = (wanted.width(), wanted.height())
     let room = fitted(opened, room_of(window))
@@ -75,7 +85,7 @@ priv fn run(mut s: play.Session, mut painter: Painter, mut window: ui.Window, mu
     let title = ""
     let work = play.Work {}
     loop {
-        let count = window.poll_window(milliseconds([s.next_change() - seconds(std.perf.now_ns()), next_piece(mut s), if canvas.is_moving() { CONSOLE_WAIT } else { longest_wait(s, pads.is_there) }]), mut events, mut scene, ui.OutlineText {})
+        let count = window.poll_window(milliseconds([s.next_change() - seconds(std.perf.now_ns()), next_piece(mut s), if canvas.is_moving() { CONSOLE_WAIT } else { longest_wait(s, pads.is_there) }, if s.is_live() { LIVE_WAIT } else { LONGEST_WAIT }]), mut events, mut scene, ui.OutlineText {})
         for event in events[..count] {
             match event.kind {
                 ui.engine.EV_QUIT => return
@@ -133,6 +143,7 @@ priv fn run(mut s: play.Session, mut painter: Painter, mut window: ui.Window, mu
         work.game += seconds(std.perf.now_ns()) - now
         pads.shake(mut s)
         if s.travel(errands, outcomes, now)? { is_stale = true }
+        if s.go_on_live(orders, drafts, now) { is_stale = true }
         s.exchange(mut wire, now)
         if !s.is_away() && full.follow(mut s, is_full(window, scene.vp()), now) { let _ = ui.WindowHost.toggle_fullscreen(window.host_handle()) }
         if !is_full(window, scene.vp()) && wanted.follow(mut s, (scene.vp().w, scene.vp().h), room_of(window), full.is_settled(now)) is .Some(size) {
@@ -169,6 +180,7 @@ priv fn run(mut s: play.Session, mut painter: Painter, mut window: ui.Window, mu
             let kind = scene.step_host_with(s, mut window) { s, mut v => draw(s, canvas.pictures, now, mut v) }
             let _ = window.present(mut scene, kind, s.is_running())
             let done = seconds(std.perf.now_ns())
+            s.note_shown(done)
             canvas.rate.add(play.Work { view: drawn - began, window: done - drawn, ..work }, done)
             work = play.Work {}
             is_stale = false

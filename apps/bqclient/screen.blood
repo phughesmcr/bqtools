@@ -8,9 +8,12 @@ struct NoTerminal {}
 /// How long to wait for a key at most while a level loads, in seconds, as no key tells when it's there.
 priv const ROAD_WAIT: f64 = 0.01
 
+/// The same while the player writes a program, as no key tells when it's compiled.
+priv const LIVE_WAIT: f64 = 0.02
+
 /// Plays a game in the terminal until the player quits or the terminal goes away. The terminal is as it was
-/// before, whichever way this ends.
-fn run_in_terminal(mut s: play.Session) needs { std.sys.Clock, std.sys.Dns, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Random, std.tasks.Tasks, qcvm.Console, play.Printed, terminal.HostSys, std.os.Libc, std.os.ExitCleanup } fails { engine.Error, NoTerminal } {
+/// before, whichever way this ends. `watch` is for the program that the player is writing, if any.
+fn run_in_terminal(mut s: play.Session, watch: Option<live.Watch>) needs { std.sys.Clock, std.sys.Dns, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Random, std.tasks.Tasks, qcvm.Console, play.Printed, terminal.HostSys, std.os.Libc, std.os.ExitCleanup } fails { engine.Error, NoTerminal } {
     let host = terminal.Host.open_options(terminal.HostOptions { mouse: false, ..terminal.HostOptions {} })
     let is_tty = host.is_tty()
     let size = host.size()
@@ -20,6 +23,10 @@ fn run_in_terminal(mut s: play.Session) needs { std.sys.Clock, std.sys.Dns, std.
     defer std.sync.Channel.release(move errands)
     let outcomes: std.sync.Channel<play.Outcome> = std.sync.Channel.new(play.ERRANDS)
     defer std.sync.Channel.release(move outcomes)
+    let orders: std.sync.Channel<Option<engine.Order>> = std.sync.Channel.new(live.ROOM)
+    defer std.sync.Channel.release(move orders)
+    let drafts: std.sync.Channel<engine.Draft> = std.sync.Channel.new(live.ROOM)
+    defer std.sync.Channel.release(move drafts)
     let wire = play.Wire.new()
     defer play.Wire.close(move wire)
     let played = scope {
@@ -28,8 +35,11 @@ fn run_in_terminal(mut s: play.Session) needs { std.sys.Clock, std.sys.Dns, std.
         defer std.tasks.Task.join_ok(move guiding)
         let looking = fork { play.guide(errands, outcomes) }
         defer std.tasks.Task.join_ok(move looking)
+        let compiling = fork { live.work(watch, orders, drafts) }
+        defer std.tasks.Task.join_ok(move compiling)
+        defer orders.close()
         defer errands.close()
-        try run(mut host, mut screen, mut flow, mut s, errands, outcomes, mut wire)
+        try run(mut host, mut screen, mut flow, mut s, errands, outcomes, orders, drafts, mut wire)
     }
     s.finish(mut wire, seconds(host.now()))
     take_answers(mut host, mut screen, mut flow)
@@ -43,7 +53,7 @@ fn run_in_terminal(mut s: play.Session) needs { std.sys.Clock, std.sys.Dns, std.
 /// The game and the drawing take turns here, though a level could be drawn while the game works on its next frame. On an
 /// M4 Pro a frame of the game takes 0.06 ms on average in `e1m1`, where drawing takes 2 ms on all cores. So there's nothing
 /// to gain, and like this no picture shows half a frame.
-priv fn run(mut host: terminal.Host, mut screen: terminal.Screen, mut flow: Flow, mut s: play.Session, errands: std.sync.Channel<play.Errand>, outcomes: std.sync.Channel<play.Outcome>, mut wire: play.Wire) needs { std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Random, std.tasks.Tasks, qcvm.Console, play.Printed, terminal.HostSys, std.os.Libc, std.os.ExitCleanup } fails { engine.Error } {
+priv fn run(mut host: terminal.Host, mut screen: terminal.Screen, mut flow: Flow, mut s: play.Session, errands: std.sync.Channel<play.Errand>, outcomes: std.sync.Channel<play.Outcome>, orders: std.sync.Channel<Option<engine.Order>>, drafts: std.sync.Channel<engine.Draft>, mut wire: play.Wire) needs { std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Random, std.tasks.Tasks, qcvm.Console, play.Printed, terminal.HostSys, std.os.Libc, std.os.ExitCleanup } fails { engine.Error } {
     let bytes = [0u8; 256]
     let is_stale = true
     let sight = Sight {}
@@ -57,6 +67,7 @@ priv fn run(mut host: terminal.Host, mut screen: terminal.Screen, mut flow: Flow
         // While the game waits, a key or a new size brings the loop here.
         if s.advance(now)? || s.client.is_paused() { is_stale = true }
         if s.travel(errands, outcomes, now)? { is_stale = true }
+        if s.go_on_live(orders, drafts, now) { is_stale = true }
         s.exchange(mut wire, now)
         if s.waits_for(now) != waits_for {
             waits_for = s.waits_for(now)
@@ -74,11 +85,13 @@ priv fn run(mut host: terminal.Host, mut screen: terminal.Screen, mut flow: Flow
         }
         let count = screen.present(drawn)
         if !host.show(mut screen, count) || s.is_over() { return }
+        if drawn > 0 { s.note_shown(now) }
         if count > 0 && flow.ask(now) && !host.write(std.bytes.of_str(QUESTION)) { return }
 
         let next = s.next_change()
         if is_stale || s.is_moving(now) { next = std.f64.min(next, flow.opens()) }
         if s.is_away() { next = std.f64.min(next, now + ROAD_WAIT) }
+        if s.is_live() { next = std.f64.min(next, now + LIVE_WAIT) }
         host.sync_input_deadline(screen.esc_due)
         let got = host.read(screen.wait_deadline(if next < std.f64.INFINITY { nanoseconds(next) } else { 0 }), mut bytes)
         if got < 0 { return }
