@@ -52,6 +52,17 @@ With bounced light the two are further apart, since it's worked out so different
 
 With `_bouncecolorscale` 1, a palette and no dirt, 79.2% are at most 4 apart in hip1m1 and 95.9% at most 16, since walls that aren't grey throw less light back there.
 
+Shadows on single brushes of the world were compared on small levels made for it, a room with a lamp and some blocks each:
+
+| Blocks | At most 1 apart | At most 4 | At most 16 |
+|---|---|---|---|
+| `_shadow` -1 | 99.4% | 99.7% | 99.9% |
+| Fences, of the world and as a model | 98.4% | 99.6% | 99.7% |
+| Glass with `_light_alpha` | 96.5% | 99.3% | 99.8% |
+| What players go through, with `_shadow` 1 | 94.5% | 96.0% | 97.3% |
+
+In the last one, a block that is neither a fence nor glass throws a shadow only in ericw-tools. In the third, four faces of the glass get light in single corners only there, at most 15 of 255. Why isn't known.
+
 ### What was found in single levels
 
 - In the faces of alk_geo that were looked into, the gaps are in samples beyond the edges of slanted faces, which aren't seen. ericw-tools moves those to the face, and here they stay where they are.

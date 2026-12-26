@@ -80,7 +80,7 @@ A mapper can ask for something on a single brush: no shadow, a least light, or s
 ```json
 {
 "0": {},
-"1": {"phong_angle":89.0,"minlight":20.0,"minlight_color":[255,128,0],"no_minlight":false,"no_dirt":false,"no_shadow":true,"no_bounce":false,"light_ignore":false}
+"1": {"phong_angle":89.0,"minlight":20.0,"minlight_color":[255,128,0],"light_alpha":0.5,"no_minlight":false,"no_dirt":false,"no_shadow":true,"no_bounce":false,"light_ignore":false}
 }
 ```
 

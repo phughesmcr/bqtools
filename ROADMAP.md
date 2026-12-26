@@ -54,7 +54,6 @@ The level tools will learn the formats of Hexen 2, Half-Life and Quake 2 too, an
 
 What a mapper may still miss:
 
-- **Shadows of fences and glass** that are part of the world. Those of a model have some.
 
 ## Not planned
 

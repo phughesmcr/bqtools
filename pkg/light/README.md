@@ -84,7 +84,11 @@ A place is dark if there's something solid on the way to the lamp. Water, slime 
 
 The way to look is down the level's own tree. All ways to a face start at the same lamp, so four of them go down together, and they start at the smallest part of the tree that holds the lamp and the face. The tests compare that with a slow way, on trees made up at random: cut the line at every plane of the level, and look up what is in each piece.
 
-A `func_detail` with `_shadow` -1 is solid, but light goes through it. The tree can't tell, as a compiler makes one solid part of such a brush and the wall behind it. So the faces say it: light gets into a solid part where a face with `_shadow` -1 is, and stops at the part's other faces, or at the next part that has none like it. The inside of a brush can be cut up into parts without any face. Those let light on if they are in the box around the open faces next to them, but only light that's in the brush already. Each line goes down the level's own tree first, and only those that something is in the way of are followed again. A level without such faces has no second look, and takes no longer.
+A `func_detail` with `_shadow` -1 is solid, but light goes through it. It also gets through the holes of a fence, and some of it through glass with a `_light_alpha`. The tree can't tell, as a compiler makes one solid part of such a brush and the wall behind it. So the faces say it: light gets into a solid part through such a face, and stops at the part's other faces, or at the next part that has none like it. The inside of a brush can be cut up into parts without any face. Those let light on if they are in the box around the open faces next to them, but only light that's in the brush already.
+
+Each line goes down a tree where all those parts are open, since what it meets there stops it for good. If it meets nothing, it goes down one where they are solid. Only the few that this one stops are followed by themselves, face by face. A level without such faces needs none of that, and takes no longer. With `.Four`, alk_pillars took 16% more processor time than without its fences' holes, and ad_sepulcher 40%.
+
+A fence is a face whose texture's name starts with `{`, and colour 255 is a hole in it. Glass takes its share once, where light gets in.
 
 ## Big levels
 
@@ -171,14 +175,15 @@ The first model is the world. Doors, lifts and so on are the others, and with `.
 | `_switchableshadow` | It throws one that a game can switch off. `number_styles` puts the style for that into `switchshadstyle` |
 | `_dirt` | With -1, it has no dirt |
 | `alpha` | Glass: light comes from both sides, and this share of it is stopped if the model throws a shadow |
+| `_light_alpha` | How much of the light its shadow stops, if that's another share than `alpha` |
 | `_autominlight`, `_autominlight_target` | See below |
 | `origin` | Where the game puts it. That's where it's lit, and where its shadow falls from |
 
-A compiler makes some brushes a part of the world, such as those of a `func_detail`, and their keys get lost. [bqbsp](../../apps/bqbsp/README.md) and `qbsp` of ericw-tools write them into a file beside the level, `NAME.texinfo.json`, which [bsp](../bsp/README.md#wishes) reads. `Options.wishes` takes what's in there, and then these count for each brush: `_minlight`, `_minlight_color`, `_maxlight`, `_lightignore`, `_dirt` and `_bounce`. So does `_minlight` -1, for no least light at all. With `_shadow` -1, [light goes through it](#shadows), and it throws none back.
+A compiler makes some brushes a part of the world, such as those of a `func_detail`, and their keys get lost. [bqbsp](../../apps/bqbsp/README.md) and `qbsp` of ericw-tools write them into a file beside the level, `NAME.texinfo.json`, which [bsp](../bsp/README.md#wishes) reads. `Options.wishes` takes what's in there, and then these count for each brush: `_minlight`, `_minlight_color`, `_maxlight`, `_lightignore`, `_dirt` and `_bounce`. So does `_minlight` -1, for no least light at all. With `_shadow` -1, [light goes through it](#shadows), and it throws none back. With `_light_alpha`, it's glass that stops that share of the light, from 0 to 1.
 
 The keys that make a wall [look round](#curved-walls) only come in that file, too.
 
-In a texture whose name starts with `{`, colour 255 is a hole, and light gets through those of a model.
+Something that players go through throws a shadow if it's a fence or of glass and has `_shadow` 1, such as the leaves of a tree in a `func_detail_illusionary`. That needs `Options.wishes` too, as without them nobody knows whether the mapper wants it. A fence that's solid always has its shadow with holes.
 
 A door that's closed has sides in the wall, where it's black, and they come out once it opens. So places in a wall get the light that there is in the door's middle, as the mean of six ways to look from there. `_autominlight` 1 gives that to all places that have less, and 0 or -1 to none. `_autominlight_target` names an entity that is a better place to measure it.
 
@@ -292,6 +297,8 @@ What it does otherwise than ericw-tools:
 - **Soft suns** shine from places spread evenly over a disc. There they are drawn by chance from a square of longitude and latitude, so shadows of a sun that's right above are soft on only two sides.
 - **A door that throws a shadow** isn't in its own when the light in its middle is measured. There its sides are black.
 - **A model that the game moves by its `origin`** has its middle where the game puts it. There it's looked for where it would be without that.
+- **Glass behind glass** stops its share of what's left. There, only one of the two counts.
+- **What players go through** throws no shadow if it's neither a fence nor glass, even with `_shadow` 1 in a `func_detail_illusionary`. There it does.
 - **Curved walls** have no seam where more than two faces meet: all that are smooth with each other look the same way there. There, each face adds up only those that it's smooth with itself, so two that meet can look different ways.
 - **A wall that the compiler cut** has the same light as a whole one. There, the size of each piece counts by itself, so the light of a pillar depends on where the tree cuts it.
 - **Places beyond an edge** go as far round it as they were beyond it. There, they fall straight onto the next face, so they end up closer to the edge.
@@ -314,4 +321,5 @@ The light of lamps, suns and surfaces was compared with that of ericw-tools, and
 ## What isn't there yet
 
 - Surfaces that give light from all over them, as in Quake 2 (`_surface_radiosity`), and groups of them (`_surflight_group`)
-- The colour of glass in the light behind it, and shadows of fences and glass that are part of the world
+- The colour of glass in the light behind it
+- Shadows of what players go through and is part of the world, if it's neither a fence nor glass
