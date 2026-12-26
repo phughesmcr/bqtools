@@ -65,6 +65,23 @@ The three tools take the places of `qbsp`, `vis` and `light`. For Quake, put the
 
 If the level has a hole, the way through it is in `${MAP_BASE_NAME}.pts`, which TrenchBroom's menu can load as a point file.
 
+### Old profiles and scripts
+
+What you've passed to ericw's `qbsp`, `vis` and `light` works here too: `-leaktest` is `--leaktest`, and `-omitdetail` is `--omit detail`. Some options change nothing any more, and can stay:
+
+- `-threads`, `-nopercent`, `-log` and all else that's about how a tool talks and how it uses the computer. These use every core, and write no logs.
+- `-bsp2` and `-qbism`, as a level gets the larger format if it needs it, and only then.
+- `-oldaxis`, `-forcegoodtree`, `-level`, `-gate` and others that chose between fast and good.
+
+Anything else is refused, with exit status 2, and the reason if there's one worth knowing. Most of what `light` can be told is a key of the map's world here, and is refused with its name:
+
+```text
+$ ./bqbsp -noclip room.map
+error: `-noclip` isn't an option here: things collide with those trees
+$ ./bqlight -bounce 2 room.bsp
+error: `-bounce` isn't an option here: give the map's world the key `_bounce`
+```
+
 ## Which game
 
 TrenchBroom writes the game into the first line of a map, as in `// Game: Half-Life`, and `bqbsp` believes that. `--game` says it for a map without such a line, or another one. Without either, the level is for Quake.
@@ -193,7 +210,7 @@ An editor writes only the names of the textures into a map. The pictures are in 
 "wad" "../wads/stone.wad;../wads/metal.wad"
 ```
 
-`bqbsp` looks for each of them from the map's folder. If it isn't there, it looks in the folders that `--game-folder` names, and then for a file of that name beside the map, since the path is often from somebody else's computer. A map without that key gets the WAD that has the map's own name, if there's one beside it. `_wad` is the same key, but Half-Life doesn't see it and look for the WADs too. `--wad FILE` names one more, and can be repeated. Those come first, so their textures replace others with the same name.
+`bqbsp` looks for each of them from the map's folder. If it isn't there, it looks in the folders that `--game-folder` names, and then for a file of that name beside the map, since the path is often from somebody else's computer. A map without that key gets the WAD that has the map's own name, if there's one beside it. `_wad` is the same key, but Half-Life doesn't see it and look for the WADs too. `--wad FILE` names one more, and can be repeated. Those come first, so their textures replace others with the same name. Pictures in files of their own, such as `.tga` or `.png`, don't count: a level has pictures in the game's 256 colours, and engines that can do with better ones look for those files themselves.
 
 It warns about a WAD that it can't open, and about each texture that no WAD has a picture of, with the first line that uses it. Such a texture is chequered in the level, so it still works everywhere. The WADs of Half-Life have colours of their own for each texture, so they don't fit the other games, nor the other way round.
 

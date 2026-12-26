@@ -26,6 +26,8 @@ blood build bqlight.main
 | `--game-folder DIR` | Where the game's files are, for a level of Quake II or Half-Life that isn't in its `maps` folder. It can be there more than once |
 | `--std=light` | Does it as id's `light` did, with [its flaws](../../pkg/light/README.md#differences). Without it, it's `--std=bqlight` |
 
+The options of ericw's `light` work too, [as far as there's need for them](../bqbsp/README.md#old-profiles-and-scripts): `-extra4` is `--extra4`. Those that are keys of the world as well, such as `-bounce`, only work as keys.
+
 If a lamp has a colour, the colours go into a `.lit` file beside the level, which most engines read. If there's a `.lit` file from before and no colour any more, it's written again without any.
 
 If there's a `NAME.texinfo.json` beside `NAME.bsp`, `bqlight` reads it. [bqbsp](../bqbsp/README.md) and `qbsp` of ericw-tools put it there, and it says what single brushes ask for, such as a [least light](../../pkg/light/README.md#models) or [smooth edges](../../pkg/light/README.md#curved-walls). A damaged one, or one for another level, is ignored with a warning.
