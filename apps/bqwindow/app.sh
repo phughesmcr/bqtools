@@ -11,8 +11,6 @@ version=$(sed -n 's/^ *version: "\(.*\)".*/\1/p' "$root/apps/bqwindow/package.bl
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
-# The Clang of a Mac is fine as it is.
-[ "$(uname)" = Darwin ] || export BLOOD_CC="${BLOOD_CC:-$root/apps/bqwindow/cc.sh}"
 (cd "$root" && blood build bqwindow.main -o "$work/bqwindow")
 
 # What others wrote in it is under licences that want to come along.

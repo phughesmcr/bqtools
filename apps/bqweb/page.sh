@@ -15,8 +15,6 @@ if [ -n "$free" ] && ! [ -f "$free/id1/docs/COPYING" ]; then
 fi
 
 mkdir -p "$page"
-# With a script for Clang, such as bqwindow's, Blood 0.0.23 makes a module that fails.
-unset BLOOD_CC
 (cd "$root" && blood build bqweb --emit cdylib --target wasm32-unknown-unknown -o "$page/bqweb.wasm")
 cp "$root/apps/bqweb/index.html" "$root/apps/bqweb/bqweb.js" "$root/apps/bqweb/card.js" "$root/LICENSE" "$page/"
 cat "$root/COPYRIGHT" "$root"/vendor/*/LICENSE > "$page/COPYRIGHT"
