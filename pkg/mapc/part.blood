@@ -9,24 +9,31 @@ struct Part {
     pub entity: u64
     /// The point that it turns around, if it has a brush that says so. Its solids are where they are as seen from there.
     pub origin: Option<bsp.Point> = .None
+    /// Whether the game turns it although nothing in it says so. Then its box has to hold it whichever way it's turned.
+    pub is_turned: bool = false
+    /// Which of its trees have its brushes in them, as bits. The others are empty.
+    pub hulls: u32 = std.u32.MAX
     /// In the order of the map.
     pub solids: Vec<Solid> = []
 }
 
 /// Goes through the brushes of a map. The first part is the world, even if it has none.
-fn parts_of(map: mapfile.Map, mut warnings: Vec<Warning>) -> Vec<Part> {
-    let parts = [Part { entity: 0 }]
+fn parts_of(map: mapfile.Map, mut warnings: Vec<Warning>, game: bsp.Game = .Quake) -> Vec<Part> {
+    let parts = [Part { entity: 0, hulls: if map.entities.is_empty() { std.u32.MAX } else { hulls_of(map.entities[0].keys) } }]
     for i in 0..map.entities.len() {
         let entity = map.entities[i]
         if entity.brushes.is_empty() { continue }
         let class = entity.keys.get("classname") ?? []
         let role = if i == 0 { Role.World } else { role_of(class) }
+        if role is .Door && game != .Quake2 { role = .Moves }
         let solids: Vec<Solid> = []
-        for brush in entity.brushes { if solid_of(brush, mut warnings) is .Some(solid) { solids.push(solid) } }
+        for brush in entity.brushes { if solid_of(brush, game, mut warnings) is .Some(solid) { solids.push(solid) } }
         let origin: Option<bsp.Point> = .None
         if role is .Moves {
             origin = origin_of(entity, solids, mut warnings)
-            parts.push(Part { entity: i, origin })
+            let is_turned = origin is .None && game != .Quake2 && std.bytes.starts_with(class, "rotate_")
+            if is_turned { origin = origin_of_target(map, entity, mut warnings) }
+            parts.push(Part { entity: i, origin, is_turned: is_turned && origin is .Some(_), hulls: hulls_of(entity.keys) })
         } else {
             warn_of_origins(solids, mut warnings)
         }
@@ -34,13 +41,33 @@ fn parts_of(map: mapfile.Map, mut warnings: Vec<Warning>) -> Vec<Part> {
         let mirrors = entity.keys.get("_mirrorinside")
         for solid in move solids {
             solid.entity = i
-            if !role.settle(mut solid) { continue }
+            if !(role is .Door) && solid.contents & bsp.quake2.AREA_PORTAL != 0 {
+                warnings.push(Warning { line: solid.line, text: "this brush is an area portal, but only a `func_areaportal` can be one, so it's a hint" })
+            }
+            if !role.settle(mut solid, game) { continue }
             if mirrors is .Some(value) { solid.is_two_sided = role.has_inside(solid.kind) && words.atof(value).trunc() != 0.0 }
+            solid.shows_all = whole_number(entity.keys, "_noclipfaces") != 0
             if origin is .Some(p) { solid.centre_on(p) }
+            solid.order = order_of(entity.keys)
             parts[into].solids.push(solid)
         }
     }
+    // Those of the same order stay as they are in the map.
+    for part in mut parts { part.solids.sort_by_key { solid => solid.order } }
     parts
+}
+
+/// Which brushes are drawn where several lie on the same place: those with the highest `_chop_order`. `_chop` with 0 is
+/// an older way to say 1.
+priv fn order_of(keys: bsp.Entity) -> i32 {
+    if keys.get("_chop_order") is .Some(_) { return whole_number(keys, "_chop_order") }
+    if keys.get("_chop") is .Some(_) && whole_number(keys, "_chop") == 0 { 1 } else { 0 }
+}
+
+/// The trees that `_hulls` asks for. The first bit is for what's seen. Without any, it's all of them.
+priv fn hulls_of(keys: bsp.Entity) -> u32 {
+    let hulls = whole_number(keys, "_hulls")
+    if hulls <= 0 { std.u32.MAX } else { hulls.to_u32() }
 }
 
 /// The world doesn't turn, and neither does what joins it.
@@ -64,12 +91,14 @@ priv enum Role {
     Illusion
     /// The same, but it's no detail, and nobody sees through them.
     Veil
+    /// They join it as the opening between two areas, which a door can close. Only Quake II has those.
+    Door
     /// They stay together, for the game to show, move or touch.
     Moves
 }
 
 /// Whether an entity of this class only holds brushes for the world. There's nothing left of it in a level.
-fn joins_the_world(class: [u8]) -> bool { !(role_of(class) is .Moves) }
+fn joins_the_world(class: [u8]) -> bool { !(role_of(class) is .Moves | .Door) }
 
 priv fn role_of(class: [u8]) -> Role {
     for (name, role) in [
@@ -79,6 +108,7 @@ priv fn role_of(class: [u8]) -> Role {
         ("func_detail_fence", .Fence),
         ("func_detail_illusionary", .Illusion),
         ("func_illusionary_visblocker", .Veil),
+        ("func_areaportal", .Door),
     ] {
         if std.bytes.eq(class, name) { return role }
     }
@@ -86,19 +116,31 @@ priv fn role_of(class: [u8]) -> Role {
 }
 
 /// Makes a brush what its entity wants. The answer is whether it takes part in the trees at all.
-priv fn Role.settle(role: Role, mut solid: Solid) -> bool {
+priv fn Role.settle(role: Role, mut solid: Solid, game: bsp.Game) -> bool {
     if solid.kind is .Origin { return false }
-    // Only the world has space to fill or to divide. Anything that moves is a thing.
+    if role is .Door {
+        solid.kind = .Hint
+        solid.contents = bsp.quake2.AREA_PORTAL
+        solid.hidden = [false for _ in solid.sides]
+        return true
+    }
+    let is_liquid = solid.kind.is_liquid()
+    // Only the world has space to divide. Anything that moves is a thing, but in Quake II that can be water.
     if role is .Moves && !(solid.kind is .Clip) {
         if solid.kind is .Hint { return false }
-        if !(solid.kind is .Fence) { solid.kind = .Solid }
+        if !(solid.kind is .Fence) && game != .Quake2 { solid.kind = .Solid }
     }
     if role is .Fence && solid.kind is .Solid { solid.kind = .Fence }
     if role is .Illusion && solid.kind is .Solid | .Fence | .Sky { solid.kind = .Illusion }
     if role is .Veil && !(solid.kind is .Clip | .Hint) { solid.kind = .Veil }
-    solid.is_two_sided = solid.kind.is_seen_from_inside()
     // Hints and sky are where a level is divided and where it ends, whatever they are written in.
-    solid.is_detail = role is .Detail | .Fence | .Illusion && !(solid.kind is .Hint | .Sky)
+    let is_sky = solid.kind is .Sky || game == .Quake2 && solid.looks.any({ look => look.info.flags & bsp.quake2.SKY != 0 })
+    let can_be_detail = !(solid.kind is .Hint | .Veil) && !is_sky
+    solid.is_detail = can_be_detail && (role is .Detail | .Fence | .Illusion || solid.contents & bsp.quake2.DETAIL != 0)
+    if game == .Quake2 { solid.contents = solid.bits_now() }
+    // In Half-Life, water is often a thing, and one can swim in that.
+    let is_pool = is_liquid && role is .Moves && game == .HalfLife
+    solid.is_two_sided = solid.kind.is_seen_from_inside() || is_pool || solid.contents & bsp.quake2.MIST != 0
     true
 }
 

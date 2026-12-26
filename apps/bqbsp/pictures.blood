@@ -1,0 +1,194 @@
+/// Finds what a map's textures look like, and says which of them it doesn't find.
+namespace bqbsp
+
+/// The textures that a map can have: those in WADs, or for Quake II files of their own.
+struct Pictures {
+    game: bsp.Game
+    /// In the order to look through them.
+    archives: Vec<wad.Archive> = []
+    /// Where Quake II's files are, the best first.
+    folders: disk.SearchPath = disk.SearchPath { folders: [] }
+    /// What those say, by the names of the textures. `None` for one that isn't there, or that's damaged.
+    wals: Map<Vec<u8>, Option<Wal>> = Map.new()
+    /// A line for each WAD that can't be used.
+    warnings: Vec<str> = []
+}
+
+/// What a file of Quake II's says of its texture, but for the picture.
+priv struct Wal {
+    width: u32
+    height: u32
+    surface: mapfile.Surface
+    /// The texture that comes after it, if it moves.
+    next: Vec<u8>
+}
+
+/// Where to look for textures: what the command line says, and the map's path.
+priv struct Places {
+    map: std.path.OsPath
+    wads: Vec<std.path.OsPath> = []
+    folders: Vec<std.path.OsPath> = []
+}
+
+/// Opens the chosen WADs, and then those that the map names. For Quake II, it only finds out where to look.
+priv fn open_pictures(map: mapfile.Map, game: bsp.Game, places: Places, mut inputs: Inputs) -> Pictures needs { std.sys.Fs } {
+    let p = Pictures { game }
+    if game == .Quake2 {
+        let own = disk.game_folder(places.map)
+        // A mod's folder is beside that of the game.
+        let original = own.join_str("../baseq2")
+        p.folders.folders = places.folders.clone()
+        p.folders.folders.push(own)
+        p.folders.folders.push(original)
+        return p
+    }
+    for wad in places.wads { p.open_wad(wad, wad.display_safe(), mut inputs) }
+    let shown = places.map.display_safe()
+    match wad_names(map) {
+        .Some(names) => for name in names { p.open_wad(inputs.find(places, name), "$shown: ${name.display_safe()}", mut inputs) }
+        .None => {
+            let same_name = beside(places.map, "wad")
+            inputs.note(same_name)
+            if state_of(same_name) is .Some(_) { p.open_wad(same_name, same_name.display_safe(), mut inputs) }
+        }
+    }
+    p
+}
+
+/// The WADs that the world names, with `;` between them. Some maps have them under `_wad`, which keeps the key out of
+/// the engine's sight. `None` if there's no such key.
+priv fn wad_names(map: mapfile.Map) -> Option<Vec<std.path.OsPath>> {
+    if map.entities.is_empty() { return .None }
+    let keys = map.entities[0].keys
+    let value = keys.get("_wad") ?? keys.get("wad")?
+    let names: Vec<std.path.OsPath> = []
+    let start: u64 = 0
+    for i in 0..value.len() + 1 {
+        if i < value.len() && value[i] != ';' { continue }
+        if i > start { names.push(path_in(value[start..i])) }
+        start = i + 1
+    }
+    .Some(names)
+}
+
+/// Opens one, which the warning calls `shown`.
+fn Pictures.open_wad(mut p: Pictures, path: std.path.OsPath, shown: str, mut inputs: Inputs) needs { std.sys.Fs } {
+    try {
+        let archive = wad.Archive.from_bytes(inputs.read(path)?)?
+        if archive.has_palettes == (p.game == .HalfLife) {
+            p.archives.push(archive)
+        } else if archive.has_palettes {
+            p.warnings.push("$shown: this WAD is for Half-Life, whose textures have colours that this game can't show")
+        } else {
+            p.warnings.push("$shown: this WAD isn't for Half-Life, where each texture needs colours of its own")
+        }
+    } catch {
+        std.sys.IoError { kind, .. } => p.warnings.push("$shown: ${reason(kind)}")
+        e => p.warnings.push("$shown: ${e.message()}")
+    }
+}
+
+/// Reads what isn't known yet of a map's textures, and tells its sides what they have to know of them: for some, how
+/// large the picture is, and in Quake II what it does to a brush.
+fn Pictures.meet(mut p: Pictures, mut map: mapfile.Map, mut inputs: Inputs) needs { std.sys.Fs } {
+    if p.game == .Quake2 { p.read_wals(names_in_map(map, p.game), mut inputs) }
+    for entity in mut map.entities {
+        for brush in mut entity.brushes {
+            for side in mut brush.sides {
+                let name = mapc.texture_name(side.texture, p.game)
+                if side.axes is .Primitive { .. } && p.size_of(name) is .Some((width, height)) { side = side.sized(width, height) }
+                if side.surface.is_none() && p.wal(name) is .Some(wal) {
+                    side.surface = .Some(wal.surface)
+                }
+            }
+        }
+    }
+}
+
+priv fn names_in_map(map: mapfile.Map, game: bsp.Game) -> Vec<Vec<u8>> {
+    let names: Set<Vec<u8>> = Set.new()
+    for entity in map.entities { for brush in entity.brushes { for side in brush.sides { let _ = names.insert(mapc.texture_name(side.texture, game)) } } }
+    names.items_view().to_vec()
+}
+
+/// Reads these files, and those of the pictures that come after them in a texture that moves.
+fn Pictures.read_wals(mut p: Pictures, move names: Vec<Vec<u8>>, mut inputs: Inputs) needs { std.sys.Fs } {
+    let wanted = move names
+    while !wanted.is_empty() {
+        let paths: Set<str> = Set.new()
+        for name in wanted { if !p.wals.contains(name) { let _ = paths.insert(wal_path(name)) } }
+        let places = p.folders.find(paths)
+        for path in paths.items_view() {
+            if places.lookup(path) is .Some(place) {
+                let file = if disk.split_archive_path(place) is .Some((archive, _)) { archive } else { place }
+                inputs.note(file)
+            } else if !p.folders.folders.is_empty() {
+                inputs.note(p.folders.folders[0].join_str(path))
+            }
+        }
+        let files = p.folders.read(paths)
+        let more: Vec<Vec<u8>> = []
+        for name in wanted {
+            if p.wals.contains(name) { continue }
+            let wal: Option<Wal> = if files.bytes.get_view(wal_path(name)) is .Some(file) { read_wal(file.view_of()) } else { .None }
+            if wal is .Some(found) && !found.next.is_empty() { more.push(found.next.clone()) }
+            p.wals.insert(name.clone(), wal)
+        }
+        wanted = more
+    }
+}
+
+priv fn read_wal(file: [u8]) -> Option<Wal> {
+    let wal = wad.Wal.from_bytes(file)?
+    let surface = mapfile.Surface { contents: wal.contents, flags: wal.flags, value: wal.value }
+    .Some(Wal { width: wal.width, height: wal.height, surface, next: mapc.texture_name(wal.next, .Quake2) })
+}
+
+priv fn wal_path(name: [u8]) -> str { "textures/${std.text.from_utf8_lossy(name)}.wal" }
+
+/// What Quake II's file for this texture says.
+fn Pictures.wal(p: Pictures, name: [u8]) -> Option<Wal> { p.wals.get(name.to_vec()) ?? .None }
+
+/// The texture that Quake II shows after this one, if that's there.
+fn Pictures.after(p: Pictures, name: [u8]) -> Option<Vec<u8>> {
+    let next = p.wal(name)?.next
+    if p.wal(next).is_some() { .Some(next) } else { .None }
+}
+
+/// The first texture with that name that has a picture. Quake II's levels have none in them.
+fn Pictures.texture(p: Pictures, name: [u8]) -> Option<bsp.Texture> from { p } {
+    for i in 0..p.archives.len() { if p.archives[i].texture(name) is .Some(texture) && texture.mips.is_some() { return .Some(texture) } }
+    .None
+}
+
+/// How wide and high a texture is.
+fn Pictures.size_of(p: Pictures, name: [u8]) -> Option<(u32, u32)> {
+    if p.wal(name) is .Some(wal) { return .Some((wal.width, wal.height)) }
+    let texture = p.texture(name)?
+    .Some((texture.width, texture.height))
+}
+
+/// A line for each texture that isn't found, with the first place that uses it. If none is, one line says it for all of
+/// them.
+fn Pictures.missing(p: Pictures, map: mapfile.Map, shown: str, sources: Sources) -> Vec<str> {
+    let seen: Set<Vec<u8>> = Set.new()
+    let missing: Vec<str> = []
+    let is_any_there = !p.archives.is_empty()
+    let who = if p.game == .Quake2 { "no folder" } else { "no WAD" }
+    for entity in map.entities {
+        for brush in entity.brushes {
+            for side in brush.sides {
+                let name = mapc.texture_name(side.texture, p.game)
+                if !seen.insert(name.clone()) { continue }
+                if p.size_of(name).is_some() {
+                    is_any_there = true
+                } else if mapc.is_drawn(name, p.game) {
+                    missing.push("${sources.place(side.line)}: $who has the texture `${std.text.from_utf8_lossy(side.texture)}`")
+                }
+            }
+        }
+    }
+    if is_any_there || missing.is_empty() { return missing }
+    if p.game != .Quake2 { return ["$shown: no WAD to look for its textures in"] }
+    ["$shown: none of its textures is there, so nobody knows what they do: `--game-folder` can say where `textures` or `pak0.pak` is"]
+}

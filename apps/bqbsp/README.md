@@ -1,6 +1,6 @@
 # bqbsp
 
-This turns the `.map` from an editor into a level that Quake can play, and says what's in it and what's wrong with it, such as a hole:
+This turns the `.map` from an editor into a level for Quake, Hexen II, Half-Life or Quake II, and says what's in it and what's wrong with it, such as a hole:
 
 ```bash
 blood build bqbsp.main
@@ -30,7 +30,33 @@ That writes `room.bsp` beside the map, or wherever `-o FILE` says. It's still wi
 
 It uses every core. LibreQuake's largest level takes about a second.
 
-A level can be too large for Quake's own format, which has 16 bits for most numbers. Then it's written as BSP2, with a warning. FTEQW, QuakeSpasm, Ironwail and the re-release read that, but the first engines don't. With `--only-version-29` such a level isn't written, and the exit status is 1.
+| Option | |
+|---|---|
+| `-o`, `--output FILE` | Where to write the level, instead of beside the map |
+| `--game GAME` | `quake`, `hexen2`, `half-life` or `quake2` |
+| `--game-folder DIR` | A folder to look for textures in. It can be repeated |
+| `--wad FILE` | A WAD to look in first. It can be repeated |
+| `--original-format` | Fails if the level is too large for the game's own format |
+| `--no-pictures` | Writes only the names and sizes of textures, for engines that find the pictures in WADs |
+| `--brush-list` | Puts the brushes into the level too, for engines such as FTEQW, where boxes of any size can collide with them |
+| `--only-entities` | Puts the map's entities into the level that's there already, which keeps its light |
+| `--leaktest` | Fails if the level has a hole |
+| `--opaque-liquids` | Nobody sees into liquids or out of them |
+| `--watch` | Makes the level again whenever the map has changed |
+
+## Which game
+
+TrenchBroom writes the game into the first line of a map, as in `// Game: Half-Life`, and `bqbsp` believes that. `--game` says it for a map without such a line, or another one. Without either, the level is for Quake.
+
+A level can be too large for the game's own format, which has 16 bits for most numbers. For Quake and Hexen II it's then written as BSP2, and for Quake II as QBISM, with a warning. FTEQW, QuakeSpasm, Ironwail and the re-release read BSP2, but the first engines don't. With `--original-format` such a level isn't written, and the exit status is 1. Half-Life has no larger format, so there it's always like that.
+
+## Layers
+
+TrenchBroom can leave a layer out when it exports a map, but the map that it saves still has everything. So `bqbsp` leaves out what's in such a layer itself, and says how much that was. Notes to yourself can stay in the map this way.
+
+## New entities for an old level
+
+Light takes long, and moving a monster changes none of it. `--only-entities` reads the map and puts only its entities into the level that's there. All else in the file stays, light too. If the map has another number of things made of brushes than the level, it has to be made again, and nothing is written.
 
 ## Each time the map is saved
 
@@ -101,16 +127,28 @@ Only the level's own map can bring in others. A `misc_external_map` in one of th
 
 ## Textures
 
+This is for Quake, Hexen II and Half-Life. [Quake II](#quake-iis-textures) has a file for each texture.
+
 An editor writes only the names of the textures into a map. The pictures are in WAD files, and the key `wad` of the world names those:
 
 ```text
 "wad" "../wads/stone.wad;../wads/metal.wad"
 ```
 
-`bqbsp` looks for each of them from the map's folder. If it isn't there, it looks for a file of that name beside the map, since the path is often from somebody else's computer. `--wad FILE` names one more, and can be repeated. Those come first, so their textures replace others with the same name.
+`bqbsp` looks for each of them from the map's folder. If it isn't there, it looks in the folders that `--game-folder` names, and then for a file of that name beside the map, since the path is often from somebody else's computer. A map without that key gets the WAD that has the map's own name, if there's one beside it. `_wad` is the same key, but Half-Life doesn't see it and look for the WADs too. `--wad FILE` names one more, and can be repeated. Those come first, so their textures replace others with the same name.
 
-It warns about a WAD that it can't open, and about each texture that no WAD has a picture of, with the first line that uses it. Such a texture is chequered in the level, so it still works everywhere.
+It warns about a WAD that it can't open, and about each texture that no WAD has a picture of, with the first line that uses it. Such a texture is chequered in the level, so it still works everywhere. The WADs of Half-Life have colours of their own for each texture, so they don't fit the other games, nor the other way round.
 
 A texture whose name starts with `+0` moves, and one with `+a` is for a button that has been pressed. The other pictures of that kind come into the level too, though the map doesn't name them.
 
-Some names never need a picture, because they only tell the compiler something: `clip`, `skip`, `hint`, `hintskip`, `origin`, `*waterskip`, `*slimeskip` and `*lavaskip`.
+Some names never need a picture, because they only tell the compiler something: `clip`, `skip`, `hint`, `hintskip`, `origin`, `*waterskip`, `*slimeskip` and `*lavaskip`. In Half-Life, `null` and `bevel` are such names too, and liquids start with `!` instead.
+
+## Quake II's textures
+
+A level for Quake II has only the names of its textures. But their files, such as `textures/e1u1/floor1_1.wal`, say what a brush with that texture is filled with, and which picture comes next if it moves. So `bqbsp` has to find them. It looks in the folders that `--game-folder` names, in the folder of the game that the map is in, and in `baseq2` beside that, each with its `.pak` files:
+
+```bash
+./bqbsp --game-folder ~/quake2/baseq2 room.map
+```
+
+If a side in the map has numbers of its own, those count.

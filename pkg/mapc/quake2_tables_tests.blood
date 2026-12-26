@@ -1,0 +1,122 @@
+namespace mapc
+
+/// The same map, where each brush is filled with something that Quake II knows.
+priv fn filled_at_random(mut t: std.Tape, move map: mapfile.Map) -> mapfile.Map {
+    let known = [
+        bsp.quake2.SOLID, bsp.quake2.SOLID | bsp.quake2.DETAIL, bsp.quake2.WINDOW, bsp.quake2.AUX, bsp.quake2.MIST, bsp.quake2.LAVA,
+        bsp.quake2.WATER | bsp.quake2.CURRENT_0, bsp.quake2.PLAYER_CLIP, bsp.quake2.LADDER | bsp.quake2.DETAIL,
+    ]
+    for entity in mut map.entities {
+        for brush in mut entity.brushes {
+            let contents = known[t.pick(known.len())]
+            for side in mut brush.sides { side.surface = .Some(mapfile.Surface { contents, flags: 0, value: 0 }) }
+        }
+    }
+    map
+}
+
+/// The brush with these sides, and what fills it.
+priv fn told(brush: mapfile.Brush, contents: i32) -> mapfile.Brush {
+    let same = brush.clone()
+    for side in mut same.sides { side.surface = .Some(mapfile.Surface { contents, flags: 0, value: 0 }) }
+    same
+}
+
+priv fn level_of_quake2(map: mapfile.Map) -> bsp.Level needs { std.tasks.Tasks } { compile(map, .Quake2).level(map).level }
+
+/// The leaf of the world where a place is.
+priv fn leaf_with(l: bsp.Level, place: bsp.Point) -> bsp.Leaf {
+    let at = l.models[0].root
+    loop {
+        match at {
+            .Leaf(i) => { return l.leaves[i.to_u64()] }
+            .Node(i) => {
+                let node = l.nodes[i.to_u64()]
+                let plane = l.planes[node.plane.to_u64()]
+                at = if bsp.Point.from_vec3(plane.normal).dot(place) >= plane.dist.to_f64() { node.front } else { node.back }
+            }
+        }
+    }
+}
+
+/// How far a place is inside of a brush of the level.
+priv fn depth_in(l: bsp.Level, brush: bsp.Brush, place: bsp.Point) -> f64 {
+    let depth = std.f64.INFINITY
+    for i in brush.first_side..brush.first_side + brush.side_count {
+        let plane = l.planes[l.brush_sides[i.to_u64()].plane.to_u64()]
+        depth = std.num.min(depth, plane.dist.to_f64() - bsp.Point.from_vec3(plane.normal).dot(place))
+    }
+    depth
+}
+
+/// What's wrong with the brushes of a leaf for somebody at this place, or nothing.
+priv fn mistake_in_leaf(l: bsp.Level, place: bsp.Point) -> str {
+    let leaf = leaf_with(l, place)
+    let is_solid = leaf.contents == bsp.quake2.SOLID
+    let listed = [l.leaf_brushes[i.to_u64()] for i in leaf.first_brush..leaf.first_brush + leaf.brush_count]
+    for number in listed {
+        let contents = l.brushes[number.to_u64()].contents
+        if is_solid != (contents & bsp.quake2.SOLID != 0) { return "$place: a brush with $contents is in a leaf with ${leaf.contents}" }
+        // An engine only looks at the brushes of a leaf that has the bits that it asks for.
+        let bits = contents & ~(bsp.quake2.DETAIL | bsp.quake2.WINDOW | bsp.quake2.LAVA | bsp.quake2.SLIME | bsp.quake2.WATER)
+        if !is_solid && leaf.contents & bits != bits { return "$place: the leaf has ${leaf.contents}, and its brush $contents" }
+    }
+    ""
+}
+
+test "whoever is inside of a brush is in a leaf that lists it" (seed: u64) {
+    provide { std.tasks.PoolTasks } {
+        verify.property(seed: seed * 10, trials: 10) { mut t =>
+            let world = entity_of("worldspawn", [random_brush(mut t) for _ in 0..8])
+            let l = level_of_quake2(filled_at_random(mut t, mapfile.Map { entities: [world] }))
+            [random_point(mut t, 200) for _ in 0..200].all { place =>
+                assert mistake_in_leaf(l, place) == ""
+                let leaf = leaf_with(l, place)
+                let listed = [l.leaf_brushes[i.to_u64()] for i in leaf.first_brush..leaf.first_brush + leaf.brush_count]
+                for i in 0..l.brushes.len() {
+                    // In solid space nobody asks for the others.
+                    if leaf.contents == bsp.quake2.SOLID && l.brushes[i].contents & bsp.quake2.SOLID == 0 { continue }
+                    if depth_in(l, l.brushes[i], place) > 0.1 && !listed.contains(i.to_u32()) { return false }
+                }
+                true
+            }
+        }
+    }
+}
+
+test "all sides of a brush have a texture, also those that only bevel it" {
+    provide { std.tasks.PoolTasks } {
+        let pillar = brush_of(pillar_sides(8), "wall")
+        let l = level_of_quake2(mapfile.Map { entities: [entity_of("worldspawn", [told(pillar, bsp.quake2.SOLID)]), thing_at("100 0 0")] })
+        assert l.brushes.len() == 1 && l.brushes[0].side_count >= 10
+        assert l.brush_sides.all { side => side.tex_info.is_some() }
+        assert l.models[0].low.x == -32.0 && l.clip_nodes.is_empty()
+    }
+}
+
+test "a leaf in a window isn't solid, so engines draw what's in it" {
+    provide { std.tasks.PoolTasks } {
+        let window = told(block([0.0, 0.0, 0.0], [32.0, 32.0, 32.0], "glass"), bsp.quake2.WINDOW)
+        let l = level_of_quake2(mapfile.Map { entities: [entity_of("worldspawn", [window]), thing_at("100 0 0")] })
+        let leaf = leaf_with(l, bsp.point(16.0, 16.0, 16.0))
+        assert leaf.contents == bsp.quake2.WINDOW | bsp.quake2.DETAIL && leaf.brush_count == 1 && l.faces.len() == 6
+    }
+}
+
+test "a brush whose sides are all to be skipped isn't there" {
+    provide { std.tasks.PoolTasks } {
+        let brush = block([0.0, 0.0, 0.0], [32.0, 32.0, 32.0], "skip")
+        for side in mut brush.sides { side.surface = .Some(mapfile.Surface { contents: bsp.quake2.SOLID, flags: bsp.quake2.SKIP, value: 0 }) }
+        let l = level_of_quake2(mapfile.Map { entities: [entity_of("worldspawn", [brush]), thing_at("100 0 0")] })
+        assert l.brushes.is_empty() && l.faces.is_empty()
+    }
+}
+
+test "a level for Quake II is the same however many cores there are" (seed: u64) {
+    verify.property(seed: seed * 5, trials: 5) { mut t =>
+        let map = filled_at_random(mut t, random_map(mut t))
+        let alone = provide { std.tasks.Tasks.Deterministic } { level_of_quake2(map).to_bytes(.Quake2) ?? [] }
+        let together = provide { std.tasks.PoolTasks } { level_of_quake2(map).to_bytes(.Quake2) ?? [] }
+        !alone.is_empty() && alone == together
+    }
+}

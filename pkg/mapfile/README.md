@@ -24,10 +24,13 @@ The three points lie on the side's plane, clockwise as seen from outside. The nu
 |---|---|
 | [map.blood](map.blood) | The map, its entities and their brushes |
 | [side.blood](side.blood) | One side: its points, and how its texture lies on it |
+| [layers.blood](layers.blood) | Leaves out what TrenchBroom's layers say isn't for the level |
 | [reader.blood](reader.blood) | Words, numbers and strings, and what's wrong with a map |
 
 It gives the numbers as they are written, and doesn't say whether a brush makes sense. Only text that isn't a map is refused.
 
 Strings are read as in a level, so `\"` is a quote and `\n` ends a line. A path in Windows' style can have those by accident: `C:\textures\new.wad` comes out with a tab and a line's end in it, and whoever opens the file has to turn them back.
 
-It reads Quake's own format and Valve's, version 220. Quake II's maps are read too, without the three numbers that they have after the scale. The formats of Quake III's editors, with `brushDef` or curved patches, are refused.
+It reads Quake's own format and Valve's, version 220. The sides of Quake II's maps have three more numbers after the scale, which say what fills the brush, how the side looks and how brightly it shines: `surface` has them. In the format of Quake III's newer editors, with `brushDef`, a texture lies by its own size. `sized` works out the directions once you know that. Curved patches are refused, since none of these games has any.
+
+TrenchBroom writes the game into a comment at the top, and `game_named` finds it there.

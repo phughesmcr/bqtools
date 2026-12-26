@@ -3,15 +3,15 @@
 Turns the brushes of a map into a level: the trees that an engine asks what is where, and the surfaces that it draws. A brush is the space behind all of its sides, and an engine can't work with that: it would have to go through all of them to find out what is at one point. A tree answers with a few questions. This never touches a file. You bring the map, as [mapfile](../mapfile/README.md) reads it, and put the pictures of the textures in.
 
 ```text
-let compiled = mapc.compile(map)                       // uses every core, so it needs `std.tasks.Tasks`
+let compiled = mapc.compile(map, .Quake)               // or .Hexen2, .HalfLife, .Quake2. Uses every core, so it needs `std.tasks.Tasks`
 compiled.warnings[0].line                              // what's odd in the map, and where
 
 let world = compiled.parts[0]                          // then the doors, lifts and so on
 world.seen.find(bsp.point(0.0, 0.0, 24.0)).contents    // `bsp.EMPTY`, `bsp.SOLID`, `bsp.WATER` ...
-world.player.find(bsp.point(0.0, 0.0, 24.0))           // solid where a player can't be
+world.clips[0].find(bsp.point(0.0, 0.0, 24.0))         // solid where a player can't be
 
 compiled.leak                                          // the way out, if the level has a hole
-world.seen.portals(.Clear)                             // where one can see from room to room, for `vis`
+compiled.portals(.Clear)                               // where one can see from room to room, for `vis`
 
 let made = compiled.level(map)                         // made.level is a `bsp.Level`, still without light
 made.textures                                          // the names of the pictures that it needs, in order
@@ -23,6 +23,7 @@ made.wishes                                            // what is asked of the l
 | File | |
 |---|---|
 | [kind.blood](kind.blood) | What the names of textures say about a brush |
+| [quake2.blood](quake2.blood) | What the numbers on its sides say instead, in Quake II |
 | [plane.blood](plane.blood) | Gives planes numbers, so that equal ones are the same |
 | [polygon.blood](polygon.blood) | Flat shapes and boxes |
 | [solid.blood](solid.blood) | The shape of a brush, and what can be wrong with it |
@@ -54,12 +55,17 @@ made.wishes                                            // what is asked of the l
 | [bounds.blood](bounds.blood) | The boxes around leaves and nodes |
 | [wishes.blood](wishes.blood) | What a brush asks of the light |
 | [level.blood](level.blood) | Puts it all into the tables of a level |
+| [entities.blood](entities.blood) | The entities that the level keeps |
+| [brushes.blood](brushes.blood) | The brushes as a list, for engines that collide with them |
+| [place.blood](place.blood) | The leaves that a brush reaches into |
+| [quake2_tables.blood](quake2_tables.blood) | The tables that only Quake II has |
+| [area.blood](area.blood) | The areas that its doors close off |
 | [compile.blood](compile.blood) | Takes a map through all of this |
 | [testing/](testing/random_tests.blood) | Maps made up at random, and [the long way to find out what is at a point](testing/slow_tests.blood) |
 
 ## What a brush is
 
-The first of its sides whose texture says anything decides. But one side with `{...` is enough to make a solid brush a fence.
+The first of its sides whose texture says anything decides. But one side with `{...` is enough to make a solid brush a fence. [Half-Life and Quake II](#the-four-games) have more to say.
 
 | Texture | |
 |---|---|
@@ -84,11 +90,47 @@ Where brushes overlap, solid comes first, then sky, lava, slime and water. Brush
 
 Whatever else has brushes is a part of its own, in which liquids and sky are solid. If one of its brushes is an `origin`, its model is written as seen from there, and the entity gets the key `origin`, so a mod can turn it around that point.
 
-Liquids of the world and the brushes of a `func_illusionary_visblocker` are seen from the inside too. The key `_mirrorinside` changes that: `1` for fences, for what nothing collides with and for all that moves, and `0` for none.
+Some keys change what an entity's brushes do, or those of the world:
+
+| Key | |
+|---|---|
+| `_mirrorinside` | Liquids of the world and the brushes of a `func_illusionary_visblocker` are seen from the inside too. With `1`, so are fences, what nothing collides with and all that moves, and with `0` nothing is |
+| `_noclipfaces` | With `1`, fences that touch keep the sides between them |
+| `_chop_order` | Where two brushes overlap, the one with the higher number is seen. It's 0 without this key |
+| `_chop` | With `0`, the same as `_chop_order` with `1` |
+| `_hulls` | Which trees the brushes are in, as bits: 1 for what's seen, 2 for the first one to collide with, 4 for the second and so on. With `0` they are in all |
+
+What an editor notes for itself, under keys such as `_tb_layer`, isn't in the level.
 
 A `misc_external_map` stands for the brushes of another map. Since `mapc` never touches a file, whoever reads that map puts them in first: `placement_of` tells from the entity's keys where they go, and `put` gives each brush as it is there, with its textures.
 
 No brush stops a map from being compiled. One without an inside, or that never ends, is left out, and so is a side whose three points are on one line. A brush whose sides disagree counts as what the first says, as in ericw-tools. Each of these gives a warning with its line.
+
+## The four games
+
+Hexen II, Half-Life and Quake II came from Quake, and their levels are made in the same way. This is where they differ:
+
+- **Things have other sizes.** Quake has two trees to collide with, Half-Life three, and Hexen II five. In Hexen II the last two are as its mission pack has them, for boxes of 16 and of 56 units, and not as in the first release.
+- **Half-Life** starts the name of a liquid with `!`, and its water can flow: `!cur_90` pushes to the north. `null` is a side that isn't drawn.
+- **Quake II** doesn't look at names. Each side has numbers that say what fills the brush, how it looks and how brightly it shines. If the map leaves them out, the texture's own file has them, and whoever calls this puts them in.
+
+In Quake II, anything collides with the brushes themselves, so a level has all of them, and each leaf knows which ones reach into it. For that, each brush goes down the finished tree, and is cut in two wherever a node divides it:
+
+```text
+          A                            leaf   brushes
+   +------+-----------+
+   |  1   |     2     |                 1     box
+   |   +--+--+        |                 2     box, lamp
+   |   | box |  lamp  |
+   |   +--+--+   o    |
+   +------+-----------+
+```
+
+Solid space is many leaves then, one for each list of brushes that some of it has. Edges get bevels as in the trees to collide with, so that a box of any size slides around them.
+
+A `func_areaportal` is a door between two areas. While it's closed, the game tells a player nothing of what's behind it. Its brush has to fill a doorway, so that it touches one area on each side. Otherwise there's a warning with its line. The entity stays in the level, with its number as `style`.
+
+An engine for the other games can collide with brushes as well, if the level has them in an extra table: `brush_list` makes that one.
 
 ## A tree
 
@@ -138,7 +180,7 @@ From the outermost leaf it goes through every opening to the next one, and stops
 - **Detail doesn't keep the outside out**, as in ericw-tools: a hole that's only closed by a lamp is a hole. Water doesn't either.
 - **Sky does, wherever it's written**: also in a `func_detail`, and also if detail sticks into it.
 - **A gap has to be wider than 0.2 units** to be a hole. Brushes that are turned don't always meet, since editors round their corners. No player could tell, but water would find every crack. id's compiler for Quake 2 and ericw-tools have the same limit. LibreQuake's `lqdm3` has a crack of 0.19. The space in a crack can go on where the two brushes end, and is as wide as the room there. So whoever comes into a space that thin may only go straight across it.
-- **A thing at `0 0 0` says nothing**, because one without a place would be there too. If nothing at all is in the level, nobody can say which side is the inside, and there's a warning.
+- **A thing at `0 0 0` says nothing**, because one without a place would be there too. If nothing at all is in the level, nobody can say which side is the inside, and there's a warning. A light with `_surface` stands for others, so its place says nothing either, and nor does that of a thing with `_nofill` `1`.
 
 ## The second tree
 
@@ -261,6 +303,11 @@ Engines allow few of these nodes, and many parts of such a tree are the same. So
 
 What a mod or a player can notice is as in other compilers. These are different:
 
+- **`skip` hides one side of a liquid in Quake II**, and that's all it does. With ericw-tools and id's compiler the liquid goes on past that side, up to the next wall.
+- **Clips don't divide a level for Quake II.** A leaf says that there's a clip if a part of it has one. An engine then asks the brushes, so nobody can walk any less far. But the level has fewer leaves.
+- **Bevels have a texture in Quake II**, that of the nearest side. id's engine would read before the start of a table for a side without one.
+- **Solid leaves are only solid in Quake II**, also if the brush is a ladder or detail. The brush still says so itself. An engine skips a leaf only if it's nothing but solid.
+- **The box of a model that turns** holds it whichever way it's turned, if its class starts with `rotate_`. ericw-tools takes the longest side of it, so the corners can stick out and go missing.
 - **Clip nodes are shared.** The compilers of id and ericw write every node of these trees by itself. Engines only follow the numbers from one node to the next, so they can't tell.
 - **`skip` on the first side of a brush of water** leaves it water. In ericw-tools that makes it a wall.
 - **A crack is measured across.** id's compiler for Quake 2 and ericw-tools count the edges longer than 0.2 units, and three of them make a hole. So for them a crack is a hole if a cut happened to give it one more corner. ericw-tools 2.0.0-alpha11 finds holes in four of the five shib maps. Here they are closed, and so are the levels that their author made of them.
@@ -276,4 +323,8 @@ The tests make up maps at random, with brushes that are turned, cut, thinner tha
 
 The surfaces of such a level are asked at random points too: wherever one thing ends and another starts, one surface with the right texture and side has to be there, and none anywhere else. No corner may lie in the middle of another surface's edge, and no table may point out of another one.
 
+For Quake II, whoever is inside of a brush at a random point has to be in a leaf that lists that brush, and the leaf has to have all of its bits.
+
 And everything is the same on one core as on many.
+
+ericw-tools' own test maps were made into levels by both, and asked what is at 200,000 points each. For Hexen II (2 maps) and Half-Life (3) the answers are all the same. For 81 maps of Quake II they are the same but for what's listed above, places where a liquid overlaps something else, two levels without any entity, one with brushes that mark a region, which only ericw-tools knows, and two points at a crack.

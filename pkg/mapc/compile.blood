@@ -5,11 +5,22 @@ namespace mapc
 pub const NOBODY: str = "nothing is in the level, so its outside can't be told from its inside"
 
 pub struct Compiled {
+    pub game: bsp.Game
     /// The world, and then each thing that is made of brushes.
     pub parts: Vec<PartTrees>
     pub warnings: Vec<Warning>
     /// The shortest way out of the level, if there is one.
     pub leak: Option<Leak> = .None
+    /// Only levels for Quake II have any.
+    areas: Areas = Areas {}
+}
+
+/// The openings of the world that one can see through, for whoever works out what can be seen from where. A level for
+/// Quake II says by itself in which cluster a leaf is, so for that there are only clusters.
+pub fn Compiled.portals(c: Compiled, liquids: Liquids) -> bsp.Portals needs { std.tasks.Tasks } {
+    let portals = c.parts[0].seen.portals(liquids)
+    if c.game == .Quake2 { portals.clusters = [i for i in 0..portals.cluster_count] }
+    portals
 }
 
 pub struct PartTrees {
@@ -19,10 +30,9 @@ pub struct PartTrees {
     pub origin: Option<bsp.Point>
     /// What is at a point, for whoever looks.
     pub seen: Tree
-    /// Where the middle of a player can be.
-    pub player: Tree
-    /// The same for big monsters.
-    pub big_monster: Tree
+    /// Where a thing can be, by the place that it says it's at. There's a tree for each size of box that the game has: in
+    /// Quake a player's, and then a big monster's.
+    pub clips: Vec<Tree>
     /// What there is to draw of `seen`, in the order of its nodes.
     pub surfaces: Vec<Surface>
     /// How textures lie on the surfaces.
@@ -31,24 +41,27 @@ pub struct PartTrees {
     pub bounds: Bounds
     /// The box around all of its brushes. `None` if there aren't any.
     pub box: Option<Box>
+    /// Its brushes, in the order of the map.
+    solids: Vec<Solid>
+    /// Where each of those is in `seen`. Only levels for Quake II need that.
+    places: Vec<Vec<Place>> = []
 }
 
-/// Whether there's only the point to turn around, which goes into the entity. Then the level has no model for it.
-fn PartTrees.is_only_origin(part: PartTrees) -> bool { part.box is .None && part.origin is .Some(_) }
-
 /// Makes the trees of a map. It gives the same ones however many threads there are.
-pub fn compile(map: mapfile.Map) -> Compiled needs { std.tasks.Tasks } {
+pub fn compile(map: mapfile.Map, game: bsp.Game = .Quake) -> Compiled needs { std.tasks.Tasks } {
     let warnings: Vec<Warning> = []
-    let parts = parts_of(map, mut warnings)
+    let parts = parts_of(map, mut warnings, game)
+    let uses = uses_of(game)
     let reach = reach_of(parts)
     let occupants = occupants_of(map)
-    // The world's three come first. They take longest.
-    let jobs = [job for job in 0..parts.len() * USES.len()]
+    // The world's come first. They take longest.
+    let jobs = [job for job in 0..parts.len() * uses.len()]
     let finished = std.tasks.par_map_dynamic(jobs, 1) { job =>
-        let solids = parts[job / USES.len()].solids
-        let use = USES[job % USES.len()]
+        let part = parts[job / uses.len()]
+        let number = job % uses.len()
+        let solids: [Solid] = if part.hulls >> number.to_u32() & 1 != 0 { part.solids } else { [] }
         // Only the world has an outside. A door is seen and touched from there.
-        if job < USES.len() { world_tree(solids, use, reach, occupants) } else { thing_tree(solids, use, reach) }
+        if job < uses.len() { world_tree(solids, uses[number], reach, occupants) } else { thing_tree(solids, uses[number], reach) }
     }
     let leak: Option<Leak> = .None
     match finished[0].seal {
@@ -64,7 +77,11 @@ pub fn compile(map: mapfile.Map) -> Compiled needs { std.tasks.Tasks } {
         }
     }
     for job in finished { warn_of_fine(job.sight, mut warnings) }
-    Compiled { parts: [trees_from(parts[i], finished[i * USES.len()..]) for i in 0..parts.len()], warnings, leak }
+    let made = [trees_from(parts[i], finished[i * uses.len()..(i + 1) * uses.len()]) for i in 0..parts.len()]
+    if game != .Quake2 { return Compiled { game, parts: made, warnings, leak } }
+    for part in mut made { part.places = std.tasks.par_map_dynamic(part.solids, 16) { solid => if solid.contents == 0 { [] } else { places_of(solid, part.seen) } } }
+    let areas = areas_of(map, made[0], leak is .None, mut warnings)
+    Compiled { game, parts: made, warnings, leak, areas }
 }
 
 /// A tree without what doesn't matter.
@@ -98,7 +115,7 @@ priv fn warn_of_fine(sight: Sight, mut warnings: Vec<Warning>) {
     }
 }
 
-/// The first three trees, which are in the order of `USES`.
+/// The trees are in the order of `uses_of`.
 priv fn trees_from(part: Part, trees: [Finished]) -> PartTrees {
     let sight = trees[0].sight.clone()
     let corners: Vec<bsp.Point> = []
@@ -107,13 +124,20 @@ priv fn trees_from(part: Part, trees: [Finished]) -> PartTrees {
         entity: part.entity
         origin: part.origin
         seen: trees[0].tree.clone()
-        player: trees[1].tree.clone()
-        big_monster: trees[2].tree.clone()
+        clips: [t.tree.clone() for t in trees[1..]]
         surfaces: sight.surfaces
         looks: sight.looks
         bounds: sight.bounds
-        box: if corners.is_empty() { .None } else { .Some(box_around(corners)) }
+        box: if corners.is_empty() { .None } else if part.is_turned { .Some(box_turned(corners)) } else { .Some(box_around(corners)) }
+        solids: part.solids.clone()
     }
+}
+
+/// The box that has these corners in it however they are turned around the middle.
+priv fn box_turned(corners: [bsp.Point]) -> Box {
+    let furthest = 0.0f64
+    for a in corners { furthest = std.num.max(furthest, a.dot(a).sqrt().ceil()) }
+    box_of(furthest, -furthest, furthest)
 }
 
 /// Makes a tree of the world. If the world has no hole, all that's outside of it counts as solid.
