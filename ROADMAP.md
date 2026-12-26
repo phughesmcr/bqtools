@@ -41,7 +41,7 @@ The goal is an engine that players would choose, with all that they expect of [F
 
 An editor and this repository are enough to make a level, compile it and walk around in it:
 
-- **[bqcc](apps/bqcc/README.md)** compiles the QuakeC that mods are written in now, along with all [six codebases of the re-release](https://github.com/id-Software/quake-rerelease-qc) and both halves of [Copper](http://www.lunaran.com/copper/), the one in the server and the one in the player's client. It leaves out what those don't use, such as classes, until a mod needs it.
+- **[bqcc](apps/bqcc/README.md)** compiles the QuakeC that mods are written in now, along with all [six codebases of the re-release](https://github.com/id-Software/quake-rerelease-qc) and both halves of [Copper](http://www.lunaran.com/copper/), the one in the server and the one in the player's client. It takes what `fteqcc` added to the language too, such as pointers, whole numbers and classes.
 - **[bqbsp](apps/bqbsp/README.md)** makes a level of the `.map` from an editor, and again each time you save it, for Quake, Hexen II, Half-Life and Quake II. It takes what mappers use now, such as Valve 220 texture axes, models that turn around an `origin` brush and brushes from other maps, and writes BSP2 for big levels.
 - **[bqvis](apps/bqvis/README.md)** works out what can be seen from where, for the same games.
 - **[bqlight](apps/bqlight/README.md)** lights the level, in colour: lamps, suns, sky and lava, what walls throw back, dirt in corners, and smooth light over curved walls.
