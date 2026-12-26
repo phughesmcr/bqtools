@@ -290,7 +290,7 @@ A level has no curved walls, so mappers build pillars and pipes from flat ones, 
 | `_phong_angle_concave` | The angle for edges that go inwards, if it's not the same |
 | `_phong_group` | A number. Light only goes on between faces with the same one |
 
-A level doesn't say which faces were a brush's, so these only count if `Options.wishes` has them, from the `NAME.texinfo.json` of a compiler. Without that, the level stays as it is, and there's a warning. Both faces at an edge have to ask for its angle, and they have to be of the same model. Water stays flat.
+A level doesn't say which faces were a brush's, so for a `func_detail`, and for the last two keys, `Options.wishes` has to have them, from the `NAME.texinfo.json` of a compiler. The first two count without that in the world and in models. `_phong` with 0 in the world turns all of it off, whatever the brushes say, so `--world _phong=0` shows the level without. Both faces at an edge have to ask for its angle, and they have to be of the same model. Water stays flat.
 
 First, all faces that are smooth with each other in a corner get one way to look there, between their own. A face counts by its angle in that corner and by the size of the flat wall that it's a part of. Between the corners, places look the ways in between.
 

@@ -30,7 +30,7 @@ blood build bqlight.main
 | `--game-folder DIR` | Where the game's files are, for a level that isn't in its `maps` folder. It can be there more than once |
 | `--std=light` | Does it as id's `light` did, with [its flaws](../../pkg/light/README.md#differences). Without it, it's `--std=bqlight` |
 
-The options of ericw's `light` work too, [as far as there's need for them](../bqbsp/README.md#old-profiles-and-scripts): `-extra4` is `--extra4`. Those that are keys of the world as well go there: `-bounce 3` is `--world _bounce=3`.
+The options of ericw's `light` work too, [as far as there's need for them](../bqbsp/README.md#old-profiles-and-scripts): `-extra4` is `--extra4`. Those that are keys of the world as well go there: `-bounce 3` is `--world _bounce=3`. After `qbsp -onlyents`, scripts call `light -onlyents` too. Nothing is left to do then, and it only says so.
 
 If a lamp has a colour, the colours go into a `.lit` file beside the level, which most engines read. If there's a `.lit` file from before and no colour any more, it's written again without any. A `.lux` file from before is made again too, since it would be wrong for the new light.
 

@@ -85,6 +85,9 @@ What you've passed to ericw's `qbsp`, `vis` and `light` works here too: `-leakte
 - `-threads`, `-nopercent`, `-log` and all else that's about how a tool talks and how it uses the computer. These use every core, and write no logs.
 - `-bsp2` and `-qbism`, as a level gets the larger format if it needs it, and only then.
 - `-oldaxis`, `-forcegoodtree`, `-level`, `-gate` and others that chose between fast and good.
+- `-nochop`, `-nomerge`, `-filltype`, `-leakdist` and others for whoever works on those tools.
+
+What can be on or off takes `1`, `0` or `-1` as it did there: `-litwater 1` is `--lit-liquids`, and `-transwater 0` is `--opaque-liquids`.
 
 Most of what `light` can be told is a key of the map's world, so `-bounce 3` is `--world _bounce=3` here. Anything else is refused, with exit status 2, and the reason if there's one worth knowing:
 
@@ -99,6 +102,8 @@ Some of what ericw-tools can do isn't here, on purpose:
 
 - `-bmodelcontents`: water in a `func_door` is water only for FTEQW. Here it's solid for every engine, and in Quake II it's water anyway.
 - `-notriggermodels` and `-includeskip` are for a single engine or game each.
+- `-filepriority archive`: what lies in a folder counts more than what's in its PAKs.
+- `-objexport` and other files that show how those tools work inside.
 - `.wal_json` files. Quake II's textures come with their `.wal`, and a side can say everything itself.
 - The Lua scripts of `maputil`. A `.map` is text, so any language can go through it.
 
