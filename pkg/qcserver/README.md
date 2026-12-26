@@ -93,7 +93,7 @@ The rerelease's own programs hardly use it. In `mg1` and `mg3` only a horde does
 
 A program for Hexen II or its mission pack Portal of Praevus says so in its header, and the server then plays by that game's rules. They follow the engine that Raven released, as [Hammer of Thyrion](https://github.com/sezero/uhexen2) keeps it, and live in `hexen/`:
 
-- **Classes.** `playerclass 3` before a new game chooses the necromancer, and the numbers go from 1, the paladin, to 5, the mission pack's demoness. What's in a level depends on the class.
+- **Classes.** `playerclass 3` before a new game chooses the necromancer, and the numbers go from 1, the paladin, to 5, the mission pack's demoness. What's in a level depends on the class. Each player has their own: `Server.class_for` says which from what the player's machine sent.
 - **Hubs.** Players go back and forth in a group of levels, and each stays as they left it, until the program says that the group is done. They take all that they have along. A saved game has all of the hub's levels.
 - **Ways to move.** Things that go along with another, pass through monsters, get pushed or swim; players who fly, crouch, are hasted or look through another's eyes; monsters that hunt; gravity and friction for each thing.
 - **What it shows.** Events have an enum of their own, `HexenEvent`: its effects, streams of lightning, plaques, tints and music. `view.status.hexen` has the mana, artifacts, rings and puzzle pieces, and `thing.looks` how big and how bright a thing is.
@@ -107,7 +107,7 @@ What differs from the original:
 - `restart` typed by hand does what the game does when a player dies: the level is again as it was when they came, and so is what they have. In the original it keeps their things and starts the level afresh.
 - An effect that fades by itself isn't saved.
 - Three flags that no program of Raven's uses aren't there: `FL_HUNTFACE`, `FL_NOZ` and `FL_SET_TRACE`.
-- Hexen II has no network play here yet.
+- Players on other machines join over QuakeWorld's protocol: see [serve](../serve/README.md#hexen-ii). The original has protocols of its own for that, which aren't here.
 
 ## Levels of Quake II and Half-Life
 

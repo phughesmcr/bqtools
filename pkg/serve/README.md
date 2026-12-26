@@ -111,9 +111,19 @@ What the host says with `serverinfo NAME VALUE` reaches these players too, a sec
 
 Quake's own protocol has no message for the rules. Its players hear them in lines that begin with `//`, as from FTEQW: `//fullserverinfo` with all of them when a level begins, and `//svi` with each that changes. Other engines take these for comments. Our client reads them, so its list of players has the teams there too.
 
+### Hexen II
+
+Its games only go over QuakeWorld's protocol, with what FTEQW has added to it for Hexen II: how big, how bright and how see-through a thing is, and a player's mana, artifacts, rings and puzzle pieces. The rest is a message of our own that only our clients ask for: what `qcserver.HexenEvent` has, such as clouds, lightning and the tints of the view. FTEQW's client gets of those what it has a message for, plaques among them. Whoever asks for Quake's protocol, or lacks the additions, hears why they can't join.
+
+- **Each player's class** comes from `cl_playerclass` in what their machine says about them, as in FTEQW.
+- **Nobody guesses ahead.** Players in Hexen II fly, crouch, get hasted and pushed, and QuakeWorld's rules know nothing of that. So the server moves them by the game's own rules, and a key does something once a packet has gone there and back.
+- **A hub's levels stay as they were left** for all who play together, and each takes along what they have. In a deathmatch every level starts anew.
+
+With the levels of the demo from November 1997, up to three of our own clients played in one game on one machine, together and against each other. They changed levels by the game's own passages, used artifacts, read plaques and kept their puzzle pieces. FTEQW's client of July 2026 joined bqserver there: it fought, talked and died beside one of ours, and showed its class, its weapon, its mana and its health. We haven't tried any of it over a slow connection, nor with the whole game or the mission pack.
+
 ### What stays out
 
-Skins and the short message for nails. Players of QuakeWorld who don't know chunks get no files. A camera that a program sets elsewhere doesn't show, and changes to `sv_friction` and `sv_accelerate` count from the next level. Hexen II's own way to move isn't QuakeWorld's, so its games speak only Quake's.
+Skins and the short message for nails. Players of QuakeWorld who don't know chunks get no files. A camera that a program sets elsewhere doesn't show, and changes to `sv_friction` and `sv_accelerate` count from the next level. In Hexen II, nobody sees the colours that another player chose.
 
 ## Recording a game
 
@@ -158,6 +168,7 @@ for messages in recorder.tell(view, events, scores) { demo.push_frame(mut file, 
 | [watching.blood](watching.blood) | Those who only watch |
 | [far_half.blood](far_half.blood) | What the game's program and the one on a player's machine say to each other |
 | [gifts.blood](gifts.blood) | Files of the level for those who lack them |
+| [hexen.blood](hexen.blood) | What only Hexen II has |
 | [notice.blood](notice.blood) | What happens in the game, as messages |
 | [board.blood](board.blood) | Names, colours and scores |
 | [recorder.blood](recorder.blood) | The game of one player, for a recording |

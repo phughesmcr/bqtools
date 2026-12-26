@@ -25,7 +25,7 @@ loop {
 - **`Socket` is the only part with `caps: [.Net]`.**
 - **There are two ways to send.** What goes through `send` arrives, once and in order. What goes through `send_loose` can get lost, and is right for what the next frame says again anyway.
 - **It speaks as Quake does.** QuakeSpasm and FTEQW have joined, and others of Quake's engines should be able to. QuakeWorld has a protocol of its own, which is in [qw](../qw/README.md).
-- **A host can let players of QuakeWorld in too**, at the same port and on the same seats, with `speaks_world`. They come as `JoinedWorld`, and what they send as `Packet`. Up to `most_watchers` more can come to watch, on seats besides those of the players. From there on the packets are those of `qw.Channel`, which this keeps. If a router gives such a player another port of the same address, they go on, as long as nobody else there has made up the same number for their packets.
+- **A host can let players of QuakeWorld in too**, at the same port and on the same seats, with `speaks_world`, and with `refuses_quake` nobody but them. They come as `JoinedWorld`, and what they send as `Packet`. Up to `most_watchers` more can come to watch, on seats besides those of the players. From there on the packets are those of `qw.Channel`, which this keeps. If a router gives such a player another port of the same address, they go on, as long as nobody else there has made up the same number for their packets.
 
 ## Packets from strangers
 

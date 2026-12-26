@@ -169,6 +169,8 @@ These keys are different at first:
 
 The commands behind them have the names of the original: `invleft`, `invright`, `invuse`, `+showinfo`, `+showdm`, `+infoplaque` and `+crouch`.
 
+You can play it [with others](#with-others), [at one screen](#at-one-screen) or over a network. Each has a class of their own, which **Setup** and **New game** in the multiplayer menu ask for. A class that you change during a game counts from the next one that you start or join. In the console it's `playerclass`, or `p2_cl_playerclass 2` for the second player at a screen. Others need this game or FTEQW to join, and you can join [bqserver](../bqserver/README.md#a-server-to-play-on) and whoever else plays it here. FTEQW's own servers haven't been tried. A key does something only once the server has heard of it, so a server far away feels slow. A [recording](../bqclient/README.md#recordings) of Hexen II has all that you see but the numbers of your class: your mana, your artifacts and your puzzle pieces.
+
 The levels of a hub stay as you left them, and a saved game has them all.
 
 Scripts took each of the four classes through the demo from November 1997 to its end, jumping from one puzzle to the next. We don't have the whole game or the mission pack, so nobody has tried those here. Its music plays on a Mac, and on Linux only [from recordings](../../pkg/play/README.md#differences), and there's no game with others.
@@ -217,7 +219,7 @@ Up to four can play in one window, together or against each other, and guests fr
 | `cl_splitscreen 1` | How many play here besides the first, from 0 to 3 |
 | `p2 impulse 9` | Has the second player do something. There's `p1` to `p4` |
 
-In somebody else's game there's room for one at each machine, and so there is in Hexen II.
+In somebody else's game there's room for one at each machine.
 
 On an M4 Pro, with the graphics card in a window of 2304 by 1440 pixels, four in `e1m3` see 120 pictures a second like one. At the start of `ad_sepulcher`, the view takes 5 ms for one and 18 for four. In software it's 9 and 37. Nobody has played this with real gamepads yet.
 
