@@ -23,6 +23,7 @@ What a program wants from others waits in `client.pleas`, `client.sound_changes`
 | [keys.blood](keys.blood) | The keys, the mouse, and what the player does next |
 | [asking.blood](asking.blood) | What it asks of the game's own program, and of the speakers |
 | [living.blood](living.blood) | Its own things, as they move and think |
+| [stranger.blood](stranger.blood) | A program that a server chose, and its limits |
 | [views.blood](views.blood), [scene.blood](scene.blood) | Its views of the level, and where a place is on the page |
 | [shapes.blood](shapes.blood) | What it makes itself, corner by corner, and pictures on walls |
 | [drawing.blood](drawing.blood) | The builtins that draw |
@@ -35,7 +36,17 @@ A program has a [server](../qcserver/README.md) of its own around it. So everyth
 
 ## What it can't do
 
-When a program fails, or runs for more than 20 million statements in one call, the call says why, and whoever called shows a view and a bar of their own instead. It writes files only into the folder `data` of what the player keeps, its commands run as the game's and not as the player's, and of each list that it can fill, what goes beyond a bound is dropped. That's the same for every program, whoever made it. None comes from a server yet.
+When a program fails, or runs for more than 20 million statements in one call, the call says why, and whoever called shows a view and a bar of their own instead. It writes files only into the folder `data` of what the player keeps, its commands run as the game's and not as the player's, and of each list that it can fill, what goes beyond a bound is dropped. That's the same for every program, whoever made it.
+
+A game on another machine can count on a program too, and its server may give it. Then the player hasn't chosen it, so `Setting.is_strange` holds it to [a stranger's limits](stranger.blood):
+
+| | |
+|---|---|
+| Settings | It has a copy of them, without passwords and what `Server.hide_setting` names. What it changes there changes nothing for the player |
+| Work | 5 million statements in one call. In all, it has 100 million at once, and 30 million more in each second. A builtin counts as several, by what it goes through |
+| Memory | 64 MiB for its things, texts and files, 64 KiB for a single text, and 16 million pixels for its pictures |
+
+Of the programs that we have, Arcane Dimensions' takes the most to start, 19 million. The most that one goes on with is 1.1 million a second, with 60 pictures in each, and none held more than half a megabyte after ten seconds. We also wrote 25 that do nothing but one thing all the time, such as looking for an entity among a thousand, sorting a list or drawing long texts. In a small room, with files in memory and on an M4 Pro that was busy with other work too, each was stopped within 1.1 seconds, and all but one within half a second. A builtin that's dearer than we know would take longer, as nobody looks at a clock.
 
 ## What works
 
