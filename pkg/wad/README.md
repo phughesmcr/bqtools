@@ -7,15 +7,17 @@ let archive = wad.Archive.from_bytes(bytes)?    // fails if it isn't a WAD
 archive.texture("brick")                        // a `bsp.Texture`: its size and its four pictures, or `None`
 archive.picture("face1")                        // a `wad.Picture`: its size and its texels
 archive.letters()                               // the 256 letters of Quake's screen, 128 by 128 texels
+wad.textures_to_bytes(textures)                 // the bytes of a new WAD
 wad.Wal.from_bytes(file)                        // a `wad.Wal`: its size, its pictures, and what a side with it is like
 ```
 
 | File | |
 |---|---|
 | [archive.blood](archive.blood) | The list of what's in a WAD, and its textures |
+| [write.blood](write.blood) | Makes a WAD of textures |
 | [picture.blood](picture.blood) | Its pictures and letters. A picture can also be a file of its own, such as `gfx/pause.lmp` |
 | [wal.blood](wal.blood) | Quake II's textures, such as `textures/e1u1/floor1_1.wal` |
 
 Capitals make no difference in a name, as in Quake. If a name is there twice, the first one counts. A damaged picture counts as one that isn't there. In a picture 255 is a hole, and among the letters it's 0.
 
-It reads `WAD2`, Quake's own kind, and `WAD3`, Half-Life's, where every texture has a palette of its own. `has_palettes` tells them apart.
+It reads `WAD2`, Quake's own kind, and `WAD3`, Half-Life's, where every texture has a palette of its own. `has_palettes` tells them apart. What it writes is `WAD3` if the textures have palettes.

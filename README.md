@@ -61,6 +61,7 @@ blood build b2qc.main
 blood build bqbsp.main
 blood build bqvis.main
 blood build bqlight.main
+blood build bqlevel.main
 blood build bqwindow.main
 ```
 
@@ -189,6 +190,7 @@ This is one Blood workspace. The apps are commands to build and run, and the pac
 | [bqbsp](apps/bqbsp/README.md) | Makes a level of a `.map` from an editor, again each time you save if you like, and shows where it has a hole |
 | [bqvis](apps/bqvis/README.md) | Works out what can be seen from where in a level, or checks what it says already |
 | [bqlight](apps/bqlight/README.md) | Lights a level with its lamps, suns, sky and lava and what its walls throw back, or nearly as Quake's own were lit |
+| [bqlevel](apps/bqlevel/README.md) | Says what's in a finished level, looks for mistakes, and changes its entities, textures or format |
 | [qc2b](apps/qc2b/README.md) | Translates QuakeC to Blood |
 | [b2qc](apps/b2qc/README.md) | Translates some of Blood to QuakeC |
 

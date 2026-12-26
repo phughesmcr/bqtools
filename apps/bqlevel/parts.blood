@@ -1,0 +1,149 @@
+/// Takes parts out of levels and puts others in.
+namespace bqlevel
+
+/// Why a part doesn't go with a level.
+priv struct Unfit { why: str }
+
+/// The block with the colours of the light, which engines also read from a `.lit` file beside the level.
+priv const COLOURS: str = "RGBLIGHTING"
+
+priv const NO_PICTURES: str = "Quake II's levels have only the names of their textures"
+
+priv const HAS_COLOURS: str = "the light of this game's levels has its colours already, without a .lit file"
+
+/// The part as a file of its own.
+priv fn extract(l: bsp.Level, part: str) -> Vec<u8> fails { Unfit } {
+    match part {
+        "entities" => l.entity_text().to_vec()
+        "textures" => {
+            if l.game == .Quake2 { fail Unfit { why: NO_PICTURES } }
+            let list: Vec<bsp.Texture> = []
+            for i in 0..l.textures.len() { if l.textures.get(i) is .Some(texture) && texture.mips.is_some() { list.push(texture) } }
+            if list.is_empty() { fail Unfit { why: "this level has no pictures of its textures" } }
+            wad.textures_to_bytes(list)
+        }
+        "lit" => {
+            if l.game.sample_bytes() == 3 { fail Unfit { why: HAS_COLOURS } }
+            bsp.lit_bytes(l.block(COLOURS) ?? fail Unfit { why: "the light in this level has no colours. They may be in a .lit file beside it" })
+        }
+        _ => (l.block(part) ?? fail Unfit { why: no_block(l, part) }).to_vec()
+    }
+}
+
+/// Replaces the part, or adds a block. Returns what to tell whoever did this.
+priv fn insert(mut l: bsp.Level, part: str, bytes: [u8]) -> Vec<str> fails { Unfit } {
+    match part {
+        "entities" => {
+            check_entities(l, bytes)?
+            l.set_entity_text(bytes[..std.bytes.find_byte(bytes, 0, bytes.len(), 0)])
+            []
+        }
+        "textures" => insert_textures(mut l, bytes)?
+        "lit" => {
+            if l.game.sample_bytes() == 3 { fail Unfit { why: HAS_COLOURS } }
+            let colours = bsp.read_lit(bytes, l.light.len()) ?? fail Unfit { why: "this isn't a .lit file for this level, or not for this version of it" }
+            insert_block(mut l, COLOURS, colours)
+            []
+        }
+        _ => {
+            if !is_block_name(part) { fail Unfit { why: no_block(l, part) } }
+            insert_block(mut l, part, bytes)
+            []
+        }
+    }
+}
+
+/// Takes out a block, or the pictures of the textures. Their names and sizes stay, for engines that look into WADs.
+priv fn remove(mut l: bsp.Level, part: str) fails { Unfit } {
+    match part {
+        "entities" => fail Unfit { why: "a level can't be without entities" }
+        "textures" => {
+            if l.game == .Quake2 { fail Unfit { why: NO_PICTURES } }
+            l.textures = with_textures(l.textures) { texture => bsp.Texture { name: texture.name, width: texture.width, height: texture.height, mips: .None } }
+        }
+        _ => {
+            let name = if part == "lit" { COLOURS } else { part }
+            if l.block(name).is_none() { fail Unfit { why: no_block(l, name) } }
+            l.blocks.retain { block => !std.bytes.eq(block.name, name) }
+        }
+    }
+}
+
+priv fn insert_block(mut l: bsp.Level, name: str, bytes: [u8]) {
+    let block = bsp.Block { name: std.bytes.of_str(name), data: bytes.to_vec() }
+    if l.blocks.find_index({ other => std.bytes.eq(other.name, name) }) is .Some(i) { l.blocks[i] = block } else { l.blocks.push(block) }
+}
+
+/// Whether a block could have that name. All that engines know are in capitals, so a slip such as `texture` isn't one.
+priv fn is_block_name(name: str) -> bool {
+    !name.is_empty() && name.len() <= 24 && std.bytes.of_str(name).all { c => c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_' }
+}
+
+priv fn no_block(l: bsp.Level, name: str) -> str {
+    if !is_block_name(name) && l.block(name).is_none() { return "`$name` is no part of a level: that's entities, textures, lit or the name of a block, in capitals" }
+    if l.blocks.is_empty() { return "this level has no block $name, nor any other" }
+    let names = [std.text.from_utf8_lossy(block.name) for block in l.blocks]
+    "this level has no block $name, but ${std.text.join(names, ", ")}"
+}
+
+/// Refuses a text that engines couldn't read to its end, or that asks for a model that the level doesn't have.
+priv fn check_entities(l: bsp.Level, text: [u8]) fails { Unfit } {
+    let found = bsp.read_entities(text)
+    if found.problem is .Some(problem) { fail Unfit { why: "after ${found.list.len()} entities: ${problem.message()}" } }
+    if found.list.is_empty() { fail Unfit { why: "there are no entities in it" } }
+    let missing = missing_models(l, found.list)
+    if !missing.is_empty() { fail Unfit { why: missing[0].clone() } }
+}
+
+/// Gives the level's textures the pictures that a WAD has under the same names. How a texture lies on a wall is counted in
+/// its texels, so one of another size would cover the wall in another way.
+priv fn insert_textures(mut l: bsp.Level, bytes: [u8]) -> Vec<str> fails { Unfit } {
+    if l.game == .Quake2 { fail Unfit { why: NO_PICTURES } }
+    let archive = wad.Archive.from_bytes(bytes.to_vec()) catch { e => fail Unfit { why: e.message() } }
+    if archive.has_palettes != (l.game == .HalfLife) { fail Unfit { why: "this WAD is for another game than the level, with other colours" } }
+    let notes: Vec<str> = []
+    let count: u64 = 0
+    l.textures = with_textures(l.textures) { old =>
+        let .Some(new) = archive.texture(old.name) else { return old }
+        if (new.width, new.height) != (old.width, old.height) {
+            notes.push("`${std.text.from_utf8_lossy(old.name)}` is ${new.width} by ${new.height} here and ${old.width} by ${old.height} in the level, so it stays as it was")
+            return old
+        }
+        count += 1
+        bsp.Texture { name: old.name, ..new }
+    }
+    if count == 0 && notes.is_empty() { fail Unfit { why: "it has none of the level's textures" } }
+    notes
+}
+
+/// The table with something else for each texture. Those that are missing stay so.
+priv fn with_textures(table: bsp.Textures, change: bsp.Texture -> bsp.Texture) -> bsp.Textures {
+    let list: Vec<Option<bsp.Texture>> = []
+    for i in 0..table.len() { list.push(if table.get(i) is .Some(texture) { .Some(change(texture)) } else { .None }) }
+    bsp.Textures.from_list(list)
+}
+
+/// The formats, by what mappers call them.
+@derive(cli.Value, Copy, Eq, Show)
+pub enum Kind {
+    /// The one from the game's own time.
+    Original
+    @cli.Value(name: "bsp2")
+    Bsp2
+    @cli.Value(name: "2psb")
+    Psb2
+    Qbism
+}
+
+/// The game's format of that kind.
+fn Kind.format_for(kind: Kind, game: bsp.Game) -> bsp.Format fails { Unfit } {
+    match (kind, game) {
+        (.Original, _) => game.format()
+        (.Bsp2, .Quake) => .Bsp2
+        (.Bsp2, .Hexen2) => .Hexen2Bsp2
+        (.Psb2, .Quake) => .Psb2
+        (.Psb2, .Hexen2) => .Hexen2Psb2
+        (.Qbism, .Quake2) => .Qbism
+        _ => fail Unfit { why: "this level is for ${game.name()}, which has no such format" }
+    }
+}

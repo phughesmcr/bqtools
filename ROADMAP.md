@@ -43,12 +43,13 @@ An editor and this repository are enough to make a level, compile it and walk ar
 
 - **[bqcc](apps/bqcc/README.md)** compiles the QuakeC that mods are written in now, along with all [six codebases of the re-release](https://github.com/id-Software/quake-rerelease-qc) and both halves of [Copper](http://www.lunaran.com/copper/), the one in the server and the one in the player's client. It leaves out what those don't use, such as pointers and classes, until a mod needs it.
 - **[bqbsp](apps/bqbsp/README.md)** makes a level of the `.map` from an editor, and again each time you save it, for Quake, Hexen II, Half-Life and Quake II. It takes what mappers use now, such as Valve 220 texture axes, models that turn around an `origin` brush and brushes from other maps, and writes BSP2 for big levels.
-- **[bqvis](apps/bqvis/README.md)** works out what can be seen from where.
+- **[bqvis](apps/bqvis/README.md)** works out what can be seen from where, for the same games.
 - **[bqlight](apps/bqlight/README.md)** lights the level, in colour: lamps, suns, sky and lava, what walls throw back, dirt in corners, and smooth light over curved walls.
+- **[bqlevel](apps/bqlevel/README.md)** says what's in a finished level, looks for mistakes in it, and changes its entities, textures or format without the map.
 
-The last three work on every core, and what they write is the same on any number of them. They start from [blood-qbsp](https://github.com/gsimone/blood-qbsp) by Gianmarco, which does much of this in Blood already. It is unlicensed, and used with permission. [id's own tools](https://github.com/id-Software/Quake-Tools/tree/master/qutils) and [ericw-tools](https://github.com/ericwa/ericw-tools) are what we check them against. `bqcc --std=qcc` writes the same bytes as `qcc` for Quake's own code, and `bqlight --std=light` gives over 98% of the samples in each of its levels the same light as id's `light` did. Elsewhere they [do some things differently](DIFFERENCES.md) on purpose.
+The three that make a level work on every core, and what they write is the same on any number of them. They start from [blood-qbsp](https://github.com/gsimone/blood-qbsp) by Gianmarco, which does much of this in Blood already. It is unlicensed, and used with permission. [id's own tools](https://github.com/id-Software/Quake-Tools/tree/master/qutils) and [ericw-tools](https://github.com/ericwa/ericw-tools) are what we check them against. `bqcc --std=qcc` writes the same bytes as `qcc` for Quake's own code, and `bqlight --std=light` gives over 98% of the samples in each of its levels the same light as id's `light` did. Elsewhere they [do some things differently](DIFFERENCES.md) on purpose.
 
-The level tools will learn to make levels for Hexen 2, Half-Life and Quake 2 too, whose formats [bsp](pkg/bsp/README.md) knows, and `bqcc` Hexen 2's language. What the light still lacks is in [its README](pkg/light/README.md#what-isnt-there-yet).
+`bqcc` will learn Hexen 2's language. What the light still lacks is in [its README](pkg/light/README.md#what-isnt-there-yet).
 
 ## Not planned
 

@@ -10,6 +10,8 @@ let world = compiled.parts[0]                          // then the doors, lifts 
 world.seen.find(bsp.point(0.0, 0.0, 24.0)).contents    // `bsp.EMPTY`, `bsp.SOLID`, `bsp.WATER` ...
 world.clips[0].find(bsp.point(0.0, 0.0, 24.0))         // solid where a player can't be
 
+mapc.slips_in(map, .Quake)                             // what's odd about its entities, such as no place to begin
+
 compiled.leak                                          // the way out, if the level has a hole
 compiled.portals(.Clear)                               // where one can see from room to room, for `vis`
 
@@ -61,6 +63,7 @@ made.wishes                                            // what is asked of the l
 | [quake2_tables.blood](quake2_tables.blood) | The tables that only Quake II has |
 | [area.blood](area.blood) | The areas that its doors close off |
 | [compile.blood](compile.blood) | Takes a map through all of this |
+| [slips.blood](slips.blood) | What's wrong with the entities, such as no place to begin |
 | [testing/](testing/random_tests.blood) | Maps made up at random, and [the long way to find out what is at a point](testing/slow_tests.blood) |
 
 ## What a brush is

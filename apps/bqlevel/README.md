@@ -1,0 +1,70 @@
+# bqlevel
+
+`bqlevel` says what's in a finished level of Quake, Hexen II, Half-Life or Quake II, looks for mistakes in it, and changes parts of it without the map. It takes the place of `bspinfo` and `bsputil` from ericw-tools.
+
+From the root of the repository:
+
+```bash
+blood build bqlevel.main
+./bqlevel info e1m1.bsp
+```
+
+| Command | What it does |
+|---|---|
+| `bqlevel info LEVEL...` | Says which game and format a level is for, how large it is, and what's in it |
+| `bqlevel check LEVEL...` | Looks for mistakes |
+| `bqlevel extract LEVEL PART` | Writes a part of the level into a file of its own |
+| `bqlevel insert LEVEL PART FILE` | Puts a part from a file into the level, in place of the old one |
+| `bqlevel remove LEVEL PART` | Takes a block out, or the pictures of the textures |
+| `bqlevel convert LEVEL FORMAT` | Writes the level in another format of its game: `original`, `bsp2`, `2psb` or `qbism` |
+
+A level can be in a PAK: `id1/pak0.pak:maps/e1m1.bsp`. The last three replace the level's file, unless `-o OUT` names another. A PAK is never changed, so there `-o` has to say where the level goes. No file is replaced before the new one is finished.
+
+## Parts
+
+| Part | As a file | |
+|---|---|---|
+| `entities` | `.ent` | The text with all monsters, doors and lamps |
+| `textures` | `.wad` | The pictures on the walls. Quake II's levels have only their names |
+| `lit` | `.lit` | The colours of the light, for Quake and Hexen II |
+| `LMSHIFT` or another name in capitals | the bytes as they are | A BSPX block: something that newer tools add for newer engines |
+
+`extract` writes beside the level, with the level's name. For a block, `-o` says where. So this moves a monster without the map, and leaves the light alone:
+
+```bash
+./bqlevel extract room.bsp entities    # writes room.ent
+./bqlevel insert room.bsp entities room.ent
+```
+
+What doesn't fit stays out, and the level stays as it was: entities that an engine couldn't read to their end, or that need a model that the level doesn't have, a `.lit` file for another version of the level, or a WAD for a game with other colours. A texture lies on its wall by its texels, so a picture of another size isn't taken either, and a line says which.
+
+`remove LEVEL textures` keeps the names and sizes. Half-Life then looks for the pictures in its WADs.
+
+If the map is still there, [`bqbsp --only-entities`](../bqbsp/README.md#new-entities-for-an-old-level) is the better way to new entities.
+
+## What it checks
+
+`check` ends with exit status 1 if there's a mistake:
+
+- There's no place for a player to begin.
+- Engines can't read the entities to their end, or one needs a model that the level doesn't have.
+- A texture is missing, has no picture, or has a size that isn't a multiple of 16.
+- A face has fewer than three corners, or light that isn't there.
+- A block is for another version of the level.
+
+Other lines are notes. They're often on purpose, or no engine minds: a `target` that nothing is called, a name that nothing mentions, a level that `bqvis` hasn't seen, a face that isn't quite flat, or a table that's too large for the game's first engine.
+
+```text
+$ ./bqlevel check room.bsp
+room.bsp: note: the func_button at '1 2 3' has `gate` as its `target`, and nothing has that name
+room.bsp: no mistake found
+```
+
+Whether a level hides something that should be seen is a question for [`bqvis check`](../bqvis/README.md#checking-a-level).
+
+## Differences
+
+- `convert` stays within one game. ericw-tools also turns a level for Quake into one for Half-Life, but the numbers for contents, the colours and the sizes of players differ, so a map is the better start.
+- There's no way back from a level to a map, and none to make a level larger or smaller.
+- What a part is called is the same for `extract`, `insert` and `remove`, where `bsputil` has a switch for each.
+- `check` looks at what a mapper can do something about. A damaged file is refused by every command.
