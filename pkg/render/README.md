@@ -17,7 +17,7 @@ picture.rgba()                                          // four bytes a pixel, a
 
 `picture.rgba_into(tone, mut bytes)` writes them for each frame into the same bytes. It also sets the brightness, lays a colour over the picture, and has it sway for an eye under water.
 
-Several views can share a picture. `picture.paste(view, left, top, false)` puts a smaller one where it belongs. With `shows_level: false` in the `Scene` only the things show, and pasted with `true` they stand on what is there already.
+Several views can share a picture. `picture.paste(view, left: 160, top: 100)` puts a smaller one where it belongs. With `shows_level: false` in the `Scene` only the things show, and pasted with `is_clear: true` they stand on what is there already.
 
 ## How it draws
 
@@ -206,7 +206,8 @@ renderer.draw(world, render.Scene { camera, time, sheets: [sheet] }, mut picture
 `world.stamp(stamp, mut scene.sheets)` makes sheets that lie on the level's walls, for the mark of a shot. `world.shade(thing, time, 0.6, mut scene.sheets)` makes a soft shadow on the floor under a model. A `Pencil` makes sheets that look like lines, one pixel wide at any distance:
 
 ```text
-let pencil = render.Pencil.new(scene.camera, width, height, true)
+let pencil = render.Pencil.new(scene.camera, width, height)
+pencil.shows_all = true                                     // or walls hide them
 pencil.draw_box(low, high, [1.0, 0.0, 0.0], mut scene.sheets)
 ```
 
