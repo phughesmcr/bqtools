@@ -11,12 +11,26 @@ priv const MAX_HEAP_WORDS: u64 = 16777216
 /// The largest block, in bytes. It's the same in FTEQW.
 priv const MAX_BLOCK: u64 = 16777216
 
+/// How much the engine's lists come to before the first look for those that nothing holds, in words.
+priv const FIRST_LOOK: u64 = 262144
+
+@derive(Copy)
+priv struct Block {
+    /// The power of two of words that it has room for.
+    power: u64
+    /// Whether it's a list that the engine made, which goes once the program no longer holds a pointer to it.
+    is_list: bool
+}
+
 pub struct Heap {
     priv memory: Memory
-    /// For each block in use, by its first word, the power of two that it has room for.
-    priv blocks: Map<u64, u64>
+    /// Each block in use, by its first word.
+    priv blocks: Map<u64, Block>
     /// The first words of those that were given back, for each power.
     priv freed: Vec<Vec<u64>>
+    /// What the lists come to, and what they may before the next look, in words.
+    priv listed: u64 = 0
+    priv due: u64 = FIRST_LOOK
 }
 
 pub fn Heap.new() -> Heap { Heap { memory: Memory { words: [] }, blocks: Map.new(), freed: no_blocks() } }
@@ -36,20 +50,58 @@ fn Heap.take(mut h: Heap, bytes: u64) -> Option<u32> {
     } else {
         for i in start..start + count { h.memory.words[i] = 0 }
     }
-    h.blocks.insert(start, power)
+    h.blocks.insert(start, Block { power, is_list: false })
     .Some(pointer_to(HEAP_AT, start))
+}
+
+/// A pointer to a new list of these words, if there's room. No program has to give it back.
+fn Heap.list(mut h: Heap, words: [u32]) -> Option<u32> {
+    let pointer = h.take(words.len() * 4)?
+    let start = word_at(HEAP_AT, pointer)
+    for i in 0..words.len() { h.memory.words[start + i] = words[i] }
+    let power = power_for(words.len() * 4)
+    h.blocks.insert(start, Block { power, is_list: true })
+    h.listed += 1 << power
+    .Some(pointer)
+}
+
+/// Where the lists start, in order.
+fn Heap.lists(h: Heap) -> Vec<u64> {
+    let starts = [start for start in h.blocks.keys_view() if h.blocks.get_view(start) is .Some(block) && block.is_list]
+    starts.sort()
+    starts
+}
+
+/// Notes which of these lists the words point into. A number that only looks like a pointer counts too.
+fn Heap.mark(h: Heap, lists: [u64], mut is_held: Vec<bool>, words: [u32]) {
+    for word in words {
+        let at = word_at(HEAP_AT, word)
+        if at >= h.memory.words.len() { continue }
+        let after = std.slice.partition_point(lists) { start => start <= at }
+        if after > 0 { is_held[after - 1] = true }
+    }
+}
+
+/// Takes back the lists that aren't held.
+fn Heap.sweep(mut h: Heap, lists: [u64], is_held: [bool]) {
+    for i in 0..lists.len() {
+        if !is_held[i] { let _ = h.give_back(pointer_to(HEAP_AT, lists[i])) }
+    }
+    // Waiting for as much again keeps the looking cheap.
+    h.due = std.num.clamp(h.listed * 2, FIRST_LOOK, MAX_HEAP_WORDS / 2)
 }
 
 /// How many bytes the block that starts there has room for, if one does.
 fn Heap.room(h: Heap, pointer: u32) -> Option<u64> {
-    let power = h.blocks.lookup(word_at(HEAP_AT, pointer))?
-    .Some(4 << power)
+    let block = h.blocks.get_view(word_at(HEAP_AT, pointer))?
+    .Some(4 << block.power)
 }
 
 /// Takes back the block that starts there, and says whether one did.
 fn Heap.give_back(mut h: Heap, pointer: u32) -> bool {
     let start = word_at(HEAP_AT, pointer)
-    let .Some(power) = h.blocks.remove(start) else { return false }
+    let .Some(Block { power, is_list }) = h.blocks.remove(start) else { return false }
+    if is_list { h.listed -= 1 << power }
     if h.blocks.len() == 0 {
         h.memory.words.clear()
         h.freed = no_blocks()

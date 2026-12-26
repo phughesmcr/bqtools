@@ -27,7 +27,7 @@ while vm.resume()? is .Some(builtin) {
 - Every builtin that Quake offers to server code, and most of what [FTEQW](https://github.com/fte-team/fteqw), DarkPlaces, QuakeSpasm-Spiked and the rerelease added to them: text, buffers, tables, JSON, files, and entities and their fields. [Tables](table/table.blood) list them all, by subject. The ones that need a level are in [qcserver](../qcserver/README.md).
 - Hexen II's programs, and those of its mission pack Portal of Praevus. They have [other numbers](table/hexen.blood) for some builtins, and some of their own.
 - [The names](table/extensions.blood) by which a program asks with `checkextension` what it can use. A test looks up every builtin, field and global that a name stands for, so none promises what isn't there.
-- Memory that a program asks for with `memalloc`, 64 MB of it in all, and its other functions. A host reads a `struct` that a program points at with `vm.read_words(pointer, count)`.
+- Memory that a program asks for with `memalloc`, 64 MB of it in all, and its other functions. `fread` and `fwrite` bring it bytes of a file and back, `base64encode` and `base64decode` text, and `find_list` a list of entities, which goes by itself once nothing points into it. A host reads a `struct` that a program points at with `vm.read_words(pointer, count)`.
 - The state of a program that runs, as plain data. `vm.state()` takes it, and `vm.restore(state)` goes on from it to the same result. Everything in it goes by name, so it also fits a program that was changed since, and `restore` says what that has no place for. As in FTEQW, blocks of `memalloc` aren't in it.
 
 What draws, plays sounds or reads messages on a player's machine is in [qcclient](../qcclient/README.md). Bones aren't here yet. What a program asks for in vain is in two more tables. [One](table/absent.blood) has what this engine has no use for, or not yet. [The other](table/barred.blood) has what a program could do harm with, such as sending to any address, downloading or databases. The program hears that it didn't work, and goes on.
@@ -72,6 +72,9 @@ What a program asks for gets the same answer as in FTEQW, but for these. To comp
 |---|---|---|
 | A pointer | Counts bytes in the program's own memory: its fields, its globals and its text. Each use is checked, so a program can't reach the engine's memory, whatever it does | Reaches anything that the engine keeps for its programs |
 | `memcpy`, `memcmp` and `memfill8` with an offset | Start that far on | Check the place that far on, and then use the start |
+| `base64encode` with an offset | Starts that far on, as its description there says | Starts at the pointer |
+| `base64decode` of text that isn't base64 | Returns no block, and a size of 0 | Takes each wrong letter for a zero |
+| `fread`, up to the end of the file | Only needs room for what there is | Needs room for all that was asked for |
 | The room that a function asks for with `PUSH` | Starts as zeros, so a run always gives the same result | Holds what was there before |
 | A letter counted from one of the engine's strings | Is a new string with the rest | Is another string, or none |
 | A file that a program closes | Takes the old one's place once all of it is written | Is written over the old one, so an interruption leaves half of it |
