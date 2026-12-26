@@ -214,14 +214,14 @@ On an M4 Pro, with the graphics card in a window of 2304 by 1440 pixels, four in
 
 ## The view
 
-On a Mac, the graphics card draws the level, with [card](../../pkg/card/README.md). Elsewhere, or if the card can't, [render](../../pkg/render/README.md) does it in software and on every core. The two pictures are the same but for a pixel here and there. "Drawn by" in the menu, or `vid_renderer` in the console, says which of them you want. The menu has the lines about the card only where there is one. The game runs in 72 frames a second and the view goes on between them, as often as the display shows a new picture. So a key does something within a 72nd of a second, and shows a 72nd later.
+On a Mac, the graphics card draws the level, with [card](../../pkg/card/README.md). Elsewhere, or if the card can't, [render](../../pkg/render/README.md) does it in software and on every core. On Linux a card [can draw it too](#on-linux), but only if you ask for it. The two pictures are the same but for a pixel here and there. "Drawn by" in the menu, or `vid_renderer` in the console, says which of them you want. The menu has the lines about the card only where there is one. The game runs in 72 frames a second and the view goes on between them, as often as the display shows a new picture. So a key does something within a 72nd of a second, and shows a 72nd later.
 
 Nearly all [settings of bqclient](../bqclient/README.md#the-view) work here as well, such as `fov`, `gamma`, `contrast` and `gl_texturemode`, for smooth textures. These are different:
 
 | Setting | At first | |
 |---|---|---|
 | `r_renderscale` | 1 | How many pixels to draw across and down for each of the window's, from 0.1 to 2. Below 1 is faster, and above 1 has smoother edges |
-| `vid_renderer` | | Who draws the level: `metal` is the graphics card, `sw` the processor, and nothing the card if there is one. FTEQW's other names, such as `gl` and `vk`, stand for the card too, and the console says why if it can't. A change shows at once |
+| `vid_renderer` | | Who draws the level: `metal` is the graphics card, `sw` the processor, and nothing the card of a Mac, or the processor on Linux. FTEQW's other names, such as `gl` and `vk`, stand for the card too, and the console says why if it can't. A change shows at once |
 | `vid_multisample` | 0 | With 2 or 4, the graphics card finds out that many times in each pixel what is in it, so edges are smooth. QuakeSpasm's name for it, `vid_fsaa`, works too |
 | `gl_texture_anisotropy` | 1 | Up to 16. How much of a floor or a wall that you see at a flat angle the graphics card puts into each pixel. So what is far away on it stays clear |
 | `cl_maxfps` | 0 | How many pictures a second at most. 0 is as many as the display shows |
@@ -337,6 +337,7 @@ These things differ from a Mac:
 - **A point is always one pixel**, so the picture is sharp on any screen, but the window opens small on one with many pixels to the inch. Fill the screen, or drag its edge.
 - **Saves and configs are in `~/.local/share/bqtools`**, or in `bqtools` where `XDG_DATA_HOME` says.
 - **A gamepad** is read from `/dev/input`, if [the system lets you](../../pkg/gamepad/README.md).
+- **The processor draws the level at first.** `vid_renderer gl`, or "graphics card" in the menu, has the graphics card do it, with [gles](../../pkg/gles/README.md) and OpenGL ES 3. Nobody has tried that on a real card yet, only with Mesa's way to do without one.
 - **A picture by `F12`** is drawn once more, as nothing can read the window itself.
 
 We tried all of it but a gamepad and such a screen on Ubuntu 24.04 in a container: on Xvfb with Openbox and on Xwayland in Weston, with LibreQuake, a made mouse and keyboard, Mesa's Vulkan for the processor, and PulseAudio without a sound card. Nobody has tried it on a real desktop yet.

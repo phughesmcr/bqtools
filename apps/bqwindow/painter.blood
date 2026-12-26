@@ -1,9 +1,22 @@
 /// The graphics card, for a player who wants the level drawn by it and has one that can.
 namespace bqwindow
 
+/// What a program provides so that a card can draw: that of a Mac, or that of a Linux system.
+pub bundle Cards = { card.Metal, gles.System }
+
+pub bundle LiveCards = { card.Live, gles.Live }
+
+/// Why a card doesn't draw.
+priv struct Refused { why: str }
+
+priv fn on_metal<T>(move result: Result<T, card.Error>) -> T fails { Refused } { try { (move result)? } catch { error => fail Refused { why: error.message() } } }
+
+priv fn on_gles<T>(move result: Result<T, gles.Error>) -> T fails { Refused } { try { (move result)? } catch { error => fail Refused { why: error.message() } } }
+
 /// The card at work, or none, and the list of what it draws. Both belong together from the first frame to the last.
 linear struct Painter {
-    priv cards: Vec<card.Card>
+    priv metal: Vec<card.Card>
+    priv gles: Vec<gles.Card>
     priv listing: render.Listing
     /// What `vid_renderer` was when that was decided.
     priv wish: Option<str> = .None
@@ -12,7 +25,7 @@ linear struct Painter {
 /// What the player wants with `vid_renderer`.
 @derive(Copy, Eq, Show)
 enum Wish {
-    /// The card, if there is one.
+    /// The card of a Mac, if there is one. Nobody has tried a real one on Linux yet, so there it's the processor.
     Any
     Software
     /// All names that FTEQW has for one are fine, as there's only one here.
@@ -25,41 +38,49 @@ fn Wish.of(setting: str) -> Wish {
 }
 
 /// Nobody at work yet. `Painter.is_ready` sees to that.
-fn Painter.new() -> Painter { Painter { cards: Vec.new_linear(), listing: render.Listing.new() } }
+fn Painter.new() -> Painter { Painter { metal: Vec.new_linear(), gles: Vec.new_linear(), listing: render.Listing.new() } }
 
-fn Painter.close(move p: Painter) needs { card.Metal } {
-    let Painter { cards, .. } = move p
-    cards.drain_with { move one => one.close() }
+fn Painter.close(move p: Painter) needs { Cards } {
+    let Painter { metal, gles, .. } = move p
+    metal.drain_with { move one => one.close() }
+    gles.drain_with { move one => one.close() }
 }
 
-/// Whether the card draws. When the setting has changed, it's set to work, or sent away. If it can't start, the console says why,
+/// Whether a card draws. When the setting has changed, it's set to work, or sent away. If it can't start, the console says why,
 /// unless the player hasn't asked for it.
-priv fn Painter.is_ready(mut p: Painter, mut s: play.Session, now: f64) -> bool needs { card.Metal } {
+priv fn Painter.is_ready(mut p: Painter, mut s: play.Session, now: f64) -> bool needs { Cards } {
     let setting = s.game.server.setting_text("vid_renderer")
     if p.wish != .Some(setting.clone()) {
         p.stop()
         let wish = Wish.of(setting)
         p.wish = .Some(move setting)
-        if wish != .Software {
-            match try card.Card.open() {
-                .Ok(one) => p.cards.push_linear(move one)
-                .Err(error) => if wish == .Card { s.client.messages.say(without_card(error), now) }
-            }
+        let is_mac = std.os.target() is .MacOs
+        if wish == .Card || wish == .Any && is_mac {
+            if (try p.start(is_mac)) is .Err(error) && wish == .Card { s.client.messages.say(without_card(error), now) }
         }
     }
-    !p.cards.is_empty_linear()
+    !p.metal.is_empty_linear() || !p.gles.is_empty_linear()
 }
 
-priv fn Painter.stop(mut p: Painter) needs { card.Metal } { std.mem.replace(mut p.cards, Vec.new_linear()).drain_with { move one => one.close() } }
+priv fn Painter.start(mut p: Painter, is_mac: bool) needs { Cards } fails { Refused } {
+    if is_mac {
+        p.metal.push_linear(try { card.Card.open()? } catch { e => fail Refused { why: e.message() } })
+    } else {
+        p.gles.push_linear(try { gles.Card.open()? } catch { e => fail Refused { why: e.message() } })
+    }
+}
+
+priv fn Painter.stop(mut p: Painter) needs { Cards } {
+    std.mem.replace(mut p.metal, Vec.new_linear()).drain_with { move one => one.close() }
+    std.mem.replace(mut p.gles, Vec.new_linear()).drain_with { move one => one.close() }
+}
 
 /// Draws the views of all these players in one picture of that size, and returns which of them show. If somebody else has to do it,
-/// there's nothing. If the card fails, that's the end of its work until the setting changes.
-fn Painter.paint(mut p: Painter, mut s: play.Session, places: [Place], width: u64, height: u64, now: f64) -> Option<Vec<bool>> needs { std.sys.Fs, std.tasks.Tasks, card.Metal } {
+/// there's nothing. If the card fails, that's the end of its work until the setting changes. The card of a Mac keeps the picture, and
+/// the other one puts it into the bytes.
+fn Painter.paint(mut p: Painter, mut s: play.Session, places: [Place], width: u64, height: u64, now: f64, mut bytes: Vec<u8>) -> Option<Vec<bool>> needs { std.sys.Fs, std.tasks.Tasks, Cards } {
     if !p.is_ready(mut s, now) { return .None }
-    let .Ok(one) = try p.cards.pop_linear() else { return .None }
-    let result = try show(mut one, mut s, mut p.listing, places, width, height, now)
-    p.cards.push_linear(move one)
-    match result {
+    match try p.show(mut s, places, width, height, now, mut bytes) {
         .Ok(shown) => .Some(shown)
         .Err(error) => {
             p.stop()
@@ -69,42 +90,72 @@ fn Painter.paint(mut p: Painter, mut s: play.Session, places: [Place], width: u6
     }
 }
 
-/// The texture with the last picture, or 0.
-fn Painter.picture(p: Painter) -> u64 { if p.cards.is_empty_linear() { 0 } else { p.cards.view_linear()[0].picture() } }
+/// The texture with the last picture, or 0 if the bytes have it.
+fn Painter.picture(p: Painter) -> u64 { if p.metal.is_empty_linear() { 0 } else { p.metal.view_linear()[0].picture() } }
 
-/// Has the card draw all views there are, and returns which players have any.
-priv fn show(mut one: card.Card, mut s: play.Session, mut listing: render.Listing, places: [Place], width: u64, height: u64, now: f64) -> Vec<bool> needs { std.sys.Fs, std.tasks.Tasks, card.Metal } fails { card.Error } {
-    one.set_quality(quality_of(mut s))?
-    one.begin(width, height)?
-    let tones: Vec<(render.Tone, render.Area)> = []
-    let shown: Vec<bool> = []
-    for place in places {
-        let added = s.for_seat(place.seat) { mut s => try add_views(mut one, mut s, mut listing, place.area, now) } ?? .Ok(.None)
-        let tone = added?
-        if tone is .Some(tone) { tones.push((tone, place.area)) }
-        shown.push(tone is .Some(_))
+/// Has the card that's there draw all views there are, and returns which players have any.
+priv fn Painter.show(mut p: Painter, mut s: play.Session, places: [Place], width: u64, height: u64, now: f64, mut bytes: Vec<u8>) -> Vec<bool> needs { std.sys.Fs, std.tasks.Tasks, Cards } fails { Refused } {
+    let (samples, anisotropy) = quality_of(mut s)
+    let tones: Vec<Option<render.Tone>> = []
+    if (try p.metal.pop_linear()) is .Ok(one) {
+        defer p.metal.push_linear(move one)
+        on_metal(try one.set_quality(card.Quality { samples, anisotropy }))?
+        on_metal(try one.begin(width, height))?
+        for place in places {
+            let tone = s.for_seat(place.seat) { mut s => try add_to_metal(mut one, mut s, mut p.listing, place.area, now) } ?? .Ok(.None)
+            tones.push(on_metal(tone)?)
+        }
+        let parts = parts_of(tones, places)
+        if !parts.is_empty() { on_metal(try one.finish(parts))? }
+    } else if (try p.gles.pop_linear()) is .Ok(one) {
+        defer p.gles.push_linear(move one)
+        one.set_quality(gles.Quality { samples, anisotropy })
+        one.begin(width, height)
+        for place in places { tones.push(s.for_seat(place.seat) { mut s => add_to_gles(mut one, mut s, mut p.listing, place.area, now) } ?? .None) }
+        let parts = parts_of(tones, places)
+        if !parts.is_empty() { on_gles(try one.finish(parts, mut bytes))? }
     }
-    if !tones.is_empty() { one.finish(tones)? }
-    shown
+    [tone is .Some(_) for tone in tones]
 }
 
 /// Adds what a player sees to the picture, in this part of it, and returns the tone for that. If the map shows, there's nothing.
-priv fn add_views(mut one: card.Card, mut s: play.Session, mut listing: render.Listing, room: render.Area, now: f64) -> Option<render.Tone> needs { std.sys.Fs, std.tasks.Tasks, card.Metal } fails { card.Error } {
+priv fn add_to_metal(mut one: card.Card, mut s: play.Session, mut listing: render.Listing, room: render.Area, now: f64) -> Option<render.Tone> needs { std.sys.Fs, std.tasks.Tasks, Cards } fails { card.Error } {
     let .Some(views) = s.start_views(1.0, now) else { return .None }
     for i in 0..views.count {
         let area = s.list_view(views, i, room.width, room.height, mut listing)
-        if s.inside.stage is .Some(stage) { one.add(stage.scenery.world, listing, render.Area { left: room.left + area.left, top: room.top + area.top, ..area }, room)? }
+        if s.inside.stage is .Some(stage) { one.add(stage.scenery.world, listing, moved(area, room), room)? }
     }
     .Some(views.tone)
 }
 
-/// How smooth the player wants edges, and how clear floors that are far away. QuakeSpasm has another name for the first.
-priv fn quality_of(mut s: play.Session) -> card.Quality {
+/// The same for the other card.
+priv fn add_to_gles(mut one: gles.Card, mut s: play.Session, mut listing: render.Listing, room: render.Area, now: f64) -> Option<render.Tone> needs { std.sys.Fs, std.tasks.Tasks } {
+    let .Some(views) = s.start_views(1.0, now) else { return .None }
+    for i in 0..views.count {
+        let area = s.list_view(views, i, room.width, room.height, mut listing)
+        if s.inside.stage is .Some(stage) { one.add(stage.scenery.world, listing, moved(area, room), room) }
+    }
+    .Some(views.tone)
+}
+
+/// An area of a room, as one of the whole picture.
+priv fn moved(area: render.Area, room: render.Area) -> render.Area { render.Area { left: room.left + area.left, top: room.top + area.top, ..area } }
+
+/// The parts of the picture that have a view, each with its tone.
+priv fn parts_of(tones: [Option<render.Tone>], places: [Place]) -> Vec<(render.Tone, render.Area)> {
+    let parts: Vec<(render.Tone, render.Area)> = []
+    for i in 0..places.len() { if tones[i] is .Some(tone) { parts.push((tone, places[i].area)) } }
+    parts
+}
+
+/// How many samples a pixel gets, as the player wants smooth edges, and how many places of a floor, for clear ones far away. QuakeSpasm
+/// has another name for the first.
+priv fn quality_of(mut s: play.Session) -> (u32, u32) {
     let samples = std.f32.max(s.game.server.read_setting("vid_multisample"), s.game.server.read_setting("vid_fsaa"))
-    card.Quality { samples: count_in(samples), anisotropy: count_in(s.game.server.read_setting("gl_texture_anisotropy")) }
+    (count_in(samples), count_in(s.game.server.read_setting("gl_texture_anisotropy")))
 }
 
 /// The number in a setting that says how many. It's 1 at least.
 priv fn count_in(setting: f32) -> u32 { std.f32.clamp(setting, 1.0, 16.0).to_u32() }
 
-priv fn without_card(error: card.Error) -> str { "The processor draws the level, as ${error.message()}" }
+priv fn without_card(error: Refused) -> str { "The processor draws the level, as ${error.why}" }
