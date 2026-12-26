@@ -134,6 +134,12 @@ The list of players follows FTEQW's, but for these:
 - Hexen II has other colours for each class, which the list doesn't know, so it shows none there.
 - Of a list that's too long for the window, the last line says how many are missing.
 
+`pointfile` shows the way through a hole in a level, as in FTEQW, but for these:
+
+- The dots are red, and 8 units apart however many points the file has. FTEQW draws every eighth point of the file, in shades of grey.
+- It reads the `.lin` files of Quake II's tools too.
+- Once the file is gone, the same command takes the dots away.
+
 With `chase_active 1`, a camera follows the player. It looks at what the player aims at, as in QuakeSpasm, but for these:
 
 - It stays off the walls and the doors behind the player. In QuakeSpasm it goes through doors, and right up to a wall it sees what's behind.

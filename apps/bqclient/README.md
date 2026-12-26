@@ -112,6 +112,7 @@ Its language is that of [console](../../pkg/console/README.md). These help to tr
 |---|---|
 | `god`, `notarget` | Nothing hurts you, or monsters don't notice you. The same again ends it |
 | `noclip`, `fly` | Go through walls, or fly |
+| `pointfile` | For mappers: shows the way through a hole in the level, from the file that [bqbsp](../bqbsp/README.md) or another tool left beside it. It's in the view, not on the map |
 | `give 7`, `give h 100` | A weapon by its number, or health. `a` is armour, and `s`, `n`, `r` and `c` are shells, nails, rockets and cells |
 | `viewpos`, `setpos X Y Z` | Say where you are, and go there |
 | `toggle`, `cycle`, `inc`, `reset` | Change a setting: `cycle fov 90 110`, `inc fov 5`, `reset fov` |
