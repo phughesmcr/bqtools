@@ -115,7 +115,7 @@ Some keys change what an entity's brushes do, or those of the world:
 |---|---|
 | `_omitbrushes` | A key: with `1`, the entity's brushes aren't there |
 | `region` | A texture: of the whole map, only what's in the box of a brush with it on all sides is there. Walls close it, and whatever sticks into it stays whole |
-| `antiregion` | A texture: nothing in the box of such a brush is there, and there can be many |
+| `antiregion` | A texture: the box of such a brush is solid, and what was wholly in it isn't there. There can be many |
 | The kinds of detail | Those that the caller names: all of it, or a `func_detail_wall`, `func_detail_fence` or `func_detail_illusionary` |
 
 What an editor notes for itself, under keys such as `_tb_layer`, isn't in the level.
@@ -335,6 +335,7 @@ What a mod or a player can notice is as in other compilers. These are different:
 - **An `origin` brush in a `func_detail`** or another class that joins the world gives a warning, and is left out. ericw-tools moves the detail to the middle of the level.
 - **A `misc_external_map` never ends the work.** One that can't have its brushes is left out with a warning, where ericw-tools stops. A scale below zero makes a mirror image, whose brushes ericw-tools 2.0.0-alpha11 loses. With an `origin` brush in the other map, the key `origin` says where that is in the level. ericw-tools puts such a door at `0 0 0`. And it says nothing about a `misc_external_map` in the other map, which counts in neither.
 - **A `region` closes a level.** Its walls are 16 units thick and have its texture, things outside of it are gone, and so are the brushes of doors there. With ericw-tools only the brushes of the world go, and there's no `.prt` file.
+- **An `antiregion` is solid.** So what it cuts off is closed, and a floor that goes on outside of it stays. With ericw-tools each brush goes that touches the box, and what's left has holes.
 - **Liquids have no light** unless `Options` ask for it. ericw-tools 2.0.0-alpha11 always gives them some, and then engines without it show them as bright as before.
 
 ## How it's tested

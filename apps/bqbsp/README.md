@@ -123,7 +123,7 @@ TrenchBroom can leave a layer out when it exports a map, but the map that it sav
 
 While you work on one corner of a map, the level needn't have the rest:
 
-- **A box.** Put a brush around that corner, with the texture `region` on all sides. Only what's in its box is in the level, with walls around it. A box of `antiregion` does the opposite: what's in it isn't there.
+- **A box.** Put a brush around that corner, with the texture `region` on all sides. Only what's in its box is in the level, with walls around it. A box of `antiregion` does the opposite: it's solid, and what's in it isn't there. Floors and walls that go on outside of it stay.
 - **An entity.** The key `_omitbrushes` with `1` leaves out its brushes.
 - **Detail.** `--omit detail` leaves out every `func_detail` and its kin, to see what's left to divide the level.
 
