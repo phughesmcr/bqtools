@@ -10,41 +10,77 @@ namespace qcserver
 /// How many light styles every save has.
 priv const STYLES: u64 = 64
 
-/// Writes the state of a level that `program` runs. `title` is the level's name for people, such as
+/// A save that is being written. The game may go on meanwhile, since this has all that it needs.
+pub struct SaveWriter {
+    priv state: State
+    priv kinds: Map<str, progs.ValueKind>
+    priv out: std.bytes.Bytes
+    /// What goes into the comment about the variables, which comes after all entities.
+    priv rest: std.bytes.Bytes
+    /// How many entities are written.
+    priv done: u64 = 0
+}
+
+/// The state of a level that `program` runs, as a save. `title` is the level's name for people, such as
 /// `the Necropolis`.
-pub fn State.to_save(state: State, program: progs.Program, title: str) -> Vec<u8> {
+pub fn State.to_save(move state: State, program: progs.Program, title: str) -> Vec<u8> {
+    state.start_save(program, title).finish()
+}
+
+/// Starts to write a save, up to the entities, which take the longest by far.
+pub fn State.start_save(move state: State, program: progs.Program, title: str) -> SaveWriter {
     let kinds = qcvm.Kinds.new(program)
     let globals = plain_entity(state.vm.globals, kinds.globals)
-    // An entity without any fields is a free place to engines.
-    let entities = [if e.removed_at is .None { plain_entity(e.fields, kinds.fields) } else { bsp.Entity {} } for e in state.vm.entities]
-    if entities.len() > 1 && !entities[1].pairs.is_empty() { state.add_speed(mut entities[1], kinds.fields) }
 
     let out = std.bytes.Bytes.new()
     out.push_str("5\n${comment(title, globals)}\n")
     for parm in state.first_parms() { out.push_str("${qcvm.float_text(parm)}\n") }
     out.push_str("${qcvm.float_text(words.atof(state.setting("skill") ?? "1"))}\n${one_line(state.map)}\n${qcvm.float_text(state.vm.time.to_f32())}\n")
     for style in 0..STYLES { out.push_str("${one_line(state.pattern(style))}\n") }
-    out.push_bytes(bsp.entities_text([globals.clone()]))
-    out.push_bytes(bsp.entities_text(entities))
+    let rest = std.bytes.Bytes.new()
+    let text = bsp.entities_text([move globals])
+    out.push_bytes(text)
+    for variable in missing(state.vm.globals, text, kinds.globals) {
+        rest.push_str("bq.global ")
+        push_exact(mut rest, variable)
+    }
+    SaveWriter { state, kinds: kinds.fields, out, rest }
+}
 
-    state.push_extras(mut out)
-    for variable in missing(state.vm.globals, globals, kinds.globals) {
-        out.push_str("bq.global ")
-        push_exact(mut out, variable)
+/// Writes up to `count` more entities.
+pub fn SaveWriter.write_entities(mut w: SaveWriter, count: u64) {
+    let end = w.done + std.num.min(count, w.state.vm.entities.len() - w.done)
+    for i in w.done..end { w.state.push_entity(i, w.kinds, mut w.out, mut w.rest) }
+    w.done = end
+}
+
+pub fn SaveWriter.is_done(w: SaveWriter) -> bool { w.done == w.state.vm.entities.len() }
+
+/// The whole save, with any entities that are still to come.
+pub fn SaveWriter.finish(move w: SaveWriter) -> Vec<u8> {
+    w.write_entities(std.u64.MAX)
+    w.state.push_extras(mut w.out)
+    w.out.push_bytes(w.rest)
+    w.out.push_str("*/\n")
+    w.out.into_vec()
+}
+
+/// Writes entity `i` as every engine reads it to `out`, and what is missing there to `rest`.
+priv fn State.push_entity(state: State, i: u64, kinds: Map<str, progs.ValueKind>, mut out: std.bytes.Bytes, mut rest: std.bytes.Bytes) {
+    let entity = state.vm.entities[i]
+    // An entity without any fields is a free place to engines.
+    let plain = if entity.removed_at is .None { plain_entity(entity.fields, kinds) } else { bsp.Entity {} }
+    match entity.removed_at {
+        .Some(time) => rest.push_str("bq.removed $i ${exact_text(time)}\n")
+        .None => if plain.pairs.is_empty() { rest.push_str("bq.present $i\n") }
     }
-    for i in 0..entities.len() {
-        let entity = state.vm.entities[i]
-        match entity.removed_at {
-            .Some(time) => out.push_str("bq.removed $i ${exact_text(time)}\n")
-            .None => if entities[i].pairs.is_empty() { out.push_str("bq.present $i\n") }
-        }
-        for variable in missing(entity.fields, entities[i], kinds.fields) {
-            out.push_str("bq.field $i ")
-            push_exact(mut out, variable)
-        }
+    if i == 1 && !plain.pairs.is_empty() { state.add_speed(mut plain, kinds) }
+    let text = bsp.entities_text([move plain])
+    out.push_bytes(text)
+    for variable in missing(entity.fields, text, kinds) {
+        rest.push_str("bq.field $i ")
+        push_exact(mut rest, variable)
     }
-    out.push_str("*/\n")
-    out.into_vec()
 }
 
 /// Gives the player what FTEQW keeps in fields of its own. Without them, nobody can move there after loading.
@@ -54,11 +90,11 @@ priv fn State.add_speed(state: State, mut player: bsp.Entity, kinds: Map<str, pr
     }
 }
 
-/// The variables that don't read back the same from `plain`.
-priv fn missing(variables: [qcvm.Variable], plain: bsp.Entity, kinds: Map<str, progs.ValueKind>) -> Vec<qcvm.Variable> {
-    let again = read_plain(bsp.read_entities(bsp.entities_text([plain.clone()])).list[0], kinds)
+/// The variables that don't read back the same from `text`, which has one entity.
+priv fn missing(variables: [qcvm.Variable], text: [u8], kinds: Map<str, progs.ValueKind>) -> Vec<qcvm.Variable> {
+    let again = read_plain(bsp.read_entities(text).list[0], kinds)
     let found: Vec<qcvm.Variable> = []
-    // Both are in the same order, but `plain` hasn't all of them.
+    // Both are in the same order, but `text` hasn't all of them.
     let next: u64 = 0
     for variable in variables {
         let is_there = next < again.len() && again[next].key == variable.key

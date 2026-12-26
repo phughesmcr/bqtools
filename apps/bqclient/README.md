@@ -121,6 +121,8 @@ Its language is that of [console](../../pkg/console/README.md). These help to tr
 
 `save NAME` saves the game and `load NAME` goes on from there. Without a name, and with F6 and F9, it's `quick`. Other engines' saves work too, as [qcserver](../../pkg/qcserver/README.md#saved-games) says: `load` also looks in the game's own folder, where many of them put theirs. `--command 'load quick'` starts from a save.
 
+The game also saves by itself, as `auto-LEVEL`, about every half a minute. It waits for a good moment: you stand still, no fight for three seconds, and rather with much health, or with a secret just found. After a death, fire takes you to the last save of the level, yours or this one, and to the start of the level if there's none. `sv_autosave 0` turns off the one, `sv_autoload 0` the other, and `sv_autosave_interval` is the time in seconds.
+
 `saveconfig` keeps your keys, your aliases, and the settings that you changed with `seta`. The next game starts with them. `exec NAME` runs a config, one of yours or one that comes with the game.
 
 All that is written goes to one folder: `~/.local/share/bqtools/GAME`, where `GAME` is the name of the game's folder, such as `id1`. `$XDG_DATA_HOME` takes the place of `~/.local/share`, and `--saves DIR` that of all of it. Nothing is written until you save something, and nothing goes into the game's own folder unless `DIR` is that.

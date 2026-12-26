@@ -1,0 +1,113 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Follows host.c in Ironwail. Copyright id Software and others: see COPYRIGHT.
+
+/// Saves the game by itself, at moments that are good to come back to, and goes back there after a death.
+namespace play
+
+/// How the names of such saves begin. Each level has one.
+priv const AUTOSAVE: str = "auto-"
+
+/// Seconds that have to pass after a wound or a shot, and after the last save.
+priv const CALM: f64 = 3.0
+
+/// How many entities each frame writes. The largest levels have some thousands, which would hold up the game for 50 ms.
+priv const ENTITIES_AT_ONCE: u64 = 100
+
+/// Who is faster than this is busy, and may be falling.
+priv const BUSY_SPEED: f64 = 100.0
+
+/// Seconds for which a secret that was just found counts.
+priv const SECRET_LASTS: f64 = 1.5
+
+/// Before any level began.
+priv const LONG_AGO: f64 = -100.0
+
+/// What there is to know about the last while. Times are the game's.
+struct Autosave {
+    /// Seconds since the last save, without those when the player cheated or couldn't move.
+    waited: f64 = 0.0
+    /// The last wound or shot, and the last secret.
+    fought: f64 = LONG_AGO
+    found: f64 = LONG_AGO
+    health: i32 = 0
+    secrets: i32 = 0
+    /// The save that is being written, if any.
+    writer: Option<qcserver.SaveWriter> = .None
+}
+
+/// How the player is in one frame.
+struct Moment {
+    status: qcserver.Status
+    secrets: i32
+    fires: bool
+    /// Whether the player walks and gets hurt like anyone.
+    is_fair: bool
+    time: f64
+}
+
+/// Takes in a frame, and says whether to save now. The longer ago the last save is, the better, up to `interval` seconds. It
+/// helps to be well, to have just been healed or found a secret, and to stand still.
+fn Autosave.is_time(mut a: Autosave, m: Moment, interval: f64) -> bool {
+    let health = m.status.health
+    let gain = if a.health > 0 { health - a.health } else { 0 }
+    // More than 100 goes down by itself, a point at a time.
+    if m.fires || gain < -3 || gain < 0 && health < 100 { a.fought = m.time }
+    if m.secrets > a.secrets { a.found = m.time }
+    a.health = health
+    a.secrets = m.secrets
+    if !m.is_fair || health <= 0 { return false }
+    a.waited += qcserver.FRAME
+    let speed = m.status.velocity.length_f32().to_f64()
+    if m.time - a.fought < CALM || a.waited < CALM || speed > BUSY_SPEED { return false }
+    let fitness = std.f64.min(health.to_f64() + m.status.armour.to_f64() / 2.0, 100.0) / 100.0
+    let luck = std.f64.max(1.0 - (m.time - a.found) / SECRET_LASTS, 0.0)
+    let score = a.waited / interval * fitness + std.num.max(gain, 0).to_f64() / 100.0 + luck / 4.0 - speed / BUSY_SPEED / 4.0
+    if score < 1.0 { return false }
+    a.waited = 0.0
+    true
+}
+
+/// Saves the game if this is a good moment, in the course of some frames. `sv_autosave 0` has none of it.
+fn Session.autosave(mut s: Session, input: qcserver.Input) needs { std.sys.Fs } {
+    if s.autosaves.writer.take() is .Some(writer) {
+        writer.write_entities(ENTITIES_AT_ONCE)
+        if writer.is_done() { s.keep_autosave(writer.finish()) } else { s.autosaves.writer = .Some(writer) }
+        return
+    }
+    let interval = s.game.server.read_setting("sv_autosave_interval").to_f64()
+    if s.folder is .None || interval <= 0.0 || s.game.server.read_setting("sv_autosave") == 0.0 || s.client.finish is .Some(_) || s.game.server.request is .Some(_) { return }
+    let .Some(view) = s.client.view else { return }
+    let is_fair = s.game.server.is_fair(s.client.player) ?? false
+    let moment = Moment { status: view.status, secrets: view.progress.found, fires: input.fire, is_fair, time: s.game.server.vm.time }
+    if !s.autosaves.is_time(moment, interval) { return }
+    s.autosaves.writer = (try s.game.start_save(s.client.title)).ok()
+}
+
+priv fn Session.keep_autosave(mut s: Session, save: [u8]) needs { std.sys.Fs } {
+    let .Some(folder) = s.folder else { return }
+    let name = "$AUTOSAVE${s.game.map.replace("/", "-")}"
+    try {
+        let _ = folder.write(name, save)?
+        s.last_save = .Some(name.clone())
+        s.client.messages.note(readable("Saved $name"))
+    } catch {
+        error => s.client.messages.note(readable("Can't save $name: ${error.message()}"))
+    }
+}
+
+/// After a death, goes back to the last save of this level instead of its start. It returns false if there's none, or if
+/// `sv_autoload` is 0.
+fn Session.go_back(mut s: Session, now: f64) -> bool needs { std.sys.Fs, qcvm.Console, Printed } {
+    let is_dead = s.client.view is .Some(view) && view.status.health <= 0
+    if s.game.server.request != .Some(.Restart) || !is_dead || s.game.server.read_setting("sv_autoload") == 0.0 { return false }
+    let (.Some(name), .Some(folder)) = (s.last_save.clone(), s.folder.clone()) else { return false }
+    try {
+        s.go_on_from(name, folder, now)?
+        true
+    } catch {
+        error => {
+            s.client.messages.note(readable("Can't load $name: ${error.message()}"))
+            false
+        }
+    }
+}

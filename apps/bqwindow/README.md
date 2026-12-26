@@ -89,7 +89,7 @@ Without a level, the menu lies over the game's title. `disconnect` in the consol
 - **New game** starts with the level `start`, or with an episode if the game has some. A game without either begins on the level that you named.
 - **Levels** has every level of the game, with the name that its maker gave it. Type a part of either to find one, and Escape to see all again. Then choose how hard it should be.
 - **Mods** has the mods and mission packs beside your `id1`, for each Quake that it found, and changes to the one that you choose.
-- **Save** has twelve places, `s0` to `s11`. **Load** has the newest save first, and also those that you made with F6 or in the console.
+- **Save** has twelve places, `s0` to `s11`. **Load** has the newest save first, and also those that you made with F6 or in the console, and [those that the game makes by itself](../bqclient/README.md#saves-and-the-config).
 - **Keys**: Enter waits for a new key, and Backspace takes all keys from a line. A line has three at most.
 - What you change there goes into your config as you leave the page, along with what you changed in the console. So the next game has it too, and so has `bqclient`.
 

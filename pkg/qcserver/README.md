@@ -66,7 +66,7 @@ To check that, we ran the levels of id's game, its two mission packs, the rerele
 
 The other way round, two saves that FTEQW made load here and play on. A save from another engine doesn't have everything, so the game goes on nearly as it was. Version 6, which the rerelease writes, is read as Ironwail's source has it: version 5 with the game's name on the second line. We had no such file to try.
 
-- Saving takes about 3 ms on e1m1 and 0.1 seconds on `ad_sepulcher` of Arcane Dimensions, which has the most entities of the levels that we have, 4078, and makes a save of 2.7 MB. The disk takes 1 ms of that. Loading takes about as long as starting the level.
+- Saving takes about 1.4 ms on e1m1 and 50 ms on `ad_sepulcher` of Arcane Dimensions, which has the most entities of the levels that we have, over 4000, and makes a save of 2.7 MB. The disk takes 1 ms more. `state.start_save` spreads the writing over some frames, and then the longest hold-up is the 8 ms for `server.state()`. Loading takes about as long as starting the level.
 - A save isn't trusted. A damaged one is a `SaveError` with the number of a line, and what the program has no place for comes back from `restore` as a list.
 - FTEQW saves a game with several players as a folder of files, which isn't read here.
 
