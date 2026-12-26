@@ -1,0 +1,77 @@
+/// What waits to be played.
+namespace speaker
+
+/// A number for the left and one for the right, as the system wants them.
+@derive(Copy, std.Eq) @repr(C)
+struct Frame {
+    left: f32 = 0.0
+    right: f32 = 0.0
+}
+
+/// A ring of frames between two threads that never wait for each other. Only the program moves `added`, and only the
+/// player moves `played`. Both count on past the end of the ring, and past 2^32.
+struct Ring {
+    added: std.sync.Atomic<u32>
+    played: std.sync.Atomic<u32>
+    /// Each is a `Frame`, with the left in the lower half.
+    frames: Vec<std.sync.Atomic<u64>>
+}
+
+fn Ring.new() -> Ring {
+    Ring { added: std.sync.Atomic.new(0), played: std.sync.Atomic.new(0), frames: Vec.zeroed_atomic_u64(ROOM.to_u64()) }
+}
+
+/// Forgets what waits. Nobody may play from it meanwhile.
+fn Ring.clear(r: Ring) { r.played.store(r.added.load(.Relaxed), .Release) }
+
+@overflow(wrap)
+fn Ring.waiting(r: Ring) -> u32 { r.added.load(.Relaxed) - r.played.load(.Acquire) }
+
+/// Adds as many of the frames as there's room for, and returns how many that is.
+@overflow(wrap)
+fn Ring.add(r: Ring, samples: [f32]) -> u32 {
+    let at = r.added.load(.Relaxed)
+    let frames = std.num.min(samples.len() / 2, (ROOM - r.waiting()).to_u64()).to_u32()
+    let ring = r.frames.view_of()
+    for i in 0..frames {
+        let left = samples[i.to_u64() * 2].to_bits().to_u64()
+        let right = samples[i.to_u64() * 2 + 1].to_bits().to_u64()
+        ring[((at + i) % ROOM).to_u64()].store(right << 32 | left, .Relaxed)
+    }
+    r.added.store(at + frames, .Release)
+    frames
+}
+
+/// Takes the frame that waits longest.
+@overflow(wrap)
+fn Ring.take(r: Ring) -> Option<Frame> {
+    let at = r.played.load(.Relaxed)
+    if at == r.added.load(.Acquire) { return .None }
+    let ring = r.frames.view_of()
+    let bits = ring[(at % ROOM).to_u64()].load(.Relaxed)
+    r.played.store(at + 1, .Release)
+    .Some(Frame { left: std.f32.from_bits(bits.to_u32()), right: std.f32.from_bits((bits >> 32).to_u32()) })
+}
+
+fn share_ring() -> std.sync.Shared<Ring> { std.sync.Shared.new(Ring.new()) }
+
+fn release_ring(move ring: std.sync.Shared<Ring>) { ring.release() }
+
+/// The end of the ring that the system plays from.
+linear struct Player {
+    ring: std.sync.Shared<Ring>
+    priv last: Frame
+}
+
+fn Player.new(ring: std.sync.Shared<Ring>) -> Player { Player { ring: ring.share(), last: Frame {} } }
+
+fn Player.close(move p: Player) {
+    let Player { ring, .. } = move p
+    ring.release()
+}
+
+/// The next frame. When nothing waits, the last sound fades within a few milliseconds, because one that breaks off clicks.
+fn Player.next(mut p: Player) -> Frame {
+    p.last = p.ring.with { ring => ring.take() } ?? Frame { left: p.last.left * 0.99, right: p.last.right * 0.99 }
+    p.last
+}

@@ -1,0 +1,134 @@
+/// Plays on a Mac, with Core Audio's unit for the default output. It goes along when the player plugs in headphones, and
+/// turns the rate into theirs.
+namespace speaker
+
+/// The first four letters of a name as Core Audio writes it.
+priv const OUTPUT: u32 = 0x6175_6F75 // 'auou'
+priv const DEFAULT_OUTPUT: u32 = 0x6465_6620 // 'def '
+priv const APPLE: u32 = 0x6170_706C // 'appl'
+priv const LINEAR_PCM: u32 = 0x6C70_636D // 'lpcm'
+priv const PACKED_FLOATS: u32 = 0b1001
+
+priv const STREAM_FORMAT: u32 = 8
+priv const RENDER_CALLBACK: u32 = 23
+priv const INPUT: u32 = 1
+
+@derive(Copy) @repr(C)
+struct ComponentWanted {
+    kind: u32 = OUTPUT
+    sub_kind: u32 = DEFAULT_OUTPUT
+    maker: u32 = APPLE
+    flags: u32 = 0
+    flags_mask: u32 = 0
+}
+
+@derive(Copy) @repr(C)
+struct StreamFormat {
+    rate: f64 = 48000.0 // `RATE`, but a default can only be a number.
+    id: u32 = LINEAR_PCM
+    flags: u32 = PACKED_FLOATS
+    bytes_per_packet: u32 = 8
+    frames_per_packet: u32 = 1
+    bytes_per_frame: u32 = 8
+    channels: u32 = 2
+    bits: u32 = 32
+    reserved: u32 = 0
+}
+
+/// Where the system wants its frames. There's one buffer, as the format has both sides in one.
+@derive(Copy) @repr(C)
+struct Buffers {
+    count: u32
+    buffer: Buffer
+}
+
+@derive(Copy) @repr(C)
+struct Buffer {
+    channels: u32
+    bytes: u32
+    frames: std.ffi.MutPtr<Frame>
+}
+
+@derive(Copy) @repr(C)
+struct Callback {
+    fill: std.ffi.CFn<fn(u64, u64, u64, u32, u32, Buffers) -> i32>
+    player: u64
+}
+
+/// A component or a unit of Core Audio.
+@derive(Copy) @repr(transparent)
+struct Unit { priv raw: u64 }
+
+/// A unit at work, and the box with its `Player`.
+@derive(Copy)
+struct Playing {
+    unit: Unit
+    player: u64
+}
+
+@target(os: "macos")
+pub extern service CoreAudio {
+    fn find(after: Option<Unit>, wanted: ComponentWanted) -> Option<Unit> = "AudioComponentFindNext"
+    fn create(component: Unit, mut to: Unit) -> i32 = "AudioComponentInstanceNew"
+    fn dispose(unit: Unit) -> i32 = "AudioComponentInstanceDispose"
+    fn set_format(unit: Unit, property: u32, scope: u32, bus: u32, format: StreamFormat, bytes: u32) -> i32 = "AudioUnitSetProperty"
+    fn set_callback(unit: Unit, property: u32, scope: u32, bus: u32, callback: Callback, bytes: u32) -> i32 = "AudioUnitSetProperty"
+    fn initialize(unit: Unit) -> i32 = "AudioUnitInitialize"
+    fn uninitialize(unit: Unit) -> i32 = "AudioUnitUninitialize"
+    fn start(unit: Unit) -> i32 = "AudioOutputUnitStart"
+    fn stop(unit: Unit) -> i32 = "AudioOutputUnitStop"
+    @c_symbol("bq_speaker_fill") fn fill() -> std.ffi.CFn<fn(u64, u64, u64, u32, u32, Buffers) -> i32>
+}
+
+priv const PLAYER: std.hot.BoxKey<Player> = std.hot.box_key<Player>()
+
+/// Starts to play what the ring holds.
+fn play_from(ring: std.sync.Shared<Ring>) -> Option<Playing> needs { CoreAudio } {
+    if !(std.os.target() is .MacOs) { return .None }
+    ring.with { r => r.clear() }
+    let .Some(component) = CoreAudio.find(.None, ComponentWanted {}) else { return .None }
+    let unit = Unit { raw: 0 }
+    if CoreAudio.create(component, mut unit) != 0 { return .None }
+    let player = match std.hot.try_box_new_shared_with_key<Player>(Player.new(ring), PLAYER) {
+        .Ok(player) => player,
+        .Err(player) => {
+            player.close()
+            let _ = CoreAudio.dispose(unit)
+            return .None
+        }
+    }
+    let playing = Playing { unit, player }
+    let format = StreamFormat {}
+    let callback = Callback { fill: CoreAudio.fill(), player }
+    if CoreAudio.set_format(unit, STREAM_FORMAT, INPUT, 0, format, std.mem.size_of<StreamFormat>().to_u32()) == 0
+        && CoreAudio.set_callback(unit, RENDER_CALLBACK, INPUT, 0, callback, std.mem.size_of<Callback>().to_u32()) == 0
+        && CoreAudio.initialize(unit) == 0
+        && CoreAudio.start(unit) == 0
+    {
+        return .Some(playing)
+    }
+    playing.stop()
+    .None
+}
+
+/// Once the unit is gone, nothing calls back any more.
+fn Playing.stop(p: Playing) needs { CoreAudio } {
+    if !(std.os.target() is .MacOs) { return }
+    let _ = CoreAudio.stop(p.unit)
+    let _ = CoreAudio.uninitialize(p.unit)
+    let _ = CoreAudio.dispose(p.unit)
+    std.hot.box_into_inner<Player>(p.player).close()
+}
+
+/// Core Audio calls this on a thread of its own, which must never wait. So it takes no lock and no memory.
+@target(os: "macos")
+@c_fn("bq_speaker_fill")
+priv fn fill(player: u64, _flags: u64, _time: u64, _bus: u32, count: u32, to: Buffers) -> i32 {
+    if std.hot.try_box_lease<Player>(player, PLAYER) is .Claimed((lease, p)) {
+        provide { std.Unsafe } {
+            for i in 0..count { to.buffer.frames.write_at(i.to_u64(), p.next()) }
+        }
+        std.hot.box_restore(move lease, move p)
+    }
+    0
+}
