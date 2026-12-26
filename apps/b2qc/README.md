@@ -1,50 +1,20 @@
 # b2qc
 
-Write a game for a QuakeC VM in [Blood](https://github.com/anomalyco/blood). `b2qc` writes it as QuakeC, which [bqcc](../bqcc/README.md) compiles to a `progs.dat` and [the VM](../../pkg/qcvm/README.md) runs.
+Turns a game written in [Blood](https://github.com/anomalyco/blood) into QuakeC, so that Quake engines can run it. [bqcc](../bqcc/README.md) takes the Blood itself and does this step on the way, so you only need b2qc to read the QuakeC or to give it to another compiler.
 
-The same files also build and run as ordinary Blood, so a game can be tested without compiling it.
+The same files also build and run as ordinary Blood, so you can test a game without an engine.
 
 ## Try it
 
-From the repository's root:
-
 ```bash
 blood build b2qc.main
-```
-
-```bash
-./b2qc examples/hello/*.blood -o hello.qc
-```
-
-`bqcc` takes the Blood itself, and does that step on the way:
-
-```bash
-blood build bqcc.main
-```
-
-```bash
-blood build bqcvm.main
-```
-
-```bash
-./bqcc examples/hello/*.blood -o hello.dat
-```
-
-```bash
+./b2qc examples/hello/*.blood -o hello.qc   # QuakeC
+./bqcc examples/hello/*.blood -o hello.dat  # a program for the VM
 ./bqcvm run hello.dat play
+blood run hello.main                        # the same game, with no VM
 ```
 
-```text
-6 * 7 = 42
-10! = 3628800
-vlen('6.000000 8.000000 0.000000') = 10
-```
-
-And natively, with no VM at all:
-
-```bash
-blood run hello.main
-```
+`./bqcc` and `./bqcvm` are built [the same way](../../README.md#get-started).
 
 ## A game
 
@@ -99,7 +69,7 @@ void() play =
 };
 ```
 
-The `local float saved` isn't a mistake. A QuakeC function keeps its parameters safe from its own recursion only if it has a `local`.
+The `local float saved` is there because a function in id's QuakeC keeps its parameters through recursion only if it has a `local`.
 
 A game takes the engine as a parameter, where QuakeC has it everywhere. In QuakeC, `engine.dprint` and functions such as `qc.ftos` are the engine's builtins. Under `blood run` and `blood test`, [`qc`](../../pkg/qc/engine.blood) does the engine's part in Blood.
 
@@ -127,7 +97,7 @@ pub struct World {
 
 The world is the struct with a `qc.Engine` in it, and its entities are what its `ents` is an `Arena` of. The names of both are the game's to choose.
 
-To run as Blood too, each field needs a default, and the world needs `@derive(qc.Game)`, as [the slice's](../../examples/slice/defs.blood) has. That lets `qc` at the fields that the engine works on, names any that are missing, and writes `World.new` and `World.animate`. `b2qc` leaves it out.
+To run as Blood too, each field needs a default, and the world needs `@derive(qc.Game)`, as [the slice's](../../examples/slice/defs.blood) has. That gives `qc` the fields that the engine works on, names any that are missing, and writes `World.new` and `World.animate`. `b2qc` leaves it out.
 
 - **A field with an engine field's name is the engine's.** `classname` is, and `speed` becomes `.float speed;`. QuakeC's `use` is `use_it`, as `use` is a word of Blood's. A field of the engine's with another type is refused.
 - **A game's globals are fields of the world**, `w.kills`. The engine's are its own, `w.engine.time`, and a world that has a `time` as well is refused.
@@ -192,7 +162,7 @@ All the files in a game's folder can be given, as `examples/slice/*.blood`, alth
 - functions of a type, such as `World.new`
 - functions with a `needs`, such as `main`
 
-Anything else is refused with a message that points at it, not approximated, and so is a call of something left out. `b2qc` checks only what it needs in order to transpile, so run `blood check` for everything else, such as ownership and effects.
+Anything else is refused, with a message that points at it, and so is a call of something left out. `b2qc` checks only what it needs, so run `blood check` too.
 
 ## In Quake
 
@@ -213,7 +183,7 @@ A game with a `worldspawn` is one for a Quake engine. Its program declares all o
 - **A builtin that puts text together stops at 1023 bytes**, as in Quake. That goes for joined strings, and for one `dprint`. Natively there's no such limit.
 - **The VM's limits apply.** Calls go 1024 deep at most, the locals and temporaries of the calls in progress share 16,384 words, and a call from the host is stopped as a runaway after 16,777,216 statements.
 - Expressions nest 500 deep at most, counting each term of a long chain.
-- Numbers are written in decimal, without a suffix: not `0x10` or `5u32`.
+- Write numbers in decimal, without a suffix: not `0x10` or `5u32`.
 - **Structs and arrays** are `fteqcc`'s QuakeC. `bqcc` takes them, and id's own compiler doesn't.
 - **An array has a length**, so there's no `Vec`. It can be a `const` or in the world, but not a local. Neither an array nor a struct can be on an entity, a parameter or a result, and a struct can't hold an array or a function.
 - **An index past the end** gives QuakeC the last element, and stops the program natively.
@@ -223,43 +193,3 @@ A game with a `worldspawn` is one for a Quake engine. Its program declares all o
 - **`qc.Attenuation.Custom(1.0)` is `qc.Attenuation.Normal`** in QuakeC, where both are 1. Natively the two differ.
 - **`std.num.min(x, 1.0)` of what isn't a number** is 1 natively, and stays what it is in QuakeC.
 - Joining strings uses `strcat`, an extension that modern engines have.
-
-## How it works
-
-| File | |
-|---|---|
-| [main.blood](main.blood), [transpile.blood](transpile.blood) | The command, and all the steps |
-| [blood_syntax](../../vendor/blood_syntax/NOTICE.md) | Blood's own parser, copied from the compiler |
-| [game.blood](game.blood) | Reads the files and collects what they declare |
-| [world.blood](world.blood) | The world, and what's on an entity |
-| [types.blood](types.blood) | The types |
-| [names.blood](names.blood) | What QuakeC calls everything |
-| [engine.blood](engine.blood) | What `qc` gives a game |
-| [system.blood](system.blood) | What an engine gives QuakeC: its builtins, fields and globals |
-| [lower/function.blood](lower/function.blood) | One function: its parameters, and what it's written as |
-| [lower.blood](lower.blood) | Turns expressions into QuakeC statements, checking types |
-| [lower/arithmetic.blood](lower/arithmetic.blood) | Literals and operators |
-| [lower/control.blood](lower/control.blood) | Branches and loops |
-| [lower/call.blood](lower/call.blood) | Calls and strings |
-| [lower/list.blood](lower/list.blood) | Structs and arrays, and what a global starts as |
-| [lower/operation.blood](lower/operation.blood) | What the world and its engine do |
-| [lower/value.blood](lower/value.blood) | Enums, function values and `match` |
-| [lower/entity.blood](lower/entity.blood) | Entities, globals and assignment |
-| [emit.blood](emit.blood) | Keeps the order that Blood works things out in |
-| [order.blood](order.blood) | Which functions lead to which |
-| [program.blood](program.blood) | Puts the file together |
-| [diagnostic.blood](diagnostic.blood) | What's wrong, and where |
-
-[quakec](../../pkg/quakec/README.md) holds the syntax tree and prints it.
-
-## How it's checked
-
-```bash
-blood test b2qc bqcc
-```
-
-- `hello` and `tour` run natively, and transpiled and compiled, and have to print the same.
-- The slice of Quake does the same under a small engine, and every entity has to end each step the same.
-- [A game about the order that things happen in](../bqcc/order_tests.blood) does it too: arguments, patterns, vectors and loops whose parts change what the others read.
-- 500 random programs have to return the same number compiled as when worked out directly.
-- What `b2qc` knows of the engine is compared with the source of `qc`, so nothing can be in one and not in the other. Every operation, enum, constant, global and field is transpiled.
