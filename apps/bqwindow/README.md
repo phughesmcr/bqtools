@@ -155,6 +155,16 @@ The levels of a hub stay as you left them, and a saved game has them all.
 
 Scripts took each of the four classes through the demo from November 1997 to its end, jumping from one puzzle to the next. We don't have the whole game or the mission pack, so nobody has tried those here. Its music plays on a Mac, and on Linux only [from recordings](../../pkg/play/README.md#differences), and there's no game with others.
 
+## Quake II and Half-Life
+
+Their levels open too, to look around in. `./bqwindow base1.bsp` shows a file from anywhere, and `--basedir DIR` or `basedir DIR` in the console takes a folder that has `baseq2` or `valve` in it. Then **Levels** and **Mods** in the menu have what's there, and call it "to look around in".
+
+It's not the game: there are no monsters, no weapons and nothing to do. But you walk, swim, climb ladders and crouch with `Z`, doors open as you come near, lifts take you along, and the way out leads to the next level. A click breaks what breaks in the game. [wander](../../pkg/wander/README.md) has the list.
+
+A level looks for its textures and its sky beside it, and then in the first folder of its game that was found. Without them the walls are chequered.
+
+We tried the free demo of Quake II from 1997, all three levels of it. For Half-Life there's nothing free, so there it was two small levels that we made with [bqbsp](../bqbsp/README.md). Nobody has tried its own yet.
+
 ## Recordings
 
 `record`, `stop`, `playdemo` and the keys that go back and ahead work [as in bqclient](../bqclient/README.md#recordings). While one plays, the mouse is free.

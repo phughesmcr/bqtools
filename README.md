@@ -106,6 +106,8 @@ Put `progs.dat` in a folder, `horde`, beside `id1`, and start the engine with `-
 ./bqwindow
 ```
 
+It also opens [levels of Quake II and Half-Life](apps/bqwindow/README.md#quake-ii-and-half-life), to look around in.
+
 [A script](apps/bqwindow/README.md#an-app-to-double-click) makes an app of it, to double-click. On Linux that's an archive to unpack, with an entry for the desktop's menu.
 
 **[bqclient](apps/bqclient/README.md)** does the same in a terminal, and has a map from above:
@@ -205,6 +207,7 @@ This is one Blood workspace. The apps are commands to build and run, and the pac
 | [qcclient](pkg/qcclient/README.md) | A mod's own status bar and view: runs what it has for the player's side |
 | [play](pkg/play/README.md) | A game with somebody who plays it, for any screen |
 | [engine](pkg/engine/README.md) | Runs a game from level to level, and saves it |
+| [wander](pkg/wander/README.md) | A small game for looking around in levels of Quake II and Half-Life |
 | [progs](pkg/progs/README.md) | Reads, checks and writes bytecode |
 | [quakec](pkg/quakec/README.md) | Parses, checks and writes QuakeC |
 | [qc](pkg/qc/README.md) | Stands in for Quake's engine in tests |

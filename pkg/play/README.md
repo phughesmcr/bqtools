@@ -133,6 +133,8 @@ The music comes from the files that FTEQW and other engines take, but for these:
 - Ogg Vorbis and MP3 play. Of an Opus, a FLAC or a WAV file the console says that it can't. If a folder has a track in several of these, the `.ogg` counts first, and then the `.mp3`.
 - At `bgmvolume 0` the track waits, and goes on where it was. It takes no time then.
 
+Levels of [Quake II and Half-Life](../../apps/bqwindow/README.md#quake-ii-and-half-life) are for looking around in, with the small game of [wander](../wander/README.md#how-it-differs-from-the-games). Their textures and skies come from the game's own files: `textures/NAME.wal`, `env/` and the colours in `pics/colormap.pcx`, or the WADs that the level's world names, and `gfx/env/`. The configs in those folders don't run, since they are for other commands.
+
 In [Hexen II](../../apps/bqwindow/README.md#hexen-ii) these things differ from the original:
 
 - Its music is written as notes, in MIDI files. A recording in the folder `music` with the name of the notes comes before those, such as `casa1.ogg`. The notes themselves only play in a window on a Mac, with [the system's synthesiser](../midi/README.md). Without either the level gets its CD track, if there is such a file, and the console says what's missing.

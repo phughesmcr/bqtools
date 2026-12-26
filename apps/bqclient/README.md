@@ -48,7 +48,7 @@ It looks for Quake in the folder that you're in and those around that, in the fo
 | Option | |
 |---|---|
 | `LEVEL` | A name, a `.bsp` file, or `PAK:maps/NAME.bsp` |
-| `--basedir DIR` | The folder that has `id1` in it, or Hexen II's `data1` |
+| `--basedir DIR` | The folder that has `id1` in it, or Hexen II's `data1`. With `baseq2` or `valve` it's for [looking around](../bqwindow/README.md#quake-ii-and-half-life) |
 | `--game NAME` | A mod or a mission pack beside `id1`. If one needs another, name both, and the last counts most |
 | `--program FILE` | Another `progs.dat` than the game's, such as one that you have just compiled, or a PAK that holds one |
 | `--command TEXT` | A console command that runs before the game starts, such as `skill 2`. You can give several |
