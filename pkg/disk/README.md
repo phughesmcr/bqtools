@@ -34,10 +34,10 @@ A new archive has its files in the order of their names and no dates, so the sam
 | File | |
 |---|---|
 | [archive.blood](archive.blood) | Archives of any kind, and paths that lead into them |
-| [pak.blood](pak.blood), [zip.blood](zip.blood) | PAKs, and ZIPs with Blood's `zip` |
+| [pak.blood](pak.blood), [zip.blood](zip.blood) | PAKs, and ZIPs, which Blood's `zip` unpacks |
 | [search.blood](search.blood) | A game's folders |
 | [patterns.blood](patterns.blood) | Files by patterns such as `maps/*.bsp` |
 | [pack.blood](pack.blood) | Makes PAKs and ZIPs |
 | [save.blood](save.blood) | Sources that are text, and saving |
 
-A PAK of hundreds of megabytes isn't loaded to read one file. Its directory says where that is. A ZIP is, each time that something in it is wanted. `fteqcc` writes a wrong number at the end of its ZIPs, and those are read all the same.
+A PAK of hundreds of megabytes isn't loaded to read one file. Its directory says where that is, and nor is a ZIP. One of more than 4 GB can't be read. `fteqcc` writes a wrong number at the end of its ZIPs, and those are read all the same.
