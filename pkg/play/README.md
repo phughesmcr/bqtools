@@ -117,6 +117,8 @@ With `chase_active 1`, a camera follows the player. It looks at what the player 
 
 The weapon in the player's hand keeps its shape whatever `fov` is. In Quake and FTEQW a wide view draws it out, unless `r_viewmodel_fov` says otherwise, and so it does here at 0.
 
+The player's own game runs in 72 frames a second, as in QuakeSpasm, however many pictures there are. In FTEQW it has as many frames as there are pictures, until `sv_mintic` says otherwise.
+
 The player can look almost straight up and down, as in QuakeSpasm. In Quake and FTEQW it's 70 degrees up and 80 down.
 
 A shot kicks the view, as in Quake. In FTEQW it only does with `v_gunkick 1`.
@@ -156,7 +158,6 @@ Our own game for others goes as in Quake, but for these:
 - `maxplayers` works at any time, and counts from the next `map` on. Quake refuses it while a game runs. Those who are here and find room come along.
 - It only makes the game a deathmatch if nobody has said which kind it is. In Quake it does so even after `coop 1`.
 - As long as the host is alone, a menu holds the game, and it goes on when somebody comes.
-- The game runs 72 times a second while it's open, as id's Quake does at most, and 20 times otherwise.
 - If the port is taken, it's one of the next nine. Id's Quake ends with an error.
 - While the next level loads, guests hear that the host is still there, and what they do meanwhile counts for nothing.
 

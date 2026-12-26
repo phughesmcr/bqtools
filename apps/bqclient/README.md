@@ -206,7 +206,7 @@ Nothing that a server or a player there says can touch your keys, settings or fi
 
 A cell of the terminal shows two pixels, one above the other: the character `▀` in one colour on a ground of another. Each pixel is the average of 4 x 4 samples, added up as light and not as numbers in a file, so edges and far walls stay calm as you move. Where the terminal has 256 colours, each pixel gets the closest of those.
 
-The game runs in 20 frames a second. The view goes on between them: whatever moves gets from where it was in the last frame but one to where it was in the last, and you turn at once. So all but your own turning shows a twentieth of a second late, as in Quake.
+The game runs in 72 frames a second. The view goes on between them: whatever moves gets from where it was in the last frame but one to where it was in the last, and you turn at once. So all but your own turning shows a 72nd of a second late.
 
 | Setting | At first | |
 |---|---|---|

@@ -168,7 +168,7 @@ Scripts took each of the four classes through the demo from November 1997 to its
 
 ## The view
 
-On a Mac, the graphics card draws the level, with [card](../../pkg/card/README.md). Elsewhere, or if the card can't, [render](../../pkg/render/README.md) does it in software and on every core. The two pictures are the same but for a pixel here and there. "Drawn by" in the menu, or `vid_renderer` in the console, says which of them you want. The game runs in 20 frames a second and the view goes on between them, as often as the display shows a new picture.
+On a Mac, the graphics card draws the level, with [card](../../pkg/card/README.md). Elsewhere, or if the card can't, [render](../../pkg/render/README.md) does it in software and on every core. The two pictures are the same but for a pixel here and there. "Drawn by" in the menu, or `vid_renderer` in the console, says which of them you want. The game runs in 72 frames a second and the view goes on between them, as often as the display shows a new picture. So a key does something within a 72nd of a second, and shows a 72nd later.
 
 Nearly all [settings of bqclient](../bqclient/README.md#the-view) work here as well, such as `fov`, `gamma`, `contrast` and `gl_texturemode`, for smooth textures. These are different:
 
@@ -190,9 +190,9 @@ Nearly all [settings of bqclient](../bqclient/README.md#the-view) work here as w
 
 `F12` keeps a picture of the window, with all that shows, in the folder with your saved games. `screenshot NAME` in the console gives it a name.
 
-On an M4 Pro, each picture of a window of 2304 by 1440 pixels takes some 8 ms in software while you turn all the time in `e1m1`, from the game to the window.
+While you stand still, only what moves is drawn again. Water, the sky and lights that flicker go on with the game's 72 frames a second then. At the start of `e1m1`, that takes 14% of one core in software, and at the start of `start`, with a sky and two monsters in view, all of one. The graphics card draws the whole picture anew, but only if something in it has changed.
 
-While you stand still, only what moves is drawn again. Water, the sky and lights that flicker go on with the game's 20 frames a second then. At the start of `e1m1`, that takes 8% of one core in software, and at the start of `start`, with a sky and two monsters in view, 69%. Drawing all of it each time took 2.4 and 2.8 cores. The graphics card draws the whole picture anew, but only if something in it has changed.
+`host_speeds 1` tells what a picture takes. On an M4 Pro, in a window of 2304 by 1440 pixels and turning all the time, it says in software 4 ms in `e1m1` and 15 at the start of `ad_tears` and `ad_sepulcher`, the largest levels of Arcane Dimensions: 2 or 3 for the game, 11 or 12 for the view, and the rest for the window.
 
 If a level can't be drawn, because the game has no palette for example, the window says so and the console why. The same goes for a damaged model, and `togglemap`, which is on `M`, then shows the view without it.
 
