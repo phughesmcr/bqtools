@@ -100,7 +100,7 @@ The console follows FTEQW's, but for these:
 - A setting that you keep with `seta` stays as you have it when you load a save, but for `skill` and the other rules of a game.
 - When a game asks for a command that isn't here, only the console says so.
 
-The game [saves by itself](session/autosave.blood) as in Ironwail, which FTEQW only does between levels, but for these:
+The game [saves by itself](session/autosave.blood), and goes back there after a death, as in Ironwail. FTEQW saves every five minutes, once the player stands still, even in the middle of a fight. This is different from Ironwail:
 
 - It writes the save in the course of some frames, since that takes 50 ms on `ad_sepulcher` with its 4600 entities. Now no frame takes longer than 9 ms for it. Ironwail has a thread for that.
 - `sv_autoload` is only on or off, and a `restart` that you type while alive always goes to the start of the level.

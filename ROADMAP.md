@@ -32,12 +32,11 @@ Today [bqwindow](apps/bqwindow/README.md) plays a level in a window, with its te
 
 The goal is an engine that players would choose, with all that they expect of [FTEQW](https://github.com/fte-team/fteqw). What's to come, in order:
 
-1. **The rest of the client.** It should find your copy of Quake and your mods by itself, and start with a menu.
-2. **The rest of the picture:** skyboxes, fog, water to see through, and the better textures and models of the re-release.
-3. **Playing together.** Co-op and deathmatch over a network, also on QuakeWorld servers, and recorded games, which are made of the same messages.
-4. **Hexen 2**, and Quake 2's and Half-Life's levels to walk around in.
-5. **A second renderer, on the graphics card.** The one in software stays.
-6. **Live QuakeC**, as above. A saved game already holds most of the state that it needs.
+1. **The rest of the picture:** skyboxes, fog, water to see through, and the better textures and models of the re-release.
+2. **Playing together.** Co-op and deathmatch over a network, also on QuakeWorld servers, and recorded games, which are made of the same messages.
+3. **Hexen 2**, and Quake 2's and Half-Life's levels to walk around in.
+4. **A second renderer, on the graphics card.** The one in software stays.
+5. **Live QuakeC**, as above. A saved game already holds most of the state that it needs.
 
 ## The tools
 

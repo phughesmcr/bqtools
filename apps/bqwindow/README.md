@@ -17,6 +17,16 @@ It's made on a Mac, and it runs [on Linux](#on-linux) too.
 
 Alt and Enter fill the screen, or give the game its window back. So does `vid_fullscreen 1`, which is in the options too. The system's own button for that works as well, and the setting follows it.
 
+## An app to double-click
+
+```bash
+sh apps/bqwindow/app.sh
+```
+
+On a Mac this makes `bqtools.app` in the folder that you're in, with [our icon](../../assets/icon.svg). It needs nothing but Blood. Move the app where you like: into `Applications`, or beside `id1`, whose Quake it then takes first. Apple hasn't signed it, so a Mac that got it from elsewhere warns before the first start. Open Anyway in System Settings, under Privacy & Security, starts it all the same. If you build it yourself, there's no warning.
+
+On Linux the script makes `bqtools.desktop`, and beside it the folder `bqtools` with the program. Only the script was tried, not the file on a desktop.
+
 ## Mouse and keys
 
 The mouse turns your head. The game takes it when it starts, and lets it go for the menu, the console and the list of keys, or when you go to another window. Move the pointer over the game to give it back. So to resize the window, open the menu first.

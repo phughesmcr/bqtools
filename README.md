@@ -102,6 +102,8 @@ Put `progs.dat` in a folder, `horde`, beside `id1`, and start the engine with `-
 ./bqwindow
 ```
 
+[A script](apps/bqwindow/README.md#an-app-to-double-click) makes an app of it, to double-click.
+
 **[bqclient](apps/bqclient/README.md)** does the same in a terminal, and has a map from above:
 
 ```bash
