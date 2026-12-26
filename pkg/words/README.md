@@ -8,4 +8,6 @@ words.atof("12 monsters")              // 12.0
 words.lower("*Water1")                 // *water1, for names that count as the same with capitals
 ```
 
+[letters.blood](letters.blood) reads what players type in UTF-8, beside the bytes of the game's own font. It also has the plain letters that come nearest, for engines that know no others.
+
 The console, a program's `tokenize` and the entities of a level split text by rules of their own, which are in [console](../console/line.blood), [qcvm](../qcvm/text/tokens.blood) and [bsp](../bsp/entities.blood).

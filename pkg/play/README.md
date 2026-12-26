@@ -103,6 +103,7 @@ These are from FTEQW, where no other engine is named. [bqwindow](../../apps/bqwi
 
 **The console**
 
+- What you type comes out in the letters that you typed, as in `echo café żółw`. FTEQW stops at the first of the game's own letters. A server of ours or FTEQW's gets yours as they are, and any other the nearest that Quake has, such as `cafe zolw`.
 - Enter runs what is typed. FTEQW may finish the name first, and run something else.
 - `` ` `` closes the console also when a line has begun. To type one, paste it.
 - [Our own keys](keys/defaults.blood) and settings go over those of the game's `default.cfg`, which are from 1996. The game's own `config.cfg` doesn't run by itself, as somebody had it in another engine. `exec config` does it.

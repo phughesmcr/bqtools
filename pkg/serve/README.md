@@ -112,6 +112,7 @@ for messages in recorder.tell(view, events, scores) { demo.push_frame(mut file, 
 
 These are from Quake, where no other engine is named.
 
+- **Names and what players say keep their letters** for guests with our engine or FTEQW, who say so. All others get the nearest that Quake's font has: `Zoe` for `Zoë`.
 - **Everyone hears of a new `fraglimit`** and the other rules within a second. In Quake only some settings do that.
 - **Joining players wait until the last level is out of the way.** QuakeSpasm forgets it a frame after `reconnect`, and with it what came too early.
 - **A tap on a key counts, even if it was shorter than a frame.** In Quake only the last packet before a frame counts.
