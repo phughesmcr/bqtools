@@ -1,0 +1,121 @@
+namespace qcserver
+
+/// Where the little game has the global `name`, for functions that a test adds to it.
+priv fn place_of_global(name: str) -> u64 fails { progs.Error, std.NotFound } {
+    let .Some(def) = game()?.find_global(name) else { fail std.NotFound {} }
+    def.at
+}
+
+/// Adds a function that does what the game's `count` does.
+priv fn add_counting(mut a: progs.Assembler, name: str) fails { progs.Error, std.NotFound } {
+    let (touches, one) = (place_of_global("touches")?, a.float(1.0))
+    let _ = a.function(name, progs.Locals {})
+    a.emit(.AddF, [touches, one, touches])
+    a.emit(.Done, [])
+}
+
+/// The room with the program, and a player who stands in it.
+priv fn standing_in(move a: progs.Assembler) -> Server needs { qcvm.Console } fails { progs.Error, bsp.Error, qcvm.Fault.Kind } {
+    let sv = server_with(move a)?
+    let _ = sv.join("ranger", 0)?
+    let _ = sv.enter_level("test", room(WORLDSPAWN)?)?
+    sv.stand_up(qcvm.vec3(0.0, 0.0, 24.03125))?
+    sv
+}
+
+test "a program hears before the level starts, after each frame, and when a saved game goes on" {
+    provide { qcvm.Console.Null } {
+        let a = game_program(.WithPlayers)
+        add_counting(mut a, "initents")?
+        let sv = server_with(move a)?
+        let _ = sv.enter_level("test", room(WORLDSPAWN)?)?
+        assert sv.touches()? == 1.0
+        // Two frames go by while a level settles.
+        let a = game_program(.WithPlayers)
+        add_counting(mut a, "EndFrame")?
+        let sv = server_with(move a)?
+        let _ = sv.enter_level("test", room(WORLDSPAWN)?)?
+        assert sv.touches()? == 2.0
+        assert sv.run_frames(3)? == 0
+        assert sv.touches()? == 5.0
+        let a = game_program(.WithPlayers)
+        add_counting(mut a, "RestoreGame")?
+        let sv = standing_in(move a)?
+        assert sv.touches()? == 9.0
+        let state = sv.state()
+        assert sv.restore(room(WORLDSPAWN)?, state)?.is_empty()
+        assert sv.touches()? == 10.0
+    }
+}
+
+test "a program can turn the controls into a velocity itself" {
+    provide { qcvm.Console.Null } {
+        // `void() SV_PlayerPhysics = { self.velocity = input_movevalues; };`
+        let a = game_program(.WithPlayers)
+        let (me, asked) = (place_of_global("self")?, place_of_global("input_movevalues")?)
+        let .Some(velocity) = game()?.find_field("velocity") else { fail std.NotFound {} }
+        let (field, pointer) = (a.word(velocity.at.to_u32()), a.word(0))
+        let _ = a.function("SV_PlayerPhysics", progs.Locals {})
+        a.emit(.Address, [me, field, pointer])
+        a.emit(.StorePV, [asked, pointer])
+        a.emit(.Done, [])
+        let sv = standing_in(move a)?
+        sv.set_input(PLAYER, Input { forward: 700.0, side: -20.0, jump: true, others: 0b1000001, impulse: 3 })?
+        assert sv.run_frames(1)? == 0
+        // It's faster than the engine would let anybody run.
+        let v = sv.vm.vector(PLAYER, .Velocity)?
+        assert v.x == 700.0 && v.y == -20.0
+        // The buttons are jump, 3 and use.
+        assert sv.vm.optional(.InputButtons) == 262.0 && sv.vm.optional(.InputImpulse) == 3.0
+        assert is_close(sv.vm.optional(.InputTimelength), FRAME.to_f32())
+        assert sv.vm.float(PLAYER, .Button3)? == 1.0 && sv.vm.float(PLAYER, .Button4)? == 0.0
+        assert sv.vm.float(PLAYER, .Buttonuse)? == 1.0
+    }
+}
+
+test "runstandardplayerphysics does what the engine does without it" {
+    provide { qcvm.Console.Null } {
+        // `void() SV_RunClientCommand = { runstandardplayerphysics(self); };`
+        let a = game_program(.WithPlayers)
+        let me = place_of_global("self")?
+        let run = a.builtin("runstandardplayerphysics", 347)
+        let _ = a.function("SV_RunClientCommand", progs.Locals {})
+        a.emit(.StoreEnt, [me, progs.parm(0)])
+        a.emit(.Call1, [run])
+        a.emit(.Done, [])
+        let (own, ours) = (standing_in(move a)?, standing_in(game_program(.WithPlayers))?)
+        for (forward, jump) in [(400.0f32, false), (400.0, true), (-100.0, false)] {
+            let input = Input { forward, side: 30.0, jump, angles: qcvm.vec3(10.0, 45.0, 0.0) }
+            own.set_input(PLAYER, input)?
+            ours.set_input(PLAYER, input)?
+            assert own.run_frames(5)? == 0 && ours.run_frames(5)? == 0
+            for field in [qcvm.Field.Origin, .Velocity, .Angles, .VAngle] {
+                // A global has the time with fewer digits.
+                assert own.vm.vector(PLAYER, field)?.sub(ours.vm.vector(PLAYER, field)?).length_f32() < 0.01
+            }
+        }
+        assert ours.vm.vector(PLAYER, .Origin)?.x > 30.0
+        // Without a player's function around it, it does for anybody but the world.
+        assert (try own.ask(.Players(.RunStandardPlayerPhysics), [.Entity(qcvm.WORLD)])).is_err()
+    }
+}
+
+test "a player's fields tell the ping and colours, and set the colours and the top speed" {
+    provide { qcvm.Console.Null } {
+        let sv = server_with(game_program(.WithPlayers))?
+        let _ = sv.join("ranger", 0x4d)?
+        let _ = sv.enter_level("test", room(WORLDSPAWN)?)?
+        sv.stand_up(qcvm.vec3(0.0, 0.0, 24.03125))?
+        assert sv.vm.float(PLAYER, .Clientcolors)? == 77.0 && sv.vm.float(PLAYER, .Maxspeed)? == 320.0
+        sv.set_delay(PLAYER, 0.05)?
+        assert is_close(sv.vm.float(PLAYER, .Ping)?, 50.0)
+        let team = sv.vm.float(PLAYER, .Team)?
+        sv.vm.set_float(PLAYER, .Clientcolors, 18.0)?
+        sv.vm.set_float(PLAYER, .Maxspeed, 100.0)?
+        sv.set_input(PLAYER, Input { forward: 400.0 })?
+        assert sv.run_frames(20)? == 0
+        assert sv.client(PLAYER)?.colours == 18 && sv.vm.float(PLAYER, .Team)? == team
+        let speed = sv.vm.vector(PLAYER, .Velocity)?.x
+        assert speed > 90.0 && speed <= 100.001
+    }
+}
