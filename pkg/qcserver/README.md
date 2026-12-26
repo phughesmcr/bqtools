@@ -44,6 +44,7 @@ These are the differences:
 - There is room for 16 players at most, and exactly as many as `maxplayers` says.
 - The `pause` command goes to the host.
 - Quad damage and the pentagram glow blue and red in every game. FTEQW leaves the one yellow glow that the rerelease's Capture the Flag has for both.
+- `sound` takes FTEQW's speed, flags and time too. A time counts to the thousandth of a second, where FTEQW drops what's after the point. A sound can be 16 times as fast, and in FTEQW 2.55.
 - A level is refused if a node of its trees comes before its parent, since such a tree could go round in circles. Compilers number the parents first.
 - A game can't be saved once its level is over, as in id's engine. FTEQW saves it, though a note in its source says that it probably shouldn't.
 - An alias that a program made runs as the program's own command, whoever types it. In FTEQW that depends on how it was made.

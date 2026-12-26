@@ -151,6 +151,7 @@ You hear where a monster is, water and wind around you, and the level's music. T
 | `bgmvolume` | 0.3 | How loud the music is, from 0 to 1. At 0 it stops, and takes no time |
 | `ambient_level` | 0.3 | How loud water and wind are, from 0 to 1 |
 | `ambient_fade` | 100 | How fast those change as you walk. At 255, it takes a second from silence to the loudest |
+| `snd_waterfx` | 1 | How much water, slime and lava muffle the sounds while your head is in them, from 0 to 2 |
 | `s_mixahead` | 0.05 | How many seconds of sound are ready ahead of time, from 0.02 to 0.3. More helps if it stutters, and with less you hear a shot sooner |
 | `s_inactive` | 0 | Whether you hear the game while another window is in front |
 
@@ -165,7 +166,9 @@ The music is the files `music/track02.ogg` or `track02.mp3` and so on beside the
 | `stopmusic` | Stop it, until a level or the game wants another |
 | `cd play 4`, `cd loop 4`, `cd stop` | The same, as Quake had it: once, over and over, and not at all |
 
-As in FTEQW, the music goes on while the menu or the console is open. It also does while the next level loads: a task reads that beside the window, which keeps the last picture and says so if it takes longer than a quarter of a second. On an M4 Pro the levels of Quake take some 0.03 seconds, and the largest of Arcane Dimensions, `ad_tears`, 0.55. Without the task that one stopped the window for 0.7 seconds, and the sound with it. Now the window never stops for more than 0.04, so the sound doesn't break off. At 0.3 it stays well below the sounds. At 1, the loudest tracks of the re-release are about as loud as a shot of your own.
+As in FTEQW, the music goes on while the menu or the console is open. It also does while the next level loads: a task reads that beside the window, which keeps the last picture and says so if it takes longer than a quarter of a second. On an M4 Pro the levels of Quake take some 0.03 seconds, and the largest of Arcane Dimensions, `ad_tears`, 0.55. Without the task that one stopped the window for 0.7 seconds, and the sound with it. Now the window never stops for more than 0.04, so the sound doesn't break off.
+
+At 0.3 the music stays well below the sounds. At 1, the loudest tracks of the re-release are about as loud as a shot of your own.
 
 ## Differences
 
@@ -177,6 +180,7 @@ As in FTEQW, the music goes on while the menu or the console is open. It also do
 - **`sensitivity` is 3 at first**, as in Quake. FTEQW has 10.
 - **There's no `m_filter` and no `m_accel`.** The first makes the view lag behind the mouse, and the second makes turns harder to learn.
 - **`cl_maxfps` goes by the display at first.** FTEQW stops at 250 pictures a second.
+- **Water muffles the sounds**, as in Ironwail. FTEQW does something like it only when it plays through OpenAL.
 - **`s_mixahead` is 0.05 at first**, so that a shot sounds sooner. FTEQW has 0.1.
 
 Those of the console, the tints and the bar are in [play](../../pkg/play/README.md#differences), and those of the sound in [sound](../../pkg/sound/README.md#differences).
