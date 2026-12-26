@@ -15,7 +15,7 @@ priv fn Program.unnested(mut p: Program, function: FunctionId, steps: [Step]) ->
     for step in steps {
         let first: Vec<Term> = []
         let settled = match step.kind {
-            .Do(term) if term.kind is .Assign(_, _) => Step { kind: .Do(p.settled_assignment(function, term, mut first)), ..step }
+            .Do(term) if term.kind is .Assign(_, _) => Step { kind: .Do(p.settled_assignment(function, term, false, mut first)), ..step }
             .Do(_) | .Return(_) | .If(_, _, _) | .Break | .Continue => step.with_terms { term => p.settled_value(function, term, mut first) }
             // A condition's assignments happen on every turn, so they stay.
             .While(_, _) => step.clone()
@@ -29,24 +29,31 @@ priv fn Program.unnested(mut p: Program, function: FunctionId, steps: [Step]) ->
     out
 }
 
-/// An assignment whose value has no other in it. Those go to `first`.
-priv fn Program.settled_assignment(mut p: Program, function: FunctionId, term: Term, mut first: Vec<Term>) -> Term {
+/// An assignment whose value has no other in it. Those go to `first`. If it's read back, its target
+/// has to be the same place afterwards.
+priv fn Program.settled_assignment(mut p: Program, function: FunctionId, term: Term, is_read_back: bool, mut first: Vec<Term>) -> Term {
     let .Assign(target, value) = term.kind else { return term.clone() }
-    let target = p.settled_target(function, target, value, mut first)
+    let changes = if is_read_back { term.changes() } else { value.changes() }
+    let target = p.settled_target(function, target, changes, mut first)
     term.with_kind(.Assign(target, p.settled_value(function, value, mut first)))
 }
 
 /// What's assigned to. QuakeC settles whose field that is, or which element, before it works out the value, so the entity
-/// or the index gets a name of its own if the value changes it.
-priv fn Program.settled_target(mut p: Program, function: FunctionId, target: Term, value: Term, mut first: Vec<Term>) -> Term {
-    let is_last = p.finds_target_last(target)
+/// or the index gets a name of its own if one of these changes would change it.
+priv fn Program.settled_target(mut p: Program, function: FunctionId, target: Term, changes: Changes, mut first: Vec<Term>) -> Term {
     match target.kind {
-        .Part(whole, axis) => target.with_kind(.Part(p.settled_target(function, whole, value, mut first), axis))
-        .Inner(whole, slot) => target.with_kind(.Inner(p.settled_target(function, whole, value, mut first), slot))
-        .Member(object, slot) if !is_last && !p.can_wait(object, value.changes()) => target.with_kind(.Member(p.held(function, object, mut first), slot))
-        .Index(whole, index) if !is_last && !p.can_wait(index, value.changes()) => target.with_kind(.Index(whole.clone(), p.held(function, index, mut first)))
+        .Part(whole, axis) => target.with_kind(.Part(p.settled_target(function, whole, changes, mut first), axis))
+        .Inner(whole, slot) => target.with_kind(.Inner(p.settled_target(function, whole, changes, mut first), slot))
+        .Member(object, slot) => target.with_kind(.Member(p.settled_owner(function, target, object, changes, mut first), slot))
+        .Index(whole, index) => target.with_kind(.Index(whole.clone(), p.settled_owner(function, target, index, changes, mut first)))
         _ => target.clone()
     }
+}
+
+/// The entity or the index of a target.
+priv fn Program.settled_owner(mut p: Program, function: FunctionId, target: Term, by: Term, changes: Changes, mut first: Vec<Term>) -> Term {
+    let settled = p.settled_value(function, by, mut first)
+    if p.finds_target_last(target) || p.can_wait(settled, changes) && !p.is_undone(by, settled, changes.calls) { settled } else { p.held(function, settled, mut first) }
 }
 
 /// Whether an assignment looks at the variable that says whose field its target is, or which element, after it has worked
@@ -54,14 +61,14 @@ priv fn Program.settled_target(mut p: Program, function: FunctionId, target: Ter
 pub fn Program.finds_target_last(p: Program, target: Term) -> bool {
     match target.kind {
         .Part(whole, _) | .Inner(whole, _) => p.finds_target_last(whole)
-        .Member(by, _) => !p.dialect.finds_first && by.is_variable()
-        .Index(_, by) => p.dialect.keeps_values() && by.is_variable()
+        .Member(by, _) => !p.dialect.finds_first && by.gives_variable()
+        .Index(_, by) => p.dialect.keeps_values() && by.gives_variable()
         _ => false
     }
 }
 
 /// Whether an argument is looked at once all of them have been worked out. `qcc` puts each where it goes.
-pub fn Program.passes_last(p: Program, argument: Term) -> bool { p.dialect.keeps_values() && argument.is_variable() }
+pub fn Program.passes_last(p: Program, argument: Term) -> bool { p.dialect.keeps_values() && argument.gives_variable() }
 
 /// A variable that has a value from before what comes next in `first`.
 priv fn Program.held(mut p: Program, function: FunctionId, value: Term, mut first: Vec<Term>) -> Term {
@@ -79,8 +86,8 @@ pub fn Program.new_local(mut p: Program, function: FunctionId, value: Term) -> S
 /// A value without the assignments in it, which go to `first`.
 priv fn Program.settled_value(mut p: Program, function: FunctionId, term: Term, mut first: Vec<Term>) -> Term {
     let kind: TermKind = match term.kind {
-        .Assign(_, _) => {
-            let own = p.settled_assignment(function, term, mut first)
+        .Assign(_, value) => {
+            let own = p.settled_assignment(function, term, !value.outcome().is_plain(), mut first)
             first.push(own.clone())
             return own.outcome()
         }
@@ -93,7 +100,8 @@ priv fn Program.settled_value(mut p: Program, function: FunctionId, term: Term, 
         .Binary(op, a, b) => {
             let left = p.settled_value(function, a, mut first)
             // QuakeC only looks at a variable once it has both sides.
-            if !(left.is_variable() || p.can_wait(left, b.changes())) { left = p.held(function, left, mut first) }
+            let changes = b.changes()
+            if !(a.gives_variable() || p.can_wait(left, changes) && !p.is_undone(a, left, changes.calls)) { left = p.held(function, left, mut first) }
             .Binary(op, left, p.settled_value(function, b, mut first))
         }
         .Call(call) => {
@@ -108,27 +116,38 @@ priv fn Program.settled_value(mut p: Program, function: FunctionId, term: Term, 
 
 /// Values that are worked out one after the other and then used together: `are_passed` if it's by a call.
 priv fn Program.settled_values(mut p: Program, function: FunctionId, terms: [Term], mut first: Vec<Term>, are_passed: bool) -> Vec<Term> {
+    // What goes to `first` after each of them: all that assigns to something, and then the calls before that too.
+    let after = Changes {}
+    let later: Vec<Changes> = []
+    for i in 0..terms.len() {
+        later.push(after.clone())
+        let own = terms[terms.len() - 1 - i].changes()
+        if !(own.slots.is_empty() && after.slots.is_empty()) { after.add(own) }
+    }
     let values: Vec<Term> = []
-    for term in terms {
-        for i in 0..values.len() {
-            if !((are_passed && p.passes_last(values[i])) || p.can_wait(values[i], term.changes())) { values[i] = p.held(function, values[i], mut first) }
-        }
-        values.push(p.settled_value(function, term, mut first))
+    for i in 0..terms.len() {
+        let value = p.settled_value(function, terms[i], mut first)
+        let is_undone = p.is_undone(terms[i], value, terms[i + 1..].any { next => next.changes().calls })
+        if !((are_passed && p.passes_last(terms[i])) || p.can_wait(value, later[terms.len() - 1 - i]) && !is_undone) { value = p.held(function, value, mut first) }
+        values.push(value)
     }
     values
 }
 
-/// What an assignment's value is, once it's been done.
-priv fn Term.outcome(term: Term) -> Term {
-    let .Assign(target, value) = term.kind else { return term.clone() }
-    let is_plain = value.kind is .Number(_) | .Vector(_) | .Text(_) | .World | .Function(_) | .Read(_)
-    if is_plain { value.clone() } else { target.clone() }
+/// Whether a call that comes next could change the variable that's left of an assignment, which gave what it had until then.
+priv fn Program.is_undone(p: Program, term: Term, left: Term, calls: bool) -> bool {
+    calls && !term.gives_variable() && left.is_variable() && left.root() is .Some(slot) && p.is_shared(slot)
 }
 
 /// What something assigns to, and whether it calls anything.
 pub struct Changes {
     slots: Set<SlotId> = Set.new()
     calls: bool = false
+}
+
+priv fn Changes.add(mut changes: Changes, move more: Changes) {
+    changes.calls = changes.calls || more.calls
+    changes.slots.append(move more.slots)
 }
 
 priv fn Changes.see(mut changes: Changes, term: Term) {
