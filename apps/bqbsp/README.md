@@ -43,6 +43,7 @@ It uses every core. LibreQuake's largest level takes about a second.
 | `--leaktest` | Fails if the level has a hole |
 | `--opaque-liquids` | Nobody sees into liquids or out of them |
 | `--watch` | Makes the level again whenever the map has changed |
+| `--convert FORMAT` | Makes no level, but writes the map in [another format](#a-map-in-another-format): `standard`, `valve` or `primitives` |
 
 ## From TrenchBroom
 
@@ -109,6 +110,28 @@ Editors draw that file as a line, and Quake shows it with `pointfile`. A level w
 Some brushes ask something of the light, with keys such as `_phong`, `_minlight` or `_shadow`. That goes into a `.texinfo.json` file for [bqlight](../bqlight/README.md), in the same form as ericw-tools has it. If no brush does, there's no such file.
 
 Neither the map nor the level can have a name that ends in `.prt`, `.pts` or `.texinfo.json`, since those files are written and removed beside the level. If a WAD or another map that the level needs is in the place of one of them, nothing is written, and the exit status is 1.
+
+## A map in another format
+
+Editors have three ways to say how a texture lies on a side, and not each of them reads all three. `--convert` writes the map with another one:
+
+```text
+$ ./bqbsp --convert standard room.map
+room.map:84: the texture of this side is slanted, which an angle can't say, so it lies as near as it can
+room.map: written as room-standard.map
+```
+
+| Format | |
+|---|---|
+| `standard` | Quake's own, with an angle, which every editor for these games reads |
+| `valve` | Valve's, version 220, with the directions of the texture. TrenchBroom likes it best |
+| `primitives` | The brush primitives of Quake III's editors, such as NetRadiant |
+
+The planes stay as they are, and no texture moves by more than a fiftieth of a texel. Only `standard` can't say everything: its rows and columns always have a right angle between them. A side for which that isn't enough gets the nearest that there is, and you're told how many there are.
+
+Brush primitives count in whole pictures. So `bqbsp` has to find the textures for them, as it does for a level, and counts one that's missing as 64 by 64 texels.
+
+Everything else in the map stays, layers too, but not the comments. `--game quake2` turns a map for Quake into one for Quake II. The other way round, a side loses the three numbers that only Quake II knows.
 
 ## Brushes from other maps
 

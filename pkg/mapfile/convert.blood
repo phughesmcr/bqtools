@@ -1,0 +1,135 @@
+/// Turns a map from one format into another, for an editor or a compiler that doesn't read the first.
+namespace mapfile
+
+/// The ways to say how a texture lies on a side.
+@derive(Copy, Eq, Show, std.Enum, cli.Value)
+pub enum Format {
+    /// Quake's own, with an angle. It can't say everything that the others can.
+    Standard
+    /// Valve's, version 220, with the directions of the texture.
+    Valve
+    /// The brush primitives of Quake III's editors.
+    Primitives
+}
+
+/// Puts every side into this format. A side that has it already stays as it is, and so does each plane. The answer is
+/// the lines of the sides whose textures can't lie there quite as they did.
+///
+/// Brush primitives count in whole pictures, so `sizes` says how wide and high each texture is, by the name that the
+/// map has for it. One that isn't there counts as 64 by 64 texels. The other formats need none of them.
+pub fn Map.convert(mut map: Map, format: Format, sizes: std.Map<Vec<u8>, (u32, u32)>) -> Vec<u64> {
+    let bent: Vec<u64> = []
+    for entity in mut map.entities {
+        for brush in mut entity.brushes {
+            for side in mut brush.sides {
+                if side.axes.format() == format { continue }
+                let (width, height) = sizes.get(side.texture) ?? (USUAL_SIZE, USUAL_SIZE)
+                let normal = side.normal()
+                let was = side.sized(width, height).lie(normal)
+                let is_same = true
+                match format {
+                    .Standard => {
+                        let near = nearest_standard(was, normal, side.points[1])
+                        side.axes = .Standard { shift: near.shift, rotation: near.rotation }
+                        side.scale = near.scale
+                        is_same = near.is_same
+                    }
+                    .Valve => side.be_valve(was)
+                    .Primitives => side.be_primitive(was, normal, width.to_f64(), height.to_f64())
+                }
+                if !is_same { bent.push(side.line) }
+            }
+        }
+    }
+    bent
+}
+
+fn Axes.format(axes: Axes) -> Format {
+    match axes {
+        .Standard { .. } => .Standard
+        .Valve { .. } => .Valve
+        .Primitive { .. } => .Primitives
+    }
+}
+
+/// The directions have a length of 1, as editors like it, and the scale has the rest.
+priv fn Side.be_valve(mut side: Side, lie: Lie) {
+    let (across, across_scale) = unit_and_scale(lie.across)
+    let (down, down_scale) = unit_and_scale(lie.down)
+    side.axes = .Valve { across, down, shift: [tidy(lie.shift[0]), tidy(lie.shift[1])] }
+    side.scale = [across_scale, down_scale]
+}
+
+/// Whether a side counts in whole pictures, so that nobody can use it without knowing their size.
+pub fn Map.has_primitives(map: Map) -> bool {
+    map.entities.any { entity => entity.brushes.any { brush => brush.sides.any { side => side.axes is .Primitive { .. } } } }
+}
+
+priv fn unit_and_scale(a: bsp.Point) -> (bsp.Point, f64) {
+    let length = a.dot(a).sqrt()
+    if length == 0.0 || !length.is_finite() { return (a, 1.0) }
+    let unit = a.scale(1.0 / length)
+    (bsp.point(tidy(unit.x), tidy(unit.y), tidy(unit.z)), tidy(1.0 / length))
+}
+
+/// Only what can be seen on the side goes into brush primitives, and not how far a direction points out of it.
+priv fn Side.be_primitive(mut side: Side, lie: Lie, normal: bsp.Point, width: f64, height: f64) {
+    let (first, second) = axes_on(normal)
+    let corner = side.points[1]
+    let texel = lie.at(corner)
+    let rows = [[0.0f64; 3]; 2]
+    for (i, a, size) in [(0u64, lie.across, width), (1, lie.down, height)] {
+        let (x, y) = (a.dot(first), a.dot(second))
+        rows[i] = [tidy(x / size), tidy(y / size), tidy((texel[i] - x * first.dot(corner) - y * second.dot(corner)) / size)]
+    }
+    side.axes = .Primitive { across: rows[0], down: rows[1] }
+    side.scale = [1.0, 1.0]
+}
+
+/// How a texture lies in Quake's own format.
+@derive(Copy)
+priv struct Standard { shift: [f64; 2], rotation: f64, scale: [f64; 2], is_same: bool }
+
+/// How much the two directions may differ from a right angle, for their length, before anyone could see it.
+priv const SQUARE_ENOUGH: f64 = 1e-6
+
+/// The nearest that Quake's own format has to this, with the same texel at `corner`. There, the rows and columns of a
+/// texture have a right angle between them as seen along the axis that the side faces most.
+priv fn nearest_standard(lie: Lie, normal: bsp.Point, corner: bsp.Point) -> Standard {
+    let (u, v) = standard_axes(normal)
+    let (u, v) = (upright(u), upright(v))
+    // Along the axis nothing may change, so what a direction has of it goes into the other two.
+    let facing = u.cross(v)
+    let out = normal.scale(1.0 / normal.dot(facing))
+    let (s, t) = (lie.across.sub(out.scale(lie.across.dot(facing))), lie.down.sub(out.scale(lie.down.dot(facing))))
+    let ((sx, sy), (tx, ty)) = ((s.dot(u), s.dot(v)), (t.dot(u), t.dot(v)))
+    // The angle for which most is left of both. The rows go a quarter to the right of the columns.
+    let (own, other, both) = (sx * sx + ty * ty, sy * sy + tx * tx, sx * sy - tx * ty)
+    let angle = 0.5 * (2.0 * both).atan2(own - other)
+    let (sin, cos) = (angle.sin(), angle.cos())
+    let (across, down) = (sx * cos + sy * sin, tx * sin - ty * cos)
+    let turns = 0.0f64
+    if across < 0.0 {
+        turns = 180.0
+        across = -across
+        down = -down
+    }
+    let lost = (sy * cos - sx * sin).abs() + (tx * cos + ty * sin).abs()
+    let size = across.abs() + down.abs()
+    // A texture that stands on its side lies flat instead, as compilers lay it.
+    if !(across.abs() > 1e-9 && down.abs() > 1e-9 && size.is_finite()) {
+        return Standard { shift: [0.0, 0.0], rotation: 0.0, scale: [1.0, 1.0], is_same: false }
+    }
+    // The directions in a map have been rounded themselves, and these come from them.
+    let rotation = tidy(angle * 360.0 / std.f64.TAU + turns, 1e9)
+    let scale = [tidy(1.0 / across, 1e9), tidy(1.0 / down, 1e9)]
+    let side = Side { points: [corner; 3], texture: [], axes: .Standard { shift: [0.0, 0.0], rotation }, scale, line: 0 }
+    let (is, was) = (side.lie(normal).at(corner), lie.at(corner))
+    Standard { shift: [tidy(was[0] - is[0], 1e9), tidy(was[1] - is[1], 1e9)], rotation, scale, is_same: lost <= SQUARE_ENOUGH * size }
+}
+
+/// Without the last digits, which only rounding has made. It's to the nearest of so many parts of 1.
+priv fn tidy(x: f64, parts: f64 = 1e12) -> f64 {
+    let near = (x * parts).round() / parts
+    if near.is_finite() { near } else { x }
+}
