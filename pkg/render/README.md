@@ -15,7 +15,7 @@ provide { std.tasks.PoolTasks } {
 picture.rgba()                                          // four bytes a pixel, as windows and PNG files take them
 ```
 
-`picture.rgba_into(tone, mut bytes)` writes them for each frame into the same bytes, on every core, and sets how bright it all is on the way.
+`picture.rgba_into(tone, mut bytes)` writes them for each frame into the same bytes, on every core. On the way it sets how bright it all is, lays a colour over it, and has it sway for an eye under water. Swaying takes longer: 0.5 ms for 1280 by 720 pixels on all cores of an M4 Pro, and 0.1 without.
 
 It draws the level with its textures, its light, its water and its sky, and what is in it: doors, lifts and buttons, monsters, items and torches, explosions, blood and smoke.
 
@@ -40,6 +40,7 @@ It draws the level with its textures, its light, its water and its sky, and what
 | [specks.blood](specks.blood) | Particles: sparks, blood and smoke |
 | [shrink.blood](shrink.blood) | Makes a small picture from a large one, for smooth edges on few pixels |
 | [tone.blood](tone.blood) | How bright it is shown then |
+| [ripple.blood](ripple.blood) | How it sways under water |
 | [tint.blood](tint.blood) | A colour over all of it, for a player who is under water or hurt |
 | [sight.blood](sight.blood) | What the level's visibility table lets you see |
 | [view.blood](view.blood) | Where places come out in the picture |
@@ -172,6 +173,7 @@ They add to the samples of the walls and doors that they reach, and to the light
 Everything has the shape, the place and the light that it has in FTEQW. In pictures of the same place from both, with the settings `gl_texturemode nn` and `gl_specular 0` there, most pixels are the same or 1 of 255 apart. These things are different on purpose:
 
 - **Texels are sharp at first.** FTEQW has the mode `ll` then, and its pictures look more blurred.
+- **Under water each pixel shows one of the picture's**, as in Quake, so what is sharp stays so. FTEQW blends four. With its `r_waterwarp -1` the view gets wider and narrower instead, and here that's the same as 1.
 - **A mode with a name that doesn't exist** leaves them sharp. FTEQW takes `ln`.
 - **The smaller sizes of a texture are made from the full one, by its light.** Levels bring their own, but those are often a rough choice from 256 colours, and they put yellow specks on a far desert. FTEQW makes its own too, from the numbers of the colours. Where a texture has a lot of contrast, those come out too dark. To compare, look at a far floor in both.
 - **Each pixel chooses a size** by how much of the texture it covers. FTEQW goes by the longer side of that, which is smoother on the ground ahead, and more blurred. Quake chose one size for a whole face.

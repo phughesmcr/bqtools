@@ -115,7 +115,7 @@ Those of the console, the tints and the bar are in [play](../../pkg/play/README.
 - While you drag the edge of the window, the view keeps its size and the sound stops.
 - On Linux, the mouse only clicks and scrolls. Looking around takes the keys there.
 - The menu has nothing for games with others, and there's no map from above.
-- The view doesn't swing under water, and a hit doesn't make you flinch.
+- A hit doesn't make you flinch.
 - It plays alone.
 
 ## The files
