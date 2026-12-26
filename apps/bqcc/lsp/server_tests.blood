@@ -1,0 +1,264 @@
+namespace bqcc
+
+/// Standard input as an editor's messages come in: each read gives what's up to the next 0.
+priv layer Typing: std.sys.Stdio needs { std.sys.Stdio } {
+    let waiting: Shared<Mutex<std.bytes.Bytes>> = Shared.new_mutex(std.bytes.Bytes.new())
+    fn read_in(mut into: std.bytes.Bytes) -> u64 fails { std.sys.IoError } {
+        let more = std.bytes.Bytes.new()
+        while std.sys.Stdio.read_in(mut more)? > 0 {}
+        waiting.with_mutex { mut held =>
+            held.push_bytes(more)
+            let end = std.bytes.find_byte(held, 0, held.len(), 0)
+            into.push_bytes(held.view_of()[..end])
+            held.consume(std.num.min(end + 1, held.len()))
+            end
+        }
+    }
+    fn write_out(bytes: [u8]) fails { std.sys.IoError } { std.sys.Stdio.write_out(bytes)? }
+    fn write_err_bytes(bytes: [u8]) fails { std.sys.IoError } { std.sys.Stdio.write_err_bytes(bytes)? }
+    fn eprintln(text: str) { std.sys.Stdio.eprintln(text) }
+    fn is_tty(fd: i32) -> bool { std.sys.Stdio.is_tty(fd) }
+}
+
+/// Lets an editor say these, each once the one before was answered, and gives the answers and the exit code.
+priv fn spoken(messages: [str], args: [str]) -> (Vec<str>, u8) needs { std.sys.Clock, std.sys.Fs, std.sys.Stdio, std.sys.Stdio.CaptureControl, std.tasks.Tasks } fails { NotLsp } {
+    std.sys.Stdio.Capture.clear_stdout()
+    for message in messages {
+        std.sys.Stdio.Capture.feed_text("Content-Length: ${message.len()}\r\n\r\n$message\0")
+    }
+    let words: Vec<std.bytes.Bytes> = [word("lsp")]
+    for arg in args {
+        words.push(word(arg))
+    }
+    let code = provide { Typing } { run_command(words) }
+    let out = std.bytes.Bytes.new()
+    out.push_bytes(std.sys.Stdio.Capture.stdout_bytes())
+    let answers: Vec<str> = []
+    while next_message(mut out)? is .Some(answer) {
+        answers.push(std.text.from_utf8_lossy(answer))
+    }
+    (answers, code)
+}
+
+priv fn asked(id: u32, method: str, params: str = "{}") -> str { "{\"jsonrpc\":\"2.0\",\"id\":$id,\"method\":\"$method\",\"params\":$params}" }
+
+priv fn noted(method: str, params: str = "{}") -> str { "{\"jsonrpc\":\"2.0\",\"method\":\"$method\",\"params\":$params}" }
+
+priv fn document(path: str) -> str { "\"textDocument\":{\"uri\":\"file://$path\"}" }
+
+priv fn at(path: str, line: u32, character: u32, more: str = "") -> str { "{${document(path)},\"position\":{\"line\":$line,\"character\":$character}$more}" }
+
+priv fn opened(path: str, text: str) -> str {
+    noted("textDocument/didOpen", "{\"textDocument\":{\"uri\":\"file://$path\",\"languageId\":\"quakec\",\"version\":1,\"text\":${std.json.encode(text)}}}")
+}
+
+priv fn typed(path: str, text: str) -> str {
+    noted("textDocument/didChange", "{\"textDocument\":{\"uri\":\"file://$path\",\"version\":2},\"contentChanges\":[{\"text\":${std.json.encode(text)}}]}")
+}
+
+priv const DEFS: str = "// How hard it is.\nfloat skill;\n.float health;\nvoid(string text) print = #25;\n"
+
+priv fn seed_game() needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all("/game/qc")?
+    std.sys.write_text("/game/qc/progs.src", "../progs.dat\ndefs.qc\nmain.qc\n")?
+    std.sys.write_text("/game/qc/defs.qc", DEFS)?
+    std.sys.write_text("/game/qc/main.qc", "void() main = { skill = 1; };\n")?
+}
+
+/// What the editor is told is wrong with a file.
+priv fn wrong(path: str, findings: str) -> str { noted("textDocument/publishDiagnostics", "{\"uri\":\"file://$path\",\"diagnostics\":[$findings]}") }
+
+priv fn mistake(from: u32, to: u32, message: str) -> str { "{\"range\":${range(0, from, to)},\"severity\":1,\"source\":\"bqcc\",\"message\":${std.json.encode(message)}}" }
+
+priv fn range(line: u32, from: u32, to: u32) -> str { std.json.encode(Range { start: Position { line, character: from }, end: Position { line, character: to } }) }
+
+priv fn answered(id: u32, result: str) -> str { "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":$result}" }
+
+priv fn refused(id: str, code: i32, why: str) -> str { "{\"jsonrpc\":\"2.0\",\"id\":$id,\"error\":{\"code\":$code,\"message\":\"$why\"}}" }
+
+priv fn location(path: str, line: u32, from: u32, to: u32) -> str { "{\"uri\":\"file://$path\",\"range\":${range(line, from, to)}}" }
+
+/// One message in a line, to see where they differ.
+priv fn lines(answers: [str]) -> str { std.text.join(answers.to_vec(), "\n") }
+
+priv const START: str = "{\"processId\":null,\"rootUri\":\"file:///game\",\"capabilities\":{}}"
+
+test "an editor hears of a mistake while it's typed, and that it's gone" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Clock.Fixed, std.tasks.PoolTasks } {
+        seed_game()?
+        let main = "/game/qc/main.qc"
+        let (answers, code) = spoken([
+            asked(1, "initialize", START)
+            noted("initialized")
+            opened(main, "void() main = { skill = 1; };\n")
+            typed(main, "void() main = { skill = ; };\n")
+            typed(main, "void() main = { skill = \"\"; };\n")
+            asked(2, "textDocument/definition", at(main, 0, 18))
+            asked(3, "textDocument/hover", at(main, 0, 18))
+            typed(main, "void() main = { skill = 2; };\n")
+            asked(4, "shutdown", "null")
+            noted("exit")
+        ], [])?
+        assert code == 0
+        assert std.sys.Stdio.Capture.stderr_text()? == ""
+        assert lines(answers) == lines([
+            answered(1, ABILITIES)
+            wrong(main, mistake(24, 25, "expected a value, found `;`"))
+            wrong(main, mistake(22, 23, "`=` doesn't take `float` and `string`"))
+            answered(2, "{\"uri\":\"file:///game/qc/defs.qc\",\"range\":${range(1, 6, 11)}}")
+            answered(3, "{\"contents\":{\"kind\":\"markdown\",\"value\":\"```c\\nfloat skill;\\n```\\n\\n```text\\nHow hard it is.\\n```\"},\"range\":${range(0, 16, 21)}}")
+            wrong(main, "")
+            answered(4, "null")
+        ])
+        // What's typed isn't saved.
+        assert std.sys.Fs.read_text(main)? == "void() main = { skill = 1; };\n"
+    }
+}
+
+test "what an editor sends too fast to keep up with is checked once" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Clock.Fixed, std.tasks.PoolTasks } {
+        seed_game()?
+        let main = "/game/qc/main.qc"
+        for text in [asked(1, "initialize", START), opened(main, "void() main = { x; };"), typed(main, "void() main = { y; };"), typed(main, "void() main = { z; };")] {
+            std.sys.Stdio.Capture.feed_text("Content-Length: ${text.len()}\r\n\r\n$text")
+        }
+        // The input ends without a goodbye.
+        assert run_command([word("lsp")]) == 1
+        let said = std.sys.Stdio.Capture.stdout_text()?
+        assert said.contains("unknown name `z`") && !said.contains("`x`") && !said.contains("`y`")
+    }
+}
+
+test "a mistake is found in the file that has it, whichever is typed in" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Clock.Fixed, std.tasks.PoolTasks } {
+        seed_game()?
+        let defs = "/game/qc/defs.qc"
+        let (answers, _) = spoken([
+            asked(1, "initialize", START)
+            opened(defs, DEFS)
+            typed(defs, "float skull;\n")
+            typed(defs, "float = 1;\n")
+            typed(defs, DEFS)
+        ], [])?
+        let main = "/game/qc/main.qc"
+        let gone = wrong(main, mistake(16, 21, "unknown name `skill`"))
+        assert lines(answers[1..]) == lines([
+            gone.clone()
+            // While that can't be read, what's known of the other file still holds.
+            wrong(defs, mistake(6, 7, "expected a name, found `=`"))
+            wrong(main, "")
+            wrong(defs, "")
+        ])
+    }
+}
+
+test "names are found, listed and completed" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Clock.Fixed, std.tasks.PoolTasks } {
+        seed_game()?
+        let main = "/game/qc/main.qc"
+        let (answers, _) = spoken([
+            asked(1, "initialize", START)
+            opened(main, "void() main = { local entity e; skill = e.he; };\n")
+            asked(2, "textDocument/references", at("/game/qc/defs.qc", 1, 7, ",\"context\":{\"includeDeclaration\":true}"))
+            asked(3, "textDocument/references", at("/game/qc/defs.qc", 1, 7))
+            asked(4, "textDocument/completion", at(main, 0, 44))
+            asked(5, "textDocument/completion", at(main, 0, 34))
+            asked(6, "textDocument/documentSymbol", "{${document(main)}}")
+            asked(7, "workspace/symbol", "{\"query\":\"KIL\"}")
+            asked(8, "textDocument/definition", at("/game/qc/progs.src", 1, 1))
+        ], [])?
+        let home = location("/game/qc/defs.qc", 1, 6, 11)
+        let used = location(main, 0, 32, 37)
+        assert lines(answers[2..]) == lines([
+            answered(2, "[$home,$used]")
+            answered(3, "[$used]")
+            answered(4, "{\"isIncomplete\":false,\"items\":[{\"label\":\"health\",\"kind\":5,\"detail\":\".float\"}]}")
+            answered(5, "{\"isIncomplete\":false,\"items\":[{\"label\":\"skill\",\"kind\":6,\"detail\":\"float\"}]}")
+            answered(6, "[{\"name\":\"main\",\"detail\":\"void()\",\"kind\":12,\"range\":{\"start\":{\"line\":0,\"character\":7},\"end\":{\"line\":1,\"character\":0}},\"selectionRange\":${range(0, 7, 11)}}]")
+            answered(7, "[{\"name\":\"skill\",\"kind\":13,\"location\":$home}]")
+            answered(8, "null")
+        ])
+    }
+}
+
+test "a program is looked for around a file, or named" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Clock.Fixed, std.tasks.PoolTasks } {
+        seed_game()?
+        std.sys.Fs.make_dir_all("/game/a/b")?
+        // Its program is in another folder, beside one that hasn't got it.
+        std.sys.write_text("/game/a/progs.src", "other.dat\nother.qc\n")?
+        std.sys.write_text("/game/a/other.qc", "void() other = {};")?
+        std.sys.write_text("/game/a/b/far.qc", "void() far = { skill = 1; };")?
+        std.sys.write_text("/game/qc/progs.src", "../progs.dat\ndefs.qc\n../a/b/far.qc\n")?
+        let hello = opened("/game/a/b/far.qc", "void() far = { skill = 1; skull = 1; };")
+        let (answers, _) = spoken([asked(1, "initialize", START), hello.clone()], [])?
+        assert answers.len() == 2 && answers[1].contains("unknown name `skull`")
+        // Without a program, what's not declared here can be so elsewhere.
+        std.sys.Fs.remove("/game/qc/progs.src")?
+        let (answers, _) = spoken([asked(1, "initialize", START), hello.clone()], [])?
+        assert answers.len() == 1
+        std.sys.write_text("/game/list", "../progs.dat\nqc/defs.qc\na/b/far.qc\n")?
+        std.sys.Fs.rename("/game/list", "/game/mine.src")?
+        let (answers, _) = spoken([asked(1, "initialize", "{}"), hello], ["/game/mine.src"])?
+        assert answers.len() == 2 && answers[1].contains("unknown name `skull`")
+    }
+}
+
+test "a file goes by the name that its folder has for it" {
+    provide { std.sys.MemFs } {
+        seed_game()?
+        let folders = Folders {}
+        for (path, real) in [("/game/qc/Defs.qc", "/game/qc/defs.qc"), ("/game/qc/defs.qc", "/game/qc/defs.qc"), ("/game/none/A.qc", "/game/none/A.qc")] {
+            assert folders.real_path(path) == real
+        }
+    }
+}
+
+test "an editor that asks for what isn't there is told so" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Clock.Fixed, std.tasks.PoolTasks } {
+        let (answers, code) = spoken([
+            asked(1, "textDocument/hover", at("/a.qc", 0, 0))
+            asked(2, "initialize", "{}")
+            asked(3, "textDocument/rename")
+            asked(4, "textDocument/hover", "[]")
+            asked(5, "textDocument/hover", at("/a.qc", 9, 9))
+            noted("textDocument/didChange", "3")
+            "{\"jsonrpc\":\"2.0\",\"id\":7,\"result\":null}"
+            "nonsense"
+            noted("exit")
+        ], [])?
+        assert code == 1
+        assert lines(answers) == lines([
+            refused("1", NOT_READY, "`initialize` comes first")
+            answered(2, ABILITIES)
+            refused("3", NO_METHOD, "bqcc doesn't know `textDocument/rename`")
+            refused("4", BAD_PARAMS, "these aren't the parameters of `textDocument/hover`")
+            answered(5, "null")
+            refused("null", NO_JSON, "this isn't a message in JSON")
+        ])
+    }
+}
+
+test "`bqcc lsp` writes no program, and says so to someone who types" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Clock.Fixed, std.tasks.PoolTasks } {
+        assert run_command([word("lsp"), word("-o"), word("/a.dat")]) != 0
+        assert std.sys.Stdio.Capture.stderr_text()?.contains("writes no program")
+        std.sys.Stdio.Capture.clear_stderr()
+        std.sys.Stdio.Capture.feed_text("\nhello\n")
+        assert run_command([word("lsp")]) == 1
+        assert std.sys.Stdio.Capture.stderr_text()? == "bqcc lsp: this waits for an editor, which says first how long each message is\n"
+    }
+}
+
+test "an editor gets the same answers on one core" {
+    let messages = [asked(1, "initialize", START), opened("/game/qc/main.qc", "void() main = { skill = ; x; };\n"), asked(2, "workspace/symbol", "{\"query\":\"\"}")]
+    let one = provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Clock.Fixed, std.tasks.Tasks.Deterministic } {
+        seed_game()?
+        spoken(messages, [])?.0
+    }
+    let many = provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Clock.Fixed, std.tasks.PoolTasks } {
+        seed_game()?
+        spoken(messages, [])?.0
+    }
+    assert one == many
+}

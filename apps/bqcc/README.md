@@ -13,6 +13,7 @@ blood build bqcc.main
 | `bqcc server csqc/csprogs.src` | Compiles several programs at once. If one is wrong, the others are still written |
 | `bqcc a.qc b.qc` | Compiles these files, in order, to `progs.dat` |
 | `bqcc a.blood b.blood` | Compiles the game that these files make up, to `progs.dat` |
+| `bqcc lsp` | Tells [an editor](#in-an-editor) what's wrong, as you type. A folder with that name is `./lsp` |
 
 | Option | |
 |---|---|
@@ -25,11 +26,88 @@ blood build bqcc.main
 | `-W CODE`, `-W no-CODE`, `-W error-CODE` | Gives [a warning](#warnings), or doesn't, or refuses the program for it |
 | `-O1`, `-O2`, `-O3` | Leaves out the names that no engine looks up: of locals, constants without a name, functions and fields, which have tables of their own. All three mean the same. Version 1.06 of Quake goes from 392,524 bytes to 318,332, and plays the same |
 | `-g` | Writes `progs.lno` beside `progs.dat`, which says which line each statement comes from. FTEQW reads it, and so does [`bqcvm run`](../bqcvm/README.md) |
+| `--json` | Says [what's wrong as JSON](#for-other-programs), on standard output |
 
 A script that calls `fteqcc` needs little change. `-src FOLDER` and `-srcfile FILE` are just `bqcc FOLDER` and `bqcc FILE`, and `-std=` has two dashes. `-O` takes a number, and not the name of one optimisation.
 
-## Two kinds of QuakeC
+()=>`## In an editor
 
+\`bqcc lsp\` speaks the [Language Server Protocol](https://microsoft.github.io/language-server-protocol/), which most editors know. It shows:
+
+- Mistakes and warnings, in every file of the program, while you type. After a mistake it goes on with the next statement, so there can be several
+- What a name is, with its type, its value and the comment above or behind its declaration
+- Where a name is defined, or declared if the cursor is on the definition. On an \`#include\` or a line of \`progs.src\` that's the file
+- Everywhere that a name is used
+- The names of a file, and of the whole program
+- What could go on from what you've typed: after a dot the fields, and otherwise the function's own names first
+
+It finds the \`progs.src\` that lists a file in the file's folder, in those above it, or anywhere in the folder that's open. If several do, it checks them all. For a file that's in none, it only says what can't be read. Name the programs to have it look for none: \`bqcc lsp src/progs.src\`. The other options are those of \`bqcc\`, as in \`bqcc lsp --std=hcc\` or \`bqcc lsp -T fte -W all\`. It writes no files.
+
+After each change it checks the whole program again. For the 57,000 lines of [Alkaline](https://github.com/fabiolimamp/alkaline) that takes about 50 ms, on a busy Apple M4 Pro. It doesn't rename or format, and has no debugger.
+
+These set it up, with \`bqcc\` in your \`PATH\`. We haven't tried them in the editors themselves: the tests only speak the protocol.
+
+**Neovim** 0.11 or later, in \`init.lua\`. It takes \`.qc\` for C, and this keeps the colours:
+
+\`\`\`lua
+vim.filetype.add({ extension = { qc = "quakec", qh = "quakec", hc = "quakec" } })
+vim.api.nvim_create_autocmd("FileType", { pattern = "quakec", command = "setlocal syntax=c commentstring=//%s" })
+vim.lsp.config("bqcc", { cmd = { "bqcc", "lsp" }, filetypes = { "quakec" }, root_markers = { ".git", "progs.src" } })
+vim.lsp.enable("bqcc")
+\`\`\`
+
+**Helix**, in \`languages.toml\`:
+
+\`\`\`toml
+[language-server.bqcc]
+command = "bqcc"
+args = ["lsp"]
+
+[[language]]
+name = "quakec"
+scope = "source.quakec"
+file-types = ["qc", "qh", "hc"]
+comment-tokens = "//"
+indent = { tab-width = 4, unit = "\\t" }
+grammar = "c"
+language-servers = ["bqcc"]
+\`\`\`
+
+**VS Code** needs an extension to start it. Make a folder with these two files, run \`npm install\` in it, and give it to *Developer: Install Extension from Location…*:
+
+\`\`\`json
+{
+  "name": "bqcc", "publisher": "local", "version": "0.0.1", "main": "extension.js",
+  "engines": { "vscode": "^1.82.0" },
+  "contributes": { "languages": [{ "id": "quakec", "aliases": ["QuakeC"], "extensions": [".qc", ".qh", ".hc"], "filenames": ["progs.src"] }] },
+  "dependencies": { "vscode-languageclient": "^9.0.1" }
+}
+\`\`\`
+
+\`\`\`js
+const { LanguageClient } = require("vscode-languageclient/node");
+let client;
+exports.activate = () => {
+  client = new LanguageClient("bqcc", { command: "bqcc", args: ["lsp"] }, { documentSelector: ["quakec"] });
+  return client.start();
+};
+exports.deactivate = () => client?.stop();
+\`\`\`
+
+The first is \`package.json\`, and the second \`extension.js\`.
+
+### For other programs
+
+With \`--json\`, each mistake and warning is a line of its own on standard output:
+
+\`\`\`json
+{"severity":"error","file":"src/ai.qc","line":4,"column":8,"message":"\`=\` doesn't take \`float\` and \`string\`"}
+\`\`\`
+
+\`file\` is the path from the current folder. Lines and columns start from 1, and a column counts bytes. A warning has its \`code\` too, and what's wrong with no file in particular has only a \`severity\` and a \`message\`. The exit code is the same as without \`--json\`.
+
+## Two kinds of QuakeC
+`
 | | `--std=fteqcc` | `--std=qcc` |
 |---|---|---|
 | `f() - g()` | Is what it says | Is always zero: the second call overwrites the first one's result |
@@ -433,4 +511,9 @@ Those times are on one core. By itself `bqcc` uses more: all files are split int
 | [opcode.blood](opcode.blood) | Which opcode does what, for each type |
 | [crc.blood](crc.blood) | The checksum that tells an engine which globals and fields a program has |
 | [build.blood](build.blood) | Reads the programs that a command names, and compiles each on a core of its own |
+| [message.blood](message.blood) | Says what's wrong, to people or as JSON |
 | [main.blood](main.blood) | The command |
+| [lsp/server.blood](lsp/server.blood) | Speaks with an editor, and finds the programs of the files that are open |
+| [lsp/program.blood](lsp/program.blood), [lsp/answers.blood](lsp/answers.blood) | Checks a program for it, and says what the names in it are |
+| [lsp/text.blood](lsp/text.blood) | Turns an editor's lines and columns into ours, and finds words and comments |
+| [lsp/wire.blood](lsp/wire.blood), [lsp/protocol.blood](lsp/protocol.blood) | The messages, and what's in them |

@@ -1,0 +1,172 @@
+/// A file as an editor counts it. Its lines and columns start from 0, and columns count what UTF-16 takes, while `quakec`
+/// counts from 1, and in bytes.
+namespace bqcc
+
+@derive(Copy, Eq, std.Json)
+struct Position {
+    line: u32
+    character: u32
+}
+
+/// From a place up to another one.
+@derive(Copy, Eq, std.Json)
+struct Range {
+    start: Position
+    end: Position
+}
+
+/// A file's text, and where its lines start.
+struct Text {
+    bytes: Vec<u8>
+    starts: Vec<u64>
+}
+
+/// A name in a text: where it starts, and what it is.
+struct Word {
+    place: quakec.Place
+    name: str
+}
+
+/// Some editors on Windows start a file with this. An editor leaves it out of what it sends.
+priv const MARK: str = "\u{feff}"
+
+fn Text.new(move bytes: Vec<u8>) -> Text {
+    if std.bytes.starts_with(bytes, MARK) { bytes = bytes[MARK.len()..].to_vec() }
+    let starts: Vec<u64> = [0]
+    let at: u64 = 0
+    loop {
+        at = std.bytes.find_byte(bytes, at, bytes.len(), '\n') + 1
+        if at > bytes.len() { break }
+        starts.push(at)
+    }
+    Text { bytes, starts }
+}
+
+/// A line, counted from 1, without what ends it. One that isn't there is empty.
+fn Text.line(t: Text, line: u32) -> [u8] from { t } {
+    let i = line.to_u64()
+    if i == 0 || i > t.starts.len() { return t.bytes[..0] }
+    let start = t.starts[i - 1]
+    let end = if i < t.starts.len() { t.starts[i] - 1 } else { t.bytes.len() }
+    if end > start && t.bytes[end - 1] == '\r' { end -= 1 }
+    t.bytes[start..end]
+}
+
+/// How many bytes the character here has, and how many units of UTF-16. A byte that's no part of one counts as one.
+priv fn width_at(line: [u8], at: u64) -> (u64, u32) {
+    let width = std.bytes.utf8_step(line, at) catch { std.Malformed { .. } => return (1, 1) }
+    (width, if width == 4 { 2 } else { 1 })
+}
+
+fn Text.position(t: Text, place: quakec.Place) -> Position {
+    let line = t.line(place.line)
+    let end = std.num.min(place.column.to_u64() - 1, line.len())
+    let at: u64 = 0
+    let character: u32 = 0
+    while at < end {
+        let (width, units) = width_at(line, at)
+        at += width
+        character += units
+    }
+    Position { line: place.line - 1, character }
+}
+
+fn Text.place(t: Text, position: Position) -> quakec.Place {
+    let line = t.line(position.line + 1)
+    let at: u64 = 0
+    let character: u32 = 0
+    while at < line.len() && character < position.character {
+        let (width, units) = width_at(line, at)
+        at += width
+        character += units
+    }
+    quakec.Place { line: position.line + 1, column: at.to_u32() + 1 }
+}
+
+fn is_word(c: u8) -> bool { std.text.is_ascii_alnum(c) || c == '_' }
+
+/// The name that a place is in, or right after.
+fn Text.word_at(t: Text, place: quakec.Place) -> Option<Word> {
+    let line = t.line(place.line)
+    let from = std.num.min(place.column.to_u64() - 1, line.len())
+    let end = from
+    while from > 0 && is_word(line[from - 1]) {
+        from -= 1
+    }
+    while end < line.len() && is_word(line[end]) {
+        end += 1
+    }
+    if from == end { return .None }
+    .Some(Word { place: quakec.Place { line: place.line, column: from.to_u32() + 1 }, name: std.text.from_utf8_lossy(line[from..end]) })
+}
+
+/// The next place with a name, at or after another one on its line or the few that follow, or else that one.
+fn Text.next_place(t: Text, name: str, place: quakec.Place) -> quakec.Place {
+    for number in place.line..place.line + MAX_COMMENT {
+        let line = t.line(number)
+        let at = if number == place.line { std.num.min(place.column.to_u64() - 1, line.len()) } else { 0 }
+        while at < line.len() {
+            let end = at
+            while end < line.len() && is_word(line[end]) {
+                end += 1
+            }
+            if std.bytes.eq(line[at..end], std.bytes.of_str(name)) { return quakec.Place { line: number, column: at.to_u32() + 1 } }
+            at = end + 1
+        }
+    }
+    place
+}
+
+/// What to underline for something at a place: the word there, or a character.
+fn Text.range_at(t: Text, place: quakec.Place) -> Range {
+    let line = t.line(place.line)
+    let end = std.num.min(place.column.to_u64() - 1, line.len())
+    let is_name = end < line.len() && is_word(line[end])
+    if end < line.len() { end += width_at(line, end).0 }
+    while is_name && end < line.len() && is_word(line[end]) {
+        end += 1
+    }
+    Range { start: t.position(place), end: t.position(quakec.Place { line: place.line, column: end.to_u32() + 1 }) }
+}
+
+/// What the comment says that belongs to what's declared on a line: the one that ends right above it, or on that line.
+fn Text.comment_at(t: Text, line: u32) -> str {
+    let above = t.comment_above(line)
+    if !above.is_empty() { return above }
+    let whole = std.text.from_utf8_lossy(t.line(line))
+    if (try whole.find("//")) is .Ok(at) { whole[at + 2..].trim().clone() } else { "" }
+}
+
+priv fn Text.comment_above(t: Text, line: u32) -> str {
+    let last = line - 1
+    if last > 1 && std.bytes.trim_ascii(t.line(last)).is_empty() { last -= 1 }
+    let first = last
+    let is_block = t.trimmed(last).ends_with("*/")
+    // One with lines of its own starts further up.
+    while first > 0 && last - first < MAX_COMMENT && (if is_block { !t.trimmed(first).contains("/*") } else { t.trimmed(first).starts_with("//") }) {
+        first -= 1
+    }
+    if !is_block { first += 1 }
+    if first == 0 || is_block && !t.trimmed(first).contains("/*") || !is_block && last + 1 != line { return "" }
+    let said: Vec<str> = []
+    for i in first..last + 1 {
+        let text = std.bytes.trim_ascii(t.line(i))
+        while !text.is_empty() && is_rule(text[0]) {
+            text = text[1..]
+        }
+        while !text.is_empty() && is_rule(text[text.len() - 1]) {
+            text = text[..text.len() - 1]
+        }
+        text = std.bytes.trim_ascii(text)
+        if !text.is_empty() { said.push(std.text.from_utf8_lossy(text)) }
+    }
+    std.text.join(said, "\n")
+}
+
+/// The longest comment that's shown, and the longest type that's looked through for its name, in lines.
+priv const MAX_COMMENT: u32 = 40
+
+/// Whether comments are drawn with this, and it says nothing at the start or the end of a line.
+priv fn is_rule(c: u8) -> bool { c == '/' || c == '*' || c == '=' || c == '-' || c == '#' }
+
+priv fn Text.trimmed(t: Text, line: u32) -> str { std.text.from_utf8_lossy(std.bytes.trim_ascii(t.line(line))) }

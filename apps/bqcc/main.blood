@@ -3,7 +3,7 @@ namespace bqcc
 
 pub const VERSION: str = "bqcc 0.1.0"
 
-/// Compiles QuakeC, or a game in Blood, to a program for the Quake VM.
+/// Compiles QuakeC, or a game in Blood, to a program for the Quake VM. `bqcc lsp` tells an editor what's wrong, as you type.
 @derive(cli.Command)
 priv struct Options {
     @cli.Command(positional: true, value_name: "FILE", help: "a progs.src, QuakeC files in the order to compile them, or the .blood files of a game") files: Vec<cli.RawOperand>,
@@ -16,6 +16,7 @@ priv struct Options {
     @cli.Command(short: "T", value_name: "ENGINE", help: "the engines that the program is for: id for all of Quake's, fte for FTEQW, whose programs can do more, or hexen2") target: Option<str>,
     @cli.Command(short: "I", value_name: "FOLDER", help: "look in this folder too for files that the source names") include: Vec<std.path.OsPath>,
     @cli.Command(short: "D", value_name: "NAME[=VALUE]", help: "define a macro, as #define does") define: Vec<str>,
+    @cli.Command(help: "say what's wrong as JSON, an object on each line of standard output") json: bool,
 }
 
 /// No engine goes by this name.
@@ -50,41 +51,67 @@ priv fn file_in(path: std.path.OsPath) -> std.path.OsPath needs { std.sys.Fs } {
 }
 
 /// Writes a program and what goes with it, unless that's over one of the `sources`. If it can't be, this is why.
-priv fn Built.save(built: Built, sources: [std.path.OsPath]) -> Option<str> needs { std.sys.Fs } {
+priv fn Built.save(built: Built, sources: [std.path.OsPath]) -> Option<Message> needs { std.sys.Fs } {
     try {
         disk.save(built.output, built.program, sources)?
         if !built.lines.is_empty() && built.output.with_extension_str("lno") is .Some(beside) { disk.save(beside, built.lines, sources)? }
     } catch {
-        disk.Overwritten { path } => return .Some("bqcc: ${path.display_safe()} is one of the files to compile: write the program somewhere else")
+        disk.Overwritten { path } => return .Some(said("${path.display_safe()} is one of the files to compile: write the program somewhere else"))
         // Whoever reads it had enough.
         std.sys.IoError { kind: .BrokenPipe, .. } => return .None
-        std.sys.IoError { kind, path } => return .Some("bqcc: $path: $kind")
+        std.sys.IoError { kind, path } => return .Some(said("$path: $kind"))
     }
     .None
 }
 
 /// Does what the command line says, whose words may not be UTF-8, as file names needn't be.
 priv fn run_command(args: [std.bytes.Bytes]) -> u8 needs { std.sys.Clock, std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } {
-    let why = try {
+    if args.len() > 0 && std.bytes.eq(args[0], std.bytes.of_str("lsp")) { return serve_editor(args[1..]) }
+    let is_json = false
+    let why: Vec<Message> = try {
         let options = cli.parse_versioned_bytes<Options>("bqcc", VERSION, args)?
+        is_json = options.json
         let work = build([file_in(file.path) for file in options.files], options, options.dialect()?, options.warnings()?)?
         let wrong = work.wrong.clone()
         for built in work.programs {
-            for warning in built.warnings {
-                std.sys.Stdio.eprintln(warning.render_warning())
-            }
+            tell(built.warnings, is_json)?
             if built.save(work.paths) is .Some(why) { wrong.push(why) }
         }
         if wrong.is_empty() { return 0 }
-        std.text.join(wrong, "\n")
+        wrong
     } catch {
         Failed { why } => why
+        // Whoever reads it had enough.
+        std.sys.IoError { .. } => return 1
         quakec.NoFlag { name } => return cli.report(cli.refuse("error: bqcc has no flag `$name`"))
         NoTarget { name } => return cli.report(cli.refuse("error: bqcc knows no engine called `$name`"))
         NoWarning { name } => return cli.report(cli.refuse("error: bqcc has no warning `$name`"))
         usage => return cli.report(move usage)
     }
-    std.sys.Stdio.eprintln(why)
+    // There's nobody left to tell that this can't be told.
+    tell(why, is_json) catch { std.sys.IoError { .. } => return 1 }
+    1
+}
+
+/// Speaks with an editor. The words after `lsp` are the options that the program is compiled with.
+priv fn serve_editor(args: [std.bytes.Bytes]) -> u8 needs { std.sys.Clock, std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } {
+    let why = try {
+        let options = cli.parse_versioned_bytes<Options>("bqcc lsp", VERSION, args)?
+        if options.output is .Some(_) || options.debug || options.json { return cli.report(cli.refuse("error: `bqcc lsp` writes no program: leave out -o, -g and --json")) }
+        // The editor wants whole paths.
+        let given = [std.sys.Fs.resolve(file_in(file.path).display_safe())? for file in options.files]
+        let dialect = options.dialect()?
+        let warnings = options.warnings()?
+        return serve(Settings { options, dialect, warnings }, given)?
+    } catch {
+        quakec.NoFlag { name } => return cli.report(cli.refuse("error: bqcc has no flag `$name`"))
+        NoTarget { name } => return cli.report(cli.refuse("error: bqcc knows no engine called `$name`"))
+        NoWarning { name } => return cli.report(cli.refuse("error: bqcc has no warning `$name`"))
+        NotLsp { why } => why
+        std.sys.IoError { kind, path } => if kind is .BrokenPipe { return 0 } else { "$path: $kind" }
+        usage => return cli.report(move usage)
+    }
+    std.sys.Stdio.eprintln("bqcc lsp: $why")
     1
 }
 

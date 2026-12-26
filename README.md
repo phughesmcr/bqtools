@@ -192,7 +192,7 @@ This is one Blood workspace. The apps are commands to build and run, and the pac
 
 | | |
 |---|---|
-| [bqcc](apps/bqcc/README.md) | Compiles QuakeC, as `fteqcc` or `qcc` does, or a game in Blood |
+| [bqcc](apps/bqcc/README.md) | Compiles QuakeC, as `fteqcc` or `qcc` does, or a game in Blood, and [helps an editor](apps/bqcc/README.md#in-an-editor) with it |
 | [bqcvm](apps/bqcvm/README.md) | Runs bytecode, lists it, and turns it back into QuakeC |
 | [bqserver](apps/bqserver/README.md) | Opens a game to others on a network, and plays levels without a screen to test and compare games |
 | [bqwindow](apps/bqwindow/README.md) | Plays a level in a window |

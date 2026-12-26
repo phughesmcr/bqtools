@@ -1,0 +1,259 @@
+/// What an editor asks about a program.
+namespace bqcc
+
+/// The most names that a list of them has. The editor asks again once more letters are typed.
+priv const MAX_NAMES: u64 = 300
+
+/// The protocol's numbers for kinds of names, in a list of what can be typed.
+priv const COMPLETION_FUNCTION: u32 = 3
+priv const COMPLETION_FIELD: u32 = 5
+priv const COMPLETION_VARIABLE: u32 = 6
+priv const COMPLETION_KEYWORD: u32 = 14
+priv const COMPLETION_CONSTANT: u32 = 21
+priv const COMPLETION_TYPE: u32 = 22
+
+/// Its other numbers for them, in an outline.
+priv const OUTLINE_FIELD: u32 = 8
+priv const OUTLINE_FUNCTION: u32 = 12
+priv const OUTLINE_VARIABLE: u32 = 13
+priv const OUTLINE_CONSTANT: u32 = 14
+priv const OUTLINE_TYPE: u32 = 23
+
+priv const KEYWORDS: [str; 20] = [
+    "break", "case", "continue", "default", "do", "else", "entity", "float", "for", "goto", "if", "local", "return", "string", "switch", "vector", "void", "while",
+    "enum", "const",
+]
+
+/// The declaration of a symbol, as QuakeC has it.
+priv fn quakec_of(symbol: quakec.Symbol) -> str {
+    let value = if symbol.value.is_empty() { "" } else { " = ${symbol.value}" }
+    "${symbol.ty.name()} ${symbol.name}$value;"
+}
+
+/// What a tip shows: some code, and what a comment says of it.
+priv fn tip(code: str, comment: str) -> str {
+    let said = "```c\n$code\n```"
+    if !comment.is_empty() {
+        // As text, and not as Markdown, which it isn't.
+        said.push("\n\n```text\n${comment.replace("```", "'''")}\n```")
+    }
+    said
+}
+
+/// Shows what a name is.
+fn LiveProgram.hover(p: LiveProgram, key: str, place: quakec.Place) -> Option<Hover> {
+    let file = p.by_key.get_cloned(key)?
+    let text = p.files[file].text
+    let word = text.word_at(place)?
+    let range = text.range_at(word.place)
+    if p.symbol_at(key, place) is .Some(i) {
+        let symbol = p.index.symbols[i]
+        let comment = ""
+        for mention in p.index.mentions {
+            if mention.symbol.to_u64() != i || mention.role is .Use || symbol.function is .Some(_) { continue }
+            let found = p.files[mention.file.to_u64()].text.comment_at(mention.place.line)
+            if !found.is_empty() { comment = found }
+            if mention.role is .Definition && !comment.is_empty() { break }
+        }
+        return .Some(Hover { contents: Markup { value: tip(quakec_of(symbol), comment) }, range })
+    }
+    let term = p.term(word.name)?
+    let from = p.files[term.file].text
+    let line = std.text.from_utf8_lossy(std.bytes.trim_ascii(from.line(term.place.line)))
+    .Some(Hover { contents: Markup { value: tip(line, from.comment_at(term.place.line)) }, range })
+}
+
+/// The type or macro that goes by a name.
+priv fn LiveProgram.term(p: LiveProgram, name: str) -> Option<view Term> {
+    for i in 0..p.terms.len() {
+        if p.terms[i].name == name { return .Some(p.terms[i]) }
+    }
+    .None
+}
+
+/// Where what a place names comes from.
+fn LiveProgram.definition(p: LiveProgram, key: str, place: quakec.Place, open: Map<str, OpenFile>) -> Option<Location> {
+    let file = p.by_key.get_cloned(key)?
+    if p.symbol_at(key, place) is .Some(i) {
+        let word = p.files[file].text.word_at(place)?
+        let from = (file, word.place)
+        return .Some(p.location(p.home(i, .Some(from))?, open))
+    }
+    if p.file_at(p.files[file].text.line(place.line), key) is .Some(path) { return .Some(start_of(path, open)) }
+    let term = p.term(p.files[file].text.word_at(place)?.name)?
+    .Some(p.location_of(term.file, term.place, open))
+}
+
+/// The start of a file.
+fn start_of(path: str, open: Map<str, OpenFile>) -> Location {
+    let start = Position { line: 0, character: 0 }
+    Location { uri: uri_of(path, open), range: Range { start, end: start } }
+}
+
+/// The file that a line of this one asks for, if it's an `#include` or in a list.
+fn LiveProgram.file_at(p: LiveProgram, line: [u8], key: str) -> Option<str> {
+    let text = std.bytes.trim_ascii(line)
+    if text.starts_with("#include") { text = std.bytes.trim_ascii(text["#include".len()..]) } else if !key.ends_with(".src") { return .None }
+    let end = std.bytes.find_byte(text, 0, text.len(), ' ')
+    let name = std.text.from_utf8_lossy(text[..end]).replace("\"", "").replace("\\", "/")
+    if name.is_empty() { return .None }
+    let folder = key[..(key.rfind("/") ?? 0)].clone()
+    let wanted = file_key("$folder/$name")
+    for file in p.files {
+        if file_key(file.path) == wanted { return .Some(file.path.clone()) }
+    }
+    .None
+}
+
+/// Every place that means what this one does.
+fn LiveProgram.references(p: LiveProgram, key: str, place: quakec.Place, with_declaration: bool, open: Map<str, OpenFile>) -> Vec<Location> {
+    let .Some(symbol) = p.symbol_at(key, place) else { return [] }
+    // There can be thousands, and few files.
+    let uris: Map<u32, str> = Map.new()
+    let found: Vec<Location> = []
+    for mention in p.index.mentions {
+        if mention.symbol.to_u64() != symbol || !with_declaration && !(mention.role is .Use) { continue }
+        let file = p.files[mention.file.to_u64()]
+        if !uris.contains(mention.file) { uris.insert(mention.file, uri_of(file.path, open)) }
+        found.push(Location { uri: uris.get_cloned(mention.file) ?? "", range: file.text.range_at(mention.place) })
+    }
+    found
+}
+
+priv fn is_field(ty: quakec.Type) -> bool { ty is .Field(_) }
+
+priv fn is_function(ty: quakec.Type) -> bool { ty is .Function(_, _) }
+
+priv fn outline_kind(symbol: quakec.Symbol) -> u32 {
+    if is_field(symbol.ty) { OUTLINE_FIELD } else if is_function(symbol.ty) { OUTLINE_FUNCTION } else if symbol.is_const { OUTLINE_CONSTANT } else { OUTLINE_VARIABLE }
+}
+
+/// What a file declares, in its order. Each goes on to the line before the next, as far as an editor needs to know.
+fn LiveProgram.outline(p: LiveProgram, key: str) -> Vec<OutlineEntry> {
+    let .Some(file) = p.by_key.get_cloned(key) else { return [] }
+    let text = p.files[file].text
+    let entries: Vec<OutlineEntry> = []
+    for mention in p.index.mentions {
+        if mention.file.to_u64() != file || mention.role is .Use { continue }
+        let symbol = p.index.symbols[mention.symbol.to_u64()]
+        if symbol.function is .Some(_) { continue }
+        let range = text.range_at(mention.place)
+        entries.push(OutlineEntry { name: symbol.name.clone(), detail: symbol.ty.name(), kind: outline_kind(symbol), range, selection: range })
+    }
+    for term in p.terms {
+        if term.file != file || !(term.kind is .Type) { continue }
+        let range = text.range_at(term.place)
+        entries.push(OutlineEntry { name: term.name.clone(), detail: "", kind: OUTLINE_TYPE, range, selection: range })
+    }
+    entries.sort_by { a, b => a.range.start.line.cmp(b.range.start.line).then(a.range.start.character.cmp(b.range.start.character)) }
+    for i in 0..entries.len() {
+        let next = if i + 1 < entries.len() { entries[i + 1].range.start.line } else { text.starts.len().to_u32() }
+        if next > entries[i].range.start.line + 1 {
+            entries[i].range.end = text.position(quakec.Place { line: next, column: text.line(next).len().to_u32() + 1 })
+        }
+    }
+    entries
+}
+
+/// Names of the whole program with these letters in them, one after the other.
+fn LiveProgram.named(p: LiveProgram, query: str, open: Map<str, OpenFile>) -> Vec<ProgramEntry> {
+    let wanted = std.text.ascii_lower_str(query)
+    let homes: Map<u32, quakec.Mention> = Map.new()
+    for mention in p.index.mentions {
+        if mention.role is .Definition || mention.role is .Declaration && !homes.contains(mention.symbol) { homes.insert(mention.symbol, mention) }
+    }
+    let found: Vec<ProgramEntry> = []
+    for (i, mention) in homes.entries() {
+        let symbol = p.index.symbols[i.to_u64()]
+        if symbol.function is .Some(_) || !std.text.ascii_lower_str(symbol.name).contains(wanted) { continue }
+        if found.len() == MAX_NAMES { break }
+        found.push(ProgramEntry { name: symbol.name.clone(), kind: outline_kind(symbol), location: p.location(mention, open) })
+    }
+    found
+}
+
+/// The names that have what's typed in them, those that start with it first.
+struct Names {
+    typed: str
+    first: Vec<Completion> = []
+    rest: Vec<Completion> = []
+    known: Set<str> = Set.new()
+}
+
+priv fn Names.add(mut n: Names, name: str, kind: u32, detail: str) {
+    let lower = std.text.ascii_lower_str(name)
+    if !lower.contains(n.typed) || !n.known.insert(name.clone()) { return }
+    let one = Completion { label: name.clone(), kind, detail: detail.clone() }
+    if lower.starts_with(n.typed) { n.first.push(one) } else { n.rest.push(one) }
+}
+
+/// What could be typed at a place, going by the letters before it: fields after a dot, and other names elsewhere.
+fn LiveProgram.completions(p: LiveProgram, key: str, place: quakec.Place) -> Completions {
+    let none = Completions { is_cut: false, items: [] }
+    let .Some(file) = p.by_key.get_cloned(key) else { return none }
+    let text = p.files[file].text
+    let line = text.line(place.line)
+    let end = std.num.min(place.column.to_u64() - 1, line.len())
+    if is_in_text(line[..end]) { return none }
+    let from = end
+    while from > 0 && is_word(line[from - 1]) {
+        from -= 1
+    }
+    let typed = std.text.ascii_lower_str(std.text.from_utf8_lossy(line[from..end]))
+    let is_member = from > 0 && line[from - 1] == '.'
+    // `.5` is a number, and a dot with nothing before it starts a field's type.
+    if is_member && (from == 1 || !is_word(line[from - 2]) && line[from - 2] != ')' && line[from - 2] != ']') { return none }
+    let function: Option<u32> = if is_member { .None } else { p.function_at(file, place) }
+    let names = Names { typed }
+    // The ones closest by come first.
+    if function is .Some(i) {
+        for symbol in p.index.symbols {
+            if symbol.function == .Some(i) { names.add(symbol.name, COMPLETION_VARIABLE, symbol.ty.name()) }
+        }
+    }
+    for symbol in p.index.symbols {
+        if symbol.function is .Some(_) || is_field(symbol.ty) != is_member { continue }
+        names.add(symbol.name, if is_member { COMPLETION_FIELD } else if is_function(symbol.ty) { COMPLETION_FUNCTION } else if symbol.is_const { COMPLETION_CONSTANT } else { COMPLETION_VARIABLE }, symbol.ty.name())
+    }
+    if !is_member {
+        for term in p.terms {
+            names.add(term.name, if term.kind is .Type { COMPLETION_TYPE } else { COMPLETION_CONSTANT }, "")
+        }
+        for word in KEYWORDS {
+            names.add(word, COMPLETION_KEYWORD, "")
+        }
+    }
+    names.first.append_move(names.rest)
+    let is_cut = names.first.len() > MAX_NAMES
+    names.first.truncate(MAX_NAMES)
+    Completions { is_cut, items: names.first }
+}
+
+/// The function whose body a place is in, or comes after.
+priv fn LiveProgram.function_at(p: LiveProgram, file: u64, place: quakec.Place) -> Option<u32> {
+    let best: Option<quakec.Mention> = .None
+    for mention in p.index.mentions {
+        if mention.file.to_u64() != file || !(mention.role is .Definition) || !is_before(mention.place, place) { continue }
+        if best is .None || best is .Some(found) && is_before(found.place, mention.place) { best = .Some(mention) }
+    }
+    .Some(best?.symbol)
+}
+
+priv fn is_before(a: quakec.Place, b: quakec.Place) -> bool { a.line < b.line || a.line == b.line && a.column < b.column }
+
+/// Whether what follows this on its line is in a string or a comment.
+priv fn is_in_text(line: [u8]) -> bool {
+    let is_string = false
+    let at: u64 = 0
+    while at < line.len() {
+        if line[at] == '\\' && is_string {
+            at += 1
+        } else if line[at] == '"' {
+            is_string = !is_string
+        } else if !is_string && line[at] == '/' && at + 1 < line.len() && line[at + 1] == '/' {
+            return true
+        }
+        at += 1
+    }
+    is_string
+}

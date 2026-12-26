@@ -1,0 +1,251 @@
+/// A program as an editor shows it: checked again whenever one of its files changes, even while that can't be compiled.
+namespace bqcc
+
+/// The options that every program is read with.
+struct Settings {
+    options: Options
+    dialect: quakec.Dialect
+    warnings: quakec.Warnings
+}
+
+struct LiveProgram {
+    /// Where its `progs.src` is, or the only file.
+    root: str
+    /// Whether that's a file for which no program was found. Most of the names in it are then unknown.
+    is_alone: bool
+    /// Its files, in the order of `index.files`, and the first of each by what `key` makes of its path.
+    files: Vec<LiveFile> = []
+    by_key: Map<str, u64> = Map.new()
+    /// All that it's made from, `progs.src` files among them.
+    sources: Set<str> = Set.new()
+    /// The programs that it asks for besides itself.
+    others: Vec<str> = []
+    index: quakec.Index = quakec.Index {}
+    /// The types and the macros, which the index leaves out.
+    terms: Vec<Term> = []
+    /// What's wrong in each file, by its key, and which files have a mistake that keeps the program from being checked.
+    wrong: Map<str, Wrong> = Map.new()
+    broken: Set<str> = Set.new()
+}
+
+struct LiveFile {
+    path: str
+    text: Text
+}
+
+/// What's wrong in a file.
+struct Wrong {
+    path: str
+    findings: Vec<Finding>
+}
+
+struct Term {
+    name: str
+    kind: TermKind
+    file: u64
+    place: quakec.Place
+}
+
+@derive(Copy, Eq)
+enum TermKind { Type, Macro }
+
+/// What to call a file by. Capitals and small letters are the same, as a `progs.src` from another system may have others
+/// than the files.
+fn file_key(path: str) -> str { std.text.ascii_lower_str(normal(path)) }
+
+/// The shortest way to write a path.
+fn normal(path: str) -> str { std.path.OsPath.from_str(path).normalize().display_safe() }
+
+/// The names that folders really have for their files, by the folder. On a Mac a file can be read by a name that isn't quite its
+/// own, but editors take that for another file.
+struct Folders { known: Map<str, Vec<str>> = Map.new() }
+
+fn Folders.real_path(mut f: Folders, path: str) -> str needs { std.sys.Fs } {
+    let at = path.rfind("/") ?? 0
+    let folder = path[..at].clone()
+    let name = path[std.num.min(at + 1, path.len())..]
+    if !f.known.contains(folder) {
+        let entries = std.sys.Fs.list(if at == 0 { "/" } else { folder }) ?? []
+        f.known.insert(folder.clone(), [entry.name.clone() for entry in entries])
+    }
+    let names = f.known.get_cloned(folder) ?? []
+    if !names.contains(name) {
+        for real in names {
+            if std.text.eq_ignore_ascii_case(real, name) { return "$folder/$real" }
+        }
+    }
+    path.clone()
+}
+
+/// How many mistakes are shown in a file.
+priv const MAX_FINDINGS: u64 = 100
+
+fn LiveProgram.has(p: LiveProgram, key: str) -> bool { p.sources.contains(key) }
+
+/// Reads and checks it. Files that are open are as their editor has them. If there's nothing to read, the names stay those of
+/// the last time.
+fn LiveProgram.check(mut p: LiveProgram, settings: Settings, open: Map<str, OpenFile>) needs { std.sys.Clock, std.sys.Fs, std.tasks.Tasks } {
+    let project = quakec.Project.new()
+    project.go_on()
+    let root = std.path.OsPath.from_str(p.root)
+    let refusal: Option<quakec.Diagnostic> = .None
+    try {
+        prepare(mut project, settings.options, settings.warnings)?
+        project.look_ahead(root) { paths => std.tasks.par_map_dynamic(paths, 1) { path => read_live(path, open) } }
+        project.open<quakec.Diagnostic>(root) { path => read_live(path, open) }
+        project.parse_in_parallel()?
+    } catch {
+        quakec.Diagnostic { file, place, problem } => refusal = .Some(quakec.Diagnostic { file, place, problem })
+    }
+    p.sources = Set.new()
+    let _ = p.sources.insert(file_key(p.root))
+    for path in project.sources {
+        let _ = p.sources.insert(file_key(path.display_safe()))
+    }
+    p.others = [other.display_safe() for other in project.others]
+    let folders = Folders {}
+    let paths: Map<str, str> = Map.new()
+    for (name, path) in project.paths.entries() {
+        paths.insert(name.clone(), folders.real_path(normal(path.display_safe())))
+    }
+    if refusal is .Some(d) {
+        p.show([d.clone()], [], paths, open, true)
+        return
+    }
+    let (found, index) = quakec.index(project.files, settings.dialect)
+    p.index = index
+    p.files = []
+    p.terms = []
+    for file in project.files {
+        p.add_file(file, paths)
+    }
+    p.by_key = Map.new()
+    for i in 0..p.files.len() {
+        let key = file_key(p.files[i].path)
+        if !p.by_key.contains(key) { p.by_key.insert(key, i) }
+    }
+    if !project.mistakes.is_empty() {
+        p.show(project.mistakes, [], paths, open, true)
+    } else if p.is_alone {
+        p.show([], [], paths, open, false)
+    } else {
+        let warnings = project.warnings().to_vec()
+        warnings.append_move(found.warnings)
+        p.show(found.problems, warnings, paths, open, false)
+    }
+}
+
+/// Reads a file as its editor has it, if it's open.
+priv fn read_live(path: std.path.OsPath, open: Map<str, OpenFile>) -> Option<Vec<u8>> needs { std.sys.Fs } {
+    if open.get_view(file_key(path.display_safe())) is .Some(file) { .Some(file.text.bytes.clone()) } else { disk.read_if_there(path) ?? .None }
+}
+
+/// Adds a file and those that it includes, in the order that they're checked.
+priv fn LiveProgram.add_file(mut p: LiveProgram, file: quakec.File, paths: Map<str, str>) {
+    let i = p.files.len()
+    p.files.push(LiveFile { path: paths.get_cloned(file.name) ?? file.name.clone(), text: Text.new(file.text.clone()) })
+    for definition in file.definitions {
+        let (id, name): (u64, str) = match definition {
+            .Struct(s) => (s.id, s.name.clone())
+            .Class(c) => (c.id, c.name.clone())
+            .Alias(a) => (a.id, a.name.clone())
+            .Accessor(a) => (a.id, a.name.clone())
+            .Enum(e) => (e.id, e.name.clone() ?? "")
+            .Include(_, other) => {
+                p.add_file(other, paths)
+                continue
+            }
+            _ => continue
+        }
+        if !name.is_empty() {
+            let place = p.files[i].text.next_place(name, file.places[id])
+            p.terms.push(Term { name, kind: .Type, file: i, place })
+        }
+    }
+    for number in 0..p.files[i].text.starts.len() {
+        let line = p.files[i].text.line(number.to_u32() + 1)
+        let hash = std.bytes.find_byte(line, 0, line.len(), '#')
+        if hash == line.len() || !std.bytes.trim_ascii(line[..hash]).is_empty() { continue }
+        let rest = std.bytes.trim_ascii_start(line[hash + 1..])
+        if !rest.starts_with("define") || rest.len() < 8 || is_word(rest["define".len()]) { continue }
+        let column = line.len() - std.bytes.trim_ascii_start(rest["define".len()..]).len()
+        let place = quakec.Place { line: number.to_u32() + 1, column: column.to_u32() + 1 }
+        if p.files[i].text.word_at(place) is .Some(word) { p.terms.push(Term { name: word.name.clone(), kind: .Macro, file: i, place }) }
+    }
+}
+
+/// Sets what's wrong with the program. If it's `broken`, there's nothing new to say of the files that aren't among these.
+priv fn LiveProgram.show(mut p: LiveProgram, problems: [quakec.Diagnostic], warnings: [quakec.Diagnostic], paths: Map<str, str>, open: Map<str, OpenFile>, broken: bool) {
+    if !broken { p.wrong = Map.new() }
+    for key in p.broken.items_view() {
+        let _ = p.wrong.remove(key)
+    }
+    p.broken = Set.new()
+    let found: Map<str, Wrong> = Map.new()
+    for (list, severity) in [(problems, 1u32), (warnings, 2)] {
+        for d in list {
+            // What's wrong with an option has no file.
+            let path = paths.get_cloned(d.file) ?? p.root.clone()
+            let key = file_key(path)
+            let range = if p.by_key.get_cloned(key) is .Some(i) { p.files[i].text.range_at(d.place) } else if open.get_view(key) is .Some(file) { file.text.range_at(d.place) } else {
+                let at = Position { line: d.place.line - 1, character: d.place.column - 1 }
+                Range { start: at, end: at }
+            }
+            let finding = Finding { range, severity, code: if severity == 2 { d.problem.warning().code() } else { "" }, message: d.problem.message() }
+            let wrong = found.remove(key) ?? Wrong { path, findings: [] }
+            if wrong.findings.len() < MAX_FINDINGS { wrong.findings.push(finding) }
+            found.insert(key, wrong)
+        }
+    }
+    for (key, wrong) in move found.into_entries() {
+        if broken { let _ = p.broken.insert(key.clone()) }
+        p.wrong.insert(key, wrong)
+    }
+}
+
+/// The symbol that a place in a file means.
+fn LiveProgram.symbol_at(p: LiveProgram, key: str, place: quakec.Place) -> Option<u64> {
+    let file = p.by_key.get_cloned(key)?
+    let word = p.files[file].text.word_at(place)?
+    for mention in p.index.mentions {
+        if mention.file.to_u64() == file && mention.place == word.place && p.is_spelled(mention) { return .Some(mention.symbol.to_u64()) }
+    }
+    .None
+}
+
+/// Whether the symbol's own name is there, and not that of a macro.
+fn LiveProgram.is_spelled(p: LiveProgram, mention: quakec.Mention) -> bool {
+    let word = p.files[mention.file.to_u64()].text.word_at(mention.place)
+    word is .Some(found) && last_name(p.index.symbols[mention.symbol.to_u64()].name) == found.name
+}
+
+/// What comes last in `Door::open`.
+fn last_name(name: str) -> str { if (try name.rfind("::")) is .Ok(at) { name[at + 2..].clone() } else { name.clone() } }
+
+/// Where a symbol is defined, or else declared. If `from` is that place, it's the other one.
+fn LiveProgram.home(p: LiveProgram, symbol: u64, from: Option<(u64, quakec.Place)> = .None) -> Option<quakec.Mention> {
+    let best: Option<quakec.Mention> = .None
+    let here: Option<quakec.Mention> = .None
+    for mention in p.index.mentions {
+        if mention.symbol.to_u64() != symbol || mention.role is .Use { continue }
+        if from is .Some((file, place)) && mention.file.to_u64() == file && mention.place == place {
+            here = .Some(mention)
+        } else if best is .None || mention.role is .Definition && best is .Some(found) && !(found.role is .Definition) {
+            best = .Some(mention)
+        }
+    }
+    if best is .Some(_) { best } else { here }
+}
+
+/// Where a mention is.
+fn LiveProgram.location(p: LiveProgram, mention: quakec.Mention, open: Map<str, OpenFile>) -> Location { p.location_of(mention.file.to_u64(), mention.place, open) }
+
+fn LiveProgram.location_of(p: LiveProgram, file: u64, place: quakec.Place, open: Map<str, OpenFile>) -> Location {
+    let f = p.files[file]
+    Location { uri: uri_of(f.path, open), range: f.text.range_at(place) }
+}
+
+/// What the editor calls a file, or what we do if it's not open there.
+fn uri_of(path: str, open: Map<str, OpenFile>) -> str {
+    if open.get_view(file_key(path)) is .Some(file) { file.uri.clone() } else { uri_of_path(path) }
+}

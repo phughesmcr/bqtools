@@ -24,8 +24,10 @@ let text = file.to_source()                     // parses to the same tree again
 | [macro.blood](macro.blood) | What a `#define` makes a name stand for |
 | [condition.blood](condition.blood) | What an `#if` asks |
 | [parse.blood](parse.blood), [parse/statement.blood](parse/statement.blood), [parse/expression.blood](parse/expression.blood), [parse/class.blood](parse/class.blood), [parse/accessor.blood](parse/accessor.blood) | Build the tree |
+| [parse/care.blood](parse/care.blood) | Goes on after a mistake, for an editor |
 | [check.blood](check.blood), [check/statement.blood](check/statement.blood), [check/expression.blood](check/expression.blood) | Check names and types |
 | [check/advice.blood](check/advice.blood) | Finds what's allowed and seldom meant |
+| [index.blood](index.blood) | Where each name is declared, defined and used, for an editor |
 | [warning.blood](warning.blood) | Which warnings there are, and which of them a program wants |
 | [dialect.blood](dialect.blood) | How the QuakeC of `fteqcc` differs from that of `qcc` |
 | [standing.blood](standing.blood) | What becomes of a function that's given another body |
@@ -45,3 +47,6 @@ It takes the language of id's compiler, `qcc`, with its quirks: `&` binds like `
 [HexenC](../../apps/bqcc/README.md#hexen-ii).
 The package never reads a file itself: whoever adds one to a `Project` says how. For a program of many files,
 `look_ahead`, `open` and `parse_in_parallel` do on every core what `add` does on one, and the trees are the same.
+
+An editor has files that are wrong while they're typed. After `go_on`, a project leaves out what it can't read and lists that in
+`mistakes`, and `index` gives the places of every name besides what `check` finds.

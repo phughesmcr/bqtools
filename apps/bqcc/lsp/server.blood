@@ -1,0 +1,350 @@
+/// `bqcc lsp`: tells an editor what's wrong with QuakeC while it's typed, and what its names mean.
+namespace bqcc
+
+/// A file that's open in the editor.
+struct OpenFile {
+    uri: str
+    path: str
+    text: Text
+}
+
+@derive(Copy, Eq)
+enum Phase {
+    /// It waits for `initialize`.
+    New,
+    Ready,
+    /// The editor asked it to end, and only has to say when.
+    Ending,
+    Over
+}
+
+struct Editor {
+    settings: Settings
+    phase: Phase = .New
+    /// The programs that the command line names. Without any, they're looked for.
+    given: Vec<str> = []
+    /// The folder that's open in the editor.
+    root: Option<str> = .None
+    open: Map<str, OpenFile> = Map.new()
+    programs: Vec<LiveProgram> = []
+    /// What programs are made from that no open file is part of, by where they are.
+    passed: Map<str, Set<str>> = Map.new()
+    /// The files that changed since the programs were checked, and whether any could have.
+    changed: Set<str> = Set.new()
+    is_stale: bool = false
+    /// What the editor was told is wrong with each file, by the file's name.
+    told: Map<str, Vec<Finding>> = Map.new()
+    out: std.bytes.Bytes
+}
+
+/// How many folders are looked through for programs, and how many programs are tried.
+priv const MAX_FOLDERS: u64 = 1000
+priv const MAX_TRIED: u64 = 50
+
+/// Speaks with an editor over the standard input and output until it's done, and gives the exit code.
+fn serve(move settings: Settings, given: [str]) -> u8 needs { std.sys.Clock, std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } fails { NotLsp, std.sys.IoError } {
+    let e = Editor { settings, given: given.to_vec(), out: std.bytes.Bytes.new() }
+    let heard = std.bytes.Bytes.new()
+    loop {
+        while next_message(mut heard)? is .Some(message) {
+            let was_ending = e.phase is .Ending
+            e.hear(message)
+            e.speak()?
+            if e.phase is .Over { return if was_ending { 0 } else { 1 } }
+        }
+        // While more comes, what's there is out of date already.
+        if heard.is_empty() && e.phase is .Ready {
+            e.refresh()
+            e.speak()?
+        }
+        if std.sys.Stdio.read_in(mut heard)? == 0 { return if e.phase is .Ending { 0 } else { 1 } }
+    }
+}
+
+priv fn Editor.speak(mut e: Editor) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    if e.out.is_empty() { return }
+    std.sys.Stdio.write_out(e.out)?
+    e.out.clear()
+}
+
+/// Does what a message says, and puts the answer in `out` if it wants one.
+fn Editor.hear(mut e: Editor, message: [u8]) needs { std.sys.Clock, std.sys.Fs, std.tasks.Tasks } {
+    let call = std.json.decode_bytes<Call>(message) catch {
+        std.json.Bad { .. } => {
+            send(mut e.out, Reply { id: "null", error: .Some(Refusal { code: NO_JSON, message: "this isn't a message in JSON" }) })
+            return
+        }
+    }
+    // This asks the editor nothing, so what has no method answers nothing.
+    if call.method.is_empty() { return }
+    try {
+        if e.phase is .New && call.method != "initialize" && call.method != "exit" {
+            fail Refusal { code: NOT_READY, message: "`initialize` comes first" }
+        }
+        if call.id.is_empty() { e.note(call)? } else {
+            let result = e.answer(call)?
+            send(mut e.out, Reply { id: call.id.clone(), result })
+        }
+    } catch {
+        // A note that this can't follow changes nothing.
+        why => if !call.id.is_empty() { send(mut e.out, Reply { id: call.id.clone(), error: .Some(move why) }) }
+    }
+}
+
+/// The answer to a request, in JSON.
+priv fn Editor.answer(mut e: Editor, call: Call) -> str needs { std.sys.Clock, std.sys.Fs, std.tasks.Tasks } fails { Refusal } {
+    match call.method {
+        "initialize" => {
+            e.start(call.about<InitializeParams>()?)
+            ABILITIES.clone()
+        }
+        "shutdown" => {
+            e.phase = .Ending
+            "null"
+        }
+        "textDocument/hover" => {
+            let (about, place) = e.place(call)?
+            std.json.encode(e.first(about) { p, key => p.hover(key, place) })
+        }
+        "textDocument/definition" => {
+            let (about, place) = e.place(call)?
+            let found = e.first(about) { p, key => p.definition(key, place, e.open) }
+            if found is .None && e.open.get_view(about) is .Some(file) {
+                // A `progs.src` is a list, with no names in it.
+                found = e.first(about) { p, key => if p.file_at(file.text.line(place.line), key) is .Some(path) { .Some(start_of(path, e.open)) } else { .None } }
+            }
+            std.json.encode(found)
+        }
+        "textDocument/references" => {
+            let (about, place) = e.place(call)?
+            let with_declaration = call.about<AboutPlace>()?.context is .Some(context) && (context.with_declaration ?? false)
+            let found: Vec<Location> = []
+            for p in e.programs {
+                if !p.has(about) { continue }
+                for location in p.references(about, place, with_declaration, e.open) {
+                    // Programs share files.
+                    if e.programs.len() == 1 || !found.contains(location) { found.push(location.clone()) }
+                }
+            }
+            std.json.encode(found)
+        }
+        "textDocument/documentSymbol" => {
+            let about = e.document(call.about<AboutDocument>()?.document)
+            e.refresh()
+            std.json.encode(e.first(about) { p, key => if p.by_key.contains(key) { .Some(p.outline(key)) } else { .None } } ?? [])
+        }
+        "textDocument/completion" => {
+            let (about, place) = e.place(call)?
+            std.json.encode(e.first(about) { p, key => if p.by_key.contains(key) { .Some(p.completions(key, place)) } else { .None } })
+        }
+        "workspace/symbol" => {
+            let query = call.about<Query>()?.query
+            e.refresh()
+            let found: Vec<ProgramEntry> = []
+            for p in e.programs {
+                found.append_move(p.named(query, e.open))
+            }
+            std.json.encode(found)
+        }
+        _ => fail Refusal { code: NO_METHOD, message: "bqcc doesn't know `${call.method}`" }
+    }
+}
+
+/// Does what a message that wants no answer says. One that this doesn't know changes nothing.
+priv fn Editor.note(mut e: Editor, call: Call) fails { Refusal } {
+    match call.method {
+        "exit" => e.phase = .Over
+        "textDocument/didOpen" => {
+            let document = call.about<Opened>()?.document
+            if path_of_uri(document.uri) is .Some(path) {
+                let key = file_key(path)
+                e.open.insert(key.clone(), OpenFile { uri: document.uri.clone(), path: normal(path), text: Text.new(std.bytes.of_str(document.text)) })
+                e.change(key)
+            }
+        }
+        "textDocument/didChange" => {
+            let params = call.about<Changed>()?
+            let key = e.document(params.document)
+            // Each has the whole text, so the last one counts.
+            if params.changes.len() > 0 && e.open.remove(key) is .Some(file) {
+                let text = Text.new(std.bytes.of_str(params.changes[params.changes.len() - 1].text))
+                e.open.insert(key.clone(), OpenFile { uri: file.uri, path: file.path, text })
+                e.change(key)
+            }
+        }
+        "textDocument/didClose" => {
+            let key = e.document(call.about<AboutDocument>()?.document)
+            let _ = e.open.remove(key)
+            e.change(key)
+        }
+        // Files that aren't open may have changed too, such as those of another branch.
+        "textDocument/didSave" | "workspace/didChangeWatchedFiles" => {
+            e.is_stale = true
+            e.passed = Map.new()
+        }
+        _ => {}
+    }
+}
+
+priv fn Editor.change(mut e: Editor, key: str) {
+    let _ = e.changed.insert(key.clone())
+    if key.ends_with(".src") { e.passed = Map.new() }
+}
+
+/// What the editor asks about, by its key.
+priv fn Editor.document(_e: Editor, document: DocumentName) -> str { if path_of_uri(document.uri) is .Some(path) { file_key(path) } else { "" } }
+
+/// The file and the place that a request is about, once the programs are up to date.
+priv fn Editor.place(mut e: Editor, call: Call) -> (str, quakec.Place) needs { std.sys.Clock, std.sys.Fs, std.tasks.Tasks } fails { Refusal } {
+    let params = call.about<AboutPlace>()?
+    e.refresh()
+    let key = e.document(params.document)
+    let place = if e.open.get_view(key) is .Some(file) { file.text.place(params.position) } else { quakec.Place { line: params.position.line + 1, column: params.position.character + 1 } }
+    (key, place)
+}
+
+/// What the first program says that has the file and anything to say.
+priv fn Editor.first<T>(e: Editor, key: str, ask: (LiveProgram, str) -> Option<T>) -> Option<T> {
+    for p in e.programs {
+        if !p.has(key) { continue }
+        if ask(p, key) is .Some(answer) { return .Some(answer) }
+    }
+    .None
+}
+
+priv fn Editor.start(mut e: Editor, params: InitializeParams) {
+    let uri = params.root_uri.clone()
+    if params.workspace_folders is .Some(folders) && folders.len() > 0 { uri = .Some(folders[0].uri.clone()) }
+    if uri is .Some(uri) && path_of_uri(uri) is .Some(path) { e.root = .Some(normal(path)) }
+    e.phase = .Ready
+    e.is_stale = !e.given.is_empty()
+    for path in e.given {
+        e.programs.push(LiveProgram { root: path.clone(), is_alone: false })
+    }
+}
+
+/// Checks the programs again that something changed in, finds those of files that were opened, and tells the editor what's
+/// wrong now.
+fn Editor.refresh(mut e: Editor) needs { std.sys.Clock, std.sys.Fs, std.tasks.Tasks } {
+    if !e.is_stale && e.changed.len() == 0 { return }
+    let changed = std.mem.replace(mut e.changed, Set.new())
+    let is_stale = std.mem.replace(mut e.is_stale, false)
+    for p in mut e.programs {
+        if is_stale || (changed.items_view().any { key => p.has(key) }) { p.check(e.settings, e.open) }
+    }
+    if e.given.is_empty() {
+        for key in e.open.keys() {
+            let is_known = e.programs.any { p => p.has(key) && !(p.is_alone && (is_stale || changed.contains(key))) }
+            if !is_known { e.find_program(key) }
+        }
+        // Those that nobody looks at any more.
+        let programs = std.mem.take(mut e.programs)
+        for p in move programs {
+            let is_wanted = e.open.keys().any { key => p.has(key) }
+            if is_wanted { e.programs.push(p) }
+        }
+    }
+    e.tell_all()
+}
+
+/// Finds the programs that an open file is part of, from its own folder up to the one that's open in the editor, or else
+/// anywhere in that.
+priv fn Editor.find_program(mut e: Editor, key: str) needs { std.sys.Clock, std.sys.Fs, std.tasks.Tasks } {
+    let .Some(file) = e.open.get_view(key) else { return }
+    let path = file.path.clone()
+    let was_alone: Option<u64> = .None
+    for i in 0..e.programs.len() {
+        if e.programs[i].is_alone && e.programs[i].has(key) { was_alone = .Some(i) }
+    }
+    if was_alone is .Some(i) { e.programs.remove(i) ?? return }
+    let own = path[..(path.rfind("/") ?? 0)]
+    let folder = own.clone()
+    loop {
+        if e.try_programs(sources_in(folder), key) { return }
+        let is_last = if e.root is .Some(root) { folder == root } else { folder != own }
+        if folder.is_empty() || is_last { break }
+        folder = folder[..(folder.rfind("/") ?? 0)].clone()
+    }
+    if e.root is .Some(root) && e.try_programs(sources_below(root), key) { return }
+    let alone = LiveProgram { root: path, is_alone: true }
+    alone.check(e.settings, e.open)
+    e.programs.push(alone)
+}
+
+/// Reads each of these programs, with those that they ask for, and keeps the ones that have the file. It says whether there
+/// are any.
+priv fn Editor.try_programs(mut e: Editor, move paths: Vec<str>, key: str) -> bool needs { std.sys.Clock, std.sys.Fs, std.tasks.Tasks } {
+    let is_found = false
+    let at: u64 = 0
+    while at < paths.len() && at < MAX_TRIED {
+        let path = paths[at].clone()
+        at += 1
+        if e.passed.get_view(path) is .Some(sources) && !sources.contains(key) || (e.programs.any { p => p.root == path && !p.is_alone }) { continue }
+        let p = LiveProgram { root: path.clone(), is_alone: false }
+        p.check(e.settings, e.open)
+        for other in p.others {
+            if !paths.contains(other) { paths.push(other.clone()) }
+        }
+        if p.has(key) {
+            is_found = true
+            e.programs.push(p)
+        } else {
+            e.passed.insert(path, p.sources)
+        }
+    }
+    is_found
+}
+
+/// The `progs.src` files right in a folder, whatever they're called.
+priv fn sources_in(folder: str) -> Vec<str> needs { std.sys.Fs } {
+    let found = ["$folder/${entry.name}" for entry in std.sys.Fs.list(if folder.is_empty() { "/" } else { folder }) ?? [] if quakec.is_project(std.path.OsPath.from_str(entry.name))]
+    found.sort()
+    found
+}
+
+/// Those anywhere below it, but for hidden folders. The ones closest to it come first.
+priv fn sources_below(root: str) -> Vec<str> needs { std.sys.Fs } {
+    let folders: Vec<str> = [root.clone()]
+    let found: Vec<str> = []
+    let at: u64 = 0
+    while at < folders.len() && at < MAX_FOLDERS {
+        let folder = folders[at].clone()
+        at += 1
+        found.append_move(sources_in(folder))
+        for entry in std.sys.Fs.list(folder) ?? [] {
+            if entry.kind is .Dir && !entry.name.starts_with(".") && entry.name != "node_modules" { folders.push("$folder/${entry.name}") }
+        }
+    }
+    found
+}
+
+/// Tells the editor what's wrong with each file, where that's not what it was told last. It hears of warnings only for the files
+/// that are open.
+priv fn Editor.tell_all(mut e: Editor) {
+    let now: Map<str, Vec<Finding>> = Map.new()
+    for p in e.programs {
+        for (key, wrong) in p.wrong.entries() {
+            let is_open = e.open.contains(key)
+            let uri = uri_of(wrong.path, e.open)
+            let list = now.remove(uri) ?? []
+            for finding in wrong.findings {
+                // Programs share files.
+                if (is_open || finding.severity == 1) && !list.contains(finding) { list.push(finding.clone()) }
+            }
+            now.insert(uri, list)
+        }
+    }
+    for uri in e.told.keys() {
+        if !now.contains(uri) { now.insert(uri.clone(), []) }
+    }
+    let told: Map<str, Vec<Finding>> = Map.new()
+    for (uri, diagnostics) in move now.into_entries() {
+        let last = e.told.get_cloned(uri) ?? []
+        if diagnostics != last {
+            let params = std.json.encode(Findings { uri: uri.clone(), diagnostics: diagnostics.clone() })
+            send(mut e.out, Note { method: "textDocument/publishDiagnostics", params })
+        }
+        if !diagnostics.is_empty() { told.insert(uri, diagnostics) }
+    }
+    e.told = told
+}

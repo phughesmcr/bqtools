@@ -1,0 +1,102 @@
+/// How messages go between an editor and `bqcc lsp`: each is JSON, with a line before it that says how long it is.
+namespace bqcc
+
+/// The most bytes of a message, and of what comes before it.
+priv const MAX_MESSAGE: u64 = 64 << 20
+priv const MAX_HEAD: u64 = 8192
+
+priv const LENGTH: str = "content-length:"
+
+/// What comes in isn't from an editor.
+struct NotLsp { why: str }
+
+/// Takes the first message that's whole from what was heard so far, if there's one.
+fn next_message(mut heard: std.bytes.Bytes) -> Option<Vec<u8>> fails { NotLsp } {
+    let bytes = heard.view_of()
+    let length: Option<u64> = .None
+    let at: u64 = 0
+    loop {
+        let end = std.bytes.find_byte(bytes, at, bytes.len(), '\n')
+        if end > MAX_HEAD { fail NotLsp { why: "this waits for an editor, which says first how long each message is" } }
+        if end == bytes.len() { return .None }
+        let line = std.bytes.trim_ascii(bytes[at..end])
+        at = end + 1
+        if line.is_empty() { break }
+        if line.len() > LENGTH.len() && std.bytes.eq_ignore_ascii_case(line, 0, LENGTH.len(), LENGTH) {
+            let count = std.num.parse_u64(std.text.from_utf8_lossy(std.bytes.trim_ascii(line[LENGTH.len()..]))) catch { _ => fail NotLsp { why: "a message's length isn't a number" } }
+            length = .Some(count)
+        }
+    }
+    let .Some(count) = length else { fail NotLsp { why: "this waits for an editor, which says first how long each message is" } }
+    if count > MAX_MESSAGE { fail NotLsp { why: "a message of $count bytes is too long" } }
+    if bytes.len() - at < count { return .None }
+    let message = bytes[at..at + count].to_vec()
+    heard.consume(at + count)
+    .Some(message)
+}
+
+/// Adds a message to what goes out.
+fn send<T: std.Json>(mut out: std.bytes.Bytes, message: T) {
+    let text = std.json.encode(message)
+    out.push_str("Content-Length: ${text.len()}\r\n\r\n")
+    out.push_str(text)
+}
+
+/// What a message says: a request if it has an `id`, else a note, which gets no answer.
+@derive(std.Json)
+struct Call {
+    @std.Json(raw: true, omit_empty: true) id: str = ""
+    method: str = ""
+    @std.Json(raw: true, omit_empty: true) params: str = ""
+}
+
+/// The answer to a request: a `result` or an `error`.
+@derive(std.Json)
+struct Reply {
+    jsonrpc: str = "2.0"
+    @std.Json(raw: true) id: str
+    @std.Json(raw: true, omit_empty: true) result: str = ""
+    @std.Json(omit_empty: true) error: Option<Refusal> = .None
+}
+
+@derive(std.Json)
+struct Note {
+    jsonrpc: str = "2.0"
+    method: str
+    @std.Json(raw: true) params: str
+}
+
+/// Why a request gets no result, with one of the protocol's numbers.
+@derive(std.Json)
+struct Refusal {
+    code: i32
+    message: str
+}
+
+const NO_JSON: i32 = -32700
+const NO_METHOD: i32 = -32601
+const BAD_PARAMS: i32 = -32602
+const NOT_READY: i32 = -32002
+
+/// What a call is about. Some editors send `null` where there's nothing to say.
+fn Call.about<T: std.Json>(call: Call) -> T fails { Refusal } {
+    let params = if call.params.is_empty() || call.params == "null" { "{}" } else { call.params }
+    std.json.decode<T>(params) catch { std.json.Bad { .. } => fail Refusal { code: BAD_PARAMS, message: "these aren't the parameters of `${call.method}`" } }
+}
+
+/// The path that an editor's name for a file stands for, if it's a file here.
+fn path_of_uri(uri: str) -> Option<str> {
+    if uri.len() < 8 || !std.text.eq_ignore_ascii_case(uri[..7], "file://") { return .None }
+    // What's before the next slash is this machine.
+    let at = 7 + (uri[7..].find("/") ?? 0)
+    if uri[at..at + 1] != "/" { return .None }
+    let path = ""
+    std.url.decode_segment(uri[at..], mut path) catch { std.Malformed { .. } => return .None }
+    .Some(path)
+}
+
+fn uri_of_path(path: str) -> str {
+    let uri = "file://"
+    std.enc.push_percent(mut uri, path, std.enc.PercentSet.Path)
+    uri
+}

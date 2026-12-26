@@ -12,6 +12,10 @@ pub struct Project {
     pub sources: Vec<std.path.OsPath> = []
     /// Where the program goes, if the source says so.
     pub output: Option<std.path.OsPath> = .None
+    /// What the program calls each of its files, with where it is.
+    pub paths: Map<str, std.path.OsPath> = Map.new()
+    /// What's wrong with the source, if `go_on` was called: a mistake for each definition that has any.
+    pub mistakes: Vec<Diagnostic> = []
     /// Other programs that the source asks for, each by its first file. This doesn't read them.
     pub others: Vec<std.path.OsPath> = []
     /// Where to look for files that aren't beside the one that names them.
@@ -32,9 +36,15 @@ pub struct Project {
     priv done: Set<std.path.OsPath> = Set.new()
     /// How many files this is inside.
     priv depth: u64 = 0
+    /// Whether to go on after a mistake.
+    priv goes_on: bool = false
 }
 
 pub fn Project.new() -> Project { Project {} }
+
+/// Has this go on after a mistake, for an editor, where files are wrong while they're being typed. `parse` then only fails if
+/// the first file isn't there, or files include each other without end.
+pub fn Project.go_on(mut p: Project) { p.goes_on = true }
 
 /// What the `#warning` lines in the files read so far say, and what looks wrong before the source is parsed.
 pub fn Project.warnings(p: Project) -> [Diagnostic] { p.preprocessor.warnings }
@@ -132,6 +142,11 @@ struct Reading {
     asked: Vec<(str, u64, bool)> = []
     /// Why it can't be parsed, and the part that this is in.
     refusal: Option<(Diagnostic, u64)> = .None
+    /// Whether to go on after a mistake, and those so far.
+    goes_on: bool = false
+    mistakes: Vec<Diagnostic> = []
+    /// Whether those are of some text that no token starts with, or the like.
+    has_bad_text: bool = false
 }
 
 /// Parses the files, which `parse` can do in any order.
@@ -164,6 +179,9 @@ priv fn Project.parse_with(mut p: Project, parse: (mut [Reading], Map<str, u64>)
         }
     }
     if refusal is .Some(found) { fail found.clone() }
+    for file in mut files {
+        p.mistakes.append_move(std.mem.take(mut file.mistakes))
+    }
     assemble(mut files)
     for (path, i) in std.mem.take(mut p.opened) {
         let whole = std.mem.replace(mut files[i].file, no_file())
@@ -192,12 +210,15 @@ priv fn Reading.end(mut r: Reading) {
 /// Parses it, if it has to be. `types` has the types of the whole program, as far as they're known.
 priv fn Reading.parse(mut r: Reading, types: Map<str, u64>) {
     if !r.is_waiting { return }
-    let p = Parser { file: r.file.name.clone(), tokens: std.mem.take(mut r.tokens), places: [], parts: r.parts.clone(), others: types.clone() }
+    let p = Parser { file: r.file.name.clone(), tokens: std.mem.take(mut r.tokens), places: [], parts: r.parts.clone(), others: types.clone(), care: Care { goes_on: r.goes_on } }
     let definitions: Vec<Definition> = []
     r.refusal = .None
     p.definitions(mut definitions) catch { problem => r.refusal = .Some((problem, p.parts[p.part])) }
     r.file.definitions = definitions
     r.file.places = p.places
+    r.file.parameters = std.mem.take(mut p.care.parameters)
+    // If some of its text has no meaning, what the rest spells is no wonder.
+    if !r.has_bad_text { r.mistakes = std.mem.take(mut p.care.mistakes) }
     r.types = p.types
     r.asked = p.asked
     if r.asked.is_empty() { return }
@@ -240,7 +261,8 @@ priv fn Project.read_file<E>(mut p: Project, input: Input, move found: Draft, re
     p.sources.push(input.path.clone())
     let i = p.reading.len()
     let name = input.name.display_safe()
-    p.reading.push(Reading { file: File { name: name.clone(), definitions: [], places: [] } })
+    if !p.paths.contains(name) { p.paths.insert(name.clone(), input.path.clone()) }
+    p.reading.push(Reading { file: File { name: name.clone(), definitions: [], places: [] }, goes_on: p.goes_on })
     let l = lexer(name, found.text)
     l.ready = std.mem.take(mut found.tokens)
     l.stretches = std.mem.take(mut found.stretches)
@@ -248,7 +270,7 @@ priv fn Project.read_file<E>(mut p: Project, input: Input, move found: Draft, re
     if is_project(input.path) { start_project(mut l, mut p.preprocessor)? }
     loop {
         p.parts += 1
-        let last = next_tokens(mut l, mut p.preprocessor, mut p.reading[i].tokens)?
+        let last = if p.goes_on { p.next_part(i, mut l) } else { next_tokens(mut l, mut p.preprocessor, mut p.reading[i].tokens)? }
         p.reading[i].parts.push(p.parts)
         p.reading[i].read = p.reading[i].tokens.len()
         if l.is_once { let _ = p.done.insert(input.path.normalize()) }
@@ -261,8 +283,9 @@ priv fn Project.read_file<E>(mut p: Project, input: Input, move found: Draft, re
         }
         let (.Include(path) | .Listed(path)) = last.lexeme else { break }
         let other: Option<(Input, Draft)> = if p.done.contains(input.beside(path).path.normalize()) { .None } else {
-            let .Some(other) = p.find<E>(input, path, read)? else { fail Diagnostic { file: name, place: last.place, problem: .NoFile { path: path.display_safe() } } }
-            if p.done.contains(other.0.path.normalize()) { .None } else { .Some(other) }
+            let next = p.find<E>(input, path, read)?
+            if next is .None { p.refuse(i, Diagnostic { file: name.clone(), place: last.place, problem: .NoFile { path: path.display_safe() } })? }
+            if next is .Some(other) && p.done.contains(other.0.path.normalize()) { .None } else { next }
         }
         let .Some((from, draft)) = other else {
             p.reading[i].tokens[p.reading[i].tokens.len() - 1].lexeme = .Skipped
@@ -278,6 +301,26 @@ priv fn Project.read_file<E>(mut p: Project, input: Input, move found: Draft, re
     p.reading[i].file.advice = l.advice.clone()
     p.reading[i].file.text = std.mem.take(mut found.text)
     i
+}
+
+/// Adds the tokens of a file up to where another one comes in, or to the end. What has no meaning is left out.
+priv fn Project.next_part(mut p: Project, i: u64, mut l: Lexer) -> Token {
+    loop {
+        match try next_tokens(mut l, mut p.preprocessor, mut p.reading[i].tokens) {
+            .Ok(last) => return last
+            .Err(mistake) => {
+                p.reading[i].mistakes.push(mistake)
+                p.reading[i].has_bad_text = true
+                l.pass_mistake()
+            }
+        }
+    }
+}
+
+/// Fails for this, or keeps it if this goes on.
+priv fn Project.refuse(mut p: Project, i: u64, move mistake: Diagnostic) fails { Diagnostic } {
+    if !p.goes_on { fail mistake }
+    p.mistakes.push(mistake)
 }
 
 /// Finds a file that this one names, and what it says.
