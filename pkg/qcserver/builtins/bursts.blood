@@ -1,0 +1,153 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Follows pr_cmds.c and cl_tent.c in FTEQW, and cl_parse.c and cl_particles.c in DarkPlaces. Copyright id Software and others: see COPYRIGHT.
+
+/// Explosions, sparks, lightning and the like.
+///
+/// Quake has its own, which `Burst` and `Beam` name. DarkPlaces and FTEQW added more. Where one of those comes close to
+/// something that Quake's particles can show, it becomes that.
+namespace qcserver
+
+/// Colours in Quake's palette.
+priv const SMOKE: i32 = 0
+priv const BLOOD: i32 = 73
+priv const SHOCK: i32 = 225
+priv const FIRE: i32 = 232
+
+/// How many particles come from one bullet.
+priv const PUFF: i32 = 20
+
+/// The most in one spray, as 255 of them stand for an explosion.
+priv const MOST_SPRAYED: i32 = 254
+
+/// How fast they go for each unit of the direction in `Event.Particles`.
+priv const SPRAY_SPEED: f32 = 15.0
+
+/// The effects that programs can ask for by name. Other engines read more of them from files.
+priv const NAMED_EFFECTS: [(str, qcvm.BurstCall); 12] = [
+    ("te_gunshot", .Gunshot)
+    ("te_spike", .Spike)
+    ("te_superspike", .SuperSpike)
+    ("te_wizspike", .WizardSpike)
+    ("te_knightspike", .KnightSpike)
+    ("te_explosion", .Explosion)
+    ("te_tarexplosion", .TarExplosion)
+    ("te_lavasplash", .LavaSplash)
+    ("te_teleport", .Teleport)
+    ("te_blood", .Blood)
+    ("te_spark", .Spark)
+    ("te_smallflash", .SmallFlash)
+]
+
+/// `particleeffectnum`: the number of an effect, whatever the capitals. 0 means that nobody can see it, and a program
+/// may have something else for that.
+fn effect_number(name: str) -> u64 {
+    let lower = std.text.ascii_lower_str(name)
+    let place = NAMED_EFFECTS[..].find_index { effect => effect.0 == lower }
+    if place is .Some(i) { i + 1 } else { 0 }
+}
+
+/// `pointparticles`: an effect by its number, with a direction and a count if the program likes.
+pub fn Server.show_effect(mut sv: Server) {
+    let number = sv.vm.arg_float(0).to_u64()
+    if number == 0 || number > NAMED_EFFECTS.len() { return }
+    let call = NAMED_EFFECTS[number - 1].1
+    let given = sv.vm.arg_count()
+    let velocity = if given > 2 { sv.vm.arg_vector(2) } else { qcvm.ZERO }
+    let count = if given > 3 { sv.vm.arg_int(3) } else { 1 }
+    for event in move burst_at(call, sv.vm.arg_vector(1), velocity, count) { sv.outbox.send(event) }
+}
+
+pub fn Server.run_bursts(mut sv: Server, call: qcvm.BurstCall) fails { qcvm.Fault.Kind } {
+    if call is .MuzzleFlash { return sv.flash_muzzle(sv.vm.arg_entity(0))? }
+    for event in move asked_burst(sv.vm, call) { sv.outbox.send(event) }
+}
+
+/// `te_muzzleflash`: the light of a shot, for one frame.
+priv fn Server.flash_muzzle(mut sv: Server, e: qcvm.Entity) fails { qcvm.Fault.Kind } {
+    let effects = sv.vm.float(e, .Effects)?.to_i32() | EF_MUZZLEFLASH
+    sv.vm.set_float(e, .Effects, effects.to_f32())?
+}
+
+/// What players see of the burst that a program asks for.
+priv fn asked_burst(vm: qcvm.Vm, call: qcvm.BurstCall) -> Vec<Event> {
+    let origin = vm.arg_vector(0)
+    match call {
+        .Lightning1 => asked_beam(vm, .Lightning1)
+        .Lightning2 => asked_beam(vm, .Lightning2)
+        .Lightning3 => asked_beam(vm, .Lightning3)
+        .Rope => asked_beam(vm, .Rope)
+        .ColouredExplosion => {
+            let first = std.num.clamp(vm.arg_int(1), 0, 255)
+            let count = std.num.clamp(vm.arg_int(2), 0, 255 - first)
+            [.ColouredBurst { to: .Broadcast, origin, first: first.to_u8(), count: count.to_u8() }]
+        }
+        .LitExplosion => [
+            .Burst { to: .Broadcast, kind: .Explosion, origin }
+            .Flash { origin, radius: 350.0, seconds: 0.5, colour: vm.arg_vector(1).scale(2.0) }
+        ]
+        .CustomFlash => {
+            let (radius, seconds) = (vm.arg_float(1), vm.arg_float(2))
+            if radius > 0.0 && seconds > 0.0 { [.Flash { origin, radius, seconds, colour: vm.arg_vector(3).scale(2.0) }] } else { [] }
+        }
+        .BloodShower | .Cube | .Rain | .Snow => {
+            let shower = asked_shower(vm, call)
+            if shower.count > 0 { [.Shower(shower)] } else { [] }
+        }
+        .Blood | .Spark | .FlameJet => burst_at(call, origin, vm.arg_vector(1), vm.arg_int(2))
+        _ => burst_at(call, origin, qcvm.ZERO, if vm.arg_count() > 1 { vm.arg_int(1) } else { 1 })
+    }
+}
+
+priv fn asked_beam(vm: qcvm.Vm, kind: Beam) -> Vec<Event> {
+    [.Beam { to: .Broadcast, kind, entity: vm.arg_entity(0), start: vm.arg_vector(1), end: vm.arg_vector(2) }]
+}
+
+/// A burst that has a place, and maybe a direction and a count.
+priv fn burst_at(call: qcvm.BurstCall, origin: qcvm.Vec3, velocity: qcvm.Vec3, count: i32) -> Vec<Event> {
+    let puffs = std.num.clamp(count, 0, MOST_SPRAYED) * PUFF
+    match call {
+        .Blood => spray(origin, velocity, BLOOD, count)
+        .Spark | .FlameJet => spray(origin, velocity, FIRE, count)
+        .BloodPuff => spray(origin, qcvm.ZERO, BLOOD, puffs)
+        .ShockedBlood => spray(origin, qcvm.ZERO, SHOCK, 50)
+        .Gunshot if count != 1 => spray(origin, qcvm.ZERO, SMOKE, puffs)
+        .Gunshot => [.Burst { to: .Broadcast, kind: .Gunshot, origin }]
+        .Spike => [.Burst { to: .Broadcast, kind: .Spike, origin }]
+        .SuperSpike => [.Burst { to: .Broadcast, kind: .SuperSpike, origin }]
+        .WizardSpike => [.Burst { to: .Broadcast, kind: .WizardSpike, origin }]
+        .KnightSpike => [.Burst { to: .Broadcast, kind: .KnightSpike, origin }]
+        .Explosion => [.Burst { to: .Broadcast, kind: .Explosion, origin }]
+        .TarExplosion => [.Burst { to: .Broadcast, kind: .TarExplosion, origin }]
+        .LavaSplash => [.Burst { to: .Broadcast, kind: .LavaSplash, origin }]
+        .Teleport => [.Burst { to: .Broadcast, kind: .Teleport, origin }]
+        .SmallFlash => [.Flash { origin, radius: 200.0, seconds: 0.2, colour: qcvm.vec3(2.0, 2.0, 2.0) }]
+        _ => []
+    }
+}
+
+priv fn spray(origin: qcvm.Vec3, velocity: qcvm.Vec3, colour: i32, count: i32) -> Vec<Event> {
+    if count < 1 { return [] }
+    [.Particles { origin, direction: velocity.scale(1.0 / SPRAY_SPEED), colour, count: std.num.min(count, MOST_SPRAYED) }]
+}
+
+/// How long blood and dust are in the air, and the longest that rain and snow can be.
+priv const DUST_LASTS: f32 = 2.0
+priv const LONGEST_FALL: f32 = 5.0
+
+/// Particles all over the box in the first two arguments. Those of rain and snow start at its top and fall to its bottom.
+priv fn asked_shower(vm: qcvm.Vm, call: qcvm.BurstCall) -> Shower {
+    let area = qcvm.Bounds { low: vm.arg_vector(0), high: vm.arg_vector(1) }
+    let count = std.num.clamp(vm.arg_int(3), 0, 65535).to_u32()
+    if call is .BloodShower {
+        return Shower { area, velocity: qcvm.ZERO, jitter: vm.arg_float(2), colour: BLOOD.to_u8(), count, seconds: DUST_LASTS, falls: true }
+    }
+    let shower = Shower { area, velocity: vm.arg_vector(2), colour: vm.arg_int(4).to_u8(), count, seconds: DUST_LASTS }
+    if call is .Cube { return Shower { jitter: vm.arg_float(6), falls: vm.arg_float(5) != 0.0, ..shower } }
+    let speed = std.f32.max(shower.velocity.z.abs(), 1.0)
+    // Whatever comes in the next tenth of a second starts above these.
+    let depth = std.f32.min(speed / 10.0, area.high.z - area.low.z)
+    if shower.velocity.z > 0.0 { shower.area.high.z = area.low.z + depth } else { shower.area.low.z = area.high.z - depth }
+    shower.seconds = std.f32.clamp((area.high.z - area.low.z) / speed, 0.0, LONGEST_FALL)
+    if call is .Snow { shower.jitter = 16.0 }
+    shower
+}
