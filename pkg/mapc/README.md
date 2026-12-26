@@ -10,7 +10,10 @@ let world = compiled.parts[0]                          // then the doors, lifts 
 world.seen.find(bsp.point(0.0, 0.0, 24.0)).contents    // `bsp.EMPTY`, `bsp.SOLID`, `bsp.WATER` ...
 world.clips[0].find(bsp.point(0.0, 0.0, 24.0))         // solid where a player can't be
 
+mapc.leave_out(mut map, [.Any], .Quake)                // before that: takes out all detail, and what's outside of a `region`
 mapc.slips_in(map, .Quake)                             // what's odd about its entities, such as no place to begin
+
+mapc.compile(map, .Quake, mapc.Options { most_texels: 0 }) // cuts no surface, for engines that can do with large ones
 
 compiled.leak                                          // the way out, if the level has a hole
 compiled.portals(.Clear)                               // where one can see from room to room, for `vis`
@@ -55,13 +58,14 @@ made.wishes                                            // what is asked of the l
 | [corners.blood](corners.blood) | Makes corners at nearly the same place the same one |
 | [seams.blood](seams.blood) | Closes the seams between surfaces |
 | [bounds.blood](bounds.blood) | The boxes around leaves and nodes |
-| [wishes.blood](wishes.blood) | What a brush asks of the light |
+| [wishes.blood](wishes.blood) | What a brush asks of the light and the sound |
 | [level.blood](level.blood) | Puts it all into the tables of a level |
 | [entities.blood](entities.blood) | The entities that the level keeps |
 | [brushes.blood](brushes.blood) | The brushes as a list, for engines that collide with them |
 | [place.blood](place.blood) | The leaves that a brush reaches into |
 | [quake2_tables.blood](quake2_tables.blood) | The tables that only Quake II has |
 | [area.blood](area.blood) | The areas that its doors close off |
+| [leave_out.blood](leave_out.blood) | Takes out what isn't wanted for now |
 | [compile.blood](compile.blood) | Takes a map through all of this |
 | [slips.blood](slips.blood) | What's wrong with the entities, such as no place to begin |
 | [testing/](testing/random_tests.blood) | Maps made up at random, and [the long way to find out what is at a point](testing/slow_tests.blood) |
@@ -102,6 +106,15 @@ Some keys change what an entity's brushes do, or those of the world:
 | `_chop_order` | Where two brushes overlap, the one with the higher number is seen. It's 0 without this key |
 | `_chop` | With `0`, the same as `_chop_order` with `1` |
 | `_hulls` | Which trees the brushes are in, as bits: 1 for what's seen, 2 for the first one to collide with, 4 for the second and so on. With `0` they are in all |
+
+`leave_out` does without some of the brushes, for a level that's still being built:
+
+| | |
+|---|---|
+| `_omitbrushes` | A key: with `1`, the entity's brushes aren't there |
+| `region` | A texture: of the whole map, only what's in the box of a brush with it on all sides is there. Walls close it, and whatever sticks into it stays whole |
+| `antiregion` | A texture: nothing in the box of such a brush is there, and there can be many |
+| The kinds of detail | Those that the caller names: all of it, or a `func_detail_wall`, `func_detail_fence` or `func_detail_illusionary` |
 
 What an editor notes for itself, under keys such as `_tb_layer`, isn't in the level.
 
@@ -178,7 +191,7 @@ Nobody gets to see a level from outside, but the tree has the space there too. O
    and doesn't reach the light.       counts as solid.
 ```
 
-From the outermost leaf it goes through every opening to the next one, and stops only at what is solid and at sky. If it comes to a thing in the level, such as a light or a player, the level has a hole. Then there's a warning with the line of that thing, `leak` has the way there through the fewest openings, and the outside stays. If it comes to none, all it went through becomes solid. In the tree of what's seen, so does all that can't be reached from any thing in the level: sky that nobody sees, and hollows such as the inside of a crate.
+From the outermost leaf it goes through every opening to the next one, and stops only at what is solid and at sky. If it comes to a thing in the level, such as a light or a player, the level has a hole. Then there's a warning with the line of that thing, `leak` has the way there through the fewest openings, and the outside stays. If it comes to none, all it went through becomes solid, unless `Options` say that nothing is to be filled. In the tree of what's seen, so does all that can't be reached from any thing in the level: sky that nobody sees, and hollows such as the inside of a crate.
 
 - **Detail doesn't keep the outside out**, as in ericw-tools: a hole that's only closed by a lamp is a hole. Water doesn't either.
 - **Sky does, wherever it's written**: also in a `func_detail`, and also if detail sticks into it.
@@ -250,7 +263,7 @@ A side of a brush is drawn where it has open space before it and its own brush b
 ```
 
 - **Merged.** Pieces of the same side go together again, as long as the whole has no dent. A side of a brush can have parts in several places.
-- **Divided.** Quake keeps the light of a surface in a table of 17 by 17 samples, 16 texels apart. Id's compiler cuts after 240 texels. Here a piece may have all 256. Engines don't all work out where a corner is with the same precision, though, and stop with an error if they come to one sample too many. Where that could happen, the cut goes between two samples, with 1/64 of a texel to spare.
+- **Divided.** Quake keeps the light of a surface in a table of 17 by 17 samples, 16 texels apart. Id's compiler cuts after 240 texels. Here a piece may have all 256. Engines don't all work out where a corner is with the same precision, though, and stop with an error if they come to one sample too many. Where that could happen, the cut goes between two samples, with 1/64 of a texel to spare. `Options` can ask for another size than 256, as engines came to have more room.
 - **Sewn.** If a corner of one surface is in the middle of another one's edge, an engine rounds the two differently, and single pixels of the background shine through. So the edge gets that corner too. An engine draws a surface as triangles that all start at its first corner, so the first is one that makes none of them flat. If there's none, the surface is cut in two. None has more than 64 corners.
 
 Where two sides are at the same place, the one that's later in the map is drawn, as in ericw-tools. A liquid's surface is drawn from both sides. A fence stands in open space, so whatever is behind it is drawn as well.
@@ -280,7 +293,7 @@ The times are those of [bqbsp](../../apps/bqbsp/README.md) and ericw's `qbsp` on
 
 A large world without any detail is hardest, since nothing says which walls matter most. `shib4` is one. It has 90,480 nodes here and 118,881 with ericw-tools, and 185,025 clip nodes instead of 9,831,229.
 
-Keys such as `_phong`, `_minlight` or `_shadow` on what joins the world ask something of the light on its brushes. The entity is gone by then. So surfaces that ask for something else have an entry of their own in the table of ways that a texture lies, and `wishes` says for each entry what that is.
+Keys such as `_phong`, `_minlight` or `_shadow` on what joins the world ask something of the light on its brushes, and `_noambient` keeps its water or sky from being heard. The entity is gone by then. So surfaces that ask for something else have an entry of their own in the table of ways that a texture lies, and `wishes` says for each entry what that is.
 
 ## Trees to collide with
 
@@ -319,6 +332,7 @@ What a mod or a player can notice is as in other compilers. These are different:
 - **Walls behind a fence are drawn**, also if the fence is part of the world. ericw-tools leaves those out.
 - **An `origin` brush in a `func_detail`** or another class that joins the world gives a warning, and is left out. ericw-tools moves the detail to the middle of the level.
 - **A `misc_external_map` never ends the work.** One that can't have its brushes is left out with a warning, where ericw-tools stops. A scale below zero makes a mirror image, whose brushes ericw-tools 2.0.0-alpha11 loses. With an `origin` brush in the other map, the key `origin` says where that is in the level. ericw-tools puts such a door at `0 0 0`. And it says nothing about a `misc_external_map` in the other map, which counts in neither.
+- **A `region` closes a level.** Its walls are 16 units thick and have its texture, things outside of it are gone, and so are the brushes of doors there. With ericw-tools only the brushes of the world go, and there's no `.prt` file.
 
 ## How it's tested
 
@@ -330,4 +344,4 @@ For Quake II, whoever is inside of a brush at a random point has to be in a leaf
 
 And everything is the same on one core as on many.
 
-ericw-tools' own test maps were made into levels by both, and asked what is at 200,000 points each. For Hexen II (2 maps) and Half-Life (3) the answers are all the same. For 81 maps of Quake II they are the same but for what's listed above, places where a liquid overlaps something else, two levels without any entity, one with brushes that mark a region, which only ericw-tools knows, and two points at a crack.
+ericw-tools' own test maps were made into levels by both, and asked what is at 200,000 points each. For Hexen II (2 maps) and Half-Life (3) the answers are all the same. For 81 maps of Quake II they are the same but for what's listed above, places where a liquid overlaps something else, two levels without any entity, one with brushes that mark a `region`, and two points at a crack.

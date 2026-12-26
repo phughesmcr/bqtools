@@ -1,0 +1,162 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Follows map.cc and brush.cc in ericw-tools. Copyright id Software and others: see COPYRIGHT.
+
+/// Leaves out what a mapper doesn't want in the level for now, so that the rest of it is made sooner or can be seen better.
+namespace mapc
+
+/// What the level can do without.
+@derive(Copy, Eq, Show, cli.Value)
+pub enum Detail {
+    /// All of the others, and brushes that Quake II's maps have marked as detail.
+    @cli.Value(name: "detail")
+    Any
+    /// Those of a `func_detail_wall`.
+    @cli.Value(name: "detail-wall")
+    Wall
+    /// Those of a `func_detail_fence`.
+    @cli.Value(name: "detail-fence")
+    Fence
+    /// Those of a `func_detail_illusionary`.
+    @cli.Value(name: "detail-illusionary")
+    Illusion
+}
+
+/// How thick the walls around a region are.
+priv const WALL: f64 = 16.0
+
+/// Takes out the brushes of each entity with `_omitbrushes`, those of the kinds in `details`, and what the brushes with
+/// the textures `region` and `antiregion` say. It does so before anybody asks for the map's level or its entities.
+///
+/// Of a map with a `region`, only what's in that box is left, with walls around it. An `antiregion` is a box of which
+/// nothing is left.
+pub fn leave_out(mut map: mapfile.Map, details: [Detail], game: bsp.Game = .Quake) -> Vec<Warning> {
+    let warnings: Vec<Warning> = []
+    let count: u64 = 0
+    for i in 0..map.entities.len() {
+        let before = map.entities[i].brushes.len()
+        if whole_number(map.entities[i].keys, "_omitbrushes") != 0 {
+            map.entities[i].brushes.clear()
+        } else if !details.is_empty() {
+            let kind = detail_of(map.entities[i].keys.get("classname") ?? [])
+            let is_any = details.any { d => d == .Any }
+            if kind is .Some(kind) && (is_any || details.any({ d => d == kind })) {
+                map.entities[i].brushes.clear()
+            } else if is_any && game == .Quake2 {
+                map.entities[i].brushes.retain { brush => !is_marked_detail(brush) }
+            }
+        }
+        count += before - map.entities[i].brushes.len()
+    }
+    if count > 0 { warnings.push(Warning { line: map.entities[0].line, text: if count == 1 { "one brush is left out" } else { "$count brushes are left out" } }) }
+    keep_region(mut map, game, mut warnings)
+    warnings
+}
+
+priv fn detail_of(class: [u8]) -> Option<Detail> {
+    for (name, kind) in [
+        ("func_detail", Detail.Any),
+        ("func_detail_wall", .Wall),
+        ("func_detail_fence", .Fence),
+        ("func_detail_illusionary", .Illusion),
+    ] {
+        if std.bytes.eq(class, name) { return .Some(kind) }
+    }
+    .None
+}
+
+priv fn is_marked_detail(brush: mapfile.Brush) -> bool {
+    brush.sides.any { side => if side.surface is .Some(surface) { surface.contents & bsp.quake2.DETAIL != 0 } else { false } }
+}
+
+/// The boxes that say what's left of a map.
+priv struct Regions {
+    kept: Option<Box> = .None
+    gone: Vec<Box> = []
+}
+
+/// Whether nothing of this box is left.
+priv fn Regions.hide(regions: Regions, box: Box) -> bool {
+    let is_outside = if regions.kept is .Some(kept) { !box.goes_through(kept) } else { false }
+    is_outside || regions.gone.any { gone => box.goes_through(gone) }
+}
+
+/// Whether an entity has gone, whose hidden brushes aren't in it any more.
+priv fn Regions.hide_all(regions: Regions, entity: mapfile.Entity, had_brushes: bool) -> bool {
+    if had_brushes { return entity.brushes.is_empty() }
+    let .Some(place) = point_of(entity.keys.get("origin") ?? []) else { return false }
+    regions.hide(Box { low: place, high: place })
+}
+
+priv fn keep_region(mut map: mapfile.Map, game: bsp.Game, mut warnings: Vec<Warning>) {
+    if map.entities.is_empty() { return }
+    let regions = Regions {}
+    let walls: Vec<mapfile.Brush> = []
+    let world: Vec<mapfile.Brush> = []
+    for brush in move std.mem.take(mut map.entities[0].brushes) {
+        let (is_kept, is_gone) = (is_all(brush, "region"), is_all(brush, "antiregion"))
+        if !is_kept && !is_gone { world.push(move brush); continue }
+        let .Some(solid) = solid_of(brush, game, mut warnings) else { continue }
+        if is_gone { regions.gone.push(solid.box); continue }
+        if regions.kept is .Some(_) {
+            warnings.push(Warning { line: brush.line, text: "this is another `region`, and only the first one counts" })
+            continue
+        }
+        regions.kept = .Some(solid.box)
+        walls = walls_around(solid.box, brush)
+    }
+    map.entities[0].brushes = world
+    if regions.kept is .None && regions.gone.is_empty() { return }
+    warnings.push(Warning { line: map.entities[0].line, text: "only a region of this map is in the level" })
+    let quiet: Vec<Warning> = []
+    let left: Vec<mapfile.Entity> = []
+    for entity in move std.mem.take(mut map.entities) {
+        let had_brushes = !entity.brushes.is_empty()
+        let brushes: Vec<mapfile.Brush> = []
+        for brush in move std.mem.take(mut entity.brushes) {
+            // Whatever makes no sense still gets its warning later on.
+            if solid_of(brush, game, mut quiet) is .Some(solid) && regions.hide(solid.box) { continue }
+            brushes.push(move brush)
+        }
+        entity.brushes = brushes
+        if !left.is_empty() && regions.hide_all(entity, had_brushes) { continue }
+        left.push(move entity)
+    }
+    map.entities = left
+    map.entities[0].brushes.append_move(move walls)
+}
+
+/// Whether all sides of a brush have a texture with this name, whatever folder it's in.
+priv fn is_all(brush: mapfile.Brush, name: str) -> bool {
+    !brush.sides.is_empty() && brush.sides.all { side => std.bytes.eq(texture_name(side.texture, .Quake), name) }
+}
+
+/// Six boxes that close another one from outside, with the texture of its first side.
+priv fn walls_around(box: Box, brush: mapfile.Brush) -> Vec<mapfile.Brush> {
+    let thick = bsp.point(WALL, WALL, WALL)
+    let (low, high) = (box.low.sub(thick), box.high.add(thick))
+    let walls: Vec<mapfile.Brush> = []
+    for i in 0..3 {
+        for sides in [box_sides(low, moved_to(high, i, along(box.low, i))), box_sides(moved_to(low, i, along(box.high, i)), high)] {
+            let axes = mapfile.Axes.Standard { shift: [0.0, 0.0], rotation: 0.0 }
+            let like = brush.sides[0]
+            walls.push(mapfile.Brush { sides: [mapfile.Side { points, axes, scale: [1.0, 1.0], ..like.clone() } for points in sides], line: brush.line })
+        }
+    }
+    walls
+}
+
+/// The same point, but `x` far along that axis.
+priv fn moved_to(a: bsp.Point, i: u64, x: f64) -> bsp.Point { a.add(axis(i).scale(x - along(a, i))) }
+
+/// The sides of a box, each as three points on it.
+priv fn box_sides(low: bsp.Point, high: bsp.Point) -> Vec<[bsp.Point; 3]> {
+    let (x, y, z) = (axis(0), axis(1), axis(2))
+    [
+        [low.add(z), low, low.add(y)],
+        [low.add(x), low, low.add(z)],
+        [low.add(y), low, low.add(x)],
+        [high.add(y), high, high.add(z)],
+        [high.add(z), high, high.add(x)],
+        [high.add(x), high, high.add(y)],
+    ]
+}

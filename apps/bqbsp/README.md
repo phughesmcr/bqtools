@@ -36,6 +36,10 @@ It uses every core. LibreQuake's largest level takes about a second.
 | `--game GAME` | `quake`, `hexen2`, `half-life` or `quake2` |
 | `--game-folder DIR` | A folder to look for textures in. It can be repeated |
 | `--wad FILE` | A WAD to look in first. It can be repeated |
+| `--add FILE` | Puts [another map](#leaving-things-out-and-adding-some) into this one. It can be repeated |
+| `--omit KIND` | Leaves out [detail](#leaving-things-out-and-adding-some): `detail` for all of it, or `detail-wall`, `detail-fence` or `detail-illusionary`. It can be repeated |
+| `--subdivide TEXELS` | Cuts surfaces that are wider than so many texels, at least 32. It's 256 if you don't say, which every engine can do with, and with 0 nothing is cut |
+| `--no-fill` | Keeps what's outside of the level, as if it had a hole |
 | `--original-format` | Fails if the level is too large for the game's own format |
 | `--no-pictures` | Writes only the names and sizes of textures, for engines that find the pictures in WADs |
 | `--brush-list` | Puts the brushes into the level too, for engines such as FTEQW, where boxes of any size can collide with them |
@@ -70,6 +74,21 @@ A level can be too large for the game's own format, which has 16 bits for most n
 ## Layers
 
 TrenchBroom can leave a layer out when it exports a map, but the map that it saves still has everything. So `bqbsp` leaves out what's in such a layer itself, and says how much that was. Notes to yourself can stay in the map this way.
+
+## Leaving things out, and adding some
+
+While you work on one corner of a map, the level needn't have the rest:
+
+- **A box.** Put a brush around that corner, with the texture `region` on all sides. Only what's in its box is in the level, with walls around it. A box of `antiregion` does the opposite: what's in it isn't there.
+- **An entity.** The key `_omitbrushes` with `1` leaves out its brushes.
+- **Detail.** `--omit detail` leaves out every `func_detail` and its kin, to see what's left to divide the level.
+
+```text
+$ ./bqbsp room.map
+room.map:1: only a region of this map is in the level
+```
+
+With `--add monsters.map`, all that's in `monsters.map` is in the level too, and its world is a `func_group` there. So two people can work on one level, each in a map of their own. Of WADs, only those count that the level's own map names, or `--wad`.
 
 ## New entities for an old level
 
@@ -107,7 +126,7 @@ room.map:212: the level has a hole: there's a way from this `light` to the outsi
 
 Editors draw that file as a line, and Quake shows it with `pointfile`. A level with a hole can still be played, so the exit status is 0, or 1 with `--leaktest`. Of the two files only the one that fits stays, so an old one doesn't lead you astray.
 
-Some brushes ask something of the light, with keys such as `_phong`, `_minlight` or `_shadow`. That goes into a `.texinfo.json` file for [bqlight](../bqlight/README.md), in the same form as ericw-tools has it. If no brush does, there's no such file.
+Some brushes ask something of the light, with keys such as `_phong`, `_minlight` or `_shadow`, or `_noambient` so that nobody hears their water or sky. That goes into a `.texinfo.json` file for [bqlight](../bqlight/README.md) and [bqvis](../bqvis/README.md), in the same form as ericw-tools has it. If no brush does, there's no such file.
 
 Neither the map nor the level can have a name that ends in `.prt`, `.pts` or `.texinfo.json`, since those files are written and removed beside the level. If a WAD or another map that the level needs is in the place of one of them, nothing is written, and the exit status is 1.
 
