@@ -231,6 +231,8 @@ This is one Blood workspace. The apps are commands to build and run, and the pac
 | [render](pkg/render/README.md) | Draws a level from the inside with all that's in it, in software, on every core |
 | [strokes](pkg/strokes/README.md) | Says how to draw that with a graphics card, whichever it is |
 | [card](pkg/card/README.md) | Draws it with the graphics card of a Mac |
+| [reel](pkg/reel/README.md) | Turns it into steps for a card with OpenGL ES 3 or WebGL 2, and has the shaders |
+| [gles](pkg/gles/README.md) | Takes those steps with the graphics card of a Linux system |
 | [particles](pkg/particles/README.md) | Sparks, blood, smoke and splashes, and how they move |
 | [models](pkg/models/README.md) | Reads what goes with a level: monsters, items, sprites and the palette |
 | [vis](pkg/vis/README.md) | Works out what can be seen from where |
@@ -257,7 +259,7 @@ This is one Blood workspace. The apps are commands to build and run, and the pac
 | [words](pkg/words/README.md) | Splits text into words and numbers, as the engines do |
 | [sums](pkg/sums/README.md) | The sums by which the engines tell whether two files are the same |
 
-[vendor/blood_syntax](vendor/blood_syntax/NOTICE.md) is a copy of Blood's own parser, for b2qc, [vendor/bloodmpeg](vendor/bloodmpeg/NOTICE.md) one of a Vorbis decoder, for vorbis, and [vendor/mp3dec](vendor/mp3dec/NOTICE.md) one of an MP3 decoder, for mp3. The two clients reach C through Blood's `ui` and `terminal` packages. There's no C of our own: [mouse](pkg/mouse/README.md), [gamepad](pkg/gamepad/README.md), [keyboard](pkg/keyboard/README.md), [speaker](pkg/speaker/README.md), [midi](pkg/midi/README.md) and [card](pkg/card/README.md) call the system's functions from Blood, and no other package here uses a raw pointer.
+[vendor/blood_syntax](vendor/blood_syntax/NOTICE.md) is a copy of Blood's own parser, for b2qc, [vendor/bloodmpeg](vendor/bloodmpeg/NOTICE.md) one of a Vorbis decoder, for vorbis, and [vendor/mp3dec](vendor/mp3dec/NOTICE.md) one of an MP3 decoder, for mp3. The two clients reach C through Blood's `ui` and `terminal` packages. There's no C of our own: [mouse](pkg/mouse/README.md), [gamepad](pkg/gamepad/README.md), [keyboard](pkg/keyboard/README.md), [speaker](pkg/speaker/README.md), [midi](pkg/midi/README.md), [card](pkg/card/README.md) and [gles](pkg/gles/README.md) call the system's functions from Blood, and no other package here uses a raw pointer.
 
 ### Examples
 
