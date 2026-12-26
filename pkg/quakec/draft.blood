@@ -1,0 +1,168 @@
+/// Reads files ahead, all at once, before it's known what in them counts. For that, those before them have to be read.
+namespace quakec
+
+/// What a file says, as far as it says that by itself.
+struct Draft {
+    text: Vec<u8>
+    tokens: Vec<Token> = []
+    stretches: Vec<Stretch> = []
+    /// The files that it names.
+    named: Vec<std.path.OsPath> = []
+}
+
+/// Where in a file the lexer is.
+@derive(Copy, Eq)
+struct Position {
+    at: u64
+    line: u64
+    line_start: u64
+}
+
+/// The tokens between two directives, or up to something that's wrong. They're the same whatever comes before, if the lexer
+/// gets to `from` at all: only macros can change them.
+struct Stretch {
+    from: Position
+    to: Position
+    /// Which of the tokens they are.
+    first: u64
+    end: u64
+    /// Whether any starts with `__`, as the macros do that every program has.
+    has_own_macros: bool
+}
+
+/// Reads the files that the program at `path` seems to be made of, for `open` to find them read. `read_all` brings
+/// several files, with nothing for one that can't be read. What's wrong with any is left for when it's its turn. Nothing
+/// depends on this, and on one core it only takes time.
+pub fn Project.look_ahead(mut p: Project, path: std.path.OsPath, read_all: ([std.path.OsPath]) -> Vec<Option<Vec<u8>>>) needs { std.tasks.Tasks } {
+    let known: Set<std.path.OsPath> = Set.new()
+    let next: Vec<Input> = [Input { name: path.clone(), path: path.clone() }]
+    for _ in 0..MAX_INCLUDES {
+        let texts = read_all([input.path.clone() for input in next])
+        let found: Vec<(Input, Vec<u8>)> = []
+        for i in 0..next.len() {
+            if texts[i].take() is .Some(text) { found.push((next[i].clone(), text)) }
+        }
+        let drafts = std.tasks.par_map_dynamic(found, 1) { file => draft(file.1, is_project(file.0.path)) }
+        let named: Vec<Input> = []
+        for i in 0..found.len() {
+            for other in drafts[i].named {
+                let beside = found[i].0.beside(other)
+                if known.insert(beside.path.clone()) { named.push(beside) }
+            }
+            p.drafts.insert(found[i].0.path.clone(), Draft { text: std.mem.take(mut found[i].1), tokens: std.mem.take(mut drafts[i].tokens), stretches: std.mem.take(mut drafts[i].stretches) })
+        }
+        if named.is_empty() { return }
+        next = named
+    }
+}
+
+/// The draft of what a file says, but for its text. A `progs.src` can be only a list.
+fn draft(text: [u8], is_project: bool) -> Draft {
+    let l = lexer("", text)
+    l.is_draft = true
+    let tokens: Vec<Token> = Vec.with_capacity(text.len() / 4 + 1)
+    let stretches: Vec<Stretch> = []
+    let named: Vec<std.path.OsPath> = []
+    l.draft(is_project, mut tokens, mut stretches, mut named)
+    Draft { text: [], tokens, stretches, named }
+}
+
+/// Goes through the file, up to anything that it takes for wrong.
+priv fn Lexer.draft(mut l: Lexer, is_project: bool, mut tokens: Vec<Token>, mut stretches: Vec<Stretch>, mut named: Vec<std.path.OsPath>) {
+    let p = Preprocessor {}
+    if is_project && (try start_project(mut l, mut p)) is .Err(_) { return }
+    loop {
+        if !l.is_list { l.stretch(mut p, mut tokens, mut stretches) }
+        if (try l.skip_space()) is .Err(_) { return }
+        // At the end or a zero byte, which is wrong, there's neither a name nor a directive.
+        if l.is_list && l.peek(0) != 0 && !l.is_at_directive() {
+            let .Ok(name) = try l.file_name() else { return }
+            named.push(name)
+            continue
+        }
+        if !l.is_at_directive() { return }
+        l.pass_directive(mut p, mut named)
+    }
+}
+
+/// Reads the tokens up to the next directive, or to what's wrong.
+priv fn Lexer.stretch(mut l: Lexer, mut p: Preprocessor, mut tokens: Vec<Token>, mut stretches: Vec<Stretch>) {
+    let s = Stretch { from: l.position(), to: l.position(), first: tokens.len(), end: 0, has_own_macros: false }
+    loop {
+        s.to = l.position()
+        let token = l.token(mut p) catch { Diagnostic { .. } => break }
+        if token.lexeme is .Directive | .End { break }
+        if token.lexeme is .Name(name) && name.starts_with("__") { s.has_own_macros = true }
+        tokens.push(token)
+    }
+    l.go_to(s.to)
+    s.end = tokens.len()
+    if s.end > s.first { stretches.push(s) }
+}
+
+/// Goes to the end of a directive, and notes the files that it names. If the lexer ends elsewhere when it follows this one,
+/// it only finds no tokens there.
+priv fn Lexer.pass_directive(mut l: Lexer, mut p: Preprocessor, mut named: Vec<std.path.OsPath>) {
+    let start = l.position()
+    let (word, from) = next_name(l.source, l.at + 1)
+    match word {
+        "include" => if (try directive(l.source[l.at..l.line_end()])) is .Ok(.Include(path)) { named.push(path.clone()) }
+        "includelist" => l.is_list = true
+        "endlist" => l.is_list = false
+        "define" | "append" | "if" | "elif" => {
+            // These can go on for more lines.
+            l.at = from
+            if (try l.line_tokens(mut p)) is .Err(_) { l.go_to(start) }
+        }
+        _ => {}
+    }
+    l.skip_line()
+}
+
+fn Lexer.position(l: Lexer) -> Position { Position { at: l.at, line: l.line, line_start: l.line_start } }
+
+fn Lexer.go_to(mut l: Lexer, to: Position) {
+    l.at = to.at
+    l.line = to.line
+    l.line_start = to.line_start
+}
+
+/// Starts on the stretch that the draft has from here, if it has one.
+fn Lexer.start_stretch(mut l: Lexer) -> bool {
+    while l.next_stretch < l.stretches.len() && l.stretches[l.next_stretch].from.at < l.at {
+        l.next_stretch += 1
+    }
+    if l.next_stretch == l.stretches.len() || l.is_list || l.is_in_directive || l.stretches[l.next_stretch].from != l.position() { return false }
+    let i = l.next_stretch
+    l.next_stretch += 1
+    l.next_ready = l.stretches[i].first
+    l.ready_end = l.stretches[i].end
+    l.go_to(l.stretches[i].to)
+    true
+}
+
+/// The next token of the stretch that the lexer is in, if there's one left.
+fn Lexer.take_ready(mut l: Lexer) -> Option<Token> {
+    if l.next_ready == l.ready_end { return .None }
+    let i = l.next_ready
+    l.next_ready += 1
+    let place = l.ready[i].place
+    let touches = l.ready[i].touches
+    .Some(Token { lexeme: std.mem.replace(mut l.ready[i].lexeme, .End), place, touches })
+}
+
+/// Adds all the tokens of the stretch that starts here, if there's one with no macro in it.
+fn Lexer.take_all_ready(mut l: Lexer, mut tokens: Vec<Token>) -> bool {
+    if l.next_ready < l.ready_end || !l.start_stretch() { return false }
+    if l.stretches[l.next_stretch - 1].has_own_macros { return false }
+    if l.stretches.len() == 1 && tokens.is_empty() {
+        tokens = std.mem.take(mut l.ready)
+        l.next_ready = 0
+        l.ready_end = 0
+        return true
+    }
+    while l.take_ready() is .Some(token) {
+        tokens.push(token)
+    }
+    true
+}

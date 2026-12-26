@@ -68,6 +68,7 @@ It reads the `progs.src` in the current folder, so `bqbench` gives each compiler
 
 - It counts the processor time that a program takes, as the system reports it: in its own code, and in the system itself, such as for memory and files.
 - Each time is the fastest of 25 runs. They take turns, so a busy moment slows them all. Run it in the foreground, as a Mac may put work in the background on its slower cores, where the results differ.
+- bqcc uses every core by itself, which takes less time to wait for and more processor time. To compare one core with one core, set `BLOOD_THREADS=1`.
 - It also times a program that does nothing, and subtracts that. What's left is the work, without the start.
 - bqcvm runs in a process of its own like the others, but it's `bqbench` again, with bqcvm's code in it. The `bqcvm` program may be a little faster or slower.
 - The Rust crate is timed twice: as an interpreter, which is what it does by default, and with its JIT, which compiles the program to machine code first. The JIT's times include that, which is 1 to 6 ms here. `rust-qcvm` lets it look each builtin up only once, and leaves its cache for entities off, as that makes these programs slower.

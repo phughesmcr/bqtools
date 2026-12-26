@@ -3,13 +3,26 @@ namespace quakec
 /// The project of `/game/qc/progs.src`, in a folder with these files, each a name and what's in it.
 priv fn project_with(files: [(str, str)]) -> Project fails { Diagnostic } {
     let project = Project {}
-    project.add<Diagnostic>(at("/game/qc/progs.src")) { path =>
-        for (name, text) in files {
-            if at("/game/qc").join_str(name).normalize() == path.normalize() { return .Some(std.bytes.of_str(text)) }
-        }
-        .None
-    }?
+    project.add<Diagnostic>(at("/game/qc/progs.src")) { path => found_in(files, path) }?
     project
+}
+
+/// Reads the same on every core.
+priv fn project_on_all(files: [(str, str)]) -> Project needs { std.tasks.Tasks } fails { Diagnostic } {
+    let project = Project {}
+    let path = at("/game/qc/progs.src")
+    project.look_ahead(path) { paths => [found_in(files, path) for path in paths] }
+    project.open<Diagnostic>(path) { path => found_in(files, path) }
+    project.parse_in_parallel()?
+    project
+}
+
+/// What the file at `path` says, if it's one of these.
+priv fn found_in(files: [(str, str)], path: std.path.OsPath) -> Option<Vec<u8>> {
+    for (name, text) in files {
+        if at("/game/qc").join_str(name).normalize() == path.normalize() { return .Some(std.bytes.of_str(text)) }
+    }
+    .None
 }
 
 /// The project that a `progs.src` describes, whose files are all empty.
@@ -213,4 +226,76 @@ test "what only looks wrong to the preprocessor is taken, with a warning" {
         "dog.qc:2:11: wrong number of arguments for a macro: expected 2, found 3",
         "cat.qc:1:1: `#ifndef` without an `#endif`",
     ]
+}
+
+/// Files whose macros reach those after them, and that hide some of what they say.
+priv fn macros_across_files() -> Vec<(str, str)> {
+    [
+        ("progs.src", "progs.dat\ndefs.qc\ndog.qc\ncat.qc"),
+        ("defs.qc", "#pragma once\n#define ADD(a, b) (a + b)\n#define LEGS 4\n#define float_t float\n#ifndef ADD\n#include \"defs.qc\"\n#endif"),
+        ("dog.qc", "#include \"defs.qc\"\nfloat_t legs = LEGS;\nfloat x = ADD(1,\n#ifdef MORE\n    3\n#else\n    LEGS\n#endif\n    );\n#undef LEGS\nfloat LEGS;"),
+        ("cat.qc", "float ADD = 1; // not a call\nfloat y = ADD (1, 2), z = __LINE__;\nstring s = __FILE__;\n#if 0\n'\n#include \"none.qc\"\n#endif\nfloat LEGS;\n#warning done"),
+    ]
+}
+
+test "what's hidden or replaced in a file is up to those before it" {
+    let source = declared(macros_across_files())?
+    assert source == "float legs = 4; float x = 1 + 4; float LEGS; float ADD = 1; float y = 1 + 2, z = 2; string s = \"cat.qc\"; float LEGS;"
+}
+
+/// Files with `(size) - 1` before `size` is a type, and after that.
+priv fn types_across_files() -> Vec<(str, str)> {
+    [
+        ("progs.src", "progs.dat\ndog.qc\nsize.qc\ncat.qc"),
+        ("dog.qc", "float size;\nvoid() dog = { local float x; x = (size) - 1; };"),
+        ("size.qc", "typedef float size;"),
+        ("cat.qc", "void() cat = { local float x; x = (size) - 1, x = (length) - 1; };\ntypedef float length;\nvoid() fish = { local float x; x = (length) - 1; };"),
+    ]
+}
+
+test "a type's name counts from where the program gives it, whichever file that's in" {
+    let source = declared(types_across_files())?
+    assert source.contains("x = size - 1;") && source.contains("x = (size)- 1") && source.contains("x = length - 1") && source.contains("x = (length)- 1;")
+}
+
+/// Files with something wrong in each.
+priv fn wrong_files() -> Vec<(str, str)> {
+    [("progs.src", "progs.dat\ndog.qc\ncat.qc\nfish.qc"), ("dog.qc", "float a;\n#include \"legs.qc\"\nfloat b"), ("legs.qc", "float;;"), ("cat.qc", "float c = '1 2;")]
+}
+
+test "of several things that are wrong, the first is what counts" {
+    let files = wrong_files()
+    assert project_refusal(files).starts_with("legs.qc:1:")
+    files[2] = ("legs.qc", "float c;")
+    assert project_refusal(files).starts_with("dog.qc:3:")
+    files[1] = ("dog.qc", "float a;\nfloat b;")
+    assert project_refusal(files).starts_with("cat.qc:1:")
+    files[3] = ("cat.qc", "float c;")
+    assert project_refusal(files) == "/game/qc/progs.src:4:1: there's no file `fish.qc`"
+}
+
+test "a program that's read on every core is the same as on one" {
+    let programs: Vec<Vec<(str, str)>> = [
+        macros_across_files(),
+        types_across_files(),
+        [("progs.src", "#includelist\ndefs.qc // first\nMORE\n#endlist\n#pragma sourcefile menu.src"), ("defs.qc", "#define MORE ai/dog.qc"), ("ai/dog.qc", "#include \"legs.qc\"\nfloat b;"), ("ai/legs.qc", "float c;")],
+        [("progs.src", "progs.dat\ndog.qc"), ("dog.qc", "float a;\n#ifdef MORE\n#includelist\nb\0.qc\n#endif")],
+        [("progs.src", "#output \"game.dat\"\n#define SIZE 3\nfloat a = SIZE;\n#undef SIZE\n#include \"dog.qc\"\nfloat b = SIZE;"), ("dog.qc", "#define SIZE 4\nfloat c = SIZE;")],
+    ]
+    provide { std.tasks.PoolTasks } {
+        for files in programs {
+            let on_one = project_with(files)?
+            let on_all = project_on_all(files)?
+            assert on_all.files == on_one.files && on_all.sources == on_one.sources && on_all.output == on_one.output && on_all.others == on_one.others
+            assert [d.render() for d in on_all.warnings()] == [d.render() for d in on_one.warnings()]
+        }
+        // Each time the first mistake is put right.
+        let files = wrong_files()
+        for right in [("legs.qc", "float c;"), ("dog.qc", "float a;"), ("cat.qc", "float d;"), ("fish.qc", "float e;")] {
+            let refusal = try { let _ = project_on_all(files)?; "" } catch { problem => problem.render() }
+            assert !refusal.is_empty() && refusal == project_refusal(files)
+            files.insert(0, right.clone())?
+        }
+        assert project_on_all(files)?.files == project_with(files)?.files
+    }
 }

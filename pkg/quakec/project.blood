@@ -17,6 +17,17 @@ pub struct Project {
     /// Where to look for files that aren't beside the one that names them.
     priv folders: Vec<std.path.OsPath> = []
     priv preprocessor: Preprocessor = Preprocessor {}
+    /// The names that the program has given types so far, each with the part of the source that does.
+    priv types: Map<str, u64> = Map.new()
+    /// How many parts that is. Each goes to where another file comes in, or to the end of its own.
+    priv parts: u64 = 0
+    /// The files that are to be parsed, each before those that it includes, and where those are that `open` was asked for.
+    priv reading: Vec<Reading> = []
+    priv opened: Vec<(std.path.OsPath, u64)> = []
+    /// Why they couldn't be read to the end.
+    priv refusal: Option<Diagnostic> = .None
+    /// What reading ahead found, until it's needed.
+    priv drafts: Map<std.path.OsPath, Draft> = Map.new()
     /// The files that ask to be read only once, and have been.
     priv done: Set<std.path.OsPath> = Set.new()
     /// How many files this is inside.
@@ -29,7 +40,7 @@ pub fn Project.new() -> Project { Project {} }
 pub fn Project.warnings(p: Project) -> [Diagnostic] { p.preprocessor.warnings }
 
 /// A file to read: what the program calls it, and where it is.
-priv struct Input {
+struct Input {
     name: std.path.OsPath
     path: std.path.OsPath
 }
@@ -60,37 +71,186 @@ pub fn Project.define(mut p: Project, macro: str) fails { Diagnostic } {
     }
     let source = "#define ${macro[..at]} ${macro[std.num.min(at + 1, macro.len())..]}"
     let l = lexer("-D$macro", source)
-    let _ = next_tokens(mut l, mut p.preprocessor)?
+    let tokens: Vec<Token> = []
+    let _ = next_tokens(mut l, mut p.preprocessor, mut tokens)?
 }
 
 /// Adds a file of QuakeC, or what a `progs.src` is made of. `read` brings the bytes of a file, or nothing if
 /// there's none, as this looks for some in several folders.
 pub fn Project.add<E>(mut p: Project, path: std.path.OsPath, read: (std.path.OsPath) -> Option<Vec<u8>> fails E) fails { E, Diagnostic } {
+    p.open<E>(path, read)?
+    p.parse()?
+}
+
+/// Reads a file as `add` does, but only as far as its tokens. `parse` or `parse_in_parallel` does the rest, for all files
+/// at once, and says what's wrong with any.
+pub fn Project.open<E>(mut p: Project, path: std.path.OsPath, read: (std.path.OsPath) -> Option<Vec<u8>> fails E) fails E {
+    if p.refusal is .Some(_) { return }
     let name = path.display_safe()
-    let .Some(found) = read(path)? else { fail Diagnostic { file: name.clone(), place: Place { line: 1, column: 1 }, problem: .NoFile { path: name } } }
-    let file = p.read_file<E>(Input { name: path.clone(), path: path.clone() }, found, read)?
-    // A `progs.src` that only lists files isn't one of them.
-    let is_list = is_project(path) && file.definitions.all { definition => definition is .Include(_, _) }
-    if !is_list {
-        p.files.push(file)
+    let .Some(found) = p.read<E>(path, read)? else {
+        p.refusal = .Some(Diagnostic { file: name.clone(), place: Place { line: 1, column: 1 }, problem: .NoFile { path: name } })
         return
     }
-    for definition in move file.definitions {
-        if definition is .Include(_, listed) { p.files.push(listed) }
+    p.opened.push((path.clone(), p.reading.len()))
+    let _ = p.read_file<E>(Input { name: path.clone(), path: path.clone() }, found, read) catch {
+        Diagnostic { file, place, problem } => {
+            p.refusal = .Some(Diagnostic { file, place, problem })
+            0u64
+        }
+        _ => ?
     }
 }
 
-/// Reads a file that says `text`, and those that it includes.
-priv fn Project.read_file<E>(mut p: Project, input: Input, move text: Vec<u8>, read: (std.path.OsPath) -> Option<Vec<u8>> fails E) -> File fails { E, Diagnostic } {
+/// Parses the files that `open` read.
+pub fn Project.parse(mut p: Project) fails { Diagnostic } {
+    p.parse_with { mut files, types =>
+        for file in mut files {
+            file.parse(types)
+        }
+    }?
+}
+
+/// Does the same on every core, and with the same result.
+pub fn Project.parse_in_parallel(mut p: Project) needs { std.tasks.Tasks } fails { Diagnostic } {
+    p.parse_with { mut files, types => std.tasks.par_for_chunks_mut(mut files, 1) { _, mut file => file[0].parse(types) } }?
+}
+
+/// A file of the program: its tokens, and then what they spell.
+struct Reading {
+    file: File
+    tokens: Vec<Token> = []
+    /// The number of each part of it that's been read to its end, and how many tokens these have.
+    parts: Vec<u64> = []
+    read: u64 = 0
+    /// Where the files that it includes are among the others.
+    included: Vec<u64> = []
+    /// Whether it's still to be parsed, or was with the wrong idea of what's a type.
+    is_waiting: bool = true
+    /// The names that it gives types, each with the part that does.
+    types: Map<str, u64> = Map.new()
+    /// Whether other names were taken for types, which the parser has to know now and then, and in which part.
+    asked: Vec<(str, u64, bool)> = []
+    /// Why it can't be parsed, and the part that this is in.
+    refusal: Option<(Diagnostic, u64)> = .None
+}
+
+/// Parses the files, which `parse` can do in any order.
+priv fn Project.parse_with(mut p: Project, parse: (mut [Reading], Map<str, u64>) -> ()) fails { Diagnostic } {
+    p.drafts = Map.new()
+    let files = std.mem.take(mut p.reading)
+    for file in mut files {
+        file.end()
+    }
+    // Few files have to be parsed again, as few ask.
+    let types = p.types.clone()
+    while files.any({ file => file.is_waiting }) {
+        parse(mut files, types)
+        types = p.types.clone()
+        for file in files {
+            file.types.for_each { name, part => if part < (types.get_cloned_str(name) ?? ALL_PARTS) { types.insert(name.clone(), part) } }
+        }
+        for file in mut files {
+            file.is_waiting = !file.is_right(types)
+        }
+    }
+    p.types = types
+    // What's wrong first is what counts, and what couldn't be read comes after all that was.
+    let refusal = p.refusal.take()
+    let first = ALL_PARTS
+    for file in files {
+        if file.refusal is .Some((found, part)) && part < first {
+            first = part
+            refusal = .Some(found.clone())
+        }
+    }
+    if refusal is .Some(found) { fail found.clone() }
+    assemble(mut files)
+    for (path, i) in std.mem.take(mut p.opened) {
+        let whole = std.mem.replace(mut files[i].file, no_file())
+        // A `progs.src` that only lists files isn't one of them.
+        let is_list = is_project(path) && whole.definitions.all { definition => definition is .Include(_, _) }
+        if !is_list {
+            p.files.push(whole)
+            continue
+        }
+        for definition in move whole.definitions {
+            if definition is .Include(_, listed) { p.files.push(listed) }
+        }
+    }
+}
+
+/// More parts than any program has.
+priv const ALL_PARTS: u64 = 0xffff_ffff
+
+/// Ends the tokens, if the source couldn't be read to its end.
+priv fn Reading.end(mut r: Reading) {
+    r.tokens.truncate(r.read)
+    let place = if r.tokens.is_empty() { Place { line: 1, column: 1 } } else { r.tokens[r.tokens.len() - 1].place }
+    if r.tokens.is_empty() || !(r.tokens[r.tokens.len() - 1].lexeme is .End) { r.tokens.push(Token { lexeme: .End, place, touches: false }) }
+}
+
+/// Parses it, if it has to be. `types` has the types of the whole program, as far as they're known.
+priv fn Reading.parse(mut r: Reading, types: Map<str, u64>) {
+    if !r.is_waiting { return }
+    let p = Parser { file: r.file.name.clone(), tokens: std.mem.take(mut r.tokens), places: [], parts: r.parts.clone(), others: types.clone() }
+    let definitions: Vec<Definition> = []
+    r.refusal = .None
+    p.definitions(mut definitions) catch { problem => r.refusal = .Some((problem, p.parts[p.part])) }
+    r.file.definitions = definitions
+    r.file.places = p.places
+    r.types = p.types
+    r.asked = p.asked
+    if r.asked.is_empty() { return }
+    // It may have to be parsed again.
+    for at in p.commas {
+        p.tokens[at].lexeme = .Punct(",")
+    }
+    r.tokens = p.tokens
+}
+
+/// Whether what was taken for a type is one, and nothing else.
+priv fn Reading.is_right(r: Reading, types: Map<str, u64>) -> bool {
+    r.asked.all { asked => ((types.get_cloned_str(asked.0) ?? ALL_PARTS) < asked.1) == asked.2 }
+}
+
+/// Puts each file that another includes in its place there.
+priv fn assemble(mut files: [Reading]) {
+    // A file comes before those that it includes.
+    for back in 1..files.len() + 1 {
+        let i = files.len() - back
+        let file = std.mem.replace(mut files[i].file, no_file())
+        let next: u64 = 0
+        for definition in mut file.definitions {
+            if definition is .Include(id, _) {
+                definition = .Include(id, std.mem.replace(mut files[files[i].included[next]].file, no_file()))
+                next += 1
+            }
+        }
+        files[i].file = file
+    }
+}
+
+/// What's in the place of a file for now.
+fn no_file() -> File { File { name: "", definitions: [], places: [] } }
+
+/// Reads the tokens of a file, and of those that it includes, and gives its place in `reading`.
+priv fn Project.read_file<E>(mut p: Project, input: Input, move found: Draft, read: (std.path.OsPath) -> Option<Vec<u8>> fails E) -> u64 fails { E, Diagnostic } {
     p.depth += 1
     defer p.depth -= 1
     p.sources.push(input.path.clone())
-    let file = File { name: input.name.display_safe(), definitions: [], places: [] }
-    let l = lexer(file.name, text)
+    let i = p.reading.len()
+    let name = input.name.display_safe()
+    p.reading.push(Reading { file: File { name: name.clone(), definitions: [], places: [] } })
+    let l = lexer(name, found.text)
+    l.ready = std.mem.take(mut found.tokens)
+    l.stretches = std.mem.take(mut found.stretches)
     l.note_wanted(p.preprocessor, 1)
     if is_project(input.path) { start_project(mut l, mut p.preprocessor)? }
     loop {
-        let last = parse_part(mut file, next_tokens(mut l, mut p.preprocessor)?, mut p.preprocessor.types)?
+        p.parts += 1
+        let last = next_tokens(mut l, mut p.preprocessor, mut p.reading[i].tokens)?
+        p.reading[i].parts.push(p.parts)
+        p.reading[i].read = p.reading[i].tokens.len()
         if l.is_once { let _ = p.done.insert(input.path.normalize()) }
         if p.preprocessor.output.take() is .Some(output) { p.output = .Some(folder(input.path).join_path(output)) }
         for other in std.mem.take(mut p.preprocessor.folders) {
@@ -100,37 +260,46 @@ priv fn Project.read_file<E>(mut p: Project, input: Input, move text: Vec<u8>, r
             p.others.push(folder(input.path).join_path(other))
         }
         let (.Include(path) | .Listed(path)) = last.lexeme else { break }
-        if p.done.contains(input.beside(path).path.normalize()) { continue }
-        let .Some((other, found)) = p.find<E>(input, path, read)? else {
-            fail Diagnostic { file: file.name.clone(), place: last.place, problem: .NoFile { path: path.display_safe() } }
+        let other: Option<(Input, Draft)> = if p.done.contains(input.beside(path).path.normalize()) { .None } else {
+            let .Some(other) = p.find<E>(input, path, read)? else { fail Diagnostic { file: name, place: last.place, problem: .NoFile { path: path.display_safe() } } }
+            if p.done.contains(other.0.path.normalize()) { .None } else { .Some(other) }
         }
-        if p.done.contains(other.path.normalize()) { continue }
-        if p.depth == MAX_INCLUDES { fail Diagnostic { file: file.name.clone(), place: last.place, problem: .TooDeep { limit: MAX_INCLUDES } } }
-        file.places.push(last.place)
-        let included = p.read_file<E>(other, found, read)?
-        included.is_unit = last.lexeme is .Listed(_)
-        file.definitions.push(.Include(file.places.len() - 1, included))
+        let .Some((from, draft)) = other else {
+            p.reading[i].tokens[p.reading[i].tokens.len() - 1].lexeme = .Skipped
+            continue
+        }
+        if p.depth == MAX_INCLUDES { fail Diagnostic { file: name, place: last.place, problem: .TooDeep { limit: MAX_INCLUDES } } }
+        let included = p.read_file<E>(from, draft, read)?
+        p.reading[i].included.push(included)
+        p.reading[included].file.is_unit = last.lexeme is .Listed(_)
         // What it wants, the rest of this does too.
-        l.note_wanted(p.preprocessor, last.place.line)
+        l.note_wanted(p.preprocessor, last.place.line.to_u64())
     }
-    let advice = l.advice.clone()
-    File { text, advice, ..file }
+    p.reading[i].file.advice = l.advice.clone()
+    p.reading[i].file.text = std.mem.take(mut found.text)
+    i
 }
 
 /// Finds a file that this one names, and what it says.
-priv fn Project.find<E>(p: Project, input: Input, path: std.path.OsPath, read: (std.path.OsPath) -> Option<Vec<u8>> fails E) -> Option<(Input, Vec<u8>)> fails E {
+priv fn Project.find<E>(mut p: Project, input: Input, path: std.path.OsPath, read: (std.path.OsPath) -> Option<Vec<u8>> fails E) -> Option<(Input, Draft)> fails E {
     let beside = input.beside(path)
-    if read(beside.path)? is .Some(text) { return .Some((beside, text)) }
-    for folder in p.folders {
+    if p.read<E>(beside.path, read)? is .Some(found) { return .Some((beside, found)) }
+    for folder in p.folders.clone() {
         let other = Input { name: path.clone(), path: folder.join_path(path) }
-        if read(other.path)? is .Some(text) { return .Some((other, text)) }
+        if p.read<E>(other.path, read)? is .Some(found) { return .Some((other, found)) }
     }
     .None
 }
 
+/// What a file says, if it's there.
+priv fn Project.read<E>(mut p: Project, path: std.path.OsPath, read: (std.path.OsPath) -> Option<Vec<u8>> fails E) -> Option<Draft> fails E {
+    if p.drafts.remove(path) is .Some(found) { return .Some(found) }
+    if read(path)? is .Some(text) { .Some(Draft { text }) } else { .None }
+}
+
 /// A file that this one names, which is where this one is. The program's names start from the folder of its
 /// `progs.src`.
-priv fn Input.beside(input: Input, path: std.path.OsPath) -> Input {
+fn Input.beside(input: Input, path: std.path.OsPath) -> Input {
     Input {
         name: if is_project(input.path) { path.clone() } else { folder(input.name).join_path(path) },
         path: folder(input.path).join_path(path),

@@ -34,6 +34,7 @@ let text = file.to_source()                     // parses to the same tree again
 | [scope.blood](scope.blood) | What a name means, for the checker and the compiler |
 | [print.blood](print.blood) | Writes a tree back as QuakeC |
 | [project.blood](project.blood) | Reads a program's files, from its `progs.src` on |
+| [draft.blood](draft.blood) | Reads them ahead on every core, before it's known what in them counts |
 | [entry.blood](entry.blood) | The functions that an engine calls |
 | [number.blood](number.blood) | Reads and writes numbers |
 | [diagnostic.blood](diagnostic.blood) | What's wrong, and where |
@@ -42,4 +43,5 @@ It takes the language of id's compiler, `qcc`, with its quirks: `&` binds like `
 `(a = b) && c`, and a call with no arguments isn't counted. It also takes
 [most of what `fteqcc` added](../../apps/bqcc/README.md#what-it-takes-of-later-quakec), and
 [HexenC](../../apps/bqcc/README.md#hexen-ii).
-The package never reads a file itself: whoever adds one to a `Project` says how.
+The package never reads a file itself: whoever adds one to a `Project` says how. For a program of many files,
+`look_ahead`, `open` and `parse_in_parallel` do on every core what `add` does on one, and the trees are the same.

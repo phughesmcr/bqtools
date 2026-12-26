@@ -10,7 +10,7 @@ blood build bqcc.main
 |---|---|
 | `bqcc` | Compiles `progs.src` in the current folder |
 | `bqcc path/to/progs.src`, `bqcc path/to` | Compiles what it lists, to where it says |
-| `bqcc server csqc/csprogs.src` | Compiles several programs, on every core. If one is wrong, the others are still written |
+| `bqcc server csqc/csprogs.src` | Compiles several programs at once. If one is wrong, the others are still written |
 | `bqcc a.qc b.qc` | Compiles these files, in order, to `progs.dat` |
 | `bqcc a.blood b.blood` | Compiles the game that these files make up, to `progs.dat` |
 
@@ -402,9 +402,9 @@ Compiling version 1.06 of Quake's QuakeC, in processor time, without what each c
 
 These are from an Apple M4 Pro, with the other three built with `-O3`. They don't do the same work: fteqcc and gmqcc optimize a little, and their programs are smaller. [`bqbench compilers`](../../bench/README.md) measures them again.
 
-The time for bqcc is from before it took all of `fteqcc`'s language. Since then it's about a tenth slower, side by side on a busy computer. The table waits for a quiet one.
+The time for bqcc is from before it took all of `fteqcc`'s language. Since then it's about a tenth slower on one core, side by side on a busy computer. The table waits for a quiet one.
 
-A program is compiled on one core, as more would hardly help. About half of the time goes on splitting the files into words, which has to be in order, as macros go from one to the next, and on writing the code, where every global has its place by what came before it. Only parsing and checking could be done beside those. If they took no time at all, it would be 1.7 times as fast. Each was tried with `std.tasks`, and what the two saved would make it 1.1 to 1.2 times as fast.
+Those times are on one core. By itself `bqcc` uses more: all files are split into words and parsed at once, and one core writes the code for what another has checked so far. Macros go from file to file, so each file is read as if there were none, and what a macro or an `#if` changes is put right in order after that. On twelve cores you wait a quarter to two fifths less, though between them they spend up to half as much processor time again. The program is the same on any number of cores. `BLOOD_THREADS=1` keeps it to one.
 
 ## What it doesn't take yet
 

@@ -29,8 +29,16 @@ pub struct Parser {
     /// The cases of that `switch` so far that are inside a statement of another, each of which goes to a label there.
     inner_cases: Vec<Case> = []
     places: Vec<Place>
-    /// The names of the program's own types so far.
-    types: Set<str> = Set.new()
+    /// The number of each part of the file, and which of them this is in.
+    parts: Vec<u64> = [0]
+    part: u64 = 0
+    /// The names that it gives types, each with the part that does, and those that other files do.
+    types: Map<str, u64> = Map.new()
+    others: Map<str, u64> = Map.new()
+    /// Whether other names were taken for types, and in which part.
+    asked: Vec<(str, u64, bool)> = []
+    /// Those of the tokens that were commas, and that this made semicolons.
+    commas: Vec<u64> = []
     /// What was declared inside the definition that's being read, which comes before it: `enum { ON } state;`.
     within: Vec<Definition> = []
 }
@@ -39,30 +47,56 @@ pub struct Parser {
 pub fn parse(name: str, source: [u8]) -> File fails { Diagnostic } {
     let l = lexer(name, source)
     let macros = Preprocessor {}
-    let file = File { name: name.clone(), definitions: [], places: [], text: source.to_vec() }
-    let last = parse_part(mut file, next_tokens(mut l, mut macros)?, mut macros.types)?
-    file.advice = l.advice.clone()
+    let tokens: Vec<Token> = []
+    let last = next_tokens(mut l, mut macros, mut tokens)?
+    tokens[tokens.len() - 1].lexeme = .End
+    let p = Parser { file: name.clone(), tokens, places: [] }
+    let definitions: Vec<Definition> = []
+    p.definitions(mut definitions)?
     if !(last.lexeme is .End) { fail Diagnostic { file: name.clone(), place: last.place, problem: .BadToken { why: "there's no other file to include here" } } }
-    file
+    File { name: name.clone(), definitions, places: p.places, text: source.to_vec(), advice: l.advice.clone() }
 }
 
-/// Adds the definitions that these tokens spell to a file, and gives the last token, which says why
-/// they end there.
-priv fn parse_part(mut file: File, move tokens: Vec<Token>, mut types: Set<str>) -> Token fails { Diagnostic } {
-    let p = Parser { file: file.name.clone(), tokens, places: std.mem.take(mut file.places), types: std.mem.take(mut types) }
-    while !p.is_at_end() {
-        // A macro with a semicolon of its own leaves one that ends nothing.
-        if p.eat(";") { continue }
-        let definition = p.definition()?
-        file.definitions.append_move(std.mem.take(mut p.within))
-        if definition is .Some(found) { file.definitions.push(found) }
+/// Adds the definitions that the tokens spell. An empty file is in the place of each that they include.
+fn Parser.definitions(mut p: Parser, mut found: Vec<Definition>) fails { Diagnostic } {
+    loop {
+        match p.tokens[p.at].lexeme {
+            .End => return
+            .Include(_) | .Listed(_) => {
+                found.push(.Include(p.node(p.place()), no_file()))
+                p.start_part()
+            }
+            .Skipped => p.start_part()
+            _ => {
+                // A macro with a semicolon of its own leaves one that ends nothing.
+                if p.eat(";") { continue }
+                let definition = p.definition()?
+                found.append_move(std.mem.take(mut p.within))
+                if definition is .Some(one) { found.push(one) }
+            }
+        }
     }
-    file.places = p.places
-    types = p.types
-    p.tokens[p.at].clone()
 }
 
-pub fn Parser.is_at_end(p: Parser) -> bool { p.tokens[p.at].lexeme is .Include(_) | .Listed(_) | .End }
+/// Goes on after another file.
+priv fn Parser.start_part(mut p: Parser) {
+    p.at += 1
+    p.part += 1
+}
+
+/// Notes that a name is a type's from here on.
+fn Parser.name_type(mut p: Parser, move name: str) { if !p.types.contains(name) { p.types.insert(name, p.parts[p.part]) } }
+
+/// Whether a name is one that the program has given a type so far.
+fn Parser.is_type(mut p: Parser, name: str) -> bool {
+    if p.types.contains(name) { return true }
+    let part = p.parts[p.part]
+    let answer = p.others.get_cloned(name) is .Some(from) && from < part
+    p.asked.push((name.clone(), part, answer))
+    answer
+}
+
+pub fn Parser.is_at_end(p: Parser) -> bool { p.tokens[p.at].lexeme is .Include(_) | .Listed(_) | .Skipped | .End }
 
 /// Gives a node an id, and remembers where it is.
 pub fn Parser.node(mut p: Parser, place: Place) -> u64 {
@@ -106,8 +140,9 @@ pub fn Parser.expected(p: Parser, what: str) -> Diagnostic {
         .Frames(_) => "a `$$frame` line"
         .FrameCount(_) => "a line on how frames count"
         .Flags(_, _) | .Noref(_) | .Target(_) => "a `#pragma`"
-        .Include(_) | .Listed(_) => "another file"
+        .Include(_) | .Listed(_) | .Skipped => "another file"
         .Punct(punct) => "`$punct`"
+        .Directive => "a directive"
         .EndOfLine => "the end of the line"
         .End => "the end of the file"
     }
@@ -292,9 +327,9 @@ priv fn Parser.modifier(mut p: Parser) -> Option<Modifier> fails { Diagnostic } 
 
 /// Whether the word here is a modifier, which a type comes after, or another one.
 pub fn Parser.is_at_modifier(p: Parser) -> bool {
+    let .Name(word) = p.tokens[p.at].lexeme else { return false }
     let next = p.tokens[p.at + 1]
-    let can_be = next.lexeme is .Name(_) || next.lexeme.is_punct(".") && !next.touches
-    can_be && p.tokens[p.at].lexeme is .Name(word) && Modifier.from_word(word) is .Some(_)
+    (next.lexeme is .Name(_) || next.lexeme.is_punct(".") && !next.touches) && Modifier.from_word(word) is .Some(_)
 }
 
 /// The `("reason")` after a `__deprecated`, which can be left out.
@@ -436,7 +471,7 @@ priv fn Parser.enumeration(mut p: Parser) -> Enum fails { Diagnostic } {
     p.advance()
     let e = Enum { id: p.node(place), is_flags, name: .None, ty: .Float, is_class: p.eat_word("class"), members: [] }
     if p.tokens[p.at].lexeme is .Name(name) {
-        let _ = p.types.insert(name.clone())
+        p.name_type(name.clone())
         e.name = .Some(p.name()?)
     }
     if p.eat(":") {
@@ -470,7 +505,7 @@ priv fn Parser.type_definition(mut p: Parser) -> Definition fails { Diagnostic }
         let made = (try p.within.pop()).ok()
         if made is .Some(.Struct(structure)) { return .Struct(Struct { name, ..structure.clone() }) }
     }
-    let _ = p.types.insert(name.clone())
+    p.name_type(name.clone())
     .Alias(Alias { id: p.node(place), name, ty, extent })
 }
 
@@ -514,7 +549,7 @@ priv fn Parser.structure(mut p: Parser) -> Type fails { Diagnostic } {
         }
         p.expect(";")?
     }
-    let _ = p.types.insert(name.clone())
+    p.name_type(name.clone())
     p.within.push(.Struct(Struct { id, name: name.clone(), is_union, members }))
     .Named(name)
 }

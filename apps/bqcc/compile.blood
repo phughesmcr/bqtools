@@ -19,6 +19,9 @@ pub struct TooBig {
     pub what: str
 }
 
+/// More definitions than any program has.
+priv const ALL: u64 = 0xffff_ffff
+
 /// What `qcc` calls a value that the source has without a name.
 priv const LITERAL: str = "IMMEDIATE"
 
@@ -193,6 +196,8 @@ pub struct Compiler {
     places: Vec<quakec.Place> = []
     /// The statements that a line of the source starts with, each with the line.
     lines: Vec<(u64, u64)> = []
+    /// How many definitions this has come to.
+    started: u64 = 0
     /// The first thing that's found to be more than the format holds.
     too_big: Option<str> = .None
 }
@@ -218,7 +223,38 @@ pub fn compile(files: [quakec.File], dialect: quakec.Dialect = quakec.FTEQCC) ->
 fn compile_with(files: [quakec.File], dialect: quakec.Dialect, extras: Extras) -> Compiled fails { Refused, TooBig } {
     let findings = quakec.inspect(files, dialect)
     if !findings.problems.is_empty() { fail Refused { diagnostics: findings.problems } }
-    let scope = findings.scope
+    let .Some((program, lines)) = compile_checked(files, findings.scope, dialect, extras, { _ => true })? else { fail Refused { diagnostics: [] } }
+    Compiled { program, lines, warnings: findings.warnings }
+}
+
+/// Does the same on two cores, if there are: one compiles what the other has checked so far.
+fn compile_along(files: [quakec.File], dialect: quakec.Dialect, extras: Extras) -> Compiled needs { std.tasks.Tasks } fails { Refused, TooBig } {
+    if std.tasks.Tasks.width() < 2 { return compile_with(files, dialect, extras)? }
+    let checked: std.sync.Channel<u64> = std.sync.Channel.unbounded()
+    defer std.sync.Channel.release(move checked)
+    let (findings, made) = scope {
+        let making = fork {
+            let known: u64 = 0
+            compile_checked(files, quakec.Scope.new(files, dialect.target), dialect, extras) { count =>
+                while known < count {
+                    known = checked.recv() catch { std.sync.ChannelClosed => return false }
+                }
+                true
+            }?
+        }
+        let findings = quakec.inspect_along(files, dialect) { count => { let _ = checked.send(count) } }
+        if findings.problems.is_empty() { let _ = checked.send(ALL) }
+        checked.close()
+        (findings, making.join())
+    }
+    if !findings.problems.is_empty() { fail Refused { diagnostics: findings.problems } }
+    let .Some((program, lines)) = made? else { fail Refused { diagnostics: [] } }
+    Compiled { program, lines, warnings: findings.warnings }
+}
+
+/// Compiles files that are checked, or will be: before each definition, `wait` gets how many have to be, and says whether
+/// they're right.
+priv fn compile_checked(files: [quakec.File], move scope: quakec.Scope, dialect: quakec.Dialect, extras: Extras, wait: (u64) -> bool) -> Option<(Vec<u8>, Vec<u8>)> fails { TooBig } {
     let c = Compiler {
         dialect,
         extras,
@@ -231,8 +267,9 @@ fn compile_with(files: [quakec.File], dialect: quakec.Dialect, extras: Extras) -
         frames: quakec.Frames.new(),
     }
     for file in files {
-        c.source_file(file)
+        if !c.source_file(file, wait) { return .None }
     }
+    if !wait(ALL) { return .None }
     if c.scope.has_classes() {
         for file in files {
             c.makers(file)
@@ -244,18 +281,19 @@ fn compile_with(files: [quakec.File], dialect: quakec.Dialect, extras: Extras) -
             c.add_function(i, added)
         }
     }
-    let (program, lines) = finish(move c)?
-    Compiled { program, lines, warnings: findings.warnings }
+    .Some(finish(move c)?)
 }
 
-/// Compiles a file.
-priv fn Compiler.source_file(mut c: Compiler, file: quakec.File) {
+/// Compiles a file, or stops where one isn't right.
+priv fn Compiler.source_file(mut c: Compiler, file: quakec.File, wait: (u64) -> bool) -> bool {
     let outer = c.file
     c.file = c.name_at(file.name)
     c.frames.start_file(c.dialect)
     let outer_places = if c.extras.has_lines { std.mem.replace(mut c.places, file.places.clone()) } else { [] }
     let outer_unit: Option<quakec.Unit> = if file.is_unit { .Some(c.scope.start_unit(file)) } else { .None }
     for definition in file.definitions {
+        c.started += 1
+        if !wait(c.started) { return false }
         match definition {
             .Frames(names) => c.frames.add(names, c.file)
             .FrameCount(_, count) => { let _ = c.frames.count(count) }
@@ -272,7 +310,7 @@ priv fn Compiler.source_file(mut c: Compiler, file: quakec.File) {
                 }
             }
             .Alias(alias) => { let _ = c.scope.name_alias(alias) }
-            .Include(_, other) => c.source_file(other)
+            .Include(_, other) => if !c.source_file(other, wait) { return false }
             .Flags(_, names, is_on) => {
                 for name in names {
                     c.dialect = c.dialect.with_flag(name, is_on) ?? c.dialect
@@ -285,6 +323,7 @@ priv fn Compiler.source_file(mut c: Compiler, file: quakec.File) {
     if outer_unit is .Some(unit) { c.scope.unit = unit }
     c.places = outer_places
     c.file = outer
+    true
 }
 
 /// Gives a name to the words at `at`, and gives its place in `defs`.
@@ -796,7 +835,7 @@ priv fn Compiler.place_locals(mut c: Compiler, entered: Entered) {
 /// Notes that what follows comes from where `id` is.
 pub fn Compiler.note_line(mut c: Compiler, id: u64) {
     // What the compiler adds isn't anywhere.
-    if c.extras.has_lines { c.lines.push((c.code.len(), if id < c.places.len() { c.places[id].line } else { 0 })) }
+    if c.extras.has_lines { c.lines.push((c.code.len(), if id < c.places.len() { c.places[id].line.to_u64() } else { 0 })) }
 }
 
 pub fn Compiler.emit(mut c: Compiler, move instruction: Instruction) { c.code.push(move instruction) }

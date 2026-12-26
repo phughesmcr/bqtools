@@ -35,6 +35,10 @@ pub enum Lexeme {
     Include(std.path.OsPath)
     /// The same, for one that's in a list of files.
     Listed(std.path.OsPath)
+    /// One of those that asks to be read only once, and has been.
+    Skipped
+    /// A directive, for a draft, which doesn't follow it.
+    Directive
     /// The end of a directive's line, for what reads the rest of one.
     EndOfLine
     End
@@ -55,8 +59,20 @@ priv const PUNCTUATION: [str; 45] = [
     "++", "+=", "+", "--", "-=", "->", "-", "*=", "*", "/=", "/", "<<=", "<<", "<=", "<", ">>=", ">>", "><", ">=", ">", "^=", "^", "%", "~", "::", ":", "##", "#",
 ]
 
-/// Those that are in no longer one, and are in most lines.
-priv const SINGLE: [u8; 8] = [';', ',', ')', '{', '}', '[', ']', '?']
+/// One of those that are in no longer one, and are in most lines.
+priv fn single(c: u8) -> Option<str> {
+    .Some(match c {
+        ';' => ";"
+        ',' => ","
+        ')' => ")"
+        '{' => "{"
+        '}' => "}"
+        '[' => "["
+        ']' => "]"
+        '?' => "?"
+        _ => return .None
+    })
+}
 
 /// The highest number that a frame can be told to have, which every float up to it holds exactly.
 priv const MAX_FRAME: u64 = 65535
@@ -86,16 +102,25 @@ struct Lexer {
     is_once: bool = false
     /// Whether this is reading what a directive's line says, which ends with the line.
     is_in_directive: bool = false
+    /// Whether this only reads ahead.
+    is_draft: bool = false
+    /// The tokens that reading ahead found, and where they are.
+    ready: Vec<Token> = []
+    stretches: Vec<Stretch> = []
+    next_stretch: u64 = 0
+    /// Those of the stretch that this is in which are still to come.
+    next_ready: u64 = 0
+    ready_end: u64 = 0
 }
 
-priv fn lexer(file: str, source: [u8]) -> Lexer {
+fn lexer(file: str, source: [u8]) -> Lexer {
     let start = if source.starts_with(MARK) { MARK.len() } else { 0 }
     Lexer { file: file.clone(), source, at: start, line_start: start }
 }
 
 /// Starts on a `progs.src`. An old one is the program's path, and then a list. A new one is source, and
 /// starts with a directive.
-priv fn start_project(mut l: Lexer, mut p: Preprocessor) fails { Diagnostic } {
+fn start_project(mut l: Lexer, mut p: Preprocessor) fails { Diagnostic } {
     l.skip_space()?
     if l.peek(0) == '#' { return }
     if l.is_at_end() { fail Diagnostic { problem: .Expected { what: "the program's name", found: "nothing" }, ..l.problem("") } }
@@ -103,20 +128,24 @@ priv fn start_project(mut l: Lexer, mut p: Preprocessor) fails { Diagnostic } {
     l.is_list = true
 }
 
-/// The tokens from here to where another file comes in, or to the end, with what macros stand for in
-/// their place. The last one is `Include` or `End`.
-priv fn next_tokens(mut l: Lexer, mut p: Preprocessor) -> Vec<Token> fails { Diagnostic } {
+/// Adds the tokens from here to where another file comes in, or to the end, with what macros stand for in
+/// their place. The last one is `Include` or `End`, which this gives too.
+fn next_tokens(mut l: Lexer, mut p: Preprocessor, mut tokens: Vec<Token>) -> Token fails { Diagnostic } {
     // Most tokens take more than four bytes of the source, so the list seldom has to grow.
-    let tokens: Vec<Token> = Vec.with_capacity((l.source.len() - l.at) / 4 + 1)
+    if l.ready.is_empty() { tokens.reserve((l.source.len() - l.at) / 4 + 1) }
     p.file = l.file.clone()
     loop {
+        if p.macros.is_empty() && l.take_all_ready(mut tokens) { continue }
         let token = l.token(mut p)?
         let place = token.place
         let is_last = token.lexeme is .Include(_) | .Listed(_) | .End
         let macro: Option<view Macro> = if token.lexeme is .Name(name) { p.macros.get_view(name) } else { .None }
         let .Some(found) = macro else {
+            if is_last {
+                tokens.push(token.clone())
+                return token
+            }
             tokens.push(p.meant(move token))
-            if is_last { return tokens }
             continue
         }
         let takes_arguments = found.parameters is .Some(_)
@@ -135,13 +164,15 @@ priv fn next_tokens(mut l: Lexer, mut p: Preprocessor) -> Vec<Token> fails { Dia
 /// Adds the brackets that follow the name of a macro, and what's in them. If something else follows, the name
 /// stands for itself.
 priv fn Lexer.arguments(mut l: Lexer, mut use: Vec<Token>, mut p: Preprocessor) fails { Diagnostic } {
-    let (at, line, line_start) = (l.at, l.line, l.line_start)
-    l.skip_space()?
-    if l.peek(0) != '(' {
-        l.at = at
-        l.line = line
-        l.line_start = line_start
-        return
+    if l.next_ready < l.ready_end {
+        if !(l.ready[l.next_ready].lexeme is .Punct(punct) && punct.starts_with("(")) { return }
+    } else {
+        let here = l.position()
+        l.skip_space()?
+        if l.peek(0) != '(' {
+            l.go_to(here)
+            return
+        }
     }
     let open: u64 = 0
     loop {
@@ -153,8 +184,11 @@ priv fn Lexer.arguments(mut l: Lexer, mut use: Vec<Token>, mut p: Preprocessor) 
     }
 }
 
-priv fn Lexer.token(mut l: Lexer, mut p: Preprocessor) -> Token fails { Diagnostic } {
+fn Lexer.token(mut l: Lexer, mut p: Preprocessor) -> Token fails { Diagnostic } {
     loop {
+        if l.next_ready < l.ready_end || l.next_stretch < l.stretches.len() && l.start_stretch() {
+            if l.take_ready() is .Some(token) { return token }
+        }
         let before = l.at
         l.skip_space()?
         let touches = l.at == before
@@ -163,15 +197,15 @@ priv fn Lexer.token(mut l: Lexer, mut p: Preprocessor) -> Token fails { Diagnost
     }
 }
 
-priv fn Lexer.place(l: Lexer) -> Place { Place { line: l.line, column: l.at - l.line_start + 1 } }
+priv fn Lexer.place(l: Lexer) -> Place { Place { line: l.line.to_u32(), column: (l.at - l.line_start + 1).to_u32() } }
 
 priv fn Lexer.problem(l: Lexer, why: str) -> Diagnostic { Diagnostic { file: l.file.clone(), place: l.place(), problem: .BadToken { why: why.clone() } } }
 
-priv fn Lexer.is_at_end(l: Lexer) -> bool { l.at >= l.source.len() }
+fn Lexer.is_at_end(l: Lexer) -> bool { l.at >= l.source.len() }
 
 /// The byte at `at + ahead`, or a zero past the end. A file can hold zeros too: `is_at_end` says
 /// which it is.
-priv fn Lexer.peek(l: Lexer, ahead: u64) -> u8 { if l.at + ahead < l.source.len() { l.source[l.at + ahead] } else { 0 } }
+fn Lexer.peek(l: Lexer, ahead: u64) -> u8 { if l.at + ahead < l.source.len() { l.source[l.at + ahead] } else { 0 } }
 
 priv fn Lexer.advance(mut l: Lexer) {
     if l.peek(0) == '\n' {
@@ -188,13 +222,19 @@ priv fn Lexer.continuation(l: Lexer) -> u64 {
 }
 
 /// Skips white space and comments, up to the end of the line in a directive.
-priv fn Lexer.skip_space(mut l: Lexer) fails { Diagnostic } {
+fn Lexer.skip_space(mut l: Lexer) fails { Diagnostic } {
     loop {
-        while l.peek(0) != 0 && l.peek(0) <= ' ' {
-            if l.is_in_directive && l.peek(0) == '\n' { return }
-            l.advance()
+        let c = l.peek(0)
+        while c != 0 && c <= ' ' {
+            if l.is_in_directive && c == '\n' { return }
+            l.at += 1
+            if c == '\n' {
+                l.line += 1
+                l.line_start = l.at
+            }
+            c = l.peek(0)
         }
-        if l.peek(0) != '/' && l.peek(0) != '\\' { return }
+        if c != '/' && c != '\\' { return }
         let joined = l.continuation()
         if joined > 0 {
             for _ in 0..joined {
@@ -224,11 +264,7 @@ priv fn Lexer.skip_comment(mut l: Lexer) fails { Diagnostic } {
 }
 
 /// Moves to the end of the line.
-priv fn Lexer.skip_line(mut l: Lexer) {
-    while !l.is_at_end() && l.peek(0) != '\n' {
-        l.at += 1
-    }
-}
+fn Lexer.skip_line(mut l: Lexer) { l.at = l.line_end() }
 
 /// Reads one token, or nothing for a line that leaves nothing for the parser.
 priv fn Lexer.lexeme(mut l: Lexer, mut p: Preprocessor) -> Option<Lexeme> fails { Diagnostic } {
@@ -237,7 +273,7 @@ priv fn Lexer.lexeme(mut l: Lexer, mut p: Preprocessor) -> Option<Lexeme> fails 
     if l.is_at_end() { return .Some(l.end(mut p)?) }
     let c = l.peek(0)
     if c == 0 { fail l.problem("a zero byte: this isn't QuakeC") }
-    if !l.is_in_directive && l.is_at_directive() { return l.follow(mut p)? }
+    if !l.is_in_directive && l.is_at_directive() { return if l.is_draft { .Some(.Directive) } else { l.follow(mut p)? } }
     if l.is_list && !l.is_in_directive { return l.next_listed(p)? }
     if c == '"' { return .Some(.Text(l.text()?)) }
     if c == '\'' { return .Some(if l.peek(1) == '\\' || l.peek(2) == '\'' { .Number("${l.character()?}") } else { .Vector(l.vector()?) }) }
@@ -245,9 +281,9 @@ priv fn Lexer.lexeme(mut l: Lexer, mut p: Preprocessor) -> Option<Lexeme> fails 
     if c == 'R' && l.peek(1) == '"' { return .Some(.Text(l.raw_text()?)) }
     if is_letter(c) { return .Some(.Name(l.name())) }
     if c == '$' { return l.grab()? }
-    if (SINGLE.any { single => single == c }) {
+    if single(c) is .Some(punct) {
         l.at += 1
-        return .Some(.Punct(std.text.from_utf8_lossy(l.source[l.at - 1..l.at])))
+        return .Some(.Punct(punct))
     }
     for punct in PUNCTUATION {
         if punct.byte(0) == c && std.bytes.starts_with(l.source[l.at..], punct) {
@@ -276,10 +312,13 @@ priv fn is_letter(c: u8) -> bool { std.text.is_ascii_alpha(c) || c == '_' }
 
 priv fn Lexer.name(mut l: Lexer) -> str {
     let from = l.at
-    while is_letter(l.peek(0)) || std.text.is_ascii_digit(l.peek(0)) {
-        l.at += 1
+    let rest = l.source[from..]
+    let len: u64 = 0
+    while len < rest.len() && (is_letter(rest[len]) || std.text.is_ascii_digit(rest[len])) {
+        len += 1
     }
-    std.text.from_utf8_lossy(l.source[from..l.at])
+    l.at += len
+    std.text.from_utf8_lossy(rest[..len])
 }
 
 /// The spelling of a number in the code. As in C it's digits, points and letters. Two points are for a range, as in
@@ -511,7 +550,7 @@ priv fn Lexer.grab(mut l: Lexer) -> Option<Lexeme> fails { Diagnostic } {
 
 /// The name of a file in a list. White space ends it, unless it's in quotes. That's as in `qcc`, which also
 /// ends one at a bracket, a brace, a colon or a single quote. Those can be part of a path.
-priv fn Lexer.file_name(mut l: Lexer) -> std.path.OsPath fails { Diagnostic } {
+fn Lexer.file_name(mut l: Lexer) -> std.path.OsPath fails { Diagnostic } {
     let start = l.place()
     let is_quoted = l.peek(0) == '"'
     if is_quoted { l.advance() }
@@ -555,10 +594,10 @@ priv fn Lexer.next_listed(mut l: Lexer, p: Preprocessor) -> Option<Lexeme> fails
 priv fn path_of(text: [u8]) -> std.path.OsPath { std.path.OsPath.from_bytes([if c == '\\' { '/' } else { c } for c in text]) }
 
 /// Where the line that this is on ends.
-priv fn Lexer.line_end(l: Lexer) -> u64 { std.bytes.find_byte(l.source, l.at, l.source.len(), '\n') }
+fn Lexer.line_end(l: Lexer) -> u64 { std.bytes.find_byte(l.source, l.at, l.source.len(), '\n') }
 
 /// Whether a directive starts here, which is only where a line does. A `#` before a number is a builtin's.
-priv fn Lexer.is_at_directive(l: Lexer) -> bool {
+fn Lexer.is_at_directive(l: Lexer) -> bool {
     l.peek(0) == '#' && std.bytes.trim_ascii(l.source[l.line_start..l.at]).is_empty() && !next_name(l.source, l.at + 1).0.is_empty()
 }
 
@@ -626,7 +665,7 @@ priv fn Lexer.follow(mut l: Lexer, mut p: Preprocessor) -> Option<Lexeme> fails 
             for code in codes {
                 let _ = p.wanted.set_code(code, level)
             }
-            l.note_wanted(p, place.line)
+            l.note_wanted(p, place.line.to_u64())
         }
         .Remark => {}
     }
