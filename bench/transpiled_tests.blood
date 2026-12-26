@@ -1,0 +1,704 @@
+/// Random games in Blood that put calls, assignments, `if` and `match` into each other and print what runs in which order. What
+/// `b2qc` makes of one has to print the same as a second program: that does one thing at a time, in the order that Blood has.
+namespace bqbench
+
+/// What every game has. The functions with a result say that they ran, and most change something as well.
+priv const SHARED_BLOOD: str = """
+    namespace game
+
+    enum Mood { Calm, Cross, Angry }
+
+    struct Pair { a: f32, b: f32 }
+
+    struct Edict {
+        velocity: qc.Vec3 = qc.Vec3 {}
+        flags: u32 = 0
+        think: Option<fn(mut World, qc.Entity)> = .None
+        nextthink: f32 = 0.0
+        enemy: qc.Entity = qc.WORLD
+        health: f32 = 0.0
+        count: f32 = 0.0
+        is_on: bool = false
+    }
+
+    @derive(qc.Game)
+    struct World {
+        engine: qc.Engine = qc.Engine {}
+        ents: std.arena.Arena<qc.Entity, Edict> = std.arena.Arena.new()
+        total: f32 = 0.0
+        deep: f32 = 0.0
+        spot: qc.Vec3 = qc.Vec3 {}
+        list: [f32; 4] = [0.0; 4]
+        mood: Mood = .Calm
+        first: qc.Entity = qc.WORLD
+        second: qc.Entity = qc.WORLD
+    }
+
+    fn say(mut w: World, x: f32) { w.engine.dprint("$${qc.ftos(x)} ") }
+    fn say_vector(mut w: World, v: qc.Vec3) { w.engine.dprint("$${qc.vtos(v)} ") }
+    fn tick(mut w: World, x: f32) -> f32 { say(mut w, x); x }
+    fn bump(mut w: World, x: f32) -> f32 { w.total += x; say(mut w, w.total); w.total }
+    fn hit(mut w: World, e: qc.Entity, x: f32) -> f32 { w.ents[e].health += x; say(mut w, w.ents[e].health); x }
+    fn turn(mut w: World, x: f32) -> qc.Vec3 { w.spot.y += x; say_vector(mut w, w.spot); w.spot }
+    fn who(mut w: World, x: f32) -> qc.Entity { say(mut w, x); if x > 2.0 { w.first } else { w.second } }
+    fn tell(mut w: World, text: str, x: f32) -> f32 { w.engine.dprint(text); say(mut w, x); x }
+    fn chime(mut w: World, me: qc.Entity) { w.ents[me].count += 1.0; w.engine.dprint("chime ") }
+    fn toll(mut w: World, _me: qc.Entity) { w.total -= 1.0; w.engine.dprint("toll ") }
+    fn show(mut w: World, e: qc.Entity) {
+        say(mut w, w.ents[e].flags.to_f32())
+        say(mut w, w.ents[e].health)
+        say(mut w, w.ents[e].count)
+        say_vector(mut w, w.ents[e].velocity)
+    }
+    fn show_all(mut w: World) {
+        show(mut w, w.first)
+        show(mut w, w.second)
+        say(mut w, w.total)
+        say_vector(mut w, w.spot)
+        w.engine.dprint("\\n")
+    }
+
+    """
+
+/// The same in QuakeC.
+priv const SHARED_PLAIN: str = """
+    entity() spawn = #14;
+    void(string s) dprint = #25;
+    string(float f) ftos = #26;
+    string(vector v) vtos = #27;
+    float(float x) floor = #37;
+    float(float x) fabs = #43;
+    .float health, count, flags, is_on, thinks;
+    .vector velocity;
+    .entity enemy;
+    float total, deep, mood;
+    vector spot;
+    float list[4];
+    entity first, second;
+
+    void(float x) say = { dprint (ftos (x)); dprint (" "); };
+    void(vector v) say_vector = { dprint (vtos (v)); dprint (" "); };
+    float(float x) tick = { say (x); return x; };
+    float(float x) bump = { total = total + x; say (total); return total; };
+    float(entity e, float x) hit = { e.health = e.health + x; say (e.health); return x; };
+    vector(float x) turn = { spot_y = spot_y + x; say_vector (spot); return spot; };
+    entity(float x) who = { say (x); if (x > 2) return first; return second; };
+    float(string s, float x) tell = { dprint (s); say (x); return x; };
+    void(entity e) think = {
+        if (e.thinks == 1) { e.count = e.count + 1; dprint ("chime "); }
+        if (e.thinks == 2) { total = total - 1; dprint ("toll "); }
+    };
+    void(entity e) show = { say (e.flags); say (e.health); say (e.count); say_vector (e.velocity); };
+    void() show_all = { show (first); show (second); say (total); say_vector (spot); dprint ("\\n"); };
+
+    """
+
+/// What a value can be.
+@derive(Copy, Eq)
+priv enum Sort { Number, Truth, Bits, Vector, Entity }
+
+/// A value in Blood, and what holds it in the plain program once it's been worked out.
+priv struct Woven {
+    blood: str
+    plain: str
+}
+
+/// Writes a game in Blood, and the same one step at a time.
+priv struct Weaver {
+    tape: std.Tape
+    /// The plain program's statements.
+    steps: str = ""
+    /// The plain function's variables.
+    declared: str = ""
+    names: u64 = 0
+    functions: u64 = 0
+    /// The numbers that are in scope and can be set. Both programs call them the same.
+    numbers: Vec<str> = []
+}
+
+/// The game that a seed stands for, and what it has to do.
+priv fn woven_game(seed: u64) -> Woven {
+    let t = Weaver { tape: std.tape.fresh(seed) }
+    let (blood, plain) = (SHARED_BLOOD.clone(), SHARED_PLAIN.clone())
+    for i in 0..3 {
+        t.steps = ""
+        t.declared = ""
+        t.names = 0
+        t.numbers = ["c"]
+        let body = t.block(2, 5)
+        let c = t.number(2)
+        t.put("c = ${c.plain};")
+        t.put("if (deep < 2) { deep = deep + 1; c = c + f$i (e, me, a + 1, c); deep = deep - 1; }")
+        t.put("say (a); say (c); say_vector (v); show_all ();")
+        let result = t.number(2)
+        blood.push("""
+            fn f$i(mut w: World, me: qc.Entity, first_e: qc.Entity, a: f32, b: f32) -> f32 {
+            let c: f32 = b
+            let e = first_e
+            let v = qc.vec3(a, b, 1.0)
+            $body
+            c = ${c.blood}
+            if w.deep < 2.0 {
+            w.deep += 1.0
+            c += f$i(mut w, e, me, a + 1.0, c)
+            w.deep -= 1.0
+            }
+            say(mut w, a)
+            say(mut w, c)
+            say_vector(mut w, v)
+            show_all(mut w)
+            ${result.blood}
+            }
+
+            """)
+        plain.push("""
+            float(entity me, entity first_e, float a, float b) f$i = {
+            local float c; local entity e; local vector v;
+            ${t.declared}
+            c = b; e = first_e; v_x = a; v_y = b; v_z = 1;
+            ${t.steps}
+            return ${result.plain};
+            };
+
+            """)
+        t.functions += 1
+    }
+    blood.push("""
+        fn play(mut w: World, _me: qc.Entity) {
+            w.first = w.spawn()
+            w.second = w.spawn()
+            let one = w.first
+            let two = w.second
+            w.ents[one].enemy = two
+            w.ents[two].enemy = one
+            w.ents[one].health = 5.0
+            say(mut w, f2(mut w, one, two, 1.0, 2.0))
+            say(mut w, f1(mut w, two, two, 3.0, 0.0))
+            show_all(mut w)
+        }
+        """)
+    plain.push("""
+        void() play = {
+            first = spawn (); second = spawn ();
+            first.enemy = second; second.enemy = first; first.health = 5;
+            say (f2 (first, second, 1, 2));
+            say (f1 (second, second, 3, 0));
+            show_all ();
+        };
+        """)
+    Woven { blood, plain }
+}
+
+priv fn Weaver.pick(mut t: Weaver, choices: [str]) -> str { choices[t.tape.pick(choices.len())].clone() }
+
+/// Adds a statement to the plain program.
+priv fn Weaver.put(mut t: Weaver, text: str) { t.steps.push("$text\n") }
+
+priv fn Weaver.new_name(mut t: Weaver, start: str) -> str {
+    t.names += 1
+    "$start${t.names}"
+}
+
+/// Another variable for the plain program.
+priv fn Weaver.variable(mut t: Weaver, sort: Sort) -> str {
+    let name = t.new_name("t")
+    let ty = match sort {
+        .Number | .Truth | .Bits => "float"
+        .Vector => "vector"
+        .Entity => "entity"
+    }
+    t.declared.push("local $ty $name;\n")
+    name
+}
+
+/// Works something out in the plain program, there and then.
+priv fn Weaver.held(mut t: Weaver, sort: Sort, value: str) -> str {
+    let name = t.variable(sort)
+    t.put("$name = $value;")
+    name
+}
+
+priv fn Weaver.made(mut t: Weaver, sort: Sort, move blood: str, plain: str) -> Woven { Woven { blood, plain: t.held(sort, plain) } }
+
+priv fn Weaver.value(mut t: Weaver, sort: Sort, depth: u64) -> Woven {
+    if depth > 0 && t.tape.pick(5) == 0 { return t.chosen(sort, depth - 1) }
+    match sort {
+        .Number => t.number(depth)
+        .Truth => t.truth(depth)
+        .Bits => t.bits(depth)
+        .Vector => t.vector(depth)
+        .Entity => t.entity(depth)
+    }
+}
+
+/// A value that an `if`, a `match` or a block gives.
+priv fn Weaver.chosen(mut t: Weaver, sort: Sort, depth: u64) -> Woven {
+    let out = t.variable(sort)
+    match t.tape.pick(4) {
+        0 => {
+            let kept = t.numbers.len()
+            let steps = t.statement(0)
+            let last = t.value(sort, depth)
+            t.numbers.truncate(kept)
+            t.put("$out = ${last.plain};")
+            Woven { blood: "{\n$steps\n${last.blood}\n}", plain: out }
+        }
+        1 => {
+            let subject = t.bits(depth)
+            t.put("if (${subject.plain} == 0) {")
+            let none = t.value(sort, depth)
+            t.put("$out = ${none.plain}; } else if (${subject.plain} == 1 || ${subject.plain} == 4) {")
+            let some = t.value(sort, depth)
+            t.put("$out = ${some.plain}; } else {")
+            let rest = t.value(sort, depth)
+            t.put("$out = ${rest.plain}; }")
+            Woven { blood: "(match ${subject.blood} {\n0 => ${none.blood}\n1 | 4 => ${some.blood}\n_ => ${rest.blood}\n})", plain: out }
+        }
+        _ => {
+            let asked = t.truth(depth)
+            t.put("if (${asked.plain}) {")
+            let then = t.value(sort, depth)
+            t.put("$out = ${then.plain}; } else {")
+            let otherwise = t.value(sort, depth)
+            t.put("$out = ${otherwise.plain}; }")
+            Woven { blood: "(if ${asked.blood} { ${then.blood} } else { ${otherwise.blood} })", plain: out }
+        }
+    }
+}
+
+/// A number that can be set, with whose it is or where it is worked out.
+priv fn Weaver.place(mut t: Weaver, depth: u64) -> Woven {
+    match t.tape.pick(8) {
+        0 => Woven { blood: "w.total", plain: "total" }
+        1 => Woven { blood: "w.spot.y", plain: "spot_y" }
+        2 => Woven { blood: "v.x", plain: "v_x" }
+        3 => {
+            let at = t.value(.Number, depth)
+            let i = t.held(.Number, "fabs (${at.plain})")
+            t.put("if ($i > 3) $i = 3;")
+            t.put("$i = floor ($i);")
+            Woven { blood: "w.list[std.num.min(qc.fabs(${at.blood}).to_u64(), w.list.len() - 1)]", plain: "list[$i]" }
+        }
+        4 | 5 => {
+            let e = t.value(.Entity, depth)
+            let (field, plain) = [("health", "health"), ("count", "count"), ("velocity.z", "velocity_z")][t.tape.pick(3)]
+            Woven { blood: "w.ents[${e.blood}].$field", plain: "${e.plain}.$plain" }
+        }
+        _ => {
+            let name = t.numbers[t.tape.pick(t.numbers.len())].clone()
+            Woven { blood: name.clone(), plain: name }
+        }
+    }
+}
+
+priv fn Weaver.number(mut t: Weaver, depth: u64) -> Woven {
+    if depth == 0 {
+        if t.tape.pick(2) == 0 {
+            let n = t.pick(["0", "1", "2", "3", "0.5", "7", "10"])
+            return Woven { blood: "${n}f32", plain: n }
+        }
+        let place = t.place(0)
+        return t.made(.Number, place.blood, place.plain)
+    }
+    let next = depth - 1
+    match t.tape.pick(14) {
+        0 | 1 => {
+            let place = t.place(next)
+            t.made(.Number, place.blood, place.plain)
+        }
+        2 | 3 | 4 => {
+            let a = t.value(.Number, next)
+            let b = t.value(.Number, next)
+            let op = t.pick(["+", "-", "+"])
+            t.made(.Number, "(${a.blood} $op ${b.blood})", "${a.plain} $op ${b.plain}")
+        }
+        5 => {
+            let a = t.value(.Number, next)
+            let by = t.pick(["2", "3", "0.5"])
+            t.made(.Number, "(${a.blood} * ${by}f32)", "${a.plain} * $by")
+        }
+        6 => {
+            let n = t.value(.Bits, next)
+            Woven { blood: "(${n.blood}).to_f32()", plain: n.plain }
+        }
+        7 => {
+            let a = t.value(.Number, next)
+            let b = t.value(.Number, next)
+            let out = t.held(.Number, a.plain)
+            let (name, op) = if t.tape.pick(2) == 0 { ("min", "<") } else { ("max", ">") }
+            t.put("if (${b.plain} $op $out) $out = ${b.plain};")
+            Woven { blood: "std.num.$name(${a.blood}, ${b.blood})", plain: out }
+        }
+        8 => {
+            let a = t.value(.Vector, next)
+            let b = t.vector_after(a, next)
+            t.made(.Number, "${a.blood}.dot(${b.blood})", "${a.plain} * ${b.plain}")
+        }
+        _ => t.call(next)
+    }
+}
+
+/// A call that gives a number.
+priv fn Weaver.call(mut t: Weaver, depth: u64) -> Woven {
+    match t.tape.pick(if t.functions == 0 { 5 } else { 6 }) {
+        0 | 1 => {
+            let x = t.value(.Number, depth)
+            t.made(.Number, "tick(mut w, ${x.blood})", "tick (${x.plain})")
+        }
+        2 => {
+            let x = t.value(.Number, depth)
+            t.made(.Number, "bump(mut w, ${x.blood})", "bump (${x.plain})")
+        }
+        3 => {
+            let e = t.passed_entity(depth)
+            let x = t.value(.Number, depth)
+            t.made(.Number, "hit(mut w, ${e.blood}, ${x.blood})", "hit (${e.plain}, ${x.plain})")
+        }
+        4 => {
+            let asked = t.value(.Truth, depth)
+            let text = t.variable(.Number)
+            t.put("$text = ${asked.plain};")
+            let x = t.value(.Number, depth)
+            t.made(.Number, "tell(mut w, if ${asked.blood} { \"yes \" } else { \"no \" }, ${x.blood})", "tell ($text ? \"yes \" : \"no \", ${x.plain})")
+        }
+        _ => {
+            let f = t.tape.pick(t.functions)
+            let me = t.passed_entity(depth)
+            let e = t.passed_entity(depth)
+            let a = t.value(.Number, depth)
+            let b = t.value(.Number, depth)
+            t.made(.Number, "f$f(mut w, ${me.blood}, ${e.blood}, ${a.blood}, ${b.blood})", "f$f (${me.plain}, ${e.plain}, ${a.plain}, ${b.plain})")
+        }
+    }
+}
+
+priv fn Weaver.truth(mut t: Weaver, depth: u64) -> Woven {
+    if depth == 0 { return t.made(.Truth, "w.ents[e].is_on", "e.is_on") }
+    let next = depth - 1
+    match t.tape.pick(8) {
+        0 | 1 => {
+            let a = t.value(.Number, next)
+            let b = t.value(.Number, next)
+            let op = t.pick(["<", ">", "<=", ">=", "==", "!="])
+            t.made(.Truth, "(${a.blood} $op ${b.blood})", "${a.plain} $op ${b.plain}")
+        }
+        2 | 3 | 4 => {
+            let a = t.value(.Truth, next)
+            let out = t.held(.Truth, a.plain)
+            let is_and = t.tape.pick(2) == 0
+            let (op, asked) = if is_and { ("&&", "if ($out) {") } else { ("||", "if (!$out) {") }
+            t.put(asked)
+            let b = t.value(.Truth, next)
+            t.put("$out = ${b.plain}; }")
+            Woven { blood: "(${a.blood} $op ${b.blood})", plain: out }
+        }
+        5 => {
+            let a = t.value(.Truth, next)
+            t.made(.Truth, "!${a.blood}", "!${a.plain}")
+        }
+        6 => {
+            let a = t.value(.Entity, next)
+            let b = t.value(.Entity, next)
+            let op = t.pick(["==", "!="])
+            t.made(.Truth, "(${a.blood} $op ${b.blood})", "${a.plain} $op ${b.plain}")
+        }
+        _ => {
+            let e = t.value(.Entity, next)
+            t.made(.Truth, "w.ents[${e.blood}].is_on", "${e.plain}.is_on")
+        }
+    }
+}
+
+priv fn Weaver.bits(mut t: Weaver, depth: u64) -> Woven {
+    if depth == 0 {
+        if t.tape.pick(2) == 0 {
+            let n = t.pick(["0", "1", "2", "5"])
+            return Woven { blood: "${n}u32", plain: n }
+        }
+        return t.made(.Bits, "w.ents[e].flags", "e.flags")
+    }
+    let next = depth - 1
+    match t.tape.pick(4) {
+        0 => {
+            let e = t.value(.Entity, next)
+            t.made(.Bits, "w.ents[${e.blood}].flags", "${e.plain}.flags")
+        }
+        1 => {
+            let x = t.value(.Number, next)
+            let n = t.held(.Number, "fabs (${x.plain})")
+            t.put("if ($n > 9) $n = 9;")
+            t.made(.Bits, "std.num.min(qc.fabs(${x.blood}), 9.0f32).to_u32()", "floor ($n)")
+        }
+        _ => {
+            let a = t.value(.Bits, next)
+            let b = t.value(.Bits, next)
+            let op = t.pick(["|", "&", "+"])
+            t.made(.Bits, "(${a.blood} $op ${b.blood})", "${a.plain} $op ${b.plain}")
+        }
+    }
+}
+
+priv fn Weaver.vector(mut t: Weaver, depth: u64) -> Woven {
+    if depth == 0 { return t.vector_place() }
+    let next = depth - 1
+    match t.tape.pick(6) {
+        0 => t.vector_place()
+        1 => {
+            let x = t.value(.Number, next)
+            let y = t.value(.Number, next)
+            let z = t.value(.Number, next)
+            let out = t.variable(.Vector)
+            t.put("${out}_x = ${x.plain}; ${out}_y = ${y.plain}; ${out}_z = ${z.plain};")
+            Woven { blood: "qc.vec3(${x.blood}, ${y.blood}, ${z.blood})", plain: out }
+        }
+        2 | 3 => {
+            let a = t.value(.Vector, next)
+            let b = t.vector_after(a, next)
+            let (name, op) = if t.tape.pick(2) == 0 { ("add", "+") } else { ("sub", "-") }
+            t.made(.Vector, "${a.blood}.$name(${b.blood})", "${a.plain} $op ${b.plain}")
+        }
+        _ => {
+            let x = t.value(.Number, next)
+            t.made(.Vector, "turn(mut w, ${x.blood})", "turn (${x.plain})")
+        }
+    }
+}
+
+/// A vector for `a.add(..)`. Blood lends `a` for as long as that takes if it's a place, so nothing may change then.
+priv fn Weaver.vector_after(mut t: Weaver, a: Woven, depth: u64) -> Woven {
+    if a.blood.starts_with("w.") || a.blood == "v" { t.vector_place() } else { t.value(.Vector, depth) }
+}
+
+priv fn Weaver.vector_place(mut t: Weaver) -> Woven {
+    let (blood, plain) = [("v", "v"), ("w.spot", "spot"), ("w.ents[me].velocity", "me.velocity"), ("w.ents[e].velocity", "e.velocity")][t.tape.pick(4)]
+    t.made(.Vector, blood.clone(), plain)
+}
+
+/// An entity that's never the world.
+priv fn Weaver.entity(mut t: Weaver, depth: u64) -> Woven {
+    if depth == 0 || t.tape.pick(3) == 0 {
+        let name = t.pick(["me", "e", "first", "second"])
+        return t.made(.Entity, if name.len() > 2 { "w.$name" } else { name.clone() }, name)
+    }
+    if t.tape.pick(2) == 0 {
+        let e = t.value(.Entity, depth - 1)
+        return t.made(.Entity, "w.ents[${e.blood}].enemy", "${e.plain}.enemy")
+    }
+    let x = t.value(.Number, depth - 1)
+    t.made(.Entity, "who(mut w, ${x.blood})", "who (${x.plain})")
+}
+
+/// An entity for a call. Blood lends a call what's in a variable, and so sees what the arguments after it put there. It
+/// won't lend `w.first` beside `mut w`.
+priv fn Weaver.passed_entity(mut t: Weaver, depth: u64) -> Woven {
+    match t.tape.pick(4) {
+        0 => {
+            let x = t.value(.Number, depth)
+            t.made(.Entity, "who(mut w, ${x.blood})", "who (${x.plain})")
+        }
+        1 => t.chosen(.Entity, depth)
+        _ => {
+            let name = t.pick(["me", "e"])
+            Woven { blood: name.clone(), plain: name }
+        }
+    }
+}
+
+/// Some statements. What they declare is gone after them.
+priv fn Weaver.block(mut t: Weaver, depth: u64, most: u64) -> str {
+    let kept = t.numbers.len()
+    let out = std.text.join([t.statement(depth) for _ in 0..t.tape.uint_span(1, most)], "\n")
+    t.numbers.truncate(kept)
+    out
+}
+
+priv fn Weaver.statement(mut t: Weaver, depth: u64) -> str {
+    match t.tape.pick(if depth == 0 { 15 } else { 24 }) {
+        0 | 1 | 2 => {
+            let place = t.place(2)
+            let op = t.pick(["", "+", "-"])
+            let old = if op.is_empty() { "" } else { t.held(.Number, place.plain) }
+            let x = t.value(.Number, 3)
+            t.put("${place.plain} = $old $op ${x.plain};")
+            "${place.blood} $op= ${x.blood}"
+        }
+        3 | 4 => {
+            let x = t.value(.Number, 3)
+            let name = t.new_name("n")
+            t.declared.push("local float $name;\n")
+            t.put("$name = ${x.plain};")
+            t.numbers.push(name.clone())
+            "let $name: f32 = ${x.blood}"
+        }
+        5 => {
+            let which = t.tape.pick(3)
+            let by = if which == 0 { t.value(.Entity, 1) } else { Woven { blood: "", plain: "" } }
+            let x = t.value(.Vector, 2)
+            let (blood, plain) = [("w.ents[${by.blood}].velocity", "${by.plain}.velocity"), ("v", "v"), ("w.spot", "spot")][which].clone()
+            t.put("$plain = ${x.plain};")
+            "$blood = ${x.blood}"
+        }
+        6 => {
+            let x = t.value(.Entity, 2)
+            t.put("e = ${x.plain};")
+            "e = ${x.blood}"
+        }
+        7 => {
+            let by = t.value(.Entity, 1)
+            let x = t.value(.Entity, 2)
+            t.put("${by.plain}.enemy = ${x.plain};")
+            "w.ents[${by.blood}].enemy = ${x.blood}"
+        }
+        8 => {
+            let by = t.value(.Entity, 1)
+            let old = t.held(.Bits, "${by.plain}.flags")
+            let x = t.value(.Bits, 2)
+            let op = t.pick(["|", "&"])
+            t.put("${by.plain}.flags = $old $op ${x.plain};")
+            "w.ents[${by.blood}].flags $op= ${x.blood}"
+        }
+        9 => {
+            let by = t.value(.Entity, 1)
+            let x = t.value(.Truth, 3)
+            t.put("${by.plain}.is_on = ${x.plain};")
+            "w.ents[${by.blood}].is_on = ${x.blood}"
+        }
+        10 => {
+            let by = t.value(.Entity, 1)
+            let which = t.tape.pick(3)
+            t.put("${by.plain}.thinks = $which;")
+            let given = [".None", ".Some(chime)", ".Some(toll)"][which].clone()
+            "w.ents[${by.blood}].think = $given"
+        }
+        11 => {
+            t.put("think (e);")
+            "if w.ents[e].think is .Some(think) { think(mut w, e) }"
+        }
+        12 => {
+            let first = t.value(.Number, 2)
+            let second = t.value(.Number, 2)
+            let name = t.new_name("p")
+            // QuakeC has no such struct: it's two variables, named after what `$name.a` would be.
+            t.declared.push("local float ${name}_a, ${name}_b;\n")
+            t.put("${name}_b = ${first.plain}; ${name}_a = ${second.plain};")
+            let (a, b) = (t.held(.Number, "${name}_a"), t.held(.Number, "${name}_b"))
+            t.put("say ($a); say ($b);")
+            "let $name = Pair { b: ${first.blood}, a: ${second.blood} }\nsay(mut w, $name.a)\nsay(mut w, $name.b)"
+        }
+        13 => {
+            let x = t.call(2)
+            "let _ = ${x.blood}"
+        }
+        14 => {
+            let mood = t.tape.pick(3)
+            let subject = t.held(.Number, "mood")
+            t.put("mood = $mood;")
+            let name = t.new_name("mood")
+            t.put("if ($subject == 1) {")
+            let cross = t.value(.Number, 1)
+            t.put("say (${cross.plain}); } else {")
+            let rest = t.value(.Number, 1)
+            t.put("say (${rest.plain}); }")
+            let given = [".Calm", ".Cross", ".Angry"][mood].clone()
+            "let $name = w.mood\nw.mood = $given\nmatch $name {\n.Cross => say(mut w, ${cross.blood})\n.Calm | .Angry => say(mut w, ${rest.blood})\n}"
+        }
+        15 | 16 => {
+            let asked = t.value(.Truth, 3)
+            t.put("if (${asked.plain}) {")
+            let then = t.block(depth - 1, 3)
+            t.put("}")
+            "if ${asked.blood} {\n$then\n}"
+        }
+        17 | 18 => {
+            let asked = t.value(.Truth, 3)
+            t.put("if (${asked.plain}) {")
+            let then = t.block(depth - 1, 3)
+            t.put("} else {")
+            let otherwise = t.block(depth - 1, 3)
+            t.put("}")
+            "if ${asked.blood} {\n$then\n} else {\n$otherwise\n}"
+        }
+        19 => {
+            let asked = t.value(.Truth, 2)
+            t.put("if (${asked.plain}) {")
+            let x = t.number(2)
+            t.put("return ${x.plain}; }")
+            "if ${asked.blood} { return ${x.blood} }"
+        }
+        20 => {
+            let subject = t.value(.Bits, 2)
+            t.put("if (${subject.plain} == 0 || ${subject.plain} == 2) {")
+            let first = t.block(depth - 1, 2)
+            t.put("} else if (${subject.plain} == 1) {")
+            let second = t.block(depth - 1, 2)
+            t.put("} else {")
+            let rest = t.block(depth - 1, 2)
+            t.put("}")
+            "match ${subject.blood} {\n0 | 2 => {\n$first\n}\n1 => {\n$second\n}\n_ => {\n$rest\n}\n}"
+        }
+        _ => t.loop_round(depth)
+    }
+}
+
+/// A loop of three turns at most.
+priv fn Weaver.loop_round(mut t: Weaver, depth: u64) -> str {
+    let i = t.new_name("i")
+    t.declared.push("local float $i;\n")
+    if t.tape.pick(2) == 0 {
+        t.put("$i = -1;\nwhile (1) {\n$i = $i + 1;\nif ($i >= 3) break;")
+        let body = t.block(depth - 1, 3)
+        let leave = t.leave()
+        t.put("say ($i);\n}")
+        return "for $i in 0..3 {\n$body\n$leave\nsay(mut w, $i.to_f32())\n}"
+    }
+    t.put("$i = 0;\nwhile (1) {")
+    let more = t.value(.Truth, 2)
+    let turns = t.held(.Truth, more.plain)
+    t.put("if ($turns) $turns = $i < 3;\nif (!$turns) break;\n$i = $i + 1;")
+    let body = t.block(depth - 1, 3)
+    let leave = t.leave()
+    t.put("say ($i);\n}")
+    "let $i: f32 = 0.0\nwhile ${more.blood} && $i < 3.0 {\n$i += 1.0\n$body\n$leave\nsay(mut w, $i)\n}"
+}
+
+/// Leaves a loop or a turn of it, perhaps.
+priv fn Weaver.leave(mut t: Weaver) -> str {
+    let asked = t.value(.Truth, 2)
+    let how = t.pick(["break", "continue"])
+    t.put("if (${asked.plain}) $how;")
+    "if ${asked.blood} { $how }"
+}
+
+/// Runs a game, and then the same one step at a time.
+priv fn play_transpiled(game: Woven) needs { qcvm.Console } fails { quakec.Diagnostic, b2qc.Refused, CliError, std.sys.IoError } {
+    let program = b2qc.transpile([b2qc.Source { path: "game.blood", text: game.blood.clone() }])?
+    for text in [game.plain.clone(), std.text.from_utf8_lossy(program)] {
+        play_files([quakec.parse("game.qc", "void end_sys_globals, end_sys_fields;\n$text")?], quakec.FTEQCC)?
+        qcvm.Console.print(std.bytes.of_str(BETWEEN))?
+    }
+}
+
+/// Why that can't be done, or nothing.
+priv fn trouble_transpiling(game: Woven) -> str needs { qcvm.Console } fails { std.sys.IoError } {
+    try {
+        play_transpiled(game)?
+        ""
+    } catch {
+        quakec.Diagnostic { file, place, problem } => quakec.Diagnostic { file, place, problem }.render()
+        b2qc.Refused { diagnostics } => "b2qc: ${b2qc.render_all(diagnostics)}"
+        CliError { why } => why
+        e => fail e
+    }
+}
+
+test "Blood does in QuakeC what it says, in the same order" (seed: u64) {
+    for i in 0..5 {
+        let n = seed * 5 + i
+        let game = woven_game(n)
+        provide { std.sys.Stdio.Capture, qcvm.Console.Stdout } {
+            let why = trouble_transpiling(game)?
+            let wrong = difference(why, std.sys.Stdio.Capture.stdout_text()?)
+            if !wrong.is_empty() { assert "woven_game($n): $wrong" == "" }
+        }
+    }
+}
