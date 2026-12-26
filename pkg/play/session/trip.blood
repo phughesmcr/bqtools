@@ -1,0 +1,160 @@
+/// The way to another level, or back to a save.
+///
+/// Reading a large level takes up to a second. An app can leave that to a task and go on with the rest meanwhile: it starts
+/// with `goes_aside: true`, takes each `s.next_trip()`, has the task make it, and gives what comes back to `s.arrive`.
+namespace play
+
+/// Where to.
+enum Goal {
+    /// A level by its name.
+    Level(str)
+    /// Where a save was made, by its name and what's in it. After a death that's instead of the start of the level.
+    Save { name: str, bytes: Vec<u8>, was_dead: bool }
+}
+
+/// A trip that nobody has made yet. It has nothing of the session in it, so a task can take it along.
+pub struct Trip {
+    priv goal: Goal
+    priv game: engine.Game
+    /// Whether the player sees the level from the inside.
+    priv is_seen: bool = false
+    /// The sounds that are known already, if there are speakers.
+    priv heard: Option<Set<str>> = .None
+}
+
+/// What came of a trip.
+pub struct Arrival {
+    priv goal: Goal
+    priv reached: Result<Reached, engine.Error>
+    /// What the program printed on the way.
+    priv printed: Vec<u8>
+    /// What the player sees and hears there, as far as it has been read.
+    priv looks: Option<Result<Scenery, Undrawable>> = .None
+    priv clips: Vec<Reading> = []
+}
+
+/// The game at its goal, and what got lost on the way.
+priv struct Reached {
+    game: engine.Game
+    failures: Vec<qcserver.Failure> = []
+    losses: Vec<qcvm.Loss> = []
+}
+
+/// Goes to a level or a save. In an app that goes aside, the game stands still until `arrive`. What the configs load is there
+/// at once, since the commands after it are for there.
+fn Session.set_off(mut s: Session, goal: Goal, now: f64) needs { std.sys.Fs, qcvm.Console, Printed } {
+    let trip = Trip.to(goal, s.game)
+    if !s.goes_aside {
+        return s.settle(trip.go_alone(), now) catch { error => s.refuse(goal, error, now) }
+    }
+    s.trip = .Some(move trip)
+    s.game.server.refuse_request()
+    s.left = .Some(now)
+}
+
+/// The way there for a game that nobody sees or hears yet.
+fn Trip.to(goal: Goal, game: engine.Game) -> Trip { Trip { goal: goal.clone(), game: game.clone() } }
+
+/// The trip that the player waits for, if nobody makes it yet.
+pub fn Session.next_trip(mut s: Session) -> Option<Trip> {
+    let trip = s.trip.take()?
+    trip.is_seen = s.screen != .OnlyMap && !s.client.shows_map
+    if s.ears is .Some(ears) { trip.heard = .Some(ears.known()) }
+    .Some(move trip)
+}
+
+/// Whether the player is on the way to another level.
+pub fn Session.is_away(s: Session) -> bool { s.left is .Some(_) }
+
+/// How long a trip can take before an app says so, in seconds. Most are over sooner, and it would only flicker.
+priv const LOADING_SHOWS: f64 = 0.25
+
+/// Whether the trip takes so long that the player should hear why nothing goes on.
+pub fn Session.is_loading(s: Session, now: f64) -> bool { s.left is .Some(left) && now - left >= LOADING_SHOWS }
+
+/// Makes the trip, and reads all that the player sees and hears first.
+pub fn Trip.go(move t: Trip) -> Arrival needs { std.sys.Fs, std.tasks.Tasks } {
+    let (is_seen, heard) = (t.is_seen, t.heard.take())
+    let a = t.go_alone()
+    if a.reached is .Ok(there) {
+        if is_seen { a.looks = .Some(try Scenery.load(there.game)) }
+        if heard is .Some(known) { a.clips = read_clips(there.game, [name.clone() for name in level_sounds(there.game) if !known.contains(name)]) }
+    }
+    a
+}
+
+/// Makes the trip, and leaves what there is to see and to hear for later.
+fn Trip.go_alone(move t: Trip) -> Arrival needs { std.sys.Fs } {
+    let Trip { goal, game, .. } = move t
+    provide { Printed.Console } {
+        let reached = try reach(move game, goal)
+        Arrival { goal, reached, printed: Printed.take() }
+    }
+}
+
+priv fn reach(move game: engine.Game, goal: Goal) -> Reached needs { std.sys.Fs, qcvm.Console } fails { engine.Error } {
+    match goal {
+        .Level(map) => {
+            // The player joins on the way to the first.
+            if game.server.joined_players().is_empty() && game.has_map(map) {
+                try { let _ = game.server.join("player", 0)? } catch {
+                    kind => fail .Program { map: map.clone(), kind }
+                }
+            }
+            let loaded = game.enter(map)?
+            Reached { game, failures: loaded.failures }
+        }
+        .Save { bytes, .. } => {
+            let losses = game.resume(bytes)?
+            Reached { game, losses }
+        }
+    }
+}
+
+/// Goes on where a trip has led. If it has led nowhere, the game stays where it was, or fails if there's neither a level nor a
+/// menu.
+pub fn Session.arrive(mut s: Session, move a: Arrival, now: f64) needs { std.sys.Fs, qcvm.Console, Printed } fails { engine.Error } {
+    let goal = a.goal.clone()
+    s.settle(move a, now) catch {
+        error => if s.has_level() || s.menu is .Some(_) { s.refuse(goal, error, now) } else { fail error }
+    }
+}
+
+/// Says why a goal can't be had. The console does that where there's no level to go back to. After a death the level starts
+/// again instead.
+fn Session.refuse(mut s: Session, goal: Goal, error: engine.Error, now: f64) needs { std.sys.Fs, qcvm.Console, Printed } {
+    match goal {
+        .Level(_) => {
+            s.client.messages.say(readable(error.message()), now)
+            if !s.has_level() { s.put_cover(.Console) }
+        }
+        .Save { name, was_dead: true, .. } => {
+            s.client.messages.note(readable("Can't load $name: ${error.message()}"))
+            s.set_off(.Level(s.game.map.clone()), now)
+        }
+        .Save { .. } => s.client.messages.say(readable("Can't load: ${error.message()}"), now)
+    }
+}
+
+/// Goes on where a trip has led, or fails and stays as it was.
+fn Session.settle(mut s: Session, move a: Arrival, now: f64) needs { qcvm.Console, Printed } fails { engine.Error } {
+    let Arrival { goal, reached, printed, looks, clips } = move a
+    s.left = .None
+    s.game.server.refuse_request()
+    qcvm.say(printed) catch { kind => s.complain(kind, now) }
+    let Reached { game, failures, losses } = (move reached)?
+    s.game = move game
+    s.report(failures, now)
+    if goal is .Save { .. } { s.commands.forget(.Game) }
+    if s.ears.take() is .Some(ears) {
+        s.learn(mut ears, clips)
+        s.ears = .Some(move ears)
+    }
+    s.show_level(now)
+    s.inside.looks = move looks
+    s.last_save = .None
+    if goal is .Save { name, .. } {
+        s.last_save = .Some(name.clone())
+        s.wake(name, losses, now)
+    }
+}

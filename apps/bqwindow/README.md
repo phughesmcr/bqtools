@@ -162,7 +162,7 @@ The music is the files `music/track02.ogg` and so on beside the game's PAKs, or 
 | `stopmusic` | Stop it, until a level or the game wants another |
 | `cd play 4`, `cd loop 4`, `cd stop` | The same, as Quake had it: once, over and over, and not at all |
 
-As in FTEQW, the music goes on while the menu or the console is open. At 0.3 it stays well below the sounds. At 1, the loudest tracks of the re-release are about as loud as a shot of your own.
+As in FTEQW, the music goes on while the menu or the console is open. It also does while the next level loads: a task reads that beside the window, which keeps the last picture and says so if it takes longer than a quarter of a second. On an M4 Pro the levels of Quake take some 0.03 seconds, and the largest of Arcane Dimensions, `ad_tears`, 0.55. Without the task that one stopped the window for 0.7 seconds, and the sound with it. Now the window never stops for more than 0.04, so the sound doesn't break off. At 0.3 it stays well below the sounds. At 1, the loudest tracks of the re-release are about as loud as a shot of your own.
 
 ## Differences
 
@@ -195,7 +195,7 @@ The window is one of X11, and under Wayland one of Xwayland, since `ui` has no w
 
 ## What it doesn't do
 
-- Music plays only from Ogg Vorbis files. While a level loads, it stops for a moment.
+- Music plays only from Ogg Vorbis files.
 - While you drag the edge of the window, the view keeps its size and the sound stops. The pointer is only free in the menu, so the game waits then anyway.
 - A gamepad doesn't rumble.
 - The menu has nothing for games with others, and there's no map from above.

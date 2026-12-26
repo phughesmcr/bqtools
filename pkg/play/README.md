@@ -27,11 +27,12 @@ A time is any clock in seconds that only goes forward, and nothing here reads on
 - **The view goes on between the game's frames**, of which there are 20 a second. `s.draw` takes any time, and `s.is_moving(now)` says whether another picture would differ from the last.
 - **Sound** is for an app with speakers, which says so with `hears: true`. `s.listen(mut piece)` fills a piece with what the player hears next.
 - **Music** is the track that the level or the game asks for, out of the game's own files. Only `listen` opens and decodes one, so an app without speakers never does.
+- **The way to another level** can take up to a second. An app that says `goes_aside: true` has a task run `play.guide(trips, arrivals)`, which also reads what the player sees and hears first, and calls `s.travel(trips, arrivals, now)` over and over. The game stands still until it's there, from the first level on. Meanwhile `listen` and `draw` work as ever, and `s.is_loading(now)` says when it takes so long that the player should know. Otherwise the session goes there by itself, and keeps the app waiting.
 - **An app's own settings and keys** go in with the commands that `Session.open` takes.
 
 | Folder | |
 |---|---|
-| [session/](session/session.blood) | A game that goes on, and what each key does to it |
+| [session/](session/session.blood) | A game that goes on, [the way to another level](session/trip.blood) and [the task for that](session/travel.blood), and what each key does to it |
 | [keys/](keys/keyboard.blood) | Which keys are down, and [what they do at first](keys/defaults.blood) |
 | [commands/](commands/commands.blood) | What the console runs, saves and configs |
 | [client/](client/client.blood) | What the player sees and does |
@@ -89,7 +90,7 @@ The music comes from the files that FTEQW and other engines take, but for these:
 - Only Ogg Vorbis plays. Of an MP3, an Opus, a FLAC or a WAV file the console says that it can't. If a folder has a track in several of these, the `.ogg` is the one that counts.
 - At `bgmvolume 0` the track waits, and goes on where it was. It takes no time then.
 
-A new level opens its track at once and lets the last one fade over a second meanwhile. Opening takes some 9 ms for the track of `e1m1` on an M4 Pro, and at the start of a level nobody misses them. After that, a 60th of a second of sound takes 36 µs with the decoding, and 0.12 ms at most. It could happen in the background, but Blood's tasks end with the block that began them, so the whole loop of the window would have to be inside of one.
+A new level opens its track at once and lets the last one fade over a second meanwhile. Opening takes some 9 ms for the track of `e1m1` on an M4 Pro, and at the start of a level nobody misses them. After that, a 60th of a second of sound takes 36 µs with the decoding, and 0.12 ms at most.
 
 The console follows FTEQW's, but for these:
 

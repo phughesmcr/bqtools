@@ -1,0 +1,165 @@
+namespace play
+
+/// A session whose app makes the trips itself.
+priv fn wanderer() -> Session needs { std.sys.Fs, qcvm.Console, Printed } fails { std.sys.IoError, engine.Error } {
+    let s = colourful_session()?
+    s.goes_aside = true
+    s.ears = .Some(Ears {})
+    s
+}
+
+priv fn Session.type_in(mut s: Session, line: str) needs { std.sys.Fs, qcvm.Console, Printed } {
+    s.commands.add(line, .Player)
+    s.run_commands(0.0)
+}
+
+/// Makes the trip that waits.
+priv fn Session.go_there(mut s: Session) needs { std.sys.Fs, qcvm.Console, Printed } fails { NotFound, engine.Error } {
+    let .Some(trip) = s.next_trip() else { fail NotFound {} }
+    let arrival = provide { std.tasks.Tasks.Deterministic } { trip.go() }
+    s.arrive(move arrival, 1.0)?
+}
+
+test "the game stands still while a level loads, and goes on there" {
+    provide { std.sys.MemFs, Printed.Console } {
+        let s = wanderer()?
+        s.type_in("map next; echo there")
+        assert s.is_away() && s.game.map == "start" && s.trip is .Some(_)
+        let clock = s.game.clock
+        assert !s.advance(0.5)? && s.game.clock == clock
+        // What the player asks for meanwhile is for the new level.
+        s.type_in("echo later")
+        assert s.client.messages.shown(0.5).is_empty()
+
+        s.go_there()?
+        assert !s.is_away() && s.game.map == "next" && s.trip is .None
+        s.run_commands(1.0)
+        assert s.client.messages.shown(1.0) == ["there", "later"]
+        assert s.advance(1.0)? && s.game.clock > clock
+    }
+}
+
+test "what a level looks and sounds like comes with it" {
+    provide { std.sys.MemFs, Printed.Console } {
+        let s = wanderer()?
+        s.type_in("map next")
+        s.go_there()?
+        assert s.inside.looks is .Some(.Ok(_))
+        // Nothing has to be read any more.
+        for file in ["maps/next.bsp", "gfx/palette.lmp"] { std.sys.Fs.remove("/id1/$file")? }
+        let picture = render.Picture.new(64, 40)
+        assert provide { std.tasks.Tasks.Deterministic } { s.draw(1.0, 1.0, mut picture) } is .Some(_)
+        let .Some(ears) = s.ears else { fail NotFound {} }
+        assert level_sounds(s.game).all { name => ears.known().contains(name) }
+
+        // On the map there's nothing to look at.
+        s.client.shows_map = true
+        s.type_in("map start")
+        s.go_there()?
+        assert s.inside.looks is .None
+    }
+}
+
+test "a level that can't be had leaves the game where it was" {
+    provide { std.sys.MemFs, Printed.Console } {
+        let s = wanderer()?
+        s.type_in("map nowhere")
+        s.go_there()?
+        assert !s.is_away() && s.game.map == "start"
+        assert s.client.messages.shown(1.0) == ["no map called nowhere"]
+        assert s.advance(1.0)?
+    }
+}
+
+test "a save loads on the way, too" {
+    provide { std.sys.MemFs, Printed.Console } {
+        let s = wanderer()?
+        s.type_in("save here; map next")
+        s.go_there()?
+        s.type_in("load here")
+        assert s.is_away() && s.game.map == "next"
+        s.go_there()?
+        assert s.game.map == "start" && s.client.messages.shown(1.0).any { line => line == "Loaded here" }
+        s.type_in("load nothing")
+        assert !s.is_away()
+    }
+}
+
+test "a session starts on its way to the first level" {
+    provide { std.sys.MemFs, Printed.Console } {
+        let s = first_steps("next", ["echo hello; skill 2"])?
+        assert s.is_away() && !s.has_level() && !s.is_running() && !s.advance(1.0)? && !s.is_loading(0.2) && s.is_loading(0.3)
+        s.go_there()?
+        assert s.game.map == "next" && !s.is_loading(9.0) && s.game.server.joined_players().len() == 1 && s.inside.looks is .Some(.Ok(_))
+        assert s.game.server.read_setting("skill") == 2.0 && s.advance(1.0)?
+        // Who isn't there yet can't be sent off by anything the configs say.
+        s = first_steps("start", ["map next"])?
+        s.go_there()?
+        assert s.game.map == "next"
+    }
+}
+
+/// A session with a menu whose app makes the trips itself, on the way to its first level.
+priv fn first_steps(map: str, commands: [str]) -> Session needs { std.sys.Fs, qcvm.Console, Printed } fails { std.sys.IoError, engine.Error } {
+    // That one writes the files.
+    let _ = colourful_session()?
+    let path = std.path.OsPath.from_str("/id1/progs.dat")
+    let files = engine.GameFiles.new(path, std.path.OsPath.from_str("/id1/maps/start.bsp"))
+    Session.start(engine.Game.new(engine.read_program(path)?, move files), Setup { map: .Some(map.clone()), has_menu: true, goes_aside: true, commands: commands.to_vec() }, 0.0)?
+}
+
+test "a first level that can't be had is no reason to stay away" {
+    provide { std.sys.MemFs, Printed.Console } {
+        // The command line gets the answer if there's no such level, and the console if the level is damaged.
+        let nowhere: Option<Session> = try first_steps("nowhere", [])
+        assert nowhere is .None
+        let s = first_steps("next", [])?
+        std.sys.Fs.write("/id1/maps/next.bsp", b"nothing".to_vec())?
+        s.go_there()?
+        assert !s.is_away() && !s.has_level() && s.client.cover == .Console && !s.client.messages.log.rows(80, 1).is_empty()
+        // Without a menu there's nothing left to do.
+        s = first_steps("start", [])?
+        s.menu = .None
+        std.sys.Fs.write("/id1/maps/start.bsp", b"nothing".to_vec())?
+        let there: Option<()> = try s.go_there()
+        assert there is .None
+    }
+}
+
+test "after a death a save that's no good leads to the start of the level" {
+    provide { std.sys.MemFs, Printed.Console } {
+        for (is_good, health) in [(true, 77.0f32), (false, 9.0)] {
+            let s = wanderer()?
+            s.type_in("give h 77; save here")
+            if !is_good { std.sys.Fs.write("/saves/here.sav", b"5\nnothing".to_vec())? }
+            s.game.server.vm.set_float(PLAYER, .Health, 0.0)?
+            let _ = s.advance(0.1)?
+            s.commands.add("restart", .Game)
+            s.run_commands(0.2)
+            s.go_there()?
+            if !is_good { s.go_there()? }
+            assert !s.is_away() && s.game.map == "start" && s.game.server.vm.float(PLAYER, .Health)? == health
+            assert s.last_save is .Some(_) == is_good
+        }
+    }
+}
+
+test "a task makes the trips, one after the other" {
+    provide { std.sys.MemFs, std.tasks.PoolTasks, Printed.Console } {
+        let s = wanderer()?
+        let trips: std.sync.Channel<Trip> = std.sync.Channel.new(1)
+        defer std.sync.Channel.release(move trips)
+        let arrivals: std.sync.Channel<Arrival> = std.sync.Channel.new(1)
+        defer std.sync.Channel.release(move arrivals)
+        scope {
+            let guiding = fork { guide(trips, arrivals) }
+            defer std.tasks.Task.join_ok(move guiding)
+            defer trips.close()
+            for map in ["next", "start", "next"] {
+                s.type_in("map $map")
+                while !s.travel(trips, arrivals, 1.0)? {}
+                assert s.game.map == map && !s.is_away()
+            }
+        }
+    }
+}

@@ -43,6 +43,11 @@ pub struct Session {
     autosaves: Autosave = Autosave {}
     /// The newest save of this level, or the one that it goes on from.
     last_save: Option<str> = .None
+    /// Whether the app makes the trips to other levels itself, and the next one for it to make.
+    pub goes_aside: bool = false
+    trip: Option<Trip> = .None
+    /// When the player left for another level, until the arrival there.
+    left: Option<f64> = .None
 }
 
 /// How a session starts.
@@ -59,6 +64,8 @@ pub struct Setup {
     pub hears: bool = false
     /// Whether the app can show the menu.
     pub has_menu: bool = false
+    /// Whether the app makes the trips to levels itself, as `Session.next_trip` says.
+    pub goes_aside: bool = false
     /// Console commands that run first, with the settings that only this app has.
     pub defaults: str = ""
     /// Console commands from the player, which run after the player's config.
@@ -87,6 +94,7 @@ pub fn Session.start(move game: engine.Game, setup: Setup, now: f64) -> Session 
     }
     s.set_up(setup.older, setup.commands, now)
     s.is_set_up = true
+    s.goes_aside = setup.goes_aside
     s.kept = s.config()
     if s.has_level() { return s }
     let asked = s.game.wanted_level()
@@ -94,12 +102,15 @@ pub fn Session.start(move game: engine.Game, setup: Setup, now: f64) -> Session 
         s.leave_level()
         return s
     }
-    s.enter(first, now) catch {
+    let goal = Goal.Level(first.clone())
+    // One that isn't there needs no trip to find that out.
+    if s.goes_aside && s.game.has_map(first) {
+        s.set_off(goal, now)
+        return s
+    }
+    s.settle(Trip.to(goal, s.game).go_alone(), now) catch {
         // A player who asked for it at the console finds the answer there.
-        error => if asked is .Some(_) && s.menu is .Some(_) {
-            s.leave_level()
-            s.refuse(error, now)
-        } else { fail error }
+        error => if asked is .Some(_) && s.menu is .Some(_) { s.refuse(goal, error, now) } else { fail error }
     }
     s
 }
@@ -107,23 +118,11 @@ pub fn Session.start(move game: engine.Game, setup: Setup, now: f64) -> Session 
 /// Whether there is a level. Without one there's only the menu, over the game's title.
 pub fn Session.has_level(s: Session) -> bool { !s.game.map.is_empty() }
 
-/// Goes on to a level. The player joins on the way to the first.
-priv fn Session.enter(mut s: Session, map: str, now: f64) needs { std.sys.Fs, qcvm.Console, Printed } fails { engine.Error } {
-    if s.game.server.joined_players().is_empty() && s.game.has_map(map) {
-        try { let _ = s.game.server.join("player", 0)? } catch {
-            kind => fail .Program { map: map.clone(), kind }
-        }
-    }
-    let loaded = s.game.enter(map)?
-    s.report(loaded.failures, now)
-    s.last_save = .None
-    s.show_level(now)
-}
-
 /// Shows the level that the game is on now.
 pub fn Session.show_level(mut s: Session, now: f64) needs { Printed } {
     s.client.enter(s.title_of(s.game.map))
     s.inside.stage = .None
+    s.inside.looks = .None
     s.autosaves = Autosave {}
     if s.ears.take() is .Some(ears) {
         ears.enter()
@@ -140,18 +139,13 @@ pub fn Session.leave_level(mut s: Session) {
     s.commands.forget(.Game)
     s.client.enter("")
     s.inside.stage = .None
+    s.inside.looks = .None
     if s.ears.take() is .Some(ears) {
         ears.enter()
         ears.music.stop()
         s.ears = .Some(move ears)
     }
     s.uncover()
-}
-
-/// Says why a level can't be had. The console does that where there's no level to go back to.
-priv fn Session.refuse(mut s: Session, error: engine.Error, now: f64) {
-    s.client.messages.say(readable(error.message()), now)
-    if !s.has_level() { s.put_cover(.Console) }
 }
 
 /// What the level calls itself, or the name of its file if it doesn't say.
@@ -163,14 +157,13 @@ priv fn Session.title_of(s: Session, map: str) -> str {
 /// Goes to the level that the game or a command asks for, if any does. If that can't be had, the game stays on this
 /// one.
 pub fn Session.follow(mut s: Session, now: f64) needs { std.sys.Fs, qcvm.Console, Printed } {
-    if !s.is_set_up { return }
+    if !s.is_set_up || s.is_away() { return }
     let .Some(map) = s.game.wanted_level() else { return }
-    if s.go_back(now) { return }
-    s.enter(map, now) catch { error => s.refuse(error, now) }
+    if !s.go_back(now) { s.set_off(.Level(map), now) }
 }
 
 /// Whether anything goes on by itself: the game, or commands that wait for a frame.
-pub fn Session.is_running(s: Session) -> bool { !s.client.is_paused() || !s.commands.is_empty() }
+pub fn Session.is_running(s: Session) -> bool { !s.is_away() && (!s.client.is_paused() || !s.commands.is_empty()) }
 
 /// Runs the frames that are due. It returns whether there is anything new to see.
 pub fn Session.advance(mut s: Session, now: f64) -> bool needs { std.sys.Fs, qcvm.Console, Printed } fails { engine.Error } {
@@ -184,6 +177,7 @@ pub fn Session.advance(mut s: Session, now: f64) -> bool needs { std.sys.Fs, qcv
         s.commands.start_frame()
         s.release_keys(now)
         s.run_commands(now)
+        if s.is_away() { break }
         if !s.client.is_paused() && s.has_level() { s.frame(now)? }
     }
     due > 0
@@ -270,7 +264,7 @@ priv fn Session.is_in_sight(s: Session, event: qcserver.Event) -> bool {
 priv fn Session.could_see(s: Session, place: qcvm.Vec3) -> bool { s.game.server.could_see(s.client.player, place) ?? true }
 
 /// Puts what went wrong among the messages. The game goes on, as it does in an engine.
-priv fn Session.report(mut s: Session, failures: [qcserver.Failure], now: f64) {
+fn Session.report(mut s: Session, failures: [qcserver.Failure], now: f64) {
     for failure in failures { s.complain(failure.fault.kind, now) }
 }
 

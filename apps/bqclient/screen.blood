@@ -5,6 +5,9 @@ namespace bqclient
 @derive(Copy)
 pub struct NoTerminal {}
 
+/// How long to wait for a key at most while a level loads, in seconds, as no key tells when it's there.
+priv const ROAD_WAIT: f64 = 0.01
+
 /// Plays a game in the terminal until the player quits or the terminal goes away. The terminal is as it was
 /// before, whichever way this ends.
 pub fn run_in_terminal(mut s: play.Session) needs { std.sys.Env, std.sys.Fs, std.tasks.Tasks, qcvm.Console, play.Printed, terminal.HostSys, std.os.Libc, std.os.ExitCleanup } fails { engine.Error, NoTerminal } {
@@ -13,7 +16,16 @@ pub fn run_in_terminal(mut s: play.Session) needs { std.sys.Env, std.sys.Fs, std
     let size = host.size()
     let screen = terminal.Screen.from_caps(terminal.caps_from_env(), .Dark, size.ws_col, size.ws_row)
     let flow = Flow {}
-    let played = try run(mut host, mut screen, mut flow, mut s)
+    let trips: std.sync.Channel<play.Trip> = std.sync.Channel.new(1)
+    defer std.sync.Channel.release(move trips)
+    let arrivals: std.sync.Channel<play.Arrival> = std.sync.Channel.new(1)
+    defer std.sync.Channel.release(move arrivals)
+    let played = scope {
+        let guiding = fork { play.guide(trips, arrivals) }
+        defer std.tasks.Task.join_ok(move guiding)
+        defer trips.close()
+        try run(mut host, mut screen, mut flow, mut s, trips, arrivals)
+    }
     take_answers(mut host, mut screen, mut flow)
     let _ = terminal.Host.close(move host)
     if !is_tty { fail NoTerminal {} }
@@ -25,21 +37,28 @@ pub fn run_in_terminal(mut s: play.Session) needs { std.sys.Env, std.sys.Fs, std
 /// The game and the drawing take turns here, though a level could be drawn while the game works on its next frame. On an
 /// M4 Pro a frame of the game takes 0.06 ms on average in `e1m1`, where drawing takes 2 ms on all cores. So there's nothing
 /// to gain, and like this no picture shows half a frame.
-priv fn run(mut host: terminal.Host, mut screen: terminal.Screen, mut flow: Flow, mut s: play.Session) needs { std.sys.Fs, std.tasks.Tasks, qcvm.Console, play.Printed, terminal.HostSys, std.os.Libc, std.os.ExitCleanup } fails { engine.Error } {
+priv fn run(mut host: terminal.Host, mut screen: terminal.Screen, mut flow: Flow, mut s: play.Session, trips: std.sync.Channel<play.Trip>, arrivals: std.sync.Channel<play.Arrival>) needs { std.sys.Fs, std.tasks.Tasks, qcvm.Console, play.Printed, terminal.HostSys, std.os.Libc, std.os.ExitCleanup } fails { engine.Error } {
     let bytes = [0u8; 256]
     let is_stale = true
     let sight = Sight {}
     let drawn: u64 = 0
+    let is_loading = false
     while host.is_tty() {
         let now = seconds(host.now())
         let palette = Palette.of(screen.look.depth)
         s.screen = if palette == .Rich { .Both } else { .OnlyMap }
         // While the game waits, a key or a new size brings the loop here.
         if s.advance(now)? || s.client.is_paused() { is_stale = true }
+        if s.travel(trips, arrivals, now)? { is_stale = true }
+        if s.is_loading(now) != is_loading {
+            is_loading = !is_loading
+            is_stale = true
+        }
         if (is_stale || s.is_moving(now)) && now >= flow.opens() {
             flow.begin(picture_rate(mut s), now)
             sight.look(mut s, room_on(screen, host.size()), now)
             paint(s.client, sight.picture(), mut screen.grid, palette, now)
+            if is_loading { paint_loading(mut screen.grid, palette) }
             if s.client.cover == .Console { paint_console(s.client.messages.log, s.prompt, mut screen.grid, palette) }
             is_stale = false
             drawn += 1
@@ -50,6 +69,7 @@ priv fn run(mut host: terminal.Host, mut screen: terminal.Screen, mut flow: Flow
 
         let next = s.next_change()
         if is_stale || s.is_moving(now) { next = std.f64.min(next, flow.opens()) }
+        if s.is_away() { next = std.f64.min(next, now + ROAD_WAIT) }
         host.sync_input_deadline(screen.esc_due)
         let got = host.read(screen.wait_deadline(if next < std.f64.INFINITY { nanoseconds(next) } else { 0 }), mut bytes)
         if got < 0 { return }
