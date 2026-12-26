@@ -185,7 +185,7 @@ We tried the free demo of Quake II from 1997, all three levels of it. For Half-L
 
 ## The view
 
-On a Mac, the graphics card draws the level, with [card](../../pkg/card/README.md). Elsewhere, or if the card can't, [render](../../pkg/render/README.md) does it in software and on every core. The two pictures are the same but for a pixel here and there. "Drawn by" in the menu, or `vid_renderer` in the console, says which of them you want. The game runs in 72 frames a second and the view goes on between them, as often as the display shows a new picture. So a key does something within a 72nd of a second, and shows a 72nd later.
+On a Mac, the graphics card draws the level, with [card](../../pkg/card/README.md). Elsewhere, or if the card can't, [render](../../pkg/render/README.md) does it in software and on every core. The two pictures are the same but for a pixel here and there. "Drawn by" in the menu, or `vid_renderer` in the console, says which of them you want. The menu has the lines about the card only where there is one. The game runs in 72 frames a second and the view goes on between them, as often as the display shows a new picture. So a key does something within a 72nd of a second, and shows a 72nd later.
 
 Nearly all [settings of bqclient](../bqclient/README.md#the-view) work here as well, such as `fov`, `gamma`, `contrast` and `gl_texturemode`, for smooth textures. These are different:
 
