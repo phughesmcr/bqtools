@@ -40,7 +40,7 @@ These are the differences:
 
 - `random()` has a fixed seed, so runs repeat exactly.
 - A fault in one entity's code is recorded and the level goes on. FTEQW ends the game.
-- Client code (`csprogs.dat`) doesn't run yet. `checkextension` only admits to what works.
+- `checkextension` only admits to what works. A game's code for the player's side, its `csprogs.dat`, runs in [qcclient](../qcclient/README.md).
 - There is room for 16 players at most, and exactly as many as `maxplayers` says.
 - The `pause` command goes to the host.
 - Quad damage and the pentagram glow blue and red in every game. FTEQW leaves the one yellow glow that the rerelease's Capture the Flag has for both.

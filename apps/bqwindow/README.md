@@ -162,10 +162,12 @@ If a level can't be drawn, because the game has no palette for example, the wind
 
 It's the game's own, out of the pictures in its `gfx.wad`: armour, face, health, ammunition, weapons, keys, powers and runes. Those of the two mission packs have their own weapons and items on it. The end of a level and of an episode show the game's pictures too. Each texel is a whole number of pixels, so it all stays crisp.
 
+Many mods draw the bar themselves, with a `csprogs.dat`. Then theirs shows, over all of the level, and at the end of a level their counts if they have any. We tried Arcane Dimensions, Alkaline and Copper. `cl_nocsqc 1` goes back to the one here, from the next level on.
+
 | Setting | At first | |
 |---|---|---|
 | `cl_sbar` | 1 | 1 is the bar below the level. With 2 the level shows through its ground, and with 0 there's no ground. 3 has names and bars instead, with how many monsters and secrets there are |
-| `cl_sbaralpha` | 0.75 | With `cl_sbar 2`, how much the ground hides, from 0 to 1 |
+| `scr_sbaralpha` | 0.75 | With `cl_sbar 2` and in most mods, how much the ground hides, from 0 to 1 |
 | `viewsize` | 100 | At 110 the row with the weapons makes room for the level, and at 120 all of the bar. `+` and `-` change it |
 | `scr_sbarscale` | 0 | How many pixels a texel of the bar is wide. 0 goes by the size of the window |
 | `scr_menuscale` | 0 | The same for the menu and the pictures at the end of a level |

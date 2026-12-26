@@ -1,0 +1,170 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Follows pr_csqc.c and cl_parse.c in FTEQW. Copyright id Software and others: see COPYRIGHT.
+
+/// What a player's machine knows of the game at a moment, and what programs can ask about it.
+namespace qcclient
+
+/// What the program is told before it draws. A server's own view of a player has most of it.
+pub struct Moment {
+    /// The time in the level.
+    pub time: f64
+    /// The time on the player's own clock, which goes on while the game waits.
+    pub clock: f64
+    pub player: qcvm.Entity
+    pub status: qcserver.Status
+    pub progress: qcserver.Progress
+    /// What the program on the server wants this one to know.
+    pub stats: Vec<(u64, qcserver.StatValue)> = []
+    pub ending: Option<Ending> = .None
+    /// Everyone's place, in order. One that nobody has is without a name.
+    pub players: Vec<Player> = []
+    /// Whether this is a recording.
+    pub is_recorded: bool = false
+    /// Whether the game runs on this machine.
+    pub is_host: bool = true
+}
+
+/// The end of a level.
+@derive(Copy, Eq, Show)
+pub struct Ending {
+    /// Whether there's a text to read, and not the counts.
+    pub is_story: bool
+    /// The time in the level when it ended.
+    pub since: f64
+}
+
+@derive(Eq, Show)
+pub struct Player {
+    pub name: Vec<u8> = []
+    /// The shirt in the upper four bits, and the trousers in the lower.
+    pub colours: u8 = 0
+    pub frags: i32 = 0
+    /// How long the way to the server and back takes, in milliseconds.
+    pub ping: u32 = 0
+    pub is_spectator: bool = false
+}
+
+/// What programs ask with `getstatf` and the like, by number: the engine's own numbers.
+priv fn Moment.whole(m: Moment, number: u64) -> i32 {
+    match number {
+        0 => m.status.health
+        1 => m.frags()
+        2 => if m.status.weapon_model is .Some(model) { model.index.to_i32() } else { 0 }
+        3 => m.status.ammo
+        4 => m.status.armour
+        5 => m.status.weapon_frame
+        6 => m.status.shells
+        7 => m.status.nails
+        8 => m.status.rockets
+        9 => m.status.cells
+        10 => m.status.weapon
+        11 => m.progress.secrets
+        12 => m.progress.monsters
+        13 => m.progress.found
+        14 => m.progress.killed
+        15 => m.status.items
+        _ => 0
+    }
+}
+
+priv fn Moment.frags(m: Moment) -> i32 {
+    let place = m.player.index.to_u64() - 1
+    if place < m.players.len() { m.players[place].frags } else { 0 }
+}
+
+/// What the program on the server says for a number, if it says anything. Texts have numbers of their own.
+priv fn Moment.told(m: Moment, number: u64, is_text: bool) -> Option<qcserver.StatValue> {
+    for (other, value) in m.stats {
+        if other == number && (value is .Text(_)) == is_text { return .Some(value.clone()) }
+    }
+    .None
+}
+
+priv fn Moment.stat(m: Moment, number: u64) -> qcserver.StatValue { m.told(number, false) ?? .Whole(m.whole(number)) }
+
+/// The players by their frags, the best first, without those who only watch.
+priv fn Moment.ranking(m: Moment) -> Vec<u64> {
+    let ranking = [place for place in 0..m.players.len() if !m.players[place].name.is_empty() && !m.players[place].is_spectator]
+    ranking.sort_by_key { place => -m.players[place].frags.to_i64() }
+    ranking
+}
+
+fn Client.run_clients(mut c: Client, call: qcvm.ClientCall) fails { qcvm.Fault.Kind } {
+    match call {
+        .GetStatI => c.host.vm.return_word(c.asked_whole().to_u32())
+        .GetStatF => c.host.vm.return_float(c.asked_number())
+        .GetStatS => match c.moment.told(c.asked_stat(), true) {
+            .Some(.Text(text)) => c.host.vm.return_text(text.clone())?
+            _ => c.host.vm.return_word(0)
+        }
+        .CPrint => c.notices.push(c.host.vm.joined_text(0)?)
+        .GetPlayerKeyValue => {
+            let text = c.asked_about_player()?
+            if text.is_empty() { c.host.vm.return_word(0) } else { c.host.vm.return_text(text)? }
+        }
+        .GetPlayerKeyFloat => {
+            let text = c.asked_about_player()?
+            let otherwise = if c.host.vm.arg_count() > 2 { c.host.vm.arg_float(2) } else { 0.0 }
+            c.host.vm.return_float(if text.is_empty() { otherwise } else { words.atof(text) })
+        }
+        .IsDemo => c.host.vm.return_bool(c.moment.is_recorded)
+        .IsServer => c.host.vm.return_bool(c.moment.is_host)
+    }
+}
+
+/// The number of the stat that the first argument asks for. There are none above 255, and one below zero is none either.
+priv fn Client.asked_stat(c: Client) -> u64 { if c.host.vm.arg_int(0) < 0 { std.u64.MAX } else { c.host.vm.arg_int(0).to_u64() } }
+
+priv fn Client.asked_whole(c: Client) -> i32 {
+    match c.moment.stat(c.asked_stat()) {
+        .Whole(x) => x
+        .Number(x) => x.to_i32()
+        .Text(_) => 0
+    }
+}
+
+/// `getstatf`: a stat as a number, or some of its bits.
+priv fn Client.asked_number(c: Client) -> f32 {
+    if c.host.vm.arg_count() < 2 {
+        return match c.moment.stat(c.asked_stat()) {
+            .Whole(x) => x.to_f32()
+            .Number(x) => x
+            .Text(_) => 0.0
+        }
+    }
+    let first = std.num.clamp(c.host.vm.arg_int(1), 0, 31).to_u32()
+    let count = if c.host.vm.arg_count() > 2 { std.num.clamp(c.host.vm.arg_int(2), 0, 32).to_u64() } else { 1 }
+    (c.asked_whole().to_u32().to_u64() >> first & (1u64 << count) - 1).to_f32()
+}
+
+/// What the program asks about a player, as text. A number below zero is a place in the ranking, from -1 on.
+priv fn Client.asked_about_player(c: Client) -> Vec<u8> fails { qcvm.Fault.Kind } {
+    let asked = c.host.vm.arg_int(0)
+    let ranking = if asked < 0 { c.moment.ranking() } else { [] }
+    let place = if asked >= 0 { asked.to_u64() } else {
+        let rank = (-1 - asked).to_u64()
+        if rank >= ranking.len() { return [] }
+        ranking[rank]
+    }
+    if place >= c.moment.players.len() || c.moment.players[place].name.is_empty() { return [] }
+    let player = c.moment.players[place]
+    let (shirt, trousers) = (player.colours >> 4, player.colours & 15)
+    let text = match c.host.vm.arg_text(1)? {
+        "name" => return player.name.clone()
+        "frags" => "${player.frags}"
+        "ping" => "${player.ping}"
+        "topcolor" => "$shirt"
+        "bottomcolor" | "team" => "$trousers"
+        "colors" => "${player.colours}"
+        "topcolor_rgb" => colour_text(c.gallery.shirt(shirt))
+        "bottomcolor_rgb" => colour_text(c.gallery.shirt(trousers))
+        // The entity that the player is.
+        "viewentity" | "userid" => "${place + 1}"
+        "*spectator" | "spectator" => if player.is_spectator { "1" } else { "" }
+        _ => ""
+    }
+    std.bytes.of_str(text)
+}
+
+/// A colour as `stov` reads it.
+priv fn colour_text(colour: [f32; 3]) -> str { "'${qcvm.float_text(colour[0])} ${qcvm.float_text(colour[1])} ${qcvm.float_text(colour[2])}'" }

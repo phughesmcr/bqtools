@@ -1,0 +1,143 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Follows pr_csqc.c in FTEQW, and cl_main.c, sbar.c and pr_edict.c in Ironwail. Copyright id Software and others: see COPYRIGHT.
+
+/// The client: a program that runs on a player's own machine, and what it needs there.
+///
+/// Such a program knows nothing of the game but what it's told. It asks for that, and draws on a page.
+namespace qcclient
+
+/// How long one call may take, in statements. Everything a program draws should be there within a frame.
+priv const STEP_LIMIT: u64 = 20_000_000
+
+pub struct Client {
+    /// The program has a server of its own around it, without a level. So it does sums, reads files and sets settings just as
+    /// the game's own program does.
+    pub host: qcserver.Server
+    pub gallery: Gallery
+    pub page: Page = Page {}
+    /// Text that the program wants in the middle of the screen, until somebody takes it.
+    pub notices: Vec<Vec<u8>> = []
+    moment: Moment
+    /// The start of a line that the program will get.
+    unfinished: Vec<u8> = []
+}
+
+/// Where the program starts.
+pub struct Setting {
+    /// The file of the level, without a folder or an ending, and what it calls itself.
+    pub map: str
+    pub title: Vec<u8> = []
+    /// How many can play.
+    pub seats: u64 = 1
+    /// The engine's name.
+    pub engine: str = ""
+}
+
+/// What to draw.
+@derive(Copy, Eq, Show)
+pub struct Wish {
+    /// How large the page is, in units of the program's own. Status bars count on 320 at least.
+    pub size: Spot
+    /// Whether the player wants to see how everyone does.
+    pub shows_scores: bool = false
+}
+
+/// Whether the program has anything for a player's machine.
+pub fn is_for_players(program: progs.Program) -> bool {
+    for hook in [qcvm.Hook.DrawHud, .DrawScores] { if program.find_function(hook.name()) is .Some(_) { return true } }
+    false
+}
+
+/// Starts a program on a level. It reads files from `folders`, and shares the settings of `game`.
+pub fn Client.start(move program: progs.Program, folders: qcvm.Folders, setting: Setting, move moment: Moment, mut game: qcserver.Server) -> Client needs { qcvm.Console } fails { qcvm.Fault } {
+    let c = Client { host: qcserver.Server.new(move program), gallery: Gallery.open(folders), moment }
+    c.host.vm.folders = folders.clone()
+    c.host.vm.clock = game.vm.clock
+    c.host.vm.step_limit = STEP_LIMIT
+    try { c.set_up(setting, game)? } catch {
+        kind => fail c.host.vm.stop(move kind)
+    }
+    let _ = c.run(.ClientInit, mut game) { mut vm =>
+        // The version of what programs and engines agree on, and the engine's own.
+        vm.globals.set_float(progs.parm(0), 1.0)
+        vm.globals.set_word(progs.parm(1), vm.strings.add(std.bytes.of_str(setting.engine)))
+        vm.globals.set_float(progs.parm(2), 1.0)
+    }?
+    c
+}
+
+/// Tells the program where it is. What it has no variable for, it doesn't want to know.
+priv fn Client.set_up(mut c: Client, setting: Setting, game: qcserver.Server) fails { qcvm.Fault.Kind } {
+    let map = c.host.vm.strings.keep(std.bytes.of_str(setting.map))
+    if c.host.vm.find_global(.Mapname) is .Some(at) { c.host.vm.globals.set_word(at, map) }
+    for (field, text) in [(qcvm.Field.Message, setting.title.clone()), (.Model, std.bytes.of_str("maps/${setting.map}.bsp"))] {
+        let handle = c.host.vm.strings.keep(text.clone())
+        if c.host.vm.has_field(field) { c.host.vm.set_word(qcvm.WORLD, field, handle)? }
+    }
+    c.host.vm.set_optional(.Maxclients, setting.seats.to_f32())
+    c.host.vm.set_optional(.PlayerLocalentnum, c.moment.player.index.to_f32())
+    c.host.vm.set_optional(.PlayerLocalnum, c.moment.player.index.to_f32() - 1.0)
+    for (global, name) in [(qcvm.Global.Deathmatch, "deathmatch"), (.Coop, "coop")] { c.host.vm.set_optional(global, words.atof(game.setting_text(name))) }
+}
+
+/// Whether the program draws the status bar, so that nobody else should.
+pub fn Client.has_bar(c: Client) -> bool { c.host.vm.hook(.DrawHud) is .Some(_) }
+
+/// Whether the program draws the end of a level.
+pub fn Client.has_scores(c: Client) -> bool { c.host.vm.hook(.DrawScores) is .Some(_) }
+
+/// Lets the program draw. What it draws is on the page afterwards.
+pub fn Client.draw(mut c: Client, move moment: Moment, wish: Wish, mut game: qcserver.Server) needs { qcvm.Console } fails { qcvm.Fault } {
+    c.tell(move moment)
+    c.page.clear(wish.size)
+    // As in Ironwail, the end of a level has no bar.
+    if c.moment.ending is .None { let _ = c.run(.DrawHud, mut game) { mut vm => pass_wish(mut vm, wish) }? }
+    c.page.clip = .None
+    let _ = c.run(.DrawScores, mut game) { mut vm => pass_wish(mut vm, wish) }?
+}
+
+priv fn pass_wish(mut vm: qcvm.Vm, wish: Wish) {
+    vm.globals.set_vector(progs.parm(0), qcvm.vec3(wish.size.x, wish.size.y, 0.0))
+    vm.globals.set_bool(progs.parm(1), wish.shows_scores)
+    vm.globals.set_vector(progs.parm(2), qcvm.vec3(0.0, 0.0, 0.0))
+}
+
+/// Takes in how things are now.
+priv fn Client.tell(mut c: Client, move moment: Moment) {
+    let passed = std.f64.max(moment.clock - c.moment.clock, 0.0)
+    let time = moment.time.to_f32()
+    c.host.vm.time = moment.time
+    c.host.vm.set_optional(.Time, time)
+    c.host.vm.set_optional(.Frametime, passed.to_f32())
+    c.host.vm.set_optional(.Clframetime, passed.to_f32())
+    c.host.vm.set_optional(.Cltime, moment.clock.to_f32())
+    c.host.vm.set_optional(.Intermission, if moment.ending is .Some(ending) { if ending.is_story { 2.0 } else { 1.0 } } else { 0.0 })
+    c.host.vm.set_optional(.IntermissionTime, if moment.ending is .Some(ending) { ending.since.to_f32() } else { 0.0 })
+    c.host.vm.set_optional(.TotalMonsters, moment.progress.monsters.to_f32())
+    c.host.vm.set_optional(.TotalSecrets, moment.progress.secrets.to_f32())
+    c.moment = moment
+}
+
+/// Runs a function of the program's, if it has it, with the settings of `game`. `pass` puts the arguments in place.
+fn Client.run(mut c: Client, hook: qcvm.Hook, mut game: qcserver.Server, pass: (mut qcvm.Vm) -> ()) -> bool needs { qcvm.Console } fails { qcvm.Fault } {
+    let .Some(f) = c.host.vm.hook(hook) else { return false }
+    pass(mut c.host.vm)
+    c.host.take_settings(game.lend_settings())
+    defer game.take_settings(c.host.lend_settings())
+    try { c.nest(f)? } catch {
+        kind => fail c.host.vm.stop(move kind)
+    }
+    true
+}
+
+/// Runs function `f` until it returns, doing what it asks for on the way.
+priv fn Client.nest(mut c: Client, f: u32) needs { qcvm.Console } fails { qcvm.Fault.Kind } {
+    c.host.vm.start(f)?
+    while c.host.vm.resume()? is .Some(builtin) {
+        match builtin {
+            .Drawing(call) => c.run_drawing(call)?
+            .Clients(call) => c.run_clients(call)?
+            other => c.host.builtin(other)?
+        }
+    }
+}

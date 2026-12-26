@@ -1,0 +1,323 @@
+/// Paints a page for a screen, at any size.
+///
+/// A picture that becomes larger stays sharp: each of its texels is a box, and a pixel takes as much of each box as it
+/// covers. So all is crisp at whole sizes, even at others, and smooth where a picture shrinks.
+namespace qcclient
+
+/// How often all of the screen can be painted over in one go. A program that wants more would take too long.
+priv const MOST_LAYERS: u64 = 32
+
+/// The most texels that one pixel is made from, along each side.
+priv const MOST_TEXELS: f32 = 16.0
+
+/// How much of a texel is too little to count.
+priv const TOUCH: f32 = 0.001
+
+priv const LETTERS_IN_ROW: u8 = 16
+
+/// How many texels a letter is wide and high.
+priv const LETTER: f32 = 8.0
+
+/// What to lay over a screen: the box around all that a page shows.
+pub struct Overlay {
+    /// Where it goes, in pixels from the upper left corner.
+    pub left: u64 = 0
+    pub top: u64 = 0
+    pub width: u64 = 0
+    pub height: u64 = 0
+    /// How many pixels wide and high each of these is.
+    pub times: u64 = 1
+    /// Row by row from the top, with red in the lowest byte, then green, blue, and how much it hides what's behind it.
+    pub pixels: Vec<u32> = []
+}
+
+/// The pixels that something covers. The last ones are outside.
+@derive(Copy)
+priv struct Cover { left: u64, top: u64, right: u64, bottom: u64 }
+
+priv fn Cover.is_empty(c: Cover) -> bool { c.left >= c.right || c.top >= c.bottom }
+
+priv fn Cover.pixels(c: Cover) -> u64 { (c.right - c.left) * (c.bottom - c.top) }
+
+/// `x` or the closest to it from `low` to `high`. What isn't a number is the lowest.
+priv fn held(x: f32, low: f32, high: f32) -> f32 { if !(x > low) { low } else if x > high { high } else { x } }
+
+/// The first pixel with its middle at or after a place, but none beyond `end`.
+priv fn first_pixel(at: f32, end: u64) -> u64 { held((at - 0.5).ceil(), 0.0, end.to_f32()).to_u64() }
+
+/// The pixels of a screen of this size that a mark covers, with `scale` of them to each unit of the page.
+priv fn Mark.cover(m: Mark, scale: f32, width: u64, height: u64) -> Cover {
+    let (left, right) = (std.f32.min(m.across.x, 0.0) + std.f32.min(m.down.x, 0.0) + m.corner.x, std.f32.max(m.across.x, 0.0) + std.f32.max(m.down.x, 0.0) + m.corner.x)
+    let (top, bottom) = (std.f32.min(m.across.y, 0.0) + std.f32.min(m.down.y, 0.0) + m.corner.y, std.f32.max(m.across.y, 0.0) + std.f32.max(m.down.y, 0.0) + m.corner.y)
+    if m.clip is .Some(clip) {
+        left = std.f32.max(left, clip.low.x)
+        right = std.f32.min(right, clip.high.x)
+        top = std.f32.max(top, clip.low.y)
+        bottom = std.f32.min(bottom, clip.high.y)
+    }
+    Cover {
+        left: first_pixel(left * scale, width)
+        right: first_pixel(right * scale, width)
+        top: first_pixel(top * scale, height)
+        bottom: first_pixel(bottom * scale, height)
+    }
+}
+
+/// Paints the page for a screen that has `scale` pixels for each of its units. Most status bars have a texel on every unit, and
+/// then the overlay has a pixel for each, which shows the same and takes far less time.
+pub fn Page.paint(p: Page, gallery: Gallery, scale: f32) -> Overlay {
+    if scale <= 1.0 || scale != scale.floor() || !(p.marks.all { mark => mark.is_coarse(gallery) }) { return p.paint_finely(gallery, scale) }
+    let o = p.paint_finely(gallery, 1.0)
+    let times = scale.to_u64()
+    Overlay { left: o.left * times, top: o.top * times, times, ..o }
+}
+
+/// Whether nothing of a mark is finer than a unit: its edges are on whole ones, and so are those of its texels.
+priv fn Mark.is_coarse(m: Mark, gallery: Gallery) -> bool {
+    if !m.is_upright() || !(m.clip ?? WHOLE).is_whole() || !(Area { low: m.corner, high: m.corner.add(m.across).add(m.down) }).is_whole() { return false }
+    let texels = match m.ink {
+        .Plain => return true
+        .Letter(_) => Spot { x: LETTER, y: LETTER }
+        .Picture(number) => {
+            let size = gallery.pictures[number].size()
+            let (low, high) = (Spot { x: m.part.low.x * size.x, y: m.part.low.y * size.y }, Spot { x: m.part.high.x * size.x, y: m.part.high.y * size.y })
+            if !(Area { low, high }).is_whole() { return false }
+            Spot { x: (high.x - low.x).abs(), y: (high.y - low.y).abs() }
+        }
+    }
+    is_multiple(m.across.x, texels.x) && is_multiple(m.down.y, texels.y)
+}
+
+priv fn Area.is_whole(a: Area) -> bool { [a.low.x, a.low.y, a.high.x, a.high.y].all { side => side == side.floor() } }
+
+priv fn is_multiple(length: f32, of: f32) -> bool { of > 0.0 && (length / of) == (length / of).floor() }
+
+/// The same with a pixel in the overlay for each of the screen.
+fn Page.paint_finely(p: Page, gallery: Gallery, scale: f32) -> Overlay {
+    let (width, height) = ((p.size.x * scale).to_u64(), (p.size.y * scale).to_u64())
+    let marks = [mark.snapped(scale) for mark in p.marks]
+    let covers = [mark.cover(scale, width, height) for mark in marks]
+    let all = Cover { left: width, top: height, right: 0, bottom: 0 }
+    for cover in covers {
+        if cover.is_empty() { continue }
+        all.left = std.num.min(all.left, cover.left)
+        all.top = std.num.min(all.top, cover.top)
+        all.right = std.num.max(all.right, cover.right)
+        all.bottom = std.num.max(all.bottom, cover.bottom)
+    }
+    if all.is_empty() { return Overlay {} }
+    let o = Overlay { left: all.left, top: all.top, width: all.right - all.left, height: all.bottom - all.top, pixels: Vec.filled(all.pixels(), 0u32) }
+    let room = width * height * MOST_LAYERS
+    for i in 0..covers.len() {
+        if covers[i].is_empty() { continue }
+        if covers[i].pixels() > room { break }
+        room -= covers[i].pixels()
+        o.lay(marks[i], covers[i], scale, gallery)
+    }
+    o
+}
+
+/// Whether its sides are upright.
+priv fn Mark.is_upright(m: Mark) -> bool { m.across.y == 0.0 && m.down.x == 0.0 }
+
+/// The mark with its edges between pixels, if it's upright. So letters are as sharp wherever they are, and what fits together
+/// has no gaps.
+priv fn Mark.snapped(m: Mark, scale: f32) -> Mark {
+    if !m.is_upright() { return m.clone() }
+    let corner = Spot { x: snap(m.corner.x, scale), y: snap(m.corner.y, scale) }
+    let across = Spot { x: snap(m.corner.x + m.across.x, scale) - corner.x }
+    Mark { corner, across, down: Spot { y: snap(m.corner.y + m.down.y, scale) - corner.y }, ..m }
+}
+
+priv fn snap(at: f32, scale: f32) -> f32 { (at * scale).round() / scale }
+
+/// Paints one mark over the others.
+priv fn Overlay.lay(mut o: Overlay, mark: Mark, cover: Cover, scale: f32, gallery: Gallery) {
+    match mark.ink {
+        .Plain => o.put(gallery.blank, WHOLE, mark, cover, scale)
+        .Picture(number) => o.put(gallery.pictures[number], mark.part, mark, cover, scale)
+        .Letter(letter) => if !gallery.letters.pixels.is_empty() { o.put(gallery.letters, cell_of(letter), mark, cover, scale) }
+    }
+}
+
+/// Puts a part of a picture where the mark is.
+priv fn Overlay.put(mut o: Overlay, picture: Picture, part: Area, mark: Mark, cover: Cover, scale: f32) {
+    let grid = Grid.of(mark, scale)
+    let sample = Sample.of(picture, part, grid)
+    let brush = Brush.of(mark.look)
+    if !mark.is_upright() { return o.put_turned(picture, cover, grid, sample, brush) }
+    // All pixels in a column show the same texels across, and all in a row the same ones down.
+    let columns = [sample.across(grid.start.x + x.to_f32() * grid.right.x) for x in cover.left..cover.right]
+    for y in cover.top..cover.bottom {
+        let row = sample.down(grid.start.y + y.to_f32() * grid.down.y)
+        let first = (y - o.top) * o.width + cover.left - o.left
+        for i in 0..columns.len() { o.pixels[first + i] = brush.over(picture.mean(columns[i], row), o.pixels[first + i]) }
+    }
+}
+
+priv fn Overlay.put_turned(mut o: Overlay, picture: Picture, cover: Cover, grid: Grid, sample: Sample, brush: Brush) {
+    for y in cover.top..cover.bottom {
+        let (u, v) = (grid.start.x + y.to_f32() * grid.down.x, grid.start.y + y.to_f32() * grid.down.y)
+        for x in cover.left..cover.right {
+            let (across, down) = (u + x.to_f32() * grid.right.x, v + x.to_f32() * grid.right.y)
+            // It doesn't fill the box around it.
+            if !(across >= 0.0 && across < 1.0 && down >= 0.0 && down < 1.0) { continue }
+            let at = (y - o.top) * o.width + x - o.left
+            o.pixels[at] = brush.over(picture.mean(sample.across(across), sample.down(down)), o.pixels[at])
+        }
+    }
+}
+
+/// Where a letter is in the sheet of them.
+priv fn cell_of(letter: u8) -> Area {
+    let side = 1.0 / LETTERS_IN_ROW.to_f32()
+    let low = Spot { x: (letter % LETTERS_IN_ROW).to_f32() * side, y: (letter / LETTERS_IN_ROW).to_f32() * side }
+    Area { low, high: low.add(Spot { x: side, y: side }) }
+}
+
+/// How far each pixel is across a mark and down it, where its sides count as 1.
+@derive(Copy)
+priv struct Grid {
+    /// At the upper left corner of the screen.
+    start: Spot
+    /// From one pixel to the next on its right, and to the one below.
+    right: Spot
+    down: Spot
+}
+
+priv fn Grid.of(m: Mark, scale: f32) -> Grid {
+    let size = (m.across.x * m.down.y - m.across.y * m.down.x) * scale
+    let right = Spot { x: m.down.y / size, y: -m.across.y / size }
+    let down = Spot { x: -m.down.x / size, y: m.across.x / size }
+    // The middle of the first pixel counts.
+    let (x, y) = (0.5 - m.corner.x * scale, 0.5 - m.corner.y * scale)
+    Grid { start: Spot { x: x * right.x + y * down.x, y: x * right.y + y * down.y }, right, down }
+}
+
+/// How to take a pixel's colour from a part of a picture.
+@derive(Copy)
+priv struct Sample {
+    /// Where the part starts and how large it is, in texels. One that is mirrored has a size below nothing.
+    from: Spot
+    size: Spot
+    /// Its first texel, and the ones after its last.
+    low: Spot
+    high: Spot
+    /// Half of what a pixel covers, in texels.
+    reach: Spot
+}
+
+priv fn Sample.of(p: Picture, part: Area, grid: Grid) -> Sample {
+    let all = p.size()
+    let (from, end) = (Spot { x: part.low.x * all.x, y: part.low.y * all.y }, Spot { x: part.high.x * all.x, y: part.high.y * all.y })
+    let size = Spot { x: end.x - from.x, y: end.y - from.y }
+    let reach = Spot { x: size.x * (grid.right.x.abs() + grid.down.x.abs()), y: size.y * (grid.right.y.abs() + grid.down.y.abs()) }
+    // There's always a texel, even for a part that's outside.
+    let low = Spot { x: held(std.f32.min(from.x, end.x).floor(), 0.0, all.x - 1.0), y: held(std.f32.min(from.y, end.y).floor(), 0.0, all.y - 1.0) }
+    Sample {
+        from
+        size
+        low
+        high: Spot { x: held(std.f32.max(from.x, end.x).ceil(), low.x + 1.0, all.x), y: held(std.f32.max(from.y, end.y).ceil(), low.y + 1.0, all.y) }
+        reach: Spot { x: std.f32.min(reach.x.abs(), MOST_TEXELS) / 2.0, y: std.f32.min(reach.y.abs(), MOST_TEXELS) / 2.0 }
+    }
+}
+
+/// The texels that a pixel covers whose middle is this far across the part.
+priv fn Sample.across(s: Sample, share: f32) -> Span { Span.of(s.from.x + share * s.size.x, s.reach.x, s.low.x, s.high.x) }
+
+/// The same for one that is this far down.
+priv fn Sample.down(s: Sample, share: f32) -> Span { Span.of(s.from.y + share * s.size.y, s.reach.y, s.low.y, s.high.y) }
+
+/// The colour that a pixel gets from the texels that it covers. One that hides more counts for more.
+priv fn Picture.mean(p: Picture, columns: Span, rows: Span) -> u32 {
+    if columns.is_single() && rows.is_single() { return p.pixels[rows.first * p.width + columns.first] }
+    let sums = [0.0f32; 4]
+    for y in rows.first..=rows.last {
+        for x in columns.first..=columns.last {
+            let texel = p.pixels[y * p.width + x]
+            let share = rows.share(y) * columns.share(x) * (texel >> 24).to_f32()
+            for i in 0..3 { sums[i] += (texel >> (i * 8).to_u32() & 255).to_f32() * share }
+            sums[3] += share
+        }
+    }
+    if sums[3] <= 0.0 { return 0 }
+    let alpha = sums[3] / (rows.length() * columns.length())
+    (sums[0] / sums[3]).round().to_u32() | (sums[1] / sums[3]).round().to_u32() << 8 | (sums[2] / sums[3]).round().to_u32() << 16 | alpha.round().to_u32() << 24
+}
+
+/// The texels that a pixel covers along one side of a picture.
+@derive(Copy)
+priv struct Span {
+    low: f32
+    high: f32
+    first: u64
+    last: u64
+}
+
+priv fn Span.of(middle: f32, reach: f32, low: f32, high: f32) -> Span {
+    // What's outside of the part looks like its edge.
+    let from = held(middle - reach + TOUCH, low, high - TOUCH)
+    let to = held(middle + reach - TOUCH, from, high - TOUCH)
+    Span { low: from, high: to, first: from.to_u64(), last: to.to_u64() }
+}
+
+priv fn Span.is_single(s: Span) -> bool { s.first == s.last }
+
+priv fn Span.length(s: Span) -> f32 { std.f32.max(s.high - s.low, TOUCH) }
+
+/// How much of it is on one texel.
+priv fn Span.share(s: Span, texel: u64) -> f32 {
+    if s.is_single() { return s.length() }
+    std.f32.max(std.f32.min(s.high, texel.to_f32() + 1.0) - std.f32.max(s.low, texel.to_f32()), 0.0)
+}
+
+/// How to put a colour over another.
+@derive(Copy)
+priv struct Brush {
+    /// What to multiply red, green, blue and alpha with, in parts of 256.
+    parts: [u32; 4]
+    adds: bool
+}
+
+priv fn Brush.of(look: Look) -> Brush {
+    Brush { parts: [part_of(look.colour[0]), part_of(look.colour[1]), part_of(look.colour[2]), part_of(look.alpha)], adds: look.adds }
+}
+
+priv fn part_of(share: f32) -> u32 { (std.f32.clamp(share, 0.0, 255.0) * 256.0).round().to_u32() }
+
+/// `colour` as it looks on top of `under`.
+priv fn Brush.over(b: Brush, colour: u32, under: u32) -> u32 {
+    if colour >> 24 == 0 { return under }
+    let red = std.num.min((colour & 255) * b.parts[0] >> 8, 255)
+    let green = std.num.min((colour >> 8 & 255) * b.parts[1] >> 8, 255)
+    let blue = std.num.min((colour >> 16 & 255) * b.parts[2] >> 8, 255)
+    let alpha = std.num.min((colour >> 24) * b.parts[3] >> 8, 255)
+    if b.adds {
+        if under >> 24 == 255 { return lit(under, red * alpha / 255, green * alpha / 255, blue * alpha / 255) }
+        // Nobody knows what's behind the page, so the light covers it as much as it's bright.
+        let most = std.num.max(std.num.max(red, green), blue)
+        if most == 0 { return under }
+        red = red * 255 / most
+        green = green * 255 / most
+        blue = blue * 255 / most
+        alpha = alpha * most / 255
+    }
+    if alpha == 255 || under >> 24 == 0 { return red | green << 8 | blue << 16 | alpha << 24 }
+    mixed([red, green, blue], alpha, under)
+}
+
+/// A colour that hides all, with this much light on it.
+priv fn lit(under: u32, red: u32, green: u32, blue: u32) -> u32 {
+    std.num.min((under & 255) + red, 255) | std.num.min((under >> 8 & 255) + green, 255) << 8 | std.num.min((under >> 16 & 255) + blue, 255) << 16 | OPAQUE
+}
+
+/// Two layers as one, of which the lower one shows through as much as `alpha` lets it.
+priv fn mixed(colour: [u32; 3], alpha: u32, under: u32) -> u32 {
+    let below = (under >> 24) * (255 - alpha) / 255
+    let whole = alpha + below
+    if whole == 0 { return 0 }
+    let parts = [0u32; 3]
+    for i in 0..3 { parts[i] = (colour[i] * alpha + (under >> (i * 8).to_u32() & 255) * below + whole / 2) / whole }
+    parts[0] | parts[1] << 8 | parts[2] << 16 | whole << 24
+}
