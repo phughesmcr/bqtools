@@ -28,7 +28,7 @@ Everything that can go wrong is an `Error` with a `message`: no card, no room on
 
 ## How it draws
 
-`render` goes through the level and lists what can be in sight. That's the same work as for a picture in software, but it ends there: the card finds out what hides what. It gets the level once, and in each frame only what has moved.
+`render` goes through the level and lists what can be in sight. That's the same work as for a picture in software, but it ends there: the card finds out what hides what. It gets the level once, and in each frame only what has moved. Between the poses of a model it's the card that places the vertices, but bones move them in software, as `render` needs those places too. The films of a program's sheets are copied again when there's a new one.
 
 Depth is the nearness of a pixel, as in `render`: 1 divided by the distance ahead. That way it's as exact far away as a `f32` can be, and big levels don't flicker.
 

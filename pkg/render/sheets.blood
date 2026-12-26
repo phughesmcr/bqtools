@@ -57,12 +57,21 @@ priv fn Film.blended(f: Film, larger: Mip, small: Mip, column: u32, line: u32) -
 
 /// The texels at eight places, which count in whole pictures.
 @inline
-priv fn Film.eight_at(f: Film, size: u64, s: simd<f32, 8>, t: simd<f32, 8>) -> simd<u32, 8> {
-    let mip = f.mips[size]
-    let columns = scaled(s - floors(s), mip.width)
-    let places = std.simd.u32x8.to_array(scaled(t - floors(t), mip.height) * std.simd.u32x8.splat(mip.width) + columns)
-    let texels = [0u32; 8]
-    for i in 0..EIGHT { texels[i] = f.texels[mip.start + places[i].to_u64()] }
+priv fn Film.eight_at(f: Film, surface: Surface, nearness: simd<f32, 8>, s: simd<f32, 8>, t: simd<f32, 8>) -> simd<u32, 8> {
+    let (across, down, texels) = (s - floors(s), t - floors(t), [0u32; 8])
+    // As in `Textures.eight_of`, mostly all of them need the same size.
+    let size = surface.mip(std.simd.f32x8.lane(nearness, 0).to_f64())
+    if surface.mip(std.simd.f32x8.lane(nearness, EIGHT - 1).to_f64()) == size {
+        let mip = f.mips[size]
+        let places = std.simd.u32x8.to_array(scaled(down, mip.height) * std.simd.u32x8.splat(mip.width) + scaled(across, mip.width))
+        for i in 0..EIGHT { texels[i] = f.texels[mip.start + places[i].to_u64()] }
+        return std.simd.u32x8.from_array(texels)
+    }
+    let (near, column, line) = (std.simd.f32x8.to_array(nearness), std.simd.f32x8.to_array(across), std.simd.f32x8.to_array(down))
+    for i in 0..EIGHT {
+        let mip = f.mips[surface.mip(near[i].to_f64())]
+        texels[i] = f.texels[mip.start + (part_of(line[i], mip.height) * mip.width + part_of(column[i], mip.width)).to_u64()]
+    }
     std.simd.u32x8.from_array(texels)
 }
 
@@ -86,6 +95,33 @@ fn Sheet.seen_from(s: Sheet, view: View) -> Option<([bsp.Point; 3], [u64; 3])> {
     if s.has_two_sides && volume < 0.0 { .Some(([places[0], places[2], places[1]], [0, 2, 1])) } else { .None }
 }
 
+/// A sheet as the eye sees it, with its corners round with the clock.
+pub struct Flap {
+    /// How far to the right, down and ahead of the eye its corners are.
+    pub corners: [bsp.Point; 3]
+    /// Which texel of the film is at each corner: so far across, and so far down.
+    pub texels: [[f64; 2]; 3]
+    /// Red, green and blue from 0 to `BRIGHTEST`, and how much it hides or adds, up to 1.
+    pub colours: [[f32; 4]; 3]
+    /// It's white if there's none.
+    pub film: Option<u32>
+}
+
+/// The sheet as this eye sees it, and how it lies there, if it can be seen from this side.
+fn World.flap_of(w: World, sheet: Sheet, view: View) -> Option<(Flap, Tripod)> {
+    let (corners, order) = sheet.seen_from(view)?
+    let tripod = Tripod.of(corners[0], corners[1], corners[2])?
+    let film: Option<u32> = if sheet.film is .Some(i) && i.to_u64() < w.films.len() { .Some(i) } else { .None }
+    let size = if film is .Some(i) { (w.films[i.to_u64()].width.to_f64(), w.films[i.to_u64()].height.to_f64()) } else { (1.0f64, 1.0f64) }
+    let flap = Flap { corners, texels: [[0.0; 2]; 3], colours: [[0.0; 4]; 3], film }
+    for i in 0..3 {
+        let corner = sheet.corners[order[i]]
+        flap.texels[i] = [corner.s.to_f64() * size.0, corner.t.to_f64() * size.1]
+        for part in 0..4 { flap.colours[i][part] = capped(corner.colour[part], if part == 3 { 1.0 } else { BRIGHTEST }) }
+    }
+    .Some((flap, tripod))
+}
+
 /// Adds the sheets that can be seen. All of them count as one thing.
 fn Renderer.add_sheets(mut r: Renderer, world: World, sheets: [Sheet], view: View, height: u64) {
     if sheets.is_empty() { return }
@@ -94,18 +130,14 @@ fn Renderer.add_sheets(mut r: Renderer, world: World, sheets: [Sheet], view: Vie
 }
 
 priv fn Renderer.add_sheet(mut r: Renderer, world: World, sheet: Sheet, view: View, height: u64) {
-    let .Some((places, order)) = sheet.seen_from(view) else { return }
-    let .Some(tripod) = Tripod.of(places[0], places[1], places[2]) else { return }
-    let is_in = r.plan.outline(view, height, 3) { n => places[n] }
+    let .Some((flap, tripod)) = world.flap_of(sheet, view) else { return }
+    let is_in = r.plan.outline(view, height, 3) { n => flap.corners[n] }
     if !is_in { return }
-    let film: Option<u32> = if sheet.film is .Some(i) && i.to_u64() < world.films.len() { .Some(i) } else { .None }
-    let size = if film is .Some(i) { (world.films[i.to_u64()].width.to_f64(), world.films[i.to_u64()].height.to_f64()) } else { (1.0f64, 1.0f64) }
     let (s, t, parts) = ([0.0f64; 3], [0.0f64; 3], [[0.0f64; 3]; 4])
     for i in 0..3 {
-        let corner = sheet.corners[order[i]]
-        s[i] = corner.s.to_f64() * size.0
-        t[i] = corner.t.to_f64() * size.1
-        for part in 0..4 { parts[part][i] = capped(corner.colour[part], if part == 3 { 1.0 } else { BRIGHTEST }).to_f64() }
+        s[i] = flap.texels[i][0]
+        t[i] = flap.texels[i][1]
+        for part in 0..4 { parts[part][i] = flap.colours[i][part].to_f64() }
     }
     let middle = sheet.middle()
     r.plan.add_veil(r.walk.order_of(world.level, middle), view.distance_to(middle))
@@ -113,7 +145,7 @@ priv fn Renderer.add_sheet(mut r: Renderer, world: World, sheet: Sheet, view: Vi
     r.plan.pieces.push(Piece {
         surface: tripod.surface(view, s, t), texture: 0, light: .Dyed(r.plan.dyes.len().to_u32()), view: r.plan.views.len().to_u32() - 1, adds: sheet.adds,
     })
-    r.plan.dyes.push(Dye { parts: slopes, film })
+    r.plan.dyes.push(Dye { parts: slopes, film: flap.film })
 }
 
 /// The most that a texel is multiplied with.
@@ -146,9 +178,7 @@ priv fn fill_sheet(r: Renderer, world: World, n: u64, dye: Dye, band: Band, mut 
             if dye.film is .Some(film) {
                 let own = world.films[film.to_u64()]
                 let (s, t) = surface.texels(patch)
-                texels = own.eight_at(
-                    surface.mip(std.simd.f32x8.lane(near, 0).to_f64()), s * std.simd.f32x8.splat(1.0 / own.width.to_f32()), t * std.simd.f32x8.splat(1.0 / own.height.to_f32()),
-                )
+                texels = own.eight_at(surface, near, s * std.simd.f32x8.splat(1.0 / own.width.to_f32()), t * std.simd.f32x8.splat(1.0 / own.height.to_f32()))
                 strength = strength * part(texels, 24) * std.simd.f32x8.splat(1.0 / 255.0)
             }
             let colours = light.dye(texels)
