@@ -161,10 +161,8 @@ pub struct Compiler {
     scope: quakec.Scope
     /// The first global of each constant's value.
     constants: Map<Constant, u64>
-    /// The number of each frame that a `$frame` line has named so far, with the file that it's in.
-    frames: Map<str, (u64, u32)>
-    /// The number of the next one.
-    next_frame: u64 = 0
+    /// Those that `$frame` lines have named so far.
+    frames: quakec.Frames
     /// Where the file's name is in the text.
     file: u32 = 0
     /// Whether the program has the `itof` or the `ftoi` that makes an `int` a `float` or the other way round, which
@@ -230,7 +228,7 @@ fn compile_with(files: [quakec.File], dialect: quakec.Dialect, extras: Extras) -
         defs: [],
         scope,
         constants: Map.new(),
-        frames: Map.new(),
+        frames: quakec.Frames.new(),
     }
     for file in files {
         c.source_file(file)
@@ -250,18 +248,17 @@ fn compile_with(files: [quakec.File], dialect: quakec.Dialect, extras: Extras) -
     Compiled { program, lines, warnings: findings.warnings }
 }
 
-/// Compiles a file, whose frames count from zero.
+/// Compiles a file.
 priv fn Compiler.source_file(mut c: Compiler, file: quakec.File) {
     let outer = c.file
     c.file = c.name_at(file.name)
-    c.next_frame = 0
+    c.frames.start_file(c.dialect)
     let outer_places = if c.extras.has_lines { std.mem.replace(mut c.places, file.places.clone()) } else { [] }
     let outer_unit: Option<quakec.Unit> = if file.is_unit { .Some(c.scope.start_unit(file)) } else { .None }
-    if !c.dialect.knows_earlier_frames() { c.frames.clear() }
     for definition in file.definitions {
         match definition {
-            .Frames(names) => c.name_frames(names)
-            .Flush(_) => c.next_frame = 0
+            .Frames(names) => c.frames.add(names, c.file)
+            .FrameCount(_, count) => { let _ = c.frames.count(count) }
             .Declare(declaration) => c.declaration(declaration)
             .Enum(e) => {
                 c.scope.name_enum(e, c.dialect.target)
@@ -415,7 +412,7 @@ pub fn Compiler.temporary(mut c: Compiler, ty: quakec.Type) -> Value {
 
 /// What a literal is, to look its constant up by, and the words that it takes. For text that's a zero,
 /// which `put` replaces.
-priv fn Compiler.literal(c: Compiler, literal: quakec.Literal) -> (Constant, Vec<u32>) {
+priv fn Compiler.literal(mut c: Compiler, literal: quakec.Literal) -> (Constant, Vec<u32>) {
     match literal {
         .Vector(v) => {
             let words: Vec<u32> = [v[0].to_bits(), v[1].to_bits(), v[2].to_bits()]
@@ -431,8 +428,7 @@ priv fn Compiler.literal(c: Compiler, literal: quakec.Literal) -> (Constant, Vec
         .Double(x) => wide_constant(x.to_bits())
         .Frame(name) => {
             // `quakec.check` has made sure that a line names it.
-            let (number, _) = c.frames.get_cloned_str(name) ?? (0, 0)
-            let x = number.to_f32()
+            let x = (c.frames.number_of(name) ?? 0).to_f32()
             (.Float(key(x)), [x.to_bits()])
         }
     }
@@ -454,16 +450,6 @@ priv fn wide_constant(bits: u64) -> (Constant, Vec<u32>) { (.Wide(bits), [bits.t
 
 /// The bits that a number is compared by, which are the same for both zeros.
 priv fn key(x: f32) -> u32 { if x == 0.0 { 0 } else { x.to_bits() } }
-
-/// Numbers the frames of a `$frame` line. A name that comes again in its file takes a number, and keeps its
-/// first. One from another file goes over to this one.
-priv fn Compiler.name_frames(mut c: Compiler, names: [str]) {
-    for name in names {
-        let is_here = c.frames.get_cloned_str(name) is .Some((_, file)) && file == c.file
-        if !is_here { c.frames.insert(name.clone(), (c.next_frame, c.file)) }
-        c.next_frame += 1
-    }
-}
 
 /// The global that holds a literal, which it shares with any constant of the same value.
 pub fn Compiler.constant(mut c: Compiler, literal: quakec.Literal) -> Value {
@@ -835,7 +821,7 @@ priv fn finish(move c: Compiler) -> (Vec<u8>, Vec<u8>) fails { TooBig } {
     // Every argument is copied as three words, so the globals must reach that far even from a float
     // that came last. `qcc` stops short there, which bqcvm refuses.
     for s in c.code {
-        let last = if s.code == .StoreV { s.a } else if c.dialect.target is .Fte && (CALLS_WITH_VALUES.any { code => code == s.code }) { std.num.max(s.b, s.c) } else { 0 }
+        let last = if s.code == .StoreV { s.a } else if c.dialect.target != .Id && (CALLS.any { code => code == s.code } || CALLS_WITH_VALUES.any { code => code == s.code }) { std.num.max(s.b, s.c) } else { 0 }
         for _ in c.out.globals.len()..last + 3 {
             c.out.globals.push(0)
         }
@@ -869,7 +855,7 @@ priv fn finish(move c: Compiler) -> (Vec<u8>, Vec<u8>) fails { TooBig } {
     }
     c.out.is_extended = c.dialect.target is .Fte
     c.out.entity_width = c.field_words
-    c.out.crc = crc16(progdefs(c.defs))
+    c.out.crc = crc16(progdefs(c.defs, c.dialect.target))
     let lines = if c.extras.has_lines { c.out.line_file(c.line_of_each()) } else { [] }
     (progs.Writer.finish(move c.out), lines)
 }
@@ -877,14 +863,14 @@ priv fn finish(move c: Compiler) -> (Vec<u8>, Vec<u8>) fails { TooBig } {
 /// Whether an engine that saves a game can do so with a global of this type. No kind that every engine knows is an
 /// `int`'s.
 priv fn Compiler.is_saved(c: Compiler, ty: quakec.Type) -> bool {
-    !(ty.is_made() || ty is .Field(_) | .Function(_, _) | .Pointer(_) || c.dialect.target is .Id && ty.is_number() && !(ty is .Float))
+    !(ty.is_made() || ty is .Field(_) | .Function(_, _) | .Pointer(_) || c.dialect.target != .Fte && ty.is_number() && !(ty is .Float))
 }
 
 priv fn Compiler.value_kind(c: Compiler, ty: quakec.Type) -> progs.ValueKind {
     match ty {
         // The definitions of a `struct`'s members and an array's elements say what's in it.
         .Void | .Named(_) | .Struct(_, _) | .Union(_, _) | .Array(_, _) => .Void
-        .Int | .Unsigned | .Int64 | .Unsigned64 | .Double | .Pointer(_) if c.dialect.target is .Id => .Void
+        .Int | .Unsigned | .Int64 | .Unsigned64 | .Double | .Pointer(_) if c.dialect.target != .Fte => .Void
         .Int => .Int
         .Unsigned => .Unsigned
         .Int64 => .Int64

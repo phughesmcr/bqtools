@@ -17,9 +17,9 @@ blood build bqcc.main
 | Option | |
 |---|---|
 | `-o FILE` | Puts the program somewhere else. With this, a `#pragma sourcefile` changes nothing |
-| `--std=qcc` | Compiles as `qcc` does. Without it, it's `--std=fteqcc` |
+| `--std=qcc`, `--std=hcc` | Compiles as `qcc` does, or [HexenC](#hexen-ii). Without it, it's `--std=fteqcc` |
 | `-F FLAG`, `-F no-FLAG` | Turns one of `fteqcc`'s flags on or off |
-| `-T ENGINE` | [The engine](#what-only-fteqw-runs) that the program is for: `id`, which is any, or `fte` |
+| `-T ENGINE` | [The engine](#what-only-fteqw-runs) that the program is for: `id`, which is any, `fte`, or [`hexen2`](#hexen-ii) |
 | `-D NAME`, `-D NAME=VALUE` | Defines a macro |
 | `-I FOLDER` | Looks in this folder too for files that the source names |
 | `-W CODE`, `-W no-CODE`, `-W error-CODE` | Gives [a warning](#warnings), or doesn't, or refuses the program for it |
@@ -209,7 +209,8 @@ Both kinds take this too, as `fteqcc` does:
 | `0` | None, for a string, an entity, a field or a function |
 | `"one" "two"` | One string. So is `R"(C:\new)"`, whose `\` are as they are |
 | `"\bGold\b key"` | `\b` or `\s` starts bronze letters, and ends them. A string can also have [these characters](#characters-in-a-string) |
-| `$flush` | The frames that later `$frame` lines name count from zero again |
+| `$framevalue 8`, `$flush` | The frames that later `$frame` lines name count from 8, or from zero again |
+| `$framesave x`, `$framerestore x` | They count from where they were at the `$framesave`, for a model that has other frames in the same places |
 | `var` | A function or a field declared with it is a variable, which holds none until something is assigned to it. Otherwise it changes nothing |
 | `static` | Outside a function, a name that only its own file knows, with those that this includes. In one, a variable that keeps its value from call to call |
 | `extern` | Something else has the function, so it needs no body |
@@ -219,10 +220,9 @@ Both kinds take this too, as `fteqcc` does:
 | `__deprecated("use f")` | What uses the name gets a warning |
 | `strip` | The body or the first value is left out |
 | `inline`, `shared`, `noref`, `nonstatic`, `__used` | Change nothing |
+| `__using (NAME) { … }` | The block. In `fteqcc`, a deprecated name gets no warning in it, and here it does |
 
 A function that nothing uses needs no body, but with `--std=qcc`.
-
-| `__using (NAME) { … }` | The block. In `fteqcc`, a deprecated name gets no warning in it, and here it does |
 
 None of these words is reserved: each is a name wherever it couldn't mean anything else, and Quake's own `break ()` is still a call. Each can have `__` before it, as in `__static`, for a program that uses the word itself as a macro.
 
@@ -306,6 +306,30 @@ An index past the end of an array stops the program here, and says so. A number 
 
 To check it, random programs were compiled by both and run by FTEQW's own VM: 300 of them, with sums, pointers, unions and arrays of `struct`s in fields and locals. `fteqcc` took 293, and 286 of them came out the same. In the others, it takes a `__uint` over 2147483647 for a negative number where it's made a `float`, or the two VMs round a number differently when they print it. Numbers of 64 bits were checked another way, as `fteqcc` gets `%`, division and `if` wrong for some of them: random sums come to the same worked out by `bqcc` as they do when the program runs.
 
+### Hexen II
+
+`bqcc --std=hcc` compiles HexenC, which Hexen II's own compiler takes, for that game's engine. In QuakeC with `fteqcc`'s flags, `#pragma target hexen2` or `-T hexen2` makes a program for it. Quake's engines don't run one: its calls have the numbers of Quake's, and pass their first two arguments themselves.
+
+| | |
+|---|---|
+| `random()`, `random(5)`, `random(1, 6)` | A number, without a function that the program declares. `randomv` gives a vector, and takes vectors |
+| `thinktime door : 0.1;` | `door` thinks in 0.1 seconds |
+| `void() walk = [++ $walk1 .. $walk8] { … };` | Shows the next of these frames each time, round and round, and has itself called again. From a higher number to a lower one, they go back. With `[++(w) …]` they're those of the player's weapon |
+| `loop { … }`, `until (x) …`, `do … until (x);` | `while (1)`, and `while` with `!(x)` |
+| `void setorigin(entity e, vector to) : 2;` | The engine's function 2, as with `= #2` |
+| `[$run1 run]` | A state without its comma |
+
+The last three work for any engine. The others do with `-T fte` as well, and are refused for `id`. The only difference between `--std=hcc` and `-T hexen2` is in the flags: `ifvector` and `vectorlogic` are off, so a vector counts by its `x`, as it did in Hexen II.
+
+All of Hexen II's own code [in uHexen2](https://github.com/sezero/uhexen2) compiles: the game, its second half, the mission pack, HexenWorld and *Siege*. Each program has the `crc` and the fields that `fteqcc` gives it. For the game, each of the 1531 functions that both programs have was called on our VM, with an engine that stops at the first thing that needs a server. All but 14 did the same. Eleven of those differ only in what follows a `float` that's returned, which nothing reads, two in an index past the end of an array, and one in how often it asks for an entity that isn't there.
+
+What it does otherwise:
+
+- `fteqcc` counts a `$framesave` line as a frame, so the ones after it are one too high. `bqcc` counts as Hexen II's compiler does.
+- That compiler leaves out calls of `precache_file`. `bqcc` keeps them, and they do no harm.
+- It can't assign to an element of an array, and `bqcc` can.
+- `case 1, 2:` is refused, as in `fteqcc`. None of the game's code has it.
+
 ### A body after another
 
 ```c
@@ -386,7 +410,6 @@ A program is compiled on one core, as more would hardly help. About half of the 
 - What `fteqcc` does with whole numbers for engines that have none, by calling functions such as `AddInt`. Use `-T fte`.
 - `#message`, `#datafile`, `#pragma defaultstatic`, and the options `-E`, `-K` and `-v`. We found no mod that uses the directives, but FTEQW's own test of its csqc, which has the pragma.
 - Directives in what a macro stands for, `#merge`, `#package`, `[[attributes]]` and `(*f)(x)`. No mod that we have uses them but one, QEEntmod, which has a directive in a macro.
-- HexenC.
 
 ## The files
 

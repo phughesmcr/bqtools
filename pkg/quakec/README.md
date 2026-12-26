@@ -20,6 +20,7 @@ let text = file.to_source()                     // parses to the same tree again
 | [types.blood](types.blood) | The types in it |
 | [lex.blood](lex.blood) | Splits source into tokens, `$frame` lines among them |
 | [preprocess.blood](preprocess.blood) | The lines that start with `#`, such as `#define` |
+| [frames.blood](frames.blood) | Numbers what `$frame` lines name |
 | [macro.blood](macro.blood) | What a `#define` makes a name stand for |
 | [condition.blood](condition.blood) | What an `#if` asks |
 | [parse.blood](parse.blood), [parse/statement.blood](parse/statement.blood), [parse/expression.blood](parse/expression.blood), [parse/class.blood](parse/class.blood), [parse/accessor.blood](parse/accessor.blood) | Build the tree |
@@ -39,5 +40,6 @@ let text = file.to_source()                     // parses to the same tree again
 
 It takes the language of id's compiler, `qcc`, with its quirks: `&` binds like `*`, `a = b && c` is
 `(a = b) && c`, and a call with no arguments isn't counted. It also takes
-[most of what `fteqcc` added](../../apps/bqcc/README.md#what-it-takes-of-later-quakec).
+[most of what `fteqcc` added](../../apps/bqcc/README.md#what-it-takes-of-later-quakec), and
+[HexenC](../../apps/bqcc/README.md#hexen-ii).
 The package never reads a file itself: whoever adds one to a `Project` says how.

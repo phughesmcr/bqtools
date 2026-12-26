@@ -110,6 +110,7 @@ pub fn Compiler.operation(mut c: Compiler, code: progs.Opcode, a: u64, b: u64, t
 
 /// Calls a function. The result is where the next call will put its own: see `hold`.
 fn Compiler.call(mut c: Compiler, callee: quakec.Expr, arguments: [quakec.Expr]) -> Value {
+    if c.scope.drawn(callee, c.dialect.target) is .Some(ty) { return c.draw(arguments, ty) }
     let Callee { function, entity } = if c.scope.has_classes() { c.callee(callee, arguments) } else { Callee { function: c.expr(callee) } }
     if quakec.is_random_range(callee, arguments, function.ty) { return c.random_range(function, arguments) }
     let none: Vec<quakec.Param> = []
@@ -145,8 +146,8 @@ fn Compiler.call(mut c: Compiler, callee: quakec.Expr, arguments: [quakec.Expr])
         }
     }
     let count = std.num.min(words.len(), progs.MAX_PARMS)
-    // FTEQW's calls take the first two themselves, from where they are.
-    let taken: u64 = if c.dialect.target is .Fte { std.num.min(count, 2) } else { 0 }
+    // Some calls take the first two themselves, from where they are.
+    let taken = c.taken_by_calls(count)
     if c.dialect.keeps_values() {
         for i in taken..words.len() {
             c.pass_words(words[i], i)
@@ -162,26 +163,57 @@ fn Compiler.call(mut c: Compiler, callee: quakec.Expr, arguments: [quakec.Expr])
     }
     // Its arguments can take several lines, and call others.
     c.note_line(callee.id)
-    if taken > 0 {
-        c.emit(Instruction { code: CALLS_WITH_VALUES[count - 1], a: function.at, b: words[0], c: if count > 1 { words[1] } else { 0 } })
-    } else {
-        c.emit(Instruction { code: CALLS[count], a: function.at })
-    }
+    c.emit_call(function.at, words[..count])
     if old is .Some(me) { c.restore(me) }
     let ty: quakec.Type = if function.ty is .Function(result, _) { result.clone() } else { .Void }
     let result = Value { at: progs.RETURN, ty }
     if outs.is_empty() { result } else { c.take_back(result, outs) }
 }
 
+/// How many of a call's arguments its instruction puts in place, out of `count`.
+priv fn Compiler.taken_by_calls(c: Compiler, count: u64) -> u64 { if c.dialect.target is .Id { 0 } else { std.num.min(count, 2) } }
+
+/// Emits a call that passes these words, once those that it doesn't take itself are in place.
+priv fn Compiler.emit_call(mut c: Compiler, function: u64, words: [u64]) {
+    let taken = c.taken_by_calls(words.len())
+    // Hexen II's calls have the numbers of id's.
+    let code = if taken > 0 && c.dialect.target is .Fte { CALLS_WITH_VALUES[words.len() - 1] } else { CALLS[words.len()] }
+    c.emit(Instruction { code, a: function, b: if taken > 0 { words[0] } else { 0 }, c: if taken > 1 { words[1] } else { 0 } })
+}
+
+/// Calls a function that the compiler has made or knows of, with these words. Its result is then at `progs.RETURN`.
+pub fn Compiler.call_with(mut c: Compiler, function: u64, words: [u64]) {
+    for i in c.taken_by_calls(words.len())..words.len() {
+        c.pass_words(words[i], i)
+    }
+    c.emit_call(function, words)
+}
+
+/// `random()` as an instruction, with what the number has to lie between if it says so.
+priv fn Compiler.draw(mut c: Compiler, bounds: [quakec.Expr], ty: quakec.Type) -> Value {
+    let values: Vec<Value> = []
+    for bound in bounds {
+        c.hold_all(mut values, bound)
+        values.push(c.wanted(bound, ty))
+    }
+    let codes: [progs.Opcode; 3] = if ty is .Vector { [.RandV0, .RandV1, .RandV2] } else { [.Rand0, .Rand1, .Rand2] }
+    // Hexen II's engine always puts it where a function's result is.
+    let result = if c.dialect.target is .Fte { c.temporary(ty) } else { Value { at: progs.RETURN, ty: ty.clone() } }
+    let a = if values.len() > 0 { values[0].at } else { 0 }
+    let b = if values.len() > 1 { values[1].at } else { 0 }
+    c.emit(Instruction { code: codes[values.len()], a, b, c: result.at })
+    result
+}
+
 /// `random(most)` or `random(least, most)`
 priv fn Compiler.random_range(mut c: Compiler, function: Value, arguments: [quakec.Expr]) -> Value {
+    if c.dialect.target != .Id { return c.draw(arguments, .Float) }
     let least = c.wanted(arguments[0], .Float)
     let most = least.clone()
     if arguments.len() == 2 {
         least = c.keep(c.hold(least, arguments[1]))
         most = c.keep(c.wanted(arguments[1], .Float))
     }
-    if c.dialect.target is .Fte { return if arguments.len() == 1 { c.operation(.Rand1, most.at, 0, .Float) } else { c.operation(.Rand2, least.at, most.at, .Float) } }
     most = c.keep(most)
     let range = if arguments.len() == 1 { most } else { c.apply(.Sub, most, least) }
     c.emit(Instruction { code: CALLS[0], a: function.at })
@@ -261,7 +293,7 @@ priv fn Compiler.argument(mut c: Compiler, e: quakec.Expr, params: [quakec.Param
         value = c.converted(value, want)
     }
     // `qcc` puts each in its place at once, where a call in the next one puts its own.
-    if !c.dialect.keeps_values() { c.pass(value, places(values)) }
+    if !c.dialect.keeps_values() { c.pass_words(value.at, places(values)) }
     values.push(value)
 }
 
@@ -280,8 +312,6 @@ priv fn defaults(params: [quakec.Param], given: u64) -> Vec<quakec.Expr> {
 priv fn nothing() -> quakec.Expr { expr(.Literal(.Vector([0.0, 0.0, 0.0]))) }
 
 /// Puts a value where a function finds its argument `i`. It's copied as three words, whatever its type.
-pub fn Compiler.pass(mut c: Compiler, value: Value, i: u64) { c.pass_words(value.at, i) }
-
 priv fn Compiler.pass_words(mut c: Compiler, at: u64, i: u64) { c.emit(Instruction { code: .StoreV, a: at, b: c.parameter(i) }) }
 
 /// A value that's about to wait while `next` is evaluated, whose calls would put their own results in the same
@@ -299,7 +329,7 @@ priv fn Compiler.hold_all(mut c: Compiler, mut values: Vec<Value>, next: quakec.
 /// could turn an `int` into a `float`, or a `float` into an `int`.
 pub fn Compiler.can_call(c: Compiler, e: quakec.Expr) -> bool {
     if e.has_call() || c.scope.has_accessors() && e.any({ inner => inner.kind is .Member(_, _) | .Index(_, _) && c.scope.is_property(inner) }) { return true }
-    c.has_converter && c.dialect.target is .Id && e.any { inner => inner.kind is .Assign(_, _) | .Cast(_, _) | .Ternary(_, _, _) | .Vector(_) }
+    c.has_converter && c.dialect.target != .Fte && e.any { inner => inner.kind is .Assign(_, _) | .Cast(_, _) | .Ternary(_, _, _) | .Vector(_) }
 }
 
 /// A value that the next call won't change: the result of a call, or a part of one, is copied.
@@ -372,7 +402,7 @@ priv fn Compiler.binary(mut c: Compiler, op: quakec.Op, left: quakec.Expr, right
 pub fn Compiler.apply(mut c: Compiler, op: quakec.Op, a: Value, b: Value) -> Value {
     if a.ty is .Variant && !(b.ty is .Variant) { return c.apply(op, a.as_type(b.ty), b) }
     if b.ty is .Variant && !(a.ty is .Variant) { return c.apply(op, a, b.as_type(a.ty)) }
-    if c.dialect.target is .Id {
+    if c.dialect.target != .Fte {
         // An `int` that's known is a `float` beside one.
         if a.ty is .Float | .Vector && b.ty.is_whole() && c.known(b) is .Some(_) { return c.apply(op, a, c.converted(b, .Float)) }
         if b.ty is .Float | .Vector && a.ty.is_whole() && c.known(a) is .Some(_) { return c.apply(op, c.converted(a, .Float), b) }
