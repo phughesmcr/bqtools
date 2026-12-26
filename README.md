@@ -51,7 +51,7 @@ priv fn lamp_flicker(mut w: World, me: qc.Entity) {
 
 ## Get started
 
-You need [Blood](https://github.com/anomalyco/blood#get-started) 0.0.22, Clang 16 or later, and macOS 15 on Apple silicon, or Linux. Then:
+You need [Blood](https://github.com/anomalyco/blood#get-started) 0.0.23, Clang 16 or later, and macOS 15 on Apple silicon, or Linux. Then:
 
 ```bash
 git clone https://github.com/phughesmcr/bqtools && cd bqtools
@@ -127,7 +127,7 @@ blood build bqclient.main
 
 ## For Blood coders
 
-You don't need to know Quake. [The tour](TOUR.md) goes through the code, and has [notes on Blood 0.0.22](TOUR.md#notes-on-blood-0022).
+You don't need to know Quake. [The tour](TOUR.md) goes through the code, and has [notes on Blood 0.0.23](TOUR.md#notes-on-blood-0023).
 
 ### One source, three targets
 

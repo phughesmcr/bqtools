@@ -171,11 +171,10 @@ Good ones to start with:
 3. Add a command to `pkg/qcserver/game/player_commands.blood` that heals the player, and a test beside the others in `pkg/qcserver/game/commands_tests.blood`.
 4. Add a variant to `Event`. The compiler stops at seven functions, whose `match`es name every one: `Event.text_len`, `Event.lasts` and `Event.as_message` in `qcserver`, `Opening.notices` in `serve`, `Client.take` in `play`, and `describe_event` and `print_texts` in `bqserver`. Give the last one a `_` at its end, and it stops at six. What would you no longer hear about?
 
-## Notes on Blood 0.0.22
+## Notes on Blood 0.0.23
 
 For anyone writing something similar. We tried each of these on that version:
 
 - **A function that stores itself in a field passes `blood check` but doesn't build.** The build stops with `bad_callback`. QuakeC does this often: a function called `pump_think` sets `self.think = pump_think` to run again. `qc2b` writes a second function that calls the first, and stores that.
 - **Functions can't be compared.** `==` on a field that holds one is refused with `trait_impl`. Quake asks whether `self.touch == Demon_JumpTouch`, so the translation keeps a `bool` beside the field.
 - **Tail calls aren't guaranteed**, so the interpreter is a loop around a `match`.
-- **Where a jump reads its target matters.** If the loop reads it before the test, the compiler picks the next instruction without a branch, and the processor can't guess ahead. The benchmark with monsters then takes about a tenth longer. [loop.blood](pkg/qcvm/machine/loop.blood) reads it after.
