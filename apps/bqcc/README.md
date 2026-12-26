@@ -234,11 +234,12 @@ Both kinds take this too, as `fteqcc` does:
 | | |
 |---|---|
 | `float x = f();` in a function | A local needs no `local`, and starts with any value |
-| `float ALL = AXE \| SHOTGUN;` | Outside one, a first value can be worked out from numbers that are known |
+| `float ALL = AXE \| SHOTGUN;` | Outside one, a first value can be worked out from numbers that are known. `floor`, `ceil`, `rint`, `fabs`, `sqrt`, `sin`, `cos`, `log`, `pow`, `min` and `max` can be in it, where they're the engine's |
 | `random(5)`, `random(1, 6)` | From 0 to 5, and from 1 to 6, if the program declares `random` as the engine's |
 | `void f(float x) { … }` | The same as `void(float x) f = { … };` |
 | `enum Colour { RED, GREEN = 4 };` | Constants. `Colour` is another name for `float`, and `Colour::RED` for `RED` |
 | `enum Colour : int { RED }` | Whole numbers in a program for FTEQW. In any other, `Colour` is a `float` still |
+| `enum Sound : string { HIT = "hit.wav" }` | Strings, or vectors with `: vector`. Each needs its value |
 | `enumflags { A, B, C };` | Constants of a bit each: 1, 2 and 4 |
 | `enum class Shape { ROUND };` | The same, but the name is `Shape::ROUND` |
 | `vector v = {1, 2, 3};` | A list of what its parts start with |
@@ -259,8 +260,9 @@ Both kinds take this too, as `fteqcc` does:
 | `.union { … };`, or a `struct { … };` in another | With no name of its own, its members are those of what it's in |
 | `sizeof(pose)`, `sizeof(x)` | How many bytes it takes, which is 4 for a `float` |
 | `void(entity e, float loud = 1) f` | `f(self)` is `f(self, 1)` |
-| `void(string s, ...count) f = { … };` | How many arguments the `...` took, up to 8 with the others. `va_arg(i, float)` in it is number `i` of them, from 0 on, and `...(i, float)` is the same |
+| `void(string s, ...count) f = { … };` | How many arguments the `...` took, up to 8 with the others. `va_arg(i, float)` in it is number `i` of them, from 0 on, and `...(i, float)` is the same. `float...` takes any arguments too |
 | `void(vector v, optional float size) f` | `f(v)` passes one argument, and an engine can tell. What a function with a body finds in one that was left out is anything |
+| `f(self,, 2)` | The second argument is its default |
 | `void(vector, float size) f = #321;` | A parameter needs no name, unless the function has a body |
 | `[x, y, z]`, `[x, y]` | A vector, whose parts can be worked out. The third is 0 if it's left out. `'320 24'` works too |
 | `0xFF`, `'A'`, `'\n'` | Numbers. One that starts with 0, such as `010`, is ten, where `fteqcc` takes it for eight |
@@ -283,6 +285,7 @@ Both kinds take this too, as `fteqcc` does:
 | `class Door : Mover { … };` | [An entity's own fields and functions](#classes) |
 | `accessor id : float { … };` | Another name for a type, with [properties](#properties) if it says so |
 | `autocvar(speed, 320)` | A global `autocvar_speed`, which FTEQW and DarkPlaces keep the same as the setting `speed`. It's 320 until then. A string after that can say what it's for |
+| `used_sound("a.wav")`, `used_model("a.mdl")` | The string itself. With `F210` on, there's a warning if nothing precaches it |
 | `_("Hello")` | A string that an engine can translate. Its global is called `dotranslate_1`, or by the next number that's free |
 | `float A = 1;`, twice | The second one changes nothing, if the value is the same |
 | `nosave` | Saved games leave it out |
@@ -501,6 +504,7 @@ Those times are on one core. By itself `bqcc` uses more: all files are split int
 - Blood and QuakeC in one program. A game in Blood declares the builtins that it calls, which other files would too.
 - What `fteqcc` does with whole numbers for engines that have none, by calling functions such as `AddInt`. Use `-T fte`.
 - `#message`, `#datafile`, `#pragma defaultstatic`, and the options `-E`, `-K` and `-v`. We found no mod that uses the directives, but FTEQW's own test of its csqc, which has the pragma.
+- `asm { … }`, `alloca` and `entnum`, and `randomv` in a program for `id`.
 - Directives in what a macro stands for, `#merge`, `#package`, `[[attributes]]` and `(*f)(x)`. No mod that we have uses them but one, QEEntmod, which has a directive in a macro.
 
 ## The files
