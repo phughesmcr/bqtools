@@ -146,7 +146,7 @@ Every entity whose class starts with `light` is a lamp. As in id's `light`, so i
 
 | Key | |
 |---|---|
-| `light`, `_light` | How bright it is: 300 if there's none. Below zero, it takes light away |
+| `light`, `_light` | How bright it is: 300 if there's none. With 0 it gives no light, like a flame that's only there to be seen. Below zero, it takes light away |
 | `wait` | How many units each unit of distance counts for |
 | `delay` | How it fades: 0 evenly, 1 by the distance, 2 by its square, 3 not at all, 4 as the least light that a place has, 5 like 2 but not brighter close by |
 | `_color` | Red, green and blue, up to 1 or up to 255. They can also come first in `light`, before how bright it is |
@@ -401,6 +401,7 @@ What it does otherwise than ericw-tools:
 - **What players go through** throws no shadow if it's neither a fence nor glass, even with `_shadow` 1 in a `func_detail_illusionary`. There it does.
 - **A lamp just inside a wall** shines from beside it if the wall is in its way, whatever channels it has. There, only one whose masks are both 1 does.
 - **A lamp with `_deviance`** is a ball that is evenly full, as its manual says, and none of it is in a wall or behind one. There, its parts are drawn by chance from a cube, and those that end up in a wall can shine out of it.
+- **A `light` of 0** is none, as in ericw-tools. In id's, such a lamp is as bright as one without the key, and with `.Light` it's so here. The tools of Quake II and Half-Life do the same, so lamps that are written for them always shine.
 - **Any entity with a `light`** shines, as in id's. There, only those whose class starts with `light` do.
 - **The light that the sides of a door get** from its middle goes through `_range` and `_gamma` once, like all other light. There it does so twice.
 - **A lamp with `delay` 4** lights no wall that is turned away from it. There, it lights the upper edge of one if nothing is between the two.
