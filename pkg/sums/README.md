@@ -4,7 +4,7 @@ The old sums by which the engines tell whether two files are the same. They keep
 
 ```rust
 sums.crc16(header)    // which definitions a program was compiled for
-sums.md4(file)        // which version of a level a player has
+sums.md4_word(file)   // which version of a level a player has, and md4 has all four words
 ```
 
 | File | |
