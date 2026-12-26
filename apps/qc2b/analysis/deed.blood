@@ -1,0 +1,193 @@
+/// What a function does that says which entities and functions there are and who holds them, in a form that's quick to
+/// go through again for each entity that the function runs for.
+namespace qc2b
+
+/// Something that a slot can hold, if it's for functions or entities.
+@derive(Copy, Eq, Hash)
+pub enum Thing {
+    Function(FunctionId)
+    /// An entity that a level or the engine has this function run for first.
+    Placed(FunctionId)
+    /// One that this function spawns.
+    Spawned(FunctionId)
+    /// One that was found, which may be of any breed.
+    Found
+    /// One that was found, and then had a function put in this field.
+    Given(SlotId)
+}
+
+/// Where a value comes from.
+@derive(Eq, Hash)
+pub enum Source {
+    /// It's neither an entity nor a function.
+    Nowhere
+    /// The entity that the function runs for.
+    Me
+    This(Thing)
+    /// Something that every entity shares.
+    Shared(SlotId)
+    /// A local or a parameter, which the function has afresh for each entity.
+    Own(SlotId)
+    /// A field of the entity that's there.
+    Field(Source, SlotId)
+    /// What the function that's there gives back.
+    Result(Source)
+}
+
+pub enum Deed {
+    Set { slot: SlotId, is_own: bool, value: Source }
+    /// `object.slot = value`
+    Give { object: Source, slot: SlotId, value: Source }
+    /// `object.slot = object.from`
+    Copy { object: Source, slot: SlotId, from: SlotId }
+    /// `field` is where the function comes from, if that's a field of `me`.
+    Call { me: Source, callee: Source, field: Option<SlotId>, arguments: Vec<Source> }
+}
+
+/// What a function does, and what that depends on.
+pub struct Deeds {
+    pub list: Vec<Deed> = []
+    /// Whether each of them does the same for every entity that the function runs for.
+    pub is_shared: Vec<bool> = []
+    pub slots: Set<SlotId> = Set.new()
+    /// The things that it names.
+    pub things: Set<Thing> = Set.new()
+}
+
+/// The calls and assignments of a function, with those that its frame and its `return`s stand for.
+pub fn Program.deeds(p: Program, function: FunctionId) -> Deeds {
+    let deeds = Deeds {}
+    let f = p.functions[function]
+    if f.state is .Some(state) && p.names.get_cloned("think") is .Some(.Slot(think)) {
+        deeds.add(.Give { object: .Me, slot: think, value: .This(.Function(state.next)) })
+    }
+    visit(f.steps) { term =>
+        if p.deed(function, term) is .Some(deed) { deeds.add(deed) }
+    }
+    if f.result is .Some(result) {
+        for value in returned(f.steps) {
+            let source = p.source(function, value)
+            if !source.is_nowhere() { deeds.add(.Set { slot: result, is_own: true, value: source }) }
+        }
+    }
+    deeds
+}
+
+/// What some statements give back.
+priv fn returned(steps: [Step]) -> Vec<Term> {
+    let values: Vec<Term> = []
+    for step in steps {
+        match step.kind {
+            .Return(.Some(value)) => values.push(value.clone())
+            .If(_, then, otherwise) => {
+                values.append_move(returned(then))
+                values.append_move(returned(otherwise))
+            }
+            .While(_, body) => values.append_move(returned(body))
+            .Return(.None) | .Do(_) | .Break | .Continue => {}
+        }
+    }
+    values
+}
+
+priv fn Program.deed(p: Program, function: FunctionId, term: Term) -> Option<Deed> {
+    match term.kind {
+        .Assign(target, value) if value.ty is .Entity | .Function(_, _) => {
+            let slot = target.slot()?
+            let .Member(object, _) = target.kind else {
+                let source = p.source(function, value)
+                return if source.is_nowhere() { .None } else { .Some(.Set { slot, is_own: p.is_own(slot), value: source }) }
+            }
+            let owners = p.source(function, object)
+            if value.kind is .Member(whole, from) && whole.is_same(object) { return .Some(.Copy { object: owners, slot, from }) }
+            let source = p.source(function, value)
+            if source.is_nowhere() { .None } else { .Some(.Give { object: owners, slot, value: source }) }
+        }
+        .Call(call) => {
+            // The engine's functions hand nothing on.
+            if call.callee.kind is .Function(callee) && p.functions[callee].builtin is .Some(_) { return .None }
+            let me: Source = if call.me is .Some(me) { p.source(function, me) } else { .Me }
+            let callee = p.source(function, call.callee)
+            let own = Term { at: 0, ty: .Entity, kind: .Read(p.functions[function].me) }
+            let field: Option<SlotId> = if call.callee.kind is .Member(object, from) && object.is_same(call.me ?? own) { .Some(from) } else { .None }
+            .Some(.Call { me, callee, field, arguments: [p.source(function, argument) for argument in call.arguments] })
+        }
+        _ => .None
+    }
+}
+
+/// Where a term gets what it can be.
+pub fn Program.source(p: Program, function: FunctionId, term: Term) -> Source {
+    match term.kind {
+        .Function(own) => .This(.Function(own))
+        .Read(slot) if slot == p.functions[function].me => .Me
+        .Read(slot) if p.world == .Some(slot) => .Nowhere
+        .Read(slot) if slot == p.functions[function].other || is_engine_slot(p, slot) => .This(.Found)
+        .Read(slot) | .Inner(_, slot) => if p.is_own(slot) { .Own(slot) } else { .Shared(slot) }
+        .Member(object, slot) => .Field(p.source(function, object), slot)
+        .Index(whole, _) => p.source(function, whole)
+        .Assign(_, value) => p.source(function, value)
+        .Call(call) => if p.engine_function(call) is .Some(engine) {
+            .This(if engine.name == "spawn" { .Spawned(function) } else { .Found })
+        } else {
+            .Result(p.source(function, call.callee))
+        }
+        _ => .Nowhere
+    }
+}
+
+/// Whether a function has the slot afresh for each entity that it runs for.
+priv fn Program.is_own(p: Program, slot: SlotId) -> bool { p.slots[slot].home is .Param | .Local | .Result }
+
+pub fn Source.is_nowhere(source: Source) -> bool { source is .Nowhere }
+
+priv fn Deeds.add(mut deeds: Deeds, deed: Deed) {
+    deeds.is_shared.push(deed.is_shared())
+    match deed {
+        .Set { value, .. } => deeds.look_at(value)
+        .Give { object, value, .. } => {
+            deeds.look_at(object)
+            deeds.look_at(value)
+        }
+        .Copy { object, from, .. } => {
+            deeds.look_at(object)
+            let _ = deeds.slots.insert(from)
+        }
+        .Call { me, callee, arguments, .. } => {
+            deeds.look_at(me)
+            deeds.look_at(callee)
+            for argument in arguments { deeds.look_at(argument) }
+        }
+    }
+    deeds.list.push(deed.clone())
+}
+
+priv fn Deed.is_shared(deed: Deed) -> bool {
+    match deed {
+        .Set { is_own, value, .. } => !is_own && value.is_shared()
+        .Give { object, value, .. } => object.is_shared() && value.is_shared()
+        .Copy { object, .. } => object.is_shared()
+        .Call { .. } => false
+    }
+}
+
+priv fn Source.is_shared(source: Source) -> bool {
+    match source {
+        .Me | .Own(_) => false
+        .Field(whole, _) | .Result(whole) => whole.is_shared()
+        .Nowhere | .This(_) | .Shared(_) => true
+    }
+}
+
+priv fn Deeds.look_at(mut deeds: Deeds, source: Source) {
+    match source {
+        .Shared(slot) | .Own(slot) => { let _ = deeds.slots.insert(slot) }
+        .Field(whole, slot) => {
+            let _ = deeds.slots.insert(slot)
+            deeds.look_at(whole)
+        }
+        .Result(whole) => deeds.look_at(whole)
+        .This(thing) => { let _ = deeds.things.insert(thing) }
+        .Nowhere | .Me => {}
+    }
+}

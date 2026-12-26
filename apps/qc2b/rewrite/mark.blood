@@ -10,6 +10,14 @@ priv struct Mark {
     slot: SlotId
 }
 
+/// `object.to = value`, where the value is another field, `from`.
+priv struct FieldCopy {
+    function: FunctionId
+    to: SlotId
+    from: SlotId
+    value: Term
+}
+
 /// Replaces comparisons of a field and a function. The entities have to have names by now.
 pub fn Program.mark_functions(mut p: Program, flow: Flow, selves: Selves) {
     let asked: Vec<(SlotId, FunctionId)> = []
@@ -20,23 +28,38 @@ pub fn Program.mark_functions(mut p: Program, flow: Flow, selves: Selves) {
     }
     if asked.is_empty() { return }
     let holdings = p.holdings(selves)
+    let copies = p.copies()
     let marks: Vec<Mark> = []
     // A field that another is copied from needs a mark too, so there are more of them along the way.
     while marks.len() < asked.len() {
         let (field, function) = asked[marks.len()]
-        for from in p.copied_from(holdings, field, function) {
-            if !asked.contains((from, function)) { asked.push((from, function)) }
+        for copy in copies {
+            if copy.to != field || asked.contains((copy.from, function)) { continue }
+            if holdings.can_be(p, copy.function, copy.value, function) { asked.push((copy.from, function)) }
         }
         let name = "${snake_case(p.slots[field].name)}_is_${snake_case(p.functions[function].name)}"
         let slot = p.add_slot(Slot { name, ty: .Float, home: .Field, at: p.slots[field].at, value: .Some(truth(0, false)), is_written: true })
         marks.push(Mark { field, function, slot })
     }
-    for mark in marks {
-        for i in p.functions.ids() {
-            let steps = p.mark_state(holdings, mark, i)
-            steps.append_move(p.marked(holdings, marks, mark, i, p.functions[i].steps.clone()))
-            p.functions[i].steps = steps
+    let think: Option<SlotId> = if p.names.get_cloned("think") is .Some(.Slot(slot)) { .Some(slot) } else { .None }
+    for i in p.functions.ids() {
+        let concerned = p.fields_marked_in(i)
+        // What the last one notes comes first.
+        let own: Vec<Mark> = []
+        let steps: Vec<Step> = []
+        for n in 0..marks.len() {
+            let mark = marks[marks.len() - 1 - n]
+            if concerned.contains(mark.field) { own.push(mark) }
+            if think == .Some(mark.field) { steps.append_move(p.mark_state(mut holdings, mark, i)) }
         }
+        if !own.is_empty() {
+            steps.append_move(p.marked(mut holdings, marks, own, i, p.functions[i].steps.clone()))
+        } else if !steps.is_empty() {
+            steps.append_move(p.functions[i].steps.clone())
+        } else {
+            continue
+        }
+        p.functions[i].steps = steps
     }
 }
 
@@ -44,17 +67,27 @@ pub fn Program.mark_functions(mut p: Program, flow: Flow, selves: Selves) {
 /// something asks whether there's one at all.
 priv fn Program.needs_mark(p: Program, flow: Flow, pair: (SlotId, FunctionId)) -> bool { !p.is_empty(pair.1) || flow.is_asked(pair.0) }
 
-/// The fields that this one gets the function from.
-priv fn Program.copied_from(p: Program, holdings: Holdings, field: SlotId, function: FunctionId) -> Vec<SlotId> {
-    let found: Vec<SlotId> = []
-    for i in p.functions.ids() {
-        visit(p.functions[i].steps) { term =>
-            if term.kind is .Assign(target, value) && target.kind is .Member(_, to) && to == field && value.kind is .Member(_, from) && holdings.can_be(p, i, value, function) {
-                found.push(from)
+/// Every assignment of a field that holds a function to another.
+priv fn Program.copies(p: Program) -> Vec<FieldCopy> {
+    let found: Vec<FieldCopy> = []
+    for function in p.functions.ids() {
+        visit(p.functions[function].steps) { term =>
+            if term.kind is .Assign(target, value) && target.kind is .Member(_, to) && value.kind is .Member(_, from) && value.ty is .Function(_, _) {
+                found.push(FieldCopy { function, to, from, value: value.clone() })
             }
         }
     }
     found
+}
+
+/// The fields that a function assigns to or compares with a function, which are those that a mark of could change it.
+priv fn Program.fields_marked_in(p: Program, function: FunctionId) -> Set<SlotId> {
+    let fields: Set<SlotId> = Set.new()
+    visit(p.functions[function].steps) { term =>
+        if term.kind is .Assign(target, _) && target.root() is .Some(field) { let _ = fields.insert(field) }
+        if term.compares_function() is .Some((field, _)) { let _ = fields.insert(field) }
+    }
+    fields
 }
 
 pub fn Program.is_empty(p: Program, index: FunctionId) -> bool {
@@ -70,10 +103,9 @@ priv fn Term.compares_function(term: Term) -> Option<(SlotId, FunctionId)> {
     .None
 }
 
-/// The step for what a function's own line puts in `think`, if that's the field.
-priv fn Program.mark_state(mut p: Program, holdings: Holdings, mark: Mark, function: FunctionId) -> Vec<Step> {
+/// The step for what a function's own line puts in `think`, which is the mark's field.
+priv fn Program.mark_state(mut p: Program, mut holdings: Holdings, mark: Mark, function: FunctionId) -> Vec<Step> {
     let .Some(state) = p.functions[function].state else { return [] }
-    if p.names.get_cloned("think") != .Some(.Slot(mark.field)) { return [] }
     let is_it = state.next == mark.function
     let me = Term { at: 0, ty: .Entity, kind: .Read(p.functions[function].me) }
     let think = Term { at: 0, ty: p.slots[mark.field].ty.clone(), kind: .Member(me.clone(), mark.field) }
@@ -91,30 +123,30 @@ priv fn Mark.of(mark: Mark, object: Term) -> Term { Term { at: object.at, ty: .F
 
 priv fn truth(at: u64, is_true: bool) -> Term { Term { at, ty: .Float, kind: .Number(if is_true { 1.0 } else { 0.0 }) } }
 
-priv fn Program.marked(mut p: Program, holdings: Holdings, marks: [Mark], mark: Mark, function: FunctionId, steps: [Step]) -> Vec<Step> {
+/// Some of a function's statements, with a note of what each field holds after every assignment to one of `own`.
+priv fn Program.marked(mut p: Program, mut holdings: Holdings, marks: [Mark], own: [Mark], function: FunctionId, steps: [Step]) -> Vec<Step> {
     let out: Vec<Step> = []
     for step in steps {
-        match step.kind {
-            .While(condition, _) => if mark.is_set_in(condition) {
-                p.refuse(function, condition.at, "a comparison of functions, when a loop's condition assigns one")
-            }
-            .Do(_) | .Return(_) | .If(_, _, _) | .Break | .Continue => {}
+        if step.kind is .While(condition, _) && (own.any { mark => mark.is_set_in(condition) }) {
+            p.refuse(function, condition.at, "a comparison of functions, when a loop's condition assigns one")
         }
-        out.push(step.with_terms { term => term.asking(mark) }.with_blocks { block => p.marked(holdings, marks, mark, function, block) })
+        out.push(step.with_terms { term => term.asking(own) }.with_blocks { block => p.marked(mut holdings, marks, own, function, block) })
         let .Do(term) = step.kind else { continue }
         let .Assign(target, value) = term.kind else { continue }
         let .Member(object, field) = target.kind else { continue }
-        if field != mark.field { continue }
-        if value.kind == .Function(mark.function) {
-            out.push(p.answer(mark, step.line, object, truth(object.at, true)))
-        } else if holdings.can_be(p, function, value, mark.function) {
-            let .Some(copy) = mark.copied(marks, value) else {
-                p.refuse(function, term.at, "a comparison of functions, when the one that's assigned here could be either")
-                continue
+        for mark in own {
+            if field != mark.field { continue }
+            if value.kind == .Function(mark.function) {
+                out.push(p.answer(mark, step.line, object, truth(object.at, true)))
+            } else if holdings.can_be(p, function, value, mark.function) {
+                let .Some(copy) = mark.copied(marks, value) else {
+                    p.refuse(function, term.at, "a comparison of functions, when the one that's assigned here could be either")
+                    continue
+                }
+                out.push(p.answer(mark, step.line, object, copy))
+            } else if holdings.can_be(p, function, target, mark.function) {
+                out.push(p.answer(mark, step.line, object, truth(object.at, false)))
             }
-            out.push(p.answer(mark, step.line, object, copy))
-        } else if holdings.can_be(p, function, target, mark.function) {
-            out.push(p.answer(mark, step.line, object, truth(object.at, false)))
         }
     }
     out
@@ -137,12 +169,15 @@ pub fn Program.refuse(mut p: Program, function: FunctionId, at: u64, move what: 
     let _ = p.notes.insert((p.spot(p.functions[function].at.file, at), .Unsupported { what }))
 }
 
-/// A term that asks the mark, and not the function.
-priv fn Term.asking(term: Term, mark: Mark) -> Term {
-    if term.kind is .Binary(op, a, b) && term.compares_function() == .Some((mark.field, mark.function)) {
-        let object = if a.kind is .Member(entity, _) { entity.clone() } else if b.kind is .Member(entity, _) { entity.clone() } else { a.clone() }
-        let answer = mark.of(object)
-        return if op == .Eq { answer } else { Term { at: term.at, ty: .Float, kind: .Not(answer) } }
+/// A term that asks the marks, and not the functions.
+priv fn Term.asking(term: Term, marks: [Mark]) -> Term {
+    if term.kind is .Binary(op, a, b) && term.compares_function() is .Some((field, function)) {
+        for mark in marks {
+            if mark.field != field || mark.function != function { continue }
+            let object = if a.kind is .Member(entity, _) { entity } else if b.kind is .Member(entity, _) { entity } else { a }
+            let answer = mark.of(object.asking(marks))
+            return if op == .Eq { answer } else { Term { at: term.at, ty: .Float, kind: .Not(answer) } }
+        }
     }
-    term.with_parts { part => part.asking(mark) }
+    term.with_parts { part => part.asking(marks) }
 }
