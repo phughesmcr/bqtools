@@ -44,7 +44,7 @@ vlen('6.000000 8.000000 0.000000') = 10
 returned 0.0 or '0.000000 0.000000 0.000000'
 ```
 
-These are the other tools:
+These are the other tools. The three that you play with are built [further down](#for-players):
 
 ```bash
 for app in bqserver bqbsp bqvis bqlight bqlevel bqpack qc2b b2qc; do blood build $app.main; done
@@ -99,7 +99,7 @@ Quake's own files aren't included. bqwindow finds them where Steam, GOG or Epic 
 
 - **[An app to double-click](apps/bqwindow/README.md#an-app-to-double-click)** takes one more command.
 - **[bqweb](apps/bqweb/README.md)** is the same game in a web page, for one player. You make the page yourself.
-- **[bqclient](apps/bqclient/README.md)** plays in a terminal, and can show the level as a map from above.
+- **[bqclient](apps/bqclient/README.md)** plays in a terminal, and can show the level as a map from above. Build it with `blood build bqclient.main`.
 - **[Horde](examples/horde/README.md)** is a mod for the engine that you have: ten waves of monsters. It needs the registered Quake.
 
 ## For Blood coders
