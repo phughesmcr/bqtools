@@ -8,14 +8,14 @@ Nothing here has a date.
 
 ## Live QuakeC
 
-Save a file, and the game that's running [goes on with the new code](PLAYING.md#for-those-who-write-mods). bqwindow, bqclient and bqserver do that. What's left:
+A game that's running [goes on with the code that you save](PLAYING.md#for-those-who-write-mods). Two things are still missing:
 
 - Players on other machines should get a new `csprogs.dat` too.
 - A monster that's there already could take what its spawn function now sets, such as its health.
 
 ## Games in Blood
 
-[b2qc](apps/b2qc/README.md) turns a game in Blood into QuakeC, so other Quake engines can run it too. [horde](examples/horde/README.md) is a complete mod made that way. `b2qc` takes [part of Blood](apps/b2qc/README.md#what-a-game-can-use) so far, and will take more as games need it. [Live code](#live-quakec) works for these games as well.
+[b2qc](apps/b2qc/README.md) turns a game in Blood, such as [horde](examples/horde/README.md), into QuakeC. It takes [part of Blood](apps/b2qc/README.md#what-a-game-can-use) so far, and will take more as games need it.
 
 ## In a browser
 
@@ -27,7 +27,7 @@ Save a file, and the game that's running [goes on with the new code](PLAYING.md#
 
 ## The tools
 
-With an editor and this repository you can make a level, compile it, light it, pack it and walk around in it. [The main README](README.md#apps) lists the tools, and [a small mod](examples/hop/README.md) goes through most of them. What the light still lacks is in [its README](pkg/light/README.md#what-isnt-there-yet).
+[bqlight](apps/bqlight/README.md) doesn't know [a few keys of ericw-tools](pkg/light/README.md#what-isnt-there-yet) yet.
 
 [id's own tools](https://github.com/id-Software/Quake-Tools/tree/master/qutils) and [ericw-tools](https://github.com/ericwa/ericw-tools) are what we check them against. Some things [differ](DIFFERENCES.md) on purpose.
 
