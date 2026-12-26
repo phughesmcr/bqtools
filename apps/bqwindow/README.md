@@ -299,7 +299,16 @@ The music is the files `music/track02.ogg` or `track02.mp3` and so on beside the
 | `music 4 6` | Play it once, and then the other one over and over. With `-` for the other one, nothing follows |
 | `music` | Say what plays |
 | `stopmusic` | Stop it, until a level or the game wants another |
-| `cd play 4`, `cd loop 4`, `cd stop` | The same, as Quake had it: once, over and over, and not at all |
+| `music_pause`, `music_resume` | Hold it, and go on from there. Another track ends the pause too |
+| `cd play 4`, `cd loop 4`, `cd stop` | The same, as Quake had it: once, over and over, and not at all. `cd pause` and `cd resume` are there too |
+
+These are about the sounds:
+
+| Command | |
+|---|---|
+| `play misc/talk` | Play one, or several in a row of names |
+| `stopsound` | End all that sound. A torch or a waterfall is back with the next level |
+| `soundlist` | List those that the game has read, and how many seconds each takes. After a word, only those that start with it |
 
 As in FTEQW, the music goes on while the menu or the console is open. It also does while the next level loads: a task reads that beside the window, which keeps the last picture and says so if it takes longer than a quarter of a second. On an M4 Pro the levels of Quake take some 0.03 seconds, and the largest of Arcane Dimensions, `ad_tears`, 0.55. Without the task that one stopped the window for 0.7 seconds, and the sound with it. Now the window never stops for more than 0.04, so the sound doesn't break off.
 

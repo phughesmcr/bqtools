@@ -55,6 +55,8 @@ These are the differences:
 - A level is refused if a node of its trees comes before its parent, since such a tree could go round in circles. Compilers number the parents first.
 - A game can't be saved once its level is over, as in id's engine. FTEQW saves it, though a note in its source says that it probably shouldn't.
 - An alias that a program made runs as the program's own command, whoever types it. In FTEQW that depends on how it was made.
+- `edicts` has a line for each entity, and `edict NUMBER` all that one has in its fields. In Quake `edicts` prints all of all.
+- `profile` counts statements, as in Quake, but only from when it's first said. FTEQW calls it `profile_ssqc`, and measures the time.
 - `give a` gives the second mission pack its own armours. In Quake and Ironwail that would be its new nailguns. After `give`, the game itself says how much the weapon in hand has.
 - `ex_walkpathtogoal`, which programs for the rerelease can ask for, finds a way: see [below](#monsters-that-know-the-way). FTEQW always says that there's none.
 - In messages that a program writes itself, places reach 4096 units from the middle, as in Quake. FTEQW goes further on a level that is larger.

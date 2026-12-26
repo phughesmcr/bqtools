@@ -133,6 +133,11 @@ Its language is that of [console](../../pkg/console/README.md). These help to tr
 | `sv_gamespeed 0.5` | Have your own game go half as fast, or up to ten times as fast. `slowmo` and `host_timescale` are the same, and below 0.1 it's as fast as life. With guests it always is |
 | `host_framerate 0.05` | Have each of the game's frames take so many seconds, whatever the clock says. 0 goes by the clock again |
 | `developer 1` | Show what the game's program says to its developers over the view too, and not only in the console |
+| `randmap` | Start a new game on any other level |
+| `edicts`, `edict 12` | List what's in the level: the number, class and place of each, or all that one has in its fields |
+| `entities` | List what the game shows to you: the number, model, frame and place of each |
+| `profile` | Count what each function of the game's program does. The second time it lists the busiest, and starts afresh. `profile off` ends that |
+| `writeconfig NAME` | The same as [`saveconfig`](#saves-and-the-config) |
 | `version` | Say which `bqclient` this is |
 | `condump` | Write all that the console has said to `condump.txt`, where the saves go |
 
@@ -165,6 +170,7 @@ The lines that you typed at the console are there the next time too, for every g
 | Left and Right | `demo_jump -10`, `demo_jump +10` | Go back or ahead by ten seconds. `demo_jump 1:30` goes to that place |
 | Up and Down | `demo_setspeed 200` | Twice or half as fast. The command takes a percentage |
 | Space | `pause` | Hold it, until any key |
+| | `stopdemo` | End it |
 | Enter | `track NAME` | See through the next player's eyes in an `.mvd`. The command takes a name or a number too |
 
 It also plays what others recorded in QuakeWorld: `.qwd` is what one player saw, and `.mvd` a whole game with everybody in it, as a server kept it. A name without an ending is for a `.dem` first. Unpack one that ends with `.gz`. What FTEQW records in a game on its own server only plays here if `cl_nopext 1` was set, as [qw](../../pkg/qw/README.md#differences) leaves out FTEQW's own way to say what's in sight.
