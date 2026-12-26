@@ -19,6 +19,7 @@ A mod or a level that works with other tools and engines has to work here. Elsew
 | [serve](pkg/serve/README.md#differences) | Quake and QuakeSpasm | Whoever loses the connection stands still, and doesn't run off a ledge |
 | [movement](pkg/movement/README.md#differences) | QuakeWorld and FTEQW | Looking straight down doesn't change where forwards is |
 | [qw](pkg/qw/README.md#differences) | QuakeWorld and FTEQW | A download doesn't hold up the next level |
+| [browser](pkg/browser/README.md#differences) | Quake | It asks each neighbour at home, and doesn't shout |
 | [particles](pkg/particles/README.md#differences) | FTEQW | A spark flies the same way at any number of frames a second |
 | [mapc](pkg/mapc/README.md#differences) | ericw-tools | Nothing is drawn inside of solid |
 | [vis](pkg/vis/README.md#differences) | id's `vis` | If you see me, I see you |

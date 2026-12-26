@@ -1,0 +1,223 @@
+/// Finds games to join: on the network at home, and through masters, which know servers everywhere.
+///
+/// It only asks, and keeps what comes back in time. Packets go in and come out as bytes, and the time is a number, so it
+/// needs no network itself.
+namespace browser
+
+/// What a server speaks, and so which of the two a player joins it with.
+@derive(Copy, Eq, Show)
+pub enum Kind {
+    /// `net.Guest`
+    Quake
+    /// `qw.Guest`
+    QuakeWorld
+}
+
+/// A game that can be joined.
+@derive(Eq, Show)
+pub struct Server {
+    pub address: std.sys.SocketAddr
+    pub kind: Kind
+    /// Bytes in the game's font, at most `LONGEST_NAME` of them, and written by a stranger.
+    pub name: Vec<u8>
+    /// The file of the level, without folder and `.bsp`. It comes from a stranger too.
+    pub level: Vec<u8>
+    pub players: u64
+    pub most_players: u64
+    /// How long the answer took.
+    pub milliseconds: u64
+}
+
+/// Whom to ask.
+@derive(Copy, Eq, Show)
+priv enum Asked { Server(Kind), Master }
+
+@derive(Copy, Eq, Show)
+priv enum Stage {
+    Waiting
+    /// The last time that it was asked, and how often it was.
+    Asking { since: u64, times: u64 }
+    /// It answered, or it never will.
+    Done
+}
+
+@derive(Copy)
+priv struct Entry {
+    address: std.sys.SocketAddr
+    asked: Asked
+    stage: Stage
+}
+
+/// A packet to send.
+@derive(Eq, Show)
+pub struct Letter {
+    pub to: std.sys.SocketAddr
+    pub bytes: Vec<u8>
+}
+
+/// A search. For the next one, start with a new `Browser`.
+pub struct Browser {
+    priv entries: Vec<Entry> = []
+    priv servers: Vec<Server> = []
+    priv letters: Vec<Letter> = []
+    /// When the next packets may go out.
+    priv next: u64 = 0
+}
+
+/// Where a server is if its address doesn't say.
+pub const QUAKE_PORT: u16 = 26_000
+
+pub const LONGEST_NAME: u64 = 64
+
+/// The most to ask in one search. All the masters of today together know fewer servers.
+pub const MOST: u64 = 2048
+
+/// The most servers on one machine. A master that lists more wants us to throw packets at somebody.
+priv const MOST_ON_ONE: u64 = 32
+
+/// So many packets go out at once, and the next ones this much later. That's 400 a second, of 16 bytes at most.
+priv const AT_ONCE: u64 = 8
+priv const PAUSE: u64 = 20_000_000
+
+/// A question or its answer can get lost.
+priv const TIMES: u64 = 2
+priv const PATIENCE: u64 = 1_000_000_000
+
+pub fn Browser.new() -> Browser { Browser {} }
+
+/// Asks one server, in both languages, as an address doesn't say which one is spoken there.
+pub fn Browser.ask(mut b: Browser, address: std.sys.SocketAddr) {
+    b.add(address, .Server(.Quake))
+    b.add(address, .Server(.QuakeWorld))
+}
+
+/// Asks a master of QuakeWorld which servers there are, and then asks each of those.
+pub fn Browser.ask_master(mut b: Browser, address: std.sys.SocketAddr) { b.add(address, .Master) }
+
+/// Asks every machine on the networks at home that this one is on. `own` is what `std.sys.Net.local_addrs` says. An
+/// address that others on the internet can reach isn't at home, and its neighbours are strangers.
+pub fn Browser.ask_neighbours(mut b: Browser, own: [std.sys.Ipv4Addr]) {
+    for ip in own {
+        if ip == std.sys.Ipv4Addr.LOCALHOST { b.ask_machine(ip) }
+        if !is_home(ip) { continue }
+        for last in 1..255u32 {
+            let neighbour = std.sys.Ipv4Addr.from_bits(ip.bits() & 0xffff_ff00 | last)
+            if neighbour != ip { b.ask_machine(neighbour) }
+        }
+    }
+}
+
+priv fn Browser.ask_machine(mut b: Browser, ip: std.sys.Ipv4Addr) {
+    b.add(std.sys.SocketAddr.v4(ip, QUAKE_PORT), .Server(.Quake))
+    b.add(std.sys.SocketAddr.v4(ip, qw.PORT), .Server(.QuakeWorld))
+}
+
+priv fn Browser.add(mut b: Browser, address: std.sys.SocketAddr, asked: Asked) {
+    let is_known = b.entries.any { entry => entry.address == address && entry.asked == asked }
+    if !is_known && b.entries.len() < MOST { b.entries.push(Entry { address, asked, stage: .Waiting }) }
+}
+
+/// Asks those whose turn it is. Call it often, such as in each frame.
+pub fn Browser.tick(mut b: Browser, now: u64) {
+    if now < b.next { return }
+    b.next = now + PAUSE
+    let left = AT_ONCE
+    for entry in mut b.entries {
+        let times: u64 = match entry.stage {
+            .Waiting => 0
+            .Asking { since, times } if now >= since + PATIENCE => times
+            _ => continue
+        }
+        if times == TIMES {
+            entry.stage = .Done
+            continue
+        }
+        if left == 0 { continue }
+        left -= 1
+        entry.stage = .Asking { since: now, times: times + 1 }
+        b.letters.push(Letter { to: entry.address, bytes: entry.asked.question() })
+    }
+}
+
+priv fn Asked.question(asked: Asked) -> Vec<u8> {
+    match asked {
+        .Server(.Quake) => net.Question.Server.write()
+        .Server(.QuakeWorld) => qw.Question.Status.write()
+        .Master => qw.Question.Servers.write()
+    }
+}
+
+/// The packets to send since the last call.
+pub fn Browser.take_letters(mut b: Browser) -> Vec<Letter> { std.mem.take(mut b.letters) }
+
+/// Takes a packet. Only the first answer counts, and only from somebody who was asked.
+pub fn Browser.receive(mut b: Browser, now: u64, from: std.sys.SocketAddr, packet: [u8]) {
+    for entry in mut b.entries {
+        let .Asking { since, .. } = entry.stage else { continue }
+        if entry.address != from { continue }
+        match entry.asked {
+            .Server(kind) => {
+                let .Some(server) = read_server(kind, from, now - since, packet) else { continue }
+                entry.stage = .Done
+                return b.keep(server)
+            }
+            .Master => {
+                let .Some(.Servers { addresses }) = qw.Answer.read(packet) else { continue }
+                entry.stage = .Done
+                return b.ask_listed(from, addresses)
+            }
+        }
+    }
+}
+
+priv fn read_server(kind: Kind, address: std.sys.SocketAddr, waited: u64, packet: [u8]) -> Option<Server> {
+    let milliseconds = waited / 1_000_000
+    match kind {
+        .Quake => {
+            let .Some(.Control { body }) = net.Packet.read(packet) else { return .None }
+            let .Some(.Server(info)) = net.Answer.read(body) else { return .None }
+            .Some(Server {
+                address, kind, milliseconds
+                name: short(info.name), level: short(info.level)
+                players: info.players.to_u64(), most_players: info.most_players.to_u64()
+            })
+        }
+        .QuakeWorld => {
+            let .Some(.Status(status)) = qw.Answer.read(packet) else { return .None }
+            .Some(Server {
+                address, kind, milliseconds
+                name: short(status.rules.get(b"hostname") ?? []), level: short(status.rules.get(b"map") ?? [])
+                players: status.players.len(), most_players: std.num.max(status.rules.number(b"maxclients").to_i32_sat(), 0).to_u64()
+            })
+        }
+    }
+}
+
+priv fn short(text: [u8]) -> Vec<u8> { text[..std.num.min(text.len(), LONGEST_NAME)].to_vec() }
+
+/// FTEQW answers in both languages. Then it's joined by QuakeWorld's, where a player needn't wait for the server to move.
+priv fn Browser.keep(mut b: Browser, move server: Server) {
+    let known = b.servers.find_index { other => other.address == server.address }
+    match known {
+        .Some(i) if server.kind is .QuakeWorld => b.servers[i] = server
+        .Some(_) => {}
+        .None => b.servers.push(server)
+    }
+}
+
+/// Asks those that a master listed.
+priv fn Browser.ask_listed(mut b: Browser, master: std.sys.SocketAddr, addresses: [std.sys.SocketAddr]) {
+    for address in addresses {
+        if b.entries.len() >= MOST { return }
+        // A master on the internet has no business at home.
+        if is_near(address) && !is_near(master) { continue }
+        let on_one = b.entries.filter { entry => entry.address.ip() == address.ip() }.len()
+        if on_one < MOST_ON_ONE { b.add(address, .Server(.QuakeWorld)) }
+    }
+}
+
+/// What was found so far, in the order in which it answered.
+pub fn Browser.servers(b: Browser) -> [Server] { b.servers.view_of() }
+
+/// Whether everybody has answered, or had the time to.
+pub fn Browser.is_done(b: Browser) -> bool { b.entries.all { entry => entry.stage is .Done } }

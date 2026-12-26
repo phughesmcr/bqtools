@@ -15,6 +15,7 @@ blood build bqserver.main
 | `bqserver play FILE MAP [SCRIPT] [--saves DIR]` | Runs a level with a player that follows a script |
 | `bqserver check FILE PAK [SECONDS]` | Runs every level in a PAK, several at once, and says which ones had faults |
 | `bqserver compare A B MAP\|PAK [SECONDS [SCRIPT]] [--reload SECONDS]` | Says whether two programs play the same, and if not, where they first differ |
+| `bqserver find [SERVER]...` | Lists the games that can be joined: see [below](#who-else-plays) |
 | `bqserver demo DEMO\|PAK` | Says what's in recorded games, `.dem`, `.qwd` or `.mvd`, and whether all of it can be read |
 
 `FILE`, `A` and `B` are a `progs.dat` or a game's `.pak`, and `MAP` is a `.bsp` or `pak0.pak:maps/e1m1.bsp`. A script has a step on each line, with the time in seconds first:
@@ -70,6 +71,16 @@ It runs 72 frames a second, and rests while nobody plays. With two players on e1
 - **A level that's missing doesn't end the game.** Everyone stays where they are, and starts over if the level was at its end.
 - **A ban lasts until the server ends**, and is for an address. So it can hit others in the same house.
 - **It isn't on any public list of servers**, and answers those who ask it directly.
+
+## Who else plays?
+
+```text
+$ bqserver find 127.0.0.1:26000 127.0.0.1:27500
+127.0.0.1:26000        2 ms    1/8     Quake       e1m1        Ann's game
+127.0.0.1:27500        2 ms    3/16    QuakeWorld  dm4         Arena
+```
+
+Each line has the address, how long the answer took, how many play, what the server speaks, its level and its name. Without an address, it asks everybody on your network at home. `--master SERVER` asks a master of QuakeWorld, and then each server that it knows. [browser](../../pkg/browser/README.md) does the search.
 
 ## Do two programs play the same?
 

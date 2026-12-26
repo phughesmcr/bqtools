@@ -1,0 +1,156 @@
+namespace browser
+
+priv const SECOND: u64 = 1_000_000_000
+
+/// A server at an address with this port.
+priv fn at(ip: [u8; 4], port: u16) -> std.sys.SocketAddr { std.sys.SocketAddr.v4(std.sys.Ipv4Addr.from_octets(ip), port) }
+
+/// What a server of Quake answers.
+priv fn quake_answer(name: [u8]) -> Vec<u8> {
+    net.Answer.Server(net.ServerInfo {
+        address: [], name: name.to_vec(), level: b"e1m1".to_vec(), players: 2, most_players: 8
+    }).write()
+}
+
+/// What a QuakeWorld server answers, with one player.
+priv const QUAKEWORLD_ANSWER: str = "n\\hostname\\Arena\\map\\dm4\\maxclients\\16\n7 3 1 20 \"Ann\" \"base\" 4 13\n"
+
+/// A packet from outside of a connection.
+priv fn outside(text: [u8]) -> Vec<u8> {
+    let bytes: Vec<u8> = [0xff, 0xff, 0xff, 0xff]
+    bytes.push_bytes(text)
+    bytes
+}
+
+/// A master's answer.
+priv fn list_of(addresses: [std.sys.SocketAddr]) -> Vec<u8> {
+    let bytes = outside(b"d\n")
+    for address in addresses {
+        if address.ip() is .V4(ip) { bytes.push_u32_be(ip.bits()) }
+        bytes.push_bytes([(address.port() >> 8).to_u8(), (address.port() & 0xff).to_u8()])
+    }
+    bytes
+}
+
+/// Lets time pass until `end`, and returns everybody who was asked.
+priv fn asked_until(mut b: Browser, start: u64, end: u64) -> Vec<std.sys.SocketAddr> {
+    let asked: Vec<std.sys.SocketAddr> = []
+    let now = start
+    while now < end {
+        b.tick(now)
+        for letter in b.take_letters() { asked.push(letter.to) }
+        now += PAUSE
+    }
+    asked
+}
+test "a server says who it is, and how far away" {
+    let (quake, quakeworld) = (at([192, 0, 2, 1], 26_000), at([192, 0, 2, 2], 27_500))
+    let b = Browser.new()
+    b.ask(quake)
+    b.ask(quakeworld)
+    assert asked_until(mut b, SECOND, SECOND + 1) == [quake, quake, quakeworld, quakeworld]
+    b.receive(SECOND + 30_000_000, quakeworld, outside(std.bytes.of_str(QUAKEWORLD_ANSWER)))
+    b.receive(SECOND + 45_000_000, quake, quake_answer(b"Home"))
+    assert b.servers() == [
+        Server { address: quakeworld, kind: .QuakeWorld, name: b"Arena".to_vec(), level: b"dm4".to_vec(), players: 1, most_players: 16, milliseconds: 30 }
+        Server { address: quake, kind: .Quake, name: b"Home".to_vec(), level: b"e1m1".to_vec(), players: 2, most_players: 8, milliseconds: 45 }
+    ]
+}
+
+test "a server that speaks both is there once" {
+    let server = at([192, 0, 2, 1], 27_500)
+    let b = Browser.new()
+    b.ask(server)
+    let _ = asked_until(mut b, 0, 1)
+    b.receive(1, server, quake_answer(b"Arena"))
+    b.receive(1, server, outside(std.bytes.of_str(QUAKEWORLD_ANSWER)))
+    assert b.servers().len() == 1 && b.servers()[0].kind is .QuakeWorld
+    assert b.is_done()
+}
+
+test "whoever doesn't answer is asked twice, and then left alone" {
+    let server = at([192, 0, 2, 1], 26_000)
+    let b = Browser.new()
+    b.ask(server)
+    assert asked_until(mut b, 0, 10 * SECOND) == [server; 4]
+    assert b.is_done()
+    b.receive(10 * SECOND, server, quake_answer(b"Late"))
+    assert b.servers().is_empty()
+}
+
+test "what nobody asked for doesn't count" {
+    let b = Browser.new()
+    b.ask(at([192, 0, 2, 1], 26_000))
+    let _ = asked_until(mut b, 0, 1)
+    b.receive(1, at([192, 0, 2, 9], 26_000), quake_answer(b"Stranger"))
+    assert b.servers().is_empty()
+    // The same answer twice.
+    for _ in 0..2 { b.receive(1, at([192, 0, 2, 1], 26_000), quake_answer(b"Home")) }
+    assert b.servers().len() == 1
+}
+
+test "everybody at home is asked, and nobody else" {
+    let b = Browser.new()
+    b.ask_neighbours([std.sys.Ipv4Addr.LOCALHOST, std.sys.Ipv4Addr.from_octets([192, 168, 1, 7]), std.sys.Ipv4Addr.from_octets([203, 0, 113, 5])])
+    let asked = asked_until(mut b, 0, 5 * SECOND)
+    assert asked.contains(at([127, 0, 0, 1], 26_000)) && asked.contains(at([192, 168, 1, 254], 27_500))
+    assert !asked.contains(at([192, 168, 1, 7], 26_000)) && !asked.contains(at([192, 168, 1, 255], 26_000))
+    assert asked.all { address => is_near(address) }
+    // This machine and 253 others, in two languages, twice.
+    assert asked.len() == 254 * 2 * 2 && b.is_done()
+}
+
+test "a master's servers are asked, but for those it has no business with" {
+    let master = at([198, 51, 100, 1], qw.MASTER_PORT)
+    let listed = [at([192, 0, 2, 1], 27_500), at([192, 0, 2, 1], 27_501), at([192, 168, 1, 1], 27_500), at([127, 0, 0, 1], 27_500), at([100, 64, 0, 1], 27_500)]
+    let b = Browser.new()
+    b.ask_master(master)
+    assert asked_until(mut b, 0, 1) == [master]
+    b.receive(1, master, list_of(listed))
+    assert asked_until(mut b, SECOND, SECOND + 1) == listed[..2]
+
+    // One at home may.
+    let near = Browser.new()
+    near.ask_master(at([192, 168, 1, 9], qw.MASTER_PORT))
+    let _ = asked_until(mut near, 0, 1)
+    near.receive(1, at([192, 168, 1, 9], qw.MASTER_PORT), list_of(listed))
+    assert asked_until(mut near, SECOND, SECOND + 1) == listed
+}
+
+test "a master can't have us throw packets at one machine, or at everybody" {
+    let master = at([198, 51, 100, 1], qw.MASTER_PORT)
+    for (listed, most) in [
+        ([at([192, 0, 2, 1], (1000 + i).to_u16()) for i in 0..5000u32], MOST_ON_ONE)
+        ([std.sys.SocketAddr.v4(std.sys.Ipv4Addr.from_bits(0x5000_0000 + i), 27_500) for i in 0..5000u32], MOST - 1)
+    ] {
+        let b = Browser.new()
+        b.ask_master(master)
+        let _ = asked_until(mut b, 0, 1)
+        for _ in 0..2 { b.receive(1, master, list_of(listed)) }
+        assert asked_until(mut b, SECOND, 60 * SECOND).len() == most * TIMES
+    }
+}
+
+test "no answer traps, and none makes more than its share of questions" (seed: u64, mut random: std.Tape) {
+    let (master, server) = (at([198, 51, 100, 1], qw.MASTER_PORT), at([192, 0, 2, 1], 27_500))
+    let b = Browser.new()
+    b.ask_master(master)
+    b.ask(server)
+    let _ = asked_until(mut b, 0, 1)
+    for _ in 0..random.pick(6) {
+        let packet = match random.pick(5) {
+            0 => outside(b"d\n")
+            1 => outside(std.bytes.of_str(QUAKEWORLD_ANSWER))
+            2 => quake_answer(b"Home")
+            3 => outside(b"n")
+            _ => []
+        }
+        packet.push_bytes(random.bytes(60))
+        b.receive(1, if random.bool() { master } else { server }, packet)
+    }
+    // Ten addresses fit into 60 bytes, besides the three that were asked.
+    assert b.entries.len() <= 13 && b.servers().len() <= 1
+    assert b.servers().all { found => found.name.len() <= LONGEST_NAME && found.level.len() <= LONGEST_NAME }
+    let _ = asked_until(mut b, SECOND, 6 * SECOND)
+    assert b.is_done()
+}
