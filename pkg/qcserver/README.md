@@ -40,7 +40,7 @@ These are the differences:
 
 - `random()` has a fixed seed, so runs repeat exactly.
 - A fault in one entity's code is recorded and the level goes on. FTEQW ends the game.
-- Client code (`csprogs.dat`) doesn't run, and many builtins that only FTEQW or DarkPlaces have are faults. `checkextension` only admits to what works.
+- Client code (`csprogs.dat`) doesn't run yet. `checkextension` only admits to what works.
 - There is room for 16 players at most, and exactly as many as `maxplayers` says.
 - The `pause` command goes to the host.
 - Quad damage and the pentagram glow blue and red in every game. FTEQW leaves the one yellow glow that the rerelease's Capture the Flag has for both.
@@ -50,6 +50,18 @@ These are the differences:
 - An alias that a program made runs as the program's own command, whoever types it. In FTEQW that depends on how it was made.
 - `give a` gives the second mission pack its own armours. In Quake and Ironwail that would be its new nailguns. After `give`, the game itself says how much the weapon in hand has.
 - In messages that a program writes itself, places reach 4096 units from the middle, as in Quake. FTEQW goes further on a level that is larger.
+
+What FTEQW and DarkPlaces let programs ask for besides works as there, but for these:
+
+- **Points and corners of a surface are where its door is now**, as in DarkPlaces. In FTEQW they are where the level's file has them.
+- **The nearest point of a surface is exact.** FTEQW steps away from the surface where it should step onto it, so the point lies twice as far off.
+- **`getlight` knows the light also without a screen.** FTEQW's dedicated server says the same grey everywhere.
+- **Whatever hangs on something that is pitched and turned stays in its place there.** FTEQW and DarkPlaces do the two turns in the wrong order.
+- **Rain and snow fall to the bottom of their box**, and no further.
+- **The bursts that only those engines have are Quake's own particles**, in the colours that come closest. Those of quad damage look like the others.
+- **A program that moves players itself, with `SV_PlayerPhysics`, always does so.** FTEQW has a setting against it. `SV_RunClientCommand` runs once in a frame, and not once for every packet.
+- **A program doesn't hear the addresses of players**, and `logfrag` keeps no log.
+- **Players on other machines don't see what a program puts into somebody's hand**, nor light alone, rain and snow. Quake's protocol has no way to say so.
 
 ## Saved games
 

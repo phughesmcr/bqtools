@@ -24,8 +24,21 @@ while vm.resume()? is .Some(builtin) {
 ## What it covers
 
 - All opcodes of the original format (version 6).
-- Every builtin that Quake offers to server code, and the commonest that later engines added, such as `strcat` and `sprintf`. They work as in [FTEQW](https://github.com/fte-team/fteqw), and [tables](table/table.blood) list them all, by subject. The ones that need a level are in [qcserver](../qcserver/README.md).
+- Every builtin that Quake offers to server code, and most of what [FTEQW](https://github.com/fte-team/fteqw), DarkPlaces, QuakeSpasm-Spiked and the rerelease added to them: text, buffers, tables, JSON, files, and entities and their fields. [Tables](table/table.blood) list them all, by subject. The ones that need a level are in [qcserver](../qcserver/README.md).
+- [The names](table/extensions.blood) by which a program asks with `checkextension` what it can use. A test looks up every builtin, field and global that a name stands for, so none promises what isn't there.
 - The state of a program that runs, as plain data. `vm.state()` takes it, and `vm.restore(state)` goes on from it to the same result. Everything in it goes by name, so it also fits a program that was changed since, and `restore` says what that has no place for.
+
+Bones, drawing, and a program's own memory with `memalloc` aren't here yet. What a program asks for in vain is in two more tables. [One](table/absent.blood) has what this engine has no use for, or not yet. [The other](table/barred.blood) has what a program could do harm with, such as sending to any address, downloading or databases. The program hears that it didn't work, and goes on.
+
+## Differences
+
+What a program asks for gets the same answer as in FTEQW, but for these. To compare, a program put 136 questions to both, in a level, with those of qcserver among them.
+
+- **A file that a program writes is there once the program closes it**, and then all of it is. A program can't read the player's configs, or write outside a folder of its own beside the saves.
+- **Buffers and tables are part of a saved game**, all of them.
+- **`strncmp` returns -1, 0 or 1.** FTEQW returns how far apart the letters are, so a program can only go by the sign.
+- **`strdecolorize` keeps what follows `^^`.** That's how the text shows, and how long `strlennocol` says it is.
+- **`fcopy` copies the first file to the second.** FTEQW opens the first for both, so it writes over what it should read.
 
 ## Speed
 

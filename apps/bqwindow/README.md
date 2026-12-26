@@ -56,7 +56,7 @@ The keys go by their place, and the table has what a US keyboard types there. On
 | Escape | Open [the menu](#the-menu) |
 | `Q` | Quit, after a question |
 
-The game waits while the menu, the list of keys or the console is open. The menu changes what most keys do, and `bind MOUSE1 +jump` in the console has a click do anything else. The buttons are `MOUSE1` to `MOUSE5`, and the wheel is `MWHEELUP` and `MWHEELDOWN`. Command and V, or Ctrl and V on Linux, paste into the console.
+The game waits while the menu, the list of keys or the console is open. The menu changes what most keys do, and `bind MOUSE1 +jump` in the console has a click do anything else. Some mods know more buttons, which are `+use` and `+button3` to `+button8`. The buttons are `MOUSE1` to `MOUSE5`, and the wheel is `MWHEELUP` and `MWHEELDOWN`. Command and V, or Ctrl and V on Linux, paste into the console.
 
 | Setting | At first | |
 |---|---|---|

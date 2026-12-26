@@ -25,6 +25,7 @@ It knows nothing of a server. These are the calls for what one sends:
 | A hit by a wizard or a knight | `spray`, without a direction: colour 20 and 30 of them, or 226 and 20 |
 | `TE_EXPLOSION`, `TE_EXPLOSION2` | `explode`, `explode_in` |
 | `TE_TAREXPLOSION`, `TE_LAVASPLASH`, `TE_TELEPORT` | `explode_tar`, `splash_lava`, `teleport` |
+| Rain, snow, and a program's own particles all over a box | `shower` |
 | `EF_BRIGHTFIELD` | `shell`, in every frame |
 | Something that flies | `trail`, with what `models.Model.trail` says |
 
