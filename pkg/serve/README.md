@@ -50,6 +50,8 @@ Our own client moves as early. ezQuake hasn't been tried, only read.
 - **Nobody gets ahead with long steps.** A player's steps may take as much time as goes by, with half a second saved up at most.
 - **Whoever falls silent still falls**, and is hit and carried like the others.
 - **Each packet gets one answer**, as large as the `rate` that the player asked for allows, from 2,500 to 200,000 bytes a second.
+- **With another version of the level, nobody gets in**, and hears why. They'd fall through floors that they see. Its entities and what can be seen from where don't count, as tools like to change those. Quake's own protocol has no way to ask.
+- **A player whose router gives them another port goes on.** Their packets have a number of their own, and the order of the packets has to be right.
 - **What changed is counted from an answer that arrived**, so a loss never leaves anything wrong.
 
 ### Shots at what the shooter saw
