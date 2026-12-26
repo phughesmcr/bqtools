@@ -26,5 +26,5 @@ while !search.is_done() {
 
 ## Differences
 
-- **It asks each neighbour at home by itself.** Quake sends one packet to everybody on the network, but Wi-Fi often loses those, and Blood can't send them without C. So it asks the 254 addresses that differ in the last number only, in some four seconds. On a larger network, name the server. A machine that is on the internet with no router in between asks nobody.
+- **It asks each neighbour at home by itself.** Quake sends one packet to everybody on the network, but Wi-Fi often loses those. So it asks the 254 addresses that differ in the last number only, in some four seconds. On a larger network, name the server. A machine that is on the internet with no router in between asks nobody.
 - **Masters are QuakeWorld's.** Those of Quake, which DarkPlaces and FTEQW ask, speak another language.

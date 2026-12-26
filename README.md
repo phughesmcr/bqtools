@@ -25,7 +25,16 @@ The repository is one Blood workspace:
 
 ## Get started
 
-You need [Blood](https://github.com/anomalyco/blood#get-started) 0.0.23, Clang 16 or later, and macOS 15 on Apple silicon, or Linux. For just that version, give Blood's `install.sh` the option `--version 0.0.23`: a newer one can refuse this repository. There are no finished programs to download yet.
+You need [Blood](https://github.com/anomalyco/blood#get-started) 0.0.24, Clang 16 or later, and macOS 15 on Apple silicon, or Linux. A newer Blood refuses to build this, so name the version:
+
+```bash
+curl -fsSLO https://github.com/anomalyco/blood/raw/HEAD/tools/install/install.sh
+sh install.sh --version 0.0.24
+```
+
+If you have a newer one, `blood toolchain install 0.0.24` puts this one beside it. `export BLOOD_TOOLCHAIN=0.0.24` then chooses it, in the terminal that you're in.
+
+There are no finished programs to download yet, so build them:
 
 ```bash
 git clone https://github.com/phughesmcr/bqtools && cd bqtools
@@ -107,7 +116,7 @@ Quake's own files aren't included. bqwindow finds them where Steam, GOG or Epic 
 
 ## For Blood coders
 
-You don't need to know Quake. [The tour](TOUR.md) says where to see each part of the language at work, and has [notes on Blood 0.0.23](TOUR.md#notes-on-blood-0023).
+You don't need to know Quake. [The tour](TOUR.md) says where to see each part of the language at work, and has [notes on Blood 0.0.24](TOUR.md#notes-on-blood-0024).
 
 One source runs natively, as WebAssembly and on Quake's virtual machine. This is [hello.blood](examples/hello/hello.blood):
 

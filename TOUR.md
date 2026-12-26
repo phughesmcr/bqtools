@@ -150,7 +150,7 @@ Good ones to start with:
 3. Add a command to `pkg/qcserver/game/player_commands.blood` that heals the player, and a test beside the others in `pkg/qcserver/game/commands_tests.blood`.
 4. Add a variant to `Event` in `qcserver`. The compiler stops at each `match` that names every variant. Give the one in `print_texts`, in `bqserver`, a `_` at its end, and the compiler no longer tells you about that place.
 
-## Notes on Blood 0.0.23
+## Notes on Blood 0.0.24
 
 We ran into these while writing this, and tried each on that version:
 

@@ -35,7 +35,7 @@ It has been tried in the levels of both games' free demos.
 
 ## Changing it
 
-After a change to the QuakeC, compile it with [bqcc](../../apps/bqcc/README.md), and put what comes out into `bytes.blood`, as Blood 0.0.23 can't take a file into a program. A test of `bqcc` fails if the two don't fit together.
+After a change to the QuakeC, compile it with [bqcc](../../apps/bqcc/README.md), and put what comes out into `bytes.blood`, as Blood 0.0.24 can't take a file into a program. A test of `bqcc` fails if the two don't fit together.
 
 ```bash
 ./bqcc pkg/wander/progs.src -W all -O1 -o wander.dat && base64 -b 112 -i wander.dat
