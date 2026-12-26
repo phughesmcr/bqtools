@@ -41,6 +41,7 @@ Once the scene is ready, a face's light depends on no other face, so it's the sa
 | [sieve.blood](sieve.blood) | What is solid in the world and lets light through all the same |
 | [sides.blood](sides.blood) | Which solid parts of the tree that is, by their faces |
 | [lamps.blood](lamps.blood) | The entities that give light, and how they fade with distance |
+| [spread.blood](spread.blood) | Lamps that are as big as a ball |
 | [suns.blood](suns.blood) | Suns and the glow of the sky, as the ways that their light comes from |
 | [panels.blood](panels.blood) | Faces that give light, such as lava |
 | [walls.blood](walls.blood) | Faces that throw light back, cut into parts |
@@ -127,7 +128,7 @@ Two things save most of the time in levels with thousands of lamps:
 
 ## Lamps
 
-Every entity whose class starts with `light` is a lamp. As in id's `light`, so is any other that has a `light` of its own, such as the teleporter's destination in dm1. The world and models aren't: `light` in the world asks for a least light. These keys count:
+Every entity whose class starts with `light` is a lamp. As in id's `light`, so is any other that has a `light` of its own, such as the teleporter's destination in dm1, and `find_warnings` counts those. The world and models aren't: `light` in the world asks for a least light. These keys count:
 
 | Key | |
 |---|---|
@@ -136,12 +137,14 @@ Every entity whose class starts with `light` is a lamp. As in id's `light`, so i
 | `delay` | How it fades: 0 evenly, 1 by the distance, 2 by its square, 3 not at all, 4 as the least light that a place has, 5 like 2 but not brighter close by |
 | `_color` | Red, green and blue, up to 1 or up to 255 |
 | `style` | The light style that makes it flicker |
-| `targetname` | The name that switches it. `number_styles` gives each name a style, from 32 to 63 |
+| `targetname` | The name that switches it. `number_styles` gives each name a style, from 32 to 63, or as the world's `_compilerstyle_start` and `_compilerstyle_max` say |
 | `target` | Makes it a spotlight that shines at the entity of that name |
 | `mangle` | Makes it a spotlight, by yaw and pitch, if it has no target |
 | `angle`, `_softangle` | How wide a spotlight is, and the part in its middle that has the full light |
 | `_anglescale` | How much darker a face gets as it turns away. If there's none it's the world's, and 0.5 without that |
 | `_falloff` | How far away a lamp with `delay` 0 has faded to nothing, instead of `wait` |
+| `_deviance` | How far its light reaches from its middle, in units, which makes the edges of shadows soft |
+| `_samples` | How many small lamps stand for one with `_deviance`: 16 if there's none, and up to 256 |
 | `_dirt`, `_dirtscale`, `_dirtgain` | How much darker its light is in corners, if not as the world says. See [Dirt](#dirt) |
 | `_dirt_off_radius`, `_dirt_on_radius` | Closer to the lamp than the first there's no dirt, and from the second on there's all of it |
 | `_nostaticlight` | Makes it give no light at all |
@@ -152,6 +155,8 @@ Every entity whose class starts with `light` is a lamp. As in id's `light`, so i
 | `_surface_spotlight` | With 1, it shines like a spotlight away from the face |
 
 A lamp that's no more than 2 units deep in a wall shines from beside it.
+
+The small lamps of one with `_deviance` share its brightness. With `delay` 0 or 4, each is as bright as the whole, as in ericw-tools, so there the light has to be set by `_samples`. If a level has more than 65536 lamps by then, the rest stay points.
 
 In the world, `_dist` makes all lamps fade sooner. id's `light` knows `light`, `style`, `targetname`, `target` and `angle`. The other keys are those of ericw-tools, as its manual describes them. A key that starts with a line also counts without it, as it does there. Keys of its that do nothing here yet are what `find_warnings` reports, and with `.Light` those that id's `light` doesn't know too.
 
@@ -284,7 +289,7 @@ The ways are spread like the seeds of a sunflower, so that no two are equally st
 
 ## Light
 
-What a lamp gives a place is what's left of its brightness at that distance, less if the face turns away from it. That is added up for all lamps, and then halved, as in id's `light`. The world's `_range` is another number to multiply with than 0.5.
+What a lamp gives a place is what's left of its brightness at that distance, less if the face turns away from it. That is added up for all lamps, and then halved, as in id's `light`. The world's `_range` is another number to multiply with than 0.5. After that, its `_gamma` makes the dark parts brighter if it's more than 1, and leaves black and the brightest white as they are.
 
 A face has a layer of samples for each style that shines on it, and at most four. If there are more, those that give the most light stay, and `Crowded` says how many faces that is.
 
@@ -320,6 +325,9 @@ What it does otherwise than ericw-tools:
 - **Glass behind glass** stops its share of what's left. There, only one of the two counts.
 - **What players go through** throws no shadow if it's neither a fence nor glass, even with `_shadow` 1 in a `func_detail_illusionary`. There it does.
 - **A lamp just inside a wall** shines from beside it if the wall is in its way, whatever channels it has. There, only one whose masks are both 1 does.
+- **A lamp with `_deviance`** is a ball that is evenly full, as its manual says, and none of it is in a wall or behind one. There, its parts are drawn by chance from a cube, and those that end up in a wall can shine out of it.
+- **Any entity with a `light`** shines, as in id's. There, only those whose class starts with `light` do.
+- **The light that the sides of a door get** from its middle goes through `_range` and `_gamma` once, like all other light. There it does so twice.
 - **A lamp with `delay` 4** lights no wall that is turned away from it. There, it lights the upper edge of one if nothing is between the two.
 - **A sun's masks** do nothing, as there, but here there's a warning.
 - **Curved walls** have no seam where more than two faces meet: all that are smooth with each other look the same way there. There, each face adds up only those that it's smooth with itself, so two that meet can look different ways.
