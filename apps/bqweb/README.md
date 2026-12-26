@@ -27,15 +27,15 @@ LibreQuake isn't in this repository. Its models, textures, sounds and levels are
 
 ## How fast it is
 
-Blood 0.0.22 makes WebAssembly for one core, with SIMD. This is how long a picture takes in Node 26 on an M4 Pro, while the player turns, next to the same code as a native program. It's the median of 600 pictures, in two runs, in milliseconds. The computer was busy with other work, so only compare the columns with each other.
+Blood 0.0.23 makes WebAssembly for one core, with SIMD. This is how long a picture takes in Node 26 on an M4 Pro, while the player turns, next to the same code as a native program. It's the median of 30 times 20 pictures, in the best of three runs, in milliseconds. The computer was busy with other work, so only compare the columns with each other.
 
 | Level and size | WebAssembly | Without SIMD | Native, one core | Native, all 12 |
 |---|---|---|---|---|
-| `e1m1`, 640 x 400 | 5.6, 6.3 | 6.9, 7.1 | 1.7, 1.7 | 0.9, 0.8 |
-| `start`, 640 x 400 | 8.5, 8.3 | 9.1, 9.3 | 2.2, 2.3 | 1.4, 0.8 |
-| `e1m1`, 1280 x 720 | 19.4, 21.7 | 22.1, 31.1 | 5.8, 6.6 | 2.8, 2.0 |
+| `e1m1`, 640 x 400 | 6.0 | 6.7 | 1.6 | 0.5 |
+| `start`, 640 x 400 | 8.3 | 7.7 | 1.9 | 0.6 |
+| `e1m1`, 1280 x 720 | 18.9 | 22.8 | 5.5 | 1.3 |
 
-So one core of WebAssembly takes three to four times as long as a native one. The game itself runs 72 frames a second, and one takes 0.02 ms in `start`, 0.07 in `e1m1` and 0.17 in `e4m7`, before any monster has seen the player. A sixtieth of a second of sound takes 0.04 ms.
+So one core of WebAssembly takes about four times as long as a native one. The game itself runs 72 frames a second, and one takes 0.02 ms in `start`, 0.07 in `e1m1` and 0.17 in `e4m7`, before any monster has seen the player. A sixtieth of a second of sound takes 0.04 ms.
 
 **With a graphics card** the browser draws the view, with WebGL 2, and the module only says what is in it. Then the view has all pixels of the window. In Chrome 159 on that computer, turning in `lq_e1m1` and `lq_e4m7`, a picture took the page 0.5 to 1 ms, and there were 60 a second in windows from 1280 x 800 to 3840 x 2160. The page can't see how long the card itself takes. We compared the two in six levels, in a view of 640 x 352. Of its 225,280 pixels, fewer than 180 differ by more than 8 of 255. In five of the levels some 80 to 250 differ at all, and in `lq_e0m2` 7,900, nearly all of them by 1 or 2 in its foggy sky. The options have who draws, smooth edges and clear floors, as [in bqwindow](../bqwindow/README.md#the-view).
 

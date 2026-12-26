@@ -326,7 +326,7 @@ sudo cp /tmp/wgpu-native/lib/libwgpu_native.a /usr/local/lib/
 BLOOD_CC="$PWD/apps/bqwindow/cc.sh" blood build bqwindow.main
 ```
 
-[cc.sh](cc.sh) calls Clang without a flag of Blood 0.0.22 that `ui`'s own code can't be built with. Once those packages are there, `blood test` wants it too. The headers have to be in `/usr/local` or `/usr`, as Blood takes none from elsewhere. With only the `.a` there, `wgpu-native` becomes part of the program.
+[cc.sh](cc.sh) calls Clang without a flag of Blood 0.0.23 that `ui`'s own code can't be built with. Once those packages are there, `blood test` wants it too. The headers have to be in `/usr/local` or `/usr`, as Blood takes none from elsewhere. With only the `.a` there, `wgpu-native` becomes part of the program.
 
 These should be the packages of other systems. Nobody has tried them:
 
