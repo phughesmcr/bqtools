@@ -4,4 +4,5 @@ import { WASI } from "node:wasi";
 
 const wasi = new WASI({ version: "preview1" });
 const program = await WebAssembly.compile(await readFile(process.argv[2]));
-process.exitCode = wasi.start(await WebAssembly.instantiate(program, wasi.getImportObject()));
+// Node 18, which Ubuntu 24.04 has, doesn't know `getImportObject` yet.
+process.exitCode = wasi.start(await WebAssembly.instantiate(program, { wasi_snapshot_preview1: wasi.wasiImport }));
