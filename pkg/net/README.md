@@ -41,6 +41,9 @@ That's what TCP does with SYN cookies. FTEQW's server has the same idea for thes
 - **What a player sends has bounds.** One who sends a message without end, or never says that anything arrived, is out before it takes much memory: `Sizes` says how much. The same goes for whoever floods a server that is busy with loading a level.
 - **No packet traps.** A fuzzer has tried 6,200 series of up to 40 packets on a server, and 125,000 questions and answers.
 - **A secret must be new each time.** Take it from `std.sys.Random`.
+- **A wrong password takes as long as a right one.** `Host.password` is for those who play and `Host.watch_password` for those who only watch, and neither is in what `JoinedWorld` tells the game. Each address has the 10 tries a second that it has for all else.
+
+Quake's own protocol has no words for a password. ProQuake added a number to the question, for which FTEQW and we take the word itself if it's a number, and a sum over it if not. QuakeSpasm says none, so it can't join a server that asks.
 
 It hides nothing. As in Quake, whoever is between a player and the server can read and change everything.
 
@@ -52,7 +55,8 @@ It hides nothing. As in Quake, whoever is between a player and the server can re
 - **A server gives up on a player after a minute**, and QuakeSpasm after five. A machine that still loads a level says so every few seconds.
 - **`status` of QuakeWorld gets no answer.** The list of players is many times as long as the question, and a stranger could have it sent to somebody else. Lists of servers can ask Quake's way.
 - **FTEQW gets QuakeWorld's protocol at once.** It asks both ways and takes the first answer, so its question the other way stays without one.
-- **There are no passwords and no IPv6.** Neither QuakeSpasm nor FTEQW needs them to join.
+- **A password counts on the server's own machine too.** FTEQW lets everybody there in without it.
+- **There's no IPv6.** Neither QuakeSpasm nor FTEQW needs it to join.
 
 | File | |
 |---|---|
@@ -60,6 +64,7 @@ It hides nothing. As in Quake, whoever is between a player and the server can re
 | [question.blood](question.blood) | What strangers ask, and the answers |
 | [channel.blood](channel.blood) | One side of a connection: what gets lost is sent again |
 | [host.blood](host.blood) | The server's side of all of them, and who gets in |
+| [password.blood](password.blood) | What a server can ask for first |
 | [world.blood](world.blood) | How players of QuakeWorld ask to be let in |
 | [guest.blood](guest.blood) | A player's side |
 | [place.blood](place.blood) | Where a server is, as somebody types it |

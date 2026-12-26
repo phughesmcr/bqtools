@@ -212,7 +212,7 @@ What players tell each other goes as in QuakeWorld and FTEQW, but for these:
 - `%` stands for what [shorthand.blood](session/shorthand.blood) has. FTEQW knows more, such as whom you aim at and what you last picked up, and letters in other colours.
 - A place is called after the nearest thing if there's no `.loc` file. In FTEQW it's then `someplace`.
 - The list of who plays has the teams if `teamplay` is on. A player's `skin` goes to the server, but nobody's shows here.
-- `setinfo` keeps no `password`, since it would be in the config and go to every server. So servers of QuakeWorld that ask for one can't be joined.
+- `password` is for the next server, and nobody else hears it. In FTEQW it's a setting, which goes to every server until it's empty. Here it's in no config, no program of a game can read it, and `setinfo` doesn't keep it. For whoever watches it's the one for watching, which other engines have in `spectator`.
 
 Our own game for others goes as in Quake, but for these:
 

@@ -89,6 +89,7 @@ It runs 72 frames a second, and rests while nobody plays. With two players on e1
 // dm.cfg
 fraglimit 20; timelimit 15
 maps dm2 dm3 dm4 dm6
+password "for friends"
 rcon_password "a long one that nobody guesses"
 ```
 
@@ -97,6 +98,14 @@ rcon_password "a long one that nobody guesses"
 With `maps`, the levels take turns whenever a game ends. `map` and `changelevel` that you type go where they say, `restart` and `samelevel 1` stay on the level, and `maps off` goes where the game does.
 
 `in 60 map e1m1` does something later, such as `in 3500 "say One minute left"`. It goes by the clock on the wall, whether anybody plays or not, and on whatever level that is.
+
+### A game among friends
+
+With a `password`, only those can play who know it, and with a `spectator_password` only those can watch. `password ""` lets everybody in again. In our own clients, players say `password "for friends"; connect ADDRESS`, and in FTEQW and other clients of QuakeWorld the same. For watching, those have `spectator WORD`.
+
+- **It keeps strangers out, and no more.** The word goes over the network as it is, so take one that you use for nothing else. Those who are in already stay.
+- **Not everybody can say one.** Quake's own protocol has no way to, and QuakeSpasm none either. FTEQW and our clients can, in both protocols.
+- **Lists of servers show `needpass`**: 1 if players need one, 2 if those who watch do, and 3 for both.
 
 ### From elsewhere
 
@@ -107,7 +116,7 @@ With an `rcon_password`, whoever knows it can run the server from another machin
 - **Nobody hears what was wrong**, or whether there's an `rcon` at all. The answer is always the same, and never longer than the question.
 - **It looks at ten wrong tries a second**, after a first fifty, whoever sends them. More than that, and it hears nobody for a moment, the owner neither. What you type at the server always counts.
 - **Choose a long password.** Somebody who has listened can try words at home, as fast as their machine goes. It needs 8 letters at least. In a config, others on the machine don't see it, as they would see a `--command`.
-- **The password can only be changed at the server itself.** Programs of games can't read it.
+- **Passwords can only be changed at the server itself**, all three of them. Programs of games can't read them.
 
 ## Who else plays?
 

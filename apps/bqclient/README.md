@@ -219,6 +219,8 @@ In a game of QuakeWorld or on our own server, your own machine moves you at once
 
 If there's no game, the console says why: nobody answers there, the server is full, or it has been silent for a minute.
 
+Some servers ask for a password. `password WORD; connect ADDRESS` says it, and so does `password WORD; reconnect` once a server has refused you. Only that one server hears it, as often as you come back to it. It's in no config, so you type it again the next time you start. To watch, say the one for watching. The word goes over the network as it is, so don't take one that you use elsewhere.
+
 ### Watching
 
 `spectator 1; connect ADDRESS` joins a game only to watch it. That takes no player's place, and nobody can see you or shoot you. It works on servers of QuakeWorld and on our own, if they have room for it. You fly through walls and all, with `+jump` to rise and `+movedown` to sink, or see through a player's eyes:
@@ -258,6 +260,7 @@ The console then says where the others find you, such as `connect 192.168.1.5`. 
 | `listen 0` | Nobody else can come, and those who are here stay. `listen` alone says how many are |
 | `maxspectators 2` | How many can come [only to watch](#watching): 8 at first, and up to 16 |
 | `port 26005` | Where they join from the next game on |
+| `password WORD` | Only those can come who know it, to play or to watch. `password ""` lets everybody in again |
 | `status`, `kick NAME` | Who plays, and to show somebody out |
 | `sv_cheats 1` | Lets everyone use `god`, `give` and the like |
 
