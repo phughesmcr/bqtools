@@ -23,15 +23,83 @@ test "files that stop short are refused" {
 
 test "other versions are refused" {
     let d = answer_program().finish()
-    d[0] = 7
-    assert refusal(d) == .Some(.Version(7))
+    d[0] = 8
+    assert refusal(d) == .Some(.Version(8))
+}
+
+/// `answer_program` in FTEQW's format.
+priv fn extended_program() -> Vec<u8> {
+    let a = answer_program()
+    a.file.is_extended = true
+    a.finish()
+}
+
+/// A program of FTEQW's format with 32 bits for each operand and place.
+priv fn widened(d: [u8]) -> Vec<u8> {
+    let out = std.bytes.Bytes.new()
+    out.push_bytes(d[..EXTENDED_HEADER_BYTES])
+    out.put_u32_le(KIND, WIDE_KIND)
+    for i in 0..Section.Globals.index() + 1 {
+        let section = Section.of(i)
+        let header_at = TABLES + section.index() * TABLE_BYTES
+        let start = size_at(d, header_at)
+        let count = size_at(d, header_at + 4)
+        out.put_u32_le(header_at, out.len().to_u32())
+        let bytes = d[start..start + count * entry_bytes(section, .Extended)]
+        match section {
+            // Four halves of words become four words. A definition's name is a word already.
+            .Statements => for i in 0..bytes.len() / 2 { out.push_u32_le(std.bytes.load_u16_le(bytes, i * 2).to_i16().to_i32().to_u32()) }
+            .GlobalDefs | .FieldDefs => for i in 0..count {
+                out.push_u32_le(std.bytes.load_u16_le(bytes, i * 8).to_u32())
+                out.push_u32_le(std.bytes.load_u16_le(bytes, i * 8 + 2).to_u32())
+                out.push_u32_le(u32_at(bytes, i * 8 + 4))
+            }
+            _ => out.push_bytes(bytes)
+        }
+    }
+    std.bytes.Bytes.into_vec(out)
+}
+
+test "FTEQW's two formats hold the same program as Quake's" {
+    let plain = Program.from_bytes(answer_program().finish())?
+    for d in [extended_program(), widened(extended_program())] {
+        let p = Program.from_bytes(d)?
+        assert p.statements == plain.statements && p.globals == plain.globals
+        assert p.text == plain.text && p.global_defs.len() == plain.global_defs.len()
+        for i in 0..p.global_defs.len() {
+            assert p.global_defs[i].name == plain.global_defs[i].name && p.global_defs[i].at == plain.global_defs[i].at
+        }
+        for n in 0..d.len() { assert refusal(d[..n]).is_some() }
+    }
+}
+
+test "a version 7 of someone else, or a packed one, is refused" {
+    let d = extended_program()
+    d[KIND] ^= 1
+    assert refusal(d) == .Some(.Kind)
+    d[COMPRESSED] = 1
+    assert refusal(d) == .Some(.Compressed)
+}
+
+test "only FTEQW's format stores at a distance from a pointer" {
+    for is_extended in [false, true] {
+        let a = Assembler.new()
+        a.file.is_extended = is_extended
+        a.emit(.StorePF, [RESERVED, RESERVED, RETURN])
+        let _ = a.word(0)
+        let p = Program.from_bytes(a.finish())?
+        assert p.statements[1].op == if is_extended { Op.Added } else { Op.StoreP }
+        assert p.statements[1].c == if is_extended { RETURN.to_u16() } else { 0 }
+    }
 }
 
 test "instructions out of range are refused" {
     let bad = Option.Some(Error.Operand { statement: 1 })
     let unknown = answer_program().finish()
-    unknown[size_at(unknown, TABLES) + STATEMENT_BYTES] = 255
-    assert refusal(unknown) == .Some(.Opcode { statement: 1, code: 255 })
+    unknown[size_at(unknown, TABLES) + STATEMENT_BYTES] = 212
+    assert refusal(unknown) == .Some(.Opcode { statement: 1, code: 212 })
+    unknown[size_at(unknown, TABLES) + STATEMENT_BYTES + 1] = 1
+    assert refusal(unknown) == .Some(.Opcode { statement: 1, code: 256 + 212 })
     assert refusal_of(.MulF, [9999, 0, 0]) == bad
     // A vector may not start on the last global.
     let last = RESERVED + 5
@@ -98,7 +166,12 @@ test "a function that takes any arguments is one with no parameters" {
 
 /// A good program with a few of its bytes changed.
 pub fn damaged_program(mut random: std.Tape) -> Vec<u8> {
-    let d = if random.pick(2) == 0 { answer_program().finish() } else { factorial_program().finish() }
+    let d = match random.pick(4) {
+        0 => answer_program().finish()
+        1 => extended_program()
+        2 => widened(extended_program())
+        _ => factorial_program().finish()
+    }
     for _ in 0..random.pick(6) + 1 {
         d[random.pick(d.len())] = random.pick(256).to_u8()
     }

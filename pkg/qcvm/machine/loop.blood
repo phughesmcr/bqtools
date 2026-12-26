@@ -13,10 +13,44 @@
 ///     find out what to do next, because the processor has to guess where that leads.
 namespace qcvm
 
-/// Runs statements from `calls.statement` on, at most `steps` of them, and returns how many steps
-/// are left. If there are any, it has stopped at a statement that takes more than memory, or at the
-/// return to whoever started the program at depth `base`.
+/// Runs statements from `calls.statement` on, at most `steps` of them, and returns how many steps are left. If there
+/// are any, it has stopped at a statement that takes more than memory, or at the return to whoever started the program
+/// at depth `base`.
+///
+/// Statements that Hexen 2 or FTEQW added aren't in the loop itself: a call in there makes all others slower.
 priv fn run_plain(mut vm: Vm, base: u64, steps: u64) -> u64 fails { Fault.Kind } {
+    let left = steps
+    loop {
+        left = run_common(mut vm, base, left)?
+        let before = left
+        left = run_added_row(mut vm, left)
+        if left == before { return left }
+    }
+}
+
+/// Runs statements from `calls.statement` on as long as `run_added` does them, at most `steps`, and returns how many
+/// steps are left.
+priv fn run_added_row(mut vm: Vm, steps: u64) -> u64 {
+    let code: [progs.Statement] = vm.program.statements()
+    let text = vm.program.text()
+    let rows = vm.entities.rows()
+    let field_words = vm.entities.fields.words.len()
+    let fields = vm.entities.fields.open(field_words)
+    let globals = vm.globals.open(progs.GLOBAL_WORDS)
+    let left = steps
+    let pc = vm.calls.statement
+    while left > 0 && pc < code.len() && code[pc].op == .Added {
+        let .Ok(true) = try run_added(code[pc], text, rows, mut globals, mut fields) else { break }
+        pc += 1
+        left -= 1
+    }
+    vm.calls.statement = pc
+    left
+}
+
+/// Runs statements from `calls.statement` on until one that isn't among the common ones, and returns how many steps are
+/// left.
+priv fn run_common(mut vm: Vm, base: u64, steps: u64) -> u64 fails { Fault.Kind } {
     let code: [progs.Statement] = vm.program.statements()
     let functions: [progs.Function] = vm.program.functions()
     let callees: [Callee] = vm.callees
@@ -25,6 +59,8 @@ priv fn run_plain(mut vm: Vm, base: u64, steps: u64) -> u64 fails { Fault.Kind }
     let field_words = vm.entities.fields.words.len()
     let fields = vm.entities.fields.open(field_words)
     let globals = vm.globals.open(progs.GLOBAL_WORDS)
+    // Whoever returns from here has to go through `resume`.
+    let last_return = std.num.max(base + 1, vm.calls.pushed_depth())
 
     let left = steps
     let pc = vm.calls.statement
@@ -92,7 +128,7 @@ priv fn run_plain(mut vm: Vm, base: u64, steps: u64) -> u64 fails { Fault.Kind }
             .Address => {
                 if globals[a] == WORLD.index && !is_loading { return left + 1 }
                 let .Ok(place) = try rows.place(globals[a], globals[b], 1) else { return left + 1 }
-                globals[c] = place.to_u32()
+                globals[c] = pointer_to(FIELDS_AT, place)
                 // A `STOREP` almost always writes there next.
                 if left > 0 && pc < code.len() && code[pc].op == .StoreP && code[pc].b == s.c {
                     left -= 1
@@ -101,12 +137,31 @@ priv fn run_plain(mut vm: Vm, base: u64, steps: u64) -> u64 fails { Fault.Kind }
                 }
             }
             .StoreP => {
-                let .Ok(to) = try rows.pointer(globals[b]) else { return left + 1 }
-                fields[to] = globals[a]
+                let global = word_at(GLOBALS_AT, globals[b])
+                let field = try rows.pointer(globals[b])
+                if field is .Ok(to) {
+                    fields[to] = globals[a]
+                } else if global < progs.GLOBAL_WORDS {
+                    globals[global] = globals[a]
+                } else {
+                    return left + 1
+                }
             }
             .StorePV => {
                 let .Ok(to) = try rows.vector_pointer(globals[b]) else { return left + 1 }
                 for i in 0..3 { fields[to + i] = globals[a + i] }
+            }
+
+            // The two in one.
+            .StoreField => {
+                if globals[a] == WORLD.index && !is_loading { return left + 1 }
+                let .Ok(to) = try rows.place(globals[a], globals[b], 1) else { return left + 1 }
+                fields[to] = globals[c]
+            }
+            .StoreFieldV => {
+                if globals[a] == WORLD.index && !is_loading { return left + 1 }
+                let .Ok(to) = try rows.place(globals[a], globals[b], 3) else { return left + 1 }
+                for i in 0..3 { fields[to + i] = globals[c + i] }
             }
 
             // Jumps look their target up only once they are sure to jump. With it in hand already, the
@@ -115,8 +170,31 @@ priv fn run_plain(mut vm: Vm, base: u64, steps: u64) -> u64 fails { Fault.Kind }
             .If => if globals[a] != 0 { pc = code[here].to.to_u64() }
             .IfNot => if globals[a] == 0 { pc = code[here].to.to_u64() }
             .Goto => pc = code[here].to.to_u64()
+            .IfF => if globals.float(a) != 0.0 { pc = code[here].to.to_u64() }
+            .IfNotF => if globals.float(a) == 0.0 { pc = code[here].to.to_u64() }
+            .Switch => {
+                vm.switch = Switch { code: s.code, at: a }
+                pc = code[here].to.to_u64()
+            }
+            .Case => {
+                let at = vm.switch.at
+                let is_range = s.code == .CaseRange
+                let is_it = match vm.switch.code {
+                    .SwitchF if is_range => globals.float(at) >= globals.float(a) && globals.float(at) <= globals.float(b)
+                    .SwitchF => globals.float(at) == globals.float(a)
+                    .SwitchV if !is_range => globals.vector(at) == globals.vector(a)
+                    .SwitchV | .SwitchS => return left + 1
+                    _ if is_range => globals.int(at) >= globals.int(a) && globals.int(at) <= globals.int(b)
+                    _ => globals[at] == globals[a]
+                }
+                if is_it { pc = code[here].to.to_u64() }
+            }
 
-            .Call => {
+            .Call | .CallH => {
+                if s.op == .CallH {
+                    for i in 0..3 { globals[progs.PARMS + i] = globals[b + i] }
+                    for i in 0..3 { globals[progs.PARMS + 3 + i] = globals[c + i] }
+                }
                 let index = globals[a].to_u64()
                 if index == 0 || index >= callees.len() { return left + 1 }
                 let .Code(first) = callees[index] else { return left + 1 }
@@ -125,12 +203,12 @@ priv fn run_plain(mut vm: Vm, base: u64, steps: u64) -> u64 fails { Fault.Kind }
                 pc = first
             }
             .Return | .Done => {
-                if vm.calls.depth() == base + 1 { return left + 1 }
+                if vm.calls.depth() <= last_return { return left + 1 }
                 pc = vm.calls.leave(functions[vm.calls.function], a, mut globals) + 1
             }
 
             // Strings and the clock belong to the engine.
-            .NotS | .EqS | .NeS | .State => return left + 1
+            .NotS | .EqS | .NeS | .State | .Added => return left + 1
         }
     }
 }
@@ -156,6 +234,7 @@ priv fn holds(w: [u32], op: progs.Op, a: u64, b: u64) -> bool {
         .NeWord => w[a] != w[b]
         .Done | .MulF | .MulV | .MulFV | .MulVF | .DivF | .AddF | .AddV | .SubF | .SubV
         | .EqS | .NeS | .Load | .LoadV | .Address | .Store | .StoreV | .StoreP | .StorePV
-        | .Return | .NotS | .If | .IfNot | .Call | .State | .Goto | .BitAnd | .BitOr => false
+        | .Return | .NotS | .If | .IfNot | .Call | .State | .Goto | .BitAnd | .BitOr
+        | .IfF | .IfNotF | .CallH | .StoreField | .StoreFieldV | .Switch | .Case | .Added => false
     }
 }

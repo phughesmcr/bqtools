@@ -22,4 +22,7 @@ file.finish()                                       // a progs.dat
 | [listing.blood](listing.blood) | Shows a program's code, for `bqcvm dis` |
 | [testing/](testing/assembler_tests.blood) | An assembler and two small programs, for tests here and in the packages that use this one |
 
-It reads and writes version 6, which is what Quake's own compiler writes.
+It reads and writes two versions:
+
+- Version 6, which is what Quake's own compiler writes. Hexen 2's opcodes come in the same version.
+- Version 7, FTEQW's, with the opcodes that it added. It reads the form with 32 bits for each operand too, as long as every operand fits in 16. A compressed file is refused, and so are the three opcodes that FTEQW names but never finished.

@@ -23,7 +23,7 @@ while vm.resume()? is .Some(builtin) {
 
 ## What it covers
 
-- All opcodes of the original format (version 6).
+- All opcodes of the original format (version 6), and those that Hexen 2 and FTEQW added: whole numbers, 64-bit ones, pointers, arrays, `switch` and more.
 - Every builtin that Quake offers to server code, and most of what [FTEQW](https://github.com/fte-team/fteqw), DarkPlaces, QuakeSpasm-Spiked and the rerelease added to them: text, buffers, tables, JSON, files, and entities and their fields. [Tables](table/table.blood) list them all, by subject. The ones that need a level are in [qcserver](../qcserver/README.md).
 - [The names](table/extensions.blood) by which a program asks with `checkextension` what it can use. A test looks up every builtin, field and global that a name stands for, so none promises what isn't there.
 - The state of a program that runs, as plain data. `vm.state()` takes it, and `vm.restore(state)` goes on from it to the same result. Everything in it goes by name, so it also fits a program that was changed since, and `restore` says what that has no place for.
@@ -72,11 +72,19 @@ These are processor times from the performance cores of an Apple M4 Pro, without
 
 In a real level the interpreter is a small part of the work, and most of the time goes to collision. `bqserver check` plays a minute of all 29 levels in Quake's second PAK in 0.15 seconds on that machine's 12 cores, which is 1.3 seconds of processor time.
 
+## Differences
+
+| | Here | In FTEQW |
+|---|---|---|
+| A pointer | Counts bytes in the program's own memory: its fields, its globals and its text. Each use is checked, so a program can't reach the engine's memory, whatever it does | Reaches anything that the engine keeps for its programs |
+| The room that a function asks for with `PUSH` | Starts as zeros, so a run always gives the same result | Holds what was there before |
+| A letter counted from one of the engine's strings | Is a new string with the rest | Is another string, or none |
+
 ## How it's checked
 
 `blood test` needs nothing else, except that the first run fetches `verify`, Blood's own package for property tests. The tests write their own programs and levels, so they are also the shortest examples of how each part is used. (`blood lint` reads `verify` too, and all its advice is about that.)
 
-[`bqbench fuzz`](../../bench/README.md) runs random programs here and on gmqcc's VM, from two or three compilers, and looks for differences.
+[`bqbench fuzz`](../../bench/README.md) runs random programs here and on gmqcc's VM, from two or three compilers, and looks for differences. The added opcodes were compared by hand with FTEQW's own VM, which it can build as a program of its own: 5000 random operations, and a program that uses pointers, arrays and `switch`, gave the same results.
 
 ## The Blood in it
 

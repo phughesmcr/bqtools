@@ -1,0 +1,356 @@
+namespace qcvm
+
+/// What `op` makes of the words `x` and `y`.
+priv fn word_of(op: progs.Opcode, x: u32, y: u32) -> u32 needs { Console } fails { progs.Error, Fault } {
+    let vm = instruction_program(op, x, y, 4)?
+    vm.call(vm.function("main"))?
+    vm.globals.words[FIRST + 2]
+}
+
+/// The same for whole numbers.
+priv fn int_of(op: progs.Opcode, x: i32, y: i32) -> i32 needs { Console } fails { progs.Error, Fault } {
+    word_of(op, x.to_u32(), y.to_u32())?.to_i32()
+}
+
+test "whole numbers wrap around, and no division stops a program" {
+    provide { Console.Null } {
+        for (op, x, y, answer) in [
+            (progs.Opcode.AddI, std.i32.MAX, 1i32, std.i32.MIN),
+            (.SubI, 3, 5, -2),
+            (.MulI, 0x10001, 0x10001, 0x20001),
+            (.DivI, -17, 4, -4),
+            (.DivI, 5, 0, 0),
+            (.DivI, std.i32.MIN, -1, std.i32.MAX),
+            (.DivU, -1, 3, 0x5555_5555),
+            (.DivU, 5, 0, 0),
+            (.BitAndI, 12, 10, 8),
+            (.BitOrI, 12, 10, 14),
+            (.BitXorI, 12, 10, 6),
+            (.LShiftI, 1, 31, std.i32.MIN),
+            (.RShiftI, -8, 1, -4),
+            (.RShiftU, -8, 28, 15),
+            (.LtI, -1, 1, 1),
+            (.LtU, -1, 1, 0),
+            (.NotI, 0, 0, 1),
+        ] {
+            assert int_of(op, x, y)? == answer
+        }
+    }
+}
+
+test "a whole number and a float make a float" {
+    provide { Console.Null } {
+        let half = 0.5f32.to_bits()
+        assert word_of(.AddIF, 3, half)? == 3.5f32.to_bits()
+        assert word_of(.SubFI, half, 3)? == (-2.5f32).to_bits()
+        assert word_of(.DivIF, 3, half)? == 6.0f32.to_bits()
+        assert word_of(.ConvItoF, 7, 0)? == 7.0f32.to_bits()
+        assert word_of(.ConvFtoI, (-7.9f32).to_bits(), 0)?.to_i32() == -7
+        // But the bits of flags stay whole, and so do answers.
+        assert word_of(.BitAndIF, 7, 5.0f32.to_bits())? == 5
+        assert word_of(.LtIF, 0, half)? == 1
+        // Negative zero is a number like zero here.
+        assert word_of(.AndIF, 1, (-0.0f32).to_bits())? == 0
+    }
+}
+
+test "some of a word's bits come out, with or without their sign" {
+    provide { Console.Null } {
+        // The operand itself says which: four bits from the eighth on.
+        let vm = run_one(.BitExtendU, [progs.RETURN, 0x0804, FIRST], [0.0])?
+        assert vm.globals.words[FIRST] == 0
+        vm.globals.words[progs.RETURN] = 0xabcd_ef12
+        vm.call(vm.function("main"))?
+        assert vm.globals.words[FIRST] == 0xf
+    }
+}
+
+test "64-bit numbers take two globals" {
+    provide { Console.Null } {
+        let vm = run_wide_one(.MulI64, 0x1_0000_0000, 5)?
+        assert vm.globals.words.view_of().wide(FIRST + 4) == 0x5_0000_0000
+        assert run_wide_one(.DivI64, 1 << 63, std.u64.MAX)?.globals.words.view_of().wide(FIRST + 4) == std.i64.MAX.to_u64()
+        assert run_wide_one(.DivU64, 9, 0)?.globals.words.view_of().wide(FIRST + 4) == 0
+        assert run_wide_one(.LtI64, std.u64.MAX, 1)?.globals.words[FIRST + 4] == 1
+        assert run_wide_one(.LtU64, std.u64.MAX, 1)?.globals.words[FIRST + 4] == 0
+        assert run_wide_one(.AddD, 0.1f64.to_bits(), 0.2f64.to_bits())?.globals.words.view_of().double(FIRST + 4) == 0.1f64 + 0.2f64
+        assert run_wide_one(.ConvDF, 1.5f64.to_bits(), 0)?.globals.float(FIRST + 4) == 1.5
+    }
+}
+
+/// Runs an instruction whose operands are 64-bit numbers at `FIRST` and `FIRST + 2`, with the result after them.
+priv fn run_wide_one(op: progs.Opcode, x: u64, y: u64) -> Vm needs { Console } fails { progs.Error, Fault } {
+    let a = progs.Assembler.new()
+    for word in [x.to_u32(), (x >> 32).to_u32(), y.to_u32(), (y >> 32).to_u32(), 0, 0] {
+        let _ = a.word(word)
+    }
+    let _ = a.function("main", progs.Locals {})
+    a.emit(op, [FIRST, FIRST + 2, FIRST + 4])
+    a.emit(.Done, [])
+    let vm = vm_with(a)?
+    vm.call(vm.function("main"))?
+    vm
+}
+
+/// A program with 4 words for each entity that points at its global `FIRST`, then does `op` with the pointer in
+/// `FIRST + 1`.
+priv fn pointing_program(op: progs.Opcode, operands: Vec<u64>) -> Vm fails { progs.Error } {
+    let a = progs.Assembler.new()
+    a.file.is_extended = true
+    a.file.entity_width = 4
+    for _ in 0..6 {
+        let _ = a.word(0)
+    }
+    let none = a.word(0)
+    let _ = a.function("main", progs.Locals {})
+    a.emit(.GlobalAddress, [FIRST, none, FIRST + 1])
+    a.emit(op, operands)
+    a.emit(.Done, [])
+    vm_with(a)?
+}
+
+test "a pointer leads to a global, and counts on from it" {
+    provide { Console.Null } {
+        let write = pointing_program(.StorePI, [progs.RETURN, FIRST + 1, FIRST + 2])?
+        write.globals.words[progs.RETURN] = 9
+        write.globals.words[FIRST + 2] = 4
+        write.call(write.function("main"))?
+        assert write.globals.words[FIRST + 4] == 9
+
+        let read = pointing_program(.LoadPI, [FIRST + 1, FIRST + 2, FIRST + 3])?
+        read.globals.words[FIRST + 2] = 5
+        read.globals.words[FIRST + 5] = 77
+        read.call(read.function("main"))?
+        assert read.globals.words[FIRST + 3] == 77
+
+        // Nothing is before the first global, or that far after it.
+        for index in [-1000i32, 1 << 28] {
+            read.globals.words[FIRST + 2] = index.to_u32()
+            assert read.fault_in("main") is .Some(.BadPointer(_))
+            write.globals.words[FIRST + 2] = index.to_u32()
+            assert write.fault_in("main") is .Some(.BadPointer(_))
+        }
+    }
+}
+
+/// Why `op` with the words `x` and `y` stops a program.
+priv fn fault_with(op: progs.Opcode, x: u32, y: u32) -> Option<Fault.Kind> needs { Console } fails { progs.Error } {
+    let vm = instruction_program(op, x, y, 4)?
+    vm.fault_in("main")
+}
+
+test "a pointer to nothing reads as zero, and can't be written" {
+    provide { Console.Null } {
+        assert word_of(.LoadPF, 0, 3)? == 0
+        assert word_of(.LoadPF, NOWHERE, 3)? == 0
+        assert fault_with(.MulStorePF, 0, 0)? == .Some(.BadPointer(0))
+        // This one comes from a field that wasn't there, which had its warning.
+        assert fault_with(.StorePF, 0, NOWHERE)? is .None
+        // Between two words, there's nothing either.
+        assert fault_with(.LoadPF, GLOBALS_AT + 2, 0)? is .Some(.BadPointer(_))
+    }
+}
+
+test "the program's text can be read by letter, but not written" {
+    provide { Console.Null } {
+        let a = progs.Assembler.new()
+        let text = a.string("ogre")
+        let first = a.word(1)
+        let result = a.word(0)
+        let _ = a.function("main", progs.Locals {})
+        a.emit(.LoadPU8, [text, first, result])
+        a.emit(.Done, [])
+        let _ = a.function("spoil", progs.Locals {})
+        a.emit(.StorePI8, [first, text, result])
+        a.emit(.Done, [])
+        let vm = vm_with(a)?
+        vm.call(vm.function("main"))?
+        assert vm.globals.words[result] == "g".byte(0).to_u32()
+        assert vm.fault_in("spoil") is .Some(.BadPointer(_))
+        // The engine's strings have letters too, and zeros after the last.
+        vm.globals.words[text] = vm.strings.add(std.bytes.of_str("fiend"))
+        for (index, letter) in [(1u32, "i"), (4, "d"), (5, "\0"), (1000, "\0")] {
+            vm.globals.words[first] = index
+            vm.call(vm.function("main"))?
+            assert vm.globals.words[result] == letter.byte(0).to_u32()
+        }
+    }
+}
+
+test "an array's elements are read only inside of it" {
+    provide { Console.Null } {
+        let vm = run_one(.LoadAF, [FIRST, FIRST + 3, FIRST + 4], [1.0, 2.0, 3.0, std.f32.from_bits(2), 0.0])?
+        assert vm.globals.float(FIRST + 4) == 3.0
+        vm.globals.words[FIRST + 3] = std.u32.MAX - 1000
+        assert vm.fault_in("main") is .Some(.BadIndex(_))
+
+        // The limits are in the instruction.
+        assert fault_of(.BoundCheck, [FIRST, 3, 1], [std.f32.from_bits(2)])? is .None
+        assert fault_of(.BoundCheck, [FIRST, 3, 1], [std.f32.from_bits(3)])? == .Some(.BadIndex(3))
+        assert fault_of(.BoundCheck, [FIRST, 3, 1], [0.0])? == .Some(.BadIndex(0))
+
+        // Hexen 2 has the number of the last element before the first.
+        assert fault_of(.FetchGblF, [FIRST + 1, FIRST + 3, FIRST], [std.f32.from_bits(1), 5.0, 6.0, 1.0])? is .None
+        assert fault_of(.FetchGblF, [FIRST + 1, FIRST + 3, FIRST], [std.f32.from_bits(1), 5.0, 6.0, 2.0])? == .Some(.BadIndex(2))
+    }
+}
+
+/// A program whose `main` calls `room` with a count. That asks for so many words, writes to the last, and returns the
+/// pointer.
+priv fn room_program() -> progs.Assembler {
+    let a = progs.Assembler.new()
+    let count = a.word(0)
+    let pointer = a.word(0)
+    let one = a.word(1)
+    let last = a.word(0)
+    let room = a.function("room", progs.Locals { first: count, words: 2, parms: 1 })
+    a.emit(.Push, [count, 0, pointer])
+    a.emit(.SubI, [count, one, last])
+    a.emit(.AddPIW, [pointer, last, last])
+    a.emit(.StorePI, [count, last])
+    a.emit(.LoadPI, [last, progs.RETURN + 1, progs.RETURN])
+    a.emit(.Return, [progs.RETURN])
+    let _ = a.function("main", progs.Locals {})
+    a.emit(.Call1, [room])
+    a.emit(.Call1, [room])
+    a.emit(.Done, [progs.RETURN])
+    a
+}
+
+test "a function's room ends with it" {
+    provide { Console.Null } {
+        let vm = vm_with(room_program())?
+        vm.globals.words[progs.parm(0)] = 100
+        vm.call(vm.function("main"))?
+        assert vm.globals.words[progs.RETURN] == 100
+        assert vm.globals.len() == progs.GLOBAL_WORDS && vm.calls.pushes.is_empty()
+
+        // No more than there is, and what stops a program gives the room back.
+        vm.globals.words[progs.parm(0)] = 1 << 31
+        assert vm.fault_in("main") == .Some(.TooManyLocals)
+        vm.globals.words[progs.parm(0)] = 100
+        vm.step_limit = 3
+        assert vm.fault_in("main") == .Some(.TooManySteps)
+        assert vm.globals.len() == progs.GLOBAL_WORDS && vm.calls.pushes.is_empty()
+    }
+}
+
+/// A program that returns 1 to 4 for the case that `FIRST` is, with the number 1, the range 3 to 5, the string "ogre"
+/// or none of them.
+priv fn switch_program(op: progs.Opcode) -> progs.Assembler {
+    let a = progs.Assembler.new()
+    let subject = a.word(0)
+    let one = a.float(1.0)
+    let three = a.float(3.0)
+    let five = a.float(5.0)
+    let ogre = a.string("ogre")
+    let answers = [a.word(1), a.word(2), a.word(3)]
+    let _ = a.function("main", progs.Locals {})
+    a.emit(op, [subject, 5])
+    for answer in answers { a.emit(.Return, [answer]) }
+    a.emit(.Done, [])
+    if op == .SwitchS {
+        a.emit(.Case, [ogre, std.u16.MAX.to_u64() - 1])
+    } else {
+        a.emit(.Case, [one, std.u16.MAX.to_u64() - 3])
+        a.emit(.CaseRange, [three, five, std.u16.MAX.to_u64() - 3])
+    }
+    a.emit(.Goto, [std.u16.MAX.to_u64() - if op == .SwitchS { 1 } else { 2 }])
+    a
+}
+
+test "a switch goes to the case that fits" {
+    provide { Console.Null } {
+        let numbers = vm_with(switch_program(.SwitchF))?
+        for (x, answer) in [(1.0f32, 1u32), (3.0, 2), (4.5, 2), (5.0, 2)] {
+            numbers.globals.set_float(FIRST, x)
+            numbers.call(numbers.function("main"))?
+            assert numbers.globals.words[progs.RETURN] == answer
+        }
+        let texts = vm_with(switch_program(.SwitchS))?
+        texts.globals.words[FIRST] = texts.strings.add(std.bytes.of_str("ogre"))
+        texts.call(texts.function("main"))?
+        assert texts.globals.words[progs.RETURN] == 3
+    }
+}
+
+test "Hexen 2's animations go from frame to frame, and start again after the last" {
+    provide { Console.Null } {
+        let a = progs.Assembler.new()
+        let me = a.global("self", .Entity)
+        let time = a.global("time", .Float)
+        let wrapped = a.global("cycle_wrapped", .Float)
+        a.field("frame", .Float)
+        a.field("nextthink", .Float)
+        a.field("think", .Function)
+        let first = a.float(3.0)
+        let last = a.float(4.0)
+        let _ = a.function("main", progs.Locals {})
+        a.emit(.CState, [first, last])
+        a.emit(.Done, [])
+        let vm = vm_with(a)?
+        let ogre = vm.entities.spawn(0.0)?
+        vm.globals.set_entity(me, ogre)
+        vm.globals.set_float(time, 2.0)
+        for (frame, is_wrapped) in [(3.0f32, 0.0f32), (4.0, 0.0), (3.0, 1.0)] {
+            vm.call(vm.function("main"))?
+            assert vm.float(ogre, .Frame)? == frame && vm.globals.float(wrapped) == is_wrapped
+        }
+        assert vm.float(ogre, .Nextthink)? == 2.1 && vm.word(ogre, .Think)? == vm.function("main")
+    }
+}
+
+/// One of the words that find mistakes: small numbers, pointers of each kind, floats that are no whole numbers.
+priv fn odd_word(mut random: std.Tape) -> u32 {
+    let near = random.pick(12).to_u32()
+    match random.pick(9) {
+        0 | 1 | 2 => near
+        3 => near.wrapping_sub(6)
+        4 => pointer_to(FIELDS_AT, near.to_u64()).wrapping_sub(near % 3)
+        5 => pointer_to(GLOBALS_AT, progs.GLOBAL_WORDS - 6 + near.to_u64()).wrapping_add(near % 3)
+        6 => (near.to_f32() - 2.5).to_bits()
+        7 => 1u32 << (near + 20)
+        _ => [0x7fc0_0000u32, 0x7f80_0000, 0x8000_0000, 0x7fff_ffff, STRINGS_AT, 0x4f00_0000][random.pick(6)]
+    }
+}
+
+/// How many globals of its own a program of `odd_program` has.
+priv const ODD_GLOBALS: u64 = 16
+
+/// A program of statements that mean nothing together, with any opcode there is.
+priv fn odd_program(mut random: std.Tape) -> progs.Assembler {
+    let a = progs.Assembler.new()
+    a.file.is_extended = random.bool()
+    a.file.entity_width = random.pick(5)
+    for _ in 0..ODD_GLOBALS {
+        let _ = a.word(odd_word(mut random))
+    }
+    let _ = a.function("main", progs.Locals { first: FIRST, words: 2, parms: 1 })
+    let count = random.pick(30) + 1
+    for i in 0..count {
+        let op = progs.Opcode.of(random.pick(progs.OPS.len()))
+        if op is .Unused | .GAddress | .Pop { continue }
+        let info = progs.OPS[op.index()]
+        a.emit(op, [
+            match slot {
+                // On to the next one, or anywhere that's still in the program.
+                .Jump => 1
+                .Number => random.pick(1 << 16)
+                _ => FIRST + random.pick(ODD_GLOBALS - 2)
+            } for slot in [info.a, info.b, info.c]
+        ])
+    }
+    a.emit(.Done, [])
+    a
+}
+
+test "no statement reads or writes outside of the program's memory" (seed: u64, mut random: std.Tape) {
+    provide { Console.Null } {
+        let vm = vm_with(odd_program(mut random))?
+        vm.step_limit = 200
+        for _ in 0..4 {
+            let _ = vm.fault_in("main")
+            assert vm.calls.depth() == 0 && vm.globals.len() == progs.GLOBAL_WORDS
+        }
+    }
+}
