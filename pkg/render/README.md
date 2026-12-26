@@ -254,7 +254,7 @@ A model gets the light of the floor under it, unless the level has light in the 
 
 Hexen II asks for a few more things. `own_light` gives a model or a door a light of its own, or that of a style. `growth` makes it larger along some axes and from a root of its own, so that a thing can grow out of the floor. `wrap` puts another picture over it in place of its skin: `World.add_wrap` takes that, and there it's stone or ice for whoever got frozen. Models of glass and of smoke let through as much as each texel says, in four steps of strength for smoke, where the original has 16.
 
-`is_held` is for the weapon in the player's hand. No wall hides it, however near, and it's never all dark. Its place is the eye's, as weapons are made for that.
+`is_held` is for the weapon in the player's hand. No wall hides it, however near, and it's never all dark. Its place is the eye's, as weapons are made for that. `least_light` does the same for others, as Quake does for players.
 
 An explosion or a bubble is a sprite: a flat picture that hangs in the air. `World.add_sprite` takes it, and it's a thing like the others. Its file says whether it turns to you, and whether it stays upright. A frame of several pictures shows them in turn, by `age`. A sprite looks as it was painted, whatever the light.
 
