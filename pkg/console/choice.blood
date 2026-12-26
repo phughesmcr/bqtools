@@ -1,0 +1,264 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Follows cmd.c in FTEQW. Copyright id Software and others: see COPYRIGHT.
+
+/// `if CONDITION COMMAND else COMMAND`: which of the two to run.
+///
+/// Either can be several in braces, over many lines. A condition reckons with numbers and texts, and knows settings by their names.
+namespace console
+
+/// How deep a condition can go into parentheses and the like.
+priv const DEEPEST: u64 = 64
+
+/// Whether the line that starts at `from` is an `if`.
+priv fn is_choice(text: [u8], from: u64) -> bool { has_word(text, word_start(text, from), "if") }
+
+/// Whether this word stands at `at`, in capitals or not.
+priv fn has_word(text: [u8], at: u64, word: str) -> bool {
+    let end = at + word.len()
+    end <= text.len() && std.text.ascii_lower_str(std.text.from_utf8_lossy(text[at..end])) == word && (end == text.len() || !is_letter(text[end]))
+}
+
+priv fn is_letter(byte: u8) -> bool { std.text.is_ascii_alnum(byte) || byte == '_' }
+
+/// Where an `if` ends that starts at `from`: with its blocks, and with what comes after `else`. A block that never ends is none.
+priv fn choice_end(text: [u8], from: u64) -> u64 {
+    let at = from
+    loop {
+        let end = line_end(text, at)
+        let next = end + 1
+        if block_start(text, at, end) is .Some(open) {
+            let .Some(close) = block_end(text, open) else { return end }
+            next = close + 1
+            end = line_end(text, next)
+        }
+        let other = if next < text.len() { word_start(text, next) } else { text.len() }
+        if !has_word(text, other, "else") { return end }
+        at = other + 4
+    }
+}
+
+/// Where the block opens that belongs to the line from `at` to `end`, if it has one: in it, or on the next line.
+priv fn block_start(text: [u8], at: u64, end: u64) -> Option<u64> {
+    let is_quoted = false
+    for i in at..end {
+        if text[i] == '"' { is_quoted = !is_quoted }
+        if text[i] == '{' && !is_quoted && (i == 0 || text[i - 1] != '$') { return .Some(i) }
+    }
+    if end < text.len() && text[end] == ';' { return .None }
+    let next = word_start(text, end)
+    if next < text.len() && text[next] == '{' { .Some(next) } else { .None }
+}
+
+/// Where the block closes that opens at `open`.
+priv fn block_end(text: [u8], open: u64) -> Option<u64> {
+    let depth: u64 = 0
+    let (is_quoted, is_comment) = (false, false)
+    for at in open..text.len() {
+        match text[at] {
+            '\n' => {
+                is_quoted = false
+                is_comment = false
+            }
+            _ if is_comment => {}
+            '"' => is_quoted = !is_quoted
+            _ if is_quoted => {}
+            '/' if std.bytes.starts_with(text[at..], "//") => is_comment = true
+            '{' => depth += 1
+            '}' => {
+                depth -= 1
+                if depth == 0 { return .Some(at) }
+            }
+            _ => {}
+        }
+    }
+    .None
+}
+
+/// The commands to run for an `if`, or nothing for another line. `find` knows the settings.
+pub fn chosen(text: [u8], find: (str) -> Option<str>) -> Option<str> {
+    if !is_choice(text, 0) { return .None }
+    let at = word_start(text, 0) + 2
+    let holds = reckon(text, mut at, 0, 0, find).is_true()
+    at = word_start(text, at)
+    if has_word(text, at, "then") { at = word_start(text, at + 4) }
+    let first = part_at(text, mut at)
+    if holds { return .Some(first) }
+    at = word_start(text, at)
+    if !has_word(text, at, "else") { return .Some("") }
+    at = word_start(text, at + 4)
+    // What an `else if` does is up to that one.
+    .Some(if at < text.len() && text[at] == '{' { part_at(text, mut at) } else { std.text.from_utf8_lossy(text[at..]) })
+}
+
+/// The commands that start at `at`: a block, or all up to the word `else`.
+priv fn part_at(text: [u8], mut at: u64) -> str {
+    let from = at
+    if at < text.len() && text[at] == '{' && block_end(text, at) is .Some(close) {
+        at = close + 1
+        return std.text.from_utf8_lossy(text[from + 1..close])
+    }
+    let is_quoted = false
+    while at < text.len() {
+        if text[at] == '"' { is_quoted = !is_quoted }
+        if !is_quoted && (at == 0 || !is_letter(text[at - 1])) && has_word(text, at, "else") { break }
+        at += 1
+    }
+    std.text.from_utf8_lossy(text[from..at])
+}
+
+/// What a part of a condition comes to.
+@derive(Eq, Show)
+priv enum Value { Number(f64), Text(str) }
+
+priv fn Value.from_bool(is_so: bool) -> Value { .Number(if is_so { 1.0 } else { 0.0 }) }
+
+/// The number that all of it is, if it's one.
+priv fn Value.as_number(v: Value) -> Option<f64> {
+    match v {
+        .Number(number) => .Some(number)
+        .Text(text) => (try std.num.parse_f64(text)).ok()
+    }
+}
+
+/// The number at its start, or zero.
+priv fn Value.number(v: Value) -> f64 {
+    match v {
+        .Number(number) => number
+        .Text(text) => words.atof(std.bytes.of_str(text)).to_f64()
+    }
+}
+
+/// The same for what works on bits.
+priv fn Value.whole(v: Value) -> i64 {
+    let number = v.number()
+    if number.abs() < 9_000_000_000_000_000.0 { number.to_i64() } else { 0 }
+}
+
+priv fn Value.text(v: Value) -> str {
+    match v {
+        .Number(number) => if number.abs() < 1_000_000_000.0 && number == number.floor() { "${number.to_i64()}" } else { "$number" }
+        .Text(text) => text.clone()
+    }
+}
+
+priv fn Value.is_true(v: Value) -> bool {
+    if v.as_number() is .Some(number) { return number != 0.0 }
+    match std.text.ascii_lower_str(v.text()) {
+        "" | "false" | "no" | "null" | "nil" => false
+        _ => true
+    }
+}
+
+@derive(Copy, Eq, Show)
+priv enum Operator { Or, And, BitOr, BitXor, BitAnd, Same, Other, AtMost, Less, AtLeast, More, IsIn, IsNotIn, Plus, Minus, Times, Over, Modulo, Join }
+
+/// How they're written, and how closely each binds. One that starts with another comes first.
+priv const OPERATORS: [(str, Operator, u64); 29] = [
+    ("||", .Or, 1), ("or", .Or, 1), ("&&", .And, 2), ("and", .And, 2),
+    ("|", .BitOr, 3), ("^", .BitXor, 4), ("xor", .BitXor, 4), ("&", .BitAnd, 5),
+    ("==", .Same, 6), ("equal", .Same, 6), ("!=", .Other, 6), ("<=", .AtMost, 7), (">=", .AtLeast, 7), ("=", .Same, 6), ("<", .Less, 7), (">", .More, 7),
+    ("isin", .IsIn, 8), ("!isin", .IsNotIn, 8),
+    ("+", .Plus, 9), ("add", .Plus, 9), ("-", .Minus, 9), ("sub", .Minus, 9),
+    ("*", .Times, 10), ("mul", .Times, 10), ("/", .Over, 10), ("div", .Over, 10), ("%", .Modulo, 10), ("mod", .Modulo, 10), ("cat", .Join, 10),
+]
+
+/// The operator at `at`, how closely it binds, and where it ends. After a condition without parentheses comes a command, which can be
+/// `+attack` or `-attack`.
+priv fn operator_at(text: [u8], at: u64, nesting: u64) -> Option<(Operator, u64, u64)> {
+    let from = word_start(text, at)
+    if nesting == 0 && from + 1 < text.len() && text[from] is '+' | '-' && std.text.is_ascii_alpha(text[from + 1]) { return .None }
+    for (name, operator, rank) in OPERATORS {
+        let is_word = is_letter(name.byte(name.len() - 1))
+        if if is_word { has_word(text, from, name) } else { std.bytes.starts_with(text[from..], name) } { return .Some((operator, rank, from + name.len())) }
+    }
+    .None
+}
+
+priv fn Operator.apply(o: Operator, a: Value, b: Value) -> Value {
+    match o {
+        .Or => Value.from_bool(a.is_true() || b.is_true())
+        .And => Value.from_bool(a.is_true() && b.is_true())
+        .BitOr => .Number((a.whole() | b.whole()).to_f64())
+        .BitXor => .Number((a.whole() ^ b.whole()).to_f64())
+        .BitAnd => .Number((a.whole() & b.whole()).to_f64())
+        .Same => Value.from_bool(is_same(a, b))
+        .Other => Value.from_bool(!is_same(a, b))
+        .AtMost => Value.from_bool(a.number() <= b.number())
+        .Less => Value.from_bool(a.number() < b.number())
+        .AtLeast => Value.from_bool(a.number() >= b.number())
+        .More => Value.from_bool(a.number() > b.number())
+        .IsIn => Value.from_bool(b.text().contains(a.text()))
+        .IsNotIn => Value.from_bool(!b.text().contains(a.text()))
+        .Plus => .Number(a.number() + b.number())
+        .Minus => .Number(a.number() - b.number())
+        .Times => .Number(a.number() * b.number())
+        .Over => .Number(if b.number() == 0.0 { 0.0 } else { a.number() / b.number() })
+        .Modulo => .Number(if b.whole() == 0 { 0.0 } else { (a.whole() % b.whole()).to_f64() })
+        .Join => .Text("${a.text()}${b.text()}")
+    }
+}
+
+/// Two numbers are the same however they're written, and two texts if every letter is.
+priv fn is_same(a: Value, b: Value) -> bool { if a.as_number() is .Some(x) && b.as_number() is .Some(y) { x == y } else { a.text() == b.text() } }
+
+/// Reckons with what starts at `at`, as far as the operators bind at least as closely as `least`.
+priv fn reckon(text: [u8], mut at: u64, least: u64, nesting: u64, find: (str) -> Option<str>) -> Value {
+    let value = term(text, mut at, nesting, find)
+    while operator_at(text, at, nesting) is .Some((operator, rank, end)) {
+        if rank < least { break }
+        at = end
+        value = operator.apply(value, reckon(text, mut at, rank + 1, nesting, find))
+    }
+    value
+}
+
+/// A number, a text, a setting, or something in parentheses.
+priv fn term(text: [u8], mut at: u64, nesting: u64, find: (str) -> Option<str>) -> Value {
+    at = word_start(text, at)
+    if at == text.len() || nesting == DEEPEST { return .Text("") }
+    let from = at
+    match text[at] {
+        '!' => {
+            at += 1
+            Value.from_bool(!term(text, mut at, nesting + 1, find).is_true())
+        }
+        '-' => {
+            at += 1
+            .Number(-term(text, mut at, nesting + 1, find).number())
+        }
+        '(' => {
+            at += 1
+            let value = reckon(text, mut at, 0, nesting + 1, find)
+            at = word_start(text, at)
+            if at < text.len() && text[at] == ')' { at += 1 }
+            value
+        }
+        '"' | '\'' => {
+            let end = std.bytes.find_byte(text, from + 1, text.len(), text[from])
+            at = std.num.min(end + 1, text.len())
+            .Text(std.text.from_utf8_lossy(text[from + 1..end]))
+        }
+        '$' => {
+            if setting_at(text, from + 1, find) is .Some((value, end)) {
+                at = end
+                return .Text(value)
+            }
+            at = name_end(text, from + 1)
+            .Text("")
+        }
+        _ => {
+            while at < text.len() && (is_letter(text[at]) || text[at] is '.' | ':' | '#' | '@' || text[at] >= 128) { at += 1 }
+            let word = std.text.from_utf8_lossy(text[from..at])
+            match std.text.ascii_lower_str(word) {
+                "defined" => {
+                    let name_at = word_start(text, at)
+                    at = name_end(text, name_at)
+                    Value.from_bool(find(std.text.from_utf8_lossy(text[name_at..at])) is .Some(_))
+                }
+                "int" => .Number(term(text, mut at, nesting + 1, find).whole().to_f64())
+                "strlen" => .Number(term(text, mut at, nesting + 1, find).text().len().to_f64())
+                _ => .Text(find(word) ?? word)
+            }
+        }
+    }
+}

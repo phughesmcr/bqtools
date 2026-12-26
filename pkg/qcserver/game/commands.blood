@@ -38,6 +38,13 @@ priv enum ServerCommand {
     ServerInfo
     @std.Name(text: "localinfo")
     LocalInfo
+    /// `if CONDITION COMMAND else COMMAND` runs one of the two.
+    If
+    /// `in SECONDS COMMAND` runs it later. DarkPlaces calls that `defer`.
+    In
+    Defer
+    /// `vstr NAME` runs the text of a setting.
+    Vstr
     /// `sv TEXT` gives the text to the program. `mod` and DarkPlaces' `sv_cmd` are the same.
     Sv
     Mod
@@ -77,6 +84,8 @@ pub enum After {
     Wait
     /// These commands come before the rest of the script.
     Insert(str)
+    /// These come after so many seconds.
+    Later(str, f64)
 }
 
 /// Runs console commands for a player, now. The host gets those that the server doesn't know as events.
@@ -85,9 +94,11 @@ pub fn Server.command(mut sv: Server, text: [u8]) needs { qcvm.Console } fails {
     let script = console.Script.default()
     script.add(text)
     while script.next() is .Some(line) {
-        match sv.run_line(line, .Player)? {
+        let ready = sv.expand(line, .Player)
+        match sv.run_line(ready, .Player)? {
             .Insert(more) => script.insert(more)
-            .Unknown => sv.outbox.send(.HostCommand { text: line })
+            .Later(more, seconds) => sv.script.add_later(std.bytes.of_str(more), sv.uptime + seconds)
+            .Unknown => sv.outbox.send(.HostCommand { text: ready })
             .Nothing | .Wait => {}
         }
     }
@@ -95,9 +106,10 @@ pub fn Server.command(mut sv: Server, text: [u8]) needs { qcvm.Console } fails {
 
 /// Runs the commands that the program has given, and those they lead to.
 pub fn Server.run_commands(mut sv: Server, mut failures: Vec<Failure>) needs { qcvm.Console } {
-    sv.script.start_frame()
+    sv.script.start_frame(sv.uptime)
     while sv.script.next() is .Some(line) {
-        let after: After = sv.run_line(line, .Game) catch {
+        let ready = sv.expand(line, .Game)
+        let after: After = sv.run_line(ready, .Game) catch {
             kind => {
                 failures.push(sv.failure(qcvm.Entity.at(1), move kind))
                 .Nothing
@@ -105,17 +117,23 @@ pub fn Server.run_commands(mut sv: Server, mut failures: Vec<Failure>) needs { q
         }
         match after {
             .Insert(more) => sv.script.insert(more)
+            .Later(more, seconds) => sv.script.add_later(std.bytes.of_str(more), sv.uptime + seconds)
             .Wait => sv.script.wait()
-            .Unknown => sv.outbox.send(.HostCommand { text: line })
+            .Unknown => sv.outbox.send(.HostCommand { text: ready })
             .Nothing => {}
         }
     }
 }
 
+/// The line with the texts of settings in place of `$name`. That's for whoever runs a script to do, before `run_line`.
+pub fn Server.expand(sv: Server, line: [u8], source: console.Source) -> Vec<u8> { console.expanded(line) { name => sv.settings.text_for(name, source) } }
+
 /// Runs a line of the console's: a new level, a setting's new text, or something for the player. A command
 /// without the words that it needs is unknown. `player` is who types it.
 pub fn Server.run_line(mut sv: Server, text: [u8], source: console.Source, player: qcvm.Entity = qcvm.Entity.at(1)) -> After
     needs { qcvm.Console } fails { qcvm.Fault.Kind } {
+    let choice = console.chosen(text) { name => sv.settings.text_for(name, source) }
+    if choice is .Some(commands) { return .Insert(commands) }
     let .Some(line) = console.Line.from_text(text) else { return .Nothing }
     let count = line.arg_count()
     match ServerCommand.from_name(line.verb) {
@@ -149,6 +167,10 @@ pub fn Server.run_line(mut sv: Server, text: [u8], source: console.Source, playe
         .Some(.Wait) => return .Wait
         .Some(.ServerInfo) => sv.note_info(line, true)?
         .Some(.LocalInfo) => sv.note_info(line, false)?
+        // `chosen` has seen to it.
+        .Some(.If) => {}
+        .Some(.In | .Defer) => if count > 1 { return .Later(line.value(2), std.f64.max(line.number(1).to_f64(), 0.0)) } else { qcvm.say("${line.verb} <seconds> <command>\n")? }
+        .Some(.Vstr) => if sv.settings.text_for(line.word(1), source) is .Some(commands) { return .Insert(commands) } else { qcvm.say("vstr <setting>\n")? }
         .Some(.Sv | .Mod | .SvCmd) => if !sv.ask_program(line.rest(1))? { qcvm.say("The game doesn't know \"${line.rest(1)}\"\n")? }
         .Some(.Cmd) if count > 0 && sv.is_player_here(player) => sv.player_command(player, line.rest(1))?
         .Some(.ChangeLevel | .Map | .MaxPlayers | .Cycle | .PlayerClass | .Cmd) => return .Unknown

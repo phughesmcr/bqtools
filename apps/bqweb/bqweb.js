@@ -545,9 +545,9 @@ class Page {
         game.call("pad", game.table, buttons, ...(this.pad?.axes ?? [0, 0, 0, 0]).slice(0, 4), seconds());
     }
 
-    key(kind, place, text = "", { shiftKey = false, ctrlKey = false, metaKey = false } = {}) {
+    key(kind, place, text = "", { shiftKey = false, ctrlKey = false, metaKey = false, altKey = false } = {}) {
         const game = this.game;
-        if (game) this.try(game, () => game.call("key", game.table, kind, place, text, (shiftKey ? 1 : 0) | (ctrlKey || metaKey ? 2 : 0), seconds()));
+        if (game) this.try(game, () => game.call("key", game.table, kind, place, text, (shiftKey ? 1 : 0) | (ctrlKey || metaKey ? 2 : 0) | (altKey ? 4 : 0), seconds()));
     }
 
     listenToPlayer() {

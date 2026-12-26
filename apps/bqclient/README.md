@@ -126,6 +126,8 @@ Its language is that of [console](../../pkg/console/README.md). These help to tr
 | `viewpos`, `setpos X Y Z` | Say where you are, and go there |
 | `toggle`, `cycle`, `inc`, `reset` | Change a setting: `cycle fov 90 110`, `inc fov 5`, `reset fov` |
 | `alias hi "say hi %1"` | A command of your own. `%1` is the first word after it, and `%*` all of them |
+| `bind ctrl+s save` | A key together with `ctrl`, `alt` or `shift` |
+| `echo $fov`, `if ($fov > 100) …`, `in 5 …` | Use a setting in a line, choose between commands, or run one later. [console](../../pkg/console/README.md#the-language) has the rest |
 | `pause` | Hold the game, until Escape or the Pause key |
 | `path` | List the folders and archives that the game is read from |
 | `sv_gamespeed 0.5` | Have your own game go half as fast, or up to ten times as fast. `slowmo` and `host_timescale` are the same, and below 0.1 it's as fast as life. With guests it always is |
