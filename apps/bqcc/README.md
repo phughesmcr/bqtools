@@ -275,7 +275,7 @@ Both kinds take this too, as `fteqcc` does:
 | `a << b`, `a >> b` | Bits, moved by whole numbers. `-5 >> 1` is `-3`, as it is with a whole number in C |
 | `v >< w` | The vector that's square to both |
 | `v & w`, `v \| w`, `v ^ w`, `v &= w` | Each part of one with that of the other |
-| `if not (x)` | The same as `if (!(x))` |
+| `if not (x)` | Runs when `x` is 0. As `if (!(x))`, but `!` is also true for a text that's empty, and `if not` only for one that's not there, as `fgets` gives at the end of a file |
 | `goto end;`, `end:` | A label can be `:end` too |
 | `return = x;` | What a `return;` gives from then on, and the end of the function |
 | `(void(float x)) { … }` | A function with no name, as a value |
