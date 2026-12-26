@@ -199,7 +199,7 @@ The size of the terminal and what it can draw decide how fine the map is. 80 x 2
 
 ## Differences
 
-The game and the drawing take turns, though a level could be drawn on some cores while the game works on another. There's nothing to gain: on an M4 Pro a frame of the game takes 0.06 ms on average in `e1m1` and 1.4 ms at worst, and drawing takes 2 ms on all cores, for 120 x 38 cells. Like this no picture ever shows half a frame. All cores work on the picture itself, and it's the same on any number of them.
+The game and the drawing take turns, though a level could be drawn on some cores while the game works on another. There's nothing to gain: on an M4 Pro a frame of the game takes 0.06 ms on average in `e1m1` and 1.4 ms at worst, and drawing the samples for 120 x 38 cells takes 0.3 ms on all cores. Like this no picture ever shows half a frame. All cores work on the picture itself, and it's the same on any number of them.
 
 A level loads in a task of its own, so that keys still count meanwhile. If that takes longer than a quarter of a second, the terminal says so.
 

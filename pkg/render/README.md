@@ -70,14 +70,14 @@ What you can look through comes last, from back to front. The level's tree tells
 
 Eight pixels side by side are worked out together, with the vectors of `std.simd`. Mostly all eight lie between the same four samples of light and show the same size of the texture. Where they don't, each group of them gets its own.
 
-| The fastest of some 100 frames on an M4 Pro, without the time to show them | One core | All twelve |
+| The fastest of hundreds of frames on an M4 Pro, without the time to show them | One core | All twelve |
 |---|---|---|
-| Start of `e1m1`, 1280 by 720 | 4.1 ms | 0.65 ms |
-| The same, 3456 by 2160: the whole screen of a MacBook Pro | 31 ms | 4.1 ms |
-| Start of the far larger `shib3`, 1280 by 720 | 8.0 ms | 2.2 ms |
-| The same, 3456 by 2160 | | 6.6 ms |
+| Start of `e1m1`, 1280 by 720 | 4.4 ms | 0.67 ms |
+| The same, 3456 by 2160: the whole screen of a MacBook Pro | 34 ms | 4.7 ms |
+| Start of the far larger `shib3`, 1280 by 720 | 8.9 ms | 3.0 ms |
+| The same, 3456 by 2160 | | 8.7 ms |
 
-The larger the level, the longer it takes to make the plan, which one core does alone. [`blood bench -k draw`](../../bench/README.md) times a place that needs no game: a hall that it makes up, on one core.
+The machine did other work too, and that slows the right column most. The larger the level, the longer it takes to make the plan, which one core does alone. [`blood bench -k draw`](../../bench/README.md) times a place that needs no game: a hall that it makes up, on one core.
 
 Quake's own renderer kept lists of edges instead, and found out what was in front before it coloured a single pixel. That was the right way for the computers of 1996. This one is shorter, it has no limit to how many faces it can show, and doors and monsters don't have to be cut to fit into the level.
 
@@ -90,6 +90,10 @@ A picture of 4 by 3 shows as many degrees from left to right as `fov` says, and 
 While you stand still, most of the picture doesn't change. `renderer.renew` draws like `draw`, but it holds the new plan against the last one, polygon by polygon, and colours only what is around those that differ. It returns whether there were any. `picture.freshen(tone, mut bytes)` then brings the bytes for the window up to date in the same places. The picture is the same as a new one, and a test says so.
 
 `Scene.flow_time` holds back liquids, the sky and lights that flicker, which would change a lot of the picture in every frame. `renderer.may_show(picture, low, high)` says whether anything in a box could show, so that a monster behind a wall is no reason for another frame.
+
+### Another way to draw
+
+A `World` has what is in the level: its faces, the pictures on them and their smaller sizes, the light as it was measured, and the models. A `Scene` has what there is to see in one frame. Neither knows how it gets drawn, and whoever fills them needn't either. So a renderer that uses the graphics card can take both as they are, in place of `Renderer` and `Picture`. It should live in this package, where it can see all of a world.
 
 ## Textures
 
@@ -114,14 +118,14 @@ The first of three letters is for near by, the second for the sizes and the thir
 
 The holes of a fence add no colour to its edges, and skins and sprites don't start again at theirs. Two walls whose textures don't continue each other can show a line where they meet, half a texel wide.
 
-It takes longer. These are for the start of `e1m1` at 1280 by 720 on an M4 Pro, each the fastest of some 100 frames:
+It takes longer. These are for the start of `e1m1` at 1280 by 720 on an M4 Pro, each the fastest of hundreds of frames:
 
 | Mode | One core | All twelve |
 |---|---|---|
-| `nn` | 4.1 ms | 0.65 ms |
-| `nll` | 11.7 ms | 1.5 ms |
-| `ln` | 14.1 ms | 1.9 ms |
-| `ll` | 14.5 ms | 2.0 ms |
+| `nn` | 4.4 ms | 0.67 ms |
+| `nll` | 11.6 ms | 1.7 ms |
+| `ln` | 15.6 ms | 2.4 ms |
+| `ll` | 16.0 ms | 2.1 ms |
 
 Only sharp textures are drawn eight pixels at once.
 
