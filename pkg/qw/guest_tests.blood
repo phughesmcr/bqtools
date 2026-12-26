@@ -11,12 +11,15 @@ struct StandIn {
     steps: Vec<movement.Step> = []
     file: Vec<u8>
     sent: u64 = 0
+    /// Whether it gives files in chunks, and those that go out in packets of their own.
+    extras: Extras = Extras {}
+    loose: Vec<Vec<u8>> = []
 }
 
-fn StandIn.new() -> StandIn { StandIn { channel: Channel.new(0, .Server { port: 77 }), file: [(i % 251).to_u8() for i in 0..3000] } }
+fn StandIn.new() -> StandIn { StandIn { channel: Channel.new(0, .Server { port: 77 }), file: some_file(3000) } }
 
 fn StandIn.say(mut s: StandIn, message: Message) {
-    let w = Writer.new()
+    let w = Writer.new().with(s.extras)
     w.push(message) catch { protocol.Unfit {} => return }
     let is_sent = (try s.channel.send(w.into_bytes())).is_ok()
     assert is_sent
@@ -27,7 +30,13 @@ fn StandIn.stuff(mut s: StandIn, text: str) { s.say(.Common(.Command { text: std
 /// Takes a packet, and returns the answer.
 fn StandIn.receive(mut s: StandIn, packet: [u8]) -> Vec<u8> {
     if is_outside(packet) {
-        return outside(if std.bytes.starts_with(packet[4..], b"getchallenge") { "c-1234" } else { "j" })
+        if !std.bytes.starts_with(packet[4..], b"getchallenge") { return outside("j") }
+        let answer = outside("c-1234\0")
+        for (name, flags) in s.extras.sets() {
+            answer.push_u32_le(name)
+            answer.push_u32_le(flags)
+        }
+        return answer
     }
     let requests = if s.channel.receive(0, packet) is .Some(arrival) { requests_in(arrival) } else { [] }
     for request in requests {
@@ -50,16 +59,32 @@ fn requests_in(arrival: Arrival) -> Vec<Request> {
 fn StandIn.obey(mut s: StandIn, command: str) {
     s.commands.push(command.clone())
     match command {
-        "new" => s.say(.Welcome(Welcome { count: 5, folder: "qw", player: .Some(2), title: b"Test".to_vec(), rules: movement.Rules {} }))
+        "new" => s.say(.Welcome(Welcome { count: 5, folder: "qw", player: .Some(2), title: b"Test".to_vec(), rules: movement.Rules {}, extras: s.extras }))
         "soundlist 5 0" => s.say(.Sounds(Names { after: 0, names: ["a.wav", "b.wav"], next: 2 }))
         "soundlist 5 2" => s.say(.Sounds(Names { after: 2, names: ["c.wav"], next: 0 }))
         "modellist 5 0" => s.say(.Models(Names { after: 0, names: ["maps/dm4.bsp"], next: 0 }))
         "prespawn 5 0 -9" => s.stuff("cmd spawn 5 0\n")
         "spawn 5 0" => s.stuff("skins\n")
         "nextdl" => s.send_piece()
-        _ if command.starts_with("download ") => s.send_piece()
+        _ if command.starts_with("download ") => if s.extras.has(CHUNKS) {
+            s.say(.File { path: command[9..].clone(), size: .Some(s.file.len()) })
+        } else { s.send_piece() }
+        _ if command.starts_with("nextdl ") => s.send_chunk(command.split(" "))
         _ => {}
     }
+}
+
+/// Sends a chunk outside of the connection, as FTEQW and mvdsv do with all but the first in each packet.
+fn StandIn.send_chunk(mut s: StandIn, words: [str]) {
+    let number: Option<u64> = try std.num.parse_u64(words[1])
+    let file: Option<u64> = try std.num.parse_u64(words[3])
+    let .Some(chunk) = number else { return }
+    let w = Writer.new().with(s.extras)
+    w.push(.Chunk { number: chunk.to_u32(), bytes: chunk_of(s.file, chunk.to_u32()) }) catch { protocol.Unfit {} => return }
+    let packet = outside("n\\chunk")
+    packet.push_u32_le((file ?? 0).to_u32())
+    packet.push_bytes(w.bytes())
+    s.loose.push(packet)
 }
 
 fn StandIn.send_piece(mut s: StandIn) {
@@ -86,6 +111,9 @@ fn play(mut g: Guest, mut s: StandIn, mut now: u64, lost: u64, mut random: std.T
             if !is_safe && random.pick(10) + lost >= 10 { continue }
             let answer = s.receive(packet)
             if is_safe || random.pick(10) + lost < 10 { g.receive(now, HERE, answer) }
+            for chunk in std.mem.take(mut s.loose) {
+                if random.pick(10) + lost < 10 { g.receive(now, HERE, chunk) }
+            }
         }
         for heard in move g.take_news() {
             if heard is .Level(_) { g.ready((-9i32).cast_unsigned()) }
@@ -122,6 +150,19 @@ test "a player gets into the game and gets a file, whatever gets lost on the way
     // The steps that arrive are those that were taken, each in its own packet.
     assert !s.steps.is_empty() && (s.steps.all { step => step.milliseconds == 10 })
     if lost == 0 { assert g.loss() == 0 }
+}
+
+test "a server that can gives a file in chunks" (seed: u64, mut random: std.Tape) {
+    let (g, s, now) = (some_player(), StandIn { extras: WANTED, file: some_file(50_000), ..StandIn.new() }, 0u64)
+    let lost = random.pick(4)
+    let news = play(mut g, mut s, mut now, 0, mut random)
+    assert g.fetch("maps/e1m1.bsp")
+    for _ in 0..60 {
+        news.append_move(play(mut g, mut s, mut now, lost, mut random))
+        if (news.any { heard => heard is .File { .. } }) { break }
+    }
+    assert news[news.len() - 1] == .File { path: "maps/e1m1.bsp", bytes: .Some(s.file.clone()) }
+    assert g.fetched() is .None
 }
 
 /// A player in the game, and the server.

@@ -1,0 +1,131 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Follows cl_parse.c in FTEQW. Copyright id Software and others: see COPYRIGHT.
+
+/// A file in chunks of the same size, many of them under way at once.
+///
+/// The old way brings one piece for each round trip. Here the player's side asks for chunks by number, and asks again for
+/// those that get lost. How many are under way depends on how many arrive, so that a slow connection isn't flooded.
+namespace qw
+
+struct Chunks {
+    /// Comes back with each chunk that's outside of the connection's own packets. It tells them from those of an earlier file.
+    number: u32
+    priv size: u64
+    priv bytes: Vec<u8> = []
+    /// The first chunk that nobody has asked for yet.
+    priv next: u32 = 0
+    /// How many have come.
+    priv came: u32 = 0
+    priv under_way: Vec<Asked> = []
+    /// Chunks that got lost.
+    priv lost: Vec<u32> = []
+    /// How many may be under way.
+    priv window: f64 = FIRST_WINDOW
+    /// Whether one has got lost yet.
+    priv has_loss: bool = false
+    /// How long a chunk takes to come, in nanoseconds, by the last ones.
+    priv round_trip: u64 = FIRST_ROUND_TRIP
+    /// When there was last a reason to ask for fewer at once.
+    priv slowed: u64 = 0
+    /// When the last one came.
+    priv heard: u64
+}
+
+/// A chunk that's under way.
+@derive(Copy)
+priv struct Asked {
+    chunk: u32
+    at: u64
+    /// Whether it was lost before. An answer then doesn't say how long the way is, as it may be to the first question.
+    is_again: bool
+}
+
+/// How long a chunk is. The last one of a file has zeros after its end.
+pub const CHUNK: u64 = 1024
+
+/// What to expect before the first one has come.
+priv const FIRST_ROUND_TRIP: u64 = SECOND / 2
+
+priv const FIRST_WINDOW: f64 = 16.0
+priv const LEAST_WINDOW: f64 = 4.0
+priv const MOST_WINDOW: f64 = 256.0
+
+/// What each chunk that comes adds to the window after the first loss, and what's left of it after more got lost. With these
+/// it grows until one in eleven gets lost. So a line that loses some by itself still has a use, and a full one gets relief.
+priv const GROWS: f64 = 0.1
+priv const LEFT: f64 = 0.9
+
+/// How many questions fit into a packet.
+priv const MOST_ASKED: u64 = 50
+
+/// How long to wait for any chunk at all.
+priv const LONGEST_WAIT: u64 = 20 * SECOND
+
+fn Chunks.new(number: u32, size: u64, now: u64) -> Chunks { Chunks { number, size, heard: now } }
+
+priv fn Chunks.count(c: Chunks) -> u32 { ((c.size + CHUNK - 1) / CHUNK).to_u32() }
+
+fn Chunks.is_done(c: Chunks) -> bool { c.came == c.count() }
+
+fn Chunks.percent(c: Chunks) -> u8 { if c.size == 0 { 100 } else { (c.came.to_u64() * 100 / c.count().to_u64()).to_u8() } }
+
+/// Whether the server has stopped to answer.
+fn Chunks.is_stuck(c: Chunks, now: u64) -> bool { now > c.heard + LONGEST_WAIT }
+
+fn Chunks.into_bytes(move c: Chunks) -> Vec<u8> {
+    c.bytes.truncate(c.size)
+    c.bytes
+}
+
+/// Puts a chunk where it belongs. One that nobody waits for does nothing, so nothing gets longer than what was asked for.
+fn Chunks.take(mut c: Chunks, chunk: u32, bytes: [u8], now: u64) {
+    if bytes.len() != CHUNK { return }
+    let waits = c.under_way.find_index { asked => asked.chunk == chunk }
+    let late = c.lost.find_index { one => one == chunk }
+    if waits is .Some(i) && c.under_way.try_remove(i) is .Some(asked) {
+        if !asked.is_again { c.round_trip = (c.round_trip * 7 + (now - asked.at)) / 8 }
+    } else if !(late is .Some(i) && c.lost.try_remove(i) is .Some(_)) {
+        return
+    }
+    let start = chunk.to_u64() * CHUNK
+    if c.bytes.len() < start + CHUNK { c.bytes.append_move(Vec.filled(start + CHUNK - c.bytes.len(), 0)) }
+    let _ = std.slice.copy_bytes(mut c.bytes[start..start + CHUNK], bytes)
+    c.came += 1
+    c.heard = now
+    c.window = std.f64.min(c.window + (if c.has_loss { GROWS } else { 1.0 }), MOST_WINDOW)
+}
+
+/// The chunks to ask for now, those that got lost first.
+fn Chunks.ask(mut c: Chunks, now: u64) -> Vec<u32> {
+    c.find_lost(now)
+    let chunks: Vec<u32> = []
+    while chunks.len() < MOST_ASKED && c.under_way.len().to_f64() < c.window {
+        let lost = c.lost.try_pop()
+        if lost is .None && c.next == c.count() { break }
+        let chunk = lost ?? c.next
+        if lost is .None { c.next += 1 }
+        c.under_way.push(Asked { chunk, at: now, is_again: lost is .Some(_) })
+        chunks.push(chunk)
+    }
+    chunks
+}
+
+/// Gives up on those that should have come by now.
+priv fn Chunks.find_lost(mut c: Chunks, now: u64) {
+    let patience = c.round_trip * 2 + SECOND / 20
+    let rest: Vec<Asked> = []
+    let is_slower = false
+    for asked in c.under_way {
+        if now <= asked.at + patience { rest.push(asked) } else {
+            c.lost.push(asked.chunk)
+            // Those that were asked for before the last time say nothing new.
+            if asked.at >= c.slowed { is_slower = true }
+        }
+    }
+    c.under_way = rest
+    if is_slower {
+        c.has_loss = true
+        c.slowed = now
+        c.window = std.f64.max(c.window * LEFT, LEAST_WINDOW)
+    }
+}

@@ -32,6 +32,8 @@ pub struct Guest {
     /// A bit for each of the last packets from the server, which is 0 if it got lost.
     priv arrivals: u64 = std.u64.MAX
     priv download: Option<Download> = .None
+    /// How many files the player has asked for.
+    priv files: u32 = 0
     /// The start of a line that the server hasn't finished.
     priv unfinished: Vec<u8> = []
     priv news: Vec<News> = []
@@ -88,11 +90,11 @@ pub fn Guest.receive(mut g: Guest, now: u64, from: std.sys.SocketAddr, packet: [
     match g.stage {
         .Asking { .. } => if Answer.read(packet) is .Some(answer) { g.take_answer(now, answer) }
         .Joining | .Playing => {
-            if is_outside(packet) { return }
+            if is_outside(packet) { return g.receive_chunk(now, packet) }
             let .Some(arrival) = g.channel.receive(now, packet) else { return }
             g.arrivals = (if arrival.lost < 63 { g.arrivals << (arrival.lost + 1) } else { 0 }) | 1
             let heard = g.listener.hear(arrival.number, arrival.bytes) catch { error => return g.finish(.Nonsense(error)) }
-            g.take_heard(arrival.acknowledged, heard)
+            g.take_heard(now, arrival.acknowledged, heard)
         }
         .Over => {}
     }
@@ -126,7 +128,7 @@ priv fn Guest.ask(mut g: Guest) {
 }
 
 /// Picks out what's for the connection, and passes on the rest.
-priv fn Guest.take_heard(mut g: Guest, acknowledged: u32, move heard: Heard) {
+priv fn Guest.take_heard(mut g: Guest, now: u64, acknowledged: u32, move heard: Heard) {
     let rest: Vec<Message> = []
     let Heard { messages, sight } = heard
     for message in move messages {
@@ -134,7 +136,16 @@ priv fn Guest.take_heard(mut g: Guest, acknowledged: u32, move heard: Heard) {
             .Welcome(welcome) => g.start_level(welcome)
             .Sounds(names) => g.take_sounds(names)
             .Models(names) => g.take_models(names)
-            .Download { percent, bytes } => g.take_piece(percent, bytes)
+            .Download { percent, bytes } => {
+                g.go_on { file => file.take(percent, bytes) }
+                if g.download is .Some(_) { g.command(b"nextdl") }
+            }
+            .File { path, size } => {
+                let number = g.files
+                // The answer may still be about a file that the last level needed.
+                g.go_on { file => if file.path == path { file.take_size(size, number, now) } else { .More } }
+            }
+            .Chunk { number, bytes } => g.take_chunk(number, bytes, now)
             .Common(.Command { text }) => g.take_commands(text)
             .Common(.Disconnect) => g.finish(.Dismissed)
             other => rest.push(other)
@@ -146,7 +157,7 @@ priv fn Guest.take_heard(mut g: Guest, acknowledged: u32, move heard: Heard) {
 
 priv fn Guest.start_level(mut g: Guest, move welcome: Welcome) {
     // FTEQW's server says nothing about the new level while it sends a file, and that was for the old one.
-    if g.download is .Some(_) { g.take_piece(0, .None) }
+    g.go_on { _ => .Failed }
     g.stage = .Joining
     g.count = welcome.count
     g.is_ready = false
@@ -186,23 +197,47 @@ pub fn Guest.ready(mut g: Guest, checksum: u32) {
 pub fn Guest.fetch(mut g: Guest, path: str) -> bool {
     if g.download is .Some(_) || !may_download(path) { return false }
     g.download = .Some(Download { path: path.clone() })
+    g.files += 1
     g.command(std.bytes.of_str("download $path"))
     true
 }
 
 /// How many percent of a file have come, if one is on its way.
-pub fn Guest.fetched(g: Guest) -> Option<u8> { .Some(g.download?.percent) }
+pub fn Guest.fetched(g: Guest) -> Option<u8> { .Some(g.download?.percent()) }
 
-priv fn Guest.take_piece(mut g: Guest, percent: u8, move piece: Option<Vec<u8>>) {
+/// Does something about the file on its way, if there's one.
+priv fn Guest.go_on(mut g: Guest, step: |mut Download| -> Progress) {
     let .Some(file) = std.mem.take(mut g.download) else { return }
-    match file.take(percent, piece) {
-        .More => {
-            g.download = .Some(file)
-            g.command(b"nextdl")
-        }
-        .Done { bytes } => g.news.push(.File { path: file.path, bytes: .Some(bytes) })
-        .Failed => g.news.push(.File { path: file.path, bytes: .None })
+    let progress = step(mut file)
+    if progress is .More {
+        g.download = .Some(file)
+        return
     }
+    g.news.push(.File { path: file.path, bytes: if move progress is .Done { bytes } { .Some(bytes) } else { .None } })
+}
+
+/// Takes a chunk that came in a packet of its own, as most do.
+priv fn Guest.receive_chunk(mut g: Guest, now: u64, packet: [u8]) {
+    let .Some((number, body)) = loose_chunk(packet) else { return }
+    if !(g.download is .Some(file) && file.has_number(number)) { return }
+    let r = Reader.new(body).with(WANTED)
+    if (try r.next()) is .Ok(.Some(.Chunk { number: chunk, bytes })) { g.take_chunk(chunk, bytes, now) }
+}
+
+priv fn Guest.take_chunk(mut g: Guest, chunk: u32, bytes: [u8], now: u64) {
+    if g.download is .None { return }
+    g.go_on { file => file.take_chunk(chunk, bytes, now) }
+    // Only the player's side knows that it has all of them.
+    if g.download is .None { g.command(std.bytes.of_str("nextdl -1 100 ${g.files}")) }
+}
+
+/// Asks for the next chunks. These questions may get lost, as may the answers.
+priv fn Guest.ask_for_chunks(mut g: Guest, mut w: Writer, now: u64) {
+    if g.download is .Some(file) && file.is_stuck(now) { g.go_on { _ => .Failed } }
+    let .Some(file) = g.download.take() else { return }
+    let (percent, chunks) = (file.percent(), file.ask(now))
+    for chunk in chunks { w.push_request(.Command { text: std.bytes.of_str("nextdl $chunk $percent ${g.files}") }, 0) }
+    g.download = .Some(file)
 }
 
 /// Has the server run a command, such as `say hello` or `kill`. It arrives, and in order.
@@ -250,6 +285,7 @@ pub fn Guest.tick(mut g: Guest, now: u64, step: movement.Step) -> Option<u32> {
             w.push_request(.Since { packet: (last & 0xff).to_u8() }, packet)
         }
     }
+    g.ask_for_chunks(mut w, now)
     g.packets.push(g.channel.next_packet(w.bytes()))
     if g.stage is .Playing { .Some(packet) } else { .None }
 }

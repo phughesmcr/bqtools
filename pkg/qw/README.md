@@ -57,12 +57,12 @@ The tests have a server of their own, and lose, repeat and mix up packets on the
 ## Differences
 
 - **A player's place isn't rounded before a step**, as with id's server. FTEQW rounds it, which nobody sees: see above.
+- **Files come in chunks, with up to 256 under way.** FTEQW and mvdsv can do that, and QuakeWorld gives one piece for each round trip. A level of 1.3 megabytes from FTEQW's server took 97 seconds that way with 50 ms of delay, and now takes 3, joining included. With 200 ms and 5% loss it's 7. FTEQW gives half a megabyte a second at most. Our side asks for fewer at once when more than one in eleven gets lost, and FTEQW's own when any do.
 - **A download doesn't hold up the next level.** QuakeWorld waits until the old level's file is there, and only then goes on.
 - **`skins` starts the game only once the level is loaded.** A server that says it earlier could put a player into a level that they don't see yet.
-- **It asks for few additions.** FTEQW and mvdsv have some forty, and use only those that a player's machine asks for. `WANTED` has the ones that make a level larger or a place finer: more models, sounds and things, floats, and see-through things of any size. The others stay out:
+- **It asks for few additions.** FTEQW and mvdsv have some forty, and use only those that a player's machine asks for. `WANTED` has the ones that make a level larger or a place finer: more models, sounds and things, floats, and see-through things of any size. It also has files in chunks. The others stay out:
   - FTEQW's other way to send what's in sight, and programs that a server runs on the player's machine. A recording with one of these doesn't open.
   - Voices and tints, which are read and dropped.
-  - Faster downloads, as few players miss a level today.
 - **Nothing is sent to a server but moves and commands.** QuakeWorld could also upload a picture of the player's screen.
 - **There's no server.** Quake's own protocol has one here, in [serve](../serve/README.md).
 
@@ -79,6 +79,7 @@ The tests have a server of their own, and lose, repeat and mix up packets on the
 | [question.blood](question.blood) | What's said outside of a connection |
 | [info.blood](info.blood) | Which colours a player says they wear |
 | [download.blood](download.blood) | Files from a server, and which ones to ask for |
+| [chunks.blood](chunks.blood) | A file in many chunks at once, and how many to ask for |
 | [extras.blood](extras.blood) | What today's servers add to the messages |
 | [reader.blood](reader.blood), [writer.blood](writer.blood) | From bytes, and to bytes |
 | [codes.blood](codes.blood) | The byte that each message starts with |
