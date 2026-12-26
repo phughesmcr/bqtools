@@ -17,7 +17,7 @@ A `Moment` is all that the program can know of the game: the player's health and
 | [hearing.blood](hearing.blood) | The commands, texts and hits that it hears of first, and can keep to itself |
 | [drawing.blood](drawing.blood) | The builtins that draw |
 | [page.blood](page.blood) | What it has drawn |
-| [gallery.blood](gallery.blood) | The game's pictures and letters |
+| [gallery.blood](gallery.blood) | The game's pictures and letters, in Quake's own form or as PNG, TGA or JPEG |
 | [paint.blood](paint.blood) | A page as pixels |
 
 A program has a [server](../qcserver/README.md) of its own around it, but without a level. So everything that does sums, texts, files and settings works as in the game's own program, and what asks for a level is refused. When it fails, or runs for more than 20 million statements in one call, the call says why, and whoever called shows a bar of their own instead.
