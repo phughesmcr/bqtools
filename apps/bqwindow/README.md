@@ -119,7 +119,7 @@ The games of the 2021 re-release say in `wwheel.txt` what's on their wheel, and 
 
 ### When the game asks something
 
-The 2021 re-release's Capture the Flag asks which team you want. **New game** in the multiplayer menu turns that on, and so does `teamplay 1027` in the console. Press the digit of an answer. Or go to it with the arrows, the mouse's wheel, the d-pad or the left stick, and take it with Enter, `GP_A` or whatever fires. You stand still until then. `impulse 100` in the console asks you again.
+The 2021 re-release's Capture the Flag asks which team you want. **New game** in the multiplayer menu turns that on, and so does `teamplay 1027` in the console. Press the digit of an answer. Or go to it with the arrows, the mouse's wheel, the d-pad or the left stick, and take it with Enter, `GP_A` or whatever fires. You stand still until then. `impulse 100` in the console asks you again. Above the right end of the status bar is how often each side has taken the flag of the other, and where the flags are: at home, taken or dropped. A white line is around your side.
 
 ## The menu
 

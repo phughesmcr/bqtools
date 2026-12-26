@@ -134,6 +134,12 @@ The list of players follows FTEQW's, but for these:
 - Hexen II has other colours for each class, which the list doesn't know, so it shows none there.
 - Of a list that's too long for the window, the last line says how many are missing.
 
+In a capture the flag that tells how it goes with `ctfscores`, as the 2021 re-release's does, both sides are above the right end of the bar as in FTEQW, but for these:
+
+- With `cl_sbar 3` and in the terminal they are words. FTEQW has no such bar.
+- With `viewsize 120` they go along with the bar. In FTEQW they stay.
+- Any of the three pictures of a flag can be a `.png` or a `.lmp`, and gets the colours of the game's palette.
+
 `pointfile` shows the way through a hole in a level, as in FTEQW, but for these:
 
 - The dots are red, and 8 units apart however many points the file has. FTEQW draws every eighth point of the file, in shades of grey.
