@@ -258,6 +258,7 @@ Both kinds take this too, as `fteqcc` does:
 | `.union { … };`, or a `struct { … };` in another | With no name of its own, its members are those of what it's in |
 | `sizeof(pose)`, `sizeof(x)` | How many bytes it takes, which is 4 for a `float` |
 | `void(entity e, float loud = 1) f` | `f(self)` is `f(self, 1)` |
+| `void(string s, ...count) f = { … };` | How many arguments the `...` took, up to 8 with the others. `va_arg(i, float)` in it is number `i` of them, from 0 on, and `...(i, float)` is the same |
 | `void(vector v, optional float size) f` | `f(v)` passes one argument, and an engine can tell. What a function with a body finds in one that was left out is anything |
 | `void(vector, float size) f = #321;` | A parameter needs no name, unless the function has a body |
 | `[x, y, z]`, `[x, y]` | A vector, whose parts can be worked out. The third is 0 if it's left out. `'320 24'` works too |
