@@ -153,7 +153,7 @@ You hear where a monster is, water and wind around you, and the level's music. T
 
 If the game has a sound or a track that's missing or damaged, only the console says so.
 
-The music is the files `music/track02.ogg` and so on beside the game's PAKs, or in one. The re-release has them. For another copy of the game, put them into `id1/music` yourself. A mod can bring its own, which come first. The console has commands for them too:
+The music is the files `music/track02.ogg` or `track02.mp3` and so on beside the game's PAKs, or in one. The re-release has them. For another copy of the game, put them into `id1/music` yourself. A mod can bring its own, which come first. The console has commands for them too:
 
 | Command | |
 |---|---|
@@ -195,7 +195,7 @@ The window is one of X11, and under Wayland one of Xwayland, since `ui` has no w
 
 ## What it doesn't do
 
-- Music plays only from Ogg Vorbis files.
+- Music plays from Ogg Vorbis and MP3 files, and from no others.
 - While you drag the edge of the window, the view keeps its size and the sound stops. The pointer is only free in the menu, so the game waits then anyway.
 - A gamepad doesn't rumble.
 - The menu has nothing for games with others, and there's no map from above.

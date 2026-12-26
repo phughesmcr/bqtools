@@ -13,6 +13,7 @@ A mod or a level that works with other tools and engines has to work here. Elsew
 | [render](pkg/render/README.md#differences) | FTEQW | Each pixel chooses the size of its texture, and lamps fade smoothly |
 | [sound](pkg/sound/README.md#differences) | FTEQW | A sound that gives way to another fades out, and doesn't click |
 | [vorbis](pkg/vorbis/README.md#differences) | FTEQW | A track can repeat from its middle, if its comments say so |
+| [mp3](pkg/mp3/README.md#differences) | `ffmpeg` | Sound that is too loud is cut off at the loudest number |
 | [particles](pkg/particles/README.md#differences) | FTEQW | A spark flies the same way at any number of frames a second |
 | [mapc](pkg/mapc/README.md#differences) | ericw-tools | Nothing is drawn inside of solid |
 | [vis](pkg/vis/README.md#differences) | id's `vis` | If you see me, I see you |

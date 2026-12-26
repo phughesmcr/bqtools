@@ -87,7 +87,7 @@ The music comes from the files that FTEQW and other engines take, but for these:
 
 - A track that plays already goes on when the next level asks for it, or the same one starts again. So it did on Quake's CD, and so it does in Ironwail. FTEQW starts it anew.
 - A level whose track is missing is silent, as in Ironwail. In FTEQW the last level's track goes on.
-- Only Ogg Vorbis plays. Of an MP3, an Opus, a FLAC or a WAV file the console says that it can't. If a folder has a track in several of these, the `.ogg` is the one that counts.
+- Ogg Vorbis and MP3 play. Of an Opus, a FLAC or a WAV file the console says that it can't. If a folder has a track in several of these, the `.ogg` counts first, and then the `.mp3`.
 - At `bgmvolume 0` the track waits, and goes on where it was. It takes no time then.
 
 A new level opens its track at once and lets the last one fade over a second meanwhile. Opening takes some 9 ms for the track of `e1m1` on an M4 Pro, and at the start of a level nobody misses them. After that, a 60th of a second of sound takes 36 µs with the decoding, and 0.12 ms at most.
