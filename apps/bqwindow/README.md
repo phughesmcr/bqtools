@@ -1,13 +1,13 @@
 # bqwindow
 
-Plays Quake's levels in a window. The game itself is a library, [play](../../pkg/play/README.md), and this is the window: its keys, and what it shows around the view. Blood's own [ui](https://github.com/anomalyco/blood/tree/main/pkg/ui) opens it and draws the text.
+Plays Quake in a window. The game itself is a library, [play](../../pkg/play/README.md), and this is the window: its keys, and what it shows around the view. Blood's own [ui](https://github.com/anomalyco/blood/tree/main/pkg/ui) opens it and draws the text.
 
 ```bash
 blood build bqwindow.main
-./bqwindow id1/pak0.pak:maps/e1m1.bsp
+./bqwindow
 ```
 
-`MAP`, `--program`, `--command` and `--saves` are as in [bqclient](../bqclient/README.md), which plays the same games in a terminal. Saves and configs are the same too, so you can go on in the other one.
+It finds Quake by itself and opens with the menu. `./bqwindow e1m1` starts right on a level, and `./bqwindow -game quoth` or `-hipnotic` with a mod or a mission pack. [bqclient](../bqclient/README.md#starting-it) says where it looks and which options there are, and plays the same games in a terminal. Saves and configs are the same too, so you can go on in the other one.
 
 The exit status is 0 after quitting or closing the window, 1 if the game couldn't start or go on, and 2 if there can't be a window or with a wrong command line.
 
@@ -83,6 +83,8 @@ Nobody has tried this with a real gamepad yet, only with made reports.
 ## The menu
 
 Escape opens it: a new game, loading, saving, the options, the keys and quitting. The arrows, Enter and Escape get you around, and so do the mouse and its wheel. Left and Right change a setting, or drag its slider. It has the game's own pictures and letters, or plain text for a game without those.
+
+Without a level, the menu lies over the game's title. `disconnect` in the console leads back there.
 
 - **New game** starts the level `start`, or the one that you named if the game has none.
 - **Save** has twelve places, `s0` to `s11`. **Load** also has the saves that you made with F6 or in the console.

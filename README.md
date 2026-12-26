@@ -96,17 +96,17 @@ Nothing here replaces a Quake engine, and Quake's own files aren't included.
 
 Put `progs.dat` in a folder, `horde`, beside `id1`, and start the engine with `-game horde +map dm4`.
 
-**[bqwindow](apps/bqwindow/README.md)** plays a level in a window, with mouse and keyboard or a gamepad, sound and music, menus, a console and saved games. It needs the levels of Quake, or of a free game such as [LibreQuake](https://github.com/lavenderdotpet/LibreQuake):
+**[bqwindow](apps/bqwindow/README.md)** plays Quake in a window, with mouse and keyboard or a gamepad, sound and music, menus, a console and saved games. It needs the files of Quake, or of a free game such as [LibreQuake](https://github.com/lavenderdotpet/LibreQuake), and finds them by itself:
 
 ```bash
-./bqwindow pak0.pak:maps/e1m1.bsp
+./bqwindow
 ```
 
 **[bqclient](apps/bqclient/README.md)** does the same in a terminal, and has a map from above:
 
 ```bash
 blood build bqclient.main
-./bqclient pak0.pak:maps/e1m1.bsp
+./bqclient e1m1
 ```
 
 ## For Blood coders

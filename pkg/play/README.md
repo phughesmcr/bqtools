@@ -4,7 +4,7 @@ A game with somebody who plays it: the keys, the console, saved games, and the v
 
 ```text
 provide { std.sys.Host, std.tasks.PoolTasks, play.Printed.Console } {
-    let wish = play.Wish { map: std.path.OsPath.from_str("id1/pak0.pak:maps/e1m1.bsp") }
+    let wish = play.Wish { games: ["hipnotic"], has_menu: true }      // or nothing at all
     let s = play.Session.open(wish, .OnlyView, "seta fov 100\n", now)?
     let picture = render.Picture.new(1280, 720)
     loop {
@@ -43,6 +43,16 @@ A time is any clock in seconds that only goes forward, and nothing here reads on
 | [show/](show/status.blood) | What there is to show around the view |
 | [text/](text/messages.blood) | The game's text, made fit to show |
 | [testing/](testing/games_tests.blood) | Small games for the tests, here and in the apps |
+
+## How a game starts
+
+`Session.open` finds Quake with [shelf](../shelf/README.md), or takes the folder that the player named. If there's a level to start on, it goes there. If not, an app with a menu shows that over the game's title, and any other begins at the level `start`. So a `Session` can be without a level, which `s.has_level()` says. Without any Quake there's only the menu, which says what to do.
+
+These run first, each over the one before: the game's `quake.rc` with its `default.cfg`, our own keys and settings, the config that the player saved, `autoexec.cfg` of the game and then of the player, and the commands from the command line. A mod that has no config yet starts with that of Quake itself.
+
+`game NAME` changes to a mod or a mission pack at any time, and `basedir FOLDER` to another Quake, which it remembers. Either makes a new `Session` in the place of the old one, and `s.changes` counts that, for an app that has read some of the game's files.
+
+`play.plain_arguments` turns a command line as launchers and guides write it, `-game quoth +skill 2 +map e1m1`, into one for Blood's `cli`.
 
 ## Differences
 
@@ -83,7 +93,8 @@ The console follows FTEQW's, but for these:
 
 - Enter runs what is typed. FTEQW may finish the name first, and run something else.
 - `` ` `` closes the console also when a line has begun, instead of typing itself. To type one, paste it.
-- A game's own `default.cfg`, `config.cfg` and `autoexec.cfg` don't run by themselves, because they would take away most of [the keys](keys/defaults.blood) here. `exec default` runs one.
+- A game's `quake.rc` runs at the start, but [our own keys](keys/defaults.blood) and settings go over those of its `default.cfg`, which are from 1996. What the game adds stays, such as a mod's keys for its weapons. Its `config.cfg` is what somebody had in another engine, so that doesn't run by itself, and `exec config` does it. See [start.blood](commands/start.blood).
+- The config says which keys the player has bound, and leaves out the game's. FTEQW writes them all, so the keys of one mod end up in the next.
 - A setting that you keep with `seta` stays as you have it when you load a save, but for `skill` and the other rules of a game.
 - When a game asks for a command that isn't here, only the console says so.
 - Malice sends `v_cshift 0 0 0 40` without ending the line, so its next command is glued to the 40. As in FTEQW, that one runs too, but with its quotes, and before whatever the game sent after it.

@@ -3,7 +3,7 @@
 What there is to play on this computer: where Quake is, which games and mods are there, and what their levels are called. It only reads.
 
 ```text
-for home in shelf.find_homes([here]) {          // every Quake there is, the best first
+for home in shelf.find_homes(shelf.likely_places([here])) {     // every Quake there is, the best first
     for game in home.games() {                  // `hipnotic`, "Scourge of Armagon"
         let search = home.search([game.folder.clone()])?     // where its files are, for `disk` and `engine`
         shelf.read_levels(search)               // `hip1m1`, "The Pumping Station", from `hipnotic`
@@ -20,7 +20,7 @@ for home in shelf.find_homes([here]) {          // every Quake there is, the bes
 
 ## Where it looks
 
-A home is a folder with `id1` in it, and `id1` has to have a PAK or something else of a game. `find_homes` goes through these, and keeps all that it finds:
+A home is a folder with `id1` in it, and `id1` has to have a PAK or something else of a game. `likely_places` has these, and `find_homes` keeps all that it finds there:
 
 1. The folders that it's given, such as the one that the player is in, and those that they are in. So a program works from inside of Quake's folder.
 2. `$QUAKE_BASEDIR`, if that's set.

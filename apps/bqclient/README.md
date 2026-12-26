@@ -1,6 +1,6 @@
 # bqclient
 
-Plays Quake's levels in the terminal, seen from the inside or as a map from above. The game itself is a library, [play](../../pkg/play/README.md), and this is the screen and the keyboard. [bqwindow](../bqwindow/README.md) plays the same in a window.
+Plays Quake in the terminal, seen from the inside or as a map from above. The game itself is a library, [play](../../pkg/play/README.md), and this is the screen and the keyboard. [bqwindow](../bqwindow/README.md) plays the same in a window.
 
 A terminal with 256 colours or more starts with the view, and `M` changes to the map and back. This is the map:
 
@@ -32,12 +32,31 @@ A terminal with 256 colours or more starts with the view, and `M` changes to the
 
 That is a made-up level from the tests, as a terminal without colours shows it. The player is about to walk into a pool with a rocket ahead, between an ogre (`O`) and a grunt (`G`). With colours the map has light too: torches, rockets and shots brighten the walls around them.
 
+## Starting it
+
 ```bash
 blood build bqclient.main
-./bqclient id1/pak0.pak:maps/e1m1.bsp
+./bqclient                                      # Quake from its beginning
+./bqclient e1m1                                 # one of its levels
+./bqclient -hipnotic                            # a mission pack
+./bqclient -game quoth +skill 2 +map start      # a mod, with console commands
+./bqclient mine/new.bsp                         # a level from anywhere
 ```
 
-`MAP` is a `.bsp` or `PAK:maps/NAME.bsp`. The program is the `progs.dat` that comes with the level, or else the one of `id1`. `--program FILE` plays another, such as one that you have just compiled, and `FILE` is a `progs.dat` or a PAK that holds one. `--command` runs a console command before the game starts, such as one that sets its rules, and can be given more than once: `--command 'skill 2'` makes it hard, and `--command 'horde 1'` turns on the horde mode of the rerelease's programs.
+It looks for Quake in the folder that you're in and those around that, in the folder that you named last with `basedir` in the console, beside the program itself, and in `~/.quake`. Then come the places where Steam, GOG and Epic put it. [shelf](../../pkg/shelf/README.md#where-it-looks) has all of them. `--basedir DIR` names the folder that has `id1` in it, and no other counts then.
+
+| Option | |
+|---|---|
+| `LEVEL` | A name, a `.bsp` file, or `PAK:maps/NAME.bsp` |
+| `--basedir DIR` | The folder that has `id1` in it |
+| `--game NAME` | A mod or a mission pack beside `id1`. If one needs another, name both, and the last counts most |
+| `--program FILE` | Another `progs.dat` than the game's, such as one that you have just compiled, or a PAK that holds one |
+| `--command TEXT` | A console command that runs before the game starts, such as `skill 2`. You can give several |
+| `--saves DIR` | Where [saves and the config](#saves-and-the-config) go |
+
+What launchers and guides write for other engines works too: `-basedir` and `-game` with one dash, `-hipnotic`, `-rogue`, `-quoth`, and `+COMMAND` with its words. Options about memory and the size of the window, such as `-heapsize 256000`, do nothing.
+
+`game NAME` in the console changes to a mod or back to `id1` while the game runs, `mods` lists those that there are, and `maps` the levels.
 
 The exit status is 0 after quitting or when the game ends itself, 1 if the game couldn't start or go on, and 2 without a terminal or with a wrong command line.
 

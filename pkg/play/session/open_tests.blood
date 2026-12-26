@@ -1,0 +1,137 @@
+namespace play
+
+priv fn put(path: str, bytes: [u8]) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(std.path.parent(path) ?? "/")?
+    std.sys.Fs.write(path, bytes.to_vec())?
+}
+
+/// Puts a Quake on the disk of a test, with a mod, a level that belongs to nothing, and a player with a home.
+priv fn put_quake() needs { std.sys.Env.TestControl, std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Env.Test.set("HOME", "/me")
+    std.sys.Env.Test.set("PWD", "/work")
+    let program = qcserver.game_program(.WithPlayers).finish()
+    put("/me/.quake/id1/progs.dat", program)?
+    put("/me/.quake/mod/progs.dat", program)?
+    let room = qcserver.room_bytes(qcserver.WORLDSPAWN)
+    for name in ["id1/maps/start", "id1/maps/e1m1", "mod/maps/start", "mod/maps/one"] { put("/me/.quake/$name.bsp", room)? }
+    // These say what they're called, and where a player starts.
+    let titled = qcserver.room_bytes("{ \"classname\" \"worldspawn\" \"message\" \"A Room\" }\n{ \"classname\" \"info_player_start\" }")
+    for name in ["id1/maps/e1m2", "mod/maps/two"] { put("/me/.quake/$name.bsp", titled)? }
+    put("/work/new.bsp", room)?
+}
+
+priv const IN_WINDOW: Wish = Wish { has_menu: true }
+
+priv fn opened(wish: Wish) -> Session needs { std.sys.Env, std.sys.Fs, qcvm.Console, Printed } fails { CantStart } { Session.open(wish, .Both, "", 0.0)? }
+
+/// Runs console commands, and returns what the player reads.
+priv fn told(mut s: Session, commands: str) -> Vec<str> needs { std.sys.Fs, qcvm.Console, Printed } {
+    s.client.messages.log.clear()
+    s.commands.add(commands, .Player)
+    s.run_commands(0.0)
+    s.client.messages.log.rows(200, 20)
+}
+
+priv fn folder_of_saves(s: Session) -> str { if s.folder is .Some(folder) { folder.path.to_str_lossy() } else { "" } }
+
+priv fn why_not(wish: Wish) -> str needs { std.sys.Env, std.sys.Fs, qcvm.Console, Printed } {
+    try {
+        let _ = opened(wish)?
+        ""
+    } catch { CantStart { why } => why }
+}
+
+test "without anything, Quake opens with its menu, and plays from there" {
+    provide { std.sys.MemFs, std.sys.Env.Test, Printed.Console } {
+        put_quake()?
+        let s = opened(IN_WINDOW)?
+        assert !s.has_level() && s.menu_page() is .Some(page) && page.kind == .Main && !s.is_running() && !s.advance(5.0)?
+        // There's nothing behind the menu to go back to.
+        s.key(.Down(key("ESCAPE")), 0.0)
+        assert s.menu_page() is .Some(_)
+        assert told(mut s, "map e1m1") == [] && s.game.map == "e1m1" && s.is_running() && s.advance(9.0)?
+        assert told(mut s, "disconnect") == [] && !s.has_level() && s.menu_page() is .Some(_) && !s.client.is_over
+        // A second time, everything is as it was.
+        assert told(mut s, "map start") == [] && s.has_level() && s.game.server.joined_players().len() == 1
+    }
+}
+
+test "an app without menus starts at the beginning, and disconnect ends it" {
+    provide { std.sys.MemFs, std.sys.Env.Test, Printed.Console } {
+        put_quake()?
+        let s = opened(Wish {})?
+        assert s.game.map == "start" && told(mut s, "disconnect") == [] && s.client.is_over
+    }
+}
+
+test "a level can be a name, a file, or a file from somewhere else" {
+    provide { std.sys.MemFs, std.sys.Env.Test, Printed.Console } {
+        put_quake()?
+        for (level, games, wanted) in [("e1m1", "", "id1"), ("one", "mod", "mod"), ("/me/.quake/mod/maps/one.bsp", "", "mod"), ("/work/new.bsp", "", "id1"), ("/work/new.bsp", "mod", "mod")] {
+            let wish = Wish { level: .Some(std.path.OsPath.from_str(level)), games: [game.clone() for game in games.split(",") if !game.is_empty()] }
+            let s = opened(wish)?
+            assert level.contains(s.game.map) && s.has_level() && folder_of_saves(s) == "/me/.local/share/bqtools/$wanted"
+        }
+    }
+}
+
+test "what can't start says why" {
+    provide { std.sys.MemFs, std.sys.Env.Test, Printed.Console } {
+        put_quake()?
+        let folder = std.path.OsPath.from_str("/work")
+        assert why_not(Wish { basedir: .Some(folder.clone()), ..IN_WINDOW }) == "/work has no id1 folder with Quake's files in it"
+        assert why_not(Wish { games: ["none"], ..IN_WINDOW }) == "there's no game called none in /me/.quake"
+        assert why_not(Wish { level: .Some(std.path.OsPath.from_str("none")), ..IN_WINDOW }) == "no map called none"
+        // Asked for at the console, the answer is there.
+        let s = opened(Wish { commands: ["map none"], ..IN_WINDOW })?
+        assert s.client.cover == .Console && s.client.messages.log.rows(80, 1) == ["no map called none"]
+        std.sys.Env.Test.set("HOME", "/nobody")
+        assert why_not(Wish {}).contains("-basedir") && why_not(Wish { games: ["mod"], ..IN_WINDOW }).contains("-basedir")
+        // Without any Quake there's still the menu.
+        let s = opened(IN_WINDOW)?
+        assert !s.has_level() && s.menu_page() is .Some(_) && told(mut s, "map start") == ["no map called start"]
+        s.key(.Down(key("ESCAPE")), 0.0)
+        assert s.menu_page() is .Some(_)
+    }
+}
+
+test "the player changes to a mod and back, and each has its own config" {
+    provide { std.sys.MemFs, std.sys.Env.Test, Printed.Console } {
+        put_quake()?
+        let s = opened(IN_WINDOW)?
+        assert told(mut s, "mods") == ["id1  Quake", "mod  mod"] && told(mut s, "maps e") == ["e1m2  A Room"]
+        // What's after it on the line happens in the new game.
+        assert told(mut s, "bind g zap; game mod; map one") == []
+        assert s.changes == 1 && s.game.map == "one" && folder_of_saves(s) == "/me/.local/share/bqtools/mod" && s.game.server.command_names().contains("game")
+        // A game that has no config yet starts with Quake's.
+        assert s.bindings.find("g") is .Some(_)
+        let _ = told(mut s, "unbind g; game id1")
+        assert s.changes == 2 && !s.has_level() && s.bindings.find("g") is .Some(_) && told(mut s, "maps two") == []
+        assert told(mut s, "game none") == ["there's no game called none in /me/.quake"] && s.changes == 2
+        let _ = told(mut s, "gamedir mod")
+        assert s.bindings.find("g") is .None && told(mut s, "maps two") == ["two  A Room"]
+    }
+}
+
+test "a game can't change to another one, nor can a config" {
+    provide { std.sys.MemFs, std.sys.Env.Test, Printed.Console } {
+        put_quake()?
+        put("/me/.local/share/bqtools/id1/autoexec.cfg", b"game mod")?
+        let s = opened(IN_WINDOW)?
+        assert s.changes == 0 && folder_of_saves(s).ends_with("id1")
+        s.commands.add("game mod", .Game)
+        s.run_commands(0.0)
+        assert s.changes == 0
+    }
+}
+
+test "the folder that the player names once is there the next time" {
+    provide { std.sys.MemFs, std.sys.Env.Test, Printed.Console } {
+        put_quake()?
+        std.sys.Fs.rename("/me/.quake", "/far")?
+        let s = opened(IN_WINDOW)?
+        assert told(mut s, "basedir /work") == ["/work has no id1 folder with Quake's files in it"]
+        assert told(mut s, "basedir /far; basedir") == ["Quake is in /far"] && s.changes == 1
+        assert told(mut opened(IN_WINDOW)?, "basedir") == ["Quake is in /far"]
+    }
+}

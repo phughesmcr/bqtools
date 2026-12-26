@@ -48,7 +48,11 @@ Only a `SaveFolder` writes files, and only `NAME.sav` and `NAME.cfg` in its own 
 
 ## Where it looks
 
-A level is looked for in the game folder of the first level, then in that of the program, then in `id1` beside the first level's folder. In each, loose files come before PAKs, and `pak1.pak` before `pak0.pak`. The first level itself can be anywhere.
+`GameFiles.in_folders` takes the folders of a game, the best first. [shelf](../shelf/README.md) finds those of a mod or a mission pack, and `files.find_program()` the `progs.dat` in them. With `with_level`, a level from anywhere else can be played too, and what lies around it counts before all that.
+
+`GameFiles.new` is for a level and a program that somebody named. A level is looked for in the game folder of the first level, then in that of the program, then in `id1` beside the first level's folder. The first level itself can be anywhere.
+
+In each folder, loose files come before PAKs, and `pak1.pak` before `pak0.pak`.
 
 Two more files are looked for in the same places. `maps/NAME.ent` replaces the entities of the level `NAME`, which is how the rerelease's `ctf` puts its flags into id's levels. `localization/loc_english.txt` has the words.
 
