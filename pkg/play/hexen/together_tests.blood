@@ -1,0 +1,124 @@
+/// Tests of Hexen II with others: at the same screen, and on another machine.
+namespace play
+
+/// The little game with some of what Hexen II counts.
+priv fn hexen_program() -> progs.Assembler {
+    let program = qcserver.game_program(.WithPlayers)
+    program.set_crc(38488)
+    for field in ["playerclass", "bluemana", "experience", "drawflags", "abslight", "scale", "flags2", "inventory"] { program.field(field, .Float) }
+    program
+}
+
+/// A server on `start`, and a player in front of the menu who has given these commands.
+priv fn hexen_street(commands: [str]) -> Street needs { std.sys.Fs, qcvm.Console, Printed } fails { std.sys.IoError, engine.Error, qcvm.Fault.Kind } {
+    let _ = session_with(hexen_program(), qcserver.WORLDSPAWN, [])?
+    let path = std.path.OsPath.from_str("/id1/progs.dat")
+    let files = engine.GameFiles.new(path, std.path.OsPath.from_str("/id1/maps/start.bsp"))
+    street_with(engine.Game.new(engine.read_program(path)?, move files), commands)?
+}
+
+priv fn Street.own_number(t: Street, field: qcvm.Field) -> f32 { t.game.server.vm.float(PLAYER, field) ?? -1.0 }
+
+test "a player of Hexen II joins as the class they chose, and sees their own numbers" {
+    provide { std.sys.MemFs, Printed.Console } {
+        let t = hexen_street(["_cl_name Ann; playerclass 3; connect 127.0.0.1"])?
+        t.run(2.0)?
+        assert t.s.has_level()
+        assert t.own_number(.Playerclass) == 3.0
+        t.game.server.have_walk(PLAYER, qcvm.vec3(-100.0, 0.0, 24.0))?
+        t.game.server.vm.set_float(PLAYER, .Bluemana, 30.0)?
+        t.game.server.vm.set_float(PLAYER, .Experience, 70_000.0)?
+        t.run(0.3)?
+        let .Some(view) = t.s.client.view else { return assert false }
+        let .Some(more) = view.status.hexen else { return assert false }
+        assert more.class == 3 && more.blue_mana == 30 && more.experience == 70_000
+        assert view.status.is_on_ground
+        // Another one is for the next game, and the server knows of it.
+        t.type_in("setinfo cl_playerclass 2")
+        t.run(0.3)?
+        assert t.own_number(.Playerclass) == 3.0 && t.game.server.info_of(PLAYER, b"cl_playerclass") == b"2" && t.s.own_class() == .Crusader
+    }
+}
+
+test "what a player of Hexen II does and what happens there cross the street" {
+    provide { std.sys.MemFs, Printed.Console } {
+        let t = hexen_street(["connect 127.0.0.1"])?
+        t.run(2.0)?
+        t.type_in("+crouch")
+        t.run(0.3)?
+        assert t.own_number(.Flags2).to_i32() & qcvm.FL2_CROUCHED != 0
+        t.type_in("-crouch")
+        t.run(0.3)?
+        assert t.own_number(.Flags2).to_i32() & qcvm.FL2_CROUCHED == 0
+        let events: Vec<qcserver.Event> = [.Hexen { to: .One(PLAYER), what: .Plaque { text: b"Read this".to_vec() } }]
+        t.service.tell(mut t.game.server, events, nanoseconds(t.now))
+        t.run(0.3)?
+        assert t.s.client.hexen.plaque.contains("Read this")
+    }
+}
+
+test "Hexen II and Quake don't mix, and the player hears it" {
+    provide { std.sys.MemFs, Printed.Console } {
+        let t = hexen_street(["connect 127.0.0.1"])?
+        let quake = street([])?
+        t.game = move quake.game
+        t.service = move quake.service
+        t.run(2.0)?
+        assert !t.s.has_level() && t.has_heard("isn't Hexen II")
+        let other = hexen_street([])?
+        let guest = street(["connect 127.0.0.1"])?
+        guest.game = move other.game
+        guest.service = move other.service
+        guest.run(2.0)?
+        assert !guest.s.has_level() && guest.has_heard("This is Hexen II")
+    }
+}
+
+test "particles from FTEQW's servers are Hexen II's own" {
+    let at = bsp.vec3(8.0, 0.0, 0.0)
+    let dust = qw.Dust { origin: at, shape: .Box { reach: [1, 2, 3] }, colour: 300, count: 9, behaviour: 4 }
+    let origin = qcvm.vec3(8.0, 0.0, 0.0)
+    assert hexen_dust(dust) == .Hexen { to: .All, what: .Cloud { origin, reach: qcvm.vec3(1.0, 2.0, 3.0), colour: 300, behaviour: 4, count: 9 } }
+    let ball = qw.Dust { shape: .Ball { radius: 5 }, ..dust }
+    assert hexen_dust(ball) == .Hexen { to: .All, what: .Ball { origin, radius: 5.0, colour: 300, behaviour: 4, count: 9 } }
+    assert hexen_dust(qw.Dust { behaviour: qw.FLIES_OUT, ..ball }) == .Hexen { to: .All, what: .Explosion { origin, colour: 300, radius: 5, count: 9 } }
+}
+
+test "a thing of Hexen II keeps its look on the way" {
+    let r = Report { has_weapon_numbers: false, is_hexen: true }
+    let seen = r.thing(2, protocol.Look { colormap: 3, scale: 8, drawflags: 7, abslight: 255, ..protocol.Look {} }, false)
+    let real = qcserver.Looks.from_hexen(7, 0.5, 1.0)
+    assert seen.looks == qcserver.Looks { shade: 3, ..real } && seen.colours is .None
+}
+
+test "each at one screen has a class of their own" {
+    provide { std.sys.MemFs, Printed.Console } {
+        let s = session_with(hexen_program(), qcserver.WORLDSPAWN, ["playerclass 4; set p2_cl_playerclass 3; maxplayers 4; coop 1; cl_splitscreen 1"], MOST_SEATS)?
+        assert s.seats() == 2
+        for (seat, class) in [(0u64, 4.0f32), (1, 3.0)] {
+            assert s.game.server.vm.float(qcvm.Entity.at(seat + 1), .Playerclass)? == class
+            assert s.client_at(seat).view is .Some(view) && view.status.hexen is .Some(more) && more.class.to_f32() == class
+        }
+        // The others start with one each.
+        ask_for(mut s, "cl_splitscreen 3", 0.1)
+        let _ = s.advance(0.2)?
+        assert s.game.server.vm.float(qcvm.Entity.at(4), .Playerclass)? == 4.0
+    }
+}
+
+test "the menu has the class for a game with others" {
+    provide { std.sys.MemFs, Printed.Console } {
+        let s = hexen_session(["playerclass 2"])?
+        s.menu = .Some(Menu.new())
+        for kind in [PageKind.Host, .Setup] {
+            s.open_menu(kind, 0.0)
+            let .Some(page) = s.menu_page() else { return assert false }
+            assert page.rows[1].label == "Class" && page.rows[1].job is .Choose(choice) && choice.at == .Some(1) && choice.options.len() == 5
+        }
+        assert s.menu_page() is .Some(setup) && setup.wears is .None && setup.rows.len() == 2
+        let quake = session()?
+        quake.menu = .Some(Menu.new())
+        quake.open_menu(.Host, 0.0)
+        assert quake.menu_page() is .Some(plain) && !(plain.rows.any { row => row.label == "Class" })
+    }
+}
