@@ -400,6 +400,7 @@ What it does otherwise than ericw-tools:
 - **Glass without a picture** or a palette takes light away. There, all light goes through it if its picture is missing.
 - **A lamp just inside a wall** shines from beside it if the wall is in its way, whatever channels it has. There, only one whose masks are both 1 does.
 - **A lamp with `_deviance`** is a ball that is evenly full, as its manual says, and none of it is in a wall or behind one. There, its parts are drawn by chance from a cube, and those that end up in a wall can shine out of it.
+- **A lamp in the plane of a wall** doesn't light that wall, as in id's. There, it does.
 - **A `light` of 0** is none, as in ericw-tools. In id's, such a lamp is as bright as one without the key, and with `.Light` it's so here. The tools of Quake II and Half-Life do the same, so lamps that are written for them always shine.
 - **Any entity with a `light`** shines, as in id's. There, only those whose class starts with `light` do.
 - **The light that the sides of a door get** from its middle goes through `_range` and `_gamma` once, like all other light. There it does so twice.
