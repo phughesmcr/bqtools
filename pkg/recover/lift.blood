@@ -103,6 +103,15 @@ struct Lifted {
     has_logic: bool
 }
 
+/// How deep statements and values can nest: `quakec` reads no more. What goes over it is refused before walking it could
+/// run out of stack.
+const MAX_DEPTH: u64 = 500
+
+const NESTS_TOO_DEEP: str = "code that nests more than $MAX_DEPTH deep"
+
+/// How many assignments or conditions are written as one. They'd nest too.
+const MAX_JOINED: u64 = 100
+
 /// What evaluating something needs, and what it can change.
 @derive(Eq)
 struct Effects {
@@ -139,6 +148,17 @@ priv struct Term {
     time: u64
     start: u64
     effects: Effects
+    /// How deep the value nests.
+    depth: u64 = 0
+}
+
+/// How deep what's made of these nests.
+priv fn depth_over(terms: [Term]) -> u64 {
+    let depth: u64 = 0
+    for term in terms {
+        depth = std.num.max(depth, term.depth)
+    }
+    depth + 1
 }
 
 /// What stands in for one that's elsewhere, or that something is wrong with.
@@ -207,7 +227,7 @@ priv fn Lifter.with_chains(mut c: Lifter, end: End) -> Vec<Step> {
             for step in steps[i + 1..] {
                 reads += step.count_own(held)
             }
-            if last > i + 2 && reads == last - i - 1 {
+            if last > i + 2 && last - i <= MAX_JOINED && reads == last - i - 1 {
                 let whole = value.clone()
                 for step in steps[i + 1..last - 1] {
                     if step is .Store(target, _) { whole = .Set(c.without_held(mut out, target, steps[i + 1..]), whole) }
@@ -506,7 +526,7 @@ priv fn Lifter.take_waiting(mut c: Lifter, made: u64) -> Term {
             c.waiting[i].term = c.put_away(term)
         }
         let term = c.waiting[i].term
-        return Term { value: term.value.clone(), time: term.time, start: if term.value.is_leaf() { c.now } else { term.start }, effects: term.effects.clone() }
+        return Term { value: term.value.clone(), time: term.time, start: if term.value.is_leaf() { c.now } else { term.start }, effects: term.effects.clone(), depth: term.depth }
     }
     c.fail_with("a value that isn't there")
     nothing()
@@ -579,14 +599,14 @@ priv fn Lifter.named_place(c: Lifter, site: Site) -> Option<Term> {
 }
 
 /// A value made of others.
-priv fn Lifter.made(c: Lifter, move value: Value, move effects: Effects, start: u64) -> Term { Term { value, time: c.now, start, effects } }
+priv fn Lifter.made(c: Lifter, move value: Value, move effects: Effects, start: u64, depth: u64) -> Term { Term { value, time: c.now, start, effects, depth } }
 
 /// The same for one that only makes something of another one.
 priv fn Lifter.from_one(mut c: Lifter, s: progs.Statement, code: progs.Opcode) {
     let term = c.take(s, 0)
     let time = c.time_in(term)
-    let Term { value, start, effects, .. } = term
-    c.finish(s, Term { value: .One(code, value), time, start, effects })
+    let Term { value, start, effects, depth, .. } = term
+    c.finish(s, Term { value: .One(code, value), time, start, effects, depth: depth + 1 })
 }
 
 priv fn Lifter.two(mut c: Lifter, s: progs.Statement) -> (Term, Term) {
@@ -644,7 +664,8 @@ priv fn Lifter.statement(mut c: Lifter, s: progs.Statement) -> End {
             effects.add(field.effects)
             effects.reads_fields = true
             let start = std.num.min(entity.start, field.start)
-            c.finish(s, c.made(.Load(s.code, entity.value, field.value), effects, start))
+            let depth = std.num.max(entity.depth, field.depth) + 1
+            c.finish(s, c.made(.Load(s.code, entity.value, field.value), effects, start, depth))
         }
         .Address => {
             let (entity, field) = c.two(s)
@@ -652,7 +673,8 @@ priv fn Lifter.statement(mut c: Lifter, s: progs.Statement) -> End {
             effects.add(field.effects)
             // When it's known what entity it is, if finding that took a statement.
             let start = if entity.value.is_leaf() { c.now } else { entity.time }
-            c.finish(s, c.made(.Place(entity.value, field.value, .Any), effects, start))
+            let depth = std.num.max(entity.depth, field.depth) + 1
+            c.finish(s, c.made(.Place(entity.value, field.value, .Any), effects, start, depth))
         }
         .StoreP | .StorePV => {
             if s.c != 0 { c.fail_with("a store beside a pointer") }
@@ -667,7 +689,8 @@ priv fn Lifter.statement(mut c: Lifter, s: progs.Statement) -> End {
             let effects = entity.effects.clone()
             effects.add(field.effects)
             let start = if entity.value.is_leaf() { c.now } else { entity.time }
-            c.store_field(c.made(.Place(entity.value, field.value, .Any), effects, start), value, if s.op is .StoreFieldV { .Three } else { .One })
+            let depth = std.num.max(entity.depth, field.depth) + 1
+            c.store_field(c.made(.Place(entity.value, field.value, .Any), effects, start, depth), value, if s.op is .StoreFieldV { .Three } else { .One })
         }
         .NotF | .NotV | .NotS | .NotWord => {
             c.from_one(s, s.code)
@@ -685,6 +708,10 @@ priv fn Lifter.statement(mut c: Lifter, s: progs.Statement) -> End {
 }
 
 priv fn Lifter.finish(mut c: Lifter, s: progs.Statement, move term: Term) {
+    if term.depth > MAX_DEPTH {
+        c.fail_with(NESTS_TOO_DEEP)
+        term = nothing()
+    }
     if target(s) is .Some(site) { c.give(site, term) } else if !term.value.is_leaf() {
         c.do_only(term)
     }
@@ -748,6 +775,7 @@ priv fn Lifter.call(mut c: Lifter, s: progs.Statement) {
     let time = if is_pure { c.time_of(terms) } else { c.now }
     let effects = function.effects.clone()
     let start = c.now
+    let depth = std.num.max(function.depth + 1, depth_over(terms))
     let arguments: Vec<Value> = []
     for term in move terms {
         if term.value is .Place(_, _, _) { c.fail_with("the address of a field") }
@@ -757,7 +785,7 @@ priv fn Lifter.call(mut c: Lifter, s: progs.Statement) {
     }
     effects.add(own)
     effects.changed_global = .None
-    c.finish(s, Term { value: .Call(function.value, arguments), time, start, effects })
+    c.finish(s, Term { value: .Call(function.value, arguments), time, start, effects, depth })
 }
 
 /// The opcodes with two sides that QuakeC has an operator for.
@@ -771,7 +799,8 @@ priv fn Lifter.other(mut c: Lifter, s: progs.Statement) {
         let time = std.num.max(c.time_in(a), c.time_in(b))
         let effects = a.effects.clone()
         effects.add(b.effects)
-        c.finish(s, Term { value: .Two(s.code, a.value, b.value), time, start: std.num.min(a.start, b.start), effects })
+        let depth = std.num.max(a.depth, b.depth) + 1
+        c.finish(s, Term { value: .Two(s.code, a.value, b.value), time, start: std.num.min(a.start, b.start), effects, depth })
         return
     }
     let info = progs.OPS[s.code.index()]
@@ -814,7 +843,7 @@ priv fn Lifter.other(mut c: Lifter, s: progs.Statement) {
             if is_used {
                 let effects = place.effects.clone()
                 effects.reads_fields = true
-                c.finish(s, c.made(load, effects, c.now))
+                c.finish(s, c.made(load, effects, c.now, place.depth))
             }
         }
         .Rand0 | .Rand1 | .Rand2 | .RandV0 | .RandV1 | .RandV2 => {
@@ -827,6 +856,7 @@ priv fn Lifter.other(mut c: Lifter, s: progs.Statement) {
             for k in 0..count {
                 terms.push(c.take(s, k))
             }
+            let depth = depth_over(terms)
             let effects = no_effects()
             let bounds: Vec<Value> = []
             for term in move c.in_order(terms, false) {
@@ -834,10 +864,10 @@ priv fn Lifter.other(mut c: Lifter, s: progs.Statement) {
                 bounds.push(term.value)
             }
             effects.draws = true
-            c.finish(s, c.made(.Draw(s.code, bounds), effects, c.now))
+            c.finish(s, c.made(.Draw(s.code, bounds), effects, c.now, depth))
         }
         .FetchGblF | .FetchGblV | .FetchGblS | .FetchGblE | .FetchGblFnc | .LoadAF | .LoadAV | .LoadAS | .LoadAEnt | .LoadAFld | .LoadAFnc | .LoadAI => {
-            let Term { value, start, effects, .. } = c.take(s, 1)
+            let Term { value, start, effects, depth, .. } = c.take(s, 1)
             // Nothing says how many fields there are.
             if s.code is .LoadAFld { c.fail_with("an array of fields") }
             if s.code is .LoadAV {
@@ -847,7 +877,7 @@ priv fn Lifter.other(mut c: Lifter, s: progs.Statement) {
             if c.own.words.contains(s.a.to_u64()) { c.fail_with("an array of its own") }
             // Any of its elements could be the one that changes.
             if c.l.written[s.a.to_u64()] { c.fail_with("an array that changes") }
-            c.finish(s, c.made(.Element(s.code, s.a.to_u64(), value), effects, start))
+            c.finish(s, c.made(.Element(s.code, s.a.to_u64(), value), effects, start, depth + 1))
         }
         .CState | .CWState => {
             if !c.steps.is_empty() || c.now != c.first { c.fail_with("frames in the middle of a function") }
