@@ -106,6 +106,8 @@ With \`--json\`, each mistake and warning is a line of its own on standard outpu
 
 \`file\` is the path from the current folder. Lines and columns start from 1, and a column counts bytes. A warning has its \`code\` too, and what's wrong with no file in particular has only a \`severity\` and a \`message\`. The exit code is the same as without \`--json\`.
 
+Without it, people read `src/ai.qc:4:8: error: …` or `warning: …` on standard error, in the form that terminals and editors make links of.
+
 ## Two kinds of QuakeC
 `
 | | `--std=fteqcc` | `--std=qcc` |
