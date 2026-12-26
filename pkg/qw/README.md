@@ -77,9 +77,9 @@ The tests have a server of their own, and lose, repeat and mix up packets on the
 | [message.blood](message.blood) | What a server says |
 | [request.blood](request.blood) | What a player's machine says |
 | [question.blood](question.blood) | What's said outside of a connection |
-| [info.blood](info.blood) | What a player or a server says about itself |
+| [info.blood](info.blood) | Which colours a player says they wear |
 | [download.blood](download.blood) | Files from a server, and which ones to ask for |
 | [extras.blood](extras.blood) | What today's servers add to the messages |
 | [reader.blood](reader.blood), [writer.blood](writer.blood) | From bytes, and to bytes |
 | [codes.blood](codes.blood) | The byte that each message starts with |
-| [checksum.blood](checksum.blood), [md4.blood](md4.blood) | The sums that a server checks |
+| [checksum.blood](checksum.blood) | The sums that a server checks |
