@@ -132,16 +132,27 @@ Shadows on single brushes of the world, and some keys, were compared on small le
 | The same in a `func_detail` | 98.2% | 99.6% | 99.9% |
 | Coloured glass in a model, a sun | 98.4% | 98.5% | 98.5% |
 | The same in a `func_detail` | 99.9% | 99.9% | 99.9% |
-| `_surface_radiosity`, a panel on a wall | 94.2% | 96.5% | 98.0% |
-| The same on a ceiling | 77.8% | 87.3% | 93.0% |
+| `_surface_radiosity`, a panel on a wall | 98.6% | 99.7% | 99.9% |
+| The same on a ceiling | 98.3% | 99.6% | 99.8% |
+| The same with lava on the floor | 95.5% | 99.2% | 100.0% |
 
 In the fourth, a block that is neither a fence nor glass threw a shadow only in ericw-tools when this was measured. Now it does here too. In the third, four faces of the glass get light in single corners only there, at most 15 of 255. Why isn't known. The levels with channels have models, blocks of the world, fences and glass in channel 2 or 3, and lamps that light one channel and have shadows in another. In one, a lamp with `delay` 4 lights the edges of seven more faces in ericw-tools, all turned away from it.
 
 With coloured glass in a model, what differs most is the light on the glass itself.
 
-Faces with `_surface_radiosity` were compared with `-emissivequality HIGH`, where ericw-tools has many small lamps on such a face. Normally it has one in the middle, whose shadows are sharp. The room's floor and its walls without a panel are at most 2.2 apart on average on each face. The wall and the ceiling around a panel are up to 7.6 apart, and up to 86 in single places right beside it. A block under the panel is up to 9.1 apart on average. Furthest off is the panel itself, which is 47 to 58 darker here on average. Here, it gets no light from itself.
+Faces with `_surface_radiosity` were compared with `-emissivequality HIGH`, where ericw-tools has many small lamps on such a face. Normally it has one in the middle, whose shadows are sharp. The panels are 128 by 128 units with a `light` of 200, in a room of 512 by 512 by 256 with a block in the light, and the lava is lit too. On average, the panel itself is 2.3 brighter here, and 23 near its corners. Every other face in the rooms with a panel is at most 0.6 apart on average, and at most 5 in single places. Beside the lava, it's 3.2 and 15.
 
-In map2b of the re-release's Dimension of the Machine, lava shines that way. Without bounces, 92.4% are at most 4 apart from ericw-tools at that quality, and 96.8% at most 16. With its one bounce it's 71.2% and 93.8%, at the normal quality.
+Without a `_color`, such faces have the average colour of their texture in both. With two of id's, these are the averages of red, green and blue over all samples of the room, and over those of the face itself:
+
+| | The room, ericw-tools | Here | The face, ericw-tools | Here |
+|---|---|---|---|---|
+| `*lava1` on the floor | 114.5, 20.5, 4.6 | 115.4, 22.1, 5.8 | 250.4, 45.2, 10.8 | 254.4, 48.9, 13.0 |
+| `metal5_2` on a wall | 1.7, 1.1, 0.5 | 2.3, 1.7, 0.9 | 32.8, 23.7, 14.0 | 35.1, 25.7, 15.2 |
+| `metal5_2` on the ceiling | 1.8, 1.2, 0.4 | 2.3, 1.7, 1.1 | 32.8, 23.7, 14.0 | 35.1, 25.7, 15.2 |
+
+ericw-tools rounds the colour of the texture down, and each sample too, where this takes the nearest number.
+
+In map2b of the re-release's Dimension of the Machine, lava shines that way. Without bounces, 94.4% are at most 4 apart from ericw-tools at that quality, and 98.4% at most 16. With its one bounce it's 72.7% and 94.2%, at the normal quality.
 
 Of real levels, only two were found that use channels. In lq_e1m1 three faint lamps are kept off the world, and now 91.3% of the faces have the same styles, where it was 86.3% before. alk_pillars has 27 doors and other models in channels 1 and 2, and 20 lamps that only light 2. There, 84.1% are at most 4 apart, and 96.7% at most 16. Without bounces and dirt it's 88.8% and 98.7%. What's left was looked into:
 
@@ -297,13 +308,13 @@ With bounces and no dirt, ericw-tools 2.0.0-alpha11 took this long for the same 
 | e1m1 of the re-release | 5.9 s | 0.4 s |
 | ctf3 | 4.8 s | 0.4 s |
 
-The two tables above are from before lamps, models and walls were in trees of boxes, which made this faster. Large levels with bounces and dirt take it longest, and these are from after that. They are the shorter of two runs, one after the other in turn. The computer was busy with other work, so compare them only with each other. The processor time is that of all cores together:
+The two tables above are from before lamps, models and walls were in trees of boxes, which made this faster. Large levels with bounces and dirt take it longest, and these are from after that. They are the shorter of two runs, one after the other in turn. The computer was busy with other work, so compare them only with each other. The processor time is that of all cores together. `alk_pillars` was measured on another day than the rest:
 
 | Level | ericw-tools | This | Processor time there | Here |
 |---|---|---|---|---|
-| mg3m2 of the re-release | 114.4 s | 11.1 s | 491.9 s | 49.5 s |
-| mg3m2b of the re-release | 81.3 s | 8.7 s | 360.4 s | 41.3 s |
-| The same without its bounces | 12.0 s | 2.5 s | 54.8 s | 12.3 s |
+| mg3m2 of the re-release | 109.2 s | 12.9 s | 516.9 s | 51.6 s |
+| mg3m2b of the re-release | 97.5 s | 12.1 s | 391.2 s | 61.6 s |
+| The same without its bounces | 12.3 s | 4.8 s | 53.4 s | 25.7 s |
 | `alk_pillars` | 125.7 s | 23.8 s | 537.0 s | 123.6 s |
 
 ### Lamps that are far away
