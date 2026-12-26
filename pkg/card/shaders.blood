@@ -6,7 +6,7 @@
 namespace card
 
 /// All of it, with the lists that it reads.
-fn source() -> str { std.text.join([declarations(), COMMON.clone(), FACES.clone(), LIQUIDS.clone(), SKIES.clone(), THINGS.clone(), LAST.clone()], "\n") }
+fn source() -> str { std.text.join([declarations(), COMMON.clone(), LIGHT.clone(), RELIEFS.clone(), FACES.clone(), LIQUIDS.clone(), SKIES.clone(), THINGS.clone(), LAST.clone()], "\n") }
 
 /// What they read, as Metal's language says it.
 priv fn declarations() -> str {
@@ -201,8 +201,8 @@ priv const COMMON: str = """
     }
     """
 
-/// Walls and fences, and the light on them.
-priv const FACES: str = """
+/// Where the corners of faces are, and the light on them.
+priv const LIGHT: str = """
     // Where a lamp shines on a face: the column and the row of the samples that are nearest to it, and what is left there of its
     // reach. That's 0 if it doesn't shine there.
     static float3 gleam(constant Bulb& bulb, const device Plate& plate) {
@@ -289,15 +289,114 @@ priv const FACES: str = """
         float2 part = at - low;
         return mix(mix(samples[0], samples[1], part.x), mix(samples[2], samples[3], part.x), part.y);
     }
+    """
 
+/// Walls that look carved, as in reliefs.blood of `render`.
+priv const RELIEFS: str = """
+    // Which way the light comes to a pixel of a face: along its texture, up it, and out of the wall. It's as long as the light is bright.
+    static float3 lean_on(
+        const device Plate& plate, float2 texel, constant Stand& stand, uint4 shining, const device uint* light, const device uint* ways,
+        constant float* styles, constant Bulb* bulbs
+    ) {
+        float2 last = float2(plate.light_width - 1, plate.light_height - 1);
+        float2 at = clamp(float2(dot(float3(texel, 1.0), THREE(plate.column)), dot(float3(texel, 1.0), THREE(plate.row))), 0.0, last);
+        float2 low = floor(at);
+        float2 high = min(low + 1.0, last);
+        float2 places[4] = { low, float2(high.x, low.y), float2(low.x, high.y), high };
+        float3 leans[4] = { 0.0, 0.0, 0.0, 0.0 };
+        uint count = plate.light_width * plate.light_height;
+        for (uint style = 0; style < 4 && plate.styles[style] != 255; style++) {
+            uint first = plate.light + style * count;
+            for (int i = 0; i < 4; i++) {
+                uint n = first + uint(places[i].y) * plate.light_width + uint(places[i].x);
+                float3 way = colour_of(ways[n]) / 128.0 - 1.0;
+                // What would come from behind the wall comes from straight ahead.
+                if (!(way.z > 0.0)) way = float3(0.0, 0.0, 1.0);
+                leans[i] += way * (dot(colour_of(light[n]), 1.0) * styles[plate.styles[style]]);
+            }
+        }
+        for (uint n = 0; any(shining != 0) && n < stand.bulb_count && n < 128; n++) {
+            if ((shining[n / 32] >> (n % 32) & 1) == 0) continue;
+            constant Bulb& bulb = bulbs[stand.first_bulb + n];
+            float much = dot(THREE(bulb.colour), 1.0) / 255.0;
+            if (!(much > 0.0)) continue;
+            float3 own = gleam(bulb, plate);
+            float above = bulb.radius - own.z;
+            for (int i = 0; i < 4; i++) {
+                float2 steps = places[i] - own.xy;
+                float3 way = THREE(plate.along_column) * steps.x + THREE(plate.along_row) * steps.y;
+                float left = max(own.z - length(way), 0.0);
+                float3 to_lamp = float3(-dot(way, THREE(plate.along_s)), dot(way, THREE(plate.along_t)), above);
+                // The two axes of a texture needn't be at right angles, so this isn't as long as its parts say.
+                leans[i] += to_lamp * (left * much / sqrt(dot(way, way) + above * above));
+            }
+        }
+        float2 part = at - low;
+        return mix(mix(leans[0], leans[1], part.x), mix(leans[2], leans[3], part.x), part.y);
+    }
+
+    // The same way, 1 long. One of no length stays so.
+    static float3 even_out(float3 way) { return way / sqrt(max(dot(way, way), 1e-20)); }
+
+    // What a pixel gets of a picture on a wall, before any light falls on it. The last number is 0 at a hole.
+    static Mix daub(constant Frame& frame, const device uint* texels, const device Painting& painting, float level, float2 place) {
+        Mix own;
+        if (frame.is_sharp) {
+            own.add(sharp_texel(texels, painting.mips[nearest_size(level)], place / float2(painting.width, painting.height)), 1.0);
+            return own;
+        }
+        own = mixed(frame, texels, painting, level, place, true);
+        float whole = max(own.solid, 0.5);
+        own.colour /= whole;
+        own.shine /= whole;
+        own.solid = own.solid < 0.5 ? 0.0 : 1.0;
+        return own;
+    }
+
+    // What a carved wall shows at a place. `to_eye` and `lean` are ways in its own terms, and `light` is what was measured.
+    static float4 carved(
+        constant Frame& frame, const device uint* texels, const device Painting* paintings, const device Painting& painting, float level, float2 place,
+        float3 light, float3 lean, float3 to_eye
+    ) {
+        Mix own = daub(frame, texels, painting, level, place);
+        if (own.solid == 0.0) return 0.0;
+        const device Painting& bumps = paintings[painting.bumps - 1];
+        float3 way = even_out(daub(frame, texels, bumps, level + 1.5 * log2(bumps.fineness / painting.fineness), place).colour - 128.0);
+        // A flat place gets the light as it was measured, which had the slope of the wall in it.
+        float least = max(max(length(lean) * 0.25, lean.z), 1e-20);
+        light *= max((dot(way, lean) - lean.z) / least + 1.0, 0.0);
+        if (painting.gloss != 0) {
+            const device Painting& gloss = paintings[painting.gloss - 1];
+            float3 shine = daub(frame, texels, gloss, level + 1.5 * log2(gloss.fineness / painting.fineness), place).colour;
+            float much = max(dot(even_out(even_out(to_eye) + even_out(lean)), way), 0.0);
+            for (int i = 0; i < 5; i++) much *= much;
+            own.colour += shine * (much * 0.3);
+        }
+        return float4(whole(own.colour * light + own.shine), 1.0);
+    }
+    """
+
+/// Walls and fences.
+priv const FACES: str = """
     static float4 face_colour(
         Pixel pixel, constant Frame& frame, constant Stand& stand, const device Plate* plates, const device Painting* paintings, const device uint* texels,
-        const device uint* light, constant float* styles, constant Bulb* bulbs
+        const device uint* light, const device uint* ways, constant float* styles, constant Bulb* bulbs
     ) {
         float3 falling = light_on(plates[pixel.number], pixel.texel, stand, pixel.bulbs, light, styles, bulbs);
         const device Painting& painting = paintings[pixel.painting];
         float2 texel = pixel.texel + float2(pixel.slid, 0.0);
         Streak streak = streak_of(frame, painting, texel, level_for(pixel.even, pixel.at.w));
+        if (painting.bumps != 0 && plates[pixel.number].has_ways != 0 && !stand.has_own_light) {
+            const device Plate& plate = plates[pixel.number];
+            float3 lean = lean_on(plate, pixel.texel, stand, pixel.bulbs, light, ways, styles, bulbs);
+            float3 to_eye = float3(-dot(pixel.way, THREE(plate.along_s)), dot(pixel.way, THREE(plate.along_t)), -dot(pixel.way, THREE(plate.normal)));
+            float4 all = 0.0;
+            for (uint n = 0; n < streak.count; n++) {
+                float2 place = streak.count == 1 ? texel : streak.place(texel, n);
+                all += carved(frame, texels, paintings, painting, streak.level, place, falling, lean, to_eye);
+            }
+            return all.a * 2.0 < float(streak.count) ? 0.0 : float4(whole(all.rgb / all.a), 1.0);
+        }
         if (streak.count == 1) return lit(frame, texels, painting, streak.level, texel, true, falling);
         float4 sum = 0.0;
         for (uint n = 0; n < streak.count; n++) sum += lit(frame, texels, painting, streak.level, streak.place(texel, n), true, falling);
@@ -308,9 +407,9 @@ priv const FACES: str = """
     fragment float4 wall(
         Pixel pixel [[stage_in]], constant Frame& frame [[buffer(0)]], constant Stand& stand [[buffer(1)]], const device Plate* plates [[buffer(3)]],
         const device Painting* paintings [[buffer(4)]], const device uint* texels [[buffer(5)]], const device uint* light [[buffer(6)]],
-        constant float* styles [[buffer(8)]], constant Bulb* bulbs [[buffer(9)]]
+        constant float* styles [[buffer(8)]], constant Bulb* bulbs [[buffer(9)]], const device uint* ways [[buffer(23)]]
     ) {
-        float4 colour = face_colour(pixel, frame, stand, plates, paintings, texels, light, styles, bulbs);
+        float4 colour = face_colour(pixel, frame, stand, plates, paintings, texels, light, ways, styles, bulbs);
         return inked(fogged(colour.rgb, stand, pixel.way), stand.strength);
     }
 
@@ -319,9 +418,9 @@ priv const FACES: str = """
     fragment float4 fence(
         Pixel pixel [[stage_in]], constant Frame& frame [[buffer(0)]], constant Stand& stand [[buffer(1)]], const device Plate* plates [[buffer(3)]],
         const device Painting* paintings [[buffer(4)]], const device uint* texels [[buffer(5)]], const device uint* light [[buffer(6)]],
-        constant float* styles [[buffer(8)]], constant Bulb* bulbs [[buffer(9)]]
+        constant float* styles [[buffer(8)]], constant Bulb* bulbs [[buffer(9)]], const device uint* ways [[buffer(23)]]
     ) {
-        float4 colour = face_colour(pixel, frame, stand, plates, paintings, texels, light, styles, bulbs);
+        float4 colour = face_colour(pixel, frame, stand, plates, paintings, texels, light, ways, styles, bulbs);
         if (colour.a == 0.0) discard_fragment();
         return inked(fogged(colour.rgb, stand, pixel.way), stand.strength);
     }
