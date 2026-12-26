@@ -374,7 +374,7 @@ A level can have blocks at its end that some engines read, and the others never 
 | `DECOUPLED_LM` | Samples every few units of the level, however the texture is stretched | `Options.sample_units`, or `_world_units_per_luxel` in the world or a model | FTEQW, QSS, ezQuake |
 | `LMSHIFT`, `LMOFFSET` | Samples every 8, 4 or 2 texels | `_lmscale` in a map, for `qbsp` of ericw-tools, which writes `LMSHIFT` | FTEQW, QSS |
 | `LIGHTGRID_OCTREE` | The light of the air | `Options.has_air` | FTEQW, QSS |
-| `LIGHTING_E5BGR9` | Light that can be brighter than white | `Options.has_bright` | FTEQW, QSS, ezQuake |
+| `LIGHTING_E5BGR9` | Light that can be brighter than white | `Options.has_bright` | FTEQW, QSS, ezQuake, and [render](../render/README.md#light) |
 | `RGBLIGHTING` | The colours that are in a `.lit` file otherwise, if there are any | `Options.has_colours` | FTEQW, QSS, ezQuake |
 | `LIGHTINGDIR` | Which way the light comes from, for textures with bumps | `Options.has_ways` | FTEQW, and [render](../render/README.md#reliefs) |
 
