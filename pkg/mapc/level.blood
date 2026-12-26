@@ -16,20 +16,20 @@ pub struct Made {
 
 /// Makes a level from what a map was compiled to.
 pub fn Compiled.level(c: Compiled, map: mapfile.Map) -> Made {
-    let w = Writer { game: c.game }
-    w.made.level.game = c.game
+    let w = Writer { game: c.game, level: bsp.Level { game: c.game } }
     for entity in map.entities { w.ask(wishes_of(entity.keys, map.entities[0].keys)) }
-    w.made.level.leaves.push(bsp.Leaf { contents: if c.game == .Quake2 { bsp.quake2.SOLID } else { bsp.SOLID }, ..NO_LEAF })
+    w.level.leaves.push(bsp.Leaf { contents: if c.game == .Quake2 { bsp.quake2.SOLID } else { bsp.SOLID }, ..NO_LEAF })
     // A surface edge can't be -0.
-    w.made.level.edges.push(bsp.Edge { from: 0, to: 0 })
+    w.level.edges.push(bsp.Edge { from: 0, to: 0 })
     // Faces have fewer bits for the number of a plane than nodes, so those that they need come first.
     for part in c.parts { for node in part.seen.nodes { w.plane(part.seen.planes[node.plane.to_u64()]) } }
     for part in c.parts { if part.stake().has_model { w.add_part(part) } }
     w.set_areas(c.areas)
     // The edge above names a corner, so there has to be one, even if there's nothing to see.
-    if w.made.level.vertices.is_empty() { let _ = w.vertex(bsp.point(0.0, 0.0, 0.0)) }
-    w.made.level.set_entity_text(bsp.entities_text(entities_left([part.stake() for part in c.parts], map, c.game == .Quake2)))
-    w.made
+    if w.level.vertices.is_empty() { let _ = w.vertex(bsp.point(0.0, 0.0, 0.0)) }
+    let stakes = [part.stake() for part in c.parts]
+    w.level.set_entity_text(bsp.entities_text(entities_left(stakes, map, c.game == .Quake2)))
+    Made { level: move w.level, textures: move w.names, wishes: move w.info_wishes }
 }
 
 priv const ORIGIN: bsp.Vec3 = bsp.Vec3 { x: 0.0, y: 0.0, z: 0.0 }
@@ -41,7 +41,10 @@ priv const NO_LEAF: bsp.Leaf = bsp.Leaf {
 /// What goes into the level, with a number for each thing that's there already.
 struct Writer {
     game: bsp.Game
-    made: Made = Made { level: bsp.Level {}, textures: [], wishes: [] }
+    level: bsp.Level
+    /// The names of its textures, and the wishes for each of its `tex_infos`.
+    names: Vec<Vec<u8>> = []
+    info_wishes: Vec<bsp.Wishes> = []
     planes: Map<Bits, u32> = Map.new()
     vertices: Map<Bits, u32> = Map.new()
     textures: Map<Vec<u8>, u32> = Map.new()
@@ -75,9 +78,9 @@ fn Writer.plane(mut w: Writer, p: bsp.Cut) -> u32 {
     let plane = bsp.Plane { normal: p.normal.to_vec3(), dist: p.dist.to_f32(), axis: axis_number(p.normal) }
     let key = bits_of(plane.normal, plane.dist)
     if w.planes.lookup(key) is .Some(number) { return number }
-    let number = w.made.level.planes.len().to_u32()
+    let number = w.level.planes.len().to_u32()
     w.planes.insert(key, number)
-    w.made.level.planes.push(plane)
+    w.level.planes.push(plane)
     number
 }
 
@@ -89,31 +92,55 @@ priv fn axis_number(normal: bsp.Point) -> u32 {
 priv fn Writer.vertex(mut w: Writer, a: bsp.Point) -> u32 {
     let key = bits_of(a.to_vec3(), 0.0)
     if w.vertices.lookup(key) is .Some(number) { return number }
-    let number = w.made.level.vertices.len().to_u32()
+    let number = w.level.vertices.len().to_u32()
     w.vertices.insert(key, number)
-    w.made.level.vertices.push(a.to_vec3())
+    w.level.vertices.push(a.to_vec3())
     number
 }
 
 priv fn Writer.texture(mut w: Writer, name: Vec<u8>) -> u32 {
     if w.textures.lookup(name) is .Some(number) { return number }
-    let number = w.made.textures.len().to_u32()
+    let number = w.names.len().to_u32()
     w.textures.insert(name.clone(), number)
-    w.made.textures.push(name.clone())
+    w.names.push(name.clone())
     number
 }
 
 /// Adds the trees, leaves and faces of a part, as one model.
 priv fn Writer.add_part(mut w: Writer, part: PartTrees) {
-    let first_face = w.made.level.faces.len().to_u32()
-    let first_leaf = w.made.level.leaves.len().to_u32()
+    let first_face = w.level.faces.len().to_u32()
+    let first_leaf = w.level.leaves.len().to_u32()
+    let (faces, marks) = w.add_faces(part)
+    w.add_leaves(part, marks)
+    let solid_leaves: Map<Place, u32> = if w.game == .Quake2 { w.fill_leaves(part, first_leaf) } else { Map.new() }
+    let root = w.nodes(part, faces, first_leaf, solid_leaves)
+    let clips = [w.clip_nodes(t) for t in part.clips]
+    let (low, high) = corners_of(part.box)
+    // Engines make the box of a model one unit larger on all sides. In Quake II the compiler doesn't expect that.
+    let one = if w.game == .Quake2 { ORIGIN } else { bsp.vec3(1.0, 1.0, 1.0) }
+    w.level.models.push(bsp.Model {
+        low: low.add(one)
+        high: high.sub(one)
+        origin: ORIGIN
+        root
+        clips
+        visible_leaves: if w.game == .Quake2 { 0 } else { part.seen.leaves.len().to_u32() - 1 }
+        first_face
+        face_count: w.level.faces.len().to_u32() - first_face
+    })
+}
+
+/// Adds the faces of a part. The answer has the first face of each node with how many there are, and the faces that are seen
+/// from each leaf.
+priv fn Writer.add_faces(mut w: Writer, part: PartTrees) -> (Vec<(u32, u32)>, Vec<Vec<u32>>) {
+    let first_face = w.level.faces.len().to_u32()
     // The surfaces are in the order of their nodes.
     let marks: Vec<Vec<u32>> = [[] for _ in part.seen.leaves]
     let faces = Vec.filled(part.seen.nodes.len(), (first_face, 0u32))
     for s in part.surfaces {
         // This engine has no way to say that a face has no light, and stops with an error if it would need too much.
         if s.is_too_fine && w.game == .Quake2 { continue }
-        let number = w.made.level.faces.len().to_u32()
+        let number = w.level.faces.len().to_u32()
         let info = w.tex_info(part.looks[s.look.to_u64()], s.is_too_fine, w.asked[s.entity])
         let plane = w.plane(part.seen.plane_of_node(s.node))
         let before = w.contents_of(part.seen.leaves[s.leaves[0].to_u64()])
@@ -122,29 +149,19 @@ priv fn Writer.add_part(mut w: Writer, part: PartTrees) {
         faces[s.node.to_u64()] = (if count == 0 { number } else { first }, count + 1)
         for leaf in s.leaves { marks[leaf.to_u64()].push(number) }
     }
+    (faces, marks)
+}
+
+/// Adds the leaves of a part but for the solid one, each with the faces that are seen from it.
+priv fn Writer.add_leaves(mut w: Writer, part: PartTrees, marks: [Vec<u32>]) {
     for i in 1..part.seen.leaves.len() {
         let (low, high) = corners_of(part.bounds.leaves[i])
-        let first_mark = w.made.level.marks.len().to_u32()
-        for mark in marks[i] { w.made.level.marks.push(mark) }
+        let first_mark = w.level.marks.len().to_u32()
+        for mark in marks[i] { w.level.marks.push(mark) }
         let mark_count = marks[i].len().to_u32()
-        w.made.level.leaves.push(bsp.Leaf { contents: w.contents_of(part.seen.leaves[i]), low, high, first_mark, mark_count, ..NO_LEAF })
+        let contents = w.contents_of(part.seen.leaves[i])
+        w.level.leaves.push(bsp.Leaf { contents, low, high, first_mark, mark_count, ..NO_LEAF })
     }
-    let solid_leaves: Map<Place, u32> = if w.game == .Quake2 { w.fill_leaves(part, first_leaf) } else { Map.new() }
-    let root = w.nodes(part, faces, first_leaf, solid_leaves)
-    let clips = [w.clip_nodes(t) for t in part.clips]
-    let (low, high) = corners_of(part.box)
-    // Engines make the box of a model one unit larger on all sides. In Quake II the compiler doesn't expect that.
-    let one = if w.game == .Quake2 { ORIGIN } else { bsp.vec3(1.0, 1.0, 1.0) }
-    w.made.level.models.push(bsp.Model {
-        low: low.add(one)
-        high: high.sub(one)
-        origin: ORIGIN
-        root
-        clips
-        visible_leaves: if w.game == .Quake2 { 0 } else { part.seen.leaves.len().to_u32() - 1 }
-        first_face
-        face_count: w.made.level.faces.len().to_u32() - first_face
-    })
 }
 
 /// What the level says of a leaf. Only a tree knows that there's a veil, and only Half-Life knows streams.
@@ -171,54 +188,56 @@ fn Writer.tex_info(mut w: Writer, look: Look, is_unlit: bool, asked: u32) -> u32
     let info = bsp.TexInfo { flags: if is_unlit { 1 } else { look.info.flags }, ..look.info }
     let key = (w.looks.number(Look { info, ..look.clone() }), asked)
     if w.tex_infos.lookup(key) is .Some(number) { return number }
-    let number = w.made.level.tex_infos.len().to_u32()
+    let number = w.level.tex_infos.len().to_u32()
     w.tex_infos.insert(key, number)
     if w.game == .Quake2 && w.touched.lookup(touch_of(look)) is .None { w.touched.insert(touch_of(look), number) }
-    w.made.level.tex_infos.push(bsp.TexInfo { texture: w.texture(look.texture), ..info })
-    w.made.wishes.push(w.wishes[asked.to_u64()].clone())
+    w.level.tex_infos.push(bsp.TexInfo { texture: w.texture(look.texture), ..info })
+    w.info_wishes.push(w.wishes[asked.to_u64()].clone())
     number
 }
 
 /// Adds a face, with `before` as what is in front of it.
 priv fn Writer.face(mut w: Writer, s: Surface, plane: u32, tex_info: u32, before: i32) {
-    let first_edge = w.made.level.surf_edges.len().to_u32()
+    let first_edge = w.level.surf_edges.len().to_u32()
     let numbers = [w.vertex(a) for a in s.shape]
     for i in 0..numbers.len() {
         let way = Way { from: numbers[i], to: numbers[(i + 1) % numbers.len()] }
         // An edge has room for two faces that go along it in opposite ways. Quake also wants the same before both.
         let back = (Way { from: way.to, to: way.from }, before)
         if w.edges.remove(back) is .Some(edge) {
-            w.made.level.surf_edges.push(-edge.to_i32())
+            w.level.surf_edges.push(-edge.to_i32())
             continue
         }
-        let edge = w.made.level.edges.len().to_u32()
-        w.made.level.edges.push(bsp.Edge { from: way.from, to: way.to })
-        w.made.level.surf_edges.push(edge.to_i32())
+        let edge = w.level.edges.len().to_u32()
+        w.level.edges.push(bsp.Edge { from: way.from, to: way.to })
+        w.level.surf_edges.push(edge.to_i32())
         w.edges.insert((way, before), edge)
     }
-    w.made.level.faces.push(bsp.Face {
+    w.level.faces.push(bsp.Face {
         plane, is_back: s.is_back, first_edge, edge_count: numbers.len().to_u32(), tex_info, styles: [255, 255, 255, 255], light: -1,
     })
 }
 
 /// Adds the nodes of a part, whose own leaves start at `first_leaf`. Solid space is in leaf 0, but for the places that have
 /// another one. The answer is the node at the top.
-priv fn Writer.nodes(mut w: Writer, part: PartTrees, faces: [(u32, u32)], first_leaf: u32, solid_leaves: Map<Place, u32>) -> bsp.Child {
-    let first = w.made.level.nodes.len().to_u32()
+priv fn Writer.nodes(mut w: Writer, part: PartTrees, faces: [(u32, u32)], first_leaf: u32, solid_leaves: Map<Place, u32>)
+    -> bsp.Child {
+    let first = w.level.nodes.len().to_u32()
     for i in 0..part.seen.nodes.len() {
         let n = part.seen.nodes[i]
         let (low, high) = corners_of(part.bounds.nodes[i])
         let (first_face, face_count) = faces[i]
         let plane = w.plane(part.seen.planes[n.plane.to_u64()])
-        let front = moved_child(n.front, first, first_leaf, solid_leaves.lookup(Place { node: i.to_u32(), is_back: false }) ?? SOLID_LEAF)
-        let back = moved_child(n.back, first, first_leaf, solid_leaves.lookup(Place { node: i.to_u32(), is_back: true }) ?? SOLID_LEAF)
-        w.made.level.nodes.push(bsp.Node { plane, front, back, low, high, first_face, face_count })
+        let (before, behind) = (Place { node: i.to_u32(), is_back: false }, Place { node: i.to_u32(), is_back: true })
+        let front = moved_child(n.front, first, first_leaf, solid_leaves.lookup(before) ?? SOLID_LEAF)
+        let back = moved_child(n.back, first, first_leaf, solid_leaves.lookup(behind) ?? SOLID_LEAF)
+        w.level.nodes.push(bsp.Node { plane, front, back, low, high, first_face, face_count })
     }
     if part.seen.root is .Node(i) { return .Node(first + i) }
     // Engines want a node at the top, even if there's nothing to ask.
     let leaf = moved_child(part.seen.root, first, first_leaf, SOLID_LEAF)
     let plane = w.plane(bsp.Cut { normal: axis(0), dist: 0.0 })
-    w.made.level.nodes.push(bsp.Node { plane, front: leaf, back: leaf, low: ORIGIN, high: ORIGIN, first_face: 0, face_count: 0 })
+    w.level.nodes.push(bsp.Node { plane, front: leaf, back: leaf, low: ORIGIN, high: ORIGIN, first_face: 0, face_count: 0 })
     .Node(first)
 }
 
@@ -231,15 +250,15 @@ priv fn moved_child(child: bsp.Child, first_node: u32, first_leaf: u32, solid_le
 
 /// Adds a tree to collide with. The answer is the node at its top.
 priv fn Writer.clip_nodes(mut w: Writer, t: Tree) -> bsp.ClipChild {
-    let first = w.made.level.clip_nodes.len().to_u32()
+    let first = w.level.clip_nodes.len().to_u32()
     for n in t.nodes {
         let plane = w.plane(t.planes[n.plane.to_u64()])
-        w.made.level.clip_nodes.push(bsp.ClipNode { plane, front: clip_child(n.front, t, first), back: clip_child(n.back, t, first) })
+        w.level.clip_nodes.push(bsp.ClipNode { plane, front: clip_child(n.front, t, first), back: clip_child(n.back, t, first) })
     }
     if t.root is .Leaf(_) {
         let same = clip_child(t.root, t, first)
         let plane = w.plane(bsp.Cut { normal: axis(0), dist: 0.0 })
-        w.made.level.clip_nodes.push(bsp.ClipNode { plane, front: same, back: same })
+        w.level.clip_nodes.push(bsp.ClipNode { plane, front: same, back: same })
     }
     .Node(first)
 }

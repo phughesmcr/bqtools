@@ -57,9 +57,11 @@ priv fn surfaces_of(solids: [Solid], volumes: [Volume], t: Tree, openings: Openi
         if !looks.list[look.to_u64()].is_drawn { continue }
         let opening = openings.list[claim.opening.to_u64()]
         let leaf = if claim.is_back { opening.back } else { opening.front }
-        let leaves: Vec<u32> = if around.lookup(leaf) is .Some(some) { some.clone() } else { [leaf] }
+        let leaves = around.lookup(leaf) ?? [leaf]
         if leaves.is_empty() { continue }
-        seen.push(Surface { node: opening.node, is_back: claim.is_back, entity: solids[volume.solid].entity, look, leaves, shape: claim.shape.clone() })
+        let entity = solids[volume.solid].entity
+        let shape = claim.shape.clone()
+        seen.push(Surface { node: opening.node, is_back: claim.is_back, entity, look, leaves, shape })
     }
     sew(whole_surfaces(seen, t, looks), looks)
 }
@@ -78,13 +80,15 @@ priv struct Claim {
 priv fn claims_of(solids: [Solid], volumes: [Volume], t: Tree, openings: Openings, patches: [Vec<Patch>])
     -> Vec<Claim> needs { std.tasks.Tasks } {
     let numbers = [i for i in 0..volumes.len()]
-    let found = std.tasks.par_map_dynamic(numbers, 64) { i =>
+    joined(std.tasks.par_map_dynamic(numbers, 64) { i =>
         let volume = volumes[i]
         let claims: Vec<Claim> = []
         if volume.kind is .Hint || patches[i].is_empty() { return claims }
         // Leaves and bars that go into each other don't show what's inside.
         let is_one = volume.stands_in_the_open() && !volume.shows_all
-        let others = [j for j in numbers if j != i && is_one && volumes[j].kind == volume.kind && volumes[j].box.touches(volume.box)]
+        let others = [
+            j for j in numbers if is_one && j != i && volumes[j].kind == volume.kind && volumes[j].box.touches(volume.box)
+        ]
         for patch in patches[i] {
             let opening = openings.list[patch.opening.to_u64()]
             let wall = volume.walls[patch.wall.to_u64()]
@@ -92,29 +96,19 @@ priv fn claims_of(solids: [Solid], volumes: [Volume], t: Tree, openings: Opening
             let (before, behind) = if faces_front { (opening.front, opening.back) } else { (opening.back, opening.front) }
             if !volume.shows(t.leaves[before.to_u64()].shown(), t.leaves[behind.to_u64()].shown()) { continue }
             let shapes: Vec<Vec<bsp.Point>> = [patch.shape.clone()]
-            for j in others {
-                let rest: Vec<Vec<bsp.Point>> = []
-                for shape in shapes {
-                    for piece in part_outside(shape, volumes[j], wall.facing, t) { rest.push(piece.clone()) }
-                }
-                shapes = rest
-            }
+            for j in others { shapes = joined([part_outside(shape, volumes[j], wall.facing, t) for shape in shapes]) }
+            let sides: Vec<bool> = if solids[volume.solid].is_two_sided { [!faces_front, faces_front] } else { [!faces_front] }
             for shape in shapes {
-                claims.push(Claim { opening: patch.opening, is_back: !faces_front, volume: i.to_u32(), wall: patch.wall, shape: shape.clone() })
-                if solids[volume.solid].is_two_sided {
-                    claims.push(Claim { opening: patch.opening, is_back: faces_front, volume: i.to_u32(), wall: patch.wall, shape: shape.clone() })
+                for is_back in sides {
+                    claims.push(Claim {
+                        opening: patch.opening, is_back, volume: i.to_u32(), wall: patch.wall, shape: shape.clone()
+                    })
                 }
             }
         }
         claims
-    }
-    let all: Vec<Claim> = []
-    for claims in move found { all.append_move(move claims) }
-    all
+    })
 }
-
-/// The plane that a node divides space along.
-fn Tree.plane_of_node(t: Tree, node: u32) -> bsp.Cut { t.planes[t.nodes[node.to_u64()].plane.to_u64()] }
 
 /// Whether a wall is seen where one thing is before it and another one behind it.
 priv fn Volume.shows(volume: Volume, before: i32, behind: i32) -> bool {
@@ -143,42 +137,26 @@ priv fn part_outside(shape: [bsp.Point], volume: Volume, facing: Facing, t: Tree
 
 /// The same as `without`, but a polygon that the other one only touches stays in one piece.
 priv fn without_part(shape: [bsp.Point], other: [bsp.Point], normal: bsp.Point) -> Vec<Vec<bsp.Point>> {
-    let common = shape.to_vec()
-    let spare: Vec<bsp.Point> = []
-    for i in 0..other.len() {
-        let .Some(out) = unit(normal.cross(other[(i + 1) % other.len()].sub(other[i]))) else { continue }
-        cut_off(mut common, bsp.Cut { normal: out, dist: out.dot(other[i]) }, mut spare)
-        if common.len() < 3 { return [shape.to_vec()] }
-    }
-    if area_of(common) < 1e-3 { [shape.to_vec()] } else { without(shape, other, normal) }
+    if area_of(common_part(shape, other, normal)) < 1e-3 { [shape.to_vec()] } else { without(shape, other, normal) }
 }
 
 /// What is seen where several sides claim the same place: the one that comes last in the map, as in other compilers. The
 /// answer is in the order of the openings, and the corners go clockwise as seen from the front of each side.
 priv fn winners(claims: [Claim], t: Tree, openings: Openings) -> Vec<Claim> {
-    let order = [i for i in 0..claims.len()]
-    order.sort_by_key { i => (claims[i].opening, claims[i].is_back) }
     let seen: Vec<Claim> = []
-    let start: u64 = 0
-    while start < order.len() {
-        let first = claims[order[start]]
-        let end = start + 1
-        while end < order.len() && claims[order[end]].opening == first.opening && claims[order[end]].is_back == first.is_back { end += 1 }
-        let normal = t.plane_of_node(openings.list[first.opening.to_u64()].node).normal
-        for i in start..end {
-            let claim = claims[order[i]]
+    for rivals in groups_of([(claim.opening, claim.is_back) for claim in claims]) {
+        let normal = t.plane_of_node(openings.list[claims[rivals[0]].opening.to_u64()].node).normal
+        for i in 0..rivals.len() {
+            let claim = claims[rivals[i]]
             let shapes: Vec<Vec<bsp.Point>> = [claim.shape.clone()]
-            for j in i + 1..end {
-                let rest: Vec<Vec<bsp.Point>> = []
-                for shape in shapes { for piece in without_part(shape, claims[order[j]].shape, normal) { rest.push(piece.clone()) } }
-                shapes = rest
+            for later in rivals[i + 1..] {
+                shapes = joined([without_part(shape, claims[later].shape, normal) for shape in shapes])
             }
-            for shape in shapes {
-                let clockwise = if claim.is_back { [shape[shape.len() - 1 - k] for k in 0..shape.len()] } else { shape.clone() }
-                seen.push(Claim { shape: clockwise, ..claim.clone() })
+            for shape in move shapes {
+                if claim.is_back { shape.reverse() }
+                seen.push(Claim { shape, ..claim.clone() })
             }
         }
-        start = end
     }
     seen
 }
@@ -199,7 +177,7 @@ priv fn leaves_around_fences(t: Tree, openings: Openings) -> Map<u32, Vec<u32>> 
         while next < fence.len() {
             for k in ways.leaf(fence[next].to_u64()) {
                 let opening = openings.list[k.to_u64()]
-                let other = if opening.front == fence[next] { opening.back } else { opening.front }
+                let other = opening.other(fence[next])
                 let leaf = t.leaves[other.to_u64()]
                 if is_open(leaf.contents) { outside.push(other) }
                 if leaf.in_fence is .None || is_done[other.to_u64()] { continue }
@@ -217,31 +195,27 @@ priv fn leaves_around_fences(t: Tree, openings: Openings) -> Map<u32, Vec<u32>> 
 
 /// Puts the pieces together that one side has in many leaves, and cuts them again where they are too large for an engine.
 priv fn whole_surfaces(seen: [Surface], t: Tree, looks: Looks) -> Vec<Surface> needs { std.tasks.Tasks } {
-    let order = [i for i in 0..seen.len()]
     // Pieces from two entities stay apart, as each can have light of its own. So do those above and under water, since
     // GLQuake lets what is under it sway.
     let sides = [((s.node, s.is_back), (s.look, s.entity, t.leaves[s.leaves[0].to_u64()].contents)) for s in seen]
-    order.sort_by_key { i => sides[i] }
-    let starts = [i for i in 0..order.len() if i == 0 || sides[order[i]] != sides[order[i - 1]]]
-    let groups = [(starts[k], if k + 1 < starts.len() { starts[k + 1] } else { order.len() }) for k in 0..starts.len()]
-    let made = std.tasks.par_map_dynamic(groups, 64) { group =>
-        let (start, end) = group
-        let pieces = [seen[order[i]].clone() for i in start..end]
+    joined(std.tasks.par_map_dynamic(groups_of(sides), 64) { group =>
+        let pieces = [seen[i].clone() for i in group]
         let p = t.plane_of_node(pieces[0].node)
         let normal = if pieces[0].is_back { p.normal.scale(-1.0) } else { p.normal }
+        let look = looks.list[pieces[0].look.to_u64()]
         let surfaces: Vec<Surface> = []
-        for shape in merged([piece.shape.clone() for piece in pieces], normal) {
-            let look = looks.list[pieces[0].look.to_u64()]
-            let parts: Option<Vec<Vec<bsp.Point>>> = if look.is_lit { divided(shape, look.info, looks.most_steps) } else { .Some([shape.clone()]) }
-            for some in parts ?? [shape.clone()] {
-                surfaces.push(Surface { leaves: leaves_of(some, pieces, normal), shape: some.clone(), is_too_fine: parts is .None, ..pieces[0].clone() })
+        for whole in merged([piece.shape.clone() for piece in pieces], normal) {
+            let parts: Option<Vec<Vec<bsp.Point>>> = .Some([whole.clone()])
+            if look.is_lit { parts = divided(whole, look.info, looks.most_steps) }
+            let is_too_fine = parts is .None
+            let shapes = parts ?? [whole.clone()]
+            for shape in move shapes {
+                let leaves = leaves_of(shape, pieces, normal)
+                surfaces.push(Surface { leaves, shape, is_too_fine, ..pieces[0].clone() })
             }
         }
         surfaces
-    }
-    let all: Vec<Surface> = []
-    for surfaces in move made { all.append_move(move surfaces) }
-    all
+    })
 }
 
 /// The leaves of the pieces that a polygon has something of.
@@ -250,20 +224,9 @@ priv fn leaves_of(shape: [bsp.Point], pieces: [Surface], normal: bsp.Point) -> V
     let box = box_around(shape)
     for piece in pieces {
         if piece.leaves.all({ leaf => leaves.contains(leaf) }) || !box.touches(box_around(piece.shape)) { continue }
-        if pieces.len() > 1 && !has_common_part(shape, piece.shape, normal) { continue }
+        if pieces.len() > 1 && common_part(shape, piece.shape, normal).is_empty() { continue }
         for leaf in piece.leaves { if !leaves.contains(leaf) { leaves.push(leaf) } }
     }
     leaves.sort()
     leaves
-}
-
-priv fn has_common_part(a: [bsp.Point], b: [bsp.Point], normal: bsp.Point) -> bool {
-    let common = a.to_vec()
-    let spare: Vec<bsp.Point> = []
-    for i in 0..b.len() {
-        let .Some(out) = unit(normal.cross(b[(i + 1) % b.len()].sub(b[i]))) else { continue }
-        cut_off(mut common, bsp.Cut { normal: out, dist: out.dot(b[i]) }, mut spare)
-        if common.len() < 3 { return false }
-    }
-    true
 }

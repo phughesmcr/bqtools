@@ -80,29 +80,41 @@ pub fn compile(map: mapfile.Map, game: bsp.Game = .Quake, options: Options = Opt
     let finished = std.tasks.par_map_dynamic(jobs, 1) { job =>
         let part = parts[job / uses.len()]
         let number = job % uses.len()
-        let solids: [Solid] = if part.hulls >> number.to_u32() & 1 != 0 { part.solids } else { [] }
+        let has_brushes = part.hulls >> number.to_u32() & 1 != 0
+        let solids: [Solid] = if has_brushes { part.solids } else { [] }
         // Only the world has an outside. A door is seen and touched from there.
-        if job < uses.len() { world_tree(solids, uses[number], reach, occupants, options) } else { thing_tree(solids, uses[number], reach, options) }
+        let is_closed = options.is_filled && job < uses.len()
+        finished_tree(solids, uses[number], reach, if is_closed { .Some(occupants) } else { .None }, options)
     }
-    let leak: Option<Leak> = .None
-    match finished[0].seal {
-        .Tight => {}
-        .Leaks(found) => {
-            let entity = map.entities[found.entity]
-            let class = std.text.from_utf8_lossy(entity.keys.get("classname") ?? std.bytes.of_str("entity"))
-            warnings.push(Warning { line: entity.line, text: "the level has a hole: there's a way from this `$class` to the outside" })
-            leak = .Some(found.clone())
-        }
-        .Nobody => if !parts[0].solids.is_empty() {
-            warnings.push(Warning { line: map.entities[0].line, text: if occupants.is_empty() { NOBODY } else { BURIED } })
-        }
-    }
+    let leak: Option<Leak> = if finished[0].seal is .Leaks(found) { .Some(found.clone()) } else { .None }
+    if !parts[0].solids.is_empty() { warn_of_seal(finished[0].seal, map, occupants, mut warnings) }
     for job in finished { warn_of_fine(job.sight, mut warnings) }
     let made = [trees_from(parts[i], finished[i * uses.len()..(i + 1) * uses.len()]) for i in 0..parts.len()]
     if game != .Quake2 { return Compiled { game, parts: made, warnings, leak } }
-    for part in mut made { part.places = std.tasks.par_map_dynamic(part.solids, 16) { solid => if solid.contents == 0 { [] } else { places_of(solid, part.seen) } } }
+    for part in mut made {
+        part.places = std.tasks.par_map_dynamic(part.solids, 16) { solid =>
+            if solid.contents == 0 { [] } else { places_of(solid, part.seen) }
+        }
+    }
     let areas = areas_of(map, made[0], leak is .None, mut warnings)
     Compiled { game, parts: made, warnings, leak, areas }
+}
+
+/// Says it if the world has a hole, or if nobody can tell.
+priv fn warn_of_seal(seal: Seal, map: mapfile.Map, occupants: [Occupant], mut warnings: Vec<Warning>) {
+    match seal {
+        .Tight => {}
+        .Leaks(leak) => {
+            let entity = map.entities[leak.entity]
+            let class = std.text.from_utf8_lossy(entity.keys.get("classname") ?? std.bytes.of_str("entity"))
+            let text = "the level has a hole: there's a way from this `$class` to the outside"
+            warnings.push(Warning { line: entity.line, text })
+        }
+        .Nobody => {
+            let text = if occupants.is_empty() { NOBODY } else { BURIED }
+            warnings.push(Warning { line: map.entities[0].line, text })
+        }
+    }
 }
 
 /// Lets liquids have light, wherever the texture's name says that it's one. In Quake II it never does, and its engines have
@@ -149,7 +161,8 @@ priv fn sight_of(solids: [Solid], volumes: [Volume], t: Tree, options: Options) 
     let looks = Looks { most_steps: options.most_steps() }
     let numbers = [[looks.number(look) for look in solid.looks] for solid in solids]
     let openings = openings_of(t)
-    Sight { surfaces: surfaces_of(solids, volumes, t, openings, looks, numbers), bounds: bounds_of(t, openings), looks: move looks.list }
+    let surfaces = surfaces_of(solids, volumes, t, openings, looks, numbers)
+    Sight { surfaces, bounds: bounds_of(t, openings), looks: move looks.list }
 }
 
 /// Warns of sides that an engine can't have light for, once for each way that a texture lies.
@@ -157,15 +170,14 @@ priv fn warn_of_fine(sight: Sight, mut warnings: Vec<Warning>) {
     let is_fine = Vec.filled(sight.looks.len(), false)
     for s in sight.surfaces { if s.is_too_fine { is_fine[s.look.to_u64()] = true } }
     for i in 0..is_fine.len() {
-        if is_fine[i] { warnings.push(Warning { line: sight.looks[i].line, text: "the texture of this side is too small to have light on it" }) }
+        if !is_fine[i] { continue }
+        warnings.push(Warning { line: sight.looks[i].line, text: "the texture of this side is too small to have light on it" })
     }
 }
 
 /// The trees are in the order of `uses_of`.
 priv fn trees_from(part: Part, trees: [Finished]) -> PartTrees {
     let sight = trees[0].sight.clone()
-    let corners: Vec<bsp.Point> = []
-    for solid in part.solids { corners.push(solid.box.low); corners.push(solid.box.high) }
     PartTrees {
         entity: part.entity
         origin: part.origin
@@ -174,24 +186,37 @@ priv fn trees_from(part: Part, trees: [Finished]) -> PartTrees {
         surfaces: sight.surfaces
         looks: sight.looks
         bounds: sight.bounds
-        box: if corners.is_empty() { .None } else if part.is_turned { .Some(box_turned(corners)) } else { .Some(box_around(corners)) }
+        box: box_of_part(part)
         solids: part.solids.clone()
     }
 }
 
-/// The box that has these corners in it however they are turned around the middle.
-priv fn box_turned(corners: [bsp.Point]) -> Box {
+/// The box around its brushes, however the game turns them.
+priv fn box_of_part(part: Part) -> Option<Box> {
+    if part.solids.is_empty() { return .None }
+    let corners: Vec<bsp.Point> = []
+    for solid in part.solids { corners.push(solid.box.low); corners.push(solid.box.high) }
+    if !part.is_turned { return .Some(box_around(corners)) }
     let furthest = 0.0f64
     for a in corners { furthest = std.num.max(furthest, a.dot(a).sqrt().ceil()) }
-    box_of(furthest, -furthest, furthest)
+    .Some(box_of(furthest, -furthest, furthest))
 }
 
-/// Makes a tree of the world. If the world has no hole, all that's outside of it counts as solid.
-priv fn world_tree(solids: [Solid], use: Use, reach: f64, occupants: [Occupant], options: Options) -> Finished needs { std.tasks.Tasks } {
+/// Makes a tree of these solids, and what there is to draw if that's what it's for. With `occupants` it's closed: all
+/// that's outside counts as solid then, if there's no hole.
+priv fn finished_tree(solids: [Solid], use: Use, reach: f64, occupants: Option<[Occupant]>, options: Options) -> Finished
+    needs { std.tasks.Tasks } {
     let plan = plan_of(solids, use, reach)
-    let tree = grow_tree(plan)
-    let openings = openings_of(tree)
-    if !options.is_filled { return finished(solids, move plan, move tree, openings, use, .Tight, options) }
+    let first = grow_tree(plan)
+    let openings = openings_of(first)
+    let seal: Seal = if occupants is .Some(inside) { sealed(mut first, openings, use, inside) } else { .Tight }
+    let tree = second_tree(mut plan, move first, openings, use)
+    let sight = if use is .Seeing { sight_of(solids, plan.volumes, tree, options) } else { Sight {} }
+    Finished { tree, seal, sight }
+}
+
+/// Makes all that's outside of the world solid, unless there's a hole.
+priv fn sealed(mut tree: Tree, openings: Openings, use: Use, occupants: [Occupant]) -> Seal needs { std.tasks.Tasks } {
     let ways_from = ways_from_leaves(tree, openings)
     let outside = go_around(tree, openings, ways_from)
     let seal = seal_of(tree, openings, outside, occupants)
@@ -199,22 +224,7 @@ priv fn world_tree(solids: [Solid], use: Use, reach: f64, occupants: [Occupant],
         fill_outside(mut tree, outside)
         if use is .Seeing { fill_unseen(mut tree, openings, ways_from, occupants) }
     }
-    finished(solids, move plan, move tree, openings, use, move seal, options)
-}
-
-/// Makes the second tree, and what there is to draw if that's what it's for.
-priv fn finished(solids: [Solid], move plan: Plan, move first: Tree, openings: Openings, use: Use, move seal: Seal, options: Options) -> Finished
-    needs { std.tasks.Tasks } {
-    let tree = second_tree(mut plan, move first, openings, use)
-    let sight = if use is .Seeing { sight_of(solids, plan.volumes, tree, options) } else { Sight {} }
-    Finished { tree, seal, sight }
-}
-
-priv fn thing_tree(solids: [Solid], use: Use, reach: f64, options: Options) -> Finished needs { std.tasks.Tasks } {
-    let plan = plan_of(solids, use, reach)
-    let tree = grow_tree(plan)
-    let openings = openings_of(tree)
-    finished(solids, move plan, move tree, openings, use, .Tight, options)
+    seal
 }
 
 priv fn plan_of(solids: [Solid], use: Use, reach: f64) -> Plan needs { std.tasks.Tasks } {

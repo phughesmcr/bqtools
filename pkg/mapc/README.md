@@ -29,6 +29,7 @@ made.wishes                                            // what is asked of the l
 |---|---|
 | [kind.blood](kind.blood) | What the names of textures say about a brush |
 | [quake2.blood](quake2.blood) | What the numbers on its sides say instead, in Quake II |
+| [lists.blood](lists.blood) | Joins lists, and finds which things in one belong together |
 | [plane.blood](plane.blood) | Gives planes numbers, so that equal ones are the same |
 | [polygon.blood](polygon.blood) | Flat shapes and boxes |
 | [solid.blood](solid.blood) | The shape of a brush, and what can be wrong with it |
