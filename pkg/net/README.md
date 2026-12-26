@@ -30,7 +30,7 @@ loop {
 UDP says who sent a packet, and that can be a lie. So the first question is always whether somebody is there at all:
 
 1. A stranger asks to join. The server answers with a number, which is made from the address, the time and a secret, and **remembers nothing**.
-2. The number is in a console command that every Quake carries out: `cmd join 1234`. It sends `join 1234` back.
+2. The number is in a console command that every Quake carries out: `cmd join 1234`. It sends `join 1234` back. That's good for two minutes, as QuakeSpasm can take half a minute to look up the server's name before it answers.
 3. Whoever knows the number does get what's sent to that address. Only now is there a connection, and a player in the game.
 
 That's what TCP does with SYN cookies. FTEQW's server has the same idea for these players, and we took it from there.

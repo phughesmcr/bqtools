@@ -36,7 +36,7 @@ priv struct Peer {
     address: std.sys.SocketAddr
     channel: Channel
     /// The number that it proved itself with.
-    pass: u32
+    pass: u64
 }
 
 /// A packet for the server's socket to send.
@@ -70,6 +70,16 @@ pub enum Reason {
     TooSlow
 }
 
+/// The same in words.
+pub fn Reason.text(r: Reason) -> str {
+    match r {
+        .TimedOut => "the connection timed out"
+        .Reconnected => "joined again"
+        .TooLong => "sent too much"
+        .TooSlow => "the connection is too slow"
+    }
+}
+
 /// Answers for each address: so many a second, and so many at once. A list of servers asks one question for each
 /// player and each rule.
 priv const ANSWERS: ratelimit.Config = ratelimit.Config.per_second(10, 40)
@@ -77,8 +87,9 @@ priv const ANSWERS: ratelimit.Config = ratelimit.Config.per_second(10, 40)
 /// How many addresses to remember. More than that at once can only be an attack, and then strangers have to wait.
 priv const MOST_ASKERS: u64 = 512
 
-/// How many seconds a stranger has for saying the number back.
-priv const PASS_LASTS: u64 = 10
+/// How many seconds a stranger has for saying the number back. QuakeSpasm looks up the name of the server's address before it
+/// reads anything, which can take half a minute.
+priv const PASS_LASTS: u64 = 120
 
 /// A player's machine says something every few seconds, even while it loads a level.
 const TIMEOUT: u64 = 60 * SECOND
@@ -136,6 +147,9 @@ pub fn Host.is_idle(h: Host, player: u64) -> bool {
     let .Some(i) = h.peer_of(player) else { return true }
     h.peers[i].channel.is_idle()
 }
+
+/// Where a player is.
+pub fn Host.address_of(h: Host, player: u64) -> Option<std.sys.SocketAddr> { .Some(h.peers[h.peer_of(player)?].address) }
 
 /// Ends the connection of a player who said goodbye. It brings no event.
 pub fn Host.forget(mut h: Host, player: u64) { h.peers.retain { peer => peer.player != player } }
@@ -237,7 +251,7 @@ priv fn Host.greet(mut h: Host, now: u64, from: std.sys.SocketAddr, packet: Pack
 }
 
 /// Starts the connection with somebody who said the number back in piece `number`.
-priv fn Host.let_in(mut h: Host, now: u64, from: std.sys.SocketAddr, number: u32, pass: u32, known: Option<u64>) {
+priv fn Host.let_in(mut h: Host, now: u64, from: std.sys.SocketAddr, number: u32, pass: u64, known: Option<u64>) {
     if known is .Some(i) { h.lose(i, .Reconnected) }
     h.write_to(from, Packet.Receipt { number }.write())
     if h.peers.len() >= h.most_players {
@@ -256,35 +270,34 @@ priv fn Host.free_number(h: Host) -> u64 {
     player
 }
 
-/// The number that proves somebody gets what is sent to `from`. Nobody else can know it.
-fn Host.pass(h: Host, from: std.sys.SocketAddr, second: u64) -> u32 {
-    (h.secret.hash13(std.bytes.of_str("${from.text()} $second").view_of()) & 0xffff_ffff).to_u32()
+/// The number that proves somebody gets what is sent to `from`. Nobody else can know it. The last eight bits are the second
+/// that it's from.
+fn Host.pass(h: Host, from: std.sys.SocketAddr, now: u64) -> u64 {
+    let second = now / SECOND
+    let secret = h.secret.hash13(std.bytes.of_str("${from.text()} $second").view_of()) & 0xffff_ffff
+    secret << 8 | second & 0xff
 }
 
-priv fn Host.is_valid(h: Host, now: u64, from: std.sys.SocketAddr, pass: u32) -> bool {
-    let second = now / SECOND
-    for age in 0..std.num.min(PASS_LASTS, second + 1) {
-        if h.pass(from, second - age) == pass { return true }
-    }
-    false
+priv fn Host.is_valid(h: Host, now: u64, from: std.sys.SocketAddr, pass: u64) -> bool {
+    let age = std.u64.wrapping_sub(now / SECOND, pass) & 0xff
+    age <= PASS_LASTS && now >= age * SECOND && h.pass(from, now - age * SECOND) == pass
 }
 
 /// Has the player's machine say the number back. It's always loose message 0, so a player who's in already ignores it.
 priv fn Host.challenge(h: Host, now: u64, from: std.sys.SocketAddr) -> Vec<u8> {
     let w = protocol.Writer.new(protocol.NETQUAKE)
-    let pass = h.pass(from, now / SECOND)
+    let pass = h.pass(from, now)
     let _ = w.try_push(.Command { text: std.bytes.of_str("cmd join $pass\n") })
     Packet.Loose { number: 0, bytes: w.bytes.view_of() }.write()
 }
 
 /// The number in a request to get in.
-priv fn pass_in(bytes: [u8]) -> Option<u32> {
+priv fn pass_in(bytes: [u8]) -> Option<u64> {
     if bytes.len() > LONGEST_KNOCK { return .None }
     for request in requests_in(bytes) {
         if request is .Command { text } && std.bytes.starts_with(text.view_of(), JOIN) {
             let at = JOIN.len()
-            let number = std.bytes.parse_u64(text.view_of(), 10, mut at) ?? std.u64.MAX
-            return if number > std.u32.MAX.to_u64() { .None } else { .Some(number.to_u32()) }
+            return (try std.bytes.parse_u64(text.view_of(), 10, mut at)).ok()
         }
     }
     .None

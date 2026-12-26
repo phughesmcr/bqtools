@@ -1,0 +1,190 @@
+/// Tests of a server with players on other machines.
+namespace serve
+
+test "players join, see each other and themselves, and hear their names" {
+    provide { qcvm.Console.Null } {
+        for kind in [protocol.NETQUAKE, protocol.FITZQUAKE, protocol.RMQ] {
+            let p = party(kind, 4)?
+            for name in ["Ann", "Bob"] { p.invite(name) }
+            p.run(40)?
+            assert p.failures == 0 && p.service.failures.is_empty()
+            assert p.server.players() == [qcvm.Entity.at(1), qcvm.Entity.at(2)]
+            for i in 0..2 {
+                let m = p.machines[i]
+                assert m.signon == 4 && !m.is_confused && m.kind == kind
+                assert m.welcome is .Some(welcome) && welcome.max_players == 4 && welcome.models[0] == "maps/start.bsp"
+                assert m.status is .Some(status) && status.health == 9
+                assert m.looks.contains(i.to_u32() + 1)
+                assert m.heard.contains(.Name { player: 0, name: b"Ann".to_vec() })
+                assert m.heard.contains(.Name { player: 1, name: b"Bob".to_vec() })
+                assert m.heard.contains(.Colours { player: 1, colours: 0x45 })
+                assert m.heard.contains(.Camera { entity: i.to_u32() + 1 })
+            }
+        }
+    }
+}
+
+test "what a player does reaches the game, and a short tap counts" {
+    provide { qcvm.Console.Null } {
+        let p = party(protocol.RMQ, 1)?
+        p.invite("Ann")
+        p.run(40)?
+        let e = qcvm.Entity.at(1)
+        p.machines[0].move_ = protocol.Move { time: 0.0, angles: bsp.vec3(0.0, 90.0, 0.0), forward: 400.0, fire: true, impulse: 7 }
+        p.run(1)?
+        let input = p.server.input(e)?
+        assert input.fire && input.forward == 400.0 && (input.angles.y - 90.0).abs() < 0.01
+        assert p.server.vm.float(e, .Impulse)? == 7.0
+        // Two packets in one frame, and only the first with the key down.
+        let seat = p.service.seats[0]
+        let held = protocol.Move { time: p.machines[0].time, angles: bsp.vec3(0.0, 0.0, 0.0), fire: true, impulse: 3 }
+        seat.steer(mut p.server, held, p.now)?
+        seat.steer(mut p.server, protocol.Move { fire: false, impulse: 0, ..held }, p.now)?
+        assert p.server.input(e)? == qcserver.Input { fire: true, impulse: 3 }
+        // Whoever falls silent stands still.
+        p.machines.clear()
+        p.run(40)?
+        assert p.server.input(e)? == qcserver.Input {}
+    }
+}
+
+test "players who are turned look that way, whatever their machine still says" {
+    provide { qcvm.Console.Null } {
+        let p = party(protocol.RMQ, 1)?
+        p.invite("Ann")
+        p.run(40)?
+        let e = qcvm.Entity.at(1)
+        p.server.turn_view(e, qcvm.vec3(0.0, 45.0, 0.0))?
+        p.tell()
+        p.run(1)?
+        // This one was on its way already.
+        let late = protocol.Move { time: p.service.seats[0].turned - 0.1, angles: bsp.vec3(0.0, 10.0, 0.0), forward: 200.0 }
+        p.service.seats[0].steer(mut p.server, late, p.now)?
+        assert p.server.input(e)?.angles.y != 10.0 && p.server.input(e)?.forward == 200.0
+        assert p.machines[0].heard.contains(.Turn { angles: bsp.vec3(0.0, 45.0, 0.0) })
+    }
+}
+
+test "everyone comes along to the next level" {
+    provide { qcvm.Console.Null } {
+        let p = party(protocol.RMQ, 2)?
+        for name in ["Ann", "Bob"] { p.invite(name) }
+        p.run(40)?
+        p.server.request = .Some(.Change("next"))
+        let _ = p.server.enter_level("next", level()?)?
+        p.service.enter(p.server, "next", p.now)?
+        assert p.server.players().is_empty()
+        p.run(60)?
+        assert p.server.players().len() == 2 && p.failures == 0
+        for m in p.machines { assert m.signon == 4 && !m.is_confused && m.welcome is .Some(welcome) && welcome.models[0] == "maps/next.bsp" }
+        // What they carry came along.
+        assert p.server.client(qcvm.Entity.at(1))?.parms is .Some(parms) && parms[0] == 5.0
+    }
+}
+
+test "players talk, and nobody can talk all the time" {
+    provide { qcvm.Console.Null } {
+        let p = party(protocol.RMQ, 2)?
+        for name in ["Ann", "Bob"] { p.invite(name) }
+        p.run(100)?
+        for m in mut p.machines { m.heard.clear() }
+        p.machines[0].say("say \"hello\"")
+        p.run(5)?
+        assert p.machines[1].take_prints() == "\u{1}Ann: hello\n"
+        assert p.service.take_log().contains("Ann: hello")
+        for _ in 0..100 { p.machines[0].say("say spam") }
+        p.run(10)?
+        let lines = p.machines[1].take_prints().lines().len()
+        assert lines >= 3 && lines <= 5
+        assert p.machines[0].take_prints().contains("Not so fast")
+    }
+}
+
+test "a player hears about the connection and about the others, but not where they are" {
+    provide { qcvm.Console.Null } {
+        let p = party(protocol.RMQ, 2)?
+        p.invite("Ann")
+        p.run(100)?
+        p.machines[0].heard.clear()
+        for command in ["ping", "status", "quit"] { p.machines[0].say(command) }
+        p.run(5)?
+        let said = p.machines[0].take_prints()
+        assert said.starts_with("Client ping times:\n") && said.contains(" Ann\n") && said.contains("map:     start\n")
+        assert said.ends_with("Unknown command \"quit\"\n") && !said.contains("127.0.0.1")
+    }
+}
+
+test "players leave by themselves, or are shown out" {
+    provide { qcvm.Console.Null } {
+        let p = party(protocol.RMQ, 2)?
+        for name in ["Ann", "Bob"] { p.invite(name) }
+        p.run(40)?
+        p.machines[0].guest.leave()
+        p.run(2)?
+        assert p.server.players() == [qcvm.Entity.at(2)]
+        assert p.machines[1].heard.contains(.Name { player: 0, name: [] })
+        assert p.service.dismiss(mut p.server, qcvm.Entity.at(2), "Go away")
+        p.run(2)?
+        assert p.machines[1].is_over && p.machines[1].take_prints().contains("Go away")
+        assert p.service.is_empty() && p.server.joined_players().is_empty()
+        assert !p.service.dismiss(mut p.server, qcvm.Entity.at(2), "Go away")
+    }
+}
+
+test "strangers can ask who plays" {
+    provide { qcvm.Console.Null } {
+        let p = party(protocol.RMQ, 2)?
+        p.server.change_setting("fraglimit", "20")
+        p.invite("Ann")
+        p.run(200)?
+        assert p.service.host.players == [net.PlayerInfo { number: 0, name: b"Ann".to_vec(), colours: 0x45, frags: 0, seconds: p.service.host.players[0].seconds }]
+        assert p.service.host.rules.contains(net.Rule { name: b"fraglimit".to_vec(), value: b"20".to_vec() })
+        assert p.service.host.level == b"start"
+    }
+}
+
+/// Something that a stranger's machine might send.
+priv fn mischief(mut random: std.Tape) -> Vec<u8> {
+    let w = protocol.Writer.new(protocol.RMQ)
+    for _ in 0..random.pick(5) {
+        match random.pick(8) {
+            0 => w.bytes.push_bytes(random.bytes(40))
+            1 => w.push_request(.Move(protocol.Move {
+                time: std.f32.from_bits(random.pick(0xffff_ffff).to_u32())
+                angles: bsp.vec3(0.0, random.pick(360).to_f32(), 0.0)
+                forward: random.pick(65_536).to_f32() - 32_768.0
+                fire: random.bool(), jump: random.bool(), impulse: random.pick(256).to_u8()
+            }))
+            2 => w.push_request(.Command { text: random.bytes(600) })
+            3 => w.push_request(.Disconnect)
+            _ => {
+                let commands = ["prespawn", "spawn", "begin", "name \"\"", "name Ann", "color 99 -3", "say \"", "say_team hi", "tell Ann hi", "kill", "ping", "status", "map next"]
+                w.push_request(.Command { text: std.bytes.of_str(commands[random.pick(commands.len())]) })
+            }
+        }
+    }
+    w.bytes
+}
+
+test "whatever players send and whenever, the others play on" (seed: u64) {
+    provide { qcvm.Console.Null } {
+        let random = std.tape.fresh(seed)
+        let p = party(protocol.RMQ, 2)?
+        for name in ["Ann", "Eve"] { p.invite(name) }
+        for _ in 0..random.pick(10) {
+            let bytes = mischief(mut random)
+            if random.bool() { p.machines[1].guest.send(bytes) } else { p.machines[1].guest.send_loose(bytes) }
+            if random.pick(8) == 0 {
+                p.server.request = .Some(.Change("next"))
+                let _ = p.server.enter_level("next", level()?)?
+                p.service.enter(p.server, "next", p.now)?
+            }
+            p.run(1 + random.pick(6))?
+            // Eve's machine may stop here and there, and not know how far it is.
+            if random.bool() { p.machines[1].signon = 0 }
+        }
+        p.run(30)?
+        let ann = p.machines[0].clone()
+        assert ann.signon == 4 && !ann.is_confused && !ann.is_over && p.failures == 0 && p.service.failures.is_empty()
+    }
+}

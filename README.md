@@ -75,6 +75,7 @@ On Linux, the last one takes [a few libraries more](apps/bqwindow/README.md#on-l
 | Compile a mod in Blood | `./bqcc examples/horde/*.blood -o horde.dat` |
 | Make a level of a map | `./bqbsp examples/horde/arena.map -o arena.bsp && ./bqvis arena.bsp && ./bqlight arena.bsp` |
 | Play the mod there, by a script | `./bqserver play horde.dat arena.bsp examples/horde/arena.txt` |
+| Play a level with friends | `./bqserver serve pak0.pak:maps/e1m1.bsp` |
 | Look for faults on every level | `./bqserver check mod.dat pak1.pak` |
 | Find where two builds differ in play | `./bqserver compare old.dat new.dat pak1.pak` |
 | Translate QuakeC to Blood | `./qc2b examples/lamps/progs.src -o /tmp/lamps` |
@@ -182,7 +183,7 @@ This is one Blood workspace. The apps are commands to build and run, and the pac
 |---|---|
 | [bqcc](apps/bqcc/README.md) | Compiles QuakeC, as `fteqcc` or `qcc` does, or a game in Blood |
 | [bqcvm](apps/bqcvm/README.md) | Runs bytecode, and lists it |
-| [bqserver](apps/bqserver/README.md) | Plays levels without a screen, to test and compare games |
+| [bqserver](apps/bqserver/README.md) | Opens a game to others on a network, and plays levels without a screen to test and compare games |
 | [bqwindow](apps/bqwindow/README.md) | Plays a level in a window |
 | [bqclient](apps/bqclient/README.md) | Plays a level in a terminal |
 | [bqbsp](apps/bqbsp/README.md) | Makes a level of a `.map` from an editor, again each time you save if you like, and shows where it has a hole |
@@ -217,6 +218,7 @@ This is one Blood workspace. The apps are commands to build and run, and the pac
 | [mp3](pkg/mp3/README.md) | The same for music that comes as MP3 |
 | [protocol](pkg/protocol/README.md) | What a server and its players tell each other, as bytes and as values |
 | [net](pkg/net/README.md) | Connections between a server and its players |
+| [serve](pkg/serve/README.md) | A game for players on other machines |
 | [demo](pkg/demo/README.md) | Reads and writes recorded games |
 | [speaker](pkg/speaker/README.md) | Plays sound that a program makes as it goes |
 | [gamepad](pkg/gamepad/README.md) | Reads the sticks, triggers and buttons of a gamepad, and shakes it |

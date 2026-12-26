@@ -1,0 +1,127 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Follows sv_main.c and pr_cmds.c in Quake and QuakeSpasm. Copyright id Software and others: see COPYRIGHT.
+
+/// What happens in the game, as the players' machines hear of it.
+namespace serve
+
+struct Notice {
+    /// Who it's for, or nobody in particular.
+    to: Option<qcvm.Entity> = .None
+    /// Whether it has to arrive. A spark that gets lost is over by the time that anybody could send it again.
+    is_sure: bool = true
+    message: protocol.Message
+}
+
+/// Quake's players have room for so many light styles, and QuakeSpasm quits when it hears of another.
+priv const LIGHT_STYLES: u8 = 64
+
+/// What an event says to the players' machines. What stays on the server, or has no name there, says nothing.
+fn Opening.notices(o: Opening, event: qcserver.Event, translation: engine.Translation) -> Vec<Notice> {
+    match event {
+        // The players' protocols have no room for its manner.
+        .Sound { to, entity, channel, name, volume, attenuation, origin, .. } => {
+            let .Some(sound) = o.sound(name) else { return [] }
+            [Notice { to: listener(to), is_sure: false, message: .Sound(protocol.Sound {
+                entity: entity.index, channel: (channel & 7).to_u32(), sound, origin: place(origin), volume: byte(volume), attenuation
+            }) }]
+        }
+        // Not every game knows of sounds from nowhere, but one that's as loud everywhere is the same.
+        .LocalSound { client, name } => {
+            let .Some(sound) = o.sound(name) else { return [] }
+            let message = protocol.Message.Sound(protocol.Sound { entity: client.index, channel: 0, sound, origin: place(qcvm.ZERO), attenuation: 0.0 })
+            [Notice { to: .Some(client), message }]
+        }
+        .Ambient { origin, name, volume, attenuation } => {
+            let .Some(sound) = o.sound(name) else { return [] }
+            [Notice { message: .Ambient { origin: place(origin), sound, volume: byte(volume), attenuation } }]
+        }
+        .Static { model, frame, colormap, skin, origin, angles, alpha } => {
+            let thing = qcserver.Thing {
+                entity: qcvm.WORLD, model: .Some(qcserver.ModelId { index: o.model(model) ?? 0 }), frame, skin, colormap, effects: 0
+                origin, angles, alpha, is_stepping: false, is_solid: false
+            }
+            let .Some(look) = o.look_of(thing) else { return [] }
+            if look.model == 0 { [] } else { [Notice { message: .Static(look) }] }
+        }
+        .Particles { origin, direction, colour, count } =>
+            [Notice { is_sure: false, message: .Particles { origin: place(origin), direction: place(direction), count: byte(count), colour: colour.to_u8() } }]
+        .LightStyle { style, pattern } =>
+            if style < LIGHT_STYLES.to_u64() { [Notice { message: .LightStyle { style: style.to_u8(), pattern: pattern.clone() } }] } else { [] }
+        .Print { client, text } => [Notice { to: client, message: .Print { text: translation.read(text) } }]
+        .CenterPrint { client, text } => [Notice { to: .Some(client), message: .CenterPrint { text: translation.read(text) } }]
+        .Command { client, text } => [Notice { to: .Some(client), message: .Command { text: text.clone() } }]
+        .HostCommand { .. } => []
+        .Burst { to, kind, origin } => [notice(to, .Burst { kind: burst(kind), origin: place(origin) })]
+        .ColouredBurst { to, origin, first, count } => [notice(to, .ColouredBurst { origin: place(origin), first, count })]
+        .Beam { to, kind, entity, start, end } =>
+            [notice(to, .Beam { kind: beam(kind), entity: entity.index, start: place(start), end: place(end) })]
+        .Music { to, track, next } => [notice(to, .Music { track, next })]
+        .Intermission { to } => [notice(to, .Intermission)]
+        .Finale { to, text } => [notice(to, .Finale { text: translation.translate(text) })]
+        .Cutscene { to, text } => [notice(to, .Cutscene { text: translation.translate(text) })]
+        .SellScreen { to } => [notice(to, .SellScreen)]
+        .MonsterKilled { to } => [notice(to, .MonsterKilled)]
+        .SecretFound { to } => [notice(to, .SecretFound)]
+        .Stat { to, stat, value } => [notice(to, .Stat { stat, value })]
+        .Camera { to, entity } => [notice(to, .Camera { entity: entity.index })]
+        .BonusFlash { to } => [notice(to, .BonusFlash)]
+        .Message { to, bytes } => [notice(to, message.clone()) for message in messages_in(bytes)]
+        .Damage { client, taken, saved, from } =>
+            [Notice { to: .Some(client), is_sure: false, message: .Damage { saved: byte(saved), taken: byte(taken), from: place(from) } }]
+        .Turn { client, angles } => [Notice { to: .Some(client), message: .Turn { angles: place(angles) } }]
+    }
+}
+
+/// A message that the program sends itself, which says who it's for and whether it has to arrive.
+priv fn notice(to: qcserver.To, move message: protocol.Message) -> Notice {
+    Notice { to: listener(to), is_sure: !(to is .Broadcast), message }
+}
+
+/// The only player that it's for, if there is one.
+priv fn listener(to: qcserver.To) -> Option<qcvm.Entity> { if to is .One(client) { .Some(client) } else { .None } }
+
+/// The messages in what a program wrote byte by byte, up to the first that makes no sense. Programs write as id's Quake
+/// reads, and the players' protocol can be another.
+priv fn messages_in(bytes: [u8]) -> Vec<protocol.Message> {
+    let r = protocol.Reader.new(protocol.NETQUAKE, bytes)
+    let found: Vec<protocol.Message> = []
+    loop {
+        let .Ok(.Some(message)) = try r.next() else { return found }
+        if is_for_programs(message) { found.push(move message) }
+    }
+}
+
+/// Whether a program may say this. The rest is for the engine, or would upset the players' machines.
+priv fn is_for_programs(message: protocol.Message) -> bool {
+    match message {
+        .Welcome(_) | .Signon(_) | .Disconnect | .Time(_) | .Status(_) | .Baseline { .. } => false
+        .LightStyle { style, .. } => style < LIGHT_STYLES
+        _ => true
+    }
+}
+
+/// A number that has a byte in its message.
+priv fn byte(x: i32) -> u8 { std.num.clamp(x, 0, 255).to_u8() }
+
+priv fn burst(kind: qcserver.Burst) -> protocol.Burst {
+    match kind {
+        .Spike => .Spike
+        .SuperSpike => .SuperSpike
+        .WizardSpike => .WizardSpike
+        .KnightSpike => .KnightSpike
+        .Gunshot => .Gunshot
+        .Explosion => .Explosion
+        .TarExplosion => .TarExplosion
+        .LavaSplash => .LavaSplash
+        .Teleport => .Teleport
+    }
+}
+
+priv fn beam(kind: qcserver.Beam) -> protocol.Beam {
+    match kind {
+        .Lightning1 => .Lightning1
+        .Lightning2 => .Lightning2
+        .Lightning3 => .Lightning3
+        .Rope => .Rope
+    }
+}

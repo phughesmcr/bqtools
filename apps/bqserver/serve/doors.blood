@@ -1,0 +1,85 @@
+/// Where things come from while a server waits: the network, the keyboard, and whoever wants it to stop.
+namespace bqserver
+
+pub linear struct Doors {
+    priv socket: net.Socket
+    priv signals: std.sys.SignalWatcher
+    priv poller: std.sys.Poller
+    priv events: Vec<std.sys.PollEvent> = []
+    /// The last packet that came.
+    priv packet: std.bytes.Bytes
+    /// What was typed since the last whole line.
+    priv typed: std.bytes.Bytes
+}
+
+/// Something that came through one of the doors.
+pub struct Arrival {
+    /// Whole lines that were typed.
+    pub lines: Vec<str> = []
+    /// Whether Ctrl-C was pressed, or the system wants the server to end.
+    pub is_end: bool = false
+}
+
+priv const NETWORK: std.sys.Token = std.sys.Token { raw: 0 }
+priv const KEYBOARD: std.sys.Token = std.sys.Token { raw: 1 }
+priv const SIGNALS: std.sys.Token = std.sys.Token { raw: 2 }
+
+/// The standard input.
+priv const INPUT: i32 = 0
+
+pub fn Doors.open(address: std.sys.SocketAddr) -> Doors needs { std.sys.Net, std.sys.Poll, std.sys.Signals } fails { std.sys.IoError } {
+    let socket = net.Socket.open(address)?
+    errdefer net.Socket.close(move socket)
+    let signals = std.sys.Signals.open([.Int, .Term])?
+    errdefer { std.sys.Signals.close(move signals) ?? {} }
+    let poller = std.sys.Poll.open()?
+    errdefer { std.sys.Poll.close(mut poller) ?? {} }
+    let readable = std.sys.Interest.of(.Readable)
+    socket.watch(mut poller, NETWORK)?
+    if std.sys.Signals.poll_fd(signals) is .Some(fd) { std.sys.Poll.register_fd(mut poller, fd, SIGNALS, readable)? }
+    // Without a terminal or a pipe there, nobody types anything, and the server is as good.
+    std.sys.Poll.register(mut poller, INPUT, KEYBOARD, readable) ?? {}
+    Doors { socket: move socket, signals: move signals, poller, packet: std.bytes.Bytes.new(), typed: std.bytes.Bytes.new() }
+}
+
+pub fn Doors.close(move d: Doors) needs { std.sys.Net, std.sys.Poll, std.sys.Signals } {
+    let Doors { socket, signals, poller, .. } = move d
+    // Nothing is left to do for whoever hears that this failed.
+    std.sys.Poll.close(mut poller) ?? {}
+    std.sys.Signals.close(move signals) ?? {}
+    net.Socket.close(move socket)
+}
+
+pub fn Doors.port(d: Doors) -> u16 needs { std.sys.Net } fails { std.sys.IoError } { d.socket.port()? }
+
+/// Waits until something comes, but at most so many nanoseconds. The packets are for `next_packet`.
+pub fn Doors.wait(mut d: Doors, nanoseconds: u64) -> Arrival needs { std.sys.Poll, std.sys.Signals, std.sys.Stdio } fails { std.sys.IoError } {
+    let arrival = Arrival {}
+    let _ = std.sys.Poll.wait(mut d.poller, mut d.events, .Some(nanoseconds))?
+    for event in d.events {
+        if event.token == SIGNALS && std.sys.Signals.try_recv(d.signals)? is .Some(_) { arrival.is_end = true }
+        if event.token != KEYBOARD { continue }
+        if std.sys.Stdio.read_in(mut d.typed)? == 0 {
+            // Nobody will type any more.
+            std.sys.Poll.deregister(mut d.poller, INPUT)?
+        }
+    }
+    while std.bytes.find_byte_opt(d.typed.view_of(), '\n') is .Some(end) {
+        arrival.lines.push(std.text.from_utf8_lossy(d.typed.view_of()[..end]))
+        let rest = d.typed.view_of()[end + 1..].to_vec()
+        d.typed.clear()
+        d.typed.push_bytes(rest)
+    }
+    arrival
+}
+
+/// The next packet that has come in, and who sent it.
+pub fn Doors.next_packet(mut d: Doors) -> Option<(std.sys.SocketAddr, Vec<u8>)> needs { std.sys.Net } {
+    let from = d.socket.receive(mut d.packet)?
+    .Some((from, d.packet.view_of().to_vec()))
+}
+
+/// Sends what waits in `host`.
+pub fn Doors.send(d: Doors, mut host: net.Host) needs { std.sys.Net } {
+    for letter in host.take_letters() { d.socket.send(letter.to, letter.bytes) }
+}

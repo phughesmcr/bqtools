@@ -16,6 +16,7 @@ A mod or a level that works with other tools and engines has to work here. Elsew
 | [mp3](pkg/mp3/README.md#differences) | `ffmpeg` | Sound that is too loud is cut off at the loudest number |
 | [protocol](pkg/protocol/README.md#differences) | Quake | A number that is too large becomes the largest, not a small one |
 | [net](pkg/net/README.md#differences) | Quake and QuakeSpasm | A stranger costs a server no memory until it has proved that it's there |
+| [serve](pkg/serve/README.md#differences) | Quake and QuakeSpasm | Whoever loses the connection stands still, and doesn't run off a ledge |
 | [particles](pkg/particles/README.md#differences) | FTEQW | A spark flies the same way at any number of frames a second |
 | [mapc](pkg/mapc/README.md#differences) | ericw-tools | Nothing is drawn inside of solid |
 | [vis](pkg/vis/README.md#differences) | id's `vis` | If you see me, I see you |

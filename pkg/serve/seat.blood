@@ -1,0 +1,144 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Follows sv_main.c, sv_user.c and host_cmd.c in Quake and QuakeSpasm. Copyright id Software and others: see COPYRIGHT.
+
+/// A player on another machine, from the connection up to the game.
+namespace serve
+
+struct Seat {
+    /// The number of the connection.
+    player: u64
+    entity: qcvm.Entity
+    stage: Stage
+    /// What has to arrive.
+    sure: Mail
+    /// What the player may still ask for.
+    limiter: ratelimit.Limiter
+    /// When the player came, and last did something.
+    joined: u64
+    moved: u64
+    /// Whether that was after the last frame.
+    is_fresh: bool = false
+    /// How many seconds go by until an answer from the player is here.
+    delay: f32 = 0.0
+    /// The level's time when the program last turned the player's head.
+    turned: f32 = 0.0
+}
+
+/// How far the player's machine is with the level. Each step follows from what it says, once and in order.
+@derive(Copy, Eq)
+enum Stage {
+    /// It must first be done with the last level.
+    Waiting { until: u64 }
+    /// It loads the level, and says `prespawn` after that.
+    Loading
+    /// It knows what everything looks like, and says who the player is, and then `spawn`.
+    Settling
+    /// The player is in the level. It says `begin` once it shows it.
+    Entered
+    Playing
+}
+
+/// A portion of what has to arrive. id's Quake has no room for more.
+priv const PORTION: u64 = 8000
+
+/// How often a player may ask for something: ten times a second, after a first forty.
+priv const REQUESTS: ratelimit.Config = ratelimit.Config.per_second(10, 40)
+
+/// How much of that it takes to say something that others hear.
+priv const TALK_COST: u64 = 10
+
+/// A player who does nothing for so long has lost the connection, and stands still.
+priv const STILL_AFTER: u64 = net.SECOND / 2
+
+fn Seat.new(player: u64, entity: qcvm.Entity, kind: protocol.Protocol, now: u64) -> Seat {
+    Seat {
+        player, entity, joined: now, moved: now
+        stage: .Waiting { until: now }, sure: Mail.new(kind, PORTION), limiter: ratelimit.Limiter.new(REQUESTS)
+    }
+}
+
+/// Whether the player hears what goes on.
+fn Seat.is_inside(seat: Seat) -> bool { seat.stage is .Entered | .Playing }
+
+fn Seat.print(mut seat: Seat, text: str) { seat.sure.add(.Print { text: std.bytes.of_str(text) }) }
+
+/// Has the player's machine load the level.
+fn Seat.greet(mut seat: Seat, o: Opening) {
+    seat.sure.add(.Welcome(o.welcome.clone()))
+    seat.sure.add(.Music { track: o.track, next: o.track })
+    seat.sure.add(.Camera { entity: seat.entity.index })
+    seat.sure.add(.Signon(1))
+    seat.stage = .Loading
+}
+
+/// Says what everything in the level looks like at first.
+fn Seat.settle(mut seat: Seat, o: Opening) {
+    for (entity, look) in o.baselines.entries() { seat.sure.add(.Baseline { entity, look }) }
+    seat.sure.add(.Signon(2))
+    seat.stage = .Settling
+}
+
+/// Tells a player who has just entered the level about everything that happened there before.
+fn Seat.enter(mut seat: Seat, server: qcserver.Server, o: Opening, translation: engine.Translation) {
+    seat.sure.add(.Time(server.vm.time.to_f32()))
+    for news in news_of([], scores_of(server)) { seat.sure.add(news) }
+    for event in server.lasting_events() {
+        for notice in o.notices(event, translation) { seat.take(notice, server.vm.time.to_f32()) }
+    }
+    let progress = server.progress()
+    for (stat, value) in [
+        (protocol.STAT_SECRETS, progress.secrets), (protocol.STAT_MONSTERS, progress.monsters)
+        (protocol.STAT_FOUND, progress.found), (protocol.STAT_KILLED, progress.killed)
+    ] { seat.sure.add(.Stat { stat, value }) }
+    seat.sure.add(.Signon(3))
+    seat.stage = .Entered
+}
+
+/// Passes on a notice that has to arrive, if it's for this player.
+fn Seat.take(mut seat: Seat, notice: Notice, time: f32) {
+    if !notice.is_sure || !seat.is_for(notice) { return }
+    match notice.message {
+        .Turn { .. } => {
+            seat.turned = time
+            seat.sure.add(notice.message)
+        }
+        // The world stands for the player's own eyes.
+        .Camera { entity: 0 } => seat.sure.add(.Camera { entity: seat.entity.index })
+        _ => seat.sure.add(notice.message)
+    }
+}
+
+fn Seat.is_for(seat: Seat, notice: Notice) -> bool { (notice.to ?? seat.entity) == seat.entity }
+
+/// Whether the player may ask for this now.
+fn Seat.may_ask(mut seat: Seat, verb: str, now: u64) -> bool {
+    let is_heard = verb == "say" || verb == "say_team" || verb == "tell" || verb == "name" || verb == "kill"
+    if seat.limiter.allow_n(now, if is_heard && seat.stage is .Playing { TALK_COST } else { 1 }) { return true }
+    if seat.limiter.allow(now) { seat.print("Not so fast\n") }
+    false
+}
+
+/// Does what the player's machine says about the controls.
+fn Seat.steer(mut seat: Seat, mut server: qcserver.Server, m: protocol.Move, now: u64) fails { qcvm.Fault.Kind } {
+    if !(seat.stage is .Playing) { return }
+    let before = server.input(seat.entity)?
+    let delay = server.vm.time.to_f32() - m.time
+    if delay >= 0.0 && delay < 10.0 { seat.delay += (delay - seat.delay) / 8.0 }
+    server.set_input(seat.entity, qcserver.Input {
+        // Until the player's machine has heard that the head was turned, it goes on about the old angles.
+        angles: if m.time < seat.turned { before.angles } else { qcvm.vec3(m.angles.x, m.angles.y, m.angles.z) }
+        forward: m.forward, side: m.side, up: m.up
+        // A key that was down for less than a frame counts.
+        fire: m.fire || seat.is_fresh && before.fire
+        jump: m.jump || seat.is_fresh && before.jump
+        impulse: if m.impulse == 0 { before.impulse } else { m.impulse }
+    })?
+    seat.moved = now
+    seat.is_fresh = true
+}
+
+/// Lets go of the controls of a player from whom nothing comes.
+fn Seat.rest(seat: Seat, mut server: qcserver.Server, now: u64) fails { qcvm.Fault.Kind } {
+    if !(seat.stage is .Playing) || now < seat.moved + STILL_AFTER { return }
+    server.set_input(seat.entity, qcserver.Input { angles: server.input(seat.entity)?.angles })?
+}

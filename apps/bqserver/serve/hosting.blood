@@ -1,0 +1,154 @@
+/// `bqserver serve`: a game for players on other machines.
+namespace bqserver
+
+/// What a server needs of the machine that it runs on, apart from files and somewhere to print.
+pub bundle Machine = { std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Signals }
+
+/// What the game should be like.
+pub struct Offer {
+    pub map: std.path.OsPath
+    /// The program, if it isn't the one that comes with the level.
+    pub program: Option<std.path.OsPath> = .None
+    pub players: u64 = 8
+    pub is_deathmatch: bool = false
+    /// Console commands to run before the first level.
+    pub commands: Vec<str> = []
+    /// What lists of servers show.
+    pub name: str = "bqserver"
+    pub kind: protocol.Protocol = protocol.RMQ
+    pub address: std.sys.SocketAddr
+}
+
+/// A game that's open to others.
+pub struct Hosting {
+    pub game: engine.Game
+    pub service: serve.Service
+    pub is_over: bool = false
+    /// What has gone wrong on this level, so that nobody has to read it in every frame.
+    priv known: Set<str> = Set.new()
+}
+
+/// As often as id's Quake draws at most. A shorter frame would change how the game plays, and with a longer one, players
+/// see what they do later.
+priv const FRAMES: u64 = 72
+
+/// A server that fell behind by this much, or slept, doesn't catch up.
+priv const MOST_BEHIND: u64 = 100 * net.MILLISECOND
+
+/// How many packets to take between two frames. More than this can only be an attack, and the game has to go on.
+priv const MOST_PACKETS: u64 = 2000
+
+/// Runs the server until whoever started it ends it.
+pub fn serve_game(offer: Offer) needs { Machine, std.sys.Fs, std.sys.Stdio, qcvm.Console } fails { std.sys.IoError, CliError } {
+    let secret = std.crypto.SipKey.random() catch {
+        std.os.Errno { .. } => fail CliError { why: "the system has no random numbers" }
+    }
+    let h = Hosting.open(offer, secret)?
+    let doors = Doors.open(offer.address)?
+    defer Doors.close(move doors)
+    h.service.host.address = offer.address.with_port(doors.port()?)
+    std.sys.Stdio.write_out("${h.game.map} is open to ${offer.players} players on ${h.service.host.address.text()}. Type help for the commands.\n")?
+    h.run(mut doors)?
+    h.close(std.sys.Clock.now())
+    doors.send(mut h.service.host)
+}
+
+/// Starts the game on its first level.
+pub fn Hosting.open(offer: Offer, secret: std.crypto.SipKey) -> Hosting needs { std.sys.Fs, qcvm.Console } fails { CliError } {
+    let .Some(program) = if offer.program is .Some(_) { offer.program.clone() } else { engine.find_program(offer.map) } else {
+        fail CliError.about(offer.map, "no program comes with this level, so name one with --program")
+    }
+    let game = engine.Game.new(open_program(program)?, engine.GameFiles.new(program, offer.map))
+    try {
+        for command in offer.commands { game.server.command(std.bytes.of_str(command))? }
+    } catch {
+        kind => fail CliError { why: kind.message() }
+    }
+    let _ = game.server.set_max_players(offer.players)
+    game.server.add_host_commands([command.name() for command in AdminCommand.values()])
+    // With neither of them, it would be a game for one, in which everybody starts over after each death.
+    let is_chosen = game.server.setting_text("deathmatch") != "0" || game.server.setting_text("coop") != "0"
+    if !is_chosen { game.server.change_setting(if offer.is_deathmatch { "deathmatch" } else { "coop" }, "1") }
+    let host = net.Host.new(secret, offer.name, offer.address, offer.players, serve.sizes(offer.kind))
+    try {
+        let _ = game.enter(engine.level_name(offer.map))?
+        let translation = game.read_translation()?
+        let service = serve.Service.new(move host, offer.kind, game.server, game.map, move translation) catch {
+            kind => fail engine.Error.Program { map: game.map.clone(), kind }
+        }
+        Hosting { game, service }
+    } catch {
+        e => fail CliError { why: e.message() }
+    }
+}
+
+priv fn Hosting.run(mut h: Hosting, mut doors: Doors) needs { Machine, std.sys.Fs, std.sys.Stdio, qcvm.Console } fails { std.sys.IoError } {
+    let next = std.sys.Clock.now()
+    while !h.is_over {
+        // While nobody plays, the game stands still.
+        let now = std.sys.Clock.now()
+        let arrival = doors.wait(if h.service.is_empty() { net.SECOND } else if next > now { next - now } else { 0 })?
+        for line in arrival.lines { std.sys.Stdio.write_out(h.obey(line))? }
+        if arrival.is_end { h.is_over = true }
+        now = std.sys.Clock.now()
+        for _ in 0..MOST_PACKETS {
+            let .Some((from, packet)) = doors.next_packet() else { break }
+            h.service.host.receive(now, from, packet)
+        }
+        if h.service.is_empty() || now >= next {
+            for line in h.step(now) { std.sys.Stdio.write_out("$line\n")? }
+            next = std.num.max(next + net.SECOND / FRAMES, now.saturating_sub(MOST_BEHIND))
+        }
+        doors.send(mut h.service.host)
+    }
+}
+
+/// Runs a frame, if anybody is there to play. Returns what whoever runs the server should know.
+pub fn Hosting.step(mut h: Hosting, now: u64) -> Vec<str> needs { std.sys.Fs, qcvm.Console } {
+    h.service.hear(mut h.game.server, now)
+    let failures = std.mem.take(mut h.service.failures)
+    let news = h.service.take_log()
+    if !h.service.is_empty() {
+        try { failures.append_move(h.game.frame(1.0 / FRAMES.to_f64())?) } catch {
+            e => h.report(e.message(), mut news)
+        }
+    }
+    for failure in failures { h.report(failure.fault.kind.message(), mut news) }
+    let events = h.game.server.take_events()
+    for event in events {
+        if event is .HostCommand { text } { news.push("unknown command: ${serve.readable(text).trim()}") }
+    }
+    h.service.tell(h.game.server, events, now)
+    if h.game.wanted_level() is .Some(map) { h.go_to(map, now, mut news) }
+    news
+}
+
+/// Takes everyone to another level. If there's none of this name, they stay, and start over if this one was at its end.
+priv fn Hosting.go_to(mut h: Hosting, map: str, now: u64, mut news: Vec<str>) needs { std.sys.Fs, qcvm.Console } {
+    let loaded = h.game.enter(map) catch {
+        e => {
+            news.push(e.message())
+            if h.game.server.is_over() && map != h.game.map { h.go_to(h.game.map.clone(), now, mut news) }
+            return
+        }
+    }
+    news.push("-- $map")
+    h.known.clear()
+    for failure in loaded.failures { h.report(failure.fault.kind.message(), mut news) }
+    h.service.enter(h.game.server, map, now) catch {
+        kind => h.report(kind.message(), mut news)
+    }
+}
+
+priv fn Hosting.report(mut h: Hosting, why: str, mut news: Vec<str>) { if h.known.insert(why.clone()) { news.push("fault: $why") } }
+
+/// Tells everyone that the server ends.
+pub fn Hosting.close(mut h: Hosting, now: u64) needs { qcvm.Console } {
+    for e in h.game.server.joined_players() { let _ = h.service.dismiss(mut h.game.server, e, "The server has ended") }
+    h.service.host.tick(now)
+}
+
+/// The console of a server. Strangers' names and words end up here, and mustn't tell the terminal what to do.
+pub layer ServerConsole: qcvm.Console needs { std.sys.Stdio } {
+    fn print(text: [u8]) fails { std.sys.IoError } { std.sys.Stdio.write_out(serve.readable(text))? }
+}

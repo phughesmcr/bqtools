@@ -2,7 +2,7 @@
 
 The rules of Quake around [qcvm](../qcvm/README.md), as a library: levels, monsters, physics, doors, weapons and players. It draws nothing, plays no sound and opens no file. Its host gives it levels and what players do, and gets back what they see, as values, and what happens, as events.
 
-[bqwindow](../../apps/bqwindow/README.md) plays it in a window, [bqclient](../../apps/bqclient/README.md) in a terminal, and [bqserver](../../apps/bqserver/README.md) runs id Software's levels without a screen. It has no network. The rerelease's texts leave it as the program sends them, for the host to put into words.
+[bqwindow](../../apps/bqwindow/README.md) plays it in a window, [bqclient](../../apps/bqclient/README.md) in a terminal, and [bqserver](../../apps/bqserver/README.md) runs id Software's levels without a screen. It opens no connections: [serve](../serve/README.md) does that for players on other machines. The rerelease's texts leave it as the program sends them, for the host to put into words.
 
 ## Using it
 

@@ -27,6 +27,7 @@ The stops below go from the outside in. Each names the files, what they do, and 
 | Folder in `bqserver` | What's in it |
 |---|---|
 | `cli/` | The command line, and a small host for the server |
+| `serve/` | A server that others join, and what whoever runs it can type |
 | `compare/` | How it tells whether two programs play the same |
 
 | Folder in `play` | What's in it |
@@ -165,7 +166,7 @@ Good ones to start with:
 1. In `pkg/qcvm/machine/loop.blood`, swap the `a` and `b` of `.SubF` and run `blood test -k "expressions come"`. The test finds a big expression that goes wrong, and shows you a small one.
 2. In `pkg/qcserver/game/settings.blood`, set `sv_gravity` to 100 and run `blood test`. Which tests notice?
 3. Add a command to `pkg/qcserver/game/player_commands.blood` that heals the player, and a test beside the others in `pkg/qcserver/game/commands_tests.blood`.
-4. Add a variant to `Event`. The compiler stops at six functions, whose `match`es name every one: `Event.text_len`, `Event.lasts` and `Event.as_message` in `qcserver`, `Client.take` in `play`, and `describe_event` and `print_texts` in `bqserver`. Give the last one a `_` at its end, and it stops at five. What would you no longer hear about?
+4. Add a variant to `Event`. The compiler stops at seven functions, whose `match`es name every one: `Event.text_len`, `Event.lasts` and `Event.as_message` in `qcserver`, `Opening.notices` in `serve`, `Client.take` in `play`, and `describe_event` and `print_texts` in `bqserver`. Give the last one a `_` at its end, and it stops at six. What would you no longer hear about?
 
 ## Notes on Blood 0.0.22
 

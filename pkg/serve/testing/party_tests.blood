@@ -1,0 +1,176 @@
+/// A server and its players in one place, for the tests: every packet goes straight to the other side.
+namespace serve
+
+/// A game with players on other machines.
+struct Party {
+    server: qcserver.Server
+    service: Service
+    machines: Vec<Machine> = []
+    now: u64 = net.SECOND
+    failures: u64 = 0
+}
+
+/// A player's machine, which does what Quake does with the messages.
+pub struct Machine {
+    guest: net.Guest
+    pub address: std.sys.SocketAddr
+    kind: protocol.Protocol = protocol.NETQUAKE
+    name: str
+    /// How far it is with joining: 4 is in the game.
+    pub signon: u8 = 0
+    welcome: Option<protocol.Welcome> = .None
+    baselines: Map<u32, protocol.Look> = Map.new()
+    /// What it sees in the last frame.
+    time: f32 = 0.0
+    looks: Map<u32, protocol.Look> = Map.new()
+    status: Option<protocol.Status> = .None
+    /// Everything else that the server said, oldest first.
+    heard: Vec<protocol.Message> = []
+    /// What the player does. Its time is that of the last frame.
+    move_: protocol.Move = protocol.Move { time: 0.0, angles: bsp.vec3(0.0, 0.0, 0.0) }
+    pub is_over: bool = false
+    /// Whether the server said something that comes later or earlier.
+    is_confused: bool = false
+}
+
+priv const FRAME: f64 = 0.02
+
+/// A server for `places` players on the level `start`, with nobody there yet.
+fn party(kind: protocol.Protocol, places: u64) -> Party needs { qcvm.Console } fails { progs.Error, bsp.Error, qcvm.Fault.Kind } {
+    let server = qcserver.Server.new(progs.Program.from_bytes(qcserver.game_program(.WithPlayers).finish())?)
+    assert server.set_max_players(places)
+    let _ = server.enter_level("start", level()?)?
+    let _ = server.take_events()
+    let host = net.Host.new(std.crypto.SipKey.from_bytes([7; 16]), "Test", std.sys.SocketAddr.localhost(26_000), places, sizes(kind))
+    Party { service: Service.new(move host, kind, server, "start", engine.Translation.none())?, server }
+}
+
+/// Somebody at the machine at `address` asks to join the server.
+pub fn Machine.new(name: str, address: std.sys.SocketAddr, server: std.sys.SocketAddr) -> Machine {
+    Machine { guest: net.Guest.new(server, sizes(protocol.RMQ)), address, name: name.clone() }
+}
+
+fn level() -> qcserver.Level fails { bsp.Error } { qcserver.Level.from_bytes(qcserver.room_bytes(qcserver.WORLDSPAWN))? }
+
+/// Somebody at a machine of their own asks to join.
+fn Party.invite(mut p: Party, name: str) {
+    let address = std.sys.SocketAddr.localhost(4000 + p.machines.len().to_u16())
+    p.machines.push(Machine.new(name, address, p.service.host.address))
+}
+
+/// Lets some frames go by.
+fn Party.run(mut p: Party, frames: u64) needs { qcvm.Console } fails { qcvm.Fault.Kind } {
+    for _ in 0..frames {
+        p.now += 20 * net.MILLISECOND
+        speak(mut p.machines, mut p.service.host, p.now)
+        p.service.hear(mut p.server, p.now)
+        p.failures += p.server.frame(FRAME)?.len()
+        p.tell()
+    }
+}
+
+/// Has the service tell what happened, and brings it to the machines.
+fn Party.tell(mut p: Party) {
+    p.service.tell(p.server, p.server.take_events(), p.now)
+    listen(mut p.machines, mut p.service.host, p.now)
+}
+
+/// Runs a frame of each machine, and brings what it says to the server.
+pub fn speak(mut machines: Vec<Machine>, mut host: net.Host, now: u64) {
+    for machine in mut machines {
+        machine.think(now)
+        for packet in machine.guest.take_packets() { host.receive(now, machine.address, packet) }
+    }
+}
+
+/// Brings to each machine what the server has for it.
+pub fn listen(mut machines: Vec<Machine>, mut host: net.Host, now: u64) {
+    for letter in host.take_letters() {
+        for machine in mut machines {
+            if machine.address == letter.to { machine.guest.receive(now, host.address, letter.bytes) }
+        }
+    }
+}
+
+/// Runs a frame of the player's machine.
+priv fn Machine.think(mut m: Machine, now: u64) {
+    m.guest.tick(now)
+    for news in m.guest.take_news() {
+        match news {
+            .Welcome => {}
+            .Message { bytes } | .Loose { bytes } => m.read(bytes)
+            .Over(_) => m.is_over = true
+        }
+    }
+    if m.signon == 4 {
+        m.move_.time = m.time
+        let w = protocol.Writer.new(m.kind)
+        w.push_request(.Move(m.move_))
+        m.guest.send_loose(w.bytes)
+        m.move_.impulse = 0
+    }
+}
+
+priv fn Machine.read(mut m: Machine, bytes: [u8]) {
+    let r = protocol.Reader.new(m.kind, bytes)
+    loop {
+        let .Ok(.Some(message)) = try r.next() else { return }
+        m.hear(message)
+        m.kind = r.protocol
+    }
+}
+
+priv fn Machine.hear(mut m: Machine, message: protocol.Message) {
+    match message {
+        .Command { text } => m.obey(std.text.from_utf8_lossy(text).trim())
+        .Welcome(welcome) => {
+            if m.signon != 0 { m.is_confused = true }
+            m.welcome = .Some(welcome.clone())
+            m.baselines = Map.new()
+        }
+        .Signon(stage) => {
+            // QuakeSpasm quits if one comes out of order.
+            if stage != m.signon + 1 { m.is_confused = true }
+            m.signon = stage
+            match stage {
+                1 => m.say("prespawn")
+                2 => for command in ["name \"${m.name}\"", "color 4 5", "spawn "] { m.say(command) }
+                _ => {
+                    m.say("begin")
+                    m.signon = 4
+                }
+            }
+        }
+        .Baseline { entity, look } => m.baselines.insert(entity, look)
+        .Time(time) => {
+            m.time = time
+            m.looks = Map.new()
+        }
+        .Status(status) => m.status = .Some(status.clone())
+        .Update { entity, changes } => m.looks.insert(entity, (m.baselines.lookup(entity) ?? protocol.Look {}).with(changes))
+        .Disconnect => m.is_over = true
+        .Nothing => {}
+        other => m.heard.push(other.clone())
+    }
+}
+
+priv fn Machine.obey(mut m: Machine, command: str) {
+    if command == "reconnect" { m.signon = 0 }
+    if (try std.text.strip_prefix(command, "cmd ")).ok() is .Some(rest) { m.say(rest) }
+}
+
+/// Sends a command to the server.
+pub fn Machine.say(mut m: Machine, command: str) {
+    let w = protocol.Writer.new(m.kind)
+    w.push_request(.Command { text: std.bytes.of_str(command) })
+    m.guest.send(w.bytes)
+}
+
+/// All text that the player got to read since the last call.
+pub fn Machine.take_prints(mut m: Machine) -> str {
+    let text = ""
+    for message in std.mem.take(mut m.heard) {
+        if message is .Print { text: line } { text.push(std.text.from_utf8_lossy(line)) }
+    }
+    text
+}

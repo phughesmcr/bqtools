@@ -1,0 +1,140 @@
+/// Tests of a server that others join, with files in memory and packets that go straight to the other side.
+namespace bqserver
+
+priv bundle LevelsInMemory = { std.sys.MemFs, qcvm.Console.Null }
+
+/// A server, and those who play there.
+priv struct Evening {
+    h: Hosting
+    machines: Vec<serve.Machine> = []
+    now: u64 = net.SECOND
+    /// What whoever runs the server has read since the last look.
+    news: Vec<str> = []
+}
+
+/// Opens a server on the level `start`, where there's also a level `next`.
+priv fn open(offer: Offer) -> Evening needs { std.sys.Fs, qcvm.Console } fails { std.sys.IoError, CliError } {
+    std.sys.Fs.make_dir_all("/id1/maps")?
+    for name in ["start", "next"] { std.sys.Fs.write("/id1/maps/$name.bsp", qcserver.room_bytes(qcserver.WORLDSPAWN))? }
+    std.sys.Fs.write("/id1/progs.dat", qcserver.game_program(.WithPlayers).finish())?
+    Evening { h: Hosting.open(offer, std.crypto.SipKey.from_bytes([7; 16]))? }
+}
+
+priv fn offer() -> Offer { Offer { map: std.path.OsPath.from_str("/id1/maps/start.bsp"), address: std.sys.SocketAddr.localhost(26_000) } }
+
+priv fn Evening.invite(mut v: Evening, name: str, address: str) fails { std.Malformed } {
+    v.machines.push(serve.Machine.new(name, std.sys.SocketAddr.parse(address)?, v.h.service.host.address))
+}
+
+/// Lets a second go by.
+priv fn Evening.wait(mut v: Evening) needs { std.sys.Fs, qcvm.Console } {
+    for _ in 0..FRAMES {
+        v.now += net.SECOND / FRAMES
+        serve.speak(mut v.machines, mut v.h.service.host, v.now)
+        v.news.append_move(v.h.step(v.now))
+        serve.listen(mut v.machines, mut v.h.service.host, v.now)
+    }
+}
+
+test "players join a game that waits for them, and go on together" {
+    provide { LevelsInMemory } {
+        let v = open(offer())?
+        v.wait()
+        let start = v.h.game.server.vm.time
+        v.wait()
+        assert v.h.game.server.vm.time == start
+        v.invite("Ann", "10.0.0.1:4000")?
+        v.invite("Bob", "10.0.0.2:4000")?
+        v.wait()
+        assert v.h.game.server.vm.time > start && v.h.game.server.players().len() == 2
+        assert v.h.obey("changelevel next") == ""
+        v.wait()
+        v.wait()
+        assert v.h.game.map == "next" && v.news.contains("-- next") && v.h.game.server.players().len() == 2
+        for m in v.machines { assert m.signon == 4 && !m.is_over }
+    }
+}
+
+test "a level that nobody has changes nothing" {
+    provide { LevelsInMemory } {
+        let v = open(offer())?
+        v.invite("Ann", "10.0.0.1:4000")?
+        v.wait()
+        let _ = v.h.obey("changelevel nowhere")
+        v.wait()
+        assert v.h.game.map == "start" && v.h.game.server.players().len() == 1 && v.machines[0].signon == 4
+        assert v.news.any { line => line.contains("nowhere") }
+    }
+}
+
+test "everyone plays together, unless whoever opens the game says otherwise" {
+    provide { LevelsInMemory } {
+        for (offer, coop, deathmatch) in [
+            (offer(), "1", "0"), (Offer { is_deathmatch: true, ..offer() }, "0", "1"), (Offer { commands: ["deathmatch 3"], ..offer() }, "0", "3")
+        ] {
+            let v = open(offer.clone())?
+            assert v.h.game.server.setting_text("coop") == coop && v.h.game.server.setting_text("deathmatch") == deathmatch
+        }
+    }
+}
+
+test "whoever runs the server can see who plays, talk to them, and show them out" {
+    provide { LevelsInMemory } {
+        let v = open(offer())?
+        v.invite("Ann", "10.0.0.1:4000")?
+        v.invite("Bob", "10.0.0.2:4000")?
+        v.wait()
+        v.wait()
+        let status = v.h.obey("status")
+        assert status.contains("#1       Ann, 0 frags, ") && status.contains("10.0.0.2:4000")
+        let _ = v.machines[0].take_prints()
+        assert v.h.obey("say \"good evening\"") == "" && v.h.obey("SAY all") == ""
+        v.wait()
+        assert v.machines[0].take_prints() == "\u{1}[console] good evening\n\u{1}[console] all\n"
+
+        assert v.h.obey("kick Eve") == "there is no \"Eve\" here\n" && v.h.obey("kick #7") == "there is no \"#7\" here\n"
+        assert v.h.obey("kick #1 Good night") == ""
+        v.wait()
+        assert v.machines[0].is_over && v.machines[0].take_prints().contains("Good night") && !v.machines[1].is_over
+        assert v.h.game.server.players() == [qcvm.Entity.at(2)]
+    }
+}
+
+test "nobody comes in from a banned address, until they may again" {
+    provide { LevelsInMemory } {
+        let v = open(offer())?
+        v.invite("Ann", "10.0.0.1:4000")?
+        v.wait()
+        assert v.h.obey("ban ann") == "10.0.0.1 is banned\n"
+        v.wait()
+        assert v.machines[0].is_over && v.h.service.is_empty()
+        v.invite("Ann", "10.0.0.1:4001")?
+        v.invite("Bob", "10.0.0.2:4000")?
+        v.wait()
+        assert v.machines[1].signon == 0 && v.machines[2].signon == 4
+        assert v.h.obey("unban 10.0.0.1") == "" && v.h.obey("unban Ann") == "\"Ann\" isn't an address\n"
+        v.invite("Ann", "10.0.0.1:4002")?
+        v.wait()
+        assert v.machines[3].signon == 4
+    }
+}
+
+test "the rest of what's typed is for the game, and quit ends it" {
+    provide { LevelsInMemory } {
+        let v = open(offer())?
+        v.invite("Ann", "10.0.0.1:4000")?
+        v.wait()
+        assert v.h.obey("") == "" && v.h.obey("fraglimit 20") == ""
+        assert v.h.game.server.setting_text("fraglimit") == "20"
+        // Ann didn't type this.
+        assert v.h.obey("kill") == "" && v.h.obey("flibber") == ""
+        v.wait()
+        assert v.news.contains("unknown command: kill") && v.news.contains("unknown command: flibber")
+        assert v.h.obey("help").contains("changelevel NAME") && !v.h.is_over
+        assert v.h.obey("quit") == "" && v.h.is_over
+        v.h.close(v.now)
+        serve.listen(mut v.machines, mut v.h.service.host, v.now)
+        v.wait()
+        assert v.machines[0].is_over && v.machines[0].take_prints().contains("The server has ended")
+    }
+}

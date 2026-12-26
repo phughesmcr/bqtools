@@ -1,8 +1,8 @@
 # bqserver
 
-Runs id Software's levels without a screen: monsters, physics, doors, weapons and a player. The game itself is a library, [qcserver](../../pkg/qcserver/README.md), which says how it differs from FTEQW. Another, [engine](../../pkg/engine/README.md), finds its files and takes it from level to level. This is the command around them, which follows a script and prints what came of it.
+Runs Quake's levels without a screen: monsters, physics, doors, weapons and players. With `serve`, others play there over a network. The game itself is a library, [qcserver](../../pkg/qcserver/README.md), which says how it differs from FTEQW. Another, [engine](../../pkg/engine/README.md), finds its files and takes it from level to level. A third, [serve](../../pkg/serve/README.md), is for players on other machines. This is the command around them.
 
-It's here as a test of the tools: a game that was compiled or translated should play the same as the original. It isn't a server to play on.
+The other commands are a test of the tools: a game that was compiled or translated should play the same as the original. They follow a script, and print what came of it.
 
 ```bash
 blood build bqserver.main
@@ -10,6 +10,7 @@ blood build bqserver.main
 
 | Command | What it does |
 |---|---|
+| `bqserver serve MAP` | Opens a game to others: see [below](#a-server-to-play-on) |
 | `bqserver map FILE MAP [SECONDS]` | Runs a level without a player |
 | `bqserver play FILE MAP [SCRIPT] [--saves DIR]` | Runs a level with a player that follows a script |
 | `bqserver check FILE PAK [SECONDS]` | Runs every level in a PAK, several at once, and says which ones had faults |
@@ -36,7 +37,39 @@ With `--saves DIR`, a script can also have `3 save NAME` and `9 load NAME`, for 
 
 `map`, `play` and `check` exit with status 1 if the program had faults.
 
-There is room for one player, or up to 16 after `maxplayers`, which has to come before the first level.
+In a script there is room for one player, or up to 16 after `maxplayers`, which has to come before the first level.
+
+## A server to play on
+
+```text
+$ bqserver serve id1/pak0.pak:maps/e1m1.bsp
+e1m1 is open to 8 players on 0.0.0.0:26000. Type help for the commands.
+somebody joins from 192.168.1.20:52793
+Ann entered the game
+status
+level    e1m1
+#1       Ann, 0 frags, 0 minutes, 192.168.1.20:52793
+```
+
+Players join from QuakeSpasm or FTEQW with `connect ADDRESS` in their console, and need the same game files. Over the internet, your router has to pass on UDP port 26000.
+
+| Option | |
+|---|---|
+| `--deathmatch` | Everyone against everyone. Without it, they play together |
+| `--players NUMBER` | How many can play: 8, or up to 16 |
+| `--name TEXT` | What lists of servers show |
+| `--command COMMAND` | A console command to run first, such as `'skill 2'` or `'fraglimit 20'`. It can be repeated |
+| `--program FILE` | The game's program, if it isn't the one beside the level |
+| `--protocol NUMBER` | 999, or 666 for other engines and 15 for id's own Quake |
+| `--address IP:PORT` | Where to listen, such as `127.0.0.1:26000` for this machine alone |
+
+While it runs, it reads commands: `status`, `say`, `kick`, `ban`, `map`, `changelevel`, any setting, and `quit`. `help` has the list, and `kick "Ann" Good night` says why. Players can't use any of these: [serve](../../pkg/serve/README.md#players-are-strangers) says what they can do.
+
+It runs 72 frames a second, and rests while nobody plays. With two players on e1m1, it took about 1% of a core of an M4 Pro, and 58 MB.
+
+- **A level that's missing doesn't end the game.** Everyone stays where they are, and starts over if the level was at its end.
+- **A ban lasts until the server ends**, and is for an address. So it can hit others in the same house.
+- **It isn't on any public list of servers**, and answers those who ask it directly.
 
 ## Do two programs play the same?
 
