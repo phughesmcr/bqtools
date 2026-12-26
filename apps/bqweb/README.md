@@ -68,7 +68,7 @@ We tried it in Chrome 159 on a Mac, without a window: LibreQuake, Quake, a missi
 | [easel.blood](easel.blood) | What the graphics card gets for the view |
 | [crosshair.blood](crosshair.blood) | The mark in the middle of the view |
 | [sharpness.blood](sharpness.blood) | How many pixels the view gets without a card |
-| [keys.blood](keys.blood), [pad.blood](pad.blood) | What a browser says about keys and gamepads, for the game |
+| [keys.blood](keys.blood) | What a browser says about keys, for the game. [grip](../../pkg/grip/README.md) knows what a gamepad does |
 | [parcel.blood](parcel.blood) | Where dropped files go |
 | [page.sh](page.sh) | Puts the page together |
 | [test.mjs](test.mjs) | Plays a level in the module with Node, without Quake's files |

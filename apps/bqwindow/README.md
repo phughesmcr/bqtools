@@ -361,7 +361,7 @@ We tried all of it but a gamepad and such a screen on Ubuntu 24.04 in a containe
 | [window.blood](window.blood) | The window, and the only code that touches it |
 | [keys.blood](keys.blood) | What the window says about its keys, buttons and wheel, for the game |
 | [aim.blood](aim.blood) | How the mouse turns the player's head |
-| [pad.blood](pad.blood), [pads.blood](pads.blood) | What a gamepad does, in the game and in the menu, and which player has which |
+| [pads.blood](pads.blood) | Which player has which gamepad. What it does, in the game and in the menu, is in [grip](../../pkg/grip/README.md) |
 | [panes.blood](panes.blood) | Which part of the window each player has |
 | [full.blood](full.blood), [size.blood](size.blood) | A full screen, or a window, and how large that is |
 | [flow.blood](flow.blood) | When the next picture may go to the window |
