@@ -120,6 +120,20 @@ Whoever only watches a game changes eyes with the same keys as in QuakeWorld, bu
 - `track` without a name goes to the next player, as in a recording. FTEQW says how to use it.
 - What picks a player by itself, such as `cl_autotrack` or `cl_hightrack`, isn't there.
 
+What the game says, the console and the list of players are in the game's own letters, as in FTEQW, but for these:
+
+- A letter that the game's font lacks, such as an accent or a Cyrillic one, comes from the app, in the same size and colour.
+- `^h` makes a letter darker. In FTEQW it's half see-through. And nothing blinks.
+- A text in the middle that doesn't fit gets smaller letters until it does.
+
+The list of players follows FTEQW's, but for these:
+
+- The colours of a player are beside the frags, and not behind them, where white numbers on a white shirt are hard to read.
+- With teams, each side has a line with all of its frags, and its players below that. In FTEQW the teams are a table of their own. In QuakeWorld the name of the team counts, and in Quake the colour of the trousers. A server of Quake's own kind doesn't say whether there are teams, so there the list has none.
+- Those who only watch are at the end, below a line that says so.
+- Hexen II has other colours for each class, which the list doesn't know, so it shows none there.
+- Of a list that's too long for the window, the last line says how many are missing.
+
 With `chase_active 1`, a camera follows the player. It looks at what the player aims at, as in QuakeSpasm, but for these:
 
 - It stays off the walls and the doors behind the player. In QuakeSpasm it goes through doors, and right up to a wall it sees what's behind.

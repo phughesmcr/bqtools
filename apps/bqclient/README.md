@@ -164,7 +164,7 @@ A recording comes from anywhere, so it can only do what shows or sounds. It can'
 |---|---|---|
 | `T` | `messagemode` | Say something to everyone |
 | `Y` | `messagemode2` | Say something to your team |
-| Tab | `+showscores` | Who plays, how many each has got, and how many milliseconds their packets take. In the terminal, that's `+showscores` on any key |
+| Tab | `+showscores` | Who plays, how many each has got, and how many milliseconds their packets take. With teams, each side comes with its players. In the terminal, that's `+showscores` on any key |
 
 `name Ann` says who you are, and `color 4 12` which shirt and trousers you wear, both from 0 to 13. The config keeps them, and all else that you say about yourself:
 

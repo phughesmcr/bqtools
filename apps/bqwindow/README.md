@@ -192,7 +192,7 @@ We tried the free demos: all three levels of Quake II's from 1997, and the ten o
 
 Its line **Another player** has somebody join [at this screen](#at-one-screen).
 
-`T` and `Y` talk to everyone or to your team, and Tab shows who plays. The console can do all of that as well, and it works [as in bqclient](../bqclient/README.md#with-others). There's also how one key [tells your team](../bqclient/README.md#talking-to-your-team) where you are and how much health you have.
+`T` and `Y` talk to everyone or to your team, and Tab shows who plays, in which colours, and with teams on which side. The console can do all of that as well, and it works [as in bqclient](../bqclient/README.md#with-others). There's also how one key [tells your team](../bqclient/README.md#talking-to-your-team) where you are and how much health you have.
 
 ## At one screen
 
@@ -262,6 +262,7 @@ In a game on another machine, your own `csprogs.dat` does all of that if it's th
 | `viewsize` | 100 | At 110 the row with the weapons makes room for the level, and at 120 all of the bar. `+` and `-` change it |
 | `scr_sbarscale` | 0 | How many pixels a texel of the bar is wide. 0 goes by the size of the window |
 | `scr_menuscale` | 0 | The same for the menu and the pictures at the end of a level |
+| `scr_conscale` | 0 | The same for what the game says, the console and the list of players |
 
 A game without such pictures gets the names and bars.
 
