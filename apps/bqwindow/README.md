@@ -297,6 +297,7 @@ The music is the files `music/track02.ogg` or `track02.mp3` and so on beside the
 |---|---|
 | `music 4` | Play a track over and over. It can also be a name, such as `music boss` |
 | `music 4 6` | Play it once, and then the other one over and over. With `-` for the other one, nothing follows |
+| `music` | Say what plays |
 | `stopmusic` | Stop it, until a level or the game wants another |
 | `cd play 4`, `cd loop 4`, `cd stop` | The same, as Quake had it: once, over and over, and not at all |
 

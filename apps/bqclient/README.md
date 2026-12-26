@@ -133,6 +133,7 @@ Its language is that of [console](../../pkg/console/README.md). These help to tr
 | `sv_gamespeed 0.5` | Have your own game go half as fast, or up to ten times as fast. `slowmo` and `host_timescale` are the same, and below 0.1 it's as fast as life. With guests it always is |
 | `host_framerate 0.05` | Have each of the game's frames take so many seconds, whatever the clock says. 0 goes by the clock again |
 | `developer 1` | Show what the game's program says to its developers over the view too, and not only in the console |
+| `version` | Say which `bqclient` this is |
 | `condump` | Write all that the console has said to `condump.txt`, where the saves go |
 
 ## Saves and the config
@@ -244,7 +245,7 @@ The console then says where the others find you, such as `connect 192.168.1.5`. 
 
 | Command | |
 |---|---|
-| `maxplayers 4` | How many the next level has room for, up to 16. With more than one, it's a deathmatch unless you say otherwise, and `maxplayers 1` is for you alone |
+| `maxplayers 4` | How many the next level has room for, up to 16. With more than one, it's a deathmatch unless you say otherwise, and `maxplayers 1` is for you alone. `maxplayers` says how many it is |
 | `coop 1`, `deathmatch 1`, `teamplay 1` | What kind of game the next `map` is |
 | `skill 2` | How hard the next `map` is, from 0 to 3 |
 | `fraglimit 20`, `timelimit 15` | The level ends after so many kills by one player, or so many minutes. Both count at once |
