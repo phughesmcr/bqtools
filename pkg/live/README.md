@@ -1,6 +1,6 @@
 # live
 
-Waits until somebody saves a file of a game's code, and compiles it, for a game that goes on with it. [bqwindow](../../PLAYING.md#for-those-who-write-mods), [bqclient](../../apps/bqclient/README.md) and [bqserver](../../apps/bqserver/README.md#code-that-changes) do.
+Compiles a game's code each time that somebody saves a file of it. [bqwindow, bqclient](../../PLAYING.md#for-those-who-write-mods) and [bqserver](../../apps/bqserver/README.md#code-that-changes) then go on with the new program.
 
 ```text
 let orders: std.sync.Channel<Option<engine.Order>> = std.sync.Channel.new(live.ROOM)

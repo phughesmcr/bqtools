@@ -492,7 +492,7 @@ The last three only show in levels that say where their light comes from. `bqlig
 
 ## For those who write mods
 
-Save a file of your code, and the game that you play goes on with it, in bqwindow and in bqclient:
+Save a file of your code, and the game that you play goes on with it, in bqwindow and in bqclient. The repository has [an example](README.md#live-code) that needs no game files.
 
 ```bash
 ./bqwindow -game mymod --live mymod/src/progs.src +map start
@@ -508,6 +508,7 @@ The console says how long it took: `progs.dat: compiled in 5.7 ms, moved in 2.1,
 
 - **The level goes on where it was**, and [each thing in it](pkg/qcserver/README.md#another-program-while-it-runs) with what it was doing. What a spawn function sets counts from the next level on, or after `restart`.
 - **A `csprogs.dat` or a `menu.dat` works the same way.** If a new `csprogs.dat` draws the view and the old one didn't, or the other way round, it starts anew.
+- **A level's own file** needs a `progs.dat` beside it if you have no game, or one that `--program` names. The live code then takes its place.
 - **Nothing is written.** When you're done, compile the program with [bqcc](apps/bqcc/README.md).
 - **Those who play from other machines** get the game's new code too, but not the `csprogs.dat`.
 
