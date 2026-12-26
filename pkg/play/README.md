@@ -51,7 +51,7 @@ A time is any clock in seconds that only goes forward, and nothing here reads on
 | [view/](view/stage.blood) | The level from the inside, and how it moves between two frames |
 | [sound/](sound/ears.blood) | What the player hears, [the sounds of a shot or an explosion](sound/noises.blood), and [the music](sound/music.blood) |
 | [map/](map/plan.blood) | The floor plan |
-| [art/](art/art.blood) | The game's own pictures and letters: [the status bar](art/bar.blood), the end of a level, [how large they are](art/layout.blood), and [the bytes to show](art/slide.blood), made anew only when something changes. A game without letters gets [ours](art/letters.blood) |
+| [art/](art/art.blood) | The game's own pictures and letters: [the status bar](art/bar.blood), the end of a level, [how large they are](art/layout.blood), and [the bytes to show](art/slide.blood), made anew only when something changes. A game without letters gets [ours](art/letters.blood), and id's letters get the lamps of QuakeWorld's players |
 | [menu/](menu/menu.blood) | The menu: [its pages](menu/page.blood), what each key does to them, and [where all of it is](menu/drawing.blood) |
 | [show/](show/status.blood) | What there is to show around the view |
 | [hexen/](hexen/client.blood) | What only Hexen II has: its status bar and [artifacts](hexen/satchel.blood), [what there is to read](hexen/pages.blood), [its effects](hexen/effects.blood), [its menu](hexen/menu.blood) and [its sounds](hexen/noises.blood) |
@@ -209,7 +209,9 @@ We tried bqserver, QuakeSpasm 0.97.0, FTEQW and mvdsv 1.20-dev, all on one machi
 
 What players tell each other goes as in QuakeWorld and FTEQW, but for these:
 
-- `%` stands for what [shorthand.blood](session/shorthand.blood) has. FTEQW knows more, such as whom you aim at and what you last picked up, and letters in other colours.
+- `%` and `$` stand for what [shorthand.blood](session/shorthand.blood) has, by FTEQW's rules for [aiming](session/aim.blood) and needs. `%e`, `%o` and their like aren't there, as they tell who is near even behind a wall. Nor are `$\` and `$x`, which can make a line look as if somebody else had said it.
+- What you took last is told by what you have more of. So a weapon that you had already doesn't count, where FTEQW hears it by its sound.
+- `%x` never names small health or ammunition. FTEQW has a setting for what counts, `tp_point`.
 - A place is called after the nearest thing if there's no `.loc` file. In FTEQW it's then `someplace`.
 - The list of who plays has the teams if `teamplay` is on.
 - [Skins](view/skins.blood) are in the palette's colours only. FTEQW reads others too, and has `solid` and `block` among them, which are one colour all over.

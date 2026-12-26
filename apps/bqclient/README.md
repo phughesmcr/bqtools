@@ -212,9 +212,15 @@ A recording comes from anywhere, so it can only do what shows or sounds. It can'
 | `%w`, `%b` | The weapon in your hand, and the best that you have, both with what's left to fire, such as `rl:12` |
 | `%c` | Your cells |
 | `%p` | What you have of `quad`, `pent` and `ring` |
+| `%u` | What you need, such as `armor/rockets`, or `nothing` |
 | `%l`, `%d` | Where you are, and where you last died |
+| `%x`, `%y`, `%t` | What you aim at, where that is, and both, such as `quad at bridge`. It can be a weapon, armour, a power, a pack or another player |
+| `%X`, `%Y`, `%i` | The same for what you took in the last 20 seconds |
+| `%[h]`, `%[a]`, `%[p]` | Your health, armour and powers, in golden brackets if your team should see it at once |
+| `$R`, `$G`, `$B`, `$Y` | A lamp in red, green, blue or yellow. In a terminal it doesn't show |
+| `$[`, `$]` | Golden brackets around what you like |
 
-The names of places come from `locs/LEVEL.loc` in the game's folder, as QuakeWorld's players make them. Without such a file, a place is called after the nearest weapon, armour or power, such as `rl` or `quad`. In Hexen II there are only `%h`, `%a`, `%l` and `%d`.
+The names of places come from `locs/LEVEL.loc` in the game's folder, as QuakeWorld's players make them. Without such a file, a place is called after the nearest weapon, armour or power, such as `rl` or `quad`. In Hexen II there are only `%h`, `%a`, `%l`, `%d` and what begins with `$`.
 
 In a game of QuakeWorld or on our own server, your own machine moves you at once, so you can play with somebody far away. On other servers of Quake you walk as late as a packet goes there and back, and only look around at once. That's how each of the two protocols works. Others move evenly in both, though some packets are late or get lost: the picture waits as long as the last 64 packets took, and no longer.
 

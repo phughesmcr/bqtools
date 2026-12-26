@@ -173,4 +173,4 @@ for messages in recorder.tell(view, events, scores) { demo.push_frame(mut file, 
 | [board.blood](board.blood) | Names, colours and scores |
 | [recorder.blood](recorder.blood) | The game of one player, for a recording |
 | [mail.blood](mail.blood) | Messages in portions of the right size |
-| [plain.blood](plain.blood) | Text without colours |
+| [plain.blood](plain.blood) | Text without colours, but for the brackets and lamps in what players say |
