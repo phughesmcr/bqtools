@@ -11,7 +11,7 @@ blood build bqwindow.main
 
 The exit status is 0 after quitting or closing the window, 1 if the game couldn't start or go on, and 2 if there can't be a window or with a wrong command line.
 
-It's made on a Mac. `ui` also has windows for Linux, with [more to install](https://github.com/anomalyco/blood/tree/main/pkg/ui#readme), but nobody has tried this there yet.
+It's made on a Mac, and it runs [on Linux](#on-linux) too.
 
 ## Full screen
 
@@ -157,6 +157,22 @@ As in FTEQW, the music goes on while the menu or the console is open. At 0.3 it 
 - **`s_mixahead` is 0.05 at first**, so that a shot sounds sooner. FTEQW has 0.1.
 
 Those of the console, the tints and the bar are in [play](../../pkg/play/README.md#differences), and those of the sound in [sound](../../pkg/sound/README.md#differences).
+
+## On Linux
+
+`ui` needs [a few libraries more](https://github.com/anomalyco/blood/tree/main/pkg/ui#readme) there: Clang 19, LLD, `wgpu-native` 29 and the development packages it lists. Blood 0.0.22 also gives Clang a flag that `ui`'s own code can't be built with. A script leaves that out, here with `wgpu-native` in `/usr/local`:
+
+```bash
+cat > blood-cc <<'END'
+#!/bin/sh
+for a do shift; [ "$a" = -fno-gnu-inline-asm ] || set -- "$@" "$a"; done
+exec clang-19 -Wno-unused-command-line-argument -fuse-ld=lld -L/usr/local/lib -Wl,-rpath,/usr/local/lib "$@"
+END
+chmod +x blood-cc
+BLOOD_CC="$PWD/blood-cc" blood build bqwindow.main
+```
+
+The window is one of X11, and under Wayland one of Xwayland, since `ui` has no way to hold the mouse in Wayland itself. We tried both on Debian 13 in a container, with a made mouse and keyboard and no graphics card, but not on a real desktop yet.
 
 ## What it doesn't do
 

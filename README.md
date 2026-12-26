@@ -64,7 +64,7 @@ blood build bqlight.main
 blood build bqwindow.main
 ```
 
-The last one has only been tried on a Mac. On Linux it takes [a few libraries more](https://github.com/anomalyco/blood/tree/main/pkg/ui#readme).
+On Linux, the last one takes [a few libraries more](apps/bqwindow/README.md#on-linux).
 
 ## For modders
 
