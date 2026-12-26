@@ -54,7 +54,7 @@ Two more files are looked for in the same places. `maps/NAME.ent` replaces the e
 
 `find_program` is for a level that comes without the name of a program. It takes the `progs.dat` of the level's own game, or else that of `id1`.
 
-`game.read_map()` and `game.read_files(names)` are for a host that shows the level: the file of the level that the game is on, and whichever others it needs, from the same places. A name that no place has is left out.
+`game.read_map()` and `game.read_files(names)` are for a host that shows the level: the file of the level that the game is on, and whichever others it needs, from the same places. A name that no place has is left out. `game.find_first(names)` says which of several files the game would take, such as a track of music as `.ogg` or `.mp3`.
 
 ## The files
 
