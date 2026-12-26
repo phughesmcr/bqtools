@@ -193,7 +193,7 @@ Nearly all [settings of bqclient](../bqclient/README.md#the-view) work here as w
 
 `F12` keeps a picture of the window, with all that shows, in the folder with your saved games. `screenshot NAME` in the console gives it a name.
 
-While you stand still, only what moves is drawn again. Water, the sky and lights that flicker go on with the game's 72 frames a second then. At the start of `e1m1`, that takes 14% of one core in software, and at the start of `start`, with a sky and two monsters in view, all of one. The graphics card draws the whole picture anew, but only if something in it has changed.
+While you stand still, only what moves is drawn again. Water, the sky and lights that flicker then go on 24 times a second, and not with each picture. The graphics card draws the whole picture anew, but only if something in it has changed. On an M4 Pro and a display with 120 pictures a second, that takes some 11% of one core at the start of `e1m1`, and 12% at the start of `start`, with a sky and two monsters in view. In software it's 14% and 65%. While the game waits, it's 1%.
 
 `host_speeds 1` tells what a picture takes. On an M4 Pro, in a window of 2304 by 1440 pixels and turning all the time, it says in software 4 ms in `e1m1` and 15 at the start of `ad_tears` and `ad_sepulcher`, the largest levels of Arcane Dimensions: 2 or 3 for the game, 11 or 12 for the view, and the rest for the window.
 
