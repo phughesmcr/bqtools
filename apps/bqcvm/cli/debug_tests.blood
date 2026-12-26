@@ -1,0 +1,200 @@
+/// The debugger, with its commands from an imaginary keyboard.
+namespace bqcvm
+
+priv const SUMS: str = """
+    entity self;
+    float time;
+    void end_sys_globals;
+    .float health;
+    .vector origin;
+    .entity enemy;
+    void end_sys_fields;
+    void() pause = #6;
+    void(string e) error = #10;
+    float total;
+
+    float(float a, float b) add =
+    {
+        local float sum;
+        sum = a + b;
+        return sum;
+    };
+
+    float(vector v, string s) main =
+    {
+        local float i;
+        for (i = 1; i < 3; i = i + 1)
+            total = add(total, i);
+        pause();
+        self.health = total;
+        self.origin = v;
+        return total;
+    };
+
+    float(float n) fact =
+    {
+        if (n <= 1)
+            return 1;
+        return n * fact(n - 1);
+    };
+
+    void() bad =
+    {
+        add(1, 2);
+        error("gone");
+    };
+    """
+
+/// Writes the program, its lines and its source where the commands look for them.
+priv fn place_game() needs { std.sys.Fs } fails { std.sys.IoError, quakec.Diagnostic, bqcc.Refused, bqcc.TooBig } {
+    let made = bqcc.compile_with([quakec.parse("game.qc", SUMS)?], quakec.FTEQCC, bqcc.Extras { has_lines: true })?
+    std.sys.Fs.write("/progs.dat", made.program)?
+    std.sys.Fs.write("/progs.lno", made.lines)?
+    std.sys.write_text("/game.qc", SUMS)?
+}
+
+/// What the debugger prints when someone types `lines` and then leaves.
+priv fn session(function: str, arguments: Vec<str>, lines: Vec<str>) -> str needs { std.sys.Fs, std.sys.Stdio, std.sys.Stdio.CaptureControl, qcvm.Console } fails { std.sys.IoError, std.Malformed, CliError, quakec.Diagnostic, bqcc.Refused, bqcc.TooBig } {
+    place_game()?
+    std.sys.Stdio.Capture.clear_stdout()
+    std.sys.Stdio.Capture.feed_text("${std.text.join(lines, "\n")}\n")
+    let path = std.path.OsPath.from_str("/progs.dat")
+    let p = open_program(path)?
+    let source = Source.beside(path, p, .None)
+    debug_function(p, move source, function, arguments)?
+    std.sys.Stdio.Capture.stdout_text()?
+}
+
+test "the debugger goes by lines, into functions and over them" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.tasks.PoolTasks, qcvm.Console.Stdout } {
+        assert session("main", ["1 2 3", "x"], ["step", "step", "", "locals", "calls", "finish", "next", "next", "next", "next", "quit"])? == """
+            main (game.qc:22)  for (i = 1; i < 3; i = i + 1)
+            > main (game.qc:23)  total = add(total, i);
+            > add (game.qc:15)  sum = a + b;
+            > add (game.qc:16)  return sum;
+            > a = 0
+            b = 1
+            sum = 1
+            >   in add (game.qc:16)
+              in main (game.qc:23)
+            > returned 1.0 or '1.000000 1.000000 0.000000'
+            main (game.qc:23)  total = add(total, i);
+            > main (game.qc:22)  for (i = 1; i < 3; i = i + 1)
+            > main (game.qc:23)  total = add(total, i);
+            > main (game.qc:22)  for (i = 1; i < 3; i = i + 1)
+            > main (game.qc:24)  pause();
+            > 
+            """
+    }
+}
+
+test "the debugger stops at functions and lines, and where the program says break()" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.tasks.PoolTasks, qcvm.Console.Stdout } {
+        assert session("main", ["1 2 3", "x"], ["break add", "b game.qc:24", "b 26", "c", "delete add", "c", "c", "c", "c"])? == """
+            main (game.qc:22)  for (i = 1; i < 3; i = i + 1)
+            > stops at add (game.qc:15)
+            > stops at main (game.qc:24)
+            > stops at main (game.qc:26)
+            > add (game.qc:15)  sum = a + b;
+            > > main (game.qc:24)  pause();
+            > the program called break()
+            main (game.qc:25)  self.health = total;
+            > main (game.qc:26)  self.origin = v;
+            > returned 3.0 or '3.000000 0.000000 0.000000'
+
+            """
+    }
+}
+
+test "the debugger stops when a global, a field or a local changes" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.tasks.PoolTasks, qcvm.Console.Stdout } {
+        assert session("main", ["1 2 3", "x"], ["watch total", "watch self.health", "c", "delete total", "c", "c", "d", "q"])? == """
+            main (game.qc:22)  for (i = 1; i < 3; i = i + 1)
+            > total = 0
+            > self.health = 0
+            > total: 0 -> 1, by main (game.qc:23)
+            main (game.qc:22)  for (i = 1; i < 3; i = i + 1)
+            > > the program called break()
+            main (game.qc:25)  self.health = total;
+            > self.health: 0 -> 3, by main (game.qc:25)
+            main (game.qc:26)  self.origin = v;
+            > > 
+            """
+        // Each call of a function has a local for itself, and it ends with that call.
+        assert session("fact", ["3"], ["watch n", "c"])? == """
+            fact (game.qc:32)  if (n <= 1)
+            > n = 3
+            > returned 6.0 or '6.000000 0.000000 2.000000'
+
+            """
+    }
+}
+
+test "the debugger shows variables, fields and entities" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.tasks.PoolTasks, qcvm.Console.Stdout } {
+        let shown = session("main", ["1 2 3", "a b"], ["b 27", "c", "c", "p v", "p s", "p v_y", "p self.origin", "p self.enemy.health", "p self", "p 0", "q"])?
+        assert shown.contains("> v = '1 2 3'\n> s = \"a b\"\n> v_y = 2\n> self.origin = '1 2 3'\n> self.enemy.health = 3\n> EDICT 0:\nhealth         3\norigin         '1 2 3'\n> EDICT 0:\n")
+    }
+}
+
+test "the debugger says what it can't do, and goes on" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.tasks.PoolTasks, qcvm.Console.Stdout } {
+        let shown = session("main", ["1 2 3", "x"], ["fly", "p nothing", "p sum", "p 7", "p total.health", "p self.wings", "p", "b", "b 99", "b pause", "b nowhere", "delete x", "q"])?
+        assert shown == """
+            main (game.qc:22)  for (i = 1; i < 3; i = i + 1)
+            > no command "fly": help lists them
+            > nothing here is called nothing
+            > nothing here is called sum
+            > no entity 7
+            > total isn't an entity
+            > no field called wings
+            > of what?
+            > where? At a function, FILE:LINE or LINE
+            > no code at line 99 of game.qc or after it
+            > pause is a builtin, which has no code to stop in
+            > no function called nowhere
+            > nothing to delete
+            > 
+            """
+    }
+}
+
+test "after a fault the debugger still shows what there was" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.tasks.PoolTasks, qcvm.Console.Stdout } {
+        assert session("bad", [], ["c", "calls", "s", "q"])? == """
+            bad (game.qc:39)  add(1, 2);
+            > program error: gone
+            bad (game.qc:40)  error("gone");
+            >   in bad (game.qc:40)
+            > the program went wrong, so it can't go on
+            > 
+            """
+    }
+}
+
+test "without lines, the debugger goes by statements" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.tasks.PoolTasks, qcvm.Console.Stdout } {
+        std.sys.Fs.write("/fact.dat", progs.factorial_program().finish())?
+        std.sys.Stdio.Capture.feed_text("n\nb 3\nc")
+        enter("debug /fact.dat fact 1")?
+        assert std.sys.Stdio.Capture.stdout_text()? == """
+            fact ()
+                  1  LE         $$29=1.0, $$28=1.0, $$30
+            > fact ()
+                  2  IFNOT      $$30=1.0, -> 4
+            > there's no .lno beside the program, so nothing knows its lines: compile it with -g
+            > returned 1.0 or '1.000000 1.000000 1.000000'
+
+            """
+        assert complaint("debug /fact.dat none")? == "no function called none"
+    }
+}
+
+test "run --trace shows lines, statements and what they read" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.tasks.PoolTasks, qcvm.Console.Stdout } {
+        place_game()?
+        assert complaint("run --trace /progs.dat bad")? == "program error: gone\n  at statement 35\n  in bad (game.qc:40)"
+        let traced = std.sys.Stdio.Capture.stdout_text()?
+        assert traced.contains("add (game.qc:15)  sum = a + b;\n") && traced.contains("a=1.0, b=2.0, ") && traced.contains("sum=3.0\nbad (game.qc:40)  error(\"gone\");\n")
+    }
+}

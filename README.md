@@ -78,6 +78,7 @@ On Linux, the last one takes [a few libraries more](apps/bqwindow/README.md#on-l
 |---|---|
 | Compile QuakeC | `./bqcc examples/hello/progs.src -o hello.dat` |
 | Run a function | `./bqcvm run hello.dat main` |
+| Stop in it to look around | `./bqcvm debug hello.dat main` |
 | Get QuakeC back from a program | `./bqcvm decompile hello.dat -o /tmp/hello` |
 | Compile a mod in Blood | `./bqcc examples/horde/*.blood -o horde.dat` |
 | Make a level of a map | `./bqbsp examples/horde/arena.map -o arena.bsp && ./bqvis arena.bsp && ./bqlight arena.bsp` |
@@ -195,7 +196,7 @@ This is one Blood workspace. The apps are commands to build and run, and the pac
 | | |
 |---|---|
 | [bqcc](apps/bqcc/README.md) | Compiles QuakeC, as `fteqcc` or `qcc` does, or a game in Blood, and [helps an editor](apps/bqcc/README.md#in-an-editor) with it |
-| [bqcvm](apps/bqcvm/README.md) | Runs bytecode, lists it, and turns it back into QuakeC |
+| [bqcvm](apps/bqcvm/README.md) | Runs bytecode, stops in it to look around, lists it, and turns it back into QuakeC |
 | [bqserver](apps/bqserver/README.md) | Opens a game to others on a network, and plays levels without a screen to test and compare games |
 | [bqwindow](apps/bqwindow/README.md) | Plays a level in a window |
 | [bqclient](apps/bqclient/README.md) | Plays a level in a terminal |

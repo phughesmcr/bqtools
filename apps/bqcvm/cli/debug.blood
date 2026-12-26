@@ -1,0 +1,259 @@
+/// `bqcvm debug`: a function that stops where one wants, for a look around. It hears its commands from standard input.
+namespace bqcvm
+
+priv const HELP: str = """
+    break PLACE     stop at a function, at FILE:LINE or at LINE of this file
+    watch NAME      stop when a global, a local or a field such as self.health changes
+    delete [NAME]   forget all places and names to stop at, or this one
+    continue        go on to the next stop
+    step            go on to the next line, into functions too
+    next            go on to the next line of this function
+    finish          go on until this function returns
+    print NAME      show a global, a local, a field such as self.health, or an entity, which can be a number
+    locals          show this function's parameters and locals
+    calls           show which functions are running
+    quit            leave
+    The first letter is enough for all but calls, and an empty line does the last command again.
+
+    """
+
+/// How far to go without a reason to stop.
+@derive(Copy)
+priv enum Until {
+    End
+    /// Another line, in any function.
+    Line
+    /// Another line, but not in a function that this one calls.
+    Next
+    /// The caller.
+    Return
+}
+
+/// Statements to stop at, and what they were asked for as.
+priv struct Break {
+    name: str
+    statements: Vec<u64>
+}
+
+/// Something that may not change without a stop.
+priv struct Watch {
+    name: str
+    variable: Variable
+    was: [u32; 3]
+    /// How deep the calls are in the function whose local it is.
+    depth: Option<u64>
+}
+
+priv struct Debugger {
+    vm: qcvm.Vm
+    source: Source
+    names: progs.Names
+    breaks: Vec<Break> = []
+    watches: Vec<Watch> = []
+    /// What came from standard input, and is still to be read.
+    typed: std.bytes.Bytes
+    /// Whether the program went wrong. One can still look at what it left.
+    has_failed: bool = false
+}
+
+/// Calls a function, and stops at its start.
+pub fn debug_function(move p: progs.Program, move source: Source, function: str, arguments: Vec<str>) needs { std.sys.Fs, std.sys.Stdio, qcvm.Console } fails { std.sys.IoError, CliError } {
+    let names = progs.Names.new(p)
+    let (vm, f) = prepare(move p, function, arguments)?
+    if vm.program().functions()[f.to_u64()].body is .Builtin(_) { fail CliError { why: "$function is a builtin, which has no code to stop in" } }
+    vm.start(f) catch { kind => fail CliError { why: kind.message() } }
+    let d = Debugger { vm, source, names, typed: std.bytes.Bytes.new() }
+    d.show_here()?
+    let last = ""
+    loop {
+        std.sys.Stdio.write_out("> ")?
+        let .Some(line) = d.read_line()? else { return std.sys.Stdio.write_out("\n")? }
+        if !line.is_empty() { last = line }
+        let goes_on = d.obey(last) catch {
+            CliError { why } => {
+                std.sys.Stdio.write_out("$why\n")?
+                true
+            }
+            e => fail e
+        }
+        if !goes_on { return }
+    }
+}
+
+/// The next line that someone typed, or nothing at the end.
+priv fn Debugger.read_line(mut d: Debugger) -> Option<str> needs { std.sys.Stdio } fails { std.sys.IoError } {
+    loop {
+        let end = std.bytes.find_byte(d.typed, 0, d.typed.len(), '\n')
+        if end < d.typed.len() || std.sys.Stdio.read_in(mut d.typed)? == 0 {
+            if d.typed.is_empty() { return .None }
+            let line = std.text.from_utf8_lossy(d.typed.view_of()[..end]).trim()
+            d.typed.consume(std.num.min(end + 1, d.typed.len()))
+            return .Some(line)
+        }
+    }
+}
+
+/// Does what a line says. Returns whether there is more to do.
+priv fn Debugger.obey(mut d: Debugger, line: str) -> bool needs { std.sys.Fs, std.sys.Stdio, qcvm.Console } fails { std.sys.IoError, CliError } {
+    let end = std.bytes.find_byte(line, 0, line.len(), ' ')
+    let rest = line[end..].trim()
+    match line[..end] {
+        "" => {}
+        "c" | "continue" => return d.go(.End)?
+        "s" | "step" => return d.go(.Line)?
+        "n" | "next" => return d.go(.Next)?
+        "f" | "finish" => return d.go(.Return)?
+        "b" | "break" => d.add_break(rest)?
+        "w" | "watch" => {
+            d.add_watch(rest)?
+            std.sys.Stdio.write_out(look_up(d.vm, rest)?)?
+        }
+        "d" | "delete" => {
+            let count = d.breaks.len() + d.watches.len()
+            d.breaks.retain { b => !rest.is_empty() && b.name != rest }
+            d.watches.retain { w => !rest.is_empty() && w.name != rest }
+            if d.breaks.len() + d.watches.len() == count { fail CliError { why: "nothing to delete" } }
+        }
+        "p" | "print" => std.sys.Stdio.write_out(look_up(d.vm, rest)?)?
+        "l" | "locals" => std.sys.Stdio.write_out(show_locals(d.vm))?
+        "calls" => std.sys.Stdio.write_out("${show_calls(d.vm, d.vm.trace(), d.source.lines)[1..]}\n")?
+        "h" | "help" => std.sys.Stdio.write_out(HELP)?
+        "q" | "quit" => return false
+        other => fail CliError { why: "no command ${progs.quote(std.bytes.of_str(other))}: help lists them" }
+    }
+    true
+}
+
+/// Runs the program until there's a reason to stop. Returns whether it has more to do.
+priv fn Debugger.go(mut d: Debugger, until: Until) -> bool needs { std.sys.Fs, std.sys.Stdio, qcvm.Console } fails { std.sys.IoError, CliError } {
+    if d.has_failed { fail CliError { why: "the program went wrong, so it can't go on" } }
+    let (from, depth) = (d.vm.here(), d.vm.depth())
+    loop {
+        let before = d.vm.here()
+        let has_broken = advance(mut d.vm) catch {
+            kind => {
+                if kind is .Output(why) { fail std.sys.IoError { kind: why, path: "stdout" } }
+                d.has_failed = true
+                std.sys.Stdio.write_out("${words.printable(kind.message())}\n")?
+                d.show_here()?
+                return true
+            }
+        }
+        if !d.vm.is_running() {
+            std.sys.Stdio.write_out("returned ${show_result(d.vm)}\n")?
+            return false
+        }
+        let has_arrived = d.has_arrived(until, from, depth)
+        if has_arrived && until is .Return { std.sys.Stdio.write_out("returned ${show_result(d.vm)}\n")? }
+        let next = d.vm.here().statement
+        let has_changed = d.note_changes(before)?
+        if has_broken || has_changed || has_arrived || (d.breaks.any { b => b.statements.contains(next) }) {
+            if has_broken { std.sys.Stdio.write_out("the program called break()\n")? }
+            d.show_here()?
+            return true
+        }
+    }
+}
+
+/// Runs one statement, and the builtin that it asks for. Returns whether that was `break()`.
+priv fn advance(mut vm: qcvm.Vm) -> bool needs { qcvm.Console } fails { qcvm.Fault.Kind } {
+    let has_broken = false
+    while vm.step()? is .Some(builtin) {
+        if builtin is .Debug(.Break) { has_broken = true } else { vm.builtin(builtin)? }
+    }
+    has_broken
+}
+
+priv fn Debugger.has_arrived(d: Debugger, until: Until, from: qcvm.Frame, depth: u64) -> bool {
+    let (here, now) = (d.vm.here(), d.vm.depth())
+    let line = line_of(d.source.lines, here.statement)
+    // Without lines, each statement counts as one. What the compiler added isn't worth a stop.
+    let is_new = d.source.lines.is_empty()
+        || !(line is .None) && (now != depth || here.function != from.function || line != line_of(d.source.lines, from.statement))
+    match until {
+        .End => false
+        .Line => is_new
+        .Next => now <= depth && is_new
+        .Return => now < depth
+    }
+}
+
+/// Shows where the program is: the line, or else the statement that comes next.
+priv fn Debugger.show_here(mut d: Debugger) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    let here = d.vm.here()
+    std.sys.Stdio.write_out("${d.source.show(d.vm.program(), here)}\n")?
+    if d.source.text_at(d.vm.program(), here) is .None { std.sys.Stdio.write_out("${d.vm.show_next()}\n")? }
+}
+
+priv fn Debugger.add_break(mut d: Debugger, name: str) needs { std.sys.Stdio } fails { std.sys.IoError, CliError } {
+    if name.is_empty() { fail CliError { why: "where? At a function, FILE:LINE or LINE" } }
+    let p = d.vm.program()
+    let colon = name.rfind(":") ?? 0
+    let number = if name.contains(":") { name[colon + 1..] } else { name }
+    let statements: Vec<u64> = []
+    if whole_number(number) is .Some(line) {
+        let file = if name.contains(":") { name[..colon].clone() } else { p.name(p.functions()[d.vm.here().function].file) }
+        statements = d.statements_at(file, line)
+        if statements.is_empty() {
+            fail CliError { why: if d.source.lines.is_empty() { "there's no .lno beside the program, so nothing knows its lines: compile it with -g" } else { "no code at line $line of $file or after it" } }
+        }
+    } else {
+        let .Some(f) = p.find_function(name) else { fail CliError { why: "no function called $name" } }
+        match p.functions()[f.to_u64()].body {
+            .Code(first) => statements = [first]
+            .Builtin(_) => fail CliError { why: "$name is a builtin, which has no code to stop in" }
+        }
+    }
+    let function = d.names.function_at(p, statements[0])
+    std.sys.Stdio.write_out("stops at ${show_place(p, d.source.lines, qcvm.Frame { function, statement: statements[0] })}\n")?
+    d.breaks.push(Break { name: name.clone(), statements })
+}
+
+/// Where the code of a line starts, or of the next one that has any. A line can be in several places, such as that of a `for`.
+priv fn Debugger.statements_at(d: Debugger, file: str, line: u64) -> Vec<u64> {
+    let found: Vec<u64> = []
+    let best = std.u64.MAX
+    let p = d.vm.program()
+    for f in p.functions() {
+        let .Code(first) = f.body else { continue }
+        let name = p.name(f.file)
+        if name != file && !name.ends_with("/$file") { continue }
+        let last: Option<u32> = .None
+        for at in first..d.names.code_end(first) {
+            let here = line_of(d.source.lines, at)
+            if here is .Some(n) && here != last && n.to_u64() >= line && n.to_u64() <= best {
+                if n.to_u64() < best { found.clear() }
+                best = n.to_u64()
+                found.push(at)
+            }
+            last = here
+        }
+    }
+    found
+}
+
+priv fn Debugger.add_watch(mut d: Debugger, name: str) fails { CliError } {
+    let variable = find_variable(d.vm, name)?
+    let depth: Option<u64> = if variable.is_local { .Some(d.vm.depth()) } else { .None }
+    d.watches.push(Watch { name: name.clone(), was: read_words(d.vm, variable), variable, depth })
+}
+
+/// Tells of what changed at the statement at `by`, and returns whether anything did.
+priv fn Debugger.note_changes(mut d: Debugger, by: qcvm.Frame) -> bool needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let depth = d.vm.depth()
+    let has_changed = false
+    for i in 0..d.watches.len() {
+        let w = d.watches[i]
+        // Another call of the same function has the place of a local for itself.
+        if w.depth is .Some(own) && own != depth { continue }
+        let now = read_words(d.vm, w.variable)
+        if now == w.was { continue }
+        let kind = w.variable.kind
+        std.sys.Stdio.write_out("${w.name}: ${show_words(d.vm, kind, w.was)} -> ${show_words(d.vm, kind, now)}, by ${show_place(d.vm.program(), d.source.lines, by)}\n")?
+        d.watches[i].was = now
+        has_changed = true
+    }
+    // A local ends with its function.
+    d.watches.retain { w => if w.depth is .Some(own) { own <= depth } else { true } }
+    has_changed
+}
