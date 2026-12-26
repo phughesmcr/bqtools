@@ -3,21 +3,40 @@ namespace render
 
 /// Gives most faces samples in up to four styles, each as bright as it happens to be. Returns a colour for each.
 pub fn random_light(mut t: std.Tape, mut level: bsp.Level) -> Vec<u8> {
-    if t.pick(2) == 0 {
+    let grids: Vec<bsp.FaceGrid> = []
+    let is_own = t.pick(3) == 0
+    if !is_own && t.pick(2) == 0 {
         level.blocks = [bsp.Block { name: std.bytes.of_str("LMSHIFT"), data: [t.uint_span(2, 6).to_u8() for _ in 0..level.faces.len()] }]
     }
     let light: Vec<u8> = []
     for i in 0..level.faces.len() {
-        if t.pick(10) == 0 { continue }
-        let map = level.light_map(i)
-        level.faces[i].light = light.len().to_i32()
+        let is_dark = t.pick(10) == 0
+        let start = if is_dark { -1 } else { light.len().to_i32() }
+        if is_own { grids.push(random_grid(mut t, level.tex_infos[level.faces[i].tex_info.to_u64()], start)) }
+        let (width, height) = if is_own { (grids[i].width, grids[i].height) } else { (level.light_map(i).width, level.light_map(i).height) }
+        if is_dark { continue }
+        level.faces[i].light = start
         for style in 0..t.uint_span(1, 4) {
             level.faces[i].styles[style] = t.pick(STYLES).to_u8()
-            for _ in 0..map.width * map.height { light.push(t.pick(256).to_u8()) }
+            for _ in 0..width * height { light.push(t.pick(256).to_u8()) }
         }
     }
+    if is_own { level.blocks = [bsp.Block { name: std.bytes.of_str("DECOUPLED_LM"), data: bsp.face_grids_bytes(grids) }] }
     level.light = light
     [t.pick(256).to_u8() for _ in 0..level.light.len() * 3]
+}
+
+/// A few samples that lie some way across the texture of a face.
+priv fn random_grid(mut t: std.Tape, info: bsp.TexInfo, start: i32) -> bsp.FaceGrid {
+    let (width, height) = (t.uint_span(1, 12).to_u32(), t.uint_span(1, 12).to_u32())
+    let turns = [(t.pick(21).to_f32() - 10.0) / 100.0 for _ in 0..4]
+    // Columns and rows mustn't run the same way.
+    if (turns[0] * turns[3] - turns[1] * turns[2]).abs() < 0.001 { turns = [0.06, 0.0, 0.0, -0.06] }
+    let axes = bsp.LightAxes {
+        s: info.s.scale(turns[0]).add(info.t.scale(turns[1])), s_offset: up_to(mut t, 10.0)
+        t: info.s.scale(turns[2]).add(info.t.scale(turns[3])), t_offset: up_to(mut t, 10.0)
+    }
+    bsp.FaceGrid { width, height, start, axes }
 }
 
 /// How many styles the lamps have.
@@ -60,12 +79,54 @@ pub fn lamps_from(scene: Scene, thing: Thing) -> Vec<Lamp> {
     ]
 }
 
+/// Two directions on a face, and where a place is along them: so far along each, plus a number.
+priv struct Lie {
+    map: bsp.LightMap
+    across: bsp.Point
+    across_offset: f64
+    down: bsp.Point
+    down_offset: f64
+}
+
+/// How the texture of a face lies.
+priv fn texture_of(level: bsp.Level, i: u64) -> Lie {
+    let info = level.tex_infos[level.faces[i].tex_info.to_u64()]
+    Lie {
+        map: bsp.LightMap {}
+        across: bsp.Point.from_vec3(info.s), across_offset: info.s_offset.to_f64()
+        down: bsp.Point.from_vec3(info.t), down_offset: info.t_offset.to_f64()
+    }
+}
+
+/// How its samples lie, counted from the first.
+priv fn samples_of(level: bsp.Level, i: u64) -> Lie {
+    let map = level.light_map(i)
+    if map.axes is .Some(axes) {
+        return Lie {
+            map
+            across: bsp.Point.from_vec3(axes.s), across_offset: axes.s_offset.to_f64()
+            down: bsp.Point.from_vec3(axes.t), down_offset: axes.t_offset.to_f64()
+        }
+    }
+    let texture = texture_of(level, i)
+    let part = 1.0 / (1u64 << map.shift).to_f64()
+    Lie {
+        map
+        across: texture.across.scale(part), across_offset: (texture.across_offset - map.s.to_f64()) * part
+        down: texture.down.scale(part), down_offset: (texture.down_offset - map.t.to_f64()) * part
+    }
+}
+
 /// The light on a texel of a face, as red, green and blue. 1 is for a texture as it was painted.
 pub fn light_on(level: bsp.Level, lit: [u8], scene: Scene, lamps: [Lamp], face: u64, s: f64, t: f64) -> [f64; 3] {
     if level.light.is_empty() { return [1.0; 3] }
-    let map = level.light_map(face)
-    let texels = (1u64 << map.shift).to_f64()
-    let (column, row) = ((s - map.s.to_f64()) / texels, (t - map.t.to_f64()) / texels)
+    let own = samples_of(level, face)
+    let map = own.map
+    let hit = texture_of(level, face).place_on(level, face, s, t)
+    let (column, row) = (own.across.dot(hit) + own.across_offset, own.down.dot(hit) + own.down_offset)
+    // Beyond the first and the last samples it's as bright as there.
+    column = std.f64.clamp(column, 0.0, (map.width.to_f64() - 1.0).abs())
+    row = std.f64.clamp(row, 0.0, (map.height.to_f64() - 1.0).abs())
     let light = [0.0f64; 3]
     for y in 0..map.height {
         for x in 0..map.width {
@@ -74,9 +135,9 @@ pub fn light_on(level: bsp.Level, lit: [u8], scene: Scene, lamps: [Lamp], face: 
             let near_y = std.f64.max(1.0 - (row - y.to_f64()).abs(), 0.0)
             if near_x * near_y == 0.0 { continue }
             let sample = sample_of(level, lit, scene, face, (y * map.width + x).to_u64())
-            let place = place_on(level, face, map.s.to_f64() + x.to_f64() * texels, map.t.to_f64() + y.to_f64() * texels)
+            let place = own.place_on(level, face, x.to_f64(), y.to_f64())
             // A face without samples of its own stays dark.
-            if level.samples(level.faces[face], map, 0) is .Some(_) { sample = with_lamps(sample, lamps, level, face, place) }
+            if level.samples(level.lit_face(face), map, 0) is .Some(_) { sample = with_lamps(sample, lamps, level, face, place) }
             for part in 0..3 { light[part] += sample[part] * near_x * near_y }
         }
     }
@@ -85,7 +146,7 @@ pub fn light_on(level: bsp.Level, lit: [u8], scene: Scene, lamps: [Lamp], face: 
 
 /// A sample of a face, with all of its styles.
 priv fn sample_of(level: bsp.Level, lit: [u8], scene: Scene, i: u64, sample: u64) -> [f64; 3] {
-    let face = level.faces[i]
+    let face = level.lit_face(i)
     let map = level.light_map(i)
     let sum = [0.0f64; 3]
     for style in 0..4 {
@@ -101,13 +162,12 @@ priv fn sample_of(level: bsp.Level, lit: [u8], scene: Scene, i: u64, sample: u64
     sum
 }
 
-/// The place on a face that has this texel.
-priv fn place_on(level: bsp.Level, i: u64, s: f64, t: f64) -> bsp.Point {
-    let info = level.tex_infos[level.faces[i].tex_info.to_u64()]
+/// The place on a face that is so far along both.
+priv fn Lie.place_on(lie: Lie, level: bsp.Level, i: u64, across: f64, down: f64) -> bsp.Point {
     let plane = level.planes[level.faces[i].plane.to_u64()]
-    let (a, b, c) = (bsp.Point.from_vec3(info.s), bsp.Point.from_vec3(info.t), bsp.Point.from_vec3(plane.normal))
-    // Where three planes meet: one for `s`, one for `t`, and the face's own.
-    let sum = b.cross(c).scale(s - info.s_offset.to_f64()).add(c.cross(a).scale(t - info.t_offset.to_f64()))
+    let (a, b, c) = (lie.across, lie.down, bsp.Point.from_vec3(plane.normal))
+    // Where three planes meet: one for each of the two, and the face's own.
+    let sum = b.cross(c).scale(across - lie.across_offset).add(c.cross(a).scale(down - lie.down_offset))
     sum.add(a.cross(b).scale(plane.dist.to_f64())).scale(1.0 / a.cross(b).dot(c))
 }
 

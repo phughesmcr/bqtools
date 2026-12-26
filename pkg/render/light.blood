@@ -12,15 +12,52 @@ pub struct Grid {
     pub start: u64
     pub width: u32 = 1
     pub height: u32 = 1
-    /// How many samples there are to a texel.
-    pub scale: f32 = 0.0
-    /// The place in the grid of the texel 0, 0, in samples.
-    pub offset_s: f32 = 0.0
-    pub offset_t: f32 = 0.0
+    /// In which column a texel is and in which row, counted in samples from the first.
+    pub column: Slant = Slant {}
+    pub row: Slant = Slant {}
     /// Where the world has the light of the first style. That of the others follows.
     pub source: u64 = 0
     pub styles: [u8; 4] = [NO_STYLE; 4]
 }
+
+/// A number that grows evenly along the texels of a face. Rows of samples mostly run along the texture, but they needn't.
+@derive(Copy, Eq)
+pub struct Slant {
+    /// What it is at the texel 0, 0, and how much more with each texel along `s` and along `t`.
+    start: f32 = 0.0
+    s: f32 = 0.0
+    t: f32 = 0.0
+}
+
+@inline(always)
+priv fn Slant.at(a: Slant, s: f32, t: f32) -> f32 { s * a.s + t * a.t + a.start }
+
+@inline(always)
+priv fn Slant.eight_at(a: Slant, s: simd<f32, 8>, t: simd<f32, 8>) -> simd<f32, 8> {
+    s * std.simd.f32x8.splat(a.s) + t * std.simd.f32x8.splat(a.t) + std.simd.f32x8.splat(a.start)
+}
+
+/// What grows along the level instead, on a plane whose texture lies along `s` and `t`. It isn't finite if they are no
+/// two directions on the plane.
+priv fn Slant.from_axis(a: Axis, s: Axis, t: Axis, plane: bsp.Plane) -> Slant {
+    let normal = bsp.Point.from_vec3(plane.normal)
+    let (along_s, along_t, up) = (t.way.cross(normal), normal.cross(s.way), s.way.cross(t.way))
+    let size = 1.0 / up.dot(normal)
+    let (by_s, by_t) = (a.way.dot(along_s) * size, a.way.dot(along_t) * size)
+    let start = a.way.dot(up) * size * plane.dist.to_f64() + a.offset - s.offset * by_s - t.offset * by_t
+    Slant { start: start.to_f32(), s: by_s.to_f32(), t: by_t.to_f32() }
+}
+
+/// The other way round: how it grows along the level, on the face with that texture.
+fn Slant.axis_on(a: Slant, face: Face) -> Axis {
+    let (by_s, by_t) = (a.s.to_f64(), a.t.to_f64())
+    Axis {
+        way: face.s.way.scale(by_s).add(face.t.way.scale(by_t))
+        offset: face.s.offset * by_s + face.t.offset * by_t + a.start.to_f64()
+    }
+}
+
+priv fn Slant.is_finite(a: Slant) -> bool { a.start.is_finite() && a.s.is_finite() && a.t.is_finite() }
 
 /// It ends a face's list of styles.
 priv const NO_STYLE: u8 = 255
@@ -44,25 +81,32 @@ priv const UNIT: f32 = MOST / 256.0 / 255.0
 ///
 /// A face without samples is dark, but in a level without any light it looks as it was painted.
 pub fn Grid.from_face(level: bsp.Level, i: u64, s: Axis, t: Axis, first_light: u64, start: u64) -> Grid {
-    if level.light.is_empty() { return PAINTED }
+    if level.light_size() == 0 { return PAINTED }
+    let face = level.lit_face(i)
     let map = level.light_map(i)
-    let face = level.faces[i]
+    let .Some(first) = level.samples_start(face, map, 0) else { return DARK }
     let styles = [NO_STYLE; 4]
     for style in 0..4 {
-        if level.samples(face, map, style) is .None { break }
+        if level.samples_start(face, map, style) is .None { break }
         styles[style] = face.styles[style]
     }
     // Real levels never have more samples in use than there are.
     let end = start + map.width.to_u64() * map.height.to_u64()
-    if styles[0] == NO_STYLE || end > first_light + level.light.len() + FIRST_SAMPLE { return DARK }
+    if end > first_light + level.light_size() + FIRST_SAMPLE { return DARK }
     let info = level.tex_infos[face.tex_info.to_u64()]
-    let scale = 1.0 / (1u64 << map.shift).to_f64()
-    Grid {
-        start, width: map.width, height: map.height, scale: scale.to_f32(),
-        offset_s: ((info.s_offset.to_f64() - s.offset - map.s.to_f64()) * scale).to_f32(),
-        offset_t: ((info.t_offset.to_f64() - t.offset - map.t.to_f64()) * scale).to_f32(),
-        source: first_light + face.light.to_u64(), styles,
+    let (column, row) = if map.axes is .Some(axes) {
+        let plane = level.planes[face.plane.to_u64()]
+        let along_row = Axis { way: bsp.Point.from_vec3(axes.s), offset: axes.s_offset.to_f64() }
+        let along_column = Axis { way: bsp.Point.from_vec3(axes.t), offset: axes.t_offset.to_f64() }
+        (Slant.from_axis(along_row, s, t, plane), Slant.from_axis(along_column, s, t, plane))
+    } else {
+        let scale = 1.0 / (1u64 << map.shift).to_f64()
+        let start_s = (info.s_offset.to_f64() - s.offset - map.s.to_f64()) * scale
+        let start_t = (info.t_offset.to_f64() - t.offset - map.t.to_f64()) * scale
+        (Slant { start: start_s.to_f32(), s: scale.to_f32() }, Slant { start: start_t.to_f32(), t: scale.to_f32() })
     }
+    if !column.is_finite() || !row.is_finite() { return DARK }
+    Grid { start, width: map.width, height: map.height, column, row, source: first_light + first, styles }
 }
 
 /// Whether its samples are its own.
@@ -172,11 +216,42 @@ priv fn bounded(light: simd<f32, 4>) -> simd<f32, 4> {
     if most > MOST { light * std.simd.f32x4.splat(MOST / most) } else { light }
 }
 
+/// The light in the air at a place: a blend of the eight points around it, without those that are in the rock. It's `None` if
+/// all of them are.
+fn Light.in_air(l: Light, air: bsp.LightGrid, place: bsp.Point) -> Option<simd<f32, 4>> {
+    let way = place.sub(bsp.Point.from_vec3(air.low))
+    let along = [way.x / air.step.x.to_f64(), way.y / air.step.y.to_f64(), way.z / air.step.z.to_f64()]
+    let point = [0i64; 3]
+    for axis in 0..3 {
+        if !(along[axis] >= -1.0 && along[axis] <= air.size[axis].to_f64()) { return .None }
+        point[axis] = along[axis].floor().to_i64()
+    }
+    let (sum, shares) = (std.simd.f32x4.splat(0.0), 0.0f32)
+    for corner in 0..8u32 {
+        let share = 1.0f32
+        let at = point
+        for axis in 0..3 {
+            let part = (along[axis] - along[axis].floor()).to_f32()
+            let is_next = corner >> axis.to_u32() & 1 != 0
+            share *= if is_next { part } else { 1.0 - part }
+            if is_next { at[axis] += 1 }
+        }
+        if (at.any { i => i < 0 }) { continue }
+        let .Some(.Lit(lights)) = air.at([at[0].to_u32(), at[1].to_u32(), at[2].to_u32()]) else { continue }
+        shares += share
+        for light in lights {
+            let colour = std.simd.f32x4.from_array([light[1].to_f32(), light[2].to_f32(), light[3].to_f32(), 0.0])
+            sum = sum + colour * std.simd.f32x4.splat(l.styles[light[0].to_u64()] * share)
+        }
+    }
+    if shares > 0.0 { .Some(bounded(sum * std.simd.f32x4.splat(1.0 / shares))) } else { .None }
+}
+
 /// The light on a texel of a face.
 @inline
 pub fn Light.at(l: Light, grid: Grid, s: f32, t: f32) -> simd<f32, 4> {
-    let column = std.f32.clamp(s * grid.scale + grid.offset_s, 0.0, (grid.width - 1).to_f32())
-    let row = std.f32.clamp(t * grid.scale + grid.offset_t, 0.0, (grid.height - 1).to_f32())
+    let column = std.f32.clamp(grid.column.at(s, t), 0.0, (grid.width - 1).to_f32())
+    let row = std.f32.clamp(grid.row.at(s, t), 0.0, (grid.height - 1).to_f32())
     let (left, top) = (column.to_u32(), row.to_u32())
     let at = grid.start + (top * grid.width + left).to_u64()
     let below = at + grid.width.to_u64()
@@ -189,9 +264,8 @@ pub fn Light.at(l: Light, grid: Grid, s: f32, t: f32) -> simd<f32, 4> {
 /// The light on the eight texels of a patch.
 @inline(always)
 pub fn Light.eight_at(l: Light, grid: Grid, patch: Patch, s: simd<f32, 8>, t: simd<f32, 8>) -> Lights {
-    let scale = std.simd.f32x8.splat(grid.scale)
-    let column = std.simd.f32x8.clamp(s * scale + std.simd.f32x8.splat(grid.offset_s), 0.0, (grid.width - 1).to_f32())
-    let row = std.simd.f32x8.clamp(t * scale + std.simd.f32x8.splat(grid.offset_t), 0.0, (grid.height - 1).to_f32())
+    let column = std.simd.f32x8.clamp(grid.column.eight_at(s, t), 0.0, (grid.width - 1).to_f32())
+    let row = std.simd.f32x8.clamp(grid.row.eight_at(s, t), 0.0, (grid.height - 1).to_f32())
     let (left, top) = (floors(column), floors(row))
     let (across, down) = (column - left, row - top)
     let places = to_whole(top * std.simd.f32x8.splat(grid.width.to_f32()) + left)

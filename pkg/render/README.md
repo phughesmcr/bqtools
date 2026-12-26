@@ -138,8 +138,6 @@ The start of a texture's name can make it more than a picture. All of these are 
 
 Doors, lifts and buttons have the first set while their `frame` is 0, and the second set otherwise. So a button changes when it's pressed.
 
-The grid of light for monsters that some newer levels have (`LIGHTGRID_OCTREE`) isn't used.
-
 ### Paintings
 
 A picture in a file of its own can stand for a texture, with more texels and with any colours. You bring those that there are, by the numbers of the textures:
@@ -201,7 +199,7 @@ It takes paintings as well, by the numbers of the model's pictures, and [models]
 
 A game moves its monsters ten times a second. So that they move smoothly all the same, a thing says which frame it had before, and how far it is on its way from there to `frame`. A frame of several poses, such as a torch's, goes through them by itself, and `age` says since when. Skins with several pictures show them in turn, and weapons and keys spin. If a model has no such frame or skin, one that it has takes its place, as in FTEQW.
 
-A model gets the light of the floor under it. The sides that face up and east get more of it than the others. `glows` is for flames, which give their own.
+A model gets the light of the floor under it, unless the level has light in the air: the block `LIGHTGRID_OCTREE`, which `bsp` reads. Then it's a blend of the eight points around it, as in FTEQW. The sides that face up and east get more of it than the others. `glows` is for flames, which give their own.
 
 `strength` is for ghosts and glass, which you see through. What `adds` its colours to those behind it looks like light itself, and black shows nothing there. `scale` makes a thing larger or smaller, and `tint` colours the light on it.
 
@@ -224,7 +222,7 @@ A level comes with samples of its light, one every 16 texels or so. A pixel gets
 
 Light makes a texture up to twice as bright as it was painted. If it would be more, all of it is turned down, so that it keeps its hue. The last 32 colours of the palette but one shine by themselves, on top of the light on them. All of that is as in FTEQW, and a level without light looks as it was painted.
 
-Quake's own renderer had only white light, in 64 steps of brightness, and every step took its colours from the palette. This one has all colours of light and no steps, so a dark corner has no bands in it. Coloured light comes from a `.lit` file, or from the block `RGBLIGHTING` in the level.
+Quake's own renderer had only white light, in 64 steps of brightness, and every step took its colours from the palette. This one has all colours of light and no steps, so a dark corner has no bands in it. Coloured light comes from a `.lit` file, or from the block `RGBLIGHTING` in the level. Where the block `DECOUPLED_LM` has finer samples for the faces, they are used.
 
 An explosion, a rocket or a shot lights up what's around it for as long as it's there. The scene says where such lamps are in this frame, how far each one reaches, and its colour, which can be more than 1:
 
@@ -257,6 +255,7 @@ Everything has the shape, the place and the light that it has in FTEQW. In pictu
 - **The light of an explosion has no shadows.** FTEQW gives it some, and takes away its reach through walls, unless `r_shadow_realtime_dlight` is 0. Compare with that.
 - **That light is round, and gets weaker all the way to its end.** FTEQW's has eight corners, like Quake's, and some of its lights stop at an edge. On a slope, or where a texture is stretched, it's round here too.
 - **It only falls on the side of a wall that faces it.** In Quake and FTEQW the back gets as much.
+- **A monster outside of the points of light in the air** gets that on the floor. In FTEQW it's dark.
 - **Only a floor gives light to a monster.** FTEQW takes the first face on the way down, from whichever side, so a monster under a low ceiling can get the light of the room above.
 - **A frame's light and shade go smoothly to the next**, as its shape does.
 - **A speck in view always has a pixel.** In a small picture, FTEQW's can be smaller than that, and then many of them don't show.

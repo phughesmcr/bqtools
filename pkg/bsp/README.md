@@ -101,6 +101,8 @@ The samples are 16 texels apart, unless the block `LMSHIFT` says otherwise. The 
 
 A sample is one byte in Quake and Hexen II. In Half-Life and Quake II it is three, for red, green and blue: `Game.sample_bytes` says how many.
 
+A level can also have the block `RGBLIGHTING` and no light besides. `light_size` and `samples_start` count its samples too, and `samples` has none.
+
 Of `.lit` files it takes version 1, with a byte each for red, green and blue. FTEQW knows two more, and it also makes each colour as bright as the level's own sample there. This package leaves the colours as they are.
 
 Nothing here allocates while you draw: `light_map`, `samples`, `Textures.get` and `unpack_row` look at the level or fill what you give them.
