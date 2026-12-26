@@ -95,7 +95,7 @@ If the level still has its brushes, as those of Quake II do, you get them as the
 
 `check` ends with exit status 1 if there's a mistake:
 
-- There's no place for a player to begin.
+- There's no place for a player to begin, or whoever begins there is in a wall and can't get out. A place that Quake moves a player out of by itself doesn't count.
 - Engines can't read the entities to their end, or one needs a model that the level doesn't have.
 - A texture is missing, has no picture, or has a size that isn't a multiple of 16.
 - A face has fewer than three corners, or light that isn't there.

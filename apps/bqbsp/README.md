@@ -134,6 +134,12 @@ room.map:1: only a region of this map is in the level
 
 With `--add monsters.map`, all that's in `monsters.map` is in the level too, and its world is a `func_group` there. So two people can work on one level, each in a map of their own. Of WADs, only those count that the level's own map names, or `--wad`.
 
+## A player in a wall
+
+If a player who starts at an `info_player_start`, or another place to begin, would be stuck in a wall, there's a warning with its line. Quake moves a player who's only a little in the floor up by itself, so that doesn't count. For Quake II it's only a warning if the player's middle is in the wall.
+
+Monsters and things to pick up aren't looked at. Finished levels of games and mods have hundreds that are partly in a wall, such as those that hang from a ceiling, and nobody minds.
+
 ## New entities for an old level
 
 Light takes long, and moving a monster changes none of it. `--only-entities` reads the map and puts only its entities into the level that's there. All else in the file stays, light too. A lamp that the game switches is known to the light by a number, so it gets the one that its name had before. If the map has another number of things made of brushes than the level, it has to be made again, and nothing is written.

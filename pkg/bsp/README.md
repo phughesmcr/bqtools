@@ -44,6 +44,7 @@ bsp.entities_place(head)?                   // from the first `bsp.HEAD` bytes: 
 | [face_grids.blood](face_grids.blood) | The block `DECOUPLED_LM`: a grid of light for each face, of any size |
 | [light_grid.blood](light_grid.blood) | The block `LIGHTGRID_OCTREE`: the light in the air, for things that move |
 | [brush_list.blood](brush_list.blood) | The block `BRUSHLIST`: the brushes, for boxes of any size to collide with |
+| [stuck.blood](stuck.blood) | Whether a player who starts at a place would be in a wall |
 | [light.blood](light.blood) | Where a face's light samples lie, and `.lit` files |
 | [visibility.blood](visibility.blood) | Unpacks and packs the rows that say what can be seen, and in Quake II heard, from a leaf |
 | [level.blood](level.blood) | A whole level: every table, to draw, to change or to build from nothing |
