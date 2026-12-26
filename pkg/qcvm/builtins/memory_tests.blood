@@ -1,0 +1,155 @@
+namespace qcvm
+
+/// Calls one of the builtins here with these words.
+priv fn Vm.with(mut vm: Vm, words: [u32]) {
+    vm.pass([Arg.Word(word) for word in words])
+}
+
+/// A new block of so many bytes.
+priv fn Vm.new_block(mut vm: Vm, bytes: u32) -> u32 fails { Fault.Kind } {
+    vm.with([bytes])
+    vm.memory_alloc()?
+    vm.globals.words[progs.RETURN]
+}
+
+test "a block starts as zeros, and keeps what's written until it's given back" {
+    provide { Console.Null } {
+        let vm = vm_with(bare_program())?
+        let first = vm.new_block(10)?
+        let second = vm.new_block(12)?
+        assert vm.read_words(first, 3)? == [0u32, 0, 0]
+        vm.write_words(first, [7u32, 8, 9])?
+        vm.write_words(second, [1u32])?
+        assert vm.read_words(first + 4, 2)? == [8u32, 9]
+        vm.with([first])
+        vm.memory_free()?
+        // Its place goes to the next that asks for as much, without what was in it.
+        assert vm.new_block(9)? == first
+        assert vm.read_words(first, 3)? == [0u32, 0, 0] && vm.read_words(second, 1)? == [1u32]
+    }
+}
+
+test "a block that grows takes along what's in it" {
+    provide { Console.Null } {
+        let vm = vm_with(bare_program())?
+        let block = vm.new_block(4)?
+        let _ = vm.new_block(4)?
+        vm.write_bytes(block, b"ogre")?
+        vm.with([block, 100])
+        vm.memory_resize()?
+        let larger = vm.globals.words[progs.RETURN]
+        assert vm.read_bytes(larger, 5)? == b"ogre\0"
+        assert (try vm.read_words(larger, 1000)).err() is .Some(.BadPointer(_))
+        // Without a block to start from, it's a new one.
+        vm.with([0, 8])
+        vm.memory_resize()?
+        assert vm.read_words(vm.globals.words[progs.RETURN], 2)? == [0u32, 0]
+    }
+}
+
+test "bytes can start and end anywhere in a word" {
+    provide { Console.Null } {
+        let vm = vm_with(bare_program())?
+        let block = vm.new_block(16)?
+        vm.write_bytes(block, b"abcdefghijklmnop")?
+        for first in 0u32..5 {
+            for count in 0u64..7 {
+                assert vm.read_bytes(block + first, count)? == b"abcdefghijklmnop"[first.to_u64()..first.to_u64() + count]
+            }
+        }
+        // memcpy, onto itself and a little further on.
+        vm.with([block + 1, block, 9])
+        vm.memory_copy()?
+        assert vm.read_bytes(block, 16)? == b"aabcdefghiklmnop"
+        // memfill8, with an offset.
+        vm.with([block, 0x4158, 3, 5])
+        vm.memory_fill()?
+        assert vm.read_bytes(block, 16)? == b"aabcdXXXhiklmnop"
+        // memcpy again, from one of the engine's strings, whose end is a zero.
+        vm.with([block, vm.strings.add(std.bytes.of_str("fiend")), 6])
+        vm.memory_copy()?
+        assert vm.read_bytes(block, 8)? == b"fiend\0XX"
+    }
+}
+
+test "blocks are compared as C does it" {
+    provide { Console.Null } {
+        let vm = vm_with(bare_program())?
+        let block = vm.new_block(12)?
+        vm.write_bytes(block, b"shamshalsham")?
+        for (a, b, want) in [(0u32, 8u32, 0i32), (0, 4, 1), (4, 0, -1)] {
+            vm.with([block, block, 4, a, b])
+            vm.memory_compare()?
+            assert vm.globals.words[progs.RETURN].to_i32() == want
+        }
+    }
+}
+
+test "words are read and changed so many after a pointer, and strings are measured in bytes" {
+    provide { Console.Null } {
+        let vm = vm_with(bare_program())?
+        let block = vm.new_block(12)?
+        vm.pass([.Word(block), .Number(2.0), .Word(77)])
+        vm.memory_set()?
+        vm.pass([.Word(block), .Number(8.0)])
+        vm.memory_add()
+        vm.pass([.Word(vm.globals.words[progs.RETURN]), .Number(0.0)])
+        vm.memory_get()?
+        assert vm.globals.words[progs.RETURN] == 77
+        vm.pass([.Text("é!")])
+        vm.memory_text_size()?
+        assert vm.globals.float(progs.RETURN) == 3.0
+    }
+}
+
+test "what isn't the program's own memory stops it" {
+    provide { Console.Null } {
+        let vm = vm_with(bare_program())?
+        let block = vm.new_block(8)?
+        assert (try vm.read_words(block, 3)).err() is .Some(.BadPointer(_))
+        assert (try vm.write_words(block + 4, [1u32, 2])).err() is .Some(.BadPointer(_))
+        assert (try vm.write_bytes(block + 7, b"ab")).err() is .Some(.BadPointer(_))
+        assert (try vm.read_words(block + 1, 1)).err() is .Some(.BadPointer(_))
+        assert (try vm.read_words(NOWHERE - 3, std.u64.MAX)).err() is .Some(.BadPointer(_))
+        // Text can only be read.
+        assert (try vm.write_bytes(1, b"a")).err() is .Some(.BadPointer(_))
+        for size in [std.u32.MAX, 0x7fff_ffff] {
+            vm.with([size])
+            assert (try vm.memory_alloc()).is_err()
+            vm.with([block, block, size])
+            assert (try vm.memory_copy()).is_err()
+            vm.with([block, 1, size])
+            assert (try vm.memory_fill()).is_err()
+        }
+        // It's all given back, so nothing is there any more. Once more is a mistake, but does no harm.
+        vm.with([block])
+        vm.memory_free()?
+        vm.memory_free()?
+        assert (try vm.read_words(block, 1)).err() is .Some(.BadPointer(_))
+    }
+}
+
+test "a program can't take all memory, even in small blocks" {
+    provide { Console.Null } {
+        let vm = vm_with(bare_program())?
+        let taken = loop (count: u64 = 0) {
+            vm.with([16777216])
+            if (try vm.memory_alloc()).is_err() { break count }
+            continue(count + 1)
+        }
+        assert taken == 4
+    }
+}
+
+test "a string that only a block holds isn't freed" {
+    provide { Console.Null } {
+        let vm = vm_with(bare_program())?
+        let block = vm.new_block(4)?
+        let held = vm.strings.add(std.bytes.of_str("shambler"))
+        let lost = vm.strings.add(std.bytes.of_str("zombie"))
+        vm.write_words(block, [held])?
+        vm.strings.due = 0
+        vm.collect_text()?
+        assert vm.find_text(held) == .Some(b"shambler") && vm.find_text(lost) is .None
+    }
+}

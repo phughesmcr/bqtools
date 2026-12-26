@@ -1,0 +1,149 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Follows pr_bgcmd.c and initlib.c in FTEQW. Copyright id Software and others: see COPYRIGHT.
+
+/// The builtins for a program's own memory, and the same for a host's.
+///
+/// Where C's functions would run on past a block, these stop the program.
+namespace qcvm
+
+/// The words from a pointer on. A host reads a `struct` that a program gives it this way.
+pub fn Vm.read_words(vm: Vm, pointer: u32, count: u64) -> Vec<u32> fails { Fault.Kind } {
+    let words: Vec<u32> = []
+    for i in 0..count {
+        words.push(read_through(vm.globals.words, vm.entities.fields.words, vm.heap.memory.words, nth_word(pointer, i)?)?)
+    }
+    words
+}
+
+/// Changes the words from a pointer on.
+pub fn Vm.write_words(mut vm: Vm, pointer: u32, words: [u32]) fails { Fault.Kind } {
+    let globals = vm.globals.open_all()
+    let fields = vm.entities.fields.open_all()
+    let heap = vm.heap.memory.open_all()
+    for i in 0..words.len() {
+        write_through(mut globals, mut fields, mut heap, nth_word(pointer, i)?, words[i])?
+    }
+}
+
+/// The bytes from a pointer on, which can be to text too.
+pub fn Vm.read_bytes(vm: Vm, pointer: u32, count: u64) -> Vec<u8> fails { Fault.Kind } {
+    if count == 0 { return [] }
+    if pointer.to_u64() + count <= vm.program.text().len() { return vm.program.text()[pointer.to_u64()..pointer.to_u64() + count].to_vec() }
+    if pointer >= STRINGS_AT {
+        // With the zero that ends it.
+        let text = vm.text(pointer)?.to_vec()
+        text.push(0)
+        if count > text.len() { fail .BadPointer(pointer.to_i32()) }
+        text.truncate(count)
+        return text
+    }
+    let skipped = (pointer % 4).to_u64()
+    let bytes = std.bytes.Bytes.new()
+    for word in vm.read_words(pointer - pointer % 4, (skipped + count + 3) / 4)? { bytes.push_u32_le(word) }
+    bytes.view_of()[skipped..skipped + count].to_vec()
+}
+
+/// Changes the bytes from a pointer on.
+pub fn Vm.write_bytes(mut vm: Vm, pointer: u32, bytes: [u8]) fails { Fault.Kind } {
+    if bytes.len() == 0 { return }
+    let skipped = (pointer % 4).to_u64()
+    let start = pointer - pointer % 4
+    let words = vm.read_words(start, (skipped + bytes.len() + 3) / 4)?
+    for i in 0..bytes.len() {
+        let at = (skipped + i) / 4
+        let shift = ((skipped + i) % 4 * 8).to_u32()
+        words[at] = words[at] & ~(0xffu32 << shift) | bytes[i].to_u32() << shift
+    }
+    vm.write_words(start, words)?
+}
+
+/// `memalloc`: a block of so many bytes, all zero.
+pub fn Vm.memory_alloc(mut vm: Vm) fails { Fault.Kind } {
+    let bytes = vm.size_argument(0)?
+    let .Some(pointer) = vm.heap.take(bytes) else { fail .TooMuchMemory }
+    vm.return_word(pointer)
+}
+
+/// `memrealloc`: the same block with another size, which may have to be somewhere else.
+pub fn Vm.memory_resize(mut vm: Vm) fails { Fault.Kind } {
+    let old = vm.arg_word(0)
+    let bytes = vm.size_argument(1)?
+    let room = vm.heap.room(old) ?? if old == 0 { 0 } else { fail .BadPointer(old.to_i32()) }
+    let .Some(new) = vm.heap.take(bytes) else { fail .TooMuchMemory }
+    if old != 0 {
+        vm.write_bytes(new, vm.read_bytes(old, std.num.min(room, bytes))?)?
+        let _ = vm.heap.give_back(old)
+    }
+    vm.return_word(new)
+}
+
+/// `memfree`. As in FTEQW, a program that gives back what it doesn't have goes on, but hears of it.
+pub fn Vm.memory_free(mut vm: Vm) needs { Console } fails { Fault.Kind } {
+    let pointer = vm.arg_word(0)
+    if pointer != 0 && !vm.heap.give_back(pointer) { say("memfree: no block starts at ${pointer.to_i32()}\n")? }
+}
+
+/// `memcpy(to, from, size)`, which can go on with an offset to each. The two can overlap.
+pub fn Vm.memory_copy(mut vm: Vm) fails { Fault.Kind } {
+    let bytes = vm.read_bytes(vm.pointer_argument(1, 4), vm.count_argument(2)?)?
+    vm.write_bytes(vm.pointer_argument(0, 3), bytes)?
+}
+
+/// `memcmp(a, b, size)`, with the same offsets: 0, or which of them has the larger byte where they first differ.
+pub fn Vm.memory_compare(mut vm: Vm) fails { Fault.Kind } {
+    let count = vm.count_argument(2)?
+    let a = vm.read_bytes(vm.pointer_argument(0, 3), count)?
+    let b = vm.read_bytes(vm.pointer_argument(1, 4), count)?
+    let order: i32 = match a.cmp(b) {
+        .Less => -1
+        .Equal => 0
+        .Greater => 1
+    }
+    vm.return_word(order.to_u32())
+}
+
+/// `memfill8(to, value, size)`, which can go on with an offset.
+pub fn Vm.memory_fill(mut vm: Vm) fails { Fault.Kind } {
+    let count = vm.count_argument(2)?
+    if count > MAX_HEAP_WORDS * 4 { fail .TooMuchMemory }
+    vm.write_bytes(vm.pointer_argument(0, 3), Vec.filled(count, vm.arg_word(1).to_u8()))?
+}
+
+/// `memptradd(pointer, bytes)`, where the number is a `float`.
+pub fn Vm.memory_add(mut vm: Vm) { vm.return_word(vm.arg_word(0).wrapping_add(vm.arg_int(1).to_u32())) }
+
+/// `memgetval(pointer, words)`: the word that lies so many after a pointer.
+pub fn Vm.memory_get(mut vm: Vm) fails { Fault.Kind } {
+    let words = vm.read_words(vm.arg_word(0).wrapping_add(vm.arg_int(1).to_u32().wrapping_mul(4)), 1)?
+    vm.return_word(words[0])
+}
+
+/// `memsetval(pointer, words, value)`.
+pub fn Vm.memory_set(mut vm: Vm) fails { Fault.Kind } {
+    vm.write_words(vm.arg_word(0).wrapping_add(vm.arg_int(1).to_u32().wrapping_mul(4)), [vm.arg_word(2)])?
+}
+
+/// `memstrsize`: how many bytes a string takes, whatever characters they make up.
+pub fn Vm.memory_text_size(mut vm: Vm) fails { Fault.Kind } { vm.return_float(vm.arg_bytes(0)?.len().to_f32()) }
+
+/// Where the word is that lies `i` after a pointer. It never goes around to the start of the numbers.
+priv fn nth_word(pointer: u32, i: u64) -> u32 fails { Fault.Kind } {
+    let at = pointer.to_u64() + i * 4
+    if at > std.u32.MAX.to_u64() { fail .BadPointer(pointer.to_i32()) }
+    at.to_u32()
+}
+
+/// How many bytes argument `i` says.
+priv fn Vm.count_argument(vm: Vm, i: u64) -> u64 fails { Fault.Kind } {
+    let count = vm.arg_word(i).to_i32()
+    if count < 0 { fail .Refused("a size of $count bytes") }
+    count.to_u64()
+}
+
+/// The same for a new block, which has to be somewhere.
+priv fn Vm.size_argument(vm: Vm, i: u64) -> u64 fails { Fault.Kind } { std.num.max(vm.count_argument(i)?, 1) }
+
+/// The pointer that is argument `i`, with the offset that argument `offset` is if the call has as many.
+priv fn Vm.pointer_argument(vm: Vm, i: u64, offset: u64) -> u32 {
+    if offset < vm.arg_count() { vm.arg_word(i).wrapping_add(vm.arg_word(offset)) } else { vm.arg_word(i) }
+}
