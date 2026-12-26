@@ -31,6 +31,8 @@ On Linux the script makes `bqtools.desktop`, and beside it the folder `bqtools` 
 
 The mouse turns your head. The game takes it when it starts, and lets it go for the menu, the console and the list of keys, or when you go to another window. Move the pointer over the game to give it back. So to resize the window, open the menu first.
 
+The turn goes by what the mouse itself counts, without the system's acceleration: 0.022 degrees for each count at `sensitivity 1`, as in other engines with raw input. A Mac's trackpad and Magic Mouse keep the acceleration.
+
 The keys go by their place, and the table has what a US keyboard types there. On a French keyboard, `W` `S` `A` `D` are the keys with `Z` `S` `Q` `D`, and `bind w` is for the one with `Z`. In the console, each key types what it says.
 
 | Key | What it does |
@@ -169,6 +171,7 @@ As in FTEQW, the music goes on while the menu or the console is open. At 0.3 it 
 - **The first buttons of a gamepad are close to those of the 2021 re-release**, with the triggers for jumping and firing. In FTEQW the d-pad walks. Here it chooses weapons, since a stick walks better.
 - **`cl_sbar` is 1 at first**, with the bar below the level as in Quake. FTEQW has 0. The names and bars of `cl_sbar 3` are only here.
 - **`sensitivity` is 3 at first**, as in Quake. FTEQW has 10.
+- **There's no `m_filter` and no `m_accel`.** The first makes the view lag behind the mouse, and the second makes turns harder to learn.
 - **`cl_maxfps` goes by the display at first.** FTEQW stops at 250 pictures a second.
 - **`s_mixahead` is 0.05 at first**, so that a shot sounds sooner. FTEQW has 0.1.
 
