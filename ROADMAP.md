@@ -24,9 +24,8 @@ Compiling is the easy half: `bqcc` takes [a few milliseconds](README.md#speed) f
 
 [bqwindow](apps/bqwindow/README.md) and [bqclient](apps/bqclient/README.md) play Quake and Hexen II, alone or with others. The goal is an engine that players would choose, with all that they expect of [FTEQW](https://github.com/fte-team/fteqw). Next come:
 
-1. **Hexen II with more than one player.**
-2. **The graphics card on Linux by default.** Today you have to ask for it there, with `vid_renderer gl`, and we haven't tried it on a real card.
-3. **Live QuakeC**, as above.
+1. **The graphics card on Linux by default.** Today you have to ask for it there, with `vid_renderer gl`, and we haven't tried it on a real card.
+2. **Live QuakeC**, as above.
 
 ## The tools
 

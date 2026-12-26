@@ -218,7 +218,7 @@ A level comes with samples of its light, one every 16 texels or so, and a pixel 
 
 Coloured light comes from a `.lit` file, from the block `LIGHTING_E5BGR9` or `RGBLIGHTING` in the level, or from the level itself in Quake II and Half-Life. Finer samples in the block `DECOUPLED_LM` are used too.
 
-An explosion, a rocket or a shot lights up what's around it. A colour can be more than 1. Below 0, the lamp takes light away:
+An explosion, a rocket or a shot lights up what's around it. A colour can be more than 1. Below 0, the lamp takes light away from the level, but not from the models near it:
 
 ```text
 let blast = render.Lamp { place, radius: 350.0, colour: [4.0, 2.0, 0.5] }
