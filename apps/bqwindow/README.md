@@ -17,6 +17,8 @@ It's made on a Mac, and it runs [on Linux](#on-linux) too.
 
 Alt and Enter fill the screen, or give the game its window back. So does `vid_fullscreen 1`, which is in the options too. The system's own button for that works as well, and the setting follows it.
 
+The window opens in the size that you left it with. `vid_width 1600; vid_height 900` in the console changes that, in points and as far as the screen has room. The text and the console grow with a window that's larger than at first. Where the window was isn't kept, as `ui` has no way to ask.
+
 ## An app to double-click
 
 ```bash
@@ -69,7 +71,7 @@ The keys go by their place, and the table has what a US keyboard types there. On
 | Escape | Open [the menu](#the-menu) |
 | `Q` | Quit, after a question |
 
-The game waits while the menu, the list of keys or the console is open. The menu changes what most keys do, and `bind MOUSE1 +jump` in the console has a click do anything else. Some mods know more buttons, which are `+use` and `+button3` to `+button8`. The buttons are `MOUSE1` to `MOUSE5`, and the wheel is `MWHEELUP` and `MWHEELDOWN`. Command and V, or Ctrl and V on Linux, paste wherever you type.
+The game waits while the menu, the list of keys or the console is open. The menu changes what most keys do, and `bind MOUSE1 +jump` in the console has a click do anything else. Some mods know more buttons, which are `+use` and `+button3` to `+button8`. The buttons are `MOUSE1` to `MOUSE5`, and the wheel is `MWHEELUP` and `MWHEELDOWN`. Command and V, or Ctrl and V on Linux, paste wherever you type. In the console, Command and C copy the line that you've begun, or without one all that the console has said. `scr_consize` and `scr_conalpha` are its height and how much it hides, and both are in the options.
 
 | Setting | At first | |
 |---|---|---|
@@ -306,7 +308,7 @@ We tried all of it but a gamepad and such a screen on Ubuntu 24.04 in a containe
 | [keys.blood](keys.blood) | What the window says about its keys, buttons and wheel, for the game |
 | [aim.blood](aim.blood) | How the mouse turns the player's head |
 | [pad.blood](pad.blood) | What a gamepad does, in the game and in the menu |
-| [full.blood](full.blood) | A full screen, or a window |
+| [full.blood](full.blood), [size.blood](size.blood) | A full screen, or a window, and how large that is |
 | [flow.blood](flow.blood) | When the next picture may go to the window |
 | [canvas.blood](canvas.blood) | All pictures that the window shows, and which of them are new |
 | [shot.blood](shot.blood) | A picture of the window, as a file |

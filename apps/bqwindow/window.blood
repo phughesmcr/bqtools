@@ -5,13 +5,6 @@ namespace bqwindow
 @derive(Copy)
 pub struct NoWindow {}
 
-/// How large the window is at first, in points.
-priv const WIDTH: f32 = 1152.0
-priv const HEIGHT: f32 = 720.0
-
-/// How small it can get. The status and the help still fit then.
-priv const SMALLEST: (f32, f32) = (640.0, 420.0)
-
 /// How long to wait at most for something to happen, in seconds. Meanwhile a message's time can be up.
 priv const LONGEST_WAIT: f64 = 0.25
 
@@ -41,7 +34,8 @@ pub fn run_in_window(mut s: play.Session) needs { std.sys.Clock, std.sys.Dns, st
         defer errands.close()
         // A window takes a moment to open. By then most levels are there.
         let _ = s.travel(errands, outcomes, seconds(std.perf.now_ns()))?
-        let window = ui.Window.open(WIDTH, HEIGHT, "bqwindow", .Dark, .Standard { min_w_pt: SMALLEST.0, min_h_pt: SMALLEST.1 })
+        let size = Size.first(mut s)
+        let window = ui.Window.open(size.width(), size.height(), "bqwindow", .Dark, .Standard { min_w_pt: SMALLEST.0, min_h_pt: SMALLEST.1 })
         if !window.is_open() { fail NoWindow {} }
         defer window.close()
         defer let_go()
@@ -50,18 +44,22 @@ pub fn run_in_window(mut s: play.Session) needs { std.sys.Clock, std.sys.Dns, st
         defer Painter.close(move painter)
         // What the player recorded and changed is kept, however this ends.
         defer s.finish(mut wire, seconds(std.perf.now_ns()))
-        run(mut s, mut painter, mut window, errands, outcomes, mut wire)?
+        run(mut s, mut painter, mut window, mut size, errands, outcomes, mut wire)?
     }
 }
 
 /// Plays, draws, and waits for what happens next, over and over.
-priv fn run(mut s: play.Session, mut painter: Painter, mut window: ui.Window, errands: std.sync.Channel<play.Errand>, outcomes: std.sync.Channel<play.Outcome>, mut wire: play.Wire) needs { std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Random, std.tasks.Tasks, qcvm.Console, play.Printed, ui.WindowHost, ui.MacUnsafeHost, card.Metal, mouse.System, gamepad.System, keyboard.System, play.Synthesiser, speaker.System } fails { engine.Error, NoWindow } {
-    let scene = ui.Scene.new<()>(WIDTH, HEIGHT)
+priv fn run(mut s: play.Session, mut painter: Painter, mut window: ui.Window, mut wanted: Size, errands: std.sync.Channel<play.Errand>, outcomes: std.sync.Channel<play.Outcome>, mut wire: play.Wire) needs { std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Random, std.tasks.Tasks, qcvm.Console, play.Printed, ui.WindowHost, ui.MacUnsafeHost, card.Metal, mouse.System, gamepad.System, keyboard.System, play.Synthesiser, speaker.System } fails { engine.Error, NoWindow } {
+    let scene = ui.Scene.new<()>(wanted.width(), wanted.height())
+    let opened = (wanted.width(), wanted.height())
+    let room = fitted(opened, room_of(window))
+    if room != opened { resize(mut s, mut window, mut scene, room) }
     let events = [ui.engine.HostEvent { kind: 0, mods: 0, a: 0, b: 0, t_ns: 0 }; 32]
     let keys = Keys.of(std.os.target())
     keys.layout = keyboard.System.layout()
     let (canvas, flow) = (Canvas { art: play.Art.load(s.game), names: names_from(mut window) }, Flow {})
     let (pad, full) = (Pad {}, Full {})
+    full.resize(seconds(std.perf.now_ns()))
     let is_in_front = true
     let changes = s.changes
     let (is_stale, shown) = (true, 0.0f64)
@@ -84,7 +82,7 @@ priv fn run(mut s: play.Session, mut painter: Painter, mut window: ui.Window, er
                 }
                 ui.engine.EV_RESIZE => {
                     full.resize(seconds(std.perf.now_ns()))
-                    scene.input_with(mut s, event.input(0.0, 0.0) ?? .Cancel, { s, mut v => draw(s, Pictures {}, 0.0, mut v) }) { _, move _, move commands => move commands }
+                    lay_out(mut s, mut scene, event.input(0.0, 0.0) ?? .Cancel)
                 }
                 _ => {
                     let now = seconds(std.perf.now_ns())
@@ -95,6 +93,8 @@ priv fn run(mut s: play.Session, mut painter: Painter, mut window: ui.Window, er
                         s.run_commands(now)
                     } else if is_paste(event) && s.takes_text() {
                         if window.clipboard_read() is .Some(text) { s.type_text(text) }
+                    } else if is_copy(event) && s.client.cover == .Console {
+                        let _ = window.clipboard_write(s.text_to_copy())
                     } else {
                         if event.kind == ui.engine.EV_DOWN { let _ = point(mut s, event, pixels_of(window, scene.vp()), scene.vp().w, canvas.menu_across()) }
                         for stroke in keys.take(event) {
@@ -134,6 +134,12 @@ priv fn run(mut s: play.Session, mut painter: Painter, mut window: ui.Window, er
         if s.travel(errands, outcomes, now)? { is_stale = true }
         s.exchange(mut wire, now)
         if !s.is_away() && full.follow(mut s, is_full(window, scene.vp()), now) { let _ = ui.WindowHost.toggle_fullscreen(window.host_handle()) }
+        if !is_full(window, scene.vp()) && wanted.follow(mut s, (scene.vp().w, scene.vp().h), room_of(window), full.is_settled(now)) is .Some(size) {
+            // Until the window has it, the settings don't follow the old one.
+            full.resize(now)
+            resize(mut s, mut window, mut scene, size)
+            is_stale = true
+        }
         if s.client.is_over { return }
         if s.changes != changes {
             changes = s.changes
@@ -226,6 +232,32 @@ priv fn is_full(window: ui.Window, size: ui.Size) -> bool needs { ui.WindowHost 
     let .Some(display) = window.window_display() else { return false }
     let screen = display.frame_rect()
     fills((size.w, size.h), (screen.w, screen.h))
+}
+
+/// What a window's title takes of the screen, in points, with some to spare. Without it a window that's as large as it gets
+/// would pass for a full screen.
+priv const TITLE: f32 = 36.0
+
+/// How much room the screen has for a window, in points, beside the Dock and the like.
+priv fn room_of(window: ui.Window) -> (f32, f32) needs { ui.WindowHost } {
+    let .Some(display) = window.window_display() else { return (std.f32.INFINITY, std.f32.INFINITY) }
+    let room = display.visible_rect()
+    (room.w, room.h - TITLE)
+}
+
+/// Gives the window another size, in points. A Mac doesn't tell us of a size that we asked for, so the scene hears it here.
+priv fn resize(mut s: play.Session, mut window: ui.Window, mut scene: ui.Scene<()>, size: (f32, f32)) needs { ui.WindowHost } {
+    let (points, before) = (scene.vp(), window.pixel_size())
+    window.set_logical_size(size.0.to_u32(), size.1.to_u32())
+    let after = window.pixel_size()
+    if before.is_empty() || after.is_empty() || after == before { return }
+    let (wide, high) = (points.w / before.w.to_f32(), points.h / before.h.to_f32())
+    lay_out(mut s, mut scene, .Resize { width: after.w.to_f32() * wide, height: after.h.to_f32() * high })
+}
+
+/// Tells the scene of a new size.
+priv fn lay_out(mut s: play.Session, mut scene: ui.Scene<()>, size: ui.Input) {
+    scene.input_with(mut s, size, { s, mut v => draw(s, Pictures {}, 0.0, mut v) }) { _, move _, move commands => move commands }
 }
 
 /// How long to wait for the first of what comes next, each in seconds from now.
