@@ -227,6 +227,7 @@ Nearly all [settings of bqclient](../bqclient/README.md#the-view) work here as w
 | `scr_showfps` | 0 | 1 shows how many pictures there are in a second, in the lower right corner |
 | `scr_showspeed` | 0 | 1 shows how fast you go, in units per second |
 | `scr_clock` | 0 | 1 shows how long you have been in the level, and 2 the time of day |
+| `lang` | | The language of the re-release's texts: `en`, `fr`, `de`, `it`, `ru` or `es`. Without one it's that of the system's `LANG`, which an app that starts from the Finder doesn't get |
 | `host_speeds` | 0 | 1 shows how many milliseconds a picture takes, and what for |
 
 `F12` keeps a picture of the window, with all that shows, in the folder with your saved games. `screenshot NAME` in the console gives it a name.

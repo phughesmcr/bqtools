@@ -110,7 +110,7 @@ The menu follows id's, but for these:
 - A command can have three keys, as some do at first. In Quake it's two.
 - **Join a game** looks on the network at home as soon as it opens, and lists what answers with its level, its players and its distance in milliseconds. In Quake the player first chooses a protocol and a port. Of what a server says, only its address gets into a command.
 - It asks a master only when the player presses Enter on one, and brings no address of any. FTEQW knows several and asks them by itself.
-- **New game** for others begins as one for four who play together, and has only the rules that count in it. The next game for one player has none of them left.
+- **New game** for others begins as one for four who play together, and has only the rules that count in it. The next game for one player has none of them left. **Horde** is there where the game has levels for it, as `mg1` of the re-release does.
 - A name counts with Enter or on the way to another line, and a colour at once. Quake has a line to accept both.
 - The list of saves has all that are in the folder, by any name, and no more than that. The newest is the first.
 
@@ -179,6 +179,12 @@ Recordings follow Quake's, but for these:
 - An `.mvd` always shows through some player's eyes. FTEQW can also fly around in a whole game, and show a few players at once.
 
 We tried `.mvd` and `.qwd` on two games of up to 20 minutes, which are examples of [mvdparser](https://github.com/vikpe/mvdparser), and on two that we made with FTEQW. A jump over 20 minutes with eight players takes half a second on an M4 Pro.
+
+The [re-release](../engine/README.md)'s texts are in the player's language, one of its six. `lang` says which, as in FTEQW, and without it the system's `LANG` does. These things differ:
+
+- Guests, recordings and programs get them in English, because the game's own letters have no accents. FTEQW's server asks each guest for a language.
+- The end of an episode is in the app's letters instead of the game's if it has an accent in it.
+- A mod can bring its own words in `loc_english_mod.txt` and the like, as the re-release asks for. FTEQW doesn't read those.
 
 The console follows FTEQW's, but for these:
 

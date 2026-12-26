@@ -32,7 +32,7 @@ pub fn main() fails { engine.Error, qcvm.Fault.Kind } {
 - **The host is in charge.** It says how much time goes by, sets what the players do with `game.server`, takes the events from there, and decides when to go to the level that the game wants.
 - **A bad level doesn't end a game.** `enter` starts the new level in a copy of the server, and only a level that works takes the place of the old one. If a file is missing or damaged, `enter` fails, and the game can run on where it was.
 - **Errors are values.** `message()` says in words what an `engine.Error` is about.
-- **Words come last.** The rerelease's programs and levels send keys, such as `$qc_entered`, and what to fill in. `game.read_translation()` finds the words, and a `Translation` turns what the events carry into text to show. Without the rerelease's files the keys show.
+- **Words come last.** The rerelease's programs and levels send keys, such as `$qc_entered`, and what to fill in. `game.read_translation("fr")` finds the words, and a `Translation` turns what the events carry into text: `tell` in that language, and `read` in English, for guests, recordings and programs. Without the rerelease's files the keys show.
 
 ## Saving
 
@@ -60,7 +60,7 @@ Programs write files as well, with `fopen` and the like. After `game.keep_files_
 
 In each folder, loose files come before PAKs, and `pak1.pak` before `pak0.pak`.
 
-Two more files are looked for in the same places. `maps/NAME.ent` replaces the entities of the level `NAME`, which is how the rerelease's `ctf` puts its flags into id's levels. `localization/loc_english.txt` has the words.
+Two more files are looked for in the same places. `maps/NAME.ent` replaces the entities of the level `NAME`, which is how the rerelease's `ctf` puts its flags into id's levels. `localization/loc_english.txt` has the words, as do those of five more languages, and in `loc_english_mod.txt` a mod has its own.
 
 In a game of Hexen II, `data1` takes the place of `id1`. There `strings.txt` has the texts, and `maplist.txt` names the levels that need another program than `progs.dat`: `enter` and `resume` change to that, and the players keep what they have.
 
@@ -91,5 +91,5 @@ Quake II and Half-Life have no program in QuakeC. For their levels a game change
 | [configs.blood](configs.blood) | Finding files with commands for the console |
 | [save_folder.blood](save_folder.blood) | `SaveFolder`: what a player keeps |
 | [program_files.blood](program_files.blood) | The files that programs read, write and search for |
-| [translation.blood](translation.blood) | `Translation`: the words for the rerelease's texts, in English |
+| [translation.blood](translation.blood) | `Translation`: the words for the rerelease's texts, in the player's language and in English |
 | [error.blood](error.blood) | Why a game can't go on |
