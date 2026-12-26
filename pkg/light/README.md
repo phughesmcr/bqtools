@@ -257,7 +257,7 @@ A compiler makes some brushes a part of the world, such as those of a `func_deta
 
 The keys that make a wall [look round](#curved-walls) only come in that file, too.
 
-Something that players go through throws a shadow if it's a fence or of glass and has `_shadow` 1, such as the leaves of a tree in a `func_detail_illusionary`. That needs `Options.wishes` too, as without them nobody knows whether the mapper wants it. A fence that's solid always has its shadow with holes.
+Something that players go through throws a shadow if it has `_shadow` 1, such as the leaves of a tree or a beam in a `func_detail_illusionary`. That needs `Options.wishes` too, as without them nobody knows whether the mapper wants it. Water never throws one. A fence that's solid always has its shadow with holes.
 
 A door that's closed has sides in the wall, where it's black, and they come out once it opens. So places in a wall get the light that there is in the door's middle, as the mean of six ways to look from there. `_autominlight` 1 gives that to all places that have less, and 0 or -1 to none. `_autominlight_target` names an entity that is a better place to measure it.
 
@@ -398,7 +398,6 @@ What it does otherwise than ericw-tools:
 - **Light takes on the colour of glass** where it gets in. There, it's where it gets out, which can be another part of the picture if the glass is thick.
 - **Glass that a game can take away** gives no colour to light, only a shadow.
 - **Glass without a picture** or a palette takes light away. There, all light goes through it if its picture is missing.
-- **What players go through** throws no shadow if it's neither a fence nor glass, even with `_shadow` 1 in a `func_detail_illusionary`. There it does.
 - **A lamp just inside a wall** shines from beside it if the wall is in its way, whatever channels it has. There, only one whose masks are both 1 does.
 - **A lamp with `_deviance`** is a ball that is evenly full, as its manual says, and none of it is in a wall or behind one. There, its parts are drawn by chance from a cube, and those that end up in a wall can shine out of it.
 - **A `light` of 0** is none, as in ericw-tools. In id's, such a lamp is as bright as one without the key, and with `.Light` it's so here. The tools of Quake II and Half-Life do the same, so lamps that are written for them always shine.
@@ -441,7 +440,6 @@ The light of lamps, suns and surfaces was compared with that of ericw-tools, and
 ## What isn't there yet
 
 - Groups of surfaces that give light (`_surflight_group`)
-- Shadows of what players go through and is part of the world, if it's neither a fence nor glass
 - `_world_units_per_luxel` for a single `func_detail`
 
 Some of what ericw-tools has is left out on purpose:

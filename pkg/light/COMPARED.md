@@ -75,6 +75,15 @@ With bounced light the two are further apart, since it's worked out so different
 
 With `_bouncecolorscale` 1, a palette and no dirt, 79.2% are at most 4 apart in hip1m1 and 95.9% at most 16, since walls that aren't grey throw less light back there.
 
+Four levels of LibreQuake were compiled from their sources, with `NAME.texinfo.json` beside them. They have hundreds of beams and pipes that players go through, with a shadow, and flames with a `light` of 0:
+
+| Level | At most 1 apart | At most 4 | At most 16 | Apart on average |
+|---|---|---|---|---|
+| lq_e1m4 | 91.4% | 97.4% | 99.5% | 0.97 |
+| lq_e1m2 | 90.1% | 94.8% | 98.7% | 1.34 |
+| lqdm9 | 84.9% | 93.5% | 98.4% | 1.54 |
+| lq_e1m3 | 89.2% | 95.2% | 98.7% | 1.27 |
+
 Shadows on single brushes of the world, and some keys, were compared on small levels made for it, a room with a lamp or two and some blocks each:
 
 | What | At most 1 apart | At most 4 | At most 16 |
