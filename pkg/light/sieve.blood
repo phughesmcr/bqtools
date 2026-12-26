@@ -36,6 +36,7 @@ pub struct Sieve {
     priv panes: Vec<Pane>
     priv panes_on: Vec<(u32, u32)>
     priv fences: Vec<Fence>
+    priv stains: Vec<Stain>
     /// The boxes around the faces where light gets in and out, for each lump of solid parts that touch each other.
     pub lumps: Vec<Vec<Box>>
 }
@@ -49,11 +50,11 @@ priv struct End {
     share: f32
     /// As in `Hit`.
     cut: i32
-    /// How much of the light glass has let through up to there.
-    left: f32
+    /// How much of red, green and blue light glass has let through up to there.
+    left: bsp.Vec3
 }
 
-priv const NO_END: End = End { part: FIRST_LEAF, share: 1.0, cut: -1, left: 1.0 }
+priv const NO_END: End = End { part: FIRST_LEAF, share: 1.0, cut: -1, left: ALL }
 
 /// A piece of a line, and the cut that it came through to get there, or -1.
 @derive(Copy)
@@ -72,24 +73,31 @@ priv struct Clearness {
     /// 1 for all of it, but none where a fence has no hole.
     clear: f32
     fence: Option<u64>
+    stain: Option<u64>
 }
 
-priv fn Clearness.is_wall(c: Clearness) -> bool { c.clear == 0.0 && c.fence.is_none() }
+priv fn Clearness.is_wall(c: Clearness) -> bool { c.clear == 0.0 && c.fence.is_none() && c.stain.is_none() }
 
-/// What each of the level's `tex_infos` lets through. `fences` gets the pictures.
-priv fn read_clearness(l: bsp.Level, pictures: bsp.Textures, world: Channels, wishes: [bsp.Wishes], mut fences: Vec<Fence>) -> Vec<Clearness> {
+/// What each of the level's `tex_infos` lets through. `fences` and `stains` get the pictures.
+priv fn read_clearness(l: bsp.Level, pictures: bsp.Textures, palette: [u8], world: Channels, wishes: [bsp.Wishes], mut fences: Vec<Fence>, mut stains: Vec<Stain>) -> Vec<Clearness> {
     Vec.from_fn(l.tex_infos.len()) { i =>
         let own = usual_clearness(l, i)
-        let clear = if !channels_of(world, wishes, i).meet(FIRST) { 1.0 } else if i < wishes.len() { own.max(wishes[i].clear()) } else { own }
-        Clearness { clear, fence: if clear == 1.0 { .None } else { find_fence(l, pictures, i, mut fences) } }
+        let is_silent = i >= wishes.len() || !wishes[i].no_shadow && wishes[i].light_alpha.is_none()
+        let clear = if !channels_of(world, wishes, i).meet(FIRST) { 1.0 } else if is_silent { own } else { wishes[i].clear() }
+        Clearness {
+            clear,
+            fence: if clear == 1.0 { .None } else { find_fence(l, pictures, i, mut fences) },
+            // Glass that nothing gets through as it is can still be as clear as can be, once light has its colour.
+            stain: if clear == 1.0 || clear == 0.0 && own == 0.0 { .None } else { find_stain(l, pictures, palette, i, mut stains) },
+        }
     }
 }
 
 /// What light in the first channel gets through in the world, or `None` if it's nothing. `world` has the channels of all
 /// that has no others of its own, and `wishes` can be empty.
-pub fn read_sieve(l: bsp.Level, tree: Tree, world: Channels, wishes: [bsp.Wishes], owners: [u32], pictures: bsp.Textures) -> Option<Sieve> {
-    let fences: Vec<Fence> = []
-    let kinds = read_clearness(l, pictures, world, wishes, mut fences)
+pub fn read_sieve(l: bsp.Level, tree: Tree, world: Channels, wishes: [bsp.Wishes], owners: [u32], pictures: bsp.Textures, palette: [u8]) -> Option<Sieve> {
+    let (fences, stains): (Vec<Fence>, Vec<Stain>) = ([], [])
+    let kinds = read_clearness(l, pictures, palette, world, wishes, mut fences, mut stains)
     if !kinds.any({ kind => !kind.is_wall() }) { return .None }
     let sides = Sides.of(tree)
     // The cut and the face of each, and whether nothing solid is behind it.
@@ -116,11 +124,11 @@ pub fn read_sieve(l: bsp.Level, tree: Tree, world: Channels, wishes: [bsp.Wishes
     }
     let lumps = sides.lumps(tree, bounds(l).widened(BEYOND))
     panes.sort()
-    let v = Sieve { tree: sides.opened(tree), watch, panes: [], panes_on: Vec.filled(tree.cuts.len(), (0, 0)), fences, lumps }
+    let v = Sieve { tree: sides.opened(tree), watch, panes: [], panes_on: Vec.filled(tree.cuts.len(), (0, 0)), fences, stains, lumps }
     for (cut, face, is_standing) in panes {
         let number = v.panes.len().to_u32()
         let kind = kinds[l.faces[face].tex_info.to_u64()]
-        v.panes.push(Pane { clear: kind.clear, is_standing, ..read_pane(l, l.faces[face], ZERO, kind.fence) })
+        v.panes.push(Pane { clear: kind.clear, stain: kind.stain, is_standing, ..read_pane(l, l.faces[face], ZERO, kind.fence) })
         let (first, end) = v.panes_on[cut.to_u64()]
         v.panes_on[cut.to_u64()] = (if end == 0 { number } else { first }, number + 1)
     }
@@ -141,7 +149,7 @@ priv enum Course {
 priv fn Sieve.follow(v: Sieve, from: bsp.Vec3, ray: bsp.Vec3, course: Course, middle: Option<bsp.Vec3>, mut waiting: Vec<Strand>) -> End {
     waiting.clear()
     let is_within = false
-    let left = 1.0f32
+    let left = ALL
     // Where the line went through standing glass, and how far on a face that meets that one can be.
     let last_standing = -1.0e9f32
     let apart = 2.0 * SEAM / ray.dot(ray).sqrt()
@@ -170,7 +178,7 @@ priv fn Sieve.follow(v: Sieve, from: bsp.Vec3, ray: bsp.Vec3, course: Course, mi
         if now.is_crossing {
             let at = from.add(ray.scale(now.enter))
             let met = v.meet(now.cut.to_u64(), at, ray, course, gets_within != is_within, now.enter - last_standing < apart)
-            left *= met.left
+            left = times(left, met.left)
             if met.is_standing { last_standing = now.enter }
             // Only the front of a wall throws light back.
             if met.is_end { return End { part: SOLID, share: now.enter, cut: if met.is_wall { now.cut } else { -1 }, left } }
@@ -194,7 +202,7 @@ priv struct Meeting {
     is_end: bool
     /// Whether it's the front of a wall.
     is_wall: bool
-    left: f32
+    left: bsp.Vec3
     /// Whether some of it stopped at glass with nothing solid in it.
     is_standing: bool
 }
@@ -202,13 +210,13 @@ priv struct Meeting {
 /// `changes` is whether the line gets into something solid there, or out of it. That's where faces with something solid
 /// behind them count. `is_again` is whether it has only just been through standing glass.
 priv fn Sieve.meet(v: Sieve, cut: u64, at: bsp.Vec3, ray: bsp.Vec3, course: Course, changes: bool, is_again: bool) -> Meeting {
-    let met = Meeting { is_end: false, is_wall: false, left: 1.0, is_standing: false }
+    let met = Meeting { is_end: false, is_wall: false, left: ALL, is_standing: false }
     let (first, end) = v.panes_on[cut]
     for i in first..end {
         let pane = v.panes[i.to_u64()]
         if !changes && !pane.is_standing || !pane.has(at, SEAM) || pane.is_hole(at, v.fences) { continue }
         let climb = pane.facing.dot(ray)
-        if pane.clear == 0.0 {
+        if pane.clear == 0.0 && pane.stain.is_none() {
             met.is_end = true
             if climb < 0.0 && pane.fence.is_none() { met.is_wall = true }
             continue
@@ -217,7 +225,7 @@ priv fn Sieve.meet(v: Sieve, cut: u64, at: bsp.Vec3, ray: bsp.Vec3, course: Cour
         // that has only one side stops the light that comes out, as in ericw-tools.
         let gets_in = if course == .Along { climb < 0.0 } else { climb > 0.0 }
         if gets_in == pane.is_standing || pane.is_standing && is_again { continue }
-        met.left = pane.clear
+        met.left = pane.left_of_light(at, pane.clear, v.stains)
         if pane.is_standing { met.is_standing = true }
     }
     met
@@ -226,11 +234,14 @@ priv fn Sieve.meet(v: Sieve, cut: u64, at: bsp.Vec3, ray: bsp.Vec3, course: Cour
 /// Whether a place is in something solid that light gets into. `tree` is the level's own.
 pub fn Sieve.is_within(v: Sieve, tree: Tree, place: bsp.Vec3) -> bool { !tree.is_free(place, place) && v.tree.is_free(place, place) }
 
-/// As `Tree.find_shadows`. `left` gets how much of the light glass lets through to each place.
-pub fn Sieve.find_shadows(v: Sieve, from: bsp.Vec3, places: [bsp.Vec3], mut hidden: Vec<bool>, mut left: Vec<f32>) {
+/// Whether it takes a share of some light, and not all or nothing.
+pub fn Sieve.has_glass(v: Sieve) -> bool { v.panes.any { pane => pane.clear > 0.0 || pane.stain.is_some() } }
+
+/// As `Tree.find_shadows`. `left` gets how much of red, green and blue light glass lets through to each place.
+pub fn Sieve.find_shadows(v: Sieve, from: bsp.Vec3, places: [bsp.Vec3], mut hidden: Vec<bool>, mut left: Vec<bsp.Vec3>) {
     v.tree.find_shadows(from, places, mut hidden)
     left.clear()
-    for _ in places { left.push(1.0) }
+    for _ in places { left.push(ALL) }
     if hidden.all({ is_hidden => is_hidden }) { return }
     let near: Vec<bool> = []
     v.watch.find_shadows(from, places, mut near)
@@ -245,10 +256,10 @@ pub fn Sieve.find_shadows(v: Sieve, from: bsp.Vec3, places: [bsp.Vec3], mut hidd
 }
 
 /// As `Tree.find_sky`, with `left` as above.
-pub fn Sieve.find_sky(v: Sieve, places: [bsp.Vec3], middle: bsp.Vec3, way: bsp.Vec3, far: f32, mut is_seen: Vec<bool>, mut left: Vec<f32>) {
+pub fn Sieve.find_sky(v: Sieve, places: [bsp.Vec3], middle: bsp.Vec3, way: bsp.Vec3, far: f32, mut is_seen: Vec<bool>, mut left: Vec<bsp.Vec3>) {
     v.tree.find_sky(places, middle, way, far, mut is_seen)
     left.clear()
-    for _ in places { left.push(1.0) }
+    for _ in places { left.push(ALL) }
     if !is_seen.any({ x => x }) { return }
     let is_clear: Vec<bool> = []
     v.watch.find_sky(places, middle, way, far, mut is_clear)
@@ -277,14 +288,14 @@ pub fn Sieve.shorten(v: Sieve, start: i32, places: [bsp.Vec3], middle: bsp.Vec3,
 }
 
 /// As `Tree.find_hits`, with `left` as above.
-pub fn Sieve.find_hits(v: Sieve, places: [bsp.Vec3], middle: bsp.Vec3, ray: bsp.Vec3, mut hits: Vec<Hit>, mut left: Vec<f32>) {
+pub fn Sieve.find_hits(v: Sieve, places: [bsp.Vec3], middle: bsp.Vec3, ray: bsp.Vec3, mut hits: Vec<Hit>, mut left: Vec<bsp.Vec3>) {
     v.tree.find_hits(places, middle, ray, mut hits)
     let near: Vec<Hit> = []
     v.watch.find_hits(places, middle, ray, mut near)
     left.clear()
     let waiting: Vec<Strand> = []
     for i in 0..places.len() {
-        left.push(1.0)
+        left.push(ALL)
         if near[i].share >= hits[i].share { continue }
         let end = v.follow(places[i], ray, .Against, .Some(middle), mut waiting)
         hits[i] = Hit { cut: if end.part == SOLID { end.cut } else { -1 }, share: end.share }
@@ -293,7 +304,7 @@ pub fn Sieve.find_hits(v: Sieve, places: [bsp.Vec3], middle: bsp.Vec3, ray: bsp.
 }
 
 /// How much of the light from `ray` away glass lets through to a place, if nothing else is in between.
-pub fn Sieve.left_between(v: Sieve, place: bsp.Vec3, middle: bsp.Vec3, ray: bsp.Vec3) -> f32 {
+pub fn Sieve.left_between(v: Sieve, place: bsp.Vec3, middle: bsp.Vec3, ray: bsp.Vec3) -> bsp.Vec3 {
     let waiting: Vec<Strand> = []
     v.follow(place, ray, .Against, .Some(middle), mut waiting).left
 }

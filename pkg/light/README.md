@@ -46,6 +46,7 @@ Once the scene is ready, a face's light depends on no other face, so it's the sa
 | [quake2.blood](quake2.blood), [half_life.blood](half_life.blood) | The same where Quake II and Half-Life have keys of their own |
 | [spread.blood](spread.blood) | Lamps that are as big as a ball |
 | [skies.blood](skies.blood) | Suns that only shine through one kind of sky |
+| [stains.blood](stains.blood) | The colours of glass |
 | [slides.blood](slides.blood) | Lamps that throw a picture on the walls |
 | [suns.blood](suns.blood) | Suns and the glow of the sky, as the ways that their light comes from |
 | [panels.blood](panels.blood) | Faces that give light, such as lava |
@@ -97,7 +98,7 @@ A `func_detail` with `_shadow` -1 is solid, but light goes through it. It also g
 
 Each line goes down a tree where all those parts are open, since what it meets there stops it for good. If it meets nothing, it goes down one where they are solid. Only the few that this one stops are followed by themselves, face by face. A level without such faces needs none of that, and takes no longer. With `.Four`, alk_pillars took 16% more processor time than without its fences' holes, and ad_sepulcher 40%.
 
-A fence is a face whose texture's name starts with `{`, and colour 255 is a hole in it. Glass takes its share once, where light gets in.
+A fence is a face whose texture's name starts with `{`, and colour 255 is a hole in it. Glass takes its share once, where light gets in. If the level has its picture and `Options.palette` the colours, that share goes on in the colour that the glass has there, as below the window of a church. So red glass with a `_light_alpha` of 1 in Quake II lets all red light through and nothing else. Without them, the share is lost.
 
 ### Channels
 
@@ -364,6 +365,9 @@ What it does otherwise than ericw-tools:
 - **A door that throws a shadow** isn't in its own when the light in its middle is measured. There its sides are black.
 - **A model that the game moves by its `origin`** has its middle where the game puts it. There it's looked for where it would be without that.
 - **Glass behind glass** stops its share of what's left. There, only one of the two counts.
+- **Light takes on the colour of glass** where it gets in. There, it's where it gets out, which can be another part of the picture if the glass is thick.
+- **Glass that a game can take away** gives no colour to light, only a shadow.
+- **Glass without a picture** or a palette takes light away. There, all light goes through it if its picture is missing.
 - **What players go through** throws no shadow if it's neither a fence nor glass, even with `_shadow` 1 in a `func_detail_illusionary`. There it does.
 - **A lamp just inside a wall** shines from beside it if the wall is in its way, whatever channels it has. There, only one whose masks are both 1 does.
 - **A lamp with `_deviance`** is a ball that is evenly full, as its manual says, and none of it is in a wall or behind one. There, its parts are drawn by chance from a cube, and those that end up in a wall can shine out of it.
@@ -401,5 +405,4 @@ The light of lamps, suns and surfaces was compared with that of ericw-tools, and
 ## What isn't there yet
 
 - Groups of surfaces that give light (`_surflight_group`)
-- The colour of glass in the light behind it
 - Shadows of what players go through and is part of the world, if it's neither a fence nor glass

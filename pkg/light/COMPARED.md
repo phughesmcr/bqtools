@@ -92,10 +92,16 @@ Shadows on single brushes of the world, and some keys, were compared on small le
 | The same, slanted, tilted and with a `_project_fov` | 98.8% | 99.0% | 99.9% |
 | `_project_texture` with a block in the way | 94.1% | 96.2% | 97.6% |
 | Two suns and a sky with `_suntexture` | 99.7% | 99.9% | 99.9% |
+| Coloured glass in a model, a lamp above | 95.6% | 97.7% | 98.3% |
+| The same in a `func_detail` | 98.2% | 99.6% | 99.9% |
+| Coloured glass in a model, a sun | 98.4% | 98.5% | 98.5% |
+| The same in a `func_detail` | 99.9% | 99.9% | 99.9% |
 | `_surface_radiosity`, a panel on a wall | 94.2% | 96.5% | 98.0% |
 | The same on a ceiling | 77.8% | 87.3% | 93.0% |
 
 In the fourth, a block that is neither a fence nor glass throws a shadow only in ericw-tools. In the third, four faces of the glass get light in single corners only there, at most 15 of 255. Why isn't known. The levels with channels have models, blocks of the world, fences and glass in channel 2 or 3, and lamps that light one channel and have shadows in another. In one, a lamp with `delay` 4 lights the edges of seven more faces in ericw-tools, all turned away from it.
+
+With coloured glass in a model, what differs most is the light on the glass itself.
 
 Faces with `_surface_radiosity` were compared with `-emissivequality HIGH`, where ericw-tools has many small lamps on such a face. Normally it has one in the middle, whose shadows are sharp. The room's floor and its walls without a panel are at most 2.2 apart on average on each face. The wall and the ceiling around a panel are up to 7.6 apart, and up to 86 in single places right beside it. A block under the panel is up to 9.1 apart on average. Furthest off is the panel itself, which is 47 to 58 darker here on average. Here, it gets no light from itself.
 
