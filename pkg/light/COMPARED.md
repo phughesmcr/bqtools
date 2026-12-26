@@ -84,6 +84,8 @@ Four levels of LibreQuake were compiled from their sources, with `NAME.texinfo.j
 | lqdm9 | 84.9% | 93.5% | 98.4% | 1.54 |
 | lq_e1m3 | 89.2% | 95.2% | 98.7% | 1.27 |
 
+A look past so many of them takes longer. lq_e1m4 took 45 s of processor time without those shadows and 70 to 72 s with them, on a busy computer. ericw-tools took 151 s.
+
 Shadows on single brushes of the world, and some keys, were compared on small levels made for it, a room with a lamp or two and some blocks each:
 
 | What | At most 1 apart | At most 4 | At most 16 |
