@@ -248,6 +248,7 @@ Both kinds take this too, as `fteqcc` does:
 | `a ? b : c` | It binds like `=`, so `a && b ? c : d` is `a && (b ? c : d)` |
 | `v[i]`, `v.x` | Part `i` of a vector, from 0 to 2, and the same as `v_x` |
 | `self->health` | The same as `self.health` |
+| `float *p = &self.health; *p = 5;` | Any engine can set a field through a pointer. Only [FTEQW](#what-only-fteqw-runs) can read one that way, or point at anything else |
 | `float list[4]`, `list[i]` | For a global, a local, a field or a part of a `struct`. The first element is `list[0]`, and an index past either end gives the element there. With more than 8192 elements, or with `--std=qcc`, the index has to be known when the program is compiled |
 | `string names[] = {"a", "b"};` | As long as its list. `names.length` is 2 |
 | `typedef .float field_t;` | Another name for a type, which can be an array: `typedef float pair[2];`. A function with a body can't be declared with one |

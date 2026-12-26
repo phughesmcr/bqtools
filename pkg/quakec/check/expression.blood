@@ -66,7 +66,7 @@ priv fn Checker.type_of(mut c: Checker, e: Expr) -> Type fails { Diagnostic } {
             got
         }
         .Binary(op, left, right) => c.binary(e, op, left, right)?
-        .Assign(target, value) => if c.scope.set_by_call(target, value) is .Some(property) { c.property(e.id, property)? } else { c.assigned(e.id, c.target(target)?, value)? }
+        .Assign(target, value) => if c.scope.set_by_call(target, value) is .Some(property) { c.property(e.id, property)? } else { c.assigned(e.id, c.set_target(target)?, value)? }
         .Compound(op, target, value) => c.compound(e, op, target, value)?
         .Prefix(op, target) | .Postfix(op, target) => c.step(e, op, target)?
         .Ternary(condition, yes, no) => c.ternary(e, condition, yes, no)?
@@ -174,8 +174,21 @@ priv fn Checker.address(mut c: Checker, e: Expr, target: Expr) -> Type fails { D
     // A constant has a place too, but a letter hasn't.
     let is_letter = target.kind is .Index(whole, _) && c.expr(whole)? is .Str
     if is_letter || refusal is .Some(d) && !(d.problem is .Constant { .. }) { fail c.problem(e.id, .Operand { op: "&", got: ty }) }
-    if c.dialect.target != .Fte { fail c.problem(e.id, .NeedsFte { what: "`&`" }) }
+    if c.dialect.target != .Fte && !c.is_in_entity(target)? { fail c.problem(e.id, .NeedsFte { what: "a pointer to anything but an entity's field" }) }
     if ty is .Array(of, _) { of.pointer() } else { ty.pointer() }
+}
+
+/// Whether this is an entity's field, or a part of one that's always as far into it. For those, id's own instructions
+/// make a pointer.
+priv fn Checker.is_in_entity(mut c: Checker, e: Expr) -> bool fails { Diagnostic } {
+    match e.kind {
+        .Member(object, field) => {
+            if c.expr(object)?.is_entity() { return true }
+            object.kind is .Member(_, whole) && c.is_field(whole) && c.is_in_entity(object)?
+        }
+        .Index(whole, _) => c.is_in_entity(whole)?
+        _ => false
+    }
 }
 
 /// The type of a property of an `accessor`.
@@ -338,7 +351,10 @@ pub fn Checker.condition(mut c: Checker, e: Expr) {
 /// The type of `left.field`.
 priv fn Checker.member(mut c: Checker, id: u64, move left: Type, field: Expr) -> Type fails { Diagnostic } {
     // `pose->frame` is what `(*pose).frame` is.
-    if left is .Pointer(of) { left = c.scope.pointee(of) }
+    if left is .Pointer(of) {
+        if c.dialect.target != .Fte { fail c.problem(id, .NeedsFte { what: "a part of what a pointer points to" }) }
+        left = c.scope.pointee(of)
+    }
     if field.kind is .Name(name) {
         if left is .Array(_, _) && name == "length" { return .Float }
         if left.member(name) is .Some(part) { return c.scope.resolve(part.ty) }
@@ -406,6 +422,34 @@ priv fn Checker.target(mut c: Checker, e: Expr) -> Type fails { Diagnostic } {
     ty
 }
 
+/// The same for what `=` sets, whatever that has now. Id's instructions can set what a pointer points to, but not read it.
+priv fn Checker.set_target(mut c: Checker, e: Expr) -> Type fails { Diagnostic } {
+    if c.dialect.target != .Fte {
+        // `p[0]` is `*p`.
+        let pointer: Option<Expr> = match e.kind {
+            .Follow(pointer) => .Some(pointer.clone())
+            .Index(whole, index) if c.is_always(index, false) => if c.expr(whole)? is .Pointer(_) { .Some(whole.clone()) } else { .None }
+            _ => .None
+        }
+        if pointer is .Some(p) {
+            let of = c.followed(e.id, p)?
+            if !of.is_made() && !of.is_wide() { return of }
+        }
+    }
+    c.target(e)?
+}
+
+/// The type of what `pointer` points to.
+priv fn Checker.followed(mut c: Checker, id: u64, pointer: Expr) -> Type fails { Diagnostic } {
+    let got = c.expr(pointer)?
+    let of: Type = match got {
+        .Pointer(of) | .Array(of, _) if !(of is .Void) => c.scope.pointee(of)
+        _ => fail c.problem(id, .Operand { op: "*", got })
+    }
+    if of.problem() is .Some(problem) { fail c.problem(id, problem) }
+    of
+}
+
 /// The type of an expression, and why it can't change if it can't.
 priv fn Checker.place(mut c: Checker, e: Expr) -> (Type, Option<Diagnostic>) fails { Diagnostic } {
     match e.kind {
@@ -437,13 +481,8 @@ priv fn Checker.place(mut c: Checker, e: Expr) -> (Type, Option<Diagnostic>) fai
             (c.element(e.id, move whole, index)?, refusal)
         }
         .Follow(pointer) => {
-            let got = c.expr(pointer)?
-            let of: Type = match got {
-                .Pointer(of) | .Array(of, _) if !(of is .Void) => c.scope.pointee(of)
-                _ => fail c.problem(e.id, .Operand { op: "*", got })
-            }
-            if of.problem() is .Some(problem) { fail c.problem(e.id, problem) }
-            if c.dialect.target != .Fte { fail c.problem(e.id, .NeedsFte { what: "`*`" }) }
+            let of = c.followed(e.id, pointer)?
+            if c.dialect.target != .Fte { fail c.problem(e.id, .NeedsFte { what: "reading what a pointer points to" }) }
             (of, .None)
         }
         _ => (c.expr(e)?, .Some(c.problem(e.id, .Unassignable)))
