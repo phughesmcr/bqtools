@@ -1,0 +1,109 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Follows decompile.cc in ericw-tools. Copyright id Software and others: see COPYRIGHT.
+
+/// The map of a level.
+namespace decompile
+
+/// The level's tree doesn't end, or its entities can't be read.
+@derive(Copy, Eq, Show)
+pub struct Damaged {}
+
+/// Where the brushes of a map come from.
+@derive(Copy, Eq, Show)
+pub enum Source {
+    /// The level still has them.
+    Brushes
+    /// Each leaf that isn't empty is at least one brush.
+    Leaves
+}
+
+pub struct Decompiled {
+    pub map: mapfile.Map
+    /// For the world. A level has its brushes for all models or for none.
+    pub source: Source
+}
+
+/// Makes a map that a compiler makes the same level of, as far as the level still says.
+pub fn decompile(l: bsp.Level) -> Decompiled needs { std.tasks.Tasks } fails { Damaged } {
+    let entities = bsp.read_entities(l.entity_text())
+    if entities.problem is .Some(_) || l.models.is_empty() { fail Damaged {} }
+    let listed = bsp.read_brush_list(l.block("BRUSHLIST") ?? []) ?? []
+    let source: Source = if l.game == .Quake2 || (listed.any { m => m.model == 0 }) { .Brushes } else { .Leaves }
+    let map = mapfile.Map {}
+    let doors = [brush for brush in l.brushes if is_door(brush)]
+    for i in 0..entities.list.len() {
+        let entity = mapfile.Entity { keys: entities.list[i].clone(), line: 0 }
+        let model: Option<u64> = if i == 0 { .Some(0) } else { model_named(l, entity.keys.get("model") ?? []) }
+        if model is .Some(model) {
+            let origin = if i == 0 { bsp.point(0.0, 0.0, 0.0) } else { point_of(entity.keys.get("origin") ?? []) }
+            let solids = solids_of(l, model, listed)?
+            if solids.is_empty() && i > 0 && l.game != .Quake2 { solids.push(clip_around(l.models[model])) }
+            for solid in solids { entity.brushes.push(brush_of(l, l.models[model], solid, origin)) }
+            if i > 0 { entity.keys.remove("model") }
+            if origin != bsp.point(0.0, 0.0, 0.0) {
+                entity.keys.remove("origin")
+                entity.brushes.push(origin_brush(l, origin))
+            }
+        } else if l.game == .Quake2 && std.bytes.eq(entity.keys.get("classname") ?? [], "func_areaportal") {
+            // The compiler moved its brush into the world, and gave it a number.
+            let number = words.atof(entity.keys.get("style") ?? []).to_i64()
+            if number >= 1 && number.to_u64() <= doors.len() && brush_solid(l, doors[number.to_u64() - 1]) is .Some(solid) {
+                entity.brushes.push(brush_of(l, l.models[0], solid, bsp.point(0.0, 0.0, 0.0)))
+                entity.keys.remove("style")
+            }
+        }
+        map.entities.push(entity)
+    }
+    Decompiled { map, source }
+}
+
+/// The number in `*1`, if the level has such a model.
+priv fn model_named(l: bsp.Level, name: [u8]) -> Option<u64> {
+    if !std.bytes.starts_with(name, "*") { return .None }
+    let number = words.atof(name[1..]).to_i64()
+    if number > 0 && number.to_u64() < l.models.len() { .Some(number.to_u64()) } else { .None }
+}
+
+/// The first three numbers of a key, and zeros if they make no sense.
+priv fn point_of(text: [u8]) -> bsp.Point {
+    let at: u64 = 0
+    let next = [words.atof(words.next(text, mut at) ?? []).to_f64() for _ in 0..3]
+    let p = bsp.point(next[0], next[1], next[2])
+    if p.is_finite() { p } else { bsp.point(0.0, 0.0, 0.0) }
+}
+
+/// The solids of a model, with the looks of their sides.
+priv fn solids_of(l: bsp.Level, model: u64, listed: [bsp.ModelBrushes]) -> Vec<Solid> needs { std.tasks.Tasks } fails { Damaged } {
+    let faces = faces_of(l, l.models[model])
+    let brushes: Option<Vec<Solid>> = if l.game == .Quake2 { .Some(brushes_of(l, l.models[model])?) } else { .None }
+    for list in listed { if list.model.to_u64() == model { brushes = .Some(listed_solids(list)) } }
+    if brushes is .Some(whole) {
+        return std.tasks.par_map_dynamic(whole, 16) { solid =>
+            let dressed = solid.clone()
+            faces.dress(l, mut dressed)
+            dressed
+        }
+    }
+    let cut = std.tasks.par_map_dynamic(leaves_of(l, l.models[model])?, 16) { solid =>
+        let pieces: Vec<Solid> = []
+        faces.cut_up(solid.clone(), mut pieces)
+        pieces
+    }
+    let found: Vec<Solid> = []
+    for pieces in cut { for piece in pieces { found.push(piece.clone()) } }
+    found
+}
+
+/// For a model that is empty as far as one can see. It can still stop players, or be a thing's size.
+priv fn clip_around(model: bsp.Model) -> Solid {
+    box_solid(bsp.Point.from_vec3(model.low), bsp.Point.from_vec3(model.high), bsp.CLIP)
+}
+
+/// The brush that says where a thing turns.
+priv fn origin_brush(l: bsp.Level, origin: bsp.Point) -> mapfile.Brush {
+    let size = bsp.point(8.0, 8.0, 8.0)
+    let solid = box_solid(size.scale(-1.0), size, if l.game == .Quake2 { bsp.quake2.ORIGIN } else { bsp.EMPTY })
+    let brush = brush_of(l, l.models[0], solid, origin)
+    for side in mut brush.sides { side.texture = std.bytes.of_str(if l.game == .Quake2 { "e1u1/origin" } else { "origin" }) }
+    brush
+}

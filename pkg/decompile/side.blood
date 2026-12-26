@@ -1,0 +1,140 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Follows decompile.cc in ericw-tools. Copyright id Software and others: see COPYRIGHT.
+
+/// Solids as the brushes of a map.
+namespace decompile
+
+/// The brush for a solid of a model that lies in the level as far from its place as `origin` says. The sides that nobody
+/// sees get a texture that no level has.
+priv fn brush_of(l: bsp.Level, model: bsp.Model, solid: Solid, origin: bsp.Point) -> mapfile.Brush {
+    let unseen = name_for(l.game, solid.contents)
+    let names = [texture_of(l, side) ?? unseen.clone() for side in solid.sides]
+    if !(names.any { name => says(l.game, name, solid.contents) }) {
+        if solid.contents != bsp.SOLID {
+            names[0] = unseen
+        } else {
+            let place = buried_side(l, model, solid)
+            if place is .None { place = side_to_lose(l, solid, names) }
+            if place is .Some(i) { names[i] = any_wall(l) ?? unseen }
+        }
+    }
+    let sides: Vec<mapfile.Side> = []
+    // The side that says what fills the brush comes first, and rather one that has a texture from the level. A stream has
+    // a name of its own, and what nobody sees is only called water.
+    let (first, best) = (0u64, 0u64)
+    for i in 0..names.len() {
+        let worth: u64 = if !says(l.game, names[i], solid.contents) { 0 } else if solid.sides[i].look is .None { 1 } else { 2 }
+        if worth > best {
+            first = i
+            best = worth
+        }
+        sides.push(map_side(l, solid.contents, solid.sides[i], names[i].clone(), origin))
+    }
+    sides.swap(0, first)
+    mapfile.Brush { sides, line: 0 }
+}
+
+/// A side with nothing but walls behind it, where a texture never comes to light.
+priv fn buried_side(l: bsp.Level, model: bsp.Model, solid: Solid) -> Option<u64> {
+    for i in 0..solid.sides.len() {
+        let side: view Side = solid.sides[i]
+        if side.look is .Some(_) { continue }
+        let middle = middle_of(side.shape)
+        let is_buried = side.shape.all { corner =>
+            contents_at(l, model, middle.towards(corner, 0.9).add(side.cut.normal.scale(0.1))) == bsp.SOLID
+        }
+        if is_buried { return .Some(i) }
+    }
+    .None
+}
+
+/// The smallest side of a wall that looks like a liquid all around, and would become one. `None` for sky, which is as good
+/// as a wall.
+priv fn side_to_lose(l: bsp.Level, solid: Solid, names: [Vec<u8>]) -> Option<u64> {
+    let is_sky = names.any { name => says(l.game, name, bsp.SKY) }
+    let is_plain = solid.sides.all { side => side.look is .None }
+    if is_sky || is_plain { return .None }
+    let smallest: u64 = 0
+    for i in 1..names.len() { if area(solid.sides[i].shape) < area(solid.sides[smallest].shape) { smallest = i } }
+    .Some(smallest)
+}
+
+priv fn map_side(l: bsp.Level, contents: i32, side: Side, move texture: Vec<u8>, origin: bsp.Point) -> mapfile.Side {
+    let points = points_on(side)
+    let info: Option<bsp.TexInfo> = if side.look is .Some(look) { .Some(l.tex_infos[look.to_u64()]) } else { .None }
+    let (flags, value) = if info is .Some(info) { (info.flags, info.value) } else { (0u32, 0i32) }
+    let (axes, scale) = if info is .Some(info) { axes_of(info, origin) } else {
+        let (right, up) = directions_on(side.cut.normal)
+        (mapfile.Axes.Valve { across: right, down: up.scale(-1.0), shift: [0.0, 0.0] }, [1.0f64, 1.0f64])
+    }
+    mapfile.Side {
+        points: [points[0].add(origin), points[1].add(origin), points[2].add(origin)],
+        texture, axes, scale, line: 0,
+        surface: if l.game == .Quake2 { .Some(mapfile.Surface { contents, flags, value }) } else { .None },
+    }
+}
+
+/// How a texture lies, in Valve's way, once its side has moved.
+priv fn axes_of(info: bsp.TexInfo, origin: bsp.Point) -> (mapfile.Axes, [f64; 2]) {
+    let (s, t) = (bsp.Point.from_vec3(info.s), bsp.Point.from_vec3(info.t))
+    let (across, wide) = direction_and_scale(s)
+    let (down, high) = direction_and_scale(t)
+    let shift = [info.s_offset.to_f64() - s.dot(origin), info.t_offset.to_f64() - t.dot(origin)]
+    (mapfile.Axes.Valve { across, down, shift }, [wide, high])
+}
+
+/// How many units a texel is long is one through how many texels one gets on along the way.
+priv fn direction_and_scale(a: bsp.Point) -> (bsp.Point, f64) {
+    let length = a.dot(a).sqrt()
+    if length == 0.0 { (a, 1.0) } else { (bsp.point(a.x / length, a.y / length, a.z / length), 1.0 / length) }
+}
+
+/// Three points on the plane of a side, clockwise as seen from outside. Mappers mostly set the corners of brushes on whole
+/// numbers, so if three of its corners are nearly there and say the same plane, it's those.
+priv fn points_on(side: Side) -> [bsp.Point; 3] {
+    let cut = side.cut
+    let (right, up) = directions_on(cut.normal)
+    let start = whole(middle_of(side.shape))
+    // Back onto the plane, which for a wall along the axes changes only one of the three numbers.
+    start = start.sub(cut.normal.scale(cut.height(start)))
+    if is_axis(cut.normal) { return [start.add(right.scale(64.0)), start, start.add(up.scale(64.0))] }
+    whole_corners(side) ?? [start.add(right.scale(64.0)), start, start.add(up.scale(64.0))]
+}
+
+/// How far a corner may be from whole numbers, and how much the plane may turn.
+priv const NEARLY: f64 = 0.02
+priv const TURN: f64 = 0.000001
+
+priv fn whole_corners(side: Side) -> Option<[bsp.Point; 3]> {
+    let corners: Vec<bsp.Point> = []
+    for p in side.shape {
+        let away = p.sub(whole(p))
+        if away.dot(away) < NEARLY * NEARLY { corners.push(whole(p)) }
+    }
+    let best: Option<[bsp.Point; 3]> = .None
+    let most: f64 = 0.0
+    for i in 2..corners.len() {
+        for k in 1..i {
+            // The corners go round clockwise, and in a map's side the middle one of three comes second.
+            let size = area([corners[0], corners[k], corners[i]])
+            if size > most {
+                most = size
+                best = .Some([corners[0], corners[k], corners[i]])
+            }
+        }
+    }
+    let points = best?
+    let cut = bsp.Cut.from_corners(points)?
+    let turn = cut.normal.sub(side.cut.normal)
+    if turn.dot(turn).sqrt() < TURN && (cut.dist - side.cut.dist).abs() < TOUCH { .Some(points) } else { .None }
+}
+
+priv fn is_axis(n: bsp.Point) -> bool { n.x.abs() == 1.0 || n.y.abs() == 1.0 || n.z.abs() == 1.0 }
+
+priv fn whole(p: bsp.Point) -> bsp.Point { bsp.point(p.x.round(), p.y.round(), p.z.round()) }
+
+priv fn middle_of(shape: [bsp.Point]) -> bsp.Point {
+    let sum = bsp.point(0.0, 0.0, 0.0)
+    for corner in shape { sum = sum.add(corner) }
+    sum.scale(1.0 / shape.len().to_f64())
+}

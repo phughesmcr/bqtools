@@ -1,6 +1,6 @@
 # bqlevel
 
-`bqlevel` says what's in a finished level of Quake, Hexen II, Half-Life or Quake II, looks for mistakes in it, and changes parts of it without the map. It takes the place of `bspinfo` and `bsputil` from ericw-tools.
+`bqlevel` says what's in a finished level of Quake, Hexen II, Half-Life or Quake II, looks for mistakes in it, changes parts of it without the map, and makes a map of it. It takes the place of `bspinfo` and `bsputil` from ericw-tools.
 
 From the root of the repository:
 
@@ -16,9 +16,10 @@ blood build bqlevel.main
 | `bqlevel extract LEVEL PART` | Writes a part of the level into a file of its own |
 | `bqlevel insert LEVEL PART FILE` | Puts a part from a file into the level, in place of the old one |
 | `bqlevel remove LEVEL PART` | Takes a block out, or the pictures of the textures |
+| `bqlevel decompile LEVEL` | Makes a map of it, for an editor |
 | `bqlevel convert LEVEL FORMAT` | Writes the level in another format of its game: `original`, `bsp2`, `2psb` or `qbism` |
 
-A level can be in a PAK: `id1/pak0.pak:maps/e1m1.bsp`. The last three replace the level's file, unless `-o OUT` names another. A PAK is never changed, so there `-o` has to say where the level goes. No file is replaced before the new one is finished.
+A level can be in a PAK: `id1/pak0.pak:maps/e1m1.bsp`. `insert`, `remove` and `convert` replace the level's file, unless `-o OUT` names another. A PAK is never changed, so there `-o` has to say where the level goes. No file is replaced before the new one is finished.
 
 ## Parts
 
@@ -41,6 +42,17 @@ What doesn't fit stays out, and the level stays as it was: entities that an engi
 `remove LEVEL textures` keeps the names and sizes. Half-Life then looks for the pictures in its WADs.
 
 If the map is still there, [`bqbsp --only-entities`](../bqbsp/README.md#new-entities-for-an-old-level) is the better way to new entities.
+
+## Back to a map
+
+```text
+$ ./bqlevel decompile id1/pak0.pak:maps/e1m1.bsp -o e1m1.map
+bqlevel: e1m1.map: 1767 brushes, made from the leaves of its tree
+```
+
+Without `-o` it writes beside the level, as `e1m1.decompile.map`, so that it never takes the place of the map that the level was made of. The map is in Valve's format. [bqbsp](../bqbsp/README.md) finds its textures in WADs, and `bqlevel extract LEVEL textures` makes one.
+
+If the level still has its brushes, as those of Quake II do, you get them as they were. Else it's pieces of them, which are good to look at and to measure, or to mend a level whose map is gone. [What is lost](../../pkg/decompile/README.md#what-is-lost) has the rest.
 
 ## What it checks
 
@@ -65,6 +77,6 @@ Whether a level hides something that should be seen is a question for [`bqvis ch
 ## Differences
 
 - `convert` stays within one game. ericw-tools also turns a level for Quake into one for Half-Life, but the numbers for contents, the colours and the sizes of players differ, so a map is the better start.
-- There's no way back from a level to a map, and none to make a level larger or smaller.
+- There's no way to make a level larger or smaller.
 - What a part is called is the same for `extract`, `insert` and `remove`, where `bsputil` has a switch for each.
 - `check` looks at what a mapper can do something about. A damaged file is refused by every command.

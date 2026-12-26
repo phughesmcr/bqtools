@@ -192,7 +192,7 @@ This is one Blood workspace. The apps are commands to build and run, and the pac
 | [bqbsp](apps/bqbsp/README.md) | Makes a level of a `.map` from an editor, again each time you save if you like, and shows where it has a hole |
 | [bqvis](apps/bqvis/README.md) | Works out what can be seen from where in a level, or checks what it says already |
 | [bqlight](apps/bqlight/README.md) | Lights a level with its lamps, suns, sky and lava and what its walls throw back, or nearly as Quake's own were lit |
-| [bqlevel](apps/bqlevel/README.md) | Says what's in a finished level, looks for mistakes, and changes its entities, textures or format |
+| [bqlevel](apps/bqlevel/README.md) | Says what's in a finished level, looks for mistakes, changes its entities, textures or format, and turns it back into a map |
 | [qc2b](apps/qc2b/README.md) | Translates QuakeC to Blood |
 | [b2qc](apps/b2qc/README.md) | Translates some of Blood to QuakeC |
 
@@ -209,10 +209,11 @@ This is one Blood workspace. The apps are commands to build and run, and the pac
 | [quakec](pkg/quakec/README.md) | Parses, checks and writes QuakeC |
 | [qc](pkg/qc/README.md) | Stands in for Quake's engine in tests |
 | [bsp](pkg/bsp/README.md) | Reads and writes whole levels |
-| [mapfile](pkg/mapfile/README.md) | Reads the `.map` files of editors |
+| [mapfile](pkg/mapfile/README.md) | Reads and writes the `.map` files of editors |
 | [wad](pkg/wad/README.md) | Finds textures and pictures in WAD files |
 | [pictures](pkg/pictures/README.md) | Reads the pictures that mods have in files of their own: TGA, PCX, PNG and JPEG |
 | [mapc](pkg/mapc/README.md) | Turns a map into a level: its trees, portals and surfaces |
+| [decompile](pkg/decompile/README.md) | Turns a level back into a map |
 | [render](pkg/render/README.md) | Draws a level from the inside with all that's in it, in software, on every core |
 | [particles](pkg/particles/README.md) | Sparks, blood, smoke and splashes, and how they move |
 | [models](pkg/models/README.md) | Reads what goes with a level: monsters, items, sprites and the palette |

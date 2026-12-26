@@ -26,6 +26,7 @@ A mod or a level that works with other tools and engines has to work here. Elsew
 | [particles](pkg/particles/README.md#differences) | FTEQW | A spark flies the same way at any number of frames a second |
 | [bqlevel](apps/bqlevel/README.md#differences) | ericw-tools | A level stays in the formats of its game |
 | [mapc](pkg/mapc/README.md#differences) | ericw-tools | Nothing is drawn inside of solid |
+| [decompile](pkg/decompile/README.md#differences) | ericw-tools | A wall that looks like a teleporter stays a wall |
 | [vis](pkg/vis/README.md#differences) | id's `vis` | If you see me, I see you |
 | [light](pkg/light/README.md#differences) | id's `light`, ericw-tools | Light that a wall throws back comes from where the wall is bright |
 
