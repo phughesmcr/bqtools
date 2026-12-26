@@ -31,6 +31,7 @@ It draws the level with its textures, its light, its fog, its water and its sky,
 | [faces.blood](faces.blood) | Its faces, and how their textures and their light lie on them |
 | [textures.blood](textures.blood) | The pictures on its walls, and what each is for |
 | [paintings.blood](paintings.blood) | Pictures in files of their own that stand for those |
+| [reliefs.blood](reliefs.blood) | Walls that look carved, by pictures that say which way each texel faces |
 | [smooth.blood](smooth.blood) | Smooth textures, and the names of their modes |
 | [blend.blood](blend.blood) | Blends texels into one, for the smaller sizes |
 | [quake2.blood](quake2.blood) | What the bits of Quake II's textures make of them |
@@ -183,6 +184,21 @@ let world = render.World.new(level, palette, lit, paintings)
 
 It lies on the wall just as the texture did, whatever its size. In a fence, what is less than two thirds solid is a hole. `glow` shows what shines in the dark, and is black elsewhere. Without it nothing does. The clouds of a `sky` stay as they are.
 
+### Reliefs
+
+Light can make a flat wall look carved. That takes two things: a picture that says which way each texel faces, and a level that says which way its light comes from. The second is what `bqlight --lux` writes, either into a `.lux` file or into the level's block `LIGHTINGDIR`:
+
+```text
+let ways = bsp.read_lit(bytes, samples)                     // reads a `.lux` file too
+let reliefs: Map<u32, render.Relief> = Map.new()
+reliefs.insert(7, render.Relief { ways: slopes, gloss: .Some(shine) })
+let world = render.World.new(level, palette, lit, paintings, ways, reliefs)
+```
+
+Without `ways` the block of the level counts, and without that nothing is carved. In the picture red is for along the texture, green for up it and blue for out of the wall, as in most pictures of this kind. `Relief.from_heights` makes one of a picture that says how high each texel is. `gloss` is the colour that a texel throws back when it lies just between the eye and the light, like a wet stone.
+
+Explosions and rockets light the relief from where they are. Liquids and the sky have none, nor do monsters.
+
 ## A sky of six pictures
 
 In place of the clouds, the sky can have pictures of all that's around: mountains, a moon, a city. Each is an `image.Image`, and upright for somebody who looks that way:
@@ -299,7 +315,10 @@ Everything has the shape, the place and the light that it has in FTEQW. In pictu
 - **Quake II's glass has light on it**, as other walls have. The game draws it as if it were painted that bright.
 - **Liquids that flow take their waves along** in Quake II. In the game the waves stay, and run against the stream.
 - **Conveyors of Half-Life always move**, as fast as they do if their level says nothing.
-- **Nothing has a shine.** FTEQW puts a faint one around the middle of what you look at (`gl_specular`), which adds up to 2 of 255 on walls and more on monsters.
+- **Nothing has a shine without a picture for it.** FTEQW puts a faint one around the middle of what you look at (`gl_specular`), which adds up to 2 of 255 on walls and more on monsters.
+- **A flat part of a relief is as bright as the wall was without it.** Light that comes in nearly along the wall would make a small bump many times as bright. Here, it counts as if it came in a bit steeper.
+- **Lamps that flicker light a relief like any others.** Where FTEQW's shader blends them itself, it leaves out the step that keeps such a wall as bright as before, and has the shine come from straight ahead.
+- **How sharp a shine is** is the same everywhere. FTEQW reads that from the gloss picture's fourth colour, and it can also shift the texels by how high they are.
 - **The light under a monster is a blend of the four samples around it**, as it is on the floor itself. FTEQW takes one of the four, and a monster gets brighter and darker in steps as it walks.
 - **A weapon in hand has some light on all of its sides**, even in the dark. In FTEQW those that face away from the light can be black.
 - **The light of an explosion has no shadows.** FTEQW gives it some, and takes away its reach through walls, unless `r_shadow_realtime_dlight` is 0. Compare with that.

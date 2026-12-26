@@ -376,7 +376,7 @@ A level can have blocks at its end that some engines read, and the others never 
 | `LIGHTGRID_OCTREE` | The light of the air | `Options.has_air` | FTEQW, QSS |
 | `LIGHTING_E5BGR9` | Light that can be brighter than white | `Options.has_bright` | FTEQW, QSS, ezQuake |
 | `RGBLIGHTING` | The colours that are in a `.lit` file otherwise, if there are any | `Options.has_colours` | FTEQW, QSS, ezQuake |
-| `LIGHTINGDIR` | Which way the light comes from, for textures with bumps | `Options.has_ways` | FTEQW |
+| `LIGHTINGDIR` | Which way the light comes from, for textures with bumps | `Options.has_ways` | FTEQW, and [render](../render/README.md#reliefs) |
 
 That's what their source says. Ironwail, vkQuake and DarkPlaces read none of these. As ericw-tools' notes have it, the re-release of Quake II knows the first and the third.
 
