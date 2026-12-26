@@ -1,22 +1,95 @@
-/// Says what's in a level.
+/// Says what's in a level, for people and for scripts.
 namespace bqlevel
+
+/// What there is to say about a level. Scripts get it as JSON, with these names.
+@derive(std.Json)
+priv struct Summary {
+    file: str
+    /// How many bytes the file has.
+    bytes: u64
+    game: str
+    format: str
+    /// What the level calls itself.
+    title: str
+    /// How many entities there are of each class.
+    classes: std.Map<str, u64>
+    /// The names of its textures.
+    textures: Vec<str>
+    /// How far the world goes along x, y and z.
+    size: Vec<f32>
+    light: Light
+    /// How many places there are to see and be seen. Those are leaves, or clusters in Quake II.
+    places: u64
+    /// How many of them one sees from one of them on average, or `null` if nobody has worked that out.
+    seen: Option<f64>
+    /// How many entries each table has, or how many bytes if it isn't a list.
+    tables: std.Map<str, u64>
+    /// How many bytes there are in each of the blocks that newer tools add.
+    blocks: std.Map<str, u64>
+}
+
+@derive(Copy, std.Json)
+priv struct Light {
+    is_there: bool
+    /// Whether the level has the colours itself, without a `.lit` file.
+    has_colours: bool
+    /// Whether it's finer or coarser than usual on some faces.
+    has_other_samples: bool
+}
+
+priv fn summary_of(opened: Opened) -> Summary {
+    let l = opened.level
+    let entities = bsp.read_entities(l.entity_text()).list
+    let classes: std.Map<str, u64> = std.Map.new()
+    for e in entities {
+        let class = std.text.from_utf8_lossy(e.get("classname") ?? [])
+        classes.insert(class.clone(), (classes.get(class) ?? 0) + 1)
+    }
+    // Hexen II has a number there, of a line in a file of the game.
+    let title = if l.game != .Hexen2 && !entities.is_empty() { std.text.from_utf8_lossy(entities[0].get("message") ?? []) } else { "" }
+    let textures: Vec<str> = []
+    for i in 0..l.textures.len() { if l.textures.get(i) is .Some(texture) { textures.push(std.text.from_utf8_lossy(texture.name)) } }
+    let size = if l.models.is_empty() { bsp.vec3(0.0, 0.0, 0.0) } else { l.models[0].high.sub(l.models[0].low) }
+    let tables: std.Map<str, u64> = std.Map.new()
+    for i in 0..bsp.Table.count() { tables.insert(bsp.Table.of(i).name(), l.count(bsp.Table.of(i))) }
+    let blocks: std.Map<str, u64> = std.Map.new()
+    for block in l.blocks { blocks.insert(std.text.from_utf8_lossy(block.name), block.data.len()) }
+    Summary {
+        file: opened.path.display_safe()
+        bytes: opened.size
+        game: l.game.name()
+        format: opened.format.name()
+        title
+        classes
+        textures
+        size: [size.x, size.y, size.z]
+        light: Light {
+            is_there: !l.light.is_empty() || l.block(COLOURS).is_some()
+            has_colours: l.game.sample_bytes() == 3 || l.block(COLOURS).is_some()
+            has_other_samples: l.block("DECOUPLED_LM").is_some() || l.block("LMSHIFT").is_some()
+        }
+        places: l.cluster_count()
+        seen: seen_on_average(l)
+        tables
+        blocks
+    }
+}
 
 /// A few lines about the level, and then one for each of its tables and blocks.
 priv fn info(opened: Opened) -> str {
-    let l = opened.level
-    let entities = bsp.read_entities(l.entity_text()).list
-    let lines: Vec<str> = ["${opened.path.display_safe()}: ${described(opened.format)}, ${count(opened.size, "byte", "bytes")}"]
-    // Hexen II has a number there, of a line in a file of the game.
-    if l.game != .Hexen2 && !entities.is_empty() && entities[0].get("message") is .Some(title) && !title.is_empty() { lines.push("  called ${std.text.from_utf8_lossy(title)}") }
-    let classes: Set<Vec<u8>> = Set.new()
-    for e in entities { classes.insert((e.get("classname") ?? []).to_vec()) }
-    lines.push("  ${count(entities.len(), "entity", "entities")} of ${count(classes.len(), "class", "classes")}, ${count(l.textures.len(), "texture", "textures")}")
-    if !l.models.is_empty() {
-        let size = l.models[0].high.sub(l.models[0].low)
-        lines.push("  ${whole(size.x)} by ${whole(size.y)} units, and ${whole(size.z)} high")
-    }
-    lines.push("  light: ${light_of(l)}")
-    lines.push("  ${sight_of(l)}")
+    let l: view bsp.Level = opened.level
+    let s = summary_of(opened)
+    let lines: Vec<str> = ["${s.file}: ${if s.format.starts_with(s.game) { "" } else { "${s.game}, " }}${s.format}, ${count(s.bytes, "byte", "bytes")}"]
+    if !s.title.is_empty() { lines.push("  called ${s.title}") }
+    let entities = bsp.read_entities(l.entity_text()).list.len()
+    lines.push("  ${count(entities, "entity", "entities")} of ${count(s.classes.len(), "class", "classes")}, ${count(l.textures.len(), "texture", "textures")}")
+    if !l.models.is_empty() { lines.push("  ${whole(s.size[0])} by ${whole(s.size[1])} units, and ${whole(s.size[2])} high") }
+    lines.push("  light: ${s.light.shown()}")
+    lines.push(if s.seen is .Some(seen) {
+        "  the average ${if l.game == .Quake2 { "cluster" } else { "leaf" }} sees ${tenths(seen)} of ${s.places}"
+    } else {
+        "  nobody has worked out what can be seen from where"
+    })
     for i in 0..bsp.Table.count() {
         let table = bsp.Table.of(i)
         let n = l.count(table)
@@ -27,24 +100,17 @@ priv fn info(opened: Opened) -> str {
     std.text.join(lines, "\n")
 }
 
-/// The game and its format.
-priv fn described(format: bsp.Format) -> str {
-    let (game, name) = (format.game().name(), format.name())
-    if name.starts_with(game) { "$name" } else { "$game, $name" }
-}
-
-priv fn light_of(l: bsp.Level) -> str {
-    if l.light.is_empty() && l.block(COLOURS).is_none() { return "none" }
-    let place = if l.block("DECOUPLED_LM").is_some() || l.block("LMSHIFT").is_some() { ", finer or coarser than usual on some faces" } else { "" }
-    let colours = if l.game.sample_bytes() == 3 || l.block(COLOURS).is_some() { "with colours" } else { "without colours, unless a .lit file has them" }
+priv fn Light.shown(light: Light) -> str {
+    if !light.is_there { return "none" }
+    let place = if light.has_other_samples { ", finer or coarser than usual on some faces" } else { "" }
+    let colours = if light.has_colours { "with colours" } else { "without colours, unless a .lit file has them" }
     "$colours$place"
 }
 
 /// How much of the level is seen from one place in it.
-priv fn sight_of(l: bsp.Level) -> str {
+priv fn seen_on_average(l: bsp.Level) -> Option<f64> {
     let count = l.cluster_count()
-    let place = if l.game == .Quake2 { "cluster" } else { "leaf" }
-    if l.visibility.is_empty() || count == 0 { return "nobody has worked out what can be seen from where" }
+    if l.visibility.is_empty() || count == 0 { return .None }
     let row: Vec<u8> = Vec.filled((count + 7) / 8, 0)
     let (seen, places): (u64, u64) = (0, 0)
     let done: Set<u64> = Set.new()
@@ -56,12 +122,12 @@ priv fn sight_of(l: bsp.Level) -> str {
         bsp.unpack_row(l.visibility, l.row(leaf), mut row)
         for bits in row { seen += bits.popcount().to_u64() }
     }
-    "the average $place sees ${tenths(seen, std.num.max(places, 1))} of $count"
+    .Some(seen.to_f64() / std.num.max(places, 1).to_f64())
 }
 
-/// A part of a whole, with one digit after the point.
-priv fn tenths(n: u64, of: u64) -> str {
-    let tenths = (n * 10 + of / 2) / of
+/// With one digit after the point.
+priv fn tenths(x: f64) -> str {
+    let tenths = (x * 10.0 + 0.5).to_u64()
     "${tenths / 10}.${tenths % 10}"
 }
 

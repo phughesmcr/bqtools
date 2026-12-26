@@ -11,15 +11,48 @@ blood build bqlevel.main
 
 | Command | What it does |
 |---|---|
-| `bqlevel info LEVEL...` | Says which game and format a level is for, how large it is, and what's in it |
+| `bqlevel info LEVEL...` | Says which game and format a level is for, how large it is, and what's in it. With `--json`, [for scripts](#for-scripts) |
 | `bqlevel check LEVEL...` | Looks for mistakes |
+| `bqlevel find LEVEL NAME` | Says [where](#where-something-is) a texture, or an entity by its class or `targetname`, is |
 | `bqlevel extract LEVEL PART` | Writes a part of the level into a file of its own |
 | `bqlevel insert LEVEL PART FILE` | Puts a part from a file into the level, in place of the old one |
 | `bqlevel remove LEVEL PART` | Takes a block out, or the pictures of the textures |
+| `bqlevel rename LEVEL OLD NEW` | Gives a texture another name |
 | `bqlevel decompile LEVEL` | Makes a map of it, for an editor |
 | `bqlevel convert LEVEL FORMAT` | Writes the level in another format of its game: `original`, `bsp2`, `2psb` or `qbism` |
 
-A level can be in a PAK: `id1/pak0.pak:maps/e1m1.bsp`. `insert`, `remove` and `convert` replace the level's file, unless `-o OUT` names another. A PAK is never changed, so there `-o` has to say where the level goes. No file is replaced before the new one is finished.
+A level can be in a PAK: `id1/pak0.pak:maps/e1m1.bsp`. `insert`, `remove`, `rename` and `convert` replace the level's file, unless `-o OUT` names another. A PAK is never changed, so there `-o` has to say where the level goes. No file is replaced before the new one is finished.
+
+## Where something is
+
+```text
+$ ./bqlevel find id1/pak0.pak:maps/e1m1.bsp '*teleport'
+the texture `*teleport` at '1312 1096 -368'
+the texture `*teleport` at '1312 1096 -368'
+$ ./bqlevel find id1/pak0.pak:maps/e1m1.bsp t1
+the func_door with the model *3, around '0 576 -120', called `t1`
+```
+
+Each face with the texture has its line, with the middle of it, so there are two for one that's seen from both sides. `*` stands for any letters and `?` for one, and capitals don't matter. If there's nothing with that name, the exit status is 1.
+
+## For scripts
+
+`info --json` writes an object for each level, on a line of its own:
+
+```bash
+./bqlevel info --json maps/*.bsp | jq -r 'select(.seen == null) | .file'            # those that bqvis hasn't seen
+./bqlevel info --json maps/*.bsp | jq -r '.textures[]' | sort | uniq -c | sort -n   # how many levels have each texture
+```
+
+| Name | |
+|---|---|
+| `file`, `bytes`, `game`, `format`, `title` | What the first lines say without `--json` |
+| `classes` | How many entities there are of each class |
+| `textures` | The names of all textures |
+| `size` | How far the level goes along x, y and z |
+| `light` | `is_there`, `has_colours` and `has_other_samples`, for light that's finer or coarser than usual |
+| `places`, `seen` | How many leaves there are, or clusters in Quake II, and how many one sees of them on average. `seen` is `null` if nobody has worked that out |
+| `tables`, `blocks` | How many entries or bytes each table and BSPX block has |
 
 ## Parts
 
@@ -40,6 +73,8 @@ A level can be in a PAK: `id1/pak0.pak:maps/e1m1.bsp`. `insert`, `remove` and `c
 What doesn't fit stays out, and the level stays as it was: entities that an engine couldn't read to their end, or that need a model that the level doesn't have, a `.lit` file for another version of the level, or a WAD for a game with other colours. A texture lies on its wall by its texels, so a picture of another size isn't taken either, and a line says which.
 
 `remove LEVEL textures` keeps the names and sizes. Half-Life then looks for the pictures in its WADs.
+
+`rename LEVEL OLD NEW` changes only the name. The picture stays, until `insert LEVEL textures` brings one with the new name. A level's tree already says what is water or sky, so a wall that's called `*water1` now looks like water, and still is a wall.
 
 If the map is still there, [`bqbsp --only-entities`](../bqbsp/README.md#new-entities-for-an-old-level) is the better way to new entities.
 
