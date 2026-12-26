@@ -126,6 +126,10 @@ priv const NOT_REACH: u64 = 4
 @derive(Eq)
 pub enum Literal {
     Number(f32)
+    /// `7i`, an `int`.
+    Int(i32)
+    /// `7u`
+    Unsigned(u32)
     Vector([f32; 3])
     Text(Vec<u8>)
     /// `$name`
@@ -135,6 +139,8 @@ pub enum Literal {
 pub fn Literal.type_of(literal: Literal) -> Type {
     match literal {
         .Number(_) | .Frame(_) => .Float
+        .Int(_) => .Int
+        .Unsigned(_) => .Unsigned
         .Vector(_) => .Vector
         .Text(_) => .Str
     }
@@ -146,6 +152,7 @@ pub struct Expr {
     pub kind: Expr.Kind
 }
 
+/// Every part of a program is made of these, so a type, which few have, is kept out of their size.
 @derive(Eq)
 pub enum Expr.Kind {
     Literal(Literal)
@@ -162,6 +169,14 @@ pub enum Expr.Kind {
     Negate(Expr)
     /// `~x`
     Complement(Expr)
+    /// `&x`: where a variable or a field is.
+    Address(Expr)
+    /// `*p`: what's there.
+    Follow(Expr)
+    /// `sizeof(x)`: how many bytes a value takes. That can be the name of a type too.
+    SizeOf(Expr)
+    /// `sizeof(float)`, for what can only be a type.
+    SizeOfType(std.Box<Type>)
     Binary(Op, Expr, Expr)
     /// `target = value`, which is itself the value.
     Assign(Expr, Expr)
@@ -178,9 +193,16 @@ pub enum Expr.Kind {
     /// `first, second`, which is the second.
     Sequence(Expr, Expr)
     /// `(entity)0`
-    Cast(Type, Expr)
-    /// `(void()) { ... }`: a function with no name. As few have one, it's kept out of the size of all others.
-    Function(Type, std.Box<Body>)
+    Cast(std.Box<Type>, Expr)
+    /// `(void()) { ... }`: a function with no name.
+    Function(std.Box<Unnamed>)
+}
+
+/// A function that's written where it's used.
+@derive(Eq)
+pub struct Unnamed {
+    pub ty: Type
+    pub body: Body
 }
 
 /// Whether an expression, or anything in it, passes a test. The outside comes first.
@@ -188,11 +210,12 @@ pub fn Expr.any(e: Expr, holds: (Expr) -> bool) -> bool {
     if holds(e) { return true }
     match e.kind {
         .Binary(_, a, b) | .Member(a, b) | .Index(a, b) | .Assign(a, b) | .Compound(_, a, b) | .Otherwise(a, b) | .Sequence(a, b) => a.any(holds) || b.any(holds)
-        .Not(operand) | .Negate(operand) | .Complement(operand) | .Prefix(_, operand) | .Postfix(_, operand) | .Cast(_, operand) => operand.any(holds)
+        .Not(operand) | .Negate(operand) | .Complement(operand) | .Address(operand) | .Follow(operand) | .Prefix(_, operand) | .Postfix(_, operand) | .Cast(_, operand) => operand.any(holds)
         .Ternary(condition, yes, no) => condition.any(holds) || yes.any(holds) || no.any(holds)
         .Call(callee, arguments) => callee.any(holds) || arguments.any { argument => argument.any(holds) }
         .Vector(parts) => parts.any { part => part.any(holds) }
-        .Literal(_) | .Name(_) | .Function(_, _) => false
+        // What `sizeof` asks of isn't evaluated.
+        .Literal(_) | .Name(_) | .Function(_) | .SizeOf(_) | .SizeOfType(_) => false
     }
 }
 
@@ -285,6 +308,8 @@ pub enum Value {
 pub struct Declarator {
     pub id: u64
     pub name: str
+    /// How many `*` there are before the name: in `float *p, x;`, only `p` points to a `float`.
+    pub stars: u64 = 0
     pub extent: Extent
     pub value: Option<Value>
 }
@@ -371,7 +396,7 @@ pub struct Declaration {
 }
 
 /// Whether it has this modifier.
-pub fn Declaration.has(d: Declaration, modifier: Modifier) -> bool { d.modifiers.contains(modifier) }
+pub fn Declaration.has(d: Declaration, modifier: Modifier) -> bool { !d.modifiers.is_empty() && d.modifiers.contains(modifier) }
 
 /// `enum Colour { RED, GREEN = 4 };`
 @derive(Eq)
@@ -380,6 +405,8 @@ pub struct Enum {
     /// Whether it's an `enumflags`, whose constants are a bit each.
     pub is_flags: bool = false
     pub name: Option<str>
+    /// Whether they're `int`s, as `enum : int` has it.
+    pub is_whole: bool = false
     /// Whether a program writes its names as `Colour::RED`.
     pub is_class: bool
     pub members: Vec<Declarator>
@@ -387,30 +414,44 @@ pub struct Enum {
 
 /// The declaration that means the same: constants, each one more than the one before it, or twice that for flags,
 /// unless it has a value of its own.
-pub fn Enum.constants(e: Enum) -> Declaration {
+pub fn Enum.constants(e: Enum, target: Target) -> Declaration {
+    let ty = e.type_of(target)
     let prefix = if e.is_class && e.name is .Some(name) { "${name}::" } else { "" }
     let declarators: Vec<Declarator> = []
     for i in 0..e.members.len() {
         let Declarator { id, name, value } = e.members[i].clone()
         if value is .None {
             let next: Expr.Kind = if i == 0 {
-                .Literal(.Number(if e.is_flags { 1.0 } else { 0.0 }))
+                .Literal(Literal.Number(if e.is_flags { 1.0 } else { 0.0 }).converted(ty))
             } else {
                 let (op, by): (Op, f32) = if e.is_flags { (.Mul, 2.0) } else { (.Add, 1.0) }
-                .Binary(op, Expr { id, kind: .Name(declarators[i - 1].name.clone()) }, Expr { id, kind: .Literal(.Number(by)) })
+                .Binary(op, Expr { id, kind: .Name(declarators[i - 1].name.clone()) }, Expr { id, kind: .Literal(Literal.Number(by).converted(ty)) })
             }
             value = .Some(.Expr(Expr { id, kind: next }))
         }
         declarators.push(Declarator { id, name: "$prefix$name", extent: .One, value })
     }
-    Declaration { ty: .Float, declarators, modifiers: [.Const] }
+    Declaration { ty, declarators, modifiers: [.Const] }
 }
 
-/// `typedef struct { string model; float frame; } Pose;`
+/// What the name of the `enum` stands for, as it's only a number. id's instructions can't do much with an `int`, so a
+/// program for all engines has `float`s instead.
+pub fn Enum.type_of(e: Enum, target: Target) -> Type { if e.is_whole && target is .Fte { .Int } else { .Float } }
+
+/// The type of what's declared together with the `enum`.
+fn Enum.as_type(e: Enum) -> Type {
+    if !e.is_whole { return .Float }
+    if e.name is .Some(name) { .Named(name.clone()) } else { .Int }
+}
+
+/// `struct Pose { string model; float frame; };`, or `typedef struct { … } Pose;`
 @derive(Eq)
 pub struct Struct {
     pub id: u64
+    /// If the source gives it none, one that nothing else has.
     pub name: str
+    /// Whether it's a `union`, all of whose members have the same place.
+    pub is_union: bool = false
     pub members: Vec<Member>
 }
 
@@ -418,7 +459,9 @@ pub struct Struct {
 pub struct Member {
     pub id: u64
     pub ty: Type
+    /// Empty for a `struct` or a `union` whose own members are used as if they were this one's.
     pub name: str
+    pub extent: Extent
 }
 
 /// `typedef .float Score;`: another name for a type.
@@ -427,6 +470,8 @@ pub struct Alias {
     pub id: u64
     pub name: str
     pub ty: Type
+    /// `typedef float triple[3];` names an array.
+    pub extent: Extent
 }
 
 @derive(Eq)
@@ -441,6 +486,8 @@ pub enum Definition {
     Flush(u64)
     /// `#pragma flag`: the dialect's flags to turn on, or off, for what follows.
     Flags(u64, Vec<str>, bool)
+    /// `#pragma target`: which engines the program is for.
+    Target(Target)
     /// `#pragma noref 1`: what follows can make a function that has a body the engine's. With `0`, the body stays.
     Noref(bool)
     /// `#include`: another file, with all that it defines.

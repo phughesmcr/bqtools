@@ -7,10 +7,18 @@ namespace bqcc
 pub enum Target {
     /// Words among the globals, or among the function's own.
     Words(Value)
-    /// An entity's field, or one word of it if there's an `axis`.
+    /// An entity's field, or one number of it if there's an `axis`.
     Field { entity: Value, offset: Value, ty: quakec.Type, axis: Option<u64> }
     /// An element of an array, or a part of one, by an index that isn't known until the program runs.
     Element { elements: Elements, index: Value }
+    /// Likewise an element of an entity's field.
+    FieldElement { entity: Value, elements: Elements, index: Value }
+    /// What Element is with FTEQW's instructions: `index` words after the global at `at`.
+    Indexed { at: u64, index: Value, ty: quakec.Type }
+    /// What's so many words after where `pointer` points to.
+    Memory { pointer: Value, words: u64, ty: quakec.Type }
+    /// The number of a letter of `text`, which FTEQW's instructions find.
+    Letter { text: Value, index: Value }
 }
 
 pub fn Target.type_of(t: Target) -> quakec.Type {
@@ -18,58 +26,118 @@ pub fn Target.type_of(t: Target) -> quakec.Type {
         .Words(words) => words.ty.clone()
         .Field { ty, axis, .. } => if axis is .None { ty.clone() } else { .Float }
         .Element { elements, .. } => elements.ty.clone()
+        .FieldElement { elements, .. } => held(elements.ty)
+        .Indexed { ty, .. } | .Memory { ty, .. } => ty.clone()
+        .Letter { .. } => .Int
     }
 }
 
-/// One of the parts that `quakec.Type.parts` gives.
-priv fn Target.part(move t: Target, i: u64) -> Target {
-    match t {
-        .Words(words) => .Words(words.part(i))
-        .Field { entity, offset, ty, .. } => .Field { entity, offset, ty, axis: .Some(i) }
-        .Element { elements, index } => .Element { elements: elements.part(i), index }
-    }
-}
+/// What a field of the type `ty` holds.
+priv fn held(ty: quakec.Type) -> quakec.Type { if ty is .Field(of) { of.held() } else { ty.clone() } }
 
 /// Works out what an expression names. Other expressions have a value, whose words are in no other place.
 pub fn Compiler.target(mut c: Compiler, e: quakec.Expr) -> Target {
+    let found = c.place(e)
+    if found is .FieldElement { entity, elements, index } {
+        // A call finds where it is.
+        return .Field { entity: c.keep(entity), offset: c.load_element(elements, index), ty: held(elements.ty), axis: .None }
+    }
+    found
+}
+
+/// What `target` gives, unless there's a part of it to find first.
+priv fn Compiler.place(mut c: Compiler, e: quakec.Expr) -> Target {
     match e.kind {
         .Member(object, field) => {
-            let whole = c.target(object)
+            let whole = c.place(object)
+            if whole.type_of() is .Pointer(of) { whole = .Memory { pointer: c.load(whole), words: 0, ty: c.scope.pointee(of) } }
             if field.kind is .Name(name) {
                 if whole.type_of() is .Array(_, count) { return .Words(c.constant(.Number(count.to_f32()))) }
-                if whole.type_of().member(name) is .Some(i) { return whole.part(i) }
+                if whole.type_of().member(name) is .Some(part) { return c.part(whole, part) }
             }
             let entity = c.hold(c.load(whole), field)
             let offset = c.expr(field)
-            let ty: quakec.Type = if offset.ty is .Field(of) { of.clone() } else { .Float }
+            let ty: quakec.Type = if offset.ty is .Field(of) { of.held() } else { .Float }
             .Field { entity, offset, ty, axis: .None }
         }
         .Index(whole, index) => {
-            let of = c.target(whole)
-            if index.kind is .Literal(.Number(x)) { return of.part(x.to_u64()) }
-            let .Array(ty, count) = of.type_of() else { return of }
-            // Only a variable is an array, and what finds the element is a call.
-            let array = if whole.kind is .Name(name) { name.clone() } else { "" }
-            .Element { elements: Elements { array, part: "", ty, count }, index: c.keep(c.expr(index)) }
+            let of = c.place(whole)
+            c.element(whole, of, index)
+        }
+        .Follow(pointer) => {
+            let from = c.address_or_value(pointer)
+            let ty: quakec.Type = if from.ty is .Pointer(of) { c.scope.pointee(of) } else { .Void }
+            .Memory { pointer: from, words: 0, ty }
         }
         .Name(name) => .Words(c.value_of_name(name))
         _ => .Words(c.expr(e))
     }
 }
 
+/// One of the parts that `quakec.Type.parts` gives.
+pub fn Compiler.part(mut c: Compiler, target: Target, part: quakec.Part) -> Target {
+    match target {
+        .Words(words) => if words.ty is .Field(_) { .Words(c.later_field(words, part.at, part.ty)) } else { .Words(words.part(part)) }
+        .Field { entity, offset, ty, .. } => {
+            if ty is .Vector && c.dialect.target is .Id { return .Field { entity: entity.clone(), offset: offset.clone(), ty: ty.clone(), axis: .Some(part.at) } }
+            .Field { entity: entity.clone(), offset: c.later_field(offset, part.at, .Field(part.ty.clone())), ty: part.ty.clone(), axis: .None }
+        }
+        .Element { elements, index } => .Element { elements: elements.part(part), index: index.clone() }
+        .FieldElement { entity, elements, index } => .FieldElement { entity: entity.clone(), elements: elements.part(part), index: index.clone() }
+        .Indexed { at, index, .. } => .Indexed { at: at + part.at, index: index.clone(), ty: part.ty.clone() }
+        .Memory { pointer, words, .. } => .Memory { pointer: pointer.clone(), words: words + part.at, ty: part.ty.clone() }
+        // A number has no parts.
+        .Letter { .. } => target.clone()
+    }
+}
+
+/// The field that's so many words after another.
+pub fn Compiler.later_field(mut c: Compiler, field: Value, words: u64, ty: quakec.Type) -> Value {
+    let later = if field.is_fixed {
+        c.constant(.Int(c.out.globals[field.at].to_i32() + words.to_i32()))
+    } else if words == 0 {
+        field.clone()
+    } else {
+        c.operation(.AddI, field.at, c.constant(.Int(words.to_i32())).at, .Int)
+    }
+    Value { ty: ty.clone(), ..later }
+}
+
 /// What a target has now.
 pub fn Compiler.load(mut c: Compiler, target: Target) -> Value {
+    let ty = target.type_of()
+    // No instruction reads more than three words, and no function returns more.
+    if ty.is_made() && !(target is .Words(_)) {
+        let whole = c.temporary(ty)
+        for part in c.pieces(ty) {
+            let piece = c.load(c.part(target, part))
+            c.copy_value(piece, whole.part(part))
+        }
+        return whole
+    }
     match target {
         .Words(words) => words.clone()
         .Field { entity, offset, ty, axis } => {
             let whole = c.operation(load(ty), entity.at, offset.at, ty)
-            if axis is .Some(i) { whole.part(i) } else { whole }
+            if axis is .Some(i) { whole.axis(i) } else { whole }
         }
         .Element { elements, index } => c.load_element(elements, index)
+        // `target` gives none of these.
+        .FieldElement { elements, index, .. } => c.load_element(elements, index)
+        .Indexed { at, index, ty } => c.operation(if ty is .Vector { .LoadAV } else { .LoadAI }, at, index.at, ty)
+        .Memory { pointer, words, ty } => c.operation(if ty is .Vector { .LoadPV } else { .LoadPI }, pointer.at, c.constant(.Int(words.to_i32())).at, ty)
+        .Letter { text, index } => c.operation(.LoadPU8, text.at, index.at, .Int)
     }
 }
 
 pub fn Compiler.store(mut c: Compiler, target: Target, value: Value) {
+    let ty = target.type_of()
+    if ty.is_made() && !(target is .Words(_)) {
+        for part in c.pieces(ty) {
+            c.store(c.part(target, part), value.part(part))
+        }
+        return
+    }
     match target {
         .Words(words) => c.copy_value(value, words)
         .Field { entity, offset, ty, axis } => {
@@ -77,11 +145,66 @@ pub fn Compiler.store(mut c: Compiler, target: Target, value: Value) {
             // A field is stored whole, so one word of it goes into a copy of the rest.
             if axis is .Some(i) {
                 changed = c.operation(load(ty), entity.at, offset.at, ty)
-                c.copy_value(value, changed.part(i))
+                c.copy_value(value, changed.axis(i))
+            }
+            if c.dialect.target is .Fte {
+                c.emit(Instruction { code: if ty is .Vector { .StoreFieldV } else { .StoreFieldI }, a: entity.at, b: offset.at, c: changed.at })
+                return
             }
             let address = c.operation(.Address, entity.at, offset.at, .Float)
             c.emit(Instruction { code: store_field(changed.ty), a: changed.at, b: address.at })
         }
         .Element { elements, index } => c.store_element(elements, index, value)
+        .FieldElement { .. } => {}
+        .Indexed { at, index, ty } => c.store_through(c.operation(.GlobalAddress, at, index.at, ty.pointer()), 0, ty, value)
+        .Memory { pointer, words, ty } => c.store_through(pointer, words, ty, value)
+        .Letter { text, index } => c.emit(Instruction { code: .StorePI8, a: value.at, b: text.at, c: index.at })
     }
+}
+
+/// Puts a value so many words after where `pointer` points to.
+priv fn Compiler.store_through(mut c: Compiler, pointer: Value, words: u64, ty: quakec.Type, value: Value) {
+    c.emit(Instruction { code: if ty is .Vector { .StorePV } else { .StorePI }, a: value.at, b: pointer.at, c: c.constant(.Int(words.to_i32())).at })
+}
+
+/// The parts to copy one at a time so as to copy something of this type. FTEQW's instructions copy any three words.
+pub fn Compiler.pieces(c: Compiler, ty: quakec.Type) -> Vec<quakec.Part> {
+    if c.dialect.target is .Id { return ty.layout() }
+    let count = ty.words()
+    let pieces = [quakec.Part { name: "", ty: .Vector, at: i * 3 } for i in 0..count / 3]
+    for at in count / 3 * 3..count {
+        pieces.push(quakec.Part { name: "", ty: .Int, at })
+    }
+    pieces
+}
+
+/// `&target`
+pub fn Compiler.address(mut c: Compiler, target: Target) -> Value {
+    let ty: quakec.Type = match target.type_of() {
+        .Array(of, _) => of.pointer()
+        ty => ty.pointer()
+    }
+    match target {
+        .Words(words) => c.operation(.GlobalAddress, words.at, c.constant(.Int(0)).at, ty)
+        .Indexed { at, index, .. } => c.operation(.GlobalAddress, at, index.at, ty)
+        .Field { entity, offset, .. } => c.operation(.Address, entity.at, offset.at, ty)
+        .Memory { pointer, words, .. } => {
+            if words == 0 { return Value { ty, ..pointer.clone() } }
+            c.operation(.AddPIW, pointer.at, c.constant(.Int(words.to_i32())).at, ty)
+        }
+        // The first two are never there for FTEQW, and a letter has no address.
+        .Element { .. } | .FieldElement { .. } | .Letter { .. } => Value { at: 0, ty }
+    }
+}
+
+/// The value of `e`, or where the first element is if that's an array.
+pub fn Compiler.address_or_value(mut c: Compiler, e: quakec.Expr) -> Value {
+    if !(e.kind is .Name(_) | .Member(_, _) | .Index(_, _) | .Follow(_)) { return c.expr(e) }
+    let target = c.target(e)
+    if target.type_of() is .Array(_, _) && c.dialect.target is .Fte {
+        // Whatever gets it can change what's there.
+        c.note_change(e)
+        return c.address(target)
+    }
+    c.load(target)
 }

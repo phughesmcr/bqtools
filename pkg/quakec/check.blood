@@ -12,6 +12,8 @@ priv struct Declared {
     ty: Type
     is_initialized: bool = false
     is_const: bool = false
+    /// Whether a function changes it.
+    is_changed: bool = false
     /// Whether it's a variable whatever its type, so that a function's needs no body.
     is_var: bool = false
     /// Whether it's a function's parameter or local.
@@ -60,6 +62,8 @@ pub struct Findings {
     pub problems: Vec<Diagnostic>
     /// What only looks wrong.
     pub warnings: Vec<Diagnostic>
+    /// To find names in the files with, from the first one on.
+    pub scope: Scope
 }
 
 /// Everything wrong with a program whose files are given in the order they're compiled, which for
@@ -68,12 +72,12 @@ pub fn check(files: [File], dialect: Dialect = FTEQCC) -> Vec<Diagnostic> { insp
 
 /// Checks a program, as `check` does, and gives warnings too.
 pub fn inspect(files: [File], dialect: Dialect = FTEQCC) -> Findings {
-    let c = Checker { dialect, declared: [], scope: Scope.new(files), frames: Set.new(), file: "", places: [], problems: [] }
+    let c = Checker { dialect, declared: [], scope: Scope.new(files, dialect.target), frames: Set.new(), file: "", places: [], problems: [] }
     for file in files {
         c.source_file(file)
     }
     c.undefined_functions()
-    Findings { problems: c.problems, warnings: c.warnings }
+    Findings { problems: c.problems, warnings: c.warnings, scope: c.scope.again() }
 }
 
 priv fn Checker.source_file(mut c: Checker, file: File) {
@@ -85,12 +89,12 @@ priv fn Checker.source_file(mut c: Checker, file: File) {
         match definition {
             .Declare(declaration) => c.declaration(declaration)
             .Enum(e) => {
-                if e.name is .Some(name) { c.scope.name_type(name, .Float) }
-                c.declaration(e.constants())
+                c.scope.name_enum(e, c.dialect.target)
+                c.declaration(e.constants(c.dialect.target))
             }
             .Struct(structure) => c.structure(structure)
             .Alias(alias) => {
-                if !c.scope.name_alias(alias) { c.report(alias.id, .TooManyTypes { name: alias.name.clone() }) }
+                if c.scope.name_alias(alias) is .Some(problem) { c.report(alias.id, problem) }
                 let ty = c.scope.resolve(.Named(alias.name.clone()))
                 if !ty.is_open() && ty.problem() is .Some(problem) { c.report(alias.id, problem) }
             }
@@ -103,6 +107,7 @@ priv fn Checker.source_file(mut c: Checker, file: File) {
             .Flush(_) => {}
             .Flags(id, names, is_on) => c.flags(id, names, is_on)
             .Noref(is_on) => c.dialect.noref = is_on
+            .Target(target) => c.dialect.target = target
             .Include(_, other) => c.source_file(other)
         }
     }
@@ -149,14 +154,17 @@ priv fn same(a: Type, b: Type) -> bool {
             true
         }
         .Struct(name, _) => b is .Struct(other, _) && name == other
-        .Void | .Float | .Vector | .Str | .Entity | .Int | .Variant | .Named(_) | .Array(_, _) => a == b
+        .Union(name, _) => b is .Union(other, _) && name == other
+        .Pointer(x) => b is .Pointer(y) && same(x, y)
+        .Array(x, count) => b is .Array(y, other) && count == other && same(x, y)
+        .Void | .Float | .Vector | .Str | .Entity | .Int | .Unsigned | .Variant | .Named(_) => a == b
     }
 }
 
 /// Whether a parameter takes a value of the type `got`.
 fn Param.takes(param: Param, got: Type) -> bool {
     match param.ty {
-        .Variant => !(got is .Void | .Struct(_, _) | .Array(_, _))
+        .Variant => !(got is .Void || got.is_made())
         .Field(of) if of is .Variant => got is .Field(_)
         _ => same(got, param.ty)
     }
@@ -198,10 +206,11 @@ pub fn Checker.declare_global(mut c: Checker, id: u64, name: str, ty: Type) -> u
 /// Adds the names of what something is made of, which nothing may have yet: with `qcc`, the vector `v` has
 /// too few words if there's a `v_x` already.
 priv fn Checker.add_parts(mut c: Checker, id: u64, name: str, ty: Type) {
-    for (part, of) in ty.parts(name) {
+    // No other name is like one of a `struct`'s members, or of an array's elements.
+    if !(ty is .Vector || ty is .Field(of) && of is .Vector) { return }
+    for Part { name: part, ty: of, .. } in ty.parts(name) {
         if c.scope.find_declared(part, c.dialect) is .Some(i) { c.report(id, .Redeclared { name: part.clone(), was: c.declared[i].ty.clone() }) }
         let _ = c.add(id, part, of)
-        c.add_parts(id, part, of)
     }
 }
 
@@ -225,14 +234,17 @@ priv fn Checker.undefined_functions(mut c: Checker) {
 /// Gives a `struct` its name, if it holds only what one can.
 priv fn Checker.structure(mut c: Checker, structure: Struct) {
     for member in structure.members {
-        let ty = c.scope.resolve(member.ty)
+        let .Some(ty) = c.scope.type_of_member(member) else {
+            c.report(member.id, .NoLength { name: member.name.clone() })
+            continue
+        }
         if ty.problem() is .Some(problem) {
             c.report(member.id, problem)
-        } else if !ty.is_plain() {
+        } else if !ty.is_held() || member.name.is_empty() && !(ty is .Struct(_, _) | .Union(_, _)) {
             c.report(member.id, .WrongPlace { what: "`${member.name}`", got: ty })
         }
     }
-    if !c.scope.name_struct(structure) { c.report(structure.id, .TooManyWords { name: structure.name.clone() }) }
+    if c.scope.name_struct(structure) is .Some(problem) { c.report(structure.id, problem) }
 }
 
 pub fn Checker.declaration(mut c: Checker, d: Declaration) {
@@ -257,8 +269,12 @@ priv fn Checker.declarator(mut c: Checker, d: Declaration, declarator: Declarato
         c.report(declarator.id, .TooManyWords { name: declarator.name.clone() })
         return
     }
-    if c.scope.is_in_function() && (ty is .Array(_, _) || ty is .Field(_) && !c.dialect.keeps_values()) {
+    if c.scope.is_in_function() && ty is .Array(_, _) | .Field(_) && !c.dialect.keeps_values() {
         c.report(declarator.id, .WrongPlace { what: "a local", got: ty })
+        return
+    }
+    if declarator.name.is_empty() {
+        c.nameless_fields(declarator.id, ty)
         return
     }
     if ty is .Function(_, params) { c.parameters(declarator.id, params, declarator.value is .Some(.Builtin(_) | .Named(_, _))) }
@@ -284,12 +300,22 @@ priv fn Checker.declarator(mut c: Checker, d: Declaration, declarator: Declarato
     }
 }
 
+/// Declares the members of a `.struct` or a `.union` without a name as fields.
+priv fn Checker.nameless_fields(mut c: Checker, id: u64, ty: Type) {
+    if !(ty is .Field(.Struct(_, _) | .Union(_, _))) { c.report(id, .WrongPlace { what: "a field without a name", got: ty.clone() }) }
+    for part in ty.names() {
+        let _ = c.declare(id, part.name, part.ty)
+    }
+}
+
 /// Checks how many parameters there are, and what they are in a call that leaves them out.
 priv fn Checker.parameters(mut c: Checker, id: u64, params: Params, is_engines: bool) {
     let most = if is_engines || !c.dialect.keeps_values() { ARGUMENT_PLACES } else { MAX_ARGUMENTS }
-    if params.list.len() > most { c.report(id, .TooManyParameters { got: params.list.len(), most }) }
+    if params.places() > most { c.report(id, .TooManyParameters { got: params.places(), most }) }
     for param in params.list {
-        if param.default is .Some(e) && c.value_of(e) is .Some(got) && !param.takes(got) && !c.becomes(e, got, param.ty) {
+        let .Some(default) = param.default else { continue }
+        let e = default.view()
+        if c.value_of(e) is .Some(got) && !param.takes(got) && !c.becomes(e, got, param.ty) {
             c.report(e.id, .Mismatch { what: "`${param.name}`", want: param.ty.clone(), got })
         }
     }
@@ -298,8 +324,10 @@ priv fn Checker.parameters(mut c: Checker, id: u64, params: Params, is_engines: 
 /// Makes `declared[i]` a constant, with all that it's made of.
 pub fn Checker.forbid_changes(mut c: Checker, i: u64, name: str, ty: Type) {
     c.declared[i].is_const = true
-    for (part, of) in ty.parts(name) {
-        if c.scope.find(part) is .Some(j) { c.forbid_changes(j, part, of) }
+    if ty is .Vector {
+        for part in ty.parts(name) {
+            if c.scope.find(part.name) is .Some(j) { c.declared[j].is_const = true }
+        }
     }
 }
 
@@ -307,7 +335,7 @@ pub fn Checker.forbid_changes(mut c: Checker, i: u64, name: str, ty: Type) {
 priv fn Checker.variable_value(mut c: Checker, i: u64, declarator: Declarator, ty: Type, value: Value, is_other_name: bool) {
     let is_assigned = !c.scope.is_lasting() && c.dialect.keeps_values()
     // A value can be given again, if it's the same one.
-    let is_again = value is .Expr(e) && c.scope.has_value(declarator.name, e)
+    let is_again = value is .Expr(e) && c.scope.has_value(declarator.name, e, ty)
     if c.declared[i].is_initialized && !is_assigned && !is_again {
         c.report(declarator.id, .InitializedTwice { name: declarator.name.clone() })
         return
@@ -330,28 +358,59 @@ priv fn Checker.first_value(mut c: Checker, name: str, ty: Type, value: Value) {
             let .Some(got) = c.value_of(e) else { return }
             if !same(got, ty) && !c.becomes(e, got, ty) {
                 c.report(e.id, .Mismatch { what: "the value of `$name`", want: ty.clone(), got })
-            } else if c.scope.is_lasting() && c.scope.set_value(name, e) is .None && !c.is_fixed(name, e) {
+            } else if c.scope.is_lasting() && c.scope.set_value(name, e, ty) is .None && !c.is_fixed(name, e) {
                 c.report(e.id, .NotKnown { name: name.clone() })
             }
         }
         .List(id, items) => {
             let parts = ty.parts(name)
+            // Only the first member of a `union` can have one.
+            if ty is .Union(_, _) { parts.truncate(1) }
             // Whatever an array's list leaves out is zero.
             if items.len() > parts.len() || items.len() < parts.len() && !(ty is .Array(_, _)) {
                 c.report(id, .Parts { of: ty.clone(), want: parts.len(), got: items.len() })
                 return
             }
             for i in 0..items.len() {
-                c.first_value(parts[i].0, parts[i].1, items[i])
+                c.first_value(parts[i].name, parts[i].ty, items[i])
             }
         }
         .Builtin(_) | .Named(_, _) | .Body(_) => {}
     }
 }
 
-/// Whether `e` is the name of a function or a field, whose number the variable `name` can start with.
+/// Whether `e` is the name of a function or a field, whose number the variable `name` can start with, or where a
+/// global is.
 priv fn Checker.is_fixed(c: Checker, name: str, e: Expr) -> bool {
+    if e.kind is .Address(target) { return c.is_in_globals(target) }
+    if e.kind is .Cast(_, value) { return c.is_fixed(name, value) }
+    if c.is_first_value(e) || c.type_in_globals(e) is .Some(.Array(_, _)) { return true }
     e.kind is .Name(from) && from != name && c.scope.find(from) is .Some(i) && c.declared[i].ty is .Function(_, _) | .Field(_) && !c.declared[i].is_var && c.dialect.keeps_values()
+}
+
+/// Whether `e` is a global with a first value of its own to take, or a part of one.
+priv fn Checker.is_first_value(c: Checker, e: Expr) -> bool {
+    match e.kind {
+        .Name(name) => c.scope.find(name) is .Some(i) && c.declared[i].is_initialized && !c.declared[i].is_local
+        .Member(whole, Expr { kind: .Name(_), .. }) | .Index(whole, Expr { kind: .Literal(_), .. }) => c.is_first_value(whole) && c.is_in_globals(e)
+        _ => false
+    }
+}
+
+/// Whether it's always the same global that `e` names, or the same part of one.
+priv fn Checker.is_in_globals(c: Checker, e: Expr) -> bool { c.type_in_globals(e) is .Some(_) }
+
+/// The type of what's always the same global, or the same part of one.
+priv fn Checker.type_in_globals(c: Checker, e: Expr) -> Option<Type> {
+    match e.kind {
+        .Name(name) => {
+            let i = c.scope.find(name)?
+            if c.declared[i].is_local { .None } else { .Some(c.declared[i].ty.clone()) }
+        }
+        .Member(whole, Expr { kind: .Name(name), .. }) => .Some(c.type_in_globals(whole)?.member(name)?.ty)
+        .Index(whole, Expr { kind: .Literal(_), .. }) => if c.type_in_globals(whole)? is .Array(of, _) { .Some(of.clone()) } else { .None }
+        _ => .None
+    }
 }
 
 /// Checks the body of the function `declared[i]`, or the number that makes it the engine's.

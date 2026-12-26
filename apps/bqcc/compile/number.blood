@@ -1,0 +1,135 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+/// Works with whole numbers and pointers, for which FTEQW added instructions, and turns one kind of number into another.
+namespace bqcc
+
+/// The number that's at `value`, if that's always the same.
+pub fn Compiler.known(c: Compiler, value: Value) -> Option<quakec.Literal> {
+    if !value.is_fixed || !value.ty.is_number() { return .None }
+    let bits = c.out.globals[value.at]
+    .Some(match value.ty {
+        .Int => .Int(bits.to_i32())
+        .Unsigned => .Unsigned(bits)
+        _ => .Number(f32.from_bits(bits))
+    })
+}
+
+/// The value as another of one word, with the same bits.
+pub fn Value.as_type(value: Value, ty: quakec.Type) -> Value {
+    // Where a function is and the like is known only at the end.
+    let is_fixed = value.is_fixed && (value.ty.is_number() || value.ty is .Field(_) && ty is .Field(_))
+    Value { at: value.at, ty: ty.clone(), is_fixed }
+}
+
+/// The value of `e` as what `want` is, where `quakec.check` takes another type for it.
+pub fn Compiler.wanted(mut c: Compiler, e: quakec.Expr, want: quakec.Type) -> Value {
+    let value = if want is .Pointer(_) { c.address_or_value(e) } else { c.expr(e) }
+    c.converted(if e.kind is .Name(name) { c.settled(name, value, want) } else { value }, want)
+}
+
+/// The value of the global `name`, where another kind of number is wanted and the program declares nothing that makes it
+/// one. Then `quakec.check` has made sure that the global always has its first value.
+pub fn Compiler.settled(mut c: Compiler, name: str, value: Value, want: quakec.Type) -> Value {
+    if !c.calls_converter(value.ty, want) || c.scope.has_global(if want is .Float { "itof" } else { "ftoi" }) { return value.clone() }
+    if c.scope.fixed(expr(.Name(name.clone())), { _ => true }) is .Some(literal) { c.constant(literal) } else { value.clone() }
+}
+
+/// The value as what `want` is. For id's VM a call makes an `int` a `float`, or a `float` an `int`.
+pub fn Compiler.converted(mut c: Compiler, value: Value, want: quakec.Type) -> Value {
+    if !value.ty.is_number() || !want.is_number() {
+        // The only number that does for a vector is `0`.
+        if value.ty is .Float && want is .Vector { return c.constant(.Vector([0.0, 0.0, 0.0])) }
+        // A `0` is none of whatever it's wanted for, and a pointer can be to anything.
+        let is_none = value.ty is .Float && want is .Str | .Entity | .Field(_) | .Function(_, _) | .Pointer(_)
+        return if value.ty is .Variant | .Pointer(_) || is_none { value.as_type(want) } else { value.clone() }
+    }
+    if value.ty == want { return value.clone() }
+    if c.known(value) is .Some(number) { return c.constant(number.converted(want)) }
+    if value.ty.is_whole() && want.is_whole() { return value.as_type(want) }
+    if c.dialect.target is .Fte {
+        let code: progs.Opcode = match (value.ty, want) {
+            (.Unsigned, _) => .ConvUF
+            (_, .Unsigned) => .ConvFU
+            (_, .Int) => .ConvFtoI
+            _ => .ConvItoF
+        }
+        return c.operation(code, value.at, 0, want)
+    }
+    let blocks = c.scope.step_out()
+    let converter = c.value_of_name(if want is .Float { "itof" } else { "ftoi" })
+    c.scope.blocks = move blocks
+    c.pass(value, 0)
+    c.emit(Instruction { code: .Call1, a: converter.at })
+    Value { at: progs.RETURN, ty: want.clone() }
+}
+
+/// Whether `converted` can take a call.
+pub fn Compiler.calls_converter(c: Compiler, got: quakec.Type, want: quakec.Type) -> bool {
+    c.dialect.target is .Id && got.is_number() && want.is_number() && got.is_whole() != want.is_whole()
+}
+
+/// A number that's known, as one without a fraction if it has none and `ty` is one of those. Anything else stays as it is.
+pub fn Compiler.like(mut c: Compiler, value: Value, ty: quakec.Type) -> Value {
+    if ty.is_whole() && value.ty is .Float && c.known(value) is .Some(.Number(x)) && x == x.trunc() && x.abs() < 2147483648.0 { return c.converted(value, ty) }
+    value.clone()
+}
+
+/// What an operator makes of two numbers that are known.
+pub fn Compiler.combined(mut c: Compiler, op: quakec.Op, a: Value, b: Value) -> Option<Value> {
+    let known = op.combine(c.known(a)?, c.known(b)?)?
+    // One of id's instructions says whether something is true with a `float`.
+    let is_float = c.dialect.target is .Id && op.is_question()
+    .Some(c.constant(if is_float { known.converted(.Float) } else { known }))
+}
+
+/// An operator between two numbers, of which one is whole at least.
+pub fn Compiler.whole(mut c: Compiler, op: quakec.Op, left: Value, right: Value) -> Value {
+    if op is .And | .Or { return c.join(op, left, right) }
+    if op is .ShiftLeft | .ShiftRight { return c.shift_whole(op, left, right) }
+    let (a, b) = if op.is_question() { (c.like(left, right.ty), c.like(right, left.ty)) } else { (left.clone(), right.clone()) }
+    // Whole numbers are the same if their bits are.
+    if c.dialect.target is .Id { return c.operation(if op is .Eq { .EqFnc } else { .NeFnc }, a.at, b.at, .Float) }
+    let (operand, result) = op.on_numbers(a.ty, b.ty) ?? (.Int, .Int)
+    if operand is .Float {
+        if mixed(op, a.ty is .Int) is .Some(code) && (a.ty is .Int || b.ty is .Int) { return c.operation(code, a.at, b.at, result) }
+        return c.apply(op, c.converted(a, .Float), c.converted(b, .Float))
+    }
+    let x = c.converted(a, operand)
+    let y = c.converted(b, operand)
+    match op {
+        .Mod => c.apply(.Sub, x, c.apply(.Mul, c.apply(.Div, x, y), y))
+        .BitClear => c.apply(.Sub, x, c.apply(.BitAnd, x, y))
+        // There's no instruction for these two, but the other way round there is.
+        .Ge if operand is .Unsigned => c.operation(.LeU, y.at, x.at, .Int)
+        .Gt if operand is .Unsigned => c.operation(.LtU, y.at, x.at, .Int)
+        _ => c.operation(whole(op, operand is .Unsigned), x.at, y.at, result)
+    }
+}
+
+/// Moves the bits of a number, whose fraction gets lost if it has one.
+pub fn Compiler.shift_whole(mut c: Compiler, op: quakec.Op, value: Value, count: Value) -> Value {
+    let is_unsigned = value.ty is .Unsigned
+    let bits = c.converted(value, if is_unsigned { .Unsigned } else { .Int })
+    let by = c.converted(count, .Int)
+    let code: progs.Opcode = if op is .ShiftLeft { .LShiftI } else if is_unsigned { .RShiftU } else { .RShiftI }
+    c.converted(c.operation(code, bits.at, by.at, bits.ty), value.ty)
+}
+
+/// An operator of which one side at least is a pointer. A number counts what it points to, or bytes if that can be
+/// anything.
+pub fn Compiler.pointers(mut c: Compiler, op: quakec.Op, a: Value, b: Value) -> Value {
+    if op is .Add && !(a.ty is .Pointer(_)) { return c.pointers(op, b, a) }
+    let words: u64 = if a.ty is .Pointer(of) && !(of is .Void | .Variant) { c.scope.pointee(of).words() } else { 0 }
+    match op {
+        .Add | .Sub if b.ty.is_number() => {
+            let step = std.num.max(words, 1).to_i32()
+            let count = c.apply(.Mul, c.converted(b, .Int), c.constant(.Int(if op is .Add { step } else { -step })))
+            c.operation(if words == 0 { .AddI } else { .AddPIW }, a.at, count.at, a.ty)
+        }
+        .Sub => c.apply(.Div, c.operation(.SubI, a.at, b.at, .Int), c.constant(.Int(std.num.max(words * 4, 1).to_i32())))
+        _ => {
+            let first = if a.ty.is_number() { c.converted(a, .Unsigned) } else { a.as_type(.Unsigned) }
+            c.whole(op, first, if b.ty.is_number() { c.converted(b, .Unsigned) } else { b.as_type(.Unsigned) })
+        }
+    }
+}

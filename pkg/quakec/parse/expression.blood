@@ -95,6 +95,14 @@ priv fn Parser.term(mut p: Parser) -> Expr fails { Diagnostic } {
     term
 }
 
+/// What a sign before a value takes, which is one level deeper.
+priv fn Parser.operand(mut p: Parser) -> Expr fails { Diagnostic } {
+    let outer = p.depth
+    defer p.depth = outer
+    p.deepen()?
+    p.term()?
+}
+
 priv fn Parser.primary(mut p: Parser) -> Expr fails { Diagnostic } {
     let place = p.place()
     if p.eat("!") {
@@ -105,20 +113,28 @@ priv fn Parser.primary(mut p: Parser) -> Expr fails { Diagnostic } {
         let operand = p.expr(NOT_REACH)?
         return Expr { id: p.node(place), kind: .Complement(operand) }
     }
+    if p.eat("&") {
+        let target = p.operand()?
+        return Expr { id: p.node(place), kind: .Address(target) }
+    }
+    if p.eat("*") {
+        let pointer = p.operand()?
+        return Expr { id: p.node(place), kind: .Follow(pointer) }
+    }
     if p.step() is .Some(op) {
-        let target = p.term()?
+        let target = p.operand()?
         return Expr { id: p.node(place), kind: .Prefix(op, target) }
     }
     if p.starts_cast() {
         p.advance()
-        let ty = p.type_name()?
+        let ty = p.whole_type()?
         p.expect(")")?
         if ty is .Function(_, _) && p.is_punct("{") {
             let body = p.body(.None)?
-            return Expr { id: p.node(place), kind: .Function(ty, std.Box.new(move body)) }
+            return Expr { id: p.node(place), kind: .Function(std.Box.new(Unnamed { ty, body })) }
         }
-        let value = p.term()?
-        return Expr { id: p.node(place), kind: .Cast(ty, value) }
+        let value = p.operand()?
+        return Expr { id: p.node(place), kind: .Cast(std.Box.new(move ty), value) }
     }
     if p.eat("(") {
         let inner = p.expr(SEQUENCE)?
@@ -128,12 +144,15 @@ priv fn Parser.primary(mut p: Parser) -> Expr fails { Diagnostic } {
     if p.eat("[") { return p.vector(place)? }
     if p.literal()? is .Some(literal) { return Expr { id: p.node(place), kind: .Literal(literal) } }
     if p.eat("-") {
-        let operand = p.term()?
+        let operand = p.operand()?
         return Expr { id: p.node(place), kind: .Negate(operand) }
     }
+    // This changes nothing, but some write it.
+    if p.eat("+") { return p.operand()? }
     let .Name(found) = p.tokens[p.at].lexeme else { fail p.expected("a value") }
     let name = found.clone()
     p.advance()
+    if name == "sizeof" && p.is_punct("(") { return p.size_of(place)? }
     if name == "__FUNC__" || name == "__func__" { return Expr { id: p.node(place), kind: .Literal(.Text(std.bytes.of_str(p.function))) } }
     // One of an `enum class`.
     if p.eat("::") { name = "${name}::${p.name()?}" }
@@ -151,12 +170,33 @@ priv fn Parser.vector(mut p: Parser, place: Place) -> Expr fails { Diagnostic } 
     Expr { id: p.node(place), kind: .Vector(parts) }
 }
 
+/// `sizeof(x)`, from the `(` on.
+priv fn Parser.size_of(mut p: Parser, place: Place) -> Expr fails { Diagnostic } {
+    let is_type = p.starts_type()
+    p.advance()
+    let kind: Expr.Kind = if is_type { .SizeOfType(std.Box.new(p.whole_type()?)) } else { .SizeOf(p.expr(SEQUENCE)?) }
+    p.expect(")")?
+    Expr { id: p.node(place), kind }
+}
+
 /// Whether this is the `(` of `(float)x` or `(void())x`.
 priv fn Parser.starts_cast(p: Parser) -> bool {
     if !p.is_punct("(") { return false }
+    if p.starts_type() { return true }
+    // After a name in brackets, only an operator could come.
+    p.tokens[p.at + 1].lexeme is .Name(_) && p.tokens[p.at + 2].lexeme is .Punct(next) && next == ")" && p.tokens[p.at + 3].lexeme is .Name(_) | .Number(_) | .Vector(_) | .Text(_) | .Grab(_)
+}
+
+/// Whether what comes after this `(` can only be a type: `float)`, `.float` or `Pose *)`.
+priv fn Parser.starts_type(p: Parser) -> bool {
     match p.tokens[p.at + 1].lexeme {
         .Punct(punct) => punct == "."
-        .Name(word) => Type.from_word(word) is .Some(_) && p.tokens[p.at + 2].lexeme is .Punct(next) && (next == ")" || next == "(")
+        .Name(word) => {
+            if word == "struct" || word == "union" || word == "unsigned" { return p.tokens[p.at + 2].lexeme is .Name(_) || word == "unsigned" }
+            let .Punct(next) = p.tokens[p.at + 2].lexeme else { return false }
+            if next == "*" { return p.after_stars(p.at + 2) is .Punct(last) && (last == ")" || last == "(" && Type.from_word(word) is .Some(_)) }
+            Type.from_word(word) is .Some(_) && (next == ")" || next == "(")
+        }
         _ => false
     }
 }
@@ -178,8 +218,8 @@ pub fn Parser.literal(mut p: Parser) -> Option<Literal> fails { Diagnostic } {
     if is_negative { p.advance() }
     let literal: Literal = match p.tokens[p.at].lexeme {
         .Number(text) => {
-            let .Some(.Number(x)) = Literal.from_number(text) else { fail Diagnostic { file: p.file.clone(), place: p.place(), problem: .BadToken { why: "`$text` isn't a number" } } }
-            .Number(if is_negative { -x } else { x })
+            let .Some(number) = Literal.from_number(text) else { fail Diagnostic { file: p.file.clone(), place: p.place(), problem: .BadToken { why: "`$text` isn't a number" } } }
+            if is_negative { number.negated() } else { number }
         }
         .Vector(v) => .Vector(v)
         .Text(_) => return .Some(.Text(p.text()))

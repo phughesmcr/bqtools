@@ -27,11 +27,11 @@ pub fn Compiler.statement(mut c: Compiler, s: quakec.Statement) {
             c.locals_end = c.out.globals.len()
         }
         .Return(value) => {
-            let a: u64 = if value is .Some(e) { c.converted(c.expr(e), c.routine.result).at } else if c.routine.own_result is .Some(own) { own.at } else { 0 }
+            let a: u64 = if value is .Some(e) { c.wanted(e, c.routine.result).at } else if c.routine.own_result is .Some(own) { own.at } else { 0 }
             c.give_back()
             c.emit(Instruction { code: .Return, a })
         }
-        .SetResult(value) => if c.routine.own_result is .Some(own) { c.copy_value(c.converted(c.expr(value), own.ty), own) }
+        .SetResult(value) => if c.routine.own_result is .Some(own) { c.copy_value(c.wanted(value, own.ty), own) }
         .Goto(_, name) => c.routine.gotos.push((c.leap(.Goto, 0), name.clone()))
         .Label(_, name) => c.routine.labels.insert(name.clone(), c.code.len())
         .While(condition, body) => {
@@ -39,7 +39,7 @@ pub fn Compiler.statement(mut c: Compiler, s: quakec.Statement) {
             let exit = c.branch(condition)
             let exits = c.loop_body(body)
             c.aim(exits.continues, start)
-            c.jump_back(.Goto, 0, start)
+            c.go_back(start)
             c.land(exit)
             c.aim(exits.breaks, c.code.len())
         }
@@ -48,7 +48,7 @@ pub fn Compiler.statement(mut c: Compiler, s: quakec.Statement) {
             let exits = c.loop_body(body)
             c.aim(exits.continues, c.code.len())
             let value = c.condition(condition)
-            c.jump_back(.If, value.at, start)
+            c.aim([c.leap_on(true, value)], start)
             c.aim(exits.breaks, c.code.len())
         }
         .For { start, condition, step, body, .. } => {
@@ -60,7 +60,7 @@ pub fn Compiler.statement(mut c: Compiler, s: quakec.Statement) {
             let exits = c.loop_body(body)
             c.aim(exits.continues, c.code.len())
             if step is .Some(e) { c.run(e) }
-            c.jump_back(.Goto, 0, top)
+            c.go_back(top)
             if exit is .Some(from) { c.land(from) }
             c.aim(exits.breaks, c.code.len())
             c.scope.leave()
@@ -94,7 +94,7 @@ pub fn Compiler.leave(mut c: Compiler) {
 /// Puts what a call gets back in its parameters where it finds them.
 priv fn Compiler.give_back(mut c: Compiler) {
     for (i, own) in c.routine.outs.clone() {
-        c.copy_value(own, Value { at: c.parameter(i), ty: own.ty.clone() })
+        c.give_argument(own, i)
     }
 }
 
@@ -117,7 +117,7 @@ priv fn Compiler.cases(mut c: Compiler, subject: quakec.Expr, cases: [quakec.Cas
     for case in cases {
         // Each test can use the same words, as only `value` has to last.
         c.locals.temporaries = held
-        entries.push(if case.value is .Some(label) { .Some(c.leap(.If, c.is_case(value, label, case.last).at)) } else { .None })
+        entries.push(if case.value is .Some(label) { .Some(c.leap_on(true, c.is_case(value, label, case.last))) } else { .None })
     }
     let otherwise = c.leap(.Goto, 0)
     let breaks = std.mem.take(mut c.exits.breaks)
@@ -138,11 +138,19 @@ priv fn Compiler.cases(mut c: Compiler, subject: quakec.Expr, cases: [quakec.Cas
 priv fn Compiler.is_case(mut c: Compiler, value: Value, first: quakec.Expr, last: Option<quakec.Expr>) -> Value {
     let .Some(end) = last else { return c.apply(.Eq, value, c.expr(first)) }
     let is_after = c.apply(.Ge, value, c.expr(first))
-    c.apply(.And, is_after, c.apply(.Le, value, c.expr(end)))
+    c.join(.And, is_after, c.apply(.Le, value, c.expr(end)))
 }
 
 /// Evaluates a condition and emits the jump taken when it's false, for `land` to fill in.
-pub fn Compiler.branch(mut c: Compiler, condition: quakec.Expr) -> u64 { c.leap(.IfNot, c.condition(condition).at) }
+pub fn Compiler.branch(mut c: Compiler, condition: quakec.Expr) -> u64 { c.leap_on(false, c.condition(condition)) }
+
+/// Emits a jump that's taken when a value counts as this, and gives its place. FTEQW can test a number, to which minus
+/// zero is zero. id's instructions go by the bits, and so take it for something else.
+pub fn Compiler.leap_on(mut c: Compiler, truth: bool, value: Value) -> u64 {
+    let tests_number = c.dialect.target is .Fte && value.ty is .Float | .Vector
+    let code: progs.Opcode = if tests_number { if truth { .IfF } else { .IfNotF } } else if truth { .If } else { .IfNot }
+    c.leap(code, value.at)
+}
 
 /// Emits a jump that depends on `a`, if `code` does, and gives its place. Where it goes is still to be filled in.
 pub fn Compiler.leap(mut c: Compiler, code: progs.Opcode, a: u64) -> u64 {
@@ -151,7 +159,7 @@ pub fn Compiler.leap(mut c: Compiler, code: progs.Opcode, a: u64) -> u64 {
 }
 
 /// Emits a jump to a statement that's there already.
-priv fn Compiler.jump_back(mut c: Compiler, code: progs.Opcode, a: u64, to: u64) { c.aim([c.leap(code, a)], to) }
+priv fn Compiler.go_back(mut c: Compiler, to: u64) { c.aim([c.leap(.Goto, 0)], to) }
 
 /// Makes the jump at `from` go to the next statement.
 pub fn Compiler.land(mut c: Compiler, from: u64) { c.aim([from], c.code.len()) }
@@ -175,7 +183,7 @@ pub fn Compiler.truth(mut c: Compiler, value: Value, takes_whole_vector: bool) -
     let zero: quakec.Literal = match value.ty {
         .Vector if takes_whole_vector => .Vector([0.0, 0.0, 0.0])
         .Str if c.dialect.ifstring => .Text([])
-        .Float if c.dialect.iffloat => .Number(0.0)
+        .Float if c.dialect.iffloat && c.dialect.target is .Id => .Number(0.0)
         _ => return value.clone()
     }
     let zero = c.constant(zero)

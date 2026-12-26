@@ -17,6 +17,8 @@ priv enum Last {
     Frame
     /// A minus sign, which would go into a number, or be half of a `--`.
     Minus
+    /// The `&` before what it gives the place of, which another would make an `&&`.
+    And
     Other
 }
 
@@ -50,6 +52,7 @@ priv fn Printer.definitions(mut p: Printer, definitions: [Definition]) {
             }
             .Flags(_, names, is_on) => p.names(if is_on { "#pragma flag enable" } else { "#pragma flag disable" }, names)
             .Noref(is_on) => p.text(if is_on { "#pragma noref 1" } else { "#pragma noref 0" })
+            .Target(target) => p.text(if target is .Fte { "#pragma target fte" } else { "#pragma target id" })
             .Frames(names) => p.names("$$frame", names)
             .Flush(_) => p.text("$$flush")
             .Declare(declaration) => p.declaration(declaration)
@@ -58,7 +61,9 @@ priv fn Printer.definitions(mut p: Printer, definitions: [Definition]) {
             .Alias(alias) => {
                 p.text("typedef ")
                 p.ty(alias.ty)
-                p.text(" ${alias.name};")
+                p.text(" ${alias.name}")
+                p.extent(alias.extent)
+                p.text(";")
             }
         }
         p.text("\n")
@@ -80,6 +85,7 @@ priv fn Printer.text(mut p: Printer, text: str) {
         .Point => std.text.is_ascii_digit(text.byte(0)) || text.starts_with(".")
         .Frame => !ends_word(text.byte(0))
         .Minus => std.text.is_ascii_digit(text.byte(0)) || text.starts_with("-")
+        .And => text.starts_with("&")
         .Start | .Other => false
     }
     if would_join { p.out.push_byte(' ') }
@@ -98,6 +104,7 @@ priv fn Printer.enumeration(mut p: Printer, e: Enum) {
     p.text(if e.is_flags { "enumflags " } else { "enum " })
     if e.is_class { p.text("class ") }
     if e.name is .Some(name) { p.text("$name ") }
+    if e.is_whole { p.text(": int ") }
     p.text("{")
     p.depth += 1
     for member in e.members {
@@ -111,16 +118,17 @@ priv fn Printer.enumeration(mut p: Printer, e: Enum) {
 }
 
 priv fn Printer.structure(mut p: Printer, s: Struct) {
-    p.text("typedef struct {")
+    p.text("${if s.is_union { "union" } else { "struct" }} ${s.name} {")
     p.depth += 1
     for member in s.members {
         p.line()
         p.param(Param { ty: member.ty.clone(), name: member.name.clone() })
+        p.extent(member.extent)
         p.text(";")
     }
     p.depth -= 1
     p.line()
-    p.text("} ${s.name};")
+    p.text("};")
 }
 
 /// The type as QuakeC writes it.
@@ -138,8 +146,13 @@ priv fn Printer.ty(mut p: Printer, ty: Type) {
         .Str => p.text("string")
         .Entity => p.text("entity")
         .Int => p.text("int")
+        .Unsigned => p.text("unsigned int")
         .Variant => p.text("__variant")
-        .Named(name) | .Struct(name, _) => p.text(name)
+        .Named(name) | .Struct(name, _) | .Union(name, _) => p.text(name)
+        .Pointer(of) => {
+            p.ty(of)
+            p.text("*")
+        }
         .Array(of, count) => {
             p.ty(of)
             p.text("[$count]")
@@ -147,7 +160,12 @@ priv fn Printer.ty(mut p: Printer, ty: Type) {
         .Field(of) => {
             p.text(".")
             p.last = .Point
-            p.ty(of)
+            if of is .Pointer(to) {
+                p.text("*")
+                p.ty(to)
+            } else {
+                p.ty(of)
+            }
         }
         .Function(result, params) => {
             p.ty(result)
@@ -171,7 +189,10 @@ priv fn Printer.param(mut p: Printer, param: Param) {
     }
     p.ty(param.ty)
     if !param.name.is_empty() { p.text(" ${param.name}") }
-    p.optional(" = ", param.default, LOOSEST)
+    if param.default is .Some(value) {
+        p.text(" = ")
+        p.expr(value.view(), LOOSEST, .None)
+    }
 }
 
 priv fn Printer.declaration(mut p: Printer, d: Declaration) {
@@ -211,16 +232,9 @@ priv fn Printer.modifier(mut p: Printer, modifier: Modifier) {
 }
 
 priv fn Printer.declarator(mut p: Printer, d: Declarator) {
+    p.text(std.text.repeat("*", d.stars))
     p.text(d.name)
-    match d.extent {
-        .One => {}
-        .Listed => p.text("[]")
-        .Given(count) => {
-            p.text("[")
-            p.expr(count, LOOSEST, .None)
-            p.text("]")
-        }
-    }
+    p.extent(d.extent)
     if d.value is .Some(value) {
         p.text(" =")
         match value {
@@ -231,6 +245,19 @@ priv fn Printer.declarator(mut p: Printer, d: Declarator) {
             .Builtin(number) => p.text(" #$number")
             .Named(number, name) => p.text(" #$number:$name")
             .Body(body) => p.code(body)
+        }
+    }
+}
+
+/// The brackets after an array's name.
+priv fn Printer.extent(mut p: Printer, extent: Extent) {
+    match extent {
+        .One => {}
+        .Listed => p.text("[]")
+        .Given(count) => {
+            p.text("[")
+            p.expr(count, LOOSEST, .None)
+            p.text("]")
         }
     }
 }
@@ -412,8 +439,8 @@ priv fn Printer.expr(mut p: Printer, e: Expr, level: u64, follower: Option<u64>)
         .Ternary(_, _, _) | .Otherwise(_, _) => ASSIGN_LEVEL > level || follower is .Some(_)
         // So would the operand of `!`, within its reach, and that of `-` if it's a field, a call or the like.
         .Not(_) | .Complement(_) => follower is .Some(next) && next <= NOT_REACH
-        .Negate(_) | .Prefix(_, _) | .Cast(_, _) | .Function(_, _) => follower is .Some(0)
-        .Literal(_) | .Name(_) | .Member(_, _) | .Index(_, _) | .Vector(_) | .Call(_, _) | .Postfix(_, _) => false
+        .Negate(_) | .Address(_) | .Follow(_) | .Prefix(_, _) | .Cast(_, _) | .Function(_) => follower is .Some(0)
+        .Literal(_) | .SizeOf(_) | .SizeOfType(_) | .Name(_) | .Member(_, _) | .Index(_, _) | .Vector(_) | .Call(_, _) | .Postfix(_, _) => false
     }
     if needs_parentheses {
         p.text("(")
@@ -464,21 +491,40 @@ priv fn Printer.expr(mut p: Printer, e: Expr, level: u64, follower: Option<u64>)
             p.last = .Minus
             p.expr(operand, 1, follower)
         }
+        .Address(target) => {
+            p.text("&")
+            p.last = .And
+            p.expr(target, 1, follower)
+        }
+        .Follow(pointer) => {
+            p.text("*")
+            p.expr(pointer, 1, follower)
+        }
+        .SizeOf(value) => {
+            p.text("sizeof(")
+            p.expr(value, SEQUENCE, .None)
+            p.text(")")
+        }
+        .SizeOfType(ty) => {
+            p.text("sizeof(")
+            p.ty(ty.view())
+            p.text(")")
+        }
         .Prefix(op, target) => {
             p.text("${op.symbol()}${op.symbol()}")
             p.expr(target, 1, follower)
         }
         .Cast(ty, value) => {
             p.text("(")
-            p.ty(ty)
+            p.ty(ty.view())
             p.text(")")
             p.expr(value, 1, follower)
         }
-        .Function(ty, body) => {
+        .Function(unnamed) => {
             p.text("(")
-            p.ty(ty)
+            p.ty(unnamed.view().ty)
             p.text(")")
-            p.code(body.view())
+            p.code(unnamed.view().body)
         }
         .Postfix(op, target) => {
             p.expr(target, 1, .Some(0))
@@ -542,6 +588,14 @@ priv fn Printer.literal(mut p: Printer, literal: Literal) {
     match literal {
         .Number(x) => {
             p.text(number_text(x))
+            p.last = .Number
+        }
+        .Int(x) => {
+            p.text("${x}i")
+            p.last = .Number
+        }
+        .Unsigned(x) => {
+            p.text("${x}u")
             p.last = .Number
         }
         .Vector(v) => p.text(vector_text(v))

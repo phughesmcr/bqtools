@@ -21,87 +21,152 @@ priv fn Parser.condition(mut p: Parser) -> Expr fails { Diagnostic } {
     condition
 }
 
+/// The words that start a statement.
+@derive(Copy)
+priv enum Keyword { Return, If, While, Do, For, Switch, Break, Continue, Goto, Using }
+
+/// The keyword here, if there is one. No word is reserved, so `fteqcc`'s own go by what's after them.
+priv fn Parser.keyword(p: Parser) -> Option<Keyword> {
+    let .Name(word) = p.tokens[p.at].lexeme else { return .None }
+    let next = p.tokens[p.at + 1].lexeme
+    match word[..] {
+        "return" => .Some(.Return)
+        "if" => .Some(.If)
+        "while" => .Some(.While)
+        "do" => .Some(.Do)
+        "for" if next.is_punct("(") => .Some(.For)
+        "switch" if next.is_punct("(") => .Some(.Switch)
+        "break" if next.is_punct(";") => .Some(.Break)
+        "continue" if next.is_punct(";") => .Some(.Continue)
+        "goto" if next is .Name(_) => .Some(.Goto)
+        "__using" => .Some(.Using)
+        _ => .None
+    }
+}
+
 priv fn Parser.statement(mut p: Parser) -> Statement fails { Diagnostic } {
     let outer = p.depth
     defer p.depth = outer
     p.deepen()?
+    let .Some(keyword) = p.keyword() else { return p.other_statement()? }
+    let place = p.place()
+    p.advance()
+    match keyword {
+        .Return => {
+            if p.eat(";") { return .Return(.None) }
+            let sets_result = p.eat("=")
+            let value = p.expr(SEQUENCE)?
+            p.expect(";")?
+            if !sets_result { return .Return(.Some(value)) }
+            p.sets_result = true
+            .SetResult(value)
+        }
+        .If => {
+            let is_not = p.eat_word("not") || p.eat("!")
+            let condition = p.condition()?
+            let then = p.statement()?
+            let otherwise: Option<Statement> = if p.eat_word("else") { .Some(p.statement()?) } else { .None }
+            // `if not (x) a; else b;`, or with a `!`, is `if (x) b; else a;`.
+            if is_not { .If(condition, otherwise ?? .Block([]), .Some(then)) } else { .If(condition, then, otherwise) }
+        }
+        .While => {
+            let condition = p.condition()?
+            .While(condition, p.statement()?)
+        }
+        .Do => {
+            let body = p.statement()?
+            if !p.eat_word("while") { fail p.expected("`while`") }
+            let condition = p.condition()?
+            p.expect(";")?
+            .DoWhile(body, condition)
+        }
+        .For => p.for_loop(p.node(place))?
+        .Switch => {
+            let subject = p.condition()?
+            .Switch(subject, p.cases()?)
+        }
+        .Break => {
+            p.advance()
+            .Break(p.node(place))
+        }
+        .Continue => {
+            p.advance()
+            .Continue(p.node(place))
+        }
+        .Goto => {
+            let target = p.place()
+            let name = p.name()?
+            p.expect(";")?
+            .Goto(p.node(target), name)
+        }
+        .Using => p.using()?
+    }
+}
+
+/// A statement that no keyword starts.
+priv fn Parser.other_statement(mut p: Parser) -> Statement fails { Diagnostic } {
     if p.eat("{") { return .Block(p.statements_to_brace()?) }
     if p.eat(";") { return .Block([]) }
-    if p.eat_word("return") {
-        if p.eat(";") { return .Return(.None) }
-        let sets_result = p.eat("=")
-        let value = p.expr(SEQUENCE)?
-        p.expect(";")?
-        if !sets_result { return .Return(.Some(value)) }
-        p.sets_result = true
-        return .SetResult(value)
-    }
-    if p.eat_word("while") {
-        let condition = p.condition()?
-        return .While(condition, p.statement()?)
-    }
-    if p.eat_word("do") {
-        let body = p.statement()?
-        if !p.eat_word("while") { fail p.expected("`while`") }
-        let condition = p.condition()?
-        p.expect(";")?
-        return .DoWhile(body, condition)
-    }
-    if p.eat_before("switch", "(") {
-        let subject = p.condition()?
-        return .Switch(subject, p.cases()?)
-    }
-    let place = p.place()
-    if p.eat_before("for", "(") { return p.for_loop(p.node(place))? }
-    if p.eat_before("break", ";") {
-        p.advance()
-        return .Break(p.node(place))
-    }
-    if p.eat_before("continue", ";") {
-        p.advance()
-        return .Continue(p.node(place))
-    }
-    if p.is_word("goto") && p.tokens[p.at + 1].lexeme is .Name(_) {
-        p.advance()
-        let place = p.place()
-        let name = p.name()?
-        p.expect(";")?
-        return .Goto(p.node(place), name)
-    }
     // As in assembly, the `:` can come first.
     if p.is_punct(":") && p.tokens[p.at + 1].lexeme is .Name(_) {
         p.advance()
         let place = p.place()
         return .Label(p.node(place), p.name()?)
     }
-    if p.tokens[p.at].lexeme is .Name(word) && p.is_before(word, ":") {
+    if p.tokens[p.at].lexeme is .Name(_) && p.tokens[p.at + 1].lexeme.is_punct(":") {
+        let place = p.place()
         let name = p.name()?
         p.advance()
         return .Label(p.node(place), name)
     }
-    if p.eat_word("if") {
-        let is_not = p.eat_before("not", "(")
-        let condition = p.condition()?
-        let then = p.statement()?
-        let otherwise: Option<Statement> = if p.eat_word("else") { .Some(p.statement()?) } else { .None }
-        // `if not (x) a; else b;` is `if (x) b; else a;`.
-        return if is_not { .If(condition, otherwise ?? .Block([]), .Some(then)) } else { .If(condition, then, otherwise) }
-    }
     p.simple_statement()?
+}
+
+/// The rest of `__using a, b;` or `__using(a, b) statement`, which say to take what's deprecated without a warning.
+/// There's none for that here.
+priv fn Parser.using(mut p: Parser) -> Statement fails { Diagnostic } {
+    let is_before_one = p.eat("(")
+    let _ = p.name()?
+    while p.eat(",") {
+        let _ = p.name()?
+    }
+    p.expect(if is_before_one { ")" } else { ";" })?
+    if is_before_one { p.statement()? } else { .Block([]) }
 }
 
 /// A declaration or an expression.
 priv fn Parser.simple_statement(mut p: Parser) -> Statement fails { Diagnostic } {
-    // Only a type has a name after it, or a list of parameters after `void` and the like.
-    let has_type = p.tokens[p.at].lexeme is .Name(word) && (p.tokens[p.at + 1].lexeme is .Name(_) || p.is_before(word, "(") && Type.from_word(word) is .Some(_))
-    if p.eat_word("local") || has_type || p.is_punct(".") || p.is_word("__deprecated") || p.is_at_modifier() { return .Local(p.declaration()?) }
+    if p.eat_word("local") || p.is_at_type() || p.is_punct(".") || p.is_at_modifier() || p.is_word("__deprecated") { return .Local(p.declaration()?) }
     let value = p.expr(SEQUENCE)?
     p.expect(";")?
     .Evaluate(value)
 }
 
+/// Whether a type's name is here, which goes by what's after it.
+priv fn Parser.is_at_type(p: Parser) -> bool {
+    let .Name(word) = p.tokens[p.at].lexeme else { return false }
+    let .Punct(next) = p.tokens[p.at + 1].lexeme else { return p.tokens[p.at + 1].lexeme is .Name(_) }
+    match next {
+        // The parameters of a function.
+        "(" => Type.from_word(word) is .Some(_)
+        // In `a * b;` nothing would become of a product.
+        "*" => Type.from_word(word) is .Some(_) || p.is_before_pointer()
+        "{" => p.is_at_struct()
+        _ => false
+    }
+}
+
+/// Whether a `*` and a name come next, and then what comes after one that's declared.
+priv fn Parser.is_before_pointer(p: Parser) -> bool {
+    let at = p.at + 1
+    while p.tokens[at].lexeme is .Punct(punct) && punct == "*" {
+        at += 1
+    }
+    p.tokens[at].lexeme is .Name(_) && p.tokens[at + 1].lexeme is .Punct(after) && (after == ";" || after == "=" || after == "," || after == "[")
+}
+
 /// Whether this is a word that means something of its own only before `punct`. Elsewhere it can be a name.
-priv fn Parser.is_before(p: Parser, word: str, punct: str) -> bool { p.is_word(word) && p.tokens[p.at + 1].lexeme is .Punct(next) && next == punct }
+priv fn Parser.is_before(p: Parser, word: str, punct: str) -> bool { p.is_word(word) && p.tokens[p.at + 1].lexeme.is_punct(punct) }
 
 priv fn Parser.eat_before(mut p: Parser, word: str, punct: str) -> bool {
     let found = p.is_before(word, punct)

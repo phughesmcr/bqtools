@@ -4,25 +4,43 @@
 /// Compiles expressions.
 namespace bqcc
 
+/// More than any program has, so that a few copies of something huge don't take all of the memory.
+priv const MAX_STATEMENTS: u64 = 0x40_0000
+
 pub fn Compiler.expr(mut c: Compiler, e: quakec.Expr) -> Value {
     match e.kind {
         .Literal(literal) => c.constant(literal)
         .Name(name) => c.value_of_name(name)
-        .Member(_, _) | .Index(_, _) => c.load(c.target(e))
+        .Member(_, _) | .Index(_, _) | .Follow(_) => c.load(c.target(e))
+        .Address(target) => {
+            // Whatever gets it can change what's there.
+            c.note_change(target)
+            c.address(c.target(target))
+        }
+        .SizeOf(quakec.Expr { kind: .Name(name), .. }) if c.scope.has_type(name) => c.constant(c.scope.size_in_bytes(.Named(name.clone())))
+        .SizeOf(value) => {
+            // Only its type matters, so what finds the value isn't kept.
+            let end = c.code.len()
+            let ty = c.target(value).type_of()
+            c.code.truncate(end)
+            c.constant(c.scope.size_in_bytes(ty))
+        }
+        .SizeOfType(ty) => c.constant(c.scope.size_in_bytes(ty.view()))
         .Vector(parts) => c.vector(parts)
         .Call(callee, arguments) => c.call(callee, arguments)
         .Not(operand) => {
             let value = c.expr(operand)
+            if c.dialect.target is .Fte && (value.ty.is_whole() || value.ty is .Pointer(_)) { return c.operation(.NotI, value.at, 0, .Int) }
             c.operation(not(value.ty), value.at, 0, .Float)
         }
         .Negate(operand) => {
             let value = c.expr(operand)
-            let zero = c.constant(if value.ty is .Vector { .Vector([0.0, 0.0, 0.0]) } else { .Number(0.0) })
-            c.apply(.Sub, zero, value)
+            let zero: quakec.Literal = if value.ty is .Vector { .Vector([0.0, 0.0, 0.0]) } else { quakec.Literal.Number(0.0).converted(value.ty) }
+            c.apply(.Sub, c.constant(zero), value)
         }
         .Complement(operand) => {
             let value = c.expr(operand)
-            c.apply(.Sub, c.constant(.Number(-1.0)), value)
+            c.apply(.Sub, c.constant(quakec.Literal.Number(-1.0).converted(value.ty)), value)
         }
         .Binary(op, left, right) => c.binary(op, left, right)
         .Assign(target, value) => c.assign(target, value)
@@ -31,20 +49,20 @@ pub fn Compiler.expr(mut c: Compiler, e: quakec.Expr) -> Value {
         .Postfix(op, target) => c.postfix(op, target)
         .Ternary(condition, yes, no) => c.ternary(condition, yes, no)
         .Cast(ty, value) => {
-            let to = c.scope.resolve(ty)
+            let to = c.scope.resolve(ty.view())
             // A zero is the same in every type, but a vector takes three.
-            let from = if to is .Vector && value.kind is .Literal(.Number(_)) { c.expr(nothing()) } else { c.converted(c.expr(value), to) }
-            Value { at: from.at, ty: to }
+            let from = if to is .Vector && value.kind is .Literal(.Number(_)) { c.expr(nothing()) } else { c.wanted(value, to) }
+            from.as_type(to)
         }
         .Otherwise(value, other) => c.otherwise(value, other)
         .Sequence(first, second) => {
             c.run(first)
             c.expr(second)
         }
-        .Function(ty, body) => {
+        .Function(unnamed) => {
             // No name in a program has a `{` in it.
-            let i = c.define_global("{${c.defs.len()}}", c.scope.resolve(ty))
-            c.unnamed.push((i, body.get()))
+            let i = c.define_global("{${c.defs.len()}}", c.scope.resolve(unnamed.view().ty))
+            c.unnamed.push((i, unnamed.view().body.clone()))
             Value { at: c.defs[i].at, ty: c.defs[i].ty.clone() }
         }
     }
@@ -62,8 +80,8 @@ priv fn Compiler.vector(mut c: Compiler, parts: [quakec.Expr]) -> Value {
     if count == parts.len() { return c.constant(.Vector(known)) }
     let whole = c.temporary(.Vector)
     for i in 0..3 {
-        let part = if i < parts.len() { c.expr(parts[i]) } else { c.constant(.Number(0.0)) }
-        c.copy_value(part, whole.part(i))
+        let part = if i < parts.len() { c.wanted(parts[i], .Float) } else { c.constant(.Number(0.0)) }
+        c.copy_value(part, whole.axis(i))
     }
     whole
 }
@@ -75,22 +93,6 @@ priv fn written_number(e: quakec.Expr) -> Option<f32> {
     .None
 }
 
-/// The value as what `want` is, where `quakec.check` takes another type for it. A call makes an `int` a
-/// `float`, and anything else has the same words.
-pub fn Compiler.converted(mut c: Compiler, value: Value, want: quakec.Type) -> Value {
-    // A `0` is none of whatever it's wanted for.
-    if value.ty is .Variant || value.ty is .Float && want is .Str | .Entity | .Field(_) | .Function(_, _) { return Value { at: value.at, ty: want.clone() } }
-    if !needs_itof(value.ty, want) { return value.clone() }
-    let blocks = c.scope.step_out()
-    let itof = c.value_of_name("itof")
-    c.scope.blocks = move blocks
-    c.pass(value, 0)
-    c.emit(Instruction { code: .Call1, a: itof.at })
-    Value { at: progs.RETURN, ty: .Float }
-}
-
-pub fn needs_itof(got: quakec.Type, want: quakec.Type) -> bool { got is .Int && want is .Float }
-
 /// Emits an operation whose result is a new temporary.
 pub fn Compiler.operation(mut c: Compiler, code: progs.Opcode, a: u64, b: u64, ty: quakec.Type) -> Value {
     let result = c.temporary(ty)
@@ -101,7 +103,11 @@ pub fn Compiler.operation(mut c: Compiler, code: progs.Opcode, a: u64, b: u64, t
 /// Calls a function. The result is where the next call will put its own: see `hold`.
 priv fn Compiler.call(mut c: Compiler, callee: quakec.Expr, arguments: [quakec.Expr]) -> Value {
     let function = c.expr(callee)
-    let params: Vec<quakec.Param> = if function.ty is .Function(_, quakec.Params { list, .. }) { list.clone() } else { [] }
+    let none: Vec<quakec.Param> = []
+    let params = match function.ty {
+        .Function(_, params) => params.list.view_of()
+        _ => none.view_of()
+    }
     let values: Vec<Value> = []
     let outs: Vec<(u64, Target)> = []
     for argument in arguments {
@@ -120,15 +126,40 @@ priv fn Compiler.call(mut c: Compiler, callee: quakec.Expr, arguments: [quakec.E
         }
         c.scope.blocks = move blocks
     }
-    if c.dialect.keeps_values() {
-        for i in 0..values.len() {
-            c.pass(values[i], i)
+    // The words to pass, three at a time.
+    let words: Vec<u64> = []
+    for value in values {
+        for k in 0..value.ty.places() {
+            words.push(value.at + k * 3)
         }
     }
-    c.emit(Instruction { code: CALLS[std.num.min(values.len(), progs.MAX_PARMS)], a: function.at })
+    let count = std.num.min(words.len(), progs.MAX_PARMS)
+    if c.dialect.target is .Fte && count > 0 {
+        // These take the first two themselves.
+        for i in 2..words.len() {
+            c.pass_words(words[i], i)
+        }
+        c.emit(Instruction { code: CALLS_WITH_VALUES[count - 1], a: function.at, b: words[0], c: if count > 1 { words[1] } else { 0 } })
+    } else {
+        if c.dialect.keeps_values() {
+            for i in 0..words.len() {
+                c.pass_words(words[i], i)
+            }
+        }
+        c.emit(Instruction { code: CALLS[count], a: function.at })
+    }
     let ty: quakec.Type = if function.ty is .Function(result, _) { result.clone() } else { .Void }
     let result = Value { at: progs.RETURN, ty }
     if outs.is_empty() { result } else { c.take_back(result, outs) }
+}
+
+/// How many places these values take in a call.
+priv fn places(values: [Value]) -> u64 {
+    let count: u64 = 0
+    for value in values {
+        count += value.ty.places()
+    }
+    count
 }
 
 /// Evaluates an argument that the function changes, and adds where that goes to `outs`. The function gets what's there, or
@@ -139,7 +170,7 @@ priv fn Compiler.changing_argument(mut c: Compiler, e: quakec.Expr, param: quake
     }
     c.note_change(e)
     let target = c.keep_target(c.target(e))
-    let value = c.expr(nothing())
+    let value = if param.ty.is_made() { c.cleared(param.ty) } else { c.expr(nothing()) }
     if param.passing == .InOut {
         if target is .Element { .. } {
             for earlier in mut values {
@@ -148,13 +179,13 @@ priv fn Compiler.changing_argument(mut c: Compiler, e: quakec.Expr, param: quake
         }
         value = c.load(target)
     }
-    outs.push((values.len(), target))
+    outs.push((places(values), target))
     values.push(value)
 }
 
 /// Gives a call's arguments what the function left in its parameters, and gives what it returned.
 priv fn Compiler.take_back(mut c: Compiler, result: Value, outs: [(u64, Target)]) -> Value {
-    let given = [Value { at: c.parameter(i), ty: target.type_of() } for (i, target) in outs]
+    let given = [c.taken_argument(i, target.type_of()) for (i, target) in outs]
     let kept = result.clone()
     // An array's element takes a call to change.
     if outs.any({ out => out.1 is .Element { .. } }) {
@@ -167,16 +198,38 @@ priv fn Compiler.take_back(mut c: Compiler, result: Value, outs: [(u64, Target)]
     kept
 }
 
+/// What's in the parameters from place `i` on. The words of a `struct` aren't all next to each other there.
+priv fn Compiler.taken_argument(mut c: Compiler, i: u64, ty: quakec.Type) -> Value {
+    if !ty.is_made() { return Value { at: c.parameter(i), ty: ty.clone() } }
+    let whole = c.temporary(ty)
+    for k in 0..ty.places() {
+        c.copy_words(c.parameter(i + k), whole.at + k * 3, std.num.min(ty.words() - k * 3, 3))
+    }
+    whole
+}
+
+/// Puts a value in the parameters from place `i` on.
+pub fn Compiler.give_argument(mut c: Compiler, value: Value, i: u64) {
+    if !value.ty.is_made() {
+        c.copy_value(value, Value { at: c.parameter(i), ty: value.ty.clone() })
+        return
+    }
+    for k in 0..value.ty.places() {
+        c.copy_words(value.at + k * 3, c.parameter(i + k), std.num.min(value.ty.words() - k * 3, 3))
+    }
+}
+
 /// Evaluates an argument, and adds it to those before it.
 priv fn Compiler.argument(mut c: Compiler, e: quakec.Expr, params: [quakec.Param], mut values: Vec<Value>) {
     for earlier in mut values {
         earlier = c.hold(earlier, e)
     }
-    let value = c.expr(e)
+    let value = c.address_or_value(e)
     // There's none for those that `...` takes.
     if values.len() < params.len() {
         let want = params[values.len()].ty
-        if needs_itof(value.ty, want) {
+        if e.kind is .Name(name) { value = c.settled(name, value, want) }
+        if c.calls_converter(value.ty, want) {
             for earlier in mut values {
                 earlier = c.keep(earlier)
             }
@@ -184,7 +237,7 @@ priv fn Compiler.argument(mut c: Compiler, e: quakec.Expr, params: [quakec.Param
         value = c.converted(value, want)
     }
     // `qcc` puts each in its place at once, where a call in the next one puts its own.
-    if !c.dialect.keeps_values() { c.pass(value, values.len()) }
+    if !c.dialect.keeps_values() { c.pass(value, places(values)) }
     values.push(value)
 }
 
@@ -196,14 +249,16 @@ priv fn defaults(params: [quakec.Param], given: u64) -> Vec<quakec.Expr> {
     while end < params.len() && !params[end].is_optional {
         end += 1
     }
-    [param.default.clone() ?? nothing() for param in params[given..end]]
+    [if param.default is .Some(value) { value.get() } else { nothing() } for param in params[given..end]]
 }
 
 /// Three words of zero, which will do for a value of any type.
 priv fn nothing() -> quakec.Expr { expr(.Literal(.Vector([0.0, 0.0, 0.0]))) }
 
 /// Puts a value where a function finds its argument `i`. It's copied as three words, whatever its type.
-pub fn Compiler.pass(mut c: Compiler, value: Value, i: u64) { c.emit(Instruction { code: .StoreV, a: value.at, b: c.parameter(i) }) }
+pub fn Compiler.pass(mut c: Compiler, value: Value, i: u64) { c.pass_words(value.at, i) }
+
+priv fn Compiler.pass_words(mut c: Compiler, at: u64, i: u64) { c.emit(Instruction { code: .StoreV, a: at, b: c.parameter(i) }) }
 
 /// A value that's about to wait while `next` is evaluated, whose calls would put their own results in the same
 /// place as this one's.
@@ -211,10 +266,10 @@ pub fn Compiler.hold(mut c: Compiler, value: Value, next: quakec.Expr) -> Value 
     if c.dialect.keeps_values() && c.can_call(next) { c.keep(value) } else { value.clone() }
 }
 
-/// Whether evaluating an expression can call anything. In a program with an `itof`, that's so of all that could turn
-/// an `int` into a `float`.
-priv fn Compiler.can_call(c: Compiler, e: quakec.Expr) -> bool {
-    e.has_call() || c.has_itof && e.any { inner => inner.kind is .Assign(_, _) | .Cast(_, _) }
+/// Whether evaluating an expression can call anything. In a program with an `itof` or an `ftoi`, that's so of all that
+/// could turn an `int` into a `float`, or a `float` into an `int`.
+pub fn Compiler.can_call(c: Compiler, e: quakec.Expr) -> bool {
+    e.has_call() || c.has_converter && c.dialect.target is .Id && e.any { inner => inner.kind is .Assign(_, _) | .Cast(_, _) | .Ternary(_, _, _) | .Vector(_) }
 }
 
 /// A value that the next call won't change: the result of a call, or a part of one, is copied.
@@ -232,13 +287,43 @@ pub fn Compiler.duplicate(mut c: Compiler, value: Value) -> Value {
 
 /// Copies a value to the words of another. No opcode copies a whole `struct`.
 pub fn Compiler.copy_value(mut c: Compiler, from: Value, to: Value) {
-    if from.ty is .Struct(_, members) {
-        for i in 0..members.len() {
-            c.copy_value(from.part(i), to.part(i))
-        }
+    if !from.ty.is_made() {
+        c.emit(Instruction { code: store(from.ty), a: from.at, b: to.at })
         return
     }
-    c.emit(Instruction { code: store(from.ty), a: from.at, b: to.at })
+    if c.code.len() > MAX_STATEMENTS {
+        c.too_big = .Some("it has more than $MAX_STATEMENTS statements")
+        return
+    }
+    for part in c.pieces(from.ty) {
+        c.copy_value(from.part(part), to.part(part))
+    }
+}
+
+/// A new temporary that's all zero.
+priv fn Compiler.cleared(mut c: Compiler, ty: quakec.Type) -> Value {
+    let made = c.temporary(ty)
+    c.clear(made)
+    made
+}
+
+/// Makes a value zero, or none.
+pub fn Compiler.clear(mut c: Compiler, value: Value) {
+    let zeros = c.expr(nothing())
+    for i in 0..value.ty.places() {
+        c.copy_words(zeros.at, value.at + i * 3, std.num.min(value.ty.words() - i * 3, 3))
+    }
+}
+
+/// Copies up to three words, whatever they are.
+pub fn Compiler.copy_words(mut c: Compiler, from: u64, to: u64, count: u64) {
+    if count == 3 {
+        c.emit(Instruction { code: .StoreV, a: from, b: to })
+        return
+    }
+    for i in 0..count {
+        c.emit(Instruction { code: .StoreF, a: from + i, b: to + i })
+    }
 }
 
 priv fn Compiler.binary(mut c: Compiler, op: quakec.Op, left: quakec.Expr, right: quakec.Expr) -> Value {
@@ -249,6 +334,22 @@ priv fn Compiler.binary(mut c: Compiler, op: quakec.Op, left: quakec.Expr, right
 
 /// An operator between two values.
 pub fn Compiler.apply(mut c: Compiler, op: quakec.Op, a: Value, b: Value) -> Value {
+    if c.dialect.target is .Id {
+        // An `int` that's known is a `float` beside one.
+        if a.ty is .Float | .Vector && b.ty.is_whole() && c.known(b) is .Some(_) { return c.apply(op, a, c.converted(b, .Float)) }
+        if b.ty is .Float | .Vector && a.ty.is_whole() && c.known(a) is .Some(_) { return c.apply(op, c.converted(a, .Float), b) }
+    }
+    if a.ty.is_number() && b.ty.is_number() {
+        // What's known already takes no instruction. For id's VM all of it is left as it's written, as `qcc` does.
+        if (c.dialect.target is .Fte || a.ty.is_whole() || b.ty.is_whole()) && c.combined(op, a, b) is .Some(known) { return known }
+        if a.ty.is_whole() || b.ty.is_whole() { return c.whole(op, a, b) }
+    }
+    if a.ty is .Pointer(_) || b.ty is .Pointer(_) { return c.pointers(op, a, b) }
+    // A `0` is none of whatever it's compared with.
+    if op is .Eq | .Ne && b.ty is .Float && !(a.ty is .Float) { return c.apply(op, a, b.as_type(a.ty)) }
+    if op is .Eq | .Ne && a.ty is .Float && !(b.ty is .Float) { return c.apply(op, a.as_type(b.ty), b) }
+    if a.ty is .Vector && b.ty.is_whole() { return c.apply(op, a, c.converted(b, .Float)) }
+    if b.ty is .Vector && a.ty.is_whole() { return c.apply(op, c.converted(a, .Float), b) }
     // The VM has no opcode for some, but each is one value less another.
     let (first, second) = match op {
         .Div if a.ty is .Vector => return c.apply(.Mul, a, c.apply(.Div, c.constant(.Number(1.0)), b))
@@ -271,19 +372,41 @@ pub fn Compiler.apply(mut c: Compiler, op: quakec.Op, a: Value, b: Value) -> Val
 /// `condition ? yes : no`, where each side puts its value in the same place.
 priv fn Compiler.ternary(mut c: Compiler, condition: quakec.Expr, yes: quakec.Expr, no: quakec.Expr) -> Value {
     let otherwise = c.branch(condition)
-    let result = c.duplicate(c.expr(yes))
+    let value = c.expr(yes)
+    if value.ty is .Void { return c.choice(otherwise, value, no) }
+    let is_number = value.ty is .Float && yes.is_whole_number()
+    let result = c.duplicate(value)
+    let copied = c.code.len() - 1
     let end = c.leap(.Goto, 0)
     c.land(otherwise)
-    let value = c.expr(no)
-    c.copy_value(value, result)
+    let other = c.address_or_value(no)
+    if other.ty is .Void {
+        c.land(end)
+        return other
+    }
+    // A number that's written out is what the other side is.
+    if is_number && other.ty.is_whole() {
+        c.code[copied].a = c.converted(value, other.ty).at
+        result.ty = other.ty.clone()
+    }
+    c.copy_value(c.converted(other, result.ty), result)
     c.land(end)
     result
+}
+
+/// The rest of a `?:` whose sides only do something. `otherwise` is the jump to the second one.
+priv fn Compiler.choice(mut c: Compiler, otherwise: u64, nothing: Value, no: quakec.Expr) -> Value {
+    let end = c.leap(.Goto, 0)
+    c.land(otherwise)
+    c.run(no)
+    c.land(end)
+    nothing.clone()
 }
 
 /// `value ?: other`: the value, unless it counts as false.
 priv fn Compiler.otherwise(mut c: Compiler, value: quakec.Expr, other: quakec.Expr) -> Value {
     let result = c.duplicate(c.expr(value))
-    let end = c.leap(.If, c.truth(result, c.dialect.ifvector).at)
+    let end = c.leap_on(true, c.truth(result, c.dialect.ifvector))
     let instead = c.expr(other)
     c.copy_value(instead, result)
     c.land(end)
@@ -292,20 +415,36 @@ priv fn Compiler.otherwise(mut c: Compiler, value: quakec.Expr, other: quakec.Ex
 
 /// `&&` or `||`. Both sides are evaluated, unless the dialect says to skip.
 priv fn Compiler.logic(mut c: Compiler, op: quakec.Op, left: quakec.Expr, right: quakec.Expr) -> Value {
-    let (code, _) = binary(op, .Float, .Float)
     let a = c.truth(c.expr(left), c.dialect.vectorlogic)
-    if c.dialect.lo { return c.skipping(op, code, a, right) }
+    if c.dialect.lo { return c.skipping(op, a, right) }
     a = c.hold(a, right)
-    let b = c.truth(c.expr(right), c.dialect.vectorlogic)
-    c.operation(code, a.at, b.at, .Float)
+    c.join(op, a, c.truth(c.expr(right), c.dialect.vectorlogic))
+}
+
+/// `&&` or `||` of two values. id's instructions take only numbers.
+pub fn Compiler.join(mut c: Compiler, op: quakec.Op, a: Value, b: Value) -> Value {
+    let (first, second) = (c.logical(a), c.logical(b))
+    let code = logic(op, first.ty is .Float | .Vector, second.ty is .Float | .Vector, c.dialect.target)
+    c.operation(code, first.at, second.at, if code is .And | .Or { .Float } else { .Int })
+}
+
+/// The value as something that `&&` takes. id's instructions would see only a tiny number in the bits of an `int`.
+priv fn Compiler.logical(mut c: Compiler, value: Value) -> Value {
+    if c.dialect.target is .Fte || !(value.ty.is_whole() || value.ty is .Pointer(_)) { return value.clone() }
+    c.operation(.NeFnc, value.at, c.constant(.Int(0)).at, .Float)
 }
 
 /// `&&` or `||` that's settled by its left side, `a`, if that can be.
-priv fn Compiler.skipping(mut c: Compiler, op: quakec.Op, code: progs.Opcode, a: Value, right: quakec.Expr) -> Value {
-    let result = c.operation(code, a.at, a.at, .Float)
-    let skip = c.leap(if op is .And { .IfNot } else { .If }, result.at)
-    let b = c.truth(c.expr(right), c.dialect.vectorlogic)
-    c.emit(Instruction { code, a: b.at, b: b.at, c: result.at })
+priv fn Compiler.skipping(mut c: Compiler, op: quakec.Op, a: Value, right: quakec.Expr) -> Value {
+    let first = c.logical(a)
+    let ty: quakec.Type = if c.dialect.target is .Fte { .Int } else { .Float }
+    let result = c.operation(same_logic(op, first.ty, c.dialect.target), first.at, first.at, ty)
+    let skip = c.leap_on(op is .Or, result)
+    let b = c.logical(c.truth(c.expr(right), c.dialect.vectorlogic))
+    c.emit(Instruction { code: same_logic(op, b.ty, c.dialect.target), a: b.at, b: b.at, c: result.at })
     c.land(skip)
     result
 }
+
+/// What gives whether one value counts as true, when it's on both sides. For FTEQW it's always an `int`.
+priv fn same_logic(op: quakec.Op, ty: quakec.Type, target: quakec.Target) -> progs.Opcode { logic(op, ty is .Float | .Vector, false, target) }

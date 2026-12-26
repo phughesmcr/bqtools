@@ -35,7 +35,7 @@ pub fn parse(name: str, source: [u8]) -> File fails { Diagnostic } {
     let macros = Preprocessor {}
     let file = File { name: name.clone(), definitions: [], places: [], text: source.to_vec() }
     let last = parse_part(mut file, next_tokens(mut l, mut macros)?)?
-    if last.lexeme is .Include(_, _) { fail Diagnostic { file: name.clone(), place: last.place, problem: .BadToken { why: "there's no other file to include here" } } }
+    if !(last.lexeme is .End) { fail Diagnostic { file: name.clone(), place: last.place, problem: .BadToken { why: "there's no other file to include here" } } }
     file
 }
 
@@ -48,13 +48,13 @@ priv fn parse_part(mut file: File, move tokens: Vec<Token>) -> Token fails { Dia
         if p.eat(";") { continue }
         let definition = p.definition()?
         file.definitions.append_move(std.mem.take(mut p.within))
-        file.definitions.push(definition)
+        if definition is .Some(found) { file.definitions.push(found) }
     }
     file.places = p.places
     p.tokens[p.at].clone()
 }
 
-pub fn Parser.is_at_end(p: Parser) -> bool { p.tokens[p.at].lexeme is .Include(_, _) | .End }
+pub fn Parser.is_at_end(p: Parser) -> bool { p.tokens[p.at].lexeme is .Include(_) | .Listed(_) | .End }
 
 /// Gives a node an id, and remembers where it is.
 pub fn Parser.node(mut p: Parser, place: Place) -> u64 {
@@ -69,7 +69,9 @@ pub fn Parser.advance(mut p: Parser) {
     if p.at + 1 < p.tokens.len() { p.at += 1 }
 }
 
-pub fn Parser.is_punct(p: Parser, punct: str) -> bool { p.tokens[p.at].lexeme is .Punct(found) && found == punct }
+pub fn Parser.is_punct(p: Parser, punct: str) -> bool { p.tokens[p.at].lexeme.is_punct(punct) }
+
+pub fn Lexeme.is_punct(lexeme: Lexeme, punct: str) -> bool { lexeme is .Punct(found) && found == punct }
 
 pub fn Parser.is_word(p: Parser, word: str) -> bool { p.tokens[p.at].lexeme is .Name(found) && found == word }
 
@@ -95,8 +97,8 @@ pub fn Parser.expected(p: Parser, what: str) -> Diagnostic {
         .Grab(name) => "`$$$name`"
         .Frames(_) => "a `$$frame` line"
         .Flush => "`$$flush`"
-        .Flags(_, _) | .Noref(_) => "a `#pragma`"
-        .Include(_, _) => "another file"
+        .Flags(_, _) | .Noref(_) | .Target(_) => "a `#pragma`"
+        .Include(_) | .Listed(_) => "another file"
         .Punct(punct) => "`$punct`"
         .EndOfLine => "the end of the line"
         .End => "the end of the file"
@@ -115,23 +117,34 @@ pub fn Parser.name(mut p: Parser) -> str fails { Diagnostic } {
     name
 }
 
-priv fn Parser.definition(mut p: Parser) -> Definition fails { Diagnostic } {
+/// A definition, or nothing for one that only says that a `struct` is still to come.
+priv fn Parser.definition(mut p: Parser) -> Option<Definition> fails { Diagnostic } {
     let definition: Definition = match p.tokens[p.at].lexeme {
         .Frames(names) => .Frames(names.clone())
         .Flush => .Flush(p.node(p.place()))
         .Flags(names, is_on) => .Flags(p.node(p.place()), names.clone(), is_on)
         .Noref(is_on) => .Noref(is_on)
+        .Target(target) => .Target(target)
         .Name(word) if is_enum(word) => {
             let e = p.enumeration()?
-            if !(p.tokens[p.at].lexeme is .Name(_)) || p.starts_line() { return .Enum(e) }
+            if !(p.tokens[p.at].lexeme is .Name(_)) || p.starts_line() { return .Some(.Enum(e)) }
+            let ty = e.as_type()
             p.within.push(.Enum(e))
-            return .Declare(p.declarators(Declaration { ty: .Float, declarators: [] }, p.place())?)
+            return .Some(.Declare(p.declarators(Declaration { ty, declarators: [] }, p.place())?))
         }
-        .Name(word) if word == "typedef" => return p.type_definition()?
-        _ => return .Declare(p.declaration()?)
+        .Name(word) if word == "typedef" => return .Some(p.type_definition()?)
+        _ => {
+            let d = p.modified()?
+            let at = p.place()
+            let is_struct = p.is_at_struct()
+            d.ty = p.type_name()?
+            // Nothing needs to have the type yet.
+            if is_struct && (p.is_punct(";") || p.starts_line()) { return (try p.within.pop()).ok() }
+            return .Some(.Declare(p.declarators(d, at)?))
+        }
     }
     p.advance()
-    definition
+    .Some(definition)
 }
 
 /// Goes one level deeper. Whoever calls this puts `depth` back.
@@ -144,22 +157,64 @@ pub fn Parser.deepen(mut p: Parser) fails { Diagnostic } {
 priv fn Parser.simple_type(mut p: Parser) -> Type fails { Diagnostic } {
     let .Name(word) = p.tokens[p.at].lexeme else { fail p.expected("a type") }
     let ty = Type.from_word(word) ?? .Named(word.clone())
+    let has_sign = word == "unsigned" || word == "signed"
+    if !has_sign {
+        p.advance()
+        return ty
+    }
+    let whole: Type = if word == "unsigned" { .Unsigned } else { .Int }
     p.advance()
-    ty
+    let _ = p.eat_word("int")
+    whole
 }
 
+/// A type, up to the `*` of the name that's declared with it: in `float *p`, that's `float`.
 pub fn Parser.type_name(mut p: Parser) -> Type fails { Diagnostic } {
     let outer = p.depth
     defer p.depth = outer
     p.deepen()?
     let place = p.place()
-    if p.eat(".") { return .Field(p.type_name()?) }
-    if p.tokens[p.at].lexeme is .Name(word) && is_enum(word) {
-        p.within.push(.Enum(p.enumeration()?))
-        return .Float
+    if p.eat(".") {
+        // `.*float` is a field that points to a `float`, as `.float *p` is what points to a field.
+        let is_pointer = p.eat("*")
+        let of = p.type_name()?
+        return .Field(if is_pointer { of.pointer() } else { of })
     }
-    let base = p.simple_type()?
+    if p.tokens[p.at].lexeme is .Name(word) && is_enum(word) {
+        let e = p.enumeration()?
+        let ty = e.as_type()
+        p.within.push(.Enum(e))
+        return ty
+    }
+    let base = if p.is_at_struct() { p.structure()? } else { p.simple_type()? }
+    if p.is_function_result() { base = p.pointer(base)? }
     if p.eat("(") { .Function(base, p.params(place)?) } else { base }
+}
+
+/// Whether what comes next are the `*` and the `(` of `float *(float x) f`, whose result they belong to.
+priv fn Parser.is_function_result(p: Parser) -> bool { p.is_punct("*") && p.after_stars(p.at) is .Punct(next) && next == "(" }
+
+/// The first token from `at` on that isn't a `*`.
+pub fn Parser.after_stars(p: Parser, at: u64) -> view Lexeme {
+    let next = at
+    while p.tokens[next].lexeme is .Punct(punct) && punct == "*" {
+        next += 1
+    }
+    p.tokens[next].lexeme
+}
+
+/// A type with all that it points to, where no name with a `*` of its own follows.
+pub fn Parser.whole_type(mut p: Parser) -> Type fails { Diagnostic } {
+    p.pointer(p.type_name()?)?
+}
+
+/// A pointer to this type for each `*` that's here.
+priv fn Parser.pointer(mut p: Parser, ty: Type) -> Type fails { Diagnostic } {
+    let pointer = ty.clone()
+    for _ in 0..p.stars()? {
+        pointer = pointer.pointer()
+    }
+    pointer
 }
 
 /// The parameters of a function whose type is at `place`, from after the `(` on.
@@ -174,12 +229,17 @@ priv fn Parser.params(mut p: Parser, place: Place) -> Params fails { Diagnostic 
             break
         }
         let (is_optional, passing) = p.passing()
-        let ty = p.type_name()?
+        let ty = p.whole_type()?
         // As in C++, which many know better.
         if p.eat("&") { passing = .InOut }
         let name = if p.tokens[p.at].lexeme is .Name(_) { p.name()? } else { "" }
-        // What's left out of a call has no value.
-        let default: Option<Expr> = if !is_optional && p.eat("=") { .Some(p.expr(LOOSEST)?) } else { .None }
+        // As in C, that's where the first of them is.
+        if p.eat("[") {
+            p.expect("]")?
+            ty = ty.pointer()
+        }
+        // The engine knows this of an `optional` one, for which a call that leaves it out passes nothing.
+        let default: Option<std.Box<Expr>> = if p.eat("=") { .Some(std.Box.new(p.expr(LOOSEST)?)) } else { .None }
         params.list.push(Param { ty, name, default, is_optional, passing })
         if !p.eat(",") { break }
     }
@@ -218,11 +278,9 @@ priv fn Parser.modifier(mut p: Parser) -> Option<Modifier> fails { Diagnostic } 
 
 /// Whether the word here is a modifier, which a type comes after, or another one.
 pub fn Parser.is_at_modifier(p: Parser) -> bool {
-    p.tokens[p.at].lexeme is .Name(word) && Modifier.from_word(word) is .Some(_) && match p.tokens[p.at + 1].lexeme {
-        .Name(_) => true
-        .Punct(next) => next == "." && p.tokens[p.at + 1].touches == false
-        _ => false
-    }
+    let next = p.tokens[p.at + 1]
+    let can_be = next.lexeme is .Name(_) || next.lexeme.is_punct(".") && !next.touches
+    can_be && p.tokens[p.at].lexeme is .Name(word) && Modifier.from_word(word) is .Some(_)
 }
 
 /// The `("reason")` after a `__deprecated`, which can be left out.
@@ -235,19 +293,32 @@ priv fn Parser.reason(mut p: Parser) -> str fails { Diagnostic } {
 }
 
 pub fn Parser.declaration(mut p: Parser) -> Declaration fails { Diagnostic } {
-    let d = Declaration { ty: .Void, declarators: [] }
-    while p.modifier()? is .Some(modifier) {
-        d.modifiers.push(modifier)
-    }
+    let d = p.modified()?
     let at = p.place()
     d.ty = p.type_name()?
     p.declarators(d, at)?
 }
 
+/// The words before a declaration's type.
+priv fn Parser.modified(mut p: Parser) -> Declaration fails { Diagnostic } {
+    let d = Declaration { ty: .Void, declarators: [] }
+    while p.modifier()? is .Some(modifier) {
+        d.modifiers.push(modifier)
+    }
+    d
+}
+
 /// The rest of a declaration, whose type was at `at`.
 priv fn Parser.declarators(mut p: Parser, move d: Declaration, at: Place) -> Declaration fails { Diagnostic } {
+    // `.union { float ammo; float mana; };` makes a field of each member.
+    if d.ty is .Field(.Named(_)) && p.is_punct(";") {
+        d.declarators.push(Declarator { id: p.node(p.place()), name: "", extent: .One, value: .None })
+        p.advance()
+        return d
+    }
     let has_body = false
     loop {
+        let stars = p.stars()?
         let place = p.place()
         let name = p.name()?
         let id = p.node(place)
@@ -255,14 +326,32 @@ priv fn Parser.declarators(mut p: Parser, move d: Declaration, at: Place) -> Dec
         // `void f(float x)` is C's way to write `void(float x) f`. Nothing else can be declared with it.
         p.function = name.clone()
         let is_alone = d.declarators.is_empty() && p.eat("(")
-        if is_alone { d.ty = .Function(d.ty.clone(), p.params(at)?) }
-        let value = p.first_value(d.ty, extent)?
+        if is_alone {
+            let result = d.ty.clone()
+            for _ in 0..std.mem.replace(mut stars, 0) {
+                result = result.pointer()
+            }
+            d.ty = .Function(result, p.params(at)?)
+        }
+        let value = p.first_value(if stars == 0 { d.ty.clone() } else { d.ty.pointer() }, extent)?
         has_body = value is .Some(.Body(_))
-        d.declarators.push(Declarator { id, name, extent, value })
+        d.declarators.push(Declarator { id, name, stars, extent, value })
         if is_alone || !p.eat(",") { break }
     }
     if !p.eat(";") && !has_body && !p.starts_line() { fail p.expected("`;`") }
     d
+}
+
+/// Takes the `*` before a name, and says how many there are.
+priv fn Parser.stars(mut p: Parser) -> u64 fails { Diagnostic } {
+    let outer = p.depth
+    defer p.depth = outer
+    let count: u64 = 0
+    while p.eat("*") {
+        p.deepen()?
+        count += 1
+    }
+    count
 }
 
 /// The `[]` or `[4]` after an array's name.
@@ -304,14 +393,17 @@ priv fn Parser.variable_value(mut p: Parser) -> Value fails { Diagnostic } {
 
 priv fn is_enum(word: str) -> bool { word == "enum" || word == "enumflags" || word == "__enumflags" }
 
-/// `enum Colour : int { RED, GREEN = 4 }`. Every number is a `float`, whatever type comes after the `:`.
+/// `enum Colour : int { RED, GREEN = 4 }`. The numbers are `float`s, unless that's not what comes after the `:`.
 priv fn Parser.enumeration(mut p: Parser) -> Enum fails { Diagnostic } {
     let place = p.place()
     let is_flags = !p.is_word("enum")
     p.advance()
     let e = Enum { id: p.node(place), is_flags, name: .None, is_class: p.eat_word("class"), members: [] }
     if p.tokens[p.at].lexeme is .Name(_) { e.name = .Some(p.name()?) }
-    if p.eat(":") && !p.eat_word("int") && !p.eat_word("float") { fail p.expected("`int` or `float`") }
+    if p.eat(":") {
+        e.is_whole = p.eat_word("int")
+        if !e.is_whole && !p.eat_word("float") { fail p.expected("`int` or `float`") }
+    }
     p.expect("{")?
     while !p.eat("}") {
         let place = p.place()
@@ -327,30 +419,64 @@ priv fn Parser.enumeration(mut p: Parser) -> Enum fails { Diagnostic } {
 priv fn Parser.type_definition(mut p: Parser) -> Definition fails { Diagnostic } {
     let place = p.place()
     p.advance()
-    let id = p.node(place)
-    if p.eat_word("struct") { return .Struct(p.structure(id)?) }
-    let ty = p.type_name()?
+    let is_struct = p.is_at_struct()
+    let is_nameless = is_struct && p.tokens[p.at + 1].lexeme is .Punct(_)
+    let ty = p.whole_type()?
     let name = p.name()?
+    let extent = p.extent()?
     p.expect(";")?
-    .Alias(Alias { id, name, ty })
+    // Then this is the only name that it has.
+    if is_nameless && ty is .Named(_) && extent is .One {
+        let made = (try p.within.pop()).ok()
+        if made is .Some(.Struct(structure)) { return .Struct(Struct { name, ..structure.clone() }) }
+    }
+    .Alias(Alias { id: p.node(place), name, ty, extent })
 }
 
-/// `typedef struct { string model; float frame; } Pose;`, from the `{` on.
-priv fn Parser.structure(mut p: Parser, id: u64) -> Struct fails { Diagnostic } {
-    p.expect("{")?
+/// Whether a `struct` or a `union` starts here.
+pub fn Parser.is_at_struct(p: Parser) -> bool {
+    p.tokens[p.at].lexeme is .Name(word) && (word == "struct" || word == "union") && match p.tokens[p.at + 1].lexeme {
+        .Name(_) => true
+        .Punct(next) => next == "{"
+        _ => false
+    }
+}
+
+/// `struct Pose { string model; float frame; }`, whose name can be left out, or only `struct Pose`. What it's made of
+/// goes to `within`.
+priv fn Parser.structure(mut p: Parser) -> Type fails { Diagnostic } {
+    let place = p.place()
+    let is_union = p.is_word("union")
+    p.advance()
+    let id = p.node(place)
+    let name = if p.tokens[p.at].lexeme is .Name(_) { p.name()? } else { p.made_up_name(id) }
+    if !p.eat("{") { return .Named(name) }
     let members: Vec<Member> = []
     while !p.eat("}") {
         let ty = p.type_name()?
+        let place = p.place()
+        // What this one has can be used without a name for it.
+        if p.eat(";") {
+            members.push(Member { id: p.node(place), ty, name: "", extent: .One })
+            continue
+        }
         loop {
+            let own = p.pointer(ty)?
             let place = p.place()
-            members.push(Member { id: p.node(place), ty: ty.clone(), name: p.name()? })
+            let name = p.name()?
+            members.push(Member { id: p.node(place), ty: own, name, extent: p.extent()? })
             if !p.eat(",") { break }
         }
         p.expect(";")?
     }
-    let name = p.name()?
-    p.expect(";")?
-    Struct { id, name, members }
+    p.within.push(.Struct(Struct { id, name: name.clone(), is_union, members }))
+    .Named(name)
+}
+
+/// A name for a `struct` that has none, which is that of no other.
+priv fn Parser.made_up_name(p: Parser, id: u64) -> str {
+    let letters = [if is_letter(c) || std.text.is_ascii_digit(c) { c } else { '_' } for c in std.bytes.of_str(p.file)]
+    "__struct_${std.text.from_utf8_lossy(letters)}_$id"
 }
 
 /// A builtin's number, or a body.

@@ -1,37 +1,116 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-/// Finds an array's elements. The VM can't look a global up by a number, so the compiler makes functions that
-/// do. They halve the array until one element is left, so an index past either end gives the element there.
+/// Finds an array's elements. FTEQW's VM can look a global up by a number. id's can't, so for that the compiler makes
+/// functions that do. They halve the array until one element is left, so an index past either end gives the element
+/// there.
 namespace bqcc
 
 /// The most elements that an index can be worked out for. Finding one of more takes a longer function than a jump
 /// can cross.
 priv const MAX_FOUND: u64 = 8192
 
-/// The elements of an array, or the same part of each.
+/// The elements of an array, or the same part of each. If the elements are arrays too, it's all of theirs, in one row.
 pub struct Elements {
-    array: str
-    /// What to write after an element for the part, such as `.model`.
-    part: str
+    /// What the functions that find them are called.
+    name: str
+    /// Where the first is among the globals. That of a field is its place in an entity.
+    at: u64
     ty: quakec.Type
-    count: u64
+    /// How many there are, and how many words from one to the next, for the outer array first.
+    rows: Vec<(u64, u64)>
 }
 
-pub fn Elements.part(all: Elements, i: u64) -> Elements {
-    let (part, ty) = all.ty.parts(all.part)[i].clone()
-    Elements { part, ty, ..all.clone() }
-}
-
-/// Reads an element. A `struct` is read a member at a time, as a function can't return one.
-pub fn Compiler.load_element(mut c: Compiler, elements: Elements, index: Value) -> Value {
-    if elements.ty is .Struct(_, members) {
-        let whole = c.temporary(elements.ty)
-        for i in 0..members.len() {
-            let member = c.load_element(elements.part(i), index)
-            c.copy_value(member, whole.part(i))
-        }
-        return whole
+pub fn Elements.count(all: Elements) -> u64 {
+    let count: u64 = 1
+    for (length, _) in all.rows {
+        count = count.saturating_mul(length)
     }
+    count
+}
+
+pub fn Elements.part(all: Elements, part: quakec.Part) -> Elements {
+    let ty: quakec.Type = if all.ty is .Field(_) { .Field(part.ty.clone()) } else { part.ty.clone() }
+    Elements { name: "${all.name}${part.name}", at: all.at + part.at, ty, rows: all.rows.clone() }
+}
+
+/// The `count` elements of each element.
+priv fn Elements.inside(all: Elements, of: quakec.Type, count: u64) -> Elements {
+    let rows = all.rows.clone()
+    rows.push((count, of.words()))
+    Elements { name: "${all.name}[]", at: all.at, ty: if all.ty is .Field(_) { .Field(of.clone()) } else { of.clone() }, rows }
+}
+
+/// `of[index]`, where `e` is what `of` is in the source.
+pub fn Compiler.element(mut c: Compiler, e: quakec.Expr, move of: Target, index: quakec.Expr) -> Target {
+    if c.can_call(index) { of = c.keep_target(of) }
+    let whole = of.type_of()
+    let (ty, count): (quakec.Type, u64) = match whole {
+        .Array(ty, count) => (ty.clone(), count)
+        .Field(.Array(ty, count)) => (.Field(ty.clone()), count)
+        .Pointer(to) => {
+            let pointer = c.load(of)
+            let ty = c.scope.pointee(to)
+            return .Memory { pointer: c.apply(.Add, pointer, c.expr(index)), words: 0, ty }
+        }
+        .Str => {
+            let text = c.load(of)
+            return .Letter { text, index: c.wanted(index, .Int) }
+        }
+        _ => (.Float, 3)
+    }
+    let stride = if ty is .Field(held) { held.words() } else { ty.words() }
+    let given: Option<Value> = if index.kind is .Literal(_) { .None } else { .Some(c.expr(index)) }
+    let known: Option<quakec.Literal> = if index.kind is .Literal(literal) { .Some(literal.clone()) } else { c.known(given ?? Value { at: 0, ty: .Void }) }
+    if known is .Some(literal) && literal.converted(.Float) is .Number(x) && x >= 0.0 && x < count.to_f32() {
+        let i = x.to_u64()
+        return c.part(of, if whole is .Vector { whole.parts("")[i].clone() } else { quakec.Part { name: "[$i]", ty, at: i * stride } })
+    }
+    let value = given ?? c.expr(index)
+    if c.dialect.target is .Fte { return c.indexed(of, ty, count, stride, value) }
+    let number = c.keep(c.converted(value, .Float))
+    match of {
+        .Element { elements, index: outer } => .Element { elements: elements.inside(ty, count), index: c.within(outer, count, number) }
+        .FieldElement { entity, elements, index: outer } => .FieldElement { entity: entity.clone(), elements: elements.inside(ty, count), index: c.within(outer, count, number) }
+        .Field { entity, offset, .. } => .FieldElement { entity: entity.clone(), elements: c.elements(e, offset, .Field(ty), count, stride), index: number }
+        .Words(words) => .Element { elements: c.elements(e, words, ty, count, stride), index: number }
+        // These are only for FTEQW.
+        .Indexed { .. } | .Memory { .. } | .Letter { .. } => of
+    }
+}
+
+/// Which element of all is number `index` of the `count` that the one at `outer` has.
+priv fn Compiler.within(mut c: Compiler, outer: Value, count: u64, index: Value) -> Value {
+    c.apply(.Add, c.apply(.Mul, outer, c.constant(.Number(count.to_f32()))), index)
+}
+
+/// The elements of the array at `words`, which `e` is in the source.
+priv fn Compiler.elements(c: Compiler, e: quakec.Expr, words: Value, ty: quakec.Type, count: u64, stride: u64) -> Elements {
+    let at = if ty is .Field(_) { c.out.globals[words.at].to_u64() } else { words.at }
+    let global: Option<str> = if e.kind is .Name(name) { c.global_name(name) } else { .None }
+    // No name in a program has a `[` or a `{` in it. Members of a `union` can be in the same place, and two functions
+    // can both have a local in the same one.
+    let name = if global is .Some(own) { own.clone() } else { "{${if c.scope.is_lasting() { 0 } else { c.routine.first }}:$at:${ty.name()}:$count}" }
+    Elements { name: "$name[]", at, ty: ty.clone(), rows: [(count, stride)] }
+}
+
+/// An element that FTEQW's instructions find. The program stops if there's no such element.
+priv fn Compiler.indexed(mut c: Compiler, of: Target, ty: quakec.Type, count: u64, stride: u64, value: Value) -> Target {
+    let index = c.keep(c.converted(value, .Int))
+    c.emit(Instruction { code: .BoundCheck, a: index.at, b: count })
+    let words = if stride == 1 { index } else { c.apply(.Mul, index, c.constant(.Int(stride.to_i32()))) }
+    match of {
+        .Words(field) if ty is .Field(_) => .Words(c.operation(.AddI, field.at, words.at, ty))
+        .Words(array) => .Indexed { at: array.at, index: words, ty: ty.clone() }
+        .Indexed { at, index: outer, .. } => .Indexed { at, index: c.apply(.Add, outer, words), ty: ty.clone() }
+        .Field { entity, offset, .. } => .Field { entity: entity.clone(), offset: c.operation(.AddI, offset.at, words.at, .Field(ty.clone())), ty: ty.clone(), axis: .None }
+        .Memory { pointer, words: before, .. } => .Memory { pointer: c.operation(.AddPIW, pointer.at, words.at, pointer.ty), words: before, ty: ty.clone() }
+        // These are only for id's VM.
+        .Element { .. } | .FieldElement { .. } | .Letter { .. } => of.clone()
+    }
+}
+
+/// Reads an element.
+pub fn Compiler.load_element(mut c: Compiler, elements: Elements, index: Value) -> Value {
     let getter = c.getter(elements)
     c.pass(index, 0)
     c.emit(Instruction { code: .Call1, a: getter })
@@ -39,12 +118,6 @@ pub fn Compiler.load_element(mut c: Compiler, elements: Elements, index: Value) 
 }
 
 pub fn Compiler.store_element(mut c: Compiler, elements: Elements, index: Value, value: Value) {
-    if elements.ty is .Struct(_, members) {
-        for i in 0..members.len() {
-            c.store_element(elements.part(i), index, value.part(i))
-        }
-        return
-    }
     let setter = c.setter(elements)
     c.pass(index, 0)
     c.pass(value, 1)
@@ -54,37 +127,58 @@ pub fn Compiler.store_element(mut c: Compiler, elements: Elements, index: Value,
 /// Where the function is that returns element `index`.
 priv fn Compiler.getter(mut c: Compiler, elements: Elements) -> u64 {
     let ty: quakec.Type = .Function(elements.ty.clone(), quakec.Params { list: [quakec.Param { ty: .Float, name: "index" }] })
-    c.accessor(elements, "", ty) { element => .Return(.Some(element.clone())) }
+    c.accessor(elements, elements.name, ty, .Find(elements.clone()))
 }
 
 /// Where the function is that makes element `index` be `value`.
 priv fn Compiler.setter(mut c: Compiler, elements: Elements) -> u64 {
     let list: Vec<quakec.Param> = [quakec.Param { ty: .Float, name: "index" }, quakec.Param { ty: elements.ty.clone(), name: "value" }]
-    c.accessor(elements, "=", .Function(.Void, quakec.Params { list })) { element => .Evaluate(expr(.Assign(element.clone(), expr(.Name("value"))))) }
+    c.accessor(elements, "${elements.name}=", .Function(.Void, quakec.Params { list }), .Set(elements.clone()))
 }
 
-/// Where the function is that does `act` to one of the elements. It's declared when the program first needs it,
-/// and compiled after everything else.
-priv fn Compiler.accessor(mut c: Compiler, elements: Elements, suffix: str, ty: quakec.Type, act: fn(quakec.Expr) -> quakec.Statement) -> u64 {
-    // No name in a program has a `[` in it.
-    let name = "${elements.array}[]${elements.part}$suffix"
+/// Where the function is that finds one of the elements. It's declared when the program first needs it, and compiled
+/// after everything else.
+priv fn Compiler.accessor(mut c: Compiler, elements: Elements, name: str, ty: quakec.Type, move added: Added) -> u64 {
     if c.scope.find(name) is .Some(i) { return c.defs[i].at }
-    if elements.count > MAX_FOUND && c.too_big is .None {
-        c.too_big = .Some("`${elements.array}` has more elements than the $MAX_FOUND that an index can be worked out for")
+    if elements.count() > MAX_FOUND && c.too_big is .None {
+        // One that isn't a global by itself has only the name that the compiler made.
+        let what = if elements.name.starts_with("{") { "an array" } else { "`${elements.name[0..elements.name.len() - 2]}`" }
+        c.too_big = .Some("$what has more elements than the $MAX_FOUND that an index can be worked out for")
     }
     let i = c.define_global(name, ty)
-    let found = [act(expr(.Name("${elements.array}[$k]${elements.part}"))) for k in 0..elements.count]
-    c.accessors.push((i, quakec.Body { state: .None, statements: [choose(found, 0)] }))
+    c.added.push((i, added))
     c.defs[i].at
 }
 
-/// Does the one of `statements` that `index` says, where the first is for `start`.
-priv fn choose(statements: [quakec.Statement], start: u64) -> quakec.Statement {
-    if statements.len() == 1 { return statements[0].clone() }
-    let half = statements.len() / 2
+/// Returns the element that `index` says, or makes it be `value`, if it's one of the `count` from `start` on.
+pub fn Compiler.find_element(mut c: Compiler, all: Elements, index: Value, value: Option<Value>, start: u64, count: u64) {
+    c.locals.temporaries = 0
+    if count == 1 {
+        let found = c.element_at(all, start)
+        if value is .Some(new) { c.copy_value(new, found) } else { c.emit(Instruction { code: .Return, a: found.at }) }
+        return
+    }
+    let half = count / 2
     let middle = start + half
-    let is_before = expr(.Binary(.Lt, expr(.Name("index")), expr(.Literal(.Number(middle.to_f32())))))
-    .If(is_before, choose(statements[..half], start), .Some(choose(statements[half..], middle)))
+    let is_before = c.apply(.Lt, index, c.constant(.Number(middle.to_f32())))
+    let exit = c.leap_on(false, c.truth(is_before, c.dialect.ifvector))
+    c.find_element(all, index, value, start, half)
+    let skip = c.leap(.Goto, 0)
+    c.land(exit)
+    c.find_element(all, index, value, middle, count - half)
+    c.land(skip)
+}
+
+/// The element that comes after `i` others.
+priv fn Compiler.element_at(mut c: Compiler, all: Elements, i: u64) -> Value {
+    let at = all.at
+    let rest = i
+    for k in 0..all.rows.len() {
+        let (length, stride) = all.rows[all.rows.len() - 1 - k]
+        at += rest % length * stride
+        rest = rest / length
+    }
+    if all.ty is .Field(_) { Value { ty: all.ty.clone(), ..c.constant(.Int(at.to_i32())) } } else { Value { at, ty: all.ty.clone() } }
 }
 
 /// An expression that isn't in the source.

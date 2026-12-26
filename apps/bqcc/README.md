@@ -18,6 +18,7 @@ blood build bqcc.main
 | `-o FILE` | Puts the program somewhere else |
 | `--std=qcc` | Compiles as `qcc` does. Without it, it's `--std=fteqcc` |
 | `-F FLAG`, `-F no-FLAG` | Turns one of `fteqcc`'s flags on or off |
+| `-T ENGINE` | [The engine](#what-only-fteqw-runs) that the program is for: `id`, which is any, or `fte` |
 | `-D NAME`, `-D NAME=VALUE` | Defines a macro |
 | `-I FOLDER` | Looks in this folder too for files that the source names |
 
@@ -45,7 +46,7 @@ The first five of these flags change what counts as true. `--std=qcc` starts wit
 | `ifvector` | on | `if (v)` is true for a vector when any part of it isn't zero, and not only its `x` |
 | `vectorlogic` | on | `&&` and `\|\|` take a vector the same way |
 | `ifstring` | off | `if (s)` is false for text that's empty, and not only for a string that was never set |
-| `iffloat` | off | `if (x)` is false for -0 |
+| `iffloat` | off | `if (x)` is false for -0, as it always is in a program for FTEQW |
 | `lo` | off | `&&` and `\|\|` leave out their right side when the left one settles the answer |
 | `subscope` | off | A local belongs to the block that it's declared in. Otherwise it's there from then on |
 | `autoproto` | on | A global can be used before it's declared, unless it's an array. In `fteqcc` this is off at first |
@@ -72,11 +73,12 @@ Both kinds take the directives that the re-release and Copper are written with:
 | `#append NAME VALUE` | Adds to what `NAME` stands for |
 | `#ifdef`, `#ifndef`, `#else`, `#endif`, `#elifdef`, `#elifndef` | |
 | `#if`, `#elif` | [A condition](#what-an-if-can-ask) |
-| `#error text` | Stops there, and says the text |
+| `#error text`, `#warning text` | Says the text, and the first stops there |
 | `#include "other.qc"` | Between definitions. The path starts from the folder of the file that it's in. If there's no such file, it's looked for in the folders of `-I` and `#pragma includedir`, in order |
 | `#includelist` … `#endlist` | The same, for a list of files |
 | `#output "progs.dat"`, `#pragma PROGS_DAT "progs.dat"` | Where the program goes, from the folder of the file that says so |
 | `#pragma includedir "lib"` | Adds a folder in which to look for files, from there too |
+| `#pragma target fte` | Says [which engine](#what-only-fteqw-runs) the program is for, before its first definition |
 | `#pragma once` | The file counts only the first time that it's read |
 | `#pragma noref 1`, `#pragma noref 0` | Between these, [an engine's function](#an-engines-function-after-one-with-a-body) takes the place of one with a body |
 | `#copyright`, and any other `#pragma` but `flag` | Change nothing |
@@ -120,7 +122,8 @@ Both kinds take this too, as `fteqcc` does:
 | `float x = f();` in a function | A local needs no `local`, and starts with any value |
 | `float ALL = AXE \| SHOTGUN;` | Outside one, a first value can be worked out from numbers that are known |
 | `void f(float x) { … }` | The same as `void(float x) f = { … };` |
-| `enum Colour { RED, GREEN = 4 };` | Constants. `Colour` is another name for `float`, whatever type the `enum` says that it's made of |
+| `enum Colour { RED, GREEN = 4 };` | Constants. `Colour` is another name for `float`, and `Colour::RED` for `RED` |
+| `enum Colour : int { RED }` | Whole numbers in a program for FTEQW. In any other, `Colour` is a `float` still |
 | `enumflags { A, B, C };` | Constants of a bit each: 1, 2 and 4 |
 | `enum class Shape { ROUND };` | The same, but the name is `Shape::ROUND` |
 | `vector v = {1, 2, 3};` | A list of what its parts start with |
@@ -128,12 +131,15 @@ Both kinds take this too, as `fteqcc` does:
 | `++` and `--`, on either side | |
 | `%`, `^`, `~`, `-x`, `v / 2` | `~` reaches as far as `!` does: `~a & b` is `~(a & b)` |
 | `a ? b : c` | It binds like `=`, so `a && b ? c : d` is `a && (b ? c : d)` |
-| `v[0]`, `v.x` | The same as `v_x`, for any vector. The index has to be written as a number |
+| `v[i]`, `v.x` | Part `i` of a vector, from 0 to 2, and the same as `v_x` |
 | `self->health` | The same as `self.health` |
-| `float list[4]`, `list[i]` | Only a global can be an array. The first element is `list[0]`, and an index past either end gives the element there. With more than 8192 elements, or with `--std=qcc`, an index has to be written as a number |
+| `float list[4]`, `list[i]` | For a global, a local, a field or a part of a `struct`. The first element is `list[0]`, and an index past either end gives the element there. With more than 8192 elements, or with `--std=qcc`, the index has to be known when the program is compiled |
 | `string names[] = {"a", "b"};` | As long as its list. `names.length` is 2 |
-| `typedef .float field_t;` | Another name for a type. A function with a body can't be declared with one |
-| `typedef struct { string model; float frame; } pose;` | A type for variables and for arrays of them, but not for fields, parameters or results. `p = poses[i]` copies all of it |
+| `typedef .float field_t;` | Another name for a type, which can be an array: `typedef float pair[2];`. A function with a body can't be declared with one |
+| `struct pose { string model; float frame; };` | A type for anything but what a function returns. `p = poses[i]` copies all of it. `typedef struct { … } pose;` is the same |
+| `union { float number; string text; }` | One place for either. It takes as many words as the largest |
+| `.union { … };`, or a `struct { … };` in another | With no name of its own, its members are those of what it's in |
+| `sizeof(pose)`, `sizeof(x)` | How many bytes it takes, which is 4 for a `float` |
 | `void(entity e, float loud = 1) f` | `f(self)` is `f(self, 1)` |
 | `void(vector v, optional float size) f` | `f(v)` passes one argument, and an engine can tell. What a function with a body finds in one that was left out is anything |
 | `void(vector, float size) f = #321;` | A parameter needs no name, unless the function has a body |
@@ -176,13 +182,42 @@ Both kinds take this too, as `fteqcc` does:
 
 A function that nothing uses needs no body, but with `--std=qcc`.
 
-None of these words is reserved: each is a name wherever it couldn't mean anything else, and Quake's own `break ()` is still a call.
+| `__using (NAME) { … }` | The block. In `fteqcc`, a deprecated name gets no warning in it, and here it does |
+
+None of these words is reserved: each is a name wherever it couldn't mean anything else, and Quake's own `break ()` is still a call. Each can have `__` before it, as in `__static`, for a program that uses the word itself as a macro.
 
 ### Whole numbers
 
 An engine's function can give an `int`, such as `getstati`, or take one. `bqcc` keeps it in a variable, passes it on, and tests it in an `if`. Where a `float` is wanted, it calls the program's own `float(int) itof`, as `fteqcc` does, and refuses the program if there's none. That's for an argument, a `return`, an assignment, a local's first value and `(float)i`.
 
-The other way takes a call, such as `ftoi(x)`, but for `(int)0`. No operator takes an `int`, and nor does `switch`: `(float)i + 1` works, and `i + 1` is refused. A saved game leaves out an `int`, as it has no way to write one.
+The other way takes a call, such as `ftoi(x)`, but for a number that's known, as in `i = 5`. id's instructions can tell whether two are equal, for `==`, `!=`, `!`, `&&`, `||` and `switch`, and no more. `(float)i + 1` works, and `i + 1` is refused if the program isn't for FTEQW. A saved game leaves out an `int`, as it has no way to write one.
+
+## What only FTEQW runs
+
+FTEQW added instructions, some for whole numbers and some for places in memory. `#pragma target fte`, or `-T fte`, makes a program that uses them. No other engine runs it, and nor does the re-release. Such a program is about a tenth smaller too, as a call can pass two arguments without copying them. It's no faster on [our VM](../../pkg/qcvm/README.md): five small programs ran within 8% of the time that they take without it.
+
+```c
+#pragma target fte
+
+int total;
+void(float *health, int by) heal = { *health += by; total += by; };
+void() think = { heal(&self.health, 5i); };
+```
+
+| | |
+|---|---|
+| `int`, `__uint` | Whole numbers of 32 bits, with every operator. `7 / i` is a `float`, as 7 is one, and `7i / i` is an `int`. `7u` is a `__uint` |
+| `&x` | Where a variable, a field, a member or an element is. A field has a place only once `spawn` has made its entity |
+| `*p`, `p[i]`, `p->member` | What's there. `p + 1` is the place after it, and `p - q` how many lie between two |
+| `void *` | A place for anything, which counts in bytes |
+| `s[i]` | A character of a string, by its number. Only one that the engine made can be changed |
+| `f(list)` | Passes the place of an array's first element, for `void(float *all) f` or `void f(float all[])` |
+
+An index past the end of an array stops the program here, and says so. A number is a `float` unless an `i` or a `u` follows it, and one of those has 24 bits: `16777217` is `16777216`, and `16777217i` is what it says.
+
+`fteqcc` has a target for each version of FTEQW that added something, such as `fte_5768`. Those all mean `fte` here. `dp` and `qss`, whose engines have a few of the instructions, mean `id`, and those engines run that too.
+
+To check it, random programs were compiled by both and run by FTEQW's own VM: 300 of them, with sums, pointers, unions and arrays of `struct`s in fields and locals. `fteqcc` took 293, and 286 of them came out the same. In the others, it takes a `__uint` over 2147483647 for a negative number where it's made a `float`, or the two VMs round a number differently when they print it.
 
 ### A body after another
 
@@ -261,7 +296,7 @@ It uses one core, as more would hardly help. About half of the time goes on spli
 ## What it doesn't take yet
 
 - Blood and QuakeC in one program. A game in Blood declares the builtins that it calls, which other files would too.
-- The rest of what later compilers added: pointers, unions, classes, `accessor`, sums with an `int`, and arrays that are local, or that are part of a field or a `struct`. Neither the QuakeC of the 2021 re-release nor Copper needs these. Copper names `accessor` only for a compiler that defines `_ACCESSORS`, which neither `bqcc` nor `fteqcc` does.
+- The rest of what later compilers added: classes, `accessor`, `__int64` and `__double`. Neither the QuakeC of the 2021 re-release nor Copper needs these. Copper names `accessor` only for a compiler that defines `_ACCESSORS`, which neither `bqcc` nor `fteqcc` does.
 
 ## The files
 
@@ -272,6 +307,7 @@ It uses one core, as more would hardly help. About half of the time goes on spli
 | [compile/statement.blood](compile/statement.blood), [compile/expression.blood](compile/expression.blood) | Do that for statements and expressions |
 | [compile/target.blood](compile/target.blood), [compile/assign.blood](compile/assign.blood) | Do that for what has a place in memory, and for what changes it |
 | [compile/array.blood](compile/array.blood) | Adds the functions that find an array's elements |
+| [compile/number.blood](compile/number.blood), [compile/shift.blood](compile/shift.blood) | Do that for whole numbers and pointers, and for `<<` and `>>` |
 | [locals.blood](locals.blood) | Where a function keeps its own values |
 | [opcode.blood](opcode.blood) | Which opcode does what, for each type |
 | [crc.blood](crc.blood) | The checksum that tells an engine which globals and fields a program has |

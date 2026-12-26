@@ -28,9 +28,13 @@ pub enum Lexeme {
     Flags(Vec<str>, bool)
     /// `#pragma noref`, with whether it's turned on.
     Noref(bool)
+    /// `#pragma target`
+    Target(Target)
     Punct(str)
-    /// Another file, whose text comes next, and whether a list has it, rather than an `#include`.
-    Include(std.path.OsPath, bool)
+    /// `#include`: another file, whose text comes next.
+    Include(std.path.OsPath)
+    /// The same, for one that's in a list of files.
+    Listed(std.path.OsPath)
     /// The end of a directive's line, for what reads the rest of one.
     EndOfLine
     End
@@ -46,11 +50,13 @@ pub struct Token {
 }
 
 /// Longer ones come before those that they start with, and otherwise the common ones come first.
-priv const PUNCTUATION: [str; 53] = [
-    ";", ",", ")", "{", "}", "(+)", "(-)", "(", "...", "..", ".", "==", "=", "&&", "&~=", "&=", "&", "||", "|=", "|", "!=", "!",
-    "++", "+=", "+", "--", "-=", "->", "-", "*=", "*", "/=", "/", "<<=", "<<", "<=", "<", ">>=", ">>", "><", ">=", ">", "^=", "^", "%", "~", "?", "::", ":", "[", "]", "##",
-    "#",
+priv const PUNCTUATION: [str; 45] = [
+    "(+)", "(-)", "(", "...", "..", ".", "==", "=", "&&", "&~=", "&=", "&", "||", "|=", "|", "!=", "!",
+    "++", "+=", "+", "--", "-=", "->", "-", "*=", "*", "/=", "/", "<<=", "<<", "<=", "<", ">>=", ">>", "><", ">=", ">", "^=", "^", "%", "~", "::", ":", "##", "#",
 ]
+
+/// Those that are in no longer one, and are in most lines.
+priv const SINGLE: [u8; 8] = [';', ',', ')', '{', '}', '[', ']', '?']
 
 /// The `$` lines that only tools for models read.
 priv const MODEL_LINES: [str; 12] = [
@@ -93,12 +99,13 @@ priv fn start_project(mut l: Lexer, mut p: Preprocessor) fails { Diagnostic } {
 /// The tokens from here to where another file comes in, or to the end, with what macros stand for in
 /// their place. The last one is `Include` or `End`.
 priv fn next_tokens(mut l: Lexer, mut p: Preprocessor) -> Vec<Token> fails { Diagnostic } {
-    let tokens: Vec<Token> = []
+    // Most tokens take more than four bytes of the source, so the list seldom has to grow.
+    let tokens: Vec<Token> = Vec.with_capacity((l.source.len() - l.at) / 4 + 1)
     p.file = l.file.clone()
     loop {
         let token = l.token(mut p)?
         let place = token.place
-        let is_last = token.lexeme is .Include(_, _) | .End
+        let is_last = token.lexeme is .Include(_) | .Listed(_) | .End
         let macro: Option<view Macro> = if token.lexeme is .Name(name) { p.macros.get_view(name) } else { .None }
         let .Some(found) = macro else {
             tokens.push(p.meant(move token))
@@ -129,7 +136,7 @@ priv fn Lexer.arguments(mut l: Lexer, mut use: Vec<Token>, mut p: Preprocessor) 
     let open: u64 = 0
     loop {
         let token = l.token(mut p)?
-        if token.lexeme is .Include(_, _) | .End { fail Diagnostic { place: use[0].place, ..l.problem(UNENDED_ARGUMENTS) } }
+        if token.lexeme is .Include(_) | .Listed(_) | .End { fail Diagnostic { place: use[0].place, ..l.problem(UNENDED_ARGUMENTS) } }
         open = token.lexeme.nested(open)
         use.push(token)
         if open == 0 { return }
@@ -208,7 +215,7 @@ priv fn Lexer.skip_comment(mut l: Lexer) fails { Diagnostic } {
 /// Moves to the end of the line.
 priv fn Lexer.skip_line(mut l: Lexer) {
     while !l.is_at_end() && l.peek(0) != '\n' {
-        l.advance()
+        l.at += 1
     }
 }
 
@@ -219,13 +226,17 @@ priv fn Lexer.lexeme(mut l: Lexer, mut p: Preprocessor) -> Option<Lexeme> fails 
     let c = l.peek(0)
     if c == 0 { fail l.problem("a zero byte: this isn't QuakeC") }
     if !l.is_in_directive && l.is_at_directive() { return l.follow(mut p)? }
-    if l.is_list && !l.is_in_directive { return .Some(.Include(l.file_name()?, true)) }
+    if l.is_list && !l.is_in_directive { return .Some(.Listed(l.file_name()?)) }
     if c == '"' { return .Some(.Text(l.text()?)) }
     if c == '\'' { return .Some(if l.peek(1) == '\\' || l.peek(2) == '\'' { .Number("${l.character()?}") } else { .Vector(l.vector()?) }) }
     if std.text.is_ascii_digit(c) || (c == '.' && std.text.is_ascii_digit(l.peek(1))) { return .Some(.Number(l.number_text())) }
     if c == 'R' && l.peek(1) == '"' { return .Some(.Text(l.raw_text()?)) }
     if is_letter(c) { return .Some(.Name(l.name())) }
     if c == '$' { return l.grab()? }
+    if (SINGLE.any { single => single == c }) {
+        l.at += 1
+        return .Some(.Punct(std.text.from_utf8_lossy(l.source[l.at - 1..l.at])))
+    }
     for punct in PUNCTUATION {
         if punct.byte(0) == c && std.bytes.starts_with(l.source[l.at..], punct) {
             l.at += punct.len()
@@ -254,7 +265,7 @@ priv fn is_letter(c: u8) -> bool { std.text.is_ascii_alpha(c) || c == '_' }
 priv fn Lexer.name(mut l: Lexer) -> str {
     let from = l.at
     while is_letter(l.peek(0)) || std.text.is_ascii_digit(l.peek(0)) {
-        l.advance()
+        l.at += 1
     }
     std.text.from_utf8_lossy(l.source[from..l.at])
 }
@@ -541,7 +552,7 @@ priv fn Lexer.follow(mut l: Lexer, mut p: Preprocessor) -> Option<Lexeme> fails 
         .Folder(path) => p.folders.push(path)
         .Include(path) => {
             l.skip_line()
-            return .Some(.Include(path, false))
+            return .Some(.Include(path))
         }
         .Flags(names, is_on) => {
             l.skip_line()
@@ -550,6 +561,10 @@ priv fn Lexer.follow(mut l: Lexer, mut p: Preprocessor) -> Option<Lexeme> fails 
         .Noref(is_on) => {
             l.skip_line()
             return .Some(.Noref(is_on))
+        }
+        .Target(target) => {
+            l.skip_line()
+            return .Some(.Target(target))
         }
         .Once => l.is_once = true
         .Warning(text) => p.warnings.push(Diagnostic { file: l.file.clone(), place, problem: .Said { text } })

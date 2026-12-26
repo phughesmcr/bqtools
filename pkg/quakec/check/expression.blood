@@ -33,29 +33,38 @@ priv fn Checker.expr(mut c: Checker, e: Expr) -> Type fails { Diagnostic } {
         .Vector(parts) => {
             for i in 0..parts.len() {
                 let got = c.expr(parts[i])?
-                if !(got is .Float) { fail c.problem(parts[i].id, .Mismatch { what: "part ${i + 1} of a vector", want: .Float, got }) }
+                if !(got is .Float) && !c.becomes(parts[i], got, .Float) { fail c.problem(parts[i].id, .Mismatch { what: "part ${i + 1} of a vector", want: .Float, got }) }
             }
             .Vector
         }
         .Not(operand) => {
             let got = c.expr(operand)?
-            if !has_truth(got) { fail c.problem(e.id, .Operand { op: "!", got }) }
-            .Float
+            if !c.has_truth(got) { fail c.problem(e.id, .Operand { op: "!", got }) }
+            c.truth_of(got)
         }
         .Negate(operand) => {
             let got = c.expr(operand)?
-            if !(got is .Float | .Vector) { fail c.problem(e.id, .Operand { op: "-", got }) }
+            if !(got is .Vector) && !got.is_number() { fail c.problem(e.id, .Operand { op: "-", got }) }
+            c.needs_fixed(e, "-", got)?
             got
         }
         .Complement(operand) => {
             let got = c.expr(operand)?
-            if !(got is .Float) { fail c.problem(e.id, .Operand { op: "~", got }) }
-            .Float
+            if !got.is_number() { fail c.problem(e.id, .Operand { op: "~", got }) }
+            c.needs_fixed(e, "~", got)?
+            got
         }
         .Binary(op, left, right) => {
             let a = c.expr(left)?
-            let b = c.expr(right)?
+            let b = c.beside(a, right, c.expr(right)?)
+            a = c.beside(b, left, a)
+            // A `0` is none of whatever it's compared with.
+            if op is .Eq | .Ne && c.dialect.takes_zero_for_none() {
+                if right.is_none() && is_name(a) { b = a.clone() } else if left.is_none() && is_name(b) { a = b.clone() }
+            }
             let .Some(result) = c.binary_result(op, a, b) else { fail c.problem(e.id, .Operands { op: op.symbol(), left: a, right: b }) }
+            // A number that's known can be compared as an `int`, if it has no fraction.
+            if !c.has_opcode(op, a, b) && !(op is .Eq | .Ne && (c.is_whole_number(left) || c.is_whole_number(right))) { c.needs_fixed(e, op.symbol(), if a is .Float { b } else { a })? }
             result
         }
         .Assign(target, value) => {
@@ -69,48 +78,68 @@ priv fn Checker.expr(mut c: Checker, e: Expr) -> Type fails { Diagnostic } {
         }
         .Compound(op, target, value) => {
             let left = c.target(target)?
-            let right = c.expr(value)?
-            let fits = c.binary_result(op, left, right) is .Some(result) && result == left
+            let right = c.beside(left, value, c.expr(value)?)
+            let fits = c.binary_result(op, left, right) is .Some(result) && (same(result, left) || result.is_number() && left.is_number())
             if !fits { fail c.problem(e.id, .Operands { op: "${op.symbol()}=", left, right }) }
+            if !(left is .Float && right is .Float) && !c.has_opcode(op, left, right) { c.needs_fixed(e, "${op.symbol()}=", if left is .Float { right } else { left.clone() })? }
             left
         }
         .Prefix(op, target) | .Postfix(op, target) => {
             let got = c.target(target)?
-            if !(got is .Float) { fail c.problem(e.id, .Operand { op: "${op.symbol()}${op.symbol()}", got }) }
-            .Float
+            let symbol = "${op.symbol()}${op.symbol()}"
+            if !got.is_number() && !(got is .Pointer(_)) { fail c.problem(e.id, .Operand { op: symbol, got }) }
+            if !(got is .Float) { c.needs_fixed(e, symbol, got)? }
+            got
         }
         .Ternary(condition, yes, no) => {
             c.condition(condition)
             let left = c.expr(yes)?
             let right = c.expr(no)?
-            if left is .Void | .Array(_, _) || !same_kind(left, right) { fail c.problem(e.id, .Operands { op: "?:", left, right }) }
+            // Then it only chooses what to do.
+            if left is .Void || right is .Void { return .Void }
+            // Both sides are what the first one is, but for a number that's written out.
+            if left is .Float && right.is_whole() && yes.is_whole_number() { return right }
+            let fits = same_kind(left, right) || (left is .Float || no.is_whole_number()) && c.becomes(no, right, left) || c.becomes_pointer(right, left)
+            if left is .Array(_, _) || !fits { fail c.problem(e.id, .Operands { op: "?:", left, right }) }
             left
         }
         .Cast(ty, value) => {
             let from = c.expr(value)?
-            let to = c.scope.resolve(ty)
+            let to = c.scope.resolve(ty.view())
             // Then it can be made whatever else is wanted, with the same bits.
             if to is .Variant && c.becomes(value, to, from) { return .Variant }
             if to.problem() is .Some(problem) { fail c.problem(e.id, problem) }
-            if !value.is_none() && !(to is .Void) && !same_kind(from, to) && !c.becomes(value, from, to) { fail c.problem(e.id, .BadCast { from, to }) }
+            if !value.is_none() && !(to is .Void) && !same_kind(from, to) && !(is_word(from) && is_word(to)) && !c.becomes(value, from, to) { fail c.problem(e.id, .BadCast { from, to }) }
             to
         }
         .Otherwise(value, other) => {
             let left = c.expr(value)?
             let right = c.expr(other)?
-            if !has_truth(left) || !same_kind(left, right) { fail c.problem(e.id, .Operands { op: "?:", left, right }) }
+            if !c.has_truth(left) || !same_kind(left, right) { fail c.problem(e.id, .Operands { op: "?:", left, right }) }
             left
         }
         .Sequence(first, second) => {
             let _ = c.expr(first)?
             c.expr(second)?
         }
-        .Function(ty, body) => {
-            let of = c.scope.resolve(ty)
+        .Address(target) => {
+            let (ty, refusal) = c.place(target)?
+            // A constant has a place too, but a letter hasn't.
+            let is_letter = target.kind is .Index(whole, _) && c.expr(whole)? is .Str
+            if is_letter || refusal is .Some(d) && !(d.problem is .Constant { .. }) { fail c.problem(e.id, .Operand { op: "&", got: ty }) }
+            if c.dialect.target is .Id { fail c.problem(e.id, .NeedsFte { what: "`&`" }) }
+            if ty is .Array(of, _) { of.pointer() } else { ty.pointer() }
+        }
+        .Follow(_) => c.place(e)?.0
+        .SizeOf(Expr { kind: .Name(name), .. }) if c.scope.has_type(name) => c.size_of(e.id, .Named(name.clone()))?
+        .SizeOf(value) => c.size_of(e.id, c.expr(value)?)?
+        .SizeOfType(ty) => c.size_of(e.id, ty.view())?
+        .Function(unnamed) => {
+            let of = c.scope.resolve(unnamed.view().ty)
             if of.problem() is .Some(problem) { fail c.problem(e.id, problem) }
             let blocks = c.scope.step_out()
             c.scope.enter()
-            c.body(e.id, of, body.view())
+            c.body(e.id, of, unnamed.view().body)
             c.scope.leave()
             c.scope.blocks = move blocks
             of
@@ -127,51 +156,133 @@ priv fn Checker.note_use(mut c: Checker, id: u64, i: u64) {
     if c.declared[i].deprecated is .Some(reason) && !c.routine.is_deprecated { c.warn(id, .Deprecated { name: c.declared[i].name.clone(), reason: reason.clone() }) }
 }
 
+/// The type of `sizeof`, for something of the type `ty`.
+priv fn Checker.size_of(c: Checker, id: u64, ty: Type) -> Type fails { Diagnostic } {
+    if c.scope.resolve(ty).problem() is .Some(problem) { fail c.problem(id, problem) }
+    .Int
+}
+
+/// Whether this is a number without a fraction, written out.
+pub fn Expr.is_whole_number(e: Expr) -> bool { e.kind is .Literal(.Number(x)) && x == x.trunc() || e.kind is .Literal(.Int(_) | .Unsigned(_)) }
+
+/// The same for anything whose value is known.
+priv fn Checker.is_whole_number(c: Checker, e: Expr) -> bool { c.fixed(e) is .Some(value) && value.converted(.Float) is .Number(x) && x == x.trunc() }
+
+/// The type that `e` has beside something of the type `other`, where it has the type `got` by itself. For id's
+/// instructions, an `int` that's known is a `float` beside one, or beside a vector.
+priv fn Checker.beside(c: Checker, other: Type, e: Expr, got: Type) -> Type {
+    if c.dialect.target is .Id && got.is_whole() && other is .Float | .Vector && c.fixed(e) is .Some(_) { .Float } else { got.clone() }
+}
+
+/// Whether a value of this type is one word that says where, or which, something is, or a whole number.
+priv fn is_word(ty: Type) -> bool { ty is .Int | .Unsigned | .Str | .Entity | .Field(_) | .Function(_, _) | .Pointer(_) }
+
+/// Whether a value of this type is which something is, or none.
+priv fn is_name(ty: Type) -> bool { ty is .Str | .Entity | .Field(_) | .Function(_, _) }
+
 /// Whether the value of `e` becomes one of the type `want` where that's wanted, though it has another. What's
-/// `__variant` is whatever is wanted, a zero is none of it, and `itof` makes an `int` a `float`, for which the program
-/// has to declare it.
+/// `__variant` is whatever is wanted, and a zero is none of it. A number becomes one of another kind, for which id's
+/// instructions don't do if it isn't known before the program runs: then the program has to declare `itof` or `ftoi`.
 fn Checker.becomes(mut c: Checker, e: Expr, got: Type, want: Type) -> bool {
-    if got is .Variant { return !(want is .Void | .Struct(_, _) | .Array(_, _)) }
-    if e.is_none() && c.dialect.takes_zero_for_none() && want is .Str | .Entity | .Field(_) | .Function(_, _) { return true }
-    if !(got is .Int && want is .Float) { return false }
+    if got is .Variant { return !(want is .Void || want.is_made()) }
+    if e.is_none() && c.dialect.takes_zero_for_none() && (is_name(want) || want is .Vector | .Pointer(_)) { return true }
+    if c.becomes_pointer(got, want) { return true }
+    if !got.is_number() || !want.is_number() { return false }
+    if got.is_whole() == want.is_whole() || c.dialect.target is .Fte || c.fixed(e) is .Some(_) { return true }
+    let name = if want is .Float { "itof" } else { "ftoi" }
     let blocks = c.scope.step_out()
-    let itof = c.find(e.id, "itof")
+    let converter = c.find(e.id, name)
     c.scope.blocks = move blocks
-    let is_declared = itof is .Some(i) && c.declared[i].ty is .Function(.Float, params) && params.list.len() == 1 && params.list[0].ty is .Int
-    if !is_declared { c.report(e.id, .NoItof) }
+    let is_declared = converter is .Some(i) && c.declared[i].ty is .Function(result, params) && result.is_whole() == want.is_whole() && result.is_number() && params.list.len() == 1 && params.list[0].ty.is_number() && params.list[0].ty.is_whole() == got.is_whole()
+    if !is_declared && !c.settles(e) { c.report(e.id, if want is .Float { .NoItof } else { .NoFtoi }) }
     true
+}
+
+/// Whether `e` is the name of a global that nothing changes, as Quake's `TRUE` and `FALSE` are, though they aren't
+/// `const`. Nothing can change it from here on, as its first value is used.
+priv fn Checker.settles(mut c: Checker, e: Expr) -> bool {
+    let .Name(name) = e.kind else { return false }
+    let i = c.scope.find(name) ?? return false
+    let d = c.declared[i]
+    if !d.is_initialized || d.is_changed || d.is_var || d.is_local { return false }
+    c.declared[i].is_const = true
+    true
+}
+
+/// Whether something of the type `got` does for a pointer that's wanted: a pointer to the same, or to anything if
+/// either is `void *`, or an array, whose first element that then is.
+priv fn Checker.becomes_pointer(c: Checker, got: Type, want: Type) -> bool {
+    let .Pointer(to) = want else { return false }
+    let of: Type = match got {
+        .Pointer(of) => of.clone()
+        .Array(of, _) if c.dialect.target is .Fte => of.clone()
+        _ => return false
+    }
+    to is .Void | .Variant || of is .Void | .Variant || same(of.pointer(), want)
+}
+
+/// The value of `e`, if it's a number that nothing can change, or that's looked at before anything does: a variable's
+/// own first value will do for that of another.
+priv fn Checker.fixed(c: Checker, e: Expr) -> Option<Literal> {
+    if c.scope.is_lasting() { return c.scope.known(e) }
+    c.scope.fixed(e) { name => c.scope.find(name) is .Some(i) && c.declared[i].is_const && c.declared[i].is_initialized && !c.declared[i].is_local }
+}
+
+/// Refuses what `symbol` does to something of the type `got`, if that takes FTEQW's instructions and the program is for
+/// all engines. What's known before it runs takes none.
+priv fn Checker.needs_fixed(c: Checker, e: Expr, symbol: str, got: Type) fails { Diagnostic } {
+    if got is .Float | .Vector || c.dialect.target is .Fte || c.fixed(e) is .Some(_) { return }
+    fail c.problem(e.id, .NeedsFte { what: "`$symbol` on `${got.name()}`" })
 }
 
 /// Checks something that's tested. As in `qcc` that can be anything with a word to look at, so it can't be a
 /// `struct` or an array.
 pub fn Checker.condition(mut c: Checker, e: Expr) {
-    if c.value_of(e) is .Some(got) && got is .Struct(_, _) | .Array(_, _) { c.report(e.id, .WrongPlace { what: "a condition", got }) }
+    if c.value_of(e) is .Some(got) && got.is_made() { c.report(e.id, .WrongPlace { what: "a condition", got }) }
 }
 
 /// The type of `left.field`.
 priv fn Checker.member(mut c: Checker, id: u64, move left: Type, field: Expr) -> Type fails { Diagnostic } {
+    // `pose->frame` is what `(*pose).frame` is.
+    if left is .Pointer(of) { left = c.scope.pointee(of) }
     if field.kind is .Name(name) {
         if left is .Array(_, _) && name == "length" { return .Float }
-        if left.member(name) is .Some(i) { return left.parts("")[i].1.clone() }
+        if left.member(name) is .Some(part) { return c.scope.resolve(part.ty) }
     }
     let right = c.expr(field)?
-    if left is .Entity && right is .Field(of) { return of.held() }
+    if left is .Entity && right is .Field(of) {
+        // Where each part of a field is has to be known, as id's instructions can't work it out.
+        if of.is_made() && c.dialect.target is .Id && !c.is_field(field) { fail c.problem(field.id, .NeedsFte { what: "`${right.name()}` that isn't a field's own name" }) }
+        return of.held()
+    }
     fail c.problem(id, .Operands { op: ".", left, right })
 }
+
+/// Whether this is a field's own name, rather than a variable that holds one.
+priv fn Checker.is_field(c: Checker, e: Expr) -> bool { e.kind is .Name(name) && c.scope.find(name) is .Some(i) && !c.declared[i].is_var && !c.declared[i].is_local }
 
 /// The type of `left[index]`.
 priv fn Checker.element(mut c: Checker, id: u64, move left: Type, index: Expr) -> Type fails { Diagnostic } {
     let right = c.expr(index)?
+    let has_fte = c.dialect.target is .Fte
     let (of, count): (Type, u64) = match left {
         .Vector => (.Float, 3)
         .Array(of, count) => (of.clone(), count)
+        .Field(.Array(of, count)) => (.Field(of.clone()), count)
+        .Pointer(of) if !(of is .Void) => (c.scope.pointee(of), MAX_WORDS)
+        // The number of a letter.
+        .Str if has_fte => (.Int, MAX_WORDS)
         _ => fail c.problem(id, .Operands { op: "[]", left, right })
     }
-    if !(right is .Float) { fail c.problem(id, .Operands { op: "[]", left, right }) }
-    // Any other index takes a call to look up, and `qcc` can't keep other values safe from one.
-    let fits = if index.kind is .Literal(.Number(x)) { x >= 0.0 && x < count.to_f32() && x == x.trunc() } else { left is .Array(_, _) && c.dialect.keeps_values() }
+    if !right.is_number() || !(right is .Float) && !c.becomes(index, right, .Float) { fail c.problem(id, .Operands { op: "[]", left, right }) }
+    if left is .Pointer(_) | .Str {
+        if !has_fte { fail c.problem(id, .NeedsFte { what: "an index of a pointer" }) }
+        return c.scope.resolve(of)
+    }
+    // Any other index takes a call to look up, or FTEQW's instructions, and `qcc` can't keep other values safe from one.
+    let fits = if c.fixed(index) is .Some(literal) && literal.converted(.Float) is .Number(x) { x >= 0.0 && x < count.to_f32() && x == x.trunc() } else { has_fte || c.dialect.keeps_values() }
     if !fits { fail c.problem(index.id, .Index { of: left, count }) }
-    of
+    c.scope.resolve(of)
 }
 
 /// Where a name is in `declared`. With `autoproto`, that can be one that's declared further on.
@@ -189,6 +300,7 @@ priv fn Checker.find(mut c: Checker, id: u64, name: str) -> Option<u64> {
 priv fn Checker.target(mut c: Checker, e: Expr) -> Type fails { Diagnostic } {
     let (ty, refusal) = c.place(e)?
     if refusal is .Some(d) { fail d }
+    if e.kind is .Name(name) && c.scope.find(name) is .Some(i) { c.declared[i].is_changed = true }
     ty
 }
 
@@ -204,8 +316,8 @@ priv fn Checker.place(mut c: Checker, e: Expr) -> (Type, Option<Diagnostic>) fai
             let (whole, refusal) = c.place(object)?
             let ty = c.member(e.id, whole.clone(), field)?
             match whole {
-                // Its fields can change, wherever it came from.
-                .Entity => (ty, .None)
+                // Its fields can change, wherever it came from. So can what's at a place in memory.
+                .Entity | .Pointer(_) => (ty, .None)
                 // It only has a length.
                 .Array(_, _) => (ty, .Some(c.problem(e.id, .Unassignable)))
                 _ => (ty, refusal)
@@ -213,7 +325,18 @@ priv fn Checker.place(mut c: Checker, e: Expr) -> (Type, Option<Diagnostic>) fai
         }
         .Index(object, index) => {
             let (whole, refusal) = c.place(object)?
+            if whole is .Pointer(_) | .Str { refusal = .None }
             (c.element(e.id, move whole, index)?, refusal)
+        }
+        .Follow(pointer) => {
+            let got = c.expr(pointer)?
+            let of: Type = match got {
+                .Pointer(of) | .Array(of, _) if !(of is .Void) => c.scope.pointee(of)
+                _ => fail c.problem(e.id, .Operand { op: "*", got })
+            }
+            if of.problem() is .Some(problem) { fail c.problem(e.id, problem) }
+            if c.dialect.target is .Id { fail c.problem(e.id, .NeedsFte { what: "`*`" }) }
+            (of, .None)
         }
         _ => (c.expr(e)?, .Some(c.problem(e.id, .Unassignable)))
     }
@@ -227,37 +350,67 @@ pub fn Checker.literal(mut c: Checker, id: u64, literal: Literal) {
 priv fn Checker.call(mut c: Checker, id: u64, callee: Expr, arguments: [Expr]) -> Type fails { Diagnostic } {
     let got = c.expr(callee)?
     let .Function(result, params) = got else { fail c.problem(id, .NotCallable { got }) }
-    let most = std.num.max(params.list.len(), ARGUMENT_PLACES)
+    let most = std.num.max(params.places(), ARGUMENT_PLACES)
     if arguments.len() > most { fail c.problem(id, .TooManyArguments { got: arguments.len(), most }) }
+    let places: u64 = 0
     // id's compiler doesn't count the arguments of a call with none, and Quake's code has such calls.
     let is_enough = arguments.len() >= params.list.len() || arguments.is_empty() || c.dialect.fills_in_arguments() || params.list[arguments.len()..].all { param => param.is_optional || param.default is .Some(_) }
     if !is_enough || arguments.len() > params.list.len() && !params.varargs { fail c.problem(id, .Arity { want: params.list.len(), got: arguments.len() }) }
     for i in 0..arguments.len() {
         let changes = i < params.list.len() && params.list[i].passing != .In
         let got = if changes { c.target(arguments[i])? } else { c.expr(arguments[i])? }
+        if i >= params.list.len() && (got.is_made() && !(got is .Array(_, _) && c.dialect.target is .Fte)) { fail c.problem(arguments[i].id, .WrongPlace { what: "one of any arguments at all", got }) }
         if i < params.list.len() && !params.list[i].takes(got) && (changes || !c.becomes(arguments[i], got, params.list[i].ty)) {
             fail c.problem(arguments[i].id, .Mismatch { what: "argument ${i + 1}", want: params.list[i].ty.clone(), got })
         }
+        places += if got is .Array(_, _) { 1 } else { got.places() }
     }
+    if places > most { fail c.problem(id, .TooManyArguments { got: places, most }) }
     result.clone()
 }
 
 /// Whether `!` takes a value of this type.
-priv fn has_truth(ty: Type) -> bool { !(ty is .Void | .Int | .Field(_) | .Struct(_, _) | .Array(_, _)) }
+priv fn Checker.has_truth(c: Checker, ty: Type) -> bool {
+    match ty {
+        .Void | .Variant | .Named(_) | .Struct(_, _) | .Union(_, _) | .Array(_, _) => false
+        .Field(_) => c.dialect.target is .Fte
+        .Float | .Vector | .Str | .Entity | .Function(_, _) | .Int | .Unsigned | .Pointer(_) => true
+    }
+}
+
+/// The type of what's true or false of values of a type: FTEQW's instructions for whole numbers give one.
+priv fn Checker.truth_of(c: Checker, ty: Type) -> Type { if c.dialect.target is .Fte && (ty.is_whole() || ty is .Pointer(_)) { .Int } else { .Float } }
 
 /// The type that an operator gives for values of two types, if it takes them.
 priv fn Checker.binary_result(c: Checker, op: Op, a: Type, b: Type) -> Option<Type> {
-    let floats = a is .Float && b is .Float
+    if a is .Float && b is .Float { return if op is .Cross { .None } else { .Some(.Float) } }
+    if op.on_numbers(a, b) is .Some((_, result)) {
+        // One of id's instructions gives a `float`.
+        return .Some(if op.is_question() && c.dialect.target is .Id { .Float } else { result })
+    }
     let vectors = a is .Vector && b is .Vector
     match op {
-        .Mul if (a is .Float && b is .Vector) || (a is .Vector && b is .Float) => .Some(.Vector)
-        .Mul if floats || vectors => .Some(.Float)
+        .Mul if a.is_number() && b is .Vector || a is .Vector && b.is_number() => .Some(.Vector)
+        .Mul if vectors => .Some(.Float)
         .Add | .Sub if vectors => .Some(.Vector)
-        .Div if a is .Vector && b is .Float => .Some(.Vector)
+        .Div if a is .Vector && b.is_number() => .Some(.Vector)
         .Cross if vectors => .Some(.Vector)
-        .Add | .Sub | .Div | .BitAnd | .BitOr | .Mod | .BitXor | .BitClear | .ShiftLeft | .ShiftRight | .Le | .Ge | .Lt | .Gt | .And | .Or if floats => .Some(.Float)
-        .And | .Or if c.dialect.joins_any_values() && has_truth(a) && has_truth(b) => .Some(.Float)
-        .Eq | .Ne if same_kind(a, b) && has_truth(a) => .Some(.Float)
+        .Add | .Sub if a is .Pointer(_) && b.is_number() => .Some(a.clone())
+        .Add if a.is_number() && b is .Pointer(_) => .Some(b.clone())
+        .Sub if a is .Pointer(_) && same(a, b) => .Some(.Int)
+        .Le | .Ge | .Lt | .Gt if a is .Pointer(_) && same(a, b) => .Some(.Int)
+        .And | .Or if c.dialect.joins_any_values() && c.has_truth(a) && c.has_truth(b) => .Some(if c.dialect.target is .Id || a is .Float | .Vector && b is .Float | .Vector { .Float } else { .Int })
+        .Eq | .Ne if same_kind(a, b) && c.has_truth(a) => .Some(c.truth_of(a))
+        // A `0` is no pointer.
+        .Eq | .Ne if a is .Pointer(_) && (b.is_number() || b is .Pointer(_) && c.becomes_pointer(b, a)) || b is .Pointer(_) && a.is_number() => .Some(c.truth_of(.Int))
         _ => .None
     }
+}
+
+/// Whether the target has an instruction for this, or a way to do without one. If not, both values have to be known.
+priv fn Checker.has_opcode(c: Checker, op: Op, a: Type, b: Type) -> bool {
+    if c.dialect.target is .Fte || a is .Float && b is .Float || op is .And | .Or { return true }
+    // Whole numbers are the same if their bits are.
+    if op is .Eq | .Ne && a.is_whole() == b.is_whole() { return true }
+    !(a.is_whole() || b.is_whole() || a is .Pointer(_) || b is .Pointer(_))
 }

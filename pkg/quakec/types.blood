@@ -14,6 +14,8 @@ pub enum Type {
     /// `int`: a whole number, as some of the engine's functions take and give. It has other bits than the same
     /// `Float`.
     Int
+    /// `unsigned int`, which has no numbers below zero.
+    Unsigned
     /// `__variant`: whatever a call passes, or gives. Only a parameter or a result can be one, or a field of one.
     Variant
     /// `.float`: a field of an entity.
@@ -22,9 +24,14 @@ pub enum Type {
     Function(Type, Params)
     /// One that the program gave a name, such as that of an `enum`. `Scope.resolve` says what it stands for.
     Named(str)
-    /// What a `typedef struct` makes: its name, and its members.
+    /// `float *`: where something of that type is. If that's a `struct`, only its name is here, so that it can hold what
+    /// points to another of its kind.
+    Pointer(Type)
+    /// What a `struct` makes: its name, and its members.
     Struct(str, Vec<Param>)
-    /// So many of a type, with one of its names in front of a `[]`. Only a global can be one.
+    /// What a `union` makes, whose members all have the same place.
+    Union(str, Vec<Param>)
+    /// So many of a type.
     Array(Type, u64)
 }
 
@@ -42,14 +49,25 @@ pub struct Params {
     pub varargs: bool = false
 }
 
-/// A parameter, or a member of a `struct`.
+/// How many places a call has to have for all of these. Each has three words, so a `struct` can take several.
+pub fn Params.places(params: Params) -> u64 {
+    let places: u64 = 0
+    for param in params.list {
+        places += param.ty.places()
+    }
+    places
+}
+
+pub fn Type.places(ty: Type) -> u64 { (ty.words() + 2) / 3 }
+
+/// A parameter, or a member of a `struct` or a `union`.
 @derive(Eq)
 pub struct Param {
     pub ty: Type
-    /// Empty if a declaration doesn't say.
+    /// Empty if a declaration doesn't say. What a member without one is made of belongs to the type that it's in.
     pub name: str
-    /// What it is in a call that leaves it out.
-    pub default: Option<Expr> = .None
+    /// What it is in a call that leaves it out. As few have one, it's kept out of the size of all others.
+    pub default: Option<std.Box<Expr>> = .None
     /// Whether a call that leaves it out passes nothing for it, nor for those after it, as `optional` says.
     pub is_optional: bool = false
     pub passing: Passing = .In
@@ -77,7 +95,8 @@ pub fn Type.from_word(word: str) -> Option<Type> {
         "vector" => .Some(.Vector)
         "string" => .Some(.Str)
         "entity" => .Some(.Entity)
-        "int" => .Some(.Int)
+        "int" | "integer" => .Some(.Int)
+        "uint" => .Some(.Unsigned)
         "__variant" => .Some(.Variant)
         _ => .None
     }
@@ -86,32 +105,41 @@ pub fn Type.from_word(word: str) -> Option<Type> {
 /// What a field holds that's declared as `.of`. For `.void` that's a number, as in `qcc`.
 pub fn Type.held(of: Type) -> Type { if of is .Void { .Float } else { of.clone() } }
 
-/// What keeps the type from being used, once `Scope.resolve` has been over it: a name in it that nothing has, or
-/// a `struct` that isn't a variable's.
-pub fn Type.problem(ty: Type) -> Option<Problem> {
+/// The type of what points to one of these.
+pub fn Type.pointer(ty: Type) -> Type {
     match ty {
-        .Named(name) => .Some(.Unknown { what: "type", name: name.clone() })
-        .Array(of, _) => if of.is_plain() || of.problem() is .Some(_) { of.problem() } else { .Some(.WrongPlace { what: "an array's element", got: of.clone() }) }
-        .Field(of) => of.problem_as("a field")
-        .Function(result, params) => {
-            for param in params.list {
-                if !param.ty.is_open() && param.ty.problem_as("a parameter") is .Some(problem) { return .Some(problem) }
-            }
-            if result.is_open() { .None } else { result.problem_as("a function's result") }
-        }
-        .Variant => .Some(.WrongPlace { what: "anything but a parameter or a result", got: ty.clone() })
-        .Void | .Float | .Vector | .Str | .Entity | .Int | .Struct(_, _) => .None
+        // By name, as one of its members can point to another of the same type.
+        .Struct(name, _) | .Union(name, _) => .Pointer(.Named(name.clone()))
+        _ => .Pointer(ty.clone())
     }
 }
 
-priv fn Type.problem_as(ty: Type, what: str) -> Option<Problem> {
-    if ty is .Struct(_, _) { .Some(.WrongPlace { what: what.clone(), got: ty.clone() }) } else { ty.problem() }
+/// What keeps the type from being used, once `Scope.resolve` has been over it: a name in it that nothing has, or
+/// a type that's in no place for it.
+pub fn Type.problem(ty: Type) -> Option<Problem> {
+    match ty {
+        .Named(name) => .Some(.Unknown { what: "type", name: name.clone() })
+        .Array(of, _) => if of.is_held() || of.problem() is .Some(_) { of.problem() } else { .Some(.WrongPlace { what: "an array's element", got: of.clone() }) }
+        .Field(of) => of.problem()
+        .Function(result, params) => {
+            for param in params.list {
+                if param.ty is .Array(_, _) { return .Some(.WrongPlace { what: "a parameter", got: param.ty.clone() }) }
+                if !param.ty.is_open() && param.ty.problem() is .Some(problem) { return .Some(problem) }
+            }
+            if result is .Struct(_, _) | .Union(_, _) { return .Some(.WrongPlace { what: "a function's result", got: result.clone() }) }
+            if result.is_open() { .None } else { result.problem() }
+        }
+        .Variant => .Some(.WrongPlace { what: "anything but a parameter or a result", got: ty.clone() })
+        // What it points to matters only to what follows it.
+        .Pointer(_) => .None
+        .Void | .Float | .Vector | .Str | .Entity | .Int | .Unsigned | .Struct(_, _) | .Union(_, _) => .None
+    }
 }
 
 /// How many types this is made of, itself among them.
 fn Type.size(ty: Type) -> u64 {
     match ty {
-        .Field(of) | .Array(of, _) => 1 + of.size()
+        .Field(of) | .Pointer(of) | .Array(of, _) => 1 + of.size()
         .Function(result, params) => {
             let size = 1 + result.size()
             for param in params.list {
@@ -119,8 +147,14 @@ fn Type.size(ty: Type) -> u64 {
             }
             size
         }
-        // `Scope.name_struct` sees to a `struct`.
-        .Void | .Float | .Vector | .Str | .Entity | .Int | .Variant | .Named(_) | .Struct(_, _) => 1
+        .Struct(_, members) | .Union(_, members) => {
+            let size: u64 = 1
+            for member in members {
+                size += member.ty.size()
+            }
+            size
+        }
+        .Void | .Float | .Vector | .Str | .Entity | .Int | .Unsigned | .Variant | .Named(_) => 1
     }
 }
 
@@ -130,48 +164,132 @@ pub fn Type.words(ty: Type) -> u64 {
         .Vector | .Variant => 3
         // An empty one takes a word, so that there's an end to how many of them another can hold.
         .Struct(_, members) => {
-            let words = 0
+            let words: u64 = 0
             for member in members {
                 words += member.ty.words()
             }
             std.num.max(words, 1)
         }
+        .Union(_, members) => {
+            let words: u64 = 1
+            for member in members {
+                words = std.num.max(words, member.ty.words())
+            }
+            words
+        }
         .Array(of, count) => count * of.words()
-        .Void | .Float | .Str | .Entity | .Int | .Field(_) | .Function(_, _) | .Named(_) => 1
+        .Void | .Float | .Str | .Entity | .Int | .Unsigned | .Field(_) | .Pointer(_) | .Function(_, _) | .Named(_) => 1
     }
+}
+
+/// Something that a value is made of.
+pub struct Part {
+    /// What it's called, or what comes after the name of the whole.
+    pub name: str
+    pub ty: Type
+    /// How many words of the whole come before it.
+    pub at: u64
 }
 
 /// What something called `name` is made of, in order: `origin_x` is a `float`, or a `.float` if `origin` is a
 /// field, and `poses[2]` is made of `poses[2].model` and the like. Most types aren't made of anything.
-pub fn Type.parts(ty: Type, name: str) -> Vec<(str, Type)> {
-    let part: Type = match ty {
-        .Vector => .Float
-        .Field(of) if of is .Vector => .Field(.Float)
-        .Struct(_, members) => return [("$name.${member.name}", member.ty.clone()) for member in members]
-        .Array(of, count) => return [("$name[$i]", of.clone()) for i in 0..count]
-        _ => return []
+pub fn Type.parts(ty: Type, name: str) -> Vec<Part> {
+    match ty {
+        .Vector => [Part { name: "${name}_x", ty: .Float, at: 0 }, Part { name: "${name}_y", ty: .Float, at: 1 }, Part { name: "${name}_z", ty: .Float, at: 2 }]
+        // Few fields are of these, and there are many fields.
+        .Field(of) if of is .Vector | .Struct(_, _) | .Union(_, _) | .Array(_, _) => [Part { ty: .Field(part.ty.clone()), ..part.clone() } for part in of.parts(name)]
+        .Struct(_, members) => {
+            let at: u64 = 0
+            let parts: Vec<Part> = []
+            for i in 0..members.len() {
+                parts.push(Part { name: "$name${member_name(members, i)}", ty: members[i].ty.clone(), at })
+                at += members[i].ty.words()
+            }
+            parts
+        }
+        .Union(_, members) => [Part { name: "$name${member_name(members, i)}", ty: members[i].ty.clone(), at: 0 } for i in 0..members.len()]
+        .Array(of, count) => [Part { name: "$name[$i]", ty: of.clone(), at: i * of.words() } for i in 0..count]
+        _ => []
     }
-    [("${name}_x", part.clone()), ("${name}_y", part.clone()), ("${name}_z", part.clone())]
 }
 
-/// Which of its parts `value.name` is, for a `vector` or a `struct`.
-pub fn Type.member(ty: Type, name: str) -> Option<u64> {
+/// What comes after the name of a `struct` for one of its members. That of a member with no name is like no other's.
+priv fn member_name(members: [Param], i: u64) -> str { if members[i].name.is_empty() { ".{$i}" } else { ".${members[i].name}" } }
+
+/// Which part of a `vector`, a `struct` or a `union` `value.name` is. `pose.origin_x` is one too.
+pub fn Type.member(ty: Type, name: str) -> Option<Part> {
     match ty {
-        .Vector => match name {
-            "x" => .Some(0)
-            "y" => .Some(1)
-            "z" => .Some(2)
-            _ => .None
-        }
-        .Struct(_, members) => {
-            for i in 0..members.len() {
-                if members[i].name == name { return .Some(i) }
+        .Vector => {
+            let i: u64 = match name {
+                "x" => 0
+                "y" => 1
+                "z" => 2
+                _ => return .None
             }
-            .None
+            .Some(ty.parts("")[i].clone())
         }
+        .Struct(_, _) | .Union(_, _) => if ty.named(name) is .Some(part) { .Some(part) } else { ty.axis_of_member(name) }
         _ => .None
     }
 }
 
+/// The member that's called this, be it one of a member that has no name.
+priv fn Type.named(ty: Type, name: str) -> Option<Part> {
+    let .Struct(_, members) | .Union(_, members) = ty else { return .None }
+    let is_union = ty is .Union(_, _)
+    let at: u64 = 0
+    for i in 0..members.len() {
+        if members[i].name == name { return .Some(Part { name: member_name(members, i), ty: members[i].ty.clone(), at }) }
+        if members[i].name.is_empty() && members[i].ty.named(name) is .Some(inner) {
+            return .Some(Part { name: "${member_name(members, i)}${inner.name}", ty: inner.ty.clone(), at: at + inner.at })
+        }
+        if !is_union { at += members[i].ty.words() }
+    }
+    .None
+}
+
+/// The part that `origin_x` is of a member `origin`, if that's a vector.
+priv fn Type.axis_of_member(ty: Type, name: str) -> Option<Part> {
+    if name.len() < 3 || name.byte(name.len() - 2) != '_' { return .None }
+    let whole = ty.named(name[..name.len() - 2])?
+    if !(whole.ty is .Vector) { return .None }
+    let part = whole.ty.member(name[name.len() - 1..])?
+    .Some(Part { name: "${whole.name}${part.name}", ty: .Float, at: whole.at + part.at })
+}
+
+/// What the members of this `struct` or `union`, or of a field that holds one, are called by themselves. Those of a
+/// member without a name are among them.
+pub fn Type.names(ty: Type) -> Vec<Part> {
+    let found: Vec<Part> = []
+    for part in ty.parts("") {
+        if part.name.starts_with(".{") {
+            for inner in part.ty.names() {
+                found.push(Part { at: part.at + inner.at, ..inner.clone() })
+            }
+        } else {
+            found.push(Part { name: part.name[1..].clone(), ..part.clone() })
+        }
+    }
+    found
+}
+
+/// The parts that together are all of it. For a `union` that's a member with as many words as it has.
+pub fn Type.layout(ty: Type) -> Vec<Part> {
+    let parts = ty.parts("")
+    if !(ty is .Union(_, _)) { return parts }
+    for part in parts {
+        if part.ty.words() == ty.words() { return [part.clone()] }
+    }
+    []
+}
+
+/// Whether it's made of other values, which are named and copied one at a time.
+pub fn Type.is_made(ty: Type) -> bool { ty is .Struct(_, _) | .Union(_, _) | .Array(_, _) }
+
 /// Whether a `struct` or an array can hold values of the type.
-pub fn Type.is_plain(ty: Type) -> bool { ty is .Float | .Vector | .Str | .Entity | .Function(_, _) | .Struct(_, _) }
+pub fn Type.is_held(ty: Type) -> bool { !(ty is .Void | .Variant | .Named(_)) }
+
+/// Whether it's a number without a fraction.
+pub fn Type.is_whole(ty: Type) -> bool { ty is .Int | .Unsigned }
+
+pub fn Type.is_number(ty: Type) -> bool { ty is .Float | .Int | .Unsigned }
