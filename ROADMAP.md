@@ -28,13 +28,13 @@ A link that opens a level, with nothing to install. Blood builds for WebAssembly
 
 ## The engine
 
-Today [bqwindow](apps/bqwindow/README.md) plays a level in a window, with its textures, light, fog, skies, monsters, sound and music, and [bqclient](apps/bqclient/README.md) in a terminal. Both have a console and saved games, and are small apps on top of [play](pkg/play/README.md), [engine](pkg/engine/README.md), [qcserver](pkg/qcserver/README.md) and [render](pkg/render/README.md). `render` draws in software, on every core, into plain memory. It has `caps: []`, so it can't touch a file or a screen. It also takes the sharper textures and the newer models that mods and the re-release have. Both apps play [Hexen II](apps/bqwindow/README.md#hexen-ii) as well.
+Today [bqwindow](apps/bqwindow/README.md) plays a level in a window, with its textures, light, fog, skies, monsters, sound and music, and [bqclient](apps/bqclient/README.md) in a terminal. Both have a console and saved games, and are small apps on top of [play](pkg/play/README.md), [engine](pkg/engine/README.md), [qcserver](pkg/qcserver/README.md) and [render](pkg/render/README.md). `render` draws in software, on every core, into plain memory. It has `caps: []`, so it can't touch a file or a screen. On a Mac, [card](pkg/card/README.md) draws the same with the graphics card. It also takes the sharper textures and the newer models that mods and the re-release have. Both apps play [Hexen II](apps/bqwindow/README.md#hexen-ii) as well.
 
 The goal is an engine that players would choose, with all that they expect of [FTEQW](https://github.com/fte-team/fteqw). What's to come, in order:
 
 1. **Playing together.** [bqserver](apps/bqserver/README.md#a-server-to-play-on) is a server that QuakeSpasm and FTEQW can join. [qw](pkg/qw/README.md) can join QuakeWorld's servers, and [demo](pkg/demo/README.md) reads recorded games of both. The clients join servers of both kinds, make and play recordings, and open games of their own, and bqwindow's menu has all of that.
 2. **Quake 2's and Half-Life's levels** to walk around in, and Hexen II with more than one player.
-3. **A second renderer, on the graphics card.** The one in software stays.
+3. **The graphics card on Linux** too. Today only a Mac's draws.
 4. **Live QuakeC**, as above. A saved game already holds most of the state that it needs.
 
 ## The tools

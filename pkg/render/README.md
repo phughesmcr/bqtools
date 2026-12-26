@@ -98,7 +98,7 @@ While you stand still, most of the picture doesn't change. `renderer.renew` draw
 
 ### Another way to draw
 
-A `World` has what is in the level: its faces, the pictures on them and their smaller sizes, the light as it was measured, and the models. A `Scene` has what there is to see in one frame. Neither knows how it gets drawn, and whoever fills them needn't either. So a renderer that uses the graphics card can take both as they are.
+A `World` has what is in the level: its faces, the pictures on them and their smaller sizes, the light as it was measured, and the models. A `Scene` has what there is to see in one frame. Neither knows how it gets drawn, and whoever fills them needn't either. So [card](../card/README.md), which uses the graphics card, takes both as they are.
 
 `Renderer.list` does for it what has nothing to do with pixels. It fills a `Listing`: which triangles of which faces can be in sight, where each door and monster is as the eye sees it, how bright the light styles are, and what can be looked through, from the back to the front. The list goes with a world's `pub` fields, and this package knows nothing of who takes it.
 
