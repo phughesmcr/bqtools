@@ -160,6 +160,9 @@ Recordings follow Quake's, but for these:
 - `demo_jump` and the arrows go back as well as ahead.
 - A recording can't run any command but those that show or sound, since it can come from anybody. In Quake it can run them all.
 - `cl_startdemos 0` leaves out the recordings behind the menu, as in QuakeSpasm.
+- An `.mvd` always shows through some player's eyes. FTEQW can also fly around in a whole game, and show a few players at once.
+
+We tried `.mvd` and `.qwd` on two games of up to 20 minutes, which are examples of [mvdparser](https://github.com/vikpe/mvdparser), and on two that we made with FTEQW. A jump over 20 minutes with eight players takes half a second on an M4 Pro.
 
 The console follows FTEQW's, but for these:
 

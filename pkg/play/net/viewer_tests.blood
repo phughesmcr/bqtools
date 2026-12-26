@@ -1,0 +1,141 @@
+namespace play
+
+/// What a QuakeWorld server says first about `start`, to one player or to a recording of the whole game. Ann, Cat and Bob are
+/// there, and Cat only watches.
+fn world_opening(mut w: qw.Writer, player: Option<u8>) {
+    let _ = try w.push(.Welcome(qw.Welcome { count: 1, folder: "qw", player, title: b"The Arena".to_vec(), rules: movement.Rules {} }))
+    let _ = try w.push(.Sounds(qw.Names { after: 0, names: ["misc/talk.wav"], next: 0 }))
+    let _ = try w.push(.Models(qw.Names { after: 0, names: ["maps/start.bsp"], next: 1 }))
+    let _ = try w.push(.Models(qw.Names { after: 1, names: ["progs/player.mdl"], next: 0 }))
+    for (i, name) in [(0u8, "Ann"), (1, "Cat"), (2, "Bob")] {
+        let info = qw.Info.default()
+        info.set(b"name", std.bytes.of_str(name))
+        if name == "Cat" { info.set(b"*spectator", b"1") }
+        let _ = try w.push(.User { player: i, id: 7, info })
+    }
+}
+
+/// A packet of a player's recording, as it was on the network.
+priv fn push_packet(mut file: Vec<u8>, seconds: f32, number: u32, bytes: [u8]) {
+    let packet: Vec<u8> = []
+    packet.push_u32_le(number)
+    packet.push_u32_le(number)
+    packet.push_bytes(bytes)
+    demo.push_qwd(mut file, demo.QwdRecord { seconds, what: .Packet { bytes: packet } })
+}
+
+/// A recording that Ann made in the middle of a game, of five seconds, in which she goes 10 units and turns by a degree in
+/// each tenth.
+fn anns_recording() -> Vec<u8> {
+    let file: Vec<u8> = []
+    let w = qw.Writer.new()
+    world_opening(mut w, .Some(0))
+    push_packet(mut file, 500.0, 90, w.bytes())
+    demo.push_qwd(mut file, demo.QwdRecord { seconds: 500.0, what: .Numbers { sent: 20, received: 20 } })
+    for i in 0u32..=50 {
+        let seconds = 500.0 + i.to_f32() * 0.1
+        demo.push_qwd(mut file, demo.QwdRecord { seconds, what: .Step { step: movement.Step {}, view: bsp.vec3(0.0, i.to_f32(), 0.0) } })
+        let here = qw.Writer.new()
+        let _ = try here.push(.Common(.Stat { stat: qw.STAT_HEALTH, value: 100 - i.to_i32() }))
+        let _ = try here.push(.Player(qw.Player { player: 0, origin: bsp.vec3(i.to_f32() * 10.0, 0.0, 24.0), frame: 0 }))
+        push_packet(mut file, seconds, 21 + i, here.bytes())
+        // One that comes twice is no news.
+        if i == 7 { push_packet(mut file, seconds, 21, here.bytes()) }
+        // Somebody asks from outside how it goes.
+        push_packet(mut file, seconds, std.u32.MAX, b"nstatus")
+    }
+    file
+}
+
+/// Adds a message to a recording of a whole game, `passed` milliseconds after the last. The number in front of it says who
+/// it's for: 5 and 4 with a player above that, or 6 for all.
+priv fn push_message(mut file: Vec<u8>, passed: u8, whom: u8, message: qw.Message) {
+    let w = qw.Writer.for_whole_game()
+    let _ = try w.push(message)
+    file.push_bytes([passed, whom])
+    file.push_u32_le(w.bytes().len().to_u32())
+    file.push_bytes(w.bytes())
+}
+
+/// A server's recording of five seconds. Ann goes along, and Bob comes towards her. He has less and less health.
+fn whole_game() -> Vec<u8> {
+    let file: Vec<u8> = [0, 6]
+    let w = qw.Writer.for_whole_game()
+    world_opening(mut w, .None)
+    file.push_u32_le(w.bytes().len().to_u32())
+    file.push_bytes(w.bytes())
+    push_message(mut file, 0, 5, .Common(.Stat { stat: qw.STAT_HEALTH, value: 100 }))
+    for i in 1u32..=50 {
+        let x = i.to_f32() * 10.0
+        push_message(mut file, 100, 2 << 3 | 5, .Common(.Stat { stat: qw.STAT_HEALTH, value: 100 - i.to_i32() }))
+        for (player, at, yaw) in [(0u8, x, 0.0f32), (2, 600.0 - x, 90.0)] {
+            push_message(mut file, 0, 6, .PlayerUpdate(qw.PlayerUpdate {
+                player, frame: 0, origin: [.Some(at), .Some(0.0), .Some(24.0)], angles: [.Some(0.0), .Some(yaw), .None]
+            }))
+        }
+        push_message(mut file, 0, 2 << 3 | 4, .Common(.CenterPrint { text: b"For Bob".to_vec() }))
+    }
+    file
+}
+
+priv fn is_for_bob(snapshot: Snapshot) -> bool { snapshot.events.any { event => event is .CenterPrint { .. } } }
+
+test "a QuakeWorld player's recording shows what the player saw" {
+    let f = Film.new("ann", .Qwd, anns_recording(), false, 0.0)?
+    let (_, start) = play_to(mut f, 0.0)
+    assert start is .Some(there) && there.player == PLAYER && there.scores[0].name == b"Ann" && there.scores.len() == 3
+    // Packets that don't count change nothing in between.
+    f.jump(3.0)
+    let (_, later) = play_to(mut f, 0.0)
+    let .Some(snapshot) = later else { fail std.NotFound {} }
+    let x = snapshot.view.camera.eye.x
+    assert (x - 300.0).abs() < 25.0 && snapshot.view.camera.eye.z == 46.0
+    assert snapshot.view.status.health == 100 - (x / 10.0).to_i32()
+    assert snapshot.gaze is .Some(gaze) && (gaze.y - x / 10.0).abs() < 0.01
+    // There's nobody else to look through.
+    assert f.look_through("Bob") is .None
+}
+
+test "a recording of a whole game shows through anybody's eyes" {
+    let f = Film.new("game", .Mvd, whole_game(), false, 0.0)?
+    f.jump(1.0)
+    let (_, first) = play_to(mut f, 0.0)
+    let .Some(ann) = first else { fail std.NotFound {} }
+    assert ann.player == PLAYER && ann.view.things.len() == 2 && ann.view.status.health == 100 && !is_for_bob(ann)
+    // They move at 100 units a second, which the file doesn't say.
+    assert (ann.view.status.velocity.x - 100.0).abs() < 1.0
+    // Cat only watches, so Bob is the next.
+    assert f.look_through("") is .Some(name) && name == "Bob"
+    f.jump(2.0)
+    let (_, second) = play_to(mut f, 0.0)
+    let .Some(bob) = second else { fail std.NotFound {} }
+    let x = bob.view.camera.eye.x
+    assert bob.player.index == 3 && (x - 400.0).abs() < 25.0 && bob.view.status.health == 100 - ((600.0 - x) / 10.0).to_i32()
+    assert bob.gaze is .Some(gaze) && (gaze.y - 90.0).abs() < 0.1
+    // The way back starts over, but through the same eyes.
+    f.jump(0.5)
+    let (_, again) = play_to(mut f, 0.0)
+    assert again is .Some(there) && there.player == bob.player
+    assert f.look_through("Dan") is .None && f.look_through("0") is .Some(back) && back == "Ann"
+}
+
+test "no recording from QuakeWorld brings a film down, whatever is in it" (seed: u64, mut tape: std.Tape) {
+    let is_whole = tape.bool()
+    let file = if is_whole { whole_game() } else { anns_recording() }
+    for _ in 0..tape.pick(20) {
+        let at = tape.pick(file.len())
+        file[at] = tape.pick(256).to_u8()
+    }
+    let is_sane = true
+    if (try Film.new("x", if is_whole { .Mvd } else { .Qwd }, move file, false, 0.0)) is .Ok(f) {
+        let now: f64 = 0.0
+        for _ in 0..20 {
+            now += 0.2
+            if tape.pick(8) == 0 { f.jump(tape.pick(20).to_f64()) }
+            if tape.pick(8) == 0 { let _ = f.look_through("") }
+            let (_, last) = play_to(mut f, now)
+            if last is .Some(there) && (there.view.camera.eye.x.abs() > 1e7 || there.view.time < 0.0) { is_sane = false }
+        }
+    }
+    assert is_sane
+}

@@ -143,6 +143,9 @@ A game has commands of its own, and some mods save by themselves. They can use `
 | Left and Right | `demo_jump -10`, `demo_jump +10` | Go back or ahead by ten seconds. `demo_jump 1:30` goes to that place |
 | Up and Down | `demo_setspeed 200` | Twice or half as fast. The command takes a percentage |
 | Space | `pause` | Hold it, until any key |
+| Enter | `track NAME` | See through the next player's eyes in an `.mvd`. The command takes a name or a number too |
+
+It also plays what others recorded in QuakeWorld: `.qwd` is what one player saw, and `.mvd` a whole game with everybody in it, as a server kept it. A name without an ending is for a `.dem` first. Unpack one that ends with `.gz`. What FTEQW records in a game on its own server only plays here if `cl_nopext 1` was set, as [qw](../../pkg/qw/README.md#differences) leaves out FTEQW's own way to say what's in sight.
 
 `timedemo NAME` plays one without waiting for the clock, but shows each frame of it, and says how many that were in a second.
 

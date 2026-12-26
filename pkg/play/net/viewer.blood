@@ -1,0 +1,138 @@
+/// Whoever watches a recording from QuakeWorld.
+///
+/// One that a player made shows what that player saw. One that a server made has all players in it, and whoever watches
+/// chooses through whose eyes.
+namespace play
+
+struct Viewer {
+    priv hears: qw.Listener
+    priv listener: WorldListener = WorldListener.new()
+    priv is_whole_game: bool
+    /// The start of the next level, while the names of its files come in.
+    priv start: Option<qw.LevelStart> = .None
+    /// When the level began, by the clock of the recording.
+    priv began: f64 = 0.0
+    /// Who whoever watches wants to see through. In a player's own recording there's no choice.
+    priv watched: Option<u8> = .None
+    /// The health, the weapons and the like of everyone, by the number of their place.
+    priv statuses: Vec<protocol.Status> = everyones()
+    /// Where that player was in the last frame, and when.
+    priv last_place: Option<(f64, bsp.Vec3)> = .None
+}
+
+priv const MOST_PLAYERS: u64 = 32
+
+priv fn everyones() -> Vec<protocol.Status> { [protocol.Status {} for _ in 0..MOST_PLAYERS] }
+
+fn Viewer.new(is_whole_game: bool) -> Viewer {
+    Viewer { hears: if is_whole_game { qw.Listener.for_whole_game() } else { qw.Listener.new() }, is_whole_game }
+}
+
+/// Whoever watches the same recording from its start, through the same eyes.
+fn Viewer.anew(v: Viewer) -> Viewer { Viewer { watched: v.watched, ..Viewer.new(v.is_whole_game) } }
+
+/// Takes in what came at once, which `cuts` has the places of. There's at least one.
+fn Viewer.hear(mut v: Viewer, bytes: [u8], cuts: [Cut]) -> Vec<Told> fails { protocol.Error } {
+    let told: Vec<Told> = []
+    let all = qw.Heard { messages: [], sight: .None }
+    for cut in cuts {
+        let heard = v.hears.hear(cut.number, bytes[cut.from..cut.from + cut.len])?
+        if heard.sight is .Some(_) { all.sight = heard.sight }
+        for message in move heard.messages {
+            if cut.to is .Status { player } { v.note(player, message) }
+            if !v.is_for_viewer(cut.to) { continue }
+            match move message {
+                .Welcome(welcome) => v.start = .Some(qw.LevelStart.new(welcome))
+                .Sounds(names) => if v.start.take() is .Some(start) {
+                    let _ = start.add_sounds(names)
+                    v.start = .Some(start)
+                }
+                .Models(names) => if v.start.take() is .Some(start) {
+                    let is_last = names.next == 0
+                    if start.add_models(names) && is_last {
+                        // What came before is about the level before.
+                        let _ = v.listener.hear(std.mem.replace(mut all, qw.Heard { messages: [], sight: .None }), cut.seconds - v.began)
+                        told.push(v.enter(start.level(), cut.seconds)?)
+                    } else { v.start = .Some(start) }
+                }
+                other => all.messages.push(other)
+            }
+        }
+    }
+    let time = std.f64.clamp(cuts[0].seconds - v.began, 0.0, LONGEST_GAME)
+    if v.is_whole_game { v.choose(mut all.messages, time) }
+    told.append_move(v.listener.hear(all, time))
+    if v.is_whole_game { for one in mut told { v.face(mut one) } }
+    told
+}
+
+/// No recording lasts longer than this, in seconds.
+priv const LONGEST_GAME: f64 = 10_000_000.0
+
+priv fn Viewer.enter(mut v: Viewer, move level: qw.Level, seconds: f64) -> Told fails { protocol.Error } {
+    let .Some(far) = v.listener.enter(level) else { fail .Nonsense }
+    v.began = seconds
+    v.statuses = everyones()
+    v.last_place = .None
+    if v.watched is .Some(player) { v.listener.look_through(player, protocol.Status {}) }
+    .Level(far)
+}
+
+/// Whether messages for these players show. Those about one player's health and weapons are for whoever watches that one.
+priv fn Viewer.is_for_viewer(v: Viewer, to: demo.To) -> bool {
+    match to {
+        .All => true
+        .Some { players } => v.watched is .Some(player) && player < 32 && players >> player.to_u32() & 1 != 0
+        .One { player } | .Status { player } => v.watched is .Some(watched) && watched == player
+    }
+}
+
+/// Keeps what a message says about a player, for when somebody wants to see through their eyes.
+priv fn Viewer.note(mut v: Viewer, player: u8, message: qw.Message) {
+    if message is .Common(.Stat { stat, value }) && player.to_u64() < MOST_PLAYERS { qw.note_stat(mut v.statuses[player.to_u64()], stat, value) }
+}
+
+/// Sees to it that there's somebody to look through, if anyone plays. These recordings leave out how fast players are, but
+/// not where.
+priv fn Viewer.choose(mut v: Viewer, mut messages: Vec<qw.Message>, time: f64) {
+    if !(v.watched is .Some(watched) && v.listener.has_player(watched)) {
+        for message in messages {
+            if message is .Player(player) && v.listener.has_player(player.player) {
+                v.look_through(player.player)
+                break
+            }
+        }
+    }
+    for message in mut messages {
+        if message is .Player(player) && v.watched == .Some(player.player) {
+            let still = player.clone()
+            if v.last_place is .Some((before, place)) && time > before { still.velocity = still.origin.sub(place).scale((1.0 / (time - before)).to_f32()) }
+            v.last_place = .Some((time, still.origin))
+            message = .Player(still)
+        }
+    }
+}
+
+/// Has the picture look where the player does.
+priv fn Viewer.face(v: Viewer, mut one: Told) {
+    if one is .Snapshot(snapshot) && snapshot.gaze is .None { one = .Snapshot(Snapshot { gaze: v.listener.own_gaze(), ..snapshot.clone() }) }
+}
+
+priv fn Viewer.look_through(mut v: Viewer, player: u8) {
+    v.watched = .Some(player)
+    v.last_place = .None
+    v.listener.look_through(player, v.statuses.get_cloned(player.to_u64()) ?? protocol.Status {})
+}
+
+/// Goes on to the next player, or to the one with this name or number. It returns whose eyes those are, or none if there's
+/// nobody else.
+fn Viewer.watch(mut v: Viewer, whom: str) -> Option<str> {
+    if !v.is_whole_game { return .None }
+    let players = [i.to_u8() for i in 0..MOST_PLAYERS if v.listener.has_player(i.to_u8())]
+    let player = if whom.is_empty() { players.find({ i => i > (v.watched ?? 0) }) ?? players.get_cloned(0)? } else {
+        let number = std.num.parse_u64(whom) ?? MOST_PLAYERS
+        players.find({ i => i.to_u64() == number || v.listener.name_of(i) == whom })?
+    }
+    v.look_through(player)
+    .Some(v.listener.name_of(player))
+}

@@ -71,6 +71,7 @@ The tests have a server of their own, and lose, repeat and mix up packets on the
 | [guest.blood](guest.blood), [news.blood](news.blood) | A player's side, from the first question to the last packet, and what it has to say |
 | [prediction.blood](prediction.blood) | Where the player is before the server says so |
 | [channel.blood](channel.blood) | Packets with numbers, and what must arrive |
+| [level_start.blood](level_start.blood) | Puts together the names of a level's files, for a player who joins and for a recording |
 | [listener.blood](listener.blood) | Makes whole values of what a server says |
 | [sights.blood](sights.blood) | The things in sight, from what changed |
 | [message.blood](message.blood) | What a server says |

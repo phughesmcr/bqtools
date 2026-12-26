@@ -7,12 +7,14 @@ namespace play
 struct Film {
     name: str
     priv bytes: Vec<u8>
-    /// Where each message is among those.
-    priv cuts: Vec<Cut> = []
+    /// What's in those, and which comes next.
+    priv cuts: Vec<Cut>
     priv next: u64 = 0
     priv has_weapon_numbers: bool
     /// The track of music that it plays all the time, whatever the level asks for.
     priv track: Option<u8>
+    /// Makes sense of what a recording from QuakeWorld says. Without this, it's one of Quake's, and the listener does.
+    priv viewer: Option<Viewer>
     priv listener: QuakeListener
     priv queue: Queue = Queue {}
     /// Where the screen is, in the level's time, and when it got there by the clock on the wall.
@@ -29,14 +31,6 @@ struct Film {
     timing: Option<Timing> = .None
 }
 
-/// A message in the file.
-@derive(Copy)
-priv struct Cut {
-    from: u64
-    len: u64
-    angles: bsp.Vec3
-}
-
 /// How fast this machine shows a recording that doesn't wait for the clock.
 @derive(Copy)
 struct Timing {
@@ -48,20 +42,19 @@ struct Timing {
 /// it was.
 priv const LONGEST_PAUSE: f64 = 0.25
 
-fn Film.new(name: str, move bytes: Vec<u8>, has_weapon_numbers: bool, now: f64) -> Film fails { demo.Error } {
-    let cuts: Vec<Cut> = []
-    let reader = demo.Reader.new(bytes)?
-    loop {
-        let next = reader.next() catch { error =>
-            // One that broke off, as when an engine crashes, plays up to there.
-            if cuts.is_empty() { fail error } else { break }
-        }
-        let .Some(frame) = next else { break }
-        let len = frame.messages.len()
-        cuts.push(Cut { from: bytes.len() - reader.remaining() - len, len, angles: frame.angles })
-    }
-    let track: Option<u8> = if reader.track is .Some(number) { .Some(number.to_u8()) } else { .None }
-    Film { name: name.clone(), bytes, cuts, track, has_weapon_numbers, listener: QuakeListener.new(has_weapon_numbers), moved: now }
+fn Film.new(name: str, kind: FilmKind, move bytes: Vec<u8>, has_weapon_numbers: bool, now: f64) -> Film fails { demo.Error } {
+    let track: Option<u8> = if kind == .Dem && demo.Reader.new(bytes)?.track is .Some(number) { .Some(number.to_u8()) } else { .None }
+    let cuts = cuts_in(bytes, kind)?
+    let viewer: Option<Viewer> = if kind == .Dem { .None } else { .Some(Viewer.new(kind == .Mvd)) }
+    Film { name: name.clone(), bytes, cuts, track, has_weapon_numbers, viewer, listener: QuakeListener.new(has_weapon_numbers), moved: now }
+}
+
+/// Starts over, as if nobody had heard anything of it.
+priv fn Film.rewind(mut f: Film) {
+    f.next = 0
+    f.passed = 0.0
+    f.listener = QuakeListener.new(f.has_weapon_numbers)
+    if f.viewer.take() is .Some(viewer) { f.viewer = .Some(viewer.anew()) }
 }
 
 /// Lets time pass, unless the recording is held.
@@ -101,18 +94,20 @@ fn Film.gaze_at(f: Film, now: f64) -> qcvm.Vec3 { as_qcvm(f.gaze.at(now).angles)
 /// When the next thing is due by the clock on the wall.
 fn Film.next_change(f: Film) -> f64 { if f.timing is .None && f.queue.shown is .Some(shown) { f.moved + (shown - f.time) / f.speed } else { 0.0 } }
 
-/// What the next message says. At the end, or where it makes no sense any more, that's that it's over.
+/// What the next messages say, up to the last that came at the same time. At the end, or where they make no sense any more,
+/// that's that it's over.
 priv fn Film.read(mut f: Film) -> Vec<Told> {
-    if f.next == f.cuts.len() { return [.Over { why: "" }] }
-    let cut = f.cuts[f.next]
-    f.next += 1
-    let told = f.listener.hear(f.bytes[cut.from..cut.from + cut.len]) ?? return [.Over { why: "" }]
+    let first = f.next
+    if first == f.cuts.len() { return [.Over { why: "" }] }
+    let cut = f.cuts[first]
+    while f.next < f.cuts.len() && f.cuts[f.next].number == cut.number { f.next += 1 }
+    let told = f.hear(first) catch { error => return [.Over { why: "The recording goes no further: ${error.message()}" }] }
     let gaze = angles_in(cut.angles)
     let seen: Vec<Told> = []
     for one in move told {
         match move one {
             .Snapshot(snapshot) => {
-                snapshot.gaze = .Some(gaze)
+                if snapshot.gaze is .None { snapshot.gaze = .Some(gaze) }
                 if f.track is .Some(track) {
                     snapshot.events = [if event is .Music { to, .. } { .Music { to, track, next: track } } else { event.clone() } for event in snapshot.events]
                 }
@@ -124,15 +119,30 @@ priv fn Film.read(mut f: Film) -> Vec<Told> {
     seen
 }
 
+/// Has somebody make sense of what's between `first` and the next message.
+priv fn Film.hear(mut f: Film, first: u64) -> Vec<Told> fails { protocol.Error } {
+    let .Some(viewer) = f.viewer.take() else {
+        let cut = f.cuts[first]
+        return f.listener.hear(f.bytes[cut.from..cut.from + cut.len])?
+    }
+    let told = try viewer.hear(f.bytes, f.cuts[first..f.next])
+    f.viewer = .Some(viewer)
+    told?
+}
+
+/// Looks through another player's eyes: `Viewer.watch`.
+fn Film.look_through(mut f: Film, whom: str) -> Option<str> {
+    let .Some(viewer) = f.viewer.take() else { return .None }
+    let name = viewer.watch(whom)
+    f.viewer = .Some(viewer)
+    name
+}
+
 /// Goes to a place in the recording, so many seconds after its start. What's due next is how everything is there.
 fn Film.jump(mut f: Film, to: f64) {
     let goal = std.f64.max(to, 0.0)
     let is_back = goal < f.passed
-    if is_back {
-        f.next = 0
-        f.passed = 0.0
-        f.listener = QuakeListener.new(f.has_weapon_numbers)
-    }
+    if is_back { f.rewind() }
     let level: Option<FarLevel> = .None
     let last: Option<Snapshot> = .None
     let time: Option<f64> = if is_back { .None } else { f.queue.shown }
