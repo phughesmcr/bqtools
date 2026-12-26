@@ -39,7 +39,7 @@ A time is any clock in seconds that only goes forward, and nothing here reads on
 
 | Folder | |
 |---|---|
-| [session/](session/session.blood) | A game that goes on, [the way to another level](session/trip.blood) and [the task for that](session/travel.blood), [what a server gives for it](session/supplies.blood), and what each key does to it. [The game's own program for players](session/program.blood) |
+| [session/](session/session.blood) | A game that goes on, [the way to another level](session/trip.blood) and [the task for that](session/travel.blood), [what a server gives for it](session/supplies.blood), what each key does to it, [the lines typed at the console](session/history.blood), and [the game's own program for players](session/program.blood) |
 | [keys/](keys/keyboard.blood) | Which keys are down, and [what they do at first](keys/defaults.blood) |
 | [commands/](commands/commands.blood) | What the console runs, saves and configs |
 | [net/](net/told.blood) | What a game that runs elsewhere tells, [the connection to it](net/link.blood), and [recordings](net/film.blood) |
