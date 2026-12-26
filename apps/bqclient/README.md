@@ -256,14 +256,19 @@ The game runs in 72 frames a second. The view goes on between them: whatever mov
 | `view_cols`, `view_rows` | 120, 38 | How large the view is at most, in cells. 0 is as large as the terminal |
 | `view_maxfps` | 60 | How many pictures a second at most |
 | `fov` | 90 | How many degrees a picture of 4 by 3 shows from left to right |
+| `fov_adapt` | 1 | With 0, `fov` is all that you see from left to right, however wide the picture is. So a wide one shows less above and below |
 | `zoom_fov` | 30 | The same while you look closer: `+zoom` does that as long as its key is down, and `togglezoom` until you say it again. You turn as much slower meanwhile |
 | `chase_active` | 0 | 1 looks at you from behind, over your shoulder or your head |
 | `chase_back`, `chase_right`, `chase_up` | 100, 0, 16 | How far that camera is from your eyes, if there's room |
 | `r_drawviewmodel` | 1 | Whether the weapon in your hand shows. Between 0 and 1 you can look through it |
 | `r_viewmodel_fov` | 90 | The field of view that the weapon is drawn for, whatever `fov` is, so that a wide view doesn't draw it out. 0 is as `fov` |
+| `cl_gun_fovscale` | 1 | 0 does the same as `r_viewmodel_fov 0`. It's QuakeSpasm's name for that |
 | `cl_gun_x`, `cl_gun_y`, `cl_gun_z` | 0, 0, 0 | How far it's moved to the right, up and ahead, in units |
 | `cl_bob` | 0.02 | How far you bob up and down when you walk. 0 keeps the view level |
+| `cl_bobcycle`, `cl_bobup` | 0.6, 0.5 | How many seconds two steps take, and how much of that is on the way up. `cl_bobcycle 0` keeps the view level too |
 | `cl_rollangle` | 2 | How many degrees the view tilts when you step to the side |
+| `v_gunkick` | 2 | How your own shots kick the view: 0 not at all, 1 at once as in Quake, and 2 smoothly |
+| `scr_ofsx`, `scr_ofsy`, `scr_ofsz` | 0, 0, 0 | How far the camera is ahead of your eyes, to their right and above them. That's for pictures and films, so it does nothing with others in the game |
 | `r_enhancedmodels` | 1 | Whether monsters and items look as in the rerelease of Quake, if the game has its newer models, or an `.md3` beside the old one. What a mod brings itself always wins over that |
 | `r_dynamic` | 1 | Whether explosions, shots, rockets and powers light up what's around them |
 | `gl_texturemode` | nn | How sharp textures are: `nn` is sharp, `ll` is smooth, and `nll` is sharp near by and smooth far away. [render](../../pkg/render/README.md#smooth-textures) has them all |

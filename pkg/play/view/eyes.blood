@@ -4,25 +4,49 @@
 /// The player's eyes: how they move with the body, tilt, and bob while walking. The numbers are Quake's.
 namespace play
 
-/// How the view goes along with the player, after the settings `cl_bob`, `cl_rollangle` and `v_idlescale` of Quake.
+/// How the view goes along with the player, after the settings `cl_bob`, `cl_bobcycle`, `cl_bobup`, `cl_rollangle` and
+/// `v_idlescale` of Quake, and `v_gunkick` of QuakeSpasm.
 @derive(Copy)
 pub struct Gait {
     /// How far the eyes go up and down in walking, for each unit per second.
     pub bob: f32 = 0.02
+    /// How long two steps take, in seconds. At 0 nothing bobs.
+    pub cycle: f32 = 0.6
+    /// How much of that time they are above the middle.
+    pub up: f32 = 0.5
     /// How far the view tilts for someone who goes sideways, in degrees.
     pub tilt: f32 = 2.0
     /// How far it sways all the time. Mods use that for somebody who is dazed.
     pub sway: f32 = 0.0
+    pub kick: ShotKick = .Smooth
+}
+
+/// How a shot throws the view.
+@derive(Copy, Eq, Show)
+pub enum ShotKick {
+    Never
+    /// As the game's frames say, one after another.
+    AtOnce
+    /// Evenly from one of them to the next.
+    Smooth
 }
 
 /// The most of each that still shows a level.
 priv const MOST_BOB: f32 = 0.05
+priv const LONGEST_BOB: f32 = 60.0
 priv const MOST_TILT: f32 = 45.0
 priv const MOST_SWAY: f32 = 1000.0
 
 /// The same, within limits. FTEQW has that one for the bob.
 pub fn Gait.limited(g: Gait) -> Gait {
-    Gait { bob: std.f32.clamp(g.bob, 0.0, MOST_BOB), tilt: std.f32.clamp(g.tilt, -MOST_TILT, MOST_TILT), sway: std.f32.clamp(g.sway, -MOST_SWAY, MOST_SWAY) }
+    Gait {
+        bob: std.f32.clamp(g.bob, 0.0, MOST_BOB)
+        cycle: std.f32.clamp(g.cycle, 0.0, LONGEST_BOB)
+        up: std.f32.clamp(g.up, 0.0, 1.0)
+        tilt: std.f32.clamp(g.tilt, -MOST_TILT, MOST_TILT)
+        sway: std.f32.clamp(g.sway, -MOST_SWAY, MOST_SWAY)
+        kick: g.kick
+    }
 }
 
 /// How the view points for a sway of 1: each angle goes so many degrees to both sides, and so many radians on in a second.
@@ -41,9 +65,6 @@ priv const TILT_RATE: f32 = 20.0
 
 /// How someone sees who lies dead on the floor.
 priv const DEAD_TILT: f32 = 80.0
-
-/// How long two steps take, in seconds.
-priv const BOB_TIME: f64 = 0.6
 
 /// Nobody bobs more for going faster than this.
 priv const BOB_SPEED: f32 = 400.0
@@ -109,6 +130,8 @@ pub struct Eyes {
     priv tilt: f32 = 0.0
     priv bob: f32 = 0.0
     pub gait: Gait = Gait {}
+    /// How far a shot kicked the view when they were last asked for.
+    priv kicked: bsp.Vec3
     priv flinch: Flinch = Flinch {}
     /// How long the player has walked in all.
     priv walked: f64 = 0.0
@@ -122,7 +145,7 @@ priv fn pose_of(view: qcserver.View) -> Pose { Pose.new(view.camera.eye, view.st
 /// Those of someone who sees this at `time`.
 pub fn Eyes.new(view: qcserver.View, player: qcvm.Entity, time: f64) -> Eyes {
     let motion = Motion.still(pose_of(view))
-    let eyes = Eyes { motion, velocity: qcvm.ZERO, is_dead: false, is_on_ground: true, are_own: true, time, height: motion.at(time).place.z }
+    let eyes = Eyes { motion, velocity: qcvm.ZERO, is_dead: false, is_on_ground: true, are_own: true, time, kicked: bsp.vec3(0.0, 0.0, 0.0), height: motion.at(time).place.z }
     eyes.see(view, player, time)
     eyes
 }
@@ -153,13 +176,18 @@ pub fn Eyes.hit(mut e: Eyes, view: qcserver.View, player: qcvm.Entity, taken: i3
 pub fn Eyes.look(mut e: Eyes, angles: qcvm.Vec3, is_still: bool, body: Option<OwnBody>, time: f64) -> Pose {
     let passed = std.f64.max(time - e.time, 0.0)
     e.time = time
-    let Pose { place, angles: kick } = e.motion.at(time)
+    let place = e.motion.at(time).place
+    e.kicked = match e.gait.kick {
+        .Never => bsp.vec3(0.0, 0.0, 0.0)
+        .AtOnce => e.motion.end().angles
+        .Smooth => e.motion.at(time).angles
+    }
     if e.are_own && !is_still && body is .Some(own) {
         place = as_bsp(own.place).add(bsp.vec3(0.0, 0.0, own.eye_height))
         e.velocity = own.velocity
         e.is_on_ground = own.is_on_ground
     }
-    let pose = Pose { place: place.add(bsp.vec3(ASIDE, ASIDE, ASIDE)), angles: as_bsp(angles).add(kick) }
+    let pose = Pose { place: place.add(bsp.vec3(ASIDE, ASIDE, ASIDE)), angles: as_bsp(angles).add(e.kicked) }
     if is_still || !e.are_own { return pose }
     if e.gait.sway != 0.0 { pose.angles = pose.angles.add(sway_at(time).scale(e.gait.sway)) }
     e.tilt_to(angles, passed.to_f32())
@@ -191,9 +219,17 @@ priv fn Eyes.climb(mut e: Eyes, z: f32, passed: f32) {
 /// Bobs up and down. In the air the eyes stay as they are.
 priv fn Eyes.walk(mut e: Eyes, passed: f64) {
     e.walked += passed
-    let cycle = (e.walked / BOB_TIME * 2.0 * std.f64.PI).sin().to_f32()
     let speed = (e.velocity.x * e.velocity.x + e.velocity.y * e.velocity.y).sqrt()
-    e.bob = std.f32.min(speed, BOB_SPEED) * e.gait.bob * (0.3 + 0.7 * cycle)
+    e.bob = std.f32.min(speed, BOB_SPEED) * e.gait.bob * e.gait.height_at(e.walked)
+}
+
+/// How high the eyes are for a bob of 1, after walking for so long.
+priv fn Gait.height_at(g: Gait, walked: f64) -> f32 {
+    if g.cycle <= 0.0 { return 0.0 }
+    let (steps, up) = (walked / g.cycle.to_f64(), g.up.to_f64())
+    let part = steps - steps.floor()
+    let turn = if part < up { part / up } else { 1.0 + (part - up) / (1.0 - up) }
+    0.3 + 0.7 * (turn * std.f64.PI).sin().to_f32()
 }
 
 /// The head of a player whom a camera follows: it doesn't bob, tilt or flinch. It's nobody's if the player sees from somewhere
@@ -207,7 +243,7 @@ pub fn Eyes.steady(e: Eyes, look: Pose, angles: qcvm.Vec3) -> Option<Pose> {
 /// There's no hand where the player sees from somewhere else.
 pub fn Eyes.hand(e: Eyes, look: Pose) -> Option<Pose> {
     if !e.are_own { return .None }
-    let angles = look.angles.sub(e.motion.at(e.time).angles)
+    let angles = look.angles.sub(e.kicked)
     let ahead = as_bsp(qcvm.Axes.from_angles(as_qcvm(angles)).forward)
     .Some(Pose { place: look.place.add(ahead.scale(e.bob * REACH)), angles })
 }
