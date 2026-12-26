@@ -26,6 +26,8 @@ Once the scene is ready, a face's light depends on no other face, so it's the sa
 |---|---|
 | [level.blood](level.blood) | Lights a whole level |
 | [standard.blood](standard.blood) | Whose way it's done: this package's own, or that of id's `light` |
+| [customs.blood](customs.blood) | What the tool of each game does in its own way |
+| [kinds.blood](kinds.blood) | What a face is: water, sky, glass or a fence |
 | [scene.blood](scene.blood) | What it takes to light any face: the options, the lamps and the tree |
 | [face.blood](face.blood) | Lights one face, with a layer for each style |
 | [rays.blood](rays.blood) | What one lamp or sun gives to each place on a face |
@@ -41,9 +43,11 @@ Once the scene is ready, a face's light depends on no other face, so it's the sa
 | [sieve.blood](sieve.blood) | What is solid in the world and lets light through all the same |
 | [sides.blood](sides.blood) | Which solid parts of the tree that is, by their faces |
 | [lamps.blood](lamps.blood) | The entities that give light, and how they fade with distance |
+| [quake2.blood](quake2.blood), [half_life.blood](half_life.blood) | The same where Quake II and Half-Life have keys of their own |
 | [spread.blood](spread.blood) | Lamps that are as big as a ball |
 | [suns.blood](suns.blood) | Suns and the glow of the sky, as the ways that their light comes from |
 | [panels.blood](panels.blood) | Faces that give light, such as lava |
+| [shine.blood](shine.blood) | Faces that shine all over, in Quake II and Half-Life |
 | [walls.blood](walls.blood) | Faces that throw light back, cut into parts |
 | [sight.blood](sight.blood) | Which of those parts a place sees when it looks around |
 | [bounce.blood](bounce.blood) | How much light each part throws back, and what a face gets of it |
@@ -183,6 +187,33 @@ A sun shines the same way everywhere, on each place from which the first thing i
 A lamp with `_sun` is a sun too, with the lamp's `light`, `_color`, `style`, `_anglescale` and `_dirt`. It shines at its `target`, or by its `mangle`, or at the middle of the map, and `_deviance` makes it soft. With `_sunlight2` or `_sunlight3` it's the glow of the sky.
 
 A soft sun shines from 64 places on its disc, and the sky from 65 on its dome.
+
+## Other games
+
+Mappers set their lamps by what the tool of their game makes of them, so `level.game` decides about some numbers. Hexen II was lit with Quake's `light`, and is the same here. In the other two, light falls on a slanted wall as in nature, with an `_anglescale` of 1, and walls throw it back up to 8 times unless the world has a `_bounce`. All keys in this file count in every game, and these are for one:
+
+| Quake II | |
+|---|---|
+| A texture with the bit for light | Its faces shine, as brightly as its number in the level says, in the colour of its picture |
+| `_cone` | How many degrees a spotlight has from its middle to its edge: 10 if there's none |
+| `light_spot` | Shines along its `angle` if it has no target. -1 is up, and -2 is down |
+| `_minlight`, `_maxlight` | Count in 128ths, so 1 is half as bright as can be |
+| Glass | Lets 67% or 34% of the light through, by its bits. It's lit from behind too |
+
+| Half-Life | |
+|---|---|
+| `_light` | Red, green, blue, and how bright that is. It fades with the square of the distance, and twice the number is 8 times the light |
+| `_fade`, `_falloff` | Makes it fade sooner, or with the distance if it's 1 |
+| `_cone`, `_cone2` | Where a spotlight starts to fade and where it ends, in degrees from its middle |
+| `angles`, `pitch`, `angle` | Where a `light_spot` or a `light_environment` points |
+| `light_environment` | The sun, and the glow of the sky: `_light`, `_diffuse_light` and `_spread`. Only the first one counts |
+| `info_texlights` | Textures that shine, with a key for each. `Options.glows` has those of a `lights.rad` |
+
+A level of Half-Life whose lamps have a `light` or a `delay` is for ericw-tools, and is lit in Quake's way, without `light_environment`.
+
+A face that shines is cut into parts of up to 64 units, and each lights what's in front of it as a flat piece of its size. Doors and other models that shine only light themselves.
+
+Quake II's levels have only the names of their textures, and Half-Life's can leave the pictures in a WAD. `Options.pictures` takes them, and `Options.palette` the 256 colours of Quake II's. Without pictures all is grey, and fences have no holes. In both games light has colours in the level itself, so `Lit.colours` is always empty.
 
 ## Models
 
@@ -331,10 +362,18 @@ What it does otherwise than ericw-tools:
 - **A lamp with `delay` 4** lights no wall that is turned away from it. There, it lights the upper edge of one if nothing is between the two.
 - **A sun's masks** do nothing, as there, but here there's a warning.
 - **Curved walls** have no seam where more than two faces meet: all that are smooth with each other look the same way there. There, each face adds up only those that it's smooth with itself, so two that meet can look different ways.
+- **Lamps of Quake II and Half-Life** are as bright as from the games' own tools. ericw-tools lights Half-Life's levels as Quake's, and in Quake II it halves the difference that the angle of a wall makes, throws light back once and dims faces that shine.
 - **A wall that the compiler cut** has the same light as a whole one. There, the size of each piece counts by itself, so the light of a pillar depends on where the tree cuts it.
 - **Places beyond an edge** go as far round it as they were beyond it. There, they fall straight onto the next face, so they end up closer to the edge.
 - **The flat sides of a pillar** throw no shadow on themselves. There, the side that light goes on to can be black, and the light ends at the edge.
 - **`_phong_angle_concave`** makes a wall smooth by itself. There, it does nothing without `_phong`.
+
+What it does otherwise than Quake II's `qrad3`, and Half-Life's tools:
+
+- **Bright light** can be as bright as a byte. `qrad3` stops at 196, which leaves flat spots under lamps. A `_maxlight` of 1.53 in the world does the same.
+- **Bounced light** comes from what each sample sees, as in the other games. There, each part of a wall is one lamp, and light can stop at the edges of those parts.
+- **Black** is black. `qrad3` makes no sample darker than 1.
+- **Places in a wall**, and the sides of closed doors, get light as in Quake's levels.
 
 [COMPARED.md](COMPARED.md) says how far apart the light of the three is, with id's levels and others.
 
@@ -351,6 +390,6 @@ The light of lamps, suns and surfaces was compared with that of ericw-tools, and
 
 ## What isn't there yet
 
-- Surfaces that give light from all over them, as in Quake 2 (`_surface_radiosity`), and groups of them (`_surflight_group`)
+- Surfaces that give light from all over them in Quake (`_surface_radiosity`), and groups of them (`_surflight_group`)
 - The colour of glass in the light behind it
 - Shadows of what players go through and is part of the world, if it's neither a fence nor glass

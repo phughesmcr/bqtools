@@ -22,6 +22,9 @@ pub struct Tree {
     cuts: Vec<Cut>
     /// The first cut, or what fills a level without any.
     root: i32
+    /// In Quake II, one solid part can have the sky on one side and a wall on another. For each cut that leads to such a
+    /// part, these are the faces of the sky on that cut, if there are any.
+    skies: Map<u32, Vec<Pane>> = Map.new()
 }
 
 @derive(Copy)
@@ -42,7 +45,63 @@ pub fn Tree.from_level(l: bsp.Level, standard: Standard = .Bqlight) -> Tree {
     let root = if l.models.is_empty() { FIRST_LEAF } else { child(l, l.models[0].root) }
     let t = Tree { last_dark: if standard == .Light { SOLID } else { SKY }, cuts, root }
     t.cut_off_shared()
+    if l.game == .Quake2 { t.find_skies(l) }
     t
+}
+
+/// Turns what's behind the sky from solid into sky. The levels of Quake II only say it of faces.
+priv fn Tree.find_skies(mut t: Tree, l: bsp.Level) {
+    if l.models.is_empty() { return }
+    let first = l.models[0].first_face.to_u64()
+    let faces = first..std.num.min(first + l.models[0].face_count.to_u64(), l.faces.len())
+    let skies: Set<u64> = Set.new()
+    let on_cut: Map<u32, Vec<Pane>> = Map.new()
+    let walls: Vec<(u32, u64)> = []
+    let leads: Vec<(u32, u64)> = []
+    for face in faces {
+        let .Some(f) = Leaning.of(l, t, face) else { continue }
+        let cut = f.cut.to_u32()
+        let sides = [side for (side, _) in t.sides_behind(f) if t.end_at(side) == SOLID]
+        if !is_of_sky(l, face) {
+            for side in sides { walls.push((cut, side)) }
+            continue
+        }
+        for side in sides {
+            skies.insert(side)
+            leads.push((cut, side))
+        }
+        let panes = on_cut.lookup(cut) ?? []
+        panes.push(read_pane(l, l.faces[face], ZERO, .None))
+        on_cut.insert(cut, panes)
+    }
+    if skies.is_empty() { return }
+    let mixed: Set<u64> = Set.new()
+    for (_, side) in walls { if skies.contains(side) { mixed.insert(side) } }
+    for (cut, side) in walls { if mixed.contains(side) { leads.push((cut, side)) } }
+    for (cut, side) in leads { if mixed.contains(side) && !t.skies.contains(cut) { t.skies.insert(cut, on_cut.lookup(cut) ?? []) } }
+    for side in skies.items_view() { t.fill(side, SKY) }
+}
+
+/// Whether what a line met is the sky, if it came through that cut into a part with some.
+fn Tree.is_sky(t: Tree, cut: i32, at: bsp.Vec3) -> bool {
+    if t.skies.is_empty() { return true }
+    // What starts in there is in a wall.
+    if cut < 0 { return false }
+    let .Some(panes) = t.skies.get_view(cut.to_u32()) else { return true }
+    panes.any { pane => pane.has(at, SEAM) }
+}
+
+/// Leaves the bits of those lines that really met the sky.
+priv fn Tree.sift(t: Tree, sky: u32, starts: Ways, ray: bsp.Vec3, share: simd<f32, 4>, cut: simd<i32, 4>) -> u32 {
+    if sky == 0 || t.skies.is_empty() { return sky }
+    let (x, y, z) = (starts.x.to_array(), starts.y.to_array(), starts.z.to_array())
+    let (far, cuts) = (share.to_array(), cut.to_array())
+    let left = sky
+    for k in 0..4 {
+        if (sky >> k.to_u32()) & 1 == 0 { continue }
+        if !t.is_sky(cuts[k], bsp.vec3(x[k], y[k], z[k]).add(ray.scale(far[k]))) { left &= ~(1u32 << k.to_u32()) }
+    }
+    left
 }
 
 /// Leaves a cut to the first of those that lead to it, and gives the others an open leaf. Only a damaged level shares
@@ -77,7 +136,7 @@ pub fn Tree.from_model(l: bsp.Level, model: u64, offset: bsp.Vec3) -> Tree {
     let waiting: Vec<(bsp.Child, Option<(u64, bool)>)> = [(l.models[model].root, .None)]
     while waiting.try_pop() is .Some((part, parent)) {
         let here = match part {
-            .Leaf(i) => if l.leaves[i.to_u64()].contents == bsp.EMPTY { FIRST_LEAF } else { SOLID }
+            .Leaf(i) => if l.game.matter(l.leaves[i.to_u64()].contents) == .Empty { FIRST_LEAF } else { SOLID }
             .Node(i) => {
                 // In a damaged level, nodes that share their children could go on for ever.
                 if t.cuts.len() >= l.nodes.len() { return t }
@@ -107,9 +166,9 @@ priv fn cut(l: bsp.Level, n: bsp.Node, front: i32, back: i32) -> Cut {
 priv fn child(l: bsp.Level, c: bsp.Child) -> i32 {
     match c {
         .Node(i) => i.to_i32()
-        .Leaf(i) => match l.leaves[i.to_u64()].contents {
-            bsp.SOLID => SOLID
-            bsp.SKY => SKY
+        .Leaf(i) => match l.game.matter(l.leaves[i.to_u64()].contents) {
+            .Solid => SOLID
+            .Sky => SKY
             _ => FIRST_LEAF - i.to_i32()
         }
     }
@@ -362,7 +421,7 @@ priv fn Tree.first_met(t: Tree, start: i32, starts: Ways, middle: bsp.Vec3, ray:
             share = std.simd.f32x4.select(these, now.enter, share)
             from = std.simd.i32x4.select(these, through, from)
         }
-        let .Some(next) = waiting.try_pop() else { return Met { sky, anything: ~open, share, cut: from } }
+        let .Some(next) = waiting.try_pop() else { return Met { sky: t.sift(sky, starts, ray, share, from), anything: ~open, share, cut: from } }
         now = Stretch { lines: next.stretch.lines & open, ..next.stretch }
         through = next.cut
     }
@@ -413,7 +472,9 @@ pub fn Tree.cut_along(t: Tree, place: bsp.Vec3, normal: bsp.Vec3) -> Option<u64>
 fn Tree.nothing() -> Tree { Tree { last_dark: SOLID, cuts: [], root: FIRST_LEAF } }
 
 /// Makes a side of a cut solid. Its number is twice that of the cut, and one more for the back.
-fn Tree.close(mut t: Tree, side: u64) { if side % 2 == 0 { t.cuts[side / 2].front = SOLID } else { t.cuts[side / 2].back = SOLID } }
+fn Tree.close(mut t: Tree, side: u64) { t.fill(side, SOLID) }
+
+priv fn Tree.fill(mut t: Tree, side: u64, part: i32) { if side % 2 == 0 { t.cuts[side / 2].front = part } else { t.cuts[side / 2].back = part } }
 
 /// How many cuts there are.
 pub fn Tree.size(t: Tree) -> u64 { t.cuts.len() }

@@ -17,6 +17,29 @@ Quake's levels were lit in 1996 with id's `light -extra`. All 38 of them, lit ag
 
 The furthest off is dm2, with 98.9%. [bqlight](../../apps/bqlight/README.md) compares, as [the README](README.md#is-it-right) shows.
 
+## With Hexen II's and Quake II's levels
+
+The levels of the two demos were lit with the games' own tools. Hexen II's come out nearly as they were with `.Light`, without `-extra`:
+
+| Level | Samples | At most 4 apart |
+|---|---|---|
+| demo1 | 189739 | 99.9% |
+| demo2 | 291393 | 99.8% |
+| demo3 | 154830 | 99.9% |
+| ravdm1 | 140307 | 99.9% |
+
+For Quake II, there's no second way that does it all as `qrad3` did. This is the normal one, and then with a `_maxlight` of 1.53 in the world, as `qrad3` has nothing brighter than 196:
+
+| Level | Samples | At most 4 apart | At most 16 | Brighter here by | With the limit: at most 4 | At most 16 | Brighter by |
+|---|---|---|---|---|---|---|---|
+| demo1 | 572613 | 72.6% | 91.0% | 3.3 | 77.2% | 94.7% | 1.5 |
+| demo2 | 707454 | 67.9% | 88.2% | 4.4 | 76.0% | 94.7% | 1.4 |
+| demo3 | 751992 | 75.1% | 92.6% | 2.4 | 79.5% | 95.7% | 1.0 |
+
+Without any light that walls throw back, only 32.9% of demo2 would be at most 4 apart, and with one bounce instead of eight 73.9%, both with the limit. In the faces that are furthest off, `qrad3` has a straight dark edge across the light of the sky, where one part of a wall sees it and the next one doesn't. ericw-tools' own light has 20.1% at most 4 apart from `qrad3`'s in demo2.
+
+Half-Life has no free levels to compare with. Its numbers come from the source of its tools, and tests check a few that were worked out by hand. Nobody has compared a whole level yet.
+
 ## With ericw-tools
 
 This is compared with ericw-tools 2.0.0-alpha11 and its `-extra`. Of start, e1m1, e4m7, dm4 and dm2, 85 to 89% of the samples are at most 1 of 255 apart, and 92 to 95% at most 4. For what id's `light` doesn't have, each kind of light was compared by itself, with the others taken out of the level, and then all of a level's lamps, suns and least light together. Bounced light and dirt were taken out of those too:

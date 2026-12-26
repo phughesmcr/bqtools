@@ -21,6 +21,7 @@ pub struct Passages {
     /// The leaves around each lump of what light gets through, and for each leaf the numbers of those that it's next to.
     priv lumps: Vec<Vec<u32>> = []
     priv lumps_at: Vec<Vec<u32>> = []
+    priv clusters: Vec<Vec<u32>> = []
 }
 
 /// The leaves that light gets to, in a row like those of the table.
@@ -80,6 +81,7 @@ priv fn number_views(tree: Tree, sieve: Option<Sieve>, mut sources: [Source], mu
 
 /// The leaves next to the sky, where the light of suns comes in. It's `None` if the level is too strange to tell.
 priv fn leaves_at_sky(l: bsp.Level, tree: Tree) -> Option<Vec<u32>> needs { std.tasks.Tasks } {
+    if l.game == .Quake2 { return .Some([i.to_u32() for i in 1..l.leaves.len() if has_sky(l, l.leaves[i])]) }
     let skies = [leaf for leaf in l.leaves if leaf.contents == bsp.SKY]
     let found = std.tasks.par_map_dynamic(skies.view_of(), 4) { sky => tree.leaves_in(Box { low: sky.low, high: sky.high }.widened(AROUND), STEPS_FOR_LEAF) }
     let all: Vec<u32> = []
@@ -88,6 +90,11 @@ priv fn leaves_at_sky(l: bsp.Level, tree: Tree) -> Option<Vec<u32>> needs { std.
         all.append_copy(more)
     }
     .Some(all)
+}
+
+priv fn has_sky(l: bsp.Level, leaf: bsp.Leaf) -> bool {
+    for i in 0..leaf.mark_count { if is_of_sky(l, l.marks[(leaf.first_mark + i).to_u64()].to_u64()) { return true } }
+    false
 }
 
 /// All that light gets to from some leaves.
@@ -101,7 +108,7 @@ priv fn view_from(l: bsp.Level, passages: Passages, leaves: [u32]) -> View {
     while waiting.try_pop() is .Some(leaf) {
         if is_done[leaf.to_u64()] { continue }
         is_done[leaf.to_u64()] = true
-        read_row(l, leaf, mut row)
+        passages.read_row(l, leaf, mut row)
         for at in 0..size {
             let fresh = row[at] & ~v.row[at]
             if fresh == 0 { continue }
@@ -122,9 +129,38 @@ priv fn view_from(l: bsp.Level, passages: Passages, leaves: [u32]) -> View {
     v
 }
 
-/// What the table says of a leaf, and the leaf itself.
-priv fn read_row(l: bsp.Level, leaf: u32, mut row: [u8]) {
-    bsp.unpack_row(l.visibility, l.leaves[leaf.to_u64()].row, mut row)
+/// How many leaves have a place in a row, after leaf 0. In Quake II, all have, although the table is about clusters of them.
+priv fn seen_leaves(l: bsp.Level) -> u64 { if l.game == .Quake2 { l.leaves.len().saturating_sub(1) } else { l.models[0].visible_leaves.to_u64() } }
+
+/// The leaves of each cluster in Quake II.
+priv fn read_clusters(l: bsp.Level) -> Vec<Vec<u32>> {
+    let clusters: Vec<Vec<u32>> = []
+    if l.game != .Quake2 { return clusters }
+    for _ in 0..std.num.min(l.cluster_count(), l.leaves.len()) { clusters.push([]) }
+    for leaf in 1..l.leaves.len() {
+        if l.cluster(leaf) is .Some(at) { if at < clusters.len() { clusters[at].push(leaf.to_u32()) } }
+    }
+    clusters
+}
+
+/// What the table says of a leaf.
+priv fn unpack_leaf(l: bsp.Level, clusters: [Vec<u32>], leaf: u32, mut row: [u8]) {
+    if l.game != .Quake2 { return bsp.unpack_row(l.visibility, l.row(leaf.to_u64()), mut row) }
+    let seen: Vec<u8> = Vec.filled((clusters.len() + 7) / 8, 0)
+    bsp.unpack_row(l.visibility, l.row(leaf.to_u64()), mut seen)
+    for byte in mut row { byte = 0 }
+    for at in 0..clusters.len() {
+        if seen[at / 8] >> (at % 8).to_u8() & 1 == 0 { continue }
+        for other in clusters[at] {
+            let (i, bit) = bit_of(other)
+            row[i] |= bit
+        }
+    }
+}
+
+/// The same and the leaf itself.
+priv fn Passages.read_row(p: Passages, l: bsp.Level, leaf: u32, mut row: [u8]) {
+    unpack_leaf(l, p.clusters, leaf, mut row)
     if leaf == 0 { return }
     let (at, bit) = bit_of(leaf)
     if at < row.len() { row[at] |= bit }
@@ -140,10 +176,11 @@ priv struct Border {
 
 /// `None` if the level is too strange to tell.
 priv fn find_passages(l: bsp.Level, tree: Tree) -> Option<Passages> needs { std.tasks.Tasks } {
-    let count = std.num.min(l.models[0].visible_leaves.to_u64() + 1, l.leaves.len())
+    let count = std.num.min(seen_leaves(l) + 1, l.leaves.len())
+    let clusters = read_clusters(l)
     // Every border has a liquid on one side at least.
-    let filled = [i.to_u32() for i in 1..count if is_liquid(l.leaves[i].contents)]
-    let found = std.tasks.par_map_dynamic(filled.view_of(), 4) { leaf => find_borders(l, tree, leaf) }
+    let filled = [i.to_u32() for i in 1..count if is_filled(l, l.leaves[i].contents)]
+    let found = std.tasks.par_map_dynamic(filled.view_of(), 4) { leaf => find_borders(l, tree, clusters, leaf) }
     let borders: Vec<Border> = []
     for some in found {
         let .Some(more) = some else { return .None }
@@ -152,7 +189,7 @@ priv fn find_passages(l: bsp.Level, tree: Tree) -> Option<Passages> needs { std.
     // A table that was made for clear water has all that's seen through it already.
     let clear: Vec<(i32, i32)> = []
     for b in borders { if b.is_seen && !clear.contains(kinds(l, b)) { clear.push(kinds(l, b)) } }
-    let p = Passages { next: Vec.from_fn(l.leaves.len()) { _ => Vec.new<u32>() }, starts: Vec.filled((l.models[0].visible_leaves.to_u64() + 7) / 8, 0) }
+    let p = Passages { next: Vec.from_fn(l.leaves.len()) { _ => Vec.new<u32>() }, starts: Vec.filled((seen_leaves(l) + 7) / 8, 0), clusters }
     for b in borders {
         if clear.contains(kinds(l, b)) { continue }
         for (from, to) in [(b.from, b.to), (b.to, b.from)] {
@@ -185,19 +222,27 @@ priv fn Passages.add_lumps(mut p: Passages, l: bsp.Level, tree: Tree, v: Sieve) 
     true
 }
 
-priv fn is_liquid(contents: i32) -> bool { contents != bsp.EMPTY && contents != bsp.SOLID && contents != bsp.SKY }
+/// Whether there's water, or anything else that light goes through and that isn't air.
+priv fn is_filled(l: bsp.Level, contents: i32) -> bool { !(l.game.matter(contents) is .Empty | .Solid | .Sky) }
+
+/// What is in a leaf, as far as it matters to a table. Quake II has bits for other things too, such as the way water flows.
+priv fn kind_of(l: bsp.Level, leaf: bsp.Leaf) -> i32 {
+    if l.game != .Quake2 { return leaf.contents }
+    leaf.contents & (bsp.quake2.WINDOW | bsp.quake2.LAVA | bsp.quake2.SLIME | bsp.quake2.WATER)
+}
 
 /// What is on the two sides of a border, in the same order whichever way it goes.
 priv fn kinds(l: bsp.Level, b: Border) -> (i32, i32) {
-    let (from, to) = (l.leaves[b.from.to_u64()].contents, l.leaves[b.to.to_u64()].contents)
+    let (from, to) = (kind_of(l, l.leaves[b.from.to_u64()]), kind_of(l, l.leaves[b.to.to_u64()]))
     (std.num.min(from, to), std.num.max(from, to))
 }
 
-priv fn find_borders(l: bsp.Level, tree: Tree, from: u32) -> Option<Vec<Border>> {
+priv fn find_borders(l: bsp.Level, tree: Tree, clusters: [Vec<u32>], from: u32) -> Option<Vec<Border>> {
     let leaf = l.leaves[from.to_u64()]
     let near = tree.leaves_in(Box { low: leaf.low, high: leaf.high }.widened(AROUND), STEPS_FOR_LEAF)?
-    let v = View { row: Vec.filled((l.models[0].visible_leaves.to_u64() + 7) / 8, 0) }
+    let v = View { row: Vec.filled((seen_leaves(l) + 7) / 8, 0) }
     // Without a row of its own, it sees everything, which says nothing about water.
-    if leaf.row >= 0 { bsp.unpack_row(l.visibility, leaf.row, mut v.row) }
-    .Some([Border { from, to, is_seen: leaf.row >= 0 && v.has(to) } for to in near if to != 0 && l.leaves[to.to_u64()].contents != leaf.contents])
+    let has_row = l.row(from.to_u64()) >= 0
+    if has_row { unpack_leaf(l, clusters, from, mut v.row) }
+    .Some([Border { from, to, is_seen: has_row && v.has(to) } for to in near if to != 0 && kind_of(l, l.leaves[to.to_u64()]) != kind_of(l, leaf)])
 }

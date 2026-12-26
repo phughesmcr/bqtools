@@ -1,0 +1,121 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Follows patches.c and lightmap.c in Quake 2's qrad3. Copyright id Software and others: see COPYRIGHT.
+
+/// Faces that shine by themselves. In Quake II the level says which, and in Half-Life a list of textures does.
+///
+/// Each part of such a face lights what's in front of it as a flat piece of its size does, and not as a point.
+namespace light
+
+/// Faces are cut into parts at each multiple of this along the axes of the level.
+priv const SHINING_PART: f32 = 64.0
+
+/// How far in front of the face its light starts.
+priv const IN_FRONT: f32 = 1.0
+
+/// A texture whose faces shine. Half-Life's tools read these from a file called `lights.rad`.
+@derive(Eq, Show)
+pub struct Glow {
+    /// Capitals count as small letters.
+    pub texture: Vec<u8>
+    /// Red, green and blue, from 0 to 255 or more.
+    pub light: bsp.Vec3
+}
+
+/// The faces that shine.
+priv struct Shine {
+    /// How bright each of the level's faces is without other light, or nothing if none shines.
+    own: Vec<bsp.Vec3> = []
+    lamps: Vec<Lamp> = []
+    /// How many faces only light themselves, because there would be too many lamps.
+    left_out: u64 = 0
+}
+
+/// Reads a list of textures, one on each line: the name, and then `"r g b brightness"` or less of that, as for a lamp. Other
+/// lines are left out. Those that come later count for more.
+pub fn read_glows(text: [u8]) -> Vec<Glow> {
+    let glows: Vec<Glow> = []
+    let start: u64 = 0
+    while start < text.len() {
+        let end = start
+        while end < text.len() && text[end] != '\n' { end += 1 }
+        let line = text[start..end]
+        start = end + 1
+        let first = line.find_index({ c => c > ' ' }) ?? continue
+        let after = first
+        while after < line.len() && line[after] > ' ' { after += 1 }
+        add_glow(mut glows, line[first..after], line[after..])
+    }
+    glows
+}
+
+/// The same from an `info_texlights`, which has a key for each texture.
+priv fn find_glows(entities: [bsp.Entity], listed: [Glow]) -> Vec<Glow> {
+    let glows = [glow.clone() for glow in listed]
+    for e in entities {
+        if !std.bytes.eq(e.get("classname") ?? [], "info_texlights") { continue }
+        for pair in e.pairs { if !["classname", "origin"].any({ own => std.bytes.eq(pair.key, own) }) { add_glow(mut glows, pair.key, pair.value) } }
+    }
+    glows
+}
+
+priv fn add_glow(mut glows: Vec<Glow>, name: [u8], value: [u8]) {
+    let .Some(tint) = read_tint(value) else { return }
+    let texture = words.lower(name)
+    glows.retain { glow => glow.texture != texture }
+    glows.push(Glow { texture, light: tint.colour.scale(tint.brightness) })
+}
+
+/// What each face of the world is for others and for itself. Those of doors and other models give no light.
+priv fn read_shine(l: bsp.Level, pictures: bsp.Textures, customs: Customs, palette: [u8], glows: [Glow]) -> Shine {
+    let shine = Shine {}
+    if customs.shine == 0.0 || l.models.is_empty() { return shine }
+    let colours: Map<u32, bsp.Vec3> = Map.new()
+    let first = l.models[0].first_face.to_u64()
+    for face in first..std.num.min(first + l.models[0].face_count.to_u64(), l.faces.len()) {
+        let own = if customs.way == .Quake2 { quake2_glow(l, pictures, face, palette, mut colours) } else { listed_glow(l, face, glows) }
+        let most = brightest(own)
+        if most < customs.least_shine || most <= 0.0 { continue }
+        if shine.own.is_empty() { shine.own = Vec.filled(l.faces.len(), ZERO) }
+        // A light of its own isn't made brighter at the end, as that of lamps is.
+        shine.own[face] = own.scale(1.0 / customs.range)
+        let f = l.faces[face]
+        let corners = face_corners(l, f)
+        if most_parts(corners, SHINING_PART) > (MOST_COPIES - shine.lamps.len()).to_f32() { shine.left_out += 1; continue }
+        let normal = face_normal(l, f)
+        for (middle, area) in parts_of(corners, SHINING_PART) {
+            shine.lamps.push(Lamp {
+                place: middle.add(normal.scale(IN_FRONT)),
+                brightness: most * customs.shine * area.max(1.0),
+                colour: own.scale(1.0 / most),
+                falloff: .FromPiece,
+                area: area.max(1.0),
+                angle_scale: 1.0,
+                // The more the face turns away from a place, the less of it there is to see from there.
+                cone: .Some(Cone { way: normal, edge: 0.0, core: 1.0 }),
+            })
+        }
+    }
+    shine
+}
+
+/// The light of a face of Quake II, from its number in the level and the colour of its texture. `colours` has those that
+/// were worked out already.
+priv fn quake2_glow(l: bsp.Level, pictures: bsp.Textures, face: u64, palette: [u8], mut colours: Map<u32, bsp.Vec3>) -> bsp.Vec3 {
+    let info = l.tex_infos[l.faces[face].tex_info.to_u64()]
+    if info.flags & bsp.quake2.LIGHT == 0 || info.value <= 0 { return ZERO }
+    let shade = colours.lookup(info.texture) ?? own_colour(pictures, info.texture.to_u64(), palette, .Quake2) ?? UNKNOWN
+    colours.insert(info.texture, shade)
+    let most = brightest(shade)
+    // The colour counts twice, which makes it stronger.
+    if most == 0.0 { ZERO } else { bsp.vec3(shade.x * shade.x, shade.y * shade.y, shade.z * shade.z).scale(info.value.to_f32() / most) }
+}
+
+/// What `qrad3` takes for the colour of a texture that it can't find.
+priv const UNKNOWN: bsp.Vec3 = bsp.Vec3 { x: 0.5, y: 0.5, z: 0.5 }
+
+priv fn listed_glow(l: bsp.Level, face: u64, glows: [Glow]) -> bsp.Vec3 {
+    if glows.is_empty() || !takes_light(l, face) { return ZERO }
+    let name = words.lower(texture_name(l, face))
+    for glow in glows { if glow.texture == name { return glow.light } }
+    ZERO
+}

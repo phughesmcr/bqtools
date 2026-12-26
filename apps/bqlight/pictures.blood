@@ -1,0 +1,128 @@
+/// Finds the pictures of a level's textures where the level doesn't have them itself, and what else the light of its game
+/// needs from files.
+namespace bqlight
+
+/// What Quake II's level, or Half-Life's, leaves in files of its game.
+struct Finds {
+    pictures: Option<bsp.Textures> = .None
+    /// The colours that all pictures share, if they do.
+    palette: Vec<u8> = []
+    glows: Vec<light.Glow> = []
+    warnings: Vec<str> = []
+}
+
+/// The picture whose colours all of Quake II's have.
+priv const COLOUR_MAP: str = "pics/colormap.pcx"
+
+/// Which textures shine in Half-Life.
+priv const GLOWS: str = "lights.rad"
+
+/// Looks in the chosen folders, and then where the level is. A mod's folder is beside that of the game.
+fn find_files(level: bsp.Level, path: std.path.OsPath, chosen: [std.path.OsPath]) -> Finds needs { std.sys.Fs } {
+    let own = disk.game_folder(path)
+    let main = if level.game == .Quake2 { "../baseq2" } else { "../valve" }
+    let folders = disk.SearchPath { folders: chosen.to_vec() }
+    folders.folders.push(own.clone())
+    folders.folders.push(own.join_str(main))
+    match level.game {
+        .Quake2 => find_wals(level, folders)
+        .HalfLife => find_wads(level, path, folders)
+        _ => Finds {}
+    }
+}
+
+/// The names of the level's textures, where a missing one has none.
+priv fn texture_names(level: bsp.Level) -> Vec<str> {
+    Vec.from_fn(level.textures.len()) { i => if level.textures.get(i) is .Some(texture) { std.text.from_utf8_lossy(texture.name) } else { "" } }
+}
+
+priv fn find_wals(level: bsp.Level, folders: disk.SearchPath) -> Finds needs { std.sys.Fs } {
+    let names = texture_names(level)
+    let wanted: Set<str> = Set.new()
+    for name in names { if !name.is_empty() { let _ = wanted.insert(wal_path(name)) } }
+    let _ = wanted.insert(COLOUR_MAP.clone())
+    let files = folders.read(wanted)
+    let finds = Finds {}
+    if files.bytes.get_view(COLOUR_MAP) is .Some(picture) { finds.palette = palette_of(picture.view_of()) ?? [] }
+    let missing = names.count { name => !name.is_empty() && !files.bytes.contains(wal_path(name)) }
+    if missing > 0 { finds.warnings.push("$missing of ${names.len()} textures aren't in the game's folder, and count as grey") }
+    let shown = [std.bytes.of_str(name) for name in names]
+    let wals: Vec<Option<wad.Wal>> = []
+    for i in 0..names.len() { wals.push(wal_in(files, names[i])) }
+    let pictures: Vec<Option<bsp.Texture>> = []
+    for i in 0..names.len() {
+        pictures.push(texture_of(wals, shown, i))
+    }
+    finds.pictures = .Some(bsp.Textures.from_list(pictures))
+    finds
+}
+
+priv fn wal_in(files: disk.Files, name: str) -> Option<wad.Wal> from { files } {
+    let file = files.bytes.get_view(wal_path(name))?
+    wad.Wal.from_bytes(file.view_of())
+}
+
+priv fn texture_of(wals: [Option<wad.Wal>], names: [Vec<u8>], i: u64) -> Option<bsp.Texture> from { wals, names } {
+    if wals[i] is .Some(wal) { .Some(bsp.Texture { name: names[i], width: wal.width, height: wal.height, mips: wal.mips }) } else { .None }
+}
+
+priv fn wal_path(name: str) -> str { "textures/$name.wal" }
+
+/// The colours of a PCX picture. They are the last thing in it, after a byte that says so.
+priv fn palette_of(picture: [u8]) -> Option<Vec<u8>> {
+    if picture.len() <= light.PALETTE_SIZE { return .None }
+    let start = picture.len() - light.PALETTE_SIZE
+    if picture[start - 1] == 12 { .Some(picture[start..].to_vec()) } else { .None }
+}
+
+/// The pictures that aren't in the level are in the WADs that the world names. Only the names of those count, as their
+/// folders are those of the mapper's own computer.
+priv fn find_wads(level: bsp.Level, path: std.path.OsPath, folders: disk.SearchPath) -> Finds needs { std.sys.Fs } {
+    let finds = Finds { glows: find_glows(path, folders) }
+    let count = level.textures.len()
+    let is_missing = Vec.from_fn(count) { i => if level.textures.get(i) is .Some(texture) { texture.mips.is_none() } else { false } }
+    if !is_missing.any({ x => x }) { return finds }
+    let archives: Vec<wad.Archive> = []
+    let entities = bsp.read_entities(level.entity_text()).list
+    let named = if entities.is_empty() { [] } else { entities[0].get("wad") ?? entities[0].get("_wad") ?? [] }
+    let wanted: Set<str> = Set.new()
+    for name in std.text.from_utf8_lossy(named).split(";") {
+        let file = name.replace("\\", "/").split("/")
+        if !file[file.len() - 1].is_empty() { let _ = wanted.insert(file[file.len() - 1].clone()) }
+    }
+    for (name, bytes) in folders.read(wanted).bytes.into_entries() {
+        try { archives.push(wad.Archive.from_bytes(bytes.clone())?) } catch { e => finds.warnings.push("ignored $name: ${e.message()}") }
+    }
+    let missing: u64 = 0
+    let pictures: Vec<Option<bsp.Texture>> = []
+    for i in 0..count {
+        let own = level.textures.get(i)
+        let found = if is_missing[i] && own is .Some(texture) { texture_in(archives, texture.name) } else { Option<bsp.Texture>.None }
+        if is_missing[i] && found.is_none() { missing += 1 }
+        pictures.push(if found.is_some() { found } else { own })
+    }
+    if missing > 0 { finds.warnings.push("$missing of $count textures are in no WAD of the game's folder, and their holes stop light") }
+    finds.pictures = .Some(bsp.Textures.from_list(pictures))
+    finds
+}
+
+/// The first texture with that name that has a picture.
+priv fn texture_in(archives: [wad.Archive], name: [u8]) -> Option<bsp.Texture> from { archives } {
+    for i in 0..archives.len() { if archives[i].texture(name) is .Some(texture) && texture.mips.is_some() { return .Some(texture) } }
+    .None
+}
+
+/// The lists of textures that shine: the game's own, and the one with the name of the level.
+priv fn find_glows(path: std.path.OsPath, folders: disk.SearchPath) -> Vec<light.Glow> needs { std.sys.Fs } {
+    let wanted: Set<str> = Set.new()
+    let _ = wanted.insert(GLOWS.clone())
+    let text: Vec<u8> = []
+    let files = folders.read(wanted)
+    if files.bytes.get_view(GLOWS) is .Some(file) { text.append_copy(file) }
+    if path.with_extension_str("rad") is .Some(beside) {
+        let own: Option<Vec<u8>> = try disk.read(beside)
+        text.push('\n')
+        text.append_copy(own ?? [])
+    }
+    light.read_glows(text)
+}

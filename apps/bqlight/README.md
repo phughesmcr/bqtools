@@ -19,13 +19,23 @@ blood build bqlight.main
 |---|---|
 | `--extra` | Measures the light at four places for each sample, which softens the edges of shadows |
 | `--palette FILE` | The game's 256 colours, for levels whose walls colour the light that they throw back (`_bouncecolorscale`). `FILE` can be `pak0.pak:gfx/palette.lmp` |
+| `--game-folder DIR` | Where the game's files are, for a level of Quake II or Half-Life that isn't in its `maps` folder. It can be there more than once |
 | `--std=light` | Does it as id's `light` did, with [its flaws](../../pkg/light/README.md#differences). Without it, it's `--std=bqlight` |
 
 If a lamp has a colour, the colours go into a `.lit` file beside the level, which most engines read. If there's a `.lit` file from before and no colour any more, it's written again without any.
 
 If there's a `NAME.texinfo.json` beside `NAME.bsp`, `bqlight` reads it. [bqbsp](../bqbsp/README.md) and `qbsp` of ericw-tools put it there, and it says what single brushes ask for, such as a [least light](../../pkg/light/README.md#models) or [smooth edges](../../pkg/light/README.md#curved-walls). A damaged one, or one for another level, is ignored with a warning.
 
-It reads and writes the formats 29, BSP2 and 2PSB. What a level asks for and doesn't get, it says once for each key:
+It reads and writes levels for Quake, Hexen II, Half-Life and Quake II, and lights each [as its own game does](../../pkg/light/README.md#other-games). The last two need files of the game. `bqlight` looks for them in the folder that `maps` is in, and beside that in `baseq2` or `valve`:
+
+| Game | Files |
+|---|---|
+| Quake II | `textures/NAME.wal` for each texture, and `pics/colormap.pcx` for their colours |
+| Half-Life | The WADs that the world names, `lights.rad` for the textures that shine, and `NAME.rad` beside `NAME.bsp` for those of one level |
+
+They can be in a PAK. Without them, walls are grey. The light of these two has colours in the level itself, so there's no `.lit`, and `--std=light` isn't for them.
+
+What a level asks for and doesn't get, it says once for each key:
 
 ```text
 bqlight: ignored `_project_texture`, which 1 entity has
