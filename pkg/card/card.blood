@@ -6,14 +6,16 @@ pub linear struct Card {
     priv device: Held
     priv queue: Held
     priv pipelines: Vec<Held>
-    /// How near something has to be to show, by its `Test`.
-    priv tests: Vec<Held>
+    /// By their `Depth`.
+    priv depths: Vec<Held>
     /// The lists of the world, in the order of `WORLD_LISTS`, or none yet.
     priv world: Vec<Held>
     /// The corners of the level's own faces that hide all, or none yet.
     priv level: Vec<Held>
     /// What it draws on, if it has drawn.
     priv easel: Vec<Easel>
+    /// Where each model starts among those of the world.
+    priv places: Vec<Place> = []
     /// Which world and which of its faces those are, as the listing counts them.
     priv world_turn: u64 = 0
     priv level_turn: u64 = 0
@@ -21,11 +23,36 @@ pub linear struct Card {
 
 /// Which shaders draw something: these ones of `SHAPES`.
 @derive(Copy, Eq, std.arena.Ordinal)
-priv enum Shape { Wall, Fence }
+priv enum Shape { Wall, Fence, Liquid, Sky, Skin, Board, Dot }
 
-priv const SHAPES: [(str, str); 2] = [("face_corner", "wall"), ("face_corner", "fence")]
+priv const SHAPES: [(str, str); 7] = [
+    ("face_corner", "wall"), ("face_corner", "fence"), ("face_corner", "liquid"), ("face_corner", "sky"), ("skin_corner", "skin"), ("board_corner", "board"),
+    ("dot_corner", "speck")
+]
+
+priv fn Shape.of(kind: render.Kind) -> Shape {
+    match kind {
+        .Wall => .Wall
+        .Fence => .Fence
+        .Liquid(_) => .Liquid
+        .Sky => .Sky
+    }
+}
+
+/// What has to be nearer than all before it to show.
+@derive(Copy, Eq, std.arena.Ordinal)
+priv enum Depth {
+    /// It has to be, and it hides what comes later.
+    Hides
+    /// As near is enough, and it hides nothing.
+    Veils
+    /// It has to be, and it hides nothing.
+    Floats
+}
 
 priv const INKS: [Ink; 4] = [.Over, .Blended, .Added, .Unseen]
+
+priv fn index<T: std.arena.Ordinal>(one: T) -> u64 { std.arena.Ordinal.index(one) }
 
 /// Gets the card ready. That takes some tenths of a second the first time, as it compiles its shaders. The system keeps those.
 pub fn Card.open() -> Card needs { Metal } fails { Error } {
@@ -45,20 +72,21 @@ priv fn Card.ready() -> Card needs { Metal } fails { Error } {
     for (vertex, fragment) in SHAPES {
         for ink in INKS { pipelines.push_linear(new_pipeline(device, library, vertex, fragment, ink, true)?) }
     }
-    let tests: Vec<Held> = Vec.new_linear()
-    errdefer let_go_of(move tests)
-    tests.push_linear(new_depth_test(device, NEARER, true)?)
-    tests.push_linear(new_depth_test(device, AS_NEAR, false)?)
-    Card { device: move device, queue: move queue, pipelines: move pipelines, tests: move tests, world: Vec.new_linear(), level: Vec.new_linear(), easel: Vec.new_linear() }
+    let depths: Vec<Held> = Vec.new_linear()
+    errdefer let_go_of(move depths)
+    depths.push_linear(new_depth_test(device, NEARER, true)?)
+    depths.push_linear(new_depth_test(device, AS_NEAR, false)?)
+    depths.push_linear(new_depth_test(device, NEARER, false)?)
+    Card { device: move device, queue: move queue, pipelines: move pipelines, depths: move depths, world: Vec.new_linear(), level: Vec.new_linear(), easel: Vec.new_linear() }
 }
 
 /// Lets go of all that it has.
 pub fn Card.close(move c: Card) needs { Metal } {
-    let Card { device, queue, pipelines, tests, world, level, easel, .. } = move c
+    let Card { device, queue, pipelines, depths, world, level, easel, .. } = move c
     easel.drain_with { move one => one.let_go() }
     let_go_of(move level)
     let_go_of(move world)
-    let_go_of(move tests)
+    let_go_of(move depths)
     let_go_of(move pipelines)
     queue.let_go()
     device.let_go()
@@ -72,7 +100,7 @@ pub fn Card.draw(mut c: Card, world: render.World, listing: render.Listing, widt
     with_pool() {
         c.fit(width, height)?
         c.take_world(world, listing)?
-        c.paint(listing)?
+        c.paint(world, listing)?
     }?
 }
 
@@ -92,6 +120,10 @@ priv fn Card.take_world(mut c: Card, world: render.World, listing: render.Listin
         c.world.push_linear(new_list_of_paintings(c.device, [Painting.of(texture) for texture in world.textures.list])?)
         c.world.push_linear(new_list(c.device, world.textures.texels)?)
         c.world.push_linear(new_list(c.device, light_of(world))?)
+        c.world.push_linear(if world.sky is .Some(box) { new_list(c.device, box.texels)? } else { new_list(c.device, [])? })
+        c.world.push_linear(new_list(c.device, vertices_of(world))?)
+        c.world.push_linear(new_list_of_tips(c.device, tips_of(world))?)
+        c.places = places_of(world)
         c.world_turn = listing.world_turn
         c.level_turn = 0
     }
@@ -103,10 +135,12 @@ priv fn Card.take_world(mut c: Card, world: render.World, listing: render.Listin
 }
 
 /// The slots of the lists that stay as long as the world does.
-priv const WORLD_LISTS: [u64; 5] = [CORNERS, PLATES, PAINTINGS, TEXELS, LIGHT]
-priv const FRAME_LISTS: [u64; 3] = [SHOWN, STYLES, BULBS]
+priv const WORLD_LISTS: [u64; 8] = [CORNERS, PLATES, PAINTINGS, TEXELS, LIGHT, SKY, VERTICES, TIPS]
 
-priv fn Card.paint(mut c: Card, listing: render.Listing) needs { Metal } fails { Error } {
+/// The slots of those that are new in each frame.
+priv const FRAME_LISTS: [u64; 5] = [SHOWN, STYLES, BULBS, BOARDS, DOTS]
+
+priv fn Card.paint(mut c: Card, world: render.World, listing: render.Listing) needs { Metal } fails { Error } {
     let own: Vec<Held> = Vec.new_linear()
     defer let_go_of(move own)
     let shown = listing.calm.clone()
@@ -114,29 +148,44 @@ priv fn Card.paint(mut c: Card, listing: render.Listing) needs { Metal } fails {
     own.push_linear(new_list(c.device, shown)?)
     own.push_linear(new_list_of_floats(c.device, listing.styles)?)
     own.push_linear(new_list_of_bulbs(c.device, bulbs_of(listing))?)
+    own.push_linear(new_list_of_boards(c.device, [Board.of(panel) for panel in listing.panels])?)
+    own.push_linear(new_list_of_dots(c.device, [Dot.of(disc) for disc in listing.discs])?)
     let corners = new_list(c.device, listing.corners)?
     defer Held.let_go(move corners)
     let easel = c.easel.pop_linear() ?? { return }
-    let frame = frame_of(listing, easel.width, easel.height)
+    let frame = frame_of(world, listing, easel.width, easel.height)
     let result = try easel.paint(c.queue) { brush =>
         brush.put_frame(frame)
         for i in 0..WORLD_LISTS.len() { brush.put_list(c.world.view_linear()[i], WORLD_LISTS[i]) }
         for i in 0..FRAME_LISTS.len() { brush.put_list(own.view_linear()[i], FRAME_LISTS[i]) }
         for run in listing.runs {
-            let (kind, is_level) = match run.what {
-                .Level(kind) => (kind, true)
-                .Faces(kind) => (kind, false)
-                _ => continue
+            let shape: Shape = match run.what {
+                .Level(kind) => Shape.of(kind)
+                .Faces(kind) => Shape.of(kind)
+                .Model(_) => .Skin
+                .Panel => .Board
+                .Discs => .Dot
             }
-            let shape: Shape = match kind {
-                .Wall => .Wall
-                .Fence => .Fence
-                _ => continue
+            let (ink, depth): (Ink, Depth) = match run.laying {
+                .Solid => (.Over, .Hides)
+                .Nearness => (.Unseen, .Hides)
+                .Veil => (if run.adds { .Added } else { .Blended }, if shape == .Dot { .Floats } else { .Veils })
             }
-            let ink: Ink = if run.laying == .Solid { .Over } else if run.adds { .Added } else { .Blended }
-            brush.use(c.pipelines.view_linear()[std.arena.Ordinal.index(shape) * INKS.len() + std.arena.Ordinal.index(ink)], c.tests.view_linear()[if ink == .Over { 0 } else { 1 }])
-            brush.put_stand(stand_of(listing.bodies[run.body.to_u64()], listing, run.strength))
-            if is_level { brush.draw_listed(c.level.view_linear()[0], run.first, run.count) } else { brush.draw_listed(corners, run.first, run.count) }
+            brush.use(c.pipelines.view_linear()[index(shape) * INKS.len() + index(ink)], c.depths.view_linear()[index(depth)])
+            let is_flat = shape == .Board || shape == .Dot
+            brush.put_stand(if is_flat { stand_of_boards(listing.bodies[0].view, listing, run) } else { stand_of(listing.bodies[run.body.to_u64()], listing, run) })
+            brush.push_back(if run.what is .Faces(_) && run.body != 0 { 0.03125 } else { 0.0 })
+            match run.what {
+                .Level(_) => brush.draw_listed(c.level.view_linear()[0], run.first, run.count)
+                .Faces(_) => brush.draw_listed(corners, run.first, run.count)
+                .Model(i) => {
+                    let model = world.figures[i.to_u64()].model
+                    brush.put_pose(pose_of(listing.bodies[run.body.to_u64()], run.texture, c.places[i.to_u64()]))
+                    brush.draw(0, model.triangles.len().to_u32() * 3)
+                }
+                .Panel => brush.draw(run.body * 6, 6)
+                .Discs => brush.draw(run.first * 6, run.count * 6)
+            }
         }
     }
     c.easel.push_linear(move easel)

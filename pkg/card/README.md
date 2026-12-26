@@ -27,7 +27,7 @@ Everything that can go wrong is an `Error` with a `message`: no card, no room on
 
 `render` goes through the level and lists what can be in sight. That's the same work as for a picture in software, but it ends there: the card finds out what hides what. It gets the level once, and in each frame only what has moved.
 
-Apart from the pictures it draws on, it has no textures in Metal's sense. Texels, samples of light and faces lie in plain lists, as in `render`, and the shaders do with them what `render` does, in the same steps. So the two pictures are the same but for some pixels along edges, where one takes a pixel for this side and the other for that. The tests draw the same scenes with both and compare them. Where there's no card, they do nothing.
+Apart from the pictures it draws on, it has no textures in Metal's sense. Texels, samples of light and faces lie in plain lists, as in `render`, and the shaders do with them what `render` does, in the same steps. So the two pictures are the same but for some pixels along edges, where one takes a pixel for this side and the other for that. What can be looked through comes last, from far to near, in the order in which `render` listed it. The tests draw the same scenes with both and compare them. Where there's no card, they do nothing.
 
 `draw` waits until the card is done, so a window never gets half a picture. Three pictures take turns, as a window can still be showing the last one, or the one before, while the next is drawn.
 

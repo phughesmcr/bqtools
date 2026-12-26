@@ -13,9 +13,15 @@ const LIGHT: u64 = 6
 const SHOWN: u64 = 7
 const STYLES: u64 = 8
 const BULBS: u64 = 9
+const SKY: u64 = 10
+const VERTICES: u64 = 11
+const TIPS: u64 = 12
+const POSE: u64 = 13
+const BOARDS: u64 = 14
+const DOTS: u64 = 15
 
 /// What all of a picture has in common.
-@derive(Copy, abi.Metal) @repr(C)
+@derive(abi.Metal) @repr(C)
 struct Frame {
     /// Its size in pixels.
     width: f32
@@ -25,7 +31,21 @@ struct Frame {
     blends_near: u32
     blends_far: u32
     sizes: u32
+    /// How far liquids have swung, as an angle, and how far the clouds behind and those in front have moved, in whole layers.
+    phase: f32
+    back: f32
+    front: f32
+    /// How much of the sky the fog hides, and what colour it has there.
+    sky_fog: f32
+    fog: [f32; 3]
+    /// Whether the sky is six pictures, and where they are.
+    has_box: u32
+    panes: [Pane; 6]
 }
+
+/// One picture of the sky.
+@derive(Copy, abi.Metal) @repr(C)
+struct Pane { start: u32, width: u32, height: u32 }
 
 /// The eye, as something sees it that moves as a whole.
 @derive(abi.Metal) @repr(C)
@@ -49,6 +69,12 @@ struct Stand {
     first_shown: u32
     first_bulb: u32
     bulb_count: u32
+    /// What the square of a way is multiplied with to be how much the fog hides, as a power of e. And its colour here.
+    thickness: f32
+    fog: [f32; 3]
+    /// The light that it has wherever it is, if it brings its own.
+    has_own_light: u32
+    own_light: f32
 }
 
 /// A corner of a face.
@@ -111,16 +137,64 @@ struct Bulb {
     colour: [f32; 3]
 }
 
+/// A model as it is in a picture. Its vertices are at their numbers times `scale`, plus `origin`.
+@derive(abi.Metal) @repr(C)
+struct Pose {
+    /// Where the vertices of the two poses start that it's between, and how far it is on its way.
+    from: u32
+    to: u32
+    part: f32
+    first_tip: u32
+    scale: [f32; 3]
+    texture: u32
+    origin: [f32; 3]
+    /// How many texels there are for one of the model's own, across and down.
+    texels: [f32; 2]
+    light: [f32; 3]
+    light_from: [f32; 3]
+}
+
+/// A corner of a model's triangle: the number of its vertex, and where on the skin it is.
+@derive(Copy, abi.Metal) @repr(C)
+struct Tip { number: u32, s: f32, t: f32 }
+
+/// A sprite. Its corners are so far to the right, down and ahead of the eye.
+@derive(abi.Metal) @repr(C)
+struct Board {
+    corners: [[f32; 3]; 4]
+    wide: f32
+    high: f32
+    texture: u32
+    light: [f32; 3]
+}
+
+/// A speck, in pixels.
+@derive(Copy, abi.Metal) @repr(C)
+struct Dot {
+    column: f32
+    row: f32
+    half_width: f32
+    half_height: f32
+    nearness: f32
+    strength: f32
+    colour: u32
+}
+
 /// All of that as Metal's language says it.
 fn declarations() -> str {
     abi.metal_header([
-        Frame.metal_decl(.None), Stand.metal_decl(.None), Corner.metal_decl(.None), Plate.metal_decl(.None), Mip.metal_decl(.None),
-        Painting.metal_decl(.None), Bulb.metal_decl(.None),
+        Pane.metal_decl(.None), Frame.metal_decl(.None), Stand.metal_decl(.None), Corner.metal_decl(.None), Plate.metal_decl(.None), Mip.metal_decl(.None),
+        Painting.metal_decl(.None), Bulb.metal_decl(.None), Pose.metal_decl(.None), Tip.metal_decl(.None),
+        Board.metal_decl(.None), Dot.metal_decl(.None),
     ])
 }
 
-fn frame_of(listing: render.Listing, width: u64, height: u64) -> Frame {
+fn frame_of(world: render.World, listing: render.Listing, width: u64, height: u64) -> Frame {
     let mode = listing.mode
+    let panes = [Pane { start: 0, width: 1, height: 1 }; 6]
+    if world.sky is .Some(box) {
+        for i in 0..6 { panes[i] = Pane { start: box.sides[i].start, width: box.sides[i].width, height: box.sides[i].height } }
+    }
     Frame {
         width: width.to_f32(), height: height.to_f32(), is_sharp: bit(mode == render.SHARP), blends_near: bit(mode.blends_near), blends_far: bit(mode.blends_far)
         sizes: match mode.sizes {
@@ -128,23 +202,52 @@ fn frame_of(listing: render.Listing, width: u64, height: u64) -> Frame {
             .Nearest => 1
             .Blended => 2
         }
+        phase: (rest(listing.time / std.f64.TAU) * std.f64.TAU).to_f32()
+        back: rest(listing.time * render.BACK_SPEED).to_f32(), front: rest(listing.time * render.FRONT_SPEED).to_f32()
+        sky_fog: if listing.haze is .Some(haze) { haze.sky } else { 0.0 }, fog: fog_of(listing), has_box: bit(world.sky is .Some(_)), panes
     }
 }
+
+/// What's left of a number without the whole ones in it.
+priv fn rest(x: f64) -> f64 { x - x.floor() }
+
+priv fn fog_of(listing: render.Listing) -> [f32; 3] { if listing.haze is .Some(haze) { parts_of(haze.colour) } else { [0.0; 3] } }
+
+/// Red, green and blue of a colour that has red in its lowest byte.
+priv fn parts_of(colour: u32) -> [f32; 3] { [(colour & 255).to_f32(), (colour >> 8 & 255).to_f32(), (colour >> 16 & 255).to_f32()] }
 
 fn bit(is_set: bool) -> u32 { if is_set { 1 } else { 0 } }
 
 /// What is held can count as so many times nearer, and the depth may still be 1 at most.
 priv const MOST_NEARER: f64 = 64.0
 
-fn stand_of(body: render.Body, listing: render.Listing, strength: f32) -> Stand {
+fn stand_of(body: render.Body, listing: render.Listing, run: render.Run) -> Stand {
     let view = body.view
     let (ahead, near) = (view.forward.scale(view.scale), view.limits[4])
     let nearest = near.dist - near.inwards.dot(view.eye)
     Stand {
         eye: three(view.eye), nearness: (nearest * body.nearer / MOST_NEARER).to_f32(), nearest: nearest.to_f32()
         right: three(view.right.scale(view.scale * view.pixels_x / view.middle_x)), up: three(view.down.scale(-view.scale * view.pixels_y / view.middle_y))
-        forward: three(ahead), fineness: (1.0 / (view.scale * std.f64.cbrt(view.pixels_x * view.pixels_y))).to_f32(), strength
+        forward: three(ahead), fineness: (1.0 / (view.scale * std.f64.cbrt(view.pixels_x * view.pixels_y))).to_f32(), strength: run.strength
         first_shown: if body.is_pressed { listing.calm.len().to_u32() } else { 0 }, first_bulb: body.first_lamp, bulb_count: body.lamp_count
+        // As in `render`, what counts as nearer is behind less fog too.
+        thickness: thickness_of(listing, view.scale / body.nearer), fog: if run.adds { [0.0; 3] } else { fog_of(listing) }
+        has_own_light: bit(body.own_light is .Some(_)), own_light: body.own_light ?? 0.0
+    }
+}
+
+priv fn thickness_of(listing: render.Listing, scale: f64) -> f32 {
+    if listing.haze is .Some(haze) { (haze.thickness.to_f64() * scale * scale).to_f32() } else { 0.0 }
+}
+
+/// The same for sprites. Their corners are as the eye sees them already.
+fn stand_of_boards(eye: render.View, listing: render.Listing, run: render.Run) -> Stand {
+    let nearest = eye.limits[4].dist - eye.limits[4].inwards.dot(eye.eye)
+    Stand {
+        eye: [0.0; 3], nearness: (nearest / MOST_NEARER).to_f32(), nearest: nearest.to_f32()
+        right: [(eye.pixels_x / eye.middle_x).to_f32(), 0.0, 0.0], up: [0.0, (-eye.pixels_y / eye.middle_y).to_f32(), 0.0], forward: [0.0, 0.0, 1.0]
+        fineness: (1.0 / std.f64.cbrt(eye.pixels_x * eye.pixels_y)).to_f32(), strength: run.strength, first_shown: 0, first_bulb: 0, bulb_count: 0
+        thickness: thickness_of(listing, 1.0), fog: if run.adds { [0.0; 3] } else { fog_of(listing) }, has_own_light: 0, own_light: 0.0
     }
 }
 
@@ -200,4 +303,65 @@ fn light_of(world: render.World) -> Vec<u32> {
 
 fn bulbs_of(listing: render.Listing) -> Vec<Bulb> {
     [Bulb { place: [lamp.place.x, lamp.place.y, lamp.place.z], radius: lamp.radius, colour: lamp.colour } for lamp in listing.lamps]
+}
+
+/// Where each model of a world starts among the vertices and the tips of all.
+@derive(Copy)
+struct Place { vertex: u32, tip: u32 }
+
+/// The vertices of all models, three numbers for each: along x and y, along z and two bytes of the normal, and its last byte.
+fn vertices_of(world: render.World) -> Vec<u32> {
+    let all: Vec<u32> = []
+    for figure in world.figures {
+        for vertex in figure.model.vertices {
+            let normal = [(part.to_i32() & 255).to_u32() for part in vertex.normal]
+            all.push(vertex.place[0].to_u32() | vertex.place[1].to_u32() << 16)
+            all.push(vertex.place[2].to_u32() | normal[0] << 16 | normal[1] << 24)
+            all.push(normal[2])
+        }
+    }
+    all
+}
+
+fn tips_of(world: render.World) -> Vec<Tip> {
+    let all: Vec<Tip> = []
+    for figure in world.figures {
+        for triangle in figure.model.triangles { for corner in triangle.corners { all.push(Tip { number: corner.vertex, s: corner.s, t: corner.t }) } }
+    }
+    all
+}
+
+fn places_of(world: render.World) -> Vec<Place> {
+    let (all, next): (Vec<Place>, Place) = ([], Place { vertex: 0, tip: 0 })
+    for figure in world.figures {
+        all.push(next)
+        next.vertex += figure.model.vertices.len().to_u32()
+        next.tip += figure.model.triangles.len().to_u32() * 3
+    }
+    all
+}
+
+fn pose_of(body: render.Body, texture: u32, at: Place) -> Pose {
+    let (scale, origin) = (body.fit.scale, body.fit.origin)
+    Pose {
+        from: at.vertex + body.pose.from.to_u32(), to: at.vertex + body.pose.to.to_u32(), part: body.pose.part, first_tip: at.tip
+        scale: [scale.x, scale.y, scale.z], origin: [origin.x, origin.y, origin.z], texels: [body.texels[0].to_f32(), body.texels[1].to_f32()]
+        texture, light: [body.light[0], body.light[1], body.light[2]], light_from: three(body.light_from)
+    }
+}
+
+fn Board.of(panel: render.Panel) -> Board {
+    let light = panel.light
+    let corners = panel.corners
+    Board {
+        corners: [three(corners[0]), three(corners[1]), three(corners[2]), three(corners[3])]
+        wide: panel.wide.to_f32(), high: panel.high.to_f32(), texture: panel.texture, light: [light[0], light[1], light[2]]
+    }
+}
+
+fn Dot.of(disc: render.Disc) -> Dot {
+    Dot {
+        column: disc.column.to_f32(), row: disc.row.to_f32(), half_width: disc.half_width.to_f32(), half_height: disc.half_height.to_f32()
+        nearness: disc.nearness, strength: disc.strength, colour: disc.colour
+    }
 }

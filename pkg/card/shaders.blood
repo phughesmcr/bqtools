@@ -6,7 +6,7 @@
 namespace card
 
 /// All of it, with the lists that it reads.
-fn source() -> str { std.text.join([declarations(), COMMON.clone(), FACES.clone()], "\n") }
+fn source() -> str { std.text.join([declarations(), COMMON.clone(), FACES.clone(), LIQUIDS.clone(), SKIES.clone(), THINGS.clone()], "\n") }
 
 /// What several of them need.
 priv const COMMON: str = """
@@ -23,6 +23,8 @@ priv const COMMON: str = """
         float even [[flat, user(even)]];
         uint number [[flat, user(number)]];
         uint painting [[flat, user(painting)]];
+        // For models, the share of the light that it gets.
+        float share [[user(share)]];
         uint4 bulbs [[flat, user(bulbs)]];
     };
 
@@ -34,6 +36,8 @@ priv const COMMON: str = """
         float even [[flat, user(even)]];
         uint number [[flat, user(number)]];
         uint painting [[flat, user(painting)]];
+        // For models, the share of the light that it gets.
+        float share [[user(share)]];
         uint4 bulbs [[flat, user(bulbs)]];
     };
 
@@ -43,6 +47,9 @@ priv const COMMON: str = """
         to.at = float4(dot(way, THREE(stand.right)), dot(way, THREE(stand.up)), stand.nearness, ahead);
         to.ahead = ahead - stand.nearest;
         to.way = way;
+        to.share = 1.0;
+        to.number = 0;
+        to.bulbs = 0;
     }
 
     // Black, and it shines a little. No other texel is like that.
@@ -59,6 +66,12 @@ priv const COMMON: str = """
     // How many times the picture is halved until a pixel has one texel. Below 0 there are several pixels to a texel.
     static float level_for(float even, float nearness) { return 1.5 * log2(even / nearness); }
     static uint nearest_size(float level) { return uint(clamp(ceil(level - 0.5), 0.0, 7.0)); }
+
+    // The colour with the fog that is before it.
+    static float3 fogged(float3 colour, constant Stand& stand, float3 way) {
+        if (stand.thickness == 0.0) return colour;
+        return whole(mix(colour, THREE(stand.fog), 1.0 - exp(-dot(way, way) * stand.thickness)));
+    }
 
     // The texel at a place of a picture that is repeated for ever. The place counts in whole pictures.
     static uint sharp_texel(const device uint* texels, Mip mip, float2 place) {
@@ -186,8 +199,7 @@ priv const FACES: str = """
         // From behind, no face shows.
         if (!(height > 0.0)) to.at = float4(0.0, 0.0, 0.0, -1.0);
         to.even = pow(plate.density / height, 1.0 / 3.0) * stand.fineness * paintings[to.painting].fineness;
-        to.bulbs = 0;
-        if (plate.lit == 2) {
+        if (plate.lit == 2 && !stand.has_own_light) {
             for (uint n = 0; n < min(stand.bulb_count, 128u); n++) {
                 if (shines(bulbs[stand.first_bulb + n], plate)) to.bulbs[n / 32] |= 1u << (n % 32);
             }
@@ -205,6 +217,7 @@ priv const FACES: str = """
     static float3 light_on(
         const device Plate& plate, float2 texel, constant Stand& stand, uint4 shining, const device uint* light, constant float* styles, constant Bulb* bulbs
     ) {
+        if (plate.lit != 1 && stand.has_own_light) return min(stand.own_light, 2.0);
         if (plate.lit != 2) return float(plate.lit);
         float2 last = float2(plate.light_width - 1, plate.light_height - 1);
         float2 at = clamp(float2(dot(float3(texel, 1.0), THREE(plate.column)), dot(float3(texel, 1.0), THREE(plate.row))), 0.0, last);
@@ -230,7 +243,7 @@ priv const FACES: str = """
                     samples[i] += THREE(bulb.colour) * (max(left, 0.0) / 255.0);
                 }
             }
-            for (int i = 0; i < 4; i++) samples[i] = bounded(samples[i]);
+            for (int i = 0; i < 4; i++) samples[i] = bounded(max(samples[i], 0.0));
         }
         float2 part = at - low;
         return mix(mix(samples[0], samples[1], part.x), mix(samples[2], samples[3], part.x), part.y);
@@ -249,7 +262,8 @@ priv const FACES: str = """
         const device Painting* paintings [[buffer(4)]], const device uint* texels [[buffer(5)]], const device uint* light [[buffer(6)]],
         constant float* styles [[buffer(8)]], constant Bulb* bulbs [[buffer(9)]]
     ) {
-        return inked(face_colour(pixel, frame, stand, plates, paintings, texels, light, styles, bulbs).rgb, stand.strength);
+        float4 colour = face_colour(pixel, frame, stand, plates, paintings, texels, light, styles, bulbs);
+        return inked(fogged(colour.rgb, stand, pixel.way), stand.strength);
     }
 
     // The card finds out what hides what before it colours walls. What can have holes has to come after that, so it has a shader of
@@ -261,6 +275,211 @@ priv const FACES: str = """
     ) {
         float4 colour = face_colour(pixel, frame, stand, plates, paintings, texels, light, styles, bulbs);
         if (colour.a == 0.0) discard_fragment();
-        return inked(colour.rgb, stand.strength);
+        return inked(fogged(colour.rgb, stand, pixel.way), stand.strength);
+    }
+    """
+
+/// Liquids swing to and fro. Only what lies on them does, and not their light.
+priv const LIQUIDS: str = """
+    fragment float4 liquid(
+        Pixel pixel [[stage_in]], constant Frame& frame [[buffer(0)]], constant Stand& stand [[buffer(1)]], const device Plate* plates [[buffer(3)]],
+        const device Painting* paintings [[buffer(4)]], const device uint* texels [[buffer(5)]], const device uint* light [[buffer(6)]],
+        constant float* styles [[buffer(8)]], constant Bulb* bulbs [[buffer(9)]]
+    ) {
+        const device Painting& painting = paintings[pixel.painting];
+        float2 size = float2(painting.width, painting.height);
+        float2 across = pixel.texel / size;
+        float2 place = across + sin(across.yx + frame.phase) * 0.125;
+        float3 falling = light_on(plates[pixel.number], pixel.texel, stand, pixel.bulbs, light, styles, bulbs);
+        float level = level_for(pixel.even, pixel.at.w);
+        float3 colour;
+        if (frame.is_sharp) colour = colour_of(sharp_texel(texels, painting.mips[nearest_size(level)], place));
+        else colour = mixed(frame, texels, painting, level, (place - floor(place)) * size, true).colour;
+        return inked(fogged(whole(colour * falling), stand, pixel.way), stand.strength);
+    }
+    """
+
+/// The sky. What a pixel shows only depends on which way it looks.
+priv const SKIES: str = """
+    // The texel of a layer of clouds, which starts at the column `first`. The place counts in whole layers.
+    static uint cloud(const device uint* texels, Mip mip, uint first, float2 place) {
+        uint width = mip.width / 2;
+        float2 part = place - floor(place);
+        uint column = min(uint(part.x * float(width)), width - 1);
+        uint line = min(uint(part.y * float(mip.height)), mip.height - 1);
+        return texels[mip.start + line * mip.width + first + column];
+    }
+
+    static void add_clouds(thread Mix& mix, const device uint* texels, Mip mip, uint first, float2 place, float share) {
+        float2 part = place - floor(place);
+        Pair across = around(part.x * float(mip.width / 2), mip.width / 2, true);
+        Pair down = around(part.y * float(mip.height), mip.height, true);
+        const device uint* upper = texels + mip.start + down.first * mip.width + first;
+        const device uint* lower = texels + mip.start + down.second * mip.width + first;
+        mix.add(upper[across.first], share * (1.0 - down.share) * (1.0 - across.share));
+        mix.add(upper[across.second], share * (1.0 - down.share) * across.share);
+        mix.add(lower[across.first], share * down.share * (1.0 - across.share));
+        mix.add(lower[across.second], share * down.share * across.share);
+    }
+
+    // What the box of six pictures shows that way.
+    static float3 boxed(constant Frame& frame, const device uint* sky, float3 way) {
+        float3 size = abs(way);
+        bool is_level = size.x >= size.z || size.y >= size.z;
+        bool is_along_x = is_level && size.x >= size.y;
+        float ahead = is_along_x ? way.x : is_level ? way.y : way.z;
+        float reach = abs(ahead);
+        float right = is_level ? (is_along_x ? -way.y : way.x) / ahead : -way.y / reach;
+        float up = is_level ? way.z / reach : -way.x / ahead;
+        constant Pane& pane = frame.panes[(is_along_x ? 0 : is_level ? 2 : 4) + (ahead < 0.0 ? 1 : 0)];
+        float2 count = float2(pane.width, pane.height);
+        float2 place = clamp((0.5 + float2(right, -up) * 0.5) * count - 0.5, 0.0, count - 1.0);
+        float2 low = floor(place);
+        float2 share = place - low;
+        // Each line has one texel more than the picture is wide, and there's one more line.
+        uint row = pane.width + 1;
+        const device uint* at = sky + pane.start + uint(low.y) * row + uint(low.x);
+        float3 above = mix(colour_of(at[0]), colour_of(at[1]), share.x);
+        float3 below = mix(colour_of(at[row]), colour_of(at[row + 1]), share.x);
+        return whole(mix(above, below, share.y));
+    }
+
+    fragment float4 sky(
+        Pixel pixel [[stage_in]], constant Frame& frame [[buffer(0)]], constant Stand& stand [[buffer(1)]], const device Painting* paintings [[buffer(4)]],
+        const device uint* texels [[buffer(5)]], const device uint* box [[buffer(10)]]
+    ) {
+        float3 colour;
+        if (frame.has_box) {
+            colour = boxed(frame, box, pixel.way);
+        } else {
+            Mip mip = paintings[pixel.painting].mips[0];
+            float3 way = pixel.way * float3(1.0, 1.0, 3.0);
+            float2 dome = way.xy * (2.0 / length(way));
+            if (frame.blends_near) {
+                Mix clouds;
+                add_clouds(clouds, texels, mip, 0, dome + frame.front, 1.0);
+                if (clouds.solid < 1.0) add_clouds(clouds, texels, mip, mip.width / 2, dome + frame.back, 1.0 - clouds.solid);
+                colour = whole(clouds.colour);
+            } else {
+                uint texel = cloud(texels, mip, 0, dome + frame.front);
+                if (texel == HOLE) texel = cloud(texels, mip, mip.width / 2, dome + frame.back);
+                colour = colour_of(texel);
+            }
+        }
+        if (frame.sky_fog > 0.0) colour = whole(mix(colour, THREE(frame.fog), frame.sky_fog));
+        return inked(colour, stand.strength);
+    }
+    """
+
+/// Models, sprites and specks. No list says which corners make their triangles: the number of a corner is enough.
+priv const THINGS: str = """
+    static float3 vertex_place(constant Pose& pose, const device uint* vertices, uint number) {
+        const device uint* from = vertices + (pose.from + number) * 3;
+        const device uint* to = vertices + (pose.to + number) * 3;
+        float3 before = float3(from[0] & 65535, from[0] >> 16, from[1] & 65535);
+        float3 after = float3(to[0] & 65535, to[0] >> 16, to[1] & 65535);
+        return (before + (after - before) * pose.part) * THREE(pose.scale) + THREE(pose.origin);
+    }
+
+    // The share of the light for a surface that faces the way of a vertex.
+    static float share_of(const device uint* own, float3 light_from) {
+        int3 normal = int3(int(own[1] << 8) >> 24, int(own[1]) >> 24, int(own[2] << 24) >> 24);
+        float towards = dot(float3(normal), light_from) / 127.0;
+        return 1.0 + (towards < 0.0 ? towards * (13.0 / 44.0) : towards);
+    }
+
+    // How many texels are in a pixel of a triangle, but for the distance. It's below 0 if the triangle is seen from behind.
+    static float evenness(float3 a, float3 b, float3 c, float2 at_a, float2 at_b, float2 at_c, constant Stand& stand) {
+        float volume = dot(cross(a, b), c);
+        if (!(volume > 0.0)) return -1.0;
+        float2 one = at_b - at_a;
+        float2 other = at_c - at_a;
+        return pow(abs(one.x * other.y - other.x * one.y) / volume, 1.0 / 3.0) * stand.fineness;
+    }
+
+    vertex Spot skin_corner(
+        uint i [[vertex_id]], constant Stand& stand [[buffer(1)]], const device uint* vertices [[buffer(11)]], const device Tip* tips [[buffer(12)]],
+        constant Pose& pose [[buffer(13)]]
+    ) {
+        const device Tip* three = tips + pose.first_tip + i / 3 * 3;
+        float3 places[3];
+        float2 texels[3];
+        for (int n = 0; n < 3; n++) {
+            places[n] = vertex_place(pose, vertices, three[n].number) - THREE(stand.eye);
+            texels[n] = float2(three[n].s, three[n].t) * float2(pose.texels[0], pose.texels[1]);
+        }
+        const device Tip& own = three[i % 3];
+        Spot to;
+        put(to, stand, places[i % 3]);
+        to.texel = texels[i % 3];
+        to.painting = pose.texture;
+        to.even = evenness(places[0], places[1], places[2], texels[0], texels[1], texels[2], stand);
+        if (to.even < 0.0) to.at = float4(0.0, 0.0, 0.0, -1.0);
+        float before = share_of(vertices + (pose.from + own.number) * 3, THREE(pose.light_from));
+        float after = share_of(vertices + (pose.to + own.number) * 3, THREE(pose.light_from));
+        to.share = before + (after - before) * pose.part;
+        return to;
+    }
+
+    fragment float4 skin(
+        Pixel pixel [[stage_in]], constant Frame& frame [[buffer(0)]], constant Stand& stand [[buffer(1)]], const device Painting* paintings [[buffer(4)]],
+        const device uint* texels [[buffer(5)]], constant Pose& pose [[buffer(13)]]
+    ) {
+        float4 colour = lit(frame, texels, paintings[pixel.painting], level_for(pixel.even, pixel.at.w), pixel.texel, false, THREE(pose.light) * pixel.share);
+        if (colour.a == 0.0) discard_fragment();
+        return inked(fogged(colour.rgb, stand, pixel.way), stand.strength);
+    }
+
+    // Two triangles for each sprite: its corners 0, 1 and 2, then 0, 2 and 3.
+    constant uint BOARD[6] = { 0, 1, 2, 0, 2, 3 };
+
+    vertex Spot board_corner(uint i [[vertex_id]], constant Stand& stand [[buffer(1)]], const device Board* boards [[buffer(14)]]) {
+        const device Board& board = boards[i / 6];
+        uint corner = BOARD[i % 6];
+        float2 texels = float2(board.wide, board.high);
+        Spot to;
+        put(to, stand, THREE(board.corners[corner]));
+        to.texel = float2(corner == 1 || corner == 2, corner >= 2) * texels;
+        to.number = i / 6;
+        to.painting = board.texture;
+        to.even = evenness(
+            THREE(board.corners[0]), THREE(board.corners[1]), THREE(board.corners[2]), float2(0.0), float2(texels.x, 0.0), texels, stand
+        );
+        if (to.even < 0.0) to.at = float4(0.0, 0.0, 0.0, -1.0);
+        return to;
+    }
+
+    fragment float4 board(
+        Pixel pixel [[stage_in]], constant Frame& frame [[buffer(0)]], constant Stand& stand [[buffer(1)]], const device Painting* paintings [[buffer(4)]],
+        const device uint* texels [[buffer(5)]], const device Board* boards [[buffer(14)]]
+    ) {
+        float4 colour = lit(frame, texels, paintings[pixel.painting], level_for(pixel.even, pixel.at.w), pixel.texel, false, THREE(boards[pixel.number].light));
+        if (colour.a == 0.0) discard_fragment();
+        return inked(fogged(colour.rgb, stand, pixel.way), stand.strength);
+    }
+
+    struct Round {
+        float4 at [[position]];
+        uint number [[flat]];
+    };
+
+    // Two triangles around each speck.
+    constant float2 AROUND[6] = { { -1, -1 }, { 1, -1 }, { 1, 1 }, { -1, -1 }, { 1, 1 }, { -1, 1 } };
+
+    vertex Round dot_corner(uint i [[vertex_id]], constant Frame& frame [[buffer(0)]], constant Stand& stand [[buffer(1)]], const device Dot* dots [[buffer(15)]]) {
+        const device Dot& own = dots[i / 6];
+        float2 place = float2(own.column, own.row) + 0.5 + AROUND[i % 6] * (floor(float2(own.half_width, own.half_height)) + 0.5);
+        Round to;
+        to.at = float4(place.x / frame.width * 2.0 - 1.0, 1.0 - place.y / frame.height * 2.0, own.nearness * stand.nearness, 1.0);
+        to.number = i / 6;
+        return to;
+    }
+
+    fragment float4 speck(Round pixel [[stage_in]], const device Dot* dots [[buffer(15)]]) {
+        const device Dot& own = dots[pixel.number];
+        float2 away = floor(pixel.at.xy) - float2(own.column, own.row);
+        float up = away.y / own.half_height;
+        if (abs(away.x) > floor(own.half_width * sqrt(max(1.0 - up * up, 0.0)))) discard_fragment();
+        return inked(colour_of(own.colour), own.strength);
     }
     """
