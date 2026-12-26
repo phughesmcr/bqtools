@@ -157,6 +157,12 @@ What stands in a level has a shadow with `r_shadows 1`, as in QuakeSpasm, but fo
 - It gets fainter as a thing goes up. Things on a lift have none.
 - `r_nolerp_list` is empty at first, so flames move smoothly too. QuakeSpasm lists them.
 
+For those who make levels, `r_showtris`, `r_showbboxes` and `r_speeds` are as in QuakeSpasm, but for these:
+
+- `r_showtris` shows the faces that the level's compiler made, and not how a graphics card cuts them into triangles. Doors and models have colours of their own. Sprites, particles and the weapon have no edges.
+- The boxes of `r_showbboxes` have a colour for what they do. In QuakeSpasm they're white, and in FTEQW, red and green mean something else.
+- `r_speeds` counts the same things whoever draws them, and says so in a corner. QuakeSpasm prints a line into the console for every picture.
+
 The weapon in the player's hand keeps its shape whatever `fov` is. In Quake and FTEQW a wide view draws it out, unless `r_viewmodel_fov` says otherwise, and so it does here at 0.
 
 The player's own game runs in 72 frames a second, as in QuakeSpasm, however many pictures there are. In FTEQW it has as many frames as there are pictures, until `sv_mintic` says otherwise.

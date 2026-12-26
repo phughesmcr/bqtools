@@ -304,6 +304,8 @@ Those who make levels have more. They'd show what others can't see, so they do n
 | `r_drawworld 0` | Only what's in the level shows, and not the level itself |
 | `r_drawentities 0` | Only the level shows. With 2, all but doors, lifts and other parts of it show too, and with 3 only those |
 | `r_novis 1` | Draws what the level's table of visibility says is out of sight. What shows up then was wrongly left out |
+| `r_showtris 1` | Draws the edges of all that would be drawn, through walls too: white for the level's faces, blue for doors and lifts, and yellow for the triangles of models. With 2, walls hide them |
+| `r_showbboxes 1` | Draws the box of every entity, through walls too: red if it stops others, green if something happens when it's touched, and blue otherwise. One without a size is a cross |
 
 `view_cols 0` in the console changes one, and `seta view_cols 0` with `saveconfig` keeps it.
 

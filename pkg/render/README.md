@@ -56,6 +56,8 @@ It draws the level with its textures, its light, its fog, its water and its sky,
 | [sheets.blood](sheets.blood) | Triangles that a program makes, with pictures of their own |
 | [stamps.blood](stamps.blood) | Pictures that lie on the level's walls |
 | [shadows.blood](shadows.blood) | Soft shadows on the floor under monsters and items |
+| [lines.blood](lines.blood) | Thin lines for those who make levels: the edges of all that's drawn, and boxes |
+| [tally.blood](tally.blood) | How much there is in a picture |
 | [shrink.blood](shrink.blood) | Makes a small picture from a large one, for smooth edges on few pixels |
 | [tone.blood](tone.blood) | How bright it is shown then |
 | [ripple.blood](ripple.blood) | How it sways under water |
@@ -286,6 +288,15 @@ Nothing lights a sheet, and its texels are always sharp. Those that you look thr
 `world.stamp(stamp, mut scene.sheets)` makes sheets that lie on the level's walls, for the mark of a shot or a picture that somebody has sprayed there. It cuts them off where the wall ends.
 
 `world.shade(thing, time, 0.6, mut scene.sheets)` does so for a model's shadow: a soft round spot on the floor under it. It gets fainter as the model goes up, and 160 units above the floor there's none.
+
+A `Pencil` makes sheets that look like lines, one pixel wide at any distance. It's for one camera and one size of the picture, and says whether walls hide what it draws:
+
+```text
+let pencil = render.Pencil.new(scene.camera, width, height, true)
+pencil.draw_box(low, high, [1.0, 0.0, 0.0], mut scene.sheets)
+```
+
+`renderer.trace(world, scene, pencil, mut sheets)` draws the edges of the level and its models with one.
 
 ## Light
 

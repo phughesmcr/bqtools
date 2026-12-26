@@ -238,6 +238,9 @@ Nearly all [settings of bqclient](../bqclient/README.md#the-view) work here as w
 | `scr_clock` | 0 | 1 shows how long you have been in the level, and 2 the time of day |
 | `lang` | | The language of the re-release's texts: `en`, `fr`, `de`, `it`, `ru` or `es`. Without one it's that of the system's `LANG`, which an app that starts from the Finder doesn't get |
 | `host_speeds` | 0 | 1 shows how many milliseconds a picture takes, and what for |
+| `r_speeds` | 0 | 1 shows how much there is in it: faces of the level that no table says are out of sight, models with their triangles, particles and lights. It's for those who make levels, and does nothing while somebody else is in the game |
+
+There's no `vid_vsync`: the system decides when a picture goes to the display. A config that sets it does no harm.
 
 `F12` keeps a picture of the window, with all that shows, in the folder with your saved games. `screenshot NAME` in the console gives it a name.
 
