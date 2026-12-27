@@ -1,8 +1,7 @@
 #!/bin/sh
 # Tries what's in dist/ as somebody who has just downloaded it: each archive for this system is unpacked in a new
-# folder, its
-# programs start and say their version, a small game compiles and runs, and nothing in there comes from a game or
-# names the computer that it was built on.
+# folder, its programs start and say their version, a small game compiles and runs, and nothing in there comes from a
+# game or names the computer that it was built on.
 #
 #     sh release/check.sh
 set -eu

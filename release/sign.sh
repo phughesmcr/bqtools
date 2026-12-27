@@ -7,9 +7,8 @@
 #
 # SIGN_AS is the certificate's whole name, as `security find-identity -v -p codesigning` prints it. If that one isn't
 # there, nothing gets signed, whatever else is. NOTARY_PROFILE is the name that `xcrun notarytool store-credentials`
-# has stored
-# the login to Apple under, in the keychain NOTARY_KEYCHAIN if that's set. SIGN_AS=- goes the same way without a
-# certificate and without Apple, to try this script.
+# has stored the login to Apple under, in the keychain NOTARY_KEYCHAIN if that's set. SIGN_AS=- goes the same way
+# without a certificate and without Apple, to try this script.
 set -eu
 
 root=$(cd "$(dirname "$0")/.." && pwd)
