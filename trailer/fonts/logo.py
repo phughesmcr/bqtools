@@ -1,4 +1,5 @@
-"""Writes `assets/bqtools.svg` as three outlines, for `film` to carve: the splat, the letters and the line under them.
+"""Writes the name in `assets/bqtools.svg` as two letters, in the form that extract.py writes: 1 is the splash, and 2
+the letters on it. The splash is cut where the letters and the small line under them are, with a gap around them.
 
 uv run --with fonttools --with skia-pathops python logo.py ../../assets/bqtools.svg logo.txt
 """
@@ -19,6 +20,7 @@ named = {e.get("id"): e for e in root.iter() if e.get("id")}
 
 
 def moved(at, text):
+    """`at` after a `transform` of the SVG."""
     for name, numbers in re.findall(r"(\w+)\(([^)]*)\)", text or ""):
         n = [float(x) for x in numbers.replace(",", " ").split()]
         if name == "translate":
@@ -46,6 +48,7 @@ def shapes(e, at, fill="#000", masked=False):
 
 
 def join(paths):
+    """All of the paths as one."""
     whole = pathops.Path()
     for p in paths:
         whole = pathops.op(whole, p, pathops.PathOp.UNION)
@@ -53,6 +56,7 @@ def join(paths):
 
 
 def cut(a, b):
+    """What's left of `a` without `b`."""
     return pathops.op(a, b, pathops.PathOp.DIFFERENCE)
 
 
@@ -75,11 +79,10 @@ splat = cut(cut(cut(splat, drop), holes), fat)
 letters = join([letters, cut(cut(drop, holes), fat)])
 
 with open(sys.argv[2], "w") as f:
-    for number, path in enumerate([splat, letters, line]):
+    for number, path in enumerate([splat, letters], 1):
         pen = SVGPathPen(None, ntos=lambda x: f"{x:.1f}".removesuffix(".0"))
         path.draw(pen)
         text = "".join(f" {ch} " if ch.isalpha() else ch.replace(",", " ") for ch in pen.getCommands())
         text = " ".join(text.replace("-", " -").split())
-        left, bottom, right, top = path.bounds
-        print(number, path.bounds)
-        f.write(f"g {number + 1} {right:.0f} {text}\n")
+        right = path.bounds[2]
+        f.write(f"{number} {right:.0f} {text}\n")
