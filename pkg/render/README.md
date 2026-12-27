@@ -176,7 +176,7 @@ let thing = render.Thing { shape: dog, place, angles, frame: 7, last_frame: 6, p
 
 A game moves its monsters ten times a second. `last_frame` and `progress` say how far one is on its way to `frame`, so that it moves smoothly.
 
-A model gets the light of the floor under it, or that of the air if the level has the block `LIGHTGRID_OCTREE`. These change how a thing looks:
+A model gets the light of the floor under it, or that of the air if the level has the block `LIGHTGRID_OCTREE`. If a wall up to 128 units away is brighter, it gets some of that too. Its bright side is towards where the light comes from, which is best known in a level with a `.lux` file. These change how a thing looks:
 
 | Field | |
 |---|---|
@@ -244,6 +244,8 @@ In pictures of the same place from FTEQW, with `gl_texturemode nn` and `gl_specu
 - **Nothing has a shine without a picture for it.** FTEQW puts a faint one on everything (`gl_specular`).
 - **Reliefs:** light that comes in nearly along a wall counts as if it came in a bit steeper, or small bumps would be far too bright. How sharp a shine is, is the same everywhere.
 - **The light under a monster** is a blend of the four samples around it. FTEQW takes one, so a monster gets brighter and darker in steps as it walks. A weapon in hand has some light on all sides, even in the dark.
+- **A bright wall lights the monsters in front of it.** In FTEQW they are dark there if the floor is, unless the level has a light grid.
+- **Light from a `.lux`** shines on a monster from its true side, and from the walls around it too. FTEQW goes by the floor alone, and takes the ways along its texture for ways in the level. With a light grid, all of its light comes from the same way.
 - **The light of an explosion** is round and gets weaker all the way to its end, casts no shadows, and only falls on the side of a wall that faces it. In FTEQW it has shadows, unless `r_shadow_realtime_dlight` is 0.
 - **A speck in view always has a pixel.** In a small picture, FTEQW's can vanish.
 - **A sprite that is rolled** is turned by as many degrees as its angle says. FTEQW takes the degrees for radians, and Quake didn't.

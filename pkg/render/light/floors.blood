@@ -2,11 +2,39 @@
 // Follows r_light.c in Quake and gl_rlight.c in FTEQW. Copyright id Software and others: see COPYRIGHT.
 
 /// The light on a monster is that in the air around it, if the level's compiler measured it. Mostly it didn't, and then
-/// it's that on the floor under it.
+/// it's that on the floor under it. A brighter wall beside it adds some: the lamp that shines on the wall shines on
+/// what stands in front of it too.
 namespace render
+
+/// The light that a model gets.
+@derive(Copy)
+struct Glow {
+    /// Red, green and blue on a surface that faces neither to where it comes from nor away from there.
+    light: simd<f32, 4>
+    /// The way to where most of it comes from, 1 long.
+    from: bsp.Point
+}
 
 /// How long the way down is.
 priv const DEPTH: f64 = 8192.0
+
+/// How far away a wall can be that adds light. The nearer it is, the more that is.
+priv const REACH: f64 = 128.0
+
+/// The ways to look for walls. With this many, little changes at once where a wall ends.
+priv const AROUND: [bsp.Point; 8] = [
+    bsp.Point { x: 1.0, y: 0.0, z: 0.0 }, bsp.Point { x: DIAGONAL, y: DIAGONAL, z: 0.0 }
+    bsp.Point { x: 0.0, y: 1.0, z: 0.0 }, bsp.Point { x: -DIAGONAL, y: DIAGONAL, z: 0.0 }
+    bsp.Point { x: -1.0, y: 0.0, z: 0.0 }, bsp.Point { x: -DIAGONAL, y: -DIAGONAL, z: 0.0 }
+    bsp.Point { x: 0.0, y: -1.0, z: 0.0 }, bsp.Point { x: DIAGONAL, y: -DIAGONAL, z: 0.0 }
+]
+priv const DIAGONAL: f64 = 0.7071067811865476
+
+/// How much of what a wall has more than the floor counts, in each of these ways. A long wall is in three of them.
+priv const OF_WALL: f32 = 0.5
+
+/// Where the light comes from if nothing says so: from ahead of somebody who looks east, and from above.
+priv const LIGHT_FROM: bsp.Point = bsp.Point { x: DIAGONAL, y: 0.0, z: DIAGONAL }
 
 /// How bright a model gets on a floor with a light of 1. Its brightest sides are twice as bright.
 priv const ON_MODELS: f32 = 0.64
@@ -14,63 +42,113 @@ priv const ON_MODELS: f32 = 0.64
 /// How far beyond its edges a face still counts, in square units beside the whole edge. So nobody falls through between two.
 priv const SLACK: f64 = 1.0
 
-/// A step on the way straight down, from one height to another.
+/// A step on the way from one place to another.
 @derive(Copy)
 priv enum Fall {
-    Enter(bsp.Child, f64, f64)
-    /// Look for a face of this node at that height.
-    Land(u32, f64)
+    Enter(bsp.Child, bsp.Point, bsp.Point)
+    /// Look for a face of this node at that place.
+    Land(u32, bsp.Point)
 }
+
+/// A place on a face.
+@derive(Copy)
+priv struct Landing { face: u32, place: bsp.Point }
+
+/// The light for a model that brings its own.
+fn Glow.own(light: f32) -> Glow { Glow { light: fours(light), from: LIGHT_FROM } }
 
 /// The light for a model at that place.
-fn light_at(mut r: Renderer, world: World, place: bsp.Point) -> simd<f32, 4> {
-    if world.air is .Some(air) {
-        if r.light.in_air(air, place) is .Some(light) { return light * fours(ON_MODELS) }
+fn light_at(mut r: Renderer, world: World, place: bsp.Point) -> Glow {
+    let bottom = bsp.Point { z: place.z - DEPTH, ..place }
+    // The floor can be a bit above its feet, so rock is no end.
+    let glow = if r.landing(world, place, bottom, true) is .Some(floor) {
+        r.light.on_model(world, floor, LIGHT_FROM)
+    } else {
+        Glow.own(0.0)
     }
-    light_below(mut r, world, place)
+    if world.air is .Some(air) && r.light.in_air(air, place) is .Some(light) { glow.light = light * fours(ON_MODELS) }
+    r.beside_walls(world, place, glow)
 }
 
-/// The light for a model from the floor below that place. Without one, there's none.
-priv fn light_below(mut r: Renderer, world: World, place: bsp.Point) -> simd<f32, 4> {
+/// The same light with what brighter walls around that place add. It never gets brighter than the brightest of them.
+priv fn Renderer.beside_walls(mut r: Renderer, world: World, place: bsp.Point, glow: Glow) -> Glow {
+    let (light, brightest) = (glow.light, glow.light)
+    let from = glow.from.scale(strength_of(light))
+    for way in AROUND {
+        let .Some(landing) = r.landing(world, place, place.add(way.scale(REACH)), false) else { continue }
+        let wall = r.light.on_model(world, landing, world.faces[landing.face.to_u64()].normal)
+        let near = 1.0 - landing.place.sub(place).length() / REACH
+        let more = std.simd.f32x4.max(wall.light * fours(near.to_f32()) - glow.light, fours(0.0)) * fours(OF_WALL)
+        light = light + more
+        brightest = std.simd.f32x4.max(brightest, wall.light)
+        // Where each wall has its light from is only known with a `.lux`. Else what looks right at most places stays.
+        let counts = if world.ways.is_empty() { more } else { wall.light * fours(near.to_f32() * OF_WALL) }
+        from = from.add(wall.from.scale(strength_of(counts)))
+    }
+    let length = from.length()
+    Glow {
+        light: std.simd.f32x4.min(light, brightest)
+        from: if length > 0.0 { from.scale(1.0 / length) } else { glow.from }
+    }
+}
+
+priv fn strength_of(light: simd<f32, 4>) -> f64 { std.simd.f32x4.reduce_add(light).to_f64() }
+
+/// The light for a model at a place on a face. It comes from `otherwise` if the level doesn't say from where.
+priv fn Light.on_model(l: Light, world: World, landing: Landing, otherwise: bsp.Point) -> Glow {
+    let face = world.faces[landing.face.to_u64()]
+    let (s, t) = (face.s.texel_at(landing.place).to_f32(), face.t.texel_at(landing.place).to_f32())
+    Glow {
+        light: l.measured_at(world, face.grid, s, t) * fours(ON_MODELS), from: l.way_from(world, face, s, t) ?? otherwise
+    }
+}
+
+/// The first face with light that somebody meets who goes from one place straight to another. Rock is the end of the way
+/// unless they go through it.
+priv fn Renderer.landing(
+    mut r: Renderer, world: World, start: bsp.Point, end: bsp.Point, goes_through_rock: bool
+) -> Option<Landing> {
+    let way = end.sub(start)
     r.falls.clear()
-    r.falls.push(.Enter(world.level.models[0].root, place.z, place.z - DEPTH))
+    r.falls.push(.Enter(world.level.models[0].root, start, end))
     while (try r.falls.pop()) is .Ok(fall) {
         match fall {
-            .Enter(.Leaf(_), _, _) => {}
-            .Enter(.Node(i), top, bottom) => r.fall_through(world, i, bsp.Point { z: top, ..place }, bottom)
-            .Land(i, z) => if r.light_on(world, i, bsp.Point { z, ..place }) is .Some(light) { return light }
+            .Enter(.Leaf(i), _, _) => {
+                let contents = world.level.leaves[i.to_u64()].contents
+                if !goes_through_rock && world.level.game.matter(contents) == .Solid { return .None }
+            }
+            .Enter(.Node(i), from, to) => r.fall_through(world, i, from, to)
+            .Land(i, place) => if world.face_at(i, place, way) is .Some(face) { return .Some(Landing { face, place }) }
         }
     }
-    fours(0.0)
+    .None
 }
 
 /// Goes on with the parts of the way that are in front of a node and behind it, and with the node's faces in between.
-priv fn Renderer.fall_through(mut r: Renderer, world: World, i: u32, start: bsp.Point, bottom: f64) {
+priv fn Renderer.fall_through(mut r: Renderer, world: World, i: u32, start: bsp.Point, end: bsp.Point) {
     let node = world.level.nodes[i.to_u64()]
     let plane = world.level.planes[node.plane.to_u64()]
     let normal = bsp.Point.from_vec3(plane.normal)
     let first = normal.dot(start) - plane.dist.to_f64()
-    let last = first + normal.z * (bottom - start.z)
+    let last = normal.dot(end) - plane.dist.to_f64()
     let (near, far) = if first >= 0.0 { (node.front, node.back) } else { (node.back, node.front) }
     if (first >= 0.0) == (last >= 0.0) {
-        r.falls.push(.Enter(near, start.z, bottom))
+        r.falls.push(.Enter(near, start, end))
         return
     }
-    let z = start.z - first / normal.z
-    r.falls.push(.Enter(far, z, bottom))
-    r.falls.push(.Land(i, z))
-    r.falls.push(.Enter(near, start.z, z))
+    let place = start.towards(end, first / (first - last))
+    r.falls.push(.Enter(far, place, end))
+    r.falls.push(.Land(i, place))
+    r.falls.push(.Enter(near, start, place))
 }
 
-/// The light at a place on the plane of a node, if one of its faces is there that faces up.
-priv fn Renderer.light_on(r: Renderer, world: World, i: u32, place: bsp.Point) -> Option<simd<f32, 4>> {
-    let node = world.level.nodes[i.to_u64()]
-    for f in node.first_face.to_u64()..(node.first_face + node.face_count).to_u64() {
-        let face = world.faces[f]
-        // The sky and water without light are no floor.
-        if face.normal.z <= 0.0 || face.grid.start == PAINTED.start || !world.is_on(face, place) { continue }
-        let (s, t) = (face.s.texel_at(place).to_f32(), face.t.texel_at(place).to_f32())
-        return .Some(r.light.measured_at(world, face.grid, s, t) * fours(ON_MODELS))
+/// The face of a node at a place on its plane, if one is there that somebody sees who goes that way.
+priv fn World.face_at(w: World, i: u32, place: bsp.Point, way: bsp.Point) -> Option<u32> {
+    let node = w.level.nodes[i.to_u64()]
+    for f in node.first_face..node.first_face + node.face_count {
+        let face = w.faces[f.to_u64()]
+        // The sky and water without light are neither floor nor wall.
+        if face.normal.dot(way) < 0.0 && face.grid.start != PAINTED.start && w.is_on(face, place) { return .Some(f) }
     }
     .None
 }

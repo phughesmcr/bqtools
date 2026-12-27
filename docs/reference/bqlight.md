@@ -19,7 +19,7 @@ What `bqlight` takes, which files it reads and writes, and what it can add for e
 | `--units-per-sample N` | Adds light with a sample every N units, for [some engines](#more-for-some-engines) |
 | `--light-grid` | Adds the light of the air, so that some engines can light monsters by where they are |
 | `--hdr` | Adds light that can be brighter than white, for some engines. There's no `.lit` file then, so others show the level without colours |
-| `--lux` | Writes a `.lux` file too, which says where the light comes from. [Some engines](#more-for-some-engines) need that for textures with bumps |
+| `--lux` | Writes a `.lux` file too, which says where the light comes from. [Some engines](#more-for-some-engines) need that for textures with bumps, and `bqwindow` lights monsters by it too |
 | `--bspx` | Puts the colours, and with `--lux` where the light comes from, into the level itself instead of files beside it |
 | `--only-colours` | Leaves the level as it is, and only writes a `.lit` file for it, so that players without the file can still join a game with it. A face gets no light in a style that it didn't have |
 | `--palette FILE` | The game's 256 colours, for levels whose walls colour the light that they throw back (`_bouncecolorscale`) or shine in their own colour (`_surface_radiosity`), whose lamps throw a picture (`_project_texture`), or whose glass has colours. `FILE` can be `pak0.pak:gfx/palette.lmp`. The default is the one in the game's folder. Without a game it's Quake's, which is built in. Hexen II's isn't |
