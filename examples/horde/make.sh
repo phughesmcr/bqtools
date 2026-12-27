@@ -24,6 +24,15 @@ mkdir -p "$game/maps"
 # The map names the WAD, which has to lie beside it.
 cp "$root/examples/horde/arena.map" "$work/start.map"
 "$work/bqbsp" "$work/start.map"
+# A box to pick up is a small level too.
+for item in "$root"/examples/horde/b_*.map; do
+    cp "$item" "$work/"
+    level=$work/$(basename "$item" .map)
+    "$work/bqbsp" "$level.map"
+    "$work/bqlight" "$level.bsp"
+    cp "$level.bsp" "$game/maps/"
+done
+cp -R "$work/art/progs" "$game/"
 "$work/bqvis" "$work/start.bsp"
 "$work/bqlight" "$work/start.bsp" --extra
 cp "$work/start.bsp" "$work/start.lit" "$game/maps/"

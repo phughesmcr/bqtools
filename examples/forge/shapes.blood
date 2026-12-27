@@ -1,0 +1,248 @@
+/// Models made of boxes: how their limbs move, and how they get into a file. `bodies.blood` says which boxes there are.
+///
+/// Places are as Quake has them: the first number is how far ahead, then how far to the left, then how far up.
+namespace forge
+
+/// What moves a box.
+@derive(Copy, Eq)
+enum Joint {
+    /// Only the whole body.
+    Trunk
+    /// It swings about the middle of its own top.
+    Leg
+    /// It swings about the body's shoulders, and so does whatever a hand holds.
+    Arm
+}
+
+@derive(Copy)
+struct Box {
+    from: [f32; 3], to: [f32; 3], colour: Colour, joint: Joint = .Trunk
+    /// Whether the other side has one too.
+    is_pair: bool = false
+    /// Whether it shines in the dark.
+    glows: bool = false
+}
+
+/// How a body is held in one frame, as turns in radians. A limb that hangs swings ahead with a turn above 0, and what stands falls
+/// back.
+@derive(Copy)
+struct Stance {
+    /// The left leg. The right one does the opposite.
+    legs: f32 = 0.0
+    arms: f32 = 0.0
+    /// What the left arm has on top of that. The right one has as much less.
+    apart: f32 = 0.0
+    lean: f32 = 0.0
+    /// How far back all of it is pushed.
+    back: f32 = 0.0
+}
+
+/// A line from left to right, which this far ahead and this far up everything can turn about.
+@derive(Copy)
+struct Hinge { ahead: f32 = 0.0, up: f32 = 0.0 }
+
+struct Body {
+    boxes: Vec<Box>
+    shoulders: Hinge = Hinge {}
+    /// How far up the ground is, if it stands on any.
+    ground: Option<f32> = .None
+    /// What the engine does with it, such as drawing a trail of smoke behind.
+    flags: u32 = 0
+    frames: Vec<Stance> = [Stance {}]
+}
+
+/// A corner of one side of a box.
+@derive(Copy)
+struct Corner { place: [f32; 3], normal: [f32; 3] }
+
+/// How many corners a box has: four for each side, so that every side can have its own light.
+priv const CORNERS: u64 = 24
+
+/// The box, and the same on the other side if it's one of two.
+priv fn Box.both(box: Box) -> Vec<(Box, f32)> {
+    if !box.is_pair { return [(box, 1.0)] }
+    let other = Box {
+        from: [box.from[0], -box.to[1], box.from[2]], to: [box.to[0], -box.from[1], box.to[2]], colour: box.colour, joint: box.joint
+        glows: box.glows
+    }
+    [(box, 1.0), (other, -1.0)]
+}
+
+/// The corners of each side, clockwise for whoever looks at it, which is how Quake tells its front.
+priv fn Box.corners(box: Box) -> Vec<Corner> {
+    let corners: Vec<Corner> = []
+    let ends = [box.from, box.to]
+    for axis in 0u64..3 {
+        for end in 0u64..2 {
+            // Seen from the other side, clockwise is the other way round.
+            for (one, other) in [(0u64, 0u64), (0, 1), (1, 1), (1, 0)] {
+                let (across, along) = if end == 0 { (other, one) } else { (one, other) }
+                let corner = Corner { place: ends[end], normal: [0.0, 0.0, 0.0] }
+                corner.normal[axis] = if end == 0 { -1.0 } else { 1.0 }
+                corner.place[(axis + 1) % 3] = ends[across][(axis + 1) % 3]
+                corner.place[(axis + 2) % 3] = ends[along][(axis + 2) % 3]
+                corners.push(corner)
+            }
+        }
+    }
+    corners
+}
+
+priv fn turned(place: [f32; 3], about: Hinge, turn: f32) -> [f32; 3] {
+    let (ahead, up) = (place[0] - about.ahead, place[2] - about.up)
+    let (sin, cos) = (turn.sin(), turn.cos())
+    [about.ahead + ahead * cos - up * sin, place[1], about.up + ahead * sin + up * cos]
+}
+
+fn Body.posed(body: Body, stance: Stance) -> Vec<Corner> {
+    let corners: Vec<Corner> = []
+    for (box, side) in body.sides() {
+        let (about, turn): (Hinge, f32) = match box.joint {
+            .Trunk => (Hinge {}, 0.0)
+            .Leg => (Hinge { ahead: (box.from[0] + box.to[0]) / 2.0, up: box.to[2] }, stance.legs * side)
+            .Arm => (body.shoulders, stance.arms + stance.apart * side)
+        }
+        for corner in box.corners() {
+            let place = turned(turned(corner.place, about, turn), Hinge { up: body.ground ?? 0.0 }, stance.lean)
+            place[0] -= stance.back
+            corners.push(Corner { place, normal: turned(corner.normal, Hinge {}, turn + stance.lean) })
+        }
+    }
+    // Whatever way it's bent, its lowest corner is on the ground.
+    if body.ground is .Some(ground) {
+        let lowest = corners.fold(std.f32.INFINITY, { least, corner => least.min(corner.place[2]) })
+        for corner in mut corners { corner.place[2] += ground - lowest }
+    }
+    corners
+}
+
+fn Body.sides(body: Body) -> Vec<(Box, f32)> {
+    let sides: Vec<(Box, f32)> = []
+    for box in body.boxes { sides.append_move(box.both()) }
+    sides
+}
+
+/// The side of a box's square in the skin, and how many of them are side by side.
+priv const SQUARE: u32 = 16
+priv const SQUARES: u32 = 4
+
+/// The skin has a square for each box, which all of its sides show: its colour, darker at the edges, and a little noise.
+priv fn Body.skin(body: Body, height: u32) -> Vec<u8> {
+    let palette = models.quake_colours()
+    let texels: Vec<u8> = []
+    for y in 0..height {
+        for x in 0..SQUARE * SQUARES {
+            let at = (y / SQUARE * SQUARES + x / SQUARE).to_u64()
+            if at >= body.boxes.len() {
+                texels.push(0)
+                continue
+            }
+            let light = std.num.min(block(x % SQUARE, y % SQUARE, SQUARE, SQUARE), 1.0) * (0.92 + 0.16 * chance(x, y))
+            let box = body.boxes[at]
+            texels.push(nearest(palette, if box.glows { box.colour } else { box.colour.lit(light) }, box.glows))
+        }
+    }
+    texels
+}
+
+/// The colour of the palette that's the most like this one.
+priv fn nearest(palette: [u8], wanted: Colour, glows: bool) -> u8 {
+    let parts = [wanted.red, wanted.green, wanted.blue]
+    let (best, least) = (0u64, std.f32.INFINITY)
+    // The last 32 shine, and the very last can be a hole.
+    for at in if glows { 224u64..255 } else { 0u64..224 } {
+        let away = 0.0f32
+        for part in 0u64..3 {
+            let difference = palette[at * 3 + part].to_f32() / 255.0 - parts[part]
+            away += difference * difference
+        }
+        if away < least {
+            best = at
+            least = away
+        }
+    }
+    best.to_u8()
+}
+
+/// The bytes of a `.mdl`, the only kind of model that the engine of 1996 has.
+fn Body.to_mdl(body: Body) -> Vec<u8> {
+    let sides = body.sides()
+    let frames = [body.posed(stance) for stance in body.frames]
+    let low: [f32; 3] = [std.f32.INFINITY; 3]
+    let high: [f32; 3] = [-std.f32.INFINITY; 3]
+    for corners in frames {
+        for corner in corners {
+            for axis in 0u64..3 {
+                low[axis] = low[axis].min(corner.place[axis])
+                high[axis] = high[axis].max(corner.place[axis])
+            }
+        }
+    }
+    let file = std.bytes.Bytes.new()
+    file.push_str("IDPO")
+    file.push_u32_le(6)
+    // Each place is three bytes, so it's in steps from the lowest corner on.
+    let step = [(high[axis] - low[axis]) / 255.0 for axis in 0u64..3]
+    for number in step { file.push_u32_le(number.to_bits()) }
+    for number in low { file.push_u32_le(number.to_bits()) }
+    // How far it reaches, and where its eyes are, which no engine asks for.
+    for number in [high[0].max(high[1]).max(high[2]), 0.0, 0.0, 0.0] { file.push_u32_le(number.to_bits()) }
+    let height = (body.boxes.len().to_u32() + SQUARES - 1) / SQUARES * SQUARE
+    let corner_count = (sides.len() * CORNERS).to_u32()
+    for number in [1u32, SQUARE * SQUARES, height, corner_count, corner_count / 2, frames.len().to_u32(), 0, body.flags] {
+        file.push_u32_le(number)
+    }
+    // The size of a triangle, by which the first engine chooses how to draw it.
+    file.push_u32_le(10.0f32.to_bits())
+    file.push_u32_le(0)
+    file.push_bytes(body.skin(height))
+    // Where each corner is on the skin.
+    let square = 0u32
+    for (_, side) in sides {
+        // The other one of two comes right after the first, and shows the same.
+        if side < 0.0 { square -= 1 }
+        let (left, top) = (square % SQUARES * SQUARE, square / SQUARES * SQUARE)
+        for _ in 0..6 {
+            for (x, y) in [(0u32, 0u32), (SQUARE - 1, 0), (SQUARE - 1, SQUARE - 1), (0, SQUARE - 1)] {
+                for number in [0u32, left + x, top + y] { file.push_u32_le(number) }
+            }
+        }
+        square += 1
+    }
+    for first in 0..corner_count / 4 {
+        for corners in [[0u32, 1, 2], [0, 2, 3]] {
+            file.push_u32_le(1)
+            for corner in corners { file.push_u32_le(first * 4 + corner) }
+        }
+    }
+    for number in 0..frames.len() {
+        file.push_u32_le(0)
+        // The box around it, which engines work out themselves.
+        for byte in [0u8, 0, 0, 0, 255, 255, 255, 0] { file.push_byte(byte) }
+        let name = "frame${number + 1}"
+        file.push_str(name)
+        file.resize(file.len() + 16 - name.len(), 0)
+        for corner in frames[number] {
+            for axis in 0u64..3 {
+                let steps = if step[axis] > 0.0 { (corner.place[axis] - low[axis]) / step[axis] } else { 0.0 }
+                file.push_byte(std.f32.clamp(steps.round(), 0.0, 255.0).to_u8())
+            }
+            file.push_byte(number_of(corner.normal))
+        }
+    }
+    file.into_vec()
+}
+
+/// The number of the direction that's the most like this one, as a file has no others.
+priv fn number_of(normal: [f32; 3]) -> u8 {
+    let way = bsp.vec3(normal[0], normal[1], normal[2])
+    let (best, most) = (0u64, -1.0f32)
+    for number in 0..models.NORMALS.len() {
+        let near = models.NORMALS[number].dot(way)
+        if near > most {
+            best = number
+            most = near
+        }
+    }
+    best.to_u8()
+}
