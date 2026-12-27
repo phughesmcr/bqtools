@@ -14,7 +14,7 @@ The settings for what you see. The menu has most of them under **Options**. The 
 | `r_renderscale` | 1 | How many pixels to draw for each of the window's, across and down, from 0.1 to 2 |
 | `vid_multisample` | 0 | 2 or 4 smooth the edges, if the card draws |
 | `gl_texture_anisotropy` | 1 | Up to 16, for clear floors far away, if the card draws |
-| `gl_picmip` | 0 | 1 to 5 halve finer pictures that often, across and down, which saves memory |
+| `gl_picmip` | 0 | 1 to 5 halve finer pictures and those of the sky that often, across and down, which saves memory |
 | `gl_texturemode` | nn | `nn` has sharp texels, `ll` smooth ones, and `nll` sharp ones near by. [render](../../pkg/render/README.md#smooth-textures) has them all |
 | `cl_maxfps` | 0 | How many pictures a second at most. 0 is as many as the display shows |
 | `gamma`, `contrast` | 0.7, 1.3 | How bright it is. Below 1, `gamma` makes the dark parts brighter. `contrast` multiplies all of it |
