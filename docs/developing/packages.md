@@ -110,3 +110,4 @@ There's no C of our own. The packages for devices and graphics cards call the sy
 | [slice](../../examples/slice/README.md) | A door and a dog from Quake, translated by hand |
 | [horde](../../examples/horde/README.md) | A complete mod in Blood: ten waves of monsters |
 | [forge](../../examples/forge/README.md) | Makes horde's textures, models and sounds by rule |
+| [mason](../../examples/mason/README.md) | Builds the foundry, a level for horde, as a map for an editor |
