@@ -15,8 +15,8 @@ cp examples/horde/arena.map .
 It's a yard with a ledge, a few pillars and sky above. Its textures come from a WAD, `horde.wad`, that has to lie beside it. A program in the repository draws them as PNGs, and `bqpack` puts those together:
 
 ```bash
-blood run forge.main -- art
-./bqpack make horde.wad art/textures
+blood run forge.main -- examples/forge/castings art
+./bqpack make horde.wad art/wad
 ```
 
 ## 2. The three tools

@@ -1,21 +1,50 @@
 # Forge
 
-Draws and voices [horde](../horde/README.md), so that it can be played without Quake. A small program writes every texture, model and sound of it, each from a rule or a table of numbers. Nothing is taken from another game.
+Draws, casts and voices [horde](../horde/README.md), so that it can be played without Quake. A small program writes every texture, model and sound of it, each from a rule. Nothing is taken from another game.
 
 [make.sh](../horde/make.sh) runs it as a part of making the game. To see only what comes out of it, from the repository's root:
 
 ```bash
-blood run forge.main -- art
+blood run forge.main -- examples/forge/castings art
 ```
 
-Now `art/textures` has PNGs, `art/progs` models and `art/sound` sounds. Change a number, and run `make.sh` again.
+| In `art` | What it is |
+|---|---|
+| `wad` | The textures as the engine of 1996 has them, for [bqpack](../../docs/reference/bqpack.md) to make a WAD of |
+| `textures` | The same twice as fine, with pictures of their relief, their gloss and what glows, for engines of today |
+| `gfx/env` | The evening sky, as six pictures |
+| `progs` | Models, and finer skins for some of them |
+| `sound` | Sounds |
+
+Change a rule, and run `make.sh` again.
+
+## How a wall is made
+
+A rule such as `brick` gets a place on the wall and answers with a `Clay`: which material is there, how light it is, and how far it stands out. All else follows from the last. Edges are worn, dirt lies in the joints, and the relief is the slope from one pixel to the next. The colours come from [a few ramps](ramps.blood) picked out of Quake's palette, so everything looks as if it belonged together, and the first engine shows the same as ours.
+
+## How a body is made
+
+Its parts are cast in [Blender](https://www.blender.org) by [cast.py](castings/cast.py), which makes each one twice: coarse for the game, and fine with round edges and rivets. What light and wear do to the fine one goes into a picture. Both files are in `castings`, so making the game takes no Blender. To cast one again after a change:
+
+```bash
+blender --background --factory-startup --python examples/forge/castings/cast.py -- examples/forge/castings stoker
+```
+
+The rest is done here. Forge paints that picture with the ramps, mirrors the limbs, and moves them by rule: a foot stays where it has come down, and the leg bends so that it can.
 
 | File | What's in it |
 |---|---|
-| [textures.blood](textures.blood) | For each texture, a function that says which colour a pixel has |
-| [colours.blood](colours.blood) | Colours, and the noise that stone, rust and clouds are made of |
-| [bodies.blood](bodies.blood) | The boxes of every monster, weapon and thing, and how they're held in each kind of animation |
-| [shapes.blood](shapes.blood) | How a box moves with its limb, and how all of it gets into a `.mdl` |
+| [ramps.blood](ramps.blood) | The colours |
+| [textures.blood](textures.blood) | Which textures there are |
+| [masonry.blood](masonry.blood), [ironwork.blood](ironwork.blood) | The rules for brick and stone, and for metal |
+| [noise.blood](noise.blood) | Chance that is the same each time, for grain, stains and clouds |
+| [painting.blood](painting.blood) | From a rule to pictures |
+| [sky.blood](sky.blood) | The evening over the foundry |
+| [castings.blood](castings.blood) | Reads what `cast.py` made, and paints it |
+| [skeleton.blood](skeleton.blood) | How parts hold on to each other, and how they fall |
+| [automata.blood](automata.blood) | How each automaton walks, strikes and falls apart |
+| [mdl.blood](mdl.blood) | The file of a model |
+| [bodies.blood](bodies.blood), [shapes.blood](shapes.blood) | The monsters, weapons and things that are still made of boxes |
 | [sounds.blood](sounds.blood) | For each sound, two pitches, how long it takes, and how much of it is noise |
 
-To use your own instead, put them into the folder `horde` that `make.sh` made: any `.mdl` or `.wav` with the same name will do. For textures, [bqpack](../../docs/reference/bqpack.md) makes a WAD of a folder of PNGs.
+To use your own instead, put them into the folder `horde` that `make.sh` made: any `.mdl` or `.wav` with the same name will do.

@@ -19,8 +19,8 @@ done
 
 mkdir -p "$game/maps"
 "$work/bqcc" "$root"/examples/horde/*.blood -o "$game/progs.dat"
-"$work/forge" "$work/art"
-"$work/bqpack" make "$work/horde.wad" "$work/art/textures"
+"$work/forge" "$root/examples/forge/castings" "$work/art"
+"$work/bqpack" make "$work/horde.wad" "$work/art/wad"
 # The map names the WAD, which has to lie beside it.
 cp "$root/examples/horde/arena.map" "$work/start.map"
 "$work/bqbsp" "$work/start.map"
@@ -32,8 +32,10 @@ for item in "$root"/examples/horde/b_*.map; do
     "$work/bqlight" "$level.bsp"
     cp "$level.bsp" "$game/maps/"
 done
-cp -R "$work/art/progs" "$work/art/sound" "$game/"
+# `textures` and `gfx` are finer pictures with reliefs, for engines of today.
+cp -R "$work/art/progs" "$work/art/sound" "$work/art/textures" "$work/art/gfx" "$game/"
 "$work/bqvis" "$work/start.bsp"
-"$work/bqlight" "$work/start.bsp" --extra
-cp "$work/start.bsp" "$work/start.lit" "$game/maps/"
+# The reliefs need to know where the light comes from, which is in the .lux.
+"$work/bqlight" "$work/start.bsp" --extra --lux
+cp "$work/start.bsp" "$work/start.lit" "$work/start.lux" "$game/maps/"
 echo "made $game, for: bqwindow"

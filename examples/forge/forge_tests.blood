@@ -8,21 +8,47 @@ priv fn asked_for(builtin: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys
     [line.trim().replace(call, "").replace("\")", "") for line in source.split("\n") if line.trim().starts_with(call)]
 }
 
+/// The metal that cast.py made, as the program reads it.
+priv fn metal() -> Castings needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.Overflow, image.Error } {
+    Castings.read("examples/forge/castings")?
+}
+
 test "every texture fits in a WAD, and is drawn in full" {
     for texture in textures() {
-        let picture = texture.picture
-        assert texture.name.replace("_fbr", "").len() < 16
-        assert picture.w % 16 == 0 && picture.h % 16 == 0
-        assert picture.pixels.len() == (picture.w * picture.h * 4).to_u64()
+        assert texture.name.len() < 16 && texture.width % 16 == 0 && texture.height % 16 == 0
+        for (name, picture) in texture.files() {
+            let fine: u32 = if name.starts_with("wad/") { 1 } else { FINE }
+            assert (picture.w, picture.h) == (texture.width * fine, texture.height * fine)
+            assert picture.pixels.len() == (picture.w * picture.h * 4).to_u64()
+        }
     }
 }
 
-test "only the clouds have holes" {
+test "only what one can see through has holes" {
     for texture in textures() {
-        let clear = [at for at in 0..texture.picture.pixels.len() / 4 if texture.picture.pixels[at * 4 + 3] == 0]
-        assert (clear.len() > 0) == (texture.name == "sky_dusk")
-        assert clear.all { at => at % 256 < 128 }
+        let has_holes = Slab.new(texture.width, texture.height, 1, texture.rule).clay.any { clay => clay.is_hole }
+        assert has_holes == texture.name.starts_with("{")
     }
+    // The clouds are the left half, and the evening behind them has none.
+    let sky = clouds()
+    let clear = [at for at in 0..sky.pixels.len() / 4 if sky.pixels[at * 4 + 3] == 0]
+    assert clear.len() > 0 && clear.all { at => at % 256 < 128 }
+}
+
+test "what shines is what the engine of 1996 shows in the dark" {
+    for ramp in [Ramp.Iron, .Brick, .Stone, .Verdigris, .Brass, .Molten, .Arc] {
+        assert ramp.colours().all { colour => (colour >= 224) == ramp.shines() }
+        // The last colour of the palette is a hole.
+        assert !ramp.colours().contains(255)
+        assert ramp.at(-1.0) == ramp.colours()[0] && ramp.at(2.0) == ramp.colours()[ramp.colours().len() - 1]
+    }
+}
+
+test "a flat wall faces out, and a ledge catches light on its upper edge" {
+    let flat = Slab.new(16, 16, 1, { _: f32, _: f32 => Clay { ramp: .Stone, tone: 0.5 } }).ways()
+    assert flat.pixels[0..4].to_vec() == [128, 128, 255, 255]
+    let ledge = Slab.new(16, 16, 1, { _: f32, y: f32 => Clay { ramp: .Stone, tone: 0.5, height: if y > 8.0 { 4.0 } else { 0.0 } } }).ways()
+    assert ledge.pixels[(8 * 16 + 4) * 4 + 1] > 200
 }
 
 test "noise goes on at the other side without a seam" {
@@ -34,14 +60,13 @@ test "noise goes on at the other side without a seam" {
 }
 
 test "there's a model for everything that horde asks for" {
-    let names = [body.0.clone() for body in bodies()]
-    let asked = provide { std.sys.SystemFs } { asked_for("precache_model")? }
+    let (names, asked) = provide { std.sys.SystemFs } { ([body.0.clone() for body in bodies(metal()?)], asked_for("precache_model")?) }
     assert asked.len() > 10
     for name in asked { assert names.contains(name) }
 }
 
 test "a monster has every frame that horde shows, and stands on the ground in each" {
-    let files = bodies()
+    let files = provide { std.sys.SystemFs } { bodies(metal()?) }
     loop (kind: horde.Kind = .Dog) {
         let found = files.filter { file => file.0 == horde.body_of(kind) }
         assert found.len() == 1
@@ -49,9 +74,9 @@ test "a monster has every frame that horde shows, and stands on the ground in ea
         for act in [horde.Act.Stand, .Run, .Pain, .Death] {
             assert (horde.first_frame(kind, act) + horde.frame_count(kind, act)).to_u64() <= body.frames.len()
         }
-        for stance in body.frames {
-            let lowest = body.posed(stance).fold(100.0f32, { least, corner => least.min(corner.place[2]) })
-            assert (lowest + 24.0).abs() < 0.01
+        for corners in body.frames {
+            let lowest = corners.fold(100.0f32, { least, corner => least.min(corner.place[2]) })
+            assert (lowest - GROUND).abs() < 0.5
         }
         let next = horde.kind_after(kind)
         if next == .Dog { break }
@@ -61,13 +86,33 @@ test "a monster has every frame that horde shows, and stands on the ground in ea
 
 test "a model's file has the size of what it was made from" {
     let body = Body { boxes: [two([-1.0, 1.0, 0.0], [3.0, 2.0, 8.0], 0x808080, .Leg)], frames: [Stance {}, Stance { legs: 0.5 }] }
-    let model = models.Model.from_bytes(body.to_mdl())?
+    let model = models.Model.from_bytes(body.to_model().to_mdl())?
     assert model.frames.len() == 2 && model.triangles.len() == 24
     let (low, high) = model.bounds()
     assert low.y == -2.0 && high.y == 2.0
     for texel in model.pictures[0][1..16] { assert texel != 0 }
     // The feet are apart in the second frame.
     assert low.x < -3.0 && high.x > 5.0
+}
+
+test "a cast body is within what the engine of 1996 can draw, and none of its triangles is inside out" {
+    let cast = provide { std.sys.SystemFs } { metal()? }
+    for model in [stoker(cast.stoker, .Grunt), scattergun(cast.scattergun)] {
+        assert model.triangles.len() <= 2048 && model.spots.len() <= 2000 && model.frames.len() <= 256
+        assert model.width <= 256 && model.height <= 256 && model.width % 4 == 0
+        let file = models.Model.from_bytes(model.to_mdl())?
+        assert file.triangles.len() == model.triangles.len()
+        for skin in model.skins { assert skin.len() == (model.width * model.height).to_u64() && skin[0] == 0 }
+        for skin in model.fine_skins { assert skin.len() == model.skins[0].len() * 4 }
+        // Its corners say which way it faces, and so does their order.
+        let agree = model.triangles.filter { t =>
+            let corner = [model.frames[0][number.to_u64()] for number in t]
+            let place = [bsp.vec3(c.place[0], c.place[1], c.place[2]) for c in corner]
+            let way = bsp.vec3(corner[0].normal[0], corner[0].normal[1], corner[0].normal[2])
+            place[2].sub(place[0]).cross(place[1].sub(place[0])).dot(way) >= -0.05
+        }
+        assert agree.len() * 100 >= model.triangles.len() * 95
+    }
 }
 
 test "there's a sound for everything that horde asks for, and it starts and ends in silence" {
