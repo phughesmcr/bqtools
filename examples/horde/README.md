@@ -40,7 +40,7 @@ A monster that can't find anybody for a while comes in again somewhere closer, s
 | [spots.blood](spots.blood) | Where everybody comes in |
 | [ways.blood](ways.blood) | How monsters find the stairs, in a level that shows them |
 | [player.blood](player.blood), [weapons.blood](weapons.blood), [items.blood](items.blood) | What players do, shoot and pick up |
-| [combat.blood](combat.blood), [bursts.blood](bursts.blood) | Damage, and how a machine comes apart |
+| [combat.blood](combat.blood), [bursts.blood](bursts.blood), [sparks.blood](sparks.blood) | Damage, how a machine comes apart, and what flies off it |
 | [level.blood](level.blood), [left_out.blood](left_out.blood) | What it does with the rest of a level |
 | [defs.blood](defs.blood) | The fields and globals |
 

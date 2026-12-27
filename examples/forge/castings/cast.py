@@ -22,8 +22,8 @@ sys.dont_write_bytecode = True
 sys.path.append(os.path.dirname(os.path.abspath(__file__)))
 import shapes  # noqa: E402
 
-# How many texels wide and high a skin is. The gun is always near, so it has twice as many.
-SIZES = {'scattergun': 1024}
+# How many texels wide and high a skin is.
+SIZE = 1024
 # How far out the light on a coarse shape starts to look for the fine one, in units. Hoops stand out further on the big ones.
 REACHES = {'caster': 2.2, 'hammer': 2.2}
 
@@ -92,7 +92,7 @@ def unwrap(bodies, size):
 
 
 def bake(name, parts, folder):
-    size = SIZES.get(name, 512)
+    size = SIZE
     bpy.ops.wm.read_factory_settings(use_empty=True)
     scene = bpy.context.scene
     scene.name = name

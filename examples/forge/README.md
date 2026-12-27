@@ -13,7 +13,7 @@ blood run forge.main -- examples/forge/castings art
 | `wad` | The textures as the engine of 1996 has them, for [bqpack](../../docs/reference/bqpack.md) to make a WAD of |
 | `textures` | The same twice as fine, with pictures of their relief, their gloss and what glows, for engines of today |
 | `gfx/env` | The evening sky, as six pictures |
-| `progs` | Models, and finer skins for some of them |
+| `progs` | Models, and finer skins for what is cast, with their relief, their gloss and what glows |
 | `sound` | Sounds |
 
 Change a rule, and run `make.sh` again.
