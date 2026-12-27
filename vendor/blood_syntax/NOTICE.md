@@ -1,6 +1,6 @@
 # Blood's parser, copied
 
-These files come from [Blood](https://github.com/anomalyco/blood) v0.0.22 (commit 0d07ddc), under
+These files come from [Blood](https://github.com/anomalyco/blood) v0.0.25 (commit 427981f), under
 the MIT licence in [LICENSE](LICENSE). A package can't depend on Blood's compiler, because the name
 `blood` is reserved, so they are copied here.
 
