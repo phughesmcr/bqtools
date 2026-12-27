@@ -72,7 +72,7 @@ Every entity whose class starts with `light` is a lamp, and so is any other with
 | `mangle` | Makes it a spotlight, by yaw and pitch, if it has no target |
 | `angle`, `_softangle` | How wide a spotlight is, and the part in its middle that has the full light |
 | `_anglescale` | How much darker a face gets as it turns away. The default is the world's, or 0.5 |
-| `_falloff` | How far away a lamp with `delay` 0 has faded to nothing, instead of `wait` |
+| `_falloff` | How far away a lamp with `delay` 0 has faded to nothing, instead of `wait`. With `_spotlightautofalloff` 1 in the world, spotlights do so just behind their `target` |
 | `_deviance` | How far its light reaches from its middle, in units, which makes the edges of shadows soft |
 | `_samples` | How many small lamps stand for one with `_deviance`: 16 if there's none, and up to 256 |
 | `_dirt`, `_dirtscale`, `_dirtgain` | How much darker its light is in corners, if not as the world says. See [Dirt](#dirt) |
@@ -108,6 +108,10 @@ These keys change the light of faces that shine all over, in every game:
 | `_surflight_minlight_scale` | The world, a lamp, a brush | How much more they have themselves. The world's only counts if neither of the others is there |
 | `_surflight_group` | A lamp, a brush | A number. A lamp with a `_surface` only counts for brushes with the same |
 | `_surflight_color` | A brush | Another colour than the lamp's or the texture's |
+| `_sky_surface`, or `_sun_surface` | The world | The colour of a sky that shines, if neither its lamp nor its brush has one |
+| `_surflight_atten` | The world, a brush | How many units each unit of distance counts for, as `wait` does for lamps. 2 ends their light at half the distance |
+| `_surflight_style` | A brush | The light style that makes them flicker |
+| `_surflight_targetname` | A brush | The `targetname` of a lamp. What switches that lamp switches them too |
 | `_surflight_rescale` | A brush | With 0, what's beside a face gets less of its light and what's in front as much as before. That's usual in Quake II and Half-Life, where 1 turns it off |
 
 The keys of a brush need [`Options.wishes`](#models).
@@ -166,11 +170,14 @@ Doors, lifts and the world itself can ask for these, with ericw-tools' keys:
 |---|---|
 | `_minlight`, `_minlight_color` | The least light that each place has. A model that only has one of the two takes the other from the world. In Quake it can't have less than the world, and in Quake II it can. In the world, `light` is the same as `_minlight` |
 | `_minlight_exclude`, and the same with `2` or `3` | A texture that doesn't get it |
+| `_addmin` | With 1 in the world, all least light comes on top of the rest, and also where there's enough |
 | `_maxlight` | No sample is brighter than this, with the usual `_range` of 0.5 |
 | `_lightignore` | The model gets no light from lamps and suns, only the least light |
 | `_shadow` | It throws a shadow on everything |
 | `_shadowself`, `_shadowworldonly` | It throws one only on itself, or only on the world |
 | `_switchableshadow` | It throws one that a game can switch off. `number_styles` puts the style for that into `switchshadstyle` |
+| `_lightcolorscale` | How much of its colour the light on it keeps, from 0 for grey to 1 |
+| `_light_twosided` | With 1, light from behind counts too, as it does for water |
 | `_dirt` | With -1, it has no dirt |
 | `_object_channel_mask` | Which lamps light it. See [Channels](#channels) |
 | `alpha` | Glass: light comes from both sides, and this share of it is stopped if the model throws a shadow |
@@ -178,7 +185,7 @@ Doors, lifts and the world itself can ask for these, with ericw-tools' keys:
 | `_autominlight`, `_autominlight_target` | See below |
 | `origin` | Where the game puts it. That's where it's lit, and where its shadow falls from |
 
-A `func_detail` becomes a part of the world, and the level loses its keys. [bqbsp](../../apps/bqbsp/README.md) and ericw-tools' `qbsp` write them into a file beside the level, `NAME.texinfo.json`. [bsp](../bsp/README.md#wishes) reads it, and `Options.wishes` takes it. Then these count for each such brush: `_minlight`, `_minlight_color`, `_maxlight`, `_lightignore`, `_dirt`, `_bounce` and `_object_channel_mask`. So does `_minlight` -1, for no least light at all. With `_shadow` -1, [light goes through it](#shadows), and it throws none back. With `_light_alpha`, it's glass that stops that share of the light, from 0 to 1.
+A `func_detail` becomes a part of the world, and the level loses its keys. [bqbsp](../../apps/bqbsp/README.md) and ericw-tools' `qbsp` write them into a file beside the level, `NAME.texinfo.json`. [bsp](../bsp/README.md#wishes) reads it, and `Options.wishes` takes it. Then these count for each such brush: `_minlight`, `_minlight_color`, `_maxlight`, `_lightignore`, `_lightcolorscale`, `_light_twosided`, `_dirt`, `_bounce` and `_object_channel_mask`. So does `_minlight` -1, for no least light at all. With `_shadow` -1, [light goes through it](#shadows), and it throws none back. With `_light_alpha`, it's glass that stops that share of the light, from 0 to 1.
 
 Something that players go through throws a shadow if it has `_shadow` 1, such as the leaves of a tree or a beam in a `func_detail_illusionary`. That needs the file too. Water never throws one.
 
@@ -324,8 +331,8 @@ Against ericw-tools, in most levels over 90% of the samples are at most 4 of 255
 
 These keys of ericw-tools do nothing here, and `find_warnings` names them. We searched the entities of 468 levels and found none that needs one:
 
-- **More about faces that shine:** `_surflight_atten`, `_surflight_style`, `_surflight_targetname`, `_surflightskydist`, `_surflightsubdivision` and `_sky_surface`
-- **`_minlight_mottle`, `_addmin`, `_lightcolorscale`, `_spotlightautofalloff` and `_bleed`**
+- **`_surflightskydist` and `_surflightsubdivision`**, about faces that shine
+- **`_minlight_mottle`**, which puts grain into the least light, **and `_bleed`**
 
 These are left out on purpose:
 
