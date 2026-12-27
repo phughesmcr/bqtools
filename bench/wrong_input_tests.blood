@@ -1,4 +1,273 @@
+/// Wrong QuakeC, for the compiler to refuse.
+///
+/// `random_program` writes what has to work. This writes what mostly can't: pieces that are each near enough to
+/// QuakeC to get far into the compiler, put together with no regard for what may follow what.
 namespace bqbench
+
+/// What the constant folds and the soup can call. `mod` and the rest are the engine's, which get folded.
+priv const ENGINE: str = """
+    float(float f) floor = #37, ceil = #38, rint = #36, fabs = #43, sqrt = #62, sin = #60, cos = #61, log = #532;
+    float(float a, float b, ...) min = #94, max = #95;
+    float(float a, float b) pow = #97, mod = #245, bitshift = #218;
+    float a, b; vector v; string s; entity e; .float f; .void() th;
+    void(...) print = #1;
+
+    """
+
+priv const WORDS: [str; 80] = [
+    "float", "vector", "string", "entity", "void", "__int", "__uint", "__int64", "__uint64", "__double", "local", "var",
+    "const", "static", "enum", "enumflags", "class", "struct", "union", "typedef", "accessor", "if", "else", "while",
+    "do", "for", "switch", "case", "default", "break", "continue", "return", "goto", "sizeof", "virtual", "this",
+    "super", "__state", "a", "b", "v", "v_x", "s", "e", "f", "th", "mod", "min", "floor", "print", "x", "::", ":", ";",
+    ",", ".", "...", "(", ")", "{", "}", "[", "]", "[[", "]]", "=", "+=", "++", "--", "->", "?", "*", "&", "!",
+    "##", "#", "$$frame", "$$framevalue", "\"", "'",
+]
+
+priv const OPERATORS: [str; 18] =
+    ["+", "-", "*", "/", "%", "&", "|", "^", "<<", ">>", "&&", "||", "==", "!=", "<", ">=", "><", "&~"]
+
+/// Numbers at and past the ends of what each kind holds.
+priv const NUMBERS: [str; 32] = [
+    "0", "1", "-1", "2", "-0", "0.5", "-0.0", "31", "32", "63", "64", "255", "65535", "16777216", "2147483647",
+    "-2147483648", "4294967295", "4294967296", "9223372036854775807", "-9223372036854775808",
+    "18446744073709551615", "18446744073709551616", "1e38", "1e39", "-1e308", "1e400", "0x7fffffff",
+    "0xffffffffffffffff", "0i", "-9223372036854775808ll", "'0 0 0'", "'1e39 -0 nan'",
+]
+
+/// The ends of what whole numbers hold, and what's next to nothing, which fold together more often than they would
+/// were they among all the others.
+priv const ENDS: [str; 6] = ["0", "1", "-1", "-9223372036854775808", "9223372036854775807", "-2147483648"]
+
+/// What can be on either side of a `##`. Two of `/` and `*` can make a comment, which leaves nothing.
+priv const PASTED: [str; 14] =
+    ["", "/", "/", "*", ",", "__VA_ARGS__", "__VA_ARGS__", "x", "y", "a", "1", "(", ")", "M0"]
+
+priv const MACRO_WORDS: [str; 8] = ["##", "#", ",", "__VA_OPT__", "(", ")", "+", "\\\n"]
+
+priv const ARGUMENTS: [str; 9] = ["", "a", "1", "##", "x y", "(", "()", "\"s\"", "M0"]
+
+priv const DIRECTIVES: [str; 22] = [
+    "if", "ifdef", "ifndef", "elif", "elifdef", "else", "endif", "define", "append", "undef", "include",
+    "includelist", "endlist", "output", "pragma", "eof", "error", "warning", "copyright", "forcecrc", "", "line",
+]
+
+priv const PRAGMAS: [str; 19] = [
+    "flag", "keyword", "warning", "noref", "target", "once", "progs_dat", "includedir", "sourcefile",
+    "dont_compile_this_file", "file", "line", "copyright", "compress", "forcecrc", "opcode", "optimise",
+    "defaultstatic", "",
+]
+
+/// What can follow a directive, with bytes that are neither spaces nor text.
+priv const REST: [str; 20] = [
+    " ", " ", "\t", "\u{0}", "\u{1}", "\u{1f}", "\u{7f}", "\"", "lib", "menu.src", "0", "1", "99999999999999999999",
+    "enable", "Q302", "//", "/*", "hexen2", "(M0)", "defined",
+]
+
+/// One of the words, or else a number or an operator.
+priv fn word(mut t: std.Tape) -> str {
+    match t.pick(5) {
+        0 => NUMBERS[t.pick(NUMBERS.len())].clone()
+        1 => OPERATORS[t.pick(OPERATORS.len())].clone()
+        _ => WORDS[t.pick(WORDS.len())].clone()
+    }
+}
+
+priv fn soup(mut t: std.Tape, mut out: std.bytes.Bytes) {
+    for _ in 0..t.pick(14) {
+        out.push_str(word(mut t))
+        if t.pick(8) != 0 { out.push_byte(' ') }
+    }
+}
+
+/// An expression of constants, which the compiler works out itself where it can.
+priv fn constant(mut t: std.Tape, depth: u64) -> str {
+    if depth >= 3 { return NUMBERS[t.pick(NUMBERS.len())].clone() }
+    let deeper = depth + 1
+    match t.pick(8) {
+        0 => "(${constant(mut t, deeper)} ${OPERATORS[t.pick(OPERATORS.len())]} ${constant(mut t, deeper)})"
+        1 => "${["-", "!", "~"][t.pick(3)]}${constant(mut t, deeper)}"
+        2 => {
+            let name = ["floor", "ceil", "rint", "fabs", "sqrt", "sin", "cos", "log"][t.pick(8)]
+            "$name(${constant(mut t, deeper)})"
+        }
+        3 => {
+            let name = ["min", "max", "pow", "mod", "bitshift"][t.pick(5)]
+            "$name(${constant(mut t, deeper)}, ${constant(mut t, deeper)})"
+        }
+        4 => "(${["float", "__int", "__int64", "__uint64", "__double"][t.pick(5)]})${constant(mut t, deeper)}"
+        _ => NUMBERS[t.pick(NUMBERS.len())].clone()
+    }
+}
+
+/// A declaration that needs a constant worked out.
+priv fn fold(mut t: std.Tape, n: u64, mut out: std.bytes.Bytes) {
+    let value = constant(mut t, 0)
+    let ty = ["float", "__int", "__uint", "__int64", "__uint64", "__double"][t.pick(6)]
+    out.push_str(
+        match t.pick(5) {
+            0 => "enum { E$n = $value, F$n };\n"
+            1 => "float r$n[$value];\n"
+            2 => "void() g$n = { switch (a) { case $value: break; case ${constant(mut t, 1)} .. $value: break; } };\n"
+            3 => "const $ty c$n = $value; $ty d$n = c$n ${OPERATORS[t.pick(OPERATORS.len())]} c$n;\n"
+            _ => "$ty c$n = $value;\n"
+        }
+    )
+}
+
+/// A macro that pastes, and a use of it.
+priv fn pasting(mut t: std.Tape, n: u64, mut out: std.bytes.Bytes) {
+    let takes = t.pick(4)
+    out.push_str("#define M$n${["", "()", "(x, ...)", "(...)"][takes]} ")
+    for _ in 0..t.pick(5) {
+        out.push_str(PASTED[t.pick(PASTED.len())])
+        out.push_str(if t.pick(4) == 0 { " " } else { " ## " })
+        out.push_str(if t.pick(4) == 0 { MACRO_WORDS[t.pick(MACRO_WORDS.len())] } else { PASTED[t.pick(PASTED.len())] })
+        out.push_byte(' ')
+    }
+    out.push_str("\nfloat z$n = M$n")
+    if takes > 0 {
+        out.push_byte('(')
+        for i in 0..t.pick(4) {
+            if i > 0 { out.push_str(", ") }
+            out.push_str(ARGUMENTS[t.pick(ARGUMENTS.len())])
+        }
+        out.push_byte(')')
+    }
+    out.push_str(";\n")
+}
+
+/// Many sums of two numbers at once, each of which the compiler can work out.
+priv fn sums(mut t: std.Tape, n: u64, mut out: std.bytes.Bytes) {
+    for k in 0..12 {
+        let left = ENDS[t.pick(ENDS.len())]
+        let right = ENDS[t.pick(ENDS.len())]
+        let sum = match t.pick(3) {
+            0 => "${["min", "max", "pow", "mod", "bitshift"][t.pick(5)]}($left, $right)"
+            _ => "$left ${OPERATORS[t.pick(OPERATORS.len())]} $right"
+        }
+        out.push_str("float s${n}_$k = $sum;\n")
+    }
+}
+
+priv fn directive(mut t: std.Tape, mut out: std.bytes.Bytes) {
+    if t.pick(2) == 0 {
+        out.push_str("#pragma ${PRAGMAS[t.pick(PRAGMAS.len())]} ")
+    } else {
+        out.push_str("#${DIRECTIVES[t.pick(DIRECTIVES.len())]} ")
+    }
+    for _ in 0..t.pick(6) {
+        // 0xff is in no text of UTF-8, which old files needn't be.
+        if t.pick(12) == 0 { out.push_byte(255) } else { out.push_str(REST[t.pick(REST.len())]) }
+    }
+    out.push_byte('\n')
+}
+
+/// What a mixed statement is made of: names of every kind, some declared by `mixed` itself.
+priv const NAMES: [str; 14] = ["a", "v", "v_x", "s", "e", "e.f", "th", "i", "j", "u", "l", "d", "p", "q"]
+
+/// An expression of anything, which mostly doesn't go together.
+priv fn anything(mut t: std.Tape, depth: u64) -> str {
+    if depth >= 3 || t.pick(3) == 0 {
+        return if t.pick(3) == 0 { NUMBERS[t.pick(NUMBERS.len())].clone() } else { NAMES[t.pick(NAMES.len())].clone() }
+    }
+    let deeper = depth + 1
+    match t.pick(9) {
+        0 => "${anything(mut t, deeper)} = ${anything(mut t, deeper)}"
+        1 => "${anything(mut t, deeper)} ${OPERATORS[t.pick(OPERATORS.len())]}= ${anything(mut t, deeper)}"
+        2 => "${["-", "!", "~", "++", "--", "&", "*"][t.pick(7)]}${anything(mut t, deeper)}"
+        3 => "(${["float", "__int", "__int64", "__double", "vector", "entity", "string"][t.pick(7)]})${anything(mut t, deeper)}"
+        4 => "[${anything(mut t, deeper)}, ${anything(mut t, deeper)}, ${anything(mut t, deeper)}]"
+        5 => "(${anything(mut t, deeper)} ? ${anything(mut t, deeper)} : ${anything(mut t, deeper)})"
+        6 => "${["min", "floor", "mod", "th", "print"][t.pick(5)]}(${anything(mut t, deeper)})"
+        7 => "${anything(mut t, deeper)}[${anything(mut t, deeper)}]"
+        _ => "(${anything(mut t, deeper)} ${OPERATORS[t.pick(OPERATORS.len())]} ${anything(mut t, deeper)})"
+    }
+}
+
+/// A function of statements that are each well formed, over names of every kind.
+priv fn mixed(mut t: std.Tape, n: u64, mut out: std.bytes.Bytes) {
+    // The other targets have their own instructions, and their own ways to go wrong.
+    if t.pick(4) == 0 { out.push_str("#pragma target ${["fte", "hexen2"][t.pick(2)]}\n") }
+    out.push_str("__int i, j = 3; __uint u; __int64 l; __double d; float p[3]; const float q = 2;\n")
+    out.push_str("void() m$n = {\n")
+    // Few, as one refused statement keeps all of them from being compiled.
+    for k in 0..1 + t.pick(2) {
+        let one = anything(mut t, 1)
+        out.push_str(
+            match t.pick(7) {
+                0 => "if (${one}) return ${anything(mut t, 1)};\n"
+                1 => "switch (${one}) { case ${anything(mut t, 2)}: break; case ${anything(mut t, 2)} .. 9: break; }\n"
+                2 => "for (i = 0; i < ${one}; i++) continue;\n"
+                3 => "local float w$k = ${one};\n"
+                4 => "l$k: goto l${t.pick(5)};\n"
+                _ => "${one};\n"
+            }
+        )
+    }
+    out.push_str("};\n")
+}
+
+/// Pieces one after another, after the engine's functions.
+priv fn pieces(mut t: std.Tape) -> Vec<u8> {
+    let out = std.bytes.Bytes.new()
+    out.push_str(ENGINE)
+    for n in 0..1 + t.pick(3) {
+        match t.pick(9) {
+            6 => sums(mut t, n, mut out)
+            7 | 8 => mixed(mut t, n, mut out)
+            0 => fold(mut t, n, mut out)
+            1 => pasting(mut t, n, mut out)
+            2 => directive(mut t, mut out)
+            3 => {
+                out.push_str("void(float x) h$n = { ")
+                soup(mut t, mut out)
+                if t.pick(5) != 0 { out.push_str(" };\n") }
+            }
+            _ => {
+                soup(mut t, mut out)
+                if t.pick(2) == 0 { out.push_str(";\n") }
+            }
+        }
+    }
+    std.bytes.Bytes.into_vec(move out)
+}
+
+/// A program that compiles, with a few stretches of it cut out, said twice or written over.
+priv fn damaged(mut t: std.Tape, program: [u8]) -> Vec<u8> {
+    let text = program.to_vec()
+    for _ in 0..1 + t.pick(3) {
+        let at = t.pick(text.len() + 1)
+        let end = std.num.min(at + t.pick(40), text.len())
+        let out = std.bytes.Bytes.new()
+        out.push_bytes(text[..at])
+        // What goes where the stretch was.
+        match t.pick(5) {
+            0 => {}
+            1 => {
+                out.push_bytes(text[at..end])
+                out.push_bytes(text[at..end])
+            }
+            2 => {
+                soup(mut t, mut out)
+                out.push_bytes(text[at..end])
+            }
+            3 => out.push_byte(t.pick(256).to_u8())
+            _ => {
+                out.push_byte('\n')
+                directive(mut t, mut out)
+                out.push_bytes(text[at..end])
+            }
+        }
+        out.push_bytes(text[end..])
+        text = std.bytes.Bytes.into_vec(move out)
+    }
+    text
+}
+
+/// The wrong program that the tape stands for. `programs` are some that compile, to damage.
+priv fn wrong_program(mut t: std.Tape, programs: [Vec<u8>]) -> Vec<u8> {
+    if t.pick(4) == 0 { damaged(mut t, programs[t.pick(programs.len())]) } else { pieces(mut t) }
+}
 
 /// Programs that compile, for `wrong_program` to damage: the two examples in QuakeC.
 priv fn examples() -> Vec<Vec<u8>> needs { std.sys.Fs } fails { std.sys.IoError } {
