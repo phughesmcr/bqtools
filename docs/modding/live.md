@@ -2,7 +2,9 @@
 
 # Change the code while the game runs
 
-Save a file of a game's code, in QuakeC or in Blood, and the game goes on with it, on the same level and from the same moment. It works in bqwindow, bqclient and bqserver.
+Save a change to a game's code, in QuakeC or in Blood, and the running game uses the new code without restarting the level. It works in bqwindow, bqclient and bqserver.
+
+A console setting such as `sv_gravity` changes a number that the game already reads. This changes what the game does: you can add a function, give a weapon a different attack, or rewrite how a monster thinks. The players, the monsters and everything else in the level stay as they are.
 
 ## Try it
 
@@ -13,7 +15,17 @@ sh examples/horde/make.sh
 ./bqwindow horde/maps/start.bsp --live examples/horde
 ```
 
-In another window, change "The next wave comes in" in [waves.blood](../../examples/horde/waves.blood) and save it. It shows before each wave.
+Then open [weapons.blood](../../examples/horde/weapons.blood) in your editor, and find this line in `use_gun`:
+
+```rust
+    fire(mut w, me, gun)
+```
+
+Change it to this and save. Every gun now fires rockets, the shotgun in your hands included:
+
+```rust
+    fire(mut w, me, .RocketLauncher)
+```
 
 `bqclient` takes the same words, and plays in the terminal. A level that has no game's files around it works too: its monsters are red boxes with a light front then, its items yellow ones, and there's no sound. If you have Quake, put the folder `horde` beside its `id1`, and play on one of its levels:
 

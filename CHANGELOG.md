@@ -14,7 +14,7 @@ The first version with finished programs to download. A small game of our own, H
 
 **For players.** Quake, its mission packs, the 2021 re-release and Hexen II, with menus, saved games, music, gamepads, split screen, and multiplayer on Quake and QuakeWorld servers. Walls and skins can have relief and gloss, and models are lit from where their light comes from. The sticks have a dead zone and a curve each, and `ignore` silences a player. The web page has touch controls.
 
-**For modders.** `bqcc` compiles QuakeC as `fteqcc` does, warns of likely mistakes, and works in your editor, where it can also rename a function in every file. The running game picks up each change that you save. `bqcvm` debugs a program and turns it back into source. `bqserver check` plays every level of a mod and says what goes wrong.
+**For modders.** `bqcc` compiles QuakeC as `fteqcc` does, warns of likely mistakes, and works in your editor, where it can also rename a function in every file. You can also rewrite a mod's code while the game runs: it uses each change that you save, without restarting the level. `bqcvm` debugs a program and turns it back into source. `bqserver check` plays every level of a mod and says what goes wrong.
 
 **For mappers.** `bqbsp`, `bqvis` and `bqlight` make a level from the map of an editor, with coloured light. `--lux` also saves the directions that the light comes from. `bqlevel` looks into a finished level and turns it back into a map. `bqpack` makes PAK, PK3 and WAD files.
 

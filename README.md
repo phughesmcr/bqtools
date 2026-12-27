@@ -33,14 +33,14 @@ for app in bqwindow bqclient bqcc bqcvm bqserver bqbsp bqvis bqlight bqlevel bqp
 
 ## Live QuakeC
 
-Save a change to a mod's code, and the running game picks it up without restarting the level. This plays [horde](examples/horde/README.md), a mod in Blood. It needs the clone, but no game files, as the first line makes the few that horde has:
+Save a change to a mod's code, and the running game uses it without restarting the level. A setting can only change a number that the game reads, but this can change anything that the game does. This plays [horde](examples/horde/README.md), a mod in Blood. It needs the clone, but no game files, as the first line makes the few that horde has:
 
 ```bash
 sh examples/horde/make.sh
 ./bqwindow horde/maps/start.bsp --live examples/horde
 ```
 
-In another window, change "The next wave comes in" in `examples/horde/waves.blood` and save it. It shows before each wave. [Live code](docs/modding/live.md) says how to do that with your own mod, in QuakeC or in Blood.
+Then change `fire(mut w, me, gun)` to `fire(mut w, me, .RocketLauncher)` in `examples/horde/weapons.blood` and save it. Every gun now fires rockets, the one in your hands included. [Live code](docs/modding/live.md) says how to do that with your own mod, in QuakeC or in Blood.
 
 ## Play
 
