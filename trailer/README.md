@@ -41,21 +41,15 @@ To look at a few moments instead, name a folder, a height and some seconds, whic
 ./film stills trailer/out/horde trailer/out 1080 0 13.4 22 36
 ```
 
-The picture that a link to the repository shows is from just after the first save:
+The pictures for links are of two moments of the film, from places of their own. One is for the repository, and the other for [the web page](../docs/playing/browser.md):
 
 ```bash
-./film poster trailer/out/horde trailer/out/social.ppm 2.1 "Quake's whole kitchen sink, written in Blood."
+./film posters trailer/out/horde trailer/out
 ffmpeg -i trailer/out/social.ppm -vf crop=1280:640,format=yuvj444p -q:v 2 assets/social.jpg
-```
-
-GitHub doesn't take it from here. It's uploaded in the repository's settings, under Social preview.
-
-The one for links to [the web page](../docs/playing/browser.md) says something else:
-
-```bash
-./film poster trailer/out/horde trailer/out/page.ppm 20.95 "Ten waves of horde, in your browser."
 ffmpeg -i trailer/out/page.ppm -vf crop=1280:640,format=yuvj444p -q:v 3 assets/page.jpg
 ```
+
+GitHub doesn't take the first from here. It's uploaded in the repository's settings, under Social preview.
 
 ## When the game changes
 
