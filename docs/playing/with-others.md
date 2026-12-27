@@ -22,6 +22,7 @@ On a server of QuakeWorld or of bqtools you move at once, however far away it is
 | `serverinfo` | What the server says about its game |
 | `rcon_password WORD`, `rcon COMMAND` | Run a command on a server that you look after |
 | `say`, `say_team`, `tell NAME` | Say something to everyone, your team or one player |
+| `ignore NAME`, `unignore NAME` | Hide what a player says until you quit, by whatever name, and show it again. Without a name, they list whom you ignore |
 
 A password goes over the network as it is, so don't take one that you use elsewhere. Only the server that you join next hears it. No config keeps it.
 
