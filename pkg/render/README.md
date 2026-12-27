@@ -135,6 +135,8 @@ let world = render.World.new(level, palette, render.Extras { lit, ways, painting
 
 Without `ways` the block of the level counts, and without that nothing is carved. In the picture red is for along the texture, green for up it and blue for out of the wall. `Relief.from_heights` makes one of a picture that says how high each texel is. `gloss` is the colour that a texel throws back when it lies just between the eye and the light, like a wet stone.
 
+The skin of a model can have a relief too, in any level: `world.add_model(model, paintings, reliefs)`, by the numbers of the model's pictures. A model always knows where its light comes from, so what shines slides over it as it walks. In its picture, too, green is for up the picture, and red for along it to the right. Where half of a model wears the picture of the other half the wrong way round, the relief goes with it. A skin without one costs no more than before.
+
 ## A sky of six pictures
 
 In place of the clouds, the sky can have pictures of all that's around. Each is an `image.Image`, and upright for somebody who looks that way:
@@ -242,7 +244,7 @@ In pictures of the same place from FTEQW, with `gl_texturemode nn` and `gl_specu
 - **Liquids hide all where a level isn't made for looking through them**, as in Ironwail. FTEQW doesn't look at the level for that, and has lava, slime and teleporters go by what a level says of its water.
 - **In Quake II**, glass has light on it, and the waves of flowing liquids go along with the stream.
 - **Nothing has a shine without a picture for it.** FTEQW puts a faint one on everything (`gl_specular`).
-- **Reliefs:** light that comes in nearly along a wall counts as if it came in a bit steeper, or small bumps would be far too bright. How sharp a shine is, is the same everywhere.
+- **Reliefs:** light that comes in nearly along a wall counts as if it came in a bit steeper, or small bumps would be far too bright. How sharp a shine is, is the same everywhere. On a model, relief and shine go by the side that its light comes from, and with light from all sides alike there is neither. Without real-time lights, FTEQW has only the shine there, and lights the relief like a flat skin.
 - **The light under a monster** is a blend of the four samples around it. FTEQW takes one, so a monster gets brighter and darker in steps as it walks. A weapon in hand has some light on all sides, even in the dark.
 - **A bright wall lights the monsters in front of it.** In FTEQW they are dark there if the floor is, unless the level has a light grid.
 - **Light from a `.lux`** shines on a monster from its true side, and from the walls around it too. FTEQW goes by the floor alone, and takes the ways along its texture for ways in the level. With a light grid, all of its light comes from the same way.

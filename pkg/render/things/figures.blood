@@ -42,9 +42,11 @@ pub struct Move {
     pub part: f32 = 0.0
 }
 
-/// Puts a model's pictures among the textures. `paintings` has those that stand for one, by its number.
+/// Puts a model's pictures among the textures. `paintings` has those that stand for one, by its number, and `reliefs`
+/// what some of them look like when light falls on them.
 pub fn Figure.new(
-    move model: models.Model, paintings: Map<u32, Painting>, mut textures: Textures, colours: [u32]
+    move model: models.Model, paintings: Map<u32, Painting>, reliefs: Map<u32, Relief>, mut textures: Textures,
+    colours: [u32]
 ) -> Figure needs { std.tasks.Tasks } {
     let layers: Vec<Layer> = []
     let kind = if model.paint == .Solid { Kind.Wall } else { Kind.Fence }
@@ -63,6 +65,13 @@ pub fn Figure.new(
                 let texels = [model.paint.texel_in(layer, texel) for texel in model.pictures[i]]
                 textures.add(kind, model.width, model.height, texels, colours)
             })
+        }
+    }
+    // The pictures of a skin follow each other, so what lies on them comes after all of them.
+    for layer in 0..layers.len() / std.num.max(model.parts.len(), 1) {
+        let first = layers[layer * model.parts.len()].first_texture
+        for i in 0..model.pictures.len().to_u32() {
+            if reliefs.get_view(i) is .Some(relief) { textures.add_relief(first + i, relief) }
         }
     }
     textures.shrink()
@@ -134,7 +143,7 @@ priv fn between(from: u16, to: u16, part: f32) -> f32 { from.to_f32() + (to.to_f
 priv const SPIN: f64 = 100.0
 
 /// A surface that faces away from the light loses less than one that faces it gains.
-priv const LOSS: f32 = 13.0 / 44.0
+const LOSS: f32 = 13.0 / 44.0
 
 /// How far above its feet a model takes its light.
 priv const ABOVE_FEET: f64 = 24.0
@@ -249,9 +258,9 @@ priv fn add_figure(mut r: Renderer, world: World, i: u32, thing: Thing, scene: S
     let first = r.plan.pieces.len()
     for n in 0..r.coats.len() {
         let coat = r.coats[n]
-        let fineness = world.textures.list[coat.texture.to_u64()].fineness
+        let texture = world.textures.list[coat.texture.to_u64()]
         for triangle in model.triangles[coat.first.to_u64()..][..coat.count.to_u64()] {
-            r.add_triangle(triangle, guise, coat, fineness, height)
+            r.add_triangle(model, triangle, guise, coat, texture, height)
         }
     }
     r.add_veils(world, thing, first)
@@ -378,17 +387,39 @@ priv fn models.Model.spot(m: models.Model, fit: Fit, way: Move, light_from: bsp.
     (fit.place_of(from.place, to.place, way.part), before + (after - before) * way.part)
 }
 
+/// Where a vertex is from the eye, and which way the surface faces there, 1 long: all as the model was made.
+priv fn Guise.stance_of(g: Guise, m: models.Model, i: u64) -> (bsp.Point, bsp.Point) {
+    if g.bent is .Some(bent) { return (bent.places[i].sub(g.view.eye), way_of(models.normal_of(bent.ways[i]))) }
+    let (place, way) = (m.spot(g.fit, g.pose, g.light_from, i).0, m.facing(g.pose, i))
+    if g.last is .Some((last, progress)) {
+        let before = m.spot(g.fit, last, g.light_from, i).0
+        place = before.add(place.sub(before).scale(progress))
+        way = m.facing(last, i).towards(way, progress.to_f64())
+    }
+    (bsp.Point.from_vec3(place).sub(g.view.eye), way)
+}
+
+/// Which way the surface faces at a vertex that is on its way.
+priv fn models.Model.facing(m: models.Model, way: Move, i: u64) -> bsp.Point {
+    way_of(m.vertices[way.from + i].normal).towards(way_of(m.vertices[way.to + i].normal), way.part.to_f64())
+}
+
+priv fn way_of(normal: [i8; 3]) -> bsp.Point {
+    bsp.point(normal[0].to_f64(), normal[1].to_f64(), normal[2].to_f64()).scale(1.0 / 127.0)
+}
+
 /// The share of the light for a surface that faces that way.
 priv fn share(normal: [i8; 3], light_from: bsp.Point) -> f32 {
-    let towards = (
-        bsp.point(normal[0].to_f64(), normal[1].to_f64(), normal[2].to_f64()).dot(light_from) / 127.0
-    ).to_f32()
+    let towards = way_of(normal).dot(light_from).to_f32()
     1.0 + (if towards < 0.0 { towards * LOSS } else { towards })
 }
 
+/// How something lies in the picture that has these values at the corners of a triangle.
+fn Guise.slope(g: Guise, tripod: Tripod, values: [f64; 3]) -> Slope { tripod.slope(g.view, values).scale(g.nearer) }
+
 /// Adds a triangle to the plan, if any of it can be seen from the front.
 priv fn Renderer.add_triangle(
-    mut r: Renderer, triangle: models.Triangle, guise: Guise, coat: Coat, fineness: f64, height: u64
+    mut r: Renderer, m: models.Model, triangle: models.Triangle, guise: Guise, coat: Coat, texture: Texture, height: u64
 ) {
     let view = guise.view
     let corners = triangle.corners
@@ -404,9 +435,19 @@ priv fn Renderer.add_triangle(
         t[i] = corners[i].t.to_f64() * guise.texels[1]
         shares[i] = spots[i].share.to_f64()
     }
+    // Where light comes from all sides, every place gets as much of it, whichever way it faces.
+    let light = if texture.bumps is .Some(_) && guise.light_from != bsp.point(0.0, 0.0, 0.0) {
+        let stances = [
+            guise.stance_of(m, corners[0].vertex.to_u64()), guise.stance_of(m, corners[1].vertex.to_u64())
+            guise.stance_of(m, corners[2].vertex.to_u64())
+        ]
+        r.plan.embossings.push(Embossing.of(tripod, guise, shares, stances, s, t))
+        Lighting.Embossed(r.plan.embossings.len().to_u32() - 1)
+    } else {
+        Lighting.Shaded(guise.light, guise.slope(tripod, shares))
+    }
     r.plan.pieces.push(Piece {
-        surface: tripod.surface(view, s, t, fineness).nearer(guise.nearer), texture: coat.texture,
-        light: .Shaded(guise.light, tripod.slope(view, shares).scale(guise.nearer)),
+        surface: tripod.surface(view, s, t, texture.fineness).nearer(guise.nearer), texture: coat.texture, light,
         view: r.plan.views.len().to_u32() - 1, strength: coat.strength, adds: guise.adds,
     })
 }
