@@ -7,7 +7,7 @@ set -eu
 
 here=$PWD
 root=$(cd "$(dirname "$0")/../.." && pwd)
-version=$(sed -n 's/^ *version: "\(.*\)".*/\1/p' "$root/apps/bqwindow/package.blood")
+version=$(sed -n 's/^pub const VERSION: str = "\(.*\)"$/\1/p' "$root/pkg/tool/version.blood")
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
