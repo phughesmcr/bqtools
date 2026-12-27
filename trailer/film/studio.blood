@@ -1,0 +1,199 @@
+/// The game that's filmed, the code that it's made from, and the camera.
+namespace film
+
+struct Failed { why: str }
+
+/// How long the game goes on for before the film starts.
+priv const BEFORE: f64 = 9.0
+
+/// Each picture is the light of so many, from while the shutter is open: for half of the time until the next. The game takes the
+/// same steps whether anybody looks or not, so that every run of the film is the same.
+priv const PARTS: u64 = 8
+priv const SHUTTER: f64 = 0.5 / 60.0
+
+struct Studio {
+    s: play.Session
+    watch: Option<live.Watch>
+    folder: str
+    saved: u64 = 0
+    /// The monster that the film starts with.
+    hero: play.Pose = play.Pose { place: bsp.ZERO, angles: bsp.ZERO }
+    large: render.Picture
+    small: render.Picture
+    bytes: Vec<u8> = []
+    exposure: Exposure
+    type: Type
+    /// Which of the presses are down now.
+    down: [bool; 6] = [false; 6]
+}
+
+fn Studio.change(mut o: Studio, file: str, old: str, new: str) needs { std.sys.Fs } fails { Failed } {
+    let path = "${o.folder}/$file"
+    let text = std.sys.Fs.read_text(path) catch { _ => fail Failed { why: "can't read $path" } }
+    if !text.contains(old) { fail Failed { why: "$file has no $old" } }
+    std.sys.write_text(path, text.replace(old, new)) catch { _ => fail Failed { why: "can't write $path" } }
+}
+
+/// Has the game go on with the code as it is by now.
+fn Studio.go_on_with_code(mut o: Studio, now: f64) needs { std.sys.Clock, std.sys.Fs, std.sys.Stdio, std.tasks.Tasks, qcvm.Console } fails { Failed } {
+    let .Some(watch) = o.watch.take() else { return }
+    let live.Report { watch, draft } = watch.look(3.0)
+    o.watch = .Some(move watch)
+    let .Some(draft) = move draft else { fail Failed { why: "the code didn't change" } }
+    for mistake in draft.mistakes { std.sys.Stdio.eprintln(mistake) }
+    let began = std.perf.now_ns()
+    let took = draft.took
+    let orders: std.sync.Channel<Option<engine.Order>> = std.sync.Channel.new(live.ROOM)
+    let drafts: std.sync.Channel<engine.Draft> = std.sync.Channel.new(live.ROOM)
+    let _ = drafts.try_send(move draft)
+    let _ = o.s.go_on_live(orders, drafts, now)
+    std.sync.Channel.release(move orders)
+    std.sync.Channel.release(move drafts)
+    std.sys.Stdio.eprintln("compiled in ${(took * 1000.0).round()} ms, moved in ${(std.perf.now_ns() - began) / 1_000_000}")
+}
+
+/// Turns the player to the nearest monster that's alive, and has them shoot.
+fn Studio.fight(mut o: Studio, passed: f64, now: f64) needs { std.sys.Fs, qcvm.Console, play.Printed } {
+    let .Some(view) = o.s.client.view.clone() else { return }
+    let eye = view.camera.eye
+    let best: Option<(f32, qcvm.Vec3)> = .None
+    for thing in view.things {
+        if thing.entity == play.PLAYER || !((o.s.game.server.whole(thing.entity, .Health) ?? 0) > 0) { continue }
+        let at = qcvm.vec3(thing.origin.x, thing.origin.y, thing.origin.z + 8.0)
+        let way = at.sub(eye)
+        let far = way.dot(way).sqrt()
+        if best is .Some((nearest, _)) && nearest <= far { continue }
+        best = .Some((far, at))
+    }
+    if best is .Some((_, at)) {
+        let angles = angles_to(play.as_bsp(eye), play.as_bsp(at))
+        let part = 1.0 - std.f64.exp(-9.0 * passed).to_f32()
+        o.s.client.controls.yaw += short_way(angles.y - o.s.client.controls.yaw) * part
+        o.s.client.controls.pitch += (angles.x - o.s.client.controls.pitch) * part
+    }
+    let _ = now
+}
+
+/// Moves the player's fingers.
+fn Studio.press(mut o: Studio, time: f64, now: f64) needs { std.sys.Fs, qcvm.Console, play.Printed } {
+    for i in 0..PRESSES.len() {
+        let press = PRESSES[i]
+        let is_down = time >= press.from && time < press.to
+        if is_down == o.down[i] { continue }
+        o.down[i] = is_down
+        o.s.key(if is_down { .Down(play.Key { name: .Some(press.key.clone()), code: press.code }) } else { .Up(press.code) }, now)
+    }
+}
+
+/// Lets the game go on, up to the start of the film.
+fn Studio.warm_up(mut o: Studio) needs { std.sys.Clock, std.sys.Fs, std.sys.Stdio, std.tasks.Tasks, qcvm.Console, play.Printed } fails { Failed } {
+    let frames = (BEFORE * 72.0).to_u64()
+    for i in 0..=frames {
+        let now = i.to_f64() / 72.0
+        let _ = o.s.advance(now) catch { error => fail Failed { why: error.message() } }
+        o.fight(1.0 / 72.0, now)
+    }
+    o.change("monsters.blood", "AWAKE: bool = true", "AWAKE: bool = false")?
+    o.go_on_with_code(BEFORE)?
+    let nearest: f32 = std.f32.INFINITY
+    let .Some(view) = o.s.client.view.clone() else { fail Failed { why: "there's nothing to see" } }
+    for thing in view.things {
+        if thing.entity == play.PLAYER || !((o.s.game.server.whole(thing.entity, .Health) ?? 0) > 0) { continue }
+        let place = play.as_bsp(thing.origin)
+        let way = place.sub(bsp.vec3(0.0, 0.0, 30.0))
+        std.sys.Stdio.eprintln("a monster at ${place.x} ${place.y} ${place.z}, ${thing.angles.y}")
+        if way.dot(way) < nearest {
+            nearest = way.dot(way)
+            o.hero = play.Pose { place, angles: play.as_bsp(thing.angles) }
+        }
+    }
+}
+
+/// The camera at a time of the film, or nothing while the film shows what the player sees.
+fn Studio.lens(o: Studio, time: f64) -> Option<play.Lens> {
+    let inside = ease(INSIDE[0], INSIDE[1], time) * (1.0 - ease(INSIDE[2], INSIDE[3], time))
+    if inside >= 1.0 { return .None }
+    let stop = on_path([Stop { eye: o.place(stop.eye_from, stop.eye), target: o.place(stop.target_from, stop.target), ..stop } for stop in STOPS], time)
+    let pose = play.Pose { place: stop.eye, angles: angles_to(stop.eye, stop.target) }
+    if inside <= 0.0 { return .Some(play.Lens { pose, fov: stop.fov }) }
+    let .Some(view) = o.s.client.view else { return .None }
+    let eyes = play.Pose { place: play.as_bsp(view.camera.eye), angles: bsp.vec3(o.s.client.controls.pitch, o.s.client.controls.yaw, 0.0) }
+    .Some(play.Lens { pose: between(pose, eyes, inside), fov: stop.fov + (90.0 - stop.fov) * inside })
+}
+
+priv fn Studio.place(o: Studio, near: Near, by: bsp.Vec3) -> bsp.Vec3 {
+    match near {
+        .Level => by
+        .Monster => {
+            let axes = qcvm.Axes.from_angles(qcvm.vec3(0.0, o.hero.angles.y, 0.0))
+            o.hero.place.add(play.as_bsp(axes.forward).scale(by.x)).sub(play.as_bsp(axes.right).scale(by.y)).add(bsp.vec3(0.0, 0.0, by.z))
+        }
+        .Player => if o.s.client.view is .Some(view) { play.as_bsp(view.camera.eye).add(by) } else { by }
+    }
+}
+
+/// Films one picture, and lets the game go on up to the next. With `is_shown` off it only does the second.
+fn Studio.take(mut o: Studio, frame: u64, is_shown: bool) -> Vec<u8> needs { std.sys.Clock, std.sys.Fs, std.sys.Stdio, std.tasks.Tasks, qcvm.Console, play.Printed } fails { Failed } {
+    let time = frame.to_f64() / RATE.to_f64()
+    if o.saved < EDITS.len() && time >= EDITS[o.saved].saves + TAKES {
+        let edit = EDITS[o.saved]
+        o.change(edit.file, "${edit.before}${edit.old}", "${edit.before}${edit.new}")?
+        o.go_on_with_code(BEFORE + played(time))?
+        o.saved += 1
+    }
+    let is_held = time >= HELD.0 && time < HELD.1
+    if !is_held { o.fight(1.0 / RATE.to_f64(), BEFORE + played(time)) }
+    if !is_held { o.press(time, BEFORE + played(time)) }
+    o.exposure = Exposure.new(o.exposure.width, o.exposure.height)
+    for i in 0..PARTS {
+        let at = time + SHUTTER * i.to_f64() / PARTS.to_f64()
+        let now = BEFORE + played(at)
+        if !is_held { let _ = o.s.advance(now) catch { error => fail Failed { why: error.message() } } }
+        if !is_shown { continue }
+        o.s.lens = o.lens(at)
+        let .Some(drawn) = o.s.draw(1.0, now, mut o.large) else { fail Failed { why: "there's no picture" } }
+        o.large.shrink_into(mut o.small, drawn.tone)
+        o.small.rgba_into(render.Tone {}, mut o.bytes)
+        o.exposure.add(o.bytes, 1.0 / PARTS.to_f32())
+    }
+    if !is_shown { return [] }
+    o.write_code(time)
+    for words in LAST {
+        if time < words.at { continue }
+        let heat = std.f32.max(0.55 * std.f64.exp(-0.35 * (time - words.at)).to_f32() + 0.2, std.f64.exp(-3.0 * (time - words.at)).to_f32())
+        let line = [Letter { char, heat } for char in words.text.chars()]
+        let (width, height) = (o.exposure.width.to_f32(), o.exposure.height.to_f32())
+        o.exposure.print(mut o.type, line, (width - words.text.len().to_f32() * ADVANCE * height * 0.17) / 2.0, height * words.height, height * 0.17)
+    }
+    o.exposure.develop()
+}
+
+/// The line of code that changes now, if any.
+priv fn Studio.write_code(mut o: Studio, time: f64) {
+    for i in 0..EDITS.len() {
+        let edit = EDITS[i]
+        let ends = edit.saves + 1.6
+        if time < edit.shows || time >= ends { continue }
+        let strength = std.f32.min(ease(edit.shows - 0.25, edit.shows + 0.15, time), 1.0 - ease(ends - 0.4, ends, time))
+        let line = [Letter { char, strength: strength * 0.92 } for char in edit.before.chars()]
+        let every = (edit.saves - 0.35 - edit.types) / edit.new.len().to_f64()
+        if time < edit.types {
+            for char in edit.old.chars() { line.push(Letter { char, strength }) }
+        } else {
+            let n: f64 = 0.0
+            for char in edit.new.chars() {
+                let typed = edit.types + every * n
+                n += 1.0
+                if time < typed { break }
+                line.push(Letter { char, heat: 0.35 + 0.65 * std.f64.exp(-3.5 * (time - typed)).to_f32(), strength })
+            }
+        }
+        if time >= edit.saves {
+            let flash = std.f64.exp(-3.2 * (time - edit.saves)).to_f32()
+            for letter in mut line { letter.heat = std.f32.max(letter.heat, flash) }
+        }
+        let (width, height) = (o.exposure.width.to_f32(), o.exposure.height.to_f32())
+        let size = std.f32.min(height * 0.105, width * 0.90 / (ADVANCE * (edit.before.len() + std.num.max(edit.old.len(), edit.new.len())).to_f32()))
+        o.exposure.print(mut o.type, line, width * 0.05, height * 0.86, size)
+    }
+}
