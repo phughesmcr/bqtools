@@ -1,0 +1,112 @@
+/// The instruments: recordings of a workshop, a gong and a bell, which examples/forge/recordings has, played at other
+/// speeds and one on top of the other. They play into a room.
+namespace film
+
+priv const SR: f64 = 48_000.0
+
+/// A recording, played once. At a lower speed it's deeper and longer.
+struct Hit {
+    name: str
+    at: f64
+    speed: f64 = 1.0
+    loud: f64 = 1.0
+    /// From -1, on the left, to 1.
+    pan: f64 = 0.0
+    /// From which second of the recording on, for how long, and how long the ends are.
+    from: f64 = 0.0
+    lasts: f64 = 20.0
+    rise: f64 = 0.0
+    fall: f64 = 0.01
+    /// What's left of it: all between these two pitches.
+    above: f32 = 20.0
+    below: f32 = 18_000.0
+    /// How much of it the room gives back.
+    room: f64 = 0.2
+    backwards: bool = false
+}
+
+struct Band {
+    shelf: Map<str, audio.Buffer> = Map.new()
+    /// What's heard, and what the room hears: two numbers for each sample.
+    dry: Vec<f32>
+    wet: Vec<f32>
+}
+
+fn Band.new(seconds: f64) -> Band {
+    let count = (seconds * SR).to_u64() * 2
+    Band { dry: Vec.filled(count, 0.0f32), wet: Vec.filled(count, 0.0f32) }
+}
+
+priv fn Band.learn(mut b: Band, name: str) needs { std.sys.Fs } fails { Failed } {
+    if b.shelf.contains(name) { return }
+    let path = "examples/forge/recordings/$name.wav"
+    let bytes = std.sys.Fs.read(path) catch { _ => fail Failed { why: "can't read $path" } }
+    b.shelf.insert(name.clone(), audio.decode_wav(bytes) catch { _ => fail Failed { why: "can't read $path" } })
+}
+
+/// The value between samples, by a curve through the four around it.
+priv fn between(samples: [f32], channels: u64, at: f64) -> f32 {
+    let i = at.floor().to_u64()
+    let count = samples.len() / channels
+    if i + 2 >= count { return 0.0 }
+    let t = (at - at.floor()).to_f32()
+    let (a, b) = (samples[(if i == 0 { 0 } else { i - 1 }) * channels], samples[i * channels])
+    let (c, d) = (samples[(i + 1) * channels], samples[(i + 2) * channels])
+    b + 0.5 * t * (c - a + t * (2.0 * a - 5.0 * b + 4.0 * c - d + t * (3.0 * (b - c) + d - a)))
+}
+
+fn Band.play(mut b: Band, hit: Hit) needs { std.sys.Fs } fails { Failed } {
+    b.learn(hit.name)?
+    let .Some(sound) = b.shelf.get_view(hit.name) else { return }
+    let rate = sound.sample_rate.to_f64()
+    let channels = sound.samples.len() / std.num.max(sound.frames(), 1)
+    let whole = sound.frames().to_f64() / rate / hit.speed
+    let lasts = std.f64.min(hit.lasts, whole - hit.from / hit.speed)
+    let (low, high) = (audio.CytomicSvf.new(hit.below, 0.7), audio.CytomicSvf.new(hit.above, 0.7))
+    let (left, right) = (std.f64.cos((hit.pan + 1.0) * 0.7854), std.f64.sin((hit.pan + 1.0) * 0.7854))
+    let start = (hit.at * SR).round().to_u64()
+    for i in 0..(lasts * SR).to_u64() {
+        if (start + i) * 2 + 1 >= b.dry.len() { break }
+        let t = i.to_f64() / SR
+        let own = if hit.backwards { lasts - t } else { t }
+        let value = between(sound.samples, channels, (hit.from + own * hit.speed) * rate)
+        let ends = ease(0.0, std.f64.max(hit.rise, 0.0005), t) * ease(0.0, std.f64.max(hit.fall, 0.001), lasts - t)
+        let value = high.step(.HighPass, low.step(.LowPass, value)).to_f64() * hit.loud * ends.to_f64()
+        b.add(start + i, value * left, value * right, hit.room)
+    }
+}
+
+/// Adds to a sample, and as much of it to the room as `room` says.
+@inline
+priv fn Band.add(mut b: Band, i: u64, left: f64, right: f64, room: f64) {
+    b.dry[i * 2] += left.to_f32()
+    b.dry[i * 2 + 1] += right.to_f32()
+    b.wet[i * 2] += (left * room).to_f32()
+    b.wet[i * 2 + 1] += (right * room).to_f32()
+}
+
+/// A weight that falls: a deep tone that sinks, driven so hard that small speakers have something of it too.
+fn Band.weight(mut b: Band, at: f64, from: f64, to: f64, lasts: f64, loud: f64) {
+    let start = (at * SR).round().to_u64()
+    let turn = 0.0
+    for i in 0..(lasts * SR).to_u64() {
+        if (start + i) * 2 + 1 >= b.dry.len() { break }
+        let t = i.to_f64() / SR
+        turn += (to + (from - to) * std.f64.exp(-t * 14.0)) / SR * 2.0 * std.f64.PI
+        let strength = std.f64.exp(-t * 4.6 / lasts) * ease(0.0, 0.002, t).to_f64()
+        let value = std.f64.tanh(turn.sin() * 2.2 * strength + 0.12 * strength) * loud
+        b.add(start + i, value, value, 0.0)
+    }
+}
+
+/// What the room gives back, together with all that's played in it.
+fn Band.finish(move b: Band) -> Vec<f32> {
+    let hall = audio.HouseholderFdnReverb.new(2.6, 22.0, 0.45)
+    hall.set_input_hpf_hz(140.0)
+    for i in 0..b.dry.len() / 2 {
+        let (left, right) = hall.step(b.wet[i * 2], b.wet[i * 2 + 1], i % 64 == 0)
+        b.dry[i * 2] += left
+        b.dry[i * 2 + 1] += right
+    }
+    b.dry
+}

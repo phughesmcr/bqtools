@@ -11,14 +11,16 @@ priv const SOON: f64 = 0.0001
 pub struct Set {
     pub session: play.Session
     pub shot: Shot
-    player: Player = Player {}
+    /// Everybody who plays in this window.
+    players: Vec<Player> = []
     /// How many frames the game has had, and how many of the cues are done.
     priv frames: u64 = 0
     priv done: u64 = 0
-    /// Where the eyes looked before the last frame.
-    priv yaw: f32 = 0.0
-    priv pitch: f32 = 0.0
-    /// What the game draws, twice as wide and high as the film, and the same in the film's size.
+    /// How large the film's picture is.
+    priv width: u64
+    priv height: u64
+    /// What the game draws, twice as wide and high as in the film, and the same in the film's size. If several play,
+    /// each of them has a quarter of the film's picture.
     priv large: render.Picture
     priv small: render.Picture
     priv bytes: Vec<u8> = []
@@ -35,13 +37,17 @@ pub fn Set.open(move shot: Shot, games: str, saves: str, width: u64, height: u64
         level: .Some(std.path.OsPath.from_str(shot.level)), games: shot.mods.clone()
         basedir: .Some(std.path.OsPath.from_str("$games/${shot.game}"))
         saves: .Some(std.path.OsPath.from_str("$saves/${shot.name}")), hears: true, commands
+        most_seats: play.MOST_SEATS
     }
     let session = play.Session.open(wish, .OnlyView, "", 0.0) catch { play.CantStart { why } => fail Failed { why } }
     session.keyboard.releases = .Told
     let s = Set {
-        session, shot, large: render.Picture.new(width * 2, height * 2), small: render.Picture.new(width, height)
+        session, shot, width, height, large: render.Picture.new(0, 0), small: render.Picture.new(0, 0)
     }
     s.go_on(0.0)?
+    let parts: u64 = if s.players.len() > 1 { 2 } else { 1 }
+    s.large = render.Picture.new(width * 2 / parts, height * 2 / parts)
+    s.small = render.Picture.new(width / parts, height / parts)
     s
 }
 
@@ -52,20 +58,28 @@ pub fn Set.go_on(mut s: Set, time: f64)
     while s.frames.to_f64() * STEP <= time + s.shot.before {
         let now = s.frames.to_f64() * STEP + SOON
         let at = s.frames.to_f64() * STEP - s.shot.before
+        while s.players.len() < s.session.seats() { s.players.push(Player {}) }
         while s.done < s.shot.cues.len() && s.shot.cues[s.done].at <= at {
-            s.follow(s.shot.cues[s.done].does, now)
+            let cue = s.shot.cues[s.done]
+            if cue.who < s.players.len() {
+                let player = std.mem.replace(mut s.players[cue.who], Player {})
+                let _ = s.session.for_seat(cue.who) { mut session => player.follow_cue(mut session, cue.does, now) }
+                s.players[cue.who] = move player
+            }
             s.done += 1
         }
-        s.yaw = s.session.client.controls.yaw
-        s.pitch = s.session.client.controls.pitch
-        s.move_player(STEP.to_f32())
-        if s.player.rides {
+        for i in 0..s.players.len() {
+            let player = std.mem.replace(mut s.players[i], Player {})
+            let _ = s.session.for_seat(i) { mut session => player.move_on(mut session, STEP.to_f32()) }
+            s.players[i] = move player
+        }
+        if s.players[0].rides {
             let eye = on_path(s.shot.stops, at).eye
             s.session.commands.add("setpos ${eye.x} ${eye.y} ${eye.z}", .Player)
         }
         let _ = s.session.advance(now) catch { error => fail Failed { why: error.message() } }
         // The stage says whether a wall hides a monster, and has to know the level for that.
-        s.session.prepare_view(now)
+        for i in 0..s.players.len() { let _ = s.session.for_seat(i) { mut session => session.prepare_view(now) } }
         s.frames += 1
     }
 }
@@ -85,17 +99,26 @@ pub fn Set.expose(mut s: Set, time: f64, part: f32, mut light: [f32])
         .Some(play.Lens { pose, fov: stop.fov })
     }
     // The picture goes from frame to frame, and so do the eyes.
-    let (yaw, pitch) = (s.session.client.controls.yaw, s.session.client.controls.pitch)
     let gone = std.f64.clamp(now / STEP - (s.frames - 1).to_f64(), 0.0, 1.0).to_f32()
-    s.session.client.controls.yaw = s.yaw + short_way(yaw - s.yaw) * gone
-    s.session.client.controls.pitch = s.pitch + (pitch - s.pitch) * gone
-    let drawn = s.session.draw(1.0, now, mut s.large)
-    s.session.client.controls.yaw = yaw
-    s.session.client.controls.pitch = pitch
-    let .Some(drawn) = drawn else { fail Failed { why: "there's no picture" } }
-    s.large.shrink_into(mut s.small, drawn.tone)
-    s.small.rgba_into(render.Tone {}, mut s.bytes)
-    add_light(s.bytes, part, mut light)
+    for i in 0..s.players.len() {
+        let (before_yaw, before_pitch) = (s.players[i].yaw, s.players[i].pitch)
+        let large = std.mem.replace(mut s.large, render.Picture.new(0, 0))
+        let drawn = s.session.for_seat(i) { mut session =>
+            let (yaw, pitch) = (session.client.controls.yaw, session.client.controls.pitch)
+            session.client.controls.yaw = before_yaw + short_way(yaw - before_yaw) * gone
+            session.client.controls.pitch = before_pitch + (pitch - before_pitch) * gone
+            let drawn = session.draw(1.0, now, mut large)
+            session.client.controls.yaw = yaw
+            session.client.controls.pitch = pitch
+            drawn
+        } ?? .None
+        s.large = move large
+        let .Some(drawn) = drawn else { fail Failed { why: "there's no picture" } }
+        s.large.shrink_into(mut s.small, drawn.tone)
+        s.small.rgba_into(render.Tone {}, mut s.bytes)
+        let across = if s.players.len() > 1 { s.width / 2 } else { s.width }
+        add_light(s.bytes, across, (i % 2 * across, i / 2 * s.height / 2), part, mut light, s.width)
+    }
 }
 
 /// What the player hears next, from -1 to 1 for the left and the right ear in turn, at `sound.RATE`.
