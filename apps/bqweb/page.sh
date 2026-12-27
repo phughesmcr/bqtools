@@ -17,13 +17,14 @@ fi
 
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-sh "$root/examples/horde/make.sh" "$work/horde"
+sh "$root/examples/horde/make.sh" "$work/horde" light
 (cd "$root" && blood build bqpack.main -o "$work/bqpack")
 
 mkdir -p "$page/horde"
 # One small file loads faster than a hundred.
 "$work/bqpack" make "$page/horde/pak0.pk3" "$work/horde"
-(cd "$root" && blood build bqweb --emit cdylib --target wasm32-unknown-unknown -o "$page/bqweb.wasm")
+# A fourth smaller this way, and nearly as fast wherever a graphics card draws.
+(cd "$root" && blood build bqweb --emit cdylib --target wasm32-unknown-unknown --opt s -o "$page/bqweb.wasm")
 cp "$root/apps/bqweb/index.html" "$root/apps/bqweb/bqweb.js" "$root/apps/bqweb/card.js" "$root/apps/bqweb/touch.js" "$page/"
 cp "$root/assets/bqtools.svg" "$root/assets/icon.svg" "$root/assets/page.jpg" "$page/"
 # A film for behind the page's first words, once there is one.

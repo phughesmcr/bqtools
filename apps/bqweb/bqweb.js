@@ -254,11 +254,13 @@ const answerOf = request => new Promise((resolve, reject) => {
     request.onerror = () => reject(request.error);
 });
 
-/// Reads a file from beside the page, or returns nothing if there's none. `tell` hears which share of it is there.
+/// Reads a file from beside the page, or returns nothing if there's none. `tell` hears how many bytes of it are there, and
+/// how many it has, or nothing if the server doesn't say.
 async function fetchFile(path, tell = () => {}) {
     const response = await fetch(path);
     if (!response.ok) return undefined;
-    const all = Number(response.headers.get("Content-Length")) || Infinity;
+    // Of a file that comes compressed, this is the size that it has on its way.
+    const all = !response.headers.get("Content-Encoding") && Number(response.headers.get("Content-Length")) || undefined;
     const pieces = [];
     let length = 0;
     for (const reader = response.body.getReader(); ;) {
@@ -266,7 +268,7 @@ async function fetchFile(path, tell = () => {}) {
         if (done) break;
         pieces.push(value);
         length += value.length;
-        tell(Math.min(length / all, 1));
+        tell(length, all);
     }
     return new Uint8Array(await new Blob(pieces).arrayBuffer());
 }
@@ -303,6 +305,7 @@ const isExtra = place => /^\w+\/(maps\/.+|[^/]+\.wad)$/.test(place);
 /// need nothing else for looking around in them.
 const haveBase = files => files.some(([place]) => isBase(place) && (!isExtra(place) || ["baseq2", "valve"].includes(folderOf(place))));
 const seconds = () => performance.now() / 1000;
+const megabytes = bytes => (bytes / 1e6).toFixed(1);
 
 /// A screen with a side shorter than this is a phone's, in pixels of the page.
 const PHONE = 600;
@@ -371,6 +374,18 @@ class Page {
         if (share === undefined) this.element("bar").removeAttribute("value"); else this.element("bar").value = share;
     }
 
+    /// Loads the files of a game that lies beside the page, all at once, and shows how far that is.
+    fetchGame({ name, files }) {
+        const parts = files.map(() => [0, undefined]);
+        return Promise.all(files.map((path, i) => fetchFile(path, (there, all) => {
+            parts[i] = [there, all];
+            const come = parts.reduce((sum, part) => sum + part[0], 0);
+            const isKnown = parts.every(part => part[1] !== undefined);
+            const whole = isKnown ? parts.reduce((sum, part) => sum + part[1], 0) : undefined;
+            this.wait(`Loading ${name}: ${megabytes(come)}${isKnown ? ` of ${megabytes(whole)}` : ""} MB`, isKnown ? come / whole : undefined);
+        })));
+    }
+
     /// Takes the files that the player chose, once they're there.
     async take(coming) {
         try { await this.sortOut(await coming); } catch (error) { this.openDoor(error.message); }
@@ -409,23 +424,20 @@ class Page {
             this.wantsMouse = false;
             this.element("door").hidden = false;
             this.element("mods").hidden = true;
-            this.wait("Loading");
+            const isOwn = haveBase(files);
+            this.wait(isOwn ? "Loading" : `Loading ${free.name}`);
             if (this.touched) this.fillPhone();
             // The browser takes this as an answer to the click only if nothing has been waited for.
             const speakers = this.speakers ??= Speakers.open().catch(() => undefined);
-            const game = await Game.load(await this.program);
-            const isOwn = haveBase(files);
+            // The module may still be on its way too.
+            const [program, beside] = await Promise.all([this.program, isOwn ? [] : this.fetchGame(free)]);
+            if (beside.includes(undefined)) throw new Error(`This needs Quake too, and ${free.name} isn't here. Drop the folder that has both in it.`);
+            const game = await Game.load(program);
             for (const [i, [place, file]] of files.entries()) {
                 this.wait(`Reading ${place}`, i / files.length);
                 game.put(`/quake/${place}`, new Uint8Array(await file.arrayBuffer()));
             }
-            if (!isOwn) {
-                for (const path of free.files) {
-                    const bytes = await fetchFile(path, share => this.wait(`Loading ${free.name}`, share));
-                    if (bytes === undefined) throw new Error(`This needs Quake too, and ${free.name} isn't here. Drop the folder that has both in it.`);
-                    game.put(`/quake/${path}`, bytes);
-                }
-            }
+            for (const [i, bytes] of beside.entries()) game.put(`/quake/${free.files[i]}`, bytes);
             const cupboard = await Cupboard.open(isOwn ? "own" : free.shelf).catch(() => undefined);
             this.element("lost").hidden = cupboard !== undefined;
             for (const [path, bytes] of await cupboard?.all() ?? []) game.put(path, bytes);

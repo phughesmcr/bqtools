@@ -17,7 +17,7 @@ A browser doesn't start the page from a file, but any web server that has plain 
 
 ## What to play
 
-- **Horde**, a small game of ours: ten waves of monsters in an old foundry. It's always there, as [make.sh](../../examples/horde/make.sh) makes it, and begins at once.
+- **Horde**, a small game of ours: ten waves of machines in an old foundry. It's always there, as [make.sh](../../examples/horde/make.sh) makes it, and begins at once.
 - **LibreQuake**, if you named its folder for the script, the one with `id1` in it. `lite` from [its releases](https://github.com/lavenderdotpet/LibreQuake/releases) has 50 MB of game and 29 MB of music. A link can go straight to a level: `?level=lq_e0m1`.
 - **Your own files.** Drop them on the page, or choose them: the folder that has `id1` or `data1` in it, or a mod, a `.pak` or a `.bsp` alone. A mod or a level without Quake gets LibreQuake for that, if it's there. The page sends your files nowhere.
 - **Levels of Quake II and Half-Life**, [to look around in](other-games.md#quake-ii-and-half-life). Drop `baseq2` or `valve`, or a `.bsp` alone, Half-Life's with its `.wad` files.
@@ -46,11 +46,15 @@ LibreQuake isn't in this repository. Its models, textures, sounds and levels are
 
 ## What draws the level
 
-**The graphics card** does, with WebGL 2, in all pixels of the window. In Chrome 159 on an M4 Pro, a picture took the page 0.5 to 1 ms, not counting the card's own work.
+**The graphics card** does, with WebGL 2, in all pixels of the window. In Chrome 159 on an M4 Pro, a picture took the page about 1 ms, not counting the card's own work.
 
-**The processor** does with `vid_renderer sw`, without a card, or where the browser lacks `EXT_clip_control`. Blood 0.0.24 makes WebAssembly for one core, which takes about four times as long as the native program on one core. So the view gets as many pixels as the computer can draw in time, and the browser enlarges it. Text, the menu and the status bar stay sharp.
+**The processor** does with `vid_renderer sw`, without a card, or where the browser lacks `EXT_clip_control`. It has one core for that, and at 1280 by 800 half of Horde's pictures took it more than 5.5 ms on the same Mac. So the view gets as many pixels as the computer can draw in time, and the browser enlarges it. Text, the menu and the status bar stay sharp.
 
-The module has 6.9 MB, which a server that compresses it sends as 2.5 MB. With Horde and the rest, that's 3.1 MB to load before the game begins, which took 2.4 seconds at 10 Mbit/s. With LibreQuake's 50 MB in it, it takes some 130 MB of memory, and it can have 4 GB at most.
+## What it weighs
+
+The module has 5.4 MB, which a server that compresses it sends as 2 MB. Horde has 11.5 MB, most of it pictures. So there are 13.5 MB to load before the game begins, which took 11 seconds at 10 Mbit/s. The page says how far it is. On the page, the reliefs of the guns are half as fine as in the game to download, and the other skins of a model have the relief and the gloss of its first.
+
+With Horde in it, the page takes 1.1 GB of memory, as every picture lies there unpacked. That may be too much for an older phone. With LibreQuake's 50 MB it's some 130 MB. It can have 4 GB at most.
 
 ## Limits
 
