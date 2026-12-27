@@ -1,12 +1,11 @@
-"""A part of a body of metal, and the few ways in which one is made: turned on a lathe, bent out of a bar, cut out of a block, and
-riveted."""
+"""A part of a body, and the few ways in which one is made: turned on a lathe, bent out of a bar, cut out of a block, and riveted."""
 import math
 
 import bmesh
 import bpy
 from mathutils import Matrix, Vector
 
-IRON, PLATE, COPPER, BRASS, GLOW, WOOD, FACE, BLUED = range(8)
+IRON, PLATE, COPPER, BRASS, GLOW, WOOD, FACE, BLUED, CLOTH, LEATHER, ARC = range(11)
 
 
 class Part:

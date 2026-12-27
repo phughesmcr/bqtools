@@ -1,9 +1,9 @@
-"""What cast.py casts: the five automata of the foundry, and the gun that the player begins with."""
+"""The five automata of the foundry."""
 import math
 
 from mathutils import Vector
 
-from part import BLUED, BRASS, COPPER, FACE, GLOW, IRON, PLATE, WOOD, Part, around, bar
+from part import BLUED, BRASS, COPPER, GLOW, IRON, PLATE, WOOD, Part, around, bar
 
 def stoker():
     """The one that feeds the furnace: a boiler on legs, with a bell for a head and a shovel. As high as a man."""
@@ -267,50 +267,4 @@ def hammer():
     return [trunk, ram, flue, upper, lower, thigh, shin, foot]
 
 
-def scattergun():
-    """What the player begins with: a gun put together from what lies about in a foundry. Most of it is where the player sees
-    it, from behind and above: a small boiler with its fire door, a dial on the left of it and a lever on the right."""
-    body = Part('body', (14, 0, -14))
-    body.turned([(2.2, 0), (3.0, 0.7), (3.0, 8.6), (2.2, 9.8)], BLUED, (15, 0, -11.4), way=(1, 0, 0), sides=14, bevel=0.2)
-    for x in (16.4, 22.0):
-        body.turned([(3.0, 0), (3.3, 0.15), (3.3, 1.0), (3.0, 1.15)], IRON, (x, 0, -11.4), way=(1, 0, 0), sides=14, bevel=0.1, only_fine=True)
-        body.rivets([(x + 0.57, 3.3 * math.sin(t), -11.4 + 3.3 * math.cos(t)) for t in (-1.2, -0.72, -0.24, 0.24, 0.72, 1.2)],
-                    way=(0, 0, 1), radius=0.26)
-    # The door of the fire leans back towards the player. Its bars are only on the skin.
-    back = Vector((-0.62, 0, 0.78)).normalized()
-    door = Vector((15.4, 0.3, -8.2))
-    body.turned([(1.75, -2.2), (1.75, 0.35), (1.55, 0.6), (1.25, 0.6), (1.25, 0.3)], BRASS, door, way=back, sides=22, bevel=0.1, hidden='foot top')
-    body.turned([(2.15, -2.0), (2.15, 0.1), (1.7, 0.25)], BLUED, door, way=back, sides=22, bevel=0.1, hidden='foot top')
-    body.turned([(1.27, 0.1), (1.27, 0.32)], GLOW, door, way=back, sides=14, bevel=0.0, hidden='foot')
-    across = Vector((0, 1, 0)).cross(back)
-    for off in (-0.6, 0.0, 0.6):
-        middle = door + back * 0.5 + Vector((0, off, 0))
-        body.add(bar(middle - across * 1.3, middle + across * 1.3, 0.13), IRON, only_fine=True)
-    # A dial on a short pipe, turned to whoever holds the gun.
-    look = Vector((-0.72, 0.1, 0.68)).normalized()
-    dial = Vector((19.6, 3.2, -8.0))
-    body.turned([(0.5, 0), (0.5, 1.6)], COPPER, (20.4, 2.3, -9.9), way=(0, 0.45, 1), sides=6, bevel=0.0, hidden='foot top')
-    body.turned([(1.0, -0.7), (1.5, -0.2), (1.5, 0.35), (1.25, 0.35), (1.25, 0.15)], BRASS, dial, way=look, sides=20, bevel=0.08, hidden='top')
-    body.turned([(1.26, 0.0), (1.26, 0.17)], FACE, dial, way=look, sides=12, bevel=0.0, hidden='foot')
-    needle = Vector((0.3, 0.8, 0.35))
-    needle = (needle - look * needle.dot(look)).normalized()
-    body.add(bar(dial + look * 0.2 - needle * 0.3, dial + look * 0.2 + needle * 1.0, 0.1), IRON, only_fine=True)
-    # The lever that lets the steam go, worn bright by a hand.
-    body.turned([(0.9, 0), (0.9, 1.4)], IRON, (19.4, -3.2, -11.2), way=(0, -1, 0), sides=8, bevel=0.15, hidden='foot')
-    body.turned([(0.42, 0), (0.34, 5.0)], IRON, (19.4, -4.1, -11.2), way=(-0.45, -0.22, 1), sides=6, bevel=0.0, hidden='foot top')
-    body.turned([(0.4, 0), (0.85, 0.5), (0.85, 1.1), (0.4, 1.6)], BRASS, (17.3, -5.1, -6.6), way=(-0.45, -0.22, 1), sides=14, bevel=0.15)
-    # The barrel is a pipe with a thick lip, and three fins to cool it.
-    body.turned([(1.7, 0), (1.55, 15.5)], IRON, (24.4, 0, -10.6), way=(1, 0, 0), sides=12, bevel=0.1, hidden='foot top')
-    for i in range(3):
-        body.turned([(2.5 - i * 0.12, 0), (2.5 - i * 0.12, 0.6)], BLUED, (25.4 + i * 1.7, 0, -10.6), way=(1, 0, 0), sides=12, bevel=0.12)
-    body.turned([(1.7, 0), (2.4, 0.7), (2.5, 2.2), (2.1, 2.8), (1.45, 2.8), (1.4, 1.2)], BRASS, (39.4, 0, -10.6), way=(1, 0, 0), sides=12, bevel=0.15)
-    body.block((40.2, -0.3, -8.3), (41.2, 0.3, -7.2), IRON, bevel=0.1)
-    # A copper line brings the gas along the left of the barrel. Straps hold it, and the tube for the shells below.
-    body.turned([(0.55, 0), (0.55, 14)], COPPER, (23.6, 2.3, -9.9), way=(1, -0.03, 0.02), sides=6, bevel=0.0, hidden='foot')
-    body.turned([(1.25, 0), (1.25, 13)], IRON, (24, 0, -13.6), way=(1, 0, 0), sides=8, bevel=0.1, hidden='foot')
-    for x in (32.0, 36.6):
-        body.block((x, -1.9, -14.6), (x + 0.9, 2.9, -8.7), IRON, taper=(1.0, 0.8), bevel=0.15)
-
-    slide = Part('slide', (28, 0, -13.6))
-    slide.turned([(1.8, 0), (2.4, 0.7), (2.4, 5.4), (1.8, 6.0)], WOOD, (25.6, 0, -13.8), way=(1, 0, 0), sides=8, bevel=0.2)
-    return [body, slide]
+ALL = (stoker, tongs, ladle, caster, hammer)

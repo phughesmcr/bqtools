@@ -6,10 +6,11 @@ Building horde doesn't need this: what it writes is kept beside it. Run it after
 
 - NAME.obj has a coarse shape for each part that moves by itself. The point `p` of a part is what it turns about.
 - NAME.png is a map of its skin, baked from a fine shape with round edges and rivets. Red is how open a spot is to light,
-  green how much of an edge it is, and blue which material it's of, in steps of 32.
+  green how much of an edge it is, and blue which material it's of, in steps of 16.
 - NAME_norm.png is which way the fine shape faces, for engines that light a skin by it: red to the right of the skin, green up.
 
 Places are as Quake has them: x is ahead, y to the left and z up, in units. Only left limbs are here, as forge mirrors them.
+automata.py, guns.py and founder.py have the shapes.
 """
 import math
 import os
@@ -20,10 +21,13 @@ import numpy
 
 sys.dont_write_bytecode = True
 sys.path.append(os.path.dirname(os.path.abspath(__file__)))
-import shapes  # noqa: E402
+import automata  # noqa: E402
+import founder  # noqa: E402
+import guns  # noqa: E402
 
-# How many texels wide and high a skin is.
+# How many texels wide and high a skin is, and those that nobody sees much of.
 SIZE = 1024
+SIZES = {'axe': 512, 'arcgun': 512, 'armour': 256, 'scuttle': 256, 'grenade': 256, 'rocket': 256, 'rivet': 256}
 # How far out the light on a coarse shape starts to look for the fine one, in units. Hoops stand out further on the big ones.
 REACHES = {'caster': 2.2, 'hammer': 2.2}
 
@@ -58,7 +62,7 @@ def shader(only_stuff):
     stuff.attribute_name = 'stuff'
     share = nodes.new('ShaderNodeMath')
     share.operation = 'MULTIPLY'
-    share.inputs[1].default_value = 32 / 255
+    share.inputs[1].default_value = 16 / 255
     links.new(stuff.outputs['Fac'], share.inputs[0])
     edge = nodes.new('ShaderNodeMath')
     edge.operation = 'SUBTRACT'
@@ -92,7 +96,7 @@ def unwrap(bodies, size):
 
 
 def bake(name, parts, folder):
-    size = SIZE
+    size = SIZES.get(name, SIZE)
     bpy.ops.wm.read_factory_settings(use_empty=True)
     scene = bpy.context.scene
     scene.name = name
@@ -113,7 +117,7 @@ def bake(name, parts, folder):
     ways = baked(node, coarse, fine, shader(True), 16, size, 'NORMAL') * 255
     # Eight steps of light are enough, as the ramps have no more, and make the file small.
     pixels = numpy.round(numpy.clip(light, 0, 1) * 7) / 7
-    pixels[:, 2] = numpy.round(stuff[:, 2] * 255 / 32) * 32 / 255
+    pixels[:, 2] = numpy.round(stuff[:, 2] * 255 / 16) * 16 / 255
     pixels[:, 3] = 1
     save(os.path.join(folder, name + '.png'), pixels, size)
     # What's nearly flat is flat, which makes this file small too.
@@ -184,7 +188,7 @@ def write_obj(path, name, parts, bodies, size):
         file.write('\n'.join(lines) + '\n')
 
 
-BODIES = {body.__name__: body for body in (shapes.stoker, shapes.tongs, shapes.ladle, shapes.caster, shapes.hammer, shapes.scattergun)}
+BODIES = {body.__name__: body for body in automata.ALL + guns.ALL + founder.ALL}
 
 
 def main():
