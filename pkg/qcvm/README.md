@@ -57,14 +57,14 @@ Five small QuakeC programs on this VM (as `bqcvm`), on the one that comes with [
 
 | | bqcvm | gmqcc | Rust | Rust, JIT |
 |---|---:|---:|---:|---:|
-| Arithmetic | 3.6 ms | 5.4 | 61.9 | 5.9 |
-| Calls | 6.6 ms | 9.4 | 84.5 | 19.2 |
-| Vectors | 6.4 ms | 6.6 | 122.5 | 9.5 |
-| Entities | 4.3 ms | 4.6 | 69.8 | 21.6 |
-| Monsters | 5.5 ms | 7.7 | 105.1 | 39.7 |
-| bqcvm's share of the time, geometric mean | | **0.79** | **0.06** | **0.33** |
+| Arithmetic | 4.1 ms | 5.3 | 58.9 | 5.6 |
+| Calls | 8.1 ms | 9.5 | 82.0 | 19.4 |
+| Vectors | 6.1 ms | 6.4 | 111.9 | 9.5 |
+| Entities | 4.0 ms | 4.4 | 64.1 | 20.7 |
+| Monsters | 7.1 ms | 8.3 | 99.6 | 39.2 |
+| bqcvm's share of the time, geometric mean | | **0.87** | **0.07** | **0.37** |
 
-These are processor times from the performance cores of an Apple M4 Pro, without the time to start up. The JIT's include compiling the program, which takes 1 to 6 ms. Neither of the others is made for speed: gmqcc's VM is there to test its compiler, and the crate to be easy to build into an engine. Real game code gains less: the AI of 36 of Quake's monsters took 0.85 of gmqcc's time. [`bqbench vm`](../../bench/README.md) measures the five again, and [machine/loop.blood](machine/loop.blood) says where this VM gets its speed.
+These are processor times from the performance cores of an Apple M4 Pro, without the time to start up. They're from 27 December 2026, with our side built with `--lto full`. The JIT's include compiling the program, which takes 1 to 6 ms. Neither of the others is made for speed: gmqcc's VM is there to test its compiler, and the crate to be easy to build into an engine. [`bqbench vm`](../../bench/README.md) measures the five again, and [machine/loop.blood](machine/loop.blood) says where this VM gets its speed.
 
 In a real level the interpreter is a small part of the work, and most of the time goes to collision.
 

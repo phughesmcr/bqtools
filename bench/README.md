@@ -3,8 +3,11 @@
 Measures [bqcc](../apps/bqcc/README.md) and [bqcvm](../apps/bqcvm/README.md) against other people's compilers and VMs for QuakeC. You only need it if you change one of them.
 
 ```bash
-blood build bqbench.main
+blood build bqbench.main --lto full
+blood build bqcc.main --lto full
 ```
+
+The programs to download are built with `--lto full` too, and so was all that we timed for the figures in these docs.
 
 | Command | What it does |
 |---|---|
@@ -16,7 +19,7 @@ blood build bqbench.main
 
 `vm` and `compilers` print their tables in Markdown.
 
-To see what a change does to the speed, `blood bench` needs none of the other programs. It times the VM, bqcc, [qc2b](../apps/qc2b/README.md), a server, the reading and writing of a level, and the drawing of a view and of a map:
+To see what a change does to the speed, `blood bench` needs none of the other programs. It has no `--lto`, so its times are those of an ordinary build, and only good to compare with each other. It times the VM, bqcc, [qc2b](../apps/qc2b/README.md), a server, the reading and writing of a level, and the drawing of a view and of a map:
 
 ```bash
 blood bench --save before
@@ -53,10 +56,10 @@ That writes `bench/rust-qcvm/target/release/rust-qcvm`. It uses version 0.7.0.
 [fteqcc](https://github.com/fte-team/fteqw) needs zlib. From `engine/qclib` in its source:
 
 ```bash
-make qcc CC=cc CFLAGS="-Wall -O3 -ffp-contract=off"
+make qcc CC="cc -flto" CFLAGS="-Wall -O3 -ffp-contract=off"
 ```
 
-That writes `fteqcc.bin`. Without `-O3` its makefile compiles with no optimization. `-ffp-contract=off` is there for the same reason as with gmqcc.
+That writes `fteqcc.bin`. Without `-O3` its makefile compiles with no optimization. `-flto` does for it what `--lto full` does for bqcc, and saves it a sixth of the time. gmqcc's compiler gains a hundredth from that, its VM gets slower and id's compiler doesn't gain, so they go without. `-ffp-contract=off` is there for the same reason as with gmqcc.
 
 Id's `qcc` is in [the source](https://github.com/id-Software/Quake-Tools) of its tools. From `qcc` there:
 
