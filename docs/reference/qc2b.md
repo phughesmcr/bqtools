@@ -61,6 +61,8 @@ These work, but not always as in QuakeC:
 
 ## What it refuses
 
+Its message says what to write instead, for what real programs have most:
+
 - Classes, an `accessor` with properties, a `union`, `int` and `__variant`
 - Arrays in a function or on an entity
 - `$flush` after a `$frame` line
