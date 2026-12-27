@@ -1,0 +1,75 @@
+#!/bin/sh
+# Tries what's in dist/ as somebody who has just downloaded it: each archive for this system is unpacked in a new
+# folder, its
+# programs start and say their version, a small game compiles and runs, and nothing in there comes from a game or
+# names the computer that it was built on.
+#
+#     sh release/check.sh
+set -eu
+
+root=$(cd "$(dirname "$0")/.." && pwd)
+version=$(sh "$root/release/version.sh")
+case $(uname -s) in Darwin) system=macos ;; *) system=linux ;; esac
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+
+fail() {
+    echo "check.sh: $1" >&2
+    exit 1
+}
+
+# What a program says for --version is its name and the version.
+says_version() {
+    [ "$("$1" --version)" = "$(basename "$1") $version" ] || fail "$1 --version says something else"
+}
+
+check_folder() {
+    for paper in README.txt LICENSE COPYRIGHT NOTICES.txt; do
+        [ -n "$(find "$1" -name $paper -size +0)" ] || fail "$name has no $paper"
+    done
+    # By their ending: archives, levels, models, pictures, sounds, music and programs of a game.
+    games=$(find "$1" -type f | grep -iE '\.(pak|pk3|kpf|wad|bsp|map|lit|mdl|md[235]|spr|lmp|tga|pcx|wav|ogg|mp3|mid|dat|dem|sav)$' || true)
+    [ -z "$games" ] || fail "$name has files of a game: $games"
+    for secret in "$HOME" "$root" "/$(id -un)/" /Users/ /home/ /private/ /var/folders/; do
+        if grep -rlaF -- "$secret" "$1"; then fail "$name names $secret"; fi
+    done
+}
+
+cd "$root/dist"
+shasum -a 256 -c SHA256SUMS
+for archive in bqtools-*"$version"*; do
+    name=${archive%.zip}
+    name=${name%.tar.gz}
+    case $name in *"-$system-"* | bqtools-web-*) ;; *) continue ;; esac
+    mkdir "$work/$name"
+    case $archive in
+    *.zip) unzip -q "$archive" -d "$work/$name" ;;
+    *)
+        if tar -tvzf "$archive" | grep -qw "$(id -un)"; then fail "$archive names who packed it"; fi
+        tar -xzf "$archive" -C "$work/$name"
+        ;;
+    esac
+    check_folder "$work/$name"
+    case $name in
+    bqtools-game-*-macos-*)
+        codesign --verify --strict "$work/$name/bqtools.app"
+        says_version "$work/$name/bqtools.app/Contents/MacOS/bqwindow"
+        ;;
+    bqtools-game-*) says_version "$work/$name/bin/bqwindow" ;;
+    bqtools-cli-*)
+        cli=$work/$name/$name
+        for program in "$cli"/b* "$cli"/q*; do says_version "$program"; done
+        "$cli/bqcc" "$root/examples/hello/progs.src" -o "$work/hello.dat"
+        "$cli/bqcvm" run "$work/hello.dat" main | grep -qx '6 \* 7 = 42' || fail "hello says something else"
+        ;;
+    bqtools-web-*)
+        # Plays a level in Node as the page does. The programs that make it are those of the archive before this.
+        "$cli/bqcc" "$root"/examples/horde/*.blood -o "$work/horde.dat"
+        "$cli/bqbsp" "$root/examples/horde/arena.map" -o "$work/arena.bsp" > "$work/log" 2>&1
+        "$cli/bqvis" "$work/arena.bsp" > "$work/log"
+        "$cli/bqlight" "$work/arena.bsp" > "$work/log"
+        node --no-warnings "$root/apps/bqweb/test.mjs" "$work/$name/$name/bqweb.wasm" "$work/horde.dat" "$work/arena.bsp"
+        ;;
+    esac
+    echo "$archive is fine"
+done

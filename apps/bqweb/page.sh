@@ -16,8 +16,8 @@ fi
 
 mkdir -p "$page"
 (cd "$root" && blood build bqweb --emit cdylib --target wasm32-unknown-unknown -o "$page/bqweb.wasm")
-cp "$root/apps/bqweb/index.html" "$root/apps/bqweb/bqweb.js" "$root/apps/bqweb/card.js" "$root/LICENSE" "$page/"
-cat "$root/COPYRIGHT" "$root"/vendor/*/LICENSE > "$page/COPYRIGHT"
+cp "$root/apps/bqweb/index.html" "$root/apps/bqweb/bqweb.js" "$root/apps/bqweb/card.js" "$page/"
+sh "$root/release/papers.sh" "$page"
 
 if [ -n "$free" ]; then
     mkdir -p "$page/id1"

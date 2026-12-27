@@ -1,0 +1,63 @@
+#!/bin/sh
+# Builds what a release has for this system into dist/, which git ignores: the game, the programs for the command
+# line, and the page. Without words it builds all three.
+#
+#     sh release/build.sh [game] [cli] [web]
+#
+# `game` takes what the README of bqwindow lists, and `web` takes wasm-ld. Then `sh release/check.sh` tries what came
+# out.
+set -eu
+
+root=$(cd "$(dirname "$0")/.." && pwd)
+version=$(sh "$root/release/version.sh")
+dist=$root/dist
+case $(uname -s)-$(uname -m) in
+Darwin-arm64) system=macos-arm64 ;;
+Linux-x86_64) system=linux-x86_64 ;;
+Linux-aarch64) system=linux-arm64 ;;
+*) echo "build.sh: Blood makes no programs for $(uname -sm)" >&2 && exit 1 ;;
+esac
+
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+mkdir -p "$dist"
+
+build_game() {
+    (cd "$work" && sh "$root/apps/bqwindow/app.sh")
+    if [ "$system" = macos-arm64 ]; then
+        # `ditto` packs an app so that its signature survives.
+        ditto -c -k --norsrc --keepParent "$work/bqtools.app" "$dist/bqtools-game-$version-$system.zip"
+    else
+        mv "$work/bqtools-game-$version-$system.tar.gz" "$dist/"
+    fi
+}
+
+build_cli() {
+    name=bqtools-cli-$version-$system
+    mkdir "$work/$name"
+    for app in b2qc bqbsp bqcc bqclient bqcvm bqlevel bqlight bqpack bqserver bqvis qc2b; do
+        (cd "$root" && blood build $app.main -o "$work/$name/$app")
+    done
+    sh "$root/release/papers.sh" "$work/$name"
+    sh "$root/release/tar.sh" "$dist/$name.tar.gz" "$work" "$name"
+}
+
+build_web() {
+    name=bqtools-web-$version
+    (cd "$work" && sh "$root/apps/bqweb/page.sh")
+    mv "$work/bqweb-page" "$work/$name"
+    rm -f "$dist/$name.zip"
+    (cd "$work" && zip -q -r -X "$dist/$name.zip" "$name")
+}
+
+[ $# -gt 0 ] || set -- game cli web
+for part in "$@"; do
+    case $part in
+    game | cli | web) "build_$part" ;;
+    *) echo "build.sh: there's no $part, only game, cli and web" >&2 && exit 1 ;;
+    esac
+done
+
+cd "$dist"
+shasum -a 256 bqtools-* > SHA256SUMS
+ls -l bqtools-*
