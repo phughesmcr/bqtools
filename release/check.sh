@@ -35,7 +35,10 @@ check_folder() {
     # By their ending: archives, levels, models, pictures, sounds, music and programs of a game. Our own is in `horde`.
     games=$(find "$1" -type f ! -path '*/horde/*' | grep -iE '\.(pak|pk3|kpf|wad|bsp|map|lit|mdl|md[235]|spr|lmp|tga|pcx|wav|ogg|mp3|mid|dat|dem|sav)$' || true)
     [ -z "$games" ] || fail "$name has files of a game: $games"
-    for secret in "$HOME" "$root" "/$(id -un)/" /Users/ /home/ /private/ /var/folders/; do
+    # Others built wgpu-native as root, and it names that folder.
+    me=/$(id -un)/
+    [ "$me" != /root/ ] || me=$HOME
+    for secret in "$HOME" "$root" "$me" /Users/ /home/ /private/ /var/folders/; do
         if grep -rlaF -- "$secret" "$1"; then fail "$name names $secret"; fi
     done
 }
