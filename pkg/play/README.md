@@ -73,7 +73,7 @@ These are from FTEQW, where no other engine is named. [bqwindow](../../docs/play
 - A shot kicks the view, as in Quake. FTEQW needs `v_gunkick 1` for that.
 - With `chase_active 1`, the camera stays off walls and doors, and doesn't bob or shake. QuakeSpasm's goes through doors.
 - `r_shadows` draws a soft round spot, which gets fainter as a thing goes up. QuakeSpasm lays the monster's shape on the floor. Things on a lift have none.
-- `r_nolerp_list` is empty, so flames move smoothly too. QuakeSpasm lists them.
+- `r_lerpmodels` is that of QuakeSpasm: with 1, the flash of a gun is there at once, and `r_nolerp_list` has the models that it lists. FTEQW knows Quake's own weapons by their names, and lets those corners jump that would go too far.
 - `r_showtris` shows the faces that the level's compiler made, and not the triangles of a graphics card. `r_showbboxes` has a colour for what a box does. `r_speeds` shows in a corner, and not in the console.
 - `pointfile` draws red dots, 8 units apart, and the same command takes them away. It reads Quake II's `.lin` files too.
 

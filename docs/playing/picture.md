@@ -55,8 +55,9 @@ The settings for what you see. The menu has most of them under **Options**. The 
 | `r_particles` | 1 | How sparks, blood, smoke and trails look: 1 has them glow, streak and fade, 2 makes them plain dots as in Quake, and 0 leaves them out |
 | `cl_deadbodyfilter` | 0 | 1 hides players who lie dead, and 2 also those who are falling |
 | `cl_gibfilter` | 0 | 1 hides what's left of players and monsters that were blown to pieces, but not a monster's head |
-| `r_lerpmodels`, `r_lerpmove` | 1 | 0 has models go from pose to pose, or from step to step, at once as in the first Quake |
-| `r_nolerp_list` | | Models that always do, with commas between their names |
+| `r_lerpmodels` | 1 | Which models go smoothly from pose to pose. 1 leaves out the flash of a gun and the models of `r_nolerp_list`, 2 leaves out nothing, and with 0 none do, as in the first Quake. In the menu it's **Smooth movement**: on, full and off |
+| `r_lerpmove` | 1 | 0 has monsters go from step to step at once |
+| `r_nolerp_list` | flames and two weapons | Models that go from pose to pose at once unless `r_lerpmodels` is 2, with commas between their names |
 | `gl_overbright` | 1 | Whether light can make a wall brighter than it was painted |
 | `gl_fullbrights` | 1 | Whether some colours shine in the dark, such as lamps and eyes |
 | `r_fastsky` | 0 | 1 gives the sky one colour |
