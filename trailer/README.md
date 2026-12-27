@@ -42,7 +42,7 @@ sh trailer/make.sh WORK 1080 bqtools-trailer.mp4
 
 `prepare.sh` runs the programs that the film shows. `make.sh` films five cuts at once, mixes the sound and joins them. It takes a while: try 360 instead of 1080 first. With the numbers of a first and a last cut at its end, it films only those again.
 
-To look at a few moments instead, name a folder, a height and some seconds. That writes a `.ppm` picture for each:
+To look at a few moments instead, name a folder, a height and some seconds. That writes a `.ppm` picture for each, without the sparks and flashes of what happened just before:
 
 ```bash
 WORK/film stills WORK OUT 1080 2.5 20 58.4
@@ -52,6 +52,12 @@ Discord and GitHub take files up to [10 MB](https://docs.github.com/en/get-start
 
 ```bash
 sh trailer/small.sh bqtools-trailer.mp4 bqtools-trailer-small.mp4
+```
+
+The picture that stands for it is of the last blow. Name another second for another moment:
+
+```bash
+ffmpeg -ss 58.9 -i bqtools-trailer.mp4 -frames:v 1 -q:v 2 bqtools-trailer.jpg
 ```
 
 ## The web page and the pictures for links
