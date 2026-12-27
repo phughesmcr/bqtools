@@ -4,7 +4,8 @@
 //
 // CHROME is the program, PAGE the folder that apps/bqweb/page.sh made, and GAME the folder id1 of your own Quake. The
 // player goes forward from the start of e1m1. The page's clock goes on by a sixtieth of a second for each picture,
-// however long that takes. With `phone` it's a phone that's held sideways, and a thumb does the walking.
+// however long that takes. With `phone` it's a phone that's held sideways, and a thumb does the walking. Where that is
+// in each picture goes into thumb.txt, as parts of the width.
 import { spawn } from "node:child_process";
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
@@ -14,7 +15,7 @@ import { extname, join, normalize } from "node:path";
 const [chrome, folder, game, out, seconds, device] = process.argv.slice(2);
 const isPhone = device === "phone";
 const RATE = 60;
-const [width, height, scale] = isPhone ? [844, 390, 2] : [1344, 756, 1];
+const [width, height, scale] = isPhone ? [844, 390, 2] : [1760, 990, 1];
 
 const KINDS = { ".html": "text/html", ".js": "text/javascript", ".wasm": "application/wasm", ".svg": "image/svg+xml" };
 const server = createServer(async (ask, answer) => {
@@ -130,13 +131,20 @@ if (isPhone) {
 await goOn(300);
 
 await mkdir(out, { recursive: true });
+const thumbs = [];
 if (isPhone) await touch("touchStart", 96, 298); else await key("keydown", "KeyW", "w");
 for (let i = 0; i < seconds * RATE; i++) {
-    if (isPhone && i <= 12) await touch("touchMove", 96 + i * 0.4, 298 - i * 4);
+    if (isPhone) {
+        // Up, and then from side to side.
+        const [x, y] = [96 + 30 * Math.sin(Math.max(i - 24, 0) / 11), 298 - 4 * Math.min(i, 12)];
+        await touch("touchMove", x, y);
+        thumbs.push(`${x / width} ${y / width}`);
+    }
     await goOn(1);
     const { data } = await tell("Page.captureScreenshot", { format: "png" });
     await writeFile(join(out, `${String(i).padStart(4, "0")}.png`), Buffer.from(data, "base64"));
 }
+if (isPhone) await writeFile(join(out, "thumb.txt"), thumbs.join("\n") + "\n");
 socket.close();
 browser.kill();
 server.close();

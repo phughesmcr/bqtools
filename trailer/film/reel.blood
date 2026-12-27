@@ -8,6 +8,20 @@ struct Reel {
     bytes: Vec<u8> = []
     /// Which of them is here, counted from 1.
     at: u64 = 0
+    /// Where a thumb was in each, as a part of the width.
+    thumbs: Vec<(f32, f32)> = []
+}
+
+/// The pictures that `browser.mjs` took of a phone, and where it had put the thumb.
+fn Reel.of_phone(folder: str) -> Reel needs { std.sys.Fs } fails { Failed } {
+    let path = "$folder/thumb.txt"
+    let text = std.sys.Fs.read_text(path) catch { _ => fail Failed { why: "can't read $path" } }
+    let r = Reel { folder: folder.clone() }
+    for line in text.lines() {
+        let words = line.split(" ")
+        r.thumbs.push((number_of(words[0])?.to_f32(), number_of(words[1])?.to_f32()))
+    }
+    r
 }
 
 /// Reads the picture of a second, a `.ppm` with a line for each of the three things in its head.
@@ -30,54 +44,142 @@ fn Reel.go_to(mut r: Reel, time: f64) needs { std.sys.Fs } fails { Failed } {
     r.at = wanted
 }
 
-/// Puts the picture into a box whose corners are round.
-fn Exposure.paste(mut e: Exposure, r: Reel, left: f32, top: f32, wide: f32, radius: f32) {
-    let scale = r.width.to_f32() / wide
-    let high = r.height.to_f32() / scale
-    let lights = [std.f32.pow(i.to_f32() / 255.0, GAMMA) for i in 0..256]
-    // How many of its pixels lie next to each other in one of the film's.
-    let across = std.num.max(scale.ceil().to_u64(), 1)
-    for y in top.to_u64()..std.num.min((top + high).to_u64() + 1, e.height) {
-        for x in left.to_u64()..std.num.min((left + wide).to_u64() + 1, e.width) {
-            let (px, py) = (x.to_f32() + 0.5 - left, y.to_f32() + 0.5 - top)
-            let dx = std.f32.max(std.f32.max(radius - px, px - wide + radius), 0.0)
-            let dy = std.f32.max(std.f32.max(radius - py, py - high + radius), 0.0)
-            let cover = std.f32.clamp(radius - (dx * dx + dy * dy).sqrt() + 0.5, 0.0, 1.0)
+/// A box with round corners that's turned around its middle.
+@derive(Copy)
+priv struct Plate {
+    x: f32
+    y: f32
+    wide: f32
+    high: f32
+    radius: f32
+    /// Clockwise, in radians.
+    turn: f32 = 0.0
+}
+
+/// Where a place of the picture is in the plate, from the plate's upper left corner.
+priv fn Plate.within(p: Plate, x: f32, y: f32) -> (f32, f32) {
+    let (dx, dy) = (x - p.x, y - p.y)
+    let (sin, cos) = (std.f32.sin(p.turn), std.f32.cos(p.turn))
+    (dx * cos + dy * sin + p.wide / 2.0, dy * cos - dx * sin + p.high / 2.0)
+}
+
+/// The other way around.
+priv fn Plate.outside(p: Plate, x: f32, y: f32) -> (f32, f32) {
+    let (dx, dy) = (x - p.wide / 2.0, y - p.high / 2.0)
+    let (sin, cos) = (std.f32.sin(p.turn), std.f32.cos(p.turn))
+    (p.x + dx * cos - dy * sin, p.y + dy * cos + dx * sin)
+}
+
+/// How much of a pixel the plate covers.
+priv fn Plate.cover(p: Plate, x: f32, y: f32) -> f32 {
+    // How far outside of the box it is that the round corners go around.
+    let dx = (x - p.wide / 2.0).abs() - p.wide / 2.0 + p.radius
+    let dy = (y - p.high / 2.0).abs() - p.high / 2.0 + p.radius
+    let (out_x, out_y) = (std.f32.max(dx, 0.0), std.f32.max(dy, 0.0))
+    let far = (out_x * out_x + out_y * out_y).sqrt() + std.f32.min(std.f32.max(dx, dy), 0.0)
+    std.f32.clamp(p.radius - far + 0.5, 0.0, 1.0)
+}
+
+/// Lays a plate of one colour on the picture.
+priv fn Exposure.lay(mut e: Exposure, p: Plate, light: [f32; 3], strength: f32) needs { std.tasks.Tasks } {
+    let width = e.width
+    std.tasks.par_for_chunks_mut(mut e.light, width * 3) { row, mut pixels =>
+        for column in 0..width {
+            let (x, y) = p.within(column.to_f32() + 0.5, row.to_f32() + 0.5)
+            let cover = p.cover(x, y) * strength
             if cover <= 0.0 { continue }
-            let i = (y * e.width + x) * 3
-            for c in 0u64..3 {
-                let sum: f32 = 0.0
-                for n in 0..across * across {
-                    let ox = ((n % across).to_f32() + 0.5) / across.to_f32() - 0.5
-                    let oy = ((n / across).to_f32() + 0.5) / across.to_f32() - 0.5
-                    let sx = std.f32.clamp((px + ox) * scale, 0.0, r.width.to_f32() - 1.0).to_u64()
-                    let sy = std.f32.clamp((py + oy) * scale, 0.0, r.height.to_f32() - 1.0).to_u64()
-                    sum += lights[r.bytes[(sy * r.width + sx) * 3 + c].to_u64()]
-                }
-                let light = sum / (across * across).to_f32()
-                e.light[i + c] += (light - e.light[i + c]) * cover
-            }
+            for c in 0u64..3 { pixels[column * 3 + c] += (light[c] - pixels[column * 3 + c]) * cover }
         }
     }
 }
 
-/// The browser's window, with what it showed.
-fn Exposure.show_browser(mut e: Exposure, mut type: Type, r: Reel) {
-    e.fill(0.0, 0.0, e.width.to_f32(), e.height.to_f32(), TABLE, 1.0)
-    let (left, top, scale) = e.draw_window(mut type, "http://localhost:8000")
-    e.paste(r, left, top, WINDOW.0 * scale, 0.0)
+/// Lays the reel's picture on it.
+priv fn Exposure.paste(mut e: Exposure, r: Reel, p: Plate) needs { std.tasks.Tasks } {
+    let scale = r.width.to_f32() / p.wide
+    let lights = [std.f32.pow(i.to_f32() / 255.0, GAMMA) for i in 0..256]
+    // How many places are looked at in each pixel, across and down.
+    let across = scale.ceil().to_u64() + 1
+    let part = 1.0 / (across * across).to_f32()
+    let width = e.width
+    std.tasks.par_for_chunks_mut(mut e.light, width * 3) { row, mut pixels =>
+        for column in 0..width {
+            let (x, y) = p.within(column.to_f32() + 0.5, row.to_f32() + 0.5)
+            let cover = p.cover(x, y)
+            if cover <= 0.0 { continue }
+            let sum: [f32; 3] = [0.0; 3]
+            for n in 0..across * across {
+                let right = ((n % across).to_f32() + 0.5) / across.to_f32() - 0.5
+                let down = ((n / across).to_f32() + 0.5) / across.to_f32() - 0.5
+                let from_x = std.f32.clamp((x + right) * scale, 0.0, r.width.to_f32() - 1.0).to_u64()
+                let from_y = std.f32.clamp((y + down) * scale, 0.0, r.height.to_f32() - 1.0).to_u64()
+                for c in 0u64..3 { sum[c] += lights[r.bytes[(from_y * r.width + from_x) * 3 + c].to_u64()] * part }
+            }
+            for c in 0u64..3 { pixels[column * 3 + c] += (sum[c] - pixels[column * 3 + c]) * cover }
+        }
+    }
 }
 
-/// A phone that's held sideways, with its screen where the windows were.
-fn Exposure.show_phone(mut e: Exposure, r: Reel) {
+/// The browser's window with what it showed, for a picture of 1920 by 1080. It's so large that its lower edge is
+/// outside.
+priv const WINDOW: (f32, f32) = (1760.0, 990.0)
+priv const BAR: f32 = 64.0
+
+fn Exposure.show_browser(mut e: Exposure, mut type: Type, r: Reel) needs { std.tasks.Tasks } {
     e.fill(0.0, 0.0, e.width.to_f32(), e.height.to_f32(), TABLE, 1.0)
     let scale = e.height.to_f32() / 1080.0
-    let wide = 1500.0 * scale
-    let high = wide * r.height.to_f32() / r.width.to_f32()
-    let (left, top) = ((e.width.to_f32() - wide) / 2.0, MIDDLE * scale - high / 2.0)
-    for (edge, light) in [(24.0f32, [0.105f32, 0.10, 0.10]), (20.0, [0.012, 0.011, 0.012])] {
-        let out = edge * scale
-        e.fill_round(left - out, top - out, left + wide + out, top + high + out, (60.0 + edge) * scale, light, 1.0)
+    let (middle, top) = (960.0f32, 108.0f32)
+    let (wide, high) = WINDOW
+    let frame = Plate {
+        x: middle, y: top + (high - BAR) / 2.0, wide: wide + 12.0, high: high + BAR + 12.0, radius: 20.0
     }
-    e.paste(r, left, top, wide, 60.0 * scale)
+    e.lay(frame.scaled(scale), [0.60, 0.60, 0.62], 1.0)
+    let left = middle - wide / 2.0
+    for i in 0..3 {
+        let dot = Plate { x: left + 34.0 + 32.0 * i.to_f32(), y: top - BAR / 2.0, wide: 20.0, high: 20.0, radius: 10.0 }
+        e.lay(dot.scaled(scale), [0.25, 0.25, 0.27], 1.0)
+    }
+    let line = Plate { x: middle, y: top - BAR / 2.0 - 1.0, wide: 1100.0, high: 42.0, radius: 21.0 }
+    e.lay(line.scaled(scale), [0.90, 0.90, 0.92], 1.0)
+    let letter = 28.0 * scale
+    let (x, y) = ((middle - 520.0) * scale, (top - BAR / 2.0 + 9.0) * scale)
+    e.write_plain(mut type, ADDRESS_HERE, x, y, letter, [0.02; 3], 1.0)
+    e.paste(r, Plate { x: middle, y: top + high / 2.0, wide, high, radius: 0.0 }.scaled(scale))
+}
+
+/// Where the page is that everybody can serve for themselves.
+priv const ADDRESS_HERE: str = "localhost:8000"
+
+/// The same for a picture of another size.
+priv fn Plate.scaled(p: Plate, scale: f32) -> Plate {
+    Plate {
+        x: p.x * scale, y: p.y * scale, wide: p.wide * scale, high: p.high * scale
+        radius: p.radius * scale, turn: p.turn
+    }
+}
+
+/// A phone in somebody's hands, with the thumb that does the walking.
+fn Exposure.show_phone(mut e: Exposure, r: Reel, time: f64) needs { std.tasks.Tasks } {
+    e.fill(0.0, 0.0, e.width.to_f32(), e.height.to_f32(), TABLE, 1.0)
+    let scale = e.height.to_f32() / 1080.0
+    let nears = ease(-0.5, 1.9, time)
+    let wide = 1600.0 + 80.0 * nears
+    let screen = Plate {
+        x: 968.0, y: 500.0, wide, high: wide * r.height.to_f32() / r.width.to_f32()
+        radius: 74.0, turn: 0.135 - 0.05 * nears
+    }
+    for (edge, light) in [(30.0f32, [0.34f32, 0.34, 0.36]), (25.0, [0.012, 0.011, 0.012])] {
+        let body = Plate {
+            wide: wide + 2.0 * edge, high: screen.high + 2.0 * edge, radius: screen.radius + edge, ..screen
+        }
+        e.lay(body.scaled(scale), light, 1.0)
+    }
+    e.paste(r, screen.scaled(scale))
+    // Where the thumb is, and where it was a moment ago.
+    for ago in 0..std.num.min(r.at, 14) {
+        let (x, y) = r.thumbs[r.at - 1 - ago]
+        let (x, y) = screen.outside(x * wide, y * wide)
+        let size = 92.0 - 4.0 * ago.to_f32()
+        let strength: f32 = if ago == 0 { 0.34 } else { 0.05 }
+        e.lay(Plate { x, y, wide: size, high: size, radius: size / 2.0 }.scaled(scale), [0.9, 0.88, 0.84], strength)
+    }
 }

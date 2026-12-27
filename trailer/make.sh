@@ -1,6 +1,6 @@
 #!/bin/sh
-# Makes the trailer: films all cuts, several at once, mixes the sound, and joins them. trailer/README.md says what has to
-# be in WORK. Needs ffmpeg.
+# Makes the trailer: films all cuts, several at once, mixes the sound, and joins them. trailer/README.md says what has
+# to be in WORK. Needs ffmpeg.
 #
 #     sh trailer/make.sh WORK HEIGHT OUT.mp4 [HOW MANY AT ONCE] [FIRST CUT] [LAST CUT]
 #

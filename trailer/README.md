@@ -1,64 +1,71 @@
 # The trailer
 
-One game that never stops, and five changes of its code. [film](film) plays [horde](../examples/horde), saves a line of its code five times while it runs, and films what happens.
+A minute of what's here: four games in one program, mods, code that changes while the game runs, the compiler, a level from its brushes to its light, players together, a terminal, a browser and a phone. Our own tools draw every picture, and every number and line of a program comes from a run. [film](film) makes it, and [the script](film/script.blood) says what's to be seen when.
 
-1. `film` copies the code of the game into a folder of its own, compiles it, and opens the level, as `bqwindow` does.
-2. A few keys go down and up, by [a script](film/script.blood). The player's eyes turn to the nearest machine by themselves.
-3. On five beats of the music it saves a line in that folder. The compiler that watches the folder makes a new program, and the game goes on with it where it is. How long the compiler took stands beside the line, as it was in that run.
-4. The game has a camera of its own, and draws eight pictures for each one of the film, so that what moves fast is blurred. The film stops the game's clock for six seconds, and nothing else is slowed or sped up.
-5. Blood's `audio` package plays [the music](film/score.blood) over the sounds of the game.
+- **The games** are played by [shots](shots), texts of a few lines each. They need your own copies, and nothing of the games is here. Quake II and Half-Life have only levels to walk about in.
+- **Our own game**, [horde](../examples/horde), runs while a line of its code is saved, and goes on with the new one, as it does in `bqwindow`. How long the compiler took stands beside the line. [Three acts](film/horde.blood) have a crowd for the camera: some lines line the machines up in ranks before the act starts, and the player can't die. While the last line is typed the clock stands still, and after it the game goes half as fast.
+- **The level** is that game's. It's shown as its edges, as clay in an even light, with its textures, with its lamps, with the light that comes back from the walls, and finished.
+- **The terminal, the server and the results** are what the programs printed. [record.py](record.py) wrote it down with its times, and [typist.py](typist.py) has what the compiler's language server says after each key.
+- **The race** has the times of [docs/reference/speed.md](../docs/reference/speed.md), 60 times slower.
+- **The browser and the phone** are the web page in a Chrome without a window, which [browser.mjs](browser.mjs) plays.
+- **The music** is [written here](film/score.blood) too. Its workshop, gong and bells are recordings, which people have put on Freesound under CC0: [their names](../examples/forge/recordings/CREDITS.md). It plays with the sounds of the games, and none of their music.
 
-The player can't die and has shells enough: that's typed at the console before the film starts, as anybody can do. The machines sleep at first, which is a line of the code too. Everything else is the game as you get it. It goes the same way each time, as it takes the same steps.
+Eight moments make each picture, so that what moves fast is blurred.
+
+## No flashes
+
+Fast flashes can cause seizures. No more than three may come in any second, so a cut that's a quarter of a second long is as bright as the one before it, or a little brighter, and shots don't light up the room where a gun fires fast (`r_dynamic 0`). Measure the finished film when you change a cut, and the small one too, as they can differ. It follows the rule of [WCAG](https://www.w3.org/WAI/WCAG22/Understanding/three-flashes-or-below-threshold.html), but it is no certified test:
+
+```bash
+uv run --with numpy trailer/flashes.py OUT.mp4
+```
 
 ## Make it
 
-You need `ffmpeg`, which only encodes the result.
+You need `ffmpeg`, Python 3, Node.js and a Chrome. The trailer isn't a member of the workspace, so that checking the tools doesn't check it or fetch `audio`. To build it, add `"trailer/*"` to `members` in [workspace.blood](../workspace.blood) for now, and run `blood pkg lock`. When you're done, take it out again and lock once more.
 
-The trailer isn't a member of the workspace, so that checking the tools doesn't check it or fetch `audio`. To build it, add `"trailer/*"` to `members` in [workspace.blood](../workspace.blood) for now. Then, from the root of the repository:
+Make a folder for the work, outside of the repository or in `trailer/out`, with links to the games in `games`:
+
+| Link | To |
+|---|---|
+| `quake` | The folder with Quake's `id1` in it, and with `ad` (Arcane Dimensions) and `copper` |
+| `rerelease` | Quake's re-release, with `mg1` and `mg3` in it |
+| `librequake` | LibreQuake |
+| `hexen2`, `quake2`, `halflife` | The demos of Hexen II and Quake II, and Half-Life: Uplink |
+
+Then, from the root of the repository:
 
 ```bash
-blood pkg lock
-blood test trailer/film/film_tests.blood
-blood build film.main
-mkdir -p trailer/out
-sh examples/horde/make.sh trailer/out/horde
-./film sound trailer/out/horde trailer/out/sound.wav
-./film video trailer/out/horde 1080 | ffmpeg -f rawvideo -pix_fmt rgb24 -s 1920x1080 -r 60 -i - -i trailer/out/sound.wav -vf scale=out_color_matrix=bt709,format=yuv420p -colorspace bt709 -color_primaries bt709 -color_trc bt709 -c:v libx264 -preset slow -crf 17 -c:a aac -b:a 256k -shortest trailer/out/bqtools-trailer.mp4
+sh trailer/prepare.sh WORK CHROME
+sh trailer/make.sh WORK 1080 bqtools-trailer.mp4
 ```
 
-When you're done, take `"trailer/*"` out again and run `blood pkg lock`.
+`prepare.sh` runs the programs that the film shows. `make.sh` films five cuts at once, mixes the sound and joins them. It takes a while: try 360 instead of 1080 first. With the numbers of a first and a last cut at its end, it films only those again.
 
-`sound` and `video` also take parts of the film, as pairs of seconds. These make a short one of 15 seconds, which starts again where it ends:
+To look at a few moments instead, name a folder, a height and some seconds. That writes a `.ppm` picture for each:
 
 ```bash
-./film sound trailer/out/horde trailer/out/short.wav 0 3 5 7 9 9.5 13 15 17 19 21 22 27 29 34 36.5
-./film video trailer/out/horde 1080 0 3 5 7 9 9.5 13 15 17 19 21 22 27 29 34 36.5 | ffmpeg ...
+WORK/film stills WORK OUT 1080 2.5 20 58.4
 ```
 
-GitHub takes films up to [10 MB](https://docs.github.com/en/get-started/writing-on-github/working-with-advanced-formatting/attaching-files) for a repository on its free plan. This makes the long one fit:
+Discord and GitHub take files up to [10 MB](https://docs.github.com/en/get-started/writing-on-github/working-with-advanced-formatting/attaching-files) for free. This makes one that fits:
 
 ```bash
-cd trailer/out
-for pass in 1 2; do ffmpeg -y -i bqtools-trailer.mp4 -vf scale=1280:720:flags=lanczos -c:v libx264 -preset slower -b:v 1720k -pass $pass -c:a aac -b:a 128k bqtools-trailer-small.mp4; done
-cd ../..
+sh trailer/small.sh bqtools-trailer.mp4 bqtools-trailer-small.mp4
 ```
 
-[The web page](../docs/playing/browser.md) plays two parts without words or sound behind its own first words, under a dark veil. So a small file will do:
+## The web page and the pictures for links
+
+[The web page](../docs/playing/browser.md) plays two parts of a fight in Horde behind its first words, without words of its own, under a dark veil. So a small file will do:
 
 ```bash
-./film video trailer/out/horde 720 7.5 12 19.5 23.5 | ffmpeg -f rawvideo -pix_fmt rgb24 -s 1280x720 -r 60 -i - -r 30 -vf scale=out_color_matrix=bt709,format=yuv420p -colorspace bt709 -color_primaries bt709 -color_trc bt709 -c:v libx264 -preset veryslow -crf 32 -movflags +faststart assets/page.mp4
+WORK/film page WORK 720 7.5 12 19.5 23.5 | ffmpeg -f rawvideo -pix_fmt rgb24 -s 1280x720 -r 60 -i - -r 30 -vf scale=out_color_matrix=bt709,format=yuv420p -colorspace bt709 -color_primaries bt709 -color_trc bt709 -c:v libx264 -preset veryslow -crf 32 -movflags +faststart assets/page.mp4
 ```
 
-To look at a few moments instead, name a folder, a height and some seconds, from the first to the last. That writes a `.ppm` picture for each:
+The pictures for links are of two moments of that fight, from places of their own. One is for the repository, and the other for the web page:
 
 ```bash
-./film stills trailer/out/horde trailer/out 1080 0 13.4 22 36
-```
-
-The pictures for links are of two moments of the film, from places of their own. One is for the repository, and the other for the web page:
-
-```bash
-./film posters trailer/out/horde trailer/out
+WORK/film posters WORK trailer/out
 ffmpeg -i trailer/out/social.ppm -vf crop=1280:640,format=yuvj444p -q:v 2 assets/social.jpg
 ffmpeg -i trailer/out/page.ppm -vf crop=1280:640,format=yuvj444p -q:v 3 assets/page.jpg
 ```
@@ -67,7 +74,7 @@ GitHub doesn't take the first from here. It's uploaded in the repository's setti
 
 ## When the game changes
 
-[A test](film/film_tests.blood) fails when one of the five lines is no longer in the game's code as the film shows it. Any other change of the code, the level or the keys changes the fight as well, so look at the stills again, and at where the camera is. Light, textures, skins and sounds don't matter to it.
+[The tests](film/film_tests.blood) fail when a line that the film changes is no longer in the game's code, or when the docs have other times for the race. Any other change of the code, the level or a shot changes what happens as well, so look at the stills again, and at where the camera is.
 
 ## The fonts
 

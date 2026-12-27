@@ -31,6 +31,8 @@ A number at the start of a line is a second of the shot. Below 0 that's before t
 | `ride` | Has the player go where the camera is, so that doors open for it |
 | `cut`, `to` | Where the camera is, what it looks at, and the field of view if it isn't 90. The camera glides `to` a stop, and jumps where it `cut`s. `cut eyes` shows what the player sees |
 
+Up to four play in one window after `first cl_splitscreen 3`, and `p2` to `p4` say who something is for: `0 p2 hunt ogre`, or `0 say p2 +attack`.
+
 `first` lines are for what has to be set before the level starts, such as `skill` or `playerclass`. What the player gets, and where they stand, is said just before the shot: `-0.9 say give 7; give r 100; impulse 7`. A game only tells the player of the monsters that could be seen from where they are, so a camera that goes off on its own needs `ride`, or a player who stays near.
 
 The game goes on in steps of 1/72 of a second, however many pictures there are, so a shot comes out the same each time.
