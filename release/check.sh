@@ -67,6 +67,9 @@ for archive in bqtools-*"$version"*; do
     case $name in
     bqtools-game-*-macos-*)
         codesign --verify --strict "$work/$name/bqtools.app"
+        for icon in icon.icns Assets.car; do
+            [ -s "$work/$name/bqtools.app/Contents/Resources/$icon" ] || fail "$name has no icon ($icon)"
+        done
         says_version "$work/$name/bqtools.app/Contents/MacOS/bqwindow"
         has_horde "$work/$name/bqtools.app/Contents/Resources/horde"
         ;;
