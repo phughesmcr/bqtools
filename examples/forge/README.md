@@ -24,7 +24,7 @@ A rule such as `brick` gets a place on the wall and answers with a `Clay`: which
 
 ## How a body is made
 
-Its parts are cast in [Blender](https://www.blender.org) by [cast.py](castings/cast.py), which makes each one twice: coarse for the game, and fine with round edges and rivets. What light and wear do to the fine one goes into a picture. Both files are in `castings`, so making the game takes no Blender. To cast one again after a change:
+Its parts are cast in [Blender](https://www.blender.org) by [cast.py](castings/cast.py), which makes each one twice: coarse for the game, and fine with round edges and rivets. What light and wear do to the fine one goes into one picture, and which way it faces into another. [shapes.py](castings/shapes.py) has the shapes. What comes out is in `castings` too, so making the game takes no Blender. To cast one again after a change:
 
 ```bash
 blender --background --factory-startup --python examples/forge/castings/cast.py -- examples/forge/castings stoker
@@ -42,7 +42,8 @@ The rest is done here. Forge paints that picture with the ramps, mirrors the lim
 | [sky.blood](sky.blood) | The evening over the foundry |
 | [castings.blood](castings.blood) | Reads what `cast.py` made, and paints it |
 | [skeleton.blood](skeleton.blood) | How parts hold on to each other, and how they fall |
-| [automata.blood](automata.blood) | How each automaton walks, strikes and falls apart |
+| [automata.blood](automata.blood) | The automata, put together from their parts |
+| [postures.blood](postures.blood) | How each of them stands, walks, strikes and falls apart |
 | [mdl.blood](mdl.blood) | The file of a model |
 | [bodies.blood](bodies.blood), [shapes.blood](shapes.blood) | The monsters, weapons and things that are still made of boxes |
 | [sounds.blood](sounds.blood) | For each sound, two pitches, how long it takes, and how much of it is noise |

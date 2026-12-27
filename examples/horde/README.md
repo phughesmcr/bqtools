@@ -17,19 +17,12 @@ Nothing in it is from another game: [forge](../forge/README.md) makes the textur
 
 ## Play it with Quake
 
-It takes the registered version of Quake, since the original engine turns mods away without it. Compile the game:
-
-```bash
-blood build bqcc.main
-./bqcc examples/horde/*.blood -o progs.dat
-```
-
-Put `progs.dat` in a new folder, `horde`, beside Quake's `id1`, and start the engine with `-game horde +map dm4`. Add `+skill 0` to `+skill 3` to choose how hard it is. For more players, start a server with `+coop 1` or `+deathmatch 1`: they're all on one side either way.
+It takes the registered version of Quake, since the original engine turns mods away without it. Make the game as above, put its folder `horde` beside Quake's `id1`, and start the engine with `-game horde +map dm4`. Add `+skill 0` to `+skill 3` to choose how hard it is. For more players, start a server with `+coop 1` or `+deathmatch 1`: they're all on one side either way.
 
 It works on any level. Those made for deathmatch, `dm1` to `dm6`, are the best, and `e1m1`, `e1m5` and `start` are good too. Monsters come in wherever a level has a place for players, or for a teleporter to lead. Doors are gone, so that nothing gets shut in.
 
 - **Before each wave** there are 12 seconds to rest. Everything that was picked up comes back, and so does anybody who died.
-- **Each wave** is bigger than the last and has worse in it, from rottweilers and stokers up to fiends. A shambler leads the fifth and the tenth, and may turn up in others from the eighth.
+- **Each wave** is bigger than the last and has worse in it, from stokers with their shovels up to casters, which throw what's in the crucible on their back. A drop-hammer leads the fifth and the tenth, and may turn up in others from the eighth.
 - **Getting through one** earns a gun, until there's the lot.
 - **It's over** when nobody's left standing, or when the tenth wave is dead. The level then starts again.
 
@@ -42,7 +35,7 @@ A monster that can't find anybody for a while comes in again somewhere closer, s
 | File | What's in it |
 |---|---|
 | [waves.blood](waves.blood) | The game itself: rests, waves, winning and losing. Start here |
-| [kinds.blood](kinds.blood) | The seven kinds of monster, as tables |
+| [kinds.blood](kinds.blood) | The five kinds of monster, as tables |
 | [monsters.blood](monsters.blood) | How they fight: one function for them all |
 | [spots.blood](spots.blood) | Where everybody comes in |
 | [ways.blood](ways.blood) | How monsters find the stairs, in a level that shows them |
@@ -78,4 +71,4 @@ blood build bqserver.main
 ./bqserver play progs.dat arena.bsp examples/horde/arena.txt
 ```
 
-The player gets a few of the rottweilers before they get the player. The level's walls are chequered here, as only `make.sh` puts a WAD with its textures beside the map.
+The player gets a few of them before they get the player. The level's walls are chequered here, as only `make.sh` puts a WAD with its textures beside the map.

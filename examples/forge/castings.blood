@@ -12,23 +12,37 @@ struct Cast {
     triangles: Vec<[u32; 3]> = []
 }
 
-/// A body, and the map of its skin.
-struct Casting { casts: Vec<Cast>, bake: image.Image }
+/// A body, the map of its skin, and which way each spot of that faces.
+struct Casting { casts: Vec<Cast>, bake: image.Image, relief: image.Image }
 
 /// Every body of metal that there is.
-struct Castings { stoker: Casting, scattergun: Casting }
+struct Castings { stoker: Casting, tongs: Casting, ladle: Casting, caster: Casting, hammer: Casting, scattergun: Casting }
+
+fn Castings.of(castings: Castings, kind: horde.Kind) -> Casting {
+    match kind {
+        .Stoker => castings.stoker.clone()
+        .Tongs => castings.tongs.clone()
+        .Ladle => castings.ladle.clone()
+        .Caster => castings.caster.clone()
+        .Hammer => castings.hammer.clone()
+    }
+}
 
 /// Reads them out of the folder that has `cast.py`.
 fn Castings.read(folder: str) -> Castings
     needs { std.sys.Fs }
     fails { std.sys.IoError, std.Malformed, std.Overflow, image.Error }
 {
-    Castings { stoker: read_casting("$folder/stoker")?, scattergun: read_casting("$folder/scattergun")? }
+    Castings {
+        stoker: read_casting("$folder/stoker")?, tongs: read_casting("$folder/tongs")?, ladle: read_casting("$folder/ladle")?
+        caster: read_casting("$folder/caster")?, hammer: read_casting("$folder/hammer")?, scattergun: read_casting("$folder/scattergun")?
+    }
 }
 
 priv fn read_casting(name: str) -> Casting needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.Overflow, image.Error } {
     let bake = image.decode(std.sys.Fs.read("$name.png")?, image.Caps.default())?
-    Casting { casts: casts_in(std.sys.Fs.read_text("$name.obj")?, bake.w)?, bake }
+    let relief = image.decode(std.sys.Fs.read("${name}_norm.png")?, image.Caps.default())?
+    Casting { casts: casts_in(std.sys.Fs.read_text("$name.obj")?, bake.w)?, bake, relief }
 }
 
 /// The parts in an `.obj` of ours: `o` starts one, and the first place in it is its pivot. The skin is `size` texels wide
@@ -84,15 +98,26 @@ priv fn three(words: [str]) -> [f32; 3] fails { std.Malformed } {
     [std.num.parse_f64(words[1])?.to_f32(), std.num.parse_f64(words[2])?.to_f32(), std.num.parse_f64(words[3])?.to_f32()]
 }
 
-/// What a spot of a skin is painted with.
+/// What a spot of a skin is painted with, and how much of the light it throws back at once, as polished metal does.
 @derive(Copy)
-struct Paint { ramp: Ramp, tone: f32 }
+struct Paint { ramp: Ramp, tone: f32, gloss: f32 }
 
 /// The skin of a model, as a picture finer than what a `.mdl` of 1996 can have, and with all the colours between those of the
 /// palette. With `only_glow`, all is black but the fire.
 fn skin_picture(skin: [Paint], width: u32, only_glow: bool) -> image.Image {
     let pixels: Vec<u8> = []
     for paint in skin { pixels.push_bytes(if only_glow && !paint.ramp.shines() { [0, 0, 0, 255] } else { paint.ramp.between(paint.tone) }) }
+    image.Image { w: width, h: (skin.len() / width.to_u64()).to_u32(), pixels }
+}
+
+/// How much each spot shines, and in which colour: brass keeps its own.
+fn gloss_picture(skin: [Paint], width: u32) -> image.Image {
+    let pixels: Vec<u8> = []
+    for paint in skin {
+        let shine = std.f32.clamp(paint.gloss, 0.0, 1.0) * 255.0
+        let (green, blue): (f32, f32) = if paint.ramp == .Brass { (0.82, 0.5) } else { (1.0, 1.0) }
+        pixels.push_bytes([shine.to_u8(), (shine * green).to_u8(), (shine * blue).to_u8(), 255])
+    }
     image.Image { w: width, h: (skin.len() / width.to_u64()).to_u32(), pixels }
 }
 
@@ -106,7 +131,7 @@ fn thinned(skin: [Paint], width: u32, step: u32) -> Vec<u8> {
 }
 
 /// Paints the skin. In the map of it, red is how open a spot is to light, green how much of an edge it is, and blue which
-/// material it's of, in steps of 32. Without `is_hot`, the fire inside is out.
+/// material it's of, in steps of 32. Without `is_hot`, the fire inside is low.
 fn painted(bake: image.Image, is_hot: bool) -> Vec<Paint> {
     let skin: Vec<Paint> = []
     for y in 0..bake.h {
@@ -128,12 +153,20 @@ fn painted(bake: image.Image, is_hot: bool) -> Vec<Paint> {
                 2 => if worn > 0.6 { (.Brass, 0.42 + shade) } else { (.Verdigris, 0.22 + shade * 0.8 + worn * 0.3) }
                 // Brass goes brown, but for where hands and sleeves rub it.
                 3 => (.Brass, 0.1 + shade * 0.7 + patch * 0.3 + worn * 0.2)
-                4 => if is_hot { (.Molten, 0.42 + rough * 0.5 + (open - 0.7) * 0.4) } else { (.Iron, 0.06) }
+                4 => (.Molten, if is_hot { 0.42 + rough * 0.5 + (open - 0.7) * 0.4 } else { 0.14 + rough * 0.3 })
                 6 => (.Stone, 0.62 + shade * 0.6 + patch * 0.2)
                 7 => (.Blued, 0.2 + shade * 0.8 + patch * 0.25 + worn * 0.3)
                 _ => (.Stone, 0.16 + shade * 0.8 + (spots(across, down, 64, 8) - 0.5) * 0.2 + worn * 0.2)
             }
-            skin.push(Paint { ramp, tone })
+            // Soot is dull, and what's rubbed shines.
+            let polish: f32 = match ramp {
+                .Molten | .Arc | .Brick => 0.0
+                .Stone => 0.12
+                .Verdigris => 0.15
+                .Iron => 0.55
+                .Blued | .Brass => 0.65
+            }
+            skin.push(Paint { ramp, tone, gloss: (polish + if polish > 0.2 { worn * 0.5 } else { 0.0 }) * open })
         }
     }
     skin
