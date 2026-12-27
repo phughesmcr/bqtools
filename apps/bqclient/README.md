@@ -3,7 +3,7 @@
 Plays Quake and Hexen II in a terminal, seen from the inside or as a map from above. [play](../../pkg/play/README.md) is the game.
 
 ```bash
-blood build bqclient.main
+blood build bqclient.main --lto full
 ./bqclient e1m1
 ```
 

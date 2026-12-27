@@ -26,7 +26,7 @@ Take the programs for macOS or Linux from the [releases page](https://github.com
 ```bash
 git clone https://github.com/phughesmcr/bqtools && cd bqtools
 blood pkg fetch
-for app in bqwindow bqclient bqcc bqcvm bqserver bqbsp bqvis bqlight bqlevel bqpack; do blood build $app.main; done
+for app in bqwindow bqclient bqcc bqcvm bqserver bqbsp bqvis bqlight bqlevel bqpack; do blood build $app.main --lto full; done
 ```
 
 [Get the programs](docs/install.md) says which archive has what.

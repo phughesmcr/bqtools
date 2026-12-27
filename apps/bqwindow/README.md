@@ -3,7 +3,7 @@
 Plays Quake and Hexen II in a window, with menus, saved games, music, gamepads and games with others. Blood's own [ui](https://github.com/anomalyco/blood/tree/dev/pkg/ui) opens the window, and [play](../../pkg/play/README.md) is the game.
 
 ```bash
-blood build bqwindow.main
+blood build bqwindow.main --lto full
 ./bqwindow
 ```
 

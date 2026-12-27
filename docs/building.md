@@ -37,15 +37,17 @@ vlen('6.000000 8.000000 0.000000') = 10
 These are the other tools, and the player for a terminal:
 
 ```bash
-for app in bqserver bqbsp bqvis bqlight bqlevel bqpack qc2b b2qc bqclient; do blood build $app.main; done
+for app in bqserver bqbsp bqvis bqlight bqlevel bqpack qc2b b2qc bqclient; do blood build $app.main --lto full; done
 ```
+
+`--lto full` takes a few times as long to build, and the programs work the same without it. With it, a picture that the processor draws takes half the time, and `bqserver check` a little more than half. [Notes on Blood](developing/blood.md#notes-on-blood-0024) says why.
 
 ## The game in a window
 
 On a Mac this is enough:
 
 ```bash
-blood build bqwindow.main
+blood build bqwindow.main --lto full
 ./bqwindow
 ```
 
@@ -60,7 +62,7 @@ curl -fL "https://github.com/gfx-rs/wgpu-native/releases/download/v29.0.1.1/wgpu
 unzip /tmp/wgpu.zip -d /tmp/wgpu-native
 sudo cp -r /tmp/wgpu-native/include/webgpu /usr/local/include/
 sudo cp /tmp/wgpu-native/lib/libwgpu_native.a /usr/local/lib/
-blood build bqwindow.main
+blood build bqwindow.main --lto full
 ```
 
 Ubuntu 24.04's own `clang` is version 18, and Blood finds the newer one beside it. The headers have to be in `/usr/local` or `/usr`. If some are missing, the program builds all the same, but can't open a window.

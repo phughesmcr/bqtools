@@ -3,7 +3,7 @@
 Runs Quake's levels without a screen. It does two things: it hosts a game for others, and it tests a mod by playing its levels.
 
 ```bash
-blood build bqserver.main
+blood build bqserver.main --lto full
 ./bqserver serve id1/pak0.pak:maps/e1m1.bsp     # hosts a game
 ./bqserver check mod.dat id1/pak1.pak           # looks for faults on every level
 ```
