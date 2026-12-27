@@ -2,16 +2,20 @@
 
     blender --background --factory-startup --python examples/forge/castings/cast.py -- FOLDER [NAME]
 
-Building horde doesn't need this: what it writes is kept beside it. Run it after a change here. Each body becomes three files:
+Building horde doesn't need this: what it writes is kept beside it. Run it after a change here. Each body becomes three
+files:
 
 - NAME.obj has a coarse shape for each part that moves by itself. The point `p` of a part is what it turns about.
-- NAME.png is a map of its skin, baked from a fine shape with round edges and rivets. Red is how open a spot is to light,
-  green how much of an edge it is, and blue which material it's of, in steps of 16.
-- NAME_norm.png is which way the fine shape faces, for engines that light a skin by it: red to the right of the skin, green up.
+- NAME.png is a map of its skin, baked from a fine shape with round edges and rivets. Red is how open a spot is to
+  light, green how much of an edge it is, and blue which material it's of, in steps of 16.
+- NAME_norm.png is which way the fine shape faces, for engines that light a skin by it: red to the right of the skin,
+  green up.
 
-Places are as Quake has them: x is ahead, y to the left and z up, in units. Only left limbs are here, as forge mirrors them.
+Places are as Quake has them: x is ahead, y to the left and z up, in units. Only left limbs are here, as forge mirrors
+them.
 automata.py, guns.py and founder.py have the shapes.
 """
+
 import math
 import os
 import sys
@@ -28,7 +32,8 @@ import guns  # noqa: E402
 # How many texels wide and high a skin is, and those that nobody sees much of.
 SIZE = 1024
 SIZES = {'axe': 512, 'arcgun': 512, 'armour': 256, 'scuttle': 256, 'grenade': 256, 'rocket': 256, 'rivet': 256}
-# How far out the light on a coarse shape starts to look for the fine one, in units. Hoops stand out further on the big ones.
+# How far out the light on a coarse shape starts to look for the fine one, in units. Hoops stand out further on the big
+# ones.
 REACHES = {'caster': 2.2, 'hammer': 2.2}
 
 
@@ -58,6 +63,7 @@ def shader(only_stuff):
         node.samples, node.inside, node.only_local = 32, inside, True
         node.inputs['Distance'].default_value = distance
         return node.outputs['AO']
+
     stuff = nodes.new('ShaderNodeAttribute')
     stuff.attribute_name = 'stuff'
     share = nodes.new('ShaderNodeMath')
@@ -153,8 +159,14 @@ def baked(node, coarse, fine, material, samples, size, kind='EMIT'):
         high.select_set(True)
         low.select_set(True)
         bpy.context.view_layer.objects.active = low
-        bpy.ops.object.bake(type=kind, use_selected_to_active=True, cage_extrusion=reach, max_ray_distance=reach * 3, margin=4,
-                            use_clear=i == 0)
+        bpy.ops.object.bake(
+            type=kind,
+            use_selected_to_active=True,
+            cage_extrusion=reach,
+            max_ray_distance=reach * 3,
+            margin=4,
+            use_clear=i == 0,
+        )
     pixels = numpy.empty(size * size * 4, dtype=numpy.float32)
     image.pixels.foreach_get(pixels)
     return pixels.reshape(-1, 4)
@@ -192,7 +204,7 @@ BODIES = {body.__name__: body for body in automata.ALL + guns.ALL + founder.ALL}
 
 
 def main():
-    arguments = sys.argv[sys.argv.index('--') + 1:]
+    arguments = sys.argv[sys.argv.index('--') + 1 :]
     for name in arguments[1:] or BODIES:
         bake(name, BODIES[name](), arguments[0])
 

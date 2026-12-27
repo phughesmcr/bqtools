@@ -1,41 +1,73 @@
 """The five automata of the foundry."""
+
 import math
 
 from mathutils import Vector
 
 from part import BLUED, BRASS, COPPER, GLOW, IRON, PLATE, WOOD, Part, around, bar
 
+
 def stoker():
     """The one that feeds the furnace: a boiler on legs, with a bell for a head and a shovel. As high as a man."""
     trunk = Part('trunk', (0, 0, 2))
     trunk.turned([(6, -2), (8.5, 0), (9.8, 3.4)], IRON, (0, 0, 0), sides=12)
-    trunk.turned([(9.5, 3), (12, 9), (12.6, 16), (11.6, 23), (8, 28), (5, 29)], PLATE, (0, 0, 0), sides=12, hidden='foot')
+    trunk.turned(
+        [(9.5, 3), (12, 9), (12.6, 16), (11.6, 23), (8, 28), (5, 29)], PLATE, (0, 0, 0), sides=12, hidden='foot'
+    )
     # Two hoops hold the boiler together. Only the skin has them.
     for z, radius in ((7.6, 11.3), (19.8, 11.9)):
-        trunk.turned([(radius, 0), (radius + 0.6, 0.3), (radius + 0.6, 2.1), (radius, 2.4)], IRON, (0, 0, z), sides=12, bevel=0.2, only_fine=True)
+        trunk.turned(
+            [(radius, 0), (radius + 0.6, 0.3), (radius + 0.6, 2.1), (radius, 2.4)],
+            IRON,
+            (0, 0, z),
+            sides=12,
+            bevel=0.2,
+            only_fine=True,
+        )
         trunk.rivets(around(radius + 0.6, z + 1.2, 16, 1 / 32))
     # The door of its fire, and the bars that the glow comes through.
     trunk.block((9.5, -6, 8.4), (14.4, 6, 20.6), IRON, taper=(1.0, 0.72), bevel=0.5)
     trunk.block((14.0, -4.4, 10.2), (14.7, 4.4, 18.4), GLOW, taper=(1.0, 0.76), bevel=0.0)
     for y in (-3.0, -1.0, 1.0, 3.0):
         trunk.add(bar((14.6, y, 10.0), (14.6, y * 0.8, 18.8), 0.42), IRON, only_fine=True)
-    trunk.rivets([(14.4, y, z) for y, z in ((-5.2, 9.2), (5.2, 9.2), (-3.9, 19.7), (3.9, 19.7))], way=(1, 0, 0), radius=0.5)
+    trunk.rivets(
+        [(14.4, y, z) for y, z in ((-5.2, 9.2), (5.2, 9.2), (-3.9, 19.7), (3.9, 19.7))], way=(1, 0, 0), radius=0.5
+    )
     # A flue on its back, bent by a blow.
-    trunk.turned([(2.4, 0), (2.4, 13)], COPPER, (-9.5, 4.5, 17), way=(-0.16, 0.05, 1), sides=7, bevel=0.2, hidden='foot top')
+    trunk.turned(
+        [(2.4, 0), (2.4, 13)], COPPER, (-9.5, 4.5, 17), way=(-0.16, 0.05, 1), sides=7, bevel=0.2, hidden='foot top'
+    )
     trunk.turned([(3.1, 0), (3.1, 2.2)], COPPER, (-11.5, 5.1, 29.0), way=(-0.16, 0.05, 1), sides=7, bevel=0.2)
     # A gauge, which hands have kept bright.
-    trunk.turned([(2.3, 0), (2.3, 1.4)], BRASS, (7.6, 7.6, 18.0), way=(0.7, 0.7, 0.1), sides=8, bevel=0.3, hidden='foot')
+    trunk.turned(
+        [(2.3, 0), (2.3, 1.4)], BRASS, (7.6, 7.6, 18.0), way=(0.7, 0.7, 0.1), sides=8, bevel=0.3, hidden='foot'
+    )
 
     head = Part('head', (1, 0, 28))
     head.turned([(4.4, 0), (4.6, 3)], IRON, (1, 0, 26.5), sides=8, hidden='foot top')
-    head.turned([(8.8, 0), (8.6, 1.6), (6.7, 3.4), (5.9, 8.4), (4.2, 11.4), (1.4, 12.6)], PLATE, (1.5, 0, 28.5), way=(0.16, 0, 1), sides=12, hidden='top')
-    head.turned([(1.5, 0), (1.9, 1.2), (0.7, 2.6)], BRASS, (3.4, 0, 40.8), way=(0.16, 0, 1), sides=6, bevel=0.2, hidden='foot')
+    head.turned(
+        [(8.8, 0), (8.6, 1.6), (6.7, 3.4), (5.9, 8.4), (4.2, 11.4), (1.4, 12.6)],
+        PLATE,
+        (1.5, 0, 28.5),
+        way=(0.16, 0, 1),
+        sides=12,
+        hidden='top',
+    )
+    head.turned(
+        [(1.5, 0), (1.9, 1.2), (0.7, 2.6)], BRASS, (3.4, 0, 40.8), way=(0.16, 0, 1), sides=6, bevel=0.2, hidden='foot'
+    )
     head.block((6.9, -4.0, 33.4), (9.2, 4.0, 35.2), GLOW, bevel=0.0, turn=0.1)
     head.block((6.4, -4.8, 35.2), (10.4, 4.8, 36.6), IRON, taper=(0.8, 0.9), bevel=0.3, turn=0.1)
     head.rivets([(1.5 + x, y, 29.3) for x, y, _ in around(8.7, 0, 14)])
 
     upper = Part('upper', (0, 15.5, 23))
-    upper.turned([(2.6, -4.8), (5.0, -2.6), (5.6, 0.4), (4.4, 3.2), (1.6, 4.8)], PLATE, (0, 15.5, 23.0), way=(0, 0.35, 1), sides=9)
+    upper.turned(
+        [(2.6, -4.8), (5.0, -2.6), (5.6, 0.4), (4.4, 3.2), (1.6, 4.8)],
+        PLATE,
+        (0, 15.5, 23.0),
+        way=(0, 0.35, 1),
+        sides=9,
+    )
     upper.turned([(2.5, 0), (2.8, 10)], IRON, (0, 16.4, 10.5), sides=7, hidden='foot top')
 
     lower = Part('lower', (0, 16.4, 11))
@@ -69,11 +101,19 @@ def stoker():
 
 
 def tongs():
-    """What comes running for whatever is hot: a wound-up barrel on four legs, with a pair of tongs in front. Low as a dog."""
+    """What comes running for whatever is hot: a wound-up barrel on four legs, with a pair of tongs in front."""
     trunk = Part('trunk', (-3, 0, -8))
     trunk.turned([(3.4, 0), (6.4, 1.6), (7.6, 8), (7.6, 18), (6.0, 24)], PLATE, (-16, 0, -8), way=(1, 0, 0), sides=12)
     for x in (-12.2, 3.4):
-        trunk.turned([(7.4, 0), (8.0, 0.3), (8.0, 1.9), (7.4, 2.2)], IRON, (x, 0, -8), way=(1, 0, 0), sides=12, bevel=0.2, only_fine=True)
+        trunk.turned(
+            [(7.4, 0), (8.0, 0.3), (8.0, 1.9), (7.4, 2.2)],
+            IRON,
+            (x, 0, -8),
+            way=(1, 0, 0),
+            sides=12,
+            bevel=0.2,
+            only_fine=True,
+        )
     # Its fire shows through a slot in each flank.
     for side in (-1, 1):
         trunk.block((-8, side * 7.1 - 0.7, -8.4), (2, side * 7.1 + 0.7, -5.4), GLOW, bevel=0.0)
@@ -82,15 +122,31 @@ def tongs():
         trunk.block((-9.2, side * 7.2 - 0.9, -5.4), (3.2, side * 7.2 + 0.9, -4.2), IRON, bevel=0.25)
 
     head = Part('head', (8, 0, -7))
-    head.turned([(6.2, 0), (6.4, 2.5), (5.2, 6), (3.2, 7.8)], IRON, (7, 0, -7), way=(1, 0, 0.12), sides=10, hidden='foot')
-    head.turned([(3.2, 0), (3.2, 1.6), (2.4, 1.6), (2.2, 0.9)], BRASS, (14.2, 0, -5.9), way=(1, 0, 0.12), sides=10, bevel=0.2, hidden='foot top')
+    head.turned(
+        [(6.2, 0), (6.4, 2.5), (5.2, 6), (3.2, 7.8)], IRON, (7, 0, -7), way=(1, 0, 0.12), sides=10, hidden='foot'
+    )
+    head.turned(
+        [(3.2, 0), (3.2, 1.6), (2.4, 1.6), (2.2, 0.9)],
+        BRASS,
+        (14.2, 0, -5.9),
+        way=(1, 0, 0.12),
+        sides=10,
+        bevel=0.2,
+        hidden='foot top',
+    )
     head.turned([(2.4, 0), (2.4, 0.9)], GLOW, (14.2, 0, -5.9), way=(1, 0, 0.12), sides=8, bevel=0.0, hidden='foot')
 
     # The key that winds it up. It turns as it runs down.
     key = Part('tool', (-6, 0, 0))
     key.turned([(1.8, 0), (1.8, 1.4), (0.9, 1.8), (0.9, 6)], BRASS, (-6, 0, -1.2), sides=7, bevel=0.15, hidden='foot')
     for side in (-1, 1):
-        key.block((-6.7, min(side * 0.6, side * 7), 3.4), (-5.3, max(side * 0.6, side * 7), 10.2), BRASS, taper=(1.0, 0.8), bevel=0.4)
+        key.block(
+            (-6.7, min(side * 0.6, side * 7), 3.4),
+            (-5.3, max(side * 0.6, side * 7), 10.2),
+            BRASS,
+            taper=(1.0, 0.8),
+            bevel=0.4,
+        )
 
     # Half of the tongs: out, forward, and in again to a point.
     jaw = Part('jaw', (12, 5, -9))
@@ -103,11 +159,22 @@ def tongs():
     legs = []
     for name, x, ahead in (('front', 5, 5), ('hind', -12, -6)):
         leg = Part(name, (x, 6, -8))
-        leg.turned([(1.8, -2), (2.7, -1.4), (2.7, 1.4), (1.8, 2)], BRASS, (x, 7, -8), way=(0, 1, 0), sides=7, bevel=0.2)
+        leg.turned(
+            [(1.8, -2), (2.7, -1.4), (2.7, 1.4), (1.8, 2)], BRASS, (x, 7, -8), way=(0, 1, 0), sides=7, bevel=0.2
+        )
         leg.limb((x, 7, -8), (x + ahead * 0.6, 14.5, -1), 1.9, 1.5, IRON)
-        leg.turned([(1.2, -1.8), (2.2, -1.2), (2.2, 1.2), (1.2, 1.8)], PLATE, (x + ahead * 0.6, 14.5, -1), way=(1, 0, 0), sides=7, bevel=0.2)
+        leg.turned(
+            [(1.2, -1.8), (2.2, -1.2), (2.2, 1.2), (1.2, 1.8)],
+            PLATE,
+            (x + ahead * 0.6, 14.5, -1),
+            way=(1, 0, 0),
+            sides=7,
+            bevel=0.2,
+        )
         leg.limb((x + ahead * 0.6, 14.5, -1), (x + ahead, 17.5, -22), 1.7, 0.9, IRON)
-        leg.turned([(2.4, 0), (1.9, 1.2), (0.9, 2.4)], PLATE, (x + ahead, 17.6, -24), sides=7, bevel=0.15, hidden='top')
+        leg.turned(
+            [(2.4, 0), (1.9, 1.2), (0.9, 2.4)], PLATE, (x + ahead, 17.6, -24), sides=7, bevel=0.15, hidden='top'
+        )
         legs.append(leg)
     return [trunk, head, key, jaw] + legs
 
@@ -115,9 +182,17 @@ def tongs():
 def ladle():
     """A crane's ladle that needs no crane any more: it hangs from a governor, whose balls whirl, and drips."""
     trunk = Part('trunk', (0, 0, 2))
-    trunk.turned([(3, -17), (8, -15.4), (11.6, -8), (13, 4), (14.2, 5), (14.2, 8), (12.4, 8), (12.0, 5)], PLATE, (0, 0, 0), sides=14, hidden='top')
+    trunk.turned(
+        [(3, -17), (8, -15.4), (11.6, -8), (13, 4), (14.2, 5), (14.2, 8), (12.4, 8), (12.0, 5)],
+        PLATE,
+        (0, 0, 0),
+        sides=14,
+        hidden='top',
+    )
     trunk.turned([(12.2, 5.0), (12.2, 5.9)], GLOW, (0, 0, 0), sides=14, bevel=0.0, hidden='foot')
-    trunk.turned([(12.3, 0), (13.0, 0.3), (13.2, 2.3), (12.6, 2.6)], IRON, (0, 0, -4), sides=14, bevel=0.2, only_fine=True)
+    trunk.turned(
+        [(12.3, 0), (13.0, 0.3), (13.2, 2.3), (12.6, 2.6)], IRON, (0, 0, -4), sides=14, bevel=0.2, only_fine=True
+    )
     trunk.rivets(around(14.2, 6.5, 18), radius=0.6)
     trunk.rivets(around(12.95, -2.8, 18, 1 / 36), radius=0.5)
     # The lip that it pours over.
@@ -125,23 +200,46 @@ def ladle():
     trunk.block((11.0, -2.6, 7.4), (18.6, 2.6, 7.95), GLOW, bevel=0.0)
     # One eye, where the slag is let out.
     look = (1, 0, -0.22)
-    trunk.turned([(4.6, 0), (4.6, 2.2), (3.4, 2.6), (3.0, 1.6)], BRASS, (10.4, 0, -5.6), way=look, sides=10, bevel=0.25, hidden='foot top')
+    trunk.turned(
+        [(4.6, 0), (4.6, 2.2), (3.4, 2.6), (3.0, 1.6)],
+        BRASS,
+        (10.4, 0, -5.6),
+        way=look,
+        sides=10,
+        bevel=0.25,
+        hidden='foot top',
+    )
     trunk.turned([(3.1, 0), (3.1, 1.7)], GLOW, (10.4, 0, -5.6), way=look, sides=8, bevel=0.0, hidden='foot')
 
     # Half of the yoke that carries it.
     yoke = Part('yoke', (0, 14, 1))
-    yoke.turned([(3.4, -1), (3.4, 2.4), (2.0, 3.2)], BRASS, (0, 13.4, 1), way=(0, 1, 0), sides=8, bevel=0.25, hidden='foot')
+    yoke.turned(
+        [(3.4, -1), (3.4, 2.4), (2.0, 3.2)], BRASS, (0, 13.4, 1), way=(0, 1, 0), sides=8, bevel=0.25, hidden='foot'
+    )
     yoke.limb((0, 16, 0), (0, 16, 20), 2.0, 1.6, IRON)
     yoke.limb((0, 16.2, 19.4), (0, 1, 28), 1.7, 1.9, IRON)
     yoke.rivets([(1.7, 16, 17.5)], way=(1, 0, 0), radius=0.8, material=BRASS)
 
     governor = Part('head', (0, 0, 28))
-    governor.turned([(2.6, 0), (3.6, 1), (3.6, 3.4), (1.5, 4.4), (1.5, 9), (2.6, 9.8), (2.2, 12), (0.6, 13)], BRASS, (0, 0, 26.6), sides=8, bevel=0.2, hidden='foot')
+    governor.turned(
+        [(2.6, 0), (3.6, 1), (3.6, 3.4), (1.5, 4.4), (1.5, 9), (2.6, 9.8), (2.2, 12), (0.6, 13)],
+        BRASS,
+        (0, 0, 26.6),
+        sides=8,
+        bevel=0.2,
+        hidden='foot',
+    )
     for i in range(3):
         turn = i * math.tau / 3
         out = Vector((math.cos(turn), math.sin(turn), 0))
         governor.limb(Vector((0, 0, 37.4)) + out * 1.4, Vector((0, 0, 31.4)) + out * 16, 0.9, 0.9, IRON, sides=5)
-        governor.turned([(1.2, -3.2), (3.0, -1.6), (3.0, 1.6), (1.2, 3.2)], IRON, Vector((0, 0, 30.6)) + out * 17.6, sides=8, bevel=0.6)
+        governor.turned(
+            [(1.2, -3.2), (3.0, -1.6), (3.0, 1.6), (1.2, 3.2)],
+            IRON,
+            Vector((0, 0, 30.6)) + out * 17.6,
+            sides=8,
+            bevel=0.6,
+        )
 
     chain = Part('tool', (0, 0, -16))
     for i in range(4):
@@ -152,19 +250,44 @@ def ladle():
 
     jet = Part('jet', (-3, 9, -9))
     jet.limb((-3, 8, -8), (-5, 13.5, -14), 2.1, 2.1, COPPER, sides=7)
-    jet.turned([(2.1, 0), (3.3, 3.4), (2.6, 3.4), (2.2, 1.8)], COPPER, (-5, 13.5, -13.4), way=(-0.15, 0.2, -1), sides=8, bevel=0.15, hidden='foot top')
-    jet.turned([(2.3, 0), (2.3, 1.9)], GLOW, (-5, 13.5, -13.4), way=(-0.15, 0.2, -1), sides=7, bevel=0.0, hidden='foot')
+    jet.turned(
+        [(2.1, 0), (3.3, 3.4), (2.6, 3.4), (2.2, 1.8)],
+        COPPER,
+        (-5, 13.5, -13.4),
+        way=(-0.15, 0.2, -1),
+        sides=8,
+        bevel=0.15,
+        hidden='foot top',
+    )
+    jet.turned(
+        [(2.3, 0), (2.3, 1.9)], GLOW, (-5, 13.5, -13.4), way=(-0.15, 0.2, -1), sides=7, bevel=0.0, hidden='foot'
+    )
     return [trunk, governor, chain, yoke, jet]
 
 
 def caster():
-    """It bears a crucible on its back, bent under that, and throws what's in it. Its fists nearly reach the ground."""
+    """It's bent under the crucible on its back, and throws what's in it. Its fists nearly reach the ground."""
     trunk = Part('trunk', (-2, 0, 4))
     bent = Vector((0.5, 0, 1)).normalized()
-    trunk.turned([(9, 0), (15.5, 5), (18.5, 15), (17.5, 25), (11, 32), (6, 33)], PLATE, (-8, 0, 2), way=bent, sides=14, hidden='foot')
+    trunk.turned(
+        [(9, 0), (15.5, 5), (18.5, 15), (17.5, 25), (11, 32), (6, 33)],
+        PLATE,
+        (-8, 0, 2),
+        way=bent,
+        sides=14,
+        hidden='foot',
+    )
     for along, radius in ((7, 16.8), (21, 18.2)):
         ring = Vector((-8, 0, 2)) + bent * along
-        trunk.turned([(radius - 0.4, 0), (radius + 0.6, 0.4), (radius + 0.6, 2.8), (radius - 0.4, 3.2)], IRON, ring, way=bent, sides=14, bevel=0.25, only_fine=True)
+        trunk.turned(
+            [(radius - 0.4, 0), (radius + 0.6, 0.4), (radius + 0.6, 2.8), (radius - 0.4, 3.2)],
+            IRON,
+            ring,
+            way=bent,
+            sides=14,
+            bevel=0.25,
+            only_fine=True,
+        )
         side = Vector((0, 1, 0)).cross(bent)
         for i in range(18):
             out = side * math.cos(i * math.tau / 18) + Vector((0, 1, 0)) * math.sin(i * math.tau / 18)
@@ -180,21 +303,33 @@ def caster():
         trunk.limb((-4, side * 13, 22), (-13, side * 16.5, 43), 2.6, 2.0, IRON)
 
     pot = Part('tool', (-13, 0, 43))
-    pot.turned([(5, -13), (9.6, -11), (12.4, -2), (13.6, 7), (14.8, 8), (14.8, 11), (12.8, 11), (12.4, 8)], IRON, (-13, 0, 43), sides=14, hidden='top')
+    pot.turned(
+        [(5, -13), (9.6, -11), (12.4, -2), (13.6, 7), (14.8, 8), (14.8, 11), (12.8, 11), (12.4, 8)],
+        IRON,
+        (-13, 0, 43),
+        sides=14,
+        hidden='top',
+    )
     pot.turned([(12.6, 8), (12.6, 9)], GLOW, (-13, 0, 43), sides=14, bevel=0.0, hidden='foot')
-    pot.turned([(12.7, 0), (13.4, 0.3), (13.7, 2.6), (13.2, 3)], BLUED, (-13, 0, 42), sides=14, bevel=0.2, only_fine=True)
+    pot.turned(
+        [(12.7, 0), (13.4, 0.3), (13.7, 2.6), (13.2, 3)], BLUED, (-13, 0, 42), sides=14, bevel=0.2, only_fine=True
+    )
     pot.rivets([(x, y, 52.6) for x, y, _ in around(14.8, 0, 16, 0, (-13, 0))], radius=0.7)
     pot.turned([(2.6, -18.4), (2.6, 18.4)], BRASS, (-13, 0, 43), way=(0, 1, 0), sides=8, bevel=0.4)
 
     head = Part('head', (12, 0, 29))
-    head.turned([(7.6, 0), (7.4, 3), (6.0, 8), (3.2, 11)], PLATE, (10, 0, 28), way=(0.9, 0, 0.4), sides=10, hidden='foot')
+    head.turned(
+        [(7.6, 0), (7.4, 3), (6.0, 8), (3.2, 11)], PLATE, (10, 0, 28), way=(0.9, 0, 0.4), sides=10, hidden='foot'
+    )
     head.block((16.2, -4.6, 29.4), (20.4, 4.6, 31.2), GLOW, bevel=0.0)
     head.block((13.5, -6.0, 31.2), (21.6, 6.0, 33.2), IRON, taper=(0.8, 0.85), bevel=0.4, turn=0.12)
     head.block((13.5, -5.4, 24.6), (21.6, 5.4, 28.8), IRON, taper=(0.9, 1.05), bevel=0.5, turn=0.12)
     head.rivets([(20.9, y, 26.6) for y in (-3.6, -1.2, 1.2, 3.6)], way=(1, 0, 0), radius=0.55)
 
     upper = Part('upper', (2, 20, 27))
-    upper.turned([(4, -8.4), (8.2, -5), (9.4, 0), (7.4, 5.6), (3, 8)], PLATE, (2, 20.5, 27), way=(0, 0.45, 1), sides=11)
+    upper.turned(
+        [(4, -8.4), (8.2, -5), (9.4, 0), (7.4, 5.6), (3, 8)], PLATE, (2, 20.5, 27), way=(0, 0.45, 1), sides=11
+    )
     upper.limb((2, 21.5, 24), (3, 24, 8), 4.4, 4.0, IRON, sides=8)
 
     lower = Part('lower', (3, 24, 8))
@@ -217,21 +352,36 @@ def caster():
 
 
 def hammer():
-    """The drop-hammer of the forge, which has walked out of its bed. Its face is the ram, and slides between two columns."""
+    """The drop-hammer of the forge, which has left its bed. Its face is the ram, and slides between two columns."""
     trunk = Part('trunk', (0, 0, 14))
     trunk.block((-9, -15, 8), (10, 15, 19), IRON, taper=(1.1, 1.15), bevel=0.8)
     trunk.rivets([(9.9, y, 13) for y in (-12, -8, -4, 0, 4, 8, 12)], way=(1, 0, 0), radius=0.9)
     for side in (-1, 1):
-        trunk.turned([(7.4, 0), (7.4, 3), (6.0, 4.6), (6.0, 27), (7.4, 29), (7.4, 32)], PLATE, (0, side * 14, 18), sides=10, hidden='foot top')
+        trunk.turned(
+            [(7.4, 0), (7.4, 3), (6.0, 4.6), (6.0, 27), (7.4, 29), (7.4, 32)],
+            PLATE,
+            (0, side * 14, 18),
+            sides=10,
+            hidden='foot top',
+        )
         for z in (26, 38):
-            trunk.turned([(5.9, 0), (6.7, 0.3), (6.7, 2.2), (5.9, 2.5)], IRON, (0, side * 14, z), sides=10, bevel=0.2, only_fine=True)
+            trunk.turned(
+                [(5.9, 0), (6.7, 0.3), (6.7, 2.2), (5.9, 2.5)],
+                IRON,
+                (0, side * 14, z),
+                sides=10,
+                bevel=0.2,
+                only_fine=True,
+            )
     # The billet that lies ready under the ram, and its anvil.
     trunk.block((-6, -8, 18.5), (8, 8, 21), BLUED, bevel=0.4)
     trunk.block((-4, -6, 20.8), (7, 6, 25), GLOW, bevel=0.0)
     trunk.block((-10, -24, 49), (10, 24, 59), PLATE, taper=(0.8, 0.86), bevel=1.0)
     trunk.rivets([(9.8, y, 52) for y in range(-21, 22, 6)], way=(1, 0, 0.2), radius=0.9)
     trunk.turned([(8, 0), (8, 8), (6.4, 9.6), (3, 10), (3, 13), (1.6, 14)], IRON, (0, 0, 58), sides=12, hidden='foot')
-    trunk.turned([(8.0, 0), (8.8, 0.3), (8.8, 2), (8.0, 2.3)], BRASS, (0, 0, 60.5), sides=12, bevel=0.2, only_fine=True)
+    trunk.turned(
+        [(8.0, 0), (8.8, 0.3), (8.8, 2), (8.0, 2.3)], BRASS, (0, 0, 60.5), sides=12, bevel=0.2, only_fine=True
+    )
 
     ram = Part('head', (0, 0, 40))
     ram.turned([(3.4, 0), (3.4, 14)], BLUED, (0, 0, 45), sides=9, bevel=0.0, hidden='foot top')
@@ -242,7 +392,15 @@ def hammer():
 
     flue = Part('tool', (-12, 0, 40))
     for side in (-1, 1):
-        flue.turned([(3.4, 0), (3.4, 26), (4.4, 26), (4.4, 29), (3.2, 29), (3.2, 26)], COPPER, (-13, side * 6, 36), way=(-0.18, side * 0.06, 1), sides=8, bevel=0.25, hidden='top')
+        flue.turned(
+            [(3.4, 0), (3.4, 26), (4.4, 26), (4.4, 29), (3.2, 29), (3.2, 26)],
+            COPPER,
+            (-13, side * 6, 36),
+            way=(-0.18, side * 0.06, 1),
+            sides=8,
+            bevel=0.25,
+            hidden='top',
+        )
 
     upper = Part('upper', (0, 27, 51))
     upper.turned([(4, -10), (9, -7), (11, 0), (9, 7), (4, 10)], PLATE, (0, 28, 51), way=(0, 0.3, 1), sides=11)

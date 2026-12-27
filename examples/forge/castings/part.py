@@ -1,4 +1,5 @@
-"""A part of a body, and the few ways in which one is made: turned on a lathe, bent out of a bar, cut out of a block, and riveted."""
+"""A part of a body, and the few ways in which one is made: turned on a lathe, bent, cut out of a block, and riveted."""
+
 import math
 
 import bmesh
@@ -25,7 +26,9 @@ class Part:
             bmesh.ops.recalc_face_normals(piece, faces=piece.faces)
             if is_fine and bevel:
                 edges = [e for e in piece.edges if len(e.link_faces) == 2 and e.calc_face_angle() > 0.5]
-                bmesh.ops.bevel(piece, geom=edges, offset=bevel, segments=2, affect='EDGES', profile=0.5, clamp_overlap=True)
+                bmesh.ops.bevel(
+                    piece, geom=edges, offset=bevel, segments=2, affect='EDGES', profile=0.5, clamp_overlap=True
+                )
             for face in piece.faces:
                 face.material_index = material
                 face.smooth = True
@@ -36,11 +39,15 @@ class Part:
             bpy.data.meshes.remove(mesh)
         return self
 
-    def turned(self, outline, material, foot, way=(0, 0, 1), sides=10, bevel=0.35, squash=1.0, hidden='',
-               only_fine=False):
-        """What a lathe makes: (radius, distance along `way`) from one end to the other. The coarse one has no lid where
-        `hidden` says that nobody sees one: at the 'foot', the 'top' or both."""
-        frame = Matrix.Translation(Vector(foot)) @ Vector((0, 0, 1)).rotation_difference(Vector(way)).to_matrix().to_4x4()
+    def turned(
+        self, outline, material, foot, way=(0, 0, 1), sides=10, bevel=0.35, squash=1.0, hidden='', only_fine=False
+    ):
+        """What a lathe makes: (radius, distance along `way`) from one end to the other. The coarse one has no lid
+        where `hidden` says that nobody sees one: at the 'foot', the 'top' or both.
+        """
+        frame = (
+            Matrix.Translation(Vector(foot)) @ Vector((0, 0, 1)).rotation_difference(Vector(way)).to_matrix().to_4x4()
+        )
 
         def build(bm, is_fine):
             count = sides * 4 if is_fine else sides
@@ -51,7 +58,9 @@ class Part:
                     turn = (i + 0.5) * math.tau / count
                     # A coarse ring is a little wider, so that it holds as much as a round one.
                     wide = radius / math.cos(math.pi / count) if not is_fine else radius
-                    ring.append(bm.verts.new(frame @ Vector((wide * math.cos(turn) * squash, wide * math.sin(turn), along))))
+                    ring.append(
+                        bm.verts.new(frame @ Vector((wide * math.cos(turn) * squash, wide * math.sin(turn), along)))
+                    )
                 rings.append(ring)
             for low, high in zip(rings, rings[1:]):
                 for i in range(count):
@@ -59,6 +68,7 @@ class Part:
             for end, ring in (('foot', rings[0]), ('top', rings[-1])):
                 if is_fine or end not in hidden:
                     bm.faces.new(ring)
+
         return self.add(build, material, bevel, only_fine)
 
     def block(self, low, high, material, taper=(1.0, 1.0), bevel=0.35, turn=0.0):
@@ -72,18 +82,23 @@ class Part:
             for z in (-1, 1):
                 wide = (1.0, 1.0) if z < 0 else taper
                 for x, y in ((-1, -1), (1, -1), (1, 1), (-1, 1)):
-                    corners.append(bm.verts.new(lean @ Vector((x * half.x * wide[0], y * half.y * wide[1], z * half.z))))
+                    corners.append(
+                        bm.verts.new(lean @ Vector((x * half.x * wide[0], y * half.y * wide[1], z * half.z)))
+                    )
             for face in ((0, 1, 2, 3), (4, 5, 6, 7), (0, 1, 5, 4), (1, 2, 6, 5), (2, 3, 7, 6), (3, 0, 4, 7)):
                 bm.faces.new([corners[i] for i in face])
+
         return self.add(build, material, bevel)
 
     def limb(self, foot, top, radius, end, material, sides=7):
         """A rod from one place to another, open at both ends, as something always covers those."""
         foot, way = Vector(foot), Vector(top) - Vector(foot)
-        return self.turned([(radius, 0), (end, way.length)], material, foot, way=way, sides=sides, bevel=0.1, hidden='foot')
+        return self.turned(
+            [(radius, 0), (end, way.length)], material, foot, way=way, sides=sides, bevel=0.1, hidden='foot'
+        )
 
     def rivets(self, places, way=None, radius=0.55, material=PLATE):
-        """Heads of rivets. Only the skin has them. `way` is where they point: away from the part's upright middle, if none."""
+        """Heads of rivets. Only the skin has them. `way` is where they point, or else away from the part's middle."""
         for place in places:
             place = Vector(place)
             out = Vector(way) if way else Vector((place.x, place.y, 0)).normalized()
@@ -91,7 +106,10 @@ class Part:
             def build(bm, _, place=place, out=out):
                 bmesh.ops.create_uvsphere(bm, u_segments=10, v_segments=6, radius=radius)
                 turn = Vector((0, 0, 1)).rotation_difference(out).to_matrix().to_4x4()
-                bmesh.ops.transform(bm, matrix=Matrix.Translation(place) @ turn @ Matrix.Diagonal((1, 1, 0.7, 1)), verts=bm.verts)
+                bmesh.ops.transform(
+                    bm, matrix=Matrix.Translation(place) @ turn @ Matrix.Diagonal((1, 1, 0.7, 1)), verts=bm.verts
+                )
+
             self.add(build, material, only_fine=True)
         return self
 
@@ -106,6 +124,9 @@ def bar(foot, top, radius):
 
     def build(bm, _):
         turn = Vector((0, 0, 1)).rotation_difference(top - foot).to_matrix().to_4x4()
-        bmesh.ops.create_cone(bm, cap_ends=True, segments=10, radius1=radius, radius2=radius, depth=(top - foot).length)
+        bmesh.ops.create_cone(
+            bm, cap_ends=True, segments=10, radius1=radius, radius2=radius, depth=(top - foot).length
+        )
         bmesh.ops.transform(bm, matrix=Matrix.Translation((foot + top) / 2) @ turn, verts=bm.verts)
+
     return build
