@@ -20,6 +20,54 @@ struct Preprocessor {
     warnings: Vec<Diagnostic> = []
     /// Which warnings to give.
     wanted: Warnings = Warnings.new()
+    origins: Origins = Origins.new()
+}
+
+/// Where the source says that its lines are from, by `#pragma file` and `#pragma line`: another program may have made it.
+pub struct Origins {
+    /// By what the program calls a file, in the order of its lines.
+    priv stretches: Map<str, Vec<Origin>> = Map.new()
+}
+
+/// Where the lines after one are from.
+priv struct Origin {
+    after: u32
+    file: str
+    /// How much higher their numbers are there.
+    ahead: i64
+}
+
+/// For a source that says nothing of that.
+pub fn Origins.new() -> Origins { Origins {} }
+
+/// Where the source says that a place in one of its files is from. Most say nothing, and it's only there.
+pub fn Origins.spot(o: Origins, file: str, place: Place) -> Spot {
+    let stretches = o.stretches.get_cloned_str(file) ?? []
+    for back in 1..=stretches.len() {
+        let origin = stretches[stretches.len() - back]
+        if origin.after >= place.line { continue }
+        return Spot { file: origin.file.clone(), place: Place { line: (place.line.to_i64() + origin.ahead).to_u32(), column: place.column } }
+    }
+    Spot { file: file.clone(), place }
+}
+
+/// The same diagnostic at the places that the source says it's about.
+pub fn Origins.diagnostic(o: Origins, d: Diagnostic) -> Diagnostic {
+    let Spot { file, place } = o.spot(d.file, d.place)
+    let problem: Problem = match d.problem {
+        .Redeclared { name, was, first } => .Redeclared { name: name.clone(), was: was.clone(), first: o.spot(first.file, first.place) }
+        other => other.clone()
+    }
+    Diagnostic { file, place, problem }
+}
+
+/// Notes what the line `at` of a file says of those after it: the file that they're from, or the number of the next one.
+fn Origins.note(mut o: Origins, file: str, at: Place, move name: Option<str>, next: Option<u32>) {
+    let now = o.spot(file, Place { line: at.line + 1, column: 1 })
+    let line = next ?? now.place.line
+    let stretches = o.stretches.remove(file) ?? []
+    stretches.push(Origin { after: at.line, file: name ?? now.file, ahead: line.to_i64() - at.line.to_i64() - 1 })
+    o.stretches.insert(file.clone(), stretches)
 }
 
 /// What `fteqcc`'s own macros say of how a program is made. One that's empty is an unknown name.
@@ -48,9 +96,9 @@ fn Preprocessor.meant(p: Preprocessor, move token: Token) -> Token {
     let .Name(name) = token.lexeme else { return token }
     if !name.starts_with("__") { return token }
     let lexeme: Lexeme = match name {
-        "__FILE__" => .Text(std.bytes.of_str(p.file))
-        "__LINE__" => .Number("${token.place.line}")
-        "__LINESTR__" => .Text(std.bytes.of_str("${token.place.line}"))
+        "__FILE__" => .Text(std.bytes.of_str(p.origins.spot(p.file, token.place).file))
+        "__LINE__" => .Number("${p.origins.spot(p.file, token.place).place.line}")
+        "__LINESTR__" => .Text(std.bytes.of_str("${p.origins.spot(p.file, token.place).place.line}"))
         "__NULL__" => .Number("0")
         "__QCCVER__" if !p.build.compiler.is_empty() => .Text(std.bytes.of_str(p.build.compiler))
         "__DATE__" if !p.build.date.is_empty() => .Text(std.bytes.of_str(p.build.date))
@@ -93,6 +141,10 @@ priv enum Directive {
     Target(Target)
     /// `#pragma once`
     Once
+    /// `#pragma file`: the file that the next lines are from.
+    File(str)
+    /// `#pragma line`: the number that the next line has there.
+    Line(u32)
     /// `#warning`, and what it says.
     Warning(str)
     /// `#eof` or `#pragma dont_compile_this_file`: the rest of the file doesn't count.
@@ -162,12 +214,37 @@ priv fn pragma(name: str, line: [u8], from: u64) -> Directive fails { Problem } 
         "includedir" => .Folder(argument_path(name, line[from..])?)
         "sourcefile" => .Programs(argument_paths(name, line[from..])?)
         "dont_compile_this_file" => .Rest
+        "file" => {
+            let named = in_brackets(line, from)
+            if named.is_empty() { .Odd("`#pragma file` needs a name") } else { .File(named) }
+        }
+        "line" => {
+            let number = std.num.parse_u64(in_brackets(line, from)) ?? 0
+            if number == 0 || number > MAX_LINE { .Odd("`#pragma line` needs a number from 1 to $MAX_LINE") } else { .Line(number.to_u32()) }
+        }
         // How `fteqcc` writes its files, and what it says.
-        "copyright" | "compress" | "file" | "line" | "autoproto" | "wrasm" | "optimise" | "optimize" | "progs_src" => .Remark
+        "copyright" | "compress" | "autoproto" | "wrasm" | "optimise" | "optimize" | "progs_src" => .Remark
         "forcecrc" | "framerate" | "nosave" | "defaultstatic" | "opcode" | "keyword" => .Odd("`#pragma $name` does nothing here, and `fteqcc` makes another program for it")
         "" => .Odd("`#pragma` needs a name")
         _ => .Odd("there's no `#pragma $name`")
     }
+}
+
+/// The highest number that a line can be said to have.
+priv const MAX_LINE: u64 = 1000000000
+
+/// What a `#pragma` has in brackets or in quotes, or up to a space without either.
+priv fn in_brackets(line: [u8], from: u64) -> str {
+    let text = std.bytes.trim_ascii(line[from..])
+    let end = text.len()
+    if text.starts_with("(") {
+        text = std.bytes.trim_ascii(text[1..std.bytes.find_byte(text, 0, end, ')')])
+        end = text.len()
+    } else {
+        end = std.bytes.find_byte(text, 0, end, ' ')
+    }
+    if text.starts_with("\"") { text = text[1..std.bytes.find_byte(text, 1, text.len(), '"')] } else { text = text[..end] }
+    std.text.from_utf8_lossy(text)
 }
 
 /// The path that a `#pragma` gives, which can go without its quotes.
