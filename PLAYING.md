@@ -336,9 +336,9 @@ The key `` ` `` opens it, under Escape on most keyboards. It takes commands, set
 
 A key that begins with `+`, such as `+forward`, counts for as long as it's down. Some mods use `+use` and `+button3` to `+button8`. The mouse has `MOUSE1` to `MOUSE5`, `MWHEELUP` and `MWHEELDOWN`. [console](pkg/console/README.md#the-language) has the rest of the language, with `if`, `in` and `$fov`.
 
-**To keep a setting**, change it in the menu, or type `seta fov 110` and then `saveconfig`. That keeps your keys and aliases as well. If there's an `autoexec.cfg` among your saves or in the game's folder, it runs after the config.
+**What you change stays**: when you quit, the game keeps your keys, your aliases and the settings on this page, whether you changed them in the menu or typed `fov 110`. A few start afresh, such as `coop` and `sv_gamespeed`. `seta NAME VALUE` keeps any other setting too, and `saveconfig` writes all of it at once. If there's an `autoexec.cfg` among your saves or in the game's folder, it runs after the config.
 
-**A config from another engine** works as far as we have its commands, and the console names those that we lack. `exec NAME` runs one. Some settings go by their other names too, such as `cl_alwaysrun`, `host_maxfps`, `vid_gamma` and `show_fps`.
+**A config from another engine** works as far as we have its commands. It passes over what QuakeSpasm, Ironwail and FTEQW write there by themselves, and the console names the rest that we lack. `exec NAME` runs one. Some settings go by their other names too, such as `cl_alwaysrun`, `host_maxfps`, `vid_gamma` and `show_fps`.
 
 ## The view
 
