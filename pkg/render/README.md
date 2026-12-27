@@ -137,6 +137,18 @@ Without `ways` the block of the level counts, and without that nothing is carved
 
 The skin of a model can have a relief too, in any level: `world.add_model(model, paintings, reliefs)`, by the numbers of the model's pictures. A model always knows where its light comes from, so what shines slides over it as it walks. In its picture, too, green is for up the picture, and red for along it to the right. Where half of a model wears the picture of the other half the wrong way round, the relief goes with it. A skin without one costs no more than before.
 
+### Pictures that come later
+
+With finer pictures for everything, a world can have more texels than should lie in memory, and a graphics card needs each only once. So a painting or a relief can say only how large it is, and where it is:
+
+```text
+let from = render.Elsewhere { first: "textures/wall.png" }  // a name that you give it
+let wall = image.Image { w: 1024, h: 1024, pixels: [] }     // its size alone
+paintings.insert(7, render.Painting { picture: wall, elsewhere: .Some(from) })
+```
+
+`world.textures.next(place, most)` says which texels come next: a `Batch` that is here, or orders for pictures, which `bring_painting` and `bring_relief` make batches of. The world keeps none of them. The renderer needs them all, so before it draws, `world.textures.take` puts each batch in its place. `Style.halvings` makes such pictures smaller, each time to a fourth of the texels.
+
 ## A sky of six pictures
 
 In place of the clouds, the sky can have pictures of all that's around. Each is an `image.Image`, and upright for somebody who looks that way:
