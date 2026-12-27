@@ -1,9 +1,10 @@
 # The trailer
 
-A minute of what's here: four games in one program, mods, code that changes while the game runs, the compiler, a level from its brushes to its light, multiplayer, a terminal, a browser and a phone. Our own tools draw every picture, and every number and line of a program comes from a run. [film](film) makes it, and [the script](film/script.blood) says what's to be seen when.
+A minute of what's here: four games in one engine, mods, live coding, the QuakeC compiler, the map tools, multiplayer, the game in a terminal, a browser and on a phone, and mods written in Blood. Our own tools draw every picture, and every number and line of a program comes from a run. [film](film) makes it, and [the script](film/script.blood) says what's to be seen when.
 
 - **The games** are played by [shots](shots), texts of a few lines each. They need your own copies, and nothing of the games is here. Quake II and Half-Life have only levels to walk about in.
-- **Our own game**, [horde](../examples/horde), runs while a line of its code is saved, and goes on with the new one, as it does in `bqwindow`. How long the compiler took stands beside the line. [Three acts](film/horde.blood) have a crowd for the camera: some lines line the machines up in ranks before the act starts, and the player can't die. While the last line is typed the clock stands still, and after it the game goes half as fast.
+- **Live coding** is Quake with the code that `bqcvm` decompiled. The file is saved in the middle of the fight, and the game goes on with the new code, as it does in `bqwindow`. It's one take. The player can't die, and the names of the constants aren't in Quake's program, so [the act](film/horde.blood) puts `IT_SHOTGUN` back.
+- **Our own game**, [horde](../examples/horde), changes in the same way at the end. How long the compiler took stands beside the line. Some lines line the machines up in ranks before the act starts. While the last line is typed the clock stands still, and after it the game goes half as fast.
 - **The level** is that game's. It's shown as its edges, as clay in an even light, with its textures, with its lamps, with the light that comes back from the walls, and finished.
 - **The terminal, the server and the results** are what the programs printed. [record.py](record.py) wrote it down with its times, and [typist.py](typist.py) has what the compiler's language server says after each key. The film adds the windows, and the command where a program was started.
 - **The race** has the times of [docs/reference/speed.md](../docs/reference/speed.md), 60 times slower.
@@ -80,7 +81,7 @@ GitHub doesn't take the first from here. It's uploaded in the repository's setti
 
 ## When the game changes
 
-[The tests](film/film_tests.blood) fail when a line that the film changes is no longer in the game's code, or when the docs have other times for the race. Any other change of the code, the level or a shot changes what happens as well, so look at the stills again, and at where the camera is.
+[The tests](film/film_tests.blood) fail when a line that the film changes is no longer in Horde's code, or when the docs have other times for the race. Any other change of the code, the level or a shot changes what happens as well, so look at the stills again, and at where the camera is.
 
 ## The fonts
 
