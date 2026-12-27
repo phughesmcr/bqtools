@@ -1,6 +1,6 @@
 # Horde
 
-A complete mod for Quake, written in Blood: hold out for ten waves of monsters, alone or with friends. It runs in Quake itself, on id's own levels, and is made to stay within what the engine of 1996 can do.
+A complete mod for Quake, written in Blood: hold out for ten waves of monsters, alone or with friends. It runs in engines for Quake too, on id's own levels, and is made to stay within what the one of 1996 can do.
 
 The commands here are for the repository's root.
 
@@ -53,7 +53,7 @@ To change the game while you play it, start with the constants at the top of [mo
 - **It has room for one number as text at a time.** Each print has one at most.
 - **It has 600 entities.** No more than 14 monsters are alive at once, and what's dead is cleared away.
 
-[Tests](../../apps/bqcc/horde_tests.blood) check the first two in the QuakeC, and that it calls no builtin that came later. All ten waves have run in QuakeSpasm, over the first engine's protocol and with a script for a player. Nobody has tried the engine of 1996 itself yet.
+[Tests](../../apps/bqcc/horde_tests.blood) check the first two in the QuakeC, and that it calls no builtin that came later. All ten waves have run in QuakeSpasm, over the first engine's protocol and with a script for a player. In FTEQW a script won the first three waves in the foundry, though it couldn't be hurt. Every gun fired there, and the lifts of three of id's levels carried a player. Nobody has tried the engine of 1996 itself yet.
 
 ## Test it
 
