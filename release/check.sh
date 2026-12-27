@@ -36,6 +36,7 @@ check_folder() {
 
 cd "$root/dist"
 shasum -a 256 -c SHA256SUMS
+tried=0
 for archive in bqtools-*"$version"*; do
     name=${archive%.zip}
     name=${name%.tar.gz}
@@ -63,6 +64,7 @@ for archive in bqtools-*"$version"*; do
         ;;
     bqtools-web-*)
         # Plays a level in Node as the page does. The programs that make it are those of the archive before this.
+        [ -n "${cli:-}" ] || fail "to try the page, dist/ also has to have the programs for the command line"
         "$cli/bqcc" "$root"/examples/horde/*.blood -o "$work/horde.dat"
         "$cli/bqbsp" "$root/examples/horde/arena.map" -o "$work/arena.bsp" > "$work/log" 2>&1
         "$cli/bqvis" "$work/arena.bsp" > "$work/log"
@@ -71,4 +73,6 @@ for archive in bqtools-*"$version"*; do
         ;;
     esac
     echo "$archive is fine"
+    tried=$((tried + 1))
 done
+[ $tried -gt 0 ] || fail "dist/ has nothing for this system"
