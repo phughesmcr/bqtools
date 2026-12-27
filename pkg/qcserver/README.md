@@ -98,7 +98,7 @@ After all but 4, a program goes on with `movetogoal`, so a level without such a 
 
 - **A monster only walks.** It takes no way with a jump, a ledge, a lift or a teleporter, and wades but doesn't swim.
 - **It gives up for five seconds** when it comes no nearer for three.
-- **The re-release's own programs hardly use it.** In `mg1` and `mg3` only a horde does. Id's game leaves it out unless it's compiled with `USE_ADVANCED_PATHING`. In a test with that, on 14 levels, 480 of 1193 monsters reached or saw the player within 90 seconds, and 215 without the files.
+- **The re-release's own programs hardly use it.** In `mg1` and `mg3` only a horde does. Id's game leaves it out unless it's compiled with `USE_ADVANCED_PATHING`. In a test with that, on the 30 levels of its episodes and four places for the player in each, 698 of 6194 monsters reached or saw the player within 90 seconds, and 401 without the files.
 
 ## Hexen II
 

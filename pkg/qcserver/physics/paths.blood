@@ -1,25 +1,62 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// Follows m_move.cpp in the rerelease of Quake 2 and nav.c in q2repro. Copyright id Software and others: see COPYRIGHT.
+// Follows nav.c in q2repro and sv_move.c in Quake and FTEQW. Copyright id Software and others: see COPYRIGHT.
 
 /// How monsters find their way around corners, in a level that comes with its network of ways.
 ///
-/// `movetogoal` steps towards the enemy whatever is in between. The rerelease's programs can ask for a way first, with
-/// `walkpathtogoal`, and go on with `movetogoal` where there is none. So this only takes ways that it's sure of: a monster
+/// `movetogoal` steps towards the enemy, whatever is in between. The rerelease's programs can ask for a way first, with
+/// `walkpathtogoal`, and go on with `movetogoal` where there is none. So this takes only ways that it's sure of: a monster
 /// walks, and doesn't jump, drop or ride.
 namespace qcserver
 
-/// What `walkpathtogoal` answers. After anything but `UnderWay` a program does without.
+/// The ways through the level, and who is on them.
+pub struct Paths {
+    network: nav.Network = nav.Network {}
+    /// Which nodes a monster can be at just now, and when that was found out.
+    priv open: Vec<bool> = []
+    priv looked: f64 = 0.0
+    /// The ways to the places that somebody hunts. All who hunt the same player share them.
+    priv plans: Vec<Plan> = []
+    walks: Map<qcvm.Entity, Walk> = Map.new()
+}
+
+/// The ways to one place, from everywhere.
+priv struct Plan {
+    guide: nav.Guide
+    /// Where the hunted one was when somebody last looked for the node beside it. It's mostly still there for the next.
+    seen_at: qcvm.Vec3
+}
+
+/// How far a monster has come.
+@derive(Copy)
+struct Walk {
+    /// The node at the end of its way, and the one that it walks to now.
+    goal: u32
+    next: u32
+    /// How near to that it has been, and when it last came nearer.
+    nearest: f32
+    gained: f64
+    /// Where and when it was left standing.
+    left_at: qcvm.Vec3
+    left: f64
+    /// Until when it goes around something, and until when it has given up.
+    aside_until: f64 = 0.0
+    rests_until: f64 = 0.0
+}
+
+/// What the program hears.
 @derive(Copy, Eq, Show)
-enum Walked {
+pub enum Walked {
+    /// There's no way, or none that it can walk.
     Lost
-    /// The monster is at its goal.
     Arrived
-    /// It's as near as the network leads, and can go straight from there.
+    /// The network ends here. From here on it can go straight to the goal.
     AtEnd
+    /// Something has been in the way for too long.
     Blocked
     UnderWay
 }
 
+/// The rerelease's programs have these as `PATH_ERROR` to `PATH_IN_PROGRESS`.
 fn Walked.number(w: Walked) -> f32 {
     match w {
         .Lost => 0.0
@@ -30,190 +67,212 @@ fn Walked.number(w: Walked) -> f32 {
     }
 }
 
-/// Where a monster is heading.
-@derive(Copy)
-struct Walk {
-    node: u32
-    /// The node that it's going to in the end.
-    goal: u32
-    /// How near it has come to the node, and when that was.
-    distance: f32
-    since: f64
-    /// When the program last had it walk.
-    asked: f64
-    /// Until when it goes around something.
-    aside_until: f64 = 0.0
-    /// Until when it doesn't try again.
-    rests_until: f64 = 0.0
-}
-
-/// A guide, and until when it's good. By then a lift may have moved.
-struct DrawnGuide { guide: nav.Guide, until: f64 }
-
-/// The ways through the level, and who is on them. A saved game has nothing of it, as each monster soon finds its way again.
-struct Paths {
-    network: nav.Network = nav.Network {}
-    guides: Vec<DrawnGuide> = []
-    walks: Map<qcvm.Entity, Walk> = Map.new()
-}
-
-/// All in seconds: how long a guide is good, how long a monster tries to get nearer to a node and rests if it can't, how
-/// long it goes around something, and when a walk that nobody asks for is over.
-priv const GUIDE_TIME: f64 = 1.0
+/// How long the plans are good for, in seconds. By then a wall may have closed, or a floor gone.
+priv const PLANS_LAST: f64 = 1.0
+/// How long a monster tries to come nearer, and how long it then leaves it be.
 priv const PATIENCE: f64 = 3.0
 priv const REST: f64 = 5.0
-priv const ASIDE_TIME: f64 = 0.5
+/// How long it keeps to the direction that got it past something.
+priv const ASIDE: f64 = 0.5
+/// One that hasn't asked for so long, or that is so far from where it was left, starts anew.
 priv const FORGOTTEN: f64 = 1.0
-
-/// How much further from its node a monster can be than it was, before something must have moved it.
 priv const ASTRAY: f32 = 64.0
 
-/// How far above the ground a player's origin is, and where somebody at a node would be seen.
-priv const MIDDLE: f32 = 24.0
-
-/// How far a node's height can be off, and how many of the nearest are tried.
+/// How high a player's origin and eyes are above the ground, and the room that somebody needs.
+priv const ORIGIN_HEIGHT: f32 = 24.0
+priv const EYE_HEIGHT: f32 = 46.0
+priv const SOMEBODY: qcvm.Bounds = qcvm.Bounds { low: qcvm.Vec3 { x: -16.0, y: -16.0, z: -24.0 }, high: qcvm.Vec3 { x: 16.0, y: 16.0, z: 32.0 } }
+/// How far below a node there has to be a floor.
+priv const FLOOR_WITHIN: f32 = 96.0
+/// How far above or below a node somebody can be and still be at it.
 priv const NODE_HEIGHT: f32 = 64.0
-priv const TRIES: u64 = 8
+/// How many of the nodes around a place are worth a look.
+priv const LOOKS: u64 = 8
 
-/// `walkpathtogoal`: takes `self` a step of `dist` along the way to `goal`.
+/// Where no monster walks, whatever the level is like just now.
+priv const CLOSED: u16 = nav.TELEPORTER | nav.PUSHER | nav.LIFT_UP | nav.LIFT_DOWN | nav.NO_MONSTERS
+
+/// `walkpathtogoal`: takes `self` a step of `dist` along the way to `goal`, where a player's origin would be.
 fn Server.walk_path_to_goal(mut sv: Server, dist: f32, goal: qcvm.Vec3) -> Walked needs { qcvm.Console } fails { qcvm.Fault.Kind } {
     let me = sv.vm.me()?
-    if sv.paths.network.nodes.is_empty() || goal.has_nan() || sv.vm.has_flag(me, qcvm.FL_FLY | qcvm.FL_SWIM)? || !sv.vm.has_flag(me, qcvm.FL_SUPPORTED)? {
-        return .Lost
-    }
-    if sv.vm.reach(me)?.grown(qcvm.vec3(dist, dist, dist)).touches(qcvm.Bounds { low: goal, high: goal }) { return .Arrived }
+    let is_walking = sv.vm.has_flag(me, qcvm.FL_SUPPORTED)? && !sv.vm.has_flag(me, qcvm.FL_FLY | qcvm.FL_SWIM)?
+    if !is_walking || goal.has_nan() || sv.paths.network.nodes.is_empty() { return .Lost }
+    let near = sv.vm.reach(me)?.grown(qcvm.vec3(dist, dist, dist))
+    if near.touches(qcvm.POINT.moved(goal)) { return .Arrived }
+
     let now = sv.vm.time
+    let origin = sv.vm.vector(me, .Origin)?
     let known = sv.paths.walks.lookup(me)
-    if known is .Some(walk) && walk.rests_until > now { return .Blocked }
-    let _ = sv.paths.walks.remove(me)
+    if known is .Some(walk) && now < walk.rests_until { return .Blocked }
+    let .Some(plan) = sv.plan_for(goal)? else { return .Lost }
 
-    let .Some(end) = sv.find_node(me, goal, goal.z - MIDDLE, { _ => true })? else { return .Lost }
-    let guide = sv.guide_to(end)?
-    let .Some(walk) = sv.go_on(me, known, guide, dist)? else { return .Lost }
-    while sv.is_at_node(me, walk.node, dist)? {
-        let .Some(next) = sv.node_after(guide, walk.node) else { return .AtEnd }
-        walk = sv.walk_to(me, next, end)?
+    let goal_node = sv.paths.plans[plan].guide.goal
+    let walk = Walk { goal: goal_node, next: goal_node, nearest: 0.0, gained: now, left_at: origin, left: now }
+    let is_on = false
+    if known is .Some(old) && old.rests_until == 0.0 && now - old.left <= FORGOTTEN && origin.sub(old.left_at).length_f32() <= ASTRAY {
+        // The hunted one may be elsewhere by now, and the way there another. That makes nobody more patient.
+        is_on = old.goal == goal_node && sv.leads_on(plan, old.next)
+        walk = Walk { goal: goal_node, ..old }
     }
-    let distance = sv.distance_to(me, walk.node)?
-    if distance < walk.distance - 1.0 { walk = Walk { distance, since: now, ..walk } }
-    walk.asked = now
-    if now - walk.since > PATIENCE { walk.rests_until = now + REST }
-    sv.paths.walks.insert(me, walk)
-    if walk.rests_until > now { return .Blocked }
+    if !is_on {
+        let .Some(next) = sv.first_node(me, plan)? else { return .Lost }
+        walk.next = next
+        walk.nearest = sv.flat_way(origin, next).length_f32()
+    }
 
-    let to = place_of(sv.paths.network.nodes[walk.node.to_u64()])
-    let yaw = if walk.aside_until > now { sv.vm.float(me, .IdealYaw)? } else { to.sub(sv.vm.vector(me, .Origin)?).yaw() }
-    if sv.step_towards(me, yaw, dist)? || !sv.vm.entities.is_in_use(me) { return .UnderWay }
-    sv.paths.walks.insert(me, Walk { aside_until: now + ASIDE_TIME, ..walk })
-    sv.new_direction(me, to, dist)?
+    // Go on from every node that it has reached.
+    while sv.paths.plans[plan].guide.next(walk.next) is .Some(link) {
+        let after = sv.paths.network.links[link.to_u64()].to
+        if !sv.has_reached(me, walk.next, after, dist)? { break }
+        walk.next = after
+        walk.nearest = sv.flat_way(origin, after).length_f32()
+        walk.gained = now
+    }
+    let way = sv.flat_way(origin, walk.next)
+    let distance = way.length_f32()
+    if walk.next == goal_node && (distance <= dist || sv.is_clear(origin, goal)?) { return .AtEnd }
+
+    if distance < walk.nearest - 1.0 {
+        walk.nearest = distance
+        walk.gained = now
+    }
+    if now - walk.gained > PATIENCE {
+        walk.rests_until = now + REST
+        sv.paths.walks.insert(me, walk)
+        return .Blocked
+    }
+    sv.go_on(me, mut walk, origin.add(way), dist)?
     .UnderWay
 }
 
-/// The walk that `e` is on, or a new one if it has come off it or the goal is at another node. There's none where no way leads on.
-priv fn Server.go_on(sv: Server, e: qcvm.Entity, known: Option<Walk>, guide: u64, dist: f32) -> Option<Walk> fails { qcvm.Fault.Kind } {
-    let goal = sv.paths.guides[guide].guide.goal
-    if known is .Some(walk) && walk.goal == goal && sv.vm.time - walk.asked <= FORGOTTEN && sv.leads_on(guide, walk.node) {
-        if sv.distance_to(e, walk.node)? <= walk.distance + ASTRAY { return .Some(walk) }
-    }
+/// Steps towards `place`. If something is in between, it looks for a way around as `movetogoal` does, and keeps to that for a
+/// moment. Else it would turn back at once, and run into the same thing.
+priv fn Server.go_on(mut sv: Server, e: qcvm.Entity, mut walk: Walk, place: qcvm.Vec3, dist: f32) needs { qcvm.Console } fails { qcvm.Fault.Kind } {
+    let now = sv.vm.time
     let origin = sv.vm.vector(e, .Origin)?
-    let .Some(node) = sv.find_node(e, origin, sv.vm.reach(e)?.low.z, { node => sv.leads_on(guide, node) })? else { return .None }
-    // The nearest can lie behind, and then the next is the one to go to.
-    if sv.node_after(guide, node) is .Some(next) && sv.distance_to(e, next)? < sv.distance_between(node, next) && sv.sees_node(e, origin, next)? {
-        return .Some(sv.walk_to(e, next, goal)?)
+    let is_aside = now < walk.aside_until
+    let yaw = if is_aside { sv.vm.float(e, .IdealYaw)? } else { place.sub(origin).yaw() }
+    // A step can touch something that removes the monster, and that forgets its walk.
+    sv.paths.walks.insert(e, walk)
+    if !sv.step_towards(e, yaw, dist)? {
+        if !sv.paths.walks.contains(e) { return }
+        if !is_aside { walk.aside_until = now + ASIDE }
+        sv.new_direction(e, place, dist)?
     }
-    .Some(sv.walk_to(e, node, goal)?)
+    if !sv.paths.walks.contains(e) { return }
+    walk.left_at = sv.vm.vector(e, .Origin)?
+    walk.left = now
+    sv.paths.walks.insert(e, walk)
 }
 
-priv fn Server.walk_to(sv: Server, e: qcvm.Entity, node: u32, goal: u32) -> Walk fails { qcvm.Fault.Kind } {
-    Walk { node, goal, distance: sv.distance_to(e, node)?, since: sv.vm.time, asked: sv.vm.time }
+/// Finds which of the plans leads to `goal`, or makes one. There is none if no node is near.
+priv fn Server.plan_for(mut sv: Server, goal: qcvm.Vec3) -> Option<u64> fails { qcvm.Fault.Kind } {
+    let age = sv.vm.time - sv.paths.looked
+    if sv.paths.open.is_empty() || !(age >= 0.0 && age < PLANS_LAST) {
+        sv.paths.open = [sv.is_open(node)? for node in sv.paths.network.nodes]
+        sv.paths.looked = sv.vm.time
+        sv.paths.plans.clear()
+    }
+    for i in 0..sv.paths.plans.len() { if sv.paths.plans[i].seen_at == goal { return .Some(i) } }
+
+    let near = sv.paths.network.near(bsp.vec3(goal.x, goal.y, goal.z - ORIGIN_HEIGHT), { node => sv.paths.open[node.to_u64()] })
+    let .Some(node) = sv.first_seen(goal, near)? else { return .None }
+    for i in 0..sv.paths.plans.len() {
+        if sv.paths.plans[i].guide.goal == node {
+            sv.paths.plans[i].seen_at = goal
+            return .Some(i)
+        }
+    }
+    let guide = sv.paths.network.guide_to(node, { link => sv.paths.can_walk(link) })
+    sv.paths.plans.push(Plan { guide, seen_at: goal })
+    .Some(sv.paths.plans.len() - 1)
 }
 
-/// Whether `e` is near enough to a node to go to the next.
-priv fn Server.is_at_node(sv: Server, e: qcvm.Entity, node: u32, dist: f32) -> bool fails { qcvm.Fault.Kind } {
-    let radius = std.f32.max(sv.paths.network.nodes[node.to_u64()].radius, dist)
-    let height = place_of(sv.paths.network.nodes[node.to_u64()]).z - sv.vm.reach(e)?.low.z
-    sv.distance_to(e, node)? <= radius && height.abs() <= NODE_HEIGHT
+/// Whether a monster can walk along `link`. One that goes up or down more than along isn't for walking, whatever the file
+/// says: stairs are as steep as that at most, and end with a step.
+priv fn Paths.can_walk(paths: Paths, link: nav.Link) -> bool {
+    let (from, to) = (link.from.to_u64(), link.to.to_u64())
+    if link.kind != .Walk || !paths.open[from] || !paths.open[to] { return false }
+    let way = paths.network.nodes[to].at.sub(paths.network.nodes[from].at)
+    way.z.abs() <= way.x.hypot(way.y) + STEP
 }
 
-/// How far `e` is from a node, on the map.
-priv fn Server.distance_to(sv: Server, e: qcvm.Entity, node: u32) -> f32 fails { qcvm.Fault.Kind } {
-    let way = place_of(sv.paths.network.nodes[node.to_u64()]).sub(sv.vm.vector(e, .Origin)?)
-    way.x.hypot(way.y)
+/// Whether a monster can be at `node` just now.
+priv fn Server.is_open(sv: Server, node: nav.Node) -> bool fails { qcvm.Fault.Kind } {
+    if node.traits & CLOSED != 0 { return false }
+    // It wades, but doesn't dive.
+    if node.traits & nav.UNDER_WATER != 0 && sv.contents_at(above(node, EYE_HEIGHT))? != bsp.EMPTY { return false }
+    let middle = above(node, ORIGIN_HEIGHT)
+    if node.traits & nav.MAY_BE_SOLID != 0 {
+        if sv.trace(middle, middle, SOMEBODY, .Brushes, qcvm.WORLD)?.start_solid { return false }
+    }
+    if node.traits & nav.MAY_LACK_FLOOR != 0 {
+        if sv.trace(middle, above(node, ORIGIN_HEIGHT - FLOOR_WITHIN), qcvm.POINT, .Brushes, qcvm.WORLD)?.fraction == 1.0 { return false }
+    }
+    if node.traits & nav.MAY_KILL != 0 {
+        for place in [above(node, 1.0), middle] { if sv.contents_at(place)? is bsp.LAVA | bsp.SLIME { return false } }
+    }
+    true
 }
 
-priv fn Server.distance_between(sv: Server, a: u32, b: u32) -> f32 {
-    let way = place_of(sv.paths.network.nodes[b.to_u64()]).sub(place_of(sv.paths.network.nodes[a.to_u64()]))
-    way.x.hypot(way.y)
+priv fn above(node: nav.Node, height: f32) -> qcvm.Vec3 { qcvm.vec3(node.at.x, node.at.y, node.at.z + height) }
+
+/// The node to start with. That's the nearest one with a way to the goal, or the next if the monster is past that already.
+priv fn Server.first_node(sv: Server, e: qcvm.Entity, plan: u64) -> Option<u32> fails { qcvm.Fault.Kind } {
+    let origin = sv.vm.vector(e, .Origin)?
+    let near = sv.paths.network.near(sv.feet(e)?, { node => sv.leads_on(plan, node) })
+    let .Some(node) = sv.first_seen(origin, near)? else { return .None }
+    let .Some(link) = sv.paths.plans[plan].guide.next(node) else { return .Some(node) }
+    let after = sv.paths.network.links[link.to_u64()].to
+    let way = sv.paths.network.nodes[after.to_u64()].at.sub(sv.paths.network.nodes[node.to_u64()].at)
+    let come = sv.flat_way(origin, node).scale(-1.0)
+    let is_past = come.x * way.x + come.y * way.y > 0.0
+    .Some(if is_past && sv.sees(origin, after)? { after } else { node })
 }
 
-/// Whether the goal of a guide is at a node, or can be reached from there.
-priv fn Server.leads_on(sv: Server, guide: u64, node: u32) -> bool {
-    node == sv.paths.guides[guide].guide.goal || sv.paths.guides[guide].guide.next(node) is .Some(_)
+/// Whether the plan has a way on from `node`, or leads there.
+priv fn Server.leads_on(sv: Server, plan: u64, node: u32) -> bool {
+    let guide = sv.paths.plans[plan].guide
+    guide.goal == node || guide.next(node) is .Some(_)
 }
 
-/// The node that comes after another on the way that a guide has.
-priv fn Server.node_after(sv: Server, guide: u64, node: u32) -> Option<u32> {
-    .Some(sv.paths.network.links[sv.paths.guides[guide].guide.next(node)?.to_u64()].to)
+/// Whether `e` is near enough to `node` to walk on to `after`. In a wide place it needn't go to the middle if it sees that.
+priv fn Server.has_reached(sv: Server, e: qcvm.Entity, node: u32, after: u32, dist: f32) -> bool fails { qcvm.Fault.Kind } {
+    let nav.Node { at, radius, .. } = sv.paths.network.nodes[node.to_u64()]
+    if (at.z - sv.feet(e)?.z).abs() > NODE_HEIGHT { return false }
+    let origin = sv.vm.vector(e, .Origin)?
+    let distance = sv.flat_way(origin, node).length_f32()
+    distance <= dist || distance <= radius && sv.sees(origin, after)?
 }
 
-/// The nearest node to somebody at `from` with the feet at the height `feet`, without a wall in between. `e` is who asks.
-priv fn Server.find_node(sv: Server, e: qcvm.Entity, from: qcvm.Vec3, feet: f32, may_use: u32 -> bool) -> Option<u32> fails { qcvm.Fault.Kind } {
-    let n = sv.paths.network
-    let near = n.near(bsp.vec3(from.x, from.y, feet), { node => n.nodes[node.to_u64()].traits & NOT_TO_STAND == 0 && may_use(node) })
-    for i in 0..std.num.min(near.len(), TRIES) { if sv.sees_node(e, from, near[i])? { return .Some(near[i]) } }
+/// Where `e` stands.
+priv fn Server.feet(sv: Server, e: qcvm.Entity) -> bsp.Vec3 fails { qcvm.Fault.Kind } {
+    let origin = sv.vm.vector(e, .Origin)?
+    bsp.vec3(origin.x, origin.y, origin.z + sv.vm.size(e)?.low.z)
+}
+
+/// The way from `origin` to `node` on the map.
+priv fn Server.flat_way(sv: Server, origin: qcvm.Vec3, node: u32) -> qcvm.Vec3 {
+    let at = sv.paths.network.nodes[node.to_u64()].at
+    qcvm.vec3(at.x - origin.x, at.y - origin.y, 0.0)
+}
+
+/// The first of `nodes` that can be seen from `p`, of those that are worth a look.
+priv fn Server.first_seen(sv: Server, p: qcvm.Vec3, nodes: [u32]) -> Option<u32> fails { qcvm.Fault.Kind } {
+    for i in 0..nodes.len() {
+        if i == LOOKS { break }
+        if sv.sees(p, nodes[i])? { return .Some(nodes[i]) }
+    }
     .None
 }
 
-/// Whether there's no wall and no door between `from` and a node.
-priv fn Server.sees_node(sv: Server, e: qcvm.Entity, from: qcvm.Vec3, node: u32) -> bool fails { qcvm.Fault.Kind } {
-    let to = place_of(sv.paths.network.nodes[node.to_u64()]).add(qcvm.vec3(0.0, 0.0, MIDDLE))
-    sv.trace(from, to, qcvm.POINT, .Brushes, e)?.fraction == 1.0
+/// Whether nothing of the level is between `p` and somebody at `node`.
+priv fn Server.sees(sv: Server, p: qcvm.Vec3, node: u32) -> bool fails { qcvm.Fault.Kind } {
+    sv.is_clear(p, above(sv.paths.network.nodes[node.to_u64()], ORIGIN_HEIGHT))?
 }
 
-/// Where a monster has no business: these are for players, or take somebody elsewhere.
-priv const NOT_TO_STAND: u16 = nav.TELEPORTER | nav.PUSHER | nav.LIFT_UP | nav.LIFT_DOWN | nav.NO_MONSTERS
-
-/// How deep the water can be where a monster wades.
-priv const WADING_DEPTH: f32 = 40.0
-
-/// The number of the guide to a node, which it draws if there's none from the last second. All who hunt the same player
-/// share it.
-priv fn Server.guide_to(mut sv: Server, goal: u32) -> u64 fails { qcvm.Fault.Kind } {
-    let now = sv.vm.time
-    for i in 0..sv.paths.guides.len() {
-        if sv.paths.guides[i].guide.goal == goal && sv.paths.guides[i].until > now { return i }
-    }
-    let is_open: Vec<bool> = Vec.with_capacity(sv.paths.network.nodes.len())
-    for i in 0..sv.paths.network.nodes.len() { is_open.push(sv.is_open(sv.paths.network.nodes[i])?) }
-    let n = sv.paths.network
-    let guide = n.guide_to(goal, { link => is_open[link.to.to_u64()] && is_open[link.from.to_u64()] && is_walk(n, link) })
-    sv.paths.guides.retain { drawn => drawn.until > now }
-    sv.paths.guides.push(DrawnGuide { guide, until: now + GUIDE_TIME })
-    sv.paths.guides.len() - 1
+/// Whether nothing of the level is between two places.
+priv fn Server.is_clear(sv: Server, from: qcvm.Vec3, to: qcvm.Vec3) -> bool fails { qcvm.Fault.Kind } {
+    let t = sv.trace(from, to, qcvm.POINT, .Brushes, qcvm.WORLD)?
+    t.fraction == 1.0 && !t.start_solid
 }
-
-/// Whether a monster can go along a link by walking. A ledge that's no higher than a step is none. Some links for walking
-/// lead off a wall into the water, which no stairs are as steep as.
-priv fn is_walk(n: nav.Network, link: nav.Link) -> bool {
-    let way = n.nodes[link.to.to_u64()].at.sub(n.nodes[link.from.to_u64()].at)
-    link.kind == .Walk && way.z.abs() <= way.x.hypot(way.y) + STEP || link.kind == .Drop && way.z.abs() <= STEP
-}
-
-/// Whether a monster can be at a node now. Some have a floor only at times, or lava, and some water is too deep.
-priv fn Server.is_open(sv: Server, node: nav.Node) -> bool fails { qcvm.Fault.Kind } {
-    if node.traits & NOT_TO_STAND != 0 { return false }
-    if node.traits & nav.UNDER_WATER != 0 {
-        if sv.contents_at(place_of(node).add(qcvm.vec3(0.0, 0.0, 1.0)))? is bsp.LAVA | bsp.SLIME { return false }
-        if sv.contents_at(place_of(node).add(qcvm.vec3(0.0, 0.0, WADING_DEPTH)))? != bsp.EMPTY { return false }
-    }
-    if node.traits & (nav.MAY_BE_SOLID | nav.MAY_LACK_FLOOR | nav.MAY_KILL) == 0 { return true }
-    let middle = place_of(node).add(qcvm.vec3(0.0, 0.0, MIDDLE))
-    if node.traits & nav.MAY_BE_SOLID != 0 && sv.trace(middle, middle, qcvm.POINT, .Brushes, qcvm.WORLD)?.start_solid { return false }
-    if node.traits & nav.MAY_LACK_FLOOR != 0 {
-        let below = middle.sub(qcvm.vec3(0.0, 0.0, MIDDLE + STEP))
-        if sv.trace(middle, below, qcvm.POINT, .Brushes, qcvm.WORLD)?.fraction == 1.0 { return false }
-    }
-    node.traits & nav.MAY_KILL == 0 || !(sv.liquid_at(place_of(node).add(qcvm.vec3(0.0, 0.0, 1.0)))? is bsp.LAVA | bsp.SLIME)
-}
-
-priv fn place_of(node: nav.Node) -> qcvm.Vec3 { qcvm.vec3(node.at.x, node.at.y, node.at.z) }
