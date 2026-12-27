@@ -75,7 +75,7 @@ These should be the packages of other systems. Nobody has tried them:
 These things differ from a Mac:
 
 - **The window is one of X11**, and under Wayland one of Xwayland, since `ui` can't hold the mouse in Wayland itself.
-- **The processor draws the level by default.** `vid_renderer gl`, or "graphics card" in the menu, has the card do it, with [gles](../pkg/gles/README.md) and OpenGL ES 3. We only tried that with Mesa's software driver.
+- **The processor draws the level by default.** `vid_renderer gl`, or "graphics card" in the menu, has the card do it, with [gles](../pkg/gles/README.md) and OpenGL ES 3. We tried that with Mesa's software driver, and with an RTX 4090 under WSL, where it takes `GALLIUM_DRIVER=d3d12 MESA_D3D12_DEFAULT_ADAPTER_NAME=NVIDIA`.
 - **A point is always one pixel**, so the window opens small on a screen with many pixels to the inch. Fill the screen, or drag its edge.
 - **A gamepad** is read from `/dev/input`, if [the system lets you](../pkg/gamepad/README.md).
 
