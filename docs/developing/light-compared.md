@@ -117,29 +117,29 @@ ericw-tools' light also differs for other reasons, such as where a sample is mea
 
 ## Time
 
-These are large levels, on all 12 cores of an M4 Pro on 26 December 2026. The computer was busy, so compare the numbers only with each other. ericw-tools' program for macOS is made for Intel processors and has to be translated, so one made for this computer would be faster:
+These are large levels, on all 12 cores of an M4 Pro on 27 December 2026. Each is the best of two or three runs. We built ericw-tools from its source for this computer, as the one to download for macOS is made for Intel processors and has to be translated:
 
 | Level | ericw-tools | This | Processor time there | Here |
 |---|---|---|---|---|
-| mg3m2 of the re-release | 109.2 s | 12.9 s | 516.9 s | 51.6 s |
-| mg3m2b of the re-release | 97.5 s | 12.1 s | 391.2 s | 61.6 s |
-| The same without its bounces | 12.3 s | 4.8 s | 53.4 s | 25.7 s |
-| `alk_pillars` | 125.7 s | 23.8 s | 537.0 s | 123.6 s |
+| `map2` of the re-release's `mg3` | 25.6 s | 4.3 s | 298 s | 49 s |
+| `map2b` of the same | 18.9 s | 4.7 s | 218 s | 54 s |
+| The same without its bounces | 3.5 s | 1.8 s | 39 s | 21 s |
+| `alk_pillars` | 27.3 s | 11.1 s | 312 s | 130 s |
 
-Processor time is that of all cores together.
+Processor time is that of all cores together. The programs ran as `light LEVEL` and `bqlight LEVEL`, and without bounces with `-bounce 0` and `--world _bounce=0`.
 
 ### Lamps that are far away
 
-A lamp whose light never fades to nothing is left out where it gives less than `Options.gate`, which is 0.1. This is every 64th face of `alk_dismal`, with 3784 lamps, on the same busy computer:
+A lamp whose light never fades to nothing is left out where it gives less than `Options.gate`, which is 0.1. This is every 64th face of `alk_dismal`, with 3784 lamps and without bounces, on the same computer:
 
-| Gate | Time on all cores together | Samples as with 0.001 | At most 1 of 255 apart |
+| Gate | Time on one core | Samples as with 0.001 | At most 1 of 255 apart |
 |---|---|---|---|
-| 0.001 | 16.9 s | | |
-| 0.01 | 16.5 s | 100.0% | 100.0% |
-| 0.1 | 13.7 s | 99.0% | 99.9% |
-| 0.5 | 7.2 s | 81.0% | 93.7% |
-| 1 | 4.7 s | 60.5% | 78.0% |
+| 0.001 | 3.7 s | | |
+| 0.01 | 3.6 s | 100.0% | 100.0% |
+| 0.1 | 2.9 s | 99.0% | 99.9% |
+| 0.5 | 1.8 s | 81.0% | 93.7% |
+| 1 | 1.4 s | 60.5% | 78.0% |
 
 ### With and without the visibility table
 
-In `alk_dismal` the table halves the time. In 53 real levels with 10.2 million samples, it changes 12 samples and three more faces.
+Without the table, those faces take 4.5 s and not 2.9. Getting it ready takes 3.5 s, once for the whole level. In 53 real levels with 10.2 million samples, it changes 12 samples and three more faces.

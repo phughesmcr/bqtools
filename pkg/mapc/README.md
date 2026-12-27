@@ -159,22 +159,22 @@ Where two sides are at the same place, the one that's later in the map is drawn.
 
 ## The level
 
-`level` makes the tables. If one is too large for Quake's own format, [bsp](../bsp/README.md) can write the level as BSP2. These are all 54 maps of LibreQuake added up, next to ericw-tools 2.0.0-alpha11:
+`level` makes the tables. If one is too large for Quake's own format, [bsp](../bsp/README.md) can write the level as BSP2. These are 55 maps of [LibreQuake](https://github.com/lavenderdotpet/LibreQuake) 0.09 added up, next to ericw-tools 2.0.0-alpha11:
 
 | | `mapc` | ericw-tools |
 |---|---|---|
-| Surfaces | 428,973 | 532,969 |
-| Corners | 530,287 | 570,744 |
-| Edges | 990,855 | 1,171,168 |
-| Planes | 170,951 | 178,714 |
-| Nodes | 218,802 | 294,491 |
-| Leaves | 137,226 | 182,723 |
-| Clip nodes | 297,986 | 745,274 |
-| Ways that a texture lies | 98,957 | 91,393 |
-| Time for all of them | 4.2 s | 119 s |
-| The slowest, `lq_e2m5` | 0.45 s | 13.6 s |
+| Surfaces | 427,675 | 536,451 |
+| Corners | 527,385 | 574,815 |
+| Edges | 986,489 | 1,178,868 |
+| Planes | 171,423 | 179,254 |
+| Nodes | 219,117 | 298,225 |
+| Leaves | 137,228 | 184,606 |
+| Clip nodes | 298,503 | 751,626 |
+| Ways that a texture lies | 93,015 | 92,019 |
+| Time for all of them | 4.4 s | 64 s |
+| The slowest, `lq_e2m5` | 0.43 s | 7.6 s |
 
-The times are those of [bqbsp](../../apps/bqbsp/README.md) and ericw's `qbsp` on all 12 cores of an M4 Pro. ericw-tools for macOS is made for Intel processors, so the computer has to translate it, and one made for this computer would be faster.
+They're those in `dm` and `e0` to `e4` of its `lq1/maps/src`, with `start`, `start_e0` and `lq_end`, without their textures. The times are those of [bqbsp](../../apps/bqbsp/README.md) and ericw's `qbsp` on all 12 cores of an M4 Pro, on 27 December 2026. Each is the better of two. We built ericw-tools from its source for this computer. The one to download for macOS is made for Intel processors, and the computer has to translate it: it took 118 s.
 
 Keys such as `_phong`, `_minlight` or `_shadow` on a `func_detail` ask something of its light. The entity is gone from the level, so `wishes` has them, for [light](../../docs/mapping/surfaces.md#doors-details-and-the-world).
 

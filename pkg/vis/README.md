@@ -60,7 +60,7 @@ A line of sight never turns. So once it's through an opening, all that it goes t
 
 A player who leaves room one through `a` looks up. The way into room two leads down through `b`, and no part of `b` is above `a`. So nobody in room one sees room two.
 
-`find_roughly` starts at every opening and goes on through all others that pass this test. It never leaves out what can be seen, but finds too much: in Quake's e1m1 the average leaf sees 117 others in truth, and 341 by the rough answer. It takes 0.007 s for e1m1 on an M4 Pro, and 2 s for a level with 29,000 leaves.
+`find_roughly` starts at every opening and goes on through all others that pass this test. It never leaves out what can be seen, but finds too much: in Quake's e1m1 the average leaf sees 117 others in truth, and 341 by the rough answer. It takes 0.005 s for e1m1 on an M4 Pro, and 2 s for a level with 29,000 leaves.
 
 ## The full answer
 
@@ -100,17 +100,17 @@ All limits count steps, not seconds, so the answer is the same on every computer
 
 ### How long it takes
 
-Here it is beside `vis` of ericw-tools 2.0.0-alpha11, built for the same M4 Pro. All 12 cores were busy with other work too, so the seconds that all cores spent say more than those by the clock:
+Here it is beside `vis` of ericw-tools 2.0.0-alpha11, on all 12 cores of an M4 Pro on 27 December 2026. We built ericw-tools from its source for this computer, as the one to download for macOS is made for Intel processors. The levels are those of the games, taken apart with `bqlevel decompile` and built with `bqbsp`. The first number is the time of all cores added up. The first three are the best of two runs or more, and the others ran once:
 
 | Level | Leaves | Here | By the clock | ericw-tools | By the clock |
 |---|---|---|---|---|---|
-| e1m1 | 1,121 | 1.9 s | 0.4 s | 7.2 s | 1.9 s |
-| e4m7 | 1,447 | 2.0 s | 0.8 s | 7.2 s | 2.5 s |
-| mgend | 2,096 | 41 s | 13 s | 259 s | 79 s |
-| horde1 | 2,666 | 200 s | 39 s | 2,416 s | 713 s |
-| mge5m1 | 7,278 | 642 s | 159 s | | stopped after 900 s |
+| e1m1 | 1,073 | 1.3 s | 0.12 s | 5.3 s | 0.48 s |
+| e4m7 | 1,447 | 1.6 s | 0.16 s | 7.0 s | 0.64 s |
+| mgend | 2,067 | 29 s | 2.6 s | 190 s | 16 s |
+| horde1 | 2,580 | 132 s | 12 s | 1,527 s | 130 s |
+| mge5m1 | 7,306 | 550 s | 50 s | 23,024 s | 3,580 s |
 
-In the first four, ericw-tools finds 1 to 7 in a hundred more leaves to see. The hardest level that we know, shib2 from a mod called Shibboleth, took 14 minutes by the clock and 412 MB, and ericw-tools was at 39% after an hour.
+ericw-tools finds up to 7 in a hundred more leaves to see in the first four, and 11 in the last. The hardest level that we know, shib2 from a mod called Shibboleth, took 3.7 minutes by the clock and 530 MB, and ericw-tools was at 58% after an hour.
 
 ## Water and wind
 
