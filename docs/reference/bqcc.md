@@ -90,6 +90,8 @@ These flags change what the code means. `--std=qcc` starts with the first five o
 
 `#pragma flag enable NAME` and `#pragma flag disable NAME` do the same from that line on.
 
+`fteqcc` has many more flags. `bqcc` takes one that asks for what it does in any case, such as `assumevar`. If one would change nothing, a `#pragma` gets the warning `Q120`, and `-F` is refused. One that asks for what `bqcc` lacks, such as `assumeint`, is always refused.
+
 ## Warnings
 
 A warning is for code that's allowed but seldom meant: ``ai.qc:425:14: warning: this compares, and changes nothing: what assigns is `=` [Q205]``. The codes are `fteqcc`'s, but for one:
