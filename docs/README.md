@@ -1,0 +1,91 @@
+# bqtools, page by page
+
+How to play, make mods and levels, and change the code. New here? The [front page](../README.md) shows what bqtools can do.
+
+| You want to | Start with |
+|---|---|
+| Play | [Start playing](playing/start.md) |
+| Make a mod | [A mod, from nothing](modding/first-mod.md) |
+| Make a level | [A level, from .map to playing](mapping/first-level.md) |
+| Read or change the code | [A tour of the code](developing/tour.md) |
+
+## Start here
+
+- [Get the programs](install.md)
+- [Build from source](building.md)
+- [If something goes wrong](problems.md)
+
+## Playing
+
+- [Start playing](playing/start.md): the first game, and where the files go
+- [Keys, mouse and menu](playing/controls.md)
+- [Gamepads](playing/gamepads.md)
+- [Saved games and recordings](playing/saves.md)
+- [The picture and the status bar](playing/picture.md)
+- [Sound and music](playing/sound.md)
+- [Play with others](playing/with-others.md): join, talk, watch
+- [Your own game, and several at one screen](playing/hosting.md)
+- [Run a server](playing/server.md)
+- [Hexen II, Quake II and Half-Life](playing/other-games.md)
+- [Play in a terminal](playing/terminal.md)
+- [Play in a web page](playing/browser.md)
+- [If you know another engine](playing/from-other-engines.md): FTEQW, Ironwail, QuakeSpasm
+
+## Modding
+
+- [A mod, from nothing](modding/first-mod.md): pictures, a map, code and an archive
+- [Change the code while the game runs](modding/live.md): live QuakeC
+- [Test a mod without a screen](modding/testing.md)
+- [A mod in Blood](modding/in-blood.md)
+- [Move from fteqcc](modding/from-fteqcc.md)
+
+## Mapping
+
+- [A level, from .map to playing](mapping/first-level.md)
+- [Set up TrenchBroom](mapping/trenchbroom.md)
+- [What a brush becomes](mapping/brushes.md): textures, classes and keys
+- [Textures for a map](mapping/textures.md)
+- [Lamps, spotlights and suns](mapping/lamps.md)
+- [Walls, water and models in the light](mapping/surfaces.md)
+- [Light in Quake II and Half-Life](mapping/light-in-other-games.md)
+- [Work on a large map](mapping/large-maps.md)
+- [Look at a level, and find what's wrong](mapping/looking.md)
+- [If you know ericw-tools](mapping/from-ericw-tools.md)
+
+## Developing
+
+- [A tour of the code](developing/tour.md)
+- [How a frame goes through the packages](developing/frame.md), and a server's tick
+- [Packages](developing/packages.md), and the examples
+- [What Blood does here](developing/blood.md): by feature of the language, with notes on 0.0.24
+- [How the light compares](developing/light-compared.md) with other tools
+- [CONTRIBUTING.md](../CONTRIBUTING.md): what has to pass before you send a change
+
+## Reference
+
+**The game**
+
+- [The console](reference/console.md)
+- [The command line](reference/command-line.md)
+
+**[The programs](reference/programs.md)**
+
+- For code: [bqcc](reference/bqcc.md), also [in an editor](reference/editors.md), [bqcvm](reference/bqcvm.md), [bqserver](reference/bqserver.md), [qc2b](reference/qc2b.md) and [b2qc](reference/b2qc.md)
+- For levels and files: [bqbsp](reference/bqbsp.md), [bqvis](reference/bqvis.md), [bqlight](reference/bqlight.md), [bqlevel](reference/bqlevel.md) and [bqpack](reference/bqpack.md)
+- [How fast they are](reference/speed.md)
+
+**QuakeC**
+
+- [The QuakeC that bqcc takes](reference/quakec.md)
+- [Classes and properties](reference/quakec-classes.md)
+- [Macros and files](reference/quakec-macros.md)
+- [QuakeC for FTEQW](reference/quakec-fteqw.md)
+- [HexenC](reference/quakec-hexen-ii.md)
+- [Where id's compiler differs](reference/quakec-and-qcc.md)
+- [How QuakeC maps to Blood](reference/quakec-to-blood.md)
+
+## More
+
+- [What's different on purpose](differences.md) from other tools and engines
+- [Roadmap](roadmap.md): what comes next
+- [Releases](https://github.com/phughesmcr/bqtools/releases), with what changed in each

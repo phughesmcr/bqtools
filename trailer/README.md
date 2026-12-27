@@ -46,7 +46,7 @@ GitHub doesn't take it from here. It's uploaded in the repository's settings, un
 
 ## Where its numbers come from
 
-[The README](../README.md) has them, and [a test](film/film_tests.blood) fails when they change there and not here. The 38 levels at the start take as long as they really do, though their lamps are spread evenly over that time. The race between compilers is 50 times slower than the real one, and says so.
+[How fast it is](../docs/reference/speed.md) has them, and [a test](film/film_tests.blood) fails when they change there and not here. The 38 levels at the start take as long as they really do, though their lamps are spread evenly over that time. The race between compilers is 50 times slower than the real one, and says so.
 
 ## The fonts
 
