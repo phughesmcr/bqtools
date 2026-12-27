@@ -37,7 +37,7 @@ The tour leaves out the compilers and the renderer. To read those, start with [q
 `main` provides the real system, runs a command, and turns an error into a message and an exit status.
 
 - **The type is the interface.** `Command` is an enum with a case for each command and a field for each argument. `@derive(cli.Command)` writes the parser and the help from it, so neither can fall behind.
-- **Effects.** A Blood function lists what it touches after `needs`. `Command.run` needs files, output and a `Console`. `print_info`, one call further in, needs only output, so you know it opens no files.
+- **Effects.** A Blood function lists what it touches after `needs`. `Command.run` needs files, output, a `Console`, and `Tasks` to work on several things at once. `print_info`, one call further in, needs only output, so you know it opens no files.
 - **Typed errors.** `fails` lists what can go wrong, `?` passes it up, and `catch` handles each kind by name.
 - **A path isn't text.** A file's name can have bytes that no text has, so `cli.RawOperand` and `std.path.OsPath` carry it to the disk as it is.
 
