@@ -498,7 +498,7 @@ Save a file of your code, and the game that you play goes on with it, in bqwindo
 ./bqwindow -game mymod --live mymod/src/progs.src +map start
 ```
 
-The console says how long it took: `progs.dat: compiled in 5.7 ms, moved in 2.1, shown 38.3 after the save`. If there's a mistake, it shows in a corner until it's gone, and the game goes on as it was.
+The console says how long it took: `progs.dat: compiled in 5.7 ms, moved in 2.1, shown 38.3 after the save`. If there's a mistake, it shows in a corner until it's gone, and the game goes on as it was. The compiler's warnings are in the console: all of them at first, and after a change only those that a file has more often than before.
 
 | Command | |
 |---|---|
@@ -520,7 +520,7 @@ The console says how long it took: `progs.dat: compiled in 5.7 ms, moved in 2.1,
 | `--basedir DIR` | The folder that has `id1` or `data1` in it. No other counts then |
 | `--game NAME` | A mod or a mission pack. If one needs another, name both, and the last counts most |
 | `--program FILE` | Another `progs.dat` than the game's, such as one that you have just compiled |
-| `--live FILE` | [A `progs.src`](#for-those-who-write-mods), or a folder of Blood files, to compile and to go on with after each change |
+| `--live FILE` | [A `progs.src`](#for-those-who-write-mods), or a folder of Blood files, to compile and to go on with after each change. In quotes, it can have options of `bqcc` after it: `--live "progs.src -T fte"` |
 | `--command TEXT` | A console command that runs before the game starts, such as `skill 2`. You can give several |
 | `--saves DIR` | Where saves and settings go |
 
