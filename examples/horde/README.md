@@ -6,7 +6,7 @@ The commands here are for the repository's root.
 
 ## Play it without Quake
 
-`bqwindow` offers it to whoever has no Quake: press Enter on the first page. The downloads have it beside the program. From the source, one command makes it, and the folder `horde` that comes out is a whole game: the program, and an old foundry at dusk as its first level.
+`bqwindow` offers it to whoever has no Quake: press Enter on the first page. With a Quake it's in the menu under **Mods**. The downloads have it beside the program. From the source, one command makes it, and the folder `horde` that comes out is a whole game: the program, and an old foundry at dusk as its first level.
 
 ```bash
 sh examples/horde/make.sh
