@@ -25,6 +25,8 @@ float CLOSING = 3;
 // When a door may shut again.
 .float held_until;
 .void() arrive;
+// Whether it goes on at once from where it arrives.
+.float goes_through;
 
 // Shows a brush model the way that Half-Life's keys say. All but the plain way can hide it.
 void() show =
@@ -61,6 +63,8 @@ void() travel_done =
 	else
 		setorigin(self, self.goes_to);
 	self.nextthink = -1;
+	if (!self.goes_through)
+		comes_to_rest();
 	self.arrive();
 };
 
@@ -89,6 +93,7 @@ void(vector to, void() then) travel =
 	else
 		self.velocity = way * (1 / takes);
 	self.nextthink = self.ltime + takes;
+	sets_off();
 };
 
 void() door_is_shut = { self.state = SHUT; };
@@ -296,6 +301,7 @@ void() start_door =
 		self.speed = 100;
 	if (self.classname == "func_door" && self.solid == SOLID_BSP && self.open_at_z != self.shut_at_z && self.size_x >= 64 && self.size_y >= 64)
 	{
+		door_sounds();
 		start_lift();
 		return;
 	}
@@ -307,6 +313,7 @@ void() start_door =
 			setorigin(self, self.open_at);
 		return;
 	}
+	door_sounds();
 	self.think = watch_door;
 	self.nextthink = self.ltime + 0.2;
 };
@@ -482,6 +489,7 @@ void() func_plat =
 	self.open_at = self.shut_at = self.origin;
 	self.shut_at_z = self.origin_z - self.height;
 	self.blocked = plat_blocked;
+	plat_sounds();
 	setorigin(self, self.shut_at);
 
 	// Whoever steps on it below, or stands on it above, is in this. The part that doesn't go up may be a cabin.
@@ -528,9 +536,13 @@ void() train_goes_on =
 
 	corner = find(world, targetname, self.target);
 	if (self.target == "" || corner == world)
+	{
+		comes_to_rest();
 		return;
+	}
 	self.target = corner.target;
 	self.wait = corner.wait;
+	self.goes_through = !self.wait;
 	if (corner.speed > 0)
 		self.speed = corner.speed;
 	travel(train_place(corner), train_arrives);
@@ -576,6 +588,7 @@ void() func_train =
 	be_solid();
 	if (self.speed <= 0)
 		self.speed = 100;
+	train_sounds();
 	self.think = train_looks_out;
 	self.nextthink = self.ltime + 0.1;
 };
@@ -635,8 +648,10 @@ void() car_goes_on =
 	{
 		self.goes_back = !self.goes_back;
 		self.state = SHUT;
+		comes_to_rest();
 		return;
 	}
+	sets_off();
 	self.stop = to;
 	way = car_place(to) - self.origin;
 	turn = car_angles(to) - self.angles;
@@ -672,6 +687,7 @@ void() func_tracktrain =
 		self.solid = SOLID_NOT;
 	if (self.speed <= 0)
 		self.speed = 100;
+	car_sounds();
 	self.think = car_starts;
 	self.nextthink = self.ltime + 0.3;
 };

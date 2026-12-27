@@ -33,6 +33,21 @@ Buttons, triggers, keys and monsters start most of what moves in those games. No
 
 It has been tried in the levels of both games' free demos.
 
+## What's heard
+
+The sounds are the files of the player's own game. A file that isn't there stays silent, without a word about it.
+
+- **Doors, lifts and trains**: as they start, as they go and as they stop. In Quake II that's the game's own sounds for doors and lifts, unless the level wants a door silent, and the one that the level names for a train. Of a team only the first is heard. In Half-Life the level has a number for each.
+- **Half-Life's railway cars**, and its wheels as they turn.
+- **Quake II's speakers that go on and on** from the start. They are as loud and fade as fast as the level says, where the game plays them all alike.
+
+These aren't:
+
+- **Buttons**, as nobody presses them here.
+- **What waits to be called**, such as the voices and the distant battles of Quake II, and what it plays again and again by a timer.
+- **The numbers 4 and 8 for a lift or a train of Half-Life that stops**: it isn't clear which files they stand for.
+- **Half-Life's `ambient_generic`** and its fans.
+
 ## Changing it
 
 After a change to the QuakeC, compile it with [bqcc](../../apps/bqcc/README.md), and put what comes out into `bytes.blood`, as Blood 0.0.24 can't take a file into a program. A test of `bqcc` fails if the two don't fit together.
