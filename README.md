@@ -8,7 +8,7 @@
 
 https://github.com/user-attachments/assets/2c3d50bf-235f-4b53-b1b1-4cbece574320
 
-bqtools plays Quake and Hexen II, and has the tools to make mods and levels for them. All of it is written in [Blood](https://github.com/anomalyco/blood), and reads and writes the files that other engines and tools use.
+**Quake's whole kitchen sink, written in [Blood](https://github.com/anomalyco/blood).** bqtools plays Quake and Hexen II, and has the tools to make mods and levels for them. It reads and writes the files that other engines and tools use.
 
 | You want to | |
 |---|---|
