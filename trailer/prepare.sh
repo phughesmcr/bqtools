@@ -25,7 +25,7 @@ rm -rf "$work/quake"
     python3 "$root/trailer/record.py" casts/decompile.cast 100 30 10 -- "$bin/bqcvm" decompile pak0.pak -o quake)
 cp "$work"/quake/*.qc "$work/code/"
 (cd "$work/quake" && python3 "$root/trailer/typist.py" "$work/casts/mistake.txt" "$bin/bqcc" weapons.qc 225 \
-    'self.currentammo = self.ammo_shels - \b\b\b\b\bells - 1;')
+    'self.currentammo = self.ammo_shels - \b\b\b\b\blls - 1;')
 
 echo "One source, run in three ways"
 blood build hello.main -o "$bin/hello"

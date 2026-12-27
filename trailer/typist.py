@@ -3,9 +3,9 @@
 
     python3 typist.py OUT.txt BQCC FILE.qc LINE TEXT
 
-TEXT, after a tab, takes the place of line LINE, which is counted from 1. A \\b in it takes back a letter. Each line of OUT is one key
-later than the last: the text so far, and if it has a mistake, which columns are wrong, from and to, and why. Between
-them are tabs.
+TEXT, after a tab, takes the place of line LINE, which is counted from 1. A \\b in it takes back a letter. Each line
+of OUT is one key later than the last: the text so far, and if it has a mistake, which columns are wrong, from and to,
+and why. Between them are tabs.
 """
 import json, pathlib, subprocess, sys
 
