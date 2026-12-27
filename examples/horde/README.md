@@ -13,7 +13,7 @@ sh examples/horde/make.sh
 ./bqwindow
 ```
 
-Nothing in it is from another game: [forge](../forge/README.md) makes the textures, the models and the sounds by rule. Change a number there, and run `make.sh` again. [b_bh25.map](b_bh25.map) and [b_shell0.map](b_shell0.map) are the boxes of health and shells, as each is a small level in Quake.
+None of what it looks and sounds like is from another game: [forge](../forge/README.md) makes the textures, the models and the sounds by rule. Five files of its code follow Quake's own, which is under the GPL, and say so in their first lines. Change a number there, and run `make.sh` again. [b_bh25.map](b_bh25.map) and [b_shell0.map](b_shell0.map) are the boxes of health and shells, as each is a small level in Quake.
 
 ## Play it with Quake
 
@@ -41,6 +41,7 @@ A monster that can't find anybody for a while comes in again somewhere closer, s
 | [ways.blood](ways.blood) | How monsters find the stairs, in a level that shows them |
 | [player.blood](player.blood), [weapons.blood](weapons.blood), [items.blood](items.blood) | What players do, shoot and pick up |
 | [combat.blood](combat.blood), [bursts.blood](bursts.blood), [sparks.blood](sparks.blood) | Damage, how a machine comes apart, and what flies off it |
+| [foundry.blood](foundry.blood) | What only a level made for it has: metal that pours, and slag that drifts |
 | [level.blood](level.blood), [left_out.blood](left_out.blood) | What it does with the rest of a level |
 | [defs.blood](defs.blood) | The fields and globals |
 
