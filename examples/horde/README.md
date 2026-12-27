@@ -29,7 +29,7 @@ Put `progs.dat` in a new folder, `horde`, beside Quake's `id1`, and start the en
 It works on any level. Those made for deathmatch, `dm1` to `dm6`, are the best, and `e1m1`, `e1m5` and `start` are good too. Monsters come in wherever a level has a place for players, or for a teleporter to lead. Doors are gone, so that nothing gets shut in.
 
 - **Before each wave** there are 12 seconds to rest. Everything that was picked up comes back, and so does anybody who died.
-- **Each wave** is bigger than the last and has worse in it, from rottweilers and grunts up to fiends. A shambler leads the fifth and the tenth, and may turn up in others from the eighth.
+- **Each wave** is bigger than the last and has worse in it, from rottweilers and stokers up to fiends. A shambler leads the fifth and the tenth, and may turn up in others from the eighth.
 - **Getting through one** earns a gun, until there's the lot.
 - **It's over** when nobody's left standing, or when the tenth wave is dead. The level then starts again.
 
@@ -47,11 +47,11 @@ A monster that can't find anybody for a while comes in again somewhere closer, s
 | [spots.blood](spots.blood) | Where everybody comes in |
 | [ways.blood](ways.blood) | How monsters find the stairs, in a level that shows them |
 | [player.blood](player.blood), [weapons.blood](weapons.blood), [items.blood](items.blood) | What players do, shoot and pick up |
-| [combat.blood](combat.blood) | Damage |
+| [combat.blood](combat.blood), [bursts.blood](bursts.blood) | Damage, and how a machine comes apart |
 | [level.blood](level.blood), [left_out.blood](left_out.blood) | What it does with the rest of a level |
 | [defs.blood](defs.blood) | The fields and globals |
 
-To change the game, start with `budget_for` and `reward_for` in [waves.blood](waves.blood), or `cost_of` and `first_wave` in [kinds.blood](kinds.blood).
+To change the game while you play it, start with the constants at the top of [monsters.blood](monsters.blood), [waves.blood](waves.blood) and [level.blood](level.blood). Then there are `budget_for` and `reward_for` in [waves.blood](waves.blood), and `cost_of` and `first_wave` in [kinds.blood](kinds.blood).
 
 ## Within the first engine
 
