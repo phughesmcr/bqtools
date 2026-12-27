@@ -42,7 +42,7 @@ Type these in [the console](../reference/console.md). No config keeps the settin
 
 | | |
 |---|---|
-| `viewpos`, `setpos X Y Z` | Say where you are, once the console is closed, and go there |
+| `viewpos`, `setpos X Y Z` | Say where you are, and go there |
 | `fog 0.03 0.5 0.4 0.3`, `sky NAME` | Change the fog and the sky until the next level |
 | `edicts`, `edict 12` | List what's in the level, or all fields of one entity |
 | `entities` | List what the game shows to you: number, model, frame and place |
