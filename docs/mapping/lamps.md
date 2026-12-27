@@ -36,6 +36,8 @@ Every entity whose class starts with `light` is a lamp, and so is any other with
 
 A lamp that's right on a wall, or no more than 2 units deep in it, shines from beside it, unless it has a `_nonudge` of 1.
 
+A lamp with `delay` 4 has no direction, as in ericw-tools: `target`, `mangle` and `_surface_spotlight` do nothing to it.
+
 With `delay` 0 or 4, each small lamp of one with `_deviance` is as bright as the whole, as in ericw-tools, so set the light by `_samples`.
 
 ## Suns
