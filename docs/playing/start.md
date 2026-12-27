@@ -38,7 +38,7 @@ Quake's own files aren't included. The programs find them where Steam, GOG or Ep
 
 If Quake is in another folder, name the one that has `id1` in it, once: `basedir DIR` in the console. [shelf](../../pkg/shelf/README.md#where-it-looks) lists every place that counts.
 
-Your saved games, recordings, screenshots and settings go to `~/.local/share/bqtools/id1`, or to the folder of the mod that you play. Nothing goes into the game's own folder. `$XDG_DATA_HOME` takes the place of `~/.local/share`.
+Your saved games, recordings, screenshots and settings go to `~/.local/share/bqtools/id1`, or to the folder of the mod that you play. Nothing goes into the game's own folder unless you ask for it. `$XDG_DATA_HOME` takes the place of `~/.local/share`.
 
 ## If you have no Quake
 

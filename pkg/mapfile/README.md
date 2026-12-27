@@ -32,6 +32,8 @@ It reads these formats:
 
 `convert` puts all sides into one format: `.Standard`, `.Valve` or `.Primitives`. It returns the lines of the sides whose textures can't lie there as they did. That only happens in Quake's own format, where rows and columns always have a right angle between them.
 
+`Map` and its parts will also get the places in the text that they were read from. Code that lists all fields of one has to change then, so make them with the package's functions where there is one, such as `from_bytes`.
+
 Only text that isn't a map is refused. Nothing says whether a brush makes sense. Two things to look out for:
 
 - Strings are read as in a level, so `\"` is a quote and `\n` ends a line. `C:\textures\new.wad` comes out with a tab and a line's end in it, and the program that opens the file has to turn them back.
