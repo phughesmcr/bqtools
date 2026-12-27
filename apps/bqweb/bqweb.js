@@ -12,6 +12,10 @@ const VIEW = 0;
 const HEAD = 5;
 const PER_SHEET = 9;
 
+/// How many numbers a line of the card's textures has, and how many lines of `world` come at a time: 4 MiB.
+const PER_LINE = 8192;
+const WORLD_LINES = 128;
+
 /// The bits of a sheet.
 const IS_NEW = 1;
 const HAS_STRAYS = 2;
@@ -139,13 +143,42 @@ export class Game {
         });
     }
 
-    /// Lends one of the lists for the graphics card to `use`, for as long as that takes. That of the world can be large, so none has
-    /// room that stays.
-    list(number, use) {
-        const length = this.call("list", this.table, number, this.answer(4), 0) >>> 0;
+    /// Lends one of the lists for the graphics card to `use`, for as long as that takes.
+    list(number, use) { return this.lendWords(use, "list", this.table, number); }
+
+    /// Lends what the graphics card reads as `world`, unless it has that already. It can be large, so it comes in parts: the line where a part
+    /// starts, how many lines there are in all, and then the numbers.
+    world(use) {
+        const lines = this.call("world", this.table, 0, this.answer(4), 0);
+        if (lines === 0) return;
+        const size = WORLD_LINES * PER_LINE * 4;
+        const at = this.lend(size);
+        try {
+            for (let line = 0; line < lines; line += WORLD_LINES) {
+                this.call("world", this.table, line, at, size / 4);
+                use(line, lines, new Uint32Array(this.exports.memory.buffer, at, Math.min(WORLD_LINES, lines - line) * PER_LINE));
+            }
+        } finally {
+            this.exports.blood_free(at, size);
+        }
+    }
+
+    /// Lends the next texels that the card lacks: the line of `paint` where they start, how many lines that should have, and then the
+    /// texels. It returns whether there were any.
+    texels(use) {
+        return this.lendWords(words => {
+            if (words.length === 0) return false;
+            use(words[0], words[1], words.subarray(2));
+            return true;
+        }, "texels", this.table);
+    }
+
+    /// Lends what a function answers in numbers of four bytes. There can be many, so they have no room that stays.
+    lendWords(use, name, ...values) {
+        const length = this.call(name, ...values, this.answer(4), 0) >>> 0;
         const at = this.lend(length * 4);
         try {
-            this.call("list", this.table, number, at, length);
+            this.call(name, ...values, at, length);
             return use(new Uint32Array(this.exports.memory.buffer, at, length));
         } finally {
             this.exports.blood_free(at, Math.max(length * 4, 1));

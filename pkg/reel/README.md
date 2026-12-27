@@ -9,11 +9,13 @@ renderer.list(world, scene, width, height, mut listing)
 reel.begin(width, height)
 reel.add(world, listing, area, room)                        // once for each view: where it is, and where it's cut off
 reel.finish([(tone, room)])                                 // the parts of the picture, each with its own tone
+while reel.supply.next() is .Some(place) { ... }            // the texels that the card lacks: `reel.supply.take` has the line
 for step in reel.steps { ... }                              // which program, how it mixes, where, and which triangles
 ```
 
 - **It's all plain numbers.** The lists hold whole numbers of four bytes, and a real number is there bit by bit. `world` only comes when it has changed or a program has a new picture. `fresh`, `corners` and `uniforms` come with each picture.
-- **`world` and `fresh` are textures of whole numbers**, with 2048 groups of four in a line, because OpenGL ES 3 has no lists that a shader can read freely.
+- **Texels come one batch after the other**, and only once, so nobody has to hold all of them. They go into `paint`, which should have `reel.supply.lines` lines. When it gets more, what's in it has to stay.
+- **`world`, `fresh` and `paint` are textures of whole numbers**, with 2048 groups of four in a line, because OpenGL ES 3 has no lists that a shader can read freely.
 - **The names in the shaders come from the structs of [strokes](../strokes/README.md).** `Plate_dist` is where the distance of a `strokes.Plate` is. If a shader reads a field that has gone, a test says so, without a driver.
 - **Row 0 is the upper one.** For OpenGL it's the lower one, so the picture is drawn upside down, and what `glReadPixels` returns begins with the upper row.
 - **Depth goes from 0 to 1**, which takes the extension `EXT_clip_control`. A card without it can't draw this.

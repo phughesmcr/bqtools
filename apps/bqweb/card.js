@@ -2,7 +2,7 @@
 // pkg/gles does the same on Linux.
 
 /// The lists of a picture, by their numbers in `easel.blood`.
-const [STEPS, WORLD, FRESH, CORNERS, UNIFORMS] = [0, 1, 2, 3, 4];
+const [STEPS, FRESH, CORNERS, UNIFORMS] = [0, 1, 2, 3];
 
 /// How many numbers a `reel.Step` has, how many texels its textures have in a line, and the most groups of four numbers that a shader takes.
 const PER_STEP = 17;
@@ -30,6 +30,7 @@ export class Card {
         this.programs = programs.map(program => this.finish(program));
         [this.world, this.fresh] = [this.texture(), this.texture()];
         this.freshLines = 0;
+        this.paintLines = 0;
         this.corners = gl.createBuffer();
         this.size = {};
         this.tests = [gl.GREATER, gl.GEQUAL, gl.GREATER, gl.ALWAYS];
@@ -58,7 +59,7 @@ export class Card {
         }
         for (const shader of shaders) gl.deleteShader(shader);
         gl.useProgram(program);
-        for (const [unit, name] of ["world", "fresh", "canvas"].entries()) gl.uniform1i(gl.getUniformLocation(program, name), unit);
+        for (const [unit, name] of ["world", "fresh", "canvas", "paint"].entries()) gl.uniform1i(gl.getUniformLocation(program, name), unit);
         return { program, places: ["frame", "stand", "pose"].map(name => gl.getUniformLocation(program, name)) };
     }
 
@@ -150,9 +151,10 @@ export class Card {
         const fill = words => gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32UI, ACROSS, linesOf(words), 0, gl.RGBA_INTEGER, gl.UNSIGNED_INT, words);
         gl.activeTexture(gl.TEXTURE0);
         gl.bindTexture(gl.TEXTURE_2D, this.world);
-        game.list(WORLD, words => {
-            if (words.length === 0) return;
-            fill(words);
+        game.world((line, lines, words) => {
+            if (lines > this.mostLines) throw new Error("the graphics card has no room for it");
+            if (line === 0) gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32UI, ACROSS, lines, 0, gl.RGBA_INTEGER, gl.UNSIGNED_INT, null);
+            gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, line, ACROSS, linesOf(words), gl.RGBA_INTEGER, gl.UNSIGNED_INT, words);
             if (gl.getError() !== gl.NO_ERROR) throw new Error("the graphics card has no room for it");
         });
         gl.activeTexture(gl.TEXTURE1);
@@ -163,8 +165,37 @@ export class Card {
             fill(words);
             this.freshLines = lines;
         });
+        while (game.texels((line, lines, texels) => this.put(line, lines, texels)));
         gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, this.corners);
         game.list(CORNERS, words => gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, words, gl.STREAM_DRAW));
+    }
+
+    /// Copies texels to the card, from a line of `paint` on. If that has another number of lines, it's a new one with those before in it.
+    put(line, lines, texels) {
+        const gl = this.gl;
+        const count = texels.length / 4 / ACROSS;
+        if (line + count > this.mostLines) throw new Error("the graphics card has no room for it");
+        const room = Math.min(lines, this.mostLines);
+        gl.activeTexture(gl.TEXTURE3);
+        if (room !== this.paintLines) {
+            const old = this.paint;
+            if (line === 0) gl.deleteTexture(old);
+            this.paint = this.texture();
+            gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA32UI, ACROSS, room);
+            if (line > 0) {
+                // A texture is only read through a framebuffer.
+                const board = gl.createFramebuffer();
+                gl.bindFramebuffer(gl.READ_FRAMEBUFFER, board);
+                gl.framebufferTexture2D(gl.READ_FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, old, 0);
+                gl.copyTexSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 0, 0, ACROSS, line);
+                gl.deleteFramebuffer(board);
+                gl.deleteTexture(old);
+            }
+            this.paintLines = room;
+        }
+        gl.bindTexture(gl.TEXTURE_2D, this.paint);
+        gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, line, ACROSS, count, gl.RGBA_INTEGER, gl.UNSIGNED_INT, texels);
+        if (gl.getError() !== gl.NO_ERROR) throw new Error("the graphics card has no room for it");
     }
 
     /// Gets something to draw on for a view of that size, with as many samples in a pixel as the player wants and the card has.

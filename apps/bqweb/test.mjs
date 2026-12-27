@@ -45,11 +45,29 @@ assert.ok(view?.isNew && first.wantsMouse && !first.isOver, "the level shows, an
 assert.ok(new Set(new Uint32Array(game.pixels(view).slice().buffer)).size > 8, "the view has something in it");
 assert.equal(game.listen(800).length, 1600);
 
+/// How many lines of `world` come, in parts that follow one another.
+const worldLines = game => {
+    let count = 0;
+    game.world((line, lines, words) => {
+        assert.ok(line === count && words.length % 8192 === 0);
+        count += words.length / 8192;
+        assert.ok(count <= lines);
+    });
+    return count;
+};
+
 // With a graphics card, the page gets steps instead of pixels. There's none in Node to take them.
 assert.ok(first.samples === 0 && game.text("shader", 0, 0).startsWith("#version 300 es") && game.text("shader", 99, 0) === "");
 game.call("card", game.table, "", now);
-assert.ok(goOn(game, 1).samples === 1 && game.list(0, steps => steps.length) % 17 === 0 && game.list(1, world => world.length) > 0);
-assert.ok(goOn(game, 1).samples === 1 && game.list(1, world => world.length) === 0, "the world comes once");
+assert.ok(goOn(game, 1).samples === 1 && game.list(0, steps => steps.length) % 17 === 0 && worldLines(game) > 0);
+const texels = () => {
+    const parts = [];
+    while (game.texels((line, lines, words) => parts.push({ line, lines, count: words.length / 8192 })));
+    return parts;
+};
+const parts = texels();
+assert.ok(parts.length > 0 && parts.every(({ line, lines, count }, i) => Number.isInteger(count) && line + count <= lines && line === (i && parts[i - 1].line + parts[i - 1].count)), "the texels come in whole lines, one part after the other");
+assert.ok(goOn(game, 1).samples === 1 && worldLines(game) === 0 && texels().length === 0, "the world comes once");
 game.call("card", game.table, "it fell out", now);
 assert.ok(goOn(game, 1).samples === 0, "without the card the pixels come again");
 

@@ -15,6 +15,10 @@ pub linear struct Card {
     priv depths: Vec<Held>
     /// The lists of the world, in the order of `WORLD_LISTS`, or none yet.
     priv world: Vec<Held>
+    /// The texels of its textures, or none yet, and which of them are there.
+    priv texels: Vec<Held>
+    priv supply: strokes.Supply = strokes.Supply.new()
+    priv room: u64 = 0
     /// The corners of the level's own faces that hide all, or none yet.
     priv level: Vec<Held>
     /// The films of the world and their texels, or none yet, and how many films those are.
@@ -74,7 +78,7 @@ priv fn Card.ready() -> Card needs { Metal } fails { Error } {
     Card {
         device: move device, queue: move queue, library: move library, pipelines: move pipelines, last: move last
         blanks: move blanks, depths: move depths, world: Vec.new_linear(), level: Vec.new_linear()
-        films: Vec.new_linear(), easel: Vec.new_linear(), work: Vec.new_linear()
+        texels: Vec.new_linear(), films: Vec.new_linear(), easel: Vec.new_linear(), work: Vec.new_linear()
     }
 }
 
@@ -127,11 +131,14 @@ pub fn Card.set_quality(mut c: Card, quality: Quality) needs { Metal } fails { E
 
 /// Lets go of all that it has.
 pub fn Card.close(move c: Card) needs { Metal } {
-    let Card { device, queue, library, pipelines, last, blanks, depths, world, level, films, easel, work, .. } = move c
+    let Card {
+        device, queue, library, pipelines, last, blanks, depths, world, texels, level, films, easel, work, ..
+    } = move c
     work.drain_with { move one => one.stop() }
     easel.drain_with { move one => one.let_go() }
     let_go_of(move films)
     let_go_of(move level)
+    let_go_of(move texels)
     let_go_of(move world)
     let_go_of(move depths)
     let_go_of(move blanks)
@@ -144,15 +151,19 @@ pub fn Card.close(move c: Card) needs { Metal } {
 
 /// Draws what `listing` says, which has to be of that world, in a picture of that size and tone, and waits until it's
 /// done. It should be the same listing each time, filled anew: its turns say what has to be copied again. After a
-/// failure it can be tried again, but the last picture is still the one before.
+/// failure it can be tried again, but the last picture is still the one before. The world needs all of its texels.
 pub fn Card.draw(
     mut c: Card, world: render.World, listing: render.Listing, tone: render.Tone, width: u64, height: u64
 ) needs { Metal } fails { Error } {
     let whole = render.Area { left: 0, top: 0, width, height }
     c.begin(width, height)?
     c.add(world, listing, whole, whole)?
+    c.take_all_texels(world)?
     c.finish([(tone, whole)])?
 }
+
+/// How many texels go to the card at a time.
+priv const AT_ONCE: u64 = 1 << 22
 
 /// Starts a picture of several views. It's black where none of them is.
 pub fn Card.begin(mut c: Card, width: u64, height: u64) needs { Metal } fails { Error } {
@@ -186,6 +197,42 @@ priv fn Card.within(c: Card, part: render.Area) -> Option<render.Area> {
     .Some(render.Area {
         width: std.num.min(part.width, width - part.left), height: std.num.min(part.height, height - part.top), ..part
     })
+}
+
+/// The place from which on the card lacks texels of the world, if it does. Before `finish` it has to get them: what
+/// `render.Textures.next` has, one batch after the other, until this is nothing.
+pub fn Card.next_texel(c: Card) -> Option<u64> { if c.texels.is_empty_linear() { .None } else { c.supply.next() } }
+
+pub fn Card.take_texels(mut c: Card, move batch: render.Batch) needs { Metal } fails { Error } {
+    if !(std.os.target() is .MacOs) || c.texels.is_empty_linear() { return }
+    let own = batch
+    let line = c.supply.take(mut own)
+    with_pool() {
+        let list = new_list(c.device, own.texels)?
+        defer Held.let_go(move list)
+        copy_list(c.queue, list, c.texels.view_linear()[0], line * render.LINE, own.texels.len())?
+    }?
+}
+
+/// Takes what it lacks from a world that has all of its texels.
+fn Card.take_all_texels(mut c: Card, world: render.World) needs { Metal } fails { Error } {
+    while c.next_texel() is .Some(place) && world.textures.next(place, AT_ONCE) is .Here(batch) {
+        c.take_texels(batch.clone())?
+    }
+}
+
+/// Has room for all texels of the world. What is there already stays.
+priv fn Card.make_room(mut c: Card, world: render.World, listing: render.Listing) needs { Metal } fails { Error } {
+    c.supply.follow(world, listing)
+    if c.room == c.supply.lines && !c.texels.is_empty_linear() { return }
+    let old = std.mem.replace(mut c.texels, Vec.new_linear())
+    defer let_go_of(move old)
+    c.texels.push_linear(new_room(c.device, c.supply.lines * render.LINE)?)
+    c.room = c.supply.lines
+    let kept = c.supply.next() ?? world.textures.count()
+    if kept > 0 && !old.is_empty_linear() {
+        copy_list(c.queue, old.view_linear()[0], c.texels.view_linear()[0], 0, kept)?
+    }
 }
 
 /// Gives each part of it a tone, and waits until the card has done all of it. What no part has stays black.
@@ -261,7 +308,6 @@ priv fn Card.take_world(mut c: Card, world: render.World, listing: render.Listin
         c.world.push_linear(
             new_list_of_paintings(c.device, [strokes.Painting.of(texture) for texture in world.textures.list])?
         )
-        c.world.push_linear(new_list(c.device, world.textures.texels)?)
         c.world.push_linear(new_list(c.device, world.light)?)
         c.world.push_linear(new_list(c.device, strokes.ways_of(world))?)
         c.world.push_linear(if world.sky is .Some(box) {
@@ -275,6 +321,7 @@ priv fn Card.take_world(mut c: Card, world: render.World, listing: render.Listin
         c.world_turn = listing.world_turn
         c.level_turn = 0
     }
+    c.make_room(world, listing)?
     if c.level_turn != listing.level_turn || c.level.is_empty_linear() {
         let_go_of(std.mem.replace(mut c.level, Vec.new_linear()))
         c.level.push_linear(new_list(c.device, listing.level_corners)?)
@@ -283,9 +330,9 @@ priv fn Card.take_world(mut c: Card, world: render.World, listing: render.Listin
 }
 
 /// The slots of the lists that stay as long as the world does.
-priv const WORLD_LISTS: [u64; 9] = [
-    strokes.CORNERS, strokes.PLATES, strokes.PAINTINGS, strokes.TEXELS, strokes.LIGHT, strokes.WAYS, strokes.SKY
-    strokes.VERTICES, strokes.TIPS
+priv const WORLD_LISTS: [u64; 8] = [
+    strokes.CORNERS, strokes.PLATES, strokes.PAINTINGS, strokes.LIGHT,
+    strokes.WAYS, strokes.SKY, strokes.VERTICES, strokes.TIPS
 ]
 
 /// The slots of those that are new in each frame.
@@ -323,6 +370,7 @@ priv fn Card.paint(
     c.has_parts = true
     brush.put_frame(strokes.frame_of(world, listing, area, c.anisotropy))
     for i in 0..WORLD_LISTS.len() { brush.put_list(c.world.view_linear()[i], WORLD_LISTS[i]) }
+    brush.put_list(c.texels.view_linear()[0], strokes.TEXELS)
     brush.put_list(c.films.view_linear()[0], strokes.FILMS)
     brush.put_list(c.films.view_linear()[1], strokes.FILM_TEXELS)
     for i in 0..FRAME_LISTS.len() { brush.put_list(own.view_linear()[i], FRAME_LISTS[i]) }

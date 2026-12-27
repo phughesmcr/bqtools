@@ -17,4 +17,5 @@ for run in listing.runs {
 - **The structs are laid out as in C**, and every part of them takes four bytes, so there are no gaps. The three numbers of a place take twelve bytes, and not sixteen as in some shader languages.
 - **Depth is `Stand.nearness` divided by the distance ahead**, from 0 far away to 1. It needs 32-bit floats and a range from 0 to 1, or big levels flicker far away.
 - **What stays the same is only read again when it has changed.** `Listing.world_turn` and `Listing.level_turn` go up then.
+- **`Supply` knows which texels a card still lacks.** They come in batches from `world.textures.next`, each only once.
 - **For tests**, `strokes.count_others` counts the pixels of two pictures that aren't about the same, and `strokes.count_strange` leaves out those that only rounding decides. `render.random_stage` has scenes, and `render.drawn_bytes` what they should look like.

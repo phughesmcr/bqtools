@@ -14,7 +14,7 @@ renderer.list(world, scene, width, height, mut listing)     // what is in the pi
 card.draw(world, listing, tone, width, height, mut bytes)?  // red, green, blue and 255 for each pixel, from the top
 ```
 
-`card.begin`, `card.add`, `card.finish` and `card.set_quality` work as in `card`. Everything that can go wrong is an `Error` with a `message`, and then `renderer.draw` still works.
+`card.begin`, `card.add`, `card.next_texel`, `card.take_texels`, `card.finish` and `card.set_quality` work as in `card`. Everything that can go wrong is an `Error` with a `message`, and then `renderer.draw` still works.
 
 - **Nothing is linked.** It looks for `libEGL.so.1` while the program runs. Where that's missing, `Card.open` fails with `NoCard`.
 - **It has no window.** It draws in memory of the card and copies the picture from there, as Blood's `ui` takes no texture from OpenGL.
