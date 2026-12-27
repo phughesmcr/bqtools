@@ -57,7 +57,7 @@ sh trailer/small.sh bqtools-trailer.mp4 bqtools-trailer-small.mp4
 The picture that stands for it is of the last blow. Name another second for another moment:
 
 ```bash
-ffmpeg -ss 58.9 -i bqtools-trailer.mp4 -frames:v 1 -q:v 2 bqtools-trailer.jpg
+ffmpeg -ss 59.0 -i bqtools-trailer.mp4 -frames:v 1 -q:v 2 bqtools-trailer.jpg
 ```
 
 ## The web page and the pictures for links

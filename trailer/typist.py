@@ -53,9 +53,11 @@ with open(out, "w") as file:
         lines[row] = "\t" + typed
         whole = "\n".join(lines)
         if n == 0:
-            tell("textDocument/didOpen", {"textDocument": document | {"languageId": "quakec", "version": 0, "text": whole}})
+            opened = document | {"languageId": "quakec", "version": 0, "text": whole}
+            tell("textDocument/didOpen", {"textDocument": opened})
         else:
-            tell("textDocument/didChange", {"textDocument": document | {"version": n}, "contentChanges": [{"text": whole}]})
+            changed = document | {"version": n}
+            tell("textDocument/didChange", {"textDocument": changed, "contentChanges": [{"text": whole}]})
         # It has looked at the file by the time that it answers this.
         tell("textDocument/hover", {"textDocument": document, "position": {"line": row, "character": 0}}, n + 1)
         for message in answer(n + 1):
