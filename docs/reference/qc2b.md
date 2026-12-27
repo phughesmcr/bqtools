@@ -34,7 +34,7 @@ qc2b prints what you should look at, with its place in the QuakeC. If there's so
 - **A local that may be read before it's set.** QuakeC has there what was left by whatever ran before. The translation starts it at nothing.
 - **An argument that's left out**, which gets nothing. In QuakeC it's whatever the last call had there.
 - **Text that may be set to `""`**, where an `if` asks for it. That counts as set in QuakeC. The translation asks whether there's any text.
-- **A name that a level may ask for, and that had to change.** That's a function that starts with a capital and that nothing calls, or a field with capitals in it.
+- **A name that a level may ask for, and that had to change.** That's a function that starts with a capital and that nothing calls, a field with capitals in it, or a second name for a field.
 - **A function that takes a field, and that nothing calls.** There's no telling which field, so it's left out.
 
 With `--std qcc` it also tells you what id's compiler loses:
@@ -63,7 +63,7 @@ These work, but not always as in QuakeC:
 
 - Classes, an `accessor` with properties, a `union`, `int` and `__variant`
 - Arrays in a function or on an entity
-- A second name for a field, as in `.float t_length = length;`, and `$flush` after a `$frame` line
+- `$flush` after a `$frame` line
 - A field worked out as the game runs, or held in a variable
 - Two function fields compared, a function field set from a variable and then compared, and a function copied between `think` and `use`, `touch` or `blocked`. The field that's set from a variable is only named once nothing else is refused, as it takes longest to find
 - A function variable that starts with a function in it
