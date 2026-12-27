@@ -1,6 +1,6 @@
 # decompile
 
-Turns a finished level back into a map that an editor can open and a compiler can make a level of again, for Quake, Hexen II, Half-Life and Quake II. It takes the level as [bsp](../bsp/README.md) has it, and gives a map as [mapfile](../mapfile/README.md) writes it. It touches no file. [bqlevel](../../apps/bqlevel/README.md#back-to-a-map) is a command around it.
+Turns a finished level back into a map that an editor can open and a compiler can make a level of again, for Quake, Hexen II, Half-Life and Quake II. It takes the level as [bsp](../bsp/README.md) has it, and gives a map as [mapfile](../mapfile/README.md) writes it. It touches no file. [bqlevel](../../docs/reference/bqlevel.md#back-to-a-map) is a command around it.
 
 ```text
 let made = decompile.decompile(level)?      // fails if the level's tree or its entities are damaged

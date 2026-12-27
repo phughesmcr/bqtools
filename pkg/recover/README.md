@@ -1,6 +1,6 @@
 # recover
 
-Turns a compiled program back into QuakeC, and finds out whether two programs do the same. [`bqcvm decompile`](../../apps/bqcvm/README.md#back-into-quakec) is a command around it.
+Turns a compiled program back into QuakeC, and finds out whether two programs do the same. [`bqcvm decompile`](../../docs/reference/bqcvm.md#back-into-quakec) is a command around it.
 
 ```text
 let source = recover.decompile(program) { number => qcvm.usual_name(program, number) }

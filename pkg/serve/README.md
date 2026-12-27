@@ -13,7 +13,7 @@ loop {
 }
 ```
 
-[bqserver](../../apps/bqserver/README.md#a-server-to-play-on) is a server of this kind. Its [hosting.blood](../../apps/bqserver/serve/hosting.blood) has the whole loop, with changes of level.
+[bqserver](../../docs/playing/server.md#start-it) is a server of this kind. Its [hosting.blood](../../apps/bqserver/serve/hosting.blood) has the whole loop, with changes of level.
 
 - **It speaks Quake's protocols 15, 666 and 999.** A server picks one for everyone. In 15, id's own, what has a number too large for it stays unseen. QuakeSpasm 0.97.0 has joined in each.
 - **It speaks QuakeWorld's protocol 28 too**, in the same game, to every client that asks for it. FTEQW's has joined, and ezQuake's hasn't been tried.
@@ -64,7 +64,7 @@ Players of Quake's own protocol get the game's usual looks.
 
 ### Those who only watch
 
-Players of QuakeWorld's protocol can join [to watch](../../PLAYING.md#watching). `maxspectators` says how many: 8 by default, and up to 16. They take no player's place.
+Players of QuakeWorld's protocol can join [to watch](../../docs/playing/with-others.md#watching). `maxspectators` says how many: 8 by default, and up to 16. They take no player's place.
 
 The game's program doesn't know that they're there, so they can't change how a game goes. Everybody reads what they say. What they say to their team, only the others who watch read. In a game where that's too much help, `maxspectators 0` keeps them out.
 

@@ -1,0 +1,70 @@
+[All pages](../README.md) / Developing
+
+# What Blood does here
+
+Where to see each part of [Blood](https://github.com/anomalyco/blood) at work, one source that runs in three ways, and what we ran into.
+
+## By feature
+
+| Feature | A good place to see it |
+|---|---|
+| Effects: `needs` lists everything a function can touch | [bqcvm/cli/commands.blood](../../apps/bqcvm/cli/commands.blood) |
+| Services and layers: `main` provides the real system, tests an imaginary one | [qcvm/machine/console.blood](../../pkg/qcvm/machine/console.blood), [bqcvm/cli/commands_tests.blood](../../apps/bqcvm/cli/commands_tests.blood) |
+| Parallel work: every level at once, with the results in order | [bqserver/cli/check.blood](../../apps/bqserver/cli/check.blood) |
+| `scope`, `fork` and channels: `compile_along` compiles what another core has checked so far | [bqcc/compile.blood](../../apps/bqcc/compile.blood) |
+| Atomics, and a `linear struct`: a ring between two threads that never wait for each other | [speaker/ring.blood](../../pkg/speaker/ring.blood) |
+| Typed errors: `fails`, `?` and `catch` | [bqcvm/cli/open.blood](../../apps/bqcvm/cli/open.blood) |
+| Enums and exhaustive `match` | [qcserver/physics/turn.blood](../../pkg/qcserver/physics/turn.blood), [qcserver/game/outbox.blood](../../pkg/qcserver/game/outbox.blood) |
+| Recursive enums and your own `Show` | [qcvm/machine/expressions_tests.blood](../../pkg/qcvm/machine/expressions_tests.blood) |
+| Generics, traits, and enums that derive their own names | [qcvm/machine/definitions.blood](../../pkg/qcvm/machine/definitions.blood) |
+| A derive of your own: `@derive(Words)` turns a struct into the numbers that a shader reads | [strokes/words.blood](../../pkg/strokes/words.blood) |
+| Value types and borrowing | [qcvm/math/vec3.blood](../../pkg/qcvm/math/vec3.blood), [qcvm/machine/memory.blood](../../pkg/qcvm/machine/memory.blood) |
+| Constant tables | [progs/op.blood](../../pkg/progs/op.blood) |
+| Contracts: `requires` and `ensures` | [qcvm/machine/calls.blood](../../pkg/qcvm/machine/calls.blood), [qcvm/builtins/random.blood](../../pkg/qcvm/builtins/random.blood) |
+| Safe code that is fast: sizes that let the compiler drop bounds checks, and `defer` | [qcvm/machine/loop.blood](../../pkg/qcvm/machine/loop.blood) |
+| Budgets: a test that fails if the interpreter allocates | [qcvm/machine/run_tests.blood](../../pkg/qcvm/machine/run_tests.blood) |
+| Fuzzing: damaged files never crash it | [progs/load_tests.blood](../../pkg/progs/load_tests.blood), [qcserver/world/level_tests.blood](../../pkg/qcserver/world/level_tests.blood) |
+| Property tests: random programs against Blood's own answers | [qcvm/machine/expressions_tests.blood](../../pkg/qcvm/machine/expressions_tests.blood), [bench/transpiled_tests.blood](../../bench/transpiled_tests.blood) |
+
+## One source, three ways to run
+
+[hello.blood](../../examples/hello/hello.blood) runs natively, as WebAssembly, and on Quake's virtual machine:
+
+```bash
+blood run hello.main
+
+blood build hello.main --target wasm32-wasip1 -o hello.wasm
+node --no-warnings examples/wasi.mjs hello.wasm
+
+./bqcc examples/hello/hello.blood -o hello.dat
+./bqcvm run hello.dat play
+```
+
+## Bounds checks that cost nothing
+
+This is how [the virtual machine](../../pkg/qcvm/machine/loop.blood) subtracts:
+
+```rust
+.SubF => globals.set_float(c, globals.float(a) - globals.float(b))
+```
+
+`a`, `b` and `c` come from the bytecode, so Blood checks each access. They are 16-bit numbers and `globals` has room for all of those, so the compiler can leave the checks out. On arm64 this is left:
+
+```asm
+ldr  s0, [x22, x20, lsl #2]
+ldr  s1, [x22, x10, lsl #2]
+fsub s0, s0, s1
+str  s0, [x22, x9, lsl #2]
+```
+
+## Bugs that shrink
+
+[A test](../../pkg/qcvm/machine/expressions_tests.blood) makes up arithmetic, and the virtual machine has to agree with Blood. Swap `a` and `b` in the line above and run `blood test -k "expressions come"`. The test fails, and shrinks the failure to `(0.25 - 0.0)`.
+
+## Notes on Blood 0.0.24
+
+We ran into these while writing this, and tried each on that version:
+
+- **A function that stores itself in a field passes `blood check` but doesn't build.** The build stops with `bad_callback`. QuakeC does this often: a function called `pump_think` sets `self.think = pump_think` to run again. `qc2b` writes a second function that calls the first, and stores that.
+- **Functions can't be compared.** `==` on a field that holds one is refused with `trait_impl`. Quake asks whether `self.touch == Demon_JumpTouch`, so the translation keeps a `bool` beside the field.
+- **Tail calls aren't guaranteed**, so the interpreter is a loop around a `match`.

@@ -1,6 +1,6 @@
 # play
 
-A game with somebody who plays it: keys, console, menu, saved games, view and sound, but no screen or speakers. [bqwindow](../../apps/bqwindow/README.md) puts it in a window, [bqclient](../../apps/bqclient/README.md) in a terminal and [bqweb](../../apps/bqweb/README.md) in a web page. [engine](../engine/README.md) runs the game below it. For players, there's [a manual](../../PLAYING.md).
+A game with somebody who plays it: keys, console, menu, saved games, view and sound, but no screen or speakers. [bqwindow](../../apps/bqwindow/README.md) puts it in a window, [bqclient](../../apps/bqclient/README.md) in a terminal and [bqweb](../../apps/bqweb/README.md) in a web page. [engine](../engine/README.md) runs the game below it. For players, there's [a manual](../../docs/README.md#playing).
 
 ```text
 provide { std.sys.Host, std.tasks.PoolTasks, play.Printed.Console } {
@@ -61,7 +61,7 @@ messages ─▶ a listener ─▶ Told ─▶ Queue, on time ────┘    
 
 ## Differences
 
-These are from FTEQW, where no other engine is named. [bqwindow](../../apps/bqwindow/README.md#differences) has those of the mouse, the gamepad and the window, [sound](../sound/README.md#differences) those of the sound, and [qcclient](../qcclient/README.md#differences) those of mods' own programs.
+These are from FTEQW, where no other engine is named. [bqwindow](../../docs/playing/from-other-engines.md#differences) has those of the mouse, the gamepad and the window, [sound](../sound/README.md#differences) those of the sound, and [qcclient](../qcclient/README.md#differences) those of mods' own programs.
 
 **The view**
 
@@ -158,4 +158,4 @@ These are from FTEQW, where no other engine is named. [bqwindow](../../apps/bqwi
 - Its music is in MIDI files, which only play on a Mac, with [the system's synthesiser](../midi/README.md). A recording in the folder `music` with the name of the notes comes first, such as `casa1.ogg`. Without either, the level gets its CD track.
 - In a terminal that can't tell when a key goes up, a page to read stays for four seconds.
 
-Levels of [Quake II and Half-Life](../../PLAYING.md#quake-ii-and-half-life) are for looking around in, with [wander](../wander/README.md#how-it-differs-from-the-games). The configs in those games' folders don't run, since they are for other commands.
+Levels of [Quake II and Half-Life](../../docs/playing/other-games.md#quake-ii-and-half-life) are for looking around in, with [wander](../wander/README.md#how-it-differs-from-the-games). The configs in those games' folders don't run, since they are for other commands.

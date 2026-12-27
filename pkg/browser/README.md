@@ -1,6 +1,6 @@
 # browser
 
-Finds games to join, for a list of servers: on the network at home, and through masters, which know QuakeWorld's servers everywhere. [`bqserver find`](../../apps/bqserver/README.md#who-else-plays) is this in a terminal.
+Finds games to join, for a list of servers: on the network at home, and through masters, which know QuakeWorld's servers everywhere. [`bqserver find`](../../docs/reference/bqserver.md#who-else-plays) is this in a terminal.
 
 ```rust
 let search = browser.Browser.new()

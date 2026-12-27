@@ -2,7 +2,7 @@
 
 A virtual machine for Quake's game code, as a library. It loads a `progs.dat` and runs its functions. [bqcvm](../../apps/bqcvm/README.md) is a command around it, and [qcserver](../qcserver/README.md) a server on top of it, which can run whole levels.
 
-To learn Blood from it, [take the tour](../../TOUR.md).
+To learn Blood from it, [take the tour](../../docs/developing/tour.md).
 
 ## Using it
 

@@ -1,0 +1,111 @@
+[All pages](../README.md) / Developing
+
+# Packages
+
+What each package is for. They're in [pkg/](../../pkg/), and each has a README with an example and what it does differently. The [programs](../reference/programs.md) in [apps/](../../apps/) are built from them.
+
+## QuakeC
+
+| | |
+|---|---|
+| [quakec](../../pkg/quakec/README.md) | Parses, checks and writes QuakeC |
+| [progs](../../pkg/progs/README.md) | Reads, checks and writes compiled programs |
+| [qcvm](../../pkg/qcvm/README.md) | Runs them: the virtual machine |
+| [recover](../../pkg/recover/README.md) | Turns a program back into QuakeC, and compares two programs |
+| [qc](../../pkg/qc/README.md) | Stands in for the engine when a game in Blood is tested |
+
+## Levels
+
+| | |
+|---|---|
+| [mapfile](../../pkg/mapfile/README.md) | Reads and writes the `.map` files of editors |
+| [mapc](../../pkg/mapc/README.md) | Turns a map into a level |
+| [vis](../../pkg/vis/README.md) | Works out what can be seen from where |
+| [light](../../pkg/light/README.md) | Works out the light |
+| [bsp](../../pkg/bsp/README.md) | Reads and writes levels |
+| [decompile](../../pkg/decompile/README.md) | Turns a level back into a map |
+| [nav](../../pkg/nav/README.md) | Finds ways through a level, by the re-release's files for its bots |
+| [olden](../../pkg/olden/README.md) | Lets the map tools take the options of older ones |
+
+## The game
+
+| | |
+|---|---|
+| [qcserver](../../pkg/qcserver/README.md) | Runs a level: physics, monsters and players |
+| [engine](../../pkg/engine/README.md) | Takes a game from level to level, and saves it |
+| [play](../../pkg/play/README.md) | Adds a player to it, for any screen |
+| [qcclient](../../pkg/qcclient/README.md) | Runs a mod's own status bar, view and menu |
+| [live](../../pkg/live/README.md) | Compiles a game's code after each change, for a game that goes on with it |
+| [console](../../pkg/console/README.md) | Commands, settings and key bindings |
+| [wander](../../pkg/wander/README.md) | A small game for looking around in levels of Quake II and Half-Life |
+
+## Picture
+
+| | |
+|---|---|
+| [render](../../pkg/render/README.md) | Draws a level in software, on every core |
+| [strokes](../../pkg/strokes/README.md) | Prepares the same picture for any graphics card |
+| [card](../../pkg/card/README.md) | Draws with the graphics card of a Mac, with Metal |
+| [reel](../../pkg/reel/README.md) | Has the steps and the shaders for OpenGL ES 3 and WebGL 2 |
+| [gles](../../pkg/gles/README.md) | Draws with a graphics card on Linux, with OpenGL ES 3 |
+| [models](../../pkg/models/README.md) | Reads monsters, items, sprites and the palette |
+| [particles](../../pkg/particles/README.md) | Moves sparks, blood, smoke and splashes |
+
+## Sound
+
+| | |
+|---|---|
+| [sound](../../pkg/sound/README.md) | Mixes what a player hears |
+| [vorbis](../../pkg/vorbis/README.md), [mp3](../../pkg/mp3/README.md) | Read music from Ogg Vorbis and MP3 files |
+| [midi](../../pkg/midi/README.md) | Plays MIDI music with a Mac's synthesiser |
+| [speaker](../../pkg/speaker/README.md) | Sends sound to the speakers |
+
+## Network
+
+| | |
+|---|---|
+| [protocol](../../pkg/protocol/README.md) | The messages of Quake's servers and players |
+| [qw](../../pkg/qw/README.md) | The messages of QuakeWorld, and a player's side of the connection |
+| [net](../../pkg/net/README.md) | Connections for Quake's protocol |
+| [serve](../../pkg/serve/README.md) | Opens a game to players on other machines, in both protocols |
+| [movement](../../pkg/movement/README.md) | Moves a QuakeWorld player, the same way on both sides |
+| [browser](../../pkg/browser/README.md) | Finds games to join |
+| [demo](../../pkg/demo/README.md) | Reads and writes recorded games |
+
+## Input
+
+| | |
+|---|---|
+| [mouse](../../pkg/mouse/README.md) | Holds the pointer in the window, and measures how far the mouse moves |
+| [keyboard](../../pkg/keyboard/README.md) | Says where each letter is on the player's keyboard |
+| [gamepad](../../pkg/gamepad/README.md) | Reads gamepads, and shakes them |
+| [grip](../../pkg/grip/README.md) | What a gamepad's buttons and sticks do in a game |
+
+## Files
+
+| | |
+|---|---|
+| [disk](../../pkg/disk/README.md) | Finds, reads and saves a game's files, also in PAK and ZIP archives |
+| [shelf](../../pkg/shelf/README.md) | Finds the Quake, the mods and the levels on a computer |
+| [tool](../../pkg/tool/README.md) | What our tools for the command line share |
+| [wad](../../pkg/wad/README.md) | Reads and writes WAD files |
+| [pictures](../../pkg/pictures/README.md) | Reads TGA, PCX, PNG and JPEG |
+| [words](../../pkg/words/README.md) | Splits text into words and numbers, as the engines do |
+| [sums](../../pkg/sums/README.md) | The checksums by which engines compare files |
+| [loader](../../pkg/loader/README.md) | Finds the system's libraries for the packages that call them |
+| [slot](../../pkg/slot/README.md) | Changes what lies in an `Option`, without a copy of it |
+
+## Rules
+
+There's no C of our own. The packages for devices and graphics cards call the system from Blood, and no other package here uses a raw pointer. [vendor/](../../vendor) has copies of three libraries by others: [Blood's parser](../../vendor/blood_syntax/NOTICE.md), a [Vorbis](../../vendor/bloodmpeg/NOTICE.md) and an [MP3](../../vendor/mp3dec/NOTICE.md) decoder.
+
+## Examples
+
+| | |
+|---|---|
+| [hop](../../examples/hop/README.md) | A small mod with all the parts of a large one, step by step |
+| [hello](../../examples/hello/README.md) | The smallest program, in QuakeC and in Blood |
+| [lamps](../../examples/lamps/README.md) | A light switch, translated there and back |
+| [tour](../../examples/tour/README.md) | The parts of Blood that run on Quake's virtual machine |
+| [slice](../../examples/slice/README.md) | A door and a dog from Quake, translated by hand |
+| [horde](../../examples/horde/README.md) | A complete mod in Blood: ten waves of monsters |
