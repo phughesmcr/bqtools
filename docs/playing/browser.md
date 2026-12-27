@@ -32,6 +32,8 @@ Hold it sideways. The left thumb is a stick, with its middle where the thumb lan
 
 The right thumb is a mouse to the game, and the view goes exactly as far as it does. **Mouse speed** in the menu, or [`sensitivity`](controls.md#the-mouse), says how far that is. It begins at 1 on a phone or a tablet, where a swipe over the whole width turns you half round. The left thumb and the buttons are [a gamepad](gamepads.md#settings). Typing takes a keyboard.
 
+There, the finer pictures of a game also have half their width and height, as [`gl_picmip`](picture.md#the-window-and-the-view) begins at 1. A phone closes a page that takes too much memory.
+
 The picture has at most two pixels for each of the page's, and gets fewer if the phone can't keep up. In a simulated phone in Chrome, with the processor slowed down six times, Horde had 60 pictures a second. The graphics card was still the Mac's.
 
 ## What's kept
