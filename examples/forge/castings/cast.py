@@ -12,8 +12,7 @@ files:
   green up.
 
 Places are as Quake has them: x is ahead, y to the left and z up, in units. Only left limbs are here, as forge mirrors
-them.
-automata.py, guns.py and founder.py have the shapes.
+them. The shapes are in automata.py, guns.py and founder.py.
 """
 
 import math
@@ -38,6 +37,7 @@ REACHES = {'caster': 2.2, 'hammer': 2.2}
 
 
 def to_object(name, bm, material):
+    """Puts a shape into the scene."""
     mesh = bpy.data.meshes.new(name)
     bm.to_mesh(mesh)
     body = bpy.data.objects.new(name, mesh)
@@ -88,6 +88,7 @@ def shader(only_stuff):
 
 
 def unwrap(bodies, size):
+    """Lays the surfaces of all parts side by side on one skin."""
     bpy.ops.object.select_all(action='DESELECT')
     for body in bodies:
         body.select_set(True)
@@ -102,6 +103,7 @@ def unwrap(bodies, size):
 
 
 def bake(name, parts, folder):
+    """Makes the three files of a body."""
     size = SIZES.get(name, SIZE)
     bpy.ops.wm.read_factory_settings(use_empty=True)
     scene = bpy.context.scene
@@ -145,6 +147,7 @@ def save(path, pixels, size):
 
 
 def baked(node, coarse, fine, material, samples, size, kind='EMIT'):
+    """What each spot of the coarse shapes' skin sees of the fine ones, as rows of red, green, blue and alpha."""
     reach = REACHES.get(bpy.context.scene.name, 1.0)
     bpy.context.scene.cycles.samples = samples
     image = bpy.data.images.new('baked', size, size, alpha=False, float_buffer=True)
@@ -173,6 +176,7 @@ def baked(node, coarse, fine, material, samples, size, kind='EMIT'):
 
 
 def write_obj(path, name, parts, bodies, size):
+    """Writes the coarse shapes, each as an `o` with its point `p`. Places on the skin are in texels."""
     lines = [f'# {name}, cast by cast.py. Change it there.']
     places, spots, ways = 0, 0, 0
     for part, body in zip(parts, bodies):

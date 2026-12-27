@@ -115,11 +115,13 @@ class Part:
 
 
 def around(radius, z, count, start=0.0, middle=(0.0, 0.0)):
+    """So many places on a circle at that height. `start` is how much of a turn the first one is along."""
     turns = [(start + i / count) * math.tau for i in range(count)]
     return [(middle[0] + radius * math.cos(t), middle[1] + radius * math.sin(t), z) for t in turns]
 
 
 def bar(foot, top, radius):
+    """Builds a rod from one place to another, for `Part.add`."""
     foot, top = Vector(foot), Vector(top)
 
     def build(bm, _):
