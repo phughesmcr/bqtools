@@ -51,7 +51,8 @@ for archive in bqtools-*"$version"*; do
     case $archive in
     *.zip) unzip -q "$archive" -d "$work/$name" ;;
     *)
-        if tar -tvzf "$archive" | grep -qw "$(id -un)"; then fail "$archive names who packed it"; fi
+        # They all belong to root, who may be the one that packs them.
+        if [ "$(id -un)" != root ] && tar -tvzf "$archive" | grep -qw "$(id -un)"; then fail "$archive names who packed it"; fi
         tar -xzf "$archive" -C "$work/$name"
         ;;
     esac
