@@ -20,9 +20,14 @@ const IS_OVER = 1;
 const WANTS_MOUSE = 2;
 const WANTS_SCREEN = 4;
 
-/// The files of LibreQuake that lie beside the page. Without music it plays too.
-const FREE_PAKS = ["id1/pak0.pak", "id1/pak1.pak"];
-const FREE_MUSIC = [2, 3, 4, 5, 6, 7, 8, 9, 10, 11].map(track => `id1/music/track${String(track).padStart(2, "0")}.ogg`);
+/// The games that lie beside the page: our own, and LibreQuake if whoever made the page had one. It plays without its music too.
+const HORDE = { name: "Horde", shelf: "horde", files: ["horde/pak0.pk3"], music: [] };
+const LIBREQUAKE = {
+    name: "LibreQuake",
+    shelf: "free",
+    files: ["id1/pak0.pak", "id1/pak1.pak"],
+    music: [2, 3, 4, 5, 6, 7, 8, 9, 10, 11].map(track => `id1/music/track${String(track).padStart(2, "0")}.ogg`),
+};
 
 /// Writes a letter that the game's font lacks in the middle of its place, with a shadow, as the game's have a dark edge.
 function write(context, { x, y, width, height, colour, letter }) {
@@ -311,6 +316,8 @@ class Page {
         this.took = 0;
         this.wantsMouse = false;
         this.wantsScreen = false;
+        // A phone or a tablet has no such pointer, unless somebody plugged one in.
+        this.element("no-mouse").hidden = matchMedia("(any-pointer: fine)").matches;
         this.listenToPlayer();
         this.lookForFreeGame();
     }
@@ -321,8 +328,9 @@ class Page {
 
     /// A link can name a level, as in `?level=e1m1`. It opens at once if LibreQuake is here.
     async lookForFreeGame() {
-        const isHere = (await fetch(FREE_PAKS[0], { method: "HEAD" }).catch(() => ({ ok: false }))).ok;
+        const isHere = (await fetch(LIBREQUAKE.files[0], { method: "HEAD" }).catch(() => ({ ok: false }))).ok;
         this.element("free").hidden = this.element("free-says").hidden = !isHere;
+        this.element("free-gets").hidden = isHere;
         const level = new URLSearchParams(location.search).get("level");
         if (isHere && level !== null) this.play([], [], level);
     }
@@ -375,8 +383,8 @@ class Page {
         }));
     }
 
-    /// Plays a game with these files. One that lacks Quake itself gets LibreQuake for that.
-    async play(files, mods, level) {
+    /// Plays a game with these files. If they lack a game itself, `free` is the one for that, from beside the page.
+    async play(files, mods, level, free = LIBREQUAKE) {
         // Whoever starts another game meanwhile wants that one.
         const start = this.latest = {};
         try {
@@ -394,13 +402,13 @@ class Page {
                 game.put(`/quake/${place}`, new Uint8Array(await file.arrayBuffer()));
             }
             if (!isOwn) {
-                for (const path of FREE_PAKS) {
-                    const bytes = await fetchFile(path, share => this.wait(`Loading ${path} of LibreQuake`, share));
-                    if (bytes === undefined) throw new Error("This needs Quake too, and LibreQuake isn't here. Drop the folder that has both in it.");
+                for (const path of free.files) {
+                    const bytes = await fetchFile(path, share => this.wait(`Loading ${free.name}`, share));
+                    if (bytes === undefined) throw new Error(`This needs Quake too, and ${free.name} isn't here. Drop the folder that has both in it.`);
                     game.put(`/quake/${path}`, bytes);
                 }
             }
-            const cupboard = await Cupboard.open(isOwn ? "own" : "free").catch(() => undefined);
+            const cupboard = await Cupboard.open(isOwn ? "own" : free.shelf).catch(() => undefined);
             this.element("lost").hidden = cupboard !== undefined;
             for (const [path, bytes] of await cupboard?.all() ?? []) game.put(path, bytes);
             this.wait("Starting");
@@ -417,7 +425,7 @@ class Page {
             this.element("door").hidden = true;
             requestAnimationFrame(() => this.goOn(game));
             this.keepOften(game);
-            if (!isOwn) this.fetchMusic(game);
+            if (!isOwn) this.fetchMusic(game, free);
         } catch (error) {
             if (this.latest === start) this.openDoor(error.message);
         }
@@ -434,8 +442,8 @@ class Page {
     }
 
     /// The music comes while the game goes on already.
-    async fetchMusic(game) {
-        for (const path of FREE_MUSIC) {
+    async fetchMusic(game, { music }) {
+        for (const path of music) {
             const bytes = await fetchFile(path).catch(() => undefined);
             if (bytes === undefined || this.game !== game) return;
             game.put(`/quake/${path}`, bytes);
@@ -534,8 +542,9 @@ class Page {
         if (wantsMouse) this.holdMouse(); else if (document.pointerLockElement) document.exitPointerLock();
     }
 
-    /// A browser gives the mouse only soon after a click or a key. If it doesn't, the next click asks again.
-    holdMouse() { Promise.resolve(document.body.requestPointerLock()).catch(() => {}); }
+    /// A browser gives the mouse only soon after a click or a key. If it doesn't, the next click asks again. That on a phone has
+    /// none to give.
+    holdMouse() { Promise.resolve(document.body.requestPointerLock?.()).catch(() => {}); }
 
     readPad(game) {
         // A pad says what it does to every page, so one that's behind others doesn't listen.
@@ -555,6 +564,7 @@ class Page {
     }
 
     listenToPlayer() {
+        this.element("horde").onclick = () => this.play([], [], "", HORDE);
         this.element("free").onclick = () => this.play([], [], "");
         for (const id of ["folder", "files"]) {
             this.element(id).onclick = () => {

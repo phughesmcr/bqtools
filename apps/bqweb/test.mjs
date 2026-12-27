@@ -1,6 +1,7 @@
-// Plays a level in bqweb.wasm without a browser: node apps/bqweb/test.mjs bqweb.wasm PROGRAM LEVEL
+// Plays a level in bqweb.wasm without a browser: node apps/bqweb/test.mjs bqweb.wasm PROGRAM LEVEL HORDE
 //
-// It needs no files of Quake. Any compiled program and level will do, such as those of examples/horde.
+// It needs no files of Quake. Any compiled program and level will do, such as those of examples/horde. HORDE is the archive that the
+// page has that game in.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 
@@ -8,7 +9,7 @@ import { readFile } from "node:fs/promises";
 const page = await readFile(new URL("bqweb.js", import.meta.url), "utf8");
 const { Game } = await import(`data:text/javascript,${encodeURIComponent(page)}`);
 
-const [wasm, program, level] = await Promise.all(process.argv.slice(2, 5).map(path => readFile(path)));
+const [wasm, program, level, horde] = await Promise.all(process.argv.slice(2, 6).map(path => readFile(path)));
 const module = await WebAssembly.compile(wasm);
 assert.deepEqual(WebAssembly.Module.imports(module), [], "the module asks the page for nothing");
 
@@ -86,6 +87,16 @@ assert.ok(later.text("copy", later.table).length > 0, "and its text can be copie
 for (const letter of "quit") press(later, `Key${letter.toUpperCase()}`, letter);
 press(later, "Enter");
 assert.ok(goOn(later, 2).isOver, "quit ends the game");
+
+// Our own game begins as soon as it's there, without a menu.
+const own = await Game.load(module);
+own.put("/quake/horde/pak0.pk3", new Uint8Array(horde));
+own.start([], "", now);
+const begun = goOn(own, 60);
+assert.ok(begun.wantsMouse && !begun.isOver && begun.sheets.some(({ sheet }) => sheet === VIEW), "Horde begins");
+press(own, "F6");
+goOn(own, 2);
+assert.ok([...own.kept(now)].some(([path]) => path === "/saves/bqtools/horde/quick.sav"), "and keeps its saves apart");
 
 assert.deepEqual(game.sort(["Quake/id1/pak0.pak", "Quake/quake.exe", "new.bsp"]), ["id1/pak0.pak", "", "id1/maps/new.bsp"]);
 assert.equal(game.base(new Uint8Array(level.subarray(0, 160))), "id1");

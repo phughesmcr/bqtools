@@ -1,6 +1,7 @@
 #!/bin/sh
-# Makes a folder with a page that plays Quake: bqweb-page, in the folder that it runs in. With the folder of a LibreQuake, the
-# one that has id1 in it, that game goes in as well, with its licences.
+# Makes a folder with a page that plays Quake: bqweb-page, in the folder that it runs in. Our own game, Horde, goes in as
+# examples/horde/make.sh makes it. With the folder of a LibreQuake, the one that has id1 in it, that game does too, with its
+# licences.
 #
 #     sh apps/bqweb/page.sh [LIBREQUAKE]
 set -eu
@@ -14,9 +15,17 @@ if [ -n "$free" ] && ! [ -f "$free/id1/docs/COPYING" ]; then
     exit 1
 fi
 
-mkdir -p "$page"
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+sh "$root/examples/horde/make.sh" "$work/horde"
+(cd "$root" && blood build bqpack.main -o "$work/bqpack")
+
+mkdir -p "$page/horde"
+# One small file loads faster than a hundred.
+"$work/bqpack" make "$page/horde/pak0.pk3" "$work/horde"
 (cd "$root" && blood build bqweb --emit cdylib --target wasm32-unknown-unknown -o "$page/bqweb.wasm")
 cp "$root/apps/bqweb/index.html" "$root/apps/bqweb/bqweb.js" "$root/apps/bqweb/card.js" "$page/"
+cp "$root/assets/bqtools.svg" "$root/assets/icon.svg" "$root/assets/page.jpg" "$page/"
 sh "$root/release/papers.sh" "$page"
 
 if [ -n "$free" ]; then

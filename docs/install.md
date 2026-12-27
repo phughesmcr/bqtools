@@ -10,7 +10,7 @@ The [releases page](https://github.com/phughesmcr/bqtools/releases) has three th
 |---|---|---|
 | `bqtools-game-0.1.0-…` | Players | **bqwindow**, which plays Quake and Hexen II in a window |
 | `bqtools-cli-0.1.0-…` | Modders and mappers | [The tools](reference/programs.md) for the command line, the server, and **bqclient**, which plays in a terminal |
-| `bqtools-web-0.1.0.zip` | Your own website | [The page](playing/browser.md) that plays in a browser, without a game in it |
+| `bqtools-web-0.1.0.zip` | Your own website | [The page](playing/browser.md) that plays in a browser, with Horde, our own game, in it |
 
 The first two are there for these systems:
 
@@ -20,7 +20,7 @@ The first two are there for these systems:
 | `linux-x86_64` | Linux on a processor with AVX2: Intel's since 2013, AMD's since 2015 |
 | `linux-arm64` | Linux on Armv8.2 with the dot product, which a Raspberry Pi 5 has, and a 4 hasn't |
 
-Quake's own files aren't included. [Start playing](playing/start.md) says where bqtools finds yours, and where to get a game that's free.
+The first and the last have Horde in them, a small game of ours. Quake's own files aren't included. [Start playing](playing/start.md) says where bqtools finds yours, and where to get a game that's free.
 
 ## The game on a Mac
 

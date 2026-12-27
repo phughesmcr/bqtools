@@ -77,7 +77,8 @@ for archive in bqtools-*"$version"*; do
         "$cli/bqbsp" "$root/examples/horde/arena.map" -o "$work/arena.bsp" > "$work/log" 2>&1
         "$cli/bqvis" "$work/arena.bsp" > "$work/log"
         "$cli/bqlight" "$work/arena.bsp" > "$work/log"
-        node --no-warnings "$root/apps/bqweb/test.mjs" "$work/$name/$name/bqweb.wasm" "$work/horde.dat" "$work/arena.bsp"
+        page=$work/$name/$name
+        node --no-warnings "$root/apps/bqweb/test.mjs" "$page/bqweb.wasm" "$work/horde.dat" "$work/arena.bsp" "$page/horde/pak0.pk3"
         ;;
     esac
     echo "$archive is fine"
