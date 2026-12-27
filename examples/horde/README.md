@@ -4,7 +4,16 @@ A complete mod for Quake, written in Blood: hold out for ten waves of monsters, 
 
 The commands here are for the repository's root.
 
-## Play it
+## Play it without Quake
+
+`bqwindow` offers it to whoever has no Quake: press Enter on the first page. The downloads have it beside the program. From the source, one command makes it, and the folder `horde` that comes out is a whole game: the program, and [arena.map](arena.map) as its first level.
+
+```bash
+sh examples/horde/make.sh
+./bqwindow
+```
+
+## Play it with Quake
 
 It takes the registered version of Quake, since the original engine turns mods away without it. Compile the game:
 
