@@ -88,11 +88,12 @@ We tried it on Ubuntu 24.04 in a container, with X11 and with Wayland, and not o
 ## Archives to hand out
 
 ```bash
-sh release/build.sh         # all that this computer can make
-sh release/build.sh game    # the game alone: bqtools.app on a Mac, an archive on Linux
+sh release/build.sh         # the game, the tools and the web page
+sh release/build.sh game    # one of them: game, cli or web
+sh release/check.sh         # tries what came out
 ```
 
-They go into `dist/`, and [Get the programs](install.md) says how to install them. A Mac opens an app that it built itself without a warning. An archive made on Linux needs a glibc as new as that of the computer that made it.
+They go into `dist/`, and [Get the programs](install.md) says how to install them. The web page takes `zip` too. A Mac opens an app that it built itself without a warning. An archive made on Linux needs a glibc as new as that of the computer that made it.
 
 ## Change the code
 

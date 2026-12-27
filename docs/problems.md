@@ -93,3 +93,5 @@ Blood keeps what it has worked out in `~/.cache/blood`. [CONTRIBUTING.md](../CON
 ## Tell us
 
 If it's none of these, [open an issue](https://github.com/phughesmcr/bqtools/issues/new/choose). The command, what it printed and the version help most. In the game, `condump` writes what the console has said into a file. Please don't attach Quake's own files.
+
+If a file or a player can crash a program or do harm, [report that in private](../SECURITY.md).

@@ -37,7 +37,7 @@ These stand for something from the start:
 | `__FILE__`, `__LINE__`, `__LINESTR__` | The file and the line that they're used in, the last one as text |
 | `__FUNC__`, `__func__` | The name of the function, as text |
 | `__DATE__`, `__TIME__` | When the program was compiled, such as `"Fri 04 Jul 1997"` and `"12:00"`. The time is UTC |
-| `__QCCVER__` | `"bqcc 0.1.0"` |
+| `__QCCVER__` | `"bqcc "` and its version |
 | `__NULL__` | None of any type |
 | `FTEQCC`, `__FTEQCC__` | Nothing, but they're defined for an `#ifdef`, as the source that asks for `fteqcc` works here too |
 

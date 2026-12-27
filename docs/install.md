@@ -18,7 +18,7 @@ The first two are there for these systems:
 |---|---|
 | `macos-arm64` | macOS 15 or later on Apple silicon |
 | `linux-x86_64` | Linux on a processor with AVX2: Intel's since 2013, AMD's since 2015 |
-| `linux-arm64` | Linux on Armv8.2 or later, such as a Raspberry Pi 5, but not a 4 |
+| `linux-arm64` | Linux on Armv8.2 with the dot product, which a Raspberry Pi 5 has, and a 4 hasn't |
 
 Quake's own files aren't included. [Start playing](playing/start.md) says where bqtools finds yours, and where to get a game that's free.
 
@@ -26,7 +26,7 @@ Quake's own files aren't included. [Start playing](playing/start.md) says where 
 
 Unpack the archive, and move `bqtools.app` where you like: into `Applications`, or beside `id1`, whose Quake it then takes first.
 
-Apple hasn't checked it, so a Mac doesn't open it at first. Open Anyway in System Settings, under Privacy & Security, starts it.
+The first time, macOS asks whether to open it, as you downloaded it. If it refuses, choose Open Anyway in System Settings, under Privacy & Security.
 
 ## The game on Linux
 
@@ -39,7 +39,7 @@ tar -xzf bqtools-game-*-linux-*.tar.gz -C ~/.local
 
 To remove it, delete the files that `tar -tzf` lists.
 
-It needs a Vulkan driver, and glibc 2.38 or later, as Ubuntu 24.04 and Debian 13 have. Most desktops have the other libraries. On an Ubuntu without a desktop, this gets them:
+It needs a Vulkan driver, and glibc 2.36 or later, as Ubuntu 24.04 and Debian 12 have. Most desktops have the other libraries. On an Ubuntu without a desktop, this gets them:
 
 ```bash
 sudo apt install libwayland-client0 libxkbcommon0 libxcb1 libxcb-randr0 libharfbuzz0b libfontconfig1 libfreetype6 \
@@ -60,3 +60,5 @@ The commands that name something in `examples/` need [the repository](https://gi
 shasum -a 256 -c SHA256SUMS --ignore-missing    # on a Mac
 sha256sum -c SHA256SUMS --ignore-missing        # on Linux
 ```
+
+[The changelog](../CHANGELOG.md) says how to see who built a file, and what each version brings.

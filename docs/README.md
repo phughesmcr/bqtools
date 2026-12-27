@@ -88,4 +88,4 @@ How to play, make mods and levels, and change the code. New here? The [front pag
 
 - [What's different on purpose](differences.md) from other tools and engines
 - [Roadmap](roadmap.md): what comes next
-- [Releases](https://github.com/phughesmcr/bqtools/releases), with what changed in each
+- [Changelog](../CHANGELOG.md): what each version brings

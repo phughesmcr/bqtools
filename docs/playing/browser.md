@@ -27,7 +27,7 @@ Saves and settings stay in the browser's storage, for this page alone. They're g
 
 ## LibreQuake's licence
 
-LibreQuake isn't in this repository. Its models, textures, sounds and levels are under the BSD licence with three clauses, and its game code and `pop.lmp` under the GPL, version 2. Both let you pass it on if the notices come along. So the script copies `id1/docs` as well, and doesn't work without it. If you put the folder on a public server, leave those files there, and our `LICENSE` and `COPYRIGHT` too.
+LibreQuake isn't in this repository. Its models, textures, sounds and levels are under the BSD licence with three clauses, and its game code and `pop.lmp` under the GPL, version 2. Both let you pass it on if the notices come along. So the script copies `id1/docs` as well, and doesn't work without it. If you put the folder on a public server, leave those files there, and our `LICENSE`, `COPYRIGHT` and `NOTICES.txt` too.
 
 ## What draws the level
 
