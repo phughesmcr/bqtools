@@ -97,7 +97,7 @@ pub fn func_pump(mut w: World, me: qc.Entity) {
 | `a = b && c;` | With `--std qcc`, `a = b`, which is what it means to id's compiler |
 | `for (i = 0; i < 4; i++)` | `for i in 0..4`, if it counts to a known number, nothing else changes `i`, and nothing reads it afterwards. Otherwise a `while`, with the step before each `continue` too |
 | `switch` on flags, text or one of the engine's enums | `match`, if each label is known and there once. A `case` that runs on has the next one's statements too |
-| `switch` on any other `float` | `if` and `else if`: Blood doesn't match an `f32` |
+| `switch` on any other `float`, or with a `case 1 .. 3` | `if` and `else if`: Blood doesn't match an `f32` |
 | `a ? b : c` | `if a { b } else { c }`, which works out only the side it takes |
 | `x += 2`, `x++` | `x += 2.0`, `x += 1.0`. Where a statement goes on to use what `x++` gives, a `let` before it keeps the old value |
 | `bprint ("$qc_entered", self.netname)`, which is `#0:ex_bprint` | `w.engine.bprint_localized("$$qc_entered", [w.ents[me].netname.clone()])` |
