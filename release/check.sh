@@ -18,7 +18,9 @@ fail() {
 }
 
 has_horde() {
-    for file in progs.dat maps/start.bsp; do [ -s "$1/$file" ] || fail "$name has no $file of horde"; done
+    for file in progs.dat maps/start.bsp maps/start.lit maps/start.lux; do
+        [ -s "$1/$file" ] || fail "$name has no $file of horde"
+    done
 }
 
 # What a program says for --version is its name and the version.
@@ -78,6 +80,8 @@ for archive in bqtools-*"$version"*; do
         "$cli/bqvis" "$work/arena.bsp" > "$work/log"
         "$cli/bqlight" "$work/arena.bsp" > "$work/log"
         page=$work/$name/$name
+        # Everyone who opens the page loads this, on a phone too.
+        [ "$(wc -c < "$page/horde/pak0.pk3")" -lt 16000000 ] || fail "$name has 16 MB of horde or more"
         node --no-warnings "$root/apps/bqweb/test.mjs" "$page/bqweb.wasm" "$work/horde.dat" "$work/arena.bsp" "$page/horde/pak0.pk3"
         ;;
     esac
