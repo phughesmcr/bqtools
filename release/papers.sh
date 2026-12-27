@@ -45,7 +45,7 @@ part() { printf '\n%s\n%s\n\n' "$(printf '%100s' '' | tr ' ' =)" "$1"; }
 bqtools $version
 
 Tools for making Quake mods and levels, and an engine to play them in, written in Blood.
-No game comes with it.
+Quake itself doesn't come with it.
 
 How to use it:    $home/blob/v$version/README.md
 What's new:       $home/blob/v$version/CHANGELOG.md

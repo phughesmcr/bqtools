@@ -17,6 +17,10 @@ fail() {
     exit 1
 }
 
+has_horde() {
+    for file in progs.dat maps/start.bsp; do [ -s "$1/$file" ] || fail "$name has no $file of horde"; done
+}
+
 # What a program says for --version is its name and the version.
 says_version() {
     [ "$("$1" --version)" = "$(basename "$1") $version" ] || fail "$1 --version says something else"
@@ -26,8 +30,8 @@ check_folder() {
     for paper in README.txt LICENSE COPYRIGHT NOTICES.txt; do
         [ -n "$(find "$1" -name $paper -size +0)" ] || fail "$name has no $paper"
     done
-    # By their ending: archives, levels, models, pictures, sounds, music and programs of a game.
-    games=$(find "$1" -type f | grep -iE '\.(pak|pk3|kpf|wad|bsp|map|lit|mdl|md[235]|spr|lmp|tga|pcx|wav|ogg|mp3|mid|dat|dem|sav)$' || true)
+    # By their ending: archives, levels, models, pictures, sounds, music and programs of a game. Our own is in `horde`.
+    games=$(find "$1" -type f ! -path '*/horde/*' | grep -iE '\.(pak|pk3|kpf|wad|bsp|map|lit|mdl|md[235]|spr|lmp|tga|pcx|wav|ogg|mp3|mid|dat|dem|sav)$' || true)
     [ -z "$games" ] || fail "$name has files of a game: $games"
     for secret in "$HOME" "$root" "/$(id -un)/" /Users/ /home/ /private/ /var/folders/; do
         if grep -rlaF -- "$secret" "$1"; then fail "$name names $secret"; fi
@@ -54,8 +58,12 @@ for archive in bqtools-*"$version"*; do
     bqtools-game-*-macos-*)
         codesign --verify --strict "$work/$name/bqtools.app"
         says_version "$work/$name/bqtools.app/Contents/MacOS/bqwindow"
+        has_horde "$work/$name/bqtools.app/Contents/Resources/horde"
         ;;
-    bqtools-game-*) says_version "$work/$name/bin/bqwindow" ;;
+    bqtools-game-*)
+        says_version "$work/$name/bin/bqwindow"
+        has_horde "$work/$name/share/bqtools/games/horde"
+        ;;
     bqtools-cli-*)
         cli=$work/$name/$name
         for program in "$cli"/b* "$cli"/q*; do says_version "$program"; done

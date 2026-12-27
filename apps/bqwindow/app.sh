@@ -22,6 +22,8 @@ if [ "$(uname)" != Darwin ]; then
     cp "$work/bqwindow" "$tree/bin/"
     cp "$root/assets/icon.svg" "$tree/share/icons/hicolor/scalable/apps/$id.svg"
     sh "$root/release/papers.sh" "$tree/share/doc/bqtools" game-linux
+    # A game for those without Quake. `share/bqtools/horde` itself would be where a player's saves of it go.
+    sh "$root/examples/horde/make.sh" "$tree/share/bqtools/games/horde"
     # Not every desktop has ~/.local/bin among the folders of its programs.
     cat > "$tree/share/applications/$id.desktop" <<'END'
 [Desktop Entry]
@@ -44,6 +46,8 @@ app=$work/bqtools.app
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" "$work/bqtools.iconset"
 cp "$work/bqwindow" "$app/Contents/MacOS/"
 sh "$root/release/papers.sh" "$app/Contents/Resources"
+# A game for those without Quake.
+sh "$root/examples/horde/make.sh" "$app/Contents/Resources/horde"
 for size in 16 32 128 256 512; do
     for scale in 1 2; do
         name=icon_${size}x$size$([ $scale = 1 ] || echo @2x).png
