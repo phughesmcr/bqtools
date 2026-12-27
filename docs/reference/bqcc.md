@@ -107,6 +107,7 @@ A warning is for code that's allowed but seldom meant: ``ai.qc:425:14: warning: 
 | `Q207` | on | A global that gets another first value |
 | `Q208` | on | The globals and fields before `end_sys_fields` fit no known engine. An engine refuses such a program |
 | `Q302` | off | A local that nothing uses |
+| `F302` | off | A local that may be read before anything sets it |
 | `F210` | off | A sound or a model that's used by its name, and never precached by it |
 | `F303` | on | An `#if` without an `#endif`, or a macro that's given one argument too many |
 | `F304` | on | A `!` that's for more than what's right behind it, as in `!a == b` |

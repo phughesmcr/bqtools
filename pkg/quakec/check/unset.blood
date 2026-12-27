@@ -1,0 +1,368 @@
+/// Finds the locals that a function may read before anything sets them. It follows each way through the function, and what every
+/// way has set by the time that they meet counts as set. Where it can't tell, it says nothing.
+namespace quakec
+
+/// A local that starts without a value.
+priv struct Bare {
+    name: str
+    is_vector: bool
+    /// Whether it's a vector or a `struct`. Setting a part of one counts as setting it.
+    has_parts: bool
+    /// Whether there's been a warning of it, as one is enough.
+    is_told: bool = false
+}
+
+/// A way through the function, up to where the walk is.
+@derive(std.Default)
+priv struct Way {
+    /// Whether anything gets there.
+    is_open: bool = false
+    /// Which of the bare locals aren't set yet, or may not be.
+    unset: Vec<u64> = []
+}
+
+/// Where two ways meet.
+priv fn meet(move a: Way, b: Way) -> Way {
+    if !b.is_open { return a }
+    if !a.is_open { return b.clone() }
+    for i in b.unset {
+        if !a.unset.contains(i) { a.unset.push(i) }
+    }
+    a
+}
+
+priv struct Walk {
+    bare: Vec<Bare> = []
+    /// Every local that there is here, the newest last, with its place in `bare` if it has one.
+    names: Vec<(str, Option<u64>)> = []
+    /// Where each block that this is in starts in `names`.
+    blocks: Vec<u64> = []
+    way: Way = Way { is_open: true }
+    /// The ways that leave this loop or `switch` by a `break`, and that end a turn by a `continue`.
+    broken: Way = Way {}
+    continued: Way = Way {}
+    /// Those that go to each label.
+    jumps: Map<str, Way> = Map.new()
+    /// What to warn of: where each is read, and its name.
+    found: Vec<(u64, str)> = []
+}
+
+/// Warns of the locals that these statements may read before they're set, if the file wants to know.
+pub fn Checker.unset_locals(mut c: Checker, parameters: [Param], statements: [Statement]) {
+    if !(c.advice.any { since => !(since.warnings.level(.Unset) is .Quiet) }) { return }
+    let walk = Walk { names: [(param.name.clone(), .None) for param in parameters] }
+    for s in statements {
+        walk.statement(c, s)
+    }
+    for (id, name) in walk.found {
+        c.warn(id, .Unset { name: name.clone() })
+    }
+}
+
+/// The local that a name is, or is a part of, if it started without a value.
+priv fn Walk.find(w: Walk, name: str) -> Option<u64> {
+    for i in 1..=w.names.len() {
+        let (known, bare) = w.names[w.names.len() - i]
+        if known == name { return bare }
+        if bare is .Some(j) && w.bare[j].is_vector && name.len() == known.len() + 2 && name.starts_with(known) && (name.ends_with("_x") || name.ends_with("_y") || name.ends_with("_z")) { return bare }
+    }
+    .None
+}
+
+priv fn Walk.enter(mut w: Walk) { w.blocks.push(w.names.len()) }
+
+priv fn Walk.leave(mut w: Walk) {
+    if w.blocks.try_pop() is .Some(start) { w.names.truncate(start) }
+}
+
+/// Whether a declaration of this name is of a local or a parameter that there is already, as `Scope.find_declared` has it.
+priv fn Walk.is_known(w: Walk, name: str, dialect: Dialect) -> bool {
+    let start = if dialect.subscope && !w.blocks.is_empty() { w.blocks[w.blocks.len() - 1] } else { 0 }
+    w.names[start..].any { local => local.0 == name }
+}
+
+priv fn Walk.read(mut w: Walk, id: u64, name: str) {
+    let .Some(i) = w.find(name) else { return }
+    if w.bare[i].is_told || !w.way.unset.contains(i) { return }
+    w.bare[i].is_told = true
+    w.found.push((id, w.bare[i].name.clone()))
+}
+
+priv fn Walk.set(mut w: Walk, i: u64) { w.way.unset.retain { other => other != i } }
+
+/// The bare local that this is a part of.
+priv fn Walk.whole(w: Walk, e: Expr) -> Option<u64> {
+    match e.kind {
+        .Name(name) => {
+            let i = w.find(name)?
+            if w.bare[i].has_parts { .Some(i) } else { .None }
+        }
+        .Member(of, _) | .Index(of, _) => w.whole(of)
+        _ => .None
+    }
+}
+
+/// Sets what `target` is, after what has to be read to find that.
+priv fn Walk.assign(mut w: Walk, c: Checker, target: Expr) {
+    match target.kind {
+        .Name(name) => if w.find(name) is .Some(i) { w.set(i) }
+        .Member(of, _) | .Index(of, _) => {
+            if target.kind is .Index(_, index) { w.value(c, index) }
+            if w.whole(of) is .Some(i) { w.set(i) } else { w.value(c, of) }
+        }
+        .Cast(_, inner) => w.assign(c, inner)
+        _ => w.value(c, target)
+    }
+}
+
+/// Follows what evaluating `e` reads and sets.
+priv fn Walk.value(mut w: Walk, c: Checker, e: Expr) {
+    match e.kind {
+        .Name(name) => w.read(e.id, name)
+        .Member(of, field) => {
+            w.value(c, of)
+            if !(field.kind is .Name(_)) { w.value(c, field) }
+        }
+        .Index(a, b) | .Sequence(a, b) => {
+            w.value(c, a)
+            w.value(c, b)
+        }
+        .Binary(op, a, b) => {
+            if op is .And | .Or {
+                let (yes, no) = w.condition(c, e)
+                w.way = meet(yes, no)
+            } else {
+                w.value(c, a)
+                w.value(c, b)
+            }
+        }
+        .Vector(parts) => for part in parts {
+            w.value(c, part)
+        }
+        .Call(callee, arguments) => w.call(c, callee, arguments)
+        // `(void)x` only says that nobody uses it.
+        .Cast(ty, inner) if ty.view() is .Void && inner.kind is .Name(_) => {}
+        .Not(inner) | .Negate(inner) | .Complement(inner) | .Follow(inner) | .Cast(_, inner) | .Labelled(_, inner) => w.value(c, inner)
+        // Whoever knows where it is may set it.
+        .Address(target) => w.assign(c, target)
+        .Assign(target, value) => {
+            w.value(c, value)
+            w.assign(c, target)
+        }
+        .Compound(_, target, value) => {
+            w.value(c, value)
+            w.value(c, target)
+            w.assign(c, target)
+        }
+        .Prefix(_, target) | .Postfix(_, target) => {
+            w.value(c, target)
+            w.assign(c, target)
+        }
+        .Ternary(condition, a, b) => {
+            let (yes, no) = w.condition(c, condition)
+            w.way = yes
+            w.value(c, a)
+            let first = std.mem.replace(mut w.way, no)
+            w.value(c, b)
+            w.way = meet(first, w.way)
+        }
+        .Otherwise(value, other) => {
+            w.value(c, value)
+            let first = w.way.clone()
+            w.value(c, other)
+            w.way = meet(first, w.way)
+        }
+        .Made(made) => w.first_value(c, made.view().value)
+        .Literal(_) | .Function(_) | .SizeOf(_) | .SizeOfType(_) | .LeftOut => {}
+    }
+}
+
+priv fn Walk.first_value(mut w: Walk, c: Checker, value: Value) {
+    match value {
+        .Expr(e) => w.value(c, e)
+        .List(_, items) => for item in items {
+            w.first_value(c, item)
+        }
+        .Member(_, _, item) => w.first_value(c, item.view())
+        .Builtin(_) | .Named(_, _) | .Body(_) => {}
+    }
+}
+
+priv fn Walk.call(mut w: Walk, c: Checker, callee: Expr, arguments: [Expr]) {
+    w.value(c, callee)
+    let params = c.parameters_of(callee)
+    for i in 0..arguments.len() {
+        let passing: Passing = match params {
+            .Some(known) => if i < known.list.len() { known.list[i].passing } else { .In }
+            // It may set what it's given.
+            .None => .Out
+        }
+        if passing != .Out { w.value(c, arguments[i]) }
+        if passing != .In { w.assign(c, arguments[i]) }
+    }
+}
+
+/// What a call takes, if it's of a function or a field with a name.
+priv fn Checker.parameters_of(c: Checker, callee: Expr) -> Option<Params> {
+    let name = match callee.kind {
+        .Name(name) | .Member(_, Expr { kind: .Name(name), .. }) => name
+        _ => return .None
+    }
+    match c.declared[c.scope.find(name)?].ty {
+        .Function(_, params) | .Field(.Function(_, params)) => .Some(params.clone())
+        _ => .None
+    }
+}
+
+/// Follows a condition, and gives the way on if it holds and the one if it doesn't.
+priv fn Walk.condition(mut w: Walk, c: Checker, e: Expr) -> (Way, Way) {
+    if e.kind is .Not(inner) {
+        let (yes, no) = w.condition(c, inner)
+        return (no, yes)
+    }
+    if e.kind is .Binary(op, left, right) && op is .And | .Or && c.dialect.lo {
+        let (yes, no) = w.condition(c, left)
+        if op is .And {
+            w.way = yes
+            let (both, not_second) = w.condition(c, right)
+            return (both, meet(no, not_second))
+        }
+        w.way = no
+        let (second, neither) = w.condition(c, right)
+        return (meet(yes, second), neither)
+    }
+    if e.kind is .Binary(.And | .Or, left, right) {
+        w.value(c, left)
+        w.value(c, right)
+    } else {
+        w.value(c, e)
+    }
+    let way = std.mem.take(mut w.way)
+    (if c.is_always(e, false) { Way {} } else { way.clone() }, if c.is_always(e, true) { Way {} } else { way })
+}
+
+priv fn Walk.statement(mut w: Walk, c: Checker, s: Statement) {
+    match s {
+        .Block(statements) => {
+            if c.dialect.subscope { w.enter() }
+            for inner in statements {
+                w.statement(c, inner)
+            }
+            if c.dialect.subscope { w.leave() }
+        }
+        .Local(d) => for declarator in d.declarators {
+            w.declare(c, d, declarator)
+        }
+        .Return(value) => {
+            if value is .Some(e) { w.value(c, e) }
+            w.way = Way {}
+        }
+        .SetResult(e) | .Evaluate(e) => w.value(c, e)
+        .ThinkTime(entity, delay) => {
+            w.value(c, entity)
+            w.value(c, delay)
+        }
+        .If(condition, then, otherwise) => {
+            let (yes, no) = w.condition(c, condition)
+            w.way = yes
+            w.statement(c, then)
+            let first = std.mem.replace(mut w.way, no)
+            if otherwise is .Some(other) { w.statement(c, other) }
+            w.way = meet(first, w.way)
+        }
+        .While(_, _) | .DoWhile(_, _) | .For { .. } => w.repetition(c, s)
+        .Switch(subject, cases) => w.cases(c, subject, cases)
+        .Break(_) => {
+            let way = std.mem.take(mut w.way)
+            w.broken = meet(std.mem.take(mut w.broken), way)
+        }
+        .Continue(_) => {
+            let way = std.mem.take(mut w.way)
+            w.continued = meet(std.mem.take(mut w.continued), way)
+        }
+        .Goto(_, name) => {
+            let way = std.mem.take(mut w.way)
+            w.jumps.insert(name.clone(), meet(way, w.jumps.get_cloned(name) ?? Way {}))
+        }
+        // One that only a later `goto` leads to seems to be out of reach, so nothing is said of what's after it.
+        .Label(_, name) => if w.jumps.get_cloned(name) is .Some(way) { w.way = meet(way, w.way) }
+        .State(_) => {}
+    }
+}
+
+priv fn Walk.declare(mut w: Walk, c: Checker, d: Declaration, declarator: Declarator) {
+    if declarator.value is .Some(value) { w.first_value(c, value) }
+    if w.is_known(declarator.name, c.dialect) {
+        if declarator.value is .Some(_) && w.find(declarator.name) is .Some(i) { w.set(i) }
+        return
+    }
+    // For `qcc`, a local with the name of a global is that global.
+    let is_global = !c.dialect.hides_globals() && c.scope.globals.contains_str(declarator.name)
+    let ty = declarator.pointed(c.scope.resolve(d.ty))
+    // An array is mostly filled by a loop, which might take no turn as far as this can tell.
+    let is_array = !(declarator.extent is .One) || ty is .Array(_, _)
+    if declarator.value is .Some(_) || is_array || is_global || d.has(.Static) || d.has(.Extern) {
+        w.names.push((declarator.name.clone(), .None))
+        return
+    }
+    let i = w.bare.len()
+    let is_vector = ty is .Vector
+    w.bare.push(Bare { name: declarator.name.clone(), is_vector, has_parts: is_vector || ty is .Struct(_, _) | .Union(_, _) })
+    w.names.push((declarator.name.clone(), .Some(i)))
+    if w.way.is_open { w.way.unset.push(i) }
+}
+
+/// Follows a loop once. A second turn starts with no less set than the first.
+priv fn Walk.repetition(mut w: Walk, c: Checker, s: Statement) {
+    let outer_broken = std.mem.take(mut w.broken)
+    let outer_continued = std.mem.take(mut w.continued)
+    let left = match s {
+        .While(condition, body) => {
+            let (yes, no) = w.condition(c, condition)
+            w.way = yes
+            w.statement(c, body)
+            no
+        }
+        .DoWhile(body, condition) => {
+            w.statement(c, body)
+            w.way = meet(std.mem.take(mut w.continued), w.way)
+            w.condition(c, condition).1
+        }
+        .For { start, condition, step, body, .. } => {
+            // What's declared in one ends with it, even without `subscope`.
+            w.enter()
+            for first in start {
+                w.statement(c, first)
+            }
+            let (yes, no) = if condition is .Some(e) { w.condition(c, e) } else { (std.mem.take(mut w.way), Way {}) }
+            w.way = yes
+            w.statement(c, body)
+            w.way = meet(std.mem.take(mut w.continued), w.way)
+            if step is .Some(e) { w.value(c, e) }
+            w.leave()
+            no
+        }
+        _ => Way {}
+    }
+    w.way = meet(left, w.broken)
+    w.broken = outer_broken
+    w.continued = outer_continued
+}
+
+priv fn Walk.cases(mut w: Walk, c: Checker, subject: Expr, cases: [Case]) {
+    w.value(c, subject)
+    let outer = std.mem.take(mut w.broken)
+    let start = std.mem.take(mut w.way)
+    if c.dialect.subscope { w.enter() }
+    for case in cases {
+        w.way = meet(std.mem.take(mut w.way), start)
+        if case.value is .Some(e) { w.value(c, e) }
+        if case.last is .Some(e) { w.value(c, e) }
+        for inner in case.statements {
+            w.statement(c, inner)
+        }
+    }
+    if c.dialect.subscope { w.leave() }
+    if !(cases.any { case => case.value is .None }) { w.way = meet(std.mem.take(mut w.way), start) }
+    w.way = meet(std.mem.replace(mut w.broken, outer), w.way)
+}
