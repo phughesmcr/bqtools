@@ -44,7 +44,7 @@ To look at a few moments instead, name a folder, a height and some seconds, whic
 The picture that a link to the repository shows is from just after the first save:
 
 ```bash
-./film poster trailer/out/horde trailer/out/social.ppm 2.2 "Quake's whole kitchen sink, written in Blood."
+./film poster trailer/out/horde trailer/out/social.ppm 2.1 "Quake's whole kitchen sink, written in Blood."
 ffmpeg -i trailer/out/social.ppm -vf crop=1280:640,format=yuvj444p -q:v 2 assets/social.jpg
 ```
 
