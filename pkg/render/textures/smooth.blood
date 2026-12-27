@@ -88,24 +88,31 @@ fn Mix.add(mut m: Mix, texel: u32, share: f32) {
 }
 
 /// Adds four texels.
-@inline
-fn Mix.add_four(mut m: Mix, texels: [u32; 4], shares: [f32; 4]) {
-    if (texels[0] | texels[1] | texels[2] | texels[3]) >> 24 != 0 {
-        for i in 0..4 { m.add(texels[i], shares[i]) }
+@inline(always)
+fn Mix.add_four(mut m: Mix, texels: simd<u32, 4>, shares: simd<f32, 4>) {
+    if std.simd.boolx4.any(texels > std.simd.u32x4.splat(0xff_ffff)) {
+        m = m.with_each(texels, shares)
         return
     }
     // Nearly all texels are like this: there's no hole, and nothing shines.
-    let (four, parts) = (std.simd.u32x4.from_array(texels), std.simd.f32x4.from_array(shares))
     let low = std.simd.u32x4.splat(255)
-    let red = std.simd.f32x4.reduce_add(std.simd.u32x4.to_f32(four & low) * parts)
-    let green = std.simd.f32x4.reduce_add(std.simd.u32x4.to_f32(four >> std.simd.u32x4.splat(8) & low) * parts)
-    let blue = std.simd.f32x4.reduce_add(std.simd.u32x4.to_f32(four >> std.simd.u32x4.splat(16)) * parts)
+    let red = std.simd.f32x4.reduce_add(small(texels & low) * shares)
+    let green = std.simd.f32x4.reduce_add(small(texels >> std.simd.u32x4.splat(8) & low) * shares)
+    let blue = std.simd.f32x4.reduce_add(small(texels >> std.simd.u32x4.splat(16)) * shares)
     m.colour = m.colour + std.simd.f32x4.from_array([red, green, blue, 0.0])
-    m.solid += std.simd.f32x4.reduce_add(parts)
+    m.solid += std.simd.f32x4.reduce_add(shares)
+}
+
+/// The mix with four more texels, which can be holes, or shine.
+@inline(never)
+fn Mix.with_each(m: Mix, texels: simd<u32, 4>, shares: simd<f32, 4>) -> Mix {
+    let (all, texel, share) = (m, std.simd.u32x4.to_array(texels), std.simd.f32x4.to_array(shares))
+    for i in 0..4 { all.add(texel[i], share[i]) }
+    all
 }
 
 /// What the pixel shows in that light. It's a hole if more than half of it is, and otherwise the holes don't count.
-@inline
+@inline(always)
 fn Mix.lit(m: Mix, light: simd<f32, 4>) -> u32 {
     if m.solid < 0.5 { return CLEAR }
     packed((m.colour * light + m.shine) * fours(1.0 / m.solid))
@@ -121,7 +128,7 @@ struct Pair {
 
 /// The pair around a place that is at most half a texel below 0. After the last texel the picture starts again, or
 /// if it doesn't go on, the last one stays.
-@inline
+@inline(always)
 fn Pair.around(place: f32, size: u32, goes_on: bool) -> Pair {
     // One picture further on, so that it's never below 0.
     let from = place + size.to_f32() - 0.5
@@ -140,25 +147,25 @@ fn Pair.around(place: f32, size: u32, goes_on: bool) -> Pair {
 }
 
 /// Adds the texels of one size around a place of the full picture, or the nearest one.
-@inline
+@inline(always)
 priv fn Textures.add_to(
     all: Textures, mut mix: Mix, mip: Mip, s: f32, t: f32, goes_on: bool, blends: bool, share: f32
 ) {
     if !blends { return mix.add(all.texel_at(mip, s, t), share) }
     let across = Pair.around(s * mip.scale_s, mip.width, goes_on)
     let down = Pair.around(t * mip.scale_t, mip.height, goes_on)
-    let texels = [
+    let texels = std.simd.u32x4.from_array([
         all.texel(mip, across.first, down.first), all.texel(mip, across.second, down.first)
         all.texel(mip, across.first, down.second), all.texel(mip, across.second, down.second)
-    ]
+    ])
     let (upper, lower) = (share * (1.0 - down.share), share * down.share)
     mix.add_four(
-        texels, [upper * (1.0 - across.share), upper * across.share, lower * (1.0 - across.share), lower * across.share]
+        texels, std.simd.f32x4.from_array([upper * (1.0 - across.share), upper * across.share, lower * (1.0 - across.share), lower * across.share])
     )
 }
 
 /// What a pixel gets of a texture that lies like this. `goes_on` says whether that starts again after its last texel.
-@inline
+@inline(always)
 fn Textures.mix(
     all: Textures, texture: Texture, surface: Surface, mode: TextureMode, near: f64, s: f32, t: f32, goes_on: bool
 ) -> Mix {
@@ -187,10 +194,34 @@ fn Renderer.fill_smoothly(
     light: (f64, f64, f64, f32, f32) -> simd<f32, 4> from { light },
 ) {
     let surface = r.plan.pieces[n].surface
+    let mode = r.plan.mode
     r.plan.fill(n, band, mut to) { patch =>
-        patch.one_by_one() { x, near =>
-            let (s, t) = surface.texel(x, patch.y, near)
-            world.textures.mix(texture, surface, r.plan.mode, near, s, t, goes_on).lit(light(x, patch.y, near, s, t))
+        let (near, shows) = (std.simd.f32x8.to_array(patch.nearness), std.simd.boolx8.to_array(patch.shows))
+        let (s, t, red, green, blue) = ([0.0f32; 8], [0.0f32; 8], [0.0f32; 8], [0.0f32; 8], [0.0f32; 8])
+        for i in 0..EIGHT {
+            if !shows[i] { continue }
+            let (x, away) = (patch.x + i.to_f64(), near[i].to_f64())
+            let (own_s, own_t) = surface.texel(x, patch.y, away)
+            let own = light(x, patch.y, away, own_s, own_t)
+            s[i] = own_s
+            t[i] = own_t
+            red[i] = std.simd.f32x4.lane(own, 0)
+            green[i] = std.simd.f32x4.lane(own, 1)
+            blue[i] = std.simd.f32x4.lane(own, 2)
+        }
+        let mixes = world.textures.eight_mixed(
+            texture, surface, mode, patch, std.simd.f32x8.from_array(s), std.simd.f32x8.from_array(t), goes_on
+        )
+        if mixes is .Some(mixes) {
+            mixes.lit(Lights { red: std.simd.f32x8.from_array(red), green: std.simd.f32x8.from_array(green), blue: std.simd.f32x8.from_array(blue) })
+        } else {
+            let colours = [CLEAR; 8]
+            for i in 0..EIGHT {
+                if !shows[i] { continue }
+                let mix = world.textures.mix(texture, surface, mode, near[i].to_f64(), s[i], t[i], goes_on)
+                colours[i] = mix.lit(std.simd.f32x4.from_array([red[i], green[i], blue[i], 0.0]))
+            }
+            std.simd.u32x8.from_array(colours)
         }
     }
 }

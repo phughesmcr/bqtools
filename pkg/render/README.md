@@ -71,14 +71,14 @@ Every pixel shows the texel in its middle, so a wall that you stand close to is 
 
 The first of three letters is for near by, the second for the sizes and the third for far away, so `nnl`, `lnn`, `lln`, `n.l` and `l.n` work too.
 
-It takes longer, as only sharp textures are drawn eight pixels at once. At the start of `e1m1` at 1280 by 720 on an M4 Pro:
+It takes longer. At the start of `e1m1` at 1280 by 720 on a Ryzen 9 9900X:
 
-| Mode | One core | All twelve |
+| Mode | One core | All cores |
 |---|---|---|
-| `nn` | 4.4 ms | 0.67 ms |
-| `nll` | 11.6 ms | 1.7 ms |
-| `ln` | 15.6 ms | 2.4 ms |
-| `ll` | 16.0 ms | 2.1 ms |
+| `nn` | 3.7 ms | 0.61 ms |
+| `nll` | 10.2 ms | 1.1 ms |
+| `ln` | 11.0 ms | 1.2 ms |
+| `ll` | 11.2 ms | 1.2 ms |
 
 ### Names
 
