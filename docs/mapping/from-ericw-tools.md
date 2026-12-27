@@ -78,4 +78,6 @@ These keys of `light` do nothing here, and `bqlight` names them. We searched the
 
 - [Levels](../../pkg/mapc/README.md#differences): nothing is drawn inside of solid, and closed rooms stay open in the trees to collide with.
 - [Light](../../pkg/light/README.md#differences): light that walls throw back comes from what each place sees, and dark corners have no grain. [A comparison](../developing/light-compared.md) has the figures.
+- **Water, slime and lava have no light**, unless `--lit-liquids` or [a `_litwater`](brushes.md) asks for it, because older engines show them as bright as ever. ericw-tools 2.0 lights them by default.
+- **Levels for Quake II are darker**, as from the game's own tool: `base1` has a mean of 53 out of 255, and 67 from ericw-tools. `-anglescale 0.5`, or an `_anglescale` of 0.5 in the world, makes lamps as bright as there. Faces that shine stay darker.
 - [What can be seen](../../pkg/vis/README.md#differences): fewer places see each other by mistake, and a level without a `.prt` file works too.
