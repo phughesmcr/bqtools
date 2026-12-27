@@ -24,66 +24,16 @@ made.wishes                                            // what is asked of the l
 mapc.stuck_in(map, made.level)                         // the starts where a player would be in a wall
 ```
 
-## What a brush is
+[What a brush becomes](../../docs/mapping/brushes.md) lists the textures, classes and keys that count.
 
-The texture of its sides says what a brush is. The first side whose texture says anything decides, but one `{...` is enough to make a solid brush a fence. [Half-Life and Quake II](#the-four-games) differ.
-
-| Texture | |
-|---|---|
-| `sky...` | Sky |
-| `*lava...`, `*slime...`, any other `*...` | Lava, slime, water |
-| `clip` | Stops players and monsters, and can't be seen |
-| `hint` | Fills nothing. Space is divided along its sides, except those with `hintskip` or `skip` |
-| `origin` | Fills nothing. Its middle is the point that a thing turns around |
-| `skip` | Says nothing. A brush with only this is solid |
-| `{...` | A fence: solid, and one sees through the holes in its picture |
-| anything else | Solid |
-
-Where brushes overlap, solid comes first, then sky, lava, slime and water. Brushes of these classes join the world:
-
-| Class | |
-|---|---|
-| `func_group` | As if they were the world's own |
-| `func_detail`, `func_detail_wall` | Detail: they don't divide the level into places |
-| `func_detail_fence` | Detail, and fences whatever their texture is |
-| `func_detail_illusionary` | Detail that nothing collides with. Liquids stay liquids |
-| `func_illusionary_visblocker` | Nothing collides with them, and what's behind them needn't be drawn: fog, or a waterfall |
-
-Any other entity with brushes is a part of its own, in which liquids and sky are solid. With an `origin` brush, it can turn around the middle of that brush.
-
-Some keys change what an entity's brushes do, or those of the world:
-
-| Key | |
-|---|---|
-| `_mirrorinside` | Liquids of the world and the brushes of a `func_illusionary_visblocker` are seen from the inside too. With `1`, so are fences, what nothing collides with and all that moves, and with `0` nothing is |
-| `_noclipfaces` | With `1`, fences that touch keep the sides between them |
-| `_chop_order` | Where two brushes overlap, the one with the higher number is seen. It's 0 without this key |
-| `_chop` | With `0`, the same as `_chop_order` with `1` |
-| `_hulls` | Which trees the brushes are in, as bits: 1 for what's seen, 2 for the first one to collide with, 4 for the second and so on. With `0` they are in all |
-| `_litwater`, `_splitturb` | With `1`, liquids have light, and with `0` they have none, whatever the rest of the level does |
-
-`leave_out` leaves some brushes out, for a level that's still being built:
-
-| | |
-|---|---|
-| `_omitbrushes` | A key: with `1`, the entity's brushes aren't there |
-| `region` | A texture: of the whole map, only what's in the box of a brush with it on all sides is there. Walls close it, and whatever sticks into it stays whole |
-| `antiregion` | A texture: the box of such a brush is solid, and what was wholly in it isn't there. There can be many |
-| The kinds of detail | Those that the caller names: all of it, or a `func_detail_wall`, `func_detail_fence` or `func_detail_illusionary` |
-
-What an editor notes for itself, under keys such as `_tb_layer`, isn't in the level.
-
-A `misc_external_map` stands for the brushes of another map. The caller reads that map and puts them in: `placement_of` says where they go, by the entity's keys, and `put` gives each brush as it is there.
-
-A bad brush doesn't stop the work. One without an inside, or that never ends, is left out, with a warning that has its line.
+`leave_out` takes out what a mapper doesn't want for now: brushes with `_omitbrushes`, what's outside of a `region` or inside of an `antiregion`, and the kinds of detail that the caller names. A `misc_external_map` stands for the brushes of another map. The caller reads that map and puts them in: `placement_of` says where they go, by the entity's keys, and `put` gives each brush as it is there.
 
 ## The four games
 
 The levels of Hexen II, Half-Life and Quake II are made in the same way as Quake's, but for these:
 
 - **Things have other sizes.** Quake has two trees to collide with, Half-Life three, and Hexen II five. In Hexen II the last two are as its mission pack has them, for boxes of 16 and of 56 units, and not as in the first release.
-- **Half-Life** starts the name of a liquid with `!`, and its water can flow: `!cur_90` pushes to the north. `null` is a side that isn't drawn.
-- **Quake II** doesn't look at names. Each side has numbers that say what fills the brush, how it looks and how brightly it shines. If the map leaves them out, the texture's own file has them, and the caller puts them in.
+- **What a brush is** depends on other names in Half-Life, and on numbers in Quake II. If a map leaves those out, the texture's own file has them, and the caller puts them in.
 
 In Quake II, anything collides with the brushes themselves, so a level has all of them, and each leaf knows which ones reach into it. For that, each brush goes down the finished tree, and is cut in two wherever a node divides it:
 
@@ -97,7 +47,7 @@ In Quake II, anything collides with the brushes themselves, so a level has all o
    +------+-----------+
 ```
 
-A `func_areaportal` is a door between two areas. Its brush has to fill a doorway, so that it touches one area on each side. Otherwise there's a warning with its line. The entity stays in the level, with its number as `style`.
+A `func_areaportal` is a door between two areas. The entity stays in the level, with its number as `style`.
 
 Some engines collide with the brushes in the other games too, if the level has an extra table of them. `brush_list` makes it.
 
@@ -226,7 +176,7 @@ Where two sides are at the same place, the one that's later in the map is drawn.
 
 The times are those of [bqbsp](../../apps/bqbsp/README.md) and ericw's `qbsp` on all 12 cores of an M4 Pro. ericw-tools for macOS is made for Intel processors, so the computer has to translate it, and one made for this computer would be faster.
 
-Keys such as `_phong`, `_minlight` or `_shadow` on a `func_detail` ask something of its light. The entity is gone from the level, so `wishes` has them, for [light](../light/README.md#models).
+Keys such as `_phong`, `_minlight` or `_shadow` on a `func_detail` ask something of its light. The entity is gone from the level, so `wishes` has them, for [light](../../docs/mapping/surfaces.md#doors-details-and-the-world).
 
 ## Trees to collide with
 

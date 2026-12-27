@@ -1,6 +1,8 @@
+[All pages](../README.md) / Developing
+
 # How the light compares
 
-These are measurements of [light](README.md): against levels that the games' own tools lit, against ericw-tools 2.0.0-alpha11, and against slower ways that are nearly exact. "Apart" is in steps of a sample's byte, from 0 to 255. To measure again, you need your own copies of the levels.
+These are measurements of [light](../../pkg/light/README.md): against levels that the games' own tools lit, against ericw-tools 2.0.0-alpha11, and against slower ways that are nearly exact. "Apart" is in steps of a sample's byte, from 0 to 255. To measure again, you need your own copies of the levels.
 
 ## With the games' own light
 
