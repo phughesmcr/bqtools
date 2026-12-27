@@ -13,7 +13,7 @@ sh examples/horde/make.sh
 ./bqwindow
 ```
 
-None of what it looks and sounds like is from another game: [mason](../mason/README.md) builds the level, and [forge](../forge/README.md) makes the textures, the models and the sounds by rule. Change a number there, and run `make.sh` again. Five files of horde's code follow Quake's own, which is under the GPL, and say so in their first lines. [b_bh25.map](b_bh25.map) and [b_shell0.map](b_shell0.map) are the boxes of health and shells, as each is a small level in Quake.
+None of what it looks and sounds like is from another game: [mason](../mason/README.md) builds the level, and [forge](../forge/README.md) makes the textures, the models and the sounds. The sounds are mixed from [recordings that people gave away](../forge/recordings/CREDITS.md). Change a number there, and run `make.sh` again. Five files of horde's code follow Quake's own, which is under the GPL, and say so in their first lines. [b_bh25.map](b_bh25.map) and [b_shell0.map](b_shell0.map) are the boxes of health and shells, as each is a small level in Quake.
 
 ## Play it with Quake
 
@@ -28,7 +28,7 @@ It works on any level. Those made for deathmatch, `dm1` to `dm6`, are the best, 
 
 A machine that can't find anybody for a while comes in again somewhere closer, so there's no hunting for the last one.
 
-[Our own engine](../../docs/README.md#playing) needs no such folder: `./bqwindow e1m1 --live examples/horde`. Change one of these files while you play, and the game [goes on with it](../../docs/modding/live.md). [On a level of ours](../../docs/modding/live.md#try-it), that takes no files of Quake's.
+With [our own engine](../../docs/README.md#playing), that's `./bqwindow -game horde +map e1m1`, and with `--live examples/horde` it takes the code from here. Change one of these files while you play, and the game [goes on with it](../../docs/modding/live.md). [On a level of ours](../../docs/modding/live.md#try-it), that takes no files of Quake's.
 
 ## Read it
 
@@ -42,6 +42,7 @@ A machine that can't find anybody for a while comes in again somewhere closer, s
 | [player.blood](player.blood), [weapons.blood](weapons.blood), [items.blood](items.blood) | What players do, shoot and pick up |
 | [combat.blood](combat.blood), [bursts.blood](bursts.blood), [sparks.blood](sparks.blood) | Damage, how a machine comes apart, and what flies off it |
 | [foundry.blood](foundry.blood) | What only a level made for it has: metal that pours, and slag that drifts |
+| [takes.blood](takes.blood) | Sounds that come often, and how often they may |
 | [level.blood](level.blood), [left_out.blood](left_out.blood) | What it does with the rest of a level |
 | [defs.blood](defs.blood) | The fields and globals |
 

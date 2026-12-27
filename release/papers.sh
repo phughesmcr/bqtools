@@ -25,9 +25,11 @@ cp "$root/LICENSE" "$root/COPYRIGHT" "$to/"
 
 part() { printf '\n%s\n%s\n\n' "$(printf '%100s' '' | tr ' ' =)" "$1"; }
 {
-    echo "What others wrote in the programs of bqtools $version, and their licences."
+    echo "What others wrote in the programs of bqtools $version or recorded for its game, and their licences."
     part "bloodmpeg's decoders for Vorbis and MP3: https://github.com/HarjjotSinghh/bloodmpeg"
     cat "$root/vendor/bloodmpeg/LICENSE"
+    part "The recordings that the sounds of Horde are mixed from"
+    cat "$root/examples/forge/recordings/CREDITS.md"
     part "Blood $pin: https://github.com/anomalyco/blood"
     cat "$blood/LICENSE"
     part "What Blood has from others. Some of it is only in Blood itself, and not in these programs."

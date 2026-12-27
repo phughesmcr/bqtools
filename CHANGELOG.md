@@ -4,7 +4,7 @@ What each version brings, for those who use it. The text of a version is also th
 
 ## 0.1.0
 
-The first version with finished programs to download. A small game of our own, Horde, comes with the window and the web page: ten waves of machines in an old foundry. Playing Quake takes its files, or [LibreQuake](https://github.com/lavenderdotpet/LibreQuake/releases), which is free.
+The first version with finished programs to download. A small game of our own, Horde, comes with the window and the web page: ten waves of machines in an old foundry. Its sounds are mixed from [recordings that people gave away](https://github.com/phughesmcr/bqtools/blob/v0.1.0/examples/forge/recordings/CREDITS.md). Playing Quake takes its files, or [LibreQuake](https://github.com/lavenderdotpet/LibreQuake/releases), which is free.
 
 | Download | What it's for |
 |---|---|

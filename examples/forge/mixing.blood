@@ -1,0 +1,281 @@
+/// Mixes a sound out of layers, each of them a recording or something made by rule, and makes it as loud as its role
+/// asks for.
+namespace forge
+
+/// How many samples make a second.
+priv const RATE: u32 = 22050
+
+struct Sound {
+    /// The name of its file, without the `.wav`.
+    name: str
+    role: Role
+    layers: Vec<Layer>
+    /// After how many seconds it starts again, for one that goes on for ever, as a fire does. What a layer has left
+    /// then goes on over the start, so nobody hears where that is. At 0, it ends.
+    round: f32 = 0.0
+}
+
+/// What a sound is for, which says how loud it is beside the others.
+@derive(Copy, Eq, std.Variants)
+enum Role { Blast, BigGun, Gun, Nail, Bell, Crash, Voice, Call, Prize, Clank, Works, Step, Tick, Far, Air, Weather }
+
+struct Layer {
+    what: What
+    cue: Cue
+}
+
+enum What {
+    /// A recording, by its name in the folder.
+    Take { name: str }
+    /// A pitch that slides from one to another, and dies away.
+    Tone { from: f32, to: f32 }
+    /// The ring of metal at a pitch.
+    Ring { pitch: f32 }
+    /// Air or steam that gets out.
+    Hiss
+}
+
+/// When and how a layer is heard. Times are in seconds, and pitches in turns per second.
+@derive(Copy)
+struct Cue {
+    at: f32 = 0.0
+    /// Where in a recording it starts, and how fast that runs: at 0.5, all in it is an octave deeper.
+    from: f32 = 0.0
+    speed: f32 = 1.0
+    /// At 0, a recording goes on to its end.
+    seconds: f32 = 0.0
+    loud: f32 = 1.0
+    /// Only what's above this pitch, and only what's below that one. At 0, all of it.
+    above: f32 = 0.0
+    below: f32 = 0.0
+    /// How long it takes to rise at its start and to fall at its end.
+    rise: f32 = 0.001
+    fall: f32 = 0.03
+}
+
+/// What makes metal sound like metal: its overtones aren't whole multiples of the first, and the high ones die first.
+priv const OVERTONES: [f32; 5] = [1.0, 1.51, 2.74, 3.76, 5.4]
+
+/// How loud it is at its loudest, in decibels under what a file can hold, as an ear weighs them (LUFS).
+fn Role.decibels(role: Role) -> f32 {
+    match role {
+        .Blast => -6.0
+        .BigGun => -7.5
+        .Gun | .Bell => -9.0
+        .Crash => -10.0
+        .Voice => -11.0
+        // Ten of them a second add up.
+        .Nail | .Call => -12.5
+        .Prize => -14.0
+        .Clank => -15.5
+        .Works | .Step => -17.0
+        .Tick => -20.0
+        .Far => -24.0
+        // This never stops.
+        .Air => -25.0
+        // An engine plays this at a third of what it is.
+        .Weather => -19.0
+    }
+}
+
+/// The recordings in the folder beside this, whose CREDITS.md says who made them.
+struct Recordings { priv all: Map<str, sound.Clip> }
+
+/// Reads them all.
+fn Recordings.read(folder: str) -> Recordings needs { std.sys.Fs } fails { std.sys.IoError, sound.Error } {
+    let all = Map.new<str, sound.Clip>()
+    for file in std.sys.Fs.list(folder)? {
+        if file.name.ends_with(".wav") {
+            all.insert(file.name.replace(".wav", ""), sound.Clip.from_wav(std.sys.Fs.read("$folder/${file.name}")?)?)
+        }
+    }
+    Recordings { all }
+}
+
+/// There's no recording of that name, which a sound asks for.
+struct Missing { name: str }
+
+priv fn Recordings.named(recordings: Recordings, name: str) -> view sound.Clip fails { Missing } {
+    let .Some(clip) = recordings.all.get_view(name) else { fail Missing { name: name.clone() } }
+    clip
+}
+
+/// What a filter that's even up to its pitch loses there.
+priv const DAMPING: f32 = 1.414_213_6
+
+priv const QUARTER_TURN: f32 = std.f32.PI / 2.0
+
+/// Lets through what's below a pitch, or what's above it: an octave further, it's a quarter as loud.
+@derive(Copy)
+struct Filter {
+    priv bend: f32
+    priv slow: f32 = 0.0
+    priv quick: f32 = 0.0
+}
+
+priv fn Filter.at(pitch: f32) -> Filter { Filter { bend: (std.f32.PI * pitch / RATE.to_f32()).tan() } }
+
+/// What's below the pitch in the next sample, and what's above it.
+priv fn Filter.split(mut f: Filter, sample: f32) -> (f32, f32) {
+    let above = (sample - (DAMPING + f.bend) * f.quick - f.slow)
+        / (1.0 + f.bend * (DAMPING + f.bend))
+    let middle = f.bend * above + f.quick
+    let below = f.bend * middle + f.slow
+    f.quick = f.bend * above + middle
+    f.slow = f.bend * middle + below
+    (below, above)
+}
+
+/// How long it is, in seconds.
+priv fn Layer.length(layer: Layer, recordings: Recordings) -> f32 fails { Missing } {
+    match layer.what {
+        .Take { name } if layer.cue.seconds == 0.0 => {
+            (recordings.named(name)?.seconds() - layer.cue.from) / layer.cue.speed
+        }
+        _ => layer.cue.seconds
+    }
+}
+
+/// How long it is, in seconds.
+fn Sound.seconds(sound: Sound, recordings: Recordings) -> f32 fails { Missing } {
+    if sound.round > 0.0 { return sound.round }
+    let end = 0.0f32
+    for layer in sound.layers { end = end.max(layer.cue.at + layer.length(recordings)?) }
+    end
+}
+
+/// The layer by itself, before it's filtered and faded.
+priv fn Layer.plain(layer: Layer, recordings: Recordings, count: u64) -> Vec<f32> fails { Missing } {
+    let step = 1.0 / RATE.to_f64()
+    match layer.what {
+        .Take { name } => {
+            let clip = recordings.named(name)?
+            let first = layer.cue.from.to_f64() * clip.rate.to_f64()
+            let pace = layer.cue.speed.to_f64() * clip.rate.to_f64() * step
+            Vec.from_fn(count) { i => sample_at(clip.samples, first + i.to_f64() * pace) }
+        }
+        .Tone { from, to } => {
+            let turn = 0.0f64
+            Vec.from_fn(count) { i =>
+                let done = i.to_f32() / count.to_f32()
+                turn += (from + (to - from) * done).to_f64() * step
+                (turn * std.f64.TAU).sin().to_f32() * (1.0 - done) * (1.0 - done)
+            }
+        }
+        .Ring { pitch } => Vec.from_fn(count) { i =>
+            let (turn, done) = (i.to_f64() * step * pitch.to_f64(), i.to_f32() / count.to_f32())
+            let sum = 0.0f32
+            for at in 0..OVERTONES.len() {
+                let high = (at + 1).to_f32()
+                let wave = (turn * OVERTONES[at].to_f64() * std.f64.TAU).sin().to_f32()
+                sum += wave * (-2.5 * high * done).exp() / high.sqrt()
+            }
+            sum * 0.5
+        }
+        .Hiss => Vec.from_fn(count) { i => chance(i.to_u32(), 3) * 2.0 - 1.0 }
+    }
+}
+
+/// What a recording has at a place between two of its samples, on a curve through the four around it.
+priv fn sample_at(samples: [i16], place: f64) -> f32 {
+    let at = place.floor().to_u64()
+    if at + 2 >= samples.len() { return 0.0 }
+    let part = (place - at.to_f64()).to_f32()
+    let before = samples[if at == 0 { 0 } else { at - 1 }]
+    let (a, b, c, d) = (before.to_f32(), samples[at].to_f32(), samples[at + 1].to_f32(), samples[at + 2].to_f32())
+    let bend = (a - b * 2.5 + c * 2.0 - d * 0.5) * part + (c - a) * 0.5
+    ((bend + ((d - a) * 0.5 + (b - c) * 1.5) * part * part) * part + b) / 32768.0
+}
+
+/// Adds the layer to the samples. In a sound that goes round, it goes on at the start.
+priv fn Layer.add_to(layer: Layer, recordings: Recordings, mut samples: Vec<f32>, goes_round: bool)
+    fails { Missing }
+{
+    let count = (layer.length(recordings)? * RATE.to_f32()).round().to_u64()
+    let first = (layer.cue.at * RATE.to_f32()).round().to_u64()
+    let (low, high) = (Filter.at(layer.cue.above), Filter.at(layer.cue.below))
+    let plain = layer.plain(recordings, count)?
+    for i in 0..count {
+        let sample = plain[i]
+        if layer.cue.above > 0.0 { sample = low.split(sample).1 }
+        if layer.cue.below > 0.0 { sample = high.split(sample).0 }
+        let place = first + i
+        if place >= samples.len() {
+            if !goes_round { return }
+            place %= samples.len()
+        }
+        // One that falls while another rises like this is as loud as either alone.
+        let risen = (i.to_f32() / RATE.to_f32() / layer.cue.rise).min(1.0)
+        let left = ((count - 1 - i).to_f32() / RATE.to_f32() / layer.cue.fall).min(1.0)
+        samples[place] += sample * layer.cue.loud * (risen * QUARTER_TURN).sin() * (left * QUARTER_TURN).sin()
+    }
+}
+
+/// How loud the loudest tenth of a second is, in decibels as an ear weighs them: it hears little of what's very low,
+/// and more of what's high.
+fn loudness(samples: [f32]) -> f32 {
+    let (rumble, treble) = (Filter.at(38.0), Filter.at(1500.0))
+    let piece = (RATE / 100).to_u64()
+    // How strong each hundredth of a second is, with silence behind it.
+    let powers: Vec<f32> = Vec.filled(samples.len() / piece + 11, 0.0f32)
+    for i in 0..samples.len() {
+        let heard = rumble.split(samples[i]).1
+        heard += treble.split(heard).1 * 0.585
+        powers[i / piece] += heard * heard
+    }
+    let most = 0.0f32
+    for at in 0..powers.len() - 9 {
+        let sum = 0.0f32
+        for power in powers[at..at + 10] { sum += power }
+        most = most.max(sum)
+    }
+    10.0 * (most / (piece * 10).to_f32() + 0.000_000_1).log10() - 0.7
+}
+
+/// Bends what's louder than a file can hold, as a loudspeaker does, instead of cutting it off.
+priv fn bent(sample: f32) -> f32 {
+    let over = sample.abs() - 0.6
+    if over <= 0.0 { sample } else { (0.6 + 0.35 * (over / 0.35).tanh()).copysign(sample) }
+}
+
+/// All layers together, as loud as the role says.
+fn Sound.samples(sound: Sound, recordings: Recordings) -> Vec<f32> fails { Missing } {
+    let count = (sound.seconds(recordings)? * RATE.to_f32()).round().to_u64()
+    let mixed: Vec<f32> = Vec.filled(count, 0.0f32)
+    for layer in sound.layers { layer.add_to(recordings, mut mixed, sound.round > 0.0)? }
+    let gain = 1.0f32
+    let loud: Vec<f32> = []
+    // What's bent gets quieter by that, so it takes a few rounds.
+    for _ in 0..5 {
+        loud = [bent(sample * gain) for sample in mixed]
+        gain *= std.f32.pow(10.0, (sound.role.decibels() - loudness(loud)) / 20.0)
+    }
+    loud
+}
+
+/// The bytes of a `.wav`, two to a sample.
+fn Sound.to_wav(sound: Sound, recordings: Recordings) -> Vec<u8> fails { Missing } {
+    let samples = sound.samples(recordings)?
+    let goes_round = sound.round > 0.0
+    let (bytes, cue) = (samples.len().to_u32() * 2, if goes_round { 36u32 } else { 0 })
+    let file = std.bytes.Bytes.new()
+    file.push_str("RIFF")
+    file.push_u32_le(36 + cue + bytes)
+    file.push_str("WAVEfmt ")
+    file.push_u32_le(16)
+    // Plain samples, on one channel.
+    for number in [1u16, 1] { file.push_u16_le(number) }
+    for number in [RATE, RATE * 2] { file.push_u32_le(number) }
+    for number in [2u16, 16] { file.push_u16_le(number) }
+    if goes_round {
+        // This says that it goes on from its first sample.
+        file.push_str("cue ")
+        for number in [28u32, 1, 0, 0, 0, 0, 0, 0] { file.push_u32_le(number) }
+    }
+    file.push_str("data")
+    file.push_u32_le(bytes)
+    // In steps that are an eighth of those in Quake's own sounds, which nobody hears, and which make a zipped file a
+    // third smaller.
+    for sample in samples { file.push_u16_le(((sample * 1023.0).round().to_i32() * 32 & 0xffff).to_u16()) }
+    file.into_vec()
+}

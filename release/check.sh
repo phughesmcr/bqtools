@@ -32,6 +32,7 @@ check_folder() {
     for paper in README.txt LICENSE COPYRIGHT NOTICES.txt; do
         [ -n "$(find "$1" -name $paper -size +0)" ] || fail "$name has no $paper"
     done
+    grep -rq --include NOTICES.txt FSD50K "$1" || fail "$name doesn't say whose recordings horde has"
     # Whoever installs it may not be the one who plays.
     private=$(find "$1" ! -perm -044)
     [ -z "$private" ] || fail "$name has what only its owner can read: $private"

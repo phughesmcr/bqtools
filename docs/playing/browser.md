@@ -42,7 +42,7 @@ Saves and settings stay in the browser's storage, for this page alone. They're g
 
 ## The licences
 
-The engine and Horde are under the GPL, version 2 or later. If you put the folder on a public server, leave our `LICENSE`, `COPYRIGHT` and `NOTICES.txt` there.
+The engine and Horde are under the GPL, version 2 or later. If you put the folder on a public server, leave our `LICENSE`, `COPYRIGHT`, `NOTICES.txt` and `sounds.txt` there. The last says who recorded what the sounds of Horde are mixed from.
 
 LibreQuake isn't in this repository. Its models, textures, sounds and levels are under the BSD licence with three clauses, and its game code and `pop.lmp` under the GPL, version 2. Both let you pass it on if the notices come along. So the script copies `id1/docs` as well, and doesn't work without it. Leave those files on the server as well.
 
@@ -54,7 +54,7 @@ LibreQuake isn't in this repository. Its models, textures, sounds and levels are
 
 ## What it weighs
 
-The module has 5.1 MB, which a server that compresses it sends as 2 MB. Horde has 11.6 MB, most of it pictures. So there are 13.6 MB to load before the game begins, which took 11 seconds at 10 Mbit/s. The film behind the first words has 1.6 MB more. The page says how far it is. On the page, the reliefs of the guns are half as fine as in the game to download, and the other skins of a model have the relief and the gloss of its first.
+The module has 5.1 MB, which a server that compresses it sends as 2 MB. Horde has 13.2 MB, most of it pictures. So there are 15.2 MB to load before the game begins, which takes 12 seconds at 10 Mbit/s. The film behind the first words has 1.6 MB more. The page says how far it is. On the page, the reliefs of the guns are half as fine as in the game to download, and the other skins of a model have the relief and the gloss of its first.
 
 With Horde in it, the page takes some 210 MB of memory, and its models and pictures as much again on the graphics card. The pictures are unpacked one after the other, and only the card keeps them. On a phone it's 170 MB, and 75 for the card, which is the same memory there. Without a card the page needs 340 MB. With LibreQuake's 50 MB it's some 130 MB. It can have 4 GB at most.
 

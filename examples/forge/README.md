@@ -1,11 +1,11 @@
 # Forge
 
-Draws, casts and voices [horde](../horde/README.md), so that it can be played without Quake. A small program writes every texture, model and sound of it, each from a rule. Nothing is taken from another game.
+Draws, casts and voices [horde](../horde/README.md), so that it can be played without Quake. A small program writes every texture, model and sound of it. The pictures come from rules, the bodies from castings of our own, and the sounds from [recordings that people gave away](recordings/CREDITS.md). Nothing is taken from another game.
 
 [make.sh](../horde/make.sh) runs it as a part of making the game. To see only what comes out of it, from the repository's root:
 
 ```bash
-blood run forge.main -- examples/forge/castings art
+blood run forge.main -- examples/forge/castings examples/forge/recordings art
 ```
 
 With `light` at the end it leaves out what a web page can do without: the skins inside the models, half the fineness of the guns' reliefs, and the relief and gloss of each skin after the first.
@@ -23,6 +23,22 @@ Change a rule, and run `make.sh` again.
 ## How a wall is made
 
 A rule such as `brick` gets a place on the wall and answers with a `Clay`: which material is there, how light it is, and how far it stands out. All else follows from the last. Edges are worn, dirt lies in the joints, and the relief is the slope from one pixel to the next. The colours come from [a few ramps](ramps.blood) picked out of Quake's palette, so everything looks as if it belonged together, and the first engine shows the same as ours.
+
+## How a sound is made
+
+A sound in [sounds.blood](sounds.blood) is a few layers on top of each other. A layer is a piece of a recording, a tone that slides, metal that rings, or a hiss. Its `Cue` says when it starts and how long it lasts, how fast it runs and how loud it is, what's filtered out of it, and how it rises and falls. A shotgun is two shots from different guns, a low tone under them, the echo of a third, and a pump:
+
+```blood
+Sound { name: "weapons/guncock", role: .Gun, layers: [
+    take("shotgun_far"), take("scattergun", loud: 0.7, seconds: 0.3, fall: 0.2), boom(130.0, 45.0, 0.2)
+    take("shotgun", loud: 0.35, from: 0.2, at: 0.03, rise: 0.05, fall: 0.4)
+    take("pump", at: 0.22, seconds: 0.16, loud: 0.3), take("pump", at: 0.37, from: 0.3, loud: 0.3)
+] }
+```
+
+How loud all of that is together depends on its `Role`: an explosion is far above a pick-up, and the air of the foundry far below both. [mixing.blood](mixing.blood) measures the loudest tenth of a second as an ear would weigh it, and turns it up or down until it fits. What comes often has two or three takes, and [horde](../horde/takes.blood) picks one by chance.
+
+To use a recording of your own, put a `.wav` of 16 bits into [recordings](recordings) and name it in a `take`. Then add its line to the [credits](recordings/CREDITS.md), as a test asks for that.
 
 ## How a body is made
 
@@ -54,6 +70,7 @@ The rest is done here. Forge paints that picture with the ramps, mirrors the lim
 | [guns.blood](guns.blood) | The guns, what they shoot, and what lies about |
 | [bodies.blood](bodies.blood) | The list of all models |
 | [mdl.blood](mdl.blood) | The file of a model |
-| [sounds.blood](sounds.blood) | Every sound, as a few layers: tones that slide, noise, and metal that rings |
+| [sounds.blood](sounds.blood) | Every sound, as a few layers |
+| [mixing.blood](mixing.blood) | Puts the layers together, as loud as the sound's role asks |
 
 To use your own instead, put them into the folder `horde` that `make.sh` made: any `.mdl` or `.wav` with the same name will do.

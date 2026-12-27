@@ -21,7 +21,7 @@ done
 
 mkdir -p "$game/maps"
 "$work/bqcc" "$root"/examples/horde/*.blood -o "$game/progs.dat"
-"$work/forge" "$root/examples/forge/castings" "$work/art" ${weight:+"$weight"}
+"$work/forge" "$root/examples/forge/castings" "$root/examples/forge/recordings" "$work/art" ${weight:+"$weight"}
 "$work/bqpack" make "$work/horde.wad" "$work/art/wad"
 # The map names the WAD, which has to lie beside it.
 "$work/mason" "$work/start.map"

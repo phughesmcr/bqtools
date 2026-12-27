@@ -15,10 +15,10 @@ sh examples/horde/make.sh
 
 In another window, change "The next wave comes in" in [waves.blood](../../examples/horde/waves.blood) and save it. It shows before each wave.
 
-`bqclient` takes the same words, and plays in the terminal. A level that has no game's files around it works too: its monsters are red boxes with a light front then, its items yellow ones, and there's no sound. If you have Quake, play on one of its levels:
+`bqclient` takes the same words, and plays in the terminal. A level that has no game's files around it works too: its monsters are red boxes with a light front then, its items yellow ones, and there's no sound. If you have Quake, put the folder `horde` beside its `id1`, and play on one of its levels:
 
 ```bash
-./bqwindow e1m1 --live examples/horde
+./bqwindow -game horde --live examples/horde +map e1m1
 ```
 
 ## With your own mod

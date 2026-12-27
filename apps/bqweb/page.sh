@@ -30,6 +30,7 @@ cp "$root/assets/bqtools.svg" "$root/assets/icon.svg" "$root/assets/page.jpg" "$
 # A film for behind the page's first words, if there is one.
 if [ -f "$root/assets/page.mp4" ]; then cp "$root/assets/page.mp4" "$page/film.mp4"; fi
 sh "$root/release/papers.sh" "$page"
+cp "$root/examples/forge/recordings/CREDITS.md" "$page/sounds.txt"
 
 if [ -n "$free" ]; then
     mkdir -p "$page/id1"
