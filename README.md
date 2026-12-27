@@ -10,6 +10,8 @@ https://github.com/user-attachments/assets/7d4e99b6-66a9-4b48-b7f8-4ecdfee1784e
 
 **Quake's whole kitchen sink, written in [Blood](https://github.com/anomalyco/blood).** bqtools plays Quake and Hexen II, and has the tools to make mods and levels for them. It reads and writes the files that other engines and tools use.
 
+**[Play it in your browser](https://phughesmcr.github.io/bqtools/)**, or download the game and the tools from the [releases page](https://github.com/phughesmcr/bqtools/releases).
+
 | You want to | |
 |---|---|
 | [Play](#play) | The game in a window, a web page or a terminal |

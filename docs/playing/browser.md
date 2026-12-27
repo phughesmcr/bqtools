@@ -2,7 +2,7 @@
 
 # Play in a web page
 
-How to play in a browser with bqweb, which is the same game as bqwindow, as WebAssembly, and how to put the page on a website of your own. A player has nothing to install.
+bqweb is the same game as bqwindow, as WebAssembly, and it plays in a browser at <https://phughesmcr.github.io/bqtools/>. There's nothing to install. This page says how to use it, and how to put it on a website of your own.
 
 ## Make the page
 
