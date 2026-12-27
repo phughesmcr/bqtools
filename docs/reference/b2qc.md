@@ -64,6 +64,7 @@ Anything else is refused, with a message that points at it, and so is a call of 
 - Write numbers in decimal, without a suffix: not `0x10` or `5u32`.
 - **Structs and arrays** are `fteqcc`'s QuakeC. `bqcc` takes them, and id's own compiler doesn't.
 - **An array has a length**, so there's no `Vec`. It can be a `const` or in the world, but not a local. Neither an array nor a struct can be on an entity, a parameter or a result, and a struct can't hold an array or a function.
+- **`..` isn't taken**, neither in a struct nor after a call's options. Write each of them.
 - **An index past the end** gives QuakeC the last element, and stops the program natively.
 - **`for` goes through a range**, and nothing else. `~` only goes after `&`.
 - **`%` is worked out from a rounded division**, so it can be off by a hair when the numbers aren't whole.
