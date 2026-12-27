@@ -382,6 +382,7 @@ A key that begins with `+`, such as `+forward`, counts for as long as it's down.
 | Setting | Default | |
 |---|---|---|
 | `r_dynamic` | 1 | Whether shots, rockets and explosions light up what's around them |
+| `r_flatlightstyles` | 0 | 1 keeps the lamps of a level from flickering: each is as bright as it is on average |
 | `gl_flashblend` | 0 | 1 shows those lights as balls instead, as the first GLQuake did |
 | `r_shadows` | 0 | How dark the shadow under a monster or an item is, from 0 to 1 |
 | `r_noshadow_list` | bolts and lasers | Models without one, with commas between their names |
