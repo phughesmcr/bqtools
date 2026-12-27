@@ -48,6 +48,9 @@ This is for whoever looks after the repository. The version stands in `pkg/tool/
 3. Fetch the draft's files, on a Mac: `rm -rf dist && gh release download v0.1.0 -D dist`.
 4. Sign those for the Mac, as the start of `release/sign.sh` says, and try them: `sh release/check.sh`.
 5. Put them back: `gh release upload v0.1.0 dist/*macos* dist/SHA256SUMS --clobber`.
-6. Read the draft, and publish it.
+6. Read the draft, and publish it. From then on neither its files nor its tag can change, and the version can't be used again, even if you delete the release. A mistake takes a new version.
+7. Put the page online: start the workflow "Pages" by hand, on `main`.
+
+If the tag's workflow fails because of something in the source, nothing is published yet: delete the draft, if there's one, and the tag, which only those who look after the repository can, and go on from step 1.
 
 The key for signing stays on that Mac, and GitHub has none. That's why the attestation, which says that GitHub built a file, leaves out those for the Mac: signing changes them.

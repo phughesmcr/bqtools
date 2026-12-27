@@ -4,13 +4,13 @@ What each version brings, for those who use it. The text of a version is also th
 
 ## 0.1.0
 
-The first version with finished programs to download. A small game of our own comes with the one that plays, Horde. Playing Quake takes its files, or [LibreQuake](https://github.com/lavenderdotpet/LibreQuake/releases), which is free.
+The first version with finished programs to download. A small game of our own, Horde, comes with the window and the web page. Playing Quake takes its files, or [LibreQuake](https://github.com/lavenderdotpet/LibreQuake/releases), which is free.
 
 | Download | What it's for |
 |---|---|
 | `bqtools-game` | Plays Quake and Hexen II in a window: an app for the Mac, and a folder with `bin` and `share` for Linux |
 | `bqtools-cli` | The programs for the command line: compilers, tools for levels and archives, a server, and the game in a terminal |
-| `bqtools-web` | The game as a web page, for any system. Put it on a server, such as `python3 -m http.server` |
+| `bqtools-web` | The game as a web page, for a website of your own. To play in ours, there's nothing to download: <https://phughesmcr.github.io/bqtools/> |
 
 **For players.** Quake, its mission packs, the 2021 re-release and Hexen II, with menus, saved games, music, gamepads, and games with others in the protocols of Quake and QuakeWorld.
 
@@ -32,7 +32,7 @@ The first version with finished programs to download. A small game of our own co
 
 - On Linux the processor draws the level, unless you set `vid_renderer gl`. The graphics card has only been tried with Mesa's software driver.
 - The window is one of X11. On a desktop with Wayland it needs Xwayland.
-- The web page has no games with others, and uses one core.
+- The web page has no games with others, uses one core, and takes a keyboard and a mouse, or a gamepad.
 - `bqlight` doesn't know [a few keys of ericw-tools](https://github.com/phughesmcr/bqtools/blob/v0.1.0/docs/mapping/from-ericw-tools.md#keys-that-do-nothing) yet.
 - This is a version before 1.0, so options and formats of our own can still change. So can saved games.
 
@@ -44,4 +44,4 @@ The first version with finished programs to download. A small game of our own co
 shasum -a 256 --check --ignore-missing SHA256SUMS
 ```
 
-With GitHub's own program, `gh attestation verify FILE --repo phughesmcr/bqtools` shows that GitHub built a file for Linux, or the web page, from this source. The files for the Mac have Apple's signature in its place: `codesign --verify --strict --check-notarization -R=notarized bqtools.app`.
+The files of a release can't change once it's there. With GitHub's own program, `gh release verify-asset v0.1.0 FILE --repo phughesmcr/bqtools` shows that yours is one of them. `gh attestation verify FILE --repo phughesmcr/bqtools` shows that GitHub built a file for Linux, or the web page, from this source. The files for the Mac have Apple's signature in its place: `codesign --verify --strict --check-notarization -R=notarized bqtools.app`.
