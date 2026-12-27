@@ -36,11 +36,15 @@ If you come from `fteqcc`, [this](../modding/from-fteqcc.md) says what to change
 `bqcc lsp` speaks the [Language Server Protocol](https://microsoft.github.io/language-server-protocol/). In an editor that knows it, you get:
 
 - mistakes and warnings in every file of the program, as you type
-- a name's type, value and comment, and where it's defined and used
+- a name's type, value and comment, and where it's defined and used. In its file, every place with it lights up
+- what a call takes, while you type it
+- another name for a variable, a field or a function, in all files of every program that has the file
 - the names of a file and of the whole program
 - completion
 
-bqcc looks for the `progs.src` that lists your file: in its folder, in the folders above, and in the folder that's open. If there are several, it checks them all. To choose, name the programs: `bqcc lsp src/progs.src`. The options of `bqcc` work here too, as in `bqcc lsp --std=hcc`. It writes no files. It can't rename, format or debug.
+bqcc looks for the `progs.src` that lists your file: in its folder, in the folders above, and in the folder that's open. If there are several, it checks them all. To choose, name the programs: `bqcc lsp src/progs.src`. The options of `bqcc` work here too, as in `bqcc lsp --std=hcc`. It writes no files. It can't format or debug.
+
+Renaming leaves out comments, strings and what an `#ifdef` leaves out. Maps call a spawn function by its name, so those that use it need the new one too. bqcc says why if it can't rename: the program has a mistake, no `progs.src` lists the file, the new name is taken, a macro stands for the old one, or it's a member of a class.
 
 [bqcc in an editor](editors.md) sets up Neovim, Helix and VS Code.
 
@@ -88,14 +92,15 @@ These flags change what the code means. `--std=qcc` starts with the first five o
 
 ## Warnings
 
-A warning is for code that's allowed but seldom meant: ``ai.qc:425:14: warning: this compares, and changes nothing: what assigns is `=` [Q205]``. The codes are `fteqcc`'s:
+A warning is for code that's allowed but seldom meant: ``ai.qc:425:14: warning: this compares, and changes nothing: what assigns is `=` [Q205]``. The codes are `fteqcc`'s, but for one:
 
 | Code | Default | |
 |---|---|---|
 | `Q100` | on | What a `#warning` says |
 | `Q101`, `Q105` | on | A call with too many arguments, or too few. Most of these are errors |
-| `Q120` | on | An unknown `#pragma`, or one that only does something in `fteqcc`, such as `forcecrc` |
+| `Q120` | on | An unknown `#pragma`, one that can't be read, or what only does something in `fteqcc`, such as `forcecrc` |
 | `Q201` | on | `if (a = 1)`. `while (e = find(e, ...))` is fine |
+| `Q203` | on | A `return;` without a value in a function that returns something |
 | `Q204` | on | A value that's returned from a function that returns nothing. With `--std=qcc`, any that isn't of the function's type: otherwise that's an error |
 | `Q205` | on | `self.speed == 1000;`, `a + 1;`, and `a = b && c;`, which is `(a = b) && c`. So does `if (a);`, with the `;` right behind it |
 | `Q206` | on | A function that can end without the value that it says it returns |
@@ -104,11 +109,15 @@ A warning is for code that's allowed but seldom meant: ``ai.qc:425:14: warning: 
 | `Q302` | off | A local that nothing uses |
 | `F210` | off | A sound or a model that's used by its name, and never precached by it |
 | `F303` | on | An `#if` without an `#endif`, or a macro that's given one argument too many |
-| `F314` | on | What only [`lax`](quakec.md#mistakes-that-fteqcc-lets-through) takes |
+| `F304` | on | A `!` that's for more than what's right behind it, as in `!a == b` |
+| `F314` | on | A function or a field that's put where one of another type goes, and what only [`lax`](quakec.md#mistakes-that-fteqcc-lets-through) takes |
+| `F315` | on | A macro that's defined again as something else |
+| `F318` | on | A frame that its file names twice |
 | `F323` | off | Code that's never reached, but for a `return` or a `break` |
 | `F324` | on | A `sprintf` that doesn't get what its text asks for |
 | `F326` | on | The use of what's `__deprecated` |
 | `F332` | on | A division by a zero that's written in the source |
+| `duplicate-case` | on | A `case` for a value that an earlier one is for already. This code is our own |
 | `octal` | on | A number that starts with 0, such as `010`, which is eight for `fteqcc` and ten here. There's no warning with `--std=qcc` |
 
 `-W all` turns every warning on and `-W none` turns them off. `-W error` refuses a program that has any. A later option overrides an earlier one. In the source, `#pragma warning enable CODE`, `disable CODE` and `error CODE` count from that line on, in later files too.

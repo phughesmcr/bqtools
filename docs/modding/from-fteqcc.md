@@ -34,7 +34,13 @@ It doesn't take these:
 - Whole numbers done by calls such as `AddInt`, for engines that have none. Use `-T fte`.
 - `asm { … }`, `alloca` and `entnum`, and `randomv` in a program for `id`.
 - `#message`, `#datafile`, `#merge`, `#package`, `#pragma defaultstatic`, `[[attributes]]`, `(*f)(x)`, and directives in what a macro stands for.
-- The options `-E`, `-K` and `-v`.
+- `u8""` and `Q""` strings, `_length`, `<=>`, `[2] = 5` in a list of values, names with letters beyond ASCII, and the types `long`, `short` and `char`. `__int64` is there.
+- The options `-E`, `-K` and `-v`, and the flags `assumeint`, `typeexplicit` and `msvcstyle`.
+
+These it doesn't do:
+
+- Warn of a local that hides a global (`F306`), or give the warnings `F310`, `F312`, `F319` and `Q209`.
+- Write a `.cfg` of the autocvars, a `.pot` of the strings in `_("")`, or tags for vi.
 
 ## What differs in the language
 

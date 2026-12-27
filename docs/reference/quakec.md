@@ -17,7 +17,7 @@ These work with `--std=qcc` too:
 | | |
 |---|---|
 | `float x = f();` in a function | A local needs no `local`, and starts with any value |
-| `float ALL = AXE \| SHOTGUN;` | Outside one, a first value can be worked out from numbers that are known. `floor`, `ceil`, `rint`, `fabs`, `sqrt`, `sin`, `cos`, `log`, `pow`, `min` and `max` can be in it, where they're the engine's |
+| `float ALL = AXE \| SHOTGUN;` | Outside one, a first value can be worked out from numbers that are known. `floor`, `ceil`, `rint`, `fabs`, `sqrt`, `sin`, `cos`, `log`, `pow`, `mod`, `bitshift`, `min` and `max` can be in it, where they're the engine's |
 | `random(5)`, `random(1, 6)` | From 0 to 5, and from 1 to 6, if the program declares `random` as the engine's |
 | `void f(float x) { … }` | The same as `void(float x) f = { … };` |
 | `enum Colour { RED, GREEN = 4 };` | Constants. `Colour` is another name for `float`, and `Colour::RED` for `RED` |
@@ -38,7 +38,7 @@ These work with `--std=qcc` too:
 | `string names[] = {"a", "b"};` | As long as its list. `names.length` is 2 |
 | `typedef .float field_t;` | Another name for a type, which can be an array: `typedef float pair[2];`. A function with a body can't be declared with one |
 | `{.frame = 2}` | A list can say which member of a `struct` each value is for. The others start at zero |
-| `struct pose { string model; float frame; };` | A type for anything but what a function returns. `p = poses[i]` copies all of it. `typedef struct { … } pose;` is the same |
+| `struct pose { string model; float frame; };` | A type for anything but what a function returns. `p = poses[i]` copies all of it. `typedef struct { … } pose;` is the same, and `typedef struct pose pose_t;` can come before it |
 | `union { float number; string text; }` | One place for either. It takes as many words as the largest |
 | `.union { … };`, or a `struct { … };` in another | With no name of its own, its members are those of what it's in |
 | `sizeof(pose)`, `sizeof(x)` | How many bytes it takes, which is 4 for a `float` |
@@ -70,7 +70,7 @@ These work with `--std=qcc` too:
 | `autocvar(speed, 320)` | A global `autocvar_speed`, which FTEQW and DarkPlaces keep the same as the setting `speed`. It's 320 until then. A string after that can say what it's for |
 | `used_sound("a.wav")`, `used_model("a.mdl")` | The string itself. With `F210` on, there's a warning if nothing precaches it |
 | `_("Hello")` | A string that an engine can translate. Its global is called `dotranslate_1`, or by the next number that's free |
-| `float A = 1;`, twice | The second one changes nothing, if the value is the same |
+| `float A = 1;`, twice | The second one changes nothing, if the value is the same. An array can be there twice too |
 | `nosave` | Saved games leave it out |
 | `.float t_length = length;` | Another name for the field `length`, which a level can use as well. It has to come before anything that uses it |
 | `.__variant field` | A parameter that takes any field, and `__variant x` one that takes any value but a `struct`. A function can only pass it on. One that returns a `__variant` gives whatever is wanted where it's called |
