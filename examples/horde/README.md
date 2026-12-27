@@ -1,6 +1,6 @@
 # Horde
 
-A complete mod for Quake, written in Blood: hold out for ten waves of monsters, alone or with friends. It runs in engines for Quake too, on id's own levels, and is made to stay within what the one of 1996 can do.
+A complete mod for Quake, written in Blood: hold out for ten waves of monsters, alone or with friends. It also runs in other engines for Quake, on id's own levels, and is made to stay within what the engine of 1996 can do.
 
 The commands here are for the repository's root.
 
