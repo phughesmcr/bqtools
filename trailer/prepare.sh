@@ -36,8 +36,12 @@ python3 trailer/record.py "$work/casts/wasm.cast" 60 10 20 -- node --no-warnings
 python3 trailer/record.py "$work/casts/vm.cast" 60 10 20 -- "$bin/bqcvm" run "$work/hello.dat" play
 
 echo "A level in a terminal"
-python3 trailer/record.py "$work/casts/e1m1.cast" 104 29 8 3=+w 7=-w -- \
-    "$bin/bqclient" --basedir "$quake" --saves "$work/saves" --command "skill 0; map e1m1"
+# As the film shows the command: the game's folder is where it runs, and what it saves stays there too.
+mkdir -p "$work/play"
+ln -sf "$bin/bqclient" "$work/play/bqclient"
+ln -sfn "$quake/id1" "$work/play/id1"
+(cd "$work/play" && HOME="$work/play" python3 "$root/trailer/record.py" "$work/casts/e1m1.cast" 120 38 4 \
+    0.5=+w 3.5=-w -- ./bqclient e1m1)
 
 echo "A server, and three who join it"
 python3 trailer/record.py "$work/casts/server.cast" 100 30 24 -- "$bin/bqserver" serve --deathmatch \
