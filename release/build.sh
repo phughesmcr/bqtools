@@ -5,7 +5,7 @@
 #     sh release/build.sh [game] [cli] [web]
 #
 # `game` takes what docs/building.md lists, and `web` takes wasm-ld and zip. Then `sh release/check.sh` tries what came
-# out.
+# out. `LTO=off` builds the game and the programs in less than half the time. They're slower then, so it's only for tests.
 set -eu
 
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -36,7 +36,7 @@ build_cli() {
     name=bqtools-cli-$version-$system
     mkdir "$work/$name"
     for app in b2qc bqbsp bqcc bqclient bqcvm bqlevel bqlight bqpack bqserver bqvis qc2b; do
-        (cd "$root" && blood build $app.main --lto full -o "$work/$name/$app")
+        (cd "$root" && blood build $app.main --lto "${LTO:-full}" -o "$work/$name/$app")
     done
     sh "$root/release/papers.sh" "$work/$name"
     sh "$root/release/tar.sh" "$dist/$name.tar.gz" "$work" "$name"

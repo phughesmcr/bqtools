@@ -12,7 +12,7 @@ version=$(sh "$root/release/version.sh")
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
-(cd "$root" && blood build bqwindow.main --lto full -o "$work/bqwindow")
+(cd "$root" && blood build bqwindow.main --lto "${LTO:-full}" -o "$work/bqwindow")
 
 if [ "$(uname)" != Darwin ]; then
     # The folders are those of `~/.local` and `/usr/local`, where desktops look for programs.
