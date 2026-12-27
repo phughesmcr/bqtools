@@ -8,6 +8,8 @@ Draws, casts and voices [horde](../horde/README.md), so that it can be played wi
 blood run forge.main -- examples/forge/castings art
 ```
 
+With `light` at the end it leaves out what a web page can do without: the skins inside the models, half the fineness of the guns' reliefs, and the relief and gloss of each skin after the first.
+
 | In `art` | What it is |
 |---|---|
 | `wad` | The textures as the engine of 1996 has them, for [bqpack](../../docs/reference/bqpack.md) to make a WAD of |
@@ -41,6 +43,7 @@ The rest is done here. Forge paints that picture with the ramps, mirrors the lim
 | [letters.blood](letters.blood) | The letters on the sign |
 | [noise.blood](noise.blood) | Chance that is the same each time, for grain, stains and clouds |
 | [painting.blood](painting.blood) | From a rule to pictures |
+| [png.blood](png.blood) | Small files for them, as few have more than 256 colours |
 | [sky.blood](sky.blood), [colours.blood](colours.blood) | The evening over the foundry, in any colours that there are |
 | [castings.blood](castings.blood) | Reads what `cast.py` made |
 | [skins.blood](skins.blood) | Paints it, with rust, soot and wear where they belong |

@@ -3,12 +3,14 @@
 # builds, and what the two look and sound like, which ../forge makes. bqwindow finds the folder beside itself, and offers
 # it to whoever has no Quake. It needs only Blood.
 #
-#     sh examples/horde/make.sh [FOLDER]
+#     sh examples/horde/make.sh [FOLDER [light]]
 #
-# FOLDER is `horde` where it runs, if you name none.
+# FOLDER is `horde` where it runs, if you name none. With `light`, it's smaller, for a page that has to load it, but
+# only our own engine shows all of it.
 set -eu
 
 game=${1:-horde}
+weight=${2:-}
 root=$(cd "$(dirname "$0")/../.." && pwd)
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
@@ -19,7 +21,7 @@ done
 
 mkdir -p "$game/maps"
 "$work/bqcc" "$root"/examples/horde/*.blood -o "$game/progs.dat"
-"$work/forge" "$root/examples/forge/castings" "$work/art"
+"$work/forge" "$root/examples/forge/castings" "$work/art" ${weight:+"$weight"}
 "$work/bqpack" make "$work/horde.wad" "$work/art/wad"
 # The map names the WAD, which has to lie beside it.
 "$work/mason" "$work/start.map"

@@ -103,11 +103,11 @@ priv fn Wear.paint(wear: Wear, open: f32, edge: f32, material: Material, is_braz
     let is_soft = material == .Cloth || material == .Leather
     let gloss = if is_soft { 0.08 } else if polish > 0.2 { polish + worn * 0.5 } else { polish }
     // In steps too small to see, which makes the picture's file much smaller.
-    Paint { ramp, tone, gloss: (gloss * open * 16.0).round() / 16.0 }
+    Paint { ramp, tone, gloss: in_sixteenths(gloss * open) }
 }
 
 /// The files of a model, by the ends of their names: the `.mdl`, and the finer pictures that go beside it.
-fn Model.files(model: Model, weathers: Vec<Weather>) -> Vec<(str, Vec<u8>)> fails { image.Error } {
+fn Model.files(model: Model, weathers: Vec<Weather>, weight: Weight) -> Vec<(str, Vec<u8>)> fails { image.Error } {
     let .Some(casting) = model.casting else { return [("", model.to_mdl())] }
     let width = casting.bake.w
     let fine = width / model.width
@@ -117,38 +117,55 @@ fn Model.files(model: Model, weathers: Vec<Weather>) -> Vec<(str, Vec<u8>)> fail
         skins.push(weather.painted(casting, true))
         if model.can_go_out { skins.push(weather.painted(casting, false)) }
     }
-    let body = Model { skins: [thinned(skin, width, fine) for skin in skins], ..model.clone() }
-    let files: Vec<(str, Vec<u8>)> = [("", body.to_mdl())]
+    let is_light = weight == .Light && !model.is_plain
+    // Our engine never shows those in the `.mdl`, as it has the finer ones.
+    let coarse: Vec<Vec<u8>> = [
+        if is_light { Vec.filled((model.width * model.height).to_u64(), 0u8) } else { thinned(skin, width, fine) }
+        for skin in skins
+    ]
+    let files: Vec<(str, Vec<u8>)> = [("", Model { skins: coarse, ..model.clone() }.to_mdl())]
     if model.is_plain { return files }
     let shades = Shades.new()
+    let is_whole = fine == 1 || model.is_close
+    // How much a spot shines changes slowly, so nobody misses half of that.
+    let half = if fine == 1 { casting.relief.clone() } else { halved(casting.relief) }
     for number in 0..skins.len() {
-        for (ending, picture) in skin_files(skins[number], width, shades, casting.relief) {
-            // How much a spot shines changes slowly, so nobody misses half of that.
-            let is_whole = fine == 1 || model.is_close && ending != "_gloss"
-            let shown = if is_whole { picture.clone() } else { halved(picture) }
-            files.push(("_$number$ending.png", image.png_encode(shown)?))
-        }
+        let coarser = if fine == 1 { skins[number].clone() } else { halved_paint(skins[number], width) }
+        let (shown, wide) = if is_whole { (skins[number].view_of(), width) } else { (coarser.view_of(), half.w) }
+        files.push(("_$number.png", png_of(shades.colours(shown, wide, false))?))
+        files.push(("_${number}_glow.png", png_of(shades.colours(shown, wide, true))?))
+        // A later skin takes the relief of the first in our engine.
+        if is_light && number > 0 { continue }
+        files.push(("_${number}_gloss.png", png_of(gloss_of(coarser, half.w))?))
+        let relief = if is_whole && !is_light { casting.relief } else { half }
+        files.push(("_${number}_norm.png", png_of(in_steps(relief))?))
     }
     files
 }
 
-/// Its colours, its fire alone, how much each spot shines, and which way it faces.
-priv fn skin_files(skin: [Paint], width: u32, shades: Shades, relief: image.Image) -> Vec<(str, image.Image)> {
-    let (colours, glow, gloss): (Vec<u8>, Vec<u8>, Vec<u8>) = ([], [], [])
+/// Its colours, or its fire alone.
+priv fn Shades.colours(s: Shades, skin: [Paint], width: u32, only_glow: bool) -> image.Image {
+    let pixels: Vec<u8> = []
     for paint in skin {
-        let colour = shades.at(paint.ramp, paint.tone)
-        colours.push_bytes(colour)
-        glow.push_bytes(if paint.ramp.shines() { colour } else { [0, 0, 0, 255] })
+        pixels.push_bytes(if only_glow && !paint.ramp.shines() { [0, 0, 0, 255] } else { s.at(paint.ramp, paint.tone) })
+    }
+    picture_of(move pixels, width)
+}
+
+/// How much each spot shines.
+priv fn gloss_of(skin: [Paint], width: u32) -> image.Image {
+    let pixels: Vec<u8> = []
+    for paint in skin {
         // Brass throws the light back in its own colour.
         let shine = std.f32.clamp(paint.gloss, 0.0, 1.0) * 255.0
         let (green, blue): (f32, f32) = if paint.ramp == .Brass { (0.82, 0.5) } else { (1.0, 1.0) }
-        gloss.push_bytes([shine.to_u8(), (shine * green).to_u8(), (shine * blue).to_u8(), 255])
+        pixels.push_bytes([shine.to_u8(), (shine * green).to_u8(), (shine * blue).to_u8(), 255])
     }
-    let h = (skin.len() / width.to_u64()).to_u32()
-    [
-        ("", image.Image { w: width, h, pixels: colours }), ("_glow", image.Image { w: width, h, pixels: glow })
-        ("_gloss", image.Image { w: width, h, pixels: gloss }), ("_norm", in_steps(relief))
-    ]
+    picture_of(move pixels, width)
+}
+
+priv fn picture_of(move pixels: Vec<u8>, width: u32) -> image.Image {
+    image.Image { w: width, h: (pixels.len() / 4 / width.to_u64()).to_u32(), pixels }
 }
 
 /// The same picture in steps of eight, which nobody sees and which makes its file a third smaller.
@@ -177,6 +194,38 @@ priv fn halved(picture: image.Image) -> image.Image {
     }
     image.Image { w: width, h: height, pixels }
 }
+
+/// A skin that is half as wide and high. Four spots become one of what most of them are painted with. As the tones stay
+/// those of the ramps, the file is smaller than with four colours mixed.
+priv fn halved_paint(skin: [Paint], width: u32) -> Vec<Paint> {
+    let wide = width.to_u64()
+    let half: Vec<Paint> = []
+    for row in 0..skin.len() / wide / 2 {
+        for col in 0..wide / 2 {
+            let at = (row * wide + col) * 2
+            let four = [skin[at], skin[at + 1], skin[at + wide], skin[at + wide + 1]]
+            let (ramp, most) = (four[0].ramp, 0u64)
+            for spot in four {
+                let count = 0u64
+                for other in four { if other.ramp == spot.ramp { count += 1 } }
+                if count > most {
+                    ramp = spot.ramp
+                    most = count
+                }
+            }
+            let (tone, gloss) = (0.0f32, 0.0f32)
+            for spot in four {
+                if spot.ramp != ramp { continue }
+                tone += spot.tone / most.to_f32()
+                gloss += spot.gloss / most.to_f32()
+            }
+            half.push(Paint { ramp, tone, gloss: in_sixteenths(gloss) })
+        }
+    }
+    half
+}
+
+priv fn in_sixteenths(gloss: f32) -> f32 { (gloss * 16.0).round() / 16.0 }
 
 /// The same for a `.mdl`: one texel out of each `step` in each `step`-th row, in the palette's colours.
 fn thinned(skin: [Paint], width: u32, step: u32) -> Vec<u8> {
