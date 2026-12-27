@@ -46,7 +46,7 @@ In another window, change "The next wave comes in" in `examples/horde/waves.bloo
 
 **bqwindow** has menus, saved games, music, gamepads, the mission packs and mods, and games with others: with Quake's and QuakeWorld's servers, or up to four players at one screen.
 
-Quake's own files aren't included. bqwindow finds them where Steam, GOG or Epic put them. If you don't have Quake, [LibreQuake](https://github.com/lavenderdotpet/LibreQuake/releases) is free: unpack its `lite.zip`, and name the folder that has `id1` in it.
+Quake's own files aren't included. bqwindow finds them where Steam, GOG or Epic put them. If you don't have Quake, the first page offers Horde, a small game of ours. [LibreQuake](https://github.com/lavenderdotpet/LibreQuake/releases) is a whole one, and free: unpack its `lite.zip`, and name the folder that has `id1` in it.
 
 ```bash
 ./bqwindow                   # your Quake
