@@ -22,6 +22,10 @@ pub struct TooBig {
 /// More definitions than any program has.
 priv const ALL: u64 = 0xffff_ffff
 
+/// A statement says in 16 bits which globals it takes, and how far it jumps, forwards or back.
+priv const MAX_GLOBALS: u64 = 0x1_0000
+priv const MAX_JUMP: u64 = 0x7fff
+
 /// What `qcc` calls a value that the source has without a name.
 priv const LITERAL: str = "IMMEDIATE"
 
@@ -227,9 +231,7 @@ pub fn compile(files: [quakec.File], dialect: quakec.Dialect = quakec.FTEQCC) ->
 pub fn compile_with(files: [quakec.File], dialect: quakec.Dialect, extras: Extras) -> Compiled fails { Refused, TooBig } {
     let findings = quakec.inspect(files, dialect)
     if !findings.problems.is_empty() { fail Refused { diagnostics: findings.problems } }
-    let .Some((program, lines)) = compile_checked(files, findings.scope, dialect, extras, { _ => true })? else { fail Refused { diagnostics: [] } }
-    note_system(files, program, mut findings.warnings)?
-    Compiled { program, lines, warnings: findings.warnings }
+    conclude(files, compile_checked(files, findings.scope, dialect, extras, { _ => true })?, findings.warnings)?
 }
 
 /// Does the same on two cores, if there are: one compiles what the other has checked so far.
@@ -253,9 +255,15 @@ fn compile_along(files: [quakec.File], dialect: quakec.Dialect, extras: Extras) 
         (findings, making.join())
     }
     if !findings.problems.is_empty() { fail Refused { diagnostics: findings.problems } }
-    let .Some((program, lines)) = made? else { fail Refused { diagnostics: [] } }
-    note_system(files, program, mut findings.warnings)?
-    Compiled { program, lines, warnings: findings.warnings }
+    conclude(files, made?, findings.warnings)?
+}
+
+/// Puts what was made together with what looks wrong.
+priv fn conclude(files: [quakec.File], move made: Option<(Vec<u8>, Vec<u8>)>, move warnings: Vec<quakec.Diagnostic>) -> Compiled fails { Refused } {
+    // There's always a program when nothing is wrong.
+    let .Some((program, lines)) = made else { fail Refused { diagnostics: [] } }
+    note_system(files, program, mut warnings)?
+    Compiled { program, lines, warnings }
 }
 
 /// Compiles files that are checked, or will be: before each definition, `wait` gets how many have to be, and says whether
@@ -371,10 +379,7 @@ fn Compiler.define(mut c: Compiler, name: str, ty: quakec.Type, is_variable: boo
         c.field_words = start + of.words()
         return i
     }
-    let at = c.out.globals.len()
-    for _ in 0..ty.words() {
-        c.out.globals.push(0)
-    }
+    let at = c.add_words(ty.words())
     c.name_parts(name, ty, at)
     i
 }
@@ -443,12 +448,15 @@ priv fn Compiler.define_ahead(mut c: Compiler, name: str) -> u64 {
 }
 
 /// Words among the globals for a value of a type.
-priv fn Compiler.add_global(mut c: Compiler, ty: quakec.Type) -> Value {
+priv fn Compiler.add_global(mut c: Compiler, ty: quakec.Type) -> Value { Value { at: c.add_words(ty.words()), ty: ty.clone() } }
+
+/// Adds so many globals that are zero, and gives the place of the first.
+priv fn Compiler.add_words(mut c: Compiler, count: u64) -> u64 {
     let at = c.out.globals.len()
-    for _ in 0..ty.words() {
+    for _ in 0..count {
         c.out.globals.push(0)
     }
-    Value { at, ty: ty.clone() }
+    at
 }
 
 /// Words for a result that has no name.
@@ -580,7 +588,7 @@ fn Compiler.global_name(c: Compiler, name: str) -> Option<str> {
 /// Gives the variable at `place`, or the part of one that's called `name`, its first value. A local is set each time that
 /// it's declared, unless this is `qcc` and it's a literal in the function's own block. Anything else has it from the
 /// start, and later literals of that value may use its place, unless an earlier one has it.
-fn Compiler.first_value(mut c: Compiler, name: str, place: Value, value: quakec.Value, is_const: bool) {
+fn Compiler.first_value(mut c: Compiler, name: str, place: Value, value: quakec.Value, is_const: bool = false) {
     let is_lasting = c.scope.is_lasting()
     if value is .List(id, items) && quakec.names_members(items) {
         c.first_value(name, place, .List(id, (try place.ty.in_order(id, items)).ok() ?? []), is_const)
@@ -694,9 +702,8 @@ priv fn parameters(ty: quakec.Type) -> (u64, [u8; 8]) {
     let count = std.num.min(params.places(), progs.MAX_PARMS)
     let at: u64 = 0
     for param in params.list {
-        let words = param.ty.words()
         for k in 0..param.ty.places() {
-            if at < count { sizes[at] = std.num.min(words - k * 3, 3).to_u8() }
+            if at < count { sizes[at] = words_in_place(param.ty, k).to_u8() }
             at += 1
         }
     }
@@ -738,7 +745,7 @@ priv fn Compiler.add_function(mut c: Compiler, i: u64, added: Added) {
         c.function(i, ty, body)
         return
     }
-    let entered = c.enter_function(ty, .None, false)
+    let entered = c.enter_function(ty, .None)
     let index = c.value_of_name("index")
     match added {
         .Find(elements) => c.find_element(elements, index, .None, 0, elements.count())
@@ -749,7 +756,7 @@ priv fn Compiler.add_function(mut c: Compiler, i: u64, added: Added) {
 }
 
 /// Starts on a function, with names for its parameters and the like.
-priv fn Compiler.enter_function(mut c: Compiler, ty: quakec.Type, prior: Option<Value>, uses_rest: bool) -> Entered {
+priv fn Compiler.enter_function(mut c: Compiler, ty: quakec.Type, prior: Option<Value>, uses_rest: bool = false) -> Entered {
     let first_local = c.out.globals.len()
     let first_def = c.defs.len()
     c.locals = Locals {}
@@ -786,8 +793,8 @@ priv fn Compiler.leave_function(mut c: Compiler, i: u64, ty: quakec.Type, entere
     for (from, label) in c.routine.gotos.clone() {
         c.aim([from], c.routine.labels.get_cloned(label) ?? from)
     }
-    if c.code.len() - first > 0x7fff && c.too_big is .None {
-        c.too_big = .Some("`${c.defs[i].name}` has more statements than the 32767 that a jump can cross")
+    if c.code.len() - first > MAX_JUMP && c.too_big is .None {
+        c.too_big = .Some("`${c.defs[i].name}` has more statements than the $MAX_JUMP that a jump can cross")
     }
     c.scope.leave()
     if c.dialect.keeps_values() {
@@ -823,7 +830,7 @@ priv fn Compiler.take_parameters(mut c: Compiler, params: [quakec.Param]) {
         if at + places > progs.MAX_PARMS || param.passing != .In {
             let own = c.value_of_name(param.name)
             for k in 0..places {
-                if at + k >= progs.MAX_PARMS { c.copy_words(c.parameter(at + k), own.at + k * 3, std.num.min(own.ty.words() - k * 3, 3)) }
+                if at + k >= progs.MAX_PARMS { c.copy_words(c.parameter(at + k), own.at + k * 3, words_in_place(own.ty, k)) }
             }
             if param.passing != .In { c.routine.outs.push((at, own)) }
         }
@@ -845,7 +852,7 @@ fn Compiler.parameter(mut c: Compiler, i: u64) -> u64 {
 
 /// Puts a function's own words after the globals so far, now that no more constants come among them.
 priv fn Compiler.place_locals(mut c: Compiler, entered: Entered) {
-    let start = c.out.globals.len()
+    let start = c.add_words(c.locals.len())
     for i in entered.first..c.code.len() {
         let s = c.code[i]
         c.code[i] = Instruction { code: s.code, a: c.locals.place(s.a, start), b: c.locals.place(s.b, start), c: c.locals.place(s.c, start) }
@@ -860,9 +867,6 @@ priv fn Compiler.place_locals(mut c: Compiler, entered: Entered) {
             .Set(all) => .Set(Elements { at: c.locals.place(all.at, start), ..all.clone() })
             .Body(body) => .Body(body.clone())
         }
-    }
-    for _ in 0..c.locals.len() {
-        c.out.globals.push(0)
     }
 }
 
@@ -896,21 +900,30 @@ priv fn finish(move c: Compiler) -> (Vec<u8>, Vec<u8>) fails { TooBig } {
     // Every argument is copied as three words, so the globals must reach that far even from a float
     // that came last. `qcc` stops short there, which bqcvm refuses.
     for s in c.code {
-        let last = if s.code == .StoreV { s.a } else if c.dialect.target != .Id && (CALLS.any { code => code == s.code } || CALLS_WITH_VALUES.any { code => code == s.code }) { std.num.max(s.b, s.c) } else { 0 }
-        for _ in c.out.globals.len()..last + 3 {
-            c.out.globals.push(0)
-        }
+        let last = if s.code == .StoreV { s.a } else if c.dialect.target != .Id && is_call(s.code) { std.num.max(s.b, s.c) } else { 0 }
+        let _ = c.add_words((last + 3).saturating_sub(c.out.globals.len()))
     }
     for (to, at) in c.pointers {
+        // An address counts bytes.
         c.out.globals[to] = GLOBALS_AT + (at * 4).to_u32()
     }
     for (to, from) in c.copies {
         c.out.globals[to] = c.out.globals[from]
     }
-    if c.out.globals.len() > 0x10000 { fail TooBig { what: "there are more than 65536 globals" } }
+    if c.out.globals.len() > MAX_GLOBALS { fail TooBig { what: "there are more than $MAX_GLOBALS globals" } }
     for s in c.code[1..] {
         c.out.push_statement(s.code, [s.a.to_u16(), s.b.to_u16(), s.c.to_u16()])
     }
+    c.write_defs()
+    c.out.is_extended = c.dialect.target is .Fte
+    c.out.entity_width = c.field_words
+    c.out.crc = sums.crc16(progdefs(c.defs, c.dialect.target))
+    let lines = if c.extras.has_lines { c.out.line_file(c.line_of_each()) } else { [] }
+    (progs.Writer.finish(move c.out), lines)
+}
+
+/// Writes the definitions of the globals and of the fields.
+priv fn Compiler.write_defs(mut c: Compiler) {
     // The first definition of each kind stands for none.
     let none = progs.Def { kind: .Void, is_saved: false, at: 0, name: 0 }
     c.out.push_global_def(none)
@@ -928,11 +941,6 @@ priv fn finish(move c: Compiler) -> (Vec<u8>, Vec<u8>) fails { TooBig } {
         let name = c.name_at(def.own_name())
         c.out.push_global_def(progs.Def { kind: c.value_kind(def.ty), is_saved, at: def.at, name })
     }
-    c.out.is_extended = c.dialect.target is .Fte
-    c.out.entity_width = c.field_words
-    c.out.crc = sums.crc16(progdefs(c.defs, c.dialect.target))
-    let lines = if c.extras.has_lines { c.out.line_file(c.line_of_each()) } else { [] }
-    (progs.Writer.finish(move c.out), lines)
 }
 
 /// Whether an engine that saves a game can do so with a global of this type. No kind that every engine knows is an
