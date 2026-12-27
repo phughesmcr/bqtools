@@ -33,7 +33,7 @@ blood run forge.main -- examples/forge/castings art
 arena.map: 25 entities, 37 brushes, 238 sides, 8 textures
   func_detail: 3 entities, 25 brushes
   worldspawn: 1 entity, 12 brushes
-  level: 404 faces, 128 nodes, 238 clip nodes, 149584 bytes
+  level: 404 faces, 128 nodes, 238 clip nodes, 171344 bytes
 ```
 
 If a line says that a WAD or a texture is missing, those walls will be chequered. [Textures](textures.md) says how to make your own. For a map with Quake's textures, which belong to id, `bqpack` takes them out of the levels of a game that you have, and `--wad` names the result:
@@ -86,4 +86,5 @@ cp arena.bsp arena.lit ~/.quake/arena/maps
 
 - [What a brush becomes](brushes.md): water, sky, fences and doors
 - [Lamps, spotlights and suns](lamps.md)
+- [mason](../../examples/mason/README.md), a program that builds a large level, to open in the editor and look into
 - [If you know ericw-tools](from-ericw-tools.md)

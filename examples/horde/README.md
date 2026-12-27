@@ -6,14 +6,14 @@ The commands here are for the repository's root.
 
 ## Play it without Quake
 
-`bqwindow` offers it to whoever has no Quake: press Enter on the first page. The downloads have it beside the program. From the source, one command makes it, and the folder `horde` that comes out is a whole game: the program, and [arena.map](arena.map) as its first level.
+`bqwindow` offers it to whoever has no Quake: press Enter on the first page. The downloads have it beside the program. From the source, one command makes it, and the folder `horde` that comes out is a whole game: the program, and an old foundry at dusk as its first level.
 
 ```bash
 sh examples/horde/make.sh
 ./bqwindow
 ```
 
-None of what it looks and sounds like is from another game: [forge](../forge/README.md) makes the textures, the models and the sounds by rule. Five files of its code follow Quake's own, which is under the GPL, and say so in their first lines. Change a number there, and run `make.sh` again. [b_bh25.map](b_bh25.map) and [b_shell0.map](b_shell0.map) are the boxes of health and shells, as each is a small level in Quake.
+None of what it looks and sounds like is from another game: [mason](../mason/README.md) builds the level, and [forge](../forge/README.md) makes the textures, the models and the sounds by rule. Change a number there, and run `make.sh` again. Five files of horde's code follow Quake's own, which is under the GPL, and say so in their first lines. [b_bh25.map](b_bh25.map) and [b_shell0.map](b_shell0.map) are the boxes of health and shells, as each is a small level in Quake.
 
 ## Play it with Quake
 
@@ -61,7 +61,7 @@ To change the game while you play it, start with the constants at the top of [mo
 blood test examples/horde
 ```
 
-These play all ten waves, on a flat floor without an engine. To see it on a level, still without a screen, give [bqserver](../../apps/bqserver/README.md) a script of what the player does. This takes no Quake, as [arena.map](arena.map) is a small level for it, and [arena.txt](arena.txt) a script:
+These play all ten waves, on a flat floor without an engine. To see it on a level, still without a screen, give [bqserver](../../apps/bqserver/README.md) a script of what the player does. This takes no Quake, as [arena.map](arena.map) is a small level to test and [to learn with](../../docs/mapping/first-level.md), and [arena.txt](arena.txt) a script:
 
 ```bash
 blood build bqbsp.main

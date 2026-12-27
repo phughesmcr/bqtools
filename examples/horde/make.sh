@@ -1,7 +1,7 @@
 #!/bin/sh
-# Makes a folder that is a whole game, to play without Quake: the program, the arena as its first level, and what the two
-# look like, which ../forge draws. bqwindow finds the folder beside itself, and offers it to whoever has no Quake. It needs
-# only Blood.
+# Makes a folder that is a whole game, to play without Quake: the program, the foundry as its first level, which ../mason
+# builds, and what the two look and sound like, which ../forge makes. bqwindow finds the folder beside itself, and offers
+# it to whoever has no Quake. It needs only Blood.
 #
 #     sh examples/horde/make.sh [FOLDER]
 #
@@ -13,7 +13,7 @@ root=$(cd "$(dirname "$0")/../.." && pwd)
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
-for tool in forge bqcc bqpack bqbsp bqvis bqlight; do
+for tool in forge mason bqcc bqpack bqbsp bqvis bqlight; do
     (cd "$root" && blood build $tool.main -o "$work/$tool")
 done
 
@@ -22,7 +22,7 @@ mkdir -p "$game/maps"
 "$work/forge" "$root/examples/forge/castings" "$work/art"
 "$work/bqpack" make "$work/horde.wad" "$work/art/wad"
 # The map names the WAD, which has to lie beside it.
-cp "$root/examples/horde/arena.map" "$work/start.map"
+"$work/mason" "$work/start.map"
 "$work/bqbsp" "$work/start.map"
 # A box to pick up is a small level too.
 for item in "$root"/examples/horde/b_*.map; do
@@ -35,7 +35,7 @@ done
 # `textures` and `gfx` are finer pictures with reliefs, for engines of today.
 cp -R "$work/art/progs" "$work/art/sound" "$work/art/textures" "$work/art/gfx" "$game/"
 "$work/bqvis" "$work/start.bsp"
-# The reliefs need to know where the light comes from, which is in the .lux.
-"$work/bqlight" "$work/start.bsp" --extra --lux
+# The reliefs need to know where the light comes from, which is in the .lux. The grid lights what moves.
+"$work/bqlight" "$work/start.bsp" --extra --lux --light-grid
 cp "$work/start.bsp" "$work/start.lit" "$work/start.lux" "$game/maps/"
 echo "made $game, for: bqwindow"
