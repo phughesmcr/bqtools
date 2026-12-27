@@ -1,0 +1,71 @@
+[All pages](../README.md) / Modding
+
+# Test a mod without a screen
+
+How bqserver plays a mod's levels by itself: to look for faults on every level, to follow a script, or to see whether two builds play the same. [Its page](../reference/bqserver.md) lists all of its commands.
+
+## Look for faults on every level
+
+```bash
+./bqserver check mymod/progs.dat id1/pak1.pak
+```
+
+This runs every level in the PAK, each for 10 seconds, on all cores. It names the levels that had faults, and then ends with exit status 1. A number after the PAK is another length in seconds.
+
+## Play a level by a script
+
+```bash
+./bqserver play mymod/progs.dat id1/pak0.pak:maps/e1m1.bsp script.txt
+```
+
+A script has a step on each line, with the time in seconds first:
+
+```text
+skill 2
+0.2 impulse 9
+0.5 forward 400
+1 turn 0 90
+2 fire 1
+6 changelevel e1m2
+12 quit
+```
+
+- **The controls** are `forward`, `side`, `up`, `look PITCH YAW`, `turn PITCH YAW`, `fire`, `jump` and `impulse`. `fire 0` lets go.
+- **Any other word** is a command for the console. One that nobody knows is printed, as you may have misspelled it.
+- **Lines without a time** come first, and run before the first level. That's the place for rules, such as `horde 1`, and for `maxplayers`.
+- **Saved games** need `--saves DIR`. Then `3 save NAME` and `9 load NAME` work, also with [saves of other engines](../../pkg/qcserver/README.md#saved-games). What the program writes goes into `DIR/data`.
+
+Each run comes to the same: for programs it's always midnight on the first day of 1970.
+
+## Do two programs play the same?
+
+`compare` plays a level with two programs side by side, and compares them after every frame. The first difference ends the level. Here both are version 1.01 of id's game, but in `b.dat` an ogre's grenade does 41 damage instead of 40. There are no ogres on e1m1:
+
+```text
+$ bqserver compare a.dat b.dat pak0.pak:maps/e1m1.bsp
+e1m1                the same alone (185 events); the same with a player (3540 events)
+$ bqserver compare a.dat b.dat pak0.pak:maps/e1m2.bsp
+e1m2                the same alone (820 events); different with a player after 5.15 seconds, at time 6.35 on e1m2
+  entity 216 (monster_army), health
+    A  5.0
+    B  4.0
+bqserver: 0 of 1 levels play the same
+```
+
+Each level runs for `SECONDS`, 300 by default, without a player, and again with one. That player follows `SCRIPT`. Without a script it roams, fires every weapon, dies and starts over. The exit status is 0 only if all levels are the same.
+
+`--reload SECONDS` saves the game of `B` that often, and goes on from the save. With the same program twice, that shows whether a saved game goes on as it would have.
+
+It compares what an engine can see: sounds, prints, messages and other events in order, faults, the next level, the counts of monsters and secrets, and the engine's fields of every entity.
+
+The programs may differ in everything else, such as their own globals and fields. These differences don't show:
+
+- Code that doesn't run isn't compared. In id's game the roaming player reaches about 9 functions in 10, over all levels.
+- The order of the lines on the console within one frame isn't compared.
+- A field of the game's own only counts once it changes something else.
+- If a function's name is in only one of the programs, it's enough that both have set one there.
+
+## Go on
+
+- [Stop in a function](../reference/bqcvm.md#stop-in-a-function) with the debugger.
+- [Find what's wrong with a level](../mapping/looking.md).

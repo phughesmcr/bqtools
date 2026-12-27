@@ -1,0 +1,57 @@
+[All pages](../README.md) / Modding
+
+# Move from fteqcc
+
+How to compile with bqcc a mod that's written for `fteqcc`: what stays the same, what to change in a script, and what bqcc doesn't take.
+
+## What stays the same
+
+bqcc compiles as `fteqcc` does unless you ask for something else. So a mod's `progs.src`, its `#pragma` lines, the flags of `-F` and the codes of `-W` stay as they are. `bqcc -g` writes the `.lno` file for debuggers.
+
+Quake's own code, both mission packs, *Capture the Flag*, *Dimension of the Machine*, `mg3` and [Copper](http://www.lunaran.com/copper/) 1.30 compile without options. In play they do the same as when `fteqcc` compiles them, but for one thing: `fteqcc` passes nothing for a parameter whose default is a name such as `FALSE`. bqcc passes the value.
+
+## What to change in a script
+
+| `fteqcc` | Here |
+|---|---|
+| `fteqcc -src FOLDER` | `bqcc FOLDER` |
+| `fteqcc -srcfile FILE` | `bqcc FILE` |
+| `-std=qcc` | `--std=qcc` |
+| `-Olo` and other names of optimisations | `-O1`. The program plays the same without it |
+| `-l`, `-x`, `-p`, `-0` and `-9`, for archives | [bqpack](../reference/bqpack.md#if-you-know-another-tool) |
+
+[All options](../reference/bqcc.md) are on a page of their own.
+
+## If a mod doesn't compile
+
+- **"doesn't take" one type and another.** `fteqcc` lets some mistakes through, and large mods rely on it. `-F lax` [takes those too](../reference/quakec.md#mistakes-that-fteqcc-lets-through), and says where each one is.
+- **Pointers, or sums with whole numbers.** These need `-T fte`, and [only FTEQW runs the program](../reference/quakec-fteqw.md).
+- **Too many warnings.** `-W no-Q205` turns one off, by [its code](../reference/bqcc.md#warnings).
+
+It doesn't take these:
+
+- Blood and QuakeC in one program.
+- Whole numbers done by calls such as `AddInt`, for engines that have none. Use `-T fte`.
+- `asm { … }`, `alloca` and `entnum`, and `randomv` in a program for `id`.
+- `#message`, `#datafile`, `#merge`, `#package`, `#pragma defaultstatic`, `[[attributes]]`, `(*f)(x)`, and directives in what a macro stands for.
+- The options `-E`, `-K` and `-v`.
+
+## What differs in the language
+
+- A global can be used before it's declared, as [`autoproto`](../reference/bqcc.md#two-kinds-of-quakec) is on.
+- A number that starts with 0, such as `010`, is ten and not eight. There's a warning.
+- An assignment to a `const` is a mistake, and not a warning.
+- A parameter that's an `__out` starts as 0.
+- [Classes](../reference/quakec-classes.md#classes), [functions with several bodies](../reference/quakec.md#a-body-after-another) and [saved games](../reference/quakec.md#what-a-saved-game-keeps) differ in details.
+
+## Check that nothing changed
+
+This plays every level of a PAK with both programs, and says where they first differ:
+
+```bash
+./bqserver compare old.dat new.dat id1/pak1.pak
+```
+
+[Test a mod without a screen](testing.md#do-two-programs-play-the-same) says what it sees, and what it doesn't.
+
+Then try what's here and not there: [the game goes on with each change](live.md), and [your editor shows mistakes](../reference/editors.md) as you type.

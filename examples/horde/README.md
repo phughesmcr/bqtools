@@ -35,7 +35,7 @@ It works on any level. Those made for deathmatch, `dm1` to `dm6`, are the best, 
 
 A monster that can't find anybody for a while comes in again somewhere closer, so there's no hunting for the last one.
 
-[Our own engine](../../PLAYING.md) needs no such folder: `./bqwindow e1m1 --live examples/horde`. Change one of these files while you play, and the game [goes on with it](../../PLAYING.md#for-those-who-write-mods). [In a terminal](../../README.md#live-code), that takes no files of Quake's.
+[Our own engine](../../docs/README.md#playing) needs no such folder: `./bqwindow e1m1 --live examples/horde`. Change one of these files while you play, and the game [goes on with it](../../docs/modding/live.md). [In a terminal](../../docs/modding/live.md#try-it), that takes no files of Quake's.
 
 ## Read it
 

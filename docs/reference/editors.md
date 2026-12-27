@@ -1,6 +1,8 @@
+[All pages](../README.md) / Reference
+
 # bqcc in an editor
 
-These set up [`bqcc lsp`](README.md#in-an-editor), with `bqcc` in your `PATH`. We haven't tried them in the editors themselves: the tests only speak the protocol.
+How to see mistakes, types and definitions while you write QuakeC. These set up [`bqcc lsp`](bqcc.md#in-an-editor), with `bqcc` in your `PATH`. Neovim is tried, in version 0.13.0 on a Mac. Nobody has tried the other two.
 
 ## Neovim
 
