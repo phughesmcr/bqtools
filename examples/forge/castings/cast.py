@@ -19,8 +19,9 @@ import bpy
 import numpy
 from mathutils import Matrix, Vector
 
-IRON, PLATE, COPPER, BRASS, GLOW, WOOD = range(6)
-SIZE = 512
+IRON, PLATE, COPPER, BRASS, GLOW, WOOD, FACE = range(7)
+# How many texels wide and high a skin is. The gun is always near, so it has twice as many.
+SIZES = {'stoker': 512, 'scattergun': 1024}
 
 
 class Part:
@@ -117,7 +118,7 @@ def stoker():
     trunk.turned([(6, -2), (8.5, 0), (8.5, 3)], IRON, (0, 0, 0), sides=12)
     trunk.turned([(9.5, 3), (12, 9), (12.6, 16), (11.6, 23), (8, 28), (5, 29)], PLATE, (0, 0, 0), sides=12, hidden='foot')
     # Two hoops hold the boiler together. Only the skin has them.
-    for z, radius in ((7.2, 12.0), (20.4, 12.9)):
+    for z, radius in ((7.6, 11.3), (19.8, 11.9)):
         trunk.turned([(radius, 0), (radius + 0.6, 0.3), (radius + 0.6, 2.1), (radius, 2.4)], IRON, (0, 0, z), sides=12, bevel=0.2, only_fine=True)
         trunk.rivets(around(radius + 0.6, z + 1.2, 16, 1 / 32))
     # The door of its fire, and the bars that the glow comes through.
@@ -175,30 +176,50 @@ def stoker():
 
 
 def scattergun():
-    """What the player begins with: a gun put together from what lies about in a foundry."""
-    body = Part('body', (4, 0, -14))
-    # The barrel is a pipe with a thick lip, and fins to cool it by its breech.
-    body.turned([(1.75, 0), (1.75, 27)], IRON, (12, 0, -9.6), way=(1, 0, 0), sides=12, bevel=0.1)
-    body.turned([(2.1, 0), (2.6, 0.5), (2.6, 2.4), (2.2, 2.9), (1.5, 2.9), (1.4, 1.2)], BRASS, (36.4, 0, -9.6), way=(1, 0, 0), sides=12, bevel=0.15)
-    for i in range(5):
-        body.turned([(2.7, 0), (2.7, 0.75)], PLATE, (13.4 + i * 1.7, 0, -9.6), way=(1, 0, 0), sides=12, bevel=0.15)
-    # The breech, with a slot through which its fire shows.
-    body.block((1.5, -2.7, -13.2), (12.6, 2.7, -7.4), PLATE, taper=(0.94, 0.7), bevel=0.4)
-    body.block((4.0, -1.05, -7.6), (10.4, 1.05, -7.1), GLOW, bevel=0.0)
-    body.block((3.2, -1.7, -7.7), (4.0, 1.7, -6.6), IRON, bevel=0.2)
-    body.block((10.4, -1.7, -7.7), (11.2, 1.7, -6.6), IRON, bevel=0.2)
-    body.rivets([(x, y, -7.35) for x in (3.0, 11.8) for y in (-1.5, 1.5)], way=(0, 0, 1), radius=0.32)
-    body.rivets([(x, s * 2.65, -11.6) for x in (3.4, 7.0, 10.6) for s in (-1, 1)], radius=0.4)
-    # A copper line for the gas runs along its left.
-    body.turned([(0.62, 0), (0.62, 17)], COPPER, (10.5, 2.5, -11.2), way=(1, 0, 0), sides=6, bevel=0.0)
-    body.turned([(1.0, 0), (1.0, 1.6)], BRASS, (26.4, 2.3, -11.2), way=(1, 0, 0), sides=6, bevel=0.15)
-    body.turned([(1.35, 0), (1.35, 22)], IRON, (12, 0, -13.2), way=(1, 0, 0), sides=8, bevel=0.1)
-    body.block((37.4, -0.35, -7.3), (38.5, 0.35, -5.9), BRASS, bevel=0.1)
+    """What the player begins with: a gun put together from what lies about in a foundry. Most of it is where the player sees
+    it, from behind and above: a small boiler with its fire door, a dial on the left of it and a lever on the right."""
+    body = Part('body', (14, 0, -14))
+    body.turned([(2.2, 0), (3.0, 0.7), (3.0, 8.6), (2.2, 9.8)], PLATE, (15, 0, -11.4), way=(1, 0, 0), sides=14, bevel=0.2)
+    for x in (16.4, 22.0):
+        body.turned([(3.0, 0), (3.3, 0.15), (3.3, 1.0), (3.0, 1.15)], IRON, (x, 0, -11.4), way=(1, 0, 0), sides=14, bevel=0.1, only_fine=True)
+        body.rivets([(x + 0.57, 3.3 * math.sin(t), -11.4 + 3.3 * math.cos(t)) for t in (-1.2, -0.72, -0.24, 0.24, 0.72, 1.2)],
+                    way=(0, 0, 1), radius=0.26)
+    # The door of the fire leans back towards the player. Its bars are only on the skin.
+    back = Vector((-0.62, 0, 0.78)).normalized()
+    door = Vector((15.4, 0.3, -8.2))
+    body.turned([(1.75, -2.2), (1.75, 0.35), (1.55, 0.6), (1.25, 0.6), (1.25, 0.3)], BRASS, door, way=back, sides=14, bevel=0.1, hidden='foot top')
+    body.turned([(1.27, 0.1), (1.27, 0.32)], GLOW, door, way=back, sides=14, bevel=0.0, hidden='foot')
+    across = Vector((0, 1, 0)).cross(back)
+    for off in (-0.6, 0.0, 0.6):
+        middle = door + back * 0.5 + Vector((0, off, 0))
+        body.add(bar(middle - across * 1.3, middle + across * 1.3, 0.13), IRON, only_fine=True)
+    # A dial on a short pipe, turned to whoever holds the gun.
+    look = Vector((-0.72, 0.1, 0.68)).normalized()
+    dial = Vector((19.6, 3.2, -8.0))
+    body.turned([(0.5, 0), (0.5, 1.6)], COPPER, (20.4, 2.3, -9.9), way=(0, 0.45, 1), sides=6, bevel=0.0, hidden='foot top')
+    body.turned([(1.0, -0.7), (1.5, -0.2), (1.5, 0.35), (1.25, 0.35), (1.25, 0.15)], BRASS, dial, way=look, sides=12, bevel=0.08, hidden='top')
+    body.turned([(1.26, 0.0), (1.26, 0.17)], FACE, dial, way=look, sides=12, bevel=0.0, hidden='foot')
+    needle = Vector((0.3, 0.8, 0.35))
+    needle = (needle - look * needle.dot(look)).normalized()
+    body.add(bar(dial + look * 0.2 - needle * 0.3, dial + look * 0.2 + needle * 1.0, 0.1), IRON, only_fine=True)
+    # The lever that lets the steam go, worn bright by a hand.
+    body.turned([(0.9, 0), (0.9, 1.4)], IRON, (19.4, -3.2, -11.2), way=(0, -1, 0), sides=8, bevel=0.15, hidden='foot')
+    body.turned([(0.42, 0), (0.34, 5.0)], IRON, (19.4, -4.1, -11.2), way=(-0.45, -0.22, 1), sides=6, bevel=0.0, hidden='foot top')
+    body.turned([(0.4, 0), (0.85, 0.5), (0.85, 1.1), (0.4, 1.6)], BRASS, (17.3, -5.1, -6.6), way=(-0.45, -0.22, 1), sides=8, bevel=0.15)
+    # The barrel is a pipe with a thick lip, and three fins to cool it.
+    body.turned([(1.7, 0), (1.55, 15.5)], IRON, (24.4, 0, -10.6), way=(1, 0, 0), sides=12, bevel=0.1, hidden='foot top')
+    for i in range(3):
+        body.turned([(2.5 - i * 0.12, 0), (2.5 - i * 0.12, 0.6)], PLATE, (25.4 + i * 1.7, 0, -10.6), way=(1, 0, 0), sides=12, bevel=0.12)
+    body.turned([(1.7, 0), (2.4, 0.7), (2.5, 2.2), (2.1, 2.8), (1.45, 2.8), (1.4, 1.2)], BRASS, (39.4, 0, -10.6), way=(1, 0, 0), sides=12, bevel=0.15)
+    body.block((40.2, -0.3, -8.3), (41.2, 0.3, -7.2), IRON, bevel=0.1)
+    # A copper line brings the gas along the left of the barrel. Straps hold it, and the tube for the shells below.
+    body.turned([(0.55, 0), (0.55, 14)], COPPER, (23.6, 2.3, -9.9), way=(1, -0.03, 0.02), sides=6, bevel=0.0, hidden='foot')
+    body.turned([(1.25, 0), (1.25, 13)], IRON, (24, 0, -13.6), way=(1, 0, 0), sides=8, bevel=0.1, hidden='foot')
+    for x in (32.0, 36.6):
+        body.block((x, -1.9, -14.6), (x + 0.9, 2.9, -8.7), IRON, taper=(1.0, 0.8), bevel=0.15)
 
-    slide = Part('slide', (20, 0, -13.2))
-    slide.turned([(1.9, 0), (2.6, 0.8), (2.6, 9.2), (1.9, 10)], WOOD, (19, 0, -13.4), way=(1, 0, 0), sides=8, bevel=0.2)
-    for x in (18.4, 28.6):
-        slide.turned([(2.75, 0), (2.75, 0.9)], BRASS, (x, 0, -13.4), way=(1, 0, 0), sides=8, bevel=0.15)
+    slide = Part('slide', (28, 0, -13.6))
+    slide.turned([(1.8, 0), (2.4, 0.7), (2.4, 5.4), (1.8, 6.0)], WOOD, (25.6, 0, -13.8), way=(1, 0, 0), sides=8, bevel=0.2)
     return [body, slide]
 
 
@@ -261,7 +282,7 @@ def shader(only_stuff):
     return material
 
 
-def unwrap(bodies):
+def unwrap(bodies, size):
     bpy.ops.object.select_all(action='DESELECT')
     for body in bodies:
         body.select_set(True)
@@ -271,11 +292,12 @@ def unwrap(bodies):
     bpy.ops.uv.smart_project(angle_limit=math.radians(55), island_margin=0.0, scale_to_bounds=False)
     bpy.ops.uv.select_all(action='SELECT')
     bpy.ops.uv.average_islands_scale()
-    bpy.ops.uv.pack_islands(margin=4 / SIZE, margin_method='FRACTION', rotate=True)
+    bpy.ops.uv.pack_islands(margin=4 / size, margin_method='FRACTION', rotate=True)
     bpy.ops.object.mode_set(mode='OBJECT')
 
 
 def bake(name, parts, folder):
+    size = SIZES[name]
     bpy.ops.wm.read_factory_settings(use_empty=True)
     scene = bpy.context.scene
     scene.render.engine, scene.cycles.device = 'CYCLES', 'CPU'
@@ -285,27 +307,27 @@ def bake(name, parts, folder):
     node = target.node_tree.nodes.new('ShaderNodeTexImage')
     target.node_tree.nodes.active = node
     coarse = [to_object(part.name, part.coarse, target) for part in parts]
-    unwrap(coarse)
+    unwrap(coarse, size)
     fine = [to_object(part.name + '_fine', part.fine, target) for part in parts]
     # One sample for the materials, as there's nothing between two of them.
-    light = baked(node, coarse, fine, shader(False), 64)
-    stuff = baked(node, coarse, fine, shader(True), 1)
+    light = baked(node, coarse, fine, shader(False), 64, size)
+    stuff = baked(node, coarse, fine, shader(True), 1, size)
     # Eight steps of light are enough, as the ramps have no more, and make the file small.
     pixels = numpy.round(numpy.clip(light, 0, 1) * 7) / 7
     pixels[:, 2] = numpy.round(stuff[:, 2] * 255 / 40) * 40 / 255
     pixels[:, 3] = 1
-    flat = bpy.data.images.new(name + '_flat', SIZE, SIZE, alpha=False)
+    flat = bpy.data.images.new(name + '_flat', size, size, alpha=False)
     flat.colorspace_settings.name = 'Non-Color'
     flat.pixels.foreach_set(pixels.ravel())
     flat.filepath_raw, flat.file_format = os.path.join(folder, name + '.png'), 'PNG'
     scene.render.image_settings.compression = 100
     flat.save()
-    write_obj(os.path.join(folder, name + '.obj'), name, parts, coarse)
+    write_obj(os.path.join(folder, name + '.obj'), name, parts, coarse, size)
 
 
-def baked(node, coarse, fine, material, samples):
+def baked(node, coarse, fine, material, samples, size):
     bpy.context.scene.cycles.samples = samples
-    image = bpy.data.images.new('baked', SIZE, SIZE, alpha=False, float_buffer=True)
+    image = bpy.data.images.new('baked', size, size, alpha=False, float_buffer=True)
     image.colorspace_settings.name = 'Non-Color'
     node.image = image
     for i, (low, high) in enumerate(zip(coarse, fine)):
@@ -317,14 +339,14 @@ def baked(node, coarse, fine, material, samples):
         high.select_set(True)
         low.select_set(True)
         bpy.context.view_layer.objects.active = low
-        bpy.ops.object.bake(type='EMIT', use_selected_to_active=True, cage_extrusion=0.7, max_ray_distance=4.0, margin=4,
+        bpy.ops.object.bake(type='EMIT', use_selected_to_active=True, cage_extrusion=1.0, max_ray_distance=4.0, margin=4,
                             use_clear=i == 0)
-    pixels = numpy.empty(SIZE * SIZE * 4, dtype=numpy.float32)
+    pixels = numpy.empty(size * size * 4, dtype=numpy.float32)
     image.pixels.foreach_get(pixels)
     return pixels.reshape(-1, 4)
 
 
-def write_obj(path, name, parts, bodies):
+def write_obj(path, name, parts, bodies, size):
     lines = [f'# {name}, cast by cast.py. Change it there.']
     places, spots, ways = 0, 0, 0
     for part, body in zip(parts, bodies):
@@ -341,7 +363,7 @@ def write_obj(path, name, parts, bodies):
             corners = []
             for loop in triangle.loops:
                 uv = mesh.uv_layers.active.data[loop].uv
-                spot = f'vt {uv.x * SIZE:.0f} {uv.y * SIZE:.0f}'
+                spot = f'vt {uv.x * size:.0f} {uv.y * size:.0f}'
                 way = 'vn {:.2f} {:.2f} {:.2f}'.format(*mesh.corner_normals[loop].vector)
                 spot_at = uvs.setdefault(spot, len(uvs) + 1) + spots
                 way_at = normals.setdefault(way, len(normals) + 1) + ways
