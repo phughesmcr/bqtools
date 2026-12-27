@@ -29,12 +29,15 @@ Eight pixels side by side are worked out together, with the vectors of `std.simd
 
 | | One core | All twelve |
 |---|---|---|
-| Start of `e1m1`, 1280 by 720 | 4.4 ms | 0.67 ms |
-| The same, 3456 by 2160: the whole screen of a MacBook Pro | 34 ms | 4.7 ms |
-| Start of the far larger `shib3`, 1280 by 720 | 8.9 ms | 3.0 ms |
-| The same, 3456 by 2160 | | 8.7 ms |
+| Start of `e1m1`, 1280 by 720 | 3.8 ms | 0.53 ms |
+| The same, 3456 by 2160: the whole screen of a MacBook Pro | 29 ms | 3.6 ms |
+| Start of the far larger `shib3`, 1280 by 720 | 5.8 ms | 0.99 ms |
+| The same, 3456 by 2160 | 41 ms | 5.4 ms |
+| The foundry of [horde](../../examples/horde/README.md) in a fight, 1920 by 1080 | 31 ms | 4.9 ms |
 
-These are the fastest of hundreds of frames on an M4 Pro, on a busy machine. [`blood bench -k draw`](../../bench/README.md) times a hall that needs no game.
+These are from an M4 Pro on 27 December 2026, in a program built with `--lto full`. The first four are the fastest of 100 frames or more, without monsters and things. In the foundry the player turns and shoots while a wave comes in, and it's the middle one of 600 frames. The graphics card takes 1.1 ms for that, with [card](../card/README.md).
+
+In `bqwindow`, `host_speeds 1` shows how long each picture takes your computer, and `vid_renderer sw` has the processor draw it. [`blood bench -k draw`](../../bench/README.md) times a hall that needs no game, in an ordinary build.
 
 A picture of 4 by 3 shows as many degrees from left to right as `fov` says, and a wider one shows more at its sides, as in FTEQW.
 
@@ -71,14 +74,14 @@ Every pixel shows the texel in its middle, so a wall that you stand close to is 
 
 The first of three letters is for near by, the second for the sizes and the third for far away, so `nnl`, `lnn`, `lln`, `n.l` and `l.n` work too.
 
-It takes longer. At the start of `e1m1` at 1280 by 720 on a Ryzen 9 9900X:
+It takes longer. This is the start of `e1m1` at 1280 by 720 again, on the same M4 Pro:
 
 | Mode | One core | All cores |
 |---|---|---|
-| `nn` | 3.7 ms | 0.61 ms |
-| `nll` | 10.2 ms | 1.1 ms |
-| `ln` | 11.0 ms | 1.2 ms |
-| `ll` | 11.2 ms | 1.2 ms |
+| `nn` | 3.8 ms | 0.53 ms |
+| `nll` | 7.9 ms | 1.1 ms |
+| `ln` | 9.4 ms | 1.2 ms |
+| `ll` | 9.8 ms | 1.3 ms |
 
 ### Names
 
