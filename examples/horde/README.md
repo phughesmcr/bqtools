@@ -1,6 +1,6 @@
 # Horde
 
-A complete mod for Quake, written in Blood: hold out for ten waves of monsters, alone or with friends. It also runs in other engines for Quake, on id's own levels, and is made to stay within what the engine of 1996 can do.
+A complete mod for Quake, written in Blood: hold out for ten waves of machines, alone or with friends. It also runs in other engines for Quake, on id's own levels, and is made to stay within what the engine of 1996 can do.
 
 The commands here are for the repository's root.
 
@@ -19,14 +19,14 @@ None of what it looks and sounds like is from another game: [mason](../mason/REA
 
 It takes the registered version of Quake, since the original engine turns mods away without it. Make the game as above, put its folder `horde` beside Quake's `id1`, and start the engine with `-game horde +map dm4`. Add `+skill 0` to `+skill 3` to choose how hard it is. For more players, start a server with `+coop 1` or `+deathmatch 1`: they're all on one side either way.
 
-It works on any level. Those made for deathmatch, `dm1` to `dm6`, are the best, and `e1m1`, `e1m5` and `start` are good too. Monsters come in wherever a level has a place for players, or for a teleporter to lead. Doors are gone, so that nothing gets shut in.
+It works on any level. Those made for deathmatch, `dm1` to `dm6`, are the best, and `e1m1`, `e1m5` and `start` are good too. Machines come in wherever a level has a place for players, or for a teleporter to lead. Doors are gone, so that nothing gets shut in.
 
 - **Before each wave** there are 12 seconds to rest. Everything that was picked up comes back, and so does anybody who died.
 - **Each wave** is bigger than the last and has worse in it, from stokers with their shovels up to casters, which throw what's in the crucible on their back. A drop-hammer leads the fifth and the tenth, and may turn up in others from the eighth.
 - **Getting through one** earns a gun, until there's the lot.
 - **It's over** when nobody's left standing, or when the tenth wave is dead. The level then starts again.
 
-A monster that can't find anybody for a while comes in again somewhere closer, so there's no hunting for the last one.
+A machine that can't find anybody for a while comes in again somewhere closer, so there's no hunting for the last one.
 
 [Our own engine](../../docs/README.md#playing) needs no such folder: `./bqwindow e1m1 --live examples/horde`. Change one of these files while you play, and the game [goes on with it](../../docs/modding/live.md). [On a level of ours](../../docs/modding/live.md#try-it), that takes no files of Quake's.
 
@@ -35,10 +35,10 @@ A monster that can't find anybody for a while comes in again somewhere closer, s
 | File | What's in it |
 |---|---|
 | [waves.blood](waves.blood) | The game itself: rests, waves, winning and losing. Start here |
-| [kinds.blood](kinds.blood) | The five kinds of monster, as tables |
+| [kinds.blood](kinds.blood) | The five kinds of machine, as tables |
 | [monsters.blood](monsters.blood) | How they fight: one function for them all |
 | [spots.blood](spots.blood) | Where everybody comes in |
-| [ways.blood](ways.blood) | How monsters find the stairs, in a level that shows them |
+| [ways.blood](ways.blood) | How machines find the stairs, in a level that shows them |
 | [player.blood](player.blood), [weapons.blood](weapons.blood), [items.blood](items.blood) | What players do, shoot and pick up |
 | [combat.blood](combat.blood), [bursts.blood](bursts.blood), [sparks.blood](sparks.blood) | Damage, how a machine comes apart, and what flies off it |
 | [foundry.blood](foundry.blood) | What only a level made for it has: metal that pours, and slag that drifts |
@@ -51,7 +51,7 @@ To change the game while you play it, start with the constants at the top of [mo
 
 - **It can't put texts together.** The builtin for that came later, so a `"${..}"` only appears inside a print, where `b2qc` passes the parts one by one.
 - **It has room for one number as text at a time.** Each print has one at most.
-- **It has 600 entities.** No more than 14 monsters are alive at once, and what's dead is cleared away.
+- **It has 600 entities.** No more than 14 machines are alive at once, and what's dead is cleared away.
 
 [Tests](../../apps/bqcc/horde_tests.blood) check the first two in the QuakeC, and that it calls no builtin that came later. All ten waves have run in QuakeSpasm, over the first engine's protocol and with a script for a player. In FTEQW a script won the first three waves in the foundry, though it couldn't be hurt. Every gun fired there, and the lifts of three of id's levels carried a player. Nobody has tried the engine of 1996 itself yet.
 
