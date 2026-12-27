@@ -23,8 +23,14 @@ The first version with finished programs to download. A small game of our own co
 ### What it runs on
 
 - **A Mac** with Apple silicon, and macOS 15 or later. The app and the programs are signed and notarised. macOS only asks, the first time, whether to open something that you downloaded.
-- **Linux** with glibc 2.36 or later, such as Debian 12 or Ubuntu 24.04. On x86-64 the processor needs AVX2, which Intel's Core has since its fourth generation, and every Ryzen. On arm64 it needs Armv8.2 with the dot product, which a Raspberry Pi 5 has, and a Raspberry Pi 4 hasn't.
+- **Linux** with glibc 2.36 or later. We tried Ubuntu 24.04 and Fedora 43. On Debian 12 the programs for the command line work, but the window of the game stayed white with the driver that draws without a card. On x86-64 the processor needs AVX2, which Intel's Core has since its fourth generation, and every Ryzen. On arm64 it needs Armv8.2 with the dot product, which a Raspberry Pi 5 has, and a Raspberry Pi 4 hasn't.
 - **Windows** isn't supported yet.
+
+On Linux, the game takes a driver for Vulkan and these libraries, which a desktop mostly has already. On Ubuntu:
+
+```bash
+sudo apt install libwayland-client0 libxkbcommon0 libxcb1 libxcb-randr0 libharfbuzz0b libfontconfig1 libfreetype6 mesa-vulkan-drivers
+```
 
 ### Known limits
 

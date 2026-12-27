@@ -51,6 +51,7 @@ build_web() {
 }
 
 [ $# -gt 0 ] || set -- game cli web
+(cd "$root" && blood pkg fetch > "$work/log") || { cat "$work/log" >&2; exit 1; }
 for part in "$@"; do
     case $part in
     game | cli | web) "build_$part" ;;
