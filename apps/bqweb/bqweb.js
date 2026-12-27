@@ -333,7 +333,7 @@ class Page {
 
     element(id) { return document.getElementById(id); }
 
-    /// A link can name a level, as in `?level=e1m1`. It opens at once if LibreQuake is here.
+    /// A link can name a level, as in `?level=lq_e0m1`. It opens at once if LibreQuake is here.
     async lookForFreeGame() {
         const isHere = (await fetch(LIBREQUAKE.files[0], { method: "HEAD" }).catch(() => ({ ok: false }))).ok;
         this.element("free").hidden = this.element("free-says").hidden = !isHere;
