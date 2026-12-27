@@ -111,6 +111,7 @@ pub fn func_pump(mut w: World, me: qc.Entity) {
 | `void(.string field) clear`, `clear (target); clear (message);` | A function for each field that a call names, `clear_target` and `clear_message`. If they all name the same one, it's `clear` |
 | `void(string s, ...) tell`, `tell ("a", 1)` | `fn tell(mut w: World, s: str)`, `tell(mut w, "a")`: a function of the game's own has no way to look at what's passed for `...` |
 | `x & 3`, where `x` may go below zero | `x.to_i32() & 3`: QuakeC's bits are a signed number's |
+| A byte from 128 up in a text that isn't UTF-8 there, such as a gold letter | `"\u{e091}"`: a character for private use, U+E000 and the byte, as FTEQW has it |
 | `T_Damage`, `PutClientInServer` | `t_damage`, `put_client_in_server` |
 | `match`, `loop`, `use`: names that mean something to Blood | `match_it`, `loop_it`, `use_it` |
 

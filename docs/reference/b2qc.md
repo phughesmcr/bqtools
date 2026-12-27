@@ -21,6 +21,7 @@ Which parts of Blood a game can use to run on Quake's virtual machine, and what 
 | `std.num.min(a, b)` and `max` | An `if` |
 | `x.to_u32()`, `x.to_i32()`, `n.to_f32()` | `x \| 0`, or just `x` beside a `&` or `\|`, and `n` |
 | Enums without values, the game's and `qc`'s | `float` constants |
+| `"\u{e0c1}"` | The byte 0xC1, a gold letter. The characters from U+E080 to U+E0FF are the bytes from 128 up |
 | `qc.Channel.Custom(6.0)`, `qc.Attenuation.Custom(x)` | `6`, `x`. QuakeC has only the number, so a pattern can't ask for one |
 | Structs, and arrays such as `[f32; 4]` | `struct`, and `float a[4]` |
 | `w.counts[i.to_u64()]`, `w.counts.len()` | `counts[i]`, `4` |

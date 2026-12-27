@@ -69,6 +69,5 @@ These work, but not always as in QuakeC:
 - A function variable that starts with a function in it
 - `self.solid > other.solid`, and a number that one of the engine's enums has no name for
 - A function of the game's own that reads what's passed for `...`
-- Text that isn't UTF-8, such as gold letters as bytes from 128 up
 - What later engines added, but for `checkextension` and what the re-release's games call
 - A function with more than 10,000 statements once each `switch` is written out
