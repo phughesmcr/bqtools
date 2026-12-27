@@ -116,6 +116,8 @@ returned 2
 
 A program can also trace a part of its own code, between `traceon()` and `traceoff()`, but without the lines. Two more builtins print what a program has: `eprint(e)` an entity's fields, and `coredump()` those of all entities.
 
+On a terminal, characters that would tell the terminal what to do show as numbers. A pipe or a file gets every byte that the program printed.
+
 ## When a function goes wrong
 
 If a function goes wrong, `run` says which functions were running, and at which lines if there's a `progs.lno`:
