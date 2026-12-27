@@ -31,8 +31,8 @@ When you're done, take `"trailer/*"` out again and run `blood pkg lock`.
 `sound` and `video` also take parts of the film, as pairs of seconds. These make a short one of 15 seconds, which starts again where it ends:
 
 ```bash
-./film sound trailer/out/horde trailer/out/short.wav 0 3 5 7.5 13 15 17 19 21 22 27 29 34 36.5
-./film video trailer/out/horde 1080 0 3 5 7.5 13 15 17 19 21 22 27 29 34 36.5 | ffmpeg ...
+./film sound trailer/out/horde trailer/out/short.wav 0 3 5 7 9 9.5 13 15 17 19 21 22 27 29 34 36.5
+./film video trailer/out/horde 1080 0 3 5 7 9 9.5 13 15 17 19 21 22 27 29 34 36.5 | ffmpeg ...
 ```
 
 To look at a few moments instead, name a folder, a height and some seconds, which writes a `.ppm` picture for each:
@@ -41,10 +41,10 @@ To look at a few moments instead, name a folder, a height and some seconds, whic
 ./film stills trailer/out/horde trailer/out 1080 0 13.4 22 36
 ```
 
-The picture that a link to the repository shows is from the moment when time stands still:
+The picture that a link to the repository shows is from just after the first save:
 
 ```bash
-./film poster trailer/out/horde trailer/out/social.ppm 22 "Quake's whole kitchen sink, written in Blood."
+./film poster trailer/out/horde trailer/out/social.ppm 2.2 "Quake's whole kitchen sink, written in Blood."
 ffmpeg -i trailer/out/social.ppm -vf crop=1280:640,format=yuvj444p -q:v 2 assets/social.jpg
 ```
 
@@ -53,7 +53,7 @@ GitHub doesn't take it from here. It's uploaded in the repository's settings, un
 The one for links to [the web page](../docs/playing/browser.md) says something else:
 
 ```bash
-./film poster trailer/out/horde trailer/out/page.ppm 22 "Ten waves of horde, in your browser."
+./film poster trailer/out/horde trailer/out/page.ppm 20.95 "Ten waves of horde, in your browser."
 ffmpeg -i trailer/out/page.ppm -vf crop=1280:640,format=yuvj444p -q:v 3 assets/page.jpg
 ```
 
