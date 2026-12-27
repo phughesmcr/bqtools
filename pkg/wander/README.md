@@ -22,7 +22,7 @@ Buttons, triggers, keys and monsters start most of what moves in those games. No
 
 - **A door opens when a player comes near**, also a locked one, and shuts two seconds after they've gone. A secret door opens in one go.
 - **A door as wide as a room that goes up or down is a lift.** It goes when a player steps on it and stays at the other end. Once it has carried a player, it also comes when one waits for it.
-- **A train that waits to be called** goes on after three seconds.
+- **A train that waits to be called starts by itself**, and goes on after three seconds at a corner where it waits. One that nothing in the level ever calls stays at its first corner, as in the game: that's the lift in which Half-Life's training starts.
 - **A railway car runs by itself** to the end of its track when a player steps on it, and back the next time. In Half-Life a player drives it.
 - **A wheel turns when a player comes near**, with the bridge or the dish that it's for, and all of that stays as it is then.
 - **A lift between two levels of Half-Life leads to the other one at once.**

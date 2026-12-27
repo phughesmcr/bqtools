@@ -519,6 +519,9 @@ vector(entity corner) train_place =
 	return corner.origin - self.mins;
 };
 
+// Whether it never leaves its first corner.
+.float stays;
+
 void() train_goes_on =
 {
 	local entity corner;
@@ -551,7 +554,21 @@ void() train_starts =
 		return;
 	self.target = corner.target;
 	setorigin(self, train_place(corner));
-	train_goes_on();
+	if (!self.stays)
+		train_goes_on();
+};
+
+// Whether anything in the level calls something of that name.
+float(string name) is_called;
+
+// One with a name waits for that in the game, and here it starts by itself. But one that nobody ever calls stays where
+// it is, such as the lift in which Half-Life's training starts. Quake II has a flag for those that don't wait.
+void() train_looks_out =
+{
+	if (self.targetname != "" && (is_half_life || !(self.spawnflags & 1)))
+		self.stays = !is_called(self.targetname);
+	self.think = train_starts;
+	self.nextthink = self.ltime + 0.2;
 };
 
 void() func_train =
@@ -559,8 +576,8 @@ void() func_train =
 	be_solid();
 	if (self.speed <= 0)
 		self.speed = 100;
-	self.think = train_starts;
-	self.nextthink = self.ltime + 0.3;
+	self.think = train_looks_out;
+	self.nextthink = self.ltime + 0.1;
 };
 
 void() path_corner = {};

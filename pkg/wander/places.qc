@@ -212,6 +212,27 @@ float(string name, float steps) comes_by_itself =
 	return FALSE;
 };
 
+// What else has names of what it calls, for when a monster dies, a train gets somewhere or a door shuts.
+.string pathtarget, deathtarget, combattarget, TriggerTarget;
+
+float(string name) is_called =
+{
+	local entity e;
+	local string key;
+
+	key = strcat("\t\"", name, "\" ");
+	for (e = nextent(world); e != world; e = nextent(e))
+	{
+		if (e.target == name || e.pathtarget == name || e.deathtarget == name || e.combattarget == name)
+			return TRUE;
+		if (e.TriggerTarget == name || e.message == name || e.netname == name)
+			return TRUE;
+		if (e.calls != "" && strstrofs(e.calls, key) >= 0)
+			return TRUE;
+	}
+	return FALSE;
+};
+
 // Half-Life's teleporters can wait for others to turn them on. That may be the end of the game, which doesn't come here.
 .string master;
 
@@ -405,12 +426,16 @@ void() target_changelevel =
 
 float(string name, string start) begins = { return substring(name, 0, strlen(start)) == start; };
 
-// All that has no function above. A wall is a wall whatever else it does, and what has no model isn't there.
+void() goes_away = { remove(self); };
+
+// All that has no function above. A wall is a wall whatever else it does, and what has no model isn't there, once the
+// trains have looked for what calls them.
 void() SV_OnEntityNoSpawnFunction =
 {
 	if (substring(self.model, 0, 1) != "*")
 	{
-		remove(self);
+		self.think = goes_away;
+		self.nextthink = time + 0.2;
 		return;
 	}
 	if (begins(self.classname, "trigger_"))
