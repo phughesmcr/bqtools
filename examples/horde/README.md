@@ -13,6 +13,8 @@ sh examples/horde/make.sh
 ./bqwindow
 ```
 
+Nothing in it is from another game. [forge](../forge) draws the textures by rule: each has a function in [textures.blood](../forge/textures.blood) that says which colour a pixel has. Change one, and run `make.sh` again. If you'd rather draw, [bqpack](../../apps/bqpack/README.md) makes a WAD of any folder of PNGs, which is how `make.sh` does it.
+
 ## Play it with Quake
 
 It takes the registered version of Quake, since the original engine turns mods away without it. Compile the game:
@@ -75,4 +77,4 @@ blood build bqserver.main
 ./bqserver play progs.dat arena.bsp examples/horde/arena.txt
 ```
 
-The player gets a few of the rottweilers before they get the player. The level's walls are chequered unless its `wad` names a WAD with Quake's textures.
+The player gets a few of the rottweilers before they get the player. The level's walls are chequered here, as only `make.sh` puts a WAD with its textures beside the map.
