@@ -1,0 +1,32 @@
+[All pages](../README.md) / Reference
+
+# The command line of the game
+
+What bqwindow and bqclient take when they start.
+
+| Option | |
+|---|---|
+| `LEVEL` | A name, a `.bsp` file, or `PAK:maps/NAME.bsp` |
+| `--basedir DIR` | The folder that has `id1` or `data1` in it. No other counts then |
+| `--game NAME` | A mod or a mission pack. If one needs another, name both, and the last counts most |
+| `--program FILE` | Another `progs.dat` than the game's, such as one that you have just compiled |
+| `--live FILE` | [A `progs.src`](../modding/live.md), or a folder of Blood files, to compile and to go on with after each change. In quotes, it can have options of `bqcc` after it: `--live "progs.src -T fte"` |
+| `--command TEXT` | A console command that runs before the game starts, such as `skill 2`. You can give several |
+| `--saves DIR` | Where saves and settings go |
+
+## What launchers write
+
+What launchers write for other engines works too: `-basedir`, `-game`, `-hipnotic`, `-rogue`, `-quoth`, and `+COMMAND` with its words.
+
+| Option | |
+|---|---|
+| `-fullscreen`, `-window` | Fill the screen or don't, from now on |
+| `-nosound`, `-nomusic`, `-nomouse` | Do without it this time. `-nocdaudio` and `-noextmusic` are the same as `-nomusic` |
+| `-listen 4`, `-port 26005` | Make room for so many players, and say where they join |
+| `-nolan`, `-noudp` | Let nobody join |
+
+Options about memory and the size of the window, such as `-heapsize`, do nothing. For `-dedicated` there's [bqserver](bqserver.md).
+
+## The exit status
+
+It's 0 after quitting, 1 if the game couldn't start or go on, and 2 with a wrong command line, or without a window or a terminal.

@@ -1,0 +1,81 @@
+[All pages](../README.md) / Playing
+
+# Play with others
+
+How to join a game on another machine, talk to your team and choose what you look like. To open a game, or to play several at one screen, see [Your own game](hosting.md).
+
+## Join a game
+
+**Multiplayer**, **Join a game** lists the games on your network at home. For one elsewhere, type its address. **Master** takes the address of a QuakeWorld master server and lists the games that it knows. bqwindow asks nobody outside your home until you do that.
+
+In the console, `connect ADDRESS` joins, with a port if the server has another than usual, such as `connect 192.168.1.20:26001`. `slist` lists the games at home, `disconnect` leaves and `reconnect` goes back. Servers of Quake and of QuakeWorld both work. You need the same game files as the server.
+
+On a server of QuakeWorld or of bqtools you move at once, however far away it is. On Quake's own servers you walk as late as a packet goes there and back. That's how the older protocol works.
+
+| Command | |
+|---|---|
+| `name Ann`, `color 4 12` | Your name, and your shirt and trousers, each from 0 to 13. `topcolor` and `bottomcolor` change one of them |
+| `team red` | Your team on a server of QuakeWorld. Elsewhere, players with the same trousers are a team |
+| `skin NAME` | [What you look like](#skins) |
+| `password WORD` | What the server asks for. Say it before `connect`, or before `reconnect` if a server has refused you |
+| `setinfo NAME VALUE`, `userinfo` | Something else that a server wants to know about you, and all that you say |
+| `serverinfo` | What the server says about its game |
+| `rcon_password WORD`, `rcon COMMAND` | Run a command on a server that you look after |
+| `say`, `say_team`, `tell NAME` | Say something to everyone, your team or one player |
+
+A password goes over the network as it is, so don't take one that you use elsewhere. Only the server that you join next hears it. No config keeps it.
+
+Some games ask which team you want. Press the digit of an answer, or choose with the arrows, the wheel or the d-pad and fire.
+
+## Talking to your team
+
+In `say` and `say_team`, these words stand for what's true at that moment. So `bind h "say_team %h health and %a armour at %l"` tells your team how you are, with one key.
+
+| | |
+|---|---|
+| `%h`, `%a`, `%A` | Your health, your armour, and its colour as `g`, `y` or `r` |
+| `%w`, `%b` | The weapon in your hand, and the best that you have, both with their ammunition, such as `rl:12` |
+| `%c` | Your cells |
+| `%p` | What you have of `quad`, `pent` and `ring` |
+| `%u` | What you need, such as `armor/rockets` |
+| `%l`, `%d` | Where you are, and where you last died |
+| `%x`, `%y`, `%t` | What you aim at, where that is, and both, such as `quad at bridge` |
+| `%X`, `%Y`, `%i` | The same for what you took in the last 20 seconds |
+| `%[h]`, `%[a]`, `%[p]` | Your health, armour and powers, in golden brackets if your team should see it at once |
+| `$R`, `$G`, `$B`, `$Y` | A lamp in red, green, blue or yellow. A terminal doesn't show it |
+| `$[`, `$]` | Golden brackets around what you like |
+
+Places have their names from `locs/LEVEL.loc` in the game's folder, as QuakeWorld's players make them. Without that file, a place is called after the nearest weapon, armour or power. Hexen II only knows `%h`, `%a`, `%l`, `%d` and the words with `$`.
+
+## Skins
+
+A skin is a picture, `skins/NAME.pcx` in the game's folder. Only players who have the file see it. Skins show on servers of QuakeWorld and of bqtools, and not in Hexen II.
+
+| Setting | Default | |
+|---|---|---|
+| `noskins` | 0 | 1 shows no skins, and 2 only those that you have, without asking the server for more |
+| `baseskin` | | The skin for a player who has none, or one that you lack |
+| `teamskin`, `enemyskin` | | What your friends or your enemies wear for you, whatever they chose |
+| `teamcolor`, `enemycolor` | off | The same for their colours: `4`, or `4 12` for shirt and trousers |
+
+So `enemycolor 4; teamcolor 13` shows all enemies in red and all friends in blue. The last four settings work in any game with others. A server of QuakeWorld can forbid them.
+
+## Watching
+
+`spectator 1; connect ADDRESS` joins only to watch. You take no player's place, and nobody sees you. It works on servers of QuakeWorld and of bqtools. You fly through walls, or see through a player's eyes:
+
+- **Fire** looks through a player's eyes, or lets you fly on from there.
+- **Jump** goes to the next player. While you fly, it takes you up.
+- **`track NAME`** chooses a player, `track` the next one, and `track off` lets you fly.
+
+`chase_active 1` shows the player from behind. To play after all, say `spectator 0; reconnect`.
+
+## Missing files
+
+With `cl_downloads 1`, or **Get missing files** in the menu, a server gives you the levels, models, sounds and skins that you lack. The default is 0, and then the console names the missing level. Quake's own servers can't give files.
+
+What comes goes into `downloads` in the folder of your saves. It never replaces a file of yours, and you can delete the folder at any time. Configs never come. Programs only come if you ask for them [with another setting](picture.md#a-mods-own-bar-and-view).
+
+## Strangers
+
+Nothing that a server or a player says can touch your keys, your settings or your files. But as in Quake, anyone between you and the server can read and change what is sent.

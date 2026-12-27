@@ -1,0 +1,27 @@
+[All pages](../README.md) / Playing
+
+# Sound and music
+
+How loud everything is, where the music comes from, and what to type to play some.
+
+## Settings
+
+| Setting | Default | |
+|---|---|---|
+| `volume`, `bgmvolume` | 0.7, 0.3 | How loud the sounds and the music are, from 0 to 1 |
+| `ambient_level`, `ambient_fade` | 0.3, 100 | How loud water and wind are, and how fast that changes as you walk |
+| `snd_waterfx` | 1 | How much water muffles the sounds, from 0 to 2 |
+| `s_mixahead` | 0.05 | How many seconds of sound are ready ahead of time, from 0.02 to 0.3. More helps if it stutters |
+| `s_inactive` | 0 | 1 plays on while another window is in front |
+
+## Where the music comes from
+
+It's in `id1/music`: `track02.ogg` or `track02.mp3` and so on, as the re-release has it. Without those files there's no music. A mod's own files come first. Hexen II's MIDI music plays on a Mac, and elsewhere only [from recordings](../../pkg/play/README.md#differences).
+
+## Commands
+
+| Command | |
+|---|---|
+| `music 4`, `music 4 6` | Play a track over and over, or one and then the other. A name such as `boss` works too |
+| `stopmusic`, `music_pause`, `music_resume` | Stop it, hold it, and go on. `cd play 4`, `cd stop` and the like work as well |
+| `play misc/talk`, `stopsound`, `soundlist` | Play a sound, end all of them, and list those that the game has read |

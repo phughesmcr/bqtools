@@ -1,0 +1,45 @@
+[All pages](../README.md) / Reference
+
+# bqserver: host and test
+
+All commands and options of bqserver, which runs Quake's levels without a screen. The guides are [Run a server](../playing/server.md) and [Test a mod without a screen](../modding/testing.md).
+
+## Commands
+
+| Command | What it does |
+|---|---|
+| `bqserver serve MAP` | [Hosts a game](../playing/server.md#start-it) |
+| `bqserver find [SERVER]...` | [Lists the games](#who-else-plays) that can be joined |
+| `bqserver check FILE PAK [SECONDS]` | Runs every level in a PAK, and says which ones had faults |
+| `bqserver compare A B MAP\|PAK [SECONDS [SCRIPT]]` | [Says whether two programs play the same](../modding/testing.md#do-two-programs-play-the-same), and if not, where they first differ |
+| `bqserver play FILE MAP [SCRIPT]` | Runs a level with a player that follows [a script](../modding/testing.md#play-a-level-by-a-script) |
+| `bqserver map FILE MAP [SECONDS]` | Runs a level without a player |
+| `bqserver demo DEMO\|PAK` | Says what's in recorded games, `.dem`, `.qwd` or `.mvd`, and whether all of it can be read |
+
+`FILE`, `A` and `B` are a `progs.dat` or a game's `.pak`. `MAP` is a `.bsp` or `pak0.pak:maps/e1m1.bsp`. `map` and `check` run a level for 10 seconds by default. `map`, `play` and `check` exit with 1 if the program had faults.
+
+## Options of `serve`
+
+| Option | |
+|---|---|
+| `--deathmatch` | Everyone against everyone. Without it, they play together |
+| `--players NUMBER` | How many can play, up to 16. The default is 8 |
+| `--downloads` | Give players the level, its models and the game's `csprogs.dat` if they lack them. The files of the games that people buy [stay here](../../pkg/engine/README.md#what-a-guest-may-have) |
+| `--name TEXT` | What lists of servers show |
+| `--config FILE` | [A file of console commands](../playing/server.md#a-config-and-a-list-of-levels) to run first |
+| `--command COMMAND` | One more of these, such as `'skill 2'`. It can be repeated |
+| `--bans FILE` | Where to keep banned addresses, so that they stay out the next time too |
+| `--program FILE` | The game's program, if it isn't the one beside the level |
+| `--live FILE` | [Compile the game's code](../modding/live.md#on-a-server), and go on with it after each change |
+| `--protocol NUMBER` | 999 by default, 666 for other engines, or 15 for id's own Quake |
+| `--address IP:PORT` | Where to listen, such as `127.0.0.1:26000` for this machine alone |
+
+## Who else plays?
+
+```text
+$ bqserver find 127.0.0.1:26000 127.0.0.1:27500
+127.0.0.1:26000        2 ms    1/8     Quake       e1m1        Ann's game
+127.0.0.1:27500        2 ms    3/16    QuakeWorld  dm4         Arena
+```
+
+Each line has the address, how long the answer took, how many play, what the server speaks, its level and its name. Without an address, it asks everybody on your network at home. `--master SERVER` asks a master of QuakeWorld, and then each server that it knows.

@@ -1,0 +1,96 @@
+[All pages](../README.md) / Playing
+
+# The picture and the status bar
+
+The settings for what you see. The menu has most of them under **Options**. The others go into [the console](../reference/console.md), which also says [how to keep them](../reference/console.md#keep-a-setting).
+
+## The window and the view
+
+| Setting | Default | |
+|---|---|---|
+| `vid_fullscreen` | 0 | 1 fills the screen |
+| `vid_width`, `vid_height` | 1152, 720 | The size of the window, in points. It opens in the size that you left it with |
+| `vid_renderer` | | Who draws the level: `metal` or `gl` is the graphics card, and `sw` the processor. Without a value it's the card on a Mac, and the processor on Linux |
+| `r_renderscale` | 1 | How many pixels to draw for each of the window's, across and down, from 0.1 to 2 |
+| `vid_multisample` | 0 | 2 or 4 smooth the edges, if the card draws |
+| `gl_texture_anisotropy` | 1 | Up to 16, for clear floors far away, if the card draws |
+| `gl_texturemode` | nn | `nn` has sharp texels, `ll` smooth ones, and `nll` sharp ones near by. [render](../../pkg/render/README.md#smooth-textures) has them all |
+| `cl_maxfps` | 0 | How many pictures a second at most. 0 is as many as the display shows |
+| `gamma`, `contrast` | 0.7, 1.3 | How bright it is. Below 1, `gamma` makes the dark parts brighter. `contrast` multiplies all of it |
+| `fov` | 90 | How many degrees a picture of 4 by 3 shows from left to right. A wider one shows more |
+| `fov_adapt` | 1 | At 0, `fov` goes for the whole width of any picture |
+| `zoom_fov` | 30 | The same while you look closer with `+zoom` or `togglezoom` |
+| `chase_active` | 0 | 1 looks at you from behind |
+| `chase_back`, `chase_right`, `chase_up` | 100, 0, 16 | Where that camera is |
+| `crosshair` | 1 | 1 is a cross, 2 a dot and 0 nothing |
+| `crosshaircolor`, `crosshairalpha`, `scr_crosshairscale` | 0xffffff, 1, 1 | Its colour, how solid it is, and its size |
+| `r_drawviewmodel` | 1 | Your weapon. 0 hides it, and between 0 and 1 you can look through it |
+| `r_viewmodel_fov` | 90 | The field of view for the weapon, whatever `fov` is. 0 is as `fov`, and so is `cl_gun_fovscale 0` |
+| `cl_gun_x`, `cl_gun_y`, `cl_gun_z` | 0 | How far the weapon is moved to the right, up and ahead |
+| `r_enhancedmodels` | 1 | Whether to show the re-release's newer models, if the game has them |
+| `lang` | | The language of the re-release's texts: `en`, `fr`, `de`, `it`, `ru` or `es`. Without a value it's the system's |
+
+### What moves the view
+
+| Setting | Default | |
+|---|---|---|
+| `cl_bob`, `cl_bobcycle`, `cl_bobup` | 0.02, 0.6, 0.5 | How far you bob as you walk, how many seconds two steps take, and how much of that is on the way up. `cl_bob 0` keeps the view level |
+| `cl_rollangle` | 2 | How many degrees the view tilts as you step to the side |
+| `v_gunkick` | 2 | How your shots kick the view: 0 not at all, 1 at once as in Quake, and 2 smoothly |
+| `v_kickpitch`, `v_kickroll`, `v_kicktime` | 0.6, 0.6, 0.5 | How far a hit throws your head, up or down and to the side, and for how many seconds |
+| `r_waterwarp` | 1 | How far the view sways under water. 0 keeps it still |
+| `v_idlescale` | 0 | How much the view sways while you stand |
+
+### What it shows
+
+| Setting | Default | |
+|---|---|---|
+| `r_dynamic` | 1 | Whether shots, rockets and explosions light up what's around them |
+| `gl_flashblend` | 0 | 1 shows those lights as balls instead, as the first GLQuake did |
+| `r_shadows` | 0 | How dark the shadow under a monster or an item is, from 0 to 1 |
+| `r_noshadow_list` | bolts and lasers | Models without one, with commas between their names |
+| `r_particles` | 1 | 0 leaves out sparks, blood, smoke and trails |
+| `r_lerpmodels`, `r_lerpmove` | 1 | 0 has models go from pose to pose, or from step to step, at once as in the first Quake |
+| `r_nolerp_list` | | Models that always do, with commas between their names |
+| `gl_overbright` | 1 | Whether light can make a wall brighter than it was painted |
+| `gl_fullbrights` | 1 | Whether some colours shine in the dark, such as lamps and eyes |
+| `r_fastsky` | 0 | 1 gives the sky one colour |
+| `r_skyfog` | 0.5 | How much of the sky a level's fog hides |
+| `r_wateralpha` | 1 | How much water hides, from 0 to 1, in levels that are made for it and don't say it themselves |
+| `r_slimealpha`, `r_lavaalpha`, `r_telealpha` | 0 | The same for slime, lava and teleporters. 0 is as `r_wateralpha` |
+| `gl_polyblend`, `gl_cshiftpercent` | 1, 100 | Whether the view gets a tint under water, after a hit and with powers, and how strong that is |
+| `con_notifytime`, `scr_centertime` | 3, 2 | How many seconds a message stays, and a text in the middle |
+| `scr_showfps`, `scr_showspeed` | 0 | 1 shows how many pictures there are in a second, or how fast you go |
+| `scr_clock` | 0 | 1 shows the time in the level, and 2 the time of day |
+
+### How you move
+
+| Setting | Default | |
+|---|---|---|
+| `cl_run` | 1 | 0 walks, and Shift runs |
+| `cl_forwardspeed`, `cl_sidespeed`, `cl_upspeed` | 400 | How fast you run, in units a second. Walking is half of that. Up to 200 it's how fast you walk, and running is twice that, as Quake's old configs have it |
+| `cl_backspeed` | | The same for walking back. Without a value it's as fast as ahead |
+| `cl_yawspeed`, `cl_pitchspeed` | 140, 150 | How fast the keys turn you, and look up and down, in degrees a second |
+| `cl_minpitch`, `cl_maxpitch` | -89, 89 | How far up and down you can look. In Quake it's -70 and 80 |
+
+## The status bar
+
+| Setting | Default | |
+|---|---|---|
+| `viewsize` | 100 | 110 hides the row with the weapons, and 120 the whole bar. `+` and `-` change it |
+| `cl_sbar` | 1 | 1 has the bar below the level, 2 lets the level show through its ground, 0 leaves out the ground, and 3 has names and numbers instead of pictures |
+| `scr_sbaralpha` | 0.75 | With `cl_sbar 2` and in most mods, how solid the ground is |
+| `scr_sbarscale`, `scr_menuscale`, `scr_conscale` | 0 | How many pixels a texel is wide in the bar, in the menu, and in the console and messages. 0 goes by the size of the window |
+| `scr_consize`, `scr_conalpha`, `scr_conspeed` | 0.5, 0.9, 2000 | How much of the window the console takes, how solid it is, and how fast it comes. At 0 it's there at once |
+
+### A mod's own bar and view
+
+Many mods draw the bar themselves, or the whole view, with a program called `csprogs.dat`. `cl_nocsqc 1` goes back to ours, from the next level on. A terminal can't show what these programs draw.
+
+In a game on another machine, your own `csprogs.dat` runs. If the server counts on another one, yours only draws the bar. With `cl_download_csprogs 1`, or **Run their programs** in the menu, the server's program comes and runs instead. The default is 0, since it's code from somebody you may not know. [qcclient](../../pkg/qcclient/README.md#what-it-cant-do) says what such a program can't do.
+
+## What draws the level
+
+On a Mac the graphics card does, with [card](../../pkg/card/README.md). If it can't, [render](../../pkg/render/README.md) does the work on every core of the processor. The two pictures are the same but for a pixel here and there.
+
+The game runs in 72 frames a second. The view goes on between them, as often as the display shows a new picture. While you stand still, only what moves is drawn again, and water, the sky and flickering lights go on 24 times a second.

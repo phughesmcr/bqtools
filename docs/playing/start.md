@@ -1,0 +1,60 @@
+[All pages](../README.md) / Playing
+
+# Start playing
+
+How to play Quake and Hexen II with bqtools, from the first start on. First [get the programs](../install.md), or [build them](../building.md).
+
+## The three that play
+
+Three programs play the same games, and these pages are for all of them:
+
+- **bqwindow** plays in a window. The pages describe it where they don't name another.
+- **bqclient** plays [in a terminal](terminal.md), without a menu, sound, mouse or gamepad.
+- **bqweb** plays [in a web page](browser.md), for one player.
+
+## The first game
+
+```bash
+./bqwindow                                      # the menu
+./bqwindow e1m1                                 # one level
+./bqwindow -hipnotic                            # a mission pack
+./bqwindow -game quoth +skill 2 +map start      # a mod, with console commands
+./bqwindow mine/new.bsp                         # a level from anywhere
+```
+
+[The command line](../reference/command-line.md) takes more than this. Escape opens the menu, and `?` lists [the keys](controls.md#keys).
+
+## Where the files go
+
+Quake's own files aren't included. The programs find them where Steam, GOG or Epic put them, or in `~/.quake`:
+
+```text
+~/.quake/id1/pak0.pak       Quake. pak1.pak too, if you have the registered game
+~/.quake/id1/music/         its music, as track02.ogg or track02.mp3 and so on
+~/.quake/hipnotic/          a mission pack
+~/.quake/quoth/             a mod
+~/.hexen2/data1/            Hexen II
+```
+
+If Quake is in another folder, name the one that has `id1` in it, once: `basedir DIR` in the console. [shelf](../../pkg/shelf/README.md#where-it-looks) lists every place that counts.
+
+Your saved games, recordings, screenshots and settings go to `~/.local/share/bqtools/id1`, or to the folder of the mod that you play. Nothing goes into the game's own folder. `$XDG_DATA_HOME` takes the place of `~/.local/share`.
+
+## If you have no Quake
+
+[LibreQuake](https://github.com/lavenderdotpet/LibreQuake/releases) is a free game that takes its place, with levels, monsters and music of its own. Unpack its `lite.zip`, and name the folder that has `id1` in it:
+
+```bash
+./bqwindow -basedir lite
+```
+
+## Mods and mission packs
+
+A mod is a folder beside `id1`. Unpack it there, and choose it in the menu under **Mods**, start with `-game NAME`, or type `game NAME` in the console. If its text says that it needs another mod, name both. The last counts most.
+
+## Go on
+
+- [Keys, mouse and menu](controls.md), and [gamepads](gamepads.md)
+- [The picture](picture.md), and [sound and music](sound.md)
+- [Games with others](with-others.md)
+- [If something goes wrong](../problems.md)

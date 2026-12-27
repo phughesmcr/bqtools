@@ -1,0 +1,73 @@
+[All pages](../README.md) / Playing
+
+# Run a server
+
+How to host a game with bqserver, on a machine where nobody plays. [Its page](../reference/bqserver.md) lists all of its options. To open a game that you play in too, see [Your own game](hosting.md).
+
+## Start it
+
+```text
+$ bqserver serve id1/pak0.pak:maps/e1m1.bsp
+e1m1 is open to 8 players on 0.0.0.0:26000. Type help for the commands.
+somebody joins from 192.168.1.20:52793
+Ann entered the game
+status
+level    e1m1
+#1       Ann, 0 frags, 0 minutes, 192.168.1.20:52793
+```
+
+Players type `connect ADDRESS` in [our programs](with-others.md) or in QuakeSpasm, and `connect ADDRESS:26000` in FTEQW. They need the same game files. Over the internet, your router has to pass on UDP port 26000. In ours and in FTEQW, players [move at once](../../pkg/serve/README.md#without-lag), however far away the server is.
+
+[Hexen II](../../pkg/serve/README.md#hexen-ii) works too, from a level such as `data1/pak0.pak:maps/demo1.bsp`. Only our own programs and FTEQW can join that.
+
+## While it runs
+
+It reads commands. `help` lists them: `status`, `say`, `kick`, `ban`, `map` and more, and any setting. Players can't use them.
+
+- **Watching** is open to 8 others by default, and `maxspectators` changes that. FTEQW and our own programs can.
+- **`sv_antilag 2`** makes shots [hit what the shooter saw](../../pkg/serve/README.md#shots-at-what-the-shooter-saw). That's worth it over the internet. By default it's up to the game's program, and id's doesn't ask for it.
+- **`serverinfo NAME VALUE`** says more about the game to everyone. `localinfo NAME VALUE` says it only to the game's program.
+- **A ban is for an address**, so it can hit others in the same house. It ends with the server, unless `--bans` keeps it.
+- **A level that's missing doesn't end the game.** Everyone stays where they are.
+- **It isn't on any public list of servers.** It answers those who ask it directly.
+
+## A config and a list of levels
+
+```text
+// dm.cfg
+fraglimit 20; timelimit 15
+maps dm2 dm3 dm4 dm6
+password "for friends"
+rcon_password "a long one that nobody guesses"
+```
+
+`bqserver serve id1/pak1.pak:maps/dm2.bsp --deathmatch --config dm.cfg` runs this at the start. A mod's own `server.cfg` doesn't run by itself, as it would in FTEQW, since it was written for somebody else's server.
+
+With `maps`, the levels take turns whenever a game ends. `restart` and `samelevel 1` stay on the level, and `maps off` goes where the game does. `in 60 map e1m1` does something later, by the clock on the wall.
+
+## A game among friends
+
+With a `password`, only those who know it can play. With a `spectator_password`, only those who know it can watch. `password ""` lets everybody in again.
+
+Players say `password "for friends"; connect ADDRESS`, in our programs, FTEQW and other clients of QuakeWorld. QuakeSpasm can't, since Quake's own protocol has no way to. Lists of servers show `needpass`: 1 for playing, 2 for watching, 3 for both.
+
+The word goes over the network as it is, so take one that you use for nothing else.
+
+## Look after it from elsewhere
+
+With an `rcon_password`, anyone who knows it can run the server from another machine, with FTEQW or our own programs: `rcon_password "..."`, and then `rcon status` or `rcon map dm3`. Without one there's no `rcon`.
+
+- **The password doesn't go over the network**, only a sum over it, the time and the command. FTEQW and ezQuake do the same with `cl_crypt_rcon 1`, their default. A password in plain letters is refused. Others can read the command and the answer.
+- **An order counts once**, so somebody who has listened can't send it again. The clocks of the two machines may be a minute apart.
+- **A wrong password gets the same answer** as no `rcon` at all.
+- **It looks at ten wrong tries a second**, after a first fifty. More than that, and it hears nobody for a moment, you neither. What you type at the server always counts.
+- **It needs 8 letters at least.** Take more, since somebody who has listened can try words at home. Put it in a config, as others on the machine can see a `--command`.
+- **All three passwords can only be changed at the server itself.** Games' programs can't read them.
+
+## A mod
+
+`./bqserver serve mymod/pak0.pak:maps/start.bsp` hosts a level of a mod, with the mod's program. [Change the code while the game runs](../modding/live.md#on-a-server) works on a server too.
+
+## How it does it
+
+[serve](../../pkg/serve/README.md) says what goes over the network, what strangers can and can't do, and how it differs from the servers of Quake, QuakeWorld and FTEQW.
