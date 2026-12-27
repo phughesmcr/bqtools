@@ -61,7 +61,7 @@ With an `rcon_password`, anyone who knows it can run the server from another mac
 - **The password doesn't go over the network**, only a sum over it, the time and the command. FTEQW and ezQuake do the same with `cl_crypt_rcon 1`, their default. A password in plain letters is refused. Others can read the command and the answer.
 - **An order counts once**, so somebody who has listened can't send it again. The clocks of the two machines may be a minute apart.
 - **A wrong password gets the same answer** as no `rcon` at all.
-- **It looks at ten wrong tries a second**, after a first fifty. More than that, and it hears nobody for a moment, you neither. What you type at the server always counts.
+- **It looks at ten wrong tries a second**, after a first fifty. More than that, and it hears no stranger for a moment. An address that has given an order with the password counts apart, so a flood from elsewhere doesn't keep it out. Until your first order gets through, the flood keeps you out too, and so can somebody who makes up your address. What you type at the server always counts.
 - **It needs 8 letters at least.** Take more, since somebody who has listened can try words at home. Put it in a config, as others on the machine can see a `--command`.
 - **All three passwords can only be changed at the server itself.** Games' programs can't read them.
 
