@@ -19,7 +19,7 @@ It has `caps: []`, so it can't open a file or reach a speaker. The frames have t
 
 The decoder is a copy of [bloodmpeg](../../vendor/bloodmpeg/NOTICE.md)'s. This package has the rest: the pages of the file, the time, and what repeats.
 
-On an M4 Pro, opening a track takes some 4 ms, and a 60th of a second 21 µs, so one core is enough. A track takes as much memory as its file, and a little more.
+On an M4 Pro, opening a track of 7 MB takes 3.4 ms, and a 60th of a second 21 µs, so one core is enough. A track takes as much memory as its file, and a little more.
 
 ## Damaged files
 

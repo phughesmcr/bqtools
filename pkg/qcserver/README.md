@@ -72,7 +72,7 @@ What FTEQW and DarkPlaces let programs ask for besides works as there, but for t
 
 ## Another program while it runs
 
-`server.adopt(program)` goes on with a program that was changed, between two frames of a level. It takes 1.4 to 1.8 ms on an M4 Pro for `e1m1`, and up to 8.5 ms for the 3,768 entities of Arcane Dimensions' `ad_sepulcher`.
+`server.adopt(program)` goes on with a program that was changed, between two frames of a level. It takes 1 ms on an M4 Pro for `e1m1`, and up to 7 ms for the 4,600 entities of Arcane Dimensions' `ad_sepulcher`.
 
 - **All that both programs have goes along**, by its name and its type: globals, fields, functions that wait to be called, texts, buffers, tables and open files. What's new starts as the source says.
 - **A global that the game never changed takes the new first value**, so a number that you change in the source counts at once. If the game has written just the old first value there, nobody can tell, and it takes the new one too.
@@ -142,4 +142,4 @@ A save is version 5 of Quake's own format, the `.sav` that other engines write t
 
 - **Other engines' saves load here.** We tried two of FTEQW's. They don't have everything, so the game goes on nearly as it was. Version 6 is read as Ironwail reads it, but we had no such file to try. FTEQW saves a game with several players as a folder, which isn't read.
 - **A save isn't trusted.** A damaged one is a `SaveError` with the number of a line. What the program has no place for comes back from `restore` as a list.
-- **A large level takes a moment**: 50 ms for the 4,600 entities of Arcane Dimensions' `ad_sepulcher`. `state.start_save` spreads the writing over some frames, and then the longest wait is 8 ms.
+- **A large level takes a moment**: 41 ms on an M4 Pro for the 4,600 entities of Arcane Dimensions' `ad_sepulcher`. `state.start_save` spreads the writing over some frames, and then the longest wait is 7 ms.

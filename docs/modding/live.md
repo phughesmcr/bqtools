@@ -46,7 +46,7 @@ The console says how long it took: `progs.dat: compiled in 5.7 ms, moved in 2.1,
 ```text
 $ bqserver serve id1/pak0.pak:maps/e1m1.bsp --live mod/progs.src
 mod/weapons.qc:1308:23: error: expected a value, found `;`
-progs.dat: compiled in 15.1 ms, moved in 5.1, in the game 68.0 after the save
+progs.dat: compiled in 9.6 ms, moved in 5.0, in the game 56.7 after the save
 ```
 
 With `--live`, or `live FILE` while it runs, everyone plays on with the new code each time that you save a file of it. The times are in milliseconds. `live off` ends that, and all of the above goes for a server too.

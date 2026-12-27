@@ -35,7 +35,7 @@ A WAV file can have 8 or 16 bits, any rate and any number of channels. Two are t
 
 ## How fast it is
 
-All sounds are mixed on one thread. A 60th of a second takes some 5 µs on an M4 Pro, and at most 20 in the levels tried. Water takes some 2 µs more, and music 11.
+All sounds are mixed on one thread. A 60th of a second takes 3 to 7 µs on an M4 Pro in Quake's levels and Horde's, and 27 in Arcane Dimensions' `ad_sepulcher`. Water takes some 2 µs more, and music 11.
 
 ## Differences
 
