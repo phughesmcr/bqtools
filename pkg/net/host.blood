@@ -29,6 +29,9 @@ pub struct Host {
     /// How many can play, and how many of them do so without a connection, on the server's own machine.
     pub most_players: u64
     pub locals: u64 = 0
+    /// How many of the places one address may take that isn't of this machine or of a local network. 0 is half of them,
+    /// and at least 2.
+    pub most_per_address: u64 = 0
     /// How many can only watch, which takes QuakeWorld's protocol. They have places of their own.
     pub most_watchers: u64 = 0
     /// What the ones and the others have to say first.
@@ -128,6 +131,8 @@ priv const JOIN: [u8] = b"join "
 
 /// What somebody hears who doesn't say the password. Players' machines look for that last word.
 const WANTS_PASSWORD: str = "This server has a password."
+
+const TOO_MANY_FROM_HERE: str = "Too many play from your address."
 
 /// A server with room for so many players. The secret must be new and random each time.
 pub fn Host.new(secret: std.crypto.SipKey, name: str, address: std.sys.SocketAddr, most_players: u64, sizes: Sizes) -> Host {
@@ -284,8 +289,9 @@ priv fn Host.answer(mut h: Host, now: u64, from: std.sys.SocketAddr, body: [u8])
     let is_guarded = h.password.is_set()
     let answer: Answer = match question {
         .Connect { password } if !h.password.accepts_number(password) => .Refusal { reason: std.bytes.of_str("$WANTS_PASSWORD\n") }
-        .Connect { .. } if is_connected || h.has_place() => .Welcome { port: .Some(h.address.port()) }
-        .Connect { .. } => .Refusal { reason: b"Server is full.\n".to_vec() }
+        .Connect { .. } if is_connected || h.has_place() && h.has_room_from(from, false) => .Welcome { port: .Some(h.address.port()) }
+        .Connect { .. } if !h.has_place() => .Refusal { reason: b"Server is full.\n".to_vec() }
+        .Connect { .. } => .Refusal { reason: std.bytes.of_str("$TOO_MANY_FROM_HERE\n") }
         .ConnectOther => .Refusal { reason: b"Incompatible version.\n".to_vec() }
         .Server => .Server(ServerInfo {
             address: std.bytes.of_str(h.address.text())
@@ -333,8 +339,9 @@ priv fn Host.greet(mut h: Host, now: u64, from: std.sys.SocketAddr, packet: Pack
 priv fn Host.let_in(mut h: Host, now: u64, from: std.sys.SocketAddr, number: u32, pass: u64) {
     if h.player_at(from) is .Some(player) { h.lose(player, .Reconnected) }
     h.write_to(from, Packet.Receipt { number }.write())
-    if !h.has_place() {
-        return h.write_to(from, Packet.Loose { number: 1, bytes: farewell("Server is full.").view_of() }.write())
+    let why = if !h.has_place() { "Server is full." } else if !h.has_room_from(from, false) { TOO_MANY_FROM_HERE } else { "" }
+    if !why.is_empty() {
+        return h.write_to(from, Packet.Loose { number: 1, bytes: farewell(why).view_of() }.write())
     }
     let player = h.free_number()
     let channel = Channel.late(now, h.sizes, std.u32.wrapping_add(number, 1))
@@ -343,6 +350,35 @@ priv fn Host.let_in(mut h: Host, now: u64, from: std.sys.SocketAddr, number: u32
 }
 
 fn Host.has_place(h: Host) -> bool { h.peers.len() + h.worlds.len() - h.watcher_count() + h.locals < h.most_players }
+
+/// Whether this address may have one more place: of those for players, or of those for people who only watch.
+fn Host.has_room_from(h: Host, from: std.sys.SocketAddr, only_watches: bool) -> bool {
+    let ip = from.ip()
+    if is_near(ip) { return true }
+    let places = if only_watches { h.most_watchers } else { h.most_players }
+    let most = if h.most_per_address == 0 { std.num.max(places / 2, 2) } else { h.most_per_address }
+    let taken = h.worlds.count { peer => peer.only_watches == only_watches && peer.address.ip() == ip }
+    // Only QuakeWorld's protocol has a way to watch.
+    taken + (if only_watches { 0 } else { h.peers.count { peer => peer.address.ip() == ip } }) < most
+}
+
+/// Whether an address is of this machine or of a local network, where a whole house or school may share a server.
+fn is_near(ip: std.sys.IpAddr) -> bool {
+    match ip {
+        .V4(v4) => is_near_v4(v4.addr)
+        // An IPv4 address can come written as one of IPv6.
+        .V6(v6) => if v6.hi == 0 && v6.lo >> 32 == 0xffff {
+            is_near_v4((v6.lo & 0xffff_ffff).to_u32())
+        } else {
+            v6.hi == 0 && v6.lo == 1 || v6.hi >> 57 == 0x7e || v6.hi >> 54 == 0x3fa
+        }
+    }
+}
+
+/// 127/8, 10/8, 172.16/12, 192.168/16 and 169.254/16.
+priv fn is_near_v4(addr: u32) -> bool {
+    addr >> 24 == 127 || addr >> 24 == 10 || addr >> 20 == 0xac1 || addr >> 16 == 0xc0a8 || addr >> 16 == 0xa9fe
+}
 
 /// The lowest number that no player has.
 fn Host.free_number(h: Host) -> u64 {

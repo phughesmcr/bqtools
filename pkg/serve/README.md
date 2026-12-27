@@ -125,3 +125,4 @@ These are from Quake, where no other engine is named.
 - **Those who watch don't run any of the game's program.** QuakeWorld has `SpectatorConnect` and its like for that.
 - **What's said to one player alone stays with that player**, also if somebody watches through their eyes.
 - **`status` doesn't say where players are.** Quake tells everyone the others' addresses.
+- **One address takes half the places at most**, and at least 2, unless it's of the local network or `maxclientsperip` says otherwise.
