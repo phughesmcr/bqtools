@@ -35,7 +35,7 @@ skill 2
 - **Lines without a time** come first, and run before the first level. That's the place for rules, such as `horde 1`, and for `maxplayers`.
 - **Saved games** need `--saves DIR`. Then `3 save NAME` and `9 load NAME` work, also with [saves of other engines](../../pkg/qcserver/README.md#saved-games). What the program writes goes into `DIR/data`.
 
-Each run comes to the same: for programs it's always midnight on the first day of 1970.
+Each run comes to the same: for programs it's always midnight on the first day of 1970. A pipe or a file gets every byte that the program printed. On a terminal, Quake's own letters show as plain ones, and what would tell the terminal what to do is left out.
 
 ## Do two programs play the same?
 
