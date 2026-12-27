@@ -28,7 +28,7 @@ The tests draw the same scenes with both and compare them. Without a card they d
 
 ## Why the shaders aren't in Blood
 
-The shaders of Blood 0.0.24's package `shader` colour the pixels of a rectangle. They have no triangles, and no textures or lists to read from. So these are in Metal's language, as text in a Blood file. The structs that they share with the rest are Blood's, and its package `abi` makes Metal's declarations of them.
+The shaders of Blood 0.0.25's package `shader` colour the pixels of a rectangle. They have no triangles, and no textures or lists to read from. So these are in Metal's language, as text in a Blood file. The structs that they share with the rest are Blood's, and its package `abi` makes Metal's declarations of them.
 
 ## How it reaches the system
 

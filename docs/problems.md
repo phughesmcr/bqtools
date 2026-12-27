@@ -84,7 +84,7 @@ The console has the file and the line, if the program was compiled with `-g`. `b
 
 ### Blood refuses to build it
 
-bqtools is written for Blood 0.0.24. [Build from source](building.md#blood) says how to have it beside a newer one.
+bqtools is written for Blood 0.0.25. [Build from source](building.md#blood) says how to have it beside a newer one.
 
 ### The disk fills up
 

@@ -61,9 +61,9 @@ str  s0, [x22, x9, lsl #2]
 
 [A test](../../pkg/qcvm/machine/expressions_tests.blood) makes up arithmetic, and the virtual machine has to agree with Blood. Swap `a` and `b` in the line above and run `blood test -k "expressions come"`. The test fails, and shrinks the failure to `(0.25 - 0.0)`.
 
-## Notes on Blood 0.0.24
+## Notes on Blood 0.0.25
 
-We ran into these while writing this, and tried each on that version:
+We ran into these while writing this, on earlier versions. The first two we tried again on 0.0.25, and drawing there is as fast as on 0.0.24:
 
 - **A function that stores itself in a field passes `blood check` but doesn't build.** The build stops with `bad_callback`. QuakeC does this often: a function called `pump_think` sets `self.think = pump_think` to run again. `qc2b` writes a second function that calls the first, and stores that.
 - **Functions can't be compared.** `==` on a field that holds one is refused with `trait_impl`. Quake asks whether `self.touch == Demon_JumpTouch`, so the translation keeps a `bool` beside the field.
