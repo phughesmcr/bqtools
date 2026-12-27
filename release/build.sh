@@ -4,7 +4,7 @@
 #
 #     sh release/build.sh [game] [cli] [web]
 #
-# `game` takes what the README of bqwindow lists, and `web` takes wasm-ld. Then `sh release/check.sh` tries what came
+# `game` takes what docs/building.md lists, and `web` takes wasm-ld and zip. Then `sh release/check.sh` tries what came
 # out.
 set -eu
 

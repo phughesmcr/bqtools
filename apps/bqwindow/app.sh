@@ -1,7 +1,7 @@
 #!/bin/sh
 # Makes something to double-click out of bqwindow: bqtools.app on a Mac, and on Linux an archive with a program for the
-# desktop's menu. Both go into the folder that it runs in. A Mac needs only Blood for it, and Linux what the README lists.
-# `release/build.sh` makes the downloads with it.
+# desktop's menu. Both go into the folder that it runs in. A Mac needs only Blood for it, and Linux what docs/building.md
+# lists. `release/build.sh` makes the downloads with it.
 #
 #     sh apps/bqwindow/app.sh
 set -eu

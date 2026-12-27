@@ -39,7 +39,7 @@ tar -xzf bqtools-game-*-linux-*.tar.gz -C ~/.local
 
 To remove it, delete the files that `tar -tzf` lists.
 
-It needs a Vulkan driver, and glibc 2.36 or later, as Ubuntu 24.04 and Debian 12 have. Most desktops have the other libraries. On an Ubuntu without a desktop, this gets them:
+It needs a Vulkan driver, and glibc 2.36 or later. We tried Ubuntu 24.04 and Fedora 43. On Debian 12 the window stayed white with Mesa's software driver. Most desktops have the other libraries. On an Ubuntu without a desktop, this gets them:
 
 ```bash
 sudo apt install libwayland-client0 libxkbcommon0 libxcb1 libxcb-randr0 libharfbuzz0b libfontconfig1 libfreetype6 \

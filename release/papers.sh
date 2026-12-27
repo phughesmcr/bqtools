@@ -47,7 +47,7 @@ bqtools $version
 Tools for making Quake mods and levels, and an engine to play them in, written in Blood.
 Quake itself doesn't come with it.
 
-How to use it:    $home/blob/v$version/README.md
+How to use it:    $home/blob/v$version/docs/README.md
 What's new:       $home/blob/v$version/CHANGELOG.md
 Its source:       $home/tree/v$version
 
