@@ -52,7 +52,7 @@ LibreQuake isn't in this repository. Its models, textures, sounds and levels are
 
 ## What it weighs
 
-The module has 5.4 MB, which a server that compresses it sends as 2 MB. Horde has 11.5 MB, most of it pictures. So there are 13.5 MB to load before the game begins, which took 11 seconds at 10 Mbit/s. The page says how far it is. On the page, the reliefs of the guns are half as fine as in the game to download, and the other skins of a model have the relief and the gloss of its first.
+The module has 5.4 MB, which a server that compresses it sends as 2 MB. Horde has 11.5 MB, most of it pictures. So there are 13.5 MB to load before the game begins, which took 11 seconds at 10 Mbit/s. The film behind the first words has 1.6 MB more. The page says how far it is. On the page, the reliefs of the guns are half as fine as in the game to download, and the other skins of a model have the relief and the gloss of its first.
 
 With Horde in it, the page takes 1.1 GB of memory, as every picture lies there unpacked. That may be too much for an older phone. With LibreQuake's 50 MB it's some 130 MB. It can have 4 GB at most.
 

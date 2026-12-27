@@ -27,7 +27,7 @@ mkdir -p "$page/horde"
 (cd "$root" && blood build bqweb --emit cdylib --target wasm32-unknown-unknown --opt s -o "$page/bqweb.wasm")
 cp "$root/apps/bqweb/index.html" "$root/apps/bqweb/bqweb.js" "$root/apps/bqweb/card.js" "$root/apps/bqweb/touch.js" "$page/"
 cp "$root/assets/bqtools.svg" "$root/assets/icon.svg" "$root/assets/page.jpg" "$page/"
-# A film for behind the page's first words, once there is one.
+# A film for behind the page's first words, if there is one.
 if [ -f "$root/assets/page.mp4" ]; then cp "$root/assets/page.mp4" "$page/film.mp4"; fi
 sh "$root/release/papers.sh" "$page"
 

@@ -35,13 +35,27 @@ When you're done, take `"trailer/*"` out again and run `blood pkg lock`.
 ./film video trailer/out/horde 1080 0 3 5 7 9 9.5 13 15 17 19 21 22 27 29 34 36.5 | ffmpeg ...
 ```
 
+GitHub takes films up to [10 MB](https://docs.github.com/en/get-started/writing-on-github/working-with-advanced-formatting/attaching-files) for a repository on its free plan. This makes the long one fit:
+
+```bash
+cd trailer/out
+for pass in 1 2; do ffmpeg -y -i bqtools-trailer.mp4 -vf scale=1280:720:flags=lanczos -c:v libx264 -preset slower -b:v 1720k -pass $pass -c:a aac -b:a 128k bqtools-trailer-small.mp4; done
+cd ../..
+```
+
+[The web page](../docs/playing/browser.md) plays two parts without words or sound behind its own first words, under a dark veil. So a small file will do:
+
+```bash
+./film video trailer/out/horde 720 7.5 12 19.5 23.5 | ffmpeg -f rawvideo -pix_fmt rgb24 -s 1280x720 -r 60 -i - -r 30 -vf scale=out_color_matrix=bt709,format=yuv420p -colorspace bt709 -color_primaries bt709 -color_trc bt709 -c:v libx264 -preset veryslow -crf 32 -movflags +faststart assets/page.mp4
+```
+
 To look at a few moments instead, name a folder, a height and some seconds, from the first to the last. That writes a `.ppm` picture for each:
 
 ```bash
 ./film stills trailer/out/horde trailer/out 1080 0 13.4 22 36
 ```
 
-The pictures for links are of two moments of the film, from places of their own. One is for the repository, and the other for [the web page](../docs/playing/browser.md):
+The pictures for links are of two moments of the film, from places of their own. One is for the repository, and the other for the web page:
 
 ```bash
 ./film posters trailer/out/horde trailer/out
