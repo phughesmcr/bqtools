@@ -9,8 +9,8 @@ first skill 2
 before 4
 lasts 5
 best 2.5
--4   say give 7
--1   hunt ogre
+-1   say give 7; give r 50; impulse 7
+-0.5 hunt ogre
 0    down MOUSE1
 0    cut eyes
 3    cut 100 -40 60  300 -40 50  70
@@ -30,6 +30,8 @@ A number at the start of a line is a second of the shot. Below 0 that's before t
 | `turn 12` | How quickly the eyes turn. 4 is calm |
 | `ride` | Has the player go where the camera is, so that doors open for it |
 | `cut`, `to` | Where the camera is, what it looks at, and the field of view if it isn't 90. The camera glides `to` a stop, and jumps where it `cut`s. `cut eyes` shows what the player sees |
+
+`first` lines are for what has to be set before the level starts, such as `skill` or `playerclass`. What the player gets, and where they stand, is said just before the shot: `-0.9 say give 7; give r 100; impulse 7`. A game only tells the player of the monsters that could be seen from where they are, so a camera that goes off on its own needs `ride`, or a player who stays near.
 
 The game goes on in steps of 1/72 of a second, however many pictures there are, so a shot comes out the same each time.
 
