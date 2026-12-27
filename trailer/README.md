@@ -42,6 +42,13 @@ ffmpeg -i trailer/out/social.ppm -vf scale=1280:640:flags=lanczos,format=yuvj444
 
 GitHub doesn't take it from here. It's uploaded in the repository's settings, under Social preview.
 
+The one for links to [the web page](../docs/playing/browser.md) says something else:
+
+```bash
+./film poster trailer/out/page.ppm "TEN WAVES OF HORDE" "IN YOUR BROWSER"
+ffmpeg -i trailer/out/page.ppm -vf scale=1280:640:flags=lanczos,format=yuvj444p -q:v 3 assets/page.jpg
+```
+
 `./film info` says what the mod did, and how wide each line of text is.
 
 ## Where its numbers come from
