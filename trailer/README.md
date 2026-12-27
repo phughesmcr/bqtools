@@ -1,15 +1,14 @@
 # The trailer
 
-A minute about bqtools, which is itself a Quake mod. [show](show) is the mod, in Blood. Every lamp, every line of text and the camera are entities, and their `think` functions run the show.
+One game that never stops, and five changes of its code. [film](film) plays [horde](../examples/horde), saves a line of its code five times while it runs, and films what happens.
 
-[film](film) films it:
+1. `film` copies the code of the game into a folder of its own, compiles it, and opens the level, as `bqwindow` does.
+2. A few keys go down and up, by [a script](film/script.blood). The player's eyes turn to the nearest machine by themselves.
+3. On five beats of the music it saves a line in that folder. The compiler that watches the folder makes a new program, and the game goes on with it where it is. How long the compiler took stands beside the line, as it was in that run.
+4. The game has a camera of its own, and draws eight pictures for each one of the film, so that what moves fast is blurred. The film stops the game's clock for six seconds, and nothing else is slowed or sped up.
+5. Blood's `audio` package plays [the music](film/score.blood) over the sounds of the game.
 
-1. `b2qc` turns the mod into QuakeC, and `bqcc` compiles that to `progs.dat`.
-2. `qcserver` runs it on `qcvm`, 60 frames a second, on a level with nothing in it. `film` keeps what every entity was like on every frame.
-3. It carves a wall with the text of those entities, and draws each frame in the light of the lamps that are on.
-4. Blood's `audio` package plays the score, and a sound for each `sound()` that the mod called.
-
-The two halls of lamps are [the lamps example](../examples/lamps), in QuakeC and in Blood, each in a VM of its own.
+The player can't die and has shells enough, which are typed at the console before the film starts, as anybody can. The machines sleep at first, which is a line of the code too. Everything else is the game as you get it. It goes the same way each time, as it takes the same steps.
 
 ## Make it
 
@@ -19,25 +18,34 @@ The trailer isn't a member of the workspace, so that checking the tools doesn't 
 
 ```bash
 blood pkg lock
+blood test trailer/film/film_tests.blood
 blood build film.main
 mkdir -p trailer/out
-./film sound trailer/out/sound.wav
-./film video 1080 0 60 | ffmpeg -f rawvideo -pix_fmt rgb24 -s 1920x1080 -r 60 -i - -i trailer/out/sound.wav -vf scale=out_color_matrix=bt709,format=yuv420p -colorspace bt709 -color_primaries bt709 -color_trc bt709 -c:v libx264 -preset slow -crf 17 -c:a aac -b:a 256k -shortest trailer/out/bqtools-trailer.mp4
+sh examples/horde/make.sh trailer/out/horde
+./film sound trailer/out/horde trailer/out/sound.wav
+./film video trailer/out/horde 1080 | ffmpeg -f rawvideo -pix_fmt rgb24 -s 1920x1080 -r 60 -i - -i trailer/out/sound.wav -vf scale=out_color_matrix=bt709,format=yuv420p -colorspace bt709 -color_primaries bt709 -color_trc bt709 -c:v libx264 -preset slow -crf 17 -c:a aac -b:a 256k -shortest trailer/out/bqtools-trailer.mp4
 ```
 
-That takes about five minutes on an M4 Pro. When you're done, take `"trailer/*"` out again and run `blood pkg lock`.
+When you're done, take `"trailer/*"` out again and run `blood pkg lock`.
+
+`sound` and `video` also take parts of the film, as pairs of seconds. These make a short one of 15 seconds, which starts again where it ends:
+
+```bash
+./film sound trailer/out/horde trailer/out/short.wav 0 3 5 7.5 13 15 17 19 21 22 27 29 34 36.5
+./film video trailer/out/horde 1080 0 3 5 7.5 13 15 17 19 21 22 27 29 34 36.5 | ffmpeg ...
+```
 
 To look at a few moments instead, name a folder, a height and some seconds, which writes a `.ppm` picture for each:
 
 ```bash
-./film stills trailer/out 1080 0 13.4 49 55
+./film stills trailer/out/horde trailer/out 1080 0 13.4 22 36
 ```
 
-The picture that a link to the repository shows is on the same wall:
+The picture that a link to the repository shows is from the moment when time stands still:
 
 ```bash
-./film poster trailer/out/social.ppm
-ffmpeg -i trailer/out/social.ppm -vf scale=1280:640:flags=lanczos,format=yuvj444p -q:v 2 assets/social.jpg
+./film poster trailer/out/horde trailer/out/social.ppm 22 "Quake's whole kitchen sink, written in Blood."
+ffmpeg -i trailer/out/social.ppm -vf crop=1280:640,format=yuvj444p -q:v 2 assets/social.jpg
 ```
 
 GitHub doesn't take it from here. It's uploaded in the repository's settings, under Social preview.
@@ -45,16 +53,14 @@ GitHub doesn't take it from here. It's uploaded in the repository's settings, un
 The one for links to [the web page](../docs/playing/browser.md) says something else:
 
 ```bash
-./film poster trailer/out/page.ppm "TEN WAVES OF HORDE" "IN YOUR BROWSER"
-ffmpeg -i trailer/out/page.ppm -vf scale=1280:640:flags=lanczos,format=yuvj444p -q:v 3 assets/page.jpg
+./film poster trailer/out/horde trailer/out/page.ppm 22 "Ten waves of horde, in your browser."
+ffmpeg -i trailer/out/page.ppm -vf crop=1280:640,format=yuvj444p -q:v 3 assets/page.jpg
 ```
 
-`./film info` says what the mod did, and how wide each line of text is.
+## When the game changes
 
-## Where its numbers come from
-
-[How fast it is](../docs/reference/speed.md) has them, and [a test](film/film_tests.blood) fails when they change there and not here. The 38 levels at the start take as long as they really do, though their lamps are spread evenly over that time. The race between compilers is 50 times slower than the real one, and says so.
+[A test](film/film_tests.blood) fails when one of the five lines is no longer in the game's code as the film shows it. Any other change of the code, the level or the keys changes the fight as well, so look at the stills again, and at where the camera is. Light, textures, skins and sounds don't matter to it.
 
 ## The fonts
 
-[Cinzel](https://github.com/NDISCOVER/Cinzel) and [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono) are under the SIL Open Font License, and [Departure Mono](https://github.com/rektdeckard/departure-mono) under the [MIT licence](fonts/DepartureMono-LICENSE). The `.txt` files in [fonts](fonts) are outlines from them, which [extract.py](fonts/extract.py) took. `logo.txt` is the project's logo, by [logo.py](fonts/logo.py).
+[JetBrains Mono](https://github.com/JetBrains/JetBrainsMono) is under the [SIL Open Font License](fonts/JetBrainsMono-OFL.txt). The `.txt` files in [fonts](fonts) are outlines: [extract.py](fonts/extract.py) took them from the font, and [logo.py](fonts/logo.py) from the project's logo.
