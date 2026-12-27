@@ -6,8 +6,9 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 
 // Older versions of Node take a `.js` for something else than a module, unless it comes like this.
-const page = await readFile(new URL("bqweb.js", import.meta.url), "utf8");
-const { Game } = await import(`data:text/javascript,${encodeURIComponent(page)}`);
+const load = async name => import(`data:text/javascript,${encodeURIComponent(await readFile(new URL(name, import.meta.url), "utf8"))}`);
+const { Game } = await load("bqweb.js");
+const { Look, Sharpness, Walk, scrollAt, stickFor } = await load("touch.js");
 
 const [wasm, program, level, horde] = await Promise.all(process.argv.slice(2, 6).map(path => readFile(path)));
 const module = await WebAssembly.compile(wasm);
@@ -56,6 +57,63 @@ assert.ok(goOn(game, 1).samples === 0, "without the card the pixels come again")
 goOn(game, 60);
 game.call("aim", game.table, 200, 0, now);
 assert.ok(goOn(game, 1).sheets.find(({ sheet }) => sheet === VIEW).isNew, "the view turns with the mouse");
+
+// Fingers. What the game makes of a stick, as in `Stick.eased`, gives back what the stick was for.
+const isNear = (a, b, most = 1e-6) => Math.abs(a - b) <= most;
+const eased = ([x, y]) => {
+    const out = Math.hypot(x, y);
+    const share = Math.min(Math.max(out - 0.175, 0) / 0.805, 1) ** 2;
+    return out === 0 ? [0, 0] : [x / out * share, y / out * share];
+};
+for (const [x, y] of [[0, 0], [0.01, 0], [0.3, -0.4], [0, 1]]) assert.ok(eased(stickFor(x, y)).every((share, i) => isNear(share, [x, y][i])), `a stick for ${x}, ${y}`);
+assert.ok(isNear(Math.hypot(...eased(stickFor(3, 4))), 1), "no stick goes further than its edge");
+
+// The left thumb.
+const thumb = new Walk(100, 200);
+thumb.move(103, 200);
+assert.deepEqual(thumb.stick(), [0, 0], "a thumb that lies still walks nowhere");
+thumb.move(100, 174);
+assert.ok(eased(thumb.stick()).every((share, i) => isNear(share, [0, -0.5][i])), "half of the way is half as fast");
+thumb.move(100, 100);
+assert.ok(isNear(eased(thumb.stick())[1], -1) && isNear(thumb.y, 146), "the middle comes along");
+thumb.move(100, 192);
+assert.ok(isNear(eased(thumb.stick())[1], 1), "so the way back is short");
+
+// The right thumb: it turns the player in the game itself as far as it should.
+const yaw = () => {
+    press(game, "Backquote", "`");
+    for (const letter of "viewpos") press(game, `Key${letter.toUpperCase()}`, letter);
+    press(game, "Enter");
+    goOn(game, 1);
+    const said = game.text("copy", game.table).match(/setpos .*/g).at(-1);
+    press(game, "Escape");
+    goOn(game, 1);
+    return Number(said.split(" ")[5]);
+};
+/// Turns the player by a thumb that goes so many pixels in each picture, and then lies still.
+const drag = (pixels, pictures) => {
+    const look = new Look();
+    const before = yaw();
+    look.stick(FRAME);
+    for (let i = 0; i < pictures + 30; i++) {
+        if (i < pictures) look.move(pixels, 0);
+        const at = now + FRAME;
+        game.call("pad", game.table, 0, 0, 0, ...look.stick(FRAME), at);
+        goOn(game, 1);
+    }
+    return (before - yaw() + 540) % 360 - 180;
+};
+const [slow, back, swipe] = [drag(1, 60), drag(-1, 60), drag(20, 9)];
+assert.ok(isNear(slow, 60 * (0.17 + 0.23 * 60 / 900), 0.5), `60 pixels to aim turned the player by ${slow}`);
+assert.ok(isNear(back, -slow, 0.5), `and as many back by ${back}`);
+assert.ok(isNear(swipe, 72, 1), `a swipe of 180 pixels turned the player by ${swipe}`);
+
+assert.deepEqual([0.05, 0.5, 0.95].map(scrollAt), [-1, 0, 1], "a menu scrolls at its ends");
+const sharpness = new Sharpness();
+for (let i = 0; i < 60; i++) sharpness.take(i % 3 === 0 ? 0.1 : FRAME);
+assert.equal(sharpness.most, 2, "a slow picture now and then changes nothing");
+for (let i = 0; i < 600; i++) sharpness.take(0.03);
+assert.equal(sharpness.most, 1.25, "a slow phone gets fewer pixels, but not too few");
 
 // What the game's letters lack comes with its place, and the page writes it.
 press(game, "KeyT", "t");

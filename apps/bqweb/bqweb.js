@@ -303,6 +303,9 @@ const isExtra = place => /^\w+\/(maps\/.+|[^/]+\.wad)$/.test(place);
 const haveBase = files => files.some(([place]) => isBase(place) && (!isExtra(place) || ["baseq2", "valve"].includes(folderOf(place))));
 const seconds = () => performance.now() / 1000;
 
+/// A screen with a side shorter than this is a phone's, in pixels of the page.
+const PHONE = 600;
+
 class Page {
     constructor() {
         this.program = WebAssembly.compileStreaming?.(fetch("bqweb.wasm")).catch(() => this.compile()) ?? this.compile();
@@ -317,9 +320,12 @@ class Page {
         this.wantsMouse = false;
         this.wantsScreen = false;
         // A phone or a tablet has no such pointer, unless somebody plugged one in.
-        this.element("no-mouse").hidden = matchMedia("(any-pointer: fine)").matches;
+        const hasMouse = matchMedia("(any-pointer: fine)").matches;
+        this.element("by-keys").hidden = !hasMouse;
+        this.element("by-fingers").hidden = hasMouse;
         this.listenToPlayer();
         this.lookForFreeGame();
+        this.lookForFilm();
     }
 
     async compile() { return WebAssembly.compile(await (await fetch("bqweb.wasm")).arrayBuffer()); }
@@ -335,9 +341,19 @@ class Page {
         if (isHere && level !== null) this.play([], [], level);
     }
 
+    /// Behind the door plays a film, if whoever made the page had one.
+    async lookForFilm() {
+        if (matchMedia("(prefers-reduced-motion: reduce)").matches || !(await fetch("film.mp4", { method: "HEAD" }).catch(() => ({ ok: false }))).ok) return;
+        const film = Object.assign(document.createElement("video"), { id: "film", muted: true, loop: true, autoplay: true, playsInline: true, src: "film.mp4" });
+        if (this.element("door").classList.contains("over") || this.game) return;
+        this.element("door").before(film);
+        this.element("door").classList.add("over");
+    }
+
     /// Shows the door again, with what went wrong if anything did.
     openDoor(why = "") {
         this.game = undefined;
+        for (const id of ["touch", "upright"]) this.element(id).hidden = true;
         this.element("why").textContent = why;
         this.element("wait").hidden = true;
         this.element("choice").hidden = false;
@@ -393,6 +409,7 @@ class Page {
             this.element("door").hidden = false;
             this.element("mods").hidden = true;
             this.wait("Loading");
+            if (this.touched) this.fillPhone();
             // The browser takes this as an answer to the click only if nothing has been waited for.
             const speakers = this.speakers ??= Speakers.open().catch(() => undefined);
             const game = await Game.load(await this.program);
@@ -423,6 +440,8 @@ class Page {
             this.isAway = !document.hasFocus();
             this.game = game;
             this.element("door").hidden = true;
+            this.element("film")?.remove();
+            this.element("touch").hidden = this.fingers === undefined;
             requestAnimationFrame(() => this.goOn(game));
             this.keepOften(game);
             if (!isOwn) this.fetchMusic(game, free);
@@ -461,6 +480,9 @@ class Page {
     /// One picture, and the next one after that.
     goOn(game) {
         if (this.game !== game) return;
+        const now = seconds();
+        this.fingers?.sharpness.take(now - this.began);
+        this.began = now;
         this.turn(game);
         requestAnimationFrame(() => this.goOn(game));
     }
@@ -470,8 +492,11 @@ class Page {
             const began = seconds();
             this.readPad(game);
             this.openMenu();
-            const ratio = devicePixelRatio;
-            const shown = game.goOn(Math.round(innerWidth * ratio), Math.round(innerHeight * ratio), this.took, !this.isAway, seconds());
+            const isUpright = this.fingers !== undefined && innerWidth < Math.min(innerHeight, PHONE);
+            this.element("upright").hidden = !isUpright;
+            const ratio = this.ratio;
+            const shown = game.goOn(Math.round(innerWidth * ratio), Math.round(innerHeight * ratio), this.took, !this.isAway && !isUpright, seconds());
+            this.fingers?.follow(shown.wantsMouse);
             this.show(game, shown, ratio);
             this.sound?.goOn(game);
             this.took = seconds() - began;
@@ -484,6 +509,9 @@ class Page {
             }
         });
     }
+
+    /// How many pixels of the picture there are for each of the page's.
+    get ratio() { return Math.min(devicePixelRatio, this.fingers?.sharpness.most ?? Infinity); }
 
     /// Opens the menu for a player who took the mouse back with Esc. Another window or tab takes the mouse too, a moment before
     /// it's in front, and then the game only waits.
@@ -502,6 +530,10 @@ class Page {
 
     show(game, { samples, sheets }, ratio) {
         const canvases = this.card ? [this.card.canvas, ...this.canvases] : this.canvases;
+        // A phone's round corners and its notch hide what's drawn there.
+        const { paddingLeft, paddingRight } = getComputedStyle(this.element("game"));
+        const [atLeft, atRight] = [paddingLeft, paddingRight].map(side => Math.round(parseFloat(side) * ratio));
+        const width = Math.round(innerWidth * ratio);
         for (const canvas of canvases) canvas.isWanted = false;
         for (const sheet of sheets) {
             const isByCard = sheet.sheet === VIEW && samples > 0;
@@ -511,7 +543,8 @@ class Page {
             // As a size, a browser would round this to whole pixels of the page, and some columns of texels would be wider than others.
             // The card draws upside down.
             const [top, up] = isByCard ? [sheet.top + sheet.height, -1] : [sheet.top, 1];
-            canvas.style.transform = `scale(${1 / ratio}) translate(${sheet.left}px, ${top}px) scaleY(${up})`;
+            const aside = sheet.width >= width ? 0 : sheet.left === 0 ? atLeft : sheet.left + sheet.width === width ? -atRight : 0;
+            canvas.style.transform = `scale(${1 / ratio}) translate(${sheet.left + aside}px, ${top}px) scaleY(${up})`;
             canvas.style.background = `rgb(10 12 18 / ${sheet.shade}%)`;
             if (isByCard) {
                 this.drawByCard(game, sheet, samples);
@@ -550,12 +583,38 @@ class Page {
         // A pad says what it does to every page, so one that's behind others doesn't listen.
         const pads = document.hasFocus() ? [...navigator.getGamepads()].filter(pad => pad?.mapping === "standard") : [];
         this.pad = pads.sort((a, b) => b.timestamp - a.timestamp)[0];
-        if (this.pad === undefined && !this.hadPad) return;
+        if (this.pad === undefined && !this.hadPad && !this.fingers) return;
         this.hadPad = this.pad !== undefined;
+        const fingers = this.fingers?.take(seconds()) ?? { buttons: 0, axes: [0, 0, 0, 0] };
         // The buttons of a standard pad come in the order of ours.
         const buttons = (this.pad?.buttons ?? []).slice(0, 17).reduce((bits, button, i) => button.pressed || button.value > 0.2 ? bits | 1 << i : bits, 0);
-        if (buttons !== 0) this.isAway = false;
-        game.call("pad", game.table, buttons, ...(this.pad?.axes ?? [0, 0, 0, 0]).slice(0, 4), seconds());
+        if (buttons !== 0) {
+            this.isAway = false;
+            // Whoever holds a pad wants to see the game, and no buttons over it.
+            this.element("touch").hidden = true;
+        }
+        const axes = fingers.axes.map((axis, i) => axis || (this.pad?.axes[i] ?? 0));
+        game.call("pad", game.table, buttons | fingers.buttons, ...axes, seconds());
+    }
+
+    /// Gets the page ready for fingers, once one has touched it.
+    async takeFingers() {
+        const { Fingers } = await import("./touch.js");
+        const point = (x, y) => {
+            const game = this.game;
+            if (game) this.try(game, () => game.call("point", game.table, x * this.ratio, y * this.ratio, seconds()));
+        };
+        const press = place => { for (const kind of [0, 2]) this.key(kind, place); };
+        this.fingers = new Fingers(this.element("touch"), { point, click: () => press("Mouse0"), scroll: way => press(way < 0 ? "WheelUp" : "WheelDown") });
+    }
+
+    /// On a phone the browser's own bars take much of the screen. Some let the page fill it, and turn it sideways.
+    async fillPhone() {
+        if (Math.min(screen.width, screen.height) >= PHONE) return;
+        try {
+            await document.documentElement.requestFullscreen();
+            await screen.orientation.lock("landscape");
+        } catch {}
     }
 
     key(kind, place, text = "", { shiftKey = false, ctrlKey = false, metaKey = false, altKey = false } = {}) {
@@ -573,6 +632,12 @@ class Page {
                 input.click();
             };
         }
+        addEventListener("touchstart", () => {
+            this.isAway = false;
+            this.touched ??= this.takeFingers();
+        }, { passive: true });
+        // A browser lets sound begin when the finger goes up, and not before.
+        addEventListener("touchend", () => this.sound?.context.resume(), { passive: true });
         addEventListener("dragover", event => event.preventDefault());
         addEventListener("drop", event => {
             event.preventDefault();
@@ -621,7 +686,7 @@ class Page {
         addEventListener("mousemove", event => {
             const game = this.game;
             if (!game) return;
-            const [name, x, y] = document.pointerLockElement ? ["aim", event.movementX, event.movementY] : ["point", event.clientX * devicePixelRatio, event.clientY * devicePixelRatio];
+            const [name, x, y] = document.pointerLockElement ? ["aim", event.movementX, event.movementY] : ["point", event.clientX * this.ratio, event.clientY * this.ratio];
             this.try(game, () => game.call(name, game.table, x, y, seconds()));
         });
         view.addEventListener("contextmenu", event => event.preventDefault());

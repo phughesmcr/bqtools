@@ -32,7 +32,7 @@ The first version with finished programs to download. A small game of our own, H
 
 - On Linux the processor draws the level, unless you set `vid_renderer gl`. The graphics card has only been tried with Mesa's software driver.
 - The window is one of X11. On a desktop with Wayland it needs Xwayland.
-- The web page has no games with others, uses one core, and takes a keyboard and a mouse, or a gamepad.
+- The web page has no games with others, and uses one core. It can be played by touch, but nobody has tried that on a real phone yet.
 - `bqlight` doesn't know [a few keys of ericw-tools](https://github.com/phughesmcr/bqtools/blob/v0.1.0/docs/mapping/from-ericw-tools.md#keys-that-do-nothing) yet.
 - This is a version before 1.0, so options and formats of our own can still change. So can saved games.
 

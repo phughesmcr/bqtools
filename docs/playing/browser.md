@@ -13,7 +13,7 @@ python3 -m http.server --bind 127.0.0.1 --directory bqweb-page
 
 The script makes a folder, `bqweb-page`, with all that the page needs. It takes Blood and `wasm-ld`, which comes with LLVM's `lld`. Then open <http://127.0.0.1:8000>. To have LibreQuake on the page too, name its folder: `sh apps/bqweb/page.sh ~/librequake`.
 
-A browser doesn't start the page from a file, but any web server that has plain files will do, in any folder of a site. The page needs no headers of its own, such as COOP and COEP. If yours isn't at <https://phughesmcr.github.io/bqtools/>, change the address of the picture near the top of `index.html`, which links to the page show.
+A browser doesn't start the page from a file, but any web server that has plain files will do, in any folder of a site. The page needs no headers of its own, such as COOP and COEP. A film for behind the page's first words goes beside `index.html`, as `film.mp4`. If your page isn't at <https://phughesmcr.github.io/bqtools/>, change the address of the picture near the top of `index.html`, which links to the page show.
 
 ## What to play
 
@@ -25,6 +25,16 @@ A browser doesn't start the page from a file, but any web server that has plain 
 Click to give the game the mouse, and press Escape for the menu. The keys are [bqwindow's](controls.md#keys), but for F12, which is the browser's own. A gamepad works too, if the browser knows its buttons.
 
 The game waits when you go to another tab or window. `cl_inactive 1` lets it go on while the page can still be seen.
+
+## On a phone
+
+Hold it sideways. The left thumb is a stick, with its middle where the thumb lands, and the right thumb looks around. There are buttons to fire, to jump, for the next weapon and for the menu. The thumb that fires can aim too: slide it. In a menu, a finger shows a line, and takes it when it goes up.
+
+The fingers are a gamepad to the game, so `joy_sensitivity_yaw`, `joy_invert` and [its other settings](gamepads.md#settings) go for them as well. Typing takes a keyboard.
+
+The picture has at most two pixels for each of the page's, and gets fewer if the phone can't keep up. In a simulated phone in Chrome, with the processor slowed down six times, Horde had 60 pictures a second. The graphics card was still the Mac's.
+
+## What's kept
 
 Saves and settings stay in the browser's storage, for this page alone. They're gone if you clear the site's data.
 
@@ -47,6 +57,5 @@ The module has 6.9 MB, which a server that compresses it sends as 2.5 MB. With H
 - **No games with others.** A page can't open the sockets that Quake's servers use. Several players can't share the screen yet either.
 - **One core.** The page stands still while a large level loads.
 - **English texts**, unless you set `lang`, as nothing tells the page which language the browser has.
-- **No phones or tablets**, as there's nothing on the screen to touch. The page opens there and says so.
 
-We tried it in Chrome 159 on a Mac, by scripts: Horde, LibreQuake, Quake, a mission pack, the demos of Hexen II and Quake II, and a level for Half-Life. In WebKit 27.2, which Safari is made with, Horde began and showed its level. Nobody has tried it in Firefox, on a real phone, or with a real gamepad.
+We tried it in Chrome 159 on a Mac, by scripts: Horde, LibreQuake, Quake, a mission pack, the demos of Hexen II and Quake II, and a level for Half-Life. In WebKit 27.2, which Safari is made with, Horde began and showed its level, and in Safari of a simulated iPhone 17 it played by made-up fingers. Nobody has tried it in Firefox, on a real phone, or with a real gamepad.
