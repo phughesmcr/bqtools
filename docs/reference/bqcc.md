@@ -113,6 +113,7 @@ A warning is for code that's allowed but seldom meant: ``ai.qc:425:14: warning: 
 | `F210` | off | A sound or a model that's used by its name, and never precached by it |
 | `F303` | on | An `#if` without an `#endif`, or a macro that's given one argument too many |
 | `F304` | on | A `!` that's for more than what's right behind it, as in `!a == b` |
+| `F312` | on | A number in base 16 that a `float` can't hold, such as `0x1000001`. With an `i` at the end it's whole, in a program for FTEQW |
 | `F314` | on | A function or a field that's put where one of another type goes, and what only [`lax`](quakec.md#mistakes-that-fteqcc-lets-through) takes |
 | `F315` | on | A macro that's defined again as something else |
 | `F318` | on | A frame that its file names twice |
