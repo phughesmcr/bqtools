@@ -120,76 +120,29 @@ fn Walker.next_event(mut w: Walker, side: u64, mut state: State) -> Event {
                 return .Branch(node, first, second)
             }
             .Switch => {
-                let (width, equal): (u64, progs.Opcode) = match s.code {
-                    .SwitchV => (3, .EqV)
-                    .SwitchS => (1, .EqS)
-                    .SwitchE => (1, .EqE)
-                    .SwitchFnc => (1, .EqFnc)
-                    .SwitchI => (1, .EqI)
-                    _ => (1, .EqF)
+                state.subject = w.read_words(side, state, a, if s.code is .SwitchV { 3 } else { 1 })
+                state.equal = match s.code {
+                    .SwitchV => .EqV
+                    .SwitchS => .EqS
+                    .SwitchE => .EqE
+                    .SwitchFnc => .EqFnc
+                    .SwitchI => .EqI
+                    _ => .EqF
                 }
-                state.subject = w.read_words(side, state, a, width)
-                state.equal = equal
                 state.at = to
                 continue
             }
-            .Case => {
-                let words = state.subject.clone()
-                // There's a case without a `switch` in damaged programs only.
-                if words.is_empty() { words.push(w.node(.Unset)) }
-                if s.code is .CaseRange {
-                    let low = w.node(.Made(.Ge, 0, [words[0], w.read(side, state, a)]))
-                    let high = w.node(.Made(.Le, 0, [words[0], w.read(side, state, b)]))
-                    return .Branch(w.node(.Made(.And, 0, [low, high])), to, at + 1)
-                }
-                words.append_cloned(w.read_words(side, state, a, words.len()))
-                let asked = w.node(.Made(state.equal, 0, words))
-                let (node, first, second) = w.without_not(asked, to, at + 1)
-                return .Branch(node, first, second)
-            }
+            .Case => return w.case_event(side, state, s)
             .Call | .CallH => {
-                if s.op is .CallH {
-                    for i in 0..std.num.min(s.code.argument_count(), 2) {
-                        let words = w.read_whole(side, state, [b, c][i])
-                        for k in 0..3 {
-                            state.words.insert(progs.parm(i) + k, words[k])
-                        }
-                    }
-                }
+                w.bring_arguments(side, mut state, s)
                 let callee = w.read(side, state, a)
                 if w.codes[side].arrays.lookup(a) is .Some(array) {
-                    // bqcc looks up an element of a constant array with a function, for all engines.
-                    let index = w.read(side, state, progs.PARMS)
-                    let place = w.array_place(side, array)
-                    let is_wide = place < w.l.parts.len() && w.l.parts[place] is .Some(part) && w.sides[0].p.global_defs()[part.def].kind is .Vector
-                    let words = w.element(side, state, array, index, if is_wide { 3 } else { 1 })
-                    while words.len() < 3 {
-                        words.push(w.node(.Given(w.now, words.len())))
-                    }
-                    for word in progs.PARMS..progs.RESERVED {
-                        let _ = state.words.remove(word)
-                    }
-                    for i in 0..3 {
-                        state.words.insert(progs.RETURN + i, words[i])
-                    }
-                    state.at += 1
-                    continue
+                    w.look_up(side, mut state, array)
+                } else if w.is_pure(callee) {
+                    w.work_out_call(side, mut state, callee, s.code.argument_count())
+                } else {
+                    return .Call(callee, s.code.argument_count())
                 }
-                if w.is_pure(callee) {
-                    let words: Vec<u64> = [w.callee(callee)]
-                    for i in 0..s.code.argument_count() {
-                        for k in 0..3 {
-                            let word = w.read(side, state, progs.parm(i) + k)
-                            words.push(word)
-                        }
-                    }
-                    for i in 0..3 {
-                        state.words.insert(progs.RETURN + i, w.node(.Made(call_of(s.code.argument_count()), i, words.clone())))
-                    }
-                    state.at += 1
-                    continue
-                }
-                return .Call(callee, s.code.argument_count())
             }
             .Return | .Done => {
                 let whole = w.read_whole(side, state, a)
@@ -230,17 +183,7 @@ fn Walker.next_event(mut w: Walker, side: u64, mut state: State) -> Event {
                     return .Special(s.code, words)
                 }
                 .MulStorePF | .MulStorePVF | .DivStorePF | .AddStorePF | .AddStorePV | .SubStorePF | .SubStorePV | .BitSetStorePF | .BitClrStorePF => {
-                    let place = w.read(side, state, b)
-                    let words = [w.word_there(side, place, i) for i in 0..std.num.max(info.c.width(), 1)]
-                    words.append_cloned(w.read_words(side, state, a, info.a.width()))
-                    if s.code is .BitClrStorePF { words[1] = w.node(.Made(.BitAnd, 0, words.clone())) }
-                    let made = [w.node(.Made(changes_by(s.code) ?? s.code, i, words.clone())) for i in 0..std.num.max(info.c.width(), 1)]
-                    if target(s) is .Some(site) {
-                        for i in 0..site.width {
-                            w.set(side, mut state, site.at + i, made[i])
-                        }
-                    }
-                    return .Write(place, made)
+                    return w.change_event(side, mut state, s)
                 }
                 .BoundCheck => {}
                 _ => w.work_out(side, mut state, s)
@@ -249,6 +192,79 @@ fn Walker.next_event(mut w: Walker, side: u64, mut state: State) -> Event {
         state.at += 1
     }
     .Never
+}
+
+/// A case of a `switch`, which is a jump of its own.
+priv fn Walker.case_event(mut w: Walker, side: u64, state: State, s: progs.Statement) -> Event {
+    let (a, to, next) = (s.a.to_u64(), s.to.to_u64(), state.at + 1)
+    let words = state.subject.clone()
+    // There's a case without a `switch` in damaged programs only.
+    if words.is_empty() { words.push(w.node(.Unset)) }
+    if s.code is .CaseRange {
+        let low = w.node(.Made(.Ge, 0, [words[0], w.read(side, state, a)]))
+        let high = w.node(.Made(.Le, 0, [words[0], w.read(side, state, s.b.to_u64())]))
+        return .Branch(w.node(.Made(.And, 0, [low, high])), to, next)
+    }
+    words.append_cloned(w.read_words(side, state, a, words.len()))
+    let asked = w.node(.Made(state.equal, 0, words))
+    let (node, first, second) = w.without_not(asked, to, next)
+    .Branch(node, first, second)
+}
+
+/// A field that changes to what an operator makes of it: `e.x += 1`.
+priv fn Walker.change_event(mut w: Walker, side: u64, mut state: State, s: progs.Statement) -> Event {
+    let info = progs.OPS[s.code.index()]
+    let width = std.num.max(info.c.width(), 1)
+    let place = w.read(side, state, s.b.to_u64())
+    let words = [w.word_there(side, place, i) for i in 0..width]
+    words.append_cloned(w.read_words(side, state, s.a.to_u64(), info.a.width()))
+    if s.code is .BitClrStorePF { words[1] = w.node(.Made(.BitAnd, 0, words.clone())) }
+    let made = [w.node(.Made(changes_by(s.code) ?? s.code, i, words.clone())) for i in 0..width]
+    if target(s) is .Some(site) {
+        for i in 0..site.width {
+            w.set(side, mut state, site.at + i, made[i])
+        }
+    }
+    .Write(place, made)
+}
+
+/// Puts the arguments that a call of Hexen II's brings along where the function looks for them.
+priv fn Walker.bring_arguments(mut w: Walker, side: u64, mut state: State, s: progs.Statement) {
+    if !(s.op is .CallH) { return }
+    for i in 0..std.num.min(s.code.argument_count(), 2) {
+        let words = w.read_whole(side, state, [s.b.to_u64(), s.c.to_u64()][i])
+        for k in 0..3 {
+            state.words.insert(progs.parm(i) + k, words[k])
+        }
+    }
+}
+
+/// What a call gives that looks up an element of an array. That's how bqcc has constant ones, for all engines.
+priv fn Walker.look_up(mut w: Walker, side: u64, mut state: State, array: u64) {
+    let index = w.read(side, state, progs.PARMS)
+    let place = w.array_place(side, array)
+    let is_wide = place < w.l.parts.len() && w.l.parts[place] is .Some(part) && w.sides[0].p.global_defs()[part.def].kind is .Vector
+    let words = w.element(side, state, array, index, if is_wide { 3 } else { 1 })
+    while words.len() < 3 {
+        words.push(w.node(.Given(w.now, words.len())))
+    }
+    for word in progs.PARMS..progs.RESERVED {
+        let _ = state.words.remove(word)
+    }
+    for i in 0..3 {
+        state.words.insert(progs.RETURN + i, words[i])
+    }
+}
+
+/// What a call gives whose result only depends on what it takes.
+priv fn Walker.work_out_call(mut w: Walker, side: u64, mut state: State, callee: u64, count: u64) {
+    let words: Vec<u64> = [w.callee(callee)]
+    for i in 0..count {
+        words.append_cloned(w.read_words(side, state, progs.parm(i), 3))
+    }
+    for i in 0..3 {
+        state.words.insert(progs.RETURN + i, w.node(.Made(call_of(count), i, words.clone())))
+    }
 }
 
 priv fn Walker.place_node(mut w: Walker, side: u64, state: State, entity: u64, field: u64) -> u64 {
