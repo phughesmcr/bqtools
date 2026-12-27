@@ -10,24 +10,13 @@ From the project's folder, all of these should pass. They cover every package, a
 blood pkg fetch
 blood check
 blood lint
-blood build bqcc.main
-blood build bqcvm.main
-blood build bqserver.main
-blood build bqclient.main
-blood build bqwindow.main
-blood build bqbsp.main
-blood build bqvis.main
-blood build bqlight.main
-blood build bqlevel.main
-blood build bqpack.main
-blood build b2qc.main
-blood build qc2b.main
-blood build bqbench.main
-blood build bqweb --emit cdylib --target wasm32-unknown-unknown -o bqweb.wasm
 blood test
+blood build bqbench.main
+sh release/build.sh
+sh release/check.sh
 ```
 
-On Linux, install [what the window needs](docs/building.md#on-linux) first. The last build takes `wasm-ld`, from LLVM's `lld`. GitHub also runs the programs in `examples/` and checks what they print.
+`release/build.sh` builds every app and puts the downloads of a release into `dist/`, and `release/check.sh` tries them. On Linux, install [what the window needs](docs/building.md#on-linux) first, and `zip`. The web page takes `wasm-ld`, from LLVM's `lld`. Without it, `sh release/build.sh game cli` builds the rest. GitHub also runs the programs in `examples/` and checks what they print.
 
 Blood keeps what it has worked out in `~/.cache/blood/v1/ws`, in a folder for each checkout. The file `origin` in there names the checkout. A folder can grow to gigabytes, and nothing clears it yet, so delete it when you delete the checkout. `BLOOD_DB=<folder>` has Blood use another one, which has to be outside the checkout.
 
@@ -49,3 +38,16 @@ The tests use levels that they build themselves. If you change physics, collisio
 ```
 
 Runs repeat exactly, so the two outputs should be the same unless you meant to change something. If you change `pkg/qcvm/machine/loop.blood`, time it with [`blood bench`](bench/README.md) before and after.
+
+## Making a release
+
+This is for whoever looks after the repository. The version stands in `pkg/tool/version.blood`, and `CHANGELOG.md` has to say what's in it.
+
+1. Try it: start the workflow "Release" by hand on GitHub. It tests and builds everything, and keeps the files for a week. It makes no release.
+2. Push the tag: `git tag -s v0.1.0 -m "bqtools 0.1.0" && git push origin v0.1.0`. GitHub tests and builds it again, and makes a draft, which only those see who can write to the repository.
+3. Fetch the draft's files, on a Mac: `rm -rf dist && gh release download v0.1.0 -D dist`.
+4. Sign those for the Mac, as the start of `release/sign.sh` says, and try them: `sh release/check.sh`.
+5. Put them back: `gh release upload v0.1.0 dist/*macos* dist/SHA256SUMS --clobber`.
+6. Read the draft, and publish it.
+
+The key for signing stays on that Mac, and GitHub has none. That's why the attestation, which says that GitHub built a file, leaves out those for the Mac: signing changes them.

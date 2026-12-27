@@ -1,0 +1,45 @@
+# Changelog
+
+What each version brings, for those who use it. The text of a version is also that of [its page](https://github.com/phughesmcr/bqtools/releases).
+
+## 0.1.0
+
+The first version with finished programs to download. They need no game to start with, but playing Quake takes its files, or [LibreQuake](https://github.com/lavenderdotpet/LibreQuake/releases), which is free.
+
+| Download | What it's for |
+|---|---|
+| `bqtools-game` | Plays Quake and Hexen II in a window: an app for the Mac, and a folder with `bin` and `share` for Linux |
+| `bqtools-cli` | The programs for the command line: compilers, tools for levels and archives, a server, and the game in a terminal |
+| `bqtools-web` | The game as a web page, for any system. Put it on a server, such as `python3 -m http.server` |
+
+**For players.** Quake, its mission packs, the 2021 re-release and Hexen II, with menus, saved games, music, gamepads, and games with others in the protocols of Quake and QuakeWorld.
+
+**For modders.** `bqcc` compiles QuakeC as `fteqcc` does, and helps your editor. A game that's running goes on with each file that you save. `bqcvm` debugs a program and turns it back into source. `bqserver check` plays every level of a mod and says what goes wrong.
+
+**For mappers.** `bqbsp`, `bqvis` and `bqlight` make a level from the map of an editor. `bqlevel` looks into a finished level and turns it back into a map. `bqpack` makes PAK, PK3 and WAD files.
+
+**For Blood coders.** A compiler, a virtual machine, a renderer and a game server to read, all without C of our own, and mods for Quake written in Blood.
+
+### What it runs on
+
+- **A Mac** with Apple silicon, and macOS 15 or later. The app and the programs are signed and notarised. macOS only asks, the first time, whether to open something that you downloaded.
+- **Linux** with glibc 2.36 or later, such as Debian 12 or Ubuntu 24.04. On x86-64 the processor needs AVX2, which Intel's Core has since its fourth generation, and every Ryzen. On arm64 it needs Armv8.2 with the dot product, which a Raspberry Pi 5 has, and a Raspberry Pi 4 hasn't.
+- **Windows** isn't supported yet.
+
+### Known limits
+
+- On Linux the processor draws the level, unless you set `vid_renderer gl`. The graphics card has only been tried with Mesa's software driver.
+- The window is one of X11. On a desktop with Wayland it needs Xwayland.
+- The web page has no games with others, and uses one core.
+- `bqlight` doesn't know [a few keys of ericw-tools](https://github.com/phughesmcr/bqtools/blob/v0.1.0/docs/mapping/from-ericw-tools.md#keys-that-do-nothing) yet.
+- This is a version before 1.0, so options and formats of our own can still change. So can saved games.
+
+### Check a download
+
+`SHA256SUMS` has the checksum of each file. In the folder with your downloads:
+
+```bash
+shasum -a 256 --check --ignore-missing SHA256SUMS
+```
+
+With GitHub's own program, `gh attestation verify FILE --repo phughesmcr/bqtools` shows that GitHub built a file for Linux, or the web page, from this source. The files for the Mac have Apple's signature in its place: `codesign --verify --strict --check-notarization -R=notarized bqtools.app`.
