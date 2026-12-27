@@ -163,7 +163,7 @@ room.map:212: the level has a hole: there's a way from this `light` to the outsi
 
 Editors draw that file as a line, and Quake shows it with `pointfile`. A level with a hole can still be played, so the exit status is 0, or 1 with `--leaktest`. Of the two files only the one that fits stays.
 
-Some brushes ask something of the light, with keys such as `_phong`, `_minlight` or `_shadow`, or `_noambient` for silent water and sky. That goes into a `.texinfo.json` file for [bqlight](../bqlight/README.md) and [bqvis](../bqvis/README.md), in ericw-tools' form. Keys that nothing here knows, such as `_surflight_atten` or `_lmscale`, are named once each.
+Some brushes ask something of the light, with keys such as `_phong`, `_minlight` or `_shadow`, or `_noambient` for silent water and sky. That goes into a `.texinfo.json` file for [bqlight](../bqlight/README.md) and [bqvis](../bqvis/README.md), in ericw-tools' form. Keys that nothing here knows, such as `_minlight_mottle` or `_lmscale`, are named once each.
 
 Neither the map nor the level can have a name that ends in `.prt`, `.pts` or `.texinfo.json`. If a WAD or another map that the level needs is in the place of one of those files, nothing is written, and the exit status is 1.
 
