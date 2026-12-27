@@ -13,8 +13,8 @@ https://github.com/user-attachments/assets/2c3d50bf-235f-4b53-b1b1-4cbece574320
 | You want to | |
 |---|---|
 | [Play](#play) | The game in a window, a web page or a terminal |
-| [Make a mod](#make-a-mod) | A QuakeC compiler, a debugger, and a game that goes on with each change to its code |
-| [Make a level](#make-a-level) | From the editor's map to a finished, lit level |
+| [Make a mod](#make-a-mod) | A QuakeC compiler, a debugger and live coding |
+| [Make a level](#make-a-level) | The tools that turn an editor's map into a finished, lit level |
 | [Read the code](#read-the-code) | A compiler, a virtual machine, a renderer and a game server in Blood |
 
 **[All pages](docs/README.md)** are in `docs/`: guides, and every option, key and setting.
@@ -33,7 +33,7 @@ for app in bqwindow bqclient bqcc bqcvm bqserver bqbsp bqvis bqlight bqlevel bqp
 
 ## Live QuakeC
 
-Save a file of a mod's code, and the game that's running goes on with it, on the same level and from the same moment. This plays [horde](examples/horde/README.md), a mod in Blood. It needs the clone, but no game files, as the first line makes the few that horde has:
+Save a change to a mod's code, and the running game picks it up without restarting the level. This plays [horde](examples/horde/README.md), a mod in Blood. It needs the clone, but no game files, as the first line makes the few that horde has:
 
 ```bash
 sh examples/horde/make.sh
@@ -44,9 +44,9 @@ In another window, change "The next wave comes in" in `examples/horde/waves.bloo
 
 ## Play
 
-**bqwindow** has menus, saved games, music, gamepads, the mission packs and mods, and games with others: with Quake's and QuakeWorld's servers, or up to four players at one screen.
+**bqwindow** has menus, saved games, music, gamepads, the mission packs and mods, and multiplayer. You can join Quake and QuakeWorld servers, or play split screen with up to four players.
 
-Quake's own files aren't included. bqwindow finds them where Steam, GOG or Epic put them. If you don't have Quake, the first page offers Horde, a small game of ours. [LibreQuake](https://github.com/lavenderdotpet/LibreQuake/releases) is a whole one, and free: unpack its `lite.zip`, and name the folder that has `id1` in it.
+Quake's own files aren't included. bqwindow finds them where Steam, GOG or Epic put them. If you don't have Quake, the first page offers Horde, a small game of ours. [LibreQuake](https://github.com/lavenderdotpet/LibreQuake/releases) is a complete free game: unpack its `lite.zip`, and name the folder that has `id1` in it.
 
 ```bash
 ./bqwindow                   # your Quake
@@ -57,7 +57,7 @@ Quake's own files aren't included. bqwindow finds them where Steam, GOG or Epic 
 
 ## Make a mod
 
-**bqcc** compiles QuakeC as `fteqcc` does, and takes [the code of the 2021 re-release](https://github.com/id-Software/quake-rerelease-qc) without options. In your editor, it shows mistakes as you type. **bqcvm** stops in a function and shows its variables, or turns a program back into QuakeC. **bqserver** hosts your mod, or plays every level by itself and names the faults:
+**bqcc** compiles QuakeC as `fteqcc` does, and takes [the code of the 2021 re-release](https://github.com/id-Software/quake-rerelease-qc) without options. It also shows errors in your editor as you type. **bqcvm** stops in a function and shows its variables, or turns a program back into QuakeC. **bqserver** hosts your mod, or plays every level by itself and names the faults:
 
 ```bash
 ./bqcc mymod/progs.src -o progs.dat           # QuakeC
@@ -65,7 +65,7 @@ Quake's own files aren't included. bqwindow finds them where Steam, GOG or Epic 
 ./bqserver check progs.dat id1/pak0.pak
 ```
 
-→ [A mod, from nothing](docs/modding/first-mod.md) goes from pictures and a map to an archive for players. [Move from fteqcc](docs/modding/from-fteqcc.md) is for mods that you have.
+→ [Make your first mod](docs/modding/first-mod.md) goes from pictures and a map to an archive for players. [Move from fteqcc](docs/modding/from-fteqcc.md) is for mods that you have.
 
 ## Make a level
 
@@ -80,7 +80,7 @@ Quake's own files aren't included. bqwindow finds them where Steam, GOG or Epic 
 
 The last line plays it. It needs no Quake, as `--live` compiles the game's code. The walls are chequered, since the map has no textures beside it: [the guide](docs/mapping/first-level.md) makes those too. **bqlevel** looks for mistakes in a finished level, and **bqpack** makes WADs from pictures.
 
-→ [A level, from .map to playing](docs/mapping/first-level.md), and [If you know ericw-tools](docs/mapping/from-ericw-tools.md)
+→ [Make your first level](docs/mapping/first-level.md), and [If you know ericw-tools](docs/mapping/from-ericw-tools.md)
 
 ## Read the code
 

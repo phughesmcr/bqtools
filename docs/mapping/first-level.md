@@ -1,6 +1,6 @@
 [All pages](../README.md) / Mapping
 
-# A level, from .map to playing
+# Make your first level
 
 How to turn a map from an editor into a level, play it, and find a hole in it. It takes [the tools](../install.md) and [the repository](https://github.com/phughesmcr/bqtools), whose `examples/horde/arena.map` is the map here. Quake isn't needed.
 
@@ -80,7 +80,7 @@ cp arena.bsp arena.lit ~/.quake/arena/maps
 ./bqwindow -game arena +map arena
 ```
 
-[A mod, from nothing](../modding/first-mod.md) goes on from here: with textures of your own, game code, and an archive for players.
+[Make your first mod](../modding/first-mod.md) goes on from here: with textures of your own, game code, and an archive for players.
 
 ## Go on
 

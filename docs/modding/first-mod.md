@@ -1,6 +1,6 @@
 [All pages](../README.md) / Modding
 
-# A mod, from nothing
+# Make your first mod
 
 How to make a small mod for Quake that has all the parts of a large one: pictures, a map, a line of game code that the map uses, and an archive that a player unpacks and starts. It's a room with a ledge that nobody can jump on, and a pad that throws you up there.
 
@@ -84,6 +84,6 @@ Id's code is under the GPL, so players have a right to your mod's QuakeC too: pu
 ## Go on
 
 - [Change the code while the game runs](live.md).
-- [A level, from .map to playing](../mapping/first-level.md) has more about maps, [Brushes](../mapping/brushes.md) what a texture and a class do to a brush, and [Lamps](../mapping/lamps.md) what a lamp can do.
+- [Make your first level](../mapping/first-level.md) has more about maps, [Brushes](../mapping/brushes.md) what a texture and a class do to a brush, and [Lamps](../mapping/lamps.md) what a lamp can do.
 - [A mod in Blood](in-blood.md) has its code in Blood instead of QuakeC.
 - [Test a mod without a screen](testing.md) plays its levels by a script.

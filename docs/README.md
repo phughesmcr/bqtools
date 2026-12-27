@@ -1,12 +1,12 @@
-# bqtools, page by page
+# bqtools documentation
 
 How to play, make mods and levels, and change the code. New here? The [front page](../README.md) shows what bqtools can do.
 
 | You want to | Start with |
 |---|---|
 | Play | [Start playing](playing/start.md) |
-| Make a mod | [A mod, from nothing](modding/first-mod.md) |
-| Make a level | [A level, from .map to playing](mapping/first-level.md) |
+| Make a mod | [Make your first mod](modding/first-mod.md) |
+| Make a level | [Make your first level](mapping/first-level.md) |
 | Read or change the code | [A tour of the code](developing/tour.md) |
 
 ## Start here
@@ -24,7 +24,7 @@ How to play, make mods and levels, and change the code. New here? The [front pag
 - [The picture and the status bar](playing/picture.md)
 - [Sound and music](playing/sound.md)
 - [Play with others](playing/with-others.md): join, talk, watch
-- [Your own game, and several at one screen](playing/hosting.md)
+- [Host a game or play split screen](playing/hosting.md)
 - [Run a server](playing/server.md)
 - [Hexen II, Quake II and Half-Life](playing/other-games.md)
 - [Play in a terminal](playing/terminal.md)
@@ -33,7 +33,7 @@ How to play, make mods and levels, and change the code. New here? The [front pag
 
 ## Modding
 
-- [A mod, from nothing](modding/first-mod.md): pictures, a map, code and an archive
+- [Make your first mod](modding/first-mod.md): pictures, a map, code and an archive
 - [Change the code while the game runs](modding/live.md): live QuakeC
 - [Test a mod without a screen](modding/testing.md)
 - [A mod in Blood](modding/in-blood.md)
@@ -41,7 +41,7 @@ How to play, make mods and levels, and change the code. New here? The [front pag
 
 ## Mapping
 
-- [A level, from .map to playing](mapping/first-level.md)
+- [Make your first level](mapping/first-level.md)
 - [Set up TrenchBroom](mapping/trenchbroom.md)
 - [What a brush becomes](mapping/brushes.md): textures, classes and keys
 - [Textures for a map](mapping/textures.md)
@@ -49,7 +49,7 @@ How to play, make mods and levels, and change the code. New here? The [front pag
 - [Walls, water and models in the light](mapping/surfaces.md)
 - [Light in Quake II and Half-Life](mapping/light-in-other-games.md)
 - [Work on a large map](mapping/large-maps.md)
-- [Look at a level, and find what's wrong](mapping/looking.md)
+- [Inspect a level and find errors](mapping/looking.md)
 - [If you know ericw-tools](mapping/from-ericw-tools.md)
 
 ## Developing

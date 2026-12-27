@@ -1,4 +1,4 @@
-# A slice of Quake's game code, by hand
+# A slice of Quake's game code, written by hand
 
 Doors and the dog, translated from id Software's QuakeC to Blood, with just enough else to run on a real level. It settles how QuakeC looks in Blood, for [b2qc](../../apps/b2qc/README.md) to read and for `qc2b` to write.
 

@@ -30,7 +30,7 @@ These stay out of it: files whose names start with a dot, Windows' `Thumbs.db` a
 
 `unpack` writes over nothing. If one of the files is there already it stops before the first, unless you add `--force`. A file whose name leads out of the folder, such as `../../.profile`, isn't unpacked. The others are, and the exit status is 1.
 
-[A mod, from nothing](../modding/first-mod.md) has the steps before this.
+[Make your first mod](../modding/first-mod.md) has the steps before this.
 
 ## Textures
 
@@ -57,7 +57,7 @@ The palette is `gfx/palette.lmp` from your copy of the game, or Quake's, which `
 ./bqpack make castle.wad pictures --game-folder ~/quake/id1
 ```
 
-### From levels, and from other games
+### From levels and other games
 
 `make` also takes textures out of levels, other WADs and Quake II's `.wal` files, alone or in a folder or a PAK:
 

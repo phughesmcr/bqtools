@@ -33,8 +33,8 @@ broken.map:212: expected a number, found `x`
 | `--game GAME` | `quake`, `hexen2`, `half-life` or `quake2` |
 | `--game-folder DIR` | A folder to look for textures in. It can be repeated |
 | `--wad FILE` | A WAD to look in first. It can be repeated |
-| `--add FILE` | Puts [another map](../mapping/large-maps.md#leave-things-out-and-add-some) into this one. It can be repeated |
-| `--omit KIND` | Leaves out [detail](../mapping/large-maps.md#leave-things-out-and-add-some): `detail` for all of it, or `detail-wall`, `detail-fence` or `detail-illusionary`. It can be repeated |
+| `--add FILE` | Puts [another map](../mapping/large-maps.md#add-or-leave-out-parts-of-a-map) into this one. It can be repeated |
+| `--omit KIND` | Leaves out [detail](../mapping/large-maps.md#add-or-leave-out-parts-of-a-map): `detail` for all of it, or `detail-wall`, `detail-fence` or `detail-illusionary`. It can be repeated |
 | `--subdivide TEXELS` | Cuts surfaces that are wider than so many texels, at least 32. The default is 256, which suits every engine, and with 0 nothing is cut |
 | `--lit-liquids` | Lets water, slime and lava have light. Older engines show them as bright as ever, and there are more surfaces. A map can ask for it with `_litwater` in the world or in a `func_group` |
 | `--no-fill` | Keeps what's outside of the level, as if it had a hole |

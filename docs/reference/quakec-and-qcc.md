@@ -6,7 +6,7 @@ Each difference that we know of between id's `qcc` and `bqcc --std=qcc`.
 
 Quake's own QuakeC and Mission Pack 1 run into none of them.
 
-## What both take, but not in the same way
+## What the two compile differently
 
 What both take, but `bqcc` compiles differently:
 

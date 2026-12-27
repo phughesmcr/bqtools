@@ -1,6 +1,6 @@
 [All pages](../README.md) / Playing
 
-# Your own game, and several at one screen
+# Host a game or play split screen
 
 How to open a game that you play in too, and how up to four play in one window. For a server that runs by itself, see [Run a server](server.md).
 

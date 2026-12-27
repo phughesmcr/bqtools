@@ -1,6 +1,6 @@
 [All pages](../README.md) / Mapping
 
-# Look at a level, and find what's wrong
+# Inspect a level and find errors
 
 What the game shows to those who make levels, and which tools look for mistakes.
 

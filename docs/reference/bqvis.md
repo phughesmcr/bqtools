@@ -28,7 +28,7 @@ If there's no `.prt` file, the openings come from the level itself. That doesn't
 
 A level with a hole has a `.pts` file with the way to the hole, and no `.prt` file. `bqvis` leaves it as it is, with exit status 1, and engines draw everything until the hole is closed.
 
-## Stop, and go on
+## Stop and resume
 
 You can stop with Ctrl-C at any time and still have the old level. Every five minutes `bqvis` writes what it has found so far into a file beside the level, whose name ends in `.bqvis`. The same command goes on from there. If you can't wait for that, give `--fast`: that takes what the file has, and is rough only about the rest. Work that takes long says how far it is:
 

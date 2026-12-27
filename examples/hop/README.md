@@ -2,7 +2,7 @@
 
 A small mod for Quake that has all the parts of a large one: pictures, a map, a line of game code, and an archive to hand out. It's a room with a ledge that nobody can jump on, and a pad that throws you up there.
 
-**[A mod, from nothing](../../docs/modding/first-mod.md)** makes it step by step, from these files:
+**[Make your first mod](../../docs/modding/first-mod.md)** makes it step by step, from these files:
 
 | File | |
 |---|---|

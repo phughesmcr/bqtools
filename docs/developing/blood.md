@@ -26,7 +26,7 @@ Where to see each part of [Blood](https://github.com/anomalyco/blood) at work, o
 | Fuzzing: damaged files never crash it | [progs/load_tests.blood](../../pkg/progs/load_tests.blood), [qcserver/world/level_tests.blood](../../pkg/qcserver/world/level_tests.blood) |
 | Property tests: random programs against Blood's own answers | [qcvm/machine/expressions_tests.blood](../../pkg/qcvm/machine/expressions_tests.blood), [bench/transpiled_tests.blood](../../bench/transpiled_tests.blood) |
 
-## One source, three ways to run
+## One source runs three ways
 
 [hello.blood](../../examples/hello/hello.blood) runs natively, as WebAssembly, and on Quake's virtual machine:
 

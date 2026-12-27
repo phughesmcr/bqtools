@@ -4,7 +4,7 @@
 
 The compiler, the virtual machine and the test of all levels, beside others.
 
-## Compiling, and running
+## Compiling and running
 
 ![Compiling Quake's 16,100 lines of QuakeC: bqcc 8.7 ms, fteqcc 15.4, gmqcc 20.8, id's compiler 55.6](../../assets/compile.svg)
 

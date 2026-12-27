@@ -12,13 +12,13 @@ The first version with finished programs to download. A small game of our own, H
 | `bqtools-cli` | The programs for the command line: compilers, tools for levels and archives, a server, and the game in a terminal |
 | `bqtools-web` | The game as a web page, for a website of your own. To play in ours, there's nothing to download: <https://phughesmcr.github.io/bqtools/> |
 
-**For players.** Quake, its mission packs, the 2021 re-release and Hexen II, with menus, saved games, music, gamepads, and games with others in the protocols of Quake and QuakeWorld. Walls and skins can have relief and gloss, and models are lit from where their light comes from. The sticks have a dead zone and a curve each, and `ignore` silences a player. The web page can be played by touch.
+**For players.** Quake, its mission packs, the 2021 re-release and Hexen II, with menus, saved games, music, gamepads, split screen, and multiplayer on Quake and QuakeWorld servers. Walls and skins can have relief and gloss, and models are lit from where their light comes from. The sticks have a dead zone and a curve each, and `ignore` silences a player. The web page has touch controls.
 
-**For modders.** `bqcc` compiles QuakeC as `fteqcc` does, warns of what is likely a mistake, and helps your editor, up to renaming a function in all files. A game that's running goes on with each file that you save. `bqcvm` debugs a program and turns it back into source. `bqserver check` plays every level of a mod and says what goes wrong.
+**For modders.** `bqcc` compiles QuakeC as `fteqcc` does, warns of likely mistakes, and works in your editor, where it can also rename a function in every file. The running game picks up each change that you save. `bqcvm` debugs a program and turns it back into source. `bqserver check` plays every level of a mod and says what goes wrong.
 
-**For mappers.** `bqbsp`, `bqvis` and `bqlight` make a level from the map of an editor, with coloured light, and with `--lux` the ways it comes from. `bqlevel` looks into a finished level and turns it back into a map. `bqpack` makes PAK, PK3 and WAD files.
+**For mappers.** `bqbsp`, `bqvis` and `bqlight` make a level from the map of an editor, with coloured light. `--lux` also saves the directions that the light comes from. `bqlevel` looks into a finished level and turns it back into a map. `bqpack` makes PAK, PK3 and WAD files.
 
-**For Blood coders.** A compiler, a virtual machine, a renderer and a game server to read, all without C of our own, and mods for Quake written in Blood.
+**For Blood coders.** You can read a compiler, a virtual machine, a renderer and a game server, none of which has C of our own. You can also write Quake mods in Blood.
 
 ### What it runs on
 
@@ -32,7 +32,7 @@ The first version with finished programs to download. A small game of our own, H
 
 - On Linux the processor draws the level, unless you set `vid_renderer gl`. The graphics card has only been tried with Mesa's software driver.
 - The window is one of X11. On a desktop with Wayland it needs Xwayland.
-- The web page has no games with others, and uses one core. It can be played by touch, but nobody has tried that on a real phone yet.
+- The web page has no multiplayer, and uses one core. It can be played by touch, but nobody has tried that on a real phone yet.
 - `bqlight` doesn't know [a few keys of ericw-tools](https://github.com/phughesmcr/bqtools/blob/v0.1.0/docs/mapping/from-ericw-tools.md#keys-that-do-nothing) yet.
 - This is a version before 1.0, so options and formats of our own can still change. So can saved games.
 

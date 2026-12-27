@@ -7,7 +7,7 @@ blood build bqbsp.main
 ./bqbsp room.map    # makes room.bsp
 ```
 
-- [A level, from .map to playing](../../docs/mapping/first-level.md): with [bqvis](../bqvis/README.md) and [bqlight](../bqlight/README.md), which come after it
+- [Make your first level](../../docs/mapping/first-level.md): with [bqvis](../bqvis/README.md) and [bqlight](../bqlight/README.md), which come after it
 - [All options](../../docs/reference/bqbsp.md)
 - [What a brush becomes](../../docs/mapping/brushes.md)
 - [Set up TrenchBroom](../../docs/mapping/trenchbroom.md)

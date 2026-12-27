@@ -29,7 +29,7 @@ What `bqlight` takes, which files it reads and writes, and what it can add for e
 
 The options of ericw's `light` [work too](../mapping/from-ericw-tools.md#options): `-extra4` is `--extra4`. Those that are keys of the world as well go there: `-bounce 3` is `--world _bounce=3`. `light -onlyents`, which scripts call after `qbsp -onlyents`, has nothing to do here, and only says so.
 
-## Colours, and light for an old level
+## Coloured light for an old level
 
 If a lamp has a colour, the colours go into a `.lit` file beside the level, which most engines read. A `.lit` or `.lux` file from before is made again too, so that it fits the new light.
 

@@ -9,7 +9,7 @@ How to see a change sooner, how two people work on one level, and how to use the
 - **While you still build**, leave out `bqvis`, or give it `--fast`, and light without `--extra`.
 - **[`--watch`](trenchbroom.md#each-time-the-map-is-saved)** makes the level again whenever you save the map.
 
-## Leave things out, and add some
+## Add or leave out parts of a map
 
 - **A layer** that TrenchBroom leaves out of an export stays in the map that it saves. `bqbsp` leaves it out too, and says how much that was.
 - **A box.** To work on one corner of a map, put a brush around it with the texture `region` on all sides. Only what's in its box is in the level, with walls around it. A box of `antiregion` does the opposite: it's solid, and what's in it isn't there. Floors and walls that go on outside of it stay.

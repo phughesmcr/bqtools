@@ -68,7 +68,7 @@ A closed door has the light of [its middle](mapping/surfaces.md#doors-details-an
 
 ## Making a mod
 
-### It compiled with fteqcc, but not here
+### Code that compiles with fteqcc fails here
 
 [Move from fteqcc](modding/from-fteqcc.md#if-a-mod-doesnt-compile) has the usual reasons. `-F lax` helps with most.
 
