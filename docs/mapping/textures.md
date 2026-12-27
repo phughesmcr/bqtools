@@ -57,4 +57,4 @@ A picture in the game's folder `textures` takes the place of the texture with it
 
 On walls, the last three only show in levels that say where their light comes from. [`bqlight LEVEL --lux`](../reference/bqlight.md) writes that into a `.lux` file.
 
-`progs/ogre.mdl_0.png` takes the place of the first skin of `progs/ogre.mdl`. The same files work beside it, such as `progs/ogre.mdl_0_norm.png`, and there they show in every level. In a `_norm`, red goes to the right in the picture, green goes up it, and blue comes out of the surface, as Blender bakes it. An `.md3` or `.iqm` names its pictures itself, or in a text beside it, such as `progs/ogre.md3_0.skin`.
+`progs/ogre.mdl_0.png` takes the place of the first skin of `progs/ogre.mdl`. The same files work beside it, such as `progs/ogre.mdl_0_norm.png`, and there they show in every level. A later skin that has neither a relief nor a gloss of its own takes those of the first. In a `_norm`, red goes to the right in the picture, green goes up it, and blue comes out of the surface, as Blender bakes it. An `.md3` or `.iqm` names its pictures itself, or in a text beside it, such as `progs/ogre.md3_0.skin`.
