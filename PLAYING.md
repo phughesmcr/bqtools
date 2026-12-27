@@ -395,6 +395,7 @@ A key that begins with `+`, such as `+forward`, counts for as long as it's down.
 | `r_wateralpha` | 1 | How much water hides, from 0 to 1, in levels that are made for it and don't say it themselves |
 | `r_slimealpha`, `r_lavaalpha`, `r_telealpha` | 0 | The same for slime, lava and teleporters. 0 is as `r_wateralpha` |
 | `gl_polyblend`, `gl_cshiftpercent` | 1, 100 | Whether the view gets a tint under water, after a hit and with powers, and how strong that is |
+| `gl_cshiftpercent_contents`, `gl_cshiftpercent_damage`, `gl_cshiftpercent_bonus`, `gl_cshiftpercent_powerup` | 100 | The same for each kind alone: under water, after a hit, for what you pick up, and with powers |
 | `con_notifytime`, `scr_centertime` | 3, 2 | How many seconds a message stays, and a text in the middle |
 | `scr_showfps`, `scr_showspeed` | 0 | 1 shows how many pictures there are in a second, or how fast you go |
 | `scr_clock` | 0 | 1 shows the time in the level, and 2 the time of day |
