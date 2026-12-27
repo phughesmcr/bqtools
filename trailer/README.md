@@ -1,6 +1,6 @@
 # The trailer
 
-A minute of what's here: four games in one program, mods, code that changes while the game runs, the compiler, a level from its brushes to its light, players together, a terminal, a browser and a phone. Our own tools draw every picture, and every number and line of a program comes from a run. [film](film) makes it, and [the script](film/script.blood) says what's to be seen when.
+A minute of what's here: four games in one program, mods, code that changes while the game runs, the compiler, a level from its brushes to its light, multiplayer, a terminal, a browser and a phone. Our own tools draw every picture, and every number and line of a program comes from a run. [film](film) makes it, and [the script](film/script.blood) says what's to be seen when.
 
 - **The games** are played by [shots](shots), texts of a few lines each. They need your own copies, and nothing of the games is here. Quake II and Half-Life have only levels to walk about in.
 - **Our own game**, [horde](../examples/horde), runs while a line of its code is saved, and goes on with the new one, as it does in `bqwindow`. How long the compiler took stands beside the line. [Three acts](film/horde.blood) have a crowd for the camera: some lines line the machines up in ranks before the act starts, and the player can't die. While the last line is typed the clock stands still, and after it the game goes half as fast.
