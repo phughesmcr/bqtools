@@ -10,7 +10,7 @@ Lava, slime, a sky or a panel in the ceiling can give light. A lamp with a `_sur
 
 Water, slime and lava only give light on the side of the air. A level can have up to 65536 copies. There's a warning if there would be more, or if no face has the texture.
 
-With a `_surface_radiosity` of 1, the face shines all over, as in Quake II. `light` then says how bright the face itself is, so a large face gives more light than a small one. The colour is `_color`, or the average of the texture, for which Quake and Hexen II need [the game's palette](../reference/bqlight.md#files-of-the-game). `_tex_saturation_boost` in the world makes that colour stronger. `delay`, `wait` and `_surface_offset` don't count. A `_surflight_radiosity` of 1 in the world asks for this from all lamps that don't say 0.
+With a `_surface_radiosity` of 1, the face shines all over, as in Quake II. `light` then says how bright the face itself is, so a large face gives more light than a small one. The colour is `_color`, or the average of the texture, for which Hexen II needs [the game's palette](../reference/bqlight.md#files-of-the-game). `_tex_saturation_boost` in the world makes that colour stronger. `delay`, `wait` and `_surface_offset` don't count. A `_surflight_radiosity` of 1 in the world asks for this from all lamps that don't say 0.
 
 These keys change the light of faces that shine all over, in every game:
 
@@ -78,7 +78,7 @@ Walls, floors and ceilings throw light back, which lights the corners that no la
 |---|---|
 | `_bounce` | How many times light is thrown back, up to 100 |
 | `_bouncescale` | How bright it is then, 1 if there's none. For one lamp's light, it's a key of the lamp |
-| `_bouncecolorscale` | How much of a wall's own colour the light takes on, from 0 to 1. That needs [the game's palette](../reference/bqlight.md#files-of-the-game) in Quake and Hexen II |
+| `_bouncecolorscale` | How much of a wall's own colour the light takes on, from 0 to 1. Hexen II needs [the game's palette](../reference/bqlight.md#files-of-the-game) for that |
 | `_tex_saturation_boost` | How much stronger that colour is, from 0 to 1. Not in Quake II, where all colours are as strong as they get |
 | `_bouncelightsubdivision` | How long the parts of a wall are at most, instead of 32 units. Shorter ones are slower and more exact |
 | `_bouncestyled` | With 1, light that flickers or can be switched is thrown back too |

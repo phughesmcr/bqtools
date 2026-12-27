@@ -48,6 +48,8 @@ Your saved games, recordings, screenshots and settings go to `~/.local/share/bqt
 ./bqwindow -basedir lite
 ```
 
+A level and code of your own [need no game at all](../modding/live.md#try-it).
+
 ## Mods and mission packs
 
 A mod is a folder beside `id1`. Unpack it there, and choose it in the menu under **Mods**, start with `-game NAME`, or type `game NAME` in the console. If its text says that it needs another mod, name both. The last counts most.

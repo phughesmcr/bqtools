@@ -63,11 +63,11 @@ A cell shows two pixels, one above the other. Each is the average of 4 x 4 sampl
 | `view_cols`, `view_rows` | 120, 38 | How large the view is at most, in cells. 0 is as large as the terminal |
 | `view_maxfps` | 60 | How many pictures a second at most |
 
-`seta view_cols 0` and then `saveconfig` keeps a change.
+The game [keeps a change](../reference/console.md#keep-a-setting).
 
 **If it's slow**, make `view_cols` and `view_rows` smaller. A picture of 120 x 38 cells in all colours has 144 kB while you turn, so the terminal sets the pace. Pictures never pile up on the way, also through `ssh`: bqclient waits for the terminal's answer before it sends a third one.
 
-If a level can't be drawn, because the game has no palette for example, you get the map and a message.
+If a level can't be drawn, because Hexen II's palette is missing for example, you get the map and a message.
 
 ## The map
 

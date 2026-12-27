@@ -2,7 +2,7 @@
 
 # A level, from .map to playing
 
-How to turn a map from an editor into a level, play it, and find a hole in it. It takes [the tools](../install.md) and [the repository](https://github.com/phughesmcr/bqtools), whose `examples/horde/arena.map` is the map here. For playing it takes Quake, or [a free game in its place](../playing/start.md#if-you-have-no-quake).
+How to turn a map from an editor into a level, play it, and find a hole in it. It takes [the tools](../install.md) and [the repository](https://github.com/phughesmcr/bqtools), whose `examples/horde/arena.map` is the map here. Quake, or [a free game in its place](../playing/start.md#if-you-have-no-quake), makes it look as it should, but isn't needed.
 
 ## 1. The map
 
@@ -44,7 +44,8 @@ Then run `bqvis` and `bqlight` again. [Textures](textures.md) says how to make y
 ## 3. Play it
 
 ```bash
-./bqwindow arena.bsp
+./bqwindow arena.bsp                          # with Quake
+./bqwindow arena.bsp --live examples/horde    # without, with the code of horde
 ```
 
 The game's console, on the key left of 1, has commands that [show what's in a level](looking.md#in-the-game), such as `r_showbboxes 1`.

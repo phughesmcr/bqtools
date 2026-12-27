@@ -20,10 +20,10 @@ cp -R examples/hop ~/hop
 
 ## 1. Pictures
 
-A map takes its textures from a WAD, and [bqpack](../reference/bqpack.md#textures) makes one of a folder of pictures, in the 256 colours of the game:
+A map takes its textures from a WAD, and [bqpack](../reference/bqpack.md#textures) makes one of a folder of pictures, in the 256 colours of Quake:
 
 ```bash
-./bqpack make ~/hop/hop.wad ~/hop/pictures --game-folder ~/quake/id1
+./bqpack make ~/hop/hop.wad ~/hop/pictures
 ```
 
 `lamp1_fbr.png` becomes `lamp1`, which shines in the dark. The textures of a level that you have work too: `./bqpack make start.wad start.bsp`. But they belong to their authors.

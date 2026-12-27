@@ -22,6 +22,7 @@ The console then says what the others have to type, such as `connect 192.168.1.5
 | `fraglimit 20`, `timelimit 15` | End the level after so many kills by one player, or so many minutes |
 | `password WORD` | Let in only those who know it, to play or to watch. `password ""` lets everyone in again |
 | `maxspectators 2` | How many can [watch](with-others.md#watching), up to 16. The default is 8 |
+| `hostname "Ann's arena"` | What your game is called in the lists of others, from the next one on. By default it has your name |
 | `status`, `kick NAME` | Say who is here, and show somebody out |
 | `listen 0` | Let nobody else in. Guests who are here stay |
 | `port 26005` | Where others join, from the next game on |

@@ -36,8 +36,8 @@ A key that begins with `+`, such as `+forward`, counts for as long as it's down.
 
 ## Keep a setting
 
-Change it in the menu, or type `seta fov 110` and then `saveconfig`. That keeps your keys and aliases as well. If there's an `autoexec.cfg` among your saves or in the game's folder, it runs after the config.
+When you quit, the game keeps your keys, your aliases and the settings on these pages, whether you changed them in the menu or typed them, as `fov 110`. A few start afresh each time, such as `coop` and `sv_gamespeed`. `seta NAME VALUE` keeps any other too, and `saveconfig` writes all of it at once. If there's an `autoexec.cfg` among your saves or in the game's folder, it runs after the config.
 
 ## A config from another engine
 
-It works as far as we have its commands, and the console names those that we lack. `exec NAME` runs one. Some settings go by their other names too, such as `cl_alwaysrun`, `host_maxfps`, `vid_gamma` and `show_fps`.
+It works as far as we have its commands, and the console names those that we lack, but for what QuakeSpasm, Ironwail and FTEQW write into every config. `exec NAME` runs one. Some settings go by their other names too, such as `cl_alwaysrun`, `host_maxfps`, `vid_gamma` and `show_fps`.

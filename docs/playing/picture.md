@@ -46,6 +46,7 @@ The settings for what you see. The menu has most of them under **Options**. The 
 | Setting | Default | |
 |---|---|---|
 | `r_dynamic` | 1 | Whether shots, rockets and explosions light up what's around them |
+| `r_flatlightstyles` | 0 | 1 keeps a level's lamps from flickering, each as bright as it is on average. In the menu it's **Flickering lamps** |
 | `gl_flashblend` | 0 | 1 shows those lights as balls instead, as the first GLQuake did |
 | `r_shadows` | 0 | How dark the shadow under a monster or an item is, from 0 to 1 |
 | `r_noshadow_list` | bolts and lasers | Models without one, with commas between their names |
@@ -59,6 +60,7 @@ The settings for what you see. The menu has most of them under **Options**. The 
 | `r_wateralpha` | 1 | How much water hides, from 0 to 1, in levels that are made for it and don't say it themselves |
 | `r_slimealpha`, `r_lavaalpha`, `r_telealpha` | 0 | The same for slime, lava and teleporters. 0 is as `r_wateralpha` |
 | `gl_polyblend`, `gl_cshiftpercent` | 1, 100 | Whether the view gets a tint under water, after a hit and with powers, and how strong that is |
+| `gl_cshiftpercent_contents`, `_damage`, `_bonus`, `_powerup` | 100 | The same for one kind of tint alone: under water, after a hit, for an item, and with a power |
 | `con_notifytime`, `scr_centertime` | 3, 2 | How many seconds a message stays, and a text in the middle |
 | `scr_showfps`, `scr_showspeed` | 0 | 1 shows how many pictures there are in a second, or how fast you go |
 | `scr_clock` | 0 | 1 shows the time in the level, and 2 the time of day |

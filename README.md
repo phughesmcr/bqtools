@@ -33,15 +33,14 @@ for app in bqwindow bqclient bqcc bqcvm bqserver bqbsp bqvis bqlight bqlevel bqp
 
 ## Live QuakeC
 
-Save a file of a mod's code, and the game that's running goes on with it, on the same level and from the same moment. This plays [horde](examples/horde/README.md), a mod in Blood, as a map in the terminal. It needs the clone, but no game files:
+Save a file of a mod's code, and the game that's running goes on with it, on the same level and from the same moment. This plays [horde](examples/horde/README.md), a mod in Blood. It needs the clone, but no game files. Without those, monsters are red boxes, and there's no sound:
 
 ```bash
-./bqcc examples/horde/*.blood -o progs.dat
 ./bqbsp examples/horde/arena.map -o arena.bsp
-./bqclient arena.bsp --live examples/horde
+./bqwindow arena.bsp --live examples/horde
 ```
 
-In another window, change "The next wave comes in" in `examples/horde/waves.blood` and save it. It shows before each wave. `Q` quits. [Live code](docs/modding/live.md) says how to do that with your own mod, in QuakeC or in Blood.
+In another window, change "The next wave comes in" in `examples/horde/waves.blood` and save it. It shows before each wave. [Live code](docs/modding/live.md) says how to do that with your own mod, in QuakeC or in Blood.
 
 ## Play
 
@@ -61,7 +60,8 @@ Quake's own files aren't included. bqwindow finds them where Steam, GOG or Epic 
 **bqcc** compiles QuakeC as `fteqcc` does, and takes [the code of the 2021 re-release](https://github.com/id-Software/quake-rerelease-qc) without options. In your editor, it shows mistakes as you type. **bqcvm** stops in a function and shows its variables, or turns a program back into QuakeC. **bqserver** hosts your mod, or plays every level by itself and names the faults:
 
 ```bash
-./bqcc mymod/progs.src -o progs.dat
+./bqcc mymod/progs.src -o progs.dat           # QuakeC
+./bqcc examples/horde/*.blood -o progs.dat    # or a game in Blood
 ./bqserver check progs.dat id1/pak0.pak
 ```
 
@@ -75,10 +75,10 @@ Quake's own files aren't included. bqwindow finds them where Steam, GOG or Epic 
 ./bqbsp examples/horde/arena.map -o arena.bsp
 ./bqvis arena.bsp
 ./bqlight arena.bsp --extra
-./bqwindow arena.bsp
+./bqwindow arena.bsp --live examples/horde
 ```
 
-The last line needs a Quake. **bqlevel** looks for mistakes in a finished level, and **bqpack** makes WADs from pictures.
+The last line plays it. It needs no Quake, as `--live` compiles the game's code. **bqlevel** looks for mistakes in a finished level, and **bqpack** makes WADs from pictures.
 
 → [A level, from .map to playing](docs/mapping/first-level.md), and [If you know ericw-tools](docs/mapping/from-ericw-tools.md)
 

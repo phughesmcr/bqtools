@@ -51,7 +51,7 @@ These are QPakMan's names, and `unpack` gives them to what it writes. A name of 
 
 Black is a hole in the clouds of a sky, and so is Quake's last colour in a fence, if the picture has no clear pixels at all.
 
-The palette is `gfx/palette.lmp` from your copy of the game. `bqpack` looks for it in the folders above the WAD and the pictures, and in `id1` in one of those, loose or in a PAK. For anywhere else there's `--game-folder`:
+The palette is `gfx/palette.lmp` from your copy of the game, or Quake's, which `bqpack` has built in, if there's no game. It looks for the game's in the folders above the WAD and the pictures, and in `id1` in one of those, loose or in a PAK. For anywhere else there's `--game-folder`:
 
 ```bash
 ./bqpack make castle.wad pictures --game-folder ~/quake/id1
@@ -81,7 +81,7 @@ Quake's textures stay as they are. The same name can stand for two pictures: the
 
 ## The game's own pictures
 
-`gfx.wad` has the numbers, the faces and the letters of Quake's status bar. A WAD with this name gets pictures of any size, in any of the 256 colours, with clear pixels as holes. The two sheets of letters, `conchars` and Hexen II's `tinyfont`, are stored as the game wants them. This too needs [the game's palette](#textures).
+`gfx.wad` has the numbers, the faces and the letters of Quake's status bar. A WAD with this name gets pictures of any size, in any of the 256 colours, with clear pixels as holes. The two sheets of letters, `conchars` and Hexen II's `tinyfont`, are stored as the game wants them. Hexen II's need [the game's palette](#textures).
 
 ```bash
 ./bqpack print pak0.pak gfx.wad > gfx.wad

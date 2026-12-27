@@ -6,15 +6,16 @@ Save a file of a game's code, in QuakeC or in Blood, and the game goes on with i
 
 ## Try it
 
-This plays [horde](../../examples/horde/README.md), a mod in Blood, as a map in the terminal. It needs [the repository](../building.md), but no game files:
+This plays [horde](../../examples/horde/README.md), a mod in Blood. It needs [the repository](../building.md), but no game files:
 
 ```bash
-./bqbsp examples/horde/arena.map -o arena.bsp
-./bqcc examples/horde/*.blood -o progs.dat
-./bqclient arena.bsp --live examples/horde
+./bqbsp examples/horde/arena.map -o arena.bsp && ./bqvis arena.bsp && ./bqlight arena.bsp
+./bqwindow arena.bsp --live examples/horde
 ```
 
-In another window, change "The next wave comes in" in [waves.blood](../../examples/horde/waves.blood) and save it. It shows before each wave. `Q` quits. If you have Quake, this plays it in a window:
+In another window, change "The next wave comes in" in [waves.blood](../../examples/horde/waves.blood) and save it. It shows before each wave.
+
+Without a game, walls have grey squares, monsters are red boxes with a light front and items yellow ones. There's no sound, and no weapon in your hand. `bqclient` takes the same words, and plays in the terminal. If you have Quake, this looks as it should:
 
 ```bash
 ./bqwindow e1m1 --live examples/horde
@@ -36,7 +37,7 @@ The console says how long it took: `progs.dat: compiled in 5.7 ms, moved in 2.1,
 
 - **The level goes on where it was**, and [each thing in it](../../pkg/qcserver/README.md#another-program-while-it-runs) with what it was doing. What a spawn function sets counts from the next level on, or after `restart`.
 - **A `csprogs.dat` or a `menu.dat` works the same way.** If a new `csprogs.dat` draws the view and the old one didn't, or the other way round, it starts anew.
-- **A level's own file** needs a `progs.dat` beside it if you have no game, or one that `--program` names. The live code then takes its place.
+- **A level's own file** needs no game, as in the example. Without `--live`, it takes the `progs.dat` beside it, or the one that `--program` names.
 - **Nothing is written.** When you're done, compile the program with [bqcc](../reference/bqcc.md).
 - **Those who play from other machines** get the game's new code too, but not the `csprogs.dat`.
 
