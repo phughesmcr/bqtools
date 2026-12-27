@@ -54,8 +54,10 @@ struct Types {
     passed: Vec<Option<Passed>>
     /// What's probably the same, to be joined once all that's sure is known.
     pairs: Vec<(u64, u64)> = []
-    /// The same for what could also be the first part of a vector.
+    /// The same for what constants seem to be.
     guesses: Vec<(u64, u64)> = []
+    /// The same for a whole vector that's passed or returned, which can also be for its first part.
+    vague: Vec<(u64, u64)> = []
     /// What functions give that has the function's own type somewhere in it. No type can be written for that.
     endless: Set<u64> = Set.new()
 }
@@ -116,6 +118,11 @@ fn Types.new(p: progs.Program, l: Layout, lifted: [Lifted]) -> Types {
     for guess in t.guesses {
         if !t.is_extra(p, guess.0) { pairs.push(guess) }
     }
+    let sure = pairs.len()
+    for (parameter, vector) in t.vague {
+        // Where there's only room for one word, it can't be all of it.
+        if !t.is_extra(p, parameter) { pairs.push((parameter, if t.is_one_word(p, parameter) { t.for_kind(.Float) } else { vector })) }
+    }
     // What variables hold is clearest from how they're called, then from the functions that go there.
     for (a, b) in pairs {
         let (x, y) = (t.root(a), t.root(b))
@@ -124,7 +131,11 @@ fn Types.new(p: progs.Program, l: Layout, lifted: [Lifted]) -> Types {
     for (a, b) in pairs {
         if !t.nodes[t.root(a)].is_one && !t.nodes[t.root(b)].is_one { t.join(a, b) }
     }
-    for (a, b) in pairs {
+    for i in 0..pairs.len() {
+        let (a, b) = pairs[i]
+        // Where a number goes, a vector passes its first part: `WriteCoord(to, org_x)`. What takes any number of arguments, as
+        // `sprintf` does, often takes any type too.
+        if i >= sure && t.kind(a) is .Float && t.kind(b) is .Vector && !t.takes_any_number(p, a) { continue }
         if t.is_engines_own(p, a) { t.find_variety(a, b) } else if t.is_engines_own(p, b) { t.find_variety(b, a) }
     }
     for node in 0..t.nodes.len() {
@@ -164,6 +175,25 @@ priv fn Types.has_itself(t: Types, first: u64) -> bool {
 /// Whether it's the type of what a function of the engine's takes or gives.
 priv fn Types.is_engines_own(t: Types, p: progs.Program, node: u64) -> bool { node >= t.functions && node < t.functions + p.functions().len() * PER_FUNCTION && is_engines(p.functions()[(node - t.functions) / PER_FUNCTION]) }
 
+/// Which function takes something of this type, and as which of its arguments.
+priv fn Types.place_of(t: Types, p: progs.Program, node: u64) -> Option<(u64, u64)> {
+    if node < t.functions || node >= t.functions + p.functions().len() * PER_FUNCTION { return .None }
+    let (f, i) = ((node - t.functions) / PER_FUNCTION, (node - t.functions) % PER_FUNCTION)
+    if i == 0 { .None } else { .Some((f, i - 1)) }
+}
+
+/// Whether the program says that this argument is one word. Later compilers don't say it of the engine's functions.
+priv fn Types.is_one_word(t: Types, p: progs.Program, node: u64) -> bool {
+    let .Some((f, i)) = t.place_of(p, node) else { return false }
+    i < parameter_count(p.functions()[f]) && p.functions()[f].parm_words[i] == 1
+}
+
+/// Whether some calls pass more than others to the function that takes this, or than it says.
+priv fn Types.takes_any_number(t: Types, p: progs.Program, node: u64) -> bool {
+    let .Some((f, _)) = t.place_of(p, node) else { return false }
+    t.passed[f] is .Some(passed) && (passed.least < passed.most || passed.most > parameter_count(p.functions()[f]))
+}
+
 /// Finds out whether a function of the engine's is used with another type than it has. Many work with any.
 priv fn Types.find_variety(mut t: Types, node: u64, other: u64) {
     let (kind, used) = (t.kind(node), t.kind(other))
@@ -179,10 +209,9 @@ fn Types.for_function(t: Types, node: u64) -> quakec.Type {
 
 /// Whether it's the type of an argument that a function of the engine's takes only sometimes. Then it's often one of several.
 fn Types.is_extra(t: Types, p: progs.Program, node: u64) -> bool {
-    if node < t.functions || node >= t.functions + p.functions().len() * PER_FUNCTION || (node - t.functions) % PER_FUNCTION == 0 { return false }
-    let f = (node - t.functions) / PER_FUNCTION
+    let .Some((f, i)) = t.place_of(p, node) else { return false }
     let .Some(passed) = t.passed[f] else { return false }
-    is_engines(p.functions()[f]) && passed.least < passed.most && (node - t.functions) % PER_FUNCTION > std.num.max(passed.least, 1)
+    is_engines(p.functions()[f]) && passed.least < passed.most && i >= std.num.max(passed.least, 1)
 }
 
 priv fn Types.learn_from_definitions(mut t: Types, p: progs.Program, l: Layout) {
@@ -413,7 +442,7 @@ priv fn Types.step(mut t: Types, p: progs.Program, l: Layout, own: Lifted, f: u6
         .Return(value) => if value is .Some(v) {
             t.returns[f] = true
             let node = t.learn(p, l, own, f, v)
-            if is_whole_vector(p, l, own, v) && node is .Some(n) { t.guesses.push((t.result(f), n)) } else { t.pair(.Some(t.result(f)), node, .None, t.looks_like(p, l, v)) }
+            if is_whole_vector(p, l, own, v) && node is .Some(n) { t.vague.push((t.result(f), n)) } else { t.pair(.Some(t.result(f)), node, .None, t.looks_like(p, l, v)) }
         }
         .State(_, next) => {
             if next is .Global(at, _) && !l.written[at] { return }
@@ -532,7 +561,7 @@ priv fn Types.pass(mut t: Types, parameter: u64, argument: Option<u64>, is_vague
         if seems is .Some(other) { t.guesses.push((parameter, other)) }
         return
     }
-    if is_vague { t.guesses.push((parameter, node)) } else { t.pairs.push((parameter, node)) }
+    if is_vague { t.vague.push((parameter, node)) } else { t.pairs.push((parameter, node)) }
 }
 
 priv fn Types.call(mut t: Types, p: progs.Program, l: Layout, own: Lifted, f: u64, callee: Value, arguments: [Value]) -> Option<u64> {
