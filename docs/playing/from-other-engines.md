@@ -36,3 +36,13 @@ These are deliberate. [Play in a terminal](terminal.md#differences) has those of
 - There's no map from above, as [bqclient](terminal.md#the-map) has.
 - The window opens in the size that you left it with, but not in the same place, as `ui` can't say where it was.
 - While you drag the edge of the window, the view keeps its size and the sound stops.
+
+FTEQW or Ironwail can also do these, and bqwindow can't:
+
+- **Picture**: real-time lights, coronas, bloom, scripts for particles, and a sky of six pictures that moves (`skywind`).
+- **Bar and messages**: other layouts of the bar (`hudstyle`, `cl_hudswap`), a picture as the crosshair (`crosshairimage`), names over your team mates (`scr_autoid`), and pictures for who killed whom (`r_tracker`). Four lines of messages show at most, and the window's title names only the level (`cl_titlestats`).
+- **Sound**: music in FLAC or Opus, and a choice of the device that plays. It's the one that the system uses.
+- **Gamepads**: aiming by tilting the gamepad (gyro), and flick stick.
+- **Recordings**: marks to jump to (`demo_jump_mark`), and making a video.
+- **Servers**: `bqserver` doesn't record its games (`sv_demorecord`), though each player can [record their own](saves.md#recordings). It doesn't tell a master server about itself either (`sv_public`), so players who aren't on your network at home need its address.
+- **Around the game**: voice chat, IRC, SQL and plugins.
