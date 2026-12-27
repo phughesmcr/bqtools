@@ -1,0 +1,138 @@
+/// A level that grows while one camera goes through it: from the edges of its brushes to the finished place. What's new
+/// starts at the furnace and spreads through the room, as far in each direction, so it goes round pillars and up walls.
+namespace film
+
+/// A state of the level, as a folder of a game that has it, and when it starts to spread.
+struct Phase {
+    folder: str
+    from: f64
+    /// What the game's console has to hear for it.
+    commands: Vec<str> = []
+}
+
+/// What the level looks like after the bare edges. Times are from the start of the part.
+priv fn phases() -> Vec<Phase> {
+    [
+        Phase { folder: "clay", from: 1.5, commands: ["r_lightmap 1", "r_drawentities 0"] }
+        Phase { folder: "flat", from: 3.0, commands: ["r_fullbright 1", "r_drawentities 2"] }
+        Phase { folder: "direct", from: 4.0, commands: ["r_drawentities 2"] }
+        Phase { folder: "bounce", from: 5.0 }, Phase { folder: "full", from: 6.0 }
+    ]
+}
+
+/// Where the fire is that it all starts from.
+priv const FIRE: bsp.Vec3 = bsp.Vec3 { x: 0.0, y: 420.0, z: 60.0 }
+
+/// How long it takes to spread, how far that is, and how wide its edge.
+priv const SPREADS: f64 = 1.1
+priv const FARTHEST: f32 = 2_600.0
+priv const EDGE: f32 = 90.0
+
+/// How long the games have gone on for when the part starts.
+priv const BEFORE_GROWTH: f64 = 1.0
+
+/// Where the camera goes. It ends before the fire.
+priv const WAY: [shots.Stop; 4] = [
+    shots.Stop {
+        at: 0.0, cuts: true
+        eye: bsp.vec3(330.0, -760.0, 230.0), target: bsp.vec3(-20.0, 380.0, 130.0), fov: 82.0
+    }
+    shots.Stop { at: 3.0, eye: bsp.vec3(250.0, -560.0, 170.0), target: bsp.vec3(-10.0, 390.0, 125.0), fov: 80.0 }
+    shots.Stop { at: 6.0, eye: bsp.vec3(140.0, -330.0, 90.0), target: bsp.vec3(0.0, 400.0, 115.0), fov: 78.0 }
+    shots.Stop { at: 8.0, eye: bsp.vec3(80.0, -190.0, 56.0), target: bsp.vec3(0.0, 400.0, 110.0), fov: 76.0 }
+]
+
+/// How far a phase has come at a time.
+priv fn spread_at(from: f64, time: f64) -> f32 {
+    let t = std.f64.clamp((time - from) / SPREADS, 0.0, 1.0)
+    (t * t * (1.6 - 0.6 * t)).to_f32() * (FARTHEST + EDGE)
+}
+
+struct Growth {
+    wires: Vec<Wire>
+    level: bsp.Level
+    phases: Vec<Phase>
+    /// The game of each phase, once it's needed.
+    sets: Vec<Set>
+}
+
+fn Growth.open(folder: str, height: u64) -> Growth
+    needs { std.sys.Env, std.sys.Fs, std.tasks.Tasks, qcvm.Console, play.Printed } fails { Failed }
+{
+    let text = std.sys.Fs.read("$folder/start.map") catch { _ => fail Failed { why: "no start.map in $folder" } }
+    let map = mapfile.Map.from_bytes(text) catch { fault => fail Failed { why: fault.message() } }
+    let bytes = std.sys.Fs.read("$folder/full/maps/start.bsp") catch { _ => fail Failed { why: "no level" } }
+    let level = bsp.Level.from_bytes(bytes) catch { error => fail Failed { why: error.message() } }
+    let phases = phases()
+    let sets = [Set.open("$folder/${phase.folder}", phase.commands, height)? for phase in phases]
+    Growth { wires: wires_of(map), level, phases, sets }
+}
+
+/// Adds the light of a moment, whose time is from the start of the part.
+fn Growth.expose(mut g: Growth, at: f64, part: f32, mut to: Exposure)
+    needs { std.sys.Fs, std.tasks.Tasks, qcvm.Console, play.Printed } fails { Failed }
+{
+    let (width, height) = (to.width, to.height)
+    let stop = shots.on_path(WAY, at)
+    let lens = play.Lens {
+        pose: play.Pose { place: stop.eye, angles: shots.angles_to(stop.eye, stop.target) }, fov: stop.fov
+    }
+    let aim = Aim.from_lens(lens, width, height)
+    let reaches = aim.reaches(g.level, 6_000.0)
+    // How far each pixel is from the fire.
+    let from_fire = Vec.filled(width * height, 0.0f32)
+    std.tasks.par_for_chunks_mut(mut from_fire, width) { y, mut row =>
+        for x in 0..width { row[x] = aim.eye.add(aim.way(x, y).scale(reaches[y * width + x])).sub(FIRE).length() }
+    }
+    // The last phase that has begun lies over the one before it.
+    let last: u64 = 0
+    while last < g.phases.len() && g.phases[last].from <= at { last += 1 }
+    let shares = Vec.filled(width * height, 0.0f32)
+    for n in 0..last {
+        let front = spread_at(g.phases[n].from, at)
+        let next = if n + 1 < last { spread_at(g.phases[n + 1].from, at) } else { 0.0 }
+        // The next one hides all of it by now.
+        if next >= FARTHEST + EDGE { continue }
+        g.sets[n].go_to(BEFORE_GROWTH + at)?
+        g.sets[n].draw(.Some(lens), BEFORE_GROWTH + at)?
+        std.tasks.par_for_chunks_mut(mut shares, width) { y, mut row =>
+            for x in 0..width {
+                let far = from_fire[y * width + x]
+                let is_here = std.f32.clamp((front - far) / EDGE, 0.0, 1.0)
+                let is_gone = std.f32.clamp((next - far) / EDGE, 0.0, 1.0)
+                row[x] = is_here * (1.0 - is_gone)
+            }
+        }
+        to.add_where(g.sets[n].bytes, part, shares)
+    }
+    let bare = if last == 0 { 0.0 } else { spread_at(g.phases[0].from, at) }
+    if bare < FARTHEST { g.draw_wires(aim, reaches, at, bare, part, mut to) }
+}
+
+/// What the finished place sounds like, as far as it has come.
+fn Growth.listen(mut g: Growth, time: f64, mut to: [f32])
+    needs { std.sys.Fs, qcvm.Console, play.Printed, play.Synthesiser } fails { Failed }
+{
+    let last = g.sets.len() - 1
+    g.sets[last].go_to(BEFORE_GROWTH + time)?
+    g.sets[last].session.listen(mut to)
+    let share = ease(4.0, 7.5, time)
+    for sample in mut to { sample *= share }
+}
+
+/// The edges grow upwards, those near the fire first, and end where the walls stand already.
+priv fn Growth.draw_wires(g: Growth, aim: Aim, reaches: [f32], time: f64, bare: f32, part: f32, mut to: Exposure) {
+    for wire in g.wires {
+        let far = wire.from.sub(FIRE).length()
+        let starts = far.to_f64() / 2_600.0
+        let grown = ease(starts, starts + 0.45, time)
+        if grown <= 0.0 { continue }
+        let stands = std.f32.clamp((bare - far) / 240.0, 0.0, 1.0)
+        if stands >= 1.0 { continue }
+        // It's hot while it grows, and once more as the wall comes.
+        let heat = std.f64.exp(-2.6 * std.f64.max(time - starts, 0.0)).to_f32()
+        let part = (1.0 - stands) * part
+        let light = [(0.30 + 1.6 * heat) * part, (0.27 + 0.62 * heat) * part, (0.22 + 0.12 * heat) * part]
+        to.draw_wire(aim, reaches, wire.from, wire.from.add(wire.to.sub(wire.from).scale(grown)), light, 0.10)
+    }
+}

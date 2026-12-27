@@ -1,0 +1,120 @@
+/// The edges of a map's brushes, as an editor draws them.
+namespace film
+
+/// An edge of a brush, from its lower end to its upper one.
+@derive(Copy)
+struct Wire {
+    from: bsp.Vec3
+    to: bsp.Vec3
+}
+
+/// How wide a side is before the others cut it: wider than any level.
+priv const WIDEST: f64 = 16_384.0
+
+/// How near two corners are that count as one.
+priv const SAME: f64 = 0.05
+
+/// What's left of an outline behind a plane.
+priv fn cut_by(outline: [bsp.Point], cut: bsp.Cut) -> Vec<bsp.Point> {
+    let left: Vec<bsp.Point> = []
+    for i in 0..outline.len() {
+        let (a, b) = (outline[i], outline[(i + 1) % outline.len()])
+        let (over_a, over_b) = (cut.height(a), cut.height(b))
+        if over_a <= 0.0 { left.push(a) }
+        if (over_a < 0.0 && over_b > 0.0) || (over_a > 0.0 && over_b < 0.0) {
+            left.push(a.towards(b, over_a / (over_a - over_b)))
+        }
+    }
+    left
+}
+
+/// The whole of a plane, as a square that's wider than any level.
+priv fn whole_of(cut: bsp.Cut) -> Vec<bsp.Point> {
+    let n = cut.normal
+    let other = if n.z.abs() > 0.9 { bsp.point(1.0, 0.0, 0.0) } else { bsp.point(0.0, 0.0, 1.0) }
+    let across = n.cross(other)
+    let right = across.scale(WIDEST / across.length())
+    let up = right.cross(n)
+    let middle = n.scale(cut.dist)
+    [
+        middle.sub(right).sub(up), middle.sub(right).add(up), middle.add(right).add(up), middle.add(right).sub(up)
+    ]
+}
+
+/// Every edge of a brush once, from what its sides leave of each other.
+priv fn add_wires(brush: mapfile.Brush, mut to: Vec<Wire>) {
+    let cuts: Vec<bsp.Cut> = []
+    for side in brush.sides { if bsp.Cut.from_corners(side.points) is .Some(cut) { cuts.push(cut) } }
+    let first = to.len()
+    for i in 0..cuts.len() {
+        let outline = whole_of(cuts[i])
+        for j in 0..cuts.len() {
+            if j != i && !outline.is_empty() { outline = cut_by(outline, cuts[j]) }
+        }
+        for k in 0..outline.len() {
+            let (a, b) = (outline[k], outline[(k + 1) % outline.len()])
+            if a.sub(b).length() < SAME { continue }
+            let is_up = a.z < b.z || (a.z == b.z && (a.x < b.x || (a.x == b.x && a.y < b.y)))
+            let wire = Wire { from: (if is_up { a } else { b }).to_vec3(), to: (if is_up { b } else { a }).to_vec3() }
+            // Two sides meet at each edge, and it's there once.
+            let is_there = to.view_of()[first..].any { w => is_near(w.from, wire.from) && is_near(w.to, wire.to) }
+            if !is_there { to.push(wire) }
+        }
+    }
+}
+
+priv fn is_near(a: bsp.Vec3, b: bsp.Vec3) -> bool { a.sub(b).length() < 0.25 }
+
+/// The edges of all brushes of a map.
+fn wires_of(map: mapfile.Map) -> Vec<Wire> {
+    let wires: Vec<Wire> = []
+    for entity in map.entities { for brush in entity.brushes { add_wires(brush, mut wires) } }
+    wires
+}
+
+/// How near to the eye a line is cut off.
+priv const NEAR: f32 = 4.0
+
+/// Draws a part of a line as light, a pixel and a bit wide, between places as the camera sees them. `reaches` says how
+/// far away the walls are: what's behind them has only `through` of its light.
+fn Exposure.draw_wire(
+    mut e: Exposure, aim: Aim, reaches: [f32], from: bsp.Vec3, to: bsp.Vec3, light: [f32; 3], through: f32
+) {
+    let (a, b) = (aim.from_eye(from), aim.from_eye(to))
+    if a.z < NEAR && b.z < NEAR { return }
+    if a.z < NEAR { a = a.add(b.sub(a).scale((NEAR - a.z) / (b.z - a.z))) }
+    if b.z < NEAR { b = b.add(a.sub(b).scale((NEAR - b.z) / (a.z - b.z))) }
+    let (ax, ay) = (aim.width / 2.0 + a.x * aim.focus / a.z, aim.height / 2.0 - a.y * aim.focus / a.z)
+    let (bx, by) = (aim.width / 2.0 + b.x * aim.focus / b.z, aim.height / 2.0 - b.y * aim.focus / b.z)
+    let is_steep = (by - ay).abs() > (bx - ax).abs()
+    // Along the longer way it takes one step for each pixel, and shares its light between the two beside it.
+    let (from_u, from_v, to_u, to_v) = if is_steep { (ay, ax, by, bx) } else { (ax, ay, bx, by) }
+    let (from_near, to_near) = (1.0 / a.z, 1.0 / b.z)
+    if from_u > to_u {
+        std.mem.swap(mut from_u, mut to_u)
+        std.mem.swap(mut from_v, mut to_v)
+        std.mem.swap(mut from_near, mut to_near)
+    }
+    let (most_u, most_v) = if is_steep { (aim.height, aim.width) } else { (aim.width, aim.height) }
+    let span = std.f32.max(to_u - from_u, 0.001)
+    let first = std.f32.max(from_u, 0.0).ceil().to_i64()
+    let last = std.f32.min(to_u, most_u - 1.0).floor().to_i64()
+    for u in first..=last {
+        let t = (u.to_f32() - from_u) / span
+        let v = from_v + (to_v - from_v) * t
+        if v < 0.0 || v >= most_v - 1.0 { continue }
+        let near = from_near + (to_near - from_near) * t
+        let row = v.floor()
+        for (at, share) in [(row, 1.0 - (v - row)), (row + 1.0, v - row)] {
+            let (x, y) = if is_steep { (at.to_u64(), u.to_u64()) } else { (u.to_u64(), at.to_u64()) }
+            let i = y * e.width + x
+            let (across, down) = (x.to_f32() - aim.width / 2.0, y.to_f32() - aim.height / 2.0)
+            // The line is as far away as its depth says, and more at the sides of the picture.
+            let far = (1.0 + (across * across + down * down) / (aim.focus * aim.focus)).sqrt() / near
+            let seen = if far > reaches[i] + 3.0 + far * 0.01 { through } else { 1.0 }
+            // Far lines are fainter, or they'd run together.
+            let part = share * seen * std.f32.min(1.0, 700.0 * near)
+            for c in 0u64..3 { e.light[i * 3 + c] += light[c] * part }
+        }
+    }
+}

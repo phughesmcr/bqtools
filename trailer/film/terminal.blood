@@ -1,0 +1,293 @@
+/// A terminal, as far as the programs here need one: it takes what they print, and has a picture of it.
+///
+/// `record.py` has written down what they printed and when, as an asciicast, so that nothing in it is made up.
+namespace film
+
+/// A character, its colour and that of the ground behind it, both as red, green and blue from the highest byte down.
+/// The ground is 0 where the terminal's own shows.
+@derive(Copy, Eq)
+struct Cell {
+    char: u32 = ' '
+    ink: u32 = PLAIN
+    ground: u32 = 0
+}
+
+/// The colour of a text that names none.
+priv const PLAIN: u32 = 0xd8d2c4
+
+/// The sixteen colours that have numbers of their own.
+priv const NAMED: [u32; 16] = [
+    0x1d1f21, 0xe0604a, 0x9dbd6a, 0xe8b45a, 0x7aa6da, 0xc08bc8, 0x74bfc0, 0xd8d2c4
+    0x7a766c, 0xf07a5c, 0xb6d484, 0xf6cd7c, 0x9cc2ec, 0xd8a8de, 0x96d8d8, 0xffffff
+]
+
+/// Something that a program printed at once, so many seconds after it started.
+struct Piece {
+    at: f64
+    bytes: Vec<u8>
+}
+
+struct Terminal {
+    columns: u64
+    rows: u64
+    cells: Vec<Cell>
+    /// Where the next character goes.
+    column: u64 = 0
+    row: u64 = 0
+    /// What it will look like.
+    ink: u32 = PLAIN
+    ground: u32 = 0
+    is_reversed: bool = false
+    /// What's still to come, and how much of it has.
+    pieces: Vec<Piece> = []
+    done: u64 = 0
+    /// The start of a code or a character whose rest comes with the next piece.
+    rest: Vec<u8> = []
+}
+
+fn Terminal.new(columns: u64, rows: u64) -> Terminal {
+    Terminal { columns, rows, cells: Vec.filled(columns * rows, Cell {}) }
+}
+
+/// Reads an asciicast.
+fn Terminal.read(path: str) -> Terminal needs { std.sys.Fs } fails { Failed } {
+    let text = std.sys.Fs.read_text(path) catch { _ => fail Failed { why: "can't read $path" } }
+    try {
+        let lines = text.lines()
+        let head = std.json.Cursor.new(std.bytes.of_str(lines[0]))
+        let t = Terminal.new(head.field("width")?.as_u64()?, head.field("height")?.as_u64()?)
+        for line in lines.view_of()[1..] { if !line.is_empty() { t.pieces.push(read_piece(line)?) } }
+        t
+    } catch {
+        std.json.Bad { .. } => fail Failed { why: "$path isn't an asciicast" }
+        std.Malformed { .. } => fail Failed { why: "$path isn't an asciicast" }
+    }
+}
+
+/// A line such as `[0.25, "o", "text"]`, whose text has a character for each byte.
+priv fn read_piece(line: str) -> Piece fails { std.json.Bad, std.Malformed } {
+    let (comma, quote) = (line.find(",") ?? 1, line.find("\"o\", ") ?? 0)
+    let text = std.json.decode<str>(line[quote + 5..line.len() - 1])?
+    Piece { at: std.num.parse_f64(line[1..comma])?, bytes: [char.to_u8() for char in text.chars()] }
+}
+
+/// Takes what the program has printed by now.
+fn Terminal.go_to(mut t: Terminal, time: f64) {
+    while t.done < t.pieces.len() && t.pieces[t.done].at <= time {
+        let bytes = std.mem.take(mut t.pieces[t.done].bytes)
+        t.feed(bytes)
+        t.done += 1
+    }
+}
+
+/// Takes some of what a program prints.
+fn Terminal.feed(mut t: Terminal, bytes: Vec<u8>) {
+    let all = std.mem.take(mut t.rest)
+    all.append_copy(bytes)
+    let at: u64 = 0
+    while at < all.len() {
+        let used = t.take(all.view_of()[at..])
+        if used == 0 { break }
+        at += used
+    }
+    t.rest = all.view_of()[at..].to_vec()
+}
+
+/// Does what comes first, and returns how many bytes that was, or 0 if its end isn't there yet.
+priv fn Terminal.take(mut t: Terminal, d: [u8]) -> u64 {
+    match d[0] {
+        '\r' => t.column = 0
+        '\n' => t.next_row()
+        '\t' => t.column = std.num.min(t.column / 8 * 8 + 8, t.columns - 1)
+        8 => t.column -= std.num.min(t.column, 1)
+        27 => return t.take_code(d)
+        c if c < 32 => {}
+        c => {
+            let length: u64 = if c < 0x80 { 1 } else if c < 0xe0 { 2 } else if c < 0xf0 { 3 } else { 4 }
+            if d.len() < length { return 0 }
+            let char = c.to_u32() & (if length == 1 { 0x7fu32 } else { 0xffu32 >> (length + 1).to_u32() })
+            for i in 1..length { char = char << 6 | d[i].to_u32() & 0x3f }
+            t.put(char)
+            return length
+        }
+    }
+    1
+}
+
+priv fn Terminal.next_row(mut t: Terminal) {
+    if t.row + 1 < t.rows { return t.row += 1 }
+    for i in 0..t.cells.len() - t.columns { t.cells[i] = t.cells[i + t.columns] }
+    for i in t.cells.len() - t.columns..t.cells.len() { t.cells[i] = Cell {} }
+}
+
+priv fn Terminal.put(mut t: Terminal, char: u32) {
+    if t.column >= t.columns {
+        t.column = 0
+        t.next_row()
+    }
+    let (ink, ground) = if t.is_reversed { (t.ground, t.ink) } else { (t.ink, t.ground) }
+    t.cells[t.row * t.columns + t.column] = Cell { char, ink, ground }
+    t.column += 1
+}
+
+/// The numbers of a code. One that's left out is 0.
+priv fn numbers_in(d: [u8]) -> Vec<u64> {
+    let numbers: Vec<u64> = [0]
+    for c in d {
+        let last = numbers.len() - 1
+        if c >= '0' && c <= '9' {
+            numbers[last] = numbers[last] * 10 + (c - '0').to_u64()
+        } else if c == ';' || c == ':' {
+            numbers.push(0)
+        }
+    }
+    numbers
+}
+
+/// An escape code. Those that ask something or set what nobody sees do nothing.
+priv fn Terminal.take_code(mut t: Terminal, d: [u8]) -> u64 {
+    if d.len() < 2 { return 0 }
+    if d[1] != '[' {
+        if d[1] != 'P' && d[1] != ']' && d[1] != '_' { return 2 }
+        // A text for the terminal itself goes on up to its own end.
+        for i in 2..d.len() {
+            if d[i] == 7 { return i + 1 }
+            if d[i] == 27 && i + 1 < d.len() { return i + 2 }
+        }
+        return 0
+    }
+    let end: u64 = 2
+    while end < d.len() && d[end] < '@' { end += 1 }
+    if end == d.len() { return 0 }
+    if end > 2 && d[2] >= '<' { return end + 1 }
+    let n = numbers_in(d[2..end])
+    let once = std.num.max(n[0], 1)
+    let here = t.row * t.columns + std.num.min(t.column, t.columns - 1)
+    let row_end = (t.row + 1) * t.columns
+    match d[end] {
+        'H' => {
+            t.row = std.num.min(once, t.rows) - 1
+            t.column = std.num.min(if n.len() > 1 { std.num.max(n[1], 1) } else { 1 }, t.columns) - 1
+        }
+        'A' => t.row -= std.num.min(t.row, once)
+        'B' => t.row = std.num.min(t.row + once, t.rows - 1)
+        'C' => t.column = std.num.min(t.column + once, t.columns - 1)
+        'D' => t.column -= std.num.min(t.column, once)
+        'G' => t.column = std.num.min(once, t.columns) - 1
+        'd' => t.row = std.num.min(once, t.rows) - 1
+        'K' => t.clear(here, row_end)
+        'X' => t.clear(here, std.num.min(here + once, row_end))
+        'J' => t.clear(if n[0] == 2 { 0 } else { here }, t.cells.len())
+        'm' => t.dress(n)
+        _ => {}
+    }
+    end + 1
+}
+
+priv fn Terminal.clear(mut t: Terminal, from: u64, to: u64) {
+    for i in from..to { t.cells[i] = Cell { ground: t.ground } }
+}
+
+/// Changes what the next characters look like.
+priv fn Terminal.dress(mut t: Terminal, n: [u64]) {
+    let i: u64 = 0
+    while i < n.len() {
+        match n[i] {
+            0 => {
+                t.ink = PLAIN
+                t.ground = 0
+                t.is_reversed = false
+            }
+            7 => t.is_reversed = true
+            27 => t.is_reversed = false
+            39 => t.ink = PLAIN
+            49 => t.ground = 0
+            38 | 48 if i + 4 < n.len() && n[i + 1] == 2 => {
+                let colour = (n[i + 2] << 16 | n[i + 3] << 8 | n[i + 4]).to_u32()
+                if n[i] == 38 { t.ink = colour } else { t.ground = std.num.max(colour, 1) }
+                i += 4
+            }
+            x if x >= 30 && x <= 37 => t.ink = NAMED[x - 30]
+            x if x >= 40 && x <= 47 => t.ground = NAMED[x - 40]
+            x if x >= 90 && x <= 97 => t.ink = NAMED[x - 82]
+            _ => {}
+        }
+        i += 1
+    }
+}
+
+/// Which quarters of a cell a block fills: upper left, upper right, lower left and lower right, from the lowest bit.
+priv fn quarters_of(char: u32) -> Option<u32> {
+    .Some(match char {
+        0x2580 => 0b0011
+        0x2584 => 0b1100
+        0x2588 => 0b1111
+        0x258c => 0b0101
+        0x2590 => 0b1010
+        0x2596 => 0b0100
+        0x2597 => 0b1000
+        0x2598 => 0b0001
+        0x2599 => 0b1101
+        0x259a => 0b1001
+        0x259b => 0b0111
+        0x259c => 0b1011
+        0x259d => 0b0010
+        0x259e => 0b0110
+        0x259f => 0b1110
+        _ => return .None
+    })
+}
+
+/// How wide a cell is for its height.
+const CELL: f32 = 0.5
+
+/// A colour as light.
+fn light_of(colour: u32) -> [f32; 3] {
+    let out = [0.0f32; 3]
+    for c in 0u64..3 { out[c] = std.f32.pow((colour >> (16 - 8 * c.to_u32()) & 255).to_f32() / 255.0, GAMMA) }
+    out
+}
+
+/// Fills a box with light. Its edges can lie between two pixels.
+fn Exposure.fill(mut e: Exposure, left: f32, top: f32, right: f32, bottom: f32, light: [f32; 3], strength: f32) {
+    let (first_x, last_x) = (std.f32.max(left, 0.0).to_u64(), std.f32.clamp(right.ceil(), 0.0, e.width.to_f32()).to_u64())
+    let (first_y, last_y) = (
+        std.f32.max(top, 0.0).to_u64(), std.f32.clamp(bottom.ceil(), 0.0, e.height.to_f32()).to_u64()
+    )
+    for y in first_y..last_y {
+        let high = std.f32.min(bottom, y.to_f32() + 1.0) - std.f32.max(top, y.to_f32())
+        for x in first_x..last_x {
+            let wide = std.f32.min(right, x.to_f32() + 1.0) - std.f32.max(left, x.to_f32())
+            let cover = std.f32.clamp(high, 0.0, 1.0) * std.f32.clamp(wide, 0.0, 1.0) * strength
+            let i = (y * e.width + x) * 3
+            for c in 0u64..3 { e.light[i + c] += (light[c] - e.light[i + c]) * cover }
+        }
+    }
+}
+
+/// Draws a terminal with its upper left corner at a place, and cells of this height.
+fn Exposure.draw_terminal(mut e: Exposure, mut type: Type, t: Terminal, left: f32, top: f32, tall: f32, strength: f32) {
+    for row in 0..t.rows {
+        for column in 0..t.columns {
+            let cell = t.cells[row * t.columns + column]
+            if cell.char == ' ' && cell.ground == 0 { continue }
+            // Edges on whole pixels leave no seams between the cells.
+            let (x, y) = ((left + column.to_f32() * tall * CELL).round(), (top + row.to_f32() * tall).round())
+            let right = (left + (column + 1).to_f32() * tall * CELL).round()
+            let bottom = (top + (row + 1).to_f32() * tall).round()
+            if cell.ground != 0 { e.fill(x, y, right, bottom, light_of(cell.ground), strength) }
+            if quarters_of(cell.char) is .Some(quarters) {
+                for i in 0u32..4 {
+                    if quarters >> i & 1 == 0 { continue }
+                    let (middle, half) = (((x + right) / 2.0).round(), ((y + bottom) / 2.0).round())
+                    let (from_x, to_x) = if i & 1 == 0 { (x, middle) } else { (middle, right) }
+                    let (from_y, to_y) = if i >> 1 == 0 { (y, half) } else { (half, bottom) }
+                    e.fill(from_x, from_y, to_x, to_y, light_of(cell.ink), strength)
+                }
+                continue
+            }
+            let letter = Letter { char: cell.char, cold: light_of(cell.ink), strength }
+            e.print_plain(mut type, letter, x, y + tall * 0.76, tall * CELL / ADVANCE)
+        }
+    }
+}
