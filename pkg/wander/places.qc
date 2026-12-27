@@ -188,12 +188,24 @@ void(entity e, entity to) teleport =
 	e.flags = e.flags - (e.flags & FL_ONGROUND);
 };
 
-// These two only tell others what to do.
+// These two only tell others what to do. The first may wait for what the player does in another level.
 void() trigger_auto = {};
+.string globalstate;
 .string calls;
 void() multi_manager = { self.calls = strzone(__fullspawndata); };
 
-// Whether the start of a level calls something, itself or through others. Those have a key for each that they call.
+// Whether the start of a level calls something itself, and doesn't wait for what another level does.
+float(string name) comes_at_start =
+{
+	local entity e;
+
+	for (e = find(world, classname, "trigger_auto"); e != world; e = find(e, classname, "trigger_auto"))
+		if (e.target == name && e.globalstate == "")
+			return TRUE;
+	return FALSE;
+};
+
+// Whether it does so itself or through others. Those have a key for each that they call.
 float(string name, float steps) comes_by_itself =
 {
 	local entity e;
@@ -201,15 +213,44 @@ float(string name, float steps) comes_by_itself =
 
 	if (steps > 8)
 		return FALSE;
+	if (comes_at_start(name))
+		return TRUE;
 	key = strcat("\t\"", name, "\" ");
-	for (e = find(world, classname, "trigger_auto"); e != world; e = find(e, classname, "trigger_auto"))
-		if (e.target == name)
-			return TRUE;
 	for (e = find(world, classname, "multi_manager"); e != world; e = find(e, classname, "multi_manager"))
 		if (e.targetname != "" && strstrofs(e.calls, key) >= 0)
 			if (comes_by_itself(e.targetname, steps + 1))
 				return TRUE;
 	return FALSE;
+};
+
+void() goes_away = { remove(self); };
+
+// Half-Life's sounds of a place. One that's silent at first is heard if the start of the level turns it on.
+void() ambient_starts =
+{
+	local float reach;
+
+	if (!(self.spawnflags & 16) || (self.targetname != "" && comes_at_start(self.targetname)))
+	{
+		reach = 768;
+		if (self.spawnflags & 1)
+			reach = 0;
+		else if (self.spawnflags & 2)
+			reach = 512;
+		else if (self.spawnflags & 8)
+			reach = 1280;
+		goes_on_at(self.origin, self.message, self.health, reach);
+	}
+	remove(self);
+};
+
+void() ambient_generic =
+{
+	self.think = ambient_starts;
+	self.nextthink = time + 0.2;
+	// It plays once each time that something calls it.
+	if (self.spawnflags & 32)
+		self.think = goes_away;
 };
 
 // What else has names of what it calls, for when a monster dies, a train gets somewhere or a door shuts.
@@ -425,8 +466,6 @@ void() target_changelevel =
 };
 
 float(string name, string start) begins = { return substring(name, 0, strlen(start)) == start; };
-
-void() goes_away = { remove(self); };
 
 // All that has no function above. A wall is a wall whatever else it does, and what has no model isn't there, once the
 // trains have looked for what calls them.

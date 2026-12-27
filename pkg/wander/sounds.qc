@@ -198,6 +198,70 @@ void() car_sounds =
 	self.stops_with = known_sound("plats/ttrain_brake1.wav");
 };
 
+// The name of the part of a WAV file that has its cue points, "cue ", as a whole number.
+int CUE = 0x20657563i;
+
+// Whether a sound of Half-Life goes on and on, which its file says and not the level: it has a cue point then.
+float(string name) repeats =
+{
+	local float file, does;
+	local int at;
+	local int chunk[2];
+
+	file = fopen(strcat("sound/", name), 0);
+	if (file < 0)
+		return FALSE;
+	does = FALSE;
+	at = 12;
+	fseek(file, at);
+	while (!does && fread(file, &chunk[0], 8) == 8 && chunk[1] >= 0)
+	{
+		does = chunk[0] == CUE;
+		// The next one starts at an even place.
+		at = at + 8 + chunk[1] + (chunk[1] & 1);
+		fseek(file, at);
+	}
+	fclose(file);
+	return does;
+};
+
+// Has a sound of Half-Life go on and on in a place. It's as loud as the level says, from 0 to 10, and heard this far.
+void(vector at, string name, float loud, float reach) goes_on_at =
+{
+	// The star is for a long file that isn't kept in memory.
+	if (substring(name, 0, 1) == "*")
+		name = substring(name, 1, strlen(name));
+	if (name == "" || loud <= 0 || !repeats(name))
+		return;
+	name = known_sound(name);
+	if (name == "")
+		return;
+	if (loud > 10)
+		loud = 10;
+	if (reach)
+		reach = 1000 / reach;
+	ambientsound(at, name, loud / 10, reach);
+};
+
+// A fan of Half-Life that turns from the start. The numbers of its sounds are those of the files.
+void() fan_sounds =
+{
+	local string name;
+	local float reach;
+
+	name = self.message;
+	if (name == "" && self.sounds >= 1 && self.sounds <= 5)
+		name = strcat("fans/fan", ftos(self.sounds), ".wav");
+	reach = 1536;
+	if (self.spawnflags & 128)
+		reach = 384;
+	else if (self.spawnflags & 256)
+		reach = 768;
+	if (!self.volume)
+		self.volume = 10;
+	goes_on_at(self.origin + (self.mins + self.maxs) * 0.5, name, self.volume, reach);
+};
+
 // Quake II's sounds that go on and on. The others wait to be called.
 void() target_speaker =
 {

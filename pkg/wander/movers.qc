@@ -749,6 +749,8 @@ void() func_rotating =
 	if (self.speed <= 0)
 		self.speed = 100;
 	self.avelocity = axis * self.speed;
+	if (is_half_life)
+		fan_sounds();
 	self.think = keep_turning;
 	self.nextthink = self.ltime + 1000;
 };

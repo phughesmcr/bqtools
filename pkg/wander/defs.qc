@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Follows defs.qc in Quake's QuakeC, version 1.06. Copyright id Software and others: see COPYRIGHT.
 
+// `repeats` counts in whole numbers, which takes what FTEQW added.
+#pragma target fte
+
 // What the engine shares with this program.
 entity self, other, world;
 float time, frametime;
@@ -112,6 +115,10 @@ string(string text, ...) strcat = #115;
 string(string text, float from, float count) substring = #116;
 float(string text) strlen = #114;
 float(string text, string part) strstrofs = #221;
+float(string name, float how) fopen = #110;
+void(float file) fclose = #111;
+int(float file, void *into, int size) fread = #0:fread;
+int(float file, int to) fseek = #0:fseek;
 void(entity e, string key, string value) forceinfokey = #213;
 float(string name) soundlength = #534;
 

@@ -40,13 +40,15 @@ The sounds are the files of the player's own game. A file that isn't there stays
 - **Doors, lifts and trains**: as they start, as they go and as they stop. In Quake II that's the game's own sounds for doors and lifts, unless the level wants a door silent, and the one that the level names for a train. Of a team only the first is heard. In Half-Life the level has a number for each.
 - **Half-Life's railway cars**, and its wheels as they turn.
 - **Quake II's speakers that go on and on** from the start. They are as loud and fade as fast as the level says, where the game plays them all alike.
+- **Half-Life's sounds of a place** (`ambient_generic`) that play from the start, or that the start of the level turns on. How loud they are and how far they carry is what the level says.
+- **Half-Life's fans** that turn from the start, with the sound that the level gives them.
 
 These aren't:
 
 - **Buttons**, as nobody presses them here.
 - **What waits to be called**, such as the voices and the distant battles of Quake II, and what it plays again and again by a timer.
 - **The numbers 4 and 8 for a lift or a train of Half-Life that stops**: it isn't clear which files they stand for.
-- **Half-Life's `ambient_generic`** and its fans.
+- **Half-Life's sounds of a place whose file doesn't repeat**, which the file says by a cue point, and its sentences. Those that play go on for ever, even where something in the game turns them off, and always at the pitch of the file.
 
 ## Changing it
 
