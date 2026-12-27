@@ -246,6 +246,7 @@ In pictures of the same place from FTEQW, with `gl_texturemode nn` and `gl_specu
 - **The light under a monster** is a blend of the four samples around it. FTEQW takes one, so a monster gets brighter and darker in steps as it walks. A weapon in hand has some light on all sides, even in the dark.
 - **A bright wall lights the monsters in front of it.** In FTEQW they are dark there if the floor is, unless the level has a light grid.
 - **Light from a `.lux`** shines on a monster from its true side, and from the walls around it too. FTEQW goes by the floor alone, and takes the ways along its texture for ways in the level. With a light grid, all of its light comes from the same way.
+- **With a light grid**, a monster is darker on the side away from the light than FTEQW makes it: that has down to a seventh of what the bright side gets, and in FTEQW a third. The way to the light is also where the grid gets brighter.
 - **The light of an explosion** is round and gets weaker all the way to its end, casts no shadows, and only falls on the side of a wall that faces it. In FTEQW it has shadows, unless `r_shadow_realtime_dlight` is 0.
 - **A speck in view always has a pixel.** In a small picture, FTEQW's can vanish.
 - **A sprite that is rolled** is turned by as many degrees as its angle says. FTEQW takes the degrees for radians, and Quake didn't.
