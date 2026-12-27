@@ -42,7 +42,7 @@ pub struct Scope {
     priv enums: Set<str> = Set.new()
     /// What the globals start with that have been given a first value, and the length of each array, by what `key`
     /// makes of their names.
-    priv values: Map<str, Literal> = Map.new()
+    priv values: Map<Key, Literal> = Map.new()
     /// Every global in the program, declared so far or not.
     priv ahead: Map<str, Ahead> = Map.new()
 }
@@ -385,22 +385,35 @@ priv fn Scope.length(s: Scope, e: Expr) -> Option<u64> {
 /// none if it takes a running program to know.
 pub fn Scope.set_value(mut s: Scope, name: str, value: Expr, ty: Type) -> Option<Literal> {
     let literal = s.known(value)?.converted(ty)
-    s.values.insert(s.key(name), literal.clone())
+    s.values.insert(s.key(name, .Value), literal.clone())
     .Some(literal)
 }
 
 /// Keeps the length of an array, which is known from then on, and how many bytes it takes.
 pub fn Scope.set_length(mut s: Scope, name: str, ty: Type) {
     let .Array(_, count) = ty else { return }
-    let key = s.key(name)
-    s.values.insert("$key.length", .Number(count.to_f32()))
-    s.values.insert("$key.size", s.size_in_bytes(ty))
+    s.values.insert(s.key(name, .Length), .Number(count.to_f32()))
+    s.values.insert(s.key(name, .Size), s.size_in_bytes(ty))
 }
 
-/// What a name's value is kept by. Several can have the same name if they're `static`, or a function's.
-priv fn Scope.key(s: Scope, name: str) -> str {
-    let own = s.find_local(name, 0) ?? s.unit.find(name) ?? return s.plain(name).to_owned()
-    "$name:$own"
+/// What's kept of a name: several can have the same one if they're `static`, or a function's.
+@derive(Eq, Hash)
+priv struct Key {
+    name: str
+    /// Which of those it is, by its place in the list, or none for a global that all files know.
+    own: Option<u64>
+    facet: Facet
+}
+
+/// The value of what has a name, or an array's `.length` or `sizeof`.
+@derive(Copy, Eq, Hash)
+priv enum Facet { Value, Length, Size }
+
+priv fn global_value(name: str) -> Key { Key { name: name.clone(), own: .None, facet: .Value } }
+
+priv fn Scope.key(s: Scope, name: str, facet: Facet) -> Key {
+    let own: Option<u64> = if s.find_local(name, 0) is .Some(i) { .Some(i) } else { s.unit.find(name) }
+    Key { name: if own is .Some(_) { name.clone() } else { s.plain(name).to_owned() }, own, facet }
 }
 
 /// Whether a constant is declared again with the same number, but of another type, as headers from different places do.
@@ -415,7 +428,7 @@ pub fn Scope.is_known_already(mut s: Scope, d: Declaration, declarator: Declarat
     let ty = s.resolve(d.ty)
     if !first.is_const || was == ty || !was.is_number() || !ty.is_number() { return false }
     if !first.is_set && value.is_true() == .Some(false) { let _ = s.set_value(name, e, was) }
-    s.values.get_cloned_str(name) == .Some(value.converted(was))
+    s.values.get_cloned(global_value(name)) == .Some(value.converted(was))
 }
 
 /// Forgets a constant that's declared again with another number, so that this one is new, and says whether it was.
@@ -423,17 +436,17 @@ pub fn Scope.forget_constant(mut s: Scope, d: Declaration, declarator: Declarato
     let name = declarator.name
     if !d.has(.Const) || s.is_in_function() || !s.globals.contains_str(name) { return false }
     let .Some(.Expr(e)) = declarator.value else { return false }
-    let .Some(was) = s.values.get_cloned_str(name) else { return false }
+    let .Some(was) = s.values.get_cloned(global_value(name)) else { return false }
     let .Some(value) = s.known(e) else { return false }
     if value.converted(was.type_of()) == was { return false }
     let _ = s.globals.remove(name)
-    let _ = s.values.remove(name)
+    let _ = s.values.remove(global_value(name))
     true
 }
 
 /// Whether `e` is known, and is the first value that a global of this type already has.
 fn Scope.has_value(s: Scope, name: str, e: Expr, ty: Type) -> bool {
-    s.known(e) is .Some(value) && s.values.get_cloned_str(s.key(name)) == .Some(value.converted(ty))
+    s.known(e) is .Some(value) && s.values.get_cloned(s.key(name, .Value)) == .Some(value.converted(ty))
 }
 
 /// The value of `e` if that's always the same, where `is_constant` says whether a global is.
@@ -442,7 +455,7 @@ fn Scope.fixed(s: Scope, e: Expr, is_constant: str -> bool) -> Option<Literal> {
     if e.any(
         {
             inner => inner.kind is .Call(_, _)
-                || inner.kind is .Name(name) && !is_constant(name) && !s.values.contains("${s.key(name)}.length")
+                || inner.kind is .Name(name) && !is_constant(name) && !s.values.contains(s.key(name, .Length))
         }
     ) {
         .None
@@ -456,7 +469,7 @@ fn Scope.known(s: Scope, e: Expr) -> Option<Literal> {
     match e.kind {
         .Literal(literal) => .Some(literal.clone())
         .Name(name) =>
-            if s.implied(e.id, name) is .Some(meant) { s.known(meant) } else { s.values.get_cloned_str(s.key(name)) }
+            if s.implied(e.id, name) is .Some(meant) { s.known(meant) } else { s.values.get_cloned(s.key(name, .Value)) }
         .Vector(parts) => {
             let v: [f32; 3] = [0.0, 0.0, 0.0]
             for i in 0..parts.len() {
@@ -468,7 +481,7 @@ fn Scope.known(s: Scope, e: Expr) -> Option<Literal> {
         .Call(callee, arguments) =>
             if s.is_used_file(callee, arguments) { s.known(arguments[0]) } else { s.worked_out(callee, arguments) }
         .Member(Expr { kind: .Name(array), .. }, Expr { kind: .Name("length"), .. }) =>
-            s.values.get_cloned_str("${s.key(array)}.length")
+            s.values.get_cloned(s.key(array, .Length))
         .Member(array, Expr { kind: .Name("length"), .. }) =>
             if s.type_in_globals(array)? is .Array(_, count) { .Some(.Number(count.to_f32())) } else { .None }
         .Cast(ty, value) => .Some(s.known(value)?.converted(s.resolve(ty.view())))
@@ -494,12 +507,11 @@ fn Scope.known(s: Scope, e: Expr) -> Option<Literal> {
         .SizeOf(Expr { kind: .Name(name), .. }) => if s.has_type(name) {
             .Some(s.size_in_bytes(.Named(name.clone())))
         } else {
-            s.values.get_cloned_str("${s.key(name)}.size")
+            s.values.get_cloned(s.key(name, .Size))
         }
         .SizeOf(Expr { kind: .Index(Expr { kind: .Name(name), .. }, _), .. }) => {
-            let key = s.key(name)
             Op.Div.combine(
-                s.values.get_cloned_str("$key.size")?, s.values.get_cloned_str("$key.length")?.converted(.Int)
+                s.values.get_cloned(s.key(name, .Size))?, s.values.get_cloned(s.key(name, .Length))?.converted(.Int)
             )
         }
         _ => .None
