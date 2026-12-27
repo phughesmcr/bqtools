@@ -24,6 +24,7 @@ The settings for what you see. The menu has most of them under **Options**. The 
 | `chase_back`, `chase_right`, `chase_up` | 100, 0, 16 | Where that camera is |
 | `crosshair` | 1 | 1 is a cross, 2 a dot and 0 nothing |
 | `crosshaircolor`, `crosshairalpha`, `scr_crosshairscale` | 0xffffff, 1, 1 | Its colour, how solid it is, and its size |
+| `crosshairsize` | 8 | Its size as FTEQW has it: 16 is twice as large, on top of `scr_crosshairscale` |
 | `r_drawviewmodel` | 1 | Your weapon. 0 hides it, and between 0 and 1 you can look through it |
 | `r_viewmodel_fov` | 90 | The field of view for the weapon, whatever `fov` is. 0 is as `fov`, and so is `cl_gun_fovscale 0` |
 | `cl_gun_x`, `cl_gun_y`, `cl_gun_z` | 0 | How far the weapon is moved to the right, up and ahead |
