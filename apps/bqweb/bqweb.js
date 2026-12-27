@@ -100,9 +100,10 @@ export class Game {
         if (!this.call("put", this.table, path, bytes)) throw new Error(`There's no room for ${path}.`);
     }
 
-    start(mods, level, now) {
+    /// Starts a game. `byTouch` says that the player has only their fingers.
+    start(mods, level, now, byTouch = false) {
         const today = new Date();
-        if (!this.call("start", this.table, mods.join("\n"), level, today / 1000, -60 * today.getTimezoneOffset(), now)) throw new Error(this.why());
+        if (!this.call("start", this.table, mods.join("\n"), level, today / 1000, -60 * today.getTimezoneOffset(), byTouch ? 1 : 0, now)) throw new Error(this.why());
     }
 
     /// Why the game didn't start, or what ended it.
@@ -319,10 +320,10 @@ class Page {
         this.took = 0;
         this.wantsMouse = false;
         this.wantsScreen = false;
-        // A phone or a tablet has no such pointer, unless somebody plugged one in.
-        const hasMouse = matchMedia("(any-pointer: fine)").matches;
-        this.element("by-keys").hidden = !hasMouse;
-        this.element("by-fingers").hidden = hasMouse;
+        // What a phone or a tablet has first of all are fingers.
+        this.isByTouch = matchMedia("(pointer: coarse)").matches;
+        this.element("by-keys").hidden = this.isByTouch;
+        this.element("by-fingers").hidden = !this.isByTouch;
         this.listenToPlayer();
         this.lookForFreeGame();
         this.lookForFilm();
@@ -433,7 +434,7 @@ class Page {
             await new Promise(resolve => requestAnimationFrame(() => setTimeout(resolve)));
             this.sound = await speakers;
             if (this.latest !== start) return;
-            game.start(mods, level, seconds());
+            game.start(mods, level, seconds(), this.isByTouch);
             await this.findCard(game);
             if (this.latest !== start) return;
             this.cupboard = cupboard;
@@ -600,12 +601,17 @@ class Page {
     /// Gets the page ready for fingers, once one has touched it.
     async takeFingers() {
         const { Fingers } = await import("./touch.js");
-        const point = (x, y) => {
+        const move = (name, x, y) => {
             const game = this.game;
-            if (game) this.try(game, () => game.call("point", game.table, x * this.ratio, y * this.ratio, seconds()));
+            if (game) this.try(game, () => game.call(name, game.table, x, y, seconds()));
         };
         const press = place => { for (const kind of [0, 2]) this.key(kind, place); };
-        this.fingers = new Fingers(this.element("touch"), { point, click: () => press("Mouse0"), scroll: way => press(way < 0 ? "WheelUp" : "WheelDown") });
+        this.fingers = new Fingers(this.element("touch"), {
+            aim: (right, down) => move("aim", right, down),
+            point: (x, y) => move("point", x * this.ratio, y * this.ratio),
+            click: () => press("Mouse0"),
+            scroll: way => press(way < 0 ? "WheelUp" : "WheelDown"),
+        });
     }
 
     /// On a phone the browser's own bars take much of the screen. Some let the page fill it, and turn it sideways.

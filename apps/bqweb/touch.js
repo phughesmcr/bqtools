@@ -1,28 +1,18 @@
-// Plays by fingers. They become the buttons and the sticks of a gamepad, so the game learns nothing new. In a menu they point.
+// Plays by fingers. The left thumb and the buttons become a gamepad, and the right thumb is a mouse, so the game learns nothing new.
+// In a menu a finger points.
 
-/// How a gamepad's sticks are read at first, as in pkg/grip/pad.blood and pkg/gamepad/gamepad.blood: the part in the middle that
-/// does nothing, the one at the edge that adds nothing, and how fast a whole stick turns the player, in degrees a second.
+/// How a gamepad's stick is read at first, as in pkg/grip/pad.blood and pkg/gamepad/gamepad.blood: the part in the middle that does
+/// nothing, and the one at the edge that adds nothing.
 const DEAD = 0.175;
 const EDGE = 0.02;
-const FASTEST = [240, 130];
-
-/// The longest that a stick turns the player at once, in seconds.
-const LONGEST_TURN = 0.1;
 
 /// How far the left thumb goes from where it landed before the player walks, and until they run, in pixels of the page.
 const SLACK = 6;
 const REACH = 46;
 
-/// How many degrees a pixel of the right thumb is: few while it aims, and more while it swipes, from so many pixels a second on.
-const AIMING = 0.17;
-const SWIPING = 0.4;
-const SWIPE = 900;
-
-/// How much less that is up and down.
-const FLATTER = 0.7;
-
-/// How long the view may go on after a swipe that was faster than a stick can turn, in seconds.
-const GLIDE = 0.15;
+/// How far a mouse goes for a thumb that goes from one side of the window to the other, in its counts. With `sensitivity 1` each of
+/// them is 0.022 degrees, and all of that turns the player half round.
+const WHOLE_SWIPE = 180 / 0.022;
 
 /// The parts of the window's height at the top and at the bottom where a finger scrolls a menu, and the seconds for each line.
 const SCROLLS = 0.1;
@@ -35,8 +25,6 @@ const COARSEST = 1.25;
 /// A picture that takes longer than this is a slow one, in seconds, and so many pictures are looked at together.
 const SLOW = 1 / 45;
 const PICTURES = 60;
-
-const limit = (value, least, most) => Math.min(Math.max(value, least), most);
 
 /// Where a stick has to stand for the game to make this of it. What it does with a real stick helps a thumb on that, but a
 /// finger on glass needs none of it.
@@ -68,26 +56,8 @@ export class Walk {
     }
 }
 
-/// The right thumb: the view goes as far as the thumb does. A stick says how fast instead, so this one leans for just as long as
-/// that takes.
-export class Look {
-    constructor() { Object.assign(this, { moved: [0, 0], owed: [0, 0] }); }
-
-    move(right, down) { this.moved = [this.moved[0] + right, this.moved[1] + down]; }
-
-    /// Where the stick stands for the next picture, this long after the last one.
-    stick(passed) {
-        const time = limit(passed, 0.001, LONGEST_TURN);
-        const speed = Math.hypot(...this.moved) / time;
-        const degrees = AIMING + (SWIPING - AIMING) * Math.min(speed / SWIPE, 1);
-        const wanted = [this.owed[0] + this.moved[0] * degrees, this.owed[1] + this.moved[1] * degrees * FLATTER];
-        const share = wanted.map((angle, i) => angle / (FASTEST[i] * time));
-        const part = Math.min(1 / Math.hypot(...share), 1);
-        this.moved = [0, 0];
-        this.owed = wanted.map((angle, i) => limit(angle * (1 - part), -FASTEST[i] * GLIDE, FASTEST[i] * GLIDE));
-        return stickFor(share[0] * part, share[1] * part);
-    }
-}
+/// The counts of a mouse for so many pixels of a window that's this wide. The view goes exactly as far as the thumb does.
+export const countsFor = (pixels, width) => pixels / width * WHOLE_SWIPE;
 
 /// How sharp the picture is. If the phone can't keep up, that gets less, a step at a time.
 export class Sharpness {
@@ -107,11 +77,10 @@ export class Sharpness {
 export const scrollAt = share => share < SCROLLS ? -1 : share > 1 - SCROLLS ? 1 : 0;
 
 /// The fingers on the screen, and what's drawn there for them: `place` with a stick, and with buttons that say which bits of a
-/// gamepad they are. `mouse` is what they do in a menu.
+/// gamepad they are. `mouse` is what a mouse would do.
 export class Fingers {
     constructor(place, mouse) {
-        Object.assign(this, { place, mouse, fingers: new Map(), look: new Look(), sharpness: new Sharpness() });
-        Object.assign(this, { tapped: 0, taken: 0, isPlaying: false });
+        Object.assign(this, { place, mouse, fingers: new Map(), sharpness: new Sharpness(), tapped: 0, isPlaying: false });
         this.ring = place.querySelector(".ring");
         this.knob = place.querySelector(".knob");
         const over = place.parentElement;
@@ -143,7 +112,7 @@ export class Fingers {
         if (!finger) return;
         if (finger.walk) finger.walk.move(x, y);
         // The thumb that fires aims too.
-        else if (this.isPlaying) this.look.move(x - finger.x, y - finger.y);
+        else if (this.isPlaying) this.mouse.aim(countsFor(x - finger.x, innerWidth), countsFor(y - finger.y, innerWidth));
         else if (!finger.button) this.mouse.point(x, y);
         Object.assign(finger, { x, y });
     }
@@ -159,14 +128,12 @@ export class Fingers {
 
     get walk() { return [...this.fingers.values()].find(({ walk }) => walk)?.walk; }
 
-    /// What a gamepad would do by now: its buttons as bits, and its sticks.
+    /// What a gamepad would do by now: its buttons as bits, and its sticks. Nothing leans on the right one.
     take(now) {
-        const passed = now - this.taken;
-        this.taken = now;
         const buttons = [...this.fingers.values()].reduce((bits, finger) => bits | finger.bits, this.tapped);
         this.tapped = 0;
         if (!this.isPlaying) this.scroll(now);
-        return { buttons, axes: [...this.walk?.stick() ?? [0, 0], ...this.look.stick(passed)] };
+        return { buttons, axes: [...this.walk?.stick() ?? [0, 0], 0, 0] };
     }
 
     scroll(now) {
@@ -184,7 +151,7 @@ export class Fingers {
     /// Whether the player steers now, or is in a menu. What the fingers held before that is no longer meant.
     follow(isPlaying) {
         if (isPlaying === this.isPlaying) return;
-        Object.assign(this, { isPlaying, look: new Look(), tapped: 0 });
+        Object.assign(this, { isPlaying, tapped: 0 });
         this.fingers.clear();
         this.place.classList.toggle("playing", isPlaying);
         this.draw();

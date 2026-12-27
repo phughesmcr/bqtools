@@ -30,7 +30,7 @@ The game waits when you go to another tab or window. `cl_inactive 1` lets it go 
 
 Hold it sideways. The left thumb is a stick, with its middle where the thumb lands, and the right thumb looks around. There are buttons to fire, to jump, for the next weapon and for the menu. The thumb that fires can aim too: slide it. In a menu, a finger shows a line, and takes it when it goes up.
 
-The fingers are a gamepad to the game, so `joy_sensitivity_yaw`, `joy_invert` and [its other settings](gamepads.md#settings) go for them as well. Typing takes a keyboard.
+The right thumb is a mouse to the game, and the view goes exactly as far as it does. **Mouse speed** in the menu, or [`sensitivity`](controls.md#the-mouse), says how far that is. It begins at 1 on a phone or a tablet, where a swipe over the whole width turns you half round. The left thumb and the buttons are [a gamepad](gamepads.md#settings). Typing takes a keyboard.
 
 The picture has at most two pixels for each of the page's, and gets fewer if the phone can't keep up. In a simulated phone in Chrome, with the processor slowed down six times, Horde had 60 pictures a second. The graphics card was still the Mac's.
 

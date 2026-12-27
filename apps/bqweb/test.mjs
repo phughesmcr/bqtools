@@ -8,7 +8,7 @@ import { readFile } from "node:fs/promises";
 // Older versions of Node take a `.js` for something else than a module, unless it comes like this.
 const load = async name => import(`data:text/javascript,${encodeURIComponent(await readFile(new URL(name, import.meta.url), "utf8"))}`);
 const { Game } = await load("bqweb.js");
-const { Look, Sharpness, Walk, scrollAt, stickFor } = await load("touch.js");
+const { Fingers, Sharpness, Walk, scrollAt, stickFor } = await load("touch.js");
 
 const [wasm, program, level, horde] = await Promise.all(process.argv.slice(2, 6).map(path => readFile(path)));
 const module = await WebAssembly.compile(wasm);
@@ -79,34 +79,50 @@ assert.ok(isNear(eased(thumb.stick())[1], -1) && isNear(thumb.y, 146), "the midd
 thumb.move(100, 192);
 assert.ok(isNear(eased(thumb.stick())[1], 1), "so the way back is short");
 
-// The right thumb: it turns the player in the game itself as far as it should.
-const yaw = () => {
-    press(game, "Backquote", "`");
-    for (const letter of "viewpos") press(game, `Key${letter.toUpperCase()}`, letter);
-    press(game, "Enter");
-    goOn(game, 1);
-    const said = game.text("copy", game.table).match(/setpos .*/g).at(-1);
-    press(game, "Escape");
-    goOn(game, 1);
-    return Number(said.split(" ")[5]);
+// The right thumb, through the page's own listeners and into the game. At first it's half a turn for the width of the window.
+const heard = {};
+const part = { classList: { toggle() {} }, style: {} };
+const place = { ...part, querySelector: () => part, querySelectorAll: () => [], parentElement: { addEventListener: (name, act) => heard[name] = act } };
+Object.assign(globalThis, { innerWidth: 800, innerHeight: 400 });
+const phone = await start();
+phone.start([], "test", now, true);
+goOn(phone, 60);
+const fingers = new Fingers(place, { aim: (right, down) => phone.call("aim", phone.table, right, down, now) });
+fingers.follow(true);
+const touch = (name, x, y, target = { closest: () => null }) => heard[name]({ preventDefault() {}, changedTouches: [{ identifier: 1, clientX: x, clientY: y, target }] });
+const run = line => {
+    press(phone, "Backquote", "`");
+    for (const letter of line) press(phone, letter === " " ? "Space" : `Key${letter.toUpperCase()}`, letter);
+    press(phone, "Enter");
+    goOn(phone, 1);
+    const said = phone.text("copy", phone.table);
+    press(phone, "Escape");
+    goOn(phone, 1);
+    return said;
 };
-/// Turns the player by a thumb that goes so many pixels in each picture, and then lies still.
-const drag = (pixels, pictures) => {
-    const look = new Look();
-    const before = yaw();
-    look.stick(FRAME);
-    for (let i = 0; i < pictures + 30; i++) {
-        if (i < pictures) look.move(pixels, 0);
-        const at = now + FRAME;
-        game.call("pad", game.table, 0, 0, 0, ...look.stick(FRAME), at);
-        goOn(game, 1);
+/// Which way the player looks: down, and to the left.
+const gaze = () => run("viewpos").match(/setpos .*/g).at(-1).split(" ").slice(4, 6).map(Number);
+/// How far to the right and down the player turns for a thumb that goes so far in so many steps.
+const swipe = (right, down, steps, target) => {
+    const [pitch, yaw] = gaze();
+    touch("touchstart", 500, 200, target);
+    for (let i = 1; i <= steps; i++) {
+        touch("touchmove", 500 + right * i / steps, 200 + down * i / steps);
+        goOn(phone, 1);
     }
-    return (before - yaw() + 540) % 360 - 180;
+    const [low, left] = gaze();
+    touch("touchend", 500 + right, 200 + down);
+    goOn(phone, 30);
+    assert.deepEqual(gaze(), [low, left], "nothing runs on after a swipe");
+    return [(yaw - left + 540) % 360 - 180, low - pitch];
 };
-const [slow, back, swipe] = [drag(1, 60), drag(-1, 60), drag(20, 9)];
-assert.ok(isNear(slow, 60 * (0.17 + 0.23 * 60 / 900), 0.5), `60 pixels to aim turned the player by ${slow}`);
-assert.ok(isNear(back, -slow, 0.5), `and as many back by ${back}`);
-assert.ok(isNear(swipe, 72, 1), `a swipe of 180 pixels turned the player by ${swipe}`);
+const turns = (swiped, right, down) => assert.ok(isNear(swiped[0], right, 0.3) && isNear(swiped[1], down, 0.3), `${swiped} instead of ${right}, ${down}`);
+turns(swipe(200, 0, 1), 45, 0);
+turns(swipe(-200, 0, 60), -45, 0);
+turns(swipe(40, 80, 5), 9, 18);
+turns(swipe(-40, -80, 5, { closest: () => ({ dataset: { bit: 7 } }) }), -9, -18);
+run("sensitivity 2");
+turns(swipe(200, 0, 3), 90, 0);
 
 assert.deepEqual([0.05, 0.5, 0.95].map(scrollAt), [-1, 0, 1], "a menu scrolls at its ends");
 const sharpness = new Sharpness();
