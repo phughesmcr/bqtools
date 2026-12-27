@@ -31,7 +31,7 @@ It has `caps: []`, so it can't open a file or reach a speaker. What comes out de
 - **Water muffles**, as much as `Ear.muffled` says, and takes a quarter of a second to get there. Music and what's `is_dry` stay as they are.
 - **Music has no place.** A recording with one channel is on both sides. With more than two, those in the middle and at the back go to the sides that they are nearest to.
 
-A WAV file can have 8 or 16 bits, any rate and any number of channels. It's read here because Blood's `audio` refuses the files of some old mods, and doesn't tell where a loop starts.
+A WAV file can have 8 or 16 bits, any rate and any number of channels. Two are the left and the right, for a sound that has no place or comes from the listener. It's read here because Blood's `audio` refuses the files of some old mods, and doesn't tell where a loop starts.
 
 ## How fast it is
 
@@ -43,6 +43,7 @@ The loudness, the sides and the loops are those of FTEQW and Quake, but:
 
 - **Nothing clicks.** Loudness glides from one piece to the next, and a sound that gives way to another fades out. In the engines both jump.
 - **Music keeps its high notes.** The `Converter` weighs 64 frames for each new one. FTEQW repeats a frame here and there, unless a setting has it draw straight lines.
+- **A sound with two channels has both on each side** if it comes from a place in the level. FTEQW gives each side its own channel there too, so what's to the left loses the right one.
 - **A sound with a pitch keeps it** as it moves. FTEQW's `s_doppler`, which is off by default, changes it.
 - **Many loud sounds at once get squeezed** and not cut off at the top, which would crackle.
 - **The same clip twice at one moment** starts the second time up to a tenth of a second later, as in the engines. Here the delay comes from a fixed seed, so a test always hears the same.
