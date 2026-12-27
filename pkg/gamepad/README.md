@@ -16,7 +16,7 @@ provide { gamepad.Live } {
 
 `read` says what each pad does right now, and there's nothing to open or close. A pad can come and go at any time. It keeps its place as long as it's there, and a new one gets the first that's free. A place without a pad is `.None`, and a fifth pad does nothing. On a Mac, a pad with lights for its number shows it.
 
-A stick is how far it leans to the right and down, each from -1 to 1. `eased` leaves out the middle, where no stick stands quite still, and makes the rest slow near the middle and fast at the edge. The triggers count as buttons, from a fifth of their way on.
+A stick is how far it leans to the right and down, each from -1 to 1. `eased` leaves out the middle, where no stick stands quite still, and makes the rest slow near the middle and fast at the edge, as much as its `exponent` says. The triggers count as buttons, from a fifth of their way on.
 
 `System.shake` moves the motors of the pad at a place for a moment:
 

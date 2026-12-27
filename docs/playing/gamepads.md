@@ -31,7 +31,8 @@ It shows what you have in a ring. Point at a weapon with the right stick and let
 | Setting | Default | |
 |---|---|---|
 | `joy_sensitivity_yaw`, `joy_sensitivity_pitch` | 240, 130 | How fast a stick turns you at the most, in degrees a second |
-| `joy_deadzone` | 0.175 | How far a stick moves before it counts, from 0 to 1 |
+| `joy_deadzone_look`, `joy_deadzone_move` | 0.175 | How far a stick moves before it counts, from 0 to 1 |
+| `joy_exponent`, `joy_exponent_move` | 2 | How slow the stick is near its middle, to look and to walk. At 1 it's even all the way |
 | `joy_invert` | 0 | 1 turns up and down round |
 | `joy_swapmovelook` | 0 | 1 swaps the two sticks |
 | `joy_rumble` | 0.5 | How strongly the gamepad shakes, from 0 to 1. It only does if you used it last |
