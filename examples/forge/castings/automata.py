@@ -8,7 +8,7 @@ from part import BLUED, BRASS, COPPER, GLOW, IRON, PLATE, WOOD, Part, around, ba
 def stoker():
     """The one that feeds the furnace: a boiler on legs, with a bell for a head and a shovel. As high as a man."""
     trunk = Part('trunk', (0, 0, 2))
-    trunk.turned([(6, -2), (8.5, 0), (8.5, 3)], IRON, (0, 0, 0), sides=12)
+    trunk.turned([(6, -2), (8.5, 0), (9.8, 3.4)], IRON, (0, 0, 0), sides=12)
     trunk.turned([(9.5, 3), (12, 9), (12.6, 16), (11.6, 23), (8, 28), (5, 29)], PLATE, (0, 0, 0), sides=12, hidden='foot')
     # Two hoops hold the boiler together. Only the skin has them.
     for z, radius in ((7.6, 11.3), (19.8, 11.9)):
