@@ -8,7 +8,7 @@ One game that never stops, and five changes of its code. [film](film) plays [hor
 4. The game has a camera of its own, and draws eight pictures for each one of the film, so that what moves fast is blurred. The film stops the game's clock for six seconds, and nothing else is slowed or sped up.
 5. Blood's `audio` package plays [the music](film/score.blood) over the sounds of the game.
 
-The player can't die and has shells enough, which are typed at the console before the film starts, as anybody can. The machines sleep at first, which is a line of the code too. Everything else is the game as you get it. It goes the same way each time, as it takes the same steps.
+The player can't die and has shells enough: that's typed at the console before the film starts, as anybody can do. The machines sleep at first, which is a line of the code too. Everything else is the game as you get it. It goes the same way each time, as it takes the same steps.
 
 ## Make it
 
@@ -35,7 +35,7 @@ When you're done, take `"trailer/*"` out again and run `blood pkg lock`.
 ./film video trailer/out/horde 1080 0 3 5 7 9 9.5 13 15 17 19 21 22 27 29 34 36.5 | ffmpeg ...
 ```
 
-To look at a few moments instead, name a folder, a height and some seconds, which writes a `.ppm` picture for each:
+To look at a few moments instead, name a folder, a height and some seconds, from the first to the last. That writes a `.ppm` picture for each:
 
 ```bash
 ./film stills trailer/out/horde trailer/out 1080 0 13.4 22 36
@@ -57,4 +57,4 @@ GitHub doesn't take the first from here. It's uploaded in the repository's setti
 
 ## The fonts
 
-[JetBrains Mono](https://github.com/JetBrains/JetBrainsMono) is under the [SIL Open Font License](fonts/JetBrainsMono-OFL.txt). The `.txt` files in [fonts](fonts) are outlines: [extract.py](fonts/extract.py) took them from the font, and [logo.py](fonts/logo.py) from the project's logo.
+[JetBrains Mono](https://github.com/JetBrains/JetBrainsMono) is under the [SIL Open Font License](fonts/JetBrainsMono-OFL.txt). The `.txt` files in [fonts](fonts) are outlines, a letter in each line: [extract.py](fonts/extract.py) took them from the font, and [logo.py](fonts/logo.py) from the project's logo. Each script says at its top how to run it.

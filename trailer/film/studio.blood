@@ -6,22 +6,39 @@ struct Failed { why: str }
 /// How long the game goes on for before the film starts. The first wave comes after 12 seconds.
 priv const BEFORE: f64 = 20.0
 
-/// Each picture is the light of so many, from while the shutter is open: for half of the time until the next. The
-/// game takes the same steps whether anybody looks or not, so that every run of the film is the same.
+/// How many steps a second it takes until then.
+priv const WARM_RATE: u64 = 72
+
+/// How many seconds the compiler gets to see that a file has changed.
+priv const PATIENCE: f64 = 3.0
+
+/// How fast the player turns to a machine: in a ninth of a second, by about two thirds of what's left.
+priv const TURNS: f64 = 9.0
+
+/// How far from the left edge the texts start, as a part of the picture's width.
+priv const MARGIN: f32 = 0.045
+
+/// Each picture of the film is the light of so many of the game's, taken while the shutter is open: for half of the
+/// time until the next. The game takes the same steps whether anybody looks or not, so that every run of the film is
+/// the same.
 priv const PARTS: u64 = 8
 priv const SHUTTER: f64 = 0.5 / 60.0
 
 struct Studio {
-    s: play.Session
+    session: play.Session
+    /// What waits for a change of the code in `folder`, and compiles it.
     watch: Option<live.Watch>
     folder: str
+    /// How many of the edits are saved by now.
     saved: u64 = 0
     /// The monster that the film starts with.
     hero: play.Pose = play.Pose { place: bsp.ZERO, angles: bsp.ZERO }
+    /// What the game draws, twice as wide and high as the film, and the same in the film's size.
     large: render.Picture
     small: render.Picture
     bytes: Vec<u8> = []
     exposure: Exposure
+    /// The letters of the texts, and those of the name.
     type: Type
     logo: Type
     /// How many seconds the compiler took for the last change.
@@ -32,7 +49,8 @@ struct Studio {
     down: [bool; 6] = [false; 6]
 }
 
-fn Studio.change(mut o: Studio, file: str, old: str, new: str) needs { std.sys.Fs } fails { Failed } {
+/// Saves a file of the code with `new` where `old` is.
+priv fn Studio.change(mut o: Studio, file: str, old: str, new: str) needs { std.sys.Fs } fails { Failed } {
     let path = "${o.folder}/$file"
     let text = std.sys.Fs.read_text(path) catch { _ => fail Failed { why: "can't read $path" } }
     if !text.contains(old) { fail Failed { why: "$file has no $old" } }
@@ -40,11 +58,11 @@ fn Studio.change(mut o: Studio, file: str, old: str, new: str) needs { std.sys.F
 }
 
 /// Has the game go on with the code as it is by now.
-fn Studio.go_on_with_code(mut o: Studio, now: f64)
+priv fn Studio.go_on_with_code(mut o: Studio, now: f64)
     needs { std.sys.Clock, std.sys.Fs, std.sys.Stdio, std.tasks.Tasks, qcvm.Console } fails { Failed }
 {
     let .Some(watch) = o.watch.take() else { return }
-    let live.Report { watch, draft } = watch.look(3.0)
+    let live.Report { watch, draft } = watch.look(PATIENCE)
     o.watch = .Some(move watch)
     let .Some(draft) = move draft else { fail Failed { why: "the code didn't change" } }
     for mistake in draft.mistakes { std.sys.Stdio.eprintln(mistake) }
@@ -52,15 +70,15 @@ fn Studio.go_on_with_code(mut o: Studio, now: f64)
     let orders: std.sync.Channel<Option<engine.Order>> = std.sync.Channel.new(live.ROOM)
     let drafts: std.sync.Channel<engine.Draft> = std.sync.Channel.new(live.ROOM)
     let _ = drafts.try_send(move draft)
-    let _ = o.s.go_on_live(orders, drafts, now)
+    let _ = o.session.go_on_live(orders, drafts, now)
     std.sync.Channel.release(move orders)
     std.sync.Channel.release(move drafts)
     std.sys.Stdio.eprintln("compiled in ${(o.took * 1000.0).round()} ms")
 }
 
 /// Turns the player to the nearest monster that's alive, and rather to one that's in front of the fire.
-fn Studio.fight(mut o: Studio, passed: f64) {
-    let .Some(view) = o.s.client.view.clone() else { return }
+priv fn Studio.fight(mut o: Studio, passed: f64) {
+    let .Some(view) = o.session.client.view.clone() else { return }
     let eye = play.as_bsp(view.camera.eye)
     let best: Option<(f32, bsp.Vec3)> = .None
     for thing in o.living() {
@@ -73,44 +91,45 @@ fn Studio.fight(mut o: Studio, passed: f64) {
     }
     if best is .Some((_, at)) {
         let angles = angles_to(eye, at)
-        let part = 1.0 - std.f64.exp(-9.0 * passed).to_f32()
-        o.s.client.controls.yaw += short_way(angles.y - o.s.client.controls.yaw) * part
-        o.s.client.controls.pitch += (angles.x - o.s.client.controls.pitch) * part
+        let part = 1.0 - std.f64.exp(-TURNS * passed).to_f32()
+        o.session.client.controls.yaw += short_way(angles.y - o.session.client.controls.yaw) * part
+        o.session.client.controls.pitch += (angles.x - o.session.client.controls.pitch) * part
     }
 }
 
 /// Every monster that's alive and can be seen.
-fn Studio.living(o: Studio) -> Vec<play.Pose> {
-    let .Some(view) = o.s.client.view.clone() else { return [] }
+priv fn Studio.living(o: Studio) -> Vec<play.Pose> {
+    let .Some(view) = o.session.client.view.clone() else { return [] }
     [
         play.Pose { place: play.as_bsp(thing.origin), angles: play.as_bsp(thing.angles) }
         for thing in view.things
-        if thing.entity != play.PLAYER && (o.s.game.server.whole(thing.entity, .Health) ?? 0) > 0
+        if thing.entity != play.PLAYER && (o.session.game.server.whole(thing.entity, .Health) ?? 0) > 0
     ]
 }
 
-/// Moves the player's fingers.
-fn Studio.press(mut o: Studio, time: f64, now: f64) needs { std.sys.Fs, qcvm.Console, play.Printed } {
+/// Moves the player's fingers: `time` is the film's, and `now` the game's.
+priv fn Studio.press(mut o: Studio, time: f64, now: f64) needs { std.sys.Fs, qcvm.Console, play.Printed } {
     for i in 0..PRESSES.len() {
         let press = PRESSES[i]
         let is_down = time >= press.from && time < press.to
         if is_down == o.down[i] { continue }
         o.down[i] = is_down
         let key = play.Key { name: .Some(press.key.clone()), code: press.code }
-        o.s.key(if is_down { .Down(key) } else { .Up(press.code) }, now)
+        o.session.key(if is_down { .Down(key) } else { .Up(press.code) }, now)
     }
 }
 
 /// Lets the game go on, up to the start of the film.
 fn Studio.warm_up(mut o: Studio) needs { std.sys.Fs, std.sys.Stdio, qcvm.Console, play.Printed } fails { Failed } {
-    let frames = (BEFORE * 72.0).to_u64()
-    for i in 0..=frames {
-        if i == 72 { for line in FIRST { o.s.commands.add(line, .Player) } }
-        if i + 72 == frames { for line in THEN { o.s.commands.add(line, .Player) } }
-        let now = i.to_f64() / 72.0
-        let _ = o.s.advance(now) catch { error => fail Failed { why: error.message() } }
+    let steps = (BEFORE * WARM_RATE.to_f64()).to_u64()
+    for i in 0..=steps {
+        // A second after the start, and a second before the end.
+        if i == WARM_RATE { for line in FIRST { o.session.commands.add(line, .Player) } }
+        if i + WARM_RATE == steps { for line in THEN { o.session.commands.add(line, .Player) } }
+        let now = i.to_f64() / WARM_RATE.to_f64()
+        let _ = o.session.advance(now) catch { error => fail Failed { why: error.message() } }
     }
-    // The film starts with the one that's nearest to a place.
+    // The film starts with the one that's nearest to a place. All are named, to choose another.
     let nearest: f32 = std.f32.INFINITY
     for monster in o.living() {
         let place = monster.place
@@ -124,7 +143,7 @@ fn Studio.warm_up(mut o: Studio) needs { std.sys.Fs, std.sys.Stdio, qcvm.Console
 }
 
 /// The camera at a time of the film, or nothing while the film shows what the player sees.
-fn Studio.lens(o: Studio, time: f64) -> Option<play.Lens> {
+priv fn Studio.lens(o: Studio, time: f64) -> Option<play.Lens> {
     let stops = [
         Stop { eye: o.place(stop.near, stop.eye), target: o.place(stop.near, stop.target), ..stop } for stop in o.stops
     ]
@@ -158,19 +177,18 @@ fn Studio.take(mut o: Studio, frame: u64, is_shown: bool) -> Vec<u8>
         o.go_on_with_code(BEFORE + played(time))?
         o.saved += 1
     }
-    let is_held = time >= HELD.0 && time < HELD.1
-    if !is_held {
-        if time >= 11.0 { o.fight(1.0 / RATE.to_f64()) }
+    if !is_held(time) {
+        if time >= FIGHTS { o.fight(1.0 / RATE.to_f64()) }
         o.press(time, BEFORE + played(time))
     }
     o.exposure = Exposure.new(o.exposure.width, o.exposure.height)
     for i in 0..PARTS {
         let at = time + SHUTTER * i.to_f64() / PARTS.to_f64()
         let now = BEFORE + played(at)
-        if !is_held { let _ = o.s.advance(now) catch { error => fail Failed { why: error.message() } } }
+        if !is_held(time) { let _ = o.session.advance(now) catch { error => fail Failed { why: error.message() } } }
         if !is_shown { continue }
-        o.s.lens = o.lens(at)
-        let .Some(drawn) = o.s.draw(1.0, now, mut o.large) else { fail Failed { why: "there's no picture" } }
+        o.session.lens = o.lens(at)
+        let .Some(drawn) = o.session.draw(1.0, now, mut o.large) else { fail Failed { why: "there's no picture" } }
         o.large.shrink_into(mut o.small, drawn.tone)
         o.small.rgba_into(render.Tone {}, mut o.bytes)
         o.exposure.add(o.bytes, 1.0 / PARTS.to_f32())
@@ -211,8 +229,8 @@ priv fn Studio.write_code(mut o: Studio, time: f64) {
         let size = std.f32.min(height * 0.10, width * 0.91 / (ADVANCE * letters.to_f32()))
         // It stands above, where the sky and the roofs are quiet and no gun is in the way.
         o.exposure.shade(true, strength)
-        o.exposure.print(mut o.type, path, width * 0.045, height * 0.095, height * 0.036)
-        o.exposure.print(mut o.type, line, width * 0.045, height * 0.115 + size, size)
+        o.exposure.print(mut o.type, path, width * MARGIN, height * 0.095, height * 0.036)
+        o.exposure.print(mut o.type, line, width * MARGIN, height * 0.115 + size, size)
     }
 }
 
@@ -243,9 +261,8 @@ priv fn Studio.write_end(mut o: Studio, time: f64) {
     let (width, height) = (o.exposure.width.to_f32(), o.exposure.height.to_f32())
     let tall = height * 0.62
     o.print_name(std.f64.exp(-1.1 * (time - LOGO)).to_f32(), (width - LOGO_WIDTH * tall) / 2.0, height * 0.36, tall)
-    let claim = "Quake's whole kitchen sink, written in Blood."
-    o.centre(line_of(claim, 0.0, ease(LOGO + 0.5, LOGO + 0.9, time)), 0.76, 0.052)
-    o.centre(line_of("github.com/phughesmcr/bqtools", 0.3, ease(LOGO + 1.0, LOGO + 1.4, time)), 0.87, 0.042)
+    o.centre(line_of(CLAIM, 0.0, ease(LOGO + 0.5, LOGO + 0.9, time)), 0.76, 0.052)
+    o.centre(line_of(ADDRESS, 0.3, ease(LOGO + 1.0, LOGO + 1.4, time)), 0.87, 0.042)
 }
 
 /// Prints the project's name: the splash, and then the letters on it.
@@ -260,7 +277,7 @@ priv fn Studio.print_name(mut o: Studio, heat: f32, left: f32, y: f32, tall: f32
 /// the picture may be cut off.
 fn Studio.sign(mut o: Studio, says: [str; 2]) {
     let (width, height) = (o.exposure.width.to_f32(), o.exposure.height.to_f32())
-    let (left, tall) = (width * 0.045, height * 0.17)
+    let (left, tall) = (width * MARGIN, height * 0.17)
     o.exposure.shade(false, 0.8)
     o.print_name(0.55, left, height * 0.85, tall)
     for i in 0..2 {
