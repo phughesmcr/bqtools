@@ -42,7 +42,7 @@ Your saved games, recordings, screenshots and settings go to `~/.local/share/bqt
 
 ## If you have no Quake
 
-**Horde** is a small game of ours: ten waves of monsters in an arena, with boxes for bodies and no sound. bqwindow offers it on its first page, where Enter starts it. If you built the programs yourself, `sh examples/horde/make.sh` makes it first.
+**Horde** is a small game of ours: ten waves of monsters in an arena, with textures, models and sounds of its own. bqwindow offers it on its first page, where Enter starts it. If you built the programs yourself, `sh examples/horde/make.sh` makes it first.
 
 **[LibreQuake](https://github.com/lavenderdotpet/LibreQuake/releases)** is a free game that takes Quake's place, with levels, monsters and music of its own. Unpack its `lite.zip`, and name the folder that has `id1` in it:
 

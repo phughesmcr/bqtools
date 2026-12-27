@@ -32,7 +32,7 @@ for item in "$root"/examples/horde/b_*.map; do
     "$work/bqlight" "$level.bsp"
     cp "$level.bsp" "$game/maps/"
 done
-cp -R "$work/art/progs" "$game/"
+cp -R "$work/art/progs" "$work/art/sound" "$game/"
 "$work/bqvis" "$work/start.bsp"
 "$work/bqlight" "$work/start.bsp" --extra
 cp "$work/start.bsp" "$work/start.lit" "$game/maps/"

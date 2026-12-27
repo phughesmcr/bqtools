@@ -33,11 +33,11 @@ for app in bqwindow bqclient bqcc bqcvm bqserver bqbsp bqvis bqlight bqlevel bqp
 
 ## Live QuakeC
 
-Save a file of a mod's code, and the game that's running goes on with it, on the same level and from the same moment. This plays [horde](examples/horde/README.md), a mod in Blood. It needs the clone, but no game files. Without those, monsters are red boxes, and there's no sound:
+Save a file of a mod's code, and the game that's running goes on with it, on the same level and from the same moment. This plays [horde](examples/horde/README.md), a mod in Blood. It needs the clone, but no game files, as the first line makes the few that horde has:
 
 ```bash
-./bqbsp examples/horde/arena.map -o arena.bsp
-./bqwindow arena.bsp --live examples/horde
+sh examples/horde/make.sh
+./bqwindow horde/maps/start.bsp --live examples/horde
 ```
 
 In another window, change "The next wave comes in" in `examples/horde/waves.blood` and save it. It shows before each wave. [Live code](docs/modding/live.md) says how to do that with your own mod, in QuakeC or in Blood.
@@ -78,7 +78,7 @@ Quake's own files aren't included. bqwindow finds them where Steam, GOG or Epic 
 ./bqwindow arena.bsp --live examples/horde
 ```
 
-The last line plays it. It needs no Quake, as `--live` compiles the game's code. **bqlevel** looks for mistakes in a finished level, and **bqpack** makes WADs from pictures.
+The last line plays it. It needs no Quake, as `--live` compiles the game's code. The walls are chequered, since the map has no textures beside it: [the guide](docs/mapping/first-level.md) makes those too. **bqlevel** looks for mistakes in a finished level, and **bqpack** makes WADs from pictures.
 
 → [A level, from .map to playing](docs/mapping/first-level.md), and [If you know ericw-tools](docs/mapping/from-ericw-tools.md)
 

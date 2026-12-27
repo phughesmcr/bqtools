@@ -6,16 +6,16 @@ Save a file of a game's code, in QuakeC or in Blood, and the game goes on with i
 
 ## Try it
 
-This plays [horde](../../examples/horde/README.md), a mod in Blood. It needs [the repository](../building.md), but no game files:
+This plays [horde](../../examples/horde/README.md), a mod in Blood. It needs [the repository](../building.md), but no game files, as the first line makes the few that horde has:
 
 ```bash
-./bqbsp examples/horde/arena.map -o arena.bsp && ./bqvis arena.bsp && ./bqlight arena.bsp
-./bqwindow arena.bsp --live examples/horde
+sh examples/horde/make.sh
+./bqwindow horde/maps/start.bsp --live examples/horde
 ```
 
 In another window, change "The next wave comes in" in [waves.blood](../../examples/horde/waves.blood) and save it. It shows before each wave.
 
-Without a game, walls have grey squares, monsters are red boxes with a light front and items yellow ones. There's no sound, and no weapon in your hand. `bqclient` takes the same words, and plays in the terminal. If you have Quake, this looks as it should:
+`bqclient` takes the same words, and plays in the terminal. A level that has no game's files around it works too: its monsters are red boxes with a light front then, its items yellow ones, and there's no sound. If you have Quake, play on one of its levels:
 
 ```bash
 ./bqwindow e1m1 --live examples/horde

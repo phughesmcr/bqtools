@@ -13,7 +13,7 @@ sh examples/horde/make.sh
 ./bqwindow
 ```
 
-Nothing in it is from another game. [forge](../forge) draws the textures by rule: each has a function in [textures.blood](../forge/textures.blood) that says which colour a pixel has. Change one, and run `make.sh` again. If you'd rather draw, [bqpack](../../apps/bqpack/README.md) makes a WAD of any folder of PNGs, which is how `make.sh` does it.
+Nothing in it is from another game: [forge](../forge/README.md) makes the textures, the models and the sounds by rule. Change a number there, and run `make.sh` again. [b_bh25.map](b_bh25.map) and [b_shell0.map](b_shell0.map) are the boxes of health and shells, as each is a small level in Quake.
 
 ## Play it with Quake
 
