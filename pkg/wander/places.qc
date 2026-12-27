@@ -181,7 +181,13 @@ void() func_ladder =
 
 void(entity e, entity to) teleport =
 {
-	setorigin(e, to.origin + '0 0 1');
+	local vector at;
+
+	at = to.origin + '0 0 1';
+	// In Half-Life that's the place for the feet, and not for the middle.
+	if (is_half_life)
+		at_z = at_z - e.mins_z;
+	setorigin(e, at);
 	e.angles = e.v_angle = to.angles;
 	e.fixangle = TRUE;
 	e.velocity = '0 0 0';
