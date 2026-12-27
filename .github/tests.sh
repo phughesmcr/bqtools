@@ -1,8 +1,8 @@
 #!/bin/sh
-# Runs one of four parts of the tests, which take about as long as each other, so that four machines can share them. A new
-# package is in one of the last two parts without being named here.
+# Runs one or more of the four parts of the tests, which take about as long as each other, so that machines can share them.
+# A new package is in one of the last two parts without being named here.
 #
-#     sh .github/tests.sh drawing|levels|programs|games
+#     sh .github/tests.sh [drawing] [levels] [programs] [games]
 set -eu
 
 cd "$(dirname "$0")/.."
@@ -17,14 +17,14 @@ part_of() {
     esac
 }
 
-part=$1
+parts=" $* "
 set --
 for package in bench/package.blood apps/*/package.blood examples/*/package.blood pkg/*/package.blood vendor/*/package.blood; do
     folder=${package%/package.blood}
-    if [ "$(part_of "$folder")" = "$part" ]; then set -- "$@" "$folder"; fi
+    case $parts in *" $(part_of "$folder") "*) set -- "$@" "$folder" ;; esac
 done
 if [ $# -eq 0 ]; then
-    echo "tests.sh: there's no part $part" >&2
+    echo "tests.sh: there's no part$parts" >&2
     exit 1
 fi
 blood test --all-reaching "$@"
