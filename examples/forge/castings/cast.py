@@ -6,7 +6,7 @@ Building horde doesn't need this: what it writes is kept beside it. Run it after
 
 - NAME.obj has a coarse shape for each part that moves by itself. The point `p` of a part is what it turns about.
 - NAME.png is a map of its skin, baked from a fine shape with round edges and rivets. Red is how open a spot is to light,
-  green how much of an edge it is, and blue which material it's of, in steps of 40.
+  green how much of an edge it is, and blue which material it's of, in steps of 32.
 
 Places are as Quake has them: x is ahead, y to the left and z up, in units. Only left limbs are here, as forge mirrors them.
 """
@@ -19,7 +19,7 @@ import bpy
 import numpy
 from mathutils import Matrix, Vector
 
-IRON, PLATE, COPPER, BRASS, GLOW, WOOD, FACE = range(7)
+IRON, PLATE, COPPER, BRASS, GLOW, WOOD, FACE, BLUED = range(8)
 # How many texels wide and high a skin is. The gun is always near, so it has twice as many.
 SIZES = {'stoker': 512, 'scattergun': 1024}
 
@@ -179,7 +179,7 @@ def scattergun():
     """What the player begins with: a gun put together from what lies about in a foundry. Most of it is where the player sees
     it, from behind and above: a small boiler with its fire door, a dial on the left of it and a lever on the right."""
     body = Part('body', (14, 0, -14))
-    body.turned([(2.2, 0), (3.0, 0.7), (3.0, 8.6), (2.2, 9.8)], PLATE, (15, 0, -11.4), way=(1, 0, 0), sides=14, bevel=0.2)
+    body.turned([(2.2, 0), (3.0, 0.7), (3.0, 8.6), (2.2, 9.8)], BLUED, (15, 0, -11.4), way=(1, 0, 0), sides=14, bevel=0.2)
     for x in (16.4, 22.0):
         body.turned([(3.0, 0), (3.3, 0.15), (3.3, 1.0), (3.0, 1.15)], IRON, (x, 0, -11.4), way=(1, 0, 0), sides=14, bevel=0.1, only_fine=True)
         body.rivets([(x + 0.57, 3.3 * math.sin(t), -11.4 + 3.3 * math.cos(t)) for t in (-1.2, -0.72, -0.24, 0.24, 0.72, 1.2)],
@@ -188,6 +188,7 @@ def scattergun():
     back = Vector((-0.62, 0, 0.78)).normalized()
     door = Vector((15.4, 0.3, -8.2))
     body.turned([(1.75, -2.2), (1.75, 0.35), (1.55, 0.6), (1.25, 0.6), (1.25, 0.3)], BRASS, door, way=back, sides=14, bevel=0.1, hidden='foot top')
+    body.turned([(2.15, -2.0), (2.15, 0.1), (1.7, 0.25)], BLUED, door, way=back, sides=14, bevel=0.1, hidden='foot top')
     body.turned([(1.27, 0.1), (1.27, 0.32)], GLOW, door, way=back, sides=14, bevel=0.0, hidden='foot')
     across = Vector((0, 1, 0)).cross(back)
     for off in (-0.6, 0.0, 0.6):
@@ -209,7 +210,7 @@ def scattergun():
     # The barrel is a pipe with a thick lip, and three fins to cool it.
     body.turned([(1.7, 0), (1.55, 15.5)], IRON, (24.4, 0, -10.6), way=(1, 0, 0), sides=12, bevel=0.1, hidden='foot top')
     for i in range(3):
-        body.turned([(2.5 - i * 0.12, 0), (2.5 - i * 0.12, 0.6)], PLATE, (25.4 + i * 1.7, 0, -10.6), way=(1, 0, 0), sides=12, bevel=0.12)
+        body.turned([(2.5 - i * 0.12, 0), (2.5 - i * 0.12, 0.6)], BLUED, (25.4 + i * 1.7, 0, -10.6), way=(1, 0, 0), sides=12, bevel=0.12)
     body.turned([(1.7, 0), (2.4, 0.7), (2.5, 2.2), (2.1, 2.8), (1.45, 2.8), (1.4, 1.2)], BRASS, (39.4, 0, -10.6), way=(1, 0, 0), sides=12, bevel=0.15)
     body.block((40.2, -0.3, -8.3), (41.2, 0.3, -7.2), IRON, bevel=0.1)
     # A copper line brings the gas along the left of the barrel. Straps hold it, and the tube for the shells below.
@@ -263,7 +264,7 @@ def shader(only_stuff):
     stuff.attribute_name = 'stuff'
     share = nodes.new('ShaderNodeMath')
     share.operation = 'MULTIPLY'
-    share.inputs[1].default_value = 40 / 255
+    share.inputs[1].default_value = 32 / 255
     links.new(stuff.outputs['Fac'], share.inputs[0])
     edge = nodes.new('ShaderNodeMath')
     edge.operation = 'SUBTRACT'
@@ -314,7 +315,7 @@ def bake(name, parts, folder):
     stuff = baked(node, coarse, fine, shader(True), 1, size)
     # Eight steps of light are enough, as the ramps have no more, and make the file small.
     pixels = numpy.round(numpy.clip(light, 0, 1) * 7) / 7
-    pixels[:, 2] = numpy.round(stuff[:, 2] * 255 / 40) * 40 / 255
+    pixels[:, 2] = numpy.round(stuff[:, 2] * 255 / 32) * 32 / 255
     pixels[:, 3] = 1
     flat = bpy.data.images.new(name + '_flat', size, size, alpha=False)
     flat.colorspace_settings.name = 'Non-Color'
