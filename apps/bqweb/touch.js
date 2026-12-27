@@ -136,6 +136,7 @@ export class Fingers {
         return { buttons, axes: [...this.walk?.stick() ?? [0, 0], 0, 0] };
     }
 
+    /// Goes on by a line for each finger near an edge. Its `scrolls` is when it last did, or `false` away from the edges.
     scroll(now) {
         for (const finger of this.fingers.values()) {
             const way = finger.button ? 0 : scrollAt(finger.y / innerHeight);
