@@ -1,13 +1,14 @@
 #!/bin/sh
 # Makes all that the trailer shows beside its games: what our programs print, the pictures of the web page, and the
 # foundry of Horde as each tool leaves it. WORK/games has to have links to the games, as trailer/README.md says.
-# Needs Python 3, Node.js, ffmpeg, and a Chrome.
+# Needs Python 3, Node.js, ffmpeg, curl, and a Chrome. It fetches the recordings that the music is played with, about
+# 770 MB.
 #
 #     sh trailer/prepare.sh WORK CHROME
 #
 # CHROME is the program itself. Nothing of this opens a window. The server is at 127.0.0.1.
 set -eu
-[ $# -eq 2 ] || { sed -n '2,9p' "$0"; exit 1; }
+[ $# -eq 2 ] || { sed -n '2,10p' "$0"; exit 1; }
 mkdir -p "$1"
 work=$(cd "$1" && pwd) chrome=$2
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -18,6 +19,18 @@ mkdir -p "$bin" "$work/casts" "$work/code" "$work/reels" "$work/saves"
 for tool in forge mason bqcc bqcvm bqclient bqserver bqpack bqbsp bqvis bqlight; do
     blood build $tool.main -o "$bin/$tool"
 done
+
+echo "The instruments"
+# Each from the address in the list, and only if it's the file that the list means.
+mkdir -p "$work/instruments"
+grep -v '^#' trailer/instruments.txt | while read -r _ _ _ sum from; do
+    name=$(echo "$sum" | cut -c 1-16)
+    [ -f "$work/instruments/$name.wav" ] || echo "$sum $from $name"
+done | (cd "$work/instruments" && xargs -P 8 -L 1 sh -c '
+    curl --silent --show-error --fail --location --proto "=https" --retry 3 --output "$2.part" "$1" &&
+        echo "$0  $2.part" | shasum -a 256 -c - > "$2.log" &&
+        ffmpeg -nostdin -loglevel error -y -i "$2.part" -t 20 -c:a pcm_f32le "$2.new.wav" &&
+        mv "$2.new.wav" "$2.wav" && rm "$2.part" "$2.log" || { echo "cannot use $1" >&2; exit 255; }')
 
 echo "Quake's own program, back to code"
 rm -rf "$work/quake"

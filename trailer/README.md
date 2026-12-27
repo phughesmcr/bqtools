@@ -9,7 +9,7 @@ A minute of what's here: four games in one engine, mods, live coding, the QuakeC
 - **The terminal, the server and the results** are what the programs printed. [record.py](record.py) wrote it down with its times, and [typist.py](typist.py) has what the compiler's language server says after each key. The film adds the windows, and the command where a program was started.
 - **The race** has the times of [docs/reference/speed.md](../docs/reference/speed.md), 60 times slower.
 - **The browser and the phone** are the web page in a Chrome without a window, which [browser.mjs](browser.mjs) plays.
-- **The music** is [written here](film/score.blood) too. Its workshop, gong and bells are recordings, which people have put on Freesound under CC0: [their names](../examples/forge/recordings/CREDITS.md). It plays with the sounds of the games, and none of their music.
+- **The music** is written here too, for a large orchestra and [a workshop](film/score.blood): [its notes](film/orchestra.blood) are text, and [players.blood](film/players.blood) plays them with [recordings of single notes](#the-instruments). The [hall](film/hall.blood) is computed. It plays with the sounds of the games, and none of their music.
 
 Eight moments make each picture, so that what moves fast is blurred.
 
@@ -41,7 +41,7 @@ sh trailer/prepare.sh WORK CHROME
 sh trailer/make.sh WORK 1080 bqtools-trailer.mp4
 ```
 
-`prepare.sh` runs the programs that the film shows. `make.sh` films five cuts at once, mixes the sound and joins them. It takes a while: try 360 instead of 1080 first. With the numbers of a first and a last cut at its end, it films only those again.
+`prepare.sh` fetches the instruments and runs the programs that the film shows. `make.sh` films five cuts at once, mixes the sound and joins them. It takes a while: try 360 instead of 1080 first. With the numbers of a first and a last cut at its end, it films only those again.
 
 To look at a few moments instead, name a folder, a height and some seconds. That writes a `.ppm` picture for each, without the sparks and flashes of what happened just before:
 
@@ -82,6 +82,17 @@ GitHub doesn't take the first from here. It's uploaded in the repository's setti
 ## When the game changes
 
 [The tests](film/film_tests.blood) fail when a line that the film changes is no longer in Horde's code, or when the docs have other times for the race. Any other change of the code, the level or a shot changes what happens as well, so look at the stills again, and at where the camera is.
+
+## The instruments
+
+[instruments.txt](instruments.txt) has the address and the SHA-256 of each recording, and who plays it. None of them is in this repository: `prepare.sh` fetches them, about 770 MB. All are under [CC0](https://creativecommons.org/publicdomain/zero/1.0/), so nobody has to be named, but these people made the sound of it:
+
+- [VSCO 2: Community Edition](https://versilian-studios.com/vsco-community/) by Versilian Studios: strings, brass and a harp. Sam Gossner and Simon Dalzell recorded it, and Elan Hickler of Soundemote cut the samples. The files are from [its repository](https://github.com/sgossner/VSCO-2-CE).
+- [Versilian Community Sample Library](https://github.com/sgossner/VCSL) by Versilian Studios: timpani, a concert bass drum, gongs, cymbals, bells, chimes, a vibraphone and an anvil.
+- [Big Rusty Drums](https://github.com/sfzinstruments/karoryfer.big-rusty-drums) by Karoryfer Samples: the toms, and a snare and a crash far off.
+- [Legato vocal tutorial](https://github.com/sfzinstruments/legato_vocal_tutorial) by Karoryfer Samples: the men's voices.
+
+The workshop, its gong and its bell are [the forge's recordings](../examples/forge/recordings/CREDITS.md), which people have put on Freesound under CC0.
 
 ## The fonts
 
