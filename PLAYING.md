@@ -212,7 +212,6 @@ The console then says what the others have to type, such as `connect 192.168.1.5
 | `maxspectators 2` | How many can [watch](#watching), up to 16. The default is 8 |
 | `status`, `kick NAME` | Say who is here, and show somebody out |
 | `listen 0` | Let nobody else in. Guests who are here stay |
-| `hostname "Ann's arena"` | What your game is called in the lists of others, from the next one on. By default it has your name |
 | `port 26005` | Where others join, from the next game on |
 | `sv_cheats 1` | Let everyone use `god`, `give` and the like |
 | `sv_downloads 1` | Give guests the levels, models and skins that they lack. The files of the games that people buy [stay with you](pkg/engine/README.md#what-a-guest-may-have) |
@@ -336,9 +335,9 @@ The key `` ` `` opens it, under Escape on most keyboards. It takes commands, set
 
 A key that begins with `+`, such as `+forward`, counts for as long as it's down. Some mods use `+use` and `+button3` to `+button8`. The mouse has `MOUSE1` to `MOUSE5`, `MWHEELUP` and `MWHEELDOWN`. [console](pkg/console/README.md#the-language) has the rest of the language, with `if`, `in` and `$fov`.
 
-**What you change stays**: when you quit, the game keeps your keys, your aliases and the settings on this page, whether you changed them in the menu or typed `fov 110`. A few start afresh, such as `coop` and `sv_gamespeed`. `seta NAME VALUE` keeps any other setting too, and `saveconfig` writes all of it at once. If there's an `autoexec.cfg` among your saves or in the game's folder, it runs after the config.
+**To keep a setting**, change it in the menu, or type `seta fov 110` and then `saveconfig`. That keeps your keys and aliases as well. If there's an `autoexec.cfg` among your saves or in the game's folder, it runs after the config.
 
-**A config from another engine** works as far as we have its commands. It passes over what QuakeSpasm, Ironwail and FTEQW write there by themselves, and the console names the rest that we lack. `exec NAME` runs one. Some settings go by their other names too, such as `cl_alwaysrun`, `host_maxfps`, `vid_gamma` and `show_fps`.
+**A config from another engine** works as far as we have its commands, and the console names those that we lack. `exec NAME` runs one. Some settings go by their other names too, such as `cl_alwaysrun`, `host_maxfps`, `vid_gamma` and `show_fps`.
 
 ## The view
 
@@ -382,7 +381,6 @@ A key that begins with `+`, such as `+forward`, counts for as long as it's down.
 | Setting | Default | |
 |---|---|---|
 | `r_dynamic` | 1 | Whether shots, rockets and explosions light up what's around them |
-| `r_flatlightstyles` | 0 | 1 keeps the lamps of a level from flickering: each is as bright as it is on average |
 | `gl_flashblend` | 0 | 1 shows those lights as balls instead, as the first GLQuake did |
 | `r_shadows` | 0 | How dark the shadow under a monster or an item is, from 0 to 1 |
 | `r_noshadow_list` | bolts and lasers | Models without one, with commas between their names |
@@ -396,7 +394,6 @@ A key that begins with `+`, such as `+forward`, counts for as long as it's down.
 | `r_wateralpha` | 1 | How much water hides, from 0 to 1, in levels that are made for it and don't say it themselves |
 | `r_slimealpha`, `r_lavaalpha`, `r_telealpha` | 0 | The same for slime, lava and teleporters. 0 is as `r_wateralpha` |
 | `gl_polyblend`, `gl_cshiftpercent` | 1, 100 | Whether the view gets a tint under water, after a hit and with powers, and how strong that is |
-| `gl_cshiftpercent_contents`, `gl_cshiftpercent_damage`, `gl_cshiftpercent_bonus`, `gl_cshiftpercent_powerup` | 100 | The same for each kind alone: under water, after a hit, for what you pick up, and with powers |
 | `con_notifytime`, `scr_centertime` | 3, 2 | How many seconds a message stays, and a text in the middle |
 | `scr_showfps`, `scr_showspeed` | 0 | 1 shows how many pictures there are in a second, or how fast you go |
 | `scr_clock` | 0 | 1 shows the time in the level, and 2 the time of day |
