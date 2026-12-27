@@ -197,6 +197,8 @@ let spark = render.Speck { place, colour: 111, strength: 0.5 }
 renderer.draw(world, render.Scene { camera, time, specks: [spark] }, mut picture)
 ```
 
+With `is_soft`, a speck has a soft edge and is drawn out along its `tail`. If its colour is as bright as fire, it glows, brightest in its middle. Blood and dust stay dull.
+
 A sheet is a triangle that a program made, such as a piece of a beam or a trail. A film is its picture, whose texels each say how much they hide. Nothing lights a sheet:
 
 ```text
@@ -251,6 +253,7 @@ In pictures of the same place from FTEQW, with `gl_texturemode nn` and `gl_specu
 - **With a light grid**, a monster is darker on the side away from the light than FTEQW makes it: that has down to a seventh of what the bright side gets, and in FTEQW a third. The way to the light is also where the grid gets brighter.
 - **The light of an explosion** is round and gets weaker all the way to its end, casts no shadows, and only falls on the side of a wall that faces it. In FTEQW it has shadows, unless `r_shadow_realtime_dlight` is 0.
 - **A speck in view always has a pixel.** In a small picture, FTEQW's can vanish.
+- **Specks can be soft and glow.** Quake's are squares, and FTEQW's are flat and round, or whatever a script says.
 - **A sprite that is rolled** is turned by as many degrees as its angle says. FTEQW takes the degrees for radians, and Quake didn't.
 - **In a level without light**, monsters look as they were painted. In FTEQW they are half black.
 

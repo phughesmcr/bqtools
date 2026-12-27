@@ -1,21 +1,27 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Follows p_classic.c in FTEQW. Copyright id Software and others: see COPYRIGHT.
 
-/// Particles: small round dots, for sparks, blood, smoke and splashes. They come last, over all that was coloured.
+/// Particles: small dots, for sparks, blood, smoke and splashes. They come last, over all that was coloured.
 namespace render
 
 /// A speck that is in the picture.
 @derive(Copy, Eq)
 pub struct Disc {
-    /// The column and the row that its middle is in.
+    /// The column and the row that its middle is in. A soft one can also be between two.
     pub column: f64
     pub row: f64
     /// How far it reaches from the middle of that pixel to each side, and up and down.
     pub half_width: f64
     pub half_height: f64
+    /// How far it's drawn out to the side and down, in parts of those two. It gets thinner and fainter on the way.
+    pub tail: [f32; 2]
     pub nearness: f32
     pub strength: f32
     pub colour: u32
+    /// The colour of its middle.
+    pub heart: u32
+    /// How sharp its edge is. At 1 it gets fainter all the way from the middle, and at 2 from half way on.
+    pub sharpness: f32
     /// Where it comes among the veils, if there are any.
     pub order: u32
 }
@@ -26,6 +32,18 @@ priv const HALF: f64 = 0.375
 /// How much wider one gets for each unit ahead, in parts of its width and of the picture's. So those far away don't
 /// vanish.
 priv const GROWTH: f64 = 0.002
+
+/// How sharp the edge of a flat one is, of a soft one, and of one that glows as much as any.
+priv const FLAT: f32 = 1.0e6
+priv const SOFT: f32 = 2.0
+priv const GLOWING: f32 = 1.0
+
+/// How much wider a soft one is than a flat one, as its edge hardly shows, and how much more so if it glows.
+priv const SOFTENING: f32 = 1.25
+priv const HALO: f32 = 0.45
+
+/// The least half of the width of a soft one, in pixels. A smaller one would flicker on its way from pixel to pixel.
+priv const SMALLEST: f64 = 1.25
 
 /// Adds a speck to the plan, if it's in the picture.
 fn Renderer.add_speck(mut r: Renderer, world: World, speck: Speck, view: View, width: u64, height: u64) {
@@ -40,59 +58,119 @@ fn World.disc_of(
     let place = view.from_eye(speck.place)
     if !(place.z >= view.nearest) || !(speck.strength > 0.0) { return .None }
     let middle = view.dot_at(place)
+    let own = world.colours[speck.colour.to_u64()]
+    let glow = if speck.is_soft { glow_of(own) } else { 0.0 }
     let half_width = HALF * (view.pixels_x / place.z + width.to_f64() * GROWTH)
-    let colour = world.colours[speck.colour.to_u64()]
+    if speck.is_soft { half_width = std.f64.max(half_width * (SOFTENING + glow * HALO).to_f64(), SMALLEST) }
+    let (rim, heart) = if glow > 0.0 { burning(own, glow) } else { (own, own) }
     let disc = Disc {
-        column: middle.x.floor(), row: middle.y.floor(), half_width,
-        half_height: half_width * view.pixels_y / view.pixels_x, nearness: (1.0 / place.z).to_f32(),
-        strength: std.f32.min(speck.strength, 1.0)
-        colour: if fog is .Some(haze) { haze.over_one(colour, place) } else { colour }
-        order,
+        column: if speck.is_soft { middle.x - 0.5 } else { middle.x.floor() }
+        row: if speck.is_soft { middle.y - 0.5 } else { middle.y.floor() }
+        half_width, half_height: half_width * view.pixels_y / view.pixels_x, tail: [0.0; 2],
+        nearness: (1.0 / place.z).to_f32(), strength: std.f32.min(speck.strength, 1.0)
+        colour: if fog is .Some(haze) { haze.over_one(rim, place) } else { rim }
+        heart: if fog is .Some(haze) { haze.over_one(heart, place) } else { heart }
+        sharpness: if speck.is_soft { SOFT + (GLOWING - SOFT) * glow } else { FLAT }, order,
     }
-    if touches(disc.column, half_width, width) && touches(disc.row, disc.half_height, height) {
-        .Some(disc)
-    } else {
-        .None
+    let behind = view.from_eye(speck.place.add(speck.tail))
+    if speck.is_soft && speck.tail != bsp.ZERO && behind.z >= view.nearest {
+        let end = view.dot_at(behind)
+        disc.tail = [((end.x - middle.x) / half_width).to_f32(), ((end.y - middle.y) / disc.half_height).to_f32()]
     }
+    let ((left, right), (top, bottom)) = (disc.sides(), disc.ends())
+    if right >= 0.0 && left < width.to_f64() && bottom >= 0.0 && top < height.to_f64() { .Some(disc) } else { .None }
 }
 
-/// Whether some of what reaches `half` to each side of `middle` is from 0 to before `count`.
-priv fn touches(middle: f64, half: f64, count: u64) -> bool { middle + half >= 0.0 && middle - half < count.to_f64() }
+/// From where to where it reaches from side to side.
+fn Disc.sides(d: Disc) -> (f64, f64) { reach(d.column, d.half_width, d.tail[0]) }
 
-/// The first pixel from `half` before `middle` to `half` after it, and the one after the last. All of them are from
-/// `low` to before `high`.
-@inline
-priv fn reach(middle: f64, half: f64, low: u64, high: u64) -> (u64, u64) {
-    let (first, last) = (middle - half.floor(), middle + half.floor() + 1.0)
+/// The same up and down.
+fn Disc.ends(d: Disc) -> (f64, f64) { reach(d.row, d.half_height, d.tail[1]) }
+
+priv fn reach(middle: f64, half: f64, tail: f32) -> (f64, f64) {
+    let end = middle + tail.to_f64() * half
+    (std.f64.min(middle, end) - half, std.f64.max(middle, end) + half)
+}
+
+/// How bright the strongest part of the colour gets in the middle of a spark, and how much white comes on top.
+priv const HEAT: f32 = 340.0
+priv const PALER: f32 = 30.0
+
+/// How much a colour glows, from 0 to 1. Fire does, and so does all that shines in the dark. Blood is too dark for it,
+/// and dust and smoke are grey.
+priv fn glow_of(colour: u32) -> f32 {
+    if colour != HOLE && colour >> 24 > 0 { return 1.0 }
+    let (red, green, blue) = (colour & 255, colour >> 8 & 255, colour >> 16 & 255)
+    let (most, least) =
+        (std.num.max(red, std.num.max(green, blue)).to_f32(), std.num.min(red, std.num.min(green, blue)).to_f32())
+    std.f32.clamp((most - 128.0) / 32.0, 0.0, 1.0) * std.f32.clamp((most - least) / 100.0, 0.0, 1.0)
+}
+
+/// The two colours of a spark, at its edge and in its middle. The edge is of a deeper colour, and the middle nearly
+/// white, as in a camera that gets too much of its light.
+priv fn burning(colour: u32, glow: f32) -> (u32, u32) {
+    let own = unpacked(colour)
+    let most = std.f32.max(
+        std.simd.f32x4.lane(own, 0), std.f32.max(std.simd.f32x4.lane(own, 1), std.simd.f32x4.lane(own, 2))
+    )
+    let (deep, bright) = (own * own * fours(1.0 / most), own * fours(HEAT / most) + fours(PALER))
     (
-        std.f64.clamp(first, low.to_f64(), high.to_f64()).to_u64(),
-        std.f64.clamp(last, low.to_f64(), high.to_f64()).to_u64()
+        packed(own + (deep - own) * fours(glow)),
+        packed(own + (std.simd.f32x4.min(bright, fours(255.0)) - own) * fours(glow))
     )
 }
 
-/// Colours what a band shows of a speck. It always has at least the pixel that its middle is in.
+/// The first pixel of those from one place to another, and the one after the last. All of them are from `low` to
+/// before `high`.
+@inline
+fn pixels_in(ends: (f64, f64), low: u64, high: u64) -> (u64, u64) {
+    (
+        std.f64.clamp(ends.0.ceil(), low.to_f64(), high.to_f64()).to_u64(),
+        std.f64.clamp(ends.1.floor() + 1.0, low.to_f64(), high.to_f64()).to_u64()
+    )
+}
+
+/// Colours what a band shows of a speck. A flat one always has at least the pixel that its middle is in.
 ///
 /// It leaves the nearness of the pixels as it is, or what is seen through it would be gone for the next one.
 priv fn fill_disc(disc: Disc, band: Band, mut to: [Eight]) {
-    let colour = unpacked(disc.colour)
-    let strength = fours(disc.strength)
-    let (top, bottom) = reach(disc.row, disc.half_height, band.top, band.bottom)
+    let (top, bottom) = pixels_in(disc.ends(), band.top, band.bottom)
+    if top >= bottom { return }
+    let (from, end) = pixels_in(disc.sides(), band.columns.from.to_u64(), band.columns.to.to_u64())
+    let covered = Span { from: from.to_u32(), to: end.to_u32() }
+    if covered.is_empty() { return }
+    let colour = Lights.even(unpacked(disc.colour))
+    let hotter = Lights.even(unpacked(disc.heart) - unpacked(disc.colour))
+    let one = eights(1.0)
+    let step = (1.0 / disc.half_width).to_f32()
+    let (tail_x, tail_y) = (disc.tail[0], disc.tail[1])
+    let length = tail_x * tail_x + tail_y * tail_y
+    // A short tail hardly fades or gets thinner, or a slow speck would have no back.
+    let wanes = std.f32.min(length.sqrt() / 2.0, 1.0)
+    // How much further along the tail a place is, for each part that it's further to the side or down.
+    let (along_x, along_y) = if length > 0.0 { (tail_x / length, tail_y / length) } else { (0.0f32, 0.0f32) }
     for y in top..bottom {
-        let up = (y.to_f64() - disc.row) / disc.half_height
-        let (from, end) = reach(
-            disc.column, disc.half_width * (1.0 - up * up).sqrt(), band.columns.from.to_u64(), band.columns.to.to_u64()
-        )
-        let covered = Span { from: from.to_u32(), to: end.to_u32() }
+        let down = ((y.to_f64() - disc.row) / disc.half_height).to_f32()
         for i in covered.eights() {
             let at = (y - band.top) * band.eights + i
-            let shows = std.simd.boolx8.to_array(covered.lanes(i * EIGHT) & (eights(disc.nearness) > to[at].nearness))
-            let colours = std.simd.u32x8.to_array(to[at].colours)
-            for lane in 0..EIGHT {
-                if !shows[lane] { continue }
-                let below = unpacked(colours[lane])
-                colours[lane] = packed(below + (colour - below) * strength)
-            }
-            to[at].colours = std.simd.u32x8.from_array(colours)
+            let below = to[at].colours
+            let shows = covered.lanes(i * EIGHT) & (eights(disc.nearness) > to[at].nearness)
+            if !std.simd.boolx8.any(shows) { continue }
+            let start = (((i * EIGHT).to_f64() - disc.column) / disc.half_width).to_f32()
+            let aside = eights(start) + columns() * eights(step)
+            let along = std.simd.f32x8.clamp(aside * eights(along_x) + eights(down * along_y), 0.0, 1.0)
+            let (off_x, off_y) = (aside - along * eights(tail_x), eights(down) - along * eights(tail_y))
+            // At the end of a long tail it's a quarter as wide.
+            let thinner = one / (one - along * eights(0.75 * wanes))
+            let inside = one - (off_x * off_x + off_y * off_y) * thinner * thinner
+            let cover = std.simd.f32x8.clamp(inside * eights(disc.sharpness), 0.0, 1.0)
+            let fading = one - along * eights(wanes)
+            let share = cover * cover * fading * fading
+            let paint = colour.plus(hotter, share * share)
+            let strength = share * eights(disc.strength)
+            let laid = laid_over(below, paint.red, strength, 0) | laid_over(below, paint.green, strength, 8)
+                | laid_over(below, paint.blue, strength, 16) | wholes(OPAQUE)
+            to[at].colours = std.simd.u32x8.select(shows & (inside >= eights(0.0)), laid, below)
         }
     }
 }

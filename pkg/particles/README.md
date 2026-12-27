@@ -6,8 +6,10 @@ The sparks, blood, smoke and splashes of a level of Quake, and how they move. It
 let dust = particles.Particles.new(seed)
 dust.explode(place)                                // a rocket goes off
 dust.advance(seconds)                              // time passes, and some of them go
-dust.each { place, colour, strength => specks.push(render.Speck { place, colour, strength }) }
+dust.each { mote => specks.push(render.Speck { place: mote.place, colour: mote.colour, strength: mote.strength }) }
 ```
+
+A mote also has a `tail`, the way back to where it was a moment ago, and its `vigour`, which goes down to 0 before it's gone. A renderer that draws soft specks can use both.
 
 It knows nothing of a server. These are the calls for what one sends:
 
@@ -31,4 +33,5 @@ The numbers and the colours are Quake's. There can be 8192 at once, four times a
 - **The number of frames a second changes nothing.** A particle keeps how it started, and its age says where it is. Quake and FTEQW move it a little in every frame, so a spark flies further on a slow computer.
 - **The same seed gives the same particles.**
 - **Smoke and the parts of an explosion live until their last colour has faded.** FTEQW keeps them for 2 and 5 seconds, though nobody sees them by then.
+- **A particle can fade before it's gone.** `vigour` says how much of it is left. In Quake they are there in full until they vanish.
 - **Hexen II's snow keeps its size, falls straight, and is gone when it's down.** In the original its flakes sway, some are larger, and they lie on the floor for a moment.
