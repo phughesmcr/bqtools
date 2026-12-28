@@ -98,10 +98,21 @@ You don't need to know Quake.
 
 → [A tour of the code](docs/developing/tour.md), and [how to help](CONTRIBUTING.md)
 
-## Licence and thanks
+## Thanks
 
-[GPL](LICENSE), version 2 or later. [COPYRIGHT](COPYRIGHT) lists whose work this follows.
+People have kept Quake alive for thirty years by giving their work away with its source. We learnt from it what Quake does, down to its oddities, and translated much of it to Blood. Have a look at what they make:
 
-Thanks to id Software for releasing [Quake](https://github.com/id-Software/Quake) and [its tools](https://github.com/id-Software/Quake-Tools), to Raven Software for releasing Hexen II, and to those behind [Hammer of Thyrion](https://github.com/sezero/uhexen2), [FTEQW](https://github.com/fte-team/fteqw), [Ironwail](https://github.com/andrei-drexler/ironwail), [QuakeSpasm](https://github.com/sezero/quakespasm), FitzQuake, [gmqcc](https://github.com/graphitemaster/gmqcc), [QuakeC-releases](https://github.com/maddes-b/QuakeC-releases), [blood-qbsp](https://github.com/gsimone/blood-qbsp), [bloodmpeg](https://github.com/HarjjotSinghh/bloodmpeg) by Harjot Singh Rana, and [Blood](https://github.com/anomalyco/blood).
+- **The games.** id Software released the source of [Quake](https://github.com/id-Software/Quake), of [its tools](https://github.com/id-Software/Quake-Tools), of Quake II and of [the 2021 re-release](https://github.com/id-Software/quake-rerelease-qc). Raven Software did so for Hexen II. [QuakeC-releases](https://github.com/maddes-b/QuakeC-releases) keeps each version of Quake's own QuakeC.
+- **The engines.** [FTEQW](https://github.com/fte-team/fteqw), by Spike and its team, is our measure for what a mod can do. We also follow [DarkPlaces](https://github.com/xonotic/darkplaces) by LadyHavoc, [QuakeSpasm](https://github.com/sezero/quakespasm), John Fitzgibbons' FitzQuake that it comes from, and Andrei Drexler's [Ironwail](https://github.com/andrei-drexler/ironwail). For QuakeWorld there are [ezQuake](https://github.com/QW-Group/ezquake-source) and [mvdsv](https://github.com/QW-Group/mvdsv), for Hexen II [Hammer of Thyrion](https://github.com/sezero/uhexen2), and for Quake II [q2repro](https://github.com/Paril/q2repro).
+- **The tools.** [ericw-tools](https://github.com/ericwa/ericw-tools), by Eric Wasylishen and before him Kevin Shanahan, is what our tools for levels follow and are compared with. [TrenchBroom](https://trenchbroom.github.io) is the editor that we use them in. We measure our compiler against [gmqcc](https://github.com/graphitemaster/gmqcc), by Dale Weiler and Wolfgang Bumiller, and make textures as Andrew Apted's QPakMan does.
+- **The levels and mods.** [LibreQuake](https://github.com/lavenderdotpet/LibreQuake) is a free game for everybody, and we have Quake's colours from its files. Arcane Dimensions, [Copper](http://www.lunaran.com/copper/), Quoth and the two mission packs, by Hipnotic and Rogue, are what we try our programs on.
+- **The sounds.** Horde's are mixed from [recordings of 33 people](examples/forge/recordings/CREDITS.md) on Freesound.
+- **Blood.** [Blood](https://github.com/anomalyco/blood) itself, of course, with the packages that come with it. Parts of our level compiler follow [blood-qbsp](https://github.com/gsimone/blood-qbsp) by Gianmarco, and [bloodmpeg](https://github.com/HarjjotSinghh/bloodmpeg) by Harjot Singh Rana decodes the music. On Linux, [wgpu-native](https://github.com/gfx-rs/wgpu-native) draws the window.
+
+Did we forget you, or get something wrong? [Tell us](https://github.com/phughesmcr/bqtools/issues), and we'll put it right.
+
+## Licence
+
+[GPL](LICENSE), version 2 or later. [COPYRIGHT](COPYRIGHT) lists whose work this follows, and under which licences.
 
 Quake is a trademark of its owner. This project isn't connected with or endorsed by id Software, Bethesda or ZeniMax.
