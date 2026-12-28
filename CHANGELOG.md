@@ -13,11 +13,19 @@ A version of repairs. We read most of the code again, and tried damaged and host
 - What a server can have waiting on your machine is limited by its size.
 - A short config can't take all of the memory any more, and a mod that sprays thousands of millions of particles doesn't stall the game.
 - A level for Hexen II that you drop alone on the web page finds its own game.
+- A recording or a server that says you see through the world's eyes no longer stops the game, and neither does a title whose recordings are over at once.
+- In split screen, the first player keeps their place when another one starts a level for fewer.
+- A setting that's no number, as a mod can write it, no longer changes the window for ever or holds up the picture in a terminal.
+- A gamepad that was unplugged while it asked to play along can be the first player's again.
 
 **For those who run a server.**
 
 - What waits to be read is counted for each player, so that nobody can fill the queue and get the others dropped.
 - The server writes each change of a thing once for a player with QuakeWorld's protocol, and builds the list of scores only when it has changed.
+- One packet of a QuakeWorld player counts as one move, as on other servers, and skins that players name have 16 MiB together.
+- `ban` with an address bans that address, also if somebody plays who is called like it.
+- Words from a map, a PAK or a game are printed so that they can't tell your terminal what to do.
+- Players who are refused get the whole reason, and one of Hexen II stays one when they join again without the server's program.
 
 **For modders.**
 
@@ -27,11 +35,12 @@ A version of repairs. We read most of the code again, and tried damaged and host
 - `bqcvm` turns programs with structs, arrays or `-O` from `bqcc` back into source that compiles, with calls in the order that they had.
 - `bqcvm run` takes a function or a field by its name, and keeps all of a number with 64 bits.
 - A limit on the work of a program also counts `memalloc`, `hash_get`, `coredump` and `tracetoss`. Texts of `calltimeofday` are freed.
+- A program for the client can make a picture anew in every frame. After 256 MiB of them, there were only empty ones before.
 
 **For mappers.**
 
 - `bqbsp --subdivide` with less than 48 no longer hangs on some sides, and something that turns around a far-off target no longer stops `bqbsp`.
-- `bqbsp` and `bqlight` take a map's WADs from the same key, and the message about a level that's too large names the block that is.
+- `bqbsp`, `bqlight` and the game take a map's WADs from the same key, and the message about a level that's too large names the block that is.
 - `bqlight` refuses to compare levels for different games, and a level without models, with a reason. `bqvis` leaves notes alone that can't be right, and refuses a damaged `.prt` rather than ask for all of the memory.
 - `bqlevel decompile` takes seconds for a floor of very many tiles, and not minutes.
 
