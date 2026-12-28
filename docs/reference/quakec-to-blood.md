@@ -81,7 +81,7 @@ pub fn func_pump(mut w: World, me: qc.Entity) {
 | `float` | `f32`; `bool` or `u32` if every use in the whole program agrees; `qc.Solid` and the like for the engine's own |
 | `FL_*`, `EF_*`, `CONTENT_*` | `qc.FL_ONGROUND` |
 | id's `SOLID_*`, `MOVETYPE_*`, `DAMAGE_*`, `CHAN_*`, `ATTN_*`, `MSG_*` and `MOVE_*` | `.Trigger`, a variant of the enum in `qc`. A game's own, such as `DAMAGE_AXE`, stays a number |
-| `self.state = self.solid; self.solid = self.state;` | `w.ents[me].state = w.ents[me].solid.number()`, and `qc.Solid.of(w.ents[me].state)` back |
+| `self.state = self.solid; self.solid = self.state;` | `w.ents[me].state = w.ents[me].solid.number()`, and `qc.Solid.from_number(w.ents[me].state)` back |
 | `sound (self, 6, "fan.wav", 1, 0.5)` | `w.engine.sound(me, "fan.wav", channel: .Custom(6.0), attenuation: .Custom(0.5))` |
 | `self.solid > SOLID_TRIGGER` | `w.ents[me].solid is .Bbox \| .Slidebox \| .Bsp` |
 | `void() run1 = [$run1, run2] { .. };` | `w.animate(me, RUN, run2)`, with a constant for the first frame of each animation |
