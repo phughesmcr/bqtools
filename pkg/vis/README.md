@@ -10,6 +10,8 @@ let openings = vis.find_openings(level, .Clear)?   // or finds them in the level
 
 let solver = vis.Solver.new(openings, 4000000000)? // works out what can be seen from where, in up to 4 GB
 while solver.step() {}                             // one round of it. `solver.progress()` says how far it is
+let notes = solver.notes()                         // what it has found so far, as bytes to keep
+solver.go_on_from(notes)                           // a new solver goes on from there, with the same answer in the end
 let visible = solver.finish()
 
 visible.sees(12, 40)                               // whether you see leaf 40 from leaf 12
@@ -17,9 +19,6 @@ visible.end_after(level, 4096.0)                   // hides what's farther away,
 visible.store(mut level)?                          // puts it into the level
 vis.set_ambient(mut level, [], [])                 // and with it, where water and wind are heard
 vis.hear_again(mut level)?                         // the same for all sounds in Quake II, which `store` does too
-
-let notes = solver.notes()                         // what it has found so far, as bytes to keep
-solver.go_on_from(notes)                           // a new solver goes on from there, with the same answer in the end
 
 vis.find_roughly(openings)                         // a much quicker answer that has too much in it
 vis.find_refused(level, .Clear, 200000, 1)?        // looks for mistakes in the table of any level

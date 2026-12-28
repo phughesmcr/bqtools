@@ -92,7 +92,7 @@ A mapper can ask for something on a single brush, such as no shadow, a least lig
 
 A level that is read and written again has the same tables, though not always the same bytes: gaps between the tables and bytes after the last one aren't kept.
 
-The old formats have 16 bits for most numbers. Writing a level that needs more fails and names the table, and `Format.wider` names the format with more room, if the game has one. Only `BSP2` and Qbism's format have fractions in the bounds of nodes and leaves. In the others the bounds grow to the next whole number.
+The old formats have 16 bits for most numbers. Writing a level that needs more fails and names the table or the block, and `Format.wider` names the format with more room, if the game has one. Only `BSP2` and Qbism's format have fractions in the bounds of nodes and leaves. In the others the bounds grow to the next whole number.
 
 ## Blocks
 
