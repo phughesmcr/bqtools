@@ -5,8 +5,9 @@ Reads the sticks, triggers and buttons of up to four gamepads, and shakes them. 
 ```rust
 provide { gamepad.Live } {
     // In each round of the game's loop:
-    for (player, pad) in gamepad.System.read().enumerate() {
-        let .Some(pad) = pad else { continue }
+    let pads = gamepad.System.read()
+    for player in 0..pads.len() {
+        let .Some(pad) = pads[player] else { continue }
         let look = pad.right.eased(0.175)
         turn(player, look.x, look.y)
         for name in gamepad.names(pad.buttons) { press(player, name) } // such as GP_A or GP_LTRIGGER
