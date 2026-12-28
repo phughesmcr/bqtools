@@ -407,9 +407,24 @@ priv fn Lifter.make_way(mut c: Lifter, effects: Effects, before: u64) {
     for i in 0..c.waiting.len() {
         let time = c.waiting[i].term.time
         if time >= before || !c.conflict(c.waiting[i].term.effects, effects) { continue }
-        c.make_way(c.waiting[i].term.effects.clone(), time)
-        let term = std.mem.replace(mut c.waiting[i].term, nothing())
-        c.waiting[i].term = c.put_away(term)
+        c.hold_waiting(i)
+    }
+}
+
+/// Puts one of those that wait in a variable, after those that it's in the way of. It goes on waiting there.
+priv fn Lifter.hold_waiting(mut c: Lifter, i: u64) {
+    c.make_way(c.waiting[i].term.effects.clone(), c.waiting[i].term.time)
+    let term = std.mem.replace(mut c.waiting[i].term, nothing())
+    c.waiting[i].term = c.put_away(term)
+}
+
+/// A copy of a variable that waits is read where it's used. So it goes in a variable of its own before a call that
+/// could change what it copies. An argument is left as it is: id's compiler copies it before the calls of the arguments
+/// after it, and does that again with what's written here.
+priv fn Lifter.keep_copies(mut c: Lifter, call: Effects) {
+    for i in 0..c.waiting.len() {
+        let Waiting { role, term } = c.waiting[i]
+        if role is .Uses(_, _) && term.value.is_leaf() && c.conflict(term.effects, call) { c.hold_waiting(i) }
     }
 }
 
@@ -477,9 +492,9 @@ priv fn Lifter.in_order(mut c: Lifter, move terms: Vec<Term>, looks: Looks) -> V
             let (first, second) =
                 (terms[i].value.is_leaf() && looks is .Last, terms[j].value.is_leaf() && looks is .Last)
             if !first && !second && terms[i].time < terms[j].time && terms[i].start > terms[j].start {
-                // One was worked out in the middle of the other.
-                let term = std.mem.replace(mut terms[j], nothing())
-                terms[j] = c.hold(term)
+                // One was worked out in the middle of the other. Those that it came after go in variables too, or the
+                // one that's held would be worked out before them.
+                c.hold_one(mut terms, j)
                 continue
             }
             let is_wrong = if first && second {
@@ -497,18 +512,15 @@ priv fn Lifter.in_order(mut c: Lifter, move terms: Vec<Term>, looks: Looks) -> V
 }
 
 /// Makes sure that nothing which waits belongs between the parts of what a statement makes of these.
-priv fn Lifter.keep_together(mut c: Lifter, mut terms: Vec<Term>, more: Effects) {
+///
+/// Compilers work values out from left to right. So what came after a part, and still waits, is only used before what's
+/// made of the part where a local without a name passes for a temporary. The part goes in a variable then, or calls
+/// would change their order.
+priv fn Lifter.keep_together(mut c: Lifter, mut terms: Vec<Term>) {
     for i in 0..terms.len() {
         if terms[i].value.is_leaf() || terms[i].effects.is_none() { continue }
         let is_split = c.waiting.any { waiting =>
-            let term = waiting.term
-            term.time > terms[i].time && c.conflict(term.effects, terms[i].effects) && (
-                c.conflict(term.effects, more) || (
-                    terms.any { other =>
-                        (other.value.is_leaf() || other.time > term.time) && c.conflict(term.effects, other.effects)
-                    }
-                )
-            )
+            waiting.term.time > terms[i].time && c.conflict(waiting.term.effects, terms[i].effects)
         }
         if is_split { c.hold_one(mut terms, i) }
     }
@@ -575,9 +587,7 @@ priv fn Lifter.take_waiting(mut c: Lifter, made: u64) -> Term {
         c.waiting[i].role = .Uses(this, left - 1)
         // To find a field again costs nothing.
         if !(c.waiting[i].term.value is .Place(_, _, _)) && !c.waiting[i].term.value.is_leaf() {
-            c.make_way(c.waiting[i].term.effects.clone(), c.waiting[i].term.time)
-            let term = std.mem.replace(mut c.waiting[i].term, nothing())
-            c.waiting[i].term = c.put_away(term)
+            c.hold_waiting(i)
         }
         let term = c.waiting[i].term
         return Term {
@@ -682,9 +692,9 @@ priv fn Lifter.two(mut c: Lifter, s: progs.Statement) -> (Term, Term) {
     let a = c.take(s, 0)
     let b = c.take(s, 1)
     let both = c.in_order([a, b], .Last)
-    let more = Effects {}
-    more.reads_fields = s.op is .Load | .LoadV
-    c.keep_together(mut both, more)
+    // The compilers find the entity before they work out what's stored in it, so a call that still waits to be stored
+    // came after it there too.
+    if !(s.op is .Address) { c.keep_together(mut both) }
     let second = both.pop() ?? nothing()
     let first = both.pop() ?? nothing()
     (first, second)
@@ -851,7 +861,7 @@ priv fn Lifter.call(mut c: Lifter, s: progs.Statement) {
     let is_pure = callee is .Some(f) && is_pure(c.p.functions()[f])
     let own = Effects {}
     if !is_pure { own.calls.push(callee) }
-    c.keep_together(mut terms, own)
+    c.keep_together(mut terms)
     let time = if is_pure { c.time_of(terms) } else { c.now }
     let effects = function.effects.clone()
     let start = c.now
@@ -865,6 +875,7 @@ priv fn Lifter.call(mut c: Lifter, s: progs.Statement) {
     }
     effects.add(own)
     effects.changed_global = .None
+    c.keep_copies(own)
     c.finish(s, Term { value: .Call(function.value, arguments), time, start, effects, depth })
 }
 
