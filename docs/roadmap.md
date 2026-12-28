@@ -17,7 +17,7 @@ A game that's running [goes on with the code that you save](modding/live.md). Tw
 
 ## Games in Blood
 
-[b2qc](reference/b2qc.md) turns a game in Blood, such as [horde](../examples/horde/README.md), into QuakeC. It takes [part of Blood](reference/b2qc.md#what-a-game-can-use) so far, and will take more as games need it.
+[bqcc](reference/blood-to-quakec.md) turns a game in Blood, such as [horde](../examples/horde/README.md), into QuakeC. It takes [part of Blood](reference/blood-to-quakec.md#what-a-game-can-use) so far, and will take more as games need it.
 
 ## In a browser
 

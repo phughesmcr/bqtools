@@ -1,0 +1,370 @@
+/// Compiles small programs, and runs them or looks at what's in them.
+namespace qcc
+
+priv fn program(source: str, dialect: quakec.Dialect = quakec.FTEQCC) -> progs.Program
+    fails { quakec.Diagnostic, Refused, TooBig, progs.Error }
+{
+    let file = quakec.parse("test.qc", source)?
+    progs.Program.from_bytes(compile([file], dialect)?)?
+}
+
+/// What `main` returns.
+priv fn run(source: str, dialect: quakec.Dialect = quakec.FTEQCC) -> f32
+    fails { quakec.Diagnostic, Refused, TooBig, progs.Error, qcvm.Fault }
+{
+    let p = program(source, dialect)?
+    let main = p.find_function("main") ?? 0
+    let vm = qcvm.Vm.new(move p)
+    provide { qcvm.Console.Null } { vm.call(main)? }
+    vm.globals.float(progs.RETURN)
+}
+
+/// How many words of locals the function `name` keeps.
+priv fn locals_of(p: progs.Program, name: str) -> u64 { p.functions()[(p.find_function(name) ?? 0).to_u64()].locals }
+
+test "functions call each other, recurse and loop" {
+    assert run("""
+        float(float n) factorial = {
+            local float rest;
+            if (n <= 1)
+                return 1;
+            rest = factorial(n - 1);
+            return n * rest;
+        };
+        float() main = {
+            local float i, sum;
+            while (i < 3) { i = i + 1; sum = sum + factorial(i); }
+            do { sum = sum + 100; } while (sum < 300);
+            return sum;
+        };
+        """)? == 309.0
+}
+
+test "vectors are three floats, with a name for each" {
+    assert run("""
+        float() main = {
+            local vector v, w;
+            v = '1 2 3';
+            w_y = 10;
+            w = w + v * 2;
+            return w * v + v_z;
+        };
+        """)? == 51.0
+}
+
+test "fields are stored into entities and loaded back" {
+    assert run("""
+        entity() spawn = #14;
+        .float health;
+        .vector origin;
+        float() main = {
+            local entity e;
+            e = spawn();
+            e.health = 5;
+            e.origin = '1 2 3';
+            e.origin_y = e.health * 4;
+            return e.health + e.origin_y + e.origin_z;
+        };
+        """)? == 28.0
+}
+
+test "a state function sets the frame and what happens next" {
+    assert run("""
+        entity self;
+        float time;
+        .float nextthink, frame;
+        .void() think;
+        entity() spawn = #14;
+        $$frame stand walk
+        void() step = [$$walk, step] {};
+        float() main = {
+            self = spawn();
+            step();
+            return self.frame + (self.think == step);
+        };
+        """)? == 2.0
+}
+
+test "a function can take any arguments, and have a body" {
+    assert run("""
+        float count;
+        void(...) add = { count = count + 1; };
+        float() main = { add(); add("one", 2); return count; };
+        """)? == 2.0
+}
+
+test "a frame's number is where a line first names it, in its own file" {
+    let one = quakec.parse("one.qc", "$$frame a b")?
+    let two = quakec.parse("two.qc", "$$frame b c b d\nfloat B = $$b, C = $$c, D = $$d;")?
+    let p = progs.Program.from_bytes(compile([one, two])?)?
+    for (name, want) in [("B", 0.0f32), ("C", 1.0f32), ("D", 3.0f32)] {
+        assert p.find_global(name) is .Some(def) && p.globals()[def.at] == want.to_bits()
+    }
+}
+
+test "a frame of an earlier file is known by the last number that it was given" {
+    let project = quakec.Project.new()
+    project.add<quakec.Diagnostic>(std.path.OsPath.from_str("one.qc")) { path =>
+        .Some(std.bytes.of_str(if path.eq_bytes("one.qc") {
+            "$$frame a b\n#include \"two.qc\"\n$$frame c b\nfloat C = $$c, B = $$b, D = $$d;"
+        } else {
+            "float A = $$b;\n$$frame d e b"
+        }))
+    }?
+    let p = progs.Program.from_bytes(compile(project.files)?)?
+    // The rest of the first file counts on from where the second one left off, as in `fteqcc`.
+    for (name, want) in [("A", 1.0f32), ("B", 4.0f32), ("C", 3.0f32), ("D", 0.0f32)] {
+        assert p.find_global(name) is .Some(def) && p.globals()[def.at] == want.to_bits()
+    }
+}
+
+test "a function belongs to the file that it's in, whatever that includes" {
+    let two = quakec.parse("two.qc", "void() g = {};")?
+    let one = quakec.parse("one.qc", "void() f = {}; void() h = {};")?
+    one.places.push(quakec.Place { line: 1, column: 1 })
+    one.definitions.insert(1, .Include(one.places.len() - 1, two))?
+    let p = progs.Program.from_bytes(compile([one])?)?
+    assert [p.name(f.file) for f in p.functions()[1..]] == ["one.qc", "two.qc", "one.qc"]
+}
+
+test "a builtin can have a name of its own, and number 0" {
+    let p = program(
+        "void(string s, ...) bprint = #0:ex_bprint; void(...) dprint = #25:print; void() f = { bprint(\"a\", 1); };"
+    )?
+    let named = p.functions()[1]
+    assert p.name(named.name) == "ex_bprint" && named.parms == 1 && named.body == .Code(0)
+    assert p.name(p.functions()[2].name) == "print" && p.functions()[2].body == .Builtin(25)
+    assert p.find_global("bprint") is .Some(_)
+    assert run("float(float a, float b) rest = #0:mod; float() main = { return rest(7, 4); };")? == 3.0
+}
+
+test "the engine finds a builtin with a plain `#0` by its own name" {
+    let p = program("void(string s) sayname = #0; void() f = { sayname(\"a\"); };")?
+    let named = p.functions()[1]
+    assert p.name(named.name) == "sayname" && named.first_local == 0 && named.body == .Code(0)
+}
+
+test "after `$$flush`, frames count from zero again, and those before it keep their numbers" {
+    let p =
+        program("$$frame a b c\n$$flush\n$$frame d b\n$$frame e\nfloat A = $$a, B = $$b, C = $$c, D = $$d, E = $$e;")?
+    for (name, want) in [("A", 0.0f32), ("B", 1.0f32), ("C", 2.0f32), ("D", 0.0f32), ("E", 2.0f32)] {
+        assert p.find_global(name) is .Some(def) && p.globals()[def.at] == want.to_bits()
+    }
+}
+
+test "a field's other name is for the same place, and takes none of its own" {
+    let source = """
+        entity() spawn = #14;
+        .float one;
+        .vector two;
+        .vector also_two = two;
+        .float middle = also_two_y;
+        .float last;
+        float() main = {
+            entity e = spawn();
+            e.also_two = '1 2 3';
+            e.middle += 40;
+            e.last = 500;
+            return e.two * '1 1 1' + e.one + e.last;
+        };
+        """
+    let p = program(source)?
+    for (name, place) in [("two", 1u64), ("also_two", 1), ("also_two_z", 3), ("middle", 2), ("last", 4)] {
+        assert p.find_field(name) is .Some(def) && def.at == place
+    }
+    assert run(source)? == 546.0
+}
+
+test "a `__variant` passes on all three words of a vector" {
+    assert run("""
+        vector seen;
+        void(vector v) look = { seen = v; };
+        var void(__variant x) then;
+        void(__variant x) pass_on = { then(x); };
+        float() main = { then = look; pass_on('1 20 300'); return seen * '1 1 1'; };
+        """)? == 321.0
+}
+
+/// Compiles a file that names so many frames, and uses each once.
+@budget(max_steps: 100_000_000)
+priv fn compile_frames(count: u64) fails { quakec.Diagnostic, Refused, TooBig } {
+    let names = std.text.join(["f$i" for i in 0..count], " ")
+    let uses = std.text.join(["a$i = $$f$i" for i in 0..count], ", ")
+    let _ = compile([quakec.parse("test.qc", "$$frame $names\nfloat $uses;")?])?
+}
+
+test "finding a frame doesn't take longer the more there are" { compile_frames(3000)? }
+
+test "a body names its parameters as its own definition does" {
+    assert run("""
+        vector dest;
+        float(float a, float b) less;
+        float(float x, float y) less = { return x - y; };
+        float() main = { return less(5, 3); };
+        """)? == 2.0
+}
+
+test "in qcc's dialect, only a function with a `local` statement keeps locals" {
+    let source = """
+        float(float a) none = { return a; };
+        float(float a) one = { local float b; return a + none(b); };
+        float() main = { return none(1) + one(2); };
+        """
+    let qcc = program(source, quakec.QCC)?
+    assert locals_of(qcc, "none") == 0
+    assert locals_of(qcc, "one") == 2
+    // The other keeps a sum too, where there's a call.
+    let fteqcc = program(source)?
+    assert locals_of(fteqcc, "none") == 1
+    assert locals_of(fteqcc, "one") == 3
+}
+
+test "a parameter that's a field adds none to the entities, but for qcc" {
+    let source = """
+        .vector org;
+        entity self;
+        vector(.vector place) main = { return self.place; };
+        """
+    assert program(source)?.entity_width() == 3
+    assert program(source, quakec.QCC)?.entity_width() == 6
+    assert program(source)?.find_field("place") is .None
+}
+
+test "each statement uses the same words for its temporaries" {
+    let p = program("""
+        float(float a) main = { a = a * 2 + 1; if (a * 3 + 1) a = a * 4 + 1; return main(a * 5 + 1); };
+        """)?
+    assert locals_of(p, "main") == 3
+}
+
+test "a function that calls nothing keeps no temporaries" {
+    let p = program("""
+        float(float a) leaf = { local float b; b = a * 2 + 1; return b * 3 + a; };
+        float(float a) caller = { return a * 2 + leaf(a); };
+        """)?
+    assert locals_of(p, "leaf") == 2
+    assert locals_of(p, "caller") > 1
+}
+
+test "a literal shares the global of a constant with its value" {
+    let p = program("""
+        const float ONE = 1;
+        float() main = { return ONE + 1 + 2 + 2; };
+        """)?
+    let literals: u64 = 0
+    for def in p.global_defs() {
+        if p.text_at(def.name) is .Some(name) && name.eq("IMMEDIATE") { literals += 1 }
+    }
+    assert literals == 1
+}
+
+test "the checksum is taken over the globals and fields that the engine shares" {
+    let p = program("""
+        entity self;
+        vector v_forward;
+        void end_sys_globals;
+        .float modelindex;
+        .vector absmin;
+        void end_sys_fields;
+        float ignored;
+        .float later;
+        """)?
+    let header = std.bytes.Bytes.new()
+    header.push_str("\n/* file generated by qcc, do not modify */\n\ntypedef struct\n{\tint\tpad[28];\n")
+    header.push_str("\tint\tself;\n\tvec3_t\tv_forward;\n} globalvars_t;\n\n")
+    header.push_str("typedef struct\n{\n\tfloat\tmodelindex;\n\tvec3_t\tabsmin;\n} entvars_t;\n\n")
+    assert p.crc() == sums.crc16(header.view_of())
+}
+
+/// Why `source` doesn't compile, if it doesn't.
+priv fn refusal(source: str) -> str fails { quakec.Diagnostic } {
+    let file = quakec.parse("test.qc", source)?
+    try {
+        let _ = compile([file])?
+        "compiled"
+    } catch {
+        Refused { diagnostics } => diagnostics[0].render()
+        TooBig { what } => what.clone()
+    }
+}
+
+test "a program with a mistake is refused" {
+    assert refusal("float() main = { return y; };")?.starts_with("test.qc:1:25: ")
+}
+
+test "more globals than an operand can name are refused" {
+    let source = std.bytes.Bytes.new()
+    for i in 0..22000 {
+        source.push_str("vector v${i};\n")
+    }
+    assert refusal(source.to_str()?)? == "there are more than 65536 globals"
+}
+
+test "an array with more elements than an index can find is refused, but one with numbers for indexes isn't" {
+    let program = "float marks[8193]; float() main = { local float i; i = 3;"
+    assert refusal("$program return marks[8192]; };")? == "compiled"
+    assert refusal("$program return marks[i]; };")?
+        == "`marks` has more elements than the 8192 that an index can be worked out for"
+    assert refusal("float marks[8192]; float() main = { local float i; return marks[i]; };")? == "compiled"
+}
+
+test "a function with more statements than a jump can cross is refused by name" {
+    assert refusal("float a; void() main = { ${std.text.repeat("a = a + 1; ", 16400)}};")?
+        == "`main` has more statements than the 32767 that a jump can cross"
+}
+
+/// What compiling these on one core gives, or on two: the program, its lines and its warnings, or else what's wrong.
+priv fn outcome(files: [quakec.File], is_along: bool) -> (Vec<u8>, Vec<u8>, Vec<str>) needs { std.tasks.Tasks } {
+    let extras = Extras { has_lines: true }
+    try {
+        let made = if is_along {
+            compile_along(files, quakec.FTEQCC, extras)?
+        } else {
+            compile_with(files, quakec.FTEQCC, extras)?
+        }
+        (made.program, made.lines, [d.render() for d in made.warnings])
+    } catch {
+        Refused { diagnostics } => ([], [], [d.render() for d in diagnostics])
+        TooBig { what } => ([], [], [what])
+    }
+}
+
+test "what only `sizeof` looks at has no lines" {
+    let call = "f(1,\n2,\n3,\n4)"
+    let (_, lines, _) = provide { std.tasks.PoolTasks } {
+        outcome(
+            [
+                quakec.parse(
+                    "test.qc",
+                    "float(float a, float b, float c, float d) f = #1; int() main = {\nreturn sizeof($call);\n};",
+                )?
+            ],
+            false,
+        )
+    }
+    assert !lines.is_empty()
+}
+
+test "a program that's compiled while it's checked is the same as one that's checked first" {
+    let long = std.bytes.Bytes.new()
+    for i in 0..300 {
+        long.push_str("float f$i(float x) { return x * $i + f${(i + 1) % 300}(x); }\n")
+    }
+    let text = long.to_str()?
+    provide { std.tasks.PoolTasks } {
+        for source in [
+            "",
+            text,
+            "${text}float late() { return g; }\nfloat g; vector v = '1 2 3';",
+            "${text}float late() { return none; }",
+            "void() missing;\n${text}void() late = { missing(); };",
+            "float none() { return x; }\n${text}",
+            "enum { A = 3, B };\nstruct Pose { float frame; vector at; };\nclass Door { float speed; void() open; };\n${text}void() Door::open = { speed = A; };",
+            "${text}float list[70000];",
+        ] {
+            let files = [quakec.parse("test.qc", source)?]
+            let on_one = outcome(files, false)
+            assert outcome(files, true) == on_one && (!on_one.0.is_empty() || !on_one.2.is_empty())
+        }
+    }
+}

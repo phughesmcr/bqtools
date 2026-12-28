@@ -37,7 +37,7 @@ vlen('6.000000 8.000000 0.000000') = 10
 These are the other tools, and the player for a terminal:
 
 ```bash
-for app in bqserver bqbsp bqvis bqlight bqlevel bqpack qc2b b2qc bqclient; do blood build $app.main --lto full; done
+for app in bqserver bqbsp bqvis bqlight bqlevel bqpack bqclient; do blood build $app.main --lto full; done
 ```
 
 `--lto full` takes a few times as long to build, and the programs work the same without it. With it, a picture that the processor draws takes half the time, and `bqserver check` a little more than half. [Notes on Blood](developing/blood.md#notes-on-blood-0025) says why.

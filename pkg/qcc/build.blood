@@ -1,0 +1,287 @@
+/// Reads the programs that a recipe names, and compiles them.
+namespace qcc
+
+/// All that came of a recipe.
+pub struct Batch {
+    pub programs: Vec<Made> = []
+    /// What they're made from, also those that couldn't be made.
+    pub paths: Vec<std.path.OsPath>
+    /// Where they looked for files that aren't there.
+    pub missing: Vec<std.path.OsPath>
+    /// What's wrong with those that aren't here.
+    pub mistakes: Vec<Message>
+}
+
+/// A program, and where it goes. Nobody has written it there.
+pub struct Made {
+    pub file: Vec<u8>
+    /// The `progs.lno` that goes with it, if that's wanted.
+    pub lines: Vec<u8>
+    pub output: std.path.OsPath
+    pub warnings: Vec<Message>
+}
+
+/// Why there's no program.
+pub struct Failed {
+    pub why: Vec<Message>
+    /// What it would have been made from, as far as that's known.
+    pub paths: Vec<std.path.OsPath> = []
+    /// Where it looked for files that aren't there.
+    pub missing: Vec<std.path.OsPath> = []
+}
+
+priv fn failed(why: str) -> Failed { Failed { why: [Message.said(why)] } }
+
+priv const SEVERAL: str = "-o is for one program, and this makes several: leave it out"
+
+/// The files of a program, and what they say of it.
+pub struct Source {
+    pub files: Vec<quakec.File>
+    /// Where it says to write the program, if it does.
+    priv output: Option<std.path.OsPath> = .None
+    /// All that it's made from, which no program can be written over.
+    pub paths: Vec<std.path.OsPath>
+    /// Where it looked for files that aren't there.
+    priv missing: Vec<std.path.OsPath> = []
+    /// What it calls each of those.
+    priv names: Map<str, std.path.OsPath> = Map.new()
+    /// Where the source says that its lines are from.
+    priv origins: quakec.Origins = quakec.Origins.new()
+    /// The programs that it asks for besides itself.
+    priv others: Vec<std.path.OsPath> = []
+    priv warnings: Vec<quakec.Diagnostic> = []
+}
+
+/// Compiles the files as they are now, on every core if they make several programs. With none it's `progs.src`, as for
+/// `qcc`.
+pub fn Recipe.compile(r: Recipe) -> Batch needs { std.sys.Clock, std.sys.Fs, std.tasks.Tasks } {
+    let files = r.files()
+    r.build(files) catch {
+        Failed { why, paths, missing } =>
+            Batch { paths: if paths.is_empty() { files } else { paths }, missing, mistakes: why }
+    }
+}
+
+/// Reads one program in QuakeC, for whoever makes something else of it.
+pub fn Recipe.read(r: Recipe) -> Source needs { std.sys.Clock, std.sys.Fs, std.tasks.Tasks } fails { Failed } {
+    let files = r.files()
+    if (files.any { file => file.ends_with_bytes(".blood") }) { fail failed("this is in Blood already") }
+    let programs = programs_in(files)?
+    if programs.len() > 1 { fail failed("these are several programs: give one") }
+    let source = r.read_program(programs[0])?
+    if source.only_asks() { fail failed("this only names other programs: give one of those") }
+    source
+}
+
+priv fn Recipe.build(r: Recipe, files: [std.path.OsPath]) -> Batch
+    needs { std.sys.Clock, std.sys.Fs, std.tasks.Tasks } fails { Failed }
+{
+    let wrong = Failed { why: [] }
+    let is_game = files.any { file => file.ends_with_bytes(".blood") }
+    if is_game && !r.options.define.is_empty() { fail failed("a game in Blood has no macros: leave out -D") }
+    let sources: Vec<Source> = if is_game {
+        [read_game(files)?]
+    } else {
+        r.read_all(programs_in(files)?, mut wrong)?
+    }
+    if r.output is .Some(_) && sources.len() > 1 { fail failed(SEVERAL) }
+    let programs = good(std.tasks.par_map_dynamic(sources, 1) { source => r.compile_source(source) }, mut wrong)
+    let outputs: Set<std.path.OsPath> = Set.new()
+    for built in programs {
+        if !outputs.insert(built.output.normalize()) {
+            fail failed("two of the programs go to ${built.output.display_safe()}")
+        }
+    }
+    let Failed { why: wrong, paths, missing } = move wrong
+    for source in sources {
+        paths.append_cloned(source.paths)
+        missing.append_cloned(source.missing)
+    }
+    // To take the trees apart takes a tenth of the time that it took to get here.
+    for source in mut sources {
+        std.tasks.par_for_chunks_mut(mut source.files, 1) { _, mut file =>
+            file[0] = quakec.File { name: "", definitions: [], places: [] }
+        }
+    }
+    Batch { programs, paths, missing, mistakes: wrong }
+}
+
+/// The files of each program. One `progs.src` lists those of a whole program, and any others make one together.
+priv fn programs_in(files: [std.path.OsPath]) -> Vec<Vec<std.path.OsPath>> fails { Failed } {
+    if files.is_empty() { return [[std.path.OsPath.from_str("progs.src")]] }
+    if files.all({ file => quakec.is_project(file) }) { return [[file.clone()] for file in files] }
+    if files.any({ file => quakec.is_project(file) }) {
+        fail failed("a progs.src is compiled by itself, as it lists the files of its game")
+    }
+    [files.to_vec()]
+}
+
+/// Reads these programs, and those that their `#pragma sourcefile` lines ask for. With
+/// an `-o` it's only the ones given.
+priv fn Recipe.read_all(r: Recipe, move programs: Vec<Vec<std.path.OsPath>>, mut wrong: Failed) -> Vec<Source>
+    needs { std.sys.Clock, std.sys.Fs, std.tasks.Tasks } fails { Failed }
+{
+    let known: Set<std.path.OsPath> = Set.new()
+    for files in programs {
+        let _ = known.insert(files[0].normalize())
+    }
+    let sources: Vec<Source> = []
+    let only_lists = false
+    while !programs.is_empty() {
+        let found = good(std.tasks.par_map_dynamic(programs, 1) { files => try r.read_program(files) }, mut wrong)
+        programs = []
+        for source in move found {
+            for other in source.others {
+                if r.output is .None && known.insert(other.normalize()) {
+                    programs.push([other.clone()])
+                }
+            }
+            // One that only asks for others isn't a program itself.
+            if source.only_asks() {
+                only_lists = true
+                // A change of it still counts.
+                wrong.paths.append_cloned(source.paths)
+                wrong.missing.append_cloned(source.missing)
+                continue
+            }
+            sources.push(source)
+        }
+    }
+    if only_lists && r.output is .Some(_) { fail failed(SEVERAL) }
+    sources
+}
+
+/// Whether it has nothing but the names of other programs.
+priv fn Source.only_asks(s: Source) -> bool {
+    !s.others.is_empty() && s.files.all { file => file.definitions.is_empty() }
+}
+
+/// Reads the files of one program.
+priv fn Recipe.read_program(r: Recipe, files: [std.path.OsPath]) -> Source
+    needs { std.sys.Clock, std.sys.Fs, std.tasks.Tasks } fails { Failed }
+{
+    let project = quakec.Project.new()
+    project.go_on()
+    let mistakes: Vec<quakec.Diagnostic> = try {
+        r.prepare(mut project)?
+        for file in files {
+            if std.tasks.Tasks.width() > 1 {
+                project.look_ahead(file) { paths =>
+                    std.tasks.par_map_dynamic(paths, 1) { path => disk.read_if_there(path) ?? .None }
+                }
+            }
+            project.open<std.sys.IoError>(file) { path =>
+                if path == file { .Some(std.sys.Fs.read_os(path)?) } else { disk.read_if_there(path)? }
+            }?
+        }
+        project.parse_in_parallel()?
+        if project.mistakes.is_empty() {
+            let warnings = project.warnings().to_vec()
+            return Source {
+                files: project.files,
+                output: project.output,
+                paths: project.sources,
+                missing: project.missing,
+                names: project.paths,
+                origins: project.origins(),
+                others: project.others,
+                warnings,
+            }
+        }
+        first_ones(project.mistakes)
+    } catch {
+        std.sys.IoError { kind, path } => fail failed("$path: $kind")
+        d => [move d]
+    }
+    fail Failed {
+        why: [Message.from_quakec(project.origins().diagnostic(d), .Error, project.paths) for d in mistakes],
+        paths: project.sources,
+        missing: project.missing,
+    }
+}
+
+/// The mistakes to say. Without a file, or a macro that can't be read, what uses them can't be made out either.
+priv fn first_ones(mistakes: [quakec.Diagnostic]) -> Vec<quakec.Diagnostic> {
+    let causes = [d.clone() for d in mistakes if d.problem is .NoFile | .BadToken]
+    if causes.is_empty() { mistakes.to_vec() } else { causes }
+}
+
+/// Where a file is that the program calls `name`.
+pub fn Source.path_of(s: Source, name: str) -> std.path.OsPath { path_of(name, s.names) }
+
+/// Something that's wrong with the program, or looks it, for whoever wrote it.
+pub fn Source.message(s: Source, d: quakec.Diagnostic, severity: Severity) -> Message {
+    Message.from_quakec(s.origins.diagnostic(d), severity, s.names)
+}
+
+/// Compiles one program.
+priv fn Recipe.compile_source(r: Recipe, source: Source) -> Result<Made, Failed> needs { std.tasks.Tasks } {
+    let output = r.output.clone() ?? source.output.clone() ?? std.path.OsPath.from_str("progs.dat")
+    try {
+        let made = compile_along(
+            source.files,
+            r.dialect,
+            Extras { is_small: r.options.optimise > 0, has_lines: r.has_lines },
+        )?
+        let warnings = source.warnings.clone()
+        warnings.append_move(made.warnings)
+        .Ok(Made {
+            file: made.program,
+            lines: made.lines,
+            output,
+            warnings: [source.message(d, .Warning) for d in warnings],
+        })
+    } catch {
+        Refused { diagnostics } =>
+            .Err(Failed { why: [source.message(d, .Error) for d in diagnostics] })
+        TooBig { what } => .Err(failed("${output.display_safe()} would be too big: $what"))
+    }
+}
+
+/// Reads a game in Blood, for whoever makes something else of it.
+pub fn Recipe.read_blood(r: Recipe) -> Vec<b2qc.Source> needs { std.sys.Fs } fails { Failed } {
+    let files = r.files()
+    if files.is_empty() { fail failed("which game in Blood? Give its files, or its folder") }
+    texts_of(files)?
+}
+
+priv fn texts_of(files: [std.path.OsPath]) -> Vec<b2qc.Source> needs { std.sys.Fs } fails { Failed } {
+    // A game declares the builtins that it calls, so other QuakeC would clash with it.
+    if !(files.all { file => file.ends_with_bytes(".blood") }) {
+        fail failed("a game in Blood is compiled by itself: give only .blood files")
+    }
+    try {
+        [b2qc.Source { path: file.display_safe(), text: disk.read_text(file)? } for file in files]
+    } catch {
+        std.sys.IoError { kind, path } => fail failed("$path: $kind")
+        disk.NotText { path } => fail failed("${path.display_safe()} isn't UTF-8")
+    }
+}
+
+/// Reads a game in Blood as the QuakeC that `b2qc` makes of it.
+priv fn read_game(files: [std.path.OsPath]) -> Source needs { std.sys.Fs } fails { Failed } {
+    let why: Vec<Message> = try {
+        return Source { files: [translate(texts_of(files)?)?], paths: files.to_vec() }
+    } catch {
+        Failed { why, .. } => why
+        b2qc.Refused { diagnostics } => [Message.from_blood(d) for d in diagnostics]
+        d => [Message.from_quakec(d, .Error, Map.new())]
+    }
+    fail Failed { why, paths: files.to_vec() }
+}
+
+/// Those that were done. What's wrong with the others goes to `wrong`.
+priv fn good<T>(move results: Vec<Result<T, Failed>>, mut wrong: Failed) -> Vec<T> {
+    let done: Vec<T> = []
+    for result in move results {
+        match move result {
+            .Ok(value) => done.push(value)
+            .Err(failed) => {
+                wrong.why.append_move(failed.why)
+                wrong.paths.append_move(failed.paths)
+                wrong.missing.append_move(failed.missing)
+            }
+        }
+    }
+    done
+}

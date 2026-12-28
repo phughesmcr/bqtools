@@ -65,7 +65,7 @@ A recording takes the same way.
 ## From a file to the program
 
 ```text
-.qc ──▶ quakec ──▶ bqcc ──▶ progs.dat ──▶ progs ──▶ qcvm
+.qc ──▶ quakec ──▶ qcc ──▶ progs.dat ──▶ progs ──▶ qcvm
 .blood ──▶ b2qc ──▲
 .map ──▶ mapfile ──▶ mapc ──▶ .bsp ──▶ vis, light ──▶ bsp ──▶ qcserver, render
 ```

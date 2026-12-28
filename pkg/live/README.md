@@ -13,7 +13,7 @@ loop {
 }
 ```
 
-A task of its own compiles, so no frame waits for that. [bqcc](../../apps/bqcc/README.md) does it in the same process, and writes no file. [engine](../engine/live.blood) has the game go on with a program, and [qcserver](../qcserver/README.md#another-program-while-it-runs) says what becomes of a level.
+A task of its own compiles, so no frame waits for that. [qcc](../qcc/README.md) does it in the same process, and writes no file. [engine](../engine/live.blood) has the game go on with a program, and [qcserver](../qcserver/README.md#another-program-while-it-runs) says what becomes of a level.
 
 - **It looks at the files** every 20 ms, and not at what the system says about them, so it works on any disk. It compiles once they have been the same for 5 ms, as an editor may still be writing.
 - **It watches what the compiler has read**, so a file that's new in `progs.src` counts from then on, and so does one that was missing. In a folder with a game in Blood, a new file counts as well.

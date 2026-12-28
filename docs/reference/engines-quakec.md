@@ -89,7 +89,7 @@ The words are [those of the comparison](engines.md#what-the-words-mean).
 | Poke/evaluate QC from console | Yes | No | No | Yes | Partial | bqtools: `print` in `bqcvm`'s debugger. The console's `edict` only shows an entity. DarkPlaces `prvm_edictset`, `prvm_globalset`, `prvm_global` |
 | Builtin reference dump from engine | Yes | Yes | No | No | No |  |
 | Compile QC from the engine | Yes | No | No | No | Yes | FTEQW internal compiler; bqtools play compiles while running |
-| Decompile progs | Yes | No | No | No | Yes | bqtools: bqcvm/qc2b tools. DarkPlaces `prvm_printfunction` only disassembles |
+| Decompile progs | Yes | No | No | No | Yes | bqtools: bqcvm, and bqcc for Blood. DarkPlaces `prvm_printfunction` only disassembles |
 | Time spent in each function, when profiling | Yes | No | No | Off | No | DarkPlaces `prvm_timeprofiling`; Ironwail counts statements only |
 | Game saved for study when the program fails | Yes | No | No | Off | No | FTEQW `pr_coreonerror`; DarkPlaces `prvm_errordump` |
 | Coverage report: which code of the program has run | No | No | No | Off | No | DarkPlaces `prvm_coverage` |

@@ -1,6 +1,6 @@
 # Tour
 
-The parts of Blood that a game can use, in [one file](tour.blood): enums and `match`, loops with state, closures, functions as values, recursion, and in which order things happen. [b2qc](../../apps/b2qc/README.md) turns it into QuakeC, and it prints the same either way:
+The parts of Blood that a game can use, in [one file](tour.blood): enums and `match`, loops with state, closures, functions as values, recursion, and in which order things happen. [bqcc](../../docs/reference/blood-to-quakec.md) turns it into QuakeC, and it prints the same either way:
 
 ```bash
 blood run tour.main

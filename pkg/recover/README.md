@@ -5,7 +5,7 @@ Turns a compiled program back into QuakeC, and finds out whether two programs do
 ```text
 let source = recover.decompile(program) { number => qcvm.usual_name(program, number) }
 for file in source.files { .. }                               // progs.src, and what it lists
-let again = bqcc.compile(source.parse()?, source.dialect())?
+let again = qcc.compile(source.parse()?, source.dialect())?
 let found = recover.compare(source, program, Program.from_bytes(again)?)
 found.different                                               // which functions, and why
 recover.result_kind(program, f)                               // only what function `f` returns

@@ -1,0 +1,241 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Follows pr_comp.c in id's qcc. Copyright id Software and others: see COPYRIGHT.
+
+/// Which opcode does an operation on values of a type. `quakec.check` has made sure that there is
+/// one, so a type that never gets this far shares another's.
+namespace qcc
+
+/// The opcodes that call a function, by how many arguments they pass.
+priv const CALLS: [progs.Opcode; 9] = [.Call0, .Call1, .Call2, .Call3, .Call4, .Call5, .Call6, .Call7, .Call8]
+
+/// Those that take the first two arguments themselves, which FTEQW has from Hexen 2, from
+/// the one with a single argument on.
+priv const CALLS_WITH_VALUES: [progs.Opcode; 8] =
+    [.Call1H, .Call2H, .Call3H, .Call4H, .Call5H, .Call6H, .Call7H, .Call8H]
+
+/// Whether it's one of all those.
+priv fn is_call(code: progs.Opcode) -> bool {
+    CALLS.any({ call => call == code }) || CALLS_WITH_VALUES.any { call => call == code }
+}
+
+/// Loads an entity's field.
+priv fn load(ty: quakec.Type) -> progs.Opcode {
+    match ty {
+        .Vector | .Variant => .LoadV
+        .Str => .LoadS
+        .Entity | .Class(_) => .LoadEnt
+        .Field(_) => .LoadFld
+        .Function(_, _) => .LoadFnc
+        .Int64 | .Unsigned64 | .Double => .LoadI64
+        .Void | .Float | .Int | .Unsigned | .Named(_) | .Pointer(_) | .Struct(_, _) | .Union(_, _) | .Array(_, _) =>
+            .LoadF
+    }
+}
+
+/// Sets a global.
+priv fn store(ty: quakec.Type) -> progs.Opcode {
+    match ty {
+        .Vector | .Variant => .StoreV
+        .Str => .StoreS
+        .Entity | .Class(_) => .StoreEnt
+        .Field(_) => .StoreFld
+        .Function(_, _) => .StoreFnc
+        .Int64 | .Unsigned64 | .Double => .StoreI64
+        .Void | .Float | .Int | .Unsigned | .Named(_) | .Pointer(_) | .Struct(_, _) | .Union(_, _) | .Array(_, _) =>
+            .StoreF
+    }
+}
+
+/// Sets an entity's field, through the pointer that `Address` gives.
+priv fn store_field(ty: quakec.Type) -> progs.Opcode {
+    match ty {
+        .Vector | .Variant => .StorePV
+        .Str => .StorePS
+        .Entity | .Class(_) => .StorePEnt
+        .Field(_) => .StorePFld
+        .Function(_, _) => .StorePFnc
+        .Void | .Float | .Int | .Unsigned | .Named(_) | .Pointer(_) | .Struct(_, _) | .Union(_, _) | .Array(_, _)
+        | .Int64 | .Unsigned64 | .Double => .StorePF
+    }
+}
+
+/// `!`. An `int` is zero if its bits are, as it is with a function.
+priv fn not(ty: quakec.Type) -> progs.Opcode {
+    match ty {
+        .Vector => .NotV
+        .Str => .NotS
+        .Entity | .Class(_) => .NotEnt
+        .Field(_) | .Function(_, _) | .Int | .Unsigned | .Pointer(_) => .NotFnc
+        .Void | .Float | .Int64 | .Unsigned64 | .Double | .Variant | .Named(_) | .Struct(_, _) | .Union(_, _)
+        | .Array(_, _) => .NotF
+    }
+}
+
+/// `==`
+priv fn equal(ty: quakec.Type) -> progs.Opcode {
+    match ty {
+        .Vector => .EqV
+        .Str => .EqS
+        .Entity | .Class(_) => .EqE
+        .Field(_) | .Function(_, _) => .EqFnc
+        .Void | .Float | .Int | .Unsigned | .Int64 | .Unsigned64 | .Double | .Variant | .Named(_) | .Pointer(_)
+        | .Struct(_, _) | .Union(_, _) | .Array(_, _) => .EqF
+    }
+}
+
+/// `!=`
+priv fn unequal(ty: quakec.Type) -> progs.Opcode {
+    match ty {
+        .Vector => .NeV
+        .Str => .NeS
+        .Entity | .Class(_) => .NeE
+        .Field(_) | .Function(_, _) => .NeFnc
+        .Void | .Float | .Int | .Unsigned | .Int64 | .Unsigned64 | .Double | .Variant | .Named(_) | .Pointer(_)
+        | .Struct(_, _) | .Union(_, _) | .Array(_, _) => .NeF
+    }
+}
+
+/// An operator between two values, and the type of its result.
+priv fn binary(op: quakec.Op, left: quakec.Type, right: quakec.Type) -> (progs.Opcode, quakec.Type) {
+    let vectors = left is .Vector && right is .Vector
+    match op {
+        .Mul if vectors => (.MulV, .Float)
+        .Mul if left is .Vector => (.MulVF, .Vector)
+        .Mul if right is .Vector => (.MulFV, .Vector)
+        .Mul => (.MulF, .Float)
+        .Div => (.DivF, .Float)
+        .Add if vectors => (.AddV, .Vector)
+        .Add => (.AddF, .Float)
+        .Sub if vectors => (.SubV, .Vector)
+        // `Compiler.apply` leaves only a subtraction to do for these, or nothing.
+        .Sub | .Mod | .BitXor | .BitClear | .ShiftLeft | .ShiftRight | .Cross => (.SubF, .Float)
+        .Eq => (equal(left), .Float)
+        .Ne => (unequal(left), .Float)
+        .Le => (.Le, .Float)
+        .Ge => (.Ge, .Float)
+        .Lt => (.Lt, .Float)
+        .Gt => (.Gt, .Float)
+        .And => (.And, .Float)
+        .Or => (.Or, .Float)
+        .BitAnd => (.BitAnd, .Float)
+        .BitOr => (.BitOr, .Float)
+    }
+}
+
+/// How `&&` and `||` take a side: as a `float`, or by its bits.
+@derive(Copy, Eq)
+priv enum Side { Float, Bits }
+
+priv fn side(ty: quakec.Type) -> Side { if ty is .Float | .Vector { .Float } else { .Bits } }
+
+/// `&&` or `||`, by how each side is taken. Only FTEQW has instructions for bits.
+priv fn logic(op: quakec.Op, left: Side, right: Side, target: quakec.Target) -> progs.Opcode {
+    let is_and = op is .And
+    if target != .Fte || left == .Float && right == .Float { return if is_and { .And } else { .Or } }
+    if left == .Float { return if is_and { .AndFI } else { .OrFI } }
+    if right == .Float { return if is_and { .AndIF } else { .OrIF } }
+    if is_and { .AndI } else { .OrI }
+}
+
+/// An operator between two numbers of the type `ty` other than `float`, for FTEQW. `Compiler.whole` does
+/// the rest without one of its own.
+priv fn whole(op: quakec.Op, ty: quakec.Type) -> progs.Opcode {
+    if ty is .Double { return exact(op) }
+    if ty.is_wide() { return wide(op, ty is .Unsigned64) }
+    let is_unsigned = ty is .Unsigned
+    match op {
+        .Mul => .MulI
+        .Div => if is_unsigned { .DivU } else { .DivI }
+        .Add => .AddI
+        .BitAnd => .BitAndI
+        .BitOr => .BitOrI
+        .BitXor => .BitXorI
+        .ShiftLeft => .LShiftI
+        .ShiftRight => if is_unsigned { .RShiftU } else { .RShiftI }
+        .Eq => .EqI
+        .Ne => .NeI
+        .Le => if is_unsigned { .LeU } else { .LeI }
+        .Lt => if is_unsigned { .LtU } else { .LtI }
+        .Ge => .GeI
+        .Gt => .GtI
+        // `Compiler.whole` leaves only a subtraction to do for these, or nothing.
+        .Sub | .Mod | .BitClear | .Cross | .And | .Or => .SubI
+    }
+}
+
+/// The same between two whole numbers of 64 bits.
+priv fn wide(op: quakec.Op, is_unsigned: bool) -> progs.Opcode {
+    match op {
+        .Mul => .MulI64
+        .Div => if is_unsigned { .DivU64 } else { .DivI64 }
+        .Add => .AddI64
+        .BitAnd => .BitAndI64
+        .BitOr => .BitOrI64
+        .BitXor => .BitXorI64
+        .ShiftLeft => .LShiftI64I
+        .ShiftRight => if is_unsigned { .RShiftU64I } else { .RShiftI64I }
+        .Eq => .EqI64
+        .Ne => .NeI64
+        .Le => if is_unsigned { .LeU64 } else { .LeI64 }
+        .Lt => if is_unsigned { .LtU64 } else { .LtI64 }
+        // The same, and `>` and `>=` are `<` and `<=` the other way round.
+        .Sub | .Mod | .BitClear | .Cross | .Ge | .Gt | .And | .Or => .SubI64
+    }
+}
+
+/// The same between two of the type `__double`.
+priv fn exact(op: quakec.Op) -> progs.Opcode {
+    match op {
+        .Mul => .MulD
+        .Div => .DivD
+        .Add => .AddD
+        .Eq => .EqD
+        .Ne => .NeD
+        .Le => .LeD
+        .Lt => .LtD
+        // No `__double` reaches the others: their bits are taken as a whole number, or `Compiler.whole` does them.
+        .Sub | .Mod | .BitAnd | .BitOr | .BitXor | .BitClear | .ShiftLeft | .ShiftRight | .Cross | .Ge | .Gt | .And
+        | .Or => .SubD
+    }
+}
+
+/// Makes one kind of number another, for FTEQW, if that takes one instruction.
+priv fn conversion(from: quakec.Type, to: quakec.Type) -> Option<progs.Opcode> {
+    .Some(match (from, to) {
+        (.Float, .Int) => .ConvFtoI
+        (.Float, .Unsigned) => .ConvFU
+        (.Float, .Int64) => .ConvFI64
+        (.Float, .Unsigned64) => .ConvFU64
+        (.Float, .Double) => .ConvFD
+        (.Double, .Float) => .ConvDF
+        (.Double, .Int64) => .ConvDI64
+        (.Double, .Unsigned64) => .ConvDU64
+        (.Int, .Float) => .ConvItoF
+        (.Unsigned, .Float) => .ConvUF
+        (.Int, .Int64 | .Unsigned64) => .ConvII64
+        (.Unsigned, .Int64 | .Unsigned64) => .ConvUI64
+        (.Int64, .Float) => .ConvI64F
+        (.Int64, .Double) => .ConvI64D
+        (.Unsigned64, .Float) => .ConvU64F
+        (.Unsigned64, .Double) => .ConvU64D
+        (.Int64 | .Unsigned64, .Int | .Unsigned) => .ConvI64I
+        _ => return .None
+    })
+}
+
+/// An operator between an `int` and a `float`, for FTEQW, if there's one.
+priv fn mixed(op: quakec.Op, is_int_first: bool) -> Option<progs.Opcode> {
+    .Some(match op {
+        .Mul => if is_int_first { .MulIF } else { .MulFI }
+        .Div => if is_int_first { .DivIF } else { .DivFI }
+        .Add => if is_int_first { .AddIF } else { .AddFI }
+        .Sub => if is_int_first { .SubIF } else { .SubFI }
+        .Eq => if is_int_first { .EqIF } else { .EqFI }
+        .Ne => if is_int_first { .NeIF } else { .NeFI }
+        .Le => if is_int_first { .LeIF } else { .LeFI }
+        .Ge => if is_int_first { .GeIF } else { .GeFI }
+        .Lt => if is_int_first { .LtIF } else { .LtFI }
+        .Gt => if is_int_first { .GtIF } else { .GtFI }
+        _ => return .None
+    })
+}

@@ -2,17 +2,17 @@
 
 # A mod in Blood
 
-How to write a game in [Blood](https://github.com/anomalyco/blood) for Quake's engines. [What a game can use](../reference/b2qc.md) lists the parts of the language that work, and the limits.
+How to write a game in [Blood](https://github.com/anomalyco/blood) for Quake's engines. [What a game can use](../reference/blood-to-quakec.md) lists the parts of the language that work, and the limits.
 
-bqcc compiles the Blood to a `progs.dat`, by way of QuakeC. [b2qc](../reference/b2qc.md) shows that QuakeC, to read it or to give it to another compiler. The same files also build and run as ordinary Blood, so you can test a game without an engine.
+bqcc compiles the Blood to a `progs.dat`, by way of QuakeC. `bqcc --emit=qc` writes that QuakeC, to read it or to give it to another compiler. The same files also build and run as ordinary Blood, so you can test a game without an engine.
 
 ## Try it
 
 From the root of [the repository](../building.md):
 
 ```bash
-./b2qc examples/hello/*.blood -o hello.qc   # QuakeC
-./bqcc examples/hello/*.blood -o hello.dat  # a program for the VM
+./bqcc --emit=qc examples/hello/*.blood -o hello.qc  # QuakeC
+./bqcc examples/hello/*.blood -o hello.dat           # a program for the VM
 ./bqcvm run hello.dat play
 blood run hello.main                        # the same game, with no VM
 ```
@@ -38,10 +38,10 @@ pub fn play(mut engine: qc.Engine) {
 }
 ```
 
-And what `b2qc` writes for it:
+And what `--emit=qc` writes for it:
 
 ```c
-// Written by b2qc. Change the Blood, not this.
+// Written by bqcc. Change the Blood, not this.
 
 float(vector v) vlen = #12;
 void(...) dprint = #25;
@@ -100,7 +100,7 @@ pub struct World {
 
 The world is the struct with a `qc.Engine` in it, and its entities are what its `ents` is an `Arena` of. The names of both are the game's to choose.
 
-To run as Blood too, each field needs a default, and the world needs `@derive(qc.Game)`, as [the slice's](../../examples/slice/defs.blood) has. That gives `qc` the fields that the engine works on, names any that are missing, and writes `World.new` and `World.animate`. `b2qc` leaves it out.
+To run as Blood too, each field needs a default, and the world needs `@derive(qc.Game)`, as [the slice's](../../examples/slice/defs.blood) has. That gives `qc` the fields that the engine works on, names any that are missing, and writes `World.new` and `World.animate`. bqcc leaves it out.
 
 - **A field with an engine field's name is the engine's.** `classname` is, and `speed` becomes `.float speed;`. QuakeC's `use` is `use_it`, as `use` is a word of Blood's. A field of the engine's with another type is refused.
 - **A game's globals are fields of the world**, `w.kills`. The engine's are its own, `w.engine.time`, and a world that has a `time` as well is refused.
@@ -139,4 +139,4 @@ A game with a `worldspawn` is one for a Quake engine. Its program declares all o
 
 ## From QuakeC
 
-[qc2b](../reference/qc2b.md) turns a game in QuakeC into one in Blood, to go on from there.
+`bqcc --emit=blood` [turns a game](../reference/translating.md) in QuakeC into one in Blood, to go on from there.

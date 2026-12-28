@@ -2,7 +2,7 @@
 
 # How QuakeC maps to Blood
 
-What [qc2b](qc2b.md) writes in Blood for each thing in QuakeC. It helps to read a translation, or to write a game in Blood if you know QuakeC.
+What [`bqcc --emit=blood`](translating.md) writes for each thing in QuakeC. It helps to read a translation, or to write a game in Blood if you know QuakeC.
 
 ## An example
 
@@ -89,7 +89,7 @@ pub fn func_pump(mut w: World, me: qc.Entity) {
 | `self.think = f` in `f` itself | `.Some(f_again)`, a function that calls `f`: Blood 0.0.25 checks a function that stores itself, but can't build it |
 | `self.think = SUB_Remove; self.touch = SUB_Remove;` | `.Some(sub_remove)` and `.Some(sub_remove_touch)`, which passes it on |
 | `self.use = SUB_Null` | `.None`, or the function if something asks whether the field is set |
-| `self.think = world.no_function`, which is how `b2qc` writes `.None` | `.None`, if nothing sets the field |
+| `self.think = world.no_function`, which is how `--emit=qc` writes `.None` | `.None`, if nothing sets the field |
 | `held = self.th_run`, where `held` is declared as a function | A variable: a local if every function sets it before using it |
 | `if (self.th_run) self.th_run ();` | `if w.ents[me].th_run is .Some(th_run) { th_run(mut w, me) }` |
 | `if (self.touch == Demon_JumpTouch)` | A field, `touch_is_demon_jump_touch`, which is set along with `touch`: Blood can't compare functions |

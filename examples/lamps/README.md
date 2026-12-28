@@ -1,6 +1,6 @@
 # Lamps
 
-A light switch, in QuakeC and in the Blood that [qc2b](../../apps/qc2b/README.md) makes of it. The commands here are for the repository's root.
+A light switch, in QuakeC and in the Blood that [bqcc](../../docs/reference/translating.md) makes of it. The commands here are for the repository's root.
 
 ## The switch
 
@@ -29,7 +29,7 @@ void() switch_use =
 };
 ```
 
-`qc2b` writes [this](lamps.blood), comment included:
+`bqcc --emit=blood` writes [this](lamps.blood), comment included:
 
 ```rust
 /// Lights every lamp that this switch is wired to.
@@ -63,10 +63,10 @@ blood test examples/lamps
 ## There and back
 
 ```bash
-blood run b2qc.main -- examples/lamps/*.blood -o /tmp/lamps.qc
-blood run qc2b.main -- /tmp/lamps.qc -o /tmp/lamps-again
+blood run bqcc.main -- --emit=qc examples/lamps/*.blood -o /tmp/lamps.qc
+blood run bqcc.main -- --emit=blood /tmp/lamps.qc -o /tmp/lamps-again
 ```
 
 In the QuakeC, the world and the entity are globals again, and `state` is a `float`. Comments don't come along.
 
-The second command makes the same functions as in [lamps.blood](lamps.blood), less the comments, which [a test](../../apps/qc2b/round_trip_tests.blood) checks. `state` is even a `bool` again. `Edict` and `World` are in one file with the functions, and `Edict` has its fields in another order.
+The second command makes the same functions as in [lamps.blood](lamps.blood), less the comments, which [a test](../../pkg/qc2b/round_trip_tests.blood) checks. `state` is even a `bool` again. `Edict` and `World` are in one file with the functions, and `Edict` has its fields in another order.

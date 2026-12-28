@@ -11,7 +11,7 @@ Where to see each part of [Blood](https://github.com/anomalyco/blood) at work, o
 | Effects: `needs` lists everything a function can touch | [bqcvm/cli/commands.blood](../../apps/bqcvm/cli/commands.blood) |
 | Services and layers: `main` provides the real system, tests an imaginary one | [qcvm/machine/console.blood](../../pkg/qcvm/machine/console.blood), [bqcvm/cli/commands_tests.blood](../../apps/bqcvm/cli/commands_tests.blood) |
 | Parallel work: every level at once, with the results in order | [bqserver/cli/check.blood](../../apps/bqserver/cli/check.blood) |
-| `scope`, `fork` and channels: `compile_along` compiles what another core has checked so far | [bqcc/compile.blood](../../apps/bqcc/compile.blood) |
+| `scope`, `fork` and channels: `compile_along` compiles what another core has checked so far | [qcc/compile.blood](../../pkg/qcc/compile.blood) |
 | Atomics, and a `linear struct`: a ring between two threads that never wait for each other | [speaker/ring.blood](../../pkg/speaker/ring.blood) |
 | Typed errors: `fails`, `?` and `catch` | [bqcvm/cli/open.blood](../../apps/bqcvm/cli/open.blood) |
 | Enums and exhaustive `match` | [qcserver/physics/turn.blood](../../pkg/qcserver/physics/turn.blood), [qcserver/game/outbox.blood](../../pkg/qcserver/game/outbox.blood) |
@@ -65,7 +65,7 @@ str  s0, [x22, x9, lsl #2]
 
 We ran into these while writing this, on earlier versions. The first two we tried again on 0.0.25, and drawing there is as fast as on 0.0.24:
 
-- **A function that stores itself in a field passes `blood check` but doesn't build.** The build stops with `bad_callback`. QuakeC does this often: a function called `pump_think` sets `self.think = pump_think` to run again. `qc2b` writes a second function that calls the first, and stores that.
+- **A function that stores itself in a field passes `blood check` but doesn't build.** The build stops with `bad_callback`. QuakeC does this often: a function called `pump_think` sets `self.think = pump_think` to run again. [qc2b](../../pkg/qc2b/README.md) writes a second function that calls the first, and stores that.
 - **Functions can't be compared.** `==` on a field that holds one is refused with `trait_impl`. Quake asks whether `self.touch == Demon_JumpTouch`, so the translation keeps a `bool` beside the field.
 - **Tail calls aren't guaranteed**, so the interpreter is a loop around a `match`.
 - **`@inline(always)` has its limits in a large program.** `blood build` compiles a program in pieces. A piece gets copies of the small functions that it calls from other pieces, but only so many of those that these call in turn. The rest stay calls. When our [renderer](../../pkg/render/README.md) learnt to blend textures eight pixels at a time, that went past the limit, and drawing with sharp ones took 8.0 ms and not 4.0. `blood build --lto full` compiles everything as one piece, and then it takes 3.8 ms.

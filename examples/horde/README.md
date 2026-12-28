@@ -50,11 +50,11 @@ To change the game while you play it, start with the constants at the top of [mo
 
 ## Within the first engine
 
-- **It can't put texts together.** The builtin for that came later, so a `"${..}"` only appears inside a print, where `b2qc` passes the parts one by one.
+- **It can't put texts together.** The builtin for that came later, so a `"${..}"` only appears inside a print, where bqcc passes the parts one by one.
 - **It has room for one number as text at a time.** Each print has one at most.
 - **It has 600 entities.** No more than 14 machines are alive at once, and what's dead is cleared away.
 
-[Tests](../../apps/bqcc/horde_tests.blood) check the first two in the QuakeC, and that it calls no builtin that came later. All ten waves have run in QuakeSpasm, over the first engine's protocol and with a script for a player. In FTEQW a script won the first three waves in the foundry, though it couldn't be hurt. Every gun fired there, and the lifts of three of id's levels carried a player. Nobody has tried the engine of 1996 itself yet.
+[Tests](../../pkg/qcc/horde_tests.blood) check the first two in the QuakeC, and that it calls no builtin that came later. All ten waves have run in QuakeSpasm, over the first engine's protocol and with a script for a player. In FTEQW a script won the first three waves in the foundry, though it couldn't be hurt. Every gun fired there, and the lifts of three of id's levels carried a player. Nobody has tried the engine of 1996 itself yet.
 
 ## Test it
 

@@ -9,6 +9,9 @@ What each package is for. They're in [pkg/](../../pkg/), and each has a README w
 | | |
 |---|---|
 | [quakec](../../pkg/quakec/README.md) | Parses, checks and writes QuakeC |
+| [qcc](../../pkg/qcc/README.md) | Compiles it |
+| [b2qc](../../pkg/b2qc/README.md) | Turns a game in Blood into QuakeC |
+| [qc2b](../../pkg/qc2b/README.md) | Turns QuakeC into a game in Blood |
 | [progs](../../pkg/progs/README.md) | Reads, checks and writes compiled programs |
 | [qcvm](../../pkg/qcvm/README.md) | Runs them: the virtual machine |
 | [recover](../../pkg/recover/README.md) | Turns a program back into QuakeC, and compares two programs |

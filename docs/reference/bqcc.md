@@ -14,11 +14,13 @@ All options of bqcc, how it compiles as `fteqcc` or as id's `qcc`, and its warni
 | `bqcc server csqc/csprogs.src` | Compiles several programs at once. If one is wrong, the others are still written |
 | `bqcc a.qc b.qc` | Compiles these files, in order, to `progs.dat` |
 | `bqcc a.blood b.blood` | Compiles the game in these Blood files, to `progs.dat` |
+| `bqcc --emit=qc a.blood b.blood` | Writes the game in these Blood files [as QuakeC](blood-to-quakec.md), to `game.qc` |
+| `bqcc --emit=blood progs.src -o FOLDER` | Writes QuakeC [as a game in Blood](translating.md) |
 | `bqcc lsp` | Tells [an editor](#in-an-editor) what's wrong, as you type. For a folder of that name, write `./lsp` |
 
 | Option | |
 |---|---|
-| `-o FILE` | Puts the program somewhere else. A `#pragma sourcefile` then changes nothing |
+| `-o FILE` | Puts the program, or what `--emit` writes, somewhere else. A `#pragma sourcefile` then changes nothing |
 | `--std=qcc`, `--std=hcc` | Compiles as `qcc` does, or [HexenC](quakec-hexen-ii.md). The default is `--std=fteqcc` |
 | `-F FLAG`, `-F no-FLAG` | Turns one of `fteqcc`'s flags on or off |
 | `-T ENGINE` | [The engine](quakec-fteqw.md) that the program is for: `id`, which is any, `fte`, or [`hexen2`](quakec-hexen-ii.md) |

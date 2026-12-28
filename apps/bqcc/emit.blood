@@ -1,0 +1,90 @@
+/// Writes a game in Blood as QuakeC, or QuakeC as a game in Blood, for `--emit`.
+namespace bqcc
+
+/// Refuses the options that `--emit` has no use for, as whoever gives one expects something of it.
+fn Options.check_use(o: Options) fails { cli.Usage } {
+    let (name, is_from_blood) = match o.emit {
+        .Dat => return
+        .Qc => ("qc", true)
+        .Blood => ("blood", false)
+    }
+    let s = o.source
+    let idle = [
+        ("-W", !s.warn.is_empty()),
+        ("-O", s.optimise > 0),
+        ("-T", s.target is .Some(_)),
+        ("-g", o.debug),
+        ("--std", is_from_blood && !(s.std is .Fteqcc)),
+        ("-F", is_from_blood && !s.flag.is_empty()),
+        ("-I", is_from_blood && !s.include.is_empty()),
+        ("-D", is_from_blood && !s.define.is_empty()),
+    ]
+    for (option, is_given) in idle {
+        if is_given { fail cli.refuse("error: `--emit=$name` has no use for $option: leave it out") }
+    }
+    if !is_from_blood && o.output is .None {
+        fail cli.refuse("error: `--emit=blood` needs -o, with the folder to write the package in")
+    }
+}
+
+/// Writes the recipe's game in Blood as QuakeC to `output`, and returns what's wrong.
+fn emit_quakec(recipe: qcc.Recipe, output: std.path.OsPath) -> Vec<qcc.Message> needs { std.sys.Fs } {
+    try {
+        let game = recipe.read_blood()?
+        disk.save(output, b2qc.transpile(game)?, recipe.files())?
+        []
+    } catch {
+        qcc.Failed { why, .. } => why
+        b2qc.Refused { diagnostics } => [qcc.Message.from_blood(d) for d in diagnostics]
+        disk.Overwritten { path } => [
+            qcc.Message.said(
+                "${path.display_safe()} is one of the game's files: write the QuakeC somewhere else"
+            )
+        ]
+        std.sys.IoError { kind, path } =>
+            if kind is .BrokenPipe { [] } else { [qcc.Message.said("$path: $kind")] }
+    }
+}
+
+/// Writes the recipe's QuakeC as a package in the folder `output`, and returns what's wrong. What a person should look
+/// at in the translation is told at once.
+fn emit_blood(recipe: qcc.Recipe, output: std.path.OsPath, is_json: bool) -> Vec<qcc.Message>
+    needs { std.sys.Clock, std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } fails { std.sys.IoError }
+{
+    let source = recipe.read() catch { qcc.Failed { why, .. } => return why }
+    let problems = quakec.check(source.files, recipe.dialect)
+    if !problems.is_empty() { return [source.message(d, .Error) for d in problems] }
+    let game = qc2b.translate(source.files, recipe.dialect, package_name(output.display_safe())) catch {
+        qc2b.Refused { notes } => return [message_of(note, source, .Error) for note in notes]
+    }
+    try {
+        disk.create_folder(output)?
+        for file in game.files {
+            std.sys.Fs.write_atomic_os(output.join_str(file.path), std.bytes.of_str(file.text))?
+        }
+    } catch {
+        std.sys.IoError { kind, path } => return [qcc.Message.said("$path: $kind")]
+    }
+    tell([message_of(note, source, .Warning) for note in game.notes], is_json)?
+    []
+}
+
+/// A package's name, from the folder that it goes in. `.` is whatever folder that is.
+priv fn package_name(folder: str) -> str needs { std.sys.Fs } {
+    qc2b.package_name(std.path.file_name(folder) ?? std.path.file_name(std.sys.Fs.resolve(folder) ?? "") ?? "")
+}
+
+/// What `qc2b` says of a place in the source.
+priv fn message_of(note: qc2b.Note, source: qcc.Source, severity: qcc.Severity) -> qcc.Message {
+    let (path, text) = (source.path_of(note.file), note.message())
+    let kind = if severity is .Error { "error" } else { "warning" }
+    let shown = "${path.display_safe()}:${note.line}:${note.column}: $kind: $text"
+    qcc.Message {
+        severity,
+        spot: .Some(
+            qcc.Spot { path, place: quakec.Place { line: note.line.to_u32(), column: note.column.to_u32() } }
+        ),
+        text,
+        shown,
+    }
+}
