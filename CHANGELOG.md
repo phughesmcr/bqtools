@@ -50,6 +50,7 @@ A version of repairs. We read most of the code again, and tried damaged and host
 - `bqbsp`, `bqlight` and the game take a map's WADs from the same key, and the message about a level that's too large names the block that is.
 - `bqlight` refuses to compare levels for different games, and a level without models, with a reason. `bqvis` leaves notes alone that can't be right, and refuses a damaged `.prt` rather than ask for all of the memory.
 - `bqlevel decompile` takes seconds for a floor of very many tiles, and not minutes.
+- `bqvis` prints the names of textures, and `bqlight` those of files, so that they can't tell your terminal what to do.
 - `bqbsp room` finds `room.map` also where there's a folder `room` beside it, and so do `bqlight` and `bqvis` with `room.bsp`.
 
 **For Blood coders.**
