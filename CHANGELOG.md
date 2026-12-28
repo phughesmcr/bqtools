@@ -44,6 +44,7 @@ A version of repairs. We read most of the code again, and tried damaged and host
 - `bqcc --emit=blood` puts a long condition on several lines, and keeps to 120 columns where it can. Each file says which one it's from without the folders on your computer.
 - `bqcc --emit=qc` declares an array or a struct that only another constant takes a part of, and gets arrays of arrays right.
 - `bqcvm run` takes a function or a field by its name, and keeps all of a number with 64 bits.
+- What a program writes with `WriteByte` after a sound, a light style, particles, a line of text, a sky or fog, in the same frame, now also shows for those who play on the machine that runs the game. We took all of it for one unknown message.
 - A limit on the work of a program also counts `memalloc`, `hash_get`, `coredump` and `tracetoss`. Texts of `calltimeofday` are freed.
 - A program for the client can make a picture anew in every frame. After 256 MiB of them, there were only empty ones before.
 
