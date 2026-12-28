@@ -89,7 +89,7 @@ The start of a texture's name can make it more than a picture, as in FTEQW:
 
 | Name | |
 |---|---|
-| `*water`, `!water` | A liquid. It swings to and fro |
+| `*water`, or `!water` in Half-Life | A liquid. It swings to and fro |
 | `sky` | Two layers of clouds, side by side in one picture. Where the front one has colour 0 you see the back one |
 | `{fence` | A wall with holes where it has colour 255 |
 | `+0lamp`, `+1lamp` … `+9lamp` | They take turns, five a second. If a number is missing they stand still. `+alamp` to `+jlamp` are a second set. |
