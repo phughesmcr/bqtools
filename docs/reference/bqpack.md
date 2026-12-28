@@ -24,7 +24,7 @@ The ending says which kind of archive it is: `.pak`, `.pk3`, `.zip`, `.kpf`, `.w
 ./bqpack make mymod/pak0.pk3 mymod/pak0.pak
 ```
 
-Every engine reads a PAK. A PK3 is a ZIP and so it's smaller, but Quake's first engines and QuakeSpasm don't know it.
+Every engine reads a PAK, but Quake's first engines stop at one with more than 2048 files, and `make` says so. A PK3 is a ZIP and so it's smaller, but Quake's first engines and QuakeSpasm don't know it.
 
 These stay out of it: files whose names start with a dot, Windows' `Thumbs.db` and `desktop.ini`, and other archives, as no engine looks for one in another. Only a `.zip` takes those too. If the game couldn't find a name, nothing is written: one with more than 55 letters in a PAK, or two that differ only in their capitals.
 

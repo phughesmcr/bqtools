@@ -99,5 +99,5 @@ Ironwail, vkQuake and DarkPlaces read none of these.
 
 - **Finer samples** come at most 64 to a side of a face, as ezQuake has no room for more. On a large face they are further apart.
 - **The light of the air** is for monsters and weapons, which are as bright as the floor below them otherwise. It's measured every 32 units.
-- **Light brighter than white** goes up to 65408 instead of 255. There must be no `.lit` file beside it, as engines take that first. Other engines show the level without colours.
+- **Light brighter than white** goes up to 65408 instead of 255. Engines take a `.lit` file before the level's own light, so if there's one beside the level, `bqlight` writes the new light into it, in a form that engines without it leave alone. Other engines show the level without colours.
 - **Where light comes from** can also go into a `.lux` file beside the level, which FTEQW reads. DarkPlaces wants that under the name `.dlit`.

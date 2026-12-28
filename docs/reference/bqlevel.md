@@ -30,7 +30,7 @@ A level can be in a PAK: `id1/pak0.pak:maps/e1m1.bsp`. `insert`, `remove`, `rena
 - A face has fewer than three corners, or light that isn't there.
 - A block is for another version of the level.
 
-Other lines are notes, on what's often on purpose or harmless: a `target` that nothing is called, a name that nothing mentions, a level that `bqvis` hasn't seen, a face that isn't quite flat, or a table that's too large for the game's first engine.
+Other lines are notes, on what's often on purpose or harmless: a `target` that nothing is called, a name that nothing mentions, a level that `bqvis` hasn't seen, a face that isn't quite flat, a level without light, or a table that's too large for the game's first engine.
 
 ```text
 $ ./bqlevel check room.bsp
@@ -64,7 +64,7 @@ Each face with the texture has its line, with the middle of it, so there are two
 | `lit` | `.lit` | The colours of the light, for Quake and Hexen II |
 | `LMSHIFT` or another name in capitals | the bytes as they are | A BSPX block: something that newer tools add for newer engines |
 
-`extract` writes beside the level, with the level's name. For a block, `-o` says where. So this moves a monster without the map, and leaves the light alone:
+`extract` writes beside the level, with the level's name. For a block, and for a level in a PAK, `-o` says where. So this moves a monster without the map, and leaves the light alone:
 
 ```bash
 ./bqlevel extract room.bsp entities    # writes room.ent
