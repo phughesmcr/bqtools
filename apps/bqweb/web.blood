@@ -18,114 +18,27 @@ priv linear struct Table {
     why: str = ""
 }
 
-/// What a page can ask for.
-priv enum Ask {
-    Put { path: str, bytes: Vec<u8> }
-    Read { path: str }
-    Start { games: Vec<str>, level: str, clock: qcvm.Clock, by_touch: bool }
-    Why
-    Press(play.Stroke)
-    Paste(str)
-    Aim { right: f32, down: f32 }
-    Point { x: f32, y: f32 }
-    Hold(gamepad.State)
-    Fill(bool)
-    /// The page has a graphics card, or this is why not.
-    Card(str)
-    GoOn(Turn)
-    /// The card needs the next texels.
-    Texels
-    /// So many samples.
-    Listen(u64)
-    Copy
-    NextToKeep
-}
-
-/// What comes of that.
-priv struct Answer {
-    works: bool = true
-    text: Vec<u8> = []
-    sound: Vec<f32> = []
-    numbers: Vec<i32> = []
-}
-
 /// The bits in the first of the numbers that `bqweb_go_on` tells.
 priv const IS_OVER: i32 = 1
 priv const WANTS_MOUSE: i32 = 2
 priv const WANTS_SCREEN: i32 = 4
 
-/// Does what the page asks for, with the game's files in their place.
-priv fn ask(handle: u64, move ask: Ask, now: f64) -> Answer
-    needs { std.sys.VolumeSwap, std.sys.Env, std.sys.Fs, std.tasks.Tasks, qcvm.Console, play.Printed, play.Synthesiser }
-{
-    let .Some(table) = std.hot.try_box_take<Table>(handle) else { return Answer { works: false } }
+/// Lends the table to `work`, with the game's files in their place. Without a table there's only `or`.
+priv fn with_table<T>(handle: u64, move or: T, work: (mut Table) -> T) -> T needs { std.sys.VolumeSwap } {
+    let .Some(table) = std.hot.try_box_take<Table>(handle) else { return or }
     std.sys.VolumeSwap.swap(mut table.files)
-    let answer = table.answer(move ask, now)
+    let answer = work(mut table)
     std.sys.VolumeSwap.swap(mut table.files)
     std.hot.box_put(handle, move table)
     answer
 }
 
-priv fn Table.answer(mut t: Table, move ask: Ask, now: f64) -> Answer
-    needs { std.sys.Env, std.sys.Fs, std.tasks.Tasks, qcvm.Console, play.Printed, play.Synthesiser }
-{
-    match move ask {
-        .Put { path, bytes } => {
-            let works = put_file(path, bytes)
-            // Music can come while a level plays that already waits for it.
-            if !t.games.is_empty() { t.games[0].session.look_for_music() }
-            Answer { works }
-        }
-        .Read { path } => Answer { text: std.sys.Fs.read(path) ?? [] }
-        .Why => Answer { text: std.bytes.of_str(if t.games.is_empty() { t.why } else { t.games[0].why }) }
-        .Start { games, level, clock, by_touch } => t.start(games, level, clock, now, by_touch)
-        other => {
-            if t.games.is_empty() { return Answer { works: false } }
-            t.games[0].answer(move other, now)
-        }
+/// The same with the game, and there's only `or` until one has started.
+priv fn with_game<T>(handle: u64, move or: T, work: (mut Game) -> T) -> T needs { std.sys.VolumeSwap } {
+    let answer = with_table<Option<T>>(handle, .None) { mut t =>
+        if t.games.is_empty() { .None } else { .Some(work(mut t.games[0])) }
     }
-}
-
-/// Starts a game in the place of the one before.
-priv fn Table.start(mut t: Table, games: [str], level: str, clock: qcvm.Clock, now: f64, by_touch: bool) -> Answer
-    needs { std.sys.Env, std.sys.Fs, qcvm.Console, play.Printed }
-{
-    try {
-        let game = Game.start(games, level, clock, now, by_touch)?
-        t.games.clear()
-        t.games.push(move game)
-        Answer {}
-    } catch {
-        play.CantStart { why } => {
-            t.why = why
-            Answer { works: false }
-        }
-    }
-}
-
-/// The same for what takes a game that has started.
-priv fn Game.answer(mut g: Game, move ask: Ask, now: f64) -> Answer
-    needs { std.sys.Fs, std.tasks.Tasks, qcvm.Console, play.Printed, play.Synthesiser }
-{
-    match move ask {
-        .Press(stroke) => g.session.key(stroke, now)
-        .Paste(text) => if g.session.takes_text() { g.session.type_text(text) }
-        .Aim { right, down } => g.aim(right, down, now)
-        .Point { x, y } => g.point(x, y, now)
-        .Hold(state) => g.take_pad(state, now)
-        .Fill(fills) => g.fill(fills)
-        .Card(why) => g.canvas.easel.take_card(mut g.session, why, now)
-        .GoOn(turn) => {
-            g.go_on(turn, now)
-            return Answer { numbers: g.numbers() }
-        }
-        .Texels => g.canvas.easel.prepare_texels(mut g.session)
-        .Listen(samples) => return Answer { sound: g.listen(samples) }
-        .Copy => return Answer { text: std.bytes.of_str(g.text_to_copy()) }
-        .NextToKeep => return Answer { text: std.bytes.of_str(g.next_to_keep(now) ?? "") }
-        .Put | .Read | .Start | .Why => return Answer { works: false }
-    }
-    Answer {}
+    answer ?? or
 }
 
 /// What the page has to know after each picture.
@@ -147,12 +60,12 @@ priv fn Game.numbers(mut g: Game) -> Vec<i32> {
     numbers
 }
 
-priv fn put_file(path: str, bytes: Vec<u8>) -> bool needs { std.sys.Fs } {
+priv fn put_file(path: str, bytes: [u8]) -> bool needs { std.sys.Fs } {
     try {
         std.sys.Fs.make_dir_all(
             std.path.OsPath.from_bytes(std.path.OsPath.from_str(path).parent() ?? []).to_str_lossy()
         )?
-        std.sys.Fs.write(path, bytes)?
+        std.sys.Fs.write(path, bytes.to_vec())?
         true
     } catch { std.sys.IoError { .. } => false }
 }
@@ -173,13 +86,20 @@ pub fn new_table() -> u64 {
 /// Puts a file there, such as `/quake/id1/pak0.pak`, and says whether that worked.
 @export("bqweb_put")
 pub fn put(handle: u64, path: [u8], bytes: [u8]) -> bool {
-    provide { Here } { ask(handle, .Put { path: as_text(path), bytes: bytes.to_vec() }, 0.0).works }
+    provide { Here } {
+        with_table(handle, false) { mut t =>
+            let works = put_file(as_text(path), bytes)
+            // Music can come while a level plays that already waits for it.
+            if !t.games.is_empty() { t.games[0].session.look_for_music() }
+            works
+        }
+    }
 }
 
 /// Reads a file, and returns how long it is, which can be more than there was room for.
 @export("bqweb_read")
 pub fn read(handle: u64, path: [u8], mut to: [u8]) -> u32 {
-    provide { Here } { tell(ask(handle, .Read { path: as_text(path) }, 0.0).text, mut to) }
+    provide { Here } { with_table(handle, 0) { _ => tell(std.sys.Fs.read(as_text(path)) ?? [], mut to) } }
 }
 
 /// The folder of the game that this level is for, such as `id1`.
@@ -202,34 +122,60 @@ pub fn sort(base: [u8], paths: [u8], mut to: [u8]) -> u32 {
 pub fn start(handle: u64, games: [u8], level: [u8], today: f64, offset: i32, by_touch: bool, now: f64) -> bool {
     let clock = qcvm.Clock { utc: moment(today), offset: offset.to_i64() }
     let names = [name.clone() for name in as_text(games).split("\n") if !name.is_empty()]
-    provide { Here } { ask(handle, .Start { games: names, level: as_text(level), clock, by_touch }, now).works }
+    provide { Here } {
+        with_table(handle, false) { mut t =>
+            try {
+                let game = Game.start(names, as_text(level), clock, now, by_touch)?
+                t.games.clear()
+                t.games.push(move game)
+                true
+            } catch {
+                play.CantStart { why } => {
+                    t.why = why
+                    false
+                }
+            }
+        }
+    }
 }
 
 /// Why the game didn't start, or what ended it.
 @export("bqweb_why")
-pub fn why(handle: u64, mut to: [u8]) -> u32 { provide { Here } { tell(ask(handle, .Why, 0.0).text, mut to) } }
+pub fn why(handle: u64, mut to: [u8]) -> u32 {
+    provide { Here } {
+        with_table(handle, 0) { t =>
+            tell(std.bytes.of_str(if t.games.is_empty() { t.why } else { t.games[0].why }), mut to)
+        }
+    }
+}
 
 /// A key goes down (0), types again (1) or goes up (2), or all of them do (3). `place` is what browsers call its place,
 /// and `mods` has 1 for Shift and 2 for Ctrl or Command.
 @export("bqweb_key")
 pub fn key(handle: u64, kind: u32, place: [u8], text: [u8], mods: u32, now: f64) {
     let .Some(stroke) = stroke_of(kind, as_text(place), as_text(text), mods) else { return }
-    provide { Here } { let _ = ask(handle, .Press(stroke), now) }
+    provide { Here } { with_game(handle, ()) { mut g => g.session.key(stroke, now) } }
 }
 
 /// The player pastes some text.
 @export("bqweb_paste")
-pub fn paste(handle: u64, text: [u8]) { provide { Here } { let _ = ask(handle, .Paste(as_text(text)), 0.0) } }
+pub fn paste(handle: u64, text: [u8]) {
+    provide { Here } {
+        with_game(handle, ()) { mut g => if g.session.takes_text() { g.session.type_text(as_text(text)) } }
+    }
+}
 
 /// The mouse has moved by so many points, while the game has it.
 @export("bqweb_aim")
 pub fn aim(handle: u64, right: f32, down: f32, now: f64) {
-    provide { Here } { let _ = ask(handle, .Aim { right, down }, now) }
+    provide { Here } { with_game(handle, ()) { mut g => let _ = g.session.aim(right, down, now) } }
 }
 
 /// The mouse is on this pixel of the window.
 @export("bqweb_point")
-pub fn point(handle: u64, x: f32, y: f32, now: f64) { provide { Here } { let _ = ask(handle, .Point { x, y }, now) } }
+pub fn point(handle: u64, x: f32, y: f32, now: f64) {
+    provide { Here } { with_game(handle, ()) { mut g => g.point(x, y, now) } }
+}
 
 /// What a gamepad does by now: its buttons as bits, in the order of `gamepad.NAMES`, and its sticks.
 @export("bqweb_pad")
@@ -237,16 +183,20 @@ pub fn pad(handle: u64, buttons: u32, left_x: f32, left_y: f32, right_x: f32, ri
     let state = gamepad.State {
         buttons, left: gamepad.Stick { x: left_x, y: left_y }, right: gamepad.Stick { x: right_x, y: right_y }
     }
-    provide { Here } { let _ = ask(handle, .Hold(state), now) }
+    provide { Here } { with_game(handle, ()) { mut g => g.take_pad(state, now) } }
 }
 
 /// The game fills the screen now, or doesn't any more.
 @export("bqweb_fill")
-pub fn fill(handle: u64, fills: u32) { provide { Here } { let _ = ask(handle, .Fill(fills != 0), 0.0) } }
+pub fn fill(handle: u64, fills: u32) { provide { Here } { with_game(handle, ()) { mut g => g.fill(fills != 0) } } }
 
 /// The page has a graphics card that can draw the view, or `why` says why not. Until it says so, there's none.
 @export("bqweb_card")
-pub fn card(handle: u64, why: [u8], now: f64) { provide { Here } { let _ = ask(handle, .Card(as_text(why)), now) } }
+pub fn card(handle: u64, why: [u8], now: f64) {
+    provide { Here } {
+        with_game(handle, ()) { mut g => g.canvas.easel.take_card(mut g.session, as_text(why), now) }
+    }
+}
 
 /// One half of a program for that card, for the corners (0) or the pixels (1). There's no text
 /// for a number that no program has.
@@ -262,27 +212,23 @@ pub fn shader(number: u32, half: u32, mut to: [u8]) -> u32 {
 /// can be more than there was room for.
 @export("bqweb_list")
 pub fn list(handle: u64, number: u32, mut to: [u32]) -> u32 {
-    let .Some(table) = std.hot.try_box_take<Table>(handle) else { return 0 }
-    let length: u64 = 0
-    if !table.games.is_empty() && number.to_u64() <= std.arena.Ordinal.index(List.Uniforms) {
-        let words = table.games[0].canvas.easel.list(std.arena.Ordinal.of(number.to_u64()))
-        length = words.len()
-        if length <= to.len() { for i in 0..length { to[i] = words[i] } }
+    if number.to_u64() > std.arena.Ordinal.index(List.Uniforms) { return 0 }
+    provide { Here } {
+        with_game(handle, 0) { g =>
+            let words = g.canvas.easel.list(std.arena.Ordinal.of(number.to_u64()))
+            if words.len() <= to.len() { for i in 0..words.len() { to[i] = words[i] } }
+            words.len().to_u32()
+        }
     }
-    std.hot.box_put(handle, move table)
-    length.to_u32()
 }
 
 /// Copies lines of `world` for the card, from one on, as many as there's room for. It returns how many there are, which
 /// is 0 if the card has them already.
 @export("bqweb_world")
 pub fn world(handle: u64, line: u32, mut to: [u32]) -> u32 {
-    let .Some(table) = std.hot.try_box_take<Table>(handle) else { return 0 }
-    let lines = if table.games.is_empty() { 0 } else {
-        table.games[0].canvas.easel.hand_out_world(line.to_u64(), mut to)
+    provide { Here } {
+        with_game(handle, 0) { g => g.canvas.easel.hand_out_world(line.to_u64(), mut to).to_u32() }
     }
-    std.hot.box_put(handle, move table)
-    lines.to_u32()
 }
 
 /// Copies the next texels that the card needs before it can draw, and returns how many numbers that are, which can be
@@ -290,16 +236,19 @@ pub fn world(handle: u64, line: u32, mut to: [u32]) -> u32 {
 /// how many lines that should have. It returns 0 once the card has them all.
 @export("bqweb_texels")
 pub fn texels(handle: u64, mut to: [u32]) -> u32 {
-    provide { Here } { let _ = ask(handle, .Texels, 0.0) }
-    let .Some(table) = std.hot.try_box_take<Table>(handle) else { return 0 }
-    let length = if table.games.is_empty() { 0 } else { table.games[0].canvas.easel.hand_out_texels(mut to) }
-    std.hot.box_put(handle, move table)
-    length.to_u32()
+    provide { Here } {
+        with_game(handle, 0) { mut g =>
+            g.canvas.easel.prepare_texels(mut g.session)
+            g.canvas.easel.hand_out_texels(mut to).to_u32()
+        }
+    }
 }
 
 /// What the player copies at the console, or nothing while that isn't open.
 @export("bqweb_copy")
-pub fn copy(handle: u64, mut to: [u8]) -> u32 { provide { Here } { tell(ask(handle, .Copy, 0.0).text, mut to) } }
+pub fn copy(handle: u64, mut to: [u8]) -> u32 {
+    provide { Here } { with_game(handle, 0) { g => tell(std.bytes.of_str(g.text_to_copy()), mut to) } }
+}
 
 /// Goes on with the game, and draws it for a window of so many pixels. `took` is how long the last call took, in
 /// seconds, `is_here` is 0 while the player is busy with something else, and `today` is the time of day as in
@@ -319,23 +268,22 @@ pub fn go_on(
     let turn =
         Turn { width: width.to_u64(), height: height.to_u64(), took, is_here: is_here != 0, today: moment(today) }
     provide { Here } {
-        let numbers = ask(handle, .GoOn(turn), now).numbers
-        if numbers.len() > to.len() { return 0 }
-        for i in 0..numbers.len() { to[i] = numbers[i] }
-        numbers.len().to_u32()
+        with_game(handle, 0) { mut g =>
+            g.go_on(turn, now)
+            let numbers = g.numbers()
+            if numbers.len() > to.len() { 0 } else {
+                for i in 0..numbers.len() { to[i] = numbers[i] }
+                numbers.len().to_u32()
+            }
+        }
     }
 }
 
 /// Copies the pixels of a sheet, as red, green, blue and alpha, and says whether there are exactly so many.
 @export("bqweb_pixels")
 pub fn pixels(handle: u64, sheet: u32, mut to: [u8]) -> bool {
-    let .Some(table) = std.hot.try_box_take<Table>(handle) else { return false }
-    let length: u32 = 0
-    if !table.games.is_empty() && Sheet.at(sheet.to_u64()) is .Some(it) {
-        length = tell(table.games[0].canvas.pixels(it), mut to)
-    }
-    std.hot.box_put(handle, move table)
-    length.to_u64() == to.len()
+    let .Some(it) = Sheet.at(sheet.to_u64()) else { return false }
+    provide { Here } { with_game(handle, 0) { g => tell(g.canvas.pixels(it), mut to) } }.to_u64() == to.len()
 }
 
 /// The letters over a sheet that the game's font lacks. Each has a line: its left and upper edge in the sheet's pixels,
@@ -343,29 +291,27 @@ pub fn pixels(handle: u64, sheet: u32, mut to: [u8]) -> bool {
 /// more than there was room for.
 @export("bqweb_strays")
 pub fn strays(handle: u64, sheet: u32, mut to: [u8]) -> u32 {
-    let .Some(table) = std.hot.try_box_take<Table>(handle) else { return 0 }
-    let text = if !table.games.is_empty() && Sheet.at(sheet.to_u64()) is .Some(it) {
-        table.games[0].canvas.strays(it)
-    } else {
-        ""
-    }
-    std.hot.box_put(handle, move table)
-    tell(std.bytes.of_str(text), mut to)
+    let .Some(it) = Sheet.at(sheet.to_u64()) else { return 0 }
+    provide { Here } { with_game(handle, 0) { g => tell(std.bytes.of_str(g.canvas.strays(it)), mut to) } }
 }
 
 /// Makes the next piece of what the player hears: left and right in turn, `sound.RATE` of each a second.
 @export("bqweb_listen")
 pub fn listen(handle: u64, mut to: [f32]) {
     provide { Here } {
-        let sound = ask(handle, .Listen(to.len()), 0.0).sound
-        for i in 0..sound.len() { to[i] = sound[i] }
+        with_game(handle, ()) { mut g =>
+            let sound = g.listen(to.len())
+            for i in 0..sound.len() { to[i] = sound[i] }
+        }
     }
 }
 
 /// The path of the next file that the page should keep, and how long that is, or 0 if it has them all.
 @export("bqweb_next_to_keep")
 pub fn next_to_keep(handle: u64, now: f64, mut to: [u8]) -> u32 {
-    provide { Here } { tell(ask(handle, .NextToKeep, now).text, mut to) }
+    provide { Here } {
+        with_game(handle, 0) { mut g => tell(std.bytes.of_str(g.next_to_keep(now) ?? ""), mut to) }
+    }
 }
 
 /// Copies `bytes` if there's room for them, and returns how long they are.
