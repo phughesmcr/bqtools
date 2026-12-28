@@ -84,6 +84,11 @@ How to play, make mods and levels, and change the code. New here? The [front pag
 - [Where id's compiler differs](reference/quakec-and-qcc.md)
 - [How QuakeC maps to Blood](reference/quakec-to-blood.md)
 
+**Other engines**
+
+- [FTEQW, QSS, Ironwail, DarkPlaces and bqtools compared](reference/engines.md)
+- Their [settings](reference/engines-settings.md), [commands](reference/engines-commands.md) and [QuakeC](reference/engines-quakec.md)
+
 ## More
 
 - [What's different on purpose](differences.md) from other tools and engines

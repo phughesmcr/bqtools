@@ -4,6 +4,8 @@
 
 What of theirs works here, and what bqwindow does differently from FTEQW, Ironwail and QuakeSpasm.
 
+[FTEQW, QSS, Ironwail, DarkPlaces and bqtools compared](../reference/engines.md) has long lists of what each can do.
+
 ## What you can keep
 
 - **Your files and mods** stay [where they are](start.md#where-the-files-go).
