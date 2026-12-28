@@ -8,19 +8,6 @@
 /// and nothing goes out without one.
 namespace net
 
-/// The connection of such a player.
-struct WorldPeer {
-    player: u64
-    address: std.sys.SocketAddr
-    channel: qw.Channel
-    /// What the player's machine said when it joined, and when that was.
-    port: u16
-    joined: u64
-    only_watches: bool
-    /// What its events in `Host.events` cost.
-    unread: u64 = 0
-}
-
 /// How long somebody who asks to join once more may only have missed the answer, though they've said something since.
 /// After that, they have started over.
 priv const REPEATS_FOR: u64 = 3 * SECOND
@@ -34,27 +21,24 @@ fn Host.receive_world(mut h: Host, now: u64, from: std.sys.SocketAddr, datagram:
         return if h.is_open && h.may_answer(now, from) { h.answer_world(now, from, question) }
     }
     let i = h.sender_of(from, datagram) ?? return
-    let player = h.worlds[i].player
-    let .Some(arrival) = h.worlds[i].channel.receive(now, datagram) else { return }
+    let .Some(event) = h.peers[i].receive_world(now, datagram) else { return }
     // Only now it's sure enough that it was them.
-    h.worlds[i].address = from
-    if !has_room(mut h.heard, mut h.worlds[i].unread, arrival.bytes) { return h.lose(player, .TooLong) }
-    h.events.push(.Packet {
-        player,
-        number: arrival.number,
-        lost: arrival.lost,
-        acknowledged: arrival.acknowledged,
-        bytes: arrival.bytes.to_vec(),
-    })
+    h.peers[i].address = from
+    if event is .Packet { bytes, .. } && !has_room(mut h.heard, mut h.peers[i].unread, bytes) {
+        return h.lose(h.peers[i].player, .TooLong)
+    }
+    h.events.push(event)
 }
 
 /// Whose packet this can be. A router may give a player another port in the middle of the game, after a silence for
 /// example. The player goes on then, as long as nobody else in the same house has made up the same number.
 priv fn Host.sender_of(h: Host, from: std.sys.SocketAddr, datagram: [u8]) -> Option<u64> {
     let port = qw.player_port(datagram)?
-    if h.worlds.find_index({ peer => peer.address == from && peer.port == port }) is .Some(i) { return .Some(i) }
-    let near = [i for i in 0..h.worlds.len() if h.worlds[i].port == port && h.worlds[i].address.ip() == from.ip()]
-    if near.len() == 1 { .Some(near[0]) } else { .None }
+    let near = [
+        i for i in 0..h.peers.len()
+            if h.peers[i].line is .World(line) && line.port == port && h.peers[i].address.ip() == from.ip()
+    ]
+    if near.len() == 1 { .Some(near[0]) } else { near.find { i => h.peers[i].address == from } }
 }
 
 /// Whether a question of Quake's own protocol says that its sender also asks in QuakeWorld's. FTEQW's machines ask both
@@ -69,32 +53,30 @@ priv fn Host.answer_world(mut h: Host, now: u64, from: std.sys.SocketAddr, move 
             let is_right =
                 [now, std.u64.saturating_sub(now, NUMBER_LASTS)].any { time => h.number_for(from, time) == challenge }
             if !is_right { return h.write_to(from, refusal("That took too long. Please try again.")) }
-            if h.worlds.any({ peer => peer.address == from && peer.port == port && peer.is_new(now) }) {
+            let is_in = h.peers.any { peer =>
+                peer.address == from && peer.line is .World(line) && line.port == port && line.is_new(now)
+            }
+            if is_in {
                 return h.write_to(from, qw.Answer.Welcome.write())
             }
             // Who wants to watch says the password for that here.
             let watches = info.get(b"spectator") ?? b"0"
-            let only_watches = watches != b"0"
-            let is_known = if only_watches {
-                h.watch_password.accepts(watches)
-            } else {
-                h.password.accepts(info.get(b"password") ?? [])
+            let role: Role = if watches == b"0" { .Player } else { .Watcher }
+            let is_known = match role {
+                .Player => h.password.accepts(info.get(b"password") ?? [])
+                .Watcher => h.watch_password.accepts(watches)
             }
             if !is_known { return h.write_to(from, refusal(WANTS_PASSWORD)) }
             info.set(b"password", [])
             info.set(b"spectator", [])
             if h.player_at(from) is .Some(player) { h.lose(player, .Reconnected) }
-            if only_watches && h.watcher_count() >= h.most_watchers {
-                return h.write_to(from, refusal("There's no room for more spectators."))
-            }
-            if !only_watches && !h.has_place() { return h.write_to(from, refusal("Server is full.")) }
-            let role: Role = if only_watches { .Watcher } else { .Player }
-            if !h.has_room_from(from, role) { return h.write_to(from, refusal(TOO_MANY_FROM_HERE)) }
+            if h.turns_away(from, role) is .Some(why) { return h.write_to(from, refusal(why)) }
             let player = h.free_number()
-            h.worlds.push(WorldPeer {
-                player, address: from, channel: qw.Channel.new(now, .Server { port }), port, joined: now, only_watches
+            let channel = qw.Channel.new(now, .Server { port })
+            h.peers.push(Peer {
+                player, address: from, line: .World(WorldLine { channel, port, joined: now, role })
             })
-            h.events.push(.JoinedWorld { player, info, extras, only_watches })
+            h.events.push(.JoinedWorld { player, info, extras, only_watches: role == .Watcher })
             h.write_to(from, qw.Answer.Welcome.write())
         }
         // The answer would be many times as long as the question, and go to an address that anybody can make up.
@@ -102,12 +84,10 @@ priv fn Host.answer_world(mut h: Host, now: u64, from: std.sys.SocketAddr, move 
     }
 }
 
-fn Host.watcher_count(h: Host) -> u64 { h.worlds.count { peer => peer.only_watches } }
-
 /// Whether the player's machine may not know yet that it's in. FTEQW asks again after a few seconds,
 /// when a level loads for that long.
-priv fn WorldPeer.is_new(peer: WorldPeer, now: u64) -> bool {
-    peer.channel.heard == peer.joined || now < peer.joined + REPEATS_FOR
+priv fn WorldLine.is_new(line: WorldLine, now: u64) -> bool {
+    line.channel.heard == line.joined || now < line.joined + REPEATS_FOR
 }
 
 priv fn refusal(why: str) -> Vec<u8> { qw.Answer.Print { text: std.bytes.of_str("$why\n") }.write() }
@@ -128,11 +108,11 @@ pub fn Host.info(h: Host) -> words.Info {
     rules
 }
 
-/// Tells such a player to go.
-fn WorldPeer.farewell(mut peer: WorldPeer, reason: str) -> Vec<u8> {
+/// The messages that tell such a player to go.
+priv fn world_farewell(reason: str) -> Vec<u8> {
     let w = qw.Writer.new()
     for message in [qw.Message.Print { kind: .Important, text: std.bytes.of_str("$reason\n") }, .Common(.Disconnect)] {
         w.push(message) ?? {}
     }
-    peer.channel.next_packet(w.bytes())
+    w.into_bytes()
 }
