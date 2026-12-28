@@ -30,7 +30,7 @@ The first time, macOS asks whether to open it, as you downloaded it. If it refus
 
 ## The game on Linux
 
-The archive has the program, an entry for the desktop's menu, the icon and the licences. This installs it for you alone. With `sudo` and `/usr/local` it's there for everyone:
+The archive has the program, Horde, an entry for the desktop's menu, the icon and the licences. This installs it for you alone. With `sudo` and `/usr/local` it's there for everyone:
 
 ```bash
 mkdir -p ~/.local
