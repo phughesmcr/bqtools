@@ -6,8 +6,8 @@ Which parts of Blood a game can use to run on Quake's virtual machine, and what 
 
 | Command | What it does |
 |---|---|
-| `b2qc FILE...` | Prints the QuakeC of the game in these Blood files |
-| `b2qc FILE... -o OUT` | Writes it to a file |
+| `b2qc FILE...` | Writes the QuakeC of the game in these Blood files to `game.qc` |
+| `b2qc FILE... -o OUT` | Writes it to another file |
 | `bqcc FILE... -o OUT` | Compiles the game, without a file of QuakeC in between |
 
 ## What a game can use
@@ -57,9 +57,9 @@ Anything else is refused, with a message that points at it, and so is a call of 
 
 - **Id's QuakeC has no local that holds a function.** One that's used straight away is kept in a global. One that's used in a loop, or after the game has called something else, gets a `local`, which `bqcc` and `fteqcc` take. A function can't return one.
 - **A `u32` is a `float`**, which is exact up to 2^24. A bigger number that a `float` would round is refused, but sums can still get there, and `to_u32()` stops at 2^31 - 1.
-- **Text made while the game runs is temporary**, as in Quake. The VM keeps the last 1024 such strings, so one held while 1024 more are made is overwritten.
-- **A builtin that puts text together stops at 1023 bytes**, as in Quake. That goes for joined strings, and for one `dprint`. Natively there's no such limit.
-- **The VM's limits apply.** Calls go 1024 deep at most, the locals and temporaries of the calls in progress share 16,384 words, and a call from the host is stopped as a runaway after 16,777,216 statements.
+- **Text made while the game runs is temporary** in Quake, so don't keep it for later there. Our VM keeps it for as long as the program holds it.
+- **In Quake a builtin that puts text together stops at 1023 bytes.** That goes for joined strings, and for one `dprint`. Our VM doesn't stop there, and nor does a native run.
+- **The VM's limits apply.** Calls go 1024 deep at most, the locals and temporaries of the calls in progress share 1,048,576 words, and a call from the host is stopped as a runaway after 100 million statements.
 - Expressions nest 500 deep at most, counting each term of a long chain.
 - Write numbers in decimal, without a suffix: not `0x10` or `5u32`.
 - **Structs and arrays** are `fteqcc`'s QuakeC. `bqcc` takes them, and id's own compiler doesn't.
