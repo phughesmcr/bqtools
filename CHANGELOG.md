@@ -34,6 +34,8 @@ A version of repairs. We read most of the code again, and tried damaged and host
 - `bqcc` asks for `itof` where a vector meets an `int` that isn't known, as in `v * i`. It called whatever function came first before.
 - Calls to functions that call nothing themselves are faster, once a program is compiled again with this `bqcc`.
 - `bqcvm` turns programs with structs, arrays or `-O` from `bqcc` back into source that compiles, with calls in the order that they had.
+- With `--std=qcc`, `bqcc` takes a list that names some members of a `struct` and leaves out a string, a vector or an entity before them.
+- `qc2b` says so when a constant has a number that the engine has no name for. It wrote one without a value before.
 - `bqcvm run` takes a function or a field by its name, and keeps all of a number with 64 bits.
 - A limit on the work of a program also counts `memalloc`, `hash_get`, `coredump` and `tracetoss`. Texts of `calltimeofday` are freed.
 - A program for the client can make a picture anew in every frame. After 256 MiB of them, there were only empty ones before.

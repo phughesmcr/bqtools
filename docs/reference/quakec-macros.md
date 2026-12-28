@@ -38,7 +38,7 @@ These stand for something from the start:
 | `__FUNC__`, `__func__` | The name of the function, as text |
 | `__DATE__`, `__TIME__` | When the program was compiled, such as `"Fri 04 Jul 1997"` and `"12:00"`. The time is UTC |
 | `__QCCVER__` | `"bqcc "` and its version |
-| `__NULL__` | None of any type |
+| `__NULL__` | `0`, which is none of any type, but only a number with `--std=qcc` |
 | `FTEQCC`, `__FTEQCC__` | Nothing, but they're defined for an `#ifdef`, as the source that asks for `fteqcc` works here too |
 
 Any other directive is refused. A `progs.src` that starts with a directive is source itself. Any other is a list of files, as in `qcc`. Something wrong in what a macro stands for is reported where the macro is used.
