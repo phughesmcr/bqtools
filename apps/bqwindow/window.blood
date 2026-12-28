@@ -72,6 +72,27 @@ fn run_in_window(mut s: play.Session, watch: Option<live.Watch>) needs {
     }
 }
 
+/// What the loop keeps from one round to the next, beside the window itself.
+priv struct Loop {
+    keys: Keys
+    canvas: Canvas
+    flow: Flow = Flow {}
+    pads: Pads = Pads {}
+    full: Full = Full {}
+    is_in_front: bool = true
+    /// What `Session.changes` was when the pictures' art was read.
+    changes: u64
+    /// Whether there's something new to show.
+    is_stale: bool = true
+    /// When a picture was last drawn.
+    shown: f64 = 0.0
+    /// The size of the window in the last picture.
+    points: ui.Size
+    title: str = ""
+    /// What has been done for the next picture.
+    work: play.Work = play.Work {}
+}
+
 /// Plays, draws, and waits for what happens next, over and over.
 priv fn run(
     mut s: play.Session, mut painter: Painter, mut window: ui.Window, mut wanted: Size,
@@ -82,132 +103,187 @@ priv fn run(
     ui.MacUnsafeHost, Cards, mouse.System, gamepad.System, keyboard.System, play.Synthesiser, speaker.System
 } fails { engine.Error, NoWindow } {
     let scene = ui.Scene.new<()>(wanted.width(), wanted.height())
+    let l = open_loop(mut s, mut window, mut scene, wanted)
+    let events = [ui.engine.HostEvent { kind: 0, mods: 0, a: 0, b: 0, t_ns: 0 }; 32]
+    loop {
+        let count = l.wait(mut s, mut window, mut scene, mut events)
+        for event in events[..count] {
+            if l.take_event(mut s, mut window, mut scene, event) { return }
+        }
+        let now = time_now()
+        l.take_input(mut s, now)
+        l.play_on(mut s, errands, outcomes, orders, drafts, mut wire, now)?
+        l.follow_window(mut s, mut window, mut scene, mut wanted, now)
+        if s.is_over() { return }
+        l.keep_up(mut s, mut window)
+        l.draw_if_due(mut s, mut painter, mut window, mut scene, now)?
+    }
+}
+
+/// Gets all that the loop needs, and makes the window smaller if the screen has no room for it.
+priv fn open_loop(mut s: play.Session, mut window: ui.Window, mut scene: ui.Scene<()>, wanted: Size) -> Loop
+    needs { std.sys.Fs, ui.WindowHost, keyboard.System }
+{
     let opened = (wanted.width(), wanted.height())
     let room = fitted(opened, room_of(window))
     if room != opened { resize(mut s, mut window, mut scene, room) }
-    let events = [ui.engine.HostEvent { kind: 0, mods: 0, a: 0, b: 0, t_ns: 0 }; 32]
     let keys = Keys.of(std.os.target())
     keys.layout = keyboard.System.layout()
-    let (canvas, flow) = (Canvas { art: play.Art.load(s.game), names: names_from(mut window) }, Flow {})
-    let (pads, full) = (Pads {}, Full {})
-    full.resize(time_now())
-    let is_in_front = true
-    let changes = s.changes
-    let (is_stale, shown) = (true, 0.0f64)
-    // The size of the window in the last picture.
-    let points = scene.vp()
-    let title = ""
-    let work = play.Work {}
-    loop {
-        let count = window.poll_window(
-            milliseconds([
-                s.next_change() - time_now(),
-                next_piece(mut s),
-                if canvas.is_moving() { CONSOLE_WAIT } else { longest_wait(s, pads.is_there) },
-                if s.is_live() { LIVE_WAIT } else { LONGEST_WAIT },
-            ]),
-            mut events,
-            mut scene,
-            ui.OutlineText {},
-        )
-        for event in events[..count] {
-            match event.kind {
-                ui.engine.EV_QUIT => return
-                ui.engine.EV_TICK => {
-                    flow.tick()
-                    continue
-                }
-                ui.engine.EV_MOVE => {
-                    if point(mut s, event, pixels_of(window, scene.vp()), scene.vp().w, canvas.menu_across()) {
-                        is_stale = true
-                    }
-                    continue
-                }
-                ui.engine.EV_RESIZE => {
-                    full.resize(time_now())
-                    lay_out(mut s, mut scene, event.input(0.0, 0.0) ?? .Cancel)
-                }
-                _ => {
-                    let now = time_now()
-                    if event.kind == ui.engine.EV_FOCUS || event.kind == ui.engine.EV_BLUR {
-                        is_in_front = event.kind == ui.engine.EV_FOCUS
-                    }
-                    if event.kind == ui.engine.EV_FOCUS || keys.is_new_layout(event) {
-                        keys.layout = keyboard.System.layout()
-                    }
-                    if event.kind == ui.engine.EV_DOWN {
-                        let _ = point(mut s, event, pixels_of(window, scene.vp()), scene.vp().w, canvas.menu_across())
-                    }
-                    if !take_shortcut(mut s, mut window, scene.vp(), event, now) {
-                        for stroke in keys.take(event) {
-                            give_key(mut s, stroke, now)
-                            pads.lay_down()
-                        }
-                    }
-                }
+    let canvas = Canvas { art: play.Art.load(s.game), names: names_from(mut window) }
+    let l = Loop { keys, canvas, changes: s.changes, points: scene.vp() }
+    l.full.resize(time_now())
+    l
+}
+
+/// Waits for something to happen, but no longer than to what comes next, and returns how many events there are.
+priv fn Loop.wait(
+    mut l: Loop, mut s: play.Session, mut window: ui.Window, mut scene: ui.Scene<()>,
+    mut events: [ui.engine.HostEvent; 32]
+) -> u64 needs { ui.WindowHost, speaker.System } {
+    window.poll_window(
+        milliseconds([
+            s.next_change() - time_now(),
+            next_piece(mut s),
+            if l.canvas.is_moving() { CONSOLE_WAIT } else { longest_wait(s, l.pads.is_there) },
+            if s.is_live() { LIVE_WAIT } else { LONGEST_WAIT },
+        ]),
+        mut events,
+        mut scene,
+        ui.OutlineText {},
+    )
+}
+
+/// Does what an event of the window asks for, and returns whether that ends all.
+priv fn Loop.take_event(
+    mut l: Loop, mut s: play.Session, mut window: ui.Window, mut scene: ui.Scene<()>, event: ui.engine.HostEvent
+) -> bool needs { std.sys.Fs, qcvm.Console, play.Printed, ui.WindowHost, keyboard.System } {
+    match event.kind {
+        ui.engine.EV_QUIT => return true
+        ui.engine.EV_TICK => {
+            l.flow.tick()
+            return false
+        }
+        ui.engine.EV_MOVE => {
+            if point(mut s, event, pixels_of(window, scene.vp()), scene.vp().w, l.canvas.menu_across()) {
+                l.is_stale = true
             }
-            is_stale = true
-            if s.is_over() { return }
+            return false
         }
-        let now = time_now()
-        // The next frame of the game fires where the player aims by now.
-        let motion = held_motion(mut s)
-        if aim(mut s, motion, now) {
-            is_stale = true
-            pads.lay_down()
+        ui.engine.EV_RESIZE => {
+            l.full.resize(time_now())
+            lay_out(mut s, mut scene, event.input(0.0, 0.0) ?? .Cancel)
         }
-        for stroke in keys.take_buttons(motion) {
-            give_key(mut s, stroke, now)
-            is_stale = true
-        }
-        if pads.take(mut s, pads_now(is_in_front), now) { is_stale = true }
-        s.set_clock(play.wall_clock())
-        s.look_after(is_in_front)
-        if s.advance(now)? { is_stale = true }
-        work.game += time_now() - now
-        pads.shake(mut s)
-        if s.travel(errands, outcomes, now)? { is_stale = true }
-        if s.go_on_live(orders, drafts, now) { is_stale = true }
-        s.exchange(mut wire, now)
-        if !s.is_away() && full.follow(mut s, is_full(window, scene.vp()), now) {
-            let _ = ui.WindowHost.toggle_fullscreen(window.host_handle())
-        }
-        if !is_full(window, scene.vp())
-            && wanted.follow(mut s, (scene.vp().w, scene.vp().h), room_of(window), full.is_settled(now)) is .Some(size)
-        {
-            // Until the window has it, the settings don't follow the old one.
-            full.resize(now)
-            resize(mut s, mut window, mut scene, size)
-            is_stale = true
-        }
-        if s.is_over() { return }
-        if s.changes != changes {
-            changes = s.changes
-            canvas = Canvas { art: play.Art.load(s.game), names: std.mem.take(mut canvas.names) }
-        }
-        go_on_hearing(mut s, is_in_front)
-        if s.seat.client.title != title {
-            title = s.seat.client.title.clone()
-            window.set_title(if title.is_empty() { "bqwindow" } else { title })
-        }
-        // On Linux `ui` can stretch what it has to a new size without a word about it.
-        let is_new = is_stale || scene.vp() != points || s.is_moving(now)
-        // While the game waits, the view stays as it is, but the messages over it go away.
-        if (is_new || canvas.is_moving() || now - shown >= longest_wait(s, false))
-            && (flow.is_open(now) || s.is_timing())
-        {
-            points = scene.vp()
-            show(mut s, mut painter, mut window, mut scene, mut canvas, work, is_new, now)?
-            work = play.Work {}
-            is_stale = false
-            if s.take_shot() is .Some(path) {
-                s.tell_of_shot(path, keep_shot(mut window, s, canvas, scene.vp(), path.to_str_lossy(), now), now)
-                is_stale = true
-            }
-            flow.draw(s.is_running(), s.game.server.read_setting("cl_maxfps"), now)
-            shown = now
-        }
+        _ => l.take_key(mut s, mut window, scene.vp(), event)
     }
+    l.is_stale = true
+    s.is_over()
+}
+
+/// Takes an event of a key or a button, or of the window getting or losing the keys.
+priv fn Loop.take_key(
+    mut l: Loop, mut s: play.Session, mut window: ui.Window, points: ui.Size, event: ui.engine.HostEvent
+) needs { std.sys.Fs, qcvm.Console, play.Printed, ui.WindowHost, keyboard.System } {
+    let now = time_now()
+    if event.kind == ui.engine.EV_FOCUS || event.kind == ui.engine.EV_BLUR {
+        l.is_in_front = event.kind == ui.engine.EV_FOCUS
+    }
+    if event.kind == ui.engine.EV_FOCUS || l.keys.is_new_layout(event) { l.keys.layout = keyboard.System.layout() }
+    if event.kind == ui.engine.EV_DOWN {
+        let _ = point(mut s, event, pixels_of(window, points), points.w, l.canvas.menu_across())
+    }
+    if take_shortcut(mut s, mut window, points, event, now) { return }
+    for stroke in l.keys.take(event) {
+        give_key(mut s, stroke, now)
+        l.pads.lay_down()
+    }
+}
+
+/// Takes what the mouse and the gamepads did since the last round, which no event tells.
+priv fn Loop.take_input(mut l: Loop, mut s: play.Session, now: f64)
+    needs { std.sys.Fs, qcvm.Console, play.Printed, mouse.System, gamepad.System }
+{
+    // The next frame of the game fires where the player aims by now.
+    let motion = held_motion(mut s)
+    if aim(mut s, motion, now) {
+        l.is_stale = true
+        l.pads.lay_down()
+    }
+    for stroke in l.keys.take_buttons(motion) {
+        give_key(mut s, stroke, now)
+        l.is_stale = true
+    }
+    if l.pads.take(mut s, pads_now(l.is_in_front), now) { l.is_stale = true }
+}
+
+/// Lets the game, the trip to a level, what the player writes and the network go on to `now`.
+priv fn Loop.play_on(
+    mut l: Loop, mut s: play.Session, errands: std.sync.Channel<play.Errand>,
+    outcomes: std.sync.Channel<play.Outcome>, orders: std.sync.Channel<Option<engine.Order>>,
+    drafts: std.sync.Channel<engine.Draft>, mut wire: play.Wire, now: f64
+) needs { std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Random, qcvm.Console, play.Printed, gamepad.System } fails { engine.Error } {
+    s.set_clock(play.wall_clock())
+    s.look_after(l.is_in_front)
+    if s.advance(now)? { l.is_stale = true }
+    l.work.game += time_now() - now
+    l.pads.shake(mut s)
+    if s.travel(errands, outcomes, now)? { l.is_stale = true }
+    if s.go_on_live(orders, drafts, now) { l.is_stale = true }
+    s.exchange(mut wire, now)
+}
+
+/// Goes to full screen or back as the player wants, and gives the window the size of the settings, or the other way.
+priv fn Loop.follow_window(
+    mut l: Loop, mut s: play.Session, mut window: ui.Window, mut scene: ui.Scene<()>, mut wanted: Size, now: f64
+) needs { ui.WindowHost } {
+    if !s.is_away() && l.full.follow(mut s, is_full(window, scene.vp()), now) {
+        let _ = ui.WindowHost.toggle_fullscreen(window.host_handle())
+    }
+    if !is_full(window, scene.vp())
+        && wanted.follow(mut s, (scene.vp().w, scene.vp().h), room_of(window), l.full.is_settled(now)) is .Some(size)
+    {
+        // Until the window has it, the settings don't follow the old one.
+        l.full.resize(now)
+        resize(mut s, mut window, mut scene, size)
+        l.is_stale = true
+    }
+}
+
+/// Brings the art of the pictures, what's heard and the window's title up to date.
+priv fn Loop.keep_up(mut l: Loop, mut s: play.Session, mut window: ui.Window)
+    needs { std.sys.Fs, play.Synthesiser, speaker.System, ui.WindowHost }
+{
+    if s.changes != l.changes {
+        l.changes = s.changes
+        l.canvas = Canvas { art: play.Art.load(s.game), names: std.mem.take(mut l.canvas.names) }
+    }
+    go_on_hearing(mut s, l.is_in_front)
+    if s.seat.client.title != l.title {
+        l.title = s.seat.client.title.clone()
+        let _ = window.set_title(if l.title.is_empty() { "bqwindow" } else { l.title })
+    }
+}
+
+/// Draws the next picture, if there's something to show and the screen is ready for it.
+priv fn Loop.draw_if_due(
+    mut l: Loop, mut s: play.Session, mut painter: Painter, mut window: ui.Window, mut scene: ui.Scene<()>, now: f64
+) needs {
+    std.sys.Fs, std.tasks.Tasks, qcvm.Console, play.Printed, ui.WindowHost, ui.MacUnsafeHost, Cards
+} fails { NoWindow } {
+    // On Linux `ui` can stretch what it has to a new size without a word about it.
+    let is_new = l.is_stale || scene.vp() != l.points || s.is_moving(now)
+    // While the game waits, the view stays as it is, but the messages over it go away.
+    let is_due = is_new || l.canvas.is_moving() || now - l.shown >= longest_wait(s, false)
+    if !is_due || !(l.flow.is_open(now) || s.is_timing()) { return }
+    l.points = scene.vp()
+    show(mut s, mut painter, mut window, mut scene, mut l.canvas, l.work, is_new, now)?
+    l.work = play.Work {}
+    l.is_stale = false
+    if s.take_shot() is .Some(path) {
+        s.tell_of_shot(path, keep_shot(mut window, s, l.canvas, scene.vp(), path.to_str_lossy(), now), now)
+        l.is_stale = true
+    }
+    l.flow.draw(s.is_running(), s.game.server.read_setting("cl_maxfps"), now)
+    l.shown = now
 }
 
 /// Draws a picture and puts it in the window. Unless `is_new`, the view stays as it was.
