@@ -1,6 +1,6 @@
 # demo
 
-Reads and writes recorded games: Quake's `.dem` files, and QuakeWorld's `.qwd` and `.mvd`.
+Reads recorded games: Quake's `.dem` files, which it also writes, and QuakeWorld's `.qwd` and `.mvd`.
 
 ```rust
 let recording = demo.Reader.new(file)?
@@ -13,7 +13,7 @@ let file = demo.start(.None)
 demo.push_frame(mut file, demo.Frame { angles, messages: writer.bytes })
 ```
 
-`QwdReader` and `MvdReader` work the same way, and `push_qwd` writes. Nothing here writes `.mvd` files.
+`QwdReader` and `MvdReader` work the same way.
 
 It has `caps: []` and copies nothing of the file. What the bytes mean is up to [protocol](../protocol/README.md) for `.dem`, and to the `Listener` of [qw](../qw/README.md) for the others.
 
