@@ -9,6 +9,7 @@ A version of repairs. We read most of the code again, and tried damaged and host
 **For players.**
 
 - The game in a terminal is called `bqterm` now, and no longer `bqclient`.
+- The logo and the icon have a Q of our own, as the one before was too close to Quake's. On macOS 26 the icon has a layer more.
 - A mod can no longer put your keys back to how they came with `resetdefaults`, or fill the memory with names, texts, pictures or questions.
 - A damaged save, recording or level no longer stops the game, and neither does a mod that sets a player's health as low as numbers go.
 - What a server can have waiting on your machine is limited by its size.
