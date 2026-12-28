@@ -69,12 +69,12 @@ is_notarised "$app"
 
 tar -xzf "$cli" -C "$work"
 folder=$(basename "$cli" .tar.gz)
-for program in "$work/$folder"/b* "$work/$folder"/q*; do
+for program in "$work/$folder"/b*; do
     sign --identifier "io.github.phughesmcr.bqtools.$(basename "$program")" "$program"
 done
 ditto -c -k --norsrc --keepParent "$work/$folder" "$work/cli.zip"
 notarise "$work/cli.zip"
-for program in "$work/$folder"/b* "$work/$folder"/q*; do is_notarised "$program"; done
+for program in "$work/$folder"/b*; do is_notarised "$program"; done
 sh "$root/release/tar.sh" "$work/cli.tar.gz" "$work" "$folder"
 
 # Only now, with all of it signed.

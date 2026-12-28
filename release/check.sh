@@ -79,7 +79,7 @@ for archive in bqtools-*"$version"*; do
         ;;
     bqtools-cli-*)
         cli=$work/$name/$name
-        for program in "$cli"/b* "$cli"/q*; do says_version "$program"; done
+        for program in "$cli"/b*; do says_version "$program"; done
         "$cli/bqcc" "$root/examples/hello/progs.src" -o "$work/hello.dat"
         "$cli/bqcvm" run "$work/hello.dat" main | grep -qx '6 \* 7 = 42' || fail "hello says something else"
         ;;
