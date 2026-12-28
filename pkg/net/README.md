@@ -13,6 +13,7 @@ loop {
             .Joined { player } => host.send(player, welcome(player))
             .Message { player, bytes } | .Loose { player, bytes } => game.hear(player, bytes)
             .Left { player, .. } => game.leave(player)
+            _ => {}   // QuakeWorld's, which only come with speaks_world
         }
     }
     host.tick(now)

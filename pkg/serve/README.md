@@ -8,7 +8,8 @@ loop {
     while socket.receive(mut packet) is .Some(from) { service.host.receive(now, from, packet.view_of()) }
     service.hear(mut game.server, now)
     let _ = game.frame(1.0 / 72.0)?
-    service.tell(game.server, game.server.take_events(), now)
+    let events = game.server.take_events()
+    service.tell(mut game.server, events, now)
     for letter in service.host.take_letters() { socket.send(letter.to, letter.bytes) }
 }
 ```

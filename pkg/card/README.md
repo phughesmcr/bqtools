@@ -4,7 +4,7 @@ Draws with the graphics card what [render](../render/README.md) draws in softwar
 
 ```text
 let card = card.Card.open()?                                // fails where there's no card that it can use
-defer card.Card.close(move card)
+defer card.close()
 let listing = render.Listing.new()                          // one for all frames
 
 renderer.list(world, scene, width, height, mut listing)     // what is in the picture
