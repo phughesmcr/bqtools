@@ -18,4 +18,6 @@ It takes the language of id's compiler, `qcc`, with its quirks: `&` binds like `
 
 It never reads a file itself: the caller hands them to a `Project`. For a program of many files, `look_ahead`, `open` and `parse_in_parallel` do on every core what `add` does on one, and the trees are the same.
 
+`engine.blood` has the engine's side of a program, as id's `defs.qc` declares it: `system_names` gives the globals and fields, and `builtins` the functions. Both translators go by it.
+
 An editor has files that are wrong while they're typed. After `go_on`, a project leaves out what it can't read and lists that in `mistakes`, and `index` gives the places of every name besides what `check` finds.

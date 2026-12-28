@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Follows defs.qc in Quake's QuakeC, version 1.06. Copyright id Software and others: see COPYRIGHT.
 
-/// What `qc` has for the engine's side of QuakeC: its functions, globals, fields and constants.
+/// What `qc` has for the engine's side of QuakeC, as `quakec` declares it: functions, globals, fields and constants.
 namespace qc2b
 
 /// What a `float` is really for.
@@ -46,7 +46,7 @@ enum Reach {
 }
 
 /// What the engine finds one of its functions by.
-@derive(Eq)
+@derive(Eq, Hash)
 enum Key {
     /// `#12`
     Number(u32)
@@ -75,18 +75,21 @@ fn Key.text(key: Key) -> str {
 
 /// One of the engine's functions.
 struct Builtin {
+    /// What `qc` calls it.
     name: str
-    place: Place
-    returns: quakec.Type = .Void
+    place: Place = .Engine
+    /// What `qc` gives back, which isn't always what QuakeC does.
+    returns: quakec.Type
     /// What each `float` that it takes is for. The rest are numbers, or no `float` at all.
     takes: Vec<Kind> = []
     gives: Kind = .Number
     /// Whether it works on `self`, which Blood passes first.
-    takes_me: bool = false
+    takes_me: bool
     /// Whether what's passed is one text in pieces, from this argument on.
     joins_from: Option<u64> = .None
-    /// Whether the arguments from this one on go in a list.
-    lists_from: Option<u64> = .None
+    /// Whether the arguments from this one on go in a list. They're for a text that can be a `$name`, which each
+    /// player's own game has words for.
+    lists_from: Option<u64>
     reach: Reach = .Hidden
     writes: Vec<str> = []
 }
@@ -94,234 +97,147 @@ struct Builtin {
 /// Whether a function changes nothing at all.
 fn Builtin.is_pure(b: Builtin) -> bool { b.reach == .Nothing }
 
-priv fn on_engine(name: str, move takes: Vec<Kind> = []) -> Builtin {
-    Builtin { name: name.clone(), place: .Engine, takes }
+/// The engine that a program is for.
+struct Engine {
+    /// Its functions that `qc` has.
+    priv builtins: Map<Key, Builtin> = Map.new()
+    /// The type of each global and field that it shares with a program.
+    priv names: Map<str, quakec.Type>
 }
 
-priv fn on_world(name: str, move writes: Vec<str>) -> Builtin {
-    Builtin { name: name.clone(), place: .World, writes, reach: .Slots }
+fn Engine.new() -> Engine {
+    let engine = Engine { names: quakec.system_names() }
+    let declared = quakec.builtins()
+    for name in declared.keys_view() {
+        let .Some(builtin) = declared.get_view(name) else { continue }
+        let .Some(key) = Key.of(name, builtin.value) else { continue }
+        if engine.describe(name, builtin) is .Some(described) { engine.builtins.insert(key, described) }
+    }
+    // Some engines have a number for these too.
+    for (number, name) in [(79u32, "ex_finaleFinished"), (80, "ex_localsound")] {
+        if engine.builtin(.Name(name.clone())) is .Some(builtin) { engine.builtins.insert(.Number(number), builtin) }
+    }
+    engine
 }
 
-priv fn free(name: str, move returns: quakec.Type) -> Builtin {
-    Builtin { name: name.clone(), place: .Free, returns, reach: .Nothing }
+/// What a function of the engine's is in Blood, if `qc` has it.
+priv fn Engine.describe(engine: Engine, name: str, builtin: quakec.Builtin) -> Option<Builtin> {
+    let .Function(returns, params) = builtin.ty else { return .None }
+    let own = Builtin {
+        name: name_in_qc(name)
+        returns: returns.clone()
+        takes_me: quakec.is_on_self(name)
+        lists_from: if params.varargs && !builtin.prints() { .Some(params.list.len()) } else { .None }
+    }
+    .Some(match name {
+        "normalize" | "vlen" | "vectoyaw" | "vectoangles" | "ftos" | "vtos" | "rint" | "floor" | "ceil" | "fabs" =>
+            Builtin { place: .Free, reach: .Nothing, ..own }
+        "error" | "bprint" | "dprint" | "localcmd" => Builtin { joins_from: .Some(0), ..own }
+        "sprint" | "centerprint" | "stuffcmd" => Builtin { joins_from: .Some(1), ..own }
+        // QuakeC gets the name back. In Blood it's still there.
+        "precache_model" | "precache_model2" | "precache_sound" | "precache_sound2" | "precache_file"
+        | "precache_file2" => Builtin { returns: .Void, ..own }
+        "WriteByte" | "WriteChar" | "WriteShort" | "WriteLong" | "WriteCoord" | "WriteAngle" | "WriteString"
+        | "WriteEntity" => Builtin { takes: [.Recipient], ..own }
+        "sound" => Builtin { takes: [.Number, .Channel, .Number, .Number, .Attenuation], ..own }
+        "ambientsound" => Builtin { takes: [.Number, .Number, .Number, .Attenuation], ..own }
+        "ex_draw_bounds" => Builtin { takes: [.Number, .Number, .Number, .Number, .Truth], ..own }
+        "aim" | "cvar" | "pointcontents" => Builtin { reach: .Nothing, ..own }
+        "checkextension" | "ex_finaleFinished" => Builtin { gives: .Truth, reach: .Nothing, ..own }
+        "makevectors" => Builtin { reach: .Slots, writes: engine.globals_from("v_"), ..own }
+        "setspawnparms" => Builtin { reach: .Slots, writes: engine.globals_from("parm"), ..own }
+        "traceline" => Builtin {
+            takes: [.Number, .Number, .Trace]
+            reach: .Slots
+            writes: engine.globals_from("trace_")
+            ..own
+        }
+        "spawn" => Builtin { place: .World, ..own }
+        "find" | "nextent" => Builtin { place: .World, reach: .Nothing, ..own }
+        "checkbottom" => Builtin { place: .World, gives: .Truth, reach: .Nothing, ..own }
+        "ex_CheckPlayerEXFlags" => Builtin { place: .World, gives: .Flags, reach: .Nothing, ..own }
+        "findradius" => Builtin { place: .World, reach: .Slots, writes: ["chain"], ..own }
+        "setorigin" => Builtin { place: .World, reach: .Slots, writes: ["origin"], ..own }
+        "setsize" => Builtin { place: .World, reach: .Slots, writes: ["mins", "maxs", "size"], ..own }
+        "setmodel" => Builtin {
+            place: .World
+            reach: .Slots
+            writes: ["model", "modelindex", "mins", "maxs", "size"]
+            ..own
+        }
+        "ChangeYaw" => Builtin { place: .World, reach: .Slots, writes: ["angles"], ..own }
+        "droptofloor" => Builtin {
+            place: .World
+            gives: .Truth
+            reach: .Slots
+            writes: ["origin", "flags", "groundentity"]
+            ..own
+        }
+        "walkmove" => Builtin { place: .World, gives: .Truth, reach: .Anything, ..own }
+        "objerror" => Builtin { place: .World, joins_from: .Some(0), reach: .Anything, ..own }
+        "remove" | "makestatic" | "movetogoal" | "ex_walkpathtogoal" =>
+            Builtin { place: .World, reach: .Anything, ..own }
+        // Blood joins strings by itself.
+        "strcat" => return .None
+        _ => own
+    })
 }
 
-priv fn prints(name: str, from: u64) -> Builtin {
-    Builtin { name: name.clone(), place: .Engine, joins_from: .Some(from) }
+priv fn name_in_qc(builtin: str) -> str {
+    for (name, own) in quakec.RENAMED_IN_QC {
+        if own == builtin { return name.clone() }
+    }
+    builtin.clone()
 }
 
-/// One whose text can be a `$name` that each player's own game has words for, with the arguments that go into them.
-priv fn prints_localized(name: str, from: u64) -> Builtin {
-    Builtin { name: name.clone(), place: .Engine, lists_from: .Some(from) }
+/// The names of its globals that start like this.
+priv fn Engine.globals_from(engine: Engine, start: str) -> Vec<str> {
+    [
+        name.clone()
+        for name in engine.names.keys_view()
+        if name.starts_with(start) && engine.field_type(name) is .None
+    ]
 }
 
-priv fn changing(name: str, writes: [str], move takes: Vec<Kind> = []) -> Builtin {
-    Builtin { name: name.clone(), place: .Engine, takes, writes: writes.to_vec(), reach: .Slots }
-}
+/// The engine's function with this key, if `qc` has it.
+fn Engine.builtin(engine: Engine, key: Key) -> Option<Builtin> { engine.builtins.get_cloned(key) }
 
 /// The engine's function that a call is of, if it's of one that `qc` has.
 fn Program.engine_function(p: Program, call: Call) -> Option<Builtin> {
     let .Function(f) = call.callee.kind else { return .None }
-    builtin(p.functions[f].builtin?)
+    p.engine.builtin(p.functions[f].builtin?)
 }
 
-/// The engine's functions that `qc` has, by their numbers.
-priv const NUMBERED: [(u32, Builtin); 69] = [
-    (1, changing("makevectors", ["v_forward", "v_up", "v_right"]))
-    (2, on_world("setorigin", ["origin"]))
-    (3, on_world("setmodel", ["model", "modelindex", "mins", "maxs", "size"]))
-    (4, on_world("setsize", ["mins", "maxs", "size"]))
-    (6, on_engine("breakpoint"))
-    (7, Builtin { name: "random", returns: .Float, place: .Engine })
-    (8, on_engine("sound", [.Number, .Channel, .Number, .Number, .Attenuation]))
-    (9, free("normalize", .Vector))
-    (10, prints("error", 0))
-    (11, Builtin { name: "objerror", place: .World, takes_me: true, joins_from: .Some(0), reach: .Anything })
-    (12, free("vlen", .Float))
-    (13, free("vectoyaw", .Float))
-    (14, Builtin { name: "spawn", returns: .Entity, place: .World })
-    (15, Builtin { name: "remove", place: .World, reach: .Anything })
-    (16, changing("traceline", TRACES, [.Number, .Number, .Trace]))
-    (17, Builtin { name: "checkclient", returns: .Entity, place: .Engine, takes_me: true })
-    (18, Builtin { name: "find", returns: .Entity, place: .World, reach: .Nothing })
-    (19, on_engine("precache_sound"))
-    (20, on_engine("precache_model"))
-    (21, prints("stuffcmd", 1))
-    (22, Builtin { name: "findradius", returns: .Entity, place: .World, reach: .Slots, writes: ["chain"] })
-    (23, prints("bprint", 0))
-    (24, prints("sprint", 1))
-    (25, prints("dprint", 0))
-    (26, free("ftos", .Str))
-    (27, free("vtos", .Str))
-    (28, on_engine("coredump"))
-    (29, on_engine("traceon"))
-    (30, on_engine("traceoff"))
-    (31, on_engine("eprint"))
-    (32, Builtin { name: "walkmove", returns: .Float, place: .World, gives: .Truth, takes_me: true, reach: .Anything })
-    (34, Builtin {
-        name: "droptofloor"
-        returns: .Float
-        place: .World
-        gives: .Truth
-        takes_me: true
-        reach: .Slots
-        writes: ["origin", "flags", "groundentity"]
-    })
-    (35, on_engine("lightstyle"))
-    (36, free("rint", .Float))
-    (37, free("floor", .Float))
-    (38, free("ceil", .Float))
-    (40, Builtin { name: "checkbottom", returns: .Float, place: .World, gives: .Truth, reach: .Nothing })
-    (41, Builtin { name: "pointcontents", returns: .Float, place: .Engine, reach: .Nothing })
-    (43, free("fabs", .Float))
-    (44, Builtin { name: "aim", returns: .Vector, place: .Engine, reach: .Nothing })
-    (45, Builtin { name: "cvar", returns: .Float, place: .Engine, reach: .Nothing })
-    (46, prints("localcmd", 0))
-    (47, Builtin { name: "nextent", returns: .Entity, place: .World, reach: .Nothing })
-    (48, on_engine("particle"))
-    (49, Builtin { name: "changeyaw", place: .World, takes_me: true, reach: .Slots, writes: ["angles"] })
-    (51, free("vectoangles", .Vector))
-    (52, on_engine("write_byte", [.Recipient]))
-    (53, on_engine("write_char", [.Recipient]))
-    (54, on_engine("write_short", [.Recipient]))
-    (55, on_engine("write_long", [.Recipient]))
-    (56, on_engine("write_coord", [.Recipient]))
-    (57, on_engine("write_angle", [.Recipient]))
-    (58, on_engine("write_string", [.Recipient]))
-    (59, on_engine("write_entity", [.Recipient]))
-    (67, Builtin { name: "movetogoal", place: .World, takes_me: true, reach: .Anything })
-    (68, on_engine("precache_file"))
-    (69, Builtin { name: "makestatic", place: .World, reach: .Anything })
-    (70, on_engine("changelevel"))
-    (72, on_engine("cvar_set"))
-    (73, prints("centerprint", 1))
-    (74, on_engine("ambientsound", [.Number, .Number, .Number, .Attenuation]))
-    (75, on_engine("precache_model2"))
-    (76, on_engine("precache_sound2"))
-    (77, on_engine("precache_file2"))
-    (78, changing("setspawnparms", PARMS))
-    (79, FINALE_FINISHED)
-    (80, on_engine("localsound"))
-    (99, Builtin { name: "checkextension", returns: .Float, place: .Engine, gives: .Truth, reach: .Nothing })
-    (401, on_engine("setcolor"))
-]
-
-/// Those of the 2021 re-release, by their names.
-priv const NAMED: [(str, Builtin); 11] = [
-    ("ex_bprint", prints_localized("bprint_localized", 1))
-    ("ex_sprint", prints_localized("sprint_localized", 2))
-    ("ex_centerprint", prints_localized("centerprint_localized", 2))
-    ("ex_finaleFinished", FINALE_FINISHED)
-    ("ex_localsound", on_engine("localsound"))
-    (
-        "ex_CheckPlayerEXFlags",
-        Builtin { name: "player_flags", returns: .Float, place: .World, gives: .Flags, reach: .Nothing },
-    )
-    (
-        "ex_walkpathtogoal",
-        Builtin { name: "walkpathtogoal", returns: .Float, place: .World, takes_me: true, reach: .Anything },
-    )
-    ("ex_prompt", on_engine("prompt"))
-    ("ex_promptchoice", on_engine("promptchoice"))
-    ("ex_clearprompt", on_engine("clearprompt"))
-    ("ex_draw_bounds", on_engine("draw_bounds", [.Number, .Number, .Number, .Number, .Truth]))
-]
-
-/// It has a number in some engines, and a name in others.
-priv const FINALE_FINISHED: Builtin =
-    Builtin { name: "finale_finished", returns: .Float, place: .Engine, gives: .Truth, reach: .Nothing }
-
-/// The engine's function with this key, if `qc` has it.
-fn builtin(key: Key) -> Option<Builtin> {
-    match key {
-        .Number(number) => look_up(NUMBERED, number)
-        .Name(name) => look_up(NAMED, name)
-    }
-}
-
-priv fn look_up<K: Eq>(table: [(K, Builtin)], key: K) -> Option<Builtin> {
-    for (known, function) in table {
-        if known == key { return .Some(function.clone()) }
-    }
-    .None
-}
-
-priv const TRACES: [str; 9] = [
-    "trace_allsolid", "trace_startsolid", "trace_fraction", "trace_endpos", "trace_plane_normal", "trace_plane_dist",
-    "trace_ent", "trace_inopen", "trace_inwater",
-]
-
-/// What the engine keeps from one level to the next.
-const PARMS: [str; 16] = [
-    "parm1", "parm2", "parm3", "parm4", "parm5", "parm6", "parm7",
-    "parm8", "parm9", "parm10", "parm11", "parm12", "parm13",
-    "parm14", "parm15", "parm16",
-]
-
-priv const NUMBER_GLOBALS: [str; 12] = [
-    "time", "frametime", "force_retouch", "deathmatch", "coop",
-    "teamplay", "total_secrets", "total_monsters", "found_secrets",
-    "killed_monsters", "trace_fraction", "trace_plane_dist",
-]
-
-priv const TRUTH_GLOBALS: [str; 4] = ["trace_allsolid", "trace_startsolid", "trace_inopen", "trace_inwater"]
-
-priv const VECTOR_GLOBALS: [str; 5] = ["v_forward", "v_up", "v_right", "trace_endpos", "trace_plane_normal"]
-
-/// Whether a name is one of some others.
-fn has(names: [str], name: str) -> bool { names.any { known => known == name } }
-
-/// Whether a global is one of the engine's, which `qc.Engine` has.
-fn is_engine_global(name: str, ty: quakec.Type) -> bool {
+/// Whether a global is one of the engine's, which `qc.Engine` has. That leaves out `self` and `other`, which Blood
+/// passes, and `world`, which is `qc.WORLD`.
+fn Engine.has_global(engine: Engine, name: str, ty: quakec.Type) -> bool {
     match ty {
-        .Float => name == "serverflags" || has(NUMBER_GLOBALS, name) || has(TRUTH_GLOBALS, name) || has(PARMS, name)
-        .Vector => has(VECTOR_GLOBALS, name)
-        .Str => name == "mapname"
+        .Float | .Vector | .Str => engine.names.get_view(name) is .Some(known) && known == ty
         .Entity => name == "trace_ent" || name == "msg_entity"
         _ => false
     }
 }
 
+/// Whether a global is one of those that the engine keeps from one level to the next.
+fn Engine.is_parm(engine: Engine, name: str) -> bool { name.starts_with("parm") && engine.names.contains(name) }
+
 /// What a `float` global of the engine's is for.
 fn engine_global_kind(name: str) -> Kind {
-    if name == "serverflags" { .Flags } else if has(TRUTH_GLOBALS, name) { .Truth } else { .Number }
+    match name {
+        "serverflags" => .Flags
+        "trace_allsolid" | "trace_startsolid" | "trace_inopen" | "trace_inwater" => .Truth
+        _ => .Number
+    }
 }
 
-priv const NUMBER_FIELDS: [str; 34] = [
-    "modelindex", "ltime", "frame", "skin", "nextthink", "health", "frags", "weaponframe", "currentammo", "ammo_shells",
-    "ammo_nails", "ammo_rockets", "ammo_cells", "deadflag", "impulse", "idealpitch", "colormap", "team", "max_health",
-    "teleport_time", "armortype", "armorvalue", "waterlevel",
-    "watertype", "ideal_yaw", "yaw_speed", "dmg_take", "dmg_save",
-    "sounds", "button0", "button1", "button2", "weapon", "items",
-]
+/// What a field of the engine's holds, if it has one of that name.
+fn Engine.field_type(engine: Engine, name: str) -> Option<quakec.Type> {
+    if engine.names.get_view(name) is .Some(.Field(holds)) { .Some(holds.clone()) } else { .None }
+}
 
-priv const VECTOR_FIELDS: [str; 13] = [
-    "absmin", "absmax", "origin", "oldorigin", "velocity", "angles",
-    "avelocity", "punchangle", "mins", "maxs", "size", "view_ofs",
-    "v_angle",
-]
-
-priv const TEXT_FIELDS: [str; 11] = [
-    "classname", "model", "weaponmodel", "netname", "target",
-    "targetname", "message", "noise", "noise1", "noise2", "noise3",
-]
-
-priv const ENTITY_FIELDS: [str; 7] =
-    ["groundentity", "chain", "enemy", "aiment", "goalentity", "dmg_inflictor", "owner"]
-
-priv const FUNCTION_FIELDS: [str; 4] = ["touch", "use", "think", "blocked"]
-
-/// Whether a field is one of the engine's.
-fn is_engine_field(name: str, ty: quakec.Type) -> bool {
-    match ty {
-        .Float =>
-            has(NUMBER_FIELDS, name) || engine_field_kind(name) is .Some(_) || name == "effects" || name == "spawnflags"
-        .Vector => has(VECTOR_FIELDS, name) || name == "movedir"
-        .Str => has(TEXT_FIELDS, name)
-        .Entity => has(ENTITY_FIELDS, name)
-        .Function(_, _) => has(FUNCTION_FIELDS, name)
-        _ => false
-    }
+/// Whether a field is one of the engine's. If it holds a function, it doesn't matter what that takes.
+fn Engine.has_field(engine: Engine, name: str, ty: quakec.Type) -> bool {
+    engine.field_type(name) is .Some(known) && (known == ty || known is .Function(_, _) && ty is .Function(_, _))
 }
 
 /// What a `float` field is for, where the engine settles it.
@@ -337,14 +253,10 @@ fn engine_field_kind(name: str) -> Option<Kind> {
     }
 }
 
-/// The fields that `qc.Body` is made of, so that every game has them.
-const BODY_FIELDS: [(str, quakec.Type); 19] = [
-    ("model", .Str), ("origin", .Vector), ("angles", .Vector),
-    ("velocity", .Vector), ("avelocity", .Vector), ("mins", .Vector),
-    ("maxs", .Vector), ("size", .Vector), ("solid", .Float),
-    ("movetype", .Float), ("takedamage", .Float), ("flags", .Float),
-    ("frame", .Float), ("ideal_yaw", .Float), ("yaw_speed", .Float), ("ltime", .Float), ("nextthink", .Float),
-    ("goalentity", .Entity), ("chain", .Entity),
+/// The fields that every game has, as `qc.Body` is made of them, and its derive needs the last two.
+const BODY_FIELDS: [str; 21] = [
+    "model", "origin", "angles", "velocity", "avelocity", "mins", "maxs", "size", "solid", "movetype", "takedamage",
+    "flags", "frame", "ideal_yaw", "yaw_speed", "ltime", "nextthink", "goalentity", "chain", "think", "touch",
 ]
 
 /// The constants that `qc` has under the names that id's `defs.qc` gives them.
