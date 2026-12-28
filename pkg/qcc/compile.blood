@@ -161,6 +161,15 @@ priv struct Exits {
     continues: Vec<u64> = []
 }
 
+/// What there is to know of a file while what it declares is compiled.
+struct CurrentFile {
+    /// What it's called, for what a program says when it stops, and where that is in the program's text.
+    name: str = ""
+    name_at: u32 = 0
+    /// Where each of its nodes is, if anyone wants to know.
+    places: Vec<quakec.Place> = []
+}
+
 struct Compiler {
     dialect: quakec.Dialect
     extras: Extras
@@ -176,8 +185,8 @@ struct Compiler {
     constants: Map<Constant, u64>
     /// Those that `$frame` lines have named so far.
     frames: quakec.Frames
-    /// Where the file's name is in the text.
-    file: u32 = 0
+    /// The file being compiled.
+    file: CurrentFile = CurrentFile {}
     /// Whether the program has the `itof` or the `ftoi` that makes an `int` a `float` or the other way round, which
     /// takes a call unless FTEQW's instructions do it.
     has_converter: bool
@@ -202,10 +211,6 @@ struct Compiler {
     statics: Map<str, u64> = Map.new()
     /// How many strings can be put in another language.
     translated: u64 = 0
-    /// Where each node of the file is, if anyone wants to know.
-    places: Vec<quakec.Place> = []
-    /// What the file is called, for what a program says when it stops.
-    file_name: str = ""
     /// The statements that a line of the source starts with, each with the line.
     lines: Vec<(u64, u64)> = []
     /// How many definitions this has come to.
@@ -314,17 +319,19 @@ priv fn compile_checked(
 
 /// Compiles a file, or stops where one isn't right.
 priv fn Compiler.source_file(mut c: Compiler, file: quakec.File, wait: u64 -> bool) -> bool {
-    let outer = c.file
-    c.file = c.name_at(file.name)
+    let current = CurrentFile {
+        name: file.name.clone(),
+        name_at: c.name_at(file.name),
+        places: if c.extras.has_lines { file.places.clone() } else { [] },
+    }
+    let outer = std.mem.replace(mut c.file, current)
     c.frames.start_file(c.dialect)
-    let outer_places = if c.extras.has_lines { std.mem.replace(mut c.places, file.places.clone()) } else { [] }
-    let outer_name = std.mem.replace(mut c.file_name, file.name.clone())
     let outer_unit: Option<quakec.Unit> = if file.is_unit { .Some(c.scope.start_unit(file)) } else { .None }
     for definition in file.definitions {
         c.started += 1
         if !wait(c.started) { return false }
         match definition {
-            .Frames(names) => c.frames.add(names, c.file)
+            .Frames(names) => c.frames.add(names, c.file.name_at)
             .FrameCount(_, count) => { let _ = c.frames.count(count) }
             .Declare(declaration) => c.declaration(declaration)
             .Enum(e) => {
@@ -350,8 +357,6 @@ priv fn Compiler.source_file(mut c: Compiler, file: quakec.File, wait: u64 -> bo
         }
     }
     if outer_unit is .Some(unit) { c.scope.unit = unit }
-    c.places = outer_places
-    c.file_name = outer_name
     c.file = outer
     true
 }
@@ -407,14 +412,22 @@ priv fn Compiler.define_again(mut c: Compiler, name: str, ty: quakec.Type, field
     i
 }
 
+/// Does something with these for the names of the function that this is in. With none, names are global.
+fn Compiler.with_blocks<T>(mut c: Compiler, move blocks: Vec<Map<str, u64>>, act: (mut Compiler) -> T) -> T {
+    let own = std.mem.replace(mut c.scope.blocks, blocks)
+    let result = act(mut c)
+    c.scope.blocks = own
+    result
+}
+
 /// Defines a global, even in a function.
 fn Compiler.define_global(mut c: Compiler, name: str, ty: quakec.Type) -> u64 {
-    let blocks = c.scope.step_out()
-    let is_static = std.mem.replace(mut c.scope.is_static, c.scope.is_static_ahead(name))
-    let i = c.define(name, ty)
-    c.scope.is_static = is_static
-    c.scope.blocks = move blocks
-    i
+    c.with_blocks([]) { c =>
+        let is_static = std.mem.replace(mut c.scope.is_static, c.scope.is_static_ahead(name))
+        let i = c.define(name, ty)
+        c.scope.is_static = is_static
+        i
+    }
 }
 
 /// Adds a parameter or a local to the function's own words.
@@ -753,7 +766,13 @@ priv fn Compiler.builtin(mut c: Compiler, i: u64, number: u32, name: str) {
     // An engine looks for a name only if everything else is 0. `qcc` always says where locals would go.
     let first_local = if number == 0 { 0 } else { c.out.globals.len() }
     c.out.push_function(progs.Function {
-        body: .Builtin(number.to_i64()), first_local, locals: 0, name: c.name_at(name), file: c.file, parms, parm_words
+        body: .Builtin(number.to_i64()),
+        first_local,
+        locals: 0,
+        name: c.name_at(name),
+        file: c.file.name_at,
+        parms,
+        parm_words,
     })
 }
 
@@ -858,12 +877,16 @@ priv fn Compiler.leave_function(mut c: Compiler, i: u64, ty: quakec.Type, entere
     }
     let name = c.name_at(c.defs[i].own_name())
     c.out.push_function(progs.Function {
-        body: .Code(first), first_local, locals: c.locals_end - first_local, name, file: c.file, parms, parm_words
+        body: .Code(first),
+        first_local,
+        locals: c.locals_end - first_local,
+        name,
+        file: c.file.name_at,
+        parms,
+        parm_words,
     })
     for Unnamed { i: inner, ty: written, body, names } in std.mem.take(mut c.unnamed) {
-        let blocks = std.mem.replace(mut c.scope.blocks, [names.clone()])
-        c.function(inner, c.defs[inner].ty.clone(), body, written)
-        c.scope.blocks = move blocks
+        c.with_blocks([names.clone()]) { c => c.function(inner, c.defs[inner].ty.clone(), body, written) }
     }
     c.scope.is_static = is_static
 }
@@ -929,7 +952,9 @@ fn Compiler.note_line(mut c: Compiler, id: u64) {
 }
 
 /// The line that `id` is on. What the compiler adds isn't anywhere.
-fn Compiler.line_of(c: Compiler, id: u64) -> u64 { if id < c.places.len() { c.places[id].line.to_u64() } else { 0 } }
+fn Compiler.line_of(c: Compiler, id: u64) -> u64 {
+    if id < c.file.places.len() { c.file.places[id].line.to_u64() } else { 0 }
+}
 
 fn Compiler.emit(mut c: Compiler, move instruction: Instruction) { c.code.push(move instruction) }
 
