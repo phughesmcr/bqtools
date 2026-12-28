@@ -19,7 +19,7 @@ A level has to be closed on all sides, or a tool can't tell inside from outside.
 
 ```text
 ]pointfile
-maps/hole.pts: 234 points, from -672 -320 32 to 1328 -640 928
+maps/room.pts: 234 points, from -672 -320 32 to 1328 -640 928
 ```
 
 TrenchBroom's menu can load the file too. Only sky and solid brushes close a level: water and `func_detail` don't. A thing outside of the walls counts as a hole too. [What is outside](../../pkg/mapc/README.md#what-is-outside) has the exceptions, such as a gap that's too narrow.

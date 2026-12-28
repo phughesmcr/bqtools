@@ -23,7 +23,7 @@ What can be on or off takes `1`, `0` or `-1` as it did there: `-litwater 1` is `
 These options change nothing any more, and can stay:
 
 - `-threads`, `-nopercent`, `-log` and all else that's about how a tool talks and how it uses the computer.
-- `-bsp2` and `-qbism`, as a level gets the larger format if it needs it, and only then.
+- `-bsp2`, as a level gets the larger format if it needs it, and only then. `-qbism` is `-q2bsp` here: all that it still says is that the level is for Quake II.
 - `-oldaxis`, `-forcegoodtree`, `-level`, `-gate` and others that chose between fast and good.
 - `-nochop`, `-nomerge`, `-filltype`, `-leakdist` and others for the authors of those tools.
 - `-soft`, which blurs each face by itself and leaves seams. `--extra4`, `_deviance` and `_sunlight_penumbra` make soft shadows without any.

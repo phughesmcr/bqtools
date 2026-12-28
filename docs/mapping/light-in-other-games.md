@@ -11,7 +11,7 @@ A level is lit as its own game's tool does it. Hexen II is as Quake. In Quake II
 | | |
 |---|---|
 | A texture with the bit for light | Its faces shine, as brightly as its number in the level says, in the colour of its picture |
-| `_cone` | How many degrees a spotlight has from its middle to its edge: 10 if there's none |
+| `_cone` | How many degrees a spotlight has from its middle to its edge: 10 if there's neither that nor an `angle` |
 | `light_spot` | Shines along its `angle` if it has no target. -1 is up, and -2 is down |
 | `_minlight`, `_maxlight` | Count in 128ths, so 1 is half as bright as can be |
 | Glass | Lets 67% or 34% of the light through, by its bits. It's lit from behind too |

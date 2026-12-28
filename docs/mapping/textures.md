@@ -25,7 +25,7 @@ For Quake, Hexen II and Half-Life, the textures are in WAD files, and the key `w
 
 1. By its path, from the map's folder.
 2. In the folders that `--game-folder` names.
-3. By its name beside the map, since the path is often from another computer.
+3. By its name alone, beside the map and then in those folders, since the path is often from another computer.
 
 A map without that key gets the WAD that has the map's own name, if there's one beside it. `_wad` is the same key, but Half-Life doesn't see it and look for the WADs too. WADs from `--wad` come first, so their textures replace others with the same name. Pictures in files of their own, such as `.tga` or `.png`, don't count: engines that can use them look for those files themselves.
 
