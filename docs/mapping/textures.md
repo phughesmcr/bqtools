@@ -47,7 +47,7 @@ If a side in the map has numbers of its own, those count.
 
 ## High-resolution textures
 
-A picture in the game's folder `textures` takes the place of the texture with its name. In `textures/e1m1` it does so in `e1m1` only. It can be a PNG, TGA or JPEG of any size. `#` stands for the `*` of water. Beside it, these work too:
+A picture in the game's folder `textures` takes the place of the texture with its name. In `textures/e1m1` it does so in `e1m1` only. It can be a PNG, TGA, JPEG or PCX of any size. `#` stands for the `*` of water. Beside it, these work too:
 
 | File | |
 |---|---|
