@@ -15,6 +15,7 @@ A version of repairs. We read most of the code again, and tried damaged and host
 - A short config can't take all of the memory any more, and a mod that sprays thousands of millions of particles doesn't stall the game.
 - A level for Hexen II that you drop alone on the web page finds its own game.
 - On an FTEQW server, the game notices that you're dead or have the axe in hand, and shows more than 255 of an ammunition.
+- "The game goes on" shows only after a pause, and no longer whenever you join an FTEQW server.
 - A recording or a server that says you see through the world's eyes no longer stops the game, and neither does a title whose recordings are over at once.
 - In split screen, the first player keeps their place when another one starts a level for fewer.
 - A setting that's no number, as a mod can write it, no longer changes the window for ever or holds up the picture in a terminal.
@@ -27,6 +28,7 @@ A version of repairs. We read most of the code again, and tried damaged and host
 - One packet of a QuakeWorld player counts as one move, as on other servers, and skins that players name have 16 MiB together.
 - Whoever knows the `rcon` password can no longer change the passwords from afar with `in` or `defer`. That was refused only without them.
 - Who comes back to a full server with Quake's protocol, after QuakeWorld's, gets their own place again.
+- Who joins again with QuakeWorld's protocol while still in the game gets in at once. They used to wait for nothing, and to leave a player behind whom nobody moved.
 - `ban` with an address bans that address, also if somebody plays who is called like it.
 - Words from a map, a PAK or a game are printed so that they can't tell your terminal what to do.
 - Players who are refused get the whole reason, and one of Hexen II stays one when they join again without the server's program.
