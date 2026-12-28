@@ -11,6 +11,8 @@ A version of repairs. We read most of the code again, and tried damaged and host
 - A mod can no longer put your keys back to how they came with `resetdefaults`, or fill the memory with names, texts, pictures or questions.
 - A damaged save, recording or level no longer stops the game, and neither does a mod that sets a player's health as low as numbers go.
 - What a server can have waiting on your machine is limited by its size.
+- A short config can't take all of the memory any more, and a mod that sprays thousands of millions of particles doesn't stall the game.
+- A level for Hexen II that you drop alone on the web page finds its own game.
 
 **For those who run a server.**
 
@@ -22,14 +24,16 @@ A version of repairs. We read most of the code again, and tried damaged and host
 - `bqcc` no longer stops on a `##` that joins nothing, or on `mod()` of the lowest whole number and -1, and no longer hangs on a stray byte between the paths of a pragma. Its editor support shows the place of a mistake also while the program can't be read.
 - `bqcc` asks for `itof` where a vector meets an `int` that isn't known, as in `v * i`. It called whatever function came first before.
 - Calls to functions that call nothing themselves are faster, once a program is compiled again with this `bqcc`.
-- `bqcvm` turns programs with structs, arrays or `-O` from `bqcc` back into source that compiles.
+- `bqcvm` turns programs with structs, arrays or `-O` from `bqcc` back into source that compiles, with calls in the order that they had.
+- `bqcvm run` takes a function or a field by its name, and keeps all of a number with 64 bits.
 - A limit on the work of a program also counts `memalloc`, `hash_get`, `coredump` and `tracetoss`. Texts of `calltimeofday` are freed.
 
 **For mappers.**
 
 - `bqbsp --subdivide` with less than 48 no longer hangs on some sides, and something that turns around a far-off target no longer stops `bqbsp`.
 - `bqbsp` and `bqlight` take a map's WADs from the same key, and the message about a level that's too large names the block that is.
-- `bqlight` refuses to compare levels for different games, and a level without models, with a reason. `bqvis` leaves notes alone that can't be right.
+- `bqlight` refuses to compare levels for different games, and a level without models, with a reason. `bqvis` leaves notes alone that can't be right, and refuses a damaged `.prt` rather than ask for all of the memory.
+- `bqlevel decompile` takes seconds for a floor of very many tiles, and not minutes.
 
 **For Blood coders.**
 
