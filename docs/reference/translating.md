@@ -73,5 +73,6 @@ Its message says what to write instead, for what real programs have most:
 - A function variable that starts with a function in it
 - A number that one of the engine's enums has no name for
 - A function of the game's own that reads what's passed for `...`
+- A call that gives one of the engine's functions something else than that takes, such as text where it wants a number
 - What later engines added, but for `checkextension` and what the re-release's games call
 - A function with more than 10,000 statements once each `switch` is written out
