@@ -3,10 +3,11 @@
 Lets players on other machines into a game. It stands between [qcserver](../qcserver/README.md), which plays the game, and [net](../net/README.md), which carries bytes: it lets players in, does what they ask for, and tells each of them what they see.
 
 ```rust
-let service = serve.Service.new(move host, protocol.RMQ, game.server, "e1m1", translation)?
+let service = serve.Service.new(move host, protocol.RMQ, game.server, game.map, game.mod_name(), translation)?
 loop {
     while socket.receive(mut packet) is .Some(from) { service.host.receive(now, from, packet.view_of()) }
     service.hear(mut game.server, now)
+    service.hand_out(game)
     let _ = game.frame(1.0 / 72.0)?
     let events = game.server.take_events()
     service.tell(mut game.server, events, now)
