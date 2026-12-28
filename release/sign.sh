@@ -1,7 +1,6 @@
 #!/bin/sh
 # Signs the Mac's archives in dist/ for people who download them, has Apple notarise them, and puts them back in
-# place. The archives come from `release/build.sh` or from a draft on GitHub. CONTRIBUTING.md has the whole way to a
-# release.
+# place. `release/build.sh` makes the archives. CONTRIBUTING.md has the whole way to a release.
 #
 #     SIGN_AS='Developer ID Application: NAME (TEAM)' NOTARY_PROFILE=bqtools sh release/sign.sh
 #

@@ -4,7 +4,7 @@ Bug reports and changes are welcome. This is also a project to learn Blood from,
 
 ## Before you send a change
 
-From the project's folder, all of these should pass. They cover every package. GitHub runs them too, all of them on Linux, and on a Mac those that draw or need one:
+From the project's folder, all of these should pass. They cover every package. GitHub runs them too, but only on Linux, so nothing there tests what only a Mac compiles:
 
 ```bash
 blood pkg fetch
@@ -19,6 +19,8 @@ sh release/check.sh
 `sh .github/before-push.sh` runs the first four and looks over what you committed: that it's signed, that links go somewhere, and that nothing names your computer. Its start says how to have it look for more.
 
 `release/build.sh` builds every app and puts the downloads of a release into `dist/`, and `release/check.sh` tries them. On Linux, install [what the window needs](docs/building.md#on-linux) first, and `zip`. The web page takes `wasm-ld`, from LLVM's `lld`. Without it, `sh release/build.sh game cli` builds the rest. GitHub also runs the programs in `examples/` and checks what they print.
+
+If you change something that draws, plays sound or reads a gamepad and have a Mac, run `sh .github/tests.sh mac` on it, which tests only that. If you have none, say so, and we'll run it.
 
 Blood keeps what it has worked out in `~/.cache/blood/v1/ws`, in a folder for each checkout. The file `origin` in there names the checkout. A folder can grow to gigabytes, and nothing clears it yet, so delete it when you delete the checkout. `BLOOD_DB=<folder>` has Blood use another one, which has to be outside the checkout.
 
@@ -45,14 +47,15 @@ Runs repeat exactly, so the two outputs should be the same unless you meant to c
 
 This is for whoever looks after the repository. The version stands in `pkg/tool/version.blood`, and `CHANGELOG.md` has to say what's in it.
 
-1. Try it: start the workflow "Release" by hand on GitHub. It tests and builds everything, and keeps the files for a week. It makes no release.
+1. Try it: start the workflow "Release" by hand on GitHub. It tests and builds everything for Linux and the web page, and keeps the files for a week. It makes no release.
 2. Push the tag: `git tag -s v0.1.1 -m "bqtools 0.1.1" && git push origin v0.1.1`. GitHub tests and builds it again, and makes a draft, which only those see who can write to the repository.
-3. Fetch the draft's files, on a Mac: `rm -rf dist && gh release download v0.1.1 -D dist`.
-4. Sign those for the Mac, as the start of `release/sign.sh` says, and try them: `sh release/check.sh`.
-5. Put them back: `gh release upload v0.1.1 dist/*macos* dist/SHA256SUMS --clobber`.
-6. Read the draft, and publish it. From then on neither its files nor its tag can change, and the version can't be used again, even if you delete the release. A mistake takes a new version.
-7. Put the page online: start the workflow "Pages" by hand, on `main`.
+3. On a Mac, check out the tag, test it, and fetch the draft's files: `git switch --detach v0.1.1`, `blood test --all-reaching`, and `rm -rf dist && gh release download v0.1.1 -D dist`.
+4. Build those for the Mac beside them: `sh release/build.sh game cli`.
+5. Sign them, as the start of `release/sign.sh` says, and try them: `sh release/check.sh`.
+6. Add them to the draft: `gh release upload v0.1.1 dist/*macos* dist/SHA256SUMS --clobber`.
+7. Read the draft, and publish it. From then on neither its files nor its tag can change, and the version can't be used again, even if you delete the release. A mistake takes a new version.
+8. Put the page online: start the workflow "Pages" by hand, on `main`.
 
 If the tag's workflow fails because of something in the source, nothing is published yet: delete the draft, if there's one, and the tag, which only those who look after the repository can, and go on from step 1.
 
-The key for signing stays on that Mac, and GitHub has none. That's why the attestation, which says that GitHub built a file, leaves out those for the Mac: signing changes them.
+GitHub often has no Mac free, so a person's Mac builds the files for it. The key for signing stays there too. That's why the attestation, which says that GitHub built a file, is only for the others.
