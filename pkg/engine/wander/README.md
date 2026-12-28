@@ -1,10 +1,6 @@
 # wander
 
-A small game for looking around in the levels of Quake II and Half-Life, whose own games aren't written in QuakeC. [engine](../engine/README.md) runs it for such a level.
-
-```text
-let program = wander.program()?     // a `progs.Program` for `qcserver`, as Quake's `progs.dat` is
-```
+A small game for looking around in the levels of Quake II and Half-Life, whose own games aren't written in QuakeC. [engine](../README.md) runs it for such a level.
 
 There's nobody to fight and nothing to pick up. A player starts where the game has them start, and can:
 
@@ -52,8 +48,8 @@ These aren't:
 
 ## Changing it
 
-After a change to the QuakeC, compile it with [bqcc](../../apps/bqcc/README.md), and put what comes out into `bytes.blood`, as Blood 0.0.25 can't take a file into a program. A test of `qcc` fails if the two don't fit together.
+After a change to the QuakeC, compile it with [bqcc](../../../apps/bqcc/README.md), and put what comes out into [program.blood](program.blood), as Blood 0.0.25 can't take a file into a program. A test fails if the two don't fit together.
 
 ```bash
-./bqcc pkg/wander/progs.src -W all -O1 -o wander.dat && base64 -b 116 -i wander.dat
+./bqcc pkg/engine/wander/progs.src -W all -O1 -o wander.dat && base64 -b 116 -i wander.dat
 ```

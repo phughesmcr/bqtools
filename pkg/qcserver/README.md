@@ -122,7 +122,7 @@ These things differ from the original:
 
 ## Levels of Quake II and Half-Life
 
-These load too, for a program that knows their entities, such as [wander](../wander/README.md). The games' own programs aren't in QuakeC, and don't run here.
+These load too, for a program that knows their entities, such as [wander](../engine/wander/README.md). The games' own programs aren't in QuakeC, and don't run here.
 
 - `infokey(world, "*bspversion")` is `38` for Quake II and `30` for Half-Life, as in FTEQW.
 - Half-Life's levels have trees for boxes of three sizes: 32 wide and 72 high, 64 and 64, and 32 and 36 for a player who crouches. In Quake II's, a box of any size fits.

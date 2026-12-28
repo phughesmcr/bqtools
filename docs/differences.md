@@ -16,7 +16,7 @@ A mod or a level that works with other tools and engines has to work here. Apart
 | [qcclient](../pkg/qcclient/README.md#differences) | Ironwail and FTEQW | A mod's program that fails doesn't end the game |
 | [play](../pkg/play/README.md#differences) | FTEQW | Enter in the console runs what's typed, and nothing else |
 | [Hexen II](../pkg/qcserver/README.md#hexen-ii) | Raven's engine | `restart` brings back the level and what you had as they were when you came |
-| [Quake II, Half-Life](../pkg/wander/README.md#how-it-differs-from-the-games) | The games | Doors open for a player who comes near, as nothing else would open them |
+| [Quake II, Half-Life](../pkg/engine/wander/README.md#how-it-differs-from-the-games) | The games | Doors open for a player who comes near, as nothing else would open them |
 | [console](../pkg/console/README.md#differences) | FTEQW | A condition goes from left to right: `10 - 4 - 3` is 3, not 9 |
 | [bqclient](playing/terminal.md#differences) | FTEQW | The view goes through the terminal, two pixels to a character |
 | [bqwindow](playing/from-other-engines.md#differences) | FTEQW | The game is silent while another window is in front |
@@ -30,7 +30,7 @@ A mod or a level that works with other tools and engines has to work here. Apart
 | [serve](../pkg/serve/README.md#differences) | Quake and QuakeSpasm | A player who loses the connection stands still, and doesn't run off a ledge |
 | [movement](../pkg/movement/README.md#differences) | QuakeWorld and FTEQW | Looking straight down doesn't change where forwards is |
 | [qw](../pkg/qw/README.md#differences) | QuakeWorld and FTEQW | A download doesn't hold up the next level |
-| [browser](../pkg/browser/README.md#differences) | Quake | It asks each neighbour at home, and doesn't broadcast |
+| [net](../pkg/net/README.md#differences) | Quake | It asks each neighbour at home, and doesn't broadcast |
 | [particles](../pkg/particles/README.md#differences) | FTEQW | A spark flies the same way at any number of frames a second, and glows |
 | [bqlevel](reference/bqlevel.md#differences) | ericw-tools | A level stays in the formats of its game |
 | [bqpack](reference/bqpack.md#differences) | `fteqcc`, QPakMan | The same files always make the same archive |

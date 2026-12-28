@@ -31,7 +31,7 @@ Scripts played the demo of November 1997 through with all four classes. Nobody h
 
 ## Quake II and Half-Life
 
-You can explore their levels, but not play the games. There are no monsters and no weapons. You walk, swim, climb and crouch, doors open and lifts move, with their sounds, and the way out leads to the next level. [wander](../../pkg/wander/README.md) has the list.
+You can explore their levels, but not play the games. There are no monsters and no weapons. You walk, swim, climb and crouch, doors open and lifts move, with their sounds, and the way out leads to the next level. [wander](../../pkg/engine/wander/README.md) has the list.
 
 `./bqwindow base1.bsp` shows a file from anywhere. `basedir DIR` takes a folder that has `baseq2` or `valve` in it, and then **Levels** and **Mods** have what's there. Without the game's textures the walls are chequered.
 

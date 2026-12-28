@@ -72,7 +72,7 @@ These files count too, from the same places:
 
 In a game of Hexen II, `data1` takes the place of `id1`.
 
-For a level of Quake II or Half-Life a game changes to [wander](../wander/README.md), which lets players look around, and back for the next one of Quake's. `Game.for_wandering(files)` starts with it, `game.wanders()` says so, and `game.has_own_program = true` leaves all levels to the program that the game began with. `GameFiles.around(level, game)` has the folder of such a level, with `baseq2` or `valve` beside it.
+For a level of Quake II or Half-Life a game changes to [wander](wander/README.md), which lets players look around, and back for the next one of Quake's. `Game.for_wandering(files)` starts with it, `game.wanders()` says so, and `game.has_own_program = true` leaves all levels to the program that the game began with. `GameFiles.around(level, game)` has the folder of such a level, with `baseq2` or `valve` beside it.
 
 `game.read_map()` and `game.read_files(names)` are for a host that shows the level. A name that no place has is left out. `game.find_first(names)` says which of several files the game would take, such as a track of music as `.ogg` or `.mp3`.
 

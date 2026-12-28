@@ -28,7 +28,6 @@ What each package is for. They're in [pkg/](../../pkg/), and each has a README w
 | [bsp](../../pkg/bsp/README.md) | Reads and writes levels |
 | [decompile](../../pkg/decompile/README.md) | Turns a level back into a map |
 | [nav](../../pkg/nav/README.md) | Finds ways through a level, by the re-release's files for its bots |
-| [olden](../../pkg/olden/README.md) | Lets the map tools take the options of older ones |
 
 ## The game
 
@@ -40,7 +39,6 @@ What each package is for. They're in [pkg/](../../pkg/), and each has a README w
 | [qcclient](../../pkg/qcclient/README.md) | Runs a mod's own status bar, view and menu |
 | [live](../../pkg/live/README.md) | Compiles a game's code after each change, for a game that goes on with it |
 | [console](../../pkg/console/README.md) | Commands, settings and key bindings |
-| [wander](../../pkg/wander/README.md) | A small game for looking around in levels of Quake II and Half-Life |
 
 ## Picture
 
@@ -69,18 +67,16 @@ What each package is for. They're in [pkg/](../../pkg/), and each has a README w
 |---|---|
 | [protocol](../../pkg/protocol/README.md) | The messages of Quake's servers and players |
 | [qw](../../pkg/qw/README.md) | The messages of QuakeWorld, and a player's side of the connection |
-| [net](../../pkg/net/README.md) | Connections for Quake's protocol |
+| [net](../../pkg/net/README.md) | Connections for Quake's protocol, and a search for games to join |
 | [serve](../../pkg/serve/README.md) | Opens a game to players on other machines, in both protocols |
 | [movement](../../pkg/movement/README.md) | Moves a QuakeWorld player, the same way on both sides |
-| [browser](../../pkg/browser/README.md) | Finds games to join |
 | [demo](../../pkg/demo/README.md) | Reads and writes recorded games |
 
 ## Input
 
 | | |
 |---|---|
-| [mouse](../../pkg/mouse/README.md) | Holds the pointer in the window, and measures how far the mouse moves |
-| [keyboard](../../pkg/keyboard/README.md) | Says where each letter is on the player's keyboard |
+| [input](../../pkg/input/README.md) | Holds the mouse in the window and measures how far it moves, and says where each letter is on the keyboard |
 | [gamepad](../../pkg/gamepad/README.md) | Reads gamepads, and shakes them |
 | [grip](../../pkg/grip/README.md) | What a gamepad's buttons and sticks do in a game |
 

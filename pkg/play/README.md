@@ -159,4 +159,4 @@ These are from FTEQW, where no other engine is named. [bqwindow](../../docs/play
 - Its music is in MIDI files, which only play on a Mac, with [the system's synthesiser](../midi/README.md). A recording in the folder `music` with the name of the notes comes first, such as `casa1.ogg`. Without either, the level gets its CD track.
 - In a terminal that can't tell when a key goes up, a page to read stays for four seconds.
 
-Levels of [Quake II and Half-Life](../../docs/playing/other-games.md#quake-ii-and-half-life) are for looking around in, with [wander](../wander/README.md#how-it-differs-from-the-games). The configs in those games' folders don't run, since they are for other commands.
+Levels of [Quake II and Half-Life](../../docs/playing/other-games.md#quake-ii-and-half-life) are for looking around in, with [wander](../engine/wander/README.md#how-it-differs-from-the-games). The configs in those games' folders don't run, since they are for other commands.
