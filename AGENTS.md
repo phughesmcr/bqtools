@@ -27,7 +27,7 @@ CONTRIBUTING.md has what to run, how to test and what to leave out.
 - Use what the language has for a thing. Blocks go after a call, `xs.map { x => .. }`, except in the header of an `if` or a `while`.
 - Lines are at most 120 characters. `blood lint` has nothing to say, except about `vendor/`.
 - A comment says why, or what the engines do. If something is there only because of a flaw in Blood, name the version.
-- A file starts with its licence. If it follows a file of another project, a second line says which one, and at which commit.
+- If a file follows one of another project, its first line names the licence, as `SPDX-License-Identifier`, and the second says which file it is, and at which commit if the project still changes. A file that follows none needs neither.
 
 ## Names, sources and licences
 
