@@ -34,6 +34,13 @@ All commands and options of bqserver, which runs Quake's levels without a screen
 | `--protocol NUMBER` | 999 by default, 666 for other engines, or 15 for id's own Quake |
 | `--address IP:PORT` | Where to listen, such as `127.0.0.1:26000` for this machine alone |
 
+## Options of `play` and `compare`
+
+| Option | |
+|---|---|
+| `play --saves DIR` | Where [the script can save games](../modding/testing.md#play-a-level-by-a-script) and load them from, and the program can write files |
+| `compare --reload SECONDS` | [Save `B`'s game and load it again](../modding/testing.md#do-two-programs-play-the-same), so many seconds apart |
+
 ## Who else plays?
 
 ```text
