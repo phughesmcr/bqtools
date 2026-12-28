@@ -5,7 +5,7 @@ A game on another machine, or a recording of one, from the player's side. [serve
 ```rust
 let who = visit.Who { name: "Ann", colours: 0x45 }
 let link = visit.Link.new(place, password)
-link.ask(address, who, false, now)
+link.ask(address, who, .Bits, now)
 loop {
     while socket.receive(mut packet) is .Some(from) { link.receive(from, packet.view_of(), now) }
     while link.take_due(now) is .Some(due) {
@@ -29,7 +29,7 @@ It opens no socket and no file: packets and recordings go in as bytes, packets c
 - **`Film` is a recording**: a `.dem` of Quake, a `.qwd` of a player in QuakeWorld, or an `.mvd` of a whole game. It can jump, and go faster or slower.
 - **`Snapshot` is all that there is to see at one moment**, with what has happened since the last one. It's in the values of [qcserver](../qcserver/README.md), whatever the protocol, so a client shows it as it shows its own game.
 - **`Ending` says why it's over.** To put that in words is up to whoever shows it.
-- **`Supplies` hold everything up.** While they're there, `take_due` returns nothing, so a level can wait for its files.
+- **A level can wait for its files.** After `wait_for`, `take_due` returns nothing until they've come or the server doesn't give them.
 
 ## From a message to a snapshot
 
