@@ -24,7 +24,7 @@ It's that of FTEQW, without aliases in braces and strings that start with `\"`.
 | `wait` | Leaves the rest for the next frame |
 | `bind ctrl+x quit` | A key together with `ctrl`, `alt` or `shift`, or with several of them. If a key has nothing for what's held with it, it does what it does alone |
 
-A condition knows `=` (or `==`, `equal`), `!=`, `<`, `<=`, `>`, `>=`, `+`, `-`, `*`, `/`, `%`, `&&` (`and`), `||` (`or`), `!`, `&`, `|`, `^`, `cat` for one text after another, `isin` for a text in another, `defined NAME`, `strlen` and `int`. The name of a setting stands for its text there, with `$` or without. Nothing at all, `0`, `no`, `false` and `null` don't hold, and all else does.
+A condition knows `=` (or `==`, `equal`), `!=`, `<`, `<=`, `>`, `>=`, `+`, `-`, `*`, `/`, `%`, `&&` (`and`), `||` (`or`), `!`, `&`, `|`, `^`, `cat` for one text after another, `isin` for a text in another, `defined NAME`, `strlen` and `int`. The name of a setting stands for its text there, with `$` or without. Nothing at all, `0`, `no`, `false`, `null` and `nil` don't hold, and all else does.
 
 ## Differences
 
