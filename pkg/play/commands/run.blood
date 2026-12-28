@@ -356,11 +356,7 @@ priv fn Session.run_own(mut s: Session, command: OwnCommand, line: console.Line,
     }
     if source == .Game && command.is_for_player() { return }
     match command {
-        .Bind => {
-            let answer = s.bindings.bind(line, source)
-            // A game's config can have keys that only other engines know.
-            if source == .Player || s.is_set_up { s.print(answer, now) }
-        }
+        .Bind => s.bind(line, source, now)
         .Unbind => s.print(s.bindings.unbind(line, source), now)
         .UnbindAll => s.bindings.clear(source)
         .BindList => s.list(s.bindings.list(), "", now)
@@ -372,31 +368,19 @@ priv fn Session.run_own(mut s: Session, command: OwnCommand, line: console.Line,
         .Save => s.save(line.word(1), now)
         .Load => s.load(line.word(1), now)
         .Exec => s.exec(line.word(1), source, now)
-        // A game may change the keys, but what the next one starts with is up to the player.
-        .SaveConfig | .WriteConfig => if source == .Player {
-            s.save_config(line.word(1), now)
-        } else {
-            s.answer("The game can't save the config", source, now)
-        }
+        .SaveConfig | .WriteConfig => s.keep_config(line.word(1), source, now)
         .ToggleConsole => s.toggle_console()
         .Clear => s.seat.client.messages.log.clear()
         .WriteConsole => s.write_console(line.word(1), now)
         .Apropos | .Find => s.list_names(line.word(1), now)
         .Path => s.list([place.display_safe() for place in s.game.folders().places()], "", now)
-        .Pause if s.has_guests() => s.answer("The game can't wait while others play", source, now)
-        .Pause => if s.seat.client.cover == .Pause {
-            s.uncover()
-        } else if s.seat.client.cover == .Clear {
-            s.put_cover(.Pause)
-        }
+        .Pause => s.pause(source, now)
         .MessageMode => s.open_chat(.Everyone)
         .TeamMessageMode => s.open_chat(.Team)
         .Ignore => s.ignore(line.joined(1), .Add, now)
         .Unignore => s.ignore(line.joined(1), .Remove, now)
         .CommandList => s.list(s.game.server.command_names(), line.word(1), now)
-        .SettingList => s.list(
-            ["${setting.name} \"${setting.text}\"" for setting in s.game.server.list_settings()], line.word(1), now
-        )
+        .SettingList => s.list_settings(line.word(1), now)
         .SizeUp => s.resize(true)
         .SizeDown => s.resize(false)
         .ToggleMap => s.toggle_map(now)
@@ -422,13 +406,7 @@ priv fn Session.run_own(mut s: Session, command: OwnCommand, line: console.Line,
         .MenuQuit => s.open_menu(.Quit, now)
         .MenuBack => s.leave_page(now)
         .CloseMenu => s.close_menu(now)
-        .ToggleMenu => if s.seat.client.cover == .Menu {
-            s.close_menu(now)
-        } else if s.seat.client.cover == .GameMenu {
-            s.uncover()
-        } else {
-            s.open_first_menu(now)
-        }
+        .ToggleMenu => s.toggle_menu(now)
         .NewGame => s.start_over()
         .ResetDefaults => s.reset_defaults()
         .Play => s.play_sounds([line.word(i) for i in 1..=line.arg_count()])
@@ -439,11 +417,7 @@ priv fn Session.run_own(mut s: Session, command: OwnCommand, line: console.Line,
         .StopSound => s.stop_sounds()
         .SoundList => s.list_sounds(line.word(1), now)
         .Cd => s.run_cd(line, source, now)
-        .Quit if s.is_playing_on() => s.open_menu(.Quit, now)
-        .Quit => {
-            s.put_away(now)
-            s.seat.client.is_over = true
-        }
+        .Quit => s.quit(now)
         .PlayAlong => s.play_along(now)
         .Leave => s.leave_seat(now)
         .P1 => s.tell_seat(1, line.rest(1), source, now)
@@ -471,8 +445,7 @@ priv fn Session.run_own(mut s: Session, command: OwnCommand, line: console.Line,
         .Live => if source == .Player { s.choose_live(line, now) }
         .Entities => s.list_things(now)
         .Record => s.record(line.word(1), line.word(2), now)
-        .Stop =>
-            if s.take is .Some(_) { s.stop_recording(now) } else { s.answer("Nothing is being recorded", source, now) }
+        .Stop => s.end_recording(source, now)
         .PlayDemo => s.play_film(line.joined(1), .Watched, now)
         .TimeDemo => s.play_film(line.joined(1), .Timed, now)
         .StopDemo => s.stop_film(source, now)
@@ -488,15 +461,68 @@ priv fn Session.run_own(mut s: Session, command: OwnCommand, line: console.Line,
         .PointFile => s.show_leak(now)
         .Version => s.seat.client.messages.say(s.app, now)
         .Screenshot => s.shoot(line.word(1), source, now)
-        .Bf => {
-            let coloured = line.words.len() > 1
-            s.seat.client.bonus = if coloured { Flash.coloured(flash_tint(line), now) } else { Flash.bonus(now) }
-        }
-        .ColourShift => {
-            s.seat.client.tint = tint(line.number(1), line.number(2), line.number(3), line.number(4))
-            if source == .Game { s.seat.commands.insert(after_shift(line), .Game) }
-        }
+        .Bf => s.flash(line, now)
+        .ColourShift => s.shift_colours(line, source)
     }
+}
+
+/// The `bind` command.
+priv fn Session.bind(mut s: Session, line: console.Line, source: console.Source, now: f64) {
+    let answer = s.bindings.bind(line, source)
+    // A game's config can have keys that only other engines know.
+    if source == .Player || s.is_set_up { s.print(answer, now) }
+}
+
+/// The `saveconfig` command. A game may change the keys, but what the next one starts with is up to the player.
+priv fn Session.keep_config(mut s: Session, name: str, source: console.Source, now: f64) needs { std.sys.Fs } {
+    if source != .Player { return s.answer("The game can't save the config", source, now) }
+    s.save_config(name, now)
+}
+
+/// The `pause` command: the game waits, or goes on. Under something else that covers the level, nothing changes.
+priv fn Session.pause(mut s: Session, source: console.Source, now: f64) {
+    if s.has_guests() { return s.answer("The game can't wait while others play", source, now) }
+    if s.seat.client.cover == .Pause { s.uncover() } else if s.seat.client.cover == .Clear { s.put_cover(.Pause) }
+}
+
+/// Lists the server's settings with what they are.
+priv fn Session.list_settings(mut s: Session, part: str, now: f64) {
+    s.list(["${setting.name} \"${setting.text}\"" for setting in s.game.server.list_settings()], part, now)
+}
+
+/// The `togglemenu` command, which is what Escape does.
+priv fn Session.toggle_menu(mut s: Session, now: f64) needs { std.sys.Fs, qcvm.Console } {
+    if s.seat.client.cover == .Menu {
+        s.close_menu(now)
+    } else if s.seat.client.cover == .GameMenu {
+        s.uncover()
+    } else {
+        s.open_first_menu(now)
+    }
+}
+
+/// The `quit` command, which asks first if a game is being played.
+priv fn Session.quit(mut s: Session, now: f64) needs { std.sys.Fs, qcvm.Console } {
+    if s.is_playing_on() { return s.open_menu(.Quit, now) }
+    s.put_away(now)
+    s.seat.client.is_over = true
+}
+
+/// The `stop` command, which ends a recording.
+priv fn Session.end_recording(mut s: Session, source: console.Source, now: f64) needs { std.sys.Fs } {
+    if s.take is .None { return s.answer("Nothing is being recorded", source, now) }
+    s.stop_recording(now)
+}
+
+/// The `bf` command: a flash, as of something picked up, or of the colour that comes with it.
+priv fn Session.flash(mut s: Session, line: console.Line, now: f64) {
+    s.seat.client.bonus = if line.words.len() > 1 { Flash.coloured(flash_tint(line), now) } else { Flash.bonus(now) }
+}
+
+/// The `v_cshift` command: it tints what the player sees.
+priv fn Session.shift_colours(mut s: Session, line: console.Line, source: console.Source) {
+    s.seat.client.tint = tint(line.number(1), line.number(2), line.number(3), line.number(4))
+    if source == .Game { s.seat.commands.insert(after_shift(line), .Game) }
 }
 
 /// What has to come after a command that can do nothing without it.
