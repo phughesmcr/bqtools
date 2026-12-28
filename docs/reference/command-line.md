@@ -20,9 +20,9 @@ What launchers write for other engines works too: `-basedir`, `-game`, `-hipnoti
 
 | Option | |
 |---|---|
-| `-fullscreen`, `-window` | Fill the screen or don't, from now on |
+| `-fullscreen`, `-window` | Fill the screen or don't, from now on. `-windowed` is the same as `-window` |
 | `-nosound`, `-nomusic`, `-nomouse` | Do without it this time. `-nocdaudio` and `-noextmusic` are the same as `-nomusic` |
-| `-listen 4`, `-port 26005` | Make room for so many players, and say where they join |
+| `-listen 4`, `-port 26005` | Make room for so many players, and say where they join. `-maxplayers` and `-udpport` are the same |
 | `-nolan`, `-noudp` | Let nobody join |
 
 Options about memory and the size of the window, such as `-heapsize`, do nothing. For `-dedicated` there's [bqserver](bqserver.md).

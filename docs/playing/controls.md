@@ -56,7 +56,7 @@ The arrows, Enter and Escape work in it, and so do the mouse and a gamepad. Left
 - **Single player** has a new game, your saves, and **Levels** with every level of the game by its name. Type a part of a name to find one.
 - **Multiplayer** joins a game, opens one of your own, and has your name and colours. **Another player** adds somebody [at this screen](hosting.md#several-at-one-screen).
 - **Mods** lists the mods and mission packs beside your `id1`, and [Horde](start.md#if-you-have-no-quake), and changes to one.
-- **Options** has a page each for the keys, the mouse and gamepad, the picture, the view, the status bar, sound and the game. The foot of a page names the setting for [the console](../reference/console.md). What you change is kept.
+- **Options** has a page each for the keys, the mouse and gamepad, the picture, the view, the status bar, sound and the game. The foot of a page names the setting for [the console](../reference/console.md). What you change is kept, until you choose "Reset to defaults".
 - On the page of keys, Enter waits for a new key, and Backspace takes all keys from a line. A line has three at most.
 
 A mod can bring a menu of its own, in a `menu.dat`. Escape opens that one first, and Escape there leads back to the game. `menu_main` in the console opens ours, and `forceqmenu 1` in the config always does.
