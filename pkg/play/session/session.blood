@@ -9,25 +9,8 @@ priv const FASTEST_TURN: f32 = 100000.0
 /// A game with all that shows and sounds of it, and what the player does with it.
 pub struct Session {
     pub round: Round
-    /// The senses of whoever is in `round.seat`, and those of `round.others` in the same order.
-    pub senses: Senses = Senses {}
-    other_senses: Vec<Senses> = []
-    /// The line that the player types at the console.
-    pub prompt: console.Prompt
-    chat: Chat
-    /// What the screen can show. For a terminal that only turns out while the game runs.
-    pub screen: Screen
-    /// A camera of the app's own, which the view is seen through instead of the player's
-    /// eyes. The game doesn't notice it.
-    pub lens: Option<Lens> = .None
-    /// What the player hears, for an app that has speakers.
-    pub ears: Option<Ears> = .None
-    /// The menu, for an app that can show it.
-    pub menu: Option<Menu> = .None
-    /// The menu that the game has itself, if any.
-    pub game_menu: Option<qcclient.Menu> = .None
-    /// Where the player wants a picture of what shows.
-    shot: Option<std.path.OsPath> = .None
+    pub camera: Camera
+    pub covers: Covers
 }
 
 /// What an app is, and what it can do.
@@ -80,11 +63,12 @@ fn Session.start(move game: engine.Game, setup: Setup, now: f64) -> Session
     let app = setup.app.clone()
     let s = Session {
         round: Round.new(move game, setup)
-        prompt: console.Prompt.default()
-        chat: Chat.default()
-        screen: setup.screen
-        ears: if app.hears { .Some(Ears {}) } else { .None }
-        menu: if app.has_menu { .Some(Menu.new()) } else { .None }
+        camera: Camera { screen: setup.screen, ears: if app.hears { .Some(Ears {}) } else { .None } }
+        covers: Covers {
+            prompt: console.Prompt.default()
+            chat: Chat.default()
+            menu: if app.has_menu { .Some(Menu.new()) } else { .None }
+        }
     }
     if setup.draft is .Some(draft) { s.take_draft(draft, now) }
     s.set_up(setup.older, setup.commands, now)
@@ -93,7 +77,7 @@ fn Session.start(move game: engine.Game, setup: Setup, now: f64) -> Session
         s.round.seat.client.messages.say(readable(broken_archive(broken)), now)
     }
     s.round.tell_of_unknown(now)
-    s.start_game_menu(now)
+    s.covers.start_game_menu(mut s.camera, mut s.round, now)
     s.round.kept = s.round.config()
     if s.round.has_level() || s.round.seat.client.is_over { return s }
     let asked = s.round.game.wanted_level()
@@ -112,7 +96,7 @@ fn Session.start(move game: engine.Game, setup: Setup, now: f64) -> Session
     }
     s.settle(Trip.to(goal, s.round.game).go_alone(), now) catch {
         // A player who asked for it at the console finds the answer there.
-        error => if asked is .Some(_) && s.menu is .Some(_) { s.refuse(goal, error, now) } else { fail error }
+        error => if asked is .Some(_) && s.covers.menu is .Some(_) { s.refuse(goal, error, now) } else { fail error }
     }
     s
 }
@@ -127,15 +111,15 @@ fn Session.show_level(mut s: Session, now: f64) needs { std.sys.Fs, qcvm.Console
     s.learn_language(now)
     s.in_turn { mut one =>
         one.round.seat.client.enter(one.round.title_of(one.round.game.map))
-        one.senses.inside.leave()
+        one.camera.senses.inside.leave()
         one.round.seat.program = .None
     }
     s.round.autosaves = Autosave {}
-    if s.ears.take() is .Some(ears) {
+    if s.camera.ears.take() is .Some(ears) {
         ears.enter()
         ears.is_hexen = s.round.game.server.is_hexen()
         s.round.start_music(mut ears.music)
-        s.ears = .Some(move ears)
+        s.camera.ears = .Some(move ears)
     }
     // Elsewhere, the first snapshot is still to come.
     if s.round.visit is .None { s.look(now) }
@@ -144,7 +128,7 @@ fn Session.show_level(mut s: Session, now: f64) needs { std.sys.Fs, qcvm.Console
 /// Leaves the level for the game's title, or ends the game in an app without menus.
 pub fn Session.leave_level(mut s: Session) {
     s.close_level()
-    if s.menu is .None { s.round.seat.client.is_over = true } else { s.uncover() }
+    if s.covers.menu is .None { s.round.seat.client.is_over = true } else { s.covers.uncover(mut s.round) }
 }
 
 /// Leaves the level, and shows nothing in its place yet.
@@ -156,8 +140,8 @@ fn Session.close_level(mut s: Session) {
     s.round.seat.program = .None
     s.round.seat.commands.forget(.Game)
     s.round.seat.client.enter("")
-    s.senses.inside.leave()
-    slot.change(mut s.ears) { mut ears =>
+    s.camera.senses.inside.leave()
+    slot.change(mut s.camera.ears) { mut ears =>
         ears.enter()
         ears.music.stop()
     }
@@ -189,7 +173,7 @@ pub fn Session.advance(mut s: Session, now: f64) -> bool
     s.round.hear_guests(now)
     if !s.round.is_running() { return false }
     s.in_turn { mut one =>
-        one.turn(now)
+        one.camera.turn(mut one.round, now)
         // A key's time can be up between two frames.
         one.release_keys(now)
         one.run_commands(now)
@@ -286,24 +270,26 @@ priv fn Session.look(mut s: Session, now: f64) needs { std.sys.Fs, qcvm.Console,
     } else {
         s.round.seat.client.messages.whisper(words)
     }
-    s.in_turn { mut one => one.look_at(events, now) }
+    s.in_turn { mut one => one.camera.look_at(mut one.round, events, now) }
 }
 
 /// Shows the client how things are now, and what happened. If the program can't say, the client keeps what it saw last.
-fn Session.look_at(mut s: Session, events: [qcserver.Event], now: f64) needs { std.sys.Fs, qcvm.Console, Printed } {
-    let seen: Option<qcserver.View> = try { .Some(s.round.game.server.view(s.round.seat.client.player)?) } catch {
+fn Camera.look_at(mut c: Camera, mut r: Round, events: [qcserver.Event], now: f64)
+    needs { std.sys.Fs, qcvm.Console, Printed }
+{
+    let seen: Option<qcserver.View> = try { .Some(r.game.server.view(r.seat.client.player)?) } catch {
         kind => {
             // A program can say how a thing looks to each player, and fail at it.
-            s.round.complain(s.round.game.server.vm.stop(move kind).kind, now)
-            s.round.seat.client.view.clone()
+            r.complain(r.game.server.vm.stop(move kind).kind, now)
+            r.seat.client.view.clone()
         }
     }
     let .Some(view) = seen else { return }
-    let near = [event.clone() for event in events if s.round.is_in_sight(event)]
+    let near = [event.clone() for event in events if r.is_in_sight(event)]
     let snapshot = visit.Snapshot {
-        player: s.round.seat.client.player, view, events: near, scores: s.round.own_scores()
+        player: r.seat.client.player, view, events: near, scores: r.own_scores()
     }
-    s.show(snapshot, s.round.pace.every, now)
+    c.show(mut r, snapshot, r.pace.every, now)
 }
 
 /// Everyone's score in our own game.
@@ -336,35 +322,35 @@ priv fn Round.ping_of(r: Round, e: qcvm.Entity) -> Option<u32> {
 
 /// Shows what has happened, and how everything is after it. The screen gets there in `takes` seconds. Every game goes
 /// through here, wherever it runs.
-fn Session.show(mut s: Session, move snapshot: visit.Snapshot, takes: f64, now: f64)
+fn Camera.show(mut c: Camera, mut r: Round, move snapshot: visit.Snapshot, takes: f64, now: f64)
     needs { std.sys.Fs, qcvm.Console, Printed }
 {
-    if s.round.wheel == 0 { s.round.write_down(snapshot, now) }
+    if r.wheel == 0 { r.write_down(snapshot, now) }
     let visit.Snapshot { view, events, news, scores, .. } = move snapshot
-    s.round.hush(mut events, scores)
-    s.round.clear_away(mut view.things)
-    s.round.seat.client.scores = scores
-    s.round.seat.client.has_sides = s.round.has_sides()
+    r.hush(mut events, scores)
+    r.clear_away(mut view.things)
+    r.seat.client.scores = scores
+    r.seat.client.has_sides = r.has_sides()
     // It hears all that happens in the level from the first view on.
-    if s.round.seat.client.view is .None { s.start_program(view, now) }
-    s.round.tell_program(mut events, news, now)
-    s.echo()
-    s.round.take_commands(events)
+    if r.seat.client.view is .None { c.start_program(mut r, view, now) }
+    r.tell_program(mut events, news, now)
+    c.echo(mut r)
+    r.take_commands(events)
     for thing in view.things {
         let .Some(id) = thing.model else { continue }
-        if !s.round.seat.client.knows(id) {
-            s.round.seat.client.learn(id, s.round.game.server.model_name(id), s.round.game.server.model_bounds(id))
+        if !r.seat.client.knows(id) {
+            r.seat.client.learn(id, r.game.server.model_name(id), r.game.server.model_bounds(id))
         }
     }
-    s.feel(events, view.camera.eye)
-    let (kick, player, is_first) = (s.round.kick(), s.round.seat.client.player, s.round.wheel == 0)
-    slot.change(mut s.senses.inside.stage) { mut stage => stage.see(view, events, kick, takes, now) }
-    slot.change(mut s.ears) { mut ears =>
+    c.feel(r, events, view.camera.eye)
+    let (kick, player, is_first) = (r.kick(), r.seat.client.player, r.wheel == 0)
+    slot.change(mut c.senses.inside.stage) { mut stage => stage.see(view, events, kick, takes, now) }
+    slot.change(mut c.ears) { mut ears =>
         if is_first { ears.start_frame() }
         ears.hear(events, player)
     }
-    s.round.seat.client.see(move view, events, now)
-    s.round.see_pictures(events, now)
+    r.seat.client.see(move view, events, now)
+    r.see_pictures(events, now)
 }
 
 /// Queues the commands that the game has for the console. With `stuffcmd` they come in pieces.

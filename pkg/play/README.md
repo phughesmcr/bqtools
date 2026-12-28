@@ -19,14 +19,14 @@ provide { std.sys.Host, std.tasks.PoolTasks, play.Printed.Console } {
 
 A time is any clock in seconds that only goes forward. Nothing here reads one, so a test plays a minute in no time.
 
-`s.round` is the game: its level, its players and what they have set, wherever it runs. It knows nothing of the view, the sound and the menus, which the session has beside it.
+`s.round` is the game: its level, its players and what they have set, wherever it runs. It knows nothing of the rest. `s.camera` is what the players see and hear of it, and `s.covers` what can lie over that: the console, the chat and the menus. An app mostly talks to `s`, which hands the work on.
 
 ## What an app does
 
 - **Keys** go in as strokes: down, again, up, or all up when the window loses them. A screen that can't tell when a key goes up says so with `s.round.seat.keyboard.releases = .Guessed`.
 - **A mouse** turns the player with `s.turn_by(right, down)`, in degrees. A stick walks with `s.round.seat.client.controls.stick_right` and `stick_forward`. While the wheel of weapons shows, `s.round.lean_on_wheel(right, down)` takes the stick.
 - **The view** comes from `s.draw`, at any time between the game's frames. `s.is_moving(now)` says whether another picture would differ from the last.
-- **A camera of its own** goes into `s.lens`, for an app that shows the game from anywhere in the level. The player's body shows then, and the game goes on as if nobody watched. It works for a recording too.
+- **A camera of its own** goes into `s.camera.lens`, for an app that shows the game from anywhere in the level. The player's body shows then, and the game goes on as if nobody watched. It works for a recording too.
 - **The status** comes as values: `play.gauges(status)`, `play.weapon(status)`, and in `s.round.seat.client` the messages, the console's text and how a level ended. An app with enough pixels uses the game's pictures: `play.Art.load(s.round.game)` reads them, and `s.over_view(art, width, height, now)` says which go where, as the player wants the status, and how much of the window is left for the view.
 - **A mod's own bar or view**, its `csprogs.dat`, is drawn by `s.over_view` too. If that says so, `s.round.seat.program` has the page, for [qcclient](../qcclient/README.md) to paint. An app that can't show pages starts with `set cl_nocsqc 1`.
 - **The menu** is for an app that says `has_menu: true`. `s.menu_marks(art, now)` says what to draw where. A mod's own `menu.dat` is drawn with `s.draw_game_menu(width, height, now)`.
@@ -53,11 +53,11 @@ A game on this machine, one on a server and a recording look the same, because a
 
 ```text
 our own server's frame ──────────────────────────────┐
-                                                     ├─▶ Snapshot ─▶ Session.show ─▶ stage, ears, client
+                                                     ├─▶ Snapshot ─▶ Camera.show ─▶ stage, ears, client
 messages ─▶ a listener ─▶ Told ─▶ Queue, on time ────┘                    └────────▶ a recording
 ```
 
-- **[visit](../visit/README.md)** does all of the lower row, up to `Session.show`: it listens to the server or the recording, and holds each snapshot until it's due.
+- **[visit](../visit/README.md)** does all of the lower row, up to `Camera.show`: it listens to the server or the recording, and holds each snapshot until it's due.
 - **[A short list](together/visit.blood)** has what a server or a recording may have us do: only what shows or sounds. Nothing from a stranger can touch keys, settings or files.
 
 ## Differences
