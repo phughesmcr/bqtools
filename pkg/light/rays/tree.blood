@@ -5,11 +5,27 @@
 /// reach, eight of them at a time.
 namespace light
 
-/// What is on one side of a cut, where it isn't another cut's number. Below `SKY`, it's an open leaf: -3 is leaf 0, -4
-/// is leaf 1, and so on.
-priv const SOLID: i32 = -1
-priv const SKY: i32 = -2
-priv const FIRST_LEAF: i32 = -3
+/// What is on one side of a cut: another cut, or what fills it.
+///
+/// It's one number, as the lines go through millions of them. From 0 it's a cut. Below `SKY`, it's an open leaf: -3 is
+/// leaf 0, -4 is leaf 1, and so on.
+@derive(Copy, Eq, Ord)
+struct Next { priv raw: i32 }
+
+priv const SOLID: Next = Next { raw: -1 }
+priv const SKY: Next = Next { raw: -2 }
+priv const FIRST_LEAF: Next = Next { raw: -3 }
+
+priv fn Next.from_cut(cut: u64) -> Next { Next { raw: cut.to_i32() } }
+
+priv fn Next.from_leaf(leaf: u32) -> Next { Next { raw: FIRST_LEAF.raw - leaf.to_i32() } }
+
+@inline(always)
+fn Next.cut(n: Next) -> Option<u64> { if n.raw < 0 { .None } else { .Some(n.raw.to_u64()) } }
+
+priv fn Next.leaf(n: Next) -> Option<u32> {
+    if n <= FIRST_LEAF { .Some((FIRST_LEAF.raw - n.raw).to_u32()) } else { .None }
+}
 
 /// A line that goes no further than this past a wall only touches it. Many places are right on the edge between a floor
 /// and a wall, and without this it would depend on which way the wall's plane looks whether they are in it.
@@ -18,10 +34,10 @@ priv const TOUCH: f32 = 0.1
 /// The planes that divide a level, down to where it's solid and where it isn't. Water lets light through.
 struct Tree {
     /// `SKY` if the sky stops light too, and otherwise `SOLID`.
-    last_dark: i32
+    last_dark: Next
     cuts: Vec<Cut>
     /// The first cut, or what fills a level without any.
-    root: i32
+    root: Next
     /// In Quake II, one solid part can have the sky on one side and a wall on another. For each cut that leads to such
     /// a part, these are the faces of the sky on that cut, if there are any.
     skies: Map<u32, Vec<Pane>> = Map.new()
@@ -33,8 +49,8 @@ struct Tree {
 struct Cut {
     normal: vec.Vec3
     dist: f32
-    front: i32
-    back: i32
+    front: Next
+    back: Next
 }
 
 /// The world's tree. As in id's light, doors and other models throw no shadows.
@@ -90,11 +106,11 @@ priv fn Tree.solids_behind(t: Tree, l: bsp.Level, face: u64) -> Option<(u32, Vec
 }
 
 /// Whether what a line met is the sky, if it came through that cut into a part with some.
-fn Tree.is_sky(t: Tree, cut: i32, at: vec.Vec3) -> bool {
+fn Tree.is_sky(t: Tree, through: Option<std.NonMaxU32>, at: vec.Vec3) -> bool {
     if t.skies.is_empty() { return true }
     // What starts in there is in a wall.
-    if cut < 0 { return false }
-    let .Some(panes) = t.skies.get_view(cut.to_u32()) else { return true }
+    let .Some(cut) = through else { return false }
+    let .Some(panes) = t.skies.get_view(cut.to_u64().to_u32()) else { return true }
     panes.any { pane => pane.has(at, SEAM) }
 }
 
@@ -106,7 +122,8 @@ priv fn Tree.sift(t: Tree, sky: u32, starts: Ways, ray: vec.Vec3, share: simd<f3
     let left = sky
     for k in 0..8 {
         if (sky >> k.to_u32()) & 1 == 0 { continue }
-        if !t.is_sky(cuts[k], vec.vec3(x[k], y[k], z[k]).add(ray.scale(far[k]))) { left &= ~(1u32 << k.to_u32()) }
+        let at = vec.vec3(x[k], y[k], z[k]).add(ray.scale(far[k]))
+        if !t.is_sky(cut_of(cuts[k]), at) { left &= ~(1u32 << k.to_u32()) }
     }
     left
 }
@@ -117,21 +134,21 @@ priv fn Tree.cut_off_shared(mut t: Tree) {
     let is_reached = Vec.filled(t.cuts.len(), false)
     let waiting = [t.root].to_vec()
     while waiting.try_pop() is .Some(part) {
-        if part < 0 { continue }
-        let c = t.cuts[part.to_u64()]
+        let .Some(i) = part.cut() else { continue }
+        let c = t.cuts[i]
         let front = reach(c.front, mut is_reached)
         let back = reach(c.back, mut is_reached)
-        t.cuts[part.to_u64()] = Cut { front, back, ..c }
+        t.cuts[i] = Cut { front, back, ..c }
         waiting.push(front)
         waiting.push(back)
     }
 }
 
 /// A side of a cut, or an open leaf if another cut has it already.
-priv fn reach(part: i32, mut is_reached: Vec<bool>) -> i32 {
-    if part < 0 { return part }
-    if is_reached[part.to_u64()] { return FIRST_LEAF }
-    is_reached[part.to_u64()] = true
+priv fn reach(part: Next, mut is_reached: Vec<bool>) -> Next {
+    let .Some(i) = part.cut() else { return part }
+    if is_reached[i] { return FIRST_LEAF }
+    is_reached[i] = true
     part
 }
 
@@ -153,7 +170,7 @@ fn Tree.from_model(l: bsp.Level, model: u64, offset: vec.Vec3) -> Tree {
                 t.cuts.push(Cut { dist: c.dist + c.normal.dot(offset), ..c })
                 waiting.push((n.front, .Some((number, true))))
                 waiting.push((n.back, .Some((number, false))))
-                number.to_i32()
+                Next.from_cut(number)
             }
         }
         match parent {
@@ -165,18 +182,18 @@ fn Tree.from_model(l: bsp.Level, model: u64, offset: vec.Vec3) -> Tree {
     t
 }
 
-priv fn cut(l: bsp.Level, n: bsp.Node, front: i32, back: i32) -> Cut {
+priv fn cut(l: bsp.Level, n: bsp.Node, front: Next, back: Next) -> Cut {
     let plane = l.planes[n.plane.to_u64()]
     Cut { normal: if plane.axis < 3 { axis_way(plane.axis) } else { plane.normal }, dist: plane.dist, front, back }
 }
 
-priv fn child(l: bsp.Level, c: bsp.Child) -> i32 {
+priv fn child(l: bsp.Level, c: bsp.Child) -> Next {
     match c {
-        .Node(i) => i.to_i32()
+        .Node(i) => Next.from_cut(i.to_u64())
         .Leaf(i) => match l.game.matter(l.leaves[i.to_u64()].contents) {
             .Solid => SOLID
             .Sky => SKY
-            .Empty | .Window | .Water | .Slime | .Lava => FIRST_LEAF - i.to_i32()
+            .Empty | .Window | .Water | .Slime | .Lava => Next.from_leaf(i)
         }
     }
 }
@@ -190,7 +207,7 @@ priv struct Ways {
 
 /// A part of the tree that some of eight lines still have to go through.
 priv struct Stretch {
-    part: i32
+    part: Next
     /// A bit for each line that goes there.
     lines: u32
     /// Where they enter it and leave it: 0 is their start and 1 their end.
@@ -246,15 +263,16 @@ priv fn Ways.climb(w: Ways, c: Cut) -> simd<f32, 8> {
 ///
 /// Heights are always those of the whole line, never of a piece of it, so nothing gets less exact on the way down.
 /// `waiting` is only here so that its room is used again.
-priv fn Tree.blocked(t: Tree, start: i32, from: vec.Vec3, ways: Ways, mut waiting: Vec<Stretch>) -> u32 {
+priv fn Tree.blocked(t: Tree, start: Next, from: vec.Vec3, ways: Ways, mut waiting: Vec<Stretch>) -> u32 {
     let zero = std.simd.f32x8.splat(0.0)
     let touch = std.simd.f32x8.splat(TOUCH)
     let blocked = 0u32
     waiting.clear()
     let now = Stretch { part: start, lines: 255, enter: zero, leave: std.simd.f32x8.splat(1.0) }
     loop {
-        while now.part >= 0 && now.lines != 0 {
-            let c = t.cuts[now.part.to_u64()]
+        // Asking `Next.cut` here takes 4% more instructions for a whole level.
+        while now.part.raw >= 0 && now.lines != 0 {
+            let c = t.cuts[now.part.raw.to_u64()]
             let height = c.height(from)
             let climb = ways.climb(c)
             let first = std.simd.f32x8.splat(height) + now.enter * climb
@@ -272,10 +290,11 @@ priv fn Tree.blocked(t: Tree, start: i32, from: vec.Vec3, ways: Ways, mut waitin
             back.lines = behind
             // The side that they start on comes first, since what's near them is what most often hides a place.
             let (near, far) = if height >= 0.0 { (front, back) } else { (back, front) }
+            // Open leaves are below the last dark one, and nothing there hides a place.
             if far.part >= t.last_dark { waiting.push(far) }
             now = near
         }
-        if now.part < 0 && now.part >= t.last_dark { blocked = blocked | now.lines }
+        if now.part.cut() is .None && now.part >= t.last_dark { blocked = blocked | now.lines }
         let .Some(next) = waiting.try_pop() else { return blocked }
         now = Stretch { lines: next.lines & ~blocked, ..next }
     }
@@ -334,7 +353,7 @@ priv fn Tree.look(
 /// Finds how far each place can look along `ray` until it meets something solid, as a share of the ray. Where that's
 /// less than in `free`, it takes its place. The sky isn't solid, but nothing is seen past it. `start` is the part of
 /// the tree that holds all the rays.
-fn Tree.shorten(t: Tree, start: i32, places: [vec.Vec3], middle: vec.Vec3, ray: vec.Vec3, mut free: Vec<f32>) {
+fn Tree.shorten(t: Tree, start: Next, places: [vec.Vec3], middle: vec.Vec3, ray: vec.Vec3, mut free: Vec<f32>) {
     let waiting: Vec<Look> = []
     for i in 0..(places.len() + 7) / 8 {
         let these = places[i * 8..std.num.min(i * 8 + 8, places.len())]
@@ -354,10 +373,8 @@ struct Hit {
     share: f32
 }
 
-/// On its way through a tree, a line has -1 where it came through no cut, since eight of them are in one vector.
-priv fn hit_on(cut: i32, share: f32) -> Hit {
-    Hit { cut: if cut < 0 { .None } else { std.NonMaxU32.new(cut.to_u32()) }, share }
-}
+/// The cut of one of eight lines. They are together in a register, where a line that came through none has -1.
+priv fn cut_of(line: i32) -> Option<std.NonMaxU32> { if line < 0 { .None } else { std.NonMaxU32.new(line.to_u32()) } }
 
 /// Finds what each place sees along `ray`. `hits` is emptied first.
 fn Tree.find_hits(t: Tree, places: [vec.Vec3], middle: vec.Vec3, ray: vec.Vec3, mut hits: Vec<Hit>) {
@@ -368,7 +385,9 @@ fn Tree.find_hits(t: Tree, places: [vec.Vec3], middle: vec.Vec3, ray: vec.Vec3, 
         let met = t.first_met(t.root, Ways.between(vec.ZERO, these), middle, ray, mut waiting)
         let share = met.share.to_array()
         let cut = met.cut.to_array()
-        for k in 0..these.len() { hits.push(hit_on(if met.is_wall(k) { cut[k] } else { -1 }, share[k])) }
+        for k in 0..these.len() {
+            hits.push(Hit { cut: if met.is_wall(k) { cut_of(cut[k]) } else { .None }, share: share[k] })
+        }
     }
 }
 
@@ -396,7 +415,7 @@ priv fn Met.is_wall(m: Met, line: u64) -> bool { ((m.anything & ~m.sky) >> line.
 ///
 /// They all go the same way, so what's on the near side of a cut is the same for all of them.
 priv fn Tree.first_met(
-    t: Tree, start: i32, starts: Ways, middle: vec.Vec3, ray: vec.Vec3, mut waiting: Vec<Look>
+    t: Tree, start: Next, starts: Ways, middle: vec.Vec3, ray: vec.Vec3, mut waiting: Vec<Look>
 ) -> Met {
     let touch = std.simd.f32x8.splat(TOUCH)
     let sky = 0u32
@@ -407,8 +426,9 @@ priv fn Tree.first_met(
     waiting.clear()
     let now = Stretch { part: start, lines: open, enter: std.simd.f32x8.splat(0.0), leave: std.simd.f32x8.splat(1.0) }
     loop {
-        while now.part >= 0 && now.lines != 0 {
-            let c = t.cuts[now.part.to_u64()]
+        // Asking `Next.cut` here takes 4% more instructions for a whole level.
+        while now.part.raw >= 0 && now.lines != 0 {
+            let c = t.cuts[now.part.raw.to_u64()]
             let height = starts.climb(c) - std.simd.f32x8.splat(c.dist)
             let slope = c.height(ray) + c.dist
             let climb = std.simd.f32x8.splat(slope)
@@ -418,7 +438,7 @@ priv fn Tree.first_met(
             let reaches_back = (first <= -touch) | (last <= -touch)
             // A line that starts on the plane comes through it, if it goes into something solid there.
             let starts_on_it = (now.enter == std.simd.f32x8.splat(0.0)) & (first < touch) & (first > -touch)
-            through = std.simd.i32x8.select(starts_on_it, std.simd.i32x8.splat(now.part), through)
+            through = std.simd.i32x8.select(starts_on_it, std.simd.i32x8.splat(now.part.raw), through)
             let stays_on_it = ~(reaches_front | reaches_back).bitmask()
             let in_front = reaches_front.bitmask() & now.lines
             let behind = reaches_back.bitmask() & now.lines
@@ -436,9 +456,8 @@ priv fn Tree.first_met(
             front.lines = in_front
             back.lines = behind
             let (near, far) = if slope < 0.0 { (front, back) } else { (back, front) }
-            waiting.push(
-                Look { stretch: far, cut: std.simd.i32x8.select(is_crossing, std.simd.i32x8.splat(now.part), through) }
-            )
+            let here = std.simd.i32x8.splat(now.part.raw)
+            waiting.push(Look { stretch: far, cut: std.simd.i32x8.select(is_crossing, here, through) })
             now = near
         }
         if now.part == SKY { sky |= now.lines }
@@ -474,10 +493,10 @@ fn Cut.climb(c: Cut, ray: vec.Vec3) -> f32 { ray.dot(c.normal) }
 /// The number of the first cut along whose plane a face lies. `place` is somewhere on it, but not on its edge.
 fn Tree.cut_along(t: Tree, place: vec.Vec3, normal: vec.Vec3) -> Option<u64> {
     let at = t.root
-    while at >= 0 {
-        let c = t.cuts[at.to_u64()]
+    while at.cut() is .Some(i) {
+        let c = t.cuts[i]
         let height = c.height(place)
-        if height.abs() < TOUCH && c.normal.dot(normal).abs() > 0.999 { return .Some(at.to_u64()) }
+        if height.abs() < TOUCH && c.normal.dot(normal).abs() > 0.999 { return .Some(i) }
         at = if height >= 0.0 { c.front } else { c.back }
     }
     .None
@@ -489,7 +508,7 @@ fn Tree.nothing() -> Tree { Tree { last_dark: SOLID, cuts: [], root: FIRST_LEAF 
 /// Makes a side of a cut solid. Its number is twice that of the cut, and one more for the back.
 fn Tree.close(mut t: Tree, side: u64) { t.fill(side, SOLID) }
 
-priv fn Tree.fill(mut t: Tree, side: u64, part: i32) {
+priv fn Tree.fill(mut t: Tree, side: u64, part: Next) {
     if side % 2 == 0 { t.cuts[side / 2].front = part } else { t.cuts[side / 2].back = part }
 }
 
@@ -497,10 +516,10 @@ priv fn Tree.fill(mut t: Tree, side: u64, part: i32) {
 fn Tree.size(t: Tree) -> u64 { t.cuts.len() }
 
 /// The smallest part of the tree that holds a whole box. Lines inside of the box can start there.
-fn Tree.part_around(t: Tree, box: vec.Bounds) -> i32 {
+fn Tree.part_around(t: Tree, box: vec.Bounds) -> Next {
     let at = t.root
-    while at >= 0 {
-        let c = t.cuts[at.to_u64()]
+    while at.cut() is .Some(i) {
+        let c = t.cuts[i]
         let (lowest, highest) = c.heights(box)
         if lowest > -TOUCH { at = c.front } else if highest <= -TOUCH { at = c.back } else { break }
     }
@@ -511,7 +530,7 @@ fn Tree.part_around(t: Tree, box: vec.Bounds) -> i32 {
 /// that takes more than `most` steps.
 fn Tree.leaves_in(t: Tree, box: vec.Bounds, most: u64) -> Option<Vec<u32>> {
     let ends = t.ends_in(box, most)?
-    .Some([(FIRST_LEAF - part).to_u32() for part in ends if part <= FIRST_LEAF])
+    .Some([leaf for part in ends if part.leaf() is .Some(leaf)])
 }
 
 /// Whether a box touches the sky, or is too big to tell.
@@ -521,18 +540,18 @@ fn Tree.is_at_sky(t: Tree, box: vec.Bounds, most: u64) -> bool {
 }
 
 /// Everything that a box touches, as `Cut` has it, but for the cuts themselves.
-priv fn Tree.ends_in(t: Tree, box: vec.Bounds, most: u64) -> Option<Vec<i32>> {
-    let ends: Vec<i32> = []
-    let waiting: Vec<i32> = [t.root]
+priv fn Tree.ends_in(t: Tree, box: vec.Bounds, most: u64) -> Option<Vec<Next>> {
+    let ends: Vec<Next> = []
+    let waiting: Vec<Next> = [t.root]
     let steps: u64 = 0
     while waiting.try_pop() is .Some(part) {
         steps += 1
         if steps > most { return .None }
-        if part < 0 {
+        let .Some(i) = part.cut() else {
             ends.push(part)
             continue
         }
-        let c = t.cuts[part.to_u64()]
+        let c = t.cuts[i]
         let (lowest, highest) = c.heights(box)
         if highest >= 0.0 { waiting.push(c.front) }
         if lowest <= 0.0 { waiting.push(c.back) }
