@@ -4,6 +4,12 @@ What each version brings, for those who use it. The text of a version is also th
 
 ## 0.1.2
 
+A version of repairs.
+
+**For players.**
+
+- With `noclip`, the beam of your lightning gun still shows when you're inside a wall or outside the level, and so do explosions and sparks.
+
 **For mappers.**
 
 - A texture whose name starts with `!` is a wall in levels for Quake and Hexen II, as it is for `bqbsp`, `bqlight` and id's engine. The engine drew it as a liquid, and `bqvis` had it sound like water or lava. In Half-Life it's still a liquid.
