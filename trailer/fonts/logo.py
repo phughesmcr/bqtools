@@ -1,5 +1,6 @@
 """Writes the name in `assets/bqtools.svg` as two letters, in the form that extract.py writes: 1 is the splash, and 2
-the letters. The splash is cut where they are, with a gap around those on it and none around the Q in it.
+the letters. The splash is cut where they and the small line under them are, with a gap around them, and the
+Q is a hole in it.
 
 uv run --with fonttools --with skia-pathops python logo.py ../../assets/bqtools.svg logo.txt
 """
@@ -72,7 +73,6 @@ fat.stroke(8, pathops.LineCap.ROUND_CAP, pathops.LineJoin.ROUND_JOIN, 4)
 fat.convertConicsToQuads()
 fat = join([fat, letters, line])
 splat = cut(cut(join(shapes(drawn[0], start)), q), fat)
-letters = join([letters, q])
 
 with open(sys.argv[2], "w") as f:
     for number, path in enumerate([splat, letters], 1):
