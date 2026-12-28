@@ -5,7 +5,7 @@ What our tools for the command line share: how one says that it can't go on, and
 ```text
 tool.VERSION                                      // what `--version` prints after a program's name
 fail tool.about(path, "it has no light")          // a CliError, which ends a program
-let status = try { run()? } catch { e => cli.report((move e).into_usage("bqvis")) }  // it says why, and it's 1
+let status = try { run()? } catch { e => cli.report((move e).into_usage("bqvis")) }  // prints why. The status is 1
 let bytes = tool.read(path)?                      // a file, or one in a PAK; if it can't be read, a CliError says why
 let opened = tool.open_world(path)?               // a level, and its format
 opened.write(opened.format, output, [])?          // over the old one, if `output` says nothing else
