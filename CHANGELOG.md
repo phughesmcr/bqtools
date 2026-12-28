@@ -2,6 +2,50 @@
 
 What each version brings, for those who use it. The text of a version is also that of [its page](https://github.com/phughesmcr/bqtools/releases).
 
+## 0.1.1
+
+A version of repairs. We read most of the code again, and tried damaged and hostile files on it. What stopped a program in 0.1.0, or went on for ever, now gives a reason. If you play on servers of others, or run one, please update.
+
+**For players.**
+
+- A mod can no longer put your keys back to how they came with `resetdefaults`, or fill the memory with names, texts, pictures or questions.
+- A damaged save, recording or level no longer stops the game, and neither does a mod that sets a player's health as low as numbers go.
+- What a server can have waiting on your machine is limited by its size.
+
+**For those who run a server.**
+
+- What waits to be read is counted for each player, so that nobody can fill the queue and get the others dropped.
+- The server writes each change of a thing once for a player with QuakeWorld's protocol, and builds the list of scores only when it has changed.
+
+**For modders.**
+
+- `bqcc` no longer stops on a `##` that joins nothing, or on `mod()` of the lowest whole number and -1, and no longer hangs on a stray byte between the paths of a pragma. Its editor support shows the place of a mistake also while the program can't be read.
+- `bqcc` asks for `itof` where a vector meets an `int` that isn't known, as in `v * i`. It called whatever function came first before.
+- Calls to functions that call nothing themselves are faster, once a program is compiled again with this `bqcc`.
+- `bqcvm` turns programs with structs, arrays or `-O` from `bqcc` back into source that compiles.
+- A limit on the work of a program also counts `memalloc`, `hash_get`, `coredump` and `tracetoss`. Texts of `calltimeofday` are freed.
+
+**For mappers.**
+
+- `bqbsp --subdivide` with less than 48 no longer hangs on some sides, and something that turns around a far-off target no longer stops `bqbsp`.
+- `bqbsp` and `bqlight` take a map's WADs from the same key, and the message about a level that's too large names the block that is.
+- `bqlight` refuses to compare levels for different games, and a level without models, with a reason. `bqvis` leaves notes alone that can't be right.
+
+**For Blood coders.**
+
+- The packages, and `b2qc` with them, read and use Blood 0.0.25. `b2qc` refuses three things that it got wrong before: `..` after the options of a call, an array's first value of the wrong length, and a `match` of bare numbers whose type nobody says.
+- Some names changed. In `qc`, `Movetype.None` is `Movetype.Still`, and `traceline` takes a `qc.Trace` in place of a `bool`. In `qcvm`, a limit that isn't set is `.None`. In `play`, what belongs to one player is in `Session.seat`.
+
+### Check a download
+
+`SHA256SUMS` has the checksum of each file. In the folder with your downloads:
+
+```bash
+shasum -a 256 --check --ignore-missing SHA256SUMS
+```
+
+[What 0.1.0 brought](https://github.com/phughesmcr/bqtools/blob/v0.1.1/CHANGELOG.md#010) also says what the programs run on, and how to check who built them.
+
 ## 0.1.0
 
 The first version with finished programs to download. A small game of our own, Horde, comes with the window and the web page: ten waves of machines in an old foundry. Its sounds are mixed from [recordings that people gave away](https://github.com/phughesmcr/bqtools/blob/v0.1.0/examples/forge/recordings/CREDITS.md). Playing Quake takes its files, or [LibreQuake](https://github.com/lavenderdotpet/LibreQuake/releases), which is free.
