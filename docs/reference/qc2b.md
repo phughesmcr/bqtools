@@ -16,6 +16,7 @@ blood build qc2b.main
 | `qc2b progs.src -o DIR` | Translates the files that it lists, to a package named after the folder |
 | `qc2b a.qc b.qc -o DIR` | Translates these files, in order |
 | `qc2b --std qcc progs.src -o DIR` | Reads the source as id's own compiler does |
+| `qc2b --std hcc progs.src -o DIR` | Reads it as [Hexen II's](quakec-hexen-ii.md) does |
 | `qc2b -F lo -F no-ifvector -D DEBUG …` | Turns `fteqcc`'s flags on or off, and defines macros |
 
 The default is to read QuakeC as [`fteqcc`](https://www.fteqcc.org) does. Say `--std qcc` for a game that was built with id's compiler: the two don't agree on what `a = b && c` means, or on what a function keeps from one call to the next.
