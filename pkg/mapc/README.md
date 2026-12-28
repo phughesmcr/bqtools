@@ -7,8 +7,8 @@ let compiled = mapc.compile(map, .Quake)               // or .Hexen2, .HalfLife,
 compiled.warnings[0].line                              // what's odd in the map, and where
 
 let world = compiled.parts[0]                          // then the doors, lifts and so on
-world.seen.find(bsp.point(0.0, 0.0, 24.0)).contents    // `bsp.EMPTY`, `bsp.SOLID`, `bsp.WATER` ...
-world.clips[0].find(bsp.point(0.0, 0.0, 24.0))         // solid where a player can't be
+world.seen.find(vec.point(0.0, 0.0, 24.0)).contents    // `bsp.EMPTY`, `bsp.SOLID`, `bsp.WATER` ...
+world.clips[0].find(vec.point(0.0, 0.0, 24.0))         // solid where a player can't be
 
 mapc.leave_out(mut map, [.Any], .Quake)                // before that: takes out all detail, and what's outside of a `region`
 mapc.slips_in(map, .Quake)                             // what's odd about its entities, such as no place to begin
