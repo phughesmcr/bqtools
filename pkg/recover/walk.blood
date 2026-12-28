@@ -50,6 +50,8 @@ struct Walker {
     first_words: Map<(u64, u64), u64> = Map.new()
     shared: Map<u64, u64> = Map.new()
     now: u64 = 0
+    /// How much has been compared where ways met.
+    compared: u64 = 0
     /// When something was last put in a field, as far as is known, and what.
     memory: u64 = 0
     written: Option<LastWrite> = .None
@@ -67,7 +69,7 @@ fn Walker.new(sides: [Side], l: Layout, f: u64, g: u64) -> Walker {
 /// words that had nothing in them yet, each time.
 priv struct Meeting {
     pairs: Vec<(u64, u64)>
-    unset: [Vec<u64>; 2]
+    unset: [Set<u64>; 2]
 }
 
 /// What went to a field, on both sides.
@@ -92,6 +94,11 @@ priv struct Later {
 
 /// How many times both sides can be looked at in the same two places, for code that no compiler makes.
 priv const MOST_VISITS: u64 = 100000
+
+/// How many words of one side can be compared with words of the other where ways meet, over a whole function. It grows
+/// with the square of how many the function still reads there, so a file can be made to take hours. A function that a
+/// compiler made stays far below it.
+priv const MOST_COMPARED: u64 = 4_000_000
 
 const TOO_MUCH: str = "more in it than can be compared"
 
@@ -130,12 +137,14 @@ fn Walker.walk(mut w: Walker, meets: Meets) -> Option<str> {
                 }
                 if meets is .WhereTheyMet && w.go_back(mut states) {
                     let (first, second) = (states[0].at, states[1].at)
-                    if !w.meet(mut met, mut states, first, second) { break }
+                    let .Some(is_news) = w.meet(mut met, mut states, first, second) else { return .Some(TOO_MUCH) }
+                    if !is_news { break }
                     states[0].is_met = true
                     states[1].is_met = true
                     continue
                 }
-                if !w.meet(mut met, mut states, x, y) { break }
+                let .Some(is_news) = w.meet(mut met, mut states, x, y) else { return .Some(TOO_MUCH) }
+                if !is_news { break }
             }
             match (a, b) {
                 (.Branch(_, yes, no), .Branch(_, other_yes, other_no)) => {
@@ -353,26 +362,37 @@ priv fn Walker.needed(w: Walker, side: u64, at: u64) -> Vec<u64> {
 }
 
 /// Both sides are where several ways lead. Keeps only what's so on all of them, and says whether that's news: if not,
-/// all that follows has been compared already.
-priv fn Walker.meet(mut w: Walker, mut met: Map<(u64, u64), Meeting>, mut states: [State; 2], x: u64, y: u64) -> bool {
+/// all that follows has been compared already. It's nothing if there's too much to compare.
+priv fn Walker.meet(mut w: Walker, mut met: Map<(u64, u64), Meeting>, mut states: [State; 2], x: u64, y: u64)
+    -> Option<bool>
+{
     let needed: Vec<Vec<u64>> = [[], []]
-    let unset: [Vec<u64>; 2] = [[], []]
+    let unset: [Set<u64>; 2] = [Set.new(), Set.new()]
     for side in 0..2 {
         for word in w.needed(side, [x, y][side]) {
             let node = w.read(side, states[side], word)
-            if w.nodes[node] is .Unset | .Kept(_, _) { unset[side].push(word) }
+            if w.nodes[node] is .Unset | .Kept(_, _) { let _ = unset[side].insert(word) }
             needed[side].push(word)
         }
     }
+    w.compared += (needed[0].len() + 1) * (needed[1].len() + 1)
+    if w.compared > MOST_COMPARED { return .None }
     let pairs: Vec<(u64, u64)> = []
+    // Those of `pairs` that are from before, which aren't to be taken twice.
+    let kept: Set<(u64, u64)> = Set.new()
     let before = met.lookup((x, y))
     if before is .Some(meeting) {
         for (a, b) in meeting.pairs {
             let first = w.read(0, states[0], a)
-            if w.nodes[first] is .Unset || w.is_same(first, w.read(1, states[1], b)) { pairs.push((a, b)) }
+            if w.nodes[first] is .Unset || w.is_same(first, w.read(1, states[1], b)) {
+                pairs.push((a, b))
+                let _ = kept.insert((a, b))
+            }
         }
-        let is_news = [(meeting.unset[side].any { word => !unset[side].contains(word) }) for side in 0..2]
-        if pairs.len() == meeting.pairs.len() && !is_news[0] && !is_news[1] { return false }
+        let is_news = [(needed[side].any { word =>
+            meeting.unset[side].contains(word) && !unset[side].contains(word)
+        }) for side in 0..2]
+        if pairs.len() == meeting.pairs.len() && !is_news[0] && !is_news[1] { return .Some(false) }
     }
     let mine = [(a, w.read(0, states[0], a)) for a in needed[0]]
     let theirs = [(b, w.read(1, states[1], b)) for b in needed[1]]
@@ -384,15 +404,17 @@ priv fn Walker.meet(mut w: Walker, mut met: Map<(u64, u64), Meeting>, mut states
             {
                 continue
             }
-            if w.nodes[first] is .Unset || pairs.contains((a, b)) { continue }
+            if w.nodes[first] is .Unset || kept.contains((a, b)) { continue }
             if w.is_same(first, second) { pairs.push((a, b)) }
         }
     }
-    let still: [Vec<u64>; 2] = [[], []]
+    let still: [Set<u64>; 2] = [Set.new(), Set.new()]
     for side in 0..2 {
-        for word in unset[side] {
-            if before is .Some(meeting) && !meeting.unset[side].contains(word) { continue }
-            still[side].push(word)
+        for word in needed[side] {
+            if !unset[side].contains(word) || before is .Some(meeting) && !meeting.unset[side].contains(word) {
+                continue
+            }
+            let _ = still[side].insert(word)
         }
     }
     met.insert((x, y), Meeting { pairs: pairs.clone(), unset: still })
@@ -430,5 +452,5 @@ priv fn Walker.meet(mut w: Walker, mut met: Map<(u64, u64), Meeting>, mut states
     w.now += 1
     w.forget(mut states)
     w.forget_fields()
-    true
+    .Some(true)
 }
