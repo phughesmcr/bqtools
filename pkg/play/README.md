@@ -4,8 +4,8 @@ A game with somebody who plays it: keys, console, menu, saved games, view and so
 
 ```text
 provide { std.sys.Host, std.tasks.PoolTasks, play.Printed.Console } {
-    let wish = play.Wish { games: ["hipnotic"], has_menu: true }      // or nothing at all
-    let s = play.Session.open(wish, .OnlyView, "seta fov 100\n", now)?
+    let app = play.App { defaults: "seta fov 100\n", has_menu: true }
+    let s = play.Session.open(play.Wish { app, games: ["hipnotic"] }, .OnlyView, now)?
     let picture = render.Picture.new(1280, 720)
     loop {
         // Wait for a key, until `s.next_change()` at most.

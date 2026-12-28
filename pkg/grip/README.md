@@ -3,7 +3,8 @@
 Plays with a gamepad: its buttons are keys, one stick walks, and the other one turns the player's head. [bqwindow](../../apps/bqwindow/README.md) and [bqweb](../../apps/bqweb/README.md) play so. The app brings what the pad says: [gamepad](../gamepad/README.md) reads it from the system, and a browser tells a page.
 
 ```rust
-let session = play.Session.open(wish, .OnlyView, "$MY_DEFAULTS${grip.DEFAULTS}", now)?
+let app = play.App { defaults: "$MY_DEFAULTS${grip.DEFAULTS}" }
+let session = play.Session.open(play.Wish { app }, .OnlyView, now)?
 let pad = grip.Pad.new()
 // In each round of the game's loop:
 let _ = pad.press(mut session, state, now) // the buttons
