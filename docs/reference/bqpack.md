@@ -28,7 +28,7 @@ Every engine reads a PAK, but Quake's first engines stop at one with more than 2
 
 These stay out of it: files whose names start with a dot, Windows' `Thumbs.db` and `desktop.ini`, and other archives, as no engine looks for one in another. Only a `.zip` takes those too. If the game couldn't find a name, nothing is written: one with more than 55 letters in a PAK, or two that differ only in their capitals.
 
-`unpack` writes over nothing. If one of the files is there already it stops before the first, unless you add `--force`. A file whose name leads out of the folder, such as `../../.profile`, isn't unpacked. The others are, and the exit status is 1.
+`unpack` writes over nothing. If one of the files is there already it stops before the first, unless you add `--force`. A file whose name leads out of the folder, such as `../../.profile`, isn't unpacked, and neither is one that has the same name as another before it. The others are, and the exit status is 1.
 
 [Make your first mod](../modding/first-mod.md) has the steps before this.
 
