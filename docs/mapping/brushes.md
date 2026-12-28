@@ -27,11 +27,11 @@ Brushes of these become a part of the world:
 |---|---|
 | `func_group` | As if they were the world's own |
 | `func_detail`, `func_detail_wall` | Detail: they don't divide the level into places |
-| `func_detail_fence` | Detail, and fences whatever their texture is |
+| `func_detail_fence` | Detail, and solid brushes are fences whatever their texture is |
 | `func_detail_illusionary` | Detail that nothing collides with. Liquids stay liquids |
 | `func_illusionary_visblocker` | Nothing collides with them, and what's behind them needn't be drawn: fog, or a waterfall |
 
-Any other entity with brushes is a part of its own, in which liquids and sky are solid. With an `origin` brush, it can turn around the middle of that brush.
+Any other entity with brushes is a part of its own, in which liquids and sky are solid, but not in Quake II. With an `origin` brush, it can turn around the middle of that brush.
 
 ## Keys
 

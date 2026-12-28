@@ -95,7 +95,7 @@ pub fn func_pump(mut w: World, me: qc.Entity) {
 | `if (self.touch == Demon_JumpTouch)` | A field, `touch_is_demon_jump_touch`, which is set along with `touch`: Blood can't compare functions |
 | `find (world, targetname, s)` | `w.find(qc.WORLD) { e => w.ents[e].targetname == s }` |
 | `a && random () < 0.5` | `let by_chance = w.engine.random() < 0.5`, then `a && by_chance`: QuakeC works out both sides. With `-F lo` it doesn't, and it's Blood's own `&&` |
-| `a = b && c;` | With `--std qcc`, `a = b`, which is what it means to id's compiler |
+| `a = b && c;` | `a = b`, which is what it means to `fteqcc` and to id's compiler |
 | `for (i = 0; i < 4; i++)` | `for i in 0..4`, if it counts to a known number, nothing else changes `i`, and nothing reads it afterwards. Otherwise a `while`, with the step before each `continue` too |
 | `switch` on flags, text or one of the engine's enums | `match`, if each label is known and there once. A `case` that runs on has the next one's statements too |
 | `switch` on any other `float`, or with a `case 1 .. 3` | `if` and `else if`: Blood doesn't match an `f32` |

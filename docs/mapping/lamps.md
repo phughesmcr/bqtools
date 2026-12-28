@@ -10,7 +10,7 @@ Every entity whose class starts with `light` is a lamp, and so is any other with
 
 | Key | |
 |---|---|
-| `light`, `_light` | How bright it is. The default is 300. 0 gives no light, and a number below zero takes light away |
+| `light`, `_light` | How bright it is. The default is 300. 0 gives no light, except in Quake II and Half-Life, where it's as if there were no number. A number below zero takes light away |
 | `wait` | How many units each unit of distance counts for |
 | `delay` | How it fades: 0 evenly, 1 by the distance, 2 by its square, 3 not at all, 4 as the least light that a place has, 5 like 2 but not brighter close by |
 | `_color` | Red, green and blue, up to 1 or up to 255. They can also come first in `light`, before how bright it is |

@@ -17,7 +17,7 @@ What the language of Hexen II adds to QuakeC. All of the game's code [in uHexen2
 | `void setorigin(entity e, vector to) : 2;` | The engine's function 2, as with `= #2` |
 | `[$run1 run]` | A state without its comma |
 
-`random` and `[++ 1 .. 8]` need `-T fte` or `-T hexen2`, and are refused for `id`. The others work for any engine, where `thinktime` sets the entity's `nextthink`. Each of these words can have `__` before it, as in `__loop`. `--std=hcc` differs from `-T hexen2` in two ways, as Hexen II's own compiler did. `ifvector` and `vectorlogic` are off, so a vector counts by its `x`. And `self.enemy = f()` sets the field of what `self` is before the call, as with `--std=qcc`.
+`random`, `randomv` and each `[++ …]` need `-T fte` or `-T hexen2`, and are refused for `id`. The others work for any engine, where `thinktime` sets the entity's `nextthink`. Each of these words can have `__` before it, as in `__loop`. `--std=hcc` differs from `-T hexen2` in two ways, as Hexen II's own compiler did. `ifvector` and `vectorlogic` are off, so a vector counts by its `x`. And `self.enemy = f()` sets the field of what `self` is before the call, as with `--std=qcc`.
 
 These things differ from the other compilers:
 

@@ -25,7 +25,7 @@ void() think = { heal(&self.health, 5i); };
 | `s[i]` | A character of a string, by its number. Only one that the engine made can be changed |
 | `f(list)` | Passes the place of an array's first element, for `void(float *all) f` or `void f(float all[])` |
 
-An index past the end of an array stops such a program, and the message says so. A number is a `float` unless an `i` or a `u` follows it, and a `float` is only exact to 24 bits: `16777217` becomes `16777216`, and `16777217i` stays.
+An index past the end of an array stops such a program, and the message says so. A number is a `float` unless a letter such as `i` or `u` follows it, and a `float` is only exact to 24 bits: `16777217` becomes `16777216`, and `16777217i` stays.
 
 ## The engine's own functions
 

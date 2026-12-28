@@ -51,7 +51,7 @@ Those of ericw's `qbsp` [work too](../mapping/from-ericw-tools.md#options).
 
 ## Which game
 
-TrenchBroom writes the game into the first line of a map, as in `// Game: Half-Life`. `--game` says it for a map without such a line, or names another one. Without either, the level is for Quake, or for Quake II if the second line is `// Format: Quake2`. If the map names an unknown game, a warning says which game the level is for.
+TrenchBroom writes the game into the first line of a map, as in `// Game: Half-Life`. `--game` says it for a map without such a line, or names another one. Without either, the level is for Quake, or for Quake II if the second line is `// Format: Quake2`, and for Hexen II if it's `// Format: Hexen2`. If the map names an unknown game, a warning says which game the level is for.
 
 A level can be too large for the game's own format, which has 16 bits for most numbers. For Quake and Hexen II it's then written as BSP2, and for Quake II as QBISM, with a warning. FTEQW, QuakeSpasm, Ironwail and the re-release read BSP2, but the first engines don't. With `--original-format` such a level isn't written, and the exit status is 1. Half-Life has no larger format, so there it's always like that.
 

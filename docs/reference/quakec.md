@@ -33,7 +33,7 @@ These work with `--std=qcc` too:
 | `v[i]`, `v.x` | Part `i` of a vector, from 0 to 2, and the same as `v_x` |
 | `self->health` | The same as `self.health` |
 | `float *p = &self.health; *p = 5;` | Any engine can set a field through a pointer. Only [FTEQW](quakec-fteqw.md) can read one that way, or point at anything else |
-| `float list[4]`, `list[i]` | For a global, a local, a field or a part of a `struct`. The first element is `list[0]`, and an index past either end gives the element there, or stops a program that's compiled [with `-g`](#an-index-past-the-end). With more than 8192 elements, or with `--std=qcc`, the index has to be known when the program is compiled |
+| `float list[4]`, `list[i]` | For a global, a local, a field or a part of a `struct`, though with `--std=qcc` not for a local. The first element is `list[0]`, and an index past either end gives the element there, or stops a program that's compiled [with `-g`](#an-index-past-the-end). With more than 8192 elements, or with `--std=qcc`, the index has to be known when the program is compiled |
 | `float grid[3][2]`, `grid[i][j]` | Three arrays of two. `grid[][2] = {{1, 2}, {3, 4}}` is as long as its list |
 | `string names[] = {"a", "b"};` | As long as its list. `names.length` is 2 |
 | `typedef .float field_t;` | Another name for a type, which can be an array: `typedef float pair[2];`. A function with a body can't be declared with one |
@@ -75,7 +75,7 @@ These work with `--std=qcc` too:
 | `.float t_length = length;` | Another name for the field `length`, which a level can use as well. It has to come before anything that uses it |
 | `.__variant field` | A parameter that takes any field, and `__variant x` one that takes any value but a `struct`. A function can only pass it on. One that returns a `__variant` gives whatever is wanted where it's called |
 | `void(__inout float a, __out float b) f` | `f(x, y)` changes `x` and `y`, which can be anything that's assigned to. `b` starts as 0, where `fteqcc` has what was there before |
-| More than 8 parameters | For the program's own functions, up to 64 |
+| More than 8 parameters | For the program's own functions, up to 64, but not with `--std=qcc` |
 | `0` | None, for a string, an entity, a field or a function |
 | `"one" "two"` | One string. So is `R"(C:\new)"`, whose `\` are as they are |
 | `"\bGold\b key"` | `\b` or `\s` starts bronze letters, and ends them. A string can also have [these characters](#characters-in-a-string) |
@@ -104,7 +104,7 @@ The other way takes a call, such as `ftoi(x)`, but for a number that's known, as
 
 ## Mistakes that fteqcc lets through
 
-`fteqcc` compiles much that's probably a mistake: `string s = 3;`, a vector where a number is wanted, a ninth argument to `...`, or a constant that changes. Some large mods need it. With `-F lax` or `#pragma flag enable lax`, `bqcc` takes these too, and says where each one is. A number for a vector is then all three of its parts, as in `v = 0`.
+`fteqcc` compiles much that's probably a mistake: `string s = 3;`, a number where a vector is wanted, a ninth argument to `...`, or a constant that's declared again with another value. Some large mods need it. With `-F lax` or `#pragma flag enable lax`, `bqcc` takes these too, and says where each one is. A number for a vector is then all three of its parts, as in `v = time`.
 
 ## A body after another
 

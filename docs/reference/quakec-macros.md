@@ -22,13 +22,13 @@ These work with `--std=qcc` too:
 | `#pragma includedir "lib"` | Adds a folder in which to look for files, from there too |
 | `#pragma target fte` | Says [which engine](quakec-fteqw.md) the program is for, before its first definition |
 | `#pragma once` | The file counts only the first time that it's read |
-| `#pragma noref 1`, `#pragma noref 0` | Between these, [an engine's function](#an-engines-function-after-one-with-a-body) takes the place of one with a body |
+| `#pragma noref 1`, `#pragma noref 0` | Between these, [an engine's function](#an-engines-function-after-one-with-a-body) takes the place of one with a body, but not with `--std=qcc` |
 | `#pragma warning disable Q205` | Says [which warnings](bqcc.md#warnings) to give from there on |
 | `#eof`, `#pragma DONT_COMPILE_THIS_FILE` | Leaves out the rest of the file |
 | `#pragma file(ai.qc)`, `#pragma line(50)` | Say where the lines after them are from, if another program wrote the file. Messages, `__FILE__` and `__LINE__` go by that |
 | `#copyright`, and any other `#pragma` but `flag` | Change nothing. `bqcc` [warns](bqcc.md#warnings) about a `#pragma` that should do something |
 
-A `\` at the end of a line joins the next one to it, also in a string. In a path, it's the same as a `/`.
+A `\` at the end of a line joins the next one to it. A string goes on too, and has the end of the line in it. In a path, it's the same as a `/`.
 
 These stand for something from the start:
 
