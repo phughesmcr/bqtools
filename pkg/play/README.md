@@ -8,10 +8,10 @@ provide { std.sys.Host, std.tasks.PoolTasks, play.Printed.Console } {
     let s = play.Session.open(play.Wish { app, games: ["hipnotic"] }, .OnlyView, now)?
     let picture = render.Picture.new(1280, 720)
     loop {
-        // Wait for a key, until `s.next_change()` at most.
+        // Wait for a key, until `s.round.next_change()` at most.
         s.key(.Down(play.Key { name: .Some("w"), code: 'w', text: "w" }), now)
         let _ = s.advance(now)?                                 // the game's frames that are due by now
-        if s.seat.client.is_over { return }
+        if s.round.seat.client.is_over { return }
         if s.draw(1.0, now, mut picture) is .Some(drawn) { .. } // show it with `picture.rgba_into(drawn.tone, mut bytes)`
     }
 }
@@ -19,31 +19,33 @@ provide { std.sys.Host, std.tasks.PoolTasks, play.Printed.Console } {
 
 A time is any clock in seconds that only goes forward. Nothing here reads one, so a test plays a minute in no time.
 
+`s.round` is the game: its level, its players and what they have set, wherever it runs. It knows nothing of the view, the sound and the menus, which the session has beside it.
+
 ## What an app does
 
-- **Keys** go in as strokes: down, again, up, or all up when the window loses them. A screen that can't tell when a key goes up says so with `s.seat.keyboard.releases = .Guessed`.
-- **A mouse** turns the player with `s.turn_by(right, down)`, in degrees. A stick walks with `s.seat.client.controls.stick_right` and `stick_forward`. While the wheel of weapons shows, `s.lean_on_wheel(right, down)` takes the stick.
+- **Keys** go in as strokes: down, again, up, or all up when the window loses them. A screen that can't tell when a key goes up says so with `s.round.seat.keyboard.releases = .Guessed`.
+- **A mouse** turns the player with `s.turn_by(right, down)`, in degrees. A stick walks with `s.round.seat.client.controls.stick_right` and `stick_forward`. While the wheel of weapons shows, `s.round.lean_on_wheel(right, down)` takes the stick.
 - **The view** comes from `s.draw`, at any time between the game's frames. `s.is_moving(now)` says whether another picture would differ from the last.
 - **A camera of its own** goes into `s.lens`, for an app that shows the game from anywhere in the level. The player's body shows then, and the game goes on as if nobody watched. It works for a recording too.
-- **The status** comes as values: `play.gauges(status)`, `play.weapon(status)`, and in `s.seat.client` the messages, the console's text and how a level ended. An app with enough pixels uses the game's pictures: `play.Art.load(s.game)` reads them, and `s.over_view(art, width, height, now)` says which go where, as the player wants the status, and how much of the window is left for the view.
-- **A mod's own bar or view**, its `csprogs.dat`, is drawn by `s.over_view` too. If that says so, `s.seat.program` has the page, for [qcclient](../qcclient/README.md) to paint. An app that can't show pages starts with `set cl_nocsqc 1`.
+- **The status** comes as values: `play.gauges(status)`, `play.weapon(status)`, and in `s.round.seat.client` the messages, the console's text and how a level ended. An app with enough pixels uses the game's pictures: `play.Art.load(s.round.game)` reads them, and `s.over_view(art, width, height, now)` says which go where, as the player wants the status, and how much of the window is left for the view.
+- **A mod's own bar or view**, its `csprogs.dat`, is drawn by `s.over_view` too. If that says so, `s.round.seat.program` has the page, for [qcclient](../qcclient/README.md) to paint. An app that can't show pages starts with `set cl_nocsqc 1`.
 - **The menu** is for an app that says `has_menu: true`. `s.menu_marks(art, now)` says what to draw where. A mod's own `menu.dat` is drawn with `s.draw_game_menu(width, height, now)`.
 - **Sound** is for an app that says `hears: true`. `s.listen(mut piece)` fills a piece with what the player hears next, music included.
 - **The network** is a `play.Wire`. The app calls `s.exchange(mut wire, now)` in each turn of its loop. That joins games, looks for them, and lets others into the player's own. An app without a network says `is_alone: true`.
 - **More players at one screen** are for an app that says `most_seats: play.MOST_SEATS`. `s.for_seat(1) { mut s => s.key(stroke, now) }` has the second player take the first one's place for a moment.
 - **Loading a level** takes up to a second. An app that says `goes_aside: true` runs `play.guide(errands, outcomes)` in two tasks, and calls `s.travel(errands, outcomes, now)` over and over. `draw` and `listen` go on meanwhile. Otherwise the app waits.
-- **Code that changes while it runs** is for an app that says `compiles: true`. It runs `live.work` of [live](../live/README.md) in a task, calls `s.go_on_live(orders, drafts, now)` before each frame, and `s.note_shown(now)` after each picture.
-- **Recordings** need nothing. `s.is_watching()` says that the mouse has nothing to turn, and `s.is_timing()` that each picture should come as soon as it can.
+- **Code that changes while it runs** is for an app that says `compiles: true`. It runs `live.work` of [live](../live/README.md) in a task, calls `s.go_on_live(orders, drafts, now)` before each frame, and `s.round.note_shown(now)` after each picture.
+- **Recordings** need nothing. `s.round.is_watching()` says that the mouse has nothing to turn, and `s.round.is_timing()` that each picture should come as soon as it can.
 - **A window that isn't in front** says so with `s.look_after(false)`, and the game waits.
 - **At the end**, `s.finish(mut wire, now)` says goodbye to the server, and keeps what the player recorded and changed.
 
 ## How a game starts
 
-`Session.open` finds Quake with [shelf](../shelf/README.md), or takes the folder that the player named. Without a level to start on, an app with a menu shows that over the game's title, and any other goes to the level `start`. `s.has_level()` says whether there's one. Without any Quake, the menu says what to do.
+`Session.open` finds Quake with [shelf](../shelf/README.md), or takes the folder that the player named. Without a level to start on, an app with a menu shows that over the game's title, and any other goes to the level `start`. `s.round.has_level()` says whether there's one. Without any Quake, the menu says what to do.
 
 These run first, each over the one before: the game's `quake.rc` with its `default.cfg`, our own keys and settings, the config that the player saved, `autoexec.cfg` of the game and then of the player, and the command line. A mod that has no config yet starts with that of Quake itself.
 
-`game NAME` and `basedir FOLDER` make a new `Session` in the place of the old one. `s.changes` counts that, for an app that has read some of the game's files.
+`game NAME` and `basedir FOLDER` make a new `Session` in the place of the old one. `s.round.changes` counts that, for an app that has read some of the game's files.
 
 ## One path to the screen
 
