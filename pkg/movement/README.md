@@ -26,5 +26,5 @@ Next to FTEQW's `pmove.c`, without the three rules named below, all but one of 3
 - **`pm_walljump`, `pm_stepdown`, `pm_autobunny`, `pm_slidyslopes`, `pm_bunnyfriction` and other heights of steps are missing.** Only FTEQW has them, and they're off unless a host turns them on. The server's next answer then puts the player right.
 - **Looking straight down doesn't change where forwards is.** In Quake rounding decides that, and FTEQW looks up a little.
 - **A place isn't rounded before a step.** id's code does it, and FTEQW does if the network rounds.
-- **There are no ladders and no flying**, as in QuakeWorld.
+- **There are no ladders, and only a spectator flies**, as in QuakeWorld.
 - **Quake's own movement is in [qcserver](../qcserver/README.md)**, as there a player is moved by the game's physics. It uses the rules here for players whose machines work out each step too.

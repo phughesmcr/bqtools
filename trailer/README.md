@@ -23,7 +23,7 @@ uv run --with numpy trailer/flashes.py OUT.mp4
 
 ## Make it
 
-You need `ffmpeg`, Python 3, Node.js, `wasm-ld` and a Chrome. The trailer isn't a member of the workspace, so that checking the tools doesn't check it or fetch `audio`. To build it, add `"trailer/*"` to `members` in [workspace.blood](../workspace.blood) for now, and run `blood pkg lock`. When you're done, take it out again and lock once more.
+You need `ffmpeg`, Python 3, Node.js, `wasm-ld` and a Chrome. The trailer isn't a member of the workspace, so that checking the tools doesn't check it or fetch `audio`. GitHub's tests do check it. To build it, add `"trailer/*"` to `members` in [workspace.blood](../workspace.blood) for now, and run `blood pkg lock`. When you're done, take it out again and lock once more.
 
 Make a folder for the work, outside of the repository or in `trailer/out`, with links to the games in `games`:
 

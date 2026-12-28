@@ -16,7 +16,7 @@ sh release/build.sh
 sh release/check.sh
 ```
 
-`sh .github/before-push.sh` runs the first four and looks over what you committed: that links go somewhere, and that nothing names your computer. Its start says how to have it look for more.
+`sh .github/before-push.sh` runs the first four and looks over what you committed: that it's signed, that links go somewhere, and that nothing names your computer. Its start says how to have it look for more.
 
 `release/build.sh` builds every app and puts the downloads of a release into `dist/`, and `release/check.sh` tries them. On Linux, install [what the window needs](docs/building.md#on-linux) first, and `zip`. The web page takes `wasm-ld`, from LLVM's `lld`. Without it, `sh release/build.sh game cli` builds the rest. GitHub also runs the programs in `examples/` and checks what they print.
 
