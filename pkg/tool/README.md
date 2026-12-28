@@ -7,9 +7,10 @@ tool.VERSION                                      // what `--version` prints aft
 fail tool.about(path, "it has no light")          // a CliError, which ends a program
 let status = try { run()? } catch { e => cli.report((move e).into_usage("bqvis")) }  // it says why, and it's 1
 let bytes = tool.read(path)?                      // a file, or one in a PAK; if it can't be read, a CliError says why
-let (level, format) = tool.read_level(path)?
+let opened = tool.open_world(path)?               // a level, and its format
+opened.write(opened.format, output, [])?          // over the old one, if `output` says nothing else
 tool.save(path, bytes, sources)?                  // refuses to replace what the file is made from
-tool.read_wishes(path, count)?                    // the .texinfo.json file beside a level, or nothing if there's none
+tool.read_wishes(path, count) { why => say(why) } // the .texinfo.json file beside a level, or nothing if there's none
 ```
 
 ## Options of older tools
