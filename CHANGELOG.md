@@ -29,6 +29,7 @@ A version of repairs. We read most of the code again, and tried damaged and host
 - Whoever knows the `rcon` password can no longer change the passwords from afar with `in` or `defer`. That was refused only without them.
 - Who comes back to a full server with Quake's protocol, after QuakeWorld's, gets their own place again.
 - Who joins again with QuakeWorld's protocol while still in the game gets in at once. They used to wait for nothing, and to leave a player behind whom nobody moved.
+- Players with QuakeWorld's protocol who lack more than forty files of a game get into it, whether the server gives those or not. They used to wait at the forty-first.
 - `ban` with an address bans that address, also if somebody plays who is called like it.
 - Words from a map, a PAK or a game are printed so that they can't tell your terminal what to do.
 - Players who are refused get the whole reason, and one of Hexen II stays one when they join again without the server's program.
