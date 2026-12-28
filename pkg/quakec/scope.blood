@@ -142,12 +142,12 @@ pub fn Scope.start_unit(mut s: Scope, file: File) -> Unit {
 /// The name of a global that's declared further on, and how, if that gives `name` its meaning: `origin_x` comes
 /// with `origin`.
 pub fn Scope.find_ahead(s: Scope, found: str) -> Option<(str, Ahead)> {
-    let name = if found.starts_with("::") { found[2..] } else { found[..] }
-    let is_part = s.expected(name) is .None && name.len() > 2 && name.byte(name.len() - 2) == '_'
-    let whole = if is_part { name[0..name.len() - 2] } else { name }
+    let name = if found.starts_with("::") { found[2..].clone() } else { found.clone() }
+    let vector: Option<str> = if s.expected(name) is .None { vector_of(name) } else { .None }
+    let whole = vector ?? name
     let ahead = s.expected(whole)?
     ahead.ty = s.resolve(ahead.ty)
-    if ahead.ty.problem() is .None { .Some((whole.clone(), ahead)) } else { .None }
+    if ahead.ty.problem() is .None { .Some((whole, ahead)) } else { .None }
 }
 
 fn Scope.expected(s: Scope, name: str) -> Option<Ahead> {
@@ -302,7 +302,7 @@ pub fn Scope.resolve(s: Scope, ty: Type) -> Type {
             .None => ty.clone()
         }
         .Field(of) => .Field(s.resolve(of))
-        // A `struct` stays a name here, which `pointee` looks up.
+        // A `struct` stays a name here, to look up once something follows the pointer.
         .Pointer(of) => s.resolve(of).pointer()
         .Function(result, params) => .Function(
             s.resolve(result),
@@ -312,9 +312,6 @@ pub fn Scope.resolve(s: Scope, ty: Type) -> Type {
         | .Variant | .Struct(_, _) | .Union(_, _) | .Array(_, _) => ty.clone()
     }
 }
-
-/// What a pointer to `of` points to.
-pub fn Scope.pointee(s: Scope, of: Type) -> Type { s.resolve(of) }
 
 priv fn Scope.resolve_all(s: Scope, params: [Param]) -> Vec<Param> {
     [Param { ty: s.resolve(param.ty), ..param.clone() } for param in params]
@@ -418,32 +415,36 @@ priv fn Scope.key(s: Scope, name: str, facet: Facet) -> Key {
     Key { name: if own is .Some(_) { name.clone() } else { s.plain(name).to_owned() }, own, facet }
 }
 
-/// Whether a constant is declared again with the same number, but of another type, as headers from different places do.
-/// Then the first one stays.
-pub fn Scope.is_known_already(mut s: Scope, d: Declaration, declarator: Declarator) -> bool {
-    let name = declarator.name
-    if !d.has(.Const) || s.is_in_function() || !s.globals.contains_str(name) { return false }
-    let .Some(.Expr(e)) = declarator.value else { return false }
-    let .Some(first) = s.expected(name) else { return false }
-    let .Some(value) = s.known(e) else { return false }
-    let was = s.resolve(first.ty)
-    let ty = s.resolve(d.ty)
-    if !first.is_const || was == ty || !was.is_number() || !ty.is_number() { return false }
-    if !first.is_set && value.is_true() == .Some(false) { let _ = s.set_value(name, e, was) }
-    s.values.get_cloned(global_value(name)) == .Some(value.converted(was))
+/// What it comes to that a name is declared as a constant.
+@derive(Copy)
+pub enum Again {
+    /// It's new, or `find_declared` has more to say of it.
+    New
+    /// It has the same number already, but of another type, as headers from different places do. Then the first stays.
+    Known
+    /// With `lax`, it's new though it had another number, which is forgotten.
+    Changed
 }
 
-/// Forgets a constant that's declared again with another number, so that this one is new, and says whether it was.
-pub fn Scope.forget_constant(mut s: Scope, d: Declaration, declarator: Declarator) -> bool {
+/// Whether a constant is declared again.
+pub fn Scope.declared_again(mut s: Scope, d: Declaration, declarator: Declarator, dialect: Dialect) -> Again {
     let name = declarator.name
-    if !d.has(.Const) || s.is_in_function() || !s.globals.contains_str(name) { return false }
-    let .Some(.Expr(e)) = declarator.value else { return false }
-    let .Some(was) = s.values.get_cloned(global_value(name)) else { return false }
-    let .Some(value) = s.known(e) else { return false }
-    if value.converted(was.type_of()) == was { return false }
+    if !d.has(.Const) || s.is_in_function() || !s.globals.contains_str(name) { return .New }
+    let .Some(.Expr(e)) = declarator.value else { return .New }
+    let .Some(value) = s.known(e) else { return .New }
+    if s.expected(name) is .Some(first) && first.is_const {
+        let was = s.resolve(first.ty)
+        let ty = s.resolve(d.ty)
+        if was != ty && was.is_number() && ty.is_number() {
+            if !first.is_set && value.is_true() == .Some(false) { let _ = s.set_value(name, e, was) }
+            if s.values.get_cloned(global_value(name)) == .Some(value.converted(was)) { return .Known }
+        }
+    }
+    let .Some(was) = s.values.get_cloned(global_value(name)) else { return .New }
+    if !dialect.lax || value.converted(was.type_of()) == was { return .New }
     let _ = s.globals.remove(name)
     let _ = s.values.remove(global_value(name))
-    true
+    .Changed
 }
 
 /// Whether `e` is known, and is the first value that a global of this type already has.
@@ -750,20 +751,23 @@ priv fn Op.apply_double(op: Op, a: f64, b: f64) -> Option<Literal> {
         .Mod => .Double(a - (a / b).to_i64().to_f64() * b)
         .Add => .Double(a + b)
         .Sub => .Double(a - b)
-        _ => {
-            let is_so = match op {
-                .Eq => a == b
-                .Ne => a != b
-                .Le => a <= b
-                .Ge => a >= b
-                .Lt => a < b
-                .Gt => a > b
-                .And => a != 0.0 && b != 0.0
-                .Or => a != 0.0 || b != 0.0
-                _ => return .None
-            }
-            .Int(flag(is_so).to_i32())
-        }
+        _ => .Int(flag(op.is_so(a, b)?).to_i32())
+    })
+}
+
+/// What a comparison, `&&` or `||` says of two numbers. An `f32` loses nothing as one of these.
+priv fn Op.is_so(op: Op, a: f64, b: f64) -> Option<bool> {
+    .Some(match op {
+        .Eq => a == b
+        .Ne => a != b
+        .Le => a <= b
+        .Ge => a >= b
+        .Lt => a < b
+        .Gt => a > b
+        .And => a != 0.0 && b != 0.0
+        .Or => a != 0.0 || b != 0.0
+        .Mul | .Div | .Mod | .Add | .Sub | .Cross | .BitAnd | .BitOr | .BitXor | .BitClear | .ShiftLeft
+        | .ShiftRight => return .None
     })
 }
 
@@ -792,13 +796,6 @@ pub fn Op.apply(op: Op, a: f32, b: f32) -> f32 {
         .ShiftRight => (a.to_i32() >> std.num.clamp(b, 0.0, 31.0).to_i32()).to_f32()
         .Cross => 0.0
         .Mod => a - b * (a / b).to_i32().to_f32()
-        .Eq => truth(a == b)
-        .Ne => truth(a != b)
-        .Le => truth(a <= b)
-        .Ge => truth(a >= b)
-        .Lt => truth(a < b)
-        .Gt => truth(a > b)
-        .And => truth(a != 0.0 && b != 0.0)
-        .Or => truth(a != 0.0 || b != 0.0)
+        .Eq | .Ne | .Le | .Ge | .Lt | .Gt | .And | .Or => truth(op.is_so(a.to_f64(), b.to_f64()) == .Some(true))
     }
 }
