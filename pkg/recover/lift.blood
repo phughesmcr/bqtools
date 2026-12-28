@@ -42,8 +42,8 @@ enum Value {
 enum Step {
     /// To a variable, or to a field.
     Store(Value, Value)
-    /// The same, with what an operator makes of it and of what's there. The opcode is Hexen II's.
-    Change(progs.Opcode, Value, Value)
+    /// The same, with what an operator makes of it and of what's there.
+    Change(Change, Value, Value)
     Do(Value)
     /// Nothing for `return;`.
     Return(Option<Value>)
@@ -140,6 +140,13 @@ priv fn Effects.add(mut e: Effects, other: Effects) {
     e.draws = e.draws || other.draws
     e.reads_fields = e.reads_fields || other.reads_fields
     e.changes_fields = e.changes_fields || other.changes_fields
+}
+
+/// Those of evaluating both.
+priv fn Effects.with(e: Effects, other: Effects) -> Effects {
+    let both = e.clone()
+    both.add(other)
+    both
 }
 
 /// A value that's been worked out, and when.
@@ -438,8 +445,7 @@ priv fn Lifter.put_away(mut c: Lifter, move term: Term) -> Term {
         } else {
             c.put_away(Term { value: field.clone(), time: term.time, start: term.start, effects: Effects {} })
         }
-        let effects = held.effects.clone()
-        effects.add(which.effects)
+        let effects = held.effects.with(which.effects)
         return Term { value: .Place(held.value, which.value, width), time: c.now, start: c.now, effects }
     }
     let i = c.variables.len()
@@ -679,7 +685,23 @@ priv fn Lifter.made(c: Lifter, move value: Value, move effects: Effects, start: 
     Term { value, time: c.now, start, effects, depth }
 }
 
-/// The same for one that only makes something of another one.
+/// Where a field is.
+priv fn Lifter.place(c: Lifter, move entity: Term, move field: Term) -> Term {
+    // When it's known what entity it is, if finding that took a statement.
+    let start = if entity.value.is_leaf() { c.now } else { entity.time }
+    let effects = entity.effects.with(field.effects)
+    let depth = std.num.max(entity.depth, field.depth) + 1
+    c.made(.Place(entity.value, field.value, .Any), effects, start, depth)
+}
+
+/// The same place, once the entity is in a variable. It's none if that's no field's.
+priv fn Lifter.hold_entity(mut c: Lifter, move place: Term) -> Option<Term> {
+    let .Place(entity, field, width) = place.value else { return .None }
+    let held = c.hold(Term { value: entity, time: place.time, start: place.start, effects: place.effects })
+    .Some(Term { value: .Place(held.value, field, width), time: c.now, start: c.now, effects: held.effects })
+}
+
+/// A value that only makes something of another one.
 priv fn Lifter.from_one(mut c: Lifter, s: progs.Statement, code: progs.Opcode) {
     let term = c.take(s, 0)
     let time = c.time_in(term)
@@ -723,7 +745,6 @@ priv fn Lifter.leap(mut c: Lifter, to: u32) -> u64 {
 }
 
 priv fn Lifter.statement(mut c: Lifter, s: progs.Statement) -> End {
-    let info = progs.OPS[s.code.index()]
     match s.op {
         .Store | .StoreV => c.pass_on(s)
         .Return | .Done => {
@@ -740,8 +761,7 @@ priv fn Lifter.statement(mut c: Lifter, s: progs.Statement) -> End {
         .Case => return .Table
         .Load | .LoadV => {
             let (entity, field) = c.two(s)
-            let effects = entity.effects.clone()
-            effects.add(field.effects)
+            let effects = entity.effects.with(field.effects)
             effects.reads_fields = true
             let start = std.num.min(entity.start, field.start)
             let depth = std.num.max(entity.depth, field.depth) + 1
@@ -749,12 +769,7 @@ priv fn Lifter.statement(mut c: Lifter, s: progs.Statement) -> End {
         }
         .Address => {
             let (entity, field) = c.two(s)
-            let effects = entity.effects.clone()
-            effects.add(field.effects)
-            // When it's known what entity it is, if finding that took a statement.
-            let start = if entity.value.is_leaf() { c.now } else { entity.time }
-            let depth = std.num.max(entity.depth, field.depth) + 1
-            c.finish(s, c.made(.Place(entity.value, field.value, .Any), effects, start, depth))
+            c.finish(s, c.place(entity, field))
         }
         .StoreP | .StorePV => {
             if s.c != 0 { c.fail_with("a store beside a pointer") }
@@ -766,19 +781,9 @@ priv fn Lifter.statement(mut c: Lifter, s: progs.Statement) -> End {
             let entity = c.take(s, 0)
             let field = c.take(s, 1)
             let value = c.take(s, 2)
-            let effects = entity.effects.clone()
-            effects.add(field.effects)
-            let start = if entity.value.is_leaf() { c.now } else { entity.time }
-            let depth = std.num.max(entity.depth, field.depth) + 1
-            c.store_field(
-                c.made(.Place(entity.value, field.value, .Any), effects, start, depth),
-                value,
-                if s.op is .StoreFieldV { .Three } else { .One },
-            )
+            c.store_field(c.place(entity, field), value, if s.op is .StoreFieldV { .Three } else { .One })
         }
-        .NotF | .NotV | .NotS | .NotWord => {
-            c.from_one(s, s.code)
-        }
+        .NotF | .NotV | .NotS | .NotWord => c.from_one(s, s.code)
         .Call | .CallH => c.call(s)
         .State => {
             let frame = c.take(s, 0).value
@@ -786,11 +791,7 @@ priv fn Lifter.statement(mut c: Lifter, s: progs.Statement) -> End {
             if !c.steps.is_empty() || c.now != c.first { c.fail_with("a frame in the middle of a function") }
             c.steps.push(.State(frame, next))
         }
-        _ => if info.a is .Unused || is_operator(s.code) || s.code.index() > progs.Opcode.BitOr.index() {
-            c.other(s)
-        } else {
-            c.fail_with(info.name)
-        }
+        _ => c.other(s)
     }
     .Next
 }
@@ -812,10 +813,8 @@ priv fn Lifter.store_field(mut c: Lifter, move place: Term, move value: Term, wi
             if value.time < place.time && !value.value.is_leaf() { value = c.hold(value) }
         } else if place.time < value.time {
             // What the value does could change which entity it is.
-            let .Place(entity, field, _) = place.value else { return }
-            let held =
-                c.hold(Term { value: entity, time: place.time, start: place.start, effects: place.effects.clone() })
-            place = Term { value: .Place(held.value, field, width), time: c.now, start: c.now, effects: held.effects }
+            let .Some(held) = c.hold_entity(place) else { return }
+            place = held
         } else if value.time < place.start && !value.value.is_leaf() || value.value.is_leaf() && value.time < place.time
         {
             value = c.hold(value)
@@ -876,45 +875,24 @@ priv fn Lifter.call(mut c: Lifter, s: progs.Statement) {
     c.finish(s, Term { value: .Call(function.value, arguments), time, start, effects, depth })
 }
 
-/// The opcodes with two sides that QuakeC has an operator for.
-fn is_operator(code: progs.Opcode) -> bool { operator(code) is .Some(_) }
-
-/// What the statements do that Hexen II and FTEQW added.
+/// What the statements do that Hexen II and FTEQW added, and those with an operator.
 priv fn Lifter.other(mut c: Lifter, s: progs.Statement) {
     if operator(s.code) is .Some(_) {
         if s.code is .And | .Or { c.has_logic = true }
         let (a, b) = c.two(s)
         let time = std.num.max(c.time_in(a), c.time_in(b))
-        let effects = a.effects.clone()
-        effects.add(b.effects)
+        let start = std.num.min(a.start, b.start)
+        let effects = a.effects.with(b.effects)
         let depth = std.num.max(a.depth, b.depth) + 1
-        c.finish(
-            s,
-            Term { value: .Two(s.code, a.value, b.value), time, start: std.num.min(a.start, b.start), effects, depth },
-        )
+        c.finish(s, Term { value: .Two(s.code, a.value, b.value), time, start, effects, depth })
+        return
+    }
+    if change(s.code) is .Some(change) {
+        if change.is_to_field() { c.change_field(s, change) } else { c.change_variable(s, change) }
         return
     }
     match s.code {
-        .MulStoreF | .MulStoreVF | .DivStoreF | .AddStoreF | .AddStoreV | .SubStoreF | .SubStoreV | .BitSetStoreF
-        | .BitClrStoreF => {
-            let value = c.take(s, 0)
-            let to = c.take(s, 1)
-            let changes = to.effects.clone()
-            match to.value {
-                .Own(i, _, _) => changes.changed_own = .Some(i)
-                .Global(at, _) => changes.changed_global = .Some(at)
-                _ => c.fail_with("a change of what's no variable")
-            }
-            changes.add(value.effects)
-            c.emit(.Change(s.code, to.value, value.value), changes)
-        }
-        .MulStorePF | .MulStorePVF | .DivStorePF | .AddStorePF | .AddStorePV | .SubStorePF | .SubStorePV
-        | .BitSetStorePF | .BitClrStorePF => {
-            c.change_field(s)
-        }
-        .Rand0 | .Rand1 | .Rand2 | .RandV0 | .RandV1 | .RandV2 => {
-            c.draw(s)
-        }
+        .Rand0 | .Rand1 | .Rand2 | .RandV0 | .RandV1 | .RandV2 => c.draw(s)
         .FetchGblF | .FetchGblV | .FetchGblS | .FetchGblE | .FetchGblFnc | .LoadAF | .LoadAV | .LoadAS | .LoadAEnt
         | .LoadAFld | .LoadAFnc | .LoadAI => {
             c.element(s)
@@ -925,50 +903,54 @@ priv fn Lifter.other(mut c: Lifter, s: progs.Statement) {
         }
         .ThinkTime => {
             let (entity, delay) = c.two(s)
-            let effects = entity.effects.clone()
-            effects.add(delay.effects)
+            let effects = entity.effects.with(delay.effects)
             effects.changes_fields = true
             c.emit(.Think(entity.value, delay.value), effects)
         }
-        .NotI | .ConvItoF | .ConvFtoI => {
-            c.from_one(s, s.code)
-        }
+        .NotI | .ConvItoF | .ConvFtoI => c.from_one(s, s.code)
         .BoundCheck => {}
-        .StoreIF | .StoreFI => {
-            c.from_one(s, if s.code is .StoreIF { .ConvItoF } else { .ConvFtoI })
-        }
+        .StoreIF => c.from_one(s, .ConvItoF)
+        .StoreFI => c.from_one(s, .ConvFtoI)
         _ => c.fail_with(progs.OPS[s.code.index()].name)
     }
 }
 
+/// A variable that changes to what an operator makes of it.
+priv fn Lifter.change_variable(mut c: Lifter, s: progs.Statement, change: Change) {
+    let value = c.take(s, 0)
+    let to = c.take(s, 1)
+    let changes = to.effects.with(value.effects)
+    match to.value {
+        .Own(i, _, _) => changes.changed_own = .Some(i)
+        .Global(at, _) => changes.changed_global = .Some(at)
+        _ => c.fail_with("a change of what's no variable")
+    }
+    c.emit(.Change(change, to.value, value.value), changes)
+}
+
 /// A field that changes to what an operator makes of it, through a pointer: `e.x += 1`.
 /// What it became can be used again.
-priv fn Lifter.change_field(mut c: Lifter, s: progs.Statement) {
+priv fn Lifter.change_field(mut c: Lifter, s: progs.Statement, change: Change) {
     let value = c.take(s, 0)
     let place = c.take(s, 1)
     if c.conflict(place.effects, value.effects) && place.time < value.time {
-        let .Place(entity, field, width) = place.value else { return }
-        let held = c.hold(Term { value: entity, time: place.time, start: place.start, effects: place.effects.clone() })
-        place = Term { value: .Place(held.value, field, width), time: c.now, start: c.now, effects: held.effects }
+        let .Some(held) = c.hold_entity(place) else { return }
+        place = held
     }
     if !(place.value is .Place(_, _, _)) { c.fail_with("a store through a pointer") }
     let is_used = c.links.results[c.now - c.first] is .Some(made) && c.links.made[made].reads > 0
-    if is_used && place.value is .Place(entity, field, width) && !entity.is_leaf() {
-        let held =
-            c.hold(Term { value: entity.clone(), time: place.time, start: place.start, effects: place.effects.clone() })
-        place = Term {
-            value: .Place(held.value, field.clone(), width), time: c.now, start: c.now, effects: held.effects
-        }
+    if is_used && place.value is .Place(entity, _, _) && !entity.is_leaf() {
+        let .Some(held) = c.hold_entity(place) else { return }
+        place = held
     }
-    let changes = place.effects.clone()
+    let changes = place.effects.with(value.effects)
     changes.changes_fields = true
     changes.reads_fields = true
-    changes.add(value.effects)
     let .Place(entity, field, _) = place.value else { return }
     let is_wide = progs.OPS[s.code.index()].c is .Vector
     // What it became is there to be read again.
     let load: Value = .Load(if is_wide { .LoadV } else { .LoadF }, entity.clone(), field.clone())
-    c.emit(.Change(s.code, .Place(entity, field, if is_wide { .Three } else { .One }), value.value), changes)
+    c.emit(.Change(change, .Place(entity, field, if is_wide { .Three } else { .One }), value.value), changes)
     if is_used {
         let effects = place.effects.clone()
         effects.reads_fields = true
