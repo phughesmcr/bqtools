@@ -23,7 +23,7 @@ uv run --with numpy trailer/flashes.py OUT.mp4
 
 ## Make it
 
-You need `ffmpeg`, Python 3, Node.js and a Chrome. The trailer isn't a member of the workspace, so that checking the tools doesn't check it or fetch `audio`. To build it, add `"trailer/*"` to `members` in [workspace.blood](../workspace.blood) for now, and run `blood pkg lock`. When you're done, take it out again and lock once more.
+You need `ffmpeg`, Python 3, Node.js, `wasm-ld` and a Chrome. The trailer isn't a member of the workspace, so that checking the tools doesn't check it or fetch `audio`. To build it, add `"trailer/*"` to `members` in [workspace.blood](../workspace.blood) for now, and run `blood pkg lock`. When you're done, take it out again and lock once more.
 
 Make a folder for the work, outside of the repository or in `trailer/out`, with links to the games in `games`:
 
@@ -41,7 +41,7 @@ sh trailer/prepare.sh WORK CHROME
 sh trailer/make.sh WORK 1080 bqtools-trailer.mp4
 ```
 
-`prepare.sh` fetches the instruments and runs the programs that the film shows. `make.sh` films five cuts at once, mixes the sound and joins them. It takes a while: try 360 instead of 1080 first. With the numbers of a first and a last cut at its end, it films only those again.
+`prepare.sh` fetches the instruments and runs the programs that the film shows. `make.sh` films five cuts at once, mixes the sound and joins them. It takes a while: try 360 instead of 1080 first. With how many at once and the numbers of a first and a last cut at its end, it films only those again.
 
 To look at a few moments instead, name a folder, a height and some seconds. That writes a `.ppm` picture for each, without the sparks and flashes of what happened just before:
 

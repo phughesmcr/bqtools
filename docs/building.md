@@ -95,7 +95,7 @@ sh release/build.sh game    # one of them: game, cli or web
 sh release/check.sh         # tries what came out
 ```
 
-They go into `dist/`, and [Get the programs](install.md) says how to install them. The web page takes `zip` too. A Mac opens an app that it built itself without a warning. An archive made on Linux needs a glibc as new as that of the computer that made it.
+They go into `dist/`, and [Get the programs](install.md) says how to install them. The web page takes `zip` too, and on a Mac the game's archive takes Xcode 26. A Mac opens an app that it built itself without a warning. An archive made on Linux needs a glibc as new as that of the computer that made it.
 
 ## Change the code
 
