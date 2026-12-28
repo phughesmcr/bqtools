@@ -37,8 +37,8 @@ pub fn main() fails { engine.Error, qcvm.Fault.Kind } {
 
 ```rust
 let saves = engine.SaveFolder { path: std.path.OsPath.from_str("saves") }
-let _ = saves.write("quick", game.save("the Slipgate Complex")?)?
-let lost = game.resume(saves.read("quick")?)?
+let _ = saves.write(.Save, "quick", game.save("the Slipgate Complex")?)?
+let lost = game.resume(game.read_save("quick", saves)?)?
 ```
 
 `save` needs players at this machine only, all of them alive, in a level that isn't over. `resume` goes to the save's level. A damaged save leaves the game where it was. `lost` names what the program has no place for, if the program has changed or another engine made the save: [qcserver](../qcserver/README.md#saved-games) says which ones can. `start_save` takes the game as it is now, and leaves the writing to you, a few entities at a time.
