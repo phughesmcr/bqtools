@@ -5,7 +5,7 @@ Reads the sounds of a game and mixes what someone in a level hears. [play](../pl
 ```text
 let mixer = sound.Mixer.new()
 let shot = mixer.add(sound.Clip.from_wav(file)?)
-mixer.play(shot, sound.Source { place: .Some(bsp.vec3(120.0, 40.0, 0.0)), owner: 7, channel: 1 })
+mixer.play(shot, sound.Source { place: .Some(vec.vec3(120.0, 40.0, 0.0)), owner: 7, channel: 1 })
 
 let ear = sound.Ear { place: eye, right, owner: 1 }
 let piece: Vec<f32> = Vec.filled(1024, 0.0)

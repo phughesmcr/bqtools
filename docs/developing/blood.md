@@ -18,7 +18,7 @@ Where to see each part of [Blood](https://github.com/anomalyco/blood) at work, o
 | Recursive enums and your own `Show` | [qcvm/machine/expressions_tests.blood](../../pkg/qcvm/machine/expressions_tests.blood) |
 | Generics, traits, and enums that derive their own names | [qcvm/machine/definitions.blood](../../pkg/qcvm/machine/definitions.blood) |
 | A derive of your own: `@derive(Words)` turns a struct into the numbers that a shader reads | [strokes/words.blood](../../pkg/strokes/words.blood) |
-| Value types and borrowing | [qcvm/math/vec3.blood](../../pkg/qcvm/math/vec3.blood), [qcvm/machine/memory.blood](../../pkg/qcvm/machine/memory.blood) |
+| Value types and borrowing | [vec/vec3.blood](../../pkg/vec/vec3.blood), [qcvm/machine/memory.blood](../../pkg/qcvm/machine/memory.blood) |
 | Constant tables | [progs/op.blood](../../pkg/progs/op.blood) |
 | Contracts: `requires` and `ensures` | [qcvm/machine/calls.blood](../../pkg/qcvm/machine/calls.blood), [qcvm/builtins/random.blood](../../pkg/qcvm/builtins/random.blood) |
 | Safe code that is fast: sizes that let the compiler drop bounds checks, and `defer` | [qcvm/machine/loop.blood](../../pkg/qcvm/machine/loop.blood) |

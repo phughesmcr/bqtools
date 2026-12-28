@@ -1,0 +1,13 @@
+# vec
+
+Points, directions and angles as Quake counts them, and boxes along the axes. Every package that knows a place in a level uses it.
+
+```text
+let way = target.sub(eye)
+let (direction, length) = way.split()          // the engine's `VectorNormalize`, which gives both
+let axes = vec.Axes.from_angles(way.to_angles())    // what's ahead, to the right and above
+let body = vec.Bounds.upright(16.0, -24.0, 32.0).moved(origin)
+body.touches(door)                             // whether two boxes meet
+```
+
+Nothing in it works out a sum in another order than the engines do. A monster would end up a hair away from where it does in Quake, and a recording would run differently.

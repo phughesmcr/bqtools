@@ -90,6 +90,7 @@ What each package is for. They're in [pkg/](../../pkg/), and each has a README w
 | [wad](../../pkg/wad/README.md) | Reads and writes WAD files |
 | [pictures](../../pkg/pictures/README.md) | Reads TGA, PCX, PNG and JPEG |
 | [words](../../pkg/words/README.md) | Splits text into words and numbers, as the engines do |
+| [vec](../../pkg/vec/README.md) | Points, directions and angles, rounded as the engines do |
 | [sums](../../pkg/sums/README.md) | The checksums by which engines compare files |
 | [loader](../../pkg/loader/README.md) | Finds the system's libraries for the packages that call them |
 | [slot](../../pkg/slot/README.md) | Changes what lies in an `Option`, without a copy of it |
