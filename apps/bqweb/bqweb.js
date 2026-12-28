@@ -196,8 +196,8 @@ export class Game {
         for (let path; (path = this.text("next_to_keep", this.table, now)) !== "";) yield [path, this.bytes("read", this.table, path)];
     }
 
-    /// The folder of the game that a level is for, by the first `LEVEL_HEAD` bytes of it.
-    base(head) { return this.text("base", head); }
+    /// The folder of the game that a level is for. Hexen II's start as Quake's do, so it takes the whole file.
+    base(level) { return this.text("base", level); }
 
     /// Where dropped files go, by their paths. Those in no folder go to `base`. One that's of no use has an empty place.
     sort(paths, base = "id1") { return this.text("sort", base, paths.join("\n")).split("\n"); }
@@ -322,9 +322,6 @@ async function droppedFiles(transfer) {
     return found;
 }
 
-/// How much of a level says which game it's for.
-const LEVEL_HEAD = 160;
-
 /// Whether this is a level in no folder.
 const isLooseLevel = path => /^\/?[^/]+\.bsp$/i.test(path);
 
@@ -428,7 +425,7 @@ class Page {
     async sortOut(files) {
         const sorter = await Game.load(await this.program);
         const [, level] = files.find(([path]) => isLooseLevel(path)) ?? [];
-        const base = level && sorter.base(new Uint8Array(await level.slice(0, LEVEL_HEAD).arrayBuffer()));
+        const base = level && sorter.base(new Uint8Array(await level.arrayBuffer()));
         const places = sorter.sort(files.map(([path]) => path), base);
         const found = files.map(([, file], i) => [places[i], file]).filter(([place]) => place !== "");
         if (found.length === 0) return this.openDoor("There's no game in that. It takes the folder that has id1 in it, a mod, a .pak or a .bsp.");

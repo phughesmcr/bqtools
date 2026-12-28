@@ -191,6 +191,6 @@ goOn(own, 2);
 assert.ok([...own.kept(now)].some(([path]) => path === "/saves/bqtools/horde/quick.sav"), "and keeps its saves apart");
 
 assert.deepEqual(game.sort(["Quake/id1/pak0.pak", "Quake/quake.exe", "new.bsp"]), ["id1/pak0.pak", "", "id1/maps/new.bsp"]);
-assert.equal(game.base(new Uint8Array(level.subarray(0, 160))), "id1");
+assert.equal(game.base(new Uint8Array(level)), "id1");
 assert.deepEqual(game.sort(["new.bsp", "new.wad"], "valve"), ["valve/maps/new.bsp", "valve/new.wad"]);
 console.log("bqweb.wasm plays");
