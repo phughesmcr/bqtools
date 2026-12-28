@@ -1,0 +1,183 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Follows sv_main.c, sv_user.c, host.c and host_cmd.c in Quake and QuakeSpasm. Copyright id Software and others: see
+// COPYRIGHT.
+
+/// What the players' machines hear after each frame, and strangers who ask about the game.
+namespace serve
+
+/// What a server tells everyone who asks about its rules.
+priv const RULES: [str; 11] = [
+    "deathmatch", "coop", "skill", "teamplay", "fraglimit", "timelimit", "samelevel", "noexit", "sv_gravity"
+    "sv_maxspeed", PLACES
+]
+
+/// The rule that says who needs a password, and only that: 1 for players, 2 for spectators and 3 for both.
+priv const NEEDS_PASSWORD: [u8] = b"needpass"
+
+/// How many bytes there are for all that's said besides.
+priv const MOST_SAID: u64 = 512
+
+/// Tells everyone what happened, and what they see now. Call this after each frame, with all of its events.
+pub fn Service.tell(
+    mut s: Service, mut server: qcserver.Server, events: [qcserver.Event], now: u64
+) needs { qcvm.Console } {
+    let time = server.vm.time.to_f32()
+    let notices: Vec<Notice> = []
+    for event in events { notices.append_move(s.opening.notices(event, s.translation)) }
+    let (news, skins): (Vec<protocol.Message>, Vec<qw.Message>) = ([], [])
+    if !are_current(s.scores, server) {
+        let scores = scores_of(server)
+        news = news_of(s.scores, scores)
+        skins = skins_of(s.scores, scores)
+        s.scores = move scores
+    }
+    let more = [event.clone() for event in events if event is .Message | .Hexen]
+    let flashes = if s.seats.any({ seat => seat.world is .Some(_) }) { flashes_in(server) } else { [] }
+    let info = words.Info {}
+    if s.seats.any({ seat => seat.is_due(s.host, now) }) {
+        s.note_rules(server)
+        info = s.host.info()
+    }
+    for seat in mut s.seats {
+        if seat.is_inside() {
+            for message in news { seat.sure.add(message) }
+            for message in skins { seat.sure.say(message) }
+            for notice in notices { seat.take(notice, time) }
+            for event in more { seat.tell_more(event) }
+            for entity in flashes { seat.flash(entity) }
+        } else if seat.is_due(s.host, now) { seat.greet(s.opening, info) }
+        for portion in move seat.sure.take() { s.host.send(seat.player, portion) }
+        seat.end_frame()
+    }
+    // Whoever's head turns should hear of it before the frame in which it has.
+    s.host.tick(now)
+    s.answer_worlds(mut server, now)
+    for seat in s.seats {
+        if !(seat.stage is .Playing) || seat.world is .Some(_) { continue }
+        let packets = s.opening.packets(mut server, seat, notices, sizes(s.kind).piece) ?? []
+        for packet in packets { s.host.send_loose(seat.player, packet) }
+    }
+    if now >= s.informs { s.inform(server, now) }
+}
+
+/// Answers the packets of players with QuakeWorld's protocol.
+priv fn Service.answer_worlds(mut s: Service, mut server: qcserver.Server, now: u64) needs { qcvm.Console } {
+    let moved: Map<u32, u64> = Map.new()
+    for seat in s.seats { moved.insert(seat.entity.index, seat.moved) }
+    for seat in mut s.seats {
+        let .Some(world) = seat.world.take() else { continue }
+        if world.is_ready(now) {
+            let viewer: Option<Viewer> = if seat.is_inside() {
+                (try world.look(mut server, seat.entity)).ok()
+            } else {
+                .None
+            }
+            if viewer is .Some(seen) {
+                world.tell_numbers(s.opening, server, seen, mut seat.sure) ?? {}
+                world.half.tell_stats(server, seat.entity, mut seat.sure) ?? {}
+            }
+            for portion in move seat.sure.take() { s.host.send(seat.player, portion) }
+            let room = s.host.room(seat.player)
+            let descriptions = try {
+                if viewer is .None { [] } else { world.half.describe(mut server, seat.entity, world.number, room)? }
+            } catch {
+                fault => {
+                    s.failures.push(qcserver.Failure { entity: seat.entity, fault })
+                    []
+                }
+            }
+            if world.half.complaint.take() is .Some(why) { s.log.push(why) }
+            let packet = world.answer(s.opening, server, viewer, moved, descriptions, room, now) ?? []
+            s.host.send_loose(seat.player, packet)
+        }
+        seat.world = .Some(world)
+    }
+}
+
+priv fn sign_of_life(kind: protocol.Protocol) -> Vec<u8> {
+    let w = protocol.Writer.new(kind)
+    // It's one byte, which every protocol has.
+    let said = try w.push(.Nothing)
+    assert said.is_ok()
+    w.bytes
+}
+
+/// Brings up to date what strangers hear, and lets those who load a level know that the server is there.
+priv fn Service.inform(mut s: Service, server: qcserver.Server, now: u64) {
+    s.informs = now + net.SECOND
+    s.count_watchers(server)
+    s.note_rules(server)
+    let began = s.began ?? now
+    s.began = .Some(began)
+    s.host.players = []
+    for e in server.joined_players() {
+        let number = e.slot() - 1
+        let score = s.scores[number]
+        let joined = if s.seats.find({ seat => seat.entity == e }) is .Some(seat) { seat.joined } else { began }
+        s.host.players.push(net.PlayerInfo {
+            number: number.to_u8(), name: score.name.clone(), colours: score.colours, frags: score.frags.to_i32()
+            seconds: ((now - joined) / net.SECOND).to_u32()
+        })
+    }
+    for seat in s.seats {
+        if !(seat.stage is .Playing) && seat.world is .None { s.host.send_loose(seat.player, sign_of_life(s.kind)) }
+    }
+}
+
+/// Brings the rules up to date that others hear, and tells everyone which have changed since the last time.
+fn Service.note_rules(mut s: Service, server: qcserver.Server) {
+    let rules = [
+        net.Rule { name: std.bytes.of_str(name), value: std.bytes.of_str(server.setting_text(name)) } for name in RULES
+    ]
+    let count = rules.len()
+    let who: Option<[u8]> = match (s.host.password.is_set(), s.host.watch_password.is_set()) {
+        (false, false) => .None
+        (true, false) => .Some(b"1")
+        (false, true) => .Some(b"2")
+        (true, true) => .Some(b"3")
+    }
+    if who is .Some(value) { rules.push(net.Rule { name: NEEDS_PASSWORD.to_vec(), value: value.to_vec() }) }
+    rules.append_move(said_rules(server.said_info()))
+    let before = std.mem.replace(mut s.host.rules, rules.clone())
+    // At first there are none.
+    if before.is_empty() { return }
+    for old in before {
+        if !(rules.any { rule => rule.name == old.name }) {
+            s.tell_rule(net.Rule { name: old.name.clone(), value: [] })
+        }
+    }
+    for i in 0..rules.len() {
+        let rule = rules[i]
+        if before.any({ old => old.name == rule.name && old.value == rule.value }) { continue }
+        if i < count {
+            s.announce("${std.text.from_utf8_lossy(rule.name)} is ${std.text.from_utf8_lossy(rule.value)} now")
+        }
+        s.tell_rule(rule)
+    }
+}
+
+priv fn Service.tell_rule(mut s: Service, rule: net.Rule) {
+    for seat in mut s.seats {
+        if seat.world is .Some(_) {
+            seat.sure.say(.ServerSetting { name: rule.name.clone(), value: words.plain_part(rule.value) })
+        } else {
+            seat.sure.add(.Command { text: qw.quiet_rule(rule.name, rule.value) })
+        }
+    }
+}
+
+/// What the program or `serverinfo` says besides, as far as there's room for it in one message with the rest.
+priv fn said_rules(info: words.Info) -> Vec<net.Rule> {
+    let rules: Vec<net.Rule> = []
+    let left = MOST_SAID
+    for (name, value) in info.pairs {
+        let rule = net.Rule { name: words.plain_part(name), value: words.plain_part(value) }
+        let size = rule.name.len() + rule.value.len()
+        if size > left || rule.name.view_of() == NEEDS_PASSWORD || (RULES.any { own => std.bytes.eq(rule.name, own) }) {
+            continue
+        }
+        left -= size
+        rules.push(rule)
+    }
+    rules
+}
