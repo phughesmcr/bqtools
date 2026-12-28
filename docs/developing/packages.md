@@ -69,6 +69,7 @@ What each package is for. They're in [pkg/](../../pkg/), and each has a README w
 | [qw](../../pkg/qw/README.md) | The messages of QuakeWorld, and a player's side of the connection |
 | [net](../../pkg/net/README.md) | Connections for Quake's protocol, and a search for games to join |
 | [serve](../../pkg/serve/README.md) | Opens a game to players on other machines, in both protocols |
+| [visit](../../pkg/visit/README.md) | Joins such a game, or plays a recording of one, for any screen |
 | [movement](../../pkg/movement/README.md) | Moves a QuakeWorld player, the same way on both sides |
 | [demo](../../pkg/demo/README.md) | Reads and writes recorded games |
 

@@ -55,9 +55,7 @@ our own server's frame ───────────────────
 messages ─▶ a listener ─▶ Told ─▶ Queue, on time ────┘                    └────────▶ a recording
 ```
 
-- **[QuakeListener](net/quake.blood) and [WorldListener](net/world.blood)** each know the messages of one protocol. They check every number that a stranger wrote.
-- **[Queue](net/queue.blood)** holds each snapshot until it's due, so the view goes on at an even pace. [Lag](net/lag.blood) says how far behind a server the screen stays, from how the last 64 packets came.
-- **[WorldLink](net/world_link.blood)** moves the player's own body ahead on a QuakeWorld server, and corrects it when the server disagrees.
+- **[visit](../visit/README.md)** does all of the lower row, up to `Session.show`: it listens to the server or the recording, and holds each snapshot until it's due.
 - **[A short list](together/visit.blood)** has what a server or a recording may have us do: only what shows or sounds. Nothing from a stranger can touch keys, settings or files.
 
 ## Differences

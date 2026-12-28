@@ -58,7 +58,7 @@ A function of the program runs in [`Vm.resume`](../../pkg/qcvm/machine/run.blood
 
 ## At the other end
 
-A player who has joined a server runs none of the game's rules, at most a mod's program for the player's own screen. A [listener](../../pkg/play/README.md#one-path-to-the-screen) turns the messages into snapshots, a queue holds each until it's due, and from there on all is as with a game on the same machine. On a QuakeWorld server, the player's own steps are worked out here as well, so nobody waits for them.
+A player who has joined a server runs none of the game's rules, at most a mod's program for the player's own screen. A listener of [visit](../../pkg/visit/README.md#from-a-message-to-a-snapshot) turns the messages into snapshots, a queue holds each until it's due, and from there on all is as with a game on the same machine. On a QuakeWorld server, the player's own steps are worked out here as well, so nobody waits for them.
 
 A recording takes the same way.
 
