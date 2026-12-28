@@ -24,6 +24,9 @@ struct Resolver {
     turns: Vec<Turn> = []
     /// How many statements the function's `switch`es have come to, as what they run on into is written twice.
     unrolled: u64 = 0
+    /// The parameters with a default, and what the program has for it. Only all of the program tells whether that's a
+    /// constant.
+    priv usuals: Vec<(SlotId, quakec.Expr)> = []
     /// The functions that have a body.
     bodies: Set<FunctionId> = Set.new()
     /// The file that each `static` name is in.
@@ -53,7 +56,7 @@ fn resolve(files: [quakec.File], dialect: quakec.Dialect) -> Program {
     r.program.world = r.engine_entity("world")
     r.program.hold_functions()
     r.program.find_writes()
-    r.program.settle_defaults()
+    r.settle_defaults()
     r.program
 }
 
@@ -61,6 +64,7 @@ fn resolve(files: [quakec.File], dialect: quakec.Dialect) -> Program {
 priv fn Resolver.source_file(mut r: Resolver, file: quakec.File) {
     let own = r.program.files.alloc(File { name: file.name.clone(), places: file.places.clone() })
     let outer = std.mem.replace(mut r.file, own)
+    let outer_unit: Option<quakec.Unit> = if file.is_unit { .Some(r.scope.start_unit(file)) } else { .None }
     for definition in file.definitions {
         match definition {
             .Declare(declaration) => r.declaration(declaration)
@@ -107,16 +111,19 @@ priv fn Resolver.source_file(mut r: Resolver, file: quakec.File) {
             .Include(_, other) => r.source_file(other)
         }
     }
+    if outer_unit is .Some(unit) { r.scope.unit = unit }
     r.file = outer
 }
 
 /// Declares the fields that the engine can't do without, if the program leaves them out.
 priv fn Resolver.add_engine_fields(mut r: Resolver) {
     for name in BODY_FIELDS {
-        if r.program.names.contains(name) { continue }
+        let known = r.program.names.get_cloned(name)
+        if known is .Some(.Slot(slot)) && r.program.slots[slot].home == .Field { continue }
         let .Some(ty) = r.program.engine.field_type(name) else { continue }
         let slot = r.program.add_slot(Slot { name: name.clone(), ty, home: .Field })
-        r.program.names.insert(name.clone(), .Slot(slot))
+        // A function or a global can have the name, as nothing here uses the field.
+        if known is .None { r.program.names.insert(name.clone(), .Slot(slot)) }
     }
 }
 
@@ -215,26 +222,36 @@ fn Program.starts_with_function(p: Program, slot: SlotId) -> bool {
     p.slots[slot].value is .Some(value) && value.any { part => part.kind is .Function(_) }
 }
 
-/// Sees to it that every default is a constant, and refuses those that only a running program knows.
-priv fn Program.settle_defaults(mut p: Program) {
-    for slot in p.slots.ids() {
-        if p.slots[slot].home != .Param { continue }
-        let .Some(value) = p.slots[slot].value.clone() else { continue }
-        if value.kind is .Read(entity) && p.world == .Some(entity) {
-            p.slots[slot].value = .Some(value.with_kind(.World))
-        } else if !(value.kind is .Function(_)) && !p.is_known(value) {
-            p.notes.add(p.slots[slot].at, .Unsupported { what: "a default for a parameter that isn't a constant" })
+/// Makes every default something that Blood takes for one, and refuses those that only a running program knows.
+priv fn Resolver.settle_defaults(mut r: Resolver) {
+    for (slot, e) in std.mem.take(mut r.usuals) {
+        let .Some(value) = r.program.slots[slot].value.clone() else { continue }
+        let fixed = r.fixed(e, value)
+        if fixed is .Some(_) {
+            r.program.slots[slot].value = fixed
+        } else {
+            r.program.notes.add(
+                r.program.slots[slot].at, .Unsupported { what: "a default for a parameter that isn't a constant" }
+            )
         }
     }
 }
 
-/// Whether a term is made of constants and what's written out.
-priv fn Program.is_known(p: Program, term: Term) -> bool {
-    !term.any { inner => match inner.kind {
-        .Read(slot) => !p.is_constant(slot)
-        .Function(_) | .Member(_, _) | .Call(_) | .Assign(_, _) => true
-        _ => false
-    } }
+/// The name of a constant as it is, and what anything else comes to if it's always the same: a default in Blood 0.0.25
+/// can't be a sum, or a part of a constant.
+priv fn Resolver.fixed(r: Resolver, e: quakec.Expr, value: Term) -> Option<Term> {
+    if value.kind is .Read(entity) && r.program.world == .Some(entity) { return .Some(value.with_kind(.World)) }
+    if value.kind is .Function(_) || value.kind is .Read(slot) && r.program.is_constant(slot) {
+        return .Some(value.clone())
+    }
+    if r.scope.fixed(e, { name => r.program.is_constant_name(name) }) is .Some(literal) {
+        return .Some(r.literal(e.id, literal).fitted(value.ty))
+    }
+    if value.root() is .Some(slot) && r.program.is_constant(slot) { r.program.first_value(value) } else { .None }
+}
+
+priv fn Program.is_constant_name(p: Program, name: str) -> bool {
+    p.names.get_cloned(name) is .Some(.Slot(slot)) && p.is_constant(slot)
 }
 
 /// Whether a constant can be part of a sum in Blood. The engine's `SOLID_*` and the like are enums there.
@@ -395,18 +412,19 @@ priv fn Resolver.outside(mut r: Resolver, e: quakec.Expr) -> Option<Term> {
     .Some(said)
 }
 
-/// A parameter's default, which is part of its function's head.
-priv fn Resolver.usual(mut r: Resolver, param: quakec.Param) -> Option<Term> {
-    let .Some(usual) = param.default else { return .None }
-    let e = usual.view()
-    if r.outside(e) is .Some(said) { return .Some(said.fitted(param.ty)) }
-    let known = r.scope.fixed(e) { name => r.scope.find_ahead(name) is .Some((_, first)) && first.is_const }
-    let value = if known is .Some(literal) {
-        r.literal(e.id, literal).fitted(param.ty)
-    } else {
-        r.untranslated(e.id, "a default for a parameter that isn't a constant")
+/// The slot of a function's parameter, with its default if it has one.
+priv fn Resolver.parameter(mut r: Resolver, param: quakec.Param, at: Spot) -> SlotId {
+    let slot = r.program.add_slot(Slot { name: param.name.clone(), ty: param.ty.clone(), home: .Param, at })
+    if param.default is .Some(usual) {
+        let e = usual.view()
+        let value = r.outside(e) ?? match r.scope.fixed(e, { _ => true }) {
+            .Some(literal) => r.literal(e.id, literal)
+            .None => nothing_of(e.id, param.ty)
+        }
+        r.program.slots[slot].value = .Some(value.fitted(param.ty))
+        r.usuals.push((slot, e.to_owned()))
     }
-    .Some(value)
+    slot
 }
 
 /// What a term comes to before the program starts, if it's a function or a part of a global.
@@ -503,12 +521,7 @@ fn Resolver.new_function(
     let function = Function {
         name: name.clone(),
         at,
-        params: [
-            r.program.add_slot(
-                Slot { name: param.name.clone(), ty: param.ty.clone(), home: .Param, at, value: r.usual(param) }
-            )
-            for param in params
-        ],
+        params: [r.parameter(param, at) for param in params],
         result: if result is .Void {
             .None
         } else {
