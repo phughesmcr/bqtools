@@ -50,7 +50,7 @@ A function of the program runs in [`Vm.resume`](../../pkg/qcvm/machine/run.blood
 [hosting.blood](../../apps/bqserver/serve/hosting.blood) has the loop of `bqserver`:
 
 1. It waits for packets, but not past the next frame. While nobody plays, the game stands still.
-2. `Host.receive` of [net](../../pkg/net/README.md) or [qw](../../pkg/qw/README.md) takes each packet apart: who sent it, and whether it's new and whole.
+2. `Host.receive` of [net](../../pkg/net/README.md) takes each packet apart: who sent it, and whether it's new and whole. For QuakeWorld's players it uses [qw](../../pkg/qw/README.md).
 3. `Service.hear` of [serve](../../pkg/serve/README.md) does what the players ask for. The steps of a QuakeWorld player run right here, by the rules of [movement](../../pkg/movement/README.md).
 4. `Game.frame` runs, as above.
 5. `Service.tell` writes to each player what they may see and hear, in the [protocol](../../pkg/protocol/README.md) that they speak.
@@ -58,7 +58,7 @@ A function of the program runs in [`Vm.resume`](../../pkg/qcvm/machine/run.blood
 
 ## At the other end
 
-A player who has joined a server runs no program of the game. A [listener](../../pkg/play/README.md#one-path-to-the-screen) turns the messages into snapshots, a queue holds each until it's due, and from there on all is as with a game on the same machine. On a QuakeWorld server, the player's own steps are worked out here as well, so nobody waits for them.
+A player who has joined a server runs none of the game's rules, at most a mod's program for the player's own screen. A [listener](../../pkg/play/README.md#one-path-to-the-screen) turns the messages into snapshots, a queue holds each until it's due, and from there on all is as with a game on the same machine. On a QuakeWorld server, the player's own steps are worked out here as well, so nobody waits for them.
 
 A recording takes the same way.
 
