@@ -24,6 +24,9 @@ A version of repairs. We read most of the code again, and tried damaged and host
 - In the menu you can choose "automatic" for the renderer and the language of the system. Before, that asked the game what they were set to, and changed nothing.
 - A game with no letters of its own gets ours in the window too, for its menu, console, help and messages, as it did on the web page. In split screen, the console of one player no longer shows the text of another.
 - If you join a server and lack its level, the game that you had goes on with its own program.
+- A recording of QuakeWorld whose times run backwards no longer fills the memory.
+- If the graphics card can't go on when the picture changes its size, nothing shows instead of a picture that was never finished.
+- [A comparison](https://github.com/phughesmcr/bqtools/blob/v0.1.1/docs/reference/engines.md) of bqtools with FTEQW, QSS, Ironwail and DarkPlaces is new, with the settings, commands and QuakeC of each.
 
 **For those who run a server.**
 
@@ -36,6 +39,7 @@ A version of repairs. We read most of the code again, and tried damaged and host
 - Players with QuakeWorld's protocol who lack more than forty files of a game get into it, whether the server gives those or not. They used to wait at the forty-first.
 - `ban` with an address bans that address, also if somebody plays who is called like it.
 - Words from a map, a PAK or a game are printed so that they can't tell your terminal what to do.
+- Nobody can write ten times as many messages to the others by never saying that they show the level.
 - Players who are refused get the whole reason, and one of Hexen II stays one when they join again without the server's program.
 - A program that has filled its buffers no longer slows the server each time it makes another one.
 - When Hexen II changes to another program, what a mod may write to your disk stays limited to the same amount.
@@ -55,6 +59,7 @@ A version of repairs. We read most of the code again, and tried damaged and host
 - `bqcc --emit=qc` declares an array or a struct that only another constant takes a part of, and gets arrays of arrays right.
 - `bqcvm run` takes a function or a field by its name, and keeps all of a number with 64 bits.
 - `bqcvm` turns a program with tens of thousands of fields back into source four times as fast, and no longer stops on one whose first field has a name.
+- `bqcvm decompile` checks a function of a thousand variables in a moment, where it took minutes, and says so if one has too many to check.
 - `bqcc --emit=blood` gives a variable or a function called `fail` another name, as that's a statement in Blood. What's called `__LINE__` or another word of `bqcc`'s own gets another one when a program becomes QuakeC.
 - What a program writes with `WriteByte` after a sound, a light style, particles, a line of text, a sky or fog, in the same frame, now also shows for those who play on the machine that runs the game. We took all of it for one unknown message.
 - A limit on the work of a program also counts `memalloc`, `hash_get`, `coredump` and `tracetoss`. Texts of `calltimeofday` are freed.
@@ -66,6 +71,7 @@ A version of repairs. We read most of the code again, and tried damaged and host
 - `bqbsp`, `bqlight` and the game take a map's WADs from the same key, and the message about a level that's too large names the block that is.
 - `bqlight` refuses to compare levels for different games, and a level without models, with a reason. `bqvis` leaves notes alone that can't be right, and refuses a damaged `.prt` rather than ask for all of the memory.
 - `bqlevel decompile` takes seconds for a floor of very many tiles, and not minutes.
+- `bqlevel decompile` no longer stops on a side with very many textures, nor `bqbsp` on a map whose first thing has a class that starts with a letter such as `é`.
 - `bqvis` prints the names of textures, and `bqlight` those of files, so that they can't tell your terminal what to do.
 - `bqbsp room` finds `room.map` also where there's a folder `room` beside it, and so do `bqlight` and `bqvis` with `room.bsp`.
 - `bqpack unpack` also ends with 1 for a PAK or a ZIP that has a name twice, as it does for a WAD.
@@ -74,7 +80,8 @@ A version of repairs. We read most of the code again, and tried damaged and host
 **For Blood coders.**
 
 - The packages, and `b2qc` with them, read and use Blood 0.0.25. `b2qc` refuses three things that it got wrong before: `..` after the options of a call, an array's first value of the wrong length, and a `match` of bare numbers whose type nobody says.
-- There are fewer packages, and what they're called says more. The compiler is one, `qcc`, and so are the translators `b2qc` and `qc2b`. `card` is `metal`, `decompile` is `bsp2map`, and `keyboard` and `mouse` are `input`. `browser` is part of `net`, `wander` of `engine`, and `olden` of `tool`.
+- The compiler and both translators are packages now, `qcc`, `b2qc` and `qc2b`, so a program can call them. `vec` has points and directions, and `visit` the side of a game that somebody else runs.
+- Many packages have names that say more, or went into another. `card` is `metal`, `decompile` is `bsp2map`, and `keyboard` and `mouse` are `input`. `browser` is part of `net`, `wander` of `engine`, and `olden` of `tool`.
 - Some names in them changed too. In `qc`, `Movetype.None` is `Movetype.Still`, and `traceline` takes a `qc.Trace` in place of a `bool`. In `qcvm`, a limit that isn't set is `.None`. In `play`, what belongs to one player is in `Session.seat`.
 - What makes a value from something is called `from_*`, such as `qc.Solid.from_number`, and `b2qc` no longer reads `of`. `vec.Point` and `vec.Box` are those of `bsp` and `mapc`, `disk.SearchPath` takes a list of names, and `find_fitting("maps/*.bsp")` is what `find_all` was. `play.Wish` has an `App`, which says what the program around the game can do.
 
