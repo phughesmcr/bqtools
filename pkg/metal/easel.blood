@@ -1,0 +1,219 @@
+/// What a picture of one size is drawn on, and how the card draws on it.
+namespace metal
+
+/// How many pictures take turns. `Card.draw` waits until the card is done, so nobody ever sees half a picture. But a
+/// window can still be busy with the ones that it got before, and `ui` has up to two frames under way while it makes
+/// the next.
+const TURNS: u64 = 3
+
+linear struct Easel {
+    width: u64
+    height: u64
+    priv depth: Held
+    /// What it draws on before that gets its tone and becomes one of the pictures.
+    priv canvas: Held
+    /// If each pixel has several samples, that is this one, and the canvas gets what they come to.
+    priv samples: Vec<Held>
+    /// The finished pictures.
+    priv pictures: Vec<Held>
+    /// The same ones as a window wants them. Their colours are what a screen shows and not amounts of light, and the
+    /// name of the format says so.
+    priv shown: Vec<Held>
+    /// Which one is drawn on next.
+    priv turn: u64
+    /// Whether any was finished yet.
+    priv has_picture: bool
+}
+
+fn Easel.new(device: Held, width: u64, height: u64, samples: u64) -> Easel needs { System } fails { Error } {
+    // How near each pixel is matters only while the card draws, so it takes no memory. So it is for samples.
+    let depth = new_texture(device, DEPTH, width, height, TO_DRAW_ON, NOWHERE, samples)?
+    let canvas = match try new_texture(device, COLOUR, width, height, TO_READ + TO_DRAW_ON, ONLY_ON_CARD) {
+        .Ok(canvas) => canvas
+        .Err(error) => {
+            depth.let_go()
+            fail error
+        }
+    }
+    let e = Easel {
+        width, height, depth: move depth, canvas: move canvas, samples: Vec.new_linear(), pictures: Vec.new_linear()
+        shown: Vec.new_linear(), turn: 0, has_picture: false
+    }
+    errdefer Easel.let_go(move e)
+    if samples > 1 { e.samples.push_linear(new_texture(device, COLOUR, width, height, TO_DRAW_ON, NOWHERE, samples)?) }
+    for _ in 0..TURNS {
+        e.pictures.push_linear(
+            new_texture(device, COLOUR, width, height, TO_READ + TO_DRAW_ON + TO_READ_OTHERWISE, SHARED)?
+        )
+        e.shown.push_linear(
+            held(System.new_view(e.pictures.view_linear()[e.pictures.len_linear() - 1].object, SHOWN_COLOUR))?
+        )
+    }
+    e
+}
+
+fn Easel.let_go(move e: Easel) needs { System } {
+    let Easel { depth, canvas, samples, pictures, shown, .. } = move e
+    let_go_of(move samples)
+    depth.let_go()
+    canvas.let_go()
+    shown.drain_with { move one => one.let_go() }
+    pictures.drain_with { move one => one.let_go() }
+}
+
+/// The picture that was finished last, as a number that a window takes, or 0 if none was.
+fn Easel.number(e: Easel) -> u64 {
+    if e.has_picture { e.shown.view_linear()[(e.turn + TURNS - 1) % TURNS].object.number() } else { 0 }
+}
+
+/// Red, green, blue and 255 for each pixel of that picture, row by row from the top.
+fn Easel.rgba(e: Easel) -> Vec<u8> needs { System } {
+    if !e.has_picture { return [] }
+    let bytes = Vec.filled(e.width * e.height * 4, 0u8)
+    if std.os.target() is .MacOs {
+        let last = (e.turn + TURNS - 1) % TURNS
+        System.read(
+            e.pictures.view_linear()[last].object, mut bytes, e.width * 4, Region { width: e.width, height: e.height }
+            0
+        )
+    }
+    for i in 0..e.width * e.height { bytes.swap(i * 4, i * 4 + 2) }
+    bytes
+}
+
+/// The names of Metal for what happens to a texture before it's drawn on, and after that.
+priv const CLEAR: u64 = 2 // MTLLoadActionClear
+priv const FORGET: u64 = 0 // MTLStoreActionDontCare
+priv const KEEP: u64 = 1 // MTLStoreActionStore
+priv const BLEND: u64 = 2 // MTLStoreActionMultisampleResolve
+
+/// The number of Metal for work that has ended well.
+priv const DONE: u64 = 4 // MTLCommandBufferStatusCompleted
+
+/// A picture on its way. Somebody has to finish or to stop it.
+linear struct Work { priv commands: Held, priv encoder: Held }
+
+/// Starts the next picture. It's black, and everything is far away.
+fn Easel.begin(e: Easel, queue: Held) -> Work needs { System } fails { Error } {
+    let .Some(commands) = System.commands(queue.object) else { fail .NoRoom }
+    let plan = System.pass_plan(System.pass_class())
+    let colour = System.at(System.colours(plan), 0)
+    if e.samples.is_empty_linear() {
+        System.set_texture(colour, e.canvas.object)
+        System.set_store(colour, KEEP)
+    } else {
+        System.set_texture(colour, e.samples.view_linear()[0].object)
+        System.set_blend_of(colour, e.canvas.object)
+        System.set_store(colour, BLEND)
+    }
+    System.set_load(colour, CLEAR)
+    System.set_clear_colour(colour, Colour {})
+    let depth = System.depth_of(plan)
+    System.set_texture(depth, e.depth.object)
+    System.set_load(depth, CLEAR)
+    System.set_store(depth, FORGET)
+    System.set_clear_depth(depth, 0.0)
+    let .Some(encoder) = System.encoder(commands, plan) else { fail .NoRoom }
+    Work { commands: kept(commands), encoder: kept(encoder) }
+}
+
+/// What draws on it.
+fn Work.brush(w: Work) -> Brush { Brush { encoder: w.encoder.object } }
+
+/// Forgets it. The card has done nothing for it yet.
+fn Work.stop(move w: Work) needs { System } {
+    let Work { commands, encoder } = move w
+    if std.os.target() is .MacOs { System.end(encoder.object) }
+    encoder.let_go()
+    commands.let_go()
+}
+
+/// Puts what was drawn into the picture whose turn it is, which `last` does from the texture 0. Then it waits until the
+/// card has done all of it.
+fn Easel.finish(mut e: Easel, move w: Work, last: Brush -> () from { last }) needs { System } fails { Error } {
+    let Work { commands, encoder } = move w
+    defer Held.let_go(move commands)
+    System.end(encoder.object)
+    encoder.let_go()
+    let plan = System.pass_plan(System.pass_class())
+    let colour = System.at(System.colours(plan), 0)
+    System.set_texture(colour, e.pictures.view_linear()[e.turn].object)
+    // Black, where no part of it gets a tone.
+    System.set_load(colour, CLEAR)
+    System.set_clear_colour(colour, Colour {})
+    System.set_store(colour, KEEP)
+    let .Some(encoder) = System.encoder(commands.object, plan) else { fail .NoRoom }
+    System.use_fragment_texture(encoder, e.canvas.object, 0)
+    last(Brush { encoder })
+    System.end(encoder)
+    System.commit(commands.object)
+    System.wait(commands.object)
+    if System.status(commands.object) != DONE { fail .GaveUp(reason(System.error_of(commands.object))) }
+    e.turn = (e.turn + 1) % TURNS
+    e.has_picture = true
+}
+
+/// What draws while a picture is being made.
+@derive(Copy)
+struct Brush { priv encoder: Object }
+
+/// The names of Metal for triangles, and for a list of `u32`.
+priv const TRIANGLES: u64 = 3 // MTLPrimitiveTypeTriangle
+priv const LONG: u64 = 1 // MTLIndexTypeUInt32
+
+fn Brush.use(b: Brush, pipeline: Held, depth: Held) needs { System } {
+    System.use_pipeline(b.encoder, pipeline.object)
+    System.use_depth(b.encoder, depth.object)
+}
+
+/// Draws only in that part from now on, as if it were the whole picture. It starts within `room`, and what's outside of
+/// that is cut off.
+fn Brush.use_part(b: Brush, part: render.Area, room: render.Area) needs { System } {
+    System.use_viewport(b.encoder, Viewport {
+        x: part.left.to_f64(), y: part.top.to_f64(), width: part.width.to_f64(), height: part.height.to_f64()
+    })
+    let (across, down) = (
+        std.num.min(part.width, room.left + room.width - part.left),
+        std.num.min(part.height, room.top + room.height - part.top)
+    )
+    System.use_scissors(b.encoder, Rectangle { x: part.left, y: part.top, width: across, height: down })
+}
+
+/// Pushes back what is drawn from now on, by a part of what its depth changes from one pixel to the next.
+///
+/// The card moves each corner to the nearest place out of 256 by 256 in a pixel. So two faces that lie in one plane,
+/// but have other corners, don't come out as near by that much, and would flicker.
+fn Brush.push_back(b: Brush, part: f32) needs { System } { System.use_push(b.encoder, 0.0, -part, 0.0) }
+
+/// Draws with these shaders where nothing hides anything.
+fn Brush.use_plain(b: Brush, pipeline: Held) needs { System } { System.use_pipeline(b.encoder, pipeline.object) }
+
+fn Brush.put_list(b: Brush, list: Held, slot: u64) needs { System } {
+    System.use_vertex_buffer(b.encoder, list.object, 0, slot)
+    System.use_fragment_buffer(b.encoder, list.object, 0, slot)
+}
+
+fn Brush.put_frame(b: Brush, frame: strokes.Frame) needs { System } {
+    System.use_vertex_frame(b.encoder, frame, std.mem.size_of<strokes.Frame>(), strokes.FRAME)
+    System.use_fragment_frame(b.encoder, frame, std.mem.size_of<strokes.Frame>(), strokes.FRAME)
+}
+
+fn Brush.put_stand(b: Brush, stand: strokes.Stand) needs { System } {
+    System.use_vertex_stand(b.encoder, stand, std.mem.size_of<strokes.Stand>(), strokes.STAND)
+    System.use_fragment_stand(b.encoder, stand, std.mem.size_of<strokes.Stand>(), strokes.STAND)
+}
+
+fn Brush.put_pose(b: Brush, pose: strokes.Pose) needs { System } {
+    System.use_vertex_pose(b.encoder, pose, std.mem.size_of<strokes.Pose>(), strokes.POSE)
+    System.use_fragment_pose(b.encoder, pose, std.mem.size_of<strokes.Pose>(), strokes.POSE)
+}
+
+/// Draws triangles whose corners have the numbers from `first` on in a list.
+fn Brush.draw_listed(b: Brush, list: Held, first: u32, count: u32) needs { System } {
+    System.draw_listed(b.encoder, TRIANGLES, count.to_u64(), LONG, list.object, first.to_u64() * 4)
+}
+
+/// Draws triangles whose corners have the numbers from `first` on themselves.
+fn Brush.draw(b: Brush, first: u32, count: u32) needs { System } {
+    System.draw(b.encoder, TRIANGLES, first.to_u64(), count.to_u64())
+}

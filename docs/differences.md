@@ -18,7 +18,7 @@ A mod or a level that works with other tools and engines has to work here. Apart
 | [Hexen II](../pkg/qcserver/README.md#hexen-ii) | Raven's engine | `restart` brings back the level and what you had as they were when you came |
 | [Quake II, Half-Life](../pkg/engine/wander/README.md#how-it-differs-from-the-games) | The games | Doors open for a player who comes near, as nothing else would open them |
 | [console](../pkg/console/README.md#differences) | FTEQW | A condition goes from left to right: `10 - 4 - 3` is 3, not 9 |
-| [bqclient](playing/terminal.md#differences) | FTEQW | The view goes through the terminal, two pixels to a character |
+| [bqterm](playing/terminal.md#differences) | FTEQW | The view goes through the terminal, two pixels to a character |
 | [bqwindow](playing/from-other-engines.md#differences) | FTEQW | The game is silent while another window is in front |
 | [models](../pkg/models/README.md#differences) | FTEQW | Where a model's corners are in each pose is worked out once, when it's read |
 | [render](../pkg/render/README.md#differences) | FTEQW | Each pixel chooses the size of its texture, and lamps fade smoothly |
@@ -36,7 +36,7 @@ A mod or a level that works with other tools and engines has to work here. Apart
 | [bqpack](reference/bqpack.md#differences) | `fteqcc`, QPakMan | The same files always make the same archive |
 | [mapfile](../pkg/mapfile/README.md#differences) | ericw-tools | A slanted texture gets the nearest angle in Quake's format |
 | [mapc](../pkg/mapc/README.md#differences) | ericw-tools | Nothing is drawn inside of solid |
-| [decompile](../pkg/decompile/README.md#differences) | ericw-tools | A wall that looks like a teleporter stays a wall |
+| [bsp2map](../pkg/bsp2map/README.md#differences) | ericw-tools | A wall that looks like a teleporter stays a wall |
 | [vis](../pkg/vis/README.md#differences) | id's `vis` | Two places see each other, or neither does |
 | [light](../pkg/light/README.md#differences) | id's `light`, ericw-tools | Light that a wall throws back comes from where the wall is bright |
 

@@ -2,10 +2,10 @@
 
 # Play in a terminal
 
-What's different in bqclient, which plays Quake and Hexen II in a terminal, seen from the inside or as a map from above.
+What's different in bqterm, which plays Quake and Hexen II in a terminal, seen from the inside or as a map from above.
 
 ```bash
-./bqclient e1m1
+./bqterm e1m1
 ```
 
 `M` changes between the view and the map. This is the map of a small level, as a terminal without colours shows it:
@@ -65,7 +65,7 @@ A cell shows two pixels, one above the other. Each is the average of 4 x 4 sampl
 
 The game [keeps a change](../reference/console.md#keep-a-setting).
 
-**If it's slow**, make `view_cols` and `view_rows` smaller. A picture of 120 x 38 cells in all colours has 144 kB while you turn, so the terminal sets the pace. Pictures never pile up on the way, also through `ssh`: bqclient waits for the terminal's answer before it sends a third one.
+**If it's slow**, make `view_cols` and `view_rows` smaller. A picture of 120 x 38 cells in all colours has 144 kB while you turn, so the terminal sets the pace. Pictures never pile up on the way, also through `ssh`: bqterm waits for the terminal's answer before it sends a third one.
 
 If a level can't be drawn, because Hexen II's palette is missing for example, you get the map and a message.
 

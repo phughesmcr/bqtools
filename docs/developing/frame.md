@@ -9,7 +9,7 @@ What happens between a key and the picture that shows it, on one machine and ove
 Each of these only calls those below it, but for `play`, which has `serve` let guests into a player's own game:
 
 ```text
-bqwindow   bqclient   bqweb            bqserver           the apps: a window, a terminal, a page, a server
+bqwindow   bqterm   bqweb              bqserver           the apps: a window, a terminal, a page, a server
         play                             serve            a player at this machine, players at others
                     engine                                files, and the way from level to level
                    qcserver                               the rules of Quake
@@ -26,7 +26,7 @@ Nothing below `play` and `serve` knows of a screen, a key or a network. A game s
 2. **The game's frames that are due** run in `Session.advance`, 72 in a second, whatever the display does. For each, the session sets what the player does, and calls `Game.frame` of `engine`, which calls [`Server.frame`](#in-the-game).
 3. **What came of it** becomes a `Snapshot`: where everything is, how the player is, and the events. `Session.show` gives it to the [stage](../../pkg/play/view/stage.blood), which draws, to the [ears](../../pkg/play/sound/ears.blood), which hear, and to the [client](../../pkg/play/client/client.blood), which has the messages and the bar.
 4. **Sound** for the next moments is mixed by `Session.listen` with [sound](../../pkg/sound/README.md), and goes into the ring of [speaker](../../pkg/speaker/README.md). The system empties that on a thread of its own.
-5. **A picture** is drawn once the display can take one, which has nothing to do with the game's frames. The stage puts each thing where it is between the last two snapshots. [render](../../pkg/render/README.md) then draws that itself, or lists it for the graphics card, by way of [strokes](../../pkg/strokes/README.md) and [card](../../pkg/card/README.md) on a Mac, or [reel](../../pkg/reel/README.md) and [gles](../../pkg/gles/README.md) on Linux.
+5. **A picture** is drawn once the display can take one, which has nothing to do with the game's frames. The stage puts each thing where it is between the last two snapshots. [render](../../pkg/render/README.md) then draws that itself, or lists it for the graphics card, by way of [strokes](../../pkg/strokes/README.md) and [metal](../../pkg/metal/README.md) on a Mac, or [reel](../../pkg/reel/README.md) and [gles](../../pkg/gles/README.md) on Linux.
 6. **It waits** for a key, for the display, or until the next frame is due.
 
 Long work never stops this loop: a task of its own loads the next level, and another [compiles code that changes](../../pkg/live/README.md).

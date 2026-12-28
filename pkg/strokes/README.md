@@ -1,6 +1,6 @@
 # strokes
 
-Says how to draw with a graphics card what [render](../render/README.md) lists of a scene. It calls no card, so the packages that do only need their shaders and the calls: [card](../card/README.md) for Metal, and [reel](../reel/README.md) for OpenGL ES 3 and WebGL 2.
+Says how to draw with a graphics card what [render](../render/README.md) lists of a scene. It calls no card, so the packages that do only need their shaders and the calls: [metal](../metal/README.md) for Metal, and [reel](../reel/README.md) for OpenGL ES 3 and WebGL 2.
 
 ```text
 renderer.list(world, scene, width, height, mut listing)

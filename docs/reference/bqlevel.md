@@ -88,7 +88,7 @@ bqlevel: e1m1.map: 1767 brushes, made from the leaves of its tree
 
 Without `-o` it writes beside the level, as `e1m1.decompile.map`, so that it never takes the place of the map that the level was made of. The map is in Valve's format. [bqbsp](bqbsp.md) finds its textures in WADs, and `bqlevel extract LEVEL textures` makes one.
 
-If the level still has its brushes, as those of Quake II do, you get them as they were. Otherwise you get pieces of them, which are good enough to look at, to measure or to mend a level whose map is gone. [What is lost](../../pkg/decompile/README.md#what-is-lost) has the rest.
+If the level still has its brushes, as those of Quake II do, you get them as they were. Otherwise you get pieces of them, which are good enough to look at, to measure or to mend a level whose map is gone. [What is lost](../../pkg/bsp2map/README.md#what-is-lost) has the rest.
 
 ## For scripts
 

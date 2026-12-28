@@ -1,6 +1,6 @@
 # render
 
-Draws a level of Quake, Hexen II, Quake II or Half-Life as you see it from the inside, in software and on every core. It works in plain memory and never touches a file or a screen: you bring the level, and get a picture. [card](../card/README.md) draws the same with the graphics card.
+Draws a level of Quake, Hexen II, Quake II or Half-Life as you see it from the inside, in software and on every core. It works in plain memory and never touches a file or a screen: you bring the level, and get a picture. [metal](../metal/README.md) draws the same with the graphics card.
 
 ```text
 let picture = render.Picture.new(320, 200)
@@ -35,7 +35,7 @@ Eight pixels side by side are worked out together, with the vectors of `std.simd
 | The same, 3456 by 2160 | 41 ms | 5.4 ms |
 | The foundry of [horde](../../examples/horde/README.md) in a fight, 1920 by 1080 | 31 ms | 4.9 ms |
 
-These are from an M4 Pro on 27 December 2026, in a program built with `--lto full`. The first four are the fastest of 100 frames or more, without monsters and things. In the foundry the player turns and shoots while a wave comes in, and it's the middle one of 600 frames. The graphics card takes 1.1 ms for that, with [card](../card/README.md).
+These are from an M4 Pro on 27 December 2026, in a program built with `--lto full`. The first four are the fastest of 100 frames or more, without monsters and things. In the foundry the player turns and shoots while a wave comes in, and it's the middle one of 600 frames. The graphics card takes 1.1 ms for that, with [metal](../metal/README.md).
 
 In `bqwindow`, `host_speeds 1` shows how long each picture takes your computer, and `vid_renderer sw` has the processor draw it. [`blood bench -k draw`](../../bench/README.md) times a hall that needs no game, in an ordinary build.
 

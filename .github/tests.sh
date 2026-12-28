@@ -1,5 +1,6 @@
 #!/bin/sh
-# Runs one or more of the four parts of the tests, which take about as long as each other, so that machines can share them.
+# Runs one or more of the four parts of the tests, which take about as long as each other, so that machines
+# can share them.
 # A new package is in one of the last two parts without being named here.
 #
 #     sh .github/tests.sh [drawing] [levels] [programs] [games]
@@ -9,10 +10,10 @@ cd "$(dirname "$0")/.."
 
 part_of() {
     case $1 in
-    pkg/card | pkg/gles | pkg/light | pkg/render) echo drawing ;;
+    pkg/gles | pkg/light | pkg/metal | pkg/render) echo drawing ;;
     bench | examples/forge | examples/mason | pkg/bsp | pkg/mapc | pkg/mapfile | pkg/vis) echo levels ;;
     apps/* | examples/* | vendor/*) echo programs ;;
-    pkg/decompile | pkg/progs | pkg/qc | pkg/qcvm | pkg/quakec | pkg/recover) echo programs ;;
+    pkg/b2qc | pkg/bsp2map | pkg/progs | pkg/qc | pkg/qc2b | pkg/qcc | pkg/qcvm | pkg/quakec | pkg/recover) echo programs ;;
     *) echo games ;;
     esac
 }

@@ -8,6 +8,7 @@ A version of repairs. We read most of the code again, and tried damaged and host
 
 **For players.**
 
+- The game in a terminal is called `bqterm` now, and no longer `bqclient`.
 - A mod can no longer put your keys back to how they came with `resetdefaults`, or fill the memory with names, texts, pictures or questions.
 - A damaged save, recording or level no longer stops the game, and neither does a mod that sets a player's health as low as numbers go.
 - What a server can have waiting on your machine is limited by its size.
@@ -30,12 +31,13 @@ A version of repairs. We read most of the code again, and tried damaged and host
 
 **For modders.**
 
+- `bqcc --emit=blood` translates QuakeC to Blood, and `bqcc --emit=qc` Blood to QuakeC. They take the place of the programs `qc2b` and `b2qc`, and have bqcc's options, such as `-I` and `--json`.
 - `bqcc` no longer stops on a `##` that joins nothing, or on `mod()` of the lowest whole number and -1, and no longer hangs on a stray byte between the paths of a pragma. Its editor support shows the place of a mistake also while the program can't be read.
 - `bqcc` asks for `itof` where a vector meets an `int` that isn't known, as in `v * i`. It called whatever function came first before.
 - Calls to functions that call nothing themselves are faster, once a program is compiled again with this `bqcc`.
 - `bqcvm` turns programs with structs, arrays or `-O` from `bqcc` back into source that compiles, with calls in the order that they had.
 - With `--std=qcc`, `bqcc` takes a list that names some members of a `struct` and leaves out a string, a vector or an entity before them.
-- `qc2b` says so when a constant has a number that the engine has no name for. It wrote one without a value before.
+- The translation to Blood says so when a constant has a number that the engine has no name for. It wrote one without a value before.
 - `bqcvm run` takes a function or a field by its name, and keeps all of a number with 64 bits.
 - A limit on the work of a program also counts `memalloc`, `hash_get`, `coredump` and `tracetoss`. Texts of `calltimeofday` are freed.
 - A program for the client can make a picture anew in every frame. After 256 MiB of them, there were only empty ones before.
@@ -51,7 +53,8 @@ A version of repairs. We read most of the code again, and tried damaged and host
 **For Blood coders.**
 
 - The packages, and `b2qc` with them, read and use Blood 0.0.25. `b2qc` refuses three things that it got wrong before: `..` after the options of a call, an array's first value of the wrong length, and a `match` of bare numbers whose type nobody says.
-- Some names changed. In `qc`, `Movetype.None` is `Movetype.Still`, and `traceline` takes a `qc.Trace` in place of a `bool`. In `qcvm`, a limit that isn't set is `.None`. In `play`, what belongs to one player is in `Session.seat`.
+- There are fewer packages, and what they're called says more. The compiler is one, `qcc`, and so are the translators `b2qc` and `qc2b`. `card` is `metal`, `decompile` is `bsp2map`, and `keyboard` and `mouse` are `input`. `browser` is part of `net`, `wander` of `engine`, and `olden` of `tool`.
+- Some names in them changed too. In `qc`, `Movetype.None` is `Movetype.Still`, and `traceline` takes a `qc.Trace` in place of a `bool`. In `qcvm`, a limit that isn't set is `.None`. In `play`, what belongs to one player is in `Session.seat`.
 
 ### Check a download
 

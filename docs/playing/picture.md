@@ -98,6 +98,6 @@ In a game on another machine, your own `csprogs.dat` runs. If the server counts 
 
 ## What draws the level
 
-On a Mac the graphics card does, with [card](../../pkg/card/README.md). If it can't, [render](../../pkg/render/README.md) does the work on every core of the processor. The two pictures are the same but for a pixel here and there.
+On a Mac the graphics card does, with [metal](../../pkg/metal/README.md). If it can't, [render](../../pkg/render/README.md) does the work on every core of the processor. The two pictures are the same but for a pixel here and there.
 
 The game runs in 72 frames a second. The view goes on between them, as often as the display shows a new picture. While you stand still, only what moves is drawn again, and water, the sky and flickering lights go on 24 times a second.

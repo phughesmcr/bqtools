@@ -2,7 +2,7 @@
 
 # The command line of the game
 
-What bqwindow and bqclient take when they start.
+What bqwindow and bqterm take when they start.
 
 | Option | |
 |---|---|

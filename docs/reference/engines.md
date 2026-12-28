@@ -610,7 +610,7 @@ A number says how much there is to set, not how good an engine is. bqtools does 
 | Centre-print formatting codes (/P /W ...) | Yes | Partial | No | No | No | QSS honours persist/typewriter; some codes parsed and ignored |
 | Centre print / notify timing | Yes | Yes | Yes | Yes | Yes | `scr_centertime`, `con_notifytime` |
 | Log centre prints to console | Yes | Yes | Yes | Yes | Yes | `con_logcenterprint`. DarkPlaces and bqtools always log them |
-| Automap / map overview | No | No | No | No | Partial | bqtools: `togglemap` shows the level from above in `bqclient`, but not in a window |
+| Automap / map overview | No | No | No | No | Partial | bqtools: `togglemap` shows the level from above in `bqterm`, but not in a window |
 | Fading or centred message lines | Yes | No | Off | No | No | FTEQW fades them, and `con_centernotify` 0 centres them; Ironwail `con_notifyfade` and `con_notifycenter`, both off |
 
 ### View effects

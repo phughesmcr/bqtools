@@ -9,4 +9,4 @@ blood build bqlevel.main
 ./bqlevel decompile e1m1.bsp    # makes e1m1.decompile.map
 ```
 
-[All commands](../../docs/reference/bqlevel.md) have a page. [bsp](../../pkg/bsp/README.md) reads and writes the levels, and [decompile](../../pkg/decompile/README.md) makes the maps.
+[All commands](../../docs/reference/bqlevel.md) have a page. [bsp](../../pkg/bsp/README.md) reads and writes the levels, and [bsp2map](../../pkg/bsp2map/README.md) makes the maps.

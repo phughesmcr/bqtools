@@ -25,7 +25,7 @@ A game that's running [goes on with the code that you save](modding/live.md). Tw
 
 ## The engine
 
-[bqwindow](playing/start.md) and [bqclient](playing/terminal.md) play Quake and Hexen II, alone or with others. The goal is an engine that players would choose, with all that they expect of [FTEQW](https://github.com/fte-team/fteqw). Next comes the graphics card on Linux by default. Today you have to ask for it there, with `vid_renderer gl`, and nobody has tried it on a Linux desktop with a card.
+[bqwindow](playing/start.md) and [bqterm](playing/terminal.md) play Quake and Hexen II, alone or with others. The goal is an engine that players would choose, with all that they expect of [FTEQW](https://github.com/fte-team/fteqw). Next comes the graphics card on Linux by default. Today you have to ask for it there, with `vid_renderer gl`, and nobody has tried it on a Linux desktop with a card.
 
 ## The tools
 

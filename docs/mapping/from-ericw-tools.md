@@ -72,7 +72,7 @@ These keys of `light` do nothing here, and `bqlight` names them. We searched the
 | `--decompile room.bsp` | `decompile room.bsp` |
 | `--check`, `--modelinfo` | `check`, `info` |
 | `--findfaces`, `--findleaf`, `--settexinfo` | Nothing: they are for authors of compilers |
-| `--svg`, and the `.obj` of `bspinfo` | Nothing, but [bqwindow](../playing/start.md) shows a level, and [bqclient](../playing/terminal.md) has a map of it from above |
+| `--svg`, and the `.obj` of `bspinfo` | Nothing, but [bqwindow](../playing/start.md) shows a level, and [bqterm](../playing/terminal.md) has a map of it from above |
 
 ## What comes out differently
 

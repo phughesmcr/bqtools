@@ -194,9 +194,9 @@ What is said about the settings of FTEQW and DarkPlaces is shortened from their 
 | `v_suitcshift` | `1` | - | - | - | - | Controls the strength of envirosuit colour tints (gl\_polyblend must be enabled) |
 | `v_viewheight` | `0` | - | - | - | - |  |
 | `v_yshearing` | - | - | - | `0` | - | be all out of gum (set this to the maximum angle to allow Y shearing for - try values like 75) |
-| `view_cols` | - | - | - | - | `120` | The columns of `bqclient`'s picture in a terminal |
-| `view_maxfps` | - | - | - | - | `60` | The most frames a second in `bqclient` |
-| `view_rows` | - | - | - | - | `38` | The rows of `bqclient`'s picture |
+| `view_cols` | - | - | - | - | `120` | The columns of `bqterm`'s picture in a terminal |
+| `view_maxfps` | - | - | - | - | `60` | The most frames a second in `bqterm` |
+| `view_rows` | - | - | - | - | `38` | The rows of `bqterm`'s picture |
 | `viewsize` | `100` | `100` | `100` | `100` | `100` | The size of the view, and what the status bar leaves out |
 | `zoom_fov` | - | - | `30` | - | `30` | The field of view of `+zoom` |
 | `zoom_speed` | - | - | `8` | - | - | How fast the view zooms |

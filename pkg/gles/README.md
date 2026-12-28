@@ -1,6 +1,6 @@
 # gles
 
-Draws with the graphics card of a Linux system what [render](../render/README.md) draws in software, with OpenGL ES 3. It takes the same `World` and the same listing as [card](../card/README.md), which does this on a Mac.
+Draws with the graphics card of a Linux system what [render](../render/README.md) draws in software, with OpenGL ES 3. It takes the same `World` and the same listing as [metal](../metal/README.md), which does this on a Mac.
 
 **It has drawn with llvmpipe, Mesa's software driver, and through WSL with an RTX 4090 and the graphics of a Ryzen 9900X.** Nobody has tried it on a Linux desktop with a card, so if you have one, please tell us how it does. On the 4090 it's faster than `render` with smooth textures and at 4K. Without a card, `render` is the faster of the two. With Mesa's driver for WSL most tests of this package hang, though the game didn't.
 

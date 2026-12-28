@@ -9,7 +9,7 @@ How to play Quake and Hexen II with bqtools, from the first start on. First [get
 Three programs play the same games, and these pages are for all of them:
 
 - **bqwindow** plays in a window. The pages describe it where they don't name another.
-- **bqclient** plays [in a terminal](terminal.md), without a menu, sound, mouse or gamepad.
+- **bqterm** plays [in a terminal](terminal.md), without a menu, sound, mouse or gamepad.
 - **bqweb** plays [in a web page](browser.md), for one player.
 
 ## The first game

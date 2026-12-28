@@ -16,4 +16,4 @@ What each program is for. All but bqweb, which is a page, answer to `--help`.
 | [bqpack](bqpack.md) | Lists, unpacks and makes PAK, PK3 and WAD files |
 | [bqwindow](../playing/start.md) | Plays Quake and Hexen II in a window |
 | [bqweb](../playing/browser.md) | Plays them in a web page |
-| [bqclient](../playing/terminal.md) | Plays them in a terminal |
+| [bqterm](../playing/terminal.md) | Plays them in a terminal |
