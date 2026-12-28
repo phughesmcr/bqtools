@@ -18,4 +18,4 @@ for run in listing.runs {
 - **Depth is `Stand.nearness` divided by the distance ahead**, from 0 far away to 1. It needs 32-bit floats and a range from 0 to 1, or big levels flicker far away.
 - **What stays the same is only read again when it has changed.** `Listing.world_turn` and `Listing.level_turn` go up then.
 - **`Supply` knows which texels a card still lacks.** They come in batches from `world.textures.next`, each only once.
-- **For tests**, `strokes.count_others` counts the pixels of two pictures that aren't about the same, and `strokes.count_strange` leaves out those that only rounding decides. `render.random_stage` has scenes, and `render.drawn_bytes` what they should look like.
+- **For tests**, `strokes.Trial` has what every card is asked to draw, and what has to come out: `trial.check(seed, 20) { world, order => .. }` calls the block for each picture. `render.random_stage` has the scenes, and `render.drawn_bytes` what they should look like.
