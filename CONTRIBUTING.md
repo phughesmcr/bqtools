@@ -4,7 +4,7 @@ Bug reports and changes are welcome. This is also a project to learn Blood from,
 
 ## Before you send a change
 
-From the project's folder, all of these should pass. They cover every package, and GitHub runs them too:
+From the project's folder, all of these should pass. They cover every package. GitHub runs them too, all of them on Linux, and on a Mac those that draw or need one:
 
 ```bash
 blood pkg fetch
