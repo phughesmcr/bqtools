@@ -14,6 +14,7 @@ A version of repairs. We read most of the code again, and tried damaged and host
 - What a server can have waiting on your machine is limited by its size.
 - A short config can't take all of the memory any more, and a mod that sprays thousands of millions of particles doesn't stall the game.
 - A level for Hexen II that you drop alone on the web page finds its own game.
+- On an FTEQW server, the game notices that you're dead or have the axe in hand, and shows more than 255 of an ammunition.
 - A recording or a server that says you see through the world's eyes no longer stops the game, and neither does a title whose recordings are over at once.
 - In split screen, the first player keeps their place when another one starts a level for fewer.
 - A setting that's no number, as a mod can write it, no longer changes the window for ever or holds up the picture in a terminal.
