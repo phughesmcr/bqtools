@@ -1,5 +1,5 @@
 """Writes the name in `assets/bqtools.svg` as two letters, in the form that extract.py writes: 1 is the splash, and 2
-the letters on it. The splash is cut where the letters and the small line under them are, with a gap around them.
+the letters. The splash is cut where they are, with a gap around those on it and none around the Q in it.
 
 uv run --with fonttools --with skia-pathops python logo.py ../../assets/bqtools.svg logo.txt
 """
@@ -32,19 +32,18 @@ def moved(at, text):
     return at
 
 
-def shapes(e, at, fill="#000", masked=False):
-    """Every path under `e`, with its colour and whether the mask cuts it."""
-    at, fill = moved(at, e.get("transform")), e.get("fill", fill)
-    masked = masked or e.get("mask") is not None
+def shapes(e, at):
+    """Every path under `e`."""
+    at = moved(at, e.get("transform"))
     if e.tag == NS + "use":
-        yield from shapes(named[e.get("href")[1:]], at, fill, masked)
+        yield from shapes(named[e.get("href")[1:]], at)
     elif e.tag == NS + "path":
         path = pathops.Path()
         parse_path(e.get("d"), TransformPen(path.getPen(allow_open_paths=False), at))
-        yield path, fill, masked
+        yield path
     elif e.tag in (NS + "g", NS + "svg"):
         for child in e:
-            yield from shapes(child, at, fill, masked)
+            yield from shapes(child, at)
 
 
 def join(paths):
@@ -64,19 +63,16 @@ def cut(a, b):
 start = Identity.scale(1, -1)
 drawn = [group for group in root if group.tag == NS + "g"]
 splat_at = moved(start, drawn[0].get("transform"))
-all_shapes = list(shapes(drawn[0], start))
-holes = join(p for p, fill, _ in (s for e in named["q"] if e.get("fill") is None for s in shapes(e, splat_at)))
+q = join(p for e in named["q"] if e.get("fill") is None for p in shapes(e, splat_at))
 letter_groups = [g for g in drawn[1] if g.tag == NS + "g"]
-letters = join(p for p, _, _ in shapes(letter_groups[0], start))
-line = join(p for p, _, _ in shapes(letter_groups[1], start))
+letters = join(shapes(letter_groups[0], start))
+line = join(shapes(letter_groups[1], start))
 fat = pathops.Path(letters)
 fat.stroke(8, pathops.LineCap.ROUND_CAP, pathops.LineJoin.ROUND_JOIN, 4)
 fat.convertConicsToQuads()
 fat = join([fat, letters, line])
-drop = join(p for p, fill, _ in all_shapes if fill == "#dc1f3a")
-splat = join(p for p, fill, _ in all_shapes if fill != "#dc1f3a")
-splat = cut(cut(cut(splat, drop), holes), fat)
-letters = join([letters, cut(cut(drop, holes), fat)])
+splat = cut(cut(join(shapes(drawn[0], start)), q), fat)
+letters = join([letters, q])
 
 with open(sys.argv[2], "w") as f:
     for number, path in enumerate([splat, letters], 1):
