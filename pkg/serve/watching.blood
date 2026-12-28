@@ -20,7 +20,7 @@ priv const LAST_NUMBER: u8 = 31
 /// Nobody can fly further than this from the middle, in units. No level gets there.
 priv const EDGE: f32 = 1_048_576.0
 
-/// What the seat of somebody who watches has to remember besides.
+/// What the `World` of somebody who watches has to remember besides.
 struct Watch {
     /// The place in the list of players.
     number: u8
@@ -41,7 +41,7 @@ pub struct Watcher {
 pub fn Service.watchers(s: Service) -> Vec<Watcher> {
     let watchers: Vec<Watcher> = []
     for seat in s.seats {
-        if seat.watch is .Some(watch) && s.host.address_of(seat.player) is .Some(address) {
+        if seat.watch() is .Some(watch) && s.host.address_of(seat.player) is .Some(address) {
             watchers.push(Watcher { number: watch.number, name: watch.name.clone(), address })
         }
     }
@@ -62,7 +62,7 @@ pub fn Service.find_watcher(s: Service, who: str) -> Option<Watcher> {
 fn Service.dismiss_watcher(
     mut s: Service, mut server: qcserver.Server, number: u8, reason: str
 ) needs { qcvm.Console } {
-    if s.seats.find_index({ seat => seat.watch is .Some(watch) && watch.number == number }) is .Some(i) {
+    if s.seats.find_index({ seat => seat.watch() is .Some(watch) && watch.number == number }) is .Some(i) {
         s.show_out(mut server, i, reason)
     }
 }
@@ -81,12 +81,9 @@ fn Service.admit_watcher(
     mut s: Service, server: qcserver.Server, player: u64, info: words.Info, extras: qw.Extras, now: u64
 ) {
     let number = LAST_NUMBER
-    while s.seats.any({ seat => seat.watch is .Some(other) && other.number == number }) { number -= 1 }
-    let seat = Seat.for_world(player, qcvm.WORLD, info, extras, now)
-    seat.watch = .Some(Watch {
-        number, name: server.free_name(qcvm.WORLD, words.text_of(plain(info.get(b"name") ?? b"unnamed")))
-    })
-    s.seats.push(seat)
+    while s.seats.any({ seat => seat.watch() is .Some(other) && other.number == number }) { number -= 1 }
+    let name = server.free_name(qcvm.WORLD, words.text_of(plain(info.get(b"name") ?? b"unnamed")))
+    s.seats.push(Seat.for_world(player, qcvm.WORLD, info, extras, now, .Some(Watch { number, name })))
     if s.host.address_of(player) is .Some(address) { s.log.push("somebody comes to watch from ${address.text()}") }
 }
 
@@ -97,11 +94,12 @@ fn Service.show_around(
     let (origin, angles) = if start_of(server)? is .Some(e) {
         (server.vm.vector(e, .Origin)?, server.vm.vector(e, .Angles)?)
     } else { (vec.ZERO, vec.ZERO) }
-    let .Some(watch) = s.seats[i].watch.take() else { return }
-    watch.body = movement.Body { origin, kind: .Spectator }
-    watch.follows = .None
+    s.seats[i].with_watch { mut watch =>
+        watch.body = movement.Body { origin, kind: .Spectator }
+        watch.follows = .None
+    }
+    let watch = s.seats[i].watch() ?? return
     let (name, entry) = (watch.name.clone(), watch.entry())
-    s.seats[i].watch = .Some(watch)
     s.seats[i].enter(s.opening, Past.of(server), s.translation)
     s.seats[i].sure.add(.Turn { angles })
     s.tell_worlds(entry)
@@ -134,7 +132,7 @@ priv fn Service.tell_worlds(mut s: Service, message: qw.Message) {
 
 /// Tells somebody new who watches.
 fn Service.list_watchers(mut s: Service, i: u64) {
-    let entries = [watch.entry() for seat in s.seats if seat.is_inside() && seat.watch is .Some(watch)]
+    let entries = [watch.entry() for seat in s.seats if seat.is_inside() && seat.watch() is .Some(watch)]
     for entry in entries { s.seats[i].sure.say(entry) }
 }
 
@@ -156,8 +154,7 @@ priv enum WatchVerb {
 fn Service.obey_watcher(
     mut s: Service, mut server: qcserver.Server, i: u64, line: console.Line
 ) needs { qcvm.Console } fails { qcvm.Fault.Kind } {
-    let .Some(watch) = s.seats[i].watch else { return }
-    let name = watch.name.clone()
+    let name = (s.seats[i].watch() ?? return).name.clone()
     let said = qcserver.said_in(line, 1)
     let is_playing = s.seats[i].stage is .Playing
     match WatchVerb.from_name(line.verb) {
@@ -166,7 +163,7 @@ fn Service.obey_watcher(
         }
         .Some(.SayTeam) => if is_playing && !said.is_empty() {
             for seat in mut s.seats {
-                if seat.watch is .Some(_) { seat.hear(qcserver.spoken("[SPEC] ($name): ", said)) }
+                if seat.watch() is .Some(_) { seat.hear(qcserver.spoken("[SPEC] ($name): ", said)) }
             }
         }
         // Players count from 0 here.
@@ -179,25 +176,28 @@ fn Service.obey_watcher(
 }
 
 priv fn Service.rename_watcher(mut s: Service, server: qcserver.Server, i: u64, wanted: str) {
-    let .Some(watch) = s.seats[i].watch.take() else { return }
     let name = server.free_name(qcvm.WORLD, wanted)
-    let is_new = watch.name != name
-    watch.name = name
-    let entry = watch.entry()
-    s.seats[i].watch = .Some(watch)
-    if is_new && s.seats[i].is_inside() { s.tell_worlds(entry) }
+    let watch = s.seats[i].watch() ?? return
+    if watch.name == name { return }
+    let entry = listing(watch.number, words.bytes_of(name), .Watching)
+    s.seats[i].with_watch { mut watch => watch.name = name.clone() }
+    if s.seats[i].is_inside() { s.tell_worlds(entry) }
 }
 
 /// Sees through the eyes of a player from now on, or of nobody.
 priv fn Seat.follow(mut seat: Seat, server: qcserver.Server, player: Option<u32>) {
-    let .Some(watch) = seat.watch.take() else { return }
-    watch.follows = .None
+    let whom: Option<qcvm.Entity> = .None
     if player is .Some(number) && number < MOST_WATCHERS.to_u32() {
         let e = qcvm.Entity { index: number + 1 }
         // Their machine may ask before the player has loaded the level.
-        if server.find_client(e) is .Some(_) { watch.follows = .Some(e) } else { seat.print("Nobody plays there\n") }
+        if server.find_client(e) is .Some(_) { whom = .Some(e) } else { seat.print("Nobody plays there\n") }
     }
-    seat.watch = .Some(watch)
+    seat.with_watch { mut watch => watch.follows = whom }
+}
+
+/// Changes what there's to know of somebody who watches, and does nothing for any other.
+priv fn Seat.with_watch(mut seat: Seat, step: (mut Watch) -> ()) {
+    slot.change(mut seat.world) { mut world => slot.change(mut world.watch) { mut watch => step(mut watch) } }
 }
 
 /// Whether what happens in the game is for this watcher too. What a player hears alone, whoever follows them hears as
@@ -224,21 +224,23 @@ priv layer Nowhere: movement.Space {
 
 /// Flies as the watcher's machine says. How fast makes no difference to anybody, so nobody counts the time.
 fn Seat.fly(mut seat: Seat, moves: qw.Moves, lost: u32, now: u64) {
-    let (.Some(watch), .Some(world)) = (seat.watch.take(), seat.world.take()) else { return }
-    let body = watch.body
-    for step in moves.steps[2 - std.num.min(lost, 2).to_u64()..] {
-        body = provide { Nowhere } { body.after(step, world.rules) }
+    seat.with_world { seat, world =>
+        let rules = world.rules
+        slot.change(mut world.watch) { mut watch =>
+            let body = watch.body
+            for step in moves.steps[2 - std.num.min(lost, 2).to_u64()..] {
+                body = provide { Nowhere } { body.after(step, rules) }
+            }
+            watch.settle(body)
+        }
+        world.loss = moves.loss
+        seat.moved = now
     }
-    watch.settle(body)
-    world.loss = moves.loss
-    seat.moved = now
-    seat.world = .Some(world)
-    seat.watch = .Some(watch)
 }
 
 /// Puts the watcher where their machine wants them. Those that follow a player do that all the time.
 fn Seat.go_to(mut seat: Seat, origin: vec.Vec3) {
-    slot.change(mut seat.watch) { mut watch => watch.settle(movement.Body { origin, ..watch.body }) }
+    seat.with_watch { mut watch => watch.settle(movement.Body { origin, ..watch.body }) }
 }
 
 /// Stays where they were if the new place is none.

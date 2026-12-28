@@ -97,7 +97,7 @@ pub fn Service.count_places(mut s: Service, server: qcserver.Server) {
 fn Service.has_seat(s: Service, e: qcvm.Entity) -> bool { s.seats.any { seat => seat.entity == e } }
 
 /// How many players are on other machines.
-pub fn Service.guest_count(s: Service) -> u64 { s.seats.count { seat => seat.watch is .None } }
+pub fn Service.guest_count(s: Service) -> u64 { s.seats.count { seat => seat.watch() is .None } }
 
 /// How many seconds go by until an answer is here from a player on another machine.
 pub fn Service.delay_of(s: Service, e: qcvm.Entity) -> Option<f32> {
@@ -137,15 +137,12 @@ pub fn Service.enter(mut s: Service, server: qcserver.Server, level: str, now: u
     s.count_places(server)
     for seat in mut s.seats {
         // Those who come just now don't know of any other level.
-        if !(seat.stage is .Waiting) {
+        if !(seat.stage is .Waiting | .Invited) {
             seat.sure.add(.Command {
                 text: if seat.world is .Some(_) { b"changing\nreconnect\n".to_vec() } else { b"reconnect\n".to_vec() }
             })
         }
-        // One with QuakeWorld's protocol asks for the new level.
-        seat.stage = .Waiting { until: if seat.world is .Some(_) { .None } else { .Some(now + FORGETS_AFTER) } }
-        seat.turned = 0.0
-        seat.is_fresh = false
+        seat.stage = if seat.world is .Some(_) { .Invited } else { .Waiting { until: now + FORGETS_AFTER } }
         for portion in move seat.sure.take() { s.host.send(seat.player, portion) }
     }
 }
@@ -237,7 +234,7 @@ pub fn Service.hear(mut s: Service, mut server: qcserver.Server, now: u64) needs
     }
     for seat in mut s.seats {
         // Nothing pulls at somebody who only watches.
-        if seat.watch is .Some(_) { continue }
+        if seat.watch() is .Some(_) { continue }
         if seat.world is .Some(_) {
             s.failures.append_move(seat.idle(mut server, now))
         } else {
@@ -273,11 +270,10 @@ priv fn said_by(info: words.Info) -> words.Info {
 
 /// Empties the place of a player who is gone.
 priv fn Service.empty(mut s: Service, mut server: qcserver.Server, player: u64, reason: str) needs { qcvm.Console } {
-    let .Some(seat) = s.seats.find { seat => seat.player == player } else { return }
+    let i = s.seats.find_index { seat => seat.player == player } ?? return
+    let seat = s.seats.remove(i) ?? return
+    if seat.watch() is .Some(gone) { return s.see_off(mut server, gone, seat.is_inside(), reason) }
     let e = seat.entity
-    let (watch, was_inside) = (seat.watch.clone(), seat.is_inside())
-    s.seats.retain { seat => seat.player != player }
-    if watch is .Some(gone) { return s.see_off(mut server, gone, was_inside, reason) }
     defer server.set_program(e, false)
     if server.find_client(e) is .Some(client) { s.log.push("${client.name} is gone: $reason") }
     try { server.leave_game(e)? } catch {
@@ -322,7 +318,7 @@ priv fn Service.follow(
             .Moves(_) if has_moved => {}
             .Moves(moves) => {
                 has_moved = true
-                if s.seats[i].watch is .Some(_) {
+                if s.seats[i].watch() is .Some(_) {
                     if s.seats[i].stage is .Playing { s.seats[i].fly(moves, arrival.lost, now) }
                 } else {
                     s.failures.append_move(s.seats[i].walk(mut server, moves, arrival.lost, now))
@@ -360,7 +356,7 @@ priv fn Service.obey(mut s: Service, mut server: qcserver.Server, i: u64, text: 
         match (Verb.from_name(line.verb), s.seats[i].stage) {
             (.Some(.Prespawn), .Loading) => s.seats[i].settle(s.opening)
             (.Some(.Spawn), .Settling) => s.bring_in(mut server, i)?
-            (.Some(.Begin), .Entered) => s.seats[i].stage = .Playing
+            (.Some(.Begin), .Entered) => s.seats[i].begin()
             // Twice, or too late, or for the last level.
             (.Some(.Prespawn | .Spawn | .Begin), _) => {}
             (.Some(.Ping), _) => s.seats[i].print(s.pings(server))
@@ -371,7 +367,7 @@ priv fn Service.obey(mut s: Service, mut server: qcserver.Server, i: u64, text: 
                     // That's for us, and not for the game.
                     if line.word(1) == qw.PLAYER_IS { return }
                 }
-                if s.seats[i].watch is .Some(_) { return s.obey_watcher(mut server, i, line)? }
+                if s.seats[i].watch() is .Some(_) { return s.obey_watcher(mut server, i, line)? }
                 if s.logs_talk && line.verb == "say" && server.find_client(e) is .Some(client) {
                     s.log.push("${client.name}: ${readable(qcserver.said_in(line, 1))}")
                 }
@@ -388,7 +384,7 @@ priv fn Service.bring_in(
     mut s: Service, mut server: qcserver.Server, i: u64
 ) needs { qcvm.Console } fails { qcvm.Fault.Kind } {
     let e = s.seats[i].entity
-    if s.seats[i].watch is .Some(_) { s.show_around(mut server, i)? } else {
+    if s.seats[i].watch() is .Some(_) { s.show_around(mut server, i)? } else {
         server.put_client(e)?
         if s.seats[i].world is .Some(_) { server.expect_steps(e)? }
         s.seats[i].enter(s.opening, Past.of(server), s.translation)
@@ -404,7 +400,7 @@ priv fn Service.obey_world(
     let is_current = line.number(1) == s.count.to_f32()
     let after = line.number(2).to_u32_sat()
     match (verb, s.seats[i].stage) {
-        (.New, .Waiting | .Loading | .Settling) => {
+        (.New, .Invited | .Loading | .Settling) => {
             s.note_rules(server)
             s.seats[i].run_program(mut server, false)
             s.seats[i].greet_world(s.opening, server, s.host.info(), s.folder, s.count, s.program)?
@@ -425,7 +421,7 @@ priv fn Service.obey_world(
             s.seats[i].stage = .Settling
         }
         (.Spawn, .Settling) if is_current => s.bring_in(mut server, i)?
-        (.Begin, .Entered) if is_current => s.seats[i].stage = .Playing
+        (.Begin, .Entered) if is_current => s.seats[i].begin()
         (.Download, _) => s.take_wish(i, line.word(1))
         // FTEQW asks early, to show how much is still to come. It hears the size with the file.
         (.AskSize, _) => {}
@@ -514,7 +510,7 @@ pub fn Service.tell(
             for entity in flashes { seat.flash(entity) }
         } else if seat.is_due(s.host, now) { seat.greet(s.opening, info) }
         for portion in move seat.sure.take() { s.host.send(seat.player, portion) }
-        seat.is_fresh = false
+        seat.end_frame()
     }
     // Whoever's head turns should hear of it before the frame in which it has.
     s.host.tick(now)
@@ -534,7 +530,11 @@ priv fn Service.answer_worlds(mut s: Service, mut server: qcserver.Server, now: 
     for seat in mut s.seats {
         let .Some(world) = seat.world.take() else { continue }
         if world.is_ready(now) {
-            let viewer: Option<Viewer> = if seat.is_inside() { (try seat.look(mut server)).ok() } else { .None }
+            let viewer: Option<Viewer> = if seat.is_inside() {
+                (try world.look(mut server, seat.entity)).ok()
+            } else {
+                .None
+            }
             if viewer is .Some(seen) {
                 world.tell_numbers(s.opening, server, seen, mut seat.sure) ?? {}
                 world.half.tell_stats(server, seat.entity, mut seat.sure) ?? {}
