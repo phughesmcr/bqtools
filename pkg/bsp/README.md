@@ -6,6 +6,7 @@ The formats of levels for Quake, Hexen II, Half-Life and Quake II. It takes byte
 let level = bsp.Level.from_bytes(bytes)?    // every table, as lists to read or change
 for entity in bsp.read_entities(level.entity_text()).list {
     entity.get("_color")                    // the value of a key, or `None`
+    bsp.read_vec3(entity.get("origin") ?? [])    // its first three numbers, with 0 for those that are missing
 }
 level.set_entity_text(bsp.entities_text(list))
 level.textures.get(3)                       // a texture's name, size and pictures, or `None`
