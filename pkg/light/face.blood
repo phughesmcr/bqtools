@@ -23,6 +23,15 @@ pub struct FaceLight {
     priv has_ways: bool = false
 }
 
+/// How light gets to places that may have some already.
+@derive(Copy, Eq)
+enum Gain {
+    /// On top of what they have.
+    Added
+    /// As much as they lack, so that they have this much at least.
+    AtLeast
+}
+
 /// The light of all lamps with one style.
 @derive(Eq, Show)
 pub struct Layer {
@@ -49,11 +58,11 @@ pub fn Scene.light_face(s: Scene, l: bsp.Level, face: u64) -> FaceLight {
     let rays = Rays {}
     if !keys.ignores_lamps { s.add_light(l, patch, mut rays, mut light) }
     if keys.least.brightness > 0.0 && !keys.without_least.contains(words.lower(texture_name(l, face))) {
-        light.raise(keys.least.times(s.customs.least_unit), patch.left(s.least_dirt), 0, s.adds_least)
+        light.raise(keys.least.times(s.customs.least_unit), patch.left(s.least_dirt), 0, s.least_gain)
     }
     if keys.filled is .Some(_) { s.fill(l, patch, mut rays, mut light) }
     if s.lit_panels.lookup(face.to_u32()) is .Some(own) {
-        light.raise(own.least, [1.0 for _ in patch.grid.places], own.style, s.adds_least)
+        light.raise(own.least, [1.0 for _ in patch.grid.places], own.style, s.least_gain)
     }
     if face < s.shining.len() && s.shining[face] != vec.ZERO {
         light.glow(s.shining[face], patch.grid.places.len(), s.shining_styles.lookup(face.to_u32()) ?? 0)
@@ -133,10 +142,9 @@ priv fn Scene.take_light(s: Scene, p: Patch, mut r: Rays, mut light: FaceLight) 
 }
 
 /// Sees to it that each place has the least light of its model or of the world, but for what dirt leaves of it.
-fn FaceLight.raise(mut f: FaceLight, least: Least, left: [f32], style: u8 = 0, is_added: bool = false) {
+fn FaceLight.raise(mut f: FaceLight, least: Least, left: [f32], style: u8 = 0, gain: Gain = .AtLeast) {
     let amounts = [least.brightness * share for share in left]
-    let .Some(at) = f.layer_for(style, amounts, .Bqlight) else { return }
-    if is_added { f.layers[at].add(least.colour, amounts, []) } else { f.layers[at].raise(least.colour, amounts) }
+    if f.layer_for(style, amounts, .Bqlight) is .Some(at) { f.layers[at].take(gain, least.colour, amounts, []) }
 }
 
 /// Adds what a face that shines gives itself.
@@ -226,45 +234,44 @@ fn Scene.add_lamps(s: Scene, sources: Sources, p: Patch, mut r: Rays, mut light:
 /// Adds what's left of a lamp's light once it has been traced.
 fn Scene.add_lamp(s: Scene, lamp: Lamp, p: Patch, r: Rays, mut light: FaceLight) {
     let .Some(at) = light.layer_for(lamp.style, r.amounts, s.standard) else { return }
-    let is_least = lamp.falloff == .Minimum && !s.adds_least
+    let gain: Gain = if lamp.falloff == .Minimum { s.least_gain } else { .Added }
     if lamp.slide is .Some(slide) {
-        light.add_tinted(at, r, tint_places(s.pictures, lamp, slide, p.grid.places), is_least)
+        light.add_tinted(at, r, tint_places(s.pictures, lamp, slide, p.grid.places), gain)
         return
     }
-    if !r.tints.is_empty() { light.add_tinted(at, r, Vec.filled(r.amounts.len(), lamp.colour), is_least); return }
-    if is_least {
-        light.layers[at].raise(lamp.colour, r.amounts)
-    } else {
-        light.layers[at].add(lamp.colour, r.amounts, r.ways)
-    }
-    light.add_switched(r, lamp.colour, is_least)
+    if !r.tints.is_empty() { light.add_tinted(at, r, Vec.filled(r.amounts.len(), lamp.colour), gain); return }
+    light.layers[at].take(gain, lamp.colour, r.amounts, r.ways)
+    light.add_switched(r, lamp.colour, gain)
 }
 
 /// Adds light with another colour at each place, which glass can change once more.
-priv fn FaceLight.add_tinted(mut f: FaceLight, at: u64, r: Rays, colours: [vec.Vec3], is_least: bool = false) {
+priv fn FaceLight.add_tinted(mut f: FaceLight, at: u64, r: Rays, colours: [vec.Vec3], gain: Gain = .Added) {
     let tints = [if r.tints.is_empty() { colours[i] } else { times(colours[i], r.tints[i]) } for i in 0..colours.len()]
-    f.layers[at].add_each(tints, r.amounts, r.ways, is_least)
+    f.layers[at].take_each(gain, tints, r.amounts, r.ways)
     for x in r.switched {
         if f.layer_for(x.style, x.amounts, .Bqlight) is .Some(other) {
-            f.layers[other].add_each(tints, x.amounts, r.ways, is_least)
+            f.layers[other].take_each(gain, tints, x.amounts, r.ways)
         }
     }
 }
 
-priv fn Layer.add_each(mut y: Layer, tints: [vec.Vec3], amounts: [f32], ways: [vec.Vec3], is_least: bool) {
+priv fn Layer.take_each(mut y: Layer, gain: Gain, tints: [vec.Vec3], amounts: [f32], ways: [vec.Vec3]) {
     for i in 0..tints.len() {
         let light = tints[i].scale(amounts[i])
-        if is_least { y.lift(i, light); continue }
-        y.samples[i] = y.samples[i].add(light)
-        y.count_way(i, ways, brightest(tints[i]) * amounts[i])
+        match gain {
+            .Added => {
+                y.samples[i] = y.samples[i].add(light)
+                y.count_way(i, ways, brightest(tints[i]) * amounts[i])
+            }
+            .AtLeast => y.lift(i, light)
+        }
     }
 }
 
 /// Puts the light that shadows took into the layers of the styles that switch them.
-priv fn FaceLight.add_switched(mut f: FaceLight, r: Rays, colour: vec.Vec3, is_least: bool = false) {
+priv fn FaceLight.add_switched(mut f: FaceLight, r: Rays, colour: vec.Vec3, gain: Gain = .Added) {
     for x in r.switched {
-        let .Some(at) = f.layer_for(x.style, x.amounts, .Bqlight) else { continue }
-        if is_least { f.layers[at].raise(colour, x.amounts) } else { f.layers[at].add(colour, x.amounts, r.ways) }
+        if f.layer_for(x.style, x.amounts, .Bqlight) is .Some(at) { f.layers[at].take(gain, colour, x.amounts, r.ways) }
     }
 }
 
@@ -287,6 +294,14 @@ priv fn FaceLight.layer_for(mut f: FaceLight, style: u8, amounts: [f32], standar
     if f.layers.find_index({ layer => layer.style == style }) is .Some(at) { return .Some(at) }
     if standard == .Light && !f.has_room(amounts) { return .None }
     .Some(layer_of(mut f.layers, style, amounts.len(), f.has_ways))
+}
+
+/// Gives light of one colour to each place. The ways that it comes from only count for what's added.
+priv fn Layer.take(mut y: Layer, gain: Gain, colour: vec.Vec3, amounts: [f32], ways: [vec.Vec3]) {
+    match gain {
+        .Added => y.add(colour, amounts, ways)
+        .AtLeast => y.raise(colour, amounts)
+    }
 }
 
 /// Adds light to each place, which comes from these `ways`, or from nowhere.
