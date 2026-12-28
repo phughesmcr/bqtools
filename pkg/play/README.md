@@ -75,18 +75,18 @@ These are from FTEQW, where no other engine is named. [bqwindow](../../docs/play
 - `r_shadows` draws a soft round spot, which gets fainter as a thing goes up. QuakeSpasm lays the monster's shape on the floor. Things on a lift have none.
 - `r_lerpmodels` is that of QuakeSpasm: with 1, the flash of a gun is there at once, and `r_nolerp_list` has the models that it lists. FTEQW knows Quake's own weapons by their names, and lets those corners jump that would go too far.
 - `r_showtris` shows the faces that the level's compiler made, and not the triangles of a graphics card. `r_showbboxes` has a colour for what a box does. `r_speeds` shows in a corner, and not in the console.
-- `pointfile` draws red dots, 8 units apart, and the same command takes them away. It reads Quake II's `.lin` files too.
+- `pointfile` draws red dots, 8 units apart, until the next level, or until `pointfile` finds no file any more. It reads Quake II's `.lin` files too.
 
 **The game**
 
 - It runs in 72 frames a second, as in QuakeSpasm, however many pictures there are. FTEQW has as many frames as pictures.
 - `cl_forwardspeed` and its like are the speed of running if they're over 200, and of walking otherwise. Quake's menu writes 400 for a player who always runs. In other engines Shift then doubles it.
-- The game [saves by itself](session/autosave.blood) when nobody fights, as in Ironwail. FTEQW does every five minutes. `sv_autoload` is only on or off, and `restart` always goes to the start of the level.
+- The game [saves by itself](session/autosave.blood) when nobody fights, as in Ironwail. FTEQW does every five minutes. `sv_autoload` is only on or off, and `restart` goes to the start of the level unless you're dead.
 - A setting that you keep with `seta` stays when you load a save, but for `skill` and the other rules of a game.
 
 **The status bar and the texts**
 
-- The bar is as large as the window allows in whole steps. FTEQW stretches it by any factor. `viewsize` begins at 100.
+- The bar grows with the window in whole steps. FTEQW stretches it by any factor. `viewsize` begins at 100.
 - With `cl_sbar 0` only the ground is gone. FTEQW moves the weapons to the edge of the screen too.
 - In Dissolution of Eternity, plasma and multi-rockets have the pictures that are drawn for them. Id's code and FTEQW swap them.
 - `^h` makes a letter darker, where FTEQW makes it see-through, and nothing blinks. A long text in the middle gets smaller letters until it fits.

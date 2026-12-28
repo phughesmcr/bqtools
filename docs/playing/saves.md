@@ -6,7 +6,7 @@ How to save a game, what the game saves by itself, and how to record a game and 
 
 ## Saved games
 
-F6 saves as `quick` and F9 loads that. The menu has twelve more places, and `save NAME` and `load NAME` in the console take any name. A save has everyone who plays at your machine. You can't save while somebody plays from another one, or while a player is dead.
+F6 saves as `quick` and F9 loads that. The menu has twelve more places, and `save NAME` and `load NAME` in the console take any name. A save has everyone who plays at your machine. You can't save while somebody plays from another one, or while every player at your machine is dead.
 
 The game also saves by itself, as `auto-LEVEL`, about every half a minute. It waits until you stand still and haven't fought for three seconds. After a death, fire takes you to the newest save of the level, or to its start if there's none.
 
