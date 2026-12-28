@@ -6,35 +6,30 @@ pub bundle Cards = { metal.System, gles.System }
 
 pub bundle LiveCards = { metal.Live, gles.Live }
 
-/// Why a card doesn't draw.
-priv struct Refused { why: str }
+/// The card at work.
+linear enum Card { Metal(metal.Card), Gles(gles.Card) }
 
-priv fn on_metal<T>(move result: Result<T, metal.Error>) -> T fails { Refused } {
-    try { (move result)? } catch { error => fail Refused { why: error.message() } }
+priv fn Card.close(move c: Card) needs { Cards } {
+    match move c {
+        .Metal(one) => one.close()
+        .Gles(one) => one.close()
+    }
 }
 
-priv fn on_gles<T>(move result: Result<T, gles.Error>) -> T fails { Refused } {
-    try { (move result)? } catch { error => fail Refused { why: error.message() } }
-}
-
-/// The card at work, or none, and the list of what it draws. Both belong together from the first frame to the last.
+/// The card, if one draws, and the list of what it draws. Both belong together from the first frame to the last.
 linear struct Painter {
-    priv metal: Vec<metal.Card>
-    priv gles: Vec<gles.Card>
+    priv card: Option<Card>
     priv listing: render.Listing
     /// What `vid_renderer` was when that was decided.
     priv wish: Option<str> = .None
 }
 
 /// Nobody at work yet. `Painter.is_ready` sees to that.
-fn Painter.new() -> Painter {
-    Painter { metal: Vec.new_linear(), gles: Vec.new_linear(), listing: render.Listing.new() }
-}
+fn Painter.new() -> Painter { Painter { card: .None, listing: render.Listing.new() } }
 
 fn Painter.close(move p: Painter) needs { Cards } {
-    let Painter { metal, gles, .. } = move p
-    metal.drain_with { move one => one.close() }
-    gles.drain_with { move one => one.close() }
+    let Painter { card, .. } = move p
+    if move card is .Some(one) { one.close() }
 }
 
 /// Whether a card draws. When the setting has changed, it's set to work, or sent away. If it can't start, the console
@@ -48,23 +43,23 @@ priv fn Painter.is_ready(mut p: Painter, mut s: play.Session, now: f64) -> bool 
         p.wish = .Some(move setting)
         let is_mac = std.os.target() is .MacOs
         if drawer == .Card || drawer == .Any && is_mac {
-            if (try p.start(is_mac)) is .Err(error) && drawer == .Card { s.tell_no_card(error.why, now) }
+            if (try p.start(is_mac)) is .Err(error) && drawer == .Card { s.tell_no_card(error.message(), now) }
         }
     }
-    !p.metal.is_empty_linear() || !p.gles.is_empty_linear()
+    p.card.is_some()
 }
 
-priv fn Painter.start(mut p: Painter, is_mac: bool) needs { Cards } fails { Refused } {
-    if is_mac {
-        p.metal.push_linear(try { metal.Card.open()? } catch { e => fail Refused { why: e.message() } })
-    } else {
-        p.gles.push_linear(try { gles.Card.open()? } catch { e => fail Refused { why: e.message() } })
-    }
+priv fn Painter.start(mut p: Painter, is_mac: bool) needs { Cards } fails { strokes.Error } {
+    p.use(if is_mac { .Metal(metal.Card.open()?) } else { .Gles(gles.Card.open()?) })
 }
 
 priv fn Painter.stop(mut p: Painter) needs { Cards } {
-    std.mem.replace(mut p.metal, Vec.new_linear()).drain_with { move one => one.close() }
-    std.mem.replace(mut p.gles, Vec.new_linear()).drain_with { move one => one.close() }
+    if p.card.take() is .Some(card) { card.close() }
+}
+
+/// Has this card draw from now on.
+priv fn Painter.use(mut p: Painter, move card: Card) needs { Cards } {
+    if std.mem.replace(mut p.card, .Some(move card)) is .Some(old) { old.close() }
 }
 
 /// Draws the views of all these players in one picture of that size, and returns which of them show. If somebody else
@@ -78,7 +73,7 @@ fn Painter.paint(
         .Ok(shown) => .Some(shown)
         .Err(error) => {
             p.stop()
-            s.tell_no_card(error.why, now)
+            s.tell_no_card(error.message(), now)
             .None
         }
     }
@@ -86,40 +81,44 @@ fn Painter.paint(
 
 /// The texture with the last picture, unless the bytes have it.
 fn Painter.picture(p: Painter) -> Option<u64> {
-    if p.metal.is_empty_linear() { return .None }
-    .Some(p.metal.view_linear()[0].picture())
+    if p.card is .Some(.Metal(one)) { .Some(one.picture()) } else { .None }
 }
 
 /// Has the card that's there draw all views there are, and returns which players have any.
 priv fn Painter.show(
     mut p: Painter, mut s: play.Session, places: [Place], width: u64, height: u64, now: f64, mut bytes: Vec<u8>
-) -> Vec<bool> needs { std.sys.Fs, std.tasks.Tasks, Cards } fails { Refused } {
+) -> Vec<bool> needs { std.sys.Fs, std.tasks.Tasks, Cards } fails { strokes.Error } {
     let (samples, anisotropy) = s.card_quality()
+    let quality = strokes.Quality { samples, anisotropy }
     let tones: Vec<Option<render.Tone>> = []
-    if (try p.metal.pop_linear()) is .Ok(one) {
-        defer p.metal.push_linear(move one)
-        on_metal(try one.set_quality(metal.Quality { samples, anisotropy }))?
-        on_metal(try one.begin(width, height))?
-        for place in places {
-            let tone = s.for_seat(place.seat) { mut s =>
-                try add_to_metal(mut one, mut s, mut p.listing, place.area, now)
-            } ?? .Ok(.None)
-            tones.push(on_metal(tone)?)
+    match move p.card.take() {
+        .Some(.Metal(one)) => {
+            defer p.use(.Metal(move one))
+            one.set_quality(quality)?
+            one.begin(width, height)?
+            for place in places {
+                let tone = s.for_seat(place.seat) { mut s =>
+                    try add_to_metal(mut one, mut s, mut p.listing, place.area, now)
+                } ?? .Ok(.None)
+                tones.push((move tone)?)
+            }
+            let parts = parts_of(tones, places)
+            if !parts.is_empty() { one.finish(parts)? }
         }
-        let parts = parts_of(tones, places)
-        if !parts.is_empty() { on_metal(try one.finish(parts))? }
-    } else if (try p.gles.pop_linear()) is .Ok(one) {
-        defer p.gles.push_linear(move one)
-        one.set_quality(gles.Quality { samples, anisotropy })
-        one.begin(width, height)
-        for place in places {
-            let tone = s.for_seat(place.seat) { mut s =>
-                try add_to_gles(mut one, mut s, mut p.listing, place.area, now)
-            } ?? .Ok(.None)
-            tones.push(on_gles(tone)?)
+        .Some(.Gles(one)) => {
+            defer p.use(.Gles(move one))
+            one.set_quality(quality)
+            one.begin(width, height)
+            for place in places {
+                let tone = s.for_seat(place.seat) { mut s =>
+                    try add_to_gles(mut one, mut s, mut p.listing, place.area, now)
+                } ?? .Ok(.None)
+                tones.push((move tone)?)
+            }
+            let parts = parts_of(tones, places)
+            if !parts.is_empty() { one.finish(parts, mut bytes)? }
         }
-        let parts = parts_of(tones, places)
-        if !parts.is_empty() { on_gles(try one.finish(parts, mut bytes))? }
+        .None => {}
     }
     [tone is .Some(_) for tone in tones]
 }
@@ -131,7 +130,7 @@ priv const TEXELS_AT_ONCE: u64 = 1 << 22
 /// If the map shows, there's nothing.
 priv fn add_to_metal(
     mut one: metal.Card, mut s: play.Session, mut listing: render.Listing, room: render.Area, now: f64
-) -> Option<render.Tone> needs { std.sys.Fs, std.tasks.Tasks, Cards } fails { metal.Error } {
+) -> Option<render.Tone> needs { std.sys.Fs, std.tasks.Tasks, Cards } fails { strokes.Error } {
     let .Some(views) = s.start_views(1.0, now) else { return .None }
     for i in 0..views.count {
         let area = s.list_view(views, i, room.width, room.height, mut listing)
@@ -146,7 +145,7 @@ priv fn add_to_metal(
 /// The same for the other card.
 priv fn add_to_gles(
     mut one: gles.Card, mut s: play.Session, mut listing: render.Listing, room: render.Area, now: f64
-) -> Option<render.Tone> needs { std.sys.Fs, std.tasks.Tasks, Cards } fails { gles.Error } {
+) -> Option<render.Tone> needs { std.sys.Fs, std.tasks.Tasks, Cards } fails { strokes.Error } {
     let .Some(views) = s.start_views(1.0, now) else { return .None }
     for i in 0..views.count {
         let area = s.list_view(views, i, room.width, room.height, mut listing)
