@@ -46,10 +46,10 @@ Runs repeat exactly, so the two outputs should be the same unless you meant to c
 This is for whoever looks after the repository. The version stands in `pkg/tool/version.blood`, and `CHANGELOG.md` has to say what's in it.
 
 1. Try it: start the workflow "Release" by hand on GitHub. It tests and builds everything, and keeps the files for a week. It makes no release.
-2. Push the tag: `git tag -s v0.1.0 -m "bqtools 0.1.0" && git push origin v0.1.0`. GitHub tests and builds it again, and makes a draft, which only those see who can write to the repository.
-3. Fetch the draft's files, on a Mac: `rm -rf dist && gh release download v0.1.0 -D dist`.
+2. Push the tag: `git tag -s v0.1.1 -m "bqtools 0.1.1" && git push origin v0.1.1`. GitHub tests and builds it again, and makes a draft, which only those see who can write to the repository.
+3. Fetch the draft's files, on a Mac: `rm -rf dist && gh release download v0.1.1 -D dist`.
 4. Sign those for the Mac, as the start of `release/sign.sh` says, and try them: `sh release/check.sh`.
-5. Put them back: `gh release upload v0.1.0 dist/*macos* dist/SHA256SUMS --clobber`.
+5. Put them back: `gh release upload v0.1.1 dist/*macos* dist/SHA256SUMS --clobber`.
 6. Read the draft, and publish it. From then on neither its files nor its tag can change, and the version can't be used again, even if you delete the release. A mistake takes a new version.
 7. Put the page online: start the workflow "Pages" by hand, on `main`.
 
