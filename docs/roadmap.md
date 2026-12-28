@@ -15,6 +15,10 @@ A game that's running [goes on with the code that you save](modding/live.md). Tw
 - Players on other machines should get a new `csprogs.dat` too.
 - A monster that's there already could take what its spawn function now sets, such as its health.
 
+## An editor in the game
+
+You should be able to change a level while you stand in it: move a lamp and see its shadows follow, or pull a wall back and play on, with the same monsters and doors. It will read and write the `.map` files that TrenchBroom does. Trials of the hardest parts worked, but there's nothing to use yet. It comes first for Quake and on a Mac.
+
 ## Games in Blood
 
 [bqcc](reference/blood-to-quakec.md) turns a game in Blood, such as [horde](../examples/horde/README.md), into QuakeC. It takes [part of Blood](reference/blood-to-quakec.md#what-a-game-can-use) so far, and will take more as games need it.
