@@ -13,6 +13,9 @@ pub struct Batch { pub start: u64, pub texels: Vec<u32> }
 /// The place after its last one.
 pub fn Batch.end(p: Batch) -> u64 { p.start + p.texels.len() }
 
+/// The same for a row that has so many places before these.
+priv fn Batch.moved(move p: Batch, places: u64) -> Batch { Batch { start: p.start + places, texels: p.texels } }
+
 /// A picture that has to come from elsewhere: the number of its plot, and whether it's a `Relief` or a `Painting`.
 pub struct Order { pub plot: u64, pub from: Elsewhere, pub is_relief: bool }
 
@@ -50,14 +53,24 @@ pub const LINE: u64 = 8192
 
 priv fn line_after(place: u64) -> u64 { (place + LINE - 1) / LINE * LINE }
 
-/// How many places there are for texels, with those of pictures that are elsewhere.
+/// How many places there are for texels, with those of pictures that are elsewhere and those of the models.
 pub fn Textures.count(t: Textures) -> u64 {
+    let more: u64 = 0
+    for others in t.after { more = others.count() }
+    if more == 0 { t.own_count() } else { t.first_after() + more }
+}
+
+/// The same without the models.
+priv fn Textures.own_count(t: Textures) -> u64 {
     if t.late.is_empty() { return t.texels.len() }
     let last = t.late[t.late.len() - 1]
     last.start + last.count
 }
 
-/// A texel that needn't be where drawing looks for it, or a hole if it's elsewhere.
+/// Where the texels of the models start.
+fn Textures.first_after(t: Textures) -> u64 { line_after(t.own_count()) }
+
+/// A texel of these alone that needn't be where drawing looks for it, or a hole if it's elsewhere.
 fn Textures.early_texel(t: Textures, place: u64) -> u32 {
     if place < t.texels.len() { return t.texels[place] }
     for plot in t.late {
@@ -69,25 +82,38 @@ fn Textures.early_texel(t: Textures, place: u64) -> u32 {
 }
 
 /// Whether some texels aren't where drawing looks for them.
-pub fn Textures.are_late(t: Textures) -> bool { !t.late.is_empty() }
+pub fn Textures.are_late(t: Textures) -> bool { !t.late.is_empty() || t.after.any { others => others.are_late() } }
+
+/// The place of the first texel that isn't where drawing looks for it, or the end if there's none. Whoever gathers them
+/// for `take` goes on from here after each.
+pub fn Textures.first_late(t: Textures) -> u64 {
+    if !t.late.is_empty() { return t.texels.len() }
+    for others in t.after { if others.are_late() { return t.first_after() + others.first_late() } }
+    t.count()
+}
 
 /// Adds a picture that is here after some that are elsewhere. `add` puts it among textures of its own.
 fn Textures.add_after(mut t: Textures, add: (mut Textures) -> Texture) -> Texture {
-    if t.late[t.late.len() - 1].awaited is .Some(_) {
-        t.late.push(Plot { start: line_after(t.count()), count: 0, here: Textures.new(t.style) })
-    }
-    let last = t.late.len() - 1
+    let last = t.open_plot()
     let texture = add(mut t.late[last].here)
     t.late[last].count = t.late[last].here.texels.len()
     for mip in mut texture.mips { mip.start += t.late[last].start }
     texture
 }
 
+/// The last plot if it has pictures that are here, or else a new one for them.
+priv fn Textures.open_plot(mut t: Textures) -> u64 {
+    if t.late[t.late.len() - 1].awaited is .Some(_) {
+        t.late.push(Plot { start: line_after(t.own_count()), count: 0, here: Textures.new(t.style) })
+    }
+    t.late.len() - 1
+}
+
 /// Has a place for a painting that's elsewhere.
 fn Textures.await_painting(
     mut t: Textures, kind: Kind, width: u32, height: u32, picture: image.Image, from: Elsewhere
 ) -> Texture {
-    let start = line_after(t.count())
+    let start = line_after(t.own_count())
     let (texture, count) = laid_out(kind, width, height, (picture.w, picture.h), start, t.style.halvings)
     let awaited = Awaited { from: from.clone(), is_relief: false, kind, width, height }
     t.late.push(Plot { start, count, here: Textures.none(), awaited: .Some(awaited) })
@@ -98,7 +124,7 @@ fn Textures.await_painting(
 fn Textures.await_relief(
     mut t: Textures, width: u32, height: u32, relief: Relief, from: Elsewhere
 ) -> (Texture, Option<Texture>) {
-    let start = line_after(t.count())
+    let start = line_after(t.own_count())
     let halvings = t.style.halvings
     let (ways, count) = laid_out(.Wall, width, height, (relief.ways.w, relief.ways.h), start, halvings)
     let gloss: Option<Texture> = .None
@@ -110,6 +136,44 @@ fn Textures.await_relief(
     let awaited = Awaited { from: from.clone(), is_relief: true, kind: .Wall, width, height }
     t.late.push(Plot { start, count, here: Textures.none(), awaited: .Some(awaited) })
     (ways, gloss)
+}
+
+/// Has a place for what another world waited for, and returns where it starts.
+fn Textures.await_again(mut t: Textures, plot: Plot) -> u64 {
+    let start = line_after(t.own_count())
+    t.late.push(Plot {
+        start, count: plot.count, here: Textures.none(), awaited: plot.awaited.clone(), is_grey: plot.is_grey
+    })
+    start
+}
+
+/// The number of the plot that waits for the picture at this place, if one does.
+fn Textures.awaited_at(t: Textures, place: u64) -> Option<u64> {
+    t.late.find_index { plot =>
+        plot.awaited is .Some(_) && place >= plot.start && place < plot.start + plot.count
+    }
+}
+
+/// So many texels that are here.
+fn Textures.texels_from(t: Textures, start: u64, count: u64) -> Vec<u32> {
+    for plot in t.late {
+        let is_in = start >= plot.start && start < plot.start + plot.count
+        if is_in { return plot.here.texels_from(start - plot.start, count) }
+    }
+    t.texels.slice(start, start + count)
+}
+
+/// Adds texels that are here, and returns where they start.
+fn Textures.add_texels(mut t: Textures, move texels: Vec<u32>) -> u64 {
+    if t.late.is_empty() {
+        let start = t.texels.len()
+        t.texels.append_move(texels)
+        return start
+    }
+    let last = t.open_plot()
+    let start = t.late[last].start + t.late[last].here.add_texels(texels)
+    t.late[last].count = t.late[last].here.texels.len()
+    start
 }
 
 /// Makes a picture grey whose first texel is at this place, now or when it comes.
@@ -124,6 +188,9 @@ fn Textures.turn_grey_later(mut t: Textures, full: Mip) {
 /// The texels from a place on. What is here comes in batches of up to `most`, and of what's elsewhere as many pictures
 /// as have so many together, but at least one. A batch can start before `from`, as each starts with a line.
 pub fn Textures.next(t: Textures, from: u64, most: u64) -> Next {
+    if from >= t.own_count() && !t.after.is_empty() {
+        return t.after[0].next(std.u64.saturating_sub(from, t.first_after()), most).moved(t.first_after(), t.late.len())
+    }
     if from < t.texels.len() { return .Here(batch_from(t.texels, 0, from, most)) }
     let orders: Vec<Order> = []
     let sum: u64 = 0
@@ -141,6 +208,18 @@ pub fn Textures.next(t: Textures, from: u64, most: u64) -> Next {
     if orders.is_empty() { .Nothing } else { .Ordered(orders) }
 }
 
+/// The same for a row that has so many places and plots before these.
+priv fn Next.moved(move next: Next, places: u64, plots: u64) -> Next {
+    match move next {
+        .Nothing => .Nothing
+        .Here(batch) => .Here(batch.moved(places))
+        .Ordered(orders) => {
+            for order in mut orders { order.plot += plots }
+            .Ordered(orders)
+        }
+    }
+}
+
 /// Up to `most` of these texels, the first of which is at `start`, from the line on that `from` is in.
 priv fn batch_from(texels: [u32], start: u64, from: u64, most: u64) -> Batch {
     let first = std.u64.saturating_sub(from, start) / LINE * LINE
@@ -153,6 +232,10 @@ priv fn batch_from(texels: [u32], start: u64, from: u64, most: u64) -> Batch {
 pub fn Textures.bring_painting(t: Textures, order: Order, painting: Option<Painting>) -> Batch
     needs { std.tasks.Tasks }
 {
+    if order.plot >= t.late.len() {
+        let own = Order { plot: order.plot - t.late.len(), from: order.from.clone(), is_relief: false }
+        return t.after[0].bring_painting(own, painting).moved(t.first_after())
+    }
     let plot = t.late[order.plot]
     if painting is .Some(own) && own.is_whole() && plot.awaited is .Some(awaited) {
         let easel = t.easel()
@@ -165,6 +248,10 @@ pub fn Textures.bring_painting(t: Textures, order: Order, painting: Option<Paint
 
 /// The same for a relief.
 pub fn Textures.bring_relief(t: Textures, order: Order, relief: Option<Relief>) -> Batch needs { std.tasks.Tasks } {
+    if order.plot >= t.late.len() {
+        let own = Order { plot: order.plot - t.late.len(), from: order.from.clone(), is_relief: true }
+        return t.after[0].bring_relief(own, relief).moved(t.first_after())
+    }
     let plot = t.late[order.plot]
     let parts: Vec<Vec<u32>> = []
     if relief is .Some(own) && plot.awaited is .Some(awaited) {
@@ -207,16 +294,25 @@ priv fn Plot.batch_of(s: Plot, move parts: Vec<Vec<u32>>) -> Batch {
 
 /// Makes room for all texels that are elsewhere, so that `take` needn't.
 pub fn Textures.make_room(mut t: Textures) {
-    let all: Vec<u32> = Vec.with_capacity(t.count())
-    all.append_copy(t.texels)
-    t.texels = all
+    if !t.late.is_empty() {
+        let all: Vec<u32> = Vec.with_capacity(t.own_count())
+        all.append_copy(t.texels)
+        t.texels = all
+    }
+    for others in mut t.after { others.make_room() }
 }
 
 /// Takes the next batch in, for a renderer that draws from here. With the last one, nothing is elsewhere any more.
 pub fn Textures.take(mut t: Textures, move batch: Batch) {
+    if !t.after.is_empty() && batch.start >= t.first_after() {
+        let start = batch.start - t.first_after()
+        return t.after[0].take(Batch { start, texels: batch.texels })
+    }
+    // Then all of them are here.
+    if t.late.is_empty() { return }
     let count = t.texels.len()
     if count < batch.start { t.texels.append_move(Vec.filled(batch.start - count, 0u32)) }
     t.texels.truncate(batch.start)
     t.texels.append_move(batch.texels)
-    if t.texels.len() >= t.count() { t.late.clear() }
+    if t.texels.len() >= t.own_count() { t.late.clear() }
 }

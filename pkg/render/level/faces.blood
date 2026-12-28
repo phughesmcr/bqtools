@@ -34,69 +34,135 @@ pub fn Axis.along(a: Axis) -> vec.Point { a.way.scale(1.0 / a.way.length()) }
 /// The flag of a texture that compilers measure no light for.
 priv const NO_LIGHT: u32 = 1
 
-/// Adds all faces of a level, with its textures and its light.
-priv fn add_faces(mut w: World, level: bsp.Level, extras: Extras) needs { std.tasks.Tasks } {
-    let first_texture = w.textures.add_level(level, extras.paintings, w.colours)
-    let first_light = w.light.len()
-    w.add_light(level, extras.lit)
-    if w.add_ways(level, extras.ways, first_light) {
-        for i in 0..level.textures.len() {
-            if extras.reliefs.get_view(i.to_u32()) is .Some(relief) {
-                w.textures.add_relief(first_texture + i.to_u32(), relief)
-            }
-        }
-        w.textures.shrink()
-    }
-    let guises = if level.game == .Quake2 { w.textures.add_guises(level, first_texture) } else { [] }
-    for i in 0..level.faces.len() { w.add_face(level, i, first_texture, guises, first_light) }
+/// Faces with their corners and their light, as level files bring them: those of the level itself, or those of all the
+/// things that have a file of their own. All numbers in here count from the first of these.
+struct Brushwork {
+    faces: Vec<Face> = []
+    corners: Vec<vec.Vec3> = []
+    parts: Vec<Part> = []
+    /// As `World.light` and `World.ways`, but the ways can end before the light does.
+    light: Vec<u32> = []
+    ways: Vec<u8> = []
+    /// Whether some of that light can be brighter than white.
+    is_bright: bool = false
+    /// How many samples all faces have together.
+    samples: u64 = FIRST_SAMPLE
+    /// How many of them say where light comes from.
+    leans: u64 = 0
+    /// What each file brought.
+    lots: Vec<Lot> = []
 }
 
-/// Adds a colour for each sample of a level's light. A level can have only colours and no `light`.
-priv fn World.add_light(mut w: World, level: bsp.Level, lit: Option<[u8]>) {
-    // Half-Life's brightest shows a texture as it was painted. In the other games that's half of it.
-    if level.game == .HalfLife { return w.add_colours([part / 2 for part in level.light]) }
-    if level.game.sample_bytes() == 3 { return w.add_colours(level.light) }
+/// What a level file brought: all from one place in each list to another.
+struct Lot {
+    first: Extent
+    end: Extent
+    has_ways: bool
+    is_bright: bool
+}
+
+/// How long the lists are.
+@derive(Copy)
+struct Extent {
+    faces: u32
+    corners: u32
+    parts: u32
+    light: u64
+    samples: u64
+    leans: u64
+    textures: u32
+}
+
+/// `textures` are those that the faces have.
+fn Brushwork.extent(b: Brushwork, textures: Textures) -> Extent {
+    Extent {
+        faces: b.faces.len().to_u32(), corners: b.corners.len().to_u32(), parts: b.parts.len().to_u32()
+        light: b.light.len(), samples: b.samples, leans: b.leans, textures: textures.list.len().to_u32()
+    }
+}
+
+/// Adds all faces of a level, with its textures, its light and its parts. There's always at least one part.
+fn Brushwork.add(
+    mut b: Brushwork, level: bsp.Level, extras: Extras, mut textures: Textures, colours: [u32]
+) needs { std.tasks.Tasks } {
+    let first = b.extent(textures)
+    let first_texture = textures.add_level(level, extras.paintings, colours)
+    let is_bright = b.add_light(level, extras.lit)
+    if is_bright { b.is_bright = true }
+    let has_ways = b.add_ways(level, extras.ways, first.light)
+    if has_ways {
+        for i in 0..level.textures.len() {
+            if extras.reliefs.get_view(i.to_u32()) is .Some(relief) {
+                textures.add_relief(first_texture + i.to_u32(), relief)
+            }
+        }
+        textures.shrink()
+    }
+    let guises = if level.game == .Quake2 { textures.add_guises(level, first_texture) } else { [] }
+    for i in 0..level.faces.len() { b.add_face(level, i, textures, first_texture, guises, first.light) }
+    for m in level.models {
+        let first_face = first.faces + m.first_face
+        b.parts.push(Part { first_face, face_count: m.face_count, low: m.low, high: m.high })
+    }
+    if level.models.is_empty() { b.parts.push(Part { low: vec.ZERO, high: vec.ZERO }) }
+    b.lots.push(Lot { first, end: b.extent(textures), has_ways, is_bright })
+}
+
+/// Adds a colour for each sample of a level's light, and says whether some can be brighter than white. A level can have
+/// only colours and no `light`.
+priv fn Brushwork.add_light(mut b: Brushwork, level: bsp.Level, lit: Option<[u8]>) -> bool {
+    let is_half_life = level.game == .HalfLife
+    if is_half_life || level.game.sample_bytes() == 3 {
+        // Half-Life's brightest shows a texture as it was painted. In the other games that's half of it.
+        if is_half_life { b.add_colours([part / 2 for part in level.light]) } else { b.add_colours(level.light) }
+        return false
+    }
     let (count, from_file) = (level.light_size(), lit ?? [])
     for (colours, is_bright) in [
         (from_file, true), (from_file, false), (level.block("LIGHTING_E5BGR9") ?? [], true)
         (level.block("RGBLIGHTING") ?? [], false)
     ] {
         if count == 0 || colours.len() != count * (if is_bright { 4 } else { 3 }) { continue }
-        return if is_bright { w.add_bright(colours) } else { w.add_colours(colours) }
+        if is_bright {
+            for i in 0..count { b.light.push(std.bytes.load_u32_le(colours, i * 4)) }
+        } else {
+            b.add_colours(colours)
+        }
+        return is_bright
     }
-    for white in level.light { w.light.push(bsp.plain_sample(white, white, white)) }
+    for white in level.light { b.light.push(bsp.plain_sample(white, white, white)) }
+    false
 }
 
 /// Adds samples of three bytes each.
-priv fn World.add_colours(mut w: World, colours: [u8]) {
+priv fn Brushwork.add_colours(mut b: Brushwork, colours: [u8]) {
     for i in 0..colours.len() / 3 {
-        w.light.push(bsp.plain_sample(colours[i * 3], colours[i * 3 + 1], colours[i * 3 + 2]))
+        b.light.push(bsp.plain_sample(colours[i * 3], colours[i * 3 + 1], colours[i * 3 + 2]))
     }
 }
 
-/// Adds samples that can be brighter than white. There's no telling how bright then, so
-/// nothing is turned down any more.
-priv fn World.add_bright(mut w: World, samples: [u8]) {
-    for i in 0..samples.len() / 4 { w.light.push(std.bytes.load_u32_le(samples, i * 4)) }
-    if w.textures.style.has_overbright { w.brightest = NO_LIMIT }
-}
-
-/// Adds where the light of each of these samples comes from, if anything says so.
-priv fn World.add_ways(mut w: World, level: bsp.Level, ways: Option<[u8]>, first_light: u64) -> bool {
+/// Adds where the light of each sample from `first_light` on comes from, if anything says so.
+priv fn Brushwork.add_ways(mut b: Brushwork, level: bsp.Level, ways: Option<[u8]>, first_light: u64) -> bool {
     for own in [ways ?? [], level.block("LIGHTINGDIR") ?? []] {
-        if own.is_empty() || own.len() != (w.light.len() - first_light) * 3 { continue }
-        // The levels before this one may have none.
-        w.ways.append_move(Vec.filled(first_light * 3 - w.ways.len(), 128))
-        w.ways.push_bytes(own)
+        if own.is_empty() || own.len() != (b.light.len() - first_light) * 3 { continue }
+        b.append_ways(own, first_light)
         return true
     }
     false
 }
 
-priv fn World.add_face(mut w: World, level: bsp.Level, i: u64, first_texture: u32, guises: [u32], first_light: u64) {
+/// Adds the ways of the samples from `first_light` on. Those before may have none yet.
+fn Brushwork.append_ways(mut b: Brushwork, ways: [u8], first_light: u64) {
+    b.ways.append_move(Vec.filled(first_light * 3 - b.ways.len(), 128))
+    b.ways.push_bytes(ways)
+}
+
+priv fn Brushwork.add_face(
+    mut b: Brushwork, level: bsp.Level, i: u64, textures: Textures, first_texture: u32, guises: [u32], first_light: u64
+) {
     let face = level.faces[i]
-    let first_corner = w.corners.len()
-    for edge in 0..face.edge_count { w.corners.push(level.corner(face, edge)) }
+    let first_corner = b.corners.len()
+    for edge in 0..face.edge_count { b.corners.push(level.corner(face, edge)) }
     let plane = level.planes[face.plane.to_u64()]
     let side = if face.is_back { -1.0 } else { 1.0 }
     let normal = vec.Point.from_vec3(plane.normal).scale(side)
@@ -107,8 +173,8 @@ priv fn World.add_face(mut w: World, level: bsp.Level, i: u64, first_texture: u3
     } else {
         guises[face.tex_info.to_u64()]
     }
-    let picture = w.textures.list[texture.to_u64()]
-    let own = w.corners.view_of()[first_corner..]
+    let picture = textures.list[texture.to_u64()]
+    let own = b.corners.view_of()[first_corner..]
     let s = Axis { way: vec.Point.from_vec3(info.s), offset: info.s_offset.to_f64() }
     let t = Axis { way: vec.Point.from_vec3(info.t), offset: info.t_offset.to_f64() }
     // Where a liquid swings to depends on the texel, so its texture has to stay in its place.
@@ -123,12 +189,12 @@ priv fn World.add_face(mut w: World, level: bsp.Level, i: u64, first_texture: u3
         picture.kind is .Liquid(_) && info.flags & NO_LIGHT != 0
     }
     let is_painted = picture.kind == .Sky || has_none
-    let grid = if is_painted { PAINTED } else { Grid.from_face(level, i, s, t, first_light, w.samples, w.leans) }
-    grid.has_ways = grid.is_own() && w.ways.len() == w.light.len() * 3 && picture.kind is .Wall | .Fence
-        && w.textures.may_be_carved(texture)
-    if grid.is_own() { w.samples += grid.room() }
-    if grid.has_ways { w.leans += grid.count() }
-    w.faces.push(Face {
+    let grid = if is_painted { PAINTED } else { Grid.from_face(level, i, s, t, first_light, b.samples, b.leans) }
+    grid.has_ways = grid.is_own() && b.ways.len() == b.light.len() * 3 && picture.kind is .Wall | .Fence
+        && textures.may_be_carved(texture)
+    if grid.is_own() { b.samples += grid.room() }
+    if grid.has_ways { b.leans += grid.count() }
+    b.faces.push(Face {
         first_corner: first_corner.to_u32(),
         corner_count: if is_unseen(level, info) { 0 } else { face.edge_count },
         normal,

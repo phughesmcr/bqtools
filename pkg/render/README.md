@@ -51,6 +51,18 @@ A picture of 4 by 3 shows as many degrees from left to right as `fov` says, and 
 
 `World.new` takes a `Style`, which leaves things out: light brighter than a wall was painted (`has_overbright`), colours that shine in the dark (`has_shine`), all light (`has_light`), the pictures on the walls (`has_pictures`), the clouds and pictures in the sky (`has_clouds`), and the level's visibility table (`has_sight`). To change it, make the world anew.
 
+### The next level
+
+To read the models takes far longer than the level itself, and most levels share them. So one world can take them over from another:
+
+```text
+let wanted = [player, axe, ammo]                            // shapes that the next level needs too
+let (next, shapes) = world.followed_by(wanted, level, palette, extras, style)
+let renderer = render.Renderer.new(next)
+```
+
+`shapes` has the new name of each, or nothing for one that has to be read. Those that aren't wanted are gone. With another palette or style, all have to be read.
+
 ### Another way to draw
 
 A `World` and a `Scene` don't say how they get drawn. `Renderer.list` fills a `Listing` for other renderers, without any pixels: which triangles can be in sight, where each door and monster is, how bright the light styles are, and what can be looked through, from the back to the front.
@@ -150,7 +162,7 @@ let wall = image.Image { w: 1024, h: 1024, pixels: [] }     // its size alone
 paintings.insert(7, render.Painting { picture: wall, elsewhere: .Some(from) })
 ```
 
-`world.textures.next(place, most)` says which texels come next: a `Batch` that is here, or orders for pictures, which `bring_painting` and `bring_relief` make batches of. The world keeps none of them. The renderer needs them all, so before it draws, `world.textures.take` puts each batch in its place. `Style.halvings` makes such pictures smaller, each time to a fourth of the texels.
+`world.textures.next(place, most)` says which texels come next: a `Batch` that is here, or orders for pictures, which `bring_painting` and `bring_relief` make batches of. The world keeps none of them. The renderer needs them all, so before it draws, `world.textures.take` puts each batch in its place, and `world.textures.first_late()` is the place to go on from. `Style.halvings` makes such pictures smaller, each time to a fourth of the texels.
 
 ## A sky of six pictures
 

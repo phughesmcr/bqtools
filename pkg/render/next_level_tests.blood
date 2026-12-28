@@ -1,0 +1,144 @@
+namespace render
+
+/// What a game reads for its levels, some of it only when it's drawn.
+priv struct Luggage {
+    box: bsp.Level
+    lit: Vec<u8>
+    ways: Vec<u8>
+    cast: Cast
+    shelf: Shelf
+}
+
+priv fn random_luggage(mut t: std.Tape) -> Luggage {
+    let (box, _) = random_level(mut t)
+    paint(mut t, mut box)
+    box.textures = three_of(mut t, ["wall", "+0lamp", "+1lamp"])
+    let lit = random_light(mut t, mut box)
+    let ways = [t.pick(256).to_u8() for _ in 0..box.light.len() * 3]
+    let (paintings, reliefs) = (random_paintings(mut t), random_reliefs(mut t))
+    Luggage { box, lit, ways, cast: random_cast(mut t), shelf: some_elsewhere(mut t, paintings, reliefs) }
+}
+
+/// Everything that `add` can add.
+priv const LUGGAGE: [Shape; 6] = [.Brushes(0), .Brushes(1), .Model(0), .Model(1), .Sprite(0), .Sprite(1)]
+
+/// Reads one of them and adds it. The second box is dark, and the second model has no other pictures than its own.
+priv fn World.add(mut w: World, from: Luggage, one: Shape) -> Shape needs { std.tasks.Tasks } {
+    match one {
+        .Brushes(0) => w.add_level(from.box.clone(), from.shelf.extras(.Some(from.lit), .Some(from.ways)))
+        .Brushes(_) => w.add_level(from.box.clone())
+        .Model(0) => w.add_model(from.cast.figures[0].clone(), from.shelf.early_paintings, from.shelf.early_reliefs)
+        .Model(i) => w.add_model(from.cast.figures[i.to_u64()].clone(), Map.new(), Map.new())
+        .Sprite(i) => w.add_sprite(from.cast.sprites[i.to_u64()].clone())
+    }
+}
+
+test "models that go along look as if somebody had read them again, and the others are gone" (seed: u64)
+    provide { std.tasks.PoolTasks }
+{
+    verify.property(seed: spread(seed), trials: 16) { mut t =>
+        let luggage = random_luggage(mut t)
+        let style = Style { halvings: t.pick(3).to_u32(), has_pictures: t.pick(4) > 0, has_shine: t.pick(4) > 0 }
+        let (first_level, _) = random_level(mut t)
+        let (level, eye) = random_level(mut t)
+        paint(mut t, mut level)
+        level.textures = three_of(mut t, ["wall", "sky1", "floor"])
+        let lit = random_light(mut t, mut level)
+        let last = World.new(move first_level, numbered(), Extras {}, style)
+        let names = [last.add(luggage, one) for one in LUGGAGE]
+        // A renderer without a card has all texels in one place by the time that the level ends.
+        let is_gathered = t.pick(2) == 0
+        if is_gathered { gather(mut last, luggage.shelf, 1 << t.pick(16)) }
+
+        let chosen = [i for i in 0..LUGGAGE.len() if t.pick(2) == 0]
+        chosen.reverse()
+        let wanted = [names[i] for i in chosen]
+        let extras = luggage.shelf.extras(.Some(lit), .None)
+        let anew = World.new(level.clone(), numbered(), extras, style)
+        let shapes = [anew.add(luggage, LUGGAGE[i]) for i in chosen]
+        let (next, taken) = last.followed_by(wanted, move level, numbered(), extras, style)
+        assert taken == [.Some(shape) for shape in shapes]
+        assert next.size() == anew.size() && next.brightest == anew.brightest
+        // Pictures that are elsewhere can come in another order, with gaps in other places.
+        assert !is_gathered || next.textures.count() <= anew.textures.count()
+        assert next.boxes.light == anew.boxes.light && next.boxes.ways == anew.boxes.ways
+        assert (next.boxes.samples, next.boxes.leans) == (anew.boxes.samples, anew.boxes.leans)
+
+        gather(mut next, luggage.shelf, 1 << t.pick(16))
+        gather(mut anew, luggage.shelf, 1 << t.pick(16))
+        assert !next.textures.are_late()
+        for _ in 0..3 {
+            let scene = random_flicker(mut t, random_camera(mut t, eye))
+            scene.mode = random_mode(mut t)
+            scene.things = around(mut t, shapes, scene.camera)
+            if drawn_bytes(next, scene, 48, 32) != drawn_bytes(anew, scene, 48, 32) { return false }
+        }
+        true
+    }
+}
+
+test "models can go along through many levels, and leave no more behind each time" provide { std.tasks.PoolTasks } {
+    let tape = std.tape.fresh(5)
+    let luggage = random_luggage(mut tape)
+    let world = world_of(level_of([["..."]]))
+    let shapes = [world.add(luggage, one) for one in LUGGAGE]
+    gather(mut world, luggage.shelf, 1 << 12)
+    let (size, count) = (world.size(), world.textures.count())
+    for _ in 0..3 {
+        let (next, taken) = world.followed_by(shapes, level_of([["..."]]), numbered())
+        assert taken == [.Some(shape) for shape in shapes]
+        assert next.size() == size && next.textures.count() <= count
+        count = next.textures.count()
+        world = move next
+    }
+}
+
+test "only what was added can go along, and each only once" provide { std.tasks.PoolTasks } {
+    let luggage = random_luggage(mut std.tape.fresh(8))
+    let last = world_of(level_of([["..."]]))
+    let box = last.add(luggage, .Brushes(1))
+    let model = last.add(luggage, .Model(1))
+    let wanted: Vec<Shape> = [model, .Brushes(0), box, model, .Model(7), .Sprite(0), .Brushes(std.u32.MAX), box]
+    let (next, taken) = last.followed_by(wanted, level_of([[".."]]), numbered())
+    assert taken == [.Some(model), .None, .Some(box), .Some(model), .None, .None, .None, .Some(box)]
+    assert next.figures.len() == 1 && next.boxes.lots.len() == 1 && next.posters.is_empty()
+}
+
+test "nothing goes along to a world with another palette or in another style" provide { std.tasks.PoolTasks } {
+    let luggage = random_luggage(mut std.tape.fresh(9))
+    let bytes: Vec<u8> = Vec.filled(768, 50)
+    let other = models.Palette.from_bytes(bytes)?
+    for (palette, style) in [(other, Style {}), (numbered(), Style { has_pictures: false })] {
+        let last = world_of(level_of([["..."]]))
+        let shapes = [last.add(luggage, one) for one in LUGGAGE]
+        let (next, taken) = last.followed_by(shapes, level_of([["..."]]), palette, Extras {}, style)
+        assert taken.all { shape => shape == .None }
+        assert next.size() == World.new(level_of([["..."]]), palette, Extras {}, style).size()
+        assert next.textures_of(.Models).count() == 0
+    }
+}
+
+test "the numbers of the models don't depend on the level, nor those of the level on them"
+    provide { std.tasks.PoolTasks }
+{
+    let luggage = random_luggage(mut std.tape.fresh(10))
+    let worlds: Vec<World> = []
+    let small = level_of([["."]])
+    light_box(mut small)
+    let large = room_with_box()
+    light_box(mut large)
+    for level in [small, large] {
+        let (world, alone) = (world_of(level.clone()), world_of(level.clone()))
+        let shapes = [world.add(luggage, one) for one in LUGGAGE]
+        assert shapes[2..].to_vec() == LUGGAGE[2..].to_vec()
+        assert world.parts.len() == alone.parts.len() && world.light == alone.light && world.ways == alone.ways
+        assert world.textures.list.len() == alone.textures.list.len() && world.textures.texels == alone.textures.texels
+        assert [face.grid for face in world.faces] == [face.grid for face in alone.faces]
+        worlds.push(world)
+    }
+    assert worlds[0].faces.len() != worlds[1].faces.len()
+    assert [(face.first_corner, face.texture, face.grid) for face in worlds[0].boxes.faces]
+        == [(face.first_corner, face.texture, face.grid) for face in worlds[1].boxes.faces]
+    assert [part.first_face for part in worlds[0].boxes.parts] == [part.first_face for part in worlds[1].boxes.parts]
+    assert worlds[0].textures_of(.Models).texels == worlds[1].textures_of(.Models).texels
+}
