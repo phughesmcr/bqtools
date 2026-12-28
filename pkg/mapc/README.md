@@ -19,6 +19,7 @@ compiled.leak                                          // the way out, if the le
 compiled.portals(.Clear)                               // where one can see from room to room, for `vis`
 
 let made = compiled.level(map)                         // made.level is a `bsp.Level`, still without light
+let owners = compiled.owners()                         // the number of each model's entity in the map: owners[3] is that of `*3`
 made.textures                                          // the names of the pictures that it needs, in order
 made.wishes                                            // what is asked of the light, for each of its `tex_infos`
 mapc.stuck_in(map, made.level)                         // the starts where a player would be in a wall
