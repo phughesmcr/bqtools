@@ -75,7 +75,7 @@ With `--json`, each mistake and warning is a line on standard output:
 | `&&` and `\|\|` | Take numbers, vectors, strings, entities and functions | Take numbers |
 | `f(1)`, where `f` takes more, without defaults | The others are zero | Is refused |
 
-These flags change what the code means. `--std=qcc` starts with the first five off:
+These flags change what the code means. `--std=qcc` starts with all of them off:
 
 | Flag | Default | What it does |
 |---|---|---|
