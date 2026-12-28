@@ -39,6 +39,7 @@ A version of repairs. We read most of the code again, and tried damaged and host
 - With `--std=qcc`, `bqcc` takes a list that names some members of a `struct` and leaves out a string, a vector or an entity before them.
 - The translation to Blood says so when a constant has a number that the engine has no name for. It wrote one without a value before.
 - `bqcc --emit=blood` no longer stops on a global whose first value has a `?:` in it, and takes one as a parameter's default too. A global that starts with a function always starts with that one.
+- `bqcc --emit=qc` declares an array or a struct that only another constant takes a part of, and gets arrays of arrays right.
 - `bqcvm run` takes a function or a field by its name, and keeps all of a number with 64 bits.
 - A limit on the work of a program also counts `memalloc`, `hash_get`, `coredump` and `tracetoss`. Texts of `calltimeofday` are freed.
 - A program for the client can make a picture anew in every frame. After 256 MiB of them, there were only empty ones before.
