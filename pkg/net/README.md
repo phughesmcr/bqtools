@@ -13,7 +13,7 @@ loop {
             .Joined { player } => host.send(player, welcome(player))
             .Message { player, bytes } | .Loose { player, bytes } => game.hear(player, bytes)
             .Left { player, .. } => game.leave(player)
-            _ => {}   // QuakeWorld's, which only come with speaks_world
+            _ => {}   // QuakeWorld's, which only come with speaks_qw
         }
     }
     host.tick(now)
@@ -25,7 +25,7 @@ loop {
 - **Only `Socket` and `look_up` reach the network**, which `caps: [.Net]` is for. `look_up` finds the address of a server with a name.
 - **There are two ways to send.** What goes through `send` arrives, once and in order. What goes through `send_loose` can get lost, and is right for what the next frame says again anyway.
 - **It speaks as Quake does.** QuakeSpasm and FTEQW have joined.
-- **A host can let players of QuakeWorld in too**, at the same port and on the same seats, with `speaks_world`, and with `refuses_quake` nobody but them. They come as `JoinedWorld`, and what they send as `Packet`, in the form of `qw.Channel`. Up to `most_watchers` more can come to watch.
+- **A host can let players of QuakeWorld in too**, at the same port and on the same seats, with `speaks_qw`, and with `refuses_quake` nobody but them. They come as `JoinedQw`, and what they send as `Packet`, in the form of `qw.Channel`. Up to `most_watchers` more can come to watch.
 - **A host can close.** With `is_open` false, strangers get no answer, and those who play stay. `locals` is how many play at the server itself, without a connection.
 
 ## Packets from strangers

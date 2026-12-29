@@ -18,7 +18,7 @@ loop {
 [bqserver](../../docs/playing/server.md#start-it) is a server of this kind. Its [hosting.blood](../../apps/bqserver/serve/hosting.blood) has the whole loop, with changes of level.
 
 - **It speaks Quake's protocols 15, 666 and 999.** A server picks one for everyone. In 15, id's own, what has a number too large for it stays unseen. QuakeSpasm 0.97.0 has joined in each.
-- **It speaks QuakeWorld's protocol 28 too**, in the same game, to every client that asks for it. FTEQW's has joined, and ezQuake's hasn't been tried.
+- **It speaks QuakeWorld's protocol 28 too**, in the same game, to every client that asks for it. FTEQW's has joined, and ezQuake's hasn't been tried. What only these players need is in the folder [qw](qw).
 - **Each player only hears of what may be in sight**, and only of what differs from how it began.
 - **The host can play too.** A player who joins with `qcserver.Server.join` before the service opens is on everyone's list. [play](../play/README.md) does it like that.
 

@@ -33,8 +33,8 @@ It opens no socket and no file: packets and recordings go in as bytes, packets c
 
 ## From a message to a snapshot
 
-- **[QuakeListener](quake_listener.blood) and [WorldListener](world_listener.blood)** each know the messages of one protocol. They check every number that a stranger wrote.
+- **[QuakeListener](quake_listener.blood) and [QwListener](qw_listener.blood)** each know the messages of one protocol. They check every number that a stranger wrote.
 - **[Queue](queue.blood)** holds each snapshot until it's due, so the view goes on at an even pace. [Lag](lag.blood) says how far behind a server the screen stays, from how the last 64 packets came.
-- **[WorldLink](world_link.blood)** moves the player's own body ahead on a QuakeWorld server, and corrects it when the server disagrees.
+- **[QwLink](qw_link.blood)** moves the player's own body ahead on a QuakeWorld server, and corrects it when the server disagrees.
 
 What a server says while a level loads can take 32 MB. After that, the connection is over.
