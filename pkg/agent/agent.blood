@@ -20,6 +20,9 @@ pub struct Agent {
     priv ticks: u64 = 0
     priv manner: Manner
     priv watch: Watch = Watch {}
+    priv seen: Seen = Seen {}
+    /// The games that the agent has saved, by name.
+    priv saves: Map<str, Vec<u8>> = Map.new()
     priv map: str = ""
     priv events: Vec<Event> = []
     priv left_out: u64 = 0
@@ -66,10 +69,10 @@ pub fn Agent.is_over(a: Agent) -> bool { a.session.round.is_over() }
 
 /// Does what a line says, and returns the answer. It fails if the game can't go on.
 pub fn Agent.hear(mut a: Agent, line: str) -> str
-    needs { std.sys.Fs, qcvm.Console, play.Printed } fails { engine.Error }
+    needs { std.sys.Fs, std.tasks.Tasks, qcvm.Console, play.Printed } fails { engine.Error }
 {
     let command = Command.from_text(line) catch { Unclear { why } => return a.refuse(why) }
-    let looks = false
+    let shot: Option<Shot> = .None
     match command {
         .Step { ticks, holds, is_wary } => a.step(ticks, holds, is_wary)?
         // `Session.turn_by` is for a mouse: it goes by the settings, and by what the screen shows.
@@ -88,10 +91,67 @@ pub fn Agent.hear(mut a: Agent, line: str) -> str
             a.uncover()
             a.take_notes()
         }
-        .Look => looks = true
+        .Save(name) => {
+            let save = a.session.round.game.save(a.session.round.seat.client.title) catch {
+                error => return a.refuse(error.message())
+            }
+            a.saves.insert(name.clone(), save)
+            a.note(.Text, "saved $name")
+        }
+        .Load(name) => {
+            let .Some(save) = a.saves.lookup(name) else { return a.refuse(a.saves_there_are(name)) }
+            a.session.resume(name, save, a.now)
+            // A save can have an angle below 0, and this makes it one from 0 to 360.
+            a.session.round.seat.client.controls.turn_by(0.0, 0.0)
+            a.uncover()
+            a.go_back()
+        }
+        .Picture(file) => {
+            let .Some((png, brightness)) = a.picture() else { return a.refuse("the level can't be drawn") }
+            std.sys.Fs.write(file, png) catch { e => return a.refuse("can't write $file: ${e.kind.message()}") }
+            shot = .Some(Shot { file: file.clone(), width: WIDTH, height: HEIGHT, brightness })
+        }
+        .Look | .Map | .Inventory => {}
     }
-    let state = a.state(looks) catch { kind => return a.refuse(kind.message()) }
+    let state = try {
+        a.learn()?
+        a.answer(command)?
+    } catch {
+        kind => return a.refuse(kind.message())
+    }
+    state.picture = move shot
     if a.manner.is_json { std.json.encode(state) } else { state.to_text() }
+}
+
+/// Why there's nothing to load by that name.
+priv fn Agent.saves_there_are(a: Agent, name: str) -> str {
+    if a.saves.is_empty() { return "nothing has been saved" }
+    "there's no save \"$name\", only ${std.text.join(a.saves.keys_view().to_vec(), ", ")}"
+}
+
+/// The state, with what a command asks for besides.
+priv fn Agent.answer(mut a: Agent, command: Command) -> State fails { qcvm.Fault.Kind } {
+    let state = a.state()?
+    match command {
+        .Look => {
+            let (things, more) = a.look()?
+            state.things = .Some(things)
+            state.things_left_out = counted(more)
+            state.ways = .Some(a.ways()?)
+        }
+        .Map => state.plan = .Some(a.map()?)
+        .Inventory => state.inventory = .Some(a.inventory()?)
+        _ => {}
+    }
+    state
+}
+
+/// Knows again only what was so when the game was saved, but what the player has seen of the level stays.
+priv fn Agent.go_back(mut a: Agent) {
+    if a.map != a.session.round.game.map { a.seen = Seen {} }
+    a.map = a.session.round.game.map.clone()
+    a.watch = Watch { time: a.session.round.game.server.vm.time }
+    a.take_notes()
 }
 
 priv fn Agent.refuse(a: Agent, why: str) -> str {
@@ -164,6 +224,7 @@ priv fn Agent.take_notes(mut a: Agent) {
     let time = a.session.round.game.server.vm.time
     if map != a.map || time < a.watch.time {
         a.note(.Level, if map == a.map { "$map starts again" } else { "you are in $map" })
+        if map != a.map { a.seen = Seen {} }
         a.map = map
         a.watch = Watch {}
     }
@@ -186,17 +247,10 @@ fn Agent.note(mut a: Agent, kind: Kind, text: str) {
 }
 
 /// How things are now. The events are gone after that.
-priv fn Agent.state(mut a: Agent, looks: bool) -> State fails { qcvm.Fault.Kind } {
+priv fn Agent.state(mut a: Agent) -> State fails { qcvm.Fault.Kind } {
     let client = a.session.round.seat.client
     let server = a.session.round.game.server
     let status = server.status(client.player)?
-    let (things, more): (Option<Vec<Thing>>, u64) = if looks {
-        let (found, more) = a.look()?
-        (.Some(found), more)
-    } else {
-        (.None, 0)
-    }
-    let ways: Option<Vec<Way>> = if looks { .Some(a.ways()?) } else { .None }
     State {
         tick: a.ticks
         map: a.map.clone()
@@ -205,7 +259,6 @@ priv fn Agent.state(mut a: Agent, looks: bool) -> State fails { qcvm.Fault.Kind 
         health: status.health, armour: status.armour, weapon: play.weapon_name(status), ammo: status.ammo
         paused: if client.cover == .Pause { .Some(true) } else { .None }
         events: std.mem.take(mut a.events), events_left_out: counted(std.mem.take(mut a.left_out))
-        things, things_left_out: counted(more), ways
         hash: digits(server.vm.fingerprint())
     }
 }

@@ -1,0 +1,192 @@
+/// The level from above, as text.
+namespace agent
+
+/// How many units a dot of the plan is wide, and how many dots a sign stands for.
+priv const DOT: f32 = 16.0
+priv const ACROSS: u64 = 2
+priv const DOWN: u64 = 4
+
+/// The most signs in a row, and the most rows.
+priv const COLS: u64 = 72
+priv const ROWS: u64 = 32
+
+/// The most things that a map names.
+priv const MOST_MARKS: u64 = 20
+
+/// Where the player is, and where the floor goes on to what they haven't seen yet.
+priv const YOU: u8 = '@'
+priv const UNKNOWN: u8 = '?'
+priv const NOTHING: u8 = ' '
+
+/// The part of the level around the player that they have seen. North is up.
+@derive(std.Json)
+struct FloorMap {
+    /// Where the first sign's upper left corner is.
+    left: f64
+    top: f64
+    /// How many units a sign is wide and high.
+    width: f64
+    height: f64
+    rows: Vec<str>
+    marks: Vec<Mark>
+    @std.Json(omit_empty: true) marks_left_out: Option<u64>
+}
+
+/// A thing on the map.
+@derive(std.Json)
+struct Mark {
+    sign: str
+    id: u32
+    kind: str
+    /// Where its middle is.
+    at: Vec<f64>
+}
+
+/// The signs of a map, before they are text.
+priv struct Sheet {
+    window: chart.Window
+    signs: Vec<u8>
+}
+
+/// Draws the map around the player at the height that they are at.
+fn Agent.map(a: Agent) -> FloorMap fails { qcvm.Fault.Kind } {
+    let client = a.session.round.seat.client
+    let server = a.session.round.game.server
+    let here = server.vm.vector(client.player, .Origin)?
+    let plan = chart.Plan.new()
+    let _ = plan.move_to(window_around(here).grown(), here.z) { place => server.contents_at(place)? }?
+    let canvas = chart.Canvas.of(plan)
+    let sheet = Sheet { window: plan.window.shrunk(), signs: Vec.filled(COLS * ROWS, NOTHING) }
+    let found: Vec<(f32, Mark, chart.Spot)> = []
+    let known = if a.manner.knows_all { server.vm.entities.in_use() } else { a.seen.things.items_view().to_vec() }
+    let (eye, angles) = a.gaze()?
+    for e in known {
+        if e == client.player || !server.vm.entities.is_in_use(e) { continue }
+        let thing = server.thing(e)?
+        let .Some(look) = client.look(thing) else { continue }
+        // Whoever walks isn't where they were.
+        let walks = look is .Creature(_)
+        if walks && !a.manner.knows_all && !server.is_in_view(eye, angles, e)? { continue }
+        if look is .Part(bounds) { canvas.draw_part(bounds.moved(thing.origin), sheet.window, plan.height) }
+        let kind = kind_of(server, e)?
+        let .Some(sign) = sign_of(look, kind) else { continue }
+        let middle = server.vm.reach(e)?.middle()
+        let mark = Mark { sign: std.text.from_utf8_lossy([sign]), id: e.index, kind, at: short_place(middle) }
+        found.push((middle.sub(here).length(), mark, sheet.window.spot(middle)))
+    }
+    sheet.draw(canvas, plan.height, a.seen, a.manner.knows_all)
+    found.sort_by_key { one => (one.0, one.1.id) }
+    let marks: Vec<Mark> = []
+    for (_, mark, spot) in found { if sheet.put(spot, mark.sign.byte(0)) { marks.push(mark.clone()) } }
+    let _ = sheet.put(sheet.window.spot(here), YOU)
+    let more = std.u64.saturating_sub(marks.len(), MOST_MARKS)
+    marks.truncate(MOST_MARKS)
+    sheet.trimmed(marks, counted(more))
+}
+
+/// The dots around a place. Signs keep their places in the level when the player moves.
+priv fn window_around(place: vec.Vec3) -> chart.Window {
+    let w = chart.Window.around(place, DOT, COLS * ACROSS, ROWS * DOWN)
+    chart.Window {
+        left: w.left - std.i64.rem_floor(w.left, ACROSS.to_i64()), top: w.top - std.i64.rem_floor(w.top, DOWN.to_i64())
+        ..w
+    }
+}
+
+/// The sign for a thing, if a map has it.
+priv fn sign_of(look: scene.Look, kind: str) -> Option<u8> {
+    match look {
+        .Creature(letter) => .Some(letter)
+        .Item { letter, .. } => .Some(letter)
+        .Part(_) => if kind.contains("button") { .Some('B') } else if kind.contains("door") { .Some('D') } else { .None }
+        .Missile | .FieryMissile | .Remains | .Flame | .Other => .None
+    }
+}
+
+/// Puts a sign over what's there, and returns whether that's on the map.
+priv fn Sheet.put(mut s: Sheet, spot: chart.Spot, sign: u8) -> bool {
+    if !(spot.x >= 0.0 && spot.y >= 0.0) { return false }
+    let (col, row) = (spot.x.to_u64() / ACROSS, spot.y.to_u64() / DOWN)
+    if col >= COLS || row >= ROWS { return false }
+    s.signs[row * COLS + col] = sign
+    true
+}
+
+/// Draws the level as far as the player knows it.
+priv fn Sheet.draw(mut s: Sheet, canvas: chart.Canvas, height: f32, seen: Seen, knows_all: bool) {
+    let ground = [sign_at(canvas, i % COLS, i / COLS) for i in 0..COLS * ROWS]
+    let is_known = [knows_all || s.is_seen(i % COLS, i / COLS, height, seen) for i in 0..COLS * ROWS]
+    for i in 0..COLS * ROWS {
+        let is_near = around(i).any { j => is_known[j] && is_open(ground[j]) }
+        if is_known[i] && ground[i] != NOTHING || is_near && !is_open(ground[i]) {
+            s.signs[i] = ground[i]
+        } else if is_near {
+            s.signs[i] = UNKNOWN
+        }
+    }
+}
+
+/// The signs next to one.
+priv fn around(i: u64) -> Vec<u64> {
+    let near: Vec<u64> = []
+    if i % COLS > 0 { near.push(i - 1) }
+    if i % COLS < COLS - 1 { near.push(i + 1) }
+    if i >= COLS { near.push(i - COLS) }
+    if i < COLS * (ROWS - 1) { near.push(i + COLS) }
+    near
+}
+
+priv fn is_open(sign: u8) -> bool { sign != '#' && sign != NOTHING }
+
+/// Whether the player has seen any of what a sign stands for.
+priv fn Sheet.is_seen(s: Sheet, col: u64, row: u64, height: f32, seen: Seen) -> bool {
+    let x = (s.window.left + (col * ACROSS + 1).to_i64()).to_f32() * DOT
+    let y = -(s.window.top + (row * DOWN).to_i64()).to_f32() * DOT
+    [1.0f32, 3.0].any { down => seen.has(vec.vec3(x, y - down * DOT, height)) }
+}
+
+/// What the dots of a sign amount to. It's a wall if nobody gets through.
+priv fn sign_at(canvas: chart.Canvas, col: u64, row: u64) -> u8 {
+    let inks = [canvas.at(col * ACROSS + i % ACROSS, row * DOWN + i / ACROSS) for i in 0..ACROSS * DOWN]
+    let is_solid = [ink == .Rock || ink == .Wall for ink in inks]
+    if (inks.all { ink => ink == .Rock }) { return NOTHING }
+    for y in 0..DOWN { if (is_solid.view_of()[y * ACROSS..(y + 1) * ACROSS].all { solid => solid }) { return '#' } }
+    for x in 0..ACROSS {
+        let column = [is_solid[y * ACROSS + x] for y in 0..DOWN]
+        if (column.all { solid => solid }) { return '#' }
+    }
+    let top = chart.Ink.Rock
+    for ink in inks { if ink != .Wall && ink.index() > top.index() { top = ink } }
+    match top {
+        .Water => '~'
+        .Slime => 's'
+        .Lava => 'l'
+        .Lift => 'L'
+        .Door => 'D'
+        .Lower => '-'
+        .Deep => '_'
+        _ => '.'
+    }
+}
+
+/// The map without the empty rows and columns around it.
+priv fn Sheet.trimmed(s: Sheet, move marks: Vec<Mark>, marks_left_out: Option<u64>) -> FloorMap {
+    let used = [i for i in 0..COLS * ROWS if s.signs[i] != NOTHING]
+    let (left, right) = (COLS, 0u64)
+    for i in used {
+        left = std.num.min(left, i % COLS)
+        right = std.num.max(right, i % COLS + 1)
+    }
+    let top = if used.is_empty() { 0 } else { used[0] / COLS }
+    let bottom = if used.is_empty() { 0 } else { used[used.len() - 1] / COLS + 1 }
+    FloorMap {
+        left: ((s.window.left + (left * ACROSS).to_i64()).to_f32() * DOT).to_f64()
+        top: (-(s.window.top + (top * DOWN).to_i64()).to_f32() * DOT).to_f64()
+        width: (DOT * ACROSS.to_f32()).to_f64(), height: (DOT * DOWN.to_f32()).to_f64()
+        rows: [
+            std.text.from_utf8_lossy(s.signs.view_of()[row * COLS + left..row * COLS + right]).trim_end().clone()
+            for row in top..bottom
+        ]
+        marks, marks_left_out
+    }
+}
