@@ -14,7 +14,7 @@ It has `caps: []`, so it can't open a file or reach a speaker. It works as [vorb
 - **`repeat`** fills all that it gets, and never ends. **`read`** stops at the end of the track, and says how many frames there were.
 - **`frames`** is the exact length, without the silence that an encoder adds at both ends, so a track that repeats has no gap. Encoders such as LAME write into the file how much that is. Without such a note, the silence stays.
 
-The decoder is a copy of [bloodmpeg](../../vendor/mp3dec/NOTICE.md)'s. This package has the rest: where the sound is in the file, how long it is, and what repeats.
+The decoder is a copy of [korotkoff](../../vendor/korotkoff/NOTICE.md)'s. This package has the rest: where the sound is in the file, how long it is, and what repeats.
 
 On an M4 Pro, opening a track takes at most 2 ms, and a 60th of a second 8 µs, so one core is enough. A track takes as much memory as its file, and a little more.
 
@@ -30,6 +30,6 @@ A file that can't play gives an `Error` with the reason. A damaged one plays as 
 
 FTEQW leaves MP3s to Windows or to a plugin with `ffmpeg`, and Ironwail to `libmad` or `mpg123`. Here:
 
-- **Sound that is too loud is cut off** at the loudest number. `ffmpeg` gives numbers past it.
+- **Sound that is more than 4 times too loud is cut off** there. `ffmpeg` gives larger numbers too.
 - **A file in MP3's free format**, whose blocks don't say how long they are, doesn't play.
 - **It can't start in the middle.** No game asks for that.

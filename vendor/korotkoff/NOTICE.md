@@ -13,11 +13,11 @@ Parts of it come from others:
 - `opus_tables.blood` has tables from the reference decoder in [RFC 6716](https://www.rfc-editor.org/rfc/rfc6716), and `opus_voice.blood`, `opus_fill.blood`, `opus_share.blood`, `opus_bands.blood`, `opus_music.blood` and `opus_guess.blood` are written after its code. They come under its licence too, which is in [LICENSE-OPUS](LICENSE-OPUS).
 - `mp3_frame.blood` follows [minimp3](https://github.com/lieff/minimp3), and `mp3_tables.blood` has its tables. It's in the public domain under CC0 1.0, and asks for no notice.
 
-Changes:
+The decoders are as they were, to the last byte. These files aren't:
 
-- `header` in `mp3_frame.blood` is `pub`.
+- `mp3_place.blood` is new, and not by korotkoff's author. It reads the header of a frame, which is private there.
 - `vorbis_size.blood` is new, and not by korotkoff's author. It says how long the block in a packet is without decoding it, which takes a look at private parts of the decoder.
 - `korotkoff_tests.blood` has only the tests of what's here. The one for MP3 decodes the frames by itself, because it used `mp3.blood`.
 - `opus_tests.blood` is without its last test, which needs `opus_file.blood`.
 
-To move to a newer korotkoff, copy the files again and make these changes once more. Then run `blood test korotkoff` and `blood test mp3 vorbis`.
+To move to a newer korotkoff, copy its files over these and leave out the same tests. Then run `blood test korotkoff` and `blood test mp3 vorbis`.
