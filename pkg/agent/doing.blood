@@ -1,0 +1,300 @@
+/// A command on its way, from the line that gives it to its answer.
+///
+/// An app gives a line to `Agent.begin`. If that has no answer yet, the command needs time, and the answer comes from
+/// `Agent.notice` after one of the next ticks. `Agent.hear` does all of it at once for a game that waits. For one that
+/// doesn't, each tick is `Agent.advance`, `Agent.mingle` and `Agent.notice`, whether there's a command or not.
+namespace agent
+
+/// A command that hasn't been answered.
+priv struct Doing {
+    command: Command
+    stage: Stage = .Before
+    /// What the player holds until it's done.
+    holds: Vec<play.Control> = []
+    shot: Option<Shot> = .None
+    /// For how many ticks it has waited for a level.
+    waited: u64 = 0
+}
+
+priv enum Stage {
+    /// It hasn't begun. Most commands need a level, and one can be loading.
+    Before
+    Step(Step)
+    Walk(Walk)
+    /// All is done but the answer, which has to wait if the player is on the way somewhere.
+    After
+}
+
+/// A time in which the player holds the same controls.
+priv struct Step {
+    /// How many ticks it has yet to take.
+    left: u64
+    /// Whether it ends as soon as something happens.
+    is_wary: bool = false
+    /// It ends in any case once this is so.
+    until: Option<Condition> = .None
+}
+
+/// Why a command does nothing.
+priv struct Unable { why: str }
+
+/// For how many ticks a command waits for a level. A server that doesn't answer has been given up long before that.
+priv const PATIENT: u64 = 60 * TICKS
+
+/// What nobody can do who's in no level.
+priv const NOWHERE: str = "you're in no level. do connect ADDRESS joins a server, and do map NAME starts a game here"
+
+/// What others would call an aimbot. They haven't agreed to that, unless it's our own game that they've come to.
+priv const TOO_EXACT: str = "that turns you exactly to them, which isn't fair to others, so it only works in a game that runs here. Use turn or face YAW"
+
+/// Does what a line says, and returns the answer. It fails if the game can't go on.
+pub fn Agent.hear(mut a: Agent, line: str) -> str
+    needs { std.sys.Fs, std.tasks.Tasks, qcvm.Console, play.Printed } fails { engine.Error }
+{
+    let answer = a.begin(line)
+    loop {
+        if answer is .Some(text) { return text }
+        a.advance()?
+        answer = a.notice()
+    }
+}
+
+/// Begins to do what a line says. Returns the answer if that takes no time.
+pub fn Agent.begin(mut a: Agent, line: str) -> Option<str>
+    needs { std.sys.Fs, std.tasks.Tasks, qcvm.Console, play.Printed }
+{
+    a.ending = .Done
+    a.code = a.take_code()
+    a.mistake = if a.code is .Some(code) { code.first_mistake() } else { .None }
+    let command = Command.from_text(line) catch { Unclear { why } => return .Some(a.refuse(why)) }
+    a.doing = .Some(Doing { command })
+    a.go_on()
+}
+
+/// Whether a command is under way.
+pub fn Agent.is_busy(a: Agent) -> bool { a.doing is .Some(_) }
+
+/// Gives up the command under way. It has no answer then.
+pub fn Agent.give_up(mut a: Agent) {
+    if a.doing.take() is .Some(doing) { a.let_go(mut doing) }
+}
+
+/// Lets a tick pass.
+pub fn Agent.advance(mut a: Agent) needs { std.sys.Fs, qcvm.Console, play.Printed } fails { engine.Error } {
+    a.now += TICK
+    a.ticks += 1
+    a.fresh_from = a.said.len()
+    let _ = a.session.advance(a.now)?
+}
+
+/// Notes what a tick has brought, and goes on with the command under way. Returns the answer if that's done.
+pub fn Agent.notice(mut a: Agent) -> Option<str>
+    needs { std.sys.Fs, std.tasks.Tasks, qcvm.Console, play.Printed }
+{
+    a.uncover()
+    a.take_notes()
+    a.watch(a.heading()) catch { kind => a.note(.Text, kind.message()) }
+    a.go_on()
+}
+
+/// Goes on with the command as far as that takes no time.
+priv fn Agent.go_on(mut a: Agent) -> Option<str> needs { std.sys.Fs, std.tasks.Tasks, qcvm.Console, play.Printed } {
+    let doing = a.doing.take() ?? return .None
+    let answer = a.push(mut doing) catch {
+        Unable { why } => .Some(a.refuse(why))
+        kind => .Some(a.refuse(kind.message()))
+    }
+    if answer is .Some(_) { a.let_go(mut doing) } else { a.doing = .Some(move doing) }
+    answer
+}
+
+/// Does all of a command that can be done now. Returns the answer once there's one.
+priv fn Agent.push(mut a: Agent, mut doing: Doing) -> Option<str>
+    needs { std.sys.Fs, std.tasks.Tasks, qcvm.Console, play.Printed } fails { Unable, qcvm.Fault.Kind }
+{
+    if doing.stage is .Before {
+        if doing.command.needs_level() {
+            if a.is_on_the_way(mut doing)? { return .None }
+            if !a.session.round.has_level() { fail Unable { why: NOWHERE } }
+        }
+        a.set_about(mut doing)?
+    }
+    doing.stage = match move std.mem.replace(mut doing.stage, .After) {
+        .Step(step) => if a.step_on(mut step) { .Step(step) } else { .After }
+        .Walk(walk) => if a.walk_on(mut walk) { .Walk(walk) } else { .After }
+        .Before | .After => .After
+    }
+    if !(doing.stage is .After) { return .None }
+    a.let_go(mut doing)
+    if a.is_on_the_way(mut doing)? { return .None }
+    .Some(a.conclude(mut doing)?)
+}
+
+/// Whether the command has to wait because the player is on the way to a level, for as long as that makes sense.
+priv fn Agent.is_on_the_way(a: Agent, mut doing: Doing) -> bool fails { Unable } {
+    let round = a.session.round
+    if a.is_over() || !round.is_away() && round.waits_for(a.now) is .None && (!round.is_visiting() || a.is_inside()) {
+        return false
+    }
+    doing.waited += 1
+    if doing.waited > PATIENT { fail Unable { why: "it takes too long: ${round.waits_for(a.now) ?? "Loading"}" } }
+    true
+}
+
+/// Lets go of what the player holds for a command.
+priv fn Agent.let_go(mut a: Agent, mut doing: Doing) {
+    if doing.stage is .Walk(_) { a.session.round.seat.client.controls.release(.Forward, HOLDER) }
+    for control in doing.holds { a.session.round.seat.client.controls.release(control, HOLDER) }
+    doing.holds.clear()
+}
+
+/// Begins with a command, and does all of it that takes no time.
+priv fn Agent.set_about(mut a: Agent, mut doing: Doing)
+    needs { std.sys.Fs, std.tasks.Tasks, qcvm.Console, play.Printed } fails { Unable, qcvm.Fault.Kind }
+{
+    if !doing.command.only_looks() && !(doing.command is .Expect(_)) { a.forget_told() }
+    doing.stage = .After
+    match doing.command {
+        .Step { ticks, holds, is_wary } => {
+            a.take_hold(mut doing, holds)
+            doing.stage = .Step(Step { left: ticks, is_wary })
+        }
+        .Wait { ticks, holds, until } => {
+            a.take_hold(mut doing, holds)
+            doing.stage = .Step(Step { left: ticks, until: .Some(until.clone()) })
+        }
+        // `Session.turn_by` is for a mouse: it goes by the settings, and by what the screen shows.
+        .Turn { right, down } => a.session.round.seat.client.controls.turn_by(right, down)
+        .Face { yaw, pitch } => {
+            let (was, down) = (a.session.round.seat.client.controls.yaw, a.session.round.seat.client.controls.pitch)
+            a.session.round.seat.client.controls.turn_by(was - yaw, (pitch ?? down) - down)
+        }
+        .FaceTo(target) => {
+            if a.session.round.is_visiting() { fail Unable { why: TOO_EXACT } }
+            a.face(a.find(target)? ?? fail Unable { why: is_unknown(target) })?
+        }
+        .WalkTo { to, holds } => {
+            let place = a.find(to)? ?? fail Unable { why: is_unknown(to) }
+            if a.session.round.is_visiting() && a.is_creature(to)? { fail Unable { why: TOO_EXACT } }
+            a.take_hold(mut doing, holds)
+            doing.stage = .Walk(Walk.new(to, place))
+        }
+        .Do(text) => {
+            a.run_console(text)
+            // A trip or a letter to the others begins with the next frame, and the answer is for after that.
+            if a.manner.is_with_others { doing.stage = .Step(Step { left: 1 }) }
+        }
+        // The console ends a command at a semicolon, unless that's between these.
+        .Say(text) => a.run_console("say \"${text.replace("\"", "'")}\"")
+        .Save(name) => {
+            a.want_solitude()?
+            let game = a.session.round.game.save(a.session.round.seat.client.title) catch {
+                error => fail Unable { why: error.message() }
+            }
+            let (yaw, pitch) = (a.session.round.seat.client.controls.yaw, a.session.round.seat.client.controls.pitch)
+            a.saves.insert(name.clone(), Save { game, watch: a.watch.clone(), yaw, pitch })
+            a.note(.Text, "Saved $name")
+        }
+        .Load(name) => {
+            a.want_solitude()?
+            let .Some(save) = a.saves.lookup(name) else { fail Unable { why: a.saves_there_are(name) } }
+            a.session.resume(name, save.game, a.now)
+            a.session.round.seat.client.controls.yaw = save.yaw
+            a.session.round.seat.client.controls.pitch = save.pitch
+            a.uncover()
+            a.go_back(save.watch)
+        }
+        .Picture(file) => {
+            let .Some((png, brightness)) = a.picture() else { fail Unable { why: "the level can't be drawn" } }
+            std.sys.Fs.write(file, png) catch { e => fail Unable { why: "can't write $file: ${e.kind.message()}" } }
+            doing.shot = .Some(Shot { file: file.clone(), width: WIDTH, height: HEIGHT, brightness })
+        }
+        .Expect(_) | .Look | .Map | .Inventory => {}
+    }
+}
+
+/// Has the player hold these until the command is done.
+priv fn Agent.take_hold(mut a: Agent, mut doing: Doing, holds: [play.Control]) {
+    for control in holds { a.session.round.seat.client.controls.press(control, HOLDER) }
+    doing.holds = holds.to_vec()
+    a.watch.stuck = 0
+    a.is_alert = false
+}
+
+/// Has the game's console run something, and notes what comes of it at once.
+priv fn Agent.run_console(mut a: Agent, text: str) needs { std.sys.Fs, qcvm.Console, play.Printed } {
+    a.session.round.seat.commands.add(text, .Player)
+    a.session.run_commands(a.now)
+    a.uncover()
+    a.take_notes()
+}
+
+/// Only a game that nobody else is in can go back.
+priv fn Agent.want_solitude(a: Agent) fails { Unable } {
+    if a.manner.is_with_others { fail Unable { why: "nothing can be saved or loaded in a game with others" } }
+}
+
+/// Why there's nothing to load by that name.
+priv fn Agent.saves_there_are(a: Agent, name: str) -> str {
+    if a.saves.is_empty() { return "nothing has been saved" }
+    "there's no save \"$name\", only ${std.text.join(a.saves.keys_view().to_vec(), ", ")}"
+}
+
+/// Whether the step takes another tick, which counts from here on.
+priv fn Agent.step_on(mut a: Agent, mut s: Step) -> bool {
+    if s.is_wary && a.is_alert { a.ending = .CutShort }
+    if s.left == 0 || a.is_over() || a.ending == .CutShort { return false }
+    // What the game can't tell counts as not so, and the answer has the reason.
+    if s.until is .Some(condition) && (a.holds(condition, a.fresh_from) ?? false) { return false }
+    s.left -= 1
+    true
+}
+
+/// How far to the right of ahead the player means to go, if anywhere.
+priv fn Agent.heading(a: Agent) -> Option<f32> {
+    let .Some(doing) = a.doing else { return .None }
+    match doing.stage {
+        .Step(_) => way_of(doing.holds)
+        .Walk(walk) if walk.runs => .Some(0.0)
+        _ => .None
+    }
+}
+
+/// Where somebody goes with these controls, in degrees to the right of ahead.
+priv fn way_of(holds: [play.Control]) -> Option<f32> {
+    let way = vec.ZERO
+    for control in holds {
+        way = way.add(match control {
+            .Forward => vec.vec3(1.0, 0.0, 0.0)
+            .Back => vec.vec3(-1.0, 0.0, 0.0)
+            .Right => vec.vec3(0.0, 1.0, 0.0)
+            .Left => vec.vec3(0.0, -1.0, 0.0)
+            _ => vec.ZERO
+        })
+    }
+    if way == vec.ZERO { .None } else { .Some(way.yaw()) }
+}
+
+/// The answer to a command that's done.
+priv fn Agent.conclude(mut a: Agent, mut doing: Doing) -> str fails { Unable, qcvm.Fault.Kind } {
+    if doing.command is .Expect(condition) {
+        let check = a.check(condition)?
+        let verdict = Verdict { tick: a.ticks, check, code: a.code.take() }
+        return if a.manner.is_json { std.json.encode(verdict) } else { verdict.to_text() }
+    }
+    if !a.session.round.has_level() { fail Unable { why: NOWHERE } }
+    a.learn()?
+    let state = a.answer(doing.command)?
+    state.picture = doing.shot.take()
+    if a.manner.is_json { std.json.encode(state) } else { state.to_text() }
+}
+
+/// The answer to a command that did nothing.
+priv fn Agent.refuse(mut a: Agent, why: str) -> str {
+    a.ending = .Refused(why.clone())
+    // Whoever is in no level reads here how that came about.
+    let events: Option<Vec<Event>> = .None
+    if !a.session.round.has_level() && !a.events.is_empty() { events = .Some(std.mem.take(mut a.events)) }
+    let refusal = Refusal { tick: a.ticks, error: why.clone(), events, code: a.code.take() }
+    if a.manner.is_json { std.json.encode(refusal) } else { refusal.to_text() }
+}

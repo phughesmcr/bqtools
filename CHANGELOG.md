@@ -11,6 +11,12 @@ What each version brings, for those who use it. The text of a version is also th
 - [`bqagent --script`](docs/reference/bqagent.md#scripts) tests a mod. `expect` checks something, `wait` lets the game go on until it's so, and the exit status tells a failed check from a fault in the program.
 - [`bqagent --live`](docs/reference/bqagent.md#with-code-that-changes) is for an agent that writes a mod. Once it has saved a file, the next command goes by the new code, or the answer says what's wrong with it.
 - [`bqagent --mcp`](docs/reference/bqagent.md#as-an-mcp-server) is an MCP server, so that an agent can play with tools. One finished e1m1 with it.
+- [`bqagent --with-others`](docs/reference/bqagent.md#with-others) plays with people, on servers of Quake and QuakeWorld or as the host. What others say is marked as from strangers, and our own servers tell everyone who is an agent.
+- A fault in a mod's program names the function, and the file and line if the program has them.
+
+**For players.**
+
+- `port 127.0.0.1:26005` hosts a game that only programs on this computer can join.
 
 **For those who build it.**
 

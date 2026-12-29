@@ -1,0 +1,164 @@
+/// How things are for the player, wherever the game runs.
+///
+/// A game that runs here has an entity for everything, and the agent asks those. One on another machine only tells what
+/// the player may see. That's in the client's view, and this machine has a copy of the level itself.
+namespace agent
+
+/// What there is to see of a game on another machine, if the player is in one.
+priv fn Agent.far(a: Agent) -> Option<view qcserver.View> {
+    if !a.session.round.is_visiting() { return .None }
+    if a.session.round.seat.client.view is .Some(view) { .Some(view) } else { .None }
+}
+
+/// Whether the player is in a level.
+fn Agent.is_inside(a: Agent) -> bool {
+    a.session.round.has_level() && !a.session.round.is_away()
+        && (!a.session.round.is_visiting() || a.session.round.seat.client.view is .Some(_))
+}
+
+/// The level's name, or nothing if there's none.
+fn Agent.map_name(a: Agent) -> str {
+    let map = a.session.round.game.map
+    if a.session.round.is_visiting() && !map.is_empty() { word_of(map) } else { map.clone() }
+}
+
+/// The player's origin.
+fn Agent.place(a: Agent) -> vec.Vec3 fails { qcvm.Fault.Kind } {
+    let client = a.session.round.seat.client
+    if a.session.round.is_visiting() { return client.place() ?? vec.ZERO }
+    a.session.round.game.server.vm.vector(client.player, .Origin)?
+}
+
+fn Agent.velocity(a: Agent) -> vec.Vec3 fails { qcvm.Fault.Kind } {
+    if a.far() is .Some(view) { return view.status.velocity }
+    a.session.round.game.server.vm.vector(a.session.round.seat.client.player, .Velocity)?
+}
+
+fn Agent.status(a: Agent) -> qcserver.Status fails { qcvm.Fault.Kind } {
+    if a.far() is .Some(view) { return view.status.clone() }
+    a.session.round.game.server.status(a.session.round.seat.client.player)?
+}
+
+/// How far the player is with the level.
+fn Agent.progress(a: Agent) -> qcserver.Progress {
+    if a.far() is .Some(view) { view.progress } else { a.session.round.game.server.progress() }
+}
+
+/// The level's time, which starts over with the level.
+fn Agent.level_time(a: Agent) -> f64 {
+    if a.far() is .Some(view) { view.time } else { a.session.round.game.server.vm.time }
+}
+
+/// Where the player's eyes are, and which way they look.
+fn Agent.gaze(a: Agent) -> (vec.Vec3, vec.Vec3) fails { qcvm.Fault.Kind } {
+    let client = a.session.round.seat.client
+    let eye = if a.far() is .Some(view) {
+        view.camera.eye
+    } else {
+        a.session.round.game.server.camera(client.player)?.eye
+    }
+    (eye, vec.vec3(client.controls.pitch, client.controls.yaw, 0.0))
+}
+
+/// What the view has of a thing.
+priv fn thing_in(view: qcserver.View, e: qcvm.Entity) -> Option<qcserver.Thing> {
+    .Some(view.things[view.things.find_index { thing => thing.entity == e }?].clone())
+}
+
+/// The doors, lifts and the like in a level whose game runs elsewhere. Nothing else is in the way of a look.
+priv fn Agent.parts(a: Agent, view: qcserver.View) -> Vec<qcserver.Thing> {
+    let server = a.session.round.game.server
+    [thing.clone() for thing in view.things if thing.model is .Some(id) && server.model_name(id).starts_with("*")]
+}
+
+/// The middle of a thing that the player knows of.
+fn Agent.middle(a: Agent, e: qcvm.Entity) -> vec.Vec3 fails { qcvm.Fault.Kind } {
+    let server = a.session.round.game.server
+    let .Some(view) = a.far() else { return server.vm.reach(e)?.middle() }
+    if thing_in(view, e) is .Some(thing) { server.visited_reach(thing).middle() } else { vec.ZERO }
+}
+
+/// Whether the player sees any of a thing.
+fn Agent.sees(a: Agent, e: qcvm.Entity) -> bool fails { qcvm.Fault.Kind } {
+    let (eye, angles) = a.gaze()?
+    let server = a.session.round.game.server
+    let .Some(view) = a.far() else { return server.is_in_view(eye, angles, e)? }
+    let .Some(thing) = thing_in(view, e) else { return false }
+    server.visitor_sees(eye, angles, thing, a.parts(view))?
+}
+
+/// How far the player sees in the direction of `yaw`, up to `most` units.
+fn Agent.clear_view(a: Agent, yaw: f32, most: f32) -> f32 fails { qcvm.Fault.Kind } {
+    let eye = a.gaze()?.0
+    let server = a.session.round.game.server
+    let .Some(view) = a.far() else { return server.clear_view(eye, yaw, most)? }
+    let (sin, cos) = vec.yaw_sin_cos(yaw)
+    let end = eye.add(vec.vec3(cos.to_f32() * most, sin.to_f32() * most, 0.0))
+    most * server.visitor_sight(eye, end, a.parts(view))?
+}
+
+/// Whether something of the level is on the straight way between two places.
+fn Agent.is_blocked(a: Agent, start: vec.Vec3, end: vec.Vec3) -> bool fails { qcvm.Fault.Kind } {
+    let server = a.session.round.game.server
+    let clear = if a.far() is .Some(view) {
+        server.visitor_sight(start, end, a.parts(view))?
+    } else {
+        server.trace(start, end, vec.POINT, .Brushes, qcvm.WORLD)?.path.fraction
+    }
+    clear < 1.0
+}
+
+/// How far the player could walk in the direction of `yaw`, up to `most` units.
+fn Agent.walkway(a: Agent, yaw: f32, most: f32) -> qcserver.Walkway fails { qcvm.Fault.Kind } {
+    let server = a.session.round.game.server
+    if !a.session.round.is_visiting() { return server.walkway(a.session.round.seat.client.player, yaw, most)? }
+    server.visitor_walkway(a.place()?, yaw, most, a.session.round.obstacles())?
+}
+
+/// What something looks like, if the player knows where it is: they see it, or have seen it and it's still there.
+/// Whoever walks isn't where they were, and of a game elsewhere nobody knows what's out of sight.
+fn Agent.known_look(a: Agent, e: qcvm.Entity) -> Option<scene.Look> fails { qcvm.Fault.Kind } {
+    let client = a.session.round.seat.client
+    if e == qcvm.WORLD || e == client.player { return .None }
+    let knows_all = a.manner.knows_all && !a.session.round.is_visiting()
+    if !knows_all && !a.seen.things.contains(e) { return .None }
+    let look = if a.far() is .Some(view) { client.look(thing_in(view, e)?) } else {
+        let server = a.session.round.game.server
+        if !server.vm.entities.is_in_use(e) || !server.has_looks(e)? { return .None }
+        client.look(server.thing(e)?)
+    }
+    if knows_all || !(look is .Some(.Creature(_))) || a.sees(e)? { look } else { .None }
+}
+
+/// Where a part of the level is, such as a door.
+fn Agent.origin_of(a: Agent, e: qcvm.Entity) -> vec.Vec3 fails { qcvm.Fault.Kind } {
+    let .Some(view) = a.far() else { return a.session.round.game.server.thing(e)?.origin }
+    if thing_in(view, e) is .Some(thing) { thing.origin } else { vec.ZERO }
+}
+
+/// What to call something: a wall is a wall, and all else has its number.
+fn Agent.name_of(a: Agent, e: qcvm.Entity) -> str fails { qcvm.Fault.Kind } {
+    if e == qcvm.WORLD { "a wall" } else { "${a.kind_of(e)?} #${e.index}" }
+}
+
+/// What a player calls themselves, if `e` is one.
+fn Agent.player_name(a: Agent, e: qcvm.Entity) -> Option<str> {
+    if e.index == 0 { return .None }
+    let score = a.session.round.seat.client.scores.get_view(e.index.to_u64() - 1)?
+    if score.name.is_empty() { .None } else { .Some(play.typed_name(score.name)) }
+}
+
+/// The class of something. What a monster drops has none, but its model has a name, such as `progs/backpack.mdl`. A
+/// game elsewhere only tells the model.
+fn Agent.kind_of(a: Agent, e: qcvm.Entity) -> str fails { qcvm.Fault.Kind } {
+    let server = a.session.round.game.server
+    if a.far() is .Some(view) {
+        let model = if thing_in(view, e) is .Some(thing) && thing.model is .Some(id) {
+            server.model_name(id)
+        } else { "" }
+        return if model.starts_with("*") { "part" } else { class_from_model(model) }
+    }
+    let class = words.text_of(server.vm.text(server.vm.word(e, .Classname)?)?)
+    if !class.is_empty() { return class }
+    kind_from_model(words.text_of(server.vm.text(server.vm.word(e, .Model)?)?))
+}

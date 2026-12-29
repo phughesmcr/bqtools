@@ -31,10 +31,10 @@ fn Agent.find(a: Agent, target: Target) -> Option<vec.Vec3> fails { qcvm.Fault.K
         .Place { x, y, z } => .Some(vec.vec3(x, y, z ?? a.gaze()?.0.z))
         .Thing(id) => {
             let e = qcvm.Entity { index: id }
-            let vm = a.session.round.game.server.vm
             // Who knows all goes to what has no looks as well, such as a trigger.
-            let is_known = a.manner.knows_all && vm.entities.is_in_use(e) || a.known_look(e)? is .Some(_)
-            if is_known { .Some(vm.reach(e)?.middle()) } else { .None }
+            let is_there = a.manner.knows_all && !a.session.round.is_visiting()
+                && a.session.round.game.server.vm.entities.is_in_use(e)
+            if is_there || a.known_look(e)? is .Some(_) { .Some(a.middle(e)?) } else { .None }
         }
     }
 }
@@ -51,61 +51,76 @@ fn Agent.face(mut a: Agent, place: vec.Vec3) fails { qcvm.Fault.Kind } {
     a.session.round.seat.client.controls.turn_by(right, down)
 }
 
-/// Walks straight to a target, which is at `place` now, and stops there. It ends early if something happens on the way.
+/// A walk straight to a target. It ends there, or early if something happens on the way.
+@derive(Copy)
+priv struct Walk {
+    to: Target
+    course: Course
+    /// The least that has been left of the way, and for how many ticks it hasn't become less.
+    nearest: f32 = std.f32.INFINITY
+    vain: u64 = 0
+    /// Whether the player goes forward in the next tick.
+    runs: bool = false
+}
+
+/// A walk to a target that's at `place` now.
+fn Walk.new(to: Target, place: vec.Vec3) -> Walk {
+    Walk { to, course: Course { place, away: std.f32.INFINITY, speed: std.f32.INFINITY, is_there: false } }
+}
+
+/// Turns and goes forward as the next tick of a walk needs it, and returns whether there's one.
 ///
-/// The player lets go in time to slide the rest. If they lose sight of whom they follow, they go where they saw them last.
-fn Agent.walk(mut a: Agent, target: Target, place: vec.Vec3, holds: [play.Control])
-    needs { std.sys.Fs, qcvm.Console, play.Printed } fails { engine.Error }
-{
-    for control in holds { a.session.round.seat.client.controls.press(control, HOLDER) }
-    a.watch.stuck = 0
-    a.is_alert = false
-    let course = Course { place, away: std.f32.INFINITY, speed: std.f32.INFINITY, is_there: false }
-    let (nearest, vain, runs) = (std.f32.INFINITY, 0u64, false)
-    while !a.is_alert && !a.is_over() {
-        let before = course.speed
-        course = a.steer(target, course.place) catch { kind => {
-            a.note(.Stuck, kind.message())
-            break
-        } }
-        // On a slope nobody stands quite still, so there it's enough not to get any slower.
-        if course.is_there && (course.speed < SLOW || !runs && course.speed >= before) { break }
-        vain = if course.away < nearest { 0 } else { vain + 1 }
-        nearest = std.num.min(nearest, course.away)
-        if vain == VAIN {
-            a.note(.Stuck, "not getting any nearer, and it's still ${course.away.round().to_i64()} away")
-            break
-        }
-        runs = !course.is_there && course.away > course.speed * SLIDE
-        if runs { a.session.round.seat.client.controls.press(.Forward, HOLDER) }
-        a.pass(if runs { .Some(0.0) } else { .None })?
-        a.session.round.seat.client.controls.release(.Forward, HOLDER)
-    }
+/// The player lets go in time to slide the rest. If they lose sight of whom they follow, they go where they saw them
+/// last.
+fn Agent.walk_on(mut a: Agent, mut w: Walk) -> bool {
+    a.session.round.seat.client.controls.release(.Forward, HOLDER)
     if a.is_alert { a.ending = .CutShort }
-    for control in holds { a.session.round.seat.client.controls.release(control, HOLDER) }
+    if a.is_alert || a.is_over() { return false }
+    // Between two levels there's no way to go.
+    if !a.is_inside() { return true }
+    let before = w.course.speed
+    let course = a.steer(w.to, w.course.place) catch { kind => return a.is_vain(kind.message()) }
+    w.course = course
+    // On a slope nobody stands quite still, so there it's enough not to get any slower.
+    if course.is_there && (course.speed < SLOW || !w.runs && course.speed >= before) { return false }
+    w.vain = if course.away < w.nearest { 0 } else { w.vain + 1 }
+    w.nearest = std.num.min(w.nearest, course.away)
+    if w.vain == VAIN {
+        return a.is_vain("not getting any nearer, and it's still ${course.away.round().to_i64()} away")
+    }
+    w.runs = !course.is_there && course.away > course.speed * SLIDE
+    if w.runs { a.session.round.seat.client.controls.press(.Forward, HOLDER) }
+    true
+}
+
+/// Notes why a walk ends before the player is there.
+priv fn Agent.is_vain(mut a: Agent, why: str) -> bool {
+    a.note(.Stuck, why)
+    a.ending = .CutShort
+    false
+}
+
+/// Whether a target can walk away by itself.
+fn Agent.is_creature(a: Agent, target: Target) -> bool fails { qcvm.Fault.Kind } {
+    if target is .Thing(id) { a.known_look(qcvm.Entity { index: id })? is .Some(.Creature(_)) } else { false }
 }
 
 /// Points the player at the target, which was at `last`, and says how they're doing.
 priv fn Agent.steer(mut a: Agent, target: Target, last: vec.Vec3) -> Course fails { qcvm.Fault.Kind } {
     let place = a.find(target)? ?? last
-    let client = a.session.round.seat.client
-    let server = a.session.round.game.server
-    let velocity = server.vm.vector(client.player, .Velocity)?
-    let way = place.sub(server.vm.vector(client.player, .Origin)?)
+    let velocity = a.velocity()?
+    let way = place.sub(a.place()?)
     let away = vec.vec3(way.x, way.y, 0.0).length()
-    let (is_met, is_creature) = match target {
-        .Thing(id) => {
-            let e = qcvm.Entity { index: id }
-            let is_met = server.walkway(client.player, way.yaw(), 1.0)?.hit == .Some(e)
-            (is_met, a.known_look(e)? is .Some(.Creature(_)))
-        }
-        .Place { .. } => (false, false)
+    let is_met = if target is .Thing(id) {
+        a.walkway(way.yaw(), 1.0)?.hit == .Some(qcvm.Entity { index: id })
+    } else {
+        false
     }
     if away > CLOSE {
         let (eye, angles) = a.gaze()?
         let (right, down) = turn_to(place, eye, angles)
         // Whoever goes after somebody looks at them, as they may want to shoot.
-        a.session.round.seat.client.controls.turn_by(right, if is_creature { down } else { 0.0 })
+        a.session.round.seat.client.controls.turn_by(right, if a.is_creature(target)? { down } else { 0.0 })
     }
     Course { place, away, speed: vec.vec3(velocity.x, velocity.y, 0.0).length(), is_there: away <= CLOSE || is_met }
 }

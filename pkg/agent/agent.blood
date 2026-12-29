@@ -1,14 +1,16 @@
 /// A game that somebody plays by lines of text.
 ///
-/// Time only passes with `step`, `go` and `wait`, and a frame of the game is a tick. Nothing here reads a clock, so the
-/// same lines give the same game, as fast as the computer can.
+/// A frame of the game is a tick. For somebody who plays alone, time only passes with `step`, `go` and `wait`, and
+/// `Agent.hear` lets the ticks of those pass. Nothing here reads a clock, so the same lines give the same game, as fast
+/// as the computer can. Others don't wait, so in a game with them the app has a tick pass when it's due. `doing.blood`
+/// has how that goes.
 namespace agent
 
 /// When the first frame is, by the clock that the session goes by. Any time will do.
 priv const START: f64 = 1000.0
 
 /// How long a frame lasts. It's what `play` counts by too.
-priv const TICK: f64 = 1.0 / 72.0
+const TICK: f64 = 1.0 / 72.0
 
 /// The most events in one answer. A line of text gives way to one that matters.
 priv const MOST_EVENTS: u64 = 40
@@ -16,7 +18,7 @@ priv const MOST_EVENTS: u64 = 40
 pub struct Agent {
     priv session: play.Session
     /// The time of the last frame. It adds up as the session's own clock does, so each frame is due exactly on time.
-    priv now: f64 = START
+    priv now: f64
     priv ticks: u64 = 0
     priv manner: Manner
     watch: Watch = Watch {}
@@ -28,11 +30,18 @@ pub struct Agent {
     priv left_out: u64 = 0
     /// All that has been said since the last command that does something, however much of it the answer had.
     said: Vec<str> = []
-    /// Whether anything that matters has happened in this step.
+    /// How many of those an answer has had. They go with the next command that does something.
+    priv told: u64 = 0
+    /// How many there were before the last tick.
+    fresh_from: u64 = 0
+    /// Whether anything that matters has happened during this command.
     is_alert: bool = false
+    doing: Option<Doing> = .None
     /// What has come of new code, until an answer tells it.
     code: Option<Code> = .None
     ending: Ending = .Done
+    /// The first mistake in new code, which the answer to this command tells.
+    mistake: Option<str> = .None
 }
 
 /// A game to go back to, with what the player knew and where they looked. The game learns that only with the next tick,
@@ -65,33 +74,48 @@ pub struct Manner {
     pub knows_all: bool = false
     /// Whether it's a program, and wants JSON instead of words.
     pub is_json: bool = false
+    /// Whether it plays with others, so that time passes as on the wall's clock.
+    pub is_with_others: bool = false
 }
 
 /// What an agent's game is, for the `Wish` that starts it.
-pub fn app(name: str) -> play.App {
-    play.App { name: name.clone(), is_repeatable: true, compiles: true, tells_code: true }
+pub fn app(name: str, manner: Manner) -> play.App {
+    let alone = play.App { name: name.clone(), is_repeatable: true, compiles: true, tells_code: true }
+    if manner.is_with_others { play.App { is_alone: false, goes_aside: true, ..alone } } else { alone }
 }
 
-pub fn Agent.start(wish: play.Wish, manner: Manner) -> Agent
+/// `now` is the time at the start, in seconds. Games with others tell apart by it who comes from one machine, so there
+/// it has to be the time of a clock.
+pub fn Agent.start(wish: play.Wish, manner: Manner, now: f64 = START) -> Agent
     needs { std.sys.Env, std.sys.Fs, qcvm.Console, play.Printed } fails { play.CantStart }
 {
-    let session = play.Session.open(wish, .OnlyView, START - TICK)?
+    let session = play.Session.open(wish, .OnlyView, now - TICK)?
     // What the configs had to say isn't about the game, and nobody listens before `in_session`.
-    in_session(move session, manner)
+    in_session(move session, manner, now)
 }
 
 /// Takes over a game that has just started.
-priv fn in_session(move session: play.Session, manner: Manner) -> Agent {
+priv fn in_session(move session: play.Session, manner: Manner, now: f64 = START) -> Agent
+    needs { std.sys.Fs, qcvm.Console, play.Printed }
+{
     // With the map alone nobody looks up or down.
     session.camera.screen = .OnlyView
+    if manner.is_with_others {
+        session.round.seat.commands.add("setinfo ${qcserver.AGENT_INFO} 1", .Player)
+        session.run_commands(now - TICK)
+    }
     session.round.seat.client.listen()
-    Agent { map: session.round.game.map.clone(), session, manner }
+    Agent { map: session.round.game.map.clone(), session, manner, now }
 }
 
 /// The line that comes before all answers. `version` is the program's.
 pub fn hello(version: str, manner: Manner) -> str {
-    if manner.is_json { return std.json.encode(Hello { bqagent: version.clone() }) }
-    "bqagent $version. Time passes only with step, go and wait, $TICKS ticks a second"
+    let clock = if manner.is_with_others { "wall" } else { "step" }
+    if manner.is_json { return std.json.encode(Hello { bqagent: version.clone(), clock }) }
+    let time = if manner.is_with_others { "Time passes as on a wall clock" } else {
+        "Time passes only with step, go and wait"
+    }
+    "bqagent $version. $time, $TICKS ticks a second"
 }
 
 /// Whether the game has ended, or the agent has quit.
@@ -101,99 +125,13 @@ pub fn Agent.is_over(a: Agent) -> bool { a.session.round.is_over() }
 /// starts without a fault.
 pub fn Agent.fault(a: Agent) -> Option<str> { .Some(a.session.round.fault?.to_text()) }
 
-/// How the last command ended.
-pub fn Agent.ending(a: Agent) -> Ending { a.ending.clone() }
-
-/// Does what a line says, and returns the answer. It fails if the game can't go on.
-pub fn Agent.hear(mut a: Agent, line: str) -> str
-    needs { std.sys.Fs, std.tasks.Tasks, qcvm.Console, play.Printed } fails { engine.Error }
-{
-    a.ending = .Done
-    a.code = a.take_code()
-    let mistake: Option<str> = if a.code is .Some(code) { code.first_mistake() } else { .None }
-    let answer = a.obey(line)?
-    // Whatever else came of it, that isn't what the author wanted to see.
-    if mistake is .Some(why) { a.ending = .BadCode(why.clone()) }
-    answer
-}
-
-priv fn Agent.obey(mut a: Agent, line: str) -> str
-    needs { std.sys.Fs, std.tasks.Tasks, qcvm.Console, play.Printed } fails { engine.Error }
-{
-    let command = Command.from_text(line) catch { Unclear { why } => return a.refuse(why) }
-    if command is .Expect(condition) {
-        let check = a.check(condition) catch { kind => return a.refuse(kind.message()) }
-        let verdict = Verdict { tick: a.ticks, check, code: a.code.take() }
-        return if a.manner.is_json { std.json.encode(verdict) } else { verdict.to_text() }
-    }
-    if !command.only_looks() { a.said.clear() }
-    let shot: Option<Shot> = .None
-    match command {
-        .Step { ticks, holds, is_wary } => a.step(ticks, holds, is_wary)?
-        .Wait { ticks, holds, until } => a.step(ticks, holds, false, .Some(until.clone()))?
-        // `Session.turn_by` is for a mouse: it goes by the settings, and by what the screen shows.
-        .Turn { right, down } => a.session.round.seat.client.controls.turn_by(right, down)
-        .Face { yaw, pitch } => {
-            let (was, down) = (a.session.round.seat.client.controls.yaw, a.session.round.seat.client.controls.pitch)
-            a.session.round.seat.client.controls.turn_by(was - yaw, (pitch ?? down) - down)
-        }
-        .FaceTo(target) => {
-            let place = a.find(target) catch { kind => return a.refuse(kind.message()) }
-            let .Some(place) = place else { return a.refuse(is_unknown(target)) }
-            a.face(place) catch { kind => return a.refuse(kind.message()) }
-        }
-        .WalkTo { to, holds } => {
-            let place = a.find(to) catch { kind => return a.refuse(kind.message()) }
-            let .Some(place) = place else { return a.refuse(is_unknown(to)) }
-            a.walk(to, place, holds)?
-        }
-        .Do(text) => {
-            a.session.round.seat.commands.add(text, .Player)
-            a.session.run_commands(a.now)
-            a.uncover()
-            a.take_notes()
-        }
-        .Save(name) => {
-            let game = a.session.round.game.save(a.session.round.seat.client.title) catch {
-                error => return a.refuse(error.message())
-            }
-            let (yaw, pitch) = (a.session.round.seat.client.controls.yaw, a.session.round.seat.client.controls.pitch)
-            a.saves.insert(name.clone(), Save { game, watch: a.watch.clone(), yaw, pitch })
-            a.note(.Text, "Saved $name")
-        }
-        .Load(name) => {
-            let .Some(save) = a.saves.lookup(name) else { return a.refuse(a.saves_there_are(name)) }
-            a.session.resume(name, save.game, a.now)
-            a.session.round.seat.client.controls.yaw = save.yaw
-            a.session.round.seat.client.controls.pitch = save.pitch
-            a.uncover()
-            a.go_back(save.watch)
-        }
-        .Picture(file) => {
-            let .Some((png, brightness)) = a.picture() else { return a.refuse("the level can't be drawn") }
-            std.sys.Fs.write(file, png) catch { e => return a.refuse("can't write $file: ${e.kind.message()}") }
-            shot = .Some(Shot { file: file.clone(), width: WIDTH, height: HEIGHT, brightness })
-        }
-        .Expect(_) | .Look | .Map | .Inventory => {}
-    }
-    let state = try {
-        a.learn()?
-        a.answer(command)?
-    } catch {
-        kind => return a.refuse(kind.message())
-    }
-    state.picture = move shot
-    if a.manner.is_json { std.json.encode(state) } else { state.to_text() }
-}
-
-/// Why there's nothing to load by that name.
-priv fn Agent.saves_there_are(a: Agent, name: str) -> str {
-    if a.saves.is_empty() { return "nothing has been saved" }
-    "there's no save \"$name\", only ${std.text.join(a.saves.keys_view().to_vec(), ", ")}"
+/// How the last command ended. Whatever else came of it, with mistakes in the code that isn't what the author wanted.
+pub fn Agent.ending(a: Agent) -> Ending {
+    if a.mistake is .Some(why) { .BadCode(why.clone()) } else { a.ending.clone() }
 }
 
 /// The state, with what a command asks for besides.
-priv fn Agent.answer(mut a: Agent, command: Command) -> State fails { qcvm.Fault.Kind } {
+fn Agent.answer(mut a: Agent, command: Command) -> State fails { qcvm.Fault.Kind } {
     let state = a.state()?
     match command {
         .Look => {
@@ -211,68 +149,16 @@ priv fn Agent.answer(mut a: Agent, command: Command) -> State fails { qcvm.Fault
 }
 
 /// Knows again only what was so when the game was saved, but what the player has seen of the level stays.
-priv fn Agent.go_back(mut a: Agent, watch: Watch) {
+fn Agent.go_back(mut a: Agent, watch: Watch) {
     if a.map != a.session.round.game.map { a.seen = Seen {} }
     a.map = a.session.round.game.map.clone()
     a.watch = watch.clone()
     a.take_notes()
 }
 
-priv fn Agent.refuse(mut a: Agent, why: str) -> str {
-    a.ending = .Refused(why.clone())
-    let refusal = Refusal { tick: a.ticks, error: why.clone(), code: a.code.take() }
-    if a.manner.is_json { std.json.encode(refusal) } else { refusal.to_text() }
-}
-
-/// How far to the right of ahead somebody goes with these controls, if anywhere.
-priv fn heading(holds: [play.Control]) -> Option<f32> {
-    let way = vec.ZERO
-    for control in holds {
-        way = way.add(match control {
-            .Forward => vec.vec3(1.0, 0.0, 0.0)
-            .Back => vec.vec3(-1.0, 0.0, 0.0)
-            .Right => vec.vec3(0.0, 1.0, 0.0)
-            .Left => vec.vec3(0.0, -1.0, 0.0)
-            _ => vec.ZERO
-        })
-    }
-    if way == vec.ZERO { .None } else { .Some(way.yaw()) }
-}
-
-/// Lets the game go on, with these controls in use all the while. If `is_wary`, that ends as soon as something happens,
-/// and in any case once `until` is so.
-priv fn Agent.step(mut a: Agent, ticks: u64, holds: [play.Control], is_wary: bool, until: Option<Condition> = .None)
-    needs { std.sys.Fs, qcvm.Console, play.Printed } fails { engine.Error }
-{
-    for control in holds { a.session.round.seat.client.controls.press(control, HOLDER) }
-    let heading = heading(holds)
-    a.watch.stuck = 0
-    a.is_alert = false
-    let heard: u64 = 0
-    for _ in 0..ticks {
-        // What the game can't tell counts as not so, and the answer has the reason.
-        if until is .Some(condition) && (a.holds(condition, heard) ?? false) { break }
-        heard = a.said.len()
-        a.pass(heading)?
-        if is_wary && a.is_alert { a.ending = .CutShort }
-        if a.is_over() || a.ending == .CutShort { break }
-    }
-    for control in holds { a.session.round.seat.client.controls.release(control, HOLDER) }
-}
-
-/// Lets a tick pass, and notes what it brings to a player who means to go so far to the right of ahead, if anywhere.
-fn Agent.pass(mut a: Agent, heading: Option<f32>) needs { std.sys.Fs, qcvm.Console, play.Printed } fails { engine.Error } {
-    a.now += TICK
-    a.ticks += 1
-    let _ = a.session.advance(a.now)?
-    a.uncover()
-    a.take_notes()
-    a.watch(heading) catch { kind => a.note(.Text, kind.message()) }
-}
-
 /// Clears what would hold the game for somebody at a screen, such as the console. The only question is whether to quit,
 /// and who sends `quit` means it. A pause is a wish of the player's, so that stays.
-priv fn Agent.uncover(mut a: Agent) {
+fn Agent.uncover(mut a: Agent) {
     match a.session.round.seat.client.cover {
         .Clear | .Pause => {}
         .Question => a.session.round.seat.client.is_over = true
@@ -284,61 +170,88 @@ priv fn Agent.uncover(mut a: Agent) {
 const HOLDER: str = "step"
 
 /// Notes what has happened since the last time.
-priv fn Agent.take_notes(mut a: Agent) {
-    let map = a.session.round.game.map.clone()
-    let time = a.session.round.game.server.vm.time
-    if map != a.map || time < a.watch.time {
-        a.note(.Level, if map == a.map { "$map starts again" } else { "you are in $map" })
+fn Agent.take_notes(mut a: Agent) {
+    let map = a.map_name()
+    let time = a.level_time()
+    // The time of a game elsewhere is an estimate, and goes back a little now and then.
+    let slack: f64 = if a.session.round.is_visiting() { 1.0 } else { 0.0 }
+    if map != a.map || time < a.watch.time - slack {
+        a.note(.Level, if map.is_empty() { "you're in no level" } else if map == a.map { "$map starts again" } else {
+            "you are in $map"
+        })
         if map != a.map { a.seen = Seen {} }
         a.map = map
         a.watch = Watch {}
     }
     a.watch.time = time
+    // What others say can only be told from the rest if all that the console says is marked as such.
+    let kind = if a.manner.is_with_others { Kind.Console } else { Kind.Text }
     for heard in a.session.round.seat.client.take_heard() {
         match heard {
-            .Own(text) => for line in text.lines() { if !line.trim().is_empty() { a.note(.Text, lettering.plain(line)) } }
-            .Game(line) => a.note(.Text, lettering.plain(line))
+            .Own(text) => for line in text.lines() {
+                if !line.trim().is_empty() { a.note(kind, lettering.plain(line)) }
+            }
+            .Game(line) => a.note(kind, lettering.plain(line))
             .Fault(mishap) => a.note(.Fault, mishap.what, mishap.place)
-            .Said(_) => {}
+            .Said(saying) => a.add_event(a.told_by(saying))
         }
     }
 }
 
 fn Agent.note(mut a: Agent, kind: Kind, text: str, place: Option<progs.Place> = .None) {
-    if kind.matters() { a.is_alert = true }
-    let event = Event { tick: a.ticks, kind, text: text.clone(), place: place.clone() }
-    a.said.push(event.to_text())
+    a.add_event(Event { tick: a.ticks, kind, text: text.clone(), place: place.clone() })
+}
+
+/// The most lines to look through for what a condition wants. A server can say more than anybody has room for.
+priv const MOST_SAID: u64 = 10_000
+
+priv fn Agent.add_event(mut a: Agent, move event: Event) {
+    if event.kind.matters() { a.is_alert = true }
+    // A check is about the game, and a stranger mustn't have a say in how it ends.
+    if event.kind != .Said { a.said.push(event.to_text()) }
+    if a.said.len() > MOST_SAID { a.forget_said(MOST_SAID / 2) }
     if a.events.len() == MOST_EVENTS {
         a.left_out += 1
-        if !kind.matters() { return }
-        let .Some(i) = a.events.find_index({ event => !event.kind.matters() }) else { return }
+        if !event.kind.matters() { return }
+        let .Some(i) = a.events.find_index({ old => !old.kind.matters() }) else { return }
         let _ = a.events.remove(i) catch { NotFound => return }
     }
-    a.events.push(event)
+    a.events.push(move event)
 }
+
+/// Forgets the oldest lines.
+fn Agent.forget_said(mut a: Agent, count: u64) {
+    a.said = a.said.view_of()[count..].to_vec()
+    a.told = std.u64.saturating_sub(a.told, count)
+    a.fresh_from = std.u64.saturating_sub(a.fresh_from, count)
+}
+
+/// Forgets what an answer has had, before a command that does something.
+fn Agent.forget_told(mut a: Agent) { a.forget_said(a.told) }
 
 /// How things are now. The events are gone after that.
 priv fn Agent.state(mut a: Agent) -> State fails { qcvm.Fault.Kind } {
     let client = a.session.round.seat.client
-    let server = a.session.round.game.server
-    let status = server.status(client.player)?
+    let status = a.status()?
+    a.told = a.said.len()
     State {
         tick: a.ticks
         map: a.map.clone()
-        at: short_place(server.vm.vector(client.player, .Origin)?)
+        at: short_place(a.place()?)
         yaw: short(client.controls.yaw), pitch: short(client.controls.pitch)
         speed: a.speed()?
         health: status.health, armour: status.armour, weapon: play.weapon_name(status), ammo: status.ammo
         paused: if client.cover == .Pause { .Some(true) } else { .None }
         events: std.mem.take(mut a.events), events_left_out: counted(std.mem.take(mut a.left_out))
         code: a.code.take()
-        hash: digits(server.vm.fingerprint())
+        // With others no game is like another.
+        hash: if a.manner.is_with_others { .None } else { .Some(digits(a.session.round.game.server.vm.fingerprint())) }
     }
 }
 
 /// How fast the player moves, unless they stand.
 fn Agent.speed(a: Agent) -> Option<f64> fails { qcvm.Fault.Kind } {
-    let speed = a.session.round.game.server.vm.vector(a.session.round.seat.client.player, .Velocity)?.length()
+    let speed = a.velocity()?.length()
     if speed >= SLOW { .Some(short(speed)) } else { .None }
 }
 

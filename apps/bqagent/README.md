@@ -20,6 +20,8 @@ With `--script FILE` it [tests a mod](../../docs/reference/bqagent.md#scripts), 
 
 With `--live FILE` it [plays on with the mod's code](../../docs/reference/bqagent.md#with-code-that-changes) as you change it, and says what's wrong with it.
 
+With `--with-others` it [plays with people](../../docs/reference/bqagent.md#with-others), on a server or as the host.
+
 With `--mcp` it's [an MCP server](../../docs/reference/bqagent.md#as-an-mcp-server), for an agent that plays with tools.
 
 [All commands and answers](../../docs/reference/bqagent.md) are in the reference.

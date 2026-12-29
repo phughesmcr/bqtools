@@ -40,12 +40,16 @@ priv struct CodeFailed { why: str }
           go to #NUMBER [+attack ..] walks straight to a thing and stops there, or ends early as go does
           go to X Y [Z] [+attack ..] the same with a place
           do COMMAND                 runs a command of the game's console, such as impulse 7 or map e1m2
+          say TEXT                   says this to all other players
           look                       lists what's in sight, and how far you can walk each way
           map                        draws what you've seen of the level, from above
           inventory                  lists your weapons, ammunition and keys, and counts kills and secrets
           picture FILE.png           writes what you see into this file
           save NAME, load NAME       keeps the game in memory, and goes back to it
         Time passes only with step, go and wait, and the same commands give the same game.
+        With --with-others it passes all the time, as on a wall clock. do connect ADDRESS joins a server, and
+        do maxplayers 4 and then do map dm4 let others join you. What they say is marked as a stranger's.
+        face #NUMBER and face at only work in a game that runs here.
         With --live, a file of the game's code that you've saved counts from the next command on. The answer says so, or
         what's wrong with it.
         """,
@@ -57,6 +61,10 @@ struct Options {
     @cli.Command(
         conflicts: "mcp", value_name: "FILE", help: "take the commands from this file, and stop at the first that fails"
     ) script: Option<std.path.OsPath>
+    @cli.Command(
+        conflicts: "script"
+        help: "play with others, which connect and maxplayers are for. Time passes as on a wall clock then"
+    ) with_others: bool
     @cli.Command(help: "tell also what a player couldn't know, for tests") all: bool
     @cli.Command(value_name: "N", help: "other random numbers than usual") seed: Option<u64>
 }
@@ -72,58 +80,43 @@ fn Options.open(o: Options, manner: agent.Manner) -> Player needs {
     let wish = play.Wish {
         draft
         random: qcvm.Random.from_state(o.seed ?? 1)
-        ..o.start.wish(agent.app(VERSION), (try std.sys.Process.self_path()).ok())
+        ..o.start.wish(agent.app(VERSION, manner), (try std.sys.Process.self_path()).ok())
     }
-    let started = agent.Agent.start(wish, manner) catch {
+    try {
+        let started = if o.with_others {
+            agent.Agent.start(wish, manner, std.sys.Clock.now().to_f64() / 1e9)?
+        } else { agent.Agent.start(wish, manner)? }
+        Player { agent: started, watch }
+    } catch {
         play.CantStart { why } => if is_broken { fail CodeFailed { why } } else { fail tool.CliError { why } }
     }
-    Player { agent: started, watch }
 }
 
 /// Plays until there are no more commands or the game is over.
 priv fn Options.run(o: Options) needs {
-    std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.tasks.Tasks, qcvm.Console, play.Printed
+    Outside, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.tasks.Tasks, qcvm.Console,
+    play.Printed
 } fails { tool.CliError, cli.Usage, std.sys.IoError, GameFailed, CheckFailed, CodeFailed } {
     let script: Option<Script> = if o.script is .Some(path) { .Some(read_script(path)?) } else { .None }
-    let manner = agent.Manner { knows_all: o.all, is_json: o.json }
+    let manner = agent.Manner { knows_all: o.all, is_json: o.json, is_with_others: o.with_others }
     let player = o.open(manner)?
-    if o.mcp { return serve(mut player)? }
+    if o.mcp { return if o.with_others { serve_on(mut player)? } else { serve(mut player)? } }
     say(agent.hello(tool.VERSION, manner))?
     if script is .Some(script) { return script.run(mut player, !o.json)? }
-    let failures: u64 = 0
-    let heard = std.bytes.Bytes.new()
-    while !player.agent.is_over() {
-        let .Some(line) = next_line(mut heard)? else { break }
-        if agent.is_silent(line) { continue }
-        say(player.hear(line) catch { error => fail GameFailed { why: error.message() } })?
-        if player.agent.ending() is .Failed(_) { failures += 1 }
-    }
+    let lines = Lines {}
+    if o.with_others { play_on(mut player, mut lines)? } else { lines.obey(mut player)? }
     let mistakes = player.agent.mistakes()
     if !mistakes.is_empty() { fail CodeFailed { why: "the code still has mistakes: ${mistakes[0]}" } }
-    if failures > 0 { fail CheckFailed { why: "$failures of the checks failed" } }
+    if lines.failures > 0 { fail CheckFailed { why: "${lines.failures} of the checks failed" } }
 }
 
-priv fn say(line: str) needs { std.sys.Stdio } fails { std.sys.IoError } { std.sys.Stdio.write_out("$line\n")? }
-
-/// The next line that comes in, unless that was the last. It waits for one.
-priv fn next_line(mut heard: std.bytes.Bytes) -> Option<str> needs { std.sys.Stdio } fails { std.sys.IoError } {
-    loop {
-        if std.bytes.find_byte_opt(heard.view_of(), '\n') is .Some(end) {
-            let line = std.text.from_utf8_lossy(heard.view_of()[..end])
-            heard.consume(end + 1)
-            return .Some(line)
-        }
-        if std.sys.Stdio.read_in(mut heard)? > 0 { continue }
-        if heard.is_empty() { return .None }
-        // The last line may have no end.
-        heard.push_byte('\n')
-    }
-}
+fn say(line: str) needs { std.sys.Stdio } fails { std.sys.IoError } { std.sys.Stdio.write_out("$line\n")? }
 
 /// Plays, and returns 0 if all went well, 1 if it couldn't start, 2 if the command line or the script makes no sense, 3
 /// if the game's program stopped with an error, 4 if a check failed, and 5 if the code of `--live` has mistakes.
 priv fn finish(words: [std.bytes.Bytes]) -> u8 needs {
-    std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.tasks.Tasks, qcvm.Console, play.Printed
+    Outside, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.tasks.Tasks, qcvm.Console,
+    play.Printed
 } {
     try {
         cli.parse_versioned_bytes<Options>("bqagent", VERSION, play.plain_arguments(words))?.run()?

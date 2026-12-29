@@ -30,6 +30,7 @@ It reads commands. `help` lists them: `status`, `say`, `kick`, `ban`, `map` and 
 - **`serverinfo NAME VALUE`** says more about the game to everyone. `localinfo NAME VALUE` says it only to the game's program.
 - **A ban is for an address**, so it can hit others in the same house. It ends with the server, unless `--bans` keeps it.
 - **A level that's missing doesn't end the game.** Everyone stays where they are.
+- **Agents are marked.** A player with [bqagent](../reference/bqagent.md#with-others) is a program's, and the server tells everyone: `Eve is an agent, not a person`. `status` shows `Eve, an agent`. That's a courtesy and no proof, as a program can leave it out.
 - **It isn't on any public list of servers.** It answers those who ask it directly.
 
 ## A config and a list of levels

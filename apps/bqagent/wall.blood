@@ -1,0 +1,116 @@
+/// `--with-others`: the game goes on by the clock on the wall, whether anybody has a command or not.
+///
+/// Nothing in here waits for whoever gives the commands, and tasks load levels and compile code, so none of those holds
+/// up a frame.
+namespace bqagent
+
+/// What a game with others needs of the machine, besides what every game does.
+priv bundle Outside = { std.sys.Dns, std.sys.Net, std.sys.Poll, std.sys.Random }
+
+/// How long a frame lasts, in nanoseconds.
+priv const TICK: u64 = 1_000_000_000 / agent.TICKS
+
+/// A game that's later than this lets the time go, or it would go on in fast motion until it has caught up.
+priv const TOO_LATE: u64 = 250_000_000
+
+/// Somebody who gives commands and takes the answers, by lines of text or by a protocol. It neither reads nor writes
+/// anything itself.
+trait Caller {
+    /// Takes what has come in, which can be any part of what they say. Returns whether they take back the command under
+    /// way.
+    fn hear(mut c: Self, bytes: [u8]) -> bool
+    /// Nothing more comes in.
+    fn end(mut c: Self)
+    /// What they want next, once the last wish is done.
+    fn next(mut c: Self) -> Wish
+    fn take_answer(mut c: Self, answer: str, agent: agent.Agent)
+    fn take_picture(mut c: Self, move picture: mcp.Tool.Result)
+    /// All that should go out to them since the last call.
+    fn take_words(mut c: Self) -> std.bytes.Bytes
+}
+
+enum Wish {
+    Nothing
+    Command(str)
+    /// They want to see what the player sees.
+    Picture
+}
+
+/// Plays until the game is over, or until there are no more commands.
+fn play_on<C: Caller>(mut player: Player, mut caller: C) needs {
+    Outside, std.sys.Clock, std.sys.Fs, std.sys.Stdio, std.tasks.Tasks, qcvm.Console, play.Printed
+} fails { std.sys.IoError, GameFailed } {
+    let ear = Ear.open()?
+    defer ear.close()
+    let errands: std.sync.Channel<play.Errand> = std.sync.Channel.new(play.ERRANDS)
+    defer std.sync.Channel.release(move errands)
+    let outcomes: std.sync.Channel<play.Outcome> = std.sync.Channel.new(play.ERRANDS)
+    defer std.sync.Channel.release(move outcomes)
+    let orders: std.sync.Channel<Option<engine.Order>> = std.sync.Channel.new(live.ROOM)
+    defer std.sync.Channel.release(move orders)
+    let drafts: std.sync.Channel<engine.Draft> = std.sync.Channel.new(live.ROOM)
+    defer std.sync.Channel.release(move drafts)
+    let wire = play.Wire.new()
+    defer play.Wire.close(move wire)
+    let watch = player.watch.take()
+    let played = scope {
+        // A name that takes long to look up holds up no trip like this.
+        let guiding = fork { play.guide(errands, outcomes) }
+        defer std.tasks.Task.join_ok(move guiding)
+        let looking = fork { play.guide(errands, outcomes) }
+        defer std.tasks.Task.join_ok(move looking)
+        let compiling = fork { live.work(watch, orders, drafts) }
+        defer std.tasks.Task.join_ok(move compiling)
+        defer errands.close()
+        defer orders.close()
+        try run(mut player, mut caller, mut ear, errands, outcomes, orders, drafts, mut wire)
+    }
+    player.agent.part(mut wire)
+    if played is .Err(error) { fail GameFailed { why: error.message() } }
+}
+
+/// Has a tick pass whenever one is due, and hears what comes in until the next.
+priv fn run<C: Caller>(
+    mut player: Player, mut caller: C, mut ear: Ear,
+    errands: std.sync.Channel<play.Errand>, outcomes: std.sync.Channel<play.Outcome>,
+    orders: std.sync.Channel<Option<engine.Order>>, drafts: std.sync.Channel<engine.Draft>, mut wire: play.Wire
+) needs {
+    std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Stdio, std.tasks.Tasks,
+    qcvm.Console, play.Printed
+} fails { engine.Error } {
+    let due = std.sys.Clock.now()
+    let is_ended = false
+    while !player.agent.is_over() {
+        let now = std.sys.Clock.now()
+        if now >= due {
+            due = if now - due > TOO_LATE { now + TICK } else { due + TICK }
+            player.agent.advance()?
+            player.agent.mingle(errands, outcomes, orders, drafts, mut wire)?
+            if player.agent.notice() is .Some(answer) { caller.take_answer(answer, player.agent) }
+        }
+        // One wish a turn, so that a game goes on however many there are.
+        let is_idle = false
+        if !player.agent.is_busy() && !player.agent.is_over() {
+            match caller.next() {
+                .Command(line) => if player.agent.begin(line) is .Some(answer) {
+                    caller.take_answer(answer, player.agent)
+                }
+                .Picture => caller.take_picture(player.show())
+                .Nothing => is_idle = true
+            }
+        }
+        let words = caller.take_words()
+        // If nobody hears the answers any more, that's the end too.
+        if !words.is_empty() { std.sys.Stdio.write_out(words.view_of()) catch { std.sys.IoError { .. } => return } }
+        if is_ended && is_idle { return }
+        let has_time = is_idle || player.agent.is_busy()
+        match ear.listen(if has_time { std.u64.saturating_sub(due, std.sys.Clock.now()) } else { 0 }) {
+            .Silence => {}
+            .Words(words) => if caller.hear(words.view_of()) { player.agent.give_up() }
+            .End => {
+                caller.end()
+                is_ended = true
+            }
+        }
+    }
+}

@@ -1,0 +1,113 @@
+/// Calls over MCP in a game that doesn't wait for them.
+namespace bqagent
+
+/// Takes calls while another is under way, and has them done one after the other.
+struct Desk {
+    priv session: mcp.Session
+    priv framer: mcp.LineFramer
+    /// The calls that nobody has begun with, first first.
+    priv calls: Vec<mcp.Tool.Call> = []
+    /// The one under way, with what it has the player do.
+    priv job: Option<Job> = .None
+}
+
+priv struct Job {
+    id: mcp.CallId
+    /// What's left to do, unless it's only a picture.
+    plan: Option<Plan>
+    /// Whether that's a call of `play`, whose answer has each command too.
+    tells_commands: bool
+}
+
+fn Desk.new(move session: mcp.Session) -> Desk fails { mcp.Error } {
+    let framer = mcp.LineFramer.new(session.max_message_bytes())?
+    Desk { session, framer }
+}
+
+/// Takes a message, and answers it if it's not about the game. Returns whether it takes back the call under way.
+priv fn Desk.receive(mut d: Desk, message: [u8]) -> bool {
+    match d.session.feed(message) {
+        .Some(.CallTool(call)) => d.calls.push(call.clone())
+        .Some(.Cancelled { call: .Some(id), .. }) => {
+            d.calls.retain { call => call.id != id }
+            if d.job is .Some(job) && job.id == id {
+                d.job = .None
+                return true
+            }
+        }
+        _ => {}
+    }
+    false
+}
+
+/// Begins with a call, or answers it if that makes no sense.
+priv fn Desk.begin(mut d: Desk, call: mcp.Tool.Call) {
+    let commands = read_call(call) catch { bad => return d.reply(call.id, mcp.Tool.Result.error(bad.format())) }
+    let plan: Option<Plan> = if commands is .Some(text) { Plan.from_text(text) } else { .None }
+    if commands is .Some(_) && plan is .None { return d.reply(call.id, mcp.Tool.Result.error(NO_COMMAND.clone())) }
+    d.job = .Some(Job { id: call.id, plan, tells_commands: call.name == "play" })
+}
+
+/// A call that somebody has taken back gets no answer. The session knows.
+priv fn Desk.reply(mut d: Desk, id: mcp.CallId, move result: mcp.Tool.Result) {
+    let _ = d.session.reply_tool(id, move result)
+}
+
+impl Caller for Desk {
+    fn hear(mut c: Desk, bytes: [u8]) -> bool {
+        let line = std.bytes.Bytes.new()
+        let (done, is_unwanted) = (0u64, false)
+        loop {
+            match c.framer.feed(bytes[done..], mut line) {
+                .Line(consumed) => {
+                    done += consumed
+                    if c.receive(line.view_of()) { is_unwanted = true }
+                }
+                .TooLong(consumed) => {
+                    done += consumed
+                    c.session.reject_oversized()
+                }
+                .NeedMore => return is_unwanted
+            }
+        }
+    }
+
+    // A client ends each message with a new line, so what has none is only a part of one.
+    fn end(mut c: Desk) {}
+
+    fn next(mut c: Desk) -> Wish {
+        if c.job is .None && (try c.calls.remove(0)).ok() is .Some(call) { c.begin(call) }
+        let .Some(job) = c.job.take() else { return .Nothing }
+        let Job { id, plan, tells_commands } = move job
+        let .Some(plan) = plan else {
+            c.job = .Some(Job { id, plan: .None, tells_commands })
+            return .Picture
+        }
+        let line = plan.next()
+        if line is .None { c.reply(id, plan.result(tells_commands)) } else {
+            c.job = .Some(Job { id, plan: .Some(move plan), tells_commands })
+        }
+        if line is .Some(line) { .Command(line) } else { .Nothing }
+    }
+
+    fn take_answer(mut c: Desk, answer: str, agent: agent.Agent) {
+        let .Some(job) = c.job.take() else { return }
+        slot.change(mut job.plan) { mut plan => plan.take(answer, agent) }
+        // Nobody asks for the next command once the game is over.
+        if agent.is_over() && job.plan is .Some(plan) { return c.reply(job.id, plan.result(job.tells_commands)) }
+        c.job = .Some(move job)
+    }
+
+    fn take_picture(mut c: Desk, move picture: mcp.Tool.Result) {
+        if c.job.take() is .Some(job) { c.reply(job.id, move picture) }
+    }
+
+    fn take_words(mut c: Desk) -> std.bytes.Bytes {
+        let words = std.bytes.Bytes.new()
+        for message in c.session.take_outbound() {
+            words.push_bytes(message.bytes.view_of())
+            words.push_byte('\n')
+        }
+        words
+    }
+}

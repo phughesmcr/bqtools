@@ -25,7 +25,7 @@ The console then says what the others have to type, such as `connect 192.168.1.5
 | `hostname "Ann's arena"` | What your game is called in the lists of others, from the next one on. By default it has your name |
 | `status`, `kick NAME` | Say who is here, and show somebody out |
 | `listen 0` | Let nobody else in. Guests who are here stay |
-| `port 26005` | Where others join, from the next game on |
+| `port 26005` | Where others join, from the next game on. With `port 127.0.0.1:26005` only programs on this computer can |
 | `sv_cheats 1` | Let everyone use `god`, `give` and the like |
 | `sv_downloads 1` | Give guests the levels, models and skins that they lack. The files of the games that people buy [stay with you](../../pkg/engine/README.md#what-a-guest-may-have) |
 
