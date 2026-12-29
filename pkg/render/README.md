@@ -196,7 +196,7 @@ let door = render.Thing { shape: .Brushes(3), place, angles, frame }
 renderer.draw(world, render.Scene { camera, time, things: [door] }, mut picture)
 ```
 
-A few things have a level file of their own, such as a box of shells: `World.add_level`. A monster, an item or a torch is a model from a file: `World.add_model`. An explosion or a bubble is a flat picture that hangs in the air: `World.add_sprite`. Add all of them before you make the renderer.
+A few things have a level file of their own, such as a box of shells: `World.add_level`. A monster, an item or a torch is a model from a file: `World.add_model`. An explosion or a bubble is a flat picture that hangs in the air: `World.add_sprite`. If its texels have 32 bits, they can be half transparent, and any colour. Add all of them before you make the renderer.
 
 ```text
 let dog = world.add_model(models.Model.from_bytes(bytes)?)
