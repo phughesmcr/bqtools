@@ -19,6 +19,5 @@ messages.log                                                 // all that was sai
 
 - **`readable`** is for names of files, what players type and errors that have either in them. It takes out control characters and what changes the direction of writing.
 - **Nothing here can command a terminal.** Whatever bytes a stranger sends, `plain` leaves only letters, digits, signs and the ends of lines.
-- **A `Curtain`** is how far the console of a window has come down by now.
 
 A time is any clock in seconds that only goes forward. [console](../console/README.md) has the `Scrollback` that keeps the log.
