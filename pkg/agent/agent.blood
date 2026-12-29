@@ -1,0 +1,163 @@
+/// A game that somebody plays by lines of text.
+///
+/// Time only passes with `step`, and a frame of the game is a tick. Nothing here reads a clock, so the same lines give
+/// the same game, as fast as the computer can.
+namespace agent
+
+/// When the first frame is, by the clock that the session goes by. Any time will do.
+priv const START: f64 = 1000.0
+
+/// How long a frame lasts. It's what `play` counts by too.
+priv const TICK: f64 = 1.0 / 72.0
+
+/// The most events in one answer.
+priv const MOST_EVENTS: u64 = 40
+
+pub struct Agent {
+    priv session: play.Session
+    /// The time of the last frame. It adds up as the session's own clock does, so each frame is due exactly on time.
+    priv now: f64 = START
+    priv ticks: u64 = 0
+    /// Whether it may know what a player couldn't.
+    priv knows_all: bool
+    priv map: str = ""
+    priv events: Vec<Event> = []
+    priv left_out: u64 = 0
+}
+
+/// What an agent's game is, for the `Wish` that starts it.
+pub fn app(name: str) -> play.App { play.App { name: name.clone(), is_repeatable: true } }
+
+pub fn Agent.start(wish: play.Wish, knows_all: bool) -> Agent
+    needs { std.sys.Env, std.sys.Fs, qcvm.Console, play.Printed } fails { play.CantStart }
+{
+    let session = play.Session.open(wish, .OnlyView, START - TICK)?
+    // What the configs had to say isn't about the game.
+    session.round.seat.client.messages.log.clear()
+    in_session(move session, knows_all)
+}
+
+/// Takes over a game that has just started.
+priv fn in_session(move session: play.Session, knows_all: bool) -> Agent {
+    // With the map alone nobody looks up or down.
+    session.camera.screen = .OnlyView
+    Agent { map: session.round.game.map.clone(), session, knows_all }
+}
+
+/// The line that comes before all answers. `version` is the program's.
+pub fn hello(version: str) -> str { std.json.encode(Hello { bqagent: version.clone() }) }
+
+/// Whether the game has ended, or the agent has quit.
+pub fn Agent.is_over(a: Agent) -> bool { a.session.round.is_over() }
+
+/// Does what a line says, and returns the answer. It fails if the game can't go on.
+pub fn Agent.hear(mut a: Agent, line: str) -> str
+    needs { std.sys.Fs, qcvm.Console, play.Printed } fails { engine.Error }
+{
+    let command = Command.from_text(line) catch { Unclear { why } => return a.refuse(why) }
+    let looks = false
+    match command {
+        .Step { ticks, holds } => a.step(ticks, holds)?
+        // `Session.turn_by` is for a mouse: it goes by the settings, and by what the screen shows.
+        .Turn { right, down } => a.session.round.seat.client.controls.turn_by(right, down)
+        .Face { yaw, pitch } => {
+            let (was, down) = (a.session.round.seat.client.controls.yaw, a.session.round.seat.client.controls.pitch)
+            a.session.round.seat.client.controls.turn_by(was - yaw, (pitch ?? down) - down)
+        }
+        .Do(text) => {
+            a.session.round.seat.commands.add(text, .Player)
+            a.session.run_commands(a.now)
+            a.uncover()
+            a.take_notes()
+        }
+        .Look => looks = true
+    }
+    let state = a.state(looks) catch { kind => return a.refuse(kind.message()) }
+    std.json.encode(state)
+}
+
+priv fn Agent.refuse(a: Agent, why: str) -> str { std.json.encode(Refusal { tick: a.ticks, error: why.clone() }) }
+
+/// Lets the game go on, with these controls in use all the while.
+priv fn Agent.step(mut a: Agent, ticks: u64, holds: [play.Control])
+    needs { std.sys.Fs, qcvm.Console, play.Printed } fails { engine.Error }
+{
+    for control in holds { a.session.round.seat.client.controls.press(control, HOLDER) }
+    for _ in 0..ticks {
+        a.now += TICK
+        a.ticks += 1
+        let _ = a.session.advance(a.now)?
+        a.uncover()
+        a.take_notes()
+        if a.is_over() { break }
+    }
+    for control in holds { a.session.round.seat.client.controls.release(control, HOLDER) }
+}
+
+/// Clears what would hold the game for somebody at a screen, such as the console. The only question is whether to quit,
+/// and who sends `quit` means it. A pause is a wish of the player's, so that stays.
+priv fn Agent.uncover(mut a: Agent) {
+    match a.session.round.seat.client.cover {
+        .Clear | .Pause => {}
+        .Question => a.session.round.seat.client.is_over = true
+        _ => a.session.round.seat.client.cover = .Clear
+    }
+}
+
+/// Stands for the key that's down. A `+forward` with `do` has none, and goes on until `do -forward`.
+priv const HOLDER: str = "step"
+
+/// Notes what has happened since the last time.
+priv fn Agent.take_notes(mut a: Agent) {
+    let map = a.session.round.game.map.clone()
+    if map != a.map {
+        a.note(.Level, map)
+        a.map = map
+    }
+    let text = lettering.plain(a.session.round.seat.client.messages.log.text())
+    if text.is_empty() { return }
+    a.session.round.seat.client.messages.log.clear()
+    for line in text.lines() { if !line.trim().is_empty() { a.note(.Text, line) } }
+}
+
+fn Agent.note(mut a: Agent, kind: Kind, text: str) {
+    if a.events.len() < MOST_EVENTS {
+        a.events.push(Event { tick: a.ticks, kind, text: text.clone() })
+    } else {
+        a.left_out += 1
+    }
+}
+
+/// How things are now. The events are gone after that.
+priv fn Agent.state(mut a: Agent, looks: bool) -> State fails { qcvm.Fault.Kind } {
+    let client = a.session.round.seat.client
+    let server = a.session.round.game.server
+    let status = server.status(client.player)?
+    let (things, more): (Option<Vec<Thing>>, u64) = if looks {
+        let (found, more) = a.look()?
+        (.Some(found), more)
+    } else {
+        (.None, 0)
+    }
+    State {
+        tick: a.ticks
+        map: a.map.clone()
+        at: short_place(server.vm.vector(client.player, .Origin)?)
+        yaw: short(client.controls.yaw), pitch: short(client.controls.pitch)
+        health: status.health, armour: status.armour, weapon: play.weapon_name(status), ammo: status.ammo
+        paused: if client.cover == .Pause { .Some(true) } else { .None }
+        events: std.mem.take(mut a.events), events_left_out: counted(std.mem.take(mut a.left_out))
+        things, things_left_out: counted(more)
+        hash: digits(server.vm.fingerprint())
+    }
+}
+
+/// A count that is only told if there's any.
+priv fn counted(n: u64) -> Option<u64> { if n > 0 { .Some(n) } else { .None } }
+
+/// Eight hexadecimal digits for a number that tells games apart. More would only make the lines longer.
+priv fn digits(fingerprint: u64) -> str {
+    let bytes = std.bytes.Bytes.new()
+    bytes.push_u32_be((fingerprint ^ fingerprint >> 32).to_u32())
+    std.enc.hex_str(bytes)
+}
