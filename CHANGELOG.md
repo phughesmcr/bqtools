@@ -15,6 +15,10 @@ A version of repairs.
 
 - A texture whose name starts with `!` is a wall in levels for Quake and Hexen II, as it is for `bqbsp`, `bqlight` and id's engine. The engine drew it as a liquid, and `bqvis` had it sound like water or lava. In Half-Life it's still a liquid.
 
+**For those who write QuakeC.**
+
+- `isdemo` says 1 while a recording plays. It always said 0.
+
 **For those who build it.**
 
 - bqtools is written for Blood 0.0.26 now. How a level looks to its player is a package of its own, [scene](pkg/scene/README.md), apart from the keys, menus and settings of [play](pkg/play/README.md).
