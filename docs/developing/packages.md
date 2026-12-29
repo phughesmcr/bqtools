@@ -107,7 +107,7 @@ What each package is for. They're in [pkg/](../../pkg/), and each has a README w
 
 ## Rules
 
-There's no C of our own. The packages for devices and graphics cards call the system from Blood, and no other package here uses a raw pointer. [vendor/](../../vendor) has copies of three libraries by others: [Blood's parser](../../vendor/blood_syntax/NOTICE.md), a [Vorbis](../../vendor/bloodmpeg/NOTICE.md) and an [MP3](../../vendor/mp3dec/NOTICE.md) decoder.
+There's no C of our own. The packages for devices and graphics cards call the system from Blood, and no other package here uses a raw pointer. [vendor/](../../vendor) has copies of four libraries by others: [Blood's parser](../../vendor/blood_syntax/NOTICE.md), a [Vorbis](../../vendor/bloodmpeg/NOTICE.md) and an [MP3](../../vendor/mp3dec/NOTICE.md) decoder, and [korotkoff](../../vendor/korotkoff/NOTICE.md), which decodes both and more.
 
 ## Examples
 
