@@ -110,8 +110,11 @@ for messages in recorder.tell(view, events, scores) { demo.push_frame(mut file, 
 - They can move, say who they are, talk, leave, and ask for `ping` and `status`. Everything else goes to the program, if it wants to know, or nowhere. Nobody can change the level, and nobody can cheat until the host sets `sv_cheats 1`.
 - Anyone who plays can `pause` the game for all, as in Quake, and let it go on. Everyone hears who it was. `pausable 0` forbids it, and those who only watch can't do it.
 - What makes no sense ends the packet that it's in, and changes nothing. Fuzzers have one player send junk while another has to play on undisturbed.
-- Each may ask for ten things a second after a first forty, and say one. Quake lets a player flood everyone's screen.
-- Names and messages lose Quake's second alphabet and what nobody can type. So no name looks like another's, and nothing tells the host's terminal what to do.
+- Each may ask for ten things a second after a first forty. What others hear of, such as a message, a new name or a pause, counts as ten. Quake lets a player flood everyone's screen.
+- Names and messages lose Quake's second alphabet and what nobody can type, so nothing tells the host's terminal what to do.
+- No two have the same name, and those who watch count too. A name also can't pass for a message: `(Ann)`, which would look like a word to the team, becomes `Ann`, and so does `Ann tells you`. Letters of other alphabets can still look like Latin ones.
+- Nobody hears of what they can't notice, or a changed client could show where it was. Sounds go to those they reach, and a quarter further. Sparks, bolts and the flash of a gun go to those who could see the place, and to those who fly around and only watch. What a door or lift plays goes to all, as it may go on until they come.
+- Passwords stay out of the log, wherever they are in an order, and games' programs can't read those that players say.
 
 ## Differences
 
@@ -122,7 +125,8 @@ These are from Quake, where no other engine is named.
 - **Joining players wait until the last level is out of the way.** QuakeSpasm forgets it a frame after `reconnect`, and with it what came too early.
 - **A tap on a key counts, even if it was shorter than a frame.** In Quake only the last packet before a frame counts.
 - **A player who falls silent for half a second stands still.** In Quake they run on until the connection is given up, off a ledge if there's one.
-- **A turned head stays turned** after a teleporter. Quake takes the old angles that are still on the way, so the view flickers.
+- **A turned head stays turned** after a teleporter. Quake takes the old angles that are still on the way, so the view flickers. If the packet with the turn gets lost, a later one says it again.
+- **Sounds and sparks go only to those who could notice them.** Quake tells everyone of all of them. QuakeWorld goes by which rooms hear each other, and not by how far a sound carries.
 - **Descriptions always have their length with them.** FTEQW needs `sv_csqcdebug 1` for that. Without it, a program that reads too little breaks the connection.
 - **A player's program may ask a hundred things a second.** FTEQW has no limit.
 - **Shots go back 200 ms at most, and hit monsters too.** FTEQW goes back as far as the connection takes, and only for other players.

@@ -65,8 +65,8 @@ With an `rcon_password`, anyone who knows it can run the server from another mac
 - **An order counts once**, so somebody who has listened can't send it again. The clocks of the two machines may be a minute apart.
 - **A wrong password gets the same answer** as no `rcon` at all.
 - **It looks at ten wrong tries a second**, after a first fifty. More than that, and it hears no stranger for a moment. An address that has given an order with the password counts apart, so a flood from elsewhere doesn't keep it out. Until your first order gets through, the flood keeps you out too, and so can somebody who makes up your address. What you type at the server always counts.
-- **It needs 8 letters at least.** Take more, since somebody who has listened can try words at home. Put it in a config, as others on the machine can see a `--command`.
-- **All three passwords can only be changed at the server itself**, and only right away, not with `in 60`. Games' programs can't read them.
+- **It needs 8 letters at least.** Take more: somebody who has recorded an order on its way can try passwords at home, as fast as their machine can. Put it in a config, as others on the machine can see a `--command`.
+- **All three passwords can only be changed at the server itself**, and only right away, not with `in 60`. Games' programs can't read them, and the log only says that an order had something to do with a password.
 
 ## A mod
 
