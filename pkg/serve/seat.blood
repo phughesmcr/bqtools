@@ -25,6 +25,9 @@ struct Seat {
     delay: f32 = 0.0
     /// The time of the frame that the player saw at the last move, until the game has heard of it.
     saw: Option<f32> = .None
+    /// The last angles from the player's machine, and a turn that it may not know of yet: see `turning.blood`.
+    said: vec.Vec3 = vec.ZERO
+    turn: Option<Turn> = .None
     /// What there's to know besides if the player speaks QuakeWorld's protocol.
     qw: Option<QwState> = .None
 }
@@ -40,11 +43,10 @@ priv enum Stage {
     Loading
     /// It knows what everything looks like, and says who the player is, and then `spawn`.
     Settling
-    /// The player is in the level. It says `begin` once it shows it. `turned` is the level's time when the program last
-    /// turned the player's head.
-    Entered { turned: f32 }
+    /// The player is in the level. It says `begin` once it shows it.
+    Entered
     /// `is_fresh` says whether the player has done something since the last frame.
-    Playing { turned: f32, is_fresh: bool }
+    Playing { is_fresh: bool }
 }
 
 /// A portion of what has to arrive. id's Quake has no room for more.
@@ -92,20 +94,12 @@ fn Seat.watch(seat: Seat) -> Option<view Watch> {
 
 /// The player's machine shows the level now.
 fn Seat.begin(mut seat: Seat) {
-    if seat.stage is .Entered { turned } { seat.stage = .Playing { turned, is_fresh: false } }
+    if seat.stage is .Entered { seat.stage = .Playing { is_fresh: false } }
 }
 
 /// A frame has gone by with what the player did.
 fn Seat.end_frame(mut seat: Seat) {
-    if seat.stage is .Playing { turned, .. } { seat.stage = .Playing { turned, is_fresh: false } }
-}
-
-priv fn Seat.note_turn(mut seat: Seat, time: f32) {
-    match seat.stage {
-        .Entered => seat.stage = .Entered { turned: time }
-        .Playing { is_fresh, .. } => seat.stage = .Playing { turned: time, is_fresh }
-        .Waiting | .Invited | .Loading | .Settling => {}
-    }
+    if seat.stage is .Playing { seat.stage = .Playing { is_fresh: false } }
 }
 
 /// Whether the player hears what goes on.
@@ -168,14 +162,15 @@ priv fn progress_news(old: Option<qcserver.Progress>, new: qcserver.Progress) ->
 
 /// Tells a player who has just entered the level about everything that happened there before.
 fn Seat.enter(mut seat: Seat, o: Opening, past: Past, translation: engine.Translation) {
-    seat.stage = .Entered { turned: 0.0 }
+    seat.stage = .Entered
+    seat.turn = .None
     seat.playing.clear()
     seat.sure.add(.Time(past.time))
     for news in news_of([], past.scores) { seat.sure.add(news) }
     for news in skins_of([], past.scores) { seat.sure.say(news) }
     for event in past.events {
         seat.tell_more(event)
-        for notice in o.notices(event, translation) { seat.take(notice, past.time) }
+        for notice in o.notices(event, translation) { seat.take(notice) }
     }
     for news in progress_news(.None, past.progress) { seat.sure.add(news) }
     if seat.qw is .Some(_) {
@@ -194,16 +189,13 @@ fn Seat.tell_more(mut seat: Seat, event: qcserver.Event) {
     }
 }
 
-/// Passes on a notice that has to arrive, if it's for this player.
-fn Seat.take(mut seat: Seat, notice: Notice, time: f32) {
+/// Passes on a notice that has to arrive, if it's for this player. A turn of the head goes with the next frame.
+fn Seat.take(mut seat: Seat, notice: Notice) {
     if !notice.is_sure || !seat.is_for(notice) { return }
     let message = if seat.qw is .Some(state) { state.renumbered(notice.message) } else { notice.message.clone() }
     if notice.message is .Intermission { slot.change(mut seat.qw) { mut state => state.has_ended = true } }
     match notice.message {
-        .Turn => {
-            seat.note_turn(time)
-            seat.sure.add(message)
-        }
+        .Turn { angles } => seat.turn_to(angles)
         // The world stands for the player's own eyes.
         .Camera { entity: 0 } => seat.sure.add(.Camera { entity: seat.entity.index })
         _ => seat.sure.add(message)
@@ -233,14 +225,13 @@ fn Seat.may_ask(mut seat: Seat, line: console.Line, now: u64) -> bool {
 
 /// Does what the player's machine says about the controls.
 fn Seat.steer(mut seat: Seat, mut server: qcserver.Server, m: protocol.Move, now: u64) fails { qcvm.Fault.Kind } {
-    let .Playing { turned, is_fresh } = seat.stage else { return }
+    let .Playing { is_fresh } = seat.stage else { return }
     let before = server.input(seat.entity)?
     let delay = server.vm.time.to_f32() - m.time
     if delay >= 0.0 && delay < 10.0 { seat.delay += (delay - seat.delay) / 8.0 }
     server.set_delay(seat.entity, seat.delay)?
     server.set_input(seat.entity, qcserver.Input {
-        // Until the player's machine has heard that the head was turned, it goes on about the old angles.
-        angles: if m.time < turned { before.angles } else { m.angles }
+        angles: seat.heading(m.angles, m.time.to_f64())
         forward: m.forward, side: m.side, up: m.up
         // A key that was down for less than a frame counts.
         fire: m.fire || is_fresh && before.fire
@@ -250,7 +241,7 @@ fn Seat.steer(mut seat: Seat, mut server: qcserver.Server, m: protocol.Move, now
     })?
     seat.moved = now
     seat.saw = .Some(m.time)
-    seat.stage = .Playing { turned, is_fresh: true }
+    seat.stage = .Playing { is_fresh: true }
 }
 
 /// Does something with what there's to know of a player with QuakeWorld's protocol, and nothing for any other. This is
