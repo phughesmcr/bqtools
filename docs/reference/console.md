@@ -23,7 +23,7 @@ The key `` ` `` opens it, under Escape on most keyboards. It takes commands, set
 | `map e1m1`, `maps`, `restart` | Start a level, list them all, and start this one again |
 | `game NAME`, `mods` | Change to a mod or back to `id1`, and list the mods |
 | `god`, `notarget`, `noclip`, `fly` | Nothing hurts you, monsters don't notice you, you go through walls, or you fly. The same again ends it |
-| `give 7`, `give h 100` | A weapon by its number, or health. `a` is armour, and `s`, `n`, `r` and `c` are shells, nails, rockets and cells |
+| `give 7`, `give h 100` | A weapon by its number, or health. `a` is armour, and `s`, `n`, `r` and `c` are shells, nails, rockets and cells. In Hexen II, `b` and `g` are blue and green mana |
 | `bestweapon 8 7 5` | Take the first of these that you have and can fire. `impulse 8 7 5` does the same |
 | `bind g "impulse 9"` | Give a key a command. `bind ctrl+s save` takes `ctrl`, `alt` or `shift` with it |
 | `alias hi "say hi %1"` | Make a command. `%1` is the first word after it, and `%*` all of them |
