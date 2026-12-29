@@ -4,10 +4,11 @@ What each version brings, for those who use it. The text of a version is also th
 
 ## 0.1.2
 
-A version of repairs.
+Repairs, two more formats for music, and code that is easier to use in parts.
 
 **For players.**
 
+- Music can be in FLAC and Opus files too, and goes round where their `LOOPSTART` says, as with Ogg Vorbis.
 - With `noclip`, the beam of your lightning gun still shows when you're inside a wall or outside the level, and so do explosions and sparks.
 - While a level loads, a server can't fill your memory any more with the names of teams and skins or with a level's rules. They count against the 32 MB that may wait.
 
@@ -28,6 +29,7 @@ A version of repairs.
   - [nq](pkg/nq/README.md) is the connection of Quake's own protocol, and opens no socket. Neither does [visit](pkg/visit/README.md) any more, which plays on a server of others.
   - [miptex](pkg/miptex/README.md) reads and writes textures, so that [wad](pkg/wad/README.md) needs no format of levels.
   - [mapping](pkg/mapping/README.md) has what tools for levels share.
+  - [music](pkg/music/README.md) reads MP3, Vorbis, FLAC and Opus, in place of `mp3` and `vorbis`. The decoders are those of [korotkoff](https://github.com/sithtoast/korotkoff) now.
 - What means QuakeWorld is called `qw` now, and no longer `world`: `net.Host.speaks_qw`, for example.
 
 ## 0.1.1
