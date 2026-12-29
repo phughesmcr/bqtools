@@ -15,7 +15,7 @@ This is a snapshot: FTEQW at commit `f09ac7c`, Quakespasm-Spiked (QSS) at `4c0c5
 
 | | FTEQW | QSS | Ironwail | DarkPlaces | bqtools |
 |---|---|---|---|---|---|
-| Settings | 1375 | 301 | 293 | 1426 | 198 |
+| Settings | 1375 | 301 | 293 | 1426 | 200 |
 | Commands | 580 | 176 | 170 | 274 | 185 |
 | QuakeC builtins that do something | 728 | 346 | 124 | 377 | 569 |
 | Extensions that `checkextension` knows | 229 | 89 | 1 | 225 | 141 |
@@ -324,11 +324,11 @@ A number says how much there is to set, not how good an engine is. bqtools does 
 
 | | FTEQW | QSS | Ironwail | DarkPlaces | bqtools | |
 |---|---|---|---|---|---|---|
-| Player movement prediction | Yes | Off | No | Off | Partial | QSS `sv_nqplayerphysics 1` by default, so no prediction. bqtools: QW connections only, none in Hexen II. DarkPlaces `cl_movement` 0 on DP servers; on for QW servers |
-| `cl_nopred` | Yes | Yes | No | Yes | No | DarkPlaces: QW servers only |
-| Prediction of other players / extrapolation | Yes | No | No | No | No | FTEQW `cl_predict_players`, `cl_predict_extrapolate` |
+| Player movement prediction | Yes | Off | No | Off | Yes | QSS `sv_nqplayerphysics 1` by default, so no prediction. bqtools: also on NQ servers without extensions, and in Hexen II between its own programs. DarkPlaces `cl_movement` 0 on DP servers; on for QW servers |
+| `cl_nopred` | Yes | Yes | No | Yes | Yes | DarkPlaces: QW servers only |
+| Prediction of other players / extrapolation | Yes | No | No | No | Partial | FTEQW `cl_predict_players`, `cl_predict_extrapolate`. bqtools: at most 50 ms on after a lost packet |
 | Entity interpolation | Yes | Yes | Yes | Yes | Yes | `cl_nolerp`, but in bqtools `r_lerpmove`, which QSS and Ironwail have too |
-| Server antilag (`sv_antilag`) | Yes | No | No | No | Yes | Default 1 (the program chooses). bqtools goes back 200 ms at most and 3 acts as 2; FTEQW 3 also recalculates trace starts |
+| Server antilag (`sv_antilag`) | Yes | No | No | No | Yes | Default 1 (the program chooses). bqtools goes back 200 ms at most, for NQ clients too, and 3 acts as 2; FTEQW 3 also recalculates trace starts |
 
 ### Players and limits
 
@@ -406,7 +406,7 @@ A number says how much there is to set, not how good an engine is. bqtools does 
 | | FTEQW | QSS | Ironwail | DarkPlaces | bqtools | |
 |---|---|---|---|---|---|---|
 | Server tick control | Yes | Yes | Yes | Yes | No | FTEQW `sv_mintic`/`sv_maxtic`; QSS `sys_ticrate 0.05`; bqserver fixed 72 frames/s. `sys_ticrate`: Ironwail 0.05, DarkPlaces about 0.0139 |
-| Pause | Yes | Yes | Yes | Yes | Partial | `pausable`; bqtools: players of a server cannot pause |
+| Pause | Yes | Yes | Yes | Yes | Yes | `pausable` |
 | PVS culling | Yes | Yes | Yes | Yes | Yes |  |
 | Trace-based anti-wallhack | Off | No | No | Off | No | `sv_cullplayers_trace`, `sv_cullentities_trace`. DarkPlaces `sv_cullentities_trace` 0 |
 | `sv_nopvs` | Off | No | No | Off | No | DarkPlaces `sv_cullentities_pvs` 0 turns culling off |

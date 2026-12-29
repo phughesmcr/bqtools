@@ -1,6 +1,6 @@
 # movement
 
-How a QuakeWorld player walks, jumps and swims.
+How a player walks, jumps and swims, in QuakeWorld and on servers of Quake and Hexen II.
 
 A QuakeWorld player's machine doesn't wait for the server. It moves the player at once, by the server's rules, and does it again from the last place that the server confirmed. That only works if both sides get the same result, so both use this package.
 
@@ -20,11 +20,23 @@ The caller says what a player can run into: a layer for the service `Space` has 
 
 Next to FTEQW's `pmove.c`, without the three rules named below, all but one of 3.1 million steps on five of Quake's levels ended within 0.01 units.
 
+## As Quake's own servers do it
+
+There the server moves everyone once in each of its frames, and the game's program does the jumps and the strokes. With `Rules.classic`, `after` works out such a frame, as long as the step says:
+
+```rust
+let rules = movement.Rules { classic: .Some(movement.Classic {}) }
+let body = body.after(movement.Step { milliseconds: 14, angles, forward: 200.0 }, rules)
+```
+
+`Classic` has what such a server decides besides. That includes whether the player floats, passes through walls, crouches or is quick, as in Hexen II.
+
+[visit](../visit/README.md#moving-at-once) works out a player's moves with it. The server itself doesn't need it: its own physics is in [qcserver](../qcserver/README.md), and the tests compare the two.
+
 ## Differences
 
 - **Three of FTEQW's own rules are left out**: it finds the ground at the foot of a steep slope, climbs steps in the air above 1,000 units a second, and jumps out of the water at walls that are too thin for id's rules. Most servers run mvdsv, which has none of them.
 - **`pm_walljump`, `pm_stepdown`, `pm_autobunny`, `pm_slidyslopes`, `pm_bunnyfriction` and other heights of steps are missing.** Only FTEQW has them, and they're off unless a host turns them on. The server's next answer then puts the player right.
 - **Looking straight down doesn't change where forwards is.** In Quake rounding decides that, and FTEQW looks up a little.
 - **A place isn't rounded before a step.** id's code does it, and FTEQW does if the network rounds.
-- **There are no ladders, and only a spectator flies**, as in QuakeWorld.
-- **Quake's own movement is in [qcserver](../qcserver/README.md)**, as there a player is moved by the game's physics. It uses the rules here for players whose machines work out each step too.
+- **There are no ladders**, as in QuakeWorld. By its rules only a spectator flies.

@@ -24,7 +24,7 @@ loop {
 
 ## Without lag
 
-In Quake's protocol, a key does something once a packet has gone to the server and back. In QuakeWorld's, the player's machine works out each step at once, and the server takes the same steps by the same rules, those of [movement](../movement/README.md). All else in the game is Quake's: the program, the monsters, the doors and the shots.
+In Quake's protocol, a key does something once a packet has gone to the server and back, unless the player's program works it out ahead as [ours](../visit/README.md#moving-at-once) does. In QuakeWorld's, the player's machine works out each step at once, and the server takes the same steps by the same rules, those of [movement](../movement/README.md). In Hexen II, and for a player who flies or goes through walls, the server moves them in Quake's way. It says so to our own clients, which then work that out. All else in the game is Quake's: the program, the monsters, the doors and the shots.
 
 With 100 ms there and back and 5% lost each way, a key moved the player after 27 ms over QuakeWorld's protocol, and after 128 ms over Quake's. That was FTEQW's client on e1m1.
 
@@ -46,7 +46,9 @@ What a player sees was so a moment ago, and the shot takes as long again to get 
 
 At 100 ms there and back, 22 and 25 of 180 shots at a running player hit without it, and 157 to 180 with it.
 
-It goes back 200 ms at most. Otherwise players with a slow connection would hit others who have long been behind a wall. Only shots go back: rockets and nails fly through the level as it is. Players of Quake's own protocol say nothing about what they saw, so they aim ahead as ever.
+It goes back 200 ms at most. Otherwise players with a slow connection would hit others who have long been behind a wall. Only shots go back: rockets and nails fly through the level as it is.
+
+It works for players of Quake's own protocol too, since each of their moves says the time of the last message that they had. In a test with our client at 100 ms there and back, a player shot at whoever was in the middle of the screen. By either protocol, 42 of 100 shots hit with 0, and all of them with 2.
 
 ### Files that a player lacks
 
@@ -81,7 +83,7 @@ What the host says with `serverinfo NAME VALUE` reaches these players within a s
 Its games only go over QuakeWorld's protocol, with FTEQW's additions for Hexen II and a message of our own that only our clients ask for. A client without the additions hears why it can't join.
 
 - **Each player's class** comes from `cl_playerclass`, as in FTEQW.
-- **Nobody moves ahead of the server.** Players in Hexen II fly, crouch and get pushed, and QuakeWorld's rules know nothing of that. So a key does something once a packet has gone there and back.
+- **Our own players move at once**, also when they fly, crouch or have haste. QuakeWorld's rules know nothing of that, so in FTEQW's client a key does something once a packet has gone there and back.
 - **A hub's levels stay as they were left** for all who play together. In a deathmatch every level starts anew.
 
 Three of our own clients played the demo's levels together and against each other, and FTEQW's client joined. We haven't tried the whole game, the mission pack or a slow connection.
@@ -105,7 +107,8 @@ for messages in recorder.tell(view, events, scores) { demo.push_frame(mut file, 
 
 ## Players are strangers
 
-- They can move, say who they are, talk, leave, and ask for `ping` and `status`. Everything else goes to the program, if it wants to know, or nowhere. Nobody can pause the game or change the level, and nobody can cheat until the host sets `sv_cheats 1`.
+- They can move, say who they are, talk, leave, and ask for `ping` and `status`. Everything else goes to the program, if it wants to know, or nowhere. Nobody can change the level, and nobody can cheat until the host sets `sv_cheats 1`.
+- Anyone who plays can `pause` the game for all, as in Quake, and let it go on. Everyone hears who it was. `pausable 0` forbids it, and those who only watch can't do it.
 - What makes no sense ends the packet that it's in, and changes nothing. Fuzzers have one player send junk while another has to play on undisturbed.
 - Each may ask for ten things a second after a first forty, and say one. Quake lets a player flood everyone's screen.
 - Names and messages lose Quake's second alphabet and what nobody can type. So no name looks like another's, and nothing tells the host's terminal what to do.

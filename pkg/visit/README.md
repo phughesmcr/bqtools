@@ -35,6 +35,41 @@ It opens no socket and no file: packets and recordings go in as bytes, packets c
 
 - **[QuakeListener](quake_listener.blood) and [QwListener](qw_listener.blood)** each know the messages of one protocol. They check every number that a stranger wrote.
 - **[Queue](queue.blood)** holds each snapshot until it's due, so the view goes on at an even pace. [Lag](lag.blood) says how far behind a server the screen stays, from how the last 64 packets came.
-- **[QwLink](qw_link.blood)** moves the player's own body ahead on a QuakeWorld server, and corrects it when the server disagrees.
+- **After a lost packet**, whatever moves goes on for 50 ms at most, so nothing stops and jumps.
+- **[QwLink](qw_link.blood) and [Foresight](foresight.blood)** move the player's own body ahead, by QuakeWorld's protocol and by Quake's.
 
 What a server says while a level loads can take 32 MB. After that, the connection is over.
+
+## Moving at once
+
+A key moves the player in the next picture, on every server. `act` works out where to, and the next answers put it right. What's off gets made up for in a tenth of a second, and a teleporter or a new life counts at once.
+
+A QuakeWorld server says which packet it had taken when the player was where. A server of Quake's protocol says only where the player was. Other engines wait there, or guess from the ping. This is what `Foresight` does:
+
+- **It asks for a receipt.** What has to arrive gets one in this protocol, and an empty message counts too. So every server tells in which of its frames a packet got there.
+- **It tries the moves from about that time**, and takes the one that leads to where the server says the player is.
+- **From there it works out the server's next frames**, with the moves that are still on their way. [movement](../movement/README.md) knows how.
+- **It steps back when too little comes true.** That's so if a mod moves players itself. The player then moves as late as without it, until it fits again.
+- **Whoever stands on a lift stays on it** as it shows.
+
+This is what a test of ours measures between our own programs, at 144 pictures a second, with a player who runs, turns, jumps and stops. "Lost" is 5% each way, with 10 ms of jitter at 100 ms and 20 ms at 200 ms.
+
+| From a key to movement | 0 ms | 50 ms | 100 ms | 200 ms | 100 ms, lost | 200 ms, lost |
+|---|---|---|---|---|---|---|
+| Quake's protocol, before | 39 ms | 80 ms | 137 ms | 235 ms | 148 ms | 260 ms |
+| Quake's protocol, now | 11 ms | 12 ms | 12 ms | 16 ms | 11 ms | 12 ms |
+| Hexen II, before | 30 ms | 74 ms | 129 ms | 226 ms | 158 ms | 266 ms |
+| Hexen II, now | 11 ms | 12 ms | 12 ms | 11 ms | 12 ms | 12 ms |
+
+How far the player on the screen usually is from where the server will have them, in units:
+
+| | 0 ms | 50 ms | 100 ms | 200 ms | 100 ms, lost | 200 ms, lost |
+|---|---|---|---|---|---|---|
+| Quake's protocol, before | 8.9 | 23.7 | 40.7 | 72.6 | 44.8 | 79.1 |
+| Quake's protocol, now | 1.1 | 0.2 | 0.7 | 0.2 | 3.5 | 9.2 |
+| Hexen II, before | 8.0 | 25.7 | 45.9 | 83.5 | 56.9 | 96.0 |
+| Hexen II, now | 2.7 | 1.1 | 2.2 | 1.6 | 4.2 | 6.4 |
+
+On FTEQW's server, by Quake's protocol on e1m1, 9 of 1,437 answers were a unit or more off without a delay, and 15 of 1,276 at 100 ms with jitter and loss. The worst was 27 units. In water, its players are about a tenth slower than reckoned here. No other server of Quake's protocol was tried.
+
+[lag_tests.blood](../play/together/lag_tests.blood) measures this, without a network and without a clock.

@@ -43,7 +43,7 @@ These are the differences:
 - `checkextension` only admits to what works.
 - `sv_antilag 3` is the same as 2. [serve](../serve/README.md#shots-at-what-the-shooter-saw) says what 1 and 2 do.
 - There's room for 16 players at most, and exactly as many as `maxplayers` says.
-- `pause` goes to the host.
+- `pause` stops the game for everyone, unless `pausable` is 0. A game that stands still can always go on.
 - Quad damage and the pentagram glow blue and red in every game. FTEQW leaves the one yellow glow that the re-release's Capture the Flag has for both.
 - `sound` takes FTEQW's speed, flags and time too, and `pointsound` the speed. A sound can be 16 times as fast, and in FTEQW 2.55.
 - A game can't be saved once its level is over, as in id's engine.

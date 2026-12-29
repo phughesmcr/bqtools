@@ -25,6 +25,10 @@ What each version brings, for those who use it. The text of a version is also th
 - The console says a fault in a mod once in each level. Two in turn filled it.
 - The levels of Quake 64, an add-on of the re-release, can be played. All 32 were loaded and walked in for a few seconds, and none was played to its end.
 - A `.vis` file beside a level says what can be seen from where, as in other engines. With one from VisPatch, `r_wateralpha` works in levels that were made without see-through water. [`external_vis 0`](docs/playing/picture.md) goes without.
+- [You move at once](docs/playing/with-others.md#join-a-game) on servers of Quake's own protocol too, and in Hexen II. At 100 ms there and back, a key moved the player after 12 ms and not after about 130. `cl_nopred 1` waits for the server as before.
+- Other players move more evenly, also when packets come late or get lost.
+- `sv_antilag` also counts for players of Quake's own protocol, so that their shots hit what they saw.
+- Players can [`pause`](docs/playing/server.md#while-it-runs) a game on a server. `pausable 0` forbids it.
 - In a deathmatch, those with about as many frags as you are listed beside the status bar, as in Quake.
 - [`r_viewmodel_quake 1`](docs/playing/picture.md) holds your weapon where Quake did.
 

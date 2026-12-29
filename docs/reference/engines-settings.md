@@ -1890,7 +1890,7 @@ What is said about the settings of FTEQW and DarkPlaces is shortened from their 
 | `cl_movement_wallfriction` | - | - | - | `1` | - | how fast you slow down while sliding along a wall (should match sv\_wallfriction) |
 | `cl_movement_wateraccelerate` | - | - | - | `-1` | - | how fast you accelerate while in water (should match sv\_wateraccelerate), if less than 0 the cl\_movement\_accelerate variable |
 | `cl_movement_waterfriction` | - | - | - | `-1` | - | how fast you slow down (should match sv\_waterfriction), if less than 0 the cl\_movement\_friction variable is used instead |
-| `cl_nopred` | `0` | `0` | - | `0` | - | Disables clientside movement prediction |
+| `cl_nopred` | `0` | `0` | - | `0` | `0` | Disables clientside movement prediction |
 | `cl_predict_extrapolate` | "" | - | - | - | - | If 1, enables prediction based upon partial input frames which can change over time resulting in a swimmy feel but does not |
 | `cl_predict_players` | `1` | - | - | - | - | Clear this cvar to see ents exactly how they are on the server |
 | `cl_predict_players_frac` | `0.9` | - | - | - | - | How much of other players to predict |
@@ -2395,7 +2395,7 @@ What is said about the settings of FTEQW and DarkPlaces is shortened from their 
 | `nehx19` | - | - | - | `0` | - | nehahra data storage cvar (used in singleplayer) |
 | `nextserver` | "" | - | - | - | - |  |
 | `password` | "" | "" | - | - | - | The password to join |
-| `pausable` | "" | `1` | `1` | `1` | - | Players can pause |
+| `pausable` | "" | `1` | `1` | `1` | `1` | Players can pause |
 | `pext_ezquake_nochunks` | `0` | - | - | - | - | Prevents ezquake clients from being able to use the chunked download extension |
 | `pext_ezquake_verfortrans` | `7088` | - | - | - | - | ezQuake does not implement PEXT\_TRANS properly |
 | `qws_builddate` | set by the build | - | - | - | - |  |

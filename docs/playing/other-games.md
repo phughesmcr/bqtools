@@ -25,7 +25,7 @@ These keys differ from Quake's:
 
 The levels of a hub stay as you left them, and a save has them all.
 
-You can play it at one screen or over a network. Others need bqtools or FTEQW to join. A key only counts once the server has heard of it, so a server far away feels slow. A class that you change during a game counts from the next one. A recording lacks the numbers of your class: mana, artifacts and puzzle pieces.
+You can play it at one screen or over a network. Others need bqtools or FTEQW to join. In bqtools you move at once, however far away the server is. A class that you change during a game counts from the next one. A recording lacks the numbers of your class: mana, artifacts and puzzle pieces.
 
 Scripts played the demo of November 1997 through with all four classes. Nobody has tried the whole game or the mission pack here.
 

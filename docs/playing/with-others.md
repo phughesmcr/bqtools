@@ -10,7 +10,7 @@ How to join a game on another machine, talk to your team and choose what you loo
 
 In the console, `connect ADDRESS` joins, with a port if the server has another than usual, such as `connect 192.168.1.20:26001`. `slist` lists the games at home, `disconnect` leaves and `reconnect` goes back. Servers of Quake and of QuakeWorld both work. You need the same game files as the server.
 
-On a server of QuakeWorld or of bqtools you move at once, however far away it is. On Quake's own servers you walk as late as a packet goes there and back. That's how the older protocol works.
+You move at once, however far away the server is. bqwindow works out where a key takes you, and the server's answer puts it right. A mod can move players in a way that nobody can work out. On Quake's own servers bqwindow notices that, and you move as late as the server answers until it fits again. `cl_nopred 1` always waits for the server. Doors, shots and whatever else you do always take as long as a packet goes there and back.
 
 | Command | |
 |---|---|
@@ -22,6 +22,7 @@ On a server of QuakeWorld or of bqtools you move at once, however far away it is
 | `serverinfo` | What the server says about its game |
 | `rcon_password WORD`, `rcon COMMAND` | Run a command on a server that you look after |
 | `say`, `say_team`, `tell NAME` | Say something to everyone, your team or one player |
+| `pause` | Hold the game for everyone, or let it go on, if the server allows it |
 | `ignore NAME`, `unignore NAME` | Hide what a player says until you quit, by whatever name, and show it again. Without a name, they list whom you ignore |
 
 A password goes over the network as it is, so don't take one that you use elsewhere. Only the server that you join next hears it. No config keeps it.

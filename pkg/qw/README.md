@@ -54,9 +54,17 @@ It hides nothing: anyone between a player and the server can read and change eve
 
 ## What it was tried with
 
-- **FTEQW's and mvdsv's servers**, on the same machine, while a player ran and jumped. On FTEQW's, none of 2,207 answers was 0.3 units or more from the guess. On mvdsv's, 4 of 2,600 differed from it. FTEQW's needs `sv_nqplayerphysics 0` for that, since it moves players by Quake's rules if the game is id's own.
+- **FTEQW's and mvdsv's servers**, on the same machine, while a player ran and jumped. On FTEQW's, none of 2,207 answers was 0.3 units or more from the guess. On mvdsv's, 4 of 2,600 differed from it. With 100 ms there and back, 10 ms of jitter and 5% lost, 1 of 956 answers from FTEQW's was a unit or more off, and none of 963 from mvdsv's. FTEQW's needs `sv_nqplayerphysics 0` for that, since it moves players by Quake's rules if the game is id's own.
 - **Recordings**: 13 whole games of up to 20 minutes from real servers read to their ends.
 - **Damaged messages**: a fuzzer sends them, and the tests lose, repeat and mix up packets on the way.
+
+## What only our own programs say
+
+`Extras` are additions that a client asks our server for. Others never hear of them.
+
+- **Hexen II's events**, for its effects.
+- **How a player moves** where QuakeWorld's rules don't hold, such as in Hexen II or while flying.
+- **The level's time**, with each answer. By that, others move evenly on the screen even if packets come unevenly.
 
 ## Differences
 

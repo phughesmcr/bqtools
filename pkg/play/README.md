@@ -123,6 +123,7 @@ These are from FTEQW, where no other engine is named. [bqwindow](../../docs/play
 
 - `connect` finds out whether a server speaks QuakeWorld's protocol or Quake's, as FTEQW does. Other engines have a command for each, or know only one.
 - The picture is as far behind the server as the last packets need. Quake shows one packet late at any time.
+- The player moves [at once](../visit/README.md#moving-at-once) on servers of Quake's protocol too, where QuakeSpasm waits for the server. `cl_nopred 1` does so as well.
 - Pings are on the list in Quake's own games too.
 - A server's program for players runs only with `cl_download_csprogs 1`, as in FTEQW, but with [limits](../qcclient/README.md#what-it-cant-do). On FTEQW's servers, it [can't talk](../qw/README.md#differences) to the game's program.
 - Missing files come only with `cl_downloads 1`, and go into `downloads` beside the saves. FTEQW takes them by default, and puts them among the game's own files. Quake's own protocol can't give any, though DarkPlaces and FTEQW added a way.
