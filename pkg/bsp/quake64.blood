@@ -1,0 +1,130 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Follows gl_model.c in FTEQW, and gl_sky.c in Ironwail. Copyright id Software and others: see COPYRIGHT.
+
+/// The levels of Quake 64, which are an add-on of the re-release. They are Quake's, but for two tables: the light has
+/// colours, and a texture can count as larger than it's painted. Both become Quake's as they are read, so nobody else
+/// has to know about them. They lose nothing by it but how thin the clouds are, and `Textures.has_thin_clouds` says that.
+namespace bsp
+
+/// A sample of light has two bytes: five bits each for red, green and blue, from the highest on, and one to spare.
+priv const SAMPLE_BYTES_64: u64 = 2
+
+/// The number of the sample that starts at a byte, or something below 0 for a face that has none.
+fn sample_of(byte: i32) -> i32 { if byte > 0 { byte / 2 } else { byte } }
+
+/// Red, green and blue for each sample.
+priv fn colours_of_64(light: [u8]) -> Vec<u8> {
+    let colours = Vec.with_capacity(light.len() / SAMPLE_BYTES_64 * 3)
+    for i in 0..light.len() / SAMPLE_BYTES_64 {
+        let sample = light[i * 2].to_u32() << 8 | light[i * 2 + 1].to_u32()
+        for shift in [11u32, 6, 1] {
+            let part = sample >> shift & 31
+            colours.push((part << 3 | part >> 2).to_u8())
+        }
+    }
+    colours
+}
+
+/// How bright the level's samples are. Those of Quake 64 are as bright as the brightest of their three colours.
+pub fn File.light(f: File) -> Vec<u8> {
+    let own = f.table(.Light)
+    if f.format != .Quake64 { return own.to_vec() }
+    let colours = colours_of_64(own)
+    Vec.from_fn(colours.len() / 3) { i =>
+        std.num.max(colours[i * 3], std.num.max(colours[i * 3 + 1], colours[i * 3 + 2]))
+    }
+}
+
+/// The blocks of the file, and one with the colours of the light if they are in the light itself.
+fn File.own_blocks(f: File) -> Vec<Block> {
+    let blocks = f.blocks()
+    if f.format == .Quake64 && !f.table(.Light).is_empty() {
+        blocks.push(Block { name: b"RGBLIGHTING", data: colours_of_64(f.table(.Light)) })
+    }
+    blocks
+}
+
+/// A texture's name, its size, how often that doubles, and where its four pictures are, counted from here.
+priv const TEXTURE_HEADER_BYTES_64: u64 = 44
+
+/// How many texels all textures of a level may have once they are as large as they count. Real ones have far fewer, but
+/// a few bytes of a damaged file can ask for any number.
+priv const MOST_TEXELS_64: u64 = 1 << 26
+
+/// Quake's table with the textures of this one. Those that are damaged are missing from it.
+fn textures_of_64(d: [u8]) -> Vec<u8> {
+    let count = std.bytes.load_u32_le(d, 0)
+    let b = std.bytes.Bytes.zeroed(4 + count.to_u64() * 4)
+    b.put_u32_le(0, count)
+    let room = MOST_TEXELS_64
+    for i in 0..count.to_u64() {
+        let start = std.bytes.load_u32_le(d, 4 + i * 4).to_u64()
+        let texture = texture_of_64(d, start, mut room)
+        b.put_u32_le(4 + i * 4, if texture.is_some() { b.len().to_u32() } else { std.u32.MAX })
+        b.push_bytes(texture ?? [])
+    }
+    b.into_vec()
+}
+
+/// The texture at `place` of the table as Quake has it, if there's `room` for it.
+priv fn texture_of_64(table: [u8], place: u64, mut room: u64) -> Option<Vec<u8>> {
+    if place + TEXTURE_HEADER_BYTES_64 > table.len() { return .None }
+    let d = table[place..]
+    let name = d[..std.bytes.find_byte(d, 0, 16, 0)]
+    let (width, height) = (std.bytes.load_u32_le(d, 16), std.bytes.load_u32_le(d, 20))
+    let doublings = std.bytes.load_u32_le(d, 24)
+    let start = std.bytes.load_u32_le(d, 28).to_u64()
+    if doublings > 15 || std.num.max(width, height).to_u64() << doublings.to_u64() > 0xffff { return .None }
+    let size = Size { width: width.to_u64() << doublings.to_u64(), height: height.to_u64() << doublings.to_u64() }
+    if start == 0 { return .Some(size.texture(name, .None).to_bytes()) }
+    let end = start + width.to_u64() * height.to_u64()
+    // The three smaller pictures come to less than a third of the first.
+    if end > d.len() || size.count() * 4 / 3 > room { return .None }
+    room -= size.count() * 4 / 3
+    let picture = d[start..end]
+    if name.len() >= 3 && std.bytes.eq_ignore_ascii_case(name, 0, 3, "sky") {
+        let sky = Size { width: width.to_u64() * 2, height: height.to_u64() / 2 }
+        return .Some(sky.painted(name, side_by_side(picture, sky), 0))
+    }
+    .Some(size.painted(name, picture, doublings.to_u64()))
+}
+
+/// The size of a picture, in texels.
+@derive(Copy)
+priv struct Size { width: u64, height: u64 }
+
+priv fn Size.count(s: Size) -> u64 { s.width * s.height }
+
+priv fn Size.texture(s: Size, name: [u8], mips: Option<[[u8]; 4]>) -> miptex.Texture {
+    miptex.Texture { name, width: s.width.to_u32(), height: s.height.to_u32(), mips }
+}
+
+/// A texture of this size from a picture that has to double so often to have it.
+priv fn Size.painted(s: Size, name: [u8], picture: [u8], doublings: u64) -> Vec<u8> {
+    let made = [s.shrunk(picture, doublings, m) for m in 0..4]
+    s.texture(name, .Some([made[0], made[1], made[2], made[3]])).to_bytes()
+}
+
+/// Its picture `m`, which is halved so often. Each texel is one of the picture's own.
+priv fn Size.shrunk(s: Size, picture: [u8], doublings: u64, m: u64) -> Vec<u8> {
+    let (columns, lines) = (s.width >> m, s.height >> m)
+    let row = s.width >> doublings
+    let small = Vec.with_capacity(columns * lines)
+    for y in 0..lines {
+        let line = (y << m >> doublings) * row
+        for x in 0..columns { small.push(picture[line + (x << m >> doublings)]) }
+    }
+    small
+}
+
+/// The two layers of a sky's clouds as Quake has them, the front one on the left. Quake 64 has it above the other.
+priv fn side_by_side(picture: [u8], sky: Size) -> Vec<u8> {
+    let layer = sky.width / 2
+    let clouds = Vec.with_capacity(sky.count())
+    for y in 0..sky.height {
+        // Colour 0 would be a hole in the front layer. The next one is nearly as black.
+        for x in 0..layer { clouds.push(std.num.max(picture[y * layer + x], 1)) }
+        for x in 0..layer { clouds.push(picture[(sky.height + y) * layer + x]) }
+    }
+    clouds
+}
