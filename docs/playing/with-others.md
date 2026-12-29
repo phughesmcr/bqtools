@@ -8,9 +8,11 @@ How to join a game on another machine, talk to your team and choose what you loo
 
 **Multiplayer**, **Join a game** lists the games on your network at home. For one elsewhere, type its address. **Master** takes the address of a QuakeWorld master server and lists the games that it knows. bqwindow asks nobody outside your home until you do that.
 
-In the console, `connect ADDRESS` joins, with a port if the server has another than usual, such as `connect 192.168.1.20:26001`. `slist` lists the games at home, `disconnect` leaves and `reconnect` goes back. Servers of Quake and of QuakeWorld both work. You need the same game files as the server.
+In the console, `connect ADDRESS` joins, with a port if the server has another than usual, such as `connect 192.168.1.20:26001`. `slist` lists the games at home, `disconnect` leaves and `reconnect` goes back. Servers of Quake and of QuakeWorld both work. You need the same game files as the server. If a QuakeWorld server sends you away because its level is another one, the console names the file that yours comes from.
 
 You move at once, however far away the server is. bqwindow works out where a key takes you, and the server's answer puts it right. A mod can move players in a way that nobody can work out. On Quake's own servers bqwindow notices that, and you move as late as the server answers until it fits again. `cl_nopred 1` always waits for the server. The sound of your own jump plays at once too. Doors, shots and whatever else you do always take as long as a packet goes there and back.
+
+If nothing comes from the server for two seconds, the screen says for how long that has been so. After a minute the game is over.
 
 | Command | |
 |---|---|
