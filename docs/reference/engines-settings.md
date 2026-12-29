@@ -10,7 +10,7 @@ A value is what the setting is before any config. `-` means that the engine has 
 
 | | FTEQW | QSS | Ironwail | DarkPlaces | bqtools |
 |---|---|---|---|---|---|
-| Settings here | 1375 | 301 | 293 | 1426 | 200 |
+| Settings here | 1375 | 301 | 293 | 1426 | 201 |
 | In all five | 88 | 88 | 88 | 88 | 88 |
 
 What is said about the settings of FTEQW and DarkPlaces is shortened from their own help. For what bqtools' settings do, see [the picture](../playing/picture.md), [controls](../playing/controls.md), [gamepads](../playing/gamepads.md), [sound](../playing/sound.md) and [the server](../playing/server.md). bqtools also takes many of the other names in this list from a config, and [says nothing about them](../playing/from-other-engines.md).
@@ -1001,7 +1001,7 @@ What is said about the settings of FTEQW and DarkPlaces is shortened from their 
 | `cl_nolerp` | `0` | `0` | `0` | `0` | - | Disables interpolation |
 | `cl_nolerp_netquake` | `0` | - | - | - | - | Disables interpolation when connected to an NQ server |
 | `external_ents` | - | `1` | `1` | - | - | Read a level's `.ent` file |
-| `external_vis` | - | `1` | `1` | - | - | Read a level's `.vis` file |
+| `external_vis` | - | `1` | `1` | - | `1` | Read a level's `.vis` file |
 | `gl_smoothmodels` | - | `1` | - | - | - | Shade models smoothly |
 | `map_autoopenportals` | `0` | - | - | - | - | When set to 1, force-opens all area portals |
 | `map_checks` | - | - | `0` | - | - | Warnings for those who make levels |

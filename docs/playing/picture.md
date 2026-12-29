@@ -63,6 +63,7 @@ The settings for what you see. The menu has most of them under **Options**. The 
 | `r_fastsky` | 0 | 1 gives the sky one colour |
 | `r_skyfog` | 0.5 | How much of the sky a level's fog hides |
 | `r_wateralpha` | 1 | How much water hides, from 0 to 1, in levels that are made for it and don't say it themselves |
+| `external_vis` | 1 | Whether a level takes what can be seen from where from a `.vis` file. With one from VisPatch, `r_wateralpha` works in id's own levels too. It's `maps/NAME.vis`, or one file for all levels in a game's folder, such as `id1/id1.vis`. 0 goes without, from the next level on |
 | `r_slimealpha`, `r_lavaalpha`, `r_telealpha` | 0 | The same for slime, lava and teleporters. 0 is as `r_wateralpha` |
 | `gl_polyblend`, `gl_cshiftpercent` | 1, 100 | Whether the view gets a tint under water, after a hit and with powers, and how strong that is |
 | `gl_cshiftpercent_contents`, `_damage`, `_bonus`, `_powerup` | 100 | The same for one kind of tint alone: under water, after a hit, for an item, and with a power |

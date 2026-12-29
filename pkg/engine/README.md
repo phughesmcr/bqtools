@@ -66,6 +66,7 @@ These files count too, from the same places:
 | File | What it has |
 |---|---|
 | `maps/NAME.ent` | Entities in place of the level's own |
+| `maps/NAME.vis`, or `id1.vis` in `id1` | What can be seen from where, so that water can be see-through. It only counts from the level's own folder or a better one, if it's for this version of the level, and if `external_vis` isn't 0 |
 | `localization/loc_english.txt`, and five more languages | The texts of the re-release. `loc_english_mod.txt` has a mod's own |
 | `bots/navigation/NAME.nav` | The ways through a level for [monsters](../qcserver/README.md#monsters-that-know-the-way). It only counts from the level's own folder or a better one |
 | `strings.txt`, `maplist.txt` | Hexen II's texts, and which levels need another program than `progs.dat`. `enter` and `resume` change to that, and the players keep what they have |

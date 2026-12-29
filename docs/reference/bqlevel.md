@@ -18,7 +18,7 @@ What `bqlevel` says about a level, checks and changes in it, and how it makes a 
 | `bqlevel decompile LEVEL` | Makes a map of it, for an editor |
 | `bqlevel convert LEVEL FORMAT` | Writes the level in another format of its game: `original`, `bsp2`, `2psb` or `qbism` |
 
-A level can be in a PAK: `id1/pak0.pak:maps/e1m1.bsp`. `insert`, `remove`, `rename` and `convert` replace the level's file, unless `-o OUT` names another. A PAK is never changed, so there `-o` has to say where the level goes. No file is replaced before the new one is finished.
+A level can be in a PAK: `id1/pak0.pak:maps/e1m1.bsp`. `insert`, `remove`, `rename` and `convert` replace the level's file, unless `-o OUT` names another. A PAK is never changed, so there `-o` has to say where the level goes. No file is replaced before the new one is finished. A level of Quake 64 is written as one of Quake, and that needs `-o` too.
 
 ## What it checks
 

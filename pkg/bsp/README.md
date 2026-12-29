@@ -1,6 +1,6 @@
 # bsp
 
-The formats of levels for Quake, Hexen II, Half-Life and Quake II. It takes bytes and gives bytes, and never touches a file.
+The formats of levels for Quake, Quake 64, Hexen II, Half-Life and Quake II. It takes bytes and gives bytes, and never touches a file.
 
 ```text
 let level = bsp.Level.from_bytes(bytes)?    // every table, as lists to read or change
@@ -17,6 +17,7 @@ bsp.unpack_row(level.visibility, level.row(leaf), mut row)
 level.game.matter(contents)                 // what fills a leaf, whatever the game's number for it is
 bsp.Portals.from_prt(prt)?                  // the openings between leaves, from a `.prt` file
 bsp.read_wishes(json, level.tex_infos.len())?    // what is asked for some faces, from a `.texinfo.json` file
+bsp.with_external_vis(bytes, vis, "e1m1")   // the file with the visibility from a `.vis` file, or `None`
 level.to_bytes(level.game.format())?        // fails with `TooBig` if the format has no room for it
 
 let file = bsp.File.from_bytes(bytes)?      // or only what you need: this borrows the bytes
@@ -31,12 +32,23 @@ bsp.entities_place(head)?                   // from the first `bsp.HEAD` bytes: 
 |---|---|---|
 | Quake | version 29 | What the game's own tools write |
 | | `BSP2`, `2PSB` | 32 bits for most numbers. Only `BSP2` has fractions in bounds, too |
+| Quake 64 | its own | Light with colours, and textures that count as larger than they're painted. It's only read |
 | Hexen II | version 29, `BSP2`, `2PSB` | Seven trees of clip nodes for each model, where Quake has three |
 | Half-Life | version 30 | Light with colours, and a palette for each texture |
 | Quake II | `IBSP` 38 | Brushes in place of clip nodes, areas, and the names of textures in files |
 | | `QBSP` 38, Qbism's | The same with 32 bits |
 
-A file for Hexen II starts like one for Quake, so the models tell them apart, as in FTEQW. The levels of Quake 64, Quake III and later games are refused.
+A file for Hexen II starts like one for Quake, so the models tell them apart, as in FTEQW. The levels of Quake III and later games are refused.
+
+## Quake 64
+
+The re-release has the levels of Quake 64 as an add-on. They are Quake's but for light and textures, and those become Quake's as they are read:
+
+- The colours of the light are in the block `RGBLIGHTING`, and `level.light` has the brightest of the three.
+- A texture has as many texels as it counts, each repeated so often. With `gl_texturemode` as it is at the start, that looks the same. With a mode that blends the nearest texels, the picture is a little sharper than in other engines.
+- The two layers of a sky lie side by side. The front one has no holes but is half see-through, and `Textures.has_thin_clouds` says so.
+
+`Format.to_write` is the format that such a level is written in: Quake's version 29, which has all of it but the thin clouds. The reader follows FTEQW, Ironwail and Quakespasm-Spiked. It was tried with levels made for its tests, and not with the real ones.
 
 ## One level for all games
 
