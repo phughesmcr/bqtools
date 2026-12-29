@@ -23,8 +23,7 @@ A mod or a level that works with other tools and engines has to work here. Apart
 | [models](../pkg/models/README.md#differences) | FTEQW | Where a model's corners are in each pose is worked out once, when it's read |
 | [render](../pkg/render/README.md#differences) | FTEQW | Each pixel chooses the size of its texture, and lamps fade smoothly |
 | [sound](../pkg/sound/README.md#differences) | FTEQW | A sound that gives way to another fades out, and doesn't click |
-| [vorbis](../pkg/vorbis/README.md#differences) | FTEQW | A track can repeat from its middle, if its comments say so |
-| [mp3](../pkg/mp3/README.md#differences) | `ffmpeg` | Sound that is more than 4 times too loud is cut off |
+| [music](../pkg/music/README.md#differences) | FTEQW | A track can repeat from its middle, if its comments say so |
 | [protocol](../pkg/protocol/README.md#differences) | Quake | A number that is too large becomes the largest, not a small one |
 | [nq](../pkg/nq/README.md#differences) | Quake and FTEQW | What got lost is sent again as soon as the connection allows |
 | [net](../pkg/net/README.md#differences) | Quake and QuakeSpasm | A stranger costs a server no memory until it has proved that it's there |

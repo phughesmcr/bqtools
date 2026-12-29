@@ -20,4 +20,4 @@ The decoders are as they were, to the last byte. These files aren't:
 - `korotkoff_tests.blood` has only the tests of what's here. The one for MP3 decodes the frames by itself, because it used `mp3.blood`.
 - `opus_tests.blood` is without its last test, which needs `opus_file.blood`.
 
-To move to a newer korotkoff, copy its files over these and leave out the same tests. Then run `blood test korotkoff` and `blood test mp3 vorbis`.
+To move to a newer korotkoff, copy its files over these and leave out the same tests. Then run `blood test korotkoff` and `blood test music`.
