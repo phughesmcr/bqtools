@@ -1,0 +1,532 @@
+/// Finds a way from where a player stands, by trying out the moves from there and from wherever they lead.
+///
+/// It looks at places on a grid, 16 units apart, on each floor. Nobody has to prepare a level for that, and nothing
+/// gets out of date: each search takes the doors and lifts as they are at its start.
+namespace wayfinder
+
+/// How far apart places are. A door that's 48 units wide has room for one of them, wherever it is.
+const GRID: f32 = 16.0
+
+/// What to look for.
+@derive(Copy)
+pub enum Goal {
+    /// A place where the player touches this space, or runs into it.
+    Touch(vec.Bounds)
+    /// The nearest place that nobody knows.
+    Unknown
+}
+
+/// A move of a way.
+pub struct Leg {
+    pub move_: Move
+    pub from: vec.Vec3
+    pub to: vec.Vec3
+    /// Which doors and lifts have to be at the other end for it.
+    pub shape: Shape
+    /// The part that the player stands on at its end.
+    pub part: Option<u64>
+}
+
+/// A place where a player can be, and how they get there.
+priv struct Spot {
+    leg: Leg
+    /// The spot before this one. The first is its own.
+    before: u32
+    cost: u32
+    is_done: bool = false
+}
+
+/// Something to look at: all steps from a spot, or its jumps. The cheapest comes first, and then the oldest.
+@derive(Copy, Eq, Ord)
+priv struct Task {
+    /// The cost up to there and at least from there on.
+    cost: u32
+    number: u32
+    spot: u32
+    is_leap: bool
+}
+
+/// Where a move leads, with everything in this shape, and what it costs besides its length.
+priv struct Outcome {
+    end: End
+    shape: Shape
+    price: u32 = 0
+}
+
+pub struct Search {
+    priv goal: Goal
+    priv spots: Vec<Spot> = []
+    /// The spots in each square of the grid, one above the other.
+    priv squares: Map<(i32, i32), Vec<u32>> = Map.new()
+    priv open: std.BinaryHeap<std.Reverse<Task>> = std.BinaryHeap.new()
+    priv tasks: u32 = 0
+    /// Places that cost more, as the player got stuck there.
+    priv troubles: Vec<vec.Vec3>
+    /// The spot at the goal, once there's one.
+    priv found: Option<u32> = .None
+}
+
+/// What moves cost besides their length, in units of it. A shut door costs more than any way around it.
+priv const FALL: u32 = 40
+priv const DEEP_FALL: u32 = 400
+priv const LEAP: u32 = 200
+priv const RIDE: u32 = 200
+priv const OPENS: u32 = 64
+priv const SHUT: u32 = 10_000_000
+priv const RISK: u32 = 48
+priv const TROUBLE: u32 = 2000
+
+/// How far from a jump's start something can be that matters to it.
+priv const LEAP_REACH: f32 = 160.0
+
+/// Whoever falls further than this gets hurt.
+priv const HARMLESS: f32 = 250.0
+
+/// How near to a place that made trouble another one is as bad.
+priv const TROUBLED: f32 = 40.0
+
+/// How much looking for jumps from a spot counts, as against its steps.
+priv const LEAP_WORK: u64 = 3
+
+priv const AROUND: [(i32, i32); 8] = [(1, 0), (1, 1), (0, 1), (-1, 1), (-1, 0), (-1, -1), (0, -1), (1, -1)]
+
+/// A search from the origin of a player, who had better keep away from `troubles`.
+pub fn Level.search(mut l: Level, from: vec.Vec3, goal: Goal, troubles: [vec.Vec3] = []) -> Search {
+    for part in mut l.parts { part.start = part.now }
+    let s = Search { goal, troubles: troubles.to_vec() }
+    let shape = AT_REST
+    let part = l.part_under(from)
+    // Whoever stands on a lift that's up can step off it there.
+    if part is .Some(i) && l.parts[i].kind == .Lift && !is_at(l.parts[i].now, l.parts[i].place(AT_REST) ?? from) {
+        shape = shape.with(l.parts[i].group) ?? shape
+    }
+    let ground = if l.is_wet(from) { Option.None<Ground> } else { l.ground(from, DEEPEST, .Now) }
+    let at = if ground is .Some(ground) { ground.at } else { from }
+    // One that's on its way takes them along.
+    if part is .Some(i) && l.parts[i].kind == .Lift && l.parts[i].now is .Some(now) {
+        at = at.add((l.parts[i].place(shape) ?? now).sub(now))
+    }
+    s.add(l, 0, Leg { move_: .Walk, from, to: at, shape, part }, 0)
+    s
+}
+
+priv fn square_of(at: vec.Vec3) -> (i32, i32) { ((at.x / GRID).floor().to_i32(), (at.y / GRID).floor().to_i32()) }
+
+/// The next good height for a swimmer above or below `at`.
+priv fn height_next(at: vec.Vec3, apart: f32, up: bool) -> vec.Vec3 {
+    let below = depth_below(at.z, apart)
+    let above = if below + apart > at.z { below + apart } else { below + 2.0 * apart }
+    vec.Vec3 { z: if up { above } else { below }, ..at }
+}
+
+/// The even square there or just before.
+priv fn even(square: i32) -> i32 { square - (square & 1) }
+
+priv fn middle_of(square: (i32, i32), z: f32) -> vec.Vec3 {
+    vec.vec3((square.0.to_f32() + 0.5) * GRID, (square.1.to_f32() + 0.5) * GRID, z)
+}
+
+/// Goes on with a search for so much work, about as many spots, and returns whether it's over. `knows` says whether the
+/// player knows of a place. It leads through no other.
+pub fn Search.go_on(mut s: Search, l: Level, work: u64, knows: vec.Vec3 -> bool) -> bool {
+    let left = work
+    while left > 0 && s.found is .None {
+        let .Some(std.Reverse { value: task }) = s.open.pop() else { return true }
+        let i = task.spot.to_u64()
+        if task.is_leap {
+            s.leap_from(l, i, knows)
+            left = std.u64.saturating_sub(left, LEAP_WORK)
+            continue
+        }
+        if s.spots[i].is_done { continue }
+        s.spots[i].is_done = true
+        left -= 1
+        if s.goal is .Touch(space) && l.reaches(s.spots[i].leg.to, space) { s.found = .Some(task.spot) } else {
+            s.step_from(l, i, knows)
+        }
+    }
+    s.found is .Some(_)
+}
+
+/// How far a player at a spot may be from what they run into.
+priv const REACH: f32 = GRID + 2.0
+
+/// Whether a player at `at` touches a space, or only has to go straight on for that.
+priv fn Level.reaches(l: Level, at: vec.Vec3, space: vec.Bounds) -> bool {
+    let box = PLAYER.moved(at)
+    if box.touches(space) { return true }
+    if !box.grown(vec.vec3(REACH, REACH, 0.0)).touches(space) { return false }
+    // There may be a stair in between.
+    [at, l.trace(at, above(at, STEP), .Now).path.end].any { from =>
+        let end = l.trace(from, from.add(way_into(box, space)), .Now).path.end
+        PLAYER.moved(end).widened(2.0).touches(space)
+    }
+}
+
+/// The shortest way on the map for a box to be 2 units inside of a space.
+priv fn way_into(box: vec.Bounds, space: vec.Bounds) -> vec.Vec3 {
+    let (low, high) = (space.low.sub(box.high), space.high.sub(box.low))
+    vec.vec3(into(low.x, high.x), into(low.y, high.y), 0.0)
+}
+
+/// How far to go on an axis on which something begins at `low` and ends at `high`.
+fn into(low: f32, high: f32) -> f32 { if low > -2.0 { low + 2.0 } else if high < 2.0 { high - 2.0 } else { 0.0 } }
+
+/// Tries all that a player can do at a spot but jump.
+priv fn Search.step_from(mut s: Search, l: Level, i: u64, knows: vec.Vec3 -> bool) {
+    let leg = s.spots[i].leg
+    let at = leg.to
+    let is_wet = l.is_wet(at)
+    for n in l.fields_near.of(PLAYER.moved(at)) {
+        let field = l.fields[n.to_u64()]
+        if field.effect == .Hurts || !field.has(at) { continue }
+        if field.effect is .Sends(to) {
+            let end = if l.ground(to, DEEPEST, AT_REST) is .Some(ground) { ground.at } else { to }
+            s.arrive(l, i, [Outcome { end: End { move_: .Teleport, at: end }, shape: AT_REST }], knows)
+        }
+        return
+    }
+    let ends: Vec<Outcome> = []
+    let near = l.movers_near(at)
+    let square = square_of(at)
+    let is_edge = false
+    // Water is wide and deep, so larger steps do where there's room all around.
+    let is_open = is_wet && [32.0f32, -32.0].all { up => l.trace(at, above(at, up), leg.shape).path.is_clear() }
+    if is_wet {
+        for (x, y) in AROUND {
+            let far = middle_of((even(square.0) + 2 * x, even(square.1) + 2 * y), at.z)
+            let end = l.swim(at, far, leg.shape)
+            if end is .Some(end) && end.move_ == .Swim { ends.push(Outcome { end, shape: leg.shape }) } else {
+                is_open = false
+            }
+        }
+    }
+    for (x, y) in AROUND {
+        if is_open { break }
+        let to = middle_of((square.0 + x, square.1 + y), at.z)
+        let found = l.try_move(leg, near, mut ends) { shape =>
+            if is_wet { l.swim(at, to, shape) } else { l.step(at, to, shape) }
+        }
+        is_edge = is_edge || !found
+    }
+    s.ride(l, i, near, mut ends)
+    if is_wet {
+        for up in [true, false] {
+            let far = height_next(at, 2.0 * GRID, up)
+            let to = if l.swim(at, far, leg.shape) is .Some(_) { far } else { height_next(at, GRID, up) }
+            let _ = l.try_move(leg, near, mut ends) { shape => l.swim(at, to, shape) }
+        }
+    } else {
+        // Some triggers are too close to a wall for the grid.
+        let box = PLAYER.moved(at)
+        let around = box.grown(vec.vec3(GRID, GRID, 0.0))
+        for n in l.fields_near.of(around) {
+            let field = l.fields[n.to_u64()]
+            if !(field.effect is .Sends(_)) || !around.touches(field.space) { continue }
+            let to = at.add(way_into(box, field.space))
+            let _ = l.try_move(leg, near, mut ends) { shape => l.step(at, to, shape) }
+        }
+        // Jumps come later, as only then it's known where the player can't walk.
+        if is_edge { s.push(i, s.spots[i].cost + LEAP, true) }
+    }
+    s.arrive(l, i, ends, knows)
+}
+
+/// The groups that are near enough to matter for a step from `at`, or for one who falls from there.
+priv fn Level.movers_near(l: Level, at: vec.Vec3, reach: f32 = GRID) -> Vec<u32> {
+    let space = PLAYER.moved(at).grown(vec.vec3(reach, reach, STEP + 2.0))
+    let groups: Vec<u32> = []
+    for i in l.parts_near.of(space) {
+        let part = l.parts[i.to_u64()]
+        if part.kind == .Wall || groups.contains(part.group) { continue }
+        let bounds = l.models[part.model].bounds
+        if bounds.moved(part.rest).touches(space) || bounds.moved(part.end).touches(space) { groups.push(part.group) }
+    }
+    groups
+}
+
+/// What it costs to have a group at the other end. None is for one that can't go there.
+priv fn Level.price(l: Level, group: u32) -> Option<u32> {
+    let part = l.parts[group.to_u64() - 1]
+    if !part.can_move() { return .None }
+    match part.lock_now() {
+        .Open => .Some(OPENS)
+        .Key(key) if l.items & key.item() != 0 => .Some(OPENS)
+        _ => .Some(SHUT)
+    }
+}
+
+/// Tries a move with everything as it is at a spot, and then with something near at the other end if that's of use.
+/// Returns whether the player can walk or swim there.
+priv fn Level.try_move(
+    l: Level, leg: Leg, near: [u32], mut ends: Vec<Outcome>, go: Shape -> Option<End>
+) -> bool {
+    let first = go(leg.shape)
+    if first is .Some(end) { ends.push(Outcome { end, shape: leg.shape }) }
+    let is_easy = first is .Some(End { move_: .Walk | .Swim, .. })
+    for group in near {
+        let part = l.parts[group.to_u64() - 1]
+        if leg.shape.has(group) { continue }
+        // A lift goes down by itself. One that waits for a call has to, even if nothing is in the way.
+        if part.kind == .Lift { if !part.is_uncalled() { continue } } else if is_easy { continue }
+        let (.Some(price), .Some(shape)) = (l.price(group), leg.shape.with(group)) else { continue }
+        // The player has to have room at the spot itself then.
+        if l.trace(leg.to, leg.to, shape).path.start_solid { continue }
+        let .Some(end) = go(shape) else { continue }
+        if first is .Some(old) && old.at.sub(end.at).length() < 2.0 { continue }
+        ends.push(Outcome { end, shape, price })
+    }
+    is_easy
+}
+
+/// Goes along with a lift that the player stands on, or with a door that takes them somewhere like one.
+priv fn Search.ride(s: Search, l: Level, i: u64, near: [u32], mut ends: Vec<Outcome>) {
+    let leg = s.spots[i].leg
+    // Some lifts go down into water, and take up whoever swims above them.
+    if leg.part is .None && !near.is_empty() && l.ground(leg.to, 2.0 * GRID, leg.shape) is .Some(ground) {
+        leg.to = ground.at
+        leg.part = ground.part
+    }
+    let .Some(p) = leg.part else { return }
+    let part = l.parts[p]
+    let there: Option<Shape> = if !leg.shape.has(part.group) { leg.shape.with(part.group) } else {
+        .Some(leg.shape.without(part.group))
+    }
+    let (.Some(price), .Some(shape)) = (l.price(part.group), there) else { return }
+    let (.Some(from), .Some(to)) = (part.place(leg.shape), part.place(shape)) else { return }
+    // Nobody can stay on one that falls away, but whoever is on it gets down there all the same.
+    let at = leg.to.add(to.sub(from))
+    if part.kind == .Lift && to.z < from.z || l.trace(at, above(at, 1.0), shape).path.start_solid { return }
+    ends.push(Outcome { end: End { move_: .Ride(p), at, part: .Some(p) }, shape, price: std.num.max(price, RIDE) })
+}
+
+/// Takes the jumps from a spot.
+priv fn Search.leap_from(mut s: Search, l: Level, i: u64, knows: vec.Vec3 -> bool) {
+    let leg = s.spots[i].leg
+    let ends: Vec<Outcome> = []
+    let shapes: Vec<(Shape, u32)> = [(leg.shape, LEAP)]
+    // What goes up may not be there to land on, and what comes down may.
+    for group in l.movers_near(leg.to, LEAP_REACH) {
+        if leg.shape.has(group) || l.parts[group.to_u64() - 1].kind != .Door { continue }
+        let (.Some(price), .Some(shape)) = (l.price(group), leg.shape.with(group)) else { continue }
+        shapes.push((shape, LEAP + price))
+    }
+    for (shape, price) in shapes {
+        for run in RUNS {
+            let .Some(end) = l.leap(leg.to, run, shape) else { continue }
+            if ends.any({ other => other.end.at.sub(end.at).length() < GRID }) { continue }
+            ends.push(Outcome { end, shape, price })
+        }
+    }
+    s.arrive(l, i, ends, knows)
+}
+
+/// Takes the places where moves from spot `i` end, with what they cost besides their length.
+priv fn Search.arrive(mut s: Search, l: Level, i: u64, ends: [Outcome], knows: vec.Vec3 -> bool) {
+    let here = s.spots[i]
+    // Whoever is in lava already has to get out of it.
+    let is_lost = l.is_deadly(here.leg.to)
+    let is_good = [
+        is_lost || !l.is_deadly(end.at) && !(end.move_ == .Drop && l.is_rim(end.at)) for Outcome { end, .. } in ends
+    ]
+    // One slip next to lava, and that's it.
+    let risk = if is_good.all({ good => good }) { 0u32 } else { RISK }
+    for k in 0..ends.len() {
+        if !is_good[k] { continue }
+        let Outcome { end, shape, price } = ends[k]
+        if end.move_ == .Drop { end.at = s.caught(l, here.leg.to.z, end.at) }
+        if !knows(end.at) {
+            // A lift or a teleporter leads on, however little can be seen from its end.
+            let is_passage = end.move_ is .Ride(_) | .Teleport
+            if !(s.goal is .Unknown) || !is_passage && !l.has_room(end.at, shape, knows) { continue }
+            s.found = .Some(s.spots.len().to_u32())
+        }
+        let cost = here.cost + risk + price + s.length(here.leg.to, end)
+        s.add(l, i.to_u32(), Leg { move_: end.move_, from: here.leg.to, to: end.at, shape, part: end.part }, cost)
+        if s.found is .Some(_) { return }
+    }
+}
+
+/// How far a player may land after a fall from where they want to.
+priv const SLIP: f32 = 3.0 * GRID
+
+/// Whether lava or slime is so near to a place that nobody should fall there.
+priv fn Level.is_rim(l: Level, at: vec.Vec3) -> bool {
+    AROUND.any { side =>
+        let (x, y) = side
+        let beside = at.add(vec.vec3(x.to_f32() * SLIP, y.to_f32() * SLIP, 0.0))
+        l.step(at, beside, AT_REST) is .Some(end) && l.is_deadly(end.at)
+    }
+}
+
+/// Where a fall down to `at` from the height `z` ends: at the goal, or at a trigger on the way.
+priv fn Search.caught(s: Search, l: Level, z: f32, at: vec.Vec3) -> vec.Vec3 {
+    let end = at
+    let fall = PLAYER.moved(at).joined(PLAYER.moved(vec.Vec3 { z: std.f32.max(z, at.z), ..at }))
+    let spaces = [field.space for field in l.fields if field.effect != .Hurts]
+    if s.goal is .Touch(space) { spaces.push(space) }
+    for space in spaces {
+        if space.touches(fall) { end.z = std.f32.max(end.z, std.f32.min(z, space.high.z - PLAYER.low.z - 1.0)) }
+    }
+    end
+}
+
+/// How long a move is, and how bad.
+fn Search.length(s: Search, from: vec.Vec3, end: End) -> u32 {
+    let trouble = if s.troubles.any({ place => place.sub(end.at).length() < TROUBLED }) { TROUBLE } else { 0 }
+    let way = end.at.sub(from).length().to_u32()
+    trouble + match end.move_ {
+        .Teleport | .Ride(_) => 0
+        .Drop => way + (if from.z - end.at.z > HARMLESS { DEEP_FALL } else { FALL })
+        // Swimming is slower.
+        .Swim | .Climb => way + way / 2
+        _ => way
+    }
+}
+
+/// Adds a spot, or a better way to one that's known.
+fn Search.add(mut s: Search, l: Level, before: u32, leg: Leg, cost: u32) {
+    let near = l.movers_near(leg.to)
+    // What's behind the player can go back. A jump keeps what it went past, so that the way tells of it.
+    let shape = leg.shape
+    if !(leg.move_ is .Jump { .. }) && leg.shape is .Moved(groups) {
+        for group in groups { if !near.contains(group) { shape = shape.without(group) } }
+    }
+    let spot = Spot { leg: Leg { shape, ..leg }, before, cost }
+    let square = square_of(leg.to)
+    let known: Option<u32> = .None
+    if s.squares.get_view(square) is .Some(here) {
+        let k = here.find_index { i =>
+            let other = s.spots[i.to_u64()].leg
+            (other.to.z - leg.to.z).abs() <= 2.0 && other.shape == shape
+        }
+        if k is .Some(k) { known = .Some(here[k]) }
+    }
+    if known is .Some(i) {
+        if s.spots[i.to_u64()].cost <= cost { return }
+        s.spots[i.to_u64()] = spot
+        s.push(i.to_u64(), cost, false)
+        return
+    }
+    let i = s.spots.len()
+    s.spots.push(spot)
+    s.squares.push_entry(square, i.to_u32())
+    s.push(i, cost, false)
+}
+
+fn Search.push(mut s: Search, i: u64, cost: u32, is_leap: bool) {
+    let rest = if s.goal is .Touch(space) { PLAYER.moved(s.spots[i].leg.to).gap(space).to_u32() } else { 0 }
+    s.tasks += 1
+    s.open.push(std.Reverse.new(Task { cost: cost + rest, number: s.tasks, spot: i.to_u32(), is_leap }))
+}
+
+/// Fewer places than this aren't worth a look: a corner that no line of sight went into.
+priv const ROOM: u64 = 24
+
+/// Whether it's worth going to a place that nobody knows: it has enough others around it, or something there moves or
+/// sends the player elsewhere, and so may lead on.
+priv fn Level.has_room(l: Level, at: vec.Vec3, shape: Shape, knows: vec.Vec3 -> bool) -> bool {
+    let places: Vec<vec.Vec3> = [at]
+    let met: Set<(i32, i32, i32)> = Set.new()
+    let _ = met.insert(cube_of(at))
+    let looked: u64 = 0
+    while looked < places.len() && places.len() < ROOM {
+        let place = places[looked]
+        looked += 1
+        if l.leads_on(place) { return true }
+        let (col, row) = square_of(place)
+        let next = [middle_of((col + x, row + y), place.z) for (x, y) in AROUND]
+        let is_wet = l.is_wet(place)
+        if is_wet { for up in [true, false] { next.push(height_next(place, 2.0 * GRID, up)) } }
+        for to in next {
+            if met.contains(cube_of(to)) { continue }
+            let end = if is_wet { l.swim(place, to, shape) } else { l.step(place, to, shape) }
+            let .Some(end) = end else { continue }
+            if knows(end.at) || l.is_deadly(end.at) { continue }
+            let _ = met.insert(cube_of(to))
+            places.push(end.at)
+        }
+    }
+    places.len() >= ROOM
+}
+
+/// Whether a lift, a door or something that sends players elsewhere is right at a place.
+priv fn Level.leads_on(l: Level, at: vec.Vec3) -> bool {
+    if !l.movers_near(at).is_empty() { return true }
+    let around = PLAYER.moved(at).grown(vec.vec3(GRID, GRID, 0.0))
+    l.fields_near.of(around).any { n =>
+        let field = l.fields[n.to_u64()]
+        field.effect is .Sends(_) && around.touches(field.space)
+    }
+}
+
+/// A square of the grid, and how high up in it.
+priv fn cube_of(at: vec.Vec3) -> (i32, i32, i32) {
+    let (col, row) = square_of(at)
+    (col, row, (at.z / (2.0 * GRID)).floor().to_i32())
+}
+
+/// How a player gets to what the search has found, if it has.
+pub fn Search.way(s: Search) -> Option<Vec<Leg>> {
+    let i = s.found?.to_u64()
+    let legs: Vec<Leg> = []
+    while i != 0 {
+        legs.push(s.spots[i].leg.clone())
+        i = s.spots[i].before.to_u64()
+    }
+    legs.reverse()
+    .Some(legs)
+}
+
+/// The first part on a way that doesn't move for whoever comes.
+pub fn Level.first_shut(l: Level, legs: [Leg]) -> Option<u64> {
+    let last = AT_REST
+    for leg in legs {
+        if leg.shape is .Moved(groups) {
+            for group in groups {
+                if group != 0 && !last.has(group) && l.price(group) == .Some(SHUT) { return .Some(group.to_u64() - 1) }
+            }
+        }
+        last = leg.shape
+    }
+    .None
+}
+
+/// Whether the door or lift that a move ends on is where it's needed.
+pub fn Level.has_arrived(l: Level, leg: Leg) -> bool {
+    let .Some(p) = leg.part else { return true }
+    l.parts[p].place(leg.shape) is .Some(there) && is_at(l.parts[p].now, there)
+}
+
+/// Whether a move is possible with everything where it is now, or done if it's a ride. A jump is taken to be possible.
+pub fn Level.is_open(l: Level, leg: Leg) -> bool {
+    if !l.has_arrived(leg) { return false }
+    let end = match leg.move_ {
+        .Walk | .Drop => l.step(leg.from, leg.to, .Now)
+        .Swim if l.swims(leg.from, leg.to) => return true
+        // The search tried it at the height where it began.
+        .Swim | .Climb => l.swim(leg.from, vec.Vec3 { z: leg.from.z, ..leg.to }, .Now)
+        .Ride(_) | .Jump { .. } | .Teleport => return true
+    }
+    end is .Some(end) && (leg.move_ == .Drop || (end.at.z - leg.to.z).abs() <= 2.0)
+}
+
+/// Whether a door near the end of a move opens only for whoever touches it with its key.
+pub fn Level.has_keyhole_at(l: Level, leg: Leg) -> bool {
+    l.movers_near(leg.to).any { group => l.parts.any { part => part.group == group && part.lock_now() is .Key(_) } }
+}
+
+/// Notes that a door near the end of a move doesn't open for whoever comes that way. The trigger for it may be on its
+/// other side.
+pub fn Level.keep_shut(mut l: Level, leg: Leg) {
+    for group in l.movers_near(leg.to) {
+        let is_door = l.parts.any { part => part.group == group && part.kind == .Door && !part.name.is_empty() }
+        if !is_door || l.price(group) == .Some(SHUT) { continue }
+        for i in 0..l.parts.len() { if l.parts[i].group == group { l.parts[i].lock = .Elsewhere } }
+    }
+}
+
+/// Whether a door or lift is on its way near the end of a move.
+pub fn Level.is_moving_at(l: Level, leg: Leg) -> bool {
+    l.movers_near(leg.to).any { group => l.parts.any { part => part.group == group && part.is_moving() } }
+}

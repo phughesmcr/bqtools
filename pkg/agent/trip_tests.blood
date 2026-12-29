@@ -1,0 +1,208 @@
+namespace agent
+
+/// An agent at 64 128 in a room of this level's file, looking along x.
+priv fn in_room(file: [u8], manner: Manner = Manner { knows_all: true }) -> Agent
+    needs { std.sys.Fs, std.tasks.Tasks, qcvm.Console, play.Printed }
+    fails { engine.Error, std.sys.IoError, qcvm.Fault.Kind }
+{
+    let a = in_session(play.session()?, manner)
+    std.sys.Fs.write("/id1/maps/next.bsp", file.to_vec())?
+    let _ = a.answers(["do map next", "step 1"])?
+    a.stand_at(64.0, 128.0)?
+    a
+}
+
+/// Whether the player stands there, as near as a walk gets them.
+fn Agent.is_at(a: Agent, x: f32, y: f32) -> bool fails { qcvm.Fault.Kind } {
+    level_way(a.place()?, vec.vec3(x, y, 0.0)).length() <= CLOSE + 1.0
+}
+
+/// Plays the next tick of an order, and returns whether that wasn't its last.
+priv fn Agent.goes_on(mut a: Agent) -> bool
+    needs { std.sys.Fs, std.tasks.Tasks, qcvm.Console, play.Printed } fails { engine.Error }
+{
+    a.advance()?
+    a.notice() is .None
+}
+
+/// Has the player jump off the ground if they want to.
+priv fn Agent.jump(mut a: Agent) fails { qcvm.Fault.Kind } {
+    if !a.session.round.seat.client.controls.is_down(.Jump) || !a.status()?.is_on_ground { return }
+    let player = a.session.round.seat.client.player
+    let velocity = a.velocity()?
+    let flags = a.session.round.game.server.vm.float(player, .Flags)?.to_u32() & ~512
+    a.session.round.game.server.vm.set_vector(player, .Velocity, vec.Vec3 { z: 270.0, ..velocity })?
+    a.session.round.game.server.vm.set_float(player, .Flags, flags.to_f32())?
+}
+
+/// Adds a door or lift that looks like the level's first model.
+priv fn Agent.add_part(mut a: Agent) -> qcvm.Entity needs { qcvm.Console } fails { qcvm.Fault.Kind } {
+    let door = a.session.round.game.server.vm.spawn()?
+    a.session.round.game.server.ask(.World(.SetModel), [.Entity(door), .Text("*1")])?
+    a.session.round.game.server.vm.set_float(door, .Solid, 4.0)?
+    a.session.round.game.server.vm.set_float(door, .Movetype, 7.0)?
+    a.put(door, 0.0)?
+    door
+}
+
+/// Raises or lowers a door to there at once.
+priv fn Agent.put(mut a: Agent, door: qcvm.Entity, height: f32) fails { qcvm.Fault.Kind } {
+    a.session.round.game.server.vm.set_vector(door, .Origin, vec.vec3(0.0, 0.0, height))?
+    a.session.round.game.server.link(door)?
+}
+
+/// A wall right across the room, from `from` on, but for a gap 64 units wide at `gap`.
+fn wall_with_gap(from: i32, gap: i32) -> str {
+    let wall = wayfinder.box([from, 0, 0], [from + 16, gap, 256])
+    wall.push(wayfinder.box([from, gap + 64, 0], [from + 16, 256, 256]))
+    wall
+}
+
+test "go to finds the way round walls, up stairs, over gaps and through water" provide {
+    std.sys.MemFs, std.tasks.PoolTasks, play.Printed.Console
+} {
+    let stairs = ""
+    for i in 0..4i32 { stairs.push(wayfinder.box([400 + 32 * i, 0, 0], [432 + 32 * i, 256, 16 * (i + 1)])) }
+    stairs.push(wayfinder.box([528, 0, 0], [640, 256, 64]))
+    // The test program doesn't throw a swimmer out of the water, so this is up to where a step does.
+    let pool = wayfinder.box([256, 0, -256], [512, 256, -8], "*water")
+    for (brushes, pit) in [
+        (wall_with_gap(256, 192), Option.None<(i32, i32)>), (stairs, .None), ("", .Some((256, 384)))
+        (pool, .Some((256, 512)))
+    ] {
+        let a = in_room(wayfinder.room_file([640, 256, 256], brushes, "", pit))?
+        assert a.begin("go to 600 64") is .None
+        while a.goes_on()? { a.jump()? }
+        assert a.ending() == .Done && a.is_at(600.0, 64.0)? && a.status()?.is_on_ground
+        assert a.status()?.health == 100
+    }
+}
+
+test "go to rides on a lift, and walks through a door once it's open" provide {
+    std.sys.MemFs, std.tasks.PoolTasks, play.Printed.Console
+} {
+    let upper = wayfinder.box([384, 0, 0], [640, 256, 128])
+    let lift = wayfinder.made_of("func_plat", [256, 64, 112], [384, 192, 128], "\"height\" \"124\"")
+    let a = in_room(wayfinder.room_file([640, 256, 256], upper, lift))?
+    let plat = a.add_part()?
+    a.put(plat, -124.0)?
+    let height: f32 = -124.0
+    // It goes up while the player stands on it. That the order says no height mustn't make them think again.
+    assert a.begin("go to 600 128") is .None
+    while a.goes_on()? {
+        let place = a.place()?
+        if place.x > 288.0 && place.x < 352.0 && height < 0.0 {
+            height = std.f32.min(height + 2.0, 0.0)
+            a.session.round.game.server.have_walk(
+                a.session.round.seat.client.player, vec.Vec3 { z: 128.0 + height + 24.03125, ..place }
+            )?
+            a.put(plat, height)?
+        }
+    }
+    assert a.ending() == .Done && a.is_at(600.0, 128.0)? && a.place()?.z > 150.0
+
+    let door = wayfinder.made_of("func_door", [256, 96, 0], [272, 160, 256], "\"angle\" \"-1\"")
+    let b = in_room(wayfinder.room_file([640, 256, 512], wall_with_gap(256, 96), door))?
+    let gate = b.add_part()?
+    let raised: f32 = 0.0
+    assert b.begin("go to 600 128") is .None
+    while b.goes_on()? {
+        if b.place()?.x > 200.0 && raised < 240.0 {
+            raised += 4.0
+            b.put(gate, raised)?
+        }
+    }
+    assert b.ending() == .Done && b.is_at(600.0, 128.0)?
+}
+
+test "no way leads through lava, and the answer says so before anybody moves" provide {
+    std.sys.MemFs, std.tasks.PoolTasks, play.Printed.Console
+} {
+    let lava = wayfinder.box([256, 0, -256], [576, 256, -16], "*lava")
+    let a = in_room(wayfinder.room_file([800, 256, 256], lava, "", .Some((256, 576))))?
+    assert a.hear("go to 700 128")? == "error: no way leads to 700 128 on foot" && a.is_at(64.0, 128.0)?
+    // With a ledge along the wall there's one.
+    lava.push(wayfinder.box([256, 0, -256], [576, 80, 0]))
+    let b = in_room(wayfinder.room_file([800, 256, 256], lava, "", .Some((256, 576))))?
+    let _ = b.hear("go to 700 128")?
+    assert b.ending() == .Done && b.is_at(700.0, 128.0)? && b.status()?.health == 100
+}
+
+test "go to says what shuts the way, and goes on once it's open" provide {
+    std.sys.MemFs, std.tasks.PoolTasks, play.Printed.Console
+} {
+    let door = wayfinder.made_of("func_door", [256, 96, 0], [272, 160, 256], "\"angle\" \"-1\"\n\"targetname\" \"gate\"")
+    let button = wayfinder.made_of("func_button", [100, 0, 32], [140, 4, 64], "\"target\" \"gate\"")
+    let file = wayfinder.room_file([640, 256, 256], wall_with_gap(256, 96), "$door$button")
+    let a = in_room(file)?
+    let gate = a.add_part()?
+    let shut = "is shut by door #${gate.index}, and a button opens it"
+    assert a.hear("go to 600 128")? == "error: the way to 600 128 $shut" && a.is_at(64.0, 128.0)?
+    a.put(gate, 248.0)?
+    let _ = a.hear("go to 600 128")?
+    assert a.ending() == .Done && a.is_at(600.0, 128.0)?
+    // Whoever hasn't seen the button doesn't know of it.
+    let b = in_room(file, Manner {})?
+    let other = b.add_part()?
+    let _ = b.hear("step 1")?
+    assert b.hear("go to 600 128")?.contains("you've seen no way to 600 128 yet")
+    b.put(other, 248.0)?
+    let _ = b.answers(["step 1", "go to 600 128"])?
+    assert b.ending() == .Done && b.is_at(600.0, 128.0)?
+}
+
+test "a way that something new blocks makes the player try another" provide {
+    std.sys.MemFs, std.tasks.PoolTasks, play.Printed.Console
+} {
+    // There are two gaps, and a crate stands in the nearer one.
+    let wall = wayfinder.box([256, 64, 0], [272, 192, 256])
+    let a = in_room(wayfinder.room_file([640, 256, 256], wall))?
+    a.stand_at(64.0, 200.0)?
+    let crate = a.session.round.game.server.vm.spawn()?
+    a.session.round.game.server.have_walk(crate, vec.vec3(264.0, 224.0, 24.03125))?
+    a.session.round.game.server.vm.set_float(crate, .Movetype, 0.0)?
+    let _ = a.hear("go to 600 200")?
+    assert a.ending() == .Done && a.is_at(600.0, 200.0)?
+    // With one in each gap there's none.
+    a.stand_at(64.0, 200.0)?
+    let second = a.session.round.game.server.vm.spawn()?
+    a.session.round.game.server.have_walk(second, vec.vec3(264.0, 32.0, 24.03125))?
+    a.session.round.game.server.vm.set_float(second, .Movetype, 0.0)?
+    assert a.hear("go to 600 200")?.contains("three other ways didn't work either") && a.ending() == .CutShort
+}
+
+test "explore goes to what nobody has seen, until there's nothing left" provide {
+    std.sys.MemFs, std.tasks.PoolTasks, play.Printed.Console
+} {
+    let file = wayfinder.room_file([1024, 256, 256], wall_with_gap(256, 192).concat(wall_with_gap(640, 0)))
+    let a = in_room(file, Manner {})?
+    let _ = a.hear("step 1")?
+    assert a.hear("go to 960 200")?.starts_with("error: you've seen no way to 960 200 yet. explore ")
+    let count: u64 = 0
+    while !a.hear("explore")?.contains("there's nothing left to see") {
+        assert a.ending() == .Done && count < 8
+        count += 1
+    }
+    assert count > 1
+    let _ = a.hear("go to 960 200")?
+    assert a.ending() == .Done && a.is_at(960.0, 200.0)?
+}
+
+test "explore walks up to a shut door that nobody knows how to open, and says so" provide {
+    std.sys.MemFs, std.tasks.PoolTasks, play.Printed.Console
+} {
+    let door = wayfinder.made_of("func_door", [512, 96, 0], [528, 160, 256], "\"angle\" \"-1\"\n\"targetname\" \"gate\"")
+    let a = in_room(wayfinder.room_file([640, 256, 256], wall_with_gap(512, 96), door), Manner {})?
+    let _ = a.add_part()?
+    let _ = a.hear("step 1")?
+    let said = a.hear("explore")?
+    while a.ending() == .Done { said = a.hear("explore")? }
+    assert said.contains("all that you haven't seen is behind door #") && said.contains("something that you haven't seen")
+    assert a.place()?.x > 440.0
+}
+
+test "nobody goes anywhere once they're dead" provide { std.sys.MemFs, std.tasks.PoolTasks, play.Printed.Console } {
+    let a = in_room(wayfinder.room_file([640, 256, 256], ""))?
+    a.session.round.game.server.vm.set_float(a.session.round.seat.client.player, .Health, 0.0)?
+    for order in ["explore", "go to 600 128"] { assert a.hear(order)?.starts_with("error: you're dead") }
+}

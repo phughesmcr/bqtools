@@ -1,0 +1,144 @@
+/// The level as a player runs into it, with its doors and lifts where they are or at the other end of their way.
+namespace wayfinder
+
+/// A player's box around the origin, and how far that is above the floor.
+pub const PLAYER: vec.Bounds = vec.Bounds.upright(16.0, -24.0, 32.0)
+priv const FEET: f32 = 24.0
+
+/// How high a player steps, and how steep a floor can be: the upward part of what points away from it.
+const STEP: f32 = 18.0
+const FLOOR: f32 = 0.7
+
+/// Where everything that moves is taken to be.
+@derive(Copy, Eq, Show)
+pub enum Shape {
+    /// Where it is in the running game.
+    Now
+    /// Where it rests, but for what these groups move, which is at the other end. 0 is for no group.
+    Moved([u32; 2])
+}
+
+/// Everything rests.
+const AT_REST: Shape = .Moved([0; 2])
+
+fn Shape.has(s: Shape, group: u32) -> bool { s is .Moved(groups) && groups.any { other => other == group } }
+
+/// The same with one more group at the other end. None if that's too many.
+fn Shape.with(s: Shape, group: u32) -> Option<Shape> {
+    let .Moved(groups) = s else { return .None }
+    let free = groups.find_index({ other => other == 0 })?
+    groups[free] = group
+    .Some(.Moved(groups))
+}
+
+/// The same with that group at rest.
+fn Shape.without(s: Shape, group: u32) -> Shape {
+    let .Moved(groups) = s else { return s }
+    let out = groups
+    for i in 0..2 { if out[i] == group { out[i] = 0 } }
+    .Moved(out)
+}
+
+pub struct Level {
+    priv trees: collide.Trees
+    priv models: Vec<collide.BrushModel>
+    pub parts: Vec<Part> = []
+    priv fields: Vec<Field> = []
+    /// Where each part can be, and where each field is.
+    priv parts_near: Nearby = Nearby {}
+    priv fields_near: Nearby = Nearby {}
+    priv things: Vec<Thing> = []
+    /// How fast things fall faster. Some levels have their own.
+    pub gravity: f32 = 800.0
+    /// What the player carries, as bits of `items`. Keys are among them.
+    pub items: i32 = 0
+}
+
+/// How far a player got, and which part was in the way. None is for the level itself.
+@derive(Copy)
+priv struct Hit {
+    path: collide.Trace
+    part: Option<u64> = .None
+}
+
+/// Moves a player's box from `from` to `to`.
+fn Level.trace(l: Level, from: vec.Vec3, to: vec.Vec3, shape: Shape) -> Hit {
+    let hit = Hit { path: l.trace_model(0, from, to) }
+    let way = vec.Bounds.around(from, [to])
+    let space = vec.Bounds { low: way.low.add(PLAYER.low), high: way.high.add(PLAYER.high) }
+    for i in l.parts_near.of(space) {
+        let i = i.to_u64()
+        let .Some(at) = l.parts[i].place(shape) else { continue }
+        if !l.models[l.parts[i].model].bounds.moved(at).touches(space) { continue }
+        let path = l.trace_model(l.parts[i].model, from.sub(at), to.sub(at))
+        if path.fraction < hit.path.fraction || path.start_solid { hit.part = .Some(i) }
+        hit.path.add(collide.Trace { end: path.end.add(at), ..path })
+    }
+    hit
+}
+
+/// Notes where a door or lift is now, if that's known.
+pub fn Level.put(mut l: Level, part: u64, now: Option<vec.Vec3>) {
+    if now == l.parts[part].now { return }
+    l.parts[part].now = now
+    if now is .Some(at) { l.parts_near.add(part, l.models[l.parts[part].model].bounds.moved(at)) }
+}
+
+/// A damaged tree is a wall everywhere.
+priv fn Level.trace_model(l: Level, model: u64, from: vec.Vec3, to: vec.Vec3) -> collide.Trace {
+    let heads = l.models[model].heads
+    let hull = l.trees.nearest_hull(heads, l.trees.hulls.hull_for(PLAYER))
+    l.trees.trace(heads, hull, from, to, PLAYER, .WallsAndClip)
+        ?? collide.Trace { end: from, fraction: 0.0, start_solid: true }
+}
+
+/// What fills the level at `p`. Doors don't count.
+priv fn Level.contents(l: Level, p: vec.Vec3) -> i32 { l.trees.points.contents(l.models[0].heads[0], p) ?? bsp.SOLID }
+
+/// Whether a player at `at` swims: the waist is in a liquid.
+fn Level.is_wet(l: Level, at: vec.Vec3) -> bool { collide.is_liquid(l.contents(above(at, 4.0))) }
+
+/// Whether something at `at` kills a player who stays there.
+fn Level.is_deadly(l: Level, at: vec.Vec3) -> bool {
+    [1.0 - FEET, 4.0].any({ height => l.contents(above(at, height)) is bsp.LAVA | bsp.SLIME })
+        || l.fields_near.of(PLAYER.moved(at)).any({ i =>
+            let field = l.fields[i.to_u64()]
+            field.effect == .Hurts && field.has(at)
+        })
+}
+
+/// Whether something at `at` takes a player somewhere else, or out of the level.
+fn Level.is_sent_off(l: Level, at: vec.Vec3) -> bool {
+    l.fields_near.of(PLAYER.moved(at)).any { i =>
+        let field = l.fields[i.to_u64()]
+        field.effect != .Hurts && field.has(at)
+    }
+}
+
+/// A floor under a player.
+@derive(Copy)
+struct Ground {
+    /// Where the player's origin is then.
+    at: vec.Vec3
+    /// The part that it belongs to.
+    part: Option<u64>
+}
+
+/// The floor within `depth` below `at`. There's none if the player is stuck there, or it's too steep to stand on.
+fn Level.ground(l: Level, at: vec.Vec3, depth: f32, shape: Shape) -> Option<Ground> {
+    let hit = l.trace(at, above(at, -depth), shape)
+    if hit.path.start_solid || hit.path.fraction >= 1.0 || hit.path.normal.z < FLOOR { return .None }
+    .Some(Ground { at: hit.path.end, part: hit.part })
+}
+
+/// The part that a player at `at` stands on, as things are now.
+fn Level.part_under(l: Level, at: vec.Vec3) -> Option<u64> { l.ground(above(at, 1.0), 4.0, .Now)?.part }
+
+/// The box around a part, where it is now.
+pub fn Level.bounds_of(l: Level, part: u64) -> vec.Bounds {
+    l.models[l.parts[part].model].bounds.moved(l.parts[part].now ?? l.parts[part].rest)
+}
+
+fn above(at: vec.Vec3, height: f32) -> vec.Vec3 { vec.Vec3 { z: at.z + height, ..at } }
+
+fn flat(v: vec.Vec3) -> vec.Vec3 { vec.Vec3 { z: 0.0, ..v } }

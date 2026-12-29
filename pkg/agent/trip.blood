@@ -1,0 +1,372 @@
+/// Takes the player along a way that `wayfinder` finds: round walls, over steps and gaps, on lifts, through doors and
+/// through water.
+///
+/// Whoever plays alone waits for the search, and it takes no time in the game. In a game with others each tick does a
+/// part of it, always as much, so that the game goes on.
+namespace agent
+
+struct Trip {
+    goal: wayfinder.Goal
+    search: Option<wayfinder.Search>
+    legs: Vec<wayfinder.Leg> = []
+    /// The leg that the player is on.
+    next: u64 = 0
+    /// How far it was at best to the end of it, for how many ticks that hasn't become less, and for how many the player
+    /// has waited.
+    nearest: f32 = std.f32.INFINITY
+    vain: u64 = 0
+    waited: u64 = 0
+    leap: Leap = .Prepare
+    /// How far down the player has been on the leg.
+    lowest: Option<f32> = .None
+    /// How often the player strayed from the way, so that a corner was in between.
+    strayed: u64 = 0
+    /// Where the player got stuck.
+    troubles: Vec<vec.Vec3> = []
+    /// How it ended.
+    end: Option<Arrival> = .None
+}
+
+/// How a trip ends.
+@derive(Copy)
+enum Arrival {
+    There
+    /// Nothing that the player knows leads there.
+    NoWay
+    /// The only way needs this part of the level to move first, which it doesn't do by itself.
+    Shut(u64)
+    /// The player got stuck too often, the last time at this if it wasn't a wall.
+    Stuck(Option<qcvm.Entity>)
+}
+
+/// How far the player is with a jump.
+@derive(Copy, Eq)
+priv enum Leap {
+    /// They go to where the run-up begins.
+    Prepare
+    Run
+    /// They left the ground so many ticks ago.
+    Fly(u64)
+}
+
+/// About as many places as a search looks at in a tick with others.
+priv const WORK: u64 = 64
+
+/// How near to the end of a leg the next one begins, and how much higher or lower.
+priv const PASSED: f32 = 12.0
+priv const LEVEL_WITH: f32 = 20.0
+
+/// How far to keep from edges on a straight way.
+priv const BERTH: f32 = 8.0
+
+/// This far below their way, the player has fallen off it.
+priv const FALLEN: f32 = 40.0
+
+/// How far the player turns in a tick at most, and from how far off they walk already.
+priv const SWING: f32 = 10.0
+priv const ROUGHLY: f32 = 40.0
+
+/// How many ticks to wait for a door or a lift that doesn't move.
+priv const WAIT: u64 = 6 * TICKS
+
+/// After how many ticks without getting nearer the player sees whether they've strayed, and how often in a trip.
+priv const HESITANT: u64 = TICKS / 6
+priv const OFTEN: u64 = 20
+
+/// How many other ways to try before giving up, and how near to each other the places are that count for that.
+priv const TRIES: u64 = 3
+priv const NEARBY: f32 = 256.0
+
+/// Begins a trip. It's fresh for each, as doors may have moved.
+fn Agent.set_out(mut a: Agent, goal: wayfinder.Goal, move troubles: Vec<vec.Vec3> = []) -> Trip
+    needs { std.sys.Fs } fails { Unable, qcvm.Fault.Kind }
+{
+    a.survey()?
+    let place = a.place()?
+    let .Some(layout) = a.layout.take() else { return Trip { goal, search: .None, end: .Some(.NoWay) } }
+    let search = layout.level.search(place, goal, troubles)
+    a.layout = .Some(move layout)
+    Trip { goal, search: .Some(move search), troubles }
+}
+
+/// Whether nothing is between the player and a place, and the floor is good.
+fn Agent.can_walk(mut a: Agent, place: vec.Vec3) -> bool needs { std.sys.Fs } fails { Unable, qcvm.Fault.Kind } {
+    a.survey()?
+    let from = a.place()?
+    a.layout is .Some(layout) && layout.level.walks(from, place, .Now, BERTH)
+}
+
+/// Goes on to where somebody was seen last, if that isn't straight ahead. Returns whether this tick is for that. Once
+/// it has led nowhere or there, `trip` stays as it is, until the caller sees them again and forgets it.
+fn Agent.go_round(mut a: Agent, mut trip: Option<Trip>, place: vec.Vec3) -> bool
+    needs { std.sys.Fs } fails { Unable, qcvm.Fault.Kind }
+{
+    if trip is .None {
+        if a.can_walk(place)? { return false }
+        trip = .Some(a.set_out(.Touch(space_at(place)))?)
+    }
+    let .Some(way) = trip.take() else { return false }
+    let is_under_way = a.travel(mut way)? is .None
+    trip = .Some(move way)
+    is_under_way
+}
+
+/// Does what the next tick of a trip needs. Returns how it ended, once it has.
+fn Agent.travel(mut a: Agent, mut t: Trip) -> Option<Arrival>
+    needs { std.sys.Fs } fails { Unable, qcvm.Fault.Kind }
+{
+    a.stop_walking()
+    a.session.round.seat.client.controls.release(.Jump, HOLDER)
+    if t.end is .Some(_) { return t.end }
+    a.survey()?
+    if t.search is .Some(_) && !a.look_for_way(mut t) { return .None }
+    if t.end is .None { a.move_on(mut t)? }
+    t.end
+}
+
+/// Goes on with the search, and returns whether there's a way to go now.
+priv fn Agent.look_for_way(mut a: Agent, mut t: Trip) -> bool {
+    let .Some(layout) = a.layout else { return true }
+    let .Some(search) = t.search.take() else { return true }
+    let knows_all = a.is_all_knowing()
+    let work = if a.manner.is_with_others { WORK } else { std.u64.MAX }
+    if !search.go_on(layout.level, work, { at => knows_all || a.seen.leads_to(at) }) {
+        t.search = .Some(move search)
+        return false
+    }
+    if search.way() is .Some(legs) {
+        if layout.level.first_shut(legs) is .Some(part) { t.end = .Some(.Shut(part)) }
+        t.legs = legs
+        t.next = 0
+        t.start_leg()
+    } else {
+        t.end = .Some(.NoWay)
+    }
+    true
+}
+
+/// Whether the search has led to something.
+fn Trip.has_way(t: Trip) -> bool { !t.legs.is_empty() || !t.troubles.is_empty() }
+
+priv fn Trip.start_leg(mut t: Trip) {
+    t.nearest = std.f32.INFINITY
+    t.vain = 0
+    t.waited = 0
+    t.leap = .Prepare
+    t.lowest = .None
+}
+
+priv fn Trip.pass_leg(mut t: Trip) {
+    t.next += 1
+    t.start_leg()
+}
+
+/// Moves the player on along the legs.
+priv fn Agent.move_on(mut a: Agent, mut t: Trip) needs { std.sys.Fs } fails { Unable, qcvm.Fault.Kind } {
+    let place = a.place()?
+    let status = a.status()?
+    let is_firm = status.is_on_ground || status.is_in_water
+    a.pass(mut t, place)
+    if t.next == t.legs.len() {
+        t.end = .Some(.There)
+        return
+    }
+    let leg = t.legs[t.next]
+    let is_better = match leg.move_ {
+        .Jump { run_up, edge } => a.leap_over(mut t, leg.to, run_up, edge)?
+        .Ride(part) => a.ride(mut t, part)?
+        _ => a.go_along(mut t, leg)?
+    }
+    // Whoever has fallen off the way needs another one. Down a stair it's a little at a time.
+    let floor = std.f32.min(t.lowest ?? place.z, leg.to.z)
+    let has_fallen = is_firm && !(leg.move_ is .Climb) && place.z < floor - FALLEN
+    if status.is_on_ground || leg.move_ != .Walk { t.lowest = .Some(std.f32.min(t.lowest ?? place.z, place.z)) }
+    if !is_firm || !has_fallen && (is_better || t.waited < WAIT && t.vain < HESITANT) { return }
+    if !has_fallen && t.waited < WAIT && a.layout is .Some(layout) && layout.level.is_moving_at(leg) {
+        t.waited += 1
+        t.vain = 0
+        return
+    }
+    if !has_fallen && t.waited < WAIT && t.vain < TICKS {
+        // Nobody walks quite straight, least of all round a corner. That's no fault of the way.
+        if leg.move_ != .Walk || t.strayed == OFTEN || a.can_walk(leg.to)? { return }
+        t = Trip { strayed: t.strayed + 1, ..a.set_out(t.goal, t.troubles.clone())? }
+        return
+    }
+    if t.waited >= WAIT && a.layout.take() is .Some(layout) {
+        layout.level.keep_shut(leg)
+        a.layout = .Some(move layout)
+    }
+    // Something is there that the search didn't know of.
+    let troubles = t.troubles.clone()
+    let way = level_way(place, leg.to)
+    troubles.push(if way.length() > 2.0 * CLOSE { place.add(way.normalized().scale(2.0 * CLOSE)) } else { leg.to })
+    // What was a hindrance somewhere else doesn't count.
+    let here = [trouble for trouble in troubles if trouble.sub(place).length() < NEARBY]
+    if here.len() > TRIES {
+        t.end = .Some(.Stuck(a.walkway(way.yaw(), 2.0 * CLOSE)?.hit))
+    } else {
+        t = a.set_out(t.goal, troubles)?
+    }
+}
+
+/// Goes on to the furthest leg that the player can go to straight from where they are.
+priv fn Agent.pass(a: Agent, mut t: Trip, place: vec.Vec3) {
+    let .Some(layout) = a.layout else { return }
+    let l = layout.level
+    while t.next < t.legs.len() {
+        let leg = t.legs[t.next]
+        let is_done = match leg.move_ {
+            .Ride(_) => l.is_open(leg) && (place.z - leg.to.z).abs() < LEVEL_WITH
+            .Jump { .. } => false
+            .Teleport => level_way(place, leg.to).length() < 4.0 * PASSED
+            _ => level_way(place, leg.to).length() < PASSED && (place.z - leg.to.z).abs() < LEVEL_WITH
+        }
+        if !is_done {
+            if t.next + 1 == t.legs.len() { return }
+            let further = t.legs[t.next + 1]
+            let is_straight = match (leg.move_, further.move_) {
+                (.Walk, .Walk) => l.walks(place, further.to, .Now, BERTH)
+                (.Walk, .Jump { run_up, .. }) => l.walks(place, run_up, .Now, BERTH)
+                (.Swim | .Drop, .Swim) => l.swims(place, further.to)
+                // It takes the player as soon as they touch it.
+                (_, .Teleport) => level_way(place, further.to).length() < 4.0 * PASSED
+                _ => false
+            }
+            if !is_straight || !l.has_arrived(further) { return }
+        }
+        t.pass_leg()
+    }
+}
+
+/// The way from one place to another on the map.
+fn level_way(from: vec.Vec3, to: vec.Vec3) -> vec.Vec3 { vec.vec3(to.x - from.x, to.y - from.y, 0.0) }
+
+/// Notes how far it still is, and returns whether that's less than ever.
+priv fn Trip.is_nearer(mut t: Trip, away: f32) -> bool {
+    let is_nearer = away < t.nearest - 0.5
+    if is_nearer { t.nearest = away }
+    t.vain = if is_nearer { 0 } else { t.vain + 1 }
+    is_nearer
+}
+
+/// Walks, drops or swims on, or waits for a door or lift to get out of the way. Returns whether that's of use.
+priv fn Agent.go_along(mut a: Agent, mut t: Trip, leg: wayfinder.Leg) -> bool fails { qcvm.Fault.Kind } {
+    let .Some(layout) = a.layout else { return false }
+    let place = a.place()?
+    let behind = level_way(place, leg.from).length()
+    let has_yet_to = behind < std.f32.min(2.0 * PASSED, level_way(place, leg.to).length())
+    if has_yet_to && (place.z - leg.from.z).abs() < LEVEL_WITH && !layout.level.is_open(leg) {
+        t.waited = if layout.level.is_moving_at(leg) { 0 } else { t.waited + 1 }
+        if layout.level.has_keyhole_at(leg) && a.turn_along(leg.to, false)? <= ROUGHLY { a.hold_all([.Forward]) }
+        return t.waited < WAIT
+    }
+    let to = if leg.move_ == .Teleport { leg.from } else { leg.to }
+    // Whoever runs over an edge flies far, so they brake above where they want to land.
+    if leg.move_ == .Drop && !a.status()?.is_on_ground {
+        let speed = a.speed_over_ground()?
+        if level_way(place, to).length() < PASSED + speed * AIR_SLIDE {
+            a.push_back()?
+            return true
+        }
+    }
+    let is_afloat = leg.move_ is .Swim | .Climb
+    let off = a.turn_along(to, leg.move_ == .Swim)?
+    if off > ROUGHLY { return true }
+    let goes_down = leg.move_ == .Drop || t.next + 1 < t.legs.len() && !(t.legs[t.next + 1].move_ == .Walk)
+    if !is_afloat && a.nears_edge(goes_down)? { return t.is_nearer(to.sub(place).length()) }
+    a.hold_all([.Forward])
+    // Whoever is at the surface, before a wall, gets out by jumping at it.
+    if leg.move_ == .Climb { a.hold_all([.Jump]) }
+    t.is_nearer(to.sub(place).length())
+}
+
+/// Turns the player towards a place, and returns how far off they are still, in degrees.
+priv fn Agent.turn_along(mut a: Agent, place: vec.Vec3, is_afloat: bool) -> f32 fails { qcvm.Fault.Kind } {
+    let (eye, angles) = a.gaze()?
+    let way = place.sub(a.place()?)
+    if !is_afloat { way.z = 0.0 }
+    if way.length() < 1.0 { return 0.0 }
+    let (right, down) = turn_to(eye.add(way), eye, angles)
+    let (sideways, along) = (std.f32.clamp(right, -SWING, SWING), std.f32.clamp(down, -SWING, SWING))
+    a.session.round.seat.client.controls.turn_by(sideways, along)
+    std.f32.max(right.abs() - SWING, 0.0)
+}
+
+/// Brakes if the player would slide into lava or slime, or over an edge that isn't on their way. Returns whether they
+/// do.
+fn Agent.nears_edge(mut a: Agent, goes_down: bool) -> bool fails { qcvm.Fault.Kind } {
+    let velocity = a.velocity()?
+    let speed = vec.vec3(velocity.x, velocity.y, 0.0).length()
+    if speed < CREEPING || !a.status()?.is_on_ground { return false }
+    let ahead = a.walkway(velocity.yaw(), speed * SLIDE + PASSED)?
+    let is_deadly = ahead.pool is .Some(pool) && pool.is_deadly()
+    if !is_deadly && (goes_down || (ahead.drop ?? 0.0) <= HARMLESS_DROP) { return false }
+    a.push_back()?
+    true
+}
+
+/// For how many seconds a player goes on in the air who pushes against it.
+priv const AIR_SLIDE: f32 = 0.05
+
+/// Whoever slides down this far can walk on from there.
+priv const HARMLESS_DROP: f32 = 18.0
+
+/// Stands on a lift until it's there, in its middle, where the triggers of all lifts are.
+priv fn Agent.ride(mut a: Agent, mut t: Trip, part: u64) -> bool fails { qcvm.Fault.Kind } {
+    let .Some(layout) = a.layout else { return false }
+    t.waited = if layout.level.parts[part].is_moving() { 0 } else { t.waited + 1 }
+    let middle = layout.level.bounds_of(part).middle()
+    let away = level_way(a.place()?, middle).length()
+    if away > CLOSE && a.turn_along(middle, false)? <= ROUGHLY && a.speed_over_ground()? * SLIDE < away {
+        a.hold_all([.Forward])
+    }
+    t.waited < WAIT
+}
+
+/// Takes a run-up, jumps at the edge, and flies on until there's ground.
+priv fn Agent.leap_over(mut a: Agent, mut t: Trip, to: vec.Vec3, run_up: vec.Vec3, edge: vec.Vec3) -> bool
+    fails { qcvm.Fault.Kind }
+{
+    let place = a.place()?
+    let status = a.status()?
+    let speed = a.speed_over_ground()?
+    match t.leap {
+        .Prepare => {
+            let away = level_way(place, run_up).length()
+            if away < CLOSE / 2.0 && speed < CREEPING {
+                if a.turn_along(place.add(level_way(run_up, edge)), false)? == 0.0 { t.leap = .Run }
+                t.nearest = std.f32.INFINITY
+                return t.leap == .Run || t.is_nearer(0.0)
+            }
+            let is_ahead = a.turn_along(run_up, false)? == 0.0
+            if !a.nears_edge(false)? && is_ahead && away > speed * SLIDE { a.hold_all([.Forward]) }
+            t.is_nearer(away)
+        }
+        .Run => {
+            let way = level_way(run_up, edge).normalized()
+            let _ = a.turn_along(place.add(way.scale(64.0)), false)?
+            a.hold_all([.Forward])
+            let left = edge.sub(place).dot(way)
+            // One that begins a tick too late is a fall.
+            if left <= speed * TICK.to_f32() * 2.0 {
+                a.hold_all([.Jump])
+                t.leap = .Fly(0)
+            }
+            t.is_nearer(left)
+        }
+        .Fly(ticks) => {
+            let _ = a.turn_along(to, false)?
+            a.hold_all([.Forward])
+            t.leap = .Fly(ticks + 1)
+            if ticks < TAKE_OFF || !status.is_on_ground && !status.is_in_water { return ticks < LONGEST_FLIGHT }
+            let is_there = level_way(place, to).length() < 4.0 * PASSED && (place.z - to.z).abs() < LEVEL_WITH
+            if is_there { t.pass_leg() } else { t.vain = TICKS }
+            is_there
+        }
+    }
+}
+
+/// How many ticks after a jump the player is sure to be in the air, and how many a flight takes at most.
+priv const TAKE_OFF: u64 = 4
+priv const LONGEST_FLIGHT: u64 = 8 * TICKS

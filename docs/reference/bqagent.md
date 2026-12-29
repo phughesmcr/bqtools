@@ -43,8 +43,9 @@ tick 440, e1m1: health 84, armour 0, Shotgun 23, at 251 544 24, facing 182 and 6
 | `face YAW [PITCH]` | Has the player look this way. A yaw of 90 is up on the map, and a pitch above 0 is down |
 | `face #NUMBER` | Turns to a thing in sight, or to one seen before if it stays where it is. The numbers are in the answers. [Not on a server](#with-others) |
 | `face at X Y [Z]` | Turns to a place. Not on a server either |
-| `go to #NUMBER [+attack ..]` | Walks straight to a thing and stops there, but ends early as `go` does. It finds no way round a wall, and doesn't mind a drop, but stops before lava and slime |
+| `go to #NUMBER [+attack ..]` | [Finds the way](#finding-the-way) to a thing and goes there, but ends early as `go` does |
 | `go to X Y [Z] [+attack ..]` | The same with a place, such as one from the map |
+| `explore [+attack ..]` | Goes to the nearest part of the level that the player hasn't seen |
 | `attack [#NUMBER] [TICKS]` | Fights them, or the nearest in sight. This and the next two are [orders for a fight](#orders-for-a-fight) |
 | `hold [TICKS]` | Stays put, and shoots whoever comes in sight |
 | `follow #NUMBER [TICKS]` | Keeps near somebody, and doesn't aim |
@@ -61,6 +62,54 @@ A control is `+` and its name in the console, such as `+forward`, `+back`, `+mov
 
 A line that makes no sense changes nothing, and gets an answer that starts with `error:`. An empty line, or one that starts with `//`, gets no answer.
 
+### Finding the way
+
+`go to` goes round walls, up stairs and lifts, over gaps, through water and teleporters, and through doors that open for whoever comes. It goes only where the player has seen that there's a way. `explore` sees more. This is the start of e1m1 again:
+
+```text
+> step 36
+tick 36, e1m1: health 100, armour 0, Shotgun 25, at 480 -352 88, facing 90
+> explore
+tick 197, e1m1: health 100, armour 0, Shotgun 25, at 363 64 40, facing 18, moving at 19
+> explore
+tick 352, e1m1: health 100, armour 0, Shotgun 25, at 331 551 49, facing 146, moving at 110
+  325: You can jump across...
+  352: you see #88 monster_army, 334 away, 30 left, 7 down
+> attack #88
+tick 470, e1m1: health 100, armour 0, Shotgun 22, at 343 585 24, facing 182 and 4 down, moving at 39
+  468: monster_army #88 is dead
+> explore
+tick 505, e1m1: health 100, armour 0, Shotgun 22, at 344 587 24, facing 182 and 4 down
+  505: all that you haven't seen is behind door #12, and button #13 opens it
+> go to #13
+tick 597, e1m1: health 100, armour 0, Shotgun 27, at -44 584 24, facing 201, moving at 18
+  579: You get 5 shells
+> explore
+tick 769, e1m1: health 100, armour 0, Shotgun 27, at 1 565 -205, facing 30
+```
+
+The door was a lift, and it took the player down. `go to 480 -352` from there rides up again and jumps back to the start, unless the soldier at the bottom interrupts. Then the same order goes on.
+
+**It doesn't run errands.** If something shuts the way, nobody moves, and the answer says what it is and what opens it:
+
+| The answer | What to do |
+|---|---|
+| `the way to X Y is shut by door #12, and button #13 opens it` | `go to #13` pushes it |
+| `.. by door #150, which needs the silver key` | Find the key |
+| `.. by door #74, which opens if somebody shoots at it` | `face #74` and `step 10 +attack` |
+| `.. by door #23, and something that you haven't seen opens it` | `explore` |
+| `you've seen no way to X Y yet` | `explore` |
+
+`explore` looks round where it gets to. It says `there's nothing left to see that you can get to` at the end. If nobody knows what opens the only door left, it walks up to that, as the trigger may be on the way.
+
+- **It's one player's way, not the shortest of all.** A lift, a jump or a swim counts as a detour.
+- **If something is in the way**, such as a monster, it tries another. After three it ends with `stuck at monster_ogre #14, and three other ways didn't work either`.
+- **Whoever isn't in sight** is taken to be where the player saw them last. `NAME isn't here any more` says that they've left. `attack` and `follow` go round corners in the same way.
+- **An order takes a minute at most.** After that the same order goes on.
+- With `--all` it knows the whole level, and says `no way leads to #193 on foot` if there's none. It also names buttons and triggers that nobody has seen.
+- It doesn't use wind, and doesn't jump with rockets, so some places are out of its reach. e1m3's exit is one.
+- To walk straight on whatever is there, use `face at X Y` and `go 300 +forward`.
+
 ### Orders for a fight
 
 `attack`, `hold` and `follow` lead the player at each tick, so that a fight doesn't have to wait for an agent that thinks for seconds. This is the same soldier as above:
@@ -71,9 +120,9 @@ tick 465, e1m1: health 84, armour 0, Shotgun 23, at 330 563 24, facing 192 and 4
   461: monster_army #88 is dead
 ```
 
-- **`attack`** turns, shoots and steps aside. It takes a weapon that fits the distance, and keeps off lava and slime. Whoever gets out of sight is followed to where the player last saw them.
+- **`attack`** turns, shoots and steps aside. It takes a weapon that fits the distance, and keeps off lava and slime. Whoever gets out of sight is followed to where the player last saw them, also round corners.
 - **`hold`** does the same without leaving its place, and looks round when it's hit. After one is dead it waits for the next.
-- **`follow`** keeps near a player or a monster in sight. It ends as `go` does.
+- **`follow`** keeps near a player or a monster, also round corners. It ends as `go` does.
 - Without `TICKS` they go on for 720, which is 10 seconds.
 
 `attack` and `hold` don't end with a hit, as the agent would have to think again all the time. They only tell it, and who comes in sight. They end when there's something to decide:
@@ -99,7 +148,7 @@ tick 465, e1m1: health 84, armour 0, Shotgun 23, at 330 563 24, facing 192 and 4
 
 ### Lava, slime and water
 
-`go`, `go to` and the orders stop before lava and slime, also where it's at the bottom of a drop. Only `step` and `wait` walk on. This is dm4:
+`go`, `go to` and the orders stop before lava and slime, also where it's at the bottom of a drop. Only `step` and `wait` walk on. `go to` and `explore` take a way that keeps clear of them if there's one. This is dm4:
 
 ```text
 > look
@@ -281,7 +330,7 @@ tick 162, e1m1: health 100, armour 0, Shotgun 25, at 432 -296 72, facing 0
 error: that turns you exactly to them, which isn't fair to others. Use turn or face YAW, or follow or attack
 ```
 
-**To be the host**, `do maxplayers 4` and then `do map dm4`, with `do deathmatch 1` or `do coop 1` before it. Others join with bqwindow, bqterm, bqagent or another engine, as [in any game of ours](../playing/hosting.md). `do status` and `do kick NAME` are for the host. This is Ann's side:
+**To be the host**, `do maxplayers 4` and then `do map dm4`, with `do deathmatch 1` or `do coop 1` before it. Others join with bqwindow, bqagent or another engine, as [in any game of ours](../playing/hosting.md). `do status` and `do kick NAME` are for the host. This is Ann's side:
 
 ```text
 > do name Ann; coop 1; maxplayers 4; port 127.0.0.1:27631; map e1m1
@@ -316,7 +365,7 @@ tick 359, e1m1: health 100, armour 0, Shotgun 25, at 528 -296 72, facing 180
 - **What the console says** is in quotes too. It's what the game or the server prints, and can have names in it that strangers chose.
 - What a stranger says never ends `go`, and never meets a [condition](#conditions).
 - **Others learn that it's an agent.** It says so to every server, as `agent` in its `userinfo`. Our own servers and hosts tell everyone, such as `Bob is an agent, not a person`, and show it in `status`. Other servers don't. It's a courtesy and no proof, as a program can leave it out.
-- **`face #NUMBER` and `go to` another player don't work**, for the host either, as they aim exactly. On a server that somebody else runs, neither do `face #NUMBER` and `face at` with anything, or `go to` a monster. `turn`, `face YAW` and `follow` always work.
+- **`face #NUMBER` and `go to` don't work with another player in sight**, for the host either, as they aim exactly. `go to` leads to where somebody was seen last once they're out of sight. On a server that somebody else runs, neither do `face #NUMBER` and `face at` with anything, or `go to` a monster. `turn`, `face YAW` and `follow` always work.
 - `save` and `load` don't work with others, and `--all` tells no more than usual on a server.
 - With `--live`, new code is compiled while the game goes on.
 - It can't be used with `--script`, and [the same lines don't give the same game](#the-same-lines-give-the-same-game).

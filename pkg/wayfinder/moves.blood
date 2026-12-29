@@ -1,0 +1,228 @@
+/// The ways that a player can move: a step along the floor, a drop, a swim and a jump.
+///
+/// Each says where that ends with the doors and lifts in one shape.
+namespace wayfinder
+
+/// How a player gets from one place to the next.
+@derive(Copy, Eq, Show)
+pub enum Move {
+    Walk
+    /// Over an edge, down to the floor or into water.
+    Drop
+    Swim
+    /// Out of the water.
+    Climb
+    /// With a run-up from here, and off the ground there.
+    Jump { run_up: vec.Vec3, edge: vec.Vec3 }
+    /// On a lift, which is this part.
+    Ride(u64)
+    Teleport
+}
+
+/// Where a move ends.
+@derive(Copy)
+struct End {
+    move_: Move
+    at: vec.Vec3
+    /// The part that the player stands on then.
+    part: Option<u64> = .None
+}
+
+/// How far a player falls at most in search of a floor.
+const DEEPEST: f32 = 8192.0
+
+/// How far a floor can be below the last one and still be walked down to.
+priv const STEP_DOWN: f32 = STEP + 0.5
+
+/// Walks from `from` straight to the place `to` on the map, up or down a step, or over an edge.
+fn Level.step(l: Level, from: vec.Vec3, to: vec.Vec3, shape: Shape) -> Option<End> {
+    let path = l.trace(from, vec.Vec3 { z: from.z, ..to }, shape).path
+    if !path.is_clear() {
+        let up = l.trace(from, above(from, STEP), shape).path.end
+        path = l.trace(up, vec.Vec3 { z: up.z, ..to }, shape).path
+        if !path.is_clear() { return .None }
+    }
+    if l.ground(path.end, path.end.z - from.z + STEP_DOWN, shape) is .Some(ground) {
+        return .Some(End { move_: .Walk, at: ground.at, part: ground.part })
+    }
+    l.drop(path.end, shape)
+}
+
+/// Falls straight down from `at`, into a liquid or onto a floor.
+priv fn Level.drop(l: Level, at: vec.Vec3, shape: Shape) -> Option<End> {
+    let ground = l.ground(at, DEEPEST, shape)?
+    let z = at.z
+    while z > ground.at.z {
+        if l.is_wet(vec.Vec3 { z, ..at }) { return .Some(End { move_: .Drop, at: vec.Vec3 { z, ..at } }) }
+        z = depth_below(z, GRID)
+    }
+    .Some(End { move_: .Drop, at: ground.at, part: ground.part })
+}
+
+/// How high a player gets out of the water by swimming against a wall: that throws them up, and they still take a step.
+priv const CLIMB: f32 = 48.0
+
+/// Where a swimmer's origin is best: in the middle of a way under water that's 64 units high, if its floor is at a
+/// multiple of 16. If that isn't so, it's this far up or down.
+priv const LEVEL: f32 = 12.0
+priv const DODGES: [f32; 2] = [8.0, -8.0]
+
+/// The next good height below `z`, of those that are `apart`.
+fn depth_below(z: f32, apart: f32) -> f32 { ((z - LEVEL) / apart).ceil() * apart - apart + LEVEL }
+
+/// Swims from `from` to `to`. If that's out of the water, the player climbs onto a floor there.
+fn Level.swim(l: Level, from: vec.Vec3, to: vec.Vec3, shape: Shape) -> Option<End> {
+    if l.trace(from, to, shape).path.is_clear() && l.is_wet(to) { return .Some(End { move_: .Swim, at: to }) }
+    if to.z != from.z { return .None }
+    // Most ways under water are only just high enough.
+    for off in DODGES {
+        let aside = l.trace(from, above(from, off), shape).path.end
+        let end = vec.Vec3 { z: aside.z, ..to }
+        if l.trace(aside, end, shape).path.is_clear() && l.is_wet(end) { return .Some(End { move_: .Swim, at: end }) }
+    }
+    // Where it gets shallow, the floor is as good as the water.
+    if l.step(from, to, shape) is .Some(end) && end.move_ == .Walk && end.at.z > from.z {
+        return .Some(End { move_: if l.is_wet(end.at) { .Swim } else { .Climb }, ..end })
+    }
+    let top = from
+    while top.z < from.z + 2.0 * GRID && l.is_wet(above(top, 2.0)) { top = above(top, 2.0) }
+    if l.is_wet(above(top, 2.0)) { return .None }
+    if !l.trace(from, top, shape).path.is_clear() { return .None }
+    let up = l.trace(top, above(top, CLIMB), shape).path.end
+    let across = l.trace(up, vec.Vec3 { z: up.z, ..to }, shape).path
+    if !across.is_clear() { return .None }
+    let ground = l.ground(across.end, CLIMB, shape)?
+    .Some(End { move_: .Climb, at: ground.at, part: ground.part })
+}
+
+/// Whether a player can walk straight from `from` to `to` and gets there without any harm, as far as walls and floors
+/// go, and without being sent off. No edge and nothing of that kind is nearer than `berth` to either side.
+pub fn Level.walks(l: Level, from: vec.Vec3, to: vec.Vec3, shape: Shape, berth: f32 = 0.0) -> bool {
+    let way = flat(to.sub(from))
+    let count = (way.length() / PACE).to_u64() + 1
+    let at = from
+    let left = vec.vec3(-way.y, way.x, 0.0).normalized().scale(berth)
+    for i in 1..=count {
+        let .Some(end) = l.step(at, from.add(way.scale(i.to_f32() / count.to_f32())), shape) else { return false }
+        if !l.is_safe_step(end) { return false }
+        at = end.at
+        if berth == 0.0 { continue }
+        for side in [left, left.scale(-1.0)] {
+            if l.step(at, at.add(side), shape) is .Some(beside) && !l.is_safe_step(beside) { return false }
+        }
+    }
+    (at.z - to.z).abs() <= STEP
+}
+
+priv fn Level.is_safe_step(l: Level, end: End) -> bool {
+    end.move_ == .Walk && !l.is_deadly(end.at) && !l.is_sent_off(end.at)
+}
+
+/// Whether a player can swim straight from `from` to `to`.
+pub fn Level.swims(l: Level, from: vec.Vec3, to: vec.Vec3) -> bool {
+    let way = to.sub(from)
+    l.trace(from, to, .Now).path.is_clear() && [0.25f32, 0.5, 1.0].all { part => l.is_wet(from.add(way.scale(part))) }
+}
+
+/// How far to go between two looks at the floor.
+priv const PACE: f32 = 12.0
+
+/// Quake's physics, as `qcserver` has it: how long a tick is, how fast players run and jump, and how much faster they
+/// get in a tick. In the air they only do up to a tenth of their speed.
+priv const TICK: f32 = 0.013888889
+priv const RUN: f32 = 320.0
+priv const JUMP: f32 = 270.0
+priv const GAIN: f32 = 10.0 * RUN * TICK
+priv const AIR_SPEED: f32 = 30.0
+
+/// A flight goes on in steps of so many ticks, for at most so many of them.
+priv const STRIDE: f32 = 3.0
+priv const LONGEST_FLIGHT: u64 = 200
+
+/// How many surfaces a player can slide along in one step.
+priv const BUMPS: u64 = 4
+
+/// How fast a player is who began to run `runway` ago.
+priv fn speed_after(runway: f32) -> f32 {
+    let speed: f32 = 0.0
+    let gone: f32 = 0.0
+    while gone < runway {
+        let slowed = std.f32.max(speed - std.f32.max(speed, 100.0) * 4.0 * TICK, 0.0)
+        speed = std.f32.min(slowed + GAIN, RUN)
+        gone += speed * TICK
+    }
+    speed
+}
+
+/// The directions of a jump, by how far the run-up is on the grid: far enough for nearly full speed, or a little.
+const RUNS: [(i32, i32); 24] = [
+    (3, 0), (3, 1), (2, 2), (1, 3), (0, 3), (-1, 3), (-2, 2), (-3, 1), (-3, 0), (-3, -1), (-2, -2), (-1, -3), (0, -3)
+    (1, -3), (2, -2), (3, -1), (1, 0), (1, 1), (0, 1), (-1, 1), (-1, 0), (-1, -1), (0, -1), (1, -1)
+]
+
+/// How much too early a player may jump. What they only just reach isn't worth a try.
+priv const EARLY: f32 = 8.0
+
+/// How far below its start a jump ends at most. Further down it's a drop.
+priv const DOWN: f32 = 64.0
+
+/// The cosine of how far a jump may lead off its heading.
+priv const STRAIGHT: f32 = 0.9
+
+/// A jump from `at`, or from the edge a little further on, to where the player can't just walk.
+fn Level.leap(l: Level, at: vec.Vec3, run: (i32, i32), shape: Shape) -> Option<End> {
+    let way = vec.vec3(run.0.to_f32(), run.1.to_f32(), 0.0).scale(GRID)
+    let run_up = at.sub(way)
+    let heading = way.normalized()
+    // A jump over a floor that goes on is no use.
+    if l.walks(at, at.add(heading.scale(2.0 * GRID)), shape) || !l.walks(run_up, at, shape) { return .None }
+    for edge in [l.brink(at, heading, shape), at] {
+        let velocity = vec.Vec3 { z: JUMP, ..heading.scale(speed_after(flat(edge.sub(run_up)).length())) }
+        let .Some(end) = l.fly(edge.sub(heading.scale(EARLY)), velocity, heading, shape) else { continue }
+        let across = flat(end.at.sub(at))
+        // Whoever is thrown aside by a wall can't aim.
+        if end.at.z < at.z - DOWN || across.length() < GRID || across.dot(heading) < across.length() * STRAIGHT
+            || l.is_deadly(end.at) || l.walks(at, end.at, shape) { continue }
+        return .Some(End { move_: .Jump { run_up, edge }, ..end })
+    }
+    .None
+}
+
+/// The last place along `heading` from `from` where there's still a floor and no wall, 28 units on at most.
+priv fn Level.brink(l: Level, from: vec.Vec3, heading: vec.Vec3, shape: Shape) -> vec.Vec3 {
+    let at = from
+    for i in 1..8 {
+        let .Some(next) = l.step(at, from.add(heading.scale(i.to_f32() * 4.0)), shape) else { break }
+        if next.move_ != .Walk { break }
+        at = next.at
+    }
+    at
+}
+
+/// Flies from `from` until there's a floor or a liquid, unless something sends the player off before. They go on
+/// forward all the way.
+priv fn Level.fly(l: Level, from: vec.Vec3, start: vec.Vec3, heading: vec.Vec3, shape: Shape) -> Option<End> {
+    let at = from
+    let v = start
+    let time = STRIDE * TICK
+    for _ in 0..LONGEST_FLIGHT {
+        let room = AIR_SPEED - v.dot(heading)
+        if room > 0.0 { v = v.add(heading.scale(std.f32.min(GAIN * STRIDE, room))) }
+        // The speed at the middle of the step gets it just as far down as the ticks would.
+        v.z -= l.gravity * time / 2.0
+        let left = time
+        for _ in 0..BUMPS {
+            let hit = l.trace(at, at.add(v.scale(left)), shape)
+            if hit.path.start_solid { return .None }
+            at = hit.path.end
+            if hit.path.fraction >= 1.0 { break }
+            if hit.path.normal.z >= FLOOR { return .Some(End { move_: .Drop, at, part: hit.part }) }
+            left -= left * hit.path.fraction
+            v = v.sub(hit.path.normal.scale(v.dot(hit.path.normal)))
+        }
+        if l.is_sent_off(at) { return .None }
+        v.z -= l.gravity * time / 2.0
+        if v.z < 0.0 && l.is_wet(at) { return .Some(End { move_: .Drop, at }) }
+    }
+    .None
+}

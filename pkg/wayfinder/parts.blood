@@ -1,0 +1,386 @@
+/// What moves in a level, and what its triggers do to a player, by what the level's file says of its entities.
+///
+/// The fields are those of id's own game code, which nearly every mod starts from. They say the same to everybody in a
+/// game, wherever it runs.
+namespace wayfinder
+
+@derive(Copy, Eq, Show)
+pub enum PartKind {
+    /// It never moves by itself, or nobody can say where to.
+    Wall
+    Door
+    /// It takes whoever stands on it up.
+    Lift
+}
+
+@derive(Copy, Eq, Show)
+pub enum Key {
+    Silver
+    Gold
+}
+
+/// What it takes for a part to go to the other end of its way.
+@derive(Copy, Eq, Show)
+pub enum Lock {
+    /// It goes when a player comes.
+    Open
+    /// It goes when a player with that key comes.
+    Key(Key)
+    /// It goes when somebody shoots at it.
+    Shot
+    /// Something else sets it off.
+    Elsewhere
+}
+
+/// A solid model of the level: a door, a lift, a button or a wall of its own.
+pub struct Part {
+    /// Which of the level's models it is: 5 for `*5`.
+    pub model: u64
+    pub kind: PartKind
+    pub lock: Lock = .Open
+    /// The parts that move together, such as the leaves of a double door, have the same number.
+    pub group: u32
+    /// Its origin where it waits for a player, and at the other end.
+    pub rest: vec.Vec3
+    pub end: vec.Vec3
+    /// Its origin now. None is for one that isn't there. The host of a game keeps it up to date.
+    pub now: Option<vec.Vec3>
+    /// Its origin when the last search began, which is what that goes by.
+    priv start: Option<vec.Vec3> = .None
+    /// What sets it off by this name.
+    priv name: str = ""
+    /// Whether it goes back to where it rests by itself, some time after it has moved.
+    priv returns: bool = false
+    /// Whether it opens together with a door that touches it.
+    priv joins: bool = false
+}
+
+/// Nearer than this is there. Some tools make a door's box a unit larger all around, so it ends a little further on.
+priv const THERE: f32 = 4.0
+
+fn is_at(a: Option<vec.Vec3>, b: vec.Vec3) -> bool { a is .Some(place) && place.sub(b).length() < THERE }
+
+/// Whether a lift waits at the top until something calls it, as one with a name does at first.
+fn Part.is_uncalled(p: Part) -> bool { p.kind == .Lift && p.lock != .Open && is_at(p.start, p.end) }
+
+/// Whether it can go somewhere else than it is.
+fn Part.can_move(p: Part) -> bool {
+    p.start is .Some(_) && match p.kind {
+        .Wall => false
+        .Door => !is_at(p.start, p.end) || p.returns
+        .Lift => true
+    }
+}
+
+/// What it takes to move it from where it was when the search began. What moves already needs nothing.
+pub fn Part.lock_now(p: Part) -> Lock {
+    if p.kind == .Lift { return if p.is_uncalled() { p.lock } else { .Open } }
+    if is_at(p.start, p.rest) { p.lock } else { .Open }
+}
+
+/// Where a part is taken to be. A lift goes down again by itself.
+fn Part.place(p: Part, shape: Shape) -> Option<vec.Vec3> {
+    if shape == .Now { return p.now }
+    if p.start is .None { return .None }
+    match p.kind {
+        .Wall => p.start
+        // One that's open can only close.
+        .Door if !shape.has(p.group) => p.start
+        .Door => .Some(if is_at(p.start, p.end) { p.rest } else { p.end })
+        .Lift => .Some(if shape.has(p.group) == p.is_uncalled() { p.rest } else { p.end })
+    }
+}
+
+/// Whether it's on its way.
+pub fn Part.is_moving(p: Part) -> bool {
+    p.kind != .Wall && p.now is .Some(_) && !is_at(p.now, p.rest) && !is_at(p.now, p.end)
+}
+
+/// What a trigger does to a player who touches it.
+@derive(Copy, Eq, Show)
+priv enum Effect {
+    Hurts
+    /// It puts the player there.
+    Sends(vec.Vec3)
+    /// It blows the player away.
+    Throws
+    /// It ends the level.
+    Leaves
+}
+
+/// A trigger, and the space in which it works.
+@derive(Copy)
+struct Field {
+    space: vec.Bounds
+    effect: Effect
+}
+
+fn Field.has(f: Field, at: vec.Vec3) -> bool { f.space.touches(PLAYER.moved(at)) }
+
+/// An entity of the level that can set something off or be set off.
+struct Thing {
+    class: str
+    name: str
+    target: str
+    kills: str
+    model: Option<u64>
+    /// Whether it does so as soon as a player touches it.
+    is_field: bool
+}
+
+/// Which of the entities are in the game: some are only for a deathmatch or for some skills.
+@derive(Copy)
+pub struct Mode {
+    pub is_deathmatch: bool = false
+    /// From 0 for easy to 3 for nightmare.
+    pub skill: u64 = 1
+    /// Whether secret doors count as doors. Whoever has to find them takes them for walls.
+    pub tells_secrets: bool = false
+}
+
+/// The bits of `spawnflags` that keep an entity out of a deathmatch, and out of games of each skill.
+priv const NOT_IN_DEATHMATCH: i32 = 2048
+priv const NOT_AT_SKILL: [i32; 4] = [256, 512, 1024, 1024]
+
+/// What doors have in `spawnflags`: they start open, don't open together with one that touches them, only go back when
+/// something says so, or need a key.
+priv const STARTS_OPEN: i32 = 1
+priv const ALONE: i32 = 4
+priv const TOGGLES: i32 = 32
+priv const SILVER: i32 = 16
+priv const GOLD: i32 = 8
+
+/// What a trigger has in `spawnflags` that nobody sets off by touching it.
+priv const UNTOUCHED: i32 = 1
+
+/// The keys in a player's `items`.
+pub fn Key.item(k: Key) -> i32 { if k == .Silver { 131072 } else { 262144 } }
+
+/// How much of a door and of a lift stays in sight at the other end, if the level doesn't say.
+priv const LIP: f32 = 8.0
+
+/// How far above a teleporter's destination a player comes out.
+priv const ARRIVAL: f32 = 27.0
+
+/// Reads a level, whose trees and models a server has as well. `entities` is the text in its file.
+pub fn Level.new(move trees: collide.Trees, move models: Vec<collide.BrushModel>, entities: [u8], mode: Mode) -> Level {
+    let l = Level { trees, models }
+    let list = [entity.clone() for entity in bsp.read_entities(entities).list if is_in(entity, mode)]
+    for entity in list {
+        let class = word(entity, "classname")
+        let model = entity.model_number()
+        l.things.push(Thing {
+            class: class.clone(), name: word(entity, "targetname"), target: word(entity, "target")
+            kills: word(entity, "killtarget"), model
+            is_field: class is "trigger_multiple" | "trigger_once" | "trigger_onlyregistered"
+                && number(entity, "health") == 0.0 && word(entity, "targetname").is_empty()
+                && number(entity, "spawnflags").to_i32() & UNTOUCHED == 0
+        })
+        let .Some(number) = model else { continue }
+        if number == 0 || number >= l.models.len() { continue }
+        // A gate to an episode is only there once somebody has been through that.
+        if class.starts_with("func_") && !(class is "func_illusionary" | "func_episodegate") {
+            let group = l.parts.len().to_u32() + 1
+            l.parts.push(part_of(entity, list, class, number, l.models[number].bounds, group, mode))
+        } else if effect_of(entity, class, list) is .Some(effect) {
+            let space = l.models[number].bounds.moved(bsp.read_vec3(entity.get("origin") ?? []))
+            l.fields.push(Field { space, effect })
+        }
+    }
+    l.join_doors()
+    for i in 0..l.parts.len() {
+        let bounds = l.models[l.parts[i].model].bounds
+        l.parts_near.add(i, bounds.moved(l.parts[i].rest).joined(bounds.moved(l.parts[i].end)))
+    }
+    for i in 0..l.fields.len() { l.fields_near.add(i, l.fields[i].space) }
+    l
+}
+
+priv fn word(entity: bsp.Entity, key: str) -> str { words.text_of(entity.get(key) ?? []) }
+
+fn number(entity: bsp.Entity, key: str) -> f32 { words.atof(entity.get(key) ?? []) }
+
+priv fn is_in(entity: bsp.Entity, mode: Mode) -> bool {
+    let flags = number(entity, "spawnflags").to_i32()
+    let out = if mode.is_deathmatch { NOT_IN_DEATHMATCH } else { NOT_AT_SKILL[std.num.min(mode.skill, 3)] }
+    flags & out == 0
+}
+
+priv fn part_of(
+    entity: bsp.Entity, list: [bsp.Entity], class: str, model: u64, bounds: vec.Bounds, group: u32, mode: Mode
+) -> Part {
+    let origin = bsp.read_vec3(entity.get("origin") ?? [])
+    let wall = Part { model, kind: .Wall, group, rest: origin, end: origin, now: .Some(origin) }
+    let size = bounds.high.sub(bounds.low)
+    let name = word(entity, "targetname")
+    match class {
+        "func_door" => {
+            let way = way_of(number(entity, "angle"))
+            let lip = if number(entity, "lip") == 0.0 { LIP } else { number(entity, "lip") }
+            let end = origin.add(way.scale(way.dot(size).abs() - lip))
+            let flags = number(entity, "spawnflags").to_i32()
+            let (rest, end) = if flags & STARTS_OPEN == 0 { (origin, end) } else { (end, origin) }
+            let lock: Lock = if number(entity, "health") > 0.0 { .Shot } else if !name.is_empty() { .Elsewhere } else {
+                if flags & SILVER != 0 { .Key(.Silver) } else if flags & GOLD != 0 { .Key(.Gold) } else { .Open }
+            }
+            let returns = number(entity, "wait") >= 0.0 && flags & TOGGLES == 0
+            Part {
+                kind: .Door, lock, rest, end, now: .Some(rest), name, returns, joins: flags & ALONE == 0, ..wall
+            }
+        }
+        // One that something else sets off is no secret.
+        "func_door_secret" if mode.tells_secrets || !name.is_empty() => Part {
+            kind: .Door, lock: if name.is_empty() { .Shot } else { .Elsewhere }
+            // It slides aside in two moves, and is out of the way then.
+            end: origin.add(vec.vec3(0.0, 0.0, -2.0 * size.z)), name, ..wall
+        }
+        "func_plat" => {
+            let height = number(entity, "height")
+            let down = if height != 0.0 { height } else { size.z - LIP }
+            let rest = above(origin, -down)
+            let is_called = !name.is_empty()
+            let now = if is_called { origin } else { rest }
+            Part { kind: .Lift, lock: if is_called { .Elsewhere } else { .Open }, rest, now: .Some(now), name, ..wall }
+        }
+        // One without a name never stands still for long.
+        "func_train" if !name.is_empty() => {
+            let (from, to) = trip_of(entity, list) ?? return wall
+            let rest = from.sub(bounds.low)
+            Part { kind: .Door, lock: .Elsewhere, rest, end: to.sub(bounds.low), now: .Some(rest), name, ..wall }
+        }
+        _ => wall
+    }
+}
+
+/// Where a train waits at first, and the corner of its way that's furthest from there.
+priv fn trip_of(train: bsp.Entity, list: [bsp.Entity]) -> Option<(vec.Vec3, vec.Vec3)> {
+    let from = vec.ZERO
+    let to = vec.ZERO
+    let next = word(train, "target")
+    let seen: Vec<u64> = []
+    loop {
+        let corner = list.find_index { entity => word(entity, "targetname") == next }
+        let .Some(i) = corner else { break }
+        if seen.contains(i) { break }
+        let place = bsp.read_vec3(list[i].get("origin") ?? [])
+        if seen.is_empty() { from = place }
+        if place.sub(from).length() > to.sub(from).length() || seen.is_empty() { to = place }
+        seen.push(i)
+        next = word(list[i], "target")
+    }
+    if seen.is_empty() { .None } else { .Some((from, to)) }
+}
+
+/// The direction of an `angle`, where two numbers are for up and down.
+priv fn way_of(angle: f32) -> vec.Vec3 {
+    if angle == -1.0 { return vec.vec3(0.0, 0.0, 1.0) }
+    if angle == -2.0 { return vec.vec3(0.0, 0.0, -1.0) }
+    let (sin, cos) = vec.yaw_sin_cos(angle)
+    vec.vec3(cos.to_f32(), sin.to_f32(), 0.0)
+}
+
+/// What a trigger does, if it's something that matters to a way. One with a name has to be set off first.
+priv fn effect_of(entity: bsp.Entity, class: str, list: [bsp.Entity]) -> Option<Effect> {
+    match class {
+        "trigger_changelevel" => .Some(.Leaves)
+        "trigger_hurt" => .Some(.Hurts)
+        "trigger_push" => .Some(.Throws)
+        "trigger_teleport" if word(entity, "targetname").is_empty() => {
+            let target = word(entity, "target")
+            let i = list.find_index({ other => !target.is_empty() && word(other, "targetname") == target })?
+            .Some(.Sends(above(bsp.read_vec3(list[i].get("origin") ?? []), ARRIVAL)))
+        }
+        _ => .None
+    }
+}
+
+/// Has doors that touch each other move together, and share what it takes. So do those that something sets off at once.
+priv fn Level.join_doors(mut l: Level) {
+    for i in 0..l.parts.len() {
+        if l.parts[i].kind != .Door || l.parts[i].group != i.to_u32() + 1 { continue }
+        let together: Vec<u64> = [i]
+        let looked: u64 = 0
+        while looked < together.len() {
+            for other in i + 1..l.parts.len() {
+                if !together.contains(other) && l.are_joined(together[looked], other) { together.push(other) }
+            }
+            looked += 1
+        }
+        let hard = together.find_index { door => l.parts[door].lock != .Open }
+        let lock = if hard is .Some(k) { l.parts[together[k]].lock } else { Lock.Open }
+        for door in together {
+            l.parts[door].group = i.to_u32() + 1
+            l.parts[door].lock = lock
+        }
+    }
+    for i in 0..l.parts.len() { l.join_opener(i) }
+}
+
+priv fn Level.are_joined(l: Level, a: u64, b: u64) -> bool {
+    let one = l.parts[a]
+    let other = l.parts[b]
+    if one.kind != .Door || other.kind != .Door { return false }
+    !one.name.is_empty() && one.name == other.name
+        || one.joins && other.joins && l.models[one.model].bounds.touches(l.models[other.model].bounds)
+}
+
+/// How near to a door a trigger has to be for a player to be in it on their way there.
+priv const DOORSTEP: f32 = 64.0
+
+/// Has a door that another one sets off open with that, and one with a trigger in front of it by itself.
+priv fn Level.join_opener(mut l: Level, i: u64) {
+    if l.parts[i].kind != .Door || l.parts[i].lock != .Elsewhere { return }
+    let name = l.parts[i].name.clone()
+    let (group, lock) = (l.parts[i].group, Lock.Elsewhere)
+    for thing in l.things {
+        if thing.target != name || name.is_empty() { continue }
+        let .Some(model) = thing.model else { continue }
+        if thing.class == "func_door" {
+            let source = l.parts.find_index({ part => part.model == model }) ?? continue
+            if l.parts[source].group == group || l.parts[source].lock == .Elsewhere { continue }
+            lock = l.parts[source].lock
+            for k in 0..l.parts.len() { if l.parts[k].group == group { l.parts[k].lock = lock } }
+            // The first of a group is what the others go by.
+            let (first, second) = (std.num.min(group, l.parts[source].group), std.num.max(group, l.parts[source].group))
+            for k in 0..l.parts.len() { if l.parts[k].group == second { l.parts[k].group = first } }
+            return
+        }
+        if thing.is_field && l.is_before(model, group) { lock = .Open }
+    }
+    if lock == .Open { for k in 0..l.parts.len() { if l.parts[k].group == group { l.parts[k].lock = lock } } }
+}
+
+/// Whether whoever goes to any part of a group comes through a trigger, as it's next to them or to one that's next to
+/// it.
+priv fn Level.is_before(l: Level, trigger: u64, group: u32) -> bool {
+    let near: Vec<vec.Bounds> = [l.models[trigger].bounds.widened(DOORSTEP)]
+    let far = [l.models[part.model].bounds for part in l.parts if part.group == group]
+    while far.find_index({ door => near.any { other => other.touches(door) } }) is .Some(i) {
+        near.push(far[i].widened(DOORSTEP))
+        let _ = far.try_remove(i)
+    }
+    far.is_empty()
+}
+
+/// The buttons that set a part off, by their models, and whether something else can do it.
+pub fn Level.openers_of(l: Level, part: u64) -> (Vec<u64>, bool) {
+    let buttons: Vec<u64> = []
+    let has_others = false
+    // A relay or a counter passes on what sets it off.
+    let names = [other.name.clone() for other in l.parts if other.group == l.parts[part].group]
+    let looked: u64 = 0
+    while looked < names.len() {
+        for thing in l.things {
+            if names[looked].is_empty() || thing.target != names[looked] && thing.kills != names[looked] { continue }
+            if thing.class == "func_button" && thing.model is .Some(model) {
+                if !buttons.contains(model) { buttons.push(model) }
+            } else if thing.name.is_empty() {
+                has_others = true
+            } else if !names.contains(thing.name) {
+                names.push(thing.name.clone())
+            }
+        }
+        looked += 1
+    }
+    (buttons, has_others)
+}

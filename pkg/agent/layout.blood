@@ -1,0 +1,135 @@
+/// The level as `wayfinder` has it, with its doors and lifts where they are now.
+namespace agent
+
+struct Layout {
+    level: wayfinder.Level
+    /// Which entity has which of the level's models, as far as the player's game tells: 5 is for `*5`.
+    bodies: Map<u64, qcvm.Entity> = Map.new()
+}
+
+/// Reads the level's file, once per level, and what has moved since the last time.
+fn Agent.survey(mut a: Agent) needs { std.sys.Fs } fails { Unable, qcvm.Fault.Kind } {
+    if a.layout is .None {
+        let level = a.read_layout() catch {
+            _ => fail Unable { why: "the level's file can't be read, so there's no finding a way" }
+        }
+        a.layout = .Some(Layout { level, bodies: a.bodies()? })
+    }
+    // A guest learns of more of them on the way.
+    let bodies = if a.session.round.is_visiting() { a.bodies()? } else { Map.new() }
+    let (items, gravity) = (a.status()?.items, a.setting("sv_gravity"))
+    let moved = a.places_of_parts()?
+    let .Some(layout) = a.layout.take() else { return }
+    layout.level.items = items
+    if gravity > 0.0 { layout.level.gravity = gravity }
+    for (part, now) in moved { layout.level.put(part, now) }
+    bodies.for_each { n, e => layout.bodies.insert(n, e) }
+    a.layout = .Some(move layout)
+}
+
+priv fn Agent.read_layout(mut a: Agent) -> wayfinder.Level needs { std.sys.Fs } fails { engine.Error, bsp.Error } {
+    let level = collide.Level.from_bytes(a.session.round.game.read_map()?)?
+    // Some mods and fans have better entities in a file beside the level.
+    if a.session.round.game.read_beside(".ent") is .Some(entities) { level.entities = entities }
+    let mode = wayfinder.Mode {
+        is_deathmatch: a.setting("deathmatch") != 0.0,
+        skill: a.setting("skill").to_u64(), tells_secrets: a.is_all_knowing()
+    }
+    wayfinder.Level.new(level.trees, level.models, level.entities, mode)
+}
+
+/// A setting of the game's server. A guest only knows those that it tells everybody.
+priv fn Agent.setting(mut a: Agent, name: str) -> f32 {
+    if a.session.round.is_visiting() { a.session.round.rule(name).to_f32() } else {
+        a.session.round.game.server.read_setting(name)
+    }
+}
+
+/// Whether the agent may know what a player couldn't, and the game runs here to tell it.
+fn Agent.is_all_knowing(a: Agent) -> bool { a.manner.knows_all && !a.session.round.is_visiting() }
+
+/// The number of a model of the level's own, such as 5 for `*5`.
+priv fn part_number(model: str) -> Option<u64> {
+    let digits = std.text.strip_prefix(model, "*") catch { NotFound => return .None }
+    (try std.num.parse_u64(digits)).ok()
+}
+
+/// Which entity has which of the level's models, as far as the player's game tells now.
+priv fn Agent.bodies(a: Agent) -> Map<u64, qcvm.Entity> fails { qcvm.Fault.Kind } {
+    let bodies: Map<u64, qcvm.Entity> = Map.new()
+    let server = a.session.round.game.server
+    if a.far() is .Some(view) {
+        for thing in view.things {
+            let .Some(id) = thing.model else { continue }
+            if part_number(server.model_name(id)) is .Some(n) { bodies.insert(n, thing.entity) }
+        }
+        return bodies
+    }
+    for e in server.vm.entities.in_use() {
+        let model = words.text_of(server.vm.text(server.vm.word(e, .Model)?)?)
+        if part_number(model) is .Some(n) { bodies.insert(n, e) }
+    }
+    bodies
+}
+
+/// Where the doors and lifts are that the player's game tells of. What a guest doesn't see stays where it was.
+priv fn Agent.places_of_parts(a: Agent) -> Vec<(u64, Option<vec.Vec3>)> fails { qcvm.Fault.Kind } {
+    let places: Vec<(u64, Option<vec.Vec3>)> = []
+    let .Some(layout) = a.layout else { return places }
+    let server = a.session.round.game.server
+    for i in 0..layout.level.parts.len() {
+        let e = layout.bodies.lookup(layout.level.parts[i].model)
+        if a.far() is .Some(view) {
+            if e is .Some(e) && thing_in(view, e) is .Some(thing) { places.push((i, .Some(thing.origin))) }
+            continue
+        }
+        // A wall that something has taken away has no body any more.
+        let is_there = e is .Some(e) && server.vm.entities.is_in_use(e) && server.vm.solid(e)? == .Brush
+        places.push((i, if is_there && e is .Some(e) { .Some(server.vm.vector(e, .Origin)?) } else { .None }))
+    }
+    places
+}
+
+/// Whether something is a solid part of the level, such as a door or a button.
+fn Agent.is_part(a: Agent, e: qcvm.Entity) -> bool {
+    a.layout is .Some(layout) && layout.level.parts.any { part => layout.bodies.lookup(part.model) == .Some(e) }
+}
+
+/// What to call a door, a lift or a button of the level.
+priv fn Agent.name_of_part(a: Agent, model: u64, kind: str) -> str {
+    if a.layout is .Some(layout) && layout.bodies.lookup(model) is .Some(e) { "$kind #${e.index}" } else { "a $kind" }
+}
+
+/// What shuts the way, and what opens it as far as the player knows.
+fn Agent.why_shut(a: Agent, i: u64) -> str {
+    let .Some(layout) = a.layout else { return "something" }
+    let part = layout.level.parts[i]
+    let what = a.name_of_part(part.model, if part.kind == .Lift { "lift" } else { "door" })
+    match part.lock_now() {
+        .Key(.Silver) => return "$what, which needs the silver key"
+        .Key(.Gold) => return "$what, which needs the gold key"
+        .Shot => return "$what, which opens if somebody shoots at it"
+        .Open | .Elsewhere => {}
+    }
+    let buttons = a.buttons_for(i)
+    let does = if part.kind == .Lift { "calls it" } else { "opens it" }
+    if !buttons.is_empty() { return "$what, and ${std.text.join(buttons, " or ")} $does" }
+    if a.is_all_knowing() && layout.level.openers_of(i).1 { return "$what, and a trigger or somebody's death $does" }
+    "$what, and something that you haven't seen $does"
+}
+
+/// The buttons that open a door or call a lift, as far as the player knows.
+priv fn Agent.buttons_for(a: Agent, i: u64) -> Vec<str> {
+    let .Some(layout) = a.layout else { return [] }
+    [
+        a.name_of_part(n, "button") for n in layout.level.openers_of(i).0
+        if a.is_all_knowing() || layout.bodies.lookup(n) is .Some(e) && a.seen.things.contains(e)
+    ]
+}
+
+/// Where a shut door is, if the player knows nothing that opens it.
+fn Agent.riddle_at(a: Agent, i: u64) -> Option<vec.Bounds> {
+    let level = a.layout?.level
+    if level.parts[i].lock_now() != .Elsewhere || !a.buttons_for(i).is_empty() { return .None }
+    .Some(level.bounds_of(i))
+}

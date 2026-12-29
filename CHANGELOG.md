@@ -13,6 +13,7 @@ What each version brings, for those who use it. The text of a version is also th
 - [`bqagent --mcp`](docs/reference/bqagent.md#as-an-mcp-server) is an MCP server, so that an agent can play with tools. One finished e1m1 with it.
 - [`bqagent --with-others`](docs/reference/bqagent.md#with-others) plays with people, on servers of Quake and QuakeWorld or as the host. What others say is marked as from strangers, and our own servers tell everyone who is an agent.
 - [`attack`, `hold` and `follow`](docs/reference/bqagent.md#orders-for-a-fight) lead a fight at each tick while the agent thinks. They turn, react and miss as a person does, and `--attack easy`, `medium` or `hard` says how well. `attack` and `hold` only work alone and on servers that allow them, with `serverinfo agent_attack 1`.
+- [`go to`](docs/reference/bqagent.md#finding-the-way) finds its way round walls, up stairs and lifts, over gaps and through water, and `explore` goes to what the player hasn't seen. If a door shuts the way, the answer says what opens it, as far as the player knows.
 - Orders stop before lava and slime. Answers say what hurt the player and what a drop ends in.
 - A fault in a mod's program names the function, and the file and line if the program has them.
 
@@ -30,6 +31,7 @@ What each version brings, for those who use it. The text of a version is also th
 **For those who build it.**
 
 - [agent](pkg/agent/README.md) is what `bqagent` is made of.
+- [wayfinder](pkg/wayfinder/README.md) finds a way for a player through any level, with nothing but the level's file.
 - [chart](pkg/chart/README.md) has the `Canvas` that `bqagent` draws its map on, for maps of your own.
 - An app that sets `is_repeatable` in its `play.App` gets the same game from the same input every time. `vm.fingerprint()` tells two states of a game apart by a number, which is the same again after a save is loaded.
 
