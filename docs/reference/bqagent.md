@@ -254,7 +254,7 @@ in sight
 
 With `--with-others` it joins servers, or lets others join. Time then passes as on a wall clock, also while the agent thinks: `step 72` takes a second. So several commands at once are better than one at a time.
 
-Nobody else is there at first, and the first answer says so, unless it's a host's or a guest's: `nobody else is in this game, and nobody can join it`. It names the commands for both.
+Nobody else is there at first. Whoever plays on without joining or hosting reads that in their first answer to anything but `do`: `nobody else is in this game, and nobody can join it`. It names the commands for both.
 
 **To join**, `do connect ADDRESS`. It works with servers of Quake and of QuakeWorld: we tried ours, FTEQW and mvdsv. Bob joins a game of Ann's here:
 
