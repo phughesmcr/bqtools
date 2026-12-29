@@ -22,7 +22,7 @@ sh release/check.sh
 
 If you change something that draws, plays sound or reads a gamepad and have a Mac, run `sh .github/tests.sh mac` on it, which tests only that. If you have none, say so, and we'll run it.
 
-Blood keeps what it has worked out in `~/.cache/blood/v1/ws`, in a folder for each checkout. The file `origin` in there names the checkout. A folder can grow to gigabytes, and nothing clears it yet, so delete it when you delete the checkout. `BLOOD_DB=<folder>` has Blood use another one, which has to be outside the checkout.
+Blood keeps what it has worked out in `~/.cache/blood/v1/ws`, in a folder for each checkout. The file `origin` in there names the checkout. A folder can grow to gigabytes, so delete it when you delete the checkout. `blood cache prune --max-gb 5` brings all of them together down to 5 GB, and with `--dry-run` it only says what it would remove. `BLOOD_DB=<folder>` has Blood use another one, which has to be outside the checkout.
 
 - **Add a test** beside the code, in its `_tests.blood` file. No test needs game files: tests write their own small programs and levels, or use the ones in `examples/`.
 - **Don't add game data**, or anything made from it.

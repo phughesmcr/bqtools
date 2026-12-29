@@ -25,9 +25,9 @@ CONTRIBUTING.md has what to run, how to test and what to leave out.
 ## Code
 
 - Use what the language has for a thing. Blocks go after a call, `xs.map { x => .. }`, except in the header of an `if` or a `while`.
-- Lines are at most 120 characters. `blood lint` has nothing to say, except about `vendor/`.
+- Lines are at most 120 characters, except for long strings. `blood lint` has nothing to say, except about `vendor/`.
 - A comment says why, or what the engines do. If something is there only because of a flaw in Blood, name the version.
-- If a file follows one of another project, its first line names the licence, as `SPDX-License-Identifier`, and the second says which file it is, and at which commit if the project still changes. A file that follows none needs neither.
+- If a file follows one of another project, its first line names the licence, as `SPDX-License-Identifier`, and the second says which file it is. The commits of the engines are in `docs/reference/engines.md`. A file that follows none needs neither.
 
 ## Names, sources and licences
 
@@ -36,7 +36,6 @@ CONTRIBUTING.md has what to run, how to test and what to leave out.
 - Doom 3 and TrenchBroom are GPL-3: read about their ideas, and copy nothing.
 - Don't open the source of `quake2-rerelease-dll`, and take no code from Half-Life's SDK. Their licences don't fit ours.
 - FTEQW is the measure for what a mod can tell, and the 2021 re-release for what has to run. Do better than both wherever a mod can't tell.
-- The reference engines are that - references. Where we can do better and a mod can't tell, we should.
 
 ## Text
 
