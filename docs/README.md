@@ -72,6 +72,7 @@ How to play, make mods and levels, and change the code. New here? The [front pag
 
 - For code: [bqcc](reference/bqcc.md), also [in an editor](reference/editors.md), [bqcvm](reference/bqcvm.md) and [bqserver](reference/bqserver.md)
 - Between QuakeC and Blood: [what a game in Blood can use](reference/blood-to-quakec.md), [how to translate QuakeC](reference/translating.md) and [how each thing goes](reference/quakec-to-blood.md)
+- For agents, scripts and tests: [bqagent](reference/bqagent.md)
 - For levels and files: [bqbsp](reference/bqbsp.md), [bqvis](reference/bqvis.md), [bqlight](reference/bqlight.md), [bqlevel](reference/bqlevel.md) and [bqpack](reference/bqpack.md)
 - [How fast they are](reference/speed.md)
 

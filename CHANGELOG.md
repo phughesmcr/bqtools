@@ -2,6 +2,17 @@
 
 What each version brings, for those who use it. The text of a version is also that of [its page](https://github.com/phughesmcr/bqtools/releases).
 
+## 0.1.3
+
+**For agents, scripts and tests.**
+
+- [bqagent](docs/reference/bqagent.md) plays Quake by lines of text, without a screen. It says what a player would notice, in words or in JSON, and time only passes when it's told to. It has no AI of its own.
+
+**For those who build it.**
+
+- [agent](pkg/agent/README.md) is what `bqagent` is made of.
+- An app that sets `is_repeatable` in its `play.App` gets the same game from the same input every time. `vm.fingerprint()` tells two states of a game apart by a number.
+
 ## 0.1.2
 
 Repairs, two more formats for music, and code that is easier to use in parts.

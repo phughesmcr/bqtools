@@ -37,6 +37,7 @@ The game plays as in [FTEQW](https://github.com/fte-team/fteqw), in single playe
 
 These are the differences:
 
+- **To know what a player knows**, `server.is_in_view(eye, angles, e)` says whether something is in front of somebody and not behind a wall, and `server.walkway(player, yaw, most)` how far they could walk that way.
 - `random()` has a fixed seed, so runs repeat exactly.
 - A fault in one entity's code is recorded, and the level goes on. FTEQW ends the game.
 - `checkextension` only admits to what works.

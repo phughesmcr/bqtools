@@ -1,0 +1,16 @@
+# agent
+
+Plays a game by lines of text, and answers each in words or in JSON. [bqagent](../../apps/bqagent/README.md) is a program around it.
+
+```text
+let player = agent.Agent.start(play.Wish { app: agent.app("mine"), ..wish }, agent.Manner {})?
+player.hear("go 72 +forward")?      // a second later, or sooner if something happens
+player.hear("look")?                // what's in sight, and where one can walk
+```
+
+- **It's for whoever can't see the screen.** An answer says what a player would notice: who comes in sight, a hit and from where, a wall in the way.
+- **It keeps to what a player knows.** What's behind a wall or behind the player isn't told, unless `Manner.knows_all` asks for it.
+- **Nothing here reads a clock.** A tick is a frame, and only `step` and `go` bring one, so the same lines give the same game.
+- **A line that makes no sense does nothing**, and the answer says what it should have been. `hear` only fails if the game can't go on.
+
+[The commands and answers](../../docs/reference/bqagent.md) have a page of their own. `State` in [answer.blood](answer.blood) has all fields, for words and for JSON.

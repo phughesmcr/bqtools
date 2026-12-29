@@ -1,0 +1,21 @@
+# bqagent
+
+Plays Quake for an agent, a script or a test, headless. It has no AI of its own: whoever writes the lines plays.
+
+```bash
+blood build bqagent.main --lto full
+./bqagent e1m1
+```
+
+```text
+bqagent 0.1.2. Time passes only with step and go, 72 ticks a second
+> go 100 +forward
+tick 280, e1m1: health 100, armour 0, Shotgun 25, at 297 552 24, facing 192
+  280: you see #88 monster_army, 298 away, 17 right, 3 down
+> face #88
+tick 280, e1m1: health 100, armour 0, Shotgun 25, at 297 552 24, facing 175 and 3 down
+```
+
+[All commands and answers](../../docs/reference/bqagent.md) are in the reference.
+
+[agent](../../pkg/agent/README.md) plays the game. This app only reads the lines and writes the answers.
