@@ -4,8 +4,8 @@
 
 /// A connection to a server of Quake's own kind.
 ///
-/// It says where the player is, and the screen follows that, some way behind. So the player moves as late as the way
-/// there and back takes, but looks around at once.
+/// It says where the player is, but as late as the way there and back takes. So the player's machine works out where the
+/// server will have the body, and the player moves at once.
 namespace visit
 
 struct QuakeLink {
@@ -21,10 +21,16 @@ struct QuakeLink {
     /// When to say next what the player does.
     priv speaks: f64 = 0.0
     priv pings: Pings = Pings {}
+    priv foresight: Foresight = Foresight {}
+    /// When to find out next how long the way takes.
+    priv probes: f64 = 0.0
 }
 
 /// How often the player's machine says what the player does, in seconds. Servers of today run as many frames.
 priv const SPEAKS_EVERY: f64 = 1.0 / 72.0
+
+/// How often it finds out how long the way takes, in seconds: at first, and once that's known.
+priv const PROBES_EVERY: (f64, f64) = (0.25, 1.0)
 
 /// How much a server and its player can send at once, whichever of the protocols it turns out to speak.
 priv const SIZES: nq.Sizes = nq.Sizes { piece: 1400, message: 64_000 }
@@ -41,21 +47,26 @@ fn QuakeLink.new(server: std.sys.SocketAddr, password: str, weapons: WeaponCodes
 
 fn QuakeLink.receive(mut l: QuakeLink, from: std.sys.SocketAddr, packet: [u8], now: f64) {
     l.guest.receive(protocol.nanoseconds(now), from, packet)
-    l.hear()
+    l.hear(now)
 }
 
 /// Asks again, sends again what got lost, or finds that nobody is there any more.
 fn QuakeLink.tick(mut l: QuakeLink, now: f64) {
+    if l.is_playing && now >= l.probes {
+        l.guest.probe()
+        l.probes = now + if l.foresight.is_sure() { PROBES_EVERY.1 } else { PROBES_EVERY.0 }
+    }
     l.guest.tick(protocol.nanoseconds(now))
-    l.hear()
+    l.hear(now)
 }
 
 /// Takes in what the server has said since the last call.
-priv fn QuakeLink.hear(mut l: QuakeLink) {
+priv fn QuakeLink.hear(mut l: QuakeLink, now: f64) {
     for news in l.guest.take_news() {
         match news {
             .Welcome => l.is_in = true
-            .Message { bytes } | .Loose { bytes } => l.listen(bytes)
+            .Message { bytes } | .Loose { bytes } => l.listen(bytes, now)
+            .Receipt { sent } => l.foresight.take_receipt(sent.to_f64() / protocol.SECOND.to_f64())
             .Over(ending) => l.told.push(.Over(ending_for(ending)))
         }
     }
@@ -80,7 +91,7 @@ priv fn ending_for(ending: nq.Ending) -> Ending {
     }
 }
 
-priv fn QuakeLink.listen(mut l: QuakeLink, bytes: [u8]) {
+priv fn QuakeLink.listen(mut l: QuakeLink, bytes: [u8], now: f64) {
     let told: Vec<Told> = l.listener.hear(bytes) catch { error => [.Over(.Nonsense(error))] }
     for one in move told {
         match move one {
@@ -88,16 +99,44 @@ priv fn QuakeLink.listen(mut l: QuakeLink, bytes: [u8]) {
             .Snapshot(snapshot) => {
                 snapshot.events.retain { event => !l.pings.take(event) }
                 l.pings.tell(mut l.listener.report.scores)
+                l.take_body(snapshot, now)
                 l.told.push(.Snapshot(snapshot))
             }
             .Level(level) => {
                 l.is_playing = false
+                l.foresight = Foresight.new(level)
                 l.told.push(.Level(level))
             }
             other => l.told.push(other)
         }
     }
 }
+
+/// Takes note of where a snapshot has the player's body. The dead, and those who look at something else, have none that
+/// their keys move.
+priv fn QuakeLink.take_body(mut l: QuakeLink, snapshot: Snapshot, now: f64) {
+    let view = snapshot.view
+    let own = view.things.find { thing => thing.entity == snapshot.player }
+    let .Some(body) = own else { return l.foresight.let_go() }
+    if view.status.is_dead() || view.camera.entity != snapshot.player || l.listener.report.is_level_over {
+        return l.foresight.let_go()
+    }
+    let answer = Answer {
+        time: view.time, origin: body.origin, velocity: view.status.velocity, is_on_ground: view.status.is_on_ground
+        places: [(thing.entity.index, thing.origin) for thing in view.things]
+    }
+    l.foresight.hear(answer, now, l.guest.round_trip().to_f64() / protocol.SECOND.to_f64())
+}
+
+/// The player's body at this moment, for a player who looks along `angles`.
+fn QuakeLink.body_at(mut l: QuakeLink, angles: vec.Vec3, now: f64) -> Option<movement.Body>
+    needs { movement.Space }
+{
+    if l.is_playing { l.foresight.body_at(angles, now) } else { .None }
+}
+
+/// How high the eyes are above that body.
+fn QuakeLink.eye_height(l: QuakeLink) -> f32 { l.listener.report.status.view_height }
 
 /// Answers those of the server's commands that are about the connection, and leaves the others for the console. A line
 /// can come in pieces.
@@ -174,6 +213,17 @@ fn QuakeLink.act(mut l: QuakeLink, input: qcserver.Input, now: f64) {
         fire: input.fire, jump: input.jump, impulse: input.impulse
     }))
     l.guest.send_loose(w.bytes)
+    if step_in(w) is .Some(step) { l.foresight.say(step, now) }
+}
+
+/// What the server reads in this move, which is rounded for the way.
+priv fn step_in(w: protocol.Writer) -> Option<movement.Step> {
+    let reader = protocol.Reader.new(w.protocol, w.bytes)
+    let .Ok(.Some(.Move(read))) = try reader.next_request() else { return .None }
+    .Some(movement.Step {
+        angles: read.angles, forward: read.forward, side: read.side, up: read.up
+        buttons: if read.jump { movement.JUMP } else { 0 }
+    })
 }
 
 /// Asks how long everyone's packets take, if it's been a while.
