@@ -1,0 +1,169 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Follows pr_comp.c in id's qcc. Copyright id Software and others: see COPYRIGHT.
+
+/// Compiles declarations, and the values that they start with.
+namespace qcc
+
+fn Compiler.declaration(mut c: Compiler, d: quakec.Declaration) {
+    let outer = std.mem.replace(mut c.scope.is_static, d.has(.Static))
+    for declarator in d.declarators {
+        c.declarator(d, declarator)
+    }
+    c.scope.is_static = outer
+}
+
+priv fn Compiler.declarator(mut c: Compiler, d: quakec.Declaration, declarator: quakec.Declarator) {
+    if c.scope.declared_again(d, declarator, c.dialect) is .Known { return }
+    // `quakec.check` has made sure that it has one.
+    let ty = c.scope.type_of(d, declarator) ?? .Void
+    if ty is .Field(of) && declarator.name.is_empty() {
+        c.nameless_fields(ty.names(), of.words())
+        return
+    }
+    let is_variable = d.has(.Var) || c.scope.is_in_function()
+    let field: Option<str> = if is_variable { .None } else { declarator.other_name(ty) }
+    let i = if field is .Some(field) {
+        c.define_again(declarator.name, ty, field)
+    } else {
+        c.define(declarator.name, ty, is_variable)
+    }
+    c.scope.set_length(declarator.name, ty)
+    c.scope.note_type(i, d, declarator)
+    if d.has(.Nosave) {
+        for k in i..c.last_part(i) + 1 {
+            c.defs[k].is_nosave = true
+        }
+    }
+    c.defs[i].is_const = d.has(.Const)
+    c.defs[i].standing.note(d)
+    if declarator.value is .Some(value) && field is .None {
+        if !(value is .Expr(_) | .List(_, _)) {
+            c.function_value(i, d, declarator, ty, value)
+        } else if !d.has(.Strip) {
+            c.first_value(declarator.name, Value { at: c.defs[i].at, ty }, value, d.has(.Const))
+        }
+    }
+}
+
+/// Defines the members of a `.struct` or a `.union` without a name, which takes so many words, as fields.
+priv fn Compiler.nameless_fields(mut c: Compiler, members: [quakec.Part], words: u64) {
+    let start = c.field_words
+    for member in members {
+        c.field_words = start + member.at
+        let _ = c.define(member.name, member.ty)
+    }
+    c.field_words = start + words
+}
+
+/// Whether something has its place among its function's own words.
+fn Compiler.keeps(c: Compiler, def: Def) -> bool { def.is_local && c.dialect.keeps_values() }
+
+/// What the program calls the global `name`, if it's one.
+fn Compiler.global_name(c: Compiler, name: str) -> Option<str> {
+    let i = c.scope.find(name)?
+    if c.keeps(c.defs[i]) { .None } else { .Some(c.defs[i].own_name()) }
+}
+
+/// Gives the variable at `place`, or the part of one that's called `name`, its first value. A local is set each time
+/// that it's declared, unless this is `qcc` and it's a literal in the function's own block. Anything else has it from
+/// the start, and later literals of that value may use its place, unless an earlier one has it.
+fn Compiler.first_value(mut c: Compiler, name: str, place: Value, value: quakec.Value, is_const: bool = false) {
+    let is_lasting = c.scope.is_lasting()
+    if value is .List(id, items) && quakec.names_members(items) {
+        c.first_value(name, place, .List(id, (try place.ty.in_order(id, items)).ok() ?? []), is_const)
+        return
+    }
+    if value is .List(_, items) {
+        let parts = place.ty.parts(name)
+        for k in 0..items.len() {
+            c.first_value(parts[k].name, place.part(parts[k]), items[k], is_const)
+        }
+        // What a list leaves out is zero, though something else may have been there.
+        if !is_lasting {
+            for k in items.len()..parts.len() {
+                c.clear(place.part(parts[k]))
+            }
+        }
+    }
+    let is_set_here = !is_lasting
+        && (c.dialect.keeps_values() || c.scope.blocks.len() > 1 || !(value is .Expr(e) && e.kind is .Literal(_)))
+    if !is_set_here && c.scope.find(name) is .Some(i) { c.defs[i].is_initialized = true }
+    let .Expr(e) = value else { return }
+    if is_set_here {
+        c.copy_value(c.wanted(e, place.ty), place)
+        return
+    }
+    let .Some(literal) = c.scope.set_value(name, e, place.ty) else {
+        if place.ty is .Pointer(_) && c.fixed_place(e) is .Some(at) {
+            c.pointers.push((place.at, at))
+            return
+        }
+        // `quakec.check` has made sure that this has a first value too, or is a function or a field, whose number may
+        // not be known yet.
+        let from = c.first_of(e, place.ty).at
+        for word in 0..place.ty.words() {
+            // A number is known by now, and what's compiled next may work with it.
+            c.out.globals[place.at + word] = c.out.globals[from + word]
+            c.copies.push((place.at + word, from + word))
+        }
+        return
+    }
+    let (constant, words) = c.literal(literal)
+    c.put(place.at, constant, words)
+    if constant is .Translated(_) { c.name_translated(place.at) }
+    if !is_const && !c.dialect.shares_first_values() { return }
+    if c.constants.get_cloned(constant) is .Some(earlier) && earlier < place.at { return }
+    c.constants.insert(move constant, place.at)
+}
+
+/// Another global's first value, or a part of it, as what `want` is. Nothing has changed it yet.
+priv fn Compiler.first_of(mut c: Compiler, e: quakec.Expr, want: quakec.Type) -> Value {
+    let value = if e.kind is .Cast(ty, value) { c.first_of(value, c.scope.resolve(ty.view())) } else { c.expr(e) }
+    c.converted(Value { is_fixed: value.is_fixed || value.ty.is_number(), ..value }, want)
+}
+
+/// The global that `&x` says the place of, or an array that's used as the place of its first element.
+priv fn Compiler.fixed_place(mut c: Compiler, e: quakec.Expr) -> Option<u64> {
+    match e.kind {
+        .Address(target) => if c.target(target) is .Words(words) { .Some(words.at) } else { .None }
+        .Cast(_, value) => c.fixed_place(value)
+        _ => if c.target(e) is .Words(words) && words.ty is .Array(_, _) { .Some(words.at) } else { .None }
+    }
+}
+
+/// Makes `defs[i]` the function that its declaration says.
+priv fn Compiler.function_value(
+    mut c: Compiler, i: u64, d: quakec.Declaration, declarator: quakec.Declarator, ty: quakec.Type, value: quakec.Value
+) {
+    let change = c.defs[i].standing.change(d, value, c.dialect)
+    if change is .Skip | .Refuse { return }
+    let prior: Option<Value> = .None
+    // An engine finds a function by its name, so what was there gets another.
+    if c.defs[i].standing.is_set && value is .Body(_) {
+        let number = c.out.globals[c.defs[i].at]
+        c.out.rename_function(number, c.name_at("${c.defs[i].own_name()}:prior"))
+        if change is .Wrap | .Follow {
+            let held = c.add_global(ty)
+            c.out.globals[held.at] = number
+            prior = .Some(held)
+        }
+    }
+    c.defs[i].standing.set(d, value)
+    match value {
+        .Builtin(number) => c.builtin(i, number, declarator.name)
+        .Named(number, name) => c.builtin(i, number, name)
+        // A body names its parameters as its own definition does, which need not be as an earlier declaration did.
+        .Body(body) => {
+            let outer = std.mem.replace(mut c.scope.class, c.scope.class_of(declarator.name))
+            let written = c.scope.type_as_written(i)
+            c.note_line(declarator.id)
+            if change is .Follow {
+                c.function(i, ty, body.after_prior(ty), written, prior)
+            } else {
+                c.function(i, ty, body, written, prior)
+            }
+            c.scope.class = outer
+        }
+        .Expr(_) | .List(_, _) | .Member(_, _, _) => {}
+    }
+}

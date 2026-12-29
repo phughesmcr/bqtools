@@ -1,0 +1,300 @@
+/// What each instruction adds to a function that's put back together.
+namespace recover
+
+/// A value that only makes something of another one.
+priv fn Lifter.from_one(mut c: Lifter, s: progs.Statement, code: progs.Opcode) {
+    let term = c.take(s, 0)
+    let time = c.time_in(term)
+    let Term { value, start, effects, depth, .. } = term
+    c.finish(s, Term { value: .One(code, value), time, start, effects, depth: depth + 1 })
+}
+
+priv fn Lifter.two(mut c: Lifter, s: progs.Statement) -> (Term, Term) {
+    // The one that was worked out last is taken first, as only the others can still be in its way.
+    let a = c.take(s, 0)
+    let b = c.take(s, 1)
+    let both = c.in_order([a, b], .Last)
+    // The compilers find the entity before they work out what's stored in it, so a call that still waits to be stored
+    // came after it there too.
+    if !(s.op is .Address) { c.keep_together(mut both) }
+    let second = both.pop() ?? nothing()
+    let first = both.pop() ?? nothing()
+    (first, second)
+}
+
+fn Lifter.statement(mut c: Lifter, s: progs.Statement) -> End {
+    match s.op {
+        .Store | .StoreV => c.pass_on(s)
+        .Return | .Done => {
+            let value: Option<Value> = if s.a == 0 { .None } else { .Some(c.take(s, 0).value) }
+            // A function that ends says no more.
+            let is_last = s.op is .Done && c.now + 1 == c.first + c.links.sources.len()
+            if !is_last || value is .Some(_) { c.steps.push(.Return(value)) }
+            return .Leave
+        }
+        .If | .IfF => return .Branch(c.take(s, 0).value, true, c.leap(s.to))
+        .IfNot | .IfNotF => return .Branch(c.take(s, 0).value, false, c.leap(s.to))
+        .Goto => return .Jump(c.leap(s.to))
+        .Switch => return c.switch(s)
+        .Case => return .Table
+        .Load | .LoadV => {
+            let (entity, field) = c.two(s)
+            let effects = entity.effects.with(field.effects)
+            effects.reads_fields = true
+            let start = std.num.min(entity.start, field.start)
+            let depth = std.num.max(entity.depth, field.depth) + 1
+            c.finish(s, c.made(.Load(s.code, entity.value, field.value), effects, start, depth))
+        }
+        .Address => {
+            let (entity, field) = c.two(s)
+            c.finish(s, c.place(entity, field))
+        }
+        .StoreP | .StorePV => {
+            if s.c != 0 { c.fail_with("a store beside a pointer") }
+            let value = c.take(s, 0)
+            let place = c.take(s, 1)
+            c.store_field(place, value, if s.op is .StorePV { .Three } else { .One })
+        }
+        .StoreField | .StoreFieldV => {
+            let entity = c.take(s, 0)
+            let field = c.take(s, 1)
+            let value = c.take(s, 2)
+            c.store_field(c.place(entity, field), value, if s.op is .StoreFieldV { .Three } else { .One })
+        }
+        .NotF | .NotV | .NotS | .NotWord => c.from_one(s, s.code)
+        .Call | .CallH => c.call(s)
+        .State => {
+            let frame = c.take(s, 0).value
+            let next = c.take(s, 1).value
+            if !c.steps.is_empty() || c.now != c.first { c.fail_with("a frame in the middle of a function") }
+            c.steps.push(.State(frame, next))
+        }
+        _ => c.other(s)
+    }
+    .Next
+}
+
+priv fn Lifter.finish(mut c: Lifter, s: progs.Statement, move term: Term) {
+    if term.depth > MAX_DEPTH {
+        c.fail_with(NESTS_TOO_DEEP)
+        term = nothing()
+    }
+    if target(s) is .Some(site) { c.give(site, term) } else if !term.value.is_leaf() {
+        c.do_only(term)
+    }
+}
+
+/// Puts a value in a field. Which entity it's in is asked last, or first by the compilers of id and Raven.
+priv fn Lifter.store_field(mut c: Lifter, move place: Term, move value: Term, width: Width) {
+    if c.conflict(place.effects, value.effects) {
+        if c.l.maker is .Qcc {
+            if value.time < place.time && !value.value.is_leaf() { value = c.hold(value) }
+        } else if place.time < value.time {
+            // What the value does could change which entity it is.
+            let .Some(held) = c.hold_entity(place) else { return }
+            place = held
+        } else if value.time < place.start && !value.value.is_leaf() || value.value.is_leaf() && value.time < place.time
+        {
+            value = c.hold(value)
+        }
+    }
+    let effects = place.effects.clone()
+    effects.changes_fields = true
+    let .Place(entity, field, _) = place.value else {
+        c.fail_with("a store through a pointer")
+        return
+    }
+    c.store(.Place(entity, field, width), effects, value)
+}
+
+/// Finds a call's arguments. Those that wait longest are of calls that this one is an argument of.
+priv fn Lifter.call(mut c: Lifter, s: progs.Statement) {
+    let count = s.code.argument_count()
+    let brought: u64 = if s.op is .CallH { std.num.min(count, 2) } else { 0 }
+    let function = c.take(s, 0)
+    let terms: Vec<Term> = [c.take(s, i + 1) for i in 0..brought]
+    let passed: Vec<Term> = []
+    for back in 0..count - brought {
+        let i = count - 1 - back
+        let found: Option<u64> = .None
+        for j in 0..c.waiting.len() {
+            if c.waiting[j].role == .Argument(i) { found = .Some(j) }
+        }
+        if found is .Some(j) {
+            passed.push(c.stop_waiting(j))
+        } else {
+            c.fail_with("a call without an argument")
+        }
+    }
+    // The last one was found first.
+    while passed.try_pop() is .Some(term) {
+        terms.push(term)
+    }
+    let callee = c.l.known_callee(c.p, s.a.to_u64())
+    terms = c.in_order(terms, if c.l.maker is .Qcc { .InTurn } else { .Last })
+    let is_pure = callee is .Some(f) && is_pure(c.p.functions()[f])
+    let own = Effects {}
+    if !is_pure { own.calls.push(callee) }
+    c.keep_together(mut terms)
+    let time = if is_pure { c.time_of(terms) } else { c.now }
+    let effects = function.effects.clone()
+    let start = c.now
+    let depth = std.num.max(function.depth + 1, depth_over(terms))
+    let arguments: Vec<Value> = []
+    for term in move terms {
+        if term.value is .Place(_, _, _) { c.fail_with("the address of a field") }
+        effects.add(term.effects)
+        start = std.num.min(start, term.start)
+        arguments.push(term.value)
+    }
+    effects.add(own)
+    effects.changed_global = .None
+    c.keep_copies(own)
+    c.finish(s, Term { value: .Call(function.value, arguments), time, start, effects, depth })
+}
+
+/// What the statements do that Hexen II and FTEQW added, and those with an operator.
+priv fn Lifter.other(mut c: Lifter, s: progs.Statement) {
+    if operator(s.code) is .Some(_) {
+        if s.code is .And | .Or { c.has_logic = true }
+        let (a, b) = c.two(s)
+        let time = std.num.max(c.time_in(a), c.time_in(b))
+        let start = std.num.min(a.start, b.start)
+        let effects = a.effects.with(b.effects)
+        let depth = std.num.max(a.depth, b.depth) + 1
+        c.finish(s, Term { value: .Two(s.code, a.value, b.value), time, start, effects, depth })
+        return
+    }
+    if change(s.code) is .Some(change) {
+        if change.is_to_field() { c.change_field(s, change) } else { c.change_variable(s, change) }
+        return
+    }
+    match s.code {
+        .Rand0 | .Rand1 | .Rand2 | .RandV0 | .RandV1 | .RandV2 => c.draw(s)
+        .FetchGblF | .FetchGblV | .FetchGblS | .FetchGblE | .FetchGblFnc | .LoadAF | .LoadAV | .LoadAS | .LoadAEnt
+        | .LoadAFld | .LoadAFnc | .LoadAI => {
+            c.element(s)
+        }
+        .CState | .CWState => {
+            if !c.steps.is_empty() || c.now != c.first { c.fail_with("frames in the middle of a function") }
+            c.steps.push(.Cycle(s.code, c.take(s, 0).value, c.take(s, 1).value))
+        }
+        .ThinkTime => {
+            let (entity, delay) = c.two(s)
+            let effects = entity.effects.with(delay.effects)
+            effects.changes_fields = true
+            c.emit(.Think(entity.value, delay.value), effects)
+        }
+        .NotI | .ConvItoF | .ConvFtoI => c.from_one(s, s.code)
+        .BoundCheck => {}
+        .StoreIF => c.from_one(s, .ConvItoF)
+        .StoreFI => c.from_one(s, .ConvFtoI)
+        _ => c.fail_with(progs.OPS[s.code.index()].name)
+    }
+}
+
+/// A variable that changes to what an operator makes of it.
+priv fn Lifter.change_variable(mut c: Lifter, s: progs.Statement, change: Change) {
+    let value = c.take(s, 0)
+    let to = c.take(s, 1)
+    let changes = to.effects.with(value.effects)
+    match to.value {
+        .Own(i, _, _) => changes.changed_own = .Some(i)
+        .Global(at, _) => changes.changed_global = .Some(at)
+        .One | .Two | .Load | .Place | .Call | .Draw | .Element | .Both | .Either
+            | .Set => c.fail_with("a change of what's no variable")
+    }
+    c.emit(.Change(change, to.value, value.value), changes)
+}
+
+/// A field that changes to what an operator makes of it, through a pointer: `e.x += 1`.
+/// What it became can be used again.
+priv fn Lifter.change_field(mut c: Lifter, s: progs.Statement, change: Change) {
+    let value = c.take(s, 0)
+    let place = c.take(s, 1)
+    if c.conflict(place.effects, value.effects) && place.time < value.time {
+        let .Some(held) = c.hold_entity(place) else { return }
+        place = held
+    }
+    if !(place.value is .Place(_, _, _)) { c.fail_with("a store through a pointer") }
+    let is_used = c.links.results[c.now - c.first] is .Some(made) && c.links.made[made].reads > 0
+    if is_used && place.value is .Place(entity, _, _) && !entity.is_leaf() {
+        let .Some(held) = c.hold_entity(place) else { return }
+        place = held
+    }
+    let changes = place.effects.with(value.effects)
+    changes.changes_fields = true
+    changes.reads_fields = true
+    let .Place(entity, field, _) = place.value else { return }
+    let is_wide = s.code.c() is .Vector
+    // What it became is there to be read again.
+    let load: Value = .Load(if is_wide { .LoadV } else { .LoadF }, entity.clone(), field.clone())
+    c.emit(.Change(change, .Place(entity, field, if is_wide { .Three } else { .One }), value.value), changes)
+    if is_used {
+        let effects = place.effects.clone()
+        effects.reads_fields = true
+        c.finish(s, c.made(load, effects, c.now, place.depth))
+    }
+}
+
+/// A random number, with as many limits as the instruction takes.
+priv fn Lifter.draw(mut c: Lifter, s: progs.Statement) {
+    let count: u64 = match s.code {
+        .Rand0 | .RandV0 => 0
+        .Rand1 | .RandV1 => 1
+        _ => 2
+    }
+    let terms: Vec<Term> = [c.take(s, k) for k in 0..count]
+    let depth = depth_over(terms)
+    let effects = Effects {}
+    let bounds: Vec<Value> = []
+    for term in move c.in_order(terms, .Last) {
+        effects.add(term.effects)
+        bounds.push(term.value)
+    }
+    effects.draws = true
+    c.finish(s, c.made(.Draw(s.code, bounds), effects, c.now, depth))
+}
+
+/// An element of an array.
+priv fn Lifter.element(mut c: Lifter, s: progs.Statement) {
+    let Term { value, start, effects, depth, .. } = c.take(s, 1)
+    // Nothing says how many fields there are.
+    if s.code is .LoadAFld { c.fail_with("an array of fields") }
+    if s.code is .LoadAV {
+        // FTEQW counts the words, and QuakeC the vectors.
+        if value is .Two(.MulI, index, .Global(at, _)) && c.p.globals()[at] == 3 && !c.l.written[at] {
+            value = index.clone()
+        } else {
+            c.fail_with("a part of a vector in an array")
+        }
+    }
+    if c.own.words.contains(s.a.to_u64()) { c.fail_with("an array of its own") }
+    // Any of its elements could be the one that changes.
+    if c.l.written[s.a.to_u64()] { c.fail_with("an array that changes") }
+    c.finish(s, c.made(.Element(s.code, s.a.to_u64(), value), effects, start, depth + 1))
+}
+
+/// Reads the cases that a `switch` has at the end of its code.
+priv fn Lifter.switch(mut c: Lifter, s: progs.Statement) -> End {
+    let subject = c.take(s, 0).value
+    let cases: Vec<Case> = []
+    let at = s.to.to_u64()
+    let end = c.first + c.links.sources.len()
+    while at < end && at >= c.first && c.p.statements()[at].op is .Case {
+        let case = c.p.statements()[at]
+        let width: Width = if s.code is .SwitchV { .Three } else { .One }
+        cases.push(Case {
+            value: .Global(case.a.to_u64(), width),
+            last: if case.code is .CaseRange { .Some(.Global(case.b.to_u64(), width)) } else { .None },
+            to: c.leap(case.to),
+        })
+        at += 1
+    }
+    if at >= end || at < c.first {
+        c.fail_with("a switch that has no end")
+        return .Leave
+    }
+    let rest = c.p.statements()[at]
+    .Switch(subject, cases, c.leap(if rest.op is .Goto { rest.to } else { at.to_u32() }), c.leap(s.to))
+}

@@ -1,0 +1,204 @@
+/// What a function's instructions are put together to: values, simple statements, and what evaluating them does.
+namespace recover
+
+/// How much of a variable an instruction takes.
+@derive(Copy, Eq)
+enum Width {
+    One
+    Three
+    /// All of it, whatever that is.
+    Any
+}
+
+/// What a statement works with.
+@derive(Eq)
+enum Value {
+    /// A variable that all functions share, or a constant, by its place.
+    Global(u64, Width)
+    /// One of the function's own, and how many words of it come before.
+    Own(u64, u64, Width)
+    /// An operator with one side, such as `!`.
+    One(progs.Opcode, Value)
+    Two(progs.Opcode, Value, Value)
+    /// A field of an entity.
+    Load(progs.Opcode, Value, Value)
+    /// Where a field of an entity is.
+    Place(Value, Value, Width)
+    Call(Value, Vec<Value>)
+    /// `random` as Hexen II's instructions have it.
+    Draw(progs.Opcode, Vec<Value>)
+    /// An element of an array.
+    Element(progs.Opcode, u64, Value)
+    /// `&&` and `||` that leave out their right side when they can.
+    Both(Value, Value)
+    Either(Value, Value)
+    /// A variable that's given a value, which is itself that value.
+    Set(Value, Value)
+}
+
+/// A statement without what it leads to.
+@derive(Eq)
+enum Step {
+    /// To a variable, or to a field.
+    Store(Value, Value)
+    /// The same, with what an operator makes of it and of what's there.
+    Change(Change, Value, Value)
+    Do(Value)
+    /// Nothing for `return;`.
+    Return(Option<Value>)
+    State(Value, Value)
+    Cycle(progs.Opcode, Value, Value)
+    Think(Value, Value)
+}
+
+@derive(Eq)
+enum End {
+    /// It goes on with the next stretch.
+    Next
+    Jump(u64)
+    /// It goes to another stretch if the value counts as this.
+    Branch(Value, bool, u64)
+    Leave
+    /// It goes to the stretch of the case that has the value, or else to the next one. The table of the cases starts at
+    /// the last.
+    Switch(Value, Vec<Case>, u64, u64)
+    /// It's a table of cases, which only a `switch` looks at.
+    Table
+}
+
+@derive(Eq)
+priv struct Case {
+    value: Value
+    last: Option<Value>
+    to: u64
+}
+
+/// Statements that run one after another, and what then.
+priv struct Block {
+    steps: Vec<Step>
+    end: End
+}
+
+/// A variable of a function's own.
+@derive(Copy)
+priv struct Variable {
+    /// Its place in the program, or none for one that keeps a value which the program had in none of its own.
+    at: Option<u64> = .None
+    width: u64
+    name: Option<u32> = .None
+    kind: Option<progs.ValueKind> = .None
+    is_parameter: bool = false
+    /// Whether it's for a value that couldn't stay where it was, and whether nothing needs it after all.
+    is_held: bool = false
+    is_unused: bool = false
+}
+
+/// What evaluating something needs, and what it can change.
+@derive(Eq)
+struct Effects {
+    /// The functions that it calls. None is one that isn't known.
+    calls: Vec<Option<u64>> = []
+    /// Whether it takes a random number, and nothing more.
+    draws: bool = false
+    reads_fields: bool = false
+    changes_fields: bool = false
+    /// The globals and the variables of its own that it reads.
+    globals: Vec<u64> = []
+    own: Vec<u64> = []
+    changed_global: Option<u64> = .None
+    changed_own: Option<u64> = .None
+}
+
+fn Effects.is_none(e: Effects) -> bool {
+    e.calls.is_empty() && e.globals.is_empty() && e.own.is_empty() && !e.draws && !e.reads_fields && !e.changes_fields
+}
+
+fn Effects.add(mut e: Effects, other: Effects) {
+    e.calls.append_cloned(other.calls)
+    e.globals.append_cloned(other.globals)
+    e.own.append_cloned(other.own)
+    e.draws = e.draws || other.draws
+    e.reads_fields = e.reads_fields || other.reads_fields
+    e.changes_fields = e.changes_fields || other.changes_fields
+}
+
+/// Those of evaluating both.
+fn Effects.with(e: Effects, other: Effects) -> Effects {
+    let both = e.clone()
+    both.add(other)
+    both
+}
+
+/// A value that's been worked out, and when.
+priv struct Term {
+    value: Value
+    /// The last statement whose place among others makes a difference to it, and the first one of all that it's made
+    /// of.
+    time: u64
+    start: u64
+    effects: Effects
+    /// How deep the value nests.
+    depth: u64 = 0
+}
+
+/// How deep what's made of these nests.
+priv fn depth_over(terms: [Term]) -> u64 {
+    let depth: u64 = 0
+    for term in terms {
+        depth = std.num.max(depth, term.depth)
+    }
+    depth + 1
+}
+
+/// What stands in for one that's elsewhere, or that something is wrong with.
+priv fn nothing() -> Term { Term { value: .Global(0, .Any), time: 0, start: 0, effects: Effects {} } }
+
+fn Value.is_leaf(v: Value) -> bool { v is .Global(_, _) | .Own(_, _, _) }
+
+/// How often a value reads a variable of the function's own.
+fn Value.count_own(v: Value, i: u64) -> u64 {
+    match v {
+        .Global(_, _) => 0
+        .Own(other, _, _) => if other == i { 1 } else { 0 }
+        .One(_, a) | .Element(_, _, a) => a.count_own(i)
+        .Two(_, a, b) | .Load(_, a, b) | .Place(a, b, _) | .Both(a, b) | .Either(a, b) | .Set(a, b) =>
+            a.count_own(i) + b.count_own(i)
+        .Call(callee, arguments) => callee.count_own(i) + count_in(arguments, i)
+        .Draw(_, bounds) => count_in(bounds, i)
+    }
+}
+
+priv fn count_in(values: [Value], i: u64) -> u64 {
+    let count: u64 = 0
+    for value in values {
+        count += value.count_own(i)
+    }
+    count
+}
+
+fn Step.count_own(s: Step, i: u64) -> u64 {
+    match s {
+        .Store(a, b) | .Change(_, a, b) | .State(a, b) | .Cycle(_, a, b) | .Think(a, b) =>
+            a.count_own(i) + b.count_own(i)
+        .Do(value) => value.count_own(i)
+        .Return(value) => if value is .Some(v) { v.count_own(i) } else { 0 }
+    }
+}
+
+fn End.count_own(e: End, i: u64) -> u64 {
+    match e {
+        .Branch(value, _, _) | .Switch(value, _, _, _) => value.count_own(i)
+        .Next | .Jump(_) | .Leave | .Table => 0
+    }
+}
+
+/// Whether it's a vector for sure.
+fn Value.is_wide(v: Value) -> bool {
+    match v {
+        .Global(_, width) | .Own(_, _, width) => width is .Three
+        .One(_, _) | .Call(_, _) | .Place(_, _, _) | .Both(_, _) | .Either(_, _) => false
+        .Two(code, _, _) | .Load(code, _, _) | .Element(code, _, _) | .Draw(code, _) =>
+            code.c() is .Vector
+        .Set(target, _) => target.is_wide()
+    }
+}

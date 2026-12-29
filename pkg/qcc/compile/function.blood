@@ -1,0 +1,236 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Follows pr_comp.c in id's qcc. Copyright id Software and others: see COPYRIGHT.
+
+/// Compiles functions: their numbers, their parameters and the words of their own.
+namespace qcc
+
+/// A statement says in 16 bits how far it jumps, forwards or back.
+priv const MAX_JUMP: u64 = 0x7fff
+
+/// What's kept of a function while it's compiled.
+@derive(Copy)
+priv struct Entered {
+    /// Its first statement, and the first name and the first function to find an element that it adds.
+    first: u64
+    first_def: u64
+    first_added: u64
+    first_local: u64
+    is_static: bool
+}
+
+/// Where a name is in the text. As in `qcc`, each has its own there, unless the program is to be small.
+fn Compiler.name_at(mut c: Compiler, name: str) -> u32 {
+    if c.extras.is_small { c.out.text.place(name) } else { c.out.text.append(name) }
+}
+
+/// Makes global `i` the function that's about to be added.
+priv fn Compiler.name_function(mut c: Compiler, i: u64) {
+    let at = c.defs[i].at
+    c.out.globals[at] = c.out.function_count().to_u32()
+    c.defs[i].is_initialized = true
+}
+
+/// The number of parameters and their sizes. A function that takes any arguments at all has -1 parameters, and one that
+/// takes some and then any has those. Those that a call has no room for aren't counted.
+priv fn parameters(ty: quakec.Type) -> (u64, [u8; 8]) {
+    let sizes: [u8; 8] = [0; 8]
+    let .Function(_, params) = ty else { return (0, sizes) }
+    if params.varargs && params.list.is_empty() { return (progs.ANY_PARMS, sizes) }
+    let count = std.num.min(params.places(), progs.MAX_PARMS)
+    let at: u64 = 0
+    for param in params.list {
+        for k in 0..param.ty.places() {
+            if at < count { sizes[at] = words_in_place(param.ty, k).to_u8() }
+            at += 1
+        }
+    }
+    (count, sizes)
+}
+
+/// Adds a function of the engine's, which it finds by its number or, if that's 0, by its name. If the function had a
+/// body, every call is of the engine's now, even those above.
+fn Compiler.builtin(mut c: Compiler, i: u64, number: u32, name: str) {
+    c.name_function(i)
+    let (parms, parm_words) = parameters(c.defs[i].ty)
+    // An engine looks for a name only if everything else is 0. `qcc` always says where locals would go.
+    let first_local = if number == 0 { 0 } else { c.out.globals.len() }
+    c.out.push_function(progs.Function {
+        body: .Builtin(number.to_i64()),
+        first_local,
+        locals: 0,
+        name: c.name_at(name),
+        file: c.file.name_at,
+        parms,
+        parm_words,
+    })
+}
+
+/// Compiles a function, in which `prior` is the one that it goes round, if there is one. `written` is what
+/// `Scope.type_as_written` gives.
+fn Compiler.function(
+    mut c: Compiler, i: u64, ty: quakec.Type, body: quakec.Body,
+    written: quakec.Type = .Void, prior: Option<Value> = .None
+) {
+    let entered = c.enter_function(ty, prior, body.uses_rest)
+    c.scope.note_parameters(written)
+    // No name in a program is `return`.
+    if body.sets_result {
+        let own = c.define("return", c.routine.result)
+        c.routine.own_result = .Some(Value { at: c.defs[own].at, ty: c.defs[own].ty.clone() })
+    }
+    if body.state is .Some(state) { c.state(state) }
+    for statement in body.statements {
+        c.statement(statement)
+    }
+    c.leave_function(i, ty, entered)
+}
+
+/// Compiles one that isn't in the source.
+fn Compiler.add_function(mut c: Compiler, i: u64, added: Added) {
+    let ty = c.defs[i].ty.clone()
+    c.note_line(0)
+    if added is .Body(body) {
+        c.function(i, ty, body)
+        return
+    }
+    let entered = c.enter_function(ty, .None)
+    let index = c.value_of_name("index")
+    match added {
+        .Find(elements) => c.find_element(elements, index, .None, 0, elements.count())
+        .Set(elements) => c.find_element(elements, index, .Some(c.value_of_name("value")), 0, elements.count())
+        .Body(_) => {}
+    }
+    c.leave_function(i, ty, entered)
+}
+
+/// Starts on a function, with names for its parameters and the like.
+priv fn Compiler.enter_function(
+    mut c: Compiler, ty: quakec.Type, prior: Option<Value>, uses_rest: bool = false
+) -> Entered {
+    let first_local = c.out.globals.len()
+    let first_def = c.defs.len()
+    c.locals = Locals {}
+    // As in `qcc`, this moves only at a `local` statement. A function without one has no locals to keep safe from
+    // recursion, not even its parameters.
+    c.locals_end = first_local
+    c.routine = Routine { first: c.code.len() }
+    let is_static = std.mem.replace(mut c.scope.is_static, false)
+    c.scope.enter()
+    if prior is .Some(held) { let _ = c.add_def("prior", held.ty, held.at) }
+    if ty is .Function(result, params) {
+        c.routine.result = result.clone()
+        for param in params.list {
+            let _ = c.define(param.name, param.ty)
+        }
+        // The engine puts these after the others, if the function says that it has eight.
+        if uses_rest {
+            let _ = c.define(quakec.PASSED, params.rest())
+            c.routine.takes_rest = true
+        }
+        c.take_parameters(params.list)
+        if params.count is .Some(name) {
+            let count = c.define(name, .Float)
+            c.copy_value(c.passed_count(), Value { at: c.defs[count].at, ty: .Float })
+        }
+    }
+    Entered { first: c.routine.first, first_def, first_added: c.added.len(), first_local, is_static }
+}
+
+/// Ends the function, and makes `defs[i]` be it.
+priv fn Compiler.leave_function(mut c: Compiler, i: u64, ty: quakec.Type, entered: Entered) {
+    let Entered { first, first_def, first_added, first_local, is_static } = entered
+    c.leave()
+    for (from, label) in std.mem.take(mut c.routine.gotos) {
+        // `quakec.check` has made sure that the function has it: a jump to itself would never end.
+        let .Some(to) = c.routine.labels.get_cloned(label) else { assert false }
+        c.aim([from], to)
+    }
+    if c.code.len() - first > MAX_JUMP && c.too_big is .None {
+        c.too_big = .Some("`${c.defs[i].name}` has more statements than the $MAX_JUMP that a jump can cross")
+    }
+    c.scope.leave()
+    if c.dialect.keeps_values() {
+        first_local = c.out.globals.len()
+        let has_call = c.code[first..].any { s => is_call(s.code) }
+        c.place_locals(entered)
+        c.locals_end = first_local + c.locals.saved(has_call)
+    }
+
+    c.name_function(i)
+    let (parms, parm_words) = parameters(ty)
+    if c.routine.takes_rest {
+        for at in if parms == progs.ANY_PARMS { 0 } else { parms }..progs.MAX_PARMS {
+            parm_words[at] = 3
+        }
+        parms = progs.MAX_PARMS
+    }
+    let name = c.name_at(c.defs[i].own_name())
+    c.out.push_function(progs.Function {
+        body: .Code(first),
+        first_local,
+        locals: c.locals_end - first_local,
+        name,
+        file: c.file.name_at,
+        parms,
+        parm_words,
+    })
+    for Unnamed { i: inner, ty: written, body, names } in std.mem.take(mut c.unnamed) {
+        c.with_blocks([names.clone()]) { c => c.function(inner, c.defs[inner].ty.clone(), body, written) }
+    }
+    c.scope.is_static = is_static
+}
+
+/// Starts a function with what its call passes for it beyond the eight parameters that the VM knows of, and notes those
+/// that the call gets back.
+priv fn Compiler.take_parameters(mut c: Compiler, params: [quakec.Param]) {
+    let at: u64 = 0
+    for param in params {
+        let places = param.ty.places()
+        if at + places > progs.MAX_PARMS || param.passing != .In {
+            let own = c.value_of_name(param.name)
+            for k in 0..places {
+                if at + k >= progs.MAX_PARMS {
+                    c.copy_words(c.parameter(at + k), own.at + k * 3, words_in_place(own.ty, k))
+                }
+            }
+            if param.passing != .In { c.routine.outs.push((at, own)) }
+        }
+        at += places
+    }
+}
+
+/// Where a call puts how many arguments its `...` takes, for a function that asks. `fteqcc` calls it that too.
+fn Compiler.passed_count(mut c: Compiler) -> Value {
+    Value { at: c.defs[c.define_global("__va_count", .Float)].at, ty: .Float }
+}
+
+/// Where a call puts its argument `i`.
+fn Compiler.parameter(mut c: Compiler, i: u64) -> u64 {
+    if i < progs.MAX_PARMS { return progs.parm(i) }
+    while c.more_parameters.len() <= i - progs.MAX_PARMS {
+        c.more_parameters.push(c.add_global(.Vector).at)
+    }
+    c.more_parameters[i - progs.MAX_PARMS]
+}
+
+/// Puts a function's own words after the globals so far, now that no more constants come among them.
+priv fn Compiler.place_locals(mut c: Compiler, entered: Entered) {
+    let start = c.add_words(c.locals.len())
+    for i in entered.first..c.code.len() {
+        let s = c.code[i]
+        c.code[i] = Instruction {
+            code: s.code, a: c.locals.place(s.a, start), b: c.locals.place(s.b, start), c: c.locals.place(s.c, start)
+        }
+    }
+    for i in entered.first_def..c.defs.len() {
+        c.defs[i].at = c.locals.place(c.defs[i].at, start)
+    }
+    // What finds an element of a local array is a function of its own.
+    for i in entered.first_added..c.added.len() {
+        c.added[i].1 = match c.added[i].1 {
+            .Find(all) => .Find(Elements { at: c.locals.place(all.at, start), ..all.clone() })
+            .Set(all) => .Set(Elements { at: c.locals.place(all.at, start), ..all.clone() })
+            .Body(body) => .Body(body.clone())
+        }
+    }
+}

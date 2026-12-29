@@ -1,0 +1,111 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Follows pr_comp.c and qcc.c in id's qcc. Copyright id Software and others: see COPYRIGHT.
+
+/// Writes out what's been compiled.
+namespace qcc
+
+/// A statement says in 16 bits which globals it takes.
+priv const MAX_GLOBALS: u64 = 0x1_0000
+
+/// Where the globals are in the memory of FTEQW's VM. It moves what a program has there to where they are.
+priv const GLOBALS_AT: u32 = 0x8000_0000
+
+/// The line of each statement.
+priv fn Compiler.line_of_each(c: Compiler) -> Vec<u32> {
+    let lines: Vec<u32> = Vec.filled(c.code.len(), 0)
+    for i in 0..c.lines.len() {
+        let (from, line) = c.lines[i]
+        let to = if i + 1 < c.lines.len() { c.lines[i + 1].0 } else { lines.len() }
+        for at in from..to {
+            lines[at] = line.to_u32()
+        }
+    }
+    lines
+}
+
+/// Writes out what's been compiled: the statements, a definition for every named global, and the checksum. With it goes
+/// what says the line of each statement, if that's wanted.
+priv fn finish(move c: Compiler) -> Compiled fails { TooBig } {
+    if c.too_big.take() is .Some(what) { fail TooBig { what } }
+    // Every argument is copied as three words, so the globals must reach that far even from a float that came last.
+    // `qcc` stops short there, which bqcvm refuses.
+    for s in c.code {
+        let last = if s.code == .StoreV {
+            s.a
+        } else if c.dialect.target != .Id && is_call(s.code) {
+            std.num.max(s.b, s.c)
+        } else {
+            0
+        }
+        let _ = c.add_words((last + 3).saturating_sub(c.out.globals.len()))
+    }
+    for (to, at) in c.pointers {
+        // An address counts bytes.
+        c.out.globals[to] = GLOBALS_AT + (at * 4).to_u32()
+    }
+    for (to, from) in c.copies {
+        c.out.globals[to] = c.out.globals[from]
+    }
+    if c.out.globals.len() > MAX_GLOBALS { fail TooBig { what: "there are more than $MAX_GLOBALS globals" } }
+    for s in c.code[1..] {
+        c.out.push_statement(s.code, [s.a.to_u16(), s.b.to_u16(), s.c.to_u16()])
+    }
+    c.write_defs()
+    c.out.is_extended = c.dialect.target is .Fte
+    c.out.entity_width = c.field_words
+    c.out.crc = sums.crc16(progdefs(c.defs, c.dialect.target))
+    let lines: Option<Vec<u8>> = if c.extras.has_lines { .Some(c.out.line_file(c.line_of_each())) } else { .None }
+    Compiled { program: progs.Writer.finish(move c.out), lines }
+}
+
+/// Writes the definitions of the globals and of the fields.
+priv fn Compiler.write_defs(mut c: Compiler) {
+    // The first definition of each kind stands for none.
+    let none = progs.Def { kind: .Void, is_saved: false, at: 0, name: 0 }
+    c.out.push_global_def(none)
+    c.out.push_field_def(none)
+    for def in c.defs {
+        // A parameter can be a field, but only `qcc` makes a new one for it.
+        if def.ty is .Field(of) && !c.keeps(def) && !def.is_variable {
+            let name = c.name_at(def.own_name())
+            c.out.push_field_def(
+                progs.Def { kind: c.value_kind(of), is_saved: false, at: c.out.globals[def.at].to_u64(), name }
+            )
+        }
+        // Saved games keep the globals that the program can change. `qcc` leaves out any with a first value.
+        let is_constant = def.is_initialized && (c.dialect.is_qcc || !def.is_assigned)
+        let is_saved = !is_constant && !def.is_local && !def.is_nosave && c.is_saved(def.ty)
+        if c.extras.is_small && !def.is_looked_up() { continue }
+        let name = c.name_at(def.own_name())
+        c.out.push_global_def(progs.Def { kind: c.value_kind(def.ty), is_saved, at: def.at, name })
+    }
+}
+
+/// Whether an engine that saves a game can do so with a global of this type. No kind that every engine knows is an
+/// `int`'s.
+priv fn Compiler.is_saved(c: Compiler, ty: quakec.Type) -> bool {
+    !(
+        ty.is_made() || ty is .Field(_) | .Function(_, _) | .Pointer(_)
+            || c.dialect.target != .Fte && ty.is_number() && !(ty is .Float)
+    )
+}
+
+priv fn Compiler.value_kind(c: Compiler, ty: quakec.Type) -> progs.ValueKind {
+    match ty {
+        // The definitions of a `struct`'s members and an array's elements say what's in it.
+        .Void | .Named(_) | .Struct(_, _) | .Union(_, _) | .Array(_, _) => .Void
+        .Int | .Unsigned | .Int64 | .Unsigned64 | .Double | .Pointer(_) if c.dialect.target != .Fte => .Void
+        .Int => .Int
+        .Unsigned => .Unsigned
+        .Int64 => .Int64
+        .Unsigned64 => .Unsigned64
+        .Double => .Double
+        .Pointer(_) => .Pointer
+        .Float => .Float
+        .Vector | .Variant => .Vector
+        .Str => .Text
+        .Entity | .Class(_) => .Entity
+        .Field(_) => .Field
+        .Function(_, _) => .Function
+    }
+}
