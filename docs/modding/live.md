@@ -2,7 +2,7 @@
 
 # Change the code while the game runs
 
-Save a change to a game's code, in QuakeC or in Blood, and the running game uses the new code without restarting the level. It works in bqwindow, bqterm and bqserver.
+Save a change to a game's code, in QuakeC or in Blood, and the running game uses the new code without restarting the level. It works in bqwindow, bqterm, bqserver and bqagent.
 
 A console setting such as `sv_gravity` changes a number that the game already reads. This changes what the game does: you can add a function, give a weapon a different attack, or rewrite how a monster thinks. The players, the monsters and everything else in the level stay as they are.
 
@@ -63,6 +63,17 @@ progs.dat: compiled in 9.6 ms, moved in 5.0, in the game 56.7 after the save
 
 With `--live`, or `live FILE` while it runs, everyone plays on with the new code each time that you save a file of it. The times are in milliseconds. `live off` ends that, and all of the above goes for a server too.
 
+## For an agent
+
+An agent that writes a mod can try it in [bqagent](../reference/bqagent.md#with-code-that-changes), without a screen. The answer to its next command says whether the code compiles, and then what it does:
+
+```text
+> step 36 +attack
+tick 108, arena: health 100, armour 0, Shotgun 48, at 672 -320 24, facing 180
+code: 1 mistake, so the game goes on with the old code
+  horde/weapons.blood:238:21: error: unknown name `RocketLauncher`
+```
+
 ## How it works
 
-[live](../../pkg/live/README.md) compiles in a task of its own, so no frame waits for it. [Another program while it runs](../../pkg/qcserver/README.md#another-program-while-it-runs) says what becomes of each thing in the level.
+[live](../../pkg/live/README.md) compiles in a task of its own, so no frame waits for it. Only bqagent waits, as its time stands still between commands. [Another program while it runs](../../pkg/qcserver/README.md#another-program-while-it-runs) says what becomes of each thing in the level.

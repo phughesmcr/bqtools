@@ -18,6 +18,8 @@ tick 280, e1m1: health 100, armour 0, Shotgun 25, at 297 552 24, facing 175 and 
 
 With `--script FILE` it [tests a mod](../../docs/reference/bqagent.md#scripts), and the exit status says how that went.
 
+With `--live FILE` it [plays on with the mod's code](../../docs/reference/bqagent.md#with-code-that-changes) as you change it, and says what's wrong with it.
+
 With `--mcp` it's [an MCP server](../../docs/reference/bqagent.md#as-an-mcp-server), for an agent that plays with tools.
 
 [All commands and answers](../../docs/reference/bqagent.md) are in the reference.

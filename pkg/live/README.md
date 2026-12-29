@@ -17,4 +17,5 @@ A task of its own compiles, so no frame waits for that. [qcc](../qcc/README.md) 
 
 - **It looks at the files** every 20 ms, and not at what the system says about them, so it works on any disk. It compiles once they have been the same for 5 ms, as an editor may still be writing.
 - **It watches what the compiler has read**, so a file that's new in `progs.src` counts from then on, and so does one that was missing. In a folder with a game in Blood, a new file counts as well.
+- **`watch.refresh()` is for an app that may wait**, such as [bqagent](../../docs/reference/bqagent.md#with-code-that-changes). It looks once, and only if something has changed does it wait until the file is whole, and compile.
 - **A `Draft` says when its file was saved**, so an app can tell how long all of it took.

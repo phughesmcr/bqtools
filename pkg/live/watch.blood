@@ -9,6 +9,9 @@ namespace live
 priv const PAUSE: i64 = 20
 priv const SHORT_PAUSE: i64 = 5
 
+/// How long to wait at most for an editor that's still writing, in seconds.
+priv const LONGEST_SAVE: f64 = 5.0
+
 /// A file that's older than this many nanoseconds isn't one that somebody has just saved.
 priv const LONGEST_AGE: i64 = 60_000_000_000
 
@@ -25,7 +28,7 @@ pub struct Watch {
     /// When the newest of the files that changed last was saved, by `std.perf.now_ns`.
     priv saved: Option<u64> = .None
     /// The warnings that the author has heard already.
-    priv told: Vec<str> = []
+    priv told: Vec<engine.Remark> = []
 }
 
 /// What a look at the files has shown.
@@ -80,6 +83,16 @@ pub fn start_if_any(program: Option<std.path.OsPath>) -> (Option<Watch>, Option<
     (.Some(move watch), move draft)
 }
 
+/// Compiles the program if a file isn't as it was, and otherwise returns at once. So whoever has saved one and calls
+/// this gets what comes of it.
+pub fn Watch.refresh(move w: Watch) -> Report needs { std.sys.Clock, std.sys.Fs, std.tasks.Tasks } {
+    if !w.is_new {
+        w.last = w.look_at_files()
+        if w.last == w.compiled { return Report { watch: move w } }
+    }
+    w.look(LONGEST_SAVE)
+}
+
 /// Waits for a change for so many seconds at most, and compiles the program if there was one.
 /// The first time it does so at once.
 pub fn Watch.look(move w: Watch, most: f64) -> Report needs { std.sys.Clock, std.sys.Fs, std.tasks.Tasks } {
@@ -91,14 +104,14 @@ pub fn Watch.look(move w: Watch, most: f64) -> Report needs { std.sys.Clock, std
     let (began, start) = (std.perf.now_ns(), std.sys.Clock.wall())
     let files = w.recipe.files()
     let batch = w.recipe.compile()
-    let mistakes = [mistake.shown.clone() for mistake in batch.mistakes]
-    let (programs, all_warnings): (Vec<engine.Made>, Vec<str>) = ([], [])
+    let mistakes = [remark_of(mistake) for mistake in batch.mistakes]
+    let (programs, all_warnings): (Vec<engine.Made>, Vec<engine.Remark>) = ([], [])
     for made in batch.programs {
-        all_warnings.append_move([warning.shown.clone() for warning in made.warnings])
+        all_warnings.append_move([remark_of(warning) for warning in made.warnings])
         let file = std.path.OsPath.from_bytes(made.output.file_name() ?? []).to_str_lossy()
         match try progs.Program.from_bytes(made.file) {
             .Ok(program) => programs.push(engine.Made { file, program })
-            .Err(error) => mistakes.push("$file: ${error.message()}")
+            .Err(error) => mistakes.push(engine.Remark.said("$file: ${error.message()}"))
         }
     }
     let took = (std.perf.now_ns() - began).to_f64() / 1_000_000_000.0
@@ -120,7 +133,7 @@ pub fn Watch.look(move w: Watch, most: f64) -> Report needs { std.sys.Clock, std
 
 /// Those of these warnings that a file has more often than before, wherever in it they are. As a change moves the lines
 /// after it, nobody can tell which of the same ones is new, so all of them count.
-priv fn new_among(warnings: [str], before: [str]) -> Vec<str> {
+priv fn new_among(warnings: [engine.Remark], before: [engine.Remark]) -> Vec<engine.Remark> {
     let (counts, old) = (counts_of(warnings), counts_of(before))
     [
         warning.clone()
@@ -130,7 +143,7 @@ priv fn new_among(warnings: [str], before: [str]) -> Vec<str> {
 }
 
 /// How often each of them is there.
-priv fn counts_of(warnings: [str]) -> Map<str, u64> {
+priv fn counts_of(warnings: [engine.Remark]) -> Map<str, u64> {
     let counts: Map<str, u64> = Map.new()
     for warning in warnings {
         let _ = counts.update_or_insert(without_place(warning), { => 1 }, { mut count => count += 1 })
@@ -138,13 +151,19 @@ priv fn counts_of(warnings: [str]) -> Map<str, u64> {
     counts
 }
 
-/// A warning without the numbers of its lines and columns.
-priv fn without_place(warning: str) -> str {
-    std.text.join([part.clone() for part in warning.split(":") if !is_number(part)], ":")
+/// A warning with its file, but without the numbers of the line and the column.
+priv fn without_place(warning: engine.Remark) -> str {
+    if warning.place is .Some(place) { "${place.file}: ${warning.text}" } else { warning.text.clone() }
 }
 
-priv fn is_number(text: str) -> bool {
-    !text.is_empty() && std.bytes.of_str(text).all { byte => std.text.is_ascii_digit(byte) }
+/// What the compiler has said, for whoever knows nothing of it.
+priv fn remark_of(m: qcc.Message) -> engine.Remark {
+    let place: Option<engine.Place> = if m.spot is .Some(spot) {
+        .Some(engine.Place { file: spot.path.display_safe(), line: spot.place.line, column: spot.place.column })
+    } else {
+        .None
+    }
+    engine.Remark { place, text: m.text.clone(), shown: m.shown.clone() }
 }
 
 /// Waits until a file has changed, and then until all are the same for two looks: an editor may still be writing one,
@@ -155,7 +174,7 @@ priv fn Watch.waits_for_change(mut w: Watch, end: u64) -> bool needs { std.sys.C
         std.tasks.sleep(std.time.millis(if w.last == w.compiled { PAUSE } else { SHORT_PAUSE })) catch {
             std.tasks.Cancelled { .. } => return false
         }
-        let now = Look { files: w.recipe.files(), states: [state_of(path) for path in w.paths] }
+        let now = w.look_at_files()
         let is_settled = now == w.last
         w.last = now.clone()
         if is_settled && now != w.compiled {
@@ -165,6 +184,10 @@ priv fn Watch.waits_for_change(mut w: Watch, end: u64) -> bool needs { std.sys.C
         }
         if std.perf.now_ns() >= end { return false }
     }
+}
+
+priv fn Watch.look_at_files(w: Watch) -> Look needs { std.sys.Fs } {
+    Look { files: w.recipe.files(), states: [state_of(path) for path in w.paths] }
 }
 
 /// When the newest file that isn't as it was got its content, by `std.perf.now_ns`. A file can also be older than the

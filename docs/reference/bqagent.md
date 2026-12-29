@@ -142,6 +142,42 @@ bqagent: examples/horde/waves.txt:10: wanted "Wave cleared" to be said within 72
 
 On stdin a check that fails ends nothing, but the exit status at the end is 4.
 
+## With code that changes
+
+`--live` [compiles a mod's code](../modding/live.md), in QuakeC or in Blood, and plays on with it after each change. This is horde, in a folder `horde` of its own:
+
+```bash
+./bqagent arena.bsp --live horde
+```
+
+Somebody wants the shotgun to fire rockets, and changes a line of `weapons.blood` between the first two commands. That has a mistake, which they mend before the third:
+
+```text
+> step 36 +attack
+tick 72, arena: health 100, armour 0, Shotgun 49, at 672 -320 24, facing 180
+> step 36 +attack
+tick 108, arena: health 100, armour 0, Shotgun 48, at 672 -320 24, facing 180
+code: 1 mistake, so the game goes on with the old code
+  horde/weapons.blood:238:21: error: unknown name `RocketLauncher`
+> step 30 +attack
+tick 138, arena: health 100, armour 0, Shotgun 47, at 672 -320 24, facing 180
+code: progs.dat compiled, and the game goes on with it
+> step 3 +attack
+tick 141, arena: health 100, armour 0, Shotgun 47, at 672 -320 24, facing 180
+> look
+tick 141, arena: health 100, armour 0, Shotgun 47, at 672 -320 24, facing 180
+in sight
+  #16 missile, 466 away, ahead, 1 down
+  #13 item_shells, 1299 away, 39 right, 3 up
+```
+
+- **The files are looked at before each command.** So once a file is saved, the next command goes by it, and there's no need to wait. If no file has changed, no time is lost.
+- **A mistake is told once**, with file, line and column. The command is done all the same, with the old code. An answer has at most ten mistakes and ten warnings, and says how many more there are.
+- **A fault is told where it happens**, such as `37: fault: runaway loop`, and the game goes on. New code starts without one.
+- **What a spawn function sets** counts from the next level on, or after `do restart`.
+- **A script needs code that compiles.** With a mistake, at the start or at a later line, it ends with exit status 5. On stdin that's the exit status if the code still has a mistake at the end.
+- `do live FILE` starts this in the middle of a game, and `do live off` ends it.
+
 ## Answers
 
 Each starts with the player's state: the tick, the level, health, armour, the weapon and its ammunition, the place, the way that the player looks, and how many units a second they move at, unless they stand. Then comes what has happened since the last answer, with its tick. `go` ends when one of these does:
@@ -275,7 +311,7 @@ tick 328, e1m1: health 100, armour 0, Shotgun 25, at 269 550 24, facing 177, mov
 not done: face #88; go 30 +attack
 ```
 
-- **After something that `go` ends for, a check that failed, or a command that did nothing, the rest isn't done**, so that the agent can think again. `look`, `map` and `inventory` still are, as they only tell.
+- **After something that `go` ends for, a check that failed, a command that did nothing, or [new code with a mistake](#with-code-that-changes), the rest isn't done**, so that the agent can think again. `look`, `map` and `inventory` still are, as they only tell.
 - `inventory`, `save` and `load` have no tools of their own, and go through `play`.
 - The words are the same as on stdin. What the game's program prints is in the answers, and stdout has nothing but the protocol.
 - `do quit` ends the server. A call after that gets no answer.
@@ -297,10 +333,17 @@ With `--json` each answer is one line of JSON, with the same in it. Names of fie
 - `wait` adds `check`, such as `{"wanted":"x < 0 within 720 ticks","holds":true,"found":"x is -3.15"}`. `expect` gives only that and the tick.
 - `plan` has the signs in `rows`, from the top down. `left` and `top` are the upper left corner of the first, `width` and `height` the size of each, and `marks` the things.
 - A command that did nothing gives `{"tick":..,"error":".."}`.
+- After a change of the code any answer has `code`: which programs are `compiled`, the `mistakes` and `warnings`, and `notes` on what became of things in the level. If there are too many, `mistakes_left_out` and `warnings_left_out` count the rest. This is one with a mistake:
+
+```text
+{"tick":36,"check":{"wanted":"health > 50","holds":true,"found":"health is 100"},"code":{"compiled":[],"mistakes":[{"file":"mod/weapons.blood","line":238,"column":5,"message":"unknown function `fier`"}],"warnings":[],"notes":[]}}
+```
 
 ## The same lines give the same game
 
 Time only passes with `step`, `go` and `wait`, however long the agent thinks. Random numbers start from a fixed seed, and settings of your own aren't read, so the same lines give the same answers. We compared Linux on x86-64 with a Mac on Apple silicon, over 7,000 ticks on each of six levels, and all answers were the same. So were maps and pictures, on four levels.
+
+With `--live` that holds as long as no file changes.
 
 So an agent whose program can't stay open can write all its lines to a file, and play the file from the start for each move:
 
@@ -310,7 +353,7 @@ So an agent whose program can't stay open can write all its lines to a file, and
 
 ## Options
 
-It takes the options of [the other games](command-line.md) that make sense without a screen: `--basedir`, `--game`, `--program`, `--command` and `--saves`. It writes nothing but the files of `picture`, unless `--saves` names a folder. Its own are:
+It takes the options of [the other games](command-line.md) that make sense without a screen: `--basedir`, `--game`, `--program`, `--live`, `--command` and `--saves`. It writes nothing but the files of `picture`, unless `--saves` names a folder. Its own are:
 
 | Option | |
 |---|---|
@@ -327,3 +370,4 @@ It takes the options of [the other games](command-line.md) that make sense witho
 | 2 | The command line or the script makes no sense |
 | 3 | The game's program stopped with an error, or had a fault during a script |
 | 4 | A check failed, or another line of a script |
+| 5 | The code of `--live` has a mistake, so there was nothing to play, a script ended, or it was still there at the end |

@@ -1,0 +1,125 @@
+/// Code that somebody writes while the game runs, from a file in memory to the answer.
+namespace bqagent
+
+/// Writes a small game in QuakeC, and a level for it. In each frame the player gets this much health, and then the game
+/// does this.
+priv fn write_mod(health: str, does: str = "") needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all("/mod")?
+    std.sys.write_text("/mod/progs.src", "../progs.dat\ndefs.qc\ngame.qc\n")?
+    std.sys.write_text("/mod/defs.qc", quakec.SYSTEM_DEFS)?
+    std.sys.write_text("/mod/game.qc", """
+        void() main = {};
+        void() StartFrame = {};
+        void() PlayerPreThink = { self.health = $health; $does };
+        void() PlayerPostThink = {};
+        void() ClientKill = {};
+        void() ClientConnect = {};
+        void() PutClientInServer = { self.health = 1; };
+        void() ClientDisconnect = {};
+        void() SetNewParms = {};
+        void() SetChangeParms = {};
+        void() worldspawn = {};
+        void() info_player_start = {};
+        """)?
+    std.sys.Fs.write("/room.bsp", collide.room_bytes(qcserver.WORLDSPAWN))?
+}
+
+/// The game after `bqagent` and these words, before the first command.
+priv fn opened(words: [str], manner: agent.Manner = agent.Manner {}) -> Player
+    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.tasks.Tasks, qcvm.Console, play.Printed }
+    fails { tool.CliError, cli.Usage, CodeFailed }
+{
+    let bytes = [std.text.into_bytes(word.clone()) for word in words]
+    cli.parse_versioned_bytes<Options>("bqagent", VERSION, bytes)?.open(manner)?
+}
+
+/// The answer without the player's place.
+priv fn Player.says(mut p: Player, line: str) -> Vec<str>
+    needs { std.sys.Clock, std.sys.Fs, std.tasks.Tasks, qcvm.Console, play.Printed } fails { engine.Error }
+{
+    let lines = p.hear(line)?.lines()
+    lines[0] = lines[0].split(", armour")[0].clone()
+    lines
+}
+
+priv const LIVE: [str; 3] = ["/room.bsp", "--live", "/mod"]
+priv const COMPILED: str = "code: progs.dat compiled, and the game goes on with it"
+priv const MISTAKE: str = "/mod/game.qc:3:41: error: unknown name `heath`"
+
+test "the command after a save goes by the new code, and a mistake leaves the old" provide { InMemory } {
+    write_mod("10")?
+    let p = opened(LIVE)?
+    assert p.says("step 1")? == ["tick 1, room: health 10", COMPILED]
+    assert p.says("step 1")? == ["tick 2, room: health 10"]
+    write_mod("20")?
+    assert p.says("step 1")? == ["tick 3, room: health 20", COMPILED]
+    write_mod("heath")?
+    assert p.says("step 1")?
+        == ["tick 4, room: health 20", "code: 1 mistake, so the game goes on with the old code", "  $MISTAKE"]
+    assert p.agent.ending() is .BadCode(_) && p.agent.mistakes() == [MISTAKE]
+    // It's told once.
+    assert p.says("step 1")? == ["tick 5, room: health 20"] && p.agent.ending() == .Done
+    write_mod("30")?
+    assert p.says("expect health == 20")? == ["ok: health is 20", COMPILED] && p.agent.mistakes().is_empty()
+    assert p.says("step 1")? == ["tick 6, room: health 30"]
+}
+
+test "new code starts without the fault of the old" provide { InMemory } {
+    write_mod("10")?
+    let p = opened(LIVE)?
+    let _ = p.says("step 1")?
+    write_mod("10", "world.think();")?
+    assert p.says("step 1")?
+        == ["tick 2, room: health 10", "  2: fault: called a function that doesn't exist", COMPILED]
+    // A mistake leaves the old code, and its fault.
+    write_mod("heath")?
+    let _ = p.says("step 1")?
+    assert p.agent.fault() is .Some(_)
+    write_mod("30")?
+    assert p.says("step 1")? == ["tick 4, room: health 30", COMPILED] && p.agent.fault() is .None
+}
+
+test "programs learn of a mistake in JSON" provide { InMemory } {
+    write_mod("10")?
+    let p = opened(LIVE, agent.Manner { is_json: true })?
+    let _ = p.hear("step 1")?
+    write_mod("heath")?
+    assert p.hear("fly")?.ends_with(
+        r#""code":{"compiled":[],"mistakes":[{"file":"/mod/game.qc","line":3,"column":41,"message":"unknown name `heath`"}],"warnings":[],"notes":[]}}"#,
+    )
+}
+
+test "a plan stops at code that doesn't compile, but still looks" provide { InMemory } {
+    write_mod("10")?
+    let p = opened(LIVE)?
+    let _ = p.hear("step 1")?
+    write_mod("heath")?
+    let .Text(answer) = follow(mut p, "step 1\nstep 5\ninventory")?.content[0] else { assert false }
+    assert answer.contains("\n  $MISTAKE\n> inventory\ntick 2, ") && answer.ends_with("\nnot done: step 5")
+}
+
+test "a script fails with 5 if the code has mistakes, and so does a game that can't start" provide { InMemory } {
+    write_mod("10")?
+    std.sys.write_text("/test.txt", "step 1\nexpect health == 10")?
+    let line = "/room.bsp --live /mod --script /test.txt"
+    assert enter(line) == 0
+    write_mod("heath")?
+    assert enter(line) == CODE_FAILED && enter("/room.bsp --live /mod") == CODE_FAILED
+    // There's an older program to play here, but a script would test the wrong one.
+    std.sys.Fs.write("/progs.dat", qcserver.game_program(.WithPlayers).finish())?
+    assert enter("$line --program /progs.dat") == CODE_FAILED
+    std.sys.Stdio.Capture.feed_text("step 1\n")
+    assert enter("/room.bsp --live /mod --program /progs.dat") == CODE_FAILED
+    assert std.sys.Stdio.Capture.stderr_text()?.ends_with("\nbqagent: the code still has mistakes: $MISTAKE\n")
+}
+
+test "do live starts and ends it in the middle of a game" provide { InMemory } {
+    write_mod("10")?
+    std.sys.Fs.write("/progs.dat", qcserver.game_program(.WithPlayers).finish())?
+    let p = opened(["/room.bsp", "--program", "/progs.dat"])?
+    let _ = p.hear("do live /mod")?
+    assert p.says("step 1")? == ["tick 1, room: health 10", COMPILED]
+    let _ = p.hear("do live off")?
+    write_mod("20")?
+    assert p.says("step 1")? == ["tick 2, room: health 10"]
+}

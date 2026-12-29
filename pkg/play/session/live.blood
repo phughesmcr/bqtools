@@ -1,7 +1,8 @@
 /// Live QuakeC: the game goes on with the code that somebody saves while it runs.
 ///
 /// An app has a task run `live.work`, and calls `Session.go_on_live` before each frame. That tells the task what to
-/// watch, and takes what it has compiled. `Round.note_shown` after a picture says how long all of it took.
+/// watch, and takes what it has compiled. `Round.note_shown` after a picture says how long all of it took. An app that
+/// compiles between two frames calls `Round.take_order` and `Session.renew` instead.
 namespace play
 
 /// The programs of the game that the player is writing.
@@ -12,9 +13,22 @@ priv struct Workshop {
     /// The newest programs, while there's no game here that could go on with them.
     waiting: Option<engine.Draft> = .None
     /// What's wrong with the newest, for as long as it is.
-    mistakes: Vec<str> = []
+    mistakes: Vec<engine.Remark> = []
+    renewal: Renewal = Renewal {}
     /// What to tell the player after the next picture.
     news: Option<News> = .None
+}
+
+/// What has come of the newest programs, for an app that `tells_code`.
+@derive(std.Default)
+pub struct Renewal {
+    /// The files of those that the game goes on with.
+    pub files: Vec<str> = []
+    /// What's wrong with the others.
+    pub mistakes: Vec<engine.Remark> = []
+    pub warnings: Vec<engine.Remark> = []
+    /// What else is worth a word to the author, such as a monster whose next function is gone.
+    pub notes: Vec<str> = []
 }
 
 /// Programs that the game goes on with, and that no picture has shown yet. The times are in seconds.
@@ -54,9 +68,23 @@ pub fn Round.choose_live(mut r: Round, line: console.Line, now: f64) needs { std
 pub fn Session.go_on_live(
     mut s: Session, orders: std.sync.Channel<Option<engine.Order>>, drafts: std.sync.Channel<engine.Draft>, now: f64
 ) -> bool needs { std.sys.Fs, qcvm.Console } {
+    slot.change(mut s.round.workshop) { mut workshop => workshop.order.send(orders) }
+    s.renew(drafts.try_recv().ok(), now)
+}
+
+/// What the player has asked to have compiled since the last call.
+pub fn Round.take_order(mut r: Round) -> engine.Pending {
+    let order = engine.Pending.Idle
+    slot.change(mut r.workshop) { mut workshop => order = std.mem.replace(mut workshop.order, .Idle) }
+    order
+}
+
+/// Goes on with the newest programs, if there are any, or with those that had to wait until now. Returns whether there's
+/// anything new to see.
+pub fn Session.renew(mut s: Session, move draft: Option<engine.Draft>, now: f64) -> bool
+    needs { std.sys.Fs, qcvm.Console }
+{
     let .Some(workshop) = s.round.workshop.take() else { return false }
-    workshop.order.send(orders)
-    let draft: Option<engine.Draft> = drafts.try_recv().ok()
     // One of those that the player has turned away from can still come in.
     if draft is .Some(newest) && workshop.name != .Some(newest.name.clone()) { draft = .None }
     let older: Option<engine.Draft> = if draft is .Some(_) { workshop.waiting.take() } else { .None }
@@ -89,39 +117,55 @@ fn Session.take_draft(mut s: Session, draft: engine.Draft, now: f64) needs { std
 /// Tells the player what the compiler says of a draft, whatever the game does meanwhile. Returns whether there's
 /// anything new to see.
 priv fn Round.tell_mistakes(mut r: Round, draft: engine.Draft, now: f64) -> bool {
-    for text in draft.warnings { r.note(lettering.readable(text)) }
+    for warning in draft.warnings { r.note_code(warning.shown) }
     let is_new = !draft.mistakes.is_empty()
     slot.change(mut r.workshop) { mut workshop =>
         is_new = is_new || !workshop.mistakes.is_empty()
         workshop.mistakes = []
+        workshop.renewal = Renewal { warnings: draft.warnings.clone() }
     }
     r.add_mistakes(draft.mistakes, draft.programs.is_empty(), now)
     is_new
 }
 
 /// Shows these mistakes, besides those that show already. `is_as_it_was` says that nothing came of the draft.
-priv fn Round.add_mistakes(mut r: Round, mistakes: [str], is_as_it_was: bool, now: f64) {
+priv fn Round.add_mistakes(mut r: Round, mistakes: Vec<engine.Remark>, is_as_it_was: bool, now: f64) {
     if mistakes.is_empty() { return }
-    for text in mistakes { r.note(lettering.readable(text)) }
+    slot.change(mut r.workshop) { mut workshop =>
+        workshop.mistakes.append_cloned(mistakes)
+        workshop.renewal.mistakes.append_cloned(mistakes)
+    }
+    for mistake in mistakes { r.note_code(mistake.shown) }
+    if r.app.tells_code { return }
     let end = if is_as_it_was { ", so the game goes on as it was" } else { "" }
     r.say("${several(mistakes.len(), "mistake")} in the code$end", now)
-    slot.change(mut r.workshop) { mut workshop => workshop.mistakes.append_move(mistakes.to_vec()) }
+}
+
+/// Puts something about the code into the console, unless the app tells it.
+priv fn Round.note_code(mut r: Round, text: str) {
+    if !r.app.tells_code { r.note(lettering.readable(text)) }
+}
+
+/// What has come of the newest programs since the last call.
+pub fn Round.take_renewal(mut r: Round) -> Renewal {
+    let renewal = Renewal {}
+    slot.change(mut r.workshop) { mut workshop => renewal = std.mem.take(mut workshop.renewal) }
+    renewal
 }
 
 /// Goes on with the programs of a draft, and tells the player if the game can't.
 priv fn Session.adopt_draft(mut s: Session, draft: engine.Draft, now: f64) needs { std.sys.Fs, qcvm.Console } {
     let began = std.perf.now_ns()
     let files: Vec<str> = []
-    let mistakes: Vec<str> = []
+    let mistakes: Vec<engine.Remark> = []
     for made in draft.programs {
         if draft.is_for_another_engine(made.file) {
-            let why = "${made.file} is for another engine, so nothing changes here"
-            s.round.note(lettering.readable(why))
+            s.round.add_note("${made.file} is for another engine, so nothing changes here")
             continue
         }
         try { s.go_on_with(made, now)? } catch {
             error => {
-                mistakes.push("${made.file}: ${error.message()}")
+                mistakes.push(engine.Remark.said("${made.file}: ${error.message()}"))
                 continue
             }
         }
@@ -129,9 +173,20 @@ priv fn Session.adopt_draft(mut s: Session, draft: engine.Draft, now: f64) needs
     }
     s.round.add_mistakes(mistakes, files.is_empty(), now)
     if files.is_empty() { return }
+    // What went wrong in the old code says nothing of the new.
+    s.round.fault = .None
     let news =
         News { files, compiled: draft.took, moved: (std.perf.now_ns() - began).to_f64() / 1e9, saved: draft.saved }
-    slot.change(mut s.round.workshop) { mut workshop => workshop.news = .Some(news.clone()) }
+    slot.change(mut s.round.workshop) { mut workshop =>
+        workshop.renewal.files.append_cloned(news.files)
+        workshop.news = .Some(news.clone())
+    }
+}
+
+/// Tells the author what has become of something in the game.
+priv fn Round.add_note(mut r: Round, text: str) {
+    r.note_code(text)
+    slot.change(mut r.workshop) { mut workshop => workshop.renewal.notes.push(text.clone()) }
 }
 
 /// Has the part of the game that a program is for go on with it.
@@ -146,9 +201,7 @@ priv fn Session.go_on_with(mut s: Session, made: engine.Made, now: f64)
     if file == PLAYERS_PROGRAM {
         s.round.game.keep_draft(file, made.program.clone())
     } else {
-        for note in s.round.game.adopt(made.program.clone())? {
-            s.round.note(lettering.readable(note))
-        }
+        for note in s.round.game.adopt(made.program.clone())? { s.round.add_note(note) }
     }
     if s.round.has_level() { s.in_turn { mut one => one.camera.renew_program(mut one.round, now) } }
 }
@@ -168,11 +221,16 @@ pub fn Round.note_shown(mut r: Round, now: f64) {
     r.say(lettering.readable(text), now)
 }
 
+/// What's wrong with the newest programs, for as long as it is.
+pub fn Round.mistakes(r: Round) -> Vec<engine.Remark> {
+    if r.workshop is .Some(workshop) { workshop.mistakes.clone() } else { [] }
+}
+
 /// What's wrong with the newest programs, in two lines at most, for a corner of the screen.
 pub fn Round.live_mistakes(r: Round) -> Vec<str> {
     let .Some(workshop) = r.workshop else { return [] }
     if workshop.mistakes.is_empty() { return [] }
-    let text = workshop.mistakes[0].split("\n")[0].clone()
+    let text = workshop.mistakes[0].shown.split("\n")[0].clone()
     // The name of the file says enough without its folder.
     let place = text.split(": ")[0].clone()
     if (try place.rfind("/")) is .Ok(slash) { text = text[slash + 1..].clone() }

@@ -10,11 +10,17 @@ priv const GAME_FAILED: u8 = 3
 /// The exit status if an `expect` or a `wait` failed, or another line of a script.
 priv const CHECK_FAILED: u8 = 4
 
+/// The exit status if the code that `--live` names has mistakes, so that there's nothing to play or to test.
+priv const CODE_FAILED: u8 = 5
+
 /// The game can't go on.
 priv struct GameFailed { why: str }
 
 /// The game went on, but not as it should have.
 priv struct CheckFailed { why: str }
+
+/// The code that somebody is writing doesn't compile.
+priv struct CodeFailed { why: str }
 
 /// Plays Quake for an agent, a script or a test, headless. It has no AI of its own.
 @derive(cli.Command)
@@ -40,9 +46,11 @@ priv struct CheckFailed { why: str }
           picture FILE.png           writes what you see into this file
           save NAME, load NAME       keeps the game in memory, and goes back to it
         Time passes only with step, go and wait, and the same commands give the same game.
+        With --live, a file of the game's code that you've saved counts from the next command on. The answer says so, or
+        what's wrong with it.
         """,
 )
-priv struct Options {
+struct Options {
     start: play.Options
     @cli.Command(help: "answer in JSON, a line each, for programs") json: bool
     @cli.Command(conflicts: "json", help: "be a server of the Model Context Protocol, for agents that have one") mcp: bool
@@ -53,28 +61,45 @@ priv struct Options {
     @cli.Command(value_name: "N", help: "other random numbers than usual") seed: Option<u64>
 }
 
-/// Plays until there are no more commands or the game is over.
-priv fn Options.run(o: Options) needs {
-    std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.tasks.Tasks, qcvm.Console, play.Printed
-} fails { tool.CliError, cli.Usage, std.sys.IoError, GameFailed, CheckFailed } {
-    let script: Option<Script> = if o.script is .Some(path) { .Some(read_script(path)?) } else { .None }
+/// Starts the game, with the code of `--live` as it is now.
+fn Options.open(o: Options, manner: agent.Manner) -> Player needs {
+    std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.tasks.Tasks, qcvm.Console, play.Printed
+} fails { tool.CliError, cli.Usage, CodeFailed } {
+    let (watch, draft) = live.start_if_any(o.start.live) catch {
+        qcc.NoRecipe { why } => fail cli.refuse("error: --live: $why")
+    }
+    let is_broken = draft is .Some(draft) && draft.programs.is_empty()
     let wish = play.Wish {
+        draft
         random: qcvm.Random.from_state(o.seed ?? 1)
         ..o.start.wish(agent.app(VERSION), (try std.sys.Process.self_path()).ok())
     }
+    let started = agent.Agent.start(wish, manner) catch {
+        play.CantStart { why } => if is_broken { fail CodeFailed { why } } else { fail tool.CliError { why } }
+    }
+    Player { agent: started, watch }
+}
+
+/// Plays until there are no more commands or the game is over.
+priv fn Options.run(o: Options) needs {
+    std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.tasks.Tasks, qcvm.Console, play.Printed
+} fails { tool.CliError, cli.Usage, std.sys.IoError, GameFailed, CheckFailed, CodeFailed } {
+    let script: Option<Script> = if o.script is .Some(path) { .Some(read_script(path)?) } else { .None }
     let manner = agent.Manner { knows_all: o.all, is_json: o.json }
-    let player = agent.Agent.start(wish, manner) catch { play.CantStart { why } => fail tool.CliError { why } }
+    let player = o.open(manner)?
     if o.mcp { return serve(mut player)? }
     say(agent.hello(tool.VERSION, manner))?
     if script is .Some(script) { return script.run(mut player, !o.json)? }
     let failures: u64 = 0
     let heard = std.bytes.Bytes.new()
-    while !player.is_over() {
+    while !player.agent.is_over() {
         let .Some(line) = next_line(mut heard)? else { break }
         if agent.is_silent(line) { continue }
         say(player.hear(line) catch { error => fail GameFailed { why: error.message() } })?
-        if player.ending() is .Failed(_) { failures += 1 }
+        if player.agent.ending() is .Failed(_) { failures += 1 }
     }
+    let mistakes = player.agent.mistakes()
+    if !mistakes.is_empty() { fail CodeFailed { why: "the code still has mistakes: ${mistakes[0]}" } }
     if failures > 0 { fail CheckFailed { why: "$failures of the checks failed" } }
 }
 
@@ -96,9 +121,9 @@ priv fn next_line(mut heard: std.bytes.Bytes) -> Option<str> needs { std.sys.Std
 }
 
 /// Plays, and returns 0 if all went well, 1 if it couldn't start, 2 if the command line or the script makes no sense, 3
-/// if the game's program stopped with an error, and 4 if a check failed.
+/// if the game's program stopped with an error, 4 if a check failed, and 5 if the code of `--live` has mistakes.
 priv fn finish(words: [std.bytes.Bytes]) -> u8 needs {
-    std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.tasks.Tasks, qcvm.Console, play.Printed
+    std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.tasks.Tasks, qcvm.Console, play.Printed
 } {
     try {
         cli.parse_versioned_bytes<Options>("bqagent", VERSION, play.plain_arguments(words))?.run()?
@@ -106,6 +131,7 @@ priv fn finish(words: [std.bytes.Bytes]) -> u8 needs {
     } catch {
         GameFailed { why } => complain(GAME_FAILED, why)
         CheckFailed { why } => complain(CHECK_FAILED, why)
+        CodeFailed { why } => complain(CODE_FAILED, why)
         e => cli.report((move e).into_usage("bqagent"))
     }
 }
