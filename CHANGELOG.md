@@ -9,6 +9,7 @@ A version of repairs.
 **For players.**
 
 - With `noclip`, the beam of your lightning gun still shows when you're inside a wall or outside the level, and so do explosions and sparks.
+- While a level loads, a server can't fill your memory any more with the names of teams and skins or with a level's rules. They count against the 32 MB that may wait.
 
 **For mappers.**
 
