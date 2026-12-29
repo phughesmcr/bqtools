@@ -1,6 +1,6 @@
 # keys
 
-A key, whatever kind of screen it comes from, and which of them are down.
+The keys of any screen and keyboard: what they're called, and which of them are down.
 
 ```rust
 let keyboard = keys.Keyboard.new(.Told)
@@ -14,4 +14,6 @@ A `Stroke` is what happens to a key: down, again, up, or all up when the keys go
 
 Most terminals don't say when a key goes up, and only send its letter again and again. With `.Guessed`, a key counts as down until its letters stop. `next_release` says when to look again if nothing more comes.
 
-The names are those of [console](../console/README.md), which also knows what each key is bound to. A time is any clock in seconds that only goes forward.
+[names.blood](names.blood) has the names of Quake's and FTEQW's configs. `keys.name_of("K_uparrow")` is `UPARROW`, and `keys.name_of("ctrl+X")` is `CTRL+x`. [console](../console/README.md) knows what each one is bound to.
+
+A time is any clock in seconds that only goes forward.
