@@ -44,6 +44,7 @@ What each package is for. They're in [pkg/](../../pkg/), and each has a README w
 
 | | |
 |---|---|
+| [scene](../../pkg/scene/README.md) | Has all that a player sees in a level, at any time between two frames |
 | [render](../../pkg/render/README.md) | Draws a level in software, on every core |
 | [strokes](../../pkg/strokes/README.md) | Prepares the same picture for any graphics card |
 | [metal](../../pkg/metal/README.md) | Draws with the graphics card of a Mac, with Metal |

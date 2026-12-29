@@ -1,0 +1,42 @@
+# scene
+
+A level as its player sees it: the monsters on their way between two frames of the game, the weapon in the hand, the sparks, the lamps and the weather. It follows a game from [qcserver](../qcserver/README.md), or one that [visit](../visit/README.md) hears about, and has [render](../render/README.md) draw it. It knows nothing of keys, menus or settings. [play](../play/README.md) adds those.
+
+```text
+provide { std.sys.Host, std.tasks.PoolTasks } {
+    // Reads the level that a game is on, with its models, its textures and whatever a mod has in their place.
+    let scenery = scene.Scenery.load(game)?
+    let stage = scene.Stage.new(scenery, player, view, game.server.lasting_events())
+    let picture = render.Picture.new(1280, 720)
+
+    // After each frame of the game: what there is to see now, and what has happened.
+    stage.see(view, events, scene.Kick {}, qcserver.FRAME, now)
+
+    // As often as the screen likes, at any time between two frames.
+    let gaze = scene.Gaze { angles, is_still: false, shows_weapon: true, fov: 90.0, pixel_aspect: 1.0 }
+    stage.draw(gaze, [], now, mut picture)
+}
+```
+
+`stage.list` takes the same and draws nothing. It makes a list for a graphics card, which [strokes](../strokes/README.md) prepares.
+
+`now` is any clock in seconds that only goes forward. Nothing here reads one, so the tests ask for a picture at any time they like.
+
+## Where things are
+
+| | |
+|---|---|
+| [stage](stage/stage.blood) | What stands where at any time: the eye, the hand, a camera behind the player, and how much of it all the player wants to see |
+| [scenery](scenery/scenery.blood) | What it looks like: textures and models, pictures that replace them, skins, the sky, and boxes for models that aren't there |
+| [effects](effects/actors.blood) | What moves by itself between two frames: monsters, beams, explosions and flashes |
+| [hexen](hexen/effects.blood) | What only Hexen II has, such as rain, rubble and glowing hands |
+
+## From one level to the next
+
+Most models are in both levels. `scenery.troupe()` has them, and `Scenery.load(game, taste, troupe)` reads only the rest. It reads all of them again if one of their files has changed, or if the player wants them differently.
+
+`Scenery.ready` does the same and also makes every texture that a graphics card will ask for. It needs nothing of the stage, so a task can do it while the last level still shows.
+
+## Differences
+
+Those from other engines are [with play's](../play/README.md#differences).

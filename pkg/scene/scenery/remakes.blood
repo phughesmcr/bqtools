@@ -1,0 +1,156 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Follows gl_model.c in Ironwail. Copyright id Software and others: see COPYRIGHT.
+
+/// Finds the newer models that the rerelease of Quake and some mods have for monsters and items, and their skins.
+namespace scene
+
+/// How many pictures a skin can have that take turns.
+priv const MOST_TURNS: u64 = 4
+
+/// The files of the newer model that can stand for `progs/ogre.mdl`: its net, and how it moves.
+priv fn remake_files(name: str) -> Option<[str; 2]> {
+    let .Some(stem) = (try std.text.strip_suffix(name, ".mdl")).ok() else { return .None }
+    .Some(["$stem.md5mesh", "$stem.md5anim"])
+}
+
+/// The one that a mod can have instead, as some made for FTEQW do: `progs/ogre.md3`.
+priv fn md3_for(name: str) -> str { "${std.text.strip_suffix(name, ".mdl") ?? name}.md3" }
+
+/// The newer model, if there's a good one. It has to come from the same game as the old
+/// one, or from one that builds on it:
+/// a mod's own monster isn't to look like that of the game below it. As in FTEQW, an `.md3` comes first.
+priv fn remake_of(name: str, old: models.Model, files: disk.Files) -> Option<models.Remake> {
+    let parts = remake_files(name)?
+    if remake_file(name, md3_for(name), files) is .Some(file) && (try models.Remake.from_md3(file, old)) is .Ok(remake)
+    {
+        return .Some(remake)
+    }
+    (try models.Remake.from_bytes(remake_file(name, parts[0], files)?, remake_file(name, parts[1], files)?, old)).ok()
+}
+
+/// A file of it, if it's from no older game than the model `name`.
+priv fn remake_file(name: str, part: str, files: disk.Files) -> Option<[u8]> from { files } {
+    if files.folders.lookup(part)? > files.folders.lookup(name)? { return .None }
+    .Some(files.bytes.get_view(part)?.view_of())
+}
+
+/// Gives newer models the skins that files beside them have. The number of the first
+/// file that isn't there says how many.
+priv fn with_skins(
+    game: engine.Game, names: [str], move list: Vec<Draft>, mut sources: Sources
+) -> Vec<Draft> needs { std.sys.Fs } {
+    let wanted: Vec<str> = []
+    for i in 0..names.len() {
+        let .Figure(m, remake) = list[i] else { continue }
+        if !m.picture_names.is_empty() { wanted.push(names[i].clone()) }
+        if remake is .Some(remake) && !remake.model.picture_names.is_empty() { wanted.push(md3_for(names[i])) }
+    }
+    if wanted.is_empty() { return list }
+    let all: Set<str> = Set.new()
+    for name in wanted {
+        for skin in 0..models.MOST_SKINS {
+            for file in models.skin_files(name, skin) { let _ = all.insert(file.clone()) }
+        }
+    }
+    let files = game.read_files(all.items_view())
+    sources.note(all.items_view(), files)
+    let dressed: Vec<Draft> = []
+    for draft in move list {
+        let name = names[dressed.len()]
+        dressed.push(match move draft {
+            .Figure(old, remake) => {
+                let model = old
+                model.add_skins(skins_in(files, name))
+                .Figure(model, remake.map { move remake =>
+                    let newer = remake
+                    newer.model.add_skins(skins_in(files, md3_for(name)))
+                    newer
+                })
+            }
+            .Part(number) => .Part(number)
+            .Boxes(level) => .Boxes(level)
+            .Picture(sprite) => .Picture(sprite)
+            .Missing => .Missing
+            .Damaged(why) => .Damaged(why)
+        })
+    }
+    dressed
+}
+
+priv fn skins_in(files: disk.Files, name: str) -> Vec<[u8]> from { files } {
+    let found: Vec<[u8]> = []
+    for skin in 0..models.MOST_SKINS {
+        let places = models.skin_files(name, skin)
+        let file = if files.bytes.contains(places[0]) { places[0] } else { places[1] }
+        let .Some(bytes) = files.bytes.get_view(file) else { break }
+        found.push(bytes.view_of())
+    }
+    found
+}
+
+/// Where the skins are of the newer model for `name`: `progs/ogre_00_00` has the first picture of the first one. Each
+/// has room for `MOST_TURNS`.
+fn PictureNames.from_remake(name: str, remake: models.Remake, skin_count: u64) -> PictureNames {
+    let .Some(skin) = remake.skin else { return PictureNames.from_model(md3_for(name), remake.model) }
+    PictureNames { places: [
+        ["progs/${skin}_${two_digits(i / MOST_TURNS)}_${two_digits(i % MOST_TURNS)}"]
+        for i in 0..skin_count * MOST_TURNS
+    ] }
+}
+
+priv fn two_digits(number: u64) -> str {
+    let text = ""
+    std.text.push_u64_pad_start(mut text, number, 2, std.text.Char('0'))
+    text
+}
+
+/// The files with those skins whose colours are numbers in the palette. The others are in the album.
+priv fn lumps_of(names: PictureNames) -> Vec<str> {
+    ["${places[0]}.lmp" for places in names.places if !places.is_empty()]
+}
+
+/// A model with its skins on. The paintings and the reliefs are by the numbers of its pictures.
+priv struct Worn {
+    model: models.Model
+    paintings: Map<u32, render.Painting>
+    reliefs: Map<u32, render.Relief>
+}
+
+/// The newer model for `name`, or nothing if it has no skin.
+priv fn worn(name: str, move r: models.Remake, skin_count: u64, lumps: disk.Files, album: Album) -> Option<Worn> {
+    let names = PictureNames.from_remake(name, r, skin_count)
+    let (found, carved) = (album.paintings(names), album.reliefs(names))
+    if r.skin is .None {
+        return if found.is_empty() { .None } else { .Some(Worn { model: r.model, paintings: found, reliefs: carved }) }
+    }
+    let files = lumps_of(names)
+    let (painted, reliefs): (Map<u32, render.Painting>, Map<u32, render.Relief>) = (Map.new(), Map.new())
+    let skins: Vec<Vec<Vec<u8>>> = []
+    let size: Option<(u32, u32)> = .None
+    let count: u32 = 0
+    for skin in 0..skin_count {
+        let turns: Vec<Vec<u8>> = []
+        for i in skin * MOST_TURNS..(skin + 1) * MOST_TURNS {
+            if found.remove(i.to_u32()) is .Some(painting) && painting.is_whole() {
+                size = .Some(size ?? (painting.picture.w, painting.picture.h))
+                painted.insert(count, painting)
+                turns.push([])
+            } else {
+                let .Some(lump) = lumps.bytes.get_view(files[i]) else { break }
+                let .Some(picture) = wad.Picture.from_bytes(lump.view_of()) else { break }
+                let own = (picture.width, picture.height)
+                if (size ?? own) != own { break }
+                size = .Some(own)
+                turns.push(picture.texels.to_vec())
+            }
+            if carved.remove(i.to_u32()) is .Some(relief) { reliefs.insert(count, relief) }
+            count += 1
+        }
+        if turns.is_empty() { break }
+        skins.push(move turns)
+    }
+    let (width, height) = size?
+    let model = r.model
+    model.wear(width, height, move skins)
+    .Some(Worn { model, paintings: painted, reliefs })
+}

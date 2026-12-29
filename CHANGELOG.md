@@ -16,7 +16,7 @@ A version of repairs.
 
 **For those who build it.**
 
-- bqtools is written for Blood 0.0.26 now.
+- bqtools is written for Blood 0.0.26 now. How a level looks to its player is a package of its own, [scene](pkg/scene/README.md), apart from the keys, menus and settings of [play](pkg/play/README.md).
 
 ## 0.1.1
 

@@ -1,0 +1,553 @@
+/// A level as you see it from the inside, with all that goes on in it.
+///
+/// It takes in each frame of the game once, and can draw what is between two of them as
+/// often as the screen can show it.
+namespace scene
+
+/// How long the sky, liquids and flames stay as they are at least while the player stands still, in seconds. With 72
+/// frames a second they change in every third one, as often as the pictures of a film.
+priv const FLOWS_EVERY: f64 = 0.035
+
+/// The colour of the way through a hole: a red that shines.
+priv const LEAK_COLOUR: u8 = 251
+
+/// How many things that stay where they are a level can have. A server elsewhere could send them without end.
+pub const MOST_FIXTURES: u64 = 8192
+
+pub struct Stage {
+    pub scenery: Scenery
+    priv player: qcvm.Entity
+    priv clock: Clock
+    eyes: Eyes
+    priv hand: Hand = Hand {}
+    actors: Vec<Actor> = []
+    priv blazes: Vec<Blaze> = []
+    priv dust: particles.Particles
+    /// The dots along the way through a hole in the level, for a mapper.
+    leak: Vec<vec.Vec3> = []
+    /// Up to when the particles have moved, in the game's time.
+    time: f64
+    priv random: std.rand.Rng = std.rand.seeded(1)
+    priv fixtures: Vec<Standing> = []
+    /// What goes on in Hexen II besides.
+    priv spectacle: Spectacle = Spectacle {}
+    /// The time that liquids and flickering lights show, and whether a frame has come since.
+    priv flow_time: f64
+    priv is_new: bool = true
+    /// What to draw, kept from frame to frame.
+    scene: render.Scene
+    /// The entity that the player sees from. It only shows if a camera follows it.
+    priv camera: qcvm.Entity
+    is_followed: bool = false
+    /// What the player wanted to see of it last, and how.
+    priv manner: Manner = Manner {}
+    /// How much there was in the last picture, for a player who wants to know.
+    tally: Option<render.Tally> = .None
+    /// The picture of a view that doesn't fill the window.
+    aside: render.Picture = render.Picture.new(0, 0)
+}
+
+/// A torch or something else that the game has handed over for good.
+priv struct Standing {
+    /// Its `age` is what it's ahead of the others, so that they don't flicker in step.
+    thing: render.Thing
+    /// The name of its model.
+    model: str
+    costume: Costume
+    looks: qcserver.Looks
+}
+
+/// A level where the player sees `view` now. `lasting` is what has happened in it and still counts:
+/// `qcserver.Server.lasting_events`.
+pub fn Stage.new(move scenery: Scenery, player: qcvm.Entity, view: qcserver.View, lasting: [qcserver.Event]) -> Stage {
+    let eyes = Eyes.new(view, player, view.time)
+    let scene = render.Scene { camera: render.Camera { eye: vec.ZERO, angles: vec.ZERO } }
+    let dust = if scenery.is_hexen { particles.Particles.for_hexen(1) } else { particles.Particles.new(1) }
+    let s = Stage {
+        scenery,
+        player,
+        clock: Clock.new(view.time),
+        eyes,
+        dust,
+        time: view.time,
+        flow_time: view.time,
+        scene,
+        camera: view.camera.entity,
+    }
+    for event in lasting { s.hear(event) }
+    s.hand.see(view.status, view.time)
+    follow(mut s.actors, view.things, view.time, view.time)
+    s
+}
+
+/// Takes in what happened in a frame, and how everything is after it. The screen gets there in `takes` seconds. A hit
+/// throws the player's head as `kick` says.
+pub fn Stage.see(mut s: Stage, view: qcserver.View, events: [qcserver.Event], kick: Kick, takes: f64, now: f64) {
+    s.go_on(now)
+    for event in events {
+        s.hear(event)
+        if event is .Damage { client, taken, saved, from } && client == s.player {
+            s.eyes.hit(view, s.player, taken, saved, from, kick, s.time)
+        }
+    }
+    s.eyes.see(view, s.player, s.time)
+    let fires = view.things.any { thing =>
+        thing.entity == view.camera.entity && thing.effects & qcserver.EF_MUZZLEFLASH != 0
+    }
+    s.hand.see(view.status, s.time, fires)
+    follow(mut s.actors, view.things, s.time, view.time, s.manner.has_smooth_steps)
+    for thing in view.things {
+        if thing.effects & qcserver.EF_MUZZLEFLASH != 0 && thing.placing != .InHand { s.fire(thing) }
+    }
+    s.camera = view.camera.entity
+    s.is_new = true
+    s.clock.go(view.time, now, takes)
+}
+
+/// Shows what happened between two frames of the game.
+fn Stage.hear_all(mut s: Stage, events: [qcserver.Event]) { for event in events { s.hear(event) } }
+
+priv fn Stage.hear(mut s: Stage, event: qcserver.Event) {
+    match event {
+        .LightStyle { style, pattern } => {
+            let missing = std.u64.saturating_sub(style + 1, s.scene.light_styles.len())
+            s.scene.light_styles.append_move(Vec.filled(missing, []))
+            s.scene.light_styles[style] = pattern.clone()
+        }
+        .Static { model, frame, skin, origin, angles, looks, .. } => {
+            if s.fixtures.len() == MOST_FIXTURES { return }
+            let .Some(costume) = s.scenery.costume(model) else { return }
+            let age = s.random.below(100).to_f32() / 10.0
+            let thing = render.Thing {
+                shape: costume.shape, place: origin, angles,
+                frame: frame.to_u32(), skin: skin.to_u32(), age,
+                glows: costume.glows || looks.glows, scale: looks.scale,
+                strength: looks.strength, adds: looks.adds, tint: as_tint(looks.tint),
+            }
+            s.fixtures.push(Standing { thing, model: model.clone(), costume, looks })
+        }
+        .Hexen { to, what } => if to.reaches(s.player) {
+            let home: Option<vec.Vec3> = if what is .Stream(stream) { s.pose_of(stream.entity) } else { .None }
+            s.spectacle.hear(what, home, s.scenery, mut s.dust, s.time)
+        }
+        _ => {
+            scatter(mut s.dust, event)
+            if Blaze.from_event(event, s.time) is .Some(blaze) {
+                s.blazes.push(if s.scenery.is_hexen { blaze.in_hexen() } else { blaze })
+            }
+        }
+    }
+}
+
+/// Lights up a shot, in place of the last one by the same shooter.
+priv fn Stage.fire(mut s: Stage, shooter: qcserver.Thing) {
+    s.blazes.retain { blaze => blaze.gun != .Some(shooter.entity) }
+    let blaze = Blaze.from_shot(shooter, mut s.random, s.time)
+    s.blazes.push(if s.scenery.is_hexen { blaze.in_hexen() } else { blaze })
+}
+
+/// Lets time pass for the particles, and has whatever flies leave more of them behind.
+pub fn Stage.go_on(mut s: Stage, now: f64) {
+    let time = s.clock.at(now)
+    let passed = time - s.time
+    s.dust.advance(passed)
+    s.time = time
+    s.blazes.retain { blaze => blaze.at(time) is .Some(_) }
+    for actor in mut s.actors {
+        if actor.is_held() { continue }
+        let .Some(id) = actor.thing.model else { continue }
+        let .Some(costume) = s.scenery.costume_of(id) else { continue }
+        if costume.trail != .None { actor.leave_trail(costume.trail, mut s.dust, time) }
+        if actor.thing.effects & qcserver.EF_BRIGHTFIELD != 0 { s.dust.shell(actor.motion.at(time).place) }
+        if actor.thing.effects & qcserver.EF_DARKFIELD != 0 && passed > 0.0 {
+            s.dust.darken(actor.motion.at(time).place)
+        }
+    }
+    s.spectacle.go_on(s.scenery, mut s.dust, s.scene.camera.eye, time)
+}
+
+/// A camera that an app puts anywhere in the level.
+@derive(Copy)
+pub struct Lens {
+    pub pose: Pose
+    /// How many degrees a picture of 4 by 3 shows from left to right.
+    pub fov: f32 = 90.0
+}
+
+/// How the player looks at it.
+pub struct Gaze {
+    /// Where the player's head points.
+    pub angles: vec.Vec3
+    /// Whether the player only looks on, as at the end of a level.
+    pub is_still: bool
+    /// The camera that follows the player, for somebody who wants one.
+    pub chase: Option<Chase> = .None
+    /// Where the app's own camera is, if it has one.
+    pub camera: Option<Pose> = .None
+    /// Whether the weapon in hand shows.
+    pub shows_weapon: bool
+    /// How the weapon is held, and how the view goes along with the player.
+    pub grip: Grip = Grip {}
+    pub gait: Gait = Gait {}
+    pub manner: Manner = Manner {}
+    /// Boxes to draw around things.
+    pub boxes: Vec<qcserver.Bulk> = []
+    /// Whether textures are sharp or smooth.
+    pub mode: render.TextureMode = render.SHARP
+    pub fov: f32
+    /// Whether that's for a picture of 4 by 3, so that a wider one shows more at its sides.
+    /// If not, it's all that any shows.
+    pub adapts: bool = true
+    /// How far the camera is moved ahead, to the right and up.
+    pub shift: vec.Vec3 = vec.ZERO
+    /// How wide a pixel is, if it's 1 high.
+    pub pixel_aspect: f32
+    /// How much liquids hide of what's behind them, and fog of the sky, where the level doesn't say.
+    pub liquids: render.Liquids = render.Liquids {}
+    pub sky_fog: f32 = 0.5
+    /// The player's own body, if somebody knows better where that is than the last frame did.
+    pub body: Option<OwnBody> = .None
+}
+
+/// Draws how it all looks now, with these bolts, and returns whether the picture didn't show that already.
+pub fn Stage.draw(mut s: Stage, gaze: Gaze, bolts: [Bolt], now: f64, mut to: render.Picture) -> bool
+    needs { std.tasks.Tasks }
+{
+    s.set_scene(gaze, bolts, now, to.width(), to.height())
+    let is_new = s.scenery.renderer.renew(s.scenery.world, s.scene, mut to)
+    for i in 0..s.actors.len() {
+        s.actors[i].is_hidden = !s.may_show(s.actors[i]) { low, high => s.scenery.renderer.may_show(to, low, high) }
+    }
+    is_new
+}
+
+/// Lists how it all looks now for another renderer than ours, in a picture of that size. The
+/// same list serves for all frames.
+pub fn Stage.list(mut s: Stage, gaze: Gaze, bolts: [Bolt], now: f64, width: u64, height: u64, mut to: render.Listing) {
+    s.set_scene(gaze, bolts, now, width, height)
+    s.scenery.renderer.list(s.scenery.world, s.scene, width, height, mut to)
+    // Only the other renderer finds out what is behind a wall.
+    for i in 0..s.actors.len() {
+        s.actors[i].is_hidden = !s.may_show(s.actors[i]) { low, high => to.may_show(low, high) }
+    }
+}
+
+/// Puts all that there is to see now into the scene, for a picture of that size. How
+/// that gets drawn doesn't matter here.
+priv fn Stage.set_scene(mut s: Stage, gaze: Gaze, bolts: [Bolt], now: f64, width: u64, height: u64) {
+    s.go_on(now)
+    let look = s.look(gaze)
+    let fov = gaze.fov_in(width.to_f32() * gaze.pixel_aspect, height.to_f32())
+    s.set_air(
+        gaze, render.Camera { eye: look.shifted(gaze.shift), angles: look.angles, fov, pixel_aspect: gaze.pixel_aspect }
+    )
+    s.scene.shows_level = gaze.manner.shows_level
+    s.scene.has_steady_light = gaze.manner.has_steady_light
+    s.scene.things.clear()
+    s.scene.sheets.clear()
+    s.add_fixtures()
+    s.add_things(bolts, gaze.body)
+    if gaze.shows_weapon && !gaze.is_still && !s.is_followed { s.add_held(look, gaze.grip) }
+    s.scene.lamps.clear()
+    s.add_lamps()
+    s.set_specks()
+    s.suit_player()
+    s.mark_up(gaze.boxes, width, height)
+}
+
+/// Has all that's in the scene as the player wants it.
+fn Stage.suit_player(mut s: Stage) {
+    let manner = s.manner
+    s.scene.things.retain { thing => manner.things.has(thing.shape) }
+    if manner.smooths == .Nothing { for thing in mut s.scene.things { thing.is_stiff = true } }
+    if manner.lamps == .Balls {
+        for lamp in s.scene.lamps {
+            add_light_ball(lamp, s.scene.camera.eye, s.scene.camera.angles, mut s.scene.sheets)
+        }
+    }
+    if manner.lamps != .Light { s.scene.lamps.clear() }
+}
+
+/// Draws edges and these boxes over a picture of that size, and counts what's in it, for a player who wants that.
+fn Stage.mark_up(mut s: Stage, boxes: [qcserver.Bulk], width: u64, height: u64) {
+    let manner = s.manner
+    s.tally = if manner.counts {
+        .Some(s.scenery.renderer.count(s.scenery.world, s.scene, width, height))
+    } else {
+        .None
+    }
+    if manner.edges != .Nothing {
+        let pencil = render.Pencil.new(s.scene.camera, width, height)
+        pencil.shows_all = manner.edges == .All
+        // The scene can't change while it's read.
+        let sheets = std.mem.take(mut s.scene.sheets)
+        s.scenery.renderer.trace(s.scenery.world, s.scene, pencil, mut sheets)
+        s.scene.sheets = move sheets
+    }
+    if !boxes.is_empty() {
+        let pencil = render.Pencil.new(s.scene.camera, width, height)
+        pencil.shows_all = true
+        draw_bulks(boxes, pencil, mut s.scene.sheets)
+    }
+}
+
+/// Models that the player wants otherwise from now on.
+fn Stage.heed(mut s: Stage, move lists: Lists) {
+    if !s.scenery.heed(move lists) { return }
+    for one in mut s.fixtures { if s.scenery.costume(one.model) is .Some(costume) { one.costume = costume } }
+}
+
+/// How far a shadow can be beside its thing.
+priv const SHADOWS_REACH: f32 = 256.0
+
+/// Puts something that looks like that into the scene, with its shadow.
+pub fn Stage.put(mut s: Stage, move thing: render.Thing, costume: Costume) {
+    if costume.is_stiff && s.manner.smooths != .All { thing.is_stiff = true }
+    let casts = s.manner.shadows > 0.0 && s.scene.shows_level && !costume.is_shadowless && !costume.glows
+        && s.manner.things.has(thing.shape)
+    // Nobody sees what is far behind the eye.
+    if casts && thing.place.sub(s.scene.camera.eye).dot(
+        vec.Axes.from_angles(s.scene.camera.angles).forward
+    ) > -SHADOWS_REACH {
+        s.scenery.world.shade(thing, s.time, s.manner.shadows, mut s.scene.sheets)
+    }
+    s.scene.things.push(move thing)
+}
+
+/// How many degrees a picture of 4 by 3 would show, for a view so wide and high.
+fn Gaze.fov_in(g: Gaze, width: f32, height: f32) -> f32 {
+    if g.adapts { g.fov } else { fov_across(g.fov, width, height) }
+}
+
+/// So far ahead, to the right and up from there.
+priv fn Pose.shifted(p: Pose, shift: vec.Vec3) -> vec.Vec3 {
+    if shift == vec.ZERO { return p.place }
+    let axes = vec.Axes.from_angles(p.angles)
+    p.place.add(axes.forward.scale(shift.x)).add(axes.right.scale(shift.y))
+        .add(axes.up.scale(shift.z))
+}
+
+/// Where the player sees from now, and which way, with all that moves the head or follows it.
+pub fn Stage.look(mut s: Stage, gaze: Gaze) -> Pose {
+    s.eyes.gait = gaze.gait
+    s.manner = gaze.manner
+    let look = s.eyes.look(gaze.angles, gaze.is_still, gaze.body, s.time)
+    s.is_followed = false
+    if gaze.camera is .Some(camera) {
+        s.is_followed = is_beside(camera.place, look.place)
+        return camera
+    }
+    if gaze.chase is .Some(chase) && !gaze.is_still && s.eyes.steady(look, gaze.angles) is .Some(head) {
+        look = s.behind(head, chase)
+        s.is_followed = true
+    }
+    look
+}
+
+/// Puts the camera there, and has it see through the level's air and liquids at this time.
+fn Stage.set_air(mut s: Stage, gaze: Gaze, camera: render.Camera) {
+    // While the camera stays where it is, liquids only go on now and then, with a frame of the game. So nothing but
+    // what moves has to be drawn in between. Time can also go back, in a recording.
+    let waited = s.time - s.flow_time
+    if camera != s.scene.camera || s.is_new && (waited < 0.0 || waited >= FLOWS_EVERY) { s.flow_time = s.time }
+    s.is_new = false
+    s.scene.camera = camera
+    s.scene.time = s.time
+    s.scene.flow_time = .Some(s.flow_time)
+    s.scene.mode = gaze.mode
+    s.scene.fog = s.scenery.weather.fog(gaze.sky_fog, s.time)
+    s.scene.liquids = s.scenery.weather.liquids(gaze.liquids)
+}
+
+/// Puts the particles where they are now.
+fn Stage.set_specks(mut s: Stage) {
+    let specks = std.mem.take(mut s.scene.specks)
+    specks.clear()
+    match s.manner.specks {
+        .Nothing => {}
+        .Flat => s.dust.each { mote =>
+            specks.push(render.Speck { place: mote.place, colour: mote.colour, strength: mote.strength })
+        }
+        .Soft => s.dust.each { mote =>
+            specks.push(render.Speck {
+                place: mote.place, colour: mote.colour, strength: mote.strength * mote.vigour, is_soft: true
+                tail: mote.tail
+            })
+        }
+    }
+    for place in s.leak { specks.push(render.Speck { place, colour: LEAK_COLOUR }) }
+    s.scene.specks = move specks
+}
+
+/// Whether what a thing does before the next frame of the game could change the last picture. `shows` says whether
+/// anything in a box could.
+priv fn Stage.may_show(s: Stage, actor: Actor, shows: (vec.Vec3, vec.Vec3) -> bool from { shows }) -> bool {
+    if !s.is_moving_now(actor, s.time) { return false }
+    let (now, end) = (actor.motion.at(s.time), actor.motion.end())
+    // Its light can be on a wall that shows.
+    let lamps: Vec<render.Lamp> = []
+    s.scenery.add_lamps(mut lamps, actor, now.place, 0.0)
+    if !lamps.is_empty() { return true }
+    let .Some(costume) = s.costume_on(actor) else { return false }
+    let thing = render.Thing { shape: costume.shape, place: now.place, scale: actor.thing.looks.scale }
+    s.scenery.wardrobe.put_on(mut thing, costume, actor.thing.looks, s.scene.camera.eye, s.time)
+    let is_turned = costume.hovers || now.angles != vec.ZERO || end.angles != vec.ZERO
+    let turning: render.Turning = if is_turned { .AnyWay } else { .AsMade }
+    let vec.Bounds { low, high } = s.scenery.world.room_of(costume.shape, turning, thing.scale, thing.growth)
+    // An item that hovers goes up and down by itself.
+    if costume.hovers { low.z -= HOVER; high.z += HOVER }
+    shows(now.place.min(end.place).add(low), now.place.max(end.place).add(high))
+}
+
+/// Where the eye was in the last picture.
+fn Stage.eye(s: Stage) -> vec.Vec3 { s.scene.camera.eye }
+
+/// The game's time in the last picture.
+pub fn Stage.time(s: Stage) -> f64 { s.time }
+
+/// Adds what the game has handed over for good.
+fn Stage.add_fixtures(mut s: Stage) {
+    for one in s.fixtures {
+        let thing = render.Thing { age: one.thing.age + s.flow_time.to_f32(), ..one.thing }
+        s.scenery.wardrobe.put_on(mut thing, one.costume, one.looks, s.scene.camera.eye, s.flow_time)
+        s.put(move thing, one.costume)
+    }
+}
+
+/// Adds all other things where they are now.
+fn Stage.add_things(mut s: Stage, bolts: [Bolt], body: Option<OwnBody>) {
+    let time = s.time
+    let eye = s.scene.camera.eye
+    for actor in s.actors {
+        let .Some(costume) = s.costume_on(actor) else { continue }
+        let thing = actor.shown(costume, time, s.manner.smooths)
+        if body is .Some(own) && actor.thing.entity == s.player { thing.place = own.place }
+        s.scenery.wardrobe.put_on(mut thing, costume, actor.thing.looks, eye, time)
+        s.put(move thing, costume)
+    }
+    let homes = [s.pose_of(entity) for entity in s.spectacle.anchors()]
+    s.spectacle.show(mut s.scene.things, s.scenery, mut s.dust, eye, time, homes)
+    for bolt in bolts {
+        // Lightning from the player's own gun stays with the player, who may have moved since.
+        let start = if bolt.entity != s.player {
+            bolt.start
+        } else if body is .Some(own) {
+            own.place
+        } else {
+            s.place_of(bolt.entity) ?? bolt.start
+        }
+        add_links(mut s.scene.things, bolt, start, s.scenery, mut s.random)
+    }
+}
+
+/// What a thing looks like, if it's one that shows in the level from where the camera is.
+priv fn Stage.costume_on(s: Stage, actor: Actor) -> Option<Costume> {
+    if !s.shows(actor.thing) { return .None }
+    s.scenery.costume_for(actor.thing)
+}
+
+priv fn Stage.shows(s: Stage, thing: qcserver.Thing) -> bool {
+    if thing.entity == s.camera && !s.is_followed || thing.effects & qcserver.EF_NODRAW != 0 { return false }
+    match thing.placing {
+        .InLevel => true
+        .InHand => false
+        .OnPlayer => s.camera != s.player || s.is_followed
+    }
+}
+
+/// Adds the lights that a thing gives at that place: by its `effects`, and by what it leaves behind.
+priv fn Scenery.add_lamps(
+    s: Scenery, mut lamps: Vec<render.Lamp>, actor: Actor, place: vec.Vec3, flicker: f32
+) {
+    let trail = if actor.thing.model is .Some(id) && s.costume_of(id) is .Some(costume) {
+        costume.trail
+    } else {
+        models.Trail.None
+    }
+    if s.is_hexen { return add_hexen_lamps(mut lamps, actor.thing.effects, trail, place, flicker) }
+    if glow_light(actor.thing.effects, place, flicker) is .Some(lamp) { lamps.push(lamp) }
+    if trail == .Rocket { lamps.push(rocket_light(place, flicker)) }
+}
+
+/// Lights up all that gives light now. What doesn't show itself can still glow.
+fn Stage.add_lamps(mut s: Stage) {
+    for blaze in s.blazes { if blaze.at(s.time) is .Some(lamp) { s.scene.lamps.push(lamp) } }
+    for actor in s.actors {
+        if actor.is_held() { continue }
+        let place = actor.motion.at(s.time).place
+        let flicker = flicker_of(actor.thing.entity, s.time)
+        s.scenery.add_lamps(mut s.scene.lamps, actor, place, flicker)
+    }
+    s.spectacle.add_lamps(mut s.scene.lamps, s.time)
+}
+
+/// Puts the weapon in the player's hand, for somebody who looks like that, and whatever else the program wants there.
+fn Stage.add_held(mut s: Stage, look: Pose, grip: Grip) {
+    let .Some(head) = s.eyes.hand(look) else { return }
+    let wardrobe = s.scenery.wardrobe
+    if s.hand.model is .Some(model) && s.scenery.costume_of(model) is .Some(costume) {
+        let thing = s.hand.shown(costume, head, s.time, s.manner.smooths)
+        // It shines as the player does.
+        let shine = for actor in s.actors {
+            if actor.thing.entity == s.player { break actor.thing.looks.shine }
+        } else {
+            qcserver.Shine.Plain
+        }
+        if s.spectacle.is_weapon_faint { thing.strength = .Some(SEE_THROUGH) }
+        wardrobe.put_on(
+            mut thing, costume, qcserver.Looks { shine, shade: s.spectacle.weapon_shade }, look.place, s.time
+        )
+        grip.hold(mut thing, s.scenery.world, head, look.place, s.scene.camera.fov)
+        s.put(move thing, costume)
+    }
+    for actor in s.actors {
+        if !actor.is_held() || actor.thing.effects & qcserver.EF_NODRAW != 0 { continue }
+        let .Some(id) = actor.thing.model else { continue }
+        let .Some(costume) = s.scenery.costume_of(id) else { continue }
+        let thing = actor.held(costume, head, s.time, s.manner.smooths)
+        wardrobe.put_on(mut thing, costume, actor.thing.looks, look.place, s.time)
+        grip.hold(mut thing, s.scenery.world, head, look.place, s.scene.camera.fov)
+        s.put(move thing, costume)
+    }
+}
+
+/// Where a thing shows.
+priv fn Stage.place_of(s: Stage, entity: qcvm.Entity) -> Option<vec.Vec3> {
+    let place = s.pose_of(entity)?
+    .Some(place)
+}
+
+priv fn Stage.pose_of(s: Stage, entity: qcvm.Entity) -> Option<vec.Vec3> {
+    for actor in s.actors { if actor.thing.entity == entity { return .Some(actor.motion.at(s.time).place) } }
+    .None
+}
+
+/// Whether time goes on in it a moment later, without a new frame of the game.
+fn Stage.goes_on(s: Stage, now: f64) -> bool { s.clock.is_running(now) }
+
+/// Whether it would look different a moment later, without a new frame of the game. Light that flickers and water that
+/// flows can wait for that.
+pub fn Stage.is_moving(s: Stage, now: f64) -> bool {
+    let time = s.clock.at(now)
+    s.goes_on(now) && (
+        s.scenery.weather.is_changing(time) || s.eyes.are_moving(time) || s.hand.is_moving(time) || !s.blazes.is_empty()
+            || s.dust.count() > 0 || s.spectacle.is_busy()
+            || s.actors.any { actor => !actor.is_hidden && s.is_moving_now(actor, time) }
+    )
+}
+
+priv fn Stage.is_moving_now(s: Stage, actor: Actor, time: f64) -> bool {
+    actor.is_moving(time)
+        || s.costume_on(actor) is .Some(costume) && (costume.hovers || s.scenery.world.spins(costume.shape))
+}
+
+/// Whether there's a thing or a weapon whose model wasn't there yet when the scenery was read, or not in those colours.
+fn Stage.lacks_models(s: Stage) -> bool {
+    s.hand.model is .Some(id) && !s.scenery.knows(id) || s.actors.any { actor => s.scenery.lacks(actor.thing) }
+}
+
+/// Reads those models.
+fn Stage.add_models(mut s: Stage, game: engine.Game) needs { std.sys.Fs, std.tasks.Tasks } {
+    s.scenery.add_models(game)
+    s.scenery.dye(game, [actor.thing.clone() for actor in s.actors])
+}

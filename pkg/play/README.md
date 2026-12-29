@@ -1,6 +1,6 @@
 # play
 
-A game with somebody who plays it: keys, console, menu, saved games, view and sound, but no screen or speakers. [bqwindow](../../apps/bqwindow/README.md) puts it in a window, [bqterm](../../apps/bqterm/README.md) in a terminal and [bqweb](../../apps/bqweb/README.md) in a web page. [engine](../engine/README.md) runs the game below it. For players, there's [a manual](../../docs/README.md#playing).
+A game with somebody who plays it: keys, console, menu, saved games, view and sound, but no screen or speakers. [bqwindow](../../apps/bqwindow/README.md) puts it in a window, [bqterm](../../apps/bqterm/README.md) in a terminal and [bqweb](../../apps/bqweb/README.md) in a web page. [engine](../engine/README.md) runs the game below it, and [scene](../scene/README.md) has how it looks. For players, there's [a manual](../../docs/README.md#playing).
 
 ```text
 provide { std.sys.Host, std.tasks.PoolTasks, play.Printed.Console } {

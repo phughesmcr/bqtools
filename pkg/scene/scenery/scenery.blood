@@ -1,0 +1,408 @@
+/// What a level looks like, and everything in it: all that is read from files, once for each level.
+namespace scene
+
+/// Why a level can't be drawn.
+pub struct Undrawable { pub why: str }
+
+/// What a model looks like.
+@derive(Copy)
+priv struct Costume {
+    pub shape: render.Shape
+    /// What it leaves behind as it flies.
+    pub trail: models.Trail = .None
+    /// Whether it gives its own light, as flames do.
+    pub glows: bool = false
+    /// Whether it hangs in the air, turns and glows, as items do in Hexen II.
+    hovers: bool = false
+    /// Whether it always turns to the eye.
+    pub faces_eye: bool = false
+    /// How many frames a sprite or a model has.
+    pub frames: u32 = 1
+    /// Whether the player wants it to go from one frame to the next at once, and without a shadow: see `Lists`.
+    pub is_stiff: bool = false
+    is_shadowless: bool = false
+    /// Its shape once nobody bumps into it any more, if that's another.
+    fallen: Option<render.Shape> = .None
+}
+
+/// What a player wants of all that is read. A change means that it has to be read again.
+@derive(Copy, Eq, Show)
+pub struct Taste {
+    /// Whether newer models stand for the old ones, if the game has some: those of the rerelease, or an `.md3`.
+    pub with_remakes: bool = true
+    pub style: render.Style = render.Style {}
+}
+
+pub struct Scenery {
+    pub world: render.World
+    pub renderer: render.Renderer
+    /// The level's fog, and what it says about its liquids.
+    weather: Weather
+    /// Whether this is Hexen II, and what things can wear there.
+    pub is_hexen: bool
+    wardrobe: Wardrobe = Wardrobe {}
+    taste: Taste
+    /// The models that the player wants otherwise than the rest.
+    priv lists: Lists = Lists {}
+    /// By the names of the models. One that can't be drawn is here too, with nothing.
+    priv costumes: Map<str, Option<Costume>>
+    /// The files that all of those depend on.
+    priv sources: Sources = Sources {}
+    /// By the numbers that the server has for them, and their names by those.
+    priv numbered: Vec<Option<Costume>> = []
+    priv names: Vec<str> = []
+    /// How each player shows, by the number of their place, and the skins that there are for that.
+    liveries: Vec<Livery> = []
+    skins: Skins = Skins {}
+    /// Models with the colours of a player, and maybe a skin.
+    priv dyed: Map<Dye, Option<Costume>> = Map.new()
+    /// The pictures of the game's program for players that shapes are made with, by their numbers in its gallery.
+    priv films: Map<u64, u32> = Map.new()
+    /// How many pixels those have.
+    priv filmed: u64 = 0
+    /// Whether the game has no models at all, so that boxes stand for them.
+    priv is_bare: bool = false
+    /// What is wrong with the files of models that make no sense, and the models that the game has no file for.
+    pub damaged: Vec<str> = []
+    pub missing: Vec<str> = []
+    /// The pictures whose files turned out to be damaged only when their texels were needed. The scenery has to be read
+    /// anew without them.
+    broken: Set<str> = Set.new()
+    /// Whether some of them are still in it.
+    is_stale: bool = false
+    /// Texels that somebody will ask for, the last ones first.
+    brought: Vec<render.Batch> = []
+}
+
+/// A model with the colours of a player's shirt, times 16, and trousers, and with a skin, or nothing for its own.
+@derive(Eq, Hash)
+priv struct Dye { model: qcserver.ModelId, colours: i32, skin: str }
+
+/// How many of those there can be at once. A program can ask for others all the time, and each takes room.
+priv const MOST_DYED: u64 = 64
+
+/// How many pixels the pictures of a program can have in a level at once, 256 MiB, so that they can't fill all memory.
+priv const MOST_FILMED: u64 = 1 << 26
+
+/// Its last byte says how many colours of the palette are bright in the dark.
+priv const SHADES: str = "gfx/colormap.lmp"
+
+/// The models that burn with a flame of their own.
+priv const FLAMES: [str; 2] = ["progs/flame.mdl", "progs/flame2.mdl"]
+
+/// Reads the level that the game is on, and those models that it uses and that aren't in the troupe of the last one.
+pub fn Scenery.load(game: engine.Game, taste: Taste = Taste {}, move last: Option<Troupe> = .None) -> Scenery
+    needs { std.sys.Fs, std.tasks.Tasks } fails { Undrawable }
+{
+    Scenery.load_without(game, taste, Set.new(), move last)?
+}
+
+/// The same as if the game didn't have these pictures.
+priv fn Scenery.load_without(
+    game: engine.Game, taste: Taste, move broken: Set<str>, move last: Option<Troupe> = .None
+) -> Scenery needs { std.sys.Fs, std.tasks.Tasks } fails { Undrawable } {
+    try {
+        let map = "maps/${game.map}.bsp"
+        let is_hexen = game.server.is_hexen()
+        let wanted = names_of([PALETTE, COLOUR_PICTURE, SHADES, lit_of(map), lux_of(map)])
+        if is_hexen { for name in wrap_names() { let _ = wanted.insert(name.clone()) } }
+        let files = game.read_files(wanted.items_view())
+        let file = game.read_map()?
+        let level = bsp.Level.from_bytes(file) catch { e => fail Undrawable { why: "$map: ${e.message()}" } }
+        let .Some(palette) = colours_in(files, level.game)? else { fail Undrawable { why: "$PALETTE is missing" } }
+        if files.bytes.get_view(SHADES) is .Some(shades) { palette = (move palette).with_shades(shades.view_of()) }
+        let lit = light_in(files, map, level.light.len())
+        let ways = ways_in(files, map, count_samples(level))
+        let weather = Weather.from_entities(level.entities)
+        let levels = [PictureNames.from_level(map, level.textures)]
+        let (damaged, missing): (Vec<str>, Vec<str>) = ([], [])
+        hang_textures(mut level, game, mut missing)
+        let album = Album.read(game, levels, levels[..if says_ways(level, ways) { 1 } else { 0 }], broken, mut damaged)
+        let extras =
+            render.Extras { lit, ways, paintings: album.paintings(levels[0]), reliefs: album.reliefs(levels[0]) }
+        let costumes: Map<str, Option<Costume>> = Map.new()
+        let (lists, sources) = (Lists {}, Sources {})
+        let world = if last is .Some(troupe) && troupe.fits(game, taste) {
+            lists = troupe.lists.clone()
+            sources = troupe.sources.clone()
+            let (next, known) =
+                (move troupe).enter(needed(game, is_hexen), move level, palette, extras, taste.style)
+            costumes = move known
+            next
+        } else {
+            render.World.new(move level, palette, extras, taste.style)
+        }
+        let wardrobe = if is_hexen { Wardrobe.read(files, palette, mut world) } else { Wardrobe {} }
+        let s = Scenery {
+            renderer: render.Renderer.new(world), world: move world, weather,
+            is_hexen, wardrobe, taste, costumes, lists, sources, damaged, missing, broken
+        }
+        s.costumes.insert(move map, .Some(Costume { shape: .Brushes(0) }))
+        let sky = s.weather.sky_name.clone()
+        if !sky.is_empty() { s.set_sky(game, sky) }
+        s.add_models(game)
+        s
+    } catch {
+        Undrawable { why } => fail Undrawable { why }
+        models.Error.Damaged => fail Undrawable { why: "$PALETTE is damaged" }
+        error => fail Undrawable { why: error.message() }
+    }
+}
+
+/// Nothing to see, in the place of a scenery that's lent out.
+fn Scenery.none() -> Scenery {
+    let world = render.World.empty()
+    Scenery {
+        renderer: render.Renderer.new(world),
+        world: move world,
+        weather: Weather.from_entities([]),
+        is_hexen: false,
+        taste: Taste {},
+        costumes: Map.new(),
+    }
+}
+
+/// The same level for another taste, or without what's broken. What the game did to its fog and its sky stays.
+fn Scenery.anew(s: Scenery, game: engine.Game, taste: Taste) -> Scenery
+    needs { std.sys.Fs, std.tasks.Tasks } fails { Undrawable }
+{
+    let next = Scenery.load_without(game, taste, s.broken.clone())?
+    next.damaged.append_move(s.damaged.clone())
+    if next.weather.sky_name != s.weather.sky_name { next.set_sky(game, s.weather.sky_name) }
+    next.weather = s.weather.clone()
+    next
+}
+
+/// Reads the models that the game uses and that aren't here yet. A program can still name some while a level runs.
+fn Scenery.add_models(mut s: Scenery, game: engine.Game) needs { std.sys.Fs, std.tasks.Tasks } {
+    s.names = game.server.model_names()
+    let names = needed(game, s.is_hexen)
+    s.add_named(game, names)
+    s.is_bare = s.is_bare || !s.missing.is_empty() && s.damaged.is_empty()
+        && !s.costumes.values_view().any({ costume => costume is .Some(known) && !(known.shape is .Brushes(_)) })
+    if s.is_bare { s.add_stand_ins(names) }
+    // Few games have all of our own, so only what they name themselves is missing.
+    s.missing.retain { name => s.names.contains(name) }
+    s.numbered = [s.costume(name) for name in s.names]
+}
+
+/// The names of all models that a level needs. A program doesn't have to name what lightning is made of.
+priv fn needed(game: engine.Game, is_hexen: bool) -> Vec<str> {
+    let names = game.server.model_names()
+    names.append_move(if is_hexen { hexen_parts() } else if game.wanders() { [] } else { links() })
+    names
+}
+
+/// Has boxes stand for those of these models that aren't here.
+priv fn Scenery.add_stand_ins(mut s: Scenery, names: [str]) needs { std.tasks.Tasks } {
+    for name in names {
+        if name.is_empty() || s.costume(name) is .Some(_) { continue }
+        let .Some(StandIn { body, remains }) = stand_in(name) else { continue }
+        let shape = s.world.add_model(move body)
+        let fallen: Option<render.Shape> = if move remains is .Some(remains) {
+            .Some(s.world.add_model(move remains))
+        } else {
+            .None
+        }
+        s.costumes.insert(name.clone(), s.lists.mark(name, .Some(Costume { shape, fallen })))
+    }
+}
+
+/// Reads those of these models that aren't here yet.
+fn Scenery.add_named(mut s: Scenery, game: engine.Game, names: [str]) needs { std.sys.Fs, std.tasks.Tasks } {
+    let new: Vec<str> = []
+    for name in names { if s.lacks_named(name) && !new.contains(name) { new.push(name.clone()) } }
+    if new.is_empty() { return }
+    let costumes = s.add(game, new, .None)
+    for i in 0..new.len() { s.costumes.insert(new[i].clone(), costumes[i]) }
+}
+
+/// The world's number for a picture of a program. A level has only one program, so nobody else has these numbers.
+/// `shown` are the sheets that are about to be drawn, and the films that they have stay as they are.
+fn Scenery.film(mut s: Scenery, gallery: qcclient.Gallery, number: u64, shown: [render.Sheet]) -> u32 {
+    if s.films.get_cloned(number) is .Some(film) { return film }
+    // A program that makes a picture anew leaves the old one's place free.
+    let spare = s.take_spare_film(gallery, shown)
+    let picture = gallery.picture(number)
+    let fits = s.filmed + picture.pixels.len() <= MOST_FILMED
+    let (width, height) = if fits { (picture.width.to_u32(), picture.height.to_u32()) } else { (1u32, 1u32) }
+    let none: [u32] = [0]
+    let texels = if fits { picture.pixels.view_of() } else { none }
+    s.filmed += width.to_u64() * height.to_u64()
+    let film = if spare is .Some(film) {
+        s.world.set_film(film, width, height, texels)
+        film
+    } else {
+        s.world.add_film(width, height, texels)
+    }
+    s.films.insert(number, film)
+    film
+}
+
+/// The world's number for the film of a picture that is gone, if there's one, for another picture to have.
+priv fn Scenery.take_spare_film(mut s: Scenery, gallery: qcclient.Gallery, shown: [render.Sheet]) -> Option<u32> {
+    let gone: Option<u64> = for (number, film) in s.films.entries() {
+        if gallery.has_lost(number) && !shown.any({ sheet => sheet.film == .Some(film) }) { break .Some(number) }
+    } else {
+        Option.None
+    }
+    let film = s.films.remove(gone?)?
+    let old = s.world.films[film.to_u64()]
+    s.filmed -= old.width.to_u64() * old.height.to_u64()
+    .Some(film)
+}
+
+/// Whether nobody has looked for this model yet. The first model of a game is none at all, and has no name.
+fn Scenery.lacks_named(s: Scenery, name: str) -> bool { !name.is_empty() && !s.costumes.contains(name) }
+
+/// Makes the models that these things have in the colours and skins of players, as far as they aren't here yet.
+fn Scenery.dye(mut s: Scenery, game: engine.Game, things: [qcserver.Thing]) needs { std.sys.Fs, std.tasks.Tasks } {
+    for thing in things {
+        let .Some(dye) = s.dye_of(thing) else { continue }
+        if s.dyed.contains(dye) { continue }
+        let costumes = s.add(game, [game.server.model_name(dye.model)], .Some(dye.clone()))
+        s.dyed.insert(dye, costumes[0])
+    }
+}
+
+/// The colours that a thing has and the skin, if it's one that can have any, and there's room for them.
+priv fn Scenery.dye_of(s: Scenery, thing: qcserver.Thing) -> Option<Dye> {
+    if s.is_bare { return .None }
+    let dye = Dye { model: thing.model?, colours: thing.colours?, skin: "" }
+    if !(s.costume_of(dye.model)?.shape is .Model(_)) { return .None }
+    // A body on the floor still has the number of its player.
+    if thing.colormap > 0 && s.liveries.get_view(thing.colormap.to_u64() - 1) is .Some(livery) {
+        dye.colours = livery.colours ?? dye.colours
+        if s.names[dye.model.index.to_u64()] == BODY { dye.skin = livery.skin.clone() }
+    }
+    if s.dyed.len() < MOST_DYED || s.dyed.contains(dye) { .Some(dye) } else { .None }
+}
+
+/// Whether there's something to read before a thing can show as it should.
+fn Scenery.lacks(s: Scenery, thing: qcserver.Thing) -> bool {
+    thing.model is .Some(model) && !s.knows(model) || s.dye_of(thing) is .Some(dye) && !s.dyed.contains(dye)
+}
+
+/// What a thing looks like, in its own colours.
+fn Scenery.costume_for(s: Scenery, thing: qcserver.Thing) -> Option<Costume> {
+    if s.dye_of(thing) is .Some(dye) && s.dyed.get_cloned(dye) is .Some(costume) { return costume }
+    let costume = s.costume_of(thing.model?)?
+    if !thing.is_solid && costume.fallen is .Some(shape) { costume.shape = shape }
+    .Some(costume)
+}
+
+/// Reads models and adds them to the world, maybe in the colours and the skin of a player. Says what each looks like
+/// there, if like anything.
+priv fn Scenery.add(mut s: Scenery, game: engine.Game, names: [str], dye: Option<Dye>) -> Vec<Option<Costume>>
+    needs { std.sys.Fs, std.tasks.Tasks }
+{
+    let drafts = Drafts.read(game, names, s.taste.with_remakes, s.broken, mut s.damaged)
+    s.sources.join(drafts.sources)
+    let costumes: Vec<Option<Costume>> = []
+    for draft in move std.mem.take(mut drafts.list) {
+        let costume = s.dress(names[costumes.len()], move draft, drafts, dye)
+        costumes.push(s.lists.mark(names[costumes.len()], costume))
+    }
+    costumes
+}
+
+/// Marks a costume as those lists want the model of that name.
+priv fn Lists.mark(l: Lists, name: str, costume: Option<Costume>) -> Option<Costume> {
+    .Some(Costume { is_stiff: is_listed(l.stiff, name), is_shadowless: is_listed(l.shadowless, name), ..costume? })
+}
+
+/// Takes in other lists. Returns whether they were others.
+fn Scenery.heed(mut s: Scenery, move lists: Lists) -> bool {
+    if s.lists == lists { return false }
+    s.lists = move lists
+    for name in s.costumes.keys() { s.costumes.insert(name.clone(), s.lists.mark(name, s.costume(name))) }
+    for dye in s.dyed.keys() {
+        s.dyed.insert(dye.clone(), s.lists.mark(s.names[dye.model.index.to_u64()], s.dyed.get(dye) ?? .None))
+    }
+    s.numbered = [s.costume(name) for name in s.names]
+    true
+}
+
+/// Reads a model that is a level of Quake or Hexen II. Those of other games leave their pictures elsewhere.
+priv fn read_level(d: [u8]) -> bsp.Level fails { bsp.Error } {
+    if !(bsp.File.from_bytes(d)?.format().game() is .Quake | .Hexen2) { fail .Format }
+    bsp.Level.from_bytes(d)?
+}
+
+/// Adds a model to the world, and says what it looks like there, if like anything.
+priv fn Scenery.dress(mut s: Scenery, name: str, move draft: Draft, drafts: Drafts, dye: Option<Dye>) -> Option<Costume>
+    needs { std.tasks.Tasks }
+{
+    match move draft {
+        .Part(number) => .Some(Costume { shape: .Brushes(number) })
+        .Boxes(level) => {
+            let lit = light_in(drafts.files, name, level.light.len())
+            let (ways, names) =
+                (ways_in(drafts.files, name, count_samples(level)), PictureNames.from_level(name, level.textures))
+            let extras = render.Extras {
+                lit, ways, paintings: drafts.album.paintings(names), reliefs: drafts.album.reliefs(names)
+            }
+            .Some(Costume { shape: s.world.add_level(move level, extras) })
+        }
+        .Figure(old, remake) => {
+            let count = old.skins.len()
+            // A player's skin is painted for the old model.
+            let skinned: Option<models.Model> = if dye is .Some(wanted) {
+                s.skins.put_on(wanted.skin, old)
+            } else {
+                .None
+            }
+            let newer: Option<Worn> = if skinned is .Some(model) {
+                .Some(Worn { model, paintings: Map.new(), reliefs: Map.new() })
+            } else {
+                remake.and_then { move remake => worn(name, move remake, count, drafts.lumps, drafts.album) }
+            }
+            let names = PictureNames.from_model(name, old)
+            let Worn { model, paintings, reliefs } = newer
+                ?? Worn { model: old, paintings: drafts.album.paintings(names), reliefs: drafts.album.reliefs(names) }
+            // The palette can't say that a texel is a hole in a painting, so the painting has to.
+            if model.has_clear_pictures && paintings.values_view().any({ painting => painting.has_holes() }) {
+                model.paint = .Holes
+            }
+            if dye is .Some(wanted) { model = model.dyed((wanted.colours >> 4).to_u8(), (wanted.colours & 15).to_u8()) }
+            let costume = Costume {
+                shape: .Model(0), trail: model.trail,
+                glows: FLAMES.any { flame => flame == name }, hovers: s.is_hexen && model.spins
+                faces_eye: model.faces_eye, frames: model.frames.len().to_u32()
+            }
+            // There items turn in another way.
+            if s.is_hexen { model.spins = false }
+            .Some(Costume { shape: s.world.add_model(move model, paintings, reliefs), ..costume })
+        }
+        .Picture(sprite) => {
+            let frames = sprite.frames.len().to_u32()
+            .Some(Costume { shape: s.world.add_sprite(move sprite), frames })
+        }
+        .Missing => {
+            s.missing.push(name.clone())
+            .None
+        }
+        .Damaged(_) => .None
+    }
+}
+
+/// What a model looks like, by its name.
+fn Scenery.costume(s: Scenery, name: str) -> Option<Costume> { s.costumes.get(name) ?? .None }
+
+/// What a thing looks like whose model has this name, maybe under another number than the server's. In the colours of a
+/// player there are only models that the server knows too.
+fn Scenery.costume_called(s: Scenery, name: str, thing: qcserver.Thing) -> Option<Costume> {
+    if thing.model is .Some(id) && s.knows(id) && s.names[id.index.to_u64()] == name {
+        s.costume_for(thing)
+    } else {
+        s.costume(name)
+    }
+}
+
+/// The same by its number.
+fn Scenery.costume_of(s: Scenery, id: qcserver.ModelId) -> Option<Costume> {
+    if s.knows(id) { s.numbered[id.index.to_u64()] } else { .None }
+}
+
+/// Whether the model was there when the files were read.
+fn Scenery.knows(s: Scenery, id: qcserver.ModelId) -> bool { id.index.to_u64() < s.numbered.len() }

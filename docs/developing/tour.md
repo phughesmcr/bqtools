@@ -112,10 +112,10 @@ Together they make engine code read like the game: `vm.set_vector(e, .Velocity, 
 
 ## 9. A client
 
-[play/session/session.blood](../../pkg/play/session/session.blood), [play/view/stage.blood](../../pkg/play/view/stage.blood), [play/map/plan.blood](../../pkg/play/map/plan.blood), then a window, [bqwindow/window.blood](../../apps/bqwindow/window.blood) and [bqwindow/hud/hud.blood](../../apps/bqwindow/hud/hud.blood), or a terminal, [bqterm/screen.blood](../../apps/bqterm/screen.blood) and [bqterm/paint/paint.blood](../../apps/bqterm/paint/paint.blood)
+[play/session/session.blood](../../pkg/play/session/session.blood), [scene/stage/stage.blood](../../pkg/scene/stage/stage.blood), [play/map/plan.blood](../../pkg/play/map/plan.blood), then a window, [bqwindow/window.blood](../../apps/bqwindow/window.blood) and [bqwindow/hud/hud.blood](../../apps/bqwindow/hud/hud.blood), or a terminal, [bqterm/screen.blood](../../apps/bqterm/screen.blood) and [bqterm/paint/paint.blood](../../apps/bqterm/paint/paint.blood)
 
 - **One file touches the screen.** `window.blood` has the window, and `screen.blood` the terminal. The rest takes a key and a time and returns values, so its tests press keys and read what shows without either. That's also why two clients can share most of it.
-- **Time is a value too.** The game has 72 frames a second, and a screen can have more. [play/view/motion.blood](../../pkg/play/view/motion.blood) is a move from one pose to another, and any time in it can be asked for, so nothing has to count pictures.
+- **Time is a value too.** The game has 72 frames a second, and a screen can have more. [scene/stage/motion.blood](../../pkg/scene/stage/motion.blood) is a move from one pose to another, and any time in it can be asked for, so nothing has to count pictures.
 - **Ask for a function, not a server.** The floor plan takes `contents: vec.Vec3 -> i32 fails E`. The game passes the level, and the tests a drawing made of text. `E` lets either fail in its own way, or not at all.
 - **A layer can offer two services.** `Printed.Kept` in [play/text/console.blood](../../pkg/play/text/console.blood) is the `qcvm.Console` that programs print to, and also the `Printed` that the client takes the text from.
 - **A layer can go on top of another.** `engine.ProgramFiles` gives a program the files of its game, and leaves printing to the console below it. A `bundle` such as `Printed.Console` names the two together.
