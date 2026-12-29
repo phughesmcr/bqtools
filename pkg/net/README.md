@@ -36,7 +36,7 @@ UDP says who sent a packet, and that can be a lie. So a stranger has to prove th
 2. The number is in a console command that every Quake carries out: `cmd join 1234` makes it send `join 1234` back. That's good for two minutes.
 3. A player who knows the number does get what's sent to that address. Only now is there a connection.
 
-FTEQW's server does the same for these players, and QuakeWorld asks for such a number in a way of its own.
+FTEQW's server does the same for these players, and QuakeWorld asks for such a number in a way of its own. There, the server reads who somebody is only after it has found the number right.
 
 - **A small packet gets no large answer.** The answer to a request to join is at most 2.5 times as long as the request, or 5 times for one that already has the password. All others are cut to texts of 32 bytes, and each address gets 10 a second, after a first 40. Joining counts as one of those too.
 - **What a player sends has bounds.** A player who sends a message without end, or never confirms anything, is out before that takes much memory: `nq.Sizes` says how much.
