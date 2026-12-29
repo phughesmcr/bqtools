@@ -63,7 +63,7 @@ Together they make engine code read like the game: `vm.set_vector(e, .Velocity, 
 
 ## 5. The shape of a level
 
-[vec/vec3.blood](../../pkg/vec/vec3.blood), [qcserver/world/tree.blood](../../pkg/qcserver/world/tree.blood), [qcserver/world/trace.blood](../../pkg/qcserver/world/trace.blood)
+[vec/vec3.blood](../../pkg/vec/vec3.blood), [collide/tree.blood](../../pkg/collide/tree.blood), [qcserver/world/trace.blood](../../pkg/qcserver/world/trace.blood)
 
 "What does this box hit first on its way from here to there?" Bullets, footsteps and falling all come down to that.
 
@@ -126,7 +126,7 @@ Each file's tests are beside it, in `*_tests.blood`. Three helpers make them sho
 
 - [progs/testing/assembler_tests.blood](../../pkg/progs/testing/assembler_tests.blood) writes programs, one instruction at a time.
 - [qcserver/testing/programs_tests.blood](../../pkg/qcserver/testing/programs_tests.blood) has the little game that several tests share, with the QuakeC they stand for.
-- [qcserver/testing/room_tests.blood](../../pkg/qcserver/testing/room_tests.blood) builds a level with a floor and a cube.
+- [collide/testing/room_tests.blood](../../pkg/collide/testing/room_tests.blood) builds a level with a floor and a cube.
 
 Good ones to start with:
 

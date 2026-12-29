@@ -27,6 +27,7 @@ What each package is for. They're in [pkg/](../../pkg/), and each has a README w
 | [light](../../pkg/light/README.md) | Works out the light |
 | [bsp](../../pkg/bsp/README.md) | Reads and writes levels |
 | [bsp2map](../../pkg/bsp2map/README.md) | Turns a level back into a map |
+| [collide](../../pkg/collide/README.md) | Says whether a box can move from here to there in a level, and what can be seen from where |
 | [nav](../../pkg/nav/README.md) | Finds ways through a level, by the re-release's files for its bots |
 
 ## The game

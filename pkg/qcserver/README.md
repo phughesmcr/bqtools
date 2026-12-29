@@ -2,14 +2,14 @@
 
 The rules of Quake around [qcvm](../qcvm/README.md), as a library: levels, monsters, physics, doors, weapons and players. It draws nothing, plays no sound, and opens no file and no connection. Its host gives it levels and what players do. It gets back what they see, as values, and what happens, as events.
 
-[engine](../engine/README.md) finds the files and takes a game from level to level, [serve](../serve/README.md) lets in players on other machines, and [play](../play/README.md) adds a player at this one.
+[collide](../collide/README.md) reads a level and says where its walls are, [engine](../engine/README.md) finds the files and takes a game from level to level, [serve](../serve/README.md) lets in players on other machines, and [play](../play/README.md) adds a player at this one.
 
 ## Using it
 
 ```text
 let server = qcserver.Server.new(progs.Program.from_bytes(program)?)
 let player = server.join("ranger", 0)?
-let _ = server.enter_level("e1m1", qcserver.Level.from_bytes(bsp)?)?
+let _ = server.enter_level("e1m1", collide.Level.from_bytes(bsp)?)?
 loop {
     server.set_input(player, qcserver.Input { forward: 400.0 })?
     let failures = server.frame(qcserver.FRAME)?
@@ -45,7 +45,6 @@ These are the differences:
 - `pause` goes to the host.
 - Quad damage and the pentagram glow blue and red in every game. FTEQW leaves the one yellow glow that the re-release's Capture the Flag has for both.
 - `sound` takes FTEQW's speed, flags and time too, and `pointsound` the speed. A sound can be 16 times as fast, and in FTEQW 2.55.
-- A level is refused if a node of its trees comes before its parent, since such a tree could go round in circles.
 - A game can't be saved once its level is over, as in id's engine.
 - An alias that a program made runs as the program's own command, whoever types it.
 - `edicts` has a line for each entity, and `edict NUMBER` all that one has in its fields. In Quake `edicts` prints all of all.

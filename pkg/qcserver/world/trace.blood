@@ -4,6 +4,14 @@
 /// Traces through the level and everything in it.
 namespace qcserver
 
+/// How far a box got among the level and everything in it.
+@derive(Copy)
+pub struct Trace {
+    pub path: collide.Trace
+    /// What stopped it, or what it started in.
+    pub hit: Option<qcvm.Entity> = .None
+}
+
 /// Which entities a trace can hit.
 @derive(Copy, Eq, Show)
 priv enum Against {
@@ -51,21 +59,22 @@ fn Server.trace_displaced(
     ways: [(qcvm.Entity, vec.Vec3)],
 ) -> Trace fails { qcvm.Fault.Kind } {
     let mover = Moving { entity: skip, kind: sv.mover_kind(skip, size)? }
-    let found = sv.trace_one(qcvm.WORLD, start, end, size, mover)?
+    let path = sv.trace_one(qcvm.WORLD, start, end, size, mover)?
+    let found = Trace { path, hit: if path.is_clear() { .None } else { .Some(qcvm.WORLD) } }
     if against == .World { return found }
     let wide = if against == .WideMonsters { WIDE } else { size }
     let around = whole_way(start, end, wide)
     for e in sv.areas.near(around) {
         if ways.any({ way => way.0 == e }) || !sv.can_hit(e, around, against, skip)? { continue }
         let its_size = if sv.vm.has_flag(e, qcvm.FL_MONSTER)? { wide } else { size }
-        found.add(sv.trace_one(e, start, end, its_size, mover)?)
+        found.add(e, sv.trace_one(e, start, end, its_size, mover)?)
     }
     // It's all the same whether the thing moves, or everything else the other way.
     for (e, way) in ways {
         if !sv.vm.entities.is_in_use(e) || !sv.can_hit(e, around.moved(vec.ZERO.sub(way)), against, skip)? { continue }
         let its_size = if sv.vm.has_flag(e, qcvm.FL_MONSTER)? { wide } else { size }
         let t = sv.trace_one(e, start.sub(way), end.sub(way), its_size, mover)?
-        found.add(Trace { end: t.end.add(way), ..t })
+        found.add(e, collide.Trace { end: t.end.add(way), ..t })
     }
     found
 }
@@ -104,33 +113,29 @@ priv fn Server.can_hit(sv: Server, e: qcvm.Entity, around: vec.Bounds, against: 
     sv.vm.dimensions(skip, .DimensionHit)? & sv.vm.dimensions(e, .DimensionSolid)? != 0
 }
 
-/// Takes another entity's trace into account. The nearest hit counts, but a start inside of anything is a start inside.
-pub fn Trace.add(mut found: Trace, t: Trace) {
-    let start_solid = found.start_solid || t.start_solid
-    let all_solid = found.all_solid || t.all_solid
-    if t.fraction < found.fraction {
-        found = t
-    } else if (t.start_solid || t.all_solid) && (found.hit is .None || t.fraction == found.fraction) {
-        found.hit = t.hit
-    }
-    found.start_solid = start_solid
-    found.all_solid = all_solid
+/// Takes the trace against `e` into account. Of two that end in the same place, the first counts, unless the box starts
+/// inside of the second.
+priv fn Trace.add(mut found: Trace, e: qcvm.Entity, t: collide.Trace) {
+    let is_nearer = t.fraction < found.path.fraction
+    let is_inside = t.start_solid || t.all_solid
+    if is_nearer || is_inside && (found.hit is .None || t.fraction == found.path.fraction) { found.hit = .Some(e) }
+    found.path.add(t)
 }
 
 /// Traces a box against one entity.
 priv fn Server.trace_one(
     sv: Server, e: qcvm.Entity, start: vec.Vec3, end: vec.Vec3, size: vec.Bounds, mover: Moving
-) -> Trace
+) -> collide.Trace
     fails { qcvm.Fault.Kind }
 {
-    let stops: Stops = if mover.kind == .Player { .WallsAndClip } else { .Walls }
+    let stops: collide.Stops = if mover.kind == .Player { .WallsAndClip } else { .Walls }
     if sv.forced_contents(e)? is .Some(contents) {
-        if !mover.kind.stops_at(contents) { return Trace { end, all_solid: false, in_open: true } }
+        if !mover.kind.stops_at(contents) { return collide.Trace { end, all_solid: false, in_open: true } }
         stops = .AllButEmpty
     }
     let t = if end.has_nan() {
         // It goes nowhere, and counts as stuck.
-        Trace { end, in_open: true }
+        collide.Trace { end, in_open: true }
     } else if sv.brush_shape(e)? is .Some((brush, _)) {
         // Among Hexen II's things, a door has the say in which tree counts, and not who runs into it. Its levels are
         // built for that.
@@ -140,7 +145,6 @@ priv fn Server.trace_one(
         sv.trace_box(e, start, end, size)?
     }
     if t.fraction == 1.0 { t.end = end }
-    if t.fraction < 1.0 || t.start_solid || t.all_solid { t.hit = .Some(e) }
     t
 }
 
@@ -160,7 +164,7 @@ fn Server.is_in_shape(sv: Server, e: qcvm.Entity, other: qcvm.Entity) -> bool fa
     sv.trace_one(other, origin, origin, sv.vm.size(e)?, Moving { entity: e, kind: .Other })?.start_solid
 }
 
-priv fn Server.trace_box(sv: Server, e: qcvm.Entity, start: vec.Vec3, end: vec.Vec3, size: vec.Bounds) -> Trace
+priv fn Server.trace_box(sv: Server, e: qcvm.Entity, start: vec.Vec3, end: vec.Vec3, size: vec.Bounds) -> collide.Trace
     fails { qcvm.Fault.Kind }
 {
     trace_block(
@@ -173,48 +177,37 @@ priv fn Server.trace_box(sv: Server, e: qcvm.Entity, start: vec.Vec3, end: vec.V
 }
 
 /// Traces a box against `block`, which is another one around `origin`.
-priv fn trace_block(block: vec.Bounds, origin: vec.Vec3, start: vec.Vec3, end: vec.Vec3, size: vec.Bounds) -> Trace
-    fails { qcvm.Fault.Kind }
-{
+priv fn trace_block(
+    block: vec.Bounds, origin: vec.Vec3, start: vec.Vec3, end: vec.Vec3, size: vec.Bounds
+) -> collide.Trace fails { qcvm.Fault.Kind } {
     // The box becomes a point if the other one grows by as much.
     let grown = vec.Bounds { low: block.low.sub(size.high), high: block.high.sub(size.low) }
-    let t = Tree.from_box(grown).trace(.Node(0), start.sub(origin), end.sub(origin), .Walls)?
+    let t = collide.Tree.from_box(grown).trace(.Node(0), start.sub(origin), end.sub(origin), .Walls) catch {
+        _ => fail .BadTree
+    }
     // FTEQW always says that some of the way was open, even from inside the box.
-    Trace { end: t.end.add(origin), in_open: true, ..t }
+    collide.Trace { end: t.end.add(origin), in_open: true, ..t }
 }
 
 /// Traces a box against a brush model that's at `origin`, and faces along `axes`. `who` says which of the
 /// model's trees is for the box.
 fn Server.trace_brush(
     sv: Server, brush: Brush, origin: vec.Vec3, axes: Option<vec.Axes>,
-    start: vec.Vec3, end: vec.Vec3, size: vec.Bounds, who: qcvm.Entity, stops: Stops,
-) -> Trace fails { qcvm.Fault.Kind } {
-    let hulls = sv.trees[brush.file].hulls
-    let hull = sv.hull_for(hulls, who, size)?
-    // A file may lack some trees, and the next smaller one has to do.
-    while hull > 0 && !sv.trees[brush.file].boxes.has(brush.heads[hull]) { hull -= 1 }
-    let offset = sv.hull_offset(hulls, hull, who, size)?
-    let from = start.sub(origin)
-    let to = end.sub(origin)
-    let .Some(own) = axes else {
-        let t = sv.trace_hull(brush, hull, from.sub(offset), to.sub(offset), size, stops)?
-        return Trace { end: t.end.add(offset).add(origin), ..t }
-    }
-    let t = sv.trace_hull(brush, hull, own.seen(from.sub(offset)), own.seen(to.sub(offset)), size, stops)?
-    // The engine also makes up for axes that aren't quite one unit long, which is lost in rounding.
-    Trace { end: from.towards(to, t.fraction).add(origin), normal: own.place(t.normal), ..t }
-}
-
-priv fn Server.trace_hull(
-    sv: Server, brush: Brush, hull: u64, from: vec.Vec3, to: vec.Vec3, size: vec.Bounds, stops: Stops
-) -> Trace
-    fails { qcvm.Fault.Kind }
-{
+    start: vec.Vec3, end: vec.Vec3, size: vec.Bounds, who: qcvm.Entity, stops: collide.Stops,
+) -> collide.Trace fails { qcvm.Fault.Kind } {
     let trees = sv.trees[brush.file]
-    // Its leaves have their places in the file for numbers, which `solids` goes by. Any box takes the same tree.
-    if trees.hulls == .Quake2 { return trees.solids.trace(trees.boxes, brush.heads[1], from, to, size, stops)? }
-    if hull == 0 { return trees.points.trace(brush.heads[0], from, to, stops)? }
-    trees.boxes.trace(brush.heads[hull], from, to, stops)?
+    let hull = trees.nearest_hull(brush.heads, sv.hull_for(trees.hulls, who, size)?)
+    let offset = sv.hull_offset(trees.hulls, hull, who, size)?
+    let (from, to) = (start.sub(origin), end.sub(origin))
+    let (first, last) = (from.sub(offset), to.sub(offset))
+    if axes is .Some(own) {
+        first = own.seen(first)
+        last = own.seen(last)
+    }
+    let t = trees.trace(brush.heads, hull, first, last, size, stops) catch { _ => fail .BadTree }
+    let .Some(own) = axes else { return collide.Trace { end: t.end.add(offset).add(origin), ..t } }
+    // The engine also makes up for axes that aren't quite one unit long, which is lost in rounding.
+    collide.Trace { end: from.towards(to, t.fraction).add(origin), normal: own.place(t.normal), ..t }
 }
 
 /// The directions around `e`, unless it isn't turned at all.
