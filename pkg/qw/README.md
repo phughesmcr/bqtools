@@ -31,7 +31,7 @@ It has `caps: []`: packets go in and come out as bytes, and the time is a number
 - **`Prediction` is where the player is by now.** `take` moves the body with each step. `settle` compares with what the server said about an earlier one, takes the later steps again, and returns how far off the guess was.
 - **`Question` and `Answer` are for a list of servers.** Ask a master for `Servers`, and each of them for its `Status`. The package knows no master's name.
 - **`Order` is `rcon`**, a command from somebody who knows the server's password. `order_packet` writes one.
-- **`Listener` reads recordings too.** `Arrival.from_recording` takes a packet of a `.qwd` apart. `Listener.for_whole_game` is for an `.mvd`, in which a server recorded all players at once. [demo](../demo/README.md) reads the files.
+- **`Listener` reads recordings too**, also old ones from protocol 24 on. `Arrival.from_recording` takes a packet of a `.qwd` apart. `Listener.for_whole_game` is for an `.mvd`, in which a server recorded all players at once. [demo](../demo/README.md) reads the files.
 
 ## Programs for players
 
