@@ -38,6 +38,8 @@ struct Fight {
     aim: Aim
     /// The way to the target, if they went round a corner.
     trip: Option<Trip> = .None
+    /// For how many ticks the level would have stopped a shot at a target in sight.
+    covered: u64 = 0
     feet: Feet = Feet {}
     health: i32
     could_shoot: bool
@@ -52,6 +54,8 @@ struct Fight {
 enum Sight {
     There
     Hidden
+    /// They're on the ground, but get up again.
+    Down
     Dead
 }
 
@@ -72,24 +76,30 @@ fn Agent.sight_of(a: Agent, e: qcvm.Entity) -> Sight fails { qcvm.Fault.Kind } {
     let client = a.session.round.seat.client
     let .Some(view) = client.view else { return .Hidden }
     let .Some(thing) = thing_in(view, e) else { return .Hidden }
+    if !a.sees(e)? { return .Hidden }
     match client.look(thing) {
-        .Some(.Remains) => .Dead
-        .Some(.Creature(_)) => if a.sees(e)? { .There } else { .Hidden }
+        .Some(.Remains) => if a.gets_up(thing) { .Down } else { .Dead }
+        .Some(.Creature(_)) => .There
         _ => .Hidden
     }
 }
 
-/// The nearest monster or player in sight who isn't on the player's side.
+/// Whether what looks dead only lies there. Of a zombie that's dead there's no more than the head.
+fn Agent.gets_up(a: Agent, thing: qcserver.Thing) -> bool {
+    thing.model is .Some(id) && kind_from_model(a.session.round.game.server.model_name(id)) == "zombie"
+}
+
+/// The nearest monster or player in sight who isn't on the player's side. Whoever can be hit comes first.
 fn Agent.nearest_foe(mut a: Agent) -> Option<Quarry> fails { qcvm.Fault.Kind } {
     let eye = a.gaze()?.0
-    let nearest: Option<(qcvm.Entity, f32)> = .None
+    let nearest: Option<(qcvm.Entity, (bool, f32))> = .None
     let .Some(view) = a.session.round.seat.client.view else { return .None }
     for e in [thing.entity for thing in view.things] {
         if e == a.session.round.seat.client.player || a.session.round.is_ally(e) || !(a.sight_of(e)? is .There) {
             continue
         }
-        let away = a.middle(e)?.sub(eye).length()
-        if nearest is .None || nearest is .Some((_, least)) && away < least { nearest = .Some((e, away)) }
+        let rank = (a.is_covered(e)?, a.middle(e)?.sub(eye).length())
+        if nearest is .None || nearest is .Some((_, best)) && rank < best { nearest = .Some((e, rank)) }
     }
     .Some(Quarry { entity: nearest?.0, name: a.name_of(nearest?.0)? })
 }
@@ -99,8 +109,12 @@ fn Agent.quarry_of(mut a: Agent, id: u32) -> Quarry fails { Unable, qcvm.Fault.K
     // Whoever has an order about somebody has met them, and doesn't have to be told on the way.
     a.meet()?
     let entity = qcvm.Entity { index: id }
-    if a.known_look(entity)? is .Some(.Creature(_)) && a.sight_of(entity)? is .There {
+    let look = a.known_look(entity)?
+    if look is .Some(.Creature(_)) && a.sight_of(entity)? is .There {
         return Quarry { entity, name: a.name_of(entity)? }
+    }
+    if look is .Some(look) && !(look is .Creature(_)) && a.sees(entity)? {
+        fail Unable { why: "${a.name_of(entity)?} is no monster or player, or a dead one" }
     }
     fail Unable { why: "you don't see #$id now" }
 }
@@ -142,14 +156,12 @@ fn Agent.fight_on(mut a: Agent, mut f: Fight) -> bool needs { std.sys.Fs } fails
     f.left -= 1
     let status = a.status()?
     if a.reason_to_stop(f, status)? is .Some((kind, why)) { return a.cut_short(kind, why) }
-    if status.health < f.health { f.alarm = a.hurt_from() }
+    f.could_shoot = can_shoot(status)
     f.health = status.health
+    if a.watch.alarm is .Some(_) { f.alarm = a.watch.alarm }
     // A hit can push somebody off an edge who only stands there, or hasn't seen the target yet.
     let _ = a.step_towards([], 0.0)?
-    if f.quarry is .None && f.stays {
-        f.quarry = a.nearest_foe()?
-        if f.quarry is .Some(_) { f.aim.forget() }
-    }
+    if f.stays { a.pick_target(mut f)? }
     let .Some(quarry) = f.quarry.take() else {
         a.look_round(mut f)?
         return true
@@ -157,29 +169,46 @@ fn Agent.fight_on(mut a: Agent, mut f: Fight) -> bool needs { std.sys.Fs } fails
     match a.sight_of(quarry.entity)? {
         .There => {
             quarry.unseen = 0
-            f.trip = .None
+            f.covered = if a.is_covered(quarry.entity)? { f.covered + 1 } else { 0 }
+            if f.covered <= BEHIND { f.trip = .None }
             f.alarm = .None
             f.aim.see(a.ticks, a.middle(quarry.entity)?)
         }
         .Hidden => quarry.unseen += 1
+        .Down => {
+            // Nothing can hit them until they get up.
+            f.aim.forget()
+            f.quarry = .Some(quarry)
+            return true
+        }
         .Dead => {
             // This says so.
             a.meet()?
             return f.stays
         }
     }
-    if quarry.unseen > 0 && !f.stays && f.aim.last() is .Some((place, _)) && a.go_round(mut f.trip, place)? {
+    let is_out_of_reach = quarry.unseen > 0 || f.covered > BEHIND
+    if is_out_of_reach && !f.stays && f.aim.last() is .Some((place, _)) && a.go_round(mut f.trip, place)? {
         quarry.unseen = 1
         f.quarry = .Some(quarry)
         return true
     }
     if quarry.unseen > LOST {
         if f.stays { return true }
-        return a.cut_short(.Lost, "lost sight of ${quarry.name}${a.last_place(f.aim)}")
+        let at = if f.aim.last() is .Some((place, _)) { ", last at ${whole_place(place)}" } else { "" }
+        return a.cut_short(.Lost, "lost sight of ${quarry.name}$at")
     }
     a.strike(mut f, quarry, status)?
     f.quarry = .Some(quarry)
     true
+}
+
+/// Whoever guards a place goes for the nearest in sight as soon as the last one isn't there to be hit.
+priv fn Agent.pick_target(mut a: Agent, mut f: Fight) fails { qcvm.Fault.Kind } {
+    if f.quarry is .Some(quarry) && a.sight_of(quarry.entity)? is .There | .Dead { return }
+    let .Some(next) = a.nearest_foe()? else { return }
+    f.quarry = .Some(next)
+    f.aim.forget()
 }
 
 /// What ends an order whoever it's about, and how to say it.
@@ -193,12 +222,6 @@ priv fn Agent.reason_to_stop(a: Agent, f: Fight, status: qcserver.Status) -> Opt
     .None
 }
 
-/// Where the target was last, for the end of a message.
-priv fn Agent.last_place(a: Agent, aim: Aim) -> str {
-    let .Some((place, _)) = aim.last() else { return "" }
-    ", last at ${place.x.round().to_i64()} ${place.y.round().to_i64()} ${place.z.round().to_i64()}"
-}
-
 /// How far around the body the player shoots, in units, and in degrees for those who are far away.
 priv const GIRTH: f32 = 16.0
 priv const NARROWEST: f32 = 1.0
@@ -209,6 +232,9 @@ priv const DEGREES: f32 = 57.29578
 /// How near to go to a target with a gun, and with the axe.
 priv const RANGE: f32 = 260.0
 priv const REACH: f32 = 40.0
+
+/// How long a target may be behind cover before the player goes there, in ticks.
+priv const BEHIND: u64 = 36
 
 /// How long a weapon stays in hand at least, in ticks.
 priv const REARM: u64 = 36
@@ -230,22 +256,22 @@ priv fn Agent.strike(mut a: Agent, mut f: Fight, quarry: Quarry, status: qcserve
     let is_low = arm is .Some(arm) && arm.impulse == ROCKETS && place.z <= eye.z
     let off = a.turn_hand(mut f.aim, if is_low { place.sub(vec.vec3(0.0, 0.0, GIRTH)) } else { place })?
     let width = std.f32.max(GIRTH / away * DEGREES, NARROWEST)
-    let is_too_near = arm is .Some(arm) && away < arm.nearest
-    if off <= width && !is_too_near && !a.is_covered(quarry.entity)? {
+    let reaches = arm is .None || arm is .Some(arm) && arm.reaches(away)
+    if off <= width && reaches && f.covered == 0 {
         a.session.round.seat.client.controls.press(.Attack, HOLDER)
     }
     if f.stays { return }
-    let has_axe = arm is .Some(arm) && arm.impulse == AXE
-    if has_axe { let _ = a.step_towards([0.0, 45.0, -45.0], 0.0)? } else { a.dodge(mut f.feet, mut f.aim, away, RANGE)? }
+    let comes_near = f.covered > BEHIND || arm is .Some(arm) && arm.impulse == AXE
+    if comes_near { let _ = a.step_towards([0.0, 45.0, -45.0], 0.0)? } else { a.dodge(mut f.feet, mut f.aim, away, RANGE)? }
 }
 
 /// Goes to where the target was seen last, and looks which way they went.
 priv fn Agent.chase(mut a: Agent, mut f: Fight, guess: vec.Vec3, away: f32) fails { qcvm.Fault.Kind } {
     let (place, velocity) = f.aim.last() ?? return
     let way = place.sub(a.place()?)
-    let left = vec.vec3(way.x, way.y, 0.0).length()
+    let left = way.level().length()
     let is_there = left < GIRTH * 2.0
-    let further = guess.add(vec.vec3(velocity.x, velocity.y, 0.0))
+    let further = guess.add(velocity.level())
     let _ = a.turn_hand(mut f.aim, if is_there { further } else { place })?
     if f.stays || is_there { return }
     let right = vec.short_way(a.session.round.seat.client.controls.yaw - way.yaw())
