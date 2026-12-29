@@ -22,7 +22,7 @@ provide { ui.WindowHost, input.Live } {
 }
 ```
 
-`hold` is a wish, and a game repeats it in each round of its loop. It gets the mouse at once when it starts. When the player goes to another window, the system has it back, until the pointer is over the game again. `let_go` ends that, such as for a menu.
+`hold` is a wish, and a game repeats it in each round of its loop. It gets the mouse at once when it starts. When the player goes to another window, the system has it back, until the pointer is over the game again. `release` ends that, such as for a menu.
 
 A `Motion` is what the mouse did since the last one: how far it went, and which buttons went down. It's the mouse's own count, before the system speeds up fast motions, so the same way of the hand is always the same turn of the head. Only a Mac's trackpad and Apple's Magic Mouse keep the system's acceleration.
 
