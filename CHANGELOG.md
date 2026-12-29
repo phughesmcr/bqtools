@@ -21,7 +21,14 @@ A version of repairs.
 
 **For those who build it.**
 
-- bqtools is written for Blood 0.0.26 now. How a level looks to its player is a package of its own, [scene](pkg/scene/README.md), apart from the keys, menus and settings of [play](pkg/play/README.md).
+- bqtools is written for Blood 0.0.26 now.
+- More of it can be used on its own, and each of these packages needs less than what it was a part of:
+  - [collide](pkg/collide/README.md) says whether a box can get from here to there in a level, without a server.
+  - [scene](pkg/scene/README.md) has how a level looks to its player, apart from the keys, menus and settings of [play](pkg/play/README.md). [keys](pkg/keys/README.md), [chart](pkg/chart/README.md) and [lettering](pkg/lettering/README.md) come from there too: which keys are down, the plan of a level, and text in the letters of a game.
+  - [nq](pkg/nq/README.md) is the connection of Quake's own protocol, and opens no socket. Neither does [visit](pkg/visit/README.md) any more, which plays on a server of others.
+  - [miptex](pkg/miptex/README.md) reads and writes textures, so that [wad](pkg/wad/README.md) needs no format of levels.
+  - [mapping](pkg/mapping/README.md) has what tools for levels share.
+- What means QuakeWorld is called `qw` now, and no longer `world`: `net.Host.speaks_qw`, for example.
 
 ## 0.1.1
 
