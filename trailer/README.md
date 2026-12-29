@@ -1,6 +1,6 @@
 # The trailer
 
-A minute of what's here: four games in one engine, mods, live coding, the QuakeC compiler, the map tools, multiplayer, the game in a terminal, a browser and on a phone, and mods written in Blood. Our own tools draw every picture, and every number and line of a program comes from a run. [film](film) makes it, and [the script](film/script.blood) says what's to be seen when.
+A minute of what's here: four games in one engine, mods, live coding, the QuakeC compiler, the map tools, multiplayer, the game in lines of text for an agent, in a browser and on a phone, and mods written in Blood. Our own tools draw every picture, and every number and line of a program comes from a run. [film](film) makes it, and [the script](film/script.blood) says what's to be seen when.
 
 - **The games** are played by [shots](shots), texts of a few lines each. They need your own copies, and nothing of the games is here. Quake II and Half-Life have only levels to walk about in.
 - **Live coding** is Quake with the code that `bqcvm` decompiled. The file is saved in the middle of the fight, and the game goes on with the new code, as it does in `bqwindow`. It's one take. The player can't die, and the names of the constants aren't in Quake's program, so [the act](film/horde.blood) puts `IT_SHOTGUN` back.

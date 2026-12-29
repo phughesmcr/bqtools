@@ -43,7 +43,7 @@ In `say` and `say_team`, these words stand for what's true at that moment. So `b
 | `%x`, `%y`, `%t` | What you aim at, where that is, and both, such as `quad at bridge` |
 | `%X`, `%Y`, `%i` | The same for what you took in the last 20 seconds |
 | `%[h]`, `%[a]`, `%[p]` | Your health, armour and powers, in golden brackets if your team should see it at once |
-| `$R`, `$G`, `$B`, `$Y` | A lamp in red, green, blue or yellow. A terminal doesn't show it |
+| `$R`, `$G`, `$B`, `$Y` | A lamp in red, green, blue or yellow |
 | `$[`, `$]` | Golden brackets around what you like |
 
 Places have their names from `locs/LEVEL.loc` in the game's folder, as QuakeWorld's players make them. Without that file, a place is called after the nearest weapon, armour or power. Hexen II only knows `%h`, `%[h]`, `%a`, `%l`, `%d` and the words with `$`.

@@ -64,7 +64,6 @@ What programs may do:
 - **In a joined game, `cvar("teamplay")` is the server's**, and so are the other rules of a game. In FTEQW it's the player's own setting, and a program has to ask with `serverkey`.
 - **`CSQC_Parse_Print` always hears of level 2**, as Quake's servers don't tell how important a text is.
 - **What a program's own things touch** calls functions that have the builtins of the game's side only, so they can't draw or read messages.
-- **A terminal runs no such program**, because its page is made of pixels.
 
 What the page looks like:
 

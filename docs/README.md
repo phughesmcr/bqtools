@@ -27,7 +27,6 @@ How to play, make mods and levels, and change the code. New here? The [front pag
 - [Host a game or play split screen](playing/hosting.md)
 - [Run a server](playing/server.md)
 - [Hexen II, Quake II and Half-Life](playing/other-games.md)
-- [Play in a terminal](playing/terminal.md)
 - [Play in a web page](playing/browser.md)
 - [If you know another engine](playing/from-other-engines.md): FTEQW, Ironwail, QuakeSpasm
 

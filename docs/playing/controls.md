@@ -29,7 +29,7 @@ What the keys and the mouse do, and what the menu has. [Gamepads](gamepads.md) h
 | `Q` | Quit, after a question |
 | Alt and Enter | Fill the screen, or go back to the window |
 
-[Hexen II](other-games.md#hexen-ii) and [gamepads](gamepads.md) have tables of their own. In a terminal, [a few keys differ](terminal.md#keys).
+[Hexen II](other-games.md#hexen-ii) and [gamepads](gamepads.md) have tables of their own.
 
 Keys go by their place, and the table names them as on a US keyboard. On a French one, `W` `S` `A` `D` are the keys with `Z` `S` `Q` `D`. In the console and in the chat, each key types what it says.
 

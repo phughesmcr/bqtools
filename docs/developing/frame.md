@@ -9,7 +9,7 @@ What happens between a key and the picture that shows it, on one machine and ove
 Each of these only calls those below it, but for `play`, which has `serve` let guests into a player's own game:
 
 ```text
-bqwindow   bqterm   bqweb              bqserver           the apps: a window, a terminal, a page, a server
+bqwindow   bqagent   bqweb             bqserver           the apps: a window, lines of text, a page, a server
         play                             serve            a player at this machine, players at others
                     engine                                files, and the way from level to level
                    qcserver                               the rules of Quake

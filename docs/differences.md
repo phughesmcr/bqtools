@@ -18,7 +18,6 @@ A mod or a level that works with other tools and engines has to work here. Apart
 | [Hexen II](../pkg/qcserver/README.md#hexen-ii) | Raven's engine | `restart` brings back the level and what you had as they were when you came |
 | [Quake II, Half-Life](../pkg/engine/wander/README.md#how-it-differs-from-the-games) | The games | Doors open for a player who comes near, as nothing else would open them |
 | [console](../pkg/console/README.md#differences) | FTEQW | A condition goes from left to right: `10 - 4 - 3` is 3, not 9 |
-| [bqterm](playing/terminal.md#differences) | FTEQW | The view goes through the terminal, two pixels to a character |
 | [bqwindow](playing/from-other-engines.md#differences) | FTEQW | The game is silent while another window is in front |
 | [models](../pkg/models/README.md#differences) | FTEQW | Where a model's corners are in each pose is worked out once, when it's read |
 | [render](../pkg/render/README.md#differences) | FTEQW | Each pixel chooses the size of its texture, and lamps fade smoothly |

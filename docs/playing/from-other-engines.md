@@ -15,7 +15,7 @@ What of theirs works here, and what bqwindow does differently from FTEQW, Ironwa
 
 ## Differences
 
-These are deliberate. [Play in a terminal](terminal.md#differences) has those of bqterm, [play](../../pkg/play/README.md#differences) those of the view, the bar and the console, and [sound](../../pkg/sound/README.md#differences) those of the sound.
+These are deliberate. There are more in [play](../../pkg/play/README.md#differences), about the view, the bar and the console, and in [sound](../../pkg/sound/README.md#differences).
 
 - **The game waits and is silent while another window is in front.** FTEQW goes on, with `s_inactive` at 1. A monster shouldn't get you while you answer a message.
 - **A stick counts from where it leans to, not by each axis**, and it's slow near its middle, so small motions are exact. FTEQW takes each axis by itself, and evenly. The speeds, the dead zone and the settings are Ironwail's.
@@ -35,7 +35,7 @@ These are deliberate. [Play in a terminal](terminal.md#differences) has those of
 
 ## Limits
 
-- There's no map from above, as [bqterm](terminal.md#the-map) has.
+- There's no map from above. Only [bqagent](../reference/bqagent.md#the-map) draws one, as text.
 - The window opens in the size that you left it with, but not in the same place, as `ui` can't say where it was.
 - While you drag the edge of the window, the view keeps its size and the sound stops.
 

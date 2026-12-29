@@ -15,7 +15,7 @@ https://github.com/user-attachments/assets/7d4e99b6-66a9-4b48-b7f8-4ecdfee1784e
 
 | You want to | |
 |---|---|
-| [Play](#play) | The game in a window, a web page or a terminal |
+| [Play](#play) | The game in a window or a web page |
 | [Make a mod](#make-a-mod) | A QuakeC compiler, a debugger and live coding |
 | [Make a level](#make-a-level) | The tools that turn an editor's map into a finished, lit level |
 | [Read the code](#read-the-code) | A compiler, a virtual machine, a renderer and a game server in Blood |
@@ -29,7 +29,7 @@ Take the programs for macOS or Linux from the [releases page](https://github.com
 ```bash
 git clone https://github.com/phughesmcr/bqtools && cd bqtools
 blood pkg fetch
-for app in bqwindow bqterm bqagent bqcc bqcvm bqserver bqbsp bqvis bqlight bqlevel bqpack; do blood build $app.main --lto full; done
+for app in bqwindow bqagent bqcc bqcvm bqserver bqbsp bqvis bqlight bqlevel bqpack; do blood build $app.main --lto full; done
 ```
 
 [Get the programs](docs/install.md) says which archive has what.

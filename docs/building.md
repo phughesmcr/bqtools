@@ -34,10 +34,10 @@ Each program goes into the folder that you're in. The last two lines compile a l
 vlen('6.000000 8.000000 0.000000') = 10
 ```
 
-These are the other tools, and the player for a terminal:
+These are the other tools:
 
 ```bash
-for app in bqserver bqbsp bqvis bqlight bqlevel bqpack bqterm bqagent; do blood build $app.main --lto full; done
+for app in bqserver bqbsp bqvis bqlight bqlevel bqpack bqagent; do blood build $app.main --lto full; done
 ```
 
 `--lto full` takes a few times as long to build, and the programs work the same without it. With it, a picture that the processor draws takes half the time, and `bqserver check` a little more than half. [Notes on Blood](developing/blood.md#notes-on-blood-0026) says why.

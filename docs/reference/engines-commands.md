@@ -812,7 +812,6 @@ FTEQW has 580 of these, QSS 176, Ironwail 170, DarkPlaces 274 and bqtools 186. A
 | `skin` | Your skin |
 | `spectator_password` | Server. The password to watch |
 | `team` | Your team |
-| `togglemap` | Show the level from above, in `bqterm` |
 | `topcolor` | The colour of your shirt |
 | `userinfo` | All your details that others see |
 

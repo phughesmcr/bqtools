@@ -2,7 +2,7 @@
 
 # The command line of the game
 
-What bqwindow and bqterm take when they start.
+What bqwindow takes when it starts. [bqagent](bqagent.md#options) takes those that make sense without a screen.
 
 | Option | |
 |---|---|
@@ -29,4 +29,4 @@ Options about memory and the size of the window, such as `-heapsize`, do nothing
 
 ## The exit status
 
-It's 0 after quitting, 1 if the game couldn't start or go on, and 2 with a wrong command line, or without a window or a terminal.
+It's 0 after quitting, 1 if the game couldn't start or go on, and 2 with a wrong command line, or without a window.

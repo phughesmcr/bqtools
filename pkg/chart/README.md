@@ -1,12 +1,12 @@
 # chart
 
-The plan of a level, seen from above: a slice at the player's height, and what is under it. [bqterm](../../apps/bqterm/README.md) draws its map from it, and so does [agent](../agent/README.md).
+The plan of a level, seen from above: a slice at the player's height, and what is under it. [agent](../agent/README.md) draws the map of `bqagent` from it.
 
 ```text
 let plan = chart.Plan.new()
 let window = chart.Window.around(place, 8.0, 160, 88)             // so many dots, each 8 units wide
 plan.move_to(window.grown(), place.z) { at => contents(at)? }?    // asks what fills the points that are new
-plan.at(col + 1, row + 1).ink().shade().to_rgb()                  // 0x282F3F, a floor
+plan.at(col + 1, row + 1).ink()                                   // what that dot shows, such as `.Floor`
 window.spot(monster.origin)                                       // where to draw a monster
 chart.Canvas.of(plan)                                             // the walls and floors, to draw on
 ```
@@ -15,4 +15,4 @@ chart.Canvas.of(plan)                                             // the walls a
 - **It keeps what it knows.** While the height and the size of the dots stay the same, a plan that moves only asks about the dots that come into view. If a question fails, it stays as it was.
 - **North is up**, and the dots lie the same way wherever the window is.
 
-An `Ink` is what a dot shows, from rock to the player, and a `Shade` is its colour or a light on it.
+An `Ink` is what a dot shows, from rock to a door. Its colour or its sign is up to you.

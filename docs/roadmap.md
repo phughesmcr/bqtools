@@ -29,7 +29,7 @@ You should be able to change a level while you stand in it: move a lamp and see 
 
 ## The engine
 
-[bqwindow](playing/start.md) and [bqterm](playing/terminal.md) play Quake and Hexen II, alone or with others. The goal is an engine that players would choose, with all that they expect of [FTEQW](https://github.com/fte-team/fteqw). Next comes the graphics card on Linux by default. Today you have to ask for it there, with `vid_renderer gl`, and nobody has tried it on a Linux desktop with a card.
+[bqwindow](playing/start.md) plays Quake and Hexen II, alone or with others. The goal is an engine that players would choose, with all that they expect of [FTEQW](https://github.com/fte-team/fteqw). Next comes the graphics card on Linux by default. Today you have to ask for it there, with `vid_renderer gl`, and nobody has tried it on a Linux desktop with a card.
 
 ## The tools
 

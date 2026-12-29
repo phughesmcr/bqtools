@@ -92,7 +92,7 @@ The settings for what you see. The menu has most of them under **Options**. The 
 
 ### A mod's own bar and view
 
-Many mods draw the bar themselves, or the whole view, with a program called `csprogs.dat`. `cl_nocsqc 1` goes back to ours, from the next level on. A terminal can't show what these programs draw.
+Many mods draw the bar themselves, or the whole view, with a program called `csprogs.dat`. `cl_nocsqc 1` goes back to ours, from the next level on.
 
 In a game on another machine, your own `csprogs.dat` runs. If the server counts on another one, yours only draws the bar. With `cl_download_csprogs 1`, or **Run their programs** in the menu, the server's program comes and runs instead. The default is 0, since it's code from somebody you may not know. [qcclient](../../pkg/qcclient/README.md#what-it-cant-do) says what such a program can't do.
 

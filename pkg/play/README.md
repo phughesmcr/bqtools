@@ -1,6 +1,6 @@
 # play
 
-A game with somebody who plays it: keys, console, menu, saved games, view and sound, but no screen or speakers. [bqwindow](../../apps/bqwindow/README.md) puts it in a window, [bqterm](../../apps/bqterm/README.md) in a terminal and [bqweb](../../apps/bqweb/README.md) in a web page. [engine](../engine/README.md) runs the game below it, and [scene](../scene/README.md) has how it looks. For players, there's [a manual](../../docs/README.md#playing).
+A game with somebody who plays it: keys, console, menu, saved games, view and sound, but no screen or speakers. [bqwindow](../../apps/bqwindow/README.md) puts it in a window, [bqweb](../../apps/bqweb/README.md) in a web page, and [agent](../agent/README.md) plays it by lines of text. [engine](../engine/README.md) runs the game below it, and [scene](../scene/README.md) has how it looks. For players, there's [a manual](../../docs/README.md#playing).
 
 ```text
 provide { std.sys.Host, std.tasks.PoolTasks, play.Printed.Console } {
@@ -157,6 +157,6 @@ These are from FTEQW, where no other engine is named. [bqwindow](../../docs/play
 **Hexen II**
 
 - Its music is in MIDI files, which only play on a Mac, with [the system's synthesiser](../midi/README.md). A recording in the folder `music` with the name of the notes comes first, such as `casa1.ogg`. Without either, the level gets its CD track.
-- In a terminal that can't tell when a key goes up, a page to read stays for four seconds.
+- Where nobody can tell when a key goes up, a page to read stays for four seconds.
 
 Levels of [Quake II and Half-Life](../../docs/playing/other-games.md#quake-ii-and-half-life) are for looking around in, with [wander](../engine/wander/README.md#how-it-differs-from-the-games). The configs in those games' folders don't run, since they are for other commands.

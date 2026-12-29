@@ -18,12 +18,13 @@ What each version brings, for those who use it. The text of a version is also th
 
 **For players.**
 
+- `bqterm`, which played in a terminal, is gone. [bqagent](docs/reference/bqagent.md) takes its place for agents and tests, and [0.1.2](https://github.com/phughesmcr/bqtools/releases/tag/v0.1.2) still has it.
 - `port 127.0.0.1:26005` hosts a game that only programs on this computer can join.
 
 **For those who build it.**
 
 - [agent](pkg/agent/README.md) is what `bqagent` is made of.
-- [chart](pkg/chart/README.md) has the `Canvas` that `bqterm` draws its map on, for maps of your own.
+- [chart](pkg/chart/README.md) has the `Canvas` that `bqagent` draws its map on, for maps of your own.
 - An app that sets `is_repeatable` in its `play.App` gets the same game from the same input every time. `vm.fingerprint()` tells two states of a game apart by a number, which is the same again after a save is loaded.
 
 ## 0.1.2

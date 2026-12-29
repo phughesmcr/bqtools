@@ -15,8 +15,8 @@ This is a snapshot: FTEQW at commit `f09ac7c`, Quakespasm-Spiked (QSS) at `4c0c5
 
 | | FTEQW | QSS | Ironwail | DarkPlaces | bqtools |
 |---|---|---|---|---|---|
-| Settings | 1375 | 301 | 293 | 1426 | 200 |
-| Commands | 580 | 176 | 170 | 274 | 186 |
+| Settings | 1375 | 301 | 293 | 1426 | 197 |
+| Commands | 580 | 176 | 170 | 274 | 185 |
 | QuakeC builtins that do something | 728 | 346 | 124 | 377 | 569 |
 | Extensions that `checkextension` knows | 229 | 89 | 1 | 225 | 139 |
 
@@ -610,7 +610,7 @@ A number says how much there is to set, not how good an engine is. bqtools does 
 | Centre-print formatting codes (/P /W ...) | Yes | Partial | No | No | No | QSS honours persist/typewriter; some codes parsed and ignored |
 | Centre print / notify timing | Yes | Yes | Yes | Yes | Yes | `scr_centertime`, `con_notifytime` |
 | Log centre prints to console | Yes | Yes | Yes | Yes | Yes | `con_logcenterprint`. DarkPlaces and bqtools always log them |
-| Automap / map overview | No | No | No | No | Partial | bqtools: `togglemap` shows the level from above in `bqterm`, but not in a window |
+| Automap / map overview | No | No | No | No | Partial | bqtools: `bqagent` draws the level from above as text, but there's none in a window |
 | Fading or centred message lines | Yes | No | Off | No | No | FTEQW fades them, and `con_centernotify` 0 centres them; Ironwail `con_notifyfade` and `con_notifycenter`, both off |
 
 ### View effects
@@ -733,7 +733,6 @@ A number says how much there is to set, not how good an engine is. bqtools does 
 | Linux build | Yes | Yes | Yes | Yes | Yes | bqtools `x86_64` (AVX2), arm64 |
 | Android build | Yes | No | No | No | No | DarkPlaces has Android code but no build target |
 | Web (WebAssembly) build | Yes | No | No | Yes | Yes | bqweb: one player, no network. DarkPlaces `emscripten-release` |
-| Terminal client (game in a terminal) | No | No | No | No | Yes | no sound/mouse/menu |
 
 ### Plugins, scripting, data
 
