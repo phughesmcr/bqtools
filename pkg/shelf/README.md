@@ -21,8 +21,9 @@ A home is a folder with `id1` in it, `data1` for Hexen II, `baseq2` for Quake II
 4. `games/quake` and `quake` in `/usr/share`, `/usr/local/share` or whatever `$XDG_DATA_DIRS` says, then `/usr/local/games/quake`, `/usr/games/quake`, `/opt/quake` and `/Applications/Quake`.
 5. Steam on a Mac or on Linux, also from Flatpak or Snap, with its folders on other disks.
 6. Games from GOG and Epic that Heroic or Legendary have installed, then a few places in Wine.
-7. Hexen II: `.hexen2`, `hexen2`, `Hexen II` and a few more in the player's own folder, the same places of the system, and Steam's `Hexen 2`.
-8. Quake II and Half-Life: `.quake2`, `quake2`, `half-life` and a few more in the player's own folder, `games/quake2` and `quake2` of the system, and Steam's `Quake 2` and `Half-Life`.
+7. On Windows, Steam and GOG where their installers put them, and what Epic says that it has installed. Where a player has put Steam somewhere else, only the registry knows, and this doesn't read it.
+8. Hexen II: `.hexen2`, `hexen2`, `Hexen II` and a few more in the player's own folder, the same places of the system, and Steam's `Hexen 2`.
+9. Quake II and Half-Life: `.quake2`, `quake2`, `half-life` and a few more in the player's own folder, `games/quake2` and `quake2` of the system, and Steam's `Quake 2` and `Half-Life`.
 
 Homes inside a home come after it. Only the 2021 re-release, which the shops put into the folder `rerelease` of the old game, comes before it.
 
