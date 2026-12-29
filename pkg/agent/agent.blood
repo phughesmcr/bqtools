@@ -19,15 +19,34 @@ pub struct Agent {
     priv now: f64 = START
     priv ticks: u64 = 0
     priv manner: Manner
-    priv watch: Watch = Watch {}
+    watch: Watch = Watch {}
     priv seen: Seen = Seen {}
     /// The games that the agent has saved, by name.
-    priv saves: Map<str, Vec<u8>> = Map.new()
+    priv saves: Map<str, Save> = Map.new()
     priv map: str = ""
     priv events: Vec<Event> = []
     priv left_out: u64 = 0
     /// Whether anything that matters has happened in this step.
-    priv is_alert: bool = false
+    is_alert: bool = false
+    ending: Ending = .Done
+}
+
+/// A game to go back to, and where the player looked. The game learns that only with the next tick, so a turn just before
+/// the save isn't in it.
+priv struct Save {
+    game: Vec<u8>
+    yaw: f32
+    pitch: f32
+}
+
+/// How a command ended, for whoever has planned more of them.
+@derive(Copy, Eq)
+pub enum Ending {
+    Done
+    /// Something happened during a `go`, so it ended before its time.
+    CutShort
+    /// It did nothing, and the answer says why.
+    Refused
 }
 
 /// How an agent wants its answers.
@@ -67,10 +86,14 @@ pub fn hello(version: str, manner: Manner) -> str {
 /// Whether the game has ended, or the agent has quit.
 pub fn Agent.is_over(a: Agent) -> bool { a.session.round.is_over() }
 
+/// How the last command ended.
+pub fn Agent.ending(a: Agent) -> Ending { a.ending }
+
 /// Does what a line says, and returns the answer. It fails if the game can't go on.
 pub fn Agent.hear(mut a: Agent, line: str) -> str
     needs { std.sys.Fs, std.tasks.Tasks, qcvm.Console, play.Printed } fails { engine.Error }
 {
+    a.ending = .Done
     let command = Command.from_text(line) catch { Unclear { why } => return a.refuse(why) }
     let shot: Option<Shot> = .None
     match command {
@@ -81,9 +104,15 @@ pub fn Agent.hear(mut a: Agent, line: str) -> str
             let (was, down) = (a.session.round.seat.client.controls.yaw, a.session.round.seat.client.controls.pitch)
             a.session.round.seat.client.controls.turn_by(was - yaw, (pitch ?? down) - down)
         }
-        .FaceThing(id) => {
-            let faced = a.face(id) catch { kind => return a.refuse(kind.message()) }
-            if !faced { return a.refuse("you don't see #$id") }
+        .FaceTo(target) => {
+            let place = a.find(target) catch { kind => return a.refuse(kind.message()) }
+            let .Some(place) = place else { return a.refuse(is_unknown(target)) }
+            a.face(place) catch { kind => return a.refuse(kind.message()) }
+        }
+        .WalkTo { to, holds } => {
+            let place = a.find(to) catch { kind => return a.refuse(kind.message()) }
+            let .Some(place) = place else { return a.refuse(is_unknown(to)) }
+            a.walk(to, place, holds)?
         }
         .Do(text) => {
             a.session.round.seat.commands.add(text, .Player)
@@ -92,17 +121,18 @@ pub fn Agent.hear(mut a: Agent, line: str) -> str
             a.take_notes()
         }
         .Save(name) => {
-            let save = a.session.round.game.save(a.session.round.seat.client.title) catch {
+            let game = a.session.round.game.save(a.session.round.seat.client.title) catch {
                 error => return a.refuse(error.message())
             }
-            a.saves.insert(name.clone(), save)
+            let controls = a.session.round.seat.client.controls
+            a.saves.insert(name.clone(), Save { game, yaw: controls.yaw, pitch: controls.pitch })
             a.note(.Text, "Saved $name")
         }
         .Load(name) => {
             let .Some(save) = a.saves.lookup(name) else { return a.refuse(a.saves_there_are(name)) }
-            a.session.resume(name, save, a.now)
-            // A save can have an angle below 0, and this makes it one from 0 to 360.
-            a.session.round.seat.client.controls.turn_by(0.0, 0.0)
+            a.session.resume(name, save.game, a.now)
+            a.session.round.seat.client.controls.yaw = save.yaw
+            a.session.round.seat.client.controls.pitch = save.pitch
             a.uncover()
             a.go_back()
         }
@@ -154,20 +184,9 @@ priv fn Agent.go_back(mut a: Agent) {
     a.take_notes()
 }
 
-priv fn Agent.refuse(a: Agent, why: str) -> str {
+priv fn Agent.refuse(mut a: Agent, why: str) -> str {
+    a.ending = .Refused
     if a.manner.is_json { std.json.encode(Refusal { tick: a.ticks, error: why.clone() }) } else { "error: $why" }
-}
-
-/// Turns the player to something in sight, and returns whether it is.
-priv fn Agent.face(mut a: Agent, id: u32) -> bool fails { qcvm.Fault.Kind } {
-    let e = qcvm.Entity { index: id }
-    let (eye, angles) = a.gaze()?
-    let server = a.session.round.game.server
-    let .Some(view) = a.session.round.seat.client.view else { return false }
-    if !(view.things.any { thing => thing.entity == e }) || !server.is_in_view(eye, angles, e)? { return false }
-    let thing = describe(server, e, eye, angles)?
-    a.session.round.seat.client.controls.turn_by(thing.right.to_f32(), thing.down.to_f32())
-    true
 }
 
 /// How far to the right of ahead somebody goes with these controls, if anywhere.
@@ -194,15 +213,21 @@ priv fn Agent.step(mut a: Agent, ticks: u64, holds: [play.Control], is_wary: boo
     a.watch.stuck = 0
     a.is_alert = false
     for _ in 0..ticks {
-        a.now += TICK
-        a.ticks += 1
-        let _ = a.session.advance(a.now)?
-        a.uncover()
-        a.take_notes()
-        a.watch(heading) catch { kind => a.note(.Text, kind.message()) }
-        if a.is_over() || is_wary && a.is_alert { break }
+        a.pass(heading)?
+        if is_wary && a.is_alert { a.ending = .CutShort }
+        if a.is_over() || a.ending == .CutShort { break }
     }
     for control in holds { a.session.round.seat.client.controls.release(control, HOLDER) }
+}
+
+/// Lets a tick pass, and notes what it brings to a player who means to go so far to the right of ahead, if anywhere.
+fn Agent.pass(mut a: Agent, heading: Option<f32>) needs { std.sys.Fs, qcvm.Console, play.Printed } fails { engine.Error } {
+    a.now += TICK
+    a.ticks += 1
+    let _ = a.session.advance(a.now)?
+    a.uncover()
+    a.take_notes()
+    a.watch(heading) catch { kind => a.note(.Text, kind.message()) }
 }
 
 /// Clears what would hold the game for somebody at a screen, such as the console. The only question is whether to quit,
@@ -216,7 +241,7 @@ priv fn Agent.uncover(mut a: Agent) {
 }
 
 /// Stands for the key that's down. A `+forward` with `do` has none, and goes on until `do -forward`.
-priv const HOLDER: str = "step"
+const HOLDER: str = "step"
 
 /// Notes what has happened since the last time.
 priv fn Agent.take_notes(mut a: Agent) {
@@ -251,11 +276,13 @@ priv fn Agent.state(mut a: Agent) -> State fails { qcvm.Fault.Kind } {
     let client = a.session.round.seat.client
     let server = a.session.round.game.server
     let status = server.status(client.player)?
+    let speed = server.vm.vector(client.player, .Velocity)?.length()
     State {
         tick: a.ticks
         map: a.map.clone()
         at: short_place(server.vm.vector(client.player, .Origin)?)
         yaw: short(client.controls.yaw), pitch: short(client.controls.pitch)
+        speed: if speed >= SLOW { .Some(short(speed)) } else { .None }
         health: status.health, armour: status.armour, weapon: play.weapon_name(status), ammo: status.ammo
         paused: if client.cover == .Pause { .Some(true) } else { .None }
         events: std.mem.take(mut a.events), events_left_out: counted(std.mem.take(mut a.left_out))
