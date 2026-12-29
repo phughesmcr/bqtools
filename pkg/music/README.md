@@ -1,6 +1,6 @@
 # music
 
-Reads the music of a game from Ogg Vorbis, MP3 and FLAC files. It gives the next frames when asked, a few at a time.
+Reads the music of a game from Ogg Vorbis, MP3, Opus and FLAC files. It gives the next frames when asked, a few at a time.
 
 ```text
 let track = music.Track.from_bytes(move file)?
@@ -17,26 +17,27 @@ It has `caps: []`, so it can't open a file or reach a speaker. It finds out by i
 
 The decoders are copies of [korotkoff](../../vendor/korotkoff/NOTICE.md)'s. This package has the rest: where the sound is in a file, how long it is, and what repeats.
 
-Only a block is decoded at a time. On a Ryzen 9 9900X, opening a track of two and a half minutes takes at most 7 ms, and a 60th of a second 9 µs from an MP3, 13 µs from Vorbis and 17 µs from FLAC. A track takes as much memory as its file, and a little more.
+Only a block is decoded at a time. On a Ryzen 9 9900X, opening a track of two and a half minutes takes at most 7 ms, and a 60th of a second 9 µs from an MP3, 13 µs from Vorbis, 17 µs from FLAC and 38 µs from Opus. A track takes as much memory as its file, and a little more.
 
 ## Damaged files
 
 A file that can't play gives an `Error` with the reason. A damaged one plays as far as it makes sense:
 
-- A damaged block is silent, but takes its time. What isn't a number becomes silence, and what's more than 4 times as loud as the loudest sound is cut off there.
+- A damaged block is silent, but takes its time. In Opus, the last sound goes on for a moment instead. What isn't a number becomes silence, and what's more than 4 times as loud as the loudest sound is cut off there.
 - In an Ogg file, a page with a wrong checksum is left out. After 100 of those the file counts as over.
 - In an MP3, what isn't a block of sound is left out, such as the tags with the title. After it, two blocks have to follow each other before the sound goes on. The first block has to be among the first 64 KB after the tag, and all others need the same rate and as many channels.
-
 - In a FLAC file, a damaged block whose start is damaged too is left out, as nobody knows how long it was. The one after it has to be whole.
 
 ## Differences
 
-FTEQW and Ironwail decode Vorbis with `libvorbis`. For MP3s, FTEQW has Windows or a plugin with `ffmpeg`, and Ironwail `libmad` or `mpg123`. FLAC takes that plugin in FTEQW, and `libFLAC` in Ironwail, which not every build of it has. Here:
+FTEQW and Ironwail decode Vorbis with `libvorbis`, and Opus with `libopus` if they were built with it. For MP3s, FTEQW has Windows or a plugin with `ffmpeg`, and Ironwail `libmad` or `mpg123`. FLAC takes that plugin in FTEQW, and `libFLAC` in Ironwail, which not every build of it has. Here:
 
 - **What repeats is up to the comments.** FTEQW and Ironwail always repeat the whole track.
 - **A piece cut from a longer Ogg file** starts with the first frame that its first page counts. `ffmpeg` also plays some frames before it.
-- **Only the first Vorbis stream in a file plays.**
+- **Only the first Vorbis or Opus stream in a file plays.**
 - **It takes up to 8 channels.** FTEQW takes no more than two.
 - **An MP3 in the free format**, whose blocks don't say how long they are, doesn't play.
 - **FLAC with 32 bits a sample**, and FLAC inside an Ogg file, don't play.
+- **A part of an Opus file that repeats** isn't the same to the last bit each time, as all that came before has a little to do with how it sounds. To come near, half a second is decoded before the place that it goes back to.
+- **Opus always has 48,000 frames a second**, whatever the recording had. Its comments count in those frames.
 - **It can't start in the middle.** No game asks for that.

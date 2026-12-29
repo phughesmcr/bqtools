@@ -692,7 +692,7 @@ A number says how much there is to set, not how good an engine is. bqtools does 
 |---|---|---|---|---|---|---|
 | Ogg Vorbis music | Yes | Yes | Yes | Yes | Yes |  |
 | MP3 music | Partial | Yes | Yes | No | Yes | FTEQW built-in MP3 is Windows ACM/web; else plugin |
-| Opus music | Partial | Yes | Partial | No | No | FTEQW needs AVAIL_OGGOPUS/web or plugin (not set in default config). Ironwail: off in the Unix Makefile, on in the Windows ones |
+| Opus music | Partial | Yes | Partial | No | Yes | FTEQW needs AVAIL_OGGOPUS/web or plugin (not set in default config). Ironwail: off in the Unix Makefile, on in the Windows ones |
 | FLAC music | Partial | Partial | Partial | No | Yes | FTEQW ffmpeg plugin; QSS off in Unix Makefile, on in mac/win builds. Ironwail: off in the Unix Makefile, on in the Windows ones |
 | WAV music | Yes | Yes | Yes | Yes | No | QSS build flag `USE_CODEC_WAVE` |
 | Tracker music (it/s3m/xm/mod/umx) | Partial | Partial | Partial | Partial | No | FTEQW via plugin; QSS XMP/UMX off in default Unix, on in mac/win. Ironwail: off in the Unix Makefile, on in the Windows ones; DarkPlaces: by file name through libxmp, if installed |

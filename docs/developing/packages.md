@@ -61,7 +61,7 @@ What each package is for. They're in [pkg/](../../pkg/), and each has a README w
 | | |
 |---|---|
 | [sound](../../pkg/sound/README.md) | Mixes what a player hears |
-| [music](../../pkg/music/README.md) | Reads music from Ogg Vorbis, MP3 and FLAC files |
+| [music](../../pkg/music/README.md) | Reads music from Ogg Vorbis, MP3, Opus and FLAC files |
 | [midi](../../pkg/midi/README.md) | Plays MIDI music with a Mac's synthesiser |
 | [speaker](../../pkg/speaker/README.md) | Sends sound to the speakers |
 
