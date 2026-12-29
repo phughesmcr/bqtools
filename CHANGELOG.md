@@ -22,7 +22,7 @@ What each version brings, for those who use it. The text of a version is also th
 - `bqterm`, which played in a terminal, is gone. [bqagent](docs/reference/bqagent.md) takes its place for agents and tests, and [0.1.2](https://github.com/phughesmcr/bqtools/releases/tag/v0.1.2) still has it.
 - `port 127.0.0.1` hosts a game that only programs on this computer can join, and `port 127.0.0.1:26005` does so on another port. Without the port, the address was ignored and the game open to your whole network. What's no port or address is refused now.
 - The console says a fault in a mod once in each level. Two in turn filled it.
-- The levels of Quake 64, an add-on of the re-release, can be played. That was tried with levels made for our tests, and not with the real ones.
+- The levels of Quake 64, an add-on of the re-release, can be played. All 32 were loaded and walked in for a few seconds, and none was played to its end.
 - A `.vis` file beside a level says what can be seen from where, as in other engines. With one from VisPatch, `r_wateralpha` works in levels that were made without see-through water. [`external_vis 0`](docs/playing/picture.md) goes without.
 
 **For mappers.**

@@ -48,7 +48,7 @@ The re-release has the levels of Quake 64 as an add-on. They are Quake's but for
 - A texture has as many texels as it counts, each repeated so often. With `gl_texturemode` as it is at the start, that looks the same. With a mode that blends the nearest texels, the picture is a little sharper than in other engines.
 - The two layers of a sky lie side by side. The front one has no holes but is half see-through, and `Textures.has_thin_clouds` says so.
 
-`Format.to_write` is the format that such a level is written in: Quake's version 29, which has all of it but the thin clouds. The reader follows FTEQW, Ironwail and Quakespasm-Spiked. It was tried with levels made for its tests, and not with the real ones.
+`Format.to_write` is the format that such a level is written in: Quake's version 29, which has all of it but the thin clouds. The reader follows FTEQW, Ironwail and Quakespasm-Spiked. It was tried with all 32 levels of the add-on: each was read, drawn, and written as one of Quake.
 
 ## One level for all games
 

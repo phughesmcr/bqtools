@@ -219,7 +219,7 @@ A number says how much there is to set, not how good an engine is. bqtools does 
 |---|---|---|---|---|---|---|
 | BSP29 | Yes | Yes | Yes | Yes | Yes |  |
 | BSP2 and 2PSB | Yes | Yes | Yes | Yes | Yes |  |
-| Quake 64 | Yes | Yes | Yes | No | Yes | bqtools: tried with levels made for its tests only, and not with the real ones |
+| Quake 64 | Yes | Yes | Yes | No | Yes | bqtools: all 32 levels were loaded and walked in for a few seconds, and none was played to its end |
 | Hexen II BSP (8 hulls) | Yes | Partial | No | No | Yes | QSS: loads, but palette is wrong without replacements |
 | Half-Life BSP30 | Yes | No | No | Yes | Yes | bqtools: walk-around only |
 | Quake II BSP (IBSP 38, QBSP) | Yes | No | No | Yes | Yes | bqtools: walk-around only |
@@ -501,7 +501,7 @@ A number says how much there is to set, not how good an engine is. bqtools does 
 | Quake II game | Partial | No | No | Partial | Partial | FTEQW needs the game DLL. bqtools: look-around of levels only. DarkPlaces loads Quake II levels and models, but has no Quake II game |
 | Quake III game | Partial | No | No | Partial | No | FTEQW plugin. DarkPlaces loads Quake III levels, models and shaders, but has no Quake III game |
 | Half-Life | Partial | No | No | Partial | Partial | FTEQW loads its levels and models; its game server is not built. bqtools: only walk around the levels. DarkPlaces loads Half-Life levels, not its models or game |
-| Quake 64 levels | Yes | Yes | Yes | No | Yes | bqtools: tried with levels made for its tests only, and not with the real ones |
+| Quake 64 levels | Yes | Yes | Yes | No | Yes | bqtools: `bqlevel` read, checked and converted all 32 levels. `bqvis` and `bqlight` were tried on one |
 
 ## The program that you play with
 
