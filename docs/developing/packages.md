@@ -97,7 +97,7 @@ What each package is for. They're in [pkg/](../../pkg/), and each has a README w
 | [wad](../../pkg/wad/README.md) | Reads and writes WAD files |
 | [miptex](../../pkg/miptex/README.md) | Reads and writes textures, and has the palettes for them |
 | [pictures](../../pkg/pictures/README.md) | Reads TGA, PCX, PNG and JPEG |
-| [words](../../pkg/words/README.md) | Splits text into words and numbers, as the engines do |
+| [words](../../pkg/words/README.md) | Splits text into words and numbers, as the engines do, and reads the marks that colour its letters |
 | [vec](../../pkg/vec/README.md) | Points, directions and angles, rounded as the engines do |
 | [sums](../../pkg/sums/README.md) | The checksums by which engines compare files |
 | [loader](../../pkg/loader/README.md) | Finds the system's libraries for the packages that call them |
