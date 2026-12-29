@@ -34,6 +34,8 @@ All commands and options of bqserver, which runs Quake's levels without a screen
 | `--protocol NUMBER` | 999 by default, 666 for other engines, or 15 for id's own Quake |
 | `--address IP:PORT` | Where to listen, such as `127.0.0.1:26000` for this machine alone |
 
+On Windows it doesn't hear what's typed while it runs, so everything has to be in these options.
+
 ## Options of `play` and `compare`
 
 | Option | |

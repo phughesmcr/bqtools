@@ -4,7 +4,7 @@ Bug reports and changes are welcome. This is also a project to learn Blood from,
 
 ## Before you send a change
 
-From the project's folder, all of these should pass. They cover every package. GitHub runs them too, but only on Linux, so nothing there tests what only a Mac compiles:
+From the project's folder, all of these should pass. They cover every package. GitHub runs them too, but only on Linux and Windows, so nothing there tests what only a Mac compiles:
 
 ```bash
 blood pkg fetch
@@ -19,6 +19,8 @@ sh release/check.sh
 `sh .github/before-push.sh` runs the first four and looks over what you committed: that it's signed, that links go somewhere, and that nothing names your computer. Its start says how to have it look for more.
 
 `release/build.sh` builds every app and puts the downloads of a release into `dist/`, and `release/check.sh` tries them. On Linux, install [what the window needs](docs/building.md#on-linux) first, and `zip`. The web page takes `wasm-ld`, from LLVM's `lld`. Without it, `sh release/build.sh game cli` builds the rest. GitHub also runs the programs in `examples/` and checks what they print.
+
+On Windows, `release/build.sh` and `release/check.sh` run in Git's bash, and make only the tools. `bqbench` can't time other compilers there.
 
 If you change something that draws, plays sound or reads a gamepad and have a Mac, run `sh .github/tests.sh mac` on it, which tests only that. If you have none, say so, and we'll run it.
 
@@ -47,7 +49,7 @@ Runs repeat exactly, so the two outputs should be the same unless you meant to c
 
 This is for whoever looks after the repository. The version stands in `pkg/tool/version.blood`, and `CHANGELOG.md` has to say what's in it.
 
-1. Try it: start the workflow "Release" by hand on GitHub. It tests and builds everything for Linux and the web page, and keeps the files for a week. It makes no release.
+1. Try it: start the workflow "Release" by hand on GitHub. It tests and builds everything for Linux, Windows and the web page, and keeps the files for a week. It makes no release.
 2. Push the tag: `git tag -s v0.1.2 -m "bqtools 0.1.2" && git push origin v0.1.2`. GitHub tests and builds it again, and makes a draft, which only those see who can write to the repository.
 3. On a Mac, check out the tag, test it, and fetch the draft's files: `git switch --detach v0.1.2`, `blood test --all-reaching`, and `rm -rf dist && gh release download v0.1.2 -D dist`.
 4. Build those for the Mac beside them: `sh release/build.sh game cli`.

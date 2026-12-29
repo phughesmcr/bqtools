@@ -20,6 +20,8 @@ The first two are there for these systems:
 | `linux-x86_64` | Linux on a processor with AVX2: Intel's since 2013, AMD's since 2015 |
 | `linux-arm64` | Linux on Armv8.2 with the dot product, which a Raspberry Pi 5 has, and a 4 hasn't |
 
+The tools are also there for Windows, in `bqtools-cli-…-windows-x86_64.zip`. That's [experimental](#the-tools-on-windows).
+
 The first and the last have Horde in them, a small game of ours. Quake's own files aren't included. [Start playing](playing/start.md) says where bqtools finds yours, and where to get a game that's free.
 
 ## The game on a Mac
@@ -52,6 +54,18 @@ Unpack the archive. The programs start from its folder, as in `./bqcc`, and that
 
 The commands that name something in `examples/` need [the repository](https://github.com/phughesmcr/bqtools) as well: `git clone` it, or take `Source code` from the same page.
 
+## The tools on Windows
+
+These are experimental. All tests pass on Windows Server 2025, which GitHub has for that, and we tried no other Windows. The processor needs AVX2. Unpack the ZIP, and start the programs from PowerShell in its folder, as in `.\bqcc`.
+
+They aren't signed, so Windows may warn you about them. The attestation says that GitHub built them from our source, and [Check a download](#check-a-download) has the sum of each file.
+
+What doesn't work there yet:
+
+- **The game.** It isn't in the download, as it has no mouse look, no sound and no gamepads on Windows.
+- **Typing in `bqserver`.** Give it commands with `--command` or `--config` when you start it.
+- **`bqagent --with-others`** waits for your next line before the game goes on.
+
 ## Check a download
 
 `SHA256SUMS` lies beside the archives. In the folder with both:
@@ -60,5 +74,7 @@ The commands that name something in `examples/` need [the repository](https://gi
 shasum -a 256 -c SHA256SUMS --ignore-missing    # on a Mac
 sha256sum -c SHA256SUMS --ignore-missing        # on Linux
 ```
+
+In PowerShell, `Get-FileHash` prints the sum of a file, to compare with the one in there.
 
 [The changelog](../CHANGELOG.md) says how to see who built a file, and what each version brings.

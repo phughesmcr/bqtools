@@ -728,7 +728,7 @@ A number says how much there is to set, not how good an engine is. bqtools does 
 | Dedicated server | Yes | Yes | Yes | Yes | Yes | bqtools separate `bqserver` |
 | -window/-fullscreen/-nosound/-nomouse | Yes | Yes | Yes | Partial | Yes | DarkPlaces has no `-nomouse` |
 | Start a level/demo from command line (+cmd) | Yes | Yes | Yes | Yes | Yes |  |
-| Windows build | Yes | Yes | Yes | Yes | No |  |
+| Windows build | Yes | Yes | Yes | Yes | Partial | bqtools: the tools for the command line, as an experiment. The game has no mouse look or sound there |
 | macOS build | Yes | Yes | No | Yes | Yes | bqtools release: macOS 15+, arm64. Ironwail does not support macOS (needs OpenGL 4.3) |
 | Linux build | Yes | Yes | Yes | Yes | Yes | bqtools `x86_64` (AVX2), arm64 |
 | Android build | Yes | No | No | No | No | DarkPlaces has Android code but no build target |

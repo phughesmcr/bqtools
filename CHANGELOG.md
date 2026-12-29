@@ -50,6 +50,13 @@ What each version brings, for those who use it. The text of a version is also th
 - [chart](pkg/chart/README.md) has the `Canvas` that `bqagent` draws its map on, for maps of your own.
 - An app that sets `is_repeatable` in its `play.App` gets the same game from the same input every time. `vm.fingerprint()` tells two states of a game apart by a number, which is the same again after a save is loaded.
 
+**On Windows.**
+
+- The programs for the command line are there for Windows too, as [an experiment](docs/install.md#the-tools-on-windows). All tests pass on Windows Server 2025, and we tried no other Windows. The programs aren't signed.
+- `bqserver` doesn't hear what's typed there, `bqagent --with-others` waits for the next line before the game goes on, and `bqbench` can't time other compilers.
+- The game isn't in the download. It shows a level, but there's no mouse look, no sound and no gamepad yet.
+- A mod's program can't write outside of its folder by a name with `\` or `C:` in it.
+
 ## 0.1.2
 
 Repairs, two more formats for music, and code that is easier to use in parts.
