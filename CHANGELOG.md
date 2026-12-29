@@ -19,7 +19,13 @@ What each version brings, for those who use it. The text of a version is also th
 **For players.**
 
 - `bqterm`, which played in a terminal, is gone. [bqagent](docs/reference/bqagent.md) takes its place for agents and tests, and [0.1.2](https://github.com/phughesmcr/bqtools/releases/tag/v0.1.2) still has it.
-- `port 127.0.0.1:26005` hosts a game that only programs on this computer can join.
+- `port 127.0.0.1` hosts a game that only programs on this computer can join, and `port 127.0.0.1:26005` does so on another port. Without the port, the address was ignored and the game open to your whole network. What's no port or address is refused now.
+- The console says a fault in a mod once in each level. Two in turn filled it.
+
+**For those who write QuakeC.**
+
+- `bqcc` without `-g` deletes a `progs.lno` from before that would name the wrong lines.
+- A fault at the start of a `csprogs.dat` names the function too, and one in new code no longer gets lost while the game takes that in.
 
 **For those who build it.**
 
