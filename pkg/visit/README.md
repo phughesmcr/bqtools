@@ -34,7 +34,7 @@ It opens no socket and no file: packets and recordings go in as bytes, packets c
 ## From a message to a snapshot
 
 - **[QuakeListener](quake_listener.blood) and [QwListener](qw_listener.blood)** each know the messages of one protocol. They check every number that a stranger wrote.
-- **[Queue](queue.blood)** holds each snapshot until it's due, so the view goes on at an even pace. [Lag](lag.blood) says how far behind a server the screen stays, from how the last 64 packets came.
+- **[Queue](queue.blood)** holds each snapshot until it's due, so the view goes on at an even pace. [Lag](lag.blood) says how far behind a server the screen stays, from how the last 64 packets came. After a silence, as when a machine was busy, it shows the present again at once.
 - **After a lost packet**, whatever moves goes on for 50 ms at most, so nothing stops and jumps.
 - **[QwLink](qw_link.blood) and [Foresight](foresight.blood)** move the player's own body ahead, by QuakeWorld's protocol and by Quake's.
 
