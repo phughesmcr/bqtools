@@ -76,3 +76,10 @@ blood build bqserver.main
 ```
 
 The player gets a few of them before they get the player. The level's walls are chequered here, as only `make.sh` puts a WAD with its textures beside the map.
+
+To check that it still does what it should, give bqagent [waves.txt](waves.txt). It [fails if the first wave doesn't go as it should](../../docs/reference/bqagent.md#scripts):
+
+```bash
+blood build bqagent.main
+./bqagent arena.bsp --program progs.dat --script examples/horde/waves.txt
+```

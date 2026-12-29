@@ -35,7 +35,7 @@ build_game() {
 build_cli() {
     name=bqtools-cli-$version-$system
     mkdir "$work/$name"
-    for app in bqbsp bqcc bqterm bqcvm bqlevel bqlight bqpack bqserver bqvis; do
+    for app in bqagent bqbsp bqcc bqterm bqcvm bqlevel bqlight bqpack bqserver bqvis; do
         (cd "$root" && blood build $app.main --lto "${LTO:-full}" -o "$work/$name/$app")
     done
     sh "$root/release/papers.sh" "$work/$name"

@@ -8,13 +8,15 @@ blood build bqagent.main --lto full
 ```
 
 ```text
-bqagent 0.1.2. Time passes only with step and go, 72 ticks a second
+bqagent 0.1.2. Time passes only with step, go and wait, 72 ticks a second
 > go 100 +forward
 tick 280, e1m1: health 100, armour 0, Shotgun 25, at 297 552 24, facing 192, moving at 321
   280: you see #88 monster_army, 298 away, 17 right, 3 down
 > face #88
 tick 280, e1m1: health 100, armour 0, Shotgun 25, at 297 552 24, facing 175 and 3 down, moving at 321
 ```
+
+With `--script FILE` it [tests a mod](../../docs/reference/bqagent.md#scripts), and the exit status says how that went.
 
 With `--mcp` it's [an MCP server](../../docs/reference/bqagent.md#as-an-mcp-server), for an agent that plays with tools.
 

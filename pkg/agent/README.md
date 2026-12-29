@@ -11,8 +11,9 @@ player.hear("map")?                 // what the player has seen of the level, fr
 
 - **It's for whoever can't see the screen.** An answer says what a player would notice: who comes in sight, a hit and from where, a wall in the way.
 - **It keeps to what a player knows.** What's behind a wall or behind the player isn't told, unless `Manner.knows_all` asks for it.
+- **It checks.** `expect` and `wait` say whether something is so, and `player.ending()` tells it to a program.
 - **It draws without a graphics card.** `player.picture()` is what the player sees, as a PNG.
-- **Nothing here reads a clock.** A tick is a frame, and only `step` and `go` bring one, so the same lines give the same game.
+- **Nothing here reads a clock.** A tick is a frame, and only `step`, `go` and `wait` bring one, so the same lines give the same game.
 - **A line that makes no sense does nothing**, and the answer says what it should have been. `hear` only fails if the game can't go on.
 
 [The commands and answers](../../docs/reference/bqagent.md) have a page of their own. `State` in [answer.blood](answer.blood) has all fields, for words and for JSON.

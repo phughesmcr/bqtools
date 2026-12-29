@@ -1,0 +1,104 @@
+/// Whole runs of the program, with files in memory. Only the layers under them differ from `main`.
+namespace bqagent
+
+priv bundle InMemory = {
+    std.sys.Env.Test, std.sys.MemFs, std.sys.Process.Test, std.sys.Stdio.Capture, std.tasks.PoolTasks,
+    play.Printed.Console,
+}
+
+/// Writes a program and a level for it, with these things in it. In the program a `bomb` calls a function that
+/// doesn't exist, after a second.
+priv fn write_game(things: str = "") needs { std.sys.Fs } fails { std.sys.IoError } {
+    let program = qcserver.game_program(.WithPlayers)
+    let one = program.float(1.0)
+    let nothing = program.word(0)
+    let next = program.function("bang", progs.Locals {})
+    program.emit(.Call0, [nothing])
+    program.emit(.Done, [])
+    // Each lets a tenth of a second pass before the next.
+    for i in 1..=10 {
+        let fuse = program.function(if i == 10 { "bomb" } else { "fuse$i" }, progs.Locals {})
+        program.emit(.State, [one, next])
+        program.emit(.Done, [])
+        next = fuse
+    }
+    std.sys.Fs.write("/progs.dat", program.finish())?
+    std.sys.Fs.write("/room.bsp", collide.room_bytes("${qcserver.WORLDSPAWN} $things"))?
+}
+
+/// Does what `line` says, as if somebody had typed it after `bqagent`.
+priv fn enter(line: str) -> u8
+    needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.tasks.Tasks, qcvm.Console, play.Printed }
+{
+    let words: Vec<std.bytes.Bytes> = []
+    for text in line.split(" ") {
+        let word = std.bytes.Bytes.new()
+        word.push_str(text)
+        words.push(move word)
+    }
+    finish(words)
+}
+
+/// Plays a script in that level, and returns the exit status.
+priv fn play_script(script: str, things: str = "") -> u8
+    needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.tasks.Tasks, qcvm.Console, play.Printed }
+    fails { std.sys.IoError }
+{
+    write_game(things)?
+    std.sys.write_text("/test.txt", script)?
+    enter("/room.bsp --program /progs.dat --script /test.txt")
+}
+
+test "a script that goes well exits with 0, and shows each line with its answer" provide { InMemory } {
+    assert play_script("// A comment.\n\nstep 5\r\nexpect health == 9\nwait 5 until tick == 8\n")? == 0
+    let said = std.sys.Stdio.Capture.stdout_text()?.lines()
+    assert said.len() == 8 && said[1] == "> step 5" && said[2].starts_with("tick 5, room: ")
+    assert said.slice(3, 6) == ["> expect health == 9", "ok: health is 9", "> wait 5 until tick == 8"]
+    assert said[6].starts_with("tick 8, room: ") && said[7] == "ok: tick is 8"
+    assert std.sys.Stdio.Capture.stderr_text()? == ""
+}
+
+test "a script with slips doesn't start, and all of them are named" provide { InMemory } {
+    assert play_script("step 5\nstpe 5\n\nexpect mana > 5")? == 2
+    let said = std.sys.Stdio.Capture.stderr_text()?.lines()
+    assert said.len() == 2 && said[0].starts_with("bqagent: /test.txt:2: there's no command \"stpe\", only ")
+    assert said[1].starts_with("bqagent: /test.txt:4: there's no \"mana\" to check, only ")
+    assert std.sys.Stdio.Capture.stdout_text()? == ""
+}
+
+test "a script that isn't there exits with 1" provide { InMemory } {
+    assert enter("--script /none.txt") == 1
+    assert std.sys.Stdio.Capture.stderr_text()?.starts_with("bqagent: /none.txt: ")
+}
+
+test "a line that can't be done fails a script, and so does a game that's over too soon" provide { InMemory } {
+    assert play_script("step 1\nface #999")? == CHECK_FAILED && play_script("do quit\nstep 1")? == CHECK_FAILED
+    assert std.sys.Stdio.Capture.stderr_text()?
+        == "bqagent: /test.txt:2: you don't know where #999 is\nbqagent: /test.txt:2: the game was over before this\n"
+}
+
+test "on stdin a check that fails ends nothing, but the exit status tells" provide { InMemory } {
+    std.sys.Stdio.Capture.feed_text("expect health > 50\nstep 1\nexpect health == 9\n")
+    write_game()?
+    assert enter("/room.bsp --program /progs.dat") == CHECK_FAILED
+    assert std.sys.Stdio.Capture.stdout_text()?.ends_with("\nok: health is 9\n")
+    assert std.sys.Stdio.Capture.stderr_text()? == "bqagent: 1 of the checks failed\n"
+}
+
+test "the first check that fails ends it with 4, and says where and why" provide { InMemory } {
+    assert play_script("step 5\n// A comment.\nexpect health > 50\nstep 10")? == CHECK_FAILED
+    assert std.sys.Stdio.Capture.stderr_text()?
+        == "bqagent: /test.txt:3: wanted health > 50, but health is 9\n"
+    assert !std.sys.Stdio.Capture.stdout_text()?.contains("tick 15")
+}
+
+test "a fault in the program ends a script with 3, though the game would go on" provide { InMemory } {
+    assert play_script("step 5\nstep 72\nstep 1", "{ \"classname\" \"bomb\" }")? == GAME_FAILED
+    assert std.sys.Stdio.Capture.stderr_text()? == "bqagent: /test.txt:2: called a function that doesn't exist\n"
+}
+
+test "so does a fault as the level starts" provide { InMemory } {
+    assert play_script("step 5", "{ \"classname\" \"bang\" }")? == GAME_FAILED
+    assert std.sys.Stdio.Capture.stderr_text()?
+        == "bqagent: /test.txt: as the level started: called a function that doesn't exist\n"
+}

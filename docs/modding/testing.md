@@ -2,7 +2,16 @@
 
 # Test a mod without a screen
 
-How bqserver plays a mod's levels by itself: to look for faults on every level, to follow a script, or to see whether two builds play the same. [Its page](../reference/bqserver.md) lists all of its commands.
+How to look for faults on every level, play one by a script, check that a mod does what it should, or see whether two builds play the same. None of it opens a window.
+
+| To | Use |
+|---|---|
+| look for faults on all levels at once | [`bqserver check`](#look-for-faults-on-every-level) |
+| fail a build if the mod doesn't do what it should | [`bqagent --script`](#check-that-it-does-what-it-should) |
+| read all that the program prints, on one level or on several in a row | [`bqserver play`](#play-a-level-by-a-script) |
+| find out whether a change has changed the game | [`bqserver compare`](#do-two-programs-play-the-same) |
+
+[bqserver](../reference/bqserver.md) and [bqagent](../reference/bqagent.md) have pages with all of their commands.
 
 ## Look for faults on every level
 
@@ -11,6 +20,31 @@ How bqserver plays a mod's levels by itself: to look for faults on every level, 
 ```
 
 This runs every level in the PAK, each for 10 seconds, on all cores. It names the levels that had faults, and then ends with exit status 1. A number after the PAK is another length in seconds.
+
+## Check that it does what it should
+
+```bash
+./bqagent e1m1 --basedir ~/quake --program mymod/progs.dat --script test.txt
+```
+
+`expect` checks something, and `wait` lets the game go on until it's so, or fails after so many ticks. There are 72 ticks in a second:
+
+```text
+expect weapon == Shotgun
+wait 900 until said Wave 1
+wait 7200 +attack until said Wave cleared
+expect killed == 8
+```
+
+The first line that fails ends the script with exit status 4, and a fault in the program with 3. The last line of the output says where and why:
+
+```text
+bqagent: test.txt:3: wanted "Wave cleared" to be said within 7200 ticks, but the last that was said is "hurt by 7, from 24 right"
+```
+
+The same script gives the same game every time, on Linux and on a Mac. [All of the script for horde](../reference/bqagent.md#scripts) is in the reference. It runs in [our own workflow](../../.github/actions/downloads/action.yml) after each push, and needs no files of Quake's, as [the level](../../examples/horde/arena.map) is ours too.
+
+`bqserver play` has no checks. In turn it prints all that the program does, byte for byte, and can go through several levels with times in seconds.
 
 ## Play a level by a script
 

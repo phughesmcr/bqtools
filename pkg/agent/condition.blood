@@ -1,0 +1,183 @@
+/// What `expect` checks, and what `wait` waits for.
+namespace agent
+
+@derive(Eq, Show)
+pub enum Condition {
+    /// How one of the game's numbers compares with this one, such as `health > 50`.
+    Number { gauge: Gauge, relation: Relation, value: f64 }
+    /// Which level or weapon it is, such as `map == e1m2`.
+    Name { label: Label, is_it: bool, name: str }
+    /// Somebody has said this, or it's in what they said.
+    Said(str)
+}
+
+/// A number that a condition can ask for. They have the names and the values that JSON has.
+@derive(Copy, Eq, Show, std.Enum)
+pub enum Gauge {
+    Tick
+    Health
+    Armour
+    Ammo
+    Shells
+    Nails
+    Rockets
+    Cells
+    X
+    Y
+    Z
+    Speed
+    Killed
+    Monsters
+    @std.Name(text: "secrets_found")
+    SecretsFound
+    Secrets
+}
+
+@derive(Copy, Eq, Show, std.Enum)
+pub enum Label {
+    Map
+    Weapon
+}
+
+@derive(Copy, Eq, Show, std.Enum)
+pub enum Relation {
+    @std.Name(text: "==")
+    Is
+    @std.Name(text: "!=")
+    IsNot
+    @std.Name(text: "<")
+    Below
+    @std.Name(text: "<=")
+    AtMost
+    @std.Name(text: ">")
+    Above
+    @std.Name(text: ">=")
+    AtLeast
+}
+
+/// How a check went.
+@derive(std.Json)
+struct Check {
+    /// What had to be so, and for `wait` within how many ticks.
+    wanted: str
+    holds: bool
+    /// How it is.
+    found: str
+}
+
+fn Check.to_text(c: Check) -> str { if c.holds { "ok: ${c.found}" } else { "failed: ${c.complaint()}" } }
+
+/// Why it doesn't hold.
+fn Check.complaint(c: Check) -> str { "wanted ${c.wanted}, but ${c.found}" }
+
+pub fn Condition.from_text(text: str) -> Condition fails { Unclear } {
+    let words = std.text.split_whitespace(text)
+    if words.is_empty() { fail unclear("health > 50, or map == e1m2, or said TEXT") }
+    let name = words[0]
+    if name == "said" {
+        let said = text.trim()[name.len()..].trim()
+        if said.is_empty() { fail unclear("said TEXT") }
+        return .Said(said)
+    }
+    let relation: Option<Relation> = if words.len() < 3 { .None } else { Relation.from_name(words[1]) }
+    if Label.from_name(name) is .Some(label) {
+        let is_it = match relation {
+            .Some(.Is) => true
+            .Some(.IsNot) => false
+            _ => fail unclear("$name == NAME, or $name != NAME")
+        }
+        return .Name { label, is_it, name: std.text.join(words.slice(2, words.len()), " ") }
+    }
+    let .Some(gauge) = Gauge.from_name(name) else {
+        let names: Vec<str> = [label.name() for label in Label.values()]
+        names.append_move([gauge.name() for gauge in Gauge.values()])
+        fail Unclear { why: "there's no \"$name\" to check, only said, ${std.text.join(names, ", ")}" }
+    }
+    let value = if words.len() == 3 { std.num.parse_f64(words[2]) ?? std.f64.NAN } else { std.f64.NAN }
+    let .Some(relation) = relation else { fail unclear("$name > NUMBER, or with <, >=, <=, == or !=") }
+    if !value.is_finite() { fail unclear("$name ${relation.name()} NUMBER") }
+    .Number { gauge, relation, value }
+}
+
+pub fn Condition.to_text(c: Condition) -> str {
+    match c {
+        .Number { gauge, relation, value } => "${gauge.name()} ${relation.name()} ${bare(value)}"
+        .Name { label, is_it, name } => "${label.name()} ${if is_it { "==" } else { "!=" }} $name"
+        .Said(text) => "said $text"
+    }
+}
+
+/// A number as people write it, without `.0` after a whole one.
+priv fn bare(x: f64) -> str { if x == x.round() { "${x.to_i64()}" } else { "$x" } }
+
+fn Relation.holds(r: Relation, x: f64, y: f64) -> bool {
+    match r {
+        .Is => x == y
+        .IsNot => x != y
+        .Below => x < y
+        .AtMost => x <= y
+        .Above => x > y
+        .AtLeast => x >= y
+    }
+}
+
+/// Whether it's so now. Of what has been said, only the lines from number `from` on count.
+fn Agent.holds(a: Agent, condition: Condition, from: u64 = 0) -> bool fails { qcvm.Fault.Kind } {
+    match condition {
+        .Number { gauge, relation, value } => relation.holds(a.measure(gauge)?, value)
+        .Name { label, is_it, name } => std.text.eq_ignore_ascii_case(a.label(label)?, name) == is_it
+        .Said(text) => {
+            let wanted = std.text.ascii_lower_str(text)
+            a.said.view_of()[from..].any { line => std.text.ascii_lower_str(line).contains(wanted) }
+        }
+    }
+}
+
+/// Checks it, and notes that the command has failed if it isn't so. `limit` says how long that could take, if it's not
+/// only about now.
+fn Agent.check(mut a: Agent, condition: Condition, limit: str = "") -> Check fails { qcvm.Fault.Kind } {
+    let holds = a.holds(condition)?
+    let found = match condition {
+        .Number { gauge, .. } => "${gauge.name()} is ${bare(a.measure(gauge)?)}"
+        .Name { label, .. } => "${label.name()} is ${a.label(label)?}"
+        .Said(text) if holds => "\"$text\" was said"
+        .Said(_) if a.said.is_empty() => "nothing was said"
+        .Said(_) => "the last that was said is \"${a.said[a.said.len() - 1]}\""
+    }
+    let wanted = if condition is .Said(text) { "\"$text\" to be said" } else { condition.to_text() }
+    let check = Check { wanted: "$wanted$limit", holds, found }
+    if !holds { a.ending = .Failed(check.complaint()) }
+    check
+}
+
+priv fn Agent.measure(a: Agent, gauge: Gauge) -> f64 fails { qcvm.Fault.Kind } {
+    let server = a.session.round.game.server
+    let player = a.session.round.seat.client.player
+    let status = server.status(player)?
+    let progress = server.progress()
+    match gauge {
+        .Tick => a.ticks.to_f64()
+        .Health => status.health.to_f64()
+        .Armour => status.armour.to_f64()
+        .Ammo => status.ammo.to_f64()
+        .Shells => status.shells.to_f64()
+        .Nails => status.nails.to_f64()
+        .Rockets => status.rockets.to_f64()
+        .Cells => status.cells.to_f64()
+        .X => short(server.vm.vector(player, .Origin)?.x)
+        .Y => short(server.vm.vector(player, .Origin)?.y)
+        .Z => short(server.vm.vector(player, .Origin)?.z)
+        .Speed => a.speed()? ?? 0.0
+        .Killed => progress.killed.to_f64()
+        .Monsters => progress.monsters.to_f64()
+        .SecretsFound => progress.found.to_f64()
+        .Secrets => progress.secrets.to_f64()
+    }
+}
+
+priv fn Agent.label(a: Agent, label: Label) -> str fails { qcvm.Fault.Kind } {
+    match label {
+        .Map => a.map.clone()
+        .Weapon => play.weapon_name(a.session.round.game.server.status(a.session.round.seat.client.player)?) ?? "none"
+    }
+}

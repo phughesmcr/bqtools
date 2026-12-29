@@ -11,7 +11,7 @@ bqagent plays Quake without a screen, for an agent, a script or a test. It has n
 This is the start of e1m1. The lines with `>` are what the agent wrote:
 
 ```text
-bqagent 0.1.2. Time passes only with step and go, 72 ticks a second
+bqagent 0.1.2. Time passes only with step, go and wait, 72 ticks a second
 > step 36
 tick 36, e1m1: health 100, armour 0, Shotgun 25, at 480 -352 88, facing 90
 > step 200 +forward
@@ -37,6 +37,8 @@ tick 440, e1m1: health 84, armour 0, Shotgun 23, at 251 544 24, facing 182 and 6
 |---|---|
 | `step TICKS [+forward ..]` | The game goes on for so many ticks, up to 43,200, with these controls in use all the while. There are 72 in a second |
 | `go TICKS [+forward ..]` | The same, but it ends early if something happens that the player should think about |
+| `wait TICKS [+forward ..] until CONDITION` | The game goes on until [a condition](#conditions) is met. It fails if that takes more ticks than this |
+| `expect CONDITION` | Checks a condition as things are now. No time passes |
 | `turn RIGHT [DOWN]` | Turns the player by so many degrees. A number below 0 goes left, or up |
 | `face YAW [PITCH]` | Has the player look this way. A yaw of 90 is up on the map, and a pitch above 0 is down |
 | `face #NUMBER` | Turns to a thing in sight, or to one seen before if it stays where it is. The numbers are in the answers |
@@ -53,7 +55,92 @@ tick 440, e1m1: health 84, armour 0, Shotgun 23, at 251 544 24, facing 182 and 6
 
 A control is `+` and its name in the console, such as `+forward`, `+back`, `+moveleft`, `+moveright`, `+jump` or `+attack`. It's let go when the step ends. `do +forward` holds it until `do -forward`.
 
-A line that makes no sense changes nothing, and gets an answer that starts with `error:`.
+A line that makes no sense changes nothing, and gets an answer that starts with `error:`. An empty line, or one that starts with `//`, gets no answer.
+
+### Conditions
+
+```text
+> expect killed == 1
+ok: killed is 1
+> wait 720 +forward until x < 0
+tick 537, e1m1: health 84, armour 0, Shotgun 28, at -3 534 24, facing 182 and 6 down, moving at 320
+  508: You get 5 shells
+ok: x is -3.15
+> expect weapon == Axe
+failed: wanted weapon == Axe, but weapon is Shotgun
+```
+
+| Condition | |
+|---|---|
+| `health > 50` | Compares a number, with `==`, `!=`, `<`, `<=`, `>` or `>=`. The numbers are `tick`, `health`, `armour`, `ammo`, `shells`, `nails`, `rockets`, `cells`, `x`, `y`, `z`, `speed`, `killed`, `monsters`, `secrets_found` and `secrets` |
+| `map == e1m2` | Compares the level or the `weapon`, with `==` or `!=`. The names are those in the answers, and no weapon is `none` |
+| `said TEXT` | Looks for a text in what the game and bqagent have said. For `expect` that's since the last command that does something, and for `wait` since it began |
+
+Capital letters make no difference. There's no "and": write two lines.
+
+## Scripts
+
+`--script FILE` takes the commands from a file, for a test of a mod. It shows each line with its answer, and stops at the first that fails. This is [the script](../../examples/horde/waves.txt) that tests [horde](../../examples/horde/README.md), and it needs no files of Quake's:
+
+```text
+// Plays the first wave of horde in the arena, for bqagent, which stops at the first line that isn't so.
+expect weapon == Shotgun
+wait 10 until said Hold out for ten waves
+
+// There are 12 seconds of rest before a wave.
+wait 900 until said Wave 1
+
+// The player only stands there and shoots, so nothing may hurt them.
+do god
+wait 7200 +attack until said Wave cleared
+expect killed == 8
+expect weapon == Double-barrelled shotgun
+wait 900 until said Wave 2
+```
+
+```bash
+./bqagent arena.bsp --program horde.dat --script examples/horde/waves.txt
+```
+
+It ends like this, with exit status 0:
+
+```text
+> wait 7200 +attack until said Wave cleared
+tick 2792, arena: health 100, armour 0, Double-barrelled shotgun 40, at 718 -336 24, facing 180
+  866: godmode ON
+  2792: You got the Double-barrelled Shotgun
+  2792: Wave cleared
+ok: "Wave cleared" was said
+> expect killed == 8
+ok: killed is 8
+> expect weapon == Double-barrelled shotgun
+ok: weapon is Double-barrelled shotgun
+> wait 900 until said Wave 2
+tick 3656, arena: health 100, armour 0, Double-barrelled shotgun 40, at 718 -336 24, facing 180
+  3296: The next wave comes in 5
+  3368: The next wave comes in 4
+  3440: The next wave comes in 3
+  3512: The next wave comes in 2
+  3584: The next wave comes in 1
+  3656: Wave 2
+ok: "Wave 2" was said
+```
+
+If horde forgets to count its dead, the wave never ends. Then the exit status is 4, and the last line, on stderr, says where and why:
+
+```text
+> wait 7200 +attack until said Wave cleared
+tick 8065, arena: health 100, armour 0, Axe 0, at 718 -336 24, facing 180
+  866: godmode ON
+failed: wanted "Wave cleared" to be said within 7200 ticks, but the last that was said is "godmode ON"
+bqagent: examples/horde/waves.txt:10: wanted "Wave cleared" to be said within 7200 ticks, but the last that was said is "godmode ON"
+```
+
+- **A line that can't be done** fails as a check does, such as a `load` of a save that isn't there. So does a line after the game is over.
+- **A fault in the mod's program** ends the script with exit status 3, though the game itself would go on: `bqagent: waves.txt:10: program error: no count`.
+- **A line that makes no sense** is found before the game starts, and all of them are named at once. The exit status is 2.
+
+On stdin a check that fails ends nothing, but the exit status at the end is 4.
 
 ## Answers
 
@@ -156,7 +243,7 @@ tick 485, e1m1: health 100, armour 0, Shotgun 23, at 237 597 24, facing 180
   485: Loaded lift
 ```
 
-The ticks go on counting. The game goes the same way after each `load` of a save, if the lines are the same, but not always as it did after `save`: a saved game doesn't keep all that the engine knows. For a save that lasts, use `--saves` and `do save NAME`.
+The ticks go on counting. After a `load` the same lines give the same game as they did after the `save`. For a save that lasts, use `--saves` and `do save NAME`.
 
 ## As an MCP server
 
@@ -188,7 +275,7 @@ tick 328, e1m1: health 100, armour 0, Shotgun 25, at 269 550 24, facing 177, mov
 not done: face #88; go 30 +attack
 ```
 
-- **After something that `go` ends for, or a command that did nothing, the rest isn't done**, so that the agent can think again. `look`, `map` and `inventory` still are, as they only tell.
+- **After something that `go` ends for, a check that failed, or a command that did nothing, the rest isn't done**, so that the agent can think again. `look`, `map` and `inventory` still are, as they only tell.
 - `inventory`, `save` and `load` have no tools of their own, and go through `play`.
 - The words are the same as on stdin. What the game's program prints is in the answers, and stdout has nothing but the protocol.
 - `do quit` ends the server. A call after that gets no answer.
@@ -200,19 +287,20 @@ With `--json` each answer is one line of JSON, with the same in it. Names of fie
 
 ```text
 {"bqagent":"0.1.2","format":1,"clock":"step","ticks_per_second":72}
-{"tick":280,"map":"e1m1","at":[296.51,551.77,24.03],"yaw":192.0,"pitch":0.0,"speed":321.0,"health":100,"armour":0,"weapon":"Shotgun","ammo":25,"events":[{"tick":280,"kind":"seen","text":"you see #88 monster_army, 298 away, 17 right, 3 down"}],"hash":"a4ab8ef2"}
+{"tick":280,"map":"e1m1","at":[296.51,551.77,24.03],"yaw":192.0,"pitch":0.0,"speed":321.0,"health":100,"armour":0,"weapon":"Shotgun","ammo":25,"events":[{"tick":280,"kind":"seen","text":"you see #88 monster_army, 298 away, 17 right, 3 down"}],"hash":"45da1a5f"}
 ```
 
 - `speed` is there if the player moves, and `covered` in a thing if it's behind cover.
 - `kind` is `text`, `level`, `finished`, `hurt`, `died`, `stuck`, `seen` or `killed`.
-- `hash` stands for the state of the game's program: all its variables, and what's in the level. If two games went the same way, it's the same.
+- `hash` stands for the state of the game's program: its variables, and what's in the level. If two games went the same way, it's the same, also after a `load`.
 - `look` adds `things` and `ways`, `map` adds `plan`, and `inventory` and `picture` add a field of their own name.
+- `wait` adds `check`, such as `{"wanted":"x < 0 within 720 ticks","holds":true,"found":"x is -3.15"}`. `expect` gives only that and the tick.
 - `plan` has the signs in `rows`, from the top down. `left` and `top` are the upper left corner of the first, `width` and `height` the size of each, and `marks` the things.
 - A command that did nothing gives `{"tick":..,"error":".."}`.
 
 ## The same lines give the same game
 
-Time only passes with `step` and `go`, however long the agent thinks. Random numbers start from a fixed seed, and settings of your own aren't read, so the same lines give the same answers. We compared Linux on x86-64 with a Mac on Apple silicon, over 7,000 ticks on each of six levels, and all answers were the same. So were maps and pictures, on four levels.
+Time only passes with `step`, `go` and `wait`, however long the agent thinks. Random numbers start from a fixed seed, and settings of your own aren't read, so the same lines give the same answers. We compared Linux on x86-64 with a Mac on Apple silicon, over 7,000 ticks on each of six levels, and all answers were the same. So were maps and pictures, on four levels.
 
 So an agent whose program can't stay open can write all its lines to a file, and play the file from the start for each move:
 
@@ -228,7 +316,14 @@ It takes the options of [the other games](command-line.md) that make sense witho
 |---|---|
 | `--json` | Answer in JSON, a line each |
 | `--mcp` | Be [an MCP server](#as-an-mcp-server). It can't be used with `--json` |
+| `--script FILE` | Take the commands from [a script](#scripts), and stop at the first that fails. It can't be used with `--mcp` |
 | `--all` | Tell also what a player couldn't know, for tests: `look` lists everything in the level with its place and health, and `map` shows what the player hasn't seen |
 | `--seed NUMBER` | Other random numbers than usual |
 
-It exits with 0 once there are no more lines or the game is over, 1 if it couldn't start, 2 if the command line makes no sense, and 3 if the game's program stopped with an error.
+| Exit status | |
+|---|---|
+| 0 | There were no more lines, or the game is over |
+| 1 | It couldn't start |
+| 2 | The command line or the script makes no sense |
+| 3 | The game's program stopped with an error, or had a fault during a script |
+| 4 | A check failed, or another line of a script |
