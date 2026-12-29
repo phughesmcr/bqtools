@@ -107,6 +107,7 @@ People have kept Quake alive for thirty years by giving their work away with its
 - **The levels and mods.** [LibreQuake](https://github.com/lavenderdotpet/LibreQuake) is a free game for everybody, and we have Quake's colours from its files. Arcane Dimensions, [Copper](http://www.lunaran.com/copper/), Quoth and the two mission packs, by Hipnotic and Rogue, are what we try our programs on.
 - **The sounds.** Horde's are mixed from [recordings of 33 people](examples/forge/recordings/CREDITS.md) on Freesound.
 - **Blood.** [Blood](https://github.com/anomalyco/blood) itself, of course, with the packages that come with it. Parts of our level compiler follow [blood-qbsp](https://github.com/gsimone/blood-qbsp) by Gianmarco, and [korotkoff](https://github.com/sithtoast/korotkoff) by William Holt decodes the music. On Linux, [wgpu-native](https://github.com/gfx-rs/wgpu-native) draws the window.
+- **Claude.** [Claude](https://claude.com), by Anthropic, wrote bqtools with us: the code, the tests and these pages.
 
 Did we forget you, or get something wrong? [Tell us](https://github.com/phughesmcr/bqtools/issues), and we'll put it right.
 
