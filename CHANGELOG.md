@@ -14,6 +14,7 @@ What each version brings, for those who use it. The text of a version is also th
 - [`bqagent --with-others`](docs/reference/bqagent.md#with-others) plays with people, on servers of Quake and QuakeWorld or as the host. What others say is marked as from strangers, and our own servers tell everyone who is an agent.
 - [`attack`, `hold` and `follow`](docs/reference/bqagent.md#orders-for-a-fight) lead a fight at each tick while the agent thinks. They turn, react and miss as a person does, and `--attack easy`, `medium` or `hard` says how well. `attack` and `hold` only work alone and on servers that allow them, with `serverinfo agent_attack 1`.
 - bqagent plays [Hexen II](docs/reference/bqagent.md#hexen-ii) too, with its classes, mana and artifacts.
+- It was tried in 39 levels of both mission packs, the re-release's episodes, Arcane Dimensions, Quoth, Copper and Alkaline, most of them for less than half a minute. It names the packs' weapons and powers, and finds what takes away a mod's lasers and walls.
 - [`go to`](docs/reference/bqagent.md#finding-the-way) finds its way round walls, up stairs and lifts, over gaps and through water, and `explore` goes to what the player hasn't seen. If a door shuts the way, the answer says what opens it, as far as the player knows.
 - Orders stop before lava and slime. Answers say what hurt the player and what a drop ends in.
 - A fault in a mod's program names the function, and the file and line if the program has them.

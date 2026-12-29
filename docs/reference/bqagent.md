@@ -98,15 +98,17 @@ The door was a lift, and it took the player down. `go to 480 -352` from there ri
 | `.. by door #150, which needs the silver key` | Find the key |
 | `.. by door #74, which opens if somebody shoots at it` | `face #74` and `step 10 +attack` |
 | `.. by door #23, and something that you haven't seen opens it` | `explore` |
+| `.. by barrier #208, and button #211 takes it away` | It's a laser or a wall of a mod. `go to #211`, or shoot at the button if that does nothing |
+| `.. by barrier #24, which breaks if somebody shoots at it` | `face #24` and `step 10 +attack` |
 | `you've seen no way to X Y yet` | `explore` |
 
-`explore` looks round where it gets to. It says `there's nothing left to see that you can get to` at the end. If nobody knows what opens the only door left, it walks up to that, as the trigger may be on the way.
+`explore` looks round where it gets to. It says `there's nothing left to see that you can get to` at the end. If nobody knows what opens the only door left, it walks up to that, as the trigger may be on the way. It never walks into an exit, but `go to` does.
 
 - **It's one player's way, not the shortest of all.** A lift, a jump or a swim counts as a detour.
 - **If something is in the way**, such as a monster, it tries another. After three it ends with `stuck at monster_ogre #14, and three other ways didn't work either`.
 - **Whoever isn't in sight** is taken to be where the player saw them last. `NAME isn't here any more` says that they've left. `attack` and `follow` go round corners in the same way.
 - **An order takes a minute at most.** After that the same order goes on.
-- With `--all` it knows the whole level, and says `no way leads to #193 on foot` if there's none. It also names buttons and triggers that nobody has seen.
+- With `--all` it knows the whole level, so there's nothing left for `explore`, and it says `no way leads to #193 on foot` if there's none. It also names buttons and triggers that nobody has seen.
 - It doesn't use wind, and doesn't jump with rockets, so some places are out of its reach. e1m3's exit is one.
 - To walk straight on whatever is there, use `face at X Y` and `go 300 +forward`.
 
@@ -394,7 +396,7 @@ Each starts with the player's state: the tick, the level, health, armour, the we
 - the player gets nowhere, with what's in the way
 - the level is over, with the time, the monsters and the secrets, or another one starts
 
-What the game itself says is there too, but doesn't end `go`. An answer has at most 40 such lines, and says how many more there were.
+What the game itself says is there too, but doesn't end `go`. What its program prints for the mod's author, with `dprint`, only shows after `do developer 1`. An answer has at most 40 such lines, and says how many more there were.
 
 After `look` there's more:
 
@@ -408,7 +410,7 @@ ways to walk
   behind: 302 to a wall
 ```
 
-- **In sight** are the nearest ten things that are in front of the player and not behind a wall. The degrees are what `turn` needs to look at them. A monster is `behind cover` if something of the level would stop a shot at its middle. A body is `dead`, and a zombie on the ground is `down, and gets up again`.
+- **In sight** are the nearest ten things that are in front of the player and not behind a wall. Monsters and players are on the list however many things are nearer, and what's only there to be looked at, such as smoke, is left out. The degrees are what `turn` needs to look at them. A monster is `behind cover` if something of the level would stop a shot at its middle. A body is `dead`, and a zombie on the ground is `down, and gets up again`.
 - **Ways to walk** are eight directions, up to 1,024 units each, up and down stairs. A way ends at a wall, at a thing, or where the floor ends, such as `304, then 64 down` or `192, then 64 down into lava`. Players and monsters who aren't in sight are left out, so a way goes on through them.
 - Distances are in units. A player is 32 wide and 56 high.
 
@@ -459,7 +461,7 @@ weapons, by impulse: 1 Axe, 2 Shotgun
 1 of 23 monsters killed, 0 of 6 secrets found
 ```
 
-The number before a weapon is the one for `do impulse`. Keys, runes and powers have a line of their own if there are any.
+The number before a weapon is the one for `do impulse`. The weapons and powers of both mission packs are listed too. A weapon that only a mod has goes by its model, such as `v_lance` in Quoth, and only while it's in the player's hand. Keys, runes and powers have a line of their own if there are any.
 
 ### Hexen II
 
