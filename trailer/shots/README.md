@@ -52,11 +52,11 @@ Several can be open at once, each in its own size.
 The games aren't here. Make a folder with a link to each that a shot asks for: `quake` for the folder with `id1` in it, `rerelease`, `librequake`, `hexen2`, `quake2` and `halflife`. As with [the film](../README.md#make-it), `"trailer/*"` has to be in `members` for now. Then, from the root of the repository:
 
 ```bash
-blood build shots.main
-./shots stills GAMES SAVES trailer/shots/shots/e1m1.shot OUT 1080 0 2.5
-./shots tell GAMES SAVES trailer/shots/shots/e1m1.shot 0 2.5
-./shots video GAMES SAVES trailer/shots/shots/e1m1.shot 720 | ffmpeg -f rawvideo -pix_fmt rgb24 -s 1280x720 -r 60 -i - e1m1.mp4
-./shots sound GAMES SAVES trailer/shots/shots/e1m1.shot e1m1.wav
+blood build shoot.main
+./shoot stills GAMES SAVES trailer/shots/shots/e1m1.shot OUT 1080 0 2.5
+./shoot tell GAMES SAVES trailer/shots/shots/e1m1.shot 0 2.5
+./shoot video GAMES SAVES trailer/shots/shots/e1m1.shot 720 | ffmpeg -f rawvideo -pix_fmt rgb24 -s 1280x720 -r 60 -i - e1m1.mp4
+./shoot sound GAMES SAVES trailer/shots/shots/e1m1.shot e1m1.wav
 ```
 
 `stills` writes a `.ppm` picture for each second, and `tell` says where the player and the monsters are then.
