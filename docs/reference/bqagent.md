@@ -58,9 +58,9 @@ tick 440, e1m1: health 84, armour 0, Shotgun 23, at 251 544 24, facing 182 and 6
 | `save NAME` | Keeps the game in memory by this name, until the program ends |
 | `load NAME` | Goes back to that |
 
-A control is `+` and its name in the console, such as `+forward`, `+back`, `+moveleft`, `+moveright`, `+jump` or `+attack`. It's let go when the step ends. `do +forward` holds it until `do -forward`.
+A control is `+` and its name in the console, such as `+forward`, `+back`, `+moveleft`, `+moveright`, `+jump` or `+attack`. It's let go when the step ends. `do +forward` holds it until `do -forward`, or until `go to`, `explore` or an order for a fight takes over.
 
-A line that makes no sense changes nothing, and gets an answer that starts with `error:`. An empty line, or one that starts with `//`, gets no answer.
+A line that makes no sense changes nothing, and gets an answer that starts with `error:`. `do disconnect` leaves the level, and `do map` starts another. An empty line, or one that starts with `//`, gets no answer.
 
 ### Finding the way
 
@@ -116,13 +116,14 @@ The door was a lift, and it took the player down. `go to 480 -352` from there ri
 
 ```text
 > attack #88
-tick 465, e1m1: health 84, armour 0, Shotgun 23, at 330 563 24, facing 192 and 4 down, moving at 29
-  461: monster_army #88 is dead
+tick 465, e1m1: health 84, armour 0, Shotgun 23, at 322 568 24, facing 192 and 2 down, moving at 16
+  460: monster_army #88 is dead
 ```
 
-- **`attack`** turns, shoots and steps aside. It takes a weapon that fits the distance, and keeps off lava and slime. Whoever gets out of sight is followed to where the player last saw them, also round corners.
-- **`hold`** does the same without leaving its place, and looks round when it's hit. After one is dead it waits for the next.
+- **`attack`** turns, shoots and steps aside. It takes a weapon that fits the distance, and keeps off lava and slime. Whoever gets out of sight is followed to where the player last saw them, also round corners, and whoever is behind cover for half a second is too.
+- **`hold`** does the same without leaving its place, and looks round when it's hit. It goes for the nearest that it can hit, and after one is dead it waits for the next.
 - **`follow`** keeps near a player or a monster, also round corners. It ends as `go` does.
+- **A zombie** that's down isn't dead: `monster_zombie #92 is down, and gets up again`. The orders wait until it does. It takes 60 damage at once to end that, such as a rocket's.
 - Without `TICKS` they go on for 720, which is 10 seconds.
 
 `attack` and `hold` don't end with a hit, as the agent would have to think again all the time. They only tell it, and who comes in sight. They end when there's something to decide:
@@ -193,8 +194,8 @@ failed: wanted weapon == Axe, but weapon is Shotgun
 
 | Condition | |
 |---|---|
-| `health > 50` | Compares a number, with `==`, `!=`, `<`, `<=`, `>` or `>=`. The numbers are `tick`, `health`, `armour`, `ammo`, `shells`, `nails`, `rockets`, `cells`, `x`, `y`, `z`, `speed`, `killed`, `monsters`, `secrets_found` and `secrets` |
-| `map == e1m2` | Compares the level or the `weapon`, with `==` or `!=`. The names are those in the answers, and no weapon is `none` |
+| `health > 50` | Compares a number, with `==`, `!=`, `<`, `<=`, `>` or `>=`. The numbers are `tick`, `health`, `armour`, `ammo`, `shells`, `nails`, `rockets`, `cells`, `blue_mana`, `green_mana`, `level`, `experience`, `x`, `y`, `z`, `speed`, `killed`, `monsters`, `secrets_found` and `secrets` |
+| `map == e1m2` | Compares the level, the `weapon` or the `class`, with `==` or `!=`. The names are those in the answers, and no weapon is `none`. Mana, `level`, `experience` and `class` are for [Hexen II](#hexen-ii) |
 | `said TEXT` | Looks for a text in what the game and bqagent have said. For `expect` that's since the last command that does something, and for `wait` since it began |
 
 Capital letters make no difference. There's no "and": write two lines.
@@ -257,7 +258,7 @@ failed: wanted "Wave cleared" to be said within 7200 ticks, but the last that wa
 bqagent: examples/horde/waves.txt:10: wanted "Wave cleared" to be said within 7200 ticks, but the last that was said is "godmode ON"
 ```
 
-- **A line that can't be done** fails as a check does, such as a `load` of a save that isn't there. So does a line after the game is over.
+- **A line that can't be done** fails as a check does, such as a `load` of a save that isn't there. So does a line after the game is over. But `do` always counts as done, also with a command that doesn't exist: put an `expect` after it.
 - **A fault in the mod's program** ends the script with exit status 3, though the game itself would go on: `bqagent: waves.txt:6: runaway loop, in begin_wave (game.qc:4521)`. It names the function, and the file and line if the program has them. For a mod in Blood, that's a line of [the QuakeC made from it](blood-to-quakec.md).
 - **A line that makes no sense** is found before the game starts, and all of them are named at once. The exit status is 2.
 
@@ -297,7 +298,7 @@ in sight
 - **A fault is told where it happens**, such as `865: fault: runaway loop, in begin_wave (game.qc:4521)`, and the game goes on. New code starts without one.
 - **What a spawn function sets** counts from the next level on, or after `do restart`.
 - **A script needs code that compiles.** With a mistake, at the start or at a later line, it ends with exit status 5. On stdin that's the exit status if the code still has a mistake at the end.
-- `do live FILE` starts this in the middle of a game, and `do live off` ends it.
+- `do live FILE` starts this in the middle of a game, and `do live off` ends it. It reads any file that bqagent may read, and a mistake in it can show a word of it.
 
 ## With others
 
@@ -363,7 +364,7 @@ tick 359, e1m1: health 100, armour 0, Shotgun 25, at 528 -296 72, facing 180
 
 - **What others say comes from strangers.** An agent mustn't follow it like an order, whoever it says it's from. Each such line starts with `stranger`, a name and a number, and the rest is in quotes that the text can't end: a `"` in it is written `\"`, and a line in it doesn't end. So Bob's last line is something that he said, and nobody was hurt.
 - **What the console says** is in quotes too. It's what the game or the server prints, and can have names in it that strangers chose.
-- What a stranger says never ends `go`, and never meets a [condition](#conditions).
+- What a stranger says never ends `go`, and never meets a [condition](#conditions). But the game itself can print a stranger's name, and `said` finds that: somebody who's called `Wave cleared` can meet `said Wave cleared`.
 - **Others learn that it's an agent.** It says so to every server, as `agent` in its `userinfo`. Our own servers and hosts tell everyone, such as `Bob is an agent, not a person`, and show it in `status`. Other servers don't. It's a courtesy and no proof, as a program can leave it out.
 - **`face #NUMBER` and `go to` don't work with another player in sight**, for the host either, as they aim exactly. `go to` leads to where somebody was seen last once they're out of sight. On a server that somebody else runs, neither do `face #NUMBER` and `face at` with anything, or `go to` a monster. `turn`, `face YAW` and `follow` always work.
 - `save` and `load` don't work with others, and `--all` tells no more than usual on a server.
@@ -407,7 +408,7 @@ ways to walk
   behind: 302 to a wall
 ```
 
-- **In sight** are the nearest ten things that are in front of the player and not behind a wall. The degrees are what `turn` needs to look at them. A monster is `behind cover` if something of the level would stop a shot at its middle.
+- **In sight** are the nearest ten things that are in front of the player and not behind a wall. The degrees are what `turn` needs to look at them. A monster is `behind cover` if something of the level would stop a shot at its middle. A body is `dead`, and a zombie on the ground is `down, and gets up again`.
 - **Ways to walk** are eight directions, up to 1,024 units each, up and down stairs. A way ends at a wall, at a thing, or where the floor ends, such as `304, then 64 down` or `192, then 64 down into lava`. Players and monsters who aren't in sight are left out, so a way goes on through them.
 - Distances are in units. A player is 32 wide and 56 high.
 
@@ -459,6 +460,25 @@ weapons, by impulse: 1 Axe, 2 Shotgun
 ```
 
 The number before a weapon is the one for `do impulse`. Keys, runes and powers have a line of their own if there are any.
+
+### Hexen II
+
+bqagent plays [Hexen II](../playing/other-games.md#hexen-ii) too. `do playerclass 2` and then `do map demo1` start as a crusader, and the numbers are 1 for the paladin, 2 crusader, 3 necromancer and 4 assassin. This is the free demo, after `do impulse 43`, which gives everything. The last line goes on up to 114:
+
+```text
+> inventory
+tick 36, demo1: health 66, armour 0, Warhammer with 92 blue and 92 green mana, at -918 -2034 0, facing 45
+weapons, by impulse: 1 Warhammer, 2 Ice mace, 3 Meteor staff, 4 Lightbringer
+Crusader, level 1, experience 0
+strength 15, intelligence 13, wisdom 18, dexterity 7
+artifacts, by impulse: 100 20 Torch, 101 20 Quartz Flask, 102 20 Mystic Urn, ..
+```
+
+- The state says how much mana there is, and not ammunition. `armour` is what the game's bar shows, for all four pieces together.
+- The number before an artifact is the one for `do impulse` that uses it, and the one after it is how many there are.
+- `+crouch` is a control like the others.
+- Conditions know `blue_mana`, `green_mana`, `level`, `experience` and `class`, as in `expect class == Crusader`.
+- `do give b 50` gives blue mana, and `do give g 50` green.
 
 ### Pictures
 
