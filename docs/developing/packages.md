@@ -52,6 +52,7 @@ What each package is for. They're in [pkg/](../../pkg/), and each has a README w
 | [reel](../../pkg/reel/README.md) | Has the steps and the shaders for OpenGL ES 3 and WebGL 2 |
 | [gles](../../pkg/gles/README.md) | Draws with a graphics card on Linux, with OpenGL ES 3 |
 | [chart](../../pkg/chart/README.md) | Has the plan of a level, seen from above |
+| [lettering](../../pkg/lettering/README.md) | Keeps the letters of a game's font in text, and the messages that show for a while |
 | [models](../../pkg/models/README.md) | Reads monsters, items and sprites |
 | [particles](../../pkg/particles/README.md) | Moves sparks, blood, smoke and splashes |
 
