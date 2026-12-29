@@ -6,14 +6,14 @@ How to build bqtools on a Mac or on Linux. It takes Blood, Clang and a clone of 
 
 ## Blood
 
-You need [Blood](https://github.com/anomalyco/blood#get-started) 0.0.25, Clang 16 or later, and macOS 15 on Apple silicon, or Linux. A newer Blood refuses to build this, so name the version:
+You need [Blood](https://github.com/anomalyco/blood#get-started) 0.0.26, Clang 16 or later, and macOS 15 on Apple silicon, or Linux. A newer Blood refuses to build this, so name the version:
 
 ```bash
 curl -fsSLO https://github.com/anomalyco/blood/raw/HEAD/tools/install/install.sh
-sh install.sh --version 0.0.25
+sh install.sh --version 0.0.26
 ```
 
-If you have a newer one, `blood toolchain install 0.0.25` puts this one beside it. `export BLOOD_TOOLCHAIN=0.0.25` then chooses it, in the terminal that you're in.
+If you have a newer one, `blood toolchain install 0.0.26` puts this one beside it. `export BLOOD_TOOLCHAIN=0.0.26` then chooses it, in the terminal that you're in.
 
 ## The tools
 
@@ -40,7 +40,7 @@ These are the other tools, and the player for a terminal:
 for app in bqserver bqbsp bqvis bqlight bqlevel bqpack bqterm; do blood build $app.main --lto full; done
 ```
 
-`--lto full` takes a few times as long to build, and the programs work the same without it. With it, a picture that the processor draws takes half the time, and `bqserver check` a little more than half. [Notes on Blood](developing/blood.md#notes-on-blood-0025) says why.
+`--lto full` takes a few times as long to build, and the programs work the same without it. With it, a picture that the processor draws takes half the time, and `bqserver check` a little more than half. [Notes on Blood](developing/blood.md#notes-on-blood-0026) says why.
 
 ## The game in a window
 

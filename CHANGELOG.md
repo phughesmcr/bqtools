@@ -14,6 +14,10 @@ A version of repairs.
 
 - A texture whose name starts with `!` is a wall in levels for Quake and Hexen II, as it is for `bqbsp`, `bqlight` and id's engine. The engine drew it as a liquid, and `bqvis` had it sound like water or lava. In Half-Life it's still a liquid.
 
+**For those who build it.**
+
+- bqtools is written for Blood 0.0.26 now.
+
 ## 0.1.1
 
 A version of repairs. We read most of the code again, and tried damaged and hostile files on it. What stopped a program in 0.1.0, or went on for ever, now gives a reason. If you play on servers of others, or run one, please update.
