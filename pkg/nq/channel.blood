@@ -12,6 +12,7 @@ pub struct Channel {
     pub heard: u64
     /// How long a packet and its receipt take, in nanoseconds. A guess until the first receipt.
     pub round_trip: u64 = FIRST_GUESS
+    priv is_measured: bool = false
     priv sizes: Sizes
     priv waiting: protocol.Queue
     /// The message on its way, and how much of it has arrived.
@@ -22,6 +23,8 @@ pub struct Channel {
     /// When that piece was last sent, and how often, or 0 times.
     priv sent: u64 = 0
     priv times: u32 = 0
+    /// How many times in a row a piece went out again, as far as that can be because the way is slow.
+    priv repeats: u32 = 0
     /// When the piece went off whose receipt has come, until somebody takes note of it. It's none if that went off more
     /// than once, as nobody knows then which one got there.
     confirmed: Option<u64> = .None
@@ -94,6 +97,7 @@ pub fn Channel.next_packet(mut c: Channel, now: u64) -> Option<Vec<u8>> {
     if c.message.is_empty() { return .None }
     let end = std.num.min(c.arrived + c.sizes.piece, c.message.len())
     c.sent = now
+    if c.times > 0 { c.repeats = std.u32.saturating_add(c.repeats, 1) }
     c.times = std.u32.saturating_add(c.times, 1)
     let is_last = end == c.message.len()
     .Some(Packet.Piece { number: c.number, is_last, bytes: c.message[c.arrived..end] }.write())
@@ -102,8 +106,9 @@ pub fn Channel.next_packet(mut c: Channel, now: u64) -> Option<Vec<u8>> {
 /// When the piece on its way goes out again, unless its receipt comes before.
 priv fn Channel.overdue(c: Channel) -> Option<u64> {
     if c.times == 0 { return .None }
-    // Each time that nothing comes back, wait twice as long.
-    let patience = std.num.clamp(c.round_trip * 2, SOONEST, LATEST) << std.num.min(c.times - 1, 5).to_u64()
+    // Each time that nothing comes back, wait twice as long. On a slow way the next pieces wait as long too, until one
+    // gets there at the first try. No receipt would ever say how slow the way is otherwise.
+    let patience = std.num.clamp(c.round_trip * 2, SOONEST, LATEST) << std.num.min(c.repeats, 5).to_u64()
     .Some(c.sent + std.num.min(patience, LATEST))
 }
 
@@ -138,10 +143,16 @@ pub fn Channel.receive(mut c: Channel, now: u64, packet: Packet, mut replies: Ve
 priv fn Channel.take_receipt(mut c: Channel, now: u64, number: u32) {
     if c.times == 0 || number != c.number { return }
     c.heard = now
-    // After sending twice, nobody knows which one the receipt is for.
+    let took = std.u64.saturating_sub(now, c.sent)
     if c.times == 1 {
-        c.round_trip = (c.round_trip * 7 + std.u64.saturating_sub(now, c.sent)) / 8
+        c.round_trip = if c.is_measured { (c.round_trip * 7 + took) / 8 } else { took }
+        c.is_measured = true
         c.confirmed = .Some(c.sent)
+        c.repeats = 0
+    } else if c.is_measured && took >= c.round_trip / 2 && took <= c.round_trip * 3 / 2 {
+        // After sending twice, nobody knows which one the receipt is for. But if it comes when that for the last one
+        // would, those before got lost, and the way is no slower than it was.
+        c.repeats = 0
     }
     c.arrived = std.num.min(c.arrived + c.sizes.piece, c.message.len())
     if c.arrived == c.message.len() {

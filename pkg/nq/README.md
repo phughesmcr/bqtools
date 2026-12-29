@@ -29,5 +29,5 @@ It has `caps: []`: packets go in and come out as bytes, and the time is a number
 
 ## Differences
 
-- **What got lost is sent again after two round trips**, 50 ms to 1 s. Quake waits a second and FTEQW 0.3.
+- **What got lost is sent again after two round trips**, 50 ms to 1 s. Quake waits a second and FTEQW 0.3. On a way that turns out to be slower, all pieces wait longer until one arrives at the first try.
 - **An answer about a player doesn't say where they are.** Quake tells everybody who asks.
