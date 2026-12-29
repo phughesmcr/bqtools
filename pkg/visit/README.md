@@ -23,7 +23,7 @@ loop {
 }
 ```
 
-It opens no socket and no file: packets and recordings go in as bytes, packets come out as bytes, and the time is a number. `caps` has `.Net` only because [net](../net/README.md) has a socket too.
+It opens no socket and no file: packets and recordings go in as bytes, packets come out as bytes, and the time is a number. The socket is that of [net](../net/README.md).
 
 - **`Link` is the connection.** Nobody can tell from an address which kind of server is there. So it asks in QuakeWorld's way and in Quake's, and stays with the first server that lets the player in.
 - **`Film` is a recording**: a `.dem` of Quake, a `.qwd` of a player in QuakeWorld, or an `.mvd` of a whole game. It can jump, and go faster or slower.

@@ -1,11 +1,11 @@
 # net
 
-Connections between a Quake server and its players, over UDP. What they say to each other is up to [protocol](../protocol/README.md).
+The server's side of the connections with its players, over UDP, and a search for servers. How a connection works is up to [nq](../nq/README.md) for Quake's own protocol and to [qw](../qw/README.md) for QuakeWorld's. A player's side is there too.
 
 ```rust
 let socket = net.Socket.open(std.sys.SocketAddr.unspecified(26_000))?
 defer net.Socket.close(move socket)
-let host = net.Host.new(secret, "My server", address, 8, net.Sizes {})
+let host = net.Host.new(secret, "My server", address, 8, nq.Sizes {})
 loop {
     while socket.receive(mut packet) is .Some(from) { host.receive(now, from, packet.view_of()) }
     for event in host.take_events() {
@@ -21,11 +21,11 @@ loop {
 }
 ```
 
-- **`Host` is the server's side, and `Guest` a player's.** Packets go in and come out as bytes, and the time is a number that you pass in, so a test can lose, repeat and forge packets.
-- **`Socket` is the only part with `caps: [.Net]`.**
+- **`Host` has all the players of a server.** Packets go in and come out as bytes, and the time is a number that you pass in, so a test can lose, repeat and forge packets.
+- **Only `Socket` and `look_up` reach the network**, which `caps: [.Net]` is for. `look_up` finds the address of a server with a name.
 - **There are two ways to send.** What goes through `send` arrives, once and in order. What goes through `send_loose` can get lost, and is right for what the next frame says again anyway.
 - **It speaks as Quake does.** QuakeSpasm and FTEQW have joined.
-- **A host can let players of QuakeWorld in too**, at the same port and on the same seats, with `speaks_world`, and with `refuses_quake` nobody but them. They come as `JoinedWorld`, and what they send as `Packet`, in the form of [qw](../qw/README.md)'s `Channel`. Up to `most_watchers` more can come to watch.
+- **A host can let players of QuakeWorld in too**, at the same port and on the same seats, with `speaks_world`, and with `refuses_quake` nobody but them. They come as `JoinedWorld`, and what they send as `Packet`, in the form of `qw.Channel`. Up to `most_watchers` more can come to watch.
 - **A host can close.** With `is_open` false, strangers get no answer, and those who play stay. `locals` is how many play at the server itself, without a connection.
 
 ## Packets from strangers
@@ -39,7 +39,7 @@ UDP says who sent a packet, and that can be a lie. So a stranger has to prove th
 FTEQW's server does the same for these players, and QuakeWorld asks for such a number in a way of its own.
 
 - **A small packet gets no large answer.** The answer to a request to join is at most 2.5 times as long as the request, or 5 times for one that already has the password. All others are cut to texts of 32 bytes, and each address gets 10 a second, after a first 40.
-- **What a player sends has bounds.** A player who sends a message without end, or never confirms anything, is out before that takes much memory: `Sizes` says how much.
+- **What a player sends has bounds.** A player who sends a message without end, or never confirms anything, is out before that takes much memory: `nq.Sizes` says how much.
 - **The secret must be new each time.** Take it from `std.sys.Random`.
 - **A wrong password takes as long as a right one.** `Host.password` is for players and `Host.watch_password` for spectators. An address gets as many tries as answers. Quake's own protocol has no words for a password, so QuakeSpasm can't join a server that asks for one.
 
@@ -60,7 +60,7 @@ while !search.is_done() {
 }
 ```
 
-- **Both kinds are in one list.** `Browser.Server.kind` says whether to join with the `Guest` of this package, or with that of [qw](../qw/README.md). A server that speaks both is there once, as one of QuakeWorld.
+- **Both kinds are in one list.** `Browser.Server.kind` says whether to join with `nq.Guest` or `qw.Guest`. A server that speaks both is there once, as one of QuakeWorld.
 - **`ask` is for one address**, such as a favourite, and `ask_master` for all that a master lists. It knows no master, so the caller brings the addresses.
 - **The time is a number, and packets are bytes**, so a test needs no network.
 - **Only the first answer of an address that was asked counts**, and only for two seconds.
@@ -71,8 +71,6 @@ while !search.is_done() {
 ## Differences
 
 - **A server has one port.** Quake opens another for each player, which routers and firewalls don't like.
-- **What got lost is sent again after two round trips**, 50 ms to 1 s. Quake waits a second and FTEQW 0.3.
-- **The server tells nobody the players' addresses.** Quake tells everybody who asks.
 - **A server gives up on a silent player after a minute**, and QuakeSpasm after five.
 - **QuakeWorld's `status` gets no answer**, as a stranger could have the long list of players sent to a third person. Lists of servers can ask Quake's way.
 - **FTEQW gets QuakeWorld's protocol at once.** It asks both ways, and the server only answers that one.

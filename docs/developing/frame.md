@@ -50,7 +50,7 @@ A function of the program runs in [`Vm.resume`](../../pkg/qcvm/machine/run.blood
 [hosting.blood](../../apps/bqserver/serve/hosting.blood) has the loop of `bqserver`:
 
 1. It waits for packets, but not past the next frame. While nobody plays, the game stands still.
-2. `Host.receive` of [net](../../pkg/net/README.md) takes each packet apart: who sent it, and whether it's new and whole. For QuakeWorld's players it uses [qw](../../pkg/qw/README.md).
+2. `Host.receive` of [net](../../pkg/net/README.md) takes each packet apart: who sent it, and whether it's new and whole. How that works is up to [nq](../../pkg/nq/README.md) for Quake's own protocol and to [qw](../../pkg/qw/README.md) for QuakeWorld's.
 3. `Service.hear` of [serve](../../pkg/serve/README.md) does what the players ask for. The steps of a QuakeWorld player run right here, by the rules of [movement](../../pkg/movement/README.md).
 4. `Game.frame` runs, as above.
 5. `Service.tell` writes to each player what they may see and hear, in the [protocol](../../pkg/protocol/README.md) that they speak.

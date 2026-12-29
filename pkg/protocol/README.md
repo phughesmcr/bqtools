@@ -31,6 +31,8 @@ It has `caps: []`, so it can't open a connection or a file. It knows three proto
 - **`Writer.push` adds a whole message or nothing.** It fails with `Unfit` if the protocol has no number for a model, a sound or an entity.
 - **`Reader.byte`, `Writer.coordinate` and so on** are the parts that messages are made of. [qw](../qw/README.md) makes QuakeWorld's own of them.
 
+Some values are here because all the packages of the network share them: `Place` is where a server is, as somebody types it, `Letter` a packet and where it goes, `Queue` what waits to be sent, and `SECOND` and `TIMEOUT` are lengths of time.
+
 ## Bytes from strangers
 
 Whatever the bytes are, the answer is a message or an `Error`:

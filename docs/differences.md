@@ -26,6 +26,7 @@ A mod or a level that works with other tools and engines has to work here. Apart
 | [vorbis](../pkg/vorbis/README.md#differences) | FTEQW | A track can repeat from its middle, if its comments say so |
 | [mp3](../pkg/mp3/README.md#differences) | `ffmpeg` | Sound that is too loud is cut off at the loudest number |
 | [protocol](../pkg/protocol/README.md#differences) | Quake | A number that is too large becomes the largest, not a small one |
+| [nq](../pkg/nq/README.md#differences) | Quake and FTEQW | What got lost is sent again as soon as the connection allows |
 | [net](../pkg/net/README.md#differences) | Quake and QuakeSpasm | A stranger costs a server no memory until it has proved that it's there |
 | [serve](../pkg/serve/README.md#differences) | Quake and QuakeSpasm | A player who loses the connection stands still, and doesn't run off a ledge |
 | [movement](../pkg/movement/README.md#differences) | QuakeWorld and FTEQW | Looking straight down doesn't change where forwards is |
