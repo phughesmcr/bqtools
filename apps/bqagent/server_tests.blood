@@ -1,0 +1,126 @@
+namespace bqagent
+
+priv const HELLO: str = r#"{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"test","version":"1"}}}"#
+priv const READY: str = r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#
+
+/// A call of a tool, with its arguments in JSON.
+priv fn call(id: u64, tool: str, arguments: str = "{}") -> str {
+    "{\"jsonrpc\":\"2.0\",\"id\":$id,\"method\":\"tools/call\",\"params\":{\"name\":\"$tool\",\"arguments\":$arguments}}"
+}
+
+/// A call of `play` with these commands.
+priv fn plays(id: u64, commands: str) -> str { call(id, "play", "{\"commands\":${std.json.encode(commands)}}") }
+
+/// The result of a call that went well.
+priv fn says(id: u64, text: str) -> str {
+    "{\"jsonrpc\":\"2.0\",\"result\":{\"content\":[{\"type\":\"text\",\"text\":${std.json.encode(text)}}]},\"id\":$id}"
+}
+
+/// The result of one that didn't.
+priv fn objects(id: u64, text: str) -> str {
+    "{\"jsonrpc\":\"2.0\",\"result\":{\"content\":[{\"type\":\"text\",\"text\":${std.json.encode(text)}}],\"isError\":true},\"id\":$id}"
+}
+
+/// All that a server writes to stdout when a client says these lines and closes stdin, line by line. The answer to `HELLO`
+/// comes first.
+priv fn answers(lines: [str]) -> Vec<str>
+    needs { std.sys.Fs, std.sys.Stdio, std.sys.Stdio.CaptureControl, std.tasks.Tasks }
+    fails { engine.Error, std.sys.IoError, std.Malformed, tool.CliError, GameFailed }
+{
+    std.sys.Stdio.Capture.feed_text("$HELLO\n$READY\n${std.text.join(lines.to_vec(), "\n")}\n")
+    provide { play.Printed.Console } {
+        let player = agent.game()?
+        serve(mut player)?
+        // What the game's program prints last of all.
+        qcvm.Console.print(b"loose words\n")?
+    }
+    assert std.sys.Stdio.Capture.stderr_text()? == ""
+    let said = std.sys.Stdio.Capture.stdout_text()?
+    assert said.ends_with("\n")
+    said.lines()
+}
+
+/// How the game stands in the tests, which have one with little in it.
+priv const STANDS: str = "start: health 9, armour 0, no weapon, at 0 0 0, facing"
+
+priv const WAYS: str = """
+
+    nothing in sight
+    ways to walk
+      ahead: 1024
+      45 right: 1024
+      90 right: 1024
+      135 right: 1024
+      behind: 1024
+      135 left: 1024
+      90 left: 1024
+      45 left: 1024
+    """
+
+test "a conversation, byte for byte" provide { std.sys.MemFs, std.sys.Stdio.Capture, std.tasks.PoolTasks } {
+    let lines = [
+        plays(1, "step 1\n\n  turn 90 \n"), call(2, "look"), r#"{"jsonrpc":"2.0","id":3,"method":"ping"}"#,
+        plays(4, "do echo {\"jsonrpc\":\"2.0\"}\ninventory"), plays(5, "do quit\nlook"), call(6, "look"),
+    ]
+    let ways = WAYS.trim_end()
+    assert answers(lines)? == [
+        "{\"jsonrpc\":\"2.0\",\"result\":{\"protocolVersion\":\"2025-11-25\",\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"bqagent\",\"version\":\"${tool.VERSION}\"},\"instructions\":${std.json.encode(WELCOME)}},\"id\":0}",
+        says(1, "> step 1\ntick 1, $STANDS 0\n> turn 90\ntick 1, $STANDS 270"),
+        says(2, "tick 1, $STANDS 270$ways"),
+        r#"{"jsonrpc":"2.0","result":{},"id":3}"#,
+        says(4, "> do echo {\"jsonrpc\":\"2.0\"}\ntick 1, $STANDS 270\n  1: {\"jsonrpc\":\"2.0\"}\n> inventory\ntick 1, $STANDS 270\nweapons, by impulse: none\n0 shells, 0 nails, 0 rockets, 0 cells\n0 of 0 monsters killed, 0 of 0 secrets found"),
+        says(5, "> do quit\ntick 1, $STANDS 270\nthe game is over, and this server ends with it"),
+    ]
+}
+
+test "calls that make no sense do nothing, and say why" provide { std.sys.MemFs, std.sys.Stdio.Capture, std.tasks.PoolTasks } {
+    let lines = [
+        call(1, "fly"), call(2, "play"), call(3, "play", "{\"commands\":\"step 1\",\"fast\":true}"), call(4, "play", "7"),
+        call(5, "look", "{\"far\":1}"), plays(6, " \n"), "step 1", "[]", plays(7, "step 0"), call(8, "look"),
+    ]
+    let ways = WAYS.trim_end()
+    assert answers(lines)?.slice(1, 11) == [
+        r#"{"jsonrpc":"2.0","error":{"code":-32602,"message":"unknown tool: fly"},"id":1}"#,
+        objects(2, "field `commands`: expected str, found Token.Missing at byte 0"),
+        objects(3, "field `fast`: expected a known field, found Token.Str at byte 21"),
+        r#"{"jsonrpc":"2.0","error":{"code":-32602,"message":"tool arguments must be a JSON object"},"id":4}"#,
+        objects(5, "field `far`: expected a known field, found Token.Str at byte 1"),
+        objects(6, "there's no command, such as go 100 +forward"),
+        r#"{"jsonrpc":"2.0","error":{"code":-32700,"message":"Parse error"}}"#,
+        r#"{"jsonrpc":"2.0","error":{"code":-32600,"message":"batch requests are not supported"}}"#,
+        objects(7, "> step 0\nerror: \"0\" isn't a number of ticks from 1 to 43200. There are 72 in a second"),
+        says(8, "tick 0, $STANDS 0$ways"),
+    ]
+}
+
+test "a plan stops at what isn't done, but still looks" provide { std.sys.MemFs, std.sys.Stdio.Capture, std.tasks.PoolTasks } {
+    let lines = [plays(1, "step 5\nfly\nturn 5\nstep 5\nlook")]
+    let ways = WAYS.trim_end()
+    let unknown = "error: there's no command \"fly\", only step, go, turn, face, do, look, map, inventory, picture, save and load"
+    assert answers(lines)?[1]
+        == objects(1, "> step 5\ntick 5, $STANDS 0\n> fly\n$unknown\n> look\ntick 5, $STANDS 0$ways\nnot done: turn 5; step 5")
+}
+
+test "a client learns the tools, and which of them change nothing" provide {
+    std.sys.MemFs, std.sys.Stdio.Capture, std.tasks.PoolTasks
+} {
+    let lines = [r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#]
+    let list = answers(lines)?[1]
+    let at = 0
+    for name in ["play", "look", "map", "picture"] { at = list.find_from("\"name\":\"$name\"", at)? }
+    assert list.split("\"readOnlyHint\":true").len() == 4 && list.find("\"readOnlyHint\"")? > list.find("\"name\":\"look\"")?
+    // The commands are the ones of the command line's own help.
+    assert list.contains("go to #NUMBER [+attack ..]")
+}
+
+test "a picture comes as a PNG" provide { std.sys.MemFs, std.sys.Stdio.Capture, std.tasks.PoolTasks } {
+    let lines = [plays(1, "step 10"), call(2, "picture")]
+    let answer = answers(lines)?[2]
+    let start = "{\"jsonrpc\":\"2.0\",\"result\":{\"content\":[{\"type\":\"image\",\"data\":\""
+    assert answer.starts_with(start)
+    let rest = answer[start.len()..]
+    let end = rest.find("\"")?
+    let picture = image.decode(std.enc.base64_decode_vec(rest[..end], .Standard)?, image.Caps.default())?
+    assert picture.w == 800 && picture.h == 600
+    assert rest[end..].starts_with("\",\"mimeType\":\"image/png\"},{\"type\":\"text\",") && rest.ends_with("of 100 bright\"}]},\"id\":2}")
+}
