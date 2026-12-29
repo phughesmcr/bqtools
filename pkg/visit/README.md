@@ -25,7 +25,7 @@ loop {
 
 It opens no socket and no file: packets and recordings go in as bytes, packets come out as bytes, and the time is a number. The socket is that of [net](../net/README.md).
 
-- **`Link` is the connection.** Nobody can tell from an address which kind of server is there. So it asks in QuakeWorld's way and in Quake's, and stays with the first server that lets the player in.
+- **`Link` is the connection.** Nobody can tell from an address which kind of server is there. So it asks in QuakeWorld's way and in Quake's, and stays with the first server that lets the player in. If a QuakeWorld server has answered, however late, it waits for that one, as FTEQW's servers know both ways. Where the player came in but doesn't stay, it says goodbye.
 - **`Film` is a recording**: a `.dem` of Quake, a `.qwd` of a player in QuakeWorld, or an `.mvd` of a whole game. It can jump, and go faster or slower.
 - **`Snapshot` is all that there is to see at one moment**, with what has happened since the last one. It's in the values of [qcserver](../qcserver/README.md), whatever the protocol, so a client shows it as it shows its own game.
 - **`Ending` says why it's over.** To put that in words is up to whoever shows it.

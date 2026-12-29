@@ -5,7 +5,8 @@
 /// network.
 ///
 /// Nobody can tell from an address which kind of server is there. So this asks both ways, QuakeWorld's first, and stays
-/// with the first one that lets the player in.
+/// with the first one that lets the player in. Once a QuakeWorld server has answered, Quake's own way has to wait until
+/// that one has failed.
 namespace visit
 
 pub struct Link {
@@ -14,6 +15,12 @@ pub struct Link {
     /// What it takes to get in there, or nothing.
     priv password: str
     priv stage: Stage = .Looking { is_looked_up: false }
+    /// The ways that weren't taken. Their servers may still let the player in, who then stands around there for a
+    /// minute unless somebody says goodbye.
+    priv spare_qw: Vec<QwLink> = []
+    priv spare_quake: Option<QuakeLink> = .None
+    /// The goodbyes.
+    priv letters: Vec<protocol.Letter> = []
     /// When it last let time pass, and when it last said what the player does.
     priv ticked: f64 = 0.0
     priv acted: f64 = 0.0
@@ -165,6 +172,9 @@ priv fn Link.qw(l: Link) -> Option<view QwLink> { if l.stage is .Qw(way) { .Some
 pub fn Link.receive(mut l: Link, from: std.sys.SocketAddr, packet: [u8], now: f64) {
     l.each_qw { mut way => way.receive(from, packet, now) }
     l.each_quake { mut way => way.receive(from, packet, now) }
+    for way in mut l.spare_qw { way.receive(from, packet, now) }
+    slot.change(mut l.spare_quake) { mut way => way.receive(from, packet, now) }
+    l.leave_spares()
     l.take_in(now)
 }
 
@@ -194,7 +204,7 @@ priv fn Link.take_in(mut l: Link, now: f64) {
     l.choose()
     let told: Vec<Told> = []
     l.each_qw { mut way => told.append_move(std.mem.take(mut way.told)) }
-    l.each_quake { mut way => told.append_move(std.mem.take(mut way.told)) }
+    if !l.has_quake_in_hand() { l.each_quake { mut way => told.append_move(std.mem.take(mut way.told)) } }
     let rest: Vec<Told> = []
     for one in move told {
         match one {
@@ -234,18 +244,25 @@ pub fn Link.hold(mut l: Link, move told: Vec<Told>) {
 /// takes a minute to get there.
 priv const MOST_QUEUED: u64 = 32_000_000
 
-/// Stays with the first server that lets the player in. Before that, it closes the ways that lead nowhere, but for the
-/// last one, which says so.
+/// Stays with the first server that lets the player in, but with one of Quake's own kind only if no QuakeWorld server
+/// is about to. Before that, it closes the ways that lead nowhere, but for the last one, which says so.
 priv fn Link.choose(mut l: Link) {
     let (qw_links, quake, waited) = match move l.stage {
         .Asking { qw_links, quake, waited } => (qw_links, quake, waited)
         other => return l.stage = other
     }
     if qw_links.find_index({ way => way.is_in }) is .Some(i) && move (try qw_links.swap_remove(i)) is .Ok(way) {
-        return l.stage = .Qw(way)
+        let taken = way.address()
+        l.stage = .Qw(way)
+        return l.spare(qw_links, quake, taken)
     }
+    let may_come = qw_links.any { way => way.has_answer() && !has_no_answer(way.told) }
     match move quake {
-        .Some(way) if way.is_in => return l.stage = .Quake(way)
+        .Some(way) if way.is_in && !may_come => {
+            let taken = way.address()
+            l.stage = .Quake(way)
+            return l.spare(qw_links, .None, taken)
+        }
         other => quake = other
     }
     let has_open_quake = quake is .Some(way) && !has_no_answer(way.told)
@@ -257,6 +274,42 @@ priv fn Link.choose(mut l: Link) {
         quake = .None
     }
     l.stage = .Asking { qw_links, quake, waited }
+}
+
+/// Whether a server of Quake's own kind has let the player in, but a QuakeWorld server has answered too. Until that
+/// one lets the player in or fails, nothing goes in or out there. FTEQW's servers know both, and whoever goes on with
+/// the one after having asked for the other would lose both.
+priv fn Link.has_quake_in_hand(l: Link) -> bool {
+    l.stage is .Asking { quake: .Some(way), .. } && way.is_in
+}
+
+/// Takes note of the ways that aren't taken. If it's the same server, it knows by itself that the player has come in
+/// the other way, and a goodbye would end that one.
+priv fn Link.spare(
+    mut l: Link, move qw_links: Vec<QwLink>, move quake: Option<QuakeLink>, taken: std.sys.SocketAddr
+) {
+    qw_links.retain { way => way.address() != taken }
+    l.spare_qw = qw_links
+    if quake is .Some(way) && way.address() == taken { quake = .None }
+    l.spare_quake = quake
+    l.leave_spares()
+}
+
+/// Says goodbye wherever the player has come in on a way that isn't taken.
+priv fn Link.leave_spares(mut l: Link) {
+    for way in mut l.spare_qw {
+        // It asks no more.
+        let _ = way.take_letters()
+        if way.is_in {
+            way.leave()
+            l.letters.append_move(way.take_letters())
+        }
+    }
+    l.spare_qw.retain { way => !way.is_in }
+    let quake = l.spare_quake.take() ?? return
+    if !quake.is_in { return l.spare_quake = .Some(quake) }
+    quake.leave()
+    l.letters.append_move(quake.take_letters())
 }
 
 priv fn has_no_answer(told: [Told]) -> bool { told.any { one => one is .Over(.NoAnswer) } }
@@ -472,15 +525,23 @@ pub fn Link.strokes(mut l: Link, input: qcserver.Input) -> Strokes {
 
 /// Says goodbye.
 pub fn Link.leave(mut l: Link) {
-    l.each_qw { mut way => way.leave() }
-    l.each_quake { mut way => way.leave() }
+    let letters: Vec<protocol.Letter> = []
+    l.each_qw { mut way =>
+        way.leave()
+        letters.append_move(way.take_letters())
+    }
+    l.each_quake { mut way =>
+        way.leave()
+        letters.append_move(way.take_letters())
+    }
+    l.letters.append_move(letters)
 }
 
 /// What to send since the last call.
 pub fn Link.take_letters(mut l: Link) -> Vec<protocol.Letter> {
-    let letters: Vec<protocol.Letter> = []
+    let letters = std.mem.take(mut l.letters)
     l.each_qw { mut way => letters.append_move(way.take_letters()) }
-    l.each_quake { mut way => letters.append_move(way.take_letters()) }
+    if !l.has_quake_in_hand() { l.each_quake { mut way => letters.append_move(way.take_letters()) } }
     letters
 }
 
