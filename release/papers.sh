@@ -1,9 +1,9 @@
 #!/bin/sh
 # Puts into a folder what comes along with our programs: README.txt says what this is and where its source is, LICENSE
 # and COPYRIGHT are ours, and NOTICES.txt has those of everything that's linked in. `game-linux` is for bqwindow on
-# Linux, which has more in it.
+# Linux, which has more in it, and `cli-windows` for the programs on Windows, which are new there.
 #
-#     sh release/papers.sh FOLDER [game-linux]
+#     sh release/papers.sh FOLDER [game-linux | cli-windows]
 set -eu
 
 to=$1
@@ -16,6 +16,8 @@ home=https://github.com/phughesmcr/bqtools
 pin=$(sed -n 's/^ *toolchain: "\(.*\)".*/\1/p' "$root/workspace.blood")
 blood=$HOME/.blood/toolchains/v$pin
 [ -f "$blood/THIRD-PARTY-NOTICES.md" ] || blood=$(dirname "$(readlink -f "$(command -v blood)")")
+# On Windows the program has a folder of its own in there.
+[ -f "$blood/THIRD-PARTY-NOTICES.md" ] || blood=$(dirname "$blood")
 if ! [ -f "$blood/THIRD-PARTY-NOTICES.md" ]; then
     echo "papers.sh: Blood $pin isn't installed with its THIRD-PARTY-NOTICES.md" >&2
     exit 1
@@ -65,6 +67,17 @@ END
 
 This program as a whole is under version 3 of that licence, which is in GPL-3.txt, because
 two parts of wgpu-native are under the Apache licence, and that doesn't fit version 2.
+END
+    fi
+    if [ "$kind" = cli-windows ]; then
+        cat << END
+
+On Windows these programs are experimental. What doesn't work there yet:
+
+  bqserver doesn't hear what you type. Give it commands with --command or --config.
+  bqagent --with-others waits for your next line before the game goes on.
+
+They aren't signed, so Windows warns you when you open one that you've downloaded.
 END
     fi
 } > "$to/README.txt"

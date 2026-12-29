@@ -8,7 +8,15 @@ set -eu
 
 root=$(cd "$(dirname "$0")/.." && pwd)
 version=$(sh "$root/release/version.sh")
-case $(uname -s) in Darwin) system=macos ;; *) system=linux ;; esac
+case $(uname -s) in
+Darwin) system=macos ;;
+MINGW64_NT-*) system=windows ;;
+*) system=linux ;;
+esac
+# Not everybody has Perl's.
+command -v shasum > /dev/null || shasum() { shift 2 && sha256sum "$@"; }
+# Git's bash has none, but the tar of Windows knows ZIPs.
+command -v unzip > /dev/null || unzip() { "$SYSTEMROOT/System32/tar.exe" -xf "$2" -C "$4"; }
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
@@ -25,7 +33,7 @@ has_horde() {
 
 # What a program says for --version is its name and the version.
 says_version() {
-    [ "$("$1" --version)" = "$(basename "$1") $version" ] || fail "$1 --version says something else"
+    [ "$("$1" --version)" = "$(basename "$1" .exe) $version" ] || fail "$1 --version says something else"
 }
 
 check_folder() {
@@ -43,6 +51,10 @@ check_folder() {
     me=/$(id -un)/
     [ "$me" != /root/ ] || me=$HOME
     for secret in "$HOME" "$root" "$me" /Users/ /home/ /private/ /var/folders/; do
+        if grep -rlaF -- "$secret" "$1"; then fail "$name names $secret"; fi
+        [ $system = windows ] || continue
+        # Its own programs write the same folders in another way.
+        case $secret in "$HOME" | "$root") secret=$(cygpath -w "$secret") ;; *) secret=$(echo "$secret" | sed 's,/,\\,g') ;; esac
         if grep -rlaF -- "$secret" "$1"; then fail "$name names $secret"; fi
     done
 }
@@ -80,6 +92,8 @@ for archive in bqtools-*"$version"*; do
     bqtools-cli-*)
         cli=$work/$name/$name
         for program in "$cli"/b*; do says_version "$program"; done
+        # A new Windows doesn't have it, and then none of them starts.
+        if [ $system = windows ] && grep -laiF vcruntime "$cli"/b*; then fail "$name wants Microsoft's VCRUNTIME140.dll"; fi
         "$cli/bqcc" "$root/examples/hello/progs.src" -o "$work/hello.dat"
         "$cli/bqcvm" run "$work/hello.dat" main | grep -qx '6 \* 7 = 42' || fail "hello says something else"
         ;;

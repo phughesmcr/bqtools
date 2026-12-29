@@ -6,6 +6,8 @@
 #
 # `game` takes what docs/building.md lists, and `web` takes wasm-ld and zip. Then `sh release/check.sh` tries what came
 # out. `LTO=off` builds the game and the programs in less than half the time. They're slower then, so it's only for tests.
+#
+# On Windows it's only the programs, as the game lacks the mouse and sound there. It runs in Git's bash.
 set -eu
 
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -15,8 +17,18 @@ case $(uname -s)-$(uname -m) in
 Darwin-arm64) system=macos-arm64 ;;
 Linux-x86_64) system=linux-x86_64 ;;
 Linux-aarch64) system=linux-arm64 ;;
+MINGW64_NT-*-x86_64) system=windows-x86_64 ;;
 *) echo "build.sh: Blood makes no programs for $(uname -sm)" >&2 && exit 1 ;;
 esac
+
+if [ "$system" = windows-x86_64 ]; then
+    # Blood's programs want VCRUNTIME140.dll, which a new Windows doesn't have. The linker reads this before its own
+    # words, so what's in that library goes into the programs. The rest of C's library is part of Windows.
+    export LINK="libcmt.lib libvcruntime.lib -nodefaultlib:libucrt.lib"
+    [ $# -gt 0 ] || set -- cli
+fi
+# Not everybody has Perl's.
+command -v shasum > /dev/null || shasum() { shift 2 && sha256sum "$@"; }
 
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
@@ -34,10 +46,19 @@ build_game() {
 
 build_cli() {
     name=bqtools-cli-$version-$system
+    ending=
+    [ "$system" != windows-x86_64 ] || ending=.exe
     mkdir "$work/$name"
     for app in bqagent bqbsp bqcc bqcvm bqlevel bqlight bqpack bqserver bqvis; do
-        (cd "$root" && blood build $app.main --lto "${LTO:-full}" -o "$work/$name/$app")
+        (cd "$root" && blood build $app.main --lto "${LTO:-full}" -o "$work/$name/$app$ending")
     done
+    if [ "$system" = windows-x86_64 ]; then
+        sh "$root/release/papers.sh" "$work/$name" cli-windows
+        # Git's bash has no zip, but the tar of Windows makes one.
+        (cd "$work" && "$SYSTEMROOT/System32/tar.exe" -a -cf "$name.zip" "$name")
+        mv "$work/$name.zip" "$dist/"
+        return
+    fi
     sh "$root/release/papers.sh" "$work/$name"
     sh "$root/release/tar.sh" "$dist/$name.tar.gz" "$work" "$name"
 }
