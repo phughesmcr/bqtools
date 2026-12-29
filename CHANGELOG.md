@@ -7,10 +7,12 @@ What each version brings, for those who use it. The text of a version is also th
 **For agents, scripts and tests.**
 
 - [bqagent](docs/reference/bqagent.md) plays Quake by lines of text, without a screen. It says what a player would notice, in words or in JSON, and time only passes when it's told to. It has no AI of its own.
+- It draws what the player has seen of the level as a map of text, and what they see now as a picture, without a graphics card. `save` and `load` are for trying something again.
 
 **For those who build it.**
 
 - [agent](pkg/agent/README.md) is what `bqagent` is made of.
+- [chart](pkg/chart/README.md) has the `Canvas` that `bqterm` draws its map on, for maps of your own.
 - An app that sets `is_repeatable` in its `play.App` gets the same game from the same input every time. `vm.fingerprint()` tells two states of a game apart by a number.
 
 ## 0.1.2

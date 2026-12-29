@@ -42,6 +42,11 @@ tick 440, e1m1: health 84, armour 0, Shotgun 23, at 251 544 24, facing 182 and 6
 | `face #NUMBER` | Turns to a thing in sight. The numbers are in the answers |
 | `do COMMAND` | Runs [a command of the console](console.md), such as `impulse 7`, `map e1m2` or `quit` |
 | `look` | Lists what's in sight, and how far the player can walk each way |
+| `map` | Draws what the player has seen of the level, from above |
+| `inventory` | Lists weapons, ammunition, keys and powers, and counts kills and secrets |
+| `picture FILE.png` | Writes what the player sees into this file. If there is one by that name, it's replaced |
+| `save NAME` | Keeps the game in memory by this name, until the program ends |
+| `load NAME` | Goes back to that |
 
 A control is `+` and its name in the console, such as `+forward`, `+back`, `+moveleft`, `+moveright`, `+jump` or `+attack`. It's let go when the step ends. `do +forward` holds it until `do -forward`.
 
@@ -74,6 +79,82 @@ ways to walk
 - **Ways to walk** are eight directions, up to 1,024 units each, up and down stairs. A way ends at a wall, at a thing, or where the floor ends, such as `304, then 64 down`.
 - Distances are in units. A player is 32 wide and 56 high.
 
+### The map
+
+```text
+> map
+tick 352, e1m1: health 100, armour 0, Shotgun 23, at 237 596 24, facing 180
+map: a sign is 32 wide and 64 high, and yaw 90 is up
+      |-96    |160    |416
+  832              ##########
+  768             #.......=..#
+  704  #########D##.........#
+  640 #LLGL....D@...........#
+  576 #BLDL.................#
+  512  #########D####.......#
+  448              ##.......#
+  384             #.........#
+  320             #..........#
+  256             #..........#
+  192             #..........#
+  128             #..........#
+   64              #........#
+    0               ##....##
+  -64                ######
+@ you, # wall, . floor, L lift or bridge, lower
+  D #9 door, at 232 683 64
+  D #8 door, at 232 468 64
+  G #88 monster_army, at 22 577 32
+  D #12 door, at 0 576 -120
+  B #13 func_button, at -64 576 48
+  = #108 item_shells, at 544 736 108
+```
+
+- It shows what the player has seen since they came to this level, at the height that they're at now. A `?` is where the floor goes on to what they haven't seen.
+- The numbers are the level's own, as in `at`: those on the left are the upper edge of a row, and those above the left edge of a column.
+- `-` is floor that is up to 64 lower, and `_` is lower still. `~` is water, `s` slime and `l` lava.
+- Below it are the nearest 20 things, with the place of their middle. A capital letter is a monster, a door (`D`) or a button (`B`). What can be picked up stays on the map until it's gone, but a monster is only there while it's in sight.
+- A map has at most 72 signs in a row and 32 rows, with the player in the middle.
+
+### What the player has
+
+```text
+> inventory
+tick 352, e1m1: health 100, armour 0, Shotgun 23, at 237 596 24, facing 180
+weapons, by impulse: 1 Axe, 2 Shotgun
+23 shells, 0 nails, 0 rockets, 0 cells
+0 of 23 monsters killed, 0 of 6 secrets found
+```
+
+The number before a weapon is the one for `do impulse`. Keys, runes and powers have a line of their own if there are any.
+
+### Pictures
+
+```text
+> picture lift.png
+tick 410, e1m1: health 100, armour 0, Shotgun 23, at 237 596 24, facing 180
+lift.png: 800 by 600, 24 of 100 bright
+```
+
+It has the weapon but no status bar, as every answer says what's on that. No graphics card is needed.
+
+### Trying something again
+
+```text
+> save lift
+tick 352, e1m1: health 100, armour 0, Shotgun 23, at 237 596 24, facing 180
+  352: Saved lift
+> go 200 +forward
+tick 410, e1m1: health 84, armour 0, Shotgun 23, at 52 596 24, facing 180
+  410: hurt by 16, from 31 left
+  410: stuck at monster_army #88
+> load lift
+tick 410, e1m1: health 100, armour 0, Shotgun 23, at 237 596 24, facing 180
+  410: Loaded lift
+```
+
+The ticks go on counting. The game goes the same way after each `load` of a save, if the lines are the same, but not always as it did after `save`: a saved game doesn't keep all that the engine knows. For a save that lasts, use `--saves` and `do save NAME`.
+
 ## JSON
 
 With `--json` each answer is one line of JSON, with the same in it. Names of fields only change together with `format` in the first line:
@@ -85,11 +166,13 @@ With `--json` each answer is one line of JSON, with the same in it. Names of fie
 
 - `kind` is `text`, `level`, `finished`, `hurt`, `died`, `stuck`, `seen` or `killed`.
 - `hash` stands for the state of the game's program: all its variables, and what's in the level. If two games went the same way, it's the same.
-- `look` adds `things` and `ways`. A command that did nothing gives `{"tick":..,"error":".."}`.
+- `look` adds `things` and `ways`, `map` adds `plan`, and `inventory` and `picture` add a field of their own name.
+- `plan` has the signs in `rows`, from the top down. `left` and `top` are the upper left corner of the first, `width` and `height` the size of each, and `marks` the things.
+- A command that did nothing gives `{"tick":..,"error":".."}`.
 
 ## The same lines give the same game
 
-Time only passes with `step` and `go`, however long the agent thinks. Random numbers start from a fixed seed, and settings of your own aren't read, so the same lines give the same answers. We compared Linux on x86-64 with a Mac on Apple silicon, over 7,000 ticks on each of six levels, and all answers were the same.
+Time only passes with `step` and `go`, however long the agent thinks. Random numbers start from a fixed seed, and settings of your own aren't read, so the same lines give the same answers. We compared Linux on x86-64 with a Mac on Apple silicon, over 7,000 ticks on each of six levels, and all answers were the same. So were maps and pictures, on four levels.
 
 So an agent whose program can't stay open can write all its lines to a file, and play the file from the start for each move:
 
@@ -99,12 +182,12 @@ So an agent whose program can't stay open can write all its lines to a file, and
 
 ## Options
 
-It takes the options of [the other games](command-line.md) that make sense without a screen: `--basedir`, `--game`, `--program`, `--command` and `--saves`. It writes nothing unless `--saves` names a folder. Its own are:
+It takes the options of [the other games](command-line.md) that make sense without a screen: `--basedir`, `--game`, `--program`, `--command` and `--saves`. It writes nothing but the files of `picture`, unless `--saves` names a folder. Its own are:
 
 | Option | |
 |---|---|
 | `--json` | Answer in JSON, a line each |
-| `--all` | Tell also what a player couldn't know, for tests: `look` lists everything in the level with its place and health |
+| `--all` | Tell also what a player couldn't know, for tests: `look` lists everything in the level with its place and health, and `map` shows what the player hasn't seen |
 | `--seed NUMBER` | Other random numbers than usual |
 
 It exits with 0 once there are no more lines or the game is over, 1 if it couldn't start, 2 if the command line makes no sense, and 3 if the game's program stopped with an error.
