@@ -25,7 +25,7 @@ You move at once, however far away the server is. bqwindow works out where a key
 | `pause` | Hold the game for everyone, or let it go on, if the server allows it |
 | `ignore NAME`, `unignore NAME` | Hide what a player says until you quit, by whatever name, and show it again. Without a name, they list whom you ignore |
 
-A password goes over the network as it is, so don't take one that you use elsewhere. Only the server that you join next hears it. No config keeps it.
+A password goes over the network as it is, so don't take one that you use elsewhere. Only the server that you join next hears it. No config keeps it. If you mistype `password` or `rcon_password`, nothing goes to the server.
 
 Some games ask which team you want. Press the digit of an answer, or choose with the arrows, the wheel or the d-pad and fire.
 
