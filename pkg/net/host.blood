@@ -46,6 +46,8 @@ pub struct Host {
     priv asked: Vec<str> = []
     priv oldest: u64 = 0
     priv events: Vec<Event> = []
+    /// The players that those are about.
+    priv mentioned: Set<u64> = Set.new()
     /// What the players' own among those cost together.
     priv heard: u64 = 0
     priv letters: Vec<protocol.Letter> = []
@@ -144,11 +146,12 @@ pub fn Host.receive(mut h: Host, now: u64, from: std.sys.SocketAddr, datagram: [
     if packet is .Control { body } { return if h.is_open { h.answer(now, from, body) } }
     let known = h.peers.find_index { peer => peer.address == from && peer.line is .Quake }
     if !h.is_open && known is .None { return }
-    if packet is .Piece { number, is_last: true, bytes } && pass_in(bytes) is .Some(pass) && h.is_valid(now, from, pass)
+    if packet is .Piece { number, is_last: true, bytes } && pass_in(bytes) is .Some(pass)
+        && h.second_of(now, from, pass) is .Some(second)
     {
-        // The same pass again only means that the receipt got lost.
-        let is_repeat = known is .Some(i) && h.peers[i].line is .Quake { pass: used, .. } && used == pass
-        if !is_repeat { return h.let_in(now, from, number, pass) }
+        // The same pass again only means that the receipt got lost, and an older one is no longer of use.
+        let is_old = known is .Some(i) && h.peers[i].line is .Quake { second: used, .. } && second <= used
+        if !is_old { return if h.may_answer(now, from) { h.let_in(now, from, number, second) } }
     }
     let .Some(i) = known else { return h.greet(now, from, packet) }
     let player = h.peers[i].player
@@ -156,12 +159,12 @@ pub fn Host.receive(mut h: Host, now: u64, from: std.sys.SocketAddr, datagram: [
     match h.peers[i].receive(now, packet, mut replies) {
         .Nothing => {}
         .Message { bytes } => if has_room(mut h.heard, mut h.peers[i].unread, bytes) {
-            h.events.push(.Message { player, bytes })
+            h.tell(.Message { player, bytes })
         } else {
             h.lose(player, .TooLong)
         }
         .Loose { bytes } =>
-            if has_room(mut h.heard, mut h.peers[i].unread, bytes) { h.events.push(.Loose { player, bytes }) }
+            if has_room(mut h.heard, mut h.peers[i].unread, bytes) { h.tell(.Loose { player, bytes }) }
         .TooLong => h.lose(player, .TooLong)
     }
     for reply in move replies { h.write_to(from, reply) }
@@ -241,8 +244,15 @@ pub fn Host.tick(mut h: Host, now: u64) {
 /// What happened since the last call, in order.
 pub fn Host.take_events(mut h: Host) -> Vec<Event> {
     h.heard = 0
+    h.mentioned.clear()
     for peer in mut h.peers { peer.unread = 0 }
     std.mem.take(mut h.events)
+}
+
+/// Has an event wait for `take_events`.
+fn Host.tell(mut h: Host, move event: Event) {
+    let _ = h.mentioned.insert(event.player())
+    h.events.push(event)
 }
 
 /// What to send since the last call.
@@ -266,7 +276,7 @@ pub fn Host.write_to(mut h: Host, to: std.sys.SocketAddr, move bytes: Vec<u8>) {
 
 fn Host.lose(mut h: Host, player: u64, reason: Reason) {
     h.forget(player)
-    h.events.push(.Left { player, reason })
+    h.tell(.Left { player, reason })
 }
 
 /// Whether to answer this stranger once more.
@@ -352,8 +362,8 @@ priv fn Host.greet(mut h: Host, now: u64, from: std.sys.SocketAddr, packet: nq.P
     h.write_to(from, h.challenge(now, from))
 }
 
-/// Starts the connection with somebody who said the number back in piece `number`.
-priv fn Host.let_in(mut h: Host, now: u64, from: std.sys.SocketAddr, number: u32, pass: u64) {
+/// Starts the connection with somebody who said back, in piece `number`, the pass that is from `second`.
+priv fn Host.let_in(mut h: Host, now: u64, from: std.sys.SocketAddr, number: u32, second: u64) {
     if h.player_at(from) is .Some(player) { h.lose(player, .Reconnected) }
     h.write_to(from, nq.Packet.Receipt { number }.write())
     if h.turns_away(from, .Player) is .Some(why) {
@@ -361,8 +371,8 @@ priv fn Host.let_in(mut h: Host, now: u64, from: std.sys.SocketAddr, number: u32
     }
     let player = h.free_number()
     let channel = nq.Channel.late(now, h.sizes, std.u32.wrapping_add(number, 1))
-    h.peers.push(Peer { player, address: from, line: .Quake { channel, pass } })
-    h.events.push(.Joined { player })
+    h.peers.push(Peer { player, address: from, line: .Quake { channel, second } })
+    h.tell(.Joined { player })
 }
 
 /// Why nobody from this address can take one more place in this role, if that's so.
@@ -383,7 +393,7 @@ fn Host.turns_away(h: Host, from: std.sys.SocketAddr, role: Role) -> Option<str>
 /// does about somebody's last words would happen to whoever joined right after them.
 fn Host.free_number(h: Host) -> u64 {
     let player: u64 = 0
-    while h.address_of(player) is .Some(_) || h.events.any({ event => event.player() == player }) { player += 1 }
+    while h.address_of(player) is .Some(_) || h.mentioned.contains(player) { player += 1 }
     player
 }
 
@@ -402,9 +412,12 @@ fn Host.pass(h: Host, from: std.sys.SocketAddr, now: u64) -> u64 {
     secret << 8 | second & 0xff
 }
 
-priv fn Host.is_valid(h: Host, now: u64, from: std.sys.SocketAddr, pass: u64) -> bool {
-    let age = std.u64.wrapping_sub(now / protocol.SECOND, pass) & 0xff
-    age <= PASS_LASTS && now >= age * protocol.SECOND && h.pass(from, now - age * protocol.SECOND) == pass
+/// The second that a pass is from, if it's one that is still good.
+priv fn Host.second_of(h: Host, now: u64, from: std.sys.SocketAddr, pass: u64) -> Option<u64> {
+    let second = now / protocol.SECOND
+    let age = std.u64.wrapping_sub(second, pass) & 0xff
+    if age > PASS_LASTS || age > second || h.pass(from, now - age * protocol.SECOND) != pass { return .None }
+    .Some(second - age)
 }
 
 /// Has the player's machine say the number back. It's always loose message 0, so a player who's in already ignores it.

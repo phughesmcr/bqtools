@@ -38,7 +38,7 @@ UDP says who sent a packet, and that can be a lie. So a stranger has to prove th
 
 FTEQW's server does the same for these players, and QuakeWorld asks for such a number in a way of its own.
 
-- **A small packet gets no large answer.** The answer to a request to join is at most 2.5 times as long as the request, or 5 times for one that already has the password. All others are cut to texts of 32 bytes, and each address gets 10 a second, after a first 40.
+- **A small packet gets no large answer.** The answer to a request to join is at most 2.5 times as long as the request, or 5 times for one that already has the password. All others are cut to texts of 32 bytes, and each address gets 10 a second, after a first 40. Joining counts as one of those too.
 - **What a player sends has bounds.** A player who sends a message without end, or never confirms anything, is out before that takes much memory: `nq.Sizes` says how much.
 - **The secret must be new each time.** Take it from `std.sys.Random`.
 - **A wrong password takes as long as a right one.** `Host.password` is for players and `Host.watch_password` for spectators. An address gets as many tries as answers. Quake's own protocol has no words for a password, so QuakeSpasm can't join a server that asks for one.
