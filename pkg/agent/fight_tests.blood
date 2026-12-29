@@ -1,0 +1,225 @@
+namespace agent
+
+/// An agent on a wide floor who looks along x, with a shotgun.
+priv fn armed(manner: Manner = Manner {}) -> Agent
+    needs { std.sys.Fs, qcvm.Console, play.Printed } fails { engine.Error, std.sys.IoError, qcvm.Fault.Kind }
+{
+    let a = in_session(play.session()?, manner)
+    a.arm()?
+    a.stand_at(-200.0, 0.0)?
+    a
+}
+
+/// Gives the player a shotgun and shells for it.
+priv fn Agent.arm(mut a: Agent) fails { qcvm.Fault.Kind } {
+    let player = a.session.round.seat.client.player
+    a.session.round.game.server.vm.set_float(player, .Items, (play.AXE + 1).to_f32())?
+    a.session.round.game.server.vm.set_float(player, .Weapon, 1.0)?
+    a.session.round.game.server.vm.set_float(player, .AmmoShells, 25.0)?
+    a.session.round.game.server.vm.set_float(player, .Currentammo, 25.0)?
+}
+
+/// Has `e` look like a soldier who stands there.
+priv fn Agent.dress(mut a: Agent, e: qcvm.Entity, x: f32, y: f32) needs { qcvm.Console } fails { qcvm.Fault.Kind } {
+    a.session.round.game.server.ask(.Models(.PrecacheModel), [.Text("progs/soldier.mdl")])?
+    a.session.round.game.server.ask(.World(.SetModel), [.Entity(e), .Text("progs/soldier.mdl")])?
+    a.session.round.game.server.have_walk(e, vec.vec3(x, y, 24.03125))?
+}
+
+/// Adds a soldier who only stands there.
+priv fn Agent.add_soldier(mut a: Agent, x: f32, y: f32) -> qcvm.Entity
+    needs { std.sys.Fs, std.tasks.Tasks, qcvm.Console, play.Printed } fails { engine.Error, qcvm.Fault.Kind }
+{
+    let soldier = a.session.round.game.server.vm.spawn()?
+    a.dress(soldier, x, y)?
+    a.session.round.game.server.vm.set_float(soldier, .Movetype, 0.0)?
+    let _ = a.hear("step 1")?
+    soldier
+}
+
+/// How an order went.
+priv struct Report {
+    answer: str
+    /// After how many ticks the player began to turn and to shoot.
+    first_turn: Option<u64> = .None
+    first_shot: Option<u64> = .None
+    /// The furthest that they turned in a tick.
+    turned: f32 = 0.0
+}
+
+/// What happens in the middle of an order.
+@derive(Copy)
+priv enum Turn {
+    Nothing
+    /// The player has so much health left, or so many shells.
+    Health(f32)
+    Shells(f32)
+    Dies(qcvm.Entity)
+    Vanishes(qcvm.Entity)
+    Comes(qcvm.Entity)
+}
+
+/// Has that happen to the game.
+priv fn Agent.suffer(mut a: Agent, turn: Turn) fails { qcvm.Fault.Kind } {
+    let player = a.session.round.seat.client.player
+    match turn {
+        .Nothing => {}
+        .Health(health) => a.session.round.game.server.vm.set_float(player, .Health, health)?
+        .Shells(shells) => a.session.round.game.server.vm.set_float(player, .AmmoShells, shells)?
+        .Dies(e) => a.session.round.game.server.vm.set_float(e, .Solid, 0.0)?
+        .Vanishes(e) => a.session.round.game.server.vm.remove(e)?
+        .Comes(e) => a.session.round.game.server.have_walk(e, vec.vec3(100.0, 50.0, 24.03125))?
+    }
+}
+
+/// Gives an order and watches the player's hands. After `ticks` something happens.
+priv fn Agent.watched(mut a: Agent, line: str, ticks: u64 = 0, happens: Turn = .Nothing) -> Report
+    needs { std.sys.Fs, std.tasks.Tasks, qcvm.Console, play.Printed } fails { engine.Error, qcvm.Fault.Kind }
+{
+    let report = Report { answer: "" }
+    let answer = a.begin(line)
+    let passed: u64 = 0
+    while answer is .None {
+        let yaw = a.session.round.seat.client.controls.yaw
+        a.advance()?
+        passed += 1
+        if passed == ticks { a.suffer(happens)? }
+        answer = a.notice()
+        let turn = vec.short_way(a.session.round.seat.client.controls.yaw - yaw).abs()
+        report.turned = std.f32.max(report.turned, turn)
+        if turn > 0.0 && report.first_turn is .None { report.first_turn = .Some(passed) }
+        if a.session.round.seat.client.controls.is_down(.Attack) && report.first_shot is .None {
+            report.first_shot = .Some(passed)
+        }
+    }
+    report.answer = answer ?? ""
+    report
+}
+
+test "attack turns no sooner and no faster than somebody who plays so well" provide {
+    std.sys.MemFs, std.tasks.PoolTasks, play.Printed.Console
+} {
+    let shots: Vec<u64> = []
+    for prowess in [Prowess.Easy, .Medium, .Hard] {
+        let a = armed(Manner { prowess })?
+        let _ = a.add_soldier(100.0, 200.0)?
+        let traits = prowess.traits()
+        let report = a.watched("attack 216")?
+        assert (report.first_turn ?? 0) >= traits.reaction && report.turned <= traits.turn + 0.01
+        assert a.ending() == .Done && a.place()?.sub(vec.vec3(-200.0, 0.0, 24.03125)).length() > 1.0
+        shots.push(report.first_shot ?? 0)
+        // Nothing is held any longer.
+        assert !a.session.round.seat.client.controls.is_down(.Attack)
+    }
+    assert shots[2] > 0 && shots[2] < shots[1] && shots[1] < shots[0]
+}
+
+test "attack ends when there's something to decide, and says what" provide {
+    std.sys.MemFs, std.tasks.PoolTasks, play.Printed.Console
+} {
+    let a = armed()?
+    let soldier = a.add_soldier(100.0, 0.0)?
+    let killed = a.watched("attack #${soldier.index}", 40, .Dies(soldier))?
+    assert killed.answer.contains(": soldier #${soldier.index} is dead") && a.ending() == .Done
+    for (happens, words) in [
+        (Turn.Health(30.0), "your health is down to 30"), (.Health(0.0), "you died"),
+        (.Shells(0.0), "you have no ammunition left")
+    ] {
+        let a = armed()?
+        let _ = a.add_soldier(100.0, 0.0)?
+        let report = a.watched("attack", 40, happens)?
+        assert report.answer.contains(words) && a.ending() == .CutShort
+    }
+}
+
+test "attack gives up whoever is out of sight for long, and nobody else's hit ends it" provide {
+    std.sys.MemFs, std.tasks.PoolTasks, play.Printed.Console
+} {
+    let a = armed()?
+    let soldier = a.add_soldier(100.0, 0.0)?
+    let hit = a.watched("attack 144", 40, .Health(80.0))?
+    assert hit.answer.contains(": hurt by 20") && a.ending() == .Done
+    let report = a.watched("attack", 40, .Vanishes(soldier))?
+    assert a.ending() == .CutShort
+    assert report.answer.contains(": lost sight of soldier #${soldier.index}, last at 100 0 28")
+    assert a.hear("attack")? == "error: you see nobody to attack. hold waits for somebody"
+    assert a.hear("attack #77")? == "error: you don't see anybody with the number #77"
+}
+
+test "attack keeps off lava and edges, however long it takes" provide {
+    std.sys.MemFs, std.tasks.PoolTasks, play.Printed.Console
+} {
+    for (depth, liquid) in [(300.0f32, bsp.LAVA), (300.0, bsp.EMPTY), (16.0, bsp.SLIME)] {
+        let a = before_a_pit(depth, liquid)?
+        a.arm()?
+        a.stand_at(collide.PIT - 24.0, 0.0)?
+        a.session.round.seat.client.controls.yaw = 90.0
+        let _ = a.add_soldier(collide.PIT - 40.0, 300.0)?
+        for _ in 0..10 {
+            let _ = a.hear("attack 216")?
+            assert a.ending() == .Done && a.place()?.x < collide.PIT + 16.0 && a.status()?.is_on_ground
+        }
+    }
+}
+
+test "hold stays put, shoots whoever comes, and goes on after that" provide {
+    std.sys.MemFs, std.tasks.PoolTasks, play.Printed.Console
+} {
+    let a = armed()?
+    let soldier = a.add_soldier(-500.0, 0.0)?
+    let place = a.place()?
+    // They stand behind the player, who doesn't know that.
+    let calm = a.watched("hold 144")?
+    assert calm.first_turn is .None && calm.first_shot is .None
+    let report = a.watched("hold 432", 10, .Comes(soldier))?
+    assert report.first_shot is .Some(shot) && shot > 10 && a.ending() == .Done
+    assert a.place()?.sub(place).length() < 1.0
+    let ticks = a.ticks
+    let _ = a.watched("hold 288", 20, .Dies(soldier))?
+    assert a.ticks == ticks + 288 && a.ending() == .Done
+}
+
+test "follow keeps near somebody, and never points at them" provide {
+    std.sys.MemFs, std.tasks.PoolTasks, play.Printed.Console
+} {
+    let a = armed()?
+    let soldier = a.add_soldier(300.0, 250.0)?
+    let report = a.watched("follow #${soldier.index} 432")?
+    let (right, _) = turn_to(a.middle(soldier)?, a.gaze()?.0, a.gaze()?.1)
+    let away = a.middle(soldier)?.sub(a.place()?).length()
+    assert report.first_shot is .None && report.turned <= TURN + 0.01 && right.abs() >= LEAVES - 1.0
+    assert away > 80.0 && away < 160.0 && a.ending() == .Done
+    let lost = a.watched("follow #${soldier.index}", 5, .Vanishes(soldier))?
+    assert lost.answer.contains(": lost sight of soldier #") && a.ending() == .CutShort
+}
+
+/// What an agent hears in a fight.
+priv fn fought() -> Vec<str> needs { std.sys.Fs, std.tasks.Tasks, qcvm.Console, play.Printed }
+    fails { engine.Error, std.sys.IoError, qcvm.Fault.Kind }
+{
+    let a = armed()?
+    let _ = a.add_soldier(100.0, 200.0)?
+    a.answers(["attack 200", "hold 100", "attack 50", "look"])?
+}
+
+test "the same orders give the same fight" provide { std.sys.MemFs, std.tasks.PoolTasks, play.Printed.Console } {
+    assert fought()? == fought()?
+}
+
+test "the weapon fits the distance, the ammunition and the water" {
+    let all = play.AXE + 127
+    let status = qcserver.Status { items: all, weapon: 1, shells: 9, nails: 9, rockets: 9, cells: 9, ..nobody() }
+    assert arm_for(status, 400.0) == .Some(7) && arm_for(status, 100.0) == .Some(8)
+    assert arm_for(qcserver.Status { is_in_water: true, ..status.clone() }, 100.0) == .Some(5)
+    assert arm_for(qcserver.Status { rockets: 0, cells: 0, nails: 0, ..status.clone() }, 900.0) == .Some(2)
+    assert arm_for(qcserver.Status { rockets: 0, cells: 0, nails: 0, shells: 0, ..status.clone() }, 900.0) == .Some(1)
+    assert can_shoot(status) && !can_shoot(qcserver.Status { items: play.AXE + 1, shells: 0, ..status.clone() })
+}
+
+/// The status of somebody with nothing.
+priv fn nobody() -> qcserver.Status {
+    qcserver.Status {
+        health: 100, armour: 0, items: 0, weapon: 0, weapon_model: .None, weapon_frame: 0, ammo: 0, shells: 0, nails: 0
+        rockets: 0, cells: 0, velocity: vec.ZERO, punch: vec.ZERO, is_on_ground: true, is_in_water: false
+    }
+}
