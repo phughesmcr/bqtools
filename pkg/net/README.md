@@ -5,7 +5,7 @@ The server's side of the connections with its players, over UDP, and a search fo
 ```rust
 let socket = net.Socket.open(std.sys.SocketAddr.unspecified(26_000))?
 defer net.Socket.close(move socket)
-let host = net.Host.new(secret, "My server", address, 8, nq.Sizes {})
+let host = net.Host.new(secret, net.Settings { name: b"My server".to_vec(), address, most_players: 8 })
 loop {
     while socket.receive(mut packet) is .Some(from) { host.receive(now, from, packet.view_of()) }
     for event in host.take_events() {
@@ -25,6 +25,7 @@ loop {
 - **Only `Socket` and `look_up` reach the network**, which `caps: [.Net]` is for. `look_up` finds the address of a server with a name.
 - **There are two ways to send.** What goes through `send` arrives, once and in order. What goes through `send_loose` can get lost, and is right for what the next frame says again anyway.
 - **It speaks as Quake does.** QuakeSpasm and FTEQW have joined.
+- **`Host.settings` is what you choose for a server**: the places, the passwords, who is banned. The other fields say how the game goes, so keep them up to date.
 - **A host can let players of QuakeWorld in too**, at the same port and on the same seats, with `speaks_qw`, and with `refuses_quake` nobody but them. They come as `JoinedQw`, and what they send as `Packet`, in the form of `qw.Channel`. Up to `most_watchers` more can come to watch.
 - **A host can close.** With `is_open` false, strangers get no answer, and those who play stay. `locals` is how many play at the server itself, without a connection.
 
@@ -41,7 +42,7 @@ FTEQW's server does the same for these players, and QuakeWorld asks for such a n
 - **A small packet gets no large answer.** The answer to a request to join is at most 2.7 times as long as the request, or 5.2 times for one that already has the password. All others are cut to texts of 32 bytes, and each address gets 10 a second, after a first 40. Joining counts as one of those too.
 - **What a player sends has bounds.** A player who sends a message without end, or never confirms anything, is out before that takes much memory: `nq.Sizes` says how much.
 - **The secret must be new each time.** Take it from `std.sys.Random`.
-- **A wrong password takes as long as a right one.** `Host.password` is for players and `Host.watch_password` for spectators. An address gets as many tries as answers. Quake's own protocol has no words for a password, so QuakeSpasm can't join a server that asks for one.
+- **A wrong password takes as long as a right one.** `Settings.password` is for players and `Settings.watch_password` for spectators. An address gets as many tries as answers. Quake's own protocol has no words for a password, so QuakeSpasm can't join a server that asks for one.
 
 Nothing is encrypted. As in Quake, anybody between a player and the server can read and change everything.
 
