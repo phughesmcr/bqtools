@@ -26,8 +26,6 @@ cp "$root/LICENSE" "$root/COPYRIGHT" "$to/"
 part() { printf '\n%s\n%s\n\n' "$(printf '%100s' '' | tr ' ' =)" "$1"; }
 {
     echo "What others wrote in the programs of bqtools $version or recorded for its game, and their licences."
-    part "bloodmpeg's decoder for Vorbis: https://github.com/HarjjotSinghh/bloodmpeg"
-    cat "$root/vendor/bloodmpeg/LICENSE"
     part "korotkoff's decoders for music: https://github.com/sithtoast/korotkoff"
     cat "$root/vendor/korotkoff/LICENSE"
     part "The reference decoder for Opus in RFC 6716, which the one of korotkoff follows"

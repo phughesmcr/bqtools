@@ -17,13 +17,13 @@ It has `caps: []`, so it can't open a file or reach a speaker. The frames have t
 - **`frames`** is the exact length, without the silence that an encoder adds to fill its last block.
 - **`comment`** finds what the file says about itself, such as its `TITLE`.
 
-The decoder is a copy of [bloodmpeg](../../vendor/bloodmpeg/NOTICE.md)'s. This package has the rest: the pages of the file, the time, and what repeats.
+The decoder is a copy of [korotkoff](../../vendor/korotkoff/NOTICE.md)'s. This package has the rest: the pages of the file, the time, and what repeats.
 
 On an M4 Pro, opening a track of 7 MB takes 3.4 ms, and a 60th of a second 21 µs, so one core is enough. A track takes as much memory as its file, and a little more.
 
 ## Damaged files
 
-A file that can't play gives an `Error` with the reason. A damaged one plays as far as it makes sense: a page with a wrong checksum is left out, and after 100 of those the file counts as over. What isn't a number, or is more than 16 times as loud as the loudest sound, becomes silence.
+A file that can't play gives an `Error` with the reason. A damaged one plays as far as it makes sense: a page with a wrong checksum is left out, and after 100 of those the file counts as over. What isn't a number becomes silence, and what's more than 4 times as loud as the loudest sound is cut off there.
 
 ## Differences
 
