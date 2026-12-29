@@ -31,7 +31,7 @@ As in every engine, the background of a skin gets the colours next to it, so tha
 - `.framegroups` puts the poses of any model together into frames: `0 15 10 1 hover` has the first pose, how many there are, how many a second, and whether they start again.
 - `.events` says what happens in a frame, such as a step that can be heard.
 
-**A sprite** says which way it faces: always to you, to you but upright, or as its angles say. The pictures of a frame that take turns can each have a time of its own. Sprites of Half-Life, and those with 32 bits for each texel, are refused.
+**A sprite** says which way it faces: always to you, to you but upright, or as its angles say. The pictures of a frame that take turns can each have a time of its own. Its texels are numbers in the game's palette, or colours of their own if it has 32 bits for each. Sprites of Half-Life are refused.
 
 ## Differences
 

@@ -116,7 +116,7 @@ What is said about the settings of FTEQW and DarkPlaces is shortened from their 
 | `r_drawviewmodel` | `1` | `1` | `1` | `1` | `1` | Show the weapon |
 | `r_drawviewmodelinvis` | `0` | - | - | - | - |  |
 | `r_viewmodel_fov` | "" | - | - | - | `90` | field of vision, 1-170 degrees, standard fov is 90, nquake defaults to 108 |
-| `r_viewmodel_quake` | `0` | `0` | `0` | `0` | - | Controls whether to use weird viewmodel movements from vanilla quake |
+| `r_viewmodel_quake` | `0` | `0` | `0` | `0` | `0` | Hold the weapon higher over a whole status bar, as Quake did |
 | `scr_fov_mode` | `4` | - | - | - | - | Controls what the fov cvar actually controls |
 | `scr_ofsx` | - | `0` | `0` | - | `0` | Move the eyes forward |
 | `scr_ofsy` | - | `0` | `0` | - | `0` | Move the eyes to the side |

@@ -29,6 +29,7 @@ The settings for what you see. The menu has most of them under **Options**. The 
 | `r_drawviewmodel` | 1 | Your weapon. 0 hides it, and between 0 and 1 you can look through it |
 | `r_viewmodel_fov` | 90 | The field of view for the weapon, whatever `fov` is. 0 is as `fov`, and so is `cl_gun_fovscale 0` |
 | `cl_gun_x`, `cl_gun_y`, `cl_gun_z` | 0 | How far the weapon is moved to the right, up and ahead |
+| `r_viewmodel_quake` | 0 | 1 holds the weapon as high as Quake did: higher, the more of the status bar shows |
 | `r_enhancedmodels` | 1 | Whether to show the re-release's newer models, if the game has them |
 | `lang` | | The language of the re-release's texts: `en`, `fr`, `de`, `it`, `ru` or `es`. Without a value it's the system's |
 
@@ -90,6 +91,8 @@ The settings for what you see. The menu has most of them under **Options**. The 
 | `scr_sbaralpha` | 0.75 | With `cl_sbar 2` and in most mods, how solid the ground is |
 | `scr_sbarscale`, `scr_menuscale`, `scr_conscale` | 0 | How many pixels a texel is wide in the bar, in the menu, and in the console and messages. 0 goes by the size of the window |
 | `scr_consize`, `scr_conalpha`, `scr_conspeed` | 0.5, 0.9, 2000 | How much of the window the console takes, how solid it is, and how fast it comes. At 0 it's there at once |
+
+In a deathmatch, whoever has about as many frags as you is listed to the right of the bar. For that the bar moves to the left as far as it has to. A window without room for it has no list, and neither has Hexen II. With `cl_sbar 3`, three of you are above the strip, in a window that's wide enough.
 
 ### A mod's own bar and view
 

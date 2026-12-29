@@ -231,7 +231,7 @@ The words are [those of the comparison](engines.md#what-the-words-mean).
 | .dimension_see/seen/ghost | Yes | No | No | No | Yes |  |
 | `.dimension_solid` / `.dimension_hit` | Yes | No | No | No | Yes |  |
 | `.ghost_alpha` | Yes | No | No | No | Yes |  |
-| `.viewzoom` | Yes | Yes | No | Yes | No |  |
+| `.viewzoom` | Yes | Yes | No | Yes | Yes |  |
 | `.view2` | Yes | No | No | No | No |  |
 | `.clientcamera` | Yes | No | No | Yes | Yes |  |
 | `.vw_index` | Yes | No | No | No | No |  |
@@ -1349,7 +1349,7 @@ Ironwail says no to all but one, so that mods choose the ways that suit it. It s
 | `DP_SND_SOUND7_WIP2` | Yes | - | - | Yes | - |  |
 | `DP_SND_STEREOWAV` | Yes | - | - | Yes | Yes |  |
 | `DP_SOLIDCORPSE` | Yes | - | - | Yes | Yes |  |
-| `DP_SPRITE32` | Yes | - | - | Yes | - |  |
+| `DP_SPRITE32` | Yes | - | - | Yes | Yes |  |
 | `DP_SV_BOTCLIENT` | Yes | Yes | - | Yes | Yes |  |
 | `DP_SV_BOUNCEFACTOR` | - | - | - | Yes | - |  |
 | `DP_SV_CLIENTCAMERA` | Yes | - | - | Yes | Yes | Works like svc\_setview except also handles pvs |
@@ -1403,7 +1403,7 @@ Ironwail says no to all but one, so that mods choose the ways that suit it. It s
 | `DP_UTF8` | - | - | - | Yes | - |  |
 | `DP_VIDEO_DPV` | - | - | - | Yes | - |  |
 | `DP_VIDEO_SUBTITLES` | - | - | - | Yes | - |  |
-| `DP_VIEWZOOM` | Yes | Yes | - | Yes | - |  |
+| `DP_VIEWZOOM` | Yes | Yes | - | Yes | Yes |  |
 | `EXT_BITSHIFT` | Yes | Yes | - | Yes | Yes |  |
 | `EXT_CSQC` | Yes | Yes | - | - | Yes |  |
 | `EXT_CSQC_SHARED` | Yes | - | - | - | - |  |

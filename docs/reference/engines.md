@@ -15,10 +15,10 @@ This is a snapshot: FTEQW at commit `f09ac7c`, Quakespasm-Spiked (QSS) at `4c0c5
 
 | | FTEQW | QSS | Ironwail | DarkPlaces | bqtools |
 |---|---|---|---|---|---|
-| Settings | 1375 | 301 | 293 | 1426 | 197 |
+| Settings | 1375 | 301 | 293 | 1426 | 198 |
 | Commands | 580 | 176 | 170 | 274 | 185 |
 | QuakeC builtins that do something | 728 | 346 | 124 | 377 | 569 |
-| Extensions that `checkextension` knows | 229 | 89 | 1 | 225 | 139 |
+| Extensions that `checkextension` knows | 229 | 89 | 1 | 225 | 141 |
 
 A number says how much there is to set, not how good an engine is. bqtools does some things without a setting, and FTEQW has settings for things that the others don't do.
 
@@ -205,7 +205,7 @@ A number says how much there is to set, not how good an engine is. bqtools does 
 | glTF / GLB | Partial | No | No | No | No | FTEQW: "models" plugin, commented out of the default `NATIVE_PLUGINS` |
 | Source / Call of Duty models (plugins) | Yes | No | No | No | No | FTEQW hl2 and cod plugins (both in `NATIVE_PLUGINS`) |
 | SPR sprites | Yes | Yes | Yes | Yes | Yes |  |
-| SPR32 (32-bit sprites) | Yes | Yes | No | Yes | No |  |
+| SPR32 (32-bit sprites) | Yes | Yes | No | Yes | Yes |  |
 | Half-Life sprites | Yes | No | No | Yes | No |  |
 | SP2 (Quake II sprites) | Yes | No | No | Yes | No | SP2MODELS |
 | `.framegroups` files | Yes | No | No | Yes | Yes | bqtools does not read the JSON form |
@@ -590,18 +590,18 @@ A number says how much there is to set, not how good an engine is. bqtools does 
 | HUD/menu/console scaling | Yes | Yes | Yes | Yes | Yes | FTEQW `vid_conautoscale`; others `scr_sbarscale`, `scr_menuscale`, `scr_conscale`. DarkPlaces `vid_conwidth`, `vid_conheight` |
 | Status bar alpha | Yes | Yes | Yes | Yes | Yes | `scr_sbaralpha`. DarkPlaces `sbar_alpha_bg`, `sbar_alpha_fg` |
 | hudswap (weapon list side) | Yes | No | No | No | No |  |
-| Mini scoreboard in deathmatch | Yes | Yes | Yes | Yes | No |  |
+| Mini scoreboard in deathmatch | Yes | Yes | Yes | Yes | Yes | bqtools: not in Hexen II |
 | Scoreboard (+showscores) | Yes | Yes | Yes | Yes | Yes |  |
 | Recent team-say lines above bar | Yes | No | No | No | No | FTEQW `sbar_teamstatus` |
 | Crosshair styles | Yes | Partial | Off | Off | Yes | QSS: one glyph, on/off; bqtools cross or dot. Ironwail cross or dot, `crosshair` 0; DarkPlaces numbered pictures, `crosshair` 0 |
 | Crosshair colour / size / alpha | Yes | Partial | Partial | Yes | Yes | QSS only `scr_crosshairscale`. Ironwail only `scr_crosshairscale`; DarkPlaces `crosshair_color_*`, `crosshair_size` |
 | Custom crosshair image | Yes | No | No | Partial | No | `crosshairimage`. DarkPlaces: replace the `gfx/crosshair1` etc. pictures; no setting for a file |
 | Zoom command (+zoom/togglezoom) | No | No | Yes | No | Yes | bqtools `zoom_fov` 30. FTEQW: only mod-driven viewzoom stat. Ironwail `zoom_fov` 30 |
-| Mod-driven zoom (viewzoom stat) | Yes | Yes | No | Yes | No | The field `viewzoom` |
+| Mod-driven zoom (viewzoom stat) | Yes | Yes | No | Yes | Yes | The field `viewzoom` |
 | FOV adapts to wide screens | Yes | Yes | Yes | Yes | Yes | `fov_adapt`; FTEQW `scr_fov_mode`. Ironwail `fov_adapt`; DarkPlaces always |
 | Gun offsets (cl_gun_x/y/z) | Yes | No | Yes | No | Yes | `cl_gun_x`; in FTEQW `cl_gunx` |
 | Hide view model (`r_drawviewmodel`) | Yes | Yes | Yes | Yes | Yes |  |
-| Quake-style gun position (`r_viewmodel_quake`) | Yes | Yes | Yes | Yes | No |  |
+| Quake-style gun position (`r_viewmodel_quake`) | Yes | Yes | Yes | Yes | Off |  |
 | FPS counter | Yes | Yes | Yes | Yes | Yes | `show_fps`/`scr_showfps`. DarkPlaces `showfps` |
 | Speed meter | Yes | No | Yes | Yes | Yes | `show_speed`/`scr_showspeed`. DarkPlaces `showspeed` |
 | Clock | Yes | Yes | Yes | Yes | Yes | `cl_clock`/`scr_clock`. DarkPlaces `showtime` |

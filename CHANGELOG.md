@@ -24,6 +24,8 @@ What each version brings, for those who use it. The text of a version is also th
 - The console says a fault in a mod once in each level. Two in turn filled it.
 - The levels of Quake 64, an add-on of the re-release, can be played. All 32 were loaded and walked in for a few seconds, and none was played to its end.
 - A `.vis` file beside a level says what can be seen from where, as in other engines. With one from VisPatch, `r_wateralpha` works in levels that were made without see-through water. [`external_vis 0`](docs/playing/picture.md) goes without.
+- In a deathmatch, those with about as many frags as you are listed beside the status bar, as in Quake.
+- [`r_viewmodel_quake 1`](docs/playing/picture.md) holds your weapon where Quake did.
 
 **For mappers.**
 
@@ -31,6 +33,8 @@ What each version brings, for those who use it. The text of a version is also th
 
 **For those who write QuakeC.**
 
+- The field `viewzoom` zooms a player's view, as in FTEQW, QuakeSpasm-Spiked and DarkPlaces. It works on a server too, and in recordings.
+- Sprites can have 32 bits for each texel, with any colour and half transparent.
 - `bqcc` without `-g` deletes a `progs.lno` from before that would name the wrong lines.
 - A fault at the start of a `csprogs.dat` names the function too, and one in new code no longer gets lost while the game takes that in.
 
