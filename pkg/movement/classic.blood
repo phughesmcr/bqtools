@@ -1,0 +1,450 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Follows sv_user.c and sv_phys.c in Quake, and player.qc and client.qc in its QuakeC, version 1.06, with what Hexen II
+// has besides. Copyright id Software, Raven Software and others: see COPYRIGHT.
+
+/// Moving as on a server of Quake's own kind, where the player isn't moved by the player's steps, but once in each frame
+/// of the server.
+///
+/// It isn't as in QuakeWorld: a player steps up in another way, comes to rest in another way, and the game's program
+/// does the jumps and strokes. The server's word still counts, but by that time the player has moved.
+namespace movement
+
+/// What such a server decides besides the other `Rules`.
+@derive(Copy, Eq, Show)
+pub struct Classic {
+    pub gait: Gait = .Walks
+    /// How much stronger the friction is where the ground ends just ahead.
+    pub edge_friction: f32 = 2.0
+    /// How well the ground holds. On ice it's less than 1.
+    pub hold: f32 = 1.0
+    /// How much faster the player goes than the keys say, and slower with less than 1. With 0, nothing changes that.
+    pub haste: f32 = 0.0
+    /// How fast the player swims, as a part of walking.
+    pub swimming: f32 = 0.7
+    /// How far the player's box and eyes are from the origin.
+    pub low: f32 = -24.0
+    pub high: f32 = 32.0
+    pub eyes: f32 = 22.0
+}
+
+/// How a player gets from place to place.
+@derive(Copy, Eq, Show)
+pub enum Gait {
+    /// Walks, swims and falls.
+    Walks
+    /// Flies through the air, and bumps along walls.
+    Flies
+    /// Flies as in Hexen II, where the player looks, and never quite stands still.
+    Floats
+    /// Goes through everything.
+    Passes
+}
+
+/// What such a server remembers of a player from one frame to the next, besides the rest of a `Body`.
+@derive(Copy, Eq, Show)
+pub struct Stance {
+    /// How deep in a liquid the player was at the start of the last frame, as `Outcome.depth` says it.
+    pub depth: u32 = 0
+    /// How the player's figure is turned.
+    pub angles: vec.Vec3 = vec.ZERO
+    /// Where a jump out of the water goes.
+    pub ashore: vec.Vec3 = vec.ZERO
+    /// For how many seconds more the player can't back up, after a teleporter.
+    pub dazed: f32 = 0.0
+    /// Which way somebody who floats drifts now.
+    pub drift: f32 = 0.0
+}
+
+/// How fast a jump is, and a stroke in water, slime and lava.
+priv const LEAP: f32 = 270.0
+priv const STROKES: [(i32, f32); 2] = [(bsp.WATER, 100.0), (bsp.SLIME, 80.0)]
+priv const LAVA_STROKE: f32 = 50.0
+
+/// A jump out of the water: how fast, for how long at most, and how far the shore can be.
+priv const LEAP_ASHORE: f32 = 225.0
+priv const LONGEST_LEAP: f32 = 2.0
+priv const SHORE: f32 = 24.0
+
+/// How much of the speed the water takes each second, for each step of depth.
+priv const DRAG: f64 = 0.8
+
+/// How far below the feet the ground can be before it counts as an edge, and how far ahead that is.
+priv const EDGE: (f32, f32) = (34.0, 16.0)
+
+/// Nobody goes faster than this along any axis.
+priv const FASTEST: f32 = 2000.0
+
+/// How far a figure leans into a move to the side, in degrees, and at which speed that is.
+priv const LEAN: (f32, f32) = (8.0, 200.0)
+
+/// How fast a player of Hexen II walks, ahead and to the side. Haste doesn't add to running.
+priv const WALK: (f32, f32) = (200.0, 225.0)
+
+/// How fast somebody who floats drifts up and down, and how much that changes in a frame of that length.
+priv const DRIFT: f32 = 6.0
+priv const DRIFT_STEP: f32 = 0.4
+priv const DRIFT_TIME: f64 = 1.0 / 72.0
+
+/// How close to a surface a box gets.
+priv const GAP: f64 = 0.03125
+
+/// The body after a frame of `seconds` on a server like that, for a player who does what `step` says. How long the step
+/// is doesn't matter.
+pub fn Body.take_frame(b: Body, step: Step, seconds: f64, rules: Rules, classic: Classic) -> Outcome needs { Space } {
+    let f = Frame { body: b, step, rules, classic, seconds, view: vec.Axes.from_angles(step.angles) }
+    if b.kind == .Alive {
+        f.steer()
+        if classic.gait != .Passes { f.jump_or_swim() }
+        f.go()
+    }
+    Outcome {
+        body: f.body, depth: f.body.stance.depth, liquid: f.liquid, touched: f.touched
+        ground: if f.body.is_on_ground { .Some(f.stands_on) } else { .None }
+    }
+}
+
+/// A frame that goes on.
+priv struct Frame {
+    body: Body
+    step: Step
+    rules: Rules
+    classic: Classic
+    seconds: f64
+    view: vec.Axes
+    liquid: i32 = bsp.EMPTY
+    stands_on: u32 = 0
+    touched: Vec<u32> = []
+}
+
+// What the keys do.
+
+/// Changes the velocity to suit the controls.
+priv fn Frame.steer(mut f: Frame) needs { Space } {
+    f.body.stance.angles = f.figure()
+    f.body.stance.dazed = std.num.max(f.body.stance.dazed - f.seconds.to_f32(), 0.0)
+    let wish = f.wish()
+    if f.body.leaving_water > 0.0 {
+        f.leap_ashore()
+    } else if f.classic.gait != .Passes && f.body.stance.depth >= 2 {
+        let to = f.view.forward.scale(wish.x).add(f.view.right.scale(wish.y))
+        // Without a stroke the player sinks.
+        if wish.is_zero() { to.z -= SINKING } else { to.z += wish.z }
+        f.glide(to, f.classic.swimming)
+    } else if f.classic.gait == .Floats {
+        let view = f.view
+        f.glide(view.forward.scale(wish.x).add(view.right.scale(wish.y)).add(view.up.scale(wish.z)), 1.0)
+    } else {
+        f.walk(wish)
+    }
+}
+
+/// How the figure is turned: it leans into turns, and looks a third of the way up or down.
+priv fn Frame.figure(f: Frame) -> vec.Vec3 {
+    let side = f.body.velocity.dot(vec.Axes.from_angles(f.body.stance.angles).right)
+    let lean = std.num.min(side.abs() * LEAN.0 / LEAN.1, LEAN.0)
+    vec.vec3(-f.step.angles.x / 3.0, f.step.angles.y, if side < 0.0 { -lean } else { lean })
+}
+
+/// How fast the player wants to go forward, sideways and up.
+priv fn Frame.wish(f: Frame) -> vec.Vec3 {
+    let wish = vec.vec3(f.step.forward, f.step.side, f.step.up)
+    let haste = f.classic.haste
+    if haste == 0.0 { return wish }
+    if haste > 1.0 {
+        wish.x = std.f32.clamp(wish.x, -WALK.0, WALK.0)
+        wish.y = std.f32.clamp(wish.y, -WALK.1, WALK.1)
+    }
+    wish.scale(haste)
+}
+
+/// `to`, no faster than the player can go, and how fast that is.
+priv fn Frame.capped(f: Frame, to: vec.Vec3) -> (vec.Vec3, f32) {
+    let (speed, most) = (to.length(), f.rules.max_speed)
+    if speed > most { (to.scale(most / speed), most) } else { (to, speed) }
+}
+
+/// How much faster someone who wants to go at `speed` gets in this frame.
+priv fn Frame.gain(f: Frame, speed: f32) -> f32 {
+    ((f.rules.accelerate * speed).to_f64() * f.seconds).to_f32()
+}
+
+/// Swimming and floating, for which `share` is a part of walking. Whoever stops gets slower.
+priv fn Frame.glide(mut f: Frame, to: vec.Vec3, share: f32) {
+    let (way, asked) = f.capped(to)
+    let speed = asked * share
+    let v = f.body.velocity
+    let now = v.length()
+    let slowed: f32 = 0.0
+    if now > 0.0 {
+        slowed = std.num.max((now.to_f64() * (1.0 - f.seconds * f.rules.friction.to_f64())).to_f32(), 0.0)
+        v = v.scale(slowed / now)
+    }
+    if speed > slowed { v = v.add(way.split().0.scale(std.num.min(f.gain(speed), speed - slowed))) }
+    f.body.velocity = v
+}
+
+/// Walking, and the little that can be done in the air.
+priv fn Frame.walk(mut f: Frame, wish: vec.Vec3) needs { Space } {
+    let figure = vec.Axes.from_angles(f.body.stance.angles)
+    let ahead = if f.body.stance.dazed > 0.0 { std.num.max(wish.x, 0.0) } else { wish.x }
+    let to = figure.forward.scale(ahead).add(figure.right.scale(wish.y))
+    to.z = if f.classic.gait == .Walks { 0.0 } else { wish.z }
+    let (way, speed) = f.capped(to)
+    if f.classic.gait == .Passes { return f.body.velocity = way }
+    if f.body.is_on_ground { f.rub() }
+    let wanted = if f.body.is_on_ground { speed } else { std.num.min(speed, MOST_IN_AIR) }
+    let direction = to.split().0
+    let room = wanted - f.body.velocity.dot(direction)
+    if room > 0.0 { f.body.velocity = f.body.velocity.add(direction.scale(std.num.min(f.gain(speed), room))) }
+}
+
+/// Slows the body as the ground does, which is stronger at an edge.
+priv fn Frame.rub(mut f: Frame) needs { Space } {
+    let v = f.body.velocity
+    let speed = vec.Vec3 { z: 0.0, ..v }.length()
+    if speed == 0.0 { return }
+    let ahead = f.body.origin.add(vec.vec3(v.x / speed * EDGE.1, v.y / speed * EDGE.1, f.classic.low))
+    let edge = if Space.look(ahead, above(ahead, -EDGE.0)).fraction == 1.0 { f.classic.edge_friction } else { 1.0 }
+    let friction = f.rules.friction * edge * f.classic.hold
+    let loss = f.seconds * std.num.max(speed, f.rules.stop_speed).to_f64() * friction.to_f64()
+    f.body.velocity = v.scale(std.num.max((speed.to_f64() - loss).to_f32(), 0.0) / speed)
+}
+
+/// Goes on with a jump out of the water, until it has taken long enough or the player is out.
+priv fn Frame.leap_ashore(mut f: Frame) {
+    let left = f.body.leaving_water - f.seconds.to_f32()
+    f.body.leaving_water = if f.body.stance.depth == 0 { 0.0 } else { std.num.max(left, 0.0) }
+    let way = f.body.stance.ashore
+    f.body.velocity = vec.vec3(way.x, way.y, f.body.velocity.z)
+}
+
+// What the game's program does.
+
+/// Takes the drag of the water, and does what the key to jump asks for.
+priv fn Frame.jump_or_swim(mut f: Frame) needs { Space } {
+    let depth = f.body.stance.depth
+    if depth > 0 && f.body.leaving_water == 0.0 {
+        let v = f.body.velocity
+        f.body.velocity = v.sub(v.scale((DRAG * depth.to_f64() * f.seconds).to_f32()))
+    }
+    if depth == 2 && f.body.leaving_water == 0.0 { f.try_ashore() }
+    if f.step.buttons & JUMP == 0 { return f.body.is_jump_held = false }
+    if f.body.leaving_water > 0.0 { return }
+    if depth >= 2 {
+        let liquid = f.liquid_at(f.classic.low + 1.0)
+        f.body.velocity.z = LAVA_STROKE
+        for (one, speed) in STROKES { if one == liquid { f.body.velocity.z = speed } }
+    } else if f.body.is_on_ground && !f.body.is_jump_held {
+        f.body.is_jump_held = true
+        f.body.is_on_ground = false
+        f.body.velocity.z += LEAP
+    }
+}
+
+/// Begins a jump out of the water if there's a shore ahead, with nothing above it.
+priv fn Frame.try_ashore(mut f: Frame) needs { Space } {
+    let ahead = vec.Axes.from_angles(f.body.stance.angles).forward
+    let (level, _) = vec.Vec3 { z: 0.0, ..ahead }.split()
+    let chest = above(f.body.origin, 8.0)
+    let shore = Space.look(chest, chest.add(level.scale(SHORE)))
+    if shore.fraction == 1.0 { return }
+    let head = above(f.body.origin, f.classic.high)
+    if Space.look(head, head.add(level.scale(SHORE))).fraction < 1.0 { return }
+    f.body.stance.ashore = shore.normal.scale(-50.0)
+    f.body.velocity.z = LEAP_ASHORE
+    f.body.leaving_water = LONGEST_LEAP
+    f.body.is_jump_held = true
+}
+
+// What the world does.
+
+priv fn Frame.go(mut f: Frame) needs { Space } {
+    match f.classic.gait {
+        .Passes => f.body.origin = f.body.origin.add(f.body.velocity.scale(f.seconds.to_f32()))
+        .Floats => {
+            f.note_depth()
+            let _ = f.slide()
+            f.body.is_on_ground = true
+            f.drift()
+        }
+        .Flies => {
+            f.body.origin = free_place(f.body.origin)
+            f.slide_or_climb()
+        }
+        .Walks => {
+            f.note_depth()
+            if f.body.stance.depth < 2 && f.body.leaving_water == 0.0 {
+                let pull = (f.rules.own_gravity * f.rules.gravity).to_f64() * f.seconds
+                f.body.velocity.z = (f.body.velocity.z.to_f64() - pull).to_f32()
+            }
+            f.body.origin = free_place(f.body.origin)
+            f.slide_or_climb()
+        }
+    }
+}
+
+/// Whoever floats drifts a little up and down.
+priv fn Frame.drift(mut f: Frame) {
+    let share = (f.seconds / DRIFT_TIME).to_f32()
+    let up = f.body.velocity.z
+    if up.abs() > DRIFT {
+        // It takes a while to come to rest.
+        f.body.velocity.z = up * std.num.max(1.0 - 0.1 * share, 0.0)
+        return
+    }
+    up += f.body.stance.drift * share
+    if up.abs() >= DRIFT {
+        f.body.stance.drift = if up > 0.0 { -DRIFT_STEP } else { DRIFT_STEP }
+        up += f.body.stance.drift * share
+    }
+    f.body.velocity.z = up
+}
+
+/// The liquid so far above the origin, or `bsp.EMPTY`.
+priv fn Frame.liquid_at(f: Frame, height: f32) -> i32 needs { Space } {
+    let contents = Space.contents(above(f.body.origin, height))
+    // The sky counts too, as in id's engine.
+    if contents <= bsp.WATER { contents } else { bsp.EMPTY }
+}
+
+priv fn Frame.note_depth(mut f: Frame) needs { Space } {
+    f.body.stance.depth = 0
+    f.liquid = bsp.EMPTY
+    for height in [f.classic.low + 1.0, (f.classic.low + f.classic.high) * 0.5, f.classic.eyes] {
+        let around = f.liquid_at(height)
+        if around == bsp.EMPTY { break }
+        if f.body.stance.depth == 0 { f.liquid = around }
+        f.body.stance.depth += 1
+    }
+}
+
+priv fn Frame.limit(mut f: Frame) {
+    let v = f.body.velocity
+    f.body.velocity = vec.vec3(
+        std.f32.clamp(v.x, -FASTEST, FASTEST), std.f32.clamp(v.y, -FASTEST, FASTEST),
+        std.f32.clamp(v.z, -FASTEST, FASTEST)
+    )
+}
+
+priv fn Frame.stand_on(mut f: Frame, what: u32) {
+    f.body.is_on_ground = true
+    f.stands_on = what
+}
+
+/// What a slide ran into.
+@derive(Copy)
+priv struct Contact {
+    floor: bool = false
+    /// Something upright, and which way the last of that faces.
+    wall: bool = false
+    faces: Option<vec.Vec3> = .None
+}
+
+/// Moves the body for the length of the frame, along whatever it hits.
+priv fn Frame.slide(mut f: Frame) -> Contact needs { Space } {
+    let contact = Contact {}
+    let first = f.body.velocity
+    // The velocity when it last moved freely, and what it has hit since.
+    let free = first
+    let normals: [vec.Vec3; 4] = [vec.ZERO; 4]
+    let count: u64 = 0
+    let left = f.seconds.to_f32()
+    for _ in 0..MOST_HITS {
+        let v = f.body.velocity
+        let way = Space.sweep(f.body.origin, f.body.origin.add(v.scale(left)))
+        if way.is_stuck {
+            f.body.velocity = vec.ZERO
+            return Contact { floor: true, wall: true, ..contact }
+        }
+        if way.fraction > 0.0 {
+            f.body.origin = way.end
+            free = v
+            count = 0
+        }
+        if way.fraction == 1.0 { break }
+        if way.what != 0 && !f.touched.contains(way.what) { f.touched.push(way.what) }
+        if way.normal.z > FLOOR {
+            contact.floor = true
+            f.stand_on(way.what)
+        }
+        if way.normal.z == 0.0 {
+            contact.wall = true
+            contact.faces = .Some(way.normal)
+        }
+        left -= left * way.fraction
+        // Rounding can have it meet the same surface twice, and once was enough.
+        if count > 0 && normals[0].sub(way.normal).length() < 0.01 { continue }
+        normals[count] = way.normal
+        count += 1
+        let .Some(on) = way_on(free, v, normals[..count]) else {
+            f.body.velocity = vec.ZERO
+            return Contact { floor: true, wall: true, ..contact }
+        }
+        // Going back where it came from, a body would tremble in a corner.
+        let is_back = on.dot(first) <= 0.0
+        f.body.velocity = if is_back { vec.ZERO } else { on }
+        if is_back { break }
+    }
+    contact
+}
+
+/// The part of `free` that goes into none of the surfaces, or the way along the edge between two.
+priv fn way_on(free: vec.Vec3, now: vec.Vec3, normals: [vec.Vec3]) -> Option<vec.Vec3> {
+    for i in 0..normals.len() {
+        let on = along(free, normals[i])
+        for j in 0..normals.len() {
+            if j != i && on.dot(normals[j]) < 0.0 { break }
+        } else { return .Some(on) }
+    }
+    if normals.len() != 2 { return .None }
+    let (edge, _) = normals[0].cross(normals[1]).split()
+    .Some(edge.scale(edge.dot(now)))
+}
+
+/// Whether two places are the same on a map, however high.
+priv fn is_same_spot(a: vec.Vec3, b: vec.Vec3) -> bool {
+    (a.x - b.x).to_f64().abs() < GAP && (a.y - b.y).to_f64().abs() < GAP
+}
+
+/// Slides, and if something upright was in the way, tries it once more from a step higher.
+priv fn Frame.slide_or_climb(mut f: Frame) needs { Space } {
+    f.limit()
+    let before = f.body
+    f.body.is_on_ground = false
+    let contact = f.slide()
+    f.limit()
+    if !contact.wall || is_same_spot(before.velocity, vec.ZERO) || before.leaving_water > 0.0 { return }
+    if f.classic.gait == .Walks && !before.is_on_ground && f.body.stance.depth == 0 { return }
+    let (low, low_ground) = (f.body, f.stands_on)
+    f.body.origin = Space.sweep(before.origin, above(before.origin, STEP_HEIGHT)).end
+    f.body.velocity = vec.Vec3 { z: 0.0, ..before.velocity }
+    if !f.climb(before.velocity.z, low.origin) {
+        f.body = low
+        f.stands_on = low_ground
+    }
+    f.limit()
+}
+
+/// Goes along at the height of a step and down again, and returns whether that got the body farther than `low`, onto
+/// something to stand on. `rising` is how fast it went up before.
+priv fn Frame.climb(mut f: Frame, rising: f32, low: vec.Vec3) -> bool needs { Space } {
+    let contact = f.slide()
+    f.body.velocity.z += rising
+    if (contact.floor || contact.wall) && is_same_spot(low, f.body.origin) { return false }
+    if contact.faces is .Some(wall) { f.scrape(wall) }
+    let depth = STEP_HEIGHT.to_f64() + GAP + rising.to_f64() * f.seconds
+    let down = Space.sweep(f.body.origin, above(f.body.origin, (-depth).to_f32()))
+    f.body.origin = down.end
+    if down.normal.z <= FLOOR { return false }
+    if down.normal.dot(f.body.velocity) <= 0.0 { f.stand_on(down.what) }
+    true
+}
+
+/// Slows a player who runs along a wall while looking at it.
+priv fn Frame.scrape(mut f: Frame, normal: vec.Vec3) {
+    let d = normal.dot(f.view.forward) + 0.5
+    if d >= 0.0 { return }
+    let v = f.body.velocity
+    let on = v.sub(normal.scale(normal.dot(v)))
+    f.body.velocity = vec.vec3(on.x * (1.0 + d), on.y * (1.0 + d), v.z)
+}

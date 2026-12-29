@@ -1,0 +1,298 @@
+/// How a game on another machine feels: how long a key takes to move the player, how far the screen is from where the
+/// server has them, and how much it jumps. Between the two are only a delay and a seed, so it's the same each time.
+namespace play
+
+/// A little game whose players jump, swim and slow down in water as id's do. `LIFT` goes up and down at the start.
+priv const RUNNERS: str = """
+    entity self, other, world;
+    float time, frametime, force_retouch, deathmatch, coop, teamplay, serverflags;
+    float total_secrets, total_monsters, found_secrets, killed_monsters;
+    string mapname;
+    float parm1, parm2, parm3, parm4, parm5, parm6, parm7, parm8;
+    vector v_forward, v_up, v_right;
+    float trace_allsolid, trace_startsolid, trace_fraction, trace_plane_dist, trace_inopen, trace_inwater;
+    vector trace_endpos, trace_plane_normal;
+    entity trace_ent, msg_entity;
+    void end_sys_globals;
+    .float modelindex, movetype, solid, frame, skin, effects, health, frags, weapon, weaponframe, currentammo;
+    .float ammo_shells, ammo_nails, ammo_rockets, ammo_cells, items, takedamage, deadflag, button0, button1, button2;
+    .float impulse, fixangle, idealpitch, flags, colormap, team, max_health, teleport_time, armortype, armorvalue;
+    .float waterlevel, watertype, ideal_yaw, yaw_speed, spawnflags, dmg_take, dmg_save, ltime, nextthink, maxspeed;
+    .float gravity;
+    .vector absmin, absmax, origin, oldorigin, velocity, angles, avelocity, punchangle, mins, maxs, size, view_ofs;
+    .vector v_angle, movedir;
+    .string classname, model, weaponmodel, netname, target, targetname, message, noise, noise1, noise2, noise3;
+    .entity groundentity, chain, enemy, aiment, goalentity, dmg_inflictor, owner;
+    .void() touch, use, think, blocked;
+    void end_sys_fields;
+
+    void(vector angles) makevectors = #1;
+    void(entity e, vector place) setorigin = #2;
+    void(entity e, string m) setmodel = #3;
+    void(entity e, vector low, vector high) setsize = #4;
+    entity() spawn = #14;
+    vector(vector v) normalize = #9;
+    void(vector from, vector to, float past_monsters, entity past) traceline = #16;
+    float(string name) cvar = #45;
+
+    void(vector place) hurdle = {
+        local entity e;
+        e = spawn();
+        e.solid = 4;
+        e.movetype = 7;
+        setmodel(e, \"*1\");
+        setorigin(e, place);
+    };
+    void() worldspawn = {
+        // Steps to climb, things to run into, and one to stand on in the water.
+        if (!cvar(\"hurdles\")) return;
+        hurdle('-60 0 7');
+        hurdle('-46 0 21');
+        hurdle('-32 0 35');
+        hurdle('-60 40 3');
+        hurdle('20 -40 40');
+        hurdle('20 -26 40');
+        hurdle('34 -12 40');
+        hurdle('-10 80 75');
+        hurdle('190 0 -40');
+    };
+    void() StartFrame = {};
+    void() ClientConnect = {};
+    void() ClientDisconnect = {};
+    void() ClientKill = {};
+    void() SetNewParms = {};
+    void() SetChangeParms = {};
+    void() PlayerPostThink = {};
+
+    void() PutClientInServer = {
+        self.classname = \"player\";
+        self.health = 100;
+        self.solid = 3;
+        self.movetype = 3;
+        self.flags = 8;
+        setmodel(self, \"*1\");
+        setsize(self, '-16 -16 -24', '16 16 32');
+        self.view_ofs = '0 0 22';
+        setorigin(self, '-100 0 24.03125');
+    };
+
+    // Whoever is in the water up to the waist jumps onto a shore that is close ahead and not too high.
+    void() leap_ashore = {
+        local vector way, place;
+        makevectors(self.angles);
+        way = v_forward;
+        way_z = 0;
+        way = normalize(way) * 24;
+        place = self.origin + '0 0 8';
+        traceline(place, place + way, 1, self);
+        if (trace_fraction == 1) return;
+        self.movedir = trace_plane_normal * -50;
+        place = self.origin + '0 0 32';
+        traceline(place, place + way, 1, self);
+        if (trace_fraction < 1) return;
+        self.flags = self.flags | 2048;
+        self.velocity_z = 225;
+        self.flags = self.flags - (self.flags & 4096);
+        self.teleport_time = time + 2;
+    };
+
+    void() PlayerPreThink = {
+        if (self.waterlevel && !(self.flags & 2048)) {
+            self.velocity = self.velocity - 0.8 * self.waterlevel * frametime * self.velocity;
+        }
+        if (self.waterlevel == 2 && !(self.flags & 2048)) leap_ashore();
+        if (!self.button2) {
+            self.flags = self.flags | 4096;
+            return;
+        }
+        if (self.flags & 2048) return;
+        if (self.waterlevel >= 2) {
+            self.velocity_z = 50;
+            if (self.watertype == -3) self.velocity_z = 100;
+            if (self.watertype == -4) self.velocity_z = 80;
+            return;
+        }
+        if (!(self.flags & 512) || !(self.flags & 4096)) return;
+        self.flags = self.flags - 4096 - 512;
+        self.velocity_z = self.velocity_z + 270;
+    };
+"""
+
+/// How the game reaches the player, and how the server runs.
+@derive(Copy)
+priv struct Road {
+    speaks_qw: bool = true
+    /// How long a packet takes one way, in seconds, and what's added by chance.
+    delay: f64 = 0.0
+    jitter: f64 = 0.0
+    loss: u64 = 0
+    /// How many pictures the player sees in a frame of the server. There are 144 a second.
+    pictures: u64 = 2
+}
+
+priv const PICTURE: f64 = 1.0 / 144.0
+
+/// A run through such a game.
+priv struct Run {
+    t: Street
+    road: Road
+    count: u64 = 0
+    /// What a screen makes of the snapshots where nothing is worked out ahead, and the time of the last.
+    motion: scene.Motion = scene.Motion.still(scene.Pose.new(vec.ZERO, vec.ZERO))
+    time: f64 = 0.0
+    /// Where the player was in each picture, and in each frame of the server, with the time.
+    shown: Vec<(f64, vec.Vec3)> = []
+    real: Vec<(f64, vec.Vec3)> = []
+}
+
+/// That game, on no level yet.
+priv fn runners_game() -> engine.Game needs { std.sys.Fs, qcvm.Console, Printed } fails {
+    std.sys.IoError, engine.Error, quakec.Diagnostic, qcc.Refused, qcc.TooBig
+} {
+    let _ = session()?
+    let path = std.path.OsPath.from_str("/id1/progs.dat")
+    std.sys.Fs.write("/id1/progs.dat", qcc.compile([quakec.parse("runners.qc", std.bytes.of_str(RUNNERS))?])?)?
+    let files = engine.GameFiles.new(path, std.path.OsPath.from_str("/id1/maps/start.bsp"))
+    engine.Game.new(engine.read_program(path)?, files)
+}
+
+priv fn runners(road: Road) -> Run needs { std.sys.Fs, qcvm.Console, Printed } fails {
+    std.sys.IoError, engine.Error, qcvm.Fault.Kind, quakec.Diagnostic, qcc.Refused, qcc.TooBig
+} {
+    let t = street_with(runners_game()?, ["_cl_name Ann", "connect 127.0.0.1"])?
+    t.service.host.speaks_qw = road.speaks_qw
+    t.delay = road.delay
+    t.jitter = road.jitter
+    let r = Run { t, road }
+    r.go(4.0)?
+    r.t.loss = road.loss
+    r.go(2.0)?
+    r
+}
+
+/// Lets so many seconds go by, picture for picture.
+priv fn Run.go(mut r: Run, seconds: f64) needs { std.sys.Fs, qcvm.Console, Printed } fails { engine.Error } {
+    let end = r.t.now + seconds
+    while r.t.now < end {
+        r.t.now += PICTURE
+        r.count += 1
+        r.t.deliver()
+        if r.count % r.road.pictures == 0 {
+            r.t.serve(PICTURE * r.road.pictures.to_f64())?
+            r.real.push((r.t.now, r.t.game.server.vm.vector(PLAYER, .Origin) ?? vec.ZERO))
+        }
+        r.t.play()?
+        r.shown.push((r.t.now, r.look()))
+    }
+}
+
+/// Where the player is in the next picture.
+priv fn Run.look(mut r: Run) -> vec.Vec3 {
+    let now = r.t.now
+    let client = r.t.s.round.seat.client
+    let place = client.place() ?? vec.ZERO
+    let time = if client.view is .Some(view) { view.time } else { 0.0 }
+    if time != r.time {
+        r.motion.go(scene.Pose.new(place, vec.ZERO), now, now + std.f64.clamp(time - r.time, 0.0, 0.25))
+        r.time = time
+    }
+    if r.t.s.round.own_body(now) is .Some(body) { body.place } else { r.motion.at(now).place }
+}
+
+/// Presses keys, and lets some time go by with them.
+priv fn Run.press(mut r: Run, keys: str, seconds: f64)
+    needs { std.sys.Fs, qcvm.Console, Printed } fails { engine.Error }
+{
+    r.t.type_in(keys)
+    r.go(seconds)?
+}
+
+/// Where the server had the player at some time.
+priv fn Run.real_at(r: Run, time: f64) -> vec.Vec3 {
+    let before = r.real[0]
+    for one in r.real {
+        if one.0 >= time {
+            let part = if one.0 > before.0 { (time - before.0) / (one.0 - before.0) } else { 1.0 }
+            return before.1.add(one.1.sub(before.1).scale(std.f64.clamp(part, 0.0, 1.0).to_f32()))
+        }
+        before = one
+    }
+    before.1
+}
+
+/// How a run looked.
+@derive(Copy, Show)
+priv struct Feel {
+    /// From a key to movement on the screen, in milliseconds.
+    key: f64
+    /// How far the screen was from where the server has the player once a key of this moment is there, usually and at
+    /// most, in units.
+    off: f32
+    most_off: f32
+    /// How much faster or slower the player went from one picture to the next, at the worst of a hundred pictures and at
+    /// the worst of all, in units.
+    jolt: f32
+    most_jolt: f32
+}
+
+/// What there is to see from the picture `first` on.
+priv fn Run.feel(r: Run, first: u64, key: f64) -> Feel {
+    let (offs, jolts): (Vec<f32>, Vec<f32>) = ([], [])
+    let last_real = r.real[r.real.len() - 1].0
+    for i in first..r.shown.len() {
+        let (time, place) = r.shown[i]
+        if time + r.road.delay <= last_real { offs.push(place.sub(r.real_at(time + r.road.delay)).length()) }
+        let (before, earlier) = (r.shown[i - 1].1, r.shown[i - 2].1)
+        jolts.push(place.sub(before).sub(before.sub(earlier)).length())
+    }
+    offs.sort_by_key { x => x }
+    jolts.sort_by_key { x => x }
+    Feel {
+        key: key * 1000.0, off: offs[offs.len() / 2], most_off: offs[offs.len() - 1]
+        jolt: jolts[jolts.len() * 99 / 100], most_jolt: jolts[jolts.len() - 1]
+    }
+}
+
+/// How long the key to go ahead takes on average, in seconds, for keys that go down at any moment.
+priv fn Run.time_key(mut r: Run) -> f64 needs { std.sys.Fs, qcvm.Console, Printed } fails { engine.Error } {
+    let sum: f64 = 0.0
+    for i in 0u64..8 {
+        r.go(1.5 + i.to_f64() * 0.011)?
+        let at = r.shown[r.shown.len() - 1]
+        r.t.type_in(if i % 2 == 0 { "+forward" } else { "+back" })
+        while r.shown[r.shown.len() - 1].1.sub(at.1).length() < 0.25 && r.t.now < at.0 + 1.0 { r.go(PICTURE / 2.0)? }
+        sum += r.t.now - at.0
+        r.go(0.3)?
+        r.t.type_in("-forward; -back")
+    }
+    sum / 8.0
+}
+
+/// Runs, turns, jumps and stops for a while.
+priv fn Run.exercise(mut r: Run) needs { std.sys.Fs, qcvm.Console, Printed } fails { engine.Error } {
+    for _ in 0..2 {
+        r.press("+forward", 0.8)?
+        r.press("+left", 0.5)?
+        r.press("-left; +moveright", 0.6)?
+        r.press("+jump", 0.3)?
+        r.press("-jump; -forward", 0.4)?
+        r.press("+back; -moveright", 0.7)?
+        r.press("+right; +jump", 0.6)?
+        r.press("-right; -jump; -back", 0.7)?
+    }
+}
+
+test "how a game on another machine feels" provide { std.sys.MemFs, Printed.Console } {
+    for (speaks_qw, pictures) in [(true, 2u64), (false, 2), (false, 7)] {
+        for (there_and_back, jitter, loss) in [
+            (0.0f64, 0.0f64, 0u64), (0.05, 0.0, 0), (0.1, 0.0, 0), (0.2, 0.0, 0), (0.1, 0.01, 5), (0.2, 0.02, 5)
+        ] {
+            let r = runners(Road { speaks_qw, delay: there_and_back / 2.0, jitter, loss, pictures })?
+            let key = r.time_key()?
+            let first = r.shown.len()
+            r.exercise()?
+            let f = r.feel(first, key)
+            let _ = dbg("qw=$speaks_qw pictures=$pictures there and back=$there_and_back loss=$loss $f")
+        }
+    }
+}
