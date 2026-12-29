@@ -50,7 +50,7 @@ fi
 # Files that only a game has, and any above 1 MB, need a person to look.
 git diff --name-only --diff-filter=A origin/main HEAD | while read -r file; do
     case $file in
-    *.pak | *.pk3 | *.kpf | *.wad | *.bsp | *.mdl | *.md[235] | *.spr | *.lmp | *.wav | *.ogg | *.mp3 | *.dem | *.sav)
+    *.pak | *.pk3 | *.kpf | *.wad | *.bsp | *.mdl | *.md[235] | *.spr | *.lmp | *.wav | *.ogg | *.mp3 | *.flac | *.opus | *.dem | *.sav)
         fail "$file looks like a game's. If it's ours, push it by hand"
         ;;
     esac

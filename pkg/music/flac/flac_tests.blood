@@ -1,0 +1,84 @@
+namespace music
+
+/// How the frames of a wave sound.
+priv fn waved(frames: u64, channels: u64) -> Vec<f32> {
+    [wave(i / channels, i % channels).to_f32() / 128.0 for i in 0..frames * channels]
+}
+
+test "a FLAC file comes out as it went in" {
+    for (frames, channels) in [(1000u64, 1u64), (960, 2), (30_000, 2), (500, 8)] {
+        let track = Track.from_bytes(waves(frames, channels, []))?
+        assert track.rate() == 8000 && track.channels() == channels && track.frames == frames
+        assert track.all() == waved(frames, channels)
+    }
+}
+
+test "a file is as long as its blocks, whatever it says" {
+    let whole = waves(1000, 1, [])
+    // The last of the numbers at its start is the length, in 36 bits.
+    for length in [0u64, 500, 2000] {
+        let file = whole.clone()
+        file.put_u32_be(4 + 4 + 14, length.to_u32())
+        assert Track.from_bytes(file)?.all() == waved(1000, 1)
+    }
+    // Without its end, it's shorter by that. The last block is silent if half of it is missing.
+    let block = wave_block(0, 0, FLAC_BLOCK, 1).len()
+    let last = wave_block(5, 960, 40, 1).len()
+    let cut = Track.from_bytes(whole[..whole.len() - last].to_vec())?.all()
+    assert cut == waved(960, 1)
+    let torn = Track.from_bytes(whole[..whole.len() - last - block / 2].to_vec())?.all()
+    assert torn[..768] == waved(768, 1) && torn[768..] == [0.0f32; 192]
+}
+
+test "a damaged block is silent, or left out if nobody knows how long it was" {
+    let whole = waves(1000, 1, [])
+    let size = wave_block(0, 0, FLAC_BLOCK, 1).len()
+    let start = whole.len() - wave_block(5, 960, 40, 1).len() - size * 3
+    let wanted = waved(1000, 1)
+    let hurt = whole.clone()
+    hurt[start + 100] ^= 1
+    let all = Track.from_bytes(hurt)?.all()
+    assert all[..384] == wanted[..384] && all[384..576] == [0.0f32; 192] && all[576..] == wanted[576..]
+    let lost = whole.clone()
+    lost[start] = 0
+    let rest = Track.from_bytes(lost)?.all()
+    assert rest[..384] == wanted[..384] && rest[384..] == wanted[576..]
+}
+
+test "a piece of a longer FLAC file starts where it was cut" {
+    let file = flac_start_with(0, 1, 8, [])
+    for i in 300..310 { file.append_move(wave_block(i, i * FLAC_BLOCK, FLAC_BLOCK, 1)) }
+    assert Track.from_bytes(file)?.all() == waved(310 * FLAC_BLOCK, 1)[300 * FLAC_BLOCK..]
+}
+
+test "a FLAC file can repeat from its middle" {
+    let track = Track.from_bytes(waves(6000, 1, ["TITLE=waves", "loopstart=1000", "LOOPLENGTH=4500"]))?
+    let wanted = waved(6000, 1)
+    let all = track.rounds(10_000, 700)
+    assert all[..5500] == wanted[..5500] && all[5500..] == wanted[1000..5500]
+}
+
+test "a FLAC file that can't play says why" {
+    let whole = waves(1000, 1, [])
+    let cut = (try Track.from_bytes(whole[..20].to_vec())).err()
+    assert cut == .Some(.BadStart { reason: "it's cut off before the sound starts" })
+    assert (try Track.from_bytes(flac_start_with(1000, 1, 8, []))).err() == .Some(.Silent)
+    assert (try Track.from_bytes(flac_start_with(1000, 1, 32, []))).err() is .Some(.BadStart { .. })
+}
+
+test "a FLAC block with anything in it plays without harm" (seed: u64) {
+    verify.property(seed: seed * 500, trials: 500) { mut t =>
+        let channels = 1 + t.pick(8)
+        let file = waves(FLAC_BLOCK, channels, [])
+        for i in 1..5 {
+            let bytes: Vec<u8> = []
+            // Each way to pack a channel, and then anything.
+            bytes.push(([0u64, 1, 8, 9, 10, 11, 12, 32, 40, 63][t.pick(10)] << 1 | t.pick(2)).to_u8())
+            let zeros = t.pick(8)
+            for _ in 0..t.pick(400) { bytes.push(if t.pick(8) < zeros { 0 } else { t.pick(256).to_u8() }) }
+            file.append_move(flac_block(i, 1 + t.pick(FLAC_BLOCK), channels) { mut block => block.push_bytes(bytes) })
+        }
+        let .Ok(track) = try Track.from_bytes(file) else { return false }
+        track.all().all { x => x.abs() <= LOUDEST }
+    }
+}

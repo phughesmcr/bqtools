@@ -37,7 +37,7 @@ check_folder() {
     private=$(find "$1" ! -perm -044)
     [ -z "$private" ] || fail "$name has what only its owner can read: $private"
     # By their ending: archives, levels, models, pictures, sounds, music and programs of a game. Our own is in `horde`.
-    games=$(find "$1" -type f ! -path '*/horde/*' | grep -iE '\.(pak|pk3|kpf|wad|bsp|map|lit|mdl|md[235]|spr|lmp|tga|pcx|wav|ogg|mp3|mid|dat|dem|sav)$' || true)
+    games=$(find "$1" -type f ! -path '*/horde/*' | grep -iE '\.(pak|pk3|kpf|wad|bsp|map|lit|mdl|md[235]|spr|lmp|tga|pcx|wav|ogg|mp3|flac|opus|mid|dat|dem|sav)$' || true)
     [ -z "$games" ] || fail "$name has files of a game: $games"
     # Others built wgpu-native as root, and it names that folder.
     me=/$(id -un)/

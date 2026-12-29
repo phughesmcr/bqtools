@@ -16,7 +16,7 @@ How loud everything is, where the music comes from, and what to type to play som
 
 ## Where the music comes from
 
-It's in `id1/music`: `track02.ogg` or `track02.mp3` and so on, as the re-release has it. Without those files there's no music. A mod's own files come first. Hexen II's MIDI music plays on a Mac, and elsewhere only [from recordings](../../pkg/play/README.md#differences).
+It's in `id1/music`: `track02.ogg`, `track02.mp3` or `track02.flac` and so on, as the re-release has it. Without those files there's no music. A mod's own files come first. Hexen II's MIDI music plays on a Mac, and elsewhere only [from recordings](../../pkg/play/README.md#differences).
 
 ## Commands
 

@@ -16,6 +16,7 @@ Parts of it come from others:
 The decoders are as they were, to the last byte. These files aren't:
 
 - `mp3_place.blood` is new, and not by korotkoff's author. It reads the header of a frame, which is private there.
+- `flac_place.blood` is new, and not by korotkoff's author. It says where a frame belongs, by its header, which is private there too.
 - `vorbis_size.blood` is new, and not by korotkoff's author. It says how long the block in a packet is without decoding it, which takes a look at private parts of the decoder.
 - `korotkoff_tests.blood` has only the tests of what's here. The one for MP3 decodes the frames by itself, because it used `mp3.blood`.
 - `opus_tests.blood` is without its last test, which needs `opus_file.blood`.

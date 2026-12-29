@@ -117,7 +117,7 @@ These are from FTEQW, where no other engine is named. [bqwindow](../../docs/play
 
 - A track that plays already goes on when the next level asks for it, as on Quake's CD and in Ironwail. FTEQW starts it anew.
 - A level whose track is missing is silent, as in Ironwail. In FTEQW the last level's track goes on.
-- Only Ogg Vorbis and MP3 play, and the `.ogg` counts first. For an Opus, a FLAC or a WAV file, the console says that it can't.
+- Ogg Vorbis, MP3 and FLAC play, and count in this order. For an Opus or a WAV file, the console says that it can't.
 
 **Joining a game**
 

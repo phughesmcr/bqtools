@@ -30,7 +30,7 @@ Quake's own files aren't included. The programs find them where Steam, GOG or Ep
 
 ```text
 ~/.quake/id1/pak0.pak       Quake. pak1.pak too, if you have the registered game
-~/.quake/id1/music/         its music, as track02.ogg or track02.mp3 and so on
+~/.quake/id1/music/         its music, as track02.ogg, track02.mp3 or track02.flac and so on
 ~/.quake/hipnotic/          a mission pack
 ~/.quake/quoth/             a mod
 ~/.hexen2/data1/            Hexen II
