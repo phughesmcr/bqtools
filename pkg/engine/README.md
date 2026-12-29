@@ -50,7 +50,7 @@ A `SaveFolder` writes only in its own folder: `NAME.sav`, `NAME.cfg`, `NAME.txt`
 After `game.keep_files_in(saves)`:
 
 - `game.read_save` and `game.read_config` look into the `SaveFolder` first, and then into the game's folders.
-- Programs can write files, with `fopen` and the like, but only in `data`, a folder beside the saves. They read what is in it first, and then the game's own files, but no configs, as those can have a player's passwords. For this, provide `engine.ProgramFiles` after a layer that prints, such as `qcvm.Console.Stdout`.
+- Programs can write files, with `fopen` and the like, but only in `data`, a folder beside the saves. They read what is in it first, and then the game's own files, but only of the kinds that games have. Configs and an engine's logs can have a player's passwords, so programs don't get those. For this, provide `engine.ProgramFiles` after a layer that prints, such as `qcvm.Console.Stdout`.
 
 ## A game that runs elsewhere
 
