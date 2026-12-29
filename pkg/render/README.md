@@ -7,7 +7,7 @@ let picture = render.Picture.new(320, 200)
 let camera = render.Camera { eye, angles }
 
 provide { std.tasks.PoolTasks } {
-    // Once for each level: a `bsp.Level`, a `models.Palette` and what `bsp.read_lit` makes of a `.lit` file.
+    // Once for each level: a `bsp.Level`, a `miptex.Palette` and what `bsp.read_lit` makes of a `.lit` file.
     let world = render.World.new(level, palette, render.Extras { lit })
     let renderer = render.Renderer.new(world)           // the room that drawing needs
     renderer.draw(world, render.Scene { camera, time, light_styles }, mut picture)

@@ -4,7 +4,7 @@ Reads and writes WAD files, which hold the textures for the levels of Quake, Hex
 
 ```text
 let archive = wad.Archive.from_bytes(bytes)?    // fails if it isn't a WAD
-archive.texture("brick")                        // a `bsp.Texture`: its size and its four pictures, or `None`
+archive.texture("brick")                        // a `miptex.Texture`: its size and its four pictures, or `None`
 archive.picture("face1")                        // a `wad.Picture`: its size and its texels
 archive.letters()                               // the 256 letters of Quake's screen, 128 by 128 texels
 wad.textures_to_bytes(textures)                 // the bytes of a new WAD

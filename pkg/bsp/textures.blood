@@ -21,41 +21,14 @@ priv enum TextureKind {
     Names
 }
 
-pub struct Texture {
-    /// At most 16 letters, or 32 in Quake II. In a few levels it's empty.
-    pub name: [u8]
-    /// Both are 0 in Quake II, whose levels don't say.
-    pub width: u32
-    pub height: u32
-    /// The picture in four sizes, each half as wide and as high as the one before, rounded down. Every byte is a
-    /// colour's number in the palette. A level can also have only the name and the size here, and leave the
-    /// picture in a file of its own.
-    pub mips: Option<[[u8]; 4]>
-    /// Its colours, as red, green and blue for each of 256. Only Half-Life has them. In the others, the game has one
-    /// palette for everything.
-    pub palette: Option<[u8]> = .None
-}
-
 /// Whether a texture with this name is a liquid's. Only Half-Life has the mark `!` besides `*`: in the others that's a
 /// wall, for id's engines and tools and for ericw-tools. In Quake II the bits of a `TexInfo` say it, and not the name.
 pub fn Game.is_liquid_name(game: Game, name: [u8]) -> bool {
     name.starts_with("*") || game == .HalfLife && name.starts_with("!")
 }
 
-/// A texture's name, its size and where its four pictures are, counted from here.
-priv const TEXTURE_HEADER_BYTES: u64 = 40
-
-priv const NAME_BYTES: u64 = 16
-
 /// How long a name is in Quake II, with zeros at the end.
 priv const LONG_NAME_BYTES: u64 = 32
-
-/// How many colours a palette has, and their bytes.
-priv const COLOURS: u16 = 256
-pub const PALETTE_BYTES: u64 = 768
-
-/// A picture that claims to be wider or higher than this is damaged.
-priv const MAX_SIDE: u32 = 0xffff
 
 pub fn File.textures(f: File) -> Textures fails { Error } {
     let game = f.format().game()
@@ -78,55 +51,25 @@ pub fn Textures.byte_len(t: Textures) -> u64 { t.bytes.len() }
 
 /// The texture with that number, or `None` if it's missing or damaged, or if there is no such number. Levels of
 /// Quake's own have missing ones, so whoever draws needs a picture for that.
-pub fn Textures.get(t: Textures, i: u64) -> Option<Texture> {
+pub fn Textures.get(t: Textures, i: u64) -> Option<miptex.Texture> {
     if i >= t.len() { return .None }
     if t.kind == .Names {
-        return .Some(Texture { name: before_zero(t.long_name(i)), width: 0, height: 0, mips: .None })
+        return .Some(miptex.Texture { name: before_zero(t.long_name(i)), width: 0, height: 0, mips: .None })
     }
     let start = std.bytes.load_u32_le(t.bytes, 4 + i * 4).to_u64()
     if start > t.bytes.len() { return .None }
-    Texture.from_bytes(t.bytes[start..], if t.kind == .PicturesWithPalettes { .Own } else { .Shared })
-}
-
-/// Where a texture's colours are: in the game's palette, or in its own, which follows its pictures.
-@derive(Copy, Eq)
-pub enum TexturePalette { Shared, Own }
-
-/// Reads one texture, as levels and WADs have it. `None` means that it's damaged.
-pub fn Texture.from_bytes(d: [u8], palette: TexturePalette = .Shared) -> Option<Texture> {
-    if d.len() < TEXTURE_HEADER_BYTES { return .None }
-    let name = d[..std.bytes.find_byte(d, 0, NAME_BYTES, 0)]
-    let width = std.bytes.load_u32_le(d, 16)
-    let height = std.bytes.load_u32_le(d, 20)
-    if std.bytes.load_u32_le(d, 24) == 0 { return .Some(Texture { name, width, height, mips: .None }) }
-    if std.num.max(width, height) > MAX_SIDE { return .None }
-    let mips = [d[..0]; 4]
-    for m in 0..4 {
-        let from = std.bytes.load_u32_le(d, 24 + m * 4).to_u64()
-        let end = from + mip_size(width, height, m)
-        if from == 0 || end > d.len() { return .None }
-        mips[m] = d[from..end]
-    }
-    if palette == .Shared { return .Some(Texture { name, width, height, mips: .Some(mips) }) }
-    let at = std.bytes.load_u32_le(d, 36).to_u64() + mips[3].len()
-    if at + 2 + PALETTE_BYTES > d.len() { return .None }
-    .Some(Texture { name, width, height, mips: .Some(mips), palette: .Some(d[at + 2..at + 2 + PALETTE_BYTES]) })
-}
-
-/// How many texels the picture has in size `m`, where 0 is the full one.
-priv fn mip_size(width: u32, height: u32, m: u64) -> u64 {
-    (width >> m.to_u32()).to_u64() * (height >> m.to_u32()).to_u64()
+    miptex.Texture.from_bytes(t.bytes[start..], if t.kind == .PicturesWithPalettes { .Own } else { .Shared })
 }
 
 /// Makes a table of these textures, where `None` is a missing one. Each picture has to have as many texels as its
 /// size says, or the texture reads as damaged. Names are cut at 16 letters.
-pub fn Textures.from_list(list: [Option<Texture>]) -> Textures {
+pub fn Textures.from_list(list: [Option<miptex.Texture>]) -> Textures {
     let b = std.bytes.Bytes.zeroed(4 + list.len() * 4)
     b.put_u32_le(0, list.len().to_u32())
     for i in 0..list.len() {
         let .Some(texture) = list[i] else { b.put_u32_le(4 + i * 4, std.u32.MAX); continue }
         b.put_u32_le(4 + i * 4, b.len().to_u32())
-        put_texture(mut b, texture)
+        b.push_bytes(texture.to_bytes())
     }
     let has_palettes = list.any { t => t is .Some(texture) && texture.palette.is_some() }
     Textures { bytes: b.into_vec(), kind: if has_palettes { .PicturesWithPalettes } else { .Pictures } }
@@ -140,32 +83,6 @@ pub fn Textures.from_names(names: [Vec<u8>]) -> Textures {
         b.resize((b.len() + LONG_NAME_BYTES - 1) / LONG_NAME_BYTES * LONG_NAME_BYTES, 0)
     }
     Textures { bytes: b.into_vec(), kind: .Names }
-}
-
-/// One texture as levels and WADs have it, which `Texture.from_bytes` reads.
-pub fn Texture.to_bytes(t: Texture) -> Vec<u8> {
-    let b = std.bytes.Bytes.new()
-    put_texture(mut b, t)
-    b.into_vec()
-}
-
-priv fn put_texture(mut b: std.bytes.Bytes, texture: Texture) {
-    let start = b.len()
-    b.push_bytes(texture.name[..std.num.min(texture.name.len(), NAME_BYTES)])
-    b.resize(start + NAME_BYTES, 0)
-    b.push_u32_le(texture.width)
-    b.push_u32_le(texture.height)
-    b.resize(start + TEXTURE_HEADER_BYTES, 0)
-    let .Some(mips) = texture.mips else { return }
-    for m in 0..4 {
-        b.put_u32_le(start + 24 + m * 4, (b.len() - start).to_u32())
-        b.push_bytes(mips[m])
-    }
-    if texture.palette is .Some(palette) {
-        b.push_u16_le(COLOURS)
-        b.push_bytes(palette)
-    }
-    b.resize((b.len() + 3) / 4 * 4, 0)
 }
 
 /// The bytes of name `i`, with the zeros after it.

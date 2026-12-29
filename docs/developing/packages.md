@@ -50,7 +50,7 @@ What each package is for. They're in [pkg/](../../pkg/), and each has a README w
 | [metal](../../pkg/metal/README.md) | Draws with the graphics card of a Mac, with Metal |
 | [reel](../../pkg/reel/README.md) | Has the steps and the shaders for OpenGL ES 3 and WebGL 2 |
 | [gles](../../pkg/gles/README.md) | Draws with a graphics card on Linux, with OpenGL ES 3 |
-| [models](../../pkg/models/README.md) | Reads monsters, items, sprites and the palette |
+| [models](../../pkg/models/README.md) | Reads monsters, items and sprites |
 | [particles](../../pkg/particles/README.md) | Moves sparks, blood, smoke and splashes |
 
 ## Sound
@@ -90,12 +90,14 @@ What each package is for. They're in [pkg/](../../pkg/), and each has a README w
 | [shelf](../../pkg/shelf/README.md) | Finds the Quake, the mods and the levels on a computer |
 | [tool](../../pkg/tool/README.md) | What our tools for the command line share |
 | [wad](../../pkg/wad/README.md) | Reads and writes WAD files |
+| [miptex](../../pkg/miptex/README.md) | Reads and writes textures, and has the palettes for them |
 | [pictures](../../pkg/pictures/README.md) | Reads TGA, PCX, PNG and JPEG |
 | [words](../../pkg/words/README.md) | Splits text into words and numbers, as the engines do |
 | [vec](../../pkg/vec/README.md) | Points, directions and angles, rounded as the engines do |
 | [sums](../../pkg/sums/README.md) | The checksums by which engines compare files |
 | [loader](../../pkg/loader/README.md) | Finds the system's libraries for the packages that call them |
 | [slot](../../pkg/slot/README.md) | Changes what lies in an `Option`, without a copy of it |
+| [damage](../../pkg/damage/README.md) | Damages files at random, for tests |
 
 ## Rules
 
