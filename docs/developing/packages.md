@@ -94,6 +94,7 @@ What each package is for. They're in [pkg/](../../pkg/), and each has a README w
 | [disk](../../pkg/disk/README.md) | Finds, reads and saves a game's files, also in PAK and ZIP archives |
 | [shelf](../../pkg/shelf/README.md) | Finds the Quake, the mods and the levels on a computer |
 | [tool](../../pkg/tool/README.md) | What our tools for the command line share |
+| [mapping](../../pkg/mapping/README.md) | What those of them for levels share, such as the options of older tools |
 | [wad](../../pkg/wad/README.md) | Reads and writes WAD files |
 | [miptex](../../pkg/miptex/README.md) | Reads and writes textures, and has the palettes for them |
 | [pictures](../../pkg/pictures/README.md) | Reads TGA, PCX, PNG and JPEG |

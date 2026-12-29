@@ -17,7 +17,7 @@ As in every engine, the background of a skin gets the colours next to it, so tha
 
 `model.dyed(shirt, trousers)` gives a player other colours, each a number from 0 to 13.
 
-**Hexen II's models** are read too, also the kind of its mission pack. `model.trail` knows the trails of that game, `model.paint` says that a skin is of glass or smoke or has holes, and `model.faces_eye` that it turns to you. Its palette comes with `palette.with_shades(bytes)`: the last byte of `gfx/colormap.lmp` says how many of the colours shine in the dark.
+**Hexen II's models** are read too, also the kind of its mission pack. `model.trail` knows the trails of that game, `model.paint` says that a skin is of glass or smoke or has holes, and `model.faces_eye` that it turns to you. Its palette is made with `with_shades(bytes)` of [miptex](../miptex/README.md): the last byte of `gfx/colormap.lmp` says how many of the colours shine in the dark.
 
 **The re-release's models** (`Remake`) have bones and up to 1900 triangles. Their files don't say whether one spins or leaves a trail, so `Remake.from_bytes` takes the old model as well. Their skins are in files of their own: `remake.skin` says how those are called, such as `ogre` for `progs/ogre_00_00.lmp`, and `model.wear(width, height, skins)` puts them on.
 
