@@ -81,6 +81,7 @@ What each package is for. They're in [pkg/](../../pkg/), and each has a README w
 | | |
 |---|---|
 | [input](../../pkg/input/README.md) | Holds the mouse in the window and measures how far it moves, and says where each letter is on the keyboard |
+| [keys](../../pkg/keys/README.md) | Has what a key is on any screen, and knows which are down |
 | [gamepad](../../pkg/gamepad/README.md) | Reads gamepads, and shakes them |
 | [grip](../../pkg/grip/README.md) | What a gamepad's buttons and sticks do in a game |
 

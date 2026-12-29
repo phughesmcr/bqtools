@@ -9,7 +9,7 @@ provide { std.sys.Host, std.tasks.PoolTasks, play.Printed.Console } {
     let picture = render.Picture.new(1280, 720)
     loop {
         // Wait for a key, until `s.round.next_change()` at most.
-        s.key(.Down(play.Key { name: .Some("w"), code: 'w', text: "w" }), now)
+        s.key(.Down(keys.Key { name: .Some("w"), code: 'w', text: "w" }), now)
         let _ = s.advance(now)?                                 // the game's frames that are due by now
         if s.round.seat.client.is_over { return }
         if s.draw(1.0, now, mut picture) is .Some(drawn) { .. } // show it with `picture.rgba_into(drawn.tone, mut bytes)`
@@ -23,7 +23,7 @@ A time is any clock in seconds that only goes forward. Nothing here reads one, s
 
 ## What an app does
 
-- **Keys** go in as strokes: down, again, up, or all up when the window loses them. A screen that can't tell when a key goes up says so with `s.round.seat.keyboard.releases = .Guessed`.
+- **Keys** go in as the strokes of [keys](../keys/README.md): down, again, up, or all up when the window loses them. A screen that can't tell when a key goes up says so with `s.round.seat.keyboard.releases = .Guessed`.
 - **A mouse** turns the player with `s.turn_by(right, down)`, in degrees. A stick walks with `s.round.seat.client.controls.stick_right` and `stick_forward`. While the wheel of weapons shows, `s.round.lean_on_wheel(right, down)` takes the stick.
 - **The view** comes from `s.draw`, at any time between the game's frames. `s.is_moving(now)` says whether another picture would differ from the last.
 - **A camera of its own** goes into `s.camera.lens`, for an app that shows the game from anywhere in the level. The player's body shows then, and the game goes on as if nobody watched. It works for a recording too.
@@ -108,7 +108,7 @@ These are from FTEQW, where no other engine is named. [bqwindow](../../docs/play
 - What you type comes out in the letters that you typed, as in `echo café żółw`. FTEQW stops at the first of the game's own letters. A server of ours or FTEQW's gets yours as they are, and any other the nearest that Quake has, such as `cafe zolw`.
 - Enter runs what is typed. FTEQW may finish the name first, and run something else.
 - `` ` `` closes the console also when a line has begun. To type one, paste it.
-- [Our own keys](keys/defaults.blood) and settings go over those of the game's `default.cfg`, which are from 1996. The game's own `config.cfg` doesn't run by itself, as somebody had it in another engine. `exec config` does it.
+- [Our own keys](settings/defaults.blood) and settings go over those of the game's `default.cfg`, which are from 1996. The game's own `config.cfg` doesn't run by itself, as somebody had it in another engine. `exec config` does it.
 - The config only has the keys that you bound. FTEQW writes them all, so the keys of one mod end up in the next.
 - `quit` asks first if it comes from a key in the middle of a game. FTEQW doesn't ask.
 - What a program says with `dprint` is always in the console. FTEQW needs `developer 1` for that, which shows it over the view here.
