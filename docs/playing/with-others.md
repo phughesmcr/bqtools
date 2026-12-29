@@ -76,7 +76,11 @@ So `enemycolor 4; teamcolor 13` shows all enemies in red and all friends in blue
 
 With `cl_downloads 1`, or **Get missing files** in the menu, a server gives you the levels, models, sounds and skins that you lack. The default is 0, and then the console names the missing level. Quake's own servers can't give files.
 
-What comes goes into `downloads` in the folder of your saves. It never replaces a file of yours, and you can delete the folder at any time. Configs never come. Programs only come if you ask for them [with another setting](picture.md#a-mods-own-bar-and-view).
+What comes goes into `servers/ADDRESS/downloads` in the folder of your saves, and the game looks there only while you're on that server. So it changes neither your own levels nor those of other servers, and you can delete the folder at any time. If the server has another version of a level by now, that one comes in its place. To play such a level alone, or a recording of it, copy the file to `maps` in the game's folder.
+
+Up to 0.1.2, the files of all servers went into one folder, `downloads` beside the saves. It's still there, but the game doesn't look into it any more.
+
+Configs never come. Programs only come if you ask for them [with another setting](picture.md#a-mods-own-bar-and-view).
 
 ## Strangers
 

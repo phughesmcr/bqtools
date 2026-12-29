@@ -45,9 +45,10 @@ let lost = game.resume(game.read_save("quick", saves)?)?
 
 A `SaveFolder` writes only in its own folder: `NAME.sav`, `NAME.cfg`, `NAME.txt` and recordings such as `NAME.dem`. Programs can ask for a save by any name, so a name that could lead elsewhere is refused. `saves.names()` lists the saves in it, and `saves.newest_names()` has the newest first.
 
-`saves.keep_download("maps/NAME.bsp", bytes)` puts what a server gave into `downloads`, a folder beside the saves, and never replaces a file there. After `game.keep_files_in(saves)`:
+`saves.for_server(address)` is a folder in it for one server alone, and `keep_download("maps/NAME.bsp", bytes)` puts a file from that server there. After `game.use_downloads(.Some(folder))`, the game finds in this folder what it has nowhere else, and after `game.use_downloads(.None)` nothing from any server.
 
-- The game finds these downloads, but only those that it has nowhere else.
+After `game.keep_files_in(saves)`:
+
 - `game.read_save` and `game.read_config` look into the `SaveFolder` first, and then into the game's folders.
 - Programs can write files, with `fopen` and the like, but only in `data`, a folder beside the saves. They read what is in it first, and then the game's own files, but no configs, as those can have a player's passwords. For this, provide `engine.ProgramFiles` after a layer that prints, such as `qcvm.Console.Stdout`.
 
