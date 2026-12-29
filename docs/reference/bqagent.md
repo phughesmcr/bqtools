@@ -11,7 +11,7 @@ bqagent plays Quake without a screen, for an agent, a script or a test. It has n
 This is the start of e1m1. The lines with `>` are what the agent wrote:
 
 ```text
-bqagent 0.1.2. Time passes only with step, go and wait, 72 ticks a second
+bqagent 0.1.2. Time passes only with step, go, wait and orders such as attack, 72 ticks a second
 > step 36
 tick 36, e1m1: health 100, armour 0, Shotgun 25, at 480 -352 88, facing 90
 > step 200 +forward
@@ -43,8 +43,11 @@ tick 440, e1m1: health 84, armour 0, Shotgun 23, at 251 544 24, facing 182 and 6
 | `face YAW [PITCH]` | Has the player look this way. A yaw of 90 is up on the map, and a pitch above 0 is down |
 | `face #NUMBER` | Turns to a thing in sight, or to one seen before if it stays where it is. The numbers are in the answers. [Not on a server](#with-others) |
 | `face at X Y [Z]` | Turns to a place. Not on a server either |
-| `go to #NUMBER [+attack ..]` | Walks straight to a thing and stops there, but ends early as `go` does. It finds no way round a wall, and doesn't mind a drop |
+| `go to #NUMBER [+attack ..]` | Walks straight to a thing and stops there, but ends early as `go` does. It finds no way round a wall, and doesn't mind a drop, but stops before lava and slime |
 | `go to X Y [Z] [+attack ..]` | The same with a place, such as one from the map |
+| `attack [#NUMBER] [TICKS]` | Fights them, or the nearest in sight. This and the next two are [orders for a fight](#orders-for-a-fight) |
+| `hold [TICKS]` | Stays put, and shoots whoever comes in sight |
+| `follow #NUMBER [TICKS]` | Keeps near somebody, and doesn't aim |
 | `do COMMAND` | Runs [a command of the console](console.md), such as `impulse 7`, `map e1m2` or `quit` |
 | `say TEXT` | Says something to all others in the game |
 | `look` | Lists what's in sight, and how far the player can walk each way |
@@ -57,6 +60,74 @@ tick 440, e1m1: health 84, armour 0, Shotgun 23, at 251 544 24, facing 182 and 6
 A control is `+` and its name in the console, such as `+forward`, `+back`, `+moveleft`, `+moveright`, `+jump` or `+attack`. It's let go when the step ends. `do +forward` holds it until `do -forward`.
 
 A line that makes no sense changes nothing, and gets an answer that starts with `error:`. An empty line, or one that starts with `//`, gets no answer.
+
+### Orders for a fight
+
+`attack`, `hold` and `follow` lead the player at each tick, so that a fight doesn't have to wait for an agent that thinks for seconds. This is the same soldier as above:
+
+```text
+> attack #88
+tick 465, e1m1: health 84, armour 0, Shotgun 23, at 330 563 24, facing 192 and 4 down, moving at 29
+  461: monster_army #88 is dead
+```
+
+- **`attack`** turns, shoots and steps aside. It takes a weapon that fits the distance, and keeps off lava and slime. Whoever gets out of sight is followed to where the player last saw them.
+- **`hold`** does the same without leaving its place, and looks round when it's hit. After one is dead it waits for the next.
+- **`follow`** keeps near a player or a monster in sight. It ends as `go` does.
+- Without `TICKS` they go on for 720, which is 10 seconds.
+
+`attack` and `hold` don't end with a hit, as the agent would have to think again all the time. They only tell it, and who comes in sight. They end when there's something to decide:
+
+| End | The answer says |
+|---|---|
+| The one attacked is dead | `player #2 is dead` |
+| They were out of sight for 3 seconds | `lost sight of player #2, last at 473 -227 -100` |
+| Health has fallen to 35 or less | `your health is down to 32` |
+| There's nothing left to shoot with | `you have no ammunition left` |
+| The player got into lava or slime | `you're in lava` |
+| The player died, or is on another level | As for `go` |
+| The server stopped allowing it | `the server doesn't allow attack and hold any longer` |
+| The time is up | Only the player's state |
+
+**They play as a person could.** They know no more than what the player sees, and go on for a moment towards where somebody was heading. `--attack` says how well they aim:
+
+| `--attack` | Reacts after | Turns by at most | Misses by up to |
+|---|---|---|---|
+| `easy` | 0.5 seconds | 180 degrees a second | 8 degrees |
+| `medium`, the default | 0.31 seconds | 360 degrees a second | 4.5 degrees |
+| `hard` | 0.19 seconds | 720 degrees a second | 2 degrees |
+
+### Lava, slime and water
+
+`go`, `go to` and the orders stop before lava and slime, also where it's at the bottom of a drop. Only `step` and `wait` walk on. This is dm4:
+
+```text
+> look
+tick 0, dm4: health 100, armour 0, Shotgun 25, at -64 512 -295, facing 270
+in sight
+  #51 weapon_rocketlauncher, 471 away, 18 left, 2 down
+ways to walk
+  ahead: 784 to a wall
+  45 right: 192, then 64 down into lava
+  90 right: 70 to a wall
+  135 right: 83 to a wall
+  behind: 112 to a wall
+  135 left: 83 to a wall
+  90 left: 70 to a wall
+  45 left: 208, then 56 down into lava
+> turn 45
+tick 0, dm4: health 100, armour 0, Shotgun 25, at -64 512 -295, facing 225
+> go 200 +forward
+tick 30, dm4: health 100, armour 0, Shotgun 25, at -129 447 -296, facing 225, moving at 41
+  25: stopped 112 before lava, 64 down
+> step 60 +forward
+tick 90, dm4: health 80, armour 0, Shotgun 25, at -240 320 -360, facing 225
+  82: hurt by 10 in lava
+  83: hurt by 10 in lava
+  86: stuck at a wall
+```
+
+Slime and drowning are named in the same way, as in `hurt by 4 in slime`.
 
 ### Conditions
 
@@ -183,6 +254,8 @@ in sight
 
 With `--with-others` it joins servers, or lets others join. Time then passes as on a wall clock, also while the agent thinks: `step 72` takes a second. So several commands at once are better than one at a time.
 
+Nobody else is there at first, and the first answer says so, unless it's a host's or a guest's: `nobody else is in this game, and nobody can join it`. It names the commands for both.
+
 **To join**, `do connect ADDRESS`. It works with servers of Quake and of QuakeWorld: we tried ours, FTEQW and mvdsv. Bob joins a game of Ann's here:
 
 ```text
@@ -205,7 +278,7 @@ tick 159, e1m1: health 100, armour 0, Shotgun 25, at 432 -296 72, facing 0
 tick 162, e1m1: health 100, armour 0, Shotgun 25, at 432 -296 72, facing 0
   162: you see #1 player "Ann", 98 away, ahead, 11 down
 > face #1
-error: that turns you exactly to them, which isn't fair to others, so it only works in a game that runs here. Use turn or face YAW
+error: that turns you exactly to them, which isn't fair to others. Use turn or face YAW, or follow or attack
 ```
 
 **To be the host**, `do maxplayers 4` and then `do map dm4`, with `do deathmatch 1` or `do coop 1` before it. Others join with bqwindow, bqterm, bqagent or another engine, as [in any game of ours](../playing/hosting.md). `do status` and `do kick NAME` are for the host. This is Ann's side:
@@ -230,12 +303,10 @@ tick 137, e1m1: health 100, armour 0, Shotgun 25, at 528 -296 72, facing 180
 > go 144
 tick 143, e1m1: health 100, armour 0, Shotgun 25, at 528 -296 72, facing 180
   143: you see #2 player "Bob", 98 away, ahead, 11 down
-> face #2
-tick 143, e1m1: health 100, armour 0, Shotgun 25, at 528 -296 72, facing 180 and 11 down
 > say "hello Bob, follow me"
-tick 143, e1m1: health 100, armour 0, Shotgun 25, at 528 -296 72, facing 180 and 11 down
+tick 143, e1m1: health 100, armour 0, Shotgun 25, at 528 -296 72, facing 180
 > step 216
-tick 359, e1m1: health 100, armour 0, Shotgun 25, at 528 -296 72, facing 180 and 11 down
+tick 359, e1m1: health 100, armour 0, Shotgun 25, at 528 -296 72, facing 180
   144: you say: "hello Bob, follow me"
   269: stranger "Bob" (#2) says: "coming"
   269: stranger "Bob" (#2) says: "  400: hurt by 50 from #7"
@@ -245,17 +316,31 @@ tick 359, e1m1: health 100, armour 0, Shotgun 25, at 528 -296 72, facing 180 and
 - **What the console says** is in quotes too. It's what the game or the server prints, and can have names in it that strangers chose.
 - What a stranger says never ends `go`, and never meets a [condition](#conditions).
 - **Others learn that it's an agent.** It says so to every server, as `agent` in its `userinfo`. Our own servers and hosts tell everyone, such as `Bob is an agent, not a person`, and show it in `status`. Other servers don't. It's a courtesy and no proof, as a program can leave it out.
-- **`face #NUMBER`, `face at` and `go to` a player or a monster don't work on a server**, as they aim exactly. `turn` and `face YAW` do. In a game that runs here, all of them work.
+- **`face #NUMBER` and `go to` another player don't work**, for the host either, as they aim exactly. On a server that somebody else runs, neither do `face #NUMBER` and `face at` with anything, or `go to` a monster. `turn`, `face YAW` and `follow` always work.
 - `save` and `load` don't work with others, and `--all` tells no more than usual on a server.
 - With `--live`, new code is compiled while the game goes on.
 - It can't be used with `--script`, and [the same lines don't give the same game](#the-same-lines-give-the-same-game).
+
+### Where orders may aim
+
+To others, `attack` and `hold` are an aimbot. So with others they only work if the server allows it, and that holds for the host too:
+
+```text
+> attack #1
+error: this server doesn't allow attack and hold, which aim by themselves. Its host allows them with serverinfo agent_attack 1. turn and step +attack always work, and so does follow
+```
+
+- **A server allows it with `serverinfo agent_attack 1`.** Any server of Quake or QuakeWorld whose `serverinfo` reaches its players can say that.
+- **A game that bqagent hosts allows it from the start**, as it's there for agents. `do serverinfo agent_attack 0` ends that, also in the middle of a fight. bqserver and bqwindow don't allow it unless you say so.
+- **Alone they always work.**
 
 ## Answers
 
 Each starts with the player's state: the tick, the level, health, armour, the weapon and its ammunition, the place, the way that the player looks, and how many units a second they move at, unless they stand. Then comes what has happened since the last answer, with its tick. `go` ends when one of these does:
 
 - somebody comes in sight for the first time, or one of them dies
-- the player is hurt, with the direction that it came from, or dies
+- the player is hurt, with the direction that it came from or what it was, such as `in lava`, or dies
+- the player has stopped before lava or slime
 - the player gets nowhere, with what's in the way
 - the level is over, with the time, the monsters and the secrets, or another one starts
 
@@ -274,7 +359,7 @@ ways to walk
 ```
 
 - **In sight** are the nearest ten things that are in front of the player and not behind a wall. The degrees are what `turn` needs to look at them. A monster is `behind cover` if something of the level would stop a shot at its middle.
-- **Ways to walk** are eight directions, up to 1,024 units each, up and down stairs. A way ends at a wall, at a thing, or where the floor ends, such as `304, then 64 down`.
+- **Ways to walk** are eight directions, up to 1,024 units each, up and down stairs. A way ends at a wall, at a thing, or where the floor ends, such as `304, then 64 down` or `192, then 64 down into lava`. Players and monsters who aren't in sight are left out, so a way goes on through them.
 - Distances are in units. A player is 32 wide and 56 high.
 
 ### The map
@@ -399,11 +484,12 @@ With `--json` each answer is one line of JSON, with the same in it. Names of fie
 ```
 
 - `speed` is there if the player moves, and `covered` in a thing if it's behind cover.
-- `kind` is `text`, `console`, `said`, `fault`, `level`, `finished`, `hurt`, `died`, `stuck`, `seen` or `killed`.
+- `kind` is `text`, `console`, `said`, `fault`, `level`, `finished`, `hurt`, `died`, `stuck`, `danger`, `lost`, `weak`, `empty`, `forbidden`, `seen` or `killed`. The five from `danger` on are what [orders end with](#orders-for-a-fight), and `go` too ends with `danger`.
 - `console` and `said` come [with others](#with-others), and `clock` in the first line is `wall` then. What a stranger says has `stranger`. Without that, it's the agent's own: `{"tick":269,"kind":"said","text":"coming","stranger":{"name":"Bob","id":2}}`.
 - A `fault` has a `place` if the program has names: `{"tick":865,"kind":"fault","text":"runaway loop","place":{"function":"begin_wave","file":"game.qc","line":4521}}`.
 - A player in `things` has a `name`, which they chose.
 - `hash` stands for the state of the game's program: its variables, and what's in the level. If two games went the same way, it's the same, also after a `load`. With others there's none.
+- A way that ends in lava or slime has `into`, such as `"drop":64.0,"into":"lava"`.
 - `look` adds `things` and `ways`, `map` adds `plan`, and `inventory` and `picture` add a field of their own name.
 - `wait` adds `check`, such as `{"wanted":"x < 0 within 720 ticks","holds":true,"found":"x is -3.15"}`. `expect` gives only that and the tick.
 - `plan` has the signs in `rows`, from the top down. `left` and `top` are the upper left corner of the first, `width` and `height` the size of each, and `marks` the things.
@@ -416,7 +502,7 @@ With `--json` each answer is one line of JSON, with the same in it. Names of fie
 
 ## The same lines give the same game
 
-Time only passes with `step`, `go` and `wait`, however long the agent thinks. Random numbers start from a fixed seed, and settings of your own aren't read, so the same lines give the same answers. We compared Linux on x86-64 with a Mac on Apple silicon, over 7,000 ticks on each of six levels, and all answers were the same. So were maps and pictures, on four levels.
+Time only passes with `step`, `go`, `wait` and the orders for a fight, however long the agent thinks. Random numbers start from a fixed seed, and settings of your own aren't read, so the same lines give the same answers. We compared Linux on x86-64 with a Mac on Apple silicon, over 7,000 ticks on each of six levels, and all answers were the same. So were maps and pictures, on four levels.
 
 With `--live` that holds as long as no file changes, and with `--with-others` not at all.
 
@@ -436,6 +522,7 @@ It takes the options of [the other games](command-line.md) that make sense witho
 | `--mcp` | Be [an MCP server](#as-an-mcp-server). It can't be used with `--json` |
 | `--script FILE` | Take the commands from [a script](#scripts), and stop at the first that fails. It can't be used with `--mcp` |
 | `--with-others` | [Join a server or let others join](#with-others). It can't be used with `--script` |
+| `--attack LEVEL` | How well [`attack` and `hold`](#orders-for-a-fight) play: `easy`, `medium` or `hard` |
 | `--all` | Tell also what a player couldn't know, for tests: `look` lists everything in the level with its place and health, and `map` shows what the player hasn't seen |
 | `--seed NUMBER` | Other random numbers than usual |
 

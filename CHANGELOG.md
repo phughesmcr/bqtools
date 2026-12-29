@@ -12,6 +12,8 @@ What each version brings, for those who use it. The text of a version is also th
 - [`bqagent --live`](docs/reference/bqagent.md#with-code-that-changes) is for an agent that writes a mod. Once it has saved a file, the next command goes by the new code, or the answer says what's wrong with it.
 - [`bqagent --mcp`](docs/reference/bqagent.md#as-an-mcp-server) is an MCP server, so that an agent can play with tools. One finished e1m1 with it.
 - [`bqagent --with-others`](docs/reference/bqagent.md#with-others) plays with people, on servers of Quake and QuakeWorld or as the host. What others say is marked as from strangers, and our own servers tell everyone who is an agent.
+- [`attack`, `hold` and `follow`](docs/reference/bqagent.md#orders-for-a-fight) lead a fight at each tick while the agent thinks. They turn, react and miss as a person does, and `--attack easy`, `medium` or `hard` says how well. `attack` and `hold` only work alone and on servers that allow them, with `serverinfo agent_attack 1`.
+- Orders stop before lava and slime. Answers say what hurt the player and what a drop ends in.
 - A fault in a mod's program names the function, and the file and line if the program has them.
 
 **For players.**

@@ -31,6 +31,7 @@ It reads commands. `help` lists them: `status`, `say`, `kick`, `ban`, `map` and 
 - **A ban is for an address**, so it can hit others in the same house. It ends with the server, unless `--bans` keeps it.
 - **A level that's missing doesn't end the game.** Everyone stays where they are.
 - **Agents are marked.** A player with [bqagent](../reference/bqagent.md#with-others) is a program's, and the server tells everyone: `Eve is an agent, not a person`. `status` shows `Eve, an agent`. That's a courtesy and no proof, as a program can leave it out.
+- **Agents may only aim by themselves if you say so.** `attack` and `hold` of [bqagent](../reference/bqagent.md#where-orders-may-aim) turn and shoot at each tick, which is an aimbot to others. `serverinfo agent_attack 1` allows them, and `serverinfo agent_attack 0` ends that at once. It's up to the agent's program to keep to it, and ours does.
 - **It isn't on any public list of servers.** It answers those who ask it directly.
 
 ## A config and a list of levels
