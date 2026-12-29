@@ -51,6 +51,7 @@ A QuakeWorld server says which packet it had taken when the player was where. A 
 - **From there it works out the server's next frames**, with the moves that are still on their way. [movement](../movement/README.md) knows how.
 - **It steps back when too little comes true.** That's so if a mod moves players itself. The player then moves as late as without it, until it fits again.
 - **Whoever stands on a lift stays on it** as it shows.
+- **It works after days on one level too.** Quake sends the time as a number of 32 bits, which is only good for a 64th of a second by then. `FineClock` tells what's in between.
 
 This is what a test of ours measures between our own programs, at 144 pictures a second, with a player who runs, turns, jumps and stops. "Lost" is 5% each way, with 10 ms of jitter at 100 ms and 20 ms at 200 ms.
 
