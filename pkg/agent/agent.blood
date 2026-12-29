@@ -18,34 +18,46 @@ pub struct Agent {
     /// The time of the last frame. It adds up as the session's own clock does, so each frame is due exactly on time.
     priv now: f64 = START
     priv ticks: u64 = 0
-    /// Whether it may know what a player couldn't.
-    priv knows_all: bool
+    priv manner: Manner
+    priv watch: Watch = Watch {}
     priv map: str = ""
     priv events: Vec<Event> = []
     priv left_out: u64 = 0
 }
 
+/// How an agent wants its answers.
+@derive(Copy)
+pub struct Manner {
+    /// Whether it may know what a player couldn't.
+    pub knows_all: bool = false
+    /// Whether it's a program, and wants JSON instead of words.
+    pub is_json: bool = false
+}
+
 /// What an agent's game is, for the `Wish` that starts it.
 pub fn app(name: str) -> play.App { play.App { name: name.clone(), is_repeatable: true } }
 
-pub fn Agent.start(wish: play.Wish, knows_all: bool) -> Agent
+pub fn Agent.start(wish: play.Wish, manner: Manner) -> Agent
     needs { std.sys.Env, std.sys.Fs, qcvm.Console, play.Printed } fails { play.CantStart }
 {
     let session = play.Session.open(wish, .OnlyView, START - TICK)?
     // What the configs had to say isn't about the game.
     session.round.seat.client.messages.log.clear()
-    in_session(move session, knows_all)
+    in_session(move session, manner)
 }
 
 /// Takes over a game that has just started.
-priv fn in_session(move session: play.Session, knows_all: bool) -> Agent {
+priv fn in_session(move session: play.Session, manner: Manner) -> Agent {
     // With the map alone nobody looks up or down.
     session.camera.screen = .OnlyView
-    Agent { map: session.round.game.map.clone(), session, knows_all }
+    Agent { map: session.round.game.map.clone(), session, manner }
 }
 
 /// The line that comes before all answers. `version` is the program's.
-pub fn hello(version: str) -> str { std.json.encode(Hello { bqagent: version.clone() }) }
+pub fn hello(version: str, manner: Manner) -> str {
+    if manner.is_json { return std.json.encode(Hello { bqagent: version.clone() }) }
+    "bqagent $version. Time passes only with step and go, $TICKS ticks a second"
+}
 
 /// Whether the game has ended, or the agent has quit.
 pub fn Agent.is_over(a: Agent) -> bool { a.session.round.is_over() }
@@ -57,12 +69,16 @@ pub fn Agent.hear(mut a: Agent, line: str) -> str
     let command = Command.from_text(line) catch { Unclear { why } => return a.refuse(why) }
     let looks = false
     match command {
-        .Step { ticks, holds } => a.step(ticks, holds)?
+        .Step { ticks, holds, is_wary } => a.step(ticks, holds, is_wary)?
         // `Session.turn_by` is for a mouse: it goes by the settings, and by what the screen shows.
         .Turn { right, down } => a.session.round.seat.client.controls.turn_by(right, down)
         .Face { yaw, pitch } => {
             let (was, down) = (a.session.round.seat.client.controls.yaw, a.session.round.seat.client.controls.pitch)
             a.session.round.seat.client.controls.turn_by(was - yaw, (pitch ?? down) - down)
+        }
+        .FaceThing(id) => {
+            let faced = a.face(id) catch { kind => return a.refuse(kind.message()) }
+            if !faced { return a.refuse("you don't see #$id") }
         }
         .Do(text) => {
             a.session.round.seat.commands.add(text, .Player)
@@ -73,23 +89,56 @@ pub fn Agent.hear(mut a: Agent, line: str) -> str
         .Look => looks = true
     }
     let state = a.state(looks) catch { kind => return a.refuse(kind.message()) }
-    std.json.encode(state)
+    if a.manner.is_json { std.json.encode(state) } else { state.to_text() }
 }
 
-priv fn Agent.refuse(a: Agent, why: str) -> str { std.json.encode(Refusal { tick: a.ticks, error: why.clone() }) }
+priv fn Agent.refuse(a: Agent, why: str) -> str {
+    if a.manner.is_json { std.json.encode(Refusal { tick: a.ticks, error: why.clone() }) } else { "error: $why" }
+}
 
-/// Lets the game go on, with these controls in use all the while.
-priv fn Agent.step(mut a: Agent, ticks: u64, holds: [play.Control])
+/// Turns the player to something in sight, and returns whether it is.
+priv fn Agent.face(mut a: Agent, id: u32) -> bool fails { qcvm.Fault.Kind } {
+    let e = qcvm.Entity { index: id }
+    let (eye, angles) = a.gaze()?
+    let server = a.session.round.game.server
+    let .Some(view) = a.session.round.seat.client.view else { return false }
+    if !(view.things.any { thing => thing.entity == e }) || !server.is_in_view(eye, angles, e)? { return false }
+    let thing = describe(server, e, eye, angles)?
+    a.session.round.seat.client.controls.turn_by(thing.right.to_f32(), thing.down.to_f32())
+    true
+}
+
+/// How far to the right of ahead somebody goes with these controls, if anywhere.
+priv fn heading(holds: [play.Control]) -> Option<f32> {
+    let way = vec.ZERO
+    for control in holds {
+        way = way.add(match control {
+            .Forward => vec.vec3(1.0, 0.0, 0.0)
+            .Back => vec.vec3(-1.0, 0.0, 0.0)
+            .Right => vec.vec3(0.0, 1.0, 0.0)
+            .Left => vec.vec3(0.0, -1.0, 0.0)
+            _ => vec.ZERO
+        })
+    }
+    if way == vec.ZERO { .None } else { .Some(way.yaw()) }
+}
+
+/// Lets the game go on, with these controls in use all the while. If `is_wary`, that ends as soon as something happens.
+priv fn Agent.step(mut a: Agent, ticks: u64, holds: [play.Control], is_wary: bool)
     needs { std.sys.Fs, qcvm.Console, play.Printed } fails { engine.Error }
 {
     for control in holds { a.session.round.seat.client.controls.press(control, HOLDER) }
+    let heading = heading(holds)
+    a.watch.stuck = 0
     for _ in 0..ticks {
+        let known = a.events.len()
         a.now += TICK
         a.ticks += 1
         let _ = a.session.advance(a.now)?
         a.uncover()
         a.take_notes()
-        if a.is_over() { break }
+        a.watch(heading) catch { kind => a.note(.Text, kind.message()) }
+        if a.is_over() || is_wary && (a.events[known..].any { event => event.kind.matters() }) { break }
     }
     for control in holds { a.session.round.seat.client.controls.release(control, HOLDER) }
 }
@@ -110,10 +159,13 @@ priv const HOLDER: str = "step"
 /// Notes what has happened since the last time.
 priv fn Agent.take_notes(mut a: Agent) {
     let map = a.session.round.game.map.clone()
-    if map != a.map {
-        a.note(.Level, map)
+    let time = a.session.round.game.server.vm.time
+    if map != a.map || time < a.watch.time {
+        a.note(.Level, if map == a.map { "$map starts again" } else { "you are in $map" })
         a.map = map
+        a.watch = Watch {}
     }
+    a.watch.time = time
     let text = lettering.plain(a.session.round.seat.client.messages.log.text())
     if text.is_empty() { return }
     a.session.round.seat.client.messages.log.clear()
@@ -139,6 +191,7 @@ priv fn Agent.state(mut a: Agent, looks: bool) -> State fails { qcvm.Fault.Kind 
     } else {
         (.None, 0)
     }
+    let ways: Option<Vec<Way>> = if looks { .Some(a.ways()?) } else { .None }
     State {
         tick: a.ticks
         map: a.map.clone()
@@ -147,7 +200,7 @@ priv fn Agent.state(mut a: Agent, looks: bool) -> State fails { qcvm.Fault.Kind 
         health: status.health, armour: status.armour, weapon: play.weapon_name(status), ammo: status.ammo
         paused: if client.cover == .Pause { .Some(true) } else { .None }
         events: std.mem.take(mut a.events), events_left_out: counted(std.mem.take(mut a.left_out))
-        things, things_left_out: counted(more)
+        things, things_left_out: counted(more), ways
         hash: digits(server.vm.fingerprint())
     }
 }
