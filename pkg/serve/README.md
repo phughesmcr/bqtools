@@ -108,7 +108,7 @@ for messages in recorder.tell(view, events, scores) { demo.push_frame(mut file, 
 ## Players are strangers
 
 - They can move, say who they are, talk, leave, and ask for `ping` and `status`. Everything else goes to the program, if it wants to know, or nowhere. Nobody can change the level, and nobody can cheat until the host sets `sv_cheats 1`.
-- Anyone who plays can `pause` the game for all, as in Quake, and let it go on. Everyone hears who it was. `pausable 0` forbids it, and those who only watch can't do it.
+- Anyone who plays can `pause` the game for all, as in Quake, and let it go on. Everyone hears who it was. By default nobody can pause a deathmatch, as in FTEQW: `pausable 1` allows it there, and `pausable 0` forbids it everywhere. Those who only watch can't do it.
 - What makes no sense ends the packet that it's in, and changes nothing. Fuzzers have one player send junk while another has to play on undisturbed.
 - Each may ask for ten things a second after a first forty. What others hear of, such as a message, a new name or a pause, counts as ten. Quake lets a player flood everyone's screen.
 - Names and messages lose Quake's second alphabet and what nobody can type, so nothing tells the host's terminal what to do.

@@ -2395,7 +2395,7 @@ What is said about the settings of FTEQW and DarkPlaces is shortened from their 
 | `nehx19` | - | - | - | `0` | - | nehahra data storage cvar (used in singleplayer) |
 | `nextserver` | "" | - | - | - | - |  |
 | `password` | "" | "" | - | - | - | The password to join |
-| `pausable` | "" | `1` | `1` | `1` | `1` | Players can pause |
+| `pausable` | "" | `1` | `1` | `1` | "" | Players can pause |
 | `pext_ezquake_nochunks` | `0` | - | - | - | - | Prevents ezquake clients from being able to use the chunked download extension |
 | `pext_ezquake_verfortrans` | `7088` | - | - | - | - | ezQuake does not implement PEXT\_TRANS properly |
 | `qws_builddate` | set by the build | - | - | - | - |  |
