@@ -28,7 +28,7 @@ All options of bqcc, how it compiles as `fteqcc` or as id's `qcc`, and its warni
 | `-I FOLDER` | Looks in this folder too for files that the source names |
 | `-W CODE`, `-W no-CODE`, `-W error-CODE` | Gives [a warning](#warnings), or doesn't, or refuses the program for it |
 | `-O1`, `-O2`, `-O3` | Leaves out the names that no engine looks up, so the file is smaller. All three mean the same, and the program plays the same |
-| `-g` | For debugging. Writes `progs.lno`, which has the line of each statement, for [bqcvm](bqcvm.md) and FTEQW. The program also stops at [an index past the end](quakec.md#an-index-past-the-end) of an array |
+| `-g` | For debugging. Writes `progs.lno`, which has the line of each statement, for [bqcvm](bqcvm.md) and FTEQW. The program also stops at [an index past the end](quakec.md#an-index-past-the-end) of an array. Without `-g`, bqcc deletes a `progs.lno` from before that would now name the wrong lines |
 | `--json` | Says [what's wrong as JSON](#for-other-programs), on standard output |
 
 If you come from `fteqcc`, [this](../modding/from-fteqcc.md) says what to change in a script. A game that runs can also [take each change at once](../modding/live.md), without a program on the disk.
