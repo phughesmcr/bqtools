@@ -3,6 +3,7 @@
 <img src="assets/bqtools.svg" alt="bqtools: Quake tools written in Blood" width="480">
 
 [![Tests](https://github.com/phughesmcr/bqtools/actions/workflows/test.yml/badge.svg)](https://github.com/phughesmcr/bqtools/actions/workflows/test.yml)
+[![BloodPkg](https://bloodpkg.org/badge/phughesmcr/bqtools.svg)](https://bloodpkg.org/pkg/phughesmcr/bqtools/)
 
 </div>
 
