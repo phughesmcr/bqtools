@@ -220,7 +220,7 @@ A model gets the light of the floor under it, or that of the air if the level ha
 Sparks, blood and smoke are specks, round and smaller further away. [particles](../particles/README.md) knows how they move:
 
 ```text
-let spark = render.Speck { place, colour: 111, strength: 0.5 }
+let spark = render.Particle { place, colour: 111, strength: 0.5 }
 renderer.draw(world, render.Scene { camera, time, specks: [spark] }, mut picture)
 ```
 
@@ -253,7 +253,7 @@ Coloured light comes from a `.lit` file, from the block `LIGHTING_E5BGR9` or `RG
 An explosion, a rocket or a shot lights up what's around it. A colour can be more than 1. Below 0, the lamp takes light away from the level, but not from the models near it:
 
 ```text
-let blast = render.Lamp { place, radius: 350.0, colour: [4.0, 2.0, 0.5] }
+let blast = render.DynamicLight { place, radius: 350.0, colour: [4.0, 2.0, 0.5] }
 renderer.draw(world, render.Scene { camera, time, lamps: [blast] }, mut picture)
 ```
 

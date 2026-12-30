@@ -3,7 +3,7 @@
 Finds what there is to play on a computer: the folders of Quake, Hexen II, Quake II and Half-Life, the games and mods in them, and the names of their levels. It only reads.
 
 ```text
-for home in installs.find_homes(installs.likely_places([here])) {     // every Quake and Hexen II there is, the best first
+for home in installs.find_installs(installs.likely_places([here])) {     // every Quake and Hexen II there is, the best first
     for game in home.games() {                  // `hipnotic`, "Scourge of Armagon"
         let search = home.search([game.folder.clone()])?     // where its files are, for `disk` and `engine`
         installs.read_levels(search)               // `hip1m1`, "The Pumping Station", from `hipnotic`

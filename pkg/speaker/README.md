@@ -4,12 +4,12 @@ Plays sound that a program makes as it goes. [bqplay](../../apps/bqplay/README.m
 
 ```text
 provide { speaker.Live, std.tasks.PoolTasks } {
-    if !speaker.System.open() { return }    // there are no speakers
-    defer speaker.System.close()
+    if !speaker.Speaker.open() { return }    // there are no speakers
+    defer speaker.Speaker.close()
     loop {
         // Keep a twentieth of a second waiting.
-        let missing = std.u64.saturating_sub(2400, speaker.System.waiting().to_u64())
-        let _ = speaker.System.add(next_frames(missing))
+        let missing = std.u64.saturating_sub(2400, speaker.Speaker.waiting().to_u64())
+        let _ = speaker.Speaker.add(next_frames(missing))
         std.tasks.sleep(std.time.millis(5))?
     }
 }
@@ -17,7 +17,7 @@ provide { speaker.Live, std.tasks.PoolTasks } {
 
 A frame is a number for the left and one for the right, from -1 to 1, and 48000 of them make a second. The system turns that into the rate of the speakers or headphones, and changes over when the player plugs in others.
 
-What a program adds waits in a ring until the system has played it. Keep 25 ms or more waiting: with 20, there were gaps on a busy Mac. Tests and programs that want no sound can provide a layer of their own for `speaker.System`.
+What a program adds waits in a ring until the system has played it. Keep 25 ms or more waiting: with 20, there were gaps on a busy Mac. Tests and programs that want no sound can provide a layer of their own for `speaker.Speaker`.
 
 ## How it reaches the system
 

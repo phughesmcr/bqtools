@@ -8,7 +8,7 @@ renderer.list(world, scene, render.Size { width, height }, mut listing)
 let corners = drawcalls.corners_of(world)                     // once for a world: the lists that its shaders read
 let frame = drawcalls.frame_of(world, listing, area, 1)       // once for a picture
 for run in listing.runs {
-    let stroke = drawcalls.Stroke.from_run(run)        // which shaders, what hides what, and which triangles
+    let stroke = drawcalls.DrawCall.from_run(run)        // which shaders, what hides what, and which triangles
     let stand = drawcalls.stand_for(listing, run)             // the eye, as this body sees it
     ...
 }

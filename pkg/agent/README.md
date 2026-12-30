@@ -3,7 +3,7 @@
 Plays a game by lines of text, and answers each in words or in JSON. [bqagent](../../apps/bqagent/README.md) is a program around it.
 
 ```text
-let player = agent.Agent.start(play.Wish { app: agent.app("mine"), ..wish }, agent.Manner {})?
+let player = agent.Agent.start(play.StartOptions { app: agent.app("mine"), ..wish }, agent.Options {})?
 player.hear("go 72 +forward")?      // a second later, or sooner if something happens
 player.hear("look")?                // what's in sight, and where one can walk
 player.hear("map")?                 // what the player has seen of the level, from above

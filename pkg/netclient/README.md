@@ -3,7 +3,7 @@
 A game on another machine, or a recording of one, from the player's side. [netserver](../netserver/README.md) is the other side, and [play](../play/README.md) puts what comes out of here on a screen.
 
 ```rust
-let who = netclient.Who { name: "Ann", colours: 0x45 }
+let who = netclient.PlayerInfo { name: "Ann", colours: 0x45 }
 let link = netclient.Link.new(place, password)
 link.ask(address, who, .Bits, now)
 loop {

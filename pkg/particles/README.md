@@ -6,7 +6,7 @@ The sparks, blood, smoke and splashes of a level of Quake, and how they move. It
 let dust = particles.Particles.new(seed)
 dust.explode(place)                                // a rocket goes off
 dust.advance(seconds)                              // time passes, and some of them go
-dust.each { mote => specks.push(render.Speck { place: mote.place, colour: mote.colour, strength: mote.strength }) }
+dust.each { mote => specks.push(render.Particle { place: mote.place, colour: mote.colour, strength: mote.strength }) }
 ```
 
 A mote also has a `tail`, the way back to where it was a moment ago, and its `vigour`, which goes down to 0 before it's gone. A renderer that draws soft specks can use both.

@@ -13,7 +13,7 @@ world.clips[0].find(vec.point(0.0, 0.0, 24.0))         // solid where a player c
 mapc.leave_out(mut map, [.Any], .Quake)                // before that: takes out all detail, and what's outside of a `region`
 mapc.slips_in(map, .Quake)                             // what's odd about its entities, such as no place to begin
 
-mapc.compile(map, .Quake, mapc.Options { most_texels: 0 }) // cuts no surface, for engines that can do with large ones
+mapc.compile(map, .Quake, mapc.Options { max_texels: 0 }) // cuts no surface, for engines that can do with large ones
 
 compiled.leak                                          // the way out, if the level has a hole
 compiled.portals(.Clear)                               // where one can see from room to room, for `vis`

@@ -3,8 +3,8 @@
 Runs a mod's program for the player's own machine, `csprogs.dat`, and the one for its menu, `menu.dat`. Many mods draw their status bar and the end of a level with the first, and some draw all that the player sees. [play](../play/session/program.blood) starts and feeds a program, and [bqplay](../../docs/playing/picture.md#a-mods-own-bar-and-view) shows it.
 
 ```text
-let client = qcclient.Client.start(program, folders, qcclient.Setting { map: "e1m1", seats: 1, engine: "mine" }, moment.clone(), mut game)?
-client.draw(moment, qcclient.Wish { size: qcclient.spot(640.0, 400.0) }, mut game)?       // in every picture
+let client = qcclient.Client.start(program, folders, qcclient.StartOptions { map: "e1m1", seats: 1, engine: "mine" }, moment.clone(), mut game)?
+client.draw(moment, qcclient.DrawOptions { size: qcclient.spot(640.0, 400.0) }, mut game)?       // in every picture
 let overlay = client.page.paint(client.gallery, 2.0)                                       // when the marks are others than before
 ```
 

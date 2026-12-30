@@ -5,7 +5,7 @@ What our tools for people who make levels share: how one reads a level and write
 ```text
 let opened = mapping.open_world(path)?                // a level, and its format
 opened.write(opened.format, output, [])?              // over the old one, if `output` says nothing else
-mapping.read_wishes(path, count) { why => say(why) }  // the .texinfo.json file beside a level, or nothing if there's none
+mapping.read_extended_tex_info(path, count) { why => say(why) }  // the .texinfo.json file beside a level, or nothing if there's none
 ```
 
 ## Options of older tools

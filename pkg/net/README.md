@@ -5,7 +5,7 @@ The server's side of the connections with its players, over UDP, and a search fo
 ```rust
 let socket = net.Socket.open(std.sys.SocketAddr.unspecified(26_000))?
 defer net.Socket.close(move socket)
-let host = net.Host.new(secret, net.Settings { name: b"My server".to_vec(), address, most_players: 8 })
+let host = net.Host.new(secret, net.Settings { name: b"My server".to_vec(), address, max_players: 8 })
 loop {
     while socket.receive(mut packet) is .Some(from) { host.receive(now, from, packet.view_of()) }
     for event in host.take_events() {
@@ -26,7 +26,7 @@ loop {
 - **There are two ways to send.** What goes through `send` arrives, once and in order. What goes through `send_loose` can get lost, and is right for what the next frame says again anyway.
 - **It speaks as Quake does.** QuakeSpasm and FTEQW have joined.
 - **`Host.settings` is what you choose for a server**: the places, the passwords, who is banned. The other fields say how the game goes, so keep them up to date.
-- **A host can let players of QuakeWorld in too**, at the same port and on the same seats, with `speaks_qw`, and with `refuses_quake` nobody but them. They come as `JoinedQw`, and what they send as `Packet`, in the form of `qw.Channel`. Up to `most_watchers` more can come to watch.
+- **A host can let players of QuakeWorld in too**, at the same port and on the same seats, with `speaks_qw`, and with `refuses_quake` nobody but them. They come as `JoinedQw`, and what they send as `Packet`, in the form of `qw.Channel`. Up to `max_watchers` more can come to watch.
 - **A host can close.** With `is_open` false, strangers get no answer, and those who play stay. `locals` is how many play at the server itself, without a connection.
 
 ## Packets from strangers

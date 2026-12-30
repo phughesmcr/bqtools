@@ -12,7 +12,7 @@ impl tool.Failure for NoWindow {
 }
 
 /// How long to wait at most for something to happen, in seconds. Meanwhile a message's time can be up.
-priv const LONGEST_WAIT: f64 = 0.25
+priv const MAX_WAIT: f64 = 0.25
 
 /// The same while the menu is open, whose cursor moves.
 priv const MENU_WAIT: f64 = 0.1
@@ -43,28 +43,28 @@ struct Surface {
 priv fn run_in_window(mut s: play.Session, watch: Option<live.Watch>) needs {
     std.sys.Clock, std.sys.Dns, std.sys.Fs, std.sys.Net, std.sys.Random,
     std.tasks.Tasks, qcvm.Console, play.Printed, ui.WindowHost, ui.MacUnsafeHost, Cards,
-    input.Mouse, gamepad.System, input.Keyboard, hearing.Synthesiser, speaker.System
+    input.Mouse, gamepad.Gamepad, input.Keyboard, hearing.Synthesiser, speaker.Speaker
 } fails { engine.Error, NoWindow } {
     let helpers = play.Helpers.new()
     defer play.Helpers.close(move helpers)
     // A task can take each of these along, but not `helpers`.
-    let errands: view std.sync.Channel<play.Errand> = helpers.errands
+    let errands: view std.sync.Channel<play.LoadTask> = helpers.errands
     let outcomes: view std.sync.Channel<play.Outcome> = helpers.outcomes
-    let orders: view std.sync.Channel<Option<engine.Order>> = helpers.orders
-    let drafts: view std.sync.Channel<engine.Draft> = helpers.drafts
-    let wire = play.Wire.new()
-    defer play.Wire.close(move wire)
+    let orders: view std.sync.Channel<Option<engine.BuildRequest>> = helpers.orders
+    let drafts: view std.sync.Channel<engine.Build> = helpers.drafts
+    let wire = play.Network.new()
+    defer play.Network.close(move wire)
     scope {
         // A name that takes long to look up holds up no trip like this.
-        let guiding = fork { play.guide(errands, outcomes) }
+        let guiding = fork { play.run_load_tasks(errands, outcomes) }
         defer std.tasks.Task.join_ok(move guiding)
-        let looking = fork { play.guide(errands, outcomes) }
+        let looking = fork { play.run_load_tasks(errands, outcomes) }
         defer std.tasks.Task.join_ok(move looking)
         let compiling = fork { live.work(watch, orders, drafts) }
         defer std.tasks.Task.join_ok(move compiling)
         defer helpers.dismiss()
         // A window takes a moment to open. By then most levels are there.
-        let _ = s.travel(helpers, play.time_now())?
+        let _ = s.poll_loading(helpers, play.time_now())?
         let wanted = Wanted.first(mut s)
         let window = ui.Window.open(
             wanted.asked.w, wanted.asked.h, "bqplay", .Dark, .Standard { min_w_pt: SMALLEST.w, min_h_pt: SMALLEST.h }
@@ -107,10 +107,10 @@ priv struct Loop {
 /// Plays, draws, and waits for what happens next, over and over.
 priv fn run(
     mut s: play.Session, mut painter: Painter, mut surface: Surface, mut wanted: Wanted, helpers: play.Helpers,
-    mut wire: play.Wire
+    mut wire: play.Network
 ) needs {
     std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Random, std.tasks.Tasks, qcvm.Console, play.Printed, ui.WindowHost,
-    ui.MacUnsafeHost, Cards, input.Mouse, gamepad.System, input.Keyboard, hearing.Synthesiser, speaker.System
+    ui.MacUnsafeHost, Cards, input.Mouse, gamepad.Gamepad, input.Keyboard, hearing.Synthesiser, speaker.Speaker
 } fails { engine.Error, NoWindow } {
     let l = open_loop(mut s, mut surface, wanted)
     let events = [ui.engine.HostEvent { kind: 0, mods: 0, a: 0, b: 0, t_ns: 0 }; 32]
@@ -146,13 +146,13 @@ priv fn open_loop(mut s: play.Session, mut surface: Surface, wanted: Wanted) -> 
 /// Waits for something to happen, but no longer than to what comes next, and returns how many events there are.
 priv fn Loop.wait(
     mut l: Loop, mut s: play.Session, mut surface: Surface, mut events: [ui.engine.HostEvent; 32]
-) -> u64 needs { ui.WindowHost, speaker.System } {
+) -> u64 needs { ui.WindowHost, speaker.Speaker } {
     surface.window.poll_window(
         milliseconds([
             s.round.next_change() - play.time_now(),
             next_piece(mut s),
-            if l.canvas.is_moving() { CONSOLE_WAIT } else { longest_wait(s, l.pads.is_there) },
-            if s.round.is_live() { LIVE_WAIT } else { LONGEST_WAIT },
+            if l.canvas.is_moving() { CONSOLE_WAIT } else { max_wait(s, l.pads.is_there) },
+            if s.round.is_live() { LIVE_WAIT } else { MAX_WAIT },
         ]),
         mut events,
         mut surface.scene,
@@ -207,7 +207,7 @@ priv fn Loop.take_key(
 
 /// Takes what the mouse and the gamepads did since the last round, which no event tells.
 priv fn Loop.take_input(mut l: Loop, mut s: play.Session, now: f64)
-    needs { std.sys.Fs, qcvm.Console, play.Printed, input.Mouse, gamepad.System }
+    needs { std.sys.Fs, qcvm.Console, play.Printed, input.Mouse, gamepad.Gamepad }
 {
     // The next frame of the game fires where the player aims by now.
     let motion = held_motion(mut s)
@@ -224,18 +224,18 @@ priv fn Loop.take_input(mut l: Loop, mut s: play.Session, now: f64)
 
 /// Lets the game, the trip to a level, what the player writes and the network go on to `now`.
 priv fn Loop.play_on(
-    mut l: Loop, mut s: play.Session, helpers: play.Helpers, mut wire: play.Wire, now: f64
+    mut l: Loop, mut s: play.Session, helpers: play.Helpers, mut wire: play.Network, now: f64
 ) needs {
-    std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Random, qcvm.Console, play.Printed, gamepad.System
+    std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Random, qcvm.Console, play.Printed, gamepad.Gamepad
 } fails { engine.Error } {
     s.round.set_clock(play.wall_clock())
-    s.look_after(l.is_in_front)
+    s.set_focused(l.is_in_front)
     if s.advance(now)? { l.is_stale = true }
     l.work.game += play.time_now() - now
     l.pads.shake(mut s)
-    if s.travel(helpers, now)? { l.is_stale = true }
-    if s.go_on_live(helpers, now) { l.is_stale = true }
-    s.exchange(mut wire, now)
+    if s.poll_loading(helpers, now)? { l.is_stale = true }
+    if s.update_live_code(helpers, now) { l.is_stale = true }
+    s.poll_network(mut wire, now)
 }
 
 /// Goes to full screen or back as the player wants, and gives the window the size of the settings, or the other way.
@@ -257,7 +257,7 @@ priv fn Loop.follow_window(
 
 /// Brings the art of the pictures, what's heard and the window's title up to date.
 priv fn Loop.keep_up(mut l: Loop, mut s: play.Session, mut window: ui.Window)
-    needs { std.sys.Fs, hearing.Synthesiser, speaker.System, ui.WindowHost }
+    needs { std.sys.Fs, hearing.Synthesiser, speaker.Speaker, ui.WindowHost }
 {
     if s.round.changes != l.changes {
         l.changes = s.round.changes
@@ -279,7 +279,7 @@ priv fn Loop.draw_if_due(
     // On Linux `ui` can stretch what it has to a new size without a word about it.
     let is_new = l.is_stale || surface.scene.vp() != l.points || s.is_moving(now)
     // While the game waits, the view stays as it is, but the messages over it go away.
-    let is_due = is_new || l.canvas.is_moving() || now - l.shown >= longest_wait(s, false)
+    let is_due = is_new || l.canvas.is_moving() || now - l.shown >= max_wait(s, false)
     if !is_due || !(l.flow.is_open(now) || s.round.is_timing()) { return }
     l.points = surface.scene.vp()
     l.show(mut s, mut painter, mut surface, is_new, now)?
@@ -374,20 +374,20 @@ priv fn upload(
 
 /// What all pads do. A pad says that to every program, so one behind others doesn't listen, and only sees which ones
 /// are there.
-priv fn pads_now(is_in_front: bool) -> [Option<gamepad.State>; 4] needs { gamepad.System } {
-    let states = gamepad.System.read()
+priv fn pads_now(is_in_front: bool) -> [Option<gamepad.State>; 4] needs { gamepad.Gamepad } {
+    let states = gamepad.Gamepad.read()
     for state in mut states { if !is_in_front && state is .Some(_) { state = .Some(gamepad.State {}) } }
     states
 }
 
-priv fn longest_wait(s: play.Session, has_pads: bool) -> f64 {
+priv fn max_wait(s: play.Session, has_pads: bool) -> f64 {
     if s.round.is_away() { return ROAD_WAIT }
     match s.round.client_at(s.round.reader()).cover {
-        .Clear => LONGEST_WAIT
+        .Clear => MAX_WAIT
         _ if has_pads => PAD_WAIT
         .Menu => MENU_WAIT
         .GameMenu => GAME_MENU_WAIT
-        .Help | .Question | .Console | .Pause | .Chat => LONGEST_WAIT
+        .Help | .Question | .Console | .Pause | .Chat => MAX_WAIT
     }
 }
 
@@ -431,7 +431,7 @@ priv fn Surface.lay_out(mut f: Surface, mut s: play.Session, size: ui.Input) {
 
 /// How long to wait for the first of what comes next, each in seconds from now.
 priv fn milliseconds(waits: [f64]) -> u64 {
-    let least = LONGEST_WAIT
+    let least = MAX_WAIT
     for wait in waits { least = std.f64.min(least, wait) }
     (std.f64.max(least, 0.0) * 1000.0).ceil().to_u64()
 }

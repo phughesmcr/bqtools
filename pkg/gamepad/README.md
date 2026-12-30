@@ -5,7 +5,7 @@ Reads the sticks, triggers and buttons of up to four gamepads, and shakes them. 
 ```rust
 provide { gamepad.Live } {
     // In each round of the game's loop:
-    let pads = gamepad.System.read()
+    let pads = gamepad.Gamepad.read()
     for player in 0..pads.len() {
         let .Some(pad) = pads[player] else { continue }
         let look = pad.right.eased(0.175)
@@ -22,7 +22,7 @@ A stick is how far it leans to the right and down, each from -1 to 1. `eased` le
 `System.shake` moves the motors of the pad at a place for a moment:
 
 ```rust
-gamepad.System.shake(0, gamepad.Jolt { heavy: 0.8, light: 0.3, lasts: 0.2 })
+gamepad.Gamepad.shake(0, gamepad.Jolt { heavy: 0.8, light: 0.3, lasts: 0.2 })
 ```
 
 `heavy` is for what's deep and strong, such as an explosion, and `light` for what's quick and fine. A Mac takes them as how strong and how sharp the jolt is, and chooses the motors itself. A pad without motors stays still.

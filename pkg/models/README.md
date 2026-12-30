@@ -5,7 +5,7 @@ Reads the models and sprites that go with a level. It takes bytes and never touc
 ```text
 let model = models.Model.from_bytes(bytes)?        // `progs/*.mdl`: a monster, an item or a torch
 model.frames.len()
-let remake = models.Remake.from_bytes(mesh, moves, model)?    // `progs/*.md5mesh` and `*.md5anim`: the same with more triangles
+let remake = models.Replacement.from_bytes(mesh, moves, model)?    // `progs/*.md5mesh` and `*.md5anim`: the same with more triangles
 let gun = models.Model.from_md3(bytes)?            // `*.md3`: models of Quake III, which mods of Quake have too
 let newer = models.Model.from_iqm(bytes)?          // `*.iqm` and `*.vvm`: models with bones, as newer mods have them
 let any = models.Model.from_file(bytes)?           // Any of these but the re-release's: how it starts says which

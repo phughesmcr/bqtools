@@ -4,11 +4,11 @@ Plays music that is written as notes, as in the MIDI files of old games, with th
 
 ```text
 provide { midi.Live } {
-    let .Some(song) = midi.System.open(file) else { return }    // no synthesiser, or no MIDI file
-    defer midi.System.keep([])
+    let .Some(song) = midi.Midi.open(file) else { return }    // no synthesiser, or no MIDI file
+    defer midi.Midi.keep([])
     loop {
-        midi.System.play(song, mut piece)
-        speaker.System.add(piece)
+        midi.Midi.play(song, mut piece)
+        speaker.Speaker.add(piece)
     }
 }
 ```

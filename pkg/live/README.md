@@ -3,10 +3,10 @@
 Compiles a game's code each time that somebody saves a file of it. [bqplay, bqagent](../../docs/modding/live.md) and [bqserver](../../docs/modding/live.md#on-a-server) then go on with the new program.
 
 ```text
-let orders: std.sync.Channel<Option<engine.Order>> = std.sync.Channel.new(live.ROOM)
-let drafts: std.sync.Channel<engine.Draft> = std.sync.Channel.new(live.ROOM)
+let orders: std.sync.Channel<Option<engine.BuildRequest>> = std.sync.Channel.new(live.ROOM)
+let drafts: std.sync.Channel<engine.Build> = std.sync.Channel.new(live.ROOM)
 let compiling = fork { live.work(.None, orders, drafts) }
-orders.send(.Some(engine.Order { name: "my mod", words: ["mod/progs.src"] }))?      // the words are those of `bqcc`
+orders.send(.Some(engine.BuildRequest { name: "my mod", words: ["mod/progs.src"] }))?      // the words are those of `bqcc`
 loop {
     if (try drafts.try_recv()) is .Ok(draft) { .. }     // new programs, or what's wrong with the code
     game.frame(..)?

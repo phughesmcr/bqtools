@@ -4,7 +4,7 @@ Plays with a gamepad: its buttons are keys, one stick walks, and the other one t
 
 ```rust
 let app = play.App { defaults: "$MY_DEFAULTS${padcontrols.DEFAULTS}" }
-let session = play.Session.open(play.Wish { app }, .OnlyView, now)?
+let session = play.Session.open(play.StartOptions { app }, .OnlyView, now)?
 let pad = padcontrols.Pad.new()
 // In each round of the game's loop:
 let _ = pad.press(mut session, state, now) // the buttons

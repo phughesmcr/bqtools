@@ -7,7 +7,7 @@ const [STEPS, FRESH, CORNERS, UNIFORMS] = [0, 1, 2, 3];
 /// How many numbers a `glcommon.Step` has, how many texels its textures have in a line, and the most groups of four numbers that a shader takes.
 const PER_STEP = 17;
 const ACROSS = 2048;
-const MOST_FOURS = 32;
+const MAX_FOURS = 32;
 
 /// The numbers of a `drawcalls.Ink` and a `drawcalls.Depth` that do something of their own.
 const [BLENDED, ADDED, UNSEEN] = [1, 2, 3];
@@ -140,7 +140,7 @@ export class Card {
         gl.viewport(left, top, width, height);
         gl.scissor(left, top, across, down);
         for (const [i, place] of places.entries()) {
-            if (place) gl.uniform4uiv(place, uniforms, starts[i], Math.min(MOST_FOURS * 4, uniforms.length - starts[i]));
+            if (place) gl.uniform4uiv(place, uniforms, starts[i], Math.min(MAX_FOURS * 4, uniforms.length - starts[i]));
         }
         if (isListed) gl.drawElements(gl.TRIANGLES, count, gl.UNSIGNED_INT, first * 4); else gl.drawArrays(gl.TRIANGLES, first, count);
     }

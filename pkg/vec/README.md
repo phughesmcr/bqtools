@@ -10,6 +10,6 @@ let body = vec.Bounds.upright(16.0, -24.0, 32.0).moved(origin)
 body.touches(door)                             // whether two boxes meet
 ```
 
-`vec.Point` and `vec.Box` are the same in `f64`, for tools that work out places from other places many times over.
+`vec.Vec3F64` and `vec.BoundsF64` are the same in `f64`, for tools that work out places from other places many times over.
 
 Nothing in it works out a sum in another order than the engines do. A monster would end up a hair away from where it does in Quake, and a recording would run differently.
