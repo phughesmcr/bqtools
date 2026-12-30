@@ -109,6 +109,7 @@ What each version brings, for those who use it. The text of a version is also th
 
 **For those who build it.**
 
+- bqtools is written for Blood 0.0.28 now.
 - Packages have names that say what they are: `strokes` is `drawcalls` now, `reel` is `glcommon`, `visit` `netclient`, `serve` `netserver`, `shelf` `installs`, `recover` `decompiler`, `sums` `checksum`, `damage` `corrupt`, `grip` `padcontrols` and `loader` `dynlib`.
 - Many types, functions and constants have the names that Quake and other engines use, such as `protocol.ServerInfo`, `bsp.Lump`, `Vm.abs_bounds` and `BrushModel.head_nodes`. Structs of choices end in `Options`, and limits start with `MAX_`.
 - `bqlevel info --json` says `lumps` and `extra_lumps` instead of `tables` and `blocks`, and the programs' messages call them lumps too.
