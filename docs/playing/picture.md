@@ -2,7 +2,7 @@
 
 # The picture and the status bar
 
-The settings for what you see. The menu has most of them under **Options**. The others go into [the console](../reference/console.md), which also says [how to keep them](../reference/console.md#keep-a-setting).
+The settings for what you see. The menu has most of them under **Options**. The others go into [the console](../reference/console.md), which also says [how to keep them](../reference/console.md#keep-a-setting). [What differs from Quake](like-quake.md) has those that bring back how it was.
 
 ## The window and the view
 

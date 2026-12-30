@@ -14,7 +14,7 @@ The game also saves by itself, as `auto-LEVEL`, about every half a minute. It wa
 |---|---|---|
 | `sv_autosave` | 1 | 0 turns off the saves that the game makes |
 | `sv_autosave_interval` | 30 | About how many seconds lie between them |
-| `sv_autoload` | 1 | 0 always goes back to the start of the level after a death |
+| `sv_autoload` | 1 | 0 always goes back to the start of the level after a death, as [`classic 1`](like-quake.md) does |
 
 Saves from other engines work too, [within limits](../../pkg/qcserver/README.md#saved-games). `load` also looks in the game's own folder, where many engines put theirs.
 

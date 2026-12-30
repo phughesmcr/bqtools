@@ -385,6 +385,7 @@ error: this server doesn't allow attack and hold, which aim by themselves. Its h
 - **A server allows it with `serverinfo agent_attack 1`.** Any server of Quake or QuakeWorld whose `serverinfo` reaches its players can say that.
 - **A game that bqagent hosts allows it from the start**, as it's there for agents. `do serverinfo agent_attack 0` ends that, also in the middle of a fight. bqserver and bqwindow don't allow it unless you say so.
 - **Alone they always work.**
+- **A server has to trust the programs that join it.** bqagent keeps to what the server says, but its code is open, and anybody can change their copy. A server can't tell a changed one from ours.
 
 ## Answers
 

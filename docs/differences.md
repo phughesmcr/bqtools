@@ -2,7 +2,7 @@
 
 # What's different on purpose
 
-A mod or a level that works with other tools and engines has to work here. Apart from that, some things differ because they're faster, look better or always give the same result this way. Here is one for each part. The links have the others, with the reasons:
+A mod or a level that works with other tools and engines has to work here. Apart from that, some things differ because they're faster, look better or always give the same result this way. Here is one for each part. [What differs from Quake](playing/like-quake.md) has what you notice as a player. The links have the others, with the reasons:
 
 | Part | Compared with | One of the differences |
 |---|---|---|

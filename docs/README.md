@@ -21,6 +21,7 @@ How to play, make mods and levels, and change the code. New here? The [front pag
 - [Keys, mouse and menu](playing/controls.md)
 - [Gamepads](playing/gamepads.md)
 - [Saved games and recordings](playing/saves.md)
+- [What differs from Quake](playing/like-quake.md), and how to have it as it was
 - [The picture and the status bar](playing/picture.md)
 - [Sound and music](playing/sound.md)
 - [Play with others](playing/with-others.md): join, talk, watch

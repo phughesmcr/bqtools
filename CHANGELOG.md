@@ -37,6 +37,7 @@ What each version brings, for those who use it. The text of a version is also th
 - QuakeWorld recordings of protocol 24 and 25 play, and so do recordings whose clock leaps.
 - In a deathmatch, those with about as many frags as you are listed beside the status bar, as in Quake.
 - [`r_viewmodel_quake 1`](docs/playing/picture.md) holds your weapon where Quake did.
+- [`classic 1`](docs/playing/like-quake.md), or **Feel** in the menu, has the weapon, the kick of your shots, monsters' movements and what comes after a death as in Quake. `classic 0` brings your own settings back.
 
 **For those who host a game.**
 
