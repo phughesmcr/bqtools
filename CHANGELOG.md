@@ -97,6 +97,8 @@ What each version brings, for those who use it. The text of a version is also th
 - A `switch` on a vector can have a range of cases from one corner of a box to the other, as in FTEQW.
 - In Hexen II's programs, a call with one argument leaves the second as it was, as in the engines.
 - The console warns of each place in a program only once, and cuts names after 1024 bytes.
+- A program from `fteqcc` has its `StartFrame`, `PlayerPreThink` or `SetNewParms` called also if no QuakeC mentions them, as in FTEQW.
+- A game in Blood that's written out as QuakeC plays the same when `fteqcc` compiles it: whole numbers stay whole.
 
 **For those who build it.**
 
