@@ -39,6 +39,7 @@ These are the differences:
 
 - **To know what a player knows**, `server.is_in_view(eye, angles, e)` says whether something is in front of somebody and not behind a wall, and `server.walkway(player, yaw, most)` how far they could walk that way.
 - A player who presses into a corner that's only a unit deep gets out of it. FTEQW leaves them there until they turn, and Quake lets out only those who press straight on.
+- A player whose field `maxspeed` is 0 goes as fast as `sv_maxspeed` allows. In FTEQW that's so in the water, and on foot the player stands still.
 - `random()` has a fixed seed, so runs repeat exactly.
 - A fault in one entity's code is recorded, and the level goes on. FTEQW ends the game.
 - A program may do so much in one frame, and to start a level, as 500 million statements would. After that its calls fail until the next frame. The most that we've seen a mod do is 28 million. A host sets another limit with `server.vm.limits.work`. FTEQW has a limit for each call, which we have too.
