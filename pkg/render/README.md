@@ -49,7 +49,7 @@ A picture of 4 by 3 shows as many degrees from left to right as `fov` says, and 
 
 ### A world with less
 
-`World.new` takes a `Style`, which leaves things out: light brighter than a wall was painted (`has_overbright`), colours that shine in the dark (`has_shine`), all light (`has_light`), the pictures on the walls (`has_pictures`), the clouds and pictures in the sky (`has_clouds`), and the level's visibility table (`has_sight`). To change it, make the world anew.
+`World.new` takes a `Style`, which leaves things out: light brighter than a wall was painted (`has_overbright`), colours that shine in the dark (`has_shine`), all light (`has_light`), the pictures on the walls (`has_pictures`), the clouds and pictures in the sky (`has_clouds`), and the level's visibility table (`has_visibility`). To change it, make the world anew.
 
 ### The next level
 

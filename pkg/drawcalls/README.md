@@ -9,7 +9,7 @@ let corners = drawcalls.corners_of(world)                     // once for a worl
 let frame = drawcalls.frame_of(world, listing, area, 1)       // once for a picture
 for run in listing.runs {
     let call = drawcalls.DrawCall.from_run(run)               // which shaders, what hides what, and which triangles
-    let eye = drawcalls.stand_for(listing, run)               // the eye, as this body sees it
+    let eye = drawcalls.eye_for(listing, run)               // the eye, as this body sees it
     ...
 }
 ```

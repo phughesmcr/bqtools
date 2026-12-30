@@ -84,9 +84,9 @@ samples: 163096
 
 ## More for some engines
 
-A level can have blocks at its end that some engines read, and the others skip. The level still has all of its usual light:
+A level can have extra lumps at its end that some engines read, and the others skip. The level still has all of its usual light:
 
-| Block | What it's for | Option, or key | Engines |
+| Extra lump | What it's for | Option, or key | Engines |
 |---|---|---|---|
 | `DECOUPLED_LM` | Samples every few units of the level, however the texture is stretched | `--units-per-sample`, or `_world_units_per_luxel` in the world or a model | FTEQW, QSS, ezQuake |
 | `LMSHIFT`, `LMOFFSET` | Samples every 8, 4 or 2 texels | `_lmscale` in a map, for `qbsp` of ericw-tools, which writes `LMSHIFT` | FTEQW, QSS |

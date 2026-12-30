@@ -33,7 +33,7 @@ provide { std.sys.Host, std.tasks.PoolTasks } {
 
 ## From one level to the next
 
-Most models are in both levels. `scenery.troupe()` has them, and `Scenery.load(game, options, cache)` reads only the rest. It reads all of them again if one of their files has changed, or if the player wants them differently.
+Most models are in both levels. `scenery.model_cache()` has them, and `Scenery.load(game, options, cache)` reads only the rest. It reads all of them again if one of their files has changed, or if the player wants them differently.
 
 `Scenery.ready` does the same and also makes every texture that a graphics card will ask for. It needs nothing of the stage, so a task can do it while the last level still shows.
 

@@ -16,15 +16,15 @@ bsp.read_lit(lit, level.light.len())        // their colours, from a `.lit` file
 bsp.unpack_row(level.visibility, level.row(leaf), mut row)
 level.game.matter(contents)                 // what fills a leaf, whatever the game's number for it is
 bsp.Portals.from_prt(prt)?                  // the openings between leaves, from a `.prt` file
-bsp.read_wishes(json, level.tex_infos.len())?    // what is asked for some faces, from a `.texinfo.json` file
+bsp.read_extended_tex_info(json, level.tex_infos.len())?    // what is asked for some faces, from a `.texinfo.json` file
 bsp.with_external_vis(bytes, vis, "e1m1")   // the file with the visibility from a `.vis` file, or `None`
 level.to_bytes(level.game.format())?        // fails with `TooBig` if the format has no room for it
 
 let file = bsp.File.from_bytes(bytes)?      // or only what you need: this borrows the bytes
 file.models()?                              // reads one lump
 file.node(i)?                               // reads one node, and `clip_node` one clip node
-file.table(.Visibility)                     // a lump's bytes, without a copy
-file.block("RGBLIGHTING")                   // what a later tool added, if it's there
+file.lump(.Visibility)                     // a lump's bytes, without a copy
+file.extra_lump("RGBLIGHTING")              // what a later tool added, if it's there
 bsp.entities_place { start, size => .. }    // where the entities are, for whoever reads only parts of a file
 ```
 
@@ -103,7 +103,7 @@ A mapper can ask for something on a single brush, such as no shadow, a least lig
 }
 ```
 
-`read_wishes` and `wishes_text` read and write that form, so the tools here and ericw's can light each other's levels. [extended_tex_info.blood](extended_tex_info.blood) lists the keys, and others are skipped. A file with more or fewer entries than `tex_infos` is refused, as it's for another level or an older one of the same name.
+`read_extended_tex_info` and `extended_tex_info_text` read and write that form, so the tools here and ericw's can light each other's levels. [extended_tex_info.blood](extended_tex_info.blood) lists the keys, and others are skipped. A file with more or fewer entries than `tex_infos` is refused, as it's for another level or an older one of the same name.
 
 ## Writing
 
@@ -113,7 +113,7 @@ The old formats have 16 bits for most numbers. Writing a level that needs more f
 
 ## Extra lumps
 
-The extra lumps that later tools put after the lumps, called BSPX, are kept as they are. If you change the faces or the light, take the extra lumps that go with them out of `level.blocks`. A damaged list of extra lumps counts as none, as in FTEQW. So does one of more than 64 extra lumps, or one whose extra lumps are larger together than the file.
+The extra lumps that later tools put after the lumps, called BSPX, are kept as they are. If you change the faces or the light, take the extra lumps that go with them out of `level.extra_lumps`. A damaged list of extra lumps counts as none, as in FTEQW. So does one of more than 64 extra lumps, or one whose extra lumps are larger together than the file.
 
 Any extra lump can be read as bytes. For these there is more:
 

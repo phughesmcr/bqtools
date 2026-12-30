@@ -21,7 +21,7 @@ compiled.portals(.Clear)                               // where one can see from
 let made = compiled.level(map)                         // made.level is a `bsp.Level`, still without light
 let owners = compiled.owners()                         // the number of each model's entity in the map: owners[3] is that of `*3`
 made.textures                                          // the names of the pictures that it needs, in order
-made.wishes                                            // what is asked of the light, for each of its `tex_infos`
+made.extended_tex_infos                                // what is asked of the light, for each of its `tex_infos`
 mapc.stuck_in(map, made.level)                         // the starts where a player would be in a wall
 ```
 
@@ -177,7 +177,7 @@ Where two sides are at the same place, the one that's later in the map is drawn.
 
 They're those in `dm` and `e0` to `e4` of its `lq1/maps/src`, with `start`, `start_e0` and `lq_end`, without their textures. The times are those of [bqbsp](../../apps/bqbsp/README.md) and ericw's `qbsp` on all 12 cores of an M4 Pro, on 27 December 2026. Each is the better of two. We built ericw-tools from its source for this computer. The one to download for macOS is made for Intel processors, and the computer has to translate it: it took 118 s.
 
-Keys such as `_phong`, `_minlight` or `_shadow` on a `func_detail` ask something of its light. The entity is gone from the level, so `made.wishes` has that, for [light](../../docs/mapping/surfaces.md#doors-details-and-the-world).
+Keys such as `_phong`, `_minlight` or `_shadow` on a `func_detail` ask something of its light. The entity is gone from the level, so `made.extended_tex_infos` has that, for [light](../../docs/mapping/surfaces.md#doors-details-and-the-world).
 
 ## Trees to collide with
 

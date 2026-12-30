@@ -13,7 +13,7 @@ What `bqlevel` says about a level, checks and changes in it, and how it makes a 
 | `bqlevel find LEVEL NAME` | Says [where](#where-something-is) a texture, or an entity by its class, `targetname`, `target` or `killtarget`, is |
 | `bqlevel extract LEVEL PART` | Writes a part of the level into a file of its own |
 | `bqlevel insert LEVEL PART FILE` | Puts a part from a file into the level, in place of the old one |
-| `bqlevel remove LEVEL PART` | Takes a block out, or the pictures of the textures |
+| `bqlevel remove LEVEL PART` | Takes an extra lump out, or the pictures of the textures |
 | `bqlevel rename LEVEL OLD NEW` | Gives a texture another name |
 | `bqlevel decompile LEVEL` | Makes a map of it, for an editor |
 | `bqlevel convert LEVEL FORMAT` | Writes the level in another format of its game: `original`, `bsp2`, `2psb` or `qbism` |
@@ -28,7 +28,7 @@ A level can be in a PAK: `id1/pak0.pak:maps/e1m1.bsp`. `insert`, `remove`, `rena
 - Engines can't read the entities to their end, or one needs a model that the level doesn't have.
 - A texture is missing, has no picture, or has a size that isn't a multiple of 16.
 - A face has fewer than three corners, or light that isn't there.
-- A block is for another version of the level.
+- An extra lump is for another version of the level.
 
 Other lines are notes, on what's often on purpose or harmless: a `target` that nothing is called, a name that nothing mentions, a level that `bqvis` hasn't seen, a face that isn't quite flat, a level without light, or a table that's too large for the game's first engine.
 
@@ -62,9 +62,9 @@ Each face with the texture has its line, with the middle of it, so there are two
 | `entities` | `.ent` | The text with all monsters, doors and lamps |
 | `textures` | `.wad` | The pictures on the walls. Quake II's levels have only their names |
 | `lit` | `.lit` | The colours of the light, for Quake and Hexen II |
-| `LMSHIFT` or another name in capitals | the bytes as they are | A BSPX block: something that newer tools add for newer engines |
+| `LMSHIFT` or another name in capitals | the bytes as they are | An extra lump, called BSPX: something that newer tools add for newer engines |
 
-`extract` writes beside the level, with the level's name. For a block, and for a level in a PAK, `-o` says where. So this moves a monster without the map, and leaves the light alone:
+`extract` writes beside the level, with the level's name. For an extra lump, and for a level in a PAK, `-o` says where. So this moves a monster without the map, and leaves the light alone:
 
 ```bash
 ./bqlevel extract room.bsp entities    # writes room.ent
@@ -107,7 +107,7 @@ If the level still has its brushes, as those of Quake II do, you get them as the
 | `size` | How far the level goes along x, y and z |
 | `light` | `is_there`, `has_colours` and `has_other_samples`, for light that's finer or coarser than usual |
 | `places`, `seen` | How many leaves there are, or clusters in Quake II, and how many one sees of them on average. `seen` is `null` if no tool has worked that out |
-| `tables`, `blocks` | How many entries or bytes each table and BSPX block has |
+| `lumps`, `extra_lumps` | How many entries or bytes each lump and each BSPX lump has |
 
 ## Differences
 

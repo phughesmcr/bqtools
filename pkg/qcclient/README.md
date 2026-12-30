@@ -8,12 +8,12 @@ client.draw(moment, qcclient.DrawOptions { size: qcclient.spot(640.0, 400.0) }, 
 let overlay = client.page.paint(client.gallery, 2.0)                                       // when the marks are others than before
 ```
 
-A program draws a list of views of the level, `client.shots`, and a page that lies over them. [render](../render/README.md) draws the views, and `paint` makes pixels of the page for a screen of any size.
+A program draws a list of views of the level, `client.views`, and a page that lies over them. [render](../render/README.md) draws the views, and `paint` makes pixels of the page for a screen of any size.
 
 - **A `Moment` is all that the program can know of the game:** the player's health and ammunition, the counts of the level, everyone's frags, and the stats that the game's own program sends with `clientstat`.
-- **`game` is the server that has the settings**, since a program reads and changes the player's. If the game runs on another machine, `StartOptions.rules` has what its server says about itself, such as `deathmatch` and `skill`, and `client.hear_rules` tells of changes.
+- **`game` is the server that has the settings**, since a program reads and changes the player's. If the game runs on another machine, `StartOptions.rules` has what its server says about itself, such as `deathmatch` and `skill`, and `client.receive_rules` tells of changes.
 - **A program that draws the view needs the level** in `StartOptions.level`. Without it, what asks for a level is refused.
-- **`client.hear_news`** gives the program what the game's things say about themselves. `client.takes_key` and `client.change_input` let it have its say before the game does.
+- **`client.receive_news`** gives the program what the game's things say about themselves. `client.takes_key` and `client.change_input` let it have its say before the game does.
 - **A `Menu` is a client whose program is a menu**, with the same page. It hears of keys and the mouse as long as it's open.
 - **`client.adopt(program, mut game)`** goes on with a program that was changed. [qcserver](../qcserver/README.md#another-program-while-it-runs) says what goes along. One from a server can't be changed.
 - **What a program wants from others** waits in `client.client_events`, `client.sound_changes`, `client.notices` and `client.host` until the caller takes it.
