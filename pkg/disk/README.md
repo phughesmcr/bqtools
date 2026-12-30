@@ -33,10 +33,14 @@ disk.stays_inside(name)                                // whether a name from an
 - A `.zip` in a game's folder isn't part of the game, as in FTEQW. Only a path that names it leads into it.
 - Capitals don't matter, not on Linux either: Steam has `Id1/PAK0.PAK`, and mods ask for `progs/Ogre.mdl`.
 - One damaged file doesn't keep the others from being read.
-- A name that leads out of the folders, such as `../secret`, finds nothing.
+- A name that leads out of the folders, such as `../secret`, finds nothing. Neither does one that Windows has for a device, such as `con`, on any system.
 
 **`save`** writes to a new file, which then takes the place of the old one, so the old one stays if something goes wrong. It refuses to write over a file that the new one was made from.
 
 **A new archive** has its files in the order of their names and no dates, so the same files always make the same bytes. If there are names that a game couldn't find, such as two that differ only in capitals, `Unfit` lists them all. Each file is compressed in a call of its own, so [bqpack](../../apps/bqpack/README.md) does that on every core.
 
-An archive isn't loaded whole to read one file. One of more than 4 GB can't be read.
+An archive isn't loaded whole to read one file. These are the limits, as archives also come from strangers:
+
+- An archive whose files add up to more than it has is refused, since they would have to share their bytes.
+- At most 1 GB comes out of ZIPs in one `read`, for one file or for all of them. What's past that is in `damaged`.
+- A ZIP of more than 4 GB can't be read, and `zip_to_bytes` makes none. It also refuses a file of more than 1 GB.
