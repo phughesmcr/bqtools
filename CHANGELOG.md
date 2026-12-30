@@ -108,6 +108,7 @@ What each version brings, for those who use it. The text of a version is also th
 - `bqcvm decompile` no longer reads a part of a vector after the whole of it has changed, as in `a = v_z; v = v * 0;`.
 - `bqcvm decompile` keeps all of a vector that a call passes, as in `setsize(self, '-16 -16 -24', '16 16 32')`. In programs such as Quoth's, and those from `bqcc -O 1`, it could write only the first number, and its own check didn't notice.
 - `bqcvm decompile` keeps what a local still has from the function's last call, and writes `self.a = self.b = f();` so that it compiles.
+- `bqcvm decompile` takes a fifth of the time for the program of horde: 0.02 seconds and not 0.1. Its check copied most of what it knew of a program at each step.
 
 **For those who build it.**
 
