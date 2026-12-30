@@ -10,7 +10,7 @@ provide { std.sys.Host, std.tasks.PoolTasks } {
     let picture = render.Picture.new(1280, 720)
 
     // After each frame of the game: what there is to see now, and what has happened.
-    stage.see(view, events, scene.Kick {}, qcserver.FRAME, now)
+    stage.see(view, events, scene.Kick {}, scene.Arrival { now, takes: qcserver.FRAME })
 
     // As often as the screen likes, at any time between two frames.
     let gaze = scene.Gaze { angles, is_still: false, shows_weapon: true, fov: 90.0, pixel_aspect: 1.0 }
