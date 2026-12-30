@@ -50,7 +50,7 @@ A QuakeWorld server says which packet it had taken when the player was where. A 
 - **It tries the moves from about that time**, and takes the one that leads to where the server says the player is.
 - **From there it works out the server's next frames**, with the moves that are still on their way. [movement](../movement/README.md) knows how.
 - **It steps back when too little comes true.** That's so if a mod moves players itself. The player then moves as late as without it, until it fits again.
-- **It goes by the server's gravity and top speed**, as on `e1m8`. Our server says both, and others tell whoever asks for their rules. If one doesn't answer, the player's next jump tells the gravity.
+- **It goes by the server's gravity and top speed**, as on `e1m8`. Our server says both, and others tell whoever asks for their rules. If one doesn't answer, the player's next jump tells the gravity. FTEQW never says its top speed. If its host has changed that from 320, the player is off by a few units at times.
 - **Whoever stands on a lift stays on it** as it shows.
 - **It works after days on one level too.** Quake sends the time as a number of 32 bits, which is only good for a 64th of a second by then. `FineClock` tells what's in between.
 

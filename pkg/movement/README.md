@@ -20,6 +20,8 @@ The caller says what a player can run into: a layer for the service `Space` has 
 
 Next to FTEQW's `pmove.c`, without the three rules named below, all but one of 3.1 million steps on five of Quake's levels ended within 0.01 units.
 
+Five recordings of matches on QuakeWorld servers from other people hold what the players pressed, and where the server then put them. Of 149,000 answers away from lifts, platforms and shots, all but 18 are within 0.6 units of what this package makes of the same steps. Recordings round places to an eighth of a unit and speeds to whole numbers, and that adds up to as much. In 10 of the 18, the player got onto a stair or off it one step earlier or later.
+
 ## As Quake's own servers do it
 
 There the server moves everyone once in each of its frames, and the game's program does the jumps and the strokes. With `Rules.classic`, `after` works out such a frame, as long as the step says:
