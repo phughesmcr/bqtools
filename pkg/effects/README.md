@@ -23,5 +23,5 @@ What is wrong with a file comes back as lines for the console, and the rest of t
 ## Differences
 
 - **A damaged line is left out.** DarkPlaces stops reading there, and all the effects after it are missing.
-- **A burst that goes on without a `trailspacing` comes 60 times a second.** DarkPlaces has it come in every frame, so a faster computer makes a thicker flame.
+- **What a thing gives off in every frame of DarkPlaces comes 60 times a second.** A faster computer makes a thicker flame there.
 - **What blood leaves on a wall (`stain…`) isn't there**, and neither are `lightcorona`, `lightcubemapnum` and `forcenearest`. They are read, and nothing shows them.

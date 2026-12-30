@@ -1,0 +1,167 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Follows cl_particles.c in DarkPlaces. Copyright id Software and others: see COPYRIGHT.
+
+/// The way of a particle from one wall to the next.
+///
+/// DarkPlaces moves a particle a little in every frame, and looks each time whether a wall was in between. So where a
+/// spark ends up depends on how fast the computer is. Here it goes along arcs, and its age alone says where on one it
+/// is. A new arc starts where something happens to it. To find that out, each particle looks ahead in steps of its own
+/// age, however many frames there are meanwhile.
+namespace particles
+
+struct Arc {
+    pub start: vec.Vec3
+    /// In units a second.
+    pub velocity: vec.Vec3
+    pub size: f32
+    pub began: f64
+    /// How many seconds it goes on, as far as anybody knows, and what comes then.
+    pub lasts: f32 = effects.FOREVER
+    pub then: Turn = .GoesOn
+    pub is_wet: bool = false
+    /// Straight out of the wall that it lies on, or zero.
+    pub under: vec.Vec3 = vec.ZERO
+}
+
+@derive(Copy)
+enum Turn {
+    /// Nothing happens. It's only time to look ahead again.
+    GoesOn
+    /// It meets a wall that looks that way.
+    Bounces(vec.Vec3)
+    /// It comes into the water, or out of it.
+    Surfaces
+    Ends
+}
+
+/// How far ahead a particle looks, in seconds. Under gravity, a way this short bends by a quarter of a unit.
+priv const LOOK: f32 = 0.05
+
+/// The next arc begins after so many seconds at the earliest. In a corner, a particle can go from wall to wall without
+/// an end.
+priv const SHORTEST: f32 = 0.005
+
+/// How far it stays off a wall, in units.
+priv const OFF: f32 = 0.03125
+
+/// Slower than that, a spark can't be seen, and it goes out.
+priv const SLOWEST: f32 = 0.17
+
+/// What pulls it along: how much faster it gets in a second, on each axis, and how much slower for its speed.
+priv fn Arc.forces(a: Arc, motion: effects.Motion) -> (vec.Vec3, f32) {
+    let (gravity, drag) = if a.is_wet && motion.in_water is .Some(current) {
+        (current.gravity, current.drag)
+    } else {
+        (motion.gravity, motion.drag)
+    }
+    let pull = vec.vec3(0.0, 0.0, -gravity)
+    // A wall below holds it. On a slope it slides.
+    let pressing = std.f32.min(pull.dot(a.under), 0.0)
+    (pull.sub(a.under.scale(pressing)), drag)
+}
+
+/// Up to when it goes on.
+fn Arc.ends(a: Arc) -> f64 { a.began + std.f32.max(a.lasts, SHORTEST).to_f64() }
+
+/// Where it is at some time.
+fn Arc.place_at(a: Arc, motion: effects.Motion, time: f64) -> vec.Vec3 { a.place(motion, a.age_at(time)) }
+
+/// How many seconds it has moved. At its end it waits.
+fn Arc.age_at(a: Arc, time: f64) -> f32 { std.f32.min((time - a.began).to_f32(), a.lasts) }
+
+/// Where it is after so many seconds on this arc.
+fn Arc.place(a: Arc, motion: effects.Motion, age: f32) -> vec.Vec3 {
+    let (pull, drag) = a.forces(motion)
+    a.start.add(a.velocity.scale(reach(-drag, age))).add(pull.scale(fall(-drag, age)))
+}
+
+/// How fast it is by then, and which way it goes.
+fn Arc.velocity_at(a: Arc, motion: effects.Motion, age: f32) -> vec.Vec3 {
+    let (pull, drag) = a.forces(motion)
+    a.velocity.scale(std.f32.exp(-drag * age)).add(pull.scale(reach(-drag, age)))
+}
+
+fn Arc.size_at(a: Arc, burst: effects.Burst, age: f32) -> f32 {
+    let spreading = if a.is_wet && burst.motion.in_water is .Some(current) { current.growth } else { 0.0 }
+    a.size + (burst.look.growth + spreading) * age
+}
+
+/// Whether it has to look where it goes.
+fn needs_eyes(motion: effects.Motion) -> bool {
+    motion.wall != .Passes || motion.home != .Anywhere || motion.in_water.is_some()
+}
+
+/// Finds out what comes next, and when.
+fn Arc.look_ahead<S: Surroundings>(mut a: Arc, motion: effects.Motion, around: S) {
+    let to = a.place(motion, LOOK)
+    a.lasts = LOOK
+    a.then = .GoesOn
+    if motion.wall != .Passes && around.wall(a.start, to) is .Some(hit) {
+        if hit.normal.is_zero() {
+            // Whatever is inside of a wall has no way out of it.
+            a.then = .Ends
+            a.lasts = 0.0
+        } else {
+            let there = a.start.towards(to, hit.part)
+            a.then = .Bounces(hit.normal)
+            a.lasts = a.last(motion) { place => place.sub(there).dot(hit.normal) > 0.0 }
+        }
+        to = a.place(motion, a.lasts)
+    }
+    if (motion.home != .Anywhere || motion.in_water.is_some()) && around.is_water(to) != a.is_wet {
+        a.then = .Surfaces
+        a.lasts = a.last(motion) { place => around.is_water(place) == a.is_wet }
+    }
+}
+
+/// How often a stretch of time is halved to find out when something happens in it.
+priv const HALVINGS: u64 = 8
+
+/// Up to when a place on its way is as `stays` says. That's so at the start, and no longer at the end.
+priv fn Arc.last(a: Arc, motion: effects.Motion, stays: vec.Vec3 -> bool) -> f32 {
+    let (early, late) = (0.0f32, a.lasts)
+    for _ in 0..HALVINGS {
+        let middle = (early + late) / 2.0
+        if stays(a.place(motion, middle)) { early = middle } else { late = middle }
+    }
+    early
+}
+
+/// The arc after this one. There's none if the particle ends there.
+fn Arc.next<S: Surroundings>(a: Arc, burst: effects.Burst, around: S) -> Option<Arc> {
+    let (motion, age) = (burst.motion, a.lasts)
+    let next = Arc {
+        start: a.place(motion, age), velocity: a.velocity_at(motion, age), size: a.size_at(burst, age)
+        began: a.ends(), ..a
+    }
+    match a.then {
+        .Ends => return .None
+        .Surfaces => {
+            next.is_wet = !a.is_wet
+            if !burst.motion.home.has(next.is_wet) { return .None }
+        }
+        .Bounces(normal) => {
+            let .Bounces(bounce) = motion.wall else { return .None }
+            next.meet(normal, bounce, motion)
+        }
+        .GoesOn => if !a.under.is_zero() && around.wall(next.start, next.start.sub(a.under)) is .None {
+            next.under = vec.ZERO
+        }
+    }
+    if burst.form is .Streak && next.velocity.length() < SLOWEST { return .None }
+    next.look_ahead(motion, around)
+    .Some(next)
+}
+
+/// Turns back from a wall, or stays on it if it would be back there before it looks again.
+priv fn Arc.meet(mut a: Arc, normal: vec.Vec3, bounce: f32, motion: effects.Motion) {
+    let (into, start) = (a.velocity.dot(normal), a.start)
+    a.start = start.add(normal.scale(OFF))
+    a.velocity = a.velocity.sub(normal.scale(into * bounce))
+    a.under = vec.ZERO
+    let (off, pull) = (a.velocity.dot(normal), a.forces(motion).0.dot(normal))
+    if pull < 0.0 && off * 2.0 < -pull * LOOK {
+        a.velocity = a.velocity.sub(normal.scale(off))
+        a.under = normal
+    }
+}

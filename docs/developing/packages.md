@@ -58,7 +58,7 @@ What each package is for. They're in [pkg/](../../pkg/), and each has a README w
 | [lettering](../../pkg/lettering/README.md) | Keeps the letters of a game's font in text, and the messages that show for a while |
 | [models](../../pkg/models/README.md) | Reads monsters, items and sprites |
 | [effects](../../pkg/effects/README.md) | Reads the files in which a mod describes effects of its own |
-| [particles](../../pkg/particles/README.md) | Moves sparks, blood, smoke and splashes |
+| [particles](../../pkg/particles/README.md) | Moves sparks, blood, smoke and splashes, and plays the effects of mods |
 
 ## Sound
 

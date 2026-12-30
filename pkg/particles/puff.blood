@@ -1,0 +1,191 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Follows cl_particles.c in DarkPlaces. Copyright id Software and others: see COPYRIGHT.
+
+/// A particle with a picture, as an effect describes it.
+namespace particles
+
+struct Puff {
+    /// Which burst of which effect in the book it's from.
+    pub effect: u32
+    pub burst: u32
+    /// Which cell of the book it shows.
+    pub cell: u32
+    pub arc: Arc
+    pub born: f64
+    pub dies: f64
+    /// What chance has given it of what its burst allows.
+    priv strength: f32
+    priv colour: [f32; 3]
+    priv turn: f32
+    priv spin: f32
+}
+
+/// Where a particle comes from, and what its caller gives it.
+struct Origin {
+    pub place: vec.Vec3
+    pub velocity: vec.Vec3
+    /// Which ways are ahead, to the right and up.
+    pub axes: vec.Axes
+    pub time: f64
+}
+
+/// A new one of the burst that's there in the book. All that is random about it comes from `luck`.
+fn Puff.new<S: Surroundings>(
+    burst: effects.Burst, effect: u32, number: u32, origin: Origin, mut luck: std.rand.Rng, around: S
+) -> Puff {
+    let out = in_ball(mut luck)
+    let place = origin.place.add(burst.start.offset).add(burst.start.spread.times(out)).add(along(origin.axes, burst.start.ahead))
+    let velocity = origin.velocity.scale(burst.start.carried).add(burst.start.velocity).add(burst.start.velocity_spread.times(out))
+        .add(along(origin.axes, burst.start.velocity_ahead))
+    let (strength, mix) = (burst.look.strength.at(luck.unit_f32()), luck.unit_f32())
+    let seconds = burst.look.seconds.at(luck.unit_f32())
+    if burst.look.fading > 0.0 { seconds = std.f32.min(seconds, strength / burst.look.fading) }
+    // Something without a number or beyond any level never shows.
+    if !(place.add(velocity).length() < effects.FOREVER * 4.0) || strength <= 0.0 { seconds = 0.0 }
+    let arc = Arc { start: place, velocity, size: burst.look.size.at(luck.unit_f32()), began: origin.time }
+    if needs_eyes(burst.motion) && burst.form != .Beam {
+        arc.is_wet = around.is_water(place)
+        if burst.motion.home.has(arc.is_wet) { arc.look_ahead(burst.motion, around) } else { seconds = 0.0 }
+    }
+    Puff {
+        effect, burst: number, cell: burst.cells.first + luck.below(std.num.max(burst.cells.count.to_u64(), 1)).to_u32()
+        arc, born: origin.time, dies: origin.time + seconds.to_f64(), strength
+        colour: mixed(burst.look.colours[0], burst.look.colours[1], mix)
+        turn: burst.look.turn.at(luck.unit_f32()), spin: burst.look.spin.at(luck.unit_f32())
+    }
+}
+
+priv fn mixed(a: [f32; 3], b: [f32; 3], part: f32) -> [f32; 3] {
+    let colour = a
+    for i in 0..3 { colour[i] += (b[i] - a[i]) * part }
+    colour
+}
+
+/// So far ahead, to the right and up.
+priv fn along(axes: vec.Axes, way: vec.Vec3) -> vec.Vec3 {
+    axes.forward.scale(way.x).add(axes.right.scale(way.y)).add(axes.up.scale(way.z))
+}
+
+/// A place in a ball with the radius 1.
+priv fn in_ball(mut luck: std.rand.Rng) -> vec.Vec3 {
+    loop {
+        let place =
+            vec.vec3(luck.range_f32(-1.0, 1.0), luck.range_f32(-1.0, 1.0), luck.range_f32(-1.0, 1.0))
+        if place.dot(place) <= 1.0 { return place }
+    }
+}
+
+/// Lets it live up to a time, and says whether it still does.
+fn Puff.live<S: Surroundings>(mut p: Puff, burst: effects.Burst, time: f64, around: S) -> bool {
+    while p.arc.ends() <= time && p.arc.ends() < p.dies {
+        let .Some(next) = p.arc.next(burst, around) else { return false }
+        p.arc = next
+    }
+    time < p.dies
+}
+
+/// A corner of a picture in the level, and which part of the picture is there: how far across and how far down.
+@derive(Copy, Eq, Show)
+pub struct Corner {
+    pub place: vec.Vec3
+    pub s: f32
+    pub t: f32
+}
+
+/// How a particle with a picture looks by now.
+pub struct Sprite {
+    /// Which cell of the book has its picture.
+    pub cell: u32
+    /// Round about, starting with the left corner at the top.
+    pub corners: [Corner; 4]
+    /// Red, green and blue, 1 at their brightest.
+    pub colour: [f32; 3]
+    /// 1 shows it in full.
+    pub strength: f32
+    pub blend: effects.Blend
+}
+
+/// How it looks to an eye, or nothing if it isn't there yet.
+fn Puff.seen(p: Puff, burst: effects.Burst, area: [f32; 4], time: f64, eye: Eye) -> Option<Sprite> {
+    if time < p.born { return .None }
+    let (age, moved) = ((time - p.born).to_f32(), p.arc.age_at(time))
+    let place = if burst.form == .Beam { p.arc.start } else { p.arc.place(burst.motion, moved) }
+    // Right in front of the eye, one would hide all else.
+    if burst.form != .Beam && place.sub(eye.place).dot(eye.axes.forward) < NEAREST { return .None }
+    let size = p.arc.size_at(burst, moved)
+    let angle = p.turn + p.spin * age
+    let corners = match burst.form {
+        .Facing | .Mark => square(place, turned(eye.axes, angle, size, burst.look.stretch, true), area)
+        .Flat => square(
+            place, turned(axes_of(p.arc.velocity_at(burst.motion, moved)), angle, size, burst.look.stretch, false), area
+        )
+        .Streak(stretch) => {
+            let velocity = p.arc.velocity_at(burst.motion, moved)
+            let (way, speed) = velocity.to_direction_and_length()
+            let half = way.scale(std.f32.max(speed * stretch, size / 2.0))
+            strip(place.sub(half), place.add(half), size, eye.place, area)
+        }
+        .Beam => {
+            let (left, right) = (p.arc.start, p.arc.velocity)
+            let way = right.sub(left).to_direction_and_length().0
+            let repeats = burst.look.stretch / BEAM
+            strip(left, right, size, eye.place, [left.dot(way) * repeats, area[1], right.dot(way) * repeats, area[3]])
+        }
+    }
+    let strength = std.f32.clamp(p.strength - burst.look.fading * age, 0.0, 1.0)
+    .Some(Sprite { cell: p.cell, corners, colour: p.colour, strength, blend: burst.blend })
+}
+
+/// How close to the eye one can be, in units.
+priv const NEAREST: f32 = 4.0
+
+/// How long the picture of a beam is, in units.
+priv const BEAM: f32 = 64.0
+
+/// Who looks at the particles.
+@derive(Copy)
+pub struct Eye {
+    pub place: vec.Vec3
+    pub axes: vec.Axes
+}
+
+/// Which way half the width and half the height of a picture point that is turned by so many degrees.
+///
+/// A picture that faces the eye is upside down as soon as it's turned at all, as it is in DarkPlaces.
+priv fn turned(axes: vec.Axes, angle: f32, size: f32, stretch: f32, faces: bool) -> (vec.Vec3, vec.Vec3) {
+    let (width, height) = (axes.right.scale(size), axes.up.scale(size))
+    if angle == 0.0 { return (width.scale(stretch), height) }
+    let (sin, cos) = vec.sin_cos(angle)
+    let right = width.scale(cos * stretch).sub(height.scale(sin))
+    let up = if faces { width.scale(-sin).sub(height.scale(cos * stretch)) } else {
+        width.scale(sin).add(height.scale(cos * stretch))
+    }
+    (right, up)
+}
+
+/// The ways around something that goes there. Without a way of its own, it looks down, as in DarkPlaces.
+fn axes_of(way: vec.Vec3) -> vec.Axes { vec.Axes.from_forward(if way.is_zero() { vec.vec3(0.0, 0.0, -1.0) } else { way }) }
+
+priv fn square(middle: vec.Vec3, half: (vec.Vec3, vec.Vec3), area: [f32; 4]) -> [Corner; 4] {
+    let (left, right) = (middle.sub(half.0), middle.add(half.0))
+    [
+        Corner { place: left.add(half.1), s: area[0], t: area[1] }
+        Corner { place: right.add(half.1), s: area[2], t: area[1] }
+        Corner { place: right.sub(half.1), s: area[2], t: area[3] }
+        Corner { place: left.sub(half.1), s: area[0], t: area[3] }
+    ]
+}
+
+/// A strip from one place to another that shows its breadth to the eye. `half` is half of that.
+priv fn strip(from: vec.Vec3, to: vec.Vec3, half: f32, eye: vec.Vec3, area: [f32; 4]) -> [Corner; 4] {
+    let way = to.sub(from)
+    let (up, down) = (
+        way.cross(eye.sub(from)).normalized().scale(half), way.cross(eye.sub(to)).normalized().scale(half)
+    )
+    [
+        Corner { place: from.sub(up), s: area[0], t: area[1] }
+        Corner { place: to.sub(down), s: area[2], t: area[1] }
+        Corner { place: to.add(down), s: area[2], t: area[3] }
+        Corner { place: from.add(up), s: area[0], t: area[3] }
+    ]
+}

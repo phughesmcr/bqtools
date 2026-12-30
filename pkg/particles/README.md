@@ -28,10 +28,33 @@ The numbers and the colours are Quake's. There can be 8192 at once, four times a
 
 `Particles.for_hexen(seed)` is for Hexen II, whose particles have ways to move of their own, and 256 more colours, which you see through. `burst` takes the number by which a program names a way. There are also `rain`, `snow`, `shake` for an earthquake's dust, `pull_in` for a vortex, and `darken`.
 
+## Effects of a mod
+
+A `Cloud` plays what a file of a mod describes: see [effects](../effects/README.md). Its particles have pictures.
+
+```text
+let cloud = particles.Cloud.new(book, seed)
+cloud.set_off(effect, particles.Call.at(place, velocity, 1.0), around)   // a program calls an effect
+cloud.advance(seconds, around)                                           // time passes
+cloud.follow(effect, mut wake, place, seconds, around)                   // a thing with an effect goes on
+cloud.each(eye) { sprite => … }                                          // four corners, a cell of the book, a colour
+cloud.each_light { lamp => … }
+```
+
+`around` says where walls and water are: whoever has a level implements `Surroundings` for it. Each particle looks ahead in steps of a twentieth of a second of its own age, and only if its effect makes a difference between walls, water and air. So this doesn't depend on the frames either, and costs the same however many there are.
+
+A thing that flies or burns has a `Wake`. It counts how far and how long the thing has gone, and the particles for each unit and each second are always the same ones.
+
+There can be 8192 of these at once too, besides the others.
+
 ## Differences
 
 - **The number of frames a second changes nothing.** A particle keeps how it started, and its age says where it is. Quake and FTEQW move it a little in every frame, so a spark flies further on a slow computer.
 - **The same seed gives the same particles.**
 - **Smoke and the parts of an explosion live until their last colour has faded.** FTEQW keeps them for 2 and 5 seconds, though nobody sees them by then.
+- **A mod's effects do the same at any speed.** DarkPlaces moves them in every frame, and has more of them come from a thing on a faster computer.
+- **Of an effect with a third of a particle, one comes in three calls on average.** DarkPlaces has it come in every third.
+- **What lies on the floor stays there or slides.** In DarkPlaces it hops a little in every frame.
+- **An effect's marks on walls (`type decal`) don't show yet.**
 - **A particle can fade before it's gone.** `vigour` says how much of it is left. In Quake they are there in full until they vanish.
 - **Hexen II's snow keeps its size, falls straight, and is gone when it's down.** In the original its flakes sway, some are larger, and they lie on the floor for a moment.
