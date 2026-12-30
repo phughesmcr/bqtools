@@ -4,7 +4,7 @@ Points, directions and angles as Quake counts them, and boxes along the axes. Ev
 
 ```text
 let way = target.sub(eye)
-let (direction, length) = way.split()          // the engine's `VectorNormalize`, which gives both
+let (direction, length) = way.to_direction_and_length()    // the engine's `VectorNormalize`, which gives both
 let axes = vec.Axes.from_angles(way.to_angles())    // what's ahead, to the right and above
 let body = vec.Bounds.upright(16.0, -24.0, 32.0).moved(origin)
 body.touches(door)                             // whether two boxes meet

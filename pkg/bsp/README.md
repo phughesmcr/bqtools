@@ -3,7 +3,7 @@
 The formats of levels for Quake, Quake 64, Hexen II, Half-Life and Quake II. It takes bytes and gives bytes, and never touches a file.
 
 ```text
-let level = bsp.Level.from_bytes(bytes)?    // every table, as lists to read or change
+let level = bsp.Level.from_bytes(bytes)?    // every lump, as lists to read or change
 for entity in bsp.read_entities(level.entity_text()).list {
     entity.get("_color")                    // the value of a key, or `None`
     bsp.read_vec3(entity.get("origin") ?? [])    // its first three numbers, with 0 for those that are missing
@@ -21,9 +21,9 @@ bsp.with_external_vis(bytes, vis, "e1m1")   // the file with the visibility from
 level.to_bytes(level.game.format())?        // fails with `TooBig` if the format has no room for it
 
 let file = bsp.File.from_bytes(bytes)?      // or only what you need: this borrows the bytes
-file.models()?                              // reads one table
+file.models()?                              // reads one lump
 file.node(i)?                               // reads one node, and `clip_node` one clip node
-file.table(.Visibility)                     // a table's bytes, without a copy
+file.table(.Visibility)                     // a lump's bytes, without a copy
 file.block("RGBLIGHTING")                   // what a later tool added, if it's there
 bsp.entities_place { start, size => .. }    // where the entities are, for whoever reads only parts of a file
 ```
@@ -46,7 +46,7 @@ The levels of Blue Shift, an add-on for Half-Life, have their planes where the e
 
 The re-release has the levels of Quake 64 as an add-on. They are Quake's but for light and textures, and those become Quake's as they are read:
 
-- The colours of the light are in the block `RGBLIGHTING`, and `level.light` has the brightest of the three.
+- The colours of the light are in the extra lump `RGBLIGHTING`, and `level.light` has the brightest of the three.
 - A texture has as many texels as it counts, each repeated so often. With `gl_texturemode` as it is at the start, that looks the same. With a mode that blends the nearest texels, the picture is a little sharper than in other engines.
 - The two layers of a sky lie side by side. The front one has no holes but is half see-through, and `Textures.has_thin_clouds` says so.
 
@@ -62,7 +62,7 @@ A `Level` is the same for every game, and `level.game` says whose numbers it has
 
 A damaged file is refused. A node's children have to come after it, which FTEQW doesn't ask for, so no tree goes round in circles. Real levels pass, as compilers number the parents first.
 
-Faces can share their edges, as a few do in two levels of Arcane Dimensions. If all of them together have more than twice as many as the level, it's damaged. In Quake II, so is one with a leaf in a cluster that the visibility table doesn't have.
+Faces can share their edges, as a few do in two levels of Arcane Dimensions. If all of them together have more than twice as many as the level, it's damaged. In Quake II, so is one with a leaf in a cluster that the visibility lump doesn't have.
 
 Two parents can still share a child. In a damaged file, 60 nodes are enough for more ways down than a program can ever walk. Going down to one point is always quick, but count your steps if you go down both sides of every node in a level that you don't trust.
 
@@ -74,25 +74,25 @@ What `entities_text` writes reads back the same, without the old spaces and comm
 
 ## Textures
 
-Quake II's levels have no table of textures. Here `level.textures` has each name once, without a picture, and a `TexInfo` has its number as in the other games.
+Quake II's levels have no lump of textures. Here `level.textures` has each name once, without a picture, and a `TexInfo` has its number as in the other games.
 
-A missing texture doesn't make a level damaged, since some of Quake's own have them, and neither does a number that no texture has. `Textures.get` returns `None` for both, and for a texture whose pictures run past the end of the table, and the caller decides what to draw. FTEQW draws a chequered picture for a missing texture, and one of the others for a number that is too high.
+A missing texture doesn't make a level damaged, since some of Quake's own have them, and neither does a number that no texture has. `Textures.get` returns `None` for both, and for a texture whose pictures run past the end of the lump, and the caller decides what to draw. FTEQW draws a chequered picture for a missing texture, and one of the others for a number that is too high.
 
-Half-Life's textures have a `palette` of 256 colours each. What some tools put after the pictures of a texture, such as a picture in more colours, stays in the table, but `Textures.get` doesn't show it, and `Textures.from_list` makes a new table without it.
+Half-Life's textures have a `palette` of 256 colours each. What some tools put after the pictures of a texture, such as a picture in more colours, stays in the lump, but `Textures.get` doesn't show it, and `Textures.from_list` makes a new lump without it.
 
 ## Light
 
 A face has a grid of samples over its texture. Its size isn't in the file: every engine works it out from the face's edges. `light_map` does that as FTEQW does.
 
-The samples are 16 texels apart, unless the level has blocks for finer grids: `LMSHIFT`, or the later `DECOUPLED_LM`, whose `axes` say where a grid lies. `LMOFFSET` and `LMSTYLE` say where the samples start and what styles they have. `Level.lit_face` gives the face as these blocks have it, so use that for `samples`. The world's setting `lightmap_scale`, which FTEQW knows, isn't read.
+The samples are 16 texels apart, unless the level has extra lumps for finer grids: `LMSHIFT`, or the later `DECOUPLED_LM`, whose `axes` say where a grid lies. `LMOFFSET` and `LMSTYLE` say where the samples start and what styles they have. `Level.lit_face` gives the face as these extra lumps have it, so use that for `samples`. The world's setting `lightmap_scale`, which FTEQW knows, isn't read.
 
-A sample is one byte in Quake and Hexen II, and three in Half-Life and Quake II, for red, green and blue: `Game.sample_bytes` says how many. A level can also have the block `RGBLIGHTING` and no other light. `light_size` and `samples_start` count its samples too, and `samples` has none.
+A sample is one byte in Quake and Hexen II, and three in Half-Life and Quake II, for red, green and blue: `Game.sample_bytes` says how many. A level can also have the extra lump `RGBLIGHTING` and no other light. `light_size` and `samples_start` count its samples too, and `samples` has none.
 
 `read_lit` takes version 1 of `.lit` files, with a byte for each colour, and leaves the colours as they are. FTEQW knows two more versions, and makes each colour as bright as the level's own sample there.
 
 `light_map`, `samples`, `Textures.get` and `unpack_row` allocate nothing, so you can call them while you draw.
 
-## Wishes
+## Extended texinfo
 
 A mapper can ask for something on a single brush, such as no shadow, a least light or smooth edges. The compiler merges such brushes into the world, and a level has no place to say which faces were theirs. So ericw-tools' `qbsp` puts a file beside the level, `NAME.texinfo.json`, with an entry for each of the level's `tex_infos`:
 
@@ -103,21 +103,21 @@ A mapper can ask for something on a single brush, such as no shadow, a least lig
 }
 ```
 
-`read_wishes` and `wishes_text` read and write that form, so the tools here and ericw's can light each other's levels. [wishes.blood](wishes.blood) lists the keys, and others are skipped. A file with more or fewer entries than `tex_infos` is refused, as it's for another level or an older one of the same name.
+`read_wishes` and `wishes_text` read and write that form, so the tools here and ericw's can light each other's levels. [extended_tex_info.blood](extended_tex_info.blood) lists the keys, and others are skipped. A file with more or fewer entries than `tex_infos` is refused, as it's for another level or an older one of the same name.
 
 ## Writing
 
-A level that is read and written again has the same tables, though not always the same bytes: gaps between the tables and bytes after the last one aren't kept.
+A level that is read and written again has the same lumps, though not always the same bytes: gaps between the lumps and bytes after the last one aren't kept.
 
-The old formats have 16 bits for most numbers. Writing a level that needs more fails and names the table or the block, and `Format.wider` names the format with more room, if the game has one. Only `BSP2` and Qbism's format have fractions in the bounds of nodes and leaves. In the others the bounds grow to the next whole number.
+The old formats have 16 bits for most numbers. Writing a level that needs more fails and names the lump or the extra lump, and `Format.wider` names the format with more room, if the game has one. Only `BSP2` and Qbism's format have fractions in the bounds of nodes and leaves. In the others the bounds grow to the next whole number.
 
-## Blocks
+## Extra lumps
 
-The blocks that later tools put after the tables, called BSPX, are kept as they are. If you change the faces or the light, take the blocks that go with them out of `level.blocks`. A damaged list of blocks counts as none, as in FTEQW. So does one of more than 64 blocks, or one whose blocks are larger together than the file.
+The extra lumps that later tools put after the lumps, called BSPX, are kept as they are. If you change the faces or the light, take the extra lumps that go with them out of `level.blocks`. A damaged list of extra lumps counts as none, as in FTEQW. So does one of more than 64 extra lumps, or one whose extra lumps are larger together than the file.
 
-Any block can be read as bytes. For these there is more:
+Any extra lump can be read as bytes. For these there is more:
 
-| Block | How to read it |
+| Extra lump | How to read it |
 |---|---|
 | `DECOUPLED_LM`, `LMSHIFT`, `LMOFFSET`, `LMSTYLE` | `light_map` and `lit_face` |
 | `LIGHTGRID_OCTREE`, `BRUSHLIST` | A type for each |

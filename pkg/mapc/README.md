@@ -50,7 +50,7 @@ In Quake II, anything collides with the brushes themselves, so a level has all o
 
 A `func_areaportal` is a door between two areas. The entity stays in the level, with its number as `style`.
 
-Some engines collide with the brushes in the other games too, if the level has an extra table of them. `brush_list` makes it.
+Some engines collide with the brushes in the other games too, if the level has an extra lump of them. `brush_list` makes it.
 
 ## A tree
 
@@ -160,7 +160,7 @@ Where two sides are at the same place, the one that's later in the map is drawn.
 
 ## The level
 
-`level` makes the tables. If one is too large for Quake's own format, [bsp](../bsp/README.md) can write the level as BSP2. These are 55 maps of [LibreQuake](https://github.com/lavenderdotpet/LibreQuake) 0.09 added up, next to ericw-tools 2.0.0-alpha11:
+`level` makes the lumps. If one is too large for Quake's own format, [bsp](../bsp/README.md) can write the level as BSP2. These are 55 maps of [LibreQuake](https://github.com/lavenderdotpet/LibreQuake) 0.09 added up, next to ericw-tools 2.0.0-alpha11:
 
 | | `mapc` | ericw-tools |
 |---|---|---|
@@ -177,7 +177,7 @@ Where two sides are at the same place, the one that's later in the map is drawn.
 
 They're those in `dm` and `e0` to `e4` of its `lq1/maps/src`, with `start`, `start_e0` and `lq_end`, without their textures. The times are those of [bqbsp](../../apps/bqbsp/README.md) and ericw's `qbsp` on all 12 cores of an M4 Pro, on 27 December 2026. Each is the better of two. We built ericw-tools from its source for this computer. The one to download for macOS is made for Intel processors, and the computer has to translate it: it took 118 s.
 
-Keys such as `_phong`, `_minlight` or `_shadow` on a `func_detail` ask something of its light. The entity is gone from the level, so `wishes` has them, for [light](../../docs/mapping/surfaces.md#doors-details-and-the-world).
+Keys such as `_phong`, `_minlight` or `_shadow` on a `func_detail` ask something of its light. The entity is gone from the level, so `made.wishes` has that, for [light](../../docs/mapping/surfaces.md#doors-details-and-the-world).
 
 ## Trees to collide with
 

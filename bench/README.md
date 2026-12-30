@@ -72,7 +72,7 @@ If you have [FTEQW](https://github.com/fte-team/fteqw)'s server or [mvdsv](https
 ./bqbench games ~/quake --fteqw ./fteqw-sv --mvdsv ./mvdsv --qwprogs qwprogs.dat
 ```
 
-It starts each on this computer only, in a temporary folder with a copy of `id1`, and stops it at the end. FTEQW gets one visit with QuakeWorld's protocol and one with Quake's. Every packet is held back for 50 ms, as on the way to a server far off. The player has to get in and move, and at least 85% of the places where the server puts them have to be within 2 units of where our side had foretold. `-k servers` leaves the levels out.
+It starts each on this computer only, in a temporary folder with a copy of `id1`, and stops it at the end. FTEQW is joined once with QuakeWorld's protocol and once with Quake's. Every packet is held back for 50 ms, as on the way to a server far off. The player has to get in and move, and at least 85% of the places where the server puts them have to be within 2 units of where our side had foretold. `-k servers` leaves the levels out.
 
 ## What its tests do
 

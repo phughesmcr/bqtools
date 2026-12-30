@@ -58,7 +58,7 @@ The light of all lamps is added up, and then multiplied by [the world's `_range`
 
 ## What a level can have besides
 
-`Options` says what else goes into a level, such as finer samples or the light of the air. [bqlight](../../docs/reference/bqlight.md#more-for-some-engines) lists the blocks for that, and which engines read them. It also takes what isn't in the level: `pictures` and `palette` for the colours of walls, `glows` for Half-Life's textures that shine, and `wishes` for what single brushes ask for, as [bsp](../bsp/README.md#wishes) reads it. `find_warnings` says which keys do nothing.
+`Options` says what else goes into a level, such as finer samples or the light of the air. [bqlight](../../docs/reference/bqlight.md#more-for-some-engines) lists the extra lumps for that, and which engines read them. It also takes what isn't in the level: `pictures` and `palette` for the colours of walls, `glows` for Half-Life's textures that shine, and `wishes` for what single brushes ask for, as [bsp](../bsp/README.md#extended-texinfo) reads it. `find_warnings` says which keys do nothing.
 
 ## Big levels
 

@@ -1,6 +1,6 @@
 # vis
 
-Works out which parts of a level can be seen from which. Engines draw and send only what this table says, so what it leaves out by mistake is a hole in the world. [bqvis](../../apps/bqvis/README.md) is the command around it. It works for Quake, Hexen II, Half-Life and Quake II, and never touches a file. You bring the level, as [bsp](../bsp/README.md) has it.
+Works out which parts of a level can be seen from which. Engines draw and send only what a level says can be seen, so what it leaves out by mistake is a hole in the world. [bqvis](../../apps/bqvis/README.md) is the command around it. It works for Quake, Hexen II, Half-Life and Quake II, and never touches a file. You bring the level, as [bsp](../bsp/README.md) has it.
 
 ```text
 let openings = bsp.Portals.from_prt(prt)?          // the openings between the level's leaves, from a `.prt` file
@@ -21,7 +21,7 @@ vis.set_ambient(mut level, [], [])                 // and with it, where water a
 vis.hear_again(mut level)?                         // the same for all sounds in Quake II, which `store` does too
 
 vis.find_roughly(openings)                         // a much quicker answer that has too much in it
-vis.find_refused(level, .Clear, 200000, 1)?        // looks for mistakes in the table of any level
+vis.find_refused(level, .Clear, 200000, 1)?        // looks for mistakes in the visibility of any level
 ```
 
 It uses every core, and the answer is the same on any number of them. You can stop after any step: what isn't worked out by then keeps its rough answer, which never leaves anything out.
@@ -37,7 +37,7 @@ A level's tree cuts its space into leaves. Where two of them touch there is an o
 
 The corners in a `.prt` file are rounded. `fit` moves each opening onto the plane in the tree that it was cut from. It refuses the file if more than one opening in a hundred doesn't fit, as it's of another level then.
 
-For Quake II there's a second table, for what can be heard. `store` writes that too: from a cluster you hear all that can be seen from any cluster that it sees.
+For Quake II there are also rows for what can be heard. `store` writes that too: from a cluster you hear all that can be seen from any cluster that it sees.
 
 ## How thick sight is
 
@@ -113,21 +113,21 @@ ericw-tools finds up to 7 in a hundred more leaves to see in the first four, and
 
 ## Water and wind
 
-Each leaf also says how loud water, sky, slime and lava are there. `set_ambient` takes that from the table: 255 where a wall with such a texture can be seen, and 0 elsewhere, as in Quake's own levels. A wall with `_noambient` can be seen, but not heard. Quake II's levels have no such numbers.
+Each leaf also says how loud water, sky, slime and lava are there. `set_ambient` takes that from the visibility: 255 where a wall with such a texture can be seen, and 0 elsewhere, as in Quake's own levels. A wall with `_noambient` can be seen, but not heard. Quake II's levels have no such numbers.
 
 ## Differences
 
 - **How small a gap can be.** id's `vis` takes everything within 0.1 units of a plane as being on it. That lets it see past corners, and loses small openings. Here it's a hair, as above.
-- **Both ways.** Two leaves see each other or neither does. id's tables have pairs that count one way only.
+- **Both ways.** Two leaves see each other or neither does. id's visibility has pairs that count one way only.
 - **The same answer every time.** In id's `vis` it depends on which opening happens to be done first.
 - **Without a `.prt` file** it still works, as above.
 - **All that can be heard.** In Quake II's levels, ericw-tools leaves out the clusters after the last whole 64.
 - **The end of sight.** `end_after` takes out each pair of clusters whose boxes are too far apart, both ways. With `-visdist`, ericw-tools compares how far two openings are apart.
 
-So the average leaf sees a little less here than in id's tables, 116.8 others and not 117.5 in e1m1. Random lines between the pairs that only id's tables have found no way through.
+So the average leaf sees a little less here than with id's visibility, 116.8 others and not 117.5 in e1m1. Random lines between the pairs that only id's has found no way through.
 
 ## Is it right?
 
-`find_refused` checks the table of any level, whichever tool made it. It draws straight lines at random and follows them through the level's tree. If a line gets from one leaf to another, the table has to say that they see each other.
+`find_refused` checks the visibility of any level, whichever tool made it. It draws straight lines at random and follows them through the level's tree. If a line gets from one leaf to another, the visibility has to say that they see each other.
 
-A million such lines through each of Quake's 38 levels found nothing that is missing here. In the first three levels of Quake II's demo, lines get through between 71, 35 and 129 pairs of clusters that id's own table hides from each other.
+A million such lines through each of Quake's 38 levels found nothing that is missing here. In the first three levels of Quake II's demo, lines get through between 71, 35 and 129 pairs of clusters that id's own visibility hides from each other.
