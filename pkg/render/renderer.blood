@@ -84,7 +84,7 @@ pub fn Renderer.new(world: World) -> Renderer {
 ///
 /// A camera that makes no sense, with a NaN for example, sees nothing.
 pub fn Renderer.draw(mut r: Renderer, world: World, scene: Scene, mut to: Picture) needs { std.tasks.Tasks } {
-    make_plan(mut r, world, scene, to.width, to.height)
+    make_plan(mut r, world, scene, to.size())
     to.forget()
     r.colour_stale(world, mut to)
 }
@@ -94,9 +94,9 @@ pub fn Renderer.draw(mut r: Renderer, world: World, scene: Scene, mut to: Pictur
 ///
 /// Two renderers can't take turns with one picture.
 pub fn Renderer.renew(mut r: Renderer, world: World, scene: Scene, mut to: Picture) -> bool needs { std.tasks.Tasks } {
-    make_plan(mut r, world, scene, to.width, to.height)
+    make_plan(mut r, world, scene, to.size())
     if to.drawing == .Some(r.drawing) {
-        r.plan.find_changes(r.last, world, to.width, to.height, mut to.stale)
+        r.plan.find_changes(r.last, world, to.size(), mut to.stale)
     } else {
         to.forget()
     }
@@ -127,12 +127,12 @@ priv fn Renderer.colour_stale(mut r: Renderer, world: World, mut to: Picture) ne
 }
 
 /// Finds out what is in a picture of this size.
-priv fn make_plan(mut r: Renderer, world: World, scene: Scene, width: u64, height: u64) {
+priv fn make_plan(mut r: Renderer, world: World, scene: Scene, size: Size) {
     r.keep_up(world)
     std.mem.swap(mut r.plan, mut r.last)
-    let flow_time = scene.flow_time ?? scene.time
+    let flow_time = scene.flowed()
     r.plan.start(flow_time, scene)
-    let view = View.new(scene.camera, width, height)
+    let view = View.new(scene.camera, size)
     if !view.is_sound() || world.level.models.is_empty() { return }
     r.sight.look_from(world, leaf_at(world.level, view.start()))
     r.light.start(flow_time, scene.light_styles, scene.has_steady_light)
@@ -140,24 +140,26 @@ priv fn make_plan(mut r: Renderer, world: World, scene: Scene, width: u64, heigh
     r.plan.haze = scene.fog.seen_from(view)
     r.liquids = scene.liquids.where_clear(world.clear)
     r.walk.start(scene.camera.eye)
-    r.add_level(world, scene.camera.eye, scene.shows_level, view, height)
+    let shot = Shot { world, scene, view: move view }
+    r.add_level(shot)
     for thing in scene.things {
         match thing.shape {
-            .Brushes(i) => r.add_part(world, i, thing, scene.lamps, view, height)
-            .Model(i) => add_figure(mut r, world, i, thing, scene, view, height)
-            .Sprite(i) => add_sprite(mut r, world, i, thing, view, height)
+            .Brushes(i) => r.add_part(shot, i, thing)
+            .Model(i) => add_figure(mut r, shot, i, thing)
+            .Sprite(i) => add_sprite(mut r, shot, i, thing)
         }
     }
-    r.add_sheets(world, scene.sheets, view, height)
+    r.add_sheets(shot)
     r.plan.veils.sort_unstable_by { a, b => a.compare(b) }
-    for speck in scene.specks { r.add_speck(world, speck, view, width, height) }
+    for speck in scene.specks { r.add_speck(shot, speck) }
     // Among the veils, those behind come first.
     if !r.plan.veils.is_empty() { r.plan.discs.sort_by { a, b => b.order.cmp(a.order) } }
 }
 
 /// Goes through the tree with what is on the eye's side of each plane first. So most of what is hidden comes after what
 /// hides it, and costs little. A level that doesn't show still says what comes first.
-priv fn Renderer.add_level(mut r: Renderer, world: World, eye: vec.Vec3, is_shown: bool, view: View, height: u64) {
+priv fn Renderer.add_level(mut r: Renderer, shot: Shot) {
+    let Shot { world, scene, view } = shot
     r.plan.look(view.clone())
     r.ahead.clear()
     r.ahead.push(.Enter(world.level.models[0].root))
@@ -168,7 +170,7 @@ priv fn Renderer.add_level(mut r: Renderer, world: World, eye: vec.Vec3, is_show
             .Enter(.Node(i)) => {
                 let node = world.level.nodes[i.to_u64()]
                 if !r.sight.nodes[i.to_u64()] || !view.may_show(node.low, node.high) { continue }
-                let is_front = height_above(world.level.planes[node.plane.to_u64()], eye) >= 0.0
+                let is_front = height_above(world.level.planes[node.plane.to_u64()], scene.camera.eye) >= 0.0
                 r.ahead.push(.Enter(if is_front { node.back } else { node.front }))
                 r.ahead.push(.Draw(i))
                 r.ahead.push(.Enter(if is_front { node.front } else { node.back }))
@@ -176,9 +178,9 @@ priv fn Renderer.add_level(mut r: Renderer, world: World, eye: vec.Vec3, is_show
             .Draw(i) => {
                 let node = world.level.nodes[i.to_u64()]
                 let group = Group { is_level: true, order: r.walk.pass(i.to_u64()) }
-                if !is_shown { continue }
+                if !scene.shows_level { continue }
                 for f in node.first_face..node.first_face + node.face_count {
-                    if r.sight.faces[f.to_u64()] { r.add_face(stock, f.to_u64(), group, view, height) }
+                    if r.sight.faces[f.to_u64()] { r.add_face(stock, f.to_u64(), group, view) }
                 }
             }
         }
@@ -186,23 +188,24 @@ priv fn Renderer.add_level(mut r: Renderer, world: World, eye: vec.Vec3, is_show
 }
 
 /// Adds a door, a lift or a button.
-priv fn Renderer.add_part(mut r: Renderer, world: World, i: u32, thing: Thing, lamps: [Lamp], eye: View, height: u64) {
+priv fn Renderer.add_part(mut r: Renderer, shot: Shot, i: u32, thing: Thing) {
+    let Shot { world, scene, view: eye } = shot
     let .Some((half, part)) = world.part(i) else { return }
     let view = eye.relative_to(thing.place, thing.angles, thing.scale.to_f64())
     if !view.is_sound() || !view.may_show(part.low, part.high) { return }
     r.plan.look(view.clone())
-    r.light.set_lamps(lamps, thing.place, thing.angles, thing.scale)
+    r.light.set_lamps(scene.lamps, thing.place, thing.angles, thing.scale)
     let order = r.walk.order_of(world.level, thing.place_of(part.low.add(part.high).scale(0.5)))
     let own_light = r.own_light(thing).map { move light => r.light.even(light) }
     let group = Group {
         is_level: false, is_pressed: thing.frame != 0, strength: thing.strength, adds: thing.adds, order, own_light
     }
     let stock = world.stock(half)
-    for f in part.first_face..part.first_face + part.face_count { r.add_face(stock, f.to_u64(), group, view, height) }
+    for f in part.first_face..part.first_face + part.face_count { r.add_face(stock, f.to_u64(), group, view) }
 }
 
 /// Adds a face to the plan, if any of it can be seen from the front.
-priv fn Renderer.add_face(mut r: Renderer, stock: Stock, i: u64, group: Group, view: View, height: u64) {
+priv fn Renderer.add_face(mut r: Renderer, stock: Stock, i: u64, group: Group, view: View) {
     let face = stock.faces[i]
     let above = face.normal.dot(view.eye) - face.dist
     if !(above > 0.0) { return }
@@ -210,7 +213,7 @@ priv fn Renderer.add_face(mut r: Renderer, stock: Stock, i: u64, group: Group, v
     let strength = group.strength ?? own.strength_among(r.liquids)
     if !(strength > 0.0) { return }
     let first = face.first_corner.to_u64()
-    let is_in = r.plan.outline(view, height, face.corner_count.to_u64()) { n =>
+    let is_in = r.plan.outline(view, face.corner_count.to_u64()) { n =>
         view.from_eye(stock.corners[first + n])
     }
     if !is_in { return }
