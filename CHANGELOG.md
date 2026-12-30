@@ -6,7 +6,7 @@ What each version brings, for those who use it. The text of a version is also th
 
 **For players.**
 
-- On a lift of somebody else's server, your feet stay on it. On one at 40 units a second, you sank in by 3.5 units on the way up and hung as far above it on the way down, and by more on a faster one.
+- On a lift of somebody else's server, your feet stay on it. On one at 40 units a second, you sank in by 3.5 units on the way up and hung as far above it on the way down, and on one at 150 by up to 12.
 - The game no longer stands still for good if you go to another level while it looks up the addresses of several servers.
 - A recording of a whole QuakeWorld game (`.mvd`) goes on after a gap, and also if it starts in the middle of a level.
 - When the processor draws the level, as it usually does on Linux, a picture in it that a mod's program makes anew shows at once.
