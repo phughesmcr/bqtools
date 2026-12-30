@@ -46,13 +46,15 @@ A key moves the player in the next picture, on every server. `act` works out whe
 
 A QuakeWorld server says which packet it had taken when the player was where. A server of Quake's protocol says only where the player was. Other engines wait there, or guess from the ping. This is what `Foresight` does:
 
-- **It asks for a receipt.** What has to arrive gets one in this protocol, and an empty message counts too. So every server tells in which of its frames a packet got there.
+- **It asks for a receipt.** What has to arrive gets one in this protocol, even if it came before. So every server tells in which of its frames a packet got there.
 - **It tries the moves from about that time**, and takes the one that leads to where the server says the player is.
 - **From there it works out the server's next frames**, with the moves that are still on their way. [movement](../movement/README.md) knows how.
 - **It steps back when too little comes true.** That's so if a mod moves players itself. The player then moves as late as without it, until it fits again.
 - **It goes by the server's gravity and top speed**, as on `e1m8`. Our server says both, and others tell whoever asks for their rules. If one doesn't answer, the player's next jump tells the gravity.
 - **Whoever stands on a lift stays on it** as it shows.
 - **It works after days on one level too.** Quake sends the time as a number of 32 bits, which is only good for a 64th of a second by then. `FineClock` tells what's in between.
+
+Quake's players say each weapon key in one packet, and if that gets lost, so does the key. `QuakeLink` says a key again in every move until its receipt comes, each time with what the player does by then. The server takes the first of these that gets there. A second key waits for the first one's receipt, because a server that hears two in one frame knows only the last.
 
 This is what a test of ours measures between our own programs, at 144 pictures a second, with a player who runs, turns, jumps and stops. "Lost" is 5% each way, with 10 ms of jitter at 100 ms and 20 ms at 200 ms.
 
