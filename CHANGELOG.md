@@ -22,16 +22,36 @@ What each version brings, for those who use it. The text of a version is also th
 **For players.**
 
 - `bqterm`, which played in a terminal, is gone. [bqagent](docs/reference/bqagent.md) takes its place for agents and tests, and [0.1.2](https://github.com/phughesmcr/bqtools/releases/tag/v0.1.2) still has it.
-- `port 127.0.0.1` hosts a game that only programs on this computer can join, and `port 127.0.0.1:26005` does so on another port. Without the port, the address was ignored and the game open to your whole network. What's no port or address is refused now.
 - The console says a fault in a mod once in each level. Two in turn filled it.
 - The levels of Quake 64, an add-on of the re-release, can be played. All 32 were loaded and walked in for a few seconds, and none was played to its end.
 - A `.vis` file beside a level says what can be seen from where, as in other engines. With one from VisPatch, `r_wateralpha` works in levels that were made without see-through water. [`external_vis 0`](docs/playing/picture.md) goes without.
-- [You move at once](docs/playing/with-others.md#join-a-game) on servers of Quake's own protocol too, and in Hexen II. At 100 ms there and back, a key moved the player after 12 ms and not after about 130. Your own jump sounds at once too, there and on servers of QuakeWorld. `cl_nopred 1` waits for the server as before.
-- Other players move more evenly, also when packets come late or get lost.
-- `sv_antilag` also counts for players of Quake's own protocol, so that their shots hit what they saw.
-- Players can [`pause`](docs/playing/server.md#while-it-runs) a game on a server. `pausable 0` forbids it.
+- [You move at once](docs/playing/with-others.md#join-a-game) on servers of Quake's own protocol too, and in Hexen II. At 100 ms there and back, a key moved the player after 12 ms and not after about 130. Levels with a gravity of their own, such as `e1m8`, are no exception. Your own jump sounds at once too, there and on servers of QuakeWorld. `cl_nopred 1` waits for the server as before.
+- Other players move more evenly, also when packets come late or get lost. Once a hold-up is over, you see the present at once.
+- A weapon key no longer gets lost with a packet on Quake's own servers.
+- The screen says when a server has been silent for two seconds. If one refuses your copy of a level, the console names the file.
+- [Files from a server](docs/playing/with-others.md#missing-files) only count while you're on that server, so they change neither your own levels nor those of other servers. If a server has a newer version of a level that it gave you, that one comes. The old folder `downloads` isn't read any more.
+- `cl_downloads_mb` limits what the files from all servers take on your disk, 4096 MB at first. The console says when there's no more room, and where the files are.
+- A mistyped `password` or `rcon_password` no longer goes to the server.
+- A mod's program can only read the kinds of files that games have. So it can't read a console's log, which can have your password in it.
+- On servers of FTEQW, you stay connected when the game names a model or a sound late, or shows particles of its own. You hear such a sound, but don't see such a model or such particles yet.
+- QuakeWorld recordings of protocol 24 and 25 play, and so do recordings whose clock leaps.
 - In a deathmatch, those with about as many frags as you are listed beside the status bar, as in Quake.
 - [`r_viewmodel_quake 1`](docs/playing/picture.md) holds your weapon where Quake did.
+
+**For those who host a game.**
+
+- `port 127.0.0.1` hosts a game that only programs on this computer can join, and `port 127.0.0.1:26005` does so on another port. Without the port, the address was ignored and the game open to your whole network. What's no port or address is refused now.
+- `sv_antilag` also counts for players of Quake's own protocol, so that their shots hit what they saw. And no player can pick the moment that suits a shot best any more.
+- Players can [`pause`](docs/playing/server.md#while-it-runs) a game on a server, but not a deathmatch. `pausable 1` allows it there too, and `pausable 0` forbids it everywhere.
+- With [`spectator_delay 10`](docs/playing/server.md#while-it-runs), those who watch a deathmatch see it ten seconds later, so nobody can follow an opponent on a second machine.
+- The server only tells a player of sounds, sparks and flashes that the player could notice. So a changed game can't show where everyone is by their sounds.
+- Players of Quake's own protocol get fewer frames if their line can't take all of them, and no longer fall ever further behind. That was tried in a simulation, not on a real slow line.
+- Whoever hasn't loaded a level after five minutes loses the place to others, but not while files still come from the server. Whoever was getting a file when the level changed gets into the next one.
+- A teleporter's turn holds, also when a packet gets lost.
+- A level with a long list of sounds or models no longer loses some of their names.
+- Nobody can have a name that looks like a message, or one that somebody else has, watchers included. Everyone hears of a new name by `setinfo name`, and new names and pauses count as talk, so nobody can fill the screens of others with them.
+- Passwords stay out of the server's log.
+- Strangers can do less from made-up addresses. The number that they would have to guess has 56 secret bits instead of 32, each address gets only so many answers to requests to join, and no single packet can silence a player.
 
 **For mappers.**
 
@@ -49,6 +69,8 @@ What each version brings, for those who use it. The text of a version is also th
 - [agent](pkg/agent/README.md) is what `bqagent` is made of.
 - [wayfinder](pkg/wayfinder/README.md) finds a way for a player through any level, with nothing but the level's file.
 - [chart](pkg/chart/README.md) has the `Canvas` that `bqagent` draws its map on, for maps of your own.
+- `net.Host.new` takes a `net.Settings` with all that you choose for a server, apart from how its game goes. `words.next` returns a view instead of a copy, and `Host.send` only borrows its message.
+- `engine.SaveFolder.for_server` has a folder for each server, and `keep_download` puts a file there in the place of an older one. `Game.use_downloads` says whose files count.
 - An app that sets `is_repeatable` in its `play.App` gets the same game from the same input every time. `vm.fingerprint()` tells two states of a game apart by a number, which is the same again after a save is loaded.
 
 **On Windows.**
