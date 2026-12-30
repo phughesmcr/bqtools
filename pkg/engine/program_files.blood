@@ -10,12 +10,21 @@ namespace engine
 
 /// Gives programs the files of their game. It goes on top of a layer that prints, and leaves that to it.
 pub layer ProgramFiles: qcvm.Console needs { qcvm.Console, std.sys.Fs } {
+    let taken: Shared<Mutex<Taken>> = Shared.new_mutex(Taken {})
     fn print(text: [u8]) fails { std.sys.IoError } { qcvm.Console.print(text)? }
     fn read_file(folders: qcvm.Folders, name: str) -> Option<Vec<u8>> { read_program_file(folders, name) }
-    fn write_file(folders: qcvm.Folders, name: str, bytes: [u8]) -> bool { write_program_file(folders, name, bytes) }
-    fn remove_file(folders: qcvm.Folders, name: str) -> bool { remove_program_file(folders, name) }
+    fn write_file(folders: qcvm.Folders, name: str, bytes: [u8]) -> bool {
+        taken.with_mutex { mut taken => write_program_file(folders, name, bytes, mut taken) }
+    }
+    fn remove_file(folders: qcvm.Folders, name: str) -> bool {
+        taken.with_mutex { mut taken => remove_program_file(folders, name, mut taken) }
+    }
     fn find_files(folders: qcvm.Folders, pattern: str) -> Vec<qcvm.FoundFile> { find_program_files(folders, pattern) }
 }
+
+/// How many bytes each folder with a limit takes that programs have written to. Looking through all of it for each file
+/// would take too long.
+priv struct Taken { by_folder: Map<std.path.OsPath, u64> = Map.new() }
 
 /// The largest file that a program can read or write.
 priv const MAX_FILE: u64 = 1 << 26
@@ -73,12 +82,33 @@ priv fn read_whole(path: std.path.OsPath) -> Option<Vec<u8>> needs { std.sys.Fs 
 }
 
 /// Writes a file of the program's own, and says whether that went well.
-priv fn write_program_file(folders: qcvm.Folders, name: str, bytes: [u8]) -> bool needs { std.sys.Fs } {
+priv fn write_program_file(folders: qcvm.Folders, name: str, bytes: [u8], mut taken: Taken) -> bool
+    needs { std.sys.Fs }
+{
     let .Some(own) = folders.own else { return false }
     if disk.leads_out(name) || !is_sound(name) || bytes.len() > MAX_FILE { return false }
     let data = own.join_str("data")
-    if folders.room is .Some(room) && room_taken(data) + bytes.len() + LEAST_SIZE > room { return false }
-    (try write_file(data.join_str(name), bytes)).is_ok()
+    let .Some(room) = folders.room else { return (try write_file(data.join_str(name), bytes)).is_ok() }
+    let before = taken.by_folder.get_cloned(data) ?? room_taken(data)
+    let after = before.saturating_sub(old_size(data, name)) + bytes.len() + LEAST_SIZE * new_entries(data, name)
+    let is_written = after <= room && (try write_file(data.join_str(name), bytes)).is_ok()
+    taken.by_folder.insert(data, if is_written { after } else { before })
+    is_written
+}
+
+/// How long the file of that name is, which a new one takes the place of.
+priv fn old_size(data: std.path.OsPath, name: str) -> u64 needs { std.sys.Fs } {
+    if (try std.sys.Fs.stat_follow_os(data.join_str(name))) is .Ok(stat) && stat.kind is .File { stat.len } else { 0 }
+}
+
+/// How many folders and files there will be that aren't there yet.
+priv fn new_entries(data: std.path.OsPath, name: str) -> u64 needs { std.sys.Fs } {
+    let (place, count) = (data.clone(), 0u64)
+    for part in parts_of(name) {
+        place = place.join_str(part)
+        if (try std.sys.Fs.stat_follow_os(place)).is_err() { count += 1 }
+    }
+    count
 }
 
 /// What the smallest file and a folder count as, so that nobody fills a disk with empty ones.
@@ -96,11 +126,17 @@ fn room_taken(folder: std.path.OsPath) -> u64 needs { std.sys.Fs } {
 }
 
 /// Removes a file of the program's own, and says whether there was one.
-priv fn remove_program_file(folders: qcvm.Folders, name: str) -> bool needs { std.sys.Fs } {
+priv fn remove_program_file(folders: qcvm.Folders, name: str, mut taken: Taken) -> bool needs { std.sys.Fs } {
     let .Some(own) = folders.own else { return false }
     if !is_sound(name) { return false }
     let .Some(path) = disk.path_in(own, "data/$name") else { return false }
-    (try std.sys.Fs.remove_os(path)).is_ok()
+    let size = LEAST_SIZE + old_size(own, "data/$name")
+    let is_gone = (try std.sys.Fs.remove_os(path)).is_ok()
+    let data = own.join_str("data")
+    if is_gone && taken.by_folder.get_cloned(data) is .Some(before) {
+        taken.by_folder.insert(data, before.saturating_sub(size))
+    }
+    is_gone
 }
 
 /// The files that a pattern fits, in the order of their names.
