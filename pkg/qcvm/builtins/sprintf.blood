@@ -25,6 +25,8 @@ priv struct Directive {
     /// Which argument it writes.
     arg: u64
     held: Held
+    /// Whether it has 64 bits.
+    is_wide: bool
     /// The letter at the end.
     kind: u8
 }
@@ -92,7 +94,7 @@ priv fn Vm.read_directive(vm: Vm, format: [u8], mut at: u64, mut next: u64) -> O
         let .Some(n) = vm.read_size(format, mut at, mut next) else { return .None }
         if n >= 0 { spec.precision = .Some(std.num.min(n.to_u64(), MAX_TEXT)) }
     }
-    let held = read_held(format, mut at)
+    let (held, is_wide) = read_held(format, mut at)
     let kind = words.byte_at(format, at)
     at += 1
     if kind == 'p' || kind == 'P' {
@@ -103,7 +105,8 @@ priv fn Vm.read_directive(vm: Vm, format: [u8], mut at: u64, mut next: u64) -> O
         held = .Some(held ?? .Whole)
     }
     if arg is .None { next += 1 }
-    .Some(Directive { spec, arg: arg ?? next - 1, held: held ?? (if kind == 'i' { .Whole } else { .Float }), kind })
+    let usual: Held = if kind == 'i' { .Whole } else { .Float }
+    .Some(Directive { spec, arg: arg ?? next - 1, held: held ?? usual, is_wide, kind })
 }
 
 priv fn Spec.read_flags(mut spec: Spec, format: [u8], mut at: u64) {
@@ -135,15 +138,18 @@ priv fn Vm.read_size(vm: Vm, format: [u8], mut at: u64, mut next: u64) -> Option
     .Some(std.f32.from_bits(vm.words_of(arg)[0]).to_i32().to_i64())
 }
 
-/// Reads C's marks for the size of a number: `h` is a float here, and `l` a whole number.
-priv fn read_held(format: [u8], mut at: u64) -> Option<Held> {
+/// Reads C's marks for the size of a number, and whether it has 64 bits: `h` is a float here, `l` a whole number, and
+/// `q` either of them twice as large.
+priv fn read_held(format: [u8], mut at: u64) -> (Option<Held>, bool) {
     let held: Option<Held> = .None
+    let is_wide = false
     loop {
         match words.byte_at(format, at) {
             'h' => held = .Some(.Float)
             'l' | 'L' => held = .Some(.Whole)
+            'q' => is_wide = true
             'j' | 'z' | 't' => {}
-            _ => return held
+            _ => return (held, is_wide)
         }
         at += 1
     }
@@ -155,74 +161,71 @@ priv fn Vm.push_directive(mut vm: Vm, mut out: std.bytes.Bytes, format: [u8], mu
     fails { Fault.Kind }
 {
     let .Some(d) = vm.read_directive(format, mut at, mut next) else { return false }
-    let words = vm.words_of(d.arg)
+    let given = vm.words_of(d.arg)
     vm.work(
         d.spec.width + (d.spec.precision ?? 0) * DIGIT_WORK + if d.kind is 's' | 'S' {
-            vm.text(words[0])?.len()
+            vm.text(given[0])?.len()
         } else {
             0
         }
     )?
     match d.kind {
         'd' | 'i' => {
-            let n = if d.held == .Float { std.f32.from_bits(words[0]).to_i64() } else { words[0].to_i32().to_i64() }
+            let n = match d.number(given) {
+                .Real(x) => x.to_i64()
+                .Whole(n) => n
+            }
             push_integer(mut out, d.spec, n.unsigned_abs(), d.spec.sign(n < 0), 'd')
         }
         'u' | 'o' | 'x' | 'X' => {
-            // C leaves negative floats open. The engines' usual builds wrap them around.
-            let x = std.f32.from_bits(words[0])
-            let n = if d.held
-                == .Whole { words[0].to_u64() } else if x < 0.0 { x.to_i64().to_u64() } else { x.to_u64() }
+            let n = match d.number(given) {
+                // C leaves negative floats open. The engines' usual builds wrap them around.
+                .Real(x) => if x < 0.0 { x.to_i64().to_u64() } else { x.to_u64() }
+                .Whole(n) => if d.is_wide { n.to_u64() } else { given[0].to_u64() }
+            }
             push_integer(mut out, d.spec, n, "", d.kind)
         }
-        'e' | 'E' | 'f' | 'F' | 'g' | 'G' => push_real(mut out, d.spec, d.real(words[0]), d.kind)
+        'e' | 'E' | 'f' | 'F' | 'g' | 'G' => push_real(mut out, d.spec, d.number(given).real(), d.kind)
         'v' | 'V' => for i in 0..3 {
             if i > 0 { out.push_byte(' ') }
-            push_real(mut out, d.spec, d.real(words[i]), if d.kind == 'v' { 'g' } else { 'G' })
+            // A vector's parts have 32 bits, whatever the marks say.
+            let x = Directive { is_wide: false, ..d }.number([given[i], 0, 0]).real()
+            push_real(mut out, d.spec, x, if d.kind == 'v' { 'g' } else { 'G' })
         }
         'c' => {
-            let c = (if d.held == .Float { std.f32.from_bits(words[0]).to_u32() } else { words[0] }).to_u8()
+            let c = (if d.held == .Float { std.f32.from_bits(given[0]).to_u32() } else { given[0] }).to_u8()
             // Zero ends a string.
             let body: Vec<u8> = if c == 0 { [] } else { [c] }
             push_padded(mut out, d.spec, "", body)
         }
-        's' => d.push_text(mut out, vm.text(words[0])?)
-        'S' => d.push_text(mut out, quoted(vm.text(words[0])?))
+        's' => d.push_text(mut out, vm.text(given[0])?)
+        'S' => d.push_text(mut out, words.in_quotes(vm.text(given[0])?))
         _ => return false
     }
     true
 }
 
-priv fn Directive.real(d: Directive, word: u32) -> f64 {
-    if d.held == .Float { std.f32.from_bits(word).to_f64() } else { word.to_i32().to_f64() }
+/// What an argument holds, once it's read.
+@derive(Copy)
+priv enum Number { Real(f64), Whole(i64) }
+
+/// The argument as the directive's marks say to read it.
+priv fn Directive.number(d: Directive, words: [u32; 3]) -> Number {
+    match d.held {
+        .Float => .Real(if d.is_wide { words[..].double(0) } else { std.f32.from_bits(words[0]).to_f64() })
+        .Whole => .Whole(if d.is_wide { words[..].wide(0).to_i64() } else { words[0].to_i32().to_i64() })
+    }
+}
+
+priv fn Number.real(n: Number) -> f64 {
+    match n {
+        .Real(x) => x
+        .Whole(x) => x.to_f64()
+    }
 }
 
 /// Writes text, or as much of it as the precision asks for and a result can hold.
 priv fn Directive.push_text(d: Directive, mut out: std.bytes.Bytes, text: [u8]) {
     let end = std.num.min(d.spec.precision ?? MAX_TEXT, text.len())
     push_padded(mut out, d.spec, "", text[..end])
-}
-
-/// Text in quotes. If it has some of its own or runs over lines, a backslash comes first, and says that there are
-/// others inside.
-priv fn quoted(text: [u8]) -> Vec<u8> {
-    let has_escapes = text.any { c => c is '"' | '\n' | '\r' }
-    let out: Vec<u8> = []
-    if has_escapes { out.push('\\') }
-    out.push('"')
-    for c in text {
-        if has_escapes && c is '\n' | '\r' | '\t' | '\'' | '"' | '\\' | '$' {
-            out.push('\\')
-            out.push(match c {
-                '\n' => 'n'
-                '\r' => 'r'
-                '\t' => 't'
-                _ => c
-            })
-        } else {
-            out.push(c)
-        }
-    }
-    out.push('"')
-    out
 }
