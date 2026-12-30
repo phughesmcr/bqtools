@@ -106,6 +106,7 @@ What each package is for. They're in [pkg/](../../pkg/), and each has a README w
 | [loader](../../pkg/loader/README.md) | Finds the system's libraries for the packages that call them |
 | [slot](../../pkg/slot/README.md) | Changes what lies in an `Option`, without a copy of it |
 | [damage](../../pkg/damage/README.md) | Damages files at random, for tests |
+| [answers](../../pkg/answers/README.md) | Has what FTEQW, fteqcc and ericw-tools make of our own QuakeC and maps, for tests |
 
 ## Rules
 

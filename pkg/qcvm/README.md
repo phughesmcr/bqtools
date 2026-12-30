@@ -84,6 +84,7 @@ What a program asks for gets the same answer as in FTEQW, but for these:
 | A file that a program closes | Takes the old one's place once all of it is written | Is written over the old one, so an interruption leaves half of it |
 | Buffers and tables | Are part of a saved game, all of them | Are too, but for buffers that the program marks |
 | `strncmp` | Returns -1, 0 or 1 | Returns how far apart the letters are, so a program can only go by the sign |
+| `!=` on two strings | Is 1 if they differ | Is what C's `strcmp` says, which can be negative |
 | `strdecolorize` | Keeps what follows `^^`, which is how the text shows, and how long `strlennocol` says it is | Doesn't |
 | `fcopy` | Copies the first file to the second | Opens the first for both, and writes over what it should read |
 

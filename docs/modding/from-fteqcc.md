@@ -50,6 +50,14 @@ These it doesn't do:
 - A parameter that's an `__out` starts as 0.
 - [Classes](../reference/quakec-classes.md#classes), [functions with several bodies](../reference/quakec.md#a-body-after-another) and [saved games](../reference/quakec.md#what-a-saved-game-keeps) differ in details.
 
+And here `fteqcc` makes something else of a program than it says:
+
+- `x | 0` drops the fraction of `x`. `fteqcc` leaves the `| 0` out, unless it's run with `-O0`, and the fraction stays. `x & -1` works in both.
+- `v[i]` is the part of a vector that `i` says. In a program for all engines, `fteqcc` always takes the first one if `i` is a variable.
+- `x (-) y` and `x &~= y` clear the bits of `y` in the variable `x`. In a program for FTEQW, `fteqcc` clears all the others. `x &~ y` works in both.
+
+[answers](../../pkg/answers/README.md) has the QuakeC that we compared.
+
 ## Check that nothing changed
 
 This plays every level of a PAK with both programs, and says where they first differ:
