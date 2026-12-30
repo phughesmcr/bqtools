@@ -55,7 +55,7 @@ tick 424, e1m1: health 84, armour 0, Shotgun 23, at 251 544 24, facing 182 and 6
 | `look` | Lists what's in sight, and how far the player can walk each way |
 | `map` | Draws what the player has seen of the level, from above |
 | `inventory` | Lists weapons, ammunition, keys and powers, and counts kills and secrets |
-| `picture FILE.png` | Writes what the player sees into this file. If there is one by that name, it's replaced |
+| `picture FILE.png` | Writes what the player sees into this file, but not what a mod's own program (`csprogs.dat`) draws. If there is one by that name, it's replaced |
 | `save NAME` | Keeps the game in memory by this name, until the program ends |
 | `load NAME` | Goes back to that |
 
@@ -566,7 +566,7 @@ Then ask it to play. Or put the server into a file and use it for one game only,
 | `play` | Does the commands above, one a line, and gives all their answers. So several moves cost one call |
 | `look` | What `look` gives. It changes nothing |
 | `map` | What `map` gives. It changes nothing |
-| `picture` | What the player sees, as a PNG that the agent can look at. It changes nothing |
+| `picture` | What the player sees, as a PNG that the agent can look at, but not what a mod's own program draws. It changes nothing |
 
 This is one call of `play`, with `go to 230 552`, `face #88` and `go 30 +attack`. Somebody came in sight on the way, so the rest had to wait:
 
