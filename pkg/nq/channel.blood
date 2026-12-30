@@ -23,10 +23,16 @@ pub struct Channel {
     /// When that piece was last sent, and how often, or 0 times.
     priv sent: u64 = 0
     priv times: u32 = 0
+    /// Whether that piece is a message that `renew` can change.
+    priv is_renewable: bool = false
+    /// When the last receipt for the piece before that has come, however many times it went out.
+    priv settled: u64 = 0
+    /// The old piece that went out again for its receipt alone.
+    priv probe: Option<Probe> = .None
     /// How many times in a row a piece went out again, as far as that can be because the way is slow.
     priv repeats: u32 = 0
-    /// When the piece went off whose receipt has come, until somebody takes note of it. It's none if that went off more
-    /// than once, as nobody knows then which one got there.
+    /// When the piece or the probe went off whose receipt has come, until somebody takes note of it. It's none for a
+    /// piece that went off more than once, as nobody knows then which one got there.
     confirmed: Option<u64> = .None
     priv next_loose: u32 = 0
     /// What has arrived of the other side's message, and the piece that must come next.
@@ -36,6 +42,12 @@ pub struct Channel {
     priv expected: u32 = 0
     /// When the last of them came.
     priv followed: u64
+}
+
+@derive(Copy)
+priv struct Probe {
+    number: u32
+    sent: u64
 }
 
 /// How much fits. The first Quake has no room for more than the defaults.
@@ -102,12 +114,52 @@ pub fn Channel.next_packet(mut c: Channel, now: u64) -> Option<Vec<u8>> {
     if c.overdue() is .Some(at) && now < at { return .None }
     if c.message.is_empty() { c.message = c.waiting.take() }
     if c.message.is_empty() { return .None }
+    if c.times > 0 { c.repeats = std.u32.saturating_add(c.repeats, 1) }
+    .Some(c.piece(now))
+}
+
+/// The piece that must arrive next, sent once more.
+priv fn Channel.piece(mut c: Channel, now: u64) -> Vec<u8> {
     let end = std.num.min(c.arrived + c.sizes.piece, c.message.len())
     c.sent = now
-    if c.times > 0 { c.repeats = std.u32.saturating_add(c.repeats, 1) }
     c.times = std.u32.saturating_add(c.times, 1)
     let is_last = end == c.message.len()
-    .Some(Packet.Piece { number: c.number, is_last, bytes: c.message[c.arrived..end] }.write())
+    Packet.Piece { number: c.number, is_last, bytes: c.message[c.arrived..end] }.write()
+}
+
+/// The packet for a message that has to arrive and can't wait for others: one piece, sent while nothing else is on its
+/// way.
+fn Channel.send_now(mut c: Channel, now: u64, move bytes: Vec<u8>) -> Option<Vec<u8>> {
+    if !c.is_idle() || !c.is_one_piece(bytes) { return .None }
+    c.message = bytes
+    c.is_renewable = true
+    .Some(c.piece(now))
+}
+
+/// The packet that says the same as the last `send_now` in newer words, until a receipt comes. It has the same number,
+/// so the other side takes only the first of them that gets there.
+fn Channel.renew(mut c: Channel, now: u64, move bytes: Vec<u8>) -> Option<Vec<u8>> {
+    if !c.is_renewable || !c.is_one_piece(bytes) { return .None }
+    c.message = bytes
+    // It goes out before any receipt can be there, so it says nothing about how slow the way is.
+    .Some(c.piece(now))
+}
+
+priv fn Channel.is_one_piece(c: Channel, bytes: [u8]) -> bool { !bytes.is_empty() && bytes.len() <= c.sizes.piece }
+
+/// The packet that finds out how long the way takes, unless something is on its way that does so too. It's the last
+/// piece's number once more. All servers send a receipt for that, in case the first got lost, and drop what's in it. So
+/// nothing has to wait for it.
+fn Channel.probe(mut c: Channel, now: u64, bytes: [u8]) -> Option<Vec<u8>> {
+    if !c.is_idle() || c.number == 0 { return .None }
+    if c.probe is .Some(last) {
+        // A late receipt for that one mustn't count for this.
+        if now < last.sent + c.patience() * 2 { return .None }
+        c.repeats = std.u32.saturating_add(c.repeats, 1)
+    } else if now < c.settled { return .None }
+    let number = c.number - 1
+    c.probe = .Some(Probe { number, sent: now })
+    .Some(Packet.Piece { number, is_last: true, bytes }.write())
 }
 
 /// When the piece on its way goes out again, unless its receipt comes before.
@@ -115,8 +167,13 @@ priv fn Channel.overdue(c: Channel) -> Option<u64> {
     if c.times == 0 { return .None }
     // Each time that nothing comes back, wait twice as long. On a slow way the next pieces wait as long too, until one
     // gets there at the first try. No receipt would ever say how slow the way is otherwise.
+    .Some(c.sent + c.patience())
+}
+
+/// How long to wait for a receipt.
+priv fn Channel.patience(c: Channel) -> u64 {
     let patience = std.num.clamp(c.round_trip * 2, SOONEST, LATEST) << std.num.min(c.repeats, 5).to_u64()
-    .Some(c.sent + std.num.min(patience, LATEST))
+    std.num.min(patience, LATEST)
 }
 
 /// Whether everything that had to arrive has done so.
@@ -128,8 +185,8 @@ pub fn Channel.receive(mut c: Channel, now: u64, packet: Packet, mut replies: Ve
         .Control => return .Nothing
         .Receipt { number } => c.take_receipt(now, number)
         .Loose { number, bytes } => {
-            // All after a number that somebody made up would come too late. So it's no higher than a player's own can be
-            // by now.
+            // All after a number that somebody made up would come too late. So it's no higher than a player's own can
+            // be by now.
             let most = MOST_AT_ONCE + std.u64.saturating_sub(now, c.followed) / protocol.SECOND * MOST_A_SECOND
             if number < c.expected || (number - c.expected).to_u64() > most { return .Nothing }
             c.expected = std.u32.saturating_add(number, 1)
@@ -152,14 +209,16 @@ pub fn Channel.receive(mut c: Channel, now: u64, packet: Packet, mut replies: Ve
 }
 
 priv fn Channel.take_receipt(mut c: Channel, now: u64, number: u32) {
+    if c.probe is .Some(probe) && probe.number == number {
+        c.probe = .None
+        c.heard = now
+        return c.measure(now, probe.sent)
+    }
     if c.times == 0 || number != c.number { return }
     c.heard = now
     let took = std.u64.saturating_sub(now, c.sent)
     if c.times == 1 {
-        c.round_trip = if c.is_measured { (c.round_trip * 7 + took) / 8 } else { took }
-        c.is_measured = true
-        c.confirmed = .Some(c.sent)
-        c.repeats = 0
+        c.measure(now, c.sent)
     } else if c.is_measured && took >= c.round_trip / 2 && took <= c.round_trip * 3 / 2 {
         // After sending twice, nobody knows which one the receipt is for. But if it comes when that for the last one
         // would, those before got lost, and the way is no slower than it was.
@@ -170,6 +229,18 @@ priv fn Channel.take_receipt(mut c: Channel, now: u64, number: u32) {
         c.message.clear()
         c.arrived = 0
     }
+    // Each time that it went out has a receipt of its own.
+    c.settled = if c.times == 1 { now } else { c.sent + c.patience() }
     c.number = std.u32.wrapping_add(number, 1)
     c.times = 0
+    c.is_renewable = false
+}
+
+/// Learns from the receipt for a packet that went out only once, at `sent`.
+priv fn Channel.measure(mut c: Channel, now: u64, sent: u64) {
+    let took = std.u64.saturating_sub(now, sent)
+    c.round_trip = if c.is_measured { (c.round_trip * 7 + took) / 8 } else { took }
+    c.is_measured = true
+    c.confirmed = .Some(sent)
+    c.repeats = 0
 }
