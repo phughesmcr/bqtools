@@ -52,7 +52,7 @@ Alkaline's `worldspawn` is among those that can't be turned back, so its levels 
 
 From the decompiler in `fteqcc`:
 
-- **It checks itself.** It compares the result with the first program, and names each function that isn't the same.
+- **It checks itself.** It compares the result with the first program, and names each function that isn't the same. It also says if an engine would refuse the result for its checksum.
 - **It finds a `switch` or a `break`** in a row of comparisons and jumps. `fteqcc` knows a `switch` only by FTEQW's instructions for it.
 - **What it can't write is a comment** in a source that compiles, and not `[OP_...]` in the middle of one that doesn't.
 - **It doesn't write over files.** The real source may be in that folder.
