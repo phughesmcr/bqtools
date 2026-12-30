@@ -72,8 +72,8 @@ tick 236, e1m1: health 100, armour 0, Shotgun 25, at 480 668 24, facing 192, mov
 tick 304, e1m1: health 100, armour 0, Shotgun 25, at 302 566 24, facing 192, moving at 322
   304: you see #88 monster_army, 303 away, 14 right, 3 down
 > attack
-tick 387, e1m1: health 100, armour 0, Shotgun 23, at 278 584 24, facing 183 and 3 down, moving at 33
-  383: monster_army #88 is dead
+tick 371, e1m1: health 100, armour 0, Shotgun 23, at 273 577 24, facing 185 and 3 down, moving at 47
+  369: monster_army #88 is dead
 ```
 
 `map` draws the level as text, and `save` and `load` are for trying something again. The same lines give the same game every time, so a script can test your mod. An agent can also play with tools, as bqagent is an MCP server. For Claude Code:

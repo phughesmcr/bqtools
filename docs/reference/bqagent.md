@@ -27,8 +27,8 @@ tick 387, e1m1: health 84, armour 0, Shotgun 25, at 233 543 24, facing 192, movi
 > face #88
 tick 387, e1m1: health 84, armour 0, Shotgun 25, at 233 543 24, facing 182 and 6 down, moving at 128
 > go 72 +attack
-tick 440, e1m1: health 84, armour 0, Shotgun 23, at 251 544 24, facing 182 and 6 down
-  440: monster_army #88 is dead
+tick 424, e1m1: health 84, armour 0, Shotgun 23, at 251 544 24, facing 182 and 6 down
+  424: monster_army #88 is dead
 ```
 
 ## Commands
@@ -77,16 +77,19 @@ tick 352, e1m1: health 100, armour 0, Shotgun 25, at 331 551 49, facing 146, mov
   325: You can jump across...
   352: you see #88 monster_army, 334 away, 30 left, 7 down
 > attack #88
-tick 470, e1m1: health 100, armour 0, Shotgun 22, at 343 585 24, facing 182 and 4 down, moving at 39
-  468: monster_army #88 is dead
+tick 459, e1m1: health 100, armour 0, Shotgun 22, at 343 564 24, facing 186 and 4 down, moving at 15
+  454: monster_army #88 is dead
 > explore
-tick 505, e1m1: health 100, armour 0, Shotgun 22, at 344 587 24, facing 182 and 4 down
-  505: all that you haven't seen is behind door #12, and button #13 opens it
+tick 809, e1m1: health 100, armour 0, Shotgun 42, at 713 711 104, facing 275, moving at 55
+  749: You got the shells
+> explore
+tick 844, e1m1: health 100, armour 0, Shotgun 42, at 715 709 104, facing 275
+  844: all that you haven't seen is behind door #12, and button #13 opens it
 > go to #13
-tick 597, e1m1: health 100, armour 0, Shotgun 27, at -44 584 24, facing 201, moving at 18
-  579: You get 5 shells
+tick 1089, e1m1: health 100, armour 0, Shotgun 47, at -44 599 24, facing 203, moving at 53
+  1071: You get 5 shells
 > explore
-tick 769, e1m1: health 100, armour 0, Shotgun 27, at 1 565 -205, facing 30
+tick 1249, e1m1: health 100, armour 0, Shotgun 47, at -55 600 -188, facing 180, moving at 32
 ```
 
 The door was a lift, and it took the player down. `go to 480 -352` from there rides up again and jumps back to the start, unless the soldier at the bottom interrupts. Then the same order goes on.
@@ -120,8 +123,8 @@ The door was a lift, and it took the player down. `go to 480 -352` from there ri
 
 ```text
 > attack #88
-tick 465, e1m1: health 84, armour 0, Shotgun 23, at 322 568 24, facing 192 and 2 down, moving at 16
-  460: monster_army #88 is dead
+tick 451, e1m1: health 84, armour 0, Shotgun 23, at 308 578 24, facing 188 and 3 down, moving at 48
+  447: monster_army #88 is dead
 ```
 
 - **`attack`** turns, shoots and steps aside. It takes a weapon that fits the distance, and keeps off lava and slime. Whoever gets out of sight is followed to where the player last saw them, also round corners, and whoever is behind cover for half a second is too.
@@ -175,7 +178,7 @@ on duty: explore, fighting monster_army #97
 
 ```text
 > look
-tick 0, dm4: health 100, armour 0, Shotgun 25, at -64 512 -295, facing 270
+tick 36, dm4: health 100, armour 0, Shotgun 25, at -64 512 -296, facing 270
 in sight
   #51 weapon_rocketlauncher, 471 away, 18 left, 2 down
 ways to walk
@@ -188,15 +191,15 @@ ways to walk
   90 left: 70 to a wall
   45 left: 208, then 56 down into lava
 > turn 45
-tick 0, dm4: health 100, armour 0, Shotgun 25, at -64 512 -295, facing 225
+tick 36, dm4: health 100, armour 0, Shotgun 25, at -64 512 -296, facing 225
 > go 200 +forward
-tick 30, dm4: health 100, armour 0, Shotgun 25, at -129 447 -296, facing 225, moving at 41
-  25: stopped 112 before lava, 64 down
+tick 66, dm4: health 100, armour 0, Shotgun 25, at -138 438 -296, facing 225, moving at 41
+  61: stopped 96 before lava, 64 down
 > step 60 +forward
-tick 90, dm4: health 80, armour 0, Shotgun 25, at -240 320 -360, facing 225
-  82: hurt by 10 in lava
-  83: hurt by 10 in lava
-  86: stuck at a wall
+tick 126, dm4: health 80, armour 0, Shotgun 25, at -240 320 -360, facing 225
+  115: hurt by 10 in lava
+  116: hurt by 10 in lava
+  119: stuck at a wall
 ```
 
 Slime and drowning are named in the same way, as in `hurt by 4 in slime`.
@@ -207,8 +210,8 @@ Slime and drowning are named in the same way, as in `hurt by 4 in slime`.
 > expect killed == 1
 ok: killed is 1
 > wait 720 +forward until x < 0
-tick 537, e1m1: health 84, armour 0, Shotgun 28, at -3 534 24, facing 182 and 6 down, moving at 320
-  508: You get 5 shells
+tick 485, e1m1: health 84, armour 0, Shotgun 28, at -3 534 24, facing 182 and 6 down, moving at 320
+  453: You get 5 shells
 ok: x is -3.15
 > expect weapon == Axe
 failed: wanted weapon == Axe, but weapon is Shotgun
@@ -453,16 +456,16 @@ ways to walk
 
 ```text
 > map
-tick 399, e1m1: health 100, armour 0, Shotgun 23, at 237 597 24, facing 86 and 3 down
+tick 383, e1m1: health 100, armour 0, Shotgun 23, at 239 571 24, facing 86 and 3 down, moving at 320
 map: a sign is 32 wide and 64 high, and yaw 90 is up
       |-96    |160    |416
   832              ##########
   768           ? #.......=..#
   704  #########D##.........#
-  640 #L=LL....D@...........#
-  576 #BLDL.................#
+  640 #LLLL....DD...........#
+  576 #BLDL.....@...........#
   512  #########D####.......#
-  448              ##.......#
+  448           #  ##.......#
   384             #.........#
   320             #..........#
   256             #..........#
@@ -472,9 +475,9 @@ map: a sign is 32 wide and 64 high, and yaw 90 is up
     0               ##....##
   -64                ######
 @ you, # wall, . floor, L lift or bridge, lower, ? not seen yet
-  D #9 door, at 232 683 64
   D #8 door, at 232 468 64
-  = #164 backpack, at -23 594 28
+  D #9 door, at 232 683 64
+  = #164 backpack, at 32 552 32
   D #12 door, at 0 576 -120
   B #13 func_button, at -64 576 48
   = #108 item_shells, at 544 736 108
@@ -490,7 +493,7 @@ map: a sign is 32 wide and 64 high, and yaw 90 is up
 
 ```text
 > inventory
-tick 399, e1m1: health 100, armour 0, Shotgun 23, at 237 597 24, facing 86 and 3 down
+tick 383, e1m1: health 100, armour 0, Shotgun 23, at 239 571 24, facing 86 and 3 down, moving at 320
 weapons, by impulse: 1 Axe, 2 Shotgun
 23 shells, 0 nails, 0 rockets, 0 cells
 1 of 23 monsters killed, 0 of 6 secrets found
@@ -521,8 +524,8 @@ artifacts, by impulse: 100 20 Torch, 101 20 Quartz Flask, 102 20 Mystic Urn, ..
 
 ```text
 > picture lift.png
-tick 399, e1m1: health 100, armour 0, Shotgun 23, at 237 597 24, facing 86 and 3 down
-lift.png: 800 by 600, 13 of 100 bright
+tick 383, e1m1: health 100, armour 0, Shotgun 23, at 239 571 24, facing 86 and 3 down, moving at 320
+lift.png: 800 by 600, 16 of 100 bright
 ```
 
 It has the weapon but no status bar, as every answer says what's on that. No graphics card is needed.
@@ -531,15 +534,15 @@ It has the weapon but no status bar, as every answer says what's on that. No gra
 
 ```text
 > save lift
-tick 399, e1m1: health 100, armour 0, Shotgun 23, at 237 597 24, facing 180
-  399: Saved lift
+tick 383, e1m1: health 100, armour 0, Shotgun 23, at 239 571 24, facing 180 and 3 down, moving at 320
+  383: Saved lift
 > go 200 +forward
-tick 485, e1m1: health 100, armour 0, Shotgun 28, at -48 597 7, facing 180
-  451: You get 5 shells
-  485: stuck at a wall
+tick 466, e1m1: health 100, armour 0, Shotgun 28, at -48 561 7, facing 180 and 3 down
+  422: You get 5 shells
+  466: stuck at a wall
 > load lift
-tick 485, e1m1: health 100, armour 0, Shotgun 23, at 237 597 24, facing 180
-  485: Loaded lift
+tick 466, e1m1: health 100, armour 0, Shotgun 23, at 239 571 24, facing 180 and 3 down, moving at 320
+  466: Loaded lift
 ```
 
 The ticks go on counting. After a `load` the same lines give the same game as they did after the `save`. For a save that lasts, use `--saves` and `do save NAME`.
@@ -569,8 +572,8 @@ This is one call of `play`, with `go to 230 552`, `face #88` and `go 30 +attack`
 
 ```text
 > go to 230 552
-tick 328, e1m1: health 100, armour 0, Shotgun 25, at 269 550 24, facing 177, moving at 204
-  328: you see #88 monster_army, 203 away, 4 right, 4 down
+tick 272, e1m1: health 100, armour 0, Shotgun 25, at 327 569 24, facing 213, moving at 346
+  272: you see #88 monster_army, 327 away, 34 right, 2 down
 not done: face #88; go 30 +attack
 ```
 
@@ -586,7 +589,7 @@ With `--json` each answer is one line of JSON, with the same in it. Names of fie
 
 ```text
 {"bqagent":"0.1.2","format":1,"clock":"step","ticks_per_second":72}
-{"tick":280,"map":"e1m1","at":[296.51,551.77,24.03],"yaw":192.0,"pitch":0.0,"speed":321.0,"health":100,"armour":0,"weapon":"Shotgun","ammo":25,"events":[{"tick":280,"kind":"seen","text":"you see #88 monster_army, 298 away, 17 right, 3 down"}],"hash":"45da1a5f"}
+{"tick":280,"map":"e1m1","at":[296.51,551.77,24.03],"yaw":192.0,"pitch":0.0,"speed":321.0,"health":100,"armour":0,"weapon":"Shotgun","ammo":25,"events":[{"tick":280,"kind":"seen","text":"you see #88 monster_army, 298 away, 17 right, 3 down"}],"hash":"5efa4dd8"}
 ```
 
 - `speed` is there if the player moves, and `covered` in a thing if it's behind cover.
