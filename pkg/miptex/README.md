@@ -9,7 +9,7 @@ texture.to_bytes()                              // the same bytes again
 
 miptex.Palette.from_bytes(bytes)                // `gfx/palette.lmp`: 256 colours
 miptex.Palette.from_pcx(bytes)                  // Quake II's `pics/colormap.pcx`
-miptex.Palette.quake()                       // Quake's own, for whoever has no game
+miptex.Palette.quake()                          // Quake's own, for whoever has no game
 palette.rgb(224)                                // red, green and blue
 palette.is_bright(224)                          // whether it shines in the dark
 ```
