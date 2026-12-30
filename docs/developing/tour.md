@@ -112,7 +112,7 @@ Together they make engine code read like the game: `vm.set_vector(e, .Velocity, 
 
 ## 9. A client
 
-[play/session/session.blood](../../pkg/play/session/session.blood), [scene/stage/stage.blood](../../pkg/scene/stage/stage.blood), [bqplay/window.blood](../../apps/bqplay/window.blood), [bqplay/hud/hud.blood](../../apps/bqplay/hud/hud.blood), [chart/plan.blood](../../pkg/automap/plan.blood)
+[play/session/session.blood](../../pkg/play/session/session.blood), [scene/stage/stage.blood](../../pkg/scene/stage/stage.blood), [bqplay/window.blood](../../apps/bqplay/window.blood), [bqplay/hud/hud.blood](../../apps/bqplay/hud/hud.blood), [automap/plan.blood](../../pkg/automap/plan.blood)
 
 - **One file touches the screen.** `window.blood` has the window. The rest takes a key and a time and returns values, so its tests press keys and read what shows without one. That's also why bqplay, bqweb and bqagent can share most of it.
 - **Time is a value too.** The game has 72 frames a second, and a screen can have more. [scene/stage/motion.blood](../../pkg/scene/stage/motion.blood) is a move from one pose to another, and any time in it can be asked for, so nothing has to count pictures.

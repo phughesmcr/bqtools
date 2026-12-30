@@ -160,8 +160,8 @@ Repairs, two more formats for music, and code that is easier to use in parts.
 - bqtools is written for Blood 0.0.26 now.
 - More of it can be used on its own, and each of these packages needs less than what it was a part of:
   - [collide](pkg/collide/README.md) says whether a box can get from here to there in a level, without a server.
-  - [scene](pkg/scene/README.md) has how a level looks to its player, apart from the keys, menus and settings of [play](pkg/play/README.md). [keys](pkg/keys/README.md), [chart](pkg/automap/README.md) and [lettering](pkg/lettering/README.md) come from there too: which keys are down, the plan of a level, and text in the letters of a game.
-  - [nq](pkg/nq/README.md) is the connection of Quake's own protocol, and opens no socket. Neither does [visit](pkg/netclient/README.md) any more, which plays on a server of others.
+  - [scene](pkg/scene/README.md) has how a level looks to its player, apart from the keys, menus and settings of [play](pkg/play/README.md). [keys](pkg/keys/README.md), [automap](pkg/automap/README.md) and [lettering](pkg/lettering/README.md) come from there too: which keys are down, the plan of a level, and text in the letters of a game.
+  - [nq](pkg/nq/README.md) is the connection of Quake's own protocol, and opens no socket. Neither does [netclient](pkg/netclient/README.md) any more, which plays on a server of others.
   - [miptex](pkg/miptex/README.md) reads and writes textures, so that [wad](pkg/wad/README.md) needs no format of levels.
   - [mapping](pkg/mapping/README.md) has what tools for levels share.
   - [music](pkg/music/README.md) reads MP3, Vorbis, FLAC and Opus, in place of `mp3` and `vorbis`. The decoders are those of [korotkoff](https://github.com/sithtoast/korotkoff) now.
