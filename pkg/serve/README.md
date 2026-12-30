@@ -56,6 +56,8 @@ With `gives_files`, a server gives players the level, its models, its sounds and
 
 Files go in chunks over QuakeWorld's protocol, as FTEQW and our own clients ask for them. A level of 1.3 MB took our client about 3 seconds at 50 ms.
 
+Whoever hasn't loaded a level after five minutes loses the place to others. With each piece of a file that goes out to them, the time starts again.
+
 ### Games with a program for the player's machine
 
 If the game has a `csprogs.dat`, players hear which one it is, and get the file as they get the others. Once theirs runs, the game's program can talk to it: with `SendEntity`, with messages that start with `SVC_CGAMEPACKET`, and with `clientstat` and its relatives. `sendevent` goes the other way. FTEQW's client and ours have both done that here.
