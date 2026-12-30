@@ -33,8 +33,8 @@ A time is any clock in seconds that only goes forward. Nothing here reads one, s
 - **Sound** is for an app that says `hears: true`. `s.listen(mut piece)` fills a piece with what the player hears next, music included.
 - **The network** is a `play.Wire`. The app calls `s.exchange(mut wire, now)` in each turn of its loop. That joins games, looks for them, and lets others into the player's own. An app without a network says `is_alone: true`.
 - **More players at one screen** are for an app that says `most_seats: play.MOST_SEATS`. `s.for_seat(1) { mut s => s.key(stroke, now) }` has the second player take the first one's place for a moment.
-- **Loading a level** takes up to a second. An app that says `goes_aside: true` runs `play.guide(errands, outcomes)` in two tasks, and calls `s.travel(errands, outcomes, now)` over and over. `draw` and `listen` go on meanwhile. Otherwise the app waits.
-- **Code that changes while it runs** is for an app that says `compiles: true`. It runs `live.work` of [live](../live/README.md) in a task, calls `s.go_on_live(orders, drafts, now)` before each frame, and `s.round.note_shown(now)` after each picture.
+- **Loading a level** takes up to a second. An app that says `goes_aside: true` has a `play.Helpers`, runs `play.guide(errands, outcomes)` with its channels in two tasks, and calls `s.travel(helpers, now)` over and over. `draw` and `listen` go on meanwhile. Otherwise the app waits.
+- **Code that changes while it runs** is for an app that says `compiles: true`. It runs `live.work` of [live](../live/README.md) in a task, with the `orders` and `drafts` of the same `helpers`, calls `s.go_on_live(helpers, now)` before each frame, and `s.round.note_shown(now)` after each picture.
 - **Recordings** need nothing. `s.round.is_watching()` says that the mouse has nothing to turn, and `s.round.is_timing()` that each picture should come as soon as it can.
 - **A window that isn't in front** says so with `s.look_after(false)`, and the game waits.
 - **At the end**, `s.finish(mut wire, now)` says goodbye to the server, and keeps what the player recorded and changed.
