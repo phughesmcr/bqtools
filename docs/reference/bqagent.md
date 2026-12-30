@@ -165,7 +165,7 @@ on duty: explore, fighting monster_army #97
 - **`duty leave`** goes to the way out, and looks for it if nobody has seen it yet. In co-op the player waits beside it and looks round until all comrades are there, as an exit takes everybody along at once. The answer names those who are missing. If others are there and the host isn't a bqagent, `duty leave` is refused, as nobody says where they are.
 - **If a door shuts the way**, they go to a button that opens it, if they've seen one. If it takes several, comrades share them out, each to the nearest. A barrel in the way is shot from a distance.
 - **`go` lasts longer on duty.** It leaves the fights to the player, and ends when somebody says something, when they're there or wait for others, when something is in the way that they can't help or that takes several buttons, when their health is low, when they die, and once somebody has seen the way out.
-- **Any order comes first.** The duty goes on after it, and during `step` or `wait` without controls. Nothing that goes wrong ends it, and the answers say what the trouble is.
+- **Any order comes first.** The duty goes on after it, and during `step`, `go` or `wait` without controls. With controls, such as `+attack`, it waits, and the answer says so. Nothing that goes wrong ends it, and the answers say what the trouble is.
 - **It aims** only where `attack` may, and as well as `--attack` says.
 - What to fetch goes by the things of id's game.
 
