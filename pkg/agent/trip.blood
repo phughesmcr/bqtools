@@ -2,12 +2,14 @@
 /// through water.
 ///
 /// Whoever plays alone waits for the search, and it takes no time in the game. In a game with others each tick does a
-/// part of it, always as much, so that the game goes on.
+/// part of it, always as much, so that the game goes on. A player can be on one trip while they think about the next.
 namespace agent
 
 struct Trip {
     goal: wayfinder.Goal
     search: Option<wayfinder.Search>
+    /// Where the doors and lifts were when that began.
+    starts: Vec<Option<vec.Vec3>> = []
     legs: Vec<wayfinder.Leg> = []
     /// The leg that the player is on.
     next: u64 = 0
@@ -18,6 +20,9 @@ struct Trip {
     waited: u64 = 0
     /// For how many ticks they've stood there in all, also while something moved.
     stood: u64 = 0
+    /// For how many ticks a comrade has been in the way, and for how many yet the player lets them by.
+    held: u64 = 0
+    yields: u64 = 0
     leap: Leap = .Prepare
     /// How far down the player has been on the leg.
     lowest: Option<f32> = .None
@@ -61,7 +66,7 @@ priv enum Leap {
 }
 
 /// About as many places as a search looks at in a tick with others. In id's levels that fits into a tick's 13.9 ms.
-priv const WORK: u64 = 512
+const WORK: u64 = 512
 
 /// How near to the end of a leg the next one begins, and how much higher or lower.
 priv const PASSED: f32 = 12.0
@@ -100,11 +105,26 @@ priv const BUDGES: f32 = 16.0
 
 /// How many other ways to try before giving up, and how near to each other the places are that count for that.
 priv const TRIES: u64 = 3
-priv const NEARBY: f32 = 256.0
+const NEARBY: f32 = 256.0
 
-/// Begins a trip. It's fresh for each, as doors may have moved.
+/// For how many ticks to put up with a comrade in the way, and for how many to let them by.
+priv const HOLDS: u64 = 2 * TICKS
+priv const YIELDS: u64 = 2 * TICKS
+
+/// How near a comrade is in the way, and how far off they've got by.
+priv const FACE_TO_FACE: f32 = 56.0
+priv const PASSES_BY: f32 = 110.0
+
+/// The cosine of the angle from which on somebody is beside the way and not on it.
+priv const BESIDE: f32 = 0.5
+
+/// How many legs before and after the next one a player looks for the way that they were on.
+priv const REJOINS: u64 = 48
+
+/// Begins a trip. It's fresh for each, as doors may have moved. With `within` it's only for a goal that's no further.
 fn Agent.set_out(
     mut a: Agent, goal: wayfinder.Goal, move troubles: Vec<vec.Vec3> = [], meets_barrels: bool = false
+    within: Option<f32> = .None
 ) -> Trip needs { std.sys.Fs } fails { Unable, qcvm.Fault.Kind } {
     a.survey()?
     let place = a.stance()?
@@ -114,9 +134,10 @@ fn Agent.set_out(
     for i in 0..layout.level.parts.len() { layout.level.parts[i].is_riddle = riddles.contains(i) }
     layout.level.block(barrels)
     layout.level.is_shared = a.options.is_with_others
-    let search = layout.level.search(place, goal, troubles)
+    let search = layout.level.search(place, goal, troubles, within)
+    let starts = layout.level.starts()
     a.layout = .Some(move layout)
-    Trip { goal, search: .Some(move search), troubles, meets_barrels }
+    Trip { goal, search: .Some(move search), starts, troubles, meets_barrels, spot: place }
 }
 
 /// Whether nothing is between the player and a place, and the floor is good.
@@ -149,11 +170,19 @@ fn Agent.travel(mut a: Agent, mut t: Trip) -> Option<Arrival>
     a.session.round.seat.client.controls.release(.Jump, HOLDER)
     if t.end is .Some(_) { return t.end }
     a.survey()?
+    a.recall(t)
     if t.awaits is .Some(lift) {
         a.wait_beside(mut t, lift)?
         return .None
     }
-    if t.search is .Some(_) && !a.look_for_way(mut t) { return .None }
+    if t.search is .Some(_) {
+        if !a.look_for_way(mut t) { return .None }
+        // Something may have taken them elsewhere while they thought.
+        if t.end is .None && a.stance()?.sub(t.spot).length() > CLOSE && !a.rejoin(mut t)? {
+            t = a.set_out(t.goal, t.troubles.clone(), t.meets_barrels)?
+            return .None
+        }
+    }
     if a.lift_to_await(t)? is .Some(lift) {
         t = Trip { goal: t.goal, search: .None, troubles: t.troubles.clone(), awaits: .Some(lift) }
         return .None
@@ -195,16 +224,59 @@ priv fn Agent.wait_beside(mut a: Agent, mut t: Trip, lift: u64) needs { std.sys.
     if a.turn_along(aside, false)? <= ROUGHLY { a.hold_all([.Forward]) }
 }
 
+/// Goes by the doors and lifts as they were when the trip began. There may be another one that began later.
+priv fn Agent.recall(mut a: Agent, t: Trip) {
+    let .Some(layout) = a.layout.take() else { return }
+    layout.level.recall(t.starts)
+    a.layout = .Some(move layout)
+}
+
+/// Goes on with thinking about a trip that the player isn't on yet. Returns whether that's over.
+fn Agent.think(mut a: Agent, mut t: Trip, most: u64 = WORK) -> bool {
+    if t.search is .None { return true }
+    a.recall(t)
+    a.look_for_way(mut t, most)
+}
+
+/// Gets on a way from wherever the player is by now, if they can walk to it straight. Returns whether they can.
+fn Agent.rejoin(mut a: Agent, mut t: Trip) -> bool needs { std.sys.Fs } fails { Unable, qcvm.Fault.Kind } {
+    if t.search is .Some(_) || t.end is .Some(_) || t.next >= t.legs.len() { return false }
+    a.survey()?
+    a.recall(t)
+    let place = a.stance()?
+    let .Some(layout) = a.layout else { return false }
+    // Past a lift or a jump there's no walking, and none back.
+    let first = t.next
+    while first > 0 && t.next - first < REJOINS && t.legs[first - 1].move_ == .Walk { first -= 1 }
+    let end = t.next
+    while end < t.legs.len() && end - t.next < REJOINS && t.legs[end].move_ == .Walk { end += 1 }
+    let is_near = end < t.legs.len() && layout.level.walks(place, t.legs[end].from, .Now, BERTH)
+    while !is_near && end > first {
+        end -= 1
+        is_near = layout.level.walks(place, t.legs[end].to, .Now, BERTH)
+    }
+    if !is_near { return false }
+    t.next = end
+    t.start_leg()
+    t.spot = place
+    t.idle = 0
+    true
+}
+
 /// Goes on with the search, and returns whether there's a way to go now.
-priv fn Agent.look_for_way(mut a: Agent, mut t: Trip) -> bool {
-    let .Some(layout) = a.layout else { return true }
+priv fn Agent.look_for_way(mut a: Agent, mut t: Trip, most: u64 = WORK) -> bool {
     let .Some(search) = t.search.take() else { return true }
+    let .Some(layout) = a.layout.take() else { return true }
     let knows_all = a.is_all_knowing()
-    let work = if a.options.is_with_others { WORK } else { std.u64.MAX }
-    if !search.go_on(layout.level, work, { at => knows_all || a.seen.leads_to(at) }) {
+    let work = if a.options.is_with_others { std.num.min(most, a.thoughts) } else { std.u64.MAX }
+    a.thoughts -= std.num.min(work, a.thoughts)
+    let is_over = search.go_on(mut layout.level, work, { at => knows_all || a.seen.leads_to(at) })
+    a.layout = .Some(move layout)
+    if !is_over {
         t.search = .Some(move search)
         return false
     }
+    let .Some(layout) = a.layout else { return true }
     if search.way() is .Some(legs) {
         if layout.level.first_shut(legs) is .Some(part) { t.end = .Some(.Shut(part)) }
         t.legs = legs
@@ -230,6 +302,17 @@ fn Trip.needs_daring(t: Trip) -> bool {
     t.legs.any { leg => leg.move_ is .Jump { .. } || leg.move_ == .Drop && leg.from.z - leg.to.z > FALLEN }
 }
 
+/// Whether the player is on their way, and knows it.
+fn Trip.is_under_way(t: Trip) -> bool { t.search is .None && t.awaits is .None && t.end is .None }
+
+/// Whether the player only stands there to think, or beside a lift that's up.
+fn Trip.is_pending(t: Trip) -> bool { t.search is .Some(_) || t.awaits is .Some(_) }
+
+/// Where it leads, once that's known.
+fn Trip.destination(t: Trip) -> Option<vec.Vec3> {
+    if t.legs.is_empty() { .None } else { .Some(t.legs[t.legs.len() - 1].to) }
+}
+
 /// Whether the search has led to something.
 fn Trip.has_way(t: Trip) -> bool { !t.legs.is_empty() || !t.troubles.is_empty() }
 
@@ -238,6 +321,8 @@ priv fn Trip.start_leg(mut t: Trip) {
     t.vain = 0
     t.waited = 0
     t.stood = 0
+    t.held = 0
+    t.yields = 0
     t.leap = .Prepare
     t.lowest = .None
 }
@@ -258,6 +343,7 @@ priv fn Agent.move_on(mut a: Agent, mut t: Trip) needs { std.sys.Fs } fails { Un
         return
     }
     let leg = t.legs[t.next]
+    if t.yields > 0 && a.lets_by(mut t, level_way(place, leg.to))? { return }
     let is_better = match leg.move_ {
         .Jump { run_up, edge } => a.leap_over(mut t, leg.to, run_up, edge)?
         .Ride(part) => a.ride(mut t, part)?
@@ -273,6 +359,7 @@ priv fn Agent.move_on(mut a: Agent, mut t: Trip) needs { std.sys.Fs } fails { Un
         t.vain = 0
         return
     }
+    if !has_fallen && leg.move_ == .Walk && a.is_held_up(mut t, level_way(place, leg.to))? { return }
     if !has_fallen && t.waited < WAIT && t.vain < TICKS {
         // Nobody walks quite straight, least of all round a corner. That's no fault of the way.
         if leg.move_ != .Walk || t.strayed == OFTEN || a.can_walk(leg.to)? { return }
@@ -294,6 +381,50 @@ priv fn Agent.move_on(mut a: Agent, mut t: Trip) needs { std.sys.Fs } fails { Un
     if here.len() > TRIES || is_at_barrel { t.end = .Some(.Stuck(hit)) } else {
         t = a.set_out(t.goal, troubles, t.meets_barrels)?
     }
+}
+
+/// Whether a comrade is in the way and may yet get out of it. Of two who meet in a narrow way, the one with the higher
+/// number lets the other by, and if they can't, the other does so after a second.
+priv fn Agent.is_held_up(mut a: Agent, mut t: Trip, way: vec.Vec3) -> bool fails { qcvm.Fault.Kind } {
+    if t.held >= HOLDS { return false }
+    let .Some(comrade) = a.comrade_ahead(way, FACE_TO_FACE)? else { return false }
+    t.held += 1
+    t.vain = HESITANT
+    // Whoever goes the same way is only a little ahead, unless something keeps them from getting on.
+    let goes_along = a.told_gaze(comrade) is .Some(gaze) && vec.short_way(gaze.angles.y - way.yaw()).abs() < 90.0
+    let is_first = a.session.round.seat.client.player.index < comrade.index
+    if t.held == HOLDS || !goes_along && (!is_first || t.held > TICKS) { t.yields = YIELDS }
+    true
+}
+
+/// Steps aside for a comrade, or back where it's too narrow. Returns whether that's still needed.
+priv fn Agent.lets_by(mut a: Agent, mut t: Trip, way: vec.Vec3) -> bool fails { qcvm.Fault.Kind } {
+    t.yields = if a.comrade_ahead(way, PASSES_BY)? is .Some(_) { t.yields - 1 } else { 0 }
+    t.vain = 0
+    if t.yields == 0 { return false }
+    let ahead = vec.short_way(a.session.round.seat.client.controls.yaw - way.yaw())
+    let ways = [ahead + side for side in [90.0f32, -90.0, 45.0, -45.0, 135.0, -135.0, 180.0]]
+    let _ = a.step_towards(ways, 0.0)?
+    true
+}
+
+/// The comrade who's nearest in that direction, within `reach`. The host says who's there, so nobody has to see them.
+priv fn Agent.comrade_ahead(mut a: Agent, way: vec.Vec3, reach: f32) -> Option<qcvm.Entity> fails { qcvm.Fault.Kind } {
+    let .Some(view) = a.session.round.seat.client.view else { return .None }
+    let place = a.place()?
+    let nearest: Option<(qcvm.Entity, f32)> = .None
+    for e in [thing.entity for thing in view.things if thing.entity != a.session.round.seat.client.player] {
+        let is_known = a.told_gaze(e) is .Some(_) || a.known_look(e)? is .Some(.Creature(_))
+        if !a.session.round.is_ally(e) || !is_known { continue }
+        let there = a.middle(e)?.sub(place)
+        let away = there.level().length()
+        let is_ahead = there.level().dot(way.normalized()) > away * BESIDE && there.z.abs() < 2.0 * FALLEN
+        // Shoulders can touch, too.
+        let body = wayfinder.PLAYER.moved(place.add(way.normalized().scale(CREEPS)))
+        if away > reach || !is_ahead && !body.touches(a.reach(e)?) { continue }
+        if nearest is .None || nearest is .Some((_, best)) && away < best { nearest = .Some((e, away)) }
+    }
+    .Some(nearest?.0)
 }
 
 /// Goes on to the furthest leg that the player can go to straight from where they are.
@@ -413,7 +544,10 @@ priv fn Agent.ride(mut a: Agent, mut t: Trip, part: u64) -> bool fails { qcvm.Fa
     t.waited = if layout.level.parts[part].is_moving() { 0 } else { t.waited + 1 }
     let middle = layout.level.bounds_of(part).middle()
     let away = level_way(a.stance()?, middle).length()
-    if away > CLOSE && a.turn_along(middle, false)? <= ROUGHLY && a.speed_over_ground()? * SLIDE < away {
+    if away <= CLOSE {
+        // From there on they look where they'll get off.
+        if t.next + 1 < t.legs.len() { let _ = a.turn_along(t.legs[t.next + 1].to, false)? }
+    } else if a.turn_along(middle, false)? <= ROUGHLY && a.speed_over_ground()? * SLIDE < away {
         a.hold_all([.Forward])
     }
     t.waited < WAIT

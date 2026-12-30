@@ -66,6 +66,10 @@ priv struct Walk {
     course: Course
     /// The way there, if there's something in between.
     trip: Option<Trip> = .None
+    /// The one that comes after it, which the player thinks about on the way.
+    next: Option<Trip> = .None
+    /// Whether whoever explores goes on to the next part of the level, and doesn't stop for a new order.
+    goes_on: bool = false
     /// Where the target was when that was made.
     planned: vec.Vec3
     has_begun: bool = false
@@ -88,6 +92,9 @@ priv struct Walk {
 /// No walk takes more ticks than this. Whoever still wants to get there says so again.
 priv const LONGEST: u64 = 60 * TICKS
 
+/// So far from everywhere that a walk needs a new plan.
+priv const NOWHERE: vec.Vec3 = vec.vec3(std.f32.INFINITY, 0.0, 0.0)
+
 /// How far a target gets before the player thinks again about the way.
 priv const ASTRAY: f32 = 64.0
 
@@ -103,7 +110,7 @@ fn Agent.go_to(mut a: Agent, to: Target) -> Walk fails { Unable, qcvm.Fault.Kind
     let place = a.find(to)? ?? fail Unable { why: is_unknown(to) }
     let course = Course { place, away: std.f32.INFINITY, speed: std.f32.INFINITY, off: 0.0, is_there: false }
     // The first tick finds that it's somewhere else than nowhere.
-    Walk { to: .Some(to), course, planned: vec.vec3(std.f32.INFINITY, 0.0, 0.0) }
+    Walk { to: .Some(to), course, planned: NOWHERE }
 }
 
 fn Agent.explore(a: Agent) -> Walk fails { Unable, qcvm.Fault.Kind } {
@@ -148,10 +155,15 @@ fn Agent.walk_on(mut a: Agent, mut w: Walk) -> bool needs { std.sys.Fs } fails {
         w.trip = .Some(a.set_out(.Unknown)?)
     }
     if w.to is .Some(to) && !a.plan(mut w, to)? { return false }
+    a.look_ahead(mut w)?
     if w.trip.take() is .Some(trip) {
         let .Some(arrival) = a.travel(mut trip)? else {
             w.has_begun = w.has_begun || trip.has_way()
             w.trip = .Some(move trip)
+            return true
+        }
+        if w.next.take() is .Some(next) {
+            w.trip = .Some(move next)
             return true
         }
         if w.goes_to_door {
@@ -181,6 +193,43 @@ fn Agent.walk_on(mut a: Agent, mut w: Walk) -> bool needs { std.sys.Fs } fails {
     a.approach(mut w, to)?
 }
 
+/// Thinks about the next trip while the player is on this one, and changes over as soon as there's a way.
+priv fn Agent.look_ahead(mut a: Agent, mut w: Walk) needs { std.sys.Fs } fails { Unable, qcvm.Fault.Kind } {
+    let is_under_way = w.trip is .Some(trip) && trip.is_under_way()
+    // Whoever wanted to see a place has, long before they get there.
+    let has_seen = w.trip is .Some(trip) && trip.destination() is .Some(place) && a.seen.leads_to(place)
+    if w.goes_on && w.next is .None && is_under_way && has_seen { w.next = .Some(a.set_out(.Unknown)?) }
+    let .Some(next) = w.next.take() else { return }
+    // One that leads nowhere can wait, and so can one that nobody gets on from here.
+    if !a.think(mut next) || is_under_way && next.end is .Some(_) {
+        w.next = .Some(move next)
+        return
+    }
+    if is_under_way && !a.rejoin(mut next)? {
+        // `plan` thinks again then.
+        w.planned = NOWHERE
+        return
+    }
+    w.trip = .Some(move next)
+    // Each part of the level is a walk of its own. Whoever goes to one target still has a minute for all of it.
+    if w.goes_on { w.left = LONGEST }
+}
+
+/// Gets back to a walk after something else. Returns whether the player knows how to go on from here.
+fn Agent.resume(mut a: Agent, mut w: Walk) -> bool needs { std.sys.Fs } fails { Unable, qcvm.Fault.Kind } {
+    w.next = .None
+    w.runs = false
+    w.nearest = std.f32.INFINITY
+    w.vain = 0
+    if w.trip.take() is .Some(trip) {
+        // Whoever hasn't found a way yet can go on with that from here.
+        let goes_on = trip.search is .Some(_) || a.rejoin(mut trip)?
+        w.trip = .Some(move trip)
+        return goes_on
+    }
+    w.to is .Some(_) && a.can_walk(w.course.place)?
+}
+
 /// Looks where the target is now, and for a way if it can't be reached straight. Returns whether the walk goes on.
 priv fn Agent.plan(mut a: Agent, mut w: Walk, to: Target) -> bool
     needs { std.sys.Fs } fails { Unable, qcvm.Fault.Kind }
@@ -191,6 +240,7 @@ priv fn Agent.plan(mut a: Agent, mut w: Walk, to: Target) -> bool
     if a.find(to)? is .Some(place) { w.course.place = place }
     // Whoever begins again each time that somebody moves never finds the way to them.
     let is_looking = w.trip is .Some(trip) && trip.search is .Some(_)
+        || w.next is .Some(next) && next.search is .Some(_)
     let has_time = w.trip is .None || !is_looking && a.status()?.is_on_ground
     // The height of a place is the player's own if the order has none, so it says nothing.
     let astray = if to is .Place { .. } { level_way(w.planned, w.course.place) } else { w.course.place.sub(w.planned) }
@@ -199,13 +249,19 @@ priv fn Agent.plan(mut a: Agent, mut w: Walk, to: Target) -> bool
     if has_time && !(astray.length() < std.f32.max(ASTRAY, away / 4.0)) {
         w.planned = w.course.place
         let space = a.space_of(to, w.course.place)?
-        w.trip = if a.can_walk(w.course.place)? { .None } else { .Some(a.set_out(.Touch(space))?) }
+        w.next = .None
+        if a.can_walk(w.course.place)? { w.trip = .None } else {
+            let trip = a.set_out(.Touch(space))?
+            // They still want to go about there, so meanwhile the old way is better than none.
+            let goes_on = w.trip is .Some(old) && old.is_under_way()
+            if goes_on { w.next = .Some(move trip) } else { w.trip = .Some(move trip) }
+        }
     }
     true
 }
 
 /// The space that whoever goes to a target has to touch.
-priv fn Agent.space_of(a: Agent, target: Target, place: vec.Vec3) -> vec.Bounds fails { qcvm.Fault.Kind } {
+fn Agent.space_of(a: Agent, target: Target, place: vec.Vec3) -> vec.Bounds fails { qcvm.Fault.Kind } {
     match target {
         // Without a height any floor will do.
         .Place { z: .None, .. } => vec.Bounds { low: place, high: place }.grown(vec.vec3(0.0, 0.0, ANY_HEIGHT))

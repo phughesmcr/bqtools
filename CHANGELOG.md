@@ -14,7 +14,7 @@ What each version brings, for those who use it. The text of a version is also th
 - [`bqagent --with-others`](docs/reference/bqagent.md#with-others) plays with people, on servers of Quake and QuakeWorld or as the host. What others say is marked as from strangers, and our own servers tell everyone who is an agent.
 - [`attack`, `hold` and `follow`](docs/reference/bqagent.md#orders-for-a-fight) lead a fight at each tick while the agent thinks. They turn, react and miss as a person does, and `--attack easy`, `medium` or `hard` says how well. `attack` and `hold` only work alone and on servers that allow them, with `serverinfo agent_attack 1`.
 - [`duty`](docs/reference/bqagent.md#duties) says what the player does while the agent thinks: explore, follow somebody, go somewhere, guard a place or leave with all comrades, and fight, fetch and come back after death on the way.
-- In co-op, bqagents go to what any of them has seen.
+- In co-op, bqagents go to what any of them has seen, make way for each other in narrow places, and share out the buttons of a door that takes several. Answers say where comrades are.
 - On somebody else's server it knows id's dead monsters by the frames they lie in, so it doesn't go on shooting at them.
 - bqagent plays [Hexen II](docs/reference/bqagent.md#hexen-ii) too, with its classes, mana and artifacts.
 - It was tried in 39 levels of both mission packs, the re-release's episodes, Arcane Dimensions, Quoth, Copper and Alkaline, most of them for less than half a minute. It names the packs' weapons and powers, and finds what takes away a mod's lasers and walls.

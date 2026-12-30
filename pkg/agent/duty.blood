@@ -24,10 +24,19 @@ pub enum Task {
 struct Duty {
     task: Task
     act: Act = .Rest
+    /// What a fight or something to pick up has interrupted.
+    paused: Option<Act> = .None
+    /// Something that the player would like to have, and may find a way to.
+    wish: Option<Wish> = .None
+    /// For how many ticks they have been nowhere on the way to.
+    idle: u64 = 0
     /// For how many ticks yet not to try the task again.
     rest: u64 = 0
     /// Whether the player has got to where they were to go.
     is_done: bool = false
+    /// What the agent has been called for last, and whether they know that the player is weak.
+    news: Option<str> = .None
+    is_weak: bool = false
     /// What went wrong last.
     trouble: Option<str> = .None
     /// Whom they wait for at the way out.
@@ -51,6 +60,15 @@ priv enum Act {
     BlowUp { barrel: qcvm.Entity, fight: Fight }
     Walk(Walk)
     Follow(Follow)
+    /// Along with a comrade, while the player thinks about where else to go.
+    Tag { follow: Follow, walk: Walk }
+}
+
+/// Something out of reach for a straight walk. The player thinks about a way to it while they do something else.
+priv struct Wish {
+    thing: qcvm.Entity
+    name: str
+    trip: Trip
 }
 
 /// How long to rest after something went wrong, how long to leave alone what can't be got, and how long to try.
@@ -63,6 +81,14 @@ priv const GLANCES: u64 = 6
 
 /// How far to go for what lies about, in units.
 priv const DETOUR: f32 = 450.0
+
+/// How long the way to it may be, and for how long to forget about it if there's none.
+priv const WAY_ROUND: f32 = 700.0
+priv const FORGETS: u64 = 10 * TICKS
+
+/// For how many ticks somebody stands there before they look about, and for how many they tag along at most.
+priv const AT_EASE: u64 = TICKS / 6
+priv const TAGS: u64 = 3 * TICKS
 
 /// How near comrades stand. Each keeps another distance, so that they don't stand in a queue.
 priv const NEXT_TO: f32 = 110.0
@@ -87,7 +113,7 @@ priv const LIES: u64 = TICKS
 fn Agent.serve(mut a: Agent) needs { std.sys.Fs } {
     let .Some(duty) = a.duty.take() else { return }
     if a.doing is .Some(doing) && !doing.command.leaves_free() {
-        duty.act = .Rest
+        duty.interrupt()
         a.duty = .Some(move duty)
         return
     }
@@ -101,11 +127,39 @@ fn Agent.serve(mut a: Agent) needs { std.sys.Fs } {
         kind => a.fail_at(mut duty, kind.message())
     }
     a.trouble = .None
+    a.call(mut duty)
     a.has_to_brake = false
     a.is_alert = a.is_alert || is_alert
     a.is_halted = a.is_halted || is_halted
     a.ending = ending
     a.duty = .Some(move duty)
+}
+
+/// Has `go` end if there's news that the agent may want to act on: the player is there or waits for others, a thing is
+/// in the way that they see no help for or that takes the squad, health is low, or somebody has found the way out.
+priv fn Agent.call(mut a: Agent, mut duty: Duty) {
+    let news: Option<str> = if duty.is_done { .Some("there") } else if !duty.awaits.is_empty() {
+        .Some("waiting")
+    } else if duty.act is .Clear { button: .Some(_), .. } | .BlowUp { .. } && !a.takes_several() { .None } else {
+        duty.trouble.clone()
+    }
+    if news is .Some(_) && news != duty.news {
+        duty.news = news
+        a.is_called = true
+    }
+    let is_weak = a.watch.health <= WEAK && a.watch.health > 0
+    if is_weak && !duty.is_weak { a.is_called = true }
+    duty.is_weak = is_weak
+    if a.watch.knows_exit || a.ticks % GLANCES != 0 { return }
+    let .Some(exit) = a.known_exit() else { return }
+    a.watch.knows_exit = true
+    a.note(.Text, "the way out is at ${whole_place(exit.middle())}")
+    a.is_called = true
+}
+
+/// Whether what shut the way of the last walk needs several buttons.
+priv fn Agent.takes_several(a: Agent) -> bool {
+    a.shut_by is .Some(part) && a.layout is .Some(layout) && layout.level.counts_buttons(part)
 }
 
 /// Lets go of all that a duty has the player hold.
@@ -126,11 +180,15 @@ priv fn Agent.do_duty(mut a: Agent, mut duty: Duty) needs { std.sys.Fs } fails {
     if !a.is_inside() || a.session.round.seat.client.finish is .Some(_) {
         a.lay_down()
         duty.act = .Rest
+        duty.paused = .None
+        duty.wish = .None
         return
     }
     if a.status()?.is_dead() {
         a.lay_down()
         duty.act = .Rest
+        duty.paused = .None
+        duty.wish = .None
         duty.dead += 1
         // The game wants to see the button go down, and not only that it's held.
         if duty.dead > LIES && duty.dead / GLANCES % 2 == 0 {
@@ -143,10 +201,8 @@ priv fn Agent.do_duty(mut a: Agent, mut duty: Duty) needs { std.sys.Fs } fails {
         duty.dead = 0
     }
     if a.lets_out()? { return }
-    if a.ticks % GLANCES == 0 {
-        if !(duty.act is .Fight(_)) { a.look_for_trouble(mut duty)? }
-        if !(duty.act is .Fight(_) | .Fetch { .. }) && duty.task != .Hold { a.look_for_supplies(mut duty)? }
-    }
+    if a.ticks % GLANCES == 0 && !(duty.act is .Fight(_)) { a.look_for_trouble(mut duty)? }
+    if !(duty.act is .Fight(_) | .Fetch { .. }) && duty.task != .Hold { a.look_for_supplies(mut duty)? }
     let is_gathering = duty.task == .Leave && a.waits_by_exit(mut duty)?
     duty.act = match move std.mem.replace(mut duty.act, .Rest) {
         .Rest => a.take_up(mut duty)?
@@ -194,6 +250,8 @@ priv fn Agent.do_duty(mut a: Agent, mut duty: Duty) needs { std.sys.Fs } fails {
         .Walk(walk) => {
             a.shut_by = .None
             a.stuck_at = .None
+            // As soon as anybody knows the way out, there's no use in looking for it.
+            if duty.task == .Leave && walk.goes_on && a.known_exit() is .Some(exit) { walk = a.go_and_touch(exit)? }
             let goes_on = a.walk_on(mut walk) catch {
                 Unable { why } => {
                     a.trouble = .Some(why)
@@ -203,19 +261,63 @@ priv fn Agent.do_duty(mut a: Agent, mut duty: Duty) needs { std.sys.Fs } fails {
             }
             if goes_on { .Walk(walk) } else {
                 a.lay_down()
-                a.finish_walk(mut duty)?
+                a.finish_walk(mut duty, walk.goes_on)?
             }
         }
-        .Follow(follow) => if a.follow_on(mut follow)? { .Follow(follow) } else {
-            a.lay_down()
-            .Rest
+        .Follow(follow) => {
+            follow.is_at_ease = duty.idle >= AT_EASE
+            if a.follow_on(mut follow)? { .Follow(follow) } else {
+                a.lay_down()
+                .Rest
+            }
+        }
+        .Tag { follow, walk } => {
+            follow.is_at_ease = duty.idle >= AT_EASE
+            a.tag_along(move follow, move walk)?
         }
     }
     if duty.act is .Rest || duty.act is .Follow(follow) && !follow.runs { a.make_way()? }
-    // On `duty hold` they go on looking where the agent has turned them.
-    duty.lookout = if duty.act is .Rest && (duty.is_done || !duty.awaits.is_empty()) {
-        .Some(a.keep_watch(duty.lookout.take())?)
-    } else { .None }
+    a.stand_easy(mut duty)?
+}
+
+/// Has whoever isn't on the way anywhere look about. Nobody stares at a wall while they think.
+priv fn Agent.stand_easy(mut a: Agent, mut duty: Duty) fails { qcvm.Fault.Kind } {
+    let is_idle = match duty.act {
+        // On `duty hold` they go on looking where the agent has turned them.
+        .Rest => duty.task != .Hold
+        .Follow(follow) | .Tag { follow, .. } => !follow.runs && follow.quarry.unseen == 0
+        .Walk(walk) | .Clear { walk, .. } => walk.trip is .Some(trip) && trip.is_pending()
+        .Fight(_) | .Fetch { .. } | .BlowUp { .. } => false
+    }
+    duty.idle = if is_idle { duty.idle + 1 } else { 0 }
+    duty.lookout = if duty.idle >= AT_EASE { .Some(a.keep_watch(duty.lookout.take())?) } else { .None }
+}
+
+/// Keeps near a comrade until there's somewhere else to go.
+priv fn Agent.tag_along(mut a: Agent, move follow: Follow, move walk: Walk) -> Act
+    needs { std.sys.Fs } fails { Unable, qcvm.Fault.Kind }
+{
+    let goes_on = a.follow_on(mut follow)?
+    let .Some(trip) = walk.trip.take() else { return .Rest }
+    let has_thought = a.think(mut trip)
+    let has_way = has_thought && trip.end is .None
+    // Whatever else there's to say of it is for the end of the walk.
+    let is_over = has_way && a.rejoin(mut trip)? || has_thought && !has_way && !goes_on
+    walk.trip = .Some(move trip)
+    if is_over || has_way || !goes_on {
+        a.lay_down()
+        return if is_over { .Walk(walk) } else { .Rest }
+    }
+    .Tag { follow, walk }
+}
+
+/// Does something else for a while, and goes on from there later.
+priv fn Duty.interrupt(mut d: Duty) {
+    match move std.mem.replace(mut d.act, .Rest) {
+        .Walk(walk) => d.paused = .Some(.Walk(walk))
+        .Clear { button, walk } => d.paused = .Some(.Clear { button, walk })
+        _ => {}
+    }
 }
 
 /// Goes for the nearest foe who can be hit from here.
@@ -224,11 +326,31 @@ priv fn Agent.look_for_trouble(mut a: Agent, mut duty: Duty) fails { qcvm.Fault.
     let .Some(foe) = a.nearest_foe()? else { return }
     if a.is_covered(foe.entity)? { return }
     a.lay_down()
+    duty.interrupt()
     duty.act = .Fight(a.fight(.Some(foe), duty.task == .Hold, std.u64.MAX)?)
 }
 
-/// Goes for the nearest thing in sight that's of use.
-priv fn Agent.look_for_supplies(mut a: Agent, mut duty: Duty) fails { Unable, qcvm.Fault.Kind } {
+/// Goes for the nearest thing in sight that's of use. If it isn't straight ahead, the player goes on with what they're
+/// about until they know a way.
+priv fn Agent.look_for_supplies(mut a: Agent, mut duty: Duty)
+    needs { std.sys.Fs } fails { Unable, qcvm.Fault.Kind }
+{
+    if duty.wish.take() is .Some(wish) {
+        let Wish { thing, name, trip } = move wish
+        if !a.think(mut trip, WORK / 2) {
+            duty.wish = .Some(Wish { thing, name, trip })
+            return
+        }
+        if a.known_look(thing)? is .None { return }
+        if trip.end is .Some(_) || trip.needs_daring() || !a.rejoin(mut trip)? {
+            duty.spurned.insert(thing, a.ticks + FORGETS)
+            return
+        }
+        let walk = a.go_to(.Thing(thing.index))?
+        a.fetch(mut duty, thing, name, Walk { trip: .Some(move trip), planned: walk.course.place, ..walk })
+        return
+    }
+    if a.ticks % GLANCES != 0 { return }
     let status = a.status()?
     let place = a.place()?
     let nearest: Option<(qcvm.Entity, str, f32)> = .None
@@ -242,8 +364,19 @@ priv fn Agent.look_for_supplies(mut a: Agent, mut duty: Duty) fails { Unable, qc
         if nearest is .None || nearest is .Some((_, _, best)) && away < best { nearest = .Some((e, name, away)) }
     }
     let .Some((thing, name, _)) = nearest else { return }
+    let walk = a.go_to(.Thing(thing.index))?
+    if a.can_walk(walk.course.place)? {
+        a.fetch(mut duty, thing, name, move walk)
+        return
+    }
+    let space = a.space_of(.Thing(thing.index), walk.course.place)?
+    duty.wish = .Some(Wish { thing, name, trip: a.set_out(.Touch(space), [], false, .Some(WAY_ROUND))? })
+}
+
+priv fn Agent.fetch(mut a: Agent, mut duty: Duty, thing: qcvm.Entity, name: str, move walk: Walk) {
     a.lay_down()
-    duty.act = .Fetch { thing, name, walk: a.go_to(.Thing(thing.index))?, left: TRIES_FOR }
+    duty.interrupt()
+    duty.act = .Fetch { thing, name: name.clone(), walk, left: TRIES_FOR }
 }
 
 /// Whether something of id's game is worth a detour.
@@ -278,22 +411,30 @@ priv fn Agent.take_up(mut a: Agent, mut duty: Duty) -> Act needs { std.sys.Fs } 
         duty.rest -= 1
         return .Rest
     }
+    if duty.paused.take() is .Some(paused) {
+        match move paused {
+            .Walk(walk) => if a.resume(mut walk)? { return .Walk(walk) }
+            .Clear { button, walk } => if a.resume(mut walk)? { return .Clear { button, walk } }
+            _ => {}
+        }
+    }
     match duty.task {
         .Hold => .Rest
         .GoTo(_) if duty.is_done => .Rest
         .GoTo(target) => .Walk(a.go_to(target)?)
-        .Explore => .Walk(a.press_on()?)
+        .Explore => .Walk(Walk { goes_on: true, ..a.press_on()? })
         .Leave => {
             if !duty.awaits.is_empty() { return .Rest }
-            let .Some(exit) = a.known_exit() else { return .Walk(a.press_on()?) }
+            let .Some(exit) = a.known_exit() else {
+                return .Walk(Walk { goes_on: true, ..a.press_on()? })
+            }
             .Walk(a.go_and_touch(exit)?)
         }
         .Follow(id) => {
             let comrade = qcvm.Entity { index: id }
             let is_in_sight = a.known_look(comrade)? is .Some(.Creature(_)) && a.sight_of(comrade)? is .There
             if is_in_sight {
-                let rank = (a.session.round.seat.client.player.index % 3).to_f32()
-                return .Follow(Follow { near: NEXT_TO + APART * rank, ..a.go_after(id, std.u64.MAX)? })
+                return .Follow(Follow { near: a.distance_kept(), ..a.go_after(id, std.u64.MAX)? })
             }
             .Walk(a.go_to(.Thing(id))?)
         }
@@ -309,8 +450,9 @@ priv fn Agent.waits_by_exit(a: Agent, mut duty: Duty) -> bool fails { qcvm.Fault
     !duty.awaits.is_empty()
 }
 
-/// Sees how a walk for the task has ended, and what helps if it didn't get there.
-priv fn Agent.finish_walk(mut a: Agent, mut duty: Duty) -> Act needs { std.sys.Fs }
+/// Sees how a walk for the task has ended, and what helps if it didn't get there. `explored` says whether it was to
+/// wherever nobody has been.
+priv fn Agent.finish_walk(mut a: Agent, mut duty: Duty, explored: bool) -> Act needs { std.sys.Fs }
     fails { Unable, qcvm.Fault.Kind }
 {
     let why = a.trouble ?? ""
@@ -333,10 +475,20 @@ priv fn Agent.finish_walk(mut a: Agent, mut duty: Duty) -> Act needs { std.sys.F
     if a.stuck_at is .Some(e) && a.is_barrel(e)? && a.may_aim() {
         return .BlowUp { barrel: e, fight: a.fight(.None, true, TRIES_FOR)? }
     }
-    if duty.task != .Explore { return .Clear { button: .None, walk: a.press_on()? } }
-    // Nobody finds anything new here, so whoever looks round goes back to the others.
-    let .Some(comrade) = a.nearest_comrade(GATHERED)? else { return .Rest }
-    .Clear { button: .None, walk: a.go_to(.Thing(comrade.index))? }
+    if !explored { return .Clear { button: .None, walk: a.press_on()? } }
+    // Nobody finds anything new here, so whoever looks round goes back to the others, and with them.
+    if a.nearest_comrade(GATHERED)? is .Some(comrade) {
+        return .Clear { button: .None, walk: a.go_to(.Thing(comrade.index))? }
+    }
+    let .Some(comrade) = a.nearest_comrade(0.0)? else { return .Rest }
+    if !(a.sight_of(comrade)? is .There) { return .Rest }
+    let follow = Follow { near: a.distance_kept(), ..a.go_after(comrade.index, TAGS)? }
+    .Tag { follow, walk: Walk { goes_on: true, ..a.press_on()? } }
+}
+
+/// How near to a comrade the player stands.
+priv fn Agent.distance_kept(a: Agent) -> f32 {
+    NEXT_TO + APART * (a.session.round.seat.client.player.index % 3).to_f32()
 }
 
 priv fn Agent.is_under_lift(a: Agent, place: vec.Vec3) -> bool {
@@ -391,6 +543,7 @@ fn Duty.to_text(d: Duty) -> str {
         .BlowUp { .. } => "blowing up a barrel in the way"
         .Walk(_) => "on the way"
         .Follow(_) => "with them"
+        .Tag { .. } => "with the others, thinking about where to go"
         .Rest => if d.dead > 0 { "dead, and coming back" } else if !d.awaits.is_empty() {
             "waiting by the exit for ${std.text.join(d.awaits, ", ")}"
         } else if d.is_done { "there, on guard" } else { "on guard" }

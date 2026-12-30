@@ -64,6 +64,8 @@ pub struct Search {
     priv troubles: Vec<vec.Vec3>
     /// The spot at the goal, once there's one.
     priv found: Option<u32> = .None
+    /// What a way may cost at most. A search for one that short takes no jumps, which it takes long to look for.
+    priv within: Option<u32> = .None
 }
 
 /// What moves cost besides their length, in units of it. A shut door costs more than any way around it.
@@ -106,13 +108,16 @@ priv const LEAP_WORK: u64 = 48
 
 priv const AROUND: [(i32, i32); 8] = [(1, 0), (1, 1), (0, 1), (-1, 1), (-1, 0), (-1, -1), (0, -1), (1, -1)]
 
-/// A search from the origin of a player, who had better keep away from `troubles`.
-pub fn Level.search(mut l: Level, from: vec.Vec3, goal: Goal, troubles: [vec.Vec3] = []) -> Search {
+/// A search from the origin of a player, who had better keep away from `troubles`. With `within` it gives up beyond so
+/// many units, and soon.
+pub fn Level.search(
+    mut l: Level, from: vec.Vec3, goal: Goal, troubles: [vec.Vec3] = [], within: Option<f32> = .None
+) -> Search {
     // A door that's moving will be where it's going long before anybody gets there.
     for part in mut l.parts {
         part.start = if part.kind == .Door && part.is_moving() { part.settled() } else { part.now }
     }
-    let s = Search { goal, troubles: troubles.to_vec() }
+    let s = Search { goal, troubles: troubles.to_vec(), within: within.map { move far => far.to_u32() } }
     let shape = AT_REST
     let part = l.part_under(from)
     // Whoever stands on a lift that's up can step off it there.
@@ -127,6 +132,14 @@ pub fn Level.search(mut l: Level, from: vec.Vec3, goal: Goal, troubles: [vec.Vec
     }
     s.add(l, 0, Leg { move_: .Walk, from, to: at, shape, part }, 0)
     s
+}
+
+/// Where the doors and lifts were when the last search began. What it found only holds by that.
+pub fn Level.starts(l: Level) -> Vec<Option<vec.Vec3>> { [part.start for part in l.parts] }
+
+/// Goes by where they were when another search began, to go on with that or with the way that it found.
+pub fn Level.recall(mut l: Level, starts: [Option<vec.Vec3>]) {
+    for i in 0..std.num.min(l.parts.len(), starts.len()) { l.parts[i].start = starts[i] }
 }
 
 priv fn square_of(at: vec.Vec3) -> (i32, i32) { ((at.x / GRID).floor().to_i32(), (at.y / GRID).floor().to_i32()) }
@@ -147,14 +160,13 @@ priv fn middle_of(square: (i32, i32), z: f32) -> vec.Vec3 {
 
 /// Goes on with a search for so much work, about as many spots, and returns whether it's over. `knows` says whether the
 /// player knows of a place. It leads through no other.
-pub fn Search.go_on(mut s: Search, l: Level, work: u64, knows: vec.Vec3 -> bool) -> bool {
+pub fn Search.go_on(mut s: Search, mut l: Level, work: u64, knows: vec.Vec3 -> bool) -> bool {
     let left = work
     while left > 0 && s.found is .None {
         let .Some(std.Reverse { value: task }) = s.open.pop() else { return true }
         let i = task.spot.to_u64()
         if task.is_leap {
-            s.leap_from(l, i, knows)
-            left = std.u64.saturating_sub(left, LEAP_WORK)
+            left = std.u64.saturating_sub(left, s.leap_from(mut l, i, knows))
             continue
         }
         if s.spots[i].is_done { continue }
@@ -251,7 +263,7 @@ priv fn Search.step_from(mut s: Search, l: Level, i: u64, knows: vec.Vec3 -> boo
             let _ = l.try_move(leg, near, mut ends) { shape => l.step(at, to, shape) }
         }
         // Jumps come later, as only then it's known where the player can't walk.
-        if is_edge { s.push(i, s.spots[i].cost + LEAP, true) }
+        if is_edge && s.within is .None { s.push(i, s.spots[i].cost + LEAP, true) }
     }
     s.arrive(l, i, ends, knows)
 }
@@ -328,8 +340,8 @@ priv fn Search.ride(s: Search, l: Level, i: u64, near: [u32], mut ends: Vec<Outc
     ends.push(Outcome { end: End { move_: .Ride(p), at, part: .Some(p) }, shape, price: std.num.max(price, ride) })
 }
 
-/// Takes the jumps from a spot.
-priv fn Search.leap_from(mut s: Search, l: Level, i: u64, knows: vec.Vec3 -> bool) {
+/// Takes the jumps from a spot, and returns how much work that was.
+priv fn Search.leap_from(mut s: Search, mut l: Level, i: u64, knows: vec.Vec3 -> bool) -> u64 {
     let leg = s.spots[i].leg
     let ends: Vec<Outcome> = []
     let shapes: Vec<(Shape, u32)> = [(leg.shape, LEAP)]
@@ -339,14 +351,17 @@ priv fn Search.leap_from(mut s: Search, l: Level, i: u64, knows: vec.Vec3 -> boo
         let (.Some(price), .Some(shape)) = (l.price(group), leg.shape.with(group)) else { continue }
         shapes.push((shape, LEAP + price))
     }
+    let work: u64 = 1
     for (shape, price) in shapes {
-        for run in RUNS {
-            let .Some(end) = l.leap(leg.to, run, shape) else { continue }
+        let (landings, is_new) = l.leaps(leg.to, shape)
+        if is_new { work = LEAP_WORK }
+        for end in landings {
             if ends.any({ other => other.end.at.sub(end.at).length() < GRID }) { continue }
             ends.push(Outcome { end, shape, price })
         }
     }
     s.arrive(l, i, ends, knows)
+    work
 }
 
 /// Takes the places where moves from spot `i` end, with what they cost besides their length.
@@ -451,6 +466,7 @@ fn Search.add(mut s: Search, l: Level, before: u32, leg: Leg, cost: u32) {
 
 fn Search.push(mut s: Search, i: u64, cost: u32, is_leap: bool) {
     let rest = if s.goal is .Touch(space) { PLAYER.moved(s.spots[i].leg.to).gap(space).to_u32() } else { 0 }
+    if s.within is .Some(most) && cost + rest > most { return }
     s.tasks += 1
     s.open.push(std.Reverse.new(Task { cost: cost + rest, number: s.tasks, spot: i.to_u32(), is_leap }))
 }
