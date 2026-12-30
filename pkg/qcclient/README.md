@@ -11,19 +11,19 @@ let overlay = client.page.paint(client.gallery, 2.0)                            
 A program draws a list of views of the level, `client.shots`, and a page that lies over them. [render](../render/README.md) draws the views, and `paint` makes pixels of the page for a screen of any size.
 
 - **A `Moment` is all that the program can know of the game:** the player's health and ammunition, the counts of the level, everyone's frags, and the stats that the game's own program sends with `clientstat`.
-- **`game` is the server that has the settings**, since a program reads and changes the player's. If the game runs on another machine, `Setting.rules` has what its server says about itself, such as `deathmatch` and `skill`, and `client.hear_rules` tells of changes.
-- **A program that draws the view needs the level** in `Setting.level`. Without it, what asks for a level is refused.
+- **`game` is the server that has the settings**, since a program reads and changes the player's. If the game runs on another machine, `StartOptions.rules` has what its server says about itself, such as `deathmatch` and `skill`, and `client.hear_rules` tells of changes.
+- **A program that draws the view needs the level** in `StartOptions.level`. Without it, what asks for a level is refused.
 - **`client.hear_news`** gives the program what the game's things say about themselves. `client.takes_key` and `client.change_input` let it have its say before the game does.
 - **A `Menu` is a client whose program is a menu**, with the same page. It hears of keys and the mouse as long as it's open.
 - **`client.adopt(program, mut game)`** goes on with a program that was changed. [qcserver](../qcserver/README.md#another-program-while-it-runs) says what goes along. One from a server can't be changed.
-- **What a program wants from others** waits in `client.pleas`, `client.sound_changes`, `client.notices` and `client.host` until the caller takes it.
+- **What a program wants from others** waits in `client.client_events`, `client.sound_changes`, `client.notices` and `client.host` until the caller takes it.
 - **A program has a [server](../qcserver/README.md) of its own around it**, so sums, texts, files and settings work as in the game's program, and its own things move, think and bump into walls there.
 
 ## What it can't do
 
 A program fails if it breaks a rule or runs for more than 20 million statements in one call. The call says why, and the caller shows a view and a bar of its own instead. A program writes files only into the folder `data` of what the player keeps, its commands run as the game's and not as the player's, and each list that it can fill has a bound.
 
-A program that came from a server is held to [a stranger's limits](stranger.blood), with `Setting.is_strange`:
+A program that came from a server is held to [a stranger's limits](stranger.blood), with `StartOptions.is_strange`:
 
 | | |
 |---|---|
@@ -40,7 +40,7 @@ A program that came from a server is held to [a stranger's limits](stranger.bloo
 | It's told | `time`, `cltime`, `frametime`, `clframetime`, `mapname`, `maxclients`, `deathmatch`, `coop`, `intermission`, `intermission_time`, `total_monsters`, `total_secrets`, `player_localentnum`, `player_localnum`, and the title of the level in `world.message` |
 | It can ask | [`getstatf` and its relatives, and about players](../qcvm/table/clients.blood). `sendevent` asks the game's own program |
 | It can draw | [Pictures, letters, lines and boxes](../qcvm/table/drawing.blood), turned, cut out or cut off, and text in lines that fit a box. A picture can be a frame of a sprite, or the program's own, from its memory or the bytes of a file |
-| It can show | [Views of the level](../qcvm/table/views.blood), any number of them, with the game's things, its own, and lamps. A lamp can stay until the program changes it, and a thing can have light of its own |
+| It can show | [Views of the level](../qcvm/table/views.blood), any number of them, with the game's things, its own, and dynamic lights. One of those can stay until the program changes it, and a thing can have light of its own |
 | It can make | [Shapes, lines and ribbons](../qcvm/table/shapes.blood) in the level or on the page, and pictures on the level's walls |
 | It can move | [The bones](../qcvm/table/skeletons.blood) of its things, if their models have any |
 | It can change | Its own sounds while they play, with `soundupdate` and `stopsound`. `getsoundtime` says how far they are |

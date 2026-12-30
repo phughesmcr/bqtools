@@ -19,7 +19,7 @@ provide { gamepad.Live } {
 
 A stick is how far it leans to the right and down, each from -1 to 1. `eased` leaves out the middle, where no stick stands quite still, and makes the rest slow near the middle and fast at the edge, as much as its `exponent` says. The triggers count as buttons, from a fifth of their way on.
 
-`System.shake` moves the motors of the pad at a place for a moment:
+`Gamepad.shake` moves the motors of the pad at a place for a moment:
 
 ```rust
 gamepad.Gamepad.shake(0, gamepad.Jolt { heavy: 0.8, light: 0.3, lasts: 0.2 })

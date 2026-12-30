@@ -15,7 +15,7 @@ loop {
     let failures = server.frame(qcserver.FRAME)?
     for event in server.take_events() { .. }    // sounds, text, explosions, damage
     let view = server.view(player)?             // where everything is, health, ammunition
-    server.end_flashes()
+    server.clear_muzzle_flashes()
     if server.request is .Some(request) { .. }  // load that level, and call `enter_level` again
 }
 ```
@@ -28,7 +28,7 @@ The caller provides a `qcvm.Console` for what programs print.
 - **Players** are one, or up to 16 after `server.command("maxplayers 16")`. That counts from the next level on.
 - **To watch** without being in the game, `server.view_from(place)` is what there is to see from there, and `server.view_through(player)` what that player sees.
 - **A level whose game runs on another machine** comes with `server.visit_level`, which runs nothing. `server.relay(event)` takes what the other machine says happened.
-- **A program on a player's machine**, as [qcclient](../qcclient/README.md) runs it, starts with `server.set_program(player, true)`. Then `server.news(player)` has what each thing with a `SendEntity` says about itself, and `server.tell_again` says it once more if a packet got lost. `server.hear_plea(player, plea)` runs what the program asks for with `sendevent`.
+- **A program on a player's machine**, as [qcclient](../qcclient/README.md) runs it, starts with `server.set_program(player, true)`. Then `server.news(player)` has what each thing with a `SendEntity` says about itself, and `server.tell_again` says it once more if a packet got lost. `server.run_client_event(player, event)` runs what the program asks for with `sendevent`.
 - **To save**, `server.state()` is all of a running level as plain data, and `restore` goes on from it, also with a program that was changed since. `state.to_save(program, "the Slipgate Complex")` and `State.from_save(text, program)` are for [files](#saved-games).
 
 ## Differences from FTEQW that can matter
@@ -67,7 +67,7 @@ What FTEQW and DarkPlaces let programs ask for besides works as there, but for t
 - **A new skeleton is in the first pose** until the program says otherwise. There can be 1024 of them.
 - **A frame goes over into one other.** FTEQW has a third and a fourth, and Half-Life's controllers. `skel_ragupdate` isn't there.
 - **Rain and snow fall to the bottom of their box**, and no further.
-- **The bursts that only those engines have are Quake's own particles**, in the colours that come closest.
+- **The temporary entities that only those engines have are Quake's own particles**, in the colours that come closest.
 - **`ex_prompt` keeps a player where they are** while it asks, such as which team to join. All answers show with a number, and the digit takes one. In FTEQW three show, and the control to step to the right takes one. That works here too.
 - **A program that moves players itself, with `SV_PlayerPhysics`, always does so.** FTEQW has a setting against it. `SV_RunClientCommand` runs once in a frame, and not once for every packet.
 - **A program doesn't hear the addresses of players**, and `logfrag` keeps no log.

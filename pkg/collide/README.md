@@ -5,8 +5,8 @@ Reads a level and says what stands in the way in it: whether a box can move from
 ```rust
 let level = collide.Level.from_bytes(bytes)?
 let world = level.models[0]
-let hull = level.trees.nearest_hull(world.heads, level.trees.hulls.hull_for(size))
-let way = level.trees.trace(world.heads, hull, collide.Course { start, end, size }, .Walls)?
+let hull = level.trees.nearest_hull(world.head_nodes, level.trees.hulls.hull_for(size))
+let way = level.trees.trace(world.head_nodes, hull, collide.Course { start, end, size }, .Walls)?
 if !way.is_clear() { .. }  // it got to `way.end`, and `way.normal` is the surface that stopped it
 ```
 
@@ -16,7 +16,7 @@ It reads the levels of Quake, Hexen II, Half-Life and Quake II, and has `caps: [
 - **Quake II has the solid pieces themselves**, so there a box of any size fits exactly.
 - **Doors and lifts are models of the level**, with trees of their own. A trace through one is in the model's own coordinates.
 - **What stops a box is up to `Stops`:** walls, also space that is closed to players, or all but empty space.
-- **`Sight`** has what the compiler worked out can be seen from each leaf. `Tree.leaf_at` finds the leaf of a place, and `Tree.open_leaves` those that a box or an eye reaches.
+- **`Visibility`** has what the compiler worked out can be seen from each leaf. `Tree.leaf_at` finds the leaf of a place, and `Tree.open_leaves` those that a box or an eye reaches.
 - **`Surfaces`** finds the walls as they are drawn, with their textures and light. Only programs that ask for them need those. A level whose tables for them are damaged has none, and plays all the same.
 - **Damage is an error, never a trap.** A level is refused with a `bsp.Error` if a node of its trees comes before its parent, since such a tree could go round in circles. A tree that somebody else built that way ends in `Damaged`.
 

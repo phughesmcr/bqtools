@@ -13,8 +13,8 @@ files.bytes                                             // by their names
 files.damaged                                           // and why those here can't be read
 game.find_broken()                                      // archives that nothing comes out of, and why
 game.find_first(["music/track02.ogg", "music/track02.mp3"])   // the one that the game would take
-game.find_fitting("maps/*.bsp")                         // every level, and where it is
-game.find_fitting("sound/*/*.wav")                      // every file that a pattern fits, with its size
+game.find_matching("maps/*.bsp")                         // every level, and where it is
+game.find_matching("sound/*/*.wav")                      // every file that a pattern fits, with its size
 
 disk.with_ending(path, ".map")                         // `room.map` for `room`, if that's what there is
 disk.save(path, bytes, sources)?

@@ -25,7 +25,7 @@ It has `caps: []`, so it can't open a file or reach a speaker. What comes out de
 
 - **`play`** starts a clip once and **`repeat`** over and over. A clip whose file marks a loop repeats anyway.
 - **`change`** has what a thing plays go on in another way, louder, faster or from another moment on, and **`silence`** stops it.
-- **`hum`** is for what's all around, such as wind. Each call says how loud it is from now on.
+- **`play_ambient`** is for what's all around, such as wind. Each call says how loud it is from now on.
 - **A thing plays one sound at a time on a channel**, except on channel 0. That's how a monster's scream ends its growl.
 - **A `Source` says how it plays** too: how fast, whether it starts late or leaves out its start, whether it's as loud on both sides, and whether it leaves a busy channel alone. One that `follows` goes where `Mixer.follow` says that its owner is. Any other stays where it began.
 - **Water muffles**, as much as `Ear.muffled` says, and takes a quarter of a second to get there. Music and what's `is_dry` stay as they are.
