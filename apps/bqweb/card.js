@@ -36,7 +36,7 @@ export class Card {
         clip.clipControlEXT(clip.LOWER_LEFT_EXT, clip.ZERO_TO_ONE_EXT);
         [this.world, this.fresh] = [this.texture(), this.texture()];
         this.freshLines = 0;
-        this.paintLines = 0;
+        this.paintLines = this.linesThere = 0;
         this.corners = gl.createBuffer();
         this.size = {};
         this.tests = [gl.GREATER, gl.GEQUAL, gl.GREATER, gl.ALWAYS];
@@ -163,13 +163,30 @@ export class Card {
         gl.bindTexture(gl.TEXTURE_2D, this.whole.colours);
     }
 
-    /// Copies the texels that the card lacks for the next picture, but not for long. It returns whether that was all.
-    fill(game) {
+    /// Copies the texels that the card lacks for the next picture, but not for long. It returns whether that was all. With `helpers`, they
+    /// unpack what they can.
+    fill(game, helpers) {
         if (this.gl.isContextLost()) throw new Error("the graphics card gave up");
         const until = performance.now() + FILLING;
-        while (performance.now() < until) if (!game.texels((line, lines, texels) => this.put(line, lines, texels))) return true;
+        while (performance.now() < until) {
+            if (helpers?.areBusy) return false;
+            const job = helpers?.areThere ? game.nextJob() : undefined;
+            if (job) {
+                // The jobs before this one can come back after it, and by then the texture has to have its size.
+                this.makeRoom(job.line, job.lines);
+                helpers.give(job);
+            } else if (!this.putNext(game)) {
+                return !helpers?.haveJobs;
+            }
+        }
         return false;
     }
+
+    /// About how much of all texels is there.
+    get share() { return this.paintLines && this.linesThere / this.paintLines; }
+
+    /// Copies the texels that the module has next, and returns whether there were any.
+    putNext(game) { return game.texels((line, lines, texels) => this.put(line, lines, texels)); }
 
     /// Copies to the card what else is new.
     send(game) {
@@ -200,32 +217,40 @@ export class Card {
         game.list(CORNERS, words => gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, words, gl.STREAM_DRAW));
     }
 
-    /// Copies texels to the card, from a line of `paint` on. If that has another number of lines, it's a new one with those before in it.
+    /// Copies texels to the card, from a line of `paint` on.
     put(line, lines, texels) {
         const gl = this.gl;
         const count = texels.length / 4 / ACROSS;
         if (line + count > this.mostLines) throw new Error("the graphics card has no room for it");
-        const room = Math.min(lines, this.mostLines);
+        this.makeRoom(line, lines);
+        this.linesThere += count;
         gl.activeTexture(gl.TEXTURE3);
-        if (room !== this.paintLines) {
-            const old = this.paint;
-            if (line === 0) gl.deleteTexture(old);
-            this.paint = this.texture();
-            gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA32UI, ACROSS, room);
-            if (line > 0) {
-                // A texture is only read through a framebuffer.
-                const board = gl.createFramebuffer();
-                gl.bindFramebuffer(gl.READ_FRAMEBUFFER, board);
-                gl.framebufferTexture2D(gl.READ_FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, old, 0);
-                gl.copyTexSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 0, 0, ACROSS, line);
-                gl.deleteFramebuffer(board);
-                gl.deleteTexture(old);
-            }
-            this.paintLines = room;
-        }
         gl.bindTexture(gl.TEXTURE_2D, this.paint);
         gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, line, ACROSS, count, gl.RGBA_INTEGER, gl.UNSIGNED_INT, texels);
         if (gl.getError() !== gl.NO_ERROR) throw new Error("the graphics card has no room for it");
+    }
+
+    /// Sees to it that `paint` has so many lines. If that needs a new one, those before `line` stay.
+    makeRoom(line, lines) {
+        const gl = this.gl;
+        const room = Math.min(lines, this.mostLines);
+        if (room === this.paintLines) return;
+        const old = this.paint;
+        if (line === 0) gl.deleteTexture(old);
+        gl.activeTexture(gl.TEXTURE3);
+        this.paint = this.texture();
+        gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA32UI, ACROSS, room);
+        if (line > 0) {
+            // A texture is only read through a framebuffer.
+            const board = gl.createFramebuffer();
+            gl.bindFramebuffer(gl.READ_FRAMEBUFFER, board);
+            gl.framebufferTexture2D(gl.READ_FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, old, 0);
+            gl.copyTexSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 0, 0, ACROSS, line);
+            gl.deleteFramebuffer(board);
+            gl.deleteTexture(old);
+        }
+        this.paintLines = room;
+        this.linesThere = line;
     }
 
     /// Gets something to draw on for a view of that size, with as many samples in a pixel as the player wants and the card has.

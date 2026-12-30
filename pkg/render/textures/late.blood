@@ -4,7 +4,7 @@
 namespace render
 
 /// The names of two pictures that belong together, as whoever brings them calls them. One without a first has no name.
-@derive(Eq)
+@derive(Eq, std.Json)
 pub struct Elsewhere { pub first: str, pub second: Option<str> = .None }
 
 /// Some texels, and the place of the first.
@@ -16,8 +16,30 @@ pub fn Batch.end(p: Batch) -> u64 { p.start + p.texels.len() }
 /// The same for a row that has so many places before these.
 priv fn Batch.moved(move p: Batch, places: u64) -> Batch { Batch { start: p.start + places, texels: p.texels } }
 
-/// A picture that has to come from elsewhere: the number of its plot, and whether it's a `Relief` or a `Painting`.
-pub struct Order { pub plot: u64, pub from: Elsewhere, pub is_relief: bool }
+/// A picture that has to come from elsewhere, and all that has to be known to make its texels. So whoever makes them
+/// needs no world, and can be on another thread, or in a program of its own.
+@derive(std.Json)
+pub struct Order {
+    pub from: Elsewhere
+    /// Whether it's a `Relief` or a `Painting`.
+    pub is_relief: bool
+    priv kind: Kind
+    priv width: u32
+    priv height: u32
+    priv is_grey: bool
+    priv style: Style
+    /// The place of its first texel, and how many it has.
+    priv start: u64
+    priv count: u64
+}
+
+/// The place after its last texel.
+pub fn Order.end(o: Order) -> u64 { o.start + o.count }
+
+/// The number of the line that its texels start with, and how many lines they take.
+pub fn Order.first_line(o: Order) -> u64 { o.start / LINE }
+
+pub fn Order.line_count(o: Order) -> u64 { line_after(o.count) / LINE }
 
 /// Which texels come next.
 pub enum Next {
@@ -189,7 +211,7 @@ fn Textures.turn_grey_later(mut t: Textures, full: Mip) {
 /// as have so many together, but at least one. A batch can start before `from`, as each starts with a line.
 pub fn Textures.next(t: Textures, from: u64, most: u64) -> Next {
     if from >= t.own_count() && !t.after.is_empty() {
-        return t.after[0].next(std.u64.saturating_sub(from, t.first_after()), most).moved(t.first_after(), t.late.len())
+        return t.after[0].next(std.u64.saturating_sub(from, t.first_after()), most).moved(t.first_after())
     }
     if from < t.texels.len() { return .Here(batch_from(t.texels, 0, from, most)) }
     let orders: Vec<Order> = []
@@ -203,18 +225,22 @@ pub fn Textures.next(t: Textures, from: u64, most: u64) -> Next {
         }
         sum += plot.count
         if !orders.is_empty() && sum > most { break }
-        orders.push(Order { plot: i, from: awaited.from.clone(), is_relief: awaited.is_relief })
+        orders.push(Order {
+            from: awaited.from.clone(), is_relief: awaited.is_relief, kind: awaited.kind
+            width: awaited.width, height: awaited.height, is_grey: plot.is_grey, style: t.style
+            start: plot.start, count: plot.count
+        })
     }
     if orders.is_empty() { .Nothing } else { .Ordered(orders) }
 }
 
-/// The same for a row that has so many places and plots before these.
-priv fn Next.moved(move next: Next, places: u64, plots: u64) -> Next {
+/// The same for a row that has so many places before these.
+priv fn Next.moved(move next: Next, places: u64) -> Next {
     match move next {
         .Nothing => .Nothing
         .Here(batch) => .Here(batch.moved(places))
         .Ordered(orders) => {
-            for order in mut orders { order.plot += plots }
+            for order in mut orders { order.start += places }
             .Ordered(orders)
         }
     }
@@ -229,49 +255,36 @@ priv fn batch_from(texels: [u32], start: u64, from: u64, most: u64) -> Batch {
 
 /// The texels of a painting that was ordered. One of another size than it was said to have, or none, leaves its place
 /// black.
-pub fn Textures.bring_painting(t: Textures, order: Order, painting: Option<Painting>) -> Batch
-    needs { std.tasks.Tasks }
-{
-    if order.plot >= t.late.len() {
-        let own = Order { plot: order.plot - t.late.len(), from: order.from.clone(), is_relief: false }
-        return t.after[0].bring_painting(own, painting).moved(t.first_after())
-    }
-    let plot = t.late[order.plot]
-    if painting is .Some(own) && own.is_whole() && plot.awaited is .Some(awaited) {
-        let easel = t.easel()
-        let texture = easel.add_painting(awaited.kind, awaited.width, awaited.height, own)
-        if plot.is_grey { easel.turn_grey_at(full_size_of(own.picture)) }
-        return plot.batch_of([easel.shown(texture)])
-    }
-    plot.batch_of([])
+pub fn Order.paint(o: Order, gamma: Gamma, painting: Option<Painting>) -> Batch needs { std.tasks.Tasks } {
+    let .Some(own) = painting else { return o.batch_of([]) }
+    if !own.is_whole() { return o.batch_of([]) }
+    let easel = o.easel(gamma)
+    let texture = easel.add_painting(o.kind, o.width, o.height, own)
+    if o.is_grey { easel.turn_grey_at(full_size_of(own.picture)) }
+    o.batch_of([easel.shown(texture)])
 }
 
 /// The same for a relief.
-pub fn Textures.bring_relief(t: Textures, order: Order, relief: Option<Relief>) -> Batch needs { std.tasks.Tasks } {
-    if order.plot >= t.late.len() {
-        let own = Order { plot: order.plot - t.late.len(), from: order.from.clone(), is_relief: true }
-        return t.after[0].bring_relief(own, relief).moved(t.first_after())
-    }
-    let plot = t.late[order.plot]
+pub fn Order.carve(o: Order, gamma: Gamma, relief: Option<Relief>) -> Batch needs { std.tasks.Tasks } {
+    let .Some(own) = relief else { return o.batch_of([]) }
     let parts: Vec<Vec<u32>> = []
-    if relief is .Some(own) && plot.awaited is .Some(awaited) {
-        let (width, height) = (awaited.width, awaited.height)
-        if is_whole(own.ways) { parts.push(t.relief_texels(own.ways, width, height, .Ways)) }
-        if own.gloss is .Some(gloss) && is_whole(gloss) { parts.push(t.relief_texels(gloss, width, height, .Colours)) }
-    }
-    plot.batch_of(parts)
+    if is_whole(own.ways) { parts.push(o.relief_texels(gamma, own.ways, .Ways)) }
+    if own.gloss is .Some(gloss) && is_whole(gloss) { parts.push(o.relief_texels(gamma, gloss, .Colours)) }
+    o.batch_of(parts)
 }
 
-priv fn Textures.relief_texels(
-    t: Textures, picture: image.Image, width: u32, height: u32, content: Content
-) -> Vec<u32> needs { std.tasks.Tasks } {
-    let easel = t.easel()
-    let texture = easel.add_picture(picture, width, height, content)
+priv fn Order.relief_texels(o: Order, gamma: Gamma, picture: image.Image, content: Content) -> Vec<u32>
+    needs { std.tasks.Tasks }
+{
+    let easel = o.easel(gamma)
+    let texture = easel.add_picture(picture, o.width, o.height, content)
     easel.shown(texture)
 }
 
 /// Textures of the same style with nothing in them, to make the texels of one picture.
-priv fn Textures.easel(t: Textures) -> Textures { Textures { halvings: t.style.halvings, ..Textures.new(t.style) } }
+priv fn Order.easel(o: Order, gamma: Gamma) -> Textures {
+    Textures { gamma: gamma.clone(), style: o.style, halvings: o.style.halvings, ..Textures.none() }
+}
 
 /// The full size of a picture that is the first one there.
 priv fn full_size_of(picture: image.Image) -> Mip {
@@ -285,11 +298,11 @@ priv fn Textures.shown(mut t: Textures, texture: Texture) -> Vec<u32> needs { st
     if start == 0 { std.mem.take(mut t.texels) } else { t.texels[start..].to_vec() }
 }
 
-priv fn Plot.batch_of(s: Plot, move parts: Vec<Vec<u32>>) -> Batch {
+priv fn Order.batch_of(o: Order, move parts: Vec<Vec<u32>>) -> Batch {
     let texels: Vec<u32> = []
     for part in move parts { if texels.is_empty() { texels = part } else { texels.append_move(part) } }
-    if texels.len() != s.count { texels = Vec.filled(s.count, 0) }
-    Batch { start: s.start, texels }
+    if texels.len() != o.count { texels = Vec.filled(o.count, 0) }
+    Batch { start: o.start, texels }
 }
 
 /// Makes room for all texels that are elsewhere, so that `take` needn't.

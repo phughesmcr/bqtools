@@ -25,7 +25,7 @@ You should be able to change a level while you stand in it: move a lamp and see 
 
 ## In a browser
 
-[bqweb](playing/browser.md) plays the whole game in one web page. It lacks two things: other players, for which a server would have to know WebSockets or WebRTC, and more than one core, for which Blood would need threads there.
+[bqweb](playing/browser.md) plays the whole game in one web page. It lacks two things: other players, for which a server would have to know WebSockets or WebRTC, and more than one core for the game itself, for which Blood would need threads there.
 
 ## The engine
 

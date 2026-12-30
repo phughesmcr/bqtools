@@ -3,6 +3,7 @@
 // It needs no files of Quake. Any compiled program and level will do, such as those of examples/horde. HORDE is the archive that the
 // page has that game in.
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 
 // Older versions of Node take a `.js` for something else than a module, unless it comes like this.
@@ -189,6 +190,47 @@ assert.ok(begun.wantsMouse && !begun.isOver && begun.sheets.some(({ sheet }) => 
 press(own, "F6");
 goOn(own, 2);
 assert.ok([...own.kept(now)].some(([path]) => path === "/saves/bqtools/horde/quick.sav"), "and keeps its saves apart");
+
+// Its pictures are the same when they are unpacked one by one, however late each comes back. The page does this with threads.
+const paintOf = async withJobs => {
+    const game = await Game.load(module);
+    game.put("/quake/horde/pak0.pk3", new Uint8Array(horde));
+    game.start([], "", now);
+    game.call("card", game.table, "", now);
+    goOn(game, 1);
+    const paint = [];
+    const put = (line, lines, words) => paint.push([line, lines, words.slice()]);
+    const jobs = [];
+    for (;;) {
+        const job = withJobs ? game.nextJob() : undefined;
+        if (job) jobs.push(job); else if (!game.texels(put)) break;
+    }
+    assert.equal(jobs.length > 100, withJobs);
+    for (const [i, job] of jobs.reverse().entries()) {
+        // Now and then a thread breaks.
+        const words = i % 50 === 0 ? [] : game.doJob(job.bytes);
+        if (words.length > 0) {
+            assert.deepEqual([...words.subarray(0, 2)], [job.line, job.lines]);
+            put(words[0], words[1], words.subarray(2));
+        } else {
+            game.takeBack(job);
+            assert.ok(game.texels(put));
+        }
+    }
+    assert.ok(!game.texels(put) && game.nextJob() === undefined);
+    return paint.sort((a, b) => a[0] - b[0]);
+};
+const whole = paint => {
+    const hash = createHash("sha256");
+    let next = 0;
+    for (const [line, lines, words] of paint) {
+        assert.ok(line === next && line < lines);
+        next = line + words.length / 8192;
+        hash.update(words);
+    }
+    return hash.digest("hex");
+};
+assert.equal(whole(await paintOf(true)), whole(await paintOf(false)), "a job makes the same texels as the game itself");
 
 assert.deepEqual(game.sort(["Quake/id1/pak0.pak", "Quake/quake.exe", "new.bsp"]), ["id1/pak0.pak", "", "id1/maps/new.bsp"]);
 assert.equal(game.base(new Uint8Array(level)), "id1");

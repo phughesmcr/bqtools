@@ -162,7 +162,7 @@ let wall = image.Image { w: 1024, h: 1024, pixels: [] }     // its size alone
 paintings.insert(7, render.Painting { picture: wall, elsewhere: .Some(from) })
 ```
 
-`world.textures.next(place, most)` says which texels come next: a `Batch` that is here, or orders for pictures, which `bring_painting` and `bring_relief` make batches of. The world keeps none of them. The renderer needs them all, so before it draws, `world.textures.take` puts each batch in its place, and `world.textures.first_late()` is the place to go on from. `Style.halvings` makes such pictures smaller, each time to a fourth of the texels.
+`world.textures.next(place, most)` says which texels come next: a `Batch` that is here, or orders for pictures, which `order.paint` and `order.carve` make batches of. An order has all that takes in it but the picture, so any thread can do that. The world keeps none of them. The renderer needs them all, so before it draws, `world.textures.take` puts each batch in its place, and `world.textures.first_late()` is the place to go on from. `Style.halvings` makes such pictures smaller, each time to a fourth of the texels.
 
 ## A sky of six pictures
 

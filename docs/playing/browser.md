@@ -52,16 +52,21 @@ LibreQuake isn't in this repository. Its models, textures, sounds and levels are
 
 **The processor** does with `vid_renderer sw`, without a card, or where the browser lacks `EXT_clip_control`. It has one core for that, and at 1280 by 800 half of Horde's pictures took it more than 5.5 ms on the same Mac. So the view gets as many pixels as the computer can draw in time, and the browser enlarges it. Text, the menu and the status bar stay sharp.
 
+## How long it takes to start
+
+On an M4 Pro, Horde begins less than a second after it's loaded in Chrome, and within two in WebKit, which Safari is made with. Safari can also open a site without its compiler for JavaScript and WebAssembly, for safety. Everything takes many times as long then, and Horde begins after some 11 seconds.
+
 ## What it weighs
 
-The module has 5.1 MB, which a server that compresses it sends as 2 MB. Horde has 13.2 MB, most of it pictures. So there are 15.2 MB to load before the game begins, which takes 12 seconds at 10 Mbit/s. The film behind the first words has 1.6 MB more. The page says how far it is. On the page, the reliefs of the guns are half as fine as in the game to download, and the other skins of a model have the relief and the gloss of its first.
+The module has 5.6 MB, which a server that compresses it sends as 2.2 MB. Horde has 13.4 MB, most of it pictures. So there are 15.6 MB to load before the game begins, which takes 12.5 seconds at 10 Mbit/s. The film behind the first words has 1.6 MB more. The page says how far it is. On the page, the reliefs of the guns are half as fine as in the game to download, and the other skins of a model have the relief and the gloss of its first.
 
-With Horde in it, the page takes some 210 MB of memory, and its models and pictures as much again on the graphics card. The pictures are unpacked one after the other, and only the card keeps them. On a phone it's 170 MB, and 75 for the card, which is the same memory there. Without a card the page needs 340 MB. With LibreQuake's 50 MB it's some 130 MB. It can have 4 GB at most.
+With Horde in it, the page takes some 210 MB of memory, and its models and pictures as much again on the graphics card. Only the card keeps the pictures. Up to four threads unpack them while a game starts, or two on a phone, and each takes some 30 MB until it's done. On a phone it's 170 MB, and 75 for the card, which is the same memory there. Without a card the page needs 340 MB. With LibreQuake's 50 MB it's some 130 MB. It can have 4 GB at most.
 
 ## Limits
 
 - **No games with others.** A page can't open the sockets that Quake's servers use. Several players can't share the screen yet either.
-- **One core.** The page stands still while a large level loads.
+- **One core** for all but the pictures. The page stands still while a large level loads.
+- **Lockdown Mode.** Safari has no WebAssembly then, so the page says so and nothing starts. The settings for the website can leave it out of that mode.
 - **English texts**, unless you set `lang`, as nothing tells the page which language the browser has.
 
 We tried it in Chrome 159 on a Mac, by scripts: Horde, LibreQuake, Quake, a mission pack, the demos of Hexen II and Quake II, and a level for Half-Life. In WebKit 27.2, which Safari is made with, Horde began and showed its level, and in Safari of a simulated iPhone 17 it played by made-up fingers. Nobody has tried it in Firefox, on a real phone, or with a real gamepad.

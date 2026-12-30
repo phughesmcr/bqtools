@@ -1,5 +1,5 @@
-// The page around bqweb.wasm. This one file does for three places: in a page it's the page, in its audio worklet it plays the
-// sound, and Node takes only `Game` from it, for the tests.
+// The page around bqweb.wasm. This one file does for four places: in a page it's the page, in its audio worklet it plays the
+// sound, in its workers it unpacks pictures, and Node takes only `Game` from it, for the tests.
 
 const RATE = 48000;
 
@@ -15,6 +15,11 @@ const PER_SHEET = 9;
 /// How many numbers a line of the card's textures has, and how many lines of `world` come at a time: 4 MiB.
 const PER_LINE = 8192;
 const WORLD_LINES = 128;
+
+/// Twice as many made no start faster on a Mac with 8 fast cores, and each takes some 30 MB while it's there.
+const MOST_HELPERS = 4;
+/// A phone closes a page that takes too much memory.
+const MOST_ON_PHONES = 2;
 
 /// The bits of a sheet.
 const IS_NEW = 1;
@@ -173,13 +178,28 @@ export class Game {
         }, "texels", this.table);
     }
 
+    /// The next picture for the card that another thread can unpack, or nothing if `texels` has what comes next. The bytes are for `doJob`
+    /// of any module.
+    nextJob() {
+        const bytes = this.bytes("next_job", this.table);
+        if (bytes.length === 0) return undefined;
+        const [line, lines] = new Uint32Array(bytes.buffer, 0, 2);
+        return { line, lines, bytes };
+    }
+
+    /// Does such a job, and returns what `texels` lends: the two lines, and the texels after them. It's empty if a file is damaged.
+    doJob(bytes) { return this.lendWords(words => words.slice(), "do_job", bytes); }
+
+    /// Takes a job back that nobody else could do. Its texels are the next ones then.
+    takeBack({ bytes }) { this.call("take_back", this.table, bytes); }
+
     /// Lends what a function answers in numbers of four bytes. There can be many, so they have no room that stays.
     lendWords(use, name, ...values) {
         const length = this.call(name, ...values, this.answer(4), 0) >>> 0;
         const at = this.lend(length * 4);
         try {
-            this.call(name, ...values, at, length);
-            return use(new Uint32Array(this.exports.memory.buffer, at, length));
+            const count = this.call(name, ...values, at, length) >>> 0;
+            return use(new Uint32Array(this.exports.memory.buffer, at, count));
         } finally {
             this.exports.blood_free(at, Math.max(length * 4, 1));
         }
@@ -226,6 +246,57 @@ function playPieces() {
             return true;
         }
     });
+}
+
+/// Unpacks the pictures that the page sends, one after another. The module comes first.
+function unpackPictures() {
+    let module;
+    onmessage = async ({ data }) => {
+        if (data instanceof WebAssembly.Module) return module = Game.load(data);
+        const words = (await module).doJob(data);
+        postMessage(words, [words.buffer]);
+    };
+}
+
+/// Threads that unpack pictures while the page goes on. Each has the module too, but no game.
+class Helpers {
+    /// There are up to `most`. `take` gets each job back with its texels, or without any if nobody could do it.
+    constructor(program, most, take) {
+        this.take = take;
+        const count = Math.min(Math.max((navigator.hardwareConcurrency ?? 2) - 1, 1), most);
+        this.all = Array.from({ length: count }, () => {
+            const helper = { worker: new Worker(import.meta.url, { type: "module" }), jobs: [] };
+            helper.worker.onmessage = ({ data }) => this.take(helper.jobs.shift(), data);
+            helper.worker.onerror = () => this.lose(helper);
+            helper.worker.postMessage(program);
+            return helper;
+        });
+    }
+
+    get areThere() { return this.all.length > 0; }
+
+    get haveJobs() { return this.all.some(({ jobs }) => jobs.length > 0); }
+
+    /// Whether each has one job to do and another to go on with.
+    get areBusy() { return this.areThere && this.all.every(({ jobs }) => jobs.length > 1); }
+
+    give(job) {
+        const { worker, jobs } = this.all.reduce((least, helper) => helper.jobs.length < least.jobs.length ? helper : least);
+        jobs.push(job);
+        worker.postMessage(job.bytes);
+    }
+
+    /// One broke, or never came.
+    lose(helper) {
+        this.all = this.all.filter(other => other !== helper);
+        helper.worker.terminate();
+        for (const job of helper.jobs) this.take(job, []);
+    }
+
+    stop() {
+        for (const { worker } of this.all) worker.terminate();
+        this.all = [];
+    }
 }
 
 /// The speakers. A browser keeps them silent until the player has clicked or pressed a key.
@@ -337,12 +408,15 @@ const haveBase = files => files.some(([place]) => isBase(place) && (!isExtra(pla
 const seconds = () => performance.now() / 1000;
 const megabytes = bytes => (bytes / 1e6).toFixed(1);
 
+/// Safari has it, but not in Lockdown Mode.
+const NEEDS_WEBASSEMBLY = "The game needs WebAssembly, which this browser doesn't have, or has turned off. Safari's Lockdown Mode does that: leave this page out of it in the settings for this website.";
+
 /// A screen with a side shorter than this is a phone's, in pixels of the page.
 const PHONE = 600;
 
 class Page {
     constructor() {
-        this.program = WebAssembly.compileStreaming?.(fetch("bqweb.wasm")).catch(() => this.compile()) ?? this.compile();
+        this.program = this.loadProgram();
         this.canvases = Array.from({ length: SHEETS }, () => {
             const canvas = document.createElement("canvas");
             canvas.hidden = true;
@@ -357,12 +431,20 @@ class Page {
         this.isByTouch = matchMedia("(pointer: coarse)").matches;
         this.element("by-keys").hidden = this.isByTouch;
         this.element("by-fingers").hidden = !this.isByTouch;
+        // Whoever clicks before that hears it again.
+        this.program.catch(error => { this.element("why").textContent ||= error.message; });
         this.listenToPlayer();
         this.lookForFreeGame();
         this.lookForFilm();
     }
 
-    async compile() { return WebAssembly.compile(await (await fetch("bqweb.wasm")).arrayBuffer()); }
+    async loadProgram() {
+        if (!globalThis.WebAssembly) throw new Error(NEEDS_WEBASSEMBLY);
+        // Some servers don't say what the file is, and then it has to be there whole first.
+        try { return await WebAssembly.compileStreaming(fetch("bqweb.wasm")); } catch {
+            return WebAssembly.compile(await (await fetch("bqweb.wasm")).arrayBuffer());
+        }
+    }
 
     element(id) { return document.getElementById(id); }
 
@@ -387,6 +469,7 @@ class Page {
     /// Shows the door again, with what went wrong if anything did.
     openDoor(why = "") {
         this.game = undefined;
+        this.sendHelpersAway();
         for (const id of ["touch", "upright"]) this.element(id).hidden = true;
         this.element("why").textContent = why;
         this.element("wait").hidden = true;
@@ -404,10 +487,11 @@ class Page {
         if (share === undefined) this.element("bar").removeAttribute("value"); else this.element("bar").value = share;
     }
 
-    /// Loads the files of a game that lies beside the page, all at once, and shows how far that is.
-    fetchGame({ name, files }) {
+    /// Loads the files of a game that lies beside the page, all at once, and shows how far that is while the player waits for `start`.
+    fetchGame({ name, files }, start) {
         const parts = files.map(() => [0, undefined]);
         return Promise.all(files.map((path, i) => fetchFile(path, (there, all) => {
+            if (this.latest !== start) return;
             parts[i] = [there, all];
             const come = parts.reduce((sum, part) => sum + part[0], 0);
             const isKnown = parts.every(part => part[1] !== undefined);
@@ -451,6 +535,7 @@ class Page {
         const start = this.latest = {};
         try {
             this.game = undefined;
+            this.sendHelpersAway();
             this.wantsMouse = false;
             this.element("door").hidden = false;
             this.element("mods").hidden = true;
@@ -460,8 +545,9 @@ class Page {
             // The browser takes this as an answer to the click only if nothing has been waited for.
             const speakers = this.speakers ??= Speakers.open().catch(() => undefined);
             // The module may still be on its way too.
-            const [program, beside] = await Promise.all([this.program, isOwn ? [] : this.fetchGame(free)]);
+            const [program, beside] = await Promise.all([this.program, isOwn ? [] : this.fetchGame(free, start)]);
             if (beside.includes(undefined)) throw new Error(`This needs Quake too, and ${free.name} isn't here. Drop the folder that has both in it.`);
+            this.module = program;
             const game = await Game.load(program);
             for (const [i, [place, file]] of files.entries()) {
                 this.wait(`Reading ${place}`, i / files.length);
@@ -487,7 +573,9 @@ class Page {
             this.keepOften(game);
             if (!isOwn) this.fetchMusic(game, free);
         } catch (error) {
-            if (this.latest === start) this.openDoor(error.message);
+            if (this.latest !== start) return;
+            this.latest = undefined;
+            this.openDoor(error.message);
         }
     }
 
@@ -618,8 +706,34 @@ class Page {
 
     drawByCard(game, { width, height }, samples) { this.useCard(game, () => this.card.draw(game, width, height, samples)); }
 
-    /// Gives the card some of the texels that it lacks for the picture, and returns whether it has them all.
-    fillCard(game) { return this.useCard(game, () => this.card.fill(game)); }
+    /// Gives the card some of the texels that it lacks for the picture, and returns whether it has them all. If they're many, others help.
+    fillCard(game) {
+        const isFull = this.useCard(game, () => this.card.fill(game, this.helpers));
+        if (isFull || !this.card) this.sendHelpersAway(); else this.helpers ??= this.findHelpers(game);
+        if (!isFull && this.card && !this.element("door").hidden) this.wait("Starting", this.card.share);
+        return isFull;
+    }
+
+    findHelpers(game) {
+        const helpers = new Helpers(this.module, this.isByTouch ? MOST_ON_PHONES : MOST_HELPERS, (job, words) => {
+            // Those that were sent away can still have something on its way.
+            if (this.helpers !== helpers) return;
+            this.try(game, () => {
+                this.useCard(game, () => {
+                    if (words.length > 0) return this.card.put(words[0], words[1], words.subarray(2));
+                    game.takeBack(job);
+                    this.card.putNext(game);
+                });
+                this.fillCard(game);
+            });
+        });
+        return helpers;
+    }
+
+    sendHelpersAway() {
+        this.helpers?.stop();
+        this.helpers = undefined;
+    }
 
     /// If the card fails, the module draws the next picture, and all after that.
     useCard(game, work) {
@@ -819,4 +933,6 @@ class Page {
     }
 }
 
-if (globalThis.registerProcessor) playPieces(); else if (globalThis.document) globalThis.bqweb = new Page();
+if (globalThis.registerProcessor) playPieces();
+else if (globalThis.WorkerGlobalScope) unpackPictures();
+else if (globalThis.document) globalThis.bqweb = new Page();
