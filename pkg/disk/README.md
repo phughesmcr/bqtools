@@ -27,7 +27,9 @@ disk.stays_inside(name)                                // whether a name from an
 
 **A `SearchPath`** looks where an engine would:
 
-- The first folder wins, also with `find_first` if its file comes later in the list. In a folder a loose file comes before one in an archive, a `.pk3` before a PAK, and `pak1.pak` before `pak0.pak`.
+- The first folder wins, also with `find_first` if its file comes later in the list.
+- In a folder, loose files come first. Then come the archives without a number, such as `textures.pk3` or `mymod.pak`, and then `pak1.pak` before `pak0.pak`. Among each of these two, a `.pk3` comes before a PAK. That's FTEQW's order, so an archive that somebody adds beats the game's own. Ironwail only opens `pak0.pak`, `pak1.pak` and so on.
+- Of two archives without a number the later name wins, so `b.pak` beats `a.pak`. FTEQW takes the one that was written last, and goes by the names only if both are as old. For it, numbers also end at the first gap: a `pak3.pak` without a `pak2.pak` counts as one without a number.
 - A `.zip` in a game's folder isn't part of the game, as in FTEQW. Only a path that names it leads into it.
 - Capitals don't matter, not on Linux either: Steam has `Id1/PAK0.PAK`, and mods ask for `progs/Ogre.mdl`.
 - One damaged file doesn't keep the others from being read.
