@@ -102,6 +102,8 @@ What each version brings, for those who use it. The text of a version is also th
 - `bqcvm decompile` gets the arrays of `fteqcc`'s programs right: their names, their first values, those of vectors, and what the program reads before it changes them. It leaves out a function that looks into an array of a `struct`, and says so.
 - What `bqcvm decompile` makes of a program from `bqcc -O 1` has the checksum that engines ask for. They refused some before. If it ever has another, `bqcvm` says so.
 - `bqcvm decompile` no longer reads a part of a vector after the whole of it has changed, as in `a = v_z; v = v * 0;`.
+- `bqcvm decompile` keeps all of a vector that a call passes, as in `setsize(self, '-16 -16 -24', '16 16 32')`. In programs such as Quoth's, and those from `bqcc -O 1`, it could write only the first number, and its own check didn't notice.
+- `bqcvm decompile` keeps what a local still has from the function's last call, and writes `self.a = self.b = f();` so that it compiles.
 
 **For those who build it.**
 
