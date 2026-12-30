@@ -1,0 +1,141 @@
+/// What has to arrive does so once and in order, whatever the network does. A model takes two real channels through
+/// every order in which their first packets can go out and arrive, late, twice or never.
+namespace qw
+
+/// A server and a player, in this order everywhere, and all packets that ever went out to each. Any of them can arrive
+/// at any time, again and again.
+priv struct Talk {
+    ends: [Channel; 2] = [Channel.new(0, .Server { port: 5 }), Channel.new(0, .Player { port: 5 })]
+    packets: [Vec<Vec<u8>>; 2] = [[], []]
+    /// What one of them has said, and what the other has heard.
+    said: Vec<u8> = []
+    heard: Vec<u8> = []
+}
+
+/// What there is to say, a message a letter. The third has the same bit as the first.
+priv const MESSAGES: [u8] = b"abc"
+
+/// What rides along and can get lost.
+priv const LOOSE: u8 = '.'
+
+@derive(Copy, Eq, std.Show)
+priv enum Turn {
+    Say
+    Send { who: u64 }
+    /// The packet of this number arrives.
+    Hear { who: u64, packet: u64 }
+}
+
+/// What a channel goes by when it decides what to do next. What waits there is always the end of what was said.
+@derive(Eq, Hash)
+priv struct Facts {
+    numbers: [u32; 4]
+    bits: [bool; 2]
+    message: Vec<u8>
+    waiting: u64
+}
+
+priv fn Channel.facts(c: Channel) -> Facts {
+    Facts {
+        numbers: [c.next, c.came, c.acknowledged, c.carried_by], bits: [c.message_bit, c.own_bit]
+        message: c.message.clone(), waiting: c.waiting.size
+    }
+}
+
+/// The packets that `who` hasn't been overtaken by. The others arrive too, but nothing should come of that.
+priv fn Talk.fresh(t: Talk, who: u64) -> Vec<Vec<u8>> {
+    let came = t.ends[who].came
+    [packet.clone() for packet in t.packets[who] if Arrival.from_recording(packet) is .Some(a) && a.number > came]
+}
+
+impl std.Eq for Talk {
+    fn eq(a: Self, b: Self) -> bool {
+        a.said == b.said && a.heard == b.heard && a.ends[0].facts() == b.ends[0].facts()
+            && a.ends[1].facts() == b.ends[1].facts() && a.fresh(0) == b.fresh(0) && a.fresh(1) == b.fresh(1)
+    }
+}
+
+impl std.Hash for Talk {
+    fn hash(t: Self) -> u64 { std.Hash.hash((t.ends[0].facts(), t.ends[1].facts(), t.fresh(0), t.fresh(1))) }
+}
+
+@derive(Copy)
+priv struct Network {
+    /// Who has something to say. The other only answers.
+    speaker: u64
+    /// How many packets the other sends at most. The speaker sends one more.
+    most: u32
+    /// Whether the sides drop packets that come late or twice.
+    drops: bool = true
+}
+
+impl verify.Model<Talk, Turn> for Network {
+    fn init(_n: Self, mut out: Vec<Talk>) { out.push(Talk {}) }
+
+    fn actions(n: Self, t: Talk, mut out: Vec<Turn>) {
+        if t.said.len() < MESSAGES.len() { out.push(.Say) }
+        for who in 0..2 {
+            let most = if who == n.speaker { n.most + 1 } else { n.most }
+            if t.ends[who].next <= most { out.push(.Send { who }) }
+            for packet in 0..t.packets[who].len() { out.push(.Hear { who, packet }) }
+        }
+    }
+
+    fn step(n: Self, t: Talk, turn: Turn) -> Option<Talk> {
+        let next = t.clone()
+        match turn {
+            .Say => {
+                let message = MESSAGES[t.said.len()]
+                next.ends[n.speaker].send([message]) catch { protocol.Full => return .None }
+                next.said.push(message)
+            }
+            .Send { who } => next.packets[1 - who].push(next.ends[who].next_packet([LOOSE]))
+            .Hear { who, packet } => {
+                let bytes = t.packets[who][packet]
+                if !n.drops && Arrival.from_recording(bytes) is .Some(late) { next.ends[who].came = late.number - 1 }
+                next.hear(who, bytes)
+            }
+        }
+        .Some(move next)
+    }
+
+    fn check(n: Self, t: Talk, mut broken: Vec<verify.FailureId>) {
+        if t.heard.len() > t.said.len() || t.said[..t.heard.len()] != t.heard[..] {
+            broken.push(verify.FailureId.invariant("talk", .Custom("out of order")))
+        }
+        if t.ends[n.speaker].is_idle() && t.heard.len() < t.said.len() {
+            broken.push(verify.FailureId.invariant("talk", .Custom("lost")))
+        }
+        if !t.comes_to_an_end(n.speaker) { broken.push(verify.FailureId.invariant("talk", .Custom("stuck"))) }
+    }
+}
+
+priv fn Talk.hear(mut t: Talk, who: u64, packet: [u8]) {
+    let .Some(arrival) = t.ends[who].receive(0, packet) else { return }
+    for byte in arrival.bytes { if byte != LOOSE { t.heard.push(byte) } }
+}
+
+/// Whether the other hears the rest as soon as the network loses nothing any more.
+priv fn Talk.comes_to_an_end(t: Talk, speaker: u64) -> bool {
+    let rest = t.clone()
+    // One round tells what has got lost, one brings it, and one brings what waits.
+    for _ in 0..3 {
+        for who in [speaker, 1 - speaker] {
+            let packet = rest.ends[who].next_packet([])
+            rest.hear(1 - who, packet)
+        }
+    }
+    rest.ends[speaker].is_idle() && rest.heard.len() == t.said.len()
+}
+
+test "messages arrive once and in order, whatever the network does" {
+    for speaker in 0..2 {
+        let _ = verify.spec<Network, Talk, Turn>(Network { speaker, most: 3 }).explore(.{ name: "talk" })
+    }
+}
+
+test "who takes packets that come late or twice hears some messages twice" {
+    let careless = Network { speaker: 0, most: 3, drops: false }
+    let found = verify.spec<Network, Talk, Turn>(careless).try_explore(.{ name: "talk" })
+    verify.breaks("nothing is dropped", found.verdict, .{ kind: .Some(.Custom("out of order")) }).assert_caught()
+}
