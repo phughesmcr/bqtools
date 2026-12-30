@@ -7,8 +7,9 @@ let card = metal.Card.open()?                                // fails where ther
 defer card.close()
 let listing = render.Listing.new()                          // one for all frames
 
-renderer.list(world, scene, width, height, mut listing)     // what is in the picture
-let whole = render.Area { left: 0, top: 0, width, height }
+let size = render.Size { width, height }
+renderer.list(world, scene, size, mut listing)              // what is in the picture
+let whole = render.Area.whole(size)
 card.begin(width, height)?
 card.add(world, listing, whole, whole)?
 while card.next_texel() is .Some(place) && world.textures.next(place, 1 << 20) is .Here(batch) {

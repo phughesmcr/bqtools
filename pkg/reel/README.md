@@ -4,7 +4,7 @@ Says what a graphics card has to do for a picture that [render](../render/README
 
 ```text
 let reel = reel.Reel.new()                                  // one for all pictures
-renderer.list(world, scene, width, height, mut listing)
+renderer.list(world, scene, render.Size { width, height }, mut listing)
 
 reel.begin(width, height)
 reel.add(world, listing, area, room)                        // once for each view: where it is, and where it's cut off

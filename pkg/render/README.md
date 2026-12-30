@@ -237,7 +237,7 @@ renderer.draw(world, render.Scene { camera, time, sheets: [sheet] }, mut picture
 `world.stamp(stamp, mut scene.sheets)` makes sheets that lie on the level's walls, for the mark of a shot. `world.shade(thing, time, 0.6, mut scene.sheets)` makes a soft shadow on the floor under a model. A `Pencil` makes sheets that look like lines, one pixel wide at any distance:
 
 ```text
-let pencil = render.Pencil.new(scene.camera, width, height)
+let pencil = render.Pencil.new(scene.camera, picture.size())
 pencil.shows_all = true                                     // or walls hide them
 pencil.draw_box(low, high, [1.0, 0.0, 0.0], mut scene.sheets)
 ```
