@@ -53,6 +53,7 @@ What each version brings, for those who use it. The text of a version is also th
 - A mod's status bar is painted faster if it draws large pictures small. A page made to be slow took 8 seconds, and now takes one.
 - A program from a server can no longer keep your game busy with a small file that has a large picture in it, long separators or JSON. All of that counts as its work.
 - A saved game can't bring an alias that takes the place of a command, and the name of a level can't run commands.
+- The web page no longer freezes for seconds while a game starts, most of all in Safari. It says "Starting" until the first picture is there.
 
 **For those who host a game.**
 

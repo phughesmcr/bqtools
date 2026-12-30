@@ -13,9 +13,18 @@ const MOST_FOURS = 32;
 const [BLENDED, ADDED, UNSEEN] = [1, 2, 3];
 const [HIDES, EMPTIES] = [0, 3];
 
+/// How long filling the card may keep the page from answering, in milliseconds.
+const FILLING = 25;
+
 export class Card {
     /// Gets the card ready, with the shaders that the module has. It throws what's wrong if there's none that is of use.
-    constructor(game) {
+    static async open(game) {
+        const card = new Card();
+        await card.takeShaders(game);
+        return card;
+    }
+
+    constructor() {
         this.canvas = document.createElement("canvas");
         this.canvas.className = "view card";
         // With `failIfMajorPerformanceCaveat` there's none if the browser would only do its work itself. The module is faster at that.
@@ -25,9 +34,6 @@ export class Card {
         const clip = gl.getExtension("EXT_clip_control");
         if (!clip) throw new Error("the browser doesn't know EXT_clip_control");
         clip.clipControlEXT(clip.LOWER_LEFT_EXT, clip.ZERO_TO_ONE_EXT);
-        const programs = [];
-        for (let i = 0, corners; (corners = game.text("shader", i, 0)) !== ""; i++) programs.push(this.compile(corners, game.text("shader", i, 1)));
-        this.programs = programs.map(program => this.finish(program));
         [this.world, this.fresh] = [this.texture(), this.texture()];
         this.freshLines = 0;
         this.paintLines = 0;
@@ -35,6 +41,23 @@ export class Card {
         this.size = {};
         this.tests = [gl.GREATER, gl.GEQUAL, gl.GREATER, gl.ALWAYS];
         [this.mostLines, this.mostSamples] = [gl.MAX_TEXTURE_SIZE, gl.MAX_SAMPLES].map(name => gl.getParameter(name));
+    }
+
+    /// Makes all programs, which can take seconds. Chrome makes several at a time, and says at once whether one is ready. Safari makes one
+    /// after the other, and whoever asks for one waits for it. So this asks after each, and lets the page answer before the next.
+    async takeShaders(game) {
+        const gl = this.gl;
+        const parallel = gl.getExtension("KHR_parallel_shader_compile");
+        const isReady = ({ program }) => !parallel || gl.getProgramParameter(program, parallel.COMPLETION_STATUS_KHR);
+        const rest = () => new Promise(resolve => setTimeout(resolve));
+        const programs = [];
+        for (let i = 0, corners; (corners = game.text("shader", i, 0)) !== ""; i++) {
+            programs.push(this.compile(corners, game.text("shader", i, 1)));
+            isReady(programs[i]);
+            await rest();
+        }
+        while (!programs.every(isReady)) await rest();
+        this.programs = programs.map(program => this.finish(program));
     }
 
     /// Begins to make a program. The browser does several at a time if nobody asks for the first before the last has begun.
@@ -140,7 +163,15 @@ export class Card {
         gl.bindTexture(gl.TEXTURE_2D, this.whole.colours);
     }
 
-    /// Copies to the card what is new.
+    /// Copies the texels that the card lacks for the next picture, but not for long. It returns whether that was all.
+    fill(game) {
+        if (this.gl.isContextLost()) throw new Error("the graphics card gave up");
+        const until = performance.now() + FILLING;
+        while (performance.now() < until) if (!game.texels((line, lines, texels) => this.put(line, lines, texels))) return true;
+        return false;
+    }
+
+    /// Copies to the card what else is new.
     send(game) {
         const gl = this.gl;
         const linesOf = words => {
@@ -165,7 +196,6 @@ export class Card {
             fill(words);
             this.freshLines = lines;
         });
-        while (game.texels((line, lines, texels) => this.put(line, lines, texels)));
         gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, this.corners);
         game.list(CORNERS, words => gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, words, gl.STREAM_DRAW));
     }

@@ -482,9 +482,7 @@ class Page {
             this.cupboard = cupboard;
             this.isAway = !document.hasFocus();
             this.game = game;
-            this.element("door").hidden = true;
-            this.element("film")?.remove();
-            this.element("touch").hidden = this.fingers === undefined;
+            this.shown = undefined;
             requestAnimationFrame(() => this.goOn(game));
             this.keepOften(game);
             if (!isOwn) this.fetchMusic(game, free);
@@ -493,11 +491,20 @@ class Page {
         }
     }
 
+    /// The game's first picture is there.
+    enter() {
+        this.element("door").hidden = true;
+        this.element("film")?.remove();
+        this.element("touch").hidden = this.fingers === undefined;
+    }
+
     /// Gets the graphics card ready for the view, once for all games, and tells the game whether there's one.
     async findCard(game) {
         let why = "";
         try {
-            this.card ??= new (await import("./card.js")).Card(game);
+            const card = this.card ?? await (await import("./card.js")).Card.open(game);
+            // Another game can have got one meanwhile.
+            this.card ??= card;
             this.element("game").prepend(this.card.canvas);
         } catch (error) { why = error.message; }
         game.call("card", game.table, why, seconds());
@@ -524,12 +531,15 @@ class Page {
     goOn(game) {
         if (this.game !== game) return;
         const now = seconds();
-        this.fingers?.sharpness.take(now - this.began);
+        // Filling the card says nothing of how fast it draws.
+        if (this.shown === undefined) this.fingers?.sharpness.take(now - this.began);
         this.began = now;
         this.turn(game);
         requestAnimationFrame(() => this.goOn(game));
     }
 
+    /// A new level can have hundreds of textures for the card, and unpacking them all takes a slow browser seconds. So its first picture
+    /// takes several turns, and the page answers between them.
     turn(game) {
         this.try(game, () => {
             const began = seconds();
@@ -538,7 +548,11 @@ class Page {
             const isUpright = this.fingers !== undefined && innerWidth < Math.min(innerHeight, PHONE);
             this.element("upright").hidden = !isUpright;
             const ratio = this.ratio;
-            const shown = game.goOn(Math.round(innerWidth * ratio), Math.round(innerHeight * ratio), this.took, !this.isAway && !isUpright, seconds());
+            this.shown ??= game.goOn(Math.round(innerWidth * ratio), Math.round(innerHeight * ratio), this.took, !this.isAway && !isUpright, seconds());
+            const shown = this.shown;
+            if (shown.samples > 0 && !this.fillCard(game)) return;
+            this.shown = undefined;
+            if (!this.element("door").hidden) this.enter();
             this.fingers?.follow(shown.wantsMouse);
             this.show(game, shown, ratio);
             this.sound?.goOn(game);
@@ -602,12 +616,18 @@ class Page {
         for (const canvas of canvases) canvas.hidden = !canvas.isWanted;
     }
 
+    drawByCard(game, { width, height }, samples) { this.useCard(game, () => this.card.draw(game, width, height, samples)); }
+
+    /// Gives the card some of the texels that it lacks for the picture, and returns whether it has them all.
+    fillCard(game) { return this.useCard(game, () => this.card.fill(game)); }
+
     /// If the card fails, the module draws the next picture, and all after that.
-    drawByCard(game, { width, height }, samples) {
-        try { this.card.draw(game, width, height, samples); } catch (error) {
+    useCard(game, work) {
+        try { return work(); } catch (error) {
             this.card.canvas.remove();
-            this.card = undefined;
+            this.card = this.shown = undefined;
             game.call("card", game.table, error.message, seconds());
+            return false;
         }
     }
 
