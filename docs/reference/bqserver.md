@@ -18,7 +18,7 @@ All commands and options of bqserver, which runs Quake's levels without a screen
 
 `FILE`, `A` and `B` are a `progs.dat` or a game's `.pak`. `MAP` is a `.bsp` or `pak0.pak:maps/e1m1.bsp`. `map` and `check` run a level for 10 seconds by default. `map`, `play` and `check` exit with 1 if the program had faults.
 
-## Options of `netserver`
+## Options of `serve`
 
 | Option | |
 |---|---|
