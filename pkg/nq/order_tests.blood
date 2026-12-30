@@ -1,0 +1,177 @@
+/// What has to arrive does so once and in order, whatever the network does. A model takes two real channels through
+/// every order in which packets can go out and arrive, late, twice or never.
+namespace nq
+
+/// A server that talks to a player, and all packets that ever went out between them. Any of them can arrive at any
+/// time, again and again.
+priv struct Talk {
+    now: u64 = 0
+    server: Channel = Channel.new(0, TINY)
+    player: Channel = Channel.new(0, TINY)
+    to_player: Vec<Vec<u8>> = []
+    to_server: Vec<Vec<u8>> = []
+    /// How many of the `MESSAGES` went to `send`.
+    sent: u64 = 0
+    said: Vec<u8> = []
+    heard: Vec<u8> = []
+}
+
+/// The first message goes out in two pieces, and the other two can go together.
+priv const TINY: Sizes = Sizes { piece: 2, message: 3 }
+priv const MESSAGES: [[u8]; 3] = [b"abc", b"d", b"e"]
+
+/// A message that `send_now` sends, and what `renew` makes of it. In what's heard they count as the same.
+priv const URGENT: u8 = 'x'
+priv const RENEWED: u8 = 'X'
+
+/// After so long no channel waits any longer for a receipt.
+priv const LONG: u64 = 2 * LATEST
+
+@derive(Copy, Eq, std.Show)
+priv enum Turn {
+    Say
+    SayNow
+    Renew
+    Probe
+    Send
+    Wait
+    /// The packet of this number arrives.
+    ToPlayer(u64)
+    ToServer(u64)
+}
+
+/// What a channel goes by when it decides what to do next. What waits there is always the end of what was said, and of
+/// the times only counts whether they are over. All of them are after a `Wait`, so the model needs no clock.
+@derive(Eq, Hash)
+priv struct Facts {
+    waiting: u64
+    message: Vec<u8>
+    arrived: u64
+    number: u32
+    times: u32
+    is_renewable: bool
+    is_overdue: bool
+    is_settled: bool
+    probe: Option<(u32, bool)>
+    pieces: Vec<u8>
+    awaited: u32
+}
+
+priv fn Channel.facts(c: Channel, now: u64) -> Facts {
+    Facts {
+        waiting: c.waiting.size, message: c.message.clone(), arrived: c.arrived, number: c.number
+        // Once, or more often than that.
+        times: std.num.min(c.times, 2)
+        is_renewable: c.is_renewable, is_overdue: c.overdue() is .Some(at) && now >= at, is_settled: now >= c.settled
+        probe: c.probe.map { move probe => (probe.number, now > probe.sent) }
+        pieces: c.pieces.clone(), awaited: c.awaited
+    }
+}
+
+impl std.Eq for Talk {
+    fn eq(a: Self, b: Self) -> bool {
+        a.said == b.said && a.heard == b.heard && a.to_player == b.to_player && a.to_server == b.to_server
+            && a.server.facts(a.now) == b.server.facts(b.now) && a.player.facts(a.now) == b.player.facts(b.now)
+    }
+}
+
+impl std.Hash for Talk {
+    fn hash(t: Self) -> u64 {
+        std.Hash.hash((t.server.facts(t.now), t.player.facts(t.now), t.to_player.len(), t.heard.clone()))
+    }
+}
+
+/// A player who counts the pieces, or who takes each for the next.
+@derive(Copy)
+priv struct Network { counts: bool = true }
+
+impl verify.Model<Talk, Turn> for Network {
+    fn init(_n: Self, mut out: Vec<Talk>) { out.push(Talk {}) }
+
+    fn actions(_n: Self, t: Talk, mut out: Vec<Turn>) {
+        if t.sent < MESSAGES.len() { out.push(.Say) }
+        if !t.said.contains(URGENT) { out.push(.SayNow) }
+        for turn in [Turn.Renew, .Probe, .Send, .Wait] { out.push(turn) }
+        for i in 0..t.to_player.len() { out.push(.ToPlayer(i)) }
+        for i in 0..t.to_server.len() { out.push(.ToServer(i)) }
+    }
+
+    fn step(n: Self, t: Talk, turn: Turn) -> Option<Talk> {
+        let next = t.clone()
+        match turn {
+            .Say => {
+                let message = MESSAGES[t.sent]
+                next.server.send(message.to_vec()) catch { protocol.Full => return .None }
+                next.said.push_bytes(message)
+                next.sent += 1
+            }
+            .SayNow => if next.server.send_now(t.now, [URGENT]) is .Some(packet) {
+                next.said.push(URGENT)
+                add(mut next.to_player, move packet)
+            }
+            .Renew => if next.server.renew(t.now, [RENEWED]) is .Some(packet) { add(mut next.to_player, move packet) }
+            .Probe => if next.server.probe(t.now, b"?") is .Some(packet) { add(mut next.to_player, move packet) }
+            .Send => if next.server.next_packet(t.now) is .Some(packet) { add(mut next.to_player, move packet) }
+            .Wait => next.now += LONG
+            .ToPlayer(i) => {
+                let packet = t.to_player[i]
+                if !n.counts && Packet.read(packet) is .Some(.Piece { number, .. }) { next.player.awaited = number }
+                next.hear(packet)
+            }
+            .ToServer(i) => next.confirm(t.to_server[i])
+        }
+        .Some(move next)
+    }
+
+    fn check(_n: Self, t: Talk, mut broken: Vec<verify.FailureId>) {
+        let heard = [if byte == RENEWED { URGENT } else { byte } for byte in t.heard]
+        if heard.len() > t.said.len() || t.said[..heard.len()] != heard[..] {
+            broken.push(verify.FailureId.invariant("talk", .Custom("out of order")))
+        }
+        if t.server.is_idle() && heard.len() < t.said.len() {
+            broken.push(verify.FailureId.invariant("talk", .Custom("lost")))
+        }
+        if !t.comes_to_an_end() { broken.push(verify.FailureId.invariant("talk", .Custom("stuck"))) }
+    }
+}
+
+priv fn add(mut packets: Vec<Vec<u8>>, move packet: Vec<u8>) {
+    if packets.contains(packet) { return }
+    packets.push(packet)
+    packets.sort()
+}
+
+/// The player gets a packet.
+priv fn Talk.hear(mut t: Talk, bytes: [u8]) {
+    let .Some(packet) = Packet.read(bytes) else { return }
+    let replies: Vec<Vec<u8>> = []
+    if t.player.receive(t.now, packet, mut replies) is .Message { bytes: message } { t.heard.push_bytes(message) }
+    for reply in move replies { add(mut t.to_server, move reply) }
+}
+
+/// The server gets one.
+priv fn Talk.confirm(mut t: Talk, bytes: [u8]) {
+    if Packet.read(bytes) is .Some(receipt) { let _ = t.server.receive(t.now, receipt, mut []) }
+}
+
+/// Whether the player hears the rest as soon as the network loses nothing any more.
+priv fn Talk.comes_to_an_end(t: Talk) -> bool {
+    let rest = t.clone()
+    for _ in 0..=t.said.len() {
+        rest.now += LONG
+        let .Some(packet) = rest.server.next_packet(rest.now) else { break }
+        rest.to_server.clear()
+        rest.hear(packet)
+        for receipt in rest.to_server.clone() { rest.confirm(receipt) }
+    }
+    rest.server.is_idle() && rest.heard.len() == t.said.len()
+}
+
+test "messages arrive once and in order, whatever the network does" {
+    let _ = verify.spec<Network, Talk, Turn>(Network {}).explore(.{ name: "talk" })
+}
+
+test "a player who doesn't count the pieces hears some twice" {
+    let found = verify.spec<Network, Talk, Turn>(Network { counts: false }).try_explore(.{ name: "talk" })
+    verify.breaks("nobody counts", found.verdict, .{ kind: .Some(.Custom("out of order")) }).assert_caught()
+}
