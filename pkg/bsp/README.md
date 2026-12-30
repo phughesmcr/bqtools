@@ -109,7 +109,7 @@ The old formats have 16 bits for most numbers. Writing a level that needs more f
 
 ## Blocks
 
-The blocks that later tools put after the tables, called BSPX, are kept as they are. If you change the faces or the light, take the blocks that go with them out of `level.blocks`. A damaged list of blocks counts as none, as in FTEQW, and so does one whose blocks are larger together than the file.
+The blocks that later tools put after the tables, called BSPX, are kept as they are. If you change the faces or the light, take the blocks that go with them out of `level.blocks`. A damaged list of blocks counts as none, as in FTEQW. So does one of more than 64 blocks, or one whose blocks are larger together than the file.
 
 Any block can be read as bytes. For these there is more:
 
