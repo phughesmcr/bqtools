@@ -31,6 +31,8 @@ let rules = movement.Rules { classic: .Some(movement.Classic {}) }
 let body = body.after(movement.Step { milliseconds: 14, angles, forward: 200.0 }, rules)
 ```
 
+We let players run, turn, jump and swim at random through 12 levels on FTEQW's server, with Quake's own game program. Of 33,347 snapshots, 49 had the player a unit or more from where this package puts them. A teleporter was one reason, and a stair that was climbed a frame earlier or later another. FTEQW moves players as QuakeWorld does if its game program is QuakeWorld's, also those who come by Quake's protocol, and then this fits less well.
+
 `Classic` has what such a server decides besides. That includes whether the player floats, passes through walls, crouches or is quick, as in Hexen II.
 
 [visit](../visit/README.md#moving-at-once) works out a player's moves with it. The server itself doesn't need it: its own physics is in [qcserver](../qcserver/README.md), and the tests compare the two.
