@@ -25,7 +25,7 @@ file.models()?                              // reads one table
 file.node(i)?                               // reads one node, and `clip_node` one clip node
 file.table(.Visibility)                     // a table's bytes, without a copy
 file.block("RGBLIGHTING")                   // what a later tool added, if it's there
-bsp.entities_place(head)?                   // from the first `bsp.HEAD` bytes: where the entities are, to read no more
+bsp.entities_place { start, size => .. }    // where the entities are, for whoever reads only parts of a file
 ```
 
 | Game | Format | What it has |
@@ -38,7 +38,9 @@ bsp.entities_place(head)?                   // from the first `bsp.HEAD` bytes: 
 | Quake II | `IBSP` 38 | Brushes in place of clip nodes, areas, and the names of textures in files |
 | | `QBSP` 38, Qbism's | The same with 32 bits |
 
-A file for Hexen II starts like one for Quake, so the models tell them apart, as in FTEQW. The levels of Quake III and later games are refused.
+A file for Hexen II starts like one for Quake, so the models tell them apart, as in FTEQW. The levels of Quake III and later games are refused. So are those of version 28, from before Quake came out, which FTEQW reads.
+
+The levels of Blue Shift, an add-on for Half-Life, have their planes where the entities should be, and the other way round. They're read as FTEQW does it, but that was only tried with a level made for the test, and with none of the game's own.
 
 ## Quake 64
 
