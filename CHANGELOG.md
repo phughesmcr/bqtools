@@ -35,6 +35,7 @@ What each version brings, for those who use it. The text of a version is also th
 - A mod's program can only read the kinds of files that games have. So it can't read a console's log, which can have your password in it.
 - On servers of FTEQW, you stay connected when the game names a model or a sound late, or shows particles of its own. You hear such a sound, but don't see such a model or such particles yet.
 - QuakeWorld recordings of protocol 24 and 25 play, and so do recordings whose clock leaps.
+- Nobody gets caught any more in a corner that's only a unit deep, as could happen on the first ramp of e1m1.
 - In a deathmatch, those with about as many frags as you are listed beside the status bar, as in Quake.
 - [`r_viewmodel_quake 1`](docs/playing/picture.md) holds your weapon where Quake did.
 - [`classic 1`](docs/playing/like-quake.md), or **Feel** in the menu, has the weapon, the kick of your shots, monsters' movements and what comes after a death as in Quake. `classic 0` brings your own settings back.
