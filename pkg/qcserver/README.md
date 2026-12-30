@@ -41,6 +41,7 @@ These are the differences:
 - A player who presses into a corner that's only a unit deep gets out of it. FTEQW leaves them there until they turn, and Quake lets out only those who press straight on.
 - `random()` has a fixed seed, so runs repeat exactly.
 - A fault in one entity's code is recorded, and the level goes on. FTEQW ends the game.
+- A program may do so much in one frame, and to start a level, as 500 million statements would. After that its calls fail until the next frame. The most that we've seen a mod do is 28 million. A host sets another limit with `server.vm.limits.work`. FTEQW has a limit for each call, which we have too.
 - `checkextension` only admits to what works.
 - `sv_antilag 3` is the same as 2. [serve](../serve/README.md#shots-at-what-the-shooter-saw) says what 1 and 2 do.
 - There's room for 16 players at most, and exactly as many as `maxplayers` says.
