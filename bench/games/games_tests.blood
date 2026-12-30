@@ -1,0 +1,128 @@
+namespace bqbench
+
+/// A player's start and one of these things, in a room.
+priv fn room_with(thing: str) -> Vec<u8> {
+    collide.room_bytes(
+        "${qcserver.WORLDSPAWN}\n{ \"classname\" \"info_player_start\" }\n{ \"classname\" \"$thing\" }",
+    )
+}
+
+/// A game in `/games/id1` with things that do something wrong: `careless` looks at a string that isn't there, and
+/// `broken` calls a function that isn't.
+priv fn write_game(levels: [(str, str)]) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let program = qcserver.game_program(.WithPlayers)
+    let nothing = program.word(0)
+    let nowhere = program.word(0x7fff_ffff)
+    let answer = program.global("answer", .Float)
+    let _ = program.function("info_player_start", progs.Locals {})
+    program.emit(.Done, [])
+    let _ = program.function("careless", progs.Locals {})
+    program.emit(.NotS, [nowhere, nothing, answer])
+    program.emit(.Done, [])
+    let _ = program.function("broken", progs.Locals {})
+    program.emit(.Call0, [nothing])
+    program.emit(.Done, [])
+    std.sys.Fs.make_dir_all("/games/id1/maps")?
+    std.sys.Fs.write("/games/id1/progs.dat", program.finish())?
+    for (name, thing) in levels { std.sys.Fs.write("/games/id1/maps/$name.bsp", room_with(thing))? }
+}
+
+priv const HERE: Place = Place { home: "/games", base: "id1", folder: "id1" }
+
+priv fn visit_to(level: str) -> Visit { Visit { game: HERE.clone(), level: level.clone(), seed: 1, seconds: 20 } }
+
+test "a walk gives the same twice, and after a save" provide {
+    std.sys.MemFs, std.sys.Env.Empty, std.sys.Clock.Test, std.tasks.PoolTasks, play.Printed.Console
+} {
+    write_game([("start", "info_player_start")])?
+    let found = visit_to("start").walk()
+    assert found.problems.is_empty() && found.warnings.is_empty() && found.unsaved == 0
+    assert found.marks.len() == found.lines.len() && found.marks.len() > 40
+    assert found.marks[found.marks.len() - 1].tick >= 20 * agent.TICKS
+    let other = Visit { seed: 2, ..visit_to("start") }.walk()
+    assert other.problems.is_empty() && other.lines != found.lines
+}
+
+test "a longer walk begins as a shorter one does" provide {
+    std.sys.MemFs, std.sys.Env.Empty, std.sys.Clock.Test, std.tasks.PoolTasks, play.Printed.Console
+} {
+    write_game([("start", "info_player_start")])?
+    let short = visit_to("start").walk()
+    let long = Visit { seconds: 25, ..visit_to("start") }.walk()
+    assert long.marks.len() > short.marks.len() && long.marks[..short.marks.len()] == short.marks
+}
+
+test "what a game's program does wrong is found" provide {
+    std.sys.MemFs, std.sys.Env.Empty, std.sys.Clock.Test, std.tasks.PoolTasks, play.Printed.Console
+} {
+    write_game([("start", "careless"), ("next", "broken")])?
+    let careless = visit_to("start").walk()
+    assert careless.problems.is_empty() && careless.warnings.total() == 1
+    assert careless.warnings.lines[0].text.ends_with("in careless")
+    let broken = visit_to("next").walk()
+    assert broken.problems.lines[0].text.starts_with("fault: ")
+}
+
+priv const ALL: GamesOptions = GamesOptions {
+    dir: std.path.OsPath.from_str("/games"), only: .None, seconds: 20, seed: 1, limit: .None, jobs: .None, save: .None
+    compare: .None, script: .None, quakec: []
+}
+
+/// What to do with a folder that has id1 and a mod without levels.
+priv fn plan_with(only: Option<str>) -> Plan
+    needs { std.sys.Fs } fails { std.sys.IoError, tool.CliError }
+{
+    write_game([("start", "info_player_start"), ("next", "info_player_start")])?
+    std.sys.Fs.write("/games/id1/maps/b_box.bsp", collide.room_bytes(qcserver.WORLDSPAWN))?
+    std.sys.Fs.make_dir_all("/games/mod")?
+    std.sys.Fs.write("/games/mod/progs.dat", std.sys.Fs.read("/games/id1/progs.dat")?)?
+    std.sys.Fs.write("/games/mod/demo1.dem", demo.start(.None))?
+    GamesOptions { only: only.clone(), ..ALL.clone() }.plan()?
+}
+
+test "there's a piece for each level, and the games take turns" provide { std.sys.MemFs } {
+    let plan = plan_with(.None)?
+    assert plan.games == ["id1", "mod"]
+    assert [piece.name.clone() for piece in plan.pieces] == [
+        "id1/next", "mod/start", "id1/start", "mod/maps", "id1/maps", "mod/progs.dat", "id1/progs.dat"
+        "mod/demo1.dem"
+    ]
+    assert [piece.name.clone() for piece in plan_with(.Some("d1/st"))?.pieces] == ["id1/start"]
+    let nothing = try GamesOptions { only: .Some("e9"), ..ALL.clone() }.plan()
+    assert nothing is .Err(tool.CliError { why }) && why.contains("\"e9\"")
+}
+
+test "a folder without a game says which it could have" provide { std.sys.MemFs } {
+    std.sys.Fs.make_dir_all("/games")?
+    assert (try ALL.clone().plan()) is .Err(tool.CliError { why }) && why.contains("id1 for Quake")
+}
+
+test "each piece finds what's wrong with its file" provide {
+    std.sys.MemFs, std.sys.Env.Empty, std.sys.Clock.Test, std.tasks.PoolTasks, play.Printed.Console
+} {
+    let plan = plan_with(.Some("/maps"))?
+    assert plan.pieces[0].job.do() == Findings {}
+    let room = std.sys.Fs.read("/games/id1/maps/b_box.bsp")?
+    std.sys.Fs.write("/games/id1/maps/b_box.bsp", room[..room.len() / 2].to_vec())?
+    std.sys.Fs.write("/games/id1/maps/start.bsp", b"nothing".to_vec())?
+    assert plan.pieces[0].job.do().problems.lines.len() == 2
+    assert Job.Program { path: "/games/id1/progs.dat" }.do().problems.is_empty()
+    for path in ["/games/none.dat", "/games/id1/maps/start.bsp"] {
+        assert Job.Program { path: path.clone() }.do().problems.lines[0].text.contains(path)
+        assert Job.Recording { path: path.clone() }.do().problems.lines[0].text.contains(path)
+    }
+}
+
+test "a process that doesn't get to its end is a problem, with what it said" {
+    let good = std.sys.Output {
+        status: .Code(0), stdout: std.json.encode(Findings { load_ms: 3 }), stderr: ""
+        timed_out: false, elapsed_ms: 5
+    }
+    assert findings_of(good) == Findings { load_ms: 3 }
+    let trap = std.sys.Output { status: .Signal(5), stdout: "", stderr: "trap: at x\n", ..good.clone() }
+    assert findings_of(trap).problems.lines[0].text == "it was ended by signal 5\ntrap: at x"
+    assert findings_of(std.sys.Output { status: .Code(1), ..trap.clone() }).problems.lines[0].text
+        .starts_with("it stopped with status 1")
+    assert findings_of(std.sys.Output { timed_out: true, ..trap }).problems.lines[0].text.contains("300 s")
+    assert !findings_of(std.sys.Output { stdout: "{", ..good }).problems.is_empty()
+}

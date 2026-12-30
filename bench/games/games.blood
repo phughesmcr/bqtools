@@ -1,0 +1,180 @@
+/// `bqbench games`: tries the engine on real games.
+///
+/// The tests of the packages use levels that they make themselves. This is for whoever has Quake, or any mod: it plays
+/// what's there without anybody looking on, and tells what goes wrong.
+namespace bqbench
+
+@derive(cli.Command)
+struct GamesOptions {
+    @cli.Command(positional: true, value_name: "DIR", help: "Quake's folder, which has id1 in it") dir: std.path.OsPath
+    @cli.Command(
+        short: "k", value_name: "TEXT", help: "only what has this in its name, such as id1/e1 or progs.dat"
+    ) only: Option<str>
+    @cli.Command(default: "30", value_name: "N", help: "how long to walk in each level, in seconds of the game")
+    seconds: u64
+    @cli.Command(default: "1", value_name: "N", help: "another number gives another walk") seed: u64
+    @cli.Command(value_name: "SECONDS", help: "begin nothing new after this time") limit: Option<u64>
+    @cli.Command(
+        short: "j", value_name: "N", help: "how many processes at once, instead of one for each core"
+    ) jobs: Option<u64>
+    @cli.Command(value_name: "FILE", help: "write down the states that the games were in") save: Option<std.path.OsPath>
+    @cli.Command(
+        value_name: "FILE", help: "say where this run differs from one that --save has written"
+    ) compare: Option<std.path.OsPath>
+    @cli.Command(value_name: "FILE", help: "write what the player does in this level as a script for bqagent")
+    script: Option<std.path.OsPath>
+    @cli.Command(value_name: "PROGS_SRC", help: "compile this game's QuakeC as well (can be repeated)")
+    quakec: Vec<str>
+}
+
+/// How long a piece of work may take, in seconds. A level that isn't done by then never will be.
+priv const PATIENCE: u64 = 300
+
+/// A level that takes longer to start is worth a line, in milliseconds.
+priv const SLOW_START: u64 = 2000
+
+/// A job, and what to call it.
+struct Piece {
+    name: str
+    /// Which game it's about.
+    game: u64
+    job: Job
+}
+
+/// What to do, and for which games.
+struct Plan {
+    games: Vec<str> = []
+    pieces: Vec<Piece> = []
+}
+
+/// Finds all there is to do in a folder. The games take turns, so a run that ends early has something of each.
+fn GamesOptions.plan(o: GamesOptions) -> Plan needs { std.sys.Fs } fails { tool.CliError } {
+    let homes = shelf.find_homes([o.dir.clone()])
+    if homes.is_empty() {
+        let folders = "id1 for Quake, data1 for Hexen II, baseq2 for Quake II and valve for Half-Life"
+        fail tool.about(o.dir, "there's no game in it. A game is in a folder of its own: $folders")
+    }
+    let plan = Plan {}
+    let queues: Vec<Vec<Piece>> = []
+    for home in homes {
+        for game in home.games() {
+            let name = name_of(o.dir, home, game.folder)
+            let pieces = o.pieces_of(home, game.folder, name, plan.games.len())?
+            pieces.retain { piece => o.wants(piece.name) }
+            if pieces.is_empty() { continue }
+            plan.games.push(name)
+            queues.push(move pieces)
+        }
+    }
+    let sources = [
+        Piece { name: path.clone(), game: plan.games.len(), job: .Compile { progs_src: path.clone() } }
+        for path in o.quakec
+    ]
+    if !sources.is_empty() {
+        plan.games.push("QuakeC")
+        queues.push(move sources)
+    }
+    if queues.is_empty() { fail tool.CliError { why: "nothing here has \"${o.only ?? ""}\" in its name" } }
+    plan.pieces = by_turns(move queues)
+    plan
+}
+
+/// The first of each, then the second of each, and so on.
+priv fn by_turns(move queues: Vec<Vec<Piece>>) -> Vec<Piece> {
+    let turns: Vec<(u64, Piece)> = []
+    for queue in move queues {
+        let turn: u64 = 0
+        for piece in move queue {
+            turns.push((turn, piece))
+            turn += 1
+        }
+    }
+    turns.sort_by_key { piece => piece.0 }
+    [piece for (_, piece) in move turns]
+}
+
+fn GamesOptions.wants(o: GamesOptions, name: str) -> bool {
+    if o.only is .Some(text) { name.contains(text) } else { true }
+}
+
+/// What a game goes by, such as `hipnotic`, or `rerelease/hipnotic` for one in a home inside of the folder.
+priv fn name_of(dir: std.path.OsPath, home: shelf.Home, folder: str) -> str {
+    let inside = std.path.relative(dir.normalize().to_str_lossy(), home.folder.to_str_lossy())
+    if inside is "" | "." { folder.clone() } else { words.with_slashes("$inside/$folder") }
+}
+
+/// All that there is to do for a game.
+fn GamesOptions.pieces_of(o: GamesOptions, home: shelf.Home, folder: str, name: str, game: u64) -> Vec<Piece>
+    needs { std.sys.Fs } fails { tool.CliError }
+{
+    let place = Place { home: home.folder.to_str_lossy(), base: home.base.clone(), folder: folder.clone() }
+    let own = place.own_files()?
+    let levels = [level.name.clone() for level in shelf.read_levels(own)]
+    // A mod without levels of its own is for those of the game that it changes.
+    if levels.is_empty() { levels.push("start") }
+    let pieces = [
+        Piece {
+            name: "$name/$level"
+            game
+            job: .Walk(Visit { game: place.clone(), level: level.clone(), seed: o.seed, seconds: o.seconds })
+        }
+        for level in levels
+    ]
+    pieces.push(Piece { name: "$name/maps", game, job: .Boxes(place.clone()) })
+    for pattern in ["*progs.dat", "*.dem", "*.qwd", "*.mvd"] {
+        for file in own.find_fitting(pattern) {
+            let path = file.path.to_str_lossy()
+            let job: Job = if pattern == "*progs.dat" { .Program { path } } else { .Recording { path } }
+            pieces.push(Piece { name: "$name/${file.name}", game, job })
+        }
+    }
+    pieces
+}
+
+/// Does it all, and says how it went. It fails if not all is well.
+priv fn check_games(o: GamesOptions) needs {
+    std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.tasks.Tasks
+} fails { std.sys.IoError, tool.CliError } {
+    // A mistake in this file's name shouldn't show only after all the work.
+    let earlier: Option<Record> = if o.compare is .Some(path) { .Some(Record.read(path)?) } else { .None }
+    let plan = o.plan()?
+    if o.script is .Some(_) && plan.pieces.len() != 1 {
+        fail tool.CliError { why: "--script is for one level, and this is ${plan.pieces.len()}: say which with -k" }
+    }
+    let start = std.sys.Clock.now()
+    let own = std.sys.Process.self_path()?
+    let commands = [
+        std.sys.Command {
+            timeout_ns: PATIENCE * 1_000_000_000
+            ..command(own, ["try", std.json.encode(piece.job)])
+        }
+        for piece in plan.pieces
+    ]
+    let report = Report.new(plan, o.seed)
+    let outputs: Vec<std.sys.Output> = []
+    let progress = std.sys.BatchProgress {
+        total: commands.len(), completed: 0, failed: 0, last_index: 0, stopped_early: false, order: []
+    }
+    let trouble = std.sys.run_batch_each(
+        commands, o.jobs ?? std.tasks.Tasks.width(), mut outputs, mut progress,
+    ) { progress, output =>
+        let lines = report.take(progress.last_index, findings_of(output))
+        // If nobody hears it any more, that's the end too.
+        let is_heard = std.sys.Stdio.write_out_or_broken_pipe(lines) ?? false
+        is_heard && seconds_since(start) < (o.limit ?? std.u64.MAX)
+    }
+    if trouble is .Some(error) { fail error }
+    std.sys.Stdio.write_out(report.ending(seconds_since(start)))?
+    if o.script is .Some(path) { tool.save(path, "${std.text.join(report.lines, "\n")}\n", [])? }
+    if o.save is .Some(path) { tool.save(path, report.record.text(), [])? }
+    let differing: u64 = 0
+    if earlier is .Some(earlier) && o.compare is .Some(path) {
+        let found = report.record.compare(earlier)?
+        std.sys.Stdio.write_out(found.text(path.display_safe()))?
+        differing = found.lines.len()
+    }
+    if report.failed > 0 { fail tool.CliError { why: "${report.failed} of ${report.done} checks failed" } }
+    if differing > 0 { fail tool.CliError { why: "$differing of the levels differ" } }
+}
+
+priv fn seconds_since(start: u64) -> u64 needs { std.sys.Clock } { (std.sys.Clock.now() - start) / 1_000_000_000 }

@@ -1,0 +1,257 @@
+/// A random walk through a level, by the lines that `bqagent` takes.
+///
+/// Nothing in a walk looks at a clock, so the same seed has to give the same game: when it's played again, when it goes
+/// on from a save, and on every machine. After each line the agent tells a number for the state of the game, and those
+/// numbers are what gets compared.
+namespace bqbench
+
+/// Goes up when a seed gives another walk than before, as then no state is like an older one.
+const WALKS: u64 = 1
+
+/// What the player does first. The monsters see them and fight, but nobody gets far without `god`. It takes a second
+/// until everything in a level is in its place.
+priv const OPENING: [str; 3] = ["do god; give 2; give 3; give 4; give 5; give 6; give 7; give 8", REFILL, "step 72"]
+
+/// More to shoot with. A walk is saved before such a line, and has to be the same again from the next one on. A game
+/// that's loaded has a new client. Some mods have that greet the server after a few ticks, and the server's program
+/// keeps the last words that it read. After the next refill they're the same again.
+priv const REFILL: str = "do give s 100; give n 200; give r 100; give c 200"
+
+/// After how many steps the player gets more.
+priv const REFILL_EVERY: u64 = 8
+
+/// What the player does between a save and going back to it. None of it may be left then.
+priv const DETOUR: [str; 3] = ["turn 100 20", "step 40 +forward +attack", "step 20 +back +jump"]
+
+/// Who has got less far than this with a line, in units, has something in the way.
+priv const STUCK: f64 = 16.0
+
+/// What the player holds besides `+forward`. Nothing at all is likely too.
+priv const HELD: [str; 6] = ["", "", " +jump", " +attack", " +moveleft +attack", " +moveright +jump"]
+
+/// The state of the game after a line.
+@derive(Eq, Show, std.Json)
+struct Mark {
+    /// How many ticks there have been.
+    tick: u64
+    /// The agent's number for the state.
+    hash: str
+}
+
+/// A level, and how to walk there.
+@derive(Eq, Show, std.Json)
+struct Visit {
+    game: Place
+    level: str
+    seed: u64
+    /// How long, in seconds of the game.
+    seconds: u64
+}
+
+/// What this needs of an answer of the agent's.
+@derive(std.Json)
+struct Answer {
+    tick: u64
+    error: Option<str>
+    at: Vec<f64> = []
+    yaw: f64 = 0.0
+    events: Vec<Happening> = []
+    hash: str = ""
+}
+
+@derive(std.Json)
+struct Happening {
+    kind: str
+    text: str
+    place: Option<progs.Place>
+}
+
+/// Somebody on their walk, and what they've noticed.
+struct Walker {
+    player: agent.Agent
+    marks: Vec<Mark> = []
+    findings: Findings = Findings {}
+}
+
+/// The warnings that a game's program and our VM have printed.
+service Warnings {
+    /// All since the last call.
+    fn take() -> Counts
+}
+
+/// Notes the warnings, which only developers get to see in a game. A program can read its files, but not write any: the
+/// folder isn't ours, and the second walk would find what the first one has left.
+layer Warnings.Overheard: Warnings, qcvm.Console needs { qcvm.Console } {
+    let heard: Shared<Mutex<Counts>> = Shared.new_mutex(Counts {})
+    fn take() -> Counts { heard.with_mutex { mut counts => std.mem.take(mut counts) } }
+    fn print(text: [u8]) fails { std.sys.IoError } {
+        for line in std.text.from_utf8_lossy(text).lines() {
+            if !std.text.ascii_lower_str(line).starts_with("warning: ") { continue }
+            heard.with_mutex { mut counts => counts.count(line) }
+        }
+        qcvm.Console.print(text)?
+    }
+    fn read_file(folders: qcvm.Folders, name: str) -> Option<Vec<u8>> { qcvm.Console.read_file(folders, name) }
+    fn find_files(folders: qcvm.Folders, pattern: str) -> Vec<qcvm.FoundFile> {
+        qcvm.Console.find_files(folders, pattern)
+    }
+    fn write_file(folders: qcvm.Folders, name: str, bytes: [u8]) -> bool { false }
+    fn remove_file(folders: qcvm.Folders, name: str) -> bool { false }
+}
+
+/// The walk can't go on, and why.
+struct Stopped { why: str }
+
+/// Walks through a level, and then does the same again from the start, but with a save halfway.
+fn Visit.walk(v: Visit) -> Findings needs {
+    std.sys.Clock, std.sys.Env, std.sys.Fs, std.tasks.Tasks, qcvm.Console, play.Printed
+} {
+    provide { Warnings.Overheard } { v.walk_twice() }
+}
+
+priv fn Visit.walk_twice(v: Visit) -> Findings needs {
+    std.sys.Clock, std.sys.Env, std.sys.Fs, std.tasks.Tasks, qcvm.Console, play.Printed, Warnings
+} {
+    let findings = Findings {}
+    try {
+        let start = std.sys.Clock.now()
+        let first = v.start()?
+        findings.load_ms = (std.sys.Clock.now() - start) / 1_000_000
+        let end: Result<(), Stopped> = try { first.wander(v)? }
+        findings.warnings = Warnings.take()
+        findings.problems = first.findings.problems.clone()
+        findings.lines = first.findings.lines.clone()
+        findings.marks = first.marks.clone()
+        if end is .Err(stop) { fail move stop }
+        let second = v.start()?
+        let saved_at = second.repeat(first.findings.lines)?
+        let end = saved_at ?? first.marks.len()
+        if parting(first.marks[..end], second.marks[..end]) is .Some(when) {
+            findings.problems.count("playing it again gives another game, $when")
+        } else if saved_at is .Some(at) {
+            let same = next_refill(first.findings.lines, at) ?? at
+            if parting(first.marks[same..], second.marks[same..]) is .Some(_) {
+                let when = in_seconds(first.marks[at].tick)
+                findings.problems.count("going on from a save gives another game: it was saved at $when s")
+            }
+        } else {
+            findings.unsaved = 1
+        }
+    } catch { Stopped { why } => findings.problems.count(why) }
+    findings
+}
+
+/// Starts the game on the level.
+priv fn Visit.start(v: Visit) -> Walker
+    needs { std.sys.Env, std.sys.Fs, qcvm.Console, play.Printed } fails { Stopped }
+{
+    let manner = agent.Manner { is_json: true }
+    let wish = play.Wish {
+        app: agent.app("bqbench", manner)
+        basedir: .Some(std.path.OsPath.from_str(v.game.home))
+        games: [v.game.base.clone(), v.game.folder.clone()]
+        level: .Some(std.path.OsPath.from_str(v.level))
+    }
+    Walker {
+        player: agent.Agent.start(wish, manner) catch {
+            play.CantStart { why } => fail Stopped { why: "the level doesn't start: $why" }
+        }
+    }
+}
+
+/// Has the player walk around the level. They go straight on for the most part, or they'd never get far from
+/// the start. A longer walk begins as a shorter one does.
+priv fn Walker.wander(mut w: Walker, visit: Visit)
+    needs { std.sys.Fs, std.tasks.Tasks, qcvm.Console, play.Printed } fails { Stopped }
+{
+    for line in OPENING { let _ = w.take(line)? }
+    let random = std.rand.seeded(visit.seed)
+    let last = w.take("step 1")?
+    let steps: u64 = 0
+    while last.tick < visit.seconds * agent.TICKS {
+        steps += 1
+        if steps % REFILL_EVERY == 0 { let _ = w.take(REFILL)? }
+        // Whoever stands still for a moment lets doors, lifts and monsters come.
+        let held = if random.below(8) == 0 { "" } else { " +forward${HELD[random.below(HELD.len())]}" }
+        // Quake's weapons are 1 to 8. Hexen II and mods make other things of some.
+        if random.below(8) == 0 { let _ = w.take("do impulse ${random.below(8) + 1}")? }
+        let next = w.take("step ${random.range_u64(5, 60)}$held")?
+        let is_stuck = distance(last.at, next.at) < STUCK
+        let turn = if is_stuck { random.range_i64(60, 300) } else { random.range_i64(-25, 25) }
+        let _ = w.take("face ${(next.yaw.round().to_i64() + turn) % 360} ${random.range_i64(-20, 20)}")?
+        last = move next
+    }
+}
+
+/// Does all of it again, but saves halfway, does something else, and goes back to that. Returns before which line, if
+/// there was a moment to save. Nobody can who is dead or between two levels.
+priv fn Walker.repeat(mut w: Walker, lines: [str]) -> Option<u64>
+    needs { std.sys.Fs, std.tasks.Tasks, qcvm.Console, play.Printed } fails { Stopped }
+{
+    let saved_at: Option<u64> = .None
+    for i in 0..lines.len() {
+        let is_time = saved_at is .None && i >= lines.len() / 2 && lines[i] == REFILL
+        if is_time && next_refill(lines, i) is .Some(_) && w.tell("save half")?.error is .None {
+            for line in DETOUR { let _ = w.tell(line)? }
+            if w.tell("load half")?.error is .Some(why) { fail Stopped { why: "the save doesn't load: $why" } }
+            saved_at = .Some(i)
+        }
+        let _ = w.take(lines[i])?
+    }
+    saved_at
+}
+
+/// Which line gives the player more ammunition next, after this one.
+priv fn next_refill(lines: [str], after: u64) -> Option<u64> {
+    if (lines[after + 1..].find_index { line => line == REFILL }) is .Some(i) { .Some(after + 1 + i) } else { .None }
+}
+
+/// Has the player do what a line says, and notes how the game is then.
+priv fn Walker.take(mut w: Walker, line: str) -> Answer
+    needs { std.sys.Fs, std.tasks.Tasks, qcvm.Console, play.Printed } fails { Stopped }
+{
+    w.findings.lines.push(line.clone())
+    let answer = w.tell(line)?
+    if answer.error is .Some(why) { fail Stopped { why: "\"$line\" doesn't work at tick ${answer.tick}: $why" } }
+    for event in answer.events { if event.kind == "fault" { w.findings.problems.count(event.to_text()) } }
+    w.marks.push(Mark { tick: answer.tick, hash: answer.hash.clone() })
+    // One from before the first answer is only here.
+    if w.player.fault() is .Some(why) && w.findings.problems.is_empty() { w.findings.problems.count("fault: $why") }
+    if w.player.is_over() { fail Stopped { why: "the game ends itself at tick ${answer.tick}, with \"$line\"" } }
+    answer
+}
+
+priv fn Walker.tell(mut w: Walker, line: str) -> Answer
+    needs { std.sys.Fs, std.tasks.Tasks, qcvm.Console, play.Printed } fails { Stopped }
+{
+    let text = w.player.hear(line) catch {
+        error => fail Stopped { why: "the game can't go on after \"$line\": ${error.message()}" }
+    }
+    std.json.decode<Answer>(text) catch {
+        bad => fail Stopped { why: "\"$line\" has an odd answer: ${bad.format_in(std.bytes.of_str(text))}" }
+    }
+}
+
+priv fn Happening.to_text(h: Happening) -> str {
+    if h.place is .Some(place) { "fault: ${h.text}, in ${place.to_text()}" } else { "fault: ${h.text}" }
+}
+
+/// How far it is between two places. In no level there's none.
+priv fn distance(a: [f64], b: [f64]) -> f64 {
+    let sum: f64 = 0.0
+    for i in 0..std.num.min(a.len(), b.len()) { sum += (a[i] - b[i]) * (a[i] - b[i]) }
+    sum.sqrt()
+}
+
+/// When two walks part, if they do. One can be longer.
+fn parting(one: [Mark], other: [Mark]) -> Option<str> {
+    for i in 0..std.num.min(one.len(), other.len()) {
+        if one[i].hash == other[i].hash { continue }
+        if i == 0 { return .Some("from the start") }
+        return .Some("between ${in_seconds(one[i - 1].tick)} and ${in_seconds(one[i].tick)} s")
+    }
+    .None
+}
+
+/// Ticks as seconds, such as `12.4`.
+priv fn in_seconds(ticks: u64) -> str { std.text.fmt_f64_fixed(ticks.to_f64() / agent.TICKS.to_f64(), 1) }
