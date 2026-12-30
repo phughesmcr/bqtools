@@ -10,6 +10,10 @@ fn Track.all(t: Track) -> Vec<f32> {
     all
 }
 
+/// The same with room for only so many steps, which a reader that never gets on runs out of.
+@budget(max_steps: 1_000_000_000)
+fn Track.all_soon(t: Track) -> Vec<f32> { t.all() }
+
 /// The first `frames` that a track plays while it repeats, taken in pieces of `size`.
 fn Track.rounds(t: Track, frames: u64, size: u64) -> Vec<f32> {
     let copy = t.clone()
@@ -21,6 +25,12 @@ fn Track.rounds(t: Track, frames: u64, size: u64) -> Vec<f32> {
     }
     all.truncate(frames * t.channels)
     all
+}
+
+/// Whether a file can play, and is never too loud.
+priv fn plays_well(move file: Vec<u8>) -> bool {
+    let .Ok(track) = try Track.from_bytes(file) else { return false }
+    track.all().all { x => x.abs() <= LOUDEST }
 }
 
 /// Whether a piece of a track after a jump is as it should be. In Opus, all that came before has a little to do with
@@ -96,24 +106,71 @@ test "what's no music says so" {
     }
 }
 
-test "a damaged file is refused, or plays without harm" (seed: u64) {
+/// A damaged file of any kind. Most of the time, nobody can see the damage from its checksums.
+priv fn damaged(mut t: std.Tape) -> Vec<u8> {
+    let (kind, length) = (t.pick(4), FLAC_BLOCK + 1 + t.pick(FLAC_BLOCK))
     // Opus takes the longest to decode, so there's less of it.
-    let short = opus_pages(opus_head(2), [], opus_noise(9), 0)
-    for whole in [mp3_file(1), vorbis_file(1), flac_file(1), short] {
-        verify.property(seed: seed * 200, trials: 200) { mut t =>
-            let file = whole.clone()
-            for _ in 0..1 + t.pick(8) { file[t.pick(file.len())] = t.pick(256).to_u8() }
-            if t.pick(4) == 0 { file.truncate(t.pick(file.len())) }
-            // Most of the time, nobody has noticed the damage.
-            if t.pick(4) > 0 { mend(mut file) }
-            let .Ok(track) = try Track.from_bytes(file) else { return true }
-            let all = track.all()
-            let from = t.pick(track.frames)
-            track.at = from
-            let piece: Vec<f32> = Vec.filled((track.frames - from + 500) * track.channels, 9.0)
-            track.repeat(mut piece)
-            let rest = all[from * track.channels..]
-            track.is_like(piece[..rest.len()], rest) && piece.all { x => x.abs() <= LOUDEST }
+    let file = match kind {
+        0 => mp3_file(1)
+        1 => vorbis_file(1)
+        2 => waves(length, 2, [])
+        _ => opus_pages(opus_head(2), [], opus_noise(9), 0)
+    }
+    for _ in 0..t.pick(9) { file[t.pick(file.len())] = t.pick(256).to_u8() }
+    if t.pick(4) == 0 {
+        // A piece of it is missing, in the middle or at its end.
+        let start = t.pick(file.len())
+        let end = if t.pick(2) == 0 { file.len() } else { start + t.pick(file.len() - start) }
+        let rest = file[end..].to_vec()
+        file.truncate(start)
+        file.append_move(rest)
+    }
+    if kind == 2 {
+        // Blocks that have no sound, whatever they say. Most of them go on where the last one ended.
+        let place = length
+        for _ in 0..t.pick(4) {
+            let frames = 1 + t.pick(400)
+            file.append_move(bare_start(place, frames))
+            if t.pick(8) > 0 { place += frames }
+        }
+        file.push_bytes([0; 16])
+    }
+    if t.pick(4) > 0 { mend(mut file) }
+    file
+}
+
+/// Whether a damaged file is refused, or plays to its end, from any place, and never too loud.
+priv fn is_harmless(mut t: std.Tape) -> bool {
+    let .Ok(track) = try Track.from_bytes(damaged(mut t)) else { return true }
+    let all = track.all()
+    let from = t.pick(track.frames)
+    track.at = from
+    let piece: Vec<f32> = Vec.filled((track.frames - from + 500) * track.channels, 9.0)
+    track.repeat(mut piece)
+    let rest = all[from * track.channels..]
+    track.is_like(piece[..rest.len()], rest) && piece.all { x => x.abs() <= LOUDEST }
+}
+
+test "a damaged file is refused, or plays without harm" (seed: u64) {
+    verify.property(seed: seed * 800, trials: 800) { mut t => is_harmless(mut t) }
+}
+
+// The same for `blood test --fuzz`, which needs the tape itself.
+test "a damaged file that a fuzzer makes up plays without harm" (seed: u64, mut random: std.Tape) {
+    assert is_harmless(mut random)
+}
+
+test "blocks that a fuzzer makes up play without harm" (seed: u64, mut random: std.Tape) {
+    let file = match random.pick(4) {
+        0 => any_mp3(mut random)
+        1 => any_tune(mut random).file(Paging {})
+        2 => any_flac(mut random)
+        _ => {
+            let file = any_opus(mut random)
+            // Its head can make no sense.
+            if (try Track.from_bytes(file.clone())).is_err() { return }
+            file
         }
     }
+    assert plays_well(file)
 }
