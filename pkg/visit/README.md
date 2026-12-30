@@ -54,7 +54,7 @@ A QuakeWorld server says which packet it had taken when the player was where. A 
 - **Whoever stands on a lift stays on it** as it shows.
 - **It works after days on one level too.** Quake sends the time as a number of 32 bits, which is only good for a 64th of a second by then. `FineClock` tells what's in between.
 
-Quake's players say each weapon key in one packet, and if that gets lost, so does the key. `QuakeLink` says a key again in every move until its receipt comes, each time with what the player does by then. The server takes the first of these that gets there. A second key waits for the first one's receipt, because a server that hears two in one frame knows only the last.
+Quake's players say each weapon key in one packet, and if that gets lost, so does the key. `QuakeLink` says a key again in every move until its receipt comes, each time with what the player does by then. The server takes the first of these that gets there. The first one goes alone, as another move from the same moment could overtake it, and a shot in both would then come from the old weapon. A second key waits for the first one's receipt, because a server that hears two in one frame knows only the last.
 
 This is what a test of ours measures between our own programs, at 144 pictures a second, with a player who runs, turns, jumps and stops. "Lost" is 5% each way, with 10 ms of jitter at 100 ms and 20 ms at 200 ms.
 

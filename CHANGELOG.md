@@ -27,7 +27,7 @@ What each version brings, for those who use it. The text of a version is also th
 - A `.vis` file beside a level says what can be seen from where, as in other engines. With one from VisPatch, `r_wateralpha` works in levels that were made without see-through water. [`external_vis 0`](docs/playing/picture.md) goes without.
 - [You move at once](docs/playing/with-others.md#join-a-game) on servers of Quake's own protocol too, and in Hexen II. At 100 ms there and back, a key moved the player after 12 ms and not after about 130. Levels with a gravity of their own, such as `e1m8`, are no exception. Your own jump sounds at once too, there and on servers of QuakeWorld. `cl_nopred 1` waits for the server as before.
 - Other players move more evenly, also when packets come late or get lost. Once a hold-up is over, you see the present at once.
-- A weapon key no longer gets lost with a packet on Quake's own servers.
+- A weapon key no longer gets lost with a packet on Quake's own servers. A shot at the same moment comes from the new weapon, unless that very packet gets lost.
 - The screen says when a server has been silent for two seconds. If one refuses your copy of a level, the console names the file.
 - [Files from a server](docs/playing/with-others.md#missing-files) only count while you're on that server, so they change neither your own levels nor those of other servers. If a server has a newer version of a level that it gave you, that one comes. The old folder `downloads` isn't read any more.
 - `cl_downloads_mb` limits what the files from all servers take on your disk, 4096 MB at first. The console says when there's no more room, and where the files are.
