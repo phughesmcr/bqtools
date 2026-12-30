@@ -113,6 +113,7 @@ What each version brings, for those who use it. The text of a version is also th
 - `vm.text` no longer fails. A number that stands for no string gives an empty one.
 - Damaged programs and states that stopped the engine when a running game took over another program are refused or read safely. Names chosen so that they slow a look for them down no longer do.
 - `words.truncated` makes whole numbers of floats as x86 does.
+- `bqbench games DIR` plays every level of the games in a Quake folder and checks that nothing goes wrong, and that a save goes on as before. It [compares two versions or two computers](bench/README.md#trying-the-engine-on-real-games), and can join servers of FTEQW and mvdsv.
 
 **On Windows.**
 
