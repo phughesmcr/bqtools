@@ -62,6 +62,8 @@ A `Level` is the same for every game, and `level.game` says whose numbers it has
 
 A damaged file is refused. A node's children have to come after it, which FTEQW doesn't ask for, so no tree goes round in circles. Real levels pass, as compilers number the parents first.
 
+Faces can share their edges, as a few do in two levels of Arcane Dimensions. If all of them together have more than twice as many as the level, it's damaged. In Quake II, so is one with a leaf in a cluster that the visibility table doesn't have.
+
 Two parents can still share a child. In a damaged file, 60 nodes are enough for more ways down than a program can ever walk. Going down to one point is always quick, but count your steps if you go down both sides of every node in a level that you don't trust.
 
 ## Entities
