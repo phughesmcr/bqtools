@@ -6,7 +6,7 @@ Reads a level and says what stands in the way in it: whether a box can move from
 let level = collide.Level.from_bytes(bytes)?
 let world = level.models[0]
 let hull = level.trees.nearest_hull(world.heads, level.trees.hulls.hull_for(size))
-let way = level.trees.trace(world.heads, hull, start, end, size, .Walls)?
+let way = level.trees.trace(world.heads, hull, collide.Course { start, end, size }, .Walls)?
 if !way.is_clear() { .. }  // it got to `way.end`, and `way.normal` is the surface that stopped it
 ```
 
