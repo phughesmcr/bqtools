@@ -5,7 +5,7 @@ Reads the models and sprites that go with a level. It takes bytes and never touc
 ```text
 let model = models.Model.from_bytes(bytes)?        // `progs/*.mdl`: a monster, an item or a torch
 model.frames.len()
-let remake = models.Replacement.from_bytes(mesh, moves, model)?    // `progs/*.md5mesh` and `*.md5anim`: the same with more triangles
+let replacement = models.Replacement.from_bytes(mesh, moves, model)?    // `progs/*.md5mesh` and `*.md5anim`: the same with more triangles
 let gun = models.Model.from_md3(bytes)?            // `*.md3`: models of Quake III, which mods of Quake have too
 let newer = models.Model.from_iqm(bytes)?          // `*.iqm` and `*.vvm`: models with bones, as newer mods have them
 let any = models.Model.from_file(bytes)?           // Any of these but the re-release's: how it starts says which
@@ -19,11 +19,11 @@ As in every engine, the background of a skin gets the colours next to it, so tha
 
 **Hexen II's models** are read too, also the kind of its mission pack. `model.trail` knows the trails of that game, `model.paint` says that a skin is of glass or smoke or has holes, and `model.faces_eye` that it turns to you. Its palette is made with `with_shades(bytes)` of [miptex](../miptex/README.md): the last byte of `gfx/colormap.lmp` says how many of the colours shine in the dark.
 
-**The re-release's models** (`Remake`) have bones and up to 1900 triangles. Their files don't say whether one spins, turns to you or leaves a trail, so `Remake.from_bytes` takes the old model as well. Their skins are in files of their own: `remake.skin` says how those are called, such as `ogre` for `progs/ogre_00_00.lmp`, and `model.wear(width, height, skins)` puts them on.
+**The re-release's models** (`Replacement`) have bones and up to 1900 triangles. Their files don't say whether one spins, turns to you or leaves a trail, so `Replacement.from_bytes` takes the old model as well. Their skins are in files of their own: `replacement.skin` says how those are called, such as `ogre` for `progs/ogre_00_00.lmp`, and `model.wear(width, height, skins)` puts them on.
 
 **An `.iqm`** keeps its bones, so that a program can move them: `models.in_model(joints, bones)` says where they are in the model, and `model.bent(bones)` where the corners are then. Each part has a picture of its own, and `model.picture_names` says in which files those are. Without its picture a part is grey. Its animations are frames, and so is each pose if it has none.
 
-**An `.md3`** has a frame for each pose. Its tags, such as `tag_weapon`, are bones on which nothing hangs: `Anatomy.bones_at` says where they are in a frame, so a program can put something in a hand. Its flags mean what those of an `.mdl` do. `Remake.from_md3(bytes, model)` takes one that stands for an old model.
+**An `.md3`** has a frame for each pose. Its tags, such as `tag_weapon`, are bones on which nothing hangs: `Animations.bones_at` says where they are in a frame, so a program can put something in a hand. Its flags mean what those of an `.mdl` do. `Remake.from_md3(bytes, model)` takes one that stands for an old model.
 
 **Texts beside a model** can change it:
 

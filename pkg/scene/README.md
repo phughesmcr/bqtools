@@ -1,6 +1,6 @@
 # scene
 
-A level as its player sees it: the monsters on their way between two frames of the game, the weapon in the hand, the sparks, the lamps and the weather. It follows a game from [qcserver](../qcserver/README.md), or one that [netclient](../netclient/README.md) hears about, and has [render](../render/README.md) draw it. It knows nothing of keys, menus or settings. [play](../play/README.md) adds those.
+A level as its player sees it: the monsters on their way between two frames of the game, the weapon in the hand, the sparks, the lights and the weather. It follows a game from [qcserver](../qcserver/README.md), or one that [netclient](../netclient/README.md) hears about, and has [render](../render/README.md) draw it. It knows nothing of keys, menus or settings. [play](../play/README.md) adds those.
 
 ```text
 provide { std.sys.Host, std.tasks.PoolTasks } {
@@ -13,8 +13,8 @@ provide { std.sys.Host, std.tasks.PoolTasks } {
     stage.see(view, events, scene.Kick {}, scene.Arrival { now, takes: qcserver.FRAME })
 
     // As often as the screen likes, at any time between two frames.
-    let gaze = scene.ViewOptions { angles, is_still: false, shows_weapon: true, fov: 90.0, pixel_aspect: 1.0 }
-    stage.draw(gaze, [], now, mut picture)
+    let options = scene.ViewOptions { angles, is_still: false, shows_weapon: true, fov: 90.0, pixel_aspect: 1.0 }
+    stage.draw(options, [], now, mut picture)
 }
 ```
 
@@ -33,7 +33,7 @@ provide { std.sys.Host, std.tasks.PoolTasks } {
 
 ## From one level to the next
 
-Most models are in both levels. `scenery.troupe()` has them, and `Scenery.load(game, taste, troupe)` reads only the rest. It reads all of them again if one of their files has changed, or if the player wants them differently.
+Most models are in both levels. `scenery.troupe()` has them, and `Scenery.load(game, options, cache)` reads only the rest. It reads all of them again if one of their files has changed, or if the player wants them differently.
 
 `Scenery.ready` does the same and also makes every texture that a graphics card will ask for. It needs nothing of the stage, so a task can do it while the last level still shows.
 

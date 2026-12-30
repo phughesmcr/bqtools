@@ -217,14 +217,14 @@ A model gets the light of the floor under it, or that of the air if the level ha
 | `is_held` | A weapon in the player's hand: no wall hides it, and it's never all dark |
 | `least_light` | It's never all dark, as Quake's players |
 
-Sparks, blood and smoke are specks, round and smaller further away. [particles](../particles/README.md) knows how they move:
+Sparks, blood and smoke are particles, round and smaller further away. [particles](../particles/README.md) knows how they move:
 
 ```text
 let spark = render.Particle { place, colour: 111, strength: 0.5 }
 renderer.draw(world, render.Scene { camera, time, specks: [spark] }, mut picture)
 ```
 
-With `is_soft`, a speck has a soft edge and is drawn out along its `tail`. If its colour is as bright as fire, it glows, brightest in its middle. Blood and dust stay dull.
+With `is_soft`, a particle has a soft edge and is drawn out along its `tail`. If its colour is as bright as fire, it glows, brightest in its middle. Blood and dust stay dull.
 
 A sheet is a triangle that a program made, such as a piece of a beam or a trail. A film is its picture, whose texels each say how much they hide. Nothing lights a sheet:
 
@@ -250,7 +250,7 @@ A level comes with samples of its light, one every 16 texels or so, and a pixel 
 
 Coloured light comes from a `.lit` file, from the block `LIGHTING_E5BGR9` or `RGBLIGHTING` in the level, or from the level itself in Quake II and Half-Life. Finer samples in the block `DECOUPLED_LM` are used too.
 
-An explosion, a rocket or a shot lights up what's around it. A colour can be more than 1. Below 0, the lamp takes light away from the level, but not from the models near it:
+An explosion, a rocket or a shot lights up what's around it. A colour can be more than 1. Below 0, the light takes light away from the level, but not from the models near it:
 
 ```text
 let blast = render.DynamicLight { place, radius: 350.0, colour: [4.0, 2.0, 0.5] }
@@ -279,8 +279,8 @@ In pictures of the same place from FTEQW, with `gl_texturemode nn` and `gl_specu
 - **Light from a `.lux`** shines on a monster from its true side, and from the walls around it too. FTEQW goes by the floor alone, and takes the ways along its texture for ways in the level. With a light grid, all of its light comes from the same way.
 - **With a light grid**, a monster is darker on the side away from the light than FTEQW makes it: that has down to a seventh of what the bright side gets, and in FTEQW a third. The way to the light is also where the grid gets brighter.
 - **The light of an explosion** is round and gets weaker all the way to its end, casts no shadows, and only falls on the side of a wall that faces it. In FTEQW it has shadows, unless `r_shadow_realtime_dlight` is 0.
-- **A speck in view always has a pixel.** In a small picture, FTEQW's can vanish.
-- **Specks can be soft and glow.** Quake's are squares, and FTEQW's are flat and round, or whatever a script says.
+- **A particle in view always has a pixel.** In a small picture, FTEQW's can vanish.
+- **Particles can be soft and glow.** Quake's are squares, and FTEQW's are flat and round, or whatever a script says.
 - **A sprite that is rolled** is turned by as many degrees as its angle says. FTEQW takes the degrees for radians, and Quake didn't.
 - **In a level without light**, monsters look as they were painted. In FTEQW they are half black.
 

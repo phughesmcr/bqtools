@@ -83,7 +83,7 @@ export class Card {
         for (const shader of shaders) gl.deleteShader(shader);
         gl.useProgram(program);
         for (const [unit, name] of ["world", "fresh", "canvas", "paint"].entries()) gl.uniform1i(gl.getUniformLocation(program, name), unit);
-        return { program, places: ["frame", "stand", "pose"].map(name => gl.getUniformLocation(program, name)) };
+        return { program, places: ["frame", "eye", "pose"].map(name => gl.getUniformLocation(program, name)) };
     }
 
     /// A texture whose texels are taken as they are.
