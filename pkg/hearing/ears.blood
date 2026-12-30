@@ -1,0 +1,278 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Follows snd_dma.c in Quake and FTEQW. Copyright id Software and others: see COPYRIGHT.
+
+/// What a player hears, a piece at a time. The game never depends on it: a sound whose file is missing or damaged stays
+/// silent.
+namespace hearing
+
+/// The sounds of water and of the sky, in the order in which a level says how loud they are. Slime and lava have none.
+priv const AMBIENCE: [str; 2] = ["ambience/water1.wav", "ambience/wind2.wav"]
+
+/// How loud water or the sky has to be to be heard, of 255.
+priv const FAINTEST: f32 = 8.0
+
+/// The settings of a game with sound: how loud the sounds are, the music, water and the sky, how fast those last change
+/// in a second, and how much water muffles the rest.
+pub const DEFAULTS: str = """
+    seta volume 0.7
+    seta bgmvolume 0.3
+    seta ambient_level 0.3
+    seta ambient_fade 100
+    seta snd_waterfx 1
+    set nosound 0
+    set nomusic 0
+
+    """
+
+pub struct Ears {
+    priv mixer: sound.Mixer = sound.Mixer.new()
+    /// By their names. One that can't play is here too, with nothing.
+    priv clips: Map<str, Option<sound.ClipId>> = Map.new()
+    /// What has begun since the last piece.
+    pub noises: Vec<Noise> = []
+    /// How many of those are from before the game's last frame.
+    priv earlier: u64 = 0
+    /// Whether the level's sounds still have to be read.
+    priv is_new_level: bool = true
+    /// How loud water and the sky are by now, of 255.
+    priv ambience: [f32; 2] = [0.0; 2]
+    priv random: std.rand.Rng = std.rand.seeded(1)
+    pub music: Music = Music.new()
+    /// The player's own jumps on a server.
+    priv leaps: Leaps = Leaps {}
+    /// Whether the game is Hexen II, where some of what happens makes no sound.
+    priv is_hexen: bool = false
+    /// Why some sounds can't play. The music has its own.
+    priv failures: Vec<str> = []
+}
+
+pub fn Ears.new() -> Ears { Ears {} }
+
+/// Goes on to the level that the game is on now, and to the music that it asks for.
+pub fn Ears.enter(mut e: Ears, game: engine.Game) {
+    e.start_over()
+    e.is_hexen = game.server.is_hexen()
+    e.music.start(game.server)
+}
+
+/// Leaves the level. Nothing sounds after it.
+pub fn Ears.leave(mut e: Ears) {
+    e.start_over()
+    e.music.stop()
+}
+
+/// Forgets what still sounds from the last level, but for the music.
+priv fn Ears.start_over(mut e: Ears) {
+    e.mixer.stop()
+    e.noises.clear()
+    e.leaps = Leaps {}
+    e.ambience = [0.0; 2]
+    e.is_new_level = true
+}
+
+/// Goes on to another frame. Whatever two players at this screen hear in it sounds once.
+pub fn Ears.start_frame(mut e: Ears) { e.earlier = e.noises.len() }
+
+/// Takes in what happened in a frame around a player.
+pub fn Ears.hear(mut e: Ears, events: [qcserver.Event], player: qcvm.Entity) {
+    let (first, end) = (std.num.min(e.earlier, e.noises.len()), e.noises.len())
+    for event in events {
+        if event is .Music { to, track, next } && to.reaches(player) { e.music.play_numbers(track, next) }
+        if event is .Hexen { to, what } && to.reaches(player) { e.hear_hexen(what) }
+        if e.leaps.has_heard(event, player) { continue }
+        let .Some(noise) = Noise.from_event(event, player, mut e.random) else { continue }
+        if e.is_hexen {
+            let .Some(name) = hexen_name(noise.name) else { continue }
+            noise.name = name
+        }
+        if !(e.noises[first..end].any { other => other.is_same(noise) }) { e.noises.push(noise) }
+    }
+}
+
+/// Takes in how the sounds of the player's own program go on. Its things have these numbers and up.
+pub fn Ears.change(mut e: Ears, changes: [qcclient.SoundChange], first: u32) {
+    for change in changes { e.noises.push(Noise.from_change(change, change.entity.index + first)) }
+}
+
+/// Plays a sound for the player alone, wherever that is, such as one of the menu's. Without an ending, it's a `.wav`.
+pub fn Ears.play(mut e: Ears, name: str) {
+    e.noises.push(Noise { name: if name.contains(".") { name.clone() } else { "$name.wav" }, source: OF_NO_PLACE })
+}
+
+/// Ends every sound. Those of the level that go on and on, such as the crackle of a torch, are back with the next one.
+pub fn Ears.stop(mut e: Ears) {
+    e.mixer.stop()
+    e.noises.clear()
+}
+
+/// Begins what has happened since the last piece. That reads the sounds that aren't here yet.
+pub fn Ears.begin_noises(mut e: Ears, game: engine.Game) needs { std.sys.Fs } {
+    e.read_missing(game)
+    for noise in std.mem.take(mut e.noises) {
+        let clip = e.clip(noise.name)
+        match noise.way {
+            .Changes => e.mixer.change(clip, noise.source, noise.repeats)
+            .Stops => e.mixer.silence(noise.source.owner, noise.source.channel)
+            .Starts => if clip is .Some(clip) {
+                if noise.repeats { e.mixer.repeat(clip, noise.source) } else { e.mixer.play(clip, noise.source) }
+            }
+        }
+    }
+}
+
+/// Moves the sounds that follow what makes them. `place_of` says where a thing is, if it's still in the level.
+pub fn Ears.follow(mut e: Ears, place_of: u32 -> Option<vec.Vec3>) { e.mixer.follow(place_of) }
+
+/// Fills `to` with what plays next for everyone at this screen, at `sound.RATE` frames a second. Each is a number for
+/// the left and one for the right, from -1 to 1.
+pub fn Ears.fill(mut e: Ears, game: engine.Game, volumes: Volumes, listeners: [sound.Ear], mut to: [f32])
+    needs { std.sys.Fs, Synthesiser }
+{
+    e.set_ambience(game.server, volumes, listeners, (to.len() / 2).to_f32() / sound.RATE.to_f32())
+    to.fill(0.0)
+    e.music.add_to(game, volumes.music, mut to)
+    e.mixer.mix(listeners, volumes.sounds, mut to)
+}
+
+/// Why some sounds and tracks can't play. Each reason is here once.
+pub fn Ears.take_failures(mut e: Ears) -> Vec<str> {
+    let failures = std.mem.take(mut e.failures)
+    failures.append_move(std.mem.take(mut e.music.failures))
+    failures
+}
+
+/// What still plays of the things with this number and up.
+pub fn Ears.playing(e: Ears, first: u32) -> Vec<sound.Playing> { e.mixer.playing(first) }
+
+/// How much is muffled at a place, as the player likes it.
+pub fn muffled_at(mut server: qcserver.Server, place: vec.Vec3) -> f32 {
+    match server.liquid_at(place) ?? bsp.EMPTY {
+        bsp.WATER | bsp.SLIME | bsp.LAVA => server.read_setting("snd_waterfx")
+        _ => 0.0
+    }
+}
+
+/// Lets water and the sky get as loud as they are where the player is, over some time. With several players the loudest
+/// counts.
+priv fn Ears.set_ambience(
+    mut e: Ears, server: qcserver.Server, volumes: Volumes, listeners: [sound.Ear], seconds: f32
+) {
+    // In the shortest piece it can still get from nothing to the most.
+    let most = if volumes.fade > 0.0 { std.f32.min(volumes.fade, 1e8) * seconds } else { 0.0 }
+    for i in 0..AMBIENCE.len() {
+        let loudest: u8 = 0
+        for ear in listeners { loudest = std.num.max(loudest, ambience_around(server, ear.place)[i]) }
+        let level = loudest.to_f32() * volumes.ambience
+        let goal = if level < FAINTEST { 0.0 } else { level }
+        e.ambience[i] += std.f32.clamp(goal - e.ambience[i], -most, most)
+        if e.clip(AMBIENCE[i]) is .Some(clip) { e.mixer.hum(clip, e.ambience[i] / 255.0) }
+    }
+}
+
+priv fn ambience_around(server: qcserver.Server, place: vec.Vec3) -> [u8; 4] {
+    (try server.ambience_at(place)).ok() ?? [0; 4]
+}
+
+/// How loud the player wants it, from 0 to 1.
+@derive(Copy)
+pub struct Volumes {
+    sounds: f32
+    music: f32
+    /// Water and the sky, and how much they change in a second at most, of 255.
+    ambience: f32
+    fade: f32
+}
+
+/// The player's own settings. With `nosound`, as from the command line, there's no sound at all.
+pub fn Volumes.read(mut server: qcserver.Server) -> Volumes {
+    let is_mute = server.read_setting("nosound") != 0.0
+    let has_music = !is_mute && server.read_setting("nomusic") == 0.0
+    Volumes {
+        sounds: if is_mute { 0.0 } else { server.read_share("volume") }
+        music: if has_music { server.read_share("bgmvolume") } else { 0.0 }
+        ambience: server.read_share("ambient_level")
+        fade: server.read_setting("ambient_fade")
+    }
+}
+
+/// The clip of that name, if it can play.
+priv fn Ears.clip(e: Ears, name: str) -> Option<sound.ClipId> { e.clips.get_cloned(name) ?? .None }
+
+/// Reads the sounds that aren't here yet: all that the level has named, when it begins, and later those that it plays
+/// without having named them.
+priv fn Ears.read_missing(mut e: Ears, game: engine.Game) needs { std.sys.Fs } {
+    let names = [noise.name.clone() for noise in e.noises if !noise.name.is_empty()]
+    if e.is_new_level { names.append_move(level_sounds(game)) }
+    e.is_new_level = false
+    names.retain { name => !e.clips.contains(name) }
+    if !names.is_empty() { e.learn(game, read_clips(game, names)) }
+}
+
+/// The names of all sounds that the level can be expected to play. Those that Quake has without being told aren't in
+/// games where players only look around.
+pub fn level_sounds(game: engine.Game) -> Vec<str> {
+    let names = game.server.sound_names()
+    if game.wanders() { return names }
+    names.append_move(if game.server.is_hexen() { hexen_noises() } else { known_noises() })
+    names.append_move(AMBIENCE.to_vec())
+    names
+}
+
+/// A sound that has been read, or why it can't play.
+pub struct Reading {
+    priv name: str
+    priv clip: Result<sound.Clip, CantPlay>
+}
+
+pub fn read_clips(game: engine.Game, names: [str]) -> Vec<Reading> needs { std.sys.Fs } {
+    let files = game.read_files([file_of(name) for name in names])
+    [Reading { name: name.clone(), clip: try read_clip(files, file_of(name)) } for name in names]
+}
+
+/// Takes in sounds that have been read. The failures say why one can't play, but not of each when there's no game at all.
+pub fn Ears.learn(mut e: Ears, game: engine.Game, move readings: Vec<Reading>) {
+    let has_game = !game.folders().folders.is_empty()
+    for Reading { name, clip } in move readings {
+        if e.clips.contains(name) { continue }
+        let id: Option<sound.ClipId> = match move clip {
+            .Ok(clip) => .Some(e.mixer.add(move clip))
+            .Err(CantPlay { why }) => {
+                if has_game { e.failures.push(move why) }
+                .None
+            }
+        }
+        e.clips.insert(move name, id)
+    }
+}
+
+/// The names of the sounds that have been read.
+pub fn Ears.known(e: Ears) -> Set<str> {
+    let known: Set<str> = Set.new()
+    for name in e.clips.keys_view() { let _ = known.insert(name.clone()) }
+    known
+}
+
+/// The sounds that have been read, and how many seconds each takes, if it can play.
+pub fn Ears.lengths(e: Ears) -> Vec<(str, Option<f32>)> {
+    let lengths: Vec<(str, Option<f32>)> = []
+    e.clips.for_each { name, clip => lengths.push((name.clone(), clip.map { move id => e.mixer.seconds(id) })) }
+    lengths
+}
+
+/// Why a sound or a track stays silent.
+priv struct CantPlay { why: str }
+
+priv fn read_clip(files: disk.Files, file: str) -> sound.Clip fails { CantPlay } {
+    let .Some(bytes) = files.bytes.get_view(file) else { fail why_silent(files, file) }
+    sound.Clip.from_wav(bytes[..]) catch {
+        error => fail CantPlay { why: "Can't play $file: ${error.message()}" }
+    }
+}
+
+/// Why there's nothing in a file to play.
+priv fn why_silent(files: disk.Files, file: str) -> CantPlay {
+    if files.damaged.get_view(file) is .Some(why) { return CantPlay { why: "Can't read $file: $why" } }
+    CantPlay { why: "There's no $file to play" }
+}
+
+priv fn file_of(name: str) -> str { "sound/$name" }
