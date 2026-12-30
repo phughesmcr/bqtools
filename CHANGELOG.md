@@ -61,6 +61,7 @@ What each version brings, for those who use it. The text of a version is also th
 - Players can [`pause`](docs/playing/server.md#while-it-runs) a game on a server, but not a deathmatch. `pausable 1` allows it there too, and `pausable 0` forbids it everywhere.
 - With [`spectator_delay 10`](docs/playing/server.md#while-it-runs), those who watch a deathmatch see it ten seconds later, so nobody can follow an opponent on a second machine.
 - The server only tells a player of sounds, sparks and flashes that the player could notice. So a changed game can't show where everyone is by their sounds.
+- A host or server needs far less time to work out what each player sees. In `shib1`, a level of 59 MB, a host with seven guests took 0.66 seconds of processor time each second, and now takes 0.1.
 - Players of Quake's own protocol get fewer frames if their line can't take all of them, and no longer fall ever further behind. That was tried in a simulation, not on a real slow line.
 - Whoever hasn't loaded a level after five minutes loses the place to others, but not while files still come from the server. Whoever was getting a file when the level changed gets into the next one.
 - A teleporter's turn holds, also when a packet gets lost.
