@@ -8,7 +8,7 @@ blood build bqagent.main --lto full
 ```
 
 ```text
-bqagent 0.1.2. Time passes only with step, go, wait and orders such as attack, 72 ticks a second
+bqagent 0.1.3. Time passes only with step, go, wait and orders such as attack, 72 ticks a second
 > go 100 +forward
 tick 280, e1m1: health 100, armour 0, Shotgun 25, at 297 552 24, facing 192, moving at 321
   280: you see #88 monster_army, 298 away, 17 right, 3 down

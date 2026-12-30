@@ -11,7 +11,7 @@ bqagent plays Quake without a screen, for an agent, a script or a test. It has n
 This is the start of e1m1. The lines with `>` are what the agent wrote:
 
 ```text
-bqagent 0.1.2. Time passes only with step, go, wait and orders such as attack, 72 ticks a second
+bqagent 0.1.3. Time passes only with step, go, wait and orders such as attack, 72 ticks a second
 > step 36
 tick 36, e1m1: health 100, armour 0, Shotgun 25, at 480 -352 88, facing 90
 > step 200 +forward
@@ -334,7 +334,7 @@ Nobody else is there at first. Whoever plays on without joining or hosting reads
 **To join**, `do connect ADDRESS`. It works with servers of Quake and of QuakeWorld: we tried ours, FTEQW and mvdsv. Bob joins a game of Ann's here:
 
 ```text
-bqagent 0.1.2. Time passes as on a wall clock, 72 ticks a second
+bqagent 0.1.3. Time passes as on a wall clock, 72 ticks a second
 > do name Bob; connect 127.0.0.1:27631
 tick 99, e1m1: health 100, armour 0, Shotgun 25, at 432 -296 72, facing 90, moving at 10
   4: you are in start
@@ -588,7 +588,7 @@ not done: face #88; go 30 +attack
 With `--json` each answer is one line of JSON, with the same in it. Names of fields only change together with `format` in the first line:
 
 ```text
-{"bqagent":"0.1.2","format":1,"clock":"step","ticks_per_second":72}
+{"bqagent":"0.1.3","format":1,"clock":"step","ticks_per_second":72}
 {"tick":280,"map":"e1m1","at":[296.51,551.77,24.03],"yaw":192.0,"pitch":0.0,"speed":321.0,"health":100,"armour":0,"weapon":"Shotgun","ammo":25,"events":[{"tick":280,"kind":"seen","text":"you see #88 monster_army, 298 away, 17 right, 3 down"}],"hash":"5efa4dd8"}
 ```
 

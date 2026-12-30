@@ -4,6 +4,8 @@ What each version brings, for those who use it. The text of a version is also th
 
 ## 0.1.3
 
+Agents and scripts can play, you move at once on servers of Quake's own protocol, and the programs for the command line are there for Windows as an experiment. If you play on servers of others, or run one, please update: strangers can do less harm.
+
 **For agents, scripts and tests.**
 
 - [bqagent](docs/reference/bqagent.md) plays Quake by lines of text, without a screen. It says what a player would notice, in words or in JSON, and time only passes when it's told to. It has no AI of its own.
