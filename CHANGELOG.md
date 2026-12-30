@@ -38,6 +38,9 @@ What each version brings, for those who use it. The text of a version is also th
 - In a deathmatch, those with about as many frags as you are listed beside the status bar, as in Quake.
 - [`r_viewmodel_quake 1`](docs/playing/picture.md) holds your weapon where Quake did.
 - [`classic 1`](docs/playing/like-quake.md), or **Feel** in the menu, has the weapon, the kick of your shots, monsters' movements and what comes after a death as in Quake. `classic 0` brings your own settings back.
+- An archive without a number, such as `mymod.pak`, comes before `pak0.pak` and the others that have one, as in FTEQW. Before, the game's own files could win.
+- Files that an archive names with `\` are found, and so are those of a ZIP with a program in front of it.
+- Small damaged levels, WADs and archives that were made to fill the memory or to take seconds are refused, or read without what's damaged.
 
 **For those who host a game.**
 
@@ -57,6 +60,9 @@ What each version brings, for those who use it. The text of a version is also th
 **For mappers.**
 
 - `bqlevel`, `bqvis` and `bqlight` read levels of Quake 64. What they write is a level of Quake, so `-o` has to say where it goes.
+- `bqbsp` and `bqlight` find a map's WADs if their path has `\t`, `\n` or `\r` in it, such as `gfx\textures.wad`.
+- Levels of Half-Life: Blue Shift, which have two tables the other way round, can be read. We only tried it with levels made for it.
+- `bqpack` unpacks no file that Windows takes for a device, such as `con` or `aux.txt`. It also makes no ZIP that it couldn't read again: one of 4 GB, or with a file of more than 1 GB.
 
 **For those who write QuakeC.**
 
@@ -71,6 +77,7 @@ What each version brings, for those who use it. The text of a version is also th
 - [wayfinder](pkg/wayfinder/README.md) finds a way for a player through any level, with nothing but the level's file.
 - [chart](pkg/chart/README.md) has the `Canvas` that `bqagent` draws its map on, for maps of your own.
 - `net.Host.new` takes a `net.Settings` with all that you choose for a server, apart from how its game goes. `words.next` returns a view instead of a copy, and `Host.send` only borrows its message.
+- `bsp.entities_place` takes a function that reads a part of the file, and returns `None` for what isn't a level.
 - `engine.SaveFolder.for_server` has a folder for each server, and `keep_download` puts a file there in the place of an older one. `Game.use_downloads` says whose files count.
 - An app that sets `is_repeatable` in its `play.App` gets the same game from the same input every time. `vm.fingerprint()` tells two states of a game apart by a number, which is the same again after a save is loaded.
 
