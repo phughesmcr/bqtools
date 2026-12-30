@@ -43,7 +43,16 @@ The tests use levels that they build themselves. If you change physics, collisio
 ./bqserver play pak0.pak pak0.pak:maps/e1m1.bsp script.txt
 ```
 
-Runs repeat exactly, so the two outputs should be the same unless you meant to change something. If you change `pkg/qcvm/machine/loop.blood`, time it with [`blood bench`](bench/README.md) before and after.
+Runs repeat exactly, so the two outputs should be the same unless you meant to change something.
+
+[`bqbench games`](bench/README.md#trying-the-engine-on-real-games) does this for every level of the games that you have, and needs no script. Save a run before your change, and compare one after it:
+
+```bash
+./bqbench games ~/quake --save before.txt
+./bqbench games ~/quake --compare before.txt
+```
+
+If you change `pkg/qcvm/machine/loop.blood`, time it with [`blood bench`](bench/README.md) before and after.
 
 ## Making a release
 

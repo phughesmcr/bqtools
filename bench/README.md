@@ -1,6 +1,6 @@
 # bqbench
 
-Measures [bqcc](../apps/bqcc/README.md) and [bqcvm](../apps/bqcvm/README.md) against other people's compilers and VMs for QuakeC. You only need it if you change one of them.
+Measures [bqcc](../apps/bqcc/README.md) and [bqcvm](../apps/bqcvm/README.md) against other people's compilers and VMs for QuakeC, and tries the engine on real games. You only need it if you change one of them.
 
 ```bash
 blood build bqbench.main --lto full
@@ -14,6 +14,7 @@ The programs to download are built with `--lto full` too, and so was all that we
 | `bqbench vm QCVM [--rust-qcvm PATH]` | Times bqcvm and gmqcc's VM on five small programs, and the Rust crate `qcvm` if it's given |
 | `bqbench fuzz GMQCC QCVM [--fteqcc PATH]` | Writes random programs, compiles each with bqcc, gmqcc and fteqcc if it's given, and runs the results on both VMs. All of them have to print the same |
 | `bqbench compilers --bqcc PATH [--qcc PATH] [--gmqcc PATH] [--fteqcc PATH] PROGS_SRC` | Times compilers on a game. `qcc`, id's compiler, has to write the same file as bqcc |
+| `bqbench games DIR` | Plays every level of the games in a Quake folder, and checks that nothing goes wrong. See [below](#trying-the-engine-on-real-games) |
 
 `--runs N` says how often to time each, `--count N` how many programs to try and `--seed N` which to start from. When a program goes wrong, `fuzz` saves it as `seed-N.qc` in the current folder, says which line differs and stops with status 1.
 
@@ -30,6 +31,47 @@ Then make the change, and compare:
 ```bash
 blood bench --compare before
 ```
+
+## Trying the engine on real games
+
+The tests of the packages use levels that they make themselves, so they need no game. If you have Quake, `bqbench games` tries the engine on that, and on all the mods beside it:
+
+```bash
+./bqbench games ~/quake
+./bqbench games ~/quake -k id1/e1 --limit 60
+```
+
+`-k TEXT` takes only the levels and files that have the text in their name. `--limit N` begins nothing new after so many seconds. The games take turns, so a short run has something of each. `bqbench games --help` lists the other options.
+
+In each level it takes a walk: it runs, turns, shoots, jumps and changes weapons, for 30 seconds of the game or as many as `--seconds N` says. `--seed N` gives another walk. A level fails if
+
+- it doesn't load,
+- the game's program ends with a fault, or the engine does,
+- the same walk gives another game the second time, or
+- the game goes on in another way after it was saved and loaded.
+
+It reads the models in `maps`, reads each recording to its end, and turns each game's program into QuakeC and back, which has to give the same. `--quakec PROGS_SRC` does that with a game's source as well.
+
+Each failure is shown in full when it happens, and each game gets a line when it's done. What a game's program does wrong by itself, such as asking for a string that isn't there, counts as a warning. The exit status is 1 if anything failed. Nothing in the folder is changed.
+
+### Comparing two versions, or two computers
+
+```bash
+./bqbench games ~/quake --save before.txt
+./bqbench games ~/quake --compare before.txt
+```
+
+`--save` writes down a fingerprint of the game after each thing that the player does. `--compare` says for each level when they first differ. Use the same seed for both. `--script FILE` then writes what the player did in one level, for [bqagent](../apps/bqagent/README.md).
+
+### Joining other people's servers
+
+If you have [FTEQW](https://github.com/fte-team/fteqw)'s server or [mvdsv](https://github.com/QW-Group/mvdsv), it can join those too:
+
+```bash
+./bqbench games ~/quake --fteqw ./fteqw-sv --mvdsv ./mvdsv --qwprogs qwprogs.dat
+```
+
+It starts each on this computer only, in a temporary folder with a copy of `id1`, and stops it at the end. FTEQW gets one visit with QuakeWorld's protocol and one with Quake's. Every packet is held back for 50 ms, as on the way to a server far off. The player has to get in and move, and at least 85% of the places where the server puts them have to be within 2 units of where our side had foretold. `-k servers` leaves the levels out.
 
 ## What its tests do
 
