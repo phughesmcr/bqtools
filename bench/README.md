@@ -1,6 +1,6 @@
 # bqbench
 
-Measures [bqcc](../apps/bqcc/README.md) and [bqcvm](../apps/bqcvm/README.md) against other people's compilers and VMs for QuakeC, and tries the engine on real games. You only need it if you change one of them.
+Measures [bqcc](../apps/bqcc/README.md) and [bqcvm](../apps/bqcvm/README.md) against other people's compilers and VMs for QuakeC, tries the engine on real games, and says what the tests of a package don't notice. You only need it if you change something here.
 
 ```bash
 blood build bqbench.main --lto full
@@ -15,6 +15,7 @@ The programs to download are built with `--lto full` too, and so was all that we
 | `bqbench fuzz GMQCC QCVM [--fteqcc PATH]` | Writes random programs, compiles each with bqcc, gmqcc and fteqcc if it's given, and runs the results on both VMs. All of them have to print the same |
 | `bqbench compilers --bqcc PATH [--qcc PATH] [--gmqcc PATH] [--fteqcc PATH] PROGS_SRC` | Times compilers on a game. `qcc`, id's compiler, has to write the same file as bqcc |
 | `bqbench games DIR` | Plays every level of the games in a Quake folder, and checks that nothing goes wrong. See [below](#trying-the-engine-on-real-games) |
+| `bqbench mutate COPY PACKAGE [--user PACKAGE]` | Changes a package in small ways, and says which changes no test notices. See [below](#what-the-tests-dont-notice) |
 
 `--runs N` says how often to time each, `--count N` how many programs to try and `--seed N` which to start from. When a program goes wrong, `fuzz` saves it as `seed-N.qc` in the current folder, says which line differs and stops with status 1.
 
@@ -76,6 +77,25 @@ It starts each on this computer only, in a temporary folder with a copy of `id1`
 ## What its tests do
 
 `blood test bench` makes up programs too, and needs no other tools. [One test](transpiled_tests.blood) turns games in Blood into QuakeC, [another](translated_tests.blood) turns QuakeC into Blood, and [a third](round_trip_tests.blood) compiles QuakeC and turns that back into source. Before and after, a program has to print the same.
+
+## What the tests don't notice
+
+`bqbench mutate` makes one small change after another to a package of Blood, any package in any workspace, and runs the tests after each. `<` becomes `<=`, a number is one less, a condition turns round, or a statement goes. It names each change with which all tests still pass:
+
+```bash
+git worktree add ../copy
+bqbench mutate ../copy pkg/words --user pkg/quakec --count 50 --seed 1
+```
+
+It prints, for example:
+
+```
+pkg/bsp/portals.blood:78:33: `1` became `(1 - 1)`
+```
+
+Then read each: the code may do the same as before, it may not matter, or a test is missing. `--user` names a package that uses this one, whose tests may notice too. The same `--seed` tries the same changes.
+
+It writes into the copy, and puts each file back afterwards, unless it's stopped halfway. A changed program may do anything that the tests can, such as delete the wrong file or use up all memory, so have it run where that does no harm if your tests use more than a file system in memory.
 
 ## What it measures against
 

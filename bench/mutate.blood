@@ -1,0 +1,117 @@
+/// `bqbench mutate`: changes a package a little, over and over, and says which changes none of its tests notices.
+namespace bqbench
+
+/// How long a test may take, in seconds, as a change can make a loop endless.
+priv const TEST_SECONDS: u64 = 60
+
+/// How long Blood may take over all the tests of a change, as one can keep the compiler busy for ever too.
+priv const RUN_NANOSECONDS: u64 = 20 * 60 * 1000000000
+
+/// What to change, and which tests should notice.
+struct Trial {
+    /// A copy of the workspace. When this is stopped halfway, a change stays in it.
+    workspace: str
+    package: str
+    /// Packages that use this one, whose tests may notice as well.
+    users: Vec<str>
+}
+
+/// A file of the package.
+priv struct Unit {
+    /// Its path in the workspace.
+    name: str
+    path: str
+    source: str
+}
+
+/// What Blood makes of a change.
+@derive(Copy)
+priv enum Verdict { Refused, Noticed, Missed }
+
+/// Tries changes in a random order that `seed` stands for, until `count` have compiled or none are left.
+fn Trial.mutate(t: Trial, count: u64, seed: u64)
+    needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError, tool.CliError }
+{
+    let units = t.units()?
+    let changes: Vec<(u64, Change)> = []
+    for i in 0..units.len() {
+        let found = changes_in(units[i].source) catch {
+            blood_syntax.Rejected { .. } => fail tool.CliError { why: "${units[i].name} isn't a file of code" }
+        }
+        for change in move found { changes.push((i, change)) }
+    }
+    let random = std.rand.seeded(seed)
+    random.shuffle(mut changes)
+    if !(t.verdict([unit.name.clone() for unit in units])? is .Missed) {
+        fail tool.CliError { why: "the tests of ${t.package} have to pass before anything changes" }
+    }
+
+    let refused: u64 = 0
+    let noticed: u64 = 0
+    let missed: u64 = 0
+    for (i, change) in changes {
+        if noticed + missed == count { break }
+        let unit = units[i]
+        std.sys.write_text(unit.path, change.apply(unit.source))?
+        let verdict = try t.verdict([unit.name.clone()])
+        // Also if that failed.
+        std.sys.write_text(unit.path, unit.source)?
+        match verdict? {
+            .Refused => refused += 1
+            .Noticed => noticed += 1
+            .Missed => {
+                missed += 1
+                std.sys.Stdio.write_out(unit.describe(change))?
+            }
+        }
+    }
+    std.sys.Stdio.write_out("${t.package}: $noticed noticed, $missed missed, and $refused that don't compile\n")?
+}
+
+/// The files that can change: not the tests, nor the manifest.
+priv fn Trial.units(t: Trial) -> Vec<Unit> needs { std.sys.Fs } fails { std.sys.IoError, tool.CliError } {
+    let units: Vec<Unit> = []
+    for entry in std.fs_ops.walk_dir(std.path.join(t.workspace, t.package))? {
+        let path = entry.path
+        if !path.ends_with(".blood") || path.ends_with("_tests.blood") || path.ends_with("package.blood") { continue }
+        let source = std.sys.Fs.read_text(path) catch {
+            std.Malformed { .. } => fail tool.CliError { why: "$path isn't text" }
+            _ => ?
+        }
+        units.push(Unit { name: std.path.relative(t.workspace, path), path: path.clone(), source })
+    }
+    units
+}
+
+/// What Blood makes of the workspace as it is now. Only `files` have changed.
+priv fn Trial.verdict(t: Trial, move files: Vec<str>) -> Verdict needs { std.sys.Process } fails { std.sys.IoError } {
+    // Blood ends its tests with the same status whether the code doesn't compile or no test reaches it.
+    if !(t.blood(["check", t.package.clone()])? is .Code(0)) { return .Refused }
+    files.append_cloned(t.users)
+    // The package's own tests take the least time, and notice the most.
+    for targets in [Vec.filled(1, t.package.clone()), files] {
+        let args: Vec<str> = ["test", "--fail-fast", "--timeout", "$TEST_SECONDS"]
+        args.append_cloned(targets)
+        if !(t.blood(args)? is .Code(0 | 2)) { return .Noticed }
+    }
+    .Missed
+}
+
+/// Runs Blood in the workspace, and says how it ended.
+priv fn Trial.blood(t: Trial, move args: Vec<str>) -> std.sys.Exit needs { std.sys.Process } fails { std.sys.IoError } {
+    let command =
+        std.sys.Command { cwd: t.workspace.clone(), timeout_ns: RUN_NANOSECONDS, ..command("blood", move args) }
+    let output = std.sys.Process.run_status(command) catch {
+        std.sys.IoError { kind: .TimedOut, .. } => return .Unknown
+        _ => ?
+    }
+    output.status
+}
+
+/// Where a change is and what it does, to print.
+priv fn Unit.describe(unit: Unit, change: Change) -> str {
+    let before: [u8] = unit.source[..change.lo]
+    let line = 1 + std.bytes.count_byte(before, '\n')
+    let column = before.len() - (std.bytes.rfind_byte(before, '\n') ?? 0)
+    "${unit.name}:$line:$column: `${unit.source[change.lo..change.hi]}` became `${change.text}`\n"
+}

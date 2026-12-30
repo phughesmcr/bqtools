@@ -1,0 +1,144 @@
+/// Small changes that turn a file of Blood into another program: `<` becomes `<=`, a condition turns round, or a
+/// statement goes. A test should notice almost any of them.
+namespace bqbench
+
+/// What to write in place of the bytes from `lo` up to `hi`.
+@derive(Eq, Show)
+struct Change {
+    lo: u64
+    hi: u64
+    text: str
+}
+
+/// The file with the change made.
+fn Change.apply(c: Change, source: str) -> str { "${source[..c.lo]}${c.text}${source[c.hi..]}" }
+
+/// Every change to `source` that there is to try. Tests, attributes and strings stay as they are.
+priv fn changes_in(source: str) -> Vec<Change> fails { blood_syntax.Rejected } {
+    let tree = blood_syntax.parse(source)?
+    let left_alone = left_alone(tree)
+    let changes: Vec<Change> = []
+    for e in tree.exprs {
+        if left_alone.any({ span => span.lo <= e.span.lo && e.span.hi <= span.hi }) { continue }
+        add_changes(mut changes, source, tree, e)
+    }
+    changes
+}
+
+/// Where nothing changes.
+priv fn left_alone(tree: blood_syntax.Surface) -> Vec<blood_syntax.TextSpan> {
+    let spans = [e.span for e in tree.exprs if e.kind is .Format | .TaggedFormat]
+    for items in [tree.items.view_of(), tree.members.view_of()] {
+        for item in items {
+            add_attributes(mut spans, item.attrs)
+            match item.kind {
+                .Test => spans.push(item.span)
+                .Struct { fields } => add_field_attributes(mut spans, fields)
+                .Enum { variants } => {
+                    for variant in variants {
+                        add_attributes(mut spans, variant.attrs)
+                        add_field_attributes(mut spans, variant.fields)
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    spans
+}
+
+priv fn add_field_attributes(mut spans: Vec<blood_syntax.TextSpan>, fields: [blood_syntax.SurfaceField]) {
+    for field in fields { add_attributes(mut spans, field.attrs) }
+}
+
+priv fn add_attributes(mut spans: Vec<blood_syntax.TextSpan>, attributes: [blood_syntax.SurfaceAttr]) {
+    for attribute in attributes { spans.push(attribute.span) }
+}
+
+/// Adds what there is to change about one expression, apart from what's inside it.
+priv fn add_changes(
+    mut changes: Vec<Change>, source: str, tree: blood_syntax.Surface, e: blood_syntax.SurfaceExpr
+) {
+    match e.kind {
+        .Binary { op, lhs, rhs } => {
+            let .Some((written, other)) = counterpart(op) else { return }
+            let lo = span_of(tree, lhs).hi.to_u64()
+            let between = source[lo..span_of(tree, rhs).lo.to_u64()]
+            // A comment there may have the operator in it too.
+            if between.contains("//") { return }
+            let at = lo + (between.find(written) ?? return)
+            changes.push(Change { lo: at, hi: at + written.len(), text: other })
+        }
+        .Lit { spelling } => {
+            if off_by_one(spelling) is .Some(text) { changes.push(replacing(e.span, text)) }
+        }
+        .If { cond, .. } | .While { cond, .. } => {
+            let span = span_of(tree, cond)
+            changes.push(replacing(span, "!(${text_at(source, span)})"))
+        }
+        .DotCall { member, member_hi, .. } => {
+            let other = if member == "min" { "max" } else if member == "max" { "min" } else { return }
+            let hi = member_hi.to_u64()
+            changes.push(Change { lo: hi - member.len(), hi, text: other })
+        }
+        .Block { stmts, tail } => {
+            for statement in stmts { add_omission(mut changes, tree, statement) }
+            if tail is .Some(last) { add_omission(mut changes, tree, last) }
+        }
+        _ => {}
+    }
+}
+
+/// Adds leaving out a statement. If the rest needs it, that won't compile.
+priv fn add_omission(mut changes: Vec<Change>, tree: blood_syntax.Surface, statement: blood_syntax.SurfaceExprId) {
+    let e = tree.exprs[std.arena.Ordinal.index(statement)]
+    if e.kind is .Call | .DotCall | .Assign | .Propagate | .Return | .Fail | .Break {
+        changes.push(replacing(e.span, "()"))
+    }
+}
+
+priv fn replacing(span: blood_syntax.TextSpan, move text: str) -> Change {
+    Change { lo: span.lo.to_u64(), hi: span.hi.to_u64(), text }
+}
+
+priv fn span_of(tree: blood_syntax.Surface, e: blood_syntax.SurfaceExprId) -> blood_syntax.TextSpan {
+    tree.exprs[std.arena.Ordinal.index(e)].span
+}
+
+priv fn text_at(source: str, span: blood_syntax.TextSpan) -> view str {
+    source[span.lo.to_u64()..span.hi.to_u64()]
+}
+
+/// How an operator is written, and the one that's easily taken for it.
+priv fn counterpart(op: std.meta.BinOp) -> Option<(str, str)> {
+    match op {
+        .Lt => .Some(("<", "<="))
+        .Le => .Some(("<=", "<"))
+        .Gt => .Some((">", ">="))
+        .Ge => .Some((">=", ">"))
+        .Eq => .Some(("==", "!="))
+        .Ne => .Some(("!=", "=="))
+        .Add => .Some(("+", "-"))
+        .Sub => .Some(("-", "+"))
+        .Mul => .Some(("*", "/"))
+        .Div => .Some(("/", "*"))
+        .And => .Some(("&&", "||"))
+        .Or => .Some(("||", "&&"))
+        .BitAnd => .Some(("&", "|"))
+        .BitOr => .Some(("|", "&"))
+        .Shl => .Some(("<<", ">>"))
+        .Shr => .Some((">>", "<<"))
+        .Rem | .BitXor => .None
+    }
+}
+
+/// Another value for a constant: one less, or one if it's zero, or the other truth.
+priv fn off_by_one(spelling: str) -> Option<str> {
+    if spelling == "true" { return .Some("false") }
+    if spelling == "false" { return .Some("true") }
+    if spelling == "0" { return .Some("1") }
+    if spelling == "0.0" { return .Some("1.0") }
+    if !std.text.is_ascii_digit(spelling.byte(0)) && spelling.byte(0) != '\'' { return .None }
+    let one = if spelling.contains(".") { "1.0" } else { "1" }
+    .Some("($spelling - $one)")
+}
