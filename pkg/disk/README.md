@@ -33,6 +33,7 @@ disk.stays_inside(name)                                // whether a name from an
 - A `.zip` in a game's folder isn't part of the game, as in FTEQW. Only a path that names it leads into it.
 - Capitals don't matter, not on Linux either: Steam has `Id1/PAK0.PAK`, and mods ask for `progs/Ogre.mdl`.
 - One damaged file doesn't keep the others from being read.
+- `maps\e1m1.bsp` in an archive is `maps/e1m1.bsp`, as in FTEQW.
 - A name that leads out of the folders, such as `../secret`, finds nothing. Neither does one that Windows has for a device, such as `con`, on any system.
 
 **`save`** writes to a new file, which then takes the place of the old one, so the old one stays if something goes wrong. It refuses to write over a file that the new one was made from.
