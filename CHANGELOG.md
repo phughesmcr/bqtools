@@ -13,6 +13,7 @@ What each version brings, for those who use it. The text of a version is also th
 - [`bqagent --mcp`](docs/reference/bqagent.md#as-an-mcp-server) is an MCP server, so that an agent can play with tools. One finished e1m1 with it.
 - [`bqagent --with-others`](docs/reference/bqagent.md#with-others) plays with people, on servers of Quake and QuakeWorld or as the host. What others say is marked as from strangers, and our own servers tell everyone who is an agent.
 - [`attack`, `hold` and `follow`](docs/reference/bqagent.md#orders-for-a-fight) lead a fight at each tick while the agent thinks. They turn, react and miss as a person does, and `--attack easy`, `medium` or `hard` says how well. `attack` and `hold` only work alone and on servers that allow them, with `serverinfo agent_attack 1`.
+- [`duty`](docs/reference/bqagent.md#duties) says what the player does while the agent thinks: explore, follow somebody, go somewhere, guard a place or leave with all comrades, and fight, fetch and come back after death on the way.
 - In co-op, bqagents go to what any of them has seen.
 - On somebody else's server it knows id's dead monsters by the frames they lie in, so it doesn't go on shooting at them.
 - bqagent plays [Hexen II](docs/reference/bqagent.md#hexen-ii) too, with its classes, mana and artifacts.

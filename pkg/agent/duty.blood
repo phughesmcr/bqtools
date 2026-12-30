@@ -1,0 +1,396 @@
+/// `duty`: what the player does whenever no other command moves them, so that somebody who thinks for seconds doesn't
+/// stand still.
+///
+/// On duty a player fights whoever they meet, picks up what they need, comes back after death, and goes on with the
+/// task in between. If a door shuts the way, they push the button for it, and if they know no way, they look for one.
+/// It ends with another `duty` or with the level. Nothing that goes wrong ends it. The answers say what the player is
+/// about.
+namespace agent
+
+/// What to do when there's nobody to fight and nothing to fetch.
+@derive(Copy, Eq, Show)
+pub enum Task {
+    /// Keep near this comrade.
+    Follow(u32)
+    /// Go there and guard it.
+    GoTo(Target)
+    Explore
+    /// Stay here.
+    Hold
+    /// Go to the way out, and through it once all comrades are there.
+    Leave
+}
+
+struct Duty {
+    task: Task
+    act: Act = .Rest
+    /// For how many ticks yet not to try the task again.
+    rest: u64 = 0
+    /// Whether the player has got to where they were to go.
+    is_done: bool = false
+    /// What went wrong last.
+    trouble: Option<str> = .None
+    /// Whom they wait for at the way out.
+    awaits: Vec<str> = []
+    /// What they couldn't get, and until which tick to leave it alone.
+    spurned: Map<qcvm.Entity, u64> = Map.new()
+    /// For how many ticks the player has been dead.
+    dead: u64 = 0
+}
+
+/// What the player is about on duty.
+priv enum Act {
+    Rest
+    Fight(Fight)
+    Fetch { thing: qcvm.Entity, name: str, walk: Walk, left: u64 }
+    /// To a button, or to where there may be a way.
+    Clear { button: Option<qcvm.Entity>, walk: Walk }
+    /// A barrel in the way.
+    BlowUp { barrel: qcvm.Entity, fight: Fight }
+    Walk(Walk)
+    Follow(Follow)
+}
+
+/// How long to rest after something went wrong, how long to leave alone what can't be got, and how long to try.
+priv const BREATHER: u64 = TICKS / 3
+priv const SPURNS: u64 = 30 * TICKS
+priv const TRIES_FOR: u64 = 6 * TICKS
+
+/// How often to look for somebody to fight or for something to pick up, in ticks.
+priv const GLANCES: u64 = 6
+
+/// How far to go for what lies about, in units.
+priv const DETOUR: f32 = 450.0
+
+/// How near comrades stand. Each keeps another distance, so that they don't stand in a queue.
+priv const NEXT_TO: f32 = 110.0
+priv const APART: f32 = 45.0
+
+/// Nearer than this, somebody who stands about makes way.
+priv const CROWD: f32 = 64.0
+
+/// How much room whoever is under a lift needs to get out.
+priv const ROOM: f32 = 90.0
+
+/// How near to the way out to wait for comrades, and how near they have to be. That leaves room for a row of followers.
+priv const BY_EXIT: f32 = 256.0
+priv const GATHERED: f32 = 600.0
+
+const NOBODY_SAYS: str = "this server doesn't say where the others are, as a bqagent does that is the host in co-op, so duty leave can't wait for them. go to X Y leads to the way out without them"
+
+/// How long the dead lie there, in ticks.
+priv const LIES: u64 = TICKS
+
+/// Does what the duty needs in this tick, unless a command moves the player.
+fn Agent.serve(mut a: Agent) needs { std.sys.Fs } {
+    let .Some(duty) = a.duty.take() else { return }
+    if a.doing is .Some(doing) && !doing.command.leaves_free() {
+        duty.act = .Rest
+        a.duty = .Some(move duty)
+        return
+    }
+    // What ends an order is for whoever gave it, and a duty goes on.
+    let (is_alert, is_halted, ending) = (a.is_alert, a.is_halted, a.ending.clone())
+    a.is_alert = false
+    a.is_halted = false
+    a.trouble = .Some("")
+    a.do_duty(mut duty) catch {
+        Unable { why } => a.fail_at(mut duty, why)
+        kind => a.fail_at(mut duty, kind.message())
+    }
+    a.trouble = .None
+    a.has_to_brake = false
+    a.is_alert = a.is_alert || is_alert
+    a.is_halted = a.is_halted || is_halted
+    a.ending = ending
+    a.duty = .Some(move duty)
+}
+
+/// Lets go of all that a duty has the player hold.
+fn Agent.lay_down(mut a: Agent) {
+    a.stop_walking()
+    a.session.round.seat.client.controls.release(.Attack, HOLDER)
+    a.session.round.seat.client.controls.release(.Jump, HOLDER)
+}
+
+priv fn Agent.fail_at(mut a: Agent, mut duty: Duty, why: str) {
+    a.lay_down()
+    duty.act = .Rest
+    duty.rest = BREATHER
+    duty.trouble = .Some(why.clone())
+}
+
+priv fn Agent.do_duty(mut a: Agent, mut duty: Duty) needs { std.sys.Fs } fails { Unable, qcvm.Fault.Kind } {
+    if !a.is_inside() || a.session.round.seat.client.finish is .Some(_) {
+        a.lay_down()
+        duty.act = .Rest
+        return
+    }
+    if a.status()?.is_dead() {
+        a.lay_down()
+        duty.act = .Rest
+        duty.dead += 1
+        // The game wants to see the button go down, and not only that it's held.
+        if duty.dead > LIES && duty.dead / GLANCES % 2 == 0 {
+            a.session.round.seat.client.controls.press(.Attack, HOLDER)
+        }
+        return
+    }
+    if duty.dead > 0 {
+        a.lay_down()
+        duty.dead = 0
+    }
+    if a.lets_out()? { return }
+    if a.ticks % GLANCES == 0 {
+        if !(duty.act is .Fight(_)) { a.look_for_trouble(mut duty)? }
+        if !(duty.act is .Fight(_) | .Fetch { .. }) && duty.task != .Hold { a.look_for_supplies(mut duty)? }
+    }
+    let is_gathering = duty.task == .Leave && a.waits_by_exit(mut duty)?
+    duty.act = match move std.mem.replace(mut duty.act, .Rest) {
+        .Rest => a.take_up(mut duty)?
+        .Fight(fight) => {
+            let goes_on = a.fight_on(mut fight)?
+            // Whoever runs round a corner isn't worth the task.
+            let is_hidden = fight.quarry is .Some(foe) && foe.unseen > TICKS / 2
+            let is_gone = !fight.stays && (fight.trip is .Some(_) || is_hidden)
+            if goes_on && !is_gone { .Fight(fight) } else {
+                a.lay_down()
+                .Rest
+            }
+        }
+        .Fetch { thing, name, walk, left } => {
+            let is_there = a.known_look(thing)? is .Some(_)
+            let is_worth_it = !(walk.trip is .Some(trip) && trip.needs_daring())
+            if is_there && is_worth_it && left > 0 && (a.walk_on(mut walk) catch { Unable { .. } => false, kind => fail kind }) {
+                .Fetch { thing, name, walk, left: left - 1 }
+            } else {
+                // If it's still there, the player can't get it or doesn't need it.
+                if is_there { duty.spurned.insert(thing, a.ticks + SPURNS) }
+                a.lay_down()
+                .Rest
+            }
+        }
+        .Clear { button, walk } => {
+            let goes_on = a.walk_on(mut walk) catch { Unable { .. } => false, kind => fail kind }
+            if goes_on { .Clear { button, walk } } else {
+                // If this one didn't help, another may.
+                if button is .Some(button) { duty.spurned.insert(button, a.ticks + SPURNS / 3) }
+                a.lay_down()
+                .Rest
+            }
+        }
+        .BlowUp { barrel, fight } => if a.blow_up(mut fight, barrel)? { .BlowUp { barrel, fight } } else {
+            a.lay_down()
+            .Rest
+        }
+        .Walk(_) if is_gathering => {
+            a.lay_down()
+            .Rest
+        }
+        .Walk(walk) => {
+            a.shut_by = .None
+            a.stuck_at = .None
+            let goes_on = a.walk_on(mut walk) catch {
+                Unable { why } => {
+                    a.trouble = .Some(why)
+                    false
+                }
+                kind => fail kind
+            }
+            if goes_on { .Walk(walk) } else {
+                a.lay_down()
+                a.finish_walk(mut duty)?
+            }
+        }
+        .Follow(follow) => if a.follow_on(mut follow)? { .Follow(follow) } else {
+            a.lay_down()
+            .Rest
+        }
+    }
+    if duty.act is .Rest || duty.act is .Follow(follow) && !follow.runs { a.make_way()? }
+}
+
+/// Goes for the nearest foe who can be hit from here.
+priv fn Agent.look_for_trouble(mut a: Agent, mut duty: Duty) fails { qcvm.Fault.Kind } {
+    if !a.may_aim() { return }
+    let .Some(foe) = a.nearest_foe()? else { return }
+    if a.is_covered(foe.entity)? { return }
+    a.lay_down()
+    duty.act = .Fight(a.fight(.Some(foe), duty.task == .Hold, std.u64.MAX)?)
+}
+
+/// Goes for the nearest thing in sight that's of use.
+priv fn Agent.look_for_supplies(mut a: Agent, mut duty: Duty) fails { Unable, qcvm.Fault.Kind } {
+    let status = a.status()?
+    let place = a.place()?
+    let nearest: Option<(qcvm.Entity, str, f32)> = .None
+    let .Some(view) = a.session.round.seat.client.view else { return }
+    for thing in view.things {
+        let e = thing.entity
+        if !(a.known_look(e)? is .Some(.Item { .. } | .Other)) { continue }
+        let name = a.kind_of(e)?
+        let away = a.middle(e)?.sub(place).length()
+        if away > DETOUR || !needs_thing(name, status) || (duty.spurned.lookup(e) ?? 0) > a.ticks { continue }
+        if nearest is .None || nearest is .Some((_, _, best)) && away < best { nearest = .Some((e, name, away)) }
+    }
+    let .Some((thing, name, _)) = nearest else { return }
+    a.lay_down()
+    duty.act = .Fetch { thing, name, walk: a.go_to(.Thing(thing.index))?, left: TRIES_FOR }
+}
+
+/// The bits for both keys among the things that a player carries.
+priv const SILVER: i32 = 131072
+priv const GOLD: i32 = 262144
+
+/// Whether something of id's game is worth a detour.
+priv fn needs_thing(kind: str, status: qcserver.Status) -> bool {
+    let owned = [slot.number for slot in play.slots(status) if slot.is_owned]
+    match kind {
+        "backpack" => true
+        "item_health" => status.health < 80
+        "item_shells" => status.shells < 50
+        "item_spikes" => status.nails < 60
+        "item_rockets" => status.rockets < 10
+        "item_cells" => status.cells < 30
+        "item_armor1" => status.armour < 60
+        "item_armor2" => status.armour < 100
+        "item_armorInv" => status.armour < 150
+        "item_key1" => status.items & SILVER == 0
+        "item_key2" => status.items & GOLD == 0
+        "weapon_supershotgun" => !owned.contains(3)
+        "weapon_nailgun" => !owned.contains(4)
+        "weapon_supernailgun" => !owned.contains(5)
+        "weapon_grenadelauncher" => !owned.contains(6)
+        "weapon_rocketlauncher" => !owned.contains(7)
+        "weapon_lightning" => !owned.contains(8)
+        _ => kind.starts_with("item_artifact")
+    }
+}
+
+/// Begins with the task, or goes on with it.
+priv fn Agent.take_up(mut a: Agent, mut duty: Duty) -> Act needs { std.sys.Fs } fails { Unable, qcvm.Fault.Kind } {
+    a.lay_down()
+    if duty.rest > 0 {
+        duty.rest -= 1
+        return .Rest
+    }
+    match duty.task {
+        .Hold => .Rest
+        .GoTo(_) if duty.is_done => .Rest
+        .GoTo(target) => .Walk(a.go_to(target)?)
+        .Explore => .Walk(a.press_on()?)
+        .Leave => {
+            if !duty.awaits.is_empty() { return .Rest }
+            let .Some(exit) = a.known_exit() else { return .Walk(a.press_on()?) }
+            .Walk(a.go_and_touch(exit)?)
+        }
+        .Follow(id) => {
+            let comrade = qcvm.Entity { index: id }
+            let is_in_sight = a.known_look(comrade)? is .Some(.Creature(_)) && a.sight_of(comrade)? is .There
+            if is_in_sight {
+                let rank = (a.session.round.seat.client.player.index % 3).to_f32()
+                return .Follow(Follow { near: NEXT_TO + APART * rank, ..a.go_after(id, std.u64.MAX)? })
+            }
+            .Walk(a.go_to(.Thing(id))?)
+        }
+    }
+}
+
+/// Whether the player is by the way out and some comrades aren't.
+priv fn Agent.waits_by_exit(a: Agent, mut duty: Duty) -> bool fails { qcvm.Fault.Kind } {
+    duty.awaits = []
+    let .Some(exit) = a.known_exit() else { return false }
+    if a.place()?.sub(exit.middle()).length() > BY_EXIT { return false }
+    duty.awaits = a.comrades_away(exit.middle(), GATHERED)
+    !duty.awaits.is_empty()
+}
+
+/// Sees how a walk for the task has ended, and what helps if it didn't get there.
+priv fn Agent.finish_walk(mut a: Agent, mut duty: Duty) -> Act needs { std.sys.Fs }
+    fails { Unable, qcvm.Fault.Kind }
+{
+    let why = a.trouble ?? ""
+    if why.is_empty() {
+        duty.trouble = .None
+        if duty.task is .GoTo(_) { duty.is_done = true }
+        return .Rest
+    }
+    duty.trouble = .Some(why.clone())
+    duty.rest = BREATHER
+    if a.shut_by is .Some(part) {
+        let spurned = [e for e in duty.spurned.keys_view() if (duty.spurned.lookup(e) ?? 0) > a.ticks]
+        if a.button_to_push(part, spurned)? is .Some(button) {
+            return .Clear { button: .Some(button), walk: a.go_to(.Thing(button.index))? }
+        }
+        if a.trigger_to_touch(part) is .Some(space) {
+            return .Clear { button: .None, walk: a.go_and_touch(space)? }
+        }
+    }
+    if a.stuck_at is .Some(e) && a.is_barrel(e)? && a.may_aim() {
+        return .BlowUp { barrel: e, fight: a.fight(.None, true, TRIES_FOR)? }
+    }
+    if duty.task != .Explore { return .Clear { button: .None, walk: a.press_on()? } }
+    // Nobody finds anything new here, so whoever looks round goes back to the others.
+    let .Some(comrade) = a.nearest_comrade(GATHERED)? else { return .Rest }
+    .Clear { button: .None, walk: a.go_to(.Thing(comrade.index))? }
+}
+
+priv fn Agent.is_under_lift(a: Agent, place: vec.Vec3) -> bool {
+    a.layout is .Some(layout) && layout.level.lift_over(place) is .Some(_)
+}
+
+/// Steps back from a comrade who's under a lift, which stays up until they're out. Returns whether that's needed.
+priv fn Agent.lets_out(mut a: Agent) -> bool fails { qcvm.Fault.Kind } {
+    let .Some(view) = a.session.round.seat.client.view else { return false }
+    let place = a.place()?
+    if a.is_under_lift(place) { return false }
+    for e in [thing.entity for thing in view.things] {
+        if !a.session.round.is_ally(e) { continue }
+        let theirs = a.middle(e)?
+        let way = place.sub(theirs)
+        if way.length() > ROOM || !a.is_under_lift(theirs) { continue }
+        a.stop_walking()
+        let right = vec.short_way(a.session.round.seat.client.controls.yaw - way.level().yaw())
+        let _ = a.step_towards([right, right + 60.0, right - 60.0], 0.0)?
+        return true
+    }
+    false
+}
+
+/// Steps aside for a comrade who's very near, as long as there's room.
+priv fn Agent.make_way(mut a: Agent) fails { qcvm.Fault.Kind } {
+    let .Some(view) = a.session.round.seat.client.view else { return }
+    let place = a.place()?
+    for e in [thing.entity for thing in view.things] {
+        if !a.session.round.is_ally(e) { continue }
+        let way = place.sub(a.middle(e)?).level()
+        if way.length() > CROWD || way.length() < SLOW { continue }
+        let right = vec.short_way(a.session.round.seat.client.controls.yaw - way.yaw())
+        let _ = a.step_towards([right, right + 60.0, right - 60.0], 0.0)?
+        return
+    }
+}
+
+/// What the player is about, for an answer.
+fn Duty.to_text(d: Duty) -> str {
+    let task = match d.task {
+        .Follow(id) => "follow #$id"
+        .GoTo(target) => "go to ${target_name(target)}"
+        .Explore => "explore"
+        .Hold => "hold"
+        .Leave => "leave"
+    }
+    let act = match d.act {
+        .Fight(fight) => if fight.quarry is .Some(foe) { "fighting ${foe.name}" } else { "on guard" }
+        .Fetch { name, .. } => "getting $name"
+        .Clear { button, .. } => if button is .Some(e) { "going to button #${e.index}" } else { "looking for a way" }
+        .BlowUp { .. } => "blowing up a barrel in the way"
+        .Walk(_) => "on the way"
+        .Follow(_) => "with them"
+        .Rest => if d.dead > 0 { "dead, and coming back" } else if !d.awaits.is_empty() {
+            "waiting by the exit for ${std.text.join(d.awaits, ", ")}"
+        } else if d.is_done { "there, on guard" } else { "on guard" }
+    }
+    let trouble = if d.trouble is .Some(why) && !d.is_done { ". Last trouble: $why" } else { "" }
+    "$task, $act$trouble"
+}

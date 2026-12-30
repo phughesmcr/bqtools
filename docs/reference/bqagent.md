@@ -49,6 +49,7 @@ tick 440, e1m1: health 84, armour 0, Shotgun 23, at 251 544 24, facing 182 and 6
 | `attack [#NUMBER] [TICKS]` | Fights them, or the nearest in sight. This and the next two are [orders for a fight](#orders-for-a-fight) |
 | `hold [TICKS]` | Stays put, and shoots whoever comes in sight |
 | `follow #NUMBER [TICKS]` | Keeps near somebody, and doesn't aim |
+| `duty follow #NUMBER`, `duty go to ..`, `duty explore`, `duty hold`, `duty leave`, `duty off` | [What the player does](#duties) whenever no other command moves them |
 | `do COMMAND` | Runs [a command of the console](console.md), such as `impulse 7`, `map e1m2` or `quit` |
 | `say TEXT` | Says something to all others in the game |
 | `look` | Lists what's in sight, and how far the player can walk each way |
@@ -149,6 +150,23 @@ tick 465, e1m1: health 84, armour 0, Shotgun 23, at 322 568 24, facing 192 and 2
 | `easy` | 0.5 seconds | 180 degrees a second | 8 degrees |
 | `medium`, the default | 0.31 seconds | 360 degrees a second | 4.5 degrees |
 | `hard` | 0.19 seconds | 720 degrees a second | 2 degrees |
+
+### Duties
+
+An order ends when there's something to decide. In a game with others that leaves the player standing until the agent has thought. A duty goes on until there's another one, or `duty off`, or the next level:
+
+```text
+> duty explore
+> step 200
+on duty: explore, fighting monster_army #97
+```
+
+- **On duty the player** fights whoever comes in sight, fetches health, ammunition, armour, weapons and keys that they need, and comes back after death. In between they go on with the duty. `duty go to` ends in guarding the place, and `duty hold` guards the place where they are.
+- **`duty leave`** goes to the way out, and looks for it if nobody has seen it yet. In co-op the player waits beside it for all comrades, as an exit takes everybody along at once. The answer names those who are missing. If others are there and the host isn't a bqagent, `duty leave` is refused, as nobody says where they are.
+- **If a door shuts the way**, they go to a button that opens it, if they've seen one. A barrel in the way is shot from a distance.
+- **Any order comes first.** The duty goes on after it, and during `step` or `wait` without controls. Nothing that goes wrong ends it, and the answers say what the trouble is.
+- **It aims** only where `attack` may, and as well as `--attack` says.
+- What to fetch goes by the things of id's game.
 
 ### Lava, slime and water
 
