@@ -3,119 +3,100 @@
 
 namespace qcvm
 
-/// A node's number is its document's, times this, and then its place there. So a program can keep one like any number.
-priv const NODES: u64 = 1 << 20
-
-/// What `json_get_value_type` calls each kind.
-@derive(Copy, Eq, std.arena.Ordinal)
-priv enum JsonKind {
-    Text
-    Number
-    Object
-    List
-    True
-    False
-    Null
-}
-
-priv struct JsonNode {
-    kind: JsonKind = .Null
-    /// What its parent calls it. In a list that is its place.
-    name: str = ""
-    /// What it comes to as a number.
-    number: f64 = 0.0
-    text: str = ""
-    /// Where its children are.
-    first: u64 = 0
-    count: u64 = 0
-}
-
-/// The nodes of a text that a program had read, from the root on. Children are next to each other.
-@derive(std.Default)
-priv struct Document { priv nodes: Vec<JsonNode> }
-
-/// What it costs to keep a document, in bytes.
-priv fn Document.cost(d: Document) -> u64 {
-    let sum: u64 = 0
-    for node in d.nodes { sum += node.name.len() + node.text.len() + 2 * OVERHEAD }
-    sum
-}
-
 fn Vm.run_json(mut vm: Vm, call: JsonCall) fails { Fault.Kind } {
     if call == .JsonParse {
         vm.return_word(vm.parse_json()?)
         return
     }
     let handle = vm.arg_word(0).to_u64()
-    let node = vm.json_node(handle) ?? JsonNode {}
     let start = handle - handle % NODES
+    let .Some(node) = vm.json_node(handle) else {
+        // To a program, a node that isn't there is null.
+        vm.return_word(if call == .JsonGetValueType { JsonValue.kind(.Null) } else { 0 })
+        return
+    }
+    let children = match node.value {
+        .List(children) | .Object(children) => children
+        _ => Children { first: 0, count: 0 }
+    }
     match call {
         .JsonParse => {}
         .JsonFree => if start > 0 && start / NODES < vm.documents.things.len() {
             let document = vm.documents.remove(start / NODES)
             vm.refund(document.cost())
         }
-        .JsonGetValueType => vm.return_word(std.arena.Ordinal.index(node.kind).to_u32())
-        .JsonGetName => vm.return_str(node.name)?
-        .JsonGetInteger => vm.return_word(node.number.to_i32().to_u32())
-        .JsonGetFloat => vm.return_float(node.number.to_f32())
-        .JsonGetString => if node.kind == .Text { vm.return_str(node.text)? } else { vm.return_word(0) }
-        .JsonGetLength => vm.return_word(node.count.to_u32())
+        .JsonGetValueType => vm.return_word(node.value.kind())
+        .JsonGetName => vm.return_text(node.name.clone())?
+        .JsonGetInteger => vm.return_word(match node.value {
+            .Text(text) => whole_from(text, 10)
+            .Number(x) => x.to_i32().to_u32()
+            .True => 1
+            _ => 0
+        })
+        .JsonGetFloat => vm.return_float(match node.value {
+            .Text(text) => words.atof(text)
+            .Number(x) => x.to_f32()
+            .True => 1.0
+            _ => 0.0
+        })
+        .JsonGetString => match node.value {
+            .Text(text) => vm.return_text(text.clone())?
+            _ => vm.return_word(0)
+        }
+        .JsonGetLength => vm.return_word(children.count.to_u32())
         .JsonGetChildAtIndex => {
             let i = vm.arg_word(1).to_u64()
-            vm.return_word(if i < node.count { (start + node.first + i).to_u32() } else { 0 })
+            vm.return_word(if i < children.count { (start + children.first + i).to_u32() } else { 0 })
         }
         .JsonFindObjectChild => {
-            let name = vm.arg_text(1)?
-            vm.return_word(0)
-            for i in node.first..node.first + node.count {
-                if vm.documents.things[start / NODES].nodes[i].name == name {
-                    vm.return_word((start + i).to_u32())
-                    return
-                }
-            }
+            let found = vm.find_child(start, children)?
+            vm.return_word(if found is .Some(i) { (start + i).to_u32() } else { 0 })
         }
     }
 }
 
-priv fn Vm.json_node(vm: Vm, handle: u64) -> Option<JsonNode> {
-    vm.documents.things.get_view(handle / NODES)?.nodes.get_cloned(handle % NODES)
+/// What `json_get_value_type` calls this kind of value.
+priv fn JsonValue.kind(value: JsonValue) -> u32 {
+    match value {
+        .Text(_) => 0
+        .Number(_) => 1
+        .Object(_) => 2
+        .List(_) => 3
+        .True => 4
+        .False => 5
+        .Null => 6
+    }
+}
+
+priv fn Vm.json_node(vm: Vm, handle: u64) -> Option<view JsonNode> {
+    vm.documents.things.get_view(handle / NODES)?.nodes.get_view(handle % NODES)
+}
+
+/// `json_find_object_child`: the place of the first child by the name that the program gives. Each one looked at counts
+/// as work, and so do the letters that have to be compared.
+priv fn Vm.find_child(mut vm: Vm, start: u64, children: Children) -> Option<u64> fails { Fault.Kind } {
+    let name = vm.arg_bytes(1)?.to_vec()
+    let work: u64 = 0
+    let found: Option<u64> = .None
+    for i in children.first..children.first + children.count {
+        let other = vm.documents.things[start / NODES].nodes[i].name
+        work += if other.len() == name.len() { 1 + name.len() / BYTES_A_STEP } else { 1 }
+        if other == name {
+            found = .Some(i)
+            break
+        }
+    }
+    vm.work(work)?
+    found
 }
 
 /// `json_parse`: the number of the root, or zero if the text isn't JSON.
 priv fn Vm.parse_json(mut vm: Vm) -> u32 fails { Fault.Kind } {
-    let .Ok(root) = try std.json.decode_value_bytes(vm.arg_bytes(0)?, std.json.MAX_DEPTH) else { return 0 }
-    let nodes: Vec<JsonNode> = []
-    let waiting: Vec<(str, std.json.Value)> = [("", root)]
-    while nodes.len() < waiting.len() {
-        let (name, value) = std.mem.replace(mut waiting[nodes.len()], ("", .Null))
-        let first = waiting.len()
-        match move value {
-            .Null => nodes.push(JsonNode { name })
-            .Bool { value: is_true } => {
-                nodes.push(JsonNode {
-                    name, kind: if is_true { .True } else { .False }, number: if is_true { 1.0 } else { 0.0 }
-                })
-            }
-            .Number { value: number } => {
-                nodes.push(JsonNode { name, kind: .Number, number: (try std.num.parse_f64(number.text)).ok() ?? 0.0 })
-            }
-            .Str { value: text } =>
-                nodes.push(JsonNode { name, kind: .Text, number: words.atof(std.bytes.of_str(text)).to_f64(), text })
-            .List { items } => {
-                nodes.push(JsonNode { name, kind: .List, first, count: items.len() })
-                for i in 0..items.len() { waiting.push(("$i", std.mem.replace(mut items[i], .Null))) }
-            }
-            .Object { keys, values } => {
-                nodes.push(JsonNode { name, kind: .Object, first, count: keys.len() })
-                for i in 0..keys.len() {
-                    waiting.push((std.mem.take(mut keys[i]), std.mem.replace(mut values[i], .Null)))
-                }
-            }
-        }
-        if waiting.len() > NODES { fail .TooMuchText }
+    vm.work(vm.arg_bytes(0)?.len() / BYTES_A_STEP)?
+    let document = vm.read_json(vm.arg_bytes(0)?) catch {
+        NotJson {} => return 0
+        fault => fail fault
     }
-    let document = Document { nodes }
     vm.charge(document.cost())?
     let place = vm.documents.add(document)?
     // A number has 32 bits, and a node's place takes 20 of them.

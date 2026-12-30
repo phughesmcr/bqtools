@@ -1,0 +1,240 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Follows json.c in FTEQW. Copyright id Software and others: see COPYRIGHT.
+
+/// Reads JSON as leniently as FTEQW. There can be comments, a comma after the last value and two values by one name.
+/// What's no text, list or object is a number, however it's written. Text keeps its bytes, as Quake's own font has
+/// letters that are no UTF-8.
+namespace qcvm
+
+/// A node's number is its document's, times this, and then its place there. So a program can keep one like any number.
+priv const NODES: u64 = 1 << 20
+
+enum JsonValue {
+    Text(Vec<u8>)
+    Number(f64)
+    Object(Children)
+    List(Children)
+    True
+    False
+    Null
+}
+
+/// Where the values in a list or an object are among the nodes. They're next to each other.
+@derive(Copy)
+struct Children { first: u64, count: u64 }
+
+@derive(std.Default)
+struct JsonNode {
+    /// What its parent calls it. In a list that is its place.
+    name: Vec<u8> = []
+    value: JsonValue = .Null
+}
+
+/// The nodes of a text that a program had read. The root comes first.
+@derive(std.Default)
+struct Document { nodes: Vec<JsonNode> }
+
+/// What it costs to keep a node, in bytes.
+priv fn JsonNode.cost(node: JsonNode) -> u64 {
+    node.name.len() + 2 * OVERHEAD + if node.value is .Text(text) { text.len() } else { 0 }
+}
+
+/// What it costs to keep a document, in bytes.
+fn Document.cost(d: Document) -> u64 {
+    let sum: u64 = 0
+    for node in d.nodes { sum += node.cost() }
+    sum
+}
+
+/// The text is no JSON, to FTEQW either.
+@derive(Copy)
+struct NotJson {}
+
+/// A list or an object that hasn't ended yet.
+priv struct OpenNode {
+    name: Vec<u8>
+    is_list: bool
+    /// Where its first value is among those that wait.
+    from: u64
+    /// Whether nothing but a comma, or the end, can come next.
+    needs_comma: bool = false
+}
+
+/// Reads a text from front to back. A list in a list takes no call in a call, so no text is nested too deep for it.
+priv struct JsonReader {
+    text: [u8]
+    at: u64
+    /// The nodes whose places are known. The root's is kept free.
+    nodes: Vec<JsonNode> = [JsonNode {}]
+    /// The lists and objects around this place, from the outside in.
+    open: Vec<OpenNode> = []
+    /// The values that these have so far, those of the innermost one last.
+    waiting: Vec<JsonNode> = []
+    /// What all nodes cost.
+    cost: u64 = 0
+}
+
+/// Reads a document, for as long as there's room to keep it.
+fn Vm.read_json(vm: Vm, text: [u8]) -> Document fails { Fault.Kind, NotJson } {
+    let r = JsonReader { text, at: if std.bytes.starts_with(text, "\u{feff}") { 3 } else { 0 } }
+    let next: Option<Vec<u8>> = .Some([])
+    while next is .Some(name) {
+        r.read_value(name)?
+        if r.nodes.len() + r.open.len() + r.waiting.len() > NODES { fail .TooMuchText }
+        vm.require_room(r.cost)?
+        next = r.next_name()?
+    }
+    if r.at < text.len() { fail NotJson {} }
+    let JsonReader { nodes, waiting, .. } = r
+    nodes[0] = waiting.try_pop() ?? fail NotJson {}
+    Document { nodes }
+}
+
+/// Reads a value, or the start of a list or an object.
+priv fn JsonReader.read_value(mut r: JsonReader, move name: Vec<u8>) fails { NotJson } {
+    r.skip_space()
+    let c = words.byte_at(r.text, r.at)
+    if c is '[' | '{' {
+        r.cost += JsonNode.cost(JsonNode { name: name.clone() })
+        r.open.push(OpenNode { name, is_list: c == '[', from: r.waiting.len() })
+        r.at += 1
+        return
+    }
+    let node = JsonNode { name, value: if c == '"' { .Text(r.read_text()?) } else { r.read_word()? } }
+    r.cost += node.cost()
+    r.waiting.push(node)
+}
+
+/// Goes on to the next value, and gives its name. After the last one there's none.
+priv fn JsonReader.next_name(mut r: JsonReader) -> Option<Vec<u8>> fails { NotJson } {
+    loop {
+        r.skip_space()
+        let c = words.byte_at(r.text, r.at)
+        if r.open.is_empty() { return .None }
+        let last = r.open.len() - 1
+        let is_list = r.open[last].is_list
+        if c == (if is_list { ']' } else { '}' }) {
+            r.close()
+        } else if r.open[last].needs_comma {
+            if c != ',' { fail NotJson {} }
+            r.at += 1
+            r.open[last].needs_comma = false
+        } else {
+            r.open[last].needs_comma = true
+            if is_list { return .Some(std.bytes.of_str("${r.waiting.len() - r.open[last].from}")) }
+            if c != '"' { fail NotJson {} }
+            let name = r.read_text()?
+            r.skip_space()
+            if words.byte_at(r.text, r.at) != ':' { continue }
+            r.at += 1
+            r.skip_space()
+            // A name without a value is left out.
+            if words.byte_at(r.text, r.at) != '}' { return .Some(name) }
+        }
+    }
+}
+
+/// Ends the innermost list or object, and puts its values next to each other.
+priv fn JsonReader.close(mut r: JsonReader) {
+    r.at += 1
+    let .Some(OpenNode { name, is_list, from, .. }) = r.open.try_pop() else { return }
+    let children = Children { first: r.nodes.len(), count: r.waiting.len() - from }
+    for i in from..r.waiting.len() { r.nodes.push(std.mem.take(mut r.waiting[i])) }
+    r.waiting.truncate(from)
+    r.waiting.push(JsonNode { name, value: if is_list { .List(children) } else { .Object(children) } })
+}
+
+/// Goes past what separates values: spaces, ends of lines, and comments as in C.
+priv fn JsonReader.skip_space(mut r: JsonReader) {
+    let (text, end) = (r.text, r.text.len())
+    loop {
+        if words.byte_at(text, r.at) is ' ' | '\t' | '\r' | '\n' {
+            r.at += 1
+        } else if std.bytes.starts_with(text[r.at..], "//") {
+            while r.at < end && !(text[r.at] is '\r' | '\n') { r.at += 1 }
+        } else if std.bytes.starts_with(text[r.at..], "/*") {
+            r.at = std.num.min(std.bytes.find(text, r.at + 2, end, "*/") + 2, end)
+        } else {
+            return
+        }
+    }
+}
+
+/// Reads a word without quotes. If it's no name for a value, it's a number, which is zero if it doesn't look like one.
+priv fn JsonReader.read_word(mut r: JsonReader) -> JsonValue fails { NotJson } {
+    let from = r.at
+    while r.at < r.text.len() && !(r.text[r.at] is ' ' | '\t' | '\r' | '\n' | ':' | ',' | '{' | '}' | '[' | ']') {
+        r.at += 1
+    }
+    let word = r.text[from..r.at]
+    if word.is_empty() { fail NotJson {} }
+    match words.text_of(words.lower(word)) {
+        "true" => .True
+        "false" => .False
+        "null" => .Null
+        _ => .Number(words.double(word))
+    }
+}
+
+/// Reads what's in quotes, the first of which is here. Without a second, this is no JSON.
+priv fn JsonReader.read_text(mut r: JsonReader) -> Vec<u8> fails { NotJson } {
+    let out = std.bytes.Bytes.new()
+    r.at += 1
+    loop {
+        if r.at >= r.text.len() { fail NotJson {} }
+        let c = r.text[r.at]
+        r.at += 1
+        match c {
+            '"' => return out.into_vec()
+            '\\' => r.read_escape(mut out)
+            _ => out.push_byte(c)
+        }
+    }
+}
+
+/// Reads what comes after a backslash. A letter that means nothing there stays as it is, and so does the backslash.
+priv fn JsonReader.read_escape(mut r: JsonReader, mut out: std.bytes.Bytes) {
+    if r.unit_at(r.at) is .Some(unit) {
+        r.at += 5
+        r.push_letter(mut out, unit)
+        return
+    }
+    let c = words.byte_at(r.text, r.at)
+    let meant: u8 = match c {
+        '"' | '\\' | '/' => c
+        'b' => 8
+        'f' => 12
+        'n' => '\n'
+        'r' => '\r'
+        't' => '\t'
+        _ => {
+            out.push_byte('\\')
+            return
+        }
+    }
+    out.push_byte(meant)
+    r.at += 1
+}
+
+/// Writes a letter in UTF-8. UTF-16 has some of them in two parts, and then the second has to come next.
+priv fn JsonReader.push_letter(mut r: JsonReader, mut out: std.bytes.Bytes, unit: u32) {
+    if unit & 0xFC00 == 0xD800 && words.byte_at(r.text, r.at) == '\\' && r.unit_at(r.at + 1) is .Some(second)
+        && second & 0xFC00 == 0xDC00
+    {
+        r.at += 6
+        let _ = out.push_scalar(0x10000 + ((unit - 0xD800) << 10) + (second - 0xDC00))
+    } else if unit == 0 {
+        // No string has a zero in it.
+        out.push_bytes([0xC0, 0x80])
+    } else {
+        let _ = out.push_scalar(unit)
+    }
+}
+
+/// The number of the `u` and four digits at this place, if they're there.
+priv fn JsonReader.unit_at(r: JsonReader, at: u64) -> Option<u32> {
+    if words.byte_at(r.text, at) != 'u' { return .None }
+    let unit: u32 = 0
+    for i in 1..5 { unit = unit * 16 + std.enc.hex_nibble(words.byte_at(r.text, at + i))?.to_u32() }
+    .Some(unit)
+}
