@@ -86,7 +86,6 @@ pub fn func_pump(mut w: World, me: qc.Entity) {
 | `self.solid > SOLID_TRIGGER` | `w.ents[me].solid is .Bbox \| .Slidebox \| .Bsp` |
 | `void() run1 = [$run1, run2] { .. };` | `w.animate(me, RUN, run2)`, with a constant for the first frame of each animation |
 | `void() wait = [$stand1, wait] { .. };` | `w.hold(me, STAND)`, if `wait` only ever runs as a `think`, so that it's still there. Otherwise as the next line has it |
-| `self.think = f` in `f` itself | `.Some(f_again)`, a function that calls `f`: Blood 0.0.26 checks a function that stores itself, but can't build it |
 | `self.think = SUB_Remove; self.touch = SUB_Remove;` | `.Some(sub_remove)` and `.Some(sub_remove_touch)`, which passes it on |
 | `self.use = SUB_Null` | `.None`, or the function if something asks whether the field is set |
 | `self.think = world.no_function`, which is how `--emit=qc` writes `.None` | `.None`, if nothing sets the field |

@@ -63,9 +63,8 @@ str  s0, [x22, x9, lsl #2]
 
 ## Notes on Blood 0.0.28
 
-We ran into these while writing this, on earlier versions. The second and third we tried again on 0.0.28, and drawing there is as fast as on 0.0.26:
+We ran into these while writing this, on earlier versions. The first two we tried again on 0.0.28, and drawing there is as fast as on 0.0.26:
 
-- **A function that stores itself in a field passes `blood check` but doesn't build.** The build stops with `bad_callback`. QuakeC does this often: a function called `pump_think` sets `self.think = pump_think` to run again. [qc2b](../../pkg/qc2b/README.md) writes a second function that calls the first, and stores that.
 - **Functions can't be compared.** `==` on a field that holds one is refused with `trait_impl`. Quake asks whether `self.touch == Demon_JumpTouch`, so the translation keeps a `bool` beside the field.
 - **A method of a `priv` type can't be called with a dot from another file.** `p.twice()` is refused with `no method`, and `Pic.twice(p)` works. A free `priv` function, a constant or the name of a type can be used in the other files of its package, as long as nothing stands before it. So free functions here are `priv` unless other packages call them. A `priv` method is one that its own file keeps to itself. A method that a whole package shares and nobody else should call has neither word, neither `pub` nor `priv`, and nor has its type. Today that's as open as `pub`, and Blood's [style guide](https://github.com/anomalyco/blood/blob/v0.0.28/docs/style.md) plans for it to mean just this. Fields are different: a `priv` field is closed to other packages, but not to other files of its own. So the fields of a `pub` type are either `pub` or `priv`.
 - **Tail calls aren't guaranteed**, so the interpreter is a loop around a `match`.

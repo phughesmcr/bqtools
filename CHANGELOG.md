@@ -101,6 +101,7 @@ What each version brings, for those who use it. The text of a version is also th
 - The console warns of each place in a program only once, and cuts names after 1024 bytes.
 - A program from `fteqcc` has its `StartFrame`, `PlayerPreThink` or `SetNewParms` called also if no QuakeC mentions them, as in FTEQW.
 - A game in Blood that's written out as QuakeC plays the same when `fteqcc` compiles it: whole numbers stay whole.
+- A function that sets itself as its own `think` stays one function when `bqcc` writes the game as Blood. It got a second one that called it.
 - `bqcvm decompile` gets the arrays of `fteqcc`'s programs right: their names, their first values, those of vectors, and what the program reads before it changes them. It leaves out a function that looks into an array of a `struct`, and says so.
 - What `bqcvm decompile` makes of a program from `bqcc -O 1` has the checksum that engines ask for. They refused some before. If it ever has another, `bqcvm` says so.
 - `bqcvm decompile` no longer reads a part of a vector after the whole of it has changed, as in `a = v_z; v = v * 0;`.
