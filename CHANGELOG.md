@@ -25,6 +25,7 @@ What each version brings, for those who use it. The text of a version is also th
 
 **For players.**
 
+- `bqwindow`, which plays the game, is called `bqplay` now. On Linux, delete the old one in `~/.local/bin` yourself.
 - `bqterm`, which played in a terminal, is gone. [bqagent](docs/reference/bqagent.md) takes its place for agents and tests, and [0.1.2](https://github.com/phughesmcr/bqtools/releases/tag/v0.1.2) still has it.
 - The console says a fault in a mod once in each level. Two in turn filled it.
 - The levels of Quake 64, an add-on of the re-release, can be played. All 32 were loaded and walked in for a few seconds, and none was played to its end.
@@ -108,6 +109,8 @@ What each version brings, for those who use it. The text of a version is also th
 
 **For those who build it.**
 
+- Packages have names that say what they are: `strokes` is `drawcalls` now, `reel` is `glcommon`, `visit` `netclient`, `serve` `netserver`, `shelf` `installs`, `recover` `decompiler`, `sums` `checksum`, `damage` `corrupt`, `grip` `padcontrols` and `loader` `dynlib`.
+- Many types, functions and constants have the names that Quake and other engines use, such as `protocol.ServerInfo`, `bsp.Lump`, `Vm.abs_bounds` and `BrushModel.head_nodes`. Structs of choices end in `Options`, and limits start with `MAX_`.
 - [agent](pkg/agent/README.md) is what `bqagent` is made of.
 - [wayfinder](pkg/wayfinder/README.md) finds a way for a player through any level, with nothing but the level's file.
 - [automap](pkg/automap/README.md) has the `Canvas` that `bqagent` draws its map on, for maps of your own.
