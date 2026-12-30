@@ -3,9 +3,9 @@
 Finds what there is to play on a computer: the folders of Quake, Hexen II, Quake II and Half-Life, the games and mods in them, and the names of their levels. It only reads.
 
 ```text
-for home in installs.find_installs(installs.likely_places([here])) {     // every Quake and Hexen II there is, the best first
-    for game in home.games() {                  // `hipnotic`, "Scourge of Armagon"
-        let search = home.search([game.folder.clone()])?     // where its files are, for `disk` and `engine`
+for install in installs.find_installs(installs.likely_places([here])) {     // every Quake and Hexen II there is, the best first
+    for game in install.games() {                  // `hipnotic`, "Scourge of Armagon"
+        let search = install.search([game.folder.clone()])?     // where its files are, for `disk` and `engine`
         installs.read_levels(search)               // `hip1m1`, "The Pumping Station", from `hipnotic`
     }
 }
@@ -13,7 +13,7 @@ for home in installs.find_installs(installs.likely_places([here])) {     // ever
 
 ## Where it looks
 
-A home is a folder with `id1` in it, `data1` for Hexen II, `baseq2` for Quake II or `valve` for Half-Life, and with a PAK or other files of a game in that. A folder with two of them is two homes. `likely_places` has these places, and `find_homes` keeps all homes that it finds there:
+An installation is a folder with `id1` in it, `data1` for Hexen II, `baseq2` for Quake II or `valve` for Half-Life, and with a PAK or other files of a game in that. A folder with two of them is two installations. `likely_places` has these places, and `find_installs` keeps all that it finds there:
 
 1. The folders that it's given, such as the one that the player is in, and the folders around them.
 2. `$QUAKE_BASEDIR`, if that's set.
@@ -25,7 +25,7 @@ A home is a folder with `id1` in it, `data1` for Hexen II, `baseq2` for Quake II
 8. Hexen II: `.hexen2`, `hexen2`, `Hexen II` and a few more in the player's own folder, the same places of the system, and Steam's `Hexen 2`.
 9. Quake II and Half-Life: `.quake2`, `quake2`, `half-life` and a few more in the player's own folder, `games/quake2` and `quake2` of the system, and Steam's `Quake 2` and `Half-Life`.
 
-Homes inside a home come after it. Only the 2021 re-release, which the shops put into the folder `rerelease` of the old game, comes before it.
+An installation inside another comes after it. Only the 2021 re-release, which the shops put into the folder `rerelease` of the old game, comes before it.
 
 It doesn't look into `Documents` or `Downloads`, since a Mac would ask the player for permission.
 
@@ -43,4 +43,4 @@ Levels in which nobody can start aren't listed, such as the boxes of ammunition.
 
 ## Damaged files
 
-The lists of the shops, the names in them and the levels can hold anything. A file that makes no sense counts as missing, and the others still count. `Home.search` takes the name of a game only if that's a folder right in the home.
+The lists of the shops, the names in them and the levels can hold anything. A file that makes no sense counts as missing, and the others still count. `Install.search` takes the name of a game only if that's a folder right in the installation.

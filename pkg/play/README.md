@@ -31,13 +31,13 @@ A time is any clock in seconds that only goes forward. Nothing here reads one, s
 - **A mod's own bar or view**, its `csprogs.dat`, is drawn by `s.over_view` too. If that says so, `s.round.seat.program` has the page, for [qcclient](../qcclient/README.md) to paint. An app that can't show pages starts with `set cl_nocsqc 1`.
 - **The menu** is for an app that says `has_menu: true`. `s.menu_poster(art, size, now)` says what to draw where. A mod's own `menu.dat` is drawn with `s.draw_game_menu(size, now)`.
 - **Sound** is for an app that says `hears: true`. `s.listen(mut piece)` fills a piece with what the player hears next, music included.
-- **The network** is a `play.Network`. The app calls `s.exchange(mut wire, now)` in each turn of its loop. That joins games, looks for them, and lets others into the player's own. An app without a network says `is_alone: true`.
+- **The network** is a `play.Network`. The app calls `s.poll_network(mut network, now)` in each turn of its loop. That joins games, looks for them, and lets others into the player's own. An app without a network says `is_alone: true`.
 - **More players at one screen** are for an app that says `max_seats: play.MAX_SEATS`. `s.for_seat(1) { mut s => s.key(stroke, now) }` has the second player take the first one's place for a moment.
-- **Loading a level** takes up to a second. An app that says `goes_aside: true` has a `play.Helpers`, runs `play.run_load_tasks(errands, outcomes)` with its channels in two tasks, and calls `s.travel(helpers, now)` over and over. `draw` and `listen` go on meanwhile. Otherwise the app waits.
-- **Code that changes while it runs** is for an app that says `compiles: true`. It runs `live.work` of [live](../live/README.md) in a task, with the `orders` and `drafts` of the same `helpers`, calls `s.go_on_live(helpers, now)` before each frame, and `s.round.note_shown(now)` after each picture.
+- **Loading a level** takes up to a second. An app that says `loads_in_background: true` has a `play.Helpers`, runs `play.run_load_tasks(helpers.errands, helpers.outcomes)` in two tasks, and calls `s.poll_loading(helpers, now)` over and over. `draw` and `listen` go on meanwhile. Otherwise the app waits.
+- **Code that changes while it runs** is for an app that says `compiles: true`. It runs `live.work` of [live](../live/README.md) in a task, with the `orders` and `drafts` of the same `helpers`, calls `s.update_live_code(helpers, now)` before each frame, and `s.round.note_shown(now)` after each picture.
 - **Recordings** need nothing. `s.round.is_watching()` says that the mouse has nothing to turn, and `s.round.is_timing()` that each picture should come as soon as it can.
 - **A window that isn't in front** says so with `s.look_after(false)`, and the game waits.
-- **At the end**, `s.finish(mut wire, now)` says goodbye to the server, and keeps what the player recorded and changed.
+- **At the end**, `s.finish(mut network, now)` says goodbye to the server, and keeps what the player recorded and changed.
 
 ## How a game starts
 
@@ -58,7 +58,7 @@ messages ─▶ a listener ─▶ Told ─▶ Queue, on time ────┘    
 ```
 
 - **[netclient](../netclient/README.md)** does all of the lower row, up to `Camera.show`: it listens to the server or the recording, and holds each snapshot until it's due.
-- **[A short list](together/visit.blood)** has what a server or a recording may have us do: only what shows or sounds. Nothing from a stranger can touch keys, settings or files.
+- **[A short list](together/elsewhere.blood)** has what a server or a recording may have us do: only what shows or sounds. Nothing from a stranger can touch keys, settings or files.
 
 ## Differences
 

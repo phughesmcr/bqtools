@@ -54,7 +54,7 @@ A number says how much there is to set, not how good an engine is. bqtools does 
 | Smoothed lightstyle animation | Off | No | Yes | Off | Yes | FTEQW: `r_lightstylesmooth` 0. bqtools fades lamps between steps always. QSS: see `r_flatlightstyles`. `r_lerplightstyles`: 1 in Ironwail, 0 in DarkPlaces (realtime lights are smoothed either way) |
 | Flatten flickering lights (`r_flatlightstyles`) | No | Yes | Yes | No | Yes | Ironwail `r_flatlightstyles` (0) |
 | More than 64 lightstyles / LMSTYLE16 | Yes | Yes | No | Partial | Partial | bqtools has more than 64, but reads no `LMSTYLE16`. Ironwail stops at 64; DarkPlaces allows 256 but reads no `LMSTYLE16` |
-| Dynamic lights (classic) | Yes | Yes | Yes | Yes | Yes | `r_dynamic`. QSS: `MAX_DLIGHTS` 64. bqtools lamps are round and pass through walls. `r_dynamic`. Limit 64 in Ironwail, 256 in DarkPlaces |
+| Dynamic lights (classic) | Yes | Yes | Yes | Yes | Yes | `r_dynamic`. QSS: `MAX_DLIGHTS` 64. bqtools' dynamic lights are round and pass through walls. `r_dynamic`. Limit 64 in Ironwail, 256 in DarkPlaces |
 | Coloured dynamic lights | Yes | Yes | Partial | Yes | Yes | Ironwail: only the light of quad and pentagram is coloured |
 | Flashblend balls (`gl_flashblend`) | Off | Off | No | Off | Off | `gl_flashblend` 0 everywhere. DarkPlaces `gl_flashblend` 0; Ironwail has none |
 | Real-time lights for dynamic lights | Yes | No | No | Yes | No | FTEQW RTLIGHTS (on): `r_shadow_realtime_dlight` 1. DarkPlaces `r_shadow_realtime_dlight` 1 |
