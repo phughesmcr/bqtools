@@ -161,8 +161,8 @@ An order ends when there's something to decide. In a game with others that leave
 on duty: explore, fighting monster_army #97
 ```
 
-- **On duty the player** fights whoever comes in sight, fetches health, ammunition, armour, weapons and keys that they need, and comes back after death. In between they go on with the duty. `duty go to` ends in guarding the place, and `duty hold` guards the place where they are.
-- **`duty leave`** goes to the way out, and looks for it if nobody has seen it yet. In co-op the player waits beside it for all comrades, as an exit takes everybody along at once. The answer names those who are missing. If others are there and the host isn't a bqagent, `duty leave` is refused, as nobody says where they are.
+- **On duty the player** fights whoever comes in sight, fetches health, ammunition, armour, weapons and keys that they need, and comes back after death. In between they go on with the duty. `duty go to` ends in guarding the place, where they look round. `duty hold` guards the place where they are, and they go on facing the way that you turned them.
+- **`duty leave`** goes to the way out, and looks for it if nobody has seen it yet. In co-op the player waits beside it and looks round until all comrades are there, as an exit takes everybody along at once. The answer names those who are missing. If others are there and the host isn't a bqagent, `duty leave` is refused, as nobody says where they are.
 - **If a door shuts the way**, they go to a button that opens it, if they've seen one. A barrel in the way is shot from a distance.
 - **Any order comes first.** The duty goes on after it, and during `step` or `wait` without controls. Nothing that goes wrong ends it, and the answers say what the trouble is.
 - **It aims** only where `attack` may, and as well as `--attack` says.
