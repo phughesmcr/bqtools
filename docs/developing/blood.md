@@ -17,7 +17,7 @@ Where to see each part of [Blood](https://github.com/anomalyco/blood) at work, o
 | Enums and exhaustive `match` | [qcserver/physics/turn.blood](../../pkg/qcserver/physics/turn.blood), [qcserver/game/outbox.blood](../../pkg/qcserver/game/outbox.blood) |
 | Recursive enums and your own `Show` | [qcvm/machine/expressions_tests.blood](../../pkg/qcvm/machine/expressions_tests.blood) |
 | Generics, traits, and enums that derive their own names | [qcvm/machine/definitions.blood](../../pkg/qcvm/machine/definitions.blood) |
-| A derive of your own: `@derive(Words)` turns a struct into the numbers that a shader reads | [strokes/words.blood](../../pkg/strokes/words.blood) |
+| A derive of your own: `@derive(Words)` turns a struct into the numbers that a shader reads | [strokes/words.blood](../../pkg/drawcalls/words.blood) |
 | Value types and borrowing | [vec/vec3.blood](../../pkg/vec/vec3.blood), [qcvm/machine/memory.blood](../../pkg/qcvm/machine/memory.blood) |
 | Constant tables | [progs/op.blood](../../pkg/progs/op.blood) |
 | Contracts: `requires` and `ensures` | [qcvm/machine/calls.blood](../../pkg/qcvm/machine/calls.blood), [qcvm/builtins/random.blood](../../pkg/qcvm/builtins/random.blood) |

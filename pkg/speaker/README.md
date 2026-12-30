@@ -1,6 +1,6 @@
 # speaker
 
-Plays sound that a program makes as it goes. [bqwindow](../../apps/bqwindow/README.md) plays what [sound](../sound/README.md) mixes with it.
+Plays sound that a program makes as it goes. [bqplay](../../apps/bqplay/README.md) plays what [sound](../sound/README.md) mixes with it.
 
 ```text
 provide { speaker.Live, std.tasks.PoolTasks } {

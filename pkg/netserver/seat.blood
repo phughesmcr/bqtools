@@ -1,0 +1,307 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Follows sv_main.c, sv_user.c and host_cmd.c in Quake and QuakeSpasm. Copyright id Software and others: see COPYRIGHT.
+
+/// A player on another machine, from the connection up to the game.
+namespace netserver
+
+struct Seat {
+    /// The number of the connection.
+    player: u64
+    /// The world, for somebody who only watches.
+    entity: qcvm.Entity
+    stage: Stage
+    /// What has to arrive.
+    sure: Mail
+    /// What happened in the last frame that needn't arrive. For players with QuakeWorld's protocol, it's in `qw`.
+    loose: Vec<protocol.Message> = []
+    /// The entities and channels on which the player may still hear a sound.
+    playing: Set<(u32, u32)> = Set.new()
+    /// What the player may still ask for.
+    limiter: ratelimit.Limiter
+    /// When the player came, and last did something.
+    joined: u64
+    moved: u64
+    /// When the level began for the player, or when they last got a piece of a file.
+    loads_since: u64
+    /// How many seconds go by until an answer from the player is here.
+    delay: f32 = 0.0
+    /// How often the player gets a frame. Those with QuakeWorld's protocol say themselves how much their line takes.
+    pace: Pace = Pace {}
+    /// The time of the frame that the player saw at the last move, until the game has heard of it.
+    saw: Option<f32> = .None
+    /// The last angles from the player's machine, and a turn that it may not know of yet: see `turning.blood`.
+    said: vec.Vec3 = vec.ZERO
+    turn: Option<Turn> = .None
+    /// What there's to know besides if the player speaks QuakeWorld's protocol.
+    qw: Option<QwState> = .None
+}
+
+/// How far the player's machine is with the level. Each step follows from what it says, once and in order.
+@derive(Copy, Eq)
+priv enum Stage {
+    /// It must first be done with the last level, so it hears nothing of this one before `until`.
+    Waiting { until: u64 }
+    /// The same for one of QuakeWorld, which asks for the level itself.
+    Invited
+    /// It loads the level, and says `prespawn` after that.
+    Loading
+    /// It knows what everything looks like, and says who the player is, and then `spawn`.
+    Settling
+    /// The player is in the level. It says `begin` once it shows it.
+    Entered
+    /// `is_fresh` says whether the player has done something since the last frame.
+    Playing { is_fresh: bool }
+}
+
+/// A portion of what has to arrive. id's Quake has no room for more.
+priv const PORTION: u64 = 8000
+
+/// How often a player may ask for something: ten times a second, after a first forty.
+priv const REQUESTS: ratelimit.Config = ratelimit.Config.per_second(10, 40)
+
+/// How much of that it takes to say something that others hear.
+priv const TALK_COST: u64 = 10
+
+/// A player who does nothing for so long has lost the connection, and stands still.
+priv const STILL_AFTER: u64 = protocol.SECOND / 2
+
+/// How long somebody may take to load a level, from the last piece of a file that they got from here. Even a slow
+/// machine needs no minute.
+priv const LOADS_FOR: u64 = 300 * protocol.SECOND
+
+fn Seat.new(player: u64, entity: qcvm.Entity, kind: protocol.Protocol, now: u64) -> Seat {
+    Seat {
+        player, entity, joined: now, moved: now, loads_since: now
+        stage: .Waiting { until: now }, sure: Mail.new(kind, PORTION), limiter: ratelimit.Limiter.new(REQUESTS)
+    }
+}
+
+/// The seat of a player with QuakeWorld's protocol, who starts when their machine asks for it, or of somebody who only
+/// watches.
+fn Seat.for_qw(
+    player: u64, entity: qcvm.Entity, info: words.Info, extras: qw.Extras, now: u64, move watch: Option<Watch> = .None
+) -> Seat {
+    Seat {
+        sure: Mail {
+            knows_letters: qw.knows_letters(info.get(std.bytes.of_str(qw.PLAYER_IS)) ?? []), ..Mail.for_qw(extras)
+        }
+        stage: .Invited, qw: .Some(QwState.new(info, extras, now, watch))
+        ..Seat.new(player, entity, protocol.NETQUAKE, now)
+    }
+}
+
+/// The number in the list of players.
+fn Seat.number(seat: Seat) -> u8 {
+    if seat.watch() is .Some(watch) { watch.number } else { (seat.entity.index - 1).to_u8() }
+}
+
+/// What there's to know of somebody who only watches.
+fn Seat.watch(seat: Seat) -> Option<view Watch> {
+    if seat.qw is .Some(state) && state.watch is .Some(watch) { .Some(watch) } else { .None }
+}
+
+/// The player's machine shows the level now.
+fn Seat.begin(mut seat: Seat) {
+    if seat.stage is .Entered { seat.stage = .Playing { is_fresh: false } }
+}
+
+/// A frame has gone by with what the player did.
+fn Seat.end_frame(mut seat: Seat) {
+    if seat.stage is .Playing { seat.stage = .Playing { is_fresh: false } }
+}
+
+/// Whether the player has had long enough to load the level, and still doesn't show it.
+fn Seat.never_loads(seat: Seat, now: u64) -> bool {
+    !(seat.stage is .Playing) && now >= seat.loads_since + LOADS_FOR
+}
+
+/// Whether the player hears what goes on.
+fn Seat.is_inside(seat: Seat) -> bool { seat.stage is .Entered | .Playing }
+
+fn Seat.print(mut seat: Seat, text: str) { seat.sure.add(.Print { text: std.bytes.of_str(text) }) }
+
+/// The same for what somebody says.
+fn Seat.hear(mut seat: Seat, text: [u8]) { seat.sure.add(.Print { text: text.to_vec() }) }
+
+/// Whether it's time to tell the player's machine about the level.
+fn Seat.is_due(seat: Seat, host: net.Host, now: u64) -> bool {
+    seat.stage is .Waiting { until } && now >= until && host.is_idle(seat.player)
+}
+
+/// Has the player's machine load the level, and says what's known of the game.
+fn Seat.greet(mut seat: Seat, o: Opening, info: words.Info) {
+    seat.sure.add(.Welcome(o.welcome.clone()))
+    seat.sure.add(.Music { track: o.track, next: o.track })
+    seat.sure.add(.Camera { entity: seat.entity.index })
+    let rules = words.Info {}
+    rules.set(std.bytes.of_str(qw.SERVER_IS), std.bytes.of_str(qw.NAME))
+    for (name, value) in info.pairs { rules.set(name, value) }
+    seat.sure.add(.Command { text: qw.quiet_rules(rules) })
+    seat.sure.add(.Signon(1))
+    seat.stage = .Loading
+}
+
+/// Says what everything in the level looks like at first.
+fn Seat.settle(mut seat: Seat, o: Opening) {
+    for (entity, look) in o.baselines.entries() { seat.sure.add(.Baseline { entity, look }) }
+    seat.sure.add(.Signon(2))
+    seat.stage = .Settling
+}
+
+/// What a level has been like up to now.
+priv struct Past {
+    time: f32
+    scores: Vec<Score>
+    /// Those that last.
+    events: Vec<qcserver.Event>
+    progress: qcserver.Progress
+}
+
+fn Past.from_server(server: qcserver.Server) -> Past {
+    Past {
+        time: server.vm.time.to_f32(), scores: scores_of(server), events: server.lasting_events()
+        progress: server.progress()
+    }
+}
+
+/// What to say about the counts to somebody who knows `old`.
+priv fn progress_news(old: Option<qcserver.Progress>, new: qcserver.Progress) -> Vec<protocol.Message> {
+    let counts = [
+        (protocol.STAT_SECRETS, new.secrets), (protocol.STAT_MONSTERS, new.monsters)
+        (protocol.STAT_FOUND, new.found), (protocol.STAT_KILLED, new.killed)
+    ]
+    if old == .Some(new) { [] } else { [.Stat { stat, value } for (stat, value) in counts] }
+}
+
+/// Tells a player who has just entered the level about everything that happened there before.
+fn Seat.enter(mut seat: Seat, o: Opening, past: Past, translation: engine.Translation) {
+    seat.stage = .Entered
+    seat.turn = .None
+    seat.playing.clear()
+    seat.sure.add(.Time(past.time))
+    for news in news_of([], past.scores) { seat.sure.add(news) }
+    for news in skins_of([], past.scores) { seat.sure.say(news) }
+    for event in past.events {
+        seat.tell_more(event)
+        for notice in o.notices(event, translation) { seat.take(notice) }
+    }
+    for news in progress_news(.None, past.progress) { seat.sure.add(news) }
+    if seat.qw is .Some(_) {
+        seat.sure.add(.Command { text: b"skins\n".to_vec() })
+    } else {
+        seat.sure.add(.Signon(3))
+    }
+}
+
+/// Passes on what Quake has no word for, if it's for this player.
+fn Seat.tell_more(mut seat: Seat, event: qcserver.Event) {
+    match event {
+        .Message { to, bytes } if to.reaches(seat.entity) => seat.tell_program(to, bytes)
+        .Hexen { to, what } if to.reaches(seat.entity) => seat.tell_hexen(what)
+        _ => {}
+    }
+}
+
+/// Passes on a notice that has to arrive, if it's for this player. A turn of the head goes with the next frame.
+fn Seat.take(mut seat: Seat, notice: Notice) {
+    if !notice.is_sure || !seat.is_for(notice) { return }
+    let message = if seat.qw is .Some(state) { state.renumbered(notice.message) } else { notice.message.clone() }
+    if notice.message is .Intermission { slot.change(mut seat.qw) { mut state => state.has_ended = true } }
+    match notice.message {
+        .Turn { angles } => seat.turn_to(angles)
+        // The world stands for the player's own eyes.
+        .Camera { entity: 0 } => seat.sure.add(.Camera { entity: seat.entity.index })
+        _ => seat.sure.add(message)
+    }
+}
+
+fn Seat.is_for(seat: Seat, notice: Notice) -> bool {
+    if seat.watch() is .Some(watch) { watch.hears(notice) } else { (notice.to ?? seat.entity) == seat.entity }
+}
+
+/// Whether the player may ask for this now.
+fn Seat.may_ask(mut seat: Seat, line: console.Line, now: u64) -> bool {
+    let verb = line.verb
+    // A game can have hundreds of files that a player's machine lacks. It asks for one after the other, and would wait
+    // for ever for an answer that never comes.
+    if seat.qw is .Some(_) && QwVerb.from_name(verb) is .Some(.Download | .AskSize) {
+        let may_ask = false
+        seat.with_qw { _, state => may_ask = state.wishes.allow(now) }
+        return may_ask
+    }
+    let is_heard = verb is "say" | "say_team" | "tell" | "name" | "kill" | "pause"
+        || verb == "setinfo" && line.word(1) == "name"
+    if seat.limiter.allow_n(now, if is_heard && seat.is_inside() { TALK_COST } else { 1 }) { return true }
+    if seat.limiter.allow(now) { seat.print("Not so fast\n") }
+    false
+}
+
+/// Does what the player's machine says about the controls.
+fn Seat.steer(mut seat: Seat, mut server: qcserver.Server, m: protocol.Move, now: u64) fails { qcvm.Fault.Kind } {
+    let .Playing { is_fresh } = seat.stage else { return }
+    let before = server.input(seat.entity)?
+    let delay = server.vm.time.to_f32() - m.time
+    if delay >= 0.0 && delay < 10.0 {
+        seat.measure(delay, now)
+        seat.pace.hear(m.time, delay, now)
+    }
+    server.set_delay(seat.entity, seat.delay)?
+    server.set_input(seat.entity, qcserver.Input {
+        angles: seat.heading(m.angles, m.time.to_f64())
+        forward: m.forward, side: m.side, up: m.up
+        // A key that was down for less than a frame counts.
+        fire: m.fire || is_fresh && before.fire
+        jump: m.jump || is_fresh && before.jump
+        others: m.others | (if is_fresh { before.others } else { 0 })
+        impulse: if m.impulse == 0 { before.impulse } else { m.impulse }
+    })?
+    seat.moved = now
+    seat.saw = .Some(m.time)
+    seat.stage = .Playing { is_fresh: true }
+}
+
+/// The most that one packet makes a player's delay longer, in seconds. After a gap in the connection, the first to get
+/// through says little about the next.
+priv const LATEST: f32 = 0.02
+
+/// Takes in how long the last answer took. What counts is the last second or so, however many packets come in it.
+fn Seat.measure(mut seat: Seat, delay: f32, now: u64) {
+    if seat.delay == 0.0 { seat.delay = delay }
+    let passed = std.u64.saturating_sub(now, seat.moved).to_f32() / protocol.SECOND.to_f32()
+    seat.delay += std.f32.min((delay - seat.delay) * std.f32.min(passed, 0.125), LATEST)
+}
+
+/// Does something with what there's to know of a player with QuakeWorld's protocol, and nothing for any other. This is
+/// for what needs the rest of the seat too, which `slot.change` can't lend.
+fn Seat.with_qw(mut seat: Seat, step: (mut Seat, mut QwState) -> ()) {
+    let .Some(state) = seat.qw.take() else { return }
+    step(mut seat, mut state)
+    seat.qw = .Some(state)
+}
+
+/// Notes a packet from a player with QuakeWorld's protocol, which says by itself how long an answer takes to get there.
+fn Seat.note(mut seat: Seat, mut server: qcserver.Server, arrival: qw.Arrival, now: u64) {
+    seat.with_qw { seat, state =>
+        if state.note(arrival.number, arrival.acknowledged, now) is .Some(delay) {
+            seat.measure(delay, now)
+            server.set_delay(seat.entity, seat.delay) ?? {}
+        }
+        state.half.settle(mut server, seat.entity, arrival.acknowledged, arrival.number)
+    }
+}
+
+/// Notes which answer the next one may build on.
+fn Seat.build_on(mut seat: Seat, packet: u8) {
+    slot.change(mut seat.qw) { mut state => state.since = .Some(packet) }
+}
+
+/// Shows a player with QuakeWorld's protocol that a gun fires.
+fn Seat.flash(mut seat: Seat, entity: u32) {
+    slot.change(mut seat.qw) { mut state => state.loose.say(.Flash { entity: state.number_of(entity) }) }
+}
+
+/// Lets go of the controls of a player from whom nothing comes.
+fn Seat.rest(seat: Seat, mut server: qcserver.Server, now: u64) fails { qcvm.Fault.Kind } {
+    if !(seat.stage is .Playing) || now < seat.moved + STILL_AFTER { return }
+    server.set_input(seat.entity, qcserver.Input { angles: server.input(seat.entity)?.angles })?
+}

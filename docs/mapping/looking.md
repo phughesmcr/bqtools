@@ -35,7 +35,7 @@ Type these in [the console](../reference/console.md). No config keeps the settin
 | `r_novis 1` | Draws what the table of visibility hides. What shows up then was wrongly left out |
 | `r_showtris 1` | Draws the edges of all that's drawn, through walls too. With 2, walls hide them |
 | `r_showbboxes 1` | Draws the box of each entity: red if it stops others, green if something happens when it's touched, and blue otherwise |
-| `r_speeds 1`, `host_speeds 1` | Shows how much there is in a picture, and how many milliseconds it takes. Only in bqwindow |
+| `r_speeds 1`, `host_speeds 1` | Shows how much there is in a picture, and how many milliseconds it takes. Only in bqplay |
 | `scr_ofsx`, `scr_ofsy`, `scr_ofsz` | How far the camera is ahead of your eyes, to their right and above them |
 
 ### Commands

@@ -1,15 +1,15 @@
-// The view by the graphics card. The module says what is in it, as steps of pkg/reel, and this takes them with WebGL 2. gear.blood in
+// The view by the graphics card. The module says what is in it, as steps of pkg/glcommon, and this takes them with WebGL 2. gear.blood in
 // pkg/gles does the same on Linux.
 
 /// The lists of a picture, by their numbers in `easel.blood`.
 const [STEPS, FRESH, CORNERS, UNIFORMS] = [0, 1, 2, 3];
 
-/// How many numbers a `reel.Step` has, how many texels its textures have in a line, and the most groups of four numbers that a shader takes.
+/// How many numbers a `glcommon.Step` has, how many texels its textures have in a line, and the most groups of four numbers that a shader takes.
 const PER_STEP = 17;
 const ACROSS = 2048;
 const MOST_FOURS = 32;
 
-/// The numbers of a `strokes.Ink` and a `strokes.Depth` that do something of their own.
+/// The numbers of a `drawcalls.Ink` and a `drawcalls.Depth` that do something of their own.
 const [BLENDED, ADDED, UNSEEN] = [1, 2, 3];
 const [HIDES, EMPTIES] = [0, 3];
 

@@ -162,7 +162,7 @@ A number says how much there is to set, not how good an engine is. bqtools does 
 | MSAA | Off | Off | Off | Off | Partial | `vid_multisample` / `vid_fsaa`. bqtools: card renderers only. Ironwail `vid_fsaa` 0; DarkPlaces `vid_samples` 1 |
 | FXAA | Off | No | No | Off | No | `r_fxaa` 0. DarkPlaces `r_fxaa` 0 |
 | Bloom | Off | No | No | Off | No | `r_bloom` 0. DarkPlaces `r_bloom` 0 |
-| Render scale | Yes | Partial | Partial | Yes | Yes | FTEQW `r_renderscale`. QSS `r_scale`: integer 1-4 lower resolution only. bqtools `r_renderscale` 0.1-2, in `bqwindow`. Ironwail `r_scale`: whole-number lower resolution only; DarkPlaces `r_viewscale` |
+| Render scale | Yes | Partial | Partial | Yes | Yes | FTEQW `r_renderscale`. QSS `r_scale`: integer 1-4 lower resolution only. bqtools `r_renderscale` 0.1-2, in `bqplay`. Ironwail `r_scale`: whole-number lower resolution only; DarkPlaces `r_viewscale` |
 | Custom post-process shader | Yes | No | No | Partial | No | `r_postprocshader`. DarkPlaces `r_glsl_postprocess` with a replaced `glsl/default.glsl` |
 | Motion blur | Off | No | No | Off | No | `gl_motionblur` 0. DarkPlaces `r_motionblur` 0, `r_damageblur` 0 |
 | Fisheye / panorama projections | Yes | No | No | No | No | FTEQW ffov / `r_projection` family shaders |

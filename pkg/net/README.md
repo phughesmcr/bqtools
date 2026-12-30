@@ -67,7 +67,7 @@ while !search.is_done() {
 - **Only the first answer of an address that was asked counts**, and only for two seconds.
 - **A search has at most 2,048 addresses**, sends each two packets of up to 16 bytes, and 400 packets a second in all.
 - **A master can't point us at a victim.** It gets 32 servers on one machine, and none on a network at home, unless it's there too.
-- **Names come from strangers.** They are cut to 64 bytes, and can have any byte in them. `serve.readable` makes them fit for a terminal.
+- **Names come from strangers.** They are cut to 64 bytes, and can have any byte in them. `netserver.readable` makes them fit for a terminal.
 
 ## Differences
 

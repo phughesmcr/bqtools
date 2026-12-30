@@ -1,6 +1,6 @@
 # bqweb
 
-Plays Quake and Hexen II in a web page, for one player. It's the same game as [bqwindow](../bqwindow/README.md), as WebAssembly.
+Plays Quake and Hexen II in a web page, for one player. It's the same game as [bqplay](../bqplay/README.md), as WebAssembly.
 
 ```bash
 sh apps/bqweb/page.sh

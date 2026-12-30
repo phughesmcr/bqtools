@@ -10,7 +10,7 @@ For Quake, put the paths of the three tools into TrenchBroom's preferences, unde
 
 ## Play from the editor
 
-To play from the editor, choose Launch in the menu Run, add the path of [`bqwindow`](../playing/start.md) as an engine, and give it these parameters:
+To play from the editor, choose Launch in the menu Run, add the path of [`bqplay`](../playing/start.md) as an engine, and give it these parameters:
 
 ```text
 -basedir "${GAME_DIR_PATH}" -game ${MODS[-1]} +map ${MAP_BASE_NAME}

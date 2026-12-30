@@ -2,7 +2,7 @@
 
 # Play in a web page
 
-bqweb is the same game as bqwindow, as WebAssembly, and it plays in a browser at <https://phughesmcr.github.io/bqtools/>. There's nothing to install. This page says how to use it, and how to put it on a website of your own.
+bqweb is the same game as bqplay, as WebAssembly, and it plays in a browser at <https://phughesmcr.github.io/bqtools/>. There's nothing to install. This page says how to use it, and how to put it on a website of your own.
 
 ## Make the page
 
@@ -22,7 +22,7 @@ A browser doesn't start the page from a file, but any web server that has plain 
 - **Your own files.** Drop them on the page, or choose them: the folder that has `id1` or `data1` in it, or a mod, a `.pak` or a `.bsp` alone. A mod or a level without Quake gets LibreQuake for that, if it's there. The page sends your files nowhere.
 - **[Levels of Quake II and Half-Life](other-games.md#quake-ii-and-half-life)**, which you can explore. Drop `baseq2` or `valve`, or a `.bsp` alone, Half-Life's with its `.wad` files.
 
-Click to give the game the mouse, and press Escape for the menu. The keys are [bqwindow's](controls.md#keys), but for F12, which is the browser's own. A gamepad works too, if the browser knows its buttons.
+Click to give the game the mouse, and press Escape for the menu. The keys are [bqplay's](controls.md#keys), but for F12, which is the browser's own. A gamepad works too, if the browser knows its buttons.
 
 The game waits when you go to another tab or window. `cl_inactive 1` lets it go on while the page can still be seen.
 

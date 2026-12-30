@@ -1,6 +1,6 @@
 #!/bin/sh
 # Puts into a folder what comes along with our programs: README.txt says what this is and where its source is, LICENSE
-# and COPYRIGHT are ours, and NOTICES.txt has those of everything that's linked in. `game-linux` is for bqwindow on
+# and COPYRIGHT are ours, and NOTICES.txt has those of everything that's linked in. `game-linux` is for bqplay on
 # Linux, which has more in it, and `cli-windows` for the programs on Windows, which are new there.
 #
 #     sh release/papers.sh FOLDER [game-linux | cli-windows]

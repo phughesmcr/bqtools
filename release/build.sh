@@ -35,7 +35,7 @@ trap 'rm -rf "$work"' EXIT
 mkdir -p "$dist"
 
 build_game() {
-    (cd "$work" && sh "$root/apps/bqwindow/app.sh")
+    (cd "$work" && sh "$root/apps/bqplay/app.sh")
     if [ "$system" = macos-arm64 ]; then
         # `ditto` packs an app so that its signature survives.
         ditto -c -k --norsrc --keepParent "$work/bqtools.app" "$dist/bqtools-game-$version-$system.zip"

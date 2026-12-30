@@ -352,7 +352,7 @@ tick 162, e1m1: health 100, armour 0, Shotgun 25, at 432 -296 72, facing 0
 error: that turns you exactly to them, which isn't fair to others. Use turn or face YAW, or follow or attack
 ```
 
-**To be the host**, `do maxplayers 4` and then `do map dm4`, with `do deathmatch 1` or `do coop 1` before it. Others join with bqwindow, bqagent or another engine, as [in any game of ours](../playing/hosting.md). `do status` and `do kick NAME` are for the host. This is Ann's side:
+**To be the host**, `do maxplayers 4` and then `do map dm4`, with `do deathmatch 1` or `do coop 1` before it. Others join with bqplay, bqagent or another engine, as [in any game of ours](../playing/hosting.md). `do status` and `do kick NAME` are for the host. This is Ann's side:
 
 ```text
 > do name Ann; coop 1; maxplayers 4; port 127.0.0.1:27631; map e1m1
@@ -402,7 +402,7 @@ error: this server doesn't allow attack and hold, which aim by themselves. Its h
 ```
 
 - **A server allows it with `serverinfo agent_attack 1`.** Any server of Quake or QuakeWorld whose `serverinfo` reaches its players can say that.
-- **A game that bqagent hosts allows it from the start**, as it's there for agents. `do serverinfo agent_attack 0` ends that, also in the middle of a fight. bqserver and bqwindow don't allow it unless you say so.
+- **A game that bqagent hosts allows it from the start**, as it's there for agents. `do serverinfo agent_attack 0` ends that, also in the middle of a fight. bqserver and bqplay don't allow it unless you say so.
 - **Alone they always work.**
 - **A server has to trust the programs that join it.** bqagent keeps to what the server says, but its code is open, and anybody can change their copy. A server can't tell a changed one from ours.
 

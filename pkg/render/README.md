@@ -37,7 +37,7 @@ Eight pixels side by side are worked out together, with the vectors of `std.simd
 
 These are from an M4 Pro on 27 December 2026, in a program built with `--lto full`. The first four are the fastest of 100 frames or more, without monsters and things. In the foundry the player turns and shoots while a wave comes in, and it's the middle one of 600 frames. The graphics card takes 1.1 ms for that, with [metal](../metal/README.md).
 
-In `bqwindow`, `host_speeds 1` shows how long each picture takes your computer, and `vid_renderer sw` has the processor draw it. [`blood bench -k draw`](../../bench/README.md) times a hall that needs no game, in an ordinary build.
+In `bqplay`, `host_speeds 1` shows how long each picture takes your computer, and `vid_renderer sw` has the processor draw it. [`blood bench -k draw`](../../bench/README.md) times a hall that needs no game, in an ordinary build.
 
 A picture of 4 by 3 shows as many degrees from left to right as `fov` says, and a wider one shows more at its sides, as in FTEQW.
 

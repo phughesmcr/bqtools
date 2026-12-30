@@ -1,6 +1,6 @@
 # gamepad
 
-Reads the sticks, triggers and buttons of up to four gamepads, and shakes them. [bqwindow](../../apps/bqwindow/README.md) plays with it. **Nobody has tried it with a real pad yet**, only with made ones.
+Reads the sticks, triggers and buttons of up to four gamepads, and shakes them. [bqplay](../../apps/bqplay/README.md) plays with it. **Nobody has tried it with a real pad yet**, only with made ones.
 
 ```rust
 provide { gamepad.Live } {

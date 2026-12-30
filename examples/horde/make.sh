@@ -1,6 +1,6 @@
 #!/bin/sh
 # Makes a folder that is a whole game, to play without Quake: the program, the foundry as its first level, which ../mason
-# builds, and what the two look and sound like, which ../forge makes. bqwindow finds the folder beside itself, and offers
+# builds, and what the two look and sound like, which ../forge makes. bqplay finds the folder beside itself, and offers
 # it to whoever has no Quake. It needs only Blood.
 #
 #     sh examples/horde/make.sh [FOLDER [light]]
@@ -40,4 +40,4 @@ cp -R "$work/art/progs" "$work/art/sound" "$work/art/textures" "$work/art/gfx" "
 # The reliefs need to know where the light comes from, which is in the .lux. The grid lights what moves.
 "$work/bqlight" "$work/start.bsp" --extra --lux --light-grid
 cp "$work/start.bsp" "$work/start.lit" "$work/start.lux" "$game/maps/"
-echo "made $game, for: bqwindow"
+echo "made $game, for: bqplay"

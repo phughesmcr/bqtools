@@ -1,0 +1,136 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Follows sv_user.c in FTEQW. Copyright id Software and others: see COPYRIGHT.
+
+/// Files for players who lack what the level needs. Only QuakeWorld's protocol has a way for that.
+///
+/// A player's machine asks for a file by its name, and then for its chunks by their numbers, as fast as they come.
+/// Nobody gets anything but what the level names and the skins that players wear, and of that only what
+/// `engine.Game.read_gift` lets go.
+namespace netserver
+
+/// The setting that allows it.
+pub const GIVES: str = "sv_downloads"
+
+/// How many chunks each player gets: half a megabyte a second, which leaves something of the line to those who play.
+priv const CHUNKS: ratelimit.Config = ratelimit.Config.per_second(512, 128)
+
+/// `download PATH`: the player in seat `i` lacks a file.
+fn Service.take_wish(mut s: Service, i: u64, path: str) {
+    let has_way = s.seats[i].qw is .Some(state) && state.extras.takes_chunks()
+    let can_have = s.gives_files && has_way && s.may_have(path)
+    if !can_have { return s.seats[i].hear_size(path, .None) }
+    s.seats[i].choose(path)
+    if s.files.get_view(path) is .Some(file) {
+        s.seats[i].hear_size(path, size_of(file))
+    } else if !s.wishes.contains(path) { s.wishes.push(path.clone()) }
+}
+
+/// How many files a level has room for that only players name, with their skins. Somebody could choose others all the
+/// time.
+priv const MOST_ASKED: u64 = 8192
+
+/// And how many bytes of them it holds. Each spelling of a name, with other capitals, is read and kept by itself.
+priv const MOST_SKIN_BYTES: u64 = 16 * 1024 * 1024
+
+/// Whether the level needs this file, its program needs it as its other half, or somebody wears it.
+priv fn Service.may_have(s: Service, path: str) -> bool {
+    if path == qw.PROGRAM { return s.program is .Some(_) }
+    qw.may_download(path) && (s.opening.names_file(path) || s.files.len() < MOST_ASKED && s.is_worn(path))
+}
+
+priv fn Service.is_worn(s: Service, path: str) -> bool {
+    let wanted = std.text.ascii_lower_str(path)
+    s.scores.any { score =>
+        !score.skin.is_empty()
+            && std.text.ascii_lower_str("skins/${std.text.from_utf8_lossy(score.skin)}.pcx") == wanted
+    }
+}
+
+/// Reads the files that players have asked for since the last call, and tells them how large those are. It also reads
+/// the level itself once, to know whose copy differs, and the program for players. Whoever runs the game calls this
+/// after `hear`.
+pub fn Service.hand_out(mut s: Service, game: engine.Game) needs { std.sys.Fs } {
+    s.gives_files = !(game.server.setting_text(GIVES) is "" | "0")
+    for path in std.mem.take(mut s.wishes) { s.bring(path, game.read_gift(path)) }
+    if !s.knows_program { s.set_program(engine.read_program_file(game.server.vm.folders, qw.PROGRAM)) }
+    let has_qw = s.seats.any { seat => seat.qw is .Some(_) }
+    if has_qw && s.level_sum is .None { s.level_sum = .Some(qw.level_checksum(game.read_map() ?? [])) }
+}
+
+/// Has the file with the program for players, if the game has one. An empty file is no program.
+fn Service.set_program(mut s: Service, file: Option<Vec<u8>>) {
+    s.program = match file {
+        .Some(bytes) if !bytes.is_empty() => .Some(qw.ServedProgram.from_file(bytes))
+        .Some(_) | .None => .None
+    }
+    s.knows_program = true
+}
+
+/// Has a file that players wait for, or knows now that it isn't given.
+fn Service.bring(mut s: Service, path: str, move file: Option<Vec<u8>>) {
+    if !s.is_level_file(path) && file is .Some(bytes) && s.skin_bytes() + bytes.len() > MOST_SKIN_BYTES { file = .None }
+    for seat in mut s.seats { if seat.wants(path) { seat.hear_size(path, size_of(file)) } }
+    s.files.insert(path.clone(), file)
+}
+
+/// Whether the level needs the file, or its program does, so that only so many can be asked for.
+priv fn Service.is_level_file(s: Service, path: str) -> bool { path == qw.PROGRAM || s.opening.names_file(path) }
+
+/// How many bytes are held of the files that only players name.
+priv fn Service.skin_bytes(s: Service) -> u64 {
+    let held: u64 = 0
+    for path in s.files.keys_view() {
+        if !s.is_level_file(path) && s.files.get_view(path) is .Some(.Some(file)) { held += file.len() }
+    }
+    held
+}
+
+/// An empty file is as good as none.
+priv fn size_of(file: Option<Vec<u8>>) -> Option<u64> {
+    if file is .Some(bytes) && !bytes.is_empty() { .Some(bytes.len()) } else { .None }
+}
+
+/// `nextdl CHUNK PERCENT NUMBER`: the player in seat `i` waits for a chunk. One too many gets lost, and the player's
+/// machine asks again. That also tells it to ask for fewer at once.
+fn Service.give_chunk(mut s: Service, i: u64, line: console.Line, now: u64) {
+    let .Some(state) = s.seats[i].qw.take() else { return }
+    if state.parcel is .Some(path) && s.files.get_view(path) is .Some(.Some(file)) && line.number(1) >= 0.0
+        && state.chunks.allow(now) {
+        if qw.chunk_packet(file, line.number(1).to_u32_sat(), line.number(3).to_u32_sat()) is .Some(packet) {
+            s.host.send_outside(s.seats[i].player, packet)
+            s.seats[i].loads_since = now
+        }
+    }
+    s.seats[i].qw = .Some(state)
+}
+
+/// Forgets the files of the last level, but for those that are still on their way.
+fn Service.clear_out(mut s: Service) {
+    s.wishes.clear()
+    s.files.retain { path, _ => s.seats.any { seat => seat.wants(path) } }
+}
+
+/// Whether the level needs this file, by the name that the players' machines have for it.
+priv fn Opening.names_file(o: Opening, path: str) -> bool {
+    o.models.contains(path) || path.starts_with("sound/") && o.sounds.contains(path[6..])
+}
+
+priv fn Seat.choose(mut seat: Seat, path: str) {
+    slot.change(mut seat.qw) { mut state => state.parcel = .Some(path.clone()) }
+}
+
+priv fn Seat.wants(seat: Seat, path: str) -> bool {
+    seat.qw is .Some(state) && state.parcel is .Some(parcel) && parcel == path
+}
+
+/// Tells the player how large a file is, or that it isn't given.
+priv fn Seat.hear_size(mut seat: Seat, path: str, size: Option<u64>) {
+    seat.with_qw { seat, state =>
+        if size is .None { state.parcel = .None }
+        seat.sure.say(if state.extras.takes_chunks() {
+            .File { path: path.clone(), size }
+        } else {
+            .Download { percent: 0, bytes: .None }
+        })
+    }
+}

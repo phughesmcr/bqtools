@@ -2,7 +2,7 @@
 
 # The command line of the game
 
-What bqwindow takes when it starts. [bqagent](bqagent.md#options) takes those that make sense without a screen.
+What bqplay takes when it starts. [bqagent](bqagent.md#options) takes those that make sense without a screen.
 
 | Option | |
 |---|---|

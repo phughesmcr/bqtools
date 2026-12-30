@@ -58,7 +58,7 @@ After `game.keep_files_in(saves)`:
 
 ## Where it looks
 
-`GameFiles.in_folders` takes the folders of a game, the best first. [shelf](../shelf/README.md) finds those of a mod or a mission pack, and `files.find_program()` the `progs.dat` in them. With `with_level`, a level from anywhere else can be played too, and the files around it count before all others.
+`GameFiles.in_folders` takes the folders of a game, the best first. [installs](../installs/README.md) finds those of a mod or a mission pack, and `files.find_program()` the `progs.dat` in them. With `with_level`, a level from anywhere else can be played too, and the files around it count before all others.
 
 `GameFiles.new` is for a level and a program that the player named. A level is looked for in the game folder of the first level, then in that of the program, then in `id1` beside the first level's folder. In each folder, loose files come before PAKs, and `pak1.pak` before `pak0.pak`. [disk](../disk/README.md) has the whole order. `find_program` finds the `progs.dat` of the level's own game, or else that of `id1`.
 

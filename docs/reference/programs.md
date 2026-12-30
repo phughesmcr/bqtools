@@ -14,6 +14,6 @@ What each program is for. All but bqweb, which is a page, answer to `--help`.
 | [bqlight](bqlight.md) | Lights a level |
 | [bqlevel](bqlevel.md) | Looks into a finished level, checks it, changes parts of it, and turns it back into a map |
 | [bqpack](bqpack.md) | Lists, unpacks and makes PAK, PK3 and WAD files |
-| [bqwindow](../playing/start.md) | Plays Quake and Hexen II in a window |
+| [bqplay](../playing/start.md) | Plays Quake and Hexen II in a window |
 | [bqweb](../playing/browser.md) | Plays them in a web page |
 | [bqagent](bqagent.md) | Plays them for an agent, a script or a test, with commands and answers in text |

@@ -6,27 +6,27 @@ What happens between a key and the picture that shows it, on one machine and ove
 
 ## Who knows what
 
-Each of these only calls those below it, but for `play`, which has `serve` let guests into a player's own game:
+Each of these only calls those below it, but for `play`, which has `netserver` let guests into a player's own game:
 
 ```text
-bqwindow   bqagent   bqweb             bqserver           the apps: a window, lines of text, a page, a server
+bqplay   bqagent   bqweb             bqserver           the apps: a window, lines of text, a page, a server
         play                             serve            a player at this machine, players at others
                     engine                                files, and the way from level to level
                    qcserver                               the rules of Quake
                      qcvm                                 the game's program
 ```
 
-Nothing below `play` and `serve` knows of a screen, a key or a network. A game says what happened in a list of [events](../../pkg/qcserver/game/outbox.blood), and a host takes them.
+Nothing below `play` and `netserver` knows of a screen, a key or a network. A game says what happened in a list of [events](../../pkg/qcserver/game/outbox.blood), and a host takes them.
 
 ## On a player's machine
 
-[window.blood](../../apps/bqwindow/window.blood) has the loop. Each turn of it does this:
+[window.blood](../../apps/bqplay/window.blood) has the loop. Each turn of it does this:
 
 1. **Keys and the mouse** go into the [Session](../../pkg/play/session/session.blood) of `play`. A key becomes a command by its binding, as `+attack`, and the mouse turns the view at once.
 2. **The game's frames that are due** run in `Session.advance`, 72 in a second, whatever the display does. For each, the session sets what the player does, and calls `Game.frame` of `engine`, which calls [`Server.frame`](#in-the-game).
 3. **What came of it** becomes a `Snapshot`: where everything is, how the player is, and the events. `Camera.show` gives it to the [stage](../../pkg/scene/stage/stage.blood), which draws, to the [ears](../../pkg/hearing/ears.blood), which hear, and to the [client](../../pkg/play/client/client.blood), which has the messages and the bar.
 4. **Sound** for the next moments is mixed by `Session.listen` with [sound](../../pkg/sound/README.md), and goes into the ring of [speaker](../../pkg/speaker/README.md). The system empties that on a thread of its own.
-5. **A picture** is drawn once the display can take one, which has nothing to do with the game's frames. The stage puts each thing where it is between the last two snapshots. [render](../../pkg/render/README.md) then draws that itself, or lists it for the graphics card, by way of [strokes](../../pkg/strokes/README.md) and [metal](../../pkg/metal/README.md) on a Mac, or [reel](../../pkg/reel/README.md) and [gles](../../pkg/gles/README.md) on Linux.
+5. **A picture** is drawn once the display can take one, which has nothing to do with the game's frames. The stage puts each thing where it is between the last two snapshots. [render](../../pkg/render/README.md) then draws that itself, or lists it for the graphics card, by way of [drawcalls](../../pkg/drawcalls/README.md) and [metal](../../pkg/metal/README.md) on a Mac, or [glcommon](../../pkg/glcommon/README.md) and [gles](../../pkg/gles/README.md) on Linux.
 6. **It waits** for a key, for the display, or until the next frame is due.
 
 Long work never stops this loop: a task of its own loads the next level, and another [compiles code that changes](../../pkg/live/README.md).
@@ -51,14 +51,14 @@ A function of the program runs in [`Vm.resume`](../../pkg/qcvm/machine/run.blood
 
 1. It waits for packets, but not past the next frame. While nobody plays, the game stands still.
 2. `Host.receive` of [net](../../pkg/net/README.md) takes each packet apart: who sent it, and whether it's new and whole. How that works is up to [nq](../../pkg/nq/README.md) for Quake's own protocol and to [qw](../../pkg/qw/README.md) for QuakeWorld's.
-3. `Service.hear` of [serve](../../pkg/serve/README.md) does what the players ask for. The steps of a QuakeWorld player run right here, by the rules of [movement](../../pkg/movement/README.md).
+3. `Service.hear` of [netserver](../../pkg/netserver/README.md) does what the players ask for. The steps of a QuakeWorld player run right here, by the rules of [movement](../../pkg/movement/README.md).
 4. `Game.frame` runs, as above.
 5. `Service.tell` writes to each player what they may see and hear, in the [protocol](../../pkg/protocol/README.md) that they speak.
 6. The packets go out.
 
 ## At the other end
 
-A player who has joined a server runs none of the game's rules, at most a mod's program for the player's own screen. A listener of [visit](../../pkg/visit/README.md#from-a-message-to-a-snapshot) turns the messages into snapshots, a queue holds each until it's due, and from there on all is as with a game on the same machine. On a QuakeWorld server, the player's own steps are worked out here as well, so nobody waits for them.
+A player who has joined a server runs none of the game's rules, at most a mod's program for the player's own screen. A listener of [netclient](../../pkg/netclient/README.md#from-a-message-to-a-snapshot) turns the messages into snapshots, a queue holds each until it's due, and from there on all is as with a game on the same machine. On a QuakeWorld server, the player's own steps are worked out here as well, so nobody waits for them.
 
 A recording takes the same way.
 

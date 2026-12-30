@@ -1,0 +1,195 @@
+/// What every card is asked to draw, and what has to come out. A trial calls `draw` for each picture, which returns
+/// red, green, blue and 255 for each pixel, row by row from the top.
+namespace drawcalls
+
+/// A picture that a card should draw of a world.
+pub struct Order {
+    pub views: Vec<View>
+    pub width: u64 = WIDTH
+    pub height: u64 = HEIGHT
+    pub parts: Vec<(render.Tone, render.Area)>
+    pub quality: Quality = Quality {}
+}
+
+/// A scene in a part of a picture, and what of it may be seen.
+pub struct View { pub scene: render.Scene, pub area: render.Area = FULL, pub room: render.Area = FULL }
+
+/// One scene as a whole picture.
+pub fn Order.from_scene(scene: render.Scene, width: u64 = WIDTH, height: u64 = HEIGHT) -> Order {
+    let whole = render.Area { left: 0, top: 0, width, height }
+    let view = View { scene: scene.clone(), area: whole, room: whole }
+    Order { views: [move view], width, height, parts: [(render.Tone {}, whole)] }
+}
+
+@derive(Copy)
+pub enum Trial {
+    /// Random scenes look as the renderer draws them.
+    Scenes(Theme)
+    /// So does a model that a skeleton moves.
+    Skeleton
+    /// A film can come after the first picture.
+    Film
+    /// A card that needs more room for texels keeps those that it has.
+    Growth
+    /// A picture gets its tone, and sways.
+    Tones
+    /// Several views are the same as when each is drawn alone and pasted in.
+    Views
+    /// Each part of a picture has its own tone, and nothing of a view goes beyond its part.
+    Parts
+    /// Several samples make edges smoother, and a pixel that takes more of a floor shows it better.
+    Quality
+    /// A wall hides a door that is flush with it.
+    Flush
+}
+
+/// Tries it out. Rounding decides which side of an edge a pixel is on, and which of two triangles shows that are in
+/// the same place, as some of the random models have them. So 1 pixel in 200 may differ in all random scenes of a
+/// round, and in a single one 1 in `leeway`. All of it is on one thread, as no other may touch a card.
+pub fn Trial.check(trial: Trial, seed: u64, leeway: u64, draw: (render.World, Order) -> Vec<u8> fails E)
+    fails { models.Error, E }
+{
+    provide { std.tasks.Tasks.Deterministic } { match trial {
+        .Scenes(theme) => check_scenes(theme, seed, leeway, draw)?
+        .Skeleton => check_skeleton(seed, draw)?
+        .Film => check_film(draw)?
+        .Growth => check_growth(draw)?
+        .Tones => check_tones(seed, draw)?
+        .Views => check_views(seed, draw)?
+        .Parts => check_parts(draw)?
+        .Quality => check_quality(draw)?
+        .Flush => check_flush(draw)?
+    } }
+}
+
+priv fn check_scenes(theme: Theme, seed: u64, leeway: u64, draw: (render.World, Order) -> Vec<u8> fails E)
+    needs { std.tasks.Tasks } fails E
+{
+    let rounds = theme.rounds()
+    for round in 0..rounds.len() {
+        let (trials, props) = rounds[round]
+        let all: u64 = 0
+        for i in 0..trials {
+            let (world, scene) = render.random_stage(mut std.tape.fresh(render.spread(seed + round) + i), props)
+            let others = count_strange(draw(world, Order.from_scene(scene))?, world, scene, WIDTH, HEIGHT)
+            assert others <= WIDTH * HEIGHT / leeway
+            all += others
+        }
+        assert all <= WIDTH * HEIGHT * trials / 200
+    }
+}
+
+priv fn check_skeleton(seed: u64, draw: (render.World, Order) -> Vec<u8> fails E)
+    needs { std.tasks.Tasks } fails { models.Error, E }
+{
+    let (world, scenes) = skeleton_stage(mut std.tape.fresh(render.spread(seed)))?
+    for scene in scenes {
+        let bytes = draw(world, Order.from_scene(scene))?
+        let bare = render.drawn_bytes(world, render.Scene { things: [], ..scene.clone() }, WIDTH, HEIGHT)
+        let own = render.drawn_bytes(world, scene, WIDTH, HEIGHT)
+        assert count_others(bytes, own) <= 40 && count_others(bytes, bare) > 80
+    }
+}
+
+priv fn check_film(draw: (render.World, Order) -> Vec<u8> fails E) needs { std.tasks.Tasks } fails E {
+    let (world, scene) = render.random_stage(mut std.tape.fresh(5), render.Props {})
+    scene.camera.angles = vec.vec3(0.0, 0.0, 0.0)
+    for colour in [0xff00_00ffu32, 0xff00_ff00] {
+        let film = world.add_film(1, 1, [colour])
+        scene.sheets = [film_before(scene.camera.eye, film)]
+        let bytes = draw(world, Order.from_scene(scene))?
+        let at = (HEIGHT / 2 * WIDTH + WIDTH / 2) * 4
+        assert (bytes[at], bytes[at + 1]) == ((colour & 255).to_u8(), (colour >> 8 & 255).to_u8())
+    }
+}
+
+priv fn check_growth(draw: (render.World, Order) -> Vec<u8> fails E) needs { std.tasks.Tasks } fails E {
+    let (world, scene) = render.random_stage(mut std.tape.fresh(5), render.Props { has_figures: true })
+    let before = draw(world, Order.from_scene(scene))?
+    for _ in 0..3 { let _ = world.add_wrap(512, 512, [7u8; 262144]) }
+    assert draw(world, Order.from_scene(scene))? == before
+}
+
+priv fn check_tones(seed: u64, draw: (render.World, Order) -> Vec<u8> fails E) needs { std.tasks.Tasks } fails E {
+    let t = std.tape.fresh(seed)
+    let (world, scene) = render.random_stage(mut t, render.Props {})
+    let plain = draw(world, Order.from_scene(scene))?
+    for tone in swaying_tones(mut t) {
+        let bytes = draw(world, Order { parts: [(tone, FULL)], ..Order.from_scene(scene) })?
+        assert bytes == render.toned_bytes(plain, WIDTH, tone)
+    }
+}
+
+priv fn check_views(seed: u64, draw: (render.World, Order) -> Vec<u8> fails E) needs { std.tasks.Tasks } fails E {
+    let all: u64 = 0
+    for i in 0..20 {
+        let t = std.tape.fresh(render.spread(seed) + i)
+        let (world, scene) = render.random_stage(mut t, render.Props { has_doors: true, has_figures: true })
+        let r = render.Renderer.new(world)
+        let whole = render.Picture.new(WIDTH, HEIGHT)
+        let views: Vec<View> = []
+        for n in 0..VIEWS.len() {
+            let area = VIEWS[n]
+            // The third has no level.
+            scene.shows_level = n != 2
+            scene.camera.angles.y += 40.0
+            scene.camera.nearest = 1.0 + t.pick(60).to_f32()
+            let alone = render.Picture.new(area.width, area.height)
+            r.draw(world, scene, mut alone)
+            whole.paste(alone, left: area.left, top: area.top, is_clear: !scene.shows_level)
+            views.push(View { scene: scene.clone(), area })
+        }
+        all += count_others(draw(world, Order { views, parts: [(render.Tone {}, FULL)] })?, whole.rgba())
+    }
+    assert all <= WIDTH * HEIGHT * 20 / 200
+}
+
+priv fn check_parts(draw: (render.World, Order) -> Vec<u8> fails E) needs { std.tasks.Tasks } fails E {
+    let (world, scene) = render.random_stage(mut std.tape.fresh(7), render.Props {})
+    let parts = toned_parts()
+    // Each view is larger than its part.
+    let views = [
+        View { scene: scene.clone(), area: render.Area { width: WIDTH, height: HEIGHT, ..room }, room }
+        for (_, room) in parts
+    ]
+    for samples in [1u32, 4] {
+        let quality = Quality { samples }
+        // Whatever is in no part is black.
+        let whole: Vec<u8> = []
+        for _ in 0..WIDTH * HEIGHT { whole.append_copy([0, 0, 0, 255]) }
+        for i in 0..parts.len() {
+            let alone = draw(world, Order { views: [views[i].clone()], parts: [parts[i]], quality })?
+            copy_part(alone, mut whole, parts[i].1)
+        }
+        let bytes = draw(world, Order { views: views.clone(), parts: parts.to_vec(), quality })?
+        assert bytes == whole && whole.any { byte => byte != 0 && byte != 255 }
+    }
+    // Nothing goes wrong with a part that isn't in the picture.
+    let beyond = (render.Tone {}, render.Area { left: WIDTH, top: 0, width: 5, height: 5 })
+    let _ = draw(world, Order { views, parts: [beyond] })?
+}
+
+priv fn check_quality(draw: (render.World, Order) -> Vec<u8> fails E) needs { std.tasks.Tasks } fails E {
+    // First every side has one colour, and then they all have small squares.
+    for (is_plain, better) in [(true, Quality { samples: 4 }), (false, Quality { anisotropy: 8 })] {
+        let (world, scene) = box_stage(is_plain)
+        let large = render.drawn_bytes(world, scene, WIDTH * 8, HEIGHT * 8)
+        let errors: Vec<u64> = []
+        for quality in [Quality {}, better, Quality {}] {
+            let bytes = draw(world, Order { quality, ..Order.from_scene(scene) })?
+            errors.push(error_of(bytes, large, WIDTH, HEIGHT, 8))
+        }
+        assert errors[0] == errors[2] && errors[1] * 3 < errors[0] * 2
+    }
+}
+
+priv fn check_flush(draw: (render.World, Order) -> Vec<u8> fails E) needs { std.tasks.Tasks } fails E {
+    let (world, scenes) = flush_stage()
+    let bad: u64 = 0
+    for scene in scenes {
+        let with = draw(world, Order.from_scene(scene, 320, 240))?
+        let without = draw(world, Order.from_scene(render.Scene { things: [], ..scene.clone() }, 320, 240))?
+        bad += count_others(with, without)
+    }
+    assert bad == 0
+}

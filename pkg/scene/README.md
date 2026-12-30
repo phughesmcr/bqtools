@@ -1,6 +1,6 @@
 # scene
 
-A level as its player sees it: the monsters on their way between two frames of the game, the weapon in the hand, the sparks, the lamps and the weather. It follows a game from [qcserver](../qcserver/README.md), or one that [visit](../visit/README.md) hears about, and has [render](../render/README.md) draw it. It knows nothing of keys, menus or settings. [play](../play/README.md) adds those.
+A level as its player sees it: the monsters on their way between two frames of the game, the weapon in the hand, the sparks, the lamps and the weather. It follows a game from [qcserver](../qcserver/README.md), or one that [netclient](../netclient/README.md) hears about, and has [render](../render/README.md) draw it. It knows nothing of keys, menus or settings. [play](../play/README.md) adds those.
 
 ```text
 provide { std.sys.Host, std.tasks.PoolTasks } {
@@ -18,7 +18,7 @@ provide { std.sys.Host, std.tasks.PoolTasks } {
 }
 ```
 
-`stage.list` takes the same and draws nothing. It makes a list for a graphics card, which [strokes](../strokes/README.md) prepares.
+`stage.list` takes the same and draws nothing. It makes a list for a graphics card, which [drawcalls](../drawcalls/README.md) prepares.
 
 `now` is any clock in seconds that only goes forward. Nothing here reads one, so the tests ask for a picture at any time they like.
 

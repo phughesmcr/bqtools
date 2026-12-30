@@ -1,0 +1,152 @@
+/// Plays by a gamepad: its buttons are keys, one stick walks, and the other one turns the player's head.
+namespace padcontrols
+
+/// What the buttons do at first, and the settings for the sticks.
+pub const DEFAULTS: str = """
+    bind GP_RTRIGGER +attack
+    bind GP_LTRIGGER +jump
+    bind GP_A +jump
+    bind GP_B +movedown
+    bind GP_RSHOULDER "impulse 10"
+    bind GP_LSHOULDER +weaponwheel
+    bind GP_DPAD_UP "impulse 7"
+    bind GP_DPAD_RIGHT "impulse 8"
+    bind GP_DPAD_DOWN "impulse 5"
+    bind GP_DPAD_LEFT "impulse 3"
+    bind GP_LTHUMB +speed
+    bind GP_RTHUMB centerview
+    bind GP_VIEW +showscores
+    seta joy_sensitivity_yaw 240
+    seta joy_sensitivity_pitch 130
+    seta joy_deadzone_look 0.175
+    seta joy_deadzone_move 0.175
+    seta joy_exponent 2
+    seta joy_exponent_move 2
+    seta joy_invert 0
+    seta joy_swapmovelook 0
+    seta joy_rumble 0.5
+
+    """
+
+/// The buttons get codes from here on. An app has to give all other keys lower ones.
+pub const CODES: u32 = 0x120000
+
+/// What the buttons do in whatever covers the level, as keys.
+priv const COVER_KEYS: [(str, str); 9] = [
+    ("GP_A", "ENTER"), ("GP_B", "ESCAPE"), ("GP_X", "BACKSPACE"),
+    ("GP_DPAD_UP", "UPARROW"), ("GP_DPAD_DOWN", "DOWNARROW"),
+    ("GP_DPAD_LEFT", "LEFTARROW"), ("GP_DPAD_RIGHT", "RIGHTARROW"), ("GP_LSHOULDER", "PGUP"), ("GP_RSHOULDER", "PGDN"),
+]
+
+/// How long the d-pad is down before it repeats there, and how long until the next time, in seconds.
+priv const FIRST_REPEAT: f64 = 0.4
+priv const NEXT_REPEAT: f64 = 0.1
+
+/// How far a stick goes before it counts as the d-pad, or as used at all.
+priv const LEAN: f32 = 0.5
+
+/// The longest that a stick turns the player at once, in seconds. After a longer wait, nobody wants to face the other
+/// way.
+priv const LONGEST_TURN: f64 = 0.1
+
+/// The pad, as of the last time.
+@derive(Copy)
+pub struct Pad {
+    /// Whether the player holds it, as far as one can tell: it was used after the mouse and the keyboard were.
+    pub is_held: bool = false
+    priv state: gamepad.State = gamepad.State {}
+    /// The buttons that were down, as bits, with the left stick as a d-pad while something covers the level.
+    priv buttons: u32 = 0
+    /// Whether something covered the level.
+    priv was_covered: bool = false
+    priv repeats: f64 = 0.0
+    priv turned: f64 = 0.0
+}
+
+pub fn Pad.new() -> Pad { Pad {} }
+
+/// A pad that somebody just got. What's down on it already does nothing for them.
+pub fn Pad.handed(state: gamepad.State) -> Pad { Pad { is_held: true, buttons: state.buttons } }
+
+/// Whether somebody presses a button, or leans a stick on purpose.
+pub fn is_used(state: gamepad.State) -> bool {
+    state.buttons | gamepad.dpad(state.left, LEAN) | gamepad.dpad(state.right, LEAN) != 0
+}
+
+/// Does what the buttons say by now for the player at the wheel, and returns whether they said anything.
+pub fn Pad.press(mut p: Pad, mut s: play.Session, state: gamepad.State, now: f64) -> bool
+    needs { std.sys.Fs, qcvm.Console, play.Printed }
+{
+    // Whoever chooses a key for something in the menu wants the button itself.
+    let strokes = p.take(state, s.round.seat.client.cover != .Clear && !s.is_choosing_key(), now)
+    for stroke in strokes { s.key(stroke, now) }
+    !strokes.is_empty()
+}
+
+/// Takes what the pad does by now, and returns what that means as keys. Something `is_covered` when the buttons get
+/// around in a menu or a question. Without a pad, everything on it is let go.
+pub fn Pad.take(mut p: Pad, state: gamepad.State, is_covered: bool, now: f64) -> Vec<keys.Stroke> {
+    let was = p.buttons
+    p.state = state
+    p.buttons = state.buttons
+    if is_covered {
+        let leant = gamepad.dpad(state.left, LEAN)
+        p.buttons |= leant
+        // Whoever opens the menu while walking doesn't want to go anywhere in there.
+        if !p.was_covered {
+            was |= leant
+            p.repeats = now + FIRST_REPEAT
+        }
+    }
+    p.was_covered = is_covered
+    if is_used(state) { p.is_held = true }
+    let strokes: Vec<keys.Stroke> = []
+    for i in 0..gamepad.NAMES.len() {
+        let (bit, code) = (1u32 << i.to_u32(), CODES + i.to_u32())
+        let (is_down, was_down) = (p.buttons & bit != 0, was & bit != 0)
+        let key = keys.Key { name: .Some(meaning(gamepad.NAMES[i], is_covered)), code }
+        if is_down && !was_down {
+            strokes.push(.Down(key))
+            p.repeats = now + FIRST_REPEAT
+        } else if !is_down && was_down {
+            strokes.push(.Up(code))
+        } else if is_down && is_covered && now >= p.repeats && gamepad.NAMES[i].starts_with("GP_DPAD") {
+            strokes.push(.Again(key))
+            p.repeats = now + NEXT_REPEAT
+        }
+    }
+    strokes
+}
+
+/// The key that a button stands for. As with Escape, no config can take the way to the menu away.
+priv fn meaning(button: str, is_covered: bool) -> str {
+    if button == "GP_MENU" { return "ESCAPE" }
+    if is_covered { for (known, key) in COVER_KEYS { if known == button { return key.clone() } } }
+    button.clone()
+}
+
+/// Walks and turns the player at the wheel by the sticks, and returns whether that changed the view.
+pub fn Pad.steer(mut p: Pad, mut s: play.Session, now: f64) -> bool {
+    let passed = std.f64.clamp(now - p.turned, 0.0, LONGEST_TURN).to_f32()
+    p.turned = now
+    let (left, right) = (p.state.left, p.state.right)
+    let (walk, look) = if own_setting(mut s, "joy_swapmovelook") != 0.0 { (right, left) } else { (left, right) }
+    walk = walk.eased(
+        s.round.game.server.read_setting("joy_deadzone_move"), s.round.game.server.read_setting("joy_exponent_move")
+    )
+    look = look.eased(
+        s.round.game.server.read_setting("joy_deadzone_look"), s.round.game.server.read_setting("joy_exponent")
+    )
+    let walks = if s.round.seat.client.is_paused() { 0.0 } else { 1.0 }
+    s.round.seat.client.controls.stick_right = walk.x * walks
+    s.round.seat.client.controls.stick_forward = -walk.y * walks
+    if s.round.lean_on_wheel(look.x, look.y) { return true }
+    let up_or_down = if own_setting(mut s, "joy_invert") != 0.0 { -look.y } else { look.y }
+    s.turn_by(
+        look.x * own_setting(mut s, "joy_sensitivity_yaw") * passed,
+        up_or_down * own_setting(mut s, "joy_sensitivity_pitch") * passed,
+    )
+}
+
+/// A setting that each player has to themselves.
+priv fn own_setting(mut s: play.Session, name: str) -> f32 { s.round.game.server.read_setting(s.round.own(name)) }

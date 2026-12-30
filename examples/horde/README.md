@@ -6,11 +6,11 @@ The commands here are for the repository's root.
 
 ## Play it without Quake
 
-`bqwindow` offers it to whoever has no Quake: press Enter on the first page. With a Quake it's in the menu under **Mods**. The downloads have it beside the program. From the source, one command makes it, and the folder `horde` that comes out is a whole game: the program, and an old foundry at dusk as its first level.
+`bqplay` offers it to whoever has no Quake: press Enter on the first page. With a Quake it's in the menu under **Mods**. The downloads have it beside the program. From the source, one command makes it, and the folder `horde` that comes out is a whole game: the program, and an old foundry at dusk as its first level.
 
 ```bash
 sh examples/horde/make.sh
-./bqwindow
+./bqplay
 ```
 
 None of what it looks and sounds like is from another game: [mason](../mason/README.md) builds the level, and [forge](../forge/README.md) makes the textures, the models and the sounds. The sounds are mixed from [recordings that people gave away](../forge/recordings/CREDITS.md). Change a number there, and run `make.sh` again. Five files of horde's code follow Quake's own, which is under the GPL, and say so in their first lines. [b_bh25.map](b_bh25.map) and [b_shell0.map](b_shell0.map) are the boxes of health and shells, as each is a small level in Quake.
@@ -28,7 +28,7 @@ It works on any level. Those made for deathmatch, `dm1` to `dm6`, are the best, 
 
 A machine that can't find anybody for a while comes in again somewhere closer, so there's no hunting for the last one.
 
-With [our own engine](../../docs/README.md#playing), that's `./bqwindow -game horde +map e1m1`, and with `--live examples/horde` it takes the code from here. Change one of these files while you play, and the game [goes on with it](../../docs/modding/live.md). [On a level of ours](../../docs/modding/live.md#try-it), that takes no files of Quake's.
+With [our own engine](../../docs/README.md#playing), that's `./bqplay -game horde +map e1m1`, and with `--live examples/horde` it takes the code from here. Change one of these files while you play, and the game [goes on with it](../../docs/modding/live.md). [On a level of ours](../../docs/modding/live.md#try-it), that takes no files of Quake's.
 
 ## Read it
 

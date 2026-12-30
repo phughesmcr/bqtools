@@ -15,14 +15,14 @@ part_of() {
     pkg/gles | pkg/light | pkg/metal | pkg/render) echo drawing ;;
     bench | examples/forge | examples/mason | pkg/bsp | pkg/mapc | pkg/mapfile | pkg/vis) echo levels ;;
     apps/* | examples/* | vendor/*) echo programs ;;
-    pkg/b2qc | pkg/bsp2map | pkg/progs | pkg/qc | pkg/qc2b | pkg/qcc | pkg/qcvm | pkg/quakec | pkg/recover) echo programs ;;
+    pkg/b2qc | pkg/bsp2map | pkg/progs | pkg/qc | pkg/qc2b | pkg/qcc | pkg/qcvm | pkg/quakec | pkg/decompiler) echo programs ;;
     *) echo games ;;
     esac
 }
 
 is_for_mac() {
     case $1 in
-    apps/bqwindow | pkg/gamepad | pkg/input | pkg/loader | pkg/midi | pkg/speaker) true ;;
+    apps/bqplay | pkg/gamepad | pkg/input | pkg/dynlib | pkg/midi | pkg/speaker) true ;;
     *) [ "$(part_of "$1")" = drawing ] ;;
     esac
 }

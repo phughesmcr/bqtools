@@ -1,0 +1,172 @@
+/// Finds a name for everything that needs one, and makes sure that no two have the same.
+namespace decompiler
+
+/// What the names are, and those that can't be given again.
+priv struct Namer {
+    taken: Set<str>
+    /// The number to try next after each name that was taken. A file can give one name to any number of things, and
+    /// each would try all the numbers before its own.
+    next: Map<str, u64> = Map.new()
+}
+
+/// The name with nothing in it that QuakeC doesn't allow, for all but fields.
+priv fn sanitised(name: str) -> str {
+    let clean = spelled(name)
+    if (quakec.RESERVED_WORDS.any { word => word == clean }) { "${clean}_" } else { clean }
+}
+
+/// The name in letters, digits and `_`, and not one that's read as something else: compilers join a class's name to
+/// those of what's in it with `::`.
+priv fn spelled(name: str) -> str {
+    let out = std.bytes.Bytes.new()
+    let is_break = false
+    for c in std.bytes.of_str(name) {
+        if std.text.is_ascii_alnum(c) || c == '_' {
+            if is_break { out.push_str("_") }
+            is_break = false
+            if out.is_empty() && std.text.is_ascii_digit(c) { out.push_str("_") }
+            out.push_byte(c)
+        } else {
+            is_break = !out.is_empty()
+        }
+    }
+    let clean = std.text.from_utf8_lossy(out.into_vec())
+    if (quakec.LATER_WORDS.any { word => word == clean }) { "${clean}_" } else { clean }
+}
+
+/// The name of an array, by that of the whole or of its first element.
+priv fn array_name(name: str) -> str {
+    if name.ends_with("[0]") { name[0..name.len() - 3].clone() } else { name.clone() }
+}
+
+/// The number that this is all of, if it is one.
+priv fn number_in(text: str) -> Option<u64> {
+    if text.is_empty() || !(std.bytes.of_str(text).all { c => std.text.is_ascii_digit(c) }) { return .None }
+    let number: Option<u64> = try std.num.parse_u64(text)
+    number
+}
+
+/// The name, or if something else has it, the same with a number after it.
+priv fn Namer.give(mut n: Namer, name: str) -> str {
+    if n.taken.insert(name.clone()) { return name.clone() }
+    let i = n.next.lookup(name.clone()) ?? 2
+    while !n.taken.insert("${name}_$i") {
+        i += 1
+    }
+    n.next.insert(name.clone(), i + 1)
+    "${name}_$i"
+}
+
+/// Names what all functions can use. `usual` knows what the engine's functions are mostly called, by their numbers.
+fn Names.new(p: progs.Program, l: Layout, usual: i64 -> Option<str>) -> Names {
+    let n = Namer { taken: Set.new() }
+    for at in progs.RESERVED..p.global_count() {
+        if l.parts[at] is .None && (l.is_shared[at] || l.arrays.contains(at)) { let _ = n.give(shared_name(at)) }
+    }
+    let functions: Vec<str> = []
+    let called: Vec<Option<str>> = Vec.filled(p.functions().len(), .None)
+    for i in 0..p.global_defs().len() {
+        if l.declares[i] is .Some(f) && called[f] is .None {
+            called[f] = .Some(p.name(p.global_defs()[i].name))
+        }
+    }
+    for f in 0..p.functions().len() {
+        let function = p.functions()[f]
+        let name = sanitised(if called[f] is .Some(known) { known.clone() } else { p.name(function.name) })
+        if name.is_empty() && function.body is .Builtin(number) && usual(number) is .Some(other) {
+            name = sanitised(other)
+        }
+        if name.is_empty() { name = "function_$f" }
+        functions.push(if f == 0 { "" } else { n.give(name) })
+    }
+    let fields: Vec<str> = []
+    for def in p.field_defs() {
+        // Levels set fields by their names, so those have to stay.
+        let name = spelled(p.name(def.name))
+        // A vector's parts are defined after it, with names that belong to it.
+        fields.push(if fields.is_empty() { "" } else { n.give(if name.is_empty() { "field_${def.at}" } else { name }) })
+    }
+    let globals: Vec<str> = []
+    let named: Map<u64, u64> = Map.new()
+    let by_field: Map<str, u64> = Map.new()
+    // The first is no field, whatever a program calls it.
+    for i in 1..p.field_defs().len() {
+        let name = p.name(p.field_defs()[i].name)
+        if !by_field.contains(name) { by_field.insert(name, i) }
+    }
+    for i in 0..p.global_defs().len() {
+        let def = p.global_defs()[i]
+        // A local gets its name in its function.
+        let is_array = l.arrays.contains(def.at)
+        // The whole of an array and its first element can both have a definition, and one of them is enough.
+        let is_double = is_array && l.parts[def.at] is .Some(part) && part.def != i
+        globals.push(if is_unnamed(p, def.name) || is_outside(p, def) || l.owners[i] is .Some(_) || is_double {
+            ""
+        } else if l.declares[i] is .Some(f) {
+            functions[f].clone()
+        } else if def.kind is .Field && by_field.lookup(p.name(def.name)) is .Some(k)
+            && p.field_defs()[k].at == p.globals()[def.at].to_u64()
+        {
+            named.insert(i, k)
+            fields[k].clone()
+        } else {
+            let given = p.name(def.name)
+            let name = if is_array { sanitised(array_name(given)) } else { sanitised(given) }
+            n.give(if name.is_empty() { "global_${def.at}" } else { name })
+        })
+    }
+    Names { globals, functions, fields, named, all: n.taken }
+}
+
+/// Names a function's variables. One that's called as something else that the function uses gets another name.
+priv fn own_names(p: progs.Program, l: Layout, names: Names, f: u64, lifted: Lifted) -> Vec<str> {
+    let n = Namer { taken: Set.new() }
+    if p.functions()[f].body is .Code(first) {
+        for s in p.statements()[first..l.ends[f]] {
+            for place in s.places() {
+                let .Some(at) = place else { continue }
+                if l.parts[at.to_u64()] is .Some(part) && !names.globals[part.def].is_empty() {
+                    let _ = n.taken.insert(names.globals[part.def].clone())
+                }
+            }
+        }
+    }
+    let own: Vec<str> = []
+    let counts: [u64; 3] = [0, 0, 0]
+    for variable in lifted.variables {
+        let name = if variable.name is .Some(at) { sanitised(p.name(at)) } else { "" }
+        if name.is_empty() {
+            let k: u64 = if variable.is_parameter { 0 } else if variable.at is .Some(_) { 1 } else { 2 }
+            counts[k] += 1
+            name = "${["arg", "var", "held"][k]}${counts[k]}"
+        }
+        // id's compiler lets no parameter have the name of a global, and nothing else does either.
+        if l.maker is .Qcc && names.all.contains(name) { let _ = n.taken.insert(name.clone()) }
+        own.push(n.give(name))
+    }
+    own
+}
+
+/// The path of a source file, from the folder that all go in. Nothing in a program can put a file anywhere else.
+priv fn safe_path(name: str) -> str {
+    let parts: Vec<str> = []
+    for piece in name.replace("\\", "/").split("/") {
+        let clean = std.bytes.Bytes.new()
+        for c in std.bytes.of_str(piece) {
+            clean.push_byte(if std.text.is_ascii_alnum(c) || c == '_' || c == '-' || c == '.' { c } else { '_' })
+        }
+        let part = std.text.from_utf8_lossy(clean.into_vec())
+        // `..` and `.` are left out, and a drive's letter becomes a folder's name.
+        if (std.bytes.of_str(part).any { c => c != '.' }) { parts.push(part) }
+    }
+    if parts.is_empty() { return "progs.qc" }
+    let last = parts.len() - 1
+    // A folder has no point in its name, and a file has one, so no file can be where a folder has to be.
+    for i in 0..last {
+        parts[i] = parts[i].replace(".", "_")
+    }
+    if !parts[last].contains(".") || std.text.ascii_lower_str(parts[last]) == "progs.src" {
+        parts[last] = "${parts[last]}.qc"
+    }
+    std.text.join(parts, "/")
+}

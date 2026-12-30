@@ -82,11 +82,11 @@ for archive in bqtools-*"$version"*; do
         for icon in icon.icns Assets.car; do
             [ -s "$work/$name/bqtools.app/Contents/Resources/$icon" ] || fail "$name has no icon ($icon)"
         done
-        says_version "$work/$name/bqtools.app/Contents/MacOS/bqwindow"
+        says_version "$work/$name/bqtools.app/Contents/MacOS/bqplay"
         has_horde "$work/$name/bqtools.app/Contents/Resources/horde"
         ;;
     bqtools-game-*)
-        says_version "$work/$name/bin/bqwindow"
+        says_version "$work/$name/bin/bqplay"
         has_horde "$work/$name/share/bqtools/games/horde"
         ;;
     bqtools-cli-*)

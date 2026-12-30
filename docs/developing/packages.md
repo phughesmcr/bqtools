@@ -14,7 +14,7 @@ What each package is for. They're in [pkg/](../../pkg/), and each has a README w
 | [qc2b](../../pkg/qc2b/README.md) | Turns QuakeC into a game in Blood |
 | [progs](../../pkg/progs/README.md) | Reads, checks and writes compiled programs |
 | [qcvm](../../pkg/qcvm/README.md) | Runs them: the virtual machine |
-| [recover](../../pkg/recover/README.md) | Turns a program back into QuakeC, and compares two programs |
+| [decompiler](../../pkg/decompiler/README.md) | Turns a program back into QuakeC, and compares two programs |
 | [qc](../../pkg/qc/README.md) | Stands in for the engine when a game in Blood is tested |
 
 ## Levels
@@ -49,11 +49,11 @@ What each package is for. They're in [pkg/](../../pkg/), and each has a README w
 |---|---|
 | [scene](../../pkg/scene/README.md) | Has all that a player sees in a level, at any time between two frames |
 | [render](../../pkg/render/README.md) | Draws a level in software, on every core |
-| [strokes](../../pkg/strokes/README.md) | Prepares the same picture for any graphics card |
+| [drawcalls](../../pkg/drawcalls/README.md) | Prepares the same picture for any graphics card |
 | [metal](../../pkg/metal/README.md) | Draws with the graphics card of a Mac, with Metal |
-| [reel](../../pkg/reel/README.md) | Has the steps and the shaders for OpenGL ES 3 and WebGL 2 |
+| [glcommon](../../pkg/glcommon/README.md) | Has the steps and the shaders for OpenGL ES 3 and WebGL 2 |
 | [gles](../../pkg/gles/README.md) | Draws with a graphics card on Linux, with OpenGL ES 3 |
-| [chart](../../pkg/chart/README.md) | Has the plan of a level, seen from above |
+| [automap](../../pkg/automap/README.md) | Has the plan of a level, seen from above |
 | [sheets](../../pkg/sheets/README.md) | Puts a game's own pictures and letters over the view, as in its bar and its menus |
 | [lettering](../../pkg/lettering/README.md) | Keeps the letters of a game's font in text, and the messages that show for a while |
 | [models](../../pkg/models/README.md) | Reads monsters, items and sprites |
@@ -77,8 +77,8 @@ What each package is for. They're in [pkg/](../../pkg/), and each has a README w
 | [qw](../../pkg/qw/README.md) | The messages of QuakeWorld, and a player's side of the connection |
 | [nq](../../pkg/nq/README.md) | The connection of Quake's own protocol, and a player's side of it |
 | [net](../../pkg/net/README.md) | The server's side of the connections in both protocols, and a search for games to join |
-| [serve](../../pkg/serve/README.md) | Opens a game to players on other machines, in both protocols |
-| [visit](../../pkg/visit/README.md) | Joins such a game, or plays a recording of one, for any screen |
+| [netserver](../../pkg/netserver/README.md) | Opens a game to players on other machines, in both protocols |
+| [netclient](../../pkg/netclient/README.md) | Joins such a game, or plays a recording of one, for any screen |
 | [movement](../../pkg/movement/README.md) | Moves a QuakeWorld player, the same way on both sides |
 | [demo](../../pkg/demo/README.md) | Reads and writes recorded games |
 
@@ -89,14 +89,14 @@ What each package is for. They're in [pkg/](../../pkg/), and each has a README w
 | [input](../../pkg/input/README.md) | Holds the mouse in the window and measures how far it moves, and says where each letter is on the keyboard |
 | [keys](../../pkg/keys/README.md) | Has what a key is called on any screen, and knows which are down |
 | [gamepad](../../pkg/gamepad/README.md) | Reads gamepads, and shakes them |
-| [grip](../../pkg/grip/README.md) | What a gamepad's buttons and sticks do in a game |
+| [padcontrols](../../pkg/padcontrols/README.md) | What a gamepad's buttons and sticks do in a game |
 
 ## Files
 
 | | |
 |---|---|
 | [disk](../../pkg/disk/README.md) | Finds, reads and saves a game's files, also in PAK and ZIP archives |
-| [shelf](../../pkg/shelf/README.md) | Finds the Quake, the mods and the levels on a computer |
+| [installs](../../pkg/installs/README.md) | Finds the Quake, the mods and the levels on a computer |
 | [tool](../../pkg/tool/README.md) | What our tools for the command line share |
 | [mapping](../../pkg/mapping/README.md) | What those of them for levels share, such as the options of older tools |
 | [wad](../../pkg/wad/README.md) | Reads and writes WAD files |
@@ -104,10 +104,10 @@ What each package is for. They're in [pkg/](../../pkg/), and each has a README w
 | [pictures](../../pkg/pictures/README.md) | Reads TGA, PCX, PNG and JPEG |
 | [words](../../pkg/words/README.md) | Splits text into words and numbers, as the engines do, and reads the marks that colour its letters |
 | [vec](../../pkg/vec/README.md) | Points, directions and angles, rounded as the engines do |
-| [sums](../../pkg/sums/README.md) | The checksums by which engines compare files |
-| [loader](../../pkg/loader/README.md) | Finds the system's libraries for the packages that call them |
+| [checksum](../../pkg/checksum/README.md) | The checksums by which engines compare files |
+| [dynlib](../../pkg/dynlib/README.md) | Finds the system's libraries for the packages that call them |
 | [slot](../../pkg/slot/README.md) | Changes what lies in an `Option`, without a copy of it |
-| [damage](../../pkg/damage/README.md) | Damages files at random, for tests |
+| [corrupt](../../pkg/corrupt/README.md) | Damages files at random, for tests |
 | [answers](../../pkg/answers/README.md) | Has what FTEQW, fteqcc and ericw-tools make of our own QuakeC and maps, for tests |
 
 ## Rules

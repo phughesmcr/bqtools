@@ -11,7 +11,7 @@ What bqcvm does with a program for Quake's virtual machine, such as a mod's `pro
 | `bqcvm info FILE` | Sizes, and which engine the program is for |
 | `bqcvm dis FILE [FUNCTION]` | Lists the code |
 | `bqcvm decompile FILE [-o FOLDER]` | Turns it [back into QuakeC](#back-into-quakec) |
-| `bqcvm run FILE FUNCTION [ARG...]` | Calls one function, and shows what it returned, if it returns anything. A program doesn't record the type, so that's [worked out](../../pkg/recover/README.md) from how the program uses the value. An argument is a number, a vector such as `"'1 2 3'"`, or text, as the parameter has it. A function or a field is given by its name or its number |
+| `bqcvm run FILE FUNCTION [ARG...]` | Calls one function, and shows what it returned, if it returns anything. A program doesn't record the type, so that's [worked out](../../pkg/decompiler/README.md) from how the program uses the value. An argument is a number, a vector such as `"'1 2 3'"`, or text, as the parameter has it. A function or a field is given by its name or its number |
 | `bqcvm run --trace FILE FUNCTION [ARG...]` | Does the same, and [shows each statement](#a-trace) before it runs |
 | `bqcvm debug FILE FUNCTION [ARG...]` | Calls one function, and [stops in it](#stop-in-a-function) to look around |
 
@@ -87,7 +87,7 @@ Compiled again, 2 do the same, 2 of them with the same instructions
 
 It compiles that again as `bqcc` would, compares the two, and names each function that isn't the same. In Quake 1.06 all are the same. Without `-o`, the folder is in the current one and has the program's name. If any of the files is there already, it writes nothing.
 
-Comments are gone, and so are the names of constants and frames. [recover](../../pkg/recover/README.md#what-it-cant-know) says what else can't be known.
+Comments are gone, and so are the names of constants and frames. [decompiler](../../pkg/decompiler/README.md#what-it-cant-know) says what else can't be known.
 
 ## A trace
 

@@ -1,6 +1,6 @@
 # midi
 
-Plays music that is written as notes, as in the MIDI files of old games, with the system's synthesiser. [bqwindow](../../apps/bqwindow/README.md) plays the music of Hexen II with it. It only works on a Mac.
+Plays music that is written as notes, as in the MIDI files of old games, with the system's synthesiser. [bqplay](../../apps/bqplay/README.md) plays the music of Hexen II with it. It only works on a Mac.
 
 ```text
 provide { midi.Live } {

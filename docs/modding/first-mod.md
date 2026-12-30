@@ -63,10 +63,10 @@ The warnings are about id's own code, and harmless. In the editor, any brush can
 ## 4. Play it
 
 ```bash
-./bqwindow -basedir ~/quake -game hop +map hop
+./bqplay -basedir ~/quake -game hop +map hop
 ```
 
-Walk onto the pad, and keep going. Other engines take the same words, but for the `./bqwindow`.
+Walk onto the pad, and keep going. Other engines take the same words, but for the `./bqplay`.
 
 ## 5. Hand it out
 

@@ -46,8 +46,8 @@ If a line says that a WAD or a texture is missing, those walls will be chequered
 ## 3. Play it
 
 ```bash
-./bqwindow arena.bsp                          # with Quake
-./bqwindow arena.bsp --live examples/horde    # without, with the code of horde
+./bqplay arena.bsp                          # with Quake
+./bqplay arena.bsp --live examples/horde    # without, with the code of horde
 ```
 
 The game's console, on the key left of 1, has commands that [show what's in a level](looking.md#in-the-game), such as `r_showbboxes 1`.
@@ -77,7 +77,7 @@ Engines look for levels in the folder `maps` of the game or of a mod, and `map a
 ```bash
 mkdir -p ~/.quake/arena/maps
 cp arena.bsp arena.lit ~/.quake/arena/maps
-./bqwindow -game arena +map arena
+./bqplay -game arena +map arena
 ```
 
 [Make your first mod](../modding/first-mod.md) goes on from here: with textures of your own, game code, and an archive for players.

@@ -1,0 +1,571 @@
+/// A connection to a game on another machine: asks to be let in, hears what happens there, and says what the player
+/// does.
+///
+/// Packets go in and come out as bytes, and all times are in seconds by the clock on the wall. So a test needs no
+/// network.
+///
+/// Nobody can tell from an address which kind of server is there. So this asks both ways, QuakeWorld's first, and stays
+/// with the first one that lets the player in. Once a QuakeWorld server has answered, Quake's own way has to wait until
+/// that one has failed.
+namespace netclient
+
+pub struct Link {
+    /// Where the server is, as the player typed it.
+    priv place: protocol.Place
+    /// What it takes to get in there, or nothing.
+    priv password: str
+    /// A file that came from this server before, and that the server has refused since.
+    priv outdated: Option<str> = .None
+    priv stage: Stage = .Looking { is_looked_up: false }
+    /// The ways that weren't taken. Their servers may still let the player in, who then stands around there for a
+    /// minute unless somebody says goodbye.
+    priv spare_qw: Vec<QwLink> = []
+    priv spare_quake: Option<QuakeLink> = .None
+    /// The goodbyes.
+    priv letters: Vec<protocol.Letter> = []
+    /// When it last let time pass, and when it last said what the player does.
+    priv ticked: f64 = 0.0
+    priv acted: f64 = 0.0
+    /// For how long nothing has come from the server.
+    priv silence: f64 = 0.0
+    /// The things of the last snapshot that came in, which may still have to wait before it shows.
+    priv things: Vec<qcserver.Thing> = []
+    priv queue: Queue = Queue {}
+    /// The files that have come, and what the next level still waits for.
+    priv files: Vec<(str, Option<Vec<u8>>)> = []
+    priv supplies: Option<Supplies> = .None
+    priv lag: Lag = Lag {}
+    /// Whether the keys to fire and to jump were down at the last step. For whoever watches, only a new stroke counts.
+    priv was_firing: bool = false
+    priv was_jumping: bool = false
+}
+
+/// How far the player has got.
+priv enum Stage {
+    /// Nobody knows the server's address yet. `is_looked_up` says whether somebody is at it.
+    Looking { is_looked_up: bool }
+    /// It asks in all of these ways, of which there's at least one. It has waited so many seconds in all.
+    Asking { qw_links: Vec<QwLink>, quake: Option<QuakeLink>, waited: f64 }
+    /// A QuakeWorld server has let the player in, or one of Quake's own kind.
+    Qw(QwLink)
+    Quake(QuakeLink)
+}
+
+/// Who the player is.
+pub struct Who {
+    pub name: str
+    /// The shirt in the upper four bits, and the trousers in the lower.
+    pub colours: u8
+    /// What else there is to say, such as a team.
+    pub info: words.Info = words.Info {}
+    /// Whether the player only comes to watch.
+    pub watches: bool = false
+    /// The class, for whoever has Hexen II, who can only join that.
+    pub class: Option<qcserver.Class> = .None
+}
+
+fn Who.shirt(who: Who) -> u8 { who.colours >> 4 }
+
+fn Who.trousers(who: Who) -> u8 { who.colours & 15 }
+
+/// What a QuakeWorld server wants to know of the player's files. It tells everyone about a player whose models differ
+/// from its own, or who doesn't say.
+pub struct OwnFiles {
+    /// `qw.level_checksum` of the level.
+    pub level: u32 = 0
+    /// `checksum.crc16` of the models that players have, by the name that goes with it.
+    pub models: Vec<(Vec<u8>, u32)> = []
+}
+
+/// The keys that went down with a step.
+@derive(Copy)
+pub struct Strokes {
+    pub fires: bool
+    pub jumps: bool
+}
+
+/// What a level needs before the player can go there.
+priv struct Supplies {
+    level: FarLevel
+    /// The files to ask for, the next one last.
+    wanted: Vec<str>
+    /// The one that's on its way.
+    asked: Option<str> = .None
+}
+
+/// How long a QuakeWorld server has to answer before this asks for the other kind too, in seconds. FTEQW's servers know
+/// both, and QuakeWorld's is the better one to play with.
+priv const PATIENCE: f64 = 0.4
+
+/// How much of that can pass at once. While this machine is busy, as when it opens its window, no answer can come in.
+priv const LONGEST_WAIT: f64 = 0.1
+
+/// How often to listen for packets, in seconds.
+priv const LISTENS_EVERY: f64 = 0.004
+
+pub fn Link.new(place: protocol.Place, password: str) -> Link {
+    Link { place: place.clone(), password: password.clone() }
+}
+
+/// Where the server is, as the player typed it.
+pub fn Link.place(l: Link) -> protocol.Place { l.place.clone() }
+
+/// The file that's here from this server but isn't the server's any more, if the player knows of one.
+pub fn Link.outdated(l: Link) -> Option<str> { l.outdated.clone() }
+
+pub fn Link.set_outdated(mut l: Link, path: Option<str>) { l.outdated = path.clone() }
+
+/// Whether nobody knows the address yet.
+pub fn Link.is_looking(l: Link) -> bool { l.stage is .Looking }
+
+/// Whether somebody has to look it up now. That's so once.
+pub fn Link.wants_address(mut l: Link) -> bool {
+    if !(l.stage is .Looking { is_looked_up: false }) { return false }
+    l.stage = .Looking { is_looked_up: true }
+    true
+}
+
+/// Asks at `address`, whose port counts only if the player gave one.
+pub fn Link.ask(mut l: Link, address: std.sys.SocketAddr, who: Who, weapons: WeaponCodes, now: f64) {
+    // Any number will do that no other game on this machine has.
+    let number = (protocol.nanoseconds(now) / 1000 & 0xffff).to_u16()
+    // Our own servers answer both kinds at Quake's port.
+    let ports: Vec<u16> = if l.place.port is .Some(port) { [port] } else { [qw.PORT, nq.PORT] }
+    // Quake's own protocol has no way to watch, and no words for Hexen II.
+    let quake: Option<QuakeLink> = if who.watches || who.class is .Some(_) {
+        .None
+    } else {
+        .Some(QuakeLink.new(address.with_port(l.place.port ?? nq.PORT), l.password, weapons))
+    }
+    l.stage = .Asking {
+        qw_links: [QwLink.new(address.with_port(port), number, who, l.password) for port in ports]
+        quake
+        waited: 0.0
+    }
+}
+
+/// Does something with every connection to a QuakeWorld server that's open.
+priv fn Link.each_qw(mut l: Link, work: (mut QwLink) -> ()) {
+    match move l.stage {
+        .Asking { qw_links, quake, waited } => {
+            for way in mut qw_links { work(mut way) }
+            l.stage = .Asking { qw_links, quake, waited }
+        }
+        .Qw(way) => {
+            work(mut way)
+            l.stage = .Qw(way)
+        }
+        other => l.stage = other
+    }
+}
+
+/// The same with the one to a server of Quake's own kind.
+priv fn Link.each_quake(mut l: Link, work: (mut QuakeLink) -> ()) {
+    match move l.stage {
+        .Asking { qw_links, quake, waited } => {
+            slot.change(mut quake) { mut way => work(mut way) }
+            l.stage = .Asking { qw_links, quake, waited }
+        }
+        .Quake(way) => {
+            work(mut way)
+            l.stage = .Quake(way)
+        }
+        other => l.stage = other
+    }
+}
+
+/// The connection to the QuakeWorld server that has let the player in.
+priv fn Link.qw(l: Link) -> Option<view QwLink> { if l.stage is .Qw(way) { .Some(way) } else { .None } }
+
+/// Takes a packet that came in from the network.
+pub fn Link.receive(mut l: Link, from: std.sys.SocketAddr, packet: [u8], now: f64) {
+    l.each_qw { mut way => way.receive(from, packet, now) }
+    l.each_quake { mut way => way.receive(from, packet, now) }
+    for way in mut l.spare_qw { way.receive(from, packet, now) }
+    slot.change(mut l.spare_quake) { mut way => way.receive(from, packet, now) }
+    l.leave_spares()
+    l.take_in(now)
+    if l.address() == .Some(from) { l.silence = 0.0 }
+}
+
+/// Lets time pass: asks again, sends again what got lost, or finds that nobody is there any more.
+pub fn Link.tick(mut l: Link, now: f64) {
+    let passed = std.num.min(now - l.ticked, LONGEST_WAIT)
+    l.ticked = now
+    l.silence += passed
+    match move l.stage {
+        .Asking { qw_links, quake, waited } => {
+            waited += passed
+            if waited >= PATIENCE && !(qw_links.any { way => way.has_answer() }) {
+                slot.change(mut quake) { mut way => way.tick(now) }
+            }
+            l.stage = .Asking { qw_links, quake, waited }
+        }
+        .Quake(way) => {
+            way.tick(now)
+            l.stage = .Quake(way)
+        }
+        other => l.stage = other
+    }
+    l.take_in(now)
+}
+
+/// Goes through what the server has said since the last call.
+priv fn Link.take_in(mut l: Link, now: f64) {
+    l.choose()
+    let told: Vec<Told> = []
+    l.each_qw { mut way => told.append_move(std.mem.take(mut way.told)) }
+    if !l.has_quake_in_hand() { l.each_quake { mut way => told.append_move(std.mem.take(mut way.told)) } }
+    let rest: Vec<Told> = []
+    for one in move told {
+        match one {
+            .Snapshot(snapshot) => {
+                l.lag.hear(snapshot.view.time, now)
+                l.things = snapshot.view.things.clone()
+            }
+            .Level(_) => {
+                l.lag.forget()
+                l.things.clear()
+                l.supplies = .None
+            }
+            .Over => l.supplies = .None
+            .Signon | .File | .Rules | .Command => {}
+        }
+        match move one {
+            .File { path, bytes } => l.files.push((path, bytes))
+            other => rest.push(other)
+        }
+    }
+    l.hold(rest)
+}
+
+/// Lets what the server has said wait until its time comes.
+pub fn Link.hold(mut l: Link, move told: Vec<Told>) {
+    l.queue.add(told)
+    // While a level loads, nothing gets out. Nobody but an attacker says so much meanwhile.
+    if l.queue.size > MOST_QUEUED {
+        l.queue = Queue {}
+        l.queue.add([.Over(.Overrun)])
+        // The end mustn't wait for files.
+        l.supplies = .None
+    }
+}
+
+/// How much of what the server says can wait, by `Told.cost`. With 200 things in sight and 20 packets a second, it
+/// takes a minute to get there.
+priv const MOST_QUEUED: u64 = 32_000_000
+
+/// Stays with the first server that lets the player in, but with one of Quake's own kind only if no QuakeWorld server
+/// is about to. Before that, it closes the ways that lead nowhere, but for the last one, which says so.
+priv fn Link.choose(mut l: Link) {
+    let (qw_links, quake, waited) = match move l.stage {
+        .Asking { qw_links, quake, waited } => (qw_links, quake, waited)
+        other => return l.stage = other
+    }
+    if qw_links.find_index({ way => way.is_in }) is .Some(i) && move (try qw_links.swap_remove(i)) is .Ok(way) {
+        let taken = way.address()
+        l.stage = .Qw(way)
+        return l.spare(qw_links, quake, taken)
+    }
+    let may_come = qw_links.any { way => way.has_answer() && !has_no_answer(way.told) }
+    match move quake {
+        .Some(way) if way.is_in && !may_come => {
+            let taken = way.address()
+            l.stage = .Quake(way)
+            return l.spare(qw_links, .None, taken)
+        }
+        other => quake = other
+    }
+    let has_open_quake = quake is .Some(way) && !has_no_answer(way.told)
+    if has_open_quake || qw_links.any({ way => !has_no_answer(way.told) }) {
+        qw_links.retain { way => !has_no_answer(way.told) }
+        if !has_open_quake { quake = .None }
+    } else if !qw_links.is_empty() {
+        qw_links.truncate(1)
+        quake = .None
+    }
+    l.stage = .Asking { qw_links, quake, waited }
+}
+
+/// Whether a server of Quake's own kind has let the player in, but a QuakeWorld server has answered too. Until that
+/// one lets the player in or fails, nothing goes in or out there. FTEQW's servers know both, and whoever goes on with
+/// the one after having asked for the other would lose both.
+priv fn Link.has_quake_in_hand(l: Link) -> bool {
+    l.stage is .Asking { quake: .Some(way), .. } && way.is_in
+}
+
+/// Takes note of the ways that aren't taken. If it's the same server, it knows by itself that the player has come in
+/// the other way, and a goodbye would end that one.
+priv fn Link.spare(
+    mut l: Link, move qw_links: Vec<QwLink>, move quake: Option<QuakeLink>, taken: std.sys.SocketAddr
+) {
+    qw_links.retain { way => way.address() != taken }
+    l.spare_qw = qw_links
+    if quake is .Some(way) && way.address() == taken { quake = .None }
+    l.spare_quake = quake
+    l.leave_spares()
+}
+
+/// Says goodbye wherever the player has come in on a way that isn't taken.
+priv fn Link.leave_spares(mut l: Link) {
+    for way in mut l.spare_qw {
+        // It asks no more.
+        let _ = way.take_letters()
+        if way.is_in {
+            way.leave()
+            l.letters.append_move(way.take_letters())
+        }
+    }
+    l.spare_qw.retain { way => !way.is_in }
+    let quake = l.spare_quake.take() ?? return
+    if !quake.is_in { return l.spare_quake = .Some(quake) }
+    quake.leave()
+    l.letters.append_move(quake.take_letters())
+}
+
+priv fn has_no_answer(told: [Told]) -> bool { told.any { one => one is .Over(.NoAnswer) } }
+
+/// Whether a QuakeWorld server has let the player in. Only such a one can give files.
+pub fn Link.is_quakeworld(l: Link) -> bool { l.qw() is .Some(_) }
+
+/// The address of the server that has let the player in.
+pub fn Link.address(l: Link) -> Option<std.sys.SocketAddr> {
+    match l.stage {
+        .Looking | .Asking => .None
+        .Qw(way) => .Some(way.address())
+        .Quake(way) => .Some(way.address())
+    }
+}
+
+/// For how many seconds nothing has come from the server that the player is on, not even that nothing happens there.
+/// While this machine is busy, that doesn't count in full.
+pub fn Link.silent_for(l: Link) -> f64 { if l.address() is .Some(_) { l.silence } else { 0.0 } }
+
+/// The next thing that's due by now. While the level waits for its files, that's nothing.
+pub fn Link.take_due(mut l: Link, now: f64) -> Option<Due> {
+    if l.is_waiting() { .None } else { l.queue.next(l.lag.time(now)) }
+}
+
+/// Whether the server has gone on to another level, so that what it said before doesn't count any more.
+pub fn Link.has_next_level(l: Link) -> bool { l.queue.has_level() }
+
+/// Whether there's time for a file that the level can do without.
+pub fn Link.is_at_leisure(l: Link) -> bool { l.qw() is .Some(way) && way.is_at_leisure() }
+
+/// Asks for a file, and says whether it did.
+pub fn Link.fetch(mut l: Link, path: str) -> bool {
+    let has_asked = false
+    l.each_qw { mut way => has_asked = way.fetch(path) }
+    has_asked
+}
+
+/// The files that have come for the level that goes on, each with what's in it, if the server gives it.
+pub fn Link.take_files(mut l: Link) -> Vec<(str, Option<Vec<u8>>)> { std.mem.take(mut l.files) }
+
+/// Holds up all that the server says until these files have come, which `level` needs. The last one is asked for first.
+pub fn Link.wait_for(mut l: Link, move level: FarLevel, move wanted: Vec<str>) {
+    l.supplies = .Some(Supplies { level, wanted })
+}
+
+/// Whether a level waits for its files.
+pub fn Link.is_waiting(l: Link) -> bool { l.supplies is .Some(_) }
+
+/// The file that's on its way for the level that waits.
+pub fn Link.awaited(l: Link) -> Option<str> { l.supplies?.asked.clone() }
+
+/// The program that the server counts on in the level that waits.
+pub fn Link.awaited_program(l: Link) -> Option<qw.ServedProgram> { l.supplies?.level.program }
+
+/// The file that was on its way for the level, if it has come, and what's in it, if the server gives it.
+pub fn Link.take_supply(mut l: Link) -> Option<(str, Option<Vec<u8>>)> {
+    let supplies = l.supplies.take()?
+    let found: Option<(str, Option<Vec<u8>>)> = .None
+    for (path, bytes) in move l.take_files() {
+        if supplies.asked is .Some(asked) && asked == path {
+            supplies.asked = .None
+            found = .Some((path, bytes))
+        }
+    }
+    l.supplies = .Some(supplies)
+    found
+}
+
+/// Goes on without a file that the level needs. If that's the level itself, there's no use for the rest.
+pub fn Link.do_without(mut l: Link, path: str) {
+    slot.change(mut l.supplies) { mut supplies =>
+        if path == "maps/${supplies.level.map}.bsp" { supplies.wanted.clear() }
+    }
+}
+
+/// Goes on without all that hasn't come yet.
+pub fn Link.do_without_the_rest(mut l: Link) { slot.change(mut l.supplies) { mut supplies => supplies.wanted.clear() } }
+
+/// Asks for the next file that the level needs, unless one is on its way. If there's none left, the wait is over, and
+/// this returns the level.
+pub fn Link.ask_for_next(mut l: Link) -> Option<FarLevel> {
+    let supplies = l.supplies.take()?
+    while supplies.asked is .None {
+        let .Ok(path) = try supplies.wanted.pop() else { return .Some(supplies.level) }
+        let has_asked = if path == qw.PROGRAM && supplies.level.program is .Some(program) {
+            l.fetch_program(program)
+        } else {
+            l.fetch(path)
+        }
+        if has_asked { supplies.asked = .Some(path) }
+    }
+    l.supplies = .Some(supplies)
+    .None
+}
+
+/// Asks for the program that the server counts on, in the same way as for a file.
+priv fn Link.fetch_program(mut l: Link, program: qw.ServedProgram) -> bool {
+    let has_asked = false
+    l.each_qw { mut way => has_asked = way.fetch_program(program) }
+    has_asked
+}
+
+/// How many percent of the file on its way have come.
+pub fn Link.percent(l: Link) -> u8 { if l.qw() is .Some(way) { way.percent() } else { 0 } }
+
+/// When to look again whether something has come in, as nothing else tells.
+pub fn Link.next_change(l: Link) -> f64 { l.ticked + LISTENS_EVERY }
+
+/// Whether it's time to say what the player does.
+pub fn Link.is_due(l: Link, now: f64) -> bool {
+    match l.stage {
+        .Looking => false
+        // Servers of Quake's own kind hear nothing from the player before the level.
+        .Asking { qw_links, .. } => qw_links.any { way => way.is_due(now) }
+        .Qw(way) => way.is_due(now)
+        .Quake(way) => way.is_due(now)
+    }
+}
+
+/// How long ago it said what the player does.
+pub fn Link.idle_for(l: Link, now: f64) -> f64 { now - l.acted }
+
+/// The things that the server saw last. They may not show yet.
+pub fn Link.things(l: Link) -> [qcserver.Thing] { l.things.view_of() }
+
+/// Says what the player does from now on.
+pub fn Link.act(mut l: Link, input: qcserver.Input, now: f64) needs { movement.Space } {
+    l.acted = now
+    l.each_qw { mut way => way.act(input, now) }
+    l.each_quake { mut way => if way.is_playing { way.act(input, now) } }
+    l.take_in(now)
+}
+
+/// Goes on with joining, once the player's machine is as far as the server has said.
+pub fn Link.answer(mut l: Link, step: u8, who: Who, files: OwnFiles) {
+    l.each_qw { mut way => way.answer(files) }
+    l.each_quake { mut way => way.answer(step, who) }
+}
+
+/// Has the server run a command.
+pub fn Link.command(mut l: Link, text: [u8]) {
+    l.each_qw { mut way => way.command(text) }
+    l.each_quake { mut way => way.command(text) }
+}
+
+/// Says whether the other half of the server's program runs here.
+pub fn Link.run_program(mut l: Link, runs: bool) { l.each_qw { mut way => way.run_program(runs) } }
+
+/// Has the server's program hear what the one on this machine asks. Quake's own servers have nobody to hear it.
+pub fn Link.plead(mut l: Link, plea: protocol.Plea) {
+    l.each_qw { mut way => way.plead(plea) }
+}
+
+/// Tells the server who the player is by now.
+pub fn Link.introduce(mut l: Link, who: Who) {
+    l.each_qw { mut way => way.introduce(who) }
+    l.each_quake { mut way => way.introduce(who) }
+}
+
+/// Tells the server one more thing about the player, or takes it back if `value` is empty.
+pub fn Link.say(mut l: Link, name: [u8], value: [u8]) {
+    l.each_qw { mut way => way.say(name, value) }
+    l.each_quake { mut way => way.say(name, value) }
+}
+
+/// Asks how long everyone's packets take, if it's been a while.
+pub fn Link.ask_pings(mut l: Link, now: f64) {
+    l.each_qw { mut way => way.ask_pings(now) }
+    l.each_quake { mut way => way.ask_pings(now) }
+}
+
+/// The player's own body at this moment, if this machine knows better than the last snapshot.
+pub fn Link.body_at(mut l: Link, angles: vec.Vec3, now: f64) -> Option<movement.Body> needs { movement.Space } {
+    let body: Option<movement.Body> = .None
+    l.each_qw { mut way => body = way.body_at(angles, now) }
+    l.each_quake { mut way => body = way.body_at(angles, now) }
+    body
+}
+
+/// How far below and above its origin that body reaches, if the server says so.
+pub fn Link.reach(l: Link) -> Option<(f32, f32)> {
+    let way = l.qw()?.listener.rules.classic?
+    .Some((way.low, way.high))
+}
+
+/// How high the eyes are above that body.
+pub fn Link.eye_height(l: Link) -> f32 {
+    match l.stage {
+        .Looking | .Asking => 0.0
+        .Qw(way) => way.listener.eye_height()
+        .Quake(way) => way.eye_height()
+    }
+}
+
+/// Whether the player only watches the game there.
+pub fn Link.is_spectator(l: Link) -> bool { l.qw() is .Some(way) && way.listener.is_spectator }
+
+/// Whether somebody who watches sees through a player's eyes.
+pub fn Link.is_following(l: Link) -> bool { l.qw() is .Some(way) && way.listener.followed() is .Some(_) }
+
+/// Sees through the eyes of the next player, or of the one with this name or number. It returns whose eyes those are,
+/// or none if there's nobody like that.
+pub fn Link.look_through(mut l: Link, whom: str) -> Option<str> {
+    let name: Option<str> = .None
+    l.each_qw { mut way => name = way.look_through(whom) }
+    name
+}
+
+/// Has somebody who watches fly again, from where those eyes were.
+pub fn Link.let_go(mut l: Link) { if l.is_following() { l.each_qw { mut way => way.follow(.None) } } }
+
+/// Takes note of the keys to fire and to jump. It returns which of them has just gone down.
+pub fn Link.strokes(mut l: Link, input: qcserver.Input) -> Strokes {
+    Strokes {
+        fires: !std.mem.replace(mut l.was_firing, input.fire) && input.fire
+        jumps: !std.mem.replace(mut l.was_jumping, input.jump) && input.jump
+    }
+}
+
+/// Says goodbye.
+pub fn Link.leave(mut l: Link) {
+    let letters: Vec<protocol.Letter> = []
+    l.each_qw { mut way =>
+        way.leave()
+        letters.append_move(way.take_letters())
+    }
+    l.each_quake { mut way =>
+        way.leave()
+        letters.append_move(way.take_letters())
+    }
+    l.letters.append_move(letters)
+}
+
+/// What to send since the last call.
+pub fn Link.take_letters(mut l: Link) -> Vec<protocol.Letter> {
+    let letters = std.mem.take(mut l.letters)
+    l.each_qw { mut way => letters.append_move(way.take_letters()) }
+    if !l.has_quake_in_hand() { l.each_quake { mut way => letters.append_move(way.take_letters()) } }
+    letters
+}
+
+/// These packets as letters to one address.
+priv fn letters_to(to: std.sys.SocketAddr, move packets: Vec<Vec<u8>>) -> Vec<protocol.Letter> {
+    let letters: Vec<protocol.Letter> = []
+    for bytes in move packets { letters.push(protocol.Letter { to, bytes }) }
+    letters
+}

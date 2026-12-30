@@ -29,7 +29,7 @@ For the network, two players and the server took down one game while it ran, in 
 - `wire/qw.wire` is a `.qwd` in QuakeWorld's, 7 KB.
 - `wire/game.wire` is an `.mvd`, 4 KB, by FTEQW's `mvdrecord`.
 
-The tests read each with [visit](../visit/README.md), and look for what `wire.txt` says: places, speeds, health, sounds, messages, names and frags.
+The tests read each with [netclient](../netclient/README.md), and look for what `wire.txt` says: places, speeds, health, sounds, messages, names and frags.
 
 ## Where they differ
 

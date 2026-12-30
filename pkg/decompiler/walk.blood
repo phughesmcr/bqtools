@@ -1,0 +1,433 @@
+/// Goes through a function of both programs at once, from one thing that others can notice to the next: a call, a field
+/// that gets a value, a jump that depends on something, a return. Each time, both have to do the same with the same
+/// values. How they work those out, and where they keep them, makes no difference.
+namespace decompiler
+
+/// Where one side is, and what it has worked out.
+struct State {
+    at: u64
+    words: Map<u64, u64> = Map.new()
+    globals: Map<u64, u64> = Map.new()
+    /// What the cases of a `switch` are compared with, and how.
+    subject: Vec<u64> = []
+    equal: progs.Opcode = .EqF
+    /// Whether several ways led to somewhere since the last thing that others can notice.
+    is_joined: bool = false
+    /// Where that was, or else where it started from, and what the words had in them.
+    from: Option<Place> = .None
+    /// Whether it's known already that several ways lead to where it is.
+    is_met: bool = false
+}
+
+priv struct Place {
+    at: u64
+    words: Map<u64, u64>
+    globals: Map<u64, u64>
+}
+
+fn State.place(s: State) -> Place { Place { at: s.at, words: s.words.clone(), globals: s.globals.clone() } }
+
+priv fn State.twin(s: State) -> State {
+    State {
+        at: s.at,
+        words: s.words.clone(),
+        globals: s.globals.clone(),
+        subject: s.subject.clone(),
+        equal: s.equal,
+        is_joined: s.is_joined,
+    }
+}
+
+struct Walker {
+    sides: view [Side]
+    /// The first program's, which says what its functions can change. To reach it through its side would copy it.
+    l: view Layout
+    codes: [Code; 2]
+    nodes: Vec<Node> = []
+    /// What's been compared already.
+    known: Map<(u64, u64), bool> = Map.new()
+    /// The nodes of words that a function hasn't written yet, and of globals since the last call.
+    first_words: Map<(u64, u64), u64> = Map.new()
+    shared: Map<u64, u64> = Map.new()
+    now: u64 = 0
+    /// How much has been compared where ways met.
+    compared: u64 = 0
+    /// When something was last put in a field, as far as is known, and what.
+    memory: u64 = 0
+    written: Option<LastWrite> = .None
+    /// How many values it's in that are made of each other, and whether any had more than it goes into.
+    depth: u64 = 0
+    is_too_deep: bool = false
+}
+
+/// Ready to walk through function `f` of the first program and `g` of the second.
+fn Walker.new(sides: [Side], l: Layout, f: u64, g: u64) -> Walker {
+    Walker { sides, l, codes: [Code.new(sides[0], f), Code.new(sides[1], g)] }
+}
+
+/// What's been the same whenever both sides were at two statements: a word of the first and one of the second. And the
+/// words that had nothing in them yet, each time.
+priv struct Meeting {
+    pairs: Vec<(u64, u64)>
+    unset: [Set<u64>; 2]
+}
+
+/// What went to a field, on both sides.
+priv struct LastWrite {
+    places: [u64; 2]
+    words: [Vec<u64>; 2]
+}
+
+/// Where both sides are at a jump, for the way that's looked at later.
+priv struct Later {
+    states: [State; 2]
+    shared: Map<u64, u64> = Map.new()
+    memory: u64 = 0
+    written: Option<LastWrite> = .None
+}
+
+/// How many times both sides can be looked at in the same two places, for code that no compiler makes.
+priv const MOST_VISITS: u64 = 100000
+
+/// How many words of one side can be compared with words of the other where ways meet, over a whole function. It grows
+/// with the square of how many the function still reads there, so a file can be made to take hours. A function that a
+/// compiler made stays far below it.
+priv const MOST_COMPARED: u64 = 4_000_000
+
+priv const TOO_MUCH: str = "more in it than can be compared"
+
+/// Where both sides are compared after several ways met.
+@derive(Copy)
+priv enum Meets {
+    /// Right there, if both had the same in all globals by then.
+    WhereTheyMet
+    /// At the next thing that others can notice.
+    AtTheNextEvent
+}
+
+/// Goes through all ways that the function can take, and says where the sides differ if they do.
+fn Walker.walk(mut w: Walker, meets: Meets) -> Option<str> {
+    // Which words have had the same in them each time that both sides were at these two statements.
+    let met: Map<(u64, u64), Meeting> = Map.new()
+    let start = [w.start(0), w.start(1)]
+    let queue: Vec<Later> = [Later { states: start }]
+    let visits: u64 = 0
+    while queue.try_pop() is .Some(later) {
+        let Later { states, shared, memory, written } = later
+        w.shared = shared
+        w.memory = memory
+        w.written = written
+        while true {
+            visits += 1
+            if visits > MOST_VISITS { return .Some(TOO_MUCH) }
+            w.now += 1
+            let a = w.next_event(0, mut states[0])
+            let b = w.next_event(1, mut states[1])
+            let (x, y) = (states[0].at, states[1].at)
+            if w.difference(states, a, b) is .Some(why) { return .Some("$why at statement $x") }
+            if states[0].is_joined || states[1].is_joined {
+                if w.differing_global(states) is .Some(name) {
+                    return .Some("another value in `$name` at statement $x")
+                }
+                if meets is .WhereTheyMet && w.go_back(mut states) {
+                    let (first, second) = (states[0].at, states[1].at)
+                    let .Some(is_news) = w.meet(mut met, mut states, first, second) else { return .Some(TOO_MUCH) }
+                    if !is_news { break }
+                    states[0].is_met = true
+                    states[1].is_met = true
+                    continue
+                }
+                let .Some(is_news) = w.meet(mut met, mut states, x, y) else { return .Some(TOO_MUCH) }
+                if !is_news { break }
+            }
+            match (a, b) {
+                (.Branch(_, yes, no), .Branch(_, other_yes, other_no)) => {
+                    let first = states[0].twin()
+                    let second = states[1].twin()
+                    first.at = no
+                    second.at = other_no
+                    queue.push(Later {
+                        states: [first, second],
+                        shared: w.shared.clone(),
+                        memory: w.memory,
+                        written: w.written.clone(),
+                    })
+                    states[0].at = yes
+                    states[1].at = other_yes
+                }
+                (.Call(callee, _), _) => {
+                    if w.differing_global(states) is .Some(name) {
+                        return .Some("another value in `$name` at statement $x")
+                    }
+                    w.forget_changed(mut states, callee)
+                    w.forget_fields()
+                    for side in 0..2 {
+                        for word in progs.RETURN..progs.RESERVED {
+                            let _ = states[side].words.remove(word)
+                        }
+                        w.give(mut states[side])
+                        states[side].at += 1
+                    }
+                }
+                (.Special(code, _), _) => {
+                    if code is .Rand0 | .Rand1 | .Rand2 | .RandV0 | .RandV1 | .RandV2 {
+                        w.take_random(mut states)
+                    } else {
+                        w.forget_fields()
+                        states[0].at += 1
+                        states[1].at += 1
+                    }
+                }
+                (.Write(place, words), .Write(other, others)) => {
+                    w.memory = w.now
+                    w.written = .Some(LastWrite { places: [place, other], words: [words.clone(), others.clone()] })
+                    states[0].at += 1
+                    states[1].at += 1
+                }
+                (.Return(_), _) => {
+                    if w.differing_global(states) is .Some(name) {
+                        return .Some("another value in `$name` at statement $x")
+                    }
+                    break
+                }
+                _ => break
+            }
+        }
+    }
+    .None
+}
+
+/// From here on, the fields can have any values that both sides agree on.
+priv fn Walker.forget_fields(mut w: Walker) {
+    w.memory = w.now
+    w.written = .None
+}
+
+/// Puts both sides back to where several ways met, if they had the same in all globals there.
+priv fn Walker.go_back(mut w: Walker, mut states: [State; 2]) -> bool {
+    let earlier = [w.start(0), w.start(1)]
+    for side in 0..2 {
+        let .Some(from) = std.mem.replace(mut states[side].from, .None) else { return false }
+        earlier[side].at = from.at
+        earlier[side].words = from.words
+        earlier[side].globals = from.globals
+    }
+    if w.differing_global(earlier) is .Some(_) { return false }
+    states = earlier
+    true
+}
+
+priv fn Walker.start(w: Walker, side: u64) -> State { State { at: w.codes[side].first } }
+
+/// From here on, the globals can have any values that both sides agree on.
+priv fn Walker.forget(mut w: Walker, mut states: [State; 2]) {
+    w.shared = Map.new()
+    states[0].globals = Map.new()
+    states[1].globals = Map.new()
+}
+
+/// The same for what a call can change.
+priv fn Walker.forget_changed(mut w: Walker, mut states: [State; 2], callee: u64) {
+    let function: Option<u64> = .None
+    if w.nodes[callee] is .Constant(0, at) {
+        let f = w.sides[0].p.globals()[at].to_u64()
+        if f > 0 && f < w.l.changes.len() { function = .Some(f) }
+    }
+    let kept: Map<u64, u64> = Map.new()
+    w.shared.for_each { place, node => if !w.l.can_change(function, place) { kept.insert(place, node) } }
+    states[0].globals.for_each { place, node => if !w.l.can_change(function, place) { kept.insert(place, node) } }
+    w.forget(mut states)
+    w.shared = kept
+}
+
+/// Puts what a call returns where it goes.
+priv fn Walker.give(mut w: Walker, mut state: State) {
+    for i in 0..3 {
+        state.words.insert(progs.RETURN + i, w.node(.Given(w.now, i)))
+    }
+}
+
+priv fn Walker.take_random(mut w: Walker, mut states: [State; 2]) {
+    for side in 0..2 {
+        let s = w.sides[side].p.statements()[states[side].at]
+        if target(s) is .Some(site) {
+            for i in 0..site.width {
+                let node = w.node(.Given(w.now, i))
+                w.set(side, mut states[side], site.at + i, node)
+            }
+        }
+        states[side].at += 1
+    }
+}
+
+/// What the two do otherwise, if anything.
+priv fn Walker.difference(mut w: Walker, states: [State; 2], a: Event, b: Event) -> Option<str> {
+    match (a, b) {
+        (.Branch(x, _, _), .Branch(y, _, _)) => if !w.is_same(x, y) { return .Some("another condition") }
+        (.Call(f, count), .Call(g, others)) => {
+            if count != others { return .Some("another number of arguments") }
+            if !w.is_same(w.callee(f), w.callee(g)) { return .Some("a call of another function") }
+            for i in 0..count {
+                // Both take as much as the first program says.
+                if !w.has_same_words(w.argument(0, states[0], f, i), w.argument(1, states[1], f, i)) {
+                    return .Some("another argument ${i + 1}")
+                }
+            }
+        }
+        (.Write(place, words), .Write(other, others)) => {
+            if !w.is_same(place, other) { return .Some("a value for another field") }
+            if words.len() != others.len() { return .Some("a value of another size") }
+            for i in 0..words.len() {
+                if !w.is_same(words[i], others[i]) { return .Some("another value for a field") }
+            }
+        }
+        (.Return(words), .Return(others)) => if !w.has_same_words(words, others) { return .Some("another result") }
+        (.Special(code, words), .Special(other, others)) => {
+            if code != other || !w.has_same_words(words, others) {
+                return .Some("another ${progs.OPS[code.index()].name}")
+            }
+        }
+        (.Never, .Never) => {}
+        _ => return .Some("something else to do")
+    }
+    .None
+}
+
+/// How many words a function that's called takes for one of its parameters, if both that and the function are known.
+fn Walker.width_taken(w: Walker, callee: u64, i: u64) -> Option<u64> {
+    let .Constant(side, at) = w.nodes[callee] else { return .None }
+    w.sides[side].l.width_taken(w.sides[side].p, at, i)
+}
+
+/// The name of a global that has other values on both sides.
+priv fn Walker.differing_global(mut w: Walker, states: [State; 2]) -> Option<str> {
+    let places: Vec<u64> = []
+    for side in 0..2 {
+        for place in states[side].globals.keys_view() { places.push(place) }
+    }
+    places.sort()
+    places.dedup()
+    for place in places {
+        let nodes: Vec<u64> = [states[side].globals.lookup(place) ?? w.shared_node(place) for side in 0..2]
+        if !w.is_same(nodes[0], nodes[1]) {
+            let p = w.sides[0].p
+            return .Some(
+                if place < w.sides[0].l.parts.len() && w.sides[0].l.parts[place] is .Some(part) {
+                    p.label(p.global_defs()[part.def].name)
+                } else {
+                    "global $place"
+                }
+            )
+        }
+    }
+    .None
+}
+
+/// The words that the rest of a side's code could still read.
+priv fn Walker.needed(w: Walker, side: u64, at: u64) -> Vec<u64> {
+    let words = w.codes[side].crossing.clone()
+    let i = at
+    while i < w.codes[side].end && (i == at || !w.codes[side].starts[i - w.codes[side].first]) {
+        for word in read_by(w.sides[side].p.statements()[i]) {
+            if w.codes[side].has_private(word) { words.push(word) }
+        }
+        i += 1
+    }
+    words.sort()
+    words.dedup()
+    words
+}
+
+/// Both sides are where several ways lead. Keeps only what's so on all of them, and says whether that's news: if not,
+/// all that follows has been compared already. It's nothing if there's too much to compare.
+priv fn Walker.meet(mut w: Walker, mut met: Map<(u64, u64), Meeting>, mut states: [State; 2], x: u64, y: u64)
+    -> Option<bool>
+{
+    let needed: Vec<Vec<u64>> = [[], []]
+    let unset: [Set<u64>; 2] = [Set.new(), Set.new()]
+    for side in 0..2 {
+        for word in w.needed(side, [x, y][side]) {
+            let node = w.read(side, states[side], word)
+            if w.nodes[node] is .Unset | .Kept(_, _) { let _ = unset[side].insert(word) }
+            needed[side].push(word)
+        }
+    }
+    w.compared += (needed[0].len() + 1) * (needed[1].len() + 1)
+    if w.compared > MOST_COMPARED { return .None }
+    let pairs: Vec<(u64, u64)> = []
+    // Those of `pairs` that are from before, which aren't to be taken twice.
+    let kept: Set<(u64, u64)> = Set.new()
+    let before = met.lookup((x, y))
+    if before is .Some(meeting) {
+        for (a, b) in meeting.pairs {
+            let first = w.read(0, states[0], a)
+            if w.nodes[first] is .Unset || w.is_same(first, w.read(1, states[1], b)) {
+                pairs.push((a, b))
+                let _ = kept.insert((a, b))
+            }
+        }
+        let is_news = [(needed[side].any { word =>
+            meeting.unset[side].contains(word) && !unset[side].contains(word)
+        }) for side in 0..2]
+        if pairs.len() == meeting.pairs.len() && !is_news[0] && !is_news[1] { return .Some(false) }
+    }
+    let mine = [(a, w.read(0, states[0], a)) for a in needed[0]]
+    let theirs = [(b, w.read(1, states[1], b)) for b in needed[1]]
+    for (a, first) in mine {
+        for (b, second) in theirs {
+            // What had something in it before has been compared.
+            if before is .Some(meeting) && !(meeting.unset[0].contains(a) && !unset[0].contains(a))
+                && !(meeting.unset[1].contains(b) && !unset[1].contains(b))
+            {
+                continue
+            }
+            if w.nodes[first] is .Unset || kept.contains((a, b)) { continue }
+            if w.is_same(first, second) { pairs.push((a, b)) }
+        }
+    }
+    let still: [Set<u64>; 2] = [Set.new(), Set.new()]
+    for side in 0..2 {
+        for word in needed[side] {
+            if !unset[side].contains(word) || before is .Some(meeting) && !meeting.unset[side].contains(word) {
+                continue
+            }
+            let _ = still[side].insert(word)
+        }
+    }
+    met.insert((x, y), Meeting { pairs: pairs.clone(), unset: still })
+    // Those that are the same as each other get one new node.
+    let nodes: [Map<u64, u64>; 2] = [Map.new(), Map.new()]
+    for (a, b) in pairs {
+        match (nodes[0].lookup(a), nodes[1].lookup(b)) {
+            (.Some(one), .Some(other)) => if one != other {
+                for side in 0..2 {
+                    for word in needed[side] {
+                        if nodes[side].lookup(word) == .Some(other) { nodes[side].insert(word, one) }
+                    }
+                }
+            }
+            (.Some(one), .None) => nodes[1].insert(b, one)
+            (.None, .Some(other)) => nodes[0].insert(a, other)
+            (.None, .None) => {
+                let was = w.read(0, states[0], a)
+                let offset = w.offset(was)
+                let node = w.node(.Known(offset))
+                nodes[0].insert(a, node)
+                nodes[1].insert(b, node)
+            }
+        }
+    }
+    for side in 0..2 {
+        for word in needed[side] {
+            // One that has had nothing in it can still have anything.
+            if !nodes[side].contains(word) && !unset[side].contains(word) {
+                nodes[side].insert(word, w.node(.Known(0)))
+            }
+        }
+        states[side].words = std.mem.take(mut nodes[side])
+    }
+    w.now += 1
+    w.forget(mut states)
+    w.forget_fields()
+    .Some(true)
+}

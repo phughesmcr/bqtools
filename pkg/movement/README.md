@@ -37,7 +37,7 @@ We let players run, turn, jump and swim at random through 12 levels on FTEQW's s
 
 `Classic` has what such a server decides besides. That includes whether the player floats, passes through walls, crouches or is quick, as in Hexen II.
 
-[visit](../visit/README.md#moving-at-once) works out a player's moves with it. The server itself doesn't need it: its own physics is in [qcserver](../qcserver/README.md), and the tests compare the two.
+[netclient](../netclient/README.md#moving-at-once) works out a player's moves with it. The server itself doesn't need it: its own physics is in [qcserver](../qcserver/README.md), and the tests compare the two.
 
 ## Differences
 

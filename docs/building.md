@@ -47,8 +47,8 @@ for app in bqserver bqbsp bqvis bqlight bqlevel bqpack bqagent; do blood build $
 On a Mac this is enough:
 
 ```bash
-blood build bqwindow.main --lto full
-./bqwindow
+blood build bqplay.main --lto full
+./bqplay
 ```
 
 ### On Linux
@@ -62,7 +62,7 @@ curl -fL "https://github.com/gfx-rs/wgpu-native/releases/download/v29.0.1.1/wgpu
 unzip /tmp/wgpu.zip -d /tmp/wgpu-native
 sudo cp -r /tmp/wgpu-native/include/webgpu /usr/local/include/
 sudo cp /tmp/wgpu-native/lib/libwgpu_native.a /usr/local/lib/
-blood build bqwindow.main --lto full
+blood build bqplay.main --lto full
 ```
 
 Ubuntu 24.04's own `clang` is version 18, and Blood finds the newer one beside it. The headers have to be in `/usr/local` or `/usr`. If some are missing, the program builds all the same, but can't open a window.

@@ -6,7 +6,7 @@ Hexen II plays like Quake. For the other two, you can only explore the levels.
 
 ## Hexen II
 
-If there's no Quake on the computer, bqwindow starts with Hexen II or its free demo. If there's both, `--basedir DIR` takes the folder that has `data1` in it, and so does `basedir DIR` in the console. `-game portals` is the mission pack Portal of Praevus.
+If there's no Quake on the computer, bqplay starts with Hexen II or its free demo. If there's both, `--basedir DIR` takes the folder that has `data1` in it, and so does `basedir DIR` in the console. `-game portals` is the mission pack Portal of Praevus.
 
 **New game** asks for a class. In the console, `playerclass 3` before `map` chooses it: 1 is the paladin, 2 the crusader, 3 the necromancer, 4 the assassin, and 5 the mission pack's demoness.
 
@@ -33,6 +33,6 @@ Scripts played the demo of November 1997 through with all four classes. Nobody h
 
 You can explore their levels, but not play the games. There are no monsters and no weapons. You walk, swim, climb and crouch, doors open and lifts move, with their sounds, and the way out leads to the next level. [wander](../../pkg/engine/wander/README.md) has the list.
 
-`./bqwindow base1.bsp` shows a file from anywhere. `basedir DIR` takes a folder that has `baseq2` or `valve` in it, and then **Levels** and **Mods** have what's there. Without the game's textures the walls are chequered.
+`./bqplay base1.bsp` shows a file from anywhere. `basedir DIR` takes a folder that has `baseq2` or `valve` in it, and then **Levels** and **Mods** have what's there. Without the game's textures the walls are chequered.
 
 We tried the free demos of both, and not the full games.

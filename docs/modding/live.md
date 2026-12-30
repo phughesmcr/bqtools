@@ -2,7 +2,7 @@
 
 # Change the code while the game runs
 
-Save a change to a game's code, in QuakeC or in Blood, and the running game uses the new code without restarting the level. It works in bqwindow, bqserver and bqagent.
+Save a change to a game's code, in QuakeC or in Blood, and the running game uses the new code without restarting the level. It works in bqplay, bqserver and bqagent.
 
 A console setting such as `sv_gravity` changes a number that the game already reads. This changes what the game does: you can add a function, give a weapon a different attack, or rewrite how a monster thinks. The players, the monsters and everything else in the level stay as they are.
 
@@ -12,7 +12,7 @@ This plays [horde](../../examples/horde/README.md), a mod in Blood. It needs [th
 
 ```bash
 sh examples/horde/make.sh
-./bqwindow horde/maps/start.bsp --live examples/horde
+./bqplay horde/maps/start.bsp --live examples/horde
 ```
 
 Then open [weapons.blood](../../examples/horde/weapons.blood) in your editor, and find this line in `use_gun`:
@@ -30,13 +30,13 @@ Change it to this and save. Every gun now fires rockets, the shotgun in your han
 A level that has no game's files around it works too: its monsters are red boxes with a light front then, its items yellow ones, and there's no sound. If you have Quake, put the folder `horde` beside its `id1`, and play on one of its levels:
 
 ```bash
-./bqwindow -game horde --live examples/horde +map e1m1
+./bqplay -game horde --live examples/horde +map e1m1
 ```
 
 ## With your own mod
 
 ```bash
-./bqwindow -game mymod --live mymod/src/progs.src +map start
+./bqplay -game mymod --live mymod/src/progs.src +map start
 ```
 
 The console says how long it took: `progs.dat: compiled in 5.7 ms, moved in 2.1, shown 38.3 after the save`. If there's a mistake, it shows in a corner until it's gone, and the game goes on as it was. The compiler's warnings are in the console: all of them at first, and after a change only those that a file has more often than before.

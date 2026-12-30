@@ -1,6 +1,6 @@
 # qw
 
-What a QuakeWorld server and its players tell each other, and a player's side of the connection. [serve](../serve/README.md) has the server's side.
+What a QuakeWorld server and its players tell each other, and a player's side of the connection. [netserver](../netserver/README.md) has the server's side.
 
 QuakeWorld is id's Quake for deathmatch over the internet. Its server says only what changed since a packet that surely arrived. A player's machine moves its player at once, without waiting for an answer.
 

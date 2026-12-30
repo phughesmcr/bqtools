@@ -1,0 +1,270 @@
+namespace bqplay
+
+priv const USUAL: ui.Size = ui.Size { w: 1152.0, h: 720.0 }
+
+/// Draws a window of this size, without one.
+priv fn scene_of(s: play.Session, size: ui.Size, has_view: bool, now: f64, open: f32 = 1.0) -> ui.Scene<()> {
+    let scene = ui.Scene.new<()>(size.w, size.h)
+    let image = ui.ImageId.external(ui.ExternalSlot { raw: 1 })
+    let area = render.Area { left: 0, top: 0, width: size.w.to_u64(), height: size.h.to_u64() }
+    let pictures = Pictures {
+        across: size.w,
+        panes: [Pane { area, view: if has_view { .Some(area) } else { .None }, has_names: true }],
+    }
+    if s.round.seat.client.cover == .Console {
+        let picture = Placed { image, width: size.w.to_u64(), height: size.h.to_u64() / 2 }
+        pictures.sheets[Slot.Console.place()] = .Some(Written { picture, slot: .Console, left: 0.0, top: 0.0 })
+        pictures.console = open
+    }
+    if has_view { pictures.views.push((Placed { image, width: area.width, height: area.height }, 0.0, 0.0)) }
+    let _ = scene.step_with(s, mut ui.FakeShell {}, ui.OutlineText {}) { s, mut v => draw(s, pictures, now, mut v) }
+    scene
+}
+
+/// All text in a scene, each piece on its own line.
+priv fn text_in(scene: ui.Scene<()>) -> str fails { std.Malformed } {
+    let drawn = scene.slab.v.decl
+    let texts = [
+        std.text.from_utf8_slice(drawn.bytes[drawn.text_at[i].to_u64()..][..drawn.text_len[i].to_u64()])?
+        for i in 0..drawn.text_at.len()
+        if drawn.text_len[i] > 0
+    ]
+    std.text.join(texts, "\n")
+}
+
+priv fn shown(s: play.Session, now: f64) -> str fails { std.Malformed } { text_in(scene_of(s, USUAL, true, now))? }
+
+/// Whether this text is on a poster, if there is one.
+priv fn says(poster: Option<sheets.Poster>, text: str) -> bool {
+    poster is .Some(shown) && shown.marks.any { mark =>
+        mark is .Text { text: line, .. } && lettering.plain(line).contains(text)
+    }
+}
+
+/// What a player has in the middle of a usual window: the end of a level, or who plays.
+priv fn page_of(mut s: play.Session, now: f64) -> Option<sheets.Poster>
+    needs { std.sys.Fs, std.tasks.Tasks, qcvm.Console }
+{
+    s.over_view(sheets.Art.default().or_letters(), render.Size { width: 1152, height: 720 }, now).page
+}
+
+/// Whether every text is inside the window, and has as much room as it needs.
+priv fn fits(scene: ui.Scene<()>, size: ui.Size) -> bool {
+    let drawn = scene.slab.v.decl
+    let laid = scene.slab.laid
+    for i in 0..drawn.text_at.len() {
+        if drawn.text_len[i] == 0 { continue }
+        let box = laid.target[i]
+        if box.x < 0.0 || box.y < 0.0 || box.x + box.w > size.w || box.y + box.h > size.h || laid.nat[i].w > box.w + 0.5
+        {
+            return false
+        }
+    }
+    true
+}
+
+/// Gives the player everything there is, and the level a lot to do.
+priv fn crowd(mut s: play.Session) {
+    let .Some(view) = s.round.seat.client.view.clone() else { return }
+    view.status = qcserver.Status { health: 250, armour: 200, items: std.i32.MAX, weapon: 2, ammo: 100, ..view.status }
+    view.progress = qcserver.Progress { killed: 123, monsters: 456, found: 12, secrets: 34 }
+    s.round.seat.client.view = .Some(view)
+    s.round.seat.client.is_deathmatch = true
+    s.round.seat.client.scores = [
+        netclient.Score { name: b"WWWWWWWWWWWWWWWW".to_vec(), frags: -99, ..netclient.Score.default() } for _ in 0..4
+    ]
+}
+
+test "the status tells how the player is" provide { std.sys.MemFs, play.Printed.Console } {
+    let s = play.session()?
+    crowd(mut s)
+    let text = shown(s, 0.0)?
+    for word in [
+        "Health\n250", "Armour\n200", "100 shells", "Double-barrelled shotgun",
+        "Quad damage", "Monsters\n123/456", "Secrets\n12/34", "WWWWWWWWWWWWWWWW -99"
+    ] {
+        assert text.contains(word)
+    }
+}
+
+test "everything fits, even in the smallest window" provide { std.sys.MemFs, play.Printed.Console } {
+    let s = play.session()?
+    crowd(mut s)
+    s.round.say(std.text.repeat("a long story ", 30), 0.0)
+    for size in [
+        SMALLEST, sized(COUNTED, 420.0), sized(NAMED, 420.0), USUAL, sized(2560.0, 1440.0), sized(3840.0, 1080.0)
+    ] {
+        for cover in [play.Cover.Clear, .Menu, .GameMenu, .Help, .Question, .Console, .Chat] {
+            s.round.put_cover(cover)
+            let scene = scene_of(s, size, true, 0.0)
+            assert ui.lint_layout(scene, ui.LayoutLintConfig {}).is_empty()
+            assert fits(scene, size)
+        }
+    }
+}
+
+test "each player has their own status and messages, which fit in a quarter of the smallest window"
+    provide { std.sys.MemFs, play.Printed.Console }
+{
+    let s = play.session_for(3)?
+    for i in 0..3 { let _ = s.advance(i.to_f64() * 0.1)? }
+    for seat in 0..4 { assert s.for_seat(seat) { mut s =>
+        crowd(mut s)
+        s.round.say(
+            "for ${s.round.seat.client.number} ${std.text.repeat("a long story ", 9)}", 0.2
+        )
+    } is .Some(_) }
+    for size in [SMALLEST, USUAL, sized(3840.0, 1080.0)] {
+        let scene = ui.Scene.new<()>(size.w, size.h)
+        let areas = areas_for(4, render.Size { width: size.w.to_u64(), height: size.h.to_u64() })
+        let pictures = Pictures {
+            across: size.w,
+            panes: [Pane { seat, area: areas[seat], view: .Some(areas[seat]), has_names: true } for seat in 0..4],
+        }
+        let _ =
+            scene.step_with(s, mut ui.FakeShell {}, ui.OutlineText {}) { s, mut v => draw(s, pictures, 0.2, mut v) }
+        assert fits(scene, size)
+        for seat in 0..4 {
+            let area = areas[seat].size()
+            let poster = s.for_seat(seat) { mut s => s.message_poster(area, 0.2) } ?? .None
+            assert says(poster, "for ${seat + 1}") && poster is .Some(shown)
+                && shown.left.to_u64() + shown.layout.size().width <= area.width
+                && shown.top.to_u64() + shown.layout.size().height <= area.height
+        }
+    }
+}
+
+test "a page that a program has drawn shows where it goes" {
+    let (slot, image) = (Slot.Own(0, .Paper), ui.ImageId.external(ui.ExternalSlot { raw: 1 }))
+    assert written_from(qcclient.Overlay {}, slot, image) is .None
+    let page = qcclient.Overlay { left: 12, top: 34, width: 10, height: 20, times: 2, pixels: [] }
+    let .Some(paper) = written_from(page, slot, image) else { assert false }
+    assert paper.left == 12.0 && paper.top == 34.0
+    assert paper.fresh() == Fresh { slot, width: 20, height: 40 }
+}
+
+test "sixteen players fit on the list, below the end of a level too"
+    provide { std.sys.MemFs, std.tasks.PoolTasks, play.Printed.Console }
+{
+    let s = play.session()?
+    crowd(mut s)
+    s.round.seat.client.scores = [
+        netclient.Score {
+            name: std.bytes.of_str(std.text.repeat("W", 40)), frags: -99, ping: .Some(1234), ..netclient.Score.default()
+        } for _ in 0..16
+    ]
+    s.round.seat.client.wants_scores = true
+    for size in [SMALLEST, USUAL] {
+        let (width, height) = (size.w.to_u64(), size.h.to_u64())
+        let page = s.over_view(sheets.Art.default().or_letters(), render.Size { width, height }, 0.0).page
+        assert says(page, "Frags") && page is .Some(shown)
+            && shown.left.to_u64() + shown.layout.size().width <= width
+            && shown.top.to_u64() + shown.layout.size().height <= height
+    }
+    s.key(.Down(play.key("t")), 0.0)
+    s.key(.Down(play.key("x")), 0.0)
+    assert says(s.message_poster(render.Size { width: 1152, height: 720 }, 0.0), "Say: x")
+}
+
+test "the crosshair is right in the middle" provide { std.sys.MemFs, play.Printed.Console } {
+    let s = play.session()?
+    for (height, crosshair) in [(720u64, play.Crosshair {}), (1080, play.Crosshair { kind: .Dot })] {
+        let view = render.Area { left: 0, top: 0, width: 1152, height }
+        let scene = ui.Scene.new<()>(USUAL.w, 1080.0)
+        let pictures = Pictures {
+            across: USUAL.w, panes: [Pane { area: view, view: .Some(view), crosshair: .Some(crosshair) }]
+        }
+        let _ =
+            scene.step_with(s, mut ui.FakeShell {}, ui.OutlineText {}) { s, mut v => draw(s, pictures, 0.0, mut v) }
+        let parts = [box for box in scene.slab.laid.target if box.w > 0.0 && box.w < 15.0 && box.h < 15.0]
+        assert parts.len() == if crosshair.kind == .Dot { 1u64 } else { 4 }
+        // Whatever is on one side is as far away on the other.
+        let middle = (USUAL.w / 2.0, view.height.to_f32() / 2.0)
+        for box in parts {
+            let across = middle.0 * 2.0 - box.x - box.w
+            let down = middle.1 * 2.0 - box.y - box.h
+            assert parts.any { other => other.x == across && other.y == down }
+        }
+    }
+}
+
+test "the numbers in the corner are over the bar, and fit" provide { std.sys.MemFs, play.Printed.Console } {
+    let s = play.session()?
+    crowd(mut s)
+    let picture = Placed { image: ui.ImageId { raw: 1 }, width: 1152, height: 96 }
+    for (size, has_bar) in [(SMALLEST, false), (USUAL, true), (USUAL, false), (sized(2560.0, 1440.0), false)] {
+        let area = render.Area { left: 0, top: 0, width: size.w.to_u64(), height: size.h.to_u64() }
+        let pictures = Pictures {
+            across: size.w,
+            panes: [Pane {
+                area,
+                view: .Some(area),
+                has_names: !has_bar,
+                readings: ["144 fps", "12.3 ms: game 1.2, view 10.1, window 1.0", "1234 units/s", "123:45"],
+            }],
+        }
+        if has_bar {
+            let slot = Slot.Own(0, .Bar)
+            pictures.sheets[slot.place()] = .Some(Written { picture, slot, left: 0.0, top: 624.0 })
+        }
+        let scene = ui.Scene.new<()>(size.w, size.h)
+        let _ =
+            scene.step_with(s, mut ui.FakeShell {}, ui.OutlineText {}) { s, mut v => draw(s, pictures, 0.0, mut v) }
+        assert fits(scene, size) && text_in(scene)?.contains("144 fps")
+    }
+}
+
+test "messages show for a while, and in the console for good" provide { std.sys.MemFs, play.Printed.Console } {
+    let s = play.session()?
+    s.round.say("You got the shells", 1.0)
+    assert says(s.message_poster(render.Size { width: 1152, height: 720 }, 1.0), "You got the shells")
+    assert !says(s.message_poster(render.Size { width: 1152, height: 720 }, 100.0), "You got the shells")
+    s.round.put_cover(.Console)
+    s.type_text("map e1m1")
+    let console = Option.Some(s.console_poster(sheets.Art.default(), render.Size { width: 1152, height: 720 }))
+    assert says(console, "You got the shells") && says(console, "map e1m1")
+}
+
+test "the console says when there is more below" provide { std.sys.MemFs, play.Printed.Console } {
+    let s = play.session()?
+    s.round.put_cover(.Console)
+    for i in 0..100 { s.round.say("line $i", 0.0) }
+    assert !says(.Some(s.console_poster(sheets.Art.default(), render.Size { width: 1152, height: 720 })), "more below")
+    s.round.seat.client.messages.log.to_oldest()
+    assert says(.Some(s.console_poster(sheets.Art.default(), render.Size { width: 1152, height: 720 })), "more below")
+}
+
+test "while the console comes down, its lower part shows" provide { std.sys.MemFs, play.Printed.Console } {
+    let s = play.session()?
+    s.round.put_cover(.Console)
+    for (open, end) in [(0.25f32, 90.0f32), (1.0, 360.0)] {
+        let scene = scene_of(s, USUAL, false, 100.0, open)
+        let images = scene.slab.v.decl.images
+        assert images.len() == 1
+        let place = scene.slab.laid.target[images[0].node.to_u64()]
+        assert place.h == 360.0 && place.y + place.h == end
+    }
+}
+
+test "the help has the mouse too" provide { std.sys.MemFs, play.Printed.Console } {
+    let s = play.session()?
+    s.round.put_cover(.Help)
+    let help = s.round.cover_poster(KEYS_HERE, render.Size { width: 1152, height: 720 })
+    for line in play.KEYS { assert says(help, line) }
+    for line in KEYS_HERE { assert says(help, line) }
+}
+
+test "a level ends with its counts, and an episode with a story"
+    provide { std.sys.MemFs, std.tasks.PoolTasks, play.Printed.Console }
+{
+    let s = play.session()?
+    s.round.seat.client.finish = .Some(play.Finish { ending: .Scores, took: 83.0, began: 0.0 })
+    assert says(page_of(mut s, 0.0), "1:23")
+    s.round.seat.client.finish = .Some(play.Finish { ending: .Story("You did it.\nThe end"), took: 83.0, began: 0.0 })
+    assert !says(page_of(mut s, 0.5), "The end")
+    assert says(page_of(mut s, 60.0), "The end")
+    // The menu would lie right over it.
+    s.covers.menu = .Some(play.Menu.new())
+    s.open_menu(.Options, 60.0)
+    assert !says(page_of(mut s, 60.0), "The end")
+}

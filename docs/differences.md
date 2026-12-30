@@ -8,7 +8,7 @@ A mod or a level that works with other tools and engines has to work here. Apart
 |---|---|---|
 | [bqcc](reference/quakec-and-qcc.md) | `qcc` | It keeps an assignment that `qcc` can lose |
 | [bqcc](reference/bqcc.md#two-kinds-of-quakec) | `fteqcc` | A parameter's default can be a name, such as `FALSE`. `fteqcc` passes nothing for it |
-| [recover](../pkg/recover/README.md#differences) | `fteqcc` | A decompiled program is compiled again, and what isn't the same is named |
+| [decompiler](../pkg/decompiler/README.md#differences) | `fteqcc` | A decompiled program is compiled again, and what isn't the same is named |
 | [qcvm](../pkg/qcvm/README.md#differences) | FTEQW | A program's pointers can't leave its own memory |
 | [qcserver](../pkg/qcserver/README.md#differences-from-fteqw-that-can-matter) | FTEQW | A fault in one monster's code doesn't end the game |
 | [Live QuakeC](../pkg/qcserver/README.md#another-program-while-it-runs) | FTEQW | A monster goes on when the code that it was about to run is gone |
@@ -18,7 +18,7 @@ A mod or a level that works with other tools and engines has to work here. Apart
 | [Hexen II](../pkg/qcserver/README.md#hexen-ii) | Raven's engine | `restart` brings back the level and what you had as they were when you came |
 | [Quake II, Half-Life](../pkg/engine/wander/README.md#how-it-differs-from-the-games) | The games | Doors open for a player who comes near, as nothing else would open them |
 | [console](../pkg/console/README.md#differences) | FTEQW | A condition goes from left to right: `10 - 4 - 3` is 3, not 9 |
-| [bqwindow](playing/from-other-engines.md#differences) | FTEQW | The game is silent while another window is in front |
+| [bqplay](playing/from-other-engines.md#differences) | FTEQW | The game is silent while another window is in front |
 | [models](../pkg/models/README.md#differences) | FTEQW | Where a model's corners are in each pose is worked out once, when it's read |
 | [render](../pkg/render/README.md#differences) | FTEQW | Each pixel chooses the size of its texture, and lamps fade smoothly |
 | [sound](../pkg/sound/README.md#differences) | FTEQW | A sound that gives way to another fades out, and doesn't click |
@@ -26,7 +26,7 @@ A mod or a level that works with other tools and engines has to work here. Apart
 | [protocol](../pkg/protocol/README.md#differences) | Quake | A number that is too large becomes the largest, not a small one |
 | [nq](../pkg/nq/README.md#differences) | Quake and FTEQW | What got lost is sent again as soon as the connection allows |
 | [net](../pkg/net/README.md#differences) | Quake and QuakeSpasm | A stranger costs a server no memory until it has proved that it's there |
-| [serve](../pkg/serve/README.md#differences) | Quake and QuakeSpasm | A player who loses the connection stands still, and doesn't run off a ledge |
+| [netserver](../pkg/netserver/README.md#differences) | Quake and QuakeSpasm | A player who loses the connection stands still, and doesn't run off a ledge |
 | [movement](../pkg/movement/README.md#differences) | QuakeWorld and FTEQW | Looking straight down doesn't change where forwards is |
 | [qw](../pkg/qw/README.md#differences) | QuakeWorld and FTEQW | A download doesn't hold up the next level |
 | [net](../pkg/net/README.md#differences) | Quake | It asks each neighbour at home, and doesn't broadcast |

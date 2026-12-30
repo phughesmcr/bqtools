@@ -2,7 +2,7 @@
 
 The rules of Quake around [qcvm](../qcvm/README.md), as a library: levels, monsters, physics, doors, weapons and players. It draws nothing, plays no sound, and opens no file and no connection. Its host gives it levels and what players do. It gets back what they see, as values, and what happens, as events.
 
-[collide](../collide/README.md) reads a level and says where its walls are, [engine](../engine/README.md) finds the files and takes a game from level to level, [serve](../serve/README.md) lets in players on other machines, and [play](../play/README.md) adds a player at this one.
+[collide](../collide/README.md) reads a level and says where its walls are, [engine](../engine/README.md) finds the files and takes a game from level to level, [netserver](../netserver/README.md) lets in players on other machines, and [play](../play/README.md) adds a player at this one.
 
 ## Using it
 
@@ -44,7 +44,7 @@ These are the differences:
 - A fault in one entity's code is recorded, and the level goes on. FTEQW ends the game.
 - A program may do so much in one frame, and to start a level, as 500 million statements would. After that its calls fail until the next frame. The most that we've seen a mod do is 28 million. A host sets another limit with `server.vm.limits.work`. FTEQW has a limit for each call, which we have too.
 - `checkextension` only admits to what works.
-- `sv_antilag 3` is the same as 2. [serve](../serve/README.md#shots-at-what-the-shooter-saw) says what 1 and 2 do.
+- `sv_antilag 3` is the same as 2. [netserver](../netserver/README.md#shots-at-what-the-shooter-saw) says what 1 and 2 do.
 - There's room for 16 players at most, and exactly as many as `maxplayers` says.
 - `pause` stops the game for everyone, unless `pausable` is 0. By default nobody can stop a deathmatch, as in FTEQW, and `pausable 1` allows it. A game that stands still can always go on.
 - Quad damage and the pentagram glow blue and red in every game. FTEQW leaves the one yellow glow that the re-release's Capture the Flag has for both.
@@ -121,7 +121,7 @@ These things differ from the original:
 - `restart` typed by hand does what the game does when a player dies: the level and what they have are as when they came.
 - An effect that fades by itself isn't saved.
 - `FL_HUNTFACE`, `FL_NOZ` and `FL_SET_TRACE` aren't there. No program of Raven's uses them.
-- Players on other machines join over QuakeWorld's protocol: see [serve](../serve/README.md#hexen-ii). The original's own protocols aren't here.
+- Players on other machines join over QuakeWorld's protocol: see [netserver](../netserver/README.md#hexen-ii). The original's own protocols aren't here.
 
 ## Levels of Quake II and Half-Life
 

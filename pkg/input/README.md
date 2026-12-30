@@ -1,6 +1,6 @@
 # input
 
-What a game wants to know of the keyboard and the mouse, and Blood's `ui` doesn't tell: which key it is, whatever it types here, and how far the mouse moves while the window holds it. [bqwindow](../../apps/bqwindow/README.md) plays with both.
+What a game wants to know of the keyboard and the mouse, and Blood's `ui` doesn't tell: which key it is, whatever it types here, and how far the mouse moves while the window holds it. [bqplay](../../apps/bqplay/README.md) plays with both.
 
 `input.Live` provides the two services, `Mouse` and `Keyboard`. Only the main thread may call them. A package that depends on this one needs `allow_ffi: true` on its `Dep`.
 

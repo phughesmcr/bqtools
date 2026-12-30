@@ -1,0 +1,437 @@
+/// The window. Nothing else in the client touches it.
+namespace bqplay
+
+/// There can't be a window, or it can't show pictures.
+@derive(Copy)
+priv struct NoWindow {}
+
+impl tool.Failure for NoWindow {
+    fn into_usage(move _e: Self, name: str) -> cli.Usage {
+        cli.Usage { code: 2, ..cli.refuse("$name: there can't be a window here, but bqagent plays without one") }
+    }
+}
+
+/// How long to wait at most for something to happen, in seconds. Meanwhile a message's time can be up.
+priv const LONGEST_WAIT: f64 = 0.25
+
+/// The same while the menu is open, whose cursor moves.
+priv const MENU_WAIT: f64 = 0.1
+
+/// The same while the game's own menu is open, where anything may move.
+priv const GAME_MENU_WAIT: f64 = 0.03
+
+/// The same while there's a gamepad and something covers the level, as no event tells about its buttons.
+priv const PAD_WAIT: f64 = 0.015
+
+/// The same while a level loads, as no event tells when it's there.
+priv const ROAD_WAIT: f64 = 0.01
+
+/// The same while the console is on its way.
+priv const CONSOLE_WAIT: f64 = 0.005
+
+/// The same while the player writes a program, as no event tells when it's compiled.
+priv const LIVE_WAIT: f64 = 0.02
+
+/// The window, and the scene that `ui` lays out in it.
+struct Surface {
+    window: ui.Window
+    scene: ui.Scene<()>
+}
+
+/// Plays a game in a window until the player quits or closes it. `watch` is for the program that the player is writing,
+/// if any.
+priv fn run_in_window(mut s: play.Session, watch: Option<live.Watch>) needs {
+    std.sys.Clock, std.sys.Dns, std.sys.Fs, std.sys.Net, std.sys.Random,
+    std.tasks.Tasks, qcvm.Console, play.Printed, ui.WindowHost, ui.MacUnsafeHost, Cards,
+    input.Mouse, gamepad.System, input.Keyboard, hearing.Synthesiser, speaker.System
+} fails { engine.Error, NoWindow } {
+    let helpers = play.Helpers.new()
+    defer play.Helpers.close(move helpers)
+    // A task can take each of these along, but not `helpers`.
+    let errands: view std.sync.Channel<play.Errand> = helpers.errands
+    let outcomes: view std.sync.Channel<play.Outcome> = helpers.outcomes
+    let orders: view std.sync.Channel<Option<engine.Order>> = helpers.orders
+    let drafts: view std.sync.Channel<engine.Draft> = helpers.drafts
+    let wire = play.Wire.new()
+    defer play.Wire.close(move wire)
+    scope {
+        // A name that takes long to look up holds up no trip like this.
+        let guiding = fork { play.guide(errands, outcomes) }
+        defer std.tasks.Task.join_ok(move guiding)
+        let looking = fork { play.guide(errands, outcomes) }
+        defer std.tasks.Task.join_ok(move looking)
+        let compiling = fork { live.work(watch, orders, drafts) }
+        defer std.tasks.Task.join_ok(move compiling)
+        defer helpers.dismiss()
+        // A window takes a moment to open. By then most levels are there.
+        let _ = s.travel(helpers, play.time_now())?
+        let wanted = Wanted.first(mut s)
+        let window = ui.Window.open(
+            wanted.asked.w, wanted.asked.h, "bqplay", .Dark, .Standard { min_w_pt: SMALLEST.w, min_h_pt: SMALLEST.h }
+        )
+        if !window.is_open() { fail NoWindow {} }
+        let surface = Surface { window: move window, scene: ui.Scene.new<()>(wanted.asked.w, wanted.asked.h) }
+        defer surface.window.close()
+        defer input.Mouse.release()
+        s.round.seat.keyboard.releases = .Told
+        slot.change(mut s.covers.menu) { mut menu => menu.has_card = metal.is_there() || gles.is_there() }
+        let painter = Painter.new()
+        defer Painter.close(move painter)
+        // What the player recorded and changed is kept, however this ends.
+        defer s.finish(mut wire, play.time_now())
+        run(mut s, mut painter, mut surface, mut wanted, helpers, mut wire)?
+    }
+}
+
+/// What the loop keeps from one round to the next, beside the window itself.
+priv struct Loop {
+    keys: Keys
+    canvas: Canvas
+    flow: Flow = Flow {}
+    pads: Pads = Pads {}
+    full: Full = Full {}
+    is_in_front: bool = true
+    /// What `Session.changes` was when the pictures' art was read.
+    changes: u64
+    /// Whether there's something new to show.
+    is_stale: bool = true
+    /// When a picture was last drawn.
+    shown: f64 = 0.0
+    /// The size of the window in the last picture.
+    points: ui.Size
+    title: str = ""
+    /// What has been done for the next picture.
+    work: play.Work = play.Work {}
+}
+
+/// Plays, draws, and waits for what happens next, over and over.
+priv fn run(
+    mut s: play.Session, mut painter: Painter, mut surface: Surface, mut wanted: Wanted, helpers: play.Helpers,
+    mut wire: play.Wire
+) needs {
+    std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Random, std.tasks.Tasks, qcvm.Console, play.Printed, ui.WindowHost,
+    ui.MacUnsafeHost, Cards, input.Mouse, gamepad.System, input.Keyboard, hearing.Synthesiser, speaker.System
+} fails { engine.Error, NoWindow } {
+    let l = open_loop(mut s, mut surface, wanted)
+    let events = [ui.engine.HostEvent { kind: 0, mods: 0, a: 0, b: 0, t_ns: 0 }; 32]
+    loop {
+        let count = l.wait(mut s, mut surface, mut events)
+        for event in events[..count] {
+            if l.take_event(mut s, mut surface, event) { return }
+        }
+        let now = play.time_now()
+        l.take_input(mut s, now)
+        l.play_on(mut s, helpers, mut wire, now)?
+        l.follow_window(mut s, mut surface, mut wanted, now)
+        if s.round.is_over() { return }
+        l.keep_up(mut s, mut surface.window)
+        l.draw_if_due(mut s, mut painter, mut surface, now)?
+    }
+}
+
+/// Gets all that the loop needs, and makes the window smaller if the screen has no room for it.
+priv fn open_loop(mut s: play.Session, mut surface: Surface, wanted: Wanted) -> Loop
+    needs { std.sys.Fs, ui.WindowHost, input.Keyboard }
+{
+    let room = fitted(wanted.asked, room_of(surface.window))
+    if room != wanted.asked { surface.resize(mut s, room) }
+    let keys = Keys.from_os(std.os.target())
+    keys.layout = input.Keyboard.layout()
+    let canvas = Canvas { art: play.read_art(s.round.game).or_letters(), names: names_from(mut surface.window) }
+    let l = Loop { keys, canvas, changes: s.round.changes, points: surface.scene.vp() }
+    l.full.resize(play.time_now())
+    l
+}
+
+/// Waits for something to happen, but no longer than to what comes next, and returns how many events there are.
+priv fn Loop.wait(
+    mut l: Loop, mut s: play.Session, mut surface: Surface, mut events: [ui.engine.HostEvent; 32]
+) -> u64 needs { ui.WindowHost, speaker.System } {
+    surface.window.poll_window(
+        milliseconds([
+            s.round.next_change() - play.time_now(),
+            next_piece(mut s),
+            if l.canvas.is_moving() { CONSOLE_WAIT } else { longest_wait(s, l.pads.is_there) },
+            if s.round.is_live() { LIVE_WAIT } else { LONGEST_WAIT },
+        ]),
+        mut events,
+        mut surface.scene,
+        ui.OutlineText {},
+    )
+}
+
+/// Does what an event of the window asks for, and returns whether that ends all.
+priv fn Loop.take_event(
+    mut l: Loop, mut s: play.Session, mut surface: Surface, event: ui.engine.HostEvent
+) -> bool needs { std.sys.Fs, qcvm.Console, play.Printed, ui.WindowHost, input.Keyboard } {
+    match event.kind {
+        ui.engine.EV_QUIT => return true
+        ui.engine.EV_TICK => {
+            l.flow.tick()
+            return false
+        }
+        ui.engine.EV_MOVE => {
+            if point(mut s, event, surface.pixels(), surface.scene.vp().w) {
+                l.is_stale = true
+            }
+            return false
+        }
+        ui.engine.EV_RESIZE => {
+            l.full.resize(play.time_now())
+            surface.lay_out(mut s, event.input(0.0, 0.0) ?? .Cancel)
+        }
+        _ => l.take_key(mut s, mut surface, event)
+    }
+    l.is_stale = true
+    s.round.is_over()
+}
+
+/// Takes an event of a key or a button, or of the window getting or losing the keys.
+priv fn Loop.take_key(
+    mut l: Loop, mut s: play.Session, mut surface: Surface, event: ui.engine.HostEvent
+) needs { std.sys.Fs, qcvm.Console, play.Printed, ui.WindowHost, input.Keyboard } {
+    let now = play.time_now()
+    if event.kind == ui.engine.EV_FOCUS || event.kind == ui.engine.EV_BLUR {
+        l.is_in_front = event.kind == ui.engine.EV_FOCUS
+    }
+    if event.kind == ui.engine.EV_FOCUS || l.keys.is_new_layout(event) { l.keys.layout = input.Keyboard.layout() }
+    if event.kind == ui.engine.EV_DOWN {
+        let _ = point(mut s, event, surface.pixels(), surface.scene.vp().w)
+    }
+    if take_shortcut(mut s, mut surface, event, now) { return }
+    for stroke in l.keys.take(event) {
+        give_key(mut s, stroke, now)
+        l.pads.lay_down()
+    }
+}
+
+/// Takes what the mouse and the gamepads did since the last round, which no event tells.
+priv fn Loop.take_input(mut l: Loop, mut s: play.Session, now: f64)
+    needs { std.sys.Fs, qcvm.Console, play.Printed, input.Mouse, gamepad.System }
+{
+    // The next frame of the game fires where the player aims by now.
+    let motion = held_motion(mut s)
+    if s.aim(motion.x.to_f32(), motion.y.to_f32(), now) {
+        l.is_stale = true
+        l.pads.lay_down()
+    }
+    for stroke in l.keys.take_buttons(motion) {
+        give_key(mut s, stroke, now)
+        l.is_stale = true
+    }
+    if l.pads.take(mut s, pads_now(l.is_in_front), now) { l.is_stale = true }
+}
+
+/// Lets the game, the trip to a level, what the player writes and the network go on to `now`.
+priv fn Loop.play_on(
+    mut l: Loop, mut s: play.Session, helpers: play.Helpers, mut wire: play.Wire, now: f64
+) needs {
+    std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Random, qcvm.Console, play.Printed, gamepad.System
+} fails { engine.Error } {
+    s.round.set_clock(play.wall_clock())
+    s.look_after(l.is_in_front)
+    if s.advance(now)? { l.is_stale = true }
+    l.work.game += play.time_now() - now
+    l.pads.shake(mut s)
+    if s.travel(helpers, now)? { l.is_stale = true }
+    if s.go_on_live(helpers, now) { l.is_stale = true }
+    s.exchange(mut wire, now)
+}
+
+/// Goes to full screen or back as the player wants, and gives the window the size of the settings, or the other way.
+priv fn Loop.follow_window(
+    mut l: Loop, mut s: play.Session, mut surface: Surface, mut wanted: Wanted, now: f64
+) needs { ui.WindowHost } {
+    if !s.round.is_away() && l.full.follow(mut s, surface.is_full(), now) {
+        let _ = ui.WindowHost.toggle_fullscreen(surface.window.host_handle())
+    }
+    if !surface.is_full()
+        && wanted.follow(mut s, surface.scene.vp(), room_of(surface.window), l.full.is_settled(now)) is .Some(size)
+    {
+        // Until the window has it, the settings don't follow the old one.
+        l.full.resize(now)
+        surface.resize(mut s, size)
+        l.is_stale = true
+    }
+}
+
+/// Brings the art of the pictures, what's heard and the window's title up to date.
+priv fn Loop.keep_up(mut l: Loop, mut s: play.Session, mut window: ui.Window)
+    needs { std.sys.Fs, hearing.Synthesiser, speaker.System, ui.WindowHost }
+{
+    if s.round.changes != l.changes {
+        l.changes = s.round.changes
+        l.canvas = Canvas { art: play.read_art(s.round.game).or_letters(), names: std.mem.take(mut l.canvas.names) }
+    }
+    go_on_hearing(mut s, l.is_in_front)
+    if s.round.seat.client.title != l.title {
+        l.title = s.round.seat.client.title.clone()
+        let _ = window.set_title(if l.title.is_empty() { "bqplay" } else { l.title })
+    }
+}
+
+/// Draws the next picture, if there's something to show and the screen is ready for it.
+priv fn Loop.draw_if_due(
+    mut l: Loop, mut s: play.Session, mut painter: Painter, mut surface: Surface, now: f64
+) needs {
+    std.sys.Fs, std.tasks.Tasks, qcvm.Console, play.Printed, ui.WindowHost, ui.MacUnsafeHost, Cards
+} fails { NoWindow } {
+    // On Linux `ui` can stretch what it has to a new size without a word about it.
+    let is_new = l.is_stale || surface.scene.vp() != l.points || s.is_moving(now)
+    // While the game waits, the view stays as it is, but the messages over it go away.
+    let is_due = is_new || l.canvas.is_moving() || now - l.shown >= longest_wait(s, false)
+    if !is_due || !(l.flow.is_open(now) || s.round.is_timing()) { return }
+    l.points = surface.scene.vp()
+    l.show(mut s, mut painter, mut surface, is_new, now)?
+    l.is_stale = false
+    if s.take_shot() is .Some(path) {
+        s.round.tell_of_shot(path, keep_shot(mut surface, s, l.canvas, path.to_str_lossy(), now), now)
+        l.is_stale = true
+    }
+    l.flow.draw(s.round.is_running(), s.round.game.server.read_setting("cl_maxfps"), now)
+    l.shown = now
+}
+
+/// Draws a picture and puts it in the window. Unless `is_new`, the view stays as it was.
+priv fn Loop.show(
+    mut l: Loop, mut s: play.Session, mut painter: Painter, mut surface: Surface, is_new: bool, now: f64
+) needs {
+    std.sys.Fs, std.tasks.Tasks, qcvm.Console, play.Printed, ui.WindowHost, ui.MacUnsafeHost, Cards
+} fails { NoWindow } {
+    let size = surface.pixels()
+    let began = play.time_now()
+    let fresh = if is_new { l.canvas.renew(mut s, mut painter, size, now) } else { [] }
+    fresh.append_move(l.canvas.renew_menu(mut s, size, now))
+    fresh.append_move(l.canvas.renew_texts(mut s, size, size.w.to_f32() / surface.scene.vp().w, now))
+    let drawn = play.time_now()
+    for picture in fresh {
+        if !upload(mut surface.window, l.canvas, picture) { fail NoWindow {} }
+    }
+    surface.scene.invalidate()
+    let kind =
+        surface.scene.step_host_with(s, mut surface.window) { s, mut v => draw(s, l.canvas.pictures, now, mut v) }
+    let _ = surface.window.present(mut surface.scene, kind, s.round.is_running())
+    let done = play.time_now()
+    s.round.note_shown(done)
+    l.canvas.rate.add(play.Work { view: drawn - began, window: done - drawn, ..l.work }, done)
+    l.work = play.Work {}
+}
+
+/// Does what the keys of the window itself are for, and returns whether `event` was one of those: full screen, paste
+/// and copy.
+priv fn take_shortcut(
+    mut s: play.Session, mut surface: Surface, event: ui.engine.HostEvent, now: f64
+) -> bool needs { std.sys.Fs, qcvm.Console, play.Printed, ui.WindowHost } {
+    if is_toggle(event) {
+        s.round.seat.commands.add(set_full(!surface.is_full()), .Player)
+        s.run_commands(now)
+        return true
+    }
+    if is_paste(event) && (s.for_seat(s.round.reader()) { mut s => s.takes_text() } ?? false) {
+        if surface.window.clipboard_read() is .Some(text) {
+            let _ = s.for_seat(s.round.reader()) { mut s => s.type_text(text) }
+        }
+        return true
+    }
+    if is_copy(event) && s.round.client_at(s.round.reader()).cover == .Console {
+        let text = s.for_seat(s.round.reader()) { mut s => s.text_to_copy() }
+        let _ = surface.window.clipboard_write(text ?? "")
+        return true
+    }
+    false
+}
+
+/// How many pixels a window has. On Linux `ui` doesn't count them, but its points and the scale of its screen tell.
+fn Surface.pixels(f: Surface) -> ui.PixelSize needs { ui.WindowHost } {
+    let counted = f.window.pixel_size()
+    if !counted.is_empty() { return counted }
+    let points = f.scene.vp()
+    let scale = if f.window.window_display() is .Some(display) && display.scale > 0.0 { display.scale } else { 1.0 }
+    ui.PixelSize { w: (points.w * scale).round().to_u32(), h: (points.h * scale).round().to_u32() }
+}
+
+/// What a window that can't take pictures under our own names calls them. That's so on Linux.
+priv fn names_from(mut window: ui.Window) -> Vec<ui.ImageId> needs { ui.WindowHost } {
+    if window.caps.has(ui.CAP_EXTERNAL_TEX) { return [] }
+    [window.upload_image([0, 0, 0, 255], 1, 1) for _ in 0..PICTURES]
+}
+
+/// Hands a new picture to the window, and returns whether that took it.
+priv fn upload(
+    mut window: ui.Window, canvas: Canvas, picture: Fresh
+) -> bool needs { ui.WindowHost, ui.MacUnsafeHost } {
+    if std.os.target() is .MacOs && picture.texture is .Some(texture) {
+        return window.bind_external(picture.slot.external(), .MetalTexture, texture, true)
+    }
+    let bytes = canvas.bytes(picture.slot)
+    if window.caps.has(ui.CAP_EXTERNAL_TEX) {
+        return window.upload_external(
+            picture.slot.external(), bytes, picture.width, picture.height, .Rgba8
+        )
+    }
+    !window.replace_image(canvas.name_of(picture.slot), bytes, picture.width, picture.height).is_none()
+}
+
+/// What all pads do. A pad says that to every program, so one behind others doesn't listen, and only sees which ones
+/// are there.
+priv fn pads_now(is_in_front: bool) -> [Option<gamepad.State>; 4] needs { gamepad.System } {
+    let states = gamepad.System.read()
+    for state in mut states { if !is_in_front && state is .Some(_) { state = .Some(gamepad.State {}) } }
+    states
+}
+
+priv fn longest_wait(s: play.Session, has_pads: bool) -> f64 {
+    if s.round.is_away() { return ROAD_WAIT }
+    match s.round.client_at(s.round.reader()).cover {
+        .Clear => LONGEST_WAIT
+        _ if has_pads => PAD_WAIT
+        .Menu => MENU_WAIT
+        .GameMenu => GAME_MENU_WAIT
+        .Help | .Question | .Console | .Pause | .Chat => LONGEST_WAIT
+    }
+}
+
+/// Whether the window fills its screen.
+priv fn Surface.is_full(f: Surface) -> bool needs { ui.WindowHost } {
+    let .Some(display) = f.window.window_display() else { return false }
+    let screen = display.frame_rect()
+    fills(f.scene.vp(), ui.Size { w: screen.w, h: screen.h })
+}
+
+/// What a window's title takes of the screen, in points, with some to spare. Without it a window that's as large as it
+/// gets would pass for a full screen.
+priv const TITLE: f32 = 36.0
+
+/// How much room the screen has for a window, in points, beside the Dock and the like.
+priv fn room_of(window: ui.Window) -> ui.Size needs { ui.WindowHost } {
+    let .Some(display) = window.window_display() else {
+        return ui.Size { w: std.f32.INFINITY, h: std.f32.INFINITY }
+    }
+    let room = display.visible_rect()
+    ui.Size { w: room.w, h: room.h - TITLE }
+}
+
+/// Gives the window another size, in points. A Mac doesn't tell us of a size that we asked for, so the scene hears it
+/// here.
+priv fn Surface.resize(mut f: Surface, mut s: play.Session, size: ui.Size) needs { ui.WindowHost } {
+    let (points, before) = (f.scene.vp(), f.window.pixel_size())
+    f.window.set_logical_size(size.w.to_u32(), size.h.to_u32())
+    let after = f.window.pixel_size()
+    if before.is_empty() || after.is_empty() || after == before { return }
+    let (wide, high) = (points.w / before.w.to_f32(), points.h / before.h.to_f32())
+    f.lay_out(mut s, .Resize { width: after.w.to_f32() * wide, height: after.h.to_f32() * high })
+}
+
+/// Tells the scene of a new size.
+priv fn Surface.lay_out(mut f: Surface, mut s: play.Session, size: ui.Input) {
+    f.scene.input_with(mut s, size, { s, mut v => draw(s, Pictures {}, 0.0, mut v) }) { _, move _, move commands =>
+        move commands
+    }
+}
+
+/// How long to wait for the first of what comes next, each in seconds from now.
+priv fn milliseconds(waits: [f64]) -> u64 {
+    let least = LONGEST_WAIT
+    for wait in waits { least = std.f64.min(least, wait) }
+    (std.f64.max(least, 0.0) * 1000.0).ceil().to_u64()
+}

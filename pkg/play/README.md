@@ -1,6 +1,6 @@
 # play
 
-A game with somebody who plays it: keys, console, menu, saved games, view and sound, but no screen or speakers. [bqwindow](../../apps/bqwindow/README.md) puts it in a window, [bqweb](../../apps/bqweb/README.md) in a web page, and [agent](../agent/README.md) plays it by lines of text. [engine](../engine/README.md) runs the game below it, and [scene](../scene/README.md) has how it looks. For players, there's [a manual](../../docs/README.md#playing).
+A game with somebody who plays it: keys, console, menu, saved games, view and sound, but no screen or speakers. [bqplay](../../apps/bqplay/README.md) puts it in a window, [bqweb](../../apps/bqweb/README.md) in a web page, and [agent](../agent/README.md) plays it by lines of text. [engine](../engine/README.md) runs the game below it, and [scene](../scene/README.md) has how it looks. For players, there's [a manual](../../docs/README.md#playing).
 
 ```text
 provide { std.sys.Host, std.tasks.PoolTasks, play.Printed.Console } {
@@ -41,7 +41,7 @@ A time is any clock in seconds that only goes forward. Nothing here reads one, s
 
 ## How a game starts
 
-`Session.open` finds Quake with [shelf](../shelf/README.md), or takes the folder that the player named. Without a level to start on, an app with a menu shows that over the game's title, and any other goes to the level `start`. `s.round.has_level()` says whether there's one. Without any Quake, the menu says what to do.
+`Session.open` finds Quake with [installs](../installs/README.md), or takes the folder that the player named. Without a level to start on, an app with a menu shows that over the game's title, and any other goes to the level `start`. `s.round.has_level()` says whether there's one. Without any Quake, the menu says what to do.
 
 These run first, each over the one before: the game's `quake.rc` with its `default.cfg`, our own keys and settings, the config that the player saved, `autoexec.cfg` of the game and then of the player, and the command line. A mod that has no config yet starts with that of Quake itself.
 
@@ -57,12 +57,12 @@ our own server's frame ───────────────────
 messages ─▶ a listener ─▶ Told ─▶ Queue, on time ────┘                    └────────▶ a recording
 ```
 
-- **[visit](../visit/README.md)** does all of the lower row, up to `Camera.show`: it listens to the server or the recording, and holds each snapshot until it's due.
+- **[netclient](../netclient/README.md)** does all of the lower row, up to `Camera.show`: it listens to the server or the recording, and holds each snapshot until it's due.
 - **[A short list](together/visit.blood)** has what a server or a recording may have us do: only what shows or sounds. Nothing from a stranger can touch keys, settings or files.
 
 ## Differences
 
-These are from FTEQW, where no other engine is named. [bqwindow](../../docs/playing/from-other-engines.md#differences) has those of the mouse, the gamepad and the window, [sound](../sound/README.md#differences) those of the sound, and [qcclient](../qcclient/README.md#differences) those of mods' own programs.
+These are from FTEQW, where no other engine is named. [bqplay](../../docs/playing/from-other-engines.md#differences) has those of the mouse, the gamepad and the window, [sound](../sound/README.md#differences) those of the sound, and [qcclient](../qcclient/README.md#differences) those of mods' own programs.
 
 **The view**
 
@@ -123,7 +123,7 @@ These are from FTEQW, where no other engine is named. [bqwindow](../../docs/play
 
 - `connect` finds out whether a server speaks QuakeWorld's protocol or Quake's, as FTEQW does. Other engines have a command for each, or know only one.
 - The picture is as far behind the server as the last packets need. Quake shows one packet late at any time.
-- The player moves [at once](../visit/README.md#moving-at-once) on servers of Quake's protocol too, where QuakeSpasm waits for the server. The sound of their own jump plays at once if it's the one of id's game, and another sound comes when the server says so. `cl_nopred 1` waits for the server with both.
+- The player moves [at once](../netclient/README.md#moving-at-once) on servers of Quake's protocol too, where QuakeSpasm waits for the server. The sound of their own jump plays at once if it's the one of id's game, and another sound comes when the server says so. `cl_nopred 1` waits for the server with both.
 - Pings are on the list in Quake's own games too.
 - A server's program for players runs only with `cl_download_csprogs 1`, as in FTEQW, but with [limits](../qcclient/README.md#what-it-cant-do). On FTEQW's servers, it [can't talk](../qw/README.md#differences) to the game's program.
 - Missing files come only with `cl_downloads 1`, and go into a folder beside the saves that only counts on this server. `cl_downloads_mb` says how much those of all servers may take on the disk. FTEQW takes them by default, and puts them among the game's own files. Quake's own protocol can't give any, though DarkPlaces and FTEQW added a way.

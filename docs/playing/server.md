@@ -16,9 +16,9 @@ level    e1m1
 #1       Ann, 0 frags, 0 minutes, 192.168.1.20:52793
 ```
 
-Players type `connect ADDRESS` in [our programs](with-others.md) or in QuakeSpasm, and `connect ADDRESS:26000` in FTEQW. They need the same game files. Over the internet, your router has to pass on UDP port 26000. In ours and in FTEQW, players [move at once](../../pkg/serve/README.md#without-lag), however far away the server is.
+Players type `connect ADDRESS` in [our programs](with-others.md) or in QuakeSpasm, and `connect ADDRESS:26000` in FTEQW. They need the same game files. Over the internet, your router has to pass on UDP port 26000. In ours and in FTEQW, players [move at once](../../pkg/netserver/README.md#without-lag), however far away the server is.
 
-[Hexen II](../../pkg/serve/README.md#hexen-ii) works too, from a level such as `data1/pak0.pak:maps/demo1.bsp`. Only our own programs and FTEQW can join that.
+[Hexen II](../../pkg/netserver/README.md#hexen-ii) works too, from a level such as `data1/pak0.pak:maps/demo1.bsp`. Only our own programs and FTEQW can join that.
 
 ## While it runs
 
@@ -26,7 +26,7 @@ It reads commands. `help` lists them: `status`, `say`, `kick`, `ban`, `map` and 
 
 - **One address** can take half the places at most, and at least 2. `maxclientsperip 8` allows 8, and as many as there are places turns the limit off. It doesn't hold for this machine and the local network, where a whole house may share an address. Those who watch are counted apart, in the same way.
 - **Watching** is open to 8 others by default, and `maxspectators` changes that. FTEQW and our own programs can. With `spectator_delay 10`, they see a deathmatch ten seconds later. So no player can watch an opponent on a second machine while they fight.
-- **`sv_antilag 2`** makes shots [hit what the shooter saw](../../pkg/serve/README.md#shots-at-what-the-shooter-saw). That's worth it over the internet. By default it's up to the game's program, and id's doesn't ask for it.
+- **`sv_antilag 2`** makes shots [hit what the shooter saw](../../pkg/netserver/README.md#shots-at-what-the-shooter-saw). That's worth it over the internet. By default it's up to the game's program, and id's doesn't ask for it.
 - **Players can `pause`** the game for everyone, but not a deathmatch. `pausable 1` allows it there too, and `pausable 0` forbids it everywhere.
 - **`serverinfo NAME VALUE`** says more about the game to everyone. `localinfo NAME VALUE` says it only to the game's program.
 - **A ban is for an address**, so it can hit others in the same house. It ends with the server, unless `--bans` keeps it.
@@ -74,4 +74,4 @@ With an `rcon_password`, anyone who knows it can run the server from another mac
 
 ## How it does it
 
-[serve](../../pkg/serve/README.md) says what goes over the network, what strangers can and can't do, and how it differs from the servers of Quake, QuakeWorld and FTEQW.
+[netserver](../../pkg/netserver/README.md) says what goes over the network, what strangers can and can't do, and how it differs from the servers of Quake, QuakeWorld and FTEQW.

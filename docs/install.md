@@ -8,7 +8,7 @@ The [releases page](https://github.com/phughesmcr/bqtools/releases) has three th
 
 | Archive | For | What's in it |
 |---|---|---|
-| `bqtools-game-0.1.2-…` | Players | **bqwindow**, which plays Quake and Hexen II in a window |
+| `bqtools-game-0.1.2-…` | Players | **bqplay**, which plays Quake and Hexen II in a window |
 | `bqtools-cli-0.1.2-…` | Modders and mappers | [The tools](reference/programs.md) for the command line, the server, and **bqagent**, which plays by lines of text |
 | `bqtools-web-0.1.2.zip` | Your own website | [The page](playing/browser.md) that plays in a browser, with Horde, our own game, in it |
 

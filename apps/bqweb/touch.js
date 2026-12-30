@@ -1,7 +1,7 @@
 // Plays by fingers. The left thumb and the buttons become a gamepad, and the right thumb is a mouse, so the game learns nothing new.
 // In a menu a finger points.
 
-/// How a gamepad's stick is read at first, as in pkg/grip/pad.blood and pkg/gamepad/gamepad.blood: the part in the middle that does
+/// How a gamepad's stick is read at first, as in pkg/padcontrols/pad.blood and pkg/gamepad/gamepad.blood: the part in the middle that does
 /// nothing, and the one at the edge that adds nothing.
 const DEAD = 0.175;
 const EDGE = 0.02;

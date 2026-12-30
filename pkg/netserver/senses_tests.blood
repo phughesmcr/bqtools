@@ -1,0 +1,149 @@
+/// Tests of who hears and sees what happens somewhere in the level.
+namespace netserver
+
+priv const EAST: vec.Vec3 = vec.Vec3 { x: 200.0, y: 0.0, z: 24.0 }
+priv const WEST: vec.Vec3 = vec.Vec3 { x: -400.0, y: 0.0, z: 24.0 }
+priv const NOISE: str = "misc/menu1.wav"
+
+/// Two rooms with a wall between them, from -16 to 16 along x. Nothing is seen through it.
+priv fn two_rooms() -> collide.Level fails { bsp.Error } {
+    let level = level()?
+    let first = level.trees.points.nodes.len().to_u32()
+    let rock: collide.Branch = .Leaf(collide.Leaf { contents: bsp.SOLID })
+    level.trees.points.nodes.push(collide.square_node(0, 16.0, collide.open(1), .Node(first + 1)))
+    level.trees.points.nodes.push(collide.square_node(0, -16.0, rock, collide.open(2)))
+    level.models[0].heads[0] = .Node(first)
+    level.sight = collide.Sight { rows: [-1, 0, 1], data: [0b01, 0b10], leaf_count: 2 }
+    level
+}
+
+/// Ann is in the east and Bob in the west. Cid flies above Ann, and only watches.
+priv fn apart() -> Mixed needs { qcvm.Console } fails { progs.Error, bsp.Error, qcvm.Fault.Kind } {
+    let m = Mixed { party: party_at(two_rooms()?, qcserver.game_program(.WithPlayers), protocol.RMQ, 3)? }
+    m.party.invite("Ann")
+    m.run(40)?
+    m.invite("Bob")
+    m.run(40)?
+    m.invite("Cid", true)
+    m.run(40)?
+    m.party.service.opening.sounds.insert(NOISE.clone(), 1)
+    m.party.server.vm.set_vector(qcvm.Entity.at(1), .Origin, EAST)?
+    m.party.server.vm.set_vector(qcvm.Entity.at(2), .Origin, WEST)?
+    m.party.service.seats[2].go_to(EAST)
+    m
+}
+
+/// Who hears or sees anything of these events.
+priv fn Mixed.who(mut m: Mixed, events: [qcserver.Event]) -> str needs { qcvm.Console } fails { qcvm.Fault.Kind } {
+    for machine in mut m.party.machines { machine.heard.clear() }
+    for rover in mut m.rovers { rover.heard.clear() }
+    m.party.service.tell(mut m.party.server, events, m.party.now)
+    m.run(3)?
+    let names: Vec<str> = []
+    if m.party.machines[0].heard.any({ message => is_passing(message) }) { names.push("Ann") }
+    if m.rovers[0].has_noticed() { names.push("Bob") }
+    if m.rovers[1].has_noticed() { names.push("Cid") }
+    std.text.join(names, " ")
+}
+
+priv fn Rover.has_noticed(r: Rover) -> bool {
+    r.heard.any { message =>
+        match message {
+            .Common(common) => is_passing(common)
+            .Hits | .Flash => true
+            _ => false
+        }
+    }
+}
+
+/// Whether this is about something that's over at once.
+priv fn is_passing(message: protocol.Message) -> bool {
+    message is .Sound | .StopSound | .Particles | .Burst | .ColouredBurst | .Beam
+}
+
+priv fn noise(entity: u64, x: f32, attenuation: f32 = 1.0, channel: i32 = 0) -> qcserver.Event {
+    .Sound {
+        to: .Broadcast, entity: qcvm.Entity.at(entity), channel, name: NOISE, volume: 255, attenuation
+        origin: vec.vec3(x, 0.0, 24.0), manner: qcserver.Manner {}
+    }
+}
+
+priv fn bolt(from: f32, to: f32) -> qcserver.Event {
+    .Beam {
+        to: .Broadcast, kind: .Lightning2, entity: qcvm.Entity.at(9)
+        start: vec.vec3(from, 0.0, 24.0), end: vec.vec3(to, 0.0, 24.0)
+    }
+}
+
+priv fn Machine.stops(m: Machine) -> u64 { m.heard.count { message => message is .StopSound } }
+
+test "a sound goes only to those who could hear it, or almost" provide { qcvm.Console.Null } {
+    let m = apart()?
+    // It's over after 1000 units, and a quarter more is for those who run.
+    for (x, attenuation, who) in [
+        (0.0f32, 1.0f32, "Ann Bob Cid"), (1440.0, 1.0, "Ann Cid"), (1460.0, 1.0, ""), (-1640.0, 1.0, "Bob")
+        (750.0, 2.0, "Ann Cid"), (-200.0, 3.0, "Ann Bob Cid"), (-250.0, 3.0, "Bob")
+        (3000.0, 0.0, "Ann Bob Cid")
+    ] {
+        assert m.who([noise(9, x, attenuation)])? == who
+    }
+    // One's own are as loud everywhere, also when somebody has just been to a teleporter.
+    assert m.who([noise(1, 3000.0)])? == "Ann" && m.who([noise(2, 3000.0)])? == "Bob"
+    m.party.server.vm.set_vector(qcvm.Entity.at(1), .Origin, WEST)?
+    assert m.who([noise(9, 1440.0)])? == "Cid" && m.who([noise(9, -1640.0)])? == "Ann Bob"
+}
+
+test "a sound that nobody can hear still ends the one that they hear" provide { qcvm.Console.Null } {
+    let m = apart()?
+    assert m.who([noise(9, 300.0, 2.0, 1)])? == "Ann Cid"
+    assert m.who([noise(9, 3000.0, 1.0, 2)])? == ""
+    assert m.who([noise(9, 3000.0, 1.0, 1)])? == "Ann Cid" && m.party.machines[0].stops() == 1
+    assert m.rovers[1].has_heard(.Common(.StopSound { entity: 9, channel: 1 }))
+    // Now there's nothing left to end. On channel 0 there never is.
+    assert m.who([noise(9, 3000.0, 1.0, 1)])? == ""
+    assert m.who([noise(9, 300.0, 2.0)])? == "Ann Cid" && m.who([noise(9, 3000.0)])? == ""
+}
+
+test "everybody hears of a door, as its sound may go on until they come" provide { qcvm.Console.Null } {
+    let m = apart()?
+    let door = m.party.server.vm.spawn()?
+    assert m.who([noise(door.index.to_u64(), 3000.0)])? == ""
+    // The level's cube is the second model, `*1`.
+    m.party.server.vm.set_float(door, .Modelindex, 2.0)?
+    assert m.who([noise(door.index.to_u64(), 3000.0)])? == "Ann Bob Cid"
+}
+
+test "sparks and flashes go only to those who could see them" provide { qcvm.Console.Null } {
+    let m = apart()?
+    // Cid flies through walls, and sees everything. The fourth is close to the wall that Ann is behind.
+    for (x, who) in [(300.0f32, "Ann Cid"), (-300.0, "Bob Cid"), (0.0, "Ann Cid"), (-50.0, "Ann Bob Cid")] {
+        let place = vec.vec3(x, 0.0, 24.0)
+        assert m.who([.Particles { origin: place, direction: vec.ZERO, colour: 73, count: 20 }])? == who
+        assert m.who([.Burst { to: .Broadcast, kind: .Teleport, origin: place }])? == who
+        // An explosion comes with a sound.
+        assert m.who([.Burst { to: .Broadcast, kind: .Explosion, origin: place }])? == "Ann Bob Cid"
+    }
+    assert m.who([bolt(-300.0, -200.0)])? == "Bob Cid"
+    // This one goes through both rooms, and begins and ends where Ann sees nothing.
+    assert m.who([bolt(-900.0, 1100.0)])? == "Ann Bob Cid"
+    // Ann sees only one end of each of these.
+    assert m.who([bolt(20.0, -1000.0)])? == "Ann Bob Cid" && m.who([bolt(-1000.0, 20.0)])? == "Ann Bob Cid"
+    m.party.server.vm.set_float(qcvm.Entity.at(2), .Effects, qcserver.EF_MUZZLEFLASH.to_f32())?
+    assert m.who([])? == "Bob Cid"
+    m.party.server.vm.set_float(qcvm.Entity.at(2), .Effects, 0.0)?
+    m.party.server.vm.set_float(qcvm.Entity.at(1), .Effects, qcserver.EF_MUZZLEFLASH.to_f32())?
+    assert m.who([])? == "Cid"
+}
+
+test "whoever watches through somebody's eyes hears with their ears" provide { qcvm.Console.Null } {
+    let m = apart()?
+    m.rovers[1].guest.command(b"ptrack 1")
+    m.run(5)?
+    assert m.who([noise(9, -1640.0)])? == "Bob Cid" && m.who([noise(9, 1440.0)])? == "Ann"
+    assert m.who([noise(2, 3000.0)])? == "Bob Cid"
+    assert m.who([.Burst { to: .Broadcast, kind: .Teleport, origin: vec.vec3(300.0, 0.0, 24.0) }])? == "Ann"
+    m.rovers[1].guest.command(b"ptrack")
+    m.run(5)?
+    m.party.service.seats[2].go_to(EAST)
+    assert m.who([noise(9, 1440.0)])? == "Ann Cid"
+}

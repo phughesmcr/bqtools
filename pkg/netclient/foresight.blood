@@ -1,0 +1,388 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Follows sv_user.c and sv_main.c in Quake. Copyright id Software and others: see COPYRIGHT.
+
+/// Where the player's own body is by now on a server of Quake's own kind.
+///
+/// Such a server says where the body was, but not which of the player's moves it had by then. This finds out: a receipt
+/// tells which frame of the server's a packet got there in, and of the moves from about that time, one leads to where
+/// the server says. From there on, the player's machine works out the server's next frames with the moves that are
+/// still on their way.
+///
+/// A server's game can move players in a way of its own. If too little comes true, the screen goes back to what the
+/// server says, and this only looks on until it fits again.
+///
+/// It needs the gravity and the top speed for that, which hosts and levels can change. If the server says them, in the
+/// game or to an `Inquiry`, that's what counts, but for a player whom the game's program gives a speed of their own.
+/// Otherwise the gravity is that of the last clear fall.
+namespace netclient
+
+struct Foresight {
+    /// How players move in this level.
+    rules: movement.Rules = QUAKE
+    /// Whether the server has said how strong the gravity is.
+    priv is_told: bool = false
+    priv falls: Falls = Falls {}
+    /// The top speed before the server said another, and how much better that has fitted lately, in units.
+    priv other_speed: Option<f32> = .None
+    priv doubt: f32 = 0.0
+    /// What the player did, as the server reads it. The first is the last one that the server is known to have taken.
+    priv moves: Vec<Said> = []
+    /// What the server has said since the body was last worked out.
+    priv answers: Vec<Answer> = []
+    /// The body as the server knew it last, and how far it had got in each of the frames after that.
+    priv frames: Vec<Frame> = []
+    /// What the body stood on then, and where that was.
+    priv ground: Option<(u32, vec.Vec3)> = .None
+    priv passage: Passage = Passage {}
+    priv pace: Pace = Pace {}
+    priv trust: Trust = Trust {}
+    priv glide: Glide = Glide {}
+    /// The keys as of the last picture.
+    priv held: movement.Step = movement.Step {}
+    /// Whether the server's clock stands still.
+    priv is_held: bool = false
+}
+
+/// A move, and when it went off.
+@derive(Copy)
+priv struct Said {
+    at: f64
+    step: movement.Step
+}
+
+/// The body after a frame of the server's, which ended at `time`.
+priv struct Frame {
+    time: f64
+    body: movement.Body
+}
+
+/// What a snapshot says about the body.
+struct Answer {
+    time: f64
+    origin: vec.Vec3
+    velocity: vec.Vec3
+    is_on_ground: bool
+    /// Where everything else is, for whoever stands on some of it.
+    places: Vec<(u32, vec.Vec3)>
+}
+
+/// How players move on a server that says nothing about it.
+priv const QUAKE: movement.Rules = movement.Rules { classic: .Some(movement.Classic {}) }
+
+/// A level that id's game gives a weaker gravity, without a word to the players.
+priv const LIGHT_LEVEL: (str, f32) = ("e1m8", 100.0)
+
+/// What servers call the gravity and the top speed, and how much of either makes sense. Some hosts turn things upside
+/// down.
+const GRAVITY: [u8] = b"sv_gravity"
+priv const TOP_SPEED: [u8] = b"sv_maxspeed"
+priv const MOST_GRAVITY: f64 = 10_000.0
+priv const MOST_SPEED: f64 = 10_000.0
+
+/// By how much a fall has to differ from what's known before it counts, in units and as a part. Less may be rounding.
+priv const NOTABLE: (f32, f32) = (10.0, 0.03)
+
+/// How much less each snapshot counts than the one after it for which of two speeds is the right one, and how much
+/// better the other has to fit.
+priv const DOUBT_FADES: f32 = 0.95
+priv const MOST_DOUBT: f32 = 1.0
+
+/// How finely a server says where something is, and how fast.
+priv const GRAIN: f32 = 0.125
+priv const SPEED_GRAIN: f32 = 16.0
+
+/// Up to how many moves earlier or later than reckoned a server can have taken one.
+priv const STRAYS: i64 = 3
+
+/// For how long this goes on without a word from the server, in seconds, and in how many frames at most.
+priv const LONGEST_REACH: f64 = 1.0
+priv const MOST_FRAMES: u64 = 128
+
+/// How many moves count that no snapshot has used.
+priv const MOST_MOVES: u64 = 256
+
+/// How many snapshots can wait for somebody to ask for the body. With `cl_nopred 1` nobody does, and after a second, the
+/// body begins anew from what the server says then.
+priv const MOST_ANSWERS: u64 = 72
+
+/// Nobody sees the screen jump by less, in units.
+priv const SEEN: f32 = 1.0
+
+/// Whoever gets this much further in a frame than the speed allows has been put there, in units.
+priv const LEAP: f32 = 64.0
+
+/// Nothing is known of the player's body yet in that level.
+fn Foresight.new(level: FarLevel) -> Foresight {
+    if level.map == LIGHT_LEVEL.0 { return Foresight { rules: movement.Rules { gravity: LIGHT_LEVEL.1, ..QUAKE } } }
+    Foresight {}
+}
+
+/// Takes in what the server says about its game. What isn't there stays as it is.
+fn Foresight.heed(mut f: Foresight, rules: words.Info) {
+    if rules.get(GRAVITY) is .Some(_) {
+        f.rules.gravity = std.f64.clamp(rules.number(GRAVITY), -MOST_GRAVITY, MOST_GRAVITY).to_f32()
+        f.is_told = true
+    }
+    if rules.get(TOP_SPEED) is .Some(_) {
+        let said = std.f64.clamp(rules.number(TOP_SPEED), 0.0, MOST_SPEED).to_f32()
+        if said != f.rules.max_speed && f.other_speed != .Some(said) { f.turn_to(said) }
+    }
+}
+
+/// Goes by another top speed from now on, but keeps in mind the one until now.
+priv fn Foresight.turn_to(mut f: Foresight, speed: f32) {
+    f.other_speed = .Some(std.mem.replace(mut f.rules.max_speed, speed))
+    f.doubt = 0.0
+}
+
+/// Goes back to the other top speed if that leads closer to what the server says, time after time. The one that counts
+/// was `off` by so much.
+priv fn Foresight.weigh_speeds(mut f: Foresight, known: Frame, answer: Answer, carried: vec.Vec3, off: f32)
+    needs { movement.Space }
+{
+    let other = f.other_speed ?? return
+    let speed = std.mem.replace(mut f.rules.max_speed, other)
+    let other_off = f.trace_back(known, answer, carried).off
+    f.rules.max_speed = speed
+    f.doubt = std.num.max(f.doubt * DOUBT_FADES + off - other_off, 0.0)
+    if f.doubt > MOST_DOUBT { f.turn_to(other) }
+}
+
+/// Learns the gravity from a snapshot, if the server says nothing about it and the body has fallen for long enough.
+priv fn Foresight.learn(mut f: Foresight, answer: Answer) {
+    if f.is_told { return }
+    let is_in_water = !f.frames.is_empty() && f.frames[0].body.stance.depth > 0
+    if answer.is_on_ground || is_in_water { return f.falls.end() }
+    let gravity = f.falls.note(answer.time, answer.origin.z.to_f64()) ?? return
+    let known = f.rules.gravity
+    if (gravity - known).abs() > std.num.max(NOTABLE.0, known * NOTABLE.1) { f.rules.gravity = gravity }
+}
+
+/// Whether it's known by now how long the way takes.
+fn Foresight.is_sure(f: Foresight) -> bool { f.passage.is_sure() }
+
+/// Takes note of what the player does from now on.
+fn Foresight.say(mut f: Foresight, step: movement.Step, now: f64) {
+    if f.moves.len() == MOST_MOVES { f.forget_moves(1) }
+    f.moves.push(Said { at: now, step })
+}
+
+/// Drops the oldest moves.
+priv fn Foresight.forget_moves(mut f: Foresight, count: u64) { f.moves = f.moves[count..].to_vec() }
+
+/// Takes note of the receipt for a packet that went off at `sent`.
+fn Foresight.take_receipt(mut f: Foresight, sent: f64) { f.passage.probe = .Some(sent) }
+
+/// Takes a snapshot, which came at `now`. A packet and its receipt take about `round_trip`.
+fn Foresight.hear(mut f: Foresight, move answer: Answer, now: f64, round_trip: f64) {
+    if !is_somewhere(answer.origin) || !is_somewhere(answer.velocity) { return f.let_go() }
+    let last = f.passage.heard
+    // The server has turned back its clock, so what's known of the body is of no use.
+    if answer.time < last { f.let_go() }
+    f.passage.hear(answer.time, f.pace.frame(), now, round_trip)
+    f.is_held = answer.time == last
+    if answer.time > last { f.pace.note(answer.time - last) }
+    if f.answers.len() == MOST_ANSWERS { f.let_go() }
+    f.answers.push(answer)
+}
+
+/// Whether that's a place that a level can have. Some packets are damaged or meant to do harm.
+priv fn is_somewhere(place: vec.Vec3) -> bool { place.length() < 1.0e6 }
+
+/// Forgets the body, such as after a death. How long packets take stays the same.
+fn Foresight.let_go(mut f: Foresight) {
+    f.answers.clear()
+    f.frames.clear()
+    f.ground = .None
+    f.glide = Glide {}
+    f.falls.end()
+}
+
+/// The body at this moment, if there's one that can be trusted, for a player who looks along `angles`.
+fn Foresight.body_at(mut f: Foresight, angles: vec.Vec3, now: f64) -> Option<movement.Body> needs { movement.Space } {
+    f.settle(now)
+    let share = f.trust.share(now)
+    if f.frames.is_empty() || share == 0.0 { return .None }
+    let known = f.frames[0].body.origin
+    let held = std.mem.replace(mut f.held, f.newest())
+    let body = f.reckon(now, movement.Step { angles, ..f.held })
+    // A server takes a key as if it had been down for the whole frame. With long frames that's a jump on the screen.
+    let off = f.reckon(now, movement.Step { angles, ..held }).origin.sub(body.origin)
+    if off.length() > SEEN { f.glide.add(off, now) }
+    let place = known.add(body.origin.sub(known).scale(share)).add(f.glide.left(now))
+    .Some(movement.Body { origin: place, ..body })
+}
+
+/// Goes on from where the server says that the body was.
+priv fn Foresight.settle(mut f: Foresight, now: f64) needs { movement.Space } {
+    if f.answers.is_empty() { return }
+    let before: Option<vec.Vec3> = if f.frames.is_empty() {
+        .None
+    } else {
+        .Some(f.reckon(now, f.held).origin)
+    }
+    let was_put = false
+    for answer in move std.mem.take(mut f.answers) { if f.take(answer, now) { was_put = true } }
+    if was_put {
+        f.glide = Glide {}
+    } else if before is .Some(place) {
+        f.glide.add(place.sub(f.reckon(now, f.held).origin), now)
+    }
+}
+
+/// Takes one snapshot's word for it. It returns whether something has put the body elsewhere.
+priv fn Foresight.take(mut f: Foresight, answer: Answer, now: f64) -> bool needs { movement.Space } {
+    if f.frames.is_empty() {
+        f.frames.push(Frame {
+            time: answer.time
+            body: movement.Body {
+                origin: answer.origin, velocity: answer.velocity, is_on_ground: answer.is_on_ground
+            }
+        })
+        return true
+    }
+    let known = f.frames[0]
+    if answer.time <= known.time {
+        f.frames.truncate(1)
+        return false
+    }
+    let carried = f.carried(answer)
+    let found = f.trace_back(known, answer, carried)
+    let body = agreed(found.body, answer)
+    let passed = (answer.time - known.time).to_f32()
+    let went = answer.origin.sub(known.body.origin)
+    let was_put = went.length() > LEAP + known.body.velocity.length() * passed
+    // One leap says nothing about how players walk there.
+    if was_put { f.falls.end() } else {
+        f.trust.note(found.off, went.sub(carried).length(), now)
+        f.weigh_speeds(known, answer, carried, found.off)
+    }
+    f.frames.clear()
+    f.frames.push(Frame { time: answer.time, body })
+    f.learn(answer)
+    f.ground = ground_in(answer)
+    f.forget_moves(found.taken)
+    was_put
+}
+
+/// What the body stands on in a snapshot, and where that is.
+priv fn ground_in(answer: Answer) -> Option<(u32, vec.Vec3)> needs { movement.Space } {
+    if !answer.is_on_ground { return .None }
+    let up = vec.vec3(0.0, 0.0, 1.0)
+    let below = movement.Space.sweep(answer.origin.add(up), answer.origin.sub(up))
+    if below.fraction == 1.0 { return .None }
+    .Some((below.what, place_in(answer, below.what)?))
+}
+
+priv fn place_in(answer: Answer, what: u32) -> Option<vec.Vec3> {
+    if answer.places.find({ one => one.0 == what }) is .Some(one) { .Some(one.1) } else { .None }
+}
+
+/// How far a lift has taken the body since the last snapshot. In a server's frame it moves after the players.
+priv fn Foresight.carried(f: Foresight, answer: Answer) -> vec.Vec3 {
+    let (what, before) = f.ground ?? return vec.ZERO
+    if place_in(answer, what) is .Some(place) { place.sub(before) } else { vec.ZERO }
+}
+
+/// Where the body got by the moves that fit best, how far that is from what the server says, and how many moves are
+/// done with.
+priv struct Found {
+    body: movement.Body
+    off: f32
+    taken: u64
+}
+
+/// Finds the moves that the server took on the way from what's `known` to its answer. The reckoned ones come first, so
+/// that others have to fit better. Lifts are where the answer has them, so whom one has `carried` starts from there.
+priv fn Foresight.trace_back(f: Foresight, known: Frame, answer: Answer, carried: vec.Vec3) -> Found
+    needs { movement.Space }
+{
+    let count = f.pace.frames_in(answer.time - known.time)
+    let seconds = (answer.time - known.time) / count.to_f64()
+    let start = movement.Body { origin: known.body.origin.add(carried), ..known.body }
+    let best = Found { body: start.clone(), off: std.f32.INFINITY, taken: 0 }
+    let tried: Vec<u64> = []
+    for i in 0i64..STRAYS * 2 + 1 {
+        // That's 0, 1, -1, 2, -2 and so on.
+        let stray = if i % 2 == 1 { (i + 1) / 2 } else { -i / 2 }
+        let last = f.move_by(answer.time, stray)
+        if tried.contains(last) { continue }
+        tried.push(last)
+        let body = start.clone()
+        for k in 0..count {
+            body = f.run(body, f.move_by(known.time + seconds * (k + 1).to_f64(), stray), seconds)
+        }
+        let off = misfit(body, answer)
+        if off < best.off - 0.01 { best = Found { body, off, taken: last } }
+        if off == 0.0 { break }
+    }
+    best
+}
+
+/// The last move that's there when a frame ends at `time`, by its place in the list, or one so many places after that.
+priv fn Foresight.move_by(f: Foresight, time: f64, stray: i64) -> u64 {
+    let count: i64 = 0
+    for said in f.moves { if f.passage.arrival(said.at) <= time { count += 1 } else { break } }
+    std.num.clamp(count - 1 + stray, 0, std.num.max(f.moves.len().to_i64() - 1, 0)).to_u64()
+}
+
+/// A frame of the server's with that move.
+priv fn Foresight.run(f: Foresight, body: movement.Body, number: u64, seconds: f64) -> movement.Body
+    needs { movement.Space }
+{
+    let step = if number < f.moves.len() { f.moves[number].step } else { movement.Step {} }
+    body.take_frame(step, seconds, f.rules, f.rules.classic ?? movement.Classic {}).body
+}
+
+/// What the player did last.
+priv fn Foresight.newest(f: Foresight) -> movement.Step {
+    if f.moves.is_empty() { movement.Step {} } else { f.moves[f.moves.len() - 1].step }
+}
+
+/// The body when a move of this moment gets to the server, for a player who does `step` now.
+priv fn Foresight.reckon(mut f: Foresight, now: f64, step: movement.Step) -> movement.Body needs { movement.Space } {
+    let first = f.frames[0].time
+    if f.is_held { return f.frames[0].body }
+    let end = std.f64.clamp(f.passage.arrival(now), first, first + LONGEST_REACH)
+    let seconds = f.pace.frame()
+    while f.frames.len() < MOST_FRAMES && f.frames[f.frames.len() - 1].time + seconds <= end {
+        let last = f.frames[f.frames.len() - 1]
+        let time = last.time + seconds
+        f.frames.push(Frame { time, body: f.run(last.body, f.move_by(time, 0), seconds) })
+    }
+    let last = f.frames[f.frames.len() - 1]
+    let rest = std.f64.clamp(end - last.time, 0.0, seconds)
+    if rest == 0.0 { return last.body }
+    last.body.take_frame(step, rest, f.rules, f.rules.classic ?? movement.Classic {}).body
+}
+
+/// How far a body is from what the server says, as far as rounding doesn't explain it, in units. Being too fast counts
+/// for as much as it leads astray in a tenth of a second.
+priv fn misfit(body: movement.Body, answer: Answer) -> f32 {
+    beyond(body.origin.sub(answer.origin), GRAIN) + beyond(body.velocity.sub(answer.velocity), SPEED_GRAIN) * 0.1
+}
+
+priv fn beyond(off: vec.Vec3, grain: f32) -> f32 {
+    let part = [std.num.max(x.abs() - grain, 0.0) for x in [off.x, off.y, off.z]]
+    vec.vec3(part[0], part[1], part[2]).length()
+}
+
+/// The body as the server says it, but as fine as it was worked out wherever that can be the same.
+priv fn agreed(body: movement.Body, answer: Answer) -> movement.Body {
+    let (o, v) = (body.origin, body.velocity)
+    movement.Body {
+        origin: vec.vec3(
+            finer(o.x, answer.origin.x, GRAIN), finer(o.y, answer.origin.y, GRAIN), finer(o.z, answer.origin.z, GRAIN)
+        )
+        velocity: vec.vec3(
+            finer(v.x, answer.velocity.x, SPEED_GRAIN), finer(v.y, answer.velocity.y, SPEED_GRAIN)
+            finer(v.z, answer.velocity.z, SPEED_GRAIN)
+        )
+        is_on_ground: answer.is_on_ground
+        ..body
+    }
+}
+
+priv fn finer(reckoned: f32, said: f32, grain: f32) -> f32 {
+    if (reckoned - said).abs() <= grain { reckoned } else { said }
+}

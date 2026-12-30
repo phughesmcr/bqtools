@@ -12,4 +12,4 @@ blood build bqserver.main --lto full
 - [Test a mod without a screen](../../docs/modding/testing.md): scripts, and whether two programs play the same
 - [All commands and options](../../docs/reference/bqserver.md)
 
-[serve](../../pkg/serve/README.md) lets the players in, and [qcserver](../../pkg/qcserver/README.md) plays the game. [hosting.blood](serve/hosting.blood) has the loop around them.
+[netserver](../../pkg/netserver/README.md) lets the players in, and [qcserver](../../pkg/qcserver/README.md) plays the game. [hosting.blood](serve/hosting.blood) has the loop around them.

@@ -1,0 +1,172 @@
+/// The graphics card, for a player who wants the level drawn by it and has one that can.
+namespace bqplay
+
+/// What a program provides so that a card can draw: that of a Mac, or that of a Linux system.
+priv bundle Cards = { metal.System, gles.System }
+
+priv bundle LiveCards = { metal.Live, gles.Live }
+
+/// The card at work.
+priv linear enum Card { Metal(metal.Card), Gles(gles.Card) }
+
+priv fn Card.close(move c: Card) needs { Cards } {
+    match move c {
+        .Metal(one) => one.close()
+        .Gles(one) => one.close()
+    }
+}
+
+/// The card, if one draws, and the list of what it draws. Both belong together from the first frame to the last.
+linear struct Painter {
+    priv card: Option<Card>
+    priv listing: render.Listing
+    /// What `vid_renderer` was when that was decided.
+    priv wish: Option<str> = .None
+}
+
+/// Nobody at work yet. `Painter.is_ready` sees to that.
+fn Painter.new() -> Painter { Painter { card: .None, listing: render.Listing.new() } }
+
+fn Painter.close(move p: Painter) needs { Cards } {
+    let Painter { card, .. } = move p
+    if move card is .Some(one) { one.close() }
+}
+
+/// Whether a card draws. When the setting has changed, it's set to work, or sent away. If it can't start, the console
+/// says why, unless the player hasn't asked for it.
+priv fn Painter.is_ready(mut p: Painter, mut s: play.Session, now: f64) -> bool needs { Cards } {
+    let setting = s.round.game.server.setting_text("vid_renderer")
+    if p.wish != .Some(setting.clone()) {
+        p.stop()
+        // Nobody has tried a real card on Linux yet, so there it's the processor at first.
+        let drawer = play.Drawer.of(setting)
+        p.wish = .Some(move setting)
+        if drawer == .Card || drawer == .Any && std.os.target() is .MacOs {
+            if (try p.start()) is .Err(error) && drawer == .Card { s.round.tell_no_card(error.message(), now) }
+        }
+    }
+    p.card.is_some()
+}
+
+priv fn Painter.start(mut p: Painter) needs { Cards } fails { drawcalls.Error } {
+    p.use(if std.os.target() is .MacOs { .Metal(metal.Card.open()?) } else { .Gles(gles.Card.open()?) })
+}
+
+priv fn Painter.stop(mut p: Painter) needs { Cards } {
+    if p.card.take() is .Some(card) { card.close() }
+}
+
+/// Has this card draw from now on.
+priv fn Painter.use(mut p: Painter, move card: Card) needs { Cards } {
+    if std.mem.replace(mut p.card, .Some(move card)) is .Some(old) { old.close() }
+}
+
+/// Draws the views of all these players in one picture of that size, and returns which of them show. If somebody else
+/// has to do it, there's nothing. If the card fails, that's the end of its work until the setting changes. The card of
+/// a Mac keeps the picture, and the other one puts it into the bytes.
+fn Painter.paint(
+    mut p: Painter, mut s: play.Session, places: [Place], size: render.Size, now: f64, mut bytes: Vec<u8>
+) -> Option<Vec<bool>> needs { std.sys.Fs, std.tasks.Tasks, Cards } {
+    if !p.is_ready(mut s, now) { return .None }
+    match try p.show(mut s, places, size, now, mut bytes) {
+        .Ok(shown) => .Some(shown)
+        .Err(error) => {
+            p.stop()
+            s.round.tell_no_card(error.message(), now)
+            .None
+        }
+    }
+}
+
+/// The texture with the last picture, unless the bytes have it.
+fn Painter.picture(p: Painter) -> Option<u64> {
+    if p.card is .Some(.Metal(one)) { .Some(one.picture()) } else { .None }
+}
+
+/// Has the card that's there draw all views there are, and returns which players have any.
+priv fn Painter.show(
+    mut p: Painter, mut s: play.Session, places: [Place], size: render.Size, now: f64, mut bytes: Vec<u8>
+) -> Vec<bool> needs { std.sys.Fs, std.tasks.Tasks, Cards } fails { drawcalls.Error } {
+    let (samples, anisotropy) = s.round.card_quality()
+    let quality = drawcalls.Quality { samples, anisotropy }
+    let tones: Vec<Option<render.Tone>> = []
+    match move p.card.take() {
+        .Some(.Metal(one)) => {
+            defer p.use(.Metal(move one))
+            one.set_quality(quality)?
+            one.begin(size.width, size.height)?
+            for place in places {
+                let tone = s.for_seat(place.seat) { mut s =>
+                    try add_to_metal(mut one, mut s, mut p.listing, place.area, now)
+                } ?? .Ok(.None)
+                tones.push((move tone)?)
+            }
+            let parts = parts_of(tones, places)
+            if !parts.is_empty() { one.finish(parts)? }
+        }
+        .Some(.Gles(one)) => {
+            defer p.use(.Gles(move one))
+            one.set_quality(quality)
+            one.begin(size.width, size.height)
+            for place in places {
+                let tone = s.for_seat(place.seat) { mut s =>
+                    try add_to_gles(mut one, mut s, mut p.listing, place.area, now)
+                } ?? .Ok(.None)
+                tones.push((move tone)?)
+            }
+            let parts = parts_of(tones, places)
+            if !parts.is_empty() { one.finish(parts, mut bytes)? }
+        }
+        .None => {}
+    }
+    [tone is .Some(_) for tone in tones]
+}
+
+/// How many texels go to the card at a time, if they aren't a single picture's.
+priv const TEXELS_AT_ONCE: u64 = 1 << 22
+
+/// Adds what a player sees to the picture, in this part of it, and returns the tone for that. If there's
+/// no view, it returns nothing.
+priv fn add_to_metal(
+    mut one: metal.Card, mut s: play.Session, mut listing: render.Listing, room: render.Area, now: f64
+) -> Option<render.Tone> needs { std.sys.Fs, std.tasks.Tasks, Cards } fails { drawcalls.Error } {
+    let .Some(views) = s.start_views(1.0, now) else { return .None }
+    for i in 0..views.count {
+        let area = s.list_view(views, i, room.size(), mut listing)
+        if s.camera.senses.inside.stage is .Some(stage) {
+            one.add(stage.scenery.world, listing, moved(area, room), room)?
+        }
+    }
+    while one.next_texel() is .Some(place) && s.next_texels(place, TEXELS_AT_ONCE) is .Some(batch) {
+        one.take_texels(batch.clone())?
+    }
+    .Some(views.tone)
+}
+
+/// The same for the other card. A trait can't say what both cards do, as its functions can have no `needs` in Blood
+/// 0.0.26.
+priv fn add_to_gles(
+    mut one: gles.Card, mut s: play.Session, mut listing: render.Listing, room: render.Area, now: f64
+) -> Option<render.Tone> needs { std.sys.Fs, std.tasks.Tasks, Cards } fails { drawcalls.Error } {
+    let .Some(views) = s.start_views(1.0, now) else { return .None }
+    for i in 0..views.count {
+        let area = s.list_view(views, i, room.size(), mut listing)
+        if s.camera.senses.inside.stage is .Some(stage) {
+            one.add(stage.scenery.world, listing, moved(area, room), room)
+        }
+    }
+    while one.next_texel() is .Some(place) && s.next_texels(place, TEXELS_AT_ONCE) is .Some(batch) {
+        one.take_texels(batch.clone())?
+    }
+    .Some(views.tone)
+}
+
+/// An area of a room, as one of the whole picture.
+priv fn moved(area: render.Area, room: render.Area) -> render.Area {
+    render.Area { left: room.left + area.left, top: room.top + area.top, ..area }
+}
+
+/// The parts of the picture that have a view, each with its tone.
+priv fn parts_of(tones: [Option<render.Tone>], places: [Place]) -> Vec<(render.Tone, render.Area)> {
+    [(tone, places[i].area) for i in 0..places.len() if tones[i] is .Some(tone)]
+}

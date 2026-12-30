@@ -30,7 +30,7 @@ Take the programs for macOS or Linux, or the [experimental tools for Windows](do
 ```bash
 git clone https://github.com/phughesmcr/bqtools && cd bqtools
 blood pkg fetch
-for app in bqwindow bqagent bqcc bqcvm bqserver bqbsp bqvis bqlight bqlevel bqpack; do blood build $app.main --lto full; done
+for app in bqplay bqagent bqcc bqcvm bqserver bqbsp bqvis bqlight bqlevel bqpack; do blood build $app.main --lto full; done
 ```
 
 [Get the programs](docs/install.md) says which archive has what.
@@ -41,20 +41,20 @@ Save a change to a mod's code, and the running game uses it without restarting t
 
 ```bash
 sh examples/horde/make.sh
-./bqwindow horde/maps/start.bsp --live examples/horde
+./bqplay horde/maps/start.bsp --live examples/horde
 ```
 
 Then change `fire(mut w, me, gun)` to `fire(mut w, me, .RocketLauncher)` in `examples/horde/weapons.blood` and save it. Every gun now fires rockets, the one in your hands included. [Live code](docs/modding/live.md) says how to do that with your own mod, in QuakeC or in Blood.
 
 ## Play
 
-**bqwindow** has menus, saved games, music, gamepads, the mission packs and mods, and multiplayer. You can join Quake and QuakeWorld servers, or play split screen with up to four players.
+**bqplay** has menus, saved games, music, gamepads, the mission packs and mods, and multiplayer. You can join Quake and QuakeWorld servers, or play split screen with up to four players.
 
-Quake's own files aren't included. bqwindow finds them where Steam, GOG or Epic put them. If you don't have Quake, the first page offers Horde, a small game of ours. [LibreQuake](https://github.com/lavenderdotpet/LibreQuake/releases) is a complete free game: unpack its `lite.zip`, and name the folder that has `id1` in it.
+Quake's own files aren't included. bqplay finds them where Steam, GOG or Epic put them. If you don't have Quake, the first page offers Horde, a small game of ours. [LibreQuake](https://github.com/lavenderdotpet/LibreQuake/releases) is a complete free game: unpack its `lite.zip`, and name the folder that has `id1` in it.
 
 ```bash
-./bqwindow                   # your Quake
-./bqwindow -basedir lite     # LibreQuake
+./bqplay                   # your Quake
+./bqplay -basedir lite     # LibreQuake
 ```
 
 → [Start playing](docs/playing/start.md)
@@ -82,7 +82,7 @@ tick 387, e1m1: health 100, armour 0, Shotgun 23, at 278 584 24, facing 183 and 
 claude mcp add bqagent -- /path/to/bqagent --mcp e1m1 --basedir /path/to/quake
 ```
 
-Then ask it to play. With `--with-others` it can join a game that you host in bqwindow, which tells everyone that it's an agent.
+Then ask it to play. With `--with-others` it can join a game that you host in bqplay, which tells everyone that it's an agent.
 
 → [All that bqagent does](docs/reference/bqagent.md), and [Test a mod without a screen](docs/modding/testing.md)
 
@@ -106,7 +106,7 @@ Then ask it to play. With `--with-others` it can join a game that you host in bq
 ./bqbsp examples/horde/arena.map -o arena.bsp
 ./bqvis arena.bsp
 ./bqlight arena.bsp --extra
-./bqwindow arena.bsp --live examples/horde
+./bqplay arena.bsp --live examples/horde
 ```
 
 The last line plays it. It needs no Quake, as `--live` compiles the game's code. The walls are chequered, since the map has no textures beside it: [the guide](docs/mapping/first-level.md) makes those too. **bqlevel** looks for mistakes in a finished level, and **bqpack** makes WADs from pictures.

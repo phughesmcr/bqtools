@@ -2,7 +2,7 @@
 
 # If you know another engine
 
-What of theirs works here, and what bqwindow does differently from FTEQW, Ironwail and QuakeSpasm.
+What of theirs works here, and what bqplay does differently from FTEQW, Ironwail and QuakeSpasm.
 
 [FTEQW, QSS, Ironwail, DarkPlaces and bqtools compared](../reference/engines.md) has long lists of what each can do.
 
@@ -39,7 +39,7 @@ These are deliberate. There are more in [play](../../pkg/play/README.md#differen
 - The window opens in the size that you left it with, but not in the same place, as `ui` can't say where it was.
 - While you drag the edge of the window, the view keeps its size and the sound stops.
 
-FTEQW or Ironwail can also do these, and bqwindow can't:
+FTEQW or Ironwail can also do these, and bqplay can't:
 
 - **Picture**: real-time lights, coronas, bloom, scripts for particles, and a sky of six pictures that moves (`skywind`).
 - **Bar and messages**: other layouts of the bar (`hudstyle`, `cl_hudswap`), a picture as the crosshair (`crosshairimage`), names over your team mates (`scr_autoid`), and pictures for who killed whom (`r_tracker`). Four lines of messages show at most, and the window's title names only the level (`cl_titlestats`).
