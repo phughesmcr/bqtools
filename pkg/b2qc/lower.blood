@@ -21,32 +21,31 @@ priv fn Builder.too_deep(b: Builder, game: Game, e: blood_syntax.SurfaceExprId) 
     b.error(game, e, .TooBig { what: "an expression nests more than $MAX_DEPTH deep" })
 }
 
-/// Writes what one expression does, and puts its value where `dest` says. `hint` is the type that it's wanted as, for
-/// what can't say its own.
-fn Builder.lower(mut b: Builder, game: Game, e: blood_syntax.SurfaceExprId, hint: Option<Ty>, dest: Dest) -> Term
+/// Writes what one expression does, and puts its value where it's wanted.
+fn Builder.lower(mut b: Builder, game: Game, e: blood_syntax.SurfaceExprId, wanted: Wanted) -> Term
     fails { Diagnostic }
 {
     if b.depth == MAX_DEPTH { fail b.too_deep(game, e) }
     b.depth += 1
     let v = match b.kind(game, e) {
-        // These pass `dest` on to their branches.
-        .Block { stmts, tail } => b.block(game, stmts, 0, tail, hint, dest)?
-        .Let { name, ty, value, body } => b.let_in(game, name.clone(), ty, value, body, hint, dest)?
+        // These pass `wanted` on to their branches.
+        .Block { stmts, tail } => b.block(game, stmts, 0, tail, wanted)?
+        .Let { name, ty, value, body } => b.let_in(game, name.clone(), ty, value, body, wanted)?
         .LetPat { pat, ty, value, otherwise, body } => {
             if !(pattern_of(b.tree(game), pat) is .Wildcard) || otherwise is .Some(_) {
                 fail b.error(game, e, .Unsupported { what: "patterns: `let` takes a name or `_`" })
             }
-            b.discard(game, ty, value, body, hint, dest)?
+            b.discard(game, ty, value, body, wanted)?
         }
-        .If { cond, then_branch, else_branch } => b.conditional(game, cond, then_branch, else_branch, hint, dest)?
-        .TailLoop { init, body } => b.tail_loop(game, init, body, hint, dest)?
-        .Match { scrutinee, arms } => b.match_arms(game, e, scrutinee, arms, hint, dest)?
+        .If { cond, then_branch, else_branch } => b.conditional(game, cond, then_branch, else_branch, wanted)?
+        .TailLoop { init, body } => b.tail_loop(game, init, body, wanted)?
+        .Match { scrutinee, arms } => b.match_arms(game, e, scrutinee, arms, wanted)?
         .Return { value } => b.returns(game, e, value)?
         .Break { value } => b.leave(game, e, value)?
         .Recur { args } => b.next_turn(game, e, args)?
         _ => {
-            let v = b.node(game, e, hint)?
-            b.deliver(game, e, move v, dest)?
+            let v = b.node(game, e, wanted.ty)?
+            b.deliver(game, e, move v, wanted.dest)?
         }
     }
     b.depth -= 1
@@ -55,7 +54,7 @@ fn Builder.lower(mut b: Builder, game: Game, e: blood_syntax.SurfaceExprId, hint
 
 /// An expression whose value is wanted as it is.
 fn Builder.value(mut b: Builder, game: Game, e: blood_syntax.SurfaceExprId) -> Term fails { Diagnostic } {
-    b.lower(game, e, .None, .Value)?
+    b.lower(game, e, Wanted {})?
 }
 
 /// The value of an argument or receiver. What Blood passes by view, written as a variable or a global, or as braces
@@ -76,20 +75,20 @@ fn Builder.view(mut b: Builder, game: Game, e: blood_syntax.SurfaceExprId, hint:
         .Block { stmts, tail } => if stmts.is_empty() && tail is .Some(t) { return b.view(game, t, hint)? }
         _ => {}
     }
-    Operand { term: b.lower(game, e, hint, .Value)? }
+    Operand { term: b.lower(game, e, Wanted { ty: hint })? }
 }
 
 /// A block's statements from number `from` on, then its value.
 priv fn Builder.block(
     mut b: Builder, game: Game, stmts: [blood_syntax.SurfaceExprId], from: u64,
-    tail: Option<blood_syntax.SurfaceExprId>, hint: Option<Ty>, dest: Dest
+    tail: Option<blood_syntax.SurfaceExprId>, wanted: Wanted
 )
     -> Term fails { Diagnostic }
 {
     // Where the block stops running. What follows is checked, then left out.
     let end: Option<u64> = .None
     for i in from..stmts.len() {
-        let v = b.lower(game, stmts[i], .None, .Drop)?
+        let v = b.lower(game, stmts[i], Wanted { dest: .Drop })?
         if v.ty == .Never && end is .None { end = .Some(b.out.len()) }
         if (i + 1 < stmts.len() || tail is .Some(_)) && jumps(b.tree(game), stmts[i]) {
             let is_exit = is_exit(b.tree(game), stmts[i])
@@ -97,21 +96,21 @@ priv fn Builder.block(
             // The rest goes inside an `if` or `else`.
             if b.depth == MAX_DEPTH { fail b.too_deep(game, stmts[i]) }
             b.depth += 1
-            let rest = b.block(game, stmts, i + 1, tail, hint, dest)?
+            let rest = b.block(game, stmts, i + 1, tail, wanted)?
             b.depth -= 1
             if is_exit { b.attach_else(outer) } else { b.guard(outer) }
             return b.ended(rest, end)
         }
     }
     let v = if tail is .Some(t) {
-        b.lower(game, t, hint, dest)?
+        b.lower(game, t, wanted)?
     } else {
         let at: Option<blood_syntax.SurfaceExprId> = if stmts.is_empty() {
             .None
         } else {
             .Some(stmts[stmts.len() - 1])
         }
-        b.nothing(game, at, dest)?
+        b.nothing(game, at, wanted.dest)?
     }
     b.ended(v, end)
 }
@@ -137,8 +136,7 @@ priv fn Builder.let_in(
     ty: Option<blood_syntax.SurfaceTyId>,
     value: blood_syntax.SurfaceExprId,
     body: blood_syntax.SurfaceExprId,
-    hint: Option<Ty>,
-    dest: Dest,
+    wanted: Wanted,
 ) -> Term fails { Diagnostic } {
     // The value may use an outer variable of the same name, so the new one gets its own.
     let qc = b.named(name)
@@ -147,7 +145,7 @@ priv fn Builder.let_in(
     let mark = b.scope.len()
     let held: Option<Moment> = if v.ty is .Func(_) { .Some(b.now()) } else { .None }
     b.scope.push(Binding { name: name.clone(), ty: v.ty, expr: .Some(name_of(qc)), held })
-    let result = b.after(game, value, body, hint, dest)?
+    let result = b.after(game, value, body, wanted)?
     b.scope.truncate(mark)
     result
 }
@@ -155,24 +153,24 @@ priv fn Builder.let_in(
 /// `let _ = ..`
 priv fn Builder.discard(
     mut b: Builder, game: Game, ty: Option<blood_syntax.SurfaceTyId>,
-    value: blood_syntax.SurfaceExprId, body: blood_syntax.SurfaceExprId, hint: Option<Ty>, dest: Dest
+    value: blood_syntax.SurfaceExprId, body: blood_syntax.SurfaceExprId, wanted: Wanted
 )
     -> Term fails { Diagnostic }
 {
     let want: Option<Ty> = if ty is .Some(id) { .Some(b.written(game, value, id)?) } else { .None }
-    let v = b.lower(game, value, want, .Drop)?
+    let v = b.lower(game, value, Wanted { ty: want, dest: .Drop })?
     if want is .Some(t) { b.expect(game, value, v, t)? }
-    b.after(game, value, body, hint, dest)?
+    b.after(game, value, body, wanted)?
 }
 
 /// What follows a `let`, which a `break` or `continue` in its value passes over.
 priv fn Builder.after(
     mut b: Builder, game: Game, value: blood_syntax.SurfaceExprId,
-    body: blood_syntax.SurfaceExprId, hint: Option<Ty>, dest: Dest
+    body: blood_syntax.SurfaceExprId, wanted: Wanted
 ) -> Term fails { Diagnostic } {
-    if !jumps(b.tree(game), value) { return b.lower(game, body, hint, dest)? }
+    if !jumps(b.tree(game), value) { return b.lower(game, body, wanted)? }
     let outer = std.mem.take(mut b.out)
-    let v = b.lower(game, body, hint, dest)?
+    let v = b.lower(game, body, wanted)?
     b.guard(outer)
     v
 }
@@ -182,7 +180,7 @@ fn Builder.initial(
     mut b: Builder, game: Game, ty: Option<blood_syntax.SurfaceTyId>, value: blood_syntax.SurfaceExprId, dest: Dest
 ) -> Term fails { Diagnostic } {
     let want: Option<Ty> = if ty is .Some(id) { .Some(b.written(game, value, id)?) } else { .None }
-    let v = b.lower(game, value, want, dest)?
+    let v = b.lower(game, value, Wanted { ty: want, dest: dest.clone() })?
     if want is .Some(t) {
         b.expect(game, value, v, t)?
     } else if is_untyped(b.tree(game), value) {
@@ -207,7 +205,7 @@ priv fn Builder.returns(
 ) -> Term fails { Diagnostic } {
     let ret = b.ret
     let v = if value is .Some(x) {
-        b.lower(game, x, .Some(ret), .Return)?
+        b.lower(game, x, Wanted { ty: .Some(ret), dest: .Return })?
     } else {
         b.deliver(game, e, Term { ty: .Unit }, .Return)?
     }
@@ -383,7 +381,7 @@ priv fn arithmetic(op: quakec.Op, m: f32, n: f32) -> Option<f32> {
 /// A `bool`: an operand of `&&`, `||` or `!`, or what an `if` or `while` tests.
 fn Builder.condition(mut b: Builder, game: Game, e: blood_syntax.SurfaceExprId) -> Term fails { Diagnostic } {
     b.no_jumps(game, e)?
-    let v = b.lower(game, e, .None, .Value)?
+    let v = b.value(game, e)?
     b.expect(game, e, v, .Bool)?
     v
 }
