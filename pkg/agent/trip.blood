@@ -16,13 +16,22 @@ struct Trip {
     nearest: f32 = std.f32.INFINITY
     vain: u64 = 0
     waited: u64 = 0
+    /// For how many ticks they've stood there in all, also while something moved.
+    stood: u64 = 0
     leap: Leap = .Prepare
     /// How far down the player has been on the leg.
     lowest: Option<f32> = .None
     /// How often the player strayed from the way, so that a corner was in between.
     strayed: u64 = 0
+    /// Where the player was when they last got anywhere, and for how many ticks they've been there without a reason.
+    spot: vec.Vec3 = vec.ZERO
+    idle: u64 = 0
     /// Where the player got stuck.
     troubles: Vec<vec.Vec3> = []
+    /// The lift that the player keeps out from under, until it's down.
+    awaits: Option<u64> = .None
+    /// Whether that took too long once. The trip goes on as if nothing could be done about it.
+    has_waited: bool = false
     /// How it ended.
     end: Option<Arrival> = .None
 }
@@ -50,7 +59,7 @@ priv enum Leap {
 }
 
 /// About as many places as a search looks at in a tick with others.
-priv const WORK: u64 = 64
+priv const WORK: u64 = 512
 
 /// How near to the end of a leg the next one begins, and how much higher or lower.
 priv const PASSED: f32 = 12.0
@@ -69,9 +78,22 @@ const ROUGHLY: f32 = 40.0
 /// How many ticks to wait for a door or a lift that doesn't move.
 priv const WAIT: u64 = 6 * TICKS
 
+/// How many ticks to wait for one that's back where it rests. Had it noticed the player, it would be on its way.
+priv const BRIEFLY: u64 = TICKS / 2
+
+/// How far to get at least before that counts. Whoever leans against something creeps along it for a long time.
+priv const CREEPS: f32 = 4.0
+
+/// How many ticks to wait beside a lift that others may be using.
+priv const WAIT_BESIDE: u64 = 20 * TICKS
+
 /// After how many ticks without getting nearer the player sees whether they've strayed, and how often in a trip.
 priv const HESITANT: u64 = TICKS / 6
-priv const OFTEN: u64 = 20
+priv const OFTEN: u64 = 5
+
+/// For how long nobody stands about without a reason, and how far they have to get for it to count.
+priv const IDLES: u64 = 3 * TICKS
+priv const BUDGES: f32 = 16.0
 
 /// How many other ways to try before giving up, and how near to each other the places are that count for that.
 priv const TRIES: u64 = 3
@@ -83,7 +105,12 @@ fn Agent.set_out(mut a: Agent, goal: wayfinder.Goal, move troubles: Vec<vec.Vec3
 {
     a.survey()?
     let place = a.stance()?
+    let riddles = a.riddles()
+    let barrels = a.barrels()?
     let .Some(layout) = a.layout.take() else { return Trip { goal, search: .None, end: .Some(.NoWay) } }
+    for i in 0..layout.level.parts.len() { layout.level.parts[i].is_riddle = riddles.contains(i) }
+    layout.level.block(barrels)
+    layout.level.is_shared = a.manner.is_with_others
     let search = layout.level.search(place, goal, troubles)
     a.layout = .Some(move layout)
     Trip { goal, search: .Some(move search), troubles }
@@ -119,9 +146,45 @@ fn Agent.travel(mut a: Agent, mut t: Trip) -> Option<Arrival>
     a.session.round.seat.client.controls.release(.Jump, HOLDER)
     if t.end is .Some(_) { return t.end }
     a.survey()?
+    if t.awaits is .Some(lift) {
+        a.wait_beside(mut t, lift)?
+        return .None
+    }
     if t.search is .Some(_) && !a.look_for_way(mut t) { return .None }
+    if a.lift_to_await(t)? is .Some(lift) {
+        t = Trip { goal: t.goal, search: .None, troubles: t.troubles.clone(), awaits: .Some(lift) }
+        return .None
+    }
     if t.end is .None { a.move_on(mut t)? }
+    if t.idles_at(a.stance()?) { t = a.set_out(t.goal, t.troubles.clone())? }
     t.end
+}
+
+/// The lift above the player that they want to ride, or that's all there is.
+priv fn Agent.lift_to_await(a: Agent, t: Trip) -> Option<u64> fails { qcvm.Fault.Kind } {
+    if t.has_waited { return .None }
+    let place = a.stance()?
+    let lift = a.layout?.level.lift_over(place)?
+    let is_wanted = t.end is .Some(.NoWay) || t.legs[t.next..].any { leg =>
+        leg.move_ == .Ride(lift) || leg.part == .Some(lift)
+    }
+    if is_wanted && a.layout?.level.way_from_under(lift, place) is .Some(_) { .Some(lift) } else { .None }
+}
+
+/// Steps out from under a lift and stays beside it until it's down. Then a new trip begins.
+priv fn Agent.wait_beside(mut a: Agent, mut t: Trip, lift: u64) needs { std.sys.Fs }
+    fails { Unable, qcvm.Fault.Kind }
+{
+    let .Some(layout) = a.layout else { return }
+    let place = a.stance()?
+    t.waited += 1
+    if layout.level.is_down(lift) || t.waited >= WAIT_BESIDE {
+        t = Trip { has_waited: t.waited >= WAIT_BESIDE, ..a.set_out(t.goal, t.troubles.clone())? }
+        return
+    }
+    if layout.level.lift_over(place) != .Some(lift) { return }
+    let .Some(aside) = layout.level.way_from_under(lift, place) else { return }
+    if a.turn_along(aside, false)? <= ROUGHLY { a.hold_all([.Forward]) }
 }
 
 /// Goes on with the search, and returns whether there's a way to go now.
@@ -145,6 +208,15 @@ priv fn Agent.look_for_way(mut a: Agent, mut t: Trip) -> bool {
     true
 }
 
+/// Whether the player has stood at `place` for too long, though there's neither a door nor a lift to wait for.
+priv fn Trip.idles_at(mut t: Trip, place: vec.Vec3) -> bool {
+    if t.waited > 0 || t.stood > 0 || place.sub(t.spot).length() > BUDGES {
+        t.spot = place
+        t.idle = 0
+    } else { t.idle += 1 }
+    t.end is .None && t.idle >= IDLES
+}
+
 /// Whether the search has led to something.
 fn Trip.has_way(t: Trip) -> bool { !t.legs.is_empty() || !t.troubles.is_empty() }
 
@@ -152,6 +224,7 @@ priv fn Trip.start_leg(mut t: Trip) {
     t.nearest = std.f32.INFINITY
     t.vain = 0
     t.waited = 0
+    t.stood = 0
     t.leap = .Prepare
     t.lowest = .None
 }
@@ -244,7 +317,7 @@ fn level_way(from: vec.Vec3, to: vec.Vec3) -> vec.Vec3 { to.sub(from).level() }
 
 /// Notes how far it still is, and returns whether that's less than ever.
 priv fn Trip.is_nearer(mut t: Trip, away: f32) -> bool {
-    let is_nearer = away < t.nearest - 0.5
+    let is_nearer = away < t.nearest - CREEPS
     if is_nearer { t.nearest = away }
     t.vain = if is_nearer { 0 } else { t.vain + 1 }
     is_nearer
@@ -258,6 +331,10 @@ priv fn Agent.go_along(mut a: Agent, mut t: Trip, leg: wayfinder.Leg) -> bool fa
     let has_yet_to = behind < std.f32.min(2.0 * PASSED, level_way(place, leg.to).length())
     if has_yet_to && (place.z - leg.from.z).abs() < LEVEL_WITH && !layout.level.is_open(leg) {
         t.waited = if layout.level.is_moving_at(leg) { 0 } else { t.waited + 1 }
+        t.stood += 1
+        let is_vain = t.waited >= BRIEFLY && layout.level.is_at_rest(leg)
+        // Two who wait for each other keep a lift going up and down for ever.
+        if is_vain || t.stood >= 2 * WAIT { t.waited = WAIT }
         if layout.level.has_keyhole_at(leg) && a.turn_along(leg.to, false)? <= ROUGHLY { a.hold_all([.Forward]) }
         return t.waited < WAIT
     }
@@ -340,9 +417,14 @@ priv fn Agent.leap_over(mut a: Agent, mut t: Trip, to: vec.Vec3, run_up: vec.Vec
         .Prepare => {
             let away = level_way(place, run_up).length()
             if away < CLOSE / 2.0 && speed < CREEPING {
-                if a.turn_along(place.add(level_way(run_up, edge)), false)? == 0.0 { t.leap = .Run }
+                // Turning brings nobody nearer, so it's in vain if it goes on.
+                if a.turn_along(place.add(level_way(run_up, edge)), false)? != 0.0 {
+                    t.vain += 1
+                    return false
+                }
+                t.leap = .Run
                 t.nearest = std.f32.INFINITY
-                return t.leap == .Run || t.is_nearer(0.0)
+                return true
             }
             let is_ahead = a.turn_along(run_up, false)? == 0.0
             if !a.nears_edge(false)? && is_ahead && away > speed * SLIDE { a.hold_all([.Forward]) }

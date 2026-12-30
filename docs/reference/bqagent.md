@@ -102,9 +102,10 @@ The door was a lift, and it took the player down. `go to 480 -352` from there ri
 | `.. by barrier #24, which breaks if somebody shoots at it` | `face #24` and `step 10 +attack` |
 | `you've seen no way to X Y yet` | `explore` |
 
-`explore` looks round where it gets to. It says `there's nothing left to see that you can get to` at the end. If nobody knows what opens the only door left, it walks up to that, as the trigger may be on the way. It never walks into an exit, but `go to` does.
+`explore` looks round where it gets to. It says `there's nothing left to see that you can get to` at the end, and where the way out is if the player has seen it. If nobody knows what opens the only door left, it walks up to that, as the trigger may be on the way. It never walks into an exit, but `go to` does.
 
 - **It's one player's way, not the shortest of all.** A lift, a jump or a swim counts as a detour.
+- **It makes way for a lift.** One that's up doesn't come down in id's levels while somebody is below, so `go to` waits beside it if it wants to ride.
 - **If something is in the way**, such as a monster, it tries another. After three it ends with `stuck at monster_ogre #14, and three other ways didn't work either`.
 - **Whoever isn't in sight** is taken to be where the player saw them last. `NAME isn't here any more` says that they've left. `attack` and `follow` go round corners in the same way.
 - **An order takes a minute at most.** After that the same order goes on.
@@ -386,6 +387,8 @@ error: this server doesn't allow attack and hold, which aim by themselves. Its h
 - **A game that bqagent hosts allows it from the start**, as it's there for agents. `do serverinfo agent_attack 0` ends that, also in the middle of a fight. bqserver and bqwindow don't allow it unless you say so.
 - **Alone they always work.**
 - **A server has to trust the programs that join it.** bqagent keeps to what the server says, but its code is open, and anybody can change their copy. A server can't tell a changed one from ours.
+
+`go to #ID` turns the player to somebody too. With others it goes to who's on the player's side, which is everybody in co-op, but not to an opponent in sight. On somebody else's server it goes to a monster in sight only if `attack` works there.
 
 ## Answers
 
