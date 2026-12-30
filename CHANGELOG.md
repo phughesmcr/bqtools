@@ -45,6 +45,9 @@ What each version brings, for those who use it. The text of a version is also th
 - Every TGA is read the same way, as in FTEQW: only the bits of a pixel say whether it can be clear. Grey ones with 16 bits are read too.
 - A picture with a side of more than 8192 texels, or with more than 32 million in all, is refused, whatever its kind. A PCX of less than 1,000 bytes could take 330 MB.
 - A model of the re-release turns to you if the old one does.
+- A mod's status bar is painted faster if it draws large pictures small. A page made to be slow took 8 seconds, and now takes one.
+- A program from a server can no longer keep your game busy with a small file that has a large picture in it, long separators or JSON. All of that counts as its work.
+- A saved game can't bring an alias that takes the place of a command, and the name of a level can't run commands.
 
 **For those who host a game.**
 
@@ -75,6 +78,11 @@ What each version brings, for those who use it. The text of a version is also th
 - The bones of an `.md5mesh` are found by their names in the `.md5anim`, so the mesh can have more of them. It's refused if something hangs on a bone that the animation lacks.
 - No model or `.skin` file takes long to load because of how it was made. One of 1 MB could take two seconds, and a `.skin` file six.
 - An `.mdl` whose scale or origin isn't a number is refused.
+- `json_parse` reads what FTEQW reads: comments, commas at the end, and numbers such as `01` and `0x10`.
+- `sprintf` knows `q` for numbers of 64 bits, and `digest_hex` knows `SHA224`.
+- `argescape` and `%S` write text as FTEQW does. `tokenize` and the console read it back whole, with quotes and line ends in it.
+- `fseek` and `fsize` treat places as FTEQW does, also those of 64 bits. Writing after the end of a file fills the gap with zeros, and `fopen` only appends to a file that the program wrote itself.
+- A program from a server can write a file again without the old version counting towards its 16 MiB.
 - `bqcc` without `-g` deletes a `progs.lno` from before that would name the wrong lines.
 - A fault at the start of a `csprogs.dat` names the function too, and one in new code no longer gets lost while the game takes that in.
 
