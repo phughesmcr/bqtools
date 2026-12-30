@@ -51,6 +51,8 @@ struct Layout {
     arrays: Map<u64, Array>
     /// The first word of the array that each global is in.
     elements: Map<u64, u64> = Map.new()
+    /// What changes in each array, by the place of the first element too.
+    rewrites: Map<u64, Rewrites> = Map.new()
     /// Where each function's code ends.
     ends: Vec<u64>
     /// The locals with a name, for each function.
@@ -139,7 +141,7 @@ fn Layout.new(p: progs.Program) -> Layout {
         is_wide
         tells_width: p.statements().any { s => s.op is .Store && is_parameter(s.b.to_u64()) }
         is_shared: Vec.filled(count, false)
-        arrays: find_arrays(p)
+        arrays: Map.new()
         ends: ends_of(p)
         locals
         names_locals
@@ -148,11 +150,6 @@ fn Layout.new(p: progs.Program) -> Layout {
         declares: find_declared(p, written)
     }
     l.find_returned(p)
-    for (first, array) in l.arrays.entries() {
-        for at in first..first + array.count * array.kind.width() {
-            if !l.elements.contains(at) { l.elements.insert(at, first) }
-        }
-    }
     let defs = p.global_defs()
     for i in 0..defs.len() {
         let def = defs[i]
@@ -169,6 +166,25 @@ fn Layout.new(p: progs.Program) -> Layout {
                 l.parts[def.at + offset] = .Some(Part { def: i, offset })
             }
         }
+    }
+    let addressed: Set<u64> = Set.new()
+    for s in p.statements() { if s.code is .GlobalAddress { let _ = addressed.insert(s.a.to_u64()) } }
+    l.arrays = l.find_arrays(p)
+    // One that starts inside another is a part of a `struct`, and no array of its own.
+    let arrays = l.arrays.entries()
+    arrays.sort_by { a, b => a.0.cmp(b.0) }
+    for (first, array) in arrays {
+        if l.elements.contains(first) {
+            let _ = l.arrays.remove(first)
+            continue
+        }
+        let rewrites = Rewrites { words: [], is_addressed: false }
+        for at in first..first + array.count * array.kind.width() {
+            l.elements.insert(at, first)
+            if l.written[at] && rewrites.words.len() <= MOST_REWRITTEN { rewrites.words.push(at) }
+            if addressed.contains(at) { rewrites.is_addressed = true }
+        }
+        l.rewrites.insert(first, rewrites)
     }
     let fields = p.field_defs()
     for i in 1..fields.len() {
@@ -237,12 +253,24 @@ priv struct Array {
     kind: progs.ValueKind
 }
 
+/// How many words of an array can change by name. Whatever reads an element could read each of them, so a file could be
+/// made to take hours.
+priv const MOST_REWRITTEN: u64 = 256
+
+/// How the elements of an array change.
+priv struct Rewrites {
+    /// The words that a statement names and writes to. If it's more than `MOST_REWRITTEN`, some are left out.
+    words: Vec<u64>
+    /// Whether one takes the address of an element, so that anything could change through that.
+    is_addressed: bool
+}
+
 /// How many statements there can be between the one that checks an index and the one that uses it.
 priv const CHECK_REACH: u64 = 4
 
 /// Finds the arrays by what looks an element up. In Hexen II the word before the first one has the last index, and
 /// FTEQW's have it checked just before.
-priv fn find_arrays(p: progs.Program) -> Map<u64, Array> {
+priv fn Layout.find_arrays(l: Layout, p: progs.Program) -> Map<u64, Array> {
     let arrays: Map<u64, Array> = Map.new()
     let statements = p.statements()
     for i in 0..statements.len() {
@@ -270,7 +298,19 @@ priv fn find_arrays(p: progs.Program) -> Map<u64, Array> {
                     break
                 }
             }
-            count = std.num.min(count.saturating_mul(stride), progs.GLOBAL_WORDS) / kind.width()
+            if l.parts[first] is .Some(part) {
+                let defined = p.global_defs()[part.def].kind
+                // Compilers load any single word as a whole number.
+                if kind is .Int && defined is .Float | .Text | .Entity | .Function { kind = defined }
+                // `a[i].z` takes a word out of an array of vectors, whose first one is up to two words before.
+                if kind.width() == 1 && stride == 3 && defined is .Vector {
+                    kind = .Vector
+                    first -= part.offset
+                }
+            }
+            // The last one of a part of a `struct` has less after it than the others.
+            let words = count.saturating_sub(1).saturating_mul(stride)
+            count = std.num.min(words, progs.GLOBAL_WORDS) / kind.width() + 1
         }
         let width = kind.width()
         if first + count.saturating_mul(width) > p.global_count() {
