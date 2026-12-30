@@ -1,14 +1,22 @@
 /// Paints a page for a screen, at any size.
 ///
 /// A picture that becomes larger stays sharp: each of its texels is a box, and a pixel takes as much of each box as it
-/// covers. So all is crisp at whole sizes, even at others, and smooth where a picture shrinks.
+/// covers. So all is crisp at whole sizes, even at others, and smooth where a picture shrinks. One that shrinks a lot
+/// is painted from a smaller copy, so that a pixel has few texels to read.
 namespace qcclient
 
 /// How often all of the screen can be painted over in one go. A program that wants more would take too long.
 priv const MOST_LAYERS: u64 = 32
 
+/// Reading this many texels takes about as long as painting a pixel over another.
+priv const TEXELS_A_PIXEL: u64 = 8
+
 /// The most texels that one pixel is made from, along each side.
 priv const MOST_TEXELS: f32 = 16.0
+
+/// The fewest that a copy has to have for each pixel along each side. With fewer it would look less sharp than the
+/// picture itself.
+priv const FEWEST_TEXELS: f32 = 2.0
 
 /// How much of a texel is too little to count.
 priv const TOUCH: f32 = 0.001
@@ -118,7 +126,7 @@ fn Page.paint_finely(p: Page, gallery: Gallery, scale: f32) -> Overlay {
         if covers[i].is_empty() { continue }
         if covers[i].pixels() > room { break }
         room -= covers[i].pixels()
-        o.lay(marks[i], covers[i], scale, gallery)
+        o.lay(marks[i], covers[i], scale, gallery, mut room)
     }
     o
 }
@@ -137,21 +145,38 @@ priv fn Mark.snapped(m: Mark, scale: f32) -> Mark {
 
 priv fn snap(at: f32, scale: f32) -> f32 { (at * scale).round() / scale }
 
-/// Paints one mark over the others.
-priv fn Overlay.lay(mut o: Overlay, mark: Mark, cover: Cover, scale: f32, gallery: Gallery) {
+/// Paints one mark over the others. `room` is for as many pixels as may still be painted.
+priv fn Overlay.lay(mut o: Overlay, mark: Mark, cover: Cover, scale: f32, gallery: Gallery, mut room: u64) {
+    let grid = Grid.from_mark(mark, scale)
+    if mark.triangle is .Some(patch) {
+        return match mark.ink {
+            .Picture(number) => o.put_triangle(gallery.picture(number), patch, cover, grid)
+            .Plain | .Letter(_) => o.put_triangle(gallery.blank, patch, cover, grid)
+        }
+    }
     match mark.ink {
-        .Plain => o.put(gallery.blank, WHOLE, mark, cover, scale)
-        .Picture(number) => o.put(gallery.picture(number), mark.part, mark, cover, scale)
+        .Plain => o.put(gallery.blank, WHOLE, mark, cover, grid, mut room)
+        .Picture(number) =>
+            o.put(gallery.copy_for(number, mark.part, grid), mark.part, mark, cover, grid, mut room)
         .Letter(letter) =>
-            if !gallery.letters.pixels.is_empty() { o.put(gallery.letters, cell_of(letter), mark, cover, scale) }
+            if !gallery.letters.pixels.is_empty() {
+                o.put(gallery.letters, cell_of(letter), mark, cover, grid, mut room)
+            }
     }
 }
 
 /// Puts a part of a picture where the mark is.
-priv fn Overlay.put(mut o: Overlay, picture: Picture, part: Area, mark: Mark, cover: Cover, scale: f32) {
-    let grid = Grid.from_mark(mark, scale)
-    if mark.triangle is .Some(patch) { return o.put_triangle(picture, patch, cover, grid) }
+priv fn Overlay.put(
+    mut o: Overlay, picture: Picture, part: Area, mark: Mark, cover: Cover, grid: Grid, mut room: u64
+) {
     let sample = Sample.from_picture(picture, part, grid)
+    let reading = cover.pixels() * sample.texels() / TEXELS_A_PIXEL
+    if reading > room {
+        // Nothing that comes after it is painted either.
+        room = 0
+        return
+    }
+    room -= reading
     let brush = Brush.from_look(mark.look)
     if !mark.is_upright() { return o.put_turned(picture, cover, grid, sample, brush) }
     // All pixels in a column show the same texels across, and all in a row the same ones down.
@@ -232,7 +257,7 @@ priv struct Grid {
     down: Spot
 }
 
-priv fn Grid.from_mark(m: Mark, scale: f32) -> Grid {
+fn Grid.from_mark(m: Mark, scale: f32) -> Grid {
     let size = (m.across.x * m.down.y - m.across.y * m.down.x) * scale
     let right = Spot { x: m.down.y / size, y: -m.across.y / size }
     let down = Spot { x: -m.down.x / size, y: m.across.x / size }
@@ -254,13 +279,53 @@ priv struct Sample {
     reach: Spot
 }
 
+/// How many texels a pixel covers along each side, if the mark shows this many.
+priv fn Grid.texels(g: Grid, size: Spot) -> Spot {
+    Spot {
+        x: (size.x * (g.right.x.abs() + g.down.x.abs())).abs(), y: (size.y * (g.right.y.abs() + g.down.y.abs())).abs()
+    }
+}
+
+/// Whether a copy shows a part as well as the picture itself does. What's next to the part mustn't be in its texels.
+fn Picture.is_fine_for(p: Picture, part: Area, grid: Grid) -> bool {
+    let shown = part.on(p.size())
+    let texels = grid.texels(shown.high.sub(shown.low))
+    shown.is_whole() && texels.x >= FEWEST_TEXELS && texels.y >= FEWEST_TEXELS
+}
+
+/// The picture, and after it copies of which each is half as large as the one before, down to the smallest that can be
+/// of use.
+fn Picture.with_copies(move p: Picture) -> Vec<Picture> {
+    let least = FEWEST_TEXELS.to_u64() * 2
+    let all = [p]
+    while all[all.len() - 1].width >= least && all[all.len() - 1].height >= least {
+        all.push(all[all.len() - 1].halved())
+    }
+    all
+}
+
+/// The same at half the size. A side with an odd number of texels gets half a texel more.
+priv fn Picture.halved(p: Picture) -> Picture {
+    let (columns, rows) = (halves(p.width), halves(p.height))
+    let pixels: Vec<u32> = Vec.with_capacity(columns.len() * rows.len())
+    for row in rows {
+        for column in columns { pixels.push(p.mean(column, row)) }
+    }
+    Picture { width: columns.len(), height: rows.len(), pixels }
+}
+
+/// What each texel of a copy covers along a side that's `length` long.
+priv fn halves(length: u64) -> Vec<Span> {
+    let count = (length + 1) / 2
+    let reach = length.to_f32() / count.to_f32() / 2.0
+    [Span.new((i * 2 + 1).to_f32() * reach, reach, 0.0, length.to_f32()) for i in 0..count]
+}
+
 priv fn Sample.from_picture(p: Picture, part: Area, grid: Grid) -> Sample {
     let all = p.size()
     let (from, end) = (part.on(all).low, part.on(all).high)
     let size = end.sub(from)
-    let reach = Spot {
-        x: size.x * (grid.right.x.abs() + grid.down.x.abs()), y: size.y * (grid.right.y.abs() + grid.down.y.abs())
-    }
+    let reach = grid.texels(size)
     // There's always a texel, even for a part that's outside.
     let low = Spot {
         x: held(std.f32.min(from.x, end.x).floor(), 0.0, all.x - 1.0)
@@ -276,9 +341,15 @@ priv fn Sample.from_picture(p: Picture, part: Area, grid: Grid) -> Sample {
         low
         high
         reach: Spot {
-            x: std.f32.min(reach.x.abs(), MOST_TEXELS) / 2.0, y: std.f32.min(reach.y.abs(), MOST_TEXELS) / 2.0
+            x: std.f32.min(reach.x, MOST_TEXELS) / 2.0, y: std.f32.min(reach.y, MOST_TEXELS) / 2.0
         }
     }
+}
+
+/// About how many texels a pixel is made from.
+priv fn Sample.texels(s: Sample) -> u64 {
+    let (x, y) = (std.f32.min(s.reach.x * 2.0, s.high.x - s.low.x), std.f32.min(s.reach.y * 2.0, s.high.y - s.low.y))
+    (held(x, 0.0, MOST_TEXELS) * held(y, 0.0, MOST_TEXELS)).to_u64()
 }
 
 /// The texels that a pixel covers whose middle is this far across the part.
@@ -292,21 +363,26 @@ priv fn Sample.down(s: Sample, share: f32) -> Span {
 }
 
 /// The colour that a pixel gets from the texels that it covers. One that hides more counts for more.
-priv fn Picture.mean(p: Picture, columns: Span, rows: Span) -> u32 {
+fn Picture.mean(p: Picture, columns: Span, rows: Span) -> u32 {
     if columns.is_single() && rows.is_single() { return p.pixels[rows.first * p.width + columns.first] }
-    let sums = [0.0f32; 4]
+    let (red, green, blue, all) = (0.0f32, 0.0f32, 0.0f32, 0.0f32)
     for y in rows.first..=rows.last {
+        let down = rows.share(y)
         for x in columns.first..=columns.last {
             let texel = p.pixels[y * p.width + x]
-            let share = rows.share(y) * columns.share(x) * (texel >> 24).to_f32()
-            for i in 0..3 { sums[i] += (texel >> (i * 8).to_u32() & 255).to_f32() * share }
-            sums[3] += share
+            let share = down * columns.share(x) * (texel >> 24).to_f32()
+            red += (texel & 255).to_f32() * share
+            green += (texel >> 8 & 255).to_f32() * share
+            blue += (texel >> 16 & 255).to_f32() * share
+            all += share
         }
     }
-    if sums[3] <= 0.0 { return 0 }
-    let alpha = sums[3] / (rows.length() * columns.length())
-    let (red, green, blue) = (sums[0] / sums[3], sums[1] / sums[3], sums[2] / sums[3])
-    packed(red.round().to_u32(), green.round().to_u32(), blue.round().to_u32(), alpha.round().to_u32())
+    if all <= 0.0 { return 0 }
+    let alpha = all / (rows.length() * columns.length())
+    packed(
+        (red / all).round().to_u32(), (green / all).round().to_u32(), (blue / all).round().to_u32(),
+        alpha.round().to_u32(),
+    )
 }
 
 /// The texels that a pixel covers along one side of a picture.
@@ -318,7 +394,7 @@ priv struct Span {
     last: u64
 }
 
-priv fn Span.new(middle: f32, reach: f32, low: f32, high: f32) -> Span {
+fn Span.new(middle: f32, reach: f32, low: f32, high: f32) -> Span {
     // What's outside of the part looks like its edge.
     let from = held(middle - reach + TOUCH, low, high - TOUCH)
     let to = held(middle + reach - TOUCH, from, high - TOUCH)
