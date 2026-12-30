@@ -72,6 +72,14 @@ Players of QuakeWorld's protocol can join [to watch](../../docs/playing/with-oth
 
 The game's program doesn't know that they're there, so they can't change how a game goes. Everybody reads what they say. What they say to their team, only the others who watch read. In a game where that's too much help, `maxspectators 0` keeps them out.
 
+Or let them see it later, so that nobody can follow an opponent on a second machine. With `spectator_delay 10`, whoever watches a deathmatch sees and hears what was so ten seconds ago, and the scores of then. The most is 60. They still fly and choose a player at once.
+
+- **At the start of a level, the picture stands still** for that time. What they haven't seen when a level ends, they don't get to see.
+- **What everyone says comes later too**, their own words included. What they say to each other comes at once.
+- **Twenty pictures a second** are enough for it. A minute with 300 things and 8 players takes some 50 MB.
+- **It's not for secrets.** The names and the frags are there for everyone who asks the server how the game goes.
+- FTEQW's server has no such setting. Its relay for viewers has one, `initialdelay`.
+
 ### Teams
 
 Players with the same trousers are a team, as in Quake, for `teamplay` and `say_team`. Players of QuakeWorld's protocol hear its name: `red` for 4, `blue` for 13, and `t6` for 5 and so on. What a player says to be their `team` is only for the game's program, which reads it with `infokey`.

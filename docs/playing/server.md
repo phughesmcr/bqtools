@@ -25,7 +25,7 @@ Players type `connect ADDRESS` in [our programs](with-others.md) or in QuakeSpas
 It reads commands. `help` lists them: `status`, `say`, `kick`, `ban`, `map` and more, and any setting. Players can't use them. On Windows it [doesn't hear them yet](../install.md#the-tools-on-windows).
 
 - **One address** can take half the places at most, and at least 2. `maxclientsperip 8` allows 8, and as many as there are places turns the limit off. It doesn't hold for this machine and the local network, where a whole house may share an address. Those who watch are counted apart, in the same way.
-- **Watching** is open to 8 others by default, and `maxspectators` changes that. FTEQW and our own programs can.
+- **Watching** is open to 8 others by default, and `maxspectators` changes that. FTEQW and our own programs can. With `spectator_delay 10`, they see a deathmatch ten seconds later. So no player can watch an opponent on a second machine while they fight.
 - **`sv_antilag 2`** makes shots [hit what the shooter saw](../../pkg/serve/README.md#shots-at-what-the-shooter-saw). That's worth it over the internet. By default it's up to the game's program, and id's doesn't ask for it.
 - **Players can `pause`** the game for everyone, but not a deathmatch. `pausable 1` allows it there too, and `pausable 0` forbids it everywhere.
 - **`serverinfo NAME VALUE`** says more about the game to everyone. `localinfo NAME VALUE` says it only to the game's program.

@@ -24,7 +24,10 @@ priv struct Viewer {
     /// The player whose eyes these are. The world stands for somebody who flies around and only watches.
     eyes: qcvm.Entity
     /// The body of a watcher, who has no entity.
-    body: Option<qw.Player> = .None
+    body: Option<qw.Player>
+    /// How whoever has these eyes moves, and what Hexen II says of them besides.
+    rules: movement.Rules
+    hexen_stats: Vec<(u64, qcserver.StatValue)>
     /// The places of the view's things, from the nearest on.
     nearest: Vec<u64>
     /// Where the player's head turns to in this answer.
@@ -33,9 +36,19 @@ priv struct Viewer {
     descriptions: Vec<qw.Description> = []
 }
 
+/// What somebody sees who has these eyes and this view.
+fn Viewer.new(
+    server: qcserver.Server, move view: qcserver.View, eyes: qcvm.Entity
+    move body: Option<qw.Player> = .None
+) -> Viewer fails { qcvm.Fault.Kind } {
+    let hexen_stats = if eyes != qcvm.WORLD && server.is_hexen() { server.hexen_stats(eyes)? } else { [] }
+    Viewer {
+        nearest: nearest_first(server, eyes, view), rules: server.step_rules(eyes)?, hexen_stats, view, eyes, body
+    }
+}
+
 /// What the answers of one frame have in common.
 priv struct Frame {
-    now: u64
     /// Each player as far as a `Thing` has no words for it, by the numbers of their entities.
     bodies: Map<u32, qw.Player>
     /// What a shot can hit, apart from the level itself.
@@ -100,8 +113,8 @@ fn QwState.base(mut s: QwState) -> Option<Map<u32, protocol.Look>> {
 /// Says what has changed about the player: health, ammunition and so on, how fast they may run, and that the level is
 /// over.
 fn QwState.tell_numbers(
-    mut s: QwState, o: Opening, server: qcserver.Server, viewer: Viewer, mut sure: Mail
-) fails { qcvm.Fault.Kind } {
+    mut s: QwState, o: Opening, viewer: Viewer, mut sure: Mail
+) {
     let view = viewer.view
     let status = o.status(view)
     let stats: Vec<(u8, i32)> = [
@@ -120,10 +133,8 @@ fn QwState.tell_numbers(
         sure.say(.Common(.Stat { stat, value }))
     }
     s.stats = stats
-    if o.is_hexen && viewer.eyes != qcvm.WORLD {
-        tell_changed(mut s.hexen_stats, server.hexen_stats(viewer.eyes)?, mut sure)
-    }
-    s.tell_rules(server.step_rules(viewer.eyes)?, mut sure)
+    if o.is_hexen && viewer.eyes != qcvm.WORLD { tell_changed(mut s.hexen_stats, viewer.hexen_stats.clone(), mut sure) }
+    s.tell_rules(viewer.rules, mut sure)
     let kick = view.status.punch.x
     // It has been fading since the last shot, so only a new one makes it larger.
     if kick < s.kick - 0.5 { sure.say(.Kick { is_big: kick <= BIG_KICK }) }
@@ -151,7 +162,9 @@ priv fn QwState.tell_rules(mut s: QwState, rules: movement.Rules, mut sure: Mail
 }
 
 /// The next answer, of up to `room` bytes.
-fn QwState.answer(mut s: QwState, o: Opening, frame: Frame, viewer: Option<Viewer>, room: u64) -> Vec<u8> {
+fn QwState.answer(
+    mut s: QwState, o: Opening, frame: Frame, viewer: Option<Viewer>, room: u64, now: u64
+) -> Vec<u8> {
     let answer = qw.Writer.onto([], s.extras)
     if s.unanswered > 1 { answer.push(.Choked { packets: std.num.min(s.unanswered - 1, 255).to_u8() }) ?? {} }
     if viewer is .Some(seen) {
@@ -160,11 +173,11 @@ fn QwState.answer(mut s: QwState, o: Opening, frame: Frame, viewer: Option<Viewe
     }
     let loose = s.loose.take()
     let rest: Vec<u8> = if loose.is_empty() { [] } else { loose[0].clone() }
-    if viewer is .Some(seen) { s.show(o, frame, seen, mut answer, std.u64.saturating_sub(room, rest.len())) }
+    if viewer is .Some(seen) { s.show(o, frame, seen, mut answer, std.u64.saturating_sub(room, rest.len()), now) }
     let packet = answer.into_bytes()
     if packet.len() + rest.len() <= room { packet.push_bytes(rest) }
     s.unanswered = 0
-    s.clear_at = std.num.max(s.clear_at, frame.now) + (packet.len() + HEADERS) * protocol.SECOND / s.rate
+    s.clear_at = std.num.max(s.clear_at, now) + (packet.len() + HEADERS) * protocol.SECOND / s.rate
     packet
 }
 
@@ -175,7 +188,9 @@ priv const HEADERS: u64 = 40
 fn QwState.is_ready(s: QwState, now: u64) -> bool { s.unanswered > 0 && s.clear_at <= now }
 
 /// Shows the players first and then the nearest things. What there's no room for stays as the player's machine has it.
-priv fn QwState.show(mut s: QwState, o: Opening, frame: Frame, viewer: Viewer, mut answer: qw.Writer, room: u64) {
+priv fn QwState.show(
+    mut s: QwState, o: Opening, frame: Frame, viewer: Viewer, mut answer: qw.Writer, room: u64, now: u64
+) {
     let view = viewer.view
     if s.extras.takes_times() { answer.push(.Common(.Time(view.time.to_f32()))) ?? {} }
     if viewer.body is .Some(own) { answer.push(.Player(own.clone())) ?? {} }
@@ -249,15 +264,19 @@ priv fn QwState.show(mut s: QwState, o: Opening, frame: Frame, viewer: Viewer, m
         (thing.entity, thing.origin) for thing in view.things
         if thing.entity != viewer.eyes && thing.placing == .InLevel && frame.solids.contains(thing.entity)
     ]
-    s.sights.push(Sight { packet: s.number, at: frame.now, things, targets })
+    s.sights.push(Sight { packet: s.number, at: now, things, targets })
 }
 
 /// A list of changes has its kind, what it builds on, and an end.
 priv const ENTITIES_HEAD: i64 = 4
 
-/// The entities whose guns fire in this frame. In QuakeWorld that's something that happens, and not how they look.
-priv fn flashes_in(server: qcserver.Server) -> Vec<qcvm.Entity> {
-    [e for e in server.vm.entities.in_use() if (server.whole(e, .Effects) ?? 0) & qcserver.EF_MUZZLEFLASH != 0]
+/// The entities whose guns fire in this frame, and where. In QuakeWorld that's something that happens, and not how they
+/// look.
+priv fn flashes_in(server: qcserver.Server) -> Vec<(u32, vec.Vec3)> {
+    [
+        (e.index, server.vm.vector(e, .Origin) ?? vec.ZERO) for e in server.vm.entities.in_use()
+        if (server.whole(e, .Effects) ?? 0) & qcserver.EF_MUZZLEFLASH != 0
+    ]
 }
 
 /// Where a change of an entity was written.
@@ -279,7 +298,7 @@ priv fn qw.Writer.write(mut w: qw.Writer, change: qw.EntityChange) -> Option<Wri
 
 /// What the answers of this frame have in common.
 fn Service.frame(s: Service, server: qcserver.Server, now: u64) -> Frame fails { qcvm.Fault.Kind } {
-    let frame = Frame { now, bodies: Map.new(), solids: Set.new() }
+    let frame = Frame { bodies: Map.new(), solids: Set.new() }
     for e in server.joined_players() { frame.bodies.insert(e.index, s.body_of(server, e, now)?) }
     for e in server.vm.entities.in_use() {
         if server.vm.solid(e)? is .Box | .SlideBox { let _ = frame.solids.insert(e) }

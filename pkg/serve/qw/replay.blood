@@ -1,0 +1,130 @@
+/// A deathmatch as those who watch see it: some seconds later, if the host wants that.
+///
+/// A player could watch on a second machine, and see there where the others are. Seconds later that's of no use. So the
+/// server keeps what there was to see and hear, and shows those who watch what's old enough. They still fly and choose
+/// whom to follow at once.
+namespace serve
+
+/// The setting that says how many seconds later. FTEQW's own server has none for it, only its relay has.
+priv const DELAY: str = "spectator_delay"
+priv const LONGEST_DELAY: u64 = 60
+
+/// How much time goes by from one moment to the next, at least. A machine that shows them fills the gaps.
+priv const MOMENT: u64 = 50 * protocol.MILLISECOND
+
+/// What those who watch see now, and what they'll see later.
+struct Replay {
+    /// How many seconds later, or 0 if they see everything as it happens.
+    delay: u64 = 0
+    /// The first after the start of a level is shown at once, and stays until the next is old enough.
+    shown: Option<Moment> = .None
+    /// From the oldest on.
+    priv waiting: Vec<Moment> = []
+}
+
+/// All that there was to see and hear at some time, wherever somebody was.
+struct Moment {
+    at: u64
+    frame: Frame
+    /// What shows in the level, in sight from anywhere or not.
+    things: Vec<qcserver.Thing>
+    /// What there was besides for each player, and for whoever flew around.
+    players: Map<qcvm.Entity, Viewer>
+    flyer: Viewer
+    /// Where everybody looks from once the level is over.
+    ending: Option<qcserver.Camera>
+    /// What somebody who comes in has to hear.
+    past: Past
+    /// What happened from then on until the next moment.
+    tidings: Vec<Tidings> = []
+}
+
+/// Whether those who watch see things later, or still have to catch up.
+fn Replay.is_on(r: Replay) -> bool { r.delay > 0 || r.shown is .Some(_) }
+
+/// Keeps what there is to see and hear now, and returns the moments whose time has come. `Replay.show` takes the last
+/// of them.
+fn Service.next_moments(mut s: Service, mut server: qcserver.Server, tidings: Tidings, now: u64) -> Vec<Moment>
+    needs { qcvm.Console }
+{
+    let count = s.replay.waiting.len()
+    if count == 0 || now >= s.replay.waiting[count - 1].at + MOMENT {
+        if (try s.moment(mut server, now)) is .Ok(moment) { s.replay.waiting.push(moment) }
+    }
+    count = s.replay.waiting.len()
+    if count > 0 { s.replay.waiting[count - 1].tidings.push(tidings.clone()) }
+    s.replay.take_due(now)
+}
+
+priv fn Replay.take_due(mut r: Replay, now: u64) -> Vec<Moment> {
+    let due: Vec<Moment> = []
+    for moment in move std.mem.take(mut r.waiting) {
+        let is_first = r.shown is .None && due.is_empty()
+        if is_first || moment.at + r.delay * protocol.SECOND <= now { due.push(moment) } else { r.waiting.push(moment) }
+    }
+    due
+}
+
+/// Shows the last of these moments from now on, or goes back to what happens now if nobody wants a delay any longer.
+fn Replay.show(mut r: Replay, move moments: Vec<Moment>) {
+    if moments.try_pop() is .Some(last) { r.shown = .Some(last) }
+    if r.delay == 0 { r.shown = .None }
+}
+
+priv fn Service.moment(s: Service, mut server: qcserver.Server, now: u64) -> Moment
+    needs { qcvm.Console } fails { qcvm.Fault.Kind }
+{
+    let players: Map<qcvm.Entity, Viewer> = Map.new()
+    for e in server.players() {
+        let view = server.view_through(e)?
+        view.things.retain { thing => thing.placing != .InLevel }
+        players.insert(e, Viewer.new(server, view, e)?)
+    }
+    let all = server.view_of_all()?
+    let things = std.mem.take(mut all.things)
+    Moment {
+        at: now, frame: s.frame(server, now)?, things, players, flyer: Viewer.new(server, all, qcvm.WORLD)?
+        ending: last_camera(server)?, past: Past.from_server(server)
+    }
+}
+
+/// What a watcher saw then, but for the things in the level: as much as the player whom they follow, or as nobody.
+priv fn Moment.eyes_of(m: Moment, watch: Watch) -> Viewer {
+    if watch.follows is .Some(e) && m.players.lookup(e) is .Some(player) { return player }
+    m.flyer.clone()
+}
+
+/// What a watcher sees who is shown this moment.
+fn Moment.look(m: Moment, server: qcserver.Server, watch: Watch) -> Viewer fails { qcvm.Fault.Kind } {
+    let viewer = m.eyes_of(watch)
+    let view = viewer.view.clone()
+    if viewer.eyes == qcvm.WORLD {
+        view.camera = m.ending ?? qcserver.Camera { entity: qcvm.WORLD, eye: watch.eye(), angles: vec.ZERO }
+    }
+    let leaves = server.visible_from(view.camera.eye)?
+    for thing in m.things {
+        if viewer.view.things.any({ own => own.entity == thing.entity }) { continue }
+        if thing.entity == view.camera.entity || server.is_in_sight(reach_of(server, thing), leaves)? {
+            view.things.push(thing.clone())
+        }
+    }
+    let nearest = nearest_first(server, viewer.eyes, view)
+    Viewer { view, nearest, body: .Some(watch.own_body()), ..viewer }
+}
+
+/// The box around a thing, or a larger one if it's turned.
+priv fn reach_of(server: qcserver.Server, thing: qcserver.Thing) -> vec.Bounds {
+    let box = if thing.model is .Some(model) { server.model_bounds(model) } else { vec.POINT }
+    if !thing.angles.is_zero() {
+        let far = box.low.length() + box.high.length()
+        box = vec.Bounds { low: vec.vec3(-far, -far, -far), high: vec.vec3(far, far, far) }
+    }
+    vec.Bounds { low: thing.origin.add(box.low), high: thing.origin.add(box.high) }
+}
+
+/// Where the watcher who sits here hears from when they are shown this moment.
+fn Moment.senses(m: Moment, seat: Seat) -> Option<Senses> {
+    let watch = seat.watch()?
+    let viewer = m.eyes_of(watch)
+    .Some(if viewer.eyes == qcvm.WORLD { watch.senses() } else { senses_of(viewer.view.camera) })
+}
