@@ -2,6 +2,42 @@
 
 What each version brings, for those who use it. The text of a version is also that of [its page](https://github.com/phughesmcr/bqtools/releases).
 
+## 0.1.4
+
+**For players.**
+
+- On a lift of somebody else's server, your feet stay on it. On one at 40 units a second, you sank in by 3.5 units on the way up and hung as far above it on the way down, and by more on a faster one.
+- The game no longer stands still for good if you go to another level while it looks up the addresses of several servers.
+- A recording of a whole QuakeWorld game (`.mvd`) goes on after a gap, and also if it starts in the middle of a level.
+- When the processor draws the level, as it usually does on Linux, a picture in it that a mod's program makes anew shows at once.
+
+**For those who host a game.**
+
+- [`game NAME`](docs/reference/console.md) keeps who may join, the port and the password. The next game was open to everyone, on the usual port and without a password.
+- `port 65535` works.
+- A third player can join from an address that two others had before. One of those two took the packets that were for the new one.
+- Whoever gets the place of a player who left, such as a bot, sees all that the game shows. Some of it was hidden if that player had a program of the server's running.
+
+**For agents, scripts and tests.**
+
+- `bqagent` no longer stops when it's sent to a place very far outside the level.
+- `explore` goes on from beside an open door. It took the player's own place for one that they hadn't seen yet, and ended there.
+- A level with a door that has a huge `lip` no longer fills the memory.
+
+**For mappers.**
+
+- `bqlight` leaves out a damaged face in another light channel instead of stopping.
+- The most memory that `bqvis` may take includes what it writes.
+
+**For those who write QuakeC.**
+
+- `bqcc` goes on after a stray bracket in a function behind a `!`, and says where it is. It stopped with a fault of its own.
+- An `accessor` for values of its own name, such as `accessor a : a`, is an error instead of a crash.
+- `bqcc` gives a warning about what's behind an `&`, or set through a pointer, once and not twice.
+- `bqcc lsp` no longer stops when an editor asks about line 4294967295.
+- `bqcc lsp` no longer shows a use of `prior` where a file starts, and the lines for a debugger don't point there for code that `bqcc` adds itself.
+- A program or an archive with thousands of names that were chosen to be slow to look up isn't slow any more.
+
 ## 0.1.3
 
 Agents and scripts can play, you move at once on servers of Quake's own protocol, and the programs for the command line are there for Windows as an experiment. If you play on servers of others, or run one, please update: strangers can do less harm.
