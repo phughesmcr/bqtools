@@ -75,6 +75,9 @@ priv fn target(s: progs.Statement) -> Option<Site> {
     .Some(Site { at, width: s.code.written().width() })
 }
 
+/// Whether what a statement works out is neither a number nor a vector, by what it's for.
+fn gives_no_number(s: progs.Statement) -> bool { s.code.written() is .Text | .Entity | .Field | .Function }
+
 /// Which stretch a statement jumps to, or none if it's outside the function.
 fn Links.stretch_at(links: Links, statement: u64) -> Option<u64> {
     let i = std.slice.partition_point(links.stretches) { stretch => stretch.first < statement }
@@ -123,7 +126,7 @@ fn Links.new(p: progs.Program, l: Layout, f: u64) -> Links {
         links.stretches[last].end = at + 1
     }
     let own = Own.new(p, l, f)
-    let uses = Uses.new(statements[first..end], own, l.tells_width)
+    let uses = Uses.new(p, l, own, first, end)
     own.find_partly_written(uses)
     // What's in each word at the end of each stretch.
     let outs: Vec<Map<u64, u64>> = []
@@ -136,9 +139,9 @@ fn Links.new(p: progs.Program, l: Layout, f: u64) -> Links {
             let sites = sources(s)
             for k in 0..3 {
                 let .Some(read) = sites[k] else { continue }
-                let site = links.measured(p, l, uses, here, at, links.stretches[i].end, read)
+                let site = links.measured(p, own, uses, here, at, k, links.stretches[i].end, read)
                 if site.width == 0 || !own.is_temporary(site.at) { continue }
-                if site.is_open && links.in_parts(here, site.at) {
+                if site.is_open && links.in_parts(uses, here, site.at) {
                     open.push((at, k, Site { at: site.at, width: 3 }))
                 } else if links.direct(here, site) is .Some(made) {
                     links.made[made].reads += 1
@@ -177,38 +180,42 @@ fn Links.new(p: progs.Program, l: Layout, f: u64) -> Links {
 
 /// Finds how much of an open site counts.
 priv fn Links.measured(
-    links: Links, p: progs.Program, l: Layout, uses: Uses, here: Map<u64, u64>, at: u64, end: u64, site: Site
+    links: Links, p: progs.Program, own: Own, uses: Uses, here: Map<u64, u64>, at: u64, k: u64, end: u64, site: Site
 ) -> Site {
     if !site.is_open { return site }
     if (
-        if p.statements()[at].op is .Return { l.returned[links.function] } else { passed_width(p, l, at, end) }
+        if p.statements()[at].op is .Return {
+            own.l.returned[links.function]
+        } else {
+            passed_width(p, own.l, at, k, end)
+        }
     ) is .Some(width) {
         return Site { at: site.at, width }
     }
     let wide = uses.widened(site)
-    // A temporary that was part of a vector can be a number by now. A program that has names for its locals has no
-    // other vectors here, and none of those changes in part.
-    if wide.width == 1 || !l.names_locals || links.in_parts(here, site.at) { return wide }
-    if here.lookup(site.at) is .Some(made) && links.made[made].at == site.at && links.made[made].width == 1 {
+    if wide.width == 1 || links.in_parts(uses, here, site.at) { return wide }
+    // A temporary that was part of a vector can be something else by now. It surely is if that's no number, and in a
+    // program that has names for its locals: that has no other vectors here, and none of those changes in part.
+    if here.lookup(site.at) is .Some(made) && links.made[made].at == site.at && links.made[made].width == 1
+        && (own.l.names_locals || links.made[made].by is .Some(by) && gives_no_number(p.statements()[by]))
+    {
         Site { at: site.at, width: 1 }
     } else {
         wide
     }
 }
 
-/// How many words of what's copied for a call the function takes, if it's known which one that is.
-priv fn passed_width(p: progs.Program, l: Layout, at: u64, end: u64) -> Option<u64> {
+/// How many words of what operand `k` passes the function takes, if it's known which one that is.
+priv fn passed_width(p: progs.Program, l: Layout, at: u64, k: u64, end: u64) -> Option<u64> {
     let s = p.statements()[at]
+    // Hexen II's calls bring their first two arguments along.
+    if s.op is .CallH { return l.width_taken(p, s.a.to_u64(), k - 1) }
     if !(s.op is .StoreV) || !is_parameter(s.b.to_u64()) { return .None }
     if l.passes_vector(p, s) { return .Some(3) }
     let which = (s.b.to_u64() - progs.PARMS) / 3
     for later in p.statements()[at + 1..end] {
         if !(later.op is .Call | .CallH) { continue }
-        return if which < later.code.argument_count() {
-            parameter_width(p.functions()[l.known_callee(p, later.a.to_u64())?], which)
-        } else {
-            .None
-        }
+        return if which < later.code.argument_count() { l.width_taken(p, later.a.to_u64(), which) } else { .None }
     }
     .None
 }
@@ -231,8 +238,10 @@ priv fn Links.direct(links: Links, here: Map<u64, u64>, site: Site) -> Option<u6
     .Some(made)
 }
 
-/// Whether three values were put there one by one for a vector: nothing else reads what's in its other two words.
-priv fn Links.in_parts(links: Links, here: Map<u64, u64>, at: u64) -> bool {
+/// Whether three values were put there one by one for a vector: nothing else reads what's in its other two words, alone
+/// or as the start of another vector.
+priv fn Links.in_parts(links: Links, uses: Uses, here: Map<u64, u64>, at: u64) -> bool {
+    if uses.wide.contains(at + 1) || uses.wide.contains(at + 2) { return false }
     for i in 0..3 {
         let .Some(made) = here.lookup(at + i) else { return false }
         if links.made[made].at != at + i || links.made[made].width != 1 || links.made[made].reads > 0 { return false }
@@ -393,15 +402,19 @@ priv struct Uses {
     read: Set<u64>
 }
 
-priv fn Uses.new(statements: [progs.Statement], own: Own, tells_width: bool) -> Uses {
+priv fn Uses.new(p: progs.Program, l: Layout, own: Own, first: u64, end: u64) -> Uses {
     let uses = Uses { wide: Set.new(), read: Set.new() }
-    for s in statements {
-        for source in sources(s) {
-            let .Some(site) = source else { continue }
+    for at in first..end {
+        let s = p.statements()[at]
+        let sites = sources(s)
+        for k in 0..3 {
+            let .Some(site) = sites[k] else { continue }
             let _ = uses.read.insert(site.at)
-            if (site.width == 3 || site.is_open && tells_width && s.op is .StoreV) && own.has(site.at) {
-                let _ = uses.wide.insert(site.at)
-            }
+            if !own.has(site.at) { continue }
+            let is_wide = site.width == 3 || site.is_open && (
+                l.tells_width && s.op is .StoreV || passed_width(p, l, at, k, end) == .Some(3)
+            )
+            if is_wide { let _ = uses.wide.insert(site.at) }
         }
         if target(s) is .Some(site) && site.width == 3 && !site.is_open && own.has(site.at) {
             let _ = uses.wide.insert(site.at)
@@ -418,7 +431,7 @@ priv fn Uses.widened(uses: Uses, site: Site) -> Site {
 priv fn Uses.is_never_read(uses: Uses, at: u64) -> bool { !uses.read.contains(at) }
 
 /// Which globals are a function's own, by name or as a parameter.
-priv struct Own {
+struct Own {
     l: view Layout
     range: Span
     /// The words of its variables: which one it is, and how many words of it come before.
@@ -464,6 +477,14 @@ priv fn Own.find_partly_written(mut own: Own, uses: Uses) {
 }
 
 priv fn Own.has(own: Own, at: u64) -> bool { own.range.has(at) }
+
+/// Whether there's only a single word at a place, for sure.
+fn Own.is_one_word(own: Own, p: progs.Program, at: u64) -> bool {
+    if own.words.lookup(at) is .Some((variable, _)) { return own.words.lookup(at + 1) != .Some((variable, 1)) }
+    if own.has(at) || own.l.names_first_part(p, at) { return false }
+    let .Some(part) = own.l.parts[at] else { return !own.l.written[at] && !own.l.can_be_vector(p, at) }
+    !(p.global_defs()[part.def].kind is .Vector | .Void | .Other)
+}
 
 /// Whether the global is one that the function writes for its own use, and that has no name.
 priv fn Own.is_temporary(own: Own, at: u64) -> bool {

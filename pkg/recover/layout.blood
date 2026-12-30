@@ -45,6 +45,8 @@ struct Layout {
     is_wide: Vec<bool>
     /// Whether one takes it for a field.
     is_field: Vec<bool>
+    /// Whether an operand of any starts there. One that's only in a vector has none.
+    is_start: Vec<bool>
     /// Whether what a call passes is copied as a vector only if it's one. Old compilers do so with all.
     tells_width: bool
     /// The unnamed ones that a function reads and another one writes.
@@ -63,6 +65,9 @@ struct Layout {
     names_locals: bool
     /// How many words of what each function returns its callers use, if they agree.
     returned: Vec<Option<u64>>
+    /// The functions that say that a parameter is a vector, and get a single word for it: which, and which of their
+    /// parameters. A compiler leaves room for a vector where a function takes a value of any type.
+    takes_any: Set<(u64, u64)> = Set.new()
     /// The function that each definition gives a name to, if it does.
     declares: Vec<Option<u64>>
     /// The function whose local each definition is of, if it's one's.
@@ -117,12 +122,14 @@ fn Layout.new(p: progs.Program) -> Layout {
     let written = Vec.filled(count, false)
     let is_wide = Vec.filled(count, false)
     let is_field = Vec.filled(count, false)
+    let is_start = Vec.filled(count, false)
     for s in p.statements() {
         // What a call passes is copied as a vector, whatever it is.
         let is_passed = s.op is .StoreV && is_parameter(s.b.to_u64())
         for (slot, operand) in [(s.code.a(), s.a), (s.code.b(), s.b), (s.code.c(), s.c)] {
             if slot is .Vector && !is_passed { is_wide[operand.to_u64()] = true }
             if slot is .Field { is_field[operand.to_u64()] = true }
+            if !(slot is .Unused | .Offset | .Number | .Jump) { is_start[operand.to_u64()] = true }
         }
         if s.result() is .Some(at) {
             for i in 0..s.code.written().width() {
@@ -144,6 +151,7 @@ fn Layout.new(p: progs.Program) -> Layout {
         written
         is_wide
         is_field
+        is_start
         tells_width: p.statements().any { s => s.op is .Store && is_parameter(s.b.to_u64()) }
         is_shared: Vec.filled(count, false)
         arrays: Map.new()
@@ -172,6 +180,7 @@ fn Layout.new(p: progs.Program) -> Layout {
             }
         }
     }
+    l.takes_any = l.find_takers_of_any(p)
     let addressed: Set<u64> = Set.new()
     for s in p.statements() { if s.code is .GlobalAddress { let _ = addressed.insert(s.a.to_u64()) } }
     l.arrays = l.find_arrays(p)
@@ -215,12 +224,39 @@ fn Layout.passes_vector(l: Layout, p: progs.Program, s: progs.Statement) -> bool
     if !l.tells_width || !(s.op is .StoreV) || !is_parameter(s.b.to_u64()) { return false }
     let at = s.a.to_u64()
     if l.parts[at] is .Some(part) { return part.offset == 0 && p.global_defs()[part.def].kind is .Vector }
-    if l.written[at] { return false }
-    for i in 1..3 {
+    l.can_be_vector(p, at)
+}
+
+/// Whether what starts here can be a constant vector: nothing writes to the three words, and they look like numbers.
+fn Layout.can_be_vector(l: Layout, p: progs.Program, at: u64) -> bool {
+    for i in 0..3 {
         let word = p.globals()[at + i]
-        if word > 0 && word < progs.SMALLEST_FLOAT { return false }
+        if l.written[at + i] || word > 0 && word < progs.SMALLEST_FLOAT { return false }
     }
     true
+}
+
+/// Whether what's passed from here is a constant vector, where neither the function nor the statement says so. Numbers
+/// follow each other too, but then something uses the next one by itself.
+fn Layout.is_constant_vector(l: Layout, p: progs.Program, at: u64) -> bool {
+    if !l.can_be_vector(p, at) { return false }
+    if l.names_first_part(p, at) { return true }
+    l.parts[at] is .None && !l.is_start[at + 1] && !l.is_start[at + 2]
+        && (p.globals()[at + 1] != 0 || p.globals()[at + 2] != 0)
+}
+
+/// Whether a constant vector starts here that has names for its parts only: `HULL_MIN_x`, `HULL_MIN_y` and
+/// `HULL_MIN_z`. Some versions of `fteqcc` leave out the vector's own.
+fn Layout.names_first_part(l: Layout, p: progs.Program, at: u64) -> bool {
+    let .Some(first) = l.name_of_number(p, at) else { return false }
+    let vector = std.text.strip_suffix(first, "_x") ?? return false
+    l.name_of_number(p, at + 1) == .Some("${vector}_y") && l.name_of_number(p, at + 2) == .Some("${vector}_z")
+}
+
+/// What a constant is called whose definition says that it's a number.
+priv fn Layout.name_of_number(l: Layout, p: progs.Program, at: u64) -> Option<str> {
+    let def = p.global_defs()[l.parts[at]?.def]
+    if def.kind is .Float && !l.written[at] { .Some(p.name(def.name)) } else { .None }
 }
 
 /// How many words a function takes for one of its parameters, if it says so.
@@ -228,6 +264,38 @@ priv fn parameter_width(function: progs.Function, i: u64) -> Option<u64> {
     if i >= parameter_count(function) { return .None }
     let width = function.parm_words[i].to_u64()
     if width == 1 || width == 3 { .Some(width) } else { .None }
+}
+
+/// Finds the functions that some call passes a single word where they say that they take a vector.
+priv fn Layout.find_takers_of_any(l: Layout, p: progs.Program) -> Set<(u64, u64)> {
+    let found: Set<(u64, u64)> = Set.new()
+    for f in 1..p.functions().len() {
+        let .Code(first) = p.functions()[f].body else { continue }
+        let own = Own.new(p, l, f)
+        // Where each argument of the next call comes from.
+        let passed: [Option<u64>; 8] = [.None; 8]
+        for s in p.statements()[first..l.ends[f]] {
+            if s.op is .Store | .StoreV && is_parameter(s.b.to_u64()) {
+                passed[(s.b.to_u64() - progs.PARMS) / 3] = .Some(s.a.to_u64())
+            }
+            if !(s.op is .Call | .CallH) { continue }
+            if s.op is .CallH {
+                passed[0] = .Some(s.b.to_u64())
+                passed[1] = .Some(s.c.to_u64())
+            }
+            if l.known_callee(p, s.a.to_u64()) is .Some(callee) {
+                for i in 0..s.code.argument_count() {
+                    if parameter_width(p.functions()[callee], i) == .Some(3) && passed[i] is .Some(at)
+                        && own.is_one_word(p, at)
+                    {
+                        let _ = found.insert((callee, i))
+                    }
+                }
+            }
+            passed = [.None; 8]
+        }
+    }
+    found
 }
 
 /// Finds how much of a function's result the statements after a call read.
@@ -609,6 +677,12 @@ fn Layout.unnamed_field(l: Layout, p: progs.Program, at: u64) -> Option<u64> {
     if l.maker is .Fte || !l.is_field[at] || l.written[at] || l.parts[at] is .Some(_) { return .None }
     let place = p.globals()[at].to_u64()
     if l.field(place) is .Some(part) && part.offset == 0 { .Some(place) } else { .None }
+}
+
+/// How many words the function that the global at `at` holds takes for one of its parameters, if both are known.
+fn Layout.width_taken(l: Layout, p: progs.Program, at: u64, i: u64) -> Option<u64> {
+    let f = l.known_callee(p, at)?
+    if l.takes_any.contains((f, i)) { .None } else { parameter_width(p.functions()[f], i) }
 }
 
 /// The function that a call of the global at `at` always gets, if it's always the same.
