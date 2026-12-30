@@ -41,6 +41,7 @@ Which parts of Blood a game can use to run on Quake's virtual machine, and what 
 | `const`, `let`, assignment, `+=` and friends | |
 | `if`, `match`, `while`, `loop`, `break`, `continue`, `return` | |
 | `for i in 0..n`, `for i in 1..=n` | A `while` that counts |
+| `for kind in Kind.values()` | A `while` from the enum's first constant to its last |
 
 The engine is all of [`qc`](../../pkg/qc/engine.blood): what its `Engine` and [`Game`](../../pkg/qc/game.blood) do, its functions, constants and enums, and the engine's globals. An entity can have any of the engine's fields.
 
@@ -58,7 +59,7 @@ Anything else is refused, with a message that points at it, and so is a call of 
 ## Limits
 
 - **Id's QuakeC has no local that holds a function.** One that's used straight away is kept in a global. One that's used in a loop, or after the game has called something else, gets a `local`, which `bqcc` and `fteqcc` take. A function can't return one.
-- **A `u32` is a `float`**, which is exact up to 2^24. A bigger number that a `float` would round is refused, but sums can still get there, and `to_u32()` stops at 2^31 - 1.
+- **A `u32` is a `float`**, which is exact up to 2^24. A bigger number that a `float` would round is refused, but sums can still get there, and what `to_u32()` makes of 2^31 or more is below zero.
 - **Text made while the game runs is temporary** in Quake, so don't keep it for later there. Our VM keeps it for as long as the program holds it.
 - **In Quake a builtin that puts text together stops at 1023 bytes.** That goes for joined strings, and for one `dprint`. Our VM doesn't stop there, and nor does a native run.
 - **The VM's limits apply.** Calls go 1024 deep at most, the locals and temporaries of the calls in progress share 1,048,576 words, and a call from the host is stopped as a runaway after 100 million statements.
@@ -68,7 +69,7 @@ Anything else is refused, with a message that points at it, and so is a call of 
 - **An array has a length**, so there's no `Vec`. It can be a `const` or in the world, but not a local. Neither an array nor a struct can be on an entity, a parameter or a result, and a struct can't hold an array or a function.
 - **`..` isn't taken**, neither in a struct nor after a call's options. Write each of them.
 - **An index past the end** gives QuakeC the last element, and stops the program natively.
-- **`for` goes through a range**, and nothing else. `~` only goes after `&`.
+- **`for` goes through a range or an enum's `values()`**, and nothing else. `~` only goes after `&`.
 - **`%` is worked out from a rounded division**, so it can be off by a hair when the numbers aren't whole.
 - **A `u32` can go below zero in QuakeC.** Natively, `to_u32()` makes 0 of a negative number, and taking 3 from 2 stops the program.
 - **`qc.Attenuation.Custom(1.0)` is `qc.Attenuation.Normal`** in QuakeC, where both are 1. Natively the two differ.

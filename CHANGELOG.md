@@ -38,6 +38,10 @@ What each version brings, for those who use it. The text of a version is also th
 - `bqcc lsp` no longer shows a use of `prior` where a file starts, and the lines for a debugger don't point there for code that `bqcc` adds itself.
 - A program or an archive with thousands of names that were chosen to be slow to look up isn't slow any more.
 
+**For those who write games in Blood.**
+
+- `bqcc` takes a `for` through all values of an enum, such as `for kind in Kind.values()`.
+
 ## 0.1.3
 
 Agents and scripts can play, you move at once on servers of Quake's own protocol, and the programs for the command line are there for Windows as an experiment. If you play on servers of others, or run one, please update: strangers can do less harm.

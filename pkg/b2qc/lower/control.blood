@@ -93,41 +93,71 @@ fn Builder.while_loop(
     Term { ty: .Unit }
 }
 
-/// `for i in a..b`, as a `while` that counts.
-fn Builder.count_up(
-    mut b: Builder, game: Game, e: blood_syntax.SurfaceExprId, range: Range, body: blood_syntax.SurfaceExprId
+/// `for`, as a `while` that counts.
+fn Builder.for_loop(
+    mut b: Builder, game: Game, e: blood_syntax.SurfaceExprId, body: blood_syntax.SurfaceExprId
 ) -> Term fails { Diagnostic } {
-    let ends: Vec<Operand> = []
-    let ty = b.sides(game, mut ends, range.start, range.end, .Some(.Uint))?
-    if ty != .Uint { fail b.error(game, e, .Unsupported { what: "a range of `${game.types.name_of(ty)}`" }) }
+    let tree = b.tree(game)
+    if range_of(tree, kind_of(tree, e)) is .Some(range) {
+        let ends: Vec<Operand> = []
+        let ty = b.sides(game, mut ends, range.start, range.end, .Some(.Uint))?
+        if ty != .Uint { fail b.error(game, e, .Unsupported { what: "a range of `${game.types.name_of(ty)}`" }) }
+        let passed = b.passed(mut ends)
+        return b.count_up(game, range.name, ty, passed[0], passed[1], range.is_inclusive, body)?
+    }
+    if b.kind(game, e) is .For { pat, ty: .None, start, end: .None, otherwise: .None, .. }
+        && loop_name(tree, pat) is .Some(name) && game.enum_in_full(tree, start) is .Some(i)
+    {
+        let variants = game.types.enums[i].variants
+        let first = b.enumerator(game, start, i, variants[0])?.read()
+        let last = b.enumerator(game, start, i, variants[variants.len() - 1])?.read()
+        return b.count_up(game, name, .Enum(i), first, last, true, body)?
+    }
+    fail b.error(game, e, .Unsupported { what: "`for` over anything but a range or the `values()` of an enum" })
+}
+
+/// Runs `body` with each value of `name` from `start` to `end`.
+priv fn Builder.count_up(
+    mut b: Builder, game: Game, name: str, ty: Ty, start: quakec.Expr, end: quakec.Expr, is_inclusive: bool,
+    body: blood_syntax.SurfaceExprId
+) -> Term fails { Diagnostic } {
     // To Blood each turn has a variable of its own, so what the body does to it doesn't change the count.
-    let own: Option<str> = if changes(b.tree(game), body, range.name) { .Some(b.named(range.name)) } else { .None }
-    let counter = b.named(if own is .Some(_) { "count" } else if range.name == "_" { "i" } else { range.name })
-    b.declare(counter, .Uint)
-    if own is .Some(variable) { b.declare(variable, .Uint) }
-    let passed = b.passed(mut ends)
-    b.push(assign(counter, passed[0].clone()))
+    let own: Option<str> = if changes(b.tree(game), body, name) { .Some(b.named(name)) } else { .None }
+    let counter = b.named(if own is .Some(_) { "count" } else if name == "_" { "i" } else { name })
+    b.declare(counter, ty)
+    if own is .Some(variable) { b.declare(variable, ty) }
+    b.push(assign(counter, start.clone()))
     // The loop may change what its end was worked out from.
-    let end = passed[1].clone()
-    if !(end.kind is .Literal(_)) {
-        end = name_of(b.temp(.Uint))
-        b.push(assign_to(end.clone(), passed[1].clone()))
+    let limit = end.clone()
+    if !(end.kind is .Literal(_) || ty is .Enum(_)) {
+        limit = name_of(b.temp(ty))
+        b.push(assign_to(limit.clone(), end.clone()))
     }
     let more: Option<str> = if breaks(b.tree(game), body) { .Some(b.raised("more")) } else { .None }
     let skip = b.skip_flag(game, body)
     b.loops.push(Loop { wanted: Wanted { dest: .Drop }, more: more.clone(), skip, gives_value: false })
-    b.scope.push(Binding { name: range.name.clone(), ty: .Uint, expr: .Some(name_of(own ?? counter)) })
+    b.scope.push(Binding { name: name.clone(), ty, expr: .Some(name_of(own ?? counter)) })
     let (_, turn) = b.turn(game, body, Wanted { dest: .Drop })?
     let steps: Vec<quakec.Statement> = if own is .Some(variable) { [assign(variable, name_of(counter))] } else { [] }
     steps.append_move(move turn)
     let _ = b.scope.try_pop()
     let _ = b.loops.try_pop()
     steps.push(assign(counter, binary(.Add, name_of(counter), number(1.0))))
-    let is_within = binary(if range.is_inclusive { .Le } else { .Lt }, name_of(counter), end)
+    let is_within = binary(if is_inclusive { .Le } else { .Lt }, name_of(counter), limit)
     b.push(.While(
         if more is .Some(flag) { binary(.And, name_of(flag), is_within) } else { is_within }, block_of(move steps)
     ))
     Term { ty: .Unit }
+}
+
+/// The enum whose `values()` are all of what `e` is. The engine's have none, and one of the game's own making can be
+/// anything.
+priv fn Game.enum_in_full(game: Game, tree: blood_syntax.Surface, e: blood_syntax.SurfaceExprId) -> Option<u64> {
+    let .DotCall { recv, member: "values", args, .. } = kind_of(tree, e) else { return .None }
+    let .Some(name) = path_of(tree, recv) else { return .None }
+    let .Some(i) = game.types.enum_ids.get_cloned(name) else { return .None }
+    let is_plain = args.is_empty() && !game.types.enums[i].is_engine() && !game.left_out.contains("${name}.values")
+    if is_plain && !game.types.enums[i].variants.is_empty() { .Some(i) } else { .None }
 }
 
 /// What a `for` counts through.
@@ -138,14 +168,19 @@ priv struct Range {
     is_inclusive: bool
 }
 
+/// The one name that a `for` gives what it goes through.
+priv fn loop_name(tree: blood_syntax.Surface, pat: blood_syntax.SurfacePatId) -> Option<str> {
+    match pattern_of(tree, pat) {
+        .Name { path } => .Some(path.clone())
+        .Wildcard => .Some("_")
+        _ => .None
+    }
+}
+
 /// The range of a `for`, if that's what it goes through. The parser wraps the end of `a..=b` in a call.
 priv fn range_of(tree: blood_syntax.Surface, kind: blood_syntax.SurfaceExprKind) -> Option<Range> {
     let .For { pat, ty: .None, start, end: .Some(end), otherwise: .None, .. } = kind else { return .None }
-    let name = match pattern_of(tree, pat) {
-        .Name { path } => path.clone()
-        .Wildcard => "_"
-        _ => return .None
-    }
+    let .Some(name) = loop_name(tree, pat) else { return .None }
     if kind_of(tree, end) is .Call { callee, args, .. } && path_of(tree, callee) == .Some("std.iter.inclusive_bound") {
         return .Some(Range { name, start, end: args[0].value, is_inclusive: true })
     }
