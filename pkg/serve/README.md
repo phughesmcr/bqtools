@@ -50,6 +50,16 @@ It goes back 200 ms at most. Otherwise players with a slow connection would hit 
 
 It works for players of Quake's own protocol too, since each of their moves says the time of the last message that they had. In a test with our client at 100 ms there and back, a player shot at whoever was in the middle of the screen. By either protocol, 42 of 100 shots hit with 0, and all of them with 2.
 
+### Slow lines
+
+QuakeWorld's protocol says how much a player's line takes. Quake's own doesn't, so the server sends every frame, and goes by the answers. If frames come later and later and go on doing so, more goes out than the line takes. Then the player gets every second frame, every fourth or every eighth, but at least ten a second. When all has gone well for a while, the server tries more again. If that's too much each time, it waits longer before the next try, up to 80 seconds.
+
+In a simulation with 72 frames a second and a line that takes 25 of them, the answers took 0.1 seconds with this and 1.1 without. Gaps of up to three seconds, 30% loss and 100 ms of jitter changed nothing for a line that's wide enough. We haven't tried a real slow line.
+
+- **What happens between two frames comes with the next**, such as a sound. But a flash that lasts one frame can be missing.
+- **If fewer frames don't help**, the way is just long, or far too narrow. Then the player gets all of them again.
+- **A line that loses what it can't take**, and lets nothing wait, doesn't show in the answers. There nothing changes.
+
 ### Files that a player lacks
 
 With `gives_files`, a server gives players the level, its models, its sounds and the skins that others wear. `hand_out` takes that from the setting `sv_downloads`, whose default is 0. A player only gets what [engine](../engine/README.md#what-a-guest-may-have) lets go, half a megabyte a second at most.
