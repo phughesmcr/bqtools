@@ -19,7 +19,7 @@ What each version brings, for those who use it. The text of a version is also th
 - bqagent plays [Hexen II](docs/reference/bqagent.md#hexen-ii) too, with its classes, mana and artifacts.
 - It was tried in 39 levels of both mission packs, the re-release's episodes, Arcane Dimensions, Quoth, Copper and Alkaline, most of them for less than half a minute. It names the packs' weapons and powers, and finds what takes away a mod's lasers and walls.
 - [`go to`](docs/reference/bqagent.md#finding-the-way) finds its way round walls, up stairs and lifts, over gaps and through water, and `explore` goes to what the player hasn't seen. If a door shuts the way, the answer says what opens it, as far as the player knows.
-- `go to` makes way for a lift that somebody else is on, walks round barrels, and in co-op goes to comrades in sight too.
+- `go to` makes way for a lift that somebody else is on, walks round barrels, or up to one that blocks the only way, and in co-op goes to comrades in sight too.
 - Orders stop before lava and slime. Answers say what hurt the player and what a drop ends in.
 - A fault in a mod's program names the function, and the file and line if the program has them.
 
