@@ -13,7 +13,7 @@ What each version brings, for those who use it. The text of a version is also th
 
 **For those who host a game.**
 
-- [`game NAME`](docs/reference/console.md) keeps who may join, the port and the password. The next game was open to everyone, on the usual port and without a password.
+- [`game NAME`](docs/reference/console.md) keeps who may join, the port, the password and the one from `rcon_password`. The next game was open to everyone, on the usual port and without a password.
 - `port 65535` works.
 - A third player can join from an address that two others had before. One of those two took the packets that were for the new one.
 - Whoever gets the place of a player who left, such as a bot, sees all that the game shows. Some of it was hidden if that player had a program of the server's running.
