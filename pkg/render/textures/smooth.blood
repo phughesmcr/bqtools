@@ -154,17 +154,26 @@ fn Pair.around(place: f32, size: u32, rim: Rim) -> Pair {
     }
 }
 
-/// Adds the texels of one size around a place of the full picture, or the nearest one.
+/// One size of a texture, and how much of a mix it is. `T` is `f32` for one pixel, or eight of them.
+@derive(Copy)
+priv struct Portion<T> {
+    mip: Mip
+    /// Whether it's the texels around a place that count, or only the nearest one.
+    blends: bool
+    share: T
+}
+
+/// Adds what there is of one size at a place of the full picture.
 @inline(always)
-priv fn Textures.add_to(
-    all: Textures, mut mix: Mix, mip: Mip, s: f32, t: f32, rim: Rim, blends: bool, share: f32
-) {
-    if !blends { return mix.add(all.texel_at(mip, s, t), share) }
+priv fn LaidTexture.add_to(l: LaidTexture, mut mix: Mix, portion: Portion<f32>, s: f32, t: f32) {
+    let LaidTexture { textures, rim, .. } = l
+    let Portion { mip, blends, share } = portion
+    if !blends { return mix.add(textures.texel_at(mip, s, t), share) }
     let across = Pair.around(s * mip.scale_s, mip.width, rim)
     let down = Pair.around(t * mip.scale_t, mip.height, rim)
     let texels = std.simd.u32x4.from_array([
-        all.texel(mip, across.first, down.first), all.texel(mip, across.second, down.first)
-        all.texel(mip, across.first, down.second), all.texel(mip, across.second, down.second)
+        textures.texel(mip, across.first, down.first), textures.texel(mip, across.second, down.first)
+        textures.texel(mip, across.first, down.second), textures.texel(mip, across.second, down.second)
     ])
     let (upper, lower) = (share * (1.0 - down.share), share * down.share)
     mix.add_four(
@@ -174,23 +183,23 @@ priv fn Textures.add_to(
     )
 }
 
-/// What a pixel gets of a texture that lies like this.
+/// What a pixel gets that is so near, at this place of the full picture.
 @inline(always)
-fn Textures.mix(
-    all: Textures, texture: Texture, surface: Surface, mode: TextureMode, near: f64, s: f32, t: f32, rim: Rim
-) -> Mix {
+fn LaidTexture.mix(l: LaidTexture, near: f64, s: f32, t: f32) -> Mix {
+    let LaidTexture { texture, surface, mode, .. } = l
     let mix = Mix.new()
     let (size, share) = surface.sizes(near)
     if size == 0 && share == 0.0 {
-        all.add_to(mut mix, texture.mips[0], s, t, rim, mode.blends_near, 1.0)
+        l.add_to(mut mix, Portion { mip: texture.mips[0], blends: mode.blends_near, share: 1.0 }, s, t)
         return mix
     }
+    let blends = mode.blends_far
     match mode.sizes {
-        .Full => all.add_to(mut mix, texture.mips[0], s, t, rim, mode.blends_far, 1.0)
-        .Nearest => all.add_to(mut mix, texture.mips[surface.mip(near)], s, t, rim, mode.blends_far, 1.0)
+        .Full => l.add_to(mut mix, Portion { mip: texture.mips[0], blends, share: 1.0 }, s, t)
+        .Nearest => l.add_to(mut mix, Portion { mip: texture.mips[surface.mip(near)], blends, share: 1.0 }, s, t)
         .Blended => {
-            all.add_to(mut mix, texture.mips[size], s, t, rim, mode.blends_far, 1.0 - share)
-            if share > 0.0 { all.add_to(mut mix, texture.mips[size + 1], s, t, rim, mode.blends_far, share) }
+            l.add_to(mut mix, Portion { mip: texture.mips[size], blends, share: 1.0 - share }, s, t)
+            if share > 0.0 { l.add_to(mut mix, Portion { mip: texture.mips[size + 1], blends, share }, s, t) }
         }
     }
     mix
@@ -199,19 +208,18 @@ fn Textures.mix(
 /// Fills in a polygon with a smooth texture. `light` says how much falls on a pixel: it gets the column, the row, the
 /// nearness and the texel.
 @inline
-fn Renderer.fill_smoothly(
-    r: Renderer, all: Textures, n: u64, texture: Texture, rim: Rim, band: Band, mut to: [Eight],
-    light: (f64, f64, f64, f32, f32) -> simd<f32, 4> from { light },
+fn Filling.fill_smoothly(
+    f: Filling, rim: Rim, mut to: [Eight], light: (f64, f64, f64, f32, f32) -> simd<f32, 4> from { light }
 ) {
-    let surface = r.plan.pieces[n].surface
-    let mode = r.plan.mode
+    let Filling { renderer: r, n, band, .. } = f
+    let laid = f.laid(rim)
     r.plan.fill(n, band, mut to) { patch =>
         let (near, shows) = (std.simd.f32x8.to_array(patch.nearness), std.simd.boolx8.to_array(patch.shows))
         let (s, t, red, green, blue) = ([0.0f32; 8], [0.0f32; 8], [0.0f32; 8], [0.0f32; 8], [0.0f32; 8])
         for i in 0..EIGHT {
             if !shows[i] { continue }
             let (x, away) = (patch.x + i.to_f64(), near[i].to_f64())
-            let (own_s, own_t) = surface.texel(x, patch.y, away)
+            let (own_s, own_t) = laid.surface.texel(x, patch.y, away)
             let own = light(x, patch.y, away, own_s, own_t)
             s[i] = own_s
             t[i] = own_t
@@ -219,9 +227,7 @@ fn Renderer.fill_smoothly(
             green[i] = std.simd.f32x4.lane(own, 1)
             blue[i] = std.simd.f32x4.lane(own, 2)
         }
-        let mixes = all.eight_mixed(
-            texture, surface, mode, patch, std.simd.f32x8.from_array(s), std.simd.f32x8.from_array(t), rim
-        )
+        let mixes = laid.eight_mixed(patch, std.simd.f32x8.from_array(s), std.simd.f32x8.from_array(t))
         if mixes is .Some(mixes) {
             mixes.lit(Lights {
                 red: std.simd.f32x8.from_array(red),
@@ -232,7 +238,7 @@ fn Renderer.fill_smoothly(
             let colours = [CLEAR; 8]
             for i in 0..EIGHT {
                 if !shows[i] { continue }
-                let mix = all.mix(texture, surface, mode, near[i].to_f64(), s[i], t[i], rim)
+                let mix = laid.mix(near[i].to_f64(), s[i], t[i])
                 colours[i] = mix.lit(std.simd.f32x4.from_array([red[i], green[i], blue[i], 0.0]))
             }
             std.simd.u32x8.from_array(colours)
