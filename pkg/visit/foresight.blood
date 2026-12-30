@@ -10,11 +10,21 @@
 ///
 /// A server's game can move players in a way of its own. If too little comes true, the screen goes back to what the
 /// server says, and this only looks on until it fits again.
+///
+/// It needs the gravity and the top speed for that, which hosts and levels can change. If the server says them, in the
+/// game or to an `Inquiry`, that's what counts, but for a player whom the game's program gives a speed of their own.
+/// Otherwise the gravity is that of the last clear fall.
 namespace visit
 
 struct Foresight {
     /// How players move in this level.
     rules: movement.Rules = QUAKE
+    /// Whether the server has said how strong the gravity is.
+    priv is_told: bool = false
+    priv falls: Falls = Falls {}
+    /// The top speed before the server said another, and how much better that has fitted lately, in units.
+    priv other_speed: Option<f32> = .None
+    priv doubt: f32 = 0.0
     /// What the player did, as the server reads it. The first is the last one that the server is known to have taken.
     priv moves: Vec<Said> = []
     /// What the server has said since the body was last worked out.
@@ -62,6 +72,21 @@ priv const QUAKE: movement.Rules = movement.Rules { classic: .Some(movement.Clas
 /// A level that id's game gives a weaker gravity, without a word to the players.
 priv const LIGHT_LEVEL: (str, f32) = ("e1m8", 100.0)
 
+/// What servers call the gravity and the top speed, and how much of either makes sense. Some hosts turn things upside
+/// down.
+const GRAVITY: [u8] = b"sv_gravity"
+priv const TOP_SPEED: [u8] = b"sv_maxspeed"
+priv const MOST_GRAVITY: f64 = 10_000.0
+priv const MOST_SPEED: f64 = 10_000.0
+
+/// By how much a fall has to differ from what's known before it counts, in units and as a part. Less may be rounding.
+priv const NOTABLE: (f32, f32) = (10.0, 0.03)
+
+/// How much less each snapshot counts than the one after it for which of two speeds is the right one, and how much
+/// better the other has to fit.
+priv const DOUBT_FADES: f32 = 0.95
+priv const MOST_DOUBT: f32 = 1.0
+
 /// How finely a server says where something is, and how fast.
 priv const GRAIN: f32 = 0.125
 priv const SPEED_GRAIN: f32 = 16.0
@@ -90,6 +115,47 @@ priv const LEAP: f32 = 64.0
 fn Foresight.new(level: FarLevel) -> Foresight {
     if level.map == LIGHT_LEVEL.0 { return Foresight { rules: movement.Rules { gravity: LIGHT_LEVEL.1, ..QUAKE } } }
     Foresight {}
+}
+
+/// Takes in what the server says about its game. What isn't there stays as it is.
+fn Foresight.heed(mut f: Foresight, rules: words.Info) {
+    if rules.get(GRAVITY) is .Some(_) {
+        f.rules.gravity = std.f64.clamp(rules.number(GRAVITY), -MOST_GRAVITY, MOST_GRAVITY).to_f32()
+        f.is_told = true
+    }
+    if rules.get(TOP_SPEED) is .Some(_) {
+        let said = std.f64.clamp(rules.number(TOP_SPEED), 0.0, MOST_SPEED).to_f32()
+        if said != f.rules.max_speed && f.other_speed != .Some(said) { f.turn_to(said) }
+    }
+}
+
+/// Goes by another top speed from now on, but keeps in mind the one until now.
+priv fn Foresight.turn_to(mut f: Foresight, speed: f32) {
+    f.other_speed = .Some(std.mem.replace(mut f.rules.max_speed, speed))
+    f.doubt = 0.0
+}
+
+/// Goes back to the other top speed if that leads closer to what the server says, time after time. The one that counts
+/// was `off` by so much.
+priv fn Foresight.weigh_speeds(mut f: Foresight, known: Frame, answer: Answer, carried: vec.Vec3, off: f32)
+    needs { movement.Space }
+{
+    let other = f.other_speed ?? return
+    let speed = std.mem.replace(mut f.rules.max_speed, other)
+    let other_off = f.trace_back(known, answer, carried).off
+    f.rules.max_speed = speed
+    f.doubt = std.num.max(f.doubt * DOUBT_FADES + off - other_off, 0.0)
+    if f.doubt > MOST_DOUBT { f.turn_to(other) }
+}
+
+/// Learns the gravity from a snapshot, if the server says nothing about it and the body has fallen for long enough.
+priv fn Foresight.learn(mut f: Foresight, answer: Answer) {
+    if f.is_told { return }
+    let is_in_water = !f.frames.is_empty() && f.frames[0].body.stance.depth > 0
+    if answer.is_on_ground || is_in_water { return f.falls.end() }
+    let gravity = f.falls.note(answer.time, answer.origin.z.to_f64()) ?? return
+    let known = f.rules.gravity
+    if (gravity - known).abs() > std.num.max(NOTABLE.0, known * NOTABLE.1) { f.rules.gravity = gravity }
 }
 
 /// Whether it's known by now how long the way takes.
@@ -129,6 +195,7 @@ fn Foresight.let_go(mut f: Foresight) {
     f.frames.clear()
     f.ground = .None
     f.glide = Glide {}
+    f.falls.end()
 }
 
 /// The body at this moment, if there's one that can be trusted, for a player who looks along `angles`.
@@ -186,9 +253,13 @@ priv fn Foresight.take(mut f: Foresight, answer: Answer, now: f64) -> bool needs
     let went = answer.origin.sub(known.body.origin)
     let was_put = went.length() > LEAP + known.body.velocity.length() * passed
     // One leap says nothing about how players walk there.
-    if !was_put { f.trust.note(found.off, went.sub(carried).length(), now) }
+    if was_put { f.falls.end() } else {
+        f.trust.note(found.off, went.sub(carried).length(), now)
+        f.weigh_speeds(known, answer, carried, found.off)
+    }
     f.frames.clear()
     f.frames.push(Frame { time: answer.time, body })
+    f.learn(answer)
     f.ground = ground_in(answer)
     f.forget_moves(found.taken)
     was_put
