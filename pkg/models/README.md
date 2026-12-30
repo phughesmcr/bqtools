@@ -38,7 +38,7 @@ As in every engine, the background of a skin gets the colours next to it, so tha
 From FTEQW:
 
 - **Where the corners are in each pose is worked out when a model is read**, and bones only count again if a program moves them. A model with more than 8 million places in all its poses is refused.
-- **A short file can't ask for endless work.** Refused too: more than 134 million triangles in all poses together, parts that share triangles, and an `.md5mesh` with more than 1,024 bones or 1 million bones in all its poses. A name stops at 256 bytes, and `.framegroups` at 1 million poses.
+- **A short file can't ask for endless work.** Refused too: more than 134 million triangles in all poses together, parts that share triangles, and an `.md5mesh` with more than 1,024 bones or 1 million bones in all its poses. A name stops at 256 bytes, and `.framegroups` at 1 million poses, or at as many bones in them. A model has at most 65,536 parts, and the skins of its `.skin` files count only if there are no more pictures than that in all of them.
 - **What only FTEQW's own tools write isn't read:** more skins and other data at the end of an `.iqm`, colours of single corners, and `.framegroups` as JSON. Of an `.md5mesh` it takes one mesh.
 - **Which way a corner faces comes from the triangles around it.** What the file says only tells where the surface has an edge. In an `.md3` the file's own direction counts.
 - **The axes of a tag are as Quake III has them.** FTEQW swaps their rows and columns, so what hangs on a turned tag goes the other way there.
