@@ -46,7 +46,7 @@ What a player sees was so a moment ago, and the shot takes as long again to get 
 
 At 100 ms there and back, 22 and 25 of 180 shots at a running player hit without it, and 157 to 180 with it.
 
-It goes back 200 ms at most. Otherwise players with a slow connection would hit others who have long been behind a wall. Only shots go back: rockets and nails fly through the level as it is.
+It goes back 200 ms at most. Otherwise players with a slow connection would hit others who have long been behind a wall. And what a player's machine says about the moment only counts to within 50 ms of the delay that its packets have had lately. So nobody can pick the moment that suits a shot best. Only shots go back: rockets and nails fly through the level as it is.
 
 It works for players of Quake's own protocol too, since each of their moves says the time of the last message that they had. In a test with our client at 100 ms there and back, a player shot at whoever was in the middle of the screen. By either protocol, 42 of 100 shots hit with 0, and all of them with 2.
 
