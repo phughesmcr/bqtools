@@ -1,0 +1,206 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Follows cl_particles.c in DarkPlaces. Copyright id Software and others: see COPYRIGHT.
+
+/// DarkPlaces' `effectinfo.txt`: a line `effect NAME` starts a burst, and each line after it says one thing about it.
+/// Several bursts with the same name come together.
+namespace effects
+
+/// Adds the effects of such a file. What it can't make sense of it leaves out, and says so in the lines that it
+/// returns. DarkPlaces stops reading at the first of these.
+pub fn Book.read_effect_info(mut b: Book, text: [u8]) -> Vec<str> {
+    let complaints = Complaints {}
+    let (name, block, count) = ("", Block {}, 0u64)
+    each_line(text) { line, said =>
+        if !std.bytes.eq_ignore_ascii_case(said[0], 0, said[0].len(), "effect") || said[0].len() != 6 {
+            if name.is_empty() {
+                complaints.about(line, "\"${words.text_of(said[0])}\" comes before any effect")
+            } else {
+                block.take(line, said, mut complaints)
+            }
+        } else if said.len() != 2 || said[1].is_empty() {
+            complaints.about(line, "an effect has one name")
+        } else {
+            if !name.is_empty() && b.add(name, block.to_burst(), count) { count += 1 }
+            name = words.text_of(said[1])
+            block = Block {}
+        }
+    }
+    if !name.is_empty() { let _ = b.add(name, block.to_burst(), count) }
+    complaints.lines
+}
+
+/// A block as it's written. What a line means can depend on others that come after it.
+priv struct Block {
+    burst: Burst = Burst {
+        // Cell 63 is a plain dot.
+        cells: Cells { first: 63, count: 1 }
+        look: Look { fading: 1.0, strength: Span { low: 0.0, high: 1.0 } }
+    }
+    count: f32 = 0.0
+    gap: f32 = 0.0
+    stretch: f32 = 1.0
+    lit: Light = Light { radius: 0.0 }
+}
+
+/// What pulls players down, in units a second after each second. A block gives its own gravity in parts of that.
+priv const GRAVITY: f32 = 800.0
+
+/// What a strength of 1 is in the file.
+priv const FULL: f32 = 256.0
+
+/// How often a second a burst comes from a thing that goes on without a `trailspacing`. DarkPlaces has it come in every
+/// frame, and this is what most screens show in a second.
+priv const FRAMES: f32 = 60.0
+
+/// How long half a spark is for a speed of 1.
+priv const SPARK: f32 = 0.04
+
+/// Takes in a line that isn't an `effect`.
+priv fn Block.take(mut k: Block, line: u64, said: [[u8]], mut complaints: Complaints) {
+    let word = words.text_of(words.lower(said[0]))
+    let .Some(most) = parameters_of(word) else { return complaints.unknown(line, said[0]) }
+    if said.len() != most + 1 {
+        let wanted = words.counted(most, "word", "words")
+        return complaints.about(line, "$word takes $wanted after it, and has ${said.len() - 1}")
+    }
+    let x = [if i + 1 < said.len() { number_of(said[i + 1]) } else { 0.0f32 } for i in 0..4]
+    let (span, axes) = (Span { low: x[0], high: x[1] }, vec.vec3(x[0], x[1], x[2]))
+    match word {
+        "count" => k.count = x[0]
+        "countabsolute" => k.burst.count.always = x[0]
+        "trailspacing" => {
+            k.gap = std.f32.max(x[0], 0.0)
+            if x[0] > 0.0 { k.count = 1.0 / x[0] }
+        }
+        "type" => if !k.take_type(words.text_of(said[1])) { complaints.unknown(line, said[1]) }
+        "blend" => match blend_of(words.text_of(said[1])) {
+            .Some(blend) => k.burst.blend = blend
+            .None => complaints.unknown(line, said[1])
+        }
+        "orientation" => match form_of(words.text_of(said[1])) {
+            .Some(form) => k.burst.form = form
+            .None => complaints.unknown(line, said[1])
+        }
+        "color" => k.burst.look.colours = [colour_of(said[1]), colour_of(said[2])]
+        "tex" => k.burst.cells = cells_from(x[0], x[1])
+        "size" => k.burst.look.size = span
+        "sizeincrease" => k.burst.look.growth = x[0]
+        "alpha" => {
+            k.burst.look.strength = Span { low: x[0] / FULL, high: x[1] / FULL }
+            k.burst.look.fading = x[2] / FULL
+        }
+        "time" => k.burst.look.seconds = span
+        "gravity" => k.burst.motion.gravity = x[0] * GRAVITY
+        "bounce" => k.burst.motion.wall = wall_of(x[0])
+        "airfriction" => k.burst.motion.drag = x[0]
+        "liquidfriction" => k.burst.motion.drag_in_water = if x[0] == 0.0 { .None } else { .Some(x[0]) }
+        "originoffset" => k.burst.start.offset = axes
+        "relativeoriginoffset" => k.burst.start.ahead = axes
+        "originjitter" => k.burst.start.spread = axes
+        "velocityoffset" => k.burst.start.velocity = axes
+        "relativevelocityoffset" => k.burst.start.velocity_ahead = axes
+        "velocityjitter" => k.burst.start.velocity_spread = axes
+        "velocitymultiplier" => k.burst.start.carried = x[0]
+        "stretchfactor" => k.stretch = x[0]
+        "rotate" => {
+            k.burst.look.turn = span
+            k.burst.look.spin = Span { low: x[2], high: x[3] }
+        }
+        "underwater" => k.burst.place = .UnderWater
+        "notunderwater" => k.burst.place = .OutOfWater
+        "lightradius" => k.lit.radius = x[0]
+        "lightradiusfade" => k.lit.shrinks = x[0]
+        "lighttime" => k.lit.seconds = x[0]
+        "lightcolor" => k.lit.colour = [x[0], x[1], x[2]]
+        "lightshadow" => k.lit.has_shadows = x[0] != 0.0
+        // What blood leaves on a wall, and what surrounds or filters a light: nothing here shows them yet.
+        _ => {}
+    }
+}
+
+/// How many words come after a keyword, or none if it's no keyword.
+priv fn parameters_of(word: str) -> Option<u64> {
+    match word {
+        "underwater" | "notunderwater" | "stainless" | "forcenearest" => .Some(0)
+        "count" | "countabsolute" | "trailspacing" | "type" | "blend" | "orientation" | "sizeincrease" | "gravity"
+            | "bounce" | "airfriction" | "liquidfriction" | "velocitymultiplier" | "stretchfactor" | "lightradius"
+            | "lightradiusfade" | "lighttime" | "lightshadow" | "lightcubemapnum" => .Some(1)
+        "color" | "tex" | "size" | "time" | "staincolor" | "stainalpha" | "stainsize" | "staintex" | "lightcorona" =>
+            .Some(2)
+        "alpha" | "originoffset" | "relativeoriginoffset" | "originjitter" | "velocityoffset"
+            | "relativevelocityoffset" | "velocityjitter" | "lightcolor" => .Some(3)
+        "rotate" => .Some(4)
+        _ => .None
+    }
+}
+
+/// Takes the way to stand and to blend from a type, and what else it brings. Whether there's such a type.
+priv fn Block.take_type(mut k: Block, name: str) -> bool {
+    let (form, blend): (Form, Blend) = match name {
+        "alphastatic" | "entityparticle" => (.Facing, .Mixes)
+        "static" | "snow" | "bubble" | "smoke" => (.Facing, .Adds)
+        "spark" | "rain" => (.Streak(SPARK), .Adds)
+        "beam" => (.Beam, .Adds)
+        "raindecal" => (.Flat, .Adds)
+        "blood" => (.Facing, .Darkens)
+        "decal" => (.Mark, .Darkens)
+        _ => return false
+    }
+    k.burst.form = form
+    k.burst.blend = blend
+    k.burst.motion.needs_water = name == "bubble"
+    if name == "blood" { k.burst.motion.gravity = GRAVITY }
+    true
+}
+
+priv fn blend_of(name: str) -> Option<Blend> {
+    match name {
+        "alpha" => .Some(.Mixes)
+        "add" => .Some(.Adds)
+        "invmod" => .Some(.Darkens)
+        _ => .None
+    }
+}
+
+priv fn form_of(name: str) -> Option<Form> {
+    match name {
+        "billboard" => .Some(.Facing)
+        "spark" => .Some(.Streak(SPARK))
+        "oriented" => .Some(.Flat)
+        "beam" => .Some(.Beam)
+        _ => .None
+    }
+}
+
+/// Below 0, a particle ends at a wall.
+priv fn wall_of(bounce: f32) -> Wall {
+    if bounce < 0.0 { .Ends } else if bounce > 0.0 { .Bounces(bounce) } else { .Passes }
+}
+
+/// From the first number to before the second. If that would be none, it's the first one alone.
+priv fn cells_from(first: f32, end: f32) -> Cells {
+    let last = (CELLS - 1).to_f32()
+    let (low, high) = (std.f32.clamp(first, 0.0, last).to_u32(), std.f32.clamp(end - 1.0, 0.0, last).to_u32())
+    Cells { first: low, count: if high > low { high - low + 1 } else { 1 } }
+}
+
+/// A colour such as `0xFF8000`, or the same as a plain number.
+priv fn colour_of(word: [u8]) -> [f32; 3] {
+    let all = std.f64.clamp(words.double(word), 0.0, 16777215.0).to_u32()
+    [(all >> 16 & 255).to_f32() / 255.0, (all >> 8 & 255).to_f32() / 255.0, (all & 255).to_f32() / 255.0]
+}
+
+/// What the lines say together.
+priv fn Block.to_burst(k: Block) -> Burst {
+    let burst = k.burst.clone()
+    burst.count.each = k.count
+    burst.count.gap = k.gap
+    if k.gap == 0.0 { burst.count.steady = (k.count + burst.count.always) * FRAMES }
+    burst.look.stretch = k.stretch
+    if burst.form is .Streak(stretch) { burst.form = .Streak(stretch * k.stretch) }
+    if k.lit.radius > 0.0 {
+        let shrinks = k.lit.seconds > 0.0 && k.lit.shrinks > 0.0
+        burst.light = .Some(Light { shrinks: if shrinks { k.lit.shrinks } else { 0.0 }, ..k.lit })
+    }
+    burst
+}
