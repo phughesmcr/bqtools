@@ -41,6 +41,10 @@ What each version brings, for those who use it. The text of a version is also th
 - An archive without a number, such as `mymod.pak`, comes before `pak0.pak` and the others that have one, as in FTEQW. Before, the game's own files could win.
 - Files that an archive names with `\` are found, and so are those of a ZIP with a program in front of it.
 - Small damaged levels, WADs and archives that were made to fill the memory or to take seconds are refused, or read without what's damaged.
+- A damaged FLAC file no longer stops the game, and a damaged Opus file no longer slows it down.
+- Every TGA is read the same way, as in FTEQW: only the bits of a pixel say whether it can be clear. Grey ones with 16 bits are read too.
+- A picture with a side of more than 8192 texels, or with more than 32 million in all, is refused, whatever its kind. A PCX of less than 1,000 bytes could take 330 MB.
+- A model of the re-release turns to you if the old one does.
 
 **For those who host a game.**
 
@@ -68,6 +72,9 @@ What each version brings, for those who use it. The text of a version is also th
 
 - The field `viewzoom` zooms a player's view, as in FTEQW, QuakeSpasm-Spiked and DarkPlaces. It works on a server too, and in recordings.
 - Sprites can have 32 bits for each texel, with any colour and half transparent.
+- The bones of an `.md5mesh` are found by their names in the `.md5anim`, so the mesh can have more of them. It's refused if something hangs on a bone that the animation lacks.
+- No model or `.skin` file takes long to load because of how it was made. One of 1 MB could take two seconds, and a `.skin` file six.
+- An `.mdl` whose scale or origin isn't a number is refused.
 - `bqcc` without `-g` deletes a `progs.lno` from before that would name the wrong lines.
 - A fault at the start of a `csprogs.dat` names the function too, and one in new code no longer gets lost while the game takes that in.
 
