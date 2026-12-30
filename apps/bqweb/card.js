@@ -10,7 +10,7 @@ const ACROSS = 2048;
 const MAX_FOURS = 32;
 
 /// The numbers of a `drawcalls.Ink` and a `drawcalls.Depth` that do something of their own.
-const [BLENDED, ADDED, UNSEEN] = [1, 2, 3];
+const [BLENDED, ADDED, TAKEN, UNSEEN] = [1, 2, 3, 4];
 const [HIDES, EMPTIES] = [0, 3];
 
 /// How long filling the card may keep the page from answering, in milliseconds.
@@ -40,6 +40,12 @@ export class Card {
         this.corners = gl.createBuffer();
         this.size = {};
         this.tests = [gl.GREATER, gl.GEQUAL, gl.GREATER, gl.ALWAYS];
+        // What the colour that's drawn is multiplied with, and that before it. The others don't blend.
+        this.factors = {
+            [BLENDED]: [gl.ONE, gl.ONE_MINUS_SRC_ALPHA],
+            [ADDED]: [gl.ONE, gl.ONE],
+            [TAKEN]: [gl.ZERO, gl.ONE_MINUS_SRC_COLOR],
+        };
         [this.mostLines, this.mostSamples] = [gl.MAX_TEXTURE_SIZE, gl.MAX_SAMPLES].map(name => gl.getParameter(name));
     }
 
@@ -129,8 +135,13 @@ export class Card {
         const gl = this.gl;
         const { program, places } = this.programs[number];
         gl.useProgram(program);
-        if (ink === BLENDED || ink === ADDED) gl.enable(gl.BLEND); else gl.disable(gl.BLEND);
-        gl.blendFuncSeparate(gl.SRC_ALPHA, ink === ADDED ? gl.ONE : gl.ONE_MINUS_SRC_ALPHA, gl.ZERO, gl.ONE);
+        const factors = this.factors[ink];
+        if (factors) {
+            gl.enable(gl.BLEND);
+            gl.blendFuncSeparate(...factors, gl.ZERO, gl.ONE);
+        } else {
+            gl.disable(gl.BLEND);
+        }
         const shows = ink !== UNSEEN;
         gl.colorMask(shows, shows, shows, shows);
         gl.depthFunc(this.tests[depth]);
