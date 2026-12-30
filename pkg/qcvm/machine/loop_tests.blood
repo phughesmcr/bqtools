@@ -1,0 +1,162 @@
+/// The fast loop against the same program a statement at a time.
+///
+/// `run_common` does some pairs of statements in one go, and leaves whatever it can't do to `resume`. None of that may
+/// show. So this makes up programs that no compiler would write, with every instruction there is, and runs each of them
+/// both ways.
+namespace qcvm
+
+/// How many statements a made-up program has. The second half is a function of its own.
+priv const LENGTH: u64 = 24
+/// How many of the opcodes are Quake's own.
+priv const COMMON: u64 = 66
+
+/// What the globals start with: numbers, whole numbers, entities, fields, pointers, functions and texts. Among most of
+/// these there's something that isn't what it should be.
+priv const WORDS: [[u32; 6]; 7] = [
+    [0, 0x3f80_0000, 0x8000_0000, 0xc020_0000, 0x5f00_0000, 0x40e0_0000]
+    [0, 1, 2, 3, 5, 0xffff_ffff]
+    [0, 1, 2, 1, 2, 9999]
+    [0, 1, 4, 3, 2, 9999]
+    [0x1000_0004, 0x1000_0008, 0x1000_0020, 0x8000_0070, 0x1000_0024, 0xffff_ffff]
+    [2, 3, 2, 3, 2, 1]
+    [0, 1, 2, 1, 0, 9999]
+]
+
+@derive(Copy)
+priv struct Step {
+    code: progs.Opcode
+    operands: [u16; 3]
+}
+
+priv struct Scribble {
+    steps: Vec<Step>
+    /// Whether it's in FTEQW's format. Only there does a store have a third operand.
+    is_extended: bool
+}
+
+impl std.Show for Scribble {
+    fn show(p: Scribble, mut out: str) {
+        out.push(if p.is_extended { "extended" } else { "plain" })
+        for step in p.steps {
+            out.push("\n${step.code}")
+            for operand in step.operands { out.push(" $operand") }
+        }
+    }
+}
+
+/// How to run a program.
+@derive(Copy, Eq)
+priv enum Pace { Full, Stepped }
+
+priv fn draw_program(mut t: std.Tape) -> Scribble {
+    let codes = [progs.Opcode.of(i) for i in 0..progs.OPS.len() if !progs.OPS[i].name.is_empty()]
+    let steps: Vec<Step> = []
+    for at in 0..LENGTH {
+        let step = draw_step(mut t, codes[t.pick(if t.bool() { codes.len() } else { COMMON })], at)
+        // The loop does two statements at once if the second asks for what the first has found.
+        if at > 0 && t.pick(3) == 2 {
+            let found = steps[at - 1].operands[2]
+            match steps[at - 1].code {
+                .Address => step = Step { code: .StorePF, operands: [step.operands[0], found, 0] }
+                .Le | .Ge | .Lt | .Gt | .EqF | .NotF | .And | .Or =>
+                    step = Step { code: .IfNot, operands: [found, draw_operand(mut t, .Jump, at), 0] }
+                _ => {}
+            }
+        }
+        steps.push(step)
+    }
+    Scribble { steps, is_extended: t.bool() }
+}
+
+priv fn draw_step(mut t: std.Tape, code: progs.Opcode, at: u64) -> Step {
+    let a = draw_operand(mut t, code.a(), at)
+    let b = draw_operand(mut t, code.b(), at)
+    Step { code, operands: [a, b, draw_operand(mut t, code.c(), at)] }
+}
+
+/// A global that mostly holds what an operand asks for, or a statement to jump to.
+priv fn draw_operand(mut t: std.Tape, slot: progs.Slot, at: u64) -> u16 {
+    let pool = match slot {
+        .Unused => return 0
+        .Number => return t.pick(8).to_u16()
+        .Jump => return (t.pick(LENGTH).to_i32() - at.to_i32()).to_u16()
+        .Int | .Offset => 1
+        .Entity => 2
+        .Field => 3
+        .Pointer => 4
+        .Function => 5
+        .Text => 6
+        .Float | .Vector | .Result | .Wide => 0
+    }
+    if t.pick(16) == 15 { pool = t.pick(WORDS.len()) }
+    (progs.RESERVED + pool * WORDS[0].len() + t.pick(WORDS[0].len())).to_u16()
+}
+
+/// The program as a compiler would write it, with two functions, a builtin and what an animation needs.
+priv fn Scribble.program(p: Scribble) -> progs.Program fails { progs.Error } {
+    let a = progs.Assembler.new()
+    a.file.is_extended = p.is_extended
+    for pool in WORDS {
+        for word in pool { let _ = a.word(word) }
+    }
+    let _ = a.global("self", .Entity)
+    let _ = a.global("time", .Float)
+    for name in ["frame", "nextthink", "weaponframe"] { a.field(name, .Float) }
+    a.field("think", .Function)
+    a.field("origin", .Vector)
+    for i in 0..p.steps.len() {
+        // The second one's local and parameter are among the numbers.
+        if i == 0 { let _ = a.function("main", progs.Locals {}) }
+        if i == LENGTH / 2 { let _ = a.function("other", progs.Locals { first: progs.RESERVED, words: 2, parms: 1 }) }
+        a.file.push_statement(p.steps[i].code, p.steps[i].operands)
+    }
+    a.emit(.Done, [])
+    let _ = a.builtin("ftos", 26)
+    progs.Program.from_bytes(a.finish())?
+}
+
+/// Runs a program and says all that came of it.
+priv fn Scribble.outcome(p: Scribble, pace: Pace) -> str needs { Console } {
+    let program = p.program() catch { error => return error.message() }
+    let vm = Vm.new(move program)
+    // Most programs with a jump back in them go on for ever.
+    vm.limits.steps = 200
+    vm.is_loading = false
+    let _ = vm.spawn() catch { kind => return kind.message() }
+    let _ = vm.spawn() catch { kind => return kind.message() }
+    let out = try {
+        vm.start(vm.function("main"))?
+        while vm.is_running() {
+            let asked = if pace == .Stepped { vm.step()? } else { vm.resume()? }
+            if asked is .Some(builtin) { vm.builtin(builtin)? }
+        }
+        "It returns"
+    } catch {
+        kind => {
+            let fault = vm.stop(move kind)
+            "${fault.kind.message()} at ${[frame.statement for frame in fault.trace]}"
+        }
+    }
+    vm.list_words(mut out)
+    out
+}
+
+/// Adds every word that isn't zero, and where it is.
+priv fn Vm.list_words(vm: Vm, mut out: str) {
+    for (name, words) in [
+        ("globals", vm.globals.words.clone()), ("fields", vm.entities.fields.words.clone()),
+        ("heap", vm.heap.memory.words.clone())
+    ] {
+        out.push("\n$name:")
+        for i in 0..words.len() {
+            if words[i] != 0 { out.push(" $i=${words[i]}") }
+        }
+    }
+}
+
+test "a program does the same at full speed as a statement at a time" (seed: u64) provide { Console.Null } {
+    verify.compare(
+        verify.TrialOptions { seed, trials: 250 },
+        { mut t => draw_program(mut t) }, { p => p.outcome(.Full) }, { p => p.outcome(.Stepped) },
+    )
+}
