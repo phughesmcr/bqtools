@@ -114,6 +114,7 @@ What each version brings, for those who use it. The text of a version is also th
 - Damaged programs and states that stopped the engine when a running game took over another program are refused or read safely. Names chosen so that they slow a look for them down no longer do.
 - `words.truncated` makes whole numbers of floats as x86 does.
 - `bqbench games DIR` plays every level of the games in a Quake folder and checks that nothing goes wrong, and that a save goes on as before. It [compares two versions or two computers](bench/README.md#trying-the-engine-on-real-games), and can join servers of FTEQW and mvdsv.
+- `bqbench mutate COPY PACKAGE` changes any package of Blood in small ways, and [says which changes its tests don't notice](bench/README.md#what-the-tests-dont-notice).
 - [sheets](pkg/sheets/README.md) has a game's own pictures and letters, and the `Mark`, `Font`, `Layout` and `Poster` that were in `play`. `play.read_art(game)` reads them.
 - [hearing](pkg/hearing/README.md) says which sounds and which music a player hears. `Ears`, `Volumes` and `Music` were in `play` too.
 - Values that belong together go together: `render.Size` says how large a picture or a window is, `collide.Course` where a box wants to go, `scene.Showing` and `scene.Arrival` what a view shows and when a frame came, and `play.Helpers` keeps the channels between a session and its tasks.
