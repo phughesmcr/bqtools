@@ -1,0 +1,212 @@
+/// Whoever waits for a level gets there, whatever else is on its way. A model goes through every order in which the
+/// player, the frames and the tasks can take turns. The session and its queues have to do the same as the model in each.
+namespace play
+
+/// What a load task is about.
+@derive(Eq, Hash, Copy)
+priv enum Errand { Trip, LookUp }
+
+@derive(Eq, Hash)
+priv struct Loading {
+    is_away: bool
+    /// Whether the session still has to ask for the trip, or for the address of a server.
+    has_trip: bool
+    has_place: bool = false
+    tasks: Vec<Errand> = []
+    outcomes: Vec<Errand> = []
+}
+
+@derive(Eq, Hash, Copy, std.Show)
+priv enum Turn {
+    /// The player wants to join another server.
+    Join
+    /// The player goes to another level.
+    Leave
+    /// A frame begins.
+    Poll
+    /// A task does what's first in its queue.
+    Work
+}
+
+/// How many tasks and outcomes can wait. Without a number, all can.
+@derive(Copy)
+priv struct Queues { tasks: Option<u64> = .None, outcomes: Option<u64> = .None }
+
+/// Queues as they were before 0.1.2, one at a time.
+priv const TWO_TASKS: Queues = Queues { tasks: .Some(2) }
+priv const TWO_OUTCOMES: Queues = Queues { outcomes: .Some(2) }
+priv const TWO_OF_EACH: Queues = Queues { tasks: .Some(2), outcomes: .Some(2) }
+
+/// How many addresses are looked up at once. That's enough to fill a queue of two.
+priv const MOST_LOOK_UPS: u64 = 2
+
+priv fn Loading.look_ups(l: Loading) -> u64 {
+    let waiting = [e for e in l.tasks if e == .LookUp].len() + [e for e in l.outcomes if e == .LookUp].len()
+    if l.has_place { waiting + 1 } else { waiting }
+}
+
+/// Puts an errand in a queue. What doesn't fit in is lost, as nobody looks at the answer.
+priv fn add(mut queue: Vec<Errand>, errand: Errand, room: Option<u64>) {
+    if room is .Some(most) && queue.len() >= most { return }
+    queue.push(errand)
+}
+
+impl verify.Model<Loading, Turn> for Queues {
+    // A session starts on its way to the first level.
+    fn init(_q: Self, mut out: Vec<Loading>) { out.push(Loading { is_away: true, has_trip: true }) }
+
+    fn actions(_q: Self, l: Loading, mut out: Vec<Turn>) {
+        out.push(.Poll)
+        if !l.tasks.is_empty() { out.push(.Work) }
+        // Whoever is away already types for the level ahead.
+        if l.is_away { return }
+        out.push(.Leave)
+        if l.look_ups() < MOST_LOOK_UPS { out.push(.Join) }
+    }
+
+    fn step(q: Self, l: Loading, turn: Turn) -> Option<Loading> {
+        let next = l.clone()
+        match turn {
+            .Join => next.has_place = true
+            .Leave => {
+                next.is_away = true
+                next.has_trip = true
+            }
+            .Poll => {
+                if std.mem.take(mut next.has_trip) { add(mut next.tasks, .Trip, q.tasks) }
+                if std.mem.take(mut next.has_place) { add(mut next.tasks, .LookUp, q.tasks) }
+                let done: Option<Errand> = try next.outcomes.remove(0)
+                if done is .Some(.Trip) { next.is_away = false }
+            }
+            .Work => {
+                let task: Option<Errand> = try next.tasks.remove(0)
+                let .Some(done) = task else { return .None }
+                add(mut next.outcomes, done, q.outcomes)
+            }
+        }
+        .Some(move next)
+    }
+}
+
+impl verify.Named<Turn> for Queues {
+    fn action_name(_q: Self, turn: Turn) -> str { "$turn" }
+}
+
+@derive(Eq, Copy)
+priv enum Whereabouts { Away, There }
+
+/// Frames and tasks go on for good. The player doesn't have to do anything.
+impl verify.Temporal<Loading, Turn, Whereabouts, Turn> for Queues {
+    fn holds(_q: Self, place: Whereabouts, l: Loading) -> bool { l.is_away == (place == .Away) }
+    fn law(_q: Self, turn: Turn) -> Option<Turn> { if turn is .Poll | .Work { .Some(turn) } else { .None } }
+    fn law_bit(_q: Self, turn: Turn) -> u8 { if turn == .Poll { 0 } else { 1 } }
+    fn properties(
+        _q: Self, mut properties: Vec<verify.Property<Whereabouts>>, mut fairness: Vec<verify.Fairness<Turn>>
+    ) {
+        properties.push(.LeadsTo { trigger: .Away, response: .There })
+        fairness.push(.Weak { law: .Poll })
+        fairness.push(.Weak { law: .Work })
+    }
+}
+
+/// The session itself. It finds no levels, as a trip that leads nowhere is over like any other.
+priv struct Player {
+    helpers: view Helpers
+    start: Session
+    session: Session
+}
+
+impl verify.Sut<Loading, Turn> for Player {
+    fn reset(mut p: Self) {
+        p.session = p.start.clone()
+        while p.helpers.load_tasks.try_recv() is .Ok(_) {}
+        while p.helpers.outcomes.try_recv() is .Ok(_) {}
+    }
+
+    fn apply(mut p: Self, turn: Turn) fails { verify.Refused } {
+        provide { std.sys.MemFs, std.sys.Dns.Memory, std.tasks.Tasks.Deterministic } {
+            p.take(turn) catch { _ => fail verify.Refused {} }
+        }
+    }
+
+    fn observe(p: Self) -> Loading {
+        let round: view Round = p.session.round
+        Loading {
+            is_away: round.is_away(), has_trip: round.trip is .Some(_), has_place: wants_address(round.elsewhere.clone())
+            tasks: waiting(p.helpers.load_tasks) { task => if task is .Trip(_) { .Trip } else { .LookUp } }
+            outcomes: waiting(p.helpers.outcomes) { outcome => if outcome is .Arrival(_) { .Trip } else { .LookUp } }
+        }
+    }
+}
+
+priv fn Player.take(mut p: Player, turn: Turn)
+    needs { std.sys.Dns, std.sys.Fs, std.tasks.Tasks } fails { engine.Error, verify.Refused }
+{
+    provide { Printed.Console } {
+        match turn {
+            .Join => p.session.connect("one.example", 0.0)
+            .Leave => p.session.set_off(.Level("next"), 0.0)
+            .Poll => { let _ = p.session.poll_loading(p.helpers, 0.0)? }
+            .Work => {
+                // A task would wait for something to do.
+                if p.helpers.load_tasks.len() == 0 { fail verify.Refused {} }
+                let _ = run_load_task(p.helpers.load_tasks, p.helpers.outcomes)
+            }
+        }
+    }
+}
+
+/// Whether the session has to look up a server. A connection says so only once, so this takes a copy.
+priv fn wants_address(move e: Option<Elsewhere>) -> bool {
+    match move e { .Some(.Server(link)) => link.wants_address(), .Some(.Recording) | .None => false }
+}
+
+/// What waits in a queue, which stays as it was.
+priv fn waiting<T: std.Portable>(queue: std.sync.Channel<T>, errand: |T| -> Errand) -> Vec<Errand> {
+    let all: Vec<T> = []
+    let _ = queue.drain(mut all)
+    let errands = [errand(one) for one in all]
+    for one in move all { let _ = queue.try_send(move one) }
+    errands
+}
+
+test "whoever is on the way to a level gets there" {
+    let spec = verify.spec<Queues, Loading, Turn>(Queues {})
+    let space = spec.explore(.{ name: "loading" })
+    spec.liveness(space, .{ name: "loading" })
+}
+
+// Two look-ups fill a queue, the player goes to a level, and the trip or its arrival finds no room.
+test "queues with room for two lose a trip behind the addresses" {
+    for queues in [TWO_TASKS, TWO_OUTCOMES] {
+        let spec = verify.spec<Queues, Loading, Turn>(queues)
+        let space = spec.explore(.{ name: "loading" })
+        spec.try_liveness(space, .{ name: "loading" }).assert_violated()
+    }
+}
+
+test "the session and its tasks do what the model does" provide { std.sys.MemFs, Printed.Console } {
+    let start = session_in(App { has_menu: true, loads_in_background: true })?
+    for queues in [Queues {}, TWO_OF_EACH] {
+        let helpers = helpers_for(queues)
+        defer Helpers.close(move helpers)
+        let spec = verify.spec<Queues, Loading, Turn>(queues)
+        let space = spec.explore(.{ name: "loading" })
+        let player = Player { helpers, start: start.clone(), session: start.clone() }
+        spec.conform(space, mut player, .{ name: "loading" })
+    }
+}
+
+/// Helpers as they are, or with as little room as they had once.
+priv fn helpers_for(queues: Queues) -> Helpers {
+    let Helpers { load_tasks, outcomes, requests, builds } = Helpers.new()
+    if queues.tasks is .Some(room) {
+        std.sync.Channel.release(move load_tasks)
+        load_tasks = std.sync.Channel.new(room)
+    }
+    if queues.outcomes is .Some(room) {
+        std.sync.Channel.release(move outcomes)
+        outcomes = std.sync.Channel.new(room)
+    }
+    Helpers { load_tasks, outcomes, requests, builds }
+}
