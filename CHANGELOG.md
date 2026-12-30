@@ -69,6 +69,7 @@ What each version brings, for those who use it. The text of a version is also th
 - A teleporter's turn holds, also when a packet gets lost.
 - A level with a long list of sounds or models no longer loses some of their names.
 - Nobody can have a name that looks like a message, or one that somebody else has, watchers included. Everyone hears of a new name by `setinfo name`, and new names and pauses count as talk, so nobody can fill the screens of others with them.
+- Engines that only have the letters of the game's font get more names and messages without question marks: `Nguyễn` comes as `Nguyen`.
 - Passwords stay out of the server's log.
 - Strangers can do less from made-up addresses. The number that they would have to guess has 56 secret bits instead of 32, each address gets only so many answers to requests to join, and no single packet can silence a player.
 - A mod's program that never ends no longer holds up the game for long. After as much work as 500 million statements in one frame, or at the start of a level, its calls fail until the next frame. The most that we saw a mod do is 28 million.
