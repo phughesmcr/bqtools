@@ -45,7 +45,7 @@ let lost = game.resume(game.read_save("quick", saves)?)?
 
 A `SaveFolder` writes only in its own folder: `NAME.sav`, `NAME.cfg`, `NAME.txt` and recordings such as `NAME.dem`. Programs can ask for a save by any name, so a name that could lead elsewhere is refused. `saves.names()` lists the saves in it, and `saves.newest_names()` has the newest first.
 
-`saves.for_server(address)` is a folder in it for one server alone, and `keep_download("maps/NAME.bsp", bytes)` puts a file from that server there. After `game.use_downloads(.Some(folder))`, the game finds in this folder what it has nowhere else, and after `game.use_downloads(.None)` nothing from any server.
+`saves.for_server(address)` is a folder in it for one server alone, and `keep_download("maps/NAME.bsp", bytes)` puts a file from that server there. `saves.room_of_downloads()` says how much the files from all servers take on the disk. After `game.use_downloads(.Some(folder))`, the game finds in this folder what it has nowhere else, and after `game.use_downloads(.None)` nothing from any server.
 
 After `game.keep_files_in(saves)`:
 

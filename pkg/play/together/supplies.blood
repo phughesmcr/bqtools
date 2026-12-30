@@ -9,8 +9,12 @@ namespace play
 /// Whether servers may give files.
 priv const FETCHES: str = "cl_downloads"
 
-/// How much the files of one server can take together, in bytes.
-priv const MOST_FETCHED: u64 = 1_073_741_824
+/// How much the files from all servers can take on the disk, in units of `MEGABYTE`.
+priv const MOST_FETCHED: str = "cl_downloads_mb"
+priv const MEGABYTE: u64 = 1_048_576
+
+/// More than any disk has, in the same units.
+priv const BOUNDLESS: f32 = 1.0e9
 
 /// What this machine keeps of a server, if it keeps anything.
 fn Round.folder_for(r: Round, place: protocol.Place) -> Option<engine.SaveFolder> {
@@ -19,13 +23,24 @@ fn Round.folder_for(r: Round, place: protocol.Place) -> Option<engine.SaveFolder
 
 /// The files that have to come before the player can go to a level, the next one last. Unless the player allows it,
 /// that's nothing.
-fn Round.supplies_for(mut r: Round, level: visit.FarLevel, link: visit.Link) -> Vec<str>
+fn Round.supplies_for(mut r: Round, level: visit.FarLevel, link: visit.Link, now: f64) -> Vec<str>
     needs { std.sys.Fs, qcvm.Console }
 {
+    // The player may have made room since the last level.
+    r.room_for_files = .None
     let wanted: Vec<str> = []
     if r.folder is .None || !link.is_quakeworld() { return wanted }
     if level.program is .Some(program) && r.lacks_program(program) { wanted.push(qw.PROGRAM.clone()) }
-    if !r.is_on(FETCHES) { return wanted }
+    if r.is_on(FETCHES) { wanted.append_move(r.files_for(level, link)) }
+    if !wanted.is_empty() && !r.has_room_for_files() {
+        r.tell_of_no_room(now)
+        wanted.clear()
+    }
+    wanted
+}
+
+/// Those of them that lie in the game's folders.
+priv fn Round.files_for(r: Round, level: visit.FarLevel, link: visit.Link) -> Vec<str> needs { std.sys.Fs } {
     // The first is the level itself, and without that there's no use for the rest.
     let names = level.models.clone()
     names.append_move(["sound/$name" for name in level.sounds])
@@ -38,8 +53,7 @@ fn Round.supplies_for(mut r: Round, level: visit.FarLevel, link: visit.Link) -> 
         missing = move all
     }
     missing.reverse()
-    wanted.append_move(missing)
-    wanted
+    missing
 }
 
 /// Goes on with that: keeps what has come, and asks for the next file. Once there's nothing more to wait for, it
@@ -48,19 +62,32 @@ fn Round.fetch_supplies(mut r: Round, mut link: visit.Link, now: f64) -> Option<
     needs { std.sys.Fs }
 {
     if link.take_supply() is .Some((path, bytes)) && !r.keep_file(link, link.awaited_program(), path, bytes, now) {
-        link.do_without(path)
+        if r.has_room_for_files() { link.do_without(path) } else { link.do_without_the_rest() }
     }
     link.ask_for_next()
 }
 
-/// Counts so many more bytes from the server, and returns whether that's still no more than it may give.
-priv fn Round.count_fetched(mut r: Round, link: visit.Link, bytes: u64) -> bool {
-    let .Some(address) = link.address() else { return false }
-    let server = address.ip()
-    let so_far = if r.fetched.find({ one => one.0 == server }) is .Some(one) { one.1 } else { 0 }
-    r.fetched.retain { one => one.0 != server }
-    r.fetched.push((server, so_far + bytes))
-    so_far + bytes <= MOST_FETCHED
+/// How many bytes files from servers may still take. The disk says how many there are, but only once for each level, as
+/// there can be thousands of files.
+priv fn Round.measure_room(mut r: Round) -> u64 needs { std.sys.Fs } {
+    if r.room_for_files is .Some(room) { return room }
+    let .Some(folder) = r.folder else { return 0 }
+    let most = std.f32.clamp(r.game.server.read_setting(MOST_FETCHED), 0.0, BOUNDLESS).to_u64() * MEGABYTE
+    let room = most.saturating_sub(folder.room_of_downloads())
+    r.room_for_files = .Some(room)
+    room
+}
+
+/// Whether another file from a server may come. Once one was too large, none may until the next level.
+fn Round.has_room_for_files(mut r: Round) -> bool needs { std.sys.Fs } { r.measure_room() > 0 }
+
+/// Says why no file comes, and what to do about it. What's there is the player's, so nothing here deletes any of it.
+priv fn Round.tell_of_no_room(mut r: Round, now: f64) {
+    let .Some(folder) = r.folder else { return }
+    let most = r.game.server.setting_text(MOST_FETCHED)
+    let servers = folder.servers().display_safe()
+    r.say("Files from servers may take $most MB in all, so no more come. $MOST_FETCHED sets that", now)
+    r.say(lettering.readable("To make room, delete some in $servers"), now)
 }
 
 /// Puts a file from a server where the game finds it. `program` is the one that the level counts on. It returns whether
@@ -74,8 +101,11 @@ fn Round.keep_file(
     }
     let .Some(folder) = r.folder else { return false }
     let .Some(downloads) = r.folder_for(link.place()) else { return false }
-    if !r.count_fetched(link, file.len()) {
-        r.note("The server has given too much already")
+    // What came counts, and not what the server said that it would be.
+    let room = r.measure_room()
+    if file.len() > room {
+        r.room_for_files = .Some(0)
+        r.tell_of_no_room(now)
         return false
     }
     let is_program = path == qw.PROGRAM
@@ -99,6 +129,7 @@ fn Round.keep_file(
             return false
         }
     }
+    r.room_for_files = .Some(room - file.len())
     true
 }
 

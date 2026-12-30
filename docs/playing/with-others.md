@@ -80,6 +80,8 @@ With `cl_downloads 1`, or **Get missing files** in the menu, a server gives you 
 
 What comes goes into `servers/ADDRESS/downloads` in the folder of your saves, and the game looks there only while you're on that server. So it changes neither your own levels nor those of other servers, and you can delete the folder at any time. If the server has another version of a level by now, that one comes in its place. To play such a level alone, or a recording of it, copy the file to `maps` in the game's folder.
 
+The files from all servers together may take `cl_downloads_mb` on your disk, which is 4096 unless you change it. The game measures that for each level, so it doesn't matter when they came. When there's no more room, no more files come, and the console names the folder. bqwindow never deletes any of them itself: delete what you don't need, or allow more, and `reconnect`.
+
 Up to 0.1.2, the files of all servers went into one folder, `downloads` beside the saves. It's still there, but the game doesn't look into it any more.
 
 Configs never come. Programs only come if you ask for them [with another setting](picture.md#a-mods-own-bar-and-view).

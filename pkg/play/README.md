@@ -126,7 +126,7 @@ These are from FTEQW, where no other engine is named. [bqwindow](../../docs/play
 - The player moves [at once](../visit/README.md#moving-at-once) on servers of Quake's protocol too, where QuakeSpasm waits for the server. The sound of their own jump plays at once if it's the one of id's game, and another sound comes when the server says so. `cl_nopred 1` waits for the server with both.
 - Pings are on the list in Quake's own games too.
 - A server's program for players runs only with `cl_download_csprogs 1`, as in FTEQW, but with [limits](../qcclient/README.md#what-it-cant-do). On FTEQW's servers, it [can't talk](../qw/README.md#differences) to the game's program.
-- Missing files come only with `cl_downloads 1`, and go into a folder beside the saves that only counts on this server. FTEQW takes them by default, and puts them among the game's own files. Quake's own protocol can't give any, though DarkPlaces and FTEQW added a way.
+- Missing files come only with `cl_downloads 1`, and go into a folder beside the saves that only counts on this server. `cl_downloads_mb` says how much those of all servers may take on the disk. FTEQW takes them by default, and puts them among the game's own files. Quake's own protocol can't give any, though DarkPlaces and FTEQW added a way.
 - `rcon` only sends a sum over the password. `password` is for the next server alone. In FTEQW it's a setting that goes to every server.
 - `track` without a name goes to the next player. `cl_autotrack` and `cl_hightrack` aren't there.
 
