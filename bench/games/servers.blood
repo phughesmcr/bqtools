@@ -1,0 +1,138 @@
+/// Servers of other people's making, which `bqbench games` starts, joins and stops.
+///
+/// Their programs aren't ours to give, so whoever wants this says where they are. They listen on this machine only.
+namespace bqbench
+
+@derive(Eq, Show, std.Json)
+struct Server {
+    program: str
+    kind: ServerKind
+    /// The game that it plays, for which it gets a folder of its own.
+    game: Place
+}
+
+@derive(Eq, Show, std.Json)
+enum ServerKind {
+    /// FTEQW with the protocol of QuakeWorld.
+    FteQuakeWorld
+    /// FTEQW with the protocol of Quake.
+    FteQuake
+    /// mvdsv has only QuakeWorld's protocol, and no program for it: `qwprogs` is the file.
+    Mvdsv { qwprogs: str }
+}
+
+/// The level to play. The free part of Quake has it too.
+priv const ARENA: str = "e1m1"
+
+/// How long the program that joins may take, in seconds.
+priv const VISIT: u64 = 90
+
+/// How much to show of what a server says, in lines.
+priv const LAST_WORDS: u64 = 12
+
+/// What to do with the servers that the options name. `game` is the number that they have in the plan.
+fn GamesOptions.servers(o: GamesOptions, homes: [shelf.Home], game: u64) -> Vec<Piece> fails { tool.CliError } {
+    if o.fteqw is .None && o.mvdsv is .None { return [] }
+    let .Some(i) = homes.find_index({ home => home.base == "id1" }) else {
+        fail tool.about(o.dir, "the servers play Quake's $ARENA, and there's no id1 in it")
+    }
+    let place = Place { home: homes[i].folder.to_str_lossy(), base: "id1", folder: "id1" }
+    let kinds: Vec<(str, str, ServerKind)> = []
+    if o.fteqw is .Some(program) {
+        kinds.push(("servers/fteqw-quakeworld", program.clone(), .FteQuakeWorld))
+        kinds.push(("servers/fteqw-quake", program.clone(), .FteQuake))
+    }
+    if o.mvdsv is .Some(program) && o.qwprogs is .Some(qwprogs) {
+        kinds.push(("servers/mvdsv", program.clone(), .Mvdsv { qwprogs: qwprogs.clone() }))
+    }
+    [
+        Piece { name, game, job: .Join(Server { program, kind, game: place.clone() }) }
+        for (name, program, kind) in move kinds
+    ]
+}
+
+/// Starts the server, has another process join it, and stops it. That process can come to a bad end, and the server
+/// mustn't go on without anybody then.
+fn Server.visit(s: Server) -> Findings needs {
+    std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Process
+} fails { std.sys.IoError } {
+    std.test.with_temp_dir("bqbench") { folder =>
+        s.furnish(folder)?
+        let port = free_port()?
+        let log = std.path.join(folder, "log.txt")
+        let options = std.sys.SpawnOptions {
+            stdin: .Null, stdout: .File { path: log.clone() }, stderr: .MergeStdout
+            own_group: false, reset_sigpipe: true
+        }
+        // It starts in that folder, from where a relative path would lead elsewhere.
+        let program = std.path.resolve(s.program)?
+        let start = std.sys.Command { cwd: folder.clone(), ..command(program, s.arguments(folder, port)) }
+        let server = std.sys.spawn_io(start, options)?
+        defer std.sys.IoChild.abort(move server)
+        let meeting = std.json.encode(Meeting { game: s.game.clone(), port })
+        let player = std.sys.Command {
+            timeout_ns: VISIT * 1_000_000_000
+            ..command(std.sys.Process.self_path()?, ["meet", meeting])
+        }
+        let output = try { std.sys.Process.run(player)? } catch {
+            std.sys.Nonzero { output } => move output
+            _ => ?
+        }
+        let findings = findings_of(output)
+        if !findings.problems.is_empty() {
+            let words = last_lines(std.text.from_utf8_lossy(std.sys.Fs.read(log)?), LAST_WORDS)
+            findings.problems.count(
+                if words.is_empty() { "the server says nothing" } else { "the server's last words:\n$words" },
+            )
+        }
+        findings
+    }?
+}
+
+/// Puts the game's archives into the server's folder. The servers look for names in lower case, and some copies of
+/// Quake have them in capitals.
+fn Server.furnish(s: Server, folder: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let from = std.path.join(s.game.home, s.game.base)
+    let to = std.path.join(folder, "id1")
+    std.sys.Fs.make_dir_all(to)?
+    for entry in std.sys.Fs.list(from)? {
+        let name = entry.name.lower()
+        if name.ends_with(".pak") {
+            let _ = std.sys.Fs.copy_file(std.path.join(from, entry.name), std.path.join(to, name))?
+        }
+    }
+    if s.kind is .Mvdsv { qwprogs } {
+        std.sys.Fs.make_dir_all(std.path.join(folder, "qw"))?
+        let _ = std.sys.Fs.copy_file(qwprogs, std.path.join(folder, "qw/qwprogs.dat"))?
+    }
+}
+
+/// What to start the server with.
+fn Server.arguments(s: Server, folder: str, port: u16) -> Vec<str> {
+    // So it keeps to this machine and off the lists of servers.
+    let fte = "-nohome +set sv_port 127.0.0.1:$port +set sv_public 0 +set deathmatch 1"
+    let settings = match s.kind {
+        .Mvdsv { .. } => "-ip 127.0.0.1 -port $port +deathmatch 1"
+        // FTEQW can play Quake's own program with the moves of QuakeWorld's players or of Quake's. A client of
+        // QuakeWorld's foretells the former.
+        .FteQuakeWorld => "$fte +set sv_listen_qw 1 +set sv_listen_nq 0 +set sv_nqplayerphysics 0"
+        .FteQuake => "$fte +set sv_listen_qw 0 +set sv_listen_nq 1 +set sv_progs progs.dat"
+    }
+    let arguments: Vec<str> = ["-basedir", folder.clone()]
+    arguments.append_move("$settings +map $ARENA".split(" "))
+    arguments
+}
+
+/// A port that nobody listens on just now.
+priv fn free_port() -> u16 needs { std.sys.Net } fails { std.sys.IoError } {
+    let socket = net.Socket.open(std.sys.SocketAddr.localhost(0))?
+    defer net.Socket.close(move socket)
+    socket.port()?
+}
+
+/// The last few lines of a text that aren't empty.
+priv fn last_lines(text: str, most: u64) -> str {
+    let lines = [line.clone() for line in text.lines() if !line.trim().is_empty()]
+    lines.drop_front(std.u64.saturating_sub(lines.len(), most))
+    std.text.join(lines, "\n")
+}

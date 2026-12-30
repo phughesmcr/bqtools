@@ -1,0 +1,206 @@
+/// Joins a server, walks around there, and compares where the player is by our reckoning and by the server's.
+namespace bqbench
+
+/// Where to go: a server on this machine.
+@derive(Eq, Show, std.Json)
+struct Meeting {
+    /// The game that it plays, for the player's side.
+    game: Place
+    port: u16
+}
+
+/// What the player has seen of a game on a server.
+struct Stay {
+    /// Which level it was, and after how many seconds the player was in it.
+    level: str = ""
+    after: f64 = 0.0
+    /// Where the player was by our reckoning, lately.
+    path: Vec<vec.Vec3> = []
+    /// Where the server said that the player was, last.
+    place: Option<vec.Vec3> = .None
+    /// How far that has moved in all.
+    walked: f32 = 0.0
+    /// How far each of those places was from the path, and from its end. The latter is how far ahead of the server the
+    /// player's side is.
+    off: Vec<f32> = []
+    ahead: f32 = 0.0
+    /// The time of the last view, and whether that had only the server's word.
+    time: f64 = 0.0
+    is_told: bool = false
+    random: std.rand.Rng = std.rand.seeded(1)
+}
+
+/// How long a player waits to get in, and then stays, in seconds. Whoever stays longer comes to a lift, where the
+/// player's side is always a little wrong: it only knows where that was when the server last said so.
+priv const WAITS: f64 = 15.0
+priv const STAYS: f64 = 10.0
+
+/// How long each packet takes, in seconds. There and back it's as long as to a server in another country.
+priv const DELAY: f64 = 0.05
+
+priv const FRAME: f64 = 1.0 / 72.0
+
+/// The setting that has the player see only what the server says.
+priv const BLIND: str = "cl_nopred"
+
+/// After how many frames it's on again, and for how many.
+priv const ROUND: u64 = 24
+priv const LOOKS: u64 = 4
+
+/// How many places the path has at most. A second is enough, as the server's word is a tenth of that old.
+priv const LONGEST_PATH: u64 = 100
+
+/// Up to so many units a place counts as on the path. The player's side and the server cut time into other pieces, so
+/// they are often one or two apart after a jump or a corner.
+priv const NEAR: f32 = 2.0
+
+/// How many of the places have to be near, out of a hundred. It was more than 90 each time that we tried it. A server
+/// that moved the players in Quake's way, while the player's side took it for QuakeWorld's, got between 74 and 100: the
+/// two are the same until the player runs into certain things.
+priv const MOSTLY: u64 = 85
+
+/// Whoever is less ahead than this on average, in units, foretells nothing. A player who runs into a wall now and then
+/// is about 13 ahead.
+priv const LEAST_AHEAD: f32 = 5.0
+
+/// Whoever has walked less than this hasn't really moved.
+priv const LEAST_WALK: f32 = 300.0
+
+/// After how many frames the player turns, and jumps or not.
+priv const TURN: u64 = 36
+
+/// What the process for a meeting does, as `try_job` does it for a job.
+priv fn meet(text: str) needs {
+    std.sys.Clock, std.sys.Dns, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Random, std.sys.Stdio, std.tasks.Tasks,
+    qcvm.Console, play.Printed
+} fails { std.sys.IoError, tool.CliError } {
+    let meeting = std.json.decode<Meeting>(text) catch {
+        bad => fail tool.CliError { why: "that's no meeting: ${bad.format()}" }
+    }
+    std.sys.Stdio.write_out(std.json.encode(meeting.attend()?))?
+}
+
+fn Meeting.attend(m: Meeting) -> Findings needs {
+    std.sys.Clock, std.sys.Dns, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Random, std.tasks.Tasks, qcvm.Console
+    play.Printed
+} fails { std.sys.IoError, tool.CliError } {
+    let relay = Relay.open(std.sys.SocketAddr.localhost(m.port), DELAY)?
+    defer Relay.close(move relay)
+    let start = play.time_now()
+    let wish = play.Wish {
+        // With a menu, a player who doesn't get in would be shown a demo.
+        app: play.App { goes_on: true, goes_aside: true, is_repeatable: true }
+        basedir: .Some(std.path.OsPath.from_str(m.game.home))
+        games: [m.game.base.clone(), m.game.folder.clone()]
+        commands: ["connect 127.0.0.1:${relay.socket.port()?}"]
+    }
+    let session = play.Session.open(wish, .OnlyView, start) catch {
+        play.CantStart { why } => fail tool.CliError { why }
+    }
+    let errands: std.sync.Channel<play.Errand> = std.sync.Channel.new(play.ERRANDS)
+    defer std.sync.Channel.release(move errands)
+    let outcomes: std.sync.Channel<play.Outcome> = std.sync.Channel.new(play.ERRANDS)
+    defer std.sync.Channel.release(move outcomes)
+    let wire = play.Wire.new()
+    defer play.Wire.close(move wire)
+    let stay = Stay {}
+    scope {
+        let guiding = fork { play.guide(errands, outcomes) }
+        defer std.tasks.Task.join_ok(move guiding)
+        defer errands.close()
+        let due = start
+        let frame: u64 = 0
+        let ends = start + WAITS
+        loop {
+            let now = play.time_now()
+            relay.pass_on(now)
+            if now < due {
+                std.sys.Clock.sleep(std.time.millis(1))
+                continue
+            }
+            if now > ends { break }
+            due += FRAME
+            try {
+                let _ = session.advance(now)?
+                let _ = session.travel(errands, outcomes, now)?
+            } catch { error => fail tool.CliError { why: "the game can't go on: ${error.message()}" } }
+            session.exchange(mut wire, now)
+            if stay.level.is_empty() {
+                if !session.round.has_level() || session.round.seat.client.view is .None { continue }
+                stay.level = session.round.game.map.clone()
+                stay.after = now - start
+                ends = now + STAYS
+            }
+            stay.look(mut session)
+            stay.steer(mut session, frame)
+            frame += 1
+        }
+        session.finish(mut wire, play.time_now())
+    }
+    stay.findings()
+}
+
+/// Notes where the player is. Every now and then that's what the server says and nothing else.
+fn Stay.look(mut stay: Stay, mut s: play.Session) {
+    let client = s.round.seat.client
+    let is_told = s.round.game.server.read_setting(BLIND) != 0.0
+    let is_same = std.mem.replace(mut stay.is_told, is_told) == is_told
+    let .Some(view) = client.view else { return }
+    if view.time == stay.time { return }
+    stay.time = view.time
+    let .Some(i) = view.things.find_index({ thing => thing.entity == client.player }) else { return }
+    let place = view.things[i].origin
+    if !is_same { return }
+    if !is_told {
+        if stay.path.len() == LONGEST_PATH { stay.path.drop_front(1) }
+        stay.path.push(place)
+        return
+    }
+    if stay.path.len() < 2 { return }
+    stay.off.push(distance_from(stay.path, place))
+    stay.ahead += place.sub(stay.path[stay.path.len() - 1]).length()
+    if stay.place is .Some(last) { stay.walked += place.sub(last).length() }
+    stay.place = .Some(place)
+}
+
+/// Has the player do the next thing: they run on and on, turn twice in a second, and jump now and then.
+fn Stay.steer(mut stay: Stay, mut s: play.Session, frame: u64) {
+    if frame == 0 { s.round.seat.commands.add("+forward", .Player) }
+    if frame % ROUND == 0 { s.round.seat.commands.add("$BLIND 0", .Player) }
+    if frame % ROUND == ROUND - LOOKS { s.round.seat.commands.add("$BLIND 1", .Player) }
+    if frame % TURN != 0 { return }
+    s.round.seat.commands.add(if stay.random.below(3) == 0 { "+jump" } else { "-jump" }, .Player)
+    s.round.seat.client.controls.yaw += stay.random.range_i64(-60, 60).to_f32()
+}
+
+/// How far a place is from a path, which goes straight from each of its places to the next.
+priv fn distance_from(path: [vec.Vec3], place: vec.Vec3) -> f32 {
+    let nearest = std.f32.INFINITY
+    for i in 1..path.len() {
+        let way = path[i].sub(path[i - 1])
+        let k = place.sub(path[i - 1]).dot(way) / std.f32.max(way.dot(way), 0.001)
+        let there = path[i - 1].add(way.scale(std.f32.clamp(k, 0.0, 1.0)))
+        nearest = nearest.min(place.sub(there).length())
+    }
+    nearest
+}
+
+/// What there is to say about the stay.
+fn Stay.findings(stay: Stay) -> Findings {
+    let findings = Findings {}
+    if stay.level.is_empty() {
+        findings.problems.count("nobody gets in within ${WAITS.to_u64()} s")
+        return findings
+    }
+    let all = stay.off.len()
+    let near = stay.off.count { off => off <= NEAR }
+    let ahead = if all == 0 { 0.0f32 } else { stay.ahead / all.to_f32() }
+    let walk = "${stay.walked.round().to_i64()} units"
+    if stay.walked < LEAST_WALK { findings.problems.count("the player hardly moves: $walk in ${STAYS.to_u64()} s") }
+    if ahead < LEAST_AHEAD { findings.problems.count("the client foretells nothing") }
+    let agreement = "$near of $all places were as foretold, ${ahead.round().to_i64()} units ahead"
+    if near * 100 < all * MOSTLY { findings.problems.count("only $agreement") }
+    let after = std.text.fmt_f64_fixed(stay.after, 1)
+    findings.note = "in ${stay.level} after $after s, and walked $walk. $agreement"
+    findings
+}
