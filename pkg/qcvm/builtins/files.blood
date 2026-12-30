@@ -75,21 +75,21 @@ fn Vm.run_files(mut vm: Vm, call: FileCall) needs { Console } fails { Fault.Kind
             vm.write(f, bytes)?
             vm.return_word(if vm.files.things[f].use == .Write { bytes.len().to_u32() } else { 0 })
         }
-        // A program that can't count in 64 bits hears 0 where the others hear -1.
+        // Without that file, all four answer -1.
         .FSeek => {
-            let from = vm.seek(if vm.arg_count() > 1 { .Some(vm.arg_word(1).to_u64()) } else { .None })?
-            vm.return_word((from ?? 0).to_u32())
+            let from = vm.seek(vm.place_argument(1, .Word))?
+            vm.return_word((from ?? std.u64.MAX).to_u32())
         }
         .FSize => {
-            let size = vm.resize(if vm.arg_count() > 1 { .Some(vm.arg_word(1).to_u64()) } else { .None })?
-            vm.return_word((size ?? 0).to_u32())
+            let size = vm.resize(vm.place_argument(1, .Word))?
+            vm.return_word((size ?? std.u64.MAX).to_u32())
         }
         .FSeek64 => {
-            let from = vm.seek(vm.wide_argument(1))?
+            let from = vm.seek(vm.place_argument(1, .Wide))?
             vm.return_wide(from ?? std.u64.MAX)
         }
         .FSize64 => {
-            let size = vm.resize(vm.wide_argument(1))?
+            let size = vm.resize(vm.place_argument(1, .Wide))?
             vm.return_wide(size ?? std.u64.MAX)
         }
         .FExists => vm.return_bool(vm.has_own_file(vm.arg_bytes(0)?))
@@ -158,16 +158,26 @@ priv fn Vm.asked_file(vm: Vm) -> Option<u64> needs { Console } fails { Fault.Kin
     .None
 }
 
-/// Argument `i` in 64 bits, if there is one and it isn't negative.
-priv fn Vm.wide_argument(vm: Vm, i: u64) -> Option<u64> {
-    if i < vm.arg_count() && vm.arg_wide(i).to_i64() >= 0 { .Some(vm.arg_wide(i)) } else { .None }
+/// How many bits a whole number has: 32, or 64.
+@derive(Copy)
+priv enum Width { Word, Wide }
+
+/// The place in a file, or the size, that argument `i` is. A negative one only asks, as if it weren't there.
+priv fn Vm.place_argument(vm: Vm, i: u64, width: Width) -> Option<u64> {
+    if i >= vm.arg_count() { return .None }
+    let place = match width {
+        .Word => vm.arg_word(i).to_i32().to_i64()
+        .Wide => vm.arg_wide(i).to_i64()
+    }
+    if place < 0 { .None } else { .Some(place.to_u64()) }
 }
 
-/// `fseek`: where the program was in the file that it asks for. It goes on from `to`, if that says where.
+/// `fseek`: where the program was in the file that it asks for. It goes on from `to`, if that says where, which can be
+/// after the end.
 priv fn Vm.seek(mut vm: Vm, to: Option<u64>) -> Option<u64> needs { Console } fails { Fault.Kind } {
     let .Some(f) = vm.asked_file()? else { return .None }
     let from = vm.files.things[f].at
-    if to is .Some(at) { vm.files.things[f].at = std.num.min(at, vm.files.things[f].bytes.len()) }
+    if to is .Some(at) { vm.files.things[f].at = at }
     .Some(from)
 }
 
@@ -192,7 +202,9 @@ priv fn Vm.open(mut vm: Vm, asked: [u8], mode: i32) -> Option<u64> needs { Conso
         // To write more at the end, or from the start. Without a folder there's nowhere to write.
         1 | 2 => {
             if vm.folders.own is .None { return .None }
-            let bytes = if mode == 1 { Console.read_file(vm.folders, name) ?? [] } else { [] }
+            // A file of its game's own, outside `data`, is only for reading.
+            let is_there = mode == 1 && !Console.find_files(vm.folders, "data/$name").is_empty()
+            let bytes = if is_there { Console.read_file(vm.folders, name) ?? [] } else { [] }
             OpenFile { name, at: bytes.len(), bytes, use: .Write }
         }
         _ => return .None
@@ -233,28 +245,36 @@ priv fn OpenFile.next_line(mut file: OpenFile) -> Option<Vec<u8>> {
     let rest = file.bytes[file.at..]
     if file.use == .ReadWhole {
         file.at = file.bytes.len()
-        return .Some(rest.to_vec())
+        return .Some(without_zeros(rest))
     }
     let end = std.bytes.find_byte(rest, 0, rest.len(), '\n')
     file.at = std.num.min(file.at + end + 1, file.bytes.len())
-    .Some([c for c in rest[..end] if c != '\r'])
+    .Some(without_zeros([c for c in rest[..end] if c != '\r']))
+}
+
+/// Text with each zero as C0 80, as FTEQW's `fgets` writes it. No engine's strings have a zero in them.
+priv fn without_zeros(text: [u8]) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for c in text { if c == 0 { out.push_bytes([0xC0, 0x80]) } else { out.push(c) } }
+    out
 }
 
 /// The next bytes of a file that's open for reading, or all that's left if that's less.
 priv fn OpenFile.next_bytes(mut file: OpenFile, count: u64) -> Vec<u8> {
     if file.use == .Write { return [] }
     let from = file.at
-    file.at += std.num.min(count, file.bytes.len() - std.num.min(from, file.bytes.len()))
+    file.at += std.num.min(count, file.bytes.len().saturating_sub(from))
     if file.at == from { [] } else { file.bytes[from..file.at].to_vec() }
 }
 
-/// Writes over what is at the file's place, or after its end.
+/// Writes over what is at the file's place. If that's after the end, there are zeros in between.
 priv fn Vm.write(mut vm: Vm, f: u64, text: [u8]) fails { Fault.Kind } {
     if vm.files.things[f].use != .Write { return }
     let at = vm.files.things[f].at
-    if at + text.len() > vm.files.things[f].bytes.len() { vm.resize_file(f, at + text.len())? }
-    let _ = std.slice.copy_bytes(mut vm.files.things[f].bytes.slice_mut(at, at + text.len()), text)
-    vm.files.things[f].at = at + text.len()
+    let end = at.saturating_add(text.len())
+    if end > vm.files.things[f].bytes.len() { vm.resize_file(f, end)? }
+    let _ = std.slice.copy_bytes(mut vm.files.things[f].bytes.slice_mut(at, end), text)
+    vm.files.things[f].at = end
 }
 
 /// Cuts a file, or adds zeros to it.
@@ -263,8 +283,8 @@ priv fn Vm.resize_file(mut vm: Vm, f: u64, size: u64) fails { Fault.Kind } {
     if size < now {
         vm.refund(now - size)
         vm.files.things[f].bytes.truncate(size)
-        vm.files.things[f].at = std.num.min(vm.files.things[f].at, size)
     } else {
+        vm.require_room(size - now)?
         vm.charge(size - now)?
         vm.files.things[f].bytes.append_move(Vec.filled(size - now, 0))
     }
