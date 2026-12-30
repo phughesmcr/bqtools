@@ -11,13 +11,13 @@ loop {
     for event in host.take_events() {
         match event {
             .Joined { player } => host.send(player, welcome(player))
-            .Message { player, bytes } | .Loose { player, bytes } => game.hear(player, bytes)
+            .Message { player, bytes } | .Loose { player, bytes } => game.receive(player, bytes)
             .Left { player, .. } => game.leave(player)
             _ => {}   // QuakeWorld's, which only come with speaks_qw
         }
     }
     host.tick(now)
-    for letter in host.take_letters() { socket.send(letter.to, letter.bytes.view_of()) }
+    for datagram in host.take_datagrams() { socket.send(datagram.to, datagram.bytes.view_of()) }
 }
 ```
 
@@ -56,7 +56,7 @@ search.ask_neighbours(std.sys.Net.local_addrs()?)
 while !search.is_done() {
     while socket.receive(mut packet) is .Some(from) { search.receive(now, from, packet.view_of()) }
     search.tick(now)
-    for letter in search.take_letters() { socket.send(letter.to, letter.bytes) }
+    for datagram in search.take_datagrams() { socket.send(datagram.to, datagram.bytes) }
     show(search.servers())
 }
 ```

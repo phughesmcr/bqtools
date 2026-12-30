@@ -9,7 +9,7 @@ loop {
     for news in guest.take_news() {
         match news {
             .Welcome => {}
-            .Message { bytes } | .Loose { bytes } => game.hear(bytes)
+            .Message { bytes } | .Loose { bytes } => game.receive(bytes)
             .Over(ending) => return ending
         }
     }

@@ -11,7 +11,7 @@ loop {
     let _ = game.frame(1.0 / 72.0)?
     let events = game.server.take_events()
     service.tell(mut game.server, events, now)
-    for letter in service.host.take_letters() { socket.send(letter.to, letter.bytes) }
+    for datagram in service.host.take_datagrams() { socket.send(datagram.to, datagram.bytes) }
 }
 ```
 
@@ -134,7 +134,7 @@ for messages in recorder.tell(view, events, scores) { demo.push_frame(mut file, 
 - Names and messages lose Quake's second alphabet and what nobody can type, so nothing tells the host's terminal what to do.
 - No two have the same name, and those who watch count too. A name also can't pass for a message: `(Ann)`, which would look like a word to the team, becomes `Ann`, and so does `Ann tells you`. Letters of other alphabets can still look like Latin ones.
 - Nobody hears of what they can't notice, or a changed client could show where it was. Sounds go to those they reach, and a quarter further. Sparks, bolts and the flash of a gun go to those who could see the place, and to those who fly around and only watch. What a door or lift plays goes to all, as it may go on until they come.
-- Passwords stay out of the log, wherever they are in an order, and games' programs can't read those that players say.
+- Passwords stay out of the log, wherever they are in an rcon command, and games' programs can't read those that players say.
 
 ## Differences
 

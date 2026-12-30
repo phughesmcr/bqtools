@@ -11,8 +11,8 @@ loop {
     for news in move guest.take_news() {
         match news {
             .Level(level) => guest.ready(qw.level_checksum(load(level)))
-            .Heard { acknowledged, heard } => game.hear(acknowledged, heard)
-            .Command { line } => game.hear_command(line)
+            .Heard { acknowledged, heard } => game.receive(acknowledged, heard)
+            .Command { line } => game.run(line)
             .Over(ending) => return ending
             _ => {}
         }
@@ -30,7 +30,7 @@ It has `caps: []`: packets go in and come out as bytes, and the time is a number
 - **`Heard` is what a packet said**, in the values of [protocol](../protocol/README.md) where Quake has the same. The things in sight are always whole, whatever the packet left out.
 - **`Prediction` is where the player is by now.** `take` moves the body with each step. `settle` compares with what the server said about an earlier one, takes the later steps again, and returns how far off the guess was.
 - **`Question` and `Answer` are for a list of servers.** Ask a master for `Servers`, and each of them for its `Status`. The package knows no master's name.
-- **`Order` is `rcon`**, a command from somebody who knows the server's password. `order_packet` writes one.
+- **`Rcon` is `rcon`**, a command from somebody who knows the server's password. `rcon_packet` writes one.
 - **`Listener` reads recordings too**, also old ones from protocol 24 on. `Arrival.from_recording` takes a packet of a `.qwd` apart. `Listener.for_whole_game` is for an `.mvd`, in which a server recorded all players at once. [demo](../demo/README.md) reads the files.
 
 ## Programs for players
@@ -39,7 +39,7 @@ Some games have a program for the server and another for each player's machine, 
 
 - `program_in` says which program a server counts on, by its size and checksum. `fetch_program` asks for the file. Check it with `is_in` before it runs, as anything can come over the wire.
 - `Descriptions` are what the server's things say about themselves, `ForProgram` is a message of any kind, and `FloatStat` and `TextStat` are numbers and texts that the program chose.
-- `plead` asks the server's program for something.
+- `send_event` asks the server's program for something.
 
 [qcclient](../qcclient/README.md) runs such a program. A caller that has no use for one sets `takes_programs` to false.
 
@@ -60,7 +60,7 @@ It hides nothing: anyone between a player and the server can read and change eve
 
 ## What only our own programs say
 
-`Extras` are additions that a client asks our server for. Others never hear of them.
+`Extensions` are additions that a client asks our server for. Others never hear of them.
 
 - **Hexen II's events**, for its effects.
 - **How a player moves** where QuakeWorld's rules don't hold, such as in Hexen II or while flying.

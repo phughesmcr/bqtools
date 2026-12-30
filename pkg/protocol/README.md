@@ -7,7 +7,7 @@ let reader = protocol.Reader.new(protocol.NETQUAKE, bytes)
 while reader.next()? is .Some(message) {
     match message {
         .Print { text } => console.print(text)
-        .Update { entity, changes } => looks[entity] = baselines[entity].with(changes)
+        .Update { entity, changes } => states[entity] = baselines[entity].with(changes)
         _ => {}
     }
 }
@@ -26,12 +26,12 @@ It has `caps: []`, so it can't open a connection or a file. It knows three proto
 | `RMQ`, 999 | The same but FitzQuake | Places beyond 4096 units, and finer angles, each in several ways, and larger and smaller entities |
 
 - **`Message`** is what a server says, and **`Request`** what a player's machine does. The values are the same for every protocol.
-- **A level starts with `Welcome`**, which names the protocol. From there on, both `Reader` and `Writer` use that.
-- **An `Update` is what differs** from how the entity was at first, and not from the update before, as that one may have got lost. `Look.changes` makes one, and `Look.with` applies it.
+- **A level starts with `ServerInfo`**, which names the protocol. From there on, both `Reader` and `Writer` use that.
+- **An `Update` is what differs** from how the entity was at first, and not from the update before, as that one may have got lost. `EntityState.changes` makes one, and `EntityState.with` applies it.
 - **`Writer.push` adds a whole message or nothing.** It fails with `Unfit` if the protocol has no number for a model, a sound or an entity.
 - **`Reader.byte`, `Writer.coordinate` and so on** are the parts that messages are made of. [qw](../qw/README.md) makes QuakeWorld's own of them.
 
-Some values are here because all the packages of the network share them: `Place` is where a server is, as somebody types it, `Letter` a packet and where it goes, `Queue` what waits to be sent, and `SECOND` and `TIMEOUT` are lengths of time.
+Some values are here because all the packages of the network share them: `ServerAddress` is where a server is, as somebody types it, `Datagram` a packet and where it goes, `Queue` what waits to be sent, and `SECOND` and `TIMEOUT` are lengths of time.
 
 ## Bytes from strangers
 

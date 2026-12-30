@@ -8,7 +8,7 @@ blood build bqserver.main --lto full
 ./bqserver check mod.dat id1/pak1.pak           # looks for faults on every level
 ```
 
-- [Run a server](../../docs/playing/server.md): configs, passwords, lists of levels, and orders from elsewhere
+- [Run a server](../../docs/playing/server.md): configs, passwords, lists of levels, and rcon commands from elsewhere
 - [Test a mod without a screen](../../docs/modding/testing.md): scripts, and whether two programs play the same
 - [All commands and options](../../docs/reference/bqserver.md)
 
