@@ -14,10 +14,11 @@ settings.number("skill")                // 2.0
 
 ## The language
 
-It's that of FTEQW, without aliases in braces and strings that start with `\"`.
+It's that of FTEQW, without aliases in braces.
 
 | | |
 |---|---|
+| `say "one; ""two"""`, `say \"one; \"two\"\n"` | One word, whatever is in it. Two quotes in a row stand for one, or a backslash before the first quote says that there are others inside |
 | `echo $fov`, `echo ${fov}` | A setting's text, outside quotes and as the line runs. `$$` is a single `$`, a name that no setting has stays as it is, and so does a `$` in the text of a setting |
 | `if ($fov > 100) echo wide else echo narrow` | One command or the other. Either can be several in braces, over many lines |
 | `in 5 echo hi` | Runs a command five seconds later, on whatever level. What a game's program wants later is for its level |
