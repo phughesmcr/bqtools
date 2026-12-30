@@ -19,7 +19,7 @@ As in every engine, the background of a skin gets the colours next to it, so tha
 
 **Hexen II's models** are read too, also the kind of its mission pack. `model.trail` knows the trails of that game, `model.paint` says that a skin is of glass or smoke or has holes, and `model.faces_eye` that it turns to you. Its palette is made with `with_shades(bytes)` of [miptex](../miptex/README.md): the last byte of `gfx/colormap.lmp` says how many of the colours shine in the dark.
 
-**The re-release's models** (`Remake`) have bones and up to 1900 triangles. Their files don't say whether one spins or leaves a trail, so `Remake.from_bytes` takes the old model as well. Their skins are in files of their own: `remake.skin` says how those are called, such as `ogre` for `progs/ogre_00_00.lmp`, and `model.wear(width, height, skins)` puts them on.
+**The re-release's models** (`Remake`) have bones and up to 1900 triangles. Their files don't say whether one spins, turns to you or leaves a trail, so `Remake.from_bytes` takes the old model as well. Their skins are in files of their own: `remake.skin` says how those are called, such as `ogre` for `progs/ogre_00_00.lmp`, and `model.wear(width, height, skins)` puts them on.
 
 **An `.iqm`** keeps its bones, so that a program can move them: `models.in_model(joints, bones)` says where they are in the model, and `model.bent(bones)` where the corners are then. Each part has a picture of its own, and `model.picture_names` says in which files those are. Without its picture a part is grey. Its animations are frames, and so is each pose if it has none.
 
