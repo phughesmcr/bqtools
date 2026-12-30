@@ -19,7 +19,7 @@ test "work adds up over calls until the host lets the program rest" provide { Co
 
 test "without a limit there's no end to it" provide { Console.Null } {
     let vm = vm_with(progs.factorial_program())?
-    vm.count_work(std.u64.MAX)
+    vm.count_work(std.u64.MAX)?
     vm.globals.set_float(progs.parm(0), 3.0)
     assert vm.fault_in("fact") is .None
 }
@@ -33,4 +33,111 @@ test "a program can hold no more than its host allows" provide { Console.Null } 
     vm.work(0)?
     vm.charge(100_000)?
     assert (try vm.work(0)) is .Err(.TooMuchMemory)
+}
+
+/// A text that takes a while to go through.
+priv const LONG: u64 = 1 << 20
+
+/// A program that does one statement again and again. `FIRST` holds a short text, `FIRST + 1` a long one, and
+/// `FIRST + 2` gets the results.
+priv fn again(op: progs.Opcode, operands: Vec<u64>) -> progs.Assembler {
+    let a = progs.Assembler.new()
+    let _ = a.string("y")
+    let _ = a.string(std.text.repeat("x", LONG))
+    let _ = a.word(0)
+    let _ = a.function("main", progs.Locals {})
+    a.emit(op, operands)
+    a.emit(.Goto, [std.u16.MAX.to_u64()])
+    a
+}
+
+/// A program whose `main` calls `leaf` again and again, which is the function that was made last.
+priv fn progs.Assembler.call_again(mut a: progs.Assembler, leaf: u64) {
+    let _ = a.function("main", progs.Locals {})
+    a.emit(.Call0, [leaf])
+    a.emit(.Goto, [std.u16.MAX.to_u64()])
+}
+
+/// How much work `main` counts in so many statements.
+priv fn Vm.work_of(mut vm: Vm, steps: u64) -> u64 needs { Console } {
+    vm.limits.steps = steps
+    let before = vm.worked
+    assert vm.fault_in("main") == .Some(.TooManySteps)
+    vm.worked - before
+}
+
+test "a limit on work also stops a loop without calls" provide { Console.Null } {
+    let vm = vm_with(again(.Goto, [1]))?
+    vm.limits = Limits { work: .Some(1000) }
+    assert vm.fault_in("main") == .Some(.TooMuchWork)
+    assert vm.worked == 1001
+}
+
+/// Asks a hundred times whether a long text is empty, without the time to look for its end: `@budget` stops the test.
+@budget(max_steps: 100_000)
+priv fn ask_whether_empty(mut vm: Vm) -> u64 needs { Console } { vm.work_of(200) }
+
+test "whether a text is empty shows at its first letter" provide { Console.Null } {
+    let vm = vm_with(again(.NotS, [FIRST + 1, 0, FIRST + 2]))?
+    assert ask_whether_empty(mut vm) < 1000
+}
+
+test "comparing with a long text counts as work" provide { Console.Null } {
+    let vm = vm_with(again(.EqS, [FIRST + 1, FIRST, FIRST + 2]))?
+    assert vm.work_of(20) >= 10 * LONG / BYTES_A_STEP
+}
+
+test "a search for a long text counts it for each entity" provide { Console.Null } {
+    let vm = vm_with(again(.Goto, [1]))?
+    vm.add_fields()
+    for _ in 0..10 { let _ = vm.spawn()? }
+    let before = vm.worked
+    let field = vm.require_field(.Classname)?.to_u32()
+    vm.ask(.Entities(.Find), [.Entity(WORLD), .Word(field), .Word(vm.globals.words[FIRST + 1])])?
+    assert vm.worked - before >= 10 * LONG / BYTES_A_STEP
+}
+
+test "a call counts the locals that it saves as work" provide { Console.Null } {
+    let count: u64 = 60_000
+    let a = progs.Assembler.new()
+    for _ in 0..count { let _ = a.word(0) }
+    let leaf = a.function("leaf", progs.Locals { first: FIRST, words: count })
+    a.emit(.Done, [])
+    a.call_again(leaf)
+    let vm = vm_with(a)?
+    // Ten calls copy them there and back.
+    assert vm.work_of(30) >= 10 * count * 8 / BYTES_A_STEP
+}
+
+test "room that a function asks for counts as work" provide { Console.Null } {
+    let a = progs.Assembler.new()
+    let count = a.word(1_000_000)
+    let pointer = a.word(0)
+    let leaf = a.function("leaf", progs.Locals {})
+    a.emit(.Push, [count, 0, pointer])
+    a.emit(.Done, [])
+    a.call_again(leaf)
+    let vm = vm_with(a)?
+    assert vm.work_of(40) >= 10 * 4_000_000 / BYTES_A_STEP
+}
+
+test "a buffer for now counts the zeros in it as work" provide { Console.Null } {
+    let vm = vm_with(progs.Assembler.new())?
+    let bytes: u64 = (1 << 24) - 4
+    vm.limits.work = .Some(bytes / BYTES_A_STEP)
+    vm.ask(.Memory(.CreateBuffer), [.Word(bytes.to_u32())])?
+    // The next one is refused before it takes any room.
+    let held = vm.held_bytes()
+    assert (try vm.ask(.Memory(.CreateBuffer), [.Word(bytes.to_u32())])) is .Err(.TooMuchWork)
+    assert vm.held_bytes() == held
+}
+
+test "looking for lists that nothing holds counts as work" provide { Console.Null } {
+    let vm = vm_with(progs.Assembler.new())?
+    // The program holds this much, so there is nothing to free.
+    let _ = vm.heap.take(MAX_BLOCK)
+    vm.heap.listed = MAX_HEAP_WORDS / 2
+    let before = vm.worked
+    vm.return_list([1, 2, 3])?
+    assert vm.worked - before >= MAX_BLOCK / BYTES_A_STEP
 }
