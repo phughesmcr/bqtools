@@ -8,16 +8,18 @@
 
 https://github.com/user-attachments/assets/7d4e99b6-66a9-4b48-b7f8-4ecdfee1784e
 
-**Quake's whole kitchen sink, written in [Blood](https://github.com/anomalyco/blood).** bqtools plays Quake and Hexen II, and has the tools to make mods and levels for them. It reads and writes the files that other engines and tools use.
+**An experimental Quake engine and SDK, written in [Blood](https://github.com/anomalyco/blood).** bqtools is a set of small programs that each do one job: compile QuakeC, build a level, light it, host a game, play it, or let an agent play it. They read and write the files that other engines and tools use, so you can take one of them and keep the rest of what you have.
 
 **[Play it in your browser](https://phughesmcr.github.io/bqtools/)**, or download the game and the tools from the [releases page](https://github.com/phughesmcr/bqtools/releases).
 
 | You want to | |
 |---|---|
 | [Play](#play) | The game in a window or a web page |
+| [Let an agent play](#let-an-agent-play) | The game in lines of text, for agents, scripts and tests |
 | [Make a mod](#make-a-mod) | A QuakeC compiler, a debugger and live coding |
 | [Make a level](#make-a-level) | The tools that turn an editor's map into a finished, lit level |
 | [Read the code](#read-the-code) | A compiler, a virtual machine, a renderer and a game server in Blood |
+| [Know how far it is](#how-far-it-is) | What you can rely on, and what's an experiment |
 
 **[All pages](docs/README.md)** are in `docs/`: guides, and every option, key and setting.
 
@@ -57,6 +59,33 @@ Quake's own files aren't included. bqwindow finds them where Steam, GOG or Epic 
 
 → [Start playing](docs/playing/start.md)
 
+## Let an agent play
+
+**bqagent** plays without a screen, for an agent, a script or a test. It says what a player would notice, and time only passes when it's told to, so there's time to think. This is the start of Quake's first level, with the agent's lines after `>`:
+
+```text
+> step 236 +forward
+tick 236, e1m1: health 100, armour 0, Shotgun 25, at 480 668 24, facing 90, moving at 320
+> turn -102
+tick 236, e1m1: health 100, armour 0, Shotgun 25, at 480 668 24, facing 192, moving at 320
+> go 200 +forward
+tick 304, e1m1: health 100, armour 0, Shotgun 25, at 302 566 24, facing 192, moving at 322
+  304: you see #88 monster_army, 303 away, 14 right, 3 down
+> attack
+tick 387, e1m1: health 100, armour 0, Shotgun 23, at 278 584 24, facing 183 and 3 down, moving at 33
+  383: monster_army #88 is dead
+```
+
+`map` draws the level as text, and `save` and `load` are for trying something again. The same lines give the same game every time, so a script can test your mod. An agent can also play with tools, as bqagent is an MCP server. For Claude Code:
+
+```bash
+claude mcp add bqagent -- /path/to/bqagent --mcp e1m1 --basedir /path/to/quake
+```
+
+Then ask it to play. With `--with-others` it can join a game that you host in bqwindow, which tells everyone that it's an agent.
+
+→ [All that bqagent does](docs/reference/bqagent.md), and [Test a mod without a screen](docs/modding/testing.md)
+
 ## Make a mod
 
 **bqcc** compiles QuakeC as `fteqcc` does, and takes [the code of the 2021 re-release](https://github.com/id-Software/quake-rerelease-qc) without options. It also shows errors in your editor as you type. **bqcvm** stops in a function and shows its variables, or turns a program back into QuakeC. **bqserver** hosts your mod, or plays every level by itself and names the faults:
@@ -83,6 +112,35 @@ Quake's own files aren't included. bqwindow finds them where Steam, GOG or Epic 
 The last line plays it. It needs no Quake, as `--live` compiles the game's code. The walls are chequered, since the map has no textures beside it: [the guide](docs/mapping/first-level.md) makes those too. **bqlevel** looks for mistakes in a finished level, and **bqpack** makes WADs from pictures.
 
 → [Make your first level](docs/mapping/first-level.md), and [If you know ericw-tools](docs/mapping/from-ericw-tools.md)
+
+## How far it is
+
+This is a version before 1.0, so options, file names and the libraries can still change. Few people have played it yet. [Tell us](https://github.com/phughesmcr/bqtools/issues) what goes wrong.
+
+**These are the solid parts.**
+
+| | We check them with |
+|---|---|
+| The QuakeC compiler and the virtual machine | `qcc`, `fteqcc` and `gmqcc`, by the games of the re-release and by random programs |
+| The tools for levels | ericw-tools, by [55 maps of LibreQuake](pkg/mapc/README.md#the-level) and [the light in 16 levels](docs/developing/light-compared.md) |
+| The game: Quake, its mission packs, and mods such as Arcane Dimensions | Scripts that play their levels |
+| How players move | [FTEQW's server, and recordings of real matches](pkg/movement/README.md) |
+
+**These work, but have been tried less:**
+
+- **Playing with others.** It joins servers of FTEQW and mvdsv, and FTEQW and QuakeSpasm join ours, all tried on one computer. Nobody has hosted a crowd.
+- **Hexen II.** Scripts played its demo through. Nobody has tried the whole game.
+- **The window on Linux.** It ran in containers, and not on a desktop with a graphics card.
+- **The web page.** It plays the whole game, but only alone.
+
+**These are experiments:**
+
+- **An agent as a player.** Agents have fought each other and pressed the buttons of Quake's first level, and they get stuck in ways that people don't.
+- **The tools on Windows.** The tests pass on GitHub's machines, and we haven't used them on another.
+- **Gamepads.** They're only tried with made-up input.
+- **Quake II and Half-Life.** You can walk through their levels, but there's nobody to fight.
+
+[What's next](docs/roadmap.md) is on the roadmap, and [what differs on purpose](docs/differences.md) has a page too.
 
 ## Read the code
 
