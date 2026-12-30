@@ -388,6 +388,8 @@ error: this server doesn't allow attack and hold, which aim by themselves. Its h
 - **Alone they always work.**
 - **A server has to trust the programs that join it.** bqagent keeps to what the server says, but its code is open, and anybody can change their copy. A server can't tell a changed one from ours.
 
+**In co-op, bqagents know what their comrades have seen**, as if they told each other all the time. If the host is a bqagent, it says in `serverinfo` where everybody looks (`eyes1` and so on) and which buttons they've seen (`buttons`). Each bqagent works out from it what they saw, for `go to`, `explore` and `map`. On any other server each knows only what it has seen itself. In a deathmatch nothing of it is said, as opponents could read it.
+
 `go to #ID` turns the player to somebody too. With others it goes to who's on the player's side, which is everybody in co-op, but not to an opponent in sight. On somebody else's server it goes to a monster in sight only if `attack` works there.
 
 ## Answers

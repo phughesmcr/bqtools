@@ -1,0 +1,151 @@
+/// What comrades in co-op tell each other without a word: where they are, and what they've seen of the level.
+///
+/// The host says in its `serverinfo` where everyone's eyes are and which way they look. Each agent has the level's
+/// file, so it can work out by itself what somebody saw from there. Only the host knows which button has which number, so it
+/// says that too. It takes no message of its own, and every server of ours passes it on.
+namespace agent
+
+/// What the host calls the first player's place and angles in its `serverinfo`, with `eyes2` for the second: "480 -352
+/// 110 0 90". Quake cuts a value after 63 letters, so everyone has their own.
+priv const EYES: str = "eyes"
+
+/// What it says there of somebody who's dead.
+priv const IS_DEAD: str = "down"
+
+/// What it calls the buttons that anybody has seen: "17:4" is number 17, which has the level's model 4.
+priv const BUTTONS: str = "buttons"
+
+/// The most buttons to tell of, for the same reason.
+priv const MOST_BUTTONS: u64 = 9
+
+/// How often to say it, in ticks.
+priv const TELLS_EVERY: u64 = TICKS / 2
+
+/// The most comrades to listen to. Lines of sight take time, and a server could name any number of players.
+const MOST_COMRADES: u32 = 8
+
+/// Where a comrade is and looks.
+@derive(Copy, Eq, Show)
+struct Gaze {
+    player: u32
+    eye: vec.Vec3
+    angles: vec.Vec3
+}
+
+/// Tells comrades what's in view, and learns the same from them.
+fn Agent.keep_in_touch(mut a: Agent) fails { qcvm.Fault.Kind } {
+    if !a.manner.is_with_others || a.ticks % TELLS_EVERY != 0 || !a.is_inside() { return }
+    // Opponents could read it too, and id's game lets them fight if both are set.
+    if a.setting("coop") == 0.0 || a.setting("deathmatch") != 0.0 {
+        a.fall_silent()
+        return
+    }
+    if !a.session.round.is_visiting() {
+        let gazes = a.gazes()?
+        a.look_for_buttons(gazes)?
+        for gaze in gazes {
+            a.session.round.seat.commands.add("serverinfo $EYES${gaze.player} \"${gaze.to_text()}\"", .Player)
+        }
+        a.tell_of_absent(gazes)
+        a.session.round.seat.commands.add("serverinfo $BUTTONS \"${a.known_buttons()}\"", .Player)
+    } else { a.hear_of_buttons() }
+    for player in 1..=MOST_COMRADES {
+        if player == a.session.round.seat.client.player.index { continue }
+        let .Some(gaze) = Gaze.from_text(player, a.session.round.rule_text("$EYES$player")) else { continue }
+        let comrade = qcvm.Entity { index: gaze.player }
+        let .Some(name) = a.player_name(comrade) else { continue }
+        a.learn_from(gaze.eye, gaze.angles)?
+        a.seen.creatures.insert(comrade, Whereabouts { name, place: gaze.eye })
+    }
+}
+
+/// Has the host take back all that it said. Nobody needs it on another level or without co-op.
+fn Agent.fall_silent(mut a: Agent) {
+    if a.session.round.is_visiting() { return }
+    let keys = ["$EYES$player" for player in 1..=MOST_COMRADES]
+    keys.push(BUTTONS.clone())
+    for key in keys {
+        if !a.session.round.rule_text(key).is_empty() { a.session.round.seat.commands.add("serverinfo $key \"\"", .Player) }
+    }
+}
+
+/// Has the host say who's dead, and no more of those who have left.
+priv fn Agent.tell_of_absent(mut a: Agent, gazes: [Gaze]) {
+    let server = a.session.round.game.server
+    for player in 1..=MOST_COMRADES {
+        if gazes.any({ gaze => gaze.player == player }) { continue }
+        let word = if server.is_playing(qcvm.Entity { index: player }) { IS_DEAD } else { "" }
+        if a.session.round.rule_text("$EYES$player") == word { continue }
+        a.session.round.seat.commands.add("serverinfo $EYES$player \"$word\"", .Player)
+    }
+}
+
+/// Has the host note the buttons that somebody sees.
+priv fn Agent.look_for_buttons(mut a: Agent, gazes: [Gaze]) fails { qcvm.Fault.Kind } {
+    let .Some(layout) = a.layout else { return }
+    let server = a.session.round.game.server
+    let found: Vec<qcvm.Entity> = []
+    for (n, _) in layout.level.buttons() {
+        let .Some(e) = layout.bodies.lookup(n) else { continue }
+        if a.seen.things.contains(e) || !server.vm.entities.is_in_use(e) { continue }
+        for gaze in gazes {
+            if server.is_in_view(gaze.eye, gaze.angles, e)? {
+                found.push(e)
+                break
+            }
+        }
+    }
+    for e in found { let _ = a.seen.things.insert(e) }
+}
+
+/// The buttons that the host knows, as it tells them.
+priv fn Agent.known_buttons(a: Agent) -> str {
+    let .Some(layout) = a.layout else { return "" }
+    let known: Vec<str> = []
+    for (n, _) in layout.level.buttons() {
+        if known.len() == MOST_BUTTONS { break }
+        if layout.bodies.lookup(n) is .Some(e) && a.seen.things.contains(e) { known.push("${e.index}:$n") }
+    }
+    std.text.join(known, " ")
+}
+
+/// Takes in the buttons that the host tells of. A button that the level doesn't have is none.
+priv fn Agent.hear_of_buttons(mut a: Agent) {
+    let said = std.text.split_whitespace(a.session.round.rule_text(BUTTONS))
+    if said.is_empty() { return }
+    let .Some(layout) = a.layout.take() else { return }
+    for (n, space) in layout.level.buttons() {
+        for word in said {
+            let numbers = [coordinate(part) ?? -1.0 for part in word.split(":")]
+            if numbers.len() != 2 || numbers[0] < 1.0 || numbers[1] != n.to_f32() { continue }
+            let e = qcvm.Entity { index: numbers[0].to_u32() }
+            layout.bodies.insert(n, e)
+            if a.seen.things.insert(e) { a.seen.parts.insert(e, space) }
+        }
+    }
+    a.layout = .Some(move layout)
+}
+
+/// Where everyone who's alive looks, in a game that runs here.
+priv fn Agent.gazes(a: Agent) -> Vec<Gaze> fails { qcvm.Fault.Kind } {
+    let server = a.session.round.game.server
+    let gazes: Vec<Gaze> = []
+    for e in server.joined_players() {
+        if e.index > MOST_COMRADES || !server.is_playing(e) || server.status(e)?.is_dead() { continue }
+        gazes.push(Gaze { player: e.index, eye: server.camera(e)?.eye, angles: server.vm.vector(e, .VAngle)? })
+    }
+    gazes
+}
+
+fn Gaze.to_text(g: Gaze) -> str {
+    let numbers = [g.eye.x, g.eye.y, g.eye.z, g.angles.x, g.angles.y]
+    std.text.join(["${x.round().to_i64()}" for x in numbers], " ")
+}
+
+/// Reads what a server says, which can be anything.
+fn Gaze.from_text(player: u32, text: str) -> Option<Gaze> {
+    let numbers = [coordinate(word) ?? std.f32.NAN for word in std.text.split_whitespace(text)]
+    if numbers.len() != 5 || numbers.any({ x => x.is_nan() }) { return .None }
+    let eye = vec.vec3(numbers[0], numbers[1], numbers[2])
+    .Some(Gaze { player, eye, angles: vec.vec3(numbers[3], numbers[4], 0.0) })
+}
