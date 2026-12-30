@@ -69,6 +69,7 @@ What each version brings, for those who use it. The text of a version is also th
 - Nobody can have a name that looks like a message, or one that somebody else has, watchers included. Everyone hears of a new name by `setinfo name`, and new names and pauses count as talk, so nobody can fill the screens of others with them.
 - Passwords stay out of the server's log.
 - Strangers can do less from made-up addresses. The number that they would have to guess has 56 secret bits instead of 32, each address gets only so many answers to requests to join, and no single packet can silence a player.
+- A mod's program that never ends no longer holds up the game for long. After as much work as 500 million statements in one frame, or at the start of a level, its calls fail until the next frame. The most that we saw a mod do is 28 million.
 
 **For mappers.**
 
@@ -91,6 +92,11 @@ What each version brings, for those who use it. The text of a version is also th
 - A program from a server can write a file again without the old version counting towards its 16 MiB.
 - `bqcc` without `-g` deletes a `progs.lno` from before that would name the wrong lines.
 - A fault at the start of a `csprogs.dat` names the function too, and one in new code no longer gets lost while the game takes that in.
+- A number that stands for no string reads as an empty one, with a warning for each place in the program, as in FTEQW. It used to be a fault.
+- A float that doesn't fit in a whole number becomes the lowest one, as in the engines, and `bqcc` works out constants the same way.
+- A `switch` on a vector can have a range of cases from one corner of a box to the other, as in FTEQW.
+- In Hexen II's programs, a call with one argument leaves the second as it was, as in the engines.
+- The console warns of each place in a program only once, and cuts names after 1024 bytes.
 
 **For those who build it.**
 
@@ -101,6 +107,10 @@ What each version brings, for those who use it. The text of a version is also th
 - `bsp.entities_place` takes a function that reads a part of the file, and returns `None` for what isn't a level.
 - `engine.SaveFolder.for_server` has a folder for each server, and `keep_download` puts a file there in the place of an older one. `Game.use_downloads` says whose files count.
 - An app that sets `is_repeatable` in its `play.App` gets the same game from the same input every time. `vm.fingerprint()` tells two states of a game apart by a number, which is the same again after a save is loaded.
+- `vm.limits.work` counts all that a program has the engine go through, such as long texts, room for buffers and the lines of `traceon`, and stops it before the work is done.
+- `vm.text` no longer fails. A number that stands for no string gives an empty one.
+- Damaged programs and states that stopped the engine when a running game took over another program are refused or read safely. Names chosen so that they slow a look for them down no longer do.
+- `words.truncated` makes whole numbers of floats as x86 does.
 
 **On Windows.**
 
