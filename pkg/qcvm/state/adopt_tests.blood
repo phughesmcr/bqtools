@@ -119,3 +119,110 @@ test "a hash table goes on with the functions and fields of the new program" {
     assert vm.tables.things[0].cells.get_view(name) is .Some(cells) && cells[0].words[0] == vm.function("walk")
         && vm.function("walk") != 0
 }
+
+test "what a damaged program says of a builtin's locals means nothing" {
+    let vm = vm_with(varied_program(false))?
+    let next = varied_program(true)
+    let name = next.file.text.place("print")
+    next.file.push_function(progs.Function {
+        body: .Builtin(25), first_local: std.u32.MAX.to_u64(), locals: 1 << 31, name, file: 0, parms: 0
+        parm_words: [0; 8]
+    })
+    assert vm.adopt(progs.Program.from_bytes(next.finish())?)?.is_empty()
+}
+
+test "what marks the end of a program's fields takes over no word" {
+    // In the old program there's one more after it.
+    let old = bare_program()
+    old.field("end_sys_fields", .Void)
+    old.file.entity_width = 1
+    let next = bare_program()
+    next.field("count", .Float)
+    next.field("end_sys_fields", .Void)
+    let vm = vm_with(old)?
+    let e = vm.spawn()?
+    vm.entities.set_word(vm.entities.place(e, 0, 1)?, 7)
+    assert vm.adopt(progs.Program.from_bytes(next.finish())?)?.is_empty()
+    assert vm.entities.fields.words == [0, 0]
+}
+
+/// A `varied_program` with a few of its bytes changed, if it still loads then.
+priv fn damaged(mut random: std.Tape, is_backwards: bool) -> progs.Program fails { progs.Error } {
+    let bytes = varied_program(is_backwards).finish()
+    let changed = bytes.clone()
+    for _ in 0..random.pick(6) { changed[random.pick(bytes.len())] = random.draw<u8>() }
+    try { progs.Program.from_bytes(changed)? } catch { _ => progs.Program.from_bytes(bytes)? }
+}
+
+/// Calls all functions of a program, and takes no notice of how that ends.
+priv fn Vm.try_all(mut vm: Vm) needs { Console } {
+    vm.limits.steps = 1000
+    for f in 1..vm.program.functions().len() { let _ = try vm.call(f.to_u32()) }
+}
+
+test "a damaged program takes over a game, or its state, without a trap" (seed: u64, mut random: std.Tape)
+    provide { Console.Null }
+{
+    let (old, next) = (damaged(mut random, false)?, damaged(mut random, true)?)
+    let vm = Vm.new(old.clone())
+    let _ = try vm.restore(some_state(old))
+    vm.try_all()
+    let other = Vm.new(next.clone())
+    let _ = try other.restore(vm.state())
+    other.try_all()
+    // This fails if entities get too wide.
+    let _ = try vm.adopt(next)
+    vm.try_all()
+    let both = [vm, other]
+    for vm in mut both {
+        let count = vm.entities.len()
+        let _ = vm.restore(vm.state())?
+        let _ = vm.fingerprint()
+        assert vm.entities.len() == count
+    }
+}
+
+/// Gives some variables another's value, or a place instead of a name.
+priv fn mix_up(mut random: std.Tape, mut variables: Vec<Variable>) {
+    for i in 0..variables.len() {
+        match random.pick(8) {
+            0 => variables[i].value = variables[random.pick(variables.len())].value.clone()
+            1 => variables[i].key = .Place(random.pick(120))
+            2 => variables[i].key = .Place(random.draw<u64>())
+            3 => variables[i].value = .Word(random.draw<u32>())
+            4 => variables[i].value = .Entity(Entity { index: random.draw<u32>() })
+            _ => {}
+        }
+    }
+}
+
+test "a state that makes no sense is taken as far as it does" (seed: u64, mut random: std.Tape)
+    provide { Console.Null }
+{
+    let program = progs.Program.from_bytes(varied_program(false).finish())?
+    let state = some_state(program)
+    mix_up(mut random, mut state.globals)
+    for i in 0..state.entities.len() { mix_up(mut random, mut state.entities[i].fields) }
+    state.players = random.pick(8)
+    state.time = random.draw<i32>().to_f64()
+    state.random = Random.from_state(random.draw())
+    state.tokens[0].start = random.draw<u64>()
+    // One of them may well be there twice, or have a number that's too high.
+    let numbers = [random.pick(4), random.pick(4), random.draw<u64>()]
+    for number in numbers {
+        state.buffers.push((number, state.buffers[0].1.clone()))
+        state.tables.push((number, TableState { kind: random.draw<u8>(), cells: state.tables[0].1.cells.clone() }))
+    }
+    if random.pick(4) != 0 {
+        let _ = state.buffers.try_pop()
+        let _ = state.tables.try_pop()
+    }
+    let vm = Vm.new(program)
+    let _ = try vm.restore(state)
+    vm.try_all()
+    let _ = vm.fingerprint()
+    // Entities and functions that aren't there may get lost, but only once.
+    let _ = vm.restore(vm.state())?
+    let state = vm.state()
+    assert vm.restore(state)?.is_empty() && vm.state() == state
+}
