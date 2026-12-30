@@ -44,4 +44,4 @@ An archive isn't loaded whole to read one file. These are the limits, as archive
 
 - An archive whose files add up to more than it has is refused, since they would have to share their bytes.
 - At most 1 GB comes out of ZIPs in one `read`, for one file or for all of them. What's past that is in `damaged`.
-- A ZIP of more than 4 GB can't be read, and `zip_to_bytes` makes none. It also refuses a file of more than 1 GB.
+- A ZIP can have a program in front that unpacks it, as in FTEQW. One of more than 4 GB can't be read, and `zip_to_bytes` makes none. It also refuses a file of more than 1 GB.
