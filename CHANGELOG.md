@@ -9,8 +9,10 @@ What each version brings, for those who use it. The text of a version is also th
 - Things move as in Quake. We ran id's 32 levels on id's own server and on ours, and compared [every field of every thing](pkg/qcserver/README.md#held-against-ids-own-server). Monsters turn and step as they do there, items have the same boxes, walls slow you down by as much, and lifts, nails and corpses do the same. Where Quake, Ironwail and Quakespasm-Spiked agreed, ours had followed FTEQW.
 - What a door or a train is made of no longer turns for a mod that doesn't ask for it with `DP_SV_ROTATINGBMODEL`. In Quake only the picture turns, and levels can have something turned that would then be in the way. Programs of version 7 and Hexen II's still have it.
 - What you do counts before a mod's `StartFrame`, and not after it.
-- `vectoangles` gives whole degrees, and `team` begins at 1, as in Quake.
-- `sv_maxvelocity` is 2000 by default, and was 10000.
+- `vectoangles` gives whole degrees, as in Quake, and `team` begins at 1. Programs of version 7 keep the fractions, as in FTEQW.
+- Something thinks once in a frame at most, as in Quake. In programs of version 7 and in QuakeWorld's it can think several times.
+- `sv_maxvelocity` is 2000 by default, and was 10000. It still is for programs of version 7.
+- For a frame, a player who steps up something still counts as standing on the floor below, as in Quake. In programs of version 7 it's the step at once.
 
 ## 0.1.4
 

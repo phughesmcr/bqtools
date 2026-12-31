@@ -33,7 +33,19 @@ The caller provides a `qcvm.Console` for what programs print.
 
 ## Held against id's own server
 
-Every mod plays by the same rules. What Quake, Ironwail and Quakespasm-Spiked (QSS) agree on is right, and [FTEQW](https://github.com/fte-team/fteqw) for what only it has.
+What Quake, Ironwail and Quakespasm-Spiked (QSS) agree on is right, and [FTEQW](https://github.com/fte-team/fteqw) for what only it has.
+
+Mods of version 6 are made for Quake's oddities or work around them, so those stay. A program of version 7 is made for FTEQW, and gets FTEQW's better way in five things:
+
+| | Version 6 | Version 7 |
+|---|---|---|
+| `vectoangles` | Whole degrees | With the fraction |
+| Something that asks to think again within a frame | Waits for the next frame, but not in a program for QuakeWorld | Thinks again at that time |
+| Doors that turn | In the way only [if the program asks](#differences-that-can-matter) | In the way as you see them |
+| What a player who steps up something stands on | For a frame, still the floor below | The step, at once |
+| `sv_maxvelocity`, unless somebody sets it | 2000 | 10000 |
+
+`vectoyaw` gives whole degrees in all of these engines, and so it does here. A frame of the game lasts a 72nd of a second however many pictures the screen shows, and a `think` hears the very time that it asked for. So in version 6 only what's due more than 72 times a second comes late.
 
 We ran id's 32 single-player levels on id's own server and on this one, with the same random numbers. After each of 400 frames we compared every field of every entity, bit for bit:
 

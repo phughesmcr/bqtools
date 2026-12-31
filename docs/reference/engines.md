@@ -442,7 +442,7 @@ A number says how much there is to set, not how good an engine is. bqtools does 
 | Game code takes over physics (`customphysics`) | Yes | Yes | No | No | No |  |
 | `SV_RunClientCommand` / `SV_PlayerPhysics` hooks | Yes | Yes | No | Yes | Yes | DarkPlaces `SV_PlayerPhysics`, not `SV_RunClientCommand` |
 | QW-style or NQ-style player movement choice | Yes | Yes | No | No | Partial | `sv_nqplayerphysics` (FTEQW `auto`, QSS `1`). bqtools decides by the client's protocol, no setting. DarkPlaces `sv_airaccel_qw` reaches only its client's prediction and the game's program |
-| `sv_maxvelocity` default | 10000 | 2000 | 2000 | 2000 | 2000 |  |
+| `sv_maxvelocity` default | 10000 | 2000 | 2000 | 2000 | 2000 | bqtools: 10000 for programs of version 7 |
 | `sv_gravity`, `sv_friction`, `sv_stopspeed`, `sv_maxspeed`, `sv_accelerate` | Yes | Yes | Yes | Yes | Yes |  |
 | `sv_airaccelerate`, `sv_wateraccelerate`, `sv_waterfriction`, `sv_spectatormaxspeed` | Yes | Yes | No | Partial | No | bqtools uses accelerate and friction for water too. DarkPlaces has all but `sv_spectatormaxspeed`; -1 means as on the ground |
 | `edgefriction` | Yes | Yes | Yes | Off | Yes | Default 2. DarkPlaces `edgefriction` default 1, which adds none; Ironwail 2 |
@@ -476,7 +476,7 @@ A number says how much there is to set, not how good an engine is. bqtools does 
 | `sv_gameplayfix_setmodelrealbox` | Yes | Off | No | Off | No | FTEQW default 1 or 0 by build. DarkPlaces sets it to 0 for Quake and its mods |
 | `sv_gameplayfix_spawnbeforethinks` | Off | Off | No | No | No |  |
 | bounce down slopes | Off | Off | No | Off | No | FTEQW name `sv_gameplayfix_grenadebouncedownslopes`, QSS `..._bouncedownslopes`. DarkPlaces `sv_gameplayfix_grenadebouncedownslopes`, 0 for Quake |
-| `sv_gameplayfix_multiplethinks` | Yes | No | No | Off | Yes | Default 1. bqtools always does this, without a setting. DarkPlaces `sv_gameplayfix_multiplethinksperframe`, 0 for Quake |
+| `sv_gameplayfix_multiplethinks` | Yes | No | No | Off | Partial | Default 1. bqtools: for programs of version 7 and QuakeWorld's, without a setting. DarkPlaces `sv_gameplayfix_multiplethinksperframe`, 0 for Quake |
 | `sv_gameplayfix_stepdown` | Off | No | No | Off | No | DarkPlaces default 0 |
 | `sv_gameplayfix_noairborncorpse` | Off | No | No | Off | No | DarkPlaces sets it to 0 for Quake and its mods |
 | `sv_gameplayfix_trappedwithin` | Off | No | No | No | No |  |
