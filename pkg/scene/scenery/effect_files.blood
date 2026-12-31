@@ -7,7 +7,7 @@ struct Described {
     /// Whether ours show. If not, there are Quake's dots.
     pub shows_ours: bool = true
     /// The world's film for each of the book's cells. A cell that no effect shows has none.
-    priv films: Vec<Option<u32>> = []
+    films: Vec<Option<u32>> = []
     /// Those for the pictures that the game has, by name, and nothing for those that it doesn't have.
     priv pictures: Map<str, Option<u32>> = Map.new()
     /// Those that are our own, once something needs them.
@@ -22,9 +22,18 @@ struct Described {
     priv sets: Set<str> = Set.new()
     /// Red, green and blue of each colour of the palette.
     priv colours: Vec<u8> = []
+    /// What makes no sense in these files.
+    priv mistakes: Vec<str> = []
+    /// Everything that was looked for, and what there was of it.
+    priv sources: Sources = Sources {}
+    /// Of all films that effects have brought into this world, those that nothing shows any more.
+    priv spare: Vec<u32> = []
+    priv brought: Vec<u32> = []
+    /// What came of the files when they were last read, if these aren't from then: see `Described.renew`.
+    priv refused: Option<Refused> = .None
+    /// Whether somebody knows which files these are, to watch them.
+    priv is_watched: bool = false
 }
-
-fn Described.film_of(d: Described, cell: u32) -> Option<u32> { d.films.get_cloned(cell.to_u64()) ?? .None }
 
 /// The effect with a name, if it's to show.
 fn Described.find(d: Described, name: str) -> Option<u32> {
@@ -56,26 +65,34 @@ fn Described.read(
     game: engine.Game, palette: miptex.Palette, mut world: render.World, mut damaged: Vec<str>
 ) -> Described needs { std.sys.Fs, std.tasks.Tasks } {
     let d = Described {}
+    for i in 0u8..=255 {
+        let (red, green, blue) = palette.rgb(i)
+        d.colours.append_move([red, green, blue])
+    }
+    d.read_book(game)
+    d.read_sets(game.server.effect_names(), game)
+    let pictures = d.find_pictures(game)
+    d.add_films(pictures, mut world)
+    damaged.append_cloned(d.mistakes)
+    d
+}
+
+/// Reads what the game says about effects in all levels, and then in this one.
+fn Described.read_book(mut d: Described, game: engine.Game) needs { std.sys.Fs } {
     // Hexen II has effects of its own.
     if !game.server.is_hexen() {
         let _ = d.book.read_effect_info(std.bytes.of_str(look.QUAKE))
         d.book.give_way()
     }
-    for i in 0u8..=255 {
-        let (red, green, blue) = palette.rgb(i)
-        d.colours.append_move([red, green, blue])
-    }
     let names = ["effectinfo.txt", "maps/${game.map}_effectinfo.txt"]
-    let files = game.read_files([names[0].clone(), names[1].clone(), CELL_LIST.clone()])
+    let files = d.sources.read(game, [names[0].clone(), names[1].clone(), CELL_LIST.clone()])
     for name in names {
         let .Some(text) = files.bytes.get_view(name) else { continue }
-        for why in d.book.read_effect_info(text.view_of()) { damaged.push("$name: $why") }
+        for why in d.book.read_effect_info(text.view_of()) { d.mistakes.push("$name: $why") }
     }
     if files.bytes.get_view(CELL_LIST) is .Some(text) {
-        for why in d.book.read_cells(text.view_of()) { damaged.push("$CELL_LIST: $why") }
+        for why in d.book.read_cells(text.view_of()) { d.mistakes.push("$CELL_LIST: $why") }
     }
-    d.add_named(game.server.effect_names(), [], game, mut world, mut damaged)
-    d
 }
 
 /// Finds the effects that programs have asked for by name: `names` are the game's, and `own` those of a program on the
@@ -84,22 +101,32 @@ fn Described.read(
 fn Described.add_named(
     mut d: Described, names: [str], own: [str], game: engine.Game, mut world: render.World, mut damaged: Vec<str>
 ) needs { std.sys.Fs, std.tasks.Tasks } {
+    let known = d.mistakes.len()
+    let all = names.to_vec()
+    all.append_move(own.to_vec())
+    d.read_sets(all, game)
+    let pictures = d.find_pictures(game)
+    d.add_films(pictures, mut world)
+    damaged.append_move(d.mistakes[known..].to_vec())
+    d.is_watched = false
+}
+
+/// Finds the effects with these names, and reads the files that they say, as far as nobody has yet.
+fn Described.read_sets(mut d: Described, names: [str], game: engine.Game) needs { std.sys.Fs } {
     d.names = names.to_vec()
-    d.names.append_move(own.to_vec())
     let sets: Vec<str> = []
     for name in d.names {
         let .Some(set) = set_of(name) else { continue }
         if d.sets.insert(set.clone()) { sets.push(set) }
     }
-    let files = game.read_files([file_of_set(set) for set in sets])
+    let files = d.sources.read(game, [file_of_set(set) for set in sets])
     for set in sets {
         let name = file_of_set(set)
         let .Some(text) = files.bytes.get_view(name) else { continue }
-        for why in d.book.read_particles(set, text.view_of(), d.colours) { damaged.push("$name: $why") }
+        for why in d.book.read_particles(set, text.view_of(), d.colours) { d.mistakes.push("$name: $why") }
     }
     d.named = [d.book.find(name) for name in d.names]
     for i in 0u64..7 { d.trails[i] = d.book.find(TRAIL_NAMES[i].1) }
-    if !d.book.is_empty() { d.add_films(game, mut world, mut damaged) }
 }
 
 priv fn file_of_set(set: str) -> str { "particles/$set.cfg" }
@@ -111,15 +138,19 @@ priv fn set_of(name: str) -> Option<str> {
     if set != "effectinfo" && words.is_safe_name(std.bytes.of_str(set)) { .Some(set) } else { .None }
 }
 
-/// Adds the pictures of all cells that an effect shows to the world, as far as they aren't there yet.
-priv fn Described.add_films(
-    mut d: Described, game: engine.Game, mut world: render.World, mut damaged: Vec<str>
-) needs { std.sys.Fs, std.tasks.Tasks } {
+/// Adds the pictures of all cells that an effect shows to the world, as far as they aren't there yet. `found` are those
+/// that `find_pictures` has just found.
+fn Described.add_films(mut d: Described, found: Map<str, image.Image>, mut world: render.World)
+    needs { std.tasks.Tasks }
+{
+    for (name, picture) in found.entries() {
+        let film = d.put_film(picture.w, picture.h, texels_of(picture), mut world)
+        d.pictures.insert(name.clone(), .Some(film))
+    }
     let uses = uses_of(d.book)
     d.films.append_move(Vec.filled(uses.len() - d.films.len(), .None))
     let lacking = [i for i in 0..uses.len() if uses[i] != .Nothing && d.films[i].is_none()]
     d.draw_pictures(lacking, mut world)
-    d.read_pictures([d.book.cells[i].file.clone() for i in lacking], game, mut world, mut damaged)
     for i in lacking {
         if d.films[i].is_some() { continue }
         let film = d.pictures.lookup(d.book.cells[i].file) ?? .None
@@ -140,34 +171,57 @@ priv fn Described.draw_pictures(mut d: Described, cells: [u64], mut world: rende
     }
     let drawn = std.tasks.par_map_dynamic(ours, 1) { one => look.draw(one.1, one.2) }
     for i in 0..ours.len() {
-        d.films[ours[i].0] = .Some(world.add_smooth_film(drawn[i].size, drawn[i].size, drawn[i].texels))
+        d.films[ours[i].0] = .Some(d.put_film(drawn[i].size, drawn[i].size, drawn[i].texels, mut world))
     }
 }
 
-/// Adds those of these pictures that the game has and that aren't there yet to the world.
-priv fn Described.read_pictures(
-    mut d: Described, names: [str], game: engine.Game, mut world: render.World, mut damaged: Vec<str>
-) needs { std.sys.Fs, std.tasks.Tasks } {
+/// Adds a picture to the world, in the place of one that nothing shows any more if there is one, and returns its
+/// number there.
+priv fn Described.put_film(
+    mut d: Described, width: u32, height: u32, texels: [u32], mut world: render.World
+) -> u32 {
+    if d.spare.try_pop() is .Some(film) {
+        world.set_film(film, width, height, texels)
+        return film
+    }
+    let film = world.add_smooth_film(width, height, texels)
+    d.brought.push(film)
+    film
+}
+
+/// Reads the pictures that effects show and that nobody has looked for yet, by the names that the effects have for
+/// them. One that the game doesn't have isn't among them.
+fn Described.find_pictures(mut d: Described, game: engine.Game) -> Map<str, image.Image>
+    needs { std.sys.Fs, std.tasks.Tasks }
+{
     let (new, wanted): (Vec<str>, Set<str>) = ([], Set.new())
-    for name in names {
-        if name.is_empty() || d.pictures.contains(name) { continue }
+    let uses = uses_of(d.book)
+    for i in 0..uses.len() {
+        let name = d.book.cells[i].file
+        let is_ours = effects.Picture.in_cell(i.to_u32()).is_some()
+        if uses[i] == .Nothing || is_ours || name.is_empty() || d.pictures.contains(name) { continue }
         d.pictures.insert(name.clone(), .None)
         for place in homes_of(name) { let _ = wanted.insert(place.clone()) }
         new.push(name.clone())
     }
-    let found = read_pictures(game, wanted, mut damaged)
+    let read = measure_pictures(game, wanted, mut d.mistakes, mut d.sources) { _ => false }
+    let found: Map<str, image.Image> = Map.new()
     for name in new {
         for place in homes_of(name) {
-            let .Some(picture) = found.get_view(place) else { continue }
-            let film = world.add_smooth_film(picture.w, picture.h, texels_of(picture))
-            d.pictures.insert(name.clone(), .Some(film))
-            break
+            if read.remove(place) is .Some(picture) {
+                found.insert(name.clone(), move picture)
+                break
+            }
         }
     }
+    found
 }
 
 /// Where a picture can be. The files for DarkPlaces have the folder in the name, and those for FTEQW leave it out.
 priv fn homes_of(name: str) -> [str; 3] { [name.clone(), "particles/$name", "textures/$name"] }
+
+/// The files that it can be in.
+fn files_of_picture(name: str) -> Vec<str> { files_of(names_of(homes_of(name))).items_view().to_vec() }
 
 /// What a cell is for. A tail is a line without a picture that gets fainter towards its end, as FTEQW draws them.
 @derive(Copy, Eq)

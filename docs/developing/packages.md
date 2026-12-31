@@ -40,7 +40,7 @@ What each package is for. They're in [pkg/](../../pkg/), and each has a README w
 | [play](../../pkg/play/README.md) | Adds a player to it, for any screen |
 | [agent](../../pkg/agent/README.md) | Plays a game by lines of text, for an agent, a script or a test |
 | [qcclient](../../pkg/qcclient/README.md) | Runs a mod's own status bar, view and menu |
-| [live](../../pkg/live/README.md) | Compiles a game's code after each change, for a game that goes on with it |
+| [live](../../pkg/live/README.md) | Compiles a game's code after each change, for a game that goes on with it, and watches the files of its effects |
 | [console](../../pkg/console/README.md) | Commands, settings and key bindings |
 
 ## Picture

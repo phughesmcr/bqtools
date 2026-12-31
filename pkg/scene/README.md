@@ -43,6 +43,7 @@ A level reads `effectinfo.txt`, `maps/NAME_effectinfo.txt` and `particles/partic
 
 - An effect called `TE_EXPLOSION` or `TR_ROCKET` stands for Quake's own. If it has no light, Quake's stays.
 - The pictures are in the game under the name in the file, in `particles/` or in `textures/`. A soft white spot stands for one that isn't there.
+- [`stage.renew_effects(game)`](effects/changes.blood) goes on with the files as they are now. What flies already goes on by the old ones, marks stay, and the films that nothing shows any more are used again. If something new is wrong in a file, the effects stay as they were, and `stage.effect_mistakes()` says what.
 - A name that no file describes shows nothing, unless Quake has something for it. FTEQW shows white dust there.
 
 Quake's own effects are such a file too, in [look](../look/README.md). It counts for each name that the game's files don't have, and `DrawOptions.has_new_look` turns it off.

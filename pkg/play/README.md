@@ -35,6 +35,7 @@ A time is any clock in seconds that only goes forward. Nothing here reads one, s
 - **More players at one screen** are for an app that says `max_seats: play.MAX_SEATS`. `s.for_seat(1) { mut s => s.key(stroke, now) }` has the second player take the first one's place for a moment.
 - **Loading a level** takes up to a second. An app that says `loads_in_background: true` has a `play.Helpers`, runs `play.run_load_tasks(helpers.load_tasks, helpers.outcomes)` in two tasks, and calls `s.poll_loading(helpers, now)` over and over. `draw` and `listen` go on meanwhile. Otherwise the app waits.
 - **Code that changes while it runs** is for an app that says `compiles: true`. It runs `live.work` of [live](../live/README.md) in a task, with the `requests` and `builds` of the same `helpers`, calls `s.update_live_code(helpers, now)` before each frame, and `s.round.note_shown(now)` after each picture.
+- **Effects that change while it runs** are for an app that says `watches_effects: true` too. It runs `live.watch_files` in another task, with the `lists` and `saves` of `helpers`, and calls `s.update_live_effects(helpers, now)` before each frame.
 - **Recordings** need nothing. `s.round.is_watching()` says that the mouse has nothing to turn, and `s.round.is_timing()` that each picture should come as soon as it can.
 - **A window that isn't in front** says so with `s.look_after(false)`, and the game waits.
 - **At the end**, `s.finish(mut network, now)` says goodbye to the server, and keeps what the player recorded and changed.
