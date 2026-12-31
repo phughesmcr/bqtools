@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// Follows cl_particles.c in DarkPlaces. Copyright id Software and others: see COPYRIGHT.
+// Follows cl_particles.c in DarkPlaces and p_script.c in FTEQW. Copyright id Software and others: see COPYRIGHT.
 
 /// A particle with a picture, as an effect describes it.
 namespace particles
@@ -11,13 +11,21 @@ struct Puff {
     /// Which cell of the book it shows.
     pub cell: u32
     pub arc: Arc
+    /// The other end, if it's a beam.
+    pub end: Option<End>
     pub born: f64
     pub dies: f64
+    /// By how much its looks are ahead of its age, in seconds.
+    priv early: f32
     /// What chance has given it of what its burst allows.
     priv strength: f32
     priv colour: [f32; 3]
     priv turn: f32
     priv spin: f32
+    /// What it leaves behind next, and when. `gone` is how far it has come, in units.
+    priv leaves: f64
+    priv seed: u64
+    priv gone: f64 = 0.0
 }
 
 /// Where a particle comes from, and what its caller gives it.
@@ -27,42 +35,102 @@ struct Origin {
     /// Which ways are ahead, to the right and up.
     pub axes: vec.Axes
     pub time: f64
+    /// Which one it is of how many.
+    pub nth: u64 = 0
+    pub many: f32 = 1.0
+    /// Whether it's on a way, and how far along it, in units.
+    pub is_way: bool = false
+    pub gone: f64 = 0.0
 }
 
-/// A new one of the burst that's there in the book. All that is random about it comes from `luck`.
+/// The end of a beam, which moves on like a particle that began there.
+@derive(Copy)
+struct End {
+    pub place: vec.Vec3
+    pub velocity: vec.Vec3
+    pub began: f64
+}
+
+/// A new one of a burst in the book. All that is random about it comes from `luck`.
 fn Puff.new<S: Surroundings>(
-    burst: effects.Burst, effect: u32, number: u32, origin: Origin, mut luck: std.rand.Rng, around: S
+    book: effects.Book, effect: u32, number: u32, origin: Origin, mut luck: std.rand.Rng, around: S
 ) -> Puff {
+    let burst = book.effects[effect.to_u64()].bursts[number.to_u64()]
     let out = in_ball(mut luck)
-    let place = origin.place.add(burst.start.offset).add(burst.start.spread.times(out)).add(along(origin.axes, burst.start.ahead))
-    let velocity = origin.velocity.scale(burst.start.carried).add(burst.start.velocity).add(burst.start.velocity_spread.times(out))
-        .add(along(origin.axes, burst.start.velocity_ahead))
-    let (strength, mix) = (burst.look.strength.at(luck.unit_f32()), luck.unit_f32())
-    let seconds = burst.look.seconds.at(luck.unit_f32())
-    if burst.look.fading > 0.0 { seconds = std.f32.min(seconds, strength / burst.look.fading) }
-    // Something without a number or beyond any level never shows.
-    if !(place.add(velocity).length() < effects.FOREVER * 4.0) || strength <= 0.0 { seconds = 0.0 }
-    let arc = Arc { start: place, velocity, size: burst.look.size.at(luck.unit_f32()), began: origin.time }
-    if needs_eyes(burst.motion) && burst.form != .Beam {
-        arc.is_wet = around.is_water(place)
-        if burst.motion.home.has(arc.is_wet) { arc.look_ahead(burst.motion, around) } else { seconds = 0.0 }
+    let place = origin.place.add(burst.start.offset).add(burst.start.spread.times(out)).add(
+        along(origin.axes, burst.start.ahead)
+    )
+    let velocity = burst.start.push.velocity(origin, mut luck).add(burst.start.velocity).add(
+        burst.start.velocity_spread.times(out)
+    ).add(along(origin.axes, burst.start.velocity_ahead))
+    if burst.start.pattern is .Some(pattern) {
+        let spot = spot_in(pattern, origin, mut luck)
+        place = place.add(spot.place)
+        velocity = velocity.add(spot.velocity)
     }
-    Puff {
+    if burst.start.lead != effects.Span.only(0.0) {
+        place = place.add(origin.axes.forward.scale(burst.start.lead.at(luck.unit_f32())))
+    }
+    let (look, strength) = (burst.look.clone(), burst.look.strength.at(luck.unit_f32()))
+    let colour = colour_by(book, look, mut luck)
+    let seconds = look.seconds.at(luck.unit_f32())
+    let early = if look.starts_late { look.seconds.high - seconds } else { 0.0 }
+    if look.fading >= 0.0 && look.course == .Even {
+        if look.fading > 0.0 { seconds = std.f32.min(seconds, strength / look.fading - early) }
+        if strength <= 0.0 { seconds = 0.0 }
+    }
+    // Something without a number or beyond any level never shows.
+    if !(place.add(velocity).length() < effects.FOREVER * 4.0) { seconds = 0.0 }
+    let arc = Arc { start: place, velocity, size: look.size.at(luck.unit_f32()), began: origin.time }
+    let puff = Puff {
         effect, burst: number, cell: burst.cells.first + luck.below(std.num.max(burst.cells.count.to_u64(), 1)).to_u32()
-        arc, born: origin.time, dies: origin.time + seconds.to_f64(), strength
-        colour: mixed(burst.look.colours[0], burst.look.colours[1], mix)
-        turn: burst.look.turn.at(luck.unit_f32()), spin: burst.look.spin.at(luck.unit_f32())
+        arc, end: .None, born: origin.time, dies: 0.0, early, strength, colour
+        turn: look.turn.at(luck.unit_f32()), spin: look.spin.at(luck.unit_f32()), leaves: NEVER
+        seed: luck.next()
+    }
+    if burst.leaves is .Some(leaving) && leaving.pace is .Now(wait, _) {
+        puff.leaves = origin.time + std.f32.max(wait - early, 0.0).to_f64()
+    }
+    if burst.motion.sway is .Some(sway) {
+        puff.arc.sways = origin.time + sway.every.at(luck.unit_f32()).to_f64()
+        puff.arc.seed = luck.next()
+    }
+    if needs_eyes(burst) {
+        puff.arc.is_wet = around.is_water(place)
+        if burst.motion.home.has(puff.arc.is_wet) { puff.arc.look_ahead(burst.motion, around) } else { seconds = 0.0 }
+    }
+    puff.dies = origin.time + std.f32.max(seconds, 0.0).to_f64()
+    puff
+}
+
+/// What a particle gets from the way that its effect goes.
+priv fn effects.Push.velocity(push: effects.Push, origin: Origin, mut luck: std.rand.Rng) -> vec.Vec3 {
+    match push {
+        .Carried(part) => origin.velocity.scale(part)
+        .Thrown(span) => {
+            let speed = span.at(luck.unit_f32())
+            if origin.is_way { return origin.axes.forward.scale(-speed) }
+            origin.axes.forward.scale(if origin.velocity.is_zero() { speed } else { speed * origin.velocity.length() })
+        }
     }
 }
 
-priv fn mixed(a: [f32; 3], b: [f32; 3], part: f32) -> [f32; 3] {
-    let colour = a
-    for i in 0..3 { colour[i] += (b[i] - a[i]) * part }
-    colour
+/// The colour that chance gives to a particle.
+priv fn colour_by(book: effects.Book, look: effects.Look, mut luck: std.rand.Rng) -> [f32; 3] {
+    let (colour, other, part) = (look.colours[0], look.colours[1], luck.unit_f32())
+    let own = colour
+    if look.one_of is .Some(range) {
+        own = book.colours[range.first.to_u64() + luck.below(std.num.max(range.count.to_u64(), 1))]
+    }
+    for i in 0..3 {
+        if look.is_motley && i > 0 { part = luck.unit_f32() }
+        own[i] += (other[i] - colour[i]) * part
+    }
+    own
 }
 
 /// So far ahead, to the right and up.
-priv fn along(axes: vec.Axes, way: vec.Vec3) -> vec.Vec3 {
+fn along(axes: vec.Axes, way: vec.Vec3) -> vec.Vec3 {
     axes.forward.scale(way.x).add(axes.right.scale(way.y)).add(axes.up.scale(way.z))
 }
 
@@ -75,14 +143,65 @@ priv fn in_ball(mut luck: std.rand.Rng) -> vec.Vec3 {
     }
 }
 
-/// Lets it live up to a time, and says whether it still does.
-fn Puff.live<S: Surroundings>(mut p: Puff, burst: effects.Burst, time: f64, around: S) -> bool {
+/// Lets it live up to a time, and says whether it still does. What it sets off meanwhile is added to `events`.
+fn Puff.live<S: Surroundings>(
+    mut p: Puff, burst: effects.Burst, time: f64, around: S, mut events: Vec<Event>
+) -> bool {
     while p.arc.ends() <= time && p.arc.ends() < p.dies {
+        let end = p.arc.ends()
+        p.leave(burst, end, true, mut events)
+        if p.arc.then is .Bounces(normal) && burst.motion.wall is .Becomes(impact) {
+            let place = p.arc.place(burst.motion, p.arc.lasts).add(normal.scale(OFF))
+            let velocity = if impact.speed == 0.0 {
+                p.arc.velocity_at(burst.motion, p.arc.lasts).normalized()
+            } else {
+                normal.scale(impact.speed)
+            }
+            note(mut events, .Comes(Coming {
+                effect: impact.effect, call: Call.at(place, velocity, impact.amount), time: end
+                seed: std.rand.splitmix_word(p.seed, IMPACT)
+            }))
+            return false
+        }
         let .Some(next) = p.arc.next(burst, around) else { return false }
         p.arc = next
     }
-    time < p.dies
+    let is_there = time < p.dies
+    p.leave(burst, std.f64.min(time, p.dies), !is_there, mut events)
+    is_there
 }
+
+/// Which of the seeds that come from its own is for what comes at a wall.
+priv const IMPACT: u64 = std.u64.MAX
+
+/// Notes what it leaves behind up to a time on its arc. `is_end` says whether it goes no further on this one.
+priv fn Puff.leave(mut p: Puff, burst: effects.Burst, until: f64, is_end: bool, mut events: Vec<Event>) {
+    let .Some(leaving) = burst.leaves else { return }
+    match leaving.pace {
+        .AllAlong => if is_end {
+            let to = p.arc.place_at(burst.motion, until)
+            let length = to.sub(p.arc.start).length().to_f64()
+            note(mut events, .Leaves(leaving.effect, Stretch {
+                from: p.arc.start, to, gone: p.gone, before: p.arc.began - p.born, seconds: until - p.arc.began
+                ends: until, seed: p.seed
+            }))
+            p.gone += length
+        }
+        .Now(_, every) => while p.leaves <= until {
+            p.seed = std.rand.splitmix_mix(p.seed + 1)
+            let age = p.arc.age_at(p.leaves)
+            let (place, velocity) = (p.arc.place(burst.motion, age), p.arc.velocity_at(burst.motion, age))
+            note(mut events, .Comes(Coming {
+                effect: leaving.effect, call: Call.at(place, velocity, 1.0), time: p.leaves, seed: p.seed
+            }))
+            let luck = std.rand.seeded(p.seed)
+            p.leaves += std.f32.max(every.at(luck.unit_f32()), SOONEST).to_f64()
+        }
+    }
+}
+
+/// At least so many seconds are between two effects that a particle leaves behind.
+priv const SOONEST: f32 = 0.01
 
 /// A corner of a picture in the level, and which part of the picture is there: how far across and how far down.
 @derive(Copy, Eq, Show)
@@ -105,42 +224,78 @@ pub struct Sprite {
     pub blend: effects.Blend
 }
 
-/// How it looks to an eye, or nothing if it isn't there yet.
-fn Puff.seen(p: Puff, burst: effects.Burst, area: [f32; 4], time: f64, eye: Eye) -> Option<Sprite> {
+/// How it looks to an eye, or nothing if there's nothing to see of it.
+fn Puff.seen(p: Puff, book: effects.Book, time: f64, eye: Eye) -> Option<Sprite> {
     if time < p.born { return .None }
+    let (burst, area) =
+        (book.effects[p.effect.to_u64()].bursts[p.burst.to_u64()], book.cells[p.cell.to_u64()].area)
     let (age, moved) = ((time - p.born).to_f32(), p.arc.age_at(time))
-    let place = if burst.form == .Beam { p.arc.start } else { p.arc.place(burst.motion, moved) }
+    let stage = stage_at(book, burst.look, age + p.early)
+    let strength = std.f32.clamp(p.strength - burst.look.fading * (age + p.early) + stage.strength, 0.0, 1.0)
+    let place = p.arc.place(burst.motion, moved)
+    let ahead = place.sub(eye.place).dot(eye.axes.forward)
     // Right in front of the eye, one would hide all else.
-    if burst.form != .Beam && place.sub(eye.place).dot(eye.axes.forward) < NEAREST { return .None }
-    let size = p.arc.size_at(burst, moved)
+    if burst.form != .Beam && ahead < NEAREST || strength == 0.0 { return .None }
+    let size = (p.arc.size_at(burst, moved) + stage.size) * (1.0 + burst.look.swell * (ahead / AS_LARGE - 1.0))
     let angle = p.turn + p.spin * age
     let corners = match burst.form {
         .Facing | .Mark => square(place, turned(eye.axes, angle, size, burst.look.stretch, true), area)
         .Flat => square(
             place, turned(axes_of(p.arc.velocity_at(burst.motion, moved)), angle, size, burst.look.stretch, false), area
         )
-        .Streak(stretch) => {
-            let velocity = p.arc.velocity_at(burst.motion, moved)
-            let (way, speed) = velocity.to_direction_and_length()
-            let half = way.scale(std.f32.max(speed * stretch, size / 2.0))
+        .Streak(length) => {
+            let half = p.drawn_out(burst, length, moved, size)
             strip(place.sub(half), place.add(half), size, eye.place, area)
         }
+        .Tail(length) => strip(place, place.sub(p.drawn_out(burst, length, moved, size)), size, eye.place, area)
         .Beam => {
-            let (left, right) = (p.arc.start, p.arc.velocity)
-            let way = right.sub(left).to_direction_and_length().0
-            let repeats = burst.look.stretch / BEAM
-            strip(left, right, size, eye.place, [left.dot(way) * repeats, area[1], right.dot(way) * repeats, area[3]])
+            let end = p.end?
+            let other = Arc { start: end.place, velocity: end.velocity, began: end.began, ..p.arc }
+            let to = other.place_at(burst.motion, time)
+            let (way, repeats) = (to.sub(place).normalized(), burst.look.stretch / effects.BEAM_LENGTH)
+            strip(place, to, size, eye.place, [place.dot(way) * repeats, area[1], to.dot(way) * repeats, area[3]])
         }
     }
-    let strength = std.f32.clamp(p.strength - burst.look.fading * age, 0.0, 1.0)
-    .Some(Sprite { cell: p.cell, corners, colour: p.colour, strength, blend: burst.blend })
+    let colour = p.colour
+    let shifted = std.f32.min(age + p.early, burst.look.shifts_for)
+    for i in 0..3 { colour[i] = std.f32.max(colour[i] + burst.look.shift[i] * shifted + stage.colour[i], 0.0) }
+    .Some(Sprite { cell: p.cell, corners, colour, strength, blend: burst.blend })
 }
+
+/// How far, and which way, a picture is drawn out to one side.
+priv fn Puff.drawn_out(p: Puff, burst: effects.Burst, length: effects.Length, moved: f32, size: f32) -> vec.Vec3 {
+    let (way, speed) = p.arc.velocity_at(burst.motion, moved).to_direction_and_length()
+    way.scale(std.f32.max(length.always + speed * length.seconds, length.least * size))
+}
+
+/// What the stages of its life add to a particle that is so old.
+priv fn stage_at(book: effects.Book, look: effects.Look, age: f32) -> effects.Stage {
+    let nothing = effects.Stage { colour: [0.0; 3], strength: 0.0, size: 0.0 }
+    let (range, steps): (effects.Range, f32) = match look.course {
+        .Even => return nothing
+        .Steps(range) => (range, range.count.to_f32())
+        .Slides(range) => (range, range.count.to_f32() - 1.0)
+    }
+    let last = range.count.to_u64() - 1
+    let now = std.f32.clamp(age / look.seconds.high * steps, 0.0, last.to_f32())
+    let i = now.to_u64()
+    let (from, to) =
+        (book.stages[range.first.to_u64() + i], book.stages[range.first.to_u64() + std.num.min(i + 1, last)])
+    if look.course is .Steps(_) { return from }
+    let part = now - i.to_f32()
+    let colour = nothing.colour
+    for c in 0..3 { colour[c] = effects.Span { low: from.colour[c], high: to.colour[c] }.at(part) }
+    effects.Stage {
+        colour, strength: effects.Span { low: from.strength, high: to.strength }.at(part)
+        size: effects.Span { low: from.size, high: to.size }.at(part)
+    }
+}
+
+/// How far away a picture that swells with the distance is as large as its burst says, in units.
+priv const AS_LARGE: f32 = 250.0
 
 /// How close to the eye one can be, in units.
 priv const NEAREST: f32 = 4.0
-
-/// How long the picture of a beam is, in units.
-priv const BEAM: f32 = 64.0
 
 /// Who looks at the particles.
 @derive(Copy)
@@ -164,7 +319,9 @@ priv fn turned(axes: vec.Axes, angle: f32, size: f32, stretch: f32, faces: bool)
 }
 
 /// The ways around something that goes there. Without a way of its own, it looks down, as in DarkPlaces.
-fn axes_of(way: vec.Vec3) -> vec.Axes { vec.Axes.from_forward(if way.is_zero() { vec.vec3(0.0, 0.0, -1.0) } else { way }) }
+fn axes_of(way: vec.Vec3) -> vec.Axes {
+    vec.Axes.from_forward(if way.is_zero() { vec.vec3(0.0, 0.0, -1.0) } else { way })
+}
 
 priv fn square(middle: vec.Vec3, half: (vec.Vec3, vec.Vec3), area: [f32; 4]) -> [Corner; 4] {
     let (left, right) = (middle.sub(half.0), middle.add(half.0))

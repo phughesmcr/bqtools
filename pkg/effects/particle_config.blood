@@ -1,0 +1,147 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Follows p_script.c in FTEQW. Copyright id Software, the FTE team and others: see COPYRIGHT.
+
+/// FTEQW's `particles/NAME.cfg`: files for the console with blocks of the form `r_part NAME { … }`. A block says what
+/// comes at the call of a name, and can name another one that comes with it, or after it.
+namespace effects
+
+/// Adds the effects of such a file. Its own names get `space` and a dot in front, unless `space` is empty.
+///
+/// `palette` has red, green and blue of each of the game's 256 colours. What it can't make sense of it leaves out, and
+/// says so in the lines that it returns.
+pub fn Book.read_particles(mut b: Book, space: str, text: [u8], palette: [u8]) -> Vec<str> {
+    let (complaints, blocks) = (Complaints {}, Blocks { space: space.clone() })
+    // A block starts with a brace in a line of its own, and there can be others within it.
+    let (open, depth): (Option<Recipe>, u64) = (.None, 0)
+    let (named, last) = (0u64, 0u64)
+    each_command(text) { line, said =>
+        last = line
+        let is_brace = said[0].len() == 1 && said[0][0] is '{' | '}'
+        if is_brace && said[0][0] == '{' {
+            depth += 1
+            if depth == 1 && open.is_none() { complaints.about(line, "this block has no name") }
+        } else if is_brace {
+            if depth == 0 { complaints.about(line, "no block ends here") } else { depth -= 1 }
+            if depth == 0 && std.mem.take(mut open) is .Some(recipe) { blocks.finish(recipe, palette, mut b) }
+        } else if depth == 0 {
+            if open.is_some() { complaints.about(named, "this name has no block") }
+            open = blocks.start(line, said, mut complaints)
+            named = line
+        } else if depth == 1 && std.mem.take(mut open) is .Some(found) {
+            let recipe = found
+            recipe.take(line, said, palette, mut complaints)
+            open = .Some(recipe)
+        }
+    }
+    if open is .Some(recipe) {
+        complaints.about(last, "the block of \"${recipe.name}\" has no end")
+        if depth > 0 { blocks.finish(recipe, palette, mut b) }
+    }
+    blocks.join(mut b)
+    complaints.lines
+}
+
+/// What a file has, before its effects know each other.
+priv struct Blocks {
+    space: str
+    /// By their numbers in the book. Each has a burst at least.
+    all: Map<u32, Group> = Map.new()
+}
+
+/// All the blocks with one name.
+priv struct Group {
+    bursts: Vec<Burst> = []
+    /// Which other effect comes along, and which one comes instead under water.
+    along: Option<u32> = .None
+    in_water: Option<u32> = .None
+}
+
+/// Takes in a command that is outside of any block. That's the name of the next one, or of a set.
+priv fn Blocks.start(mut a: Blocks, line: u64, said: [[u8]], mut complaints: Complaints) -> Option<Recipe> {
+    if words.text_of(words.lower(said[0])) != "r_part" {
+        complaints.unknown(line, said[0])
+        return .None
+    }
+    if said.len() >= 2 && words.text_of(said[1]) == "namespace" {
+        a.space = if said.len() > 2 { words.text_of(said[2]) } else { "" }
+        return .None
+    }
+    if said.len() != 2 || said[1].is_empty() {
+        complaints.about(line, "an effect has one name")
+        return .None
+    }
+    // One with a plus comes besides all others with that name.
+    let is_more = said[1][0] == '+'
+    let name = a.full_name(words.text_of(if is_more { said[1][1..] } else { said[1] }))
+    .Some(Recipe { name, space: a.space.clone(), is_more })
+}
+
+/// The old names of some effects, and what they're called now.
+priv const OLD_NAMES: [(str, str); 5] = [
+    ("t_rocket", "TR_ROCKET"), ("t_grenade", "TR_GRENADE"), ("t_gib", "TR_BLOOD"), ("te_plasma", "TE_TEI_PLASMAHIT"),
+    ("te_smoke", "TE_TEI_SMOKE")
+]
+
+priv fn Blocks.full_name(a: Blocks, name: str) -> str { full_name(a.space, name) }
+
+/// A name with its set in front. A name with a dot has one already.
+priv fn full_name(space: str, name: str) -> str {
+    if name.contains(".") { return name.clone() }
+    let now = name.clone()
+    for (old, new) in OLD_NAMES { if name == old { now = new.clone() } }
+    if space.is_empty() { now } else { "$space.$now" }
+}
+
+/// Puts away a block that has come to its end.
+priv fn Blocks.finish(mut a: Blocks, move recipe: Recipe, palette: [u8], mut b: Book) {
+    if b.effects.len() >= MOST_BURSTS { return }
+    let number = b.number_of(recipe.name)
+    let block = if recipe.is_more { a.all.get_cloned(number) ?? Group {} } else { Group {} }
+    if recipe.along is .Some(name) { block.along = .Some(b.number_of(name)) }
+    if recipe.in_water is .Some(name) { block.in_water = .Some(b.number_of(name)) }
+    if block.bursts.len() < MOST_BURSTS { block.bursts.push(recipe.to_burst(palette, mut b, number)) }
+    a.all.insert(number, block)
+}
+
+/// Gives the effects to the book, each with all that comes along with it.
+priv fn Blocks.join(mut a: Blocks, mut b: Book) {
+    // How much comes of one is a part of how much its block says.
+    let sizes: Map<u32, f32> = Map.new()
+    for (number, block) in a.all.entries() { sizes.insert(number, block.bursts[0].count.each) }
+    let already = b.effects.fold(0u64) { sum, effect => sum + effect.bursts.len() }
+    let numbers = a.all.keys_view().to_vec()
+    for number in numbers {
+        let bursts: Vec<Burst> = []
+        a.gather(b, number, .Anywhere, mut Set.new(), mut bursts)
+        for burst in mut bursts {
+            if burst.motion.wall is .Becomes(impact) {
+                let size = sizes.lookup(impact.effect) ?? 1.0
+                if size > 0.0 { burst.motion.wall = .Becomes(Impact { amount: impact.amount / size, ..impact }) }
+            }
+        }
+        bursts.truncate(MOST_BURSTS - std.num.min(already, MOST_BURSTS))
+        already += bursts.len()
+        b.effects[number.to_u64()].bursts = move bursts
+    }
+}
+
+/// Collects what comes at the call of a name in a place of that kind. A ring of names ends where it began.
+priv fn Blocks.gather(a: Blocks, b: Book, number: u32, place: Place, mut met: Set<u32>, mut bursts: Vec<Burst>) {
+    if !met.insert(number) || bursts.len() >= MOST_BURSTS { return }
+    let block = a.all.get_cloned(number) ?? Group { bursts: b.effects[number.to_u64()].bursts.clone() }
+    let here = place
+    if block.in_water is .Some(other) && place.and(.UnderWater) is .Some(wet) {
+        a.gather(b, other, wet, mut met.clone(), mut bursts)
+        let .Some(dry) = place.and(.OutOfWater) else { return }
+        here = dry
+    }
+    for burst in block.bursts {
+        if here.and(burst.place) is .Some(both) { bursts.push(Burst { place: both, ..burst }) }
+    }
+    if block.along is .Some(other) { a.gather(b, other, here, mut met, mut bursts) }
+}
+
+/// Where both are so, if that can be.
+priv fn Place.and(a: Place, b: Place) -> Option<Place> {
+    if a == b || b == .Anywhere { .Some(a) } else if a == .Anywhere { .Some(b) } else { .None }
+}

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// Follows cl_particles.c in DarkPlaces. Copyright id Software and others: see COPYRIGHT.
+// Follows cl_particles.c in DarkPlaces and p_script.c in FTEQW. Copyright id Software and others: see COPYRIGHT.
 
 /// The effects of a mod while they go on: all their particles, and their lights.
 namespace particles
@@ -13,6 +13,10 @@ pub struct Cloud {
     priv time: f64 = 0.0
     priv seed: u64
     priv calls: u64 = 0
+    /// What its particles have set off, while that's being played.
+    priv events: Vec<Event> = []
+    /// The last ends of beams that go on behind a thing.
+    priv joints: Vec<Joint> = []
 }
 
 /// How an effect is called.
@@ -21,7 +25,7 @@ pub struct Call {
     /// It comes all over a box with these two corners.
     pub from: vec.Vec3
     pub to: vec.Vec3
-    /// Its velocity is between these two, for those parts of it that go along.
+    /// Its velocity is between these two, for those parts of it that go along. Zero is none.
     pub velocity: [vec.Vec3; 2] = [vec.ZERO; 2]
     pub amount: f32 = 1.0
     /// Whether it comes along the way from `from` to `to` instead.
@@ -34,7 +38,12 @@ pub fn Call.at(place: vec.Vec3, velocity: vec.Vec3, amount: f32) -> Call {
 }
 
 /// None yet, of the effects in that book. The same calls with the same `seed` make the same particles.
-pub fn Cloud.new(move book: effects.Book, seed: u64) -> Cloud { Cloud { book, seed } }
+pub fn Cloud.new(move book: effects.Book, seed: u64) -> Cloud {
+    Cloud { book, seed, events: Vec.with_capacity(USUAL), joints: Vec.with_capacity(MOST_JOINTS) }
+}
+
+/// More than that is rarely set off in one frame.
+priv const USUAL: u64 = 1024
 
 pub fn Cloud.count(c: Cloud) -> u64 { c.list.len() }
 
@@ -50,68 +59,119 @@ pub fn Cloud.advance<S: Surroundings>(mut c: Cloud, seconds: f64, around: S) {
     let now = c.time
     c.glows.retain { glow => now < glow.dies }
     if !(seconds <= LONGEST_WAIT) { return c.list.clear() }
+    let events = std.mem.take(mut c.events)
     for puff in mut c.list {
-        if !puff.live(c.book.effects[puff.effect.to_u64()].bursts[puff.burst.to_u64()], now, around) { puff.dies = now }
+        let burst = c.book.effects[puff.effect.to_u64()].bursts[puff.burst.to_u64()]
+        if !puff.live(burst, now, around, mut events) { puff.dies = now }
     }
+    c.events = events
     c.list.retain { puff => now < puff.dies }
+    c.joints.retain { joint => now < joint.dies }
+    c.play(around)
+}
+
+/// Something that a particle sets off.
+enum Event {
+    Comes(Coming)
+    Leaves(u32, Stretch)
+}
+
+/// An effect that comes somewhere at some time up to now.
+struct Coming {
+    pub effect: u32
+    pub call: Call
+    pub time: f64
+    pub seed: u64
+}
+
+/// Adds one. Effects can set off each other, so there's an end to it.
+fn note(mut events: Vec<Event>, move event: Event) { if events.len() < MOST { events.push(event) } }
+
+/// Plays what particles have set off, and what comes from that in turn.
+fn Cloud.play<S: Surroundings>(mut c: Cloud, around: S) {
+    let i = 0u64
+    while i < c.events.len() {
+        match c.events[i].clone() {
+            .Comes(coming) => c.start(coming, around)
+            .Leaves(effect, stretch) => c.leave(effect, stretch, .None, around)
+        }
+        i += 1
+    }
+    c.events.clear()
 }
 
 /// Shows each particle as it looks to that eye. Those behind it don't.
 pub fn Cloud.each(c: Cloud, eye: Eye, show: Sprite -> ()) {
     for puff in c.list {
-        let burst = c.book.effects[puff.effect.to_u64()].bursts[puff.burst.to_u64()]
-        if puff.seen(burst, c.book.cells[puff.cell.to_u64()].area, c.time, eye) is .Some(sprite) { show(sprite) }
+        if puff.seen(c.book, c.time, eye) is .Some(sprite) { show(sprite) }
     }
 }
 
 /// Sets off the effect with that number in the book. A number that isn't there does nothing.
 pub fn Cloud.set_off<S: Surroundings>(mut c: Cloud, effect: u32, call: Call, around: S) {
     c.calls += 1
-    let luck = std.rand.seeded(std.rand.splitmix_word(c.seed, c.calls))
+    c.start(Coming { effect, call, time: c.time, seed: std.rand.splitmix_word(c.seed, c.calls) }, around)
+    c.play(around)
+}
+
+priv fn Cloud.start<S: Surroundings>(mut c: Cloud, coming: Coming, around: S) {
+    let (effect, call, luck) = (coming.effect, coming.call, std.rand.seeded(coming.seed))
     if effect.to_u64() >= c.book.effects.len() { return }
     let (way, middle) = (call.to.sub(call.from), call.from.towards(call.to, 0.5))
-    let is_wet = around.is_water(middle)
+    let (is_way, is_wet) = (call.is_way && !way.is_zero(), around.is_water(middle))
+    let axes = axes_of(if is_way { way } else { call.velocity[0].towards(call.velocity[1], 0.5) })
     for number in 0..c.book.effects[effect.to_u64()].bursts.len().to_u32() {
         let burst = c.book.effects[effect.to_u64()].bursts[number.to_u64()].clone()
-        if !burst.place.has(is_wet) { continue }
+        // What would leave a mark on a wall isn't there yet.
+        if !burst.place.has(is_wet) || burst.count.chance < 1.0 && luck.unit_f32() >= burst.count.chance { continue }
         if burst.light is .Some(light) {
-            c.shine(Glow.new(light, if call.is_way { call.to } else { middle }, c.time, .None))
+            c.shine(Glow.new(light, if call.is_way { call.to } else { middle }, coming.time, .None))
         }
-        let axes = if call.is_way && !way.is_zero() {
-            vec.Axes.from_forward(way)
-        } else {
-            axes_of(call.velocity[0].towards(call.velocity[1], 0.5))
-        }
-        let count = burst.count.for_call(call.amount, if call.is_way { way.length() } else { 0.0 })
-        match burst.form {
-            // What would leave a mark on a wall isn't there yet.
-            .Mark => continue
-            .Beam => if call.is_way { count = 1.0 } else { continue }
-            .Facing | .Streak | .Flat => {}
-        }
-        // Of a third, every third call has one on average.
-        for i in 0..c.room_for((count + luck.unit_f32()).to_f64()) {
-            let place = if burst.form == .Beam {
-                call.from
-            } else if call.is_way {
-                call.from.add(way.scale(std.f32.min(i.to_f32() / count, 1.0)))
+        if burst.form == .Mark { continue }
+        let (count, parts) = burst.count.for_call(call, way.length(), mut luck)
+        let last: Option<End> = .None
+        // Without a gap, a beam goes from one end of a way to the other.
+        let is_whole = burst.form == .Beam && burst.count.gap <= 0.0 && call.is_way
+        for nth in 0..c.room_for(if is_whole { 1.0 } else { count.to_f64() }) {
+            let place = if call.is_way {
+                call.from.add(way.scale(std.f32.min(nth.to_f32() / parts, 1.0)))
             } else if burst.count.gap > 0.0 {
                 middle
             } else {
                 between(call.from, call.to, mut luck)
             }
-            let velocity =
-                if burst.form == .Beam { call.to } else { between(call.velocity[0], call.velocity[1], mut luck) }
-            c.add(burst, effect, number, Origin { place, velocity, axes, time: c.time }, mut luck, around)
+            let origin = Origin {
+                place, velocity: between(call.velocity[0], call.velocity[1], mut luck), axes, time: coming.time, nth
+                many: count, is_way, gone: place.sub(call.from).length().to_f64()
+            }
+            let puff = Puff.new(c.book, effect, number, origin, mut luck, around)
+            if burst.form == .Beam {
+                let end = End { place: puff.arc.start, velocity: puff.arc.velocity, began: puff.born }
+                puff.end = if is_whole { .Some(End { place: end.place.add(way), ..end }) } else { last }
+                last = .Some(end)
+            }
+            c.add(puff, around)
         }
     }
 }
 
-/// How many come at a call along a way that long.
-priv fn effects.Count.for_call(count: effects.Count, amount: f32, length: f32) -> f32 {
-    let along = if count.gap > 0.0 { length / count.gap } else { 0.0 }
-    std.f32.max(count.always + count.each * amount + along, 0.0)
+/// How many come at a call along a way that long, and how many times as long the way is as from one to the next.
+priv fn effects.Count.for_call(
+    count: effects.Count, call: Call, length: f32, mut luck: std.rand.Rng
+) -> (f32, f32) {
+    let more = if count.or_more == 0.0 { 0.0 } else { count.or_more * luck.unit_f32() }
+    let own = count.always + (count.each + more) * call.amount
+    let gaps = if count.gap > 0.0 && call.is_way { length / count.gap } else { 0.0 }
+    if count.is_moment && call.is_way { own = count.steady * ONE_CALL }
+    if count.fits && gaps > 0.0 { return (gaps.ceil() + 1.0 + own, gaps.ceil()) }
+    let many = std.f32.max(own + gaps, 0.0)
+    // Of a third, every third call has one on average.
+    let whole = if count.rounds_up && !call.is_way { many.ceil() } else { many + luck.unit_f32() }
+    (whole, std.f32.max(many, 1.0))
 }
+
+/// How long a call lasts that is one of many, in seconds.
+priv const ONE_CALL: f32 = 1.0 / 60.0
 
 /// A place in a box.
 priv fn between(low: vec.Vec3, high: vec.Vec3, mut luck: std.rand.Rng) -> vec.Vec3 {
@@ -122,10 +182,9 @@ priv fn between(low: vec.Vec3, high: vec.Vec3, mut luck: std.rand.Rng) -> vec.Ve
 /// How many of so many there's room for.
 fn Cloud.room_for(c: Cloud, count: f64) -> u64 { std.num.min(count.to_u64(), MOST - c.list.len()) }
 
-/// Adds a particle that started at some time up to now, unless it's gone already.
-fn Cloud.add<S: Surroundings>(
-    mut c: Cloud, burst: effects.Burst, effect: u32, number: u32, origin: Origin, mut luck: std.rand.Rng, around: S
-) {
-    let puff = Puff.new(burst, effect, number, origin, mut luck, around)
-    if c.list.len() < MOST && puff.live(burst, c.time, around) { c.list.push(puff) }
+/// Adds a particle that started at some time up to now, unless it's gone already or started too long ago.
+fn Cloud.add<S: Surroundings>(mut c: Cloud, move puff: Puff, around: S) {
+    let burst = c.book.effects[puff.effect.to_u64()].bursts[puff.burst.to_u64()]
+    if !(c.time - puff.born <= LONGEST_WAIT) { return }
+    if puff.live(burst, c.time, around, mut c.events) && c.list.len() < MOST { c.list.push(puff) }
 }

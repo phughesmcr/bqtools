@@ -45,6 +45,8 @@ cloud.each_light { lamp => … }
 
 A thing that flies or burns has a `Wake`. It counts how far and how long the thing has gone, and the particles for each unit and each second are always the same ones.
 
+Particles can set off effects themselves: where they meet a wall, now and then, or all along their way. All of that belongs to a particle's own age too.
+
 There can be 8192 of these at once too, besides the others.
 
 ## Differences
@@ -53,7 +55,7 @@ There can be 8192 of these at once too, besides the others.
 - **The same seed gives the same particles.**
 - **Smoke and the parts of an explosion live until their last colour has faded.** FTEQW keeps them for 2 and 5 seconds, though nobody sees them by then.
 - **A mod's effects do the same at any speed.** DarkPlaces moves them in every frame, and has more of them come from a thing on a faster computer.
-- **Of an effect with a third of a particle, one comes in three calls on average.** DarkPlaces has it come in every third.
+- **Of an effect with a third of a particle, one comes in three calls on average.** DarkPlaces has it come in every third. An effect from FTEQW's files brings a whole one each time, as it does there.
 - **What lies on the floor stays there or slides.** In DarkPlaces it hops a little in every frame.
 - **An effect's marks on walls (`type decal`) don't show yet.**
 - **A particle can fade before it's gone.** `vigour` says how much of it is left. In Quake they are there in full until they vanish.

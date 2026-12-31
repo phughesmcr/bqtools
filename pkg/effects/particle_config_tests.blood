@@ -1,0 +1,189 @@
+namespace effects
+
+/// Red, green and blue of 256 colours: the first of all is red, and the others are green.
+priv fn palette() -> Vec<u8> { [if i == 0 || i > 3 && i % 3 == 1 { 255u8 } else { 0 } for i in 0..768u64] }
+
+priv fn read(text: str) -> (Book, Vec<str>) {
+    let book = Book.new()
+    let complaints = book.read_particles("", text, palette())
+    (book, complaints)
+}
+
+/// The bursts of an effect that has to be there.
+priv fn bursts_of(book: Book, name: str) -> Vec<Burst> {
+    let .Some(number) = book.find(name) else { return [] }
+    book.effects[number.to_u64()].bursts.clone()
+}
+
+priv fn counts_of(book: Book, name: str) -> Vec<f32> { [b.count.each for b in bursts_of(book, name)] }
+
+/// The only burst of a block with these lines.
+priv fn one(lines: str) -> Burst {
+    let (book, complaints) = read("r_part one\n{\n$lines\n}\n")
+    assert complaints == []
+    assert book.effects[0].bursts.len() == 1
+    book.effects[0].bursts[0].clone()
+}
+
+test "a block for FTEQW says how its particles start, move and look" {
+    let b = one("""
+        texture ball; scalefactor 1; scale 8 16; scaledelta 4
+        count 10 5 2
+        rgb 255 0 51; rgbrand 0 255 0; die 2 4
+        rgbdelta -255 0 0; alpha 0.5; blend add
+        spawnmode ball; spawnorg 16 8; spawnvel 100
+        randomvel 10 20 40; veladd 2 3; orgadd 4
+        gravity 400; friction 1 2; bounce 1.5
+        """)
+    assert b.count == Count { always: 2.0, each: 10.0, or_more: 5.0, steady: 130.0, is_moment: true, rounds_up: true }
+    assert b.form == .Facing && b.blend == .Adds && b.motion == Motion {
+        gravity: 400.0, drag: 1.0, drag_upright: .Some(2.0), wall: .Bounces(1.5)
+    }
+    assert b.start == Start {
+        velocity: vec.vec3(0.0, 0.0, 30.0), velocity_spread: vec.vec3(10.0, 10.0, 10.0), lead: Span.only(4.0)
+        push: .Thrown(Span { low: 2.0, high: 3.0 })
+        pattern: .Some(Pattern { shape: .Ball, reach: 16.0, height: 8.0, speed: 100.0, climb: 100.0 })
+    }
+    let look = b.look
+    assert look.colours == [[1.0f32, 0.0, 0.2], [1.0, 1.0, 0.2]] && look.shift == [-1.0f32, 0.0, 0.0]
+    // It fades until its end, and one that lives shorter starts later.
+    assert look.strength == Span.only(0.5) && look.fading == 0.125 && look.starts_late
+    assert look.seconds == Span { low: 2.0, high: 4.0 } && look.shifts_for == 4.0
+    assert (look.size.high / look.size.low - 2.0).abs() < 0.001 && look.swell == 0.0
+}
+
+test "blocks with one name come together if there's a plus, and else the last one counts" {
+    let (book, complaints) = read("r_part TE_X\n{\ncount 1\n}\nr_part +te_x\n{\ncount 2\n}\n")
+    assert complaints == []
+    assert counts_of(book, "te_x") == [1.0, 2.0]
+    let (again, _) = read("r_part x\n{\ncount 1\n}\nr_part +x\n{\ncount 2\n}\nr_part x\n{\ncount 3\n}\n")
+    assert counts_of(again, "x") == [3.0]
+}
+
+test "an effect brings others along, and has another one under water" {
+    let (book, _) = read("""
+        r_part a
+        { 
+            count 1; assoc b; inwater c 
+        }
+        r_part b
+        {
+            count 2; assoc a
+        }
+        r_part c
+        {
+            count 3
+        }
+        """)
+    assert counts_of(book, "a") == [3.0, 1.0, 2.0]
+    assert [b.place for b in bursts_of(book, "a")] == [.UnderWater, .OutOfWater, .OutOfWater]
+}
+
+test "a set has names of its own, and finds those of others by their full names" {
+    let book = Book.new()
+    let complaints = book.read_particles("fte_weather", """
+        r_part te_rain
+        {
+            count 1; type texturedspark; stretchfactor -40; scale 2
+            cliptype weather.splash; clipbounce 100; clipcount 6
+        }
+        r_part weather.splash
+        {
+            count 2
+        }
+        r_part t_rocket
+        {
+            emit te_rain; emitinterval 0.5
+        }
+        """, palette())
+    assert complaints == [] && book.find("te_rain") == .None
+    let .Some(rain) = book.find("FTE_weather.te_rain") else { assert false }
+    let .Some(splash) = book.find("weather.splash") else { assert false }
+    let burst = bursts_of(book, "fte_weather.te_rain")[0]
+    assert burst.form == .Streak(Length { always: 40.0 }) && burst.look.size == Span.only(1.0)
+    assert burst.motion.wall == .Becomes(Impact { effect: splash, amount: 3.0, speed: 100.0 })
+    let trail = bursts_of(book, "fte_weather.tr_rocket")[0]
+    assert trail.leaves == .Some(Leaving { effect: rain, pace: .Now(0.0, Span.only(0.5)) })
+}
+
+test "what happens at a wall depends on whose name is there" {
+    assert one("clipbounce 0").motion.wall == .Passes
+    assert one("clipbounce -1").motion.wall == .Ends
+    assert one("cliptype one\nclipbounce 0").motion.wall == .Rests
+    assert one("cliptype one").motion.wall == .Bounces(0.8)
+}
+
+/// One with two stages, which says how to go through them.
+priv fn staged(mode: str) -> Book {
+    let lines = "die 2\nscale 4\nalpha 1\nrampmode $mode\nramp 255 0 0 0.5 8\nramp 0 0 0 0.25 4"
+    let (book, complaints) = read("r_part one\n{\n$lines\n}\n")
+    assert complaints == []
+    book
+}
+
+test "stages take the place of all else, or add to it" {
+    let steps = staged("nearest")
+    let look = steps.effects[0].bursts[0].look.clone()
+    assert look.course == .Steps(Range { count: 2 }) && look.strength == Span.only(0.0) && look.fading == 0.0
+    assert [s.strength for s in steps.stages] == [0.5f32, 0.25]
+    let slides = staged("lerp")
+    assert [s.strength for s in slides.stages] == [0.5f32, 0.25, 0.25]
+    // A second for each, in which that much goes.
+    let adds = staged("delta")
+    assert [s.strength for s in adds.stages] == [0.0f32, -0.5, -0.75]
+    assert adds.effects[0].bursts[0].look.strength == Span.only(1.0)
+}
+
+test "colours of the palette, and those from 256 on are half as solid" {
+    let (book, _) = read("r_part one\n{\ncolorindex 255 2\n}\nr_part two\n{\ncolorindex 256\n}\n")
+    let look = book.effects[0].bursts[0].look.clone()
+    assert look.one_of == .Some(Range { count: 2 }) && look.strength.low == 1.0
+    assert book.colours == [[0.0f32, 1.0, 0.0], [1.0, 0.0, 0.0], [1.0, 0.0, 0.0]]
+    assert book.effects[1].bursts[0].look.strength.low == 0.5
+}
+
+test "pictures that are next to each other go on in the next row" {
+    let (book, _) = read("""
+        r_part one
+        {
+            texture sheet.tga; tcoords 64 0 128 64 128 3 0.5
+        }
+        r_part two
+        {
+            atlas 2 1 1; texture sheet
+        }
+        """)
+    let cells = book.effects[0].bursts[0].cells
+    assert cells == Range { first: 256, count: 3 } && book.cells[256].file == "sheet"
+    assert book.cells[256].area == [0.5f32, 0.0, 1.0, 0.5] && book.cells[257].area == [0.0f32, 0.5, 0.5, 1.0]
+    assert book.effects[1].bursts[0].cells == Range { first: 256, count: 1 }
+}
+
+test "what a file has wrong is said once, and the rest counts" {
+    let (book, complaints) = read("""
+        set r_x 1
+        r_part one
+        {
+            count 1; colour 3
+            colour 4; type cube
+            shader
+            {
+                {
+                    map x
+                }
+            }
+            die 1
+        }
+        r_part two
+        r_part three
+        {
+            count 1
+        """)
+    assert complaints == [
+        "line 1: nothing here knows \"set\"", "line 4: nothing here knows \"colour\""
+        "line 5: nothing here knows \"cube\"", "line 14: this name has no block"
+        "line 17: the block of \"three\" has no end"
+    ]
+    assert book.effects[0].bursts[0].look.seconds.high == 1.0
+    assert book.find("two") == .None && book.find("three").is_some()
+}

@@ -21,6 +21,9 @@ struct Arc {
     pub is_wet: bool = false
     /// Straight out of the wall that it lies on, or zero.
     pub under: vec.Vec3 = vec.ZERO
+    /// When it changes its way of its own accord, and what decides where to.
+    pub sways: f64 = NEVER
+    pub seed: u64 = 0
 }
 
 @derive(Copy)
@@ -31,8 +34,14 @@ enum Turn {
     Bounces(vec.Vec3)
     /// It comes into the water, or out of it.
     Surfaces
+    Sways
+    /// It stays where it is, whatever pulls at it.
+    Rests
     Ends
 }
+
+/// Later than any game.
+const NEVER: f64 = 1e18
 
 /// How far ahead a particle looks, in seconds. Under gravity, a way this short bends by a quarter of a unit.
 priv const LOOK: f32 = 0.05
@@ -44,15 +53,14 @@ priv const SHORTEST: f32 = 0.005
 /// How far it stays off a wall, in units.
 priv const OFF: f32 = 0.03125
 
-/// Slower than that, a spark can't be seen, and it goes out.
-priv const SLOWEST: f32 = 0.17
-
-/// What pulls it along: how much faster it gets in a second, on each axis, and how much slower for its speed.
-priv fn Arc.forces(a: Arc, motion: effects.Motion) -> (vec.Vec3, f32) {
+/// What pulls it along: how much faster it gets in a second, on each axis, and how much slower for its speed. The
+/// latter is one number for both axes of the ground, and one for up and down.
+priv fn Arc.forces(a: Arc, motion: effects.Motion) -> (vec.Vec3, [f32; 2]) {
+    if a.then is .Rests { return (vec.ZERO, [0.0; 2]) }
     let (gravity, drag) = if a.is_wet && motion.in_water is .Some(current) {
-        (current.gravity, current.drag)
+        (current.gravity, [current.drag; 2])
     } else {
-        (motion.gravity, motion.drag)
+        (motion.gravity, [motion.drag, motion.drag_upright ?? motion.drag])
     }
     let pull = vec.vec3(0.0, 0.0, -gravity)
     // A wall below holds it. On a slope it slides.
@@ -72,30 +80,42 @@ fn Arc.age_at(a: Arc, time: f64) -> f32 { std.f32.min((time - a.began).to_f32(),
 /// Where it is after so many seconds on this arc.
 fn Arc.place(a: Arc, motion: effects.Motion, age: f32) -> vec.Vec3 {
     let (pull, drag) = a.forces(motion)
-    a.start.add(a.velocity.scale(reach(-drag, age))).add(pull.scale(fall(-drag, age)))
+    a.start.add(a.velocity.times(on_axes(reach(-drag[0], age), reach(-drag[1], age)))).add(
+        pull.times(on_axes(fall(-drag[0], age), fall(-drag[1], age)))
+    )
 }
 
 /// How fast it is by then, and which way it goes.
 fn Arc.velocity_at(a: Arc, motion: effects.Motion, age: f32) -> vec.Vec3 {
     let (pull, drag) = a.forces(motion)
-    a.velocity.scale(std.f32.exp(-drag * age)).add(pull.scale(reach(-drag, age)))
+    a.velocity.times(on_axes(std.f32.exp(-drag[0] * age), std.f32.exp(-drag[1] * age))).add(
+        pull.times(on_axes(reach(-drag[0], age), reach(-drag[1], age)))
+    )
 }
+
+priv fn on_axes(aside: f32, upright: f32) -> vec.Vec3 { vec.vec3(aside, aside, upright) }
 
 fn Arc.size_at(a: Arc, burst: effects.Burst, age: f32) -> f32 {
     let spreading = if a.is_wet && burst.motion.in_water is .Some(current) { current.growth } else { 0.0 }
     a.size + (burst.look.growth + spreading) * age
 }
 
-/// Whether it has to look where it goes.
-fn needs_eyes(motion: effects.Motion) -> bool {
-    motion.wall != .Passes || motion.home != .Anywhere || motion.in_water.is_some()
+/// Whether it has to look where it goes, or goes on in short arcs for another reason. A beam doesn't: it has two ends.
+fn needs_eyes(burst: effects.Burst) -> bool {
+    let has_trail = burst.leaves is .Some(leaving) && leaving.pace == .AllAlong
+    burst.form != .Beam && (burst.motion.is_eventful() || has_trail)
+}
+
+priv fn effects.Motion.is_eventful(m: effects.Motion) -> bool {
+    m.wall != .Passes || m.home != .Anywhere || m.in_water.is_some() || m.sway.is_some()
 }
 
 /// Finds out what comes next, and when.
 fn Arc.look_ahead<S: Surroundings>(mut a: Arc, motion: effects.Motion, around: S) {
-    let to = a.place(motion, LOOK)
-    a.lasts = LOOK
-    a.then = .GoesOn
+    let until_sway = (a.sways - a.began).to_f32()
+    a.lasts = std.f32.min(LOOK, std.f32.max(until_sway, 0.0))
+    a.then = if until_sway <= LOOK { .Sways } else { .GoesOn }
+    let to = a.place(motion, a.lasts)
     if motion.wall != .Passes && around.wall(a.start, to) is .Some(hit) {
         if hit.normal.is_zero() {
             // Whatever is inside of a wall has no way out of it.
@@ -129,27 +149,38 @@ priv fn Arc.last(a: Arc, motion: effects.Motion, stays: vec.Vec3 -> bool) -> f32
 
 /// The arc after this one. There's none if the particle ends there.
 fn Arc.next<S: Surroundings>(a: Arc, burst: effects.Burst, around: S) -> Option<Arc> {
-    let (motion, age) = (burst.motion, a.lasts)
+    let age = a.lasts
     let next = Arc {
-        start: a.place(motion, age), velocity: a.velocity_at(motion, age), size: a.size_at(burst, age)
+        start: a.place(burst.motion, age), velocity: a.velocity_at(burst.motion, age), size: a.size_at(burst, age)
         began: a.ends(), ..a
     }
     match a.then {
-        .Ends => return .None
+        .Ends | .Rests => return .None
         .Surfaces => {
             next.is_wet = !a.is_wet
             if !burst.motion.home.has(next.is_wet) { return .None }
         }
         .Bounces(normal) => {
-            let .Bounces(bounce) = motion.wall else { return .None }
-            next.meet(normal, bounce, motion)
+            if burst.motion.wall == .Rests {
+                // Nothing moves it any more.
+                return .Some(Arc { velocity: vec.ZERO, lasts: effects.FOREVER, then: .Rests, ..next })
+            }
+            let .Bounces(bounce) = burst.motion.wall else { return .None }
+            next.meet(normal, bounce, burst.motion)
+        }
+        .Sways => if burst.motion.sway is .Some(sway) {
+            let luck = std.rand.seeded(a.seed)
+            let push = vec.vec3(luck.range_f32(-1.0, 1.0), luck.range_f32(-1.0, 1.0), 0.0).scale(sway.push)
+            next.velocity = next.velocity.times(on_axes(sway.kept, 1.0)).add(push)
+            next.sways = next.began + sway.every.at(luck.unit_f32()).to_f64()
+            next.seed = luck.next()
         }
         .GoesOn => if !a.under.is_zero() && around.wall(next.start, next.start.sub(a.under)) is .None {
             next.under = vec.ZERO
         }
     }
-    if burst.form is .Streak && next.velocity.length() < SLOWEST { return .None }
-    next.look_ahead(motion, around)
+    if next.velocity.length() < burst.motion.slowest { return .None }
+    next.look_ahead(burst.motion, around)
     .Some(next)
 }
 
