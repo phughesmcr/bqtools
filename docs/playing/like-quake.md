@@ -17,6 +17,7 @@ A monster, a weapon or a trap does what the game's own program says, as in 1996.
 | Explosions, blood and trails | Fire, smoke and drops | Dots, and the fireball of Quake | `cl_particles_quake` |
 | Dots | Glow and fade | Are plain | `r_particles` |
 | Shots, explosions and blood | Leave marks on walls | Leave none | `cl_decals` |
+| The light of rockets and explosions | Stops at walls, and throws shadows | Goes through walls | `r_dynamic_shadows` |
 | After a death | You go on from the last save | You begin the level again | `sv_autoload` |
 
 Your own values of these settings wait while it's on. They count again after `classic 0`.

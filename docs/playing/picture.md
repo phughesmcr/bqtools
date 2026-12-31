@@ -49,9 +49,10 @@ The settings for what you see. The menu has most of them under **Options**. The 
 | Setting | Default | |
 |---|---|---|
 | `r_dynamic` | 1 | Whether shots, rockets and explosions light up what's around them |
+| `r_dynamic_shadows` | 4 | How many of those lights throw shadows at once, up to 4. The others stop at walls. With 1 all of them only do that, and with 0 they go through walls as in Quake. If the processor draws, it's 2 at most, and only walls and doors throw shadows. It's 2 [in a browser](browser.md) |
 | `r_flatlightstyles` | 0 | 1 keeps a level's lamps from flickering, each as bright as it is on average. In the menu it's **Flickering lamps** |
 | `gl_flashblend` | 0 | 1 shows those lights as balls instead, as the first GLQuake did |
-| `r_shadows` | 0 | How dark the shadow under a monster or an item is, from 0 to 1 |
+| `r_shadows` | 0 | How dark the round shadow under a monster or an item is, from 0 to 1. It's there without any light nearby |
 | `r_noshadow_list` | bolts and lasers | Models without one, with commas between their names |
 | `cl_particles_quake` | 0 | 1 shows explosions, shots, blood and trails as dots, as Quake did, and 0 as fire, smoke, sparks and drops. A mod's own effects stay as they are. In the menu it's **Fire and blood** |
 | `r_particles` | 1 | How dots look: 1 has them glow, streak and fade, 2 makes them plain as in Quake, and 0 leaves out dots, fire, smoke and a mod's effects. In the menu it's **Sparks and dots** |

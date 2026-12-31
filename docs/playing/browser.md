@@ -67,6 +67,7 @@ With Horde in it, the page takes some 210 MB of memory, and its models and pictu
 - **No games with others.** A page can't open the sockets that Quake's servers use. Several players can't share the screen yet either.
 - **One core** for all but the pictures. The page stands still while a large level loads.
 - **Lockdown Mode.** Safari has no WebAssembly then, so the page says so and nothing starts. The settings for the website can leave it out of that mode.
+- **Shadows of two lights** at once, and not of four, as each takes a while. `r_dynamic_shadows 4` has as many as in bqplay.
 - **English texts**, unless you set `lang`, as nothing tells the page which language the browser has.
 
 We tried it in Chrome 159 on a Mac, by scripts: Horde, LibreQuake, Quake, a mission pack, the demos of Hexen II and Quake II, and a level for Half-Life. In WebKit 27.2, which Safari is made with, Horde began and showed its level, and in Safari of a simulated iPhone 17 it played by made-up fingers. Nobody has tried it in Firefox, on a real phone, or with a real gamepad.

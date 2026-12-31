@@ -72,8 +72,10 @@ A `World` and a `Scene` don't say how they get drawn. `Renderer.list` fills a `L
 In Quake, the light of an explosion shines through walls. `Scene.shadows` says whether it does here:
 
 - `.None`: as in Quake.
-- `.Walls`: a light only gets to what can be seen from where it is, by the level's visibility table. That costs next to nothing. `Renderer.draw` does it, and so does whoever draws a `Listing`.
+- `.Walls`: a light only gets to what can be seen from where it is, by the level's visibility table. That costs next to nothing.
 - `.All(room)`: some lights cast shadows too. The others stop at walls.
+
+Whoever draws a `Listing` can do all of it. `Renderer.draw`, which has only the processor, does less: at most two lights cast shadows, and only the level and its doors are in their way. It follows a line to the light from each place between four samples of a wall's light, so those shadows are as soft as the level's own.
 
 `Renderer.list_shadows` fills a `ShadowListing` for the lights that cast shadows. It needs no graphics card, so tests can ask whether it's right.
 
@@ -290,7 +292,7 @@ let blast = render.DynamicLight { place, radius: 350.0, colour: [4.0, 2.0, 0.5] 
 renderer.draw(world, render.Scene { camera, time, lights: [blast] }, mut picture)
 ```
 
-As in Quake, a wall doesn't stop this light, so a rocket can light up a bit of the next room. With `shadows: .Walls` in the scene, a wall does.
+As in Quake, a wall doesn't stop this light, so a rocket can light up a bit of the next room. With `shadows: .Walls` in the scene, a wall does, and there are [shadows](#shadows-of-moving-lights) too.
 
 ## Differences
 
@@ -311,7 +313,7 @@ In pictures of the same place from FTEQW, with `gl_texturemode nn` and `gl_specu
 - **A bright wall lights the monsters in front of it.** In FTEQW they are dark there if the floor is, unless the level has a light grid.
 - **Light from a `.lux`** shines on a monster from its true side, and from the walls around it too. FTEQW goes by the floor alone, and takes the ways along its texture for ways in the level. With a light grid, all of its light comes from the same way.
 - **With a light grid**, a monster is darker on the side away from the light than FTEQW makes it: that has down to a seventh of what the bright side gets, and in FTEQW a third. The way to the light is also where the grid gets brighter.
-- **The light of an explosion** is round and gets weaker all the way to its end, casts no shadows, and only falls on the side of a wall that faces it. In FTEQW it has shadows, unless `r_shadow_realtime_dlight` is 0.
+- **The light of an explosion** is round and gets weaker all the way to its end, and only falls on the side of a wall that faces it. Where it has no shadows, `shadows: .Walls` keeps it from going through walls. FTEQW has it without shadows if `r_shadow_realtime_dlight` is 0, and then it goes through them.
 - **A particle in view always has a pixel.** In a small picture, FTEQW's can vanish.
 - **Particles can be soft and glow.** Quake's are squares, and FTEQW's are flat and round, or whatever a script says.
 - **A sprite that is rolled** is turned by as many degrees as its angle says. FTEQW takes the degrees for radians, and Quake didn't.
