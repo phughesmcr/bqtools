@@ -226,10 +226,10 @@ renderer.draw(world, render.Scene { camera, time, specks: [spark] }, mut picture
 
 With `is_soft`, a particle has a soft edge and is drawn out along its `tail`. If its colour is as bright as fire, it glows, brightest in its middle. Blood and dust stay dull.
 
-A sheet is a triangle that a program made, such as a piece of a beam or a trail, or two of them if it has a `fourth` corner. A film is its picture, whose texels each say how much they hide. `overlay` says whether its colours cover those behind it, are added to them or taken out of them. Nothing lights a sheet:
+A sheet is a triangle that a program made, such as a piece of a beam or a trail, or two of them if it has a `fourth` corner. A film is its picture, whose texels each say how much they hide. `overlay` says whether its colours cover those behind it, are added to them or taken out of them. Nothing lights a sheet. `add_smooth_film` is for smoke and the like, and `add_film` for a picture that is to show its texels:
 
 ```text
-let smoke = world.add_film(64, 64, texels)
+let smoke = world.add_smooth_film(64, 64, texels)
 let sheet = render.Sheet { corners, film: .Some(smoke) }
 renderer.draw(world, render.Scene { camera, time, sheets: [sheet] }, mut picture)
 ```

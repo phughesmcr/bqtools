@@ -13,6 +13,8 @@ pub struct Film {
     /// smaller ones.
     pub texels: Vec<u32>
     pub mips: [Mip; 8]
+    /// Whether a pixel blends the four texels around it, or only shows the nearest.
+    pub is_smooth: bool = false
 }
 
 /// Adds a picture that sheets can have, and returns its number. One that has fewer texels than it should is white.
@@ -22,10 +24,18 @@ pub fn World.add_film(mut w: World, width: u32, height: u32, texels: [u32]) -> u
     w.films.len().to_u32() - 1
 }
 
-/// Puts another picture in the place of one that no sheet is to have any more.
+/// The same for a picture that is smooth however large it gets, such as that of smoke.
+pub fn World.add_smooth_film(mut w: World, width: u32, height: u32, texels: [u32]) -> u32 {
+    let number = w.add_film(width, height, texels)
+    w.films[number.to_u64()].is_smooth = true
+    number
+}
+
+/// Puts another picture in the place of one that no sheet is to have any more. It's smooth if that was.
 pub fn World.set_film(mut w: World, number: u32, width: u32, height: u32, texels: [u32]) {
     if number.to_u64() >= w.films.len() { return }
-    w.films[number.to_u64()] = Film.new(width, height, texels)
+    let is_smooth = w.films[number.to_u64()].is_smooth
+    w.films[number.to_u64()] = Film { is_smooth, ..Film.new(width, height, texels) }
     w.films_turn += 1
 }
 
@@ -91,6 +101,48 @@ priv fn Film.eight_at(
         texels[i] = f.texels[mip.start + at.to_u64()]
     }
     std.simd.u32x8.from_array(texels)
+}
+
+/// The same, but each is a blend of the four texels around it, in which one counts as much as it hides.
+@inline
+priv fn Film.eight_between(
+    f: Film, surface: Surface, nearness: simd<f32, 8>, s: simd<f32, 8>, t: simd<f32, 8>
+) -> simd<u32, 8> {
+    let near = std.simd.f32x8.to_array(nearness)
+    let (size, last) = (surface.mip(near[0].to_f64()), surface.mip(near[EIGHT - 1].to_f64()))
+    let (across, down) = (s - floors(s), t - floors(t))
+    let first = f.size_between(f.mips[size], across, down)
+    if size == last { return first }
+    let has_first = [false; 8]
+    for i in 0..EIGHT { has_first[i] = surface.mip(near[i].to_f64()) == size }
+    std.simd.u32x8.select(std.simd.boolx8.from_array(has_first), first, f.size_between(f.mips[last], across, down))
+}
+
+/// What one size of a film has between the texels at eight places, which are parts of the whole picture.
+@inline
+priv fn Film.size_between(f: Film, mip: Mip, across: simd<f32, 8>, down: simd<f32, 8>) -> simd<u32, 8> {
+    let own = f.texels.view_of()[mip.start..]
+    let (.Some(column), .Some(line)) = (
+        Pairs.around(across * eights(mip.width.to_f32()), mip.width, .Repeats),
+        Pairs.around(down * eights(mip.height.to_f32()), mip.height, .Repeats)
+    ) else { return wholes(0) }
+    let (above, below) = (line.first * wholes(mip.width), line.second * wholes(mip.width))
+    let texels = [
+        eight_of_these(own, above + column.first), eight_of_these(own, above + column.second)
+        eight_of_these(own, below + column.first), eight_of_these(own, below + column.second)
+    ]
+    let one = eights(1.0)
+    let hides = [
+        (one - line.share) * (one - column.share) * part(texels[0], 24)
+        (one - line.share) * column.share * part(texels[1], 24)
+        line.share * (one - column.share) * part(texels[2], 24)
+        line.share * column.share * part(texels[3], 24)
+    ]
+    let all = hides[0] + hides[1] + hides[2] + hides[3]
+    // Where nothing hides anything, the colours don't matter.
+    let whole = one / std.simd.f32x8.max(all, eights(1.0 / 255.0))
+    shown(mixed(texels, hides, 0) * whole) | shown(mixed(texels, hides, 8) * whole) << wholes(8)
+        | shown(mixed(texels, hides, 16) * whole) << wholes(16) | shown(all) << wholes(24)
 }
 
 /// What a sheet looks like at each pixel. Red, green, blue and its strength change evenly over it, and are divided by
@@ -226,9 +278,12 @@ priv fn fill_sheet(f: Filling, world: World, dye: Dye, mut to: [Eight]) {
             if dye.film is .Some(film) {
                 let own = world.films[film.to_u64()]
                 let (s, t) = surface.texels(patch)
-                texels = own.eight_at(
-                    surface, near, s * eights(1.0 / own.width.to_f32()), t * eights(1.0 / own.height.to_f32())
-                )
+                let (across, down) = (s * eights(1.0 / own.width.to_f32()), t * eights(1.0 / own.height.to_f32()))
+                texels = if own.is_smooth {
+                    own.eight_between(surface, near, across, down)
+                } else {
+                    own.eight_at(surface, near, across, down)
+                }
                 strength = strength * part(texels, 24) * eights(1.0 / 255.0)
             }
             // Much of a round picture is its clear corners.
