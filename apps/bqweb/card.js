@@ -5,13 +5,20 @@
 const [STEPS, FRESH, CORNERS, UNIFORMS, BLOCKERS] = [0, 1, 2, 3, 4];
 
 /// How many numbers a `glcommon.Step` has, how many texels its textures have in a line, and the most groups of four numbers that a shader takes.
-const PER_STEP = 17;
+const PER_STEP = 20;
 const ACROSS = 2048;
 const MAX_FOURS = 32;
 
 /// The numbers of a `drawcalls.Ink` and a `drawcalls.Depth` that do something of their own.
 const [BLENDED, ADDED, TAKEN, UNSEEN] = [1, 2, 3, 4];
 const [HIDES, EMPTIES] = [0, 3];
+
+/// How many of the last programs finish a picture.
+const FINISHERS = 3;
+
+/// The most smaller pictures in which light spreads: `drawcalls.MAX_HALOS`. The first has a quarter of the picture's width and height, and each of
+/// the others half of that before it.
+const HALOS = 6;
 
 /// How long filling the card may keep the page from answering, in milliseconds.
 const FILLING = 25;
@@ -39,12 +46,13 @@ export class Card {
         this.paintLines = this.linesThere = 0;
         this.corners = gl.createBuffer();
         this.size = {};
+        this.boards = [];
         this.tests = [gl.GREATER, gl.GEQUAL, gl.GREATER, gl.ALWAYS];
-        // What the colour that's drawn is multiplied with, and that before it. The others don't blend.
+        // What the colour that's drawn is multiplied with, and that before it. Then the same for how much it shines. The others don't blend.
         this.factors = {
-            [BLENDED]: [gl.ONE, gl.ONE_MINUS_SRC_ALPHA],
-            [ADDED]: [gl.ONE, gl.ONE],
-            [TAKEN]: [gl.ZERO, gl.ONE_MINUS_SRC_COLOR],
+            [BLENDED]: [gl.ONE, gl.ONE_MINUS_SRC_ALPHA, gl.CONSTANT_ALPHA, gl.ONE_MINUS_SRC_ALPHA],
+            [ADDED]: [gl.ONE, gl.ONE, gl.CONSTANT_ALPHA, gl.ONE],
+            [TAKEN]: [gl.ZERO, gl.ONE_MINUS_SRC_COLOR, gl.ZERO, gl.ONE],
         };
         [this.mostLines, this.mostSamples] = [gl.MAX_TEXTURE_SIZE, gl.MAX_SAMPLES].map(name => gl.getParameter(name));
     }
@@ -88,7 +96,7 @@ export class Card {
         }
         for (const shader of shaders) gl.deleteShader(shader);
         gl.useProgram(program);
-        for (const [unit, name] of ["world", "fresh", "canvas", "paint", "shadows"].entries()) gl.uniform1i(gl.getUniformLocation(program, name), unit);
+        for (const [unit, name] of ["world", "fresh", "canvas", "paint", "shadows", "halo"].entries()) gl.uniform1i(gl.getUniformLocation(program, name), unit);
         return { program, places: ["frame", "eye", "pose"].map(name => gl.getUniformLocation(program, name)) };
     }
 
@@ -116,16 +124,17 @@ export class Card {
         gl.disable(gl.SCISSOR_TEST);
         gl.colorMask(true, true, true, true);
         gl.depthMask(true);
-        gl.clearColor(0, 0, 0, 1);
+        // At first, nothing in it shines.
+        gl.clearColor(0, 0, 0, 0);
         gl.clearDepth(0);
         gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
         gl.enable(gl.SCISSOR_TEST);
         let hasTurned = false;
-        this.takeAll(game.list(STEPS, words => words.slice()), uniforms, number => {
-            // The program with the last number gives a part of the picture its tone.
-            if (hasTurned || number !== this.programs.length - 1) return;
-            this.turn();
+        this.takeAll(game.list(STEPS, words => words.slice()), uniforms, step => {
+            if (step[0] < this.programs.length - FINISHERS) return;
+            if (!hasTurned) this.turn();
             hasTurned = true;
+            this.aim(step);
         });
     }
 
@@ -160,24 +169,26 @@ export class Card {
         if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) throw new Error("the graphics card has no room for it");
     }
 
-    /// Takes steps, one after the other. `before` gets the number of each one's program first.
+    /// Takes steps, one after the other. `before` gets each one first.
     takeAll(steps, uniforms, before = () => {}) {
         const parts = new Float32Array(steps.buffer);
         for (let at = 0; at < steps.length; at += PER_STEP) {
-            before(steps[at]);
-            this.take(steps.subarray(at, at + PER_STEP), parts.subarray(at, at + PER_STEP), uniforms);
+            const step = steps.subarray(at, at + PER_STEP);
+            before(step);
+            this.take(step, parts.subarray(at, at + PER_STEP), uniforms);
         }
     }
 
     /// Takes one step.
-    take([number, ink, depth, , , isListed, first, count, left, top, width, height, across, down, ...starts], [, , , push, nearest], uniforms) {
+    take([number, ink, depth, , , , isListed, first, count, left, top, width, height, across, down, , , ...starts], [, , , push, nearest, glow], uniforms) {
         const gl = this.gl;
         const { program, places } = this.programs[number];
         gl.useProgram(program);
         const factors = this.factors[ink];
         if (factors) {
             gl.enable(gl.BLEND);
-            gl.blendFuncSeparate(...factors, gl.ZERO, gl.ONE);
+            gl.blendColor(0, 0, 0, glow);
+            gl.blendFuncSeparate(...factors);
         } else {
             gl.disable(gl.BLEND);
         }
@@ -195,7 +206,7 @@ export class Card {
         if (isListed) gl.drawElements(gl.TRIANGLES, count, gl.UNSIGNED_INT, first * 4); else gl.drawArrays(gl.TRIANGLES, first, count);
     }
 
-    /// From now on it reads what it has drawn, and draws in the canvas.
+    /// From now on it reads what it has drawn.
     turn() {
         const gl = this.gl;
         const { width, height, samples } = this.size;
@@ -207,10 +218,21 @@ export class Card {
             gl.blitFramebuffer(0, 0, width, height, 0, 0, width, height, gl.COLOR_BUFFER_BIT, gl.NEAREST);
             gl.enable(gl.SCISSOR_TEST);
         }
-        gl.bindFramebuffer(gl.FRAMEBUFFER, null);
         gl.disable(gl.DEPTH_TEST);
         gl.activeTexture(gl.TEXTURE2);
         gl.bindTexture(gl.TEXTURE_2D, this.whole.colours);
+        gl.activeTexture(gl.TEXTURE5);
+    }
+
+    /// Has one of the steps that finish the picture draw in the canvas, or in one of the smaller pictures in which light spreads. It reads
+    /// another of those. Those have numbers from 1 on.
+    aim([, ink, , , , , , , , , , , , , , to, from]) {
+        const gl = this.gl;
+        gl.bindFramebuffer(gl.FRAMEBUFFER, to === 0 ? null : this.halos[to - 1].board);
+        // It draws over all that counts there, so the card needn't get what was there before.
+        if (to !== 0 && !this.factors[ink]) gl.invalidateFramebuffer(gl.FRAMEBUFFER, [gl.COLOR_ATTACHMENT0]);
+        // A shader may not lack a texture, even if it leaves it alone.
+        gl.bindTexture(gl.TEXTURE_2D, from === 0 ? this.whole.colours : this.halos[from - 1].colours);
     }
 
     /// Copies the texels that the card lacks for the next picture, but not for long. It returns whether that was all. With `helpers`, they
@@ -309,22 +331,23 @@ export class Card {
         let samples = 1;
         while (samples * 2 <= Math.min(wanted, this.mostSamples)) samples *= 2;
         if (width === this.size.width && height === this.size.height && samples === this.size.samples) return;
-        for (const { board, colours, stores } of new Set([this.drawn, this.whole].filter(one => one))) {
+        for (const { board, colours, stores } of this.boards) {
             gl.deleteFramebuffer(board);
             gl.deleteTexture(colours);
             for (const store of stores) gl.deleteRenderbuffer(store);
         }
-        this.drawn = this.whole = undefined;
+        this.boards = [];
         Object.assign(this.canvas, { width, height });
         // A browser can make a canvas smaller than it was asked to.
         if (gl.drawingBufferWidth !== width || gl.drawingBufferHeight !== height) throw new Error("the graphics card has no room for it");
         this.whole = this.board(width, height, 1, samples === 1);
         this.drawn = samples === 1 ? this.whole : this.board(width, height, samples, true);
+        this.halos = Array.from({ length: HALOS }, (_, i) => this.board(Math.ceil(width / (4 << i)), Math.ceil(height / (4 << i)), 1, false, true));
         this.size = { width, height, samples };
     }
 
     /// Something to draw on. Its colours are a texture, or if its pixels have several samples, a store, which no shader can read.
-    board(width, height, samples, hasDepths) {
+    board(width, height, samples, hasDepths, isHalo = false) {
         const gl = this.gl;
         const made = { board: gl.createFramebuffer(), colours: null, stores: [] };
         gl.bindFramebuffer(gl.FRAMEBUFFER, made.board);
@@ -341,11 +364,13 @@ export class Card {
         } else {
             gl.activeTexture(gl.TEXTURE2);
             made.colours = this.texture();
-            gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, width, height, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+            gl.texImage2D(gl.TEXTURE_2D, 0, isHalo ? gl.SRGB8_ALPHA8 : gl.RGBA8, width, height, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+            if (isHalo) for (const size of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.texParameteri(gl.TEXTURE_2D, size, gl.LINEAR);
             gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, made.colours, 0);
         }
         if (hasDepths) store(gl.DEPTH_ATTACHMENT, gl.DEPTH_COMPONENT32F);
         if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) throw new Error("the graphics card has no room for it");
+        this.boards.push(made);
         return made;
     }
 }
