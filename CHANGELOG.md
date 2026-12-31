@@ -15,9 +15,9 @@ Explosions, shots and blood have a new look, rockets throw shadows, and fire and
 - Mods show their own explosions, smoke and sparks, as DarkPlaces and FTEQW do. They describe them in `effectinfo.txt` or in `particles/NAME.cfg`, and Arcane Dimensions is one of them. Quake's light stays with a rocket or an explosion whose effect brings none. On a server of FTEQW's you see those that the server's program lets go off, but not what things leave behind them.
 - A mod whose folder has nothing but effects is in the menu, and `-game` takes it.
 - Horde has explosions of its own, with sparks, smoke and stains. Its boilers burst with steam, and what you pick up gleams. The web page has all of that too.
-- In Horde, the light of a rocket or grenade also falls on the wall or the floor that it hit. That stayed as it was, and looked dark beside all the rest.
-- [`classic 1`](docs/playing/like-quake.md) also brings back Quake's plain dots, its fireball and light that goes through walls. Nothing leaves marks or glows then. It changed only how the game feels. With it, the picture is that of 0.1.3 with `r_particles 2`, which has the dots plain instead of glowing.
+- [`classic 1`](docs/playing/like-quake.md) also brings back Quake's plain dots, its fireball and light that goes through walls. Nothing leaves marks or glows then. It changed only how the game feels. With it, the picture is that of 0.1.3 with `r_particles 2`, which has the dots plain instead of glowing, but for two repairs below: the light of explosions right on a floor or a wall, and the splash of lava.
 - On a lift of somebody else's server, your feet stay on it. On one at 40 units a second, you sank in by 3.5 units on the way up and hung as far above it on the way down, and on one at 150 by up to 12.
+- An explosion right on a floor, a wall or a lift lights that too, as in Quake. It stayed dark under every grenade that went off on the floor, also in Horde.
 - Lava splashes when Chthon rises from it and when he dies, also for those who play over a network. That didn't show, as the splash begins just under the surface.
 - The game no longer stands still for good if you go to another level while it looks up the addresses of several servers.
 - A recording of a whole QuakeWorld game (`.mvd`) goes on after a gap, and also if it starts in the middle of a level.

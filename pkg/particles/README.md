@@ -42,7 +42,7 @@ cloud.each_light { lamp => … }
 cloud.take_marks { mark => … }                                           // what has come on walls since the last time
 ```
 
-`around` says where walls and water are: whoever has a level implements `Surroundings` for it. Each particle looks ahead in steps of a twentieth of a second of its own age, and only if its effect makes a difference between walls, water and air. So this doesn't depend on the frames either, and costs the same however many there are.
+`around` says where walls and water are: whoever has a level implements `Surroundings` for it. `light_place(place, around)` says where the light of an explosion there is best: 2 units off a wall that it's right on, as that would stay dark otherwise. The lights of a `Cloud` that go along with nothing are there already. Each particle looks ahead in steps of a twentieth of a second of its own age, and only if its effect makes a difference between walls, water and air. So this doesn't depend on the frames either, and costs the same however many there are.
 
 A thing that flies or burns has a `Wake`. It counts how far and how long the thing has gone, and the particles for each unit and each second are always the same ones.
 
