@@ -14,6 +14,9 @@ A monster, a weapon or a trap does what the game's own program says, as in 1996.
 | A shot of yours | Kicks the view smoothly | Kicks it at once | `v_gunkick` |
 | Models | Move smoothly | Go from pose to pose, ten times a second | `r_lerpmodels` |
 | Monsters | Walk smoothly | Go from step to step | `r_lerpmove` |
+| Explosions, blood and trails | Fire, smoke and drops | Dots, and the fireball of Quake | `cl_particles_quake` |
+| Dots | Glow and fade | Are plain | `r_particles` |
+| Shots, explosions and blood | Leave marks on walls | Leave none | `cl_decals` |
 | After a death | You go on from the last save | You begin the level again | `sv_autoload` |
 
 Your own values of these settings wait while it's on. They count again after `classic 0`.
@@ -24,7 +27,6 @@ The switch leaves these alone, as many who know Quake well want them this way:
 
 | Here | In Quake | To have that |
 |---|---|---|
-| Sparks and smoke glow and fade | Plain dots | `r_particles 2` |
 | You always run | You walk, and Shift runs | `cl_run 0` |
 | The mouse looks up and down | Only while you hold a key | `freelook 0` |
 | You can look almost straight up and down | 70 degrees up and 80 down | `cl_minpitch -70; cl_maxpitch 80` |

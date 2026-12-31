@@ -625,15 +625,15 @@ What is said about the settings of FTEQW and DarkPlaces is shortened from their 
 | `cl_beams_polygons` | - | - | - | `1` | - | use beam polygons instead of models |
 | `cl_beams_quakepositionhack` | - | - | - | `1` | - | makes your lightning gun appear to fire from your waist (as in Quake and QuakeWorld) |
 | `cl_deadbodyfilter` | `0` | - | - | - | `0` | Hide corpses |
-| `cl_decals` | - | - | - | `1` | - | enables decals (bullet holes, blood, etc) |
+| `cl_decals` | - | - | - | `1` | `1` | enables decals (bullet holes, blood, etc) |
 | `cl_decals_bias` | - | - | - | `0.125` | - | distance to bias decals from surface to prevent depth fighting |
-| `cl_decals_fadetime` | - | - | - | `1` | - | how long decals take to fade away |
-| `cl_decals_max` | - | - | - | `4096` | - | maximum number of decals allowed to exist in the world at once |
+| `cl_decals_fadetime` | - | - | - | `1` | `5` | how long decals take to fade away |
+| `cl_decals_max` | - | - | - | `4096` | `1024` | maximum number of decals allowed to exist in the world at once |
 | `cl_decals_models` | - | - | - | `0` | - | enables decals on animated models |
 | `cl_decals_newsystem_bloodsmears` | - | - | - | `1` | - | enable use of particle velocity as decal projection direction rather than surface normal |
 | `cl_decals_newsystem_immediatebloodstain` | - | - | - | `2` | - | 0: no on-spawn blood stains; 1 |
 | `cl_decals_newsystem_intensitymultiplier` | - | - | - | `2` | - | boosts intensity of decals (because the distance fade can make them hard to see otherwise) |
-| `cl_decals_time` | - | - | - | `20` | - | how long before decals start to fade away |
+| `cl_decals_time` | - | - | - | `20` | `60` | how long before decals start to fade away |
 | `cl_dlights_decaybrightness` | - | - | - | `1` | - | reduces brightness of light flashes over time |
 | `cl_dlights_decayradius` | - | - | - | `1` | - | reduces size of light flashes over time |
 | `cl_explosions_alpha_end` | - | - | - | `0` | - | end alpha of an explosion shell (just before it disappears) |
@@ -659,7 +659,7 @@ What is said about the settings of FTEQW and DarkPlaces is shortened from their 
 | `cl_particles_explosions_shell` | - | - | - | `0` | - | enables polygonal shell from explosions |
 | `cl_particles_explosions_sparks` | - | - | - | `1` | - | enables sparks from explosions |
 | `cl_particles_forcetraileffects` | - | - | - | `0` | - | force trails to be displayed even if a non-trail draw primitive was used (debug/compat feature) |
-| `cl_particles_quake` | - | - | - | `0` | - | 0: Fancy particles; 1 |
+| `cl_particles_quake` | - | - | - | `0` | `0` | 0: Fancy particles; 1 |
 | `cl_particles_quality` | - | - | - | `1` | - | multiplies number of particles |
 | `cl_particles_rain` | - | - | - | `1` | - | enables rain effects |
 | `cl_particles_size` | - | - | - | `1` | - | multiplies particle size |

@@ -31,6 +31,7 @@ A mod or a level that works with other tools and engines has to work here. Apart
 | [qw](../pkg/qw/README.md#differences) | QuakeWorld and FTEQW | A download doesn't hold up the next level |
 | [net](../pkg/net/README.md#differences) | Quake | It asks each neighbour at home, and doesn't broadcast |
 | [particles](../pkg/particles/README.md#differences) | FTEQW | A spark flies the same way at any number of frames a second, and glows |
+| [look](../pkg/look/README.md) | Quake | Explosions, shots and blood have pictures and leave marks. `classic 1` brings back the dots |
 | [bqlevel](reference/bqlevel.md#differences) | ericw-tools | A level stays in the formats of its game |
 | [bqpack](reference/bqpack.md#differences) | `fteqcc`, QPakMan | The same files always make the same archive |
 | [mapfile](../pkg/mapfile/README.md#differences) | ericw-tools | A slanted texture gets the nearest angle in Quake's format |

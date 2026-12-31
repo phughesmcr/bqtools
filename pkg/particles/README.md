@@ -39,6 +39,7 @@ cloud.advance(seconds, around)                                           // time
 cloud.follow(effect, mut wake, place, seconds, around)                   // a thing with an effect goes on
 cloud.each(eye) { sprite => … }                                          // four corners, a cell of the book, a colour
 cloud.each_light { lamp => … }
+cloud.take_marks { mark => … }                                           // what has come on walls since the last time
 ```
 
 `around` says where walls and water are: whoever has a level implements `Surroundings` for it. Each particle looks ahead in steps of a twentieth of a second of its own age, and only if its effect makes a difference between walls, water and air. So this doesn't depend on the frames either, and costs the same however many there are.
@@ -57,6 +58,5 @@ There can be 8192 of these at once too, besides the others.
 - **A mod's effects do the same at any speed.** DarkPlaces moves them in every frame, and has more of them come from a thing on a faster computer.
 - **Of an effect with a third of a particle, one comes in three calls on average.** DarkPlaces has it come in every third. An effect from FTEQW's files brings a whole one each time, as it does there.
 - **What lies on the floor stays there or slides.** In DarkPlaces it hops a little in every frame.
-- **An effect's marks on walls (`type decal`) don't show yet.**
 - **A particle can fade before it's gone.** `vigour` says how much of it is left. In Quake they are there in full until they vanish.
 - **Hexen II's snow keeps its size, falls straight, and is gone when it's down.** In the original its flakes sway, some are larger, and they lie on the floor for a moment.

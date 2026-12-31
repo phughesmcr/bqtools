@@ -28,7 +28,7 @@ provide { std.sys.Host, std.tasks.PoolTasks } {
 |---|---|
 | [stage](stage/stage.blood) | What stands where at any time: the eye, the hand, a camera behind the player, and how much of it all the player wants to see |
 | [scenery](scenery/scenery.blood) | What it looks like: textures and models, pictures that replace them, skins, the sky, and boxes for models that aren't there |
-| [effects](effects/actors.blood) | What moves by itself between two frames: monsters, beams, explosions, flashes, and the effects that a mod describes in files |
+| [effects](effects/actors.blood) | What moves by itself between two frames: monsters, beams, explosions, flashes, the effects that files describe, and the marks they leave on walls |
 | [hexen](hexen/effects.blood) | What only Hexen II has, such as rain, rubble and glowing hands |
 
 ## From one level to the next
@@ -44,6 +44,12 @@ A level reads `effectinfo.txt`, `maps/NAME_effectinfo.txt` and `particles/partic
 - An effect called `TE_EXPLOSION` or `TR_ROCKET` stands for Quake's own. If it has no light, Quake's stays.
 - The pictures are in the game under the name in the file, in `particles/` or in `textures/`. A soft white spot stands for one that isn't there.
 - A name that no file describes shows nothing, unless Quake has something for it. FTEQW shows white dust there.
+
+Quake's own effects are such a file too, in [look](../look/README.md). It counts for each name that the game's files don't have, and `DrawOptions.has_new_look` turns it off.
+
+## Marks on walls
+
+A scorch, a hole or a stain is cut out of the level once, when it comes, and kept in triangles. One on a door or a lift goes along with it, and is gone with it. The sky and water get none. At most four of about the same size stay in one place, and `MarkOptions` says how many there are in all and how long they stay.
 
 ## Differences
 

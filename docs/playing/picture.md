@@ -53,7 +53,11 @@ The settings for what you see. The menu has most of them under **Options**. The 
 | `gl_flashblend` | 0 | 1 shows those lights as balls instead, as the first GLQuake did |
 | `r_shadows` | 0 | How dark the shadow under a monster or an item is, from 0 to 1 |
 | `r_noshadow_list` | bolts and lasers | Models without one, with commas between their names |
-| `r_particles` | 1 | How sparks, blood, smoke and trails look: 1 has them glow, streak and fade, 2 makes them plain dots as in Quake, and 0 leaves them out. Only 0 changes the effects of a mod, which have pictures of their own |
+| `cl_particles_quake` | 0 | 1 shows explosions, shots, blood and trails as dots, as Quake did, and 0 as fire, smoke, sparks and drops. A mod's own effects stay as they are. In the menu it's **Fire and blood** |
+| `r_particles` | 1 | How dots look: 1 has them glow, streak and fade, 2 makes them plain as in Quake, and 0 leaves out dots, fire, smoke and a mod's effects. In the menu it's **Sparks and dots** |
+| `cl_decals` | 1 | Whether explosions, shots and blood leave marks on walls. 0 also takes away those that are there |
+| `cl_decals_max` | 1024 | How many marks there can be, up to 4096. The oldest goes for a new one |
+| `cl_decals_time`, `cl_decals_fadetime` | 60, 5 | After how many seconds a mark begins to fade, and how long that takes it |
 | `cl_deadbodyfilter` | 0 | 1 hides players who lie dead, and 2 also those who are falling |
 | `cl_gibfilter` | 0 | 1 hides what's left of players and monsters that were blown to pieces, but not a monster's head |
 | `r_lerpmodels` | 1 | Which models go smoothly from pose to pose. 1 leaves out the flash of a gun and the models of `r_nolerp_list`, 2 leaves out nothing, and with 0 none do, as in the first Quake. In the menu it's **Smooth movement**: on, full and off |
