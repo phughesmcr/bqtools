@@ -324,7 +324,7 @@ A number says how much there is to set, not how good an engine is. bqtools does 
 
 | | FTEQW | QSS | Ironwail | DarkPlaces | bqtools | |
 |---|---|---|---|---|---|---|
-| Player movement prediction | Yes | Off | No | Off | Yes | QSS `sv_nqplayerphysics 1` by default, so no prediction. bqtools: also on NQ servers without extensions, and in Hexen II between its own programs. DarkPlaces `cl_movement` 0 on DP servers; on for QW servers |
+| Player movement prediction | Yes | Off | No | Off | Yes | QSS `sv_nqplayerphysics 1` by default, so no prediction. bqtools: also on NQ servers without extensions, and in Hexen II between its own programs. Alone with a mod for Quake, only bqtools does it: FTEQW's `sv_nqplayerphysics auto` turns it off there. DarkPlaces `cl_movement` 0 on DP servers; on for QW servers |
 | `cl_nopred` | Yes | Yes | No | Yes | Yes | DarkPlaces: QW servers only |
 | Prediction of other players / extrapolation | Yes | No | No | No | Partial | FTEQW `cl_predict_players`, `cl_predict_extrapolate`. bqtools: at most 50 ms on after a lost packet |
 | Entity interpolation | Yes | Yes | Yes | Yes | Yes | `cl_nolerp`, but in bqtools `r_lerpmove`, which QSS and Ironwail have too |

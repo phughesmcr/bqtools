@@ -35,6 +35,7 @@ The switch leaves these alone, as many who know Quake well want them this way:
 | Here | In Quake | To have that |
 |---|---|---|
 | You always run | You walk, and Shift runs | `cl_run 0` |
+| A key moves you in the next picture | You move with the game's next frame, 72 times a second | `cl_nopred 1` |
 | The mouse looks up and down | Only while you hold a key | `freelook 0` |
 | You can look almost straight up and down | 70 degrees up and 80 down | `cl_minpitch -70; cl_maxpitch 80` |
 | Shots go where you look | They go up or down to a monster near your aim | `sv_aim 0.93` |

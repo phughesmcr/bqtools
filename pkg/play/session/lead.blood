@@ -1,0 +1,118 @@
+/// The player's own movement in a game on this machine, ahead of the game.
+///
+/// What the screen shows of the game is a frame old, since it moves evenly from one frame to the next. For one's own
+/// eyes that isn't needed. The server can tell where the player will be after its next frame, with what the keys say
+/// now, and that's where the eyes are on the way to. If the keys change before that frame, so does the way, and the next
+/// picture shows it.
+///
+/// The game knows nothing of this. If a frame ends elsewhere, the eyes go on to where that leads.
+namespace play
+
+/// Where the player's own eyes go before the game's next frame.
+struct Lead {
+    /// Where they were when the last frame came, and their way from there to the next.
+    priv from: scene.Pose
+    priv way: scene.Motion
+    priv began: f64
+    priv ends: f64
+    /// How far they were from that way when the keys last changed, and when that was.
+    priv late: vec.Vec3 = vec.ZERO
+    priv changed: f64 = 0.0
+    /// The body that they belong to by the next frame, and how high they are above its place.
+    priv body: movement.Body
+    priv eye_height: f32
+    /// What the player did when that was reckoned.
+    priv input: qcserver.Input
+    /// When the last picture came.
+    priv shown: f64
+}
+
+/// How long the eyes take to make up for a key that came in the middle of a frame, in seconds. The game takes it as if
+/// it had been down for all of the frame. In what's left of that, a jump would start at twice its speed.
+priv const MAKES_UP: f64 = 0.1
+
+/// How far they still are from their way.
+priv fn Lead.late_by(l: Lead, now: f64) -> vec.Vec3 {
+    l.late.scale(std.f64.clamp(1.0 - (now - l.changed) / MAKES_UP, 0.0, 1.0).to_f32())
+}
+
+/// Has the eyes go to where the player will be after the next frame, now that one has come that was due at `time`.
+fn Round.go_ahead(mut r: Round, time: f64) {
+    if r.elsewhere is .Some(_) || r.waits_for_body() || !r.has_level() { return r.seat.lead = .None }
+    // While the clock stands still, the eyes stay where they have got to.
+    if r.game.server.is_paused() { return }
+    let from: Option<scene.Pose> = if r.seat.lead is .Some(lead) { .Some(lead.way.at(time)) } else { .None }
+    let (frames, dt) = r.steps()
+    let next = (try r.lead_from(from, time, r.pace.next, frames, dt)).ok()
+    r.seat.lead = match r.seat.lead.take() {
+        .Some(last) => next.map { move lead => Lead {
+            late: last.late, changed: last.changed, shown: last.shown, ..lead
+        } }
+        .None => next
+    }
+}
+
+/// Has them go another way in the middle of a frame, from the last picture on, if the keys say something else by now.
+fn Round.turn_lead(mut r: Round) {
+    if !r.has_new_input() { return }
+    let .Some(last) = r.seat.lead.take() else { return }
+    let time = std.f64.max(last.shown, last.began)
+    let (frames, dt) = r.steps()
+    let .Ok(lead) = try r.lead_from(.Some(last.from), last.began, last.ends, frames, dt) else { return }
+    lead.late = last.late_by(time).add(last.way.at(time).place.sub(lead.way.at(time).place))
+    lead.changed = time
+    lead.shown = last.shown
+    r.seat.lead = .Some(lead)
+}
+
+/// The way from there, or from where the player is, between two frames of the game's.
+priv fn Round.lead_from(
+    r: Round, from: Option<scene.Pose>, began: f64, ends: f64, frames: u64, dt: f64
+) -> Lead fails { qcvm.Fault.Kind } {
+    let input = r.coming_input()
+    let server = r.game.server
+    let e = r.seat.client.player
+    let eye_height = server.vm.vector(e, .ViewOfs)?.z
+    let body = server.foresee(e, input, dt, frames)?
+    let start = from ?? eyes_above(server.vm.vector(e, .Origin)?, eye_height)
+    let way = scene.Motion.still(start)
+    way.go(eyes_above(body.origin, eye_height), began, ends)
+    Lead { from: start, way, began, ends, body, eye_height, input, shown: began }
+}
+
+priv fn eyes_above(place: vec.Vec3, height: f32) -> scene.Pose {
+    scene.Pose.new(place.add(vec.vec3(0.0, 0.0, height)), vec.ZERO)
+}
+
+/// The player's own body in a picture at this moment, if the game runs here and the player wants to see it at once.
+fn Round.led_body(mut r: Round, now: f64) -> Option<scene.OwnBody> {
+    if r.waits_for_body() { r.seat.lead = .None }
+    r.turn_lead()
+    let lead = r.seat.lead.take()?
+    lead.shown = now
+    let place = lead.way.at(now).place.add(lead.late_by(now)).sub(vec.vec3(0.0, 0.0, lead.eye_height))
+    let (eye_height, velocity, is_on_ground) = (lead.eye_height, lead.body.velocity, lead.body.is_on_ground)
+    r.seat.lead = .Some(move lead)
+    .Some(scene.OwnBody { place, eye_height, velocity, is_on_ground })
+}
+
+/// Whether the player's own eyes are elsewhere in the next picture, by what the game or the keys say.
+fn Round.is_led(r: Round, now: f64) -> bool {
+    r.seat.lead is .Some(lead) && (lead.way.is_moving(now) || !lead.late_by(now).is_zero()) || r.has_new_input()
+}
+
+/// Whether the keys say something else than when the way was reckoned. Nobody goes anywhere while the game waits.
+priv fn Round.has_new_input(r: Round) -> bool {
+    r.seat.lead is .Some(lead) && !r.is_held() && r.coming_input() != lead.input
+}
+
+/// What the player would do in a frame that came now. A program that changes that has its say only in the frame, so
+/// it's what came of the last.
+priv fn Round.coming_input(r: Round) -> qcserver.Input {
+    if r.seat.program is .Some(program) && program.hears(.InputFrame) {
+        return r.game.server.input(r.seat.client.player) ?? qcserver.Input {}
+    }
+    let input = r.seat.client.controls.next()
+    if r.game.server.is_hexen() { r.seat.client.hexen.add_input(mut input) }
+    input
+}

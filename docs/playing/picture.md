@@ -85,6 +85,7 @@ The settings for what you see. The menu has most of them under **Options**. The 
 | Setting | Default | |
 |---|---|---|
 | `cl_run` | 1 | 0 walks, and Shift runs |
+| `cl_nopred` | 0 | A key moves you in the next picture. 1 waits for the game's next frame, or for the server's answer. In the menu it's **Walk at once**, under **Options** and **Mouse and gamepad** |
 | `cl_forwardspeed`, `cl_sidespeed`, `cl_upspeed` | 400 | How fast you run, in units a second. Walking is half of that. Up to 200 it's how fast you walk, and running is twice that, as Quake's old configs have it |
 | `cl_movespeedkey` | 2 | How many times as fast as walking it is to run |
 | `cl_backspeed` | | The same for walking back. Without a value it's as fast as ahead |

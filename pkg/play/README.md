@@ -122,6 +122,12 @@ These are from FTEQW, where no other engine is named. [bqplay](../../docs/playin
 - A level whose track is missing is silent, as in Ironwail. In FTEQW the last level's track goes on.
 - Ogg Vorbis, MP3, Opus and FLAC play, and count in this order. For a WAV file, the console says that it can't.
 
+**Walking**
+
+- A key moves the player in the next picture, also alone. The server runs 72 frames a second here, as in the other engines. Those show the player where its last frames had them, unless FTEQW plays a QuakeWorld mod or has room for others. Here the eyes go to where the [next frame](../qcserver/physics/foresee.blood) will have the player, with the keys that are down now. The server knows nothing of it, so a game and its recording are the same either way.
+- A key can come late in a frame, and the server takes it as down for all of it. The eyes make up for the missing part in a tenth of a second, or a jump would start at twice its speed.
+- If a mod moves players itself, with `SV_PlayerPhysics`, the view waits for the server as in other engines. `cl_nopred 1` always does.
+
 **Joining a game**
 
 - `connect` finds out whether a server speaks QuakeWorld's protocol or Quake's, as FTEQW does. Other engines have a command for each, or know only one.

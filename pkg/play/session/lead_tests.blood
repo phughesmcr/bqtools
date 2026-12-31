@@ -1,0 +1,282 @@
+/// Whether a player in a game on this machine sees at once what a key does, and nothing else of it.
+namespace play
+
+/// A game on a screen with so many pictures a second. Time goes by as in a window: a frame or a picture comes when it's
+/// due, or once the last picture is drawn.
+priv struct Screening {
+    s: Session
+    now: f64 = 0.0
+    every: f64
+    picture: f64
+    /// How long it takes to draw a picture, more or less.
+    cost: f64 = 0.0
+    luck: std.rand.Rng = std.rand.seeded(1)
+    /// Where the eyes were, and when.
+    seen: Vec<(f64, vec.Vec3)> = []
+}
+
+/// `first` is when the first picture comes, as a part of the time between two.
+priv fn Screening.new(move game: engine.Game, rate: f64, first: f64, commands: [str]) -> Screening
+    needs { std.sys.Fs, qcvm.Console, Printed } fails { std.sys.IoError, engine.Error }
+{
+    scene.write_looks()?
+    let folder = engine.SaveFolder { path: std.path.OsPath.from_str("/saves") }
+    let app = App { max_seats: MAX_SEATS }
+    let setup = Setup { app, map: .Some("start"), folder: .Some(folder), commands: commands.to_vec() }
+    Screening { s: Session.start(move game, setup, 0.0)?, every: 1.0 / rate, picture: first / rate }
+}
+
+priv fn Screening.go(mut g: Screening, seconds: f64)
+    needs { std.sys.Fs, std.tasks.Tasks, qcvm.Console, Printed } fails { engine.Error }
+{
+    let end = g.now + seconds
+    loop {
+        let next = std.f64.min(g.s.round.next_change(), g.picture)
+        if next > end { return g.now = std.f64.max(g.now, end) }
+        g.now = std.f64.max(g.now, next)
+        let _ = g.s.advance(g.now)?
+        if g.now < g.picture { continue }
+        if g.s.start_views(1.0, g.now) is .Some(views) { g.seen.push((g.now, views.head.place)) }
+        g.now += g.cost * (0.5 + g.luck.below(100).to_f64() / 100.0)
+        loop {
+            g.picture += g.every
+            if g.picture > g.now { break }
+        }
+    }
+}
+
+priv fn Screening.press(mut g: Screening, keys: str) { g.s.round.seat.commands.add(keys, .Player) }
+
+/// How long after `time` the first picture came that differs from the last one until then, and how many pictures there
+/// were from that time on until this one.
+priv fn Screening.answer(g: Screening, time: f64) -> Option<(f64, u64)> {
+    let (rest, count): (Option<vec.Vec3>, u64) = (.None, 0)
+    for (at, place) in g.seen {
+        if at < time {
+            rest = .Some(place)
+            continue
+        }
+        count += 1
+        if rest is .Some(still) && place.sub(still).length() > 0.001 { return .Some((at - time, count)) }
+    }
+    .None
+}
+
+priv const SCREENS: [f64; 3] = [60.0, 144.0, 240.0]
+
+test "a key shows in the next picture, and otherwise in a later one"
+    provide { std.sys.MemFs, std.tasks.PoolTasks, Printed.Console }
+{
+    for rate in SCREENS {
+        for key in ["+forward", "+jump", "+moveright"] {
+            for i in 0u64..12 {
+                let (at, first) = (0.5 + i.to_f64() * BEAT * 5.0 / 12.0, (i % 5).to_f64() / 5.0)
+                let lag: [u64; 2] = [0, 0]
+                for waits in 0u64..2 {
+                    let g = Screening.new(runners_game(.Walks)?, rate, first, ["cl_nopred $waits"])?
+                    g.go(at)?
+                    g.press(key)
+                    g.go(0.1)?
+                    let .Some((_, pictures)) = g.answer(at) else { assert false }
+                    lag[waits] = pictures
+                }
+                assert lag[0] == 1 && lag[1] >= lag[0]
+            }
+        }
+    }
+}
+
+test "the view moves evenly, also if pictures take long and frames come late"
+    provide { std.sys.MemFs, std.tasks.PoolTasks, Printed.Console }
+{
+    for rate in SCREENS {
+        for cost in [0.0f64, 0.003, 0.012, 0.03] {
+            for waits in 0..2 {
+                let g = Screening.new(runners_game(.Walks)?, rate, 0.3, ["cl_nopred $waits"])?
+                g.cost = cost
+                g.go(0.5)?
+                g.press("+forward")
+                g.go(0.7)?
+                for i in 1..g.seen.len() {
+                    let ((before, from), (at, to)) = (g.seen[i - 1], g.seen[i])
+                    if before > 0.9 { assert ((to.x - from.x).to_f64() - 320.0 * (at - before)).abs() < 0.01 }
+                }
+            }
+        }
+    }
+}
+
+/// Has the player do something for a while, by chance but the same for the same luck.
+priv fn Screening.wander(mut g: Screening, mut luck: std.rand.Rng)
+    needs { std.sys.Fs, std.tasks.Tasks, qcvm.Console, Printed } fails { engine.Error }
+{
+    let keys = ["forward", "back", "moveleft", "moveright", "jump", "attack", "moveup"]
+    for _ in 0..60 {
+        let key = keys[luck.below(keys.len())]
+        g.press("${if luck.below(3) > 0 { "+" } else { "-" }}$key")
+        let _ = g.s.camera.turn_by(mut g.s.round, luck.below(120).to_f32() - 60.0, luck.below(40).to_f32() - 20.0)
+        g.go(luck.below(100).to_f64() / 1000.0)?
+    }
+}
+
+test "the game goes the same way, whenever the player sees it" (seed: u64)
+    provide { std.sys.MemFs, std.tasks.PoolTasks, Printed.Console }
+{
+    let luck = std.rand.seeded(seed)
+    let way = [Runner.Walks, .Flies, .Passes, .WalksInHexen, .FliesInHexen, .Rides][luck.below(6)]
+    let (rate, steps) = (SCREENS[luck.below(3)], luck.below(1 << 40))
+    let states: Vec<qcserver.State> = []
+    let recordings: Vec<Vec<u8>> = []
+    for waits in 0..2 {
+        let game = runners_game(way)?
+        std.sys.Fs.write("/id1/maps/start.bsp", collide.pit_bytes(qcserver.WORLDSPAWN, 70.0, bsp.WATER, 30.0))?
+        let g = Screening.new(move game, rate, 0.5, ["hurdles 1; cl_nopred $waits; record mine start"])?
+        g.wander(mut std.rand.seeded(steps))?
+        // The setting itself is a part of the state.
+        g.s.round.game.server.change_setting("cl_nopred", "0")
+        states.push(g.s.round.game.server.state())
+        let .Some(take) = g.s.round.take else { assert false }
+        recordings.push(take.file())
+    }
+    assert states[0] == states[1] && recordings[0] == recordings[1]
+}
+
+/// How far the player was at most from where the eyes were on the way to when a frame came, in units.
+priv fn Screening.most_off(mut g: Screening, seconds: f64) -> f32
+    needs { std.sys.Fs, std.tasks.Tasks, qcvm.Console, Printed } fails { engine.Error, qcvm.Fault.Kind }
+{
+    let (end, most) = (g.now + seconds, 0.0f32)
+    while g.now < end {
+        // Up to right before the frame, and past it.
+        g.go(std.f64.max(g.s.round.pace.next - g.now - 0.0001, 0.0))?
+        let .Some(lead) = g.s.round.seat.lead else { fail .Refused("The eyes don't lead") }
+        let wanted = lead.body.origin
+        g.go(0.0002)?
+        most = std.f32.max(most, wanted.sub(g.s.round.game.server.vm.vector(PLAYER, .Origin)?).length())
+    }
+    most
+}
+
+test "the eyes are on the way to where the game's next frame has the player"
+    provide { std.sys.MemFs, std.tasks.PoolTasks, Printed.Console }
+{
+    for (way, speed, most) in [
+        (Runner.Walks, "1", 0.02f32), (.Walks, "0.3", 0.02), (.Walks, "2.5", 0.02), (.Flies, "1", 0.02),
+        (.Passes, "1", 0.02), (.WalksInHexen, "1", 0.02), (.FliesInHexen, "1", 0.02), (.WalksOnTheMoon, "1", 0.02),
+        // The lift takes a player along after their own turn, and the screen has the lift a frame later too.
+        (.Rides, "1", 40.0 / 72.0 + 0.05),
+    ] {
+        let g = Screening.new(runners_game(way)?, 144.0, 0.5, ["sv_gamespeed $speed"])?
+        g.go(1.0)?
+        for keys in ["+forward", "-forward; +moveright", "+jump", "-jump; +back", "-back; -moveright"] {
+            g.press(keys)
+            g.go(0.05)?
+            assert g.most_off(0.3)? <= most
+        }
+    }
+}
+
+/// The eyes in the last picture.
+priv fn Screening.eye(g: Screening) -> vec.Vec3 { g.seen[g.seen.len() - 1].1 }
+
+test "where nobody can tell what comes next, the view goes along with the game"
+    provide { std.sys.MemFs, std.tasks.PoolTasks, Printed.Console }
+{
+    let own = "void() SV_PlayerPhysics = { self.origin_x = self.origin_x + 1; };"
+    let (places, rates): (Vec<vec.Vec3>, Vec<f64>) = ([], [])
+    for waits in 0..2 {
+        let g = Screening.new(runners_game(.Walks, own)?, 144.0, 0.5, ["cl_nopred $waits"])?
+        g.press("+forward")
+        g.go(0.5)?
+        places.push(g.eye())
+        for i in 20..g.seen.len() {
+            let ((before, from), (at, to)) = (g.seen[i - 1], g.seen[i])
+            rates.push((to.x - from.x).to_f64() / (at - before))
+        }
+    }
+    assert places[0] == places[1] && rates.all { rate => (rate - 72.0).abs() < 0.1 }
+}
+
+test "the eyes stay where they are while the game waits, and go on after it"
+    provide { std.sys.MemFs, std.tasks.PoolTasks, Printed.Console }
+{
+    let g = Screening.new(runners_game(.Walks)?, 240.0, 0.5, [])?
+    g.press("+forward")
+    g.go(0.4)?
+    g.press("pause")
+    g.go(0.1)?
+    let there = g.eye()
+    g.go(0.3)?
+    assert g.eye() == there && there.x > -100.0
+    let count = g.seen.len()
+    g.press("pause")
+    g.go(0.3)?
+    // Nothing goes back, or further in one picture than somebody can run.
+    for i in count..g.seen.len() {
+        let way = g.seen[i].1.x - g.seen[i - 1].1.x
+        assert way >= 0.0 && way < 320.0 / 240.0 + 0.01
+    }
+    assert g.eye().x > there.x + 50.0
+}
+
+test "a player who is put elsewhere is there at once" provide { std.sys.MemFs, std.tasks.PoolTasks, Printed.Console } {
+    let g = Screening.new(runners_game(.Walks)?, 240.0, 0.5, [])?
+    g.go(0.5)?
+    let far = vec.vec3(100.0, 0.0, 24.03125)
+    g.s.round.game.server.vm.set_vector(PLAYER, .Origin, far)?
+    let count = g.seen.len()
+    g.go(0.1)?
+    for i in count..g.seen.len() {
+        let x = g.seen[i].1.x
+        assert (x + 100.0).abs() < 1.0 || (x - 100.0).abs() < 1.0
+    }
+    assert (g.eye().x - 100.0).abs() < 1.0
+}
+
+/// Where the player at the wheel is on the way to.
+priv fn Round.goal(r: Round) -> Option<vec.Vec3> {
+    if r.seat.lead is .Some(lead) { .Some(lead.body.origin) } else { .None }
+}
+
+test "each player at a screen sees their own keys at once"
+    provide { std.sys.MemFs, std.tasks.PoolTasks, Printed.Console }
+{
+    let g = Screening.new(runners_game(.Walks)?, 144.0, 0.5, ["maxplayers 4", "coop 1", "cl_splitscreen 1"])?
+    // Both begin at the same place, where neither could walk for the other.
+    g.s.round.game.server.vm.set_vector(qcvm.Entity.at(2), .Origin, vec.vec3(100.0, 0.0, 24.03125))?
+    g.go(0.5)?
+    let s = move g.s
+    for seat in 0..2 { let _ = s.for_seat(seat) { mut one => one.start_views(1.0, 0.5) } }
+    s.for_seat(1) { mut one => one.round.seat.client.controls.press(.Forward, "w") }
+    let moved: Vec<bool> = []
+    for seat in 0..2 {
+        let is_new = s.for_seat(seat) { mut one =>
+            let before = one.round.goal()
+            let _ = one.start_views(1.0, 0.505)
+            one.round.goal() != before
+        }
+        moved.push(is_new ?? false)
+    }
+    assert moved == [false, true]
+}
+
+test "a jump starts as fast as it is, whenever the key comes"
+    provide { std.sys.MemFs, std.tasks.PoolTasks, Printed.Console }
+{
+    for rate in SCREENS {
+        for i in 0u64..24 {
+            let g = Screening.new(runners_game(.Walks)?, rate, (i % 5).to_f64() / 5.0, ["set cl_bob 0"])?
+            // Also just before one of the game's frames, with no picture in between.
+            g.go(0.5 + i.to_f64() * BEAT / 12.0)?
+            g.press("+jump")
+            g.go(0.3)?
+            let fastest = 0.0f64
+            for k in 1..g.seen.len() {
+                let ((before, from), (at, to)) = (g.seen[k - 1], g.seen[k])
+                fastest = std.f64.max(fastest, (to.z - from.z).to_f64() / (at - before))
+            }
+            // Quake's jump is 270 units a second. The eyes make up for no more than a frame of it, in a tenth of one.
+            assert fastest > 200.0 && fastest < 270.0 * (1.0 + BEAT / MAKES_UP)
+        }
+    }
+}
