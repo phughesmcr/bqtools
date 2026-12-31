@@ -41,7 +41,7 @@ Most models are in both levels. `scenery.model_cache()` has them, and `Scenery.l
 
 A level reads `effectinfo.txt`, `maps/NAME_effectinfo.txt` and `particles/particlefont.txt`, if the game has them. If a program asks for `NAME.EFFECT`, it also reads `particles/NAME.cfg`, even if that's in the middle of a level. [effects](../effects/README.md) knows what's in those files, and [particles](../particles/README.md) plays it.
 
-- An effect called `TE_EXPLOSION` or `TR_ROCKET` stands for Quake's own, with its light, as in DarkPlaces.
+- An effect called `TE_EXPLOSION` or `TR_ROCKET` stands for Quake's own. If it has no light, Quake's stays.
 - The pictures are in the game under the name in the file, in `particles/` or in `textures/`. A soft white spot stands for one that isn't there.
 - A name that no file describes shows nothing, unless Quake has something for it. FTEQW shows white dust there.
 
