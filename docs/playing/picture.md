@@ -86,6 +86,7 @@ The settings for what you see. The menu has most of them under **Options**. The 
 |---|---|---|
 | `cl_run` | 1 | 0 walks, and Shift runs |
 | `cl_forwardspeed`, `cl_sidespeed`, `cl_upspeed` | 400 | How fast you run, in units a second. Walking is half of that. Up to 200 it's how fast you walk, and running is twice that, as Quake's old configs have it |
+| `cl_movespeedkey` | 2 | How many times as fast as walking it is to run |
 | `cl_backspeed` | | The same for walking back. Without a value it's as fast as ahead |
 | `cl_yawspeed`, `cl_pitchspeed` | 140, 150 | How fast the keys turn you, and look up and down, in degrees a second |
 | `cl_minpitch`, `cl_maxpitch` | -89, 89 | How far up and down you can look. In Quake it's -70 and 80 |
