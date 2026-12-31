@@ -136,6 +136,6 @@ A line that makes no sense is left out, and the console names it with its file a
 
 A word in place of a number counts as 0, as in DarkPlaces, and nothing says so: `count forty` shows no particles.
 
-`lightcorona`, `lightcubemapnum` and `forcenearest` are read, and show nothing. `lightshadow` makes no difference either, as no light of an effect casts shadows yet.
+`lightcorona`, `lightcubemapnum` and `forcenearest` are read, and show nothing. With `lightshadow 0`, a light casts no shadows. It still stops at walls.
 
 bqplay also reads FTEQW's `particles/NAME.cfg`. [effects](../../pkg/effects/README.md#differences) says what's left out of those.
