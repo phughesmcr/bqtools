@@ -16,14 +16,20 @@ pub struct Source { pub corners: str, pub pixels: str }
 
 pub fn Shader.source(s: Shader) -> Source {
     let (corners, pixels): (Vec<str>, Vec<str>) = match s {
-        .Wall => ([PUT, FACES, FACE_CORNER], [TEXTURES, FACES, LIGHT, RELIEFS, LEANS, WALL])
-        .Fence => ([PUT, FACES, FACE_CORNER], ["#define HAS_HOLES", TEXTURES, FACES, LIGHT, RELIEFS, LEANS, WALL])
-        .Liquid => ([PUT, FACES, FACE_CORNER], [TEXTURES, FACES, LIGHT, LIQUID])
+        .Wall => ([PUT, FACES, FACE_CORNER], [TEXTURES, FACES, SHADOWS, LIGHT, RELIEFS, LEANS, WALL])
+        .Fence => (
+            [PUT, FACES, FACE_CORNER], ["#define HAS_HOLES", TEXTURES, FACES, SHADOWS, LIGHT, RELIEFS, LEANS, WALL]
+        )
+        .Liquid => ([PUT, FACES, FACE_CORNER], [TEXTURES, FACES, SHADOWS, LIGHT, LIQUID])
         .Sky => ([PUT, FACES, FACE_CORNER], [TEXTURES, SKY])
-        .Skin => ([PUT, EVENNESS, SHARES, SKIN_CORNER], [TEXTURES, RELIEFS, SHARES, SKIN])
+        .Skin => ([PUT, EVENNESS, SHARES, STANCES, SKIN_CORNER], [TEXTURES, RELIEFS, SHARES, SKIN])
         .Sprite => ([PUT, EVENNESS, SPRITE_CORNER], [TEXTURES, SPRITE])
         .Triangle => ([PUT, EVENNESS, TRIANGLE_CORNER], [TEXTURES, TRIANGLE])
         .Particle => ([PUT, PARTICLE_CORNER], [TEXTURES, PARTICLE])
+        .SolidFace => ([PUT, FACES, BLOCKING_FACE], [SOLID])
+        .HoledFace => ([PUT, FACES, BLOCKING_FACE], [TEXTURES, HOLED])
+        .SolidSkin => ([PUT, SHARES, STANCES, BLOCKING_SKIN], [SOLID])
+        .HoledSkin => ([PUT, SHARES, STANCES, BLOCKING_SKIN], [TEXTURES, HOLED])
         .Blank => ([ALL_CORNER], [TEXTURES, BLANK])
         .Last => ([ALL_CORNER], [TEXTURES, LAST])
     }
@@ -369,6 +375,72 @@ priv const FACE_CORNER: str = """
     }
     """
 
+/// What gets past all that is in the way of a light, as render/shadows/sides.blood has its sides.
+priv const SHADOWS: str = """
+    // How near to its light the nearest thing on each texel is.
+    uniform highp sampler2D shadows;
+
+    // How much of a light gets to a place that is that way from it, along the axes of the level: 1 is all of it, and at
+    // the edge of a shadow it's a part.
+    float open_way(uint source, vec3 way) {
+        vec3 size = abs(way);
+        float ahead = max(max(size.x, size.y), size.z);
+        uint side;
+        vec2 at;
+        if (size.x == ahead) {
+            side = way.x >= 0.0 ? 0u : 2u;
+            at = vec2(way.x >= 0.0 ? -way.y : way.y, -way.z);
+        } else if (size.y == ahead) {
+            side = way.y >= 0.0 ? 1u : 3u;
+            at = vec2(way.y >= 0.0 ? way.x : -way.x, -way.z);
+        } else {
+            side = way.z >= 0.0 ? 4u : 5u;
+            at = vec2(-way.y, way.z >= 0.0 ? way.x : -way.x);
+        }
+        uint slot = fresh_word(source + Light_slots + side);
+        if (slot == 0u) return 1.0;
+        uint columns = frame_word(Frame_shadow_columns);
+        vec2 corner = vec2((slot - 1u) % columns, (slot - 1u) / columns);
+        vec2 place = (corner + 0.5) * frame_real(Frame_shadow_texels)
+            + at / ahead * frame_real(Frame_shadow_pixels) - 0.5;
+        float near = frame_real(Frame_shadow_nearness) / ahead;
+        // The mean of 9 texels, and of four such means around the place. That takes 16 texels, and the outer ones count
+        // by how much of them is within reach. A sampler that compares would need four lookups for them, but OpenGL ES
+        // leaves it to the driver how to blend what it compared, and Mesa's for Direct3D blends the depths instead.
+        vec2 low = floor(place);
+        vec2 part = place - low;
+        ivec2 first = ivec2(low) - 1;
+        vec4 across = vec4(1.0 - part.x, 1.0, 1.0, part.x);
+        vec4 down = vec4(1.0 - part.y, 1.0, 1.0, part.y);
+        float open = 0.0;
+        for (int row = 0; row < 4; row++) {
+            vec4 nearest = vec4(
+                texelFetch(shadows, first + ivec2(0, row), 0).r, texelFetch(shadows, first + ivec2(1, row), 0).r,
+                texelFetch(shadows, first + ivec2(2, row), 0).r, texelFetch(shadows, first + ivec2(3, row), 0).r
+            );
+            open += dot(across, step(nearest, vec4(near))) * down[row];
+        }
+        return open / 9.0;
+    }
+
+    // A way as it goes along the axes of the level.
+    vec3 in_level(vec3 one) {
+        return vec3(
+            dot(one, eye_real3(Eye_to_east)), dot(one, eye_real3(Eye_to_north)), dot(one, eye_real3(Eye_to_up))
+        );
+    }
+
+    // How much of a light gets to this pixel of a face.
+    float share_of(uint source, uint face) {
+        if (frame_real(Frame_shadow_texels) == 0.0 || fresh_word(source + Light_caster) == 0u) return 1.0;
+        vec3 there = in_level(eye_real3(Eye_eye) + way - fresh_real3(source + Light_place));
+        vec3 size = abs(there);
+        float lift = max(max(size.x, size.y), size.z) * frame_real(Frame_shadow_lift);
+        there += normalize(in_level(real3(face + Face_normal))) * lift;
+        return 1.0 - fresh_real(source + Light_strength) * (1.0 - open_way(source, there));
+    }
+    """
+
 /// The light on faces.
 priv const LIGHT: str = """
     // Light that is too bright, made darker in the same hue.
@@ -416,12 +488,15 @@ priv const LIGHT: str = """
                 if ((shining[n / 32u] >> (n % 32u) & 1u) == 0u) continue;
                 uint source = light_at(n);
                 vec3 foot = gleam(source, face);
-                vec3 colour = fresh_real3(source + Light_colour);
+                vec4 left;
                 for (int i = 0; i < 4; i++) {
                     vec2 steps = places[i] - foot.xy;
-                    float left = foot.z - length(along_column * steps.x + along_row * steps.y);
-                    samples[i] += colour * (max(left, 0.0) / 255.0);
+                    left[i] = foot.z - length(along_column * steps.x + along_row * steps.y);
                 }
+                if (!any(greaterThan(left, vec4(0.0)))) continue;
+                vec3 colour = fresh_real3(source + Light_colour);
+                float much = share_of(source, face);
+                for (int i = 0; i < 4; i++) samples[i] += colour * (max(left[i], 0.0) / 255.0 * much);
             }
             for (int i = 0; i < 4; i++) samples[i] = bounded(max(samples[i], vec3(0.0)));
         }
@@ -510,8 +585,9 @@ priv const LEANS: str = """
                 if ((shining[n / 32u] >> (n % 32u) & 1u) == 0u) continue;
                 uint source = light_at(n);
                 float much = dot(fresh_real3(source + Light_colour), vec3(1.0)) / 255.0;
-                if (!(much > 0.0)) continue;
                 vec3 foot = gleam(source, face);
+                if (!(much > 0.0 && foot.z > 0.0)) continue;
+                much *= share_of(source, face);
                 float above = fresh_real(source + Light_radius) - foot.z;
                 for (int i = 0; i < 4; i++) {
                     vec2 steps = places[i] - foot.xy;
@@ -702,7 +778,7 @@ priv const SHARES: str = """
     """
 
 /// Models. No list says which corners make their triangles: the number of a corner is enough.
-priv const SKIN_CORNER: str = """
+priv const STANCES: str = """
     // Where a vertex is, its share of the light, and which way the surface faces there.
     struct Stance { vec3 place; float share; vec3 normal; };
 
@@ -741,6 +817,13 @@ priv const SKIN_CORNER: str = """
         return Stance(here.place * pose_real3(Pose_scale) + pose_real3(Pose_origin), here.share, here.normal);
     }
 
+    // Where on the picture of the skin a corner is.
+    vec2 texel_of(uint point) {
+        return real2(point + ModelVertex_s) * vec2(pose_real(Pose_texels), pose_real(Pose_texels + 1u));
+    }
+    """
+
+priv const SKIN_CORNER: str = """
     // A way that is square to a normal, 1 long.
     vec3 square_to(vec3 normal, vec3 one) {
         one -= normal * (dot(normal, one) / max(dot(normal, normal), 1e-20));
@@ -773,7 +856,7 @@ priv const SKIN_CORNER: str = """
             Stance own = stance_of(word(point + ModelVertex_number));
             places[n] = own.place - eye_real3(Eye_eye);
             if (n == i % 3u) here = own;
-            texels[n] = real2(point + ModelVertex_s) * vec2(pose_real(Pose_texels), pose_real(Pose_texels + 1u));
+            texels[n] = texel_of(point);
         }
         uint own = i % 3u;
         put(places[own]);
@@ -943,6 +1026,38 @@ priv const PARTICLE: str = """
         vec3 rim = colour_of(fresh_word(own + Particle_colour));
         vec3 heart = colour_of(fresh_word(own + Particle_heart));
         ink = inked(mix(rim, heart, share * share), share * fresh_real(own + Particle_strength));
+    }
+    """
+
+/// What is in the way of a light, as that sees it. Only how near it is counts, and where it has holes.
+priv const BLOCKING_FACE: str = """
+    void main() {
+        uint corner = start(CORNERS) + uint(gl_VertexID) * Corner_SIZE;
+        put(real3(corner + Corner_place) - eye_real3(Eye_eye));
+        texel = real2(corner + Corner_s);
+        uint own = word(face_at(word(corner + Corner_face)) + Face_texture);
+        painting = fresh_word(start(SHOWN) + eye_word(Eye_first_shown) + own);
+    }
+    """
+
+priv const BLOCKING_SKIN: str = """
+    void main() {
+        uint point = start(MODEL_VERTICES) + (pose_word(Pose_first_vertex) + uint(gl_VertexID)) * ModelVertex_SIZE;
+        put(stance_of(word(point + ModelVertex_number)).place - eye_real3(Eye_eye));
+        lean = vec3(0.0);
+        to_eye = vec3(0.0);
+        texel = texel_of(point);
+        painting = pose_word(Pose_texture);
+    }
+    """
+
+priv const SOLID: str = "    void main() {}"
+
+priv const HOLED: str = """
+    void main() {
+        uint own = painting_at(painting);
+        if (sharp_texel(mip_of(own, 0u), texel / real2(own + Painting_width)) == HOLE) discard;
+        ink = vec4(0.0);
     }
     """
 

@@ -8,11 +8,13 @@ pub extern service System {
     priv fn open(mut gear: Gear, mut why: [u8]) -> Outcome = "bq_gles_open"
     priv fn look(mut why: [u8]) -> Outcome = "bq_gles_look"
     priv fn start(
-        mut gear: Gear, size: Size, world: [u32], fresh: [u32], corners: [u32], mut why: [u8]
+        mut gear: Gear, size: Size, shadows: Size, world: [u32], fresh: [u32], corners: [u32], mut why: [u8]
     ) -> Outcome = "bq_gles_start"
     /// Has room for so many lines of texels, and puts some there from a line on. Those before it stay.
     priv fn put(mut gear: Gear, line: u64, lines: u64, texels: [u32], mut why: [u8]) -> Outcome = "bq_gles_put"
-    priv fn take(gear: Gear, steps: [glcommon.Step], uniforms: [u32]) = "bq_gles_take"
+    priv fn take(
+        gear: Gear, blockers: [glcommon.Step], steps: [glcommon.Step], uniforms: [u32]
+    ) = "bq_gles_take"
     priv fn finish(gear: Gear, mut to: [u8], mut why: [u8]) -> Outcome = "bq_gles_finish"
     priv fn close(gear: Gear) = "bq_gles_close"
 }
@@ -26,7 +28,7 @@ priv struct Gear {
     priv calls: Calls = Calls {}
     priv context: Context = Context {}
     /// By their `glcommon.Shader`.
-    priv programs: [Program; 10] = [Program {}; 10]
+    priv programs: [Program; 14] = [Program {}; 14]
     /// The two textures with numbers, and how many lines the second has.
     priv world: u32 = 0
     priv fresh: u32 = 0
@@ -42,6 +44,9 @@ priv struct Gear {
     priv drawn: Board = Board {}
     priv whole: Board = Board {}
     priv toned: Board = Board {}
+    /// What lights see. It keeps its size until a picture needs another.
+    priv shadow_size: Size = Size {}
+    priv shadows: Board = Board {}
 }
 
 /// Two shaders that work together, and where they take their numbers.
@@ -53,7 +58,8 @@ priv struct Program { number: u32 = 0, frame: i32 = -1, eye: i32 = -1, pose: i32
 priv struct Size { width: u32 = 0, height: u32 = 0, samples: u32 = 0 }
 
 /// Something to draw on: what OpenGL calls a framebuffer, with what belongs to it. Its colours are a texture. If its
-/// pixels have several samples, they are in a store, which nothing can read.
+/// pixels have several samples, they are in a store, which nothing can read. If it's for
+/// depths alone, the texture has those.
 @derive(Copy) @repr(C)
 priv struct Board { number: u32 = 0, colours: u32 = 0, store: u32 = 0, depths: u32 = 0 }
 
@@ -78,6 +84,8 @@ priv const COLOURS: u32 = 0x8058 // GL_RGBA8
 priv const OF_COLOURS: u32 = 0x1908 // GL_RGBA
 priv const BYTE: u32 = 0x1401 // GL_UNSIGNED_BYTE
 priv const DEPTHS: u32 = 0x8cac // GL_DEPTH_COMPONENT32F
+priv const OF_DEPTHS: u32 = 0x1902 // GL_DEPTH_COMPONENT
+priv const REAL: u32 = 0x1406 // GL_FLOAT
 priv const LISTED_CORNERS: u32 = 0x8893 // GL_ELEMENT_ARRAY_BUFFER
 priv const FOR_ONE_PICTURE: u32 = 0x88e0 // GL_STREAM_DRAW
 priv const BOARD: u32 = 0x8d40 // GL_FRAMEBUFFER
@@ -94,6 +102,7 @@ priv const CUTS: u32 = 0x0c11 // GL_SCISSOR_TEST
 priv const TRIANGLES: u32 = 4 // GL_TRIANGLES
 priv const COLOUR_AND_DEPTH: u32 = 0x4100 // GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT
 priv const COLOUR: u32 = 0x4000 // GL_COLOR_BUFFER_BIT
+priv const DEPTH: u32 = 0x0100 // GL_DEPTH_BUFFER_BIT
 priv const WHAT_IT_LACKS: u32 = 0x0301 // GL_ONE_MINUS_SRC_COLOR
 priv const THE_REST: u32 = 0x0303 // GL_ONE_MINUS_SRC_ALPHA
 /// By their `drawcalls.Depth`: nearer, as near, nearer and anywhere.
@@ -119,7 +128,7 @@ priv fn Gear.prepare(mut c: Gear) needs { Inside } fails { drawcalls.Error } {
         Caller.tell_of(g.at(.GlGetProgramiv), program, LINKED, mut works)
         if works == 0 { fail .Refused("${std.text.show(shader)}: ${log_of(g, .GlGetProgramInfoLog, program)}") }
         g.do1(.GlUseProgram, program)
-        for (name, unit) in [("world", 0i32), ("fresh", 1), ("canvas", 2), ("paint", 3)] {
+        for (name, unit) in [("world", 0i32), ("fresh", 1), ("canvas", 2), ("paint", 3), ("shadows", 4)] {
             Caller.set(g.at(.GlUniform1i), place_in(g, program, name), unit)
         }
         c.programs[i] = Program {
@@ -171,14 +180,21 @@ priv fn new_texture(g: Calls) -> u32 needs { Inside } {
     number
 }
 
-/// Copies to the card what is new, and empties what it draws on.
-priv fn Gear.begin(mut c: Gear, size: Size, world: [u32], fresh: [u32], corners: [u32])
-    needs { Inside } fails { drawcalls.Error }
-{
-    c.fit(size)?
-    c.send(world, fresh, corners)?
+/// Draws what the lights see.
+priv fn Gear.take_blockers(c: Gear, blockers: [glcommon.Step], uniforms: [u32]) needs { Inside } {
     let g = c.calls
-    for what in [DEPTH_TEST, PUSHES] { g.do1(.GlEnable, what) }
+    g.do2(.GlBindFramebuffer, BOARD, c.shadows.number)
+    g.do1(.GlDisable, CUTS)
+    g.do1(.GlDepthMask, 1)
+    Caller.do_real(g.at(.GlClearDepthf), 0.0)
+    g.do1(.GlClear, DEPTH)
+    g.do1(.GlEnable, CUTS)
+    for step in blockers { c.take(step, uniforms) }
+}
+
+/// Empties what the picture is drawn on, and has all that follows go there.
+priv fn Gear.begin(c: Gear) needs { Inside } {
+    let g = c.calls
     g.do1(.GlDisable, CUTS)
     g.do4(.GlColorMask, 1, 1, 1, 1)
     g.do1(.GlDepthMask, 1)
@@ -371,6 +387,27 @@ priv fn Gear.fit(mut c: Gear, wanted: Size) needs { Inside } fails { drawcalls.E
     c.size = size
 }
 
+/// Gets something to draw on what lights see, unless none casts a shadow.
+priv fn Gear.fit_shadows(mut c: Gear, size: Size) needs { Inside } fails { drawcalls.Error } {
+    if size.width == 0 || size == c.shadow_size { return }
+    let g = c.calls
+    c.shadow_size = Size {}
+    c.shadows.release(g)
+    c.shadows = Board { number: g.obtain(.GlGenFramebuffers) }
+    g.do1(.GlActiveTexture, FIRST_UNIT + 4)
+    c.shadows.colours = new_texture(g)
+    Caller.image(
+        g.at(.GlTexImage2D), TEXTURE, 0, DEPTHS, size.width.to_i32(), size.height.to_i32(), 0, OF_DEPTHS, REAL, .None
+    )
+    g.do1(.GlActiveTexture, FIRST_UNIT)
+    g.do2(.GlBindFramebuffer, BOARD, c.shadows.number)
+    Caller.do5(g.at(.GlFramebufferTexture2D), BOARD, ITS_DEPTHS, TEXTURE, c.shadows.colours, 0)
+    if Caller.ask1(g.at(.GlCheckFramebufferStatus), BOARD) != COMPLETE || Caller.ask0(g.at(.GlGetError)) != 0 {
+        fail .NoRoom
+    }
+    c.shadow_size = size
+}
+
 priv fn Board.new(g: Calls, size: Size, has_depths: bool) -> Board needs { Inside } fails { drawcalls.Error } {
     let board = Board { number: g.obtain(.GlGenFramebuffers) }
     g.do2(.GlBindFramebuffer, BOARD, board.number)
@@ -485,12 +522,16 @@ priv fn gles_look(mut why: [u8]) -> Outcome {
 
 /// The context stays until `bq_gles_finish`, unless this fails.
 @c_fn("bq_gles_start")
-priv fn gles_start(mut gear: Gear, size: Size, world: [u32], fresh: [u32], corners: [u32], mut why: [u8]) -> Outcome {
+priv fn gles_start(
+    mut gear: Gear, size: Size, shadows: Size, world: [u32], fresh: [u32], corners: [u32], mut why: [u8]
+) -> Outcome {
     provide { std.Unsafe, Inside } {
         told(try {
             gear.context.enter(gear.calls)?
             errdefer gear.context.leave(gear.calls)
-            gear.begin(size, world, fresh, corners)?
+            gear.fit(size)?
+            gear.fit_shadows(shadows)?
+            gear.send(world, fresh, corners)?
         }, mut why)
     }
 }
@@ -507,8 +548,11 @@ priv fn gles_put(mut gear: Gear, line: u64, lines: u64, texels: [u32], mut why: 
 }
 
 @c_fn("bq_gles_take")
-priv fn gles_take(gear: Gear, steps: [glcommon.Step], uniforms: [u32]) {
+priv fn gles_take(gear: Gear, blockers: [glcommon.Step], steps: [glcommon.Step], uniforms: [u32]) {
     provide { std.Unsafe, Inside } {
+        for what in [DEPTH_TEST, PUSHES] { gear.calls.do1(.GlEnable, what) }
+        if !blockers.is_empty() { gear.take_blockers(blockers, uniforms) }
+        gear.begin()
         let has_turned = false
         for step in steps {
             if !has_turned && step.shader.to_u64() == std.arena.Ordinal.index(glcommon.Shader.Last) {

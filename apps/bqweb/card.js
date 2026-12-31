@@ -2,7 +2,7 @@
 // pkg/gles does the same on Linux.
 
 /// The lists of a picture, by their numbers in `easel.blood`.
-const [STEPS, FRESH, CORNERS, UNIFORMS] = [0, 1, 2, 3];
+const [STEPS, FRESH, CORNERS, UNIFORMS, BLOCKERS] = [0, 1, 2, 3, 4];
 
 /// How many numbers a `glcommon.Step` has, how many texels its textures have in a line, and the most groups of four numbers that a shader takes.
 const PER_STEP = 17;
@@ -88,7 +88,7 @@ export class Card {
         }
         for (const shader of shaders) gl.deleteShader(shader);
         gl.useProgram(program);
-        for (const [unit, name] of ["world", "fresh", "canvas", "paint"].entries()) gl.uniform1i(gl.getUniformLocation(program, name), unit);
+        for (const [unit, name] of ["world", "fresh", "canvas", "paint", "shadows"].entries()) gl.uniform1i(gl.getUniformLocation(program, name), unit);
         return { program, places: ["frame", "eye", "pose"].map(name => gl.getUniformLocation(program, name)) };
     }
 
@@ -107,8 +107,12 @@ export class Card {
         if (gl.isContextLost()) throw new Error("the graphics card gave up");
         this.fit(width, height, samples);
         this.send(game);
-        gl.bindFramebuffer(gl.FRAMEBUFFER, this.drawn.board);
         for (const what of [gl.DEPTH_TEST, gl.POLYGON_OFFSET_FILL]) gl.enable(what);
+        const uniforms = game.list(UNIFORMS, words => words.slice());
+        // The size of their texture comes first.
+        const [across, down] = game.list(BLOCKERS, words => words.slice(0, 2));
+        if (across > 0) this.takeBlockers(across, down, game.list(BLOCKERS, words => words.slice(2)), uniforms);
+        gl.bindFramebuffer(gl.FRAMEBUFFER, this.drawn.board);
         gl.disable(gl.SCISSOR_TEST);
         gl.colorMask(true, true, true, true);
         gl.depthMask(true);
@@ -116,16 +120,51 @@ export class Card {
         gl.clearDepth(0);
         gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
         gl.enable(gl.SCISSOR_TEST);
-        const steps = game.list(STEPS, words => words.slice());
-        const parts = new Float32Array(steps.buffer);
-        const uniforms = game.list(UNIFORMS, words => words.slice());
         let hasTurned = false;
-        for (let at = 0; at < steps.length; at += PER_STEP) {
+        this.takeAll(game.list(STEPS, words => words.slice()), uniforms, number => {
             // The program with the last number gives a part of the picture its tone.
-            if (!hasTurned && steps[at] === this.programs.length - 1) {
-                this.turn();
-                hasTurned = true;
-            }
+            if (hasTurned || number !== this.programs.length - 1) return;
+            this.turn();
+            hasTurned = true;
+        });
+    }
+
+    /// Draws what lights see, in a texture of that size. It has no colours.
+    takeBlockers(width, height, steps, uniforms) {
+        const gl = this.gl;
+        this.fitShadows(width, height);
+        gl.bindFramebuffer(gl.FRAMEBUFFER, this.shadows.board);
+        gl.disable(gl.SCISSOR_TEST);
+        gl.depthMask(true);
+        gl.clearDepth(0);
+        gl.clear(gl.DEPTH_BUFFER_BIT);
+        gl.enable(gl.SCISSOR_TEST);
+        this.takeAll(steps, uniforms);
+    }
+
+    /// Gets that texture. It stays until a picture needs one of another size.
+    fitShadows(width, height) {
+        const gl = this.gl;
+        if (width === this.shadows?.width && height === this.shadows.height) return;
+        if (this.shadows) {
+            gl.deleteFramebuffer(this.shadows.board);
+            gl.deleteTexture(this.shadows.depths);
+        }
+        gl.activeTexture(gl.TEXTURE4);
+        const depths = this.texture();
+        gl.texStorage2D(gl.TEXTURE_2D, 1, gl.DEPTH_COMPONENT32F, width, height);
+        const board = gl.createFramebuffer();
+        gl.bindFramebuffer(gl.FRAMEBUFFER, board);
+        gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, depths, 0);
+        this.shadows = { width, height, board, depths };
+        if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) throw new Error("the graphics card has no room for it");
+    }
+
+    /// Takes steps, one after the other. `before` gets the number of each one's program first.
+    takeAll(steps, uniforms, before = () => {}) {
+        const parts = new Float32Array(steps.buffer);
+        for (let at = 0; at < steps.length; at += PER_STEP) {
+            before(steps[at]);
             this.take(steps.subarray(at, at + PER_STEP), parts.subarray(at, at + PER_STEP), uniforms);
         }
     }
