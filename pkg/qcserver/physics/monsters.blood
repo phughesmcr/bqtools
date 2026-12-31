@@ -12,7 +12,6 @@ priv const STEP: f32 = 18.0
 
 /// Runs a monster's turn. It falls if nothing holds it up, and otherwise moves only when it thinks.
 fn Server.monster_turn(mut sv: Server, e: qcvm.Entity, dt: f64) needs { qcvm.Console } fails { qcvm.Fault.Kind } {
-    let from = sv.vm.vector(e, .Origin)?
     if sv.is_falling(e)? {
         let is_fast = sv.vm.vector(e, .Velocity)?.z.to_f64() < sv.rules.gravity.to_f64() * -0.1
         sv.add_gravity(e, dt)?
@@ -21,7 +20,7 @@ fn Server.monster_turn(mut sv: Server, e: qcvm.Entity, dt: f64) needs { qcvm.Con
         sv.link_and_touch(e)?
         if is_fast && sv.vm.has_flag(e, qcvm.FL_ONGROUND)? { sv.sound_landing(e)? }
     }
-    if sv.think_if_due(e, dt)? && sv.vm.vector(e, .Origin)? != from { sv.check_water(e)? }
+    if sv.think_if_due(e, dt)? { sv.check_water(e)? }
 }
 
 /// Something heavy lands. In Hexen II that's for boxes and the like, and monsters make sounds of their own.
@@ -30,12 +29,24 @@ priv fn Server.sound_landing(mut sv: Server, e: qcvm.Entity) needs { qcvm.Consol
     if !sv.vm.has_flag(e, qcvm.FL_MONSTER)? { sv.play_sound(e, 0, "fx/thngland.wav")? }
 }
 
-/// Whether a monster is falling. The water holds a swimmer up, and out of it a fish drops even if it lies on the
-/// ground. Quake and Ironwail never let a swimmer fall.
+/// Whether a monster is falling. Those that fly or swim never do, but in Hexen II a fish falls out of the water, and
+/// whatever gets some speed upwards leaves the ground.
 priv fn Server.is_falling(mut sv: Server, e: qcvm.Entity) -> bool fails { qcvm.Fault.Kind } {
+    if !sv.vm.is_hexen() { return !sv.vm.has_flag(e, qcvm.FL_SUPPORTED)? }
     let is_off_ground = sv.lift_off(e)?
     if sv.vm.has_flag(e, qcvm.FL_SWIM)? { return sv.vm.float(e, .Waterlevel)? <= 0.0 }
     is_off_ground && !sv.vm.has_flag(e, qcvm.FL_FLY)?
+}
+
+/// Whatever rises at least this fast is off the ground.
+priv const LIFT_OFF: f32 = 0.03125
+
+/// Takes `e` off the ground if something gave it speed upwards, and returns whether nothing holds it.
+priv fn Server.lift_off(mut sv: Server, e: qcvm.Entity) -> bool fails { qcvm.Fault.Kind } {
+    if !sv.vm.has_flag(e, qcvm.FL_ONGROUND)? { return true }
+    if sv.vm.vector(e, .Velocity)?.z < LIFT_OFF { return false }
+    sv.vm.remove_flag(e, qcvm.FL_ONGROUND)?
+    true
 }
 
 /// `droptofloor`: puts `self` on the floor within 256 units below it.
@@ -51,19 +62,14 @@ fn Server.drop_to_floor(mut sv: Server) -> bool fails { qcvm.Fault.Kind } {
 }
 
 /// `checkbottom`: whether there is floor under all four corners of `e`, without a big step.
-///
-/// The corners are those of the box that the level sees, laid from the low corner of `e`. Quake and Ironwail take the
-/// corners of `e` itself.
 fn Server.has_floor(sv: Server, e: qcvm.Entity) -> bool fails { qcvm.Fault.Kind } {
-    let seen = sv.box_in_level(e)?
-    let origin = sv.vm.vector(e, .Origin)?
-    let low = seen.low.add(origin)
-    let (high_x, high_y, z) = (seen.high.x + origin.x, seen.high.y + origin.y, low.z)
+    let vec.Bounds { low, high } = sv.vm.bounds(e)?.moved(sv.vm.vector(e, .Origin)?)
+    let z = low.z
     let corners: [vec.Vec3; 4] = [
         vec.vec3(low.x, low.y, z),
-        vec.vec3(low.x, high_y, z),
-        vec.vec3(high_x, low.y, z),
-        vec.vec3(high_x, high_y, z),
+        vec.vec3(low.x, high.y, z),
+        vec.vec3(high.x, low.y, z),
+        vec.vec3(high.x, high.y, z),
     ]
     // Usually it's all solid just below, which is quicker to find out.
     let is_solid = for c in corners {
@@ -71,13 +77,11 @@ fn Server.has_floor(sv: Server, e: qcvm.Entity) -> bool fails { qcvm.Fault.Kind 
     } else { true }
     if is_solid { return true }
 
-    let middle = sv.look_below(e, vec.vec3((low.x + high_x) * 0.5, (low.y + high_y) * 0.5, z))?
+    let middle = sv.look_below(e, vec.vec3((low.x + high.x) * 0.5, (low.y + high.y) * 0.5, z))?
     if middle.fraction == 1.0 { return false }
-    // A corner may be a step lower than the middle, as a part of the way that `look_below` goes.
-    let lowest = (middle.end.z - z - STEP) / (-2.0 * STEP)
     for c in corners {
-        let part = sv.look_below(e, c)?.fraction
-        if part == 1.0 || part > lowest { return false }
+        let found = sv.look_below(e, c)?
+        if found.fraction == 1.0 || middle.end.z - found.end.z > STEP { return false }
     }
     true
 }
@@ -134,25 +138,22 @@ priv fn Server.fly_step(mut sv: Server, e: qcvm.Entity, by: vec.Vec3, course: Co
     let from = sv.vm.vector(e, .Origin)?
     let to = from.add(by)
     let enemy = sv.vm.entity(e, .Enemy)?
+    let near = to
     if course is .Hunting && enemy != qcvm.WORLD {
         let above = from.z - sv.vm.vector(enemy, .Origin)?.z
-        let near = to
         if above > 40.0 { near.z -= 8.0 }
         if above < 30.0 { near.z += 8.0 }
-        if sv.fly_to(e, near)? { return .Moved }
     }
-    if sv.fly_to(e, to)? { .Moved } else { .Blocked }
-}
-
-/// Goes to `to`, and returns whether it could.
-priv fn Server.fly_to(mut sv: Server, e: qcvm.Entity, to: vec.Vec3) -> bool fails { qcvm.Fault.Kind } {
-    let t = sv.trace_from(e, sv.vm.vector(e, .Origin)?, to, .Everything)?
-    sv.hexen.step = t
-    if t.path.fraction != 1.0 { return false }
-    // Fish stay in the water.
-    if sv.vm.has_flag(e, qcvm.FL_SWIM)? && !collide.is_liquid(sv.contents_at(t.path.end)?) { return false }
-    sv.vm.set_vector(e, .Origin, t.path.end)?
-    true
+    for goal in [near, to] {
+        let t = sv.trace_from(e, from, goal, .Everything)?
+        sv.hexen.step = t
+        if t.path.fraction != 1.0 { continue }
+        // A fish that would leave the water doesn't try another way.
+        if sv.vm.has_flag(e, qcvm.FL_SWIM)? && sv.contents_at(t.path.end)? == bsp.EMPTY { return .Blocked }
+        sv.vm.set_vector(e, .Origin, t.path.end)?
+        return .Moved
+    }
+    .Blocked
 }
 
 /// Moves a walker, up or down a step but not off a ledge.

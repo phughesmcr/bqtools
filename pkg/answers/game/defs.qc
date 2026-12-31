@@ -3,10 +3,11 @@
 
 // What the engine shares with this program.
 entity self, other, world;
-float time, frametime;
+float time, frametime, force_retouch;
 string mapname;
-float deathmatch, coop, serverflags;
-float parm1, parm2, parm3, parm4, parm5, parm6;
+float deathmatch, coop, teamplay, serverflags, total_secrets, total_monsters, found_secrets, killed_monsters;
+float parm1, parm2, parm3, parm4, parm5, parm6, parm7, parm8;
+float parm9, parm10, parm11, parm12, parm13, parm14, parm15, parm16;
 vector v_forward, v_up, v_right;
 float trace_allsolid, trace_startsolid, trace_fraction;
 vector trace_endpos, trace_plane_normal;
@@ -14,6 +15,8 @@ float trace_plane_dist;
 entity trace_ent;
 float trace_inopen, trace_inwater;
 entity msg_entity;
+void() main, StartFrame, PlayerPreThink, PlayerPostThink, ClientKill, ClientConnect, PutClientInServer;
+void() ClientDisconnect, SetNewParms, SetChangeParms;
 void end_sys_globals;
 
 .float modelindex;
@@ -51,12 +54,8 @@ void end_sys_globals;
 .vector movedir;
 .string message;
 .float sounds;
-.string noise;
+.string noise, noise1, noise2, noise3;
 void end_sys_fields;
-
-// FTEQW added these: how fast a player wants to go forward, to the right and up, and may go.
-.vector movement;
-.float maxspeed;
 
 // What course.map says about some things.
 .float speed;
@@ -104,6 +103,7 @@ vector(vector v) normalize = #9;
 float(vector v) vlen = #12;
 void(float to, float value) WriteByte = #52;
 void(float to, float value) WriteCoord = #56;
+void(string name, string value) cvar_set = #72;
 void(entity client, string s) centerprint = #73;
 float(string s, ...) print = #339;
 string(string form, ...) sprintf = #627;

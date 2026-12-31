@@ -1,5 +1,5 @@
 #!/bin/sh
-# Asks FTEQW for all the answers again, about programs that fteqcc compiled and levels from levels.sh.
+# Asks FTEQW for its answers again, about programs that fteqcc compiled and levels from levels.sh.
 #
 #     FTEQCC=PROGRAM FTEQW=PROGRAM sh pkg/answers/make/answers.sh LEVELS
 #
@@ -61,10 +61,6 @@ echo '9 quit' >"$work/script.txt"
 bqserver play "$work/progs.dat" "$levels/course.bsp" "$work/script.txt" >"$work/log" 2>/dev/null
 answers >level/brightness.txt
 
-# A client that says "forward" is all the player needs. A frame always takes as long as the last.
-{ sleep 1; python3 make/listen.py "$port"; } &
-ask moves/moves.qc course moves/moves.txt +set sv_mintic 0.015625 +set sv_maxtic 0.015625 +set sv_limittics 100
-wait
 # QuakeWorld's physics, without the network's rounding of places.
 ask moves/steps.qc course moves/steps.txt +set sv_nqplayerphysics 0 +set sv_bigcoords 1
 

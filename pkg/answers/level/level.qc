@@ -1,6 +1,7 @@
 // What a level is like for a game: what's where, what gets in the way, and which places see each other.
 // `course.txt` has what this says in FTEQW about course.map as ericw-tools builds it.
 
+float(string extension) checkextension = #99;
 float(vector from, entity e) checkpvs = #240;
 
 .float count;
@@ -59,6 +60,8 @@ void(string name) show_things =
 
 float() answers =
 {
+	// The block is turned, and without this only its picture would be.
+	checkextension("DP_SV_ROTATINGBMODEL");
 	print(sprintf("the level is called <%s>\n", world.message));
 	show_things("func_block");
 	show_things("trigger_hop");

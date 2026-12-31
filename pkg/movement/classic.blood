@@ -89,6 +89,15 @@ priv const DRIFT: f32 = 6.0
 priv const DRIFT_STEP: f32 = 0.4
 priv const DRIFT_TIME: f64 = 1.0 / 72.0
 
+/// Which ways to shove somebody who gets nowhere, and for how many seconds they go on from there. They have to get that
+/// far along x or y, or further ahead than the shove took them.
+priv const SHOVES: [(f32, f32); 8] = [
+    (2.0, 0.0), (0.0, 2.0), (-2.0, 0.0), (0.0, -2.0), (2.0, 2.0), (-2.0, 2.0), (2.0, -2.0), (-2.0, -2.0)
+]
+priv const SHOVE_TIME: f32 = 0.1
+priv const AWAY: f32 = 4.0
+priv const FREED: f32 = 1.0
+
 /// How close to a surface a box gets.
 priv const GAP: f64 = 0.03125
 
@@ -124,7 +133,6 @@ priv struct Frame {
 /// Changes the velocity to suit the controls.
 priv fn Frame.steer(mut f: Frame) needs { Space } {
     f.body.stance.angles = f.figure()
-    f.body.stance.dazed = std.num.max(f.body.stance.dazed - f.seconds.to_f32(), 0.0)
     let wish = f.wish()
     if f.body.leaving_water > 0.0 {
         f.leap_ashore()
@@ -139,6 +147,7 @@ priv fn Frame.steer(mut f: Frame) needs { Space } {
     } else {
         f.walk(wish)
     }
+    f.body.stance.dazed = std.num.max(f.body.stance.dazed - f.seconds.to_f32(), 0.0)
 }
 
 /// How the figure is turned: it leans into turns, and looks a third of the way up or down.
@@ -272,10 +281,11 @@ priv fn Frame.go(mut f: Frame) needs { Space } {
             f.drift()
         }
         .Flies => {
-            f.body.origin = free_place(f.body.origin)
-            f.slide_or_climb()
+            f.limit()
+            let _ = f.slide()
         }
         .Walks => {
+            f.limit()
             f.note_depth()
             if f.body.stance.depth < 2 && f.body.leaving_water == 0.0 {
                 let pull = (f.rules.own_gravity * f.rules.gravity).to_f64() * f.seconds
@@ -342,23 +352,28 @@ priv struct Contact {
     /// Something upright, and which way the last of that faces.
     wall: bool = false
     faces: Option<vec.Vec3> = .None
+    /// It couldn't even begin.
+    is_stuck: bool = false
 }
 
 /// Moves the body for the length of the frame, along whatever it hits.
-priv fn Frame.slide(mut f: Frame) -> Contact needs { Space } {
+priv fn Frame.slide(mut f: Frame) -> Contact needs { Space } { f.slide_for(f.seconds.to_f32()) }
+
+priv fn Frame.slide_for(mut f: Frame, seconds: f32) -> Contact needs { Space } {
     let contact = Contact {}
     let first = f.body.velocity
     // The velocity when it last moved freely, and what it has hit since.
     let free = first
     let normals: [vec.Vec3; 4] = [vec.ZERO; 4]
     let count: u64 = 0
-    let left = f.seconds.to_f32()
+    let left = seconds
     for _ in 0..MAX_HITS {
         let v = f.body.velocity
+        if v.is_zero() { break }
         let way = Space.sweep(f.body.origin, f.body.origin.add(v.scale(left)))
         if way.is_stuck {
             f.body.velocity = vec.ZERO
-            return Contact { floor: true, wall: true, ..contact }
+            return Contact { floor: true, wall: true, is_stuck: true, ..contact }
         }
         if way.fraction > 0.0 {
             f.body.origin = way.end
@@ -376,8 +391,6 @@ priv fn Frame.slide(mut f: Frame) -> Contact needs { Space } {
             contact.faces = .Some(way.normal)
         }
         left -= left * way.fraction
-        // Rounding can have it meet the same surface twice, and once was enough.
-        if count > 0 && normals[0].sub(way.normal).length() < 0.01 { continue }
         normals[count] = way.normal
         count += 1
         let .Some(on) = way_on(free, v, normals[..count]) else {
@@ -401,7 +414,8 @@ priv fn way_on(free: vec.Vec3, now: vec.Vec3, normals: [vec.Vec3]) -> Option<vec
         } else { return .Some(on) }
     }
     if normals.len() != 2 { return .None }
-    let (edge, _) = normals[0].cross(normals[1]).to_direction_and_length()
+    // This is as long as the corner is square, so things fall slowly in one that isn't.
+    let edge = normals[0].cross(normals[1])
     .Some(edge.scale(edge.dot(now)))
 }
 
@@ -410,38 +424,62 @@ priv fn is_same_spot(a: vec.Vec3, b: vec.Vec3) -> bool {
     (a.x - b.x).to_f64().abs() < GAP && (a.y - b.y).to_f64().abs() < GAP
 }
 
-/// Slides, and if something upright was in the way, tries it once more from a step higher.
+/// Slides, and if something upright was in the way, tries it once more from a step higher. Whoever has gone up a step
+/// only stands on it from the next frame on.
 priv fn Frame.slide_or_climb(mut f: Frame) needs { Space } {
-    f.limit()
     let before = f.body.clone()
     f.body.is_on_ground = false
-    let contact = f.slide()
-    f.limit()
-    if !contact.wall || is_same_spot(before.velocity, vec.ZERO) || before.leaving_water > 0.0 { return }
-    if f.classic.gait == .Walks && !before.is_on_ground && f.body.stance.depth == 0 { return }
-    let (low, low_ground) = (f.body.clone(), f.stands_on)
+    let below = f.slide()
+    // A packet can have the body just inside its lift, and the server doesn't.
+    if !below.wall || below.is_stuck || before.leaving_water > 0.0 { return }
+    if !before.is_on_ground && f.body.stance.depth == 0 { return }
+    let low = f.body.clone()
     f.body.origin = Space.sweep(before.origin, above(before.origin, STEP_HEIGHT)).end
-    f.body.velocity = vec.Vec3 { z: 0.0, ..before.velocity }
-    if !f.climb(before.velocity.z, low.origin) {
-        f.body = low
-        f.stands_on = low_ground
-    }
-    f.limit()
-}
-
-/// Goes along at the height of a step and down again, and returns whether that got the body farther than `low`, onto
-/// something to stand on. `rising` is how fast it went up before.
-priv fn Frame.climb(mut f: Frame, rising: f32, low: vec.Vec3) -> bool needs { Space } {
-    let contact = f.slide()
-    f.body.velocity.z += rising
-    if (contact.floor || contact.wall) && is_same_spot(low, f.body.origin) { return false }
-    if contact.faces is .Some(wall) { f.scrape(wall) }
-    let depth = STEP_HEIGHT.to_f64() + GAP + rising.to_f64() * f.seconds
+    f.climb(before, below.faces)
+    let depth = STEP_HEIGHT.to_f64() - before.velocity.z.to_f64() * f.seconds
     let down = Space.sweep(f.body.origin, above(f.body.origin, (-depth).to_f32()))
     f.body.origin = down.end
-    if down.normal.z <= FLOOR { return false }
-    if down.normal.dot(f.body.velocity) <= 0.0 { f.stand_on(down.what) }
-    true
+    if down.normal.z > FLOOR { return }
+    // There's nothing to stand on, so the move along the ground stands. In Quake those who get nowhere stay caught.
+    f.body.origin = low.origin
+    if is_same_spot(before.origin, low.origin)
+        && f.shove(vec.Vec3 { z: 0.0, ..before.velocity }) is .Some(_) { return }
+    f.body.velocity = low.velocity
+}
+
+/// Goes along at the height of a step. The body was as `before` when the frame began, and the wall that it ran into
+/// then faces `below`.
+priv fn Frame.climb(mut f: Frame, before: Body, below: Option<vec.Vec3>) needs { Space } {
+    let ahead = vec.Vec3 { z: 0.0, ..before.velocity }
+    f.body.velocity = ahead
+    let contact = f.slide()
+    let is_scraping = contact.wall
+    if (contact.floor || contact.wall) && is_same_spot(before.origin, f.body.origin) {
+        let shoved = f.shove(ahead)
+        if shoved is .None { f.body.velocity = vec.ZERO }
+        is_scraping = shoved ?? false
+    }
+    if contact.faces is .None { contact.faces = below }
+    if is_scraping && contact.faces is .Some(wall) { f.scrape(wall) }
+}
+
+/// Frees a player who presses on and gets nowhere. A little to one side the same move, towards `v`, may get them
+/// somewhere, and then it returns whether they ran into a wall there.
+priv fn Frame.shove(mut f: Frame, v: vec.Vec3) -> Option<bool> needs { Space } {
+    let pinned = f.body.origin
+    let ahead = v.normalized()
+    for (x, y) in SHOVES {
+        f.body.origin = Space.sweep(pinned, pinned.add(vec.vec3(x, y, 0.0))).end
+        let shoved = f.body.origin.sub(pinned).dot(ahead)
+        f.body.velocity = v
+        let contact = f.slide_for(SHOVE_TIME)
+        let by = f.body.origin.sub(pinned)
+        if by.x.abs() > AWAY || by.y.abs() > AWAY || by.dot(ahead) - std.num.max(shoved, 0.0) > FREED {
+            return .Some(contact.wall)
+        }
+        f.body.origin = pinned
+    }
+    .None
 }
 
 /// Slows a player who runs along a wall while looking at it.

@@ -4,15 +4,24 @@
 /// How players move. Their physics is finer than a monster's: they accelerate, slide and climb steps.
 namespace qcserver
 
+/// Turns a player and changes their velocity, as the controls say. Quake does that before `StartFrame`. A program that
+/// moves players itself does it in their turn.
+fn Server.steer_player(mut sv: Server, e: qcvm.Entity, dt: f64) fails { qcvm.Fault.Kind } {
+    if sv.moves_by_program() { return }
+    let input = sv.steering(e)?
+    sv.turn_head(e, input)?
+    sv.use_controls(e, input, dt)?
+}
+
 /// Runs a player's part of the frame, with the program's own code before and after the move.
 fn Server.move_player(mut sv: Server, e: qcvm.Entity, dt: f64) needs { qcvm.Console } fails { qcvm.Fault.Kind } {
     let input = sv.steering(e)?
     sv.tell_input(e, input, dt)?
-    sv.turn_head(e, input)?
+    if sv.moves_by_program() { sv.turn_head(e, input)? }
     if sv.vm.hook(.RunClientCommand) is .Some(f) {
         sv.move_by_program(e, f, dt)?
     } else {
-        if sv.vm.hook(.PlayerPhysics) is .Some(f) { sv.nest_for(e, f)? } else { sv.use_controls(e, input, dt)? }
+        if sv.vm.hook(.PlayerPhysics) is .Some(f) { sv.nest_for(e, f)? }
         sv.run_if_any(e, .PlayerPreThink)?
         sv.move_entity(e, dt)?
         if sv.vm.entities.is_in_use(e) { sv.link_and_touch(e)? }
@@ -60,6 +69,7 @@ fn Server.run_if_any(mut sv: Server, e: qcvm.Entity, global: qcvm.Global)
 
 /// Moves someone who walks, falls or swims. A program can have others than players do that.
 fn Server.walking_turn(mut sv: Server, e: qcvm.Entity, dt: f64) needs { qcvm.Console } fails { qcvm.Fault.Kind } {
+    sv.limit_velocity(e)?
     if !sv.think_if_due(e, dt)? { return }
     if !sv.note_depth(e)? && !sv.vm.has_flag(e, qcvm.FL_WATERJUMP)? { sv.add_gravity(e, dt)? }
     sv.free_stuck(e)?
@@ -68,11 +78,11 @@ fn Server.walking_turn(mut sv: Server, e: qcvm.Entity, dt: f64) needs { qcvm.Con
     if !sv.is_client(e) { sv.link_and_touch(e)? }
 }
 
-/// Moves a player who flies. They bump along like someone who walks, and step up anywhere.
+/// Moves a player who flies, and bumps along walls.
 fn Server.hovering_turn(mut sv: Server, e: qcvm.Entity, dt: f64) needs { qcvm.Console } fails { qcvm.Fault.Kind } {
+    sv.limit_velocity(e)?
     if !sv.think_if_due(e, dt)? { return }
-    sv.free_stuck(e)?
-    sv.slide_or_climb(e, dt)?
+    let _ = sv.slide(e, dt.to_f32())?
 }
 
 /// Notes how deep a player is in a liquid: 1 at the feet, 2 at the waist, 3 at the eyes. Returns whether that is deep
@@ -126,126 +136,102 @@ priv fn Server.try_place(mut sv: Server, e: qcvm.Entity, to: vec.Vec3) -> bool
     true
 }
 
-/// Where a player was, and how they moved and stood.
-@derive(Copy)
-priv struct Stance {
-    origin: vec.Vec3
-    velocity: vec.Vec3
-    flags: f32
-    ground: qcvm.Entity
-}
-
-priv fn Server.stance(sv: Server, e: qcvm.Entity) -> Stance fails { qcvm.Fault.Kind } {
-    Stance {
-        origin: sv.vm.vector(e, .Origin)?,
-        velocity: sv.vm.vector(e, .Velocity)?,
-        flags: sv.vm.float(e, .Flags)?,
-        ground: sv.vm.entity(e, .Groundentity)?,
-    }
-}
-
-priv fn Server.go_back(mut sv: Server, e: qcvm.Entity, to: Stance) fails { qcvm.Fault.Kind } {
-    sv.vm.set_vector(e, .Origin, to.origin)?
-    sv.vm.set_vector(e, .Velocity, to.velocity)?
-    sv.vm.set_float(e, .Flags, to.flags)?
-    sv.vm.set_entity(e, .Groundentity, to.ground)?
-}
-
-/// Less than this is no movement at all.
-priv const TINY: f32 = 0.03125
+/// Less than this along x and y is no movement at all.
+priv const TINY: f64 = 0.03125
 
 /// Whether `a` and `b` are the same place on a map, however high.
-priv fn is_same_spot(a: vec.Vec3, b: vec.Vec3) -> bool { (a.x - b.x).abs() < TINY && (a.y - b.y).abs() < TINY }
+priv fn is_same_spot(a: vec.Vec3, b: vec.Vec3) -> bool {
+    (a.x - b.x).to_f64().abs() < TINY && (a.y - b.y).to_f64().abs() < TINY
+}
 
 /// Moves a player along, up steps too. This is the engine's `SV_WalkMove`.
+///
+/// Whoever has gone up a step only stands on it from the next frame on. The engine means to note the floor there, but
+/// asks whether the player is a brush, and not the floor.
 priv fn Server.slide_or_climb(mut sv: Server, e: qcvm.Entity, dt: f64)
     needs { qcvm.Console } fails { qcvm.Fault.Kind }
 {
-    sv.limit_velocity(e)?
     let was_grounded = sv.vm.has_flag(e, qcvm.FL_ONGROUND)?
     sv.vm.remove_flag(e, qcvm.FL_ONGROUND)?
     let from = sv.vm.vector(e, .Origin)?
     let v = sv.vm.vector(e, .Velocity)?
-    let contact = sv.slide(e, dt.to_f32())?
-    sv.limit_velocity(e)?
-    if !contact.wall || is_same_spot(v, vec.ZERO) || !sv.can_climb(e, was_grounded)? { return }
+    let below = sv.slide(e, dt.to_f32())?
+    if !below.wall || !sv.can_climb(e, was_grounded)? { return }
 
     // Perhaps the wall is only a step. Go back, then up, along and down again.
-    let low = sv.stance(e)?
+    let (low, low_velocity) = (sv.vm.vector(e, .Origin)?, sv.vm.vector(e, .Velocity)?)
     sv.vm.set_vector(e, .Origin, from)?
-    sv.vm.set_vector(e, .Velocity, v)?
     let _ = sv.move_by(e, vec.vec3(0.0, 0.0, STEP))?
-    let is_further = sv.climb(e, v, low.origin, dt)? && sv.step_down(e, v, dt)?
-    // Up there was no better, so the move along the ground stands.
-    if !is_further {
-        sv.go_back(e, low)?
-        if is_same_spot(from, low.origin) { sv.shove(e, v)? }
-    }
-    sv.limit_velocity(e)?
-}
+    sv.climb(e, from, v, below.wall_normal, dt)?
+    let depth = STEP.to_f64() - v.z.to_f64() * dt
+    let down = sv.move_by(e, vec.vec3(0.0, 0.0, (-depth).to_f32()))?
+    if down.path.normal.z.to_f64() > FLOOR { return }
 
-/// Frees a player who presses on and gets nowhere, such as in a corner that's only a unit deep. A little to one side
-/// the same move may get them somewhere. FTEQW leaves this out, but it's `SV_TryUnstick` in Quake and Ironwail. That
-/// wants them to get 4 units further along x or y. Whoever stands still and presses at an angle has no speed for that
-/// at 72 frames a second, so here less is enough, as long as it's the way that they press and not the shove's doing.
-priv fn Server.shove(mut sv: Server, e: qcvm.Entity, v: vec.Vec3)
-    needs { qcvm.Console } fails { qcvm.Fault.Kind }
-{
-    let pinned = sv.stance(e)?
-    let ahead = v.level().normalized()
-    for (x, y) in SHOVES {
-        let _ = sv.move_by(e, vec.vec3(x, y, 0.0))?
-        let shoved = sv.vm.vector(e, .Origin)?.sub(pinned.origin).dot(ahead)
-        sv.vm.set_vector(e, .Velocity, vec.Vec3 { z: 0.0, ..v })?
-        let _ = sv.slide(e, 0.1)?
-        let way = sv.vm.vector(e, .Origin)?.sub(pinned.origin).dot(ahead)
-        if way - std.f32.max(shoved, 0.0) > FREED { return }
-        sv.go_back(e, pinned)?
-    }
+    // There's nothing to stand on, so the move along the ground stands. In Quake those who get nowhere stay caught.
+    sv.vm.set_vector(e, .Origin, low)?
+    if is_same_spot(from, low) && sv.shove(e, vec.Vec3 { z: 0.0, ..v })? is .Some(_) { return }
+    sv.vm.set_vector(e, .Velocity, low_velocity)?
 }
-
-/// Which ways to shove somebody, and how much further ahead they have to get from there.
-priv const SHOVES: [(f32, f32); 8] = [
-    (2.0, 0.0), (0.0, 2.0), (-2.0, 0.0), (0.0, -2.0), (2.0, 2.0), (-2.0, 2.0), (2.0, -2.0), (-2.0, -2.0)
-]
-priv const FREED: f32 = 1.0
 
 /// Whether a player who ran into a wall may try to step up.
 priv fn Server.can_climb(sv: Server, e: qcvm.Entity, was_grounded: bool) -> bool fails { qcvm.Fault.Kind } {
-    if sv.vm.has_flag(e, qcvm.FL_WATERJUMP)? { return false }
     // Not in a jump, nor if a trigger changed how the player moves.
-    let how = sv.vm.move_type(e)?
-    how == .Fly || (how == .Walk && (was_grounded || sv.vm.float(e, .Waterlevel)? != 0.0))
+    (was_grounded || sv.vm.float(e, .Waterlevel)? != 0.0)
+        && sv.vm.move_type(e)? == .Walk
+        && !sv.vm.has_flag(e, qcvm.FL_WATERJUMP)?
 }
 
-/// Moves a player along at the height of a step, and returns whether they got further than `low_end`, where the move
-/// along the ground ended. `v` is the velocity from before.
-priv fn Server.climb(mut sv: Server, e: qcvm.Entity, v: vec.Vec3, low_end: vec.Vec3, dt: f64) -> bool
+/// Moves a player along at the height of a step. They began at `from`, with velocity `v`, and the wall that they ran
+/// into there faces `below`.
+priv fn Server.climb(mut sv: Server, e: qcvm.Entity, from: vec.Vec3, v: vec.Vec3, below: Option<vec.Vec3>, dt: f64)
     needs { qcvm.Console } fails { qcvm.Fault.Kind }
 {
-    sv.vm.set_vector(e, .Velocity, vec.Vec3 { z: 0.0, ..sv.vm.vector(e, .Velocity)? })?
-    let high = sv.slide(e, dt.to_f32())?
-    let now = sv.vm.vector(e, .Velocity)?
-    sv.vm.set_vector(e, .Velocity, vec.Vec3 { z: now.z + v.z, ..now })?
-    if (high.floor || high.wall) && is_same_spot(low_end, sv.vm.vector(e, .Origin)?) { return false }
-    if high.wall_normal is .Some(wall) { sv.scrape(e, wall)? }
-    true
+    let ahead = vec.Vec3 { z: 0.0, ..v }
+    sv.vm.set_vector(e, .Velocity, ahead)?
+    let contact = sv.slide(e, dt.to_f32())?
+    let is_scraping = contact.wall
+    if (contact.floor || contact.wall) && is_same_spot(from, sv.vm.vector(e, .Origin)?) {
+        let shoved = sv.shove(e, ahead)?
+        if shoved is .None { sv.vm.set_vector(e, .Velocity, vec.ZERO)? }
+        is_scraping = shoved ?? false
+    }
+    if contact.wall_normal is .None { contact.wall_normal = below }
+    if is_scraping && contact.wall_normal is .Some(wall) { sv.scrape(e, wall)? }
 }
 
-/// Puts a player down after a step up, and returns whether there is a floor to stand on.
-priv fn Server.step_down(mut sv: Server, e: qcvm.Entity, v: vec.Vec3, dt: f64) -> bool
+/// Frees a player who presses on and gets nowhere, such as in a corner that's only a unit deep. A little to one side
+/// the same move may get them somewhere, and then it returns whether they ran into a wall there. `v` is how they want
+/// to go.
+///
+/// This is the engine's `SV_TryUnstick`. That wants them to get 4 units further along x or y. Whoever stands still and
+/// presses at an angle has no speed for that at 72 frames a second, so here less is enough too, as long as it's the
+/// way that they press and not the shove's doing.
+priv fn Server.shove(mut sv: Server, e: qcvm.Entity, v: vec.Vec3) -> Option<bool>
     needs { qcvm.Console } fails { qcvm.Fault.Kind }
 {
-    // FTEQW has the sign of the vertical speed the other way round from Quake, so someone who falls looks for
-    // the floor less far down, not further.
-    let depth = STEP.to_f64() + collide.GAP + v.z.to_f64() * dt
-    let down = sv.move_by(e, vec.vec3(0.0, 0.0, (-depth).to_f32()))?
-    if down.path.normal.z.to_f64() <= FLOOR { return false }
-    // Someone on the way up isn't standing. Quake and Ironwail never note a floor here: they ask whether the
-    // player is a brush, not the floor.
-    if down.path.normal.dot(sv.vm.vector(e, .Velocity)?) <= 0.0 { sv.stand_on(e, down.hit ?? qcvm.WORLD)? }
-    true
+    let pinned = sv.vm.vector(e, .Origin)?
+    let ahead = v.normalized()
+    for (x, y) in SHOVES {
+        let _ = sv.move_by(e, vec.vec3(x, y, 0.0))?
+        let shoved = sv.vm.vector(e, .Origin)?.sub(pinned).dot(ahead)
+        sv.vm.set_vector(e, .Velocity, v)?
+        let contact = sv.slide(e, 0.1)?
+        let by = sv.vm.vector(e, .Origin)?.sub(pinned)
+        if by.x.abs() > AWAY || by.y.abs() > AWAY || by.dot(ahead) - std.f32.max(shoved, 0.0) > FREED {
+            return .Some(contact.wall)
+        }
+        sv.vm.set_vector(e, .Origin, pinned)?
+    }
+    .None
 }
+
+/// Which ways to shove somebody, and how far they have to get then: that far along x or y, or further ahead than the
+/// shove took them.
+priv const SHOVES: [(f32, f32); 8] = [
+    (2.0, 0.0), (0.0, 2.0), (-2.0, 0.0), (0.0, -2.0), (2.0, 2.0), (-2.0, 2.0), (2.0, -2.0), (-2.0, -2.0)
+]
+priv const AWAY: f32 = 4.0
+priv const FREED: f32 = 1.0
 
 /// Slows a player who runs along a wall while looking at it.
 priv fn Server.scrape(mut sv: Server, e: qcvm.Entity, normal: vec.Vec3) fails { qcvm.Fault.Kind } {

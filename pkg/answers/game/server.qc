@@ -2,6 +2,7 @@
 // that it's done.
 float() answers;
 
+void() main = {};
 void() worldspawn =
 {
 	precache_model("progs/player.mdl");

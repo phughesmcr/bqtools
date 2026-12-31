@@ -31,14 +31,36 @@ The caller provides a `qcvm.Console` for what programs print.
 - **A program on a player's machine**, as [qcclient](../qcclient/README.md) runs it, starts with `server.set_program(player, true)`. Then `server.news(player)` has what each thing with a `SendEntity` says about itself, and `server.tell_again` says it once more if a packet got lost. `server.run_client_event(player, event)` runs what the program asks for with `sendevent`.
 - **To save**, `server.state()` is all of a running level as plain data, and `restore` goes on from it, also with a program that was changed since. `state.to_save(program, "the Slipgate Complex")` and `State.from_save(text, program)` are for [files](#saved-games).
 
-## Differences from FTEQW that can matter
+## Held against id's own server
 
-The game plays as in [FTEQW](https://github.com/fte-team/fteqw), in single player and with its default settings. We ran id's 32 single-player levels in both, for up to 100 seconds each, and compared 50 fields of every entity after each frame. All numbers agreed to within 0.01.
+Every mod plays by the same rules. What Quake, Ironwail and Quakespasm-Spiked (QSS) agree on is right, and [FTEQW](https://github.com/fte-team/fteqw) for what only it has.
 
-These are the differences:
+We ran id's 32 single-player levels on id's own server and on this one, with the same random numbers. After each of 400 frames we compared every field of every entity, bit for bit:
 
+| | Exact | Within a hair | Different |
+|---|---|---|---|
+| As it is | 18 levels | 9 | 5 |
+| With id's way to trace a line through a level | 28 levels | 0 | 4 |
+
+A move that ends at a wall can end up to a 32nd of a unit sooner here, as in QSS and FTEQW. That makes most of the difference, as the second row shows. "Within a hair" is less than 0.0002 units, and on `e2m1` 0.013. In the four other levels one thing each differs, for these reasons:
+
+- **Whoever rides on a lift stays on the ground**, as in QSS. In Quake an ogre on `e3m6` falls on its lift again in every frame, and a grenade would clatter there.
+- **What starts inside something still hits what's ahead of it.** On `e2m5` a box of health falls out of the level in Quake, and here it's there.
+- **The world faces nowhere.** Quake keeps the `angles` that `e3m3` gives it.
+- **What lies on two things at once** can have either as its `groundentity`, as on `e4m7`.
+
+The world's box isn't counted. Here it's that of the level, and in Quake it's 0.
+
+A player from a script, who runs, jumps and shoots at random, soon meets other random numbers than on id's server. With [the same walks](../answers/README.md) for both, a player, their rockets and a grenade stay within 0.02 units.
+
+## Differences that can matter
+
+- **Doors that turn** are in the way as you see them, and take their riders round, only if the program asks for `DP_SV_ROTATINGBMODEL`, is one of FTEQW's version 7, or is Hexen II's. In Quake and Ironwail only the picture turns, and the source of QSS says that many levels have something turned that would then be in the way. In FTEQW they always turn.
+- `sv_aim` is off, so shots go where the player looks.
+- `random()` is never 0 and never 1.
+- `idealpitch` stays as the program leaves it. Quake sets it on stairs.
 - **To know what a player knows**, `server.is_in_view(eye, angles, e)` says whether something is in front of somebody and not behind a wall, and `server.walkway(player, yaw, most)` how far they could walk that way.
-- A player who presses into a corner that's only a unit deep gets out of it. FTEQW leaves them there until they turn, and Quake lets out only those who press straight on.
+- A player who presses into a corner that's only a unit deep gets out of it. Quake lets out only those who press straight on, and FTEQW leaves them all there until they turn.
 - A player whose field `maxspeed` is 0 goes as fast as `sv_maxspeed` allows. In FTEQW that's so in the water, and on foot the player stands still.
 - `random()` has a fixed seed, so runs repeat exactly.
 - A fault in one entity's code is recorded, and the level goes on. FTEQW ends the game.
