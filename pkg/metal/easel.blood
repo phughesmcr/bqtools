@@ -69,6 +69,8 @@ fn Easel.number(e: Easel) -> u64 {
 
 /// The names of Metal for what happens to a texture before it's drawn on, and after that.
 priv const CLEAR: u64 = 2 // MTLLoadActionClear
+priv const LOAD: u64 = 1 // MTLLoadActionLoad
+priv const FORGET_FIRST: u64 = 0 // MTLLoadActionDontCare
 priv const FORGET: u64 = 0 // MTLStoreActionDontCare
 priv const KEEP: u64 = 1 // MTLStoreActionStore
 priv const BLEND: u64 = 2 // MTLStoreActionMultisampleResolve
@@ -79,21 +81,22 @@ priv const DONE: u64 = 4 // MTLCommandBufferStatusCompleted
 /// A picture on its way. Somebody has to finish or to stop it.
 linear struct Work { priv commands: Held, priv encoder: Held }
 
-/// A plan for drawing on this texture, which is black at first, and the part of the plan that says so.
-priv fn plan_for(texture: Object) -> (Object, Object) needs { System } {
+/// A plan for drawing on this texture, which has that colour at first, and the part of the plan that says so.
+priv fn plan_for(texture: Object, move first: Colour) -> (Object, Object) needs { System } {
     let plan = System.pass_plan(System.pass_class())
     let colour = System.at(System.colours(plan), 0)
     System.set_texture(colour, texture)
     System.set_load(colour, CLEAR)
-    System.set_clear_colour(colour, Colour {})
+    System.set_clear_colour(colour, move first)
     System.set_store(colour, KEEP)
     (plan, colour)
 }
 
-/// Starts the next picture. It's black, and everything is far away.
+/// Starts the next picture. It's black, nothing shines, and everything is far away.
 fn Easel.begin(e: Easel, queue: Held) -> Work needs { System } fails { drawcalls.Error } {
     let .Some(commands) = System.commands(queue.object) else { fail .NoRoom }
-    let (plan, colour) = plan_for(if e.samples is .Some(samples) { samples.object } else { e.canvas.object })
+    let on = if e.samples is .Some(samples) { samples.object } else { e.canvas.object }
+    let (plan, colour) = plan_for(on, Colour { alpha: 0.0 })
     if e.samples is .Some(_) {
         System.set_blend_of(colour, e.canvas.object)
         System.set_store(colour, BLEND)
@@ -118,21 +121,29 @@ fn Work.stop(move w: Work) needs { System } {
     commands.release()
 }
 
-/// Puts what was drawn into the picture whose turn it is, which `last` does from the texture 0. Then it waits until the
-/// card has done all of it.
-fn Easel.finish(mut e: Easel, move w: Work, last: Brush -> () from { last })
-    needs { System } fails { drawcalls.Error }
-{
+/// Puts what was drawn into the picture whose turn it is. `last` does that for so many parts of it, from the texture 0.
+/// For those with a `bloom`, the light of what shines there is in the texture 1. Then this waits until the card has
+/// done all of it.
+fn Easel.finish(
+    mut e: Easel, move w: Work, halos: Halos, parts: [(render.Area, drawcalls.Frame)]
+    last: (Brush, u64) -> () from { last }
+) needs { System } fails { drawcalls.Error } {
     let Work { commands, encoder } = move w
     defer Held.release(move commands)
     System.end(encoder.object)
     encoder.release()
     // Where no part of it gets a tone, it stays black.
-    let (plan, _) = plan_for(e.pictures[e.turn].object)
-    let .Some(encoder) = System.encoder(commands.object, plan) else { fail .NoRoom }
-    System.use_fragment_texture(encoder, e.canvas.object, 0)
-    last(Brush { encoder })
-    System.end(encoder)
+    for i in 0..std.num.max(parts.len(), 1) {
+        if i < parts.len() && parts[i].1.bloom > 0.0 { halos.spread(commands.object, e.canvas.object, parts[i].0)? }
+        let (plan, colour) = plan_for(e.pictures[e.turn].object, Colour {})
+        if i > 0 { System.set_load(colour, LOAD) }
+        let .Some(encoder) = System.encoder(commands.object, plan) else { fail .NoRoom }
+        System.use_fragment_texture(encoder, e.canvas.object, 0)
+        // A shader may not lack a texture, even if it leaves it alone.
+        System.use_fragment_texture(encoder, halos.first() ?? e.canvas.object, 1)
+        if i < parts.len() { last(Brush { encoder }, i) }
+        System.end(encoder)
+    }
     System.commit(commands.object)
     System.wait(commands.object)
     if System.status(commands.object) != DONE { fail .GaveUp(reason(System.error_of(commands.object))) }
@@ -168,6 +179,9 @@ fn Brush.use_part(b: Brush, part: render.Area, shown: render.Area) needs { Syste
 /// The card moves each corner to the nearest place out of 256 by 256 in a pixel. So two faces that lie in one plane,
 /// but have other corners, don't come out as near by that much, and would flicker.
 fn Brush.push_back(b: Brush, part: f32) needs { System } { System.use_push(b.encoder, 0.0, -part, 0.0) }
+
+/// How much what is drawn from now on shines, if it's blended with what's there.
+fn Brush.use_glow(b: Brush, glow: f32) needs { System } { System.use_blend_colour(b.encoder, 0.0, 0.0, 0.0, glow) }
 
 /// Gives the pixels a texture to read, by its number in the shaders.
 fn Brush.use_texture(b: Brush, texture: Held, slot: u64) needs { System } {

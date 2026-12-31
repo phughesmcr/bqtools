@@ -7,13 +7,19 @@ namespace metal
 
 /// All of it, with the lists that it reads.
 priv fn source() -> str {
-    let shaders = std.text.join([COMMON, SHADOWS, LIGHT, RELIEFS, FACES, LIQUIDS, SKIES, THINGS, BLOCKERS, LAST], "\n")
+    let shaders = std.text.join(
+        [COMMON, SHADOWS, LIGHT, RELIEFS, FACES, LIQUIDS, SKIES, THINGS, BLOCKERS, GLOW, LAST], "\n"
+    )
     "${declarations()}\n${numbers()}\n$shaders"
 }
 
-/// The number of each list.
+/// The number of each list, of two inks, and of the pixels that a texel of the first glow has across.
 priv fn numbers() -> str {
-    std.text.join(["#define ${list.constant()} ${list.index()}" for list in drawcalls.List.values()], "\n")
+    let numbers = ["#define ${list.constant()} ${list.index()}" for list in drawcalls.List.values()]
+    numbers.push("#define OVER ${drawcalls.Ink.Over.index()}")
+    numbers.push("#define ADDED ${drawcalls.Ink.Added.index()}")
+    numbers.push("#define PIXELS_IN_HALO ${drawcalls.PIXELS_IN_HALO}")
+    std.text.join(numbers, "\n")
 }
 
 /// What they read, as Metal's language says it.
@@ -23,7 +29,7 @@ priv fn declarations() -> str {
         drawcalls.Corner.metal_decl(.None), drawcalls.Face.metal_decl(.None), drawcalls.Mip.metal_decl(.None)
         drawcalls.Painting.metal_decl(.None), drawcalls.Light.metal_decl(.None)
         drawcalls.Pose.metal_decl(.None), drawcalls.ModelVertex.metal_decl(.None), drawcalls.Sprite.metal_decl(.None)
-        drawcalls.Triangle.metal_decl(.None), drawcalls.Particle.metal_decl(.None)
+        drawcalls.Triangle.metal_decl(.None), drawcalls.Particle.metal_decl(.None), drawcalls.Spread.metal_decl(.None)
     ])
 }
 
@@ -98,8 +104,14 @@ priv const COMMON: str = """
     // A colour as a pixel has it: in whole numbers, with all cut off that's over 255.
     static float3 whole(float3 colour) { return floor(min(colour + 0.5, 255.0)); }
 
-    // Multiplied with its alpha, as all kinds of `drawcalls.Ink` want it.
-    static float4 inked(float3 colour, float strength) { return float4(colour / 255.0, 1.0) * strength; }
+    // How much of what a pixel shows is its own light.
+    static float glow_in(float3 shine, float3 shown) { return min(dot(shine, 1.0) / max(dot(shown, 1.0), 1.0), 1.0); }
+
+    // Multiplied with its strength, and with the alpha that its `drawcalls.Ink` wants.
+    static float4 inked(float3 colour, float glow, float strength, constant Eye& view) {
+        float3 own = colour / 255.0 * strength;
+        return float4(own, view.ink == OVER ? glow : view.ink == ADDED ? max3(own.r, own.g, own.b) : strength);
+    }
 
     // How many times the picture is halved until a pixel has one texel. Below 0 there are several pixels to a texel.
     static float level_for(float even, float nearness) { return 1.5 * log2(even / max(nearness, 1e-9)); }
@@ -131,10 +143,15 @@ priv const COMMON: str = """
         return { uint(ceil(part)), level + 0.5 * log2(ratio) - log2(part), longer };
     }
 
-    // The colour with the fog that is before it.
-    static float3 fogged(float3 colour, constant Eye& view, float3 way) {
-        if (view.thickness == 0.0) return colour;
-        return whole(mix(colour, THREE(view.fog), 1.0 - exp(-dot(way, way) * view.thickness)));
+    // The colour with the fog that is before it, which hides its glow too.
+    static float4 fogged(float3 colour, float glow, float strength, constant Eye& view, float3 way) {
+        glow = max(glow, view.glow);
+        if (view.thickness != 0.0) {
+            float clear = exp(-dot(way, way) * view.thickness);
+            colour = whole(mix(colour, THREE(view.fog), 1.0 - clear));
+            glow *= clear;
+        }
+        return inked(colour, glow, strength, view);
     }
 
     // The texel at a place of a picture that is repeated for ever. The place counts in whole pictures.
@@ -218,21 +235,27 @@ priv const COMMON: str = """
         return mix;
     }
 
-    // What a pixel shows of a picture in that light. The last number is 0 at a hole.
+    // What a pixel shows of a picture in that light. The last number is 0 at a hole. How much of it is its own light
+    // goes on top of `glow`.
     static float4 lit(
         constant Frame& frame, const device uint* texels, const device Painting& painting, float level, float2 place,
-        bool goes_on, float3 light
+        bool goes_on, float3 light, thread float& glow
     ) {
         if (frame.is_sharp) {
             uint texel = sharp_texel(
                 texels, painting.mips[nearest_size(level)], place / float2(painting.width, painting.height)
             );
             float3 colour = colour_of(texel);
-            return float4(whole(colour * light + colour * shine_of(texel)), texel == HOLE ? 0.0 : 1.0);
+            float3 shine = colour * shine_of(texel);
+            float3 shown = whole(colour * light + shine);
+            glow += glow_in(shine, shown);
+            return float4(shown, texel == HOLE ? 0.0 : 1.0);
         }
         Mix mix = mixed(frame, texels, painting, level, place, goes_on);
         if (mix.solid < 0.5) return 0.0;
-        return float4(whole((mix.colour * light + mix.shine) / mix.solid), 1.0);
+        float3 shown = whole((mix.colour * light + mix.shine) / mix.solid);
+        glow += glow_in(mix.shine / mix.solid, shown);
+        return float4(shown, 1.0);
     }
     """
 
@@ -569,7 +592,8 @@ priv const RELIEFS: str = """
     // What a carved wall shows at a place. `light` is what was measured.
     static float4 carved(
         constant Frame& frame, const device uint* texels, const device Painting* paintings,
-        const device Painting& painting, float level, float2 place, float3 light, float3 lean, float3 to_eye
+        const device Painting& painting, float level, float2 place, float3 light, float3 lean, float3 to_eye,
+        thread float& glow
     ) {
         Mix own = daub(frame, texels, painting, level, place, true);
         if (own.solid == 0.0) return 0.0;
@@ -578,7 +602,9 @@ priv const RELIEFS: str = """
         float least = max(max(length(lean) * 0.25, lean.z), 1e-20);
         light *= max((dot(facing, lean) - lean.z) / least + 1.0, 0.0);
         own.colour += shine_at(frame, texels, paintings, painting, level, place, true, facing, lean, to_eye);
-        return float4(whole(own.colour * light + own.shine), 1.0);
+        float3 shown = whole(own.colour * light + own.shine);
+        glow += glow_in(own.shine, shown);
+        return float4(shown, 1.0);
     }
     """
 
@@ -588,7 +614,7 @@ priv const FACES: str = """
         Pixel pixel, constant Frame& frame, constant Eye& view, const device Face* faces,
         const device Painting* paintings, const device uint* texels,
         const device uint* light, const device uint* ways, constant float* styles, constant Light* lights,
-        depth2d<float> shadows
+        depth2d<float> shadows, thread float& glow
     ) {
         float3 falling = light_on(
             frame, faces[pixel.number], pixel.texel, pixel.way, view, pixel.shining, light, styles, lights, shadows
@@ -608,14 +634,16 @@ priv const FACES: str = """
             float4 all = 0.0;
             for (uint n = 0; n < streak.count; n++) {
                 float2 place = streak.count == 1 ? texel : streak.place(texel, n);
-                all += carved(frame, texels, paintings, painting, streak.level, place, falling, lean, to_eye);
+                all += carved(frame, texels, paintings, painting, streak.level, place, falling, lean, to_eye, glow);
             }
+            glow /= max(all.a, 1.0);
             return all.a * 2.0 < float(streak.count) ? 0.0 : float4(whole(all.rgb / all.a), 1.0);
         }
-        if (streak.count == 1) return lit(frame, texels, painting, streak.level, texel, true, falling);
+        if (streak.count == 1) return lit(frame, texels, painting, streak.level, texel, true, falling, glow);
         float4 sum = 0.0;
         for (uint n = 0; n < streak.count; n++)
-            sum += lit(frame, texels, painting, streak.level, streak.place(texel, n), true, falling);
+            sum += lit(frame, texels, painting, streak.level, streak.place(texel, n), true, falling, glow);
+        glow /= max(sum.a, 1.0);
         // What is a hole here adds nothing.
         return sum.a * 2.0 < float(streak.count) ? 0.0 : float4(whole(sum.rgb / sum.a), 1.0);
     }
@@ -628,10 +656,11 @@ priv const FACES: str = """
         constant float* styles [[buffer(STYLES)]], constant Light* lights [[buffer(LIGHTS)]],
         const device uint* ways [[buffer(WAYS)]], depth2d<float> shadows [[texture(1)]]
     ) {
+        float glow = 0.0;
         float4 colour = face_colour(
-            pixel, frame, view, faces, paintings, texels, light, ways, styles, lights, shadows
+            pixel, frame, view, faces, paintings, texels, light, ways, styles, lights, shadows, glow
         );
-        return inked(fogged(colour.rgb, view, pixel.way), view.strength);
+        return fogged(colour.rgb, glow, view.strength, view, pixel.way);
     }
 
     // The card finds out what hides what before it colours walls. What can have holes has to come after that, so it has
@@ -644,11 +673,12 @@ priv const FACES: str = """
         constant float* styles [[buffer(STYLES)]], constant Light* lights [[buffer(LIGHTS)]],
         const device uint* ways [[buffer(WAYS)]], depth2d<float> shadows [[texture(1)]]
     ) {
+        float glow = 0.0;
         float4 colour = face_colour(
-            pixel, frame, view, faces, paintings, texels, light, ways, styles, lights, shadows
+            pixel, frame, view, faces, paintings, texels, light, ways, styles, lights, shadows, glow
         );
         if (colour.a == 0.0) discard_fragment();
-        return inked(fogged(colour.rgb, view, pixel.way), view.strength);
+        return fogged(colour.rgb, glow, view.strength, view, pixel.way);
     }
     """
 
@@ -673,7 +703,7 @@ priv const LIQUIDS: str = """
         float3 colour;
         if (frame.is_sharp) colour = colour_of(sharp_texel(texels, painting.mips[nearest_size(level)], place));
         else colour = mixed(frame, texels, painting, level, (place - floor(place)) * size, true).colour;
-        return inked(fogged(whole(colour * falling), view, pixel.way), view.strength);
+        return fogged(whole(colour * falling), 0.0, view.strength, view, pixel.way);
     }
     """
 
@@ -750,7 +780,7 @@ priv const SKIES: str = """
             }
         }
         if (frame.sky_fog > 0.0) colour = whole(mix(colour, THREE(frame.fog), frame.sky_fog));
-        return inked(colour, view.strength);
+        return inked(colour, 0.0, view.strength, view);
     }
     """
 
@@ -865,7 +895,7 @@ priv const THINGS: str = """
 
     static float4 embossed(
         Pixel pixel, constant Frame& frame, const device uint* texels, const device Painting* paintings,
-        const device Painting& painting, float level, float3 light
+        const device Painting& painting, float level, float3 light, thread float& glow
     ) {
         Mix own = daub(frame, texels, painting, level, pixel.texel, false);
         if (own.solid == 0.0) return 0.0;
@@ -876,7 +906,9 @@ priv const THINGS: str = """
         own.colour += min(length(pixel.lean), 1.0) * shine_at(
             frame, texels, paintings, painting, level, pixel.texel, false, facing, pixel.lean, pixel.to_eye
         );
-        return float4(whole(own.colour * light + own.shine), 1.0);
+        float3 shown = whole(own.colour * light + own.shine);
+        glow += glow_in(own.shine, shown);
+        return float4(shown, 1.0);
     }
 
     fragment float4 skin(
@@ -886,11 +918,12 @@ priv const THINGS: str = """
     ) {
         float level = level_for(pixel.even, pixel.at.w);
         const device Painting& painting = paintings[pixel.painting];
+        float glow = 0.0;
         float4 colour = is_embossed(pose, painting)
-            ? embossed(pixel, frame, texels, paintings, painting, level, THREE(pose.light))
-            : lit(frame, texels, painting, level, pixel.texel, false, THREE(pose.light) * pixel.share);
+            ? embossed(pixel, frame, texels, paintings, painting, level, THREE(pose.light), glow)
+            : lit(frame, texels, painting, level, pixel.texel, false, THREE(pose.light) * pixel.share, glow);
         if (colour.a == 0.0) discard_fragment();
-        return inked(fogged(colour.rgb, view, pixel.way), view.strength);
+        return fogged(colour.rgb, glow, view.strength, view, pixel.way);
     }
 
     // Two triangles for each sprite: its corners 0, 1 and 2, then 0, 2 and 3.
@@ -921,11 +954,13 @@ priv const THINGS: str = """
         const device uint* texels [[buffer(TEXELS)]], const device Sprite* sprites [[buffer(SPRITES)]]
     ) {
         float level = level_for(pixel.even, pixel.at.w);
+        float glow = 0.0;
         float4 colour = lit(
-            frame, texels, paintings[pixel.painting], level, pixel.texel, false, THREE(sprites[pixel.number].light)
+            frame, texels, paintings[pixel.painting], level, pixel.texel, false, THREE(sprites[pixel.number].light),
+            glow
         );
         if (colour.a == 0.0) discard_fragment();
-        return inked(fogged(colour.rgb, view, pixel.way), view.strength);
+        return fogged(colour.rgb, glow, view.strength, view, pixel.way);
     }
 
     // A corner of what a program made, and a pixel of that.
@@ -1001,7 +1036,7 @@ priv const THINGS: str = """
             float2 place = pixel.texel / float2(film.width, film.height);
             here = film.is_smooth ? between(texels, mip, place) : seen(sharp_texel(texels, mip, place));
         }
-        return inked(fogged(whole(here.rgb * pixel.colour.rgb), view, pixel.way), pixel.colour.a * here.a);
+        return fogged(whole(here.rgb * pixel.colour.rgb), 0.0, pixel.colour.a * here.a, view, pixel.way);
     }
 
     struct Round {
@@ -1033,7 +1068,7 @@ priv const THINGS: str = """
     }
 
     fragment float4 particle(
-        Round pixel [[stage_in]], constant Frame& frame [[buffer(FRAME)]],
+        Round pixel [[stage_in]], constant Frame& frame [[buffer(FRAME)]], constant Eye& view [[buffer(EYE)]],
         const device Particle* particles [[buffer(PARTICLES)]]
     ) {
         const device Particle& own = particles[pixel.number];
@@ -1049,11 +1084,59 @@ priv const THINGS: str = """
         if (inside < 0.0) discard_fragment();
         float cover = min(inside * own.sharpness, 1.0) * (1.0 - waned);
         float share = cover * cover;
-        return inked(mix(colour_of(own.colour), colour_of(own.heart), share * share), share * own.strength);
+        return inked(mix(colour_of(own.colour), colour_of(own.heart), share * share), 0.0, share * own.strength, view);
     }
     """
 
-/// What happens to a picture when all is drawn: it gets its tone, and sways.
+/// How the light of what shines spreads: see `drawcalls.Spreading`. The textures say of their colours that these are
+/// for a screen, so the card turns them into amounts of light and back.
+priv const GLOW: str = """
+    // How much light a screen makes of a number from 0 to 1, and the other way.
+    static float3 light_of(float3 number) {
+        return select(pow((number + 0.055) / 1.055, 2.4), number / 12.92, number <= 0.04045);
+    }
+
+    static float3 number_of(float3 light) {
+        return select(1.055 * pow(light, 1.0 / 2.4) - 0.055, light * 12.92, light <= 0.0031308);
+    }
+
+    // What there is around a place in the upper left corner of a smaller picture. That corner has this size.
+    static float3 softly(texture2d<float> glow, float2 place, float2 size, float reach) {
+        constexpr sampler blended(filter::linear);
+        float2 all = float2(glow.get_width(), glow.get_height());
+        float2 low = clamp(place - reach, 0.5, size - 0.5) / all;
+        float2 high = clamp(place + reach, 0.5, size - 0.5) / all;
+        return (
+            glow.sample(blended, low).rgb + glow.sample(blended, float2(high.x, low.y)).rgb
+            + glow.sample(blended, float2(low.x, high.y)).rgb + glow.sample(blended, high).rgb
+        ) / 4.0;
+    }
+
+    // The light of what shines among some pixels.
+    fragment float4 gleam(
+        float4 pixel [[position]], constant Spread& own [[buffer(EYE)]], texture2d<float> canvas [[texture(0)]]
+    ) {
+        uint2 corner = uint2(own.left, own.top);
+        uint2 last = uint2(own.width, own.height) - 1;
+        uint2 first = uint2(pixel.xy) * PIXELS_IN_HALO;
+        float3 all = 0.0;
+        for (uint y = 0; y < PIXELS_IN_HALO; y++) {
+            for (uint x = 0; x < PIXELS_IN_HALO; x++) {
+                float4 one = canvas.read(corner + min(first + uint2(x, y), last));
+                if (one.a > 0.0) all += light_of(one.rgb) * one.a;
+            }
+        }
+        return float4(all / float(PIXELS_IN_HALO * PIXELS_IN_HALO), 1.0);
+    }
+
+    fragment float4 spread(
+        float4 pixel [[position]], constant Spread& own [[buffer(EYE)]], texture2d<float> glow [[texture(1)]]
+    ) {
+        return float4(softly(glow, pixel.xy * own.scale, float2(own.width, own.height), own.reach), 1.0) * own.share;
+    }
+    """
+
+/// What happens to a picture when all is drawn: it gets its glow and its tone, and sways.
 priv const LAST: str = """
     // One triangle that covers all of the picture.
     vertex float4 last_corner(uint i [[vertex_id]]) {
@@ -1061,21 +1144,36 @@ priv const LAST: str = """
     }
 
     // Empties a part of a picture.
-    fragment float4 blank() { return float4(0.0, 0.0, 0.0, 1.0); }
+    fragment float4 blank() { return 0.0; }
 
     fragment float4 last(
         float4 pixel [[position]], constant Frame& frame [[buffer(FRAME)]], const device uint* tones [[buffer(TONES)]],
-        const device float2* waves [[buffer(WAVES)]], texture2d<float> canvas [[texture(0)]]
+        const device float2* waves [[buffer(WAVES)]], texture2d<float> canvas [[texture(0)]],
+        texture2d<float> glow [[texture(1)]]
     ) {
         float2 start = float2(frame.left, frame.top);
         float2 at = floor(pixel.xy) - start;
+        float2 size = float2(frame.width, frame.height);
         if (frame.sways) {
-            float2 size = float2(frame.width, frame.height);
             float2 column = waves[uint(at.x)];
             float2 row = waves[uint(frame.width) + uint(at.y)];
             at = clamp(at + float2(row.x, column.x) * min(column.y, row.y) + 0.5, 0.0, size - 1.0);
         }
-        uint3 own = uint3(canvas.read(uint2(at + start)).rgb * 255.0 + 0.5);
+        float3 colour = canvas.read(uint2(at + start)).rgb;
+        float rounding = 0.5;
+        if (frame.bloom > 0.0) {
+            float2 place = (floor(at) + 0.5) / PIXELS_IN_HALO;
+            float3 more = min(softly(glow, place, ceil(size / PIXELS_IN_HALO), 0.5) * frame.bloom, 1.0);
+            if (any(more > 0.0)) {
+                // It takes from what a colour lacks, so that nothing bright loses its picture.
+                float3 light = light_of(colour);
+                colour = number_of(light + more * (1.0 - light));
+                // Each pixel is rounded in its own way, or a wall would get rings. A whole number stays as it is.
+                float noise = fract(52.9829189 * fract(dot(floor(pixel.xy), float2(0.06711056, 0.00583715))));
+                rounding = mix(0.0625, 0.9375, noise);
+            }
+        }
+        uint3 own = uint3(min(colour * 255.0 + rounding, 255.0));
         return float4(tones[own.r], tones[256 + own.g], tones[512 + own.b], 255.0) / 255.0;
     }
     """

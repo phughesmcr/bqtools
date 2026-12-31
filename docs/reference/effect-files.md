@@ -121,7 +121,7 @@ If a file has only `TE_EXPLOSION`, all the others stay as they are. An explosion
 | **`picture`** | |
 |---|---|
 | `smoke` | A round cloud, white, for `color` to dye |
-| `fire` | A ball of fire in colours of its own |
+| `fire` | A ball of fire in colours of its own. It shines, so it also glows into what's around it |
 | `flare` | A soft light |
 | `spot` | A soft dot |
 | `streak` | A line that is thin at both ends, for sparks |

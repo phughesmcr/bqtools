@@ -23,6 +23,7 @@ window.bind_external(slot, .MetalTexture, card.picture(), true)
 - **Texels:** you bring them between `add` and `finish`, one batch after the other: while `card.next_texel()` is a place, `card.take_texels` takes what `world.textures.next` has from there on. The card keeps them, so [the world needn't](../render/README.md#pictures-that-come-later).
 - **Quality:** `card.set_quality(drawcalls.Quality { samples: 4, anisotropy: 16 })` gives more than `render` has. With several samples in each pixel, edges are smooth. With `anisotropy`, floors and walls seen at a flat angle stay clear far away. The default is 1 for both, and then the two pictures look the same.
 - **Shadows:** if the scene has `shadows: .All(room)`, the card first draws what [each of the lights sees](../render/README.md#shadows-of-moving-lights). Only the first view of a picture that asks for shadows has them. In the others, walls stop the light.
+- **Glow:** with a `tone.bloom` above 0, fire, lava, lamps and all else that shines by itself glow into what's around them. That stays within the part of the picture that has this tone. `render` has no such thing.
 - **Errors:** no card, no room on it or a shader that it refuses is an `Error` with a `message`. Nothing is half done then, and `renderer.draw` still works, so a game should go on with that.
 - **Waiting:** `finish` waits until the card is done, so a window never gets half a picture. Three pictures take turns, as a window can still show an older one.
 

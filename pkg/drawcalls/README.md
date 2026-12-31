@@ -18,4 +18,5 @@ for run in listing.runs {
 - **Depth is `Eye.nearness` divided by the distance ahead**, from 0 far away to 1. It needs 32-bit floats and a range from 0 to 1, or big levels flicker far away.
 - **What stays the same is only read again when it has changed.** `Listing.world_turn` and `Listing.level_turn` go up then.
 - **`Supply` knows which texels a card still lacks.** They come in batches from `world.textures.next`, each only once.
+- **The picture's alpha says how much of a pixel's light is that of something that shines by itself**, such as fire, lava or a lamp in a texture. `DrawCall.ink` has how each run mixes, for the colour and for that. If `Tone.bloom` isn't 0, this light spreads before a part gets its tone: `spreadings_of(part)` has the steps, each from one small picture to the next. The small pictures should be sRGB, so that a card blends light and not numbers.
 - **For tests**, `drawcalls.Trial` has what every card is asked to draw, and what has to come out: `trial.check(seed, 20) { world, order => .. }` calls the block for each picture. `render.random_stage` has the scenes, and `render.drawn_bytes` what they should look like.
