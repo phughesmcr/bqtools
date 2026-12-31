@@ -66,7 +66,7 @@ Five small QuakeC programs on this VM (as `bqcvm`), on the one that comes with [
 
 These are processor times from the performance cores of an Apple M4 Pro, without the time to start up. They're from 27 December 2026, with our side built with `--lto full`. The JIT's include compiling the program, which takes 1 to 6 ms. Neither of the others is made for speed: gmqcc's VM is there to test its compiler, and the crate to be easy to build into an engine. [`bqbench vm`](../../bench/README.md) measures the five again, and [machine/loop.blood](machine/loop.blood) says where this VM gets its speed.
 
-In a real level the interpreter is a small part of the work, and most of the time goes to collision.
+How much of a level's time goes to the interpreter depends on the mod. In the busy levels that we measured it was between a twentieth and a half. The rest goes to moving things, finding what's near them, and what the program asks of the engine.
 
 ## Differences
 

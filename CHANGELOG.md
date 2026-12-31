@@ -17,6 +17,7 @@ What each version brings, for those who use it. The text of a version is also th
 - Mods for QuakeWorld play by [QuakeWorld's rules](pkg/qcserver/README.md#held-against-ids-own-server): you jump and climb ashore, weapons kick, chat makes its sound, and a level ends where the mod says. The game also finds a mod's code in `qwprogs.dat`. We tried FortressOne with all nine classes, its own menu and its own screen, and with six players on a server.
 - A server can give you short commands of its own, and open pages of a mod's menu. It still can't touch your keys, settings or files.
 - The names that a mod's menu gives its pages work from the start, and a mod's screen is laid out for your window from the first picture.
+- Busy levels run faster. A door, lift or train asks who is near and no longer goes through everything in the level, so the busiest one of Brutalist Jam 3 that we measured takes a quarter of the time. Big fights in Arcane Dimensions take about half, as it's quicker to say which wall is nearest. All else stays the same: we compared every field of every thing in 472 levels.
 - `cl_movespeedkey` says how many times as fast it is to run.
 - A mod for Quake can have levels in Half-Life's format, and they run the mod's code. Before, you could only look around in them. Levels whose clip nodes are shared load too, as newer compilers for Half-Life write them.
 - A mod can have crosshairs of its own: `crosshair` with a number less than 0 is a letter of the game's font, as in Ironwail. Brutalist Jam 3 has one for each weapon.
