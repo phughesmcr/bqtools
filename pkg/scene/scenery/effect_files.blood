@@ -1,69 +1,135 @@
 /// Reads the effects that a mod describes in files, and their pictures.
 namespace scene
 
-/// The effects of a mod, and the world's film for each of the book's cells. A cell that no effect shows has none.
+/// The effects of a mod, and what the world has to show them.
 struct Described {
     pub book: effects.Book = effects.Book.new()
+    /// The world's film for each of the book's cells. A cell that no effect shows has none.
     priv films: Vec<Option<u32>> = []
+    /// Those for the pictures that the game has, by name, and nothing for those that it doesn't have.
+    priv pictures: Map<str, Option<u32>> = Map.new()
+    /// Those that are our own, once something needs them.
+    priv own: OwnFilms = OwnFilms {}
+    /// The book's effect for each name that the game's program has asked for, if there's one.
+    priv named: Vec<Option<u32>> = []
+    /// Which of FTEQW's files have been looked for.
+    priv sets: Set<str> = Set.new()
+    /// Red, green and blue of each colour of the palette.
+    priv colours: Vec<u8> = []
 }
 
 fn Described.film_of(d: Described, cell: u32) -> Option<u32> { d.films.get_cloned(cell.to_u64()) ?? .None }
 
+/// The book's effect that a program means by a number.
+fn Described.effect_for(d: Described, id: qcserver.EffectId) -> Option<u32> {
+    d.named.get_cloned(id.index.to_u64() - 1) ?? .None
+}
+
+/// Whether the program has asked for more names since these files were read.
+fn Described.lacks(d: Described, names: [str]) -> bool { d.named.len() < names.len() }
+
 /// Where a mod says what is where on its sheet of pictures.
 priv const CELL_LIST: str = "particles/particlefont.txt"
 
-/// Reads what the game says about all levels, and then about this one. What makes no sense goes to `damaged`.
+/// Reads what the game says about all levels, and then about this one, and what else its program has asked for by
+/// name. What makes no sense goes to `damaged`.
 fn Described.read(
-    game: engine.Game, mut world: render.World, mut damaged: Vec<str>
+    game: engine.Game, palette: miptex.Palette, mut world: render.World, mut damaged: Vec<str>
 ) -> Described needs { std.sys.Fs, std.tasks.Tasks } {
+    let d = Described {}
+    for i in 0u8..=255 {
+        let (red, green, blue) = palette.rgb(i)
+        d.colours.append_move([red, green, blue])
+    }
     let names = ["effectinfo.txt", "maps/${game.map}_effectinfo.txt"]
     let files = game.read_files([names[0].clone(), names[1].clone(), CELL_LIST.clone()])
-    let book = effects.Book.new()
     for name in names {
         let .Some(text) = files.bytes.get_view(name) else { continue }
-        for why in book.read_effect_info(text.view_of()) { damaged.push("$name: $why") }
+        for why in d.book.read_effect_info(text.view_of()) { damaged.push("$name: $why") }
     }
-    if book.is_empty() { return Described {} }
     if files.bytes.get_view(CELL_LIST) is .Some(text) {
-        for why in book.read_cells(text.view_of()) { damaged.push("$CELL_LIST: $why") }
+        for why in d.book.read_cells(text.view_of()) { damaged.push("$CELL_LIST: $why") }
     }
-    let films = add_cells(game, mut book, mut world, mut damaged)
-    Described { book: move book, films }
+    d.add_named(game, mut world, mut damaged)
+    d
 }
 
-/// Adds the pictures of all cells that an effect shows to the world.
-priv fn add_cells(
-    game: engine.Game, mut book: effects.Book, mut world: render.World, mut damaged: Vec<str>
-) -> Vec<Option<u32>> needs { std.sys.Fs, std.tasks.Tasks } {
-    let uses = uses_of(book)
-    let wanted: Set<str> = Set.new()
-    for i in 0..uses.len() { if uses[i] != .Nothing { let _ = wanted.insert(book.cells[i].file.clone()) } }
-    let pictures = read_pictures(game, wanted, mut damaged)
-    let films: Map<str, u32> = Map.new()
-    for (name, picture) in pictures.entries() {
-        films.insert(name.clone(), world.add_film(picture.w, picture.h, texels_of(picture)))
+/// Finds the effects that the program has asked for by name. `SET.NAME` is one of those in `particles/SET.cfg`, as in
+/// FTEQW, and such a file is read once somebody asks for something in it.
+fn Described.add_named(
+    mut d: Described, game: engine.Game, mut world: render.World, mut damaged: Vec<str>
+) needs { std.sys.Fs, std.tasks.Tasks } {
+    let sets: Vec<str> = []
+    for name in game.server.effect_names() {
+        let .Some(set) = set_of(name) else { continue }
+        if d.sets.insert(set.clone()) { sets.push(set) }
     }
-    let (spot, line): (Option<u32>, Option<u32>) = (.None, .None)
-    let shown: Vec<Option<u32>> = []
-    for i in 0..uses.len() {
-        if uses[i] == .Nothing { shown.push(.None); continue }
-        if films.lookup(book.cells[i].file) is .Some(film) { shown.push(.Some(film)); continue }
-        // Ours is all of a picture, not a part of a sheet.
-        book.cells[i].area = [0.0, 0.0, 1.0, 1.0]
-        if uses[i] == .Beam {
-            line = .Some(line ?? world.add_film(OWN_SIZE, OWN_SIZE, soft_line()))
-            shown.push(line)
-        } else {
-            spot = .Some(spot ?? world.add_film(OWN_SIZE, OWN_SIZE, soft_spot()))
-            shown.push(spot)
+    let files = game.read_files([file_of_set(set) for set in sets])
+    for set in sets {
+        let name = file_of_set(set)
+        let .Some(text) = files.bytes.get_view(name) else { continue }
+        for why in d.book.read_particles(set, text.view_of(), d.colours) { damaged.push("$name: $why") }
+    }
+    d.named = [d.book.find(name) for name in game.server.effect_names()]
+    if !d.book.is_empty() { d.add_films(game, mut world, mut damaged) }
+}
+
+priv fn file_of_set(set: str) -> str { "particles/$set.cfg" }
+
+/// The name of the file that an effect with this name is in, if it says so. `effectinfo.NAME` is one of the others.
+priv fn set_of(name: str) -> Option<str> {
+    let dot = (try name.find(".")).ok()?
+    let set = std.text.ascii_lower_str(name[..dot].clone())
+    if set != "effectinfo" && words.is_safe_name(std.bytes.of_str(set)) { .Some(set) } else { .None }
+}
+
+/// Adds the pictures of all cells that an effect shows to the world, as far as they aren't there yet.
+priv fn Described.add_films(
+    mut d: Described, game: engine.Game, mut world: render.World, mut damaged: Vec<str>
+) needs { std.sys.Fs, std.tasks.Tasks } {
+    let uses = uses_of(d.book)
+    d.films.append_move(Vec.filled(uses.len() - d.films.len(), .None))
+    let lacking = [i for i in 0..uses.len() if uses[i] != .Nothing && d.films[i].is_none()]
+    d.read_pictures([d.book.cells[i].file.clone() for i in lacking], game, mut world, mut damaged)
+    for i in lacking {
+        let film = d.pictures.lookup(d.book.cells[i].file) ?? .None
+        if film.is_none() {
+            // Ours is all of a picture, not a part of a sheet.
+            d.book.cells[i].area = [0.0, 0.0, 1.0, 1.0]
+            film = .Some(d.own.film_for(uses[i], mut world))
+        }
+        d.films[i] = film
+    }
+}
+
+/// Adds those of these pictures that the game has and that aren't there yet to the world.
+priv fn Described.read_pictures(
+    mut d: Described, names: [str], game: engine.Game, mut world: render.World, mut damaged: Vec<str>
+) needs { std.sys.Fs, std.tasks.Tasks } {
+    let (new, wanted): (Vec<str>, Set<str>) = ([], Set.new())
+    for name in names {
+        if name.is_empty() || d.pictures.contains(name) { continue }
+        d.pictures.insert(name.clone(), .None)
+        for place in homes_of(name) { let _ = wanted.insert(place.clone()) }
+        new.push(name.clone())
+    }
+    let found = read_pictures(game, wanted, mut damaged)
+    for name in new {
+        for place in homes_of(name) {
+            let .Some(picture) = found.get_view(place) else { continue }
+            let film = world.add_film(picture.w, picture.h, texels_of(picture))
+            d.pictures.insert(name.clone(), .Some(film))
+            break
         }
     }
-    shown
 }
 
-/// What a cell is for.
+/// Where a picture can be. The files for DarkPlaces have the folder in the name, and those for FTEQW leave it out.
+priv fn homes_of(name: str) -> [str; 3] { [name.clone(), "particles/$name", "textures/$name"] }
+
+/// What a cell is for. A tail is a line without a picture that gets fainter towards its end, as FTEQW draws them.
 @derive(Copy, Eq)
-priv enum Use { Nothing, Beam, Particle }
+priv enum Use { Nothing, Beam, Particle, Tail }
 
 priv fn uses_of(book: effects.Book) -> Vec<Use> {
     let uses: Vec<Use> = Vec.filled(book.cells.len(), .Nothing)
@@ -73,7 +139,11 @@ priv fn uses_of(book: effects.Book) -> Vec<Use> {
             if burst.form == .Mark { continue }
             let first = burst.cells.first.to_u64()
             for i in first..std.num.min(first + burst.cells.count.to_u64(), uses.len()) {
-                uses[i] = if burst.form == .Beam { .Beam } else { .Particle }
+                uses[i] = match burst.form {
+                    .Beam => .Beam
+                    .Tail(_) => .Tail
+                    _ => .Particle
+                }
             }
         }
     }
@@ -85,9 +155,33 @@ priv fn texels_of(picture: image.Image) -> Vec<u32> {
     [std.bytes.load_u32_le(picture.pixels, i * 4) for i in 0..picture.pixels.len() / 4]
 }
 
-/// How wide and high our own pictures are, which stand for those that a mod names and doesn't bring. The engines that it
-/// was made for have theirs for that.
+/// How wide and high our own pictures are, which stand for those that a mod names and doesn't bring. The engines that
+/// it was made for have theirs for that.
 priv const OWN_SIZE: u32 = 32
+
+/// The films of our own pictures.
+@derive(Copy)
+priv struct OwnFilms { spot: Option<u32> = .None, line: Option<u32> = .None, tail: Option<u32> = .None }
+
+priv fn OwnFilms.film_for(mut o: OwnFilms, use: Use, mut world: render.World) -> u32 {
+    match use {
+        .Beam => {
+            let film = o.line ?? world.add_film(OWN_SIZE, OWN_SIZE, soft_line())
+            o.line = .Some(film)
+            film
+        }
+        .Tail => {
+            let film = o.tail ?? world.add_film(OWN_SIZE, OWN_SIZE, fading_line())
+            o.tail = .Some(film)
+            film
+        }
+        .Particle | .Nothing => {
+            let film = o.spot ?? world.add_film(OWN_SIZE, OWN_SIZE, soft_spot())
+            o.spot = .Some(film)
+            film
+        }
+    }
+}
 
 /// A white spot that gets fainter towards its rim.
 priv fn soft_spot() -> Vec<u32> {
@@ -97,11 +191,23 @@ priv fn soft_spot() -> Vec<u32> {
 /// A white line from left to right that gets fainter above and below.
 priv fn soft_line() -> Vec<u32> { [soft_white(0.0, off_middle(i / OWN_SIZE)) for i in 0..OWN_SIZE * OWN_SIZE] }
 
+/// The same, and it gets fainter from left to right.
+priv fn fading_line() -> Vec<u32> {
+    [
+        faint_white(fullness(0.0, off_middle(i / OWN_SIZE)) * (0.5 - off_middle(i % OWN_SIZE) * 0.5))
+        for i in 0..OWN_SIZE * OWN_SIZE
+    ]
+}
+
 /// How far the middle of a row or a column is from that of the picture: from -1 to 1.
 priv fn off_middle(i: u32) -> f32 { (i.to_f32() + 0.5) * 2.0 / OWN_SIZE.to_f32() - 1.0 }
 
 /// White that hides less the further out it is, and nothing at a distance of 1.
-priv fn soft_white(x: f32, y: f32) -> u32 {
+priv fn soft_white(x: f32, y: f32) -> u32 { faint_white(fullness(x, y)) }
+
+priv fn fullness(x: f32, y: f32) -> f32 {
     let share = std.f32.max(1.0 - x * x - y * y, 0.0)
-    (share * share * 255.0).round().to_u32() << 24 | 0xff_ffff
+    share * share
 }
+
+priv fn faint_white(strength: f32) -> u32 { (strength * 255.0).round().to_u32() << 24 | 0xff_ffff }

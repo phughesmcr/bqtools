@@ -68,6 +68,8 @@ What FTEQW and DarkPlaces let programs ask for besides works as there, but for t
 - **A frame goes over into one other.** FTEQW has a third and a fourth, and Half-Life's controllers. `skel_ragupdate` isn't there.
 - **Rain and snow fall to the bottom of their box**, and no further.
 - **The temporary entities that only those engines have are Quake's own particles**, in the colours that come closest.
+- **`particleeffectnum` gives every name a number**, up to 1023 of them. The server doesn't read a mod's files, so it can't say that nobody describes an effect.
+- **`pointparticles("te_explosion")` and the 11 others that Quake has something for make no sound**, as in FTEQW. `Event.stand_ins` says what they look like without a file.
 - **`ex_prompt` keeps a player where they are** while it asks, such as which team to join. All answers show with a number, and the digit takes one. In FTEQW three show, and the control to step to the right takes one. That works here too.
 - **A program that moves players itself, with `SV_PlayerPhysics`, always does so.** FTEQW has a setting against it. `SV_RunClientCommand` runs once in a frame, and not once for every packet.
 - **A program doesn't hear the addresses of players**, and `logfrag` keeps no log.

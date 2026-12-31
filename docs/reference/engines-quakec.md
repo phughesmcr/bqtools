@@ -221,7 +221,7 @@ The words are [those of the comparison](engines.md#what-the-words-mean).
 | `.color` / `.light_lev` / `.style` / `.pflags` (entity lights) | Yes | No | No | Yes | No |  |
 | `.modelflags` | Yes | Yes | No | Yes | No | Ironwail adds the field but never reads it |
 | `.effects` | Yes | Yes | Yes | Yes | Yes |  |
-| `.traileffectnum` / `.emiteffectnum` | Yes | Yes | No | Partial | No | DarkPlaces: `.traileffectnum` only |
+| `.traileffectnum` / `.emiteffectnum` | Yes | Yes | No | Partial | Yes | DarkPlaces: `.traileffectnum` only |
 | `.viewmodelforclient` | Yes | Yes | No | Yes | Yes |  |
 | `.exteriormodeltoclient` | Yes | Yes | No | Yes | Yes |  |
 | `.nodrawtoclient` | Yes | Yes | No | Yes | Yes |  |
@@ -1138,8 +1138,8 @@ The letters say which programs can call it: S is the server's, C the client's an
 | `traceoff` | 30 | SCM | SCM | SC | SCM | Yes |
 | `traceon` | 29 | SCM | SCM | SC | SCM | Yes |
 | `tracetoss` | 64 | SC | SC | - | SC | Yes |
-| `trailparticles` | 336 | SC | SC | - | SC | Nothing |
-| `trailparticles_dp` | 336 | C | - | - | - | Nothing |
+| `trailparticles` | 336 | SC | SC | - | SC | Yes |
+| `trailparticles_dp` | 336 | C | - | - | - | Yes |
 | `unproject` | 310 | C | C | - | C | Yes |
 | `updateinfoplaque` | 100 | S | - | - | - | Yes |
 | `updatesoundpos` | 105 | S | - | - | - | Yes |
@@ -1241,7 +1241,7 @@ Ironwail says no to all but one, so that mods choose the ways that suit it. It s
 | `DP_ENT_GLOWMOD` | - | - | - | Yes | - |  |
 | `DP_ENT_LOWPRECISION` | - | - | - | Yes | - |  |
 | `DP_ENT_SCALE` | Yes | Yes | - | Yes | Yes |  |
-| `DP_ENT_TRAILEFFECTNUM` | Yes | Yes | - | Yes | - | self.traileffectnum=particleeffectnum("myeffectname"); can be used to attach a particle trail to the given server entity |
+| `DP_ENT_TRAILEFFECTNUM` | Yes | Yes | - | Yes | Yes | self.traileffectnum=particleeffectnum("myeffectname"); can be used to attach a particle trail to the given server entity |
 | `DP_ENT_VIEWMODEL` | Yes | Yes | - | Yes | Yes |  |
 | `DP_FONT_VARIABLEWIDTH` | - | - | - | Yes | - |  |
 | `DP_GECKO_SUPPORT` | Yes | - | - | - | - |  |
@@ -1495,7 +1495,7 @@ Ironwail says no to all but one, so that mods choose the ways that suit it. It s
 | `FTE_SQL_MYSQL` | Yes | - | - | - | - | SQL functionality is able to utilise mysql |
 | `FTE_SQL_SQLITE` | Yes | - | - | - | - | SQL functionality is able to utilise sqlite databases |
 | `FTE_STRINGS` | Yes | Yes | - | Yes | Yes | Extra builtins (and additional behaviour) to make string manipulation easier |
-| `FTE_SV_POINTPARTICLES` | Yes | Yes | - | - | - | Specifies that particleeffectnum, pointparticles, and trailparticles exist in ssqc as well as csqc |
+| `FTE_SV_POINTPARTICLES` | Yes | Yes | - | - | Yes | Specifies that particleeffectnum, pointparticles, and trailparticles exist in ssqc as well as csqc |
 | `FTE_SV_REENTER` | Yes | - | - | - | - |  |
 | `FTE_TERRAIN_MAP` | Yes | - | - | - | - | This engine supports .hmp files, as well as terrain embedded within bsp files |
 | `FTE_TE_STANDARDEFFECTBUILTINS` | Yes | - | - | - | Yes | Provides builtins to replace writebytes, with a QW compatible twist |

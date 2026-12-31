@@ -41,7 +41,7 @@ These are deliberate. There are more in [play](../../pkg/play/README.md#differen
 
 FTEQW or Ironwail can also do these, and bqplay can't:
 
-- **Picture**: real-time lights, coronas, bloom, scripts for particles, and a sky of six pictures that moves (`skywind`).
+- **Picture**: real-time lights, coronas, bloom, a choice of particles (`r_particledesc`), and a sky of six pictures that moves (`skywind`).
 - **Bar and messages**: other layouts of the bar (`hudstyle`, `cl_hudswap`), a picture as the crosshair (`crosshairimage`), names over your team mates (`scr_autoid`), and pictures for who killed whom (`r_tracker`). Four lines of messages show at most, and the window's title names only the level (`cl_titlestats`).
 - **Sound**: a choice of the device that plays. It's the one that the system uses.
 - **Gamepads**: aiming by tilting the gamepad (gyro), and flick stick.

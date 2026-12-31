@@ -28,7 +28,7 @@ provide { std.sys.Host, std.tasks.PoolTasks } {
 |---|---|
 | [stage](stage/stage.blood) | What stands where at any time: the eye, the hand, a camera behind the player, and how much of it all the player wants to see |
 | [scenery](scenery/scenery.blood) | What it looks like: textures and models, pictures that replace them, skins, the sky, and boxes for models that aren't there |
-| [effects](effects/actors.blood) | What moves by itself between two frames: monsters, beams, explosions and flashes |
+| [effects](effects/actors.blood) | What moves by itself between two frames: monsters, beams, explosions, flashes, and the effects that a mod describes in files |
 | [hexen](hexen/effects.blood) | What only Hexen II has, such as rain, rubble and glowing hands |
 
 ## From one level to the next
@@ -36,6 +36,14 @@ provide { std.sys.Host, std.tasks.PoolTasks } {
 Most models are in both levels. `scenery.model_cache()` has them, and `Scenery.load(game, options, cache)` reads only the rest. It reads all of them again if one of their files has changed, or if the player wants them differently.
 
 `Scenery.ready` does the same and also makes every texture that a graphics card will ask for. It needs nothing of the stage, so a task can do it while the last level still shows.
+
+## Effects of a mod
+
+A level reads `effectinfo.txt`, `maps/NAME_effectinfo.txt` and `particles/particlefont.txt`, if the game has them. If a program asks for `NAME.EFFECT`, it also reads `particles/NAME.cfg`, even if that's in the middle of a level. [effects](../effects/README.md) knows what's in those files, and [particles](../particles/README.md) plays it.
+
+- An effect called `TE_EXPLOSION` or `TR_ROCKET` stands for Quake's own, with its light, as in DarkPlaces.
+- The pictures are in the game under the name in the file, in `particles/` or in `textures/`. A soft white spot stands for one that isn't there.
+- A name that no file describes shows nothing, unless Quake has something for it. FTEQW shows white dust there.
 
 ## Differences
 

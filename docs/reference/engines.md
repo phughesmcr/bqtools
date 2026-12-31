@@ -144,13 +144,13 @@ A number says how much there is to set, not how good an engine is. bqtools does 
 | | FTEQW | QSS | Ironwail | DarkPlaces | bqtools | |
 |---|---|---|---|---|---|---|
 | Classic Quake particles | Yes | Yes | Yes | Off | Yes | `r_particles` (QSS, bqtools). FTEQW `PSET_CLASSIC` (on). bqtools max 8192, soft glow by default (`r_particles` 2 = plain). Ironwail `r_particles` 2; DarkPlaces draws its own effects unless `cl_particles_quake` is set |
-| Scripted particle system (FTEQW `.cfg`) | Yes | Yes | No | No | No | `r_particledesc`, default "classic". FTEQW `PSET_SCRIPT` (on) |
-| DarkPlaces effectinfo.txt import | Yes | Yes | No | Yes | No |  |
-| Named effects (particleeffectnum/pointparticles) | Yes | Yes | No | Yes | Partial | bqtools: 12 fixed `te_*` names drawn as Quake particles |
+| Scripted particle system (FTEQW `.cfg`) | Yes | Yes | No | No | Partial | `r_particledesc`, default "classic". FTEQW `PSET_SCRIPT` (on). bqtools: `particles/NAME.cfg` for effects that a program asks for as `NAME.EFFECT`, and no `r_particledesc` |
+| DarkPlaces effectinfo.txt import | Yes | Yes | No | Yes | Yes | bqtools: all but marks on walls (`type decal`) |
+| Named effects (particleeffectnum/pointparticles) | Yes | Yes | No | Yes | Yes | bqtools: 12 `te_*` names look as in Quake if no file describes them |
 | Textured decals (scorch, blood marks) | Yes | Yes | No | Yes | Partial | bqtools: only marks a CSQC program makes (World.stamp); no engine decals. DarkPlaces `cl_decals` 1 |
 | Lightmap stains | Off | No | No | Off | No | FTEQW: `r_stains` 0. QSS parses spawnstain but says unsupported. DarkPlaces `cl_stainmaps` 0 |
 | Weather from sky/textures (rain, snow emitters) | Off | Partial | No | Partial | Partial | FTEQW: `r_part_rain` 0. QSS: `r_part_rain` 1, needs a particle config. bqtools: showers only when the game program asks, no sky or texture emitters. DarkPlaces: showers only when the game program asks, no sky or texture emitters |
-| Trails and emit effects from entity fields (traileffect/emiteffect) | Yes | Yes | No | Partial | Partial | bqtools: trails by model flags only, and `trailparticles` does nothing. DarkPlaces `traileffectnum` only, no emit effect |
+| Trails and emit effects from entity fields (traileffect/emiteffect) | Yes | Yes | No | Partial | Partial | bqtools: not from what `makestatic` has taken. DarkPlaces `traileffectnum` only, no emit effect |
 | pointfile leak line | Yes | Yes | Yes | Yes | Yes |  |
 
 ### Post-processing and display

@@ -9,6 +9,7 @@ What each version brings, for those who use it. The text of a version is also th
 - On a lift of somebody else's server, your feet stay on it. On one at 40 units a second, you sank in by 3.5 units on the way up and hung as far above it on the way down, and on one at 150 by up to 12.
 - The game no longer stands still for good if you go to another level while it looks up the addresses of several servers.
 - A recording of a whole QuakeWorld game (`.mvd`) goes on after a gap, and also if it starts in the middle of a level.
+- Mods show their own explosions, smoke and sparks, as DarkPlaces and FTEQW do. They describe them in `effectinfo.txt` or in `particles/NAME.cfg`, and Arcane Dimensions is one of them.
 - When the processor draws the level, as it usually does on Linux, a picture in it that a mod's program makes anew shows at once.
 
 **For those who host a game.**
@@ -31,6 +32,9 @@ What each version brings, for those who use it. The text of a version is also th
 
 **For those who write QuakeC.**
 
+- `particleeffectnum` takes any name, and [a file of the mod](pkg/scene/README.md#effects-of-a-mod) says what the effect looks like. It knew 12 names, and showed Quake's own particles for them.
+- `trailparticles` does something, and so do the fields `traileffectnum` and `emiteffectnum`, or `traileffect` and `emiteffect` in a map.
+- `pointparticles` no longer plays the sound of an explosion with `te_explosion`, as in FTEQW.
 - `bqcc` goes on after a stray bracket in a function behind a `!`, and says where it is. It stopped with a fault of its own.
 - An `accessor` for values of its own name, such as `accessor a : a`, is an error instead of a crash.
 - `bqcc` gives a warning about what's behind an `&`, or set through a pointer, once and not twice.
