@@ -17,20 +17,20 @@ fn Server.run_models(mut sv: Server, call: qcvm.ModelCall) fails { qcvm.Fault.Ki
         .PrecacheFile => sv.vm.return_word(sv.vm.arg_word(0))
         .GetModelIndex => sv.vm.return_float(sv.model_index()?.to_f32())
         .GetSoundIndex => sv.vm.return_float(sv.sound_index()?.to_f32())
-        .GetModelName => match sv.models.get_view(sv.vm.arg_float(0).to_u64()) {
+        .GetModelName => match sv.stock.models.get_view(sv.vm.arg_float(0).to_u64()) {
             .Some(model) if !model.name.is_empty() => sv.vm.return_word(model.handle)
             _ => sv.vm.return_word(0)
         }
         .GetSoundName => {
-            let (number, names) = (sv.vm.arg_float(0).to_u64(), sv.sounds.items_view())
+            let (number, names) = (sv.vm.arg_float(0).to_u64(), sv.stock.sounds.items_view())
             if number == 0 || number > names.len() { return sv.vm.return_word(0) }
             sv.vm.return_str(names[number - 1])?
         }
         .ResourceStatus => {
             let name = sv.vm.arg_text(2)?
             let is_known = match sv.vm.arg_int(0) {
-                0 => sv.find_model(name) is .Some(_)
-                1 => sv.sounds.contains(name)
+                0 => sv.stock.find_model(name) is .Some(_)
+                1 => sv.stock.sounds.contains(name)
                 _ => return sv.vm.return_float(NOT_OURS)
             }
             sv.vm.return_float(if is_known { LOADED } else { 0.0 })
@@ -43,27 +43,56 @@ fn Server.run_models(mut sv: Server, call: qcvm.ModelCall) fails { qcvm.Fault.Ki
 priv const LOADED: f32 = 4.0
 priv const NOT_OURS: f32 = -1.0
 
+/// What the game has to show and play: the files that it has, and what programs have asked for by name.
+struct Stock {
+    /// What programs have precached, by `modelindex`. The first one is no model at all.
+    priv models: Vec<Model> = [Model { name: "", bounds: vec.ZERO_BOUNDS }]
+    /// Model files that programs can precache.
+    priv model_files: Vec<Model> = []
+    /// The collision trees of the level, then of each model file that has some.
+    priv trees: Vec<collide.Trees> = [collide.Trees {}]
+    /// The walls of the same files.
+    priv surfaces: Vec<collide.Surfaces> = [collide.Surfaces.none()]
+    /// What programs have asked about the bones and frames of models, by their names.
+    priv animations: Map<str, models.Animations> = Map.new()
+    priv sounds: Set<str> = Set.new()
+    /// The names of the effects that the program has asked for, from number 1 on. If it runs beside a game, they're the
+    /// game's.
+    priv named_effects: Vec<str> = []
+    /// Whether it does. Then these are what it alone has asked for, from number -1 down.
+    priv is_beside_game: bool = false
+    priv own_effects: Vec<str> = []
+}
+
+/// Forgets what the last level asked for, but not the files.
+fn Stock.forget_level(mut stock: Stock) {
+    stock.models.truncate(1)
+    stock.sounds = Set.new()
+    stock.named_effects.clear()
+    stock.own_effects.clear()
+}
+
 /// `precache_sound`, which returns its argument.
 priv fn Server.precache_sound(mut sv: Server) fails { qcvm.Fault.Kind } {
     let name = sv.vm.arg_text(0)?
     sv.vm.return_word(sv.vm.arg_word(0))
     if name.is_empty() { return }
     if name.byte(0) <= ' ' { fail .Refused("PF_precache_sound: Bad string") }
-    sv.load_sound(name)?
+    sv.stock.load_sound(name)?
 }
 
 /// Lets programs play the sound `name`.
-fn Server.load_sound(mut sv: Server, name: str) fails { qcvm.Fault.Kind } {
-    if sv.sounds.contains(name) { return }
-    if sv.sounds.len() >= MAX_SOUNDS { fail .TooManyPrecached }
-    let _ = sv.sounds.insert(name.clone())
+fn Stock.load_sound(mut stock: Stock, name: str) fails { qcvm.Fault.Kind } {
+    if stock.sounds.contains(name) { return }
+    if stock.sounds.len() >= MAX_SOUNDS { fail .TooManyPrecached }
+    let _ = stock.sounds.insert(name.clone())
 }
 
 /// `precache_model`, which returns its argument.
 priv fn Server.precache_model(mut sv: Server) fails { qcvm.Fault.Kind } {
     let name = sv.vm.arg_text(0)?
     sv.vm.return_word(sv.vm.arg_word(0))
-    if name.is_empty() || name.byte(0) <= ' ' || sv.find_model(name) is .Some(_) { return }
+    if name.is_empty() || name.byte(0) <= ' ' || sv.stock.find_model(name) is .Some(_) { return }
     if name.len() > MAX_MODEL_NAME { fail .Refused("Precache name too long") }
     let _ = sv.load_model(name)?
 }
@@ -74,36 +103,38 @@ priv fn Server.only_asks(sv: Server) -> bool { sv.vm.arg_float_or(1, 0.0) != 0.0
 /// `getmodelindex`: the `modelindex` of a model, which this loads for the program. It's 0 if there's none.
 priv fn Server.model_index(mut sv: Server) -> u64 fails { qcvm.Fault.Kind } {
     let name = sv.vm.arg_text(0)?
-    if sv.find_model(name) is .Some(i) { return i }
+    if sv.stock.find_model(name) is .Some(i) { return i }
     if sv.only_asks() { return 0 }
     sv.precache_model()?
-    sv.find_model(name) ?? 0
+    sv.stock.find_model(name) ?? 0
 }
 
 /// `getsoundindex`: the number of a sound, from 1, which this loads for the program. It's 0 if there's none.
 priv fn Server.sound_index(mut sv: Server) -> u64 fails { qcvm.Fault.Kind } {
     let name = sv.vm.arg_text(0)?
     if !sv.only_asks() { sv.precache_sound()? }
-    let place = sv.sounds.items_view().find_index { known => known == name }
+    let place = sv.stock.sounds.items_view().find_index { known => known == name }
     if place is .Some(i) { i + 1 } else { 0 }
 }
 
 /// The `modelindex` of the model `name`.
-fn Server.find_model(sv: Server, name: str) -> Option<u64> { sv.models.find_index { model => model.name == name } }
+fn Stock.find_model(stock: Stock, name: str) -> Option<u64> {
+    stock.models.find_index { model => model.name == name }
+}
 
 /// Lets entities look like the model `name`, and returns its `modelindex`.
 fn Server.load_model(mut sv: Server, name: str) -> u64 fails { qcvm.Fault.Kind } {
-    if sv.models.len() >= MAX_MODELS { fail .TooManyPrecached }
-    sv.models.push(sv.model_called(name))
-    sv.models.len() - 1
+    if sv.stock.models.len() >= MAX_MODELS { fail .TooManyPrecached }
+    sv.stock.models.push(sv.model_called(name))
+    sv.stock.models.len() - 1
 }
 
 /// The model of this name, with a string for it that lasts. A program's own may not last as long as the model.
 fn Server.model_called(mut sv: Server, name: str) -> Model {
     let handle = sv.vm.strings.keep(std.bytes.of_str(name))
-    let known = sv.model_files.find_index { model => model.name == name }
+    let known = sv.stock.model_files.find_index { model => model.name == name }
     match known {
-        .Some(i) => Model { handle, ..sv.model_files[i].clone() }
+        .Some(i) => Model { handle, ..sv.stock.model_files[i].clone() }
         .None => Model { name: name.clone(), handle, bounds: MODEL_BOUNDS }
     }
 }
@@ -115,26 +146,26 @@ fn Server.set_model(mut sv: Server) needs { qcvm.Console } fails { qcvm.Fault.Ki
     sv.vm.entities.check(e)?
     if sv.is_fixed(e) { return qcvm.say("setmodel edict ${e.index} is read-only\n")? }
     if !sv.vm.entities.is_in_use(e) { return qcvm.say("setmodel edict ${e.index} was free\n")? }
-    if sv.find_model(name) is .None { qcvm.say("WARNING: SV_ModelIndex: model $name not precached\n")? }
+    if sv.stock.find_model(name) is .None { qcvm.say("WARNING: SV_ModelIndex: model $name not precached\n")? }
     sv.give_model(e, name)?
 }
 
 /// Makes `e` look like the model `name`, precached or not.
 fn Server.give_model(mut sv: Server, e: qcvm.Entity, name: str) fails { qcvm.Fault.Kind } {
-    let i = sv.find_model(name) ?? sv.load_model(name)?
-    sv.vm.set_word(e, .Model, sv.models[i].handle)?
+    let i = sv.stock.find_model(name) ?? sv.load_model(name)?
+    sv.vm.set_word(e, .Model, sv.stock.models[i].handle)?
     sv.vm.set_float(e, .Modelindex, i.to_f32())?
     // The level may have no such part, and then there's no size to take.
-    if name.starts_with("*") && sv.models[i].brush is .None { return }
+    if name.starts_with("*") && sv.stock.models[i].brush is .None { return }
     // QuakeWorld's server doesn't load the others, and leaves the size to the program.
-    if sv.is_for_quakeworld && sv.models[i].brush is .None { return sv.link(e)? }
-    sv.set_size(e, sv.models[i].bounds)?
+    if sv.is_for_quakeworld && sv.stock.models[i].brush is .None { return sv.link(e)? }
+    sv.set_size(e, sv.stock.models[i].bounds)?
 }
 
 /// `setmodelindex`: `setmodel` with a number for the name. 0 is no model.
 fn Server.set_model_index(mut sv: Server, e: qcvm.Entity, index: f32) needs { qcvm.Console } fails { qcvm.Fault.Kind } {
     sv.vm.entities.check(e)?
-    let .Some(model) = sv.models.get_view(index.to_u64()) else {
+    let .Some(model) = sv.stock.models.get_view(index.to_u64()) else {
         return qcvm.say("setmodelindex: there is no model $index\n")?
     }
     if sv.is_fixed(e) { return qcvm.say("setmodel edict ${e.index} is read-only\n")? }
@@ -146,7 +177,7 @@ fn Server.set_model_index(mut sv: Server, e: qcvm.Entity, index: f32) needs { qc
 pub fn Server.missing_models(sv: Server, level: collide.Level) -> std.BTreeSet<str> {
     let names = sv.missing_models_of(sv.vm.program())
     add_names(mut names, level.entities, ".bsp")
-    for model in sv.model_files { let _ = names.remove(model.name) }
+    for model in sv.stock.model_files { let _ = names.remove(model.name) }
     names
 }
 
@@ -154,7 +185,7 @@ pub fn Server.missing_models(sv: Server, level: collide.Level) -> std.BTreeSet<s
 pub fn Server.missing_models_of(sv: Server, program: progs.Program) -> std.BTreeSet<str> {
     let names: std.BTreeSet<str> = std.BTreeSet.new()
     add_names(mut names, program.text(), ".bsp")
-    for model in sv.model_files { let _ = names.remove(model.name) }
+    for model in sv.stock.model_files { let _ = names.remove(model.name) }
     names
 }
 
@@ -169,7 +200,7 @@ pub fn Server.unsized_models(sv: Server, level: collide.Level) -> std.BTreeSet<s
             let _ = names.insert(puzzle_model(std.text.from_utf8_lossy(piece)))
         }
     }
-    for model in sv.model_files { let _ = names.remove(model.name) }
+    for model in sv.stock.model_files { let _ = names.remove(model.name) }
     names
 }
 
@@ -178,7 +209,7 @@ pub fn Server.unsized_models_of(sv: Server, program: progs.Program) -> std.BTree
     let names: std.BTreeSet<str> = std.BTreeSet.new()
     add_names(mut names, program.text(), ".spr")
     if qcvm.is_hexens(program) { add_names(mut names, program.text(), ".mdl") }
-    for model in sv.model_files { let _ = names.remove(model.name) }
+    for model in sv.stock.model_files { let _ = names.remove(model.name) }
     names
 }
 
@@ -198,12 +229,12 @@ priv fn add_names(mut names: std.BTreeSet<str>, text: [u8], ending: str) {
 
 /// Lets programs precache the brush model `name`, such as an ammo box.
 pub fn Server.add_brush_file(mut sv: Server, move name: str, move level: collide.Level) {
-    sv.model_files.push(Model.from_brushes(name, 0, sv.trees.len(), level.models[0]))
-    sv.trees.push(level.trees)
-    sv.surfaces.push(level.surfaces)
+    sv.stock.model_files.push(Model.from_brushes(name, 0, sv.stock.trees.len(), level.models[0]))
+    sv.stock.trees.push(level.trees)
+    sv.stock.surfaces.push(level.surfaces)
 }
 
 /// Says how big a model is. Without a size, it gets the usual one.
 pub fn Server.add_model_size(mut sv: Server, move name: str, bounds: Option<vec.Bounds>) {
-    sv.model_files.push(Model { name, bounds: bounds ?? MODEL_BOUNDS })
+    sv.stock.model_files.push(Model { name, bounds: bounds ?? MODEL_BOUNDS })
 }

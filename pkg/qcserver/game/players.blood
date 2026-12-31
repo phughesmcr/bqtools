@@ -85,6 +85,16 @@ pub struct Client {
     priv holds_answer: bool = false
 }
 
+/// Who plays, and who should no longer.
+struct Roster {
+    /// The places for players. Entity 1 belongs to the first, entity 2 to the second, and so on.
+    priv clients: Vec<Option<Client>> = [.None]
+    /// How many there should be from the next level on, if that's another number.
+    priv next_places: Option<Places> = .None
+    /// Players that the program wants gone, and who aren't yet.
+    priv dropped: Vec<qcvm.Entity> = []
+}
+
 /// The colour that says which team the player is in.
 pub fn Client.trousers(client: Client) -> i32 { client.colours & 15 }
 
@@ -102,24 +112,27 @@ priv const MAX_NAME: u64 = 40
 /// and before anybody joins. If it's too late, it returns false, and the next level has that much room.
 pub fn Server.set_max_players(mut sv: Server, places: Places) -> bool {
     if !sv.vm.is_loading || !sv.joined_players().is_empty() {
-        sv.next_places = .Some(places)
+        sv.roster.next_places = .Some(places)
         return false
     }
-    sv.clients = Vec.filled(places, .None)
+    sv.roster.clients = Vec.filled(places, .None)
     true
 }
 
 /// How many players the next level has room for.
-pub fn Server.next_places(sv: Server) -> u64 { sv.next_places ?? sv.clients.len() }
+pub fn Server.next_places(sv: Server) -> u64 { sv.roster.next_places ?? sv.roster.clients.len() }
 
 /// Makes the room that somebody asked for while the last level ran. Whoever has joined stays, so it can be more.
-fn Server.resize_places(mut sv: Server) {
-    let places = sv.next_places()
-    for e in sv.joined_players() { places = std.num.max(places, e.slot()) }
-    let clients = std.mem.take(mut sv.clients)
-    sv.clients = Vec.from_fn(places) { i => clients.get_cloned(i) ?? .None }
-    sv.next_places = .None
+fn Roster.resize(mut roster: Roster) {
+    let places: u64 = roster.next_places ?? roster.clients.len()
+    for i in 0..roster.clients.len() { if roster.clients[i] is .Some(_) { places = std.num.max(places, i + 1) } }
+    let clients = std.mem.take(mut roster.clients)
+    roster.clients = Vec.from_fn(places) { i => clients.get_cloned(i) ?? .None }
+    roster.next_places = .None
 }
+
+/// The first place that nobody has.
+priv fn Roster.free_place(roster: Roster) -> Option<u64> { roster.clients.find_index { client => client is .None } }
 
 /// Takes a free place for a player called `name`, and returns its entity. The player enters the level at once if one is
 /// running, and otherwise when `enter_level` starts one.
@@ -138,9 +151,9 @@ pub fn Server.reserve(
     mut sv: Server, name: str, colours: i32, machine: Machine, move info: words.Info = words.Info {}
 ) -> qcvm.Entity fails { qcvm.Fault.Kind } {
     if !sv.vm.is_hexen() { let _ = sv.parms_place()? }
-    let .Some(i) = sv.clients.find_index { client => client is .None } else { fail .Refused("the server is full") }
+    let .Some(i) = sv.roster.free_place() else { fail .Refused("the server is full") }
     let e = qcvm.Entity.at(i + 1)
-    sv.clients[i] = .Some(Client { name: sv.free_name(e, name), colours, machine, info })
+    sv.roster.clients[i] = .Some(Client { name: sv.free_name(e, name), colours, machine, info })
     e
 }
 
@@ -148,7 +161,7 @@ pub fn Server.reserve(
 /// they're all taken. The bot is in the level at once, and the program calls its own `ClientConnect` and
 /// `PutClientInServer` for it. On the next level the engine does that, as for everyone.
 fn Server.add_bot(mut sv: Server) -> Option<qcvm.Entity> needs { qcvm.Console } fails { qcvm.Fault.Kind } {
-    if !(sv.clients.any { client => client is .None }) { return .None }
+    if sv.roster.free_place() is .None { return .None }
     let e = sv.reserve("bot", 0, .Nobody)?
     let me = sv.vm.me()?
     sv.start_client(e)?
@@ -245,19 +258,19 @@ pub fn Server.leave_game(mut sv: Server, e: qcvm.Entity) needs { qcvm.Console } 
 /// Clears what is left of whoever had the place `e`, without a word to the program. For a player in a level that goes
 /// on, that's `leave_game`.
 pub fn Server.empty_place(mut sv: Server, e: qcvm.Entity) {
-    sv.clients[e.slot() - 1] = .None
-    sv.dropped.retain { other => other != e }
+    sv.roster.clients[e.slot() - 1] = .None
+    sv.roster.dropped.retain { other => other != e }
     sv.set_runs_program(e, false)
     // Whoever has the place next brings nothing of theirs.
     sv.hexen.journey.travellers.retain { traveller => traveller.entity != e }
-    sv.areas.remove(e)
+    sv.terrain.areas.remove(e)
     if e.slot() < sv.vm.entities.len() { sv.vm.clear(e) }
 }
 
 /// Who has the place that `e` belongs to, if anybody.
 pub fn Server.find_client(sv: Server, e: qcvm.Entity) -> Option<view Client> {
     if e == qcvm.WORLD { return .None }
-    let .Some(client) = sv.clients.get_view(e.slot() - 1)? else { return .None }
+    let .Some(client) = sv.roster.clients.get_view(e.slot() - 1)? else { return .None }
     .Some(client)
 }
 
@@ -268,12 +281,14 @@ pub fn Server.client(sv: Server, e: qcvm.Entity) -> view Client fails { qcvm.Fau
 }
 
 /// Changes something about the player `e`. Start from a copy of what `Server.client` returns.
-fn Server.set_client(mut sv: Server, e: qcvm.Entity, move client: Client) { sv.clients[e.slot() - 1] = .Some(client) }
+fn Server.set_client(mut sv: Server, e: qcvm.Entity, move client: Client) {
+    sv.roster.clients[e.slot() - 1] = .Some(client)
+}
 
 /// Changes something about the player `e` in its place, without a copy.
 fn Server.change_client(mut sv: Server, e: qcvm.Entity, change: (mut Client) -> ()) fails { qcvm.Fault.Kind } {
     let _ = sv.client(e)?
-    slot.change(mut sv.clients[e.slot() - 1], change)
+    slot.change(mut sv.roster.clients[e.slot() - 1], change)
 }
 
 /// Whether `e` is a player's place, empty or not.
@@ -282,12 +297,12 @@ pub fn Server.is_client(sv: Server, e: qcvm.Entity) -> bool { e != qcvm.WORLD &&
 /// Whether `e` is a player who has entered the level.
 pub fn Server.is_playing(sv: Server, e: qcvm.Entity) -> bool {
     if e == qcvm.WORLD { return false }
-    sv.clients.get_view(e.slot() - 1) is .Some(.Some(client)) && client.parms is .Some(_) && client.machine != .Loading
+    sv.find_client(e) is .Some(client) && client.parms is .Some(_) && client.machine != .Loading
 }
 
 /// Everyone who has joined.
 pub fn Server.joined_players(sv: Server) -> Vec<qcvm.Entity> {
-    [qcvm.Entity.at(i + 1) for i in 0..sv.clients.len() if sv.clients[i] is .Some(_)]
+    [qcvm.Entity.at(i + 1) for i in 0..sv.roster.clients.len() if sv.roster.clients[i] is .Some(_)]
 }
 
 /// Everyone who has entered the level.
@@ -324,21 +339,22 @@ pub fn Server.input(sv: Server, e: qcvm.Entity) -> Input fails { qcvm.Fault.Kind
 pub fn Server.drop_client(mut sv: Server, e: qcvm.Entity) {
     let .Some(client) = sv.find_client(e) else { return }
     if client.machine == .Here && e.slot() == 1 { return sv.outbox.send(.HostCommand { text: b"disconnect".to_vec() }) }
-    if !sv.dropped.contains(e) { sv.dropped.push(e) }
+    if !sv.roster.dropped.contains(e) { sv.roster.dropped.push(e) }
 }
 
 /// Players on other machines that the program wants gone, for whoever holds the connections to them.
-pub fn Server.take_dropped(mut sv: Server) -> Vec<qcvm.Entity> { std.mem.take(mut sv.dropped) }
+pub fn Server.take_dropped(mut sv: Server) -> Vec<qcvm.Entity> { std.mem.take(mut sv.roster.dropped) }
 
 /// Takes out the bots that the program wants gone, and players at this machine. They have no connection that could end.
 fn Server.drop_locals(mut sv: Server) needs { qcvm.Console } fails { qcvm.Fault.Kind } {
-    let locals = [e for e in sv.dropped if sv.find_client(e) is .Some(client) && client.machine is .Nobody | .Here]
+    let locals =
+        [e for e in sv.roster.dropped if sv.find_client(e) is .Some(client) && client.machine is .Nobody | .Here]
     for e in locals { sv.leave_game(e)? }
 }
 
 /// `finaleFinished`: whether a player presses fire, which ends the text after the last level.
 pub fn Server.is_anyone_firing(sv: Server) -> bool {
-    sv.clients.any { place => place is .Some(client) && client.input.fire }
+    sv.roster.clients.any { place => place is .Some(client) && client.input.fire }
 }
 
 /// The same player on a new level, where nothing holds them that the last one showed them.
@@ -360,7 +376,7 @@ priv fn Server.start_client(mut sv: Server, e: qcvm.Entity) needs { qcvm.Console
     // QuakeWorld's players name their team in `setinfo`.
     if !sv.is_for_quakeworld { sv.vm.set_float(e, .Team, client.trousers().to_f32() + 1.0)? }
     if sv.vm.has_field(.Gravity) { sv.vm.set_float(e, .Gravity, 1.0)? }
-    if sv.vm.has_field(.Maxspeed) { sv.vm.set_float(e, .Maxspeed, sv.rules.max_speed)? }
+    if sv.vm.has_field(.Maxspeed) { sv.vm.set_float(e, .Maxspeed, sv.shell.rules.max_speed)? }
     if sv.vm.has_field(.Clientcolors) { sv.vm.set_float(e, .Clientcolors, client.colours.to_f32())? }
     sv.vm.set_word(e, .Netname, sv.vm.strings.add(words.bytes_of(client.name)))?
 }
@@ -440,5 +456,5 @@ priv fn Server.save_parms_of(mut sv: Server, e: qcvm.Entity) needs { qcvm.Consol
 fn Server.forget_progress(mut sv: Server) {
     sv.server_flags = 0.0
     sv.forget_journey()
-    for client in mut sv.clients { slot.change(mut client) { mut c => c.parms = .None } }
+    for client in mut sv.roster.clients { slot.change(mut client) { mut c => c.parms = .None } }
 }
