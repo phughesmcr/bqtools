@@ -15,6 +15,8 @@ What each version brings, for those who use it. The text of a version is also th
 - For a frame, a player who steps up something still counts as standing on the floor below, as in Quake. In programs of version 7 it's the step at once.
 - A made-up player walked every level of 16 games and mods and of Brutalist Jam 3 for a minute. All of them run, and [what mods still ask for](pkg/qcserver/README.md#what-mods-still-ask-for) is a short list.
 - A mod can have crosshairs of its own: `crosshair` with a number less than 0 is a letter of the game's font, as in Ironwail. Brutalist Jam 3 has one for each weapon.
+- [`classic 1`](docs/playing/like-quake.md) now also looks like Quake's own renderer. We ran that beside ours in the same places and demos. Explosions and shots give white light, also on walls that turn away from them, flames keep their colours, lamps jump, monsters have the light under them, and clouds and waves move as they did. To have only a part of that, there are `r_light_quake` and `r_flow_quake`. Without `classic`, all looks as before.
+- Plain dots are squares, as in Quake: with `classic 1`, and with `r_particles 2`. They were round. The sparks of an explosion fall as slowly as there.
 - If you turn the tints down with `gl_cshiftpercent`, Copper and the mods made from it draw their own again. They look for `gl_farclip`, which wasn't there.
 
 **For those who write QuakeC.**

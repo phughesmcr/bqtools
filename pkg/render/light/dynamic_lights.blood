@@ -82,6 +82,17 @@ priv struct Gleam {
     /// How far it is from one sample to the next in its row, and to the next in its column: see `Face.steps`.
     right: vec.Vec3
     down: vec.Vec3
+    /// Whether it gets weaker as in Quake, which makes an octagon of it.
+    is_quakes: bool
+}
+
+/// How far the light on a sample has come along the face, which is that way from the place nearest to the light.
+@inline(always)
+priv fn Gleam.length_to(g: Gleam, column: u32, row: u32) -> f32 {
+    if !g.is_quakes { return g.way_to(column, row).length() }
+    let aside = (column.to_f32() - g.column).abs() * g.right.length()
+    let below = (row.to_f32() - g.row).abs() * g.down.length()
+    std.f32.max(aside, below) + std.f32.min(aside, below) / 2.0
 }
 
 /// How far a sample is from the place nearest to the light.
@@ -90,13 +101,14 @@ priv fn Gleam.way_to(g: Gleam, column: u32, row: u32) -> vec.Vec3 {
     g.down.scale(row.to_f32() - g.row).add(g.right.scale(column.to_f32() - g.column))
 }
 
-/// The gleam of a light on a face, if it's in front of it and near enough.
-priv fn DynamicLight.gleam_on(light: DynamicLight, face: Face) -> Option<Gleam> {
+/// The gleam of a light on a face, if it's in front of it and near enough. In Quake it can also be behind it.
+priv fn DynamicLight.gleam_on(light: DynamicLight, face: Face, is_quakes: bool) -> Option<Gleam> {
     let place = vec.Vec3F64.from_vec3(light.place)
-    let above = face.normal.dot(place) - face.dist
+    let height = face.normal.dot(place) - face.dist
+    let above = if is_quakes { height.abs() } else { height }
     let left = light.radius.to_f64() - above
-    if !(above > 0.0 && left > 0.0) { return .None }
-    let foot = place.sub(face.normal.scale(above))
+    if !((above > 0.0 || is_quakes) && left > 0.0) { return .None }
+    let foot = place.sub(face.normal.scale(height))
     let (across, along) = (face.grid.column.axis_on(face), face.grid.row.axis_on(face))
     let (column, row) = (across.texel_at(foot), along.texel_at(foot))
     // This far on the face is so many samples at most.
@@ -108,7 +120,7 @@ priv fn DynamicLight.gleam_on(light: DynamicLight, face: Face) -> Option<Gleam> 
     let (right, down) = face.steps()
     .Some(Gleam {
         column: column.to_f32(), row: row.to_f32(), left: left.to_f32(), above: above.to_f32()
-        right: right.to_vec3(), down: down.to_vec3()
+        right: right.to_vec3(), down: down.to_vec3(), is_quakes,
     })
 }
 
@@ -129,14 +141,14 @@ fn Light.with_lights(
     let face = stock.faces[i]
     let number: Option<u32> = if stance is .Some(_) { .None } else { .Some(i.to_u32()) }
     let is_lit = l.lights.any { own =>
-        arrivals.gets_to_face(own.source, number) && own.light.gleam_on(face) is .Some(_)
+        arrivals.gets_to_face(own.source, number) && own.light.gleam_on(face, l.is_quakes) is .Some(_)
     }
     if !is_lit { return grid }
     let start = l.samples.len()
     for n in 0..grid.room() { l.samples.push(l.samples[grid.start + n]) }
     for n in 0..l.lights.len() {
         let LocalLight { light, source } = l.lights[n]
-        let .Some(gleam) = light.gleam_on(face) else { continue }
+        let .Some(gleam) = light.gleam_on(face, l.is_quakes) else { continue }
         if !arrivals.gets_to_face(source, number) { continue }
         l.shares.clear()
         if arrivals.strength_of(source) is .Some(strength) {
@@ -160,8 +172,7 @@ priv fn Light.add_gleam(mut l: Light, gleam: Gleam, colour: [f32; 3], start: u64
     let at = start
     for row in 0..grid.height {
         for column in 0..grid.width {
-            let way = gleam.way_to(column, row)
-            let left = (gleam.left - way.length()) * (l.shares.get_cloned(at - start) ?? 1.0)
+            let left = (gleam.left - gleam.length_to(column, row)) * (l.shares.get_cloned(at - start) ?? 1.0)
             if left > 0.0 { l.samples[at] = l.samples[at] + full * fours(left * ON_WALLS) }
             at += 1
         }
@@ -178,12 +189,11 @@ priv fn Light.add_lean(mut l: Light, gleam: Gleam, colour: [f32; 3], start: u64,
     for row in 0..face.grid.height {
         for column in 0..face.grid.width {
             let way = gleam.way_to(column, row)
-            let left = (gleam.left - way.length()) * (l.shares.get_cloned(at - start) ?? 1.0)
+            let left = (gleam.left - gleam.length_to(column, row)) * (l.shares.get_cloned(at - start) ?? 1.0)
             if left > 0.0 {
                 let to_light = std.simd.f32x4.from_array([-way.dot(along), way.dot(up), gleam.above, 0.0])
-                l.samples[at] += to_light * fours(
-                    left * much / (way.dot(way) + gleam.above * gleam.above).sqrt()
-                )
+                let far = std.f32.max((way.dot(way) + gleam.above * gleam.above).sqrt(), NOTHING)
+                l.samples[at] += to_light * fours(left * much / far)
             }
             at += 1
         }
@@ -195,17 +205,22 @@ priv fn Light.add_lean(mut l: Light, gleam: Gleam, colour: [f32; 3], start: u64,
 priv fn lit_by(
     lights: [DynamicLight], place: vec.Vec3, from_level: simd<f32, 4>, gets_there: u32 -> bool from { gets_there }
 ) -> simd<f32, 4> {
-    let light = from_level
-    for i in 0..lights.len() {
-        let source = lights[i]
-        let way = source.place.sub(place)
-        let left = source.radius - way.length()
-        if !(left > 0.0) || !source.is_sound() || !gets_there(i.to_u32()) { continue }
-        let colour = std.simd.f32x4.max(
-            std.simd.f32x4.from_array([source.colour[0], source.colour[1], source.colour[2], 0.0]), fours(0.0)
-        )
-        light += colour * fours(left * ON_FIGURES)
-    }
+    let light = from_level + shone_on(lights, place) { i => gets_there(i) } * fours(ON_FIGURES)
     let sum = std.simd.f32x4.reduce_add(light)
     if sum > MAX_ON_FIGURES { light * fours(MAX_ON_FIGURES / sum) } else { light }
+}
+
+/// What the lights add that get to a place, for each unit that's left there of their reach.
+priv fn shone_on(
+    lights: [DynamicLight], place: vec.Vec3, gets_there: u32 -> bool from { gets_there }
+) -> simd<f32, 4> {
+    let sum = fours(0.0)
+    for i in 0..lights.len() {
+        let source = lights[i]
+        let left = source.radius - source.place.sub(place).length()
+        if !(left > 0.0) || !source.is_sound() || !gets_there(i.to_u32()) { continue }
+        let colour = std.simd.f32x4.from_array([source.colour[0], source.colour[1], source.colour[2], 0.0])
+        sum += std.simd.f32x4.max(colour, fours(0.0)) * fours(left)
+    }
+    sum
 }

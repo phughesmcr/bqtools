@@ -133,7 +133,7 @@ priv fn Stage.hear(mut s: Stage, event: qcserver.Event) {
             let thing = render.Thing {
                 shape: costume.shape, place: origin, angles,
                 frame: frame.to_u32(), skin: skin.to_u32(), age,
-                glows: costume.glows || appearance.glows, scale: appearance.scale,
+                glows: appearance.glows, is_flame: costume.is_flame, scale: appearance.scale,
                 strength: appearance.strength, adds: appearance.adds, tint: as_tint(appearance.tint),
             }
             s.fixtures.push(Standing { thing, model: model.clone(), costume, appearance })
@@ -157,7 +157,7 @@ priv fn Stage.hear(mut s: Stage, event: qcserver.Event) {
 
 /// Adds the light that comes with an event in Quake.
 priv fn Stage.light_up(mut s: Stage, event: qcserver.Event) {
-    let .Some(blaze) = Blaze.from_event(event, s.time) else { return }
+    let .Some(blaze) = Blaze.from_event(event, s.time, s.is_lit_as_in_quake()) else { return }
     let around = Around { world: s.scenery.world, doors: s.scene.things.view_of() }
     blaze.light.place = particles.light_place(blaze.light.place, around)
     s.blaze_count += 1
@@ -167,9 +167,12 @@ priv fn Stage.light_up(mut s: Stage, event: qcserver.Event) {
 /// Lights up a shot, in place of the last one by the same shooter.
 priv fn Stage.fire(mut s: Stage, shooter: qcserver.Thing) {
     s.blazes.retain { blaze => blaze.gun != .Some(shooter.entity) }
-    let blaze = Blaze.from_shot(shooter, mut s.random, s.time)
+    let blaze = Blaze.from_shot(shooter, mut s.random, s.time, s.is_lit_as_in_quake())
     s.blazes.push(s.numbered(blaze, .Shot, shooter.entity.index.to_u64()))
 }
+
+/// Whether explosions, shots and what glows give the light of Quake's own renderer. Hexen II has colours of its own.
+priv fn Stage.is_lit_as_in_quake(s: Stage) -> bool { s.draw_options.has_quake_light && !s.scenery.is_hexen }
 
 /// A blaze in the colours of the game, with a number by which its shadows know it.
 priv fn Stage.numbered(s: Stage, move blaze: Blaze, source: LightSource, i: u64) -> Blaze {
@@ -286,6 +289,8 @@ priv fn Stage.set_scene(mut s: Stage, options: ViewOptions, bolts: [Bolt], now: 
     )
     s.scene.shows_level = options.draw_options.shows_level
     s.scene.has_steady_light = options.draw_options.has_steady_light
+    s.scene.has_quake_light = options.draw_options.has_quake_light
+    s.scene.flow = if options.draw_options.has_quake_flow { render.LIVELY } else { render.CALM }
     s.scene.shadows = options.draw_options.light_shadows
     s.clear_things()
     s.scene.sheets.clear()
@@ -348,7 +353,7 @@ priv const SHADOWS_REACH: f32 = 256.0
 fn Stage.put(mut s: Stage, move thing: render.Thing, costume: Costume) -> Option<u32> {
     if !s.draw_options.things.has(thing.shape) { return .None }
     if costume.is_stiff && s.draw_options.smooths != .All { thing.is_stiff = true }
-    let casts = s.draw_options.shadows > 0.0 && s.scene.shows_level && !costume.is_shadowless && !costume.glows
+    let casts = s.draw_options.shadows > 0.0 && s.scene.shows_level && !costume.is_shadowless && !costume.is_flame
     // Nobody sees what is far behind the eye.
     if casts && thing.place.sub(s.scene.camera.eye).dot(
         vec.Axes.from_angles(s.scene.camera.angles).forward
@@ -448,7 +453,7 @@ priv fn Stage.may_show(s: Stage, actor: Actor, shows: (vec.Vec3, vec.Vec3) -> bo
     let (now, end) = (actor.motion.at(s.time), actor.motion.end())
     // Its light can be on a wall that shows.
     let lights: Vec<render.DynamicLight> = []
-    s.scenery.add_lights(mut lights, actor, now.place, 0.0)
+    s.scenery.add_lights(mut lights, actor, now.place, 0.0, s.is_lit_as_in_quake())
     if !lights.is_empty() { return true }
     let .Some(costume) = s.costume_on(actor) else { return false }
     let thing = render.Thing { shape: costume.shape, place: now.place, scale: actor.thing.appearance.scale }
@@ -523,7 +528,7 @@ priv fn Stage.shows(s: Stage, thing: qcserver.Thing) -> bool {
 
 /// Adds the lights that a thing gives at that place: by its `effects`, and by what it leaves behind.
 priv fn Scenery.add_lights(
-    s: Scenery, mut lights: Vec<render.DynamicLight>, actor: Actor, place: vec.Vec3, flicker: f32
+    s: Scenery, mut lights: Vec<render.DynamicLight>, actor: Actor, place: vec.Vec3, flicker: f32, is_quakes: bool
 ) {
     let trail = if actor.thing.model is .Some(id) && s.costume_of(id) is .Some(costume) {
         costume.trail
@@ -531,13 +536,14 @@ priv fn Scenery.add_lights(
         models.Trail.None
     }
     if s.is_hexen { return add_hexen_lights(mut lights, actor.thing.effects, trail, place, flicker) }
-    if glow_light(actor.thing.effects, place, flicker) is .Some(light) { lights.push(light) }
+    if glow_light(actor.thing.effects, place, flicker, is_quakes) is .Some(light) { lights.push(light) }
     if s.described.effect_behind(actor.thing, trail) is .Some(own) && s.described.is_lit(own) { return }
-    if trail == .Rocket { lights.push(rocket_light(place, flicker)) }
+    if trail == .Rocket { lights.push(rocket_light(place, flicker, is_quakes)) }
 }
 
 /// Lights up all that gives light now. What doesn't show itself can still glow.
 fn Stage.add_lights(mut s: Stage) {
+    let is_quakes = s.is_lit_as_in_quake()
     for blaze in s.blazes {
         let .Some(light) = blaze.at(s.time) else { continue }
         if blaze.gun is .Some(shooter) { light.carrier = s.shown_as { actor => actor.thing.entity == shooter } }
@@ -548,7 +554,7 @@ fn Stage.add_lights(mut s: Stage) {
         let place = actor.motion.at(s.time).place
         let flicker = flicker_of(actor.thing.entity, s.time)
         let first = s.scene.lights.len()
-        s.scenery.add_lights(mut s.scene.lights, actor, place, flicker)
+        s.scenery.add_lights(mut s.scene.lights, actor, place, flicker, is_quakes)
         number_lights(mut s.scene.lights, first, .Thing, actor.thing.entity.index.to_u64(), actor.shown_as)
     }
     s.spectacle.add_lights(mut s.scene.lights, s.time, s.first_prop)

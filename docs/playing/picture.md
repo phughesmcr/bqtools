@@ -52,11 +52,13 @@ The settings for what you see. The menu has most of them under **Options**. The 
 | `r_dynamic_shadows` | 4 | How many of those lights throw shadows at once, up to 4. The others stop at walls. With 1 all of them only do that, and with 0 they go through walls as in Quake. If the processor draws, it's 2 at most, and only walls and doors throw shadows. It's 2 [in a browser](browser.md) |
 | `r_bloom` | 1 | How strongly fire, lava, teleporters and lamps glow into what's around them, up to 2. 0 is not at all, as in Quake. If the processor draws, there's none. It's 0 on a phone [in a browser](browser.md). In the menu it's **Glow around lights** |
 | `r_flatlightstyles` | 0 | 1 keeps a level's lamps from flickering, each as bright as it is on average. In the menu it's **Flickering lamps** |
+| `r_light_quake` | 0 | 1 has light fall as in Quake's own renderer. Lamps jump, explosions and shots are white and also light up walls that turn away from them, flames look as they were painted, and a monster has the light right under it |
+| `r_flow_quake` | 0 | 1 has clouds, water, slime and lava move as there: smaller clouds, twice as fast, and shorter waves |
 | `gl_flashblend` | 0 | 1 shows those lights as balls instead, as the first GLQuake did |
 | `r_shadows` | 0 | How dark the round shadow under a monster or an item is, from 0 to 1. It's there without any light nearby |
 | `r_noshadow_list` | bolts and lasers | Models without one, with commas between their names |
 | `cl_particles_quake` | 0 | 1 shows explosions, shots, blood and trails as dots, as Quake did, and 0 as fire, smoke, sparks and drops. A mod's own effects stay as they are. In the menu it's **Fire and blood** |
-| `r_particles` | 1 | How dots look: 1 has them glow, streak and fade, 2 makes them plain as in Quake, and 0 leaves out dots, fire, smoke and a mod's effects. In the menu it's **Sparks and dots** |
+| `r_particles` | 1 | How dots look: 1 has them glow, streak and fade, 2 makes them plain squares as in Quake, and 0 leaves out dots, fire, smoke and a mod's effects. In the menu it's **Sparks and dots** |
 | `cl_decals` | 1 | Whether explosions, shots and blood leave marks on walls. 0 also takes away those that are there |
 | `cl_decals_max` | 1024 | How many marks there can be, up to 4096. The oldest goes for a new one |
 | `cl_decals_time`, `cl_decals_fadetime` | 60, 5 | After how many seconds a mark begins to fade, and how long that takes it |

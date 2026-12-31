@@ -15,9 +15,14 @@ A monster, a weapon or a trap does what the game's own program says, as in 1996.
 | Models | Move smoothly | Go from pose to pose, ten times a second | `r_lerpmodels` |
 | Monsters | Walk smoothly | Go from step to step | `r_lerpmove` |
 | Explosions, blood and trails | Fire, smoke and drops | Dots, and the fireball of Quake | `cl_particles_quake` |
-| Dots | Glow and fade | Are plain | `r_particles` |
+| Dots | Are round, glow and fade | Are plain squares | `r_particles` |
 | Shots, explosions and blood | Leave marks on walls | Leave none | `cl_decals` |
 | The light of rockets and explosions | Stops at walls, and throws shadows | Goes through walls | `r_dynamic_shadows` |
+| That light | Is orange, and falls on walls that face it | Is white, and also falls on walls that turn away from it | `r_light_quake` |
+| Flames and bright colours | Shine on top of the light around them | Look as they were painted | `r_light_quake` |
+| Lamps | Fade from step to step | Jump ten times a second | `r_light_quake` |
+| Monsters and items | Have the light of the floor and walls around them, from its true side | Have that of one spot under them, always from the east | `r_light_quake` |
+| Clouds, water, slime and lava | Are calm | Have smaller clouds, which go twice as fast, and shorter waves | `r_flow_quake` |
 | Fire, lava and lamps | Glow into what's around them | Don't | `r_bloom` |
 | After a death | You go on from the last save | You begin the level again | `sv_autoload` |
 
@@ -47,7 +52,11 @@ The switch leaves these alone, as many who know Quake well want them this way:
 
 There's no setting for these:
 
-- Lamps fade from one step of their pattern to the next, and don't jump.
+- A colour can have any brightness here. In Quake's own renderer each has 64 shades, out of 256 colours, so dark corners are rougher and tinted there.
+- Under water, the picture sways slowly. In Quake it bends in short waves, and has at most 320 by 200 pixels.
+- When you're hurt or under water, the colour lies over the view alone. In Quake it also covers the status bar, the console and all texts.
+- An explosion also lights up boxes of ammo and health, and in Quake it doesn't. The light of a shot ends softly, and there it has an edge.
+- The weapon always shows if you want it. In Quake it's gone if `fov` is over 90.
 - Quad damage glows blue and the pentagram red. In Quake both have the same light.
 - Each pixel chooses how fine its texture is. In Quake a whole face does.
 - A player who gets caught in a corner that's only a unit deep comes free.

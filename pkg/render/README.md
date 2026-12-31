@@ -315,9 +315,31 @@ In pictures of the same place from FTEQW, with `gl_texturemode nn` and `gl_specu
 - **With a light grid**, a monster is darker on the side away from the light than FTEQW makes it: that has down to a seventh of what the bright side gets, and in FTEQW a third. The way to the light is also where the grid gets brighter.
 - **The light of an explosion** is round and gets weaker all the way to its end, and only falls on the side of a wall that faces it. Where it has no shadows, `shadows: .Walls` keeps it from going through walls. FTEQW has it without shadows if `r_shadow_realtime_dlight` is 0, and then it goes through them.
 - **A particle in view always has a pixel.** In a small picture, FTEQW's can vanish.
-- **Particles can be soft and glow.** Quake's are squares, and FTEQW's are flat and round, or whatever a script says.
+- **Particles can be soft and glow.** Those that aren't are squares as in Quake. FTEQW's are round, or whatever a script says.
 - **A sprite that is rolled** is turned by as many degrees as its angle says. FTEQW takes the degrees for radians, and Quake didn't.
 - **In a level without light**, monsters look as they were painted. In FTEQW they are half black.
+
+### Light as in Quake
+
+With `has_quake_light` in the scene, light falls as in Quake's own renderer, and with `flow: render.LIVELY` clouds and liquids move as they do there:
+
+- Lamps jump from one step of their pattern to the next.
+- A dynamic light also shines on faces that turn away from it, and makes an octagon.
+- What shines looks as it was painted. Else its own light comes on top of that around it.
+- All of a model gets the one sample of light right under it, and what faces east gets more, but no more than so much.
+- Clouds are a third smaller and go twice as fast. Half a wave fits in a picture of water, in place of a sixth, and it moves in 20 steps a second.
+
+What is still different:
+
+- **Colours.** Quake has 256 of them, and 64 shades of each. Here a colour can have any brightness, so the dark is smoother and has no tint.
+- **Brightness** is up to `Tone`. [play](../play/README.md) has 0.7 for `gamma` and 1.3 for `contrast`, also with `classic 1`, as Quake's own look is dark on a screen of today. `gamma 1; contrast 1` brings it back.
+- **Under water**, Quake's picture bends in short waves and has at most 320 by 200 pixels. Here all of it sways, in its full size.
+- **A tint** lies over the picture of the level. In Quake it also changes the status bar and the console, as it changes the palette.
+- **The size of a texture** goes by each pixel, and in Quake by the whole face.
+- **The skin of a model** goes evenly across each triangle in space. Quake leaves out perspective there, so near skins bend.
+- **Things with a level file of their own**, such as boxes of ammo, get light from explosions. In Quake they don't.
+- **The light of a shot** gets weaker all the way to its end. In Quake it has an edge, as places that would get less than 32 of 255 get nothing (`minlight`).
+- **The weapon** shows whatever `fov` is. In Quake it's gone over 90.
 
 ## What it can take
 

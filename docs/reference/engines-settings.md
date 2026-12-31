@@ -770,6 +770,7 @@ What is said about the settings of FTEQW and DarkPlaces is shortened from their 
 | `r_editlights_import_specular` | `1` | - | - | - | - | specular light scaler for imported lights |
 | `r_editlights_quakelightsizescale` | - | - | - | `1` | - | changes size of light entities loaded from a map |
 | `r_flatlightstyles` | - | `0` | `0` | - | `0` | Stop lights from flickering |
+| `r_light_quake` | - | - | - | - | `0` | Light as in Quake's own renderer |
 | `r_fullbright` | `0` | `0` | `0` | `0` | `0` | Ignore world lightmaps, drawing \*everything\* fully lit |
 | `r_fullbright_directed` | - | - | - | `0` | - | render fullbright things (unlit worldmodel and EF\_FULLBRIGHT entities, but not fullbright shaders) using a constant light |
 | `r_fullbright_directed_ambient` | - | - | - | `0.5` | - | ambient light multiplier for directed fullbright |
@@ -954,6 +955,7 @@ What is said about the settings of FTEQW and DarkPlaces is shortened from their 
 | `gl_skyclip` | - | - | - | `4608` | - | nehahra farclip distance - the real fog end (for Nehahra compatibility only) |
 | `r_brokenturbbias` | - | `1` | - | - | - | Ignore the texture offsets of water, as QuakeSpasm does |
 | `r_fastsky` | `0` | `0` | `0` | - | `0` | A plain sky |
+| `r_flow_quake` | - | - | - | - | `0` | Clouds and liquids move as in Quake's own renderer |
 | `r_fastskycolour` | `0` | - | - | - | - |  |
 | `r_fastturb` | `0` | - | - | - | - |  |
 | `r_fastturbcolour` | `0.1 0.2 0.3` | - | - | - | - | The colour to use for water surfaces draw with r\_waterstyle 0 |

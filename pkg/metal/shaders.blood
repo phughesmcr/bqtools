@@ -247,13 +247,13 @@ priv const COMMON: str = """
             );
             float3 colour = colour_of(texel);
             float3 shine = colour * shine_of(texel);
-            float3 shown = whole(colour * light + shine);
+            float3 shown = whole((colour - shine * frame.alone) * light + shine);
             glow += glow_in(shine, shown);
             return float4(shown, texel == HOLE ? 0.0 : 1.0);
         }
         Mix mix = mixed(frame, texels, painting, level, place, goes_on);
         if (mix.solid < 0.5) return 0.0;
-        float3 shown = whole((mix.colour * light + mix.shine) / mix.solid);
+        float3 shown = whole(((mix.colour - mix.shine * frame.alone) * light + mix.shine) / mix.solid);
         glow += glow_in(mix.shine / mix.solid, shown);
         return float4(shown, 1.0);
     }
@@ -376,16 +376,25 @@ priv const BLOCKERS: str = """
 /// Where the corners of faces are, and the light on them.
 priv const LIGHT: str = """
     // Where a light shines on a face: the column and the row of the samples that are nearest to it, and what is left
-    // there of its reach. That's 0 if it doesn't shine there.
+    // there of its reach. That's 0 if it doesn't shine there. In Quake it also shines on what turns away from it.
     static float3 gleam(constant Light& source, const device Face& face) {
         float3 place = THREE(source.place);
-        float above = dot(place, THREE(face.normal)) - face.dist;
-        float left = source.radius - above;
-        if (!(above > 0.0 && left > 0.0)) return 0.0;
-        float4 foot = float4(place - THREE(face.normal) * above, 1.0);
+        float height = dot(place, THREE(face.normal)) - face.dist;
+        float left = source.radius - abs(height);
+        if (!((height > 0.0 || source.is_quakes != 0) && left > 0.0)) return 0.0;
+        float4 foot = float4(place - THREE(face.normal) * height, 1.0);
         float4 across = float4(face.column_at[0], face.column_at[1], face.column_at[2], face.column_at[3]);
         float4 down = float4(face.row_at[0], face.row_at[1], face.row_at[2], face.row_at[3]);
         return float3(dot(foot, across), dot(foot, down), left);
+    }
+
+    // How far its light has come along a face, so many columns and rows from the place that is nearest to it. In Quake
+    // it makes an octagon.
+    static float length_to(constant Light& source, const device Face& face, float2 steps) {
+        if (source.is_quakes == 0)
+            return length(THREE(face.along_column) * steps.x + THREE(face.along_row) * steps.y);
+        float2 way = abs(steps) * float2(length(THREE(face.along_column)), length(THREE(face.along_row)));
+        return max(way.x, way.y) + min(way.x, way.y) * 0.5;
     }
 
     static bool shines(constant Light& source, const device Face& face) {
@@ -471,7 +480,7 @@ priv const LIGHT: str = """
                 float4 left;
                 for (int i = 0; i < 4; i++) {
                     float2 steps = places[i] - own.xy;
-                    left[i] = own.z - length(THREE(face.along_column) * steps.x + THREE(face.along_row) * steps.y);
+                    left[i] = own.z - length_to(source, face, steps);
                 }
                 if (!any(left > 0.0)) continue;
                 float much = share_of(frame, view, face, way, source, shadows);
@@ -523,10 +532,10 @@ priv const RELIEFS: str = """
             for (int i = 0; i < 4; i++) {
                 float2 steps = places[i] - own.xy;
                 float3 aside = THREE(face.along_column) * steps.x + THREE(face.along_row) * steps.y;
-                float left = max(own.z - length(aside), 0.0);
+                float left = max(own.z - length_to(source, face, steps), 0.0);
                 float3 to_source = float3(-dot(aside, THREE(face.along_s)), dot(aside, THREE(face.along_t)), above);
                 // The two axes of a texture needn't be at right angles, so this isn't as long as its parts say.
-                leans[i] += to_source * (left * much / sqrt(dot(aside, aside) + above * above));
+                leans[i] += to_source * (left * much / sqrt(max(dot(aside, aside) + above * above, 1e-20)));
             }
         }
         float2 part = at - low;
@@ -602,7 +611,7 @@ priv const RELIEFS: str = """
         float least = max(max(length(lean) * 0.25, lean.z), 1e-20);
         light *= max((dot(facing, lean) - lean.z) / least + 1.0, 0.0);
         own.colour += shine_at(frame, texels, paintings, painting, level, place, true, facing, lean, to_eye);
-        float3 shown = whole(own.colour * light + own.shine);
+        float3 shown = whole((own.colour - own.shine * frame.alone) * light + own.shine);
         glow += glow_in(own.shine, shown);
         return float4(shown, 1.0);
     }
@@ -695,7 +704,7 @@ priv const LIQUIDS: str = """
         const device Painting& painting = paintings[pixel.painting];
         float2 size = float2(painting.width, painting.height);
         float2 across = (pixel.texel + float2(pixel.slid, 0.0)) / size;
-        float2 place = across + sin(across.yx + frame.phase) * 0.125;
+        float2 place = across + sin(across.yx * frame.bend + frame.phase) * 0.125;
         float3 falling = light_on(
             frame, faces[pixel.number], pixel.texel, pixel.way, view, pixel.shining, light, styles, lights, shadows
         );
@@ -763,7 +772,7 @@ priv const SKIES: str = """
         } else {
             Mip mip = paintings[pixel.painting].mips[0];
             float3 way = pixel.way * float3(1.0, 1.0, 3.0);
-            float2 dome = way.xy * (2.0 / length(way));
+            float2 dome = way.xy * (frame.dome / length(way));
             bool is_thin = texels[mip.start] >> 24 == THIN;
             if (frame.blends_near) {
                 Mix clouds;
@@ -791,18 +800,18 @@ priv const THINGS: str = """
     struct Stance { float3 place; float share; float3 normal; };
 
     // What a place gets more than one that faces neither to the light nor away from it.
-    static float gain_of(float towards) { return towards < 0.0 ? towards * (13.0 / 44.0) : towards; }
+    static float gain_of(float towards, float loss) { return towards < 0.0 ? towards * loss : towards; }
 
     // For a surface that faces that way, as a direction of length 127.
-    static Stance stance_at(float3 place, float3 normal, float3 light_from) {
-        return { place, 1.0f + gain_of(dot(normal, light_from) / 127.0), normal / 127.0 };
+    static Stance stance_at(float3 place, float3 normal, float3 light_from, float loss) {
+        return { place, 1.0f + gain_of(dot(normal, light_from) / 127.0, loss), normal / 127.0 };
     }
 
     // The place is in the numbers of the file.
-    static Stance filed(const device uint* own, float3 light_from) {
+    static Stance filed(const device uint* own, float3 light_from, float loss) {
         return stance_at(
             float3(own[0] & 65535, own[0] >> 16, own[1] & 65535),
-            float3(int3(int(own[1] << 8) >> 24, int(own[1]) >> 24, int(own[2] << 24) >> 24)), light_from
+            float3(int3(int(own[1] << 8) >> 24, int(own[1]) >> 24, int(own[2] << 24) >> 24)), light_from, loss
         );
     }
 
@@ -814,13 +823,16 @@ priv const THINGS: str = """
         float3 light_from = THREE(pose.light_from);
         if (pose.bends != 0) {
             const device float* bent = bends + pose.bends - 1 + number * 6;
-            return stance_at(float3(bent[0], bent[1], bent[2]), float3(bent[3], bent[4], bent[5]), light_from);
+            return stance_at(float3(bent[0], bent[1], bent[2]), float3(bent[3], bent[4], bent[5]), light_from, pose.loss);
         }
         const device uint* own = vertices + number * 3;
         Stance last = blend(
-            filed(own + pose.last_from * 3, light_from), filed(own + pose.last_to * 3, light_from), pose.last_part
+            filed(own + pose.last_from * 3, light_from, pose.loss), filed(own + pose.last_to * 3, light_from, pose.loss),
+            pose.last_part
         );
-        Stance now = blend(filed(own + pose.from * 3, light_from), filed(own + pose.to * 3, light_from), pose.part);
+        Stance now = blend(
+            filed(own + pose.from * 3, light_from, pose.loss), filed(own + pose.to * 3, light_from, pose.loss), pose.part
+        );
         Stance here = blend(last, now, pose.progress);
         here.place = here.place * THREE(pose.scale) + THREE(pose.origin);
         return here;
@@ -895,18 +907,19 @@ priv const THINGS: str = """
 
     static float4 embossed(
         Pixel pixel, constant Frame& frame, const device uint* texels, const device Painting* paintings,
-        const device Painting& painting, float level, float3 light, thread float& glow
+        const device Painting& painting, float level, constant Pose& pose, thread float& glow
     ) {
         Mix own = daub(frame, texels, painting, level, pixel.texel, false);
         if (own.solid == 0.0) return 0.0;
         float3 facing = facing_at(frame, texels, paintings, painting, level, pixel.texel, false);
         // A flat place gets just what it would without a relief, and light that comes from all sides leaves no shine
         // anywhere.
-        light *= pixel.share + (gain_of(dot(facing, pixel.lean)) - gain_of(pixel.lean.z));
+        float3 light = THREE(pose.light)
+            * (pixel.share + (gain_of(dot(facing, pixel.lean), pose.loss) - gain_of(pixel.lean.z, pose.loss)));
         own.colour += min(length(pixel.lean), 1.0) * shine_at(
             frame, texels, paintings, painting, level, pixel.texel, false, facing, pixel.lean, pixel.to_eye
         );
-        float3 shown = whole(own.colour * light + own.shine);
+        float3 shown = whole((own.colour - own.shine * frame.alone) * light + own.shine);
         glow += glow_in(own.shine, shown);
         return float4(shown, 1.0);
     }
@@ -920,7 +933,7 @@ priv const THINGS: str = """
         const device Painting& painting = paintings[pixel.painting];
         float glow = 0.0;
         float4 colour = is_embossed(pose, painting)
-            ? embossed(pixel, frame, texels, paintings, painting, level, THREE(pose.light), glow)
+            ? embossed(pixel, frame, texels, paintings, painting, level, pose, glow)
             : lit(frame, texels, painting, level, pixel.texel, false, THREE(pose.light) * pixel.share, glow);
         if (colour.a == 0.0) discard_fragment();
         return fogged(colour.rgb, glow, view.strength, view, pixel.way);
@@ -1080,7 +1093,7 @@ priv const THINGS: str = """
         // A short tail hardly fades or gets thinner, or a slow particle would have no back.
         float waned = along * min(length(tail) * 0.5, 1.0);
         float2 off = (away - along * tail) / (1.0 - 0.75 * waned);
-        float inside = 1.0 - dot(off, off);
+        float inside = 1.0 - dot(off, off) * own.roundness;
         if (inside < 0.0) discard_fragment();
         float cover = min(inside * own.sharpness, 1.0) * (1.0 - waned);
         float share = cover * cover;

@@ -183,6 +183,8 @@ struct Guise {
     pub light: [f32; 4]
     /// The way to where the light comes from, or nowhere if all sides have as much.
     pub light_from: vec.Vec3F64
+    /// How much less a side loses that faces away from there than one that faces it gains.
+    pub loss: f32
     /// How many times nearer it counts.
     pub nearer: f64
     pub overlay: Overlay
@@ -217,13 +219,13 @@ fn Renderer.guise_of(mut r: Renderer, shot: Shot, i: u32, thing: Thing) -> Optio
         fit = Fit { low, high, ..fit }
     }
     if !(strength > 0.0) || !view.is_sound() || !view.may_show(fit.low, fit.high) { return .None }
-    let glows = thing.glows || world.level.light_size() == 0
+    let glows = thing.glows_in(scene) || world.level.light_size() == 0
     let glow = if glows { Glow.own(1.0) } else { r.light_for(world, thing, fit, scene) }
     let (pose, last) = figure.moves_for(thing)
     let guise = Guise {
         view, pose, last, bent, fit, texels: [1.0; 2],
         light: std.simd.f32x4.to_array(glow.light * thing.tint_on_light()),
-        light_from: if glows { vec.point(0.0, 0.0, 0.0) } else { Turn.by(angles).back(glow.from) },
+        light_from: if glows { vec.point(0.0, 0.0, 0.0) } else { Turn.by(angles).back(glow.from) }, loss: glow.loss,
         nearer: if thing.is_held { HELD } else { 1.0 }, overlay: thing.overlay(),
     }
     r.coats.clear()
@@ -296,8 +298,9 @@ fn Thing.tint_on_light(t: Thing) -> simd<f32, 4> { std.simd.f32x4.from_array([t.
 /// The light on a model that doesn't glow: its own, or else that of the level and of what shines there now.
 priv fn Renderer.light_for(mut r: Renderer, world: World, thing: Thing, fit: Fit, scene: Scene) -> Glow {
     if r.own_light(thing) is .Some(own) { return Glow.own(own) }
-    let glow = r.light_around(world, thing)
     r.arrivals.look_at_model(world, scene, thing.place, fit.low.z * thing.scale, fit.high.z * thing.scale)
+    if scene.has_quake_light { return r.quake_light_for(world, thing, scene) }
+    let glow = r.light_around(world, thing)
     let light = lit_by(r.arrivals.at_model, thing.place, glow.light) { _ => true }
     Glow { light: std.simd.f32x4.max(light, white(thing.least_light)), ..glow }
 }
@@ -380,15 +383,15 @@ fn Renderer.pose(mut r: Renderer, m: models.Model, guise: Guise) {
     let view = guise.view
     if guise.bent is .Some(bent) {
         for i in 0..bent.places.len() {
-            let share = share(models.normal_of(bent.ways[i]), guise.light_from)
+            let share = share(models.normal_of(bent.ways[i]), guise.light_from, guise.loss)
             r.spots.push(Spot { place: view.from_eye(bent.places[i].to_vec3()), share })
         }
         return
     }
     for i in 0..m.vertex_count.to_u64() {
-        let (place, light) = m.spot(guise.fit, guise.pose, guise.light_from, i)
+        let (place, light) = m.spot(guise, guise.pose, i)
         if guise.last is .Some((last, progress)) {
-            let (before, light_before) = m.spot(guise.fit, last, guise.light_from, i)
+            let (before, light_before) = m.spot(guise, last, i)
             place = before.add(place.sub(before).scale(progress))
             light = light_before + (light - light_before) * progress
         }
@@ -398,18 +401,19 @@ fn Renderer.pose(mut r: Renderer, m: models.Model, guise: Guise) {
 
 /// Where a vertex is on its way, and its share of the light.
 @inline
-priv fn models.Model.spot(m: models.Model, fit: Fit, way: Move, light_from: vec.Vec3F64, i: u64) -> (vec.Vec3, f32) {
+priv fn models.Model.spot(m: models.Model, guise: Guise, way: Move, i: u64) -> (vec.Vec3, f32) {
+    let Guise { fit, light_from, loss, .. } = guise
     let (from, to) = (m.vertices[way.from + i], m.vertices[way.to + i])
-    let (before, after) = (share(from.normal, light_from), share(to.normal, light_from))
+    let (before, after) = (share(from.normal, light_from, loss), share(to.normal, light_from, loss))
     (fit.place_of(from.place, to.place, way.part), before + (after - before) * way.part)
 }
 
 /// Where a vertex is from the eye, and which way the surface faces there, 1 long: all as the model was made.
 priv fn Guise.stance_of(g: Guise, m: models.Model, i: u64) -> (vec.Vec3F64, vec.Vec3F64) {
     if g.bent is .Some(bent) { return (bent.places[i].sub(g.view.eye), way_of(models.normal_of(bent.ways[i]))) }
-    let (place, way) = (m.spot(g.fit, g.pose, g.light_from, i).0, m.facing(g.pose, i))
+    let (place, way) = (m.spot(g, g.pose, i).0, m.facing(g.pose, i))
     if g.last is .Some((last, progress)) {
-        let before = m.spot(g.fit, last, g.light_from, i).0
+        let before = m.spot(g, last, i).0
         place = before.add(place.sub(before).scale(progress))
         way = m.facing(last, i).towards(way, progress.to_f64())
     }
@@ -426,9 +430,9 @@ priv fn way_of(normal: [i8; 3]) -> vec.Vec3F64 {
 }
 
 /// The share of the light for a surface that faces that way.
-priv fn share(normal: [i8; 3], light_from: vec.Vec3F64) -> f32 {
+priv fn share(normal: [i8; 3], light_from: vec.Vec3F64, loss: f32) -> f32 {
     let towards = way_of(normal).dot(light_from).to_f32()
-    1.0 + (if towards < 0.0 { towards * LOSS } else { towards })
+    1.0 + (if towards < 0.0 { towards * loss } else { towards })
 }
 
 /// How something lies in the picture that has these values at the corners of a triangle.

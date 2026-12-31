@@ -51,10 +51,10 @@ A number says how much there is to set, not how good an engine is. bqtools does 
 | | FTEQW | QSS | Ironwail | DarkPlaces | bqtools | |
 |---|---|---|---|---|---|---|
 | Quake lightmaps and lightstyles | Yes | Yes | Yes | Yes | Yes |  |
-| Smoothed lightstyle animation | Off | No | Yes | Off | Yes | FTEQW: `r_lightstylesmooth` 0. bqtools fades lamps between steps always. QSS: see `r_flatlightstyles`. `r_lerplightstyles`: 1 in Ironwail, 0 in DarkPlaces (realtime lights are smoothed either way) |
+| Smoothed lightstyle animation | Off | No | Yes | Off | Yes | FTEQW: `r_lightstylesmooth` 0. bqtools fades lamps between steps, unless `r_light_quake` is 1. QSS: see `r_flatlightstyles`. `r_lerplightstyles`: 1 in Ironwail, 0 in DarkPlaces (realtime lights are smoothed either way) |
 | Flatten flickering lights (`r_flatlightstyles`) | No | Yes | Yes | No | Yes | Ironwail `r_flatlightstyles` (0) |
 | More than 64 lightstyles / LMSTYLE16 | Yes | Yes | No | Partial | Partial | bqtools has more than 64, but reads no `LMSTYLE16`. Ironwail stops at 64; DarkPlaces allows 256 but reads no `LMSTYLE16` |
-| Dynamic lights (classic) | Yes | Yes | Yes | Yes | Yes | `r_dynamic`. QSS: `MAX_DLIGHTS` 64. bqtools' dynamic lights are round, and stop at walls unless `r_dynamic_shadows` is 0. Limit 64 in Ironwail, 256 in DarkPlaces |
+| Dynamic lights (classic) | Yes | Yes | Yes | Yes | Yes | `r_dynamic`. QSS: `MAX_DLIGHTS` 64. bqtools' dynamic lights are round unless `r_light_quake` is 1, and stop at walls unless `r_dynamic_shadows` is 0. Limit 64 in Ironwail, 256 in DarkPlaces |
 | Coloured dynamic lights | Yes | Yes | Partial | Yes | Yes | Ironwail: only the light of quad and pentagram is coloured |
 | Flashblend balls (`gl_flashblend`) | Off | Off | No | Off | Off | `gl_flashblend` 0 everywhere. DarkPlaces `gl_flashblend` 0; Ironwail has none |
 | Real-time lights for dynamic lights | Yes | No | No | Yes | No | FTEQW RTLIGHTS (on): `r_shadow_realtime_dlight` 1. DarkPlaces `r_shadow_realtime_dlight` 1 |
@@ -143,7 +143,7 @@ A number says how much there is to set, not how good an engine is. bqtools does 
 
 | | FTEQW | QSS | Ironwail | DarkPlaces | bqtools | |
 |---|---|---|---|---|---|---|
-| Classic Quake particles | Yes | Yes | Yes | Off | Yes | `r_particles` (QSS, bqtools). FTEQW `PSET_CLASSIC` (on). bqtools max 8192, fire, smoke and drops by default (`cl_particles_quake` 1 = dots, and `r_particles` 2 = plain ones). Ironwail `r_particles` 2; DarkPlaces draws its own effects unless `cl_particles_quake` is set |
+| Classic Quake particles | Yes | Yes | Yes | Off | Yes | `r_particles` (QSS, bqtools). FTEQW `PSET_CLASSIC` (on). bqtools max 8192, fire, smoke and drops by default (`cl_particles_quake` 1 = dots, and `r_particles` 2 = plain squares). Ironwail `r_particles` 2; DarkPlaces draws its own effects unless `cl_particles_quake` is set |
 | Scripted particle system (FTEQW `.cfg`) | Yes | Yes | No | No | Partial | `r_particledesc`, default "classic". FTEQW `PSET_SCRIPT` (on). bqtools: `particles/NAME.cfg` for effects that a program asks for as `NAME.EFFECT`, and no `r_particledesc` |
 | DarkPlaces effectinfo.txt import | Yes | Yes | No | Yes | Yes | bqtools adds a few words of its own |
 | Named effects (particleeffectnum/pointparticles) | Yes | Yes | No | Yes | Yes | bqtools: 12 `te_*` names look as in Quake if no file describes them |
