@@ -143,7 +143,7 @@ for messages in recorder.tell(view, events, scores) { demo.push_frame(mut file, 
 - Each may ask for ten things a second after a first forty. What others hear of, such as a message, a new name or a pause, counts as ten. Quake lets a player flood everyone's screen.
 - Names and messages lose Quake's second alphabet and what nobody can type, so nothing tells the host's terminal what to do.
 - No two have the same name, and those who watch count too. A name also can't pass for a message: `(Ann)`, which would look like a word to the team, becomes `Ann`, and so does `Ann tells you`. Letters of other alphabets can still look like Latin ones.
-- Nobody hears of what they can't notice, or a changed client could show where it was. Sounds go to those they reach, and a quarter further. Sparks, bolts and the flash of a gun go to those who could see the place, and to those who fly around and only watch. What a door or lift plays goes to all, as it may go on until they come.
+- Nobody hears of what they can't notice, or a changed client could show where it was. Sounds go to those they reach, and a quarter further. Sparks, bolts and the flash of a gun go to those who could see the place, and to those who fly around and only watch. What a door or lift plays goes to all, as it may go on until they come. So does lava that splashes, as that begins under its surface.
 - Passwords stay out of the log, wherever they are in an rcon command, and games' programs can't read those that players say.
 
 ## Differences
