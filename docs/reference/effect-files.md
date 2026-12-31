@@ -96,7 +96,6 @@ If a file has only `TE_EXPLOSION`, all the others stay as they are. An explosion
 | `lightradiusfade N` | It shrinks by so much a second |
 | `lighttime N` | It's there for so many seconds at most |
 | `lightcolor R G B` | 1 is bright, and more is brighter |
-| `lightshadow 0` | It casts no shadows |
 | `type decal` | A mark on the nearest wall that isn't further than the first number of `originjitter`. The player says how many marks stay, and for how long, with `cl_decals_max` and `cl_decals_time` |
 | **`stainpicture NAME`** | The particle leaves a mark where it meets a wall, with one of our pictures. It needs a `bounce` that isn't 0 |
 | `staintex FIRST END` | The same with pictures of the sheet |
@@ -137,6 +136,6 @@ A line that makes no sense is left out, and the console names it with its file a
 
 A word in place of a number counts as 0, as in DarkPlaces, and nothing says so: `count forty` shows no particles.
 
-`lightcorona`, `lightcubemapnum` and `forcenearest` are read, and show nothing.
+`lightcorona`, `lightcubemapnum` and `forcenearest` are read, and show nothing. `lightshadow` makes no difference either, as no light of an effect casts shadows yet.
 
 bqplay also reads FTEQW's `particles/NAME.cfg`. [effects](../../pkg/effects/README.md#differences) says what's left out of those.
