@@ -34,37 +34,9 @@ priv fn extended_program() -> Vec<u8> {
     a.finish()
 }
 
-/// A program of FTEQW's format with 32 bits for each operand and place.
-priv fn widened(d: [u8]) -> Vec<u8> {
-    let out = std.bytes.Bytes.new()
-    out.push_bytes(d[..EXTENDED_HEADER_BYTES])
-    out.put_u32_le(KIND, WIDE_KIND)
-    for i in 0..Section.Globals.index() + 1 {
-        let section = Section.of(i)
-        let header_at = TABLES + section.index() * TABLE_BYTES
-        let start = size_at(d, header_at)
-        let count = size_at(d, header_at + 4)
-        out.put_u32_le(header_at, out.len().to_u32())
-        let bytes = d[start..start + count * entry_bytes(section, .Extended)]
-        match section {
-            // Four halves of words become four words. A definition's name is a word already.
-            .Statements => for i in 0..bytes.len() / 2 {
-                out.push_u32_le(std.bytes.load_u16_le(bytes, i * 2).to_i16().to_i32().to_u32())
-            }
-            .GlobalDefs | .FieldDefs => for i in 0..count {
-                out.push_u32_le(std.bytes.load_u16_le(bytes, i * 8).to_u32())
-                out.push_u32_le(std.bytes.load_u16_le(bytes, i * 8 + 2).to_u32())
-                out.push_u32_le(u32_at(bytes, i * 8 + 4))
-            }
-            _ => out.push_bytes(bytes)
-        }
-    }
-    std.bytes.Bytes.into_vec(out)
-}
-
 test "FTEQW's two formats hold the same program as Quake's" {
     let plain = Program.from_bytes(answer_program().finish())?
-    for d in [extended_program(), widened(extended_program())] {
+    for d in [extended_program(), widened(extended_program(), 0)] {
         let p = Program.from_bytes(d)?
         assert p.statements == plain.statements && p.globals == plain.globals
         assert p.text == plain.text && p.global_defs.len() == plain.global_defs.len()
@@ -91,7 +63,7 @@ test "only FTEQW's format stores at a distance from a pointer" {
         let _ = a.word(0)
         let p = Program.from_bytes(a.finish())?
         assert p.statements[1].op == if is_extended { .Added } else { .StoreP }
-        assert p.statements[1].c == if is_extended { RETURN.to_u16() } else { 0 }
+        assert p.statements[1].c == if is_extended { RETURN.to_u32() } else { 0 }
     }
 }
 
@@ -106,11 +78,6 @@ test "a file says in letters which of FTEQW's formats it has" {
     for (kind, letters) in [(EXTENDED_KIND, b"PROG"), (WIDE_KIND, b"32B ")] {
         assert kind == std.bytes.load_u32_le(b"1FTE", 0) ^ std.bytes.load_u32_le(letters, 0)
     }
-}
-
-test "every operand can be a vector" {
-    let last_operand: u64 = 0xffff
-    assert last_operand + 3 == GLOBAL_WORDS
 }
 
 test "instructions out of range are refused" {
@@ -155,7 +122,7 @@ test "a definition whose value would lie outside the globals or an entity is ref
     w.push_field_def(Def { kind: .Vector, is_saved: false, at: 1, name: 0 })
     assert refusal(w.finish()) == .Some(.DefPlace { section: .FieldDefs, index: 0 })
 
-    let d = widened(extended_program())
+    let d = widened(extended_program(), 0)
     // The first global definition's place, after its type. The header has where the table is.
     let at = size_at(d, TABLES + Section.GlobalDefs.index() * TABLE_BYTES) + 4
     for i in 0..4 { d[at + i] = 0xff }
@@ -164,17 +131,32 @@ test "a definition whose value would lie outside the globals or an entity is ref
     // One of no type takes no room, but the word at its place is still read.
     let past = std.bytes.Bytes.new()
     past.push_u32_le(ValueKind.Void.index().to_u32())
-    past.push_u32_le(GLOBAL_WORDS.to_u32())
+    past.push_u32_le((size_at(d, TABLES + Section.Globals.index() * TABLE_BYTES + 4) + SPARE_GLOBALS).to_u32())
     for i in 0..8 { d[at - 4 + i] = past.byte(i) }
     assert refusal(d) == .Some(.DefPlace { section: .GlobalDefs, index: 0 })
 }
 
-test "globals that no operand can reach are refused" {
-    let a = Assembler.new()
-    for _ in 0..GLOBAL_WORDS {
-        let _ = a.word(0)
+test "a program has as many globals as its file says, and operands reach them all" {
+    let plain = Program.from_bytes(extended_program())?
+    let wide = Program.from_bytes(widened(extended_program(), 1_000_000))?
+    assert wide.global_count() == plain.global_count() + 1_000_000
+    assert wide.globals[RESERVED + 1_000_000..] == plain.globals[RESERVED..]
+    // 6 * 7, two globals that have moved, into one that hasn't.
+    let (product, was) = (wide.statements[1], plain.statements[1])
+    assert product.a == was.a + 1_000_000 && product.b == was.b + 1_000_000 && product.c == was.c
+}
+
+test "an operand past a program's own globals is refused" {
+    let good = widened(extended_program(), 0)
+    let count = Program.from_bytes(good)?.global_count().to_u32()
+    // The first number of the second statement is its opcode, and the next its first operand.
+    let at = size_at(good, TABLES + Section.Statements.index() * TABLE_BYTES) + entry_bytes(.Statements, .Wide) + 4
+    for (operand, is_there) in [(count - 1, true), (count, false), (1 << 16, false), (std.u32.MAX, false)] {
+        let d = std.bytes.Bytes.new()
+        d.push_bytes(good)
+        d.put_u32_le(at, operand)
+        assert refusal(d.view_of()) == if is_there { .None } else { .Some(.Operand { statement: 1 }) }
     }
-    assert refusal(a.finish()) == .Some(.TooManyGlobals)
 }
 
 /// A program whose `main` returns its argument, and claims to have these locals.
@@ -190,10 +172,10 @@ test "locals may run past the last global, as fteqcc writes them" {
     let count = RESERVED + 1
     let program = Program.from_bytes(program_with(Locals { first: count, words: 5, parms: 1 }).finish())?
     assert program.global_count == count
-    assert program.globals.len() == GLOBAL_WORDS
+    assert program.globals.len() == count + SPARE_GLOBALS
     let bad = Option.Some(Error.Function { index: 1, part: .Locals })
     assert refusal(program_with(Locals { first: count + 1 }).finish()) == bad
-    assert refusal(program_with(Locals { first: count, words: GLOBAL_WORDS }).finish()) == bad
+    assert refusal(program_with(Locals { first: count, words: SPARE_GLOBALS + 1 }).finish()) == bad
 }
 
 test "a function that takes any arguments is one with no parameters" {
@@ -223,7 +205,7 @@ pub fn damaged_program(mut random: std.Tape) -> Vec<u8> {
     let d = match random.pick(4) {
         0 => answer_program().finish()
         1 => extended_program()
-        2 => widened(extended_program())
+        2 => widened(extended_program(), 0)
         _ => factorial_program().finish()
     }
     for _ in 0..random.pick(6) + 1 {

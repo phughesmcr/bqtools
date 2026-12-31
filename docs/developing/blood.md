@@ -21,7 +21,7 @@ Where to see each part of [Blood](https://github.com/anomalyco/blood) at work, o
 | Value types and borrowing | [vec/vec3.blood](../../pkg/vec/vec3.blood), [qcvm/machine/memory.blood](../../pkg/qcvm/machine/memory.blood) |
 | Constant tables | [progs/op.blood](../../pkg/progs/op.blood) |
 | Contracts: `requires` and `ensures` | [qcvm/machine/calls.blood](../../pkg/qcvm/machine/calls.blood), [qcvm/builtins/random.blood](../../pkg/qcvm/builtins/random.blood) |
-| Safe code that is fast: sizes that let the compiler drop bounds checks, and `defer` | [qcvm/machine/loop.blood](../../pkg/qcvm/machine/loop.blood) |
+| Safe code that is fast: an `enum` with operands in its cases, and `defer` | [qcvm/machine/loop.blood](../../pkg/qcvm/machine/loop.blood) |
 | Refinement types: `Places` is a number from 1 to 16, so what takes one has no check to forget. A `Slot` is always inside of the texture that shadows share | [qcserver/game/players.blood](../../pkg/qcserver/game/players.blood), [render/shadows/sides.blood](../../pkg/render/shadows/sides.blood) |
 | Budgets: a test that fails if the interpreter allocates | [qcvm/machine/run_tests.blood](../../pkg/qcvm/machine/run_tests.blood) |
 | Model checking: `verify` tries every order in which two tasks can fill and empty their queues, or packets can get lost | [play/session/load_tasks_tests.blood](../../pkg/play/session/load_tasks_tests.blood), [nq/order_tests.blood](../../pkg/nq/order_tests.blood) |
@@ -43,22 +43,31 @@ node --no-warnings examples/wasi.mjs hello.wasm
 ./bqcvm run hello.dat play
 ```
 
-## Bounds checks that cost nothing
+## Bounds checks that cost next to nothing
 
 This is how [the virtual machine](../../pkg/qcvm/machine/loop.blood) subtracts:
 
 ```rust
-.SubF => globals.set_float(c, globals.float(a) - globals.float(b))
+.SubF { a, b, c } => {
+    g.set_float(c, g.float(a) - g.float(b))
+    continue
+}
 ```
 
-`a`, `b` and `c` come from the bytecode, so Blood checks each access. They are 16-bit numbers and `globals` has room for all of those, so the compiler can leave the checks out. On arm64 this is left:
+`a`, `b` and `c` come from the program's file. The loader has checked them, so the check that Blood makes at each access never fails, and the processor soon counts on that. On x86-64 this is left, without the last write, which several instructions share:
 
 ```asm
-ldr  s0, [x22, x20, lsl #2]
-ldr  s1, [x22, x10, lsl #2]
-fsub s0, s0, s1
-str  s0, [x22, x9, lsl #2]
+cmp    %r13,%r11
+jbe    7171a
+cmp    %r8,%r11
+jbe    71744
+cmp    %r15,%r11
+jbe    717ae
+vmovss (%r10,%r13,4),%xmm0
+vsubss (%r10,%r8,4),%xmm0,%xmm0
 ```
+
+Operands had 16 bits before, and with room for all of those the compiler left the checks out. Programs had to do with 65,536 globals for that. Now an operand has 32 bits, and the loop isn't slower: it spends its time on finding out what comes next. So an instruction is a case of an `enum` with its operands in it, and one `match` takes out all of them.
 
 ## Bugs that shrink
 

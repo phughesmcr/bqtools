@@ -23,7 +23,7 @@ while vm.resume()? is .Some(builtin) {
 
 ## What it covers
 
-- All opcodes of the original format (version 6), and those that Hexen II and FTEQW added: whole numbers, 64-bit ones, pointers, arrays, `switch` and more.
+- All opcodes of the original format (version 6), and those that Hexen II and FTEQW added: whole numbers, 64-bit ones, pointers, arrays, `switch` and more. Programs in FTEQW's 32-bit format run too. A program can have as many globals as there's memory for, up to 267 million.
 - Every builtin that Quake offers to server code, and most of what [FTEQW](https://github.com/fte-team/fteqw), DarkPlaces, QuakeSpasm-Spiked and the re-release added to them: text, buffers, tables, JSON, files, and entities and their fields. [Tables](table/table.blood) list them all, by subject. The ones that need a level or a model are in [qcserver](../qcserver/README.md), and those that draw, play sounds or read messages in [qcclient](../qcclient/README.md).
 - The programs of Hexen II and its mission pack, and those of menus, `menu.dat`. Some builtins have other numbers there: [Hexen II's](table/hexen.blood) and [the menus'](table/menu.blood).
 - [The names](table/extensions.blood) by which a program asks with `checkextension` what it can use.
@@ -65,6 +65,8 @@ Five small QuakeC programs on this VM (as `bqcvm`), on the one that comes with [
 | bqcvm's share of the time, geometric mean | | **0.87** | **0.07** | **0.37** |
 
 These are processor times from the performance cores of an Apple M4 Pro, without the time to start up. They're from 27 December 2026, with our side built with `--lto full`. The JIT's include compiling the program, which takes 1 to 6 ms. Neither of the others is made for speed: gmqcc's VM is there to test its compiler, and the crate to be easy to build into an engine. [`bqbench vm`](../../bench/README.md) measures the five again, and [machine/loop.blood](machine/loop.blood) says where this VM gets its speed.
+
+Whole numbers, which programs of version 7 count with, are as fast as floats: the same sums take 4.3 ms with them and 4.2 without, on a PC with Linux. Before 0.1.5 they went through the slow part of the VM.
 
 How much of a level's time goes to the interpreter depends on the mod. In the busy levels that we measured it was between a twentieth and a half. The rest goes to moving things, finding what's near them, and what the program asks of the engine.
 

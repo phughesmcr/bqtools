@@ -6,9 +6,9 @@
 /// It reads a statement, does what it says, and goes on to the next. QuakeC makes that easy: there are no registers or
 /// stack, since each operand is a place among the globals.
 ///
-/// There are two loops. The one in `loop.blood` does the statements that only need memory, which are most of them. The
-/// one here starts it, and does the statements that need the rest of the VM. It stops at each builtin: what those do is
-/// up to whoever runs the VM.
+/// The loop in `loop.blood` does the statements that only need memory, which are most of them. What's here starts it,
+/// and does the statements that need the rest of the VM. It stops at each builtin: what those do is up to whoever runs
+/// the VM.
 namespace qcvm
 
 /// What `resume` starts with.
@@ -26,7 +26,7 @@ priv enum Next {
 
 /// A call from the engine that is under way.
 @derive(Copy)
-priv struct Run {
+struct Run {
     /// How deep the calls were. The run ends on the way back here.
     base: u64
     /// How many more statements may run.
@@ -77,9 +77,7 @@ pub fn Vm.resume(mut vm: Vm) -> Option<Builtin> needs { Console } fails { Fault.
         .Enter(f) => match vm.callee(f)? {
             .Code(first) | .Large(first) => vm.calls.statement = vm.enter(f, first)?
             .Builtin(builtin) => {
-                // One builtin can hand over to another without end, and no statement runs in between.
-                if run.left == 0 { fail .TooManySteps }
-                run.left = run.left.saturating_sub(CALL_WORK)
+                run.count_call()?
                 run.next = if vm.calls.depth() > run.base { .AfterCall } else { .Statement }
                 vm.calls.runs.push(run)
                 return .Some(builtin)
@@ -89,8 +87,7 @@ pub fn Vm.resume(mut vm: Vm) -> Option<Builtin> needs { Console } fails { Fault.
     }
     // A function that is itself a builtin never had a frame.
     while vm.calls.depth() > run.base {
-        if run.left == 0 { fail .TooManySteps }
-        let steps = std.num.min(run.left, vm.steps_left())
+        let steps = vm.steps_left(run)?
         if vm.is_tracing || vm.is_stepping || vm.is_counting() {
             if vm.is_stepping && has_stepped {
                 run.next = .Statement
@@ -102,20 +99,18 @@ pub fn Vm.resume(mut vm: Vm) -> Option<Builtin> needs { Console } fails { Fault.
             has_stepped = true
             steps = 1
         }
-        let spare = run_plain(mut vm, run.base, steps)?
-        // The statement that it has stopped at is done here.
-        let done = if spare == 0 { steps } else { steps - spare + 1 }
-        run.left -= done
-        vm.count_work(done)?
-        if spare == 0 { continue }
+        let spare = steps
+        let has_stopped = try vm.run_loop(run.base, mut spare)
+        vm.count_steps(mut run, steps - spare)?
+        if !has_stopped? { continue }
+
+        // This statement is done here.
 
         let here = vm.calls.statement
         let s = vm.program.statements()[here]
-        let a = s.a.to_u64()
-        let b = s.b.to_u64()
-        let c = s.c.to_u64()
+        let (a, b, c) = (s.a.to_u64(), s.b.to_u64(), s.c.to_u64())
         match s.op {
-            // `run_plain` calls the program's own functions.
+            // The loop calls the program's own functions.
             .Call | .CallH => {
                 vm.argc = s.code.argument_count()
                 let f = vm.globals.words[a]
@@ -126,7 +121,7 @@ pub fn Vm.resume(mut vm: Vm) -> Option<Builtin> needs { Console } fails { Fault.
                         vm.calls.runs.push(run)
                         return .Some(builtin)
                     }
-                    // `run_plain` leaves only those with a great many locals.
+                    // The loop leaves only those with a great many locals.
                     .Code(first) | .Large(first) => {
                         vm.calls.statement = vm.enter(f, first)?
                         continue
@@ -136,7 +131,7 @@ pub fn Vm.resume(mut vm: Vm) -> Option<Builtin> needs { Console } fails { Fault.
             }
             .Return | .Done => {
                 let is_last = vm.calls.depth() == run.base + 1
-                let caller = vm.leave(a)
+                let caller = vm.leave(s.a)
                 if !is_last {
                     vm.calls.statement = caller + 1
                     continue
@@ -153,13 +148,8 @@ pub fn Vm.resume(mut vm: Vm) -> Option<Builtin> needs { Console } fails { Fault.
                 let is_same = vm.compare_texts(vm.globals.words[a], vm.globals.words[b])?
                 vm.globals.set_bool(c, is_same == (s.op == .EqS))
             }
-            // `run_plain` does these unless a number is too large.
-            .BitAnd | .BitOr => {
-                let (x, y) = (words.truncated(vm.globals.float(a)), words.truncated(vm.globals.float(b)))
-                vm.globals.set_float(c, (if s.op == .BitAnd { x & y } else { x | y }).to_f32())
-            }
             .State => vm.set_state(vm.globals.words[a], vm.globals.words[b])?
-            // `run_plain` does these unless there is no such place. FTEQW warns of that and goes on, where
+            // The loop does these unless there is no such place. FTEQW warns of that and goes on, where
             // Quake stopped: what isn't there reads as zero, and what's stored there is lost.
             .Load => {
                 vm.warn_of_place(a, b, 1)?
@@ -173,18 +163,10 @@ pub fn Vm.resume(mut vm: Vm) -> Option<Builtin> needs { Console } fails { Fault.
                 vm.warn_of_place(a, b, 1)?
                 vm.globals.set_word(c, NOWHERE)
             }
-            .StoreP => vm.run_rest(s)?
-            .StorePV => {
-                // In an entity, so it's the vector that runs on into the next one.
-                let pointer = vm.globals.words[b]
-                let start = try vm.entities.rows().pointer(pointer)
-                if start.is_ok() { fail .BadPointer(pointer.to_i32()) }
-                vm.run_rest(s)?
-            }
             .StoreField => vm.warn_of_place(a, b, 1)?
             .StoreFieldV => vm.warn_of_place(a, b, 3)?
             .Case => {
-                let value = vm.globals.words[vm.switch.at]
+                let value = vm.globals.words[vm.switch.at.to_u64()]
                 if s.code == .CaseRange { fail .Refused("a range of cases needs numbers") }
                 if vm.compare_texts(value, vm.globals.words[a])? {
                     vm.calls.statement = s.to.to_u64()
@@ -192,10 +174,10 @@ pub fn Vm.resume(mut vm: Vm) -> Option<Builtin> needs { Console } fails { Fault.
                 }
             }
             .Added => vm.run_rest(s)?
-            // `run_plain` never stops at these.
+            // The loop never stops at these.
             .MulF | .MulV | .MulFV | .MulVF | .DivF | .AddF | .AddV | .SubF | .SubV
             | .EqF | .EqV | .EqWord | .NeF | .NeV | .NeWord | .Le | .Ge | .Lt | .Gt
-            | .Store | .StoreV
+            | .Store | .StoreV | .StoreP | .StorePV | .BitAnd | .BitOr
             | .NotF | .NotV | .NotWord | .If | .IfNot | .IfF | .IfNotF | .Switch | .Goto
             | .And | .Or => {}
         }
@@ -218,16 +200,16 @@ fn Vm.abandon(mut vm: Vm) {
     if last == 0 { return }
     let base = vm.calls.runs[last - 1].base
     while vm.calls.depth() > base {
-        let caller = vm.leave(progs.RETURN)
+        let caller = vm.leave(progs.RETURN.to_u32())
         if vm.calls.depth() > 0 { vm.calls.statement = caller }
     }
     vm.calls.runs[last - 1].next = .Statement
 }
 
 /// Leaves the running function, whose result is at `result`, and returns which statement called it.
-priv fn Vm.leave(mut vm: Vm, result: u64) -> u64 {
+priv fn Vm.leave(mut vm: Vm, result: u32) -> u64 {
     vm.pop_pushed()
-    vm.calls.leave(vm.program.functions()[vm.calls.function], result, mut vm.globals.open(progs.GLOBAL_WORDS))
+    vm.calls.leave(vm.loaded.locals[vm.calls.function], result, mut vm.globals.open())
 }
 
 /// Runs function `f` until it returns, without an engine: a builtin that needs one fails.
@@ -244,17 +226,17 @@ pub fn Vm.call(mut vm: Vm, f: u32) needs { Console } fails { Fault } {
 
 priv fn Vm.callee(vm: Vm, f: u32) -> Callee fails { Fault.Kind } {
     let index = f.to_u64()
-    if index == 0 || index >= vm.callees.len() { fail .NoFunction }
-    vm.callees[index]
+    if index == 0 || index >= vm.loaded.callees.len() { fail .NoFunction }
+    vm.loaded.callees[index]
 }
 
 /// Makes room for function `f`'s locals, and returns where its code is.
-priv fn Vm.enter(mut vm: Vm, f: u32, first: u64) -> u64 fails { Fault.Kind } {
+priv fn Vm.enter(mut vm: Vm, f: u32, first: u32) -> u64 fails { Fault.Kind } {
     let index = f.to_u64()
     // Its locals are saved now and put back when it ends, which makes two copies of their words.
-    vm.work_through(vm.program.functions()[index].locals * 8)?
-    vm.calls.enter(index, vm.program.functions()[index], mut vm.globals.open(progs.GLOBAL_WORDS))?
-    first
+    vm.work_through(vm.loaded.locals[index].count.to_u64() * 8)?
+    vm.calls.enter(index, vm.loaded.locals[index], mut vm.globals.open())?
+    first.to_u64()
 }
 
 priv fn Vm.missing(vm: Vm, f: u32, number: i64) -> Fault.Kind {

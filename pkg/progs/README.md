@@ -15,4 +15,4 @@ file.finish()                                       // a progs.dat
 It reads and writes two versions:
 
 - Version 6, which Quake's own compiler writes. Hexen II's opcodes come in the same version. HexenC gives some calls the numbers that Quake's have, though they pass their first two arguments themselves, so a program with any such call counts as Hexen II's, as in FTEQW.
-- Version 7, FTEQW's, with the opcodes that it added. The form with 32 bits for each operand is read too, as long as every operand fits in 16. A compressed file is refused, and so are the three opcodes that FTEQW names but never finished.
+- Version 7, FTEQW's, with the opcodes that it added. The form with 32 bits for each operand is read too. A compressed file is refused, and so are the three opcodes that FTEQW names but never finished.

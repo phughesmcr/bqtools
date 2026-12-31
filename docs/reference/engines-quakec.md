@@ -15,7 +15,7 @@ The words are [those of the comparison](engines.md#what-the-words-mean).
 | progs version 6 (id) | Yes | Yes | Yes | Yes | Yes |  |
 | QTest progs version 3 | Yes | No | No | No | No |  |
 | Extended version 7, FTEQW 16-bit | Yes | No | No | Partial | Yes | DarkPlaces loads it with a warning; refuses files that use types or compression |
-| Extended version 7, FTEQW 32-bit | Yes | No | No | Partial | Partial | bqtools: only if operands fit in 16 bits. DarkPlaces loads it with a warning; refuses files that use types or compression |
+| Extended version 7, FTEQW 32-bit | Yes | No | No | Partial | Yes | DarkPlaces loads it with a warning; refuses files that use types or compression |
 | Version 7, KK7 (KKQWSV) | Yes | No | No | No | No | FTEQW assumes it for unknown v7; bqtools refuses |
 | Hexen II progs | Yes | No | No | No | Yes | FTEQW: HEXEN2 in default config. Ironwail and DarkPlaces refuse Hexen II progs |
 | Compressed progs | Yes | No | No | No | No |  |
@@ -53,7 +53,7 @@ The words are [those of the comparison](engines.md#what-the-words-mean).
 | Saved-locals stack (words) | 1,048,576 | 16,384 | 16,384 | 16,384 | 1,048,576 |  |
 | Max edicts | 4,194,303 | 32,000 | 32,000 | 32,768 | 131,072 | FTEQW web build: 32,767. DarkPlaces: lower under the older network protocols |
 | Default max edicts | 131,072 | 15,000 | 16,384 | 32,768 | 131,072 | Ironwail `max_edicts`; DarkPlaces starts at 512 and grows to the limit |
-| Globals addressable (words) | 32-bit | 65,536 | 65,536 | 32-bit | 65,536 | 16-bit operands without the 32-bit format. DarkPlaces: 32-bit only with the 32-bit format |
+| Globals addressable (words) | 32-bit | 65,536 | 65,536 | 32-bit | 267 million | 16-bit operands without the 32-bit format. DarkPlaces and bqtools: more than 65,536 only with the 32-bit format |
 | Configurable QC memory size | Yes | No | No | No | Yes | bqtools: host sets byte limit (library API) |
 | Sandbox limits for untrusted programs (work/memory/text) | No | No | No | No | Yes |  |
 

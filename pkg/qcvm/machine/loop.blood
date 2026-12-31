@@ -1,257 +1,550 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// Follows pr_exec.c in Quake, Ironwail and FTEQW. Copyright id Software and others: see COPYRIGHT.
+// Follows pr_exec.c and execloop.h in Quake, Ironwail and FTEQW. Copyright id Software and others: see COPYRIGHT.
 
 /// The fast part of the interpreter.
 ///
-/// Nearly every statement only moves numbers between the globals and the entities' fields. This loop does those, and
-/// leaves the rest to `Vm.resume`. That makes it quick for three reasons:
+/// Nearly every statement only moves numbers between the globals and the entities' fields, or does sums with them. This
+/// loop does those, and leaves the rest to `Vm.resume`. Four things make it quick:
 ///
-///   - It opens the memory once, instead of at every access.
-///   - An operand has 16 bits and there are `GLOBAL_WORDS` globals, so no operand can miss. The
-///     compiler sees that, and leaves out the checks.
-///   - It does the commonest pairs of statements in one go. The slow part of an interpreter is to
-///     find out what to do next, because the processor has to guess where that leads.
+///   - An `Instruction` has its operands in it, so one `match` finds out what to do and with what.
+///   - The memory is opened once, instead of at every access.
+///   - Steps are counted where the program jumps, and not at each statement. The end of `run` stands for
+///     the last step as well as for the end of the code.
+///   - The commonest pairs of statements are done in one go. The slow part of an interpreter is to find
+///     out what to do next, because the processor has to guess where that leads.
+///
+/// Whatever is called in here gets slices of its own of the memory (`g[..]`). Lent itself, `g` would have to be where
+/// the other function can find it, and every access after that would look there.
 namespace qcvm
 
-/// Runs statements from `calls.statement` on, at most `steps` of them, and returns how many steps are left. If there
-/// are any, it has stopped at a statement that takes more than memory, or at the return to whoever started the program
-/// at depth `base`.
+/// The bits of 1.0.
+priv const ONE: u32 = 0x3f80_0000
+
+/// Where a call takes its first argument from.
+priv const FIRST_ARGUMENT: u32 = progs.PARMS.to_u32()
+
+/// Runs statements from `calls.statement` on, at most `steps` of them, and takes those that have run off `steps`.
+/// Returns whether it stopped at one that `resume` has to do, which counts already: one that takes more than memory,
+/// or the return to whoever started the program at depth `base`.
 ///
-/// Statements that Hexen 2 or FTEQW added aren't in the loop itself: a call in there makes all others slower. The loop
-/// isn't a part of `resume` either, whose own variables would take registers from it.
+/// It isn't a part of `resume`, whose own variables would take registers from it.
 @inline(never)
-priv fn run_plain(mut vm: Vm, base: u64, steps: u64) -> u64 fails { Fault.Kind } {
-    let left = steps
-    loop {
-        left = run_common(mut vm, base, left)?
-        let before = left
-        left = run_added_row(mut vm, left)
-        if left == before { return left }
-    }
-}
-
-/// Runs statements from `calls.statement` on as long as `run_added` does them, at most `steps`, and returns how many
-/// steps are left.
-priv fn run_added_row(mut vm: Vm, steps: u64) -> u64 {
-    let code: [progs.Statement] = vm.program.statements()
+fn Vm.run_loop(mut vm: Vm, base: u64, mut steps: u64) -> bool fails { Fault.Kind } {
+    let code: [Instruction] = vm.loaded.code
+    let callees: [Callee] = vm.loaded.callees
+    let locals: [Locals] = vm.loaded.locals
     let text = vm.program.text()
-    let rows = vm.entities.rows()
-    let fields = vm.entities.fields.open_all()
-    let globals = vm.globals.open(progs.GLOBAL_WORDS)
-    let heap = vm.heap.memory.open_all()
-    let left = steps
-    let pc = vm.calls.statement
-    while left > 0 && pc < code.len() && code[pc].op == .Added {
-        let .Ok(true) = try run_added(code[pc], text, rows, mut globals, mut fields, mut heap) else { break }
-        pc += 1
-        left -= 1
-    }
-    vm.calls.statement = pc
-    left
-}
-
-/// Runs statements from `calls.statement` on until one that isn't among the common ones, and returns how many steps are
-/// left.
-priv fn run_common(mut vm: Vm, base: u64, steps: u64) -> u64 fails { Fault.Kind } {
-    let code: [progs.Statement] = vm.program.statements()
-    let functions: [progs.Function] = vm.program.functions()
-    let callees: [Callee] = vm.callees
     let is_loading = vm.is_loading
     let rows = vm.entities.rows()
-    let fields = vm.entities.fields.open_all()
-    let globals = vm.globals.open(progs.GLOBAL_WORDS)
+    let fields = vm.entities.fields.open()
+    let heap = vm.heap.memory.open()
+    // The globals, and the room after them that functions asked for.
+    let g = vm.globals.open()
     // Whoever returns from here has to go through `resume`.
     let last_return = std.num.max(base + 1, vm.calls.pushed_depth())
 
     let left = steps
-    let pc = vm.calls.statement
+    let start = vm.calls.statement
+    let pc = start
     let here = pc
-    // However this ends, the VM knows where. Until then a local is quicker.
-    defer vm.calls.statement = here
+    // However this ends, the VM knows where, and how many have run. Until then locals are quicker.
+    defer {
+        vm.calls.statement = here
+        steps = left - (pc - start)
+    }
 
-    loop {
-        here = pc
-        if left == 0 { return 0 }
-        if pc >= code.len() { fail .NoStatement }
-        let s = code[pc]
-        let a = s.a.to_u64()
-        let b = s.b.to_u64()
-        let c = s.c.to_u64()
-        left -= 1
-        pc += 1
-        match s.op {
-            .AddF => globals.set_float(c, globals.float(a) + globals.float(b))
-            .SubF => globals.set_float(c, globals.float(a) - globals.float(b))
-            .MulF => globals.set_float(c, globals.float(a) * globals.float(b))
-            .DivF => globals.set_float(c, globals.float(a) / globals.float(b))
-            .MulV => globals.set_float(c, globals.vector(a).dot(globals.vector(b)))
-            // One part at a time. If the result overlaps an operand, the engines read what they just wrote.
-            .AddV => for i in 0..3 { globals.set_float(c + i, globals.float(a + i) + globals.float(b + i)) }
-            .SubV => for i in 0..3 { globals.set_float(c + i, globals.float(a + i) - globals.float(b + i)) }
-            // But they read the number to scale by only once.
-            .MulFV => {
-                let k = globals.float(a)
-                for i in 0..3 { globals.set_float(c + i, k * globals.float(b + i)) }
+    // Each round goes straight on until the program jumps.
+    while true {
+        let run = code[..std.num.min(code.len(), start.saturating_add(left))]
+        let to: u32 = loop {
+            here = pc
+            if pc >= run.len() {
+                if pc - start == left { return false }
+                fail .NoStatement
             }
-            .MulVF => {
-                let k = globals.float(b)
-                for i in 0..3 { globals.set_float(c + i, k * globals.float(a + i)) }
-            }
-            // All numbers are floats, so the bits of flags go through integers and back. `resume` sees to those that
-            // are too large for that.
-            .BitAnd | .BitOr => {
-                let (x, y) = (globals.float(a), globals.float(b))
-                if !(x < words.TOO_LARGE && y < words.TOO_LARGE) { return left + 1 }
-                let bits = if s.op == .BitAnd { x.to_i32() & y.to_i32() } else { x.to_i32() | y.to_i32() }
-                globals.set_float(c, bits.to_f32())
-            }
-
-            .And | .Or | .NotF | .NotV | .NotWord
-            | .Le | .Ge | .Lt | .Gt
-            | .EqF | .NeF | .EqV | .NeV | .EqWord | .NeWord => {
-                let is_true = holds(globals, s.op, a, b)
-                globals.set_float(c, if is_true { 1.0 } else { 0.0 })
-                // An `IFNOT` almost always asks for the result next.
-                if left > 0 && pc < code.len() && code[pc].op == .IfNot && code[pc].a == s.c {
-                    left -= 1
-                    if is_true { pc += 1 } else { pc = code[pc].to.to_u64() }
+            pc += 1
+            // A question gives its answer, the global that it goes to, and what stands for true there: a float or a
+            // whole number. All others go on by themselves. Leaving that to the end of the `match` would be shorter,
+            // but it's a jump more for each statement, which made the benches up to 12% slower.
+            let (is_true, c, yes) = match run[here] {
+                .AddF { a, b, c } => {
+                    g.set_float(c, g.float(a) + g.float(b))
+                    continue
                 }
-            }
-
-            .Store => globals[b] = globals[a]
-            .StoreV => for i in 0..3 { globals[b + i] = globals[a + i] }
-
-            // `entity.field`. To write one, a program takes its address first. `resume` sees to those that
-            // aren't there.
-            .Load => {
-                let .Ok(from) = try rows.place(globals[a], globals[b], 1) else { return left + 1 }
-                globals[c] = fields[from]
-            }
-            .LoadV => {
-                let .Ok(from) = try rows.place(globals[a], globals[b], 3) else { return left + 1 }
-                for i in 0..3 { globals[c + i] = fields[from + i] }
-            }
-            .Address => {
-                if globals[a] == WORLD.index && !is_loading { return left + 1 }
-                let .Ok(place) = try rows.place(globals[a], globals[b], 1) else { return left + 1 }
-                globals[c] = pointer_to(FIELDS_AT, place)
-                // A `STOREP` almost always writes there next.
-                if left > 0 && pc < code.len() && code[pc].op == .StoreP && code[pc].b == s.c {
-                    left -= 1
-                    fields[place] = globals[code[pc].a.to_u64()]
-                    pc += 1
+                .SubF { a, b, c } => {
+                    g.set_float(c, g.float(a) - g.float(b))
+                    continue
                 }
-            }
-            .StoreP => {
-                let global = word_at(GLOBALS_AT, globals[b])
-                let field = try rows.pointer(globals[b])
-                if field is .Ok(to) {
-                    fields[to] = globals[a]
-                } else if global < progs.GLOBAL_WORDS {
-                    globals[global] = globals[a]
-                } else {
-                    return left + 1
+                .MulF { a, b, c } => {
+                    g.set_float(c, g.float(a) * g.float(b))
+                    continue
                 }
-            }
-            .StorePV => {
-                let .Ok(to) = try rows.vector_pointer(globals[b]) else { return left + 1 }
-                for i in 0..3 { fields[to + i] = globals[a + i] }
-            }
-
-            // The two in one.
-            .StoreField => {
-                if globals[a] == WORLD.index && !is_loading { return left + 1 }
-                let .Ok(to) = try rows.place(globals[a], globals[b], 1) else { return left + 1 }
-                fields[to] = globals[c]
-            }
-            .StoreFieldV => {
-                if globals[a] == WORLD.index && !is_loading { return left + 1 }
-                let .Ok(to) = try rows.place(globals[a], globals[b], 3) else { return left + 1 }
-                for i in 0..3 { fields[to + i] = globals[c + i] }
-            }
-
-            // The tests are of the raw word, so negative zero counts as true, as in the engines.
-            .If => if globals[a] != 0 { pc = code[here].to.to_u64() }
-            .IfNot => if globals[a] == 0 { pc = code[here].to.to_u64() }
-            .Goto => pc = code[here].to.to_u64()
-            .IfF => if globals.float(a) != 0.0 { pc = code[here].to.to_u64() }
-            .IfNotF => if globals.float(a) == 0.0 { pc = code[here].to.to_u64() }
-            .Switch => {
-                vm.switch = Switch { code: s.code, at: a }
-                pc = code[here].to.to_u64()
-            }
-            .Case => {
-                let at = vm.switch.at
-                let is_range = s.code == .CaseRange
-                let is_it = match vm.switch.code {
-                    .SwitchF if is_range => is_within(globals, at, a, b, 1)
-                    .SwitchF => globals.float(at) == globals.float(a)
-                    // From one corner of a box to the other.
-                    .SwitchV if is_range => is_within(globals, at, a, b, 3)
-                    .SwitchV => globals.vector(at) == globals.vector(a)
-                    .SwitchS => return left + 1
-                    _ if is_range => globals.int(at) >= globals.int(a) && globals.int(at) <= globals.int(b)
-                    _ => globals[at] == globals[a]
+                .DivF { a, b, c } => {
+                    g.set_float(c, g.float(a) / g.float(b))
+                    continue
                 }
-                if is_it { pc = code[here].to.to_u64() }
-            }
-
-            .Call | .CallH => {
-                if s.op == .CallH {
-                    // The engines store the second argument first, which shows if the other one is read from there.
-                    if s.code != .Call1H { for i in 0..3 { globals[progs.PARMS + 3 + i] = globals[c + i] } }
-                    for i in 0..3 { globals[progs.PARMS + i] = globals[b + i] }
+                .MulV { a, b, c } => {
+                    g.set_float(c, g.vector(a).dot(g.vector(b)))
+                    continue
                 }
-                let index = globals[a].to_u64()
-                if index == 0 || index >= callees.len() { return left + 1 }
-                let .Code(first) = callees[index] else { return left + 1 }
-                vm.calls.statement = here
-                vm.calls.enter(index, functions[index], mut globals)?
-                pc = first
-            }
-            .Return | .Done => {
-                if vm.calls.depth() <= last_return { return left + 1 }
-                pc = vm.calls.leave(functions[vm.calls.function], a, mut globals) + 1
+                .AddV { a, b, c } => {
+                    g.combine(a, b, c, { x, y => x + y })
+                    continue
+                }
+                .SubV { a, b, c } => {
+                    g.combine(a, b, c, { x, y => x - y })
+                    continue
+                }
+                .MulFV { a, b, c } => {
+                    g.scale(b, g.float(a), c)
+                    continue
+                }
+                .MulVF { a, b, c } => {
+                    g.scale(a, g.float(b), c)
+                    continue
+                }
+                // The bits of flags go through whole numbers and back.
+                .BitAnd { a, b, c } => {
+                    g.set_float(c, (words.truncated(g.float(a)) & words.truncated(g.float(b))).to_f32())
+                    continue
+                }
+                .BitOr { a, b, c } => {
+                    g.set_float(c, (words.truncated(g.float(a)) | words.truncated(g.float(b))).to_f32())
+                    continue
+                }
+
+                .And { a, b, c } => (g.float(a) != 0.0 && g.float(b) != 0.0, c, ONE)
+                .Or { a, b, c } => (g.float(a) != 0.0 || g.float(b) != 0.0, c, ONE)
+                .NotF { a, c } => (g.float(a) == 0.0, c, ONE)
+                .NotV { a, c } => (g.vector(a).is_zero(), c, ONE)
+                .NotWord { a, c } => (g.word(a) == 0, c, ONE)
+                .Le { a, b, c } => (g.float(a) <= g.float(b), c, ONE)
+                .Ge { a, b, c } => (g.float(a) >= g.float(b), c, ONE)
+                .Lt { a, b, c } => (g.float(a) < g.float(b), c, ONE)
+                .Gt { a, b, c } => (g.float(a) > g.float(b), c, ONE)
+                .EqF { a, b, c } => (g.float(a) == g.float(b), c, ONE)
+                .NeF { a, b, c } => (g.float(a) != g.float(b), c, ONE)
+                .EqV { a, b, c } => (g.vector(a) == g.vector(b), c, ONE)
+                .NeV { a, b, c } => (g.vector(a) != g.vector(b), c, ONE)
+                .EqWord { a, b, c } => (g.word(a) == g.word(b), c, ONE)
+                .NeWord { a, b, c } => (g.word(a) != g.word(b), c, ONE)
+
+                .Store { a, b } => {
+                    g.set_word(b, g.word(a))
+                    continue
+                }
+                .StoreV { a, b } => {
+                    g.copy_words(a, b, 3)
+                    continue
+                }
+
+                // `entity.field`. `resume` sees to those that aren't there.
+                .Load { a, b, c } => {
+                    let .Ok(from) = try rows.place(g.word(a), g.word(b), 1) else { return true }
+                    g.set_word(c, fields[from])
+                    continue
+                }
+                .LoadV { a, b, c } => {
+                    let .Ok(from) = try rows.place(g.word(a), g.word(b), 3) else { return true }
+                    for i in 0..3 { g[c.to_u64() + i] = fields[from + i] }
+                    continue
+                }
+                // To write a field, a program takes its address first. A store almost always writes there next.
+                .Address { a, b, c } => {
+                    let (e, field) = (g.word(a), g.word(b))
+                    if e == WORLD.index && !is_loading { return true }
+                    let .Ok(place) = try rows.place(e, field, 1) else { return true }
+                    g.set_word(c, pointer_to(FIELDS_AT, place))
+                    if pc >= run.len() { continue }
+                    match run[pc] {
+                        .StoreP { a: from, b: at } if at == c => {
+                            pc += 1
+                            fields[place] = g.word(from)
+                        }
+                        .StorePV { a: from, b: at } if at == c => {
+                            // If it would run on into the next entity, the statement itself says so.
+                            if (try rows.place(e, field, 3)).is_err() { continue }
+                            pc += 1
+                            for i in 0..3 { fields[place + i] = g[from.to_u64() + i] }
+                        }
+                        _ => {}
+                    }
+                    continue
+                }
+                .StoreP { a, b } => {
+                    let pointer = g.word(b)
+                    if (try rows.pointer(pointer)) is .Ok(to) {
+                        fields[to] = g.word(a)
+                    } else {
+                        store_words(mut g[..], mut fields[..], mut heap[..], pointer, 0, a, 1)?
+                    }
+                    continue
+                }
+                .StorePV { a, b } => {
+                    let pointer = g.word(b)
+                    if (try rows.vector_pointer(pointer)) is .Ok(to) {
+                        for i in 0..3 { fields[to + i] = g[a.to_u64() + i] }
+                    } else if (try rows.pointer(pointer)).is_ok() {
+                        // It would run on into the next entity.
+                        fail .BadPointer(pointer.to_i32())
+                    } else {
+                        store_words(mut g[..], mut fields[..], mut heap[..], pointer, 0, a, 3)?
+                    }
+                    continue
+                }
+                // The two in one.
+                .StoreField { a, b, c } => {
+                    if g.word(a) == WORLD.index && !is_loading { return true }
+                    let .Ok(to) = try rows.place(g.word(a), g.word(b), 1) else { return true }
+                    fields[to] = g.word(c)
+                    continue
+                }
+                .StoreFieldV { a, b, c } => {
+                    if g.word(a) == WORLD.index && !is_loading { return true }
+                    let .Ok(to) = try rows.place(g.word(a), g.word(b), 3) else { return true }
+                    for i in 0..3 { fields[to + i] = g[c.to_u64() + i] }
+                    continue
+                }
+
+                // The tests are of the raw word, so negative zero counts as true, as in the engines.
+                .If { a, to } => {
+                    if g.word(a) != 0 { break to }
+                    continue
+                }
+                .IfNot { a, to } => {
+                    if g.word(a) == 0 { break to }
+                    continue
+                }
+                .IfF { a, to } => {
+                    if g.float(a) != 0.0 { break to }
+                    continue
+                }
+                .IfNotF { a, to } => {
+                    if g.float(a) == 0.0 { break to }
+                    continue
+                }
+                .Goto(to) => break to
+                .Switch { how, a, to } => {
+                    vm.switch = Switch { how, at: a }
+                    break to
+                }
+                .Case { a, to } => {
+                    let at = vm.switch.at
+                    let is_it = match vm.switch.how {
+                        .SwitchF => g.float(at) == g.float(a)
+                        .SwitchV => g.vector(at) == g.vector(a)
+                        .SwitchS => return true
+                        _ => g.word(at) == g.word(a)
+                    }
+                    if is_it { break to }
+                    continue
+                }
+                .CaseRange { a, b, to } => {
+                    let at = vm.switch.at
+                    let is_it = match vm.switch.how {
+                        .SwitchF => g.is_within(at, a, b, 1)
+                        // From one corner of a box to the other.
+                        .SwitchV => g.is_within(at, a, b, 3)
+                        .SwitchS => return true
+                        _ => g.int(at) >= g.int(a) && g.int(at) <= g.int(b)
+                    }
+                    if is_it { break to }
+                    continue
+                }
+
+                .Call(a) => {
+                    let f = g.word(a)
+                    let .Some(first) = vm.calls.call(here, f, callees, locals, mut g[..])? else { return true }
+                    break first
+                }
+                .Call1H { a, b } => {
+                    g.copy_words(b, FIRST_ARGUMENT, 3)
+                    let f = g.word(a)
+                    let .Some(first) = vm.calls.call(here, f, callees, locals, mut g[..])? else { return true }
+                    break first
+                }
+                // The engines store the second argument first, which shows if the other one is read from there.
+                .CallH { a, b, c } => {
+                    g.copy_words(c, FIRST_ARGUMENT + 3, 3)
+                    g.copy_words(b, FIRST_ARGUMENT, 3)
+                    let f = g.word(a)
+                    let .Some(first) = vm.calls.call(here, f, callees, locals, mut g[..])? else { return true }
+                    break first
+                }
+                .Return(a) => {
+                    if vm.calls.depth() <= last_return { return true }
+                    break (vm.calls.leave(locals[vm.calls.function], a, mut g[..]) + 1).to_u32()
+                }
+
+                // Whole numbers. They wrap around, and nothing divided by zero stops a program.
+                .AddI { a, b, c } => {
+                    g.set_word(c, g.word(a).wrapping_add(g.word(b)))
+                    continue
+                }
+                .SubI { a, b, c } => {
+                    g.set_word(c, g.word(a).wrapping_sub(g.word(b)))
+                    continue
+                }
+                .MulI { a, b, c } => {
+                    g.set_word(c, g.word(a).wrapping_mul(g.word(b)))
+                    continue
+                }
+                .DivI { a, b, c } => {
+                    g.set_int(c, divide(g.int(a), g.int(b)))
+                    continue
+                }
+                .DivU { a, b, c } => {
+                    g.set_word(c, if g.word(b) == 0 { 0 } else { g.word(a) / g.word(b) })
+                    continue
+                }
+                .BitAndI { a, b, c } => {
+                    g.set_word(c, g.word(a) & g.word(b))
+                    continue
+                }
+                .BitOrI { a, b, c } => {
+                    g.set_word(c, g.word(a) | g.word(b))
+                    continue
+                }
+                .BitXorI { a, b, c } => {
+                    g.set_word(c, g.word(a) ^ g.word(b))
+                    continue
+                }
+                .LShiftI { a, b, c } => {
+                    g.set_word(c, g.word(a) << (g.word(b) & 31))
+                    continue
+                }
+                .RShiftI { a, b, c } => {
+                    g.set_int(c, g.int(a) >> (g.int(b) & 31))
+                    continue
+                }
+                .RShiftU { a, b, c } => {
+                    g.set_word(c, g.word(a) >> (g.word(b) & 31))
+                    continue
+                }
+
+                // With a float on one side, the result is one, except for bits.
+                .AddIF { a, b, c } => {
+                    g.set_float(c, g.int(a).to_f32() + g.float(b))
+                    continue
+                }
+                .AddFI { a, b, c } => {
+                    g.set_float(c, g.float(a) + g.int(b).to_f32())
+                    continue
+                }
+                .SubIF { a, b, c } => {
+                    g.set_float(c, g.int(a).to_f32() - g.float(b))
+                    continue
+                }
+                .SubFI { a, b, c } => {
+                    g.set_float(c, g.float(a) - g.int(b).to_f32())
+                    continue
+                }
+                .MulIF { a, b, c } => {
+                    g.set_float(c, g.int(a).to_f32() * g.float(b))
+                    continue
+                }
+                .MulFI { a, b, c } => {
+                    g.set_float(c, g.float(a) * g.int(b).to_f32())
+                    continue
+                }
+                .DivIF { a, b, c } => {
+                    g.set_float(c, g.int(a).to_f32() / g.float(b))
+                    continue
+                }
+                .DivFI { a, b, c } => {
+                    g.set_float(c, g.float(a) / g.int(b).to_f32())
+                    continue
+                }
+                .MulVI { a, b, c } => {
+                    g.scale(a, g.int(b).to_f32(), c)
+                    continue
+                }
+                .MulIV { a, b, c } => {
+                    g.scale(b, g.int(a).to_f32(), c)
+                    continue
+                }
+                .DivVF { a, b, c } => {
+                    let k = g.float(b)
+                    g.combine(a, a, c, { x, _ => x / k })
+                    continue
+                }
+                .BitAndIF { a, b, c } => {
+                    g.set_int(c, g.int(a) & words.truncated(g.float(b)))
+                    continue
+                }
+                .BitAndFI { a, b, c } => {
+                    g.set_int(c, words.truncated(g.float(a)) & g.int(b))
+                    continue
+                }
+                .BitOrIF { a, b, c } => {
+                    g.set_int(c, g.int(a) | words.truncated(g.float(b)))
+                    continue
+                }
+                .BitOrFI { a, b, c } => {
+                    g.set_int(c, words.truncated(g.float(a)) | g.int(b))
+                    continue
+                }
+
+                // Questions about whole numbers, whose answers are such numbers too.
+                .EqI { a, b, c } => (g.word(a) == g.word(b), c, 1u32)
+                .NeI { a, b, c } => (g.word(a) != g.word(b), c, 1u32)
+                .NotI { a, c } => (g.word(a) == 0, c, 1u32)
+                .LeI { a, b, c } => (g.int(a) <= g.int(b), c, 1u32)
+                .GeI { a, b, c } => (g.int(a) >= g.int(b), c, 1u32)
+                .LtI { a, b, c } => (g.int(a) < g.int(b), c, 1u32)
+                .GtI { a, b, c } => (g.int(a) > g.int(b), c, 1u32)
+                .LeU { a, b, c } => (g.word(a) <= g.word(b), c, 1u32)
+                .LtU { a, b, c } => (g.word(a) < g.word(b), c, 1u32)
+                .LeIF { a, b, c } => (g.int(a).to_f32() <= g.float(b), c, 1u32)
+                .LeFI { a, b, c } => (g.float(a) <= g.int(b).to_f32(), c, 1u32)
+                .GeIF { a, b, c } => (g.int(a).to_f32() >= g.float(b), c, 1u32)
+                .GeFI { a, b, c } => (g.float(a) >= g.int(b).to_f32(), c, 1u32)
+                .LtIF { a, b, c } => (g.int(a).to_f32() < g.float(b), c, 1u32)
+                .LtFI { a, b, c } => (g.float(a) < g.int(b).to_f32(), c, 1u32)
+                .GtIF { a, b, c } => (g.int(a).to_f32() > g.float(b), c, 1u32)
+                .GtFI { a, b, c } => (g.float(a) > g.int(b).to_f32(), c, 1u32)
+                .EqIF { a, b, c } => (g.int(a).to_f32() == g.float(b), c, 1u32)
+                .EqFI { a, b, c } => (g.float(a) == g.int(b).to_f32(), c, 1u32)
+                .NeIF { a, b, c } => (g.int(a).to_f32() != g.float(b), c, 1u32)
+                .NeFI { a, b, c } => (g.float(a) != g.int(b).to_f32(), c, 1u32)
+                .AndI { a, b, c } => (g.word(a) != 0 && g.word(b) != 0, c, 1u32)
+                .AndIF { a, b, c } => (g.word(a) != 0 && g.float(b) != 0.0, c, 1u32)
+                .AndFI { a, b, c } => (g.float(a) != 0.0 && g.word(b) != 0, c, 1u32)
+                .OrI { a, b, c } => (g.word(a) != 0 || g.word(b) != 0, c, 1u32)
+                .OrIF { a, b, c } => (g.word(a) != 0 || g.float(b) != 0.0, c, 1u32)
+                .OrFI { a, b, c } => (g.float(a) != 0.0 || g.word(b) != 0, c, 1u32)
+
+                // From one kind of number to another.
+                .ConvItoF { a, c } => {
+                    g.set_float(c, g.int(a).to_f32())
+                    continue
+                }
+                .ConvFtoI { a, c } => {
+                    g.set_int(c, words.truncated(g.float(a)))
+                    continue
+                }
+                .ConvUF { a, c } => {
+                    g.set_float(c, g.word(a).to_f32())
+                    continue
+                }
+                .StoreIF { a, b } => {
+                    g.set_float(b, g.int(a).to_f32())
+                    continue
+                }
+                .StoreFI { a, b } => {
+                    g.set_int(b, words.truncated(g.float(a)))
+                    continue
+                }
+
+                // `b op= a`.
+                .MulStoreF { a, b } => {
+                    g.set_float(b, g.float(b) * g.float(a))
+                    continue
+                }
+                .DivStoreF { a, b } => {
+                    g.set_float(b, g.float(b) / g.float(a))
+                    continue
+                }
+                .AddStoreF { a, b } => {
+                    g.set_float(b, g.float(b) + g.float(a))
+                    continue
+                }
+                .SubStoreF { a, b } => {
+                    g.set_float(b, g.float(b) - g.float(a))
+                    continue
+                }
+                .MulStoreVF { a, b } => {
+                    g.scale(b, g.float(a), b)
+                    continue
+                }
+                .AddStoreV { a, b } => {
+                    g.combine(b, a, b, { x, y => x + y })
+                    continue
+                }
+                .SubStoreV { a, b } => {
+                    g.combine(b, a, b, { x, y => x - y })
+                    continue
+                }
+                .BitSetStoreF { a, b } => {
+                    g.set_float(b, (words.truncated(g.float(b)) | words.truncated(g.float(a))).to_f32())
+                    continue
+                }
+                .BitClrStoreF { a, b } => {
+                    g.set_float(b, (words.truncated(g.float(b)) & ~words.truncated(g.float(a))).to_f32())
+                    continue
+                }
+
+                // Pointers, which count bytes.
+                .GlobalAddress { a, b, c } => {
+                    g.set_word(c, pointer_to(GLOBALS_AT, a.to_u64()).wrapping_add(g.word(b).wrapping_mul(4)))
+                    continue
+                }
+                .AddPIW { a, b, c } => {
+                    g.set_word(c, g.word(a).wrapping_add(g.word(b).wrapping_mul(4)))
+                    continue
+                }
+                .LoadP { a, b, c } => {
+                    let (pointer, by) = (g.word(a), g.word(b).wrapping_mul(4))
+                    load_words(mut g[..], fields[..], heap[..], pointer, by, c, 1)?
+                    continue
+                }
+                .LoadPV { a, b, c } => {
+                    let (pointer, by) = (g.word(a), g.word(b).wrapping_mul(4))
+                    load_words(mut g[..], fields[..], heap[..], pointer, by, c, 3)?
+                    continue
+                }
+                .StorePAt { a, b, c } => {
+                    let (pointer, by) = (g.word(b), g.word(c).wrapping_mul(4))
+                    store_words(mut g[..], mut fields[..], mut heap[..], pointer, by, a, 1)?
+                    continue
+                }
+                .StorePVAt { a, b, c } => {
+                    let (pointer, by) = (g.word(b), g.word(c).wrapping_mul(4))
+                    store_words(mut g[..], mut fields[..], mut heap[..], pointer, by, a, 3)?
+                    continue
+                }
+
+                // Globals by number: the elements of arrays.
+                .LoadA { a, b, c } => {
+                    g.set_word(c, g.word(element(g.len(), a, g.int(b), 1)?))
+                    continue
+                }
+                .LoadAV { a, b, c } => {
+                    g.copy_words(element(g.len(), a, g.int(b), 3)?, c, 3)
+                    continue
+                }
+                .GLoad { a, c } => {
+                    g.set_word(c, g.word(element(g.len(), 0, g.int(a), 1)?))
+                    continue
+                }
+                .GStore { a, b } => {
+                    g.set_word(element(g.len(), 0, g.int(b), 1)?, g.word(a))
+                    continue
+                }
+                .BoundCheck { a, b, c } => {
+                    let index = g.word(a)
+                    if index < c || index >= b { fail .BadIndex(index.to_i32()) }
+                    continue
+                }
+
+                .Rare => {
+                    let s = vm.program.statements()[here]
+                    if !run_rare(s, text, rows, mut g[..], mut fields[..], mut heap[..])? { return true }
+                    continue
+                }
+                .Leave => return true
             }
 
-            // Strings and the clock belong to the engine.
-            .NotS | .EqS | .NeS | .State | .Added => return left + 1
+            g.set_word(c, if is_true { yes } else { 0 })
+            // An `IFNOT` almost always asks for the result next.
+            if pc < run.len() && run[pc] is .IfNot { a, to } && a == c {
+                pc += 1
+                if !is_true { break to }
+            }
         }
+        left -= pc - start
+        pc = to.to_u64()
+        start = pc
     }
-}
-
-/// What a statement that asks a question about `a` and `b` answers. The others ask nothing.
-@inline(always)
-priv fn holds(w: [u32], op: progs.Op, a: u64, b: u64) -> bool {
-    match op {
-        .And => w.float(a) != 0.0 && w.float(b) != 0.0
-        .Or => w.float(a) != 0.0 || w.float(b) != 0.0
-        .NotF => w.float(a) == 0.0
-        .NotV => w.vector(a).is_zero()
-        .NotWord => w[a] == 0
-        .Le => w.float(a) <= w.float(b)
-        .Ge => w.float(a) >= w.float(b)
-        .Lt => w.float(a) < w.float(b)
-        .Gt => w.float(a) > w.float(b)
-        .EqF => w.float(a) == w.float(b)
-        .NeF => w.float(a) != w.float(b)
-        .EqV => w.vector(a) == w.vector(b)
-        .NeV => w.vector(a) != w.vector(b)
-        .EqWord => w[a] == w[b]
-        .NeWord => w[a] != w[b]
-        .Done | .MulF | .MulV | .MulFV | .MulVF | .DivF | .AddF | .AddV | .SubF | .SubV
-        | .EqS | .NeS | .Load | .LoadV | .Address | .Store | .StoreV | .StoreP | .StorePV
-        | .Return | .NotS | .If | .IfNot | .Call | .State | .Goto | .BitAnd | .BitOr
-        | .IfF | .IfNotF | .CallH | .StoreField | .StoreFieldV | .Switch | .Case | .Added => false
-    }
-}
-
-/// Whether each of the `count` floats at `at` is no less than its counterpart at `low`, and no more than that at
-/// `high`.
-priv fn is_within(w: [u32], at: u64, low: u64, high: u64, count: u64) -> bool {
-    for i in 0..count {
-        let x = w.float(at + i)
-        if !(x >= w.float(low + i) && x <= w.float(high + i)) { return false }
-    }
-    true
+    false
 }

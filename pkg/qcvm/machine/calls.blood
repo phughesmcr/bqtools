@@ -32,7 +32,9 @@ priv struct Pushed {
 
 pub struct CallStack {
     priv callers: Vec<Frame>
+    /// What the running functions' locals held before, in the first `used` words. The rest is room for more.
     priv saved: Vec<u32>
+    priv used: u64 = 0
     /// The room that functions asked for, which lies after the globals.
     priv pushes: Vec<Pushed>
     /// What is running now.
@@ -53,39 +55,79 @@ fn CallStack.pushed_depth(s: CallStack) -> u64 {
     if last == 0 { 0 } else { s.pushes[last - 1].depth }
 }
 
-/// Starts function `index`: saves what its locals will overwrite, then copies its parameters in.
-@inline(always)
-pub fn CallStack.enter(mut s: CallStack, index: u64, f: progs.Function, mut globals: [u32]) fails { Fault.Kind } {
-    if s.callers.len() >= MAX_CALLS { fail .TooManyCalls }
-    if s.saved.len() + f.locals > progs.MAX_SAVED_WORDS { fail .TooManyLocals }
-    s.callers.push(Frame { function: s.function, statement: s.statement })
-    s.function = index
-    for i in 0..f.locals {
-        s.saved.push(globals[f.first_local + i])
-    }
-    let to = f.first_local
-    for i in 0..f.parms {
-        for j in 0..f.parm_words[i].to_u64() {
-            globals[to] = globals[progs.PARMS + i * 3 + j]
-            to += 1
-        }
-    }
+/// Where a function has its locals, and which arguments go there.
+@derive(Copy)
+struct Locals {
+    first: u32
+    count: u32
+    /// How many words the arguments take, and the global that each of them comes from.
+    passed: u32
+    sources: [u8; 24]
 }
 
-/// Ends the function `f`, which is running, with the value at `result`. Returns its caller's `CALL` statement.
+fn Locals.from_function(f: progs.Function) -> Locals {
+    let sources: [u8; 24] = [0; 24]
+    let passed: u64 = 0
+    for i in 0..f.parms {
+        for j in 0..f.parm_words[i].to_u64() {
+            sources[passed] = (progs.parm(i) + j).to_u8()
+            passed += 1
+        }
+    }
+    Locals { first: f.first_local.to_u32(), count: f.locals.to_u32(), passed: passed.to_u32(), sources }
+}
+
+/// Does what the `CALL` at `statement` asks for, if function `f` is one that the loop can start: one of the program's
+/// own, without a great many locals. Returns the function's first statement.
 @inline(always)
-pub fn CallStack.leave(mut s: CallStack, f: progs.Function, result: u64, mut globals: [u32]) -> u64
-    requires s.depth() > 0
-    requires s.saved.len() >= f.locals
+fn CallStack.call(
+    mut s: CallStack, statement: u64, f: u32, callees: [Callee], locals: [Locals], mut globals: [u32]
+) -> Option<u32>
+    fails { Fault.Kind }
 {
-    for i in 0..3 {
-        globals[progs.RETURN + i] = globals[result + i]
+    let index = f.to_u64()
+    if index == 0 || index >= callees.len() { return .None }
+    let .Code(first) = callees[index] else { return .None }
+    s.statement = statement
+    s.enter(index, locals[index], mut globals)?
+    .Some(first)
+}
+
+/// Starts function `index`: saves what its locals will overwrite, then copies its arguments in.
+@inline(always)
+fn CallStack.enter(mut s: CallStack, index: u64, locals: Locals, mut globals: [u32]) fails { Fault.Kind } {
+    if s.callers.len() >= MAX_CALLS { fail .TooManyCalls }
+    let count = locals.count.to_u64()
+    let end = s.used + count
+    if end > s.saved.len() {
+        if end > progs.MAX_SAVED_WORDS { fail .TooManyLocals }
+        // Far more than it needs, so that it's soon enough for good.
+        s.saved.append_move(Vec.filled(std.num.min(end, progs.MAX_SAVED_WORDS - s.saved.len()), 0))
     }
-    let base = s.saved.len() - f.locals
-    for i in 0..f.locals {
-        globals[f.first_local + i] = s.saved[base + i]
-    }
-    s.saved.truncate(base)
+    s.callers.push(Frame { function: s.function, statement: s.statement })
+    s.function = index
+    let to = locals.first.to_u64()
+    let kept = s.saved.slice_mut(s.used, end)
+    let own = globals[to..to + count]
+    for i in 0..count { kept[i] = own[i] }
+    s.used = end
+    for i in 0..locals.passed.to_u64() { globals[to + i] = globals[locals.sources[i].to_u64()] }
+}
+
+/// Ends the running function, whose locals these are, with the value at `result`. Returns its caller's `CALL`
+/// statement.
+@inline(always)
+fn CallStack.leave(mut s: CallStack, locals: Locals, result: u32, mut globals: [u32]) -> u64
+    requires s.depth() > 0
+    requires s.used >= locals.count.to_u64()
+{
+    globals.copy_words(result, progs.RETURN.to_u32(), 3)
+    let count = locals.count.to_u64()
+    let base = s.used - count
+    let kept = s.saved[base..s.used]
+    let from = locals.first.to_u64()
+    for i in 0..count { globals[from + i] = kept[i] }
+    s.used = base
     let last = s.callers.len() - 1
     let caller = s.callers[last]
     s.callers.truncate(last)
@@ -108,7 +150,7 @@ pub fn CallStack.trace(s: CallStack) -> Vec<Frame> {
 fn CallStack.unwind(mut s: CallStack) -> Vec<Frame> {
     let trace = s.trace()
     s.callers.clear()
-    s.saved.clear()
+    s.used = 0
     s.pushes.clear()
     s.runs.clear()
     trace
