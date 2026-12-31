@@ -1,0 +1,374 @@
+/// The walk through one function, a statement at a time.
+namespace compat
+
+/// How often a function is tried with what the last try found out about its jumps.
+priv const MAX_TRIES: u64 = 8
+
+fn Walk.visit(mut w: Walk, s: Subject, f: u64) {
+    let .Some(shape) = s.shapes[f] else { return }
+    for i in 0..shape.words.len() { w.place_of[shape.words[i]] = i.to_u32() }
+    let start = w.start_of(f, shape)
+    let ways = Ways { next: [stretch.next() for stretch in shape.stretches], asks: Vec.filled(shape.stretches.len(), .None) }
+    let guards = ways.guards(shape.stretches)
+    let states: Vec<Vec<Cell>> = []
+    for _ in 0..MAX_TRIES {
+        let found = Ways { next: [[] for _ in shape.stretches], asks: Vec.filled(shape.stretches.len(), .None) }
+        states = w.flow(f, shape, start, guards, mut found)
+        if found == ways { break }
+        ways = move found
+        guards = ways.guards(shape.stretches)
+    }
+    for i in 0..shape.stretches.len() {
+        if states[i].is_empty() || guards[i] is .Never { continue }
+        let state = [cell.read() for cell in states[i]]
+        // It's asked for if either the function is or the place in it.
+        let guard = if guards[i] is .Always { w.guards[f] } else { guards[i] }
+        for at in shape.stretches[i].first..shape.stretches[i].end {
+            w.effects(f, at, state, guard, guards[i])
+            if !w.step(f, at, mut state) { break }
+        }
+    }
+    for word in shape.words { w.place_of[word] = NOWHERE }
+}
+
+/// What the words hold when the function is called.
+priv fn Walk.start_of(w: Walk, f: u64, shape: Shape) -> Vec<Cell> {
+    let function = w.s.p.functions()[f]
+    let parms = parm_words(function)
+    [
+        Cell {
+            plain: if word < progs.RESERVED {
+                .Any
+            } else if is_local(function, word) && word - function.first_local < parms {
+                w.known.parms[f * PARM_WORDS + word - function.first_local].read()
+            } else { w.known.globals[word].read() }
+        } for word in shape.words
+    ]
+}
+
+/// What the words hold at the start of each stretch that's reached. The others have none.
+priv fn Walk.flow(
+    mut w: Walk, f: u64, shape: Shape, start: [Cell], guards: [Guard], mut ways: Ways
+) -> Vec<Vec<Cell>> {
+    let states: Vec<Vec<Cell>> = [[] for _ in shape.stretches]
+    states[0] = start.to_vec()
+    let open: Vec<u64> = [0]
+    let is_open: Vec<bool> = Vec.filled(shape.stretches.len(), false)
+    while open.try_pop() is .Some(i) {
+        is_open[i] = false
+        let state = [cell.read() for cell in states[i]]
+        let stretch = shape.stretches[i]
+        let returns = for at in stretch.first..stretch.end {
+            if !w.step(f, at, mut state) { break false }
+        } else { true }
+        if !returns { continue }
+        let (next, question) = w.goes_to(stretch, state)
+        for to in next {
+            // What one of the ways after a question did is only so after an answer.
+            let guard: Guard = if guards[to] is .Always { guards[i] } else { .Always }
+            let changed = states[to].is_empty()
+            if changed { states[to] = Vec.filled(state.len(), Cell {}) }
+            for k in 0..state.len() {
+                if states[to][k].write(state[k], guard) { changed = true }
+            }
+            if changed && !is_open[to] {
+                is_open[to] = true
+                open.push(to)
+            }
+        }
+        ways.next[i] = move next
+        ways.asks[i] = question
+    }
+    states
+}
+
+/// Where a stretch goes on, and the question that this depends on.
+priv fn Walk.goes_to(w: Walk, stretch: Stretch, state: [Value]) -> (Vec<u64>, Option<u64>) {
+    let s = w.s.p.statements()[stretch.end - 1]
+    let value: Value = if stretch.jump is .Some(_) && !(s.op is .Goto) { w.read(state, s.a) } else { .Any }
+    let is_set: Option<bool> = match s.op {
+        .If | .IfNot => value.is_set()
+        .IfF | .IfNotF => value.is_number_set()
+        _ => .None
+    }
+    let next = match is_set {
+        .Some(is_set) => {
+            let jumps = is_set == (s.op is .If | .IfF)
+            [to for way in [if jumps { stretch.jump } else { stretch.after }] if way is .Some(to)]
+        }
+        .None => stretch.next()
+    }
+    (next, if value is .Asked(question) { .Some(question) } else { .None })
+}
+
+fn Walk.read(w: Walk, state: [Value], word: u16) -> Value { w.read_word(state, word.to_u64()) }
+
+priv fn Walk.read_word(w: Walk, state: [Value], word: u64) -> Value {
+    let place = w.place_of[word]
+    if place != NOWHERE { return state[place.to_u64()] }
+    w.known.globals[word].read()
+}
+
+priv fn Walk.put(w: Walk, mut state: Vec<Value>, word: u64, value: Value) {
+    let place = w.place_of[word]
+    if place != NOWHERE { state[place.to_u64()] = value }
+}
+
+/// Runs a statement on what's known. It returns false if the code after it isn't reached, because it calls a function
+/// that hasn't returned yet.
+priv fn Walk.step(mut w: Walk, f: u64, at: u64, mut state: Vec<Value>) -> bool {
+    let s = w.s.p.statements()[at]
+    if s.op is .Call | .CallH { return w.step_call(f, s, mut state) }
+    let .Some(result) = s.result() else { return true }
+    let to = result.to_u64()
+    if s.op is .Store | .StoreV {
+        let from = s.a.to_u64()
+        for i in 0..s.code.written().width() { w.put(mut state, to + i, w.read_word(state, from + i)) }
+        return true
+    }
+    let (a, b) = (w.operand(state, s.code.a(), s.a), w.operand(state, s.code.b(), s.b))
+    if s.op is .Load | .LoadV {
+        for i in 0..s.code.written().width() { w.put(mut state, to + i, w.field(b, i)) }
+        return true
+    }
+    let value: Value = match s.op {
+        .Address => if b is .Known(field) { .ToField(field) } else { .Any }
+        .NotF => if a.is_number_set() is .Some(is_set) { truth(!is_set) } else { a }
+        .NotWord => if a.is_set() is .Some(is_set) { truth(!is_set) } else { a }
+        .NotS => if a is .Known(_) { truth(w.is_empty_text(a)) } else { a }
+        .EqF | .EqWord => if is_same(a, b) is .Some(same) { truth(same) } else { mixed(a, b) }
+        .NeF | .NeWord => if is_same(a, b) is .Some(same) { truth(!same) } else { mixed(a, b) }
+        .EqS => if w.is_same_text(a, b) is .Some(same) { truth(same) } else { mixed(a, b) }
+        .NeS => if w.is_same_text(a, b) is .Some(same) { truth(!same) } else { mixed(a, b) }
+        .And => match (a.is_number_set(), b.is_number_set()) {
+            (.Some(x), .Some(y)) => truth(x && y)
+            _ => both(a, b)
+        }
+        .Or => match (a.is_number_set(), b.is_number_set()) {
+            (.Some(true), _) | (_, .Some(true)) => TRUE
+            (.Some(false), .Some(false)) => FALSE
+            _ => mixed(a, b)
+        }
+        .MulF | .BitAnd => both(a, b)
+        _ => if s.code.a() is .Unused { .Any } else { mixed(a, b) }
+    }
+    for i in 0..s.code.written().width() { w.put(mut state, to + i, if i == 0 { value } else { .Any }) }
+    true
+}
+
+/// What an operand holds, or something known if it isn't a word.
+priv fn Walk.operand(w: Walk, state: [Value], slot: progs.Slot, word: u16) -> Value {
+    if slot is .Unused | .Number | .Jump { FALSE } else { w.read(state, word) }
+}
+
+priv fn Walk.is_empty_text(w: Walk, v: Value) -> bool {
+    let .Some(text) = w.text(v) else { return false }
+    text.is_empty()
+}
+
+priv fn Walk.is_same_text(w: Walk, a: Value, b: Value) -> Option<bool> {
+    let (x, y) = (w.text(a)?, w.text(b)?)
+    .Some(x == y)
+}
+
+/// The text that a word holds, if that's known.
+priv fn Walk.text(w: Walk, v: Value) -> Option<str> {
+    let .Known(at) = v else { return .None }
+    let _ = w.s.p.text_at(at)?
+    .Some(w.s.p.name(at))
+}
+
+priv fn Walk.step_call(mut w: Walk, f: u64, s: progs.Statement, mut state: Vec<Value>) -> bool {
+    if s.op is .CallH {
+        for i in 0..3 {
+            if s.code.argument_count() > 0 { w.put(mut state, progs.PARMS + i, w.read_word(state, s.b.to_u64() + i)) }
+            if s.code.argument_count() > 1 { w.put(mut state, progs.parm(1) + i, w.read_word(state, s.c.to_u64() + i)) }
+        }
+    }
+    let result: [Value; 3] = [.Any, .Any, .Any]
+    if w.read(state, s.a) is .Known(callee) && callee.to_u64() < w.s.shapes.len() {
+        let g = callee.to_u64()
+        if w.s.builtins[g] is .Some((_, reply)) {
+            result[0] = w.reply(reply, s.code.argument_count(), state)
+        } else if w.s.shapes[g] is .Some(_) {
+            if !w.callers[g].contains(f) { w.callers[g].push(f) }
+            for i in 0..3 { result[i] = w.known.returns[g * 3 + i].read() }
+            if result[0] is .Unset { return false }
+        }
+        if !(w.s.builtins[g] is .Some(_)) {
+            for word in progs.PARMS..progs.RESERVED { w.put(mut state, word, .Any) }
+        }
+    }
+    // Whatever others write to can be different after a call.
+    let shape = w.s.shapes[f]
+    if shape is .Some(shape) {
+        for i in 0..shape.words.len() {
+            let word = shape.words[i]
+            if word < progs.RESERVED || is_local(w.s.p.functions()[f], word) { continue }
+            if w.s.writers[word] == f.to_u32() && !w.s.is_open[word] { continue }
+            state[i] = state[i].join(w.known.globals[word].read())
+        }
+    }
+    for i in 0..3 { w.put(mut state, progs.RETURN + i, result[i]) }
+    true
+}
+
+/// What a builtin returns, as far as that's known.
+priv fn Walk.reply(mut w: Walk, reply: Reply, count: u64, state: [Value]) -> Value {
+    let first: Value = if count > 0 { w.read_word(state, progs.PARMS) } else { .Any }
+    match reply {
+        .Extension => {
+            let .Some(name) = w.text(first) else { return .Asked(w.ask("checkextension")) }
+            if w.answers { return truth(w.engine.has_extension(name)) }
+            .Asked(w.ask("checkextension(\"$name\")"))
+        }
+        .HasBuiltin => {
+            let name: Option<str> = if first is .Known(f) { w.builtin_name(f.to_u64()) } else { .None }
+            let .Some(name) = name else { return .Asked(w.ask("checkbuiltin")) }
+            if w.answers && first is .Known(f) {
+                return truth(!(w.s.outcome(f.to_u64(), w.side, w.engine) is .Fails | .Skipped))
+            }
+            .Asked(w.ask("checkbuiltin($name)"))
+        }
+        .FindBuiltin => {
+            let .Some(name) = w.text(first) else { return .Asked(w.ask("builtin_find")) }
+            if w.answers { return truth(w.engine.has_named(name, w.side)) }
+            .Asked(w.ask("builtin_find(\"$name\")"))
+        }
+        .Setting => {
+            let .Some(name) = w.text(first) else { return .Any }
+            // All five have extensions, and this says so.
+            if name == "pr_checkextension" { return TRUE }
+            w.setting(name)
+        }
+        .Command => .Asked(w.ask("checkcommand"))
+        .Info => {
+            let key = if w.text(first) is .Some(key) && count == 1 { key } else {
+                w.text(if count > 1 { w.read_word(state, progs.parm(1)) } else { .Any }) ?? ""
+            }
+            if key.starts_with("*") { .Asked(w.ask("infokey(\"$key\")")) } else { .Any }
+        }
+        .Same => {
+            let least: Option<u64> = .None
+            for i in 0..std.num.min(count, progs.MAX_PARMS) {
+                if w.read_word(state, progs.parm(i)) is .Asked(question) {
+                    least = .Some(std.num.min(least ?? question, question))
+                }
+            }
+            if least is .Some(question) { .Asked(question) } else { .Any }
+        }
+        .Calls | .Other => .Any
+    }
+}
+
+priv fn Walk.builtin_name(w: Walk, f: u64) -> Option<str> {
+    if f >= w.s.builtins.len() { return .None }
+    let (name, _) = w.s.builtins[f].clone()?
+    .Some(name)
+}
+
+/// Notes what a statement does to the rest of the program. `guard` is for the whole way to it, and `inside` for the way
+/// from the start of its function.
+priv fn Walk.effects(mut w: Walk, f: u64, at: u64, state: [Value], guard: Guard, inside: Guard) {
+    let s = w.s.p.statements()[at]
+    // Who mentions a function hands it to somebody who'll call it, but for the call itself.
+    for word in w.s.functions_in(s) {
+        if s.op is .Call | .CallH && word == s.a.to_u64() { continue }
+        w.call_with(w.s.p.globals()[word].to_u64(), .Any, guard)
+    }
+    if !w.engine.has_instruction(s.code) {
+        w.need_instruction(progs.OPS[s.code.index()].name, Need { guard, function: f, statement: at })
+    }
+    match s.op {
+        .Done | .Return => {
+            for i in 0..3 {
+                let value = w.read_word(state, s.a.to_u64() + i)
+                w.write_return(f, i, if value is .Unset { .Any } else { value }, inside)
+            }
+        }
+        .StoreP | .StorePV => {
+            for i in 0..s.code.a().width() {
+                w.write_field(w.read(state, s.b), i, w.read_word(state, s.a.to_u64() + i), guard)
+            }
+        }
+        .StoreField | .StoreFieldV => {
+            let field: Value = if w.read(state, s.b) is .Known(field) { .ToField(field) } else { .Any }
+            for i in 0..s.code.c().width() { w.write_field(field, i, w.read_word(state, s.c.to_u64() + i), guard) }
+        }
+        .Call | .CallH => w.call(f, at, s, state, guard)
+        .Added if s.code.b() is .Pointer => w.write_field(w.read(state, s.b), 0, .Any, guard)
+        _ => {}
+    }
+    w.write_result(f, at, s, state, guard)
+}
+
+/// Puts what a statement leaves in a variable where other functions see it.
+priv fn Walk.write_result(mut w: Walk, f: u64, at: u64, s: progs.Statement, state: [Value], guard: Guard) {
+    let .Some(to) = s.result() else { return }
+    if s.op is .Call | .CallH || to.to_u64() < progs.RESERVED || is_local(w.s.p.functions()[f], to.to_u64()) { return }
+    let after = state.to_vec()
+    let _ = w.step(f, at, mut after)
+    for i in 0..s.code.written().width() {
+        w.write_global(to.to_u64() + i, w.read_word(after, to.to_u64() + i), guard)
+    }
+}
+
+priv fn Walk.call(mut w: Walk, f: u64, at: u64, s: progs.Statement, state: [Value], guard: Guard) {
+    let .Known(callee) = w.read(state, s.a) else { return }
+    let g = callee.to_u64()
+    if g == 0 || g >= w.s.shapes.len() { return }
+    let count = s.code.argument_count()
+    let after = state.to_vec()
+    if s.op is .CallH {
+        for i in 0..3 {
+            if count > 0 { w.put(mut after, progs.PARMS + i, w.read_word(state, s.b.to_u64() + i)) }
+            if count > 1 { w.put(mut after, progs.parm(1) + i, w.read_word(state, s.c.to_u64() + i)) }
+        }
+    }
+    if w.s.builtins[g] is .Some((_, reply)) {
+        w.need(g, Need { guard, function: f, statement: at })
+        if reply is .Calls && count > 0 { w.call_by_name(w.text(w.read_word(after, progs.parm(count - 1))), guard) }
+        return
+    }
+    let function = w.s.p.functions()[g]
+    let word: u64 = 0
+    for i in 0..std.num.min(function.parms, progs.MAX_PARMS) {
+        for k in 0..function.parm_words[i].to_u64() {
+            w.write_parm(g, word, if i < count && k < 3 { w.read_word(after, progs.parm(i) + k) } else { .Any }, guard)
+            word += 1
+        }
+    }
+    w.reach(g, guard)
+}
+
+/// Notes a call to a builtin, unless there's one already that needs it as much.
+priv fn Walk.need(mut w: Walk, g: u64, need: Need) {
+    let is_new = if w.needs[g] is .Some(old) { need.is_before(old) } else { true }
+    if is_new && !(need.guard is .Never) { w.needs[g] = .Some(need) }
+}
+
+/// Whether this one says more than the other: what isn't asked for comes first, and then the first in the program.
+priv fn Need.is_before(a: Need, b: Need) -> bool {
+    match (a.guard, b.guard) {
+        (.Asked(_), .Always) => false
+        (.Always, .Asked(_)) => true
+        _ => a.statement < b.statement
+    }
+}
+
+/// Notes an instruction that the engine lacks.
+priv fn Walk.need_instruction(mut w: Walk, name: str, need: Need) {
+    if w.instructions.lookup(name) is .Some(old) && !need.is_before(old) { return }
+    w.instructions.insert(name.clone(), need)
+}
+
+/// A program that makes up a function's name can call any that nothing else does.
+priv fn Walk.call_by_name(mut w: Walk, name: Option<str>, guard: Guard) {
+    if name is .Some(known) {
+        if w.s.p.find_function(known) is .Some(f) { w.call_with(f.to_u64(), .Any, guard) }
+        return
+    }
+    for f in 1..w.s.shapes.len() {
+        if !w.s.is_mentioned[f] { w.call_with(f, .Any, guard) }
+    }
+}

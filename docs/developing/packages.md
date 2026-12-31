@@ -15,6 +15,7 @@ What each package is for. They're in [pkg/](../../pkg/), and each has a README w
 | [progs](../../pkg/progs/README.md) | Reads, checks and writes compiled programs |
 | [qcvm](../../pkg/qcvm/README.md) | Runs them: the virtual machine |
 | [decompiler](../../pkg/decompiler/README.md) | Turns a program back into QuakeC, and compares two programs |
+| [compat](../../pkg/compat/README.md) | Says which engines have what a program calls, from tables of what five of them have |
 | [qc](../../pkg/qc/README.md) | Stands in for the engine when a game in Blood is tested |
 
 ## Levels

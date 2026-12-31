@@ -370,24 +370,36 @@ The words are [those of the comparison](engines.md#what-the-words-mean).
 | Stats sent to the client (max) | 256 | 256 | 256 | 256 | 256 |  |
 | clientstat / globalstat / pointerstat (custom stats) | Yes | Yes | Partial | Partial | Yes | Ironwail and DarkPlaces `clientstat` only |
 
+## The 2021 re-release
+
+It isn't in the tables, as nobody outside can read its engine, and we didn't try it. This is what the QuakeC that id published for it declares, at commit `634eefa` of [its repository](https://github.com/id-Software/quake-rerelease-qc):
+
+- the builtins of 1996 with their numbers, but for `bprint`, `sprint` and `centerprint`. In their places are `ex_bprint`, `ex_sprint` and `ex_centerprint`, which are found by name
+- `checkextension` as `#99`, and in *Capture the Flag* `setcolor` as `#401`
+- by name: `ex_localsound`, `ex_finaleFinished`, `ex_CheckPlayerEXFlags`, `ex_walkpathtogoal`, `ex_bot_movetopoint` and `ex_bot_followentity`
+- by name, for what's drawn to find mistakes: `ex_draw_point`, `ex_draw_line`, `ex_draw_arrow`, `ex_draw_ray`, `ex_draw_circle`, `ex_draw_bounds`, `ex_draw_worldtext`, `ex_draw_sphere` and `ex_draw_cylinder`
+- by name, in *Capture the Flag* only: `ex_prompt`, `ex_promptchoice` and `ex_clearprompt`. It asks for `checkextension("EX_PROMPT")` first
+
+There's nothing in it for the player's side or a menu.
+
 ## Builtins
 
-The letters say which programs can call it: S is the server's, C the client's and M the menu's. bqtools has one table for all three, so it only says Yes. `Nothing` means that a program can call it, but that nothing happens, and `Refused` that the call is an error.
+The letters say which programs can call it: S is the server's, C the client's and M the menu's. H is for the server's programs of Hexen II only, whose numbers mean something else in Quake's. bqtools has one table for all sides, so it only says Yes. `Nothing` means that a program can call it, but that nothing happens, and `Refused` that the call is an error.
 
 | Builtin | Number | FTEQW | QSS | Ironwail | DarkPlaces | bqtools |
 |---|---|---|---|---|---|---|
 | `abort` | 211 | SCM | - | - | - | Yes |
 | `acos` | 472 | SCM | SCM | SC | SCM | Yes |
 | `adddecal` | 375 | C | - | - | - | Yes |
-| `adddynamiclight` |  | - | - | - | C | Yes |
+| `adddynamiclight` | 305 | - | - | - | C | Yes |
 | `addentities` | 301 | C | C | - | C | Yes |
 | `addentity` | 302 | CM | CM | - | C | Yes |
 | `addentity_lighting` |  | CM | - | - | - | Yes |
 | `addprogs` | 202 | SCM | - | - | - | Nothing |
 | `addtrisoup_simple` |  | C | - | - | - | Yes |
 | `addwantedhostcachekey` | 623 | CM | Nothing | - | M | Nothing |
-| `AdvanceFrame` | 63 | S | - | - | - | Yes |
-| `advanceweaponframe` | 83 | S | - | - | - | Yes |
+| `AdvanceFrame` | 63 | H | - | - | - | H |
+| `advanceweaponframe` | 83 | H | - | - | - | H |
 | `aim` | 44 | SC | S | S | S | Yes |
 | `altstr_count` | 82 | M | - | - | M | Yes |
 | `altstr_get` | 84 | M | - | - | M | Yes |
@@ -479,7 +491,7 @@ The letters say which programs can call it: S is the server's, C the client's an
 | `con_getset` | 391 | CM | - | - | - | Nothing |
 | `con_input` | 394 | CM | - | - | - | Nothing |
 | `con_printf` | 392 | CM | - | - | - | Nothing |
-| `concatv` | 91 | S | - | - | - | Yes |
+| `concatv` | 91 | H | - | - | - | H |
 | `conprint` | 95 | S | - | - | - | Yes |
 | `controller_query` | 740 | CM | - | - | - | Nothing |
 | `controller_rumble` | 741 | CM | - | - | - | Nothing |
@@ -515,10 +527,10 @@ The letters say which programs can call it: S is the server's, C the client's an
 | `deltalisten` | 371 | C | - | - | - | Nothing |
 | `digest_hex` | 639 | SCM | SCM | - | SCM | Yes |
 | `digest_ptr` |  | SCM | - | - | - | Yes |
-| `dowhiteflash` | 104 | S | - | - | - | Yes |
+| `dowhiteflash` | 104 | H | - | - | - | H |
 | `dprint` | 25 | SCM | SCM | SC | SCM | Yes |
-| `dprintf` | 60 | - | - | - | - | Yes |
-| `dprintv` | 64 | - | - | - | - | Yes |
+| `dprintf` | 60 | - | - | - | - | H |
+| `dprintv` | 64 | - | - | - | - | H |
 | `drawcharacter` | 320 | CM | CM | C | CM | Yes |
 | `drawcolorcodedstring` | 326 | - | - | - | CM | - |
 | `drawfill` | 323 | CM | CM | C | CM | Yes |
@@ -542,7 +554,7 @@ The letters say which programs can call it: S is the server's, C the client's an
 | `dynamiclight_spawnstatic` |  | C | - | - | - | Yes |
 | `edict_num` | 459 | SC | SC | - | - | Yes |
 | `effect` | 404 | SC | Nothing | - | SC | Nothing |
-| `endeffect` | 89 | S | - | - | - | Yes |
+| `endeffect` | 89 | H | - | - | - | H |
 | `entityfieldname` | 497 | SCM | SCM | - | SCM | Yes |
 | `entityfieldref` |  | SCM | SCM | - | - | Yes |
 | `entityfieldtype` | 498 | SCM | SCM | - | SCM | Yes |
@@ -676,7 +688,7 @@ The letters say which programs can call it: S is the server's, C the client's an
 | `getstatf` | 331 | C | C | C | C | Yes |
 | `getstati` | 330 | C | C | C | C | Yes |
 | `getstats` | 332 | C | C | C | C | Yes |
-| `getstring` | 92 | S | - | - | - | Yes |
+| `getstring` | 92 | H | - | - | - | H |
 | `getsurfaceclippedpoint` | 439 | SC | SC | - | SC | Yes |
 | `getsurfacenearpoint` | 438 | SC | SC | - | SC | Yes |
 | `getsurfacenormal` | 436 | SC | SC | - | SC | Yes |
@@ -739,8 +751,8 @@ The letters say which programs can call it: S is the server's, C the client's an
 | `keynumtostring_menu` | 609 | C | - | - | - | Yes |
 | `keynumtostring_omgwtf` | 520 | C | - | - | - | Yes |
 | `lightstyle` | 35 | SC | SC | S | SC | Yes |
-| `lightstylestatic` | 5 | S | - | - | - | Yes |
-| `lightstylevalue` | 71 | S | - | - | - | Yes |
+| `lightstylestatic` | 5 | H | - | - | - | H |
+| `lightstylevalue` | 71 | H | - | - | - | H |
 | `loadcubemap` | 358 | - | - | - | C | - |
 | `loadcustomskin` | 377 | C | - | - | - | Nothing |
 | `loadfont` | 357 | CM | - | - | CM | Nothing |
@@ -755,7 +767,7 @@ The letters say which programs can call it: S is the server's, C the client's an
 | `makestatic` | 69 | SC | SC | S | SC | Yes |
 | `makevectors` | 1 | SC | SC | S | SC | Yes |
 | `map_builtin` | 220 | S | - | - | - | Yes |
-| `matchangletoslope` | 99 | S | - | - | - | Yes |
+| `matchangletoslope` | 99 | H | - | - | - | H |
 | `matchclientname` | 241 | S | - | - | - | Yes |
 | `matchpattern` | 538 | - | - | - | SCM | - |
 | `max` | 95 | SCM | SCM | SC | SCM | Yes |
@@ -776,7 +788,7 @@ The letters say which programs can call it: S is the server's, C the client's an
 | `modelnameforindex` | 334 | SC | SC | - | SC | Yes |
 | `modulo` |  | S | - | - | M | Yes |
 | `movepic` | 106 | S | - | - | - | Nothing |
-| `movestep` | 82 | S | - | - | - | Yes |
+| `movestep` | 82 | H | - | - | - | H |
 | `movetogoal` | 67 | SC | SC | S | S | Yes |
 | `msprint` | 6 | M | - | - | - | Yes |
 | `multicast` | 82 | SC | S | - | - | Yes |
@@ -823,15 +835,15 @@ The letters say which programs can call it: S is the server's, C the client's an
 | `num_for_edict` | 512 | SCM | SCM | - | SCM | Yes |
 | `numentityfields` | 496 | SCM | SCM | - | SCM | Yes |
 | `objerror` | 11 | SCM | SCM | S | SCM | Yes |
-| `openportal` | 207 | SC | - | - | - | Nothing |
+| `openportal` | 207 | SC | - | - | - | Yes |
 | `parseentitydata` | 613 | SCM | SCM | - | SCM | Yes |
 | `particle` | 48 | SC | SC | S | SC | Yes |
-| `particle2` | 42 | SC | - | - | - | Yes |
-| `particle3` | 85 | SC | - | - | - | Yes |
-| `particle4` | 86 | SC | - | - | - | Yes |
+| `particle2` | 215 | SC | - | - | - | Nothing |
+| `particle3` | 216 | SC | - | - | - | Nothing |
+| `particle4` | 217 | SC | - | - | - | Nothing |
 | `particleeffectnum` | 335 | SC | SC | - | SC | Yes |
 | `particleeffectquery` | 374 | C | - | - | - | Partial |
-| `particleexplosion` | 81 | S | - | - | - | Yes |
+| `particleexplosion` | 81 | H | - | - | - | H |
 | `particletheme` | 524 | - | - | - | C | - |
 | `particlethemefree` | 526 | - | - | - | C | - |
 | `particlethemeupdate` | 525 | - | - | - | C | - |
@@ -843,7 +855,7 @@ The letters say which programs can call it: S is the server's, C the client's an
 | `physics_addtorque` | 542 | SC | - | - | SC | Nothing |
 | `physics_enable` | 540 | SC | - | - | SC | Nothing |
 | `physics_supported` |  | S | - | - | - | Nothing |
-| `plaque_draw` | 79 | S | - | - | - | Yes |
+| `plaque_draw` | 79 | H | - | - | - | H |
 | `pointcontents` | 41 | SC | SC | S | SC | Yes |
 | `pointcontentsmask` |  | SC | - | - | - | Yes |
 | `pointerstat` |  | S | S | - | - | Yes |
@@ -852,25 +864,25 @@ The letters say which programs can call it: S is the server's, C the client's an
 | `pow` | 97 | SCM | SCM | SC | SCM | Yes |
 | `precache_file` | 68 | SCM | SCM | S | SCM | Yes |
 | `precache_file2` | 77 | SC | SC | S | SC | Yes |
-| `precache_file3` | 98 | - | - | - | - | Yes |
-| `precache_file4` | 103 | S | - | - | - | Yes |
+| `precache_file3` | 98 | - | - | - | - | H |
+| `precache_file4` | 103 | H | - | - | - | H |
 | `precache_model` | 20 | SCM | SCM | S | SC | Yes |
 | `precache_model2` | 75 | SC | SC | S | SC | Yes |
-| `precache_model3` | 97 | S | - | - | - | Yes |
-| `precache_model4` | 102 | S | - | - | - | Yes |
-| `precache_model5` | 116 | S | - | - | - | Yes |
+| `precache_model3` | 97 | H | - | - | - | H |
+| `precache_model4` | 102 | H | - | - | - | H |
+| `precache_model5` | 116 | H | - | - | - | Yes |
 | `precache_pic` | 317 | CM | CM | C | CM | Yes |
-| `precache_puzzle_model` | 90 | S | - | - | - | Yes |
+| `precache_puzzle_model` | 90 | H | - | - | - | H |
 | `precache_sound` | 19 | SCM | SCM | S | SCM | Yes |
 | `precache_sound2` | 76 | SC | SC | S | SC | Yes |
-| `precache_sound3` | 96 | S | - | - | - | Yes |
-| `precache_sound4` | 101 | S | - | - | - | Yes |
-| `precache_sound5` | 117 | S | - | - | - | Yes |
+| `precache_sound3` | 96 | H | - | - | - | H |
+| `precache_sound4` | 101 | H | - | - | - | H |
+| `precache_sound5` | 117 | H | - | - | - | Yes |
 | `precache_vwep_model` | 532 | S | - | - | - | Nothing |
 | `print` | 339 | SCM | SCM | - | SCM | Yes |
 | `print_csqc` | 339 | M | - | - | - | Yes |
-| `printfloat` | 60 | S | - | - | - | Nothing |
-| `printvec` | 64 | S | - | - | - | Nothing |
+| `printfloat` | 60 | H | - | - | - | Nothing |
+| `printvec` | 64 | H | - | - | - | Nothing |
 | `processmodelevents` |  | SCM | - | - | - | Yes |
 | `project` | 311 | C | C | - | C | Yes |
 | `pushmove` |  | SC | - | - | - | Yes |
@@ -885,7 +897,7 @@ The letters say which programs can call it: S is the server's, C the client's an
 | `R_PolygonVertex` | 307 | SCM | CM | - | C | Yes |
 | `r_readimage` |  | CM | - | - | - | Yes |
 | `r_uploadimage` |  | CM | - | - | - | Yes |
-| `rain_go` | 80 | S | - | - | - | Yes |
+| `rain_go` | 80 | H | - | - | - | H |
 | `random` | 7 | SCM | SCM | SC | SCM | Yes |
 | `randomvec` | 91 | SCM | SC | - | SCM | Yes |
 | `readangle` | 365 | C | C | - | C | Yes |
@@ -921,7 +933,7 @@ The letters say which programs can call it: S is the server's, C the client's an
 | `resorthostcache` | 618 | CM | CM | - | M | Nothing |
 | `resourcestatus` | 286 | SC | - | - | - | Yes |
 | `respawnedict` |  | S | - | - | - | Nothing |
-| `RewindFrame` | 65 | S | - | - | - | Yes |
+| `RewindFrame` | 65 | H | - | - | - | H |
 | `rint` | 36 | SCM | SCM | SC | SCM | Yes |
 | `rmtree` | 654 | SCM | - | - | - | Nothing |
 | `rotatevectorsbyangle` | 235 | SC | - | - | - | Yes |
@@ -947,7 +959,7 @@ The letters say which programs can call it: S is the server's, C the client's an
 | `set_fx_color` | 108 | Nothing | - | - | - | - |
 | `setattachment` | 443 | SC | SC | - | SC | Yes |
 | `setbindmaps` | 632 | CM | Nothing | - | CM | Yes |
-| `setclass` | 66 | S | - | - | - | Yes |
+| `setclass` | 66 | H | - | - | - | H |
 | `setcolor` | 401 | SC | S | - | S | Yes |
 | `setcursormode` | 343 | CM | CM | - | C | Yes |
 | `setcustomskin` | 376 | CM | - | - | - | Nothing |
@@ -967,7 +979,7 @@ The letters say which programs can call it: S is the server's, C the client's an
 | `setorigin` | 2 | SCM | SC | S | SC | Yes |
 | `setpause` | 531 | SC | - | - | SC | Yes |
 | `setproperty` | 303 | CM | CM | - | C | Yes |
-| `setpuzzlemodel` | 87 | S | - | - | - | Yes |
+| `setpuzzlemodel` | 87 | H | - | - | - | H |
 | `setsendneeded` |  | S | - | - | - | Yes |
 | `setsensitivityscaler` | 346 | C | C | - | C | Yes |
 | `setserverkey` |  | S | - | - | - | Yes |
@@ -980,7 +992,7 @@ The letters say which programs can call it: S is the server's, C the client's an
 | `shaderforname` | 238 | CM | - | - | - | Nothing |
 | `showpic` | 104 | S | - | - | - | Nothing |
 | `showpicent` | 108 | S | - | - | - | Nothing |
-| `sin` | 62 | SCM | SCM | SC | SCM | Yes |
+| `sin` | 60 | SCM | SCM | SC | SCM | Yes |
 | `skel_build` | 264 | SCM | - | - | SC | Yes |
 | `skel_build_ptr` |  | SCM | - | - | - | Yes |
 | `skel_copybones` | 274 | SCM | - | - | SC | Yes |
@@ -1007,9 +1019,9 @@ The letters say which programs can call it: S is the server's, C the client's an
 | `soundnameforindex` |  | SC | - | - | - | Yes |
 | `soundupdate` |  | C | - | - | - | Yes |
 | `spawn` | 14 | SCM | SCM | S | SCM | Yes |
-| `spawn_temp` | 93 | - | - | - | - | Yes |
+| `spawn_temp` | 93 | - | - | - | - | H |
 | `spawnclient` | 454 | SC | S | - | S | Yes |
-| `spawntemp` | 93 | S | - | - | - | Nothing |
+| `spawntemp` | 93 | H | - | - | - | Nothing |
 | `sprint` | 24 | SC | S | S | SM | Yes |
 | `sprintf` | 627 | SCM | SCM | SC | SCM | Yes |
 | `spriteframe` |  | C | - | - | - | Yes |
@@ -1024,12 +1036,12 @@ The letters say which programs can call it: S is the server's, C the client's an
 | `sqlreadfield` | 254 | SC | - | - | - | Refused |
 | `sqlreadfloat` | 258 | SC | - | - | - | Refused |
 | `sqlversion` | 257 | SC | - | - | - | Refused |
-| `sqrt` | 84 | SCM | SCM | SC | SCM | Yes |
+| `sqrt` | 62 | SCM | SCM | SC | SCM | Yes |
 | `stachievement_query` | 731 | Nothing | - | - | - | - |
 | `stachievement_register` | 735 | Nothing | - | - | - | - |
 | `stachievement_unlock` | 730 | Nothing | - | - | - | - |
 | `stackdump` | 73 | M | - | - | M | Yes |
-| `starteffect` | 88 | S | - | - | - | Yes |
+| `starteffect` | 88 | H | - | - | - | H |
 | `stof` | 81 | SCM | SCM | SC | SCM | Yes |
 | `stoh` | 261 | SCM | SCM | - | - | Yes |
 | `stoi` | 259 | SCM | SCM | - | - | Yes |
@@ -1044,7 +1056,7 @@ The letters say which programs can call it: S is the server's, C the client's an
 | `strconv` | 224 | SCM | SCM | SC | SCM | Yes |
 | `strdecolorize` | 477 | SCM | SCM | - | SCM | Yes |
 | `strftime` | 478 | SCM | SCM | - | SCM | Yes |
-| `strhash` | 109 | S | - | - | - | Nothing |
+| `strhash` | 109 | H | - | - | - | Nothing |
 | `stringtokeynum` | 341 | CM | CM | - | CM | Yes |
 | `stringtokeynum_csqc` | 341 | M | - | - | - | Yes |
 | `stringtokeynum_menu` | 614 | C | - | - | - | Yes |
@@ -1132,7 +1144,7 @@ The letters say which programs can call it: S is the server's, C the client's an
 | `tq_substring` | 83 | S | - | - | - | Yes |
 | `tq_unzone` | 80 | S | - | - | - | Yes |
 | `tq_zone` | 79 | S | - | - | - | Yes |
-| `tracearea` | 33 | S | - | - | - | Yes |
+| `tracearea` | 33 | H | - | - | - | Yes |
 | `tracebox` | 90 | SC | SC | - | SC | Yes |
 | `traceline` | 16 | SC | SC | S | SC | Yes |
 | `traceoff` | 30 | SCM | SCM | SC | SCM | Yes |
@@ -1141,22 +1153,22 @@ The letters say which programs can call it: S is the server's, C the client's an
 | `trailparticles` | 336 | SC | SC | - | SC | Yes |
 | `trailparticles_dp` | 336 | C | - | - | - | Yes |
 | `unproject` | 310 | C | C | - | C | Yes |
-| `updateinfoplaque` | 100 | S | - | - | - | Yes |
-| `updatesoundpos` | 105 | S | - | - | - | Yes |
+| `updateinfoplaque` | 100 | H | - | - | - | H |
+| `updatesoundpos` | 105 | H | - | - | - | H |
 | `uri_escape` | 510 | SCM | SCM | - | SCM | Yes |
 | `uri_get` | 513 | SCM | Nothing | - | SCM | Refused |
 | `uri_post` | 513 | SCM | - | - | - | Refused |
 | `uri_unescape` | 511 | SCM | SCM | - | SCM | Yes |
 | `utof` |  | SCM | SCM | - | - | Yes |
 | `V_CalcRefdef` | 640 | C | - | - | C | Nothing |
-| `v_factor` | 94 | S | - | - | - | Yes |
-| `v_factorrange` | 95 | S | - | - | - | Yes |
+| `v_factor` | 94 | H | - | - | - | H |
+| `v_factorrange` | 95 | H | - | - | - | H |
 | `validstring` | 81 | M | - | - | - | Yes |
 | `vectoangles` | 51 | SCM | SCM | SC | SCM | Yes |
-| `vectoangles2` |  | - | SC | - | - | - |
+| `vectoangles2` | 51 | - | SC | - | - | - |
 | `vectorvectors` | 432 | SC | SC | SC | SC | Yes |
 | `vectoyaw` | 13 | SCM | SCM | SC | SCM | Yes |
-| `vhlen` | 50 | S | - | - | - | Yes |
+| `vhlen` | 50 | H | - | - | - | H |
 | `videoplaying` | 355 | M | - | - | CM | Nothing |
 | `vlen` | 12 | SCM | SCM | SC | SCM | Yes |
 | `vtos` | 27 | SCM | SCM | SC | SCM | Yes |
@@ -1360,7 +1372,7 @@ Ironwail says no to all but one, so that mods choose the ways that suit it. It s
 | `DP_SV_DISABLECLIENTPREDICTION` | - | - | - | Yes | - |  |
 | `DP_SV_DISCARDABLEDEMO` | - | - | - | Yes | - |  |
 | `DP_SV_DRAWONLYTOCLIENT` | Yes | Yes | - | Yes | Yes |  |
-| `DP_SV_DROPCLIENT` | Yes | Yes | - | Yes | Yes | Equivelent to quakeworld's stuffcmd(self,"disconnect\ "); hack |
+| `DP_SV_DROPCLIENT` | Yes | Yes | - | Yes | Yes | Equivelent to quakeworld's stuffcmd(self,"disconnect "); hack |
 | `DP_SV_EFFECT` | Yes | - | - | Yes | - |  |
 | `DP_SV_ENTITYCONTENTSTRANSITION` | - | - | - | Yes | - |  |
 | `DP_SV_MODELFLAGS_AS_EFFECTS` | - | - | - | Yes | - |  |

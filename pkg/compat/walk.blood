@@ -1,0 +1,221 @@
+/// A walk through a program that finds out which builtins it can call, and which of them only after it asked whether
+/// the engine has them.
+///
+/// It runs the program without running it: each word is a `Value`, which says what's known of it, and an `if` that
+/// depends on a known word goes only one way. Compilers call that conditional constant propagation. What an `if`
+/// guards that depends on an answer of the engine counts as asked for.
+///
+/// Functions share variables and fields, so a function is walked again whenever something changes that it reads. Once
+/// nothing does, everything is walked twice more with what's known by then, as some of what was thought at first is no
+/// longer so.
+namespace compat
+
+/// A builtin that the program calls.
+@derive(Copy, Eq)
+struct Need {
+    guard: Guard
+    /// The function and the statement of the first call that needs it that much.
+    function: u64
+    statement: u64
+}
+
+/// What the program puts where.
+priv struct Memory {
+    globals: Vec<Cell>
+    fields: Vec<Cell>
+    /// What each function gets, with `PARM_WORDS` for each, and the vector that it returns.
+    parms: Vec<Cell>
+    returns: Vec<Cell>
+}
+
+priv const PARM_WORDS: u64 = progs.MAX_PARMS * 3
+
+/// A walk through one side of the program.
+struct Walk {
+    s: view Subject
+    side: Side
+    /// Which engine calls it, and whether that answers what it's asked. Without answers the walk goes every way.
+    engine: Engine
+    answers: bool
+    questions: Vec<str> = []
+    /// What's known so far, and what the last rounds find instead.
+    known: Memory
+    found: Memory
+    is_last: bool = false
+    /// Which fields are 0 until there's an answer to put there. Any other can have a value from the map.
+    flags: Vec<bool>
+    guards: Vec<Guard>
+    callers: Vec<Vec<u64>>
+    /// By the function that stands for the builtin.
+    needs: Vec<Option<Need>>
+    /// The first of each instruction that the engine lacks.
+    instructions: Map<str, Need>
+    /// The functions to walk through.
+    open: Vec<u64> = []
+    is_waiting: Vec<bool>
+    /// Where each word is among those that change in the function that's being walked.
+    place_of: Vec<u32>
+}
+
+priv const NOWHERE: u32 = 0xffff_ffff
+
+/// Walks through the whole program.
+priv fn walk(s: view Subject, side: Side, engine: Engine, answers: bool, flags: [bool]) -> Walk {
+    let functions = s.shapes.len()
+    let w = Walk {
+        s, side, engine, answers
+        known: empty_memory(s), found: empty_memory(s)
+        flags: flags.to_vec()
+        guards: Vec.filled(functions, .Never)
+        callers: [[] for _ in 0..functions]
+        needs: Vec.filled(functions, .None)
+        instructions: Map.new()
+        is_waiting: Vec.filled(functions, false)
+        place_of: Vec.filled(s.writers.len(), NOWHERE)
+    }
+    w.known = w.start_of_memory(s)
+    w.go(s)
+    for _ in 0..2 {
+        w.is_last = true
+        w.found = w.start_of_memory(s)
+        w.guards = Vec.filled(functions, .Never)
+        w.needs = Vec.filled(functions, .None)
+        w.instructions.clear()
+        w.go(s)
+        w.known = std.mem.replace(mut w.found, empty_memory(s))
+    }
+    w
+}
+
+priv fn empty_memory(s: Subject) -> Memory {
+    Memory {
+        globals: Vec.filled(s.writers.len(), Cell {})
+        fields: Vec.filled(s.p.entity_width(), Cell {})
+        parms: Vec.filled(s.shapes.len() * PARM_WORDS, Cell {})
+        returns: Vec.filled(s.shapes.len() * 3, Cell {})
+    }
+}
+
+/// What the program starts with.
+priv fn Walk.start_of_memory(mut w: Walk, s: Subject) -> Memory {
+    let memory = empty_memory(s)
+    for word in 0..memory.globals.len() {
+        memory.globals[word].plain = if s.is_open[word] { .Any } else { .Known(s.p.globals()[word]) }
+    }
+    for def in s.p.global_defs() {
+        let name = s.p.name(def.name)
+        if !name.starts_with("autocvar_") || def.at >= memory.globals.len() { continue }
+        memory.globals[def.at].plain = w.setting(name["autocvar_".len()..])
+    }
+    for f in 0..w.flags.len() {
+        if w.flags[f] { memory.fields[f].plain = FALSE }
+    }
+    memory
+}
+
+/// Starts with what the engine calls, and goes on until there's nothing new.
+priv fn Walk.go(mut w: Walk, s: Subject) {
+    for f in 1..s.shapes.len() {
+        let function = s.p.functions()[f]
+        let name = s.names[f].clone()
+        let is_things = function.parms == 0 && !s.is_mentioned[f] && w.side is .Server && !name.starts_with(EXAMPLE)
+        if !is_things && !w.engine.calls(w.side, name) { continue }
+        let given: Value = if name != WHICH_ENGINE {
+            .Any
+        } else if w.answers && w.engine == .DarkPlaces { FALSE } else { .Asked(w.ask(WHICH_ENGINE)) }
+        w.call_with(f, given, .Always)
+    }
+    for def in s.p.global_defs() {
+        // The engine calls what's in its own globals, and what a variable starts with can be called from anywhere.
+        let is_engines = w.side is .Server && def.at < end_of_system(s.p)
+        let is_there = def.kind == .Function && def.at < s.writers.len()
+        if is_there && (is_engines || s.is_variable(def)) {
+            w.call_with(s.p.globals()[def.at].to_u64(), .Any, .Always)
+        }
+    }
+    while w.open.try_pop() is .Some(f) {
+        w.is_waiting[f] = false
+        w.visit(s, f)
+    }
+}
+
+priv fn Walk.wait_for(mut w: Walk, f: u64) {
+    if w.is_waiting[f] || w.guards[f] is .Never { return }
+    w.is_waiting[f] = true
+    w.open.push(f)
+}
+
+/// The engine can call this function, with who knows what.
+fn Walk.call_with(mut w: Walk, f: u64, given: Value, guard: Guard) {
+    if f == 0 || f >= w.s.shapes.len() || w.s.shapes[f] is .None { return }
+    for i in 0..parm_words(w.s.p.functions()[f]) { w.write_parm(f, i, given, guard) }
+    w.reach(f, guard)
+}
+
+fn Walk.reach(mut w: Walk, f: u64, guard: Guard) {
+    let is_more = match (w.guards[f], guard) {
+        (.Never, .Asked(_) | .Always) | (.Asked(_), .Always) => true
+        _ => false
+    }
+    if !is_more { return }
+    w.guards[f] = guard
+    w.wait_for(f)
+}
+
+fn Walk.write_parm(mut w: Walk, f: u64, i: u64, value: Value, guard: Guard) {
+    let at = f * PARM_WORDS + i
+    if w.is_last { let _ = w.found.parms[at].write(value, guard) }
+    else if w.known.parms[at].write(value, guard) { w.wait_for(f) }
+}
+
+fn Walk.write_global(mut w: Walk, word: u64, value: Value, guard: Guard) {
+    if w.is_last { let _ = w.found.globals[word].write(value, guard) }
+    else if w.known.globals[word].write(value, guard) {
+        for i in 0..w.s.readers[word].len() { w.wait_for(w.s.readers[word][i].to_u64()) }
+    }
+}
+
+fn Walk.write_field(mut w: Walk, pointer: Value, i: u64, value: Value, guard: Guard) {
+    let .ToField(field) = pointer else { return }
+    let at = field.to_u64() + i
+    if at >= w.known.fields.len() { return }
+    if w.is_last { let _ = w.found.fields[at].write(value, guard) }
+    else if w.known.fields[at].write(value, guard) && w.flags[at] {
+        for f in 0..w.guards.len() { w.wait_for(f) }
+    }
+}
+
+fn Walk.write_return(mut w: Walk, f: u64, i: u64, value: Value, guard: Guard) {
+    let at = f * 3 + i
+    if w.is_last { let _ = w.found.returns[at].write(value, guard) }
+    else if w.known.returns[at].write(value, guard) {
+        for c in 0..w.callers[f].len() { w.wait_for(w.callers[f][c]) }
+    }
+}
+
+/// What's in a field of any entity. A map can put something into all but those that only hold answers.
+fn Walk.field(w: Walk, field: Value, i: u64) -> Value {
+    let .Known(at) = field else { return .Any }
+    let at = at.to_u64() + i
+    if at < w.flags.len() && w.flags[at] { w.known.fields[at].read() } else { .Any }
+}
+
+/// The fields that hold nothing but answers, or 0.
+fn Walk.answers_in_fields(w: Walk) -> Vec<bool> {
+    [match (cell.plain, cell.guarded) {
+        (.Asked(_), _) => true
+        (.Unset | .Known(0), guarded) => guarded != .Unset
+        _ => false
+    } for cell in w.known.fields]
+}
+
+/// The place of a question among those that anybody asked.
+fn Walk.ask(mut w: Walk, question: str) -> u64 {
+    if w.questions.find_index({ known => known == question }) is .Some(at) { return at }
+    w.questions.push(question.clone())
+    w.questions.len() - 1
+}
+
+fn Walk.setting(mut w: Walk, name: str) -> Value {
+    if is_quakes_setting(name) { .Any } else { .Asked(w.ask("cvar(\"$name\")")) }
+}

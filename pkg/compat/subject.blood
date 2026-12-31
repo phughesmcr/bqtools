@@ -1,0 +1,240 @@
+/// What a program does whichever engine runs it, which `walk.blood` needs to know before it starts.
+namespace compat
+
+priv const NOBODY: u32 = 0
+priv const MANY: u32 = 0xffff_ffff
+
+/// A function's code.
+priv struct Shape {
+    stretches: Vec<Stretch>
+    /// The words that change while it runs: what it writes to, its parameters, and what calls use.
+    words: Vec<u64>
+}
+
+struct Subject {
+    p: view progs.Program
+    /// The sides of the game that it has code for. Each runs it apart from the others.
+    sides: Vec<Side>
+    numbering: Numbering
+    /// For each function that has code.
+    shapes: Vec<Option<Shape>>
+    /// For each word, the function that writes to it: `NOBODY`, the only one, or `MANY`. A function's own locals don't
+    /// count.
+    writers: Vec<u32>
+    /// The functions that read each such word.
+    readers: Vec<Vec<u32>>
+    /// Which words the engine or a pointer can change too.
+    is_open: Vec<bool>
+    /// The function that a word always holds, or 0.
+    constants: Vec<u32>
+    /// Which functions some other function mentions.
+    is_mentioned: Vec<bool>
+    /// What each function is called. A program can have that at the global that holds it, and not at the function.
+    names: Vec<str>
+    /// What the tables call each function that is a builtin, and what it tells the program.
+    builtins: Vec<Option<(str, Reply)>>
+}
+
+fn Subject.new(p: view progs.Program) -> Subject {
+    let (words, functions) = (p.globals().len(), p.functions().len())
+    let numbering: Numbering =
+        if progs.is_menus(p.crc()) { .Menus } else if progs.is_hexens(p.crc()) { .Hexens } else { .Usual }
+    let subject = Subject {
+        p, sides: sides_of(p), numbering
+        shapes: []
+        writers: Vec.filled(words, NOBODY)
+        readers: [[] for _ in 0..words]
+        is_open: Vec.filled(words, false)
+        constants: Vec.filled(words, 0)
+        is_mentioned: Vec.filled(functions, false)
+        names: [p.name(f.name) for f in p.functions()]
+        builtins: []
+    }
+    let names = progs.Names.new(p)
+    for f in 0..functions {
+        let function = p.functions()[f]
+        subject.shapes.push(match function.body {
+            .Code(first) if f > 0 && !is_builtin(function) => .Some(subject.shape(function, first, names.code_end(first)))
+            _ => .None
+        })
+    }
+    subject.find_writers()
+    subject.find_open(p)
+    subject.find_mentions(p)
+    for f in 0..functions {
+        let is_engines = f > 0 && is_builtin(p.functions()[f])
+        subject.builtins.push(if is_engines { .Some(subject.builtin(f)) } else { .None })
+    }
+    subject
+}
+
+/// The sides that a program is for. That of the player often has no number that says so, but always has some of the
+/// functions that the engine calls. Some mods have both sides in one program.
+priv fn sides_of(p: progs.Program) -> Vec<Side> {
+    if progs.is_menus(p.crc()) { return [.Menu] }
+    let is_clients = p.functions().any { f =>
+        f.body is .Code(_) && p.name(f.name) is "CSQC_Init" | "CSQC_UpdateView" | "CSQC_DrawHud"
+    }
+    if !is_clients { return [.Server] }
+    // The definitions of the player's side can have the server's functions with nothing in them.
+    let is_servers = p.functions().any { f =>
+        f.body is .Code(first) && p.name(f.name) == "PutClientInServer" && !(p.statements()[first].op is .Done)
+    }
+    if is_servers { [.Server, .Client] } else { [.Client] }
+}
+
+/// Whether a function is the engine's. One without a number has neither code nor locals, and engines go by its name.
+priv fn is_builtin(f: progs.Function) -> bool {
+    f.body is .Builtin(_) || f.body is .Code(0) && f.first_local == 0 && f.locals == 0
+}
+
+priv fn Subject.shape(s: Subject, f: progs.Function, first: u64, end: u64) -> Shape {
+    let changes: Set<u64> = Set.new()
+    for word in progs.RETURN..progs.RESERVED { let _ = changes.insert(word) }
+    for i in 0..parm_words(f) { let _ = changes.insert(f.first_local + i) }
+    for statement in s.p.statements()[first..end] {
+        let Some(at) = statement.result() else { continue }
+        for i in 0..statement.code.written().width() { let _ = changes.insert(at.to_u64() + i) }
+    }
+    Shape { stretches: stretches(s.p.statements(), first, end), words: changes.items_view().to_vec() }
+}
+
+priv fn parm_words(f: progs.Function) -> u64 {
+    let words: u64 = 0
+    for i in 0..std.num.min(f.parms, progs.MAX_PARMS) { words += f.parm_words[i].to_u64() }
+    words
+}
+
+priv fn Subject.builtin(s: Subject, f: u64) -> (str, Reply) {
+    for e in ENGINES {
+        for side in s.sides {
+            let found = e.find(s.declared(f, side))
+            if found is .Some(found) && !(found.outcome is .Differs) { return (found.name.clone(), Reply.of(found.name)) }
+        }
+    }
+    (s.names[f].clone(), .Other)
+}
+
+/// How the program declares a builtin.
+fn Subject.declared(s: Subject, f: u64, side: Side) -> Declared {
+    let function = s.p.functions()[f]
+    let number = if function.body is .Builtin(number) { number } else { 0 }
+    Declared { name: s.names[f].clone(), number, side, numbering: s.numbering }
+}
+
+/// What becomes of a call to a builtin.
+fn Subject.outcome(s: Subject, f: u64, side: Side, e: Engine) -> Outcome {
+    if e.find(s.declared(f, side)) is .Some(found) { found.outcome } else { .Fails }
+}
+
+/// Whether the word is one of the function's own locals, which nobody else sees.
+priv fn is_local(f: progs.Function, word: u64) -> bool { word >= f.first_local && word < f.first_local + f.locals }
+
+/// The function that each statement belongs to that some function can reach, by the function's number.
+priv fn Subject.code(s: Subject) -> Vec<(u64, progs.Statement)> {
+    let all: Vec<(u64, progs.Statement)> = []
+    for f in 0..s.shapes.len() {
+        let .Some(shape) = s.shapes[f] else { continue }
+        for stretch in shape.stretches {
+            for statement in s.p.statements()[stretch.first..stretch.end] { all.push((f, statement)) }
+        }
+    }
+    all
+}
+
+priv fn Subject.find_writers(mut s: Subject) {
+    let code = s.code()
+    for (f, statement) in code {
+        let .Some(at) = statement.result() else { continue }
+        for i in 0..statement.code.written().width() {
+            let word = at.to_u64() + i
+            if is_local(s.p.functions()[f], word) { continue }
+            let by = f.to_u32()
+            s.writers[word] = if s.writers[word] is NOBODY || s.writers[word] == by { by } else { MANY }
+        }
+    }
+    for (f, statement) in code {
+        let slots = [statement.code.a(), statement.code.b(), statement.code.c()]
+        let places = statement.places()
+        for i in 0..3 {
+            let .Some(at) = places[i] else { continue }
+            for word in at.to_u64()..at.to_u64() + slots[i].width() {
+                if word < progs.RESERVED || s.writers[word] == NOBODY { continue }
+                let last = s.readers[word].len()
+                if last > 0 && s.readers[word][last - 1] == f.to_u32() { continue }
+                s.readers[word].push(f.to_u32())
+            }
+        }
+    }
+}
+
+/// Finds the words that change without a statement that says so. The engine sets what's before `end_sys_globals`, and
+/// it can set any other variable by its name, but a program that writes to one itself has it for itself. Nor does an
+/// engine put another function where there's one already.
+priv fn Subject.find_open(mut s: Subject, p: progs.Program) {
+    let words = s.writers.len()
+    for word in progs.RESERVED..end_of_system(p) { s.is_open[word] = true }
+    let starts: Set<u64> = Set.new()
+    for def in p.global_defs() {
+        let _ = starts.insert(def.at)
+        if !def.is_saved || def.kind == .Function { continue }
+        for word in def.at..std.num.min(def.at + def.kind.width(), words) {
+            if s.writers[word] == NOBODY { s.is_open[word] = true }
+        }
+    }
+    for (_, statement) in s.code() {
+        if !(statement.code is .GlobalAddress) { continue }
+        // A pointer to an array can go to all that comes before the next name.
+        for word in statement.a.to_u64()..p.global_count() {
+            if word > statement.a.to_u64() && starts.contains(word) { break }
+            s.is_open[word] = true
+        }
+    }
+}
+
+/// Where the globals end that the engine and the program share.
+fn end_of_system(p: progs.Program) -> u64 {
+    if p.find_global("end_sys_globals") is .Some(end) { end.at } else { progs.RESERVED }
+}
+
+priv fn Subject.find_mentions(mut s: Subject, p: progs.Program) {
+    for def in p.global_defs() {
+        if def.kind != .Function || def.at >= s.writers.len() || s.is_open[def.at] { continue }
+        let f = p.globals()[def.at]
+        if f.to_u64() >= s.is_mentioned.len() { continue }
+        if s.writers[def.at] == NOBODY {
+            s.constants[def.at] = f
+            if s.names[f.to_u64()].is_empty() { s.names[f.to_u64()] = p.name(def.name) }
+        }
+        if s.is_variable(def) { s.is_mentioned[f.to_u64()] = true }
+    }
+    for (f, statement) in s.code() {
+        for word in s.functions_in(statement) {
+            let constant = p.globals()[word].to_u64()
+            if constant != f && constant < s.is_mentioned.len() { s.is_mentioned[constant] = true }
+        }
+    }
+}
+
+/// Whether a definition is of a variable that starts with some function in it, and not the one that comes with the
+/// function. It can be a place in an array, which no statement names.
+fn Subject.is_variable(s: Subject, def: progs.Def) -> bool {
+    let f = s.p.globals()[def.at].to_u64()
+    if f == 0 || f >= s.names.len() { return false }
+    s.writers[def.at] != NOBODY || (def.is_saved && s.names[f] != s.p.name(def.name))
+}
+
+/// The words that a statement reads which hold a function from the start.
+fn Subject.functions_in(s: Subject, statement: progs.Statement) -> Vec<u64> {
+    let slots = [statement.code.a(), statement.code.b(), statement.code.c()]
+    let places = statement.places()
+    let result = statement.result()
+    let found: Vec<u64> = []
+    for i in 0..3 {
+        if places[i] is .None || places[i] == result { continue }
+        let word = (places[i] ?? 0).to_u64()
+        let is_unwritten = s.writers[word] == NOBODY && !s.is_open[word]
+        if s.constants[word] > 0 || (slots[i] is .Function && is_unwritten) { found.push(word) }
+    }
+    found
+}

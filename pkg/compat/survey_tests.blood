@@ -1,0 +1,164 @@
+/// What programs need of the engines. FTEQW has nearly everything and Ironwail the least, so most of these ask what
+/// Ironwail lacks.
+namespace compat
+
+/// The start of a program for the server, with builtins that Ironwail doesn't have.
+priv fn server() -> str { """
+    ${quakec.SYSTEM_DEFS}
+    float(string s) checkextension = #99;
+    float(string s) cvar = #45;
+    float(__variant f) checkbuiltin = #0;
+    string(float f) ftos = #26;
+    void(string s) dprint = #25;
+    float(string name, float mode) fopen = #110;
+    void() PutClientInServer = { };
+    #define ASK checkextension("FRIK_FILE")
+    #define OPEN fopen("a", 0);
+
+    """ }
+
+priv fn program_of(source: str) -> progs.Program fails { quakec.Diagnostic, qcc.Refused, qcc.TooBig, progs.Error } {
+    progs.Program.from_bytes(qcc.compile([quakec.parse("game.qc", source)?], quakec.FTEQCC)?)?
+}
+
+/// What an engine lacks, as `fopen` where the program just calls it, and as `fopen after …` where it asks first.
+priv fn needs_of(source: str, e: Engine = .Ironwail) -> str
+    fails { quakec.Diagnostic, qcc.Refused, qcc.TooBig, progs.Error }
+{
+    let found = survey(program_of(source)?)
+    let v = found.verdicts[e.index()]
+    let parts = [lack.name.clone() for lack in v.lacks]
+    for lack in v.optional { parts.push("${lack.name} after ${lack.question ?? "nothing"}") }
+    std.text.join(parts, ", ")
+}
+
+priv const ASKED: str = "fopen after checkextension(\"FRIK_FILE\")"
+
+test "a call counts as optional only behind a question to the engine" {
+    let cases: [(str, str); 17] = [
+        ("void() main = { OPEN };", "fopen"),
+        ("void() main = { if (ASK) OPEN };", ASKED),
+        // The wrong way round, and with nothing that depends on the answer.
+        ("void() main = { if (!ASK) OPEN };", "fopen"),
+        ("void() main = { ASK; OPEN };", "fopen"),
+        // It leaves early where the engine says no.
+        ("void() main = { if (!ASK) return; OPEN };", ASKED),
+        // The answer is kept in a variable, in a field, or comes from a function.
+        ("float has; void() main = { has = ASK; }; void() StartFrame = { if (has) OPEN };", ASKED),
+        (".float has; void() main = { self.has = ASK; }; void() StartFrame = { if (self.has) OPEN };", ASKED),
+        (
+            "float() has = { if (cvar(\"pr_checkextension\")) return ASK; return 0; };
+            void() main = { if (has()) OPEN };",
+            ASKED
+        ),
+        // Whoever calls the function asks, and that has to be so each time.
+        ("void() save = { OPEN }; void() main = { if (ASK) save(); };", ASKED),
+        ("void() save = { OPEN }; void() main = { if (ASK) save(); save(); };", "fopen"),
+        // With something else that's asked for besides.
+        ("void() main = { if (ASK && self.health) OPEN };", ASKED),
+        ("void() main = { if (ASK || self.health) OPEN };", "fopen"),
+        ("void() main = { if (checkbuiltin(fopen)) OPEN };", "checkbuiltin, fopen after checkbuiltin(fopen)"),
+        ("void() main = { if (cvar(\"my_engine\")) OPEN };", "fopen after cvar(\"my_engine\")"),
+        // This is a setting of Quake's, so it says nothing of the engine.
+        ("void() main = { if (cvar(\"skill\")) OPEN };", "fopen"),
+        // Nobody calls the first, and a map can have a thing of the second's name.
+        ("void(float x) unused = { OPEN };", ""),
+        ("void() item_thing = { OPEN };", "fopen"),
+    ]
+    let wrong: Vec<str> = []
+    for (source, wanted) in cases {
+        let got = needs_of("${server()}$source")?
+        if got != wanted { wrong.push("$source gives: $got") }
+    }
+    assert std.text.join(wrong, "\n") == ""
+}
+
+test "an extension that the engine has isn't a question any more" {
+    // Ironwail has this one, so it does what's behind it.
+    let source = "${server()}void() main = { if (checkextension(\"FTE_QC_CHECKCOMMAND\")) dprint(\"a\"); };"
+    assert needs_of(source)? == ""
+}
+
+test "a builtin without a number is found by its name, and what becomes of an unknown one depends on the engine" {
+    let source = "${server()}void() nobodys = #0; void() main = { nobodys(); };"
+    let found = survey(program_of(source)?)
+    let outcomes = [v.lacks[0].outcome for v in found.verdicts]
+    assert outcomes == [Outcome.Fails, .Fails, .Skipped, .Skipped, .Skipped]
+    assert found.rerelease.undeclared == ["nobodys"]
+}
+
+test "names of the program's own don't matter, and a number that means something else does" {
+    assert needs_of("${server()}vector(vector v) unit = #9; void() main = { unit('1 2 3'); };")? == ""
+    assert needs_of("${server()}vector(vector v) unit = #9; void() main = { unit('1 2 3'); };", .DarkPlaces)? == ""
+}
+
+/// The start of a program for the player's side.
+priv fn client() -> str { """
+    ${quakec.SYSTEM_DEFS}
+    float(string s) checkextension = #99;
+    float(string name, float mode) fopen = #110;
+    float(string s) getmodelindex = #200;
+
+    """ }
+
+test "Ironwail runs the player's side for its HUD, and calls nothing else there" {
+    let view = "${client()}void(float w, float h, float menu) CSQC_UpdateView = { getmodelindex(\"a\"); };"
+    let alone = survey(program_of(view)?)
+    assert alone.sides == [Side.Client]
+    let ironwails = alone.verdicts[Engine.Ironwail.index()]
+    assert ironwails.leaves_out == [Side.Client] && ironwails.lacks.is_empty()
+    assert !alone.verdicts[Engine.DarkPlaces.index()].has_all()
+    let hud = "$view void(vector size, float scores) CSQC_DrawHud = { };"
+    assert needs_of(hud)? == ""
+    assert survey(program_of(hud)?).verdicts[Engine.Ironwail.index()].leaves_out.is_empty()
+}
+
+test "a program can go by the engine's name" {
+    let source = """
+        ${client()}float is_fte;
+        void(float api, string name, float version) CSQC_Init = { is_fte = name == "FTEQW"; };
+        void(float w, float h, float menu) CSQC_UpdateView = { if (is_fte) getmodelindex("a"); };
+        """
+    assert needs_of(source, .DarkPlaces)? == "getmodelindex after CSQC_Init"
+    assert needs_of(source, .Fteqw)? == ""
+}
+
+test "an engine that doesn't load the program says why" {
+    let source = quakec.parse("game.qc", "${server()}void() main = { dprint(ftos(1)); };")?
+    let dialect = quakec.Dialect { target: .Fte, ..quakec.FTEQCC }
+    let v = survey(progs.Program.from_bytes(qcc.compile([source], dialect)?)?).verdicts
+    assert [e.has_all() for e in v] == [true, false, false, false, true]
+    // DarkPlaces loads it, and stops at the first instruction that it doesn't know.
+    assert v[Engine.DarkPlaces.index()].lacks[0].name == "CALL1H"
+    assert v[Engine.Qss.index()].refuses == .Some("it only loads version 6 of programs")
+}
+
+test "the report has a line for each need" {
+    let source = """
+        ${server()}void() nobodys = #0;
+        void() main =
+        {
+            nobodys();
+            if (checkextension("FRIK_FILE"))
+                fopen("a", 0);
+        };
+        """
+    assert survey(program_of(source)?).to_text() == """
+        FTEQW       lacks 1
+        QSS         lacks 1
+        Ironwail    lacks 1
+        DarkPlaces  lacks 1
+        bqtools     lacks 1
+
+        Lacking:
+          nobodys (game.qc, main): FTEQW, QSS, stops; Ironwail, DarkPlaces, bqtools, does nothing
+
+        Optional:
+          fopen #110 (game.qc, main): Ironwail
+            asks checkextension("FRIK_FILE")
+
+        2021 re-release: not tried. id's QuakeC for it doesn't declare nobodys, nor 1 that the mod asks about first.
+        Read from code, so it doesn't say how the mod plays.
+
+        """
+}

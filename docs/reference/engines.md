@@ -17,8 +17,8 @@ This is a snapshot: FTEQW at commit `f09ac7c`, Quakespasm-Spiked (QSS) at `4c0c5
 |---|---|---|---|---|---|
 | Settings | 1375 | 301 | 293 | 1426 | 210 |
 | Commands | 580 | 176 | 170 | 274 | 185 |
-| QuakeC builtins that do something | 728 | 346 | 124 | 377 | 569 |
-| Extensions that `checkextension` knows | 229 | 89 | 1 | 225 | 141 |
+| QuakeC builtins that do something | 728 | 346 | 124 | 377 | 571 |
+| Extensions that `checkextension` knows | 229 | 89 | 1 | 225 | 143 |
 
 A number says how much there is to set, not how good an engine is. bqtools does some things without a setting, and FTEQW has settings for things that the others don't do.
 

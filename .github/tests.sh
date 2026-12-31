@@ -15,7 +15,7 @@ part_of() {
     pkg/gles | pkg/light | pkg/metal | pkg/render) echo drawing ;;
     bench | examples/forge | examples/mason | pkg/bsp | pkg/mapc | pkg/mapfile | pkg/vis) echo levels ;;
     apps/* | examples/* | vendor/*) echo programs ;;
-    pkg/b2qc | pkg/bsp2map | pkg/progs | pkg/qc | pkg/qc2b | pkg/qcc | pkg/qcvm | pkg/quakec | pkg/decompiler) echo programs ;;
+    pkg/b2qc | pkg/bsp2map | pkg/compat | pkg/progs | pkg/qc | pkg/qc2b | pkg/qcc | pkg/qcvm | pkg/quakec | pkg/decompiler) echo programs ;;
     *) echo games ;;
     esac
 }
