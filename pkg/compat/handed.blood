@@ -1,0 +1,244 @@
+/// Finds the constants that stand for functions in a program that doesn't have their names.
+///
+/// `bqcc -O1` leaves those names out, and other compilers can too. A statement that calls a function or compares two
+/// says that they are some, but many only copy a word, whatever it is. So this follows each word to where it's used in
+/// the end. If something calls it there, or if it's put into a field for functions, it's a function.
+namespace compat
+
+/// Something that a value goes through on its way.
+@derive(Copy, Eq, Hash)
+priv enum Stop {
+    /// A word in a function. For a variable that all functions share, that's function 0.
+    Word((u64, u64))
+    /// What a function returns.
+    Returned(u64)
+    Field(u64)
+    /// An argument by its place, and a result, where it isn't known which function is called.
+    Argument(u64)
+    Result
+    /// Whatever pointers go to, and arrays.
+    Memory
+    /// Something that calls it for sure.
+    Called
+}
+
+/// The builtins that call a function which the program gives them, and which argument that is. Only FTEQW has these.
+priv const CALLBACKS: [(str, u64); 5] = [
+    ("sqlopenquery", 1), ("processmodelevents", 4), ("route_calculate", 3), ("hash_getcb", 1), ("deltalisten", 1)
+]
+
+priv struct Handing {
+    s: view Subject
+    /// The kind of each word that has a name.
+    kinds: Vec<Option<progs.ValueKind>>
+    /// For each function, the argument that it calls if it's one of `CALLBACKS`.
+    callbacks: Vec<Option<u64>>
+    /// Where values go: from the first to the second.
+    ways: Vec<(Stop, Stop)> = []
+    /// What functions come to.
+    holds: Set<Stop> = Set.new()
+}
+
+/// The words that hold a function from the start and have no name that says so.
+priv fn nameless_functions(s: view Subject) -> Vec<u64> {
+    let kinds: Vec<Option<progs.ValueKind>> = Vec.filled(s.writers.len(), .None)
+    for def in s.p.global_defs() {
+        for word in def.at..std.num.min(def.at + def.kind.width(), kinds.len()) {
+            if kinds[word] is .None | .Some(.Void) { kinds[word] = .Some(def.kind) }
+        }
+    }
+    let h = Handing { s, kinds, callbacks: [callback_of(s, f) for f in 0..s.shapes.len()] }
+    let _ = h.holds.insert(.Called)
+    for word in 0..h.kinds.len() {
+        if h.kinds[word] is .Some(.Function) { let _ = h.holds.insert(.Word((0, word))) }
+    }
+    for def in s.p.field_defs() {
+        if def.kind is .Function { let _ = h.holds.insert(.Field(def.at)) }
+    }
+    for f in 0..s.shapes.len() {
+        let .Some(shape) = s.shapes[f] else { continue }
+        h.follow(f, shape.stretches[0].first, shape.stretches[shape.stretches.len() - 1].end)
+    }
+    settle(h.ways, mut h.holds)
+    let found: Vec<u64> = []
+    for stop in h.holds.items_view() {
+        let .Word((f, word)) = stop else { continue }
+        if h.kinds[word] is .Some(kind) && !(kind is .Void) || is_local(s.p.functions()[f], word) { continue }
+        if s.starts_with(word) is .Some(_) { found.push(word) }
+    }
+    found
+}
+
+priv fn callback_of(s: Subject, f: u64) -> Option<u64> {
+    if f == 0 || !is_builtin(s.p.functions()[f]) { return .None }
+    let (name, _) = s.builtin(f)
+    for (known, argument) in CALLBACKS {
+        if known == name { return .Some(argument) }
+    }
+    .None
+}
+
+/// Goes back from what holds functions to all that comes there.
+priv fn settle(ways: [(Stop, Stop)], mut holds: Set<Stop>) {
+    loop {
+        let before = holds.len()
+        for (from, to) in ways {
+            if holds.contains(to) { let _ = holds.insert(from) }
+        }
+        if holds.len() == before { break }
+    }
+}
+
+/// Notes where the values in a function go.
+priv fn Handing.follow(mut h: Handing, f: u64, first: u64, end: u64) {
+    let function = h.s.p.functions()[f]
+    for i in 0..std.num.min(function.parms, progs.MAX_PARMS) {
+        h.ways.push((.Argument(i), h.parameter(f, i)))
+    }
+    h.ways.push((.Returned(f), .Result))
+    for at in first..end {
+        let s = h.s.p.statements()[at]
+        h.note_uses(f, at, first)
+        let width = s.code.written().width()
+        match s.op {
+            .Store | .StoreV => {
+                for k in 0..width {
+                    h.goes(h.source(f, at, first, s.a.to_u64() + k), h.target(f, at, end, s.b.to_u64() + k))
+                }
+            }
+            .Load | .LoadV => {
+                for k in 0..width { h.goes(.Some(h.field(f, s.b, k)), h.target(f, at, end, s.c.to_u64() + k)) }
+            }
+            .StoreField | .StoreFieldV => {
+                for k in 0..s.code.c().width() {
+                    h.goes(h.source(f, at, first, s.c.to_u64() + k), .Some(h.field(f, s.b, k)))
+                }
+            }
+            .StoreP | .StorePV => {
+                for k in 0..s.code.a().width() {
+                    h.goes(h.source(f, at, first, s.a.to_u64() + k), .Some(h.pointed_to(f, at, first, k)))
+                }
+            }
+            .CallH => {
+                let operands = [s.b, s.c]
+                for i in 0..std.num.min(s.code.argument_count(), 2) {
+                    h.goes(h.source(f, at, first, operands[i].to_u64()), h.argument(f, s, i))
+                }
+            }
+            .Return => h.goes(h.source(f, at, first, s.a.to_u64()), .Some(.Returned(f)))
+            .Added => {
+                if starts_array(s.code) {
+                    for word in s.a.to_u64()..h.s.end_of_array(f, s.a.to_u64()) {
+                        h.ways.push((h.word(f, word), .Memory))
+                        h.ways.push((.Memory, h.word(f, word)))
+                    }
+                }
+                if s.result() is .Some(to) { h.goes(.Some(.Memory), h.target(f, at, end, to.to_u64())) }
+            }
+            _ => {}
+        }
+    }
+}
+
+priv fn Handing.goes(mut h: Handing, from: Option<Stop>, to: Option<Stop>) {
+    if from is .Some(start) && to is .Some(end) { h.ways.push((start, end)) }
+}
+
+/// Notes what a statement takes for a function.
+priv fn Handing.note_uses(mut h: Handing, f: u64, at: u64, first: u64) {
+    let s = h.s.p.statements()[at]
+    let slots = [s.code.a(), s.code.b(), s.code.c()]
+    let places = s.places()
+    for i in 0..3 {
+        if !(slots[i] is .Function) { continue }
+        let .Some(place) = places[i] else { continue }
+        // What it loads as a function was one where it comes from.
+        let stop: Option<Stop> = if s.result() != .Some(place) {
+            h.source(f, at, first, place.to_u64())
+        } else { .Some(h.word(f, place.to_u64())) }
+        if stop is .Some(stop) { let _ = h.holds.insert(stop) }
+    }
+}
+
+priv fn Handing.word(h: Handing, f: u64, word: u64) -> Stop {
+    let is_shared = h.kinds[word] is .Some(_) && !is_local(h.s.p.functions()[f], word)
+    .Word((if is_shared { 0 } else { f }, word))
+}
+
+/// Where a word that a statement reads has its value from.
+priv fn Handing.source(h: Handing, f: u64, at: u64, first: u64, word: u64) -> Option<Stop> {
+    if word >= progs.RESERVED { return .Some(h.word(f, word)) }
+    if word != progs.RETURN { return .None }
+    let call = h.call_before(at, first)?
+    let .Some(callee) = h.s.starts_with(call.a.to_u64()) else { return .Some(.Result) }
+    if h.s.shapes[callee] is .Some(_) { .Some(.Returned(callee)) } else { .None }
+}
+
+/// Where a word that a statement writes goes. An argument goes to the function that's called next.
+priv fn Handing.target(h: Handing, f: u64, at: u64, end: u64, word: u64) -> Option<Stop> {
+    if word >= progs.RESERVED { return .Some(h.word(f, word)) }
+    if word < progs.PARMS || (word - progs.PARMS) % 3 != 0 { return .None }
+    h.argument(f, h.call_after(at, end)?, (word - progs.PARMS) / 3)
+}
+
+priv fn Handing.argument(h: Handing, f: u64, call: progs.Statement, i: u64) -> Option<Stop> {
+    let .Some(callee) = h.s.starts_with(call.a.to_u64()) else { return .Some(.Argument(i)) }
+    if h.s.shapes[callee] is .Some(_) {
+        return if i < h.s.p.functions()[callee].parms { .Some(h.parameter(callee, i)) } else { .None }
+    }
+    if h.callbacks[callee] == .Some(i) { .Some(.Called) } else { .None }
+}
+
+priv fn Handing.parameter(h: Handing, f: u64, i: u64) -> Stop {
+    let function = h.s.p.functions()[f]
+    let word = function.first_local
+    for before in 0..i { word += function.parm_words[before].to_u64() }
+    h.word(f, word)
+}
+
+/// The field that a word stands for, or some other so many words on.
+priv fn Handing.field(h: Handing, f: u64, word: u16, offset: u64) -> Stop {
+    let at = word.to_u64()
+    if h.s.writers[at] != NOBODY || is_local(h.s.p.functions()[f], at) { return .Memory }
+    .Field(h.s.p.globals()[at].to_u64() + offset)
+}
+
+/// Where the pointer goes that a statement stores through. It's nearly always a field's, from just before.
+priv fn Handing.pointed_to(h: Handing, f: u64, at: u64, first: u64, offset: u64) -> Stop {
+    let pointer = h.s.p.statements()[at].b
+    let before = at
+    while before > first {
+        before -= 1
+        let s = h.s.p.statements()[before]
+        if s.result() == .Some(pointer) { return if s.op is .Address { h.field(f, s.b, offset) } else { .Memory } }
+    }
+    .Memory
+}
+
+priv fn Handing.call_before(h: Handing, at: u64, first: u64) -> Option<progs.Statement> {
+    let before = at
+    while before > first {
+        before -= 1
+        let s = h.s.p.statements()[before]
+        if s.op is .Call | .CallH { return .Some(s) }
+    }
+    .None
+}
+
+priv fn Handing.call_after(h: Handing, at: u64, end: u64) -> Option<progs.Statement> {
+    let next = at + 1
+    while next < end {
+        let s = h.s.p.statements()[next]
+        if s.op is .Call | .CallH { return .Some(s) }
+        if s.op is .Done | .Return { return .None }
+        // Only forwards, so that this ends.
+        next = if s.op is .Goto && s.to.to_u64() > next { s.to.to_u64() } else { next + 1 }
+    }
+    .None
+}
+
+/// Whether the first operand is where an array starts, and not a value.
+priv fn starts_array(code: progs.Opcode) -> bool {
+    code is .GlobalAddress | .FetchGblF | .FetchGblV | .FetchGblS | .FetchGblE | .FetchGblFnc
+        | .LoadAF | .LoadAV | .LoadAS | .LoadAEnt | .LoadAFld | .LoadAFnc | .LoadAI | .LoadAI64
+}

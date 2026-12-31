@@ -28,6 +28,15 @@ A call is optional if it only runs after some answer. For each engine whose answ
 
 A function that nothing in the program mentions counts as called if a thing on a map could have its name. Those that begin with `example_` don't, as DarkPlaces' `dpextensions.qc` has some that nobody calls.
 
+### Without names
+
+`bqcc -O1` leaves out the names of constants and of locals, and other compilers can too. So nothing here relies on them:
+
+- A constant stands for a function if something calls it, or if it goes to where functions are kept: a field for them, a variable that's called, a parameter that is, or one of the builtins that call back. [handed.blood](handed.blood) follows each word there.
+- A pointer to an array can change the array and nothing else. It ends after the last element with a name, or with the function's own words. If neither says where, everything up to the next name counts as something that can change, and what a word there held at first still counts as called.
+
+If it's in doubt, a function counts as called. So a report can have a line too many for a program without names, such as when a small number goes to where functions are kept.
+
 ## What it doesn't know
 
 - Fields, globals, commands and settings that an engine lacks. Only builtins and instructions count.

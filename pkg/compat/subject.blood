@@ -25,6 +25,10 @@ struct Subject {
     readers: Vec<Vec<u32>>
     /// Which words the engine or a pointer can change too.
     is_open: Vec<bool>
+    /// Where something with a name ends, for each word that's in it, or 0 if that isn't known.
+    ends: Vec<u32>
+    /// The words at which something with a name starts.
+    starts: Set<u64> = Set.new()
     /// The function that a word always holds, or 0.
     constants: Vec<u32>
     /// Which functions some other function mentions.
@@ -45,6 +49,7 @@ fn Subject.new(p: view progs.Program) -> Subject {
         writers: Vec.filled(words, NOBODY)
         readers: [[] for _ in 0..words]
         is_open: Vec.filled(words, false)
+        ends: Vec.filled(words, 0)
         constants: Vec.filled(words, 0)
         is_mentioned: Vec.filled(functions, false)
         names: [p.name(f.name) for f in p.functions()]
@@ -59,6 +64,7 @@ fn Subject.new(p: view progs.Program) -> Subject {
         })
     }
     subject.find_writers()
+    subject.find_ends(p)
     subject.find_open(p)
     subject.find_mentions(p)
     for f in 0..functions {
@@ -105,7 +111,7 @@ priv fn parm_words(f: progs.Function) -> u64 {
     words
 }
 
-priv fn Subject.builtin(s: Subject, f: u64) -> (str, Reply) {
+fn Subject.builtin(s: Subject, f: u64) -> (str, Reply) {
     for e in ENGINES {
         for side in s.sides {
             let found = e.find(s.declared(f, side))
@@ -174,22 +180,64 @@ priv fn Subject.find_writers(mut s: Subject) {
 priv fn Subject.find_open(mut s: Subject, p: progs.Program) {
     let words = s.writers.len()
     for word in progs.RESERVED..end_of_system(p) { s.is_open[word] = true }
-    let starts: Set<u64> = Set.new()
     for def in p.global_defs() {
-        let _ = starts.insert(def.at)
         if !def.is_saved || def.kind == .Function { continue }
         for word in def.at..std.num.min(def.at + def.kind.width(), words) {
             if s.writers[word] == NOBODY { s.is_open[word] = true }
         }
     }
-    for (_, statement) in s.code() {
+    for (f, statement) in s.code() {
         if !(statement.code is .GlobalAddress) { continue }
-        // A pointer to an array can go to all that comes before the next name.
-        for word in statement.a.to_u64()..p.global_count() {
-            if word > statement.a.to_u64() && starts.contains(word) { break }
-            s.is_open[word] = true
-        }
+        let first = statement.a.to_u64()
+        for word in first..s.end_of_array(f, first) { s.is_open[word] = true }
     }
+}
+
+/// Finds how far each thing goes that has a name. Those of an array's elements and of a `struct`'s members come right
+/// after its own.
+priv fn Subject.find_ends(mut s: Subject, p: progs.Program) {
+    let defs = p.global_defs()
+    let next: u64 = 0
+    for i in 0..defs.len() {
+        let _ = s.starts.insert(defs[i].at)
+        if i < next { continue }
+        let name = p.name(defs[i].name)
+        // Two things that share a name have a number behind it, which their parts don't have.
+        let whole = name[0..name.find(":") ?? name.len()]
+        let end = std.num.min(defs[i].at + defs[i].kind.width(), s.ends.len())
+        next = i + 1
+        while next < defs.len() && defs[next].at >= defs[i].at && is_part(p.name(defs[next].name), whole) {
+            end = std.num.max(end, std.num.min(defs[next].at + defs[next].kind.width(), s.ends.len()))
+            next += 1
+        }
+        // From `bqcc`, that's an array or a `struct` whose parts have no names.
+        if next == i + 1 && defs[i].kind is .Void { continue }
+        for word in defs[i].at..end { s.ends[word] = std.num.max(s.ends[word], end.to_u32()) }
+    }
+}
+
+priv fn is_part(name: str, whole: str) -> bool {
+    if whole.is_empty() || name.len() <= whole.len() || !name.starts_with(whole) { return false }
+    name.byte(whole.len()) is '[' | '.'
+}
+
+/// Where the array ends that a pointer to `first` can go through, or whatever else is there. An array of a function's
+/// own can be without names, but the function says how many words it has. If nothing says where it ends, it could go on
+/// up to the next name.
+fn Subject.end_of_array(s: Subject, f: u64, first: u64) -> u64 {
+    if s.ends[first] > 0 { return s.ends[first].to_u64() }
+    let function = s.p.functions()[f]
+    let limit = if is_local(function, first) { function.first_local + function.locals } else { s.p.global_count() }
+    let end = first + 1
+    while end < limit && !s.starts.contains(end) { end += 1 }
+    end
+}
+
+/// The function that a word holds from the start, unless a statement of another's writes to it.
+fn Subject.starts_with(s: Subject, word: u64) -> Option<u64> {
+    if word < progs.RESERVED || s.writers[word] != NOBODY { return .None }
+    let function = s.p.globals()[word].to_u64()
+    if function > 0 && function < s.names.len() { .Some(function) } else { .None }
 }
 
 /// Where the globals end that the engine and the program share.
@@ -198,6 +246,7 @@ fn end_of_system(p: progs.Program) -> u64 {
 }
 
 priv fn Subject.find_mentions(mut s: Subject, p: progs.Program) {
+    for word in nameless_functions(s) { s.constants[word] = p.globals()[word] }
     for def in p.global_defs() {
         if def.kind != .Function || def.at >= s.writers.len() || s.is_open[def.at] { continue }
         let f = p.globals()[def.at]
@@ -233,8 +282,8 @@ fn Subject.functions_in(s: Subject, statement: progs.Statement) -> Vec<u64> {
     for i in 0..3 {
         if places[i] is .None || places[i] == result { continue }
         let word = (places[i] ?? 0).to_u64()
-        let is_unwritten = s.writers[word] == NOBODY && !s.is_open[word]
-        if s.constants[word] > 0 || (slots[i] is .Function && is_unwritten) { found.push(word) }
+        let is_function = slots[i] is .Function && s.starts_with(word) is .Some(_)
+        if s.constants[word] > 0 || is_function { found.push(word) }
     }
     found
 }

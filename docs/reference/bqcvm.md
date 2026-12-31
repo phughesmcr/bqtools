@@ -52,6 +52,8 @@ Read from code, so it doesn't say how the mod plays.
 - **Optional** is what the mod only calls after it asked the engine: with `checkextension`, `checkbuiltin`, a setting such as `cvar("gl_farclip")`, or the engine's name in `CSQC_Init`. The answer can be kept in a variable or a field, or come from a function. If the engine's answer is yes, what's behind it counts as called.
 - **Does nothing** is what the engine takes without doing anything.
 
+A mod gets the same list at each level of [`-O`](bqcc.md#a-faster-program), though `-O1` and up leave out most names of constants and locals. What can differ is which function is named first, how many of FTEQW's instructions there are, and which question is named if the mod asks several before a call.
+
 The [tables](engines-quakec.md#builtins) that it goes by are read from the engines' sources, and the mod from its code. Nothing is run. So it can't say:
 
 - whether the mod plays well, looks right or does the same in each engine. A builtin can be there and do something else, or only a part.
