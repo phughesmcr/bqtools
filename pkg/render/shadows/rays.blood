@@ -1,0 +1,144 @@
+/// The shadows that the renderer on the processor draws. It looks from places on a wall towards the lamp, and where a
+/// wall or a door is in the way, it stays dark. The places lie in the middle between four samples of the wall's light,
+/// and each sample gets the mean of the four around it. So a shadow that moves gets from one sample to the next in
+/// small steps, and its edges are as soft as those of the light that was measured for the level.
+///
+/// Monsters and items cast none here, as a line would have to look at each of their triangles.
+namespace render
+
+/// How far above a wall and how far inside its edges a line starts, in units. What it starts on is then never in its
+/// way, and neither is the next wall.
+priv const ABOVE_WALL: f64 = 1.0
+
+/// What is in the way of the lines to the lights of a frame.
+struct Rays {
+    priv doors: Vec<Door> = []
+    /// The edges of the face that it works on.
+    priv edges: Vec<Edging> = []
+    /// How much of the light gets to each place between four of that face's samples, or beside them: all or nothing.
+    priv shares: Vec<f32> = []
+}
+
+/// A door or another part of the level that can move, and that is in the way of one light.
+priv struct Door {
+    light: u32
+    root: bsp.Child
+    stance: Stance
+    /// The box around it in the level.
+    room: vec.Bounds
+}
+
+/// One edge of a face. The face is where a place along `inwards` is past `dist`.
+@derive(Copy)
+priv struct Edging {
+    inwards: vec.Vec3F64
+    dist: f64
+}
+
+/// Notes what can be in the way of the lights that cast shadows.
+fn Rays.start(
+    mut r: Rays, world: World, scene: Scene, stands: [Stand], casters: [ShadowLight], mut arrivals: Arrivals
+) {
+    r.doors.clear()
+    for caster in casters {
+        let light = scene.lights[caster.light.to_u64()]
+        for stand in stands {
+            let thing = scene.things[stand.thing.to_u64()]
+            let .Brushes(i) = thing.shape else { continue }
+            // Those with a file of their own have no part in the level's tree.
+            let .Some(model) = world.level.models.get_view(i.to_u64()) else { continue }
+            if light.carrier == .Some(stand.thing) || !thing.casts_shadow() || world.has_holes(i) { continue }
+            if !arrivals.gets_to_box(world, caster.light, stand.room) { continue }
+            r.doors.push(Door { light: caster.light, root: model.root, stance: thing.stance(), room: stand.room })
+        }
+    }
+}
+
+/// Whether light gets through a part of the level because of the holes in a texture, or because it's a liquid.
+fn World.has_holes(w: World, i: u32) -> bool {
+    let .Some((half, part)) = w.part(i) else { return false }
+    let stock = w.stock(half)
+    for f in part.first_face..part.first_face + part.face_count {
+        if !(stock.kind_of(f) is .Wall | .Sky) { return true }
+    }
+    false
+}
+
+/// Works out how much of a light gets to each sample of a face, row by row. The light is as it is for what the face
+/// belongs to, and `stance` says how that stands in the level, if it isn't the level itself.
+fn Rays.look(
+    mut r: Rays, world: World, stock: Stock, i: u64, stance: Option<Stance>, own: LocalLight, mut to: Vec<f32>
+) {
+    let face = stock.faces[i]
+    r.follow_edges(face, stock.corners[face.first_corner.to_u64()..][..face.corner_count.to_u64()])
+    let place = vec.Vec3F64.from_vec3(own.light.place)
+    let lamp = if stance is .Some(s) { s.to_level(place) } else { place }
+    let above = face.normal.dot(place) - face.dist
+    let left = own.light.radius.to_f64() - above
+    let foot = place.sub(face.normal.scale(above))
+    let first_column = face.grid.column.axis_on(face).texel_at(foot)
+    let first_row = face.grid.row.axis_on(face).texel_at(foot)
+    let (to_right, to_below) = face.steps()
+    let middle = foot.add(face.normal.scale(ABOVE_WALL))
+    // Beyond these, the light ends. Nothing is in its way there.
+    let furthest = left + to_right.length() + to_below.length()
+    let (width, height) = (face.grid.width.to_u64(), face.grid.height.to_u64())
+    r.shares.clear()
+    for row in 0..=height {
+        for column in 0..=width {
+            let across = to_right.scale(column.to_f64() - 0.5 - first_column)
+            let way = across.add(to_below.scale(row.to_f64() - 0.5 - first_row))
+            if way.dot(way) >= furthest * furthest { r.shares.push(1.0); continue }
+            let start = r.inside(middle.add(way))
+            let there = if stance is .Some(s) { s.to_level(start) } else { start }
+            r.shares.push(if r.is_open(world, own.source, there, lamp) { 1.0 } else { 0.0 })
+        }
+    }
+    for row in 0..height {
+        for column in 0..width {
+            let at = row * (width + 1) + column
+            let below = at + width + 1
+            to.push((r.shares[at] + r.shares[at + 1] + r.shares[below] + r.shares[below + 1]) / 4.0)
+        }
+    }
+}
+
+/// Notes the edges of a face. Its corners can go round either way.
+priv fn Rays.follow_edges(mut r: Rays, face: Face, corners: [vec.Vec3]) {
+    r.edges.clear()
+    let middle = vec.point(0.0, 0.0, 0.0)
+    for corner in corners { middle = middle.add(vec.Vec3F64.from_vec3(corner).scale(1.0 / corners.len().to_f64())) }
+    let last = vec.Vec3F64.from_vec3(corners[corners.len() - 1])
+    for corner in corners {
+        let next = vec.Vec3F64.from_vec3(corner)
+        let across = next.sub(last).cross(face.normal)
+        let size = across.length()
+        if size > 0.0 {
+            let inwards = across.scale((if across.dot(middle.sub(last)) < 0.0 { -1.0 } else { 1.0 }) / size)
+            r.edges.push(Edging { inwards, dist: inwards.dot(last) + ABOVE_WALL })
+        }
+        last = next
+    }
+}
+
+/// The place itself, or one near it that isn't beside the face. The samples at its edges can lie in the next wall, or
+/// in the room behind that.
+priv fn Rays.inside(r: Rays, place: vec.Vec3F64) -> vec.Vec3F64 {
+    let inside = place
+    for edge in r.edges {
+        let short = edge.dist - edge.inwards.dot(inside)
+        if short > 0.0 { inside = inside.add(edge.inwards.scale(short)) }
+    }
+    inside
+}
+
+/// Whether nothing is between a place and a light.
+priv fn Rays.is_open(r: Rays, world: World, number: u32, start: vec.Vec3F64, lamp: vec.Vec3F64) -> bool {
+    if !world.is_open(world.level.models[0].root, start, lamp) { return false }
+    let around = vec.Bounds.around(start.to_vec3(), [lamp.to_vec3()])
+    for door in r.doors {
+        if door.light != number || !door.room.touches(around) { continue }
+        if !world.is_open(door.root, door.stance.from_level(start), door.stance.from_level(lamp)) { return false }
+    }
+    true
+}
