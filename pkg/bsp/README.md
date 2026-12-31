@@ -60,7 +60,7 @@ A `Level` is the same for every game, and `level.game` says whose numbers it has
 
 ## Damage
 
-A damaged file is refused. A node's children have to come after it, which FTEQW doesn't ask for, so no tree goes round in circles. Real levels pass, as compilers number the parents first.
+A damaged file is refused. No tree may go round in circles. A node's children have to come after it, which FTEQW doesn't ask for, but real levels pass, as compilers number the parents first. Clip nodes can come in any order, as newer compilers for Half-Life write those that are the same only once.
 
 Faces can share their edges, as a few do in two levels of Arcane Dimensions. If all of them together have more than twice as many as the level, it's damaged. In Quake II, so is one with a leaf in a cluster that the visibility lump doesn't have.
 
