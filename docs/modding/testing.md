@@ -102,4 +102,5 @@ The programs may differ in everything else, such as their own globals and fields
 ## Go on
 
 - [Stop in a function](../reference/bqcvm.md#stop-in-a-function) with the debugger.
+- [Which engines have it](../reference/bqcvm.md#which-engines-have-it): what other engines lack of what your mod calls.
 - [Find what's wrong with a level](../mapping/looking.md).

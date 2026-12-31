@@ -29,6 +29,7 @@ All options of bqcc, how it compiles as `fteqcc` or as id's `qcc`, and its warni
 | `-W CODE`, `-W no-CODE`, `-W error-CODE` | Gives [a warning](#warnings), or doesn't, or refuses the program for it |
 | `-O1`, `-O2`, `-O3` | Leaves out the names that no engine looks up, so the file is smaller. All three mean the same, and the program plays the same |
 | `-g` | For debugging. Writes `progs.lno`, which has the line of each statement, for [bqcvm](bqcvm.md) and FTEQW. The program also stops at [an index past the end](quakec.md#an-index-past-the-end) of an array. Without `-g`, bqcc deletes a `progs.lno` from before that would now name the wrong lines |
+| `--engines` | Compiles, and then says [which engines have all that the mod calls](bqcvm.md#which-engines-have-it), with the line of each call |
 | `--json` | Says [what's wrong as JSON](#for-other-programs), on standard output |
 
 If you come from `fteqcc`, [this](../modding/from-fteqcc.md) says what to change in a script. A game that runs can also [take each change at once](../modding/live.md), without a program on the disk.
@@ -59,6 +60,14 @@ With `--json`, each mistake and warning is a line on standard output:
 ```
 
 `file` is the path from the current folder. Lines and columns start from 1, and columns count bytes. A warning also has its `code`. A mistake that's in no file has only `severity` and `message`. The exit code is the same as without `--json`.
+
+With `--engines` too, there's also a line for each engine, which has `engine` and no `severity`:
+
+```json
+{"engine":"Ironwail","has_all":false,"lacks":[{"name":"fopen","number":110,"place":{"function":"main","file":"src/save.qc","line":12}}]}
+```
+
+`refuses` says why the engine doesn't load the program. `optional` has what the mod asks about first, with its `question`, and `ignores` what the engine takes though nothing happens. `leaves_out` names the sides, `client` or `menu`, that the engine never runs. What's empty isn't there. An engine that lacks something doesn't change the exit code.
 
 ## Two kinds of QuakeC
 

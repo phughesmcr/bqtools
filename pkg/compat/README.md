@@ -26,11 +26,11 @@ It follows the program from the functions that an engine calls, each side of the
 
 A call is optional if it only runs after some answer. For each engine whose answer is known, as with `checkextension`, the way that this engine takes is followed instead. So what's behind a yes counts as called.
 
-It's careful to say too much rather than too little. A function that nothing in the program mentions counts as called if a thing on a map could have its name. Those that begin with `example_` don't, as DarkPlaces' `dpextensions.qc` has some that nobody calls.
+A function that nothing in the program mentions counts as called if a thing on a map could have its name. Those that begin with `example_` don't, as DarkPlaces' `dpextensions.qc` has some that nobody calls.
 
 ## What it doesn't know
 
 - Fields, globals, commands and settings that an engine lacks. Only builtins and instructions count.
 - Whether a builtin that's there does the same as in another engine.
 - A function whose name is put together while the program runs. Then every function that nothing else calls counts.
-- Whether a setting is the engine's or the mod's own. Those that Quake doesn't have count as a question.
+- Whether a setting is the engine's or the mod's own. Those that Quake doesn't have count as a question, and each engine is taken to answer 0, or what the program's `autocvar_` variable starts with.

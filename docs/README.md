@@ -91,6 +91,7 @@ How to play, make mods and levels, and change the code. New here? The [front pag
 
 - [FTEQW, QSS, Ironwail, DarkPlaces and bqtools compared](reference/engines.md)
 - Their [settings](reference/engines-settings.md), [commands](reference/engines-commands.md) and [QuakeC](reference/engines-quakec.md)
+- [Which of them have what a mod calls](reference/bqcvm.md#which-engines-have-it)
 
 ## More
 

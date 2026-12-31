@@ -9,6 +9,7 @@ What bqcvm does with a program for Quake's virtual machine, such as a mod's `pro
 | Command | What it does |
 |---|---|
 | `bqcvm info FILE` | Sizes, and which engine the program is for |
+| `bqcvm engines FILE` | Says [which engines have all that a mod calls](#which-engines-have-it) |
 | `bqcvm dis FILE [FUNCTION]` | Lists the code |
 | `bqcvm decompile FILE [-o FOLDER]` | Turns it [back into QuakeC](#back-into-quakec) |
 | `bqcvm run FILE FUNCTION [ARG...]` | Calls one function, and shows what it returned, if it returns anything. A program doesn't record the type, so that's [worked out](../../pkg/decompiler/README.md) from how the program uses the value. An argument is a number, a vector such as `"'1 2 3'"`, or text, as the parameter has it. A function or a field is given by its name or its number |
@@ -16,6 +17,49 @@ What bqcvm does with a program for Quake's virtual machine, such as a mod's `pro
 | `bqcvm debug FILE FUNCTION [ARG...]` | Calls one function, and [stops in it](#stop-in-a-function) to look around |
 
 `FILE` is a `progs.dat`, or a `.pak` with one in it.
+
+## Which engines have it
+
+`engines` says which of FTEQW, Quakespasm-Spiked (QSS), Ironwail, DarkPlaces and bqtools have all that a mod calls. `bqcc --engines` says the same when it compiles one, and then it knows the lines. This is *Capture the Flag* of the 2021 re-release, with some lines left out:
+
+```text
+$ ./bqcvm engines ctf/pak0.pak
+FTEQW       has all that this mod calls
+QSS         has all but 3, which the mod asks about first, though 1 does nothing
+Ironwail    has all but 4, which the mod asks about first, though 1 does nothing
+DarkPlaces  lacks 4
+bqtools     has all that this mod calls
+
+Lacking:
+  ex_bprint (quakec_ctf/teamplay.qc, TeamDropFlag): DarkPlaces, does nothing
+  ...
+
+Optional:
+  ex_prompt (quakec_ctf/status.qc, MOTD_ChooseTeam): QSS, Ironwail, DarkPlaces
+    asks checkextension("EX_PROMPT")
+  ...
+  setcolor #401 (quakec_ctf/teamplay.qc, TeamSetColor): Ironwail
+    asks checkextension("DP_SV_SETCOLOR")
+
+Does nothing:
+  ex_CheckPlayerEXFlags (quakec_ctf/weapons.qc, W_WantsToChangeWeapon): QSS, Ironwail
+
+2021 re-release: not tried. id's QuakeC for it declares all that this mod's server calls.
+Read from code, so it doesn't say how the mod plays.
+```
+
+- **Lacking** is what the mod calls without asking. The call then stops the program, does nothing, or runs another builtin that has the number in that engine.
+- **Optional** is what the mod only calls after it asked the engine: with `checkextension`, `checkbuiltin`, a setting such as `cvar("gl_farclip")`, or the engine's name in `CSQC_Init`. The answer can be kept in a variable or a field, or come from a function. If the engine's answer is yes, what's behind it counts as called.
+- **Does nothing** is what the engine takes without doing anything.
+
+The [tables](engines-quakec.md#builtins) that it goes by are read from the engines' sources, and the mod from its code. Nothing is run. So it can't say:
+
+- whether the mod plays well, looks right or does the same in each engine. A builtin can be there and do something else, or only a part.
+- what the mod needs besides: fields and globals that the engine has to know, commands, settings, files, and functions of the mod's that the engine should call.
+- which way the mod goes where that isn't about the engine. A call counts if any way leads to it, and also in a function that a thing on a map could have the name of.
+- what a setting is for. A mod's own, such as `cvar("horde")`, counts as a question to the engine as well, and what the mod only does if it's on is optional. The report takes such a setting to be off, or as the mod sets it in an `autocvar_` variable. Quake's own, such as `skill`, are no question.
+
+Nobody outside can read the engine of the 2021 re-release, only [the QuakeC](https://github.com/id-Software/quake-rerelease-qc) that id published for it. The report says whether that, or id's QuakeC of 1996, declares what the mod's server calls. We didn't try any mod there. The engine may well have more than its QuakeC declares, and [the page about the engines](engines-quakec.md#the-2021-re-release) lists that.
 
 ## Stop in a function
 

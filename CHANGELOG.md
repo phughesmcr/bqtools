@@ -19,6 +19,7 @@ What each version brings, for those who use it. The text of a version is also th
 
 **For those who write QuakeC.**
 
+- `bqcc --engines` and `bqcvm engines progs.dat` say [which engines have all that a mod calls](docs/reference/bqcvm.md#which-engines-have-it): FTEQW, Quakespasm-Spiked, Ironwail, DarkPlaces and bqtools. Each thing that one lacks has a line, with the place in the source. What the mod only calls after `checkextension` or another question to the engine is optional. So Arcane Dimensions lacks nothing in any of them, and has 12 such calls that Ironwail doesn't know. It's read from the engines' code and not tried, and the page says what that leaves open.
 - `bqcvm decompile` gives back a `struct` that was copied three words at a time, word by word. The source of Brutalist Jam 3 didn't compile for that.
 
 ## 0.1.4

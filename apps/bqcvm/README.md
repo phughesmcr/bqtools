@@ -7,6 +7,7 @@ blood build bqcvm.main
 ./bqcvm run hello.dat main            # calls a function
 ./bqcvm debug hello.dat main          # stops in it, to look around
 ./bqcvm dis hello.dat                 # lists the code
+./bqcvm engines hello.dat             # says which engines have all that it calls
 ./bqcvm decompile hello.dat -o hello  # turns it back into QuakeC
 ```
 
