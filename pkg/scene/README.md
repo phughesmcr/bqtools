@@ -49,7 +49,7 @@ Quake's own effects are such a file too, in [look](../look/README.md). It counts
 
 ## Marks on walls
 
-A scorch, a hole or a stain is cut out of the level once, when it comes, and kept in triangles. One on a door or a lift goes along with it, and is gone with it. The sky and water get none. At most four of about the same size stay in one place, and `MarkOptions` says how many there are in all and how long they stay.
+A scorch, a hole or a stain is cut out of the level once, when it comes, and kept in triangles. One on a door or a lift goes along with it, and is gone with it. The sky and water get none, and those on walls that the eye can't see by the level's own table aren't drawn. At most four of about the same size stay in one place, and `MarkOptions` says how many there are in all and how long they stay.
 
 ## Differences
 

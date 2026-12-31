@@ -50,7 +50,7 @@ LibreQuake isn't in this repository. Its models, textures, sounds and levels are
 
 **The graphics card** does, with WebGL 2, in all pixels of the window. In Chrome 159 on an M4 Pro, a picture took the page about 1 ms, not counting the card's own work.
 
-**The processor** does with `vid_renderer sw`, without a card, or where the browser lacks `EXT_clip_control`. It has one core for that, and at 1280 by 800 half of Horde's pictures took it more than 5.5 ms on the same Mac. So the view gets as many pixels as the computer can draw in time, and the browser enlarges it. Text, the menu and the status bar stay sharp.
+**The processor** does with `vid_renderer sw`, without a card, or where the browser lacks `EXT_clip_control`. It has one core for that, and at 1280 by 800 half of Horde's pictures took it more than 5.5 ms on the same Mac. So the view gets as many pixels as the computer can draw in time, and the browser enlarges it. Fire and smoke close by take several times as long as the rest, and [`cl_particles_quake 1`](picture.md#what-it-shows) does without them. Text, the menu and the status bar stay sharp.
 
 ## How long it takes to start
 
