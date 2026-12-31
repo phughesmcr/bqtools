@@ -69,7 +69,13 @@ A `World` and a `Scene` don't say how they get drawn. `Renderer.list` fills a `L
 
 ### Shadows of moving lights
 
-`Renderer.list_shadows` fills a `ShadowListing` for the light of explosions, rockets and shots. Nothing draws it yet, and `draw` lights through walls as before. It needs no graphics card, so tests can ask whether it's right.
+In Quake, the light of an explosion shines through walls. `Scene.shadows` says whether it does here:
+
+- `.None`: as in Quake.
+- `.Walls`: a light only gets to what can be seen from where it is, by the level's visibility table. That costs next to nothing. `Renderer.draw` does it, and so does whoever draws a `Listing`.
+- `.All(room)`: some lights cast shadows too. The others stop at walls.
+
+`Renderer.list_shadows` fills a `ShadowListing` for the lights that cast shadows. It needs no graphics card, so tests can ask whether it's right.
 
 A light sees what's in its way as up to six square pictures, one for each side, and they all lie in one texture. A `ShadowRoom` says how much there is for them:
 
@@ -281,10 +287,10 @@ An explosion, a rocket or a shot lights up what's around it. A colour can be mor
 
 ```text
 let blast = render.DynamicLight { place, radius: 350.0, colour: [4.0, 2.0, 0.5] }
-renderer.draw(world, render.Scene { camera, time, lamps: [blast] }, mut picture)
+renderer.draw(world, render.Scene { camera, time, lights: [blast] }, mut picture)
 ```
 
-As in Quake, a wall doesn't stop this light, so a rocket can light up a bit of the next room.
+As in Quake, a wall doesn't stop this light, so a rocket can light up a bit of the next room. With `shadows: .Walls` in the scene, a wall does.
 
 ## Differences
 
