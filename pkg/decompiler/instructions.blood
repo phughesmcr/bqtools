@@ -23,10 +23,18 @@ priv fn Lifter.two(mut c: Lifter, s: progs.Statement) -> (Term, Term) {
 }
 
 fn Lifter.statement(mut c: Lifter, s: progs.Statement) -> End {
-    match s.op {
+    if c.links.skips.ends.contains(c.now) {
+        c.within.push(c.now)
+        return .Next
+    }
+    if c.links.skips.jumps.contains(c.now) {
+        c.either_way(s)
+        return .Next
+    }
+    match deed(s) {
         .Store | .StoreV => c.pass_on(s)
         .Return | .Done => {
-            let value: Option<Value> = if s.a == 0 { .None } else { .Some(c.take(s, 0).value) }
+            let value: Option<Value> = if s.a == 0 { .None } else { .Some(c.pointer_to(c.take(s, 0).value)) }
             // A function that ends says no more.
             let is_last = s.op is .Done && c.now + 1 == c.first + c.links.sources.len()
             if !is_last || value is .Some(_) { c.steps.push(.Return(value)) }
@@ -34,7 +42,7 @@ fn Lifter.statement(mut c: Lifter, s: progs.Statement) -> End {
         }
         .If | .IfF => return .Branch(c.take(s, 0).value, true, c.leap(s.to))
         .IfNot | .IfNotF => return .Branch(c.take(s, 0).value, false, c.leap(s.to))
-        .Goto => return .Jump(c.leap(s.to))
+        .Goto => return if c.is_left_over(s) { .Leave } else { .Jump(c.leap(s.to)) }
         .Switch => return c.switch(s)
         .Case => return .Table
         .Load | .LoadV => {
@@ -50,10 +58,19 @@ fn Lifter.statement(mut c: Lifter, s: progs.Statement) -> End {
             c.finish(s, c.place(entity, field))
         }
         .StoreP | .StorePV => {
-            if s.c != 0 { c.fail_with("a store beside a pointer") }
             let value = c.take(s, 0)
             let place = c.take(s, 1)
-            c.store_field(place, value, if s.op is .StorePV { .Three } else { .One })
+            // What's stored there as a whole number can be anything of one word.
+            let code: progs.Opcode = match s.code.a() {
+                .Vector => .LoadPV
+                .Text => .LoadPS
+                .Entity => .LoadPEnt
+                .Field => .LoadPFld
+                .Function => .LoadPFnc
+                .Int => .LoadPI
+                _ => .LoadPF
+            }
+            c.store_field(c.beside(place, s.c.to_u64(), code), value, if s.code is .StorePV { .Three } else { .One })
         }
         .StoreField | .StoreFieldV => {
             let entity = c.take(s, 0)
@@ -74,7 +91,18 @@ fn Lifter.statement(mut c: Lifter, s: progs.Statement) -> End {
     .Next
 }
 
-priv fn Lifter.finish(mut c: Lifter, s: progs.Statement, move term: Term) {
+/// Whether nothing gets to a jump, which goes out of the function: the one that ends a branch after its `return`.
+priv fn Lifter.is_left_over(c: Lifter, jump: progs.Statement) -> bool {
+    if c.links.stretch_at(jump.to.to_u64()) is .Some(_) || c.now == c.first { return false }
+    let statements = c.p.statements()
+    let end = c.first + c.links.sources.len()
+    statements[c.now - 1].op is .Return | .Done | .Goto
+        && !(statements[c.first..end].any { s => is_jump(s) && s.to.to_u64() == c.now })
+}
+
+priv fn is_jump(s: progs.Statement) -> bool { s.op is .Goto | .If | .IfNot | .IfF | .IfNotF | .Case | .Switch }
+
+fn Lifter.finish(mut c: Lifter, s: progs.Statement, move term: Term) {
     if term.depth > MAX_DEPTH {
         c.fail_with(NESTS_TOO_DEEP)
         term = nothing()
@@ -84,15 +112,15 @@ priv fn Lifter.finish(mut c: Lifter, s: progs.Statement, move term: Term) {
     }
 }
 
-/// Puts a value in a field. Which entity it's in is asked last, or first by the compilers of id and Raven.
+/// Puts a value in a field, or where a pointer leads. Which entity it's in is asked last, or first by the compilers of
+/// id and Raven.
 priv fn Lifter.store_field(mut c: Lifter, move place: Term, move value: Term, width: Width) {
     if c.conflict(place.effects, value.effects) {
         if c.l.maker is .Qcc {
             if value.time < place.time && !value.value.is_leaf() { value = c.hold(value) }
         } else if place.time < value.time {
             // What the value does could change which entity it is.
-            let .Some(held) = c.hold_entity(place) else { return }
-            place = held
+            place = c.hold_place(place)
         } else if value.time < place.start && !value.value.is_leaf() || value.value.is_leaf() && value.time < place.time
         {
             value = c.hold(value)
@@ -100,11 +128,52 @@ priv fn Lifter.store_field(mut c: Lifter, move place: Term, move value: Term, wi
     }
     let effects = place.effects.clone()
     effects.changes_fields = true
-    let .Place(entity, field, _) = place.value else {
-        c.fail_with("a store through a pointer")
-        return
+    let target: Value = match place.value {
+        .Place(entity, field, _) => .Place(entity, field, width)
+        other => other
     }
-    c.store(.Place(entity, field, width), effects, value)
+    c.store(target, effects, value)
+}
+
+/// What a statement stores to that takes a pointer: a field, or what's so many words after where it leads.
+priv fn Lifter.beside(mut c: Lifter, move pointer: Term, words: u64, code: progs.Opcode) -> Term {
+    if pointer.value is .Place(_, _, _) && words == 0 { return pointer }
+    if c.l.written[words] { c.fail_with("a store that's somewhere beside a pointer") }
+    c.behind(pointer, Term { value: .Global(words, .One), time: 0, start: c.now, effects: Effects {} }, code)
+}
+
+/// What's so many words after where a pointer leads. It's a variable or an element again, if it's known to be that.
+priv fn Lifter.behind(mut c: Lifter, move pointer: Term, words: Term, code: progs.Opcode) -> Term {
+    let is_there = words.value is .Global(at, _) && !c.l.written[at] && c.p.globals()[at] == 0
+    if !(c.l.maker is .Fte) { c.fail_with("a store through a pointer") }
+    let there = c.pointer_to(pointer.value)
+    let value: Value = match there {
+        .Address(.Element(_, at, index)) if is_there => .Element(c.element_code(at, code), at, index.clone())
+        .Address(.Global(at, _)) if is_there && c.is_whole(at, code) =>
+            .Global(at, if code is .LoadPV { .Three } else { .One })
+        .Address(.Behind(_, first, index)) if is_there => .Behind(code, first.clone(), index.clone())
+        _ => .Behind(code, there.clone(), words.value.clone())
+    }
+    Term {
+        value,
+        time: pointer.time,
+        start: pointer.start,
+        effects: pointer.effects.with(words.effects),
+        depth: std.num.max(pointer.depth, words.depth) + 1,
+    }
+}
+
+/// Where a field is, as a value like any other. Only FTEQW's programs can have one.
+fn Lifter.pointer_to(mut c: Lifter, value: Value) -> Value {
+    if !(value is .Place(_, _, _)) { return value.clone() }
+    if !(c.l.maker is .Fte) { c.fail_with("the address of a field") }
+    .Address(value.clone())
+}
+
+/// Whether what an instruction takes or gives through a pointer to a global is all of it.
+priv fn Lifter.is_whole(c: Lifter, at: u64, code: progs.Opcode) -> bool {
+    let .Some(part) = c.l.parts[at] else { return !(code is .LoadPV) }
+    part.offset == 0 && (c.p.global_defs()[part.def].kind is .Vector) == (code is .LoadPV)
 }
 
 /// Finds a call's arguments. Those that wait longest are of calls that this one is an argument of.
@@ -142,10 +211,9 @@ priv fn Lifter.call(mut c: Lifter, s: progs.Statement) {
     let depth = std.num.max(function.depth + 1, depth_over(terms))
     let arguments: Vec<Value> = []
     for term in move terms {
-        if term.value is .Place(_, _, _) { c.fail_with("the address of a field") }
         effects.add(term.effects)
         start = std.num.min(start, term.start)
-        arguments.push(term.value)
+        arguments.push(c.pointer_to(term.value))
     }
     effects.add(own)
     effects.changed_globals = .None
@@ -158,11 +226,17 @@ priv fn Lifter.other(mut c: Lifter, s: progs.Statement) {
     if operator(s.code) is .Some(_) {
         if s.code is .And | .Or { c.has_logic = true }
         let (a, b) = c.two(s)
+        if s.code is .And | .Or | .AndI | .AndIF | .AndFI | .OrI | .OrIF | .OrFI
+            && (!b.effects.calls.is_empty() || b.effects.draws)
+        {
+            c.has_both = true
+        }
         let time = std.num.max(c.time_in(a), c.time_in(b))
         let start = std.num.min(a.start, b.start)
         let effects = a.effects.with(b.effects)
         let depth = std.num.max(a.depth, b.depth) + 1
-        c.finish(s, Term { value: .Two(s.code, a.value, b.value), time, start, effects, depth })
+        let (first, second) = (c.pointer_to(a.value), c.pointer_to(b.value))
+        c.finish(s, Term { value: .Two(s.code, first, second), time, start, effects, depth })
         return
     }
     if change(s.code) is .Some(change) {
@@ -174,6 +248,19 @@ priv fn Lifter.other(mut c: Lifter, s: progs.Statement) {
         .FetchGblF | .FetchGblV | .FetchGblS | .FetchGblE | .FetchGblFnc | .LoadAF | .LoadAV | .LoadAS | .LoadAEnt
         | .LoadAFld | .LoadAFnc | .LoadAI => {
             c.element(s)
+        }
+        .GlobalAddress => c.address(s)
+        .AddPIW => {
+            let (pointer, words) = c.two(s)
+            let there = c.behind(pointer, words, .LoadPF)
+            c.finish(s, Term { value: .Address(there.value.clone()), ..there })
+        }
+        .LoadPF | .LoadPV | .LoadPS | .LoadPEnt | .LoadPFnc | .LoadPI => {
+            let (pointer, words) = c.two(s)
+            let there = c.behind(pointer, words, s.code)
+            there.effects.reads_fields = true
+            there.time = c.now
+            c.finish(s, there)
         }
         .CState | .CWState => {
             if !c.steps.is_empty() || c.now != c.first { c.fail_with("frames in the middle of a function") }
@@ -204,7 +291,7 @@ priv fn Lifter.change_variable(mut c: Lifter, s: progs.Statement, change: Change
             let count: u64 = if width is .Three { 3 } else { 1 }
             changes.changed_globals = .Some(Span { first: at, end: at + count })
         }
-        .One | .Two | .Load | .Place | .Call | .Draw | .Element | .Both | .Either
+        .One | .Two | .Load | .Place | .Call | .Draw | .Element | .Address | .Behind | .Both | .Either
             | .Set => c.fail_with("a change of what's no variable")
     }
     c.emit(.Change(change, to.value, value.value), changes)
@@ -214,29 +301,27 @@ priv fn Lifter.change_variable(mut c: Lifter, s: progs.Statement, change: Change
 /// What it became can be used again.
 priv fn Lifter.change_field(mut c: Lifter, s: progs.Statement, change: Change) {
     let value = c.take(s, 0)
-    let place = c.take(s, 1)
-    if c.conflict(place.effects, value.effects) && place.time < value.time {
-        let .Some(held) = c.hold_entity(place) else { return }
-        place = held
-    }
-    if !(place.value is .Place(_, _, _)) { c.fail_with("a store through a pointer") }
+    let is_wide = s.code.c() is .Vector
+    let place = c.beside(c.take(s, 1), 0, if is_wide { .LoadPV } else { .LoadPF })
+    if c.conflict(place.effects, value.effects) && place.time < value.time { place = c.hold_place(place) }
     let is_used = c.links.results[c.now - c.first] is .Some(made) && c.links.made[made].reads > 0
-    if is_used && place.value is .Place(entity, _, _) && !entity.is_leaf() {
-        let .Some(held) = c.hold_entity(place) else { return }
-        place = held
-    }
+    if is_used && !place.value.is_at_hand() { place = c.hold_place(place) }
     let changes = place.effects.with(value.effects)
     changes.changes_fields = true
     changes.reads_fields = true
-    let .Place(entity, field, _) = place.value else { return }
-    let is_wide = s.code.c() is .Vector
+    let (target, now): (Value, Value) = match place.value.clone() {
+        .Place(entity, field, _) => (
+            .Place(entity.clone(), field.clone(), if is_wide { .Three } else { .One }),
+            .Load(if is_wide { .LoadV } else { .LoadF }, entity, field),
+        )
+        other => (other.clone(), other)
+    }
+    c.emit(.Change(change, target, value.value), changes)
     // What it became is there to be read again.
-    let load: Value = .Load(if is_wide { .LoadV } else { .LoadF }, entity.clone(), field.clone())
-    c.emit(.Change(change, .Place(entity, field, if is_wide { .Three } else { .One }), value.value), changes)
     if is_used {
         let effects = place.effects.clone()
         effects.reads_fields = true
-        c.finish(s, c.made(load, effects, c.now, place.depth))
+        c.finish(s, c.made(now, effects, c.now, place.depth))
     }
 }
 
@@ -261,25 +346,17 @@ priv fn Lifter.draw(mut c: Lifter, s: progs.Statement) {
 
 /// An element of an array, or a part of one that's a vector.
 priv fn Lifter.element(mut c: Lifter, s: progs.Statement) {
-    let Term { value, start, effects, depth, .. } = c.take(s, 1)
+    let index = c.take(s, 1)
+    let (start, depth) = (index.start, index.depth)
+    let effects = index.effects.clone()
     let at = s.a.to_u64()
     let first = c.l.elements.lookup(at) ?? at
-    let kind: progs.ValueKind = .Void
-    if c.l.arrays.lookup(first) is .Some(array) { kind = array.kind } else { c.fail_with("an array of who knows what") }
-    // Nothing says how many fields there are.
-    if s.code is .LoadAFld { c.fail_with("an array of fields") }
-    if s.code is .LoadAV || !(s.code is .FetchGblV) && kind is .Vector {
-        // FTEQW counts the words, and QuakeC the vectors.
-        if value is .Two(.MulI, index, .Global(at, _)) && c.p.globals()[at] == 3 && !c.l.written[at] {
-            value = index.clone()
-        } else {
-            c.fail_with("a part of a vector in an array")
-        }
+    if s.code is .LoadAFld {
+        let reach = c.l.reach(c.p, c.now, s.b, 0)
+        if !(reach is .Some(all) && c.l.has_fields_in_row(c.p, at, all)) { c.fail_with("an array of fields") }
+        c.finish(s, c.made(.Two(.AddI, .Global(at, .One), index.value), effects, start, depth + 1))
+        return
     }
-    if at != first && !(s.code is .LoadAF | .LoadAI && kind is .Vector && at < first + 3) {
-        c.fail_with("a part of something in an array")
-    }
-    if c.own.words.contains(at) { c.fail_with("an array of its own") }
     // Any of its elements could be the one that changes.
     if c.l.rewrites.lookup(first) is .Some(rewrites) {
         if rewrites.words.len() > MAX_REWRITTEN { c.fail_with("an array that changes in too many places") }
@@ -287,18 +364,88 @@ priv fn Lifter.element(mut c: Lifter, s: progs.Statement) {
         // Nobody says when a pointer is used, no more than for a field.
         effects.reads_fields = effects.reads_fields || rewrites.is_addressed
     }
-    let code: progs.Opcode = if s.code is .LoadAI {
-        match kind {
+    let code: progs.Opcode = match s.code {
+        .LoadAF => .LoadPF
+        .LoadAV => .LoadPV
+        .LoadAS => .LoadPS
+        .LoadAEnt => .LoadPEnt
+        .LoadAFnc => .LoadPFnc
+        .LoadAI => .LoadPI
+        _ => {
+            c.check_array(at)
+            c.finish(s, c.made(.Element(s.code, at, index.value), effects, start, depth + 1))
+            return
+        }
+    }
+    let value: Value = match c.element_at(at, index.value) {
+        .Element(_, place, i) => .Element(c.element_code(place, code), place, i)
+        .Behind(_, pointer, i) => .Behind(code, pointer, i)
+        other => other
+    }
+    c.finish(s, c.made(value, effects, start, depth + 2))
+}
+
+/// The address of an element, or of a variable that all functions share.
+priv fn Lifter.address(mut c: Lifter, s: progs.Statement) {
+    let Term { value, start, effects, depth, .. } = c.take(s, 1)
+    let at = s.a.to_u64()
+    if c.own.range.has(at) || at < progs.RESERVED { c.fail_with("the address of a variable of its own") }
+    let is_first = value is .Global(i, _) && !c.l.written[i] && c.p.globals()[i] == 0
+    let there: Value =
+        if is_first && !c.l.elements.contains(at) { .Global(at, .Any) } else { c.element_at(at, value) }
+    // Where it is stays the same, whatever goes there.
+    c.finish(s, c.made(.Address(there), effects, start, depth + 2))
+}
+
+/// Refuses what isn't known to be an array that all functions share.
+priv fn Lifter.check_array(mut c: Lifter, at: u64) {
+    if c.l.array_at(at) is .None { c.fail_with("an array of who knows what") }
+    if c.own.words.contains(at) { c.fail_with("an array of its own") }
+}
+
+/// So many words after the one at `at`, as an element. FTEQW counts the words, and QuakeC what the array is of.
+priv fn Lifter.element_at(mut c: Lifter, at: u64, index: Value) -> Value {
+    c.check_array(at)
+    if !(c.l.array_at(at) is .Some((_, array)) && array.kind is .Vector) {
+        return .Element(.LoadAF, at, index.clone())
+    }
+    if index is .Two(.MulI, i, .Global(three, _)) && c.p.globals()[three] == 3 && !c.l.written[three] {
+        return .Element(.LoadAV, at, i.clone())
+    }
+    // It isn't clear which part of which vector it is, but it's still so many words after the first.
+    .Behind(.LoadPF, .Address(.Element(.LoadAV, at, .Global(0, .One))), index.clone())
+}
+
+/// The instruction that reads what's behind a pointer as this one reads an element.
+fn behind_code(code: progs.Opcode) -> progs.Opcode {
+    match code {
+        .LoadAV => .LoadPV
+        .LoadAS => .LoadPS
+        .LoadAEnt => .LoadPEnt
+        .LoadAFnc => .LoadPFnc
+        .LoadAI => .LoadPI
+        _ => .LoadPF
+    }
+}
+
+/// The instruction that reads an element as this one reads what's behind a pointer. What's read or stored as a whole
+/// number can be anything of one word.
+priv fn Lifter.element_code(c: Lifter, at: u64, code: progs.Opcode) -> progs.Opcode {
+    let kind: progs.ValueKind = if c.l.array_at(at) is .Some((_, array)) { array.kind } else { .Void }
+    match code {
+        .LoadPV => .LoadAV
+        .LoadPS => .LoadAS
+        .LoadPEnt => .LoadAEnt
+        .LoadPFnc => .LoadAFnc
+        .LoadPI => match kind {
             .Float | .Vector => .LoadAF
             .Text => .LoadAS
             .Entity => .LoadAEnt
             .Function => .LoadAFnc
             _ => .LoadAI
         }
-    } else {
-        s.code
+        _ => .LoadAF
     }
-    c.finish(s, c.made(.Element(code, at, value), effects, start, depth + 1))
 }
 
 /// Reads the cases that a `switch` has at the end of its code.

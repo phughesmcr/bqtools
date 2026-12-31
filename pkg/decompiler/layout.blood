@@ -55,6 +55,8 @@ struct Layout {
     arrays: Map<u64, Array>
     /// The first word of the array that each global is in.
     elements: Map<u64, u64> = Map.new()
+    /// The words that a pointer can lead to, as the program takes their address.
+    is_exposed: Vec<bool>
     /// What changes in each array, by the place of the first element too.
     rewrites: Map<u64, Rewrites> = Map.new()
     /// Where each function's code ends.
@@ -154,6 +156,7 @@ fn Layout.new(p: progs.Program) -> Layout {
         is_start
         tells_width: p.statements().any { s => s.op is .Store && is_parameter(s.b.to_u64()) }
         is_shared: Vec.filled(count, false)
+        is_exposed: Vec.filled(count, false)
         arrays: Map.new()
         ends: ends_of(p)
         locals
@@ -181,9 +184,8 @@ fn Layout.new(p: progs.Program) -> Layout {
         }
     }
     l.takes_any = l.find_takers_of_any(p)
-    let addressed: Set<u64> = Set.new()
-    for s in p.statements() { if s.code is .GlobalAddress { let _ = addressed.insert(s.a.to_u64()) } }
-    l.arrays = l.find_arrays(p)
+    let addressed = addressed_by(p)
+    l.arrays = l.find_arrays(p, addressed)
     // One that starts inside another is a part of a `struct`, and no array of its own.
     let arrays = l.arrays.entries()
     arrays.sort_by { a, b => a.0.cmp(b.0) }
@@ -198,7 +200,14 @@ fn Layout.new(p: progs.Program) -> Layout {
             if l.written[at] && rewrites.words.len() <= MAX_REWRITTEN { rewrites.words.push(at) }
             if addressed.contains(at) { rewrites.is_addressed = true }
         }
+        let is_addressed = rewrites.is_addressed
         l.rewrites.insert(first, rewrites)
+        if is_addressed { l.expose(Span { first, end: first + array.count * array.kind.width() }) }
+    }
+    for at in addressed.items_view() {
+        if l.is_exposed[at] { continue }
+        let width = if l.parts[at] is .Some(part) { defs[part.def].kind.width() } else { 1 }
+        l.expose(Span { first: at, end: at + std.num.max(width, 1) })
     }
     let fields = p.field_defs()
     for i in 1..fields.len() {
@@ -212,9 +221,53 @@ fn Layout.new(p: progs.Program) -> Layout {
     l
 }
 
+/// Has these words count as those that something can change through a pointer.
+priv fn Layout.expose(mut l: Layout, words: Span) {
+    for at in words.first..words.end {
+        l.is_exposed[at] = true
+        l.written[at] = true
+        if l.parts[at] is .None { l.is_shared[at] = true }
+    }
+}
+
+/// The array that a global is in, and its first word.
+fn Layout.array_at(l: Layout, at: u64) -> Option<(u64, Array)> {
+    let first = l.elements.lookup(at)?
+    .Some((first, l.arrays.lookup(first)?))
+}
+
+/// What sort of value a word of an array holds, by its definition, or else by what the same word of all elements has.
+fn Layout.kind_of_cell(l: Layout, p: progs.Program, first: u64, i: u64, array: Array) -> progs.ValueKind {
+    if l.parts[first + i] is .Some(part) {
+        let kind = p.global_defs()[part.def].kind
+        if kind is .Text | .Entity | .Function | .Field | .Int { return kind }
+    }
+    let word = p.globals()[first + i]
+    if word >= progs.SMALLEST_FLOAT && !(std.f32.from_bits(word).is_nan()) { return .Float }
+    let (row, is_text, is_long) = (i % array.stride, true, false)
+    while row < array.count {
+        let other = p.globals()[first + row]
+        if other != 0 {
+            is_text = is_text && guess(p, l.maker, other) is .Text
+            // Text that's empty is in the first place, and a whole number that's always 1 looks the same.
+            is_long = is_long || other > 1
+        }
+        row += array.stride
+    }
+    if is_text && is_long { .Text } else { .Int }
+}
+
+/// Whether all that an array starts with is text.
+fn Layout.is_text_array(l: Layout, p: progs.Program, first: u64) -> bool {
+    let .Some(array) = l.arrays.lookup(first) else { return false }
+    let words = [word for word in p.globals()[first..first + array.count * array.kind.width()] if word != 0]
+    !words.is_empty() && words.all { word => guess(p, l.maker, word) is .Text }
+}
+
 /// The first word of the vector without a name that a global is in. Its parts are one variable if any function takes
 /// them for that.
 fn Layout.shared_vector(l: Layout, at: u64) -> Option<u64> {
+    if l.elements.contains(at) { return .None }
     for offset in 0..3 {
         if at >= offset && l.is_shared[at - offset] && l.is_wide[at - offset] { return .Some(at - offset) }
     }
@@ -333,6 +386,8 @@ priv fn Layout.find_returned(mut l: Layout, p: progs.Program) {
 priv struct Array {
     count: u64
     kind: progs.ValueKind
+    /// How many words there are from one element of a `struct` to the next, as far as the indices tell.
+    stride: u64
 }
 
 /// How many words of an array can change by name. Whatever reads an element could read each of them, so a file could be
@@ -347,67 +402,173 @@ priv struct Rewrites {
     is_addressed: bool
 }
 
-/// How many statements there can be between the one that checks an index and the one that uses it.
-priv const CHECK_REACH: u64 = 4
-
-/// Finds the arrays by what looks an element up. In Hexen II the word before the first one has the last index, and
-/// FTEQW's have it checked just before.
-priv fn Layout.find_arrays(l: Layout, p: progs.Program) -> Map<u64, Array> {
+/// Finds the arrays by what looks an element up, or where one is. In Hexen II the word before the first one has the last
+/// index, and FTEQW's have it checked just before.
+priv fn Layout.find_arrays(l: Layout, p: progs.Program, addressed: Set<u64>) -> Map<u64, Array> {
     let arrays: Map<u64, Array> = Map.new()
-    let statements = p.statements()
-    for i in 0..statements.len() {
-        let s = statements[i]
-        let kind: progs.ValueKind = match s.code {
-            .FetchGblF | .LoadAF => .Float
-            .FetchGblV | .LoadAV => .Vector
-            .FetchGblS | .LoadAS => .Text
-            .FetchGblE | .LoadAEnt => .Entity
-            .FetchGblFnc | .LoadAFnc => .Function
-            .LoadAI => .Int
-            _ => continue
-        }
-        let first = s.a.to_u64()
-        let count: u64 = 1
-        if s.code is .FetchGblF | .FetchGblV | .FetchGblS | .FetchGblE | .FetchGblFnc {
-            if first > 0 { count = p.globals()[first - 1].to_u64() + 1 }
-        } else {
-            let stride: u64 = 1
-            for back in 1..std.num.min(CHECK_REACH, i) + 1 {
-                let before = statements[i - back]
-                if before.code is .MulI { stride = p.globals()[before.b.to_u64()].to_u64() }
-                if before.code is .BoundCheck {
-                    count = before.b.to_u64()
-                    break
-                }
+    let ends = l.ends_of_names(p)
+    // What takes only the address of an element doesn't say what they are, so it comes last.
+    for is_pointed in [false, true] {
+        for i in 0..p.statements().len() {
+            if (p.statements()[i].code is .GlobalAddress) != is_pointed { continue }
+            let .Some((first, array)) = l.array_used(p, i, ends, addressed) else { continue }
+            let known = arrays.lookup(first)
+            if known is .Some(other) && other.count * other.kind.width() >= array.count * array.kind.width() {
+                continue
             }
-            if l.parts[first] is .Some(part) {
-                let defined = p.global_defs()[part.def].kind
-                // Compilers load any single word as a whole number.
-                if kind is .Int && defined is .Float | .Text | .Entity | .Function { kind = defined }
-                // `bqcc -O 1` leaves out what says that the elements are functions, but not what's done with them.
-                if kind is .Int && defined is .Void && !l.written[first] {
-                    if i + 1 == statements.len() || !takes_function(statements[i + 1], s.c) { continue }
-                    kind = .Function
-                }
-                // `a[i].z` takes a word out of an array of vectors, whose first one is up to two words before.
-                if kind.width() == 1 && stride == 3 && defined is .Vector {
-                    kind = .Vector
-                    first -= part.offset
-                }
-            }
-            // The last one of a part of a `struct` has less after it than the others.
-            let words = count.saturating_sub(1).saturating_mul(stride)
-            count = std.num.min(words, p.global_count()) / kind.width() + 1
+            let kind = if known is .Some(other) { other.kind } else { array.kind }
+            let count = std.num.max(array.count * array.kind.width() / kind.width(), 1)
+            let stride = if known is .Some(other) { std.num.max(other.stride, array.stride) } else { array.stride }
+            arrays.insert(first, Array { count, kind, stride })
         }
-        let width = kind.width()
-        if first + count.saturating_mul(width) > p.global_count() {
-            count = (p.global_count() - std.num.min(first, p.global_count())) / width
-        }
-        let known = arrays.lookup(first)
-        if known is .Some(array) && array.count >= count { continue }
-        arrays.insert(first, Array { count, kind: if known is .Some(array) { array.kind } else { kind } })
     }
     arrays
+}
+
+/// The array that statement `i` finds an element of, and as much of it as the index can reach.
+priv fn Layout.array_used(l: Layout, p: progs.Program, i: u64, ends: [u64], addressed: Set<u64>)
+    -> Option<(u64, Array)>
+{
+    let s = p.statements()[i]
+    let first = s.a.to_u64()
+    let kind: progs.ValueKind = match s.code {
+        .FetchGblF | .LoadAF => .Float
+        .FetchGblV | .LoadAV => .Vector
+        .FetchGblS | .LoadAS => .Text
+        .FetchGblE | .LoadAEnt => .Entity
+        .FetchGblFnc | .LoadAFnc => .Function
+        .LoadAI => .Int
+        .GlobalAddress if addressed.contains(first) => .Int
+        _ => return .None
+    }
+    let room = p.global_count() - std.num.min(first, p.global_count())
+    if s.code is .FetchGblF | .FetchGblV | .FetchGblS | .FetchGblE | .FetchGblFnc {
+        let count: u64 = if first > 0 { p.globals()[first - 1].to_u64() + 1 } else { 1 }
+        return .Some((first, Array { count: std.num.min(count, room / kind.width()), kind, stride: 1 }))
+    }
+    let is_pointed = s.code is .GlobalAddress
+    let reach = l.reach(p, i, s.b, 0)
+    // The address of a variable is that of its first word.
+    if is_pointed && (reach is .None || reach is .Some(all) && all.most == 0 && !l.is_element(p, first)) {
+        return .None
+    }
+    let Indices { most, stride } = reach ?? Indices { most: 0, stride: 1 }
+    let defined: progs.ValueKind =
+        if l.parts[first] is .Some(part) { p.global_defs()[part.def].kind } else { .Void }
+    // Compilers load any single word as a whole number.
+    if kind is .Int && defined is .Float | .Text | .Entity | .Function { kind = defined }
+    // `bqcc -O 1` leaves out what says that the elements are functions, but not what's done with them.
+    if s.code is .LoadAI && kind is .Int && defined is .Void && l.parts[first] is .Some(_) && !l.written[first] {
+        if i + 1 == p.statements().len() || !takes_function(p.statements()[i + 1], s.c) { return .None }
+        kind = .Function
+    }
+    if stride == 3 && defined is .Vector && l.parts[first] is .Some(part) {
+        // `a[i].z` takes a word out of an array of vectors, whose first one is up to two words before.
+        kind = .Vector
+        first -= part.offset
+    } else if kind is .Vector && stride != 3 && stride != 1 {
+        // It's in a `struct`, of which there are several.
+        kind = if defined is .Text | .Entity | .Function { defined } else { .Float }
+    }
+    if is_pointed && kind is .Int { kind = .Float }
+    let words = std.num.max(most + 1, most - most % stride + stride)
+    let end = std.num.min(first + std.num.min(words, room), ends[first])
+    .Some((first, Array { count: std.num.max((end - first) / kind.width(), 1), kind, stride }))
+}
+
+/// How large an index can be, and how many words are between those that it can have.
+@derive(Copy)
+priv struct Indices {
+    most: u64
+    stride: u64
+}
+
+/// How many statements there can be between the one that checks an index and the one that uses it, and how many of them
+/// can have made something of it.
+priv const CHECK_REACH: u64 = 12
+priv const CHECK_DEPTH: u64 = 6
+
+/// The same for what's in a global before statement `i`, if something has checked it.
+fn Layout.reach(l: Layout, p: progs.Program, i: u64, at: u32, depth: u64) -> Option<Indices> {
+    let word = p.globals()[at.to_u64()].to_u64()
+    if !l.written[at.to_u64()] {
+        return if word < p.global_count() { .Some(Indices { most: word, stride: 1 }) } else { .None }
+    }
+    if depth == CHECK_DEPTH { return .None }
+    for back in 1..std.num.min(CHECK_REACH, i) + 1 {
+        let s = p.statements()[i - back]
+        if s.code is .BoundCheck && s.a == at {
+            let count = std.num.min(s.b.to_u64(), p.global_count())
+            return .Some(Indices { most: count.saturating_sub(1), stride: 1 })
+        }
+        if s.result() != .Some(at) { continue }
+        if !(s.code is .AddI | .MulI) { return .None }
+        let a = l.reach(p, i - back, s.a, depth + 1)?
+        let b = l.reach(p, i - back, s.b, depth + 1)?
+        let reach = if s.code is .AddI {
+            Indices { most: a.most + b.most, stride: std.num.max(a.stride, b.stride) }
+        } else {
+            Indices { most: a.most * b.most, stride: std.num.max(if l.written[s.b.to_u64()] { a.most } else { b.most }, 1) }
+        }
+        return if reach.most < p.global_count() { .Some(reach) } else { .None }
+    }
+    .None
+}
+
+/// Whether a global has the name of a part of something larger, such as `a[0]`.
+priv fn Layout.is_element(l: Layout, p: progs.Program, at: u64) -> bool {
+    let .Some(part) = l.parts[at] else { return true }
+    let name = p.name(p.global_defs()[part.def].name)
+    whole_of(name).len() < name.len()
+}
+
+/// What a variable is called that something with this name is a part of: `a` for `a[0].b`.
+priv fn whole_of(name: str) -> str {
+    let bytes = std.bytes.of_str(name)
+    for i in 0..bytes.len() {
+        if bytes[i] == '[' || bytes[i] == '.' { return name[0..i] }
+    }
+    name.clone()
+}
+
+/// Where the next global after each one is that has the name of something else. No array goes on there.
+priv fn Layout.ends_of_names(l: Layout, p: progs.Program) -> Vec<u64> {
+    let count = p.global_count()
+    let numbers: Map<str, u64> = Map.new()
+    // The name that each word is a part of, by its number, or 0 for none.
+    let names = Vec.filled(count + 1, 0u64)
+    for at in progs.RESERVED..count {
+        let .Some(part) = l.parts[at] else { continue }
+        let whole = whole_of(p.name(p.global_defs()[part.def].name))
+        if !numbers.contains(whole) { numbers.insert(whole.clone(), numbers.len() + 1) }
+        names[at] = numbers.lookup(whole) ?? 0
+    }
+    let ends = Vec.filled(count + 1, count)
+    let next = count
+    for back in 1..count + 1 {
+        let at = count - back
+        ends[at] = if next < count && names[next] == names[at] { ends[next] } else { next }
+        if names[at] != 0 { next = at }
+    }
+    ends
+}
+
+/// The globals whose address the program takes, but for functions' own.
+priv fn addressed_by(p: progs.Program) -> Set<u64> {
+    let is_own = std.BitSet.new()
+    for f in p.functions() {
+        let own = own_range(p, f)
+        for at in own.first..own.end {
+            let _ = is_own.set(at)
+        }
+    }
+    let addressed: Set<u64> = Set.new()
+    for s in p.statements() {
+        if s.code is .GlobalAddress && s.a.to_u64() >= progs.RESERVED && !is_own.get(s.a.to_u64()) {
+            let _ = addressed.insert(s.a.to_u64())
+        }
+    }
+    addressed
 }
 
 /// Whether the statement takes what's in a global for a function.
@@ -426,6 +587,25 @@ fn Layout.kind_of(l: Layout, def: progs.Def) -> progs.ValueKind {
 
 /// Which field a word of an entity belongs to.
 fn Layout.field(l: Layout, at: u64) -> Option<Part> { if at < l.fields.len() { l.fields[at] } else { .None } }
+
+/// The first field of several in a row that a value is one of, by the global with its name: FTEQW finds the elements of
+/// an array of fields by their numbers.
+fn Layout.first_field(l: Layout, p: progs.Program, value: Value) -> Option<u64> {
+    if value is .Two(.AddI, .Global(at, _), _) && l.names_field(p, at) { .Some(at) } else { .None }
+}
+
+priv fn Layout.names_field(l: Layout, p: progs.Program, at: u64) -> bool {
+    !l.written[at] && l.parts[at] is .Some(part) && p.global_defs()[part.def].kind is .Field
+}
+
+/// Whether the globals from `at` on stand for fields that follow each other too, as far as an index can reach.
+fn Layout.has_fields_in_row(l: Layout, p: progs.Program, at: u64, reach: Indices) -> bool {
+    if at + reach.most >= p.global_count() { return false }
+    for i in 0..=reach.most {
+        if !l.names_field(p, at + i) || p.globals()[at + i].to_u64() != p.globals()[at].to_u64() + i { return false }
+    }
+    true
+}
 
 priv fn is_parameter(at: u64) -> bool { at >= progs.PARMS && at < progs.RESERVED }
 
@@ -630,13 +810,14 @@ fn Layout.find_changes(mut l: Layout, p: progs.Program) {
     for at in progs.RESERVED..p.global_count() {
         if l.is_variable(p, at) || l.is_shared[at] { l.changing.insert(at, l.changing.len()) }
     }
-    let (every, engines) = (std.BitSet.new(), std.BitSet.new())
+    let (every, engines, exposed) = (std.BitSet.new(), std.BitSet.new(), std.BitSet.new())
     for at in progs.RESERVED..p.global_count() {
         let .Some(number) = l.changing.lookup(at) else { continue }
         let is_kept = l.parts[at] is .Some(part) && (
             p.is_named(p.global_defs()[part.def].name, "self") || p.is_named(p.global_defs()[part.def].name, "other")
         )
         let _ = every.set(number)
+        if l.is_exposed[at] { let _ = exposed.set(number) }
         if !is_kept { let _ = engines.set(number) }
     }
     let functions = p.functions()
@@ -656,6 +837,7 @@ fn Layout.find_changes(mut l: Layout, p: progs.Program) {
                     if l.changing.lookup(at.to_u64() + i) is .Some(number) { let _ = changed.set(number) }
                 }
             }
+            if s.code.b() is .Pointer && !(s.op is .Store) { let _ = changed.union_changed(exposed) }
             if s.op is .Call | .CallH {
                 match l.known_callee(p, s.a.to_u64()) {
                     .Some(callee) => callers[callee].push(f)

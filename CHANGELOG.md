@@ -32,6 +32,7 @@ What each version brings, for those who use it. The text of a version is also th
 - A program can have as many globals as there's memory for, and those in FTEQW's 32-bit format run. 65,536 were the most. `bqcc` doesn't write that format yet.
 - Whole numbers in programs of version 7 are as fast as floats: a loop of them takes a fifth of the time that it did or less, and one with pointers less than half. Programs of version 6 run as fast as before or a little faster. All else stays the same: we compared every field of every thing in 472 levels, and in 58 with FortressOne and Nazi Zombies: Portable.
 - `bqcvm decompile` gives back a `struct` that was copied three words at a time, word by word. The source of Brutalist Jam 3 didn't compile for that.
+- `bqcvm decompile` turns programs of version 7 back. Of FortressOne's three programs and Nazi Zombies: Portable, 1,259 of 4,540 functions stayed empty, and `bqcc` took none of the four sources. Now 85 are empty, `bqcc` takes all four, and [4,422 functions do the same](pkg/decompiler/README.md#how-well-it-works). The engine's functions that have no name in a program get their usual one only where that's sure: menus have numbers of their own, and so have the engines that some mods bring.
 
 ## 0.1.4
 

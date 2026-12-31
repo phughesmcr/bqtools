@@ -18,7 +18,7 @@ priv enum Event {
 }
 
 /// A word that a side has in a field now.
-priv fn Walker.load(mut w: Walker, side: u64, entity: u64, field: u64, offset: u64) -> u64 {
+fn Walker.load(mut w: Walker, side: u64, entity: u64, field: u64, offset: u64) -> u64 {
     if w.written is .Some(last) {
         let place = last.places[side]
         if w.nodes[place] is .Load(other, other_field, start, _) && offset >= start
@@ -41,7 +41,7 @@ fn Walker.read(mut w: Walker, side: u64, state: State, at: u64) -> u64 {
 }
 
 /// The same for one that none of the function's instructions names.
-priv fn Walker.outside(mut w: Walker, side: u64, state: State, at: u64) -> u64 {
+fn Walker.outside(mut w: Walker, side: u64, state: State, at: u64) -> u64 {
     match what_is(w.sides[side], w.codes[side], at) {
         .Shared(place) => state.globals.lookup(place) ?? w.shared_node(place)
         .Private | .Constant => w.constant(side, at)
@@ -56,7 +56,7 @@ fn Walker.shared_node(mut w: Walker, place: u64) -> u64 {
     node
 }
 
-priv fn Walker.constant(mut w: Walker, side: u64, at: u64) -> u64 {
+fn Walker.constant(mut w: Walker, side: u64, at: u64) -> u64 {
     let key = (side + 2, at)
     if w.first_words.lookup(key) is .Some(node) { return node }
     let node = w.node(.Constant(side, at))
@@ -129,7 +129,7 @@ fn Walker.next_event(mut w: Walker, side: u64, mut state: State) -> Event {
         let s = w.sides[side].p.statements()[at]
         let (a, b, c) = (s.a.to_u64(), s.b.to_u64(), s.c.to_u64())
         let to = s.to.to_u64()
-        match s.op {
+        match deed(s) {
             .Goto => {
                 state.at = to
                 continue
@@ -137,6 +137,13 @@ fn Walker.next_event(mut w: Walker, side: u64, mut state: State) -> Event {
             .If | .IfF | .IfNot | .IfNotF => {
                 let value = w.read(side, state, a)
                 let (yes, no) = if s.op is .If | .IfF { (to, at + 1) } else { (at + 1, to) }
+                if w.logic is .AsJumps {
+                    if w.is_true(state, value) is .Some(is_so) {
+                        state.at = if is_so { yes } else { no }
+                        continue
+                    }
+                    return w.ask(mut state, value, yes, no)
+                }
                 let (node, first, second) = w.without_not(value, yes, no)
                 if w.known_word(node) is .Some(word) {
                     // `while (1)` needs no jump, and not all compilers make one.
@@ -176,7 +183,9 @@ fn Walker.next_event(mut w: Walker, side: u64, mut state: State) -> Event {
                 return .Return(whole)
             }
             .StoreP | .StorePV => {
-                return .Write(w.read(side, state, b), w.read_words(side, state, a, s.code.a().width()))
+                let place = w.steps_after(w.read(side, state, b), w.read(side, state, c))
+                let words = w.read_words(side, state, a, s.code.a().width())
+                if !w.put_behind(mut state, place, words) { return .Write(place, words) }
             }
             .StoreField | .StoreFieldV => {
                 let place = w.place_node(side, state, a, b)
@@ -216,11 +225,24 @@ fn Walker.next_event(mut w: Walker, side: u64, mut state: State) -> Event {
                     return .Special(s.code, words)
                 }
                 .BoundCheck => {}
+                .And | .AndI | .AndIF | .AndFI | .Or | .OrI | .OrIF | .OrFI if w.logic is .AsJumps => {
+                    let left = w.read(side, state, a)
+                    let right = w.read(side, state, b)
+                    // One value on both sides asks only whether it's true.
+                    if left != right {
+                        let .Some(is_so) = w.is_true(state, left) else { return w.ask(mut state, left, at, at) }
+                        if is_so != (operator(s.code) == .Some(.And)) { right = left }
+                    }
+                    let node = w.truth_of(state, right, s.code.c())
+                    w.set(side, mut state, c, node)
+                }
                 _ => {
                     if change(s.code) is .Some(change) && change.is_to_field() {
-                        return w.change_event(side, mut state, s, change)
+                        let (place, words) = w.change_there(side, mut state, s, change)
+                        if !w.put_behind(mut state, place, words) { return .Write(place, words) }
+                    } else {
+                        w.work_out(side, mut state, s)
                     }
-                    w.work_out(side, mut state, s)
                 }
             }
         }
@@ -246,11 +268,13 @@ priv fn Walker.case_event(mut w: Walker, side: u64, state: State, s: progs.State
     .Branch(node, first, second)
 }
 
-/// A field that changes to what an operator makes of it: `e.x += 1`.
-priv fn Walker.change_event(mut w: Walker, side: u64, mut state: State, s: progs.Statement, change: Change) -> Event {
+/// What an operator makes of a field, and where that is: `e.x += 1`.
+priv fn Walker.change_there(mut w: Walker, side: u64, mut state: State, s: progs.Statement, change: Change)
+    -> (u64, Vec<u64>)
+{
     let width = std.num.max(s.code.c().width(), 1)
     let place = w.read(side, state, s.b.to_u64())
-    let words = [w.word_there(side, place, i) for i in 0..width]
+    let words = w.behind(side, state, place, width)
     words.append_cloned(w.read_words(side, state, s.a.to_u64(), s.code.a().width()))
     if change.op is .BitClear { words[1] = w.node(.Made(.BitAnd, 0, words.clone())) }
     let made = [w.node(.Made(change.by, i, words.clone())) for i in 0..width]
@@ -259,7 +283,7 @@ priv fn Walker.change_event(mut w: Walker, side: u64, mut state: State, s: progs
             w.set(side, mut state, site.at + i, made[i])
         }
     }
-    .Write(place, made)
+    (place, made)
 }
 
 /// Puts the arguments that a call of Hexen II's brings along where the function looks for them.
@@ -318,27 +342,26 @@ priv fn Walker.field(mut w: Walker, side: u64, state: State, at: u64) -> (u64, u
             return (w.constant(0, 0), field)
         }
     }
-    (node, 0)
+    w.fields_after(side, node) ?? (node, 0)
 }
 
 /// An instruction that does nothing but work something out.
 priv fn Walker.work_out(mut w: Walker, side: u64, mut state: State, s: progs.Statement) {
+    if w.through_pointer(side, state, s) is .Some(found) {
+        let .Some(site) = target(s) else { return }
+        for i in 0..site.width {
+            w.set(side, mut state, site.at + i, found[i])
+        }
+        return
+    }
     let words: Vec<u64> = []
     let sites = sources(s)
     for k in 0..3 {
-        if k == 0 && s.code is .FetchGblF | .FetchGblV | .FetchGblS | .FetchGblE | .FetchGblFnc | .LoadAF | .LoadAV
-            | .LoadAS | .LoadAEnt | .LoadAFld | .LoadAFnc | .LoadAI
-        {
+        if k == 0 && s.code is .FetchGblF | .FetchGblV | .FetchGblS | .FetchGblE | .FetchGblFnc {
             // Which array it is. Its first word's value is no matter.
             let place = w.array_place(side, s.a.to_u64())
             words.push(w.node(.Shared(place, 0)))
-            // Those of the words that can change are, as any of them could be the one.
-            if w.sides[0].l.rewrites.lookup(w.sides[0].l.elements.lookup(place) ?? place) is .Some(rewrites) {
-                for word in rewrites.words {
-                    words.push(state.globals.lookup(word) ?? w.shared_node(word))
-                }
-                if rewrites.is_addressed { words.push(w.node(.Given(w.memory, 0))) }
-            }
+            words.append_cloned(w.changing_in(state, place))
             continue
         }
         if sites[k] is .Some(site) { words.append_cloned(w.read_words(side, state, site.at, site.width)) }
@@ -346,8 +369,6 @@ priv fn Walker.work_out(mut w: Walker, side: u64, mut state: State, s: progs.Sta
     let code: progs.Opcode = match s.code {
         .StoreIF => .ConvItoF
         .StoreFI => .ConvFtoI
-        // Nor does it matter what an array is said to hold.
-        .LoadAS | .LoadAEnt | .LoadAFnc | .LoadAI => .LoadAF
         _ => s.code
     }
     if change(code) is .Some(change) {
@@ -362,9 +383,19 @@ priv fn Walker.work_out(mut w: Walker, side: u64, mut state: State, s: progs.Sta
         .OrI | .OrIF | .OrFI => .Or
         _ => code
     }
+    if w.logic is .AsJumps && code is .ConvItoF | .ConvFtoI && w.is_truth(words[0]) {
+        let .Some(site) = target(s) else { return }
+        let node = w.truth_of(state, words[0], code.c())
+        w.set(side, mut state, site.at, node)
+        return
+    }
     if alike_for_ints(code) is .Some((other, k)) {
         let is_whole = (if k == 0 { s.code.a() } else { s.code.b() }) is .Int
         words[k] = w.node(.Made(if is_whole { .ConvItoF } else { .ConvFtoI }, 0, [words[k]]))
+        code = other
+    }
+    if between_ints(code) is .Some((other, k)) && w.is_whole_number(words[k]) {
+        words[k] = w.node(.Made(.ConvFtoI, 0, [words[k]]))
         code = other
     }
     let .Some(site) = target(s) else { return }
@@ -396,12 +427,6 @@ priv fn Walker.element(mut w: Walker, side: u64, state: State, array: u64, index
     }
     let words: Vec<u64> = [w.node(.Shared(w.array_place(side, array), 0)), index]
     [w.node(.Made(.FetchGblF, i, words.clone())) for i in 0..width]
-}
-
-/// What a word of a field has now, by the place of the field.
-priv fn Walker.word_there(mut w: Walker, side: u64, place: u64, i: u64) -> u64 {
-    if w.nodes[place] is .Load(entity, field, offset, _) { return w.load(side, entity, field, offset + i) }
-    w.node(.Made(.LoadF, i, [place, w.node(.Given(w.now, 0))]))
 }
 
 priv fn Walker.array_place(w: Walker, side: u64, at: u64) -> u64 { w.sides[side].shared_place(at) }

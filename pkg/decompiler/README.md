@@ -19,7 +19,7 @@ decompiler.result_kind(program, f)                               // only what fu
 - State functions: `void() dog_run1 = [16, dog_run2]`.
 - Parameters and locals by their names, if the compiler left those in. Id's always does.
 - The engine's functions. One without a name gets [its usual one](../qcvm/table/table.blood), by its number.
-- What Hexen II's compiler and FTEQW's have instructions for, such as arrays, `switch`, `random` and whole numbers. The first line of the source says how to compile it.
+- What Hexen II's compiler and FTEQW's have instructions for, such as arrays, `switch`, `random`, whole numbers and pointers. A `struct` comes back as its words, and an array of them as one array with casts. The first line of the source says how to compile it.
 
 ## What it can't know
 
@@ -31,7 +31,7 @@ decompiler.result_kind(program, f)                               // only what fu
 - **What's a `class`.** Its functions come back with odd names. They can be read, but not compiled again.
 - **The type of a small number** in a place that takes any type. `5.6e-45` could be the start of a text, so it goes by the program's text.
 
-Some functions stay empty, with a comment that says why: those that take the address of a global or a field, use FTEQW's pointers to other things than entities, use what the last call left behind, or are damaged. [`bqcc -O`](../../docs/reference/bqcc.md#a-faster-program) makes more of these. It also keeps values of several types in one place, one after another, and the source of such a program may not compile.
+Some functions stay empty, with a comment that says why: those that take the address of a variable of their own, return a `struct`, use more of what the last call left behind than its result, or are damaged. [`bqcc -O`](../../docs/reference/bqcc.md#a-faster-program) makes more of these. It also keeps values of several types in one place, one after another, and the source of such a program may not compile.
 
 ## How well it works
 
@@ -46,6 +46,10 @@ These programs were turned back and compiled again. `compare` looks at what othe
 | Alkaline 1.2 | 5,692 | 5,690 |
 | Quoth, Copper and LibreQuake | 9,088 | 9,088 |
 | Brutalist Jam 3 | 3,775 | 3,771 |
+| FortressOne's three programs, of version 7 | 2,477 | 2,379 |
+| Nazi Zombies: Portable | 2,063 | 2,043 |
+
+`compare` would rather name a function too many than one too few. Of FortressOne's 98, 74 have no code, and `compare` names the other 24. We read three of those: `BroadcastHitFlag` and `ClientKill` do the same, and `clearString` has lost what it puts into its array.
 
 Alkaline's `worldspawn` is among those that can't be turned back, so its levels don't play the same.
 

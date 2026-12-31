@@ -86,18 +86,23 @@ priv fn Writer.field_name(w: Writer, place: u64, width: Width) -> Option<str> {
     .Some(if is_vector { width.part_of(name, part.offset) } else { name.clone() })
 }
 
+/// The name of the function or the field that a constant is, if its definition says that it's one.
+priv fn Writer.name_in(w: Writer, at: u64) -> Option<str> {
+    let word = w.p.globals()[at].to_u64()
+    let part = w.l.parts[at]?
+    match w.p.global_defs()[part.def].kind {
+        _ if word == 0 => .None
+        .Function if word < w.names.functions.len() => .Some(w.names.functions[word].clone())
+        .Field => w.field_name(word, .Any)
+        _ => .None
+    }
+}
+
 /// A constant as QuakeC has it, where something of this kind is wanted.
 fn Writer.constant(w: Writer, at: u64, width: Width, want: progs.ValueKind) -> quakec.Expr {
-    let word = w.p.globals()[at]
+    if w.name_in(at) is .Some(name) { return name_of(name) }
     let kind = want
-    if w.l.parts[at] is .Some(part) {
-        let def = w.p.global_defs()[part.def]
-        if def.kind is .Function && word > 0 && word.to_u64() < w.names.functions.len() {
-            return name_of(w.names.functions[word.to_u64()])
-        }
-        if def.kind is .Field && w.field_name(word.to_u64(), .Any) is .Some(name) && word > 0 { return name_of(name) }
-        if kind is .Void { kind = def.kind }
-    }
+    if kind is .Void && w.l.parts[at] is .Some(part) { kind = w.p.global_defs()[part.def].kind }
     w.literal(at, width, kind)
 }
 
@@ -126,7 +131,12 @@ fn Writer.literal(w: Writer, at: u64, width: Width, want: progs.ValueKind) -> qu
         } else {
             expr(.Literal(.Text((w.p.text_at(word) ?? b"").to_vec())))
         }
-        .Entity => if word == 0 { name_of("world") } else { number(std.f32.from_bits(word)) }
+        // A menu has no `world`.
+        .Entity => if word > 0 {
+            number(std.f32.from_bits(word))
+        } else {
+            name_of(if w.names.all.contains("world") { "world" } else { "__NULL__" })
+        }
         .Function => if word > 0 && word.to_u64() < w.names.functions.len() {
             name_of(w.names.functions[word.to_u64()])
         } else {
@@ -135,6 +145,7 @@ fn Writer.literal(w: Writer, at: u64, width: Width, want: progs.ValueKind) -> qu
         .Field => if word > 0 && w.field_name(word.to_u64(), .Any) is .Some(name) { name_of(name) } else { number(0.0) }
         .Int => expr(.Literal(.Int(word.to_i32())))
         .Unsigned => expr(.Literal(.Unsigned(word)))
+        .Pointer if w.l.maker is .Fte => expr(.Cast(Box.new(.Pointer(.Float)), expr(.Literal(.Int(word.to_i32())))))
         .Void | .Float | .Pointer | .Int64 | .Unsigned64 | .Double | .Other => number(std.f32.from_bits(word))
     }
 }
@@ -151,8 +162,10 @@ priv fn guess(p: progs.Program, maker: Maker, word: u32) -> progs.ValueKind {
 /// anything in a float have it, that takes a cast. id's compiler has none, so its programs never need any.
 priv fn Writer.expr(w: Writer, value: Value, want: progs.ValueKind) -> quakec.Expr {
     let e = w.plain(value, want)
-    if w.l.maker is .Qcc || w.gives_any(value) || !(want is .Float | .Text | .Entity | .Int)
-        || value is .Global(at, _) && !w.is_named(at)
+    if w.l.maker is .Qcc || w.gives_any(value) || !(want is .Float | .Text | .Entity | .Int | .Pointer)
+        || value is .Global(at, _) && !w.is_named(at) && w.name_in(at) is .None
+        || value is .Behind(.LoadPI, _, _) && !(want is .Pointer)
+        || want is .Pointer && !(w.l.maker is .Fte)
     {
         return e
     }
@@ -201,21 +214,28 @@ priv fn Writer.plain(w: Writer, value: Value, want: progs.ValueKind) -> quakec.E
     match value {
         .Global(at, .Any) if !(want is .Void | .Vector) && w.kind_of(value) is .Vector =>
             w.expr(.Global(at, .One), want)
-        .Own(i, offset, .Any) if want is .Float && w.kind_of(value) is .Vector => w.expr(.Own(i, offset, .One), want)
-        .Global(at, width) =>
-            if w.is_named(at) { name_of(w.global_name(at, width)) } else { w.constant(at, width, want) }
+        .Own(i, offset, .Any) if !(want is .Void | .Vector) && w.kind_of(value) is .Vector =>
+            w.expr(.Own(i, offset, .One), want)
+        .Global(at, width) => {
+            if !w.is_named(at) { return w.constant(at, width, want) }
+            let name = name_of(w.global_name(at, width))
+            if w.kind_of(value) is .Vector && w.l.is_by_word(at) { as_vector(name) } else { name }
+        }
         .Own(i, offset, width) => name_of(w.own_name(i, offset, width))
         .One(code, a) => match code {
+            // A number becomes a `float` by itself where one is wanted.
+            .ConvItoF if want is .Float && a is .Both(_, _) | .Either(_, _) => w.plain(a, .Int)
             .ConvItoF => expr(.Cast(Box.new(.Float), w.expr(a, .Int)))
             .ConvFtoI => expr(.Cast(Box.new(.Int), w.expr(a, .Float)))
             _ => expr(.Not(w.sure(a, operand_kind(code.a()))))
         }
         .Two(code, a, b) => {
+            if w.l.first_field(w.p, value) is .Some(at) { return w.field_after(at, b, w.node_of(value)) }
             let op = operator(code) ?? .Add
             if op is .And | .Or { return expr(.Binary(op, w.test(a), w.test(b))) }
             expr(.Binary(op, w.expr(a, operand_kind(code.a())), w.expr(b, operand_kind(code.b()))))
         }
-        .Load(code, entity, field) => w.member(entity, field, if code is .LoadV { .Three } else { .One })
+        .Load(code, entity, field) => w.loaded(code, entity, field)
         .Place(entity, field, width) => w.member(entity, field, width)
         .Call(callee, arguments) => {
             let nodes = w.parameter_nodes(callee, arguments.len())
@@ -223,7 +243,9 @@ priv fn Writer.plain(w: Writer, value: Value, want: progs.ValueKind) -> quakec.E
                 if nodes[i] is .Some(node) { w.typed(arguments[i], node) } else { w.expr(arguments[i], .Void) }
                 for i in 0..arguments.len()
             ]
-            let called = if callee is .Global(at, _) && !w.is_named(at)
+            let called = if w.takes_other(callee, arguments, nodes) {
+                w.called_as(value, callee, arguments)
+            } else if callee is .Global(at, _) && !w.is_named(at)
                 && (w.p.globals()[at] == 0 || w.p.globals()[at].to_u64() >= w.p.functions().len()) {
                 expr(.Cast(
                     Box.new(.Function(.Void, quakec.Params { list: [], varargs: true })),
@@ -240,19 +262,91 @@ priv fn Writer.plain(w: Writer, value: Value, want: progs.ValueKind) -> quakec.E
                 name_of(if kind is .Vector { "randomv" } else { "random" }), [w.expr(bound, kind) for bound in bounds]
             ))
         }
-        .Element(code, at, index) => {
-            let first = w.l.elements.lookup(at) ?? at
-            let element = expr(.Index(name_of(w.array_name(first)), w.expr(index, operand_kind(code.b()))))
-            if code is .LoadAF && w.l.arrays.lookup(first) is .Some(array) && array.kind is .Vector {
-                expr(.Member(element, name_of(quakec.AXES[at - first])))
-            } else {
-                element
-            }
+        .Element(code, at, index) => w.element(code, at, index)
+        .Address(there) => w.pointer(value, .Float)
+        .Behind(code, pointer, words) => {
+            let kind = kind_behind(code)
+            // Compilers copy any single word as a whole number.
+            if code is .LoadPI && want is .Float | .Text | .Entity { kind = want }
+            w.behind(pointer, words, w.t.written(w.t.for_kind(kind)))
         }
         .Both(a, b) => expr(.Binary(.And, w.test(a), w.test(b)))
         .Either(a, b) => expr(.Binary(.Or, w.test(a), w.test(b)))
-        .Set(target, given) => expr(.Assign(w.expr(target, .Void), w.given_to(target, given)))
+        .Set(place, given) => {
+            let target = w.settled(place, given)
+            expr(.Assign(w.expr(target, .Void), w.given_to(target, given)))
+        }
     }
+}
+
+/// The field that's so many after another, which has to be worked out from its number.
+priv fn Writer.field_after(w: Writer, at: u64, index: Value, node: Option<u64>) -> quakec.Expr {
+    let first = expr(.Cast(Box.new(.Int), expr(.Cast(Box.new(.Variant), w.constant(at, .Any, .Field)))))
+    let place = expr(.Cast(Box.new(.Variant), expr(.Binary(.Add, first, w.expr(index, .Int)))))
+    expr(.Cast(Box.new(w.t.written(node ?? w.t.for_kind(.Field))), place))
+}
+
+/// `a[i]`, or `a[i].x` for a part of a vector.
+priv fn Writer.element(w: Writer, code: progs.Opcode, at: u64, index: Value) -> quakec.Expr {
+    let kind = operand_kind(code.b())
+    let e = w.expr(index, kind)
+    let .Some((first, array)) = w.l.array_at(at) else { return expr(.Index(name_of(w.array_name(at)), e)) }
+    let size = array.kind.width()
+    let (before, offset) = ((at - first) / size, (at - first) % size)
+    if before > 0 {
+        e = if e.kind is .Literal(.Int(i)) {
+            expr(.Literal(.Int(i + before.to_i32())))
+        } else {
+            let skipped = if kind is .Int { expr(.Literal(.Int(before.to_i32()))) } else { number(before.to_f32()) }
+            expr(.Binary(.Add, skipped, e))
+        }
+    }
+    let element = expr(.Index(name_of(w.array_name(first)), e))
+    if array.kind is .Vector && code is .LoadAF {
+        expr(.Member(element, name_of(quakec.AXES[offset])))
+    } else if !(array.kind is .Vector) && code is .LoadAV {
+        as_vector(element)
+    } else {
+        element
+    }
+}
+
+/// `*(vector *)&e`: three words that are something else by themselves.
+priv fn as_vector(move e: quakec.Expr) -> quakec.Expr {
+    expr(.Follow(expr(.Cast(Box.new(.Pointer(.Vector)), expr(.Address(e))))))
+}
+
+/// What's so many words after where a pointer leads, as this type: `p[2]`, or `*(vector *)&p[2]`.
+priv fn Writer.behind(w: Writer, pointer: Value, words: Value, ty: quakec.Type) -> quakec.Expr {
+    if words is .Global(at, _) && !w.is_named(at) && w.p.globals()[at] == 0 {
+        return expr(.Follow(w.pointer(pointer, ty)))
+    }
+    if !(ty is .Vector) { return expr(.Index(w.pointer(pointer, ty), w.expr(words, .Int))) }
+    as_vector(expr(.Index(w.pointer(pointer, .Float), w.expr(words, .Int))))
+}
+
+/// The value as a pointer to something of this type.
+priv fn Writer.pointer(w: Writer, value: Value, ty: quakec.Type) -> quakec.Expr {
+    let (e, leads_to): (quakec.Expr, quakec.Type) = match value {
+        .Address(.Behind(_, first, words)) =>
+            (expr(.Address(expr(.Index(w.pointer(first, .Float), w.expr(words, .Int))))), .Float)
+        .Address(.Global(at, _)) => {
+            let there: Value = .Global(at, .Any)
+            let kind = w.kind_of(there)
+            (expr(.Address(name_of(w.global_name(at, .Any)))), w.t.written(w.node_of(there) ?? w.t.for_kind(kind)))
+        }
+        .Address(.Element(code, at, index)) => {
+            let there: Value = .Element(if w.l.is_by_word(at) { .LoadAF } else { code }, at, index.clone())
+            let kind = w.kind_of(there)
+            (expr(.Address(w.plain(there, .Void))), w.t.written(w.node_of(there) ?? w.t.for_kind(kind)))
+        }
+        .Address(there) => {
+            let kind = w.kind_of(there)
+            (expr(.Address(w.plain(there, .Void))), w.t.written(w.node_of(there) ?? w.t.for_kind(kind)))
+        }
+        _ => (w.expr(value, .Pointer), .Float)
+    }
+    if leads_to == ty { e } else { expr(.Cast(Box.new(.Pointer(ty.clone())), e)) }
 }
 
 /// Whether it's `world`, which is always the same and still has a name.
@@ -261,12 +355,38 @@ priv fn Writer.is_world(w: Writer, at: u64) -> bool {
 }
 
 /// `entity.field`
-priv fn Writer.member(w: Writer, entity: Value, field: Value, width: Width) -> quakec.Expr {
-    let object = w.expr(entity, .Entity)
+priv fn Writer.member(
+    w: Writer, entity: Value, field: Value, width: Width, held: progs.ValueKind = .Float
+) -> quakec.Expr {
+    let object = w.sure(entity, .Entity)
     if field is .Global(at, _) && !w.l.written[at] && w.field_name(w.p.globals()[at].to_u64(), width) is .Some(name) {
         return expr(.Member(object, name_of(name)))
     }
-    expr(.Member(object, w.expr(field, .Field)))
+    let found = w.expr(field, .Field)
+    if w.l.maker is .Fte && w.kind_of(field) is .Float | .Vector | .Int | .Void {
+        // What the engine gave that said which field it is.
+        let kind: progs.ValueKind = if width is .Three { .Vector } else { held }
+        let ty: quakec.Type = .Field(w.t.written(w.t.for_kind(kind)))
+        if kind is .Field { ty = .Field(.Field(.Float)) }
+        found = expr(.Cast(Box.new(ty), expr(.Cast(Box.new(.Variant), found))))
+    }
+    expr(.Member(object, found))
+}
+
+priv fn Writer.loaded(w: Writer, code: progs.Opcode, entity: Value, field: Value) -> quakec.Expr {
+    w.member(entity, field, if code is .LoadV { .Three } else { .One }, operand_kind(code.c()))
+}
+
+/// What a value goes to, as something of the value's type if that isn't known.
+priv fn Writer.settled(w: Writer, target: Value, value: Value) -> Value {
+    let .Behind(.LoadPI, pointer, words) = target else { return target.clone() }
+    let code: progs.Opcode = match w.kind_of(value) {
+        .Text => .LoadPS
+        .Entity => .LoadPEnt
+        .Int => .LoadPI
+        _ => .LoadPF
+    }
+    .Behind(code, pointer.clone(), words.clone())
 }
 
 /// The value for a variable or a field.
@@ -275,9 +395,57 @@ priv fn Writer.given_to(w: Writer, target: Value, value: Value) -> quakec.Expr {
     if kind is .Void { kind = .Float }
     if kind is .Function | .Field && w.node_of(target) is .Some(node) {
         w.typed(value, node)
+    } else if value is .Global(at, _) && !w.is_named(at) && kind is .Float && w.is_in_mixed(target) {
+        w.in_word(at)
     } else {
         w.expr(value, kind)
     }
+}
+
+/// Whether nothing says of a word what sort of value belongs there.
+priv fn Writer.is_in_mixed(w: Writer, target: Value) -> bool {
+    target is .Behind(_, _, _) || target is .Element(_, at, _) && w.l.is_mixed(at)
+        || target is .Global(at, _) && w.l.is_variable(w.p, at) && w.l.is_mixed(at)
+}
+
+/// A constant as a number of the same bits, for a word that's declared as one.
+priv fn Writer.in_word(w: Writer, at: u64) -> quakec.Expr {
+    let word = w.p.globals()[at]
+    let kind = guess(w.p, w.l.maker, word)
+    if w.l.parts[at] is .Some(part) && !(w.p.global_defs()[part.def].kind is .Void | .Vector) {
+        kind = w.p.global_defs()[part.def].kind
+    }
+    let e = w.constant(at, .One, kind)
+    if kind is .Float || word == 0 { return e }
+    expr(.Cast(Box.new(.Float), expr(.Cast(Box.new(.Variant), e))))
+}
+
+/// Whether what's called isn't known to be a function, or takes a vector where it's given a word, or the other way
+/// round.
+priv fn Writer.takes_other(w: Writer, callee: Value, arguments: Vec<Value>, nodes: Vec<Option<u64>>) -> bool {
+    if w.l.maker is .Qcc { return false }
+    if !(callee is .Global(_, _)) && !(w.kind_of(callee) is .Function | .Void) { return true }
+    for i in 0..arguments.len() {
+        let .Some(node) = nodes[i] else { continue }
+        if w.t.varies.contains(node) || w.t.varies_within.contains(node) { continue }
+        let (want, given) = (w.t.kind(node), w.kind_of(arguments[i]))
+        // A call copies a whole vector for its first part too.
+        if want is .Void || given is .Void || w.function().is_whole_vector(arguments[i]) { continue }
+        if (want is .Vector) != (given is .Vector) { return true }
+    }
+    false
+}
+
+/// What's called, as a function that takes just what it's given.
+priv fn Writer.called_as(w: Writer, value: Value, callee: Value, arguments: Vec<Value>) -> quakec.Expr {
+    let list = [quakec.Param { ty: w.type_of(argument), name: "" } for argument in arguments]
+    let gives: quakec.Type = if w.node_of(value) is .Some(node) { w.t.written(node) } else { .Float }
+    let place = expr(.Cast(Box.new(.Variant), w.expr(callee, .Function)))
+    expr(.Cast(Box.new(.Function(gives, quakec.Params { list })), place))
+}
+
+priv fn Writer.type_of(w: Writer, value: Value) -> quakec.Type {
+    w.t.written(w.node_of(value) ?? w.t.for_kind(w.kind_of(value)))
 }
 
 /// The types of a function's parameters, for so many arguments.
@@ -301,12 +469,18 @@ fn Writer.test(w: Writer, value: Value) -> quakec.Expr {
         match value {
             .Global(at, _) => return w.expr(.Global(at, .One), .Float)
             .Own(i, offset, _) => return w.expr(.Own(i, offset, .One), .Float)
+            .Load(code, entity, field) if !(code is .LoadV) => return w.loaded(code, entity, field)
             .Load(_, entity, field) => return w.member(entity, field, .One)
-            .One | .Two | .Place | .Call | .Draw | .Element | .Both | .Either | .Set => {}
+            .Element(code, at, index) => return w.test_part(.Address(.Element(code, at, index.clone())))
+            .Behind(code, pointer, words) => return w.test_part(.Address(.Behind(code, pointer.clone(), words.clone())))
+            .One | .Two | .Place | .Call | .Draw | .Address | .Both | .Either | .Set => {}
         }
     }
     if w.gives_any(value) { w.sure(value, .Float) } else { w.plain(value, .Float) }
 }
+
+/// The first number of the vector that a pointer leads to, as something to jump on.
+priv fn Writer.test_part(w: Writer, pointer: Value) -> quakec.Expr { expr(.Follow(w.pointer(pointer, .Float))) }
 
 /// What's true when the value isn't, if there's a way to say it. `!` finds text with nothing in it false, which a jump
 /// takes for true.
@@ -340,6 +514,16 @@ priv fn opposite_of(code: progs.Opcode) -> Option<progs.Opcode> {
 }
 
 /// Whether the value is that of a case.
+/// What a `switch` compares. The word of a `struct` is declared as a number, and only the cases say that it's text.
+fn Writer.kind_of_cases(w: Writer, subject: Value, cases: Vec<Case>) -> progs.ValueKind {
+    let kind = w.kind_of(subject)
+    if !(w.l.maker is .Fte) || !(kind is .Float | .Void) || cases.is_empty() { return kind }
+    let is_text = cases.all { case =>
+        case.value is .Global(at, _) && !w.is_named(at) && guess(w.p, w.l.maker, w.p.globals()[at]) is .Text
+    }
+    if is_text { .Text } else { kind }
+}
+
 fn Writer.case_test(w: Writer, subject: Value, case: Case, kind: progs.ValueKind) -> quakec.Expr {
     let (value, last) = w.case_values(case, kind)
     let .Some(end) = last else { return expr(.Binary(.Eq, w.expr(subject, kind), value)) }
@@ -355,7 +539,10 @@ fn Writer.case_values(w: Writer, case: Case, kind: progs.ValueKind) -> (quakec.E
 
 fn Writer.step(w: Writer, step: Step) -> quakec.Statement {
     match step {
-        .Store(target, value) => .Evaluate(expr(.Assign(w.expr(target, .Void), w.given_to(target, value))))
+        .Store(place, value) => {
+            let target = w.settled(place, value)
+            .Evaluate(expr(.Assign(w.expr(target, .Void), w.given_to(target, value))))
+        }
         .Change(change, target, value) => {
             let kind = operand_kind(change.code.a())
             .Evaluate(expr(.Compound(change.op, w.expr(target, .Void), w.expr(value, kind))))

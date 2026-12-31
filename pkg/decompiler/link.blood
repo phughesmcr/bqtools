@@ -42,6 +42,11 @@ struct Links {
     exposed: Vec<u64> = []
     /// Which statements call a function.
     is_call: Vec<bool> = []
+    skips: Skips = Skips {}
+    /// The last statement that can use what each one works out.
+    reach: Vec<u64> = []
+    /// The jumps among `skips` that do more than leave out a right side.
+    refused: Set<u64> = Set.new()
 }
 
 /// What a statement reads, by operand. The parameters of a call aren't in it.
@@ -78,6 +83,12 @@ priv fn target(s: progs.Statement) -> Option<Site> {
 /// Whether what a statement works out is neither a number nor a vector, by what it's for.
 fn gives_no_number(s: progs.Statement) -> bool { s.code.written() is .Text | .Entity | .Field | .Function }
 
+/// What a statement does. The loader calls a store that's some words after a pointer one of the added instructions.
+fn deed(s: progs.Statement) -> progs.Op {
+    let op = progs.OPS[s.code.index()].op
+    if op is .StoreP | .StorePV { op } else { s.op }
+}
+
 /// Which stretch a statement jumps to, or none if it's outside the function.
 fn Links.stretch_at(links: Links, statement: u64) -> Option<u64> {
     let i = std.slice.partition_point(links.stretches) { stretch => stretch.first < statement }
@@ -101,13 +112,14 @@ priv fn ways(p: progs.Program, last: u64) -> Ways {
     }
 }
 
-fn Links.new(p: progs.Program, l: Layout, f: u64) -> Links {
+fn Links.new(p: progs.Program, l: Layout, f: u64, move skips: Skips) -> Links {
     let .Code(first) = p.functions()[f].body else { return Links { function: f } }
     let end = l.ends[f]
     let statements = p.statements()
     let starts = Vec.filled(end - first, false)
     starts[0] = true
     for at in first..end {
+        if skips.ends.contains(at) { continue }
         let ways = ways(p, at)
         for to in ways.jumps {
             if to >= first && to < end { starts[to - first] = true }
@@ -119,6 +131,8 @@ fn Links.new(p: progs.Program, l: Layout, f: u64) -> Links {
         sources: Vec.filled(end - first, [.None, .None, .None]),
         results: Vec.filled(end - first, .None),
         is_call: [s.op is .Call | .CallH for s in statements[first..end]],
+        reach: skips.reach(first, end),
+        skips,
     }
     for at in first..end {
         if starts[at - first] { links.stretches.push(Span { first: at, end: at }) }
@@ -134,9 +148,16 @@ fn Links.new(p: progs.Program, l: Layout, f: u64) -> Links {
     for i in 0..links.stretches.len() {
         let here: Map<u64, u64> = Map.new()
         let before: Option<u64> = .None
+        // What the left side of each `&&` and `||` is, by where its end is.
+        let left: Map<u64, Option<u64>> = Map.new()
         for at in links.stretches[i].first..links.stretches[i].end {
             let s = statements[at]
             let sites = sources(s)
+            if links.skips.ends.lookup(at) is .Some(end) {
+                left.insert(end, here.lookup(s.a.to_u64()))
+                continue
+            }
+            if left.lookup(at) is .Some(made) && made != here.lookup(s.a.to_u64()) { links.refuse(at) }
             for k in 0..3 {
                 let .Some(read) = sites[k] else { continue }
                 let site = links.measured(p, own, uses, here, at, k, links.stretches[i].end, read)
@@ -145,6 +166,7 @@ fn Links.new(p: progs.Program, l: Layout, f: u64) -> Links {
                     open.push((at, k, Site { at: site.at, width: 3 }))
                 } else if links.direct(here, site) is .Some(made) {
                     links.made[made].reads += 1
+                    links.check_reach(made, at)
                 } else {
                     open.push((at, k, site))
                 }
@@ -176,6 +198,18 @@ fn Links.new(p: progs.Program, l: Layout, f: u64) -> Links {
     }
     links.follow(p, own, uses, open, outs)
     links
+}
+
+/// The `&&` or `||` at `end` isn't one that a jump goes to for its left side alone.
+priv fn Links.refuse(mut links: Links, end: u64) {
+    if links.skips.jumps.lookup(end) is .Some(jump) { let _ = links.refused.insert(jump) }
+}
+
+/// Makes sure that a value is there whenever the statement at `at` reads it.
+priv fn Links.check_reach(mut links: Links, made: u64, at: u64) {
+    let .Some(by) = links.made[made].by else { return }
+    let until = links.reach[by - links.stretches[0].first]
+    if until != std.u64.MAX && (at > until || at <= by) { links.refuse(until) }
 }
 
 /// Finds how much of an open site counts.
@@ -309,6 +343,7 @@ priv fn Links.follow(
             }
         }
         for made in all {
+            links.check_reach(made, at)
             links.join(all[0], made)
         }
         links.sources[at - first][k] = .Some(all[0])

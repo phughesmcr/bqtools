@@ -17,6 +17,10 @@ struct State {
     from: Option<Place> = .None
     /// Whether it's known already that several ways lead to where it is.
     is_met: bool = false
+    /// What the jump looks at that it's before, and whether that's true if the jump goes the first way.
+    asked: Option<(u64, bool)> = .None
+    /// What jumps have settled on the way here: which values count as true, and which don't.
+    settled: Map<u64, bool> = Map.new()
 }
 
 priv struct Place {
@@ -35,12 +39,14 @@ priv fn State.twin(s: State) -> State {
         subject: s.subject.clone(),
         equal: s.equal,
         is_joined: s.is_joined,
+        settled: s.settled.clone(),
     }
 }
 
 struct Walker {
     sides: view [Side]
     codes: [Code; 2]
+    logic: Logic
     nodes: Vec<Node> = []
     /// What's been compared already.
     known: Map<(u64, u64), bool> = Map.new()
@@ -59,8 +65,18 @@ struct Walker {
 }
 
 /// Ready to walk through function `f` of the first program and `g` of the second.
-fn Walker.new(sides: [Side], f: u64, g: u64) -> Walker {
-    Walker { sides, codes: [Code.new(sides[0], f), Code.new(sides[1], g)] }
+fn Walker.new(sides: [Side], f: u64, g: u64, logic: Logic) -> Walker {
+    Walker { sides, codes: [Code.new(sides[0], f, logic), Code.new(sides[1], g, logic)], logic }
+}
+
+/// How `&&` and `||` are compared.
+@derive(Copy)
+enum Logic {
+    /// As something that an instruction makes of two values.
+    AsValues
+    /// As jumps, first by the left side and then by the right one. Some programs jump over a right side that makes no
+    /// difference, and others work it out all the same.
+    AsJumps
 }
 
 /// What's been the same whenever both sides were at two statements: a word of the first and one of the second. And the
@@ -144,6 +160,8 @@ fn Walker.walk(mut w: Walker, meets: Meets) -> Option<str> {
                     let second = states[1].twin()
                     first.at = no
                     second.at = other_no
+                    w.settle(mut first, states[0].asked, false)
+                    w.settle(mut second, states[1].asked, false)
                     queue.push(Later {
                         states: [first, second],
                         shared: w.shared.clone(),
@@ -152,6 +170,8 @@ fn Walker.walk(mut w: Walker, meets: Meets) -> Option<str> {
                     })
                     states[0].at = yes
                     states[1].at = other_yes
+                    w.settle(mut states[0], states[0].asked, true)
+                    w.settle(mut states[1], states[1].asked, true)
                 }
                 (.Call(callee, _), _) => {
                     if w.differing_global(states) is .Some(name) {
@@ -177,6 +197,12 @@ fn Walker.walk(mut w: Walker, meets: Meets) -> Option<str> {
                     }
                 }
                 (.Write(place, words), .Write(other, others)) => {
+                    if !(w.nodes[place] is .Load(_, _, _, _)) {
+                        if w.differing_global(states, true) is .Some(name) {
+                            return .Some("another value in `$name` at statement $x")
+                        }
+                        w.forget_exposed(mut states)
+                    }
                     w.memory = w.now
                     w.written = .Some(LastWrite { places: [place, other], words: [words.clone(), others.clone()] })
                     states[0].at += 1
@@ -239,6 +265,16 @@ priv fn Walker.forget_changed(mut w: Walker, mut states: [State; 2], callee: u64
     w.shared = kept
 }
 
+/// The same for what a pointer can lead to.
+priv fn Walker.forget_exposed(mut w: Walker, mut states: [State; 2]) {
+    for place in 0..w.sides[0].l.is_exposed.len() {
+        if !w.sides[0].l.is_exposed[place] { continue }
+        let _ = w.shared.remove(place)
+        let _ = states[0].globals.remove(place)
+        let _ = states[1].globals.remove(place)
+    }
+}
+
 /// Puts what a call returns where it goes.
 priv fn Walker.give(mut w: Walker, mut state: State) {
     for i in 0..3 {
@@ -298,8 +334,8 @@ fn Walker.width_taken(w: Walker, callee: u64, i: u64) -> Option<u64> {
     w.sides[side].l.width_taken(w.sides[side].p, at, i)
 }
 
-/// The name of a global that has other values on both sides.
-priv fn Walker.differing_global(mut w: Walker, states: [State; 2]) -> Option<str> {
+/// The name of a global that has other values on both sides, of all or only of those that a pointer can lead to.
+priv fn Walker.differing_global(mut w: Walker, states: [State; 2], is_exposed: bool = false) -> Option<str> {
     let places: Vec<u64> = []
     for side in 0..2 {
         for place in states[side].globals.keys_view() { places.push(place) }
@@ -307,6 +343,7 @@ priv fn Walker.differing_global(mut w: Walker, states: [State; 2]) -> Option<str
     places.sort()
     places.dedup()
     for place in places {
+        if is_exposed && !w.is_exposed(place) { continue }
         let nodes: Vec<u64> = [states[side].globals.lookup(place) ?? w.shared_node(place) for side in 0..2]
         if !w.is_same(nodes[0], nodes[1]) {
             let p = w.sides[0].p
@@ -424,6 +461,7 @@ priv fn Walker.meet(mut w: Walker, mut met: Map<(u64, u64), Meeting>, mut states
             }
         }
         states[side].words = std.mem.take(mut nodes[side])
+        states[side].settled = Map.new()
     }
     w.now += 1
     w.forget(mut states)

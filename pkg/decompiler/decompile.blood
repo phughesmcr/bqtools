@@ -124,7 +124,7 @@ priv fn find_shared(p: progs.Program, mut l: Layout) needs { std.tasks.Tasks } {
 }
 
 priv fn exposed_by(p: progs.Program, l: Layout, f: u64) -> Vec<u64> {
-    if p.functions()[f].body is .Code(_) { Links.new(p, l, f).exposed } else { [] }
+    if p.functions()[f].body is .Code(_) { Links.new(p, l, f, Skips.new(p, l, f, Set.new())).exposed } else { [] }
 }
 
 priv fn write_function(p: progs.Program, l: Layout, t: Types, names: Names, f: u64, lifted: Lifted) -> Written {
@@ -158,9 +158,13 @@ priv fn write_function(p: progs.Program, l: Layout, t: Types, names: Names, f: u
         ty = .Function(result.clone(), quakec.Params { list, varargs: params.varargs })
     }
     if lifted.problem is .Some(why) { return without_body(ty, why) }
+    for i in 0..lifted.variables.len() {
+        let is_whole = lifted.variables[i].width < 3 || t.kind(t.own[f] + i) is .Vector | .Void
+        if !is_whole { return without_body(ty, "a `struct` that a function returns") }
+    }
     let shaped = statements_of(w, lifted, .AsJumps)
-    let needs_lo = false
-    if !(l.maker is .Qcc) && !lifted.has_logic && has_goto(shaped.statements) {
+    let needs_lo = lifted.has_skips
+    if !(l.maker is .Qcc) && (needs_lo || !lifted.has_logic) && has_goto(shaped.statements) {
         let other = statements_of(w, lifted, .AsOne)
         if !has_goto(other.statements) {
             shaped = other
@@ -418,6 +422,7 @@ priv fn Planner.define_shared(c: Planner, mut text: Text) {
             c.define_array(shared_name(at), at, array, mut text)
             continue
         }
+        if c.l.elements.contains(at) { continue }
         let vector = c.l.shared_vector(at)
         if !c.l.is_shared[at] || vector is .Some(first) && first < at { continue }
         let ty: quakec.Type = if vector is .Some(_) { .Vector } else { c.t.written(at) }
@@ -489,19 +494,38 @@ priv fn Planner.define(c: Planner, i: u64, written: [Written], mut text: Text) {
 /// Declares an array, with all that's in it.
 priv fn Planner.define_array(c: Planner, name: str, first: u64, array: Array, mut text: Text) {
     let w = c.writer()
-    let ty = c.t.written(if array.kind is .Vector { c.t.for_kind(.Vector) } else { first })
-    let kind = if array.kind is .Float && c.l.parts[first] is .Some(_) { c.t.kind(first) } else { array.kind }
+    let is_told = c.l.is_by_word(first) || array.kind is .Float && c.l.parts[first] is .Some(_)
+    let node = if c.l.is_mixed(first) { c.t.for_kind(.Float) } else { first }
+    let ty = c.t.written(if array.kind is .Vector { c.t.for_kind(.Vector) } else { node })
+    let kind = if is_told { c.t.kind(node) } else { array.kind }
     let width = array.kind.width()
     let is_empty = !(c.p.globals()[first..first + array.count * width].any { word => word != 0 })
     let value: Option<quakec.Value> = if is_empty {
         .None
     } else {
-        .Some(.List(0, [.Expr(w.literal(first + i * width, .Any, kind)) for i in 0..array.count]))
+        .Some(.List(0, [
+            .Expr(if is_told && width == 1 { c.cell(w, first, i, array, kind) } else {
+                w.literal(first + i * width, .Any, kind)
+            }) for i in 0..array.count
+        ]))
     }
     let extent: quakec.Extent = .Given(expr(.Literal(.Number(array.count.to_f32()))))
     text.define(.Declare(quakec.Declaration {
         ty, declarators: [quakec.Declarator { id: 0, name: name.clone(), extent, value }]
     }))
+}
+
+/// What an element of an array starts with. Those of a `struct` are of other types than the array's, so they take a
+/// cast.
+priv fn Planner.cell(c: Planner, w: Writer, first: u64, i: u64, array: Array, want: progs.ValueKind) -> quakec.Expr {
+    let at = first + i
+    let word = c.p.globals()[at]
+    let kind = c.l.kind_of_cell(c.p, first, i, array)
+    // Nothing but its use says what a number of a function or a field is, and a cast to `float` converts one here.
+    let is_number = kind is .Int && want is .Function | .Field | .Float
+    if word == 0 || kind == want || is_number || want is .Void && kind is .Float { return w.literal(at, .Any, want) }
+    let e = expr(.Cast(Box.new(.Variant), w.literal(at, .Any, kind)))
+    expr(.Cast(Box.new(c.t.written(c.t.for_kind(want))), e))
 }
 
 priv fn Planner.writer(c: Planner) -> Writer {

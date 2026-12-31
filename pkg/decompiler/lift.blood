@@ -10,6 +10,8 @@ priv struct Lifted {
     problem: Option<str> = .None
     /// Whether it says itself that both sides of an `&&` or an `||` are evaluated.
     has_logic: bool = false
+    /// Whether it leaves out the right side of any that the left one settles.
+    has_skips: bool = false
 }
 
 /// How deep statements and values can nest: `quakec` reads no more. What goes over it is refused before walking it
@@ -35,29 +37,65 @@ struct Lifter {
     first: u64
     problem: Option<str> = .None
     has_logic: bool = false
+    /// Whether the right side of an `&&` or an `||` does something even if it makes no difference to the result.
+    has_both: bool = false
+    /// The jumps over the right sides that the current statement is on, and those that can't be left out.
+    within: Vec<u64> = []
+    refused: Set<u64> = Set.new()
 }
 
+/// How often a function is tried again without some of the jumps in `Skips`, before it's done without all of them.
+priv const MAX_REFUSALS: u64 = 20
+
 priv fn lift(p: progs.Program, l: Layout, f: u64) -> Lifted {
-    let .Code(first) = p.functions()[f].body else { return Lifted {} }
-    let links = Links.new(p, l, f)
-    let saves_self = p.functions()[f].first_local == progs.RESERVED && p.functions()[f].locals == 1
-    let lifter = Lifter { p, l, own: Own.new(p, l, f), links, now: first, first }
+    let refused: Set<u64> = Set.new()
+    for _ in 0..MAX_REFUSALS {
+        let skips = Skips.new(p, l, f, refused)
+        if skips.is_empty() { break }
+        let tried = lift_with(p, l, f, skips)
+        // `&&` means one or the other in all of a function.
+        if tried.has_both { break }
+        if tried.refused.is_empty() { return tried.lifted }
+        for jump in tried.refused.items_view() {
+            let _ = refused.insert(jump)
+        }
+    }
+    lift_with(p, l, f, Skips {}).lifted
+}
+
+/// What came of putting a function together with some of its jumps left out.
+priv struct Tried {
+    lifted: Lifted
+    /// Those that can't be, and whether the right side of another `&&` or `||` always has to be evaluated.
+    refused: Set<u64> = Set.new()
+    has_both: bool = false
+}
+
+priv fn lift_with(p: progs.Program, l: Layout, f: u64, move skips: Skips) -> Tried {
+    let .Code(first) = p.functions()[f].body else { return Tried { lifted: Lifted {} } }
+    let has_skips = !skips.is_empty()
+    let links = Links.new(p, l, f, skips)
+    let refused = links.refused.clone()
+    let lifter = Lifter { p, l, own: Own.new(p, l, f), links, now: first, first, refused }
     lifter.find_variables(f)
     let blocks: Vec<Block> = []
     for i in 0..lifter.links.stretches.len() {
         let end = lifter.block(i)
         blocks.push(Block { steps: lifter.with_chains(end), end })
     }
+    let saves_self = p.functions()[f].first_local == progs.RESERVED && p.functions()[f].locals == 1
     if saves_self && (p.statements()[first..l.ends[f]].any { s => s.result() == .Some(progs.RESERVED.to_u32()) }) {
         lifter.fail_with("a change of `self` that ends with it")
     }
     find_switches(p, l, mut blocks, mut lifter.variables)
-    Lifted {
+    let lifted = Lifted {
         variables: std.mem.take(mut lifter.variables),
         blocks,
         problem: lifter.problem.clone(),
         has_logic: lifter.has_logic,
+        has_skips,
     }
+    Tried { lifted, refused: std.mem.take(mut lifter.refused), has_both: lifter.has_both }
 }
 
 /// Puts `a = b = c` together again, whose value was kept to go to both.
@@ -174,6 +212,7 @@ fn Lifter.fail_with(mut c: Lifter, why: str) {
 /// Adds a statement that does what its effects say at this moment. What was worked out before it, and is still waiting,
 /// has to go in a variable first if the statement would make a difference to it.
 fn Lifter.emit(mut c: Lifter, move step: Step, effects: Effects) {
+    c.leave(c.now)
     c.make_way(effects, std.u64.MAX)
     c.steps.push(step)
 }
@@ -181,7 +220,37 @@ fn Lifter.emit(mut c: Lifter, move step: Step, effects: Effects) {
 /// Adds a value that's evaluated for what it does alone.
 fn Lifter.do_only(mut c: Lifter, move term: Term) {
     c.make_way(term.effects, term.time)
+    c.leave(c.now)
     c.steps.push(.Do(term.value))
+}
+
+/// A statement for what was worked out at `time` comes before the value that's being put together. That's no place for
+/// something that only happens if the left side of an `&&` or an `||` lets it.
+fn Lifter.leave(mut c: Lifter, time: u64) {
+    for i in 0..c.within.len() {
+        if time > c.within[i] { let _ = c.refused.insert(c.within[i]) }
+    }
+}
+
+/// The value of an `&&` or an `||` whose left side can settle it.
+fn Lifter.either_way(mut c: Lifter, s: progs.Statement) {
+    let jump = c.within.pop() catch { NotFound {} => c.now }
+    let a = c.take(s, 0)
+    let b = c.take(s, 1)
+    // The left side is looked at again here, and what's on the right could have changed it. Nor can anything be there
+    // that has to happen first.
+    let is_mixed = a.value.is_leaf() && c.conflict(a.effects, b.effects)
+        || b.start < jump && (!b.effects.calls.is_empty() || b.effects.draws)
+        || c.waiting.any({ waiting => waiting.term.time > jump })
+    if is_mixed { let _ = c.refused.insert(jump) }
+    let effects = a.effects.with(b.effects)
+    let (start, depth) = (std.num.min(a.start, b.start), std.num.max(a.depth, b.depth) + 1)
+    let time = std.num.max(c.time_in(a), c.time_in(b))
+    let value: Value =
+        if operator(s.code) == .Some(.And) { .Both(a.value, b.value) } else { .Either(a.value, b.value) }
+    // For FTEQW, `bqcc` makes an `int` of it.
+    if c.l.maker is .Fte && s.code.c() is .Float { value = .One(.ConvItoF, value) }
+    c.finish(s, Term { value, time, start, effects, depth })
 }
 
 priv fn width_of(site: Site) -> Width { if site.is_open { .Any } else if site.width == 3 { .Three } else { .One } }
@@ -246,7 +315,7 @@ fn Lifter.give(mut c: Lifter, site: Site, move term: Term) {
 }
 
 fn Lifter.store(mut c: Lifter, move target: Value, move changes: Effects, move term: Term) {
-    if term.value is .Place(_, _, _) { c.fail_with("the address of a field") }
+    if term.value is .Place(_, _, _) { term = Term { value: c.pointer_to(term.value), ..term } }
     // What was worked out after the value and has to go in a variable before the change needs the value in one too.
     let is_late =
         c.waiting.any { waiting => waiting.term.time > term.time && c.conflict(waiting.term.effects, term.effects) }
@@ -337,11 +406,22 @@ fn Lifter.place(c: Lifter, move entity: Term, move field: Term) -> Term {
     c.made(.Place(entity.value, field.value, .Any), effects, start, depth)
 }
 
-/// The same place, once the entity is in a variable. It's none if that's no field's.
-fn Lifter.hold_entity(mut c: Lifter, move place: Term) -> Option<Term> {
-    let .Place(entity, field, width) = place.value else { return .None }
-    let held = c.hold(Term { value: entity, time: place.time, start: place.start, effects: place.effects })
-    .Some(Term { value: .Place(held.value, field, width), time: c.now, start: c.now, effects: held.effects })
+/// The same place, once the entity or the pointer that leads there is in a variable.
+fn Lifter.hold_place(mut c: Lifter, move place: Term) -> Term {
+    let Term { value, time, start, effects, depth } = place
+    let first: Value = match value {
+        .Place(entity, _, _) => entity.clone()
+        .Element(_, _, _) | .Behind(_, _, _) => .Address(value.clone())
+        _ => return Term { value, time, start, effects, depth }
+    }
+    let held = c.hold(Term { value: first, time, start, effects })
+    let there: Value = match value {
+        .Place(_, field, width) => .Place(held.value, field.clone(), width)
+        .Element(code, _, _) => .Behind(behind_code(code), held.value, .Global(0, .One))
+        .Behind(code, _, _) => .Behind(code, held.value, .Global(0, .One))
+        other => other.clone()
+    }
+    Term { value: there, time: c.now, start: c.now, effects: held.effects }
 }
 
 /// The statements of stretch `i`, and what comes after.

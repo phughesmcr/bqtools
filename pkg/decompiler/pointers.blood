@@ -1,0 +1,157 @@
+/// Where the pointers of both programs lead. The same place can be worked out in several ways: the address of an element
+/// of an array, or that of the first one and so many words after it.
+namespace decompiler
+
+/// A sum in parts: the number in it that's always the same, and the values that aren't, one after another.
+priv struct Sum {
+    known: i64
+    rest: Vec<u64>
+}
+
+/// What a pointer is counted from, in the number that `Made` has for a word, so that it can lead to before its start.
+priv const NO_STEPS: u64 = 1 << 32
+
+priv fn Walker.sum(w: Walker, node: u64, depth: u64 = 0) -> Sum {
+    if w.known_word(node) is .Some(word) {
+        let known = word.to_i64()
+        return Sum { known: if word >= 1 << 31 { known - (1 << 32) } else { known }, rest: [] }
+    }
+    if depth < DEEPEST_SUM && w.nodes[node] is .Made(code, 0, words) {
+        if code is .AddI {
+            let (a, b) = (w.sum(words[0], depth + 1), w.sum(words[1], depth + 1))
+            a.rest.append_cloned(b.rest)
+            return Sum { known: a.known + b.known, rest: a.rest }
+        }
+        // `bqcc` counts in elements, however many words those have.
+        if code is .MulI && w.known_word(words[1]) == .Some(1) { return w.sum(words[0], depth + 1) }
+    }
+    Sum { known: 0, rest: [node] }
+}
+
+/// The address of what's so many words after a global.
+priv fn Walker.address_of(mut w: Walker, side: u64, at: u64, index: u64) -> u64 {
+    let start = w.node(.Shared(w.sides[side].shared_place(at), 0))
+    w.steps_after(w.node(.Made(.GlobalAddress, 0, [start])), index)
+}
+
+/// Where a pointer leads after so many more words.
+fn Walker.steps_after(mut w: Walker, pointer: u64, words: u64) -> u64 {
+    let Sum { known, rest } = w.sum(words)
+    if known == 0 && rest.is_empty() { return pointer }
+    match w.nodes[pointer] {
+        .Load(entity, field, offset, _) if rest.is_empty() => return w.node(.Load(entity, field, moved(offset, known), 0))
+        .Made(.GlobalAddress, 0, parts) => {
+            let all = parts.clone()
+            if w.nodes[all[0]] is .Shared(place, _) {
+                all[0] = w.node(.Shared(moved(place, known), 0))
+            }
+            all.append_cloned(rest)
+            return w.node(.Made(.GlobalAddress, 0, all))
+        }
+        .Made(.AddPIW, before, parts) => {
+            let all = parts.clone()
+            all.append_cloned(rest)
+            return w.node(.Made(.AddPIW, moved(before, known), all))
+        }
+        _ => {}
+    }
+    let all: Vec<u64> = [pointer]
+    all.append_cloned(rest)
+    w.node(.Made(.AddPIW, moved(NO_STEPS, known), all))
+}
+
+/// The place that's so many words after another, or the first of all if there's none.
+priv fn moved(place: u64, words: i64) -> u64 { std.num.max(place.to_i64() + words, 0).to_u64() }
+
+/// The global that a pointer leads to, by its place in the first program, if it's always the same one.
+priv fn Walker.global_behind(w: Walker, pointer: u64) -> Option<u64> {
+    if w.nodes[pointer] is .Made(.GlobalAddress, 0, parts) && parts.len() == 1 && w.nodes[parts[0]] is .Shared(at, _) {
+        .Some(at)
+    } else {
+        .None
+    }
+}
+
+/// The words that a pointer leads to now.
+fn Walker.behind(mut w: Walker, side: u64, state: State, pointer: u64, width: u64) -> Vec<u64> {
+    if w.nodes[pointer] is .Load(entity, field, offset, _) {
+        return [w.load(side, entity, field, offset + i) for i in 0..width]
+    }
+    if w.global_behind(pointer) is .Some(at) {
+        return [state.globals.lookup(at + i) ?? w.shared_node(at + i) for i in 0..width]
+    }
+    let words: Vec<u64> = [pointer, w.node(.Given(w.memory, 0))]
+    // It can be any of those that the function has changed since.
+    let places = [place for place in state.globals.keys_view() if w.is_exposed(place)]
+    places.sort()
+    for place in places {
+        words.push(state.globals.lookup(place) ?? w.shared_node(place))
+    }
+    [w.node(.Made(.LoadPF, i, words.clone())) for i in 0..width]
+}
+
+/// Puts words where a pointer leads, if that's always one global. Otherwise it's something that others notice.
+fn Walker.put_behind(w: Walker, mut state: State, pointer: u64, words: [u64]) -> bool {
+    let .Some(at) = w.global_behind(pointer) else { return false }
+    for i in 0..words.len() {
+        state.globals.insert(at + i, words[i])
+    }
+    true
+}
+
+fn Walker.is_exposed(w: Walker, place: u64) -> bool {
+    let l = w.sides[0].l
+    place < l.is_exposed.len() && l.is_exposed[place]
+}
+
+/// What the words of an array have in them that can change. An element could be any of them.
+fn Walker.changing_in(mut w: Walker, state: State, place: u64) -> Vec<u64> {
+    let l = w.sides[0].l
+    let .Some(rewrites) = l.rewrites.lookup(l.elements.lookup(place) ?? place) else { return [] }
+    let words = [state.globals.lookup(word) ?? w.shared_node(word) for word in rewrites.words]
+    if rewrites.is_addressed { words.push(w.node(.Given(w.memory, 0))) }
+    words
+}
+
+/// What's added to a field's number to find another, if that isn't always the same, and that number without it.
+fn Walker.fields_after(mut w: Walker, side: u64, node: u64) -> Option<(u64, u64)> {
+    let Sum { known, rest } = w.sum(node)
+    if known <= 0 || rest.is_empty() { return .None }
+    let first = known.to_u64()
+    if first >= w.sides[side].fields.len() { return .None }
+    .Some((w.node(.Made(.AddI, 0, rest)), w.sides[side].fields[first]?))
+}
+
+/// What an instruction gives that finds an element of an array for FTEQW, or that works with pointers.
+fn Walker.through_pointer(mut w: Walker, side: u64, state: State, s: progs.Statement) -> Option<Vec<u64>> {
+    let (a, b) = (s.a.to_u64(), s.b.to_u64())
+    let width = s.code.c().width()
+    match s.code {
+        .GlobalAddress => .Some([w.address_of(side, a, w.read(side, state, b))])
+        .AddPIW => .Some([w.steps_after(w.read(side, state, a), w.read(side, state, b))])
+        .LoadPF | .LoadPV | .LoadPS | .LoadPEnt | .LoadPFld | .LoadPFnc | .LoadPI => {
+            let place = w.steps_after(w.read(side, state, a), w.read(side, state, b))
+            .Some(w.behind(side, state, place, width))
+        }
+        .LoadAFld => .Some([w.node(.Made(.AddI, 0, [w.read(side, state, a), w.read(side, state, b)]))])
+        .LoadAF | .LoadAV | .LoadAS | .LoadAEnt | .LoadAFnc | .LoadAI => {
+            let index = w.read(side, state, b)
+            let Sum { known, rest } = w.sum(index)
+            let at = a.to_i64() + known
+            if rest.is_empty() && at >= 0 && at.to_u64() + width <= w.sides[side].p.global_count() {
+                return .Some([w.outside(side, state, at.to_u64() + i) for i in 0..width])
+            }
+            let place = w.address_of(side, a, index)
+            let l = w.sides[0].l
+            let first = w.sides[side].shared_place(a)
+            if first < l.is_exposed.len() && l.is_exposed[first] {
+                return .Some(w.behind(side, state, place, width))
+            }
+            let words: Vec<u64> = [place]
+            words.append_cloned(w.changing_in(state, first))
+            // Nor does it matter what an array is said to hold.
+            .Some([w.node(.Made(.LoadPF, i, words.clone())) for i in 0..width])
+        }
+        _ => .None
+    }
+}
