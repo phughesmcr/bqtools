@@ -1,0 +1,155 @@
+/// Which lights cast shadows. There's room for few, so it's those whose shadows you would miss most: bright ones that
+/// light up much of the picture. How near they are doesn't matter by itself.
+///
+/// A light keeps its place until another one is clearly more important, or else two that are about the same would take
+/// turns. Shadows come and go over some frames, unless nobody saw the light just before.
+namespace render
+
+/// How many times more important a light has to be than one that casts shadows already, to take its place.
+priv const CLEARLY: f64 = 1.5
+
+/// How many seconds it takes until a shadow is all there.
+priv const FADE: f64 = 0.25
+
+/// A light this near to the eye casts no shadows. What it casts would lie behind what you see: that's how it is with
+/// your own shots, and with a lamp on your helmet.
+priv const AT_EYE: f64 = 32.0
+
+/// From there on, it takes so much more until it counts as much as any other.
+priv const FROM_EYE: f64 = 64.0
+
+/// A light that shines on something in the picture.
+@derive(Copy)
+struct Candidate {
+    /// Its number in the scene's list, and its own.
+    light: u32
+    number: u32
+    importance: f64
+    /// The sides with something that can be in the picture.
+    sides: SideSet
+    /// Whether it's among the most important ones that there's room for.
+    is_wanted: bool = false
+}
+
+/// A light that casts shadows.
+@derive(Copy)
+struct Caster {
+    light: u32
+    number: u32
+    sides: SideSet
+    /// How much of its shadows shows, from 0 to 1.
+    strength: f64
+}
+
+struct Choice {
+    /// A light stays at its place in here for as long as it casts shadows.
+    casters: [Option<Caster>; 4] = [.None; 4]
+    /// The own numbers of all lights that shone on something in the last picture.
+    priv shown: Vec<u32> = []
+    /// When that was.
+    priv time: Option<f64> = .None
+}
+
+/// How important a light's shadows are in a picture. A light of 0 or less casts none.
+fn View.importance_of(eye: View, light: DynamicLight) -> f64 {
+    let brightness = 0.0f32
+    for part in light.colour { brightness += std.f32.max(part, 0.0) / 3.0 }
+    let place = eye.from_eye(light.place)
+    let nearness = std.f64.clamp((place.dot(place).sqrt() - AT_EYE) / FROM_EYE, 0.0, 1.0)
+    (brightness * light.radius * ON_WALLS).to_f64() * eye.share_of(place, light.radius.to_f64()) * nearness
+}
+
+/// How much of the picture lies in the box around a ball, from 0 to 1. The ball is as far to the right, down and ahead
+/// of the eye as `place` says.
+fn View.share_of(eye: View, place: vec.Vec3F64, radius: f64) -> f64 {
+    let (width, height) = (eye.size.width.to_f64(), eye.size.height.to_f64())
+    share_along(place.x, place.z, radius, eye.middle_x, eye.pixels_x, width)
+        * share_along(place.y, place.z, radius, eye.middle_y, eye.pixels_y, height)
+}
+
+/// The same for one direction in the picture, which is `length` pixels long.
+priv fn share_along(across: f64, ahead: f64, radius: f64, middle: f64, pixels: f64, length: f64) -> f64 {
+    let far = std.f64.hypot(across, ahead)
+    if far <= radius { return 1.0 }
+    let (way, half) = (std.f64.atan2(across, ahead), std.f64.asin(radius / far))
+    let first = std.f64.clamp(middle + pixels * slope_at(way - half), 0.0, length)
+    let last = std.f64.clamp(middle + pixels * slope_at(way + half), 0.0, length)
+    (last - first) / length
+}
+
+/// How far across something is for each unit ahead, if it's seen at an angle. What's beside the eye or behind it is
+/// further away than any picture is wide.
+priv fn slope_at(angle: f64) -> f64 {
+    if angle <= -std.f64.HALF_PI { return std.f64.MIN }
+    if angle >= std.f64.HALF_PI { return std.f64.MAX }
+    let (sin, cos) = std.f64.sin_cos(angle)
+    sin / cos
+}
+
+/// Chooses anew for a picture at this time. The candidates get sorted, the most important one first. `shown` has the
+/// own numbers of all lights that shine on something in it, also of those that can't cast shadows now.
+fn Choice.choose(mut c: Choice, mut candidates: Vec<Candidate>, shown: Vec<u32>, room: ShadowRoom, time: f64) {
+    let step = if c.time is .Some(last) { std.f64.clamp((time - last) / FADE, 0.0, 1.0) } else { 0.0 }
+    c.time = .Some(time)
+    for candidate in mut candidates {
+        if c.has(candidate.number) { candidate.importance *= CLEARLY }
+    }
+    candidates.sort_unstable_by { a, b => a.compare(b) }
+    let left = ShadowsLeft { lights: room.lights, sides: room.sides }
+    for candidate in mut candidates { candidate.is_wanted = left.take(candidate.sides) }
+    // Those that stay come first. Then come those on their way out, if there's still room, and new ones last.
+    left = ShadowsLeft { lights: room.lights, sides: room.sides }
+    for is_staying in [true, false] {
+        for caster in mut c.casters {
+            let .Some(own) = caster else { continue }
+            let .Some(i) = candidates.find_index { candidate => candidate.number == own.number } else {
+                caster = .None
+                continue
+            }
+            let Candidate { light, sides, is_wanted, .. } = candidates[i]
+            if is_wanted != is_staying { continue }
+            let strength = std.f64.min(own.strength + if is_wanted { step } else { -step }, 1.0)
+            let stays = (is_wanted || strength > 0.0) && left.take(sides)
+            caster = if stays { .Some(Caster { light, sides, strength, ..own }) } else { .None }
+        }
+    }
+    for candidate in candidates {
+        let Candidate { light, number, sides, is_wanted, .. } = candidate
+        if !is_wanted || c.has(number) { continue }
+        let .Some(free) = c.casters.find_index { caster => caster is .None } else { break }
+        if !left.take(sides) { continue }
+        c.casters[free] = .Some(Caster {
+            light, number, sides, strength: if c.shown.contains(number) { step } else { 1.0 }
+        })
+    }
+    c.shown.clear()
+    c.shown.append_copy(shown)
+}
+
+/// Whether the light with this number of its own casts shadows.
+fn Choice.has(c: Choice, number: u32) -> bool {
+    for caster in c.casters { if caster is .Some(own) && own.number == number { return true } }
+    false
+}
+
+/// Puts the more important one first.
+priv fn Candidate.compare(a: Candidate, b: Candidate) -> Ordering {
+    // The bits of numbers from 0 on are in the same order as the numbers.
+    b.importance.to_bits().cmp(a.importance.to_bits()).then(a.number.cmp(b.number))
+}
+
+/// What there's still room for.
+@derive(Copy)
+priv struct ShadowsLeft {
+    lights: u64
+    sides: u64
+}
+
+/// Takes the room for one light with these sides, if there's enough.
+priv fn ShadowsLeft.take(mut left: ShadowsLeft, sides: SideSet) -> bool {
+    let count = sides.count()
+    if left.lights == 0 || left.sides < count { return false }
+    left.lights -= 1
+    left.sides -= count
+    true
+}
