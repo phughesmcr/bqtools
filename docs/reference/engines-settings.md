@@ -10,8 +10,8 @@ A value is what the setting is before any config. `-` means that the engine has 
 
 | | FTEQW | QSS | Ironwail | DarkPlaces | bqtools |
 |---|---|---|---|---|---|
-| Settings here | 1375 | 301 | 293 | 1426 | 210 |
-| In all five | 90 | 90 | 90 | 90 | 90 |
+| Settings here | 1375 | 301 | 293 | 1426 | 215 |
+| In all five | 91 | 91 | 91 | 91 | 91 |
 
 What is said about the settings of FTEQW and DarkPlaces is shortened from their own help. For what bqtools' settings do, see [the picture](../playing/picture.md), [controls](../playing/controls.md), [gamepads](../playing/gamepads.md), [sound](../playing/sound.md) and [the server](../playing/server.md). bqtools also takes many of the other names in this list from a config, and [says nothing about them](../playing/from-other-engines.md).
 
@@ -449,7 +449,7 @@ What is said about the settings of FTEQW and DarkPlaces is shortened from their 
 | `cl_forwardspeed` | `400` | `200` | `200` | `400` | `400` | Speed forward |
 | `cl_iDrive` | `1` | - | - | - | - | Effectively releases movement keys when the opposing key is pressed |
 | `cl_instantrotate` | `1` | - | - | - | - |  |
-| `cl_movespeedkey` | `2.0` | `2.0` | `2.0` | `2.0` | - | How much faster you go as you run |
+| `cl_movespeedkey` | `2.0` | `2.0` | `2.0` | `2.0` | `2` | How much faster you go as you run |
 | `cl_pitchspeed` | `150` | `150` | `150` | `150` | `150` | How fast keys look up and down |
 | `cl_prydoncursor` | "" | - | - | `0` | - | enables a mouse pointer which is able to click on entities in the world, useful for point and click mods, see |
 | `cl_prydoncursor_notrace` | - | - | - | `0` | - | disables traceline used in prydon cursor reporting to the game, saving some cpu time |

@@ -58,9 +58,9 @@ After `game.keep_files_in(saves)`:
 
 ## Where it looks
 
-`GameFiles.in_folders` takes the folders of a game, the best first. [installs](../installs/README.md) finds those of a mod or a mission pack, and `files.find_program()` the `progs.dat` in them. With `with_level`, a level from anywhere else can be played too, and the files around it count before all others.
+`GameFiles.in_folders` takes the folders of a game, the best first. [installs](../installs/README.md) finds those of a mod or a mission pack, and `files.find_program()` the `progs.dat` or `qwprogs.dat` in them. The best folder that has one counts, and there `progs.dat` comes first. With `with_level`, a level from anywhere else can be played too, and the files around it count before all others.
 
-`GameFiles.new` is for a level and a program that the player named. A level is looked for in the game folder of the first level, then in that of the program, then in `id1` beside the first level's folder. In each folder, loose files come before PAKs, and `pak1.pak` before `pak0.pak`. [disk](../disk/README.md) has the whole order. `find_program` finds the `progs.dat` of the level's own game, or else that of `id1`.
+`GameFiles.new` is for a level and a program that the player named. A level is looked for in the game folder of the first level, then in that of the program, then in `id1` beside the first level's folder. In each folder, loose files come before PAKs, and `pak1.pak` before `pak0.pak`. [disk](../disk/README.md) has the whole order. `find_program` finds the program of the level's own game, or else that of `id1`.
 
 These files count too, from the same places:
 
@@ -74,7 +74,7 @@ These files count too, from the same places:
 
 In a game of Hexen II, `data1` takes the place of `id1`.
 
-For a level of Quake II or Half-Life a game changes to [wander](wander/README.md), which lets players look around, and back for the next one of Quake's. `Game.for_wandering(files)` starts with it, `game.wanders()` says so, and `game.has_own_program = true` leaves all levels to the program that the game began with. `GameFiles.around(level, game)` has the folder of such a level, with `baseq2` or `valve` beside it.
+For a level of Quake II or Half-Life a game changes to [wander](wander/README.md), which lets players look around, and back for the next one of Quake's. `Game.for_wandering(files)` starts with it, `game.wanders()` says so, and `game.has_own_program = true` leaves all levels to the program that the game began with. A mod for Quake can have levels in Half-Life's format: one beside the mod's own program runs that. `GameFiles.around(level, game)` has the folder of such a level, with `baseq2` or `valve` beside it.
 
 `game.read_map()` and `game.read_files(names)` are for a host that shows the level. A name that no place has is left out. `game.find_first(names)` says which of several files the game would take, such as a track of music as `.ogg` or `.mp3`.
 

@@ -47,6 +47,16 @@ Mods of version 6 are made for Quake's oddities or work around them, so those st
 
 `vectoyaw` gives whole degrees in all of these engines, and so it does here. A frame of the game lasts a 72nd of a second however many pictures the screen shows, and a `think` hears the very time that it asked for. So in version 6 only what's due more than 72 times a second comes late.
 
+A program for QuakeWorld, which has a checksum of its own, gets the rules of id's QuakeWorld server, whatever its version:
+
+- Players walk, jump, climb ashore and step by the rules of [movement](../movement/README.md), at this machine and as bots too. If its field `maxspeed` or `gravity` is 0, that counts.
+- `bprint` and `sprint` begin with how much a text matters. Here everyone gets all of them, whatever their `msg` says.
+- What it writes itself is read as [QuakeWorld's messages](messages/quakeworld.blood), so a shot kicks and lights up, and a level ends where the program says.
+- An 8 in a sound's channel only says that it has to arrive, and `setmodel` leaves the size of what isn't a brush model alone.
+- What it puts in `newmis` moves at once, and `StartFrame` also runs before the level's things come.
+
+A program with a checksum that nobody knows has Quake's rules. If its `bprint` begins with 1, 2 or 3 and a text follows, that's how much it matters.
+
 We ran id's 32 single-player levels on id's own server and on this one, with the same random numbers. After each of 400 frames we compared every field of every entity, bit for bit:
 
 | | Exact | Within a hair | Different |
@@ -73,7 +83,7 @@ A player from a script, who runs, jumps and shoots at random, soon meets other r
 - `idealpitch` stays as the program leaves it. Quake sets it on stairs.
 - **To know what a player knows**, `server.is_in_view(eye, angles, e)` says whether something is in front of somebody and not behind a wall, and `server.walkway(player, yaw, most)` how far they could walk that way.
 - A player who presses into a corner that's only a unit deep gets out of it. Quake lets out only those who press straight on, and FTEQW leaves them all there until they turn.
-- A player whose field `maxspeed` is 0 goes as fast as `sv_maxspeed` allows. In FTEQW that's so in the water, and on foot the player stands still.
+- A player whose field `maxspeed` is 0 goes as fast as `sv_maxspeed` allows, but not in a program for QuakeWorld. In FTEQW that's so in the water, and on foot the player stands still.
 - `random()` has a fixed seed, so runs repeat exactly.
 - A fault in one entity's code is recorded, and the level goes on. FTEQW ends the game.
 - A program may do so much in one frame, and to start a level, as 500 million statements would. After that its calls fail until the next frame. The most that we've seen a mod do is 28 million. A host sets another limit with `server.vm.limits.work`. FTEQW has a limit for each call, which we have too.
@@ -118,6 +128,26 @@ A made-up player walked each level of 16 games and mods and of Brutalist Jam 3, 
 - **`EX_MOVETYPE_GIB`** is refused, and gibs bounce as in Quake.
 - **`DP_SV_POINTPARTICLES`, `DP_GFX_FOG` and `FTE_PART_NAMESPACE_EFFECTINFO`** are refused, and Arcane Dimensions has another way for each. QSS says no to the first too, as mods that hear yes take the engine for DarkPlaces.
 - **`QUAKE_EX`** is refused, as only the re-release's engine is that.
+
+### FortressOne
+
+FortressOne 1.0.4 has three programs of version 7, for QuakeWorld: the game's, the player's and the menu's. We played it with all nine classes on id's levels, as it comes without any, and on our server on 127.0.0.1 with six players at once, each with all three programs. Nothing went wrong on our side. What it asks for and doesn't get:
+
+- **`setlocaluserinfo` and `getlocaluserinfo`** do nothing and give nothing. The player's program keeps its own delay of packets there. What players say about themselves is theirs to change here.
+- **Its menu's list of servers stays empty**, as programs can't look for servers here. Ours has one.
+- **`uri_get`** fails, as no program here reaches the network. FortressOne sends the results of matches to a server of its own with it, and lets players log in there.
+- **`loadfont` and `setcustomskin`** do nothing. Its texts have the letters of the game, and models the skins that they come with.
+- **Watchers** play no part in the program: nothing calls its `SpectatorConnect`, `SpectatorThink` and `SpectatorDisconnect`.
+- **`bind` and settings from the player's own program** don't count while the game runs on another machine. The commands of a server come the same way, and none of those may touch keys and settings.
+- **`sv_gameplayfix_grenadebouncedownslopes`** isn't there, and grenades bounce as in Quake.
+
+### Nazi Zombies: Portable
+
+The version of 24 December 2026 has left FTEQW for an engine of its own. Its program is of version 6 with a checksum that no other engine knows. All 20 of its levels load and run for 20 seconds alone, and in 16 a player walked and shot for 40. It can't be played through, for these reasons:
+
+- **It calls builtins of its own engine by numbers that are others' elsewhere.** Among them are 99, 108, 500 to 529 and 600 to 613, for its screen, its zombies' ways and its files. In FTEQW 99 is `checkextension`, 500 `putentityfieldstring` and 601 `setkeydest`. In the four other levels, `lexi_facility`, `lexi_house`, `lexi_overlook` and `lexi_temple`, 108 has to say which player joins. Without that the program stops there, and nobody gets into the level.
+- **Points, rounds and what can be bought are up to its engine to show**, as the mod has no program for the screen. Here Quake's bar shows.
+- **It uses some models and sounds without a precache**, which counts as a fault in Quake.
 
 ## Another program while it runs
 

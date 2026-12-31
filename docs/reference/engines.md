@@ -15,7 +15,7 @@ This is a snapshot: FTEQW at commit `f09ac7c`, Quakespasm-Spiked (QSS) at `4c0c5
 
 | | FTEQW | QSS | Ironwail | DarkPlaces | bqtools |
 |---|---|---|---|---|---|
-| Settings | 1375 | 301 | 293 | 1426 | 210 |
+| Settings | 1375 | 301 | 293 | 1426 | 215 |
 | Commands | 580 | 176 | 170 | 274 | 185 |
 | QuakeC builtins that do something | 728 | 346 | 124 | 377 | 571 |
 | Extensions that `checkextension` knows | 229 | 89 | 1 | 225 | 143 |
@@ -221,7 +221,7 @@ A number says how much there is to set, not how good an engine is. bqtools does 
 | BSP2 and 2PSB | Yes | Yes | Yes | Yes | Yes |  |
 | Quake 64 | Yes | Yes | Yes | No | Yes | bqtools: all 32 levels were loaded and walked in for a few seconds, and none was played to its end |
 | Hexen II BSP (8 hulls) | Yes | Partial | No | No | Yes | QSS: loads, but palette is wrong without replacements |
-| Half-Life BSP30 | Yes | No | No | Yes | Yes | bqtools: walk-around only |
+| Half-Life BSP30 | Yes | No | No | Yes | Yes | bqtools: a Quake mod's own levels play, and Half-Life's are to walk around in |
 | Quake II BSP (IBSP 38, QBSP) | Yes | No | No | Yes | Yes | bqtools: walk-around only |
 | Quake III / RTCW / Raven BSP | Yes | No | No | Partial | No | Q3BSPS, RFBSPS (on). DarkPlaces: IBSP 46 to 48; no Raven RBSP |
 | Call of Duty / Source maps (plugins) | Yes | No | No | Partial | No | cod, hl2 plugins. DarkPlaces: unfinished Source loader, refused unless `mod_bsp_vbsptest` is 1; no Call of Duty |

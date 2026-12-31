@@ -59,7 +59,7 @@ messages ─▶ a listener ─▶ Told ─▶ Queue, on time ────┘    
 ```
 
 - **[netclient](../netclient/README.md)** does all of the lower row, up to `Camera.show`: it listens to the server or the recording, and holds each snapshot until it's due.
-- **[A short list](together/elsewhere.blood)** has what a server or a recording may have us do: only what shows or sounds. Nothing from a stranger can touch keys, settings or files.
+- **[A short list](together/elsewhere.blood)** has what a server or a recording may have us do: only what shows or sounds. Nothing from a stranger can touch keys, settings or files. A server can also give its players aliases, which are gone when they leave. They may do as little as the server itself, and never take the place of the player's own.
 
 ## Differences
 

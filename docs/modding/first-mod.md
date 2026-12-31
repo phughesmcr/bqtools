@@ -50,7 +50,7 @@ cp ~/hop/hop.qc ~/hop/id/qcc/v101qc
 echo hop.qc >> ~/hop/id/qcc/v101qc/progs.src
 ```
 
-A mod is a folder beside `id1`, with its levels in `maps` and its code in `progs.dat`:
+A mod is a folder beside `id1`, with its levels in `maps` and its code in `progs.dat`, or in `qwprogs.dat` as mods for QuakeWorld have it:
 
 ```bash
 mkdir -p ~/quake/hop/maps

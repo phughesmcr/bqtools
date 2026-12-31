@@ -35,4 +35,6 @@ You can explore their levels, but not play the games. There are no monsters and 
 
 `./bqplay base1.bsp` shows a file from anywhere. `basedir DIR` takes a folder that has `baseq2` or `valve` in it, and then **Levels** and **Mods** have what's there. Without the game's textures the walls are chequered.
 
+A mod for Quake can have levels in Half-Life's format too. Those play like its others.
+
 We tried the free demos of both, and not the full games.
